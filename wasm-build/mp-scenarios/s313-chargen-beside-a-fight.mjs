@@ -62,7 +62,12 @@ export default async function run(ctx) {
 
   // B: an established character, beside A in the same exterior.
   const b = await ctx.launchClient('veteran', '', { retail: true, joinTimeoutMs: 420_000 });
-  await b.cmd(`snapto:${Math.round(pa.x + 300)},${Math.round(pa.y + 300)},${Math.round(pa.z + 64)}`);
+  // Offset B toward the centre of A's cell, not a fixed +300,+300: A comes out of the census
+  // office near a cell border, and a diagonal offset put B in the neighbouring exterior, so
+  // "B stands in A's cell" could never hold (sweep 4, both attempts).
+  const CELL = 8192;
+  const toward = (v) => { const c = (Math.floor(v / CELL) + 0.5) * CELL; return v + Math.sign(c - v) * Math.min(300, Math.abs(c - v)); };
+  await b.cmd(`snapto:${Math.round(toward(pa.x))},${Math.round(toward(pa.y))},${Math.round(pa.z + 64)}`);
   await b.waitFor(`window.omw.state.cell === ${JSON.stringify(cell)}`, STEP, 'B stands in A\'s cell');
   await b.waitFor('(window.omw.state.authorityHolder||"none") !== "none"', STEP,
     'B\'s cell is held although a player in creation stands in it');
