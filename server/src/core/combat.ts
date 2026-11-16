@@ -8,7 +8,8 @@
 // Routing:
 //   CombatHit / CombatSpellHit  -> {playerId} : that player's session only
 //                                  {ref,cellKey,epoch} : the cell's authority holder only
-//   CombatCast / CombatProjectile -> cell-scoped cosmetic relay, excluding the sender
+//   CombatCast       -> cell-scoped cosmetic relay, excluding the sender
+//   CombatProjectile -> the interest 3x3 around the sender, humans only, bounded (OT3-517)
 
 import { lToJs, tbl, finite, str, type LTable, type LValue, type JsLike } from '../proto/lser';
 import { parseObjRef, type ObjRef } from '../proto/ref';
@@ -173,12 +174,19 @@ const HOLD_MS = 6_000;
 const MAX_TARGETS_PER_CAST = 64;
 const ITEM_GROUP_MS = 1_500;
 const HOLD_MAX_PER_CELL = 64;
+// OT3-517: CombatProjectile bounds (see projectile()).
+const PROJECTILES_PER_SEC = 4;
+const PROJECTILES_BURST = 8;
+const MAX_PROJECTILE_ID = 64;
+const MAX_PROJECTILE_SPEED = 10_000;
+const PROJECTILE_FROM_RANGE = 1_024;
 
 export class Combat {
   // Keyed by the Player object, so a disconnected session's bucket is collected with it —
   // a Map keyed by id would grow for the life of the world.
   private readonly hitRate = new WeakMap<Player, TokenBucket>();
   private readonly castRate = new WeakMap<Player, TokenBucket>();
+  private readonly projectileRate = new WeakMap<Player, TokenBucket>();
   // Per player: spellId -> the cast its hits are being counted against (see MAX_TARGETS_PER_CAST).
   private readonly castHits = new WeakMap<Player, Map<string, { stamp: number; targets: Set<string> }>>();
   // cellKey -> swings waiting for that cell to get a simulator back.
@@ -702,25 +710,62 @@ export class Combat {
     this.relayCosmetic(player, 'CombatCast', body);
   }
 
+  // OT3-517: ANOTHER PLAYER'S ARROW, BOLT, THROWN WEAPON OR SPELL BOLT IN FLIGHT. The shooter's
+  // engine notes each launch of its own player (projectilemanager.cpp -> mp.takeProjectileLaunches)
+  // and combat.lua sends it here; every viewer's engine flies a COSMETIC copy from the shooter's
+  // puppet that can never hit, inflict or wake OnPCHitMe (ProjectileManager mCosmetic). The real
+  // hit still travels as it always did (the peer's avatar / CombatSpellHit), so this message
+  // decides nothing: it is bounded so a modified client cannot use it as a megaphone.
+  //   - rate: PROJECTILES_PER_SEC per sender (burst PROJECTILES_BURST); a bow fires about once a
+  //     second, a spell bolt per cast;
+  //   - fields: a known kind, an id (recordId for ammo/thrown, spellId for magic) of at most
+  //     MAX_PROJECTILE_ID chars, from within PROJECTILE_FROM_RANGE of the sender's own pose, a unit
+  //     dir, 0 <= speed <= MAX_PROJECTILE_SPEED; NOTHING else is relayed (the body is rebuilt);
+  //   - who hears it: the interest index's 3x3 around the sender's cell (roster.interest.near),
+  //     humans only (the sim peer has no screen), never the sender; casterId is always the sender.
   private projectile(player: Player, body: LTable): void {
+    if (player.system) return; // the peer has nobody to show a flight to
     const kind = body.get('kind');
     const from = vec3(body.get('from'));
     const dir = vec3(body.get('dir'));
     const speed = finite(body.get('speed'));
-    const casterId = finite(body.get('casterId'));
     if (
       (kind !== 'arrow' && kind !== 'bolt' && kind !== 'thrown' && kind !== 'magic') ||
-      !from || !dir || speed === undefined || casterId === undefined
+      !from || !dir || speed === undefined
     ) {
       this.drop(player, 'CombatProjectile', 'invalid shape');
       return;
     }
-    for (const key of ['recordId', 'spellId'] as const) {
-      if (body.get(key) !== undefined && !str(body.get(key))) {
-        this.drop(player, 'CombatProjectile', `${key} invalid`);
-        return;
-      }
+    const idKey = kind === 'magic' ? 'spellId' : 'recordId';
+    const id = str(body.get(idKey));
+    if (!id || id.length > MAX_PROJECTILE_ID) {
+      this.drop(player, 'CombatProjectile', `${idKey} invalid`);
+      return;
     }
-    this.relayCosmetic(player, 'CombatProjectile', body);
+    const len = Math.hypot(dir.x, dir.y, dir.z);
+    if (len < 0.9 || len > 1.1 || speed < 0 || speed > MAX_PROJECTILE_SPEED) {
+      this.drop(player, 'CombatProjectile', 'out of bounds');
+      return;
+    }
+    const pose = player.pose;
+    if (pose && Math.hypot(from.x - pose.x, from.y - pose.y, from.z - pose.z) > PROJECTILE_FROM_RANGE) {
+      this.drop(player, 'CombatProjectile', 'not from the shooter');
+      return;
+    }
+    let b = this.projectileRate.get(player);
+    if (!b) this.projectileRate.set(player, (b = new TokenBucket(PROJECTILES_PER_SEC, PROJECTILES_BURST)));
+    if (!b.take(1)) {
+      metrics.combatDropped.inc({ reason: 'projectile rate' }); // not logged: a flood would flood the log
+      return;
+    }
+    const cellKey = player.cellKey;
+    if (!cellKey) return;
+    const out: Record<string, JsLike> = {
+      kind, [idKey]: id, from, dir: { x: dir.x / len, y: dir.y / len, z: dir.z / len }, speed,
+      casterId: player.id, fromId: player.id,
+    };
+    this.ctx.roster.interest.near(cellKey, (p) => {
+      if (p !== player && p.inWorld && !p.system) p.peer.sendEvent('CombatProjectile', out);
+    });
   }
 }

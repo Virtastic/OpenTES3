@@ -785,6 +785,36 @@ namespace MWMP
         return owed;
     }
 
+    namespace
+    {
+        std::vector<ProjectileLaunch> sProjectileLaunches;
+    }
+
+    void noteProjectileLaunch(
+        std::string kind, std::string id, float px, float py, float pz, float dx, float dy, float dz, float speed)
+    {
+        if (sProjectileLaunches.size() >= kMaxProjectileLaunches)
+            sProjectileLaunches.erase(sProjectileLaunches.begin());
+        ProjectileLaunch l;
+        l.mKind = std::move(kind);
+        l.mId = std::move(id);
+        l.mPos[0] = px;
+        l.mPos[1] = py;
+        l.mPos[2] = pz;
+        l.mDir[0] = dx;
+        l.mDir[1] = dy;
+        l.mDir[2] = dz;
+        l.mSpeed = speed;
+        sProjectileLaunches.push_back(std::move(l));
+    }
+
+    std::vector<ProjectileLaunch> takeProjectileLaunches()
+    {
+        std::vector<ProjectileLaunch> out;
+        out.swap(sProjectileLaunches);
+        return out;
+    }
+
     bool isClient()
     {
         static const bool v = std::getenv("OPENMW_MP_URL") != nullptr && std::getenv("OPENMW_MP_SYSTEM") == nullptr;

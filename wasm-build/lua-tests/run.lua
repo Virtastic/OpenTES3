@@ -540,6 +540,115 @@ do
   types.Book = nil
 end
 
+-- ===================================================== combat.lua: a friend's shot flies (OT3-517)
+-- Our launches go out as CombatProjectile with net ids, at most the server's bucket; a friend's
+-- comes in by fromId and flies from THEIR puppet through the cosmetic binding only. Never the
+-- body's casterId, never a sim peer, never a malformed or far-off shot.
+print('combat.lua -- our shots go out, a friend\'s shot flies cosmetic from their puppet (OT3-517)')
+do
+  local env = stubs.install({})
+  package.loaded['scripts.mp.world'] = nil
+  local launches = {}
+  env.mp.takeProjectileLaunches = function() local l = launches; launches = {}; return l end
+  local flown = {}
+  env.mp.launchCosmeticProjectile = function(obj, kind, id, x, y, z, dx, dy, dz, speed)
+    flown[#flown + 1] = { obj = obj, kind = kind, id = id, x = x, dx = dx, speed = speed }
+    return true
+  end
+  local combat = dofile('./openmw/files/data/scripts/mp/combat.lua')
+  local friend = { isValid = function() return true end, position = { x = 100, y = 0, z = 0 } }
+  local other = { isValid = function() return true end, position = { x = 0, y = 0, z = 0 } }
+  combat.init({
+    playerFn = function() return { id = 'me' } end,
+    ownIdFn = function() return 7 end,
+    puppetObjOf = function(id) if id == 2 then return friend elseif id == 3 then return other end return nil end,
+    epochOf = function() return nil end, isHolderOf = function() return false end,
+    cellKeyOfObj = function() return '0,0' end, isPvpEnabled = function() return false end,
+  })
+  local function sent()
+    local out = {}
+    for _, e in ipairs(env.calls.events) do if e.name == 'CombatProjectile' then out[#out + 1] = e.body end end
+    return out
+  end
+  launches = {
+    { kind = 'arrow', id = 'iron arrow', x = 1, y = 2, z = 3, dx = 0, dy = 1, dz = 0, speed = 2500 },
+    { kind = 'magic', id = 'fireball', x = 1, y = 2, z = 3, dx = 1, dy = 0, dz = 0, speed = 1 },
+    { kind = 'banana', id = 'x', x = 1, y = 2, z = 3, dx = 1, dy = 0, dz = 0, speed = 1 },
+  }
+  combat.pollLaunches(0)
+  local out = sent()
+  check('our arrow and our spell bolt go out; an unknown kind does not', #out == 2, tostring(#out))
+  check('the arrow names its record and the bolt its spell, with our id',
+    out[1] and out[1].recordId == 'iron arrow' and out[1].spellId == nil and out[1].casterId == 7
+    and out[2] and out[2].spellId == 'fireball' and out[2].recordId == nil
+    and out[1].from.y == 2 and out[1].dir.y == 1 and out[1].speed == 2500)
+  env.calls.events = {}
+  for i = 1, 20 do launches[i] = { kind = 'arrow', id = 'iron arrow', x = 0, y = 0, z = 0, dx = 0, dy = 1, dz = 0, speed = 1 } end
+  combat.pollLaunches(0)
+  check('a burst past the bucket is not sent (it would only be dropped)', #sent() == 6, tostring(#sent()))
+  env.calls.events = {}
+  launches = { { kind = 'arrow', id = 'iron arrow', x = 0, y = 0, z = 0, dx = 0, dy = 1, dz = 0, speed = 1 } }
+  combat.pollLaunches(1)
+  check('and the bucket refills with time', #sent() == 1)
+
+  local shot = { kind = 'arrow', recordId = 'iron arrow', from = { x = 120, y = 0, z = 0 },
+    dir = { x = 0, y = 1, z = 0 }, speed = 2500, casterId = 3, fromId = 2 }
+  combat.handlers.MP_CombatProjectile(shot)
+  check('a friend\'s arrow flies from THEIR puppet (fromId), not the body\'s casterId',
+    #flown == 1 and flown[1].obj == friend and flown[1].kind == 'arrow' and flown[1].id == 'iron arrow'
+    and flown[1].speed == 2500, tostring(#flown))
+  check('the page mirrors count what was sent and flown (projSent / projFlown)',
+    env.calls.testSet.projSent == '9' and env.calls.testSet.projFlown == '1'
+    and env.calls.testSet.projFlownLast == 'arrow:iron arrow:2', tostring(env.calls.testSet.projSent))
+  local function rejected(label, mut)
+    local b = {}
+    for k, v in pairs(shot) do b[k] = v end
+    mut(b)
+    local n = #flown
+    combat.handlers.MP_CombatProjectile(b)
+    check(label, #flown == n)
+  end
+  rejected('an unknown shooter flies nothing', function(b) b.fromId = 99 end)
+  rejected('a shot from far off the shooter flies nothing', function(b) b.from = { x = 5000, y = 0, z = 0 } end)
+  rejected('a non-finite direction flies nothing', function(b) b.dir = { x = 0 / 0, y = 1, z = 0 } end)
+  rejected('an absurd speed flies nothing', function(b) b.speed = 1e9 end)
+  rejected('a magic shot without its spell flies nothing', function(b) b.kind = 'magic' end)
+  rejected('an over-long id flies nothing', function(b) b.recordId = string.rep('a', 65) end)
+  rejected('an unknown kind flies nothing', function(b) b.kind = 'banana' end)
+  local n = #flown
+  combat.handlers.MP_CombatProjectile({ kind = 'magic', spellId = 'fireball', from = shot.from, dir = shot.dir,
+    speed = 1, fromId = 2 })
+  check('a friend\'s spell bolt flies too', #flown == n + 1 and flown[#flown].kind == 'magic' and flown[#flown].id == 'fireball')
+  n = #flown
+  for _ = 1, 20 do combat.handlers.MP_CombatProjectile(shot) end
+  check('a flood from one shooter is capped on the receiving side too', #flown - n < 20, tostring(#flown - n))
+  env.mp.isSystem = function() return true end
+  n = #flown
+  env.advance(10)
+  combat.handlers.MP_CombatProjectile(shot)
+  check('the sim peer never flies one', #flown == n)
+
+  -- THE SAFETY PROPERTY lives in C++: pin that a cosmetic shot never reaches the hit path.
+  local pm = io.open('./openmw/apps/openmw/mwworld/projectilemanager.cpp'):read('*a')
+  local hitAt = pm:find('MWMechanics::projectileHit(\n', 1, true) or pm:find('MWMechanics::projectileHit(', pm:find('void ProjectileManager::processHits', 1, true), true)
+  local guardP = pm:find('if (projectileState.mCosmetic)\n', pm:find('void ProjectileManager::processHits', 1, true), true)
+  local inflictAt = pm:find('cast.inflict(target', 1, true)
+  local guardM = pm:find('if (magicBoltState.mCosmetic)\n', pm:find('void ProjectileManager::processHits', 1, true), true)
+  check('processHits leaves a cosmetic arrow before projectileHit',
+    guardP ~= nil and hitAt ~= nil and guardP < hitAt)
+  check('and a cosmetic bolt before CastSpell::inflict', guardM ~= nil and inflictAt ~= nil and guardM < inflictAt)
+  check('cosmetic shots are never saved',
+    pm:find('if (projectile.mCosmetic)', 1, true) ~= nil and pm:find('if (bolt.mCosmetic)', 1, true) ~= nil)
+  check('only the local player\'s launches are noted, and only on a client',
+    select(2, pm:gsub('if %(MWMP::isClient%(%) && [a-z]+ == MWMechanics::getPlayer%(%)%)', '')) == 2)
+  local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+  check('the binding flies from player puppets only, on a client only',
+    lb:find('|| !isPlayerPuppet(ptr.getCellRef().getRefNum()))\n                return false;\n            for (const float v', 1, true) ~= nil)
+  local g = globalSrc()
+  check('global.lua drains our launches every Joined frame', g:find('combat.pollLaunches(now)', 1, true) ~= nil)
+  package.loaded['scripts.mp.world'] = nil
+end
+
 -- ====================================== global.lua: a restore lands once on a ruled body
 -- Backlog 248: the bar channel already carries what a Restore Health / Magicka or a Damage
 -- Magicka did; mirroring the effect as well landed it twice.

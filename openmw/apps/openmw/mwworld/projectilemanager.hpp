@@ -56,6 +56,18 @@ namespace MWWorld
         void launchProjectile(const MWWorld::Ptr& actor, const MWWorld::ConstPtr& projectile, const osg::Vec3f& pos,
             const osg::Quat& orient, const MWWorld::Ptr& bow, float speed, float attackStrength);
 
+        // OT3-517 (multiplayer): ANOTHER PLAYER'S SHOT, FOR THE EYE ONLY. Flies an arrow/bolt/thrown
+        // weapon (a Weapon record) or a spell bolt (a spell, or an item whose enchantment it is)
+        // from that player's puppet, as their engine launched it. A cosmetic projectile can NEVER
+        // hit: processHits drops it on contact without projectileHit or CastSpell::inflict (no
+        // damage, no effect, no OnPCHitMe, no arrow left in anyone), it is never saved, and it is
+        // removed after sCosmeticLifetime seconds whatever happens. The real hit travels on its own
+        // path (the peer's avatar / CombatSpellHit). Unknown records are ignored.
+        void launchCosmeticProjectile(const MWWorld::Ptr& caster, const ESM::RefId& projectileId,
+            const osg::Vec3f& pos, const osg::Vec3f& direction, float speed);
+        void launchCosmeticMagicBolt(
+            const ESM::RefId& spellId, const MWWorld::Ptr& caster, const osg::Vec3f& pos, const osg::Vec3f& direction);
+
         void updateCasters();
 
         void update(float dt);
@@ -95,6 +107,11 @@ namespace MWWorld
 
             int mProjectileId;
             bool mToDelete;
+
+            // OT3-517: mirrored from another player's engine; never hits, never saved (see
+            // launchCosmeticProjectile). mCosmeticTtl: seconds left before it is removed.
+            bool mCosmetic = false;
+            float mCosmeticTtl = 0.f;
         };
 
         struct MagicBoltState : public State

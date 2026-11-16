@@ -53,8 +53,7 @@ Corrections, each checked against the validator or handler named:
 - `DialogueLock` gates (reach, contention, one lock per player) and the 5 s "recently held"
   grace the M4 claims use.
 - `SelfStats.kd/blk`, `PlayerStatsDynamic.speed`.
-- `CombatProjectile` is **dead**: validated and relayed by the server, sent by no client, and
-  the client handler is an explicit no-op. `ObjectMove` C→S is dead the same way (#203).
+- `ObjectMove` C→S is dead: validated and relayed, sent by no client (#203).
 - Session tier: `CharacterCreate`/`CharacterResult`, `ProfileSetup`/`ProfileResult`,
   `SessionHello.system`, `characterId` on every auth message, `SessionWelcome.characters`
   / `characterId` / `profile`, `flags.simulated` / `flags.respawn`, disconnect codes
@@ -843,9 +842,17 @@ the owner and to observers.
 | `CombatCast` | caster→S→cell-scoped | `{spellId=string, target={playerId}\|{ref|net,cellKey}\|nil, casterId=u16, kind="spell"\|"enchant"\|"potion"}` — visual/animation mirroring only; relayed with **`fromId=u16`** added. A cast also explains the caster's next same-cell teleport (Recall, Intervention: #361) |
 | `CombatSpellHit` | caster→S→victim-owner | `{target={playerId}\|{ref|net,cellKey,epoch?}, spellId=string (net id: a spell, an enchantment, or the ITEM a scroll/cast-when-used source names), effects={{id=string, magnitude=n, duration=n, beneficial?=bool, index?=n}, …} (≤64), casterId=u16, beneficial?=bool, indexes?={n,…} (which of the record's effects hit, 0-based, < 64; absent = all), ignoreReflect?=bool (the hit is itself a reflection)}` — delivered with **`attackerId`** and the resolved `beneficial` added. Routed only when the caster's doc knows the source (spellbook or inventory; the sim peer is exempt). Rate: per CAST, not per hit (area spells send one per target): the first hit of a cast (its `CombatCast`; an item groups same-id hits within 1.5 s) takes a token from a spell bucket of 8/s burst 20, separate from melee; each further distinct target of that cast is free up to 64; a repeat target takes a token |
 
-`CombatProjectile` is **dead**: the server still validates and relays it cell-scoped with
-`fromId`, no client sends it, and `MP_CombatProjectile` is a deliberate no-op on the client
-(the attacker owns the real projectile; there is nothing to mirror). Do not build on it.
+`CombatProjectile` (OT3-517, shooter→S→the 3x3 around the shooter): `{kind="arrow"|"bolt"|"thrown"|"magic",
+recordId=string (ammo / thrown weapon, net id; not for magic) | spellId=string (magic: spell or
+enchanted item, net id), from={x,y,z} (within 1024 of the shooter's pose), dir={x,y,z} (unit, ±10%),
+speed=n (0..10000; magic: the bolt's speed factor), casterId=u16}` — the shooter's engine notes
+each launch of its own player (`mp.takeProjectileLaunches`, combat.lua `pollLaunches`). The server
+rebuilds the body (`casterId` = `fromId` = the sender, ids ≤ 64 chars, nothing else), rate-limits
+4/s burst 8 per sender (drops counted, not logged), ignores a system sender and relays through the
+interest index to humans only, never the sender. A viewer flies a COSMETIC copy from the shooter's
+player puppet (`mp.launchCosmeticProjectile`): `ProjectileManager` drops it on contact without
+`projectileHit` / `CastSpell::inflict` (no damage, no effect, no OnPCHitMe), never saves it, and
+removes it after 8 s. It decides nothing: the real hit is the peer's avatar / `CombatSpellHit`.
 
 Rules:
 - The server validates shape + plausibility only (finite, `damage.health` within a config

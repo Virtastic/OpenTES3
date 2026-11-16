@@ -3849,6 +3849,7 @@ return guard.script({
                 tickStep('actors.tick', function() actors.tick(now) end)
                 tickStep('actors.knockoutTick', actors.knockoutTick) -- OT3-451: OnKnockout for the fighters only
                 tickStep('quests.tick', function() quests.tick(now) end)
+                tickStep('combat.pollLaunches', function() combat.pollLaunches(now) end) -- OT3-517: our shots, for the others' screens
                 tickStep('av.localSummonsTick', av.localSummonsTick) -- summons spawn on the peer while it holds our cell
                 tickStep('worldmp.tick', function() worldmp.tick(now) end)
                 tickStep('mirrorDoor', function() mirrorDoor(now) end)

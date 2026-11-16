@@ -489,6 +489,14 @@ namespace MWBase
             const osg::Quat& orient, MWWorld::Ptr& bow, float speed, float attackStrength)
             = 0;
         virtual void updateProjectilesCasters() = 0;
+        /// OT3-517 (multiplayer): another player's shot, for the eye only; it can never hit
+        /// (ProjectileManager::launchCosmeticProjectile).
+        virtual void launchCosmeticProjectile(const MWWorld::Ptr& caster, const ESM::RefId& projectileId,
+            const osg::Vec3f& pos, const osg::Vec3f& direction, float speed)
+            = 0;
+        virtual void launchCosmeticMagicBolt(const ESM::RefId& spellId, const MWWorld::Ptr& caster,
+            const osg::Vec3f& pos, const osg::Vec3f& direction)
+            = 0;
 
         virtual void applyLoopingParticles(const MWWorld::Ptr& ptr) const = 0;
 

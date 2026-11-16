@@ -1,5 +1,6 @@
 #include "projectilemanager.hpp"
 
+#include <algorithm>
 #include <iomanip>
 #include <memory>
 #include <optional>
@@ -15,6 +16,7 @@
 #include <components/esm3/loadench.hpp>
 #include <components/esm3/loadmgef.hpp>
 #include <components/esm3/loadrace.hpp>
+#include <components/esm3/loadweap.hpp>
 #include <components/esm3/projectilestate.hpp>
 
 #include <components/esm/quaternion.hpp>
@@ -60,8 +62,34 @@
 #include "../mwphysics/physicssystem.hpp"
 #include "../mwphysics/projectile.hpp"
 
+#include "../mwmp/puppets.hpp"
+
 namespace
 {
+    // OT3-517: a cosmetic projectile (another player's shot) is removed after this many seconds
+    // even if it never touches anything. A real arrow lands well inside it.
+    constexpr float sCosmeticLifetime = 8.f;
+
+    // OT3-517: what the other players' engines need to fly the local player's shot.
+    const char* projectileKind(const MWWorld::ConstPtr& projectile)
+    {
+        if (projectile.getType() != ESM::Weapon::sRecordId)
+            return "thrown";
+        const int type = projectile.get<ESM::Weapon>()->mBase->mData.mType;
+        if (type == ESM::Weapon::Arrow)
+            return "arrow";
+        if (type == ESM::Weapon::Bolt)
+            return "bolt";
+        return "thrown";
+    }
+
+    void noteLocalLaunch(
+        const char* kind, const ESM::RefId& id, const osg::Vec3f& pos, const osg::Vec3f& direction, float speed)
+    {
+        MWMP::noteProjectileLaunch(kind, id.serializeText(), pos.x(), pos.y(), pos.z(), direction.x(), direction.y(),
+            direction.z(), speed);
+    }
+
     ESM::EffectList getMagicBoltData(std::vector<ESM::RefId>& projectileIDs, std::set<ESM::RefId>& sounds, float& speed,
         VFS::Path::NormalizedView& texture, std::string& sourceName, const ESM::RefId& id)
     {
@@ -359,6 +387,68 @@ namespace MWWorld
         }
         state.mProjectileId = mPhysics->addProjectile(caster, pos, model, true);
         state.mToDelete = false;
+        // OT3-517: the local player's bolt, for the other players' screens (combat.lua sends it).
+        if (MWMP::isClient() && caster == MWMechanics::getPlayer())
+            noteLocalLaunch("magic", spellId, pos, orient * osg::Vec3f(0, 1, 0), state.mSpeed);
+        mMagicBolts.push_back(std::move(state));
+    }
+
+    void ProjectileManager::launchCosmeticMagicBolt(
+        const ESM::RefId& spellId, const Ptr& caster, const osg::Vec3f& pos, const osg::Vec3f& direction)
+    {
+        if (caster.isEmpty() || !caster.isInCell() || direction.length2() <= 0)
+            return;
+        MagicBoltState state;
+        VFS::Path::NormalizedView texture;
+        try
+        {
+            // Throws on an id this engine does not know (a record only the shooter has).
+            state.mEffects = getMagicBoltData(
+                state.mIdMagic, state.mSoundIds, state.mSpeed, texture, state.mSourceName, spellId);
+        }
+        catch (const std::exception& e)
+        {
+            Log(Debug::Warning) << "Cosmetic magic bolt " << spellId << " not launched: " << e.what();
+            return;
+        }
+        if (state.mEffects.mList.empty() || state.mIdMagic.empty())
+            return;
+
+        state.mSpellId = spellId;
+        state.mCasterHandle = caster;
+        MWBase::Environment::get().getWorldModel()->registerPtr(caster);
+        state.mCaster = caster.getCellRef().getRefNum();
+        state.mCosmetic = true;
+        state.mCosmeticTtl = sCosmeticLifetime;
+
+        osg::Quat orient;
+        orient.makeRotate(osg::Vec3f(0, 1, 0), direction);
+
+        const MWWorld::ESMStore& esmStore = *MWBase::Environment::get().getESMStore();
+        MWWorld::ManualRef ref(esmStore, state.mIdMagic.at(0));
+        MWWorld::Ptr ptr = ref.getPtr();
+
+        osg::Vec4 lightDiffuseColor = getMagicBoltLightDiffuseColor(state.mEffects);
+
+        VFS::Path::Normalized model = ptr.getClass().getCorrectedModel(ptr);
+        createModel(state, model, pos, orient, true, true, lightDiffuseColor, texture);
+
+        MWBase::SoundManager* sndMgr = MWBase::Environment::get().getSoundManager();
+        for (const auto& soundid : state.mSoundIds)
+        {
+            MWBase::Sound* sound
+                = sndMgr->playSound3D(pos, soundid, 1.0f, 1.0f, MWSound::Type::Sfx, MWSound::PlayMode::Loop);
+            if (sound)
+                state.mSounds.push_back(sound);
+        }
+
+        if (state.mIdMagic.size() > 1)
+        {
+            model = Misc::ResourceHelpers::correctMeshPath(
+                esmStore.get<ESM::Weapon>().find(state.mIdMagic[1])->mModel.getNormalized());
+        }
+        state.mProjectileId = mPhysics->addProjectile(caster, pos, model, true);
+        state.mToDelete = false;
         mMagicBolts.push_back(std::move(state));
     }
 
@@ -383,6 +473,44 @@ namespace MWWorld
 
         state.mProjectileId = mPhysics->addProjectile(actor, pos, model, false);
         state.mToDelete = false;
+        // OT3-517: the local player's shot, for the other players' screens (combat.lua sends it).
+        if (MWMP::isClient() && actor == MWMechanics::getPlayer())
+            noteLocalLaunch(projectileKind(projectile), state.mIdArrow, pos, orient * osg::Vec3f(0, 1, 0), speed);
+        mProjectiles.push_back(std::move(state));
+    }
+
+    void ProjectileManager::launchCosmeticProjectile(const Ptr& caster, const ESM::RefId& projectileId,
+        const osg::Vec3f& pos, const osg::Vec3f& direction, float speed)
+    {
+        const MWWorld::ESMStore& esmStore = *MWBase::Environment::get().getESMStore();
+        if (caster.isEmpty() || !caster.isInCell() || direction.length2() <= 0
+            || esmStore.get<ESM::Weapon>().search(projectileId) == nullptr)
+            return;
+
+        osg::Quat orient;
+        orient.makeRotate(osg::Vec3f(0, 1, 0), direction);
+
+        ProjectileState state;
+        MWBase::Environment::get().getWorldModel()->registerPtr(caster);
+        state.mCaster = caster.getCellRef().getRefNum();
+        state.mBowId = projectileId; // no bow: a cosmetic shot never reaches projectileHit
+        state.mVelocity = orient * osg::Vec3f(0, 1, 0) * speed;
+        state.mIdArrow = projectileId;
+        state.mCasterHandle = caster;
+        state.mAttackStrength = 0.f;
+        state.mCosmetic = true;
+        state.mCosmeticTtl = sCosmeticLifetime;
+
+        MWWorld::ManualRef ref(esmStore, projectileId);
+        MWWorld::Ptr ptr = ref.getPtr();
+
+        const VFS::Path::Normalized model = ptr.getClass().getCorrectedModel(ptr);
+        createModel(state, model, pos, orient, false, false, osg::Vec4(0, 0, 0, 0));
+        if (!ptr.getClass().getEnchantment(ptr).empty())
+            SceneUtil::addEnchantedGlow(state.mNode, mResourceSystem, ptr.getClass().getEnchantmentColor(ptr));
+
+        state.mProjectileId = mPhysics->addProjectile(caster, pos, model, false);
+        state.mToDelete = false;
         mProjectiles.push_back(std::move(state));
     }
 
@@ -390,7 +518,15 @@ namespace MWWorld
     {
         for (auto& state : mProjectiles)
         {
+            if (state.mToDelete)
+                continue;
             state.mCasterHandle = state.getCaster();
+            // OT3-517: a cosmetic shot whose puppet is gone has nothing left to show.
+            if (state.mCosmetic && state.mCasterHandle.isEmpty())
+            {
+                cleanupProjectile(state);
+                continue;
+            }
             mPhysics->setCaster(state.mProjectileId, state.mCasterHandle);
         }
 
@@ -452,6 +588,13 @@ namespace MWWorld
             if (magicBoltState.mToDelete)
                 continue;
 
+            // OT3-517: a cosmetic bolt that never touched anything goes away on its own.
+            if (magicBoltState.mCosmetic && (magicBoltState.mCosmeticTtl -= duration) <= 0.f)
+            {
+                cleanupMagicBolt(magicBoltState);
+                continue;
+            }
+
             auto* projectile = mPhysics->getProjectile(magicBoltState.mProjectileId);
             if (!projectile->isActive())
                 continue;
@@ -504,6 +647,13 @@ namespace MWWorld
             if (projectileState.mToDelete)
                 continue;
 
+            // OT3-517: a cosmetic shot that never touched anything goes away on its own.
+            if (projectileState.mCosmetic && (projectileState.mCosmeticTtl -= duration) <= 0.f)
+            {
+                cleanupProjectile(projectileState);
+                continue;
+            }
+
             auto* projectile = mPhysics->getProjectile(projectileState.mProjectileId);
             if (!projectile->isActive())
                 continue;
@@ -544,6 +694,17 @@ namespace MWWorld
             if (projectile->isActive())
                 continue;
 
+            // OT3-517: THE SAFETY PROPERTY. Another player's mirrored shot touched something here:
+            // it stops and vanishes. Never projectileHit: no damage, no OnPCHitMe, no arrow left in
+            // the target or on the ground. That player's own engine and the peer own the real hit.
+            if (projectileState.mCosmetic)
+            {
+                if (projectile->getHitWater())
+                    mRendering->emitWaterRipple(Misc::Convert::toOsg(projectile->getHitPosition()));
+                projectileState.mToDelete = true;
+                continue;
+            }
+
             const auto target = projectile->getTarget();
             auto caster = projectileState.getCaster();
             assert(target != caster);
@@ -583,6 +744,15 @@ namespace MWWorld
             magicBoltState.mNode->setPosition(pos);
             for (const auto& sound : magicBoltState.mSounds)
                 sound->setPosition(pos);
+
+            // OT3-517: THE SAFETY PROPERTY, for spells: a mirrored bolt that touched something
+            // vanishes. Never CastSpell::inflict: no effect on anyone, no OnPCHitMe.
+            if (magicBoltState.mCosmetic)
+            {
+                if (!projectile->isActive())
+                    magicBoltState.mToDelete = true;
+                continue;
+            }
 
             const Ptr caster = magicBoltState.getCaster();
 
@@ -667,6 +837,8 @@ namespace MWWorld
     {
         for (const ProjectileState& projectile : mProjectiles)
         {
+            if (projectile.mCosmetic) // OT3-517: another player's shot is not this game's state
+                continue;
             writer.startRecord(ESM::REC_PROJ);
 
             ESM::ProjectileState state;
@@ -686,6 +858,8 @@ namespace MWWorld
 
         for (const MagicBoltState& bolt : mMagicBolts)
         {
+            if (bolt.mCosmetic)
+                continue;
             writer.startRecord(ESM::REC_MPRJ);
 
             ESM::MagicBoltState state;
@@ -808,7 +982,10 @@ namespace MWWorld
 
     size_t ProjectileManager::countSavedGameRecords() const
     {
-        return mMagicBolts.size() + mProjectiles.size();
+        // OT3-517: cosmetic shots are never written (write()), so never counted.
+        const auto real = [](const State& state) { return !state.mCosmetic; };
+        return static_cast<size_t>(std::count_if(mMagicBolts.begin(), mMagicBolts.end(), real))
+            + static_cast<size_t>(std::count_if(mProjectiles.begin(), mProjectiles.end(), real));
     }
 
     void ProjectileManager::saveLoaded(const ESM::ESMReader& reader)

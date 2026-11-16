@@ -1,6 +1,7 @@
 #ifndef OPENMW_MWMP_PUPPETS_H
 #define OPENMW_MWMP_PUPPETS_H
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -290,6 +291,24 @@ namespace MWMP
     // standing body (no knocked-down hit bonus, it can still block). Sticky until taken.
     void recordFallKnockdown();
     bool takeFallKnockdown();
+
+    /** OT3-517, CLIENT ONLY: the local player's projectile launches (arrow, bolt, thrown weapon,
+     *  spell bolt) since the last take, for the other players' screens. projectilemanager.cpp
+     *  records them; combat.lua drains them (mp.takeProjectileLaunches) and sends CombatProjectile.
+     *  mKind: "arrow" | "bolt" | "thrown" | "magic"; mId: the ammo/weapon record, or the spell (or
+     *  enchanted item) id, serialized. Bounded: past kMaxProjectileLaunches the oldest is dropped. */
+    struct ProjectileLaunch
+    {
+        std::string mKind;
+        std::string mId;
+        float mPos[3];
+        float mDir[3];
+        float mSpeed;
+    };
+    constexpr std::size_t kMaxProjectileLaunches = 16;
+    void noteProjectileLaunch(
+        std::string kind, std::string id, float px, float py, float pz, float dx, float dy, float dz, float speed);
+    std::vector<ProjectileLaunch> takeProjectileLaunches();
 
     /** A multiplayer CLIENT (a browser engine with a session URL), as opposed to the sim peer
      *  (OPENMW_MP_SYSTEM) or singleplayer (no URL). Read once: the environment never changes. */

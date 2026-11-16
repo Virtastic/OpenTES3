@@ -3158,6 +3158,20 @@ namespace MWWorld
         mProjectileManager->updateCasters();
     }
 
+    // OT3-517: no point-blank ray and no underwater projectileHit here (launchProjectile above):
+    // a cosmetic shot never hits anything, it only flies.
+    void World::launchCosmeticProjectile(const MWWorld::Ptr& caster, const ESM::RefId& projectileId,
+        const osg::Vec3f& pos, const osg::Vec3f& direction, float speed)
+    {
+        mProjectileManager->launchCosmeticProjectile(caster, projectileId, pos, direction, speed);
+    }
+
+    void World::launchCosmeticMagicBolt(
+        const ESM::RefId& spellId, const MWWorld::Ptr& caster, const osg::Vec3f& pos, const osg::Vec3f& direction)
+    {
+        mProjectileManager->launchCosmeticMagicBolt(spellId, caster, pos, direction);
+    }
+
     void World::applyLoopingParticles(const MWWorld::Ptr& ptr) const
     {
         const MWWorld::Class& cls = ptr.getClass();

@@ -585,6 +585,10 @@ namespace MWWorld
         void launchProjectile(MWWorld::Ptr& actor, MWWorld::Ptr& projectile, const osg::Vec3f& worldPos,
             const osg::Quat& orient, MWWorld::Ptr& bow, float speed, float attackStrength) override;
         void updateProjectilesCasters() override;
+        void launchCosmeticProjectile(const MWWorld::Ptr& caster, const ESM::RefId& projectileId,
+            const osg::Vec3f& pos, const osg::Vec3f& direction, float speed) override;
+        void launchCosmeticMagicBolt(const ESM::RefId& spellId, const MWWorld::Ptr& caster, const osg::Vec3f& pos,
+            const osg::Vec3f& direction) override;
 
         void applyLoopingParticles(const MWWorld::Ptr& ptr) const override;
 

@@ -5,10 +5,12 @@
 #include "puppets.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <vector>
 
 #include <osg/Vec2i>
+#include <osg/Vec3f>
 #include <filesystem>
 #include <fstream>
 
@@ -954,6 +956,63 @@ namespace MWMP
                         ptr.getClass().getCreatureStats(ptr).setLastHitObject(object);
                 },
                 "MPNotePcHit");
+        };
+        // OT3-517: the local player's projectile launches since the last call (client only; the
+        // peer and singleplayer record none). combat.lua sends each as CombatProjectile.
+        // Returns {{kind=, id=, x=, y=, z=, dx=, dy=, dz=, speed=}, ...}.
+        api["takeProjectileLaunches"] = [](sol::this_state state) {
+            sol::table out(state, sol::create);
+            int i = 1;
+            for (const ProjectileLaunch& l : takeProjectileLaunches())
+            {
+                sol::table e(state, sol::create);
+                e["kind"] = l.mKind;
+                e["id"] = l.mId;
+                e["x"] = l.mPos[0];
+                e["y"] = l.mPos[1];
+                e["z"] = l.mPos[2];
+                e["dx"] = l.mDir[0];
+                e["dy"] = l.mDir[1];
+                e["dz"] = l.mDir[2];
+                e["speed"] = l.mSpeed;
+                out[i++] = e;
+            }
+            return out;
+        };
+        // OT3-517: fly another player's shot from their PLAYER puppet, for the eye only. The
+        // projectile is COSMETIC (ProjectileManager): it never hits, inflicts, or wakes OnPCHitMe,
+        // whatever it touches. Client only, player puppets only; false = refused here.
+        api["launchCosmeticProjectile"] = [luaManager = context.mLuaManager](const sol::object& obj,
+                                              std::string_view kind, std::string_view id, float x, float y, float z,
+                                              float dx, float dy, float dz, float speed) -> bool {
+            if (!isClient() || !obj.is<MWLua::Object>() || id.empty() || id.size() > 64)
+                return false;
+            MWWorld::Ptr ptr = obj.as<MWLua::Object>().ptrOrEmpty();
+            if (ptr.isEmpty() || !ptr.isInCell() || !ptr.getClass().isActor()
+                || !isPlayerPuppet(ptr.getCellRef().getRefNum()))
+                return false;
+            for (const float v : { x, y, z, dx, dy, dz, speed })
+                if (!std::isfinite(v))
+                    return false;
+            const osg::Vec3f pos(x, y, z);
+            osg::Vec3f dir(dx, dy, dz);
+            if (speed < 0.f || speed > 10000.f || dir.length2() < 0.25f)
+                return false;
+            dir.normalize();
+            const bool magic = kind == "magic";
+            if (!magic && kind != "arrow" && kind != "bolt" && kind != "thrown")
+                return false;
+            const ESM::RefId ref = ESM::RefId::deserializeText(id);
+            luaManager->addAction(
+                [ptr, ref, pos, dir, speed, magic] {
+                    MWBase::World* world = MWBase::Environment::get().getWorld();
+                    if (magic)
+                        world->launchCosmeticMagicBolt(ref, ptr, pos, dir);
+                    else
+                        world->launchCosmeticProjectile(ptr, ref, pos, dir, speed);
+                },
+                "MPCosmeticProjectile");
+            return true;
         };
         // Drain the harmful magic effects the engine declined to apply to THIS actor, so its
         // puppet script can forward them to whoever owns it. Per-object on purpose: the puppet

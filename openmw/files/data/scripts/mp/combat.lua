@@ -465,10 +465,101 @@ combat.handlers.MP_CombatCast = function(data)
     end
 end
 
--- Cosmetic only, and deliberately NOT implemented: spawning a mirrored projectile costs a
--- world object per shot for a visual that is already implied by the cast animation and the
--- resulting CombatHit. Recorded here so the message is knowingly ignored rather than lost.
-combat.handlers.MP_CombatProjectile = function() end
+-- OT3-517: ANOTHER PLAYER'S SHOT IN FLIGHT. Arrows, bolts, thrown weapons and spell bolts used
+-- to be invisible on everyone else's screen: the puppet drew the bow and nothing flew. The engine
+-- notes each launch of OUR player (projectilemanager.cpp); this drains them and sends
+-- CombatProjectile (server/src/core/combat.ts projectile(): interest-scoped, rate-limited,
+-- bounded). A viewer flies a COSMETIC copy from our puppet: ProjectileManager drops it on contact
+-- without projectileHit or inflict, so it can never damage, apply an effect or wake OnPCHitMe.
+-- The real hit is untouched (the peer's avatar / CombatSpellHit).
+local LAUNCH_KINDS = { arrow = true, bolt = true, thrown = true, magic = true }
+local LAUNCH_PER_SEC, LAUNCH_BURST = 4, 8 -- the server's bucket; sending past it only gets dropped
+local MAX_LAUNCH_SPEED = 10000
+local MAX_LAUNCH_ID = 64
+local LAUNCH_FROM_RANGE = 1024 -- the shot leaves the shooter's hand: farther is not their shot
+local launchOut = { tokens = LAUNCH_BURST, at = nil }
+local launchIn = {} -- [fromId] = { tokens, at }: the same bucket per shooter, receiving side
+local launchInCount = 0
+local launchSent, launchFlown = 0, 0 -- page mirrors (projSent / projFlown) for the scenarios
+local function takeToken(b, now)
+    if b.at then b.tokens = math.min(LAUNCH_BURST, b.tokens + (now - b.at) * LAUNCH_PER_SEC) end
+    b.at = now
+    if b.tokens < 1 then return false end
+    b.tokens = b.tokens - 1
+    return true
+end
+local function finiteNum(v)
+    return type(v) == 'number' and v == v and v > -math.huge and v < math.huge
+end
+local function wireVec(t)
+    if type(t) ~= 'table' or not finiteNum(t.x) or not finiteNum(t.y) or not finiteNum(t.z) then return nil end
+    return t
+end
+
+-- Our player's launches since the last frame -> CombatProjectile (global onUpdate, Joined).
+function combat.pollLaunches(now)
+    local okT, list = pcall(mp.takeProjectileLaunches)
+    if not okT or type(list) ~= 'table' then return end
+    local id = deps and deps.ownIdFn()
+    if not id then return end
+    for _, l in ipairs(list) do
+        if LAUNCH_KINDS[l.kind] and type(l.id) == 'string' and l.id ~= '' and finiteNum(l.speed)
+            and takeToken(launchOut, now) then
+            local body = {
+                kind = l.kind,
+                from = { x = l.x, y = l.y, z = l.z },
+                dir = { x = l.dx, y = l.dy, z = l.dz },
+                speed = math.max(0, math.min(MAX_LAUNCH_SPEED, l.speed)),
+                casterId = id,
+            }
+            -- NET id, like a cast's: a spellmaker spell or a custom weapon has a different local
+            -- id on every engine.
+            if l.kind == 'magic' then body.spellId = worldmp.toNet(l.id) else body.recordId = worldmp.toNet(l.id) end
+            mp.sendEvent('CombatProjectile', body)
+            launchSent = launchSent + 1
+            pcall(mp.set, 'projSent', tostring(launchSent))
+        end
+    end
+end
+
+-- A friend's shot: fly it from THEIR puppet, found by the server's fromId (never the body's
+-- casterId). Everything is checked again here; the engine binding checks it a third time.
+combat.handlers.MP_CombatProjectile = function(data)
+    if type(data) ~= 'table' or not LAUNCH_KINDS[data.kind] or mp.isSystem() then return end
+    local from, dir = wireVec(data.from), wireVec(data.dir)
+    local speed = data.speed
+    local netId = data.recordId
+    if data.kind == 'magic' then netId = data.spellId end -- not `and/or`: a nil spellId must not fall back
+    if not from or not dir or not finiteNum(speed) or speed < 0 or speed > MAX_LAUNCH_SPEED
+        or type(netId) ~= 'string' or netId == '' or #netId > MAX_LAUNCH_ID then
+        return
+    end
+    local fromId = tonumber(data.fromId)
+    local caster = fromId and deps and deps.puppetObjOf(fromId)
+    if not caster then return end
+    local okV, valid = pcall(function() return caster:isValid() end)
+    if not okV or not valid then return end
+    local okP, p = pcall(function() return caster.position end)
+    if okP and p then
+        local ddx, ddy, ddz = from.x - p.x, from.y - p.y, from.z - p.z
+        if ddx * ddx + ddy * ddy + ddz * ddz > LAUNCH_FROM_RANGE * LAUNCH_FROM_RANGE then return end
+    end
+    local key = string.format('%.0f', fromId)
+    if not launchIn[key] then
+        launchInCount = launchInCount + 1
+        if launchInCount > 256 then launchIn, launchInCount = {}, 1 end -- ids come and go; keep it bounded
+        launchIn[key] = { tokens = LAUNCH_BURST, at = nil }
+    end
+    if not takeToken(launchIn[key], core.getRealTime()) then return end
+    local ok, err = pcall(mp.launchCosmeticProjectile, caster, data.kind, worldmp.toLocal(netId),
+        from.x, from.y, from.z, dir.x, dir.y, dir.z, speed)
+    if not ok then print('[mp] combat: cosmetic projectile failed: ' .. tostring(err)) return end
+    if err == true then
+        launchFlown = launchFlown + 1
+        pcall(mp.set, 'projFlown', tostring(launchFlown))
+        pcall(mp.set, 'projFlownLast', data.kind .. ':' .. netId .. ':' .. string.format('%.0f', fromId))
+    end
+end
 
 -- OT3-164. Server truth every 2 s; the avatar map rides it to companion.lua's melee veto.
 -- OT3-278: ONE KEY FOR A PLAYER ID ON BOTH INTERPRETERS. tostring(5.0) is "5.0" under Lua 5.4
