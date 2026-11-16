@@ -66,3 +66,20 @@ test('WG9: wg_shadows.hpp mirrors the web stabilisation still in mwshadowtechniq
   // The stabilisation stays renderer-independent: no WebGPU guard around it in the engine.
   assert.doesNotMatch(src, /OMW_WEBGPU/);
 });
+
+const PINGPONG = join(ROOT, 'openmw', 'apps', 'openmw', 'mwrender', 'pingpongcanvas.cpp');
+test('WG10: wg_post.hpp plans the same ping-pong as pingpongcanvas.cpp, and WebGL2 keeps single-sample under post', existsSync(PINGPONG) ? opts : { skip: 'openmw/ is not present' }, () => {
+  const src = readFileSync(PINGPONG, 'utf8');
+  const hpp = readFileSync(join(DIR, 'wg_post.hpp'), 'utf8');
+  // The selection the plan mirrors: the buffers table, the resolve rule, the two rotations.
+  assert.match(src, /\{ GL_COLOR_ATTACHMENT1_EXT, GL_COLOR_ATTACHMENT2_EXT \},\s*\{ GL_COLOR_ATTACHMENT0_EXT, GL_COLOR_ATTACHMENT2_EXT \},\s*\{ GL_COLOR_ATTACHMENT0_EXT, GL_COLOR_ATTACHMENT1_EXT \}/);
+  assert.match(src, /else if \(pass\.mResolve && index == filtered\.back\(\)\)/);
+  assert.match(src, /lastDraw = buffer\[0\];\s*lastShader = buffer\[0\];[\s\S]{0,200}buffer = buffers\[lastShader - GL_COLOR_ATTACHMENT0_EXT\];/);
+  assert.match(src, /lastDraw = buffer\[0\];\s*std::swap\(buffer\[0\], buffer\[1\]\);/);
+  assert.match(hpp, /buffers = \{ \{ \{ 1, 2 \}, \{ 0, 2 \}, \{ 0, 1 \} \} \};/);
+  assert.match(hpp, /buffer = buffers\[lastShader\];/);
+  assert.match(hpp, /std::swap\(buffer\[0\], buffer\[1\]\);/);
+  // WebGL2's rule that the plan reproduces for Renderer::WebGL2.
+  const pp = readFileSync(join(ROOT, 'openmw', 'apps', 'openmw', 'mwrender', 'postprocessor.cpp'), 'utf8');
+  assert.match(pp, /#ifdef __EMSCRIPTEN__[\s\S]{0,900}const int effectiveSamples = 1;/);
+});

@@ -31,7 +31,7 @@ The rules this work keeps:
 | OT3-249 | WG7 sky/weather | planned | below |
 | OT3-250 | WG8 water | planned | below |
 | OT3-251 | WG9 shadows | **helpers written, unbaked; call sites wait for WG6** | `wasm-build/webgpu/wg_shadows.{hpp,cpp}`, host test `webgpu/test/wg_shadows_test.cpp` |
-| OT3-252 | WG10 post-processing | planned | below |
+| OT3-252 | WG10 post-processing | **targets/plan/MSAA written, unbaked; omwfx needs WG5, recording WG6** | `wasm-build/webgpu/wg_post.{hpp,cpp}`, host test `webgpu/test/wg_post_test.cpp` |
 | OT3-253 | WG11 GUI and maps | planned | below |
 | OT3-254 | WG12 readback | planned | below |
 | OT3-255 | WG13 selection/fallback/device loss | **done** (unit-tested; needs a browser run) | `play/index.html` `/*RENDERER*/`, `/*RENDERER_BOOT*/`; `server/test/renderer-select.test.ts` |
@@ -339,15 +339,34 @@ on camera turn (s11/s172 screenshots), and the memory line.
 
 ### WG10 (OT3-252) post-processing
 
-1. Ping-pong canvas (`pingpongcanvas.cpp:319`, `pingpongcull.cpp`) on WebGPU render targets.
-2. MSAA under post on WebGPU only: multisampled colour+depth, resolve colour via
-   `resolveTarget`, resolve depth with a small shader pass (WebGPU can sample multisampled depth);
-   lift the `renderingmanager.cpp:1462` rule for WebGPU only.
-3. Normals MRT (`postprocessor.cpp:208`): a second colour attachment on WebGPU.
-4. Gamma pass (`postprocessor.cpp:512`): use an `-srgb` view format where the swapchain allows,
-   else keep the pass.
-5. omwfx through WG5 (see there); HUD toggles recompile through the pipeline cache.
-(Note: the separate WebGL2 "MSAA under post" refile, OT3-260, is cancelled.)
+**Written (2026-11-16, unbaked):** `wasm-build/webgpu/wg_post.hpp` (pure, host-tested) and
+`wg_post.cpp` (WebGPU objects, syntax-checked against webgpu-headers only).
+
+1. **Ping-pong** (`planPingPong`): restates `pingpongcanvas.cpp` (three FBOs, the `buffers` table,
+   lastDraw/lastShader, the last technique's resolve pass to the canvas, render-target passes to
+   their own target), pinned by `server/test/webgpu-logic.test.ts`. WebGPU forbids a pass sampling
+   its own attachment; the host test runs ~2,300 chain shapes and finds no pass that does. The
+   EMSCRIPTEN viewport fix (:319) is not needed on WebGPU: each pass is its own render pass and
+   the viewport defaults to its attachment's size.
+2. **MSAA under post** (`planMsaa`): WebGL2 keeps single-sample under post (the plan reproduces
+   it; the test pins the `effectiveSamples = 1` line). WebGPU: any `antialiasing` > 1 becomes 4x
+   (WebGPU core has 1 and 4 only); colour and normals resolve in the scene pass through
+   `resolveTarget`; depth resolves in `encodeDepthResolve` (a fullscreen pass reading
+   `texture_depth_multisampled_2d`, writing `frag_depth`, keeping the nearest sample: max under
+   the reversed-Z scene of WG9). `renderingmanager.cpp:1462` (the dropdown drives SSAA on web)
+   is engine code and still to change for WebGPU, with the WG6 runtime switch.
+3. **Normals**: available on WebGPU (`MsaaPlan::normalsTarget` when post is on and a technique
+   asks): the WebGL2 reason it is off (indexed blend on an unattached draw buffer) does not exist
+   with per-target pipeline blend state.
+4. **Gamma** (`postprocessor.cpp:512`): decided to keep the `adjustments` uGamma pass on WebGPU
+   and NOT use an `-srgb` surface view: the GL path writes non-linear values to a non-sRGB
+   framebuffer, so an sRGB view would change the look.
+
+**Left:** omwfx compile to WGSL (`fx/pass.cpp` output through the WG5 bake, the four shipped
+techniques), the pipeline cache that keeps HUD toggles live (WG6; a toggle only changes the plan),
+calling `createPostTargets` / `sceneAttachments` / `encodeDepthResolve` from PostProcessor and
+PingPongCanvas on the WebGPU path (WG6), and on a bake: the four techniques match WebGL2,
+MSAA + post together, HUD toggle without reload.
 
 ### WG11 (OT3-253) GUI and maps
 
