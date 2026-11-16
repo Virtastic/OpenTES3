@@ -58,7 +58,7 @@ node "$T/gen-content-table.mjs" --out "$OUT/content-table.json" --content-list "
 node "$T/door-links.mjs" --out "$OUT/door-links.json" --content-list "$L" --encoding "$ENC"
 # OT3-534: interior water levels, so a respawn point is never under water (optional for the server).
 node "$T/cell-water.mjs" --out "$OUT/cell-water.json" --content-list "$L" --encoding "$ENC"
-for f in phase-cells.json phase-quests.json phase-stages.json phase-refs.json phase-ref-effects.json phase-locks.json script-classes.json story-kills.json phase-load-order.json content-table.json door-links.json cell-water.json; do
+for f in phase-cells.json phase-quests.json phase-stages.json phase-refs.json phase-ref-effects.json phase-locks.json script-classes.json story-kills.json phase-load-order.json content-table.json door-links.json cell-water.json evidence-chests.json; do
   [ -s "$OUT/$f" ] || { echo "tables: $f missing after the build" >&2; exit 1; }
 done
 node "$T/tables-stamp.mjs" --out "$OUT" --build-id "$BUILD_ID" --content-list "$L" --encoding "$ENC"
