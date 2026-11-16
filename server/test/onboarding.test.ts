@@ -34,6 +34,11 @@ test('ProfileSetup: validates, stores, and makes the username the display name',
   r = await c.waitJson('ProfileResult');
   assert.deepEqual([r['ok'], r['error']], [false, 'reserved-word']);
 
+  // OT3-675: the product's own name is reserved like staff words.
+  profile(c, 'alice@example.com', 'OpenTES3');
+  r = await c.waitJson('ProfileResult');
+  assert.deepEqual([r['ok'], r['error']], [false, 'reserved-word']);
+
   profile(c, 'alice@example.com', 'AliceTheBrave', true);
   r = await c.waitJson('ProfileResult');
   assert.equal(r['ok'], true);

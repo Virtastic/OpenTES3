@@ -126,6 +126,7 @@ const USERNAME_RE = /^[A-Za-z0-9]{3,20}$/; // letters and numbers only — the p
 const USERNAME_BLOCKLIST = new Set([
   'admin', 'administrator', 'moderator', 'mod', 'staff', 'gm', 'gamemaster',
   'system', 'server', 'owner', 'operator', 'support', 'virtastic', 'openmw',
+  'opentes3', 'opentes', // OT3-675: the product's own name, so nobody plays as "OpenTES3"
 ]);
 // Character names (OT3-32): what other players read over a head on the one public world. Words
 // of letters joined by single spaces, apostrophes or hyphens ("M'aiq", "Jo-Ann Telvanni"),

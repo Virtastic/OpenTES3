@@ -108,8 +108,11 @@ export default async function run(ctx) {
   // the barrel's state in containerItems too, and "the first container with items" picked the
   // barrel's shirt ("barter:buy: common_shirt_05 is not in the stock", bake-9 sweep).
   const keysOf = async (c) => Object.keys(JSON.parse(await c.eval('window.omw.state.containerItems||"{}"')));
+  // Both baselines BEFORE either barters: A's trade relays the merchant's row to B, so a baseline
+  // taken at B's own turn already holds it and nothing "appears" for B (bake-9 rerun).
+  const hadBy = new Map([[a, await keysOf(a)], [b, await keysOf(b)]]);
   for (const c of [a, b]) {
-    const had = await keysOf(c);
+    const had = hadBy.get(c);
     await c.cmd(`barter:open:${npc}`);
     await c.waitFor('(window.omw.state.barterGold||"") !== ""', STEP, `${c.name} opened a barter window`);
     await c.waitFor(`Object.keys(JSON.parse(window.omw.state.containerItems||"{}")).some(function (k) { return ${JSON.stringify(had)}.indexOf(k) < 0; })`, STEP,
