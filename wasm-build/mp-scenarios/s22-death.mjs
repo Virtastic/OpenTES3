@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s22 (M2): death -> respawn. A DROWNS (a real cause, on the peer-ruled body: the avatar's
 // breath runs out on the peer, its bars hit zero, the owner is killed by the report); the
 // death edge sends PlayerStatsDynamic+PlayerDeath, the server's respawn plugin answers

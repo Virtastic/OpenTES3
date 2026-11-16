@@ -1,4 +1,4 @@
-// Added by Virtastic (https://virtastic.app) for the OpenMW-Web port, 2026.
+// Added by Virtastic (https://virtastic.app) for OpenTES3, 2026.
 // See WASM_ADAPTATIONS.md at the repository root for details.
 #include "websocket.hpp"
 

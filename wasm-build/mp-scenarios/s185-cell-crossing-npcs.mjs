@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s185: WALKING INTO THE NEXT CELL, THE NPCS STAY WHERE THEY ARE. Prod telemetry (1.5.2, 9
 // sessions, 435 windows) put NPCs a median 6 u from the path the server sent, with every window
 // over 60 u the FIRST one after entering a cell (-2,-9 -> -3,-9: npcPath p50 752 u, n=4). This

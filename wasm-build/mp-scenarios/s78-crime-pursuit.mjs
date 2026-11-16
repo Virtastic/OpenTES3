@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s78 (Phase 2 engine generalisation): A WANTED PLAYER IS PURSUED.
 //
 // Engine code that reacts to "the player" calls getPlayer(), and on the SIM PEER that is the

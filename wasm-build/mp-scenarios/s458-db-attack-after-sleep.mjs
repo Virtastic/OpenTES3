@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s458: THE DARK BROTHERHOOD ATTACK AFTER A REAL SLEEP IS THE SLEEPER'S ALONE. Ticket OT3-439
 // ("Dark Brotherhood attack after sleeping, private to the sleeper per OT3-344"). Morrowind's
 // dbattackScript (Tribunal's assassins; Morrowind.esm carries it) tests GetPCSleep, rolls

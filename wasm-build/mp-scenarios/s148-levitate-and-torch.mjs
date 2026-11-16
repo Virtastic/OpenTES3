@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s148: LEVITATE AND LIGHT A TORCH -- two things a player does to their own body that the
 // other screen must respect. Levitation is the sharpest test of the effect mirror: the peer
 // rules the body, and if the avatar is not levitating too, reconciliation drags the floating

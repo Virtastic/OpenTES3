@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-# SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+# SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 #
 # OT3-278: build the two PRODUCTION images locally and verify them without running the game.
 #

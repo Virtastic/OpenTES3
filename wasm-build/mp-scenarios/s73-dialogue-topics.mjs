@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s73: a dialogue topic one player learns stays THAT player's (OT3-51, rewritten).
 //
 // v1 relayed topics because the journal was shared. Since OT3-51 the journal, the globals and

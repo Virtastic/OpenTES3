@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s429: TWO CHARACTERS, ONE QUEST ITEM. Each finds their own copy in the same chest and on the
 // same body. Ticket OT3-158 (journey scenarios); audit findings OT3-337 (a co-fighter never gets
 // Sunder) and OT3-338 (a proof item on a body cannot be looted by the second player); the

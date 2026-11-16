@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s166: A FAR CREATURE CHASES. Every AI walk on the peer (wander, chase, pursue, follow,
 // escort, travel, cast) goes through AiPackage::pathTo, whose "near an inactive cell" gate
 // converted the actor's position into the PEER'S OWN DUMMY's cell frame and zeroed the

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s144: A HELPER HEALS A FRIEND. The whole point of jumping into someone's game is to help,
 // and the plainest help is a heal. But Restore Health cast at another player's puppet was
 // applied LOCALLY on the caster's screen (spelleffects.cpp) and reverted on the wounded

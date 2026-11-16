@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s126: THE GUARD CATCHES YOU. s78 proves a guard the peer simulates pursues a wanted avatar.
 // This is what happens when it gets there: on the peer a guard reaching an avatar cannot open
 // a dialogue nobody is there to see, so the engine records the reach (mwmp/puppets.hpp

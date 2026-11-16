@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s312 (OT3-294 resume): A DROP WHILE DOWNED DOES NOT COST THE REVIVE. [rules] downed = true.
 //   B downs A. A's transport drops (the `netdrop` test hook: a wifi blip, the page stays) and
 //   the client's own redial resumes on the parked token as a NEW player id. The server parked

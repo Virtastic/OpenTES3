@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s32 (M3): rotating doors + locks over CONTENT refs (the demo Village's WhiteFortDoor*
 // instances — this exercises the RefNum ref path end to end: GObject -> LSER 'o' ->
 // server refKey -> relayed 'o' -> GObject on the peer).

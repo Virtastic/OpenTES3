@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s124: "I'LL MEET YOU THERE" -- A DIALOGUE SENDS AN NPC WALKING. "AITravel x y z" on
 // Goodbye is how Morrowind moves quest NPCs: the guide leaves for the shrine, the informant
 // heads for the docks. It runs on the talking player's client (AI off there), so

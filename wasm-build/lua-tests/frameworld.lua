@@ -1,5 +1,5 @@
 -- Copyright (C) 2025-2026 Virtastic - https://virtastic.app
--- SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+-- SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 --
 -- A stub world whose inventories change the way the ENGINE's do (mwlua/objectbindings.cpp):
 --   * remove(n) and the source side of split(n)/moveInto() change counts at once;

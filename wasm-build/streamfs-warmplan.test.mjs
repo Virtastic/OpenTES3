@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-57: the background warm-up no longer fills whole archives; music and voice are opt-in.
 // Runs StreamFS.warmPlan out of the real play/streamfs.js.   node wasm-build/streamfs-warmplan.test.mjs
 import assert from 'node:assert/strict';

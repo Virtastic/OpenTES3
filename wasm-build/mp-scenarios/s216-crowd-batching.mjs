@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s216: THE CROWD RULE BATCHES POSES PAST 12 NEAR OBSERVERS (OT3-280, core/movement.ts
 // relayCrowdThreshold). A variant of s42: two retail browsers plus protocol bots (bots/soak.ts
 // --attach --onecell) in one cell, so every sender has more than 12 near-tier observers.

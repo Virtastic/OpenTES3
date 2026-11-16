@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s189: A DOOR THAT DOES NOT TAKE YOU ANYWHERE SHOWS NO LOADING SCREEN; ONE THAT DOES, DOES.
 // Player report 2026-10-15: "when we open doors and they are locked or do not actually load us
 // to another area it sometimes shows the loading screen and goes back". The overlay goes up on

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s42 (Phase D): CROWDED CELL. Every real browser client the machine can host, plus a wave
 // of protocol bots, all in ONE retail cell — the case the spread-across-cells soak never
 // touches and the one this project's inherited TES3MP design is weakest at (one client

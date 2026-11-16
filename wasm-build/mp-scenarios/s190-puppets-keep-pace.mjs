@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s190: A WALKING CREATURE KEEPS PACE WITHOUT TELEPORTING. Prod 2026-10-16: an enemy "teleports
 // around" in a fight. Traced (s990 diagnostic): a mudcrab the server walked at 34 u/s was drawn
 // here at 23 u/s, fell 130-170 u behind, and puppet.lua's far-gap snap teleported it forward

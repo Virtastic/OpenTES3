@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s215: WITH SCRIPT CLASSES ON, NO SCRIPT RUNS THAT THE TABLE DOES NOT CLASSIFY, ACROSS A WALK
 // THROUGH SEVERAL CELLS (OT3-282, OT3-95). Every engine prints "[mp] UNCLASSIFIED SCRIPT <id>"
 // once per id the shipped table does not name (quests.lua reportUnclassifiedScripts), and the

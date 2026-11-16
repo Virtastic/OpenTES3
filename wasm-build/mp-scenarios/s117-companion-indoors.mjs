@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s117: A COMPANION COMES INDOORS WITH YOU, AND YOUR FRIEND FINDS YOU BOTH THERE. The engine
 // carries a follower through a load door only when it follows a PLAYER; on the peer the target
 // is an avatar, so global.lua's MP_PlayerCellChange moves followers along with the avatar.

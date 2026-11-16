@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s176: THE INVITE LINK, THROUGH THE FRONT DOOR, THROUGH A REAL SSO ROUND TRIP.
 //
 // OT3-700 (restored; OT3-40 had removed it with the invite code): the SERVER generates the code

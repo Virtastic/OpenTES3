@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s593: A COMPANION ITS LEADER BEAT INTO A FIGHT STOPS FOLLOWING, IN EVERY PHASE (OT3-563).
 //
 // A leader's first three blows on their own companion are vanilla's friendly hits (OT3-551,

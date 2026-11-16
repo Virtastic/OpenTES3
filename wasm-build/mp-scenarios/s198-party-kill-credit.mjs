@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s198: A MIXED-LEVEL PARTY KILLS SOMETHING AND EVERYONE IS PAID (OT3-82, OT3-90, OT3-91; gate
 // module 12, QA-PLAYTEST-V2 section 1 "Quest credit"). Three characters in one party:
 //   A  level 1, on the quest at stage 10 (the writer)

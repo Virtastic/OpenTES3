@@ -1,6 +1,6 @@
 #!/bin/sh
 # Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-# SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+# SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 # OT3-304: the hourly OFF-BOX backup, run by root's cron ON THE GAME HOST (docs/RELEASE-2026-11-17.md
 # section 9.2). The peer image has no rclone, so `backup-sqlite.mjs --ship` (which runs inside the
 # container) cannot ship; this takes the snapshot in the container and ships it from the host with

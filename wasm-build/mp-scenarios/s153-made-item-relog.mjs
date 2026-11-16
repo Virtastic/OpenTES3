@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s153: WHAT YOU MADE COMES BACK WHEN YOU DO. A brewed potion or a self-enchanted ring is a
 // player-made record, a `Generated:` id that means nothing to the next engine. Equipment and
 // the spellbook already travel by the server's record id; the inventory declaration went out

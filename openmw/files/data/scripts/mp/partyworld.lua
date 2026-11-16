@@ -1,5 +1,5 @@
 -- Copyright (C) 2025-2026 Virtastic - https://virtastic.app
--- SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+-- SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 -- OT3-273 (client pass): WHOSE STORY THIS PLAYER IS IN, for the page. PLAYER context.
 --
 -- The server decides whose world a party member sees (server/src/phase/partyphase.ts) and says

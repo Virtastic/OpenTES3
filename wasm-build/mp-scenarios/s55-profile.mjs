@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s55: the handle picker. [login] requireProfile refuses SessionReady until email+username
 // are set, and holds the session open so the client can answer. Nothing ever asked the
 // player, so the flag was unusable — and while it was off, player.name fell back to the

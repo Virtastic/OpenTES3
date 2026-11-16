@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // TEST MODS FOR SINGLE PLAYER (OT3-293, s303), built here at run time, in memory, from
 // scratch. Nothing in them comes from any game's data: every record is new, every id is
 // s303_*, and no record refers to anything that ships in the demo or in retail Morrowind.

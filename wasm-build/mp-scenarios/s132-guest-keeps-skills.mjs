@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s132: WHAT YOU LEARN STICKS. Morrowind progression is use-based; a player who swung a sword
 // all evening must find Long Blade higher on THEIR character after a relog (skills, attributes,
 // level and inventory write to the player's own charId). v1 phrased this as a guest taking the

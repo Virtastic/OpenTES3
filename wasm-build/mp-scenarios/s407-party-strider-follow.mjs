@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s407: THE PARTY TAKES THE SILT STRIDER (OT3-434, OT3-79; the audit's missing scenario 8,
 // finding PJ7; package N03). s181 sends ONE player through the Travel window. What a party does
 // had no scenario at all: the leader travels, the server offers every member standing there to

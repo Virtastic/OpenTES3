@@ -1,6 +1,6 @@
 # Changelog
 
-Notable changes to OpenMW-Web. Dates are release dates, newest first.
+Notable changes to OpenTES3 (named OpenMW-Web before 2.0). Dates are release dates, newest first.
 
 ## 2.0 (OpenTES3), 2026-11-17
 

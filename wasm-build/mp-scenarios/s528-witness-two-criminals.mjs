@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s528: ONE WITNESS, TWO CRIMINALS, ONE FINE PAID (OT3-504 crime #9).
 //
 // Vanilla keeps ONE crime id (and one crime disposition change) on a witness's NpcStats, which is

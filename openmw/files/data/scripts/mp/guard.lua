@@ -1,5 +1,5 @@
 -- Copyright (C) 2025-2026 Virtastic - https://virtastic.app
--- SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+-- SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 --
 -- OT3-278: ONE WAY TO ISOLATE A STEP, A HANDLER OR A BATCH ENTRY (every context: global, player,
 -- local). The engine catches a throw from a handler and logs it, but the rest of that call is

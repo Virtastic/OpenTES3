@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s160: A DROPPED ITEM IS THE ITEM, NOT ITS RECORD. A placement carried the record and the
 // count, so a friend picked up a pristine copy of what was dropped: a worn cuirass came back
 // new, a half-charged ring dropped and picked up was a free recharge. The item's own state

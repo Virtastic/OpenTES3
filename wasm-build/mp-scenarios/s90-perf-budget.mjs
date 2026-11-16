@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s90 (perf): record the boot timeline, the frame-phase split and the GL call count on a fixed
 // route, and fail if they regress against a checked-in baseline.
 //

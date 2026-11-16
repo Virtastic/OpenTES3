@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s107: RUNTIME-SPAWNED ACTORS ARE ONE CREATURE, NOT TWO.
 //
 // Levelled-list creatures (most of what you meet outdoors), PlaceAtPC/PlaceAtMe spawns and

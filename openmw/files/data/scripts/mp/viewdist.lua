@@ -1,5 +1,5 @@
 -- Copyright (C) 2025-2026 Virtastic - https://virtastic.app
--- SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+-- SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 --
 -- DYNAMIC VIEW DISTANCE (OT3-212): view distance follows the frame time, capped by the quality
 -- tier's value (the engine's "viewing distance" setting, which play/index.html writes per tier).

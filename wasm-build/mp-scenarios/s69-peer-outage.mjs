@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s69 (Phase 3 policy): A PEER OUTAGE IS DEGRADED MOVEMENT, NOT A FROZEN WORLD.
 //
 // Under input authority a peer crash would mean nobody can move -- unless the server falls

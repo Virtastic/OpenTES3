@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s436: TWO FRIENDS JOIN THE FIGHTERS GUILD TOGETHER and take the same first contract. One
 // finishes it and is promoted; the other's contract and rank do not move; a relog keeps both.
 // Ticket OT3-158 (audit player-journey-and-test-coverage.md, missing scenario #10); OT3-51

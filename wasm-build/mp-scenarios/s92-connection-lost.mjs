@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s92: the server dies mid-session (SIGKILL — no SessionDisconnect, no clean shutdown).
 // The joined player must get an in-game "connection lost" notice (screen message + chat
 // history); the DOM banner is reserved for never-joined failures, so it must NOT appear.

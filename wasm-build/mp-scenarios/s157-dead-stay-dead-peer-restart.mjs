@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s157: THE DEAD STAY DEAD ACROSS A PEER RESTART. The server records every death in the cell
 // doc and sends the list with the cell state -- and two things swallowed it. The client
 // indexed its puppets by the WIRE key ("c:<idx>:<file>") while the table is keyed by the

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s472: AN INN ROOM LASTS ONE PERSONAL DAY (OT3-153). Vanilla rents a room through the publican's
 // "Beds" topic: the result runs `set rent to 1` on the publican, and its local script
 // (Pub_Balmora_Eight for Dulnea Ralaal, Balmora's Eight Plates) stamps Day and Month into its own

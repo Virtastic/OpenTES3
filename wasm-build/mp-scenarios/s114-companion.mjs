@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s114: A COMPANION FOLLOWS YOU, ON EVERYONE'S SCREEN. Recruiting is a dialogue result that
 // runs on the recruiting player's own client, whose copy of the NPC is a puppet with its AI
 // off. So the fact is born on a non-holder: companion.lua on that puppet notices the Follow

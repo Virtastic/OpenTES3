@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s330: ONE PvP RULE FOR WEAPONS. The peer resolves a player's sword blow on another player
 // natively, and used to check only rules.pvp: with pvp on anyone could cut anyone, and a duel
 // was never what let a blow through. The server now pushes the pvp plugin's own answer per pair

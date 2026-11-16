@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s163: A LOCKPICK WEARS OUT (backlog 233). Lockpick/probe/repair uses and torch burn happen
 // on the client only -- the avatar on the peer never picks a lock -- so the raise-only rule
 // refused the client's drop and the avatar's untouched copy refilled it on every report

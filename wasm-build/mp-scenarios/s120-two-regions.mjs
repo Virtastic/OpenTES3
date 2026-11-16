@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s120: TWO PLAYERS, TWO PLACES, ONE PEER. Friends do not stay in one cell. The world peer
 // simulates every occupied cell through its anchor list (MP_SimAnchors; the engine's 7168-unit
 // processing clamp is lifted per anchor), so A fighting in Seyda Neen and B fighting two cells

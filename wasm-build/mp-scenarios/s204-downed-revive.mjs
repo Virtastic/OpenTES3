@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s204 (OT3-294): DOWNED, AND HELD BACK UP. [rules] downed = true.
 //   (a) B's blow takes A to zero: A is downed (overlay, bleed ring), not respawned. B walks up
 //       and HOLDS Activate (real Space key) on the body for the full hold: A stands up where they

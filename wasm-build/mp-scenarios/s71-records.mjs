@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s71 (M7): custom records resolve across clients (PROTOCOL.md §M7 RecordCreate /
 // RecordCreateAck / RecordsSync). This is the fix for a REAL M3 defect: a player-made
 // item's record id is minted per-client ("Generated:0x<n>"), so a peer resolving the raw

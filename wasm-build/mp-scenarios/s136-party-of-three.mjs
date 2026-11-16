@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s136: THREE PLAYERS IN ONE WORLD. Every earlier two-player scenario has exactly one pair. A
 // real evening is three: everyone sees everyone (three names on every screen), one player's
 // chat reaches BOTH others, two of them trade inside the world (drop + pickup, the sanctioned

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s455: THE MOURNHOLD TRIP, TWO PLAYERS. Ticket OT3-439 ("Mournhold trip (Tribunal teleport)").
 // Tribunal's way to Mournhold is not a strider: Asciene Rane in Ebonheart's Grand Council
 // Chambers answers the topic "transport to Mournhold", and her result runs MHTransportScript,

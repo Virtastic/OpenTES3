@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 //
 // The entry points of the WG9-WG12 WebGPU helpers (wg_shadows/post/gui/readback.cpp), for the
 // WG6 backend that calls them. Built ONLY with OMW_WEBGPU=1. Everything runs on the main browser

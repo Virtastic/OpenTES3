@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s304 (OT3-310): A SAVE MADE WITH A DIFFERENT LOAD ORDER WARNS BEFORE IT LOADS. The two s303
 // test plugins (made here at run time, _spmods.mjs: s303-a.esp, s303-b.omwaddon) are installed
 // in order [a, b]; a New Game is quicksaved (F5); the plugins are reordered to [b, a] the way

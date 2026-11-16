@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s440: A QUEST PLAYED THROUGH REAL DIALOGUE, END TO END (OT3-404). Every other quest scenario
 // sets journal stages with the quest: hook and never clicks a topic, so the 15,710 dialogue
 // responses that carry a result script had never run in a harness. This one plays Seyda Neen's

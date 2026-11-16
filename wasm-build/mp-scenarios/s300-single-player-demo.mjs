@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s300 (OT3-293 part 1): SINGLE PLAYER FROM THE FRONT PAGE. The chooser at "/" -> Morrowind ->
 // "Try the free demo" boots index.html?nomw with NO multiplayer parameter, no socket and no mp
 // Lua; a vanilla quicksave lands in IDBFS, survives a reload, and loads back.

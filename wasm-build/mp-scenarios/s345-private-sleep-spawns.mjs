@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s345 (OT3-278): A SLEEPER'S SCRIPTED ATTACKER IS THEIRS ALONE.
 //
 // dbattackscript / sleepers run PlaceAtPC on GetPCSleep. With a peer simulating the cell the

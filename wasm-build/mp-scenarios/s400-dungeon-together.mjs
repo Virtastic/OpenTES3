@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s400: A DUNGEON TOGETHER (OT3-428; the audit's missing scenario 11, finding PJ1; package N01).
 // The first thing two friends do after Seyda Neen is walk into Addamasartus, the smugglers' cave
 // beside the town. Nothing proved that whole evening in one piece: s118 fights a townsperson in a

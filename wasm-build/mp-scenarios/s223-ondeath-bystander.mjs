@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s223: WITH SCRIPT CLASSES OFF, A KILL'S ONDEATH CONSEQUENCES ARE THE KILLER'S, NOT A
 // BYSTANDER'S (OT3-292, server/src/core/killeffects.ts, [sharing] killEffectCheck = "enforce").
 //

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-# SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+# SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 #
 # OT3-247 (WG5): build the two pinned shader tools the WGSL bake (wgsl-bake.mjs) needs, into
 # wasm-build/webgpu/.tools/bin (gitignored):

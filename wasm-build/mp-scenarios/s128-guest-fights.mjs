@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s128: TWO PLAYERS FIGHT IN A GATEWAY-SPAWNED WORLD. The whole point of playing together: take
 // on the world's NPCs side by side, simulated by the world's own peer. Most fight scenarios run
 // in the harness's own world; this one goes through the real gateway (retail data, the world

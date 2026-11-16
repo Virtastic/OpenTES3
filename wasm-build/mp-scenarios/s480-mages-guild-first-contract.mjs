@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s480: TWO PLAYERS JOIN THE MAGES GUILD AND RUN AJIRA'S FIRST CONTRACT (MG_BCShrooms), each on
 // their own. Ticket OT3-511 (audit Phase 1 exit: the first contract of each faction for two
 // players). The skeleton and what it proves: _contract.mjs (join at once, take, A finishes, B

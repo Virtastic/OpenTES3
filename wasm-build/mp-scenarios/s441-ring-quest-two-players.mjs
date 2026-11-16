@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s441: TWO PLAYERS, ONE QUEST NPC, TWO STORIES -- THROUGH REAL DIALOGUE (OT3-404). s197 proves
 // per-character journals with the quest: hook; nothing proved that the DIALOGUE of a quest stays
 // per character: the topics an NPC offers, which INFO answers, the result script's writes to

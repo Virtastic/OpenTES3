@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s525 (OT3-510): THE BYSTANDER HEARS "THIEF!". Theft is judged on the thief's own client, so its
 // witness shouted to the thief alone. Now the thief's raise is tagged 'theft' (a witness saw it:
 // the engine's 'theftseen' note), the server asks the peer, the peer's copy of the nearest NPC says 'thief', and the

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s207: A FIGHT WITH A TOWNSPERSON IS PRIVATE (OT3-268 variants, OT3-269 fork, OT3-270 every
 // unique content actor). Rule (forkrule.lua): a player's blow on a content NPC that is not
 // hostile by default (Fight < 80) and not Respawn-flagged is withheld on the peer and forks the

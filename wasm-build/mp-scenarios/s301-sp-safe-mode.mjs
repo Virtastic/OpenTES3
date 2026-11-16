@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s301 (OT3-293): A BAD MOD NEVER LOCKS A PLAYER OUT. A player mod that breaks the boot is
 // installed into this browser's mod store (OPFS, through play/spmods.js exactly as the Mods
 // page does); the free demo then never reaches its first frame. The next visit to the front

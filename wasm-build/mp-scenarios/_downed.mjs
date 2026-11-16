@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-294 helpers for the downed / hold-to-revive scenarios. Library, not a scenario.
 //
 // The server rules turn the feature on (it ships off) with short bleed-outs so a run is not

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s155: A NEW CHARACTER CAN WALK THROUGH THE CENSUS OFFICE. The character-creation cells are a
 // sanctuary the server never hands to the peer (no NPC authority there), but nothing kept the
 // AVATAR out: the peer spawned one in a cell it does not simulate, frozen, and streamed its

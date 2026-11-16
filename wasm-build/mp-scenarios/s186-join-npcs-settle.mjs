@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s186: WHEN THE LOADING SCREEN CLEARS, THE NPCS ARE ALREADY WHERE THE SERVER HAS THEM.
 // Prod (2026-10-14, session t5byrpz0): a rejoin into Seyda Neen, holder=2 and 30-35 batches/s,
 // and still p50 ~200 u between the drawn NPCs and the paths the server streamed, for 20 s. The

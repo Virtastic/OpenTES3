@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s194: A FRIEND'S SWING IS SEEN, NOT JUST FELT. The launch video (2026-10-20) shows a friend's
 // sword held straight up for a whole fight on the other screen: the wind-up played, the blow never
 // did. Every fight scenario stayed green because none could see the picture -- s172 says it

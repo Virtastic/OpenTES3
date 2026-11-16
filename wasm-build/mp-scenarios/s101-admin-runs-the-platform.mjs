@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s101: AN OPERATOR ACTUALLY ADMINISTERS THE PLATFORM — against a real game with a real
 // player in it.
 //

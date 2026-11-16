@@ -1,5 +1,5 @@
 -- Copyright (C) 2025-2026 Virtastic - https://virtastic.app
--- SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+-- SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 --
 -- COMPANIONS. A recruited follower used to follow the person who recruited them on that
 -- client ONLY: everyone else saw the same NPC standing where the cell left them. Several

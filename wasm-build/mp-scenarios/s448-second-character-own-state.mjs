@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s448: A SECOND CHARACTER ON ONE ACCOUNT HAS ITS OWN STATE. Ticket OT3-439 ("second
 // character"); OT3-51 (per-character record), s53 (slots exist, a switch lands on the new
 // character and back). s53 stops at "the ids flip". This is the journey: you play one

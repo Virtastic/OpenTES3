@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s541: THE OPERATOR DRAINS A LAYER (OT3-503 Stage 4, [gateway.layers] on at softCap 1).
 //   1. A in layer 0, B in layer 1 (placement as s540);
 //   2. the dashboard: the overview lists both layers with their players and leases;

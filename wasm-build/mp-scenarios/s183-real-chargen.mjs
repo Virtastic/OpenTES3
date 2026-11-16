@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s183: A REAL NEW CHARACTER. Every other scenario boots with ?start=, which the engine takes as
 // "bypass": chargenstate -1, no prison ship, no character creation. This one boots a fresh slot
 // the way the launcher does (#mpnew=1 -> --new-game) and answers the real chargen windows with

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 //
 // OT3-254 (WG12): readback on WebGPU, the renderer-independent part. Pure C++17, no webgpu.h
 // (host test: wasm-build/webgpu/test/wg_readback_test.cpp).

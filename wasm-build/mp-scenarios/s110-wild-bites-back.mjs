@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s110: THE CREATURE BITES BACK. s109 proves two players can kill a wild creature; this is
 // the other half of every fight in the game: the creature's blows land on the PLAYER. Nothing
 // on the player's own screen can do that -- the creature there is a puppet with its AI off.

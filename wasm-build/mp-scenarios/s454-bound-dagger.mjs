@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s454: A BOUND DAGGER, CONJURED, SEEN, AND GONE WHEN IT EXPIRES. Ticket OT3-439 ("Bound
 // Dagger"). Conjure Bound Dagger (retail spell "bound dagger", 60 s) makes an item that the
 // engine puts in the right hand and removes again when the effect ends. That touches three

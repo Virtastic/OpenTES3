@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s119: THE PEER DIES AND COMES BACK, AND THE WORLD PICKS UP. s69 proves degraded movement
 // while a hand-spawned peer is gone; nothing proved the SERVER noticing its own peer die,
 // restarting it (simpeer.ts backoff), re-anchoring the occupied cells and handing the NPCs

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // A PICK THAT WAITS. Scenarios used to read the actor probe once, right after
 // `puppetedActors > 0` first turned true, and choose a mark from it; the probe fills over the
 // frames that follow, and a client at a few seconds a frame handed back an empty or partial

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s320: A CONTAINER NOBODY OPENED YET CAN BE LOOTED AND BOUGHT FROM IN A PEER-HELD CELL (OT3-278).
 // Since OT3-130 only the cell's holder (the sim peer) may make a container's first contents
 // canonical, and nothing on the peer opened a chest or a merchant by itself: a player's first open

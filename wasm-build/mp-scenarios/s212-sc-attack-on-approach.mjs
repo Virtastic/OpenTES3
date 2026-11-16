@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s212: WITH SCRIPT CLASSES ON, AN "ATTACK ON APPROACH" NPC STILL ATTACKS (OT3-282, OT3-291
 // ScriptOrder). The NPC's script is CLIENT-class: it runs on the player's engine, where the NPC is
 // a puppet that cannot fight. Its StartCombat becomes a ScriptOrder {kind=combat} the server

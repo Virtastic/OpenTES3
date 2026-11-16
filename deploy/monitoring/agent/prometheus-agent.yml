@@ -1,5 +1,5 @@
 # Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-# SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+# SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 # OT3-133: Prometheus in AGENT mode on the game box. It keeps no TSDB and evaluates no rules:
 # it scrapes, then remote_writes to a hosted backend that stores the series, runs alerts.yml
 # (and tickets.yml) in its ruler and owns Alertmanager. So a dead box is still noticed:

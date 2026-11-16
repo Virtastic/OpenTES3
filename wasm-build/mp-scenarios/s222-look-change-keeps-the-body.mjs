@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s222: A LOOK CHANGE MID-SESSION KEEPS THE BODY (OT3-300, OT3-278, OT3-609). After character
 // creation the look is fixed (OT3-278 freezeAppearance: race / sex / birthsign / class / head /
 // hair / name are the stored ones; vanilla has no path that changes them later). A client that

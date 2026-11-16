@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s217: AN EMPTIED EXTERIOR GOES IDLE AND COMES BACK WHOLE (OT3-288, server.ts simPeerPass "IDLE
 // ANCHORS"). After anchorRingIdleSec without a player an exterior anchor is sent to the peer
 // flagged idle: the peer keeps that one cell and unloads the 3x3 around it, and the server drops

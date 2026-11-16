@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s540: TWO LAYERS, ONE PARTY (OT3-503 Stage 4, [gateway.layers] on at softCap 1).
 //   1. A is placed in layer 0; B, placed while layer 0 is at its soft cap, opens layer 1;
 //   2. A whispers B across the layers (the shared-dir relay, persist/layerrelay.ts): B reads it;

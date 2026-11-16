@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s200: THE PLAYER AHEAD CANNOT TAKE FARGOTH AWAY FROM THE PLAYER BEHIND (OT3-164, OT3-155;
 // gate module 14 "grief locks", QA-PLAYTEST-V2 section 1). In one shared world a player who
 // finished a quest could kill its NPC -- or stand in his dialogue -- and the next player's

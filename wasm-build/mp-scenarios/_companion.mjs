@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // GO TO THE COMPANION YOU JUST RECRUITED. The claim stacks Follow on the holder's NPC, and
 // an unactivated Follow stands still: aifollow.cpp activates only with the leader within
 // followDistance + 384 and in sight, checked every 0.5 s on the peer. So from the claim on

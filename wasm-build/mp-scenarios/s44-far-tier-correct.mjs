@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s44 (Phase G): FAR-TIER CORRECTNESS. The render-LOD win is large — a far-tier avatar
 // costs ~0.06ms of frame time against ~1.22ms for a fully simulated one — and it is bought
 // by not driving the character controller at all. That makes it a cheat unless the avatar

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s444: THE CAIUS PACKAGE BY REAL DIALOGUE CLICKS, FOR TWO PLAYERS AT DIFFERENT STAGES (OT3-436,
 // audit journey #4 and #9). Fargoth's ring for two players is s441 (and s433 on the result
 // scripts); this is the other half of the day-one story, the main quest's first errand

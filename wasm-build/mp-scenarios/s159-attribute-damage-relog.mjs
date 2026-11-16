@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s159: DAMAGED STRENGTH IS STILL DAMAGED AFTER A RELOG. A Damage Attribute effect (a
 // witch's curse, a Greater Bonewalker's touch) leaves `.damage` on the attribute long after
 // the spell ends, and only Restore Attribute or a shrine clears it -- that is the whole point

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s162: A WALK ON A REAL LINK DOES NOT RUBBER-BAND. The world server shapes every socket
 // (players and the sim peer) with a 150 ms round trip (OMWMP_NET_DELAY_MS, backlog #212).
 // The peer's pose acknowledges an input from one RTT ago; reconciling it against where the

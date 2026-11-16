@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s68 (Phase 5): NO CLIENT SAVE OR LOAD IN MULTIPLAYER.
 //
 // Every MP session's save is the server's (the PlayerDoc), Solo included: Solo is a private

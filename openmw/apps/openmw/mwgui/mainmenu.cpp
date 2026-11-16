@@ -1,4 +1,4 @@
-// Modified by Virtastic (https://virtastic.app) for the OpenMW-Web port, 2025-2026.
+// Modified by Virtastic (https://virtastic.app) for OpenTES3, 2025-2026.
 // See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "mainmenu.hpp"
 
@@ -180,7 +180,7 @@ namespace MWGui
     void MainMenu::onExitConfirmed()
     {
 #ifdef __EMSCRIPTEN__
-        // openmw-web multiplayer: Exit returns to the launcher's character-select screen,
+        // OpenTES3 multiplayer: Exit returns to the launcher's character-select screen,
         // not a dead engine tab. __omwAllowLeave disarms the beforeunload guard; the
         // launcher's #characters entry shows the tile screen from the stored session.
         if (std::getenv("OPENMW_MP_URL") != nullptr)

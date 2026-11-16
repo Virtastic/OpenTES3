@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s390: THE HONEST EDGE OF THE SERVER'S CHECKS (OT3-498). Harness mode ([limits] harness) skips the
 // stat budget, the level rate and the cure checks, which is how whole-map refusals (OT3-330,
 // OT3-453) shipped with every scenario green. This one runs with the production checks ON

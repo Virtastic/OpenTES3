@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s170: A STRANGER CAN HOST THIS. The whole first evening, end to end, on an EMPTY data dir:
 // the container's own entrypoint brings the multiplayer server up with nothing in /data, the
 // operator claims it and finishes the setup wizard through the routes the dashboard page

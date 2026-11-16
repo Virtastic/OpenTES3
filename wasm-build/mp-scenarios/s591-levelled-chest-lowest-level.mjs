@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s591: A LEVELLED CONTAINER ROLLS AT THE LOWEST LEVEL PRESENT, AND EACH PLAYER LOOTS THEIR OWN
 // COPY OF THE ROLL (OT3-599; needs OT3-655). The container-loot half of s199.
 //

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Shared social steps for scenarios with two players in the ONE v2 world. The v1 "join a
 // friend" door (worldmode / joinfriend) is gone (OT3-31, OT3-58); the v2 way to be beside a
 // friend is an invite: the friend sends it, you accept, and you are teleported to where they

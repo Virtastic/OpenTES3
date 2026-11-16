@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s430: THE BYSTANDER GETS NOTHING. A kills a quest NPC with B standing beside them, both ON
 // the quest and NOT in a party: the journal stage, the story globals and the kill tally the
 // server keeps for B do not move. Ticket OT3-158 (journey scenarios); audit decision OT3-409

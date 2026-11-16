@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s115: A CONJURER'S SUMMON IS REAL FOR EVERYONE. Casting Summon Scamp puts an active spell on
 // the caster's OWN body. On a simulated world the client does not spawn the creature (the
 // spawn gate, s109); the spell rides PlayerActiveSpells to the avatar, the peer's engine

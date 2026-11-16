@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // A REAL FIGHT from the harness: the pointer taken like a player takes it, W held to walk up,
 // the mouse button held to swing. The hitn:/hitp:/attack: hooks put a blow on the wire (or the
 // use bit on the stream) without a key or a button, and stayed green while the input path they

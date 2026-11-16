@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s94: the things the social panel took over when the typed commands were deleted.
 //
 // Reporting was `/report <player> <reason>`; muting and blocking could be done from a row and

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s461: A THOUSAND TRADES BETWEEN TWO PLAYERS, NOTHING DUPLICATED, NOTHING LOST. Ticket OT3-439
 // ("1,000 trades soak"; audit economy #18). The trade card moves items between two live
 // packs through a server-side swap (core/trade.ts): one TradeConfirm pair, a TradeApplied from

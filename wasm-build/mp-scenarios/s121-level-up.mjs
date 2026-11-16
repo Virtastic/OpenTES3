@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s121: A LEVEL-UP RAISES THE MAXIMUM ON THE BODY THAT FIGHTS. Levelling happens on the
 // player's own client (skills, attributes, level all travel as client diffs), and the peer's
 // avatar rules the bars. The new maximum has to reach the avatar, or the player who levelled

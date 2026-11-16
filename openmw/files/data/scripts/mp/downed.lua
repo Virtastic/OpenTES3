@@ -1,5 +1,5 @@
 -- Copyright (C) 2025-2026 Virtastic - https://virtastic.app
--- SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+-- SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 --
 -- OT3-294: DOWNED, NOT DEAD -- the client half (PROTOCOL.md "Downed and hold-to-revive").
 -- The server owns every timer, the range check and completion (server/src/core/downed.ts);

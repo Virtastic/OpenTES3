@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s135: A REST IS PERSONAL. v2 (OT3-108): rest and wait move a personal clock offset and the
 // shared sky never skips. Player B sleeping eight hours is not refused (healing and level-up
 // land), the server files the hours as B's own offset, and player A's clock does not move; A

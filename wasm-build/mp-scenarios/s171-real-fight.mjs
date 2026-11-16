@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s171: A REAL FIGHT, AS THE PLAYER HAS IT. 2026-09-23, dev box, solo private world, Seyda
 // Neen outskirts: "I don't see them attack, they move slowly towards me, and it doesn't show
 // me registering hits." Every fight scenario before this one (s109/s110/s51/s164) drives the

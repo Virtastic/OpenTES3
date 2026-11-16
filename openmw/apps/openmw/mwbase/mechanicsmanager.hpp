@@ -113,7 +113,7 @@ namespace MWBase
         virtual int countDeaths(const ESM::RefId& id) const = 0;
         ///< Return the number of deaths for actors with the given ID.
 
-        // Added by Virtastic (OpenMW-Web MP): apply a networked shared kill tally.
+        // Added by Virtastic (OpenTES3 MP): apply a networked shared kill tally.
         virtual void setDeaths(const ESM::RefId& id, int count) = 0;
 
         /// MP (OT3-505): the stolen-items registry (what makes an owner recognise their goods),

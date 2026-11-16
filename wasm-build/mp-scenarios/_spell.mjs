@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // A REAL CAST from the harness: a retail spell learned and selected, the spell stance, the
 // use key on THIS engine. That is the path a player's spell takes (spelleffects.cpp -> the
 // puppet seam -> CombatSpellHit, or the active-spell mirror to the avatar); the castat:/

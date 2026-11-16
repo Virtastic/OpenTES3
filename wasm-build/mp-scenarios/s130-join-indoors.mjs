@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s130: YOUR FRIEND IS INDOORS WHEN YOU ACCEPT THEIR INVITE. Friends are usually in a shop, a
 // guild, a tomb. Accepting an invite teleports you to the inviter's live cell and pose -- an
 // interior NAME, not a grid key -- and the world's peer has to be holding that room already

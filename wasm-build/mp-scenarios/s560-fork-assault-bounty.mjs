@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s560: ASSAULTING A PEACEFUL NPC IN A FORKED FIGHT IS VANILLA'S ASSAULT, ONCE (OT3-540, OT3-548).
 //
 // A player's first blow on a peaceful content NPC is withheld on the shared original and forks

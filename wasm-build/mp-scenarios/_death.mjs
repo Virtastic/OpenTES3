@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // DEATH BY A REAL CAUSE. The death scenarios (s22/s77/s131) killed with sethp:0 -- a client
 // claim -- so death-from-damage on the peer-ruled body was never exercised (backlog 241).
 // Drowning is the shorter of the two honest idioms: it needs no spell (s147's levitate

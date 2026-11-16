@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s219: CONTROL FOR s218 -- [rules] hitPrediction = false (OT3-289's switch, sent to the client in
 // SessionWelcome.flags). The same 150 ms fight: blows still land (the peer's health drops reach
 // the client), and hitPredicted never rises -- the feedback plays only with the confirming drop.

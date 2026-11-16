@@ -1,4 +1,4 @@
-# OpenMW-Web 2.0 (OpenTES3): human playtest checklist (Plane module 21)
+# OpenTES3 2.0: human playtest checklist (Plane module 21)
 
 Branch `OpenTES3` (v2). Nothing here is deployed; a playtest runs from a local build
 (see CLAUDE.md "Where builds run"). Tick a box only when you saw it with your own eyes.

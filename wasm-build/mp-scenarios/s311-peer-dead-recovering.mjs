@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s311 (OT3-311): THE PEER STAYS DEAD PAST refuseJoinsAfterSec, AND EVERYONE GETS IN ANYWAY.
 // s119 proves a short peer restart keeps players in. This is the long outage (OT3-278/301): the
 // server's own peer is killed and KEPT dead (re-killed as the supervisor respawns it) past

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s161: A TRADE IS SHARED FOR AS LONG AS THE WINDOW IS OPEN, AND THE CONVERSATION SURVIVES IT.
 //   160: the merchant's live container watch shared the chest's 15 s expiry, so a sale made
 //        after that went unreported (the item stayed in the seller's pack for everyone else,

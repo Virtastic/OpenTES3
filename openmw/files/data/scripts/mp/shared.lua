@@ -1,5 +1,5 @@
 -- Copyright (C) 2025-2026 Virtastic - https://virtastic.app
--- SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+-- SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 --
 -- ONE COPY of the small helpers several mp scripts used to carry their own copy of (OT3-237).
 -- Pure: no engine requires, so it loads in global and local contexts and in the Lua runner.

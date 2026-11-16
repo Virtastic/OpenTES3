@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 //
 // OT3-251 (WG9): shadows on WebGPU, the renderer-independent part. Pure C++17, no webgpu.h, so
 // it compiles on the host too (wasm-build/webgpu/test/wg_shadows_test.cpp, run by

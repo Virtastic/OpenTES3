@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s20 (M2): identity sync. B's puppet-of-A must carry A's NAME (appearance relay -> rebuilt
 // NPC record), and when A equips an item (iron_helmet from the demo content), B's puppet
 // must equip it too (equipment relay -> grant + setEquipment).

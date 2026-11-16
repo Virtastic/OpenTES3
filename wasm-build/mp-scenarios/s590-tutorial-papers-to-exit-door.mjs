@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s590 (OT3-619): THE VANILLA TUTORIAL, PAPERS TO THE EXIT DOOR, TWO NEW PLAYERS AT ONCE. Every
 // new player's first ten minutes hang on one chain in Morrowind.esm, and until now no scenario
 // walked it: s241 and s405 end creation by writing chargenstate -1, and s444 stands in for the

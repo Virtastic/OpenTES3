@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-404: PLAY A QUEST THROUGH REAL DIALOGUE. Wraps the quest bot's page commands (player.lua
 // 'bot:...' -> scripts/mp/questbot.lua -> mp.testDialogue, test builds only): each call runs the
 // handler the dialogue or service window's own widget calls on a click and resolves with the

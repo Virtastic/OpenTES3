@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s205 (OT3-294): NOBODY COMES, OR YOU GIVE UP. [rules] downed = true.
 //   (c) A is downed and B stays away: the bleed-out (30 s here) runs out and A respawns the
 //       usual way (PlayerDownedEnd bleedout, then the respawn teleport to Seyda Neen).

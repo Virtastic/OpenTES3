@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 //
 // OT3-253 (WG11): the WebGPU objects for the GUI and the maps. Built ONLY with OMW_WEBGPU=1.
 //

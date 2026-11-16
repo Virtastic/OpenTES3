@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 //
 // Host unit tests for wasm-build/webgpu/scene_logic.cpp (OT3-248/249/250). No GPU, no OSG, no
 // emscripten. server/test/webgpu-logic.test.ts compiles every test/*_test.cpp as one C++17

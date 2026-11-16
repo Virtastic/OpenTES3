@@ -1,5 +1,5 @@
 # Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-# SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+# SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 # OT3-136: Prometheus AGENT on a small box OUTSIDE OVH (the "one manual step" in README.md):
 # probes the public site once a minute through blackbox_exporter and remote_writes the
 # results to the same hosted backend as the game box (OT3-133), where ProbeDown in alerts.yml

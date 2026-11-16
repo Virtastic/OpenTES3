@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s188: WALKING NPCS FACE THE WAY THEY WALK. Prod 2026-10-14: NPCs "doing 180s as they walk"
 // while every position metric read 1-3 u -- a puppet a step AHEAD of its walking target steered
 // back at it, a bearing ~180 degrees off the walk (puppet.lua, fixed in #141). Positions cannot

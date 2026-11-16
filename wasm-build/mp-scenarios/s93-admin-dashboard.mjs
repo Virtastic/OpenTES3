@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s93: the multiplayer server's dashboard, in a real browser.
 //
 // Nothing else in CI loads server/web/app.js in a browser; the server suite asserts against its

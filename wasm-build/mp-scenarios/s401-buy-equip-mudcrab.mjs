@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s401: BUY A WEAPON, EQUIP IT, KILL A MUDCRAB TOGETHER (OT3-430, the fight half; the audit's
 // missing scenario 6; package N01). The first armed fight of two new players, end to end with
 // the weapon they BOUGHT (every other fight scenario is handed its sword by equip:, which grants

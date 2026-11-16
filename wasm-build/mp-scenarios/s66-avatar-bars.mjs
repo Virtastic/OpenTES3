@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s66 (Phase 4A+4B): DAMAGE TO A DRIVING PLAYER LANDS ON THEIR AVATAR, AND THE PEER'S BARS
 // ARE WHAT THE OWNER SEES.
 //

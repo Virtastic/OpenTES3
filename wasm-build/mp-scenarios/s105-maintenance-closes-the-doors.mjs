@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s105: MAINTENANCE CLOSES THE DOORS — all of them, and opens them again.
 //
 // This is the switch an operator reaches for when something is wrong and they need the box to

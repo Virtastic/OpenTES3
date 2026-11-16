@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s406: ONE FRIEND AHEAD, ONE BEHIND, THE SAME QUEST, ONE PARTY (OT3-432; the audit's missing
 // scenario 12, finding SO2; package N03). s198 proved party credit when the member behind was
 // exactly one stage back. The rule since bf70b606 ([rules] partyCredit = "adjacent") is narrower

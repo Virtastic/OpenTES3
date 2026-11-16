@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Post-boot verification for the WASM64 engine. Boots the real openmw.wasm in headless Chrome
 // and checks the things the wasm32 build could not do, plus the JS<->C++ pointer boundaries
 // that MEMORY64 changes.

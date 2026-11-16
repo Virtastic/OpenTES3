@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s457: ONE PLAYER JOINS HOUSE HLAALU, THE OTHER STAYS AN OUTSIDER, AND THE RANKS PERSIST.
 // Ticket OT3-439 ("Great House join ... persisted and per character"; quests-main #15). s436
 // does the Fighters Guild with the faction hooks; here the join is the real dialogue: Nileno

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s64: DOES REAL INPUT REACH THE ENGINE? Keyboard and mouse, not a synthetic command.
 //
 // WHY THIS EXISTS. "Player cannot attack — combat completely non-functional" was reported from a

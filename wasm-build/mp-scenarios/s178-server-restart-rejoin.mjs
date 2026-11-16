@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s178: THE SERVER RESTARTS UNDER A PLAYING CLIENT, and the player carries on where they stood.
 //
 // s81 proves the redial ladder against a server that never comes back; s80/s21 prove a rejoin

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s442: TWO PLAYERS TRADE WITH ONE MERCHANT THROUGH THE REAL TRADE WINDOW (OT3-404). s161 trades
 // with the barter:sell: hook, which moves one item and its value by itself: the price the
 // merchant offers, the Offer button, the haggle, the window closing on the trade and the

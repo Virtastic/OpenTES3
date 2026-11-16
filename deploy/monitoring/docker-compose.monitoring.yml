@@ -1,5 +1,5 @@
 # Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-# SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+# SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 # OT3-133: the on-box half of monitoring. Layer it over the main stack, from the checkout:
 #
 #   docker compose -f docker-compose.yml -f deploy/monitoring/docker-compose.monitoring.yml up -d

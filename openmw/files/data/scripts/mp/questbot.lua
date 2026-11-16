@@ -1,6 +1,6 @@
 -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
 -- Copyright (C) 2025-2026 Virtastic - https://virtastic.app
--- SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+-- SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 --
 -- OT3-404: THE QUEST BOT. A harness scenario plays a quest through REAL dialogue: it starts the
 -- conversation with Activate, reads the topics the NPC offers, picks one by id, reads which INFO

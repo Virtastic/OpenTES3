@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s592: A FORKED VICTIM'S FOLLOWERS COME TO ITS AID, IN THE ATTACKER'S PHASE ONLY (OT3-553).
 //
 // A player's blow on a peaceful content NPC is withheld on the shared original and forks the

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s109: TWO PLAYERS KILL A WILD CREATURE. The most common fight in the game is against a
 // levelled-list creature -- and since s107 those are NAMED runtime actors (the peer's, addressed
 // by net id), not content refs like the NPCs s51 hits. s51 picks its victim from the probe and

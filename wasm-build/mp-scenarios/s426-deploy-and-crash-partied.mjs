@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s426: A DEPLOY (TERM) AND A CRASH (KILL) UNDER TWO PARTIED PLAYERS: NOTHING IS LOST, NOTHING
 // IS DOUBLED. Ticket OT3-433 (b); audit player-journey-and-test-coverage.md, missing scenario
 // #14; durability audit OT3-390 (the intent journal 947def23, trade in one transaction).

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s340 (OT3-278, dialogue F5/F6): TWO PLAYERS START THE SAME ESCORT. A asks an NPC to escort
 // them (s123's chain). B then talks to the same NPC -- granted, and NOT parked: it keeps walking
 // for A -- and asks it too. The second claim is never silently dropped: a phase-relevant NPC

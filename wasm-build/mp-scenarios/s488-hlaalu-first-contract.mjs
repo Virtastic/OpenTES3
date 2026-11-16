@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s488: TWO PLAYERS JOIN HOUSE HLAALU AND RUN NILENO DORVAYN'S FIRST ERRAND (HH_IndEsp1, the
 // alchemical formulas), each on their own. s457 covers the join only (one member, one outsider);
 // this is the first contract. Ticket OT3-511 (audit Phase 1 exit). Skeleton: _contract.mjs.

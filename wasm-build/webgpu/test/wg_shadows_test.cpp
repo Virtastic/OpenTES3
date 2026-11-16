@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-251 (WG9): cascade split math, the web stabilisation (pow2 + per-key grow-only latch +
 // texel snap + world-up basis), the shadow depth format and its memory, and the reversed-Z
 // decision's precision evidence.

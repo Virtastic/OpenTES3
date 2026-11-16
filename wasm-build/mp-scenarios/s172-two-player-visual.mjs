@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s172: TWO PLAYERS, WHAT EACH ONE SEES. "Rubber-banding, laggy movement, NPCs moving slowly
 // and strangely, not seeing them attack, hits not registering" -- reported from live play
 // while every movement scenario stayed green, because each asserts ONE mirror at ONE moment.

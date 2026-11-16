@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s65: RENDER CHECK. Boots retail in Seyda Neen and captures frames for the reported rendering
 // faults -- "texture transparency not working, alpha renders opaque, most visible on trees" and
 // "minimap texture corruption, solid white/blue/black".

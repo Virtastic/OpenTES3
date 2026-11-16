@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // telemetry npcPath: a drawn actor's probe entry (actors.lua: id = its FormId string, net = its net
 // id) maps to the SAME key the page's 0x200 tap files that actor's poses under, so each NPC is
 // measured against its own path. Runs tapKey pulled out of play/index.html.

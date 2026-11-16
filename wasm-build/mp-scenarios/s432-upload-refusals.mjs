@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s432: THE UPLOAD GATE REFUSES THE WRONG FILES AND SAYS WHY. A new player proves they own
 // the game by uploading the three ESMs; the server checks them by hash and only then serves
 // its own copy. Ticket OT3-158 (audit player-journey-and-test-coverage.md, missing scenario #2:

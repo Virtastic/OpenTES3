@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s433: FARGOTH'S RING, FOR TWO PLAYERS AT DIFFERENT STAGES. The first quest every new
 // character meets, played by two friends who are not at the same point of it: one hands the
 // ring in while the other has only just been asked about it; later the second hands in their

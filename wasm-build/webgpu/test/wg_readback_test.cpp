@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-254 (WG12): row-pitch alignment to 256 bytes, copy origin, unpack to exactly the bytes the
 // WebGL2 path gives the image writers, the slot pool, and the latest-grab rule.
 

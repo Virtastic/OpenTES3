@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s137: YOU CANNOT REST WITH ENEMIES NEARBY -- still true when the enemy is the PEER's.
 // The fight runs on the sim peer: the creature's Combat package lives there, not on the
 // player's own engine, where the creature is a puppet with its AI off. Vanilla's rest gate

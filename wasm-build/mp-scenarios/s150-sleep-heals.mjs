@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s150: SLEEPING HEALS YOU, AND IS YOURS ALONE. One player rests eight hours: the wound closes
 // on the body the peer rules (a local heal that must be claimed -- the same channel a potion
 // uses, s146 -- but over eight game hours at once), and (OT3-108) the clock jump is a personal

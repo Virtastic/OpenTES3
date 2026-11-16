@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s158: A PLAYER'S SCRIPTED RELOCK STAYS ON THAT PLAYER'S SCREEN (H3). The cell poll reports a
 // lock a script sets with nobody touching the door, but a relock of world content is the sim
 // peer's to make: a player's client could seal any door in the world, persisted. The server

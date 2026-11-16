@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // The fight both hit-feedback scenarios share (s218 prediction on, s219 off): s164's real melee
 // against the peer's levelled creature in -2,-7, with an in-page sampler (every 25 ms) of
 // omw.state.hitPredicted and the mark's mirrored health. Library, not a scenario.

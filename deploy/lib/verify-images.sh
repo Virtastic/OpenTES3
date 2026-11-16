@@ -1,5 +1,5 @@
 # Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-# SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+# SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 #
 # OT3-322: the production image checks, shared by build-prod.sh (after its own build) and
 # deploy-compose.sh (on the tags it is about to ship, before anything running is stopped).

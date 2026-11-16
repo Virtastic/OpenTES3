@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s97: BLOCKING SOMEONE SHUTS THE DOOR, not just the chat window.
 //
 // v2 (no party worlds, OT3-31): invites are friends-only. So "blocked" only keeps somebody

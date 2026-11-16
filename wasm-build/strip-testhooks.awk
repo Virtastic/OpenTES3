@@ -1,5 +1,5 @@
 # Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-# SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+# SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 #
 # OT3-234: blank every `-- @testhook begin` .. `-- @testhook end` region of a client script, so
 # a release bake ships none of the harness handlers (give/kill/teleport/quest seams). Lines are

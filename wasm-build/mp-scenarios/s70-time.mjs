@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s70 (M7): the server owns the clock (PROTOCOL.md §M7 WorldTime / WorldTimeRequest).
 //   1. Both clients apply a WorldTime at join and agree on the calendar.
 //   2. A rests 8 hours -> A's client DETECTS the local jump and sends WorldTimeRequest

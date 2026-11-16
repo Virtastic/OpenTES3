@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s46 (Phase C/E3, UI/UX): the multiplayer windows as a PLAYER meets them.
 //
 // Every other scenario asserts state — mirrors, positions, roster contents. None of them

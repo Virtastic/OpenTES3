@@ -1,5 +1,5 @@
 -- Copyright (C) 2025-2026 Virtastic - https://virtastic.app
--- SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+-- SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 -- json.lua's string escaping, RUN under the interpreter given (run.sh: lua5.4, the browser
 -- engine; run.lua runs the same checks under 5.1). Pattern classes differ between the two
 -- (5.4 has no %z), so a compile alone does not prove the escaping.

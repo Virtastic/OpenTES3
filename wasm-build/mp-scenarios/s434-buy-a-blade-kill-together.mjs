@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s434: BUY A WEAPON, EQUIP IT, KILL SOMETHING TOGETHER. The first hour of two friends: each
 // buys a blade indoors, puts it in their hand, they walk out and kill a wild creature side by
 // side with real swings, each is counted for the kill and each loots their own share.

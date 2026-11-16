@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s470 (OT3-442): CLIENT FRAME RATE VS VISIBLE AVATARS ON A SLOW MACHINE. One real browser client
 // with its CPU throttled (CDP Emulation.setCPUThrottlingRate, MEASURE_THROTTLE x slower, default
 // 4 = a low-end laptop next to the workstation the 0.086 ms per avatar was measured on) stands in

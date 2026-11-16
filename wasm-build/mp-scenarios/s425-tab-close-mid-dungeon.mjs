@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s425: THE TAB DIES MID-FIGHT IN A DUNGEON AND THE PLAYER COMES BACK TO THE SAME FIGHT.
 // Ticket OT3-433 (a); audit player-journey-and-test-coverage.md, missing scenario #13.
 // s134 proves loot survives a dead tab outdoors and s21/s80 prove position on the demo data;

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s21 (M2): rejoin restore. A equips + damages + moves, disconnects (abrupt close -> server
 // flushes the player doc), reconnects on the SAME account: SessionWelcome.playerRecord must
 // be applied — equipment back, hp back, position back at the pre-logout spot.

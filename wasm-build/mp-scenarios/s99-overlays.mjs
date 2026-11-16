@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s99: HTML overlay diagnosis + regression. The chat/social UI lives in index.html's DOM and
 // talks to the engine over the window.omw bridge; the MyGUI windows are gone. This
 // exercises the REAL key path end-to-end with trusted CDP key events:

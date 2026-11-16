@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s449: THE ACCOUNT, EXPORTED AND THEN ERASED. Ticket OT3-439 ("account delete and export");
 // OT3-395 built the two routes LEGAL.md and PRIVACY.md promise: GET /auth/account/export and
 // POST /auth/account/delete {"confirm":"DELETE"} (gateway/frontdoor.ts accountRoutes). They have

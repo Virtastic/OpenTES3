@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 //
 // MyGUI 3.4.3's UString is std::basic_string<unsigned short>. libc++ only ever specialises
 // std::char_traits for the standard character types, and newer releases removed the primary

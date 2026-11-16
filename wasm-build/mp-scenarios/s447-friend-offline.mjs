@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s447: A FRIEND WHO IS OFFLINE. Player journey: you friend someone, they close the tab, you
 // open your friends list, you try to bring them to you, and they come back. Ticket OT3-439
 // (umbrella, "friend offline"); social.ts presenceGraceMs (15 s), invite(), setAvailability().

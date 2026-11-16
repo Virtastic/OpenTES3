@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s561: A STRAY BLOW AT YOUR OWN COMPANION IS A FRIENDLY HIT, NOT A PRIVATE FIGHT (OT3-551).
 //
 // Every avatar blow on a peaceful content NPC used to fork the fight into the attacker's copy

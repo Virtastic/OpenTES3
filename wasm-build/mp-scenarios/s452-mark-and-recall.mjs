@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s452: MARK AND RECALL, CAST FOR REAL. Ticket OT3-439 ("Mark/Recall"). s122 snaps far and
 // proves a teleport sticks, but its teleport is the snapto: hook. The spells are the player's
 // own way: Mark records where you stand, Recall (an effect of the same engine) puts you back,

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s431: AN HONEST PLAYER IS NEVER PUNISHED. Six ordinary things a player does on a good evening,
 // each of which the movement/false-positives audit found refused, undone or flagged by a check
 // meant for cheats. Ticket OT3-158 (journey scenarios); audit report

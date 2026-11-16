@@ -1,4 +1,4 @@
-<!-- Thanks for contributing to openmw-web! Please fill this out so we can review quickly. -->
+<!-- Thanks for contributing to OpenTES3! Please fill this out so we can review quickly. -->
 
 ## What & why
 

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s242: WHAT MY CHARACTER DID TO THE WORLD IS STILL TRUE AFTER A RELOG AND A SERVER RESTART, AND
 // STILL ONLY FOR ME (OT3-278 gate line "relog and server restart keep facts"; facts.ts, fork.ts).
 // A per-character fact lives on the character (CellDoc facts), not in a running fork or a peer's

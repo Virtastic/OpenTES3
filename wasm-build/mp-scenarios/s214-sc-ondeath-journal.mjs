@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s214: WITH SCRIPT CLASSES ON, A KILL-GATED JOURNAL STAGE ADVANCES EXACTLY ONCE, FOR THE KILLER
 // (OT3-292 ActorOnDeath: the server grants a CLIENT-class script one OnDeath read per credited
 // death; without the grant a client never sees OnDeath for it).

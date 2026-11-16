@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s41: ONLY A SIM PEER MAY HOLD CELL AUTHORITY. A client never does, however it asks.
 //
 // WHAT THIS FILE USED TO BE, and why it could not stay. It tested client-to-client authority

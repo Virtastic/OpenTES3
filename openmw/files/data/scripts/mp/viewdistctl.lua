@@ -1,5 +1,5 @@
 -- Copyright (C) 2025-2026 Virtastic - https://virtastic.app
--- SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+-- SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 --
 -- DYNAMIC VIEW DISTANCE, the controller (OT3-212). Pure: no engine requires, so the Lua runner
 -- drives it with made-up frame times. scripts/mp/viewdist.lua feeds it and applies its answer.

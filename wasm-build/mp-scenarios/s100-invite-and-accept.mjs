@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s100: "COME JOIN ME" -- THE INVITE, SENT, RECEIVED AND ACCEPTED.
 // Invites live in the shared store so they survive the sender and reach the target wherever
 // they are. Accepting one teleports you to the inviter's live coordinates. v1 also had to cross

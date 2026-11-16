@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s391 (OT3-278 outbox): A QUEST STEP DONE AS THE CONNECTION DIES IS NOT UNDONE.
 //   A's journal is at stage 10 on the server. A advances the quest to 20 and, in the same
 //   moment, the transport drops (the `netdrop` test hook: the page stays, the socket goes, the

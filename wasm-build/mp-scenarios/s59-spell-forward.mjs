@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s59 (M5): SPELL DAMAGE REACHES THE CELL'S OWNER, the same as a weapon hit does.
 //
 // WHY THIS EXISTS. Spell damage never travelled in multiplayer. Casting at an NPC or a player

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s50 (M5): PvP damage authority. A lands a hit on B's puppet; the damage is forwarded raw
 // and applied ONLY on B, by B's own untouched combat pipeline — so B's hp drops by an
 // ARMOR/DIFFICULTY-MITIGATED amount, never the raw number, and never twice.

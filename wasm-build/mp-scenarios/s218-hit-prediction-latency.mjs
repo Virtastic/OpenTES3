@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s218: THE BLOW FEELS LIKE IT LANDED AT SWING TIME, EVEN 150 ms AWAY (OT3-289 hit prediction,
 // puppet.lua predictHit). The peer resolves every melee blow (its avatar swings); the health drop
 // comes back a round trip later. With [rules] hitPrediction = true (the default) the attacker's

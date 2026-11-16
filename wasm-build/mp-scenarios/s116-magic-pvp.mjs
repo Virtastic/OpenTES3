@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s116: A SPELL AT ANOTHER PLAYER. s66 proves a sword; this is the magic path, which is a
 // different one entirely: the engine applies spell damage itself (mwmechanics/spelleffects.cpp),
 // so the attacker's engine parks the effect on the victim's PUPPET (mwmp/puppets.hpp), the

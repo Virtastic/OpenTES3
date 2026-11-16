@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s435: A PARTY TAKES THE SILT STRIDER. The leader travels, the member is asked to follow,
 // says yes, and both arrive, each having paid their own fare. Ticket OT3-434 (audit
 // player-journey-and-test-coverage.md, missing scenario #8); the prompt rule of 6c082b54 /

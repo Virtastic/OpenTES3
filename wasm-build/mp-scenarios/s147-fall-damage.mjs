@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s147: A FALL HURTS ONCE. Two physics worlds see the same fall: the player's own engine
 // (which draws the drop) and the peer's avatar (which rules the body). Both know how to
 // compute fall damage. The player must land hurt -- a fall that costs nothing is a cheat --

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s241: A NEW PLAYER GETS FROM "SIGN IN" TO STANDING BESIDE A FRIEND (OT3-427; player-journey #2,
 // S1). Every other scenario boots with ?mpauto=1&start=, a password auto-login, a hand-minted
 // locker session and the QA autochargen; s170 proves the operator's first evening with password

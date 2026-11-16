@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s127: WHAT YOU PICK UP IS YOURS. v2 has one world and no host: whatever a player takes (here
 // a dagger another player dropped) is written to THEIR OWN character, so after a relog it is
 // still in their pocket. (v1 phrased this as a guest taking loot home from a friend's world;

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s201: THE PLAYER AHEAD CANNOT TAKE THE ITEM THE PLAYER BEHIND NEEDS (OT3-165; gate module 14,
 // QA-PLAYTEST-V2 section 1). A placed content item -- Fargoth's ring, a quest note, an artifact
 // on its stand -- used to be one object for the whole world: whoever picked it up first ended

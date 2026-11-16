@@ -1,5 +1,5 @@
 -- Copyright (C) 2025-2026 Virtastic - https://virtastic.app
--- SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+-- SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 -- OT3-307: WHAT A WORLD SCRIPT SHOWED OR PLAYED ON THE SIM PEER (GLOBAL context, wired from
 -- objects.lua). With [sharing] scriptClasses on, world-class mwscripts run on the headless peer
 -- only, and the engine notes what nobody there can perceive (mwmp/puppets.hpp ScriptNote):

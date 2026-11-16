@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s75: does addTopic produce anything the topic SYNC can see?
 //
 // This exists because s73 has been skipping since it was written, reporting "none of these is a

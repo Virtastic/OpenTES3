@@ -1,5 +1,5 @@
 <!-- Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-     SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web -->
+     SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3 -->
 # Building the engine from source
 
 You do not need any of this to play or to run a server - the

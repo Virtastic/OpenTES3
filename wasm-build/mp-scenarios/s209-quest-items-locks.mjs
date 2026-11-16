@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s209: A QUEST'S GIFT AND A QUEST'S LOCK ARE THE QUESTING PLAYER'S (OT3-272, phase/inventory.ts).
 //
 // THE QUEST OPS are the test-build hook `mwscript:<record>:<line>` (player.lua -> global.lua

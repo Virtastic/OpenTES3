@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s210: WITH SCRIPT CLASSES ON, TALKING TO AN NPC WHOSE SCRIPT IS WORLD-CLASS STILL OPENS THE
 // CONVERSATION ON THE CLICKING CLIENT (OT3-282 classes, OT3-290 world OnActivate routing).
 //

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s10 (M1): movement + puppets. Both clients spawn in Village, so each must get a puppet of
 // the other (server force-includes poses on visibility). Then A walks forward via the harness
 // 'walk' injection; B's puppet-of-A must track and converge on A's real pose.

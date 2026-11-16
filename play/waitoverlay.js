@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-482: A WAITING OVERLAY FOR GAME DATA THAT STALLS AND A NETWORK THAT DROPS.
 //
 // A streamed read the engine needs and does not have is fetched synchronously (streamfs.js

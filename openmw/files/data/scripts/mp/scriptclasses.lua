@@ -1,5 +1,5 @@
 -- Copyright (C) 2025-2026 Virtastic - https://virtastic.app
--- SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+-- SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 -- OT3-95: THE SCRIPT-CLASS TABLE. Where each MWScript runs (mwmp/puppets.hpp ScriptClass):
 --   world  -- the world's (a door's lock, a lookout, a timer): the sim peer runs it, clients
 --             skip it and forward an activation of its object / a StartScript of it to the peer.

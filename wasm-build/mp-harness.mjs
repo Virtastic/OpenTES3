@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // M0 multiplayer browser test harness: boots the omw-mp server + play/server.py, then drives
 // N headless-Chrome game clients over raw CDP (same transport as smoke.mjs — node's built-in
 // WebSocket, no puppeteer) through scenarios in wasm-build/mp-scenarios/.

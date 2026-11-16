@@ -1,5 +1,5 @@
 # Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-# SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+# SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 # OT3-133: routing for the HOSTED Alertmanager (upload this file to it; nothing runs it on the
 # box). severity=page wakes someone (alerts.yml, probes.yml); severity=ticket opens a ticket
 # (tickets.yml). the *.invalid URLs are placeholders for the pager

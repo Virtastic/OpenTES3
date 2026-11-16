@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 //
 // The device that omw_webgpu.cpp (WG4) brought up, for the WG9-WG12 helpers in the other
 // wasm-build/webgpu/wg_*.cpp files. Built ONLY with OMW_WEBGPU=1 (link-openmw.sh compiles every

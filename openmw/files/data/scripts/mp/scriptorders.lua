@@ -1,5 +1,5 @@
 -- Copyright (C) 2025-2026 Virtastic - https://virtastic.app
--- SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+-- SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 --
 -- OT3-291: A CLIENT-CLASS SCRIPT'S ORDERS, CARRIED OUT BY THE HOLDER. With [sharing]
 -- scriptClasses on, a quest script that reads the player runs on that player's client only,

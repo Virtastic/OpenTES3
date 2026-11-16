@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s370: PRESENT BUT NOT LOOKING (OT3-278). A player with a window open is busy on the server:
 // a duel challenge to them is refused ("is busy right now"), and once the window closes the same
 // challenge goes through. The window here is the page's own Interface hold (uimode:on), which

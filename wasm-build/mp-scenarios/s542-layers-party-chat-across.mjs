@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s542: A PARTY SPLIT ACROSS LAYERS STILL TALKS (OT3-503 Stage 4, [gateway.layers] on).
 //   1. A (layer 0) and B (layer 1) befriend and form a party: B is moved to layer 0 (s540);
 //   2. the operator moves B back to layer 1 by account (POST /admin/api/layers/move, run as

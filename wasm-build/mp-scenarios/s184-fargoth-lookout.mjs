@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s184: FARGOTH WALKS TO HIS STUMP. A playtester: "i cant get fargoth to walk his fat ass over
 // to the stump". The walk is lookoutScript on active_lookout_unique (Morrowind.esm), the
 // activator on top of Seyda Neen's lighthouse: with MS_Lookout at 20, the hour past 22 and the

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-210: engine switches from the URL, and the settings.cfg rewrite the server's value goes
 // through. Runs StreamFS.engineOpts/applySetting out of the real play/streamfs.js.
 //   node wasm-build/streamfs-engineopts.test.mjs

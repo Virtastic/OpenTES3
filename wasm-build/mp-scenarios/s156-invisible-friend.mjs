@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s156: AN INVISIBLE FRIEND IS INVISIBLE ON YOUR SCREEN. The owner's temporary effects were
 // forwarded to the world peer only (the avatar is the body that matters), so a friend who
 // cast Invisibility or Chameleon stayed a solid, walking figure to everyone else -- the one

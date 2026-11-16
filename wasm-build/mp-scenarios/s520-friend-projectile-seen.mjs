@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s520 (OT3-517): A FRIEND'S SPELL BOLT FLIES ON YOUR SCREEN, AND CANNOT HURT YOU. Arrows, bolts,
 // thrown weapons and spell bolts used to be invisible to everyone but the shooter: the puppet
 // played the cast and nothing flew. Now the shooter's engine notes the launch

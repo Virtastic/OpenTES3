@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s453: THE LEVEL-UP THAT FOLLOWS A REAL REST, AND THE HEALTH POOL OF THE BODY THAT FIGHTS.
 // Ticket OT3-439 ("level-up by real rest with max health on the peer body"). In Morrowind a level
 // is earned by play and taken at rest: you sleep, the level-up dialog opens, three attributes are

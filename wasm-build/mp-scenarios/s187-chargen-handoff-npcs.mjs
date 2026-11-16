@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s187: FINISHING CHARACTER CREATION, THE TOWN'S NPCS DO NOT DRIFT. A character in creation is never
 // told its cell has a holder (the opening's scripts must run on the player's own engine; OT3-278
 // worldstate.ts authorityEnter: a private view -- the peer still holds the cell for everyone else),

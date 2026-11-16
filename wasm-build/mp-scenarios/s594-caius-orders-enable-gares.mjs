@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s594: CAIUS'S REAL "ORDERS" CLICKS BRING DAGOTH GARES IN, FOR THAT CHARACTER ONLY (the gap
 // OT3-623 named: "no scenario yet drives the real Orders click through to Gares standing").
 //

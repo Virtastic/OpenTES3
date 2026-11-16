@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Shared helpers for the per-character world scenarios (OT3-278: s206 onward). Library, not a
 // scenario (leading underscore). Everything here reads the SERVER's side where it can: its
 // structured log (one JSON object per line, server/src/log.ts), its /metrics, and the admin API.

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s405: TWO FRIENDS CREATE THEIR CHARACTERS AT THE SAME TIME (OT3-429; the audit's missing
 // scenario 3; package N03). Every character-creation scenario has ONE new character: s183 names
 // one and relogs, s187 walks one out of the ship, s313 puts one beside an established player.

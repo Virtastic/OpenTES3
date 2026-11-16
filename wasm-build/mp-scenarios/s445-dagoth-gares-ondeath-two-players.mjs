@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s445: MAIN-QUEST KILL GATE, PART 1: DAGOTH GARES' ONDEATH FOR TWO PLAYERS AT DIFFERENT STAGES
 // (OT3-438; audit quests-main-and-factions.md #15 S3, trace T5, journey #11). Gares' own script
 // (CorprusOnPC, on him in Ilunibi, Soul's Rattle) says, on OnDeath: player->AddSpell "Corprus",

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s913: WHAT YOU LOOT STAYS LOOTED, AND NOTHING YOU DID NOT TAKE IS CREDITED. Prod 2026-10-15: a
 // player killed a mudcrab and its crab meat ended up credited and then taken away again. Cause:
 // each engine rolls a dead creature's loot itself; when the holder's copy is made canonical the

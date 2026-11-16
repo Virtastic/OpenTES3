@@ -23,7 +23,7 @@ WebAssembly, with a server that owns the world. By [Virtastic](https://virtastic
 ![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPLv3-blue)
 ![Platform: Chrome desktop](https://img.shields.io/badge/browser-Chrome%20%2F%20Chromium-brightgreen)
 
-OpenTES3 (v2 of openmw-web, branch `OpenTES3`) is a WebAssembly build of
+OpenTES3 (formerly openmw-web; this is v2, branch `OpenTES3`) is a WebAssembly build of
 [OpenMW](https://openmw.org/), the open-source reimplementation of *The Elder Scrolls III:
 Morrowind*, joined to one shared world that everyone plays in. The engine runs client-side in a
 desktop browser - no plugins, no streaming service, and no game data included: you prove you
@@ -176,7 +176,7 @@ Access API (Firefox 134+ also runs it, without the folder picker: own-data folde
 
 ## License
 
-openmw-web is licensed under the GNU General Public License, version 3. It is a derivative
+OpenTES3 is licensed under the GNU General Public License, version 3. It is a derivative
 work of OpenMW, which is itself GPLv3, so the combined work is GPLv3. The full text is in
 [`LICENSE`](LICENSE); bundled dependencies keep their own licenses (see
 [`THIRD-PARTY-LICENSES.md`](THIRD-PARTY-LICENSES.md)).
@@ -205,7 +205,7 @@ requests are welcome, see [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Support the project
 
-openmw-web is built and hosted by [Virtastic](https://virtastic.app). If you enjoy it, you
+OpenTES3 is built and hosted by [Virtastic](https://virtastic.app). If you enjoy it, you
 can support us on [Ko-fi](https://ko-fi.com/virtastic) or
 [Patreon](https://patreon.com/virtastic) - it pays for the servers and the development time.
 Nothing is behind a paywall: every mode is free to everyone, and no tier buys a feature.

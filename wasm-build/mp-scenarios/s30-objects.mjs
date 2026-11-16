@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s30 (M3): dropped items are shared and persistent.
 //   1. A drops an item -> B sees it (ObjectPlace echo; B renders its placeholder since the
 //      demo item is a per-client dynamic record — netObjects mirror carries the netId).

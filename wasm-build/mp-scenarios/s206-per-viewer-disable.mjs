@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s206: A QUEST THAT REMOVES AN NPC REMOVES HIM FOR THAT PLAYER ONLY (OT3-265 capture, OT3-266
 // per-viewer cell state). Vodunius Nuccius stands in Seyda Neen; his local script (voduniusscript,
 // client-class) disables him once the player's journal reaches ms_nuccius 100 -- the ref is

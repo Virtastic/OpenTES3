@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s192: THE TOWN STILL MOVES WHEN YOU COME BACK OUT. Prod 2026-10-17 (ar5tbvgs, Pelagiad): a player
 // walked out of the fort and ~5 NPCs stood 200-500 u off for the rest of the session, ignoring
 // the poses that kept arriving for them. Two faults (#161): the server dropped the interior from

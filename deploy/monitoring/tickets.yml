@@ -1,5 +1,5 @@
 # Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-# SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+# SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 # OT3-143: ticket rules. Non-urgent signals open a ticket (severity=ticket), never a page.
 # ONCE PER INCIDENT: each rule is a sustained condition (`for:`), not a per-event match, and
 # alertmanager.yml groups by alertname with a 24 h repeat for tickets and inhibits tickets

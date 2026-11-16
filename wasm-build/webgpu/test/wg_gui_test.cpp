@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-253 (WG11): the GUI frame ring (no buffer creation per frame after warm-up), the MyGUI
 // vertex layout, GL rect -> WebGPU rect on the canvas and in RTTs, and the fog upload layout.
 

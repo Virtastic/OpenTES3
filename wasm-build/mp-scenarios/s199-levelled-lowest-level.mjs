@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s199: A SPROUT'S CELL ROLLS SPROUT SPAWNS, AND A VETERAN WALKING IN DOES NOT RE-SCALE IT
 // (OT3-97, OT3-146, OT3-598; QA-PLAYTEST-V2 section 1 "Levelled spawns"). Levelled creature lists
 // roll on the sim peer, once, while it LOADS their cell (creaturelevlist.cpp

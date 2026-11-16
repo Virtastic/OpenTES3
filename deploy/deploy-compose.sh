@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-# SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+# SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 #
 # OT3-278: deploy the two locally built images to the compose layout (deploy/edge/README.md):
 # one host, an engine/static compose project and a gateway+peer compose project, each in its

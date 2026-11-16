@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s53 (character slots): a fresh account gets exactly one default character; creating a
 // second slot works from in-world; switching to it is a reconnect that lands ON the new
 // character (Welcome.characterId flips), and the two slots have separate state (the new

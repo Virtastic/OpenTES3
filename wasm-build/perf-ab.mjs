@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Engine frame-time sampler, for comparing two builds in the SAME scene.
 //
 // Written for the wasm32 -> wasm64 cut-over. The old memory64 gate microbenchmark was

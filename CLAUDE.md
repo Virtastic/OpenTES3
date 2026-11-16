@@ -1,4 +1,4 @@
-# openmw-web — working notes for Claude
+# OpenTES3 — working notes for Claude
 
 **We work on v2 only.** v2 is **OpenTES3**: branch `OpenTES3`, Plane project `OT3`, hosted at
 play.opentes3.com. v1 is `main`/`dev`/`ovhcloud` (virtastic.app); it is frozen and will be

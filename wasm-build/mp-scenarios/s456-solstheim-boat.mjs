@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s456: THE BOAT TO SOLSTHEIM. Ticket OT3-439 ("Solstheim boat trip, Bloodmoon"). In Khuul
 // S'virr's ship (Bloodmoon.esm, travel destination (-174024,136824,458)) is the only way to the
 // island; at Fort Frostmoth Basks In The Sun takes you back to Khuul (-69201,142118,214) or on to

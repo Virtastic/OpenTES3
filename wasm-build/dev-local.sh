@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-# SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+# SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 #
 # Local multiplayer test stack: a world server + the play/ static server, wired the same way
 # mp-harness.mjs wires them, so what you click through here is what the tests exercise.

@@ -291,7 +291,7 @@ namespace MWInput
         defaultKeyBindings[A_QuickSave] = SDL_SCANCODE_F5;
         defaultKeyBindings[A_QuickLoad] = SDL_SCANCODE_F9;
         defaultKeyBindings[A_TogglePostProcessorHUD] = SDL_SCANCODE_F2;
-        // openmw-web: O ("Online") opens the Social hub. Free in vanilla; F is Ready Weapon.
+        // OpenTES3: O ("Online") opens the Social hub. Free in vanilla; F is Ready Weapon.
         defaultKeyBindings[A_Social] = SDL_SCANCODE_O;
 
         std::map<int, int> defaultMouseButtonBindings;
@@ -439,7 +439,7 @@ namespace MWInput
         switch (action)
         {
             case A_Social:
-                return "Social"; // openmw-web multiplayer hub; no vanilla GMST, shown verbatim
+                return "Social"; // OpenTES3 multiplayer hub; no vanilla GMST, shown verbatim
             case A_Screenshot:
                 return "#{OMWEngine:Screenshot}";
             case A_ZoomIn:

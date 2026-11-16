@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s122: A TELEPORT STICKS. Fast travel, Recall, a Divine Intervention, a door: the player
 // lands somewhere far and must STAY there. Two competing authorities can pull them back --
 // the peer's avatar stream (until the avatar arrives) and the rejoin position hold -- and a

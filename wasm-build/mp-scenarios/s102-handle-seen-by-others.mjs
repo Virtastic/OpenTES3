@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s102 (OT3-297): A HANDLE CHOSEN MID-SESSION REACHES THE OTHER PLAYER WITHOUT A RECONNECT.
 //
 // A and B are both in the world. A picks a handle in-game (ProfileSetup, the `profile:` test

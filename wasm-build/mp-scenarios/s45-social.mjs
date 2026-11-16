@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s45 (Phase C): friends, presence and invites end-to-end through two real clients.
 //
 // The unit tests cover the policy exhaustively; what only a live run can prove is that the

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s485: TWO PLAYERS JOIN THE MORAG TONG AND EACH CARRIES OUT THE FIRST WRIT (MT_WritOran) on
 // their own. Ticket OT3-511 (audit Phase 1 exit). Skeleton: _contract.mjs. The ids, read from
 // Morrowind.esm:

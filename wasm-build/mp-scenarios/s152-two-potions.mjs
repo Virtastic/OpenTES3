@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s152: TWO POTIONS OF THE SAME KIND ARE TWO POTIONS. In a fight you chug two healing
 // potions in a row; the second must keep working after the first runs out. The effect mirror
 // keys the owner's instances but the peer removed BY RECORD: the first expiry stripped every

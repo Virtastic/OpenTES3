@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s138: AN ARCHER KILLS THE PEER'S CREATURE. Every combat scenario so far swings a blade. A
 // marksman's game runs the same way melee does under Phase 4C: the owner's stance, yaw, pitch
 // and use bit ride the input tier to the AVATAR, and the avatar's engine on the peer draws the

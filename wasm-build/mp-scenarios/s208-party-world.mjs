@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s208: A PARTY SEES ONE WORLD, THE ANCHOR'S (OT3-273, phase/partyphase.ts).
 //
 //   0. B kills a peaceful townsperson X privately (s207's fork) and so holds dead:X; A is fresh.

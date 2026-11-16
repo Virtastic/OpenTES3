@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 //
 // A minimal check harness for the host tests of the pure WebGPU helpers (wasm-build/webgpu/wg_*.hpp).
 // Each test is one translation unit with main(); server/test/webgpu-logic.test.ts compiles and

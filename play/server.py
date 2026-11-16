@@ -1,7 +1,7 @@
 # Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-# SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+# SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Part of openmw-web.
+# Part of OpenTES3.
 import http.server, socketserver, os, re, io, json, socket, threading, webbrowser
 import hmac, hashlib, urllib.request, urllib.parse, urllib.error
 from datetime import datetime, timezone
@@ -419,16 +419,16 @@ except OSError as e:
     # Non-technical users double-click this; a raw traceback tells them nothing. The common
     # case by far is a second copy already running, or the port taken by something else.
     print(f"\nCould not start on port {PORT}: {e.strerror or e}\n")
-    print("Most likely openmw-web is already running — check your browser or")
+    print("Most likely OpenTES3 is already running — check your browser or")
     print(f"other terminal windows, or just open  http://{HOST}:{PORT}/")
     print(f"\nOtherwise, use a different port:   PORT=8911 python3 server.py")
     raise SystemExit(1)
-print(f"openmw-web: serving {url}  "
+print(f"OpenTES3: serving {url}  "
       f"(local only; set OPENMW_HOST=0.0.0.0 to expose on your network)")
-print(f"           multiplayer paths (/w/ /auth/ /locker/ /worlds /ws) -> {MP_UPSTREAM}  "
+print(f"          multiplayer paths (/w/ /auth/ /locker/ /worlds /ws) -> {MP_UPSTREAM}  "
       f"(set OPENMW_MP_UPSTREAM to change)")
 if S3_ENABLED:
-    print(f"           mwdata/ served from S3: {S3_ENDPOINT}/{S3_BUCKET}"
+    print(f"          mwdata/ served from S3: {S3_ENDPOINT}/{S3_BUCKET}"
           f"{'/' + S3_PREFIX if S3_PREFIX else ''}  (local disk mwdata/ ignored)")
 if os.environ.get('OPENMW_OPEN', '1').strip().lower() not in ('0', 'false', 'no', ''):
     print("opening your browser… (needs desktop Chrome/Chromium; OPENMW_OPEN=0 to skip)")

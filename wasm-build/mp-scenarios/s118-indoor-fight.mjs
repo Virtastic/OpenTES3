@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s118: A FIGHT INDOORS. s51 proves shared NPC combat under the open sky, where the peer's
 // avatar stands in the cell it simulates. An interior is different: it has no grid
 // coordinate, so the peer holds it as a ROOM anchor (MP_SimAnchors) -- loaded and ticked

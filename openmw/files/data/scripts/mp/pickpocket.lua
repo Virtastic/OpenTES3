@@ -1,5 +1,5 @@
 -- Copyright (C) 2025-2026 Virtastic - https://virtastic.app
--- SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+-- SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 --
 -- OT3-386: THE HOLDER ROLLS A PICKPOCKET. The thief's engine rolls detection against its puppet
 -- of the NPC (a mirror of the stats), and a modified client never rolls at all. For every take

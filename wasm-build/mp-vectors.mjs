@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Golden-vector capture for the omw-mp server's LSER codec tests.
 //
 // The engine (scripts/mp/global.lua, &mpvectors=1) prints one line per canonical value:

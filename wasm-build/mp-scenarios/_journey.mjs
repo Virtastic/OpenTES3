@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Shared steps for the player-journey scenarios s425-s439 (OT3-158; audit report
 // player-journey-and-test-coverage.md). Library, not a scenario (leading underscore).
 // WRITTEN WITHOUT A RUN (no harness in the authoring session): every helper here is built from

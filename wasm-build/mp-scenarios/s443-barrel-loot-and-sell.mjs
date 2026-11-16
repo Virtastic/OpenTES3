@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s443: LOOT A NEVER-OPENED BARREL, THEN SELL WHAT CAME OUT OF IT THROUGH THE REAL BARTER WINDOW
 // (OT3-431, audit journey #5). s320 loots a fresh barrel and s442 sells through the real window,
 // but nothing joined the two: an item that came out of the world's own barrel, sold at the

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s31 (M3, rewritten for OT3-82): container transactionality under PER-CHARACTER loot. A spawns
 // a chest (net-addressed; B holds a placeholder object), puts one item in. Since OT3-82 a
 // chest that is not a merchant is looted from each character's OWN copy (worldstate.ts

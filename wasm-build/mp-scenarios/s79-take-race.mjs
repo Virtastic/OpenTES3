@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s79: TWO PLAYERS REACH FOR THE SAME ITEM. Exactly one may keep it.
 //
 // A pickup used to be an announcement: the engine moved the item into the inventory natively

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s202: THREE NEW PLAYERS TALK TO FARGOTH AT ONCE (OT3-155, OT3-160; gate module 14 "20 bots
 // talk to Fargoth", QA-PLAYTEST-V2 section 1 "talk to the same quest NPC at the same time").
 // Every new character steps off the boat into Seyda Neen and the first NPC they want is the

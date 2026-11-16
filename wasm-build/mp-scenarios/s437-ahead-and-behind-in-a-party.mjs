@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s437: ONE AHEAD, ONE BEHIND, IN A PARTY. Two friends are at different points of the same
 // quests. In a party the member behind sees the anchor's world, is moved up only one step at
 // a time, and is never handed a stage whose in-between steps they skipped. Ticket OT3-432

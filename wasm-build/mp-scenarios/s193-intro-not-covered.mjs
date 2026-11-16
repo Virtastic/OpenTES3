@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s193: THE INTRO IS SHOWN, NOT COVERED. A new game plays Morrowind's opening movie before the
 // game starts, and the multiplayer join only comes after it; the loading screen used to stay over
 // the canvas for the whole movie, so a new player sat on "Loading Morrowind" for a minute hearing

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s43 (Phase G): AVATAR RENDER LOAD. The server side of a crowded cell is settled — the
 // broadcaster costs ~7% of a tick with 100 players co-located (server/README.md). What has
 // never been measured is the side that actually binds: ONE browser client rendering and

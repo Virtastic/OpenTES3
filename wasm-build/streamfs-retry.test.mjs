@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // streamfs worker: a dropped range request is retried, a hung one is abandoned per attempt, and a
 // 4xx is final. Runs the worker's own rangeFetch (pulled out of play/streamfs.js) against a fake
 // fetch.   node wasm-build/streamfs-retry.test.mjs

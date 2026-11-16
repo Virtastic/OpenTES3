@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s481: TWO PLAYERS JOIN THE THIEVES GUILD AND RUN SUGAR-LIPS HABASI'S FIRST JOB (TG_Diamonds),
 // each on their own. Ticket OT3-511 (audit Phase 1 exit). Skeleton and proofs: _contract.mjs.
 // The ids, read from Morrowind.esm, all in Balmora, South Wall Cornerclub:

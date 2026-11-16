@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s125: STEALING HAS CONSEQUENCES, FOR THE THIEF. A picks up something that belongs to
 // the shopkeeper, in the shop, with the shopkeeper standing there. The take is a server
 // request (s79), the granted take runs the engine's own ActionTake -- which is where theft

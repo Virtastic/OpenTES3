@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s149: YOU CAN DROWN, ONCE. Under water past the breath timer the game hurts you; the peer
 // rules the body, and its avatar is under the same water. The player must lose health (a
 // helper who could not drown could scout the sea bed for free) and lose it ONCE -- a local

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-# SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+# SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 # OT3-397: prove the OFF-BOX copy is fresh and restores. Run it from any machine that can read
 # the bucket (weekly cron, and once before the playtest). It never touches the game host.
 #

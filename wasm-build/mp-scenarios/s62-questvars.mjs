@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s62 (M6, v2): the rest of the quest layer is PER CHARACTER (OT3-51, OT3-56, OT3-113) --
 // MWScript story globals, an inn's rent global, per-object MWScript locals (an NPC's quest
 // flag), factions and crime. Each family is driven through the ENGINE bridge on A (never a

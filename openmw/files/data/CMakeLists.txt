@@ -124,7 +124,7 @@ set(BUILTIN_DATA_FILES
 
     builtin.omwscripts
 
-    # Added by Virtastic for the OpenMW-Web port: omw-mp/1 multiplayer client scripts
+    # Added by Virtastic for OpenTES3: omw-mp/1 multiplayer client scripts
     # (opt-in content file; loaded only when the boot JS appends content=mp.omwscripts).
     mp.omwscripts
     scripts/mp/actors.lua

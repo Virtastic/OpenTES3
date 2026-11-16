@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s165: A HEAL LANDS ONCE. A self-cast Restore Health over time runs on the caster's own
 // engine, and its result travels to the avatar as a raise claim (the bar channel, s112). The
 // active-effect mirror carried the SAME effect to the avatar as well, where it ran a second

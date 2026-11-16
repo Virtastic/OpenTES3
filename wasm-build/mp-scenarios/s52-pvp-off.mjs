@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s52 (M5): the PvP gate, with a REAL swing. Under Phase 4C every melee is the peer's
 // avatar swinging natively (combat.lua: a real client hit on a puppet is cancel-only), so
 // the gate that matters is the one on the PEER: with the server default ([rules] pvp =

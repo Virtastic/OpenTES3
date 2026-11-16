@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s167: THE CONTENT GATE, UNDER THE HARNESS (backlog 127).
 //
 // A TR smoke test needs Tamriel Rebuilt on the builder, which it does not have. What the gate

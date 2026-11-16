@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s177: THE FRAME BUDGET IN A CROWDED CELL. Two real retail clients and twenty protocol bots
 // in one cell the sim peer holds (s42's crowd). s42 asks whether the clients still AGREE; this
 // asks whether they can still PLAY: the frame rate a player sees and the longest hitch, sampled

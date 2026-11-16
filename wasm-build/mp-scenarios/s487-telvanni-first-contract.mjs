@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s487: TWO PLAYERS JOIN HOUSE TELVANNI AND RUN RAVEN OMAYN'S FIRST CHORE (HT_Muck), each on
 // their own. Ticket OT3-511 (audit Phase 1 exit). Skeleton: _contract.mjs. The ids, read from
 // Morrowind.esm, all in Sadrith Mora, Telvanni Council House:

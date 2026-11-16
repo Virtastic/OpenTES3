@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s131: ONE OF TWO PLAYERS DIES. Death and respawn (s22) in a gateway-spawned, peer-ruled world:
 // the dead player must come back to life in that world -- moved to its respawn point, health
 // restored -- and not be bounced out or left on a dead socket, while the other player sees them

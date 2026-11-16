@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s108: TRADING BETWEEN PLAYERS. The sanctioned exchange is a drop and a pickup (activating a
 // friend's body is refused on purpose: their puppet's inventory is a per-screen copy). Two
 // players, two directions: A drops an item, B takes it and now HOLDS it; B drops gold, A

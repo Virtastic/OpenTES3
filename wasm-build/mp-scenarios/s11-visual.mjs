@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s11 (M1, visual): BOTH avatars in one frame. A backs away from the shared spawn point so B's
 // puppet (standing at spawn) ends up in front of A's third-person camera. Asserted: B's puppet
 // on A stands where B says it stands, at a distance a camera can frame, and the captured frame

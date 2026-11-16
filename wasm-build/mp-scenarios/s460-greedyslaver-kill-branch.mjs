@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s460: THE GREEDYSLAVER KILL BRANCH. Ticket OT3-439 ("TG_SS_GreedySlaver kill branch: loot
 // Brallion's ring"; quests-main #15). The Thieves Guild errand TG_SS_GreedySlaver sends the
 // player for Brallion's ring: Gentleman Jim Stacey (Vivec, Simine Fralinie: Bookseller) writes

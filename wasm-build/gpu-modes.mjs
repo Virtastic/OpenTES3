@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-256 (WG14): the WebGPU renderer modes for headless Chrome, shared by mp-harness.mjs,
 // smoke.mjs and perf-ab.mjs. Only the two webgpu-* values of SMOKE_GL are handled here; every
 // existing mode (angle-gpu, swiftshader, angle-swiftshader, metal, unset) returns null and the

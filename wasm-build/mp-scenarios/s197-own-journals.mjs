@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s197: TWO PLAYERS, ONE QUEST, TWO STORIES (OT3-51; gate module 07, QA-PLAYTEST-V2 section 1).
 // v2's core promise: every character keeps its own journal. A and B are on the same quest
 // (MS_FargothRing, Morrowind.esm) at DIFFERENT stages, both advance through the engine's own

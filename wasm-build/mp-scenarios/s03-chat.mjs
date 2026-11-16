@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s03: chat round-trip. MOTD (server chat line on join, plugins/builtin/motd.ts) reaches both,
 // then A -> B and B -> A messages arrive within the latency budget (see CHAT_BUDGET_MS).
 //

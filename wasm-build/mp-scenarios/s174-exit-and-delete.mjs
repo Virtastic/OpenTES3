@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s174: EXIT, THEN DELETE THE CHARACTER. A player leaves the world the way the UI does --
 // Escape, the main menu's Exit, its confirmation (mainmenu.cpp -> index.html
 // __omwExitToLauncher -> 'leaving' -> PlayerLeaving) -- and goes straight to the character

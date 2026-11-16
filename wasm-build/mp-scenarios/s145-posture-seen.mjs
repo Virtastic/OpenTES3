@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s145: WHAT A FRIEND DOES WITH THEIR BODY IS SEEN. Run, sneak, jump, weapon out, spell
 // ready -- the small posture facts every co-op game shows, and the ones a helper reads to
 // know what their friend is doing. They ride the pose flags. Under the sim peer (the retail

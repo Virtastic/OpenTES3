@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-252 (WG10): ping-pong target selection (the pingpongcanvas.cpp rules) and the MSAA-under-post
 // plan (WebGL2 keeps its rule, WebGPU resolves colour in the pass and depth with a shader).
 

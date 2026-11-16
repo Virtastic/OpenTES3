@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s428: A RELOG RESTORES EVERYTHING, AND NOTHING THAT HAPPENS ONCE HAPPENS AGAIN.
 // Ticket OT3-158 (journey scenarios); state-completeness audit findings F1 (timed effects,
 // 7100b078), F2 (partial skill progress, 26ee7ee9), F9 (the restore gate, ddb9bf6c); s203 (journal,

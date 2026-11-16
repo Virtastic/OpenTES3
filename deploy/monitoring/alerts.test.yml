@@ -1,5 +1,5 @@
 # Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-# SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+# SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 # promtool unit tests for alerts.yml (README.md "Validating the files"). These prove the
 # expressions and timings; the staged test on a box (RUNBOOK.md "Stage:") is still the gate.
 rule_files: [alerts.yml]

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s471 (OT3-499): HOW FAR IS A PUPPET FROM ITS OWNER. Two clients in one peer-held cell. A (the
 // owner) stands, walks, runs, sneaks and jumps; every 100 ms the scenario reads A's own pose and
 // posture flags and B's puppet of A (the 10 Hz test mirrors: omw.state.pose / selfFlags on A,

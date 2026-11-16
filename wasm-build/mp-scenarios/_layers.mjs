@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // Shared setup for the OT3-503 LAYER scenarios (s540-s542): a real gateway with
 // [gateway.layers] on and a soft cap of ONE, so the first player packs into layer 0
 // (`vvardenfell`) and the second opens layer 1 (`vvardenfell-l1`). docs/PEER-CLUSTER-STAGE4.md.

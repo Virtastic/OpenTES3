@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s211: WITH SCRIPT CLASSES ON, A WORLD-CLASS OnActivate OBJECT RUNS ITS SCRIPT ONCE, ON THE PEER,
 // AND ITS DEFAULT ACTION HAPPENS ON THE CLICKING CLIENT ONLY (OT3-282, OT3-290; PROTOCOL.md
 // ScriptActivate / ScriptDefaultActivate).

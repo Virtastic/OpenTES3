@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s112: A HEAL STICKS. The peer's bars rule a driving player (s110 proved the creature's
 // damage lands), so anything the player does to their OWN bars -- a potion, resting, a
 // self-cast Restore Health -- is a client claim the server must forward to the avatar as a

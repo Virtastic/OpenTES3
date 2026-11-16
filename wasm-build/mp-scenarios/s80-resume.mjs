@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s80 (M8): session resume (PROTOCOL.md §M8 / §Session tier). A reloaded tab must rejoin
 // IN PLACE — same cell, same position — without going through auth again.
 //

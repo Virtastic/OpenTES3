@@ -186,7 +186,7 @@ local function applyArmor(attack)
         if I.SkillProgression then
             I.SkillProgression.skillUsed(skillid, {useType = I.SkillProgression.SKILL_USE_TYPES.Armor_HitByOpponent})
         elseif I.MPAvatar then
-            -- openmw-web: an NPC body embodying a player on the sim peer (scripts/mp/avatar.lua)
+            -- OpenTES3: an NPC body embodying a player on the sim peer (scripts/mp/avatar.lua)
             -- has no SkillProgression; the use is routed to the owner's (Armor_HitByOpponent = 0).
             I.MPAvatar.skillUsed(skillid, 0)
         end

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s451: THE FIRST DEATH IN THE WILDS, SEEN BY A FRIEND. Ticket OT3-439 ("first outdoor death
 // seen by a friend"); OT3-294 (downed / hold-to-revive, revive ON per the playtest decision).
 // s204 and s205 prove the downed rules with both players standing in Seyda Neen's town. The

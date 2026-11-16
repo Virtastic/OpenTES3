@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s450: A SHRINE CURES A DISEASE, FOR A DONATION. Ticket OT3-439 ("shrine cure"); OT3-322
 // (curecheck: a cure needs a cause the server saw, "activate" = a shrine or an altar whose script
 // casts at the player). In Morrowind.esm the Imperial altar Furn_imp_altar_cure_01 (script

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s482: TWO PLAYERS JOIN THE IMPERIAL LEGION AND RUN GENERAL DARIUS'S FIRST ORDER
 // (IL_WidowLand), each on their own. Ticket OT3-511 (audit Phase 1 exit). Skeleton: _contract.mjs.
 // The ids, read from Morrowind.esm, all in Gnisis, Madach Tradehouse (where Darius stands):

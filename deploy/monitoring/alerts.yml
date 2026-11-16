@@ -1,5 +1,5 @@
 # Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-# SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+# SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 # OT3-140: page rules, Prometheus/Alertmanager format, vendor-neutral. Assumed scrape jobs:
 #   omwmp      the server's /metrics            (OT3-133)
 #   node       node_exporter on the same box    (OT3-133)

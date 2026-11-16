@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s446: MAIN-QUEST KILL GATE, PART 2: THE HEART OF LORKHAN, DESTROYED BY A AND THEN BY B, EACH
 // WITH THEIR OWN WORLD (OT3-438; audit quests-main-and-factions.md #15, trace T5). The Heart is
 // not a kill: LorkhanHeart (on heart_akulakhan, Akulakhan's Chamber) is hit with Sunder once and

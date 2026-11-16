@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s380: A SAME-CELL TRAPDOOR WORKS (OT3-278, false-positives F1). Vivec, Justice Offices has two
 // load doors whose destination is in the same cell, ~3,900 u apart. A load door sent no event, so
 // the server took the jump for a declared teleport: the player snapped back to the top every time

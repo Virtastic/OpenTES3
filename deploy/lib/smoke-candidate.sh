@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-# SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+# SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 #
 # OT3-117: pre-swap smoke of the images about to go live. deploy/deploy-compose.sh runs this ON
 # THE HOST (ssh HOST bash -s -- ARGS < this file) after the new images are loaded and BEFORE the

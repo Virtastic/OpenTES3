@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s146: DRINK A POTION, READ A SCROLL. The two most ordinary things a wounded player does,
 // and both are LOCAL restorations on a body the peer rules: the client raises its own bar,
 // identity.lua claims the gain (hp is gains-only), the peer's avatar takes it and reports

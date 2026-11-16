@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-257 (WG15): the WebGPU vs WebGL2 table and verdict from perf-ab.mjs output lines.
 //
 //   for r in webgl2 webgpu; do ... PERF_MACHINE=m1 PERF_SCENE=balmora [SMOKE_GL=webgpu-gpu] \

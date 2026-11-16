@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-# SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+# SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 """Multiplayer health from the gateway log: what is breaking, for whom, and how often.
 
     ssh <box> 'python3 - --hours 24 --data <checkout>/data' < deploy/mp-health.py
@@ -239,7 +239,7 @@ for e in lines():
 def q(a, p): return sorted(a)[min(len(a) - 1, int(p * len(a)))] if a else '-'
 def top(c, n=12): return '\n'.join(f'  {v:6d}  {k}' for k, v in c.most_common(n)) or '  (none)'
 
-print(f'== OpenMW-Web multiplayer health, last {args.hours:g} h (since {since}Z)')
+print(f'== OpenTES3 multiplayer health, last {args.hours:g} h (since {since}Z)')
 print(f'players signed in: {len(accounts)}   joined a world: {len(joined)}   sessions with telemetry: {len(seen_session)}')
 print(f"funnel: sso ok {ev['auth.sso_ok']} | profile {ev['frontdoor.profile_set']} | new characters {ev['frontdoor.character_provisional']}"
       f" | joins {ev['player.join_world']} | friends added {ev['social.friend_added']}")

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s486: TWO PLAYERS JOIN HOUSE REDORAN AND EACH CLEARS DRULENE FALEN'S MUDCRAB NEST
 // (HR_MudcrabNest, Neminda's first duty) on their own. Ticket OT3-511 (audit Phase 1 exit).
 // Skeleton: _contract.mjs. The ids, read from Morrowind.esm:

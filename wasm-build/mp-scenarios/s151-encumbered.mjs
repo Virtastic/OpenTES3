@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s151: OVER-ENCUMBERED, YOU CANNOT MOVE -- on every screen. Carrying capacity is a rule the
 // player's own engine applies to its predicted movement and the peer applies to the avatar
 // that rules the body. If only one of them knew about the weight, the player would either

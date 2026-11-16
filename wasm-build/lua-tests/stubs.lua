@@ -1,5 +1,5 @@
 -- Copyright (C) 2025-2026 Virtastic - https://virtastic.app
--- SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+-- SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 -- Minimal stand-ins for the engine APIs the mp/ client scripts require, so their LOGIC can be
 -- exercised without a wasm build.
 --

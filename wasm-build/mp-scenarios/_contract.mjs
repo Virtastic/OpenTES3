@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-511: THE FIRST CONTRACT OF A FACTION, FOR TWO PLAYERS. The skeleton s480-s488 share (the
 // audit's Phase 1 exit: "the first contract of each faction passes for two players"). s436 did
 // the Fighters Guild with the faction:/quest: hooks; these play the join and the contract through

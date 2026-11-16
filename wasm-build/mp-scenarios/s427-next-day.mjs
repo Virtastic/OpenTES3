@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s427: THE NEXT DAY. Both players log out, the world restarts overnight, both come back.
 // Ticket OT3-435; audit player-journey-and-test-coverage.md, missing scenario #15; state audit
 // OT3-342 (global-script locals, 6a569a02) and OT3-368 (party anchor persisted, dcb1369a).

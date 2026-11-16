@@ -1,5 +1,5 @@
 -- Copyright (C) 2025-2026 Virtastic - https://virtastic.app
--- SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+-- SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 -- OT3-296: on-screen touch controls, the Lua half. The page (play/index.html, OT3-296 TOUCH
 -- block) sends 'touch:<op>[:args]' through the page->Lua command bridge; player.lua hands each
 -- one to T.command and calls T.tick once per frame, AFTER the builtin playercontrols script

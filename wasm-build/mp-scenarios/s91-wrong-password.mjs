@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s91: wrong password for an existing account. The register-then-login-on-exists flow must
 // end in Failed/AUTH_FAILED (after one reconnect), and the player must see the banner —
 // not silence. Also proves a failed auth does NOT appear in /status.

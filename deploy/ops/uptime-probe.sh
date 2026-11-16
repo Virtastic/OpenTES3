@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-# SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+# SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 # OT3-397: an uptime probe that runs OFF the game host (another VPS, a home box, a cron on a
 # free-tier machine), so a dead host still pages. Prometheus on the same box cannot tell you the
 # box is gone.

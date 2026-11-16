@@ -1,5 +1,5 @@
 # Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-# SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+# SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 #
 # LOCAL EXAMPLE ONLY. This is NOT how production is deployed, and nothing reads this file in a
 # deploy. It shows the v2 (OpenTES3) two-container layout on one machine, with the images you

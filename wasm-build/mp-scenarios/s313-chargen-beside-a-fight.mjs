@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s313 (OT3-278): A NEW CHARACTER IN CREATION DOES NOT FREEZE SEYDA NEEN. The old chargen
 // sanctuary refused the sim peer any cell a creating player stood in, so while anyone was in
 // creation the starting town was simulated by nobody, for everyone. Now the CELL stays the peer's

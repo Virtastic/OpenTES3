@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s191: HOPPING DOES NOT RUBBER-BAND. Prod 2026-10-16: "jumping rock to rock we are rubberbanding
 // back and forth". Our jump and the avatar's are two physics runs of one arc, a frame or two apart;
 // mid-arc they disagree by tens of units, and reconciliation tugged the player toward the avatar's

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s203: MY QUEST STATE IS STILL MINE AFTER A RELOG (OT3-51, OT3-56; gate module 07). With no
 // shared campaign to fall back on, everything a character's story is made of lives on THEIR
 // character doc and comes back at join: the journal and its dated log (JournalSync), story

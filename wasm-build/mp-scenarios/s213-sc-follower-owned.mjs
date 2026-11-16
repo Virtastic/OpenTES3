@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s213: WITH SCRIPT CLASSES ON, A SCRIPTED FOLLOWER FOLLOWS THE PLAYER WHOSE SCRIPT ASKED, AND A
 // SECOND PLAYER IS REFUSED (OT3-291 ScriptOrder ai/follow, the recruit's one-owner rule OT3-119:
 // ScriptOrderRefused why=follower_owned).

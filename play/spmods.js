@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // SINGLE-PLAYER MODS (OT3-293): the player's own mods, kept in this browser and never sent
 // anywhere. The rules about what a mod IS (plugin kinds, groundcover, masters, load order,
 // conflicts, where the data folder is inside an archive) are the server's own, from the shared

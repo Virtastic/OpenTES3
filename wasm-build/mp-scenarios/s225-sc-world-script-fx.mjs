@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s225: WITH SCRIPT CLASSES ON, WHAT A WORLD SCRIPT SHOWS ON THE PEER REACHES THE PLAYERS
 // (OT3-307; PROTOCOL.md ObjectPose / ScriptSound / ScriptMessage).
 //

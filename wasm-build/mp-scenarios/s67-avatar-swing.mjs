@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s67 (Phase 4C): THE PLAYER'S ATTACK REACHES THEIR AVATAR ON THE PEER.
 //
 // Melee is computed on the peer now: the owner's use bit rides the input tier (0x0102),

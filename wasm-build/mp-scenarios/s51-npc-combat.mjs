@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s51 (M5): shared NPC combat. Both players attack the SAME actor -- the mudcrab since OT3-270,
 // whose death is still shared (a peaceful townsperson's fight is private now: s207) — one of them holds the
 // cell's authority (applies damage locally), the other is a non-holder whose hit must be

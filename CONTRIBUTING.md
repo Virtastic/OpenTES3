@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for your interest in openmw-web!
+Thanks for your interest in OpenTES3!
 
 ## Bugs & ideas
 

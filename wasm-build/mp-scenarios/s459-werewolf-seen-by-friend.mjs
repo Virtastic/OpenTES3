@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s459: A WEREWOLF TRANSFORMATION IS SEEN BY ANOTHER PLAYER. Ticket OT3-439 ("werewolf
 // transformation seen by another player"; quests-side #7). Bloodmoon's WereChangeScript turns a
 // lycanthropic player into the wolf at night (BecomeWerewolf, then UndoWerewolf at dawn). The

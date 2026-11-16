@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s220: STAFF CAN GIVE A PLAYER THEIR NPC BACK, LIVE (OT3-277, phase/factadmin.ts, `/facts` in
 // core/admin.ts). "The NPC is gone for me": the fact lives on the character, and a staff clear goes
 // through phaseFacts.clear, so an ONLINE player's screen changes at once (a fact delta) with no

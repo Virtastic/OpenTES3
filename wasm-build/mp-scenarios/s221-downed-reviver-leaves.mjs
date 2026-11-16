@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s221 (OT3-294): THE REVIVER LEAVES MID-HOLD. [rules] downed = true.
 //   A is downed by B; B holds Activate on the body and disconnects 2 s into the hold. The server
 //   cancels the hold (downed.revive_cancel reason reviver_left), A's client sees the hold end

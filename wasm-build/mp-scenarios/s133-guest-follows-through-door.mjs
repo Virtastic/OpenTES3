@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s133: FOLLOW YOUR FRIEND THROUGH A DOOR. One player walks into a building; the other follows.
 // Both must end up in the same interior, each seeing the other there, with the room held by
 // the world peer. s117 proved this with a companion in a symmetric world; this is the

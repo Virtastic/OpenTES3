@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s123: AN ESCORT LEADS THE WAY, ON EVERY SCREEN. An escort quest ("AIEscort player 0 x y z"
 // from a dialogue result) is the NPC WALKING TO A DESTINATION with the player in tow -- the
 // pilgrim, the prisoner, the scared merchant. It runs on the talking player's client, whose

@@ -1,5 +1,5 @@
 -- Copyright (C) 2025-2026 Virtastic - https://virtastic.app
--- SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+-- SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 --
 -- OT3-278: THE SAME ANSWERS UNDER BOTH INTERPRETERS. The browser runs PUC Lua 5.4 and the native
 -- sim peer LuaJIT (5.1 semantics), and they read each other's keys and numbers through the

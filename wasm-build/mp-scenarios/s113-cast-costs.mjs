@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s113: A CAST COSTS MAGICKA. The avatar on the peer never casts (the owner's client casts
 // and forwards the hit), so the only thing that ever lowers magicka is the owner's own
 // engine -- and the peer's bar report, which rules a driving player, says "full" four times

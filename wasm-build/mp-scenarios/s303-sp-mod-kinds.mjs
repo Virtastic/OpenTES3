@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s303 (OT3-293): EVERY KIND OF SINGLE-PLAYER MOD IS LIVE IN GAME. Four mods, made here at run
 // time from scratch (_spmods.mjs: new s303_* records and files only, nothing from any game's
 // data), installed into this browser through window.OmwSpMods exactly as the Mods page does:

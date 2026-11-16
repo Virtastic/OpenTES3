@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-482: the waiting overlay's state machine (play/waitoverlay.js decide) and the streaming worker's
 // shared counters it reads (play/streamfs.js).   node wasm-build/waitoverlay.test.mjs
 import assert from 'node:assert/strict';

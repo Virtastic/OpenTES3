@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s103: A PLAYER REPORTS SOMEBODY AND AN OPERATOR CAN READ IT.
 //
 // Moderation is the one social feature with no feedback loop for the person using it: you

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s164: A REAL SWORD KILLS THE PEER'S CREATURE. Every melee kill in the suite (s51/s58/s109/
 // s111/s118/s119/s120/s128/s157) goes through the hitn: relay hook, which combat.lua forwards
 // only because it is a test hit -- a player's own swing is cancel-only, and the AVATAR on the

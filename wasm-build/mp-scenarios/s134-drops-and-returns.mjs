@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s134: A PLAYER'S TAB DIES AND THEY COME BACK. A real player's browser crashes, their laptop
 // sleeps, they hit F5. What must hold: the loot they picked up before the drop is on THEIR
 // character when they rejoin (the logout flush wrote it, and the next join re-reads the row

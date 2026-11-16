@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s154: A RETURNING PLAYER WHO ACCEPTS AN INVITE LANDS BESIDE THE INVITER, AND STAYS THERE.
 // Every character doc has a position, and a join restores it. The rejoin position hold
 // re-asserted that stored spot for eight seconds -- so a player who came back to help and

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s01: two clients register+login (&mpauto=1) and reach Joined; the server /status roster
 // lists exactly both; each client's Lua roster mirror (omw.state.players) sees the other.
 import assert from 'node:assert/strict';

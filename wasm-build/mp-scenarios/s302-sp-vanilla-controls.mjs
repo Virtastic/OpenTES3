@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s302 (OT3-293): SINGLE PLAYER IS VANILLA. In the free demo with no multiplayer parameter:
 //   - the console opens on the console key (s49 proves multiplayer refuses it) and runs a
 //     command: `set gamehour to 13`;
