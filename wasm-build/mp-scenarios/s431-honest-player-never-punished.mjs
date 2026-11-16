@@ -35,9 +35,13 @@
 // (a server-seen credit, the honest stand-in for "earned it earlier"). The actions themselves
 // use test hooks where a headless browser cannot click: the chest take is the whole-stack form
 // chesttake:<net>:<id>* (a native move the container watch reports, added with this scenario);
-// the purchase is 1,000 barter:buy hook units in one frame after the same arrows were sold to
-// that merchant (no retail merchant stocks 1,000; the hook moves the merchant's purse but not
-// the player's gold, so omwmp_merchant_gold_refused_total is LOGGED, not asserted); training is
+// the purchase is 1,000 barter:buypaid hook units in one frame, inside a conversation, after the
+// same arrows were sold to that merchant (no retail merchant stocks 1,000). buypaid takes the
+// price out of the pack as the window does (d772655a): the plain barter:buy hook moved the purse
+// without the player paying, and with no conversation, so its purse op was refused
+// (world.merchant_gold_refused not_talking / exceeds_paid under merchantGoldCheck = "enforce")
+// and that refusal line named the player, i.e. the honest step was judged punished for a
+// purchase no honest player can make. omwmp_merchant_gold_refused_total stays LOGGED only; training is
 // setskill: (+1 on the base, what the Training window does); the drain is damageattr:.
 //
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
@@ -139,14 +143,44 @@ export default async function run(ctx) {
   await openChest();
   await a.cmd(`chest:put:${GOLD}`);
   await a.waitFor(`${chestGold} >= ${WITHDRAW}`, STEP, `the chest never held the ${WITHDRAW} gold put in (setup; chest shows ${await a.eval(chestGold)})`);
-  // The arrows into a merchant's stock.
-  const npc = JSON.parse(await a.eval("window.omw.state.cellNpcs||'[]'"))[0];
-  assert.ok(npc, 'no NPC in the cell to trade with (cellNpcs)');
+  // The arrows into a merchant's stock. A purse op is accepted only from a player in conversation
+  // with that merchant (worldstate.ts goldOpRefusal: not_talking), so trades happen inside one, and
+  // only an NPC whose Dialogue window really opens keeps it (a granted lock with no window is
+  // released, b3db7d27; the chargen boat guard's OnActivate takes the click, s161 4f1215ac).
+  const npcs = JSON.parse(await a.eval("window.omw.state.cellNpcs||'[]'"));
+  assert.ok(npcs.length > 0, 'no NPC in the cell to trade with (cellNpcs)');
+  let npc = null;
+  for (const cand of npcs.slice(0, 6)) {
+    await a.cmd(`dlg:${cand}`);
+    try {
+      await a.waitFor('JSON.parse(window.omw.state.dialogueLock||"{}").granted === true', STEP, `A holds the dialogue lock on "${cand}"`);
+      await a.waitFor('window.omw.state.uiMode === "Dialogue"', 10_000, `"${cand}" opened a Dialogue window`);
+      npc = cand;
+      break;
+    } catch (e) {
+      ctx.log(`"${cand}" does not talk (${String(e.message).split(NL)[0]}): next`);
+      await a.cmd('dlg:release');
+      await ctx.sleep(1_000);
+    }
+  }
+  assert.ok(npc, `none of the cell's NPCs opened a conversation: ${JSON.stringify(npcs.slice(0, 6))}`);
+  const trading = async (fn) => { // a conversation with the merchant, its Barter window, fn, then both closed
+    await a.cmd(`dlg:${npc}`);
+    await a.waitFor('JSON.parse(window.omw.state.dialogueLock||"{}").granted === true', STEP, `A talks to ${npc}`);
+    await a.eval('window.omw.state.barterGold = ""; 1');
+    await a.cmd(`barter:open:${npc}`);
+    await a.waitFor('(window.omw.state.barterGold||"") !== "" && window.omw.state.barterGold !== "no-npc"', STEP, `no barter window opened on ${npc}`);
+    try { await fn(); } finally {
+      await a.cmd('barter:close'); // the BarterDone and the purse op go at the close, inside the conversation
+      await ctx.sleep(1_500);
+      await a.cmd('dlg:release');
+    }
+  };
   const arrows0 = (await countOf(a, ARROW)) - ARROWS;
-  await a.cmd(`barter:open:${npc}`);
-  await a.waitFor('(window.omw.state.barterGold||"") !== "" && window.omw.state.barterGold !== "no-npc"', STEP, `no barter window opened on ${npc}`);
-  await a.evalAsync(`Promise.all(Array.from({ length: ${ARROWS} }, () => window.omw.send(${JSON.stringify('barter:sell:' + ARROW)}, 240000))).then(() => 'sent')`);
-  assert.equal(await countUntil(ctx, a, ARROW, (n) => n === arrows0, STEP), arrows0, 'setup: the 1,000 arrows did not all leave the pack for the merchant');
+  await trading(async () => {
+    await a.evalAsync(`Promise.all(Array.from({ length: ${ARROWS} }, () => window.omw.send(${JSON.stringify('barter:sell:' + ARROW)}, 240000))).then(() => 'sent')`);
+    assert.equal(await countUntil(ctx, a, ARROW, (n) => n === arrows0, STEP), arrows0, 'setup: the 1,000 arrows did not all leave the pack for the merchant');
+  });
   await ctx.sleep(10_000); // every setup declaration and anything the server holds back is settled
   const setupNoise = srvMatching(ctx, BAD_EVENT).filter((e) => JSON.stringify(e).includes(name));
   if (setupNoise.length) ctx.log(`note: the SETUP drew ${setupNoise.length} refusal/anomaly line(s) (not judged): ${JSON.stringify(setupNoise.slice(-3))}`);
@@ -185,9 +219,12 @@ export default async function run(ctx) {
 
   // --- 2. buy 1,000 arrows.
   await step('2. buy 1,000 arrows in one visit', async () => {
-    await a.evalAsync(`Promise.all(Array.from({ length: ${ARROWS} }, () => window.omw.send(${JSON.stringify('barter:buy:' + ARROW)}, 240000))).then(() => 'sent')`);
-    await ctx.sleep(1_500);
-    await a.cmd('barter:close');
+    const goldBefore = await countOf(a, GOLD);
+    await trading(async () => {
+      await a.evalAsync(`Promise.all(Array.from({ length: ${ARROWS} }, () => window.omw.send(${JSON.stringify('barter:buypaid:' + ARROW)}, 240000))).then(() => 'sent')`);
+      await ctx.sleep(1_500);
+    });
+    assert.ok(await countOf(a, GOLD) < goldBefore, `the 1,000 arrows were not paid for (gold ${goldBefore} -> ${await countOf(a, GOLD)}): barter:buypaid did not take the price`);
     assert.equal(await countUntil(ctx, a, ARROW, (n) => n === arrows0 + ARROWS, STEP), arrows0 + ARROWS, 'the 1,000 arrows are not all in the pack after the purchase');
     await ctx.sleep(6_000);
     assert.equal(await countOf(a, ARROW), arrows0 + ARROWS, `arrows were taken back out of the pack (${await countOf(a, ARROW)} of ${arrows0 + ARROWS})`);
