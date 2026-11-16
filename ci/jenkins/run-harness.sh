@@ -99,8 +99,14 @@ fi
 # namespace, play server, game servers and ports -- running every Nth scenario of the list.
 # DEFAULT 1: the engine, the sim peer and the browsers all simulate on the CPU, and two lanes
 # drove a 16-core box to a load of 57 (#157) -- the slow-box timing failures all over again (s131
-# missed a death). On the 32-core laptop triage sweeps take 4-6; the OT3-407 gate run stays at 1.
+# missed a death). On the 32-core laptop 5 lanes reached a load of 118 with clients at 1-2 fps
+# (2026-11-16): SwiftShader renders on every core it can find, and below 5 fps the engine's 200 ms
+# frame cap makes the game run slower than real time, so puppets lag and walks stall. Triage
+# sweeps take 2 lanes at most; the OT3-407 gate run stays at 1.
 HARNESS_LANES="${HARNESS_LANES:-1}"
+# Each lane container gets an even share of the cores (HARNESS_CPUS overrides it), so lanes and
+# whatever else runs on the box cannot oversubscribe the CPU into timing failures.
+HARNESS_CPUS="${HARNESS_CPUS:-$(( $(nproc) / (HARNESS_LANES > 0 ? HARNESS_LANES : 1) ))}"
 # The list, expanded here so it can be dealt out: the named prefixes, or the whole suite minus
 # the standalone scenarios (s170 runs through run-fresh-install.sh), as mp-harness.mjs does.
 ALL=()
@@ -139,7 +145,7 @@ run_lane() { # the scenario names; output on stdout
   # becomes a zombie under the container's `sh`, and a full sweep ended with 2422 of them and a
   # load average of 39 on a 32-core box (#107) -- every timing assertion in the back half of the
   # run failed for reasons that had nothing to do with the code under test.
-  docker run --rm --init --entrypoint sh --user "$(id -u):$(id -g)" -e HOME=/tmp   -e OMW_SIM_PEER_BIN=/usr/local/bin/openmw ${GPU_ARGS} ${PASS_ENV} ${HARNESS_DOCKER_ARGS:-}   -v "$HOST_SRC:/repo" ${SCRIPT_MOUNTS}   openmw-harness-peer:local   -c '[ -x server/node_modules/.bin/tsc ] || (cd server && npm ci); exec node wasm-build/mp-harness.mjs "$@"' \
+  docker run --rm --init --cpus="$HARNESS_CPUS" --entrypoint sh --user "$(id -u):$(id -g)" -e HOME=/tmp   -e OMW_SIM_PEER_BIN=/usr/local/bin/openmw ${GPU_ARGS} ${PASS_ENV} ${HARNESS_DOCKER_ARGS:-}   -v "$HOST_SRC:/repo" ${SCRIPT_MOUNTS}   openmw-harness-peer:local   -c '[ -x server/node_modules/.bin/tsc ] || (cd server && npm ci); exec node wasm-build/mp-harness.mjs "$@"' \
     -- "$@" 2>&1
 }
 

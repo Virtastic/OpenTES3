@@ -56,7 +56,7 @@ path.
 | engine bake | 1.5 GB per job | `--build-arg BUILD_JOBS=16` |
 | peer (tier2) bake | 1 GB per job | `--build-arg BUILD_JOBS=12` |
 | full `npm test` | 3-4 GB | any number while more than 15 GB is available |
-| harness lane | about 3 GB (browser + peer) | |
+| harness lane | about 3 GB, and CPU-bound: software rendering uses every core | 2 lanes at most |
 
 - **Bake the engine and the peer in parallel.** They are independent images. A ready-made script
   holds the lock for both: `flock /tmp/omw-build.lock bash <bake script>`. A single build also
@@ -79,7 +79,9 @@ path.
     cherry-picking into the main checkout after a bake fails every scenario in under a second
     (2026-11-16).
   - The pinned worktree lets integration continue while the sweep runs.
-- **Sweeps.** Triage sweeps run with `HARNESS_LANES=4` to `6`. The OT3-407 *gate* run is the
+- **Sweeps.** Triage sweeps run with `HARNESS_LANES=2` at most, and each lane is CPU-capped (`--cpus`,
+  `HARNESS_CPUS`). On 2026-11-16, 5 lanes plus agents gave a load of 118 on 32 cores and clients
+  at 1-2 fps, so the game ran slower than real time and timing scenarios failed for load, not code. The OT3-407 *gate* run is the
   exception: it stays at `HARNESS_LANES=1 HARNESS_RETRY=0` on an otherwise idle machine, because
   software rendering makes timing assertions load-sensitive.
 

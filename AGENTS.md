@@ -213,7 +213,7 @@ contradict this section, this section wins.
 | Lua unit runner (client mp Lua, engine stubbed) | `bash wasm-build/lua-tests/run.sh` | seconds |
 | Server suite (tsc + node:test, ~355 files) | `cd server && npm test`, or a single file with `npx tsx --test test/<f>.test.ts` | minutes; parallel runs are fine (memory guard in CLAUDE.md) |
 | One or a few harness scenarios on already-built images | `SCENARIOS="s98 s99" … ci/jenkins/run-harness.sh` (full command in CLAUDE.md) | minutes |
-| Full sweep (~209 scenarios in `wasm-build/mp-scenarios/s*.mjs`) | `SCENARIOS=` (empty) | `HARNESS_LANES=4`-`6` for triage; the gate run uses 1 lane on an idle machine |
+| Full sweep (~209 scenarios in `wasm-build/mp-scenarios/s*.mjs`) | `SCENARIOS=` (empty) | `HARNESS_LANES=2` at most for triage; the gate run uses 1 lane on an idle machine |
 | First-run scenarios | `ci/jenkins/run-fresh-install.sh` (s170, `FRESH_SCENARIO=s241`) | minutes |
 
 - Each scenario is one file, and its id is the filename up to the first dash. Duplicate ids are
@@ -253,7 +253,7 @@ agents**, never one ticket at a time.
    - **Agents never** bake, sweep, push, deploy, or touch v1.
 3. **Coordinate meanwhile.** While the agents work, the coordinator keeps the expensive pipeline
    busy: bake the current head (engine and peer in parallel), then run triage sweeps with
-   `HARNESS_LANES=4`-`6`.
+   `HARNESS_LANES=2` (lanes are CPU-bound).
    - Every FAIL becomes a ticket, or a comment on its ticket, and goes to the next fan-out.
 4. **Integrate.** Cherry-pick the agents' commits onto `OpenTES3`. Run the full `npm test` and the
    Lua runner once on the merged head. Move the tickets to Awaiting Bake/Sweep with the hashes.

@@ -15,7 +15,7 @@ Go as fast as the 32-core / 60 GB laptop allows. Each iteration: sync git and Pl
 open tickets and sweep FAILs on the current path, and fan out one agent per cluster in its own
 worktree. Each agent fixes the root cause, adds a test, runs single test files, and commits one
 ticket per commit as "CL (OT3-nnn): ..." on its branch. Meanwhile keep the bake and triage-sweep
-pipeline busy (engine and peer baked in parallel under /tmp/omw-build.lock, HARNESS_LANES 4-6).
+pipeline busy (engine and peer baked in parallel under /tmp/omw-build.lock, HARNESS_LANES 2).
 Cherry-pick the results onto OpenTES3 only, and update Plane (state, plus a comment with the
 hash). Every FAIL becomes a ticket. Follow AGENTS.md and CLAUDE.md (memory guard: keep 8 GB
 free), and never touch v1 branches. Stop and ask before any push, any deploy or restart on the VPS, any product decision
