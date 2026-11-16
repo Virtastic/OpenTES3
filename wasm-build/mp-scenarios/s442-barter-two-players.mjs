@@ -54,7 +54,14 @@ export default async function run(ctx) {
     await c.cmd(`give:${PURSE}`); // 200: the race item costs more to buy than it sold for
   }
   await a.cmd(`give:${UNIQUE}`);
-  await ctx.sleep(4_000); // the packs reach the server before anything is sold out of them
+  // THE SERVER MUST KNOW THE PACKS before anything is sold out of them (OT3-522): a give: grant
+  // has no server-seen source; only the client's acquisition report (identity.lua
+  // PlayerItemAcquired, through the outbox) credits it, and [economy] refuseUnownedPuts (on by
+  // default) refuses a put into the merchant's shared stock of an item the server never saw
+  // arrive. A fixed 4 s let the sale outrun that report on a loaded lane; wait for the acks.
+  for (const c of [a, b]) {
+    await c.waitFor('window.omw.state.outboxDepth === undefined || window.omw.state.outboxDepth === "0"', STEP, `the server acknowledged ${c.name}'s granted gold and items`);
+  }
   const goldA0 = await goldOf(a);
   const goldB0 = await goldOf(b);
   assert.ok(goldA0 >= 200 && goldB0 >= 200, `the starting gold did not arrive (A ${goldA0}, B ${goldB0})`);
