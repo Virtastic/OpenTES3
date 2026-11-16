@@ -1039,3 +1039,29 @@ test('OT3-510 rules.thiefShout = false: no witness shout', async (t) => {
   await settle();
   assert.equal(peer.inbox.events.filter((e) => e.name === 'CrimeShout').length, 0);
 });
+
+// OT3-577: travel / combat / position claims forwarded the client's WHOLE body, and the peer's
+// MP_ActorAI reads `hold` (the server's own dialogue park) first: {travel, hold:true} or a crime
+// claim with hold:true parked any visible shared NPC for minutes with no conversation. Only the
+// fields each branch checked reach the peer now.
+test('OT3-577 an ActorAI claim reaches the holder with only its checked fields (no hold)', async (t) => {
+  const { server } = await boot(t);
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  peer.sendCellChange('0,0', 0, 0, 0);
+  await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === '0,0');
+  const { c } = await join(t, server, 'Parker');
+  peer.inbox.events.length = 0;
+  c.sendEvent('ActorAI', { ref: NPC_REF, cellKey: '0,0', epoch: 0, travel: { x: 100, y: 200, z: 0 }, hold: true, by: c.playerId, done: true });
+  c.sendEvent('ActorAI', { ref: { __refnum: { index: 301, contentFile: 0 } }, cellKey: '0,0', epoch: 0, combat: c.playerId, crime: true, hold: true });
+  c.sendEvent('ActorAI', { ref: { __refnum: { index: 302, contentFile: 0 } }, cellKey: '0,0', epoch: 0, position: { cell: '', x: 10, y: 20, z: 0 }, hold: true });
+  await fence(c, peer);
+  const got = peer.inbox.events.filter((e) => e.name === 'ActorAI').map((e) => e.value as Record<string, unknown>);
+  assert.ok(got.some((b) => b['travel'] !== undefined), 'the travel claim itself still reaches the holder');
+  assert.ok(got.some((b) => b['combat'] === c.playerId && b['crime'] === true), 'the crime claim itself still reaches the holder');
+  for (const b of got) {
+    assert.equal(b['hold'], undefined, `a client's hold reached the peer: ${JSON.stringify(b)}`);
+    assert.equal(b['done'], undefined, `a client's done reached the peer: ${JSON.stringify(b)}`);
+    assert.equal(b['by'], undefined, 'an unchecked field was forwarded');
+  }
+});

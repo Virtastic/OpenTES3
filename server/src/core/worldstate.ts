@@ -342,6 +342,19 @@ function scriptEffectArgsOk(kind: string, a: Record<string, JsLike>): boolean {
   return orderArgsOk(kind, a); // OT3-291
 }
 
+/** OT3-577: A HUMAN'S ActorAI CLAIM CARRIES ONLY WHAT ITS BRANCH CHECKED. The relay used to
+ *  forward the client's whole body, and the peer's MP_ActorAI reads `hold` (the server's own
+ *  dialogue park, quests.ts holdForDialogue) before travel/combat: {travel, hold:true} or
+ *  {combat:self, crime:true, hold:true} parked any visible shared NPC with no conversation.
+ *  `hold` and `done` are never a client's to send; everything else unchecked is dropped too. */
+const AI_ADDRESS_KEYS = ['ref', 'net', 'cellKey', 'epoch', VARIANT_FIELD] as const;
+export function aiClaimBody(body: LTable, keys: readonly string[]): Record<string, JsLike> {
+  const all = lToJs(body) as Record<string, JsLike>;
+  const out: Record<string, JsLike> = {};
+  for (const k of [...AI_ADDRESS_KEYS, ...keys]) if (all[k] !== undefined) out[k] = all[k]!;
+  return out;
+}
+
 function isUnseededContainer(c: CellDoc['containers'][string], dead: boolean): boolean {
   return c.stateSeq === 1 && c.items.length === 0 && c.gold === undefined && !dead;
 }
@@ -2241,7 +2254,7 @@ export class WorldState {
       this.engageGhost(player, 'follow', cellKey, ref.key); // OT3-274
     }
     log('info', 'actor.follow_claim', { from: player.name, cellKey, key: ref.key, follow: follow ?? null, escort: escort !== undefined });
-    this.relayCellExcept(cellKey, player.id, 'ActorAI', { ...lToJs(body) as Record<string, JsLike> }, true); // OT3-278: not into a chargen view
+    this.relayCellExcept(cellKey, player.id, 'ActorAI', aiClaimBody(body, ['follow', 'escort']), true); // OT3-278: not into a chargen view; OT3-577: checked fields only
   }
 
   /** OT3-291: a client-class script's AiFollow / AiEscort on `player` -- the followClaim rules
@@ -2348,7 +2361,7 @@ export class WorldState {
           const holder = this.authority.holderOf(cellKey);
           const to = holder === undefined ? undefined : this.roster.get(holder);
           if (!to) return; // nobody simulates it: the client's own move stands
-          to.peer.sendEvent(name, { ...lToJs(body) as Record<string, JsLike> });
+          to.peer.sendEvent(name, aiClaimBody(body, ['position'])); // OT3-577
         };
         this.admitPosition(player, cellKey, ref.key, typeof cell === 'string' ? cell : '', x, y, forward);
         return;
@@ -2387,7 +2400,7 @@ export class WorldState {
           log('warn', 'actor.dropped', { from: player.name, name, cellKey, why: 'travel destination beyond reach', x, y });
           return;
         }
-        this.relayActor(cellKey, player.id, name, { ...lToJs(body) as Record<string, JsLike> }, ref.key);
+        this.relayActor(cellKey, player.id, name, aiClaimBody(body, ['travel']), ref.key); // OT3-577
         return;
       }
       if (body.get('combat') !== undefined) {
@@ -2410,7 +2423,7 @@ export class WorldState {
         // A lock-less claim is rate-bounded like a position claim (#363's bucket): one crime
         // aggroes one witness; a loop aggroing every guard in town onto itself does not.
         if (crime && !this.claimWithinRate(player, name, cellKey, 'crime_claim')) return;
-        this.relayActor(cellKey, player.id, name, { ...lToJs(body) as Record<string, JsLike> }, ref.key);
+        this.relayActor(cellKey, player.id, name, aiClaimBody(body, ['combat', 'crime', 'pursue']), ref.key); // OT3-577
         return;
       }
       if (body.has(VARIANT_FIELD)) { // TODO(P9): a variant that follows or escorts someone
