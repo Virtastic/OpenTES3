@@ -7084,6 +7084,9 @@ do
   local leave = gl:match("if state ~= 'Joined' then(.-)\n        end\n    end") or ''
   check('leaving Joined sends the reset after the module resets', leave:find("toPlayer('MP_SessionReset'", 1, true) ~= nil
     and leave:find('quests.reset()', 1, true) ~= nil)
+  -- OT3-546: ghost gids are per server process; the old session's ghosts go with it.
+  check('leaving Joined drops the ghosts before the reset is sent', (leave:find("pcall(require('scripts.mp.ghosts').reset)", 1, true) or math.huge)
+    < (leave:find("toPlayer('MP_SessionReset'", 1, true) or 0))
   check('item windows close while dead/downed/paralysed; a page overlay hold is spared',
     pls:find('if cannotHandleItems() then pcall(function() I.UI.removeMode(mode) end) end', 1, true) ~= nil
     and pls:find("if mode == 'Interface' and pageHold then return end", 1, true) ~= nil

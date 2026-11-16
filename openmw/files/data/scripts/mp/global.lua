@@ -1530,6 +1530,10 @@ local function start()
             quests.reset()
             worldmp.reset()
             admin.reset()
+            -- OT3-546: the ghosts were the old session's: the server that named them forgot that
+            -- viewer (no GhostActorEnd comes), and a restarted server hands the same gids to
+            -- other targets. The next session's subscriptions draw them again.
+            pcall(require('scripts.mp.ghosts').reset)
             -- OT3-278: the server ended our trade, released our locks and closed our barter
             -- session; the player script closes every window and overlay that belonged to them.
             toPlayer('MP_SessionReset', {})
