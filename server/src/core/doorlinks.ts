@@ -15,12 +15,18 @@ import { log } from '../log';
 
 export const DOOR_LINKS_FILE = 'door-links.json';
 
+/** OT3-578: exterior cells beyond the outermost door the content has that a player may still
+ *  stand in (open sea, the edge of the map). */
+export const EXTERIOR_MARGIN = 10;
+
 export type DoorVerdict = 'linked' | 'travel' | 'unlisted' | 'unlinked';
 
 export class DoorLinks {
   private readonly links = new Map<string, Set<string>>();
   private readonly travel = new Set<string>();
   private readonly known = new Set<string>();
+  /** OT3-578: the span of the exterior grid keys the table names (doors in or out). */
+  private grid: { minX: number; maxX: number; minY: number; maxY: number } | undefined;
 
   constructor(doc: { links?: Record<string, string[]>; travel?: string[] }) {
     for (const [from, tos] of Object.entries(doc.links ?? {})) {
@@ -31,6 +37,26 @@ export class DoorLinks {
       for (const t of set) this.known.add(t);
     }
     for (const t of doc.travel ?? []) if (typeof t === 'string') { this.travel.add(t.toLowerCase()); this.known.add(t.toLowerCase()); }
+    for (const k of this.known) {
+      const m = /^(-?\d+),(-?\d+)$/.exec(k);
+      if (!m) continue;
+      const x = parseInt(m[1]!, 10), y = parseInt(m[2]!, 10);
+      const g = this.grid ??= { minX: x, maxX: x, minY: y, maxY: y };
+      g.minX = Math.min(g.minX, x); g.maxX = Math.max(g.maxX, x);
+      g.minY = Math.min(g.minY, y); g.maxY = Math.max(g.maxY, y);
+    }
+  }
+
+  /** OT3-578: a cell the table names (any door to or from it, or a travel stop). */
+  knows(cellKey: string): boolean { return this.known.has(cellKey.toLowerCase()); }
+
+  /** OT3-578: may an exterior at grid (x, y) exist? Inside the table's exterior span plus
+   *  `margin` cells (the coast and the sea around the last door). undefined = the table names no
+   *  exterior, so nothing can be said. */
+  exteriorInRange(x: number, y: number, margin = EXTERIOR_MARGIN): boolean | undefined {
+    const g = this.grid;
+    if (!g) return undefined;
+    return x >= g.minX - margin && x <= g.maxX + margin && y >= g.minY - margin && y <= g.maxY + margin;
   }
 
   get size(): number { return this.links.size; }

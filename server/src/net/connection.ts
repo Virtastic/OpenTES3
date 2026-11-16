@@ -39,7 +39,11 @@ import { MAX_ABS_COORD , isChargenCell, isChargenArea, parseExterior, cellsVisib
  *  a long session sees a few hundred, so this is far above honest play — it exists only to
  *  bound cell keys a client invents, which cannot be validated because the server never reads
  *  the content that defines what cells exist. */
-const MAX_CELLS_PER_SESSION = 4096;
+// OT3-578: distinct cell keys one ACCOUNT may name that the content cannot vouch for. With no
+// door table every key counts (vanilla has about 1,800 cells; a long session visits a few
+// hundred); with one, only keys it does not know (mod content, cells with no door) count.
+const MAX_CELLS_PER_ACCOUNT = 4096;
+const MAX_UNKNOWN_CELLS_PER_ACCOUNT = 256;
 // #361: a same-cell PlayerCellChange further than this from the last pose, with nothing
 // seen that explains a teleport, is refused. A room is smaller; a Recall is explained.
 const SAME_CELL_JUMP = 1024;
@@ -209,6 +213,9 @@ export interface ServerCtx {
   simReady?(cellKey?: string): boolean;
   /** OT3-388: the door link table (door-links.json); absent = no interior entry is judged. */
   doorLinks?(): DoorLinks | undefined;
+  /** OT3-578: accountKey -> the cell keys it named that the content does not know. Shared by
+   *  every session of the account (a reconnect is not a new budget); created on first use. */
+  inventedCells?: Map<string, Set<string>>;
   /** OT3-534: interior water levels (cell-water.json); absent = every interior is taken as dry. */
   cellWater?(): CellWater | undefined;
   /** OT3-278: nothing simulates the world and nothing is coming back imminently: the SHUTDOWN
@@ -1783,10 +1790,39 @@ export class Connection implements Peer {
   // stored pose at the new position so players who never send PlayerMove (standing still
   // after a teleport) still appear in batches, then relay to ALL in-world players with
   // the sender's id added (everyone must know who entered/left their bubble).
-  /** Distinct cells this session has entered — the bound on invented cell keys. */
-  private readonly cellsSeen = new Set<string>();
   private readonly scriptJumps: number[] = []; // OT3-349: accepted script-explained jumps (scriptJumpExplains)
   private cellFloodLogged = false;
+
+  /** OT3-578: may this player name `cellKey`? (handleCellChange: refused keys are dropped.) */
+  private cellKeyAdmitted(player: Player, cellKey: string): boolean {
+    const links = this.ctx.doorLinks?.();
+    const ext = parseExterior(cellKey);
+    if (ext && links) {
+      const inRange = links.exteriorInRange(ext.x, ext.y);
+      if (inRange === false) {
+        refusals.refuse(player, 'cell_key', 'off_the_map', { detail: { cellKey } });
+        log('warn', 'conn.cell_off_map', { player: player.name, account: player.accountKey, cellKey });
+        return false;
+      }
+      if (inRange === true) return true;
+    }
+    if (links?.knows(cellKey)) return true;
+    const budget = this.ctx.inventedCells ??= new Map();
+    let mine = budget.get(player.accountKey);
+    if (mine?.has(cellKey)) return true;
+    const cap = links ? MAX_UNKNOWN_CELLS_PER_ACCOUNT : MAX_CELLS_PER_ACCOUNT;
+    if ((mine?.size ?? 0) >= cap) {
+      if (!this.cellFloodLogged) {
+        this.cellFloodLogged = true;
+        refusals.refuse(player, 'cell_flood', 'too_many_cells', { detail: { cells: mine?.size ?? 0 } }); // OT3-278
+        log('warn', 'conn.cell_flood', { ip: this.ip, player: player.name, account: player.accountKey, cells: mine?.size ?? 0 });
+      }
+      return false;
+    }
+    if (!mine) budget.set(player.accountKey, mine = new Set());
+    mine.add(cellKey);
+    return true;
+  }
 
   /** OT3-278: true = refuse this load-type cell change (over the per-10 s cap); kicks a session
    *  that keeps at it. Walking into an adjacent (visible) exterior is never a load. */
@@ -1845,39 +1881,20 @@ export class Connection implements Peer {
       return;
     }
 
-    // HOW MANY DIFFERENT CELLS ONE SESSION MAY INVENT.
+    // HOW MANY CELLS ONE ACCOUNT MAY INVENT (OT3-578).
     //
-    // A cell key is checked for being a non-empty string under 128 characters and nothing
-    // else, and it cannot be checked for more: exteriors are a grid, interiors are names out
-    // of the operator's own content, and this server never reads that content. So a client is
-    // free to "enter" cells that do not exist.
-    //
-    // Each distinct key it names costs memory that is never reclaimed: an authority Cell (its
-    // occupancy order, entry times and last snapshot) and a cached empty CellDoc. The cache
-    // not being evicted is a known, deliberate trade — releasing on vacate would race with a
-    // detached quest write and silently lose it (see persist/cellstore.ts) — and that trade
-    // was priced against "every cell any player entered", i.e. bounded by the size of the map.
-    // Unvalidated keys break that bound, turning an accepted slow leak into something a signed
-    // -in player can drive.
-    //
-    // Bounded per SESSION rather than validated, because there is nothing to validate against.
-    // Vanilla Morrowind is on the order of 1,800 cells all told and a long session visits a few
-    // hundred; this is far above honest play and far below anything that hurts.
-    if (!this.cellsSeen.has(cellKey)) {
-      if (this.cellsSeen.size >= MAX_CELLS_PER_SESSION) {
-        if (!this.cellFloodLogged) {
-          this.cellFloodLogged = true;
-          refusals.refuse(player, 'cell_flood', 'too_many_cells_this_session', { detail: { cells: this.cellsSeen.size } }); // OT3-278
-          log('warn', 'conn.cell_flood', {
-            ip: this.ip, player: player.name, cells: this.cellsSeen.size,
-            note: 'refusing new cells for this session; reconnecting clears it',
-          });
-        }
-        return;
-      }
-      this.cellsSeen.add(cellKey);
-    }
-
+    // Each distinct key costs memory that is never reclaimed: an authority Cell (its epoch is
+    // monotonic per cell, so it is kept) and cached CellDocs for it and, for an exterior, its
+    // eight neighbours. That trade was priced against "every cell any player entered", i.e.
+    // bounded by the size of the map, so a key the map does not have must not be free:
+    //  - an exterior outside the content's grid (door-links.json's exterior span plus a margin
+    //    of sea) is refused outright: nobody can stand there, and the peer is never anchored
+    //    off the map;
+    //  - a key the content knows (a door goes to or from it), or an exterior inside the grid,
+    //    costs nothing: the map bounds those;
+    //  - anything else (mod content, or no table at all) is counted per ACCOUNT, not per
+    //    session: the old per-session cap of 4096 was cleared by a reconnect.
+    if (!this.isSystem && !this.cellKeyAdmitted(player, cellKey)) return;
     const oldCell = player.cellKey;
     // #361: A SAME-CELL JUMP IS A TELEPORT THE CLIENT DECLARED (player.lua sends one for any
     // >256 u frame), and the peer moves the ruling body there. The legitimate ones leave a
