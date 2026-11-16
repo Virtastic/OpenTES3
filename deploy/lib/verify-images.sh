@@ -12,12 +12,14 @@
 #                             the baked Lua at all).
 #   verify_peer_image TAG MODE  MODE image: /app/phase-tables holds every table
 #                             tools/build-tables.sh writes, non-empty: the phase tables,
-#                             content-table.json with every section the server reads, and
+#                             content-table.json with every section the server reads,
+#                             door-links.json (load-door links, OT3-388) and cell-water.json
+#                             (interior water levels, OT3-534) each with entries, and
 #                             tables-stamp.json whose schema this image's server accepts
 #                             (tools/tables-schema.json) and whose content list names the masters.
 #                             MODE host: skipped (the tables are mounted on the host).
 
-OMW_PHASE_TABLE_FILES="phase-cells.json phase-quests.json phase-stages.json phase-refs.json phase-ref-effects.json phase-locks.json script-classes.json story-kills.json phase-load-order.json content-table.json tables-stamp.json"
+OMW_PHASE_TABLE_FILES="phase-cells.json phase-quests.json phase-stages.json phase-refs.json phase-ref-effects.json phase-locks.json script-classes.json story-kills.json phase-load-order.json content-table.json door-links.json cell-water.json tables-stamp.json"
 
 verify_engine_image() {
   local tag="$1"
@@ -57,6 +59,12 @@ verify_peer_image() {
         const v = ct[k], n = Array.isArray(v) ? v.length : v ? Object.keys(v).length : 0;
         if (!n) { console.log(\"FAIL content-table.json has no \" + k); process.exit(1); }
       }
+      // OT3-388 / OT3-534: absent or empty, doorLinkCheck judges nothing and every interior is dry.
+      const dl = JSON.parse(fs.readFileSync(d + \"door-links.json\", \"utf8\"));
+      if (!dl.links || !Object.keys(dl.links).length) { console.log(\"FAIL door-links.json has no links\"); process.exit(1); }
+      const cw = JSON.parse(fs.readFileSync(d + \"cell-water.json\", \"utf8\"));
+      if (!cw.water || !Object.keys(cw.water).length) { console.log(\"FAIL cell-water.json has no water levels\"); process.exit(1); }
+      console.log(\"ok   door-links.json \" + Object.keys(dl.links).length + \" cells, cell-water.json \" + Object.keys(cw.water).length + \" cells\");
       const st = JSON.parse(fs.readFileSync(d + \"tables-stamp.json\", \"utf8\"));
       const sc = JSON.parse(fs.readFileSync(\"/app/tools/tables-schema.json\", \"utf8\"));
       if (!(st.schema >= sc.serverMin && st.schema <= sc.serverMax)) { console.log(\"FAIL tables-stamp.json schema \" + st.schema + \" outside \" + sc.serverMin + \"..\" + sc.serverMax); process.exit(1); }
