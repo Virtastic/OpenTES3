@@ -102,6 +102,9 @@ export interface StateCtx {
   combatLinger?: CombatLinger;
   /** The region peer that simulates this cell (server.ts; one region = THE world peer). */
   peerFor(cellKey?: string): Player | undefined;
+  /** OT3-501: every peer that keeps a live body of a player standing in this cell, the owner
+   *  first (near a region or cluster border more than one does). Absent = [peerFor(cellKey)]. */
+  peersNear?(cellKey?: string): Player[];
   /** Is this player one of the region peers? Only a region peer may report avatars. */
   isPeer(p: Player): boolean;
   worldPeer(): Player | undefined; // the default region's peer: the one simulator answers rule
@@ -1674,8 +1677,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
     // a weapon picked up mid-session has to be IN the avatar's hands for 4C to compute the
     // right damage. Same AvatarState the join sends; applyAvatarDoc reconciles shortfall,
     // surplus and states without duplicating what the body already holds.
-    const worldPeer = ctx.peerFor(player.cellKey);
-    if (worldPeer) worldPeer.peer.sendEvent('AvatarState', avatarStateBody(player.id, doc, player.bounty, MID_SESSION, player));
+    sendAvatarRefresh(ctx, player, doc);
   });
   noteLeft(player, before, out, Date.now(), held); // OT3-591; OT3-666: credits that never reached a declaration too
   // The snapshot now accounts for everything credited since the last one, so the credit is
@@ -1747,6 +1749,21 @@ const RESURRECT_GRACE_MS = 6_000;
 // potion on the peer and this whole path goes away.
 const RESTORE_WINDOW_MS = 10_000;
 const RESTORE_BUDGET_MULT = 4; // x the player's max health per window: a level-2 chugging three cheap potions in a fight is inside it
+
+// OT3-501: THE CHARACTER GOES TO EVERY BODY THAT ACTS FOR IT. A mid-session refresh (inventory,
+// attributes, skills, level, spellbook) went to the peer of the player's cell only. Near a region
+// or cluster border a second peer drives a body of the same player, and the player's blows on
+// that peer's actors are rolled THERE, with that body's weapon and skills: the join-time ones (a
+// sword picked up since was not in its hands). It is also the body that becomes canonical when
+// the player steps across. Bases and counts only (MID_SESSION), so no body's own bars move.
+function sendAvatarRefresh(ctx: StateCtx, player: Player, doc: PlayerDoc | undefined = ctx.store.getCached(player.charId)): void {
+  if (!doc) return;
+  const owner = ctx.peerFor(player.cellKey);
+  const peers = ctx.peersNear?.(player.cellKey) ?? (owner ? [owner] : []);
+  if (peers.length === 0) return;
+  const body = avatarStateBody(player.id, doc, player.bounty, MID_SESSION, player);
+  for (const peer of peers) peer.peer.sendEvent('AvatarState', body);
+}
 
 // OT3-204: ONE AUTHOR PER AVATAR. Near a region border more than one peer drives an avatar of
 // the same player (connection.ts peersNear); what happened to it counts only from the region
@@ -2619,11 +2636,7 @@ export function handleStateEvent(ctx: StateCtx, player: Player, name: string, va
   // held back is paid out as each refills; one AvatarState covers both.
   const statsSettled = !!player.statPending && settlePendingStats(ctx, player);
   const invSettled = !!player.invHeld && name !== 'PlayerInventory' && settleHeldInventory(ctx, player);
-  if (statsSettled || invSettled) {
-    const worldPeer = ctx.peerFor(player.cellKey);
-    const doc = ctx.store.getCached(player.charId);
-    if (worldPeer && doc) worldPeer.peer.sendEvent('AvatarState', avatarStateBody(player.id, doc, player.bounty, MID_SESSION, player));
-  }
+  if (statsSettled || invSettled) sendAvatarRefresh(ctx, player);
   if (name === 'PlayerDeath') {
     // A death the peer does not confirm is not a death. The peer rules this player's bars,
     // and the raise-only path already refuses a client's hp claim -- but the death EVENT
@@ -2688,7 +2701,7 @@ export function handleStateEvent(ctx: StateCtx, player: Player, name: string, va
   if (ok && (name === 'PlayerAttributes' || name === 'PlayerSkills' || name === 'PlayerLevel' || name === 'PlayerSpellbook')) {
     const worldPeer = ctx.peerFor(player.cellKey);
     const doc = ctx.store.getCached(player.charId);
-    if (worldPeer && doc) worldPeer.peer.sendEvent('AvatarState', avatarStateBody(player.id, doc, player.bounty, MID_SESSION, player));
+    sendAvatarRefresh(ctx, player);
     // OT3-278 (s118/s128): the peer rolled hits at Long Blade 5 after a setskill:longblade:100.
     // Diff-bounded (a skill map changes rarely), so one line per change.
     if (name === 'PlayerSkills') {

@@ -134,6 +134,52 @@ test('on the wire: a player and a fighting creature cross the west/east border a
   assert.equal(left(west, 'ActorHandoff'), 0, 'the holder it came back to keeps it');
 });
 
+test('on the wire: at a border the character\'s mid-session changes reach every peer that drives a body of them (OT3-501)', async (t) => {
+  const PASS = 'peer-secret-refresh';
+  const spawned: string[] = [];
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PASS }, limits: { maxConnsPerIp: 16 },
+      simPeer: { regions: TWO_CFG as never, warmSpare: false } },
+    simPeerSpawner: (key) => { spawned.push(key); return fakeChild(); } });
+  t.after(() => server.close());
+  server.config.simPeer.enabled = true;
+  server.config.simPeer.binary = '/bin/true';
+  const until = async (what: string, ok: () => boolean, ms = 15_000) => {
+    const end = Date.now() + ms;
+    while (!ok()) {
+      if (Date.now() > end) assert.fail(`timed out: ${what}`);
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  };
+  const p = await TestClient.connect(server.port);
+  t.after(() => p.close());
+  p.playerId = (await p.joinAsNew('Borderer'))['playerId'] as number;
+  await p.waitEvent('PlayerList');
+  p.sendCellChange('-1,0', -100, 10, 0); // west's cell; the ring across the border is east's
+  await until('west spawned', () => spawned.includes('west'));
+  const west = await TestClient.simPeer(server.port, PASS, 'simpeer-west');
+  t.after(() => west.close());
+  await until('east spawned', () => spawned.includes('east'));
+  const east = await TestClient.simPeer(server.port, PASS, 'simpeer-east');
+  t.after(() => east.close());
+  await until('both sides held', () => server.world.holderOf('-1,0') === west.playerId && server.world.holderOf('0,0') === east.playerId);
+  type Doc = { id: number; handover?: boolean; inventory?: { id: string; n: number }[]; stats?: { dynamic?: { hp?: { c?: number } } } };
+  const sword = (d: Doc): boolean => d.inventory?.some((i) => i.id === 'iron_longsword') === true;
+  const docs = (peer: TestClient): Doc[] => peer.inbox.events.filter((e) => e.name === 'AvatarState' && (e.value as Doc).id === p.playerId).map((e) => e.value as Doc);
+  await new Promise((r) => setTimeout(r, 300));
+  west.inbox.events.length = 0; east.inbox.events.length = 0;
+  // They pick up a sword. A blow on a creature in east's ring cell is rolled on EAST's body of
+  // them: it must hold the sword too, not the inventory of the moment they joined.
+  p.sendEvent('PlayerInventory', { items: [{ id: 'iron_longsword', n: 1 }] });
+  await until('the owner peer has it', () => docs(west).some(sword));
+  await until('the border peer has it too', () => docs(east).some(sword));
+  assert.ok(docs(east).every((d) => d.handover !== true && d.stats?.dynamic?.hp?.c === undefined),
+    'a refresh: bases and counts, never bars, never a handover');
+  // They step across: east is canonical now and is handed the character with its bars.
+  p.sendCellChange('0,0', 10, 10, 0);
+  await until('east is handed the avatar', () => docs(east).some((d) => d.handover === true));
+});
+
 test('one region: an actor changing cells under the same holder is no handoff', async (t) => {
   const PASS = 'peer-secret-onereg';
   const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',

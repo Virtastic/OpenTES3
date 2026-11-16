@@ -583,6 +583,8 @@ export const metrics = {
   // ignored because they came from a peer that is not the player's region peer.
   actorHandoffs: reg(
     new Counter('omwmp_actor_region_handoffs_total', 'Actors handed to another region peer on a border crossing.', [])),
+  avatarHandovers: reg(
+    new Counter('omwmp_avatar_peer_handovers_total', 'Avatars handed to a new canonical sim peer (a border crossing, a cluster handover or failover): the character re-sent with its bars.', [])),
   avatarBatchRejected: reg(
     new Counter('omwmp_avatar_batch_rejected_total', 'Inbound AvatarMoveBatch frames dropped (only the world peer may author avatar poses).', ['reason'])),
   playerInputForwarded: reg(

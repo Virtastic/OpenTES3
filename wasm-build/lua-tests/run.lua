@@ -5340,6 +5340,19 @@ do
     apply2({ doc = true, level = 2 }) -- a doc with no bars yet (a fresh character)
     apply2({ doc = true, dynamic = { hp = { c = 33, b = 40 } } })
     check('the first doc that carries bars seeds them', bars2.hp.current == 33)
+    -- OT3-501: this peer was a bystander (another peer held the player's cell and owned the bars);
+    -- its body stood at the join-time seed. It becomes the canonical peer: the handover doc rules.
+    local apply3, bars3 = fresh()
+    apply3({ doc = true, dynamic = { hp = { c = 80, b = 80 }, mp = { c = 50, b = 50 }, ft = { c = 100, b = 100 } } })
+    apply3({ doc = true, reseed = true, dynamic = { hp = { c = 20, b = 80 }, mp = { c = 5, b = 50 }, ft = { c = 60, b = 100 } } })
+    check('a handover doc seeds the bars again (the previous peer\'s last report)',
+      bars3.hp.current == 20 and bars3.mp.current == 5 and bars3.ft.current == 60,
+      bars3.hp.current .. '/' .. bars3.mp.current .. '/' .. bars3.ft.current)
+    bars3.hp.current = 12 -- a hit here, now that this body is the one that counts
+    apply3({ doc = true, dynamic = { hp = { c = 20, b = 80 } } })
+    check('...once: the next ordinary doc leaves this body\'s bars alone again', bars3.hp.current == 12)
+    apply3({ reseed = true, dynamic = { hp = { c = 70, b = 80, g = 5 } } })
+    check('reseed means nothing on a restore (not a doc)', bars3.hp.current == 17)
   end
   local avs = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
   check('applyAvatarDoc marks what it sends as a doc', avs:find("local st = { doc = true }", 1, true) ~= nil
@@ -11077,6 +11090,24 @@ do
       book.fireball == true and book['ancestor guardian'] == nil)
     check('...and its stats go to the body marked as a doc', events[1] and events[1].name == 'mpAvatarStats'
       and events[1].data.doc == true and events[1].data.dynamic.hp.c == 50)
+    check('an ordinary doc is no reseed', events[1].data.reseed == nil)
+    -- OT3-501: the server marks the doc it sends a peer that has just become canonical.
+    local keptDoc = av.avatarDocs[9]
+    av.avatarDocs[9] = { handover = true, spells = { 'fireball' }, stats = { dynamic = { hp = { c = 20, b = 80 } } } }
+    local n0 = #events
+    av.applyAvatarDoc(9)
+    local function lastStats(from)
+      local found
+      for i = from + 1, #events do if events[i].name == 'mpAvatarStats' then found = events[i].data end end
+      return found
+    end
+    local ho = lastStats(n0)
+    check('a handover doc reaches the body as a reseed', ho ~= nil and ho.doc == true and ho.reseed == true and ho.dynamic.hp.c == 20)
+    local n1 = #events
+    av.applyAvatarDoc(9) -- the held doc applied again (an equipment change marks it dirty)
+    local again = lastStats(n1)
+    check('...once: the held doc re-applied later is an ordinary doc', again ~= nil and again.reseed == nil)
+    av.avatarDocs[9] = keptDoc
     book['rust chancre'] = true -- a bite on the peer; the server has not heard of it yet
     av.applyAvatarDoc(9) -- an inventory change re-sends the same record
     check('a re-applied doc keeps the disease the peer gave the body', book['rust chancre'] == true and book.fireball == true)
@@ -11188,6 +11219,9 @@ do
     check('...while a base change (a level-up) lands', attrs.strength.base == 51)
     apply({ doc = true, attributes = { strength = 51 } }) -- what the server sends mid-session now
     check('a doc without damage keys moves no damage', attrs.speed.damage == 12 and attrs.strength.damage == 5)
+    apply({ doc = true, reseed = true, attributes = { strength = 51, strength_damage = 0, speed = 40, speed_damage = 3 } })
+    check('a handover doc (OT3-501) seeds attribute damage again', attrs.speed.damage == 3 and attrs.strength.damage == 0,
+      tostring(attrs.speed.damage))
   end
 end
 

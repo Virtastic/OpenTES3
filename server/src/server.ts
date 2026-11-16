@@ -42,7 +42,7 @@ export type LayerTrigger = 'party' | 'operator' | 'gateway' | 'drain' | 'api';
 import { evictUnreferenced, scanFiles } from './core/recordevict';
 import { RecordStore } from './persist/recordstore';
 import { BanStore } from './persist/banstore';
-import { pushAvatarsToPeer, recentlyLeft, spendLeft } from './core/playerstate';
+import { avatarStateBody, pushAvatarsToPeer, recentlyLeft, spendLeft } from './core/playerstate';
 import { UNSTOLEN_GRACE_MS } from './core/stolen';
 import type { StateCtx } from './core/playerstate';
 import { WorldState } from './core/worldstate';
@@ -1155,6 +1155,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     killEffects, // OT3-319: a bystander's OnDeath AddItem is counted
     worldPeer: () => worldPeerImpl(),
     peerFor: (ck) => peerForImpl(ck),
+    peersNear: (ck) => { // OT3-501: every peer that drives a body of a player standing there
+      const near = ctx.peersNear?.(ck);
+      if (near !== undefined) return near;
+      const one = peerForImpl(ck);
+      return one ? [one] : [];
+    },
     isPeer: (p) => isPeerImpl(p),
     roster,
     store: playerStore,
@@ -2469,6 +2475,54 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       peer.peer.sendEvent('AvatarCanonical', { off: ids });
     }
   };
+  // OT3-501 THE BODY THAT COUNTS MOVES WITH THE PLAYER. Every peer keeps a body of every player
+  // (each hears every PlayerCellChange), but only the peer that holds the player's cell owns its
+  // bars and is sent the mid-session character (playerstate.ts sendAvatarRefresh: the peers near).
+  // So when the canonical peer changes under a player (they step across a region or cluster
+  // border, their cluster is handed over or fails over) the new one's body stood at its join-time
+  // seed: its bars became the player's (20 health turned into full, or the reverse), with the
+  // inventory, skills and phase tag of an hour ago. Each pass compares, per player, who drives a
+  // body and who is canonical against the pass before:
+  //  * a peer that newly drives one (the player came within a cell of its ground) gets the
+  //    character as it stands (a join seed: a body with no bars yet takes them);
+  //  * the peer that newly became canonical gets it marked `handover`: avatars.lua seeds bars
+  //    and attribute / skill damage again from the previous peer's last report (the doc's `c`);
+  //  * both get the avatar's phase tag (a retag since the player's last cell change went to the
+  //    then-owner only).
+  // Equipment and downs already reach every peer; a revive stands the body up on all (above).
+  // Not handed over: active spell effects (the owner's client re-sends them on SimReady only).
+  const avatarSeen = new Map<number, { canonical: number | undefined; near: Set<number> }>();
+  const syncAvatarPeers = (players: readonly Player[]): void => {
+    const here = new Set<number>();
+    for (const p of players) {
+      if (p.cellKey === undefined || p.system === true) continue;
+      here.add(p.id);
+      const near = ctx.peersNear?.(p.cellKey) ?? [];
+      const canonical = peerForImpl(p.cellKey);
+      const prev = avatarSeen.get(p.id);
+      // First sight: the join seeded every peer with this character (syncStateOnJoin).
+      if (prev !== undefined) {
+        for (const peer of near) {
+          const handover = peer === canonical && prev.canonical !== undefined && prev.canonical !== peer.id;
+          if (!handover && prev.near.has(peer.id)) continue;
+          const doc = playerStore.getCached(p.charId);
+          if (doc) {
+            peer.peer.sendEvent('AvatarState', { ...(avatarStateBody(p.id, doc, p.bounty, { bars: true }, p) as Record<string, JsLike>),
+              ...(handover ? { handover: true } : {}) });
+          }
+          peer.peer.sendEvent(...avatarPhaseEvent(p.id, world.avatarPhaseKey(p, p.cellKey)));
+          if (handover) {
+            metrics.avatarHandovers.inc({});
+            log('info', 'region.avatar_handover', { id: p.id, name: p.name, cellKey: p.cellKey, to: peer.name, doc: doc !== undefined });
+          }
+        }
+      }
+      // No canonical peer right now (its slot is down): remember the last one, so whoever takes
+      // the cell next is a handover.
+      avatarSeen.set(p.id, { canonical: canonical?.id ?? prev?.canonical, near: new Set(near.map((x) => x.id)) });
+    }
+    for (const id of [...avatarSeen.keys()]) if (!here.has(id)) avatarSeen.delete(id);
+  };
   // The exterior cells AROUND each player, held for their NPCs (cellKey -> expiry). Both
   // engines load and run the 3x3 around a player; holding only the middle cell left each
   // engine running its own AI for the eight around it, so NPCs across a cell border stood in
@@ -3312,6 +3366,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     }
     // OT3-500: who drives a NON-canonical avatar of whom (regions only; one region has none).
     if (regionMap.size > 1) pushAvatarCanonical(roster.humansInWorld());
+    // OT3-501: ...and the character goes to the body that now counts (after the cluster step
+    // and the claims above, so a grant made in this pass hands the avatars over in it too).
+    if (regionMap.size > 1) syncAvatarPeers(roster.humansInWorld());
   };
   // Every 2 s (was 5): anchors are player positions, and a running player covers ~1000 u
   // between passes at 5 s -- the edge of the peer's processing range trailing the edge of

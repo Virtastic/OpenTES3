@@ -686,6 +686,10 @@ return guard.script({
         -- are Self-gated in mwlua/stats.cpp, so this is the only place they can land.
         mpAvatarStats = function(stats)
             if type(stats) ~= 'table' then return end
+            -- OT3-501: a handover doc (avatars.lua applyAvatarDoc: this peer has just become the
+            -- player's canonical peer). The bars and the damage this body held were never the
+            -- truth while another peer owned them: the doc's are, once more.
+            if stats.doc and stats.reseed then barsSeeded = false; damageSeeded = false end
             local okL, errL = pcall(function()
                 if stats.level then types.Actor.stats.level(self).current = stats.level end
                 -- ATTRIBUTE DAMAGE IS THIS BODY'S TOO (OT3-278), like the bars below: a Damage

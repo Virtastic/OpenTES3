@@ -115,7 +115,10 @@ local shedProbeAt = {}
 -- moves only by an explicit, newer change; client-owned fields are applied as they stand.
 --   level, attribute/skill bases, bar bases      client  every doc
 --   bars current (hp/mp/ft)                       peer    first doc only (avatar.lua barsSeeded); restores
---                                                         add a gain `g`; a rebuild carries the old body's
+--                                                         add a gain `g`; a rebuild carries the old body's;
+--                                                         a `handover` doc (OT3-501: this peer has just
+--                                                         become the canonical one) seeds bars and
+--                                                         attribute / skill damage again
 --   attribute damage (<attr>_damage)              peer    first doc only (avatar.lua damageSeeded); cures
 --                                                         arrive as the relayed effect, or (no effect: a
 --                                                         shrine, a service, a script) as AvatarRestore `ad`
@@ -176,6 +179,16 @@ local function applyAvatarDoc(id)
     -- Marked `doc` (OT3-278): avatar.lua takes current bars from the first doc a body gets only.
     local st = { doc = true }
     for k, v in pairs(doc.stats or {}) do st[k] = v end
+    -- OT3-501 A HANDOVER DOC SEEDS AGAIN. With several sim peers (regions, cluster slots) every
+    -- one of them keeps a body of the player, and only the peer that holds the player's cell
+    -- owns its bars; the others' bodies stand at whatever their first doc said (damage on them
+    -- is cancelled and routed away, avatar.lua `border`). When THIS peer becomes the canonical
+    -- one (the player crossed onto its cells, a cluster was handed or failed over to it), the
+    -- server sends the doc marked `handover`, carrying the previous peer's last bar report and
+    -- the owner's damage mirror: the body takes them as a first doc would, instead of reporting
+    -- its own stale bars as the truth (a player at 20 health crossed a border and was at full).
+    -- Once: the held doc is re-applied on every later mark.
+    if doc.handover then st.reseed = true; doc.handover = nil end
     pcall(function() obj:sendEvent('mpAvatarStats', st) end)
     -- ADDED ONCE (OT3-278): a spell an earlier doc already granted THIS body and the body no
     -- longer has was taken off here -- a disease cured by the owner's relayed Cure effect --

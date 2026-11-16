@@ -526,3 +526,39 @@ test('on the wire: a revive or respawn stands the avatar up on every peer, not o
     assert.equal(ev.cellKey, '1,1');
   }
 });
+
+test('on the wire: the peer that becomes a player\'s canonical peer is handed the character with its bars', async (t) => {
+  const { server, peers, join, slotOf } = await clusterWorld(t, 2);
+  // Two players far apart: one cluster each (least loaded), so each slot has ground of its own.
+  const a = await join('Walker', '1,1', mid(1), mid(1));
+  await until('a held', () => slotOf('1,1') !== undefined);
+  const b = await join('Anchor', '21,21', mid(21), mid(21));
+  await until('b held', () => slotOf('21,21') !== undefined);
+  assert.notEqual(slotOf('1,1'), slotOf('21,21'), 'two slots, two clusters');
+  const from = peers[slotOf('1,1') === 'c0' ? 0 : 1]!, to = peers[slotOf('1,1') === 'c0' ? 1 : 0]!;
+  type Doc = { id: number; handover?: boolean; stats?: { dynamic?: { hp?: { c?: number; b: number } } }; inventory?: { id: string; n: number }[] };
+  const docsFor = (peer: TestClient): Doc[] => peer.inbox.events.filter((e) => e.name === 'AvatarState'
+    && (e.value as Doc).id === a.playerId).map((e) => e.value as Doc);
+  // The character as it is an hour into the session: hurt, on the peer that holds their cell.
+  server.playerStore.update(server.roster.get(a.playerId!)!.charId, (doc) => {
+    doc.stats = { ...doc.stats, dynamic: { hp: { c: 20, b: 80 }, mp: { c: 5, b: 50 }, ft: { c: 60, b: 100 } } };
+    doc.inventory = [{ id: 'iron_longsword', n: 1 }];
+  });
+  from.inbox.events.length = 0; to.inbox.events.length = 0;
+  // They travel to the other slot's ground (a boat, a recall): its peer is now the canonical one.
+  a.sendCellChange('21,21', mid(21), mid(21), 0);
+  await until('the new canonical peer gets the character', () => docsFor(to).some((d) => d.handover === true));
+  const doc = docsFor(to).find((d) => d.handover === true)!;
+  assert.equal(doc.stats?.dynamic?.hp?.c, 20, 'with the bars the previous peer last reported, not base-only');
+  assert.ok(doc.inventory?.some((i) => i.id === 'iron_longsword'), 'and what they carry now');
+  assert.ok(to.inbox.events.some((e) => e.name === 'AvatarPhase' && (e.value as { id: number }).id === a.playerId), 'and their phase tag');
+  assert.equal(docsFor(from).filter((d) => d.handover === true).length, 0, 'the peer left behind is told nothing');
+  // Standing still: no second handover.
+  to.inbox.events.length = 0;
+  b.sendCellChange('21,21', mid(21) + 10, mid(21), 0);
+  await new Promise((r) => setTimeout(r, 2_500)); // a periodic pass too
+  assert.equal(docsFor(to).length, 0, 'sent on the change only');
+  // And back: the first peer is canonical again and is handed the character in its turn.
+  a.sendCellChange('1,1', mid(1), mid(1), 0);
+  await until('handed back', () => docsFor(from).some((d) => d.handover === true));
+});
