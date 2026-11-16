@@ -113,6 +113,47 @@ maxPlayers = 30
 # reconnects always get in. One peer, no cluster (below).
 admitHeldCellsPerPeer = 72
 admitMinSimReal = 0.9
+#
+# ---- 100 PLAYERS: THE PEER CLUSTER (OT3-501 / OT3-697). OFF in this file. ----------------------
+# Why: maxPlayers counts heads, the sim peer pays for AREAS. One peer runs at real time up to
+# about 72 held cells (8 separate 3x3 grids); 30 players on 20 separate cells needed 162 and ran
+# at sim/real 0.61 (docs/CAPACITY-2026-11-16.md). 100 players need several peers.
+# Turn it on ONLY after the cluster soak passed (docs/PEER-CLUSTER-RUNBOOK.md section 2, run with
+# --cluster 5:1) and with the maintainer's go-ahead for that deploy. Then, in place:
+#   1. [server] maxPlayers = 100 (above); leave measuredCapacityPerRegion unset (it would be
+#      multiplied by the 5 slots, and nothing has measured it yet);
+#   2. uncomment the lines below (they stay in this [simPeer] table, then open its sub-table);
+#   3. deploy with --config-profile production: the playtest profile refuses simpeer.cluster
+#      (ERROR), production WARNs. Read the warning, then the start-up order in the runbook.
+# Sizing, 8-vCPU VPS with ~6.5 vCPU for OpenTES3:
+#   peers = 5: each slot is ~1 core at its 72-cell budget (0.37 + 0.008 x 72 = 0.95 core);
+#     Node (gateway + world) 0.1-0.3, the engine container's Caddy ~0.2: 6.5 - 0.5 = 6.0 cores,
+#     and 5 leaves one for frame spikes (cell loads, navmesh on slots after c0), Node growing
+#     with 100 players, and the spare. 6 slots would leave nothing.
+#   spares = 1: an idle engine (~0.45 GB) that takes a dead slot in ~2 s instead of an ~11 s
+#     cold start (its idle CPU is unmeasured; read it in the soak's docker-stats).
+#   valve: 72 cells PER SLOT = 360 cells, about 40 separate areas. 100 players fit while they
+#     share them (2.5 or more per area on average); past that, entries that open a NEW area wait
+#     in the client's SERVER_FULL queue. Spread like spread30 (5.4 cells per player) 100 players
+#     would want ~540 cells: the valve, not the CPU, takes that.
+#   memory: 5 x 0.9 GB (a slot under load; 0.6 at <= 72 cells) + 0.5 (spare) + ~0.5 (Node at
+#     100) = ~5.5 GB worst, against 22 GB on the box. Check the container limit
+#     (`docker inspect opentes3-mp --format '{{.HostConfig.Memory}}'`) is above 6 GB.
+#   cores: one per slot plus one for the spare, none shared; check what v1 and the box's other
+#     tenants are pinned to first (runbook section 3) and leave them cores 0-1.
+#   What it does NOT fix: one crowded place. A 4x4 patch is never split, so 90+ players in one
+#     town are one slot's avatars (~0.0085 core each: 100 in Seyda Neen is ~1.05 cores) and the
+#     valve always admits into a held cell.
+# cpuCores = [2, 3, 4, 5, 6, 7]
+#
+# [simPeer.cluster]
+# enabled = true
+# peers = 5
+# spares = 1
+# rebalanceSec = 60             # the soak's values: calmer than the defaults (30 / 1.5 / 120);
+# imbalance = 2                 #   every move is a live handover for whoever stands there
+# moveCooldownSec = 300
+# ---- end of the peer cluster block --------------------------------------------------------------
 
 [notifications]
 # Somebody must hear about an outage while testers play. A webhook is the least setup.
@@ -214,4 +255,5 @@ maxBusyMin = 10
 # [persist] viewIdleDays = 60            idle characters' per-cell copies pruned after 60 days
 # [moderation] appealContact = ""        INFO here; the production profile WARNs when empty
 # [gateway.layers] enabled = false, hubCells = []   unproven; hubCells without layers is an ERROR
-# [simPeer.cluster] enabled = false; no [[simPeer.remotePeers]]; [simPeer] wsUrl = "" (loopback)
+# [simPeer.cluster] enabled = false (the 100-player block under [simPeer] says when and how);
+#                   no [[simPeer.remotePeers]]; [simPeer] wsUrl = "" (loopback)

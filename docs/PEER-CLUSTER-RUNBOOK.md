@@ -116,6 +116,17 @@ imbalance = 2
 moveCooldownSec = 300
 ```
 
+**100 players (OT3-697): 5 slots + 1 spare.** The block is in `deploy/config.playtest.example.toml`
+under `[simPeer]`, commented out, with its arithmetic: each slot ~0.95 core at the 72-cell budget,
+Node 0.1-0.3 and Caddy ~0.2 of the ~6.5 vCPU OpenTES3 gets, so 5 slots leave about one core of
+headroom (6 would leave none); `cpuCores = [2, 3, 4, 5, 6, 7]` (one per slot and one for the
+spare); `maxPlayers = 100`; the valve unchanged (72 cells per slot = 360 cells, about 40 separate
+areas); ~5.5 GB worst case (5 x 0.9 + 0.5 spare + ~0.5 Node). It does not help one crowded town:
+a 4x4 patch is never split, and ~100 avatars in one place cost one slot ~1 core on their own.
+Soak it first at that size: `SOAK_MEM=8g PIN_CORES=2,3,4,5,6,7 bots/run-playtest-soak.sh ...
+--profile full --capacity --only cap100_mixed,cap100_hub --cluster 5:1` (default config, no valve;
+the 6 GB default cap is too tight for six engines), then section 2's spread30 with `--cluster 5:1`.
+
 Rules the config loader enforces: not together with `[[simPeer.regions]]`; `peers` 2..64;
 unknown keys are refused at boot. `[server] measuredCapacityPerRegion`, when set, is multiplied
 by the slot count to give the effective `maxPlayers`; leave it unset until a soak measured it.

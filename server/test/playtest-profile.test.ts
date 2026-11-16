@@ -209,6 +209,42 @@ test('decided: 30 players, the admission valve on, one peer (OT3-308, OT3-535 de
   assert.deepEqual(sev('simpeer.cluster'), []);
 });
 
+/** OT3-697: the example's commented 100-player block, uncommented in place as its steps say. */
+function withClusterBlock(toml: string): string {
+  const lines = toml.split('\n');
+  const start = lines.findIndex((l) => l.startsWith('# ---- 100 PLAYERS: THE PEER CLUSTER'));
+  const end = lines.findIndex((l) => l.startsWith('# ---- end of the peer cluster block'));
+  assert.ok(start >= 0 && end > start, 'the example has the 100-player block');
+  for (let i = start + 1; i < end; i++) {
+    // Only the TOML lines (a key or a table header right after "# "), never the prose.
+    if (/^# (\[[A-Za-z.]+\]$|[A-Za-z]+ = )/.test(lines[i]!)) lines[i] = lines[i]!.slice(2);
+  }
+  return setLine(lines.join('\n'), 'maxPlayers', '100');
+}
+
+test('the 100-player cluster block: off as committed; uncommented in place it is 5 slots + 1 spare, one core each (OT3-697)', { skip }, () => {
+  assert.equal(load(filled()).simPeer.cluster?.enabled ?? false, false, 'committed: off');
+  const text = withClusterBlock(filled());
+  const cfg = load(text);
+  assert.equal(cfg.server.maxPlayers, 100);
+  const c = cfg.simPeer.cluster!;
+  assert.equal(c.enabled, true);
+  assert.equal(c.peers, 5);
+  assert.equal(c.spares, 1);
+  assert.equal(c.rebalanceSec, 60);
+  assert.equal(c.imbalance, 2);
+  assert.equal(c.moveCooldownSec, 300);
+  assert.equal(cfg.simPeer.cpuCores?.length, c.peers + c.spares, 'a core for every engine, the spare included');
+  assert.equal(cfg.simPeer.admitHeldCellsPerPeer, 72, 'the valve stays on, per slot');
+  assert.equal(cfg.simPeer.admitMinSimReal, 0.9);
+  assert.deepEqual(unknownKeys(cfg), []);
+  // The block says: the playtest profile refuses it, production warns.
+  const sev = (profile: 'playtest' | 'production') => withEnv(() => checkText(text, { profile, phaseTablesDir: tables, env: {} }))
+    .findings.filter((f) => f.rule === 'simpeer.cluster').map((f) => f.severity);
+  assert.deepEqual(sev('playtest'), ['ERROR']);
+  assert.deepEqual(sev('production'), ['WARN']);
+});
+
 test('decided: SSO only', { skip }, () => {
   const cfg = load(filled());
   assert.equal(cfg.auth.requireSso, true);
