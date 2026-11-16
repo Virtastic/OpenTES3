@@ -368,7 +368,7 @@ test('wired: acceptance -- B kills N (shared or B\'s copy) and loots the corpse:
   assert.equal((await op(a.c, CHEST, 'take', 'note_x', 1)).ok, false);
 });
 
-test('wired: a lock their quest set or cleared is theirs on open, take and door; a hand pick stays shared', async (t) => {
+test('wired: a lock their quest set or cleared is theirs on open, take and door; a hand pick clears it', async (t) => {
   const { server, join } = await world(t);
   const a = await join('Avis');
   const b = await join('Brannoc');
@@ -388,11 +388,12 @@ test('wired: a lock their quest set or cleared is theirs on open, take and door;
   assert.deepEqual(await open(b.c, CHEST), [{ id: 'gold_001', n: 9 }], 'B: open as before');
   assert.equal((await op(b.c, CHEST, 'take', 'gold_001', 1)).ok, true);
   assert.equal(CHEST in (await cellBody(b.c))['locks'], false, 'the shared doc took no lock');
-  // A picks it by hand: shared (B and everyone get it), and A's own quest lock goes with it.
+  // A picks it by hand (OT3-381: the character's own; OT3-576: an unflagged human unlock is
+  // never shared either): A's own quest lock goes with it, and the shared row never moves.
   await settle(400); // past the window in which A's own poll report of its script's lock is a duplicate
-  a.c.sendEvent('ObjectLock', { ref: R(refIdx(CHEST)), cellKey: CELL });
+  a.c.sendEvent('ObjectLock', { ref: R(refIdx(CHEST)), cellKey: CELL, hand: true });
   await until(() => server.world.viewerFacts?.(a.charId, CELL)?.[CHEST] === undefined, 'fact cleared by the pick');
-  assert.ok(unlocked((await cellBody(b.c))['locks'][CHEST]), 'a lockpick is the world\'s');
+  assert.equal(CHEST in (await cellBody(b.c))['locks'], false, 'a lockpick is the picker\'s own');
   assert.equal((await op(a.c, CHEST, 'take', 'gold_001', 1)).ok, true);
 
   // A's quest UNLOCKS a door the doc knows locked: A's swing is private.
@@ -482,7 +483,7 @@ test('wired: gifts and locks survive a restart', async () => {
   }
 });
 
-test('wired: gap 1 -- A\'s quest UNLOCKS a content-locked chest and door: open for A, refused to B (server-side), nothing shared; a hand pick opens it for all', async (t) => {
+test('wired: gap 1 -- A\'s quest UNLOCKS a content-locked chest and door: open for A, refused to B (server-side), nothing shared; B\'s hand pick opens it for B', async (t) => {
   const { server, join } = await world(t, { [LOCKED_CHEST]: { level: 50 }, [LOCKED_DOOR]: { level: 40, key: 'key_y' } });
   const a = await join('Avis');
   const b = await join('Brannoc');
@@ -535,9 +536,10 @@ test('wired: gap 1 -- A\'s quest UNLOCKS a content-locked chest and door: open f
   assert.equal(b.c.inbox.events.some((e) => e.name === 'DoorState'), false, 'B never sees it swing open');
   assert.equal(doc.doors[LOCKED_DOOR], undefined);
 
-  // B picks the chest by hand: the world's unlock, open for B from then on.
-  b.c.sendEvent('ObjectLock', { ref: R(refIdx(LOCKED_CHEST)), cellKey: CELL });
-  await until(() => doc.locks[LOCKED_CHEST] === null, 'the shared unlock');
+  // B picks the chest by hand: B's own unlock (OT3-381), open for B from then on.
+  b.c.sendEvent('ObjectLock', { ref: R(refIdx(LOCKED_CHEST)), cellKey: CELL, hand: true });
+  await until(() => doc.unlocked?.[LOCKED_CHEST]?.includes(b.charId) === true, 'B\'s own unlock');
+  assert.equal(LOCKED_CHEST in doc.locks, false, 'the shared row never moved');
   assert.deepEqual(await open(b.c, LOCKED_CHEST), [{ id: 'gold_001', n: 9 }], 'B\'s own copy (OT3-82): A took from A\'s');
   assert.equal((await op(b.c, LOCKED_CHEST, 'take', 'gold_001', 1)).ok, true);
 });

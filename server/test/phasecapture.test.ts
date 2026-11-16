@@ -316,9 +316,13 @@ test('wired: a rented room door unlocked by the publican\'s script is the renter
     return { server, a, b };
   };
   {
-    const { b } = await rentDay(false);
-    await b.c.waitEvent('ObjectLock');
-    assert.ok(PHASED in (await cellBody(b.c)).locks, 'fence: a door no table lists is opened for everyone');
+    // OT3-576 (OT3-535 decision 2): even with no table listing the door, the renter's poll
+    // report (no `hand`) is the renter's own unlock, never the shared row.
+    const { a, b } = await rentDay(false);
+    await settle();
+    assert.ok(PHASED in (await cellBody(a.c)).locks, 'open for the renter (their own unlock)');
+    assert.deepEqual(about(b.c, 100), [], 'B is told nothing without a table either');
+    assert.ok(!(PHASED in (await cellBody(b.c)).locks), 'B still sees the content lock without a table either');
   }
   const { server, a, b } = await rentDay(true);
   await until(() => JSON.stringify(server.world.viewerFacts?.(a.charId, CELL)?.[PHASED]) === JSON.stringify({ t: 'lock', level: 0 }), 'the renter\'s unlock');

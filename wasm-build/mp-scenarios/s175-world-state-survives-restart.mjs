@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
 // s175: THE WORLD PROCESS RESTARTS AND THE WORLD IS STILL THE WORLD.
 //
-// Two players change the world: a door unlocked and opened,
+// Two players change the world: a door unlocked (the host's own since OT3-576: an unlock
+// without the `hand` flag never opens the shared lock, so the guest keeps the content lock),
 // a chest filled (in the host's OWN copy: chests are per character since OT3-82, so the guest's
 // view stays empty), an item dropped and picked up by the other player, a whole day rested
 // away, and the weather changed by whichever of them holds the region. Both clients must agree
@@ -86,14 +87,17 @@ export default async function run(ctx) {
     await grantLockerSession(G, GW_PORT, guest.account);
     ctx.log("ok: host and guest share the host's world");
 
-    // ---- 1. a door unlocked, then opened (the host's hand, the guest's eyes). Seyda Neen's door
-    // is locked in the content, so the unlock is the edit that has to survive. No relock: a
-    // player may not relock world content (H3), only the peer does.
+    // ---- 1. a door unlocked. Seyda Neen's door is locked in the content, so the unlock is the
+    // edit that has to survive. OT3-576 (OT3-535 decision 2): the hook sends no `hand` (a script's
+    // Unlock as the cell poll reports it), so it is the HOST's own unlock: the guest keeps the
+    // content lock, before and after the restart. Not opened: a swing of a door unlocked for one
+    // character only is theirs and not stored (OT3-381). No relock: a player may not relock world
+    // content (H3), only the peer does.
     for (const c of [H, G]) await c.waitFor('window.omw.state.doorOpen !== undefined', STEP, `${c.name}: door mirror live`);
     await H.cmd('door:unlock');
-    await G.waitFor('window.omw.state.doorLocked === "false"', STEP, 'the guest sees the door unlocked');
-    if (await H.eval('window.omw.state.doorOpen') !== 'true') await H.cmd('door:toggle');
-    await G.waitFor('window.omw.state.doorOpen === "true"', STEP, 'the guest sees the door open');
+    await H.waitFor('window.omw.state.doorLocked === "false"', STEP, 'the host sees the door unlocked');
+    await ctx.sleep(3_000);
+    assert.equal(await G.eval('window.omw.state.doorLocked'), 'true', "the host's unflagged unlock opened the door for the guest (OT3-576)");
 
     // ---- 2. a chest filled (s31's path: the item's WIRE name is what the chest holds).
     const itemH = await ownItem(H);
@@ -162,7 +166,8 @@ export default async function run(ctx) {
     const snap = async (c) => JSON.parse(await c.eval(snapshotExpr(chestNet, dropNet, netItem)));
     const [b1, b2] = await Promise.all([snap(H), snap(G)]);
     ctx.log(`before the restart: host=${JSON.stringify(b1)} guest=${JSON.stringify(b2)}`);
-    for (const k of ['doorOpen', 'doorLocked', 'chest', 'drop']) assert.equal(b1[k], b2[k], `before the restart they already disagree on ${k}`);
+    for (const k of ['doorOpen', 'chest', 'drop']) assert.equal(b1[k], b2[k], `before the restart they already disagree on ${k}`);
+    assert.deepEqual([b1.doorLocked, b2.doorLocked], ['false', 'true'], 'before the restart: the door is open for the host only (OT3-576)');
     assert.deepEqual([b1.chestHolds, b2.chestHolds], [1, 0], 'before the restart: the host\'s copy holds the item, the guest\'s does not');
     assert.ok(Math.abs((b1.clock - b2.clock) - REST_HOURS) < 1, `the host should be ${REST_HOURS} h ahead of the guest before the restart: ${b1.clock} vs ${b2.clock}`);
 

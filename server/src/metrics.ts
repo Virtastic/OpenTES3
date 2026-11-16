@@ -543,6 +543,11 @@ export const metrics = {
     new Counter('omwmp_script_fx_total', 'World-script poses, sounds and messages from the sim peer, by what became of them.', ['event', 'result'])),
   scriptOrders: reg(
     new Counter('omwmp_script_orders_total', 'Client-class script orders on peer-owned actors, by what became of them.', ['kind', 'result'])),
+  // OT3-576 (OT3-535 decision 2): a human's unlock without the `hand` flag (its cell poll's
+  // report of a script unlock, or a modified client) is never the shared lock's. result: own
+  // (kept as the sender's own unlock) | noop (the shared row was already open).
+  unflaggedUnlocks: reg(
+    new Counter('omwmp_unflagged_unlocks_total', 'Human unlocks without the hand flag, kept per character instead of shared.', ['result'])),
   // OT3-267: requests refused because their target is not in the requester's phase of the cell.
   phaseRefused: reg(
     new Counter('omwmp_phase_refused_total', 'Requests on an actor/object absent from the requester\'s phase, refused.', ['event'])),

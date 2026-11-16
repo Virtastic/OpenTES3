@@ -170,7 +170,8 @@ export class PhaseCapture {
       // OT3-631: a human's lock report that only repeats the lock fact its own character holds
       // (a rented room's poll report arriving after the window, on a slow browser) shows nothing
       // new to anyone: shared, it would open that character's room for everyone. Dropped however
-      // late. Any other unflagged human unlock stays shared (OT3-576 is undecided).
+      // late. Any other unflagged human unlock goes on to worldstate.lock(), which keeps it as
+      // the sender's own unlock (OT3-576, OT3-535 decision 2): it never reaches the shared row.
       if (!ev.system && ev.causerCharId !== undefined && (ev.kind === 'lock' || ev.kind === 'unlock')) {
         const cur = this.deps.facts(ev.causerCharId, ev.cellKey)?.[ev.refKey];
         const next = this.nextFact(ev, ev.causerCharId, cur);

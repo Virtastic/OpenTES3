@@ -3540,10 +3540,14 @@ export class WorldState {
   // level. A content ref leaves through take() (reach-checked, first asker wins) and is
   // relocked by the sim peer, which runs the cell's scripts. A net ref already gone from
   // placed stays an idempotent no-op -- it carries no tombstone and nothing left to grief.
-  private mayAlter(player: Player, doc: CellDoc, ref: ObjRef, cellKey: string, name: string): boolean {
-    if (player.system) return true;
+  /** A net object this human dropped (or one already gone): theirs to lock and unlock for all. */
+  private ownDrop(player: Player, doc: CellDoc, ref: ObjRef): boolean {
     const placed = doc.placed[ref.key];
-    if (ref.kind === 'net' && (!placed || placed.byAccount === player.accountKey)) return true;
+    return ref.kind === 'net' && (!placed || placed.byAccount === player.accountKey);
+  }
+
+  private mayAlter(player: Player, doc: CellDoc, ref: ObjRef, cellKey: string, name: string): boolean {
+    if (player.system || this.ownDrop(player, doc, ref)) return true;
     log('warn', 'object.not_owner', { from: player.name, name, cellKey, key: ref.key });
     // An honest client's cell poll still reports the relocks its own scripts make, so only a
     // delete (which no shipped client sends for content) is a moderation signal.
@@ -3630,17 +3634,28 @@ export class WorldState {
     // and every other client are left as they were. A script's or the peer's lock change stays
     // shared, and any change of the shared row forgets the hand unlocks on that ref.
     const hand = lockLevel === null && !player.system && body.get('hand') === true && !alreadyOpen && !this.locksShared;
-    if (hand) {
-      const mine = ((doc.unlocked ??= {})[ref.key] ??= []);
-      if (!mine.includes(player.charId)) {
-        if (Object.values(doc.unlocked).reduce((n, ids) => n + (ids.includes(player.charId) ? 1 : 0), 0) >= MAX_UNLOCKED_PER_CHAR_PER_CELL) {
+    // OT3-576 (OT3-535 decision 2): AN UNLOCK WITHOUT `hand` FROM A HUMAN IS NEVER SHARED. It is
+    // the cell poll's report of a script's Unlock on that client (or a modified client): the
+    // shared lock changes only by the peer (which runs the world's scripts and reports its own
+    // unlock) or by a hand-pick the server saw. It becomes the sender's own unlock, kept like a
+    // hand unlock, so the sender's engine and the server agree and nobody else is touched, with
+    // [economy] handUnlocksShared or without. A quest-relevant ref's script unlock is already
+    // the causer's fact (phase capture); this is everything the tables do not list. Only the
+    // owner's unlock of its own drop stays shared (as its lock does, mayAlter).
+    const unflagged = lockLevel === null && !player.system && body.get('hand') !== true && !this.ownDrop(player, doc, ref);
+    if (unflagged) metrics.unflaggedUnlocks.inc({ result: alreadyOpen ? 'noop' : 'own' });
+    if (hand || unflagged) {
+      // Already open for everyone (an unflagged report only): nothing to keep, nothing to relay.
+      const mine = alreadyOpen ? undefined : ((doc.unlocked ??= {})[ref.key] ??= []);
+      if (mine && !mine.includes(player.charId)) {
+        if (Object.values(doc.unlocked!).reduce((n, ids) => n + (ids.includes(player.charId) ? 1 : 0), 0) >= MAX_UNLOCKED_PER_CHAR_PER_CELL) {
           log('warn', 'world.unlocks_full', { cellKey, by: player.name });
           return;
         }
         mine.push(player.charId);
         this.cells.markDirty(cellKey);
       }
-      this.onUnlock?.(player, cellKey);
+      if (mine) this.onUnlock?.(player, cellKey);
       if (this.viewerOf(player, cellKey) === player.charId
         && lockedByFact(this.viewerFacts?.(player.charId, cellKey)?.[ref.key])) this.writeFact?.(player.charId, cellKey, ref.key, undefined);
       this.noteCaused(player, body, 'ObjectLock', cellKey, ref.key);

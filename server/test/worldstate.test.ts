@@ -73,7 +73,9 @@ test('world objects and containers end to end', async (t) => {
     a.sendEvent('ObjectLock', { ref, cellKey: far, lockLevel: 90 });
     a.sendEvent('ObjectDelete', { ref, cellKey: far });
     // Fence on a cell we ARE in: once this round-trips, the far ops have been processed too.
-    a.sendEvent('ObjectLock', { ref: { __refnum: { index: 901, contentFile: 0 } }, cellKey: '0,0' }); // an unlock: H3 lets humans lock only their own drops
+    // An unlock of her own drop (H3: hers to lock and unlock for all; OT3-576: any other human
+    // unlock without `hand` is her own and relays nothing).
+    a.sendEvent('ObjectLock', { net: barrelNetId, cellKey: '0,0' });
     await a.waitEvent('ObjectLock');
 
     // THE DOC is the evidence, not the inbox: the relay is already cell-scoped, so nobody
@@ -97,8 +99,9 @@ test('world objects and containers end to end', async (t) => {
     assert.deepEqual(mv.value, { ref: { __refnum: { index: 123, contentFile: 0 } }, cellKey: '0,0', x: 1, y: 2, z: 3, rotZ: 0.5, byId: aId });
     a.sendEvent('ObjectLock', { net: barrelNetId, cellKey: '0,0', lockLevel: 50 }); // her own drop
     assert.equal(((await a.waitEvent('ObjectLock')).value as { lockLevel: number }).lockLevel, 50);
-    a.sendEvent('ObjectLock', { ref: { __refnum: { index: 201, contentFile: 0 } }, cellKey: '0,0' }); // nil = unlocked
-    assert.equal(((await a.waitEvent('ObjectLock')).value as { lockLevel?: number }).lockLevel, undefined);
+    // nil = unlocked. OT3-576: no `hand` from a human: her own unlock, relayed to nobody (the
+    // DoorState below, same lane, is the fence); her cell state still shows it open.
+    a.sendEvent('ObjectLock', { ref: { __refnum: { index: 201, contentFile: 0 } }, cellKey: '0,0' });
     a.sendEvent('DoorState', { ref: doorRef, cellKey: '0,0', open: true });
     assert.deepEqual((await a.waitEvent('DoorState')).value, { ref: doorRef, cellKey: '0,0', open: true, byId: aId });
 
@@ -218,9 +221,9 @@ test('world objects and containers end to end', async (t) => {
     b.sendEvent('ObjectLock', { ref: content, cellKey: '0,0', lockLevel: 100 });
     b.sendEvent('ObjectDelete', { net: barrelNetId, cellKey: '0,0' });
     b.sendEvent('ObjectLock', { net: barrelNetId, cellKey: '0,0', lockLevel: 100 });
-    // Fence: an unlock is still anyone's (a lockpick); once it relays, the four above are done.
-    b.sendEvent('ObjectLock', { ref: { __refnum: { index: 203, contentFile: 0 } }, cellKey: '0,0' });
-    await a.waitEvent('ObjectLock', (v) => (v as { ref?: { __refnum?: { index: number } } }).ref?.__refnum?.index === 203);
+    // Fence: a door swing in the same lane; once it relays, the four above are done.
+    b.sendEvent('DoorState', { ref: { __refnum: { index: 203, contentFile: 0 } }, cellKey: '0,0', open: true });
+    await a.waitEvent('DoorState', (v) => (v as { ref?: { __refnum?: { index: number } } }).ref?.__refnum?.index === 203);
     a.inbox.events.length = 0;
     a.sendEvent('ResyncRequest', { cellKey: '0,0' });
     const state = (await a.waitEvent('WorldCellState')).value as {
