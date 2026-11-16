@@ -141,5 +141,5 @@ test('touch JS: independent pointers, holds release on every path, bridge comman
   const lua = readFileSync(new URL('../../openmw/files/data/scripts/mp/touch.lua', import.meta.url), 'utf8');
   for (const op of ['jump', 'weapon', 'spell', 'inv', 'journal']) assert.match(lua, new RegExp(`${op} = '`), `touch.lua maps ${op}`);
   const pl = readFileSync(new URL('../../openmw/files/data/scripts/mp/player.lua', import.meta.url), 'utf8');
-  assert.match(pl, /touch = true \} -- OT3-296/, 'touch is allowed in a release build');
+  assert.match(pl, /PAGE_COMMANDS = \{[^}]*\btouch = true\b/, 'touch is allowed in a release build');
 });
