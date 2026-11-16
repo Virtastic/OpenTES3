@@ -4,7 +4,7 @@
 //
 // Two players change the world: a door unlocked and opened,
 // a chest filled (in the host's OWN copy: chests are per character since OT3-82, so the guest's
-// view stays empty), an item dropped and picked up by the other player, eight hours rested
+// view stays empty), an item dropped and picked up by the other player, a whole day rested
 // away, and the weather changed by whichever of them holds the region. Both clients must agree
 // on every shared one of those -- WEATHER included, which nothing in the suite had ever compared across
 // two clients (world.lua MP_WorldWeather / core/weather.ts).
@@ -29,7 +29,12 @@ const STEP = 120_000;
 // RETAIL: the Example Suite village has no region, so it has no weather at all (measured:
 // region "" and no holder); Seyda Neen is the Bitter Coast, and its nearest door is locked.
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
-const REST_HOURS = 8;
+// A WHOLE DAY, not eight hours (OT3-278, 053a05f4): under the default [rules] restSky = "shared"
+// only whole days of a personal rest offset reach the rester's clock (m7.ts offsetBody: sky =
+// floor(hours / 24) * 24), so an 8 h rest is filed (time.personal) but the host's clock slews back
+// onto the shared sky and "8 h ahead" could never hold. 24 h shows on the host's clock under either
+// restSky, so the offset surviving the restart stays visible on the client.
+const REST_HOURS = 24;
 
 const J = (expr) => `JSON.parse(window.omw.state.${expr}||'{}')`;
 // Everything one client believes, in ONE eval (every eval costs a frame).
@@ -121,7 +126,7 @@ export default async function run(ctx) {
     await H.cmd(`takenet:${dropNet}`);
     for (const c of [H, G]) await c.waitFor(`!${J('netObjects')}[${JSON.stringify(dropNet)}]`, STEP, `${c.name}: the picked-up item is gone`);
 
-    // ---- 4. time: the host rests eight hours. OT3-108: a rest is PERSONAL, so only the host's
+    // ---- 4. time: the host rests a whole day. OT3-108: a rest is PERSONAL, so only the host's
     // clock moves (and the offset is the character's, so it must survive the restart too).
     const clock0 = JSON.parse(await G.eval(`JSON.stringify(${J('gameTime')})`)).abs;
     await H.cmd(`rest:${REST_HOURS}`);
