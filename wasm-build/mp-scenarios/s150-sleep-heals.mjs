@@ -77,13 +77,27 @@ export default async function run(ctx) {
     assert.ok(low > wounded.c + 10, `the peer's report snapped the bar back down after the sleep (${after.c} -> ${low}; wounded at ${wounded.c}): the avatar did not keep the rest's gain`);
   }
 
-  // The clock moved by the hours slept on the host, and (OT3-108: a rest is personal) NOT on the
-  // guest, who never rested.
-  const t1 = await timeOf(host);
-  assert.ok(t1.abs - t0.abs >= HOURS - 0.5, `the host's clock did not advance ${HOURS} h (${t0.abs?.toFixed?.(2)} -> ${t1.abs?.toFixed?.(2)})`);
-  await ctx.sleep(12_000); // past a periodic WorldTime
-  const g1 = await timeOf(guest);
-  ctx.log(`clocks after: host ${t1.abs.toFixed(2)} h, guest ${g1.abs.toFixed(2)} h (was ${g0.abs.toFixed(2)})`);
+  // The rest is PERSONAL (OT3-108): the server files the hours as the host's own clock offset
+  // (m7.ts personalRest -> time.personal), and the guest, who never rested, keeps the shared sky.
+  // OT3-278: under the default [rules] restSky = "shared" only WHOLE DAYS of that offset reach the
+  // rester's clock and sky (MP_TimeOffset `sky`; one sun outdoors, the one the peer burns a vampire
+  // by), so after an 8 h sleep the host's engine clock slews BACK onto the shared sky: it must sit
+  // with the guest's, not 8 h ahead. (This scenario asserted "+8 h on the host" from before OT3-278
+  // and failed on every bake since: 3745234.41 -> 3745235.13 with time.personal hours=7.98 filed.)
+  // s472 proves the whole-day part (a 24 h rest turns the rester's calendar day).
+  const filed = String(ctx.serverLogTail(200_000)).split(String.fromCharCode(10))
+    .filter((l) => l.includes('"event":"time.personal"') && l.includes(`"from":${JSON.stringify(host.name)}`))
+    .map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+  const total = filed.length ? Number(filed[filed.length - 1].total) : NaN;
+  ctx.log(`the server filed the host's rest as personal: ${filed.length} time.personal, offset now ${total} h`);
+  assert.ok(total >= HOURS - 0.5, `the server did not file the host's ${HOURS} h sleep as its personal offset (time.personal total ${total})`);
+  await ctx.sleep(12_000); // past a periodic WorldTime (it would pull a lost offset back, or move the guest on a shared skip)
+  const [t1, g1] = await Promise.all([timeOf(host), timeOf(guest)]);
+  ctx.log(`clocks after: host ${t1.abs.toFixed(2)} h (was ${t0.abs.toFixed(2)}), guest ${g1.abs.toFixed(2)} h (was ${g0.abs.toFixed(2)})`);
   assert.ok(Math.abs(g1.abs - g0.abs) < 1, `the guest's clock moved ${(g1.abs - g0.abs).toFixed(2)} h on the host's personal sleep`);
+  // restSky = "personal" (a run that merges it via HARNESS_EXTRA_CONFIG) shows the whole offset.
+  const hostAhead = t1.abs - g1.abs;
+  assert.ok(Math.abs(hostAhead) < 1 || Math.abs(hostAhead - HOURS) < 1,
+    `the host's clock is ${hostAhead.toFixed(2)} h off the shared sky after an ${HOURS} h sleep: neither the shared sky (restSky "shared", 0 h) nor the whole offset (restSky "personal", ${HOURS} h)`);
   ctx.log(`PASS: the host slept ${HOURS} h and healed ${after.c - wounded.c}; the shared sky did not skip for the guest`);
 }
