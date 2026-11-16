@@ -31,6 +31,7 @@
 //   - 'iron dagger', 'iron longsword', 'iron_cuirass' and 'ingred_moon_sugar_01' are tradeable
 //     (not bound) and give: lands them (ids used by s134, _realfight, s161, s209).
 //   - the test chest's net id is the same after a restart and chest:open:<id> re-reads it (s175).
+//     Asserted since OT3-611: after the deploy A's client holds the SAME chest under that id.
 //   - a trade is not refused 'busy' for long after a rejoin (the helper asks again after the
 //     10 s cooldown, four times).
 //   - the first inventory declaration after a fresh login does not overwrite the stored pack
@@ -73,9 +74,21 @@ export default async function run(ctx) {
     await c.cmd(`chest:open:${chestNet}`);
     await c.waitFor(`('n:${chestNet}' in ${J('containerItems')})`, STEP, `${c.name}: the chest n:${chestNet} never answered an open (containerItems)`);
   };
+  // OT3-611: what A's client holds under the chest's net id (the mirror gives the record). After a
+  // reconnect it must be the SAME chest: a stand-in under that id leaves the real one unaddressable.
+  const chestRecExpr = `((${J('netObjects')})[${JSON.stringify(chestNet)}] || '')`;
+  const chestRec = String(await a.eval(chestRecExpr));
+  // A put that never shows up says where it stopped: the hook's own word (chestPut), the last
+  // outbound drop, the server's last answer, and what stands under the chest's net id.
+  const putInto = async (id, what) => {
+    await a.cmd(`chest:put:${id}`);
+    await a.waitFor(`${chestHolds(id)} === 1`, STEP, what).catch(async (e) => {
+      const seen = await a.eval(`JSON.stringify({ chestPut: window.omw.state.chestPut, lastDropOut: window.omw.state.lastDropOut, chestOp: window.omw.state.chestOp, underNet: ${chestRecExpr}, placedAs: ${JSON.stringify(chestRec)}, rejoinKept: window.omw.state.rejoinKept, containerItems: window.omw.state.containerItems })`).catch(() => '(unreadable)');
+      throw new Error(`${e.message.split('\n')[0]}\n  state: ${seen}\n${e.message.split('\n').slice(1).join('\n')}`);
+    });
+  };
   await openChest(a);
-  await a.cmd(`chest:put:${STORED1}`);
-  await a.waitFor(`${chestHolds(STORED1)} === 1`, STEP, `A's chest never held the ${STORED1} A put in`);
+  await putInto(STORED1, `A's chest never held the ${STORED1} A put in`);
   await trade(ctx, a, b, nameA, nameB, [{ id: DAGGER, n: 1 }], [{ id: SWORD, n: 1 }]);
   assert.equal(await countUntil(ctx, b, DAGGER, (n) => n - base.b[DAGGER] === 1), base.b[DAGGER] + 1, 'B did not receive the dagger of the first trade');
   assert.equal(await countUntil(ctx, a, SWORD, (n) => n - base.a[SWORD] === 1), base.a[SWORD] + 1, 'A did not receive the longsword of the first trade');
@@ -88,6 +101,7 @@ export default async function run(ctx) {
   await rejoinedAfter(ctx, b, before.b, 'deploy (SIGTERM)');
   for (const c of [a, b]) await c.waitFor(partySizeExpr(2), LONG, `${c.name}: the party of two was not sent again after the deploy (the party store was lost)`);
   assert.equal((await partyOf(a)).leader, leader, 'the party leader changed across the deploy');
+  await a.waitFor(`${chestRecExpr} === ${JSON.stringify(chestRec)}`, STEP, `after the deploy A's own chest n:${chestNet} is not the chest A placed (${chestRec}) any more: a stand-in holds its net id and the real chest has none (OT3-611, the rejoin's re-adoption)`);
   await openChest(a);
   await a.waitFor(`${chestHolds(STORED1)} === 1`, STEP, `after the deploy A's chest no longer holds the ${STORED1} (the server's copy of A's view was not flushed)`);
   ctx.log('ok: after the deploy both rejoined, the party and the chest are intact');
@@ -95,9 +109,11 @@ export default async function run(ctx) {
   // --- 3. the second trade swaps back, a second put, then the crash.
   await ctx.sleep(4_000); // the rejoin's inventory declaration is on the server's record
   await trade(ctx, a, b, nameA, nameB, [{ id: SWORD, n: 1 }], [{ id: DAGGER, n: 1 }]);
-  await openChest(a); // the container watch armed by an open lives 15 s: arm it again for this put
-  await a.cmd(`chest:put:${STORED2}`);
-  await a.waitFor(`${chestHolds(STORED2)} === 1`, STEP, `A's chest never held the ${STORED2} of the second put`);
+  // The container watch armed by an open lives 15 s: arm it again for this put. openChest returns
+  // at once here (containerItems has held the chest since the rejoin's cell state), so the put
+  // follows the open within frames: the chest:put hook waits for that open's watch (OT3-611).
+  await openChest(a);
+  await putInto(STORED2, `A's chest never held the ${STORED2} of the second put`);
   before = { a: Number(await a.eval('window.omw.state.reconnectTotal || 0')), b: Number(await b.eval('window.omw.state.reconnectTotal || 0')) };
   await ctx.serverRestart({ crash: true, downMs: 3_000 });
   await rejoinedAfter(ctx, a, before.a, 'crash (SIGKILL)');

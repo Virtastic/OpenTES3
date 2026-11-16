@@ -2718,7 +2718,22 @@ local eventHandlers = {
     -- ContainerOpRequest the container watch would send).
     mpChestPut = function(data)
         local player = playerScript()
-        if not (player and chestObj and chestObj:isValid()) then return end
+        -- OT3-611: every way this hook does nothing is said (log + the chestPut mirror). It was
+        -- silent, and s426's lost put could not be told from a put that was never made.
+        if not (player and chestObj and chestObj:isValid()) then
+            print('[mp] mpChestPut: no chest to put ' .. tostring(data.id) .. ' into (none spawned or adopted, or it is gone)')
+            mp.set('chestPut', tostring(data.id) .. '=no-chest')
+            return
+        end
+        -- OT3-611: NOT BEFORE THE OPEN'S WATCH IS ARMED. A window opens before a hand can move an
+        -- item; a script's put lands in the frames between chest:open and its watch
+        -- (CONTAINER_OPEN_DELAY), where it is the watch's baseline and is never reported. Asked
+        -- again next frame until the open has armed, for at most three seconds.
+        local waitUntil = data.waitUntil or (core.getRealTime() + 3)
+        if objects.openPending(chestObj) and core.getRealTime() < waitUntil then
+            core.sendGlobalEvent('mpChestPut', { id = data.id, waitUntil = waitUntil })
+            return
+        end
         for _, item in ipairs(types.Actor.inventory(player):getAll()) do
             if item.recordId == data.id then
                 -- Native transfer only: the container watch (armed by chest:open) diffs the
@@ -2727,9 +2742,14 @@ local eventHandlers = {
                 local store = types.Actor.objectIsInstance(chestObj) and types.Actor.inventory(chestObj)
                     or types.Container.content(chestObj)
                 item:moveInto(store)
+                print(string.format('[mp] mpChestPut: %s moved into %s (net %s)', tostring(data.id),
+                    tostring(chestObj.recordId), tostring(objects.netIdOf(chestObj))))
+                mp.set('chestPut', tostring(data.id) .. '=moved:' .. tostring(objects.netIdOf(chestObj)))
                 return
             end
         end
+        print('[mp] mpChestPut: no ' .. tostring(data.id) .. ' in the pack')
+        mp.set('chestPut', tostring(data.id) .. '=no-item')
     end,
 
     -- Open the chest formally (ContainerOpen with a contents snapshot; the first opener's

@@ -67,6 +67,7 @@ local netSpawned = {} -- obj.id -> true (objects created FROM the network or net
 -- beside it (s426). The rejoin's ObjectPlace adopts the object it had instead; whatever the server
 -- no longer has goes once that cell's complete list says so. netId -> { obj=, rec=, recNet= }
 local prevNet = {}
+local prevKept, prevDropped = 0, 0 -- per cell state, for the one line that says it
 local pendingSpawns = {} -- tempId -> GameObject (local drop awaiting ObjectSpawnAck)
 local tempCounter = 0
 local opCounter = 0
@@ -838,6 +839,19 @@ local function openContainerNow(object, now, live, packAtOpen, pick)
     end
     openRetries[object.id] = nil
     if armed then
+        -- OT3-611: A REOPEN OF A CHEST STILL BEING WATCHED KEEPS THAT WATCH. A new one started from
+        -- the store as it is now, so whatever went in or out since the old watch's last poll (up to
+        -- CONTAINER_POLL ago) became the baseline: never reported, and the ContainerState answering
+        -- this open then rewrote the store without it. A put just before a reopen left the pack,
+        -- never reached the server, and was gone from the chest too (s426, the second put). The
+        -- old baseline stands, the window is extended, and the next poll says what moved. A barter
+        -- or pickpocket window keeps its own rule: it has a close, and a purse to rebase.
+        local old = containerWatch[object.id]
+        if old and old.obj == object and not live and not old.live and not harvested then
+            old.until_ = now + CONTAINER_WATCH_SECONDS
+            old.nextPoll = 0
+            return
+        end
         containerWatch[object.id] = {
             obj = object,
             last = snapshot,
@@ -1437,6 +1451,7 @@ local function readopt(data)
     netToObj[data.netId] = p.obj
     objIdToNet[p.obj.id] = data.netId
     netSpawned[p.obj.id] = true
+    prevKept = prevKept + 1
     if not data.actor and type(data.x) == 'number' and type(data.y) == 'number' and type(data.z) == 'number' then
         local to = util.vector3(data.x, data.y, data.z)
         local okD, d = pcall(function() return (p.obj.position - to):length() end)
@@ -1468,8 +1483,17 @@ local function dropStalePrev(cellKey)
         if okV and v then
             if types.Actor.objectIsInstance(p.obj) then netActorCount = math.max(0, netActorCount - 1) end
             retry.remove(p.obj)
+            prevDropped = prevDropped + 1
         end
     end
+    -- SAID, once per cell and only when there was something: whether our own objects came back as
+    -- themselves after a reconnect is otherwise invisible from both ends (clientlog ships it).
+    if prevKept > 0 or prevDropped > 0 then
+        print(string.format('[mp] rejoin: cell %s kept %s net object(s) we already had, removed %s the server no longer has',
+            tostring(cellKey), guard.int(prevKept), guard.int(prevDropped)))
+        pcall(function() mp.set('rejoinKept', guard.int(prevKept) .. '/' .. guard.int(prevDropped)) end)
+    end
+    prevKept, prevDropped = 0, 0
 end
 
 handlers.MP_ObjectPlace = function(data)
@@ -2766,6 +2790,12 @@ end
 
 function objects.netIdOf(obj)
     return objIdToNet[obj.id]
+end
+
+-- OT3-611: an open of this object is still waiting to arm its watch (CONTAINER_OPEN_DELAY, or the
+-- retries of an object with no address yet). The chest:put test hook waits for it.
+function objects.openPending(obj)
+    return obj ~= nil and containerOpenPending[obj.id] ~= nil
 end
 
 function objects.objOfNet(netId)

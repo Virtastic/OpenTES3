@@ -15271,6 +15271,112 @@ do
       and cs:find('containerState.flush', 1, true) < cs:find('setContainerContents(obj', 1, true))
 end
 
+-- OT3-611 (s426, sweep 5 on fa334381): "A's chest never held the ingred_moon_sugar_01 of the second
+-- put". The scenario reopens the chest (still watched from the open before) and puts at once. The
+-- reopen's watch, armed CONTAINER_OPEN_DELAY later, started from the store as it was by then -- the
+-- put already in it -- so the put was nobody's: not sent, and the ContainerState answering the open
+-- took it out of the chest again. The server never saw a put (no refusal in its log).
+print('objects.lua -- OT3-611 a put just before a reopen arms is still reported (the reopen keeps the chest\'s watch)')
+do
+  local OB = './openmw/files/data/scripts/mp/objects.lua'
+  local store, pack, sent, opens, logged, t = {}, {}, {}, 0, {}, 100
+  local function copy(c) local o = {}; for id, n in pairs(c) do o[id] = n end; return o end
+  local function items(counts)
+    local out = {}
+    for id, n in pairs(counts) do out[#out + 1] = { recordId = id, count = n } end
+    return out
+  end
+  local cw = {}
+  local chest = { id = 'chest', isValid = function() return true end }
+  local names = {
+    frameNo = 0, guard = freshGuard(), dropOut = function() end, containerWatch = cw, openRetries = {}, harvestTaken = {},
+    containerOpenPending = {}, CONTAINER_WATCH_SECONDS = 15, CONTAINER_OPEN_DELAY = 0.2, CONTAINER_OPEN_RETRIES = 5,
+    print = function(...) logged[#logged + 1] = table.concat({ ... }, ' ') end,
+    deps = { playerFn = function() return { id = 'me' } end },
+    types = { Actor = { inventory = function() return { getAll = function() return items(pack) end } end, objectIsInstance = function() return false end },
+      Container = { objectIsInstance = function() return true end, record = function() return {} end } },
+    core = { getRealTime = function() return t end },
+    snapshotContainer = function() return copy(store) end,
+    packSnapshot = function() return copy(pack) end,
+    countsToItems = function(c) return items(c or {}) end,
+    sendAddressed = function(name) if name == 'ContainerOpen' then opens = opens + 1 end; return true end,
+    objects = { sendContainerOp = function(_, op, id, n) sent[#sent + 1] = op .. ':' .. id .. ':' .. n end },
+  }
+  local dfn, derr = excerpt(OB, 'local function sameCounts(a, b)', 'local function trackContainerData(', nil, 'return diffContainer', names)
+  local ofn, oerr = excerpt(OB, 'local function openContainerNow(object, now, live, packAtOpen, pick)', '\n-- BARTER. A merchant', nil,
+    'return openContainerNow', names)
+  check('diffContainer and openContainerNow are where this test expects them', dfn ~= nil and ofn ~= nil, tostring(derr) .. ' ' .. tostring(oerr))
+  if dfn and ofn then
+    local diff, openNow = dfn(), ofn()
+    local function poll(dt) t = t + (dt or 0.25); names.frameNo = names.frameNo + 1; if cw.chest then diff(chest, cw.chest) end end
+    -- The open after the deploy: the cuirass is in the chest, the sugar in the pack.
+    store, pack = { iron_cuirass = 1 }, { ingred_moon_sugar_01 = 1, ['iron dagger'] = 1 }
+    openNow(chest, t, nil, copy(pack))
+    local w1 = cw.chest
+    check('the first open arms a watch and tells the server', w1 ~= nil and opens == 1 and w1.until_ == t + 15)
+    poll()
+    -- Six seconds on (a trade in between), the reopen: its pack is read now, its watch arms 0.2 s later.
+    t = t + 6
+    local packAtReopen = copy(pack)
+    -- The put lands before that, with no poll of the old watch in between.
+    pack = { ['iron dagger'] = 1 }
+    store = { iron_cuirass = 1, ingred_moon_sugar_01 = 1 }
+    t = t + 0.2
+    openNow(chest, t, nil, packAtReopen)
+    check('the reopen is still announced to the server', opens == 2, tostring(opens))
+    check('the chest keeps the watch it had, with the window extended from the reopen', cw.chest == w1 and w1.until_ == t + 15 and w1.nextPoll == 0,
+      tostring(cw.chest == w1) .. ' until ' .. tostring(cw.chest and cw.chest.until_))
+    poll(0.016)
+    check('the put made just before the reopen armed is reported, once', #sent == 1 and sent[1] == 'put:ingred_moon_sugar_01:1',
+      table.concat(sent, ',') .. ' | ' .. table.concat(logged, ' | '))
+    for _ = 1, 10 do poll() end
+    check('...and nothing else is', #sent == 1, table.concat(sent, ','))
+    -- A barter window is not a chest: its reopen starts a new watch, as before (it has a close and a purse).
+    local wLive = { obj = chest, live = true, last = {}, pack = {}, until_ = math.huge }
+    cw.chest = wLive
+    openNow(chest, t, true, copy(pack))
+    check('a live (barter) watch is replaced by its reopen, as before', cw.chest ~= wLive and cw.chest.live == true)
+    -- An expired chest watch is gone from the table (the tick lets it go): the next open starts one.
+    cw.chest = nil
+    openNow(chest, t, nil, copy(pack))
+    check('with no watch left, an open starts a new one', cw.chest ~= nil and cw.chest ~= w1 and cw.chest.last.ingred_moon_sugar_01 == 1)
+  end
+  -- The chest:put test hook: a script's put is not made before the open's watch has armed.
+  local GL = './openmw/files/data/scripts/mp/global.lua'
+  local now, pending, moved, requeued, mirror = 50, true, {}, {}, {}
+  local chestObj = { recordId = 'Generated:0x12', isValid = function() return true end }
+  local hnames = {
+    playerScript = function() return { id = 'me' } end, chestObj = chestObj,
+    print = function() end,
+    mp = { set = function(k, v) mirror[k] = v end },
+    core = { getRealTime = function() return now end, sendGlobalEvent = function(name, d) requeued[#requeued + 1] = { name = name, d = d } end },
+    objects = { openPending = function(o) return o == chestObj and pending end, netIdOf = function() return 1 end },
+    types = { Actor = { objectIsInstance = function() return false end,
+        inventory = function() return { getAll = function() return { { recordId = 'ingred_moon_sugar_01', moveInto = function(_, s) moved[#moved + 1] = s end } } end } end },
+      Container = { content = function() return 'the chest store' end } },
+  }
+  local hfn, herr = excerpt(GL, '    mpChestPut = function(data)', '    -- Open the chest formally', 'local h = {', '}\nreturn h.mpChestPut', hnames)
+  check('the chest:put hook is where this test expects it', hfn ~= nil, tostring(herr))
+  if hfn then
+    local put = hfn()
+    put({ id = 'ingred_moon_sugar_01' })
+    check('while the open is still arming, the put is asked again next frame and nothing moves',
+      #moved == 0 and #requeued == 1 and requeued[1].name == 'mpChestPut' and requeued[1].d.id == 'ingred_moon_sugar_01' and requeued[1].d.waitUntil == 53)
+    pending = false
+    put(requeued[1].d)
+    check('once it has armed, the item moves into the chest and the mirror says so',
+      #moved == 1 and moved[1] == 'the chest store' and #requeued == 1 and mirror.chestPut == 'ingred_moon_sugar_01=moved:1', tostring(mirror.chestPut))
+    pending, now, moved = true, 54, {}
+    put({ id = 'ingred_moon_sugar_01', waitUntil = 53 })
+    check('an open that never arms does not hold the put for ever (3 s)', #moved == 1 and #requeued == 1)
+    put({ id = 'iron_cuirass', waitUntil = 53 })
+    check('an item the pack does not hold is said, not silent', mirror.chestPut == 'iron_cuirass=no-item', tostring(mirror.chestPut))
+    chestObj.isValid = function() return false end -- removed (the rejoin's list no longer named it)
+    put({ id = 'ingred_moon_sugar_01' })
+    check('no chest is said, not silent', mirror.chestPut == 'ingred_moon_sugar_01=no-chest', tostring(mirror.chestPut))
+  end
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)
