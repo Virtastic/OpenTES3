@@ -5,6 +5,7 @@
 // the BSA writer/reader (core/bsa-pack.ts, byte for byte), the server's zip reader
 // (core/zip.ts) and the browser's (play/spmods.js zipEntries/zipStream/pickRoot), and the
 // single-player boot cfg (play/spmods.js buildCfg with the real modlib).
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -24,7 +25,7 @@ const opts = existsSync(GEN) && existsSync(SPMODS) ? {} : { skip: 'wasm-build/ a
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Any = any;
 const gen = async (): Promise<Any> => import(GEN);
-const tmp = (): string => mkdtempSync(join(tmpdir(), 's303-gen-'));
+const tmp = (): string => tmpDir('s303-gen-');
 function loadSpMods(): Any {
   const g: Record<string, unknown> = { Blob, TextDecoder, TextEncoder, DecompressionStream, Uint8Array, Map, Set, Promise, Date, JSON, Math, DOMException,
     localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } };

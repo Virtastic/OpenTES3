@@ -4,6 +4,7 @@
 // wired. These cover the two things that make it work (a manifest, and ranged reads) and the
 // two that keep it safe (the operator's answer gates it, and the path cannot escape).
 
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -15,7 +16,7 @@ import { mwDataRoutes } from '../src/net/mwdata-routes';
 
 /** A game-data folder with a top-level archive and one nested media file. */
 function fixture(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'mwdata-'));
+  const dir = tmpDir('mwdata-');
   writeFileSync(join(dir, 'Morrowind.esm'), 'ABCDEFGHIJ');
   mkdirSync(join(dir, 'Music', 'Explore'), { recursive: true });
   writeFileSync(join(dir, 'Music', 'Explore', 'track.mp3'), 'xyz');

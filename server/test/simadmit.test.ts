@@ -1,6 +1,7 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
 // OT3-308: the sim admission valve (core/simadmit.ts) and its [simPeer] keys.
+import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -72,7 +73,7 @@ test('static regions judge the cell\'s region; a cluster (no region) is refused 
 });
 
 test('[simPeer] admitHeldCellsPerPeer / admitMinSimReal parse and are validated', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'simadmit-'));
+  const dir = tmpDir('simadmit-');
   try {
     writeFileSync(join(dir, 'config.toml'), '');
     const c = loadConfig(dir);

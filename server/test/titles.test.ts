@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
 // OT3-99: the faction titles behind nameplates.
 
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Titles, topFaction } from '../src/core/titles';
@@ -100,7 +101,7 @@ test('OT3-504: re-sent to a recipient only when what IT sees changed', () => {
 });
 
 test('OT3-504: [presence] plateLevel defaults to "party", friendCue to on; a bad plateLevel refuses to boot', () => {
-  const cfg = (text: string) => { const d = mkdtempSync(join(tmpdir(), 'omw-plate-')); writeFileSync(join(d, 'config.toml'), text); return loadConfig(d); };
+  const cfg = (text: string) => { const d = tmpDir('omw-plate-'); writeFileSync(join(d, 'config.toml'), text); return loadConfig(d); };
   const def = cfg('');
   assert.equal(def.presence?.plateLevel, 'party');
   assert.equal(def.presence?.friendCue, true);

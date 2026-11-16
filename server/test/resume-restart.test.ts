@@ -4,6 +4,7 @@
 // unknown", then a spent login ticket. The tickets a graceful shutdown parks now reach the
 // next process: once, unexpired, and never from a file a later boot could find again.
 
+import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -12,7 +13,7 @@ import { join } from 'node:path';
 import { ResumeStore } from '../src/core/resume';
 
 test('parked tickets survive a graceful restart, once', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'resume-'));
+  const dir = tmpDir('resume-');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'resume-tickets.json');
 
@@ -30,7 +31,7 @@ test('parked tickets survive a graceful restart, once', (t) => {
 });
 
 test('an expired or malformed ticket is not restored; a disabled store loads nothing', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'resume-'));
+  const dir = tmpDir('resume-');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'resume-tickets.json');
   writeFileSync(file, JSON.stringify([

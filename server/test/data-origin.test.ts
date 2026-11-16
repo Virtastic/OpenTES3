@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
 // OT3-44: the data-origin half. URL/config logic, the manifest header, the S3 upload tool against a
 // local fake bucket (nothing leaves the machine, no real credential), and the page wiring.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage } from 'node:http';
@@ -53,7 +54,7 @@ test('bucketCors and edgeHeaders: exact origins, Range allowed in, Content-Range
 });
 
 test('the manifest carries X-Mwdata-Origin only when a data origin is configured, and 304s keep it', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'mwo-'));
+  const dir = tmpDir('mwo-');
   writeFileSync(join(dir, 'Morrowind.esm'), 'ABCDEFGHIJ');
   let origin = '';
   const route = mwDataRoutes({ gameDataDir: dir, mayServe: () => true, dataOrigin: () => origin });
@@ -78,7 +79,7 @@ test('the manifest carries X-Mwdata-Origin only when a data origin is configured
 
 test('config: [content] dataOrigin defaults to empty, is normalised, and a bad value names the key', async () => {
   const { loadConfig } = await import('../src/config');
-  const dir = mkdtempSync(join(tmpdir(), 'mwo-cfg-'));
+  const dir = tmpDir('mwo-cfg-');
   assert.equal(loadConfig(dir).content.dataOrigin, '');
   writeFileSync(join(dir, 'config.toml'), '[content]\ndataOrigin = "https://data.example.com/"\n');
   assert.equal(loadConfig(dir).content.dataOrigin, 'https://data.example.com');
@@ -94,7 +95,7 @@ test('mwdata-upload: AWS SigV4 test vector, then a dry run sends nothing and an 
     accessKey: 'AKIDEXAMPLE', secretKey: 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY', now: new Date('2015-08-30T12:36:00Z') });
   assert.match(h.authorization, /Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31$/);
 
-  const dir = mkdtempSync(join(tmpdir(), 'mwu-'));
+  const dir = tmpDir('mwu-');
   writeFileSync(join(dir, 'Morrowind.bsa'), 'x'.repeat(100));
   mkdirSync(join(dir, 'Music'), { recursive: true });
   writeFileSync(join(dir, 'Music', 'a b.mp3'), 'yy');

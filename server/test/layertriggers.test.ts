@@ -5,6 +5,7 @@
 // one player or drain the layer with /layer (rank, outrank, audit); the gateway asks a layer to
 // hand off over the platform channel, or runs /layer there as the operator. Two in-process
 // worlds on one shared dir stand for two layer processes.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync } from 'node:fs';
@@ -26,7 +27,7 @@ import { TestClient, tmpDataDir } from './helpers';
 const L0 = layerId(0);
 const L1 = layerId(1);
 const TOKEN = 'platform-token';
-const tmp = (p: string): string => mkdtempSync(join(tmpdir(), p));
+const tmp = (p: string): string => tmpDir(p);
 
 async function twoLayers(t: { after(fn: () => unknown): void }, layers: Record<string, unknown> = {}) {
   const sharedDir = tmp('omw-shared-');

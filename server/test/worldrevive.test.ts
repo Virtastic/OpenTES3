@@ -5,6 +5,7 @@
 // After a crash or an operator stop, the next /w/vvardenfell dial restarts it. Any other id is
 // not a world and is never started, so a dial cannot make the gateway spawn a process for a
 // name it invents.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -22,14 +23,14 @@ class FakeChild extends EventEmitter {
 }
 
 async function harness() {
-  const wdir = mkdtempSync(join(tmpdir(), 'omw-revive-'));
+  const wdir = tmpDir('omw-revive-');
   const worlds = new WorldSupervisor({
     settings: {
       worldsDir: wdir, gatewayPort: 8080,
       serverEntry: '/fake/server.mjs', nodeBin: '/fake/node',
       basePort: 43000, maxWorlds: 8, startTimeoutMs: 1000,
       restartBackoffMs: 1000,
-      sharedDir: mkdtempSync(join(tmpdir(), 'omw-shared-')),
+      sharedDir: tmpDir('omw-shared-'),
     },
     spawner: () => new FakeChild() as unknown as ChildProcess,
     fetchStatus: async (port) => ({ playerCount: 0, connectedCount: 0, maxPlayers: 32, name: `w${port}` }),

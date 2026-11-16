@@ -5,6 +5,7 @@
 // changes it, tools/restore-sqlite.mjs puts the archive back, and the data dir must equal the
 // backup point: every row, every other file byte for byte, nothing newer left behind.
 // Also the off-box age check (backup-sqlite.mjs --verify-ship).
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -43,7 +44,7 @@ function snapshot(dir: string): Record<string, string> {
 /** A data dir shaped like a server's: WAL databases held open with rows not yet checkpointed,
  *  JSON state files, config.toml, a chat log, the operator's gamedata. */
 function seed(): { base: string; data: string; open: Map<string, DatabaseSync> } {
-  const base = mkdtempSync(join(tmpdir(), 'bk-restore-'));
+  const base = tmpDir('bk-restore-');
   const data = join(base, 'data');
   mkdirSync(join(data, 'world'), { recursive: true });
   mkdirSync(join(data, 'logs'));
@@ -196,7 +197,7 @@ test('a damaged archive, or one that is not a backup, is refused and the data di
 test('--verify-ship: the newest archive name in the off-box listing must be recent', () => {
   const name = (msAgo: number): string => `sqlite-${new Date(Date.now() - msAgo).toISOString().replace(/[:.]/g, '-')}.tar.gz`;
   const HOUR = 3_600_000;
-  const base = mkdtempSync(join(tmpdir(), 'bk-ship-'));
+  const base = tmpDir('bk-ship-');
   try {
     // The listing command is the operator's own (rclone lsf ...); here it prints a file.
     const listing = (lines: string[]): string => { const f = join(base, 'listing.txt'); writeFileSync(f, lines.join('\n') + '\n'); return `cat ${JSON.stringify(f)}`; };

@@ -4,6 +4,7 @@
 // humans the kill credit names, and to nobody else; a world script's StartScript of a client
 // script on the peer reaches the causing player's client only (PeerScriptStart -> ClientScriptStart).
 
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -18,7 +19,7 @@ const PEER_PASS = 'peer-secret-1';
 const REF = { __refnum: { index: 42, contentFile: 0 } };
 
 async function boot(t: { after(fn: () => unknown): void }, on: boolean) {
-  const dir = mkdtempSync(join(tmpdir(), 'pt-'));
+  const dir = tmpDir('pt-');
   writeFileSync(join(dir, 'script-classes.json'), JSON.stringify({ smugglerdeath: { run: 'client' }, lookout: { run: 'world' } }));
   const prev = process.env.OMW_PHASE_TABLES;
   process.env.OMW_PHASE_TABLES = dir;

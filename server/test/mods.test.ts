@@ -6,6 +6,7 @@
 // there aborts startup, and a fallback-archive= it cannot resolve throws. So the interesting
 // assertions are about what is NOT emitted.
 
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
@@ -20,7 +21,7 @@ import { orderedContent, saveMods } from '../src/net/admin/api-mods';
 import { DASHBOARD_FILE, loadConfig } from '../src/config';
 import { startServer } from '../src/server';
 
-const tmp = (): string => mkdtempSync(join(tmpdir(), 'mods-'));
+const tmp = (): string => tmpDir('mods-');
 
 const mod = (over: Partial<InstalledMod> & { slug: string }): InstalledMod => ({
   name: over.slug, archive: `${over.slug}.zip`, source: '', installedAt: '2026-01-01T00:00:00.000Z',

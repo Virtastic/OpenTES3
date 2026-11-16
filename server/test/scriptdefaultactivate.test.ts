@@ -4,6 +4,7 @@
 // it (ScriptDefaultActivate, `by`), the server relays it to that player only; the class table
 // tells clients which world scripts read OnActivate (worldOnActivate).
 
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -97,14 +98,14 @@ test('the full round trip: client -> peer (by) -> server -> the same client', ()
 });
 
 test('the loader lists the world scripts that read OnActivate; the table ships them chunk-safe', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pt-'));
+  const dir = tmpDir('pt-');
   writeFileSync(join(dir, 'script-classes.json'), JSON.stringify({
     CrankScript: { run: 'world', analysis: { onActivate: true } },
     lookout: { run: 'world', analysis: { onActivate: false } },
     talker: { run: 'client', analysis: { onActivate: true } }, // client scripts are not forwarded
     main: { run: 'both' },
   }));
-  const t = await ContentTable.load(mkdtempSync(join(tmpdir(), 'ct-')), dir);
+  const t = await ContentTable.load(tmpDir('ct-'), dir);
   assert.deepEqual(t.scriptClasses, { world: ['crankscript', 'lookout'], client: ['talker'], both: ['main'], worldOnActivate: ['crankscript'] });
 
   const world = Array.from({ length: SCRIPT_CLASSES_PER_FRAME }, (_, i) => `w${i}`);

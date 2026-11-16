@@ -6,6 +6,7 @@
 // what it must NOT do: touch anything when the zip is not a client bundle, write outside
 // the client dir, or delete the engine a currently open page is still fetching from.
 
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -19,7 +20,7 @@ import { enginePresent, engineStatus, installEngineZip, shaFor, startEngineUpdat
 import { getInstallProgress } from '../src/net/admin/mod-install';
 import { crc32 } from '../src/core/zip';
 
-const tmp = (): string => mkdtempSync(join(tmpdir(), 'engupd-'));
+const tmp = (): string => tmpDir('engupd-');
 
 /** A real zip, in memory (same builder as mod-install.test.ts). */
 function buildZip(files: { name: string; data: string }[]): Buffer {

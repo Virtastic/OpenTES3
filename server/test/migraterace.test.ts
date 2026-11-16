@@ -11,6 +11,7 @@
 //
 // Found by scripts/two-world-soak.ts at twelve concurrent worlds, where it failed roughly one
 // run in three. This pins it down deterministically enough to keep.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -26,7 +27,7 @@ import { pathToFileURL } from 'node:url';
 const OPENERS = 16;
 
 test('concurrent openers do not kill each other on the same migration', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'omw-migrace-'));
+  const dir = tmpDir('omw-migrace-');
   const dbPath = join(dir, 'shared.db');
 
   // A migration whose up() is NOT idempotent, exactly like the real ones: plain CREATE TABLE,

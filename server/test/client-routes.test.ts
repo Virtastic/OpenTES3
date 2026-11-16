@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
 // The player app served by the server itself (issue #203): what Caddy's file block used to do.
 
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, utimesSync } from 'node:fs';
@@ -12,7 +13,7 @@ import { createServer, get, type Server } from 'node:http';
 import { clientRoutes, defaultClientDir } from '../src/net/client-routes';
 
 function fixture(): string {
-  const parent = mkdtempSync(join(tmpdir(), 'client-'));
+  const parent = tmpDir('client-');
   writeFileSync(join(parent, 'outside.txt'), 'secret');
   const dir = join(parent, 'play');
   mkdirSync(dir);

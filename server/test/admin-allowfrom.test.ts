@@ -1,6 +1,7 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
 // H6: [admin] allowFrom keeps /admin off the internet on the multiplayer gateway.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
@@ -23,12 +24,12 @@ test('addressAllowed: exact addresses and IPv4 CIDRs', () => {
 });
 
 async function gateway(t: test.TestContext, adminAllowFrom: string[]) {
-  const wdir = mkdtempSync(join(tmpdir(), 'omw-adm-'));
+  const wdir = tmpDir('omw-adm-');
   const worlds = new WorldSupervisor({
     settings: {
       worldsDir: wdir, gatewayPort: 8080, serverEntry: '/fake/server.mjs', nodeBin: '/fake/node',
       basePort: 42000, maxWorlds: 1, startTimeoutMs: 1000, restartBackoffMs: 1000,
-      sharedDir: mkdtempSync(join(tmpdir(), 'omw-adm-shared-')),
+      sharedDir: tmpDir('omw-adm-shared-'),
     },
     spawner: () => { throw new Error('no worlds here'); },
     fetchStatus: async () => ({ playerCount: 0, connectedCount: 0, maxPlayers: 1, name: 'x' }),

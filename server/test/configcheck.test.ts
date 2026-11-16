@@ -3,6 +3,7 @@
 // OT3-304: the config profile checker (src/configcheck.ts, tools/check-config.ts). Each rule is
 // driven by a small fixture overlay on a config that is otherwise clean for the playtest, loaded
 // through the real loader exactly as the tool loads it.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
@@ -15,7 +16,7 @@ import { checkModes, logProfileCheck, productKeys, summarise, type Finding, type
 import { TABLES_SCHEMA_GENERATOR } from '../src/core/tables';
 import { loadConfig } from '../src/config';
 
-const tables = mkdtempSync(join(tmpdir(), 'omw-cc-tables-'));
+const tables = tmpDir('omw-cc-tables-');
 for (const f of PHASE_TABLE_FILES) writeFileSync(join(tables, f), JSON.stringify({ x: 'y'.repeat(100) }));
 writeFileSync(join(tables, 'content-table.json'), JSON.stringify({ items: ['a'] }));
 writeFileSync(join(tables, 'tables-stamp.json'), JSON.stringify({ schema: TABLES_SCHEMA_GENERATOR, tool: 't', builtAt: 'x', encoding: 'win1252',
@@ -179,9 +180,9 @@ test('maxPlayers far above the soak-tested number: WARN', () => {
 });
 
 test('phase tables missing or empty: ERROR; not visible: INFO', () => {
-  const empty = mkdtempSync(join(tmpdir(), 'omw-cc-empty-'));
+  const empty = tmpDir('omw-cc-empty-');
   assert.deepEqual(sev(run({}, 'playtest', empty).findings, 'phase.tables'), ['ERROR']);
-  const thin = mkdtempSync(join(tmpdir(), 'omw-cc-thin-'));
+  const thin = tmpDir('omw-cc-thin-');
   for (const f of PHASE_TABLE_FILES) writeFileSync(join(thin, f), '{}');
   assert.deepEqual(sev(run({}, 'playtest', thin).findings, 'phase.tables'), ['ERROR']);
   assert.deepEqual(sev(run({}, 'playtest', null).findings, 'phase.tables'), ['INFO']);
@@ -210,7 +211,7 @@ test('the report never prints a secret value', () => {
 });
 
 test('the boot summary is one line with rule ids and no values', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'omw-cc-boot-'));
+  const dir = tmpDir('omw-cc-boot-');
   writeFileSync(join(dir, 'config.toml'), cfgText({ metrics: { token: '""' } }));
   const cfg = loadConfig(dir);
   const lines: { level: string; event: string; fields: Record<string, unknown> }[] = [];
@@ -245,7 +246,7 @@ test('OT3-456/457: content-table.json and the tables stamp are checked next to t
   assert.deepEqual(sevOf(tables, 'phase.stamp', ['Morrowind.esm', 'Tribunal.esm']), ['OK']);
   assert.deepEqual(sevOf(tables, 'phase.stamp', ['Morrowind.esm', 'Tribunal.esm', 'Mod.esp']), ['ERROR']);
   assert.deepEqual(sevOf(tables, 'phase.stamp', ['Tribunal.esm', 'Morrowind.esm']), ['ERROR']);
-  const bare = mkdtempSync(join(tmpdir(), 'omw-cc-bare-'));
+  const bare = tmpDir('omw-cc-bare-');
   for (const f of PHASE_TABLE_FILES) writeFileSync(join(bare, f), JSON.stringify({ x: 'y'.repeat(100) }));
   assert.deepEqual(sevOf(bare, 'content.table'), ['ERROR']);
   assert.deepEqual(sevOf(bare, 'phase.stamp'), ['ERROR']);
@@ -267,7 +268,7 @@ test('OT3-327: code-only keys and nested tables are known keys', () => {
 });
 
 test('OT3-327: the checker\'s shipping modes and product values are the loader\'s defaults', () => {
-  const cfg = loadConfig(mkdtempSync(join(tmpdir(), 'omw-cc-defaults-')));
+  const cfg = loadConfig(tmpDir('omw-cc-defaults-'));
   for (const c of checkModes(cfg)) assert.equal(c.value, c.ships, c.key);
   for (const d of productKeys(cfg)) assert.deepEqual(d.value, d.ships, d.key);
 });
@@ -323,7 +324,7 @@ test('OT3-327: a product key moved off its shipping value is reported (INFO)', (
 });
 
 test('OT3-327: door-links.json / cell-water.json missing from the tables: WARN', () => {
-  const bare = mkdtempSync(join(tmpdir(), 'omw-cc-nodw-'));
+  const bare = tmpDir('omw-cc-nodw-');
   for (const f of [...PHASE_TABLE_FILES, 'content-table.json', 'tables-stamp.json']) writeFileSync(join(bare, f), readFileSync(join(tables, f)));
   assert.deepEqual(sev(run({}, 'playtest', bare).findings, 'content.door_water'), ['WARN']);
   assert.deepEqual(sev(run().findings, 'content.door_water'), ['OK']);

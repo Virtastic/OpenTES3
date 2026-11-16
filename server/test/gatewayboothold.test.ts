@@ -6,6 +6,7 @@
 // the world listened, the gateway 502'd it instantly, the client went round its reconnect
 // ladder over a game that was already rendering ("Waking the server"), and the second refusal
 // ended as "sign-in was refused". The gateway now holds the socket until the world is up.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -23,13 +24,13 @@ class FakeChild extends EventEmitter {
 }
 
 async function harness(bootHoldMs: number) {
-  const wdir = mkdtempSync(join(tmpdir(), 'omw-boothold-'));
+  const wdir = tmpDir('omw-boothold-');
   let listening = false; // the fake world answers /status only once this flips
   const worlds = new WorldSupervisor({
     settings: {
       worldsDir: wdir, gatewayPort: 8080, serverEntry: '/fake/server.mjs', nodeBin: '/fake/node',
       basePort: 43100, maxWorlds: 8, startTimeoutMs: 1000, restartBackoffMs: 1000,
-      sharedDir: mkdtempSync(join(tmpdir(), 'omw-shared-')),
+      sharedDir: tmpDir('omw-shared-'),
     },
     spawner: () => new FakeChild() as unknown as ChildProcess,
     fetchStatus: async () => (listening ? { playerCount: 0, connectedCount: 0, maxPlayers: 32, name: 'w' } : null),

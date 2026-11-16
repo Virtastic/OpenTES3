@@ -1,4 +1,5 @@
 // OT3-191: dashboard roles map to game ranks from the ACCOUNT, and staff act only below them.
+import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
@@ -34,7 +35,7 @@ test('a moderator cannot kick a moderator; the platform kicks an owner', async (
     ({ id: 1, name, accountKey: name.toLowerCase(), rank, peer: { disconnect: () => kicked.push(name) } }) as unknown as Player;
   const players = [mk('Mod2', 1), mk('Owner', 3)];
   const admin = new Admin({
-    audit: new AdminAudit(mkdtempSync(join(tmpdir(), 'ranks-'))), allow: () => true,
+    audit: new AdminAudit(tmpDir('ranks-')), allow: () => true,
     roster: { findByName: (n: string) => players.find((p) => p.name.toLowerCase() === n.toLowerCase()) },
   } as never);
   assert.match(await admin.exec(mk('Mod1', 1), 'kick', ['Mod2']), /not below your rank/);

@@ -5,6 +5,7 @@
 // the dry run, and run the host script against a fake `docker` on PATH: it passes only on a
 // fully booted candidate, refuses setup mode, low memory and a timeout, never publishes a port
 // or mounts the live data dir, and removes everything it made on every path.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -63,7 +64,7 @@ exit 0
 `;
 
 function fakeHost() {
-  const dir = mkdtempSync(join(tmpdir(), 'deployhost-'));
+  const dir = tmpDir('deployhost-');
   const bin = join(dir, 'bin');
   for (const d of [bin, join(dir, 'opt', 'opentes3'), join(dir, 'opt', 'opentes3-mp', 'data', 'worlds')]) mkdirSync(d, { recursive: true });
   for (const [n, t] of [['ssh', FAKE_SSH], ['sudo', FAKE_SUDO], ['docker', FAKE_HOST_DOCKER]] as const) {
@@ -363,7 +364,7 @@ exit 0
 `;
 
 function runSmoke(mode: string, opts: { memKb?: number; timeout?: string; running?: string; sudo?: string; cfgMode?: number } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'smoke-'));
+  const dir = tmpDir('smoke-');
   const bin = join(dir, 'bin');
   spawnSync('mkdir', ['-p', bin]);
   writeFileSync(join(bin, 'docker'), FAKE_DOCKER);

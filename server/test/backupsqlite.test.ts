@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
 // OT3-305: tools/backup-sqlite.mjs snapshots EVERY sqlite store of the data dir, social.sqlite
 // included (a WAL database, which was copied raw with its -wal/-shm while the server wrote).
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -11,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 test('a live WAL social.sqlite is backed up as a consistent image, without its -wal/-shm', () => {
-  const base = mkdtempSync(join(tmpdir(), 'bk-sqlite-'));
+  const base = tmpDir('bk-sqlite-');
   const data = join(base, 'data');
   mkdirSync(data);
   const open = (f: string) => {
@@ -46,7 +47,7 @@ test('a live WAL social.sqlite is backed up as a consistent image, without its -
 });
 
 test('OT3-322: symbolic links in the data dir are skipped, not followed', () => {
-  const base = mkdtempSync(join(tmpdir(), 'bk-sqlite-'));
+  const base = tmpDir('bk-sqlite-');
   const data = join(base, 'data');
   const outside = join(base, 'outside');
   mkdirSync(data);

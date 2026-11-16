@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
 // The TES3 BSA writer, pinned to the layout wasm-build/build-assetpack.py produces.
 
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -17,7 +18,7 @@ test('tes3Hash matches Bsa::getHash worked by hand', () => {
 });
 
 test('writeBsa produces the same bytes as build-assetpack.py, and reads back', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'bsa-'));
+  const dir = tmpDir('bsa-');
   writeFileSync(join(dir, 'cd'), 'xyz');
   writeFileSync(join(dir, 'AB'), 'hi');
   const out = join(dir, 'out.bsa');
@@ -42,7 +43,7 @@ test('writeBsa produces the same bytes as build-assetpack.py, and reads back', a
 });
 
 test('names are stored lowercase with backslashes', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'bsa-'));
+  const dir = tmpDir('bsa-');
   writeFileSync(join(dir, 'x'), '1');
   const out = join(dir, 'out.bsa');
   await writeBsa(out, [{ name: 'Meshes/TR/Door.NIF', path: join(dir, 'x'), size: 1 }]);
@@ -52,7 +53,7 @@ test('names are stored lowercase with backslashes', async () => {
 // Backlog 176: Tamriel_Data HD passes the u32 data limit, and the writer hard-failed ("folder
 // may be full"). The cap is injected so the split is proved with bytes, not gigabytes.
 test('a data block over the cap is split greedily into <name>-N.bsa, each under it', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'bsa-'));
+  const dir = tmpDir('bsa-');
   const files = ['a', 'b', 'c', 'd', 'e'].map((n) => {
     writeFileSync(join(dir, n), n.repeat(4));
     return { name: `meshes/${n}.nif`, path: join(dir, n), size: 4 };

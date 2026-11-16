@@ -3,6 +3,7 @@
 // OT3-503 slice 4 (layers, OFF by default): whisper and party chat reach players in ANOTHER
 // layer through the shared dir's relay mailbox (persist/layerrelay.ts). Two in-process worlds
 // on one shared dir stand for two layer processes.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync } from 'node:fs';
@@ -17,7 +18,7 @@ import { TestClient, tmpDataDir } from './helpers';
 
 const L0 = layerId(0);
 const L1 = layerId(1);
-const tmp = (p: string): string => mkdtempSync(join(tmpdir(), p));
+const tmp = (p: string): string => tmpDir(p);
 type Chat = { channel: string; from?: string; fromId?: number; to?: string; text: string };
 
 test('relay mailbox: per layer, oldest first, at most once across two openers, stale mail dropped', () => {

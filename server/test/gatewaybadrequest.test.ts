@@ -3,6 +3,7 @@
 // ONE BAD REQUEST DOES NOT END THE GATEWAY. Prod 2026-10-14 21:42: a request whose URL `new URL`
 // could not parse threw in the directory's handler -- an uncaughtException, the whole crash
 // shutdown, every world offline (502) until a manual restart.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -31,12 +32,12 @@ function raw(port: number, head: string): Promise<string> {
 }
 
 test('a request whose URL cannot be parsed gets a 400, and the gateway keeps serving', async (t) => {
-  const wdir = mkdtempSync(join(tmpdir(), 'omw-gwbad-'));
+  const wdir = tmpDir('omw-gwbad-');
   const worlds = new WorldSupervisor({
     settings: {
       worldsDir: wdir, gatewayPort: 8080, serverEntry: '/fake/s.mjs', nodeBin: '/fake/node',
       basePort: 43100, maxWorlds: 4, startTimeoutMs: 1000,
-      restartBackoffMs: 1000, sharedDir: mkdtempSync(join(tmpdir(), 'omw-gwbad-shared-')),
+      restartBackoffMs: 1000, sharedDir: tmpDir('omw-gwbad-shared-'),
     },
     spawner: () => new FakeChild() as unknown as ChildProcess,
     fetchStatus: async () => ({ playerCount: 0, connectedCount: 0, maxPlayers: 32, name: 'w' }),

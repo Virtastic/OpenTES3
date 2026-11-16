@@ -5,6 +5,7 @@
 // Worlds listen on internal ports that deploy/Caddyfile does not proxy, so the gateway folds
 // their /metrics into its own. OT3-195: no world= label any more, so the fold dedupes both the
 // metadata AND same-keyed series (summing them), and keeps each family contiguous.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -54,13 +55,13 @@ test('the gateway scrape carries every world, with valid metadata', async (t) =>
   const w2 = await fakeWorld('beta');
   t.after(() => Promise.all([w1.close(), w2.close()]));
 
-  const wdir = mkdtempSync(join(tmpdir(), 'omw-gwm-'));
+  const wdir = tmpDir('omw-gwm-');
   const worlds = new WorldSupervisor({
     settings: {
       worldsDir: wdir, gatewayPort: 8080, serverEntry: '/fake/s.mjs', nodeBin: '/fake/node',
       basePort: 41000, maxWorlds: 4, startTimeoutMs: 1000,
       restartBackoffMs: 1000,
-      sharedDir: mkdtempSync(join(tmpdir(), 'omw-gwm-shared-')),
+      sharedDir: tmpDir('omw-gwm-shared-'),
     },
     spawner: () => new FakeChild() as unknown as ChildProcess,
     // Report both fakes as up, on the ports they are really listening on.
@@ -107,13 +108,13 @@ test('a world that does not answer is skipped, not fatal', async (t) => {
   const good = await fakeWorld('good');
   t.after(() => good.close());
 
-  const wdir = mkdtempSync(join(tmpdir(), 'omw-gwm2-'));
+  const wdir = tmpDir('omw-gwm2-');
   const worlds = new WorldSupervisor({
     settings: {
       worldsDir: wdir, gatewayPort: 8080, serverEntry: '/fake/s.mjs', nodeBin: '/fake/node',
       basePort: 42000, maxWorlds: 4, startTimeoutMs: 1000,
       restartBackoffMs: 1000,
-      sharedDir: mkdtempSync(join(tmpdir(), 'omw-gwm2-shared-')),
+      sharedDir: tmpDir('omw-gwm2-shared-'),
     },
     spawner: () => new FakeChild() as unknown as ChildProcess,
     fetchStatus: async (port) => ({ playerCount: 0, connectedCount: 0, maxPlayers: 32, name: `w${port}` }),

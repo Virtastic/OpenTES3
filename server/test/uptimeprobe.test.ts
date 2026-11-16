@@ -4,6 +4,7 @@
 // site it used to probe only /healthz, which the engine Caddy never proxies, so it failed on
 // every run. It now takes PROBE_PATHS and WORLD (/worlds/<id> must be up and not recovering).
 // deploy/ is outside server/, so this skips in the peer image build.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
@@ -34,7 +35,7 @@ function site(world: { up: boolean; recovering: boolean }): Promise<{ server: Se
 
 async function run(world: { up: boolean; recovering: boolean }, env: Record<string, string>): Promise<{ code: number | null; out: string }> {
   const { server, base } = await site(world);
-  const state = mkdtempSync(join(tmpdir(), 'probe-'));
+  const state = tmpDir('probe-');
   try {
     // spawnSync would block the loop the stand-in server answers on: run it async.
     return await new Promise((resolve) => {

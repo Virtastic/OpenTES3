@@ -5,6 +5,7 @@
 // host c++ and run here. The WebGPU glue (wg_*.cpp) is checked only by an OMW_WEBGPU=1 bake.
 // Skips when wasm-build/ is absent (the server image) or no host compiler is installed.
 
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -24,7 +25,7 @@ const files = existsSync(TESTS) ? readdirSync(TESTS).filter((f) => f.endsWith('_
 
 for (const file of files) {
   test(`wasm-build/webgpu/test/${file} compiles and passes on the host`, opts, () => {
-    const out = mkdtempSync(join(tmpdir(), 'omw-wg-'));
+    const out = tmpDir('omw-wg-');
     try {
       const exe = join(out, file.replace(/\.cpp$/, ''));
       const cc = spawnSync(CXX, ['-std=c++17', '-O1', '-Wall', '-Wextra', '-Werror', '-o', exe, join(TESTS, file)], { encoding: 'utf8' });

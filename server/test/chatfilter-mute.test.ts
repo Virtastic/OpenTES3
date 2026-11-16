@@ -1,4 +1,5 @@
 // OT3-185: public-chat filter and timed, audited moderator mutes.
+import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
@@ -21,7 +22,7 @@ test('the filter masks listed whole words in any case, and links', () => {
 });
 
 test('a timed mute stops counting the moment it expires', () => {
-  const store = new SocialStore(mkdtempSync(join(tmpdir(), 'mute-')));
+  const store = new SocialStore(tmpDir('mute-'));
   const S = SocialStore.SERVER_MUTER;
   store.addMute(S, 'bob', 1000, 2000, 'spam');
   assert.equal(store.isMuted('ann', 'bob', 1500), true);
@@ -32,7 +33,7 @@ test('a timed mute stops counting the moment it expires', () => {
 });
 
 test('/mute and /unmute go to setMuted and land in the audit table', async () => {
-  const audit = new AdminAudit(mkdtempSync(join(tmpdir(), 'mute-admin-')));
+  const audit = new AdminAudit(tmpDir('mute-admin-'));
   const calls: unknown[][] = [];
   const admin = new Admin({
     audit, allow: () => true, motd: () => '', setMotd: () => {},

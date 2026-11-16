@@ -1,5 +1,6 @@
 // OT3-278 (tables): a server-generated vanilla-manifest.json is refreshed when the data changes;
 // an operator's own manifest is never touched.
+import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync, utimesSync } from 'node:fs';
@@ -8,8 +9,8 @@ import { join } from 'node:path';
 import { ensureVanillaManifest } from '../src/data/vanilla-manifest';
 
 test('regenerated when the masters change; an operator manifest wins', async () => {
-  const shared = mkdtempSync(join(tmpdir(), 'vm-shared-'));
-  const data = mkdtempSync(join(tmpdir(), 'vm-data-'));
+  const shared = tmpDir('vm-shared-');
+  const data = tmpDir('vm-data-');
   writeFileSync(join(data, 'Morrowind.esm'), 'TES3 one');
   assert.equal(await ensureVanillaManifest(shared, data), true);
   const first = JSON.parse(readFileSync(join(shared, 'vanilla-manifest.json'), 'utf8'));

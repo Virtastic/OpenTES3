@@ -5,6 +5,7 @@
 // <shared>/leases.db), any other layer serves a read-mostly copy that writes nothing and refuses
 // a human's value moves. The gateway skips a layer whose copy of the newcomer's hub cell is full.
 // Two in-process stores/worlds on one temp shared dir stand for two layer processes.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -18,7 +19,7 @@ import { LAYER_DEFAULTS, LayerRouter, layerId, parseLayerSettings, placeLayer } 
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
 
-const tmp = (p: string): string => mkdtempSync(join(tmpdir(), p));
+const tmp = (p: string): string => tmpDir(p);
 const L0 = layerId(0);
 const L1 = layerId(1);
 const HUB = '-3,-2';

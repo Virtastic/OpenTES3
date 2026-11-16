@@ -9,6 +9,7 @@
 //
 // The fixtures are built here rather than committed, so what is under test is visible in the test.
 
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -69,7 +70,7 @@ function makeZip(
   eocd.writeUInt32LE(cd.length, 12);
   eocd.writeUInt32LE(offset, 16);
 
-  const path = join(mkdtempSync(join(tmpdir(), 'zip-')), 'a.zip');
+  const path = join(tmpDir('zip-'), 'a.zip');
   writeFileSync(path, Buffer.concat([...locals, cd, eocd]));
   return path;
 }
@@ -123,7 +124,7 @@ test('absolute and drive-letter paths are refused', () => {
 
 test('a .rar renamed to .zip says so, instead of "corrupt"', () => {
   // The likeliest thing an operator actually does wrong, so the message has to name the fix.
-  const path = join(mkdtempSync(join(tmpdir(), 'zip-')), 'mod.zip');
+  const path = join(tmpDir('zip-'), 'mod.zip');
   writeFileSync(path, Buffer.from('Rar!\x1a\x07\x00' + 'x'.repeat(400)));
   assert.throws(() => listEntries(path), (e: Error) => /\.rar or \.7z/.test(e.message));
 });
@@ -190,7 +191,7 @@ test('a large entry extracts without ever being held whole in memory', async () 
   const z = makeZip([{ name: 'TR_Data.bsa', data: big, store: true }]);
   const [e] = listEntries(z);
 
-  const dest = join(mkdtempSync(join(tmpdir(), 'zx-')), 'out.bsa');
+  const dest = join(tmpDir('zx-'), 'out.bsa');
   const before = process.memoryUsage().heapUsed;
   await extractEntry(z, e!, dest);
   const grew = process.memoryUsage().heapUsed - before;
@@ -204,7 +205,7 @@ test('extraction still catches a bad checksum', async () => {
   // The CRC is folded in as the bytes go past, so streaming must not have cost the check.
   const z = makeZip([{ name: 'a.esp', data: 'the real bytes', store: true }]);
   const [e] = listEntries(z);
-  const dest = join(mkdtempSync(join(tmpdir(), 'zx-')), 'a.esp');
+  const dest = join(tmpDir('zx-'), 'a.esp');
   await assert.rejects(() => extractEntry(z, { ...e!, crc32: e!.crc32 ^ 0xffff }, dest),
     (err: Error) => /failed its checksum/.test(err.message));
 });
@@ -213,7 +214,7 @@ test('extraction refuses an entry that is bigger than it declared', async () => 
   // Enforced WHILE writing rather than after, so a lying header cannot fill the disk first.
   const z = makeZip([{ name: 'a.esp', data: 'x'.repeat(5000), store: true }]);
   const [e] = listEntries(z);
-  const dest = join(mkdtempSync(join(tmpdir(), 'zx-')), 'a.esp');
+  const dest = join(tmpDir('zx-'), 'a.esp');
   await assert.rejects(() => extractEntry(z, { ...e!, size: 10 }, dest),
     (err: Error) => /larger than it declared/.test(err.message));
 });
@@ -223,7 +224,7 @@ test('a stored and a deflated entry both round-trip through extraction', async (
   for (const store of [true, false]) {
     const z = makeZip([{ name: 'x.nif', data: body, store }]);
     const [e] = listEntries(z);
-    const dest = join(mkdtempSync(join(tmpdir(), 'zx-')), 'x.nif');
+    const dest = join(tmpDir('zx-'), 'x.nif');
     await extractEntry(z, e!, dest);
     assert.deepEqual(readFileSync(dest), body, store ? 'stored' : 'deflated');
   }

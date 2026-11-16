@@ -1,4 +1,5 @@
 // OT3-188: report context is the reporter's and target's own lines; reports carry status.
+import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
@@ -14,7 +15,7 @@ const line = (account: string, text: string, channel = 'say') =>
 
 for (const chatLog of [true, false]) {
   test(`context is the reporter's and target's lines across channels (chatLog=${chatLog})`, async () => {
-    const mod = new Moderation(mkdtempSync(join(tmpdir(), 'rep-')), { chatLog, retentionDays: 14, contextLines: 3 });
+    const mod = new Moderation(tmpDir('rep-'), { chatLog, retentionDays: 14, contextLines: 3 });
     mod.chat.record(line('griefer', 'you suck', 'world'));
     mod.chat.record(line('bystander', 'hello all'));
     mod.chat.record(line('victim', 'leave me alone', 'whisper'));
@@ -25,7 +26,7 @@ for (const chatLog of [true, false]) {
 }
 
 test('/triage claims, closes and reopens; the dashboard row keeps the context', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'triage-'));
+  const dir = tmpDir('triage-');
   const moderation = new Moderation(dir, { chatLog: true, retentionDays: 14, contextLines: 20 });
   await moderation.reports.write({
     ts: new Date().toISOString(),

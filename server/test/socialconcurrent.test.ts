@@ -11,6 +11,7 @@
 //
 // persist/sqlite.ts documents the same class of bug being caught by a two-process test. This is
 // that test for this store.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
@@ -19,7 +20,7 @@ import { join } from 'node:path';
 import { SocialStore } from '../src/core/socialstore';
 
 test('two processes writing presence to one file do not throw', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'omw-social-cc-'));
+  const dir = tmpDir('omw-social-cc-');
   // Two handles on one file is what two world processes are, minus the process boundary — and
   // the lock is held by SQLite at the file level, so it contends identically.
   const a = new SocialStore(dir);

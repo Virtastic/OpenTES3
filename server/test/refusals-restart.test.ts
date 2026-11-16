@@ -3,6 +3,7 @@
 // OT3-556: staff flags (a day of evidence) and the recent refusals were memory only, so every
 // deploy wiped what staff had not read. They now cross a graceful restart, once.
 
+import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -15,7 +16,7 @@ const pl = (accountKey: string): Player =>
   ({ id: 1, name: 'N', accountKey, peer: { sendEvent() {} } } as unknown as Player);
 
 test('flags and recent refusals survive a graceful restart, once; an expired flag does not', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'refusals-'));
+  const dir = tmpDir('refusals-');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'refusals.json');
   const now = 1_000_000_000_000;
@@ -44,7 +45,7 @@ test('flags and recent refusals survive a graceful restart, once; an expired fla
 });
 
 test('garbage loads nothing; an empty surface writes no file', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'refusals-'));
+  const dir = tmpDir('refusals-');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'refusals.json');
   writeFileSync(file, JSON.stringify({ v: 1, flags: [['a', [{ check: 1 }, null]], ['', []]], recent: 'x' }));

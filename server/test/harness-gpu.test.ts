@@ -5,6 +5,7 @@
 // --device /dev/dri, the render and video groups, SMOKE_GL=angle-gpu), else software GL. An
 // explicit intel/nvidia the box cannot honour stops the run. The block is cut out of the script
 // and run with bash against a fake `docker` and a fake render node, so the test needs no docker.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -24,7 +25,7 @@ function block(): string {
 }
 
 function run(o: { gpu?: string; nvidia?: boolean; node?: boolean }): { ok: boolean; out: string } {
-  const dir = mkdtempSync(join(tmpdir(), 'omw-harness-gpu-'));
+  const dir = tmpDir('omw-harness-gpu-');
   try {
     const bin = join(dir, 'bin');
     mkdirSync(bin);

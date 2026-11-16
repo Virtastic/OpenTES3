@@ -4,6 +4,7 @@
 // server without the gateway, chosen by OMW_DEFAULT_MODE or a <data>/.mode marker) is gone; a
 // command passed to `docker run` still runs verbatim, which is how the soak starts a world alone.
 
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -19,7 +20,7 @@ const SKIP = existsSync(ENTRY) ? false : 'docker-entrypoint.sh is not in this co
 
 /** Runs the entrypoint with a fake `node` on PATH that prints its arguments instead of starting. */
 function boot(args: string[], env: Record<string, string>, marker?: string): string {
-  const dir = mkdtempSync(join(tmpdir(), 'entry-'));
+  const dir = tmpDir('entry-');
   try {
     const bin = join(dir, 'bin');
     spawnSync('mkdir', ['-p', bin, join(dir, 'data')]);

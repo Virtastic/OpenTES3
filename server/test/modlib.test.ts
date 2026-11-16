@@ -3,6 +3,7 @@
 // The shared mod module (src/modlib/, OT3-293), tested once, directly. The server wrappers keep
 // their own tests (mods, mod-conflicts, mod-archive ...); the browser imports the same code.
 
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -137,7 +138,7 @@ test('baseLoadOrder agrees with detectGameData', () => {
     { files: ['Tribunal.esm'] },
   ];
   for (const c of cases) {
-    const dir = mkdtempSync(join(tmpdir(), 'modlib-base-'));
+    const dir = tmpDir('modlib-base-');
     for (const f of c.files) writeFileSync(join(dir, f), '');
     const want = detectGameData(dir, c.order);
     const got = baseLoadOrder(c.files, c.order);

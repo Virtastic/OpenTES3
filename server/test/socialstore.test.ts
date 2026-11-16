@@ -4,6 +4,7 @@
 // half-exists, a block that only works one way, a request that outlives its TTL — rather
 // than the happy path, which any smoke test would catch.
 
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SocialStore } from '../src/core/socialstore';
@@ -83,7 +84,7 @@ test('social store: the graph survives a reopen', async () => {
   const { mkdtempSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
-  const dir = mkdtempSync(join(tmpdir(), 'omw-social-'));
+  const dir = tmpDir('omw-social-');
   try {
     const a = new SocialStore(dir);
     a.addFriend('alice', 'bob', T0);
@@ -107,7 +108,7 @@ test('social store: partyOf is kept, and never stale after a write here or on an
   const { mkdtempSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
-  const dir = mkdtempSync(join(tmpdir(), 'social-party-'));
+  const dir = tmpDir('social-party-');
   const a = new SocialStore(dir), b = new SocialStore(dir);
   try {
     assert.equal(a.partyOf('alice'), undefined);

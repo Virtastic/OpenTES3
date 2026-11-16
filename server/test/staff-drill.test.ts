@@ -3,6 +3,7 @@
 // OT3-159: the playtest-day staff drill (docs/PLAYTEST-OPS.md). Each staff command added for an
 // incident the per-character world can produce, driven through Admin.exec (rank, outrank, the
 // audit row) against the real module it acts on.
+import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
@@ -24,7 +25,7 @@ function mkPlayer(id: number, name: string, sent: Sent[], cellKey = 'Seyda Neen'
 export function staffRig(extra: Record<string, unknown> = {}, names = ['Ann', 'Bob']) {
   const sent: Sent[] = [];
   const players = names.map((n, i) => mkPlayer(i + 1, n, sent));
-  const audit = new AdminAudit(mkdtempSync(join(tmpdir(), 'staff-drill-')));
+  const audit = new AdminAudit(tmpDir('staff-drill-'));
   const ctx = {
     audit, allow: () => true, motd: () => '', setMotd: () => {}, allowConsole: false,
     roster: {

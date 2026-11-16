@@ -5,9 +5,7 @@ import { join as pathJoin } from 'node:path';
 // Test-side omw-mp/2 client: JSON session tier + binary event tier over a real ws socket.
 
 import { WebSocket } from 'ws';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { tmpDir } from './tmpdirs';
 import { packEvent, packEnvelope, unpackEnvelope, unpackEvent, MSG_EVENT, MSG_PLAYER_MOVE, MSG_PLAYER_MOVE_BATCH, MSG_ACTOR_MOVE_BATCH } from '../src/proto/envelope';
 import { lserEncode, lserDecode, jsToL, lToJs, type JsLike } from '../src/proto/lser';
 import type { ManifestEntry } from '../src/proto/session';
@@ -24,8 +22,10 @@ const DEFAULT_TIMEOUT_MS = 20_000;
 // model established players. test/probation.test.ts clears this to exercise probation itself.
 process.env.OMW_NO_PROBATION = '1';
 
-export function tmpDataDir(): string {
-  return mkdtempSync(join(tmpdir(), 'openmw-mp-test-'));
+// OT3-677: removed when the test process exits (tmpdirs.ts; OMW_KEEP_TEST_DIRS=1 keeps it). With a
+// test context it goes when that test ends, unless a server in this process still has it open.
+export function tmpDataDir(t?: { after(fn: () => unknown): void }): string {
+  return tmpDir('openmw-mp-test-', t);
 }
 
 // OT3-265: as the engine numbers content files: builtin.omwscripts is always file 0, so

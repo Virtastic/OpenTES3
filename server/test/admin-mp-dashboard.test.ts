@@ -8,6 +8,7 @@
 // here: the wizard writes the marker, and the multiplayer server serves the same dashboard,
 // people first, with every per-game page reached through a proxy under one sign-in.
 
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -49,7 +50,7 @@ function supervisor(worldsDir: string, extra: Partial<WorldDeps> = {}): WorldSup
     settings: {
       worldsDir, gatewayPort: 8080, serverEntry: '/fake/s.mjs', nodeBin: '/fake/node',
       basePort: 43000, maxWorlds: 4, startTimeoutMs: 1000,
-      restartBackoffMs: 1000, sharedDir: mkdtempSync(join(tmpdir(), 'omw-mpd-shared-')),
+      restartBackoffMs: 1000, sharedDir: tmpDir('omw-mpd-shared-'),
     },
     spawner: () => new FakeChild() as unknown as ChildProcess,
     ...extra,
@@ -59,7 +60,7 @@ function supervisor(worldsDir: string, extra: Partial<WorldDeps> = {}): WorldSup
 // --- the supervisor: the roster it always had, and discard by id -------------------------------
 
 test('the supervisor keeps the roster its games already report', async () => {
-  const worlds = supervisor(mkdtempSync(join(tmpdir(), 'omw-mpd-')), {
+  const worlds = supervisor(tmpDir('omw-mpd-'), {
     fetchStatus: async () => ({
       playerCount: 1, connectedCount: 2, peerCount: 1, maxPlayers: 8, name: 'w',
       players: [{ id: 7, name: 'Runner', cellKey: '0,0', level: 3 }],
@@ -79,7 +80,7 @@ test('the supervisor keeps the roster its games already report', async () => {
 });
 
 test('discard(id) stops a game and removes its data, and says when there was nothing', async () => {
-  const wdir = mkdtempSync(join(tmpdir(), 'omw-mpd-'));
+  const wdir = tmpDir('omw-mpd-');
   const worlds = supervisor(wdir);
   worlds.ensure('priv-someone-abcd1234');
   assert.ok(existsSync(join(wdir, 'priv-someone-abcd1234')), 'the world dir is created on start');
@@ -204,7 +205,7 @@ test('the multiplayer server serves the dashboard: people first, games by proxy'
   const alpha = await fakeGame('alpha', seen);
   t.after(() => alpha.close());
 
-  const sharedDir = mkdtempSync(join(tmpdir(), 'omw-mpd-shared-'));
+  const sharedDir = tmpDir('omw-mpd-shared-');
   const worldsDir = join(sharedDir, 'worlds');
   mkdirSync(worldsDir);
   // The platform credential mints itself into the shared dir, as it does at boot.
@@ -352,7 +353,7 @@ test('platform delete-account kicks before it erases', async (t) => {
   await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
   t.after(() => new Promise<void>((r) => srv.close(() => r())));
 
-  const sharedDir = mkdtempSync(join(tmpdir(), 'omw-mpd-shared-'));
+  const sharedDir = tmpDir('omw-mpd-shared-');
   const worldsDir = join(sharedDir, 'worlds');
   mkdirSync(worldsDir);
   const config = loadConfig(sharedDir, undefined, sharedDir);
@@ -408,7 +409,7 @@ test('only [worlds] is hidden in a game: the rest of the platform group does som
   const known = new Set(SECTION_GROUPS.flatMap((g) => g.sections));
   assert.deepEqual(GATEWAY_ONLY.filter((s) => !known.has(s)), [], 'a typo here hides nothing');
   assert.ok(known.has('engine'), '[engine] was in no group and so had no sidebar entry');
-  const v = settingsView(mkdtempSync(join(tmpdir(), 'set-')), { setup: { deploymentMode: 'multiplayer' } });
+  const v = settingsView(tmpDir('set-'), { setup: { deploymentMode: 'multiplayer' } });
   assert.deepEqual(v.gatewayOnly, ['worlds'], 'the page reads the list from the server');
 });
 
@@ -430,7 +431,7 @@ test('#381 the dashboard notes: rolling offered from the banner, log filter, der
   assert.match(app, /Saved, not live yet[\s\S]{0,400}href="#rolling"/, 'a: the restart banner names the rolling restart');
   assert.match(app, /id="logFind"/, 'b: the log page has no filter box');
   assert.match(app, /\$\('#logFind'\)\.oninput = draw/, 'b: the filter box redraws nothing');
-  const v = settingsView(mkdtempSync(join(tmpdir(), 'set-')), { setup: { deploymentMode: 'multiplayer' }, simPeer: { enabled: true, maxPeers: 1 } });
+  const v = settingsView(tmpDir('set-'), { setup: { deploymentMode: 'multiplayer' }, simPeer: { enabled: true, maxPeers: 1 } });
   const peer = v.sections.find((s) => s.name === 'simPeer');
   assert.ok(peer && !peer.fields.some((f) => f.key === 'enabled'), 'd: simPeer.enabled is offered as a switch it is not');
   assert.match(app, /Tamriel Rebuilt/, 'f: the rolling-restart copy still promises seconds');

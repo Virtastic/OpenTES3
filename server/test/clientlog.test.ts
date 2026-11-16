@@ -12,6 +12,7 @@
 // FAILED TO JOIN and therefore has no session to authenticate with. That makes it an open POST
 // endpoint on the public internet, so the bounds asserted here are the feature rather than
 // decoration: without them it is free storage and a flood vector.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -20,7 +21,7 @@ import { join } from 'node:path';
 import { startServer } from '../src/server';
 
 async function boot(t: { after: (fn: () => Promise<void> | void) => void }): Promise<string> {
-  const dataDir = mkdtempSync(join(tmpdir(), 'omw-clientlog-'));
+  const dataDir = tmpDir('omw-clientlog-');
   // A multiplayer server refuses to boot without game data; presence is all detectGameData
   // checks, and this test is about HTTP, not content.
   const gd = join(dataDir, 'gamedata');

@@ -7,6 +7,7 @@
 // validates. With a captured corpus (wasm-build/webgpu/wgsl/corpus.json) present too: EVERY
 // captured scene shader and omwfx pass translates, and the failure lists each one that did not.
 
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
@@ -149,7 +150,7 @@ test('translate: a fixture shaped like the engine output goes GLSL ES -> SPIR-V 
   const b = await load();
   const tl = await tools();
   if (!tl.glslang || !tl.naga) { t.skip('glslang/naga not built: flock /tmp/omw-build.lock bash wasm-build/webgpu/fetch-shader-tools.sh'); return; }
-  const work = mkdtempSync(join(tmpdir(), 'wgsl-test-'));
+  const work = tmpDir('wgsl-test-');
   try {
     for (const [stage, source] of [['vert', VERT], ['frag', FRAG]] as const) {
       const r = b.translate({ hash: b.hashSource(source), stage, source }, tl, work);

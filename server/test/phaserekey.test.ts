@@ -4,6 +4,7 @@
 // world's content list, which starts with builtin.omwscripts. ContentTable.adoptContentList
 // re-keys the tables into that list (s206/s209: Fargoth c:128964:0 in the table, c:128964:1 on
 // the wire, so nothing was ever phase-relevant).
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -14,7 +15,7 @@ import { ContentTable, scanIndexMap } from '../src/core/content-table';
 const WORLD = ['builtin.omwscripts', 'Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm', 'mp.omwscripts'];
 
 function tables(order?: string[]): string {
-  const dir = mkdtempSync(join(tmpdir(), 'pt-rekey-'));
+  const dir = tmpDir('pt-rekey-');
   writeFileSync(join(dir, 'phase-refs.json'), JSON.stringify({
     '-2,-9': { 'c:128964:0': { id: 'fargoth', ops: ['additem'], stages: ['ms_fargothring:100'] } },
     'mournhold': { 'c:7:1': { id: 'trib_npc', ops: ['disable'], stages: [] } },
@@ -25,12 +26,12 @@ function tables(order?: string[]): string {
 }
 
 test('without a content list the tables keep the scanner keys', async () => {
-  const t = await ContentTable.load(mkdtempSync(join(tmpdir(), 'ct-')), tables());
+  const t = await ContentTable.load(tmpDir('ct-'), tables());
   assert.equal(t.isPhaseRef('-2,-9', 'c:128964:0'), true);
 });
 
 test('the world list re-keys refs, locks and the by-id rows (no load-order file: the i-th plugin)', async () => {
-  const t = await ContentTable.load(mkdtempSync(join(tmpdir(), 'ct-')), tables());
+  const t = await ContentTable.load(tmpDir('ct-'), tables());
   t.adoptContentList(WORLD);
   assert.equal(t.isPhaseRef('-2,-9', 'c:128964:1'), true, 'Fargoth as the wire names him');
   assert.equal(t.isPhaseRef('-2,-9', 'c:128964:0'), false);
@@ -45,7 +46,7 @@ test('the world list re-keys refs, locks and the by-id rows (no load-order file:
 });
 
 test('with phase-load-order.json the map is by file name; a file the world lacks drops its refs', async () => {
-  const t = await ContentTable.load(mkdtempSync(join(tmpdir(), 'ct-')), tables(['Morrowind.esm', 'Tribunal.esm']));
+  const t = await ContentTable.load(tmpDir('ct-'), tables(['Morrowind.esm', 'Tribunal.esm']));
   t.adoptContentList(['builtin.omwscripts', 'Morrowind.esm', 'mp.omwscripts']);
   assert.equal(t.isPhaseRef('-2,-9', 'c:128964:1'), true);
   assert.equal(t.isPhaseRef('mournhold', 'c:7:2'), false);
@@ -107,7 +108,7 @@ test('OT3-265: a world nobody pins (the peerless test host, adopt-first) re-keys
 });
 
 test('phaseRefRows is the re-keyed table; contentListAdopted tracks the adoption', async () => {
-  const t = await ContentTable.load(mkdtempSync(join(tmpdir(), 'ct-')), tables());
+  const t = await ContentTable.load(tmpDir('ct-'), tables());
   assert.equal(t.contentListAdopted, false);
   t.adoptContentList(WORLD);
   assert.equal(t.contentListAdopted, true);

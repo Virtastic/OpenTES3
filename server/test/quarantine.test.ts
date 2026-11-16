@@ -1,6 +1,7 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
 // OT3-497: a quarantine is stored with an expiry, outlives a restart, and staff can list and lift it.
+import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
@@ -15,7 +16,7 @@ import { stateRefusalTell } from '../src/core/playerstate';
 const cfg = { chatLog: false, retentionDays: 14, contextLines: 3 };
 
 test('an anomaly of a quarantine kind quarantines; others do not; it survives a restart and expires', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'quar-'));
+  const dir = tmpDir('quar-');
   const mod = new Moderation(dir, cfg);
   mod.setQuarantinePolicy(['level_jump']);
   mod.noteAnomaly('honest', 'move');
@@ -33,7 +34,7 @@ test('an anomaly of a quarantine kind quarantines; others do not; it survives a 
 });
 
 test('/quarantine lists and lifts; /flags clear lifts too', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'quar-adm-'));
+  const dir = tmpDir('quar-adm-');
   const moderation = new Moderation(dir, cfg);
   moderation.setQuarantinePolicy(['level_jump']);
   moderation.noteAnomaly('cheat', 'level_jump');

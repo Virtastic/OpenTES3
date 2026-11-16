@@ -7,6 +7,7 @@
 //   gateway with /client     (the same, multiplayer mode)
 //   gateway without /client  (production gateway image: the engine container's Caddy serves "/")
 //   engine container Caddy   (deploy/Caddyfile, static) and play/server.py (local dev): text-level
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -28,7 +29,7 @@ const OWNER = { name: 'owner@example.com', password: 'a-long-enough-passphrase' 
 const CHOOSER = '<!doctype html><main id="chooser"><button id="card-sp">Morrowind</button><button id="card-online">Morrowind Online</button></main>';
 
 function playDir(): string {
-  const dir = join(mkdtempSync(join(tmpdir(), 'omw-play-')), 'play');
+  const dir = join(tmpDir('omw-play-'), 'play');
   mkdirSync(dir);
   writeFileSync(join(dir, 'index.html'), '<!doctype html>game');
   writeFileSync(join(dir, 'launcher.html'), CHOOSER);
@@ -101,7 +102,7 @@ class FakeChild extends EventEmitter {
 }
 
 async function gateway(t: test.TestContext, opts: { client?: string; singlePlayer: boolean }) {
-  const sharedDir = mkdtempSync(join(tmpdir(), 'omw-gw-front-'));
+  const sharedDir = tmpDir('omw-gw-front-');
   const worldsDir = join(sharedDir, 'worlds');
   mkdirSync(worldsDir);
   const config = loadConfig(sharedDir, undefined, sharedDir);

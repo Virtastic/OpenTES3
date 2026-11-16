@@ -7,6 +7,7 @@
 // operator playing their own server was shown 0 players while playing. And the machine's own
 // health had no reading at all, on the page that exists to say what the server is doing.
 
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync } from 'node:fs';
@@ -118,7 +119,7 @@ test('publicBase is not offered once the server knows the origin, in either mode
   // publicBase as the fix -- which the dashboard then refused to accept, leaving the operator
   // hand-editing config.toml, the one thing this dashboard exists to avoid.
   for (const mode of ['multiplayer']) {
-    const v = settingsView(mkdtempSync(join(tmpdir(), 'set-')), {
+    const v = settingsView(tmpDir('set-'), {
       setup: { deploymentMode: mode, domain: 'example.test' },
       locker: { publicBase: '', maxBytesPerAccount: 1 },
     });
@@ -131,7 +132,7 @@ test('publicBase is not offered once the server knows the origin, in either mode
 test('publicBase IS offered when no domain was ever captured', () => {
   // The other half of the rule above: nobody was asked, so nothing is being restated, and the
   // derived value is loopback -- useless to anyone not sitting at the machine.
-  const v = settingsView(mkdtempSync(join(tmpdir(), 'set-')), {
+  const v = settingsView(tmpDir('set-'), {
     setup: { deploymentMode: 'multiplayer', domain: '' },
     locker: { publicBase: '', maxBytesPerAccount: 1 },
   });
@@ -141,7 +142,7 @@ test('publicBase IS offered when no domain was ever captured', () => {
 });
 
 test('the shared admin token is offered (no single-player cut)', () => {
-  const admin = settingsView(mkdtempSync(join(tmpdir(), 'set-')), {
+  const admin = settingsView(tmpDir('set-'), {
     setup: { deploymentMode: 'multiplayer' }, admin: { dashboardToken: '', allowConsole: false },
   }).sections.find((s) => s.name === 'admin')!;
   assert.ok(admin.fields.some((f) => f.key === 'dashboardToken'));
@@ -151,7 +152,7 @@ test('the shared admin token is offered (no single-player cut)', () => {
 test('a nested table is a form, not also an "unsupported" row above it', () => {
   // [auth.discord] became its own editable section AND a flat field on the parent, so the
   // parent said "structured data a simple form cannot edit" directly above the form editing it.
-  const v = settingsView(mkdtempSync(join(tmpdir(), 'set-')), {
+  const v = settingsView(tmpDir('set-'), {
     setup: {}, auth: { allowPasswordLogin: true, discord: { enabled: false, clientId: '' } },
   });
   const auth = v.sections.find((s) => s.name === 'auth')!;
@@ -181,7 +182,7 @@ test('[setup] renders, and none of the deployment shape is editable from it', ()
   // certificate, what the game-file checklist expects — so retyping the record from a settings
   // box changed the stored answer and nothing else, and the dashboard then described a server
   // that was not running. The wizard is the only place these change now.
-  const v = settingsView(mkdtempSync(join(tmpdir(), 'set-')), {
+  const v = settingsView(tmpDir('set-'), {
     setup: {
       domain: '', hosting: 'internal', httpPort: 80, deploymentMode: 'single',
       deliveryModel: 'serve', contentProfile: 'expansions',
@@ -208,7 +209,7 @@ test('a pasted URL is normalised into a bare hostname by the wizard', () => {
   // address https://https://mp.example.com. This used to be asserted against the settings
   // endpoint; the domain is only settable through the wizard now, so that is where the
   // normalisation has to hold.
-  const dir = mkdtempSync(join(tmpdir(), 'set-'));
+  const dir = tmpDir('set-');
   assert.deepEqual(applyWizard(dir, { hosting: 'public', domain: 'https://MP.Example.com/' }), { ok: true });
   // Read what was STORED. settingsView reports the config object it is handed, so asking it
   // would only echo the unnormalised value back and prove nothing.
@@ -222,7 +223,7 @@ test('nothing user-facing still links to the closed wizard hash', () => {
 });
 
 test('the page hides only the gateway-only sections, and drops groups left empty', () => {
-  const view = settingsView(mkdtempSync(join(tmpdir(), 'set-')), {
+  const view = settingsView(tmpDir('set-'), {
     server: { name: 'x' }, rules: { pvp: true },
   });
   assert.equal('multiplayerOnly' in view, false, 'no single-player section list is sent');
@@ -334,7 +335,7 @@ test('filenames out of an uploaded zip are escaped, not injected', () => {
 
 test('[limits] shows every knob (no single-player cut)', () => {
   const limits = { msgsPerSec: 60, loginPerMinPerIp: 10, trustCloudflareIp: false };
-  const v = settingsView(mkdtempSync(join(tmpdir(), 'set-')), {
+  const v = settingsView(tmpDir('set-'), {
     setup: { deploymentMode: 'single' }, limits,
   }).sections.find((s) => s.name === 'limits')!;
   assert.equal(v.fields.length, Object.keys(limits).length);
@@ -608,7 +609,7 @@ test('a drag that starts inside the open modal does not reorder the list', () =>
 // checklist expects. Editing the record from a settings box changed the answer without doing
 // any of that, leaving a dashboard describing a server that was not running.
 test('the deployment shape is set by the wizard, and the settings API refuses to change it', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'set-'));
+  const dir = tmpDir('set-');
   const v = settingsView(dir, {
     setup: {
       deploymentMode: 'multiplayer', hosting: 'internal', domain: '', httpPort: 80,
@@ -637,7 +638,7 @@ test('the deployment shape is set by the wizard, and the settings API refuses to
 // boxes: the only way to find out that sayScope takes 'world' or 'proximity' was to type
 // something else and have the server refuse to boot on the next restart.
 test('settings with a fixed set of values are offered as a dropdown, from the parser list', () => {
-  const v = settingsView(mkdtempSync(join(tmpdir(), 'set-')), {
+  const v = settingsView(tmpDir('set-'), {
     setup: { deploymentMode: 'multiplayer' },
     rules: { sayScope: 'world', timeSkip: 'owner' },
     content: { enforce: 'names' },

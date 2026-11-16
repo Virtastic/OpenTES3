@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
 // docs/MEASUREMENTS.md: the report scripts (bots/measure.ts), the step budgets of the soak verdict
 // (OT3-209 / OT3-441), the new profiles and the mwdata bandwidth tool.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -66,7 +67,7 @@ test('growth: bytes per character per month, cell doc size and flush time', () =
 });
 
 test('measure.ts reads a soak out dir and writes census.json / growth.json', () => {
-  const out = mkdtempSync(join(tmpdir(), 'measure-'));
+  const out = tmpDir('measure-');
   const d = join(out, '01_growth30');
   mkdirSync(d);
   writeFileSync(join(d, 'meta.json'), JSON.stringify({ step: 'growth30', kind: 'capacity', bots: 2, exitCode: 0, startedAt: '2026-01-01T00:00:00Z', endedAt: '2026-01-01T00:10:00Z' }));

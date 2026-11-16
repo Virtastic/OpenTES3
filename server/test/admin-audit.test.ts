@@ -1,4 +1,5 @@
 // OT3-183: every command through Admin.exec leaves a durable row, refusals included.
+import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
@@ -9,7 +10,7 @@ import { Admin } from '../src/core/admin';
 import type { Player } from '../src/core/players';
 
 test('audit rows survive a reopen and carry actor, target, args, reason, outcome', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'audit-'));
+  const dir = tmpDir('audit-');
   const audit = new AdminAudit(dir);
   const admin = new Admin({ audit, allow: () => true, motd: () => '', setMotd: () => {} } as never);
   const mod = { id: 1, name: 'Mod', accountKey: 'acct-mod', rank: 0 } as Player;

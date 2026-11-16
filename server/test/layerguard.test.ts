@@ -4,6 +4,7 @@
 // a session only under the account's lease, renews it on the presence beat, drops a session
 // whose lease moved, and fences every character write on it. Two in-process worlds on one
 // shared dir stand for two layer processes.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync } from 'node:fs';
@@ -17,7 +18,7 @@ import { layerId, releaseCrashedLayer } from '../src/gateway/layers';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
 
-const tmp = (p: string): string => mkdtempSync(join(tmpdir(), p));
+const tmp = (p: string): string => tmpDir(p);
 const L0 = layerId(0);
 const L1 = layerId(1);
 

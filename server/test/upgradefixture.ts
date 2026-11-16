@@ -8,6 +8,7 @@
 // by play: journals, shared cell changes, facts from kill credit. SYNTHETIC DATA ONLY.
 //
 // Layout = the gateway's: <root>/{accounts,players,...}.db shared, <root>/worlds/<worldId>/world/world.db.
+import { tmpDir } from './tmpdirs';
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -153,7 +154,7 @@ const treeCache = new Map<string, string>();
 export function oldTree(commit: string): string {
   const hit = treeCache.get(commit);
   if (hit) return hit;
-  const dir = mkdtempSync(join(tmpdir(), `omw-oldtree-${commit}-`));
+  const dir = tmpDir(`omw-oldtree-${commit}-`);
   const tar = spawnSync('sh', ['-c', `git -C "${REPO}" archive ${commit} server/src server/test/helpers.ts server/config.default.toml server/package.json | tar -x -C "${dir}"`], { encoding: 'utf8' });
   if (tar.status !== 0) throw new Error(`git archive ${commit} failed: ${tar.stderr}`);
   symlinkSync(realpathSync(join(SERVER, 'node_modules')), join(dir, 'server', 'node_modules'));
@@ -164,7 +165,7 @@ export function oldTree(commit: string): string {
 
 export function runOld(commit: string, cmd: 'gen' | 'read', spec: Record<string, unknown>): Record<string, unknown> {
   const tree = oldTree(commit);
-  const work = mkdtempSync(join(tmpdir(), 'omw-oldrun-'));
+  const work = tmpDir('omw-oldrun-');
   const specPath = join(work, 'spec.json'), outPath = join(work, 'out.json');
   writeFileSync(specPath, JSON.stringify(spec));
   const r = spawnSync(process.execPath, ['--import', 'tsx', 'test/__oldbuild.mjs', cmd, specPath, outPath],
@@ -179,7 +180,7 @@ export interface OldDataDir { root: string; worldDir: string; tables: string; ch
 
 /** A data dir written by build `commit`, with `bulk` extra characters. */
 export function generateOldDataDir(commit = OLD_COMMIT, bulk = 0): OldDataDir {
-  const base = mkdtempSync(join(tmpdir(), 'omw-upgrade-'));
+  const base = tmpDir('omw-upgrade-');
   const root = join(base, 'data');
   // The old build reads the tables as scanned then (no phase-load-order.json before a1d0e331).
   const tables = writeTables(join(base, 'phase-tables-old'), false);

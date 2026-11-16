@@ -4,6 +4,7 @@
 // POST /clientlog; on the deployed site that lands on the gateway directory, which only a
 // world knew how to answer -- so every client-side failure report was a 404 and the two
 // sign-in failures of 2026-09-14 had to be reconstructed from the edge access log.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -21,13 +22,13 @@ class FakeChild extends EventEmitter {
 }
 
 test('POST /clientlog on the gateway is recorded as client.log', async (t) => {
-  const wdir = mkdtempSync(join(tmpdir(), 'omw-gwcl-'));
+  const wdir = tmpDir('omw-gwcl-');
   const worlds = new WorldSupervisor({
     settings: {
       worldsDir: wdir, gatewayPort: 8080, serverEntry: '/fake/s.mjs', nodeBin: '/fake/node',
       basePort: 43000, maxWorlds: 4, startTimeoutMs: 1000,
       restartBackoffMs: 1000,
-      sharedDir: mkdtempSync(join(tmpdir(), 'omw-gwcl-shared-')),
+      sharedDir: tmpDir('omw-gwcl-shared-'),
     },
     spawner: () => new FakeChild() as unknown as ChildProcess,
     fetchStatus: async () => ({ playerCount: 0, connectedCount: 0, maxPlayers: 32, name: 'w' }),

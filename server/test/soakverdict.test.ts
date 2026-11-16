@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
 // OT3-308: the playtest soak verdict (bots/soak-verdict.ts). Fixture rows for a clean step and
 // for each kind of failure; missing data must FAIL, never pass.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -108,7 +109,7 @@ test('missing data fails, never passes', () => {
 });
 
 test('evaluateDir reads step directories; an empty results dir is a FAIL verdict', () => {
-  const out = mkdtempSync(join(tmpdir(), 'soakverdict-'));
+  const out = tmpDir('soakverdict-');
   try {
     assert.match(report(evaluateDir(out)), /VERDICT: FAIL \(no steps found\)/);
     const d = join(out, '01_cap30_spread');

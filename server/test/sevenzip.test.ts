@@ -7,6 +7,7 @@
 // this format is read by a subprocess, so the guarantee that an unsafe path refuses the whole
 // archive BEFORE anything is written has to be ours and has to be tested.
 
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -27,13 +28,13 @@ const skip = have7z ? undefined : { skip: 'p7zip not installed on this machine' 
 
 /** Build a real .7z with the same binary the server reads it with. */
 function make7z(files: { name: string; data: string }[]): string {
-  const src = mkdtempSync(join(tmpdir(), '7zs-'));
+  const src = tmpDir('7zs-');
   for (const f of files) {
     const full = join(src, f.name);
     mkdirSync(join(full, '..'), { recursive: true });
     writeFileSync(full, f.data);
   }
-  const out = join(mkdtempSync(join(tmpdir(), '7zo-')), 'mod.7z');
+  const out = join(tmpDir('7zo-'), 'mod.7z');
   execFileSync('7z', ['a', '-t7z', '-bd', out, `${src}/.`], { stdio: 'ignore' });
   return out;
 }
@@ -42,7 +43,7 @@ test('a .7z is recognised by its bytes, not its name', skip ?? {}, () => {
   const z = make7z([{ name: 'a.txt', data: 'x' }]);
   assert.equal(sniffArchive(z), '7z');
   // The mistake people actually make: renaming rather than converting.
-  const lying = join(mkdtempSync(join(tmpdir(), '7zl-')), 'mod.zip');
+  const lying = join(tmpDir('7zl-'), 'mod.zip');
   writeFileSync(lying, readFileSync(z));
   assert.equal(sniffArchive(lying), '7z', 'the extension must not be believed');
 });
@@ -64,7 +65,7 @@ test('a real mod layout lists and unpacks', skip ?? {}, async () => {
   const cands = findDataFolders(entries.map((e) => ({ path: e.path, size: e.size, isDir: e.isDir })));
   assert.deepEqual(cands.map((c) => c.path).sort(), ['00 Core', '01 Optional']);
 
-  const dest = mkdtempSync(join(tmpdir(), '7zx-'));
+  const dest = tmpDir('7zx-');
   await extractSevenZip(z, dest);
   assert.equal(readFileSync(join(dest, '00 Core', 'Meshes', 'x.nif'), 'utf8'), 'mesh');
 });
@@ -118,13 +119,13 @@ test('a listing too big to capture fails instead of coming back short', () => {
 });
 
 test('a file that is not an archive at all is named as such', () => {
-  const p = join(mkdtempSync(join(tmpdir(), '7zn-')), 'x.zip');
+  const p = join(tmpDir('7zn-'), 'x.zip');
   writeFileSync(p, Buffer.from('just some text, not an archive'));
   assert.equal(sniffArchive(p), 'unknown');
 });
 
 test('a RAR is identified so the message can say what to do', () => {
-  const p = join(mkdtempSync(join(tmpdir(), '7zr-')), 'mod.7z');
+  const p = join(tmpDir('7zr-'), 'mod.7z');
   writeFileSync(p, Buffer.from('Rar!\x1a\x07\x00padding-to-eight'));
   assert.equal(sniffArchive(p), 'rar');
 });

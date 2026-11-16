@@ -4,6 +4,7 @@
 // with --config-profile production by default) loads through the real loader, states only keys
 // the loader reads, is refused only for its placeholders, and once filled passes the production
 // profile with no ERROR and no WARN. Skips where deploy/ is absent (the peer image build).
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -24,7 +25,7 @@ const FILL: Record<string, string> = {
 const filled = (): string => RAW.split('\n')
   .map((l) => (l.trimStart().startsWith('#') ? l : l.replace(/<([A-Z][A-Z0-9_]*)>/g, (m, n: string) => FILL[n] ?? m))).join('\n');
 
-const tables = mkdtempSync(join(tmpdir(), 'omw-prod-tables-'));
+const tables = tmpDir('omw-prod-tables-');
 for (const f of PHASE_TABLE_FILES) writeFileSync(join(tables, f), JSON.stringify({ x: 'y'.repeat(100) }));
 writeFileSync(join(tables, 'content-table.json'), JSON.stringify({ items: ['a'] }));
 writeFileSync(join(tables, 'door-links.json'), JSON.stringify({ links: { balmora: ['balmora, guild of mages'] } }));

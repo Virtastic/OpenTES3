@@ -1,6 +1,7 @@
 // OT3-180..182: staff fixes on an offline character -- /unstick, /restoreitem, /quest set|clear.
 // Each edit is on disk for the next login, lands in admin_audit, and an online target is
 // disconnected first.
+import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
@@ -15,7 +16,7 @@ import type { Player } from '../src/core/players';
 const SAFE = { cellKey: 'Seyda Neen', x: 1, y: 2, z: 3 };
 
 function setup(online?: Player) {
-  const dir = mkdtempSync(join(tmpdir(), 'offline-staff-'));
+  const dir = tmpDir('offline-staff-');
   const store = new PlayerStore(dir);
   const audit = new AdminAudit(dir);
   const ledger: LedgerEntry[] = [];

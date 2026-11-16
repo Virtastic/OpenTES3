@@ -5,6 +5,7 @@
 // front page already reads (GET /worlds), and NOTHING relaxed about who may download retail
 // data. Single player's free routes (the demo, the player's own disk) never touch the server's
 // copy; the hosted copy stays behind the same ESM ownership check multiplayer uses.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -36,10 +37,10 @@ class FakeChild extends EventEmitter {
 async function directory(extra: { singlePlayer?: () => boolean; maintenance?: () => { on: boolean; message: string } }) {
   const worlds = new WorldSupervisor({
     settings: {
-      worldsDir: mkdtempSync(join(tmpdir(), 'omw-sp-')), gatewayPort: 8080,
+      worldsDir: tmpDir('omw-sp-'), gatewayPort: 8080,
       serverEntry: '/fake/server.mjs', nodeBin: '/fake/node',
       basePort: 43000, maxWorlds: 1, startTimeoutMs: 1000, restartBackoffMs: 1000,
-      sharedDir: mkdtempSync(join(tmpdir(), 'omw-sp-shared-')),
+      sharedDir: tmpDir('omw-sp-shared-'),
     },
     spawner: () => new FakeChild() as unknown as ChildProcess,
     fetchStatus: async () => ({ playerCount: 0, connectedCount: 0, maxPlayers: 32, name: 'w' }),
@@ -78,7 +79,7 @@ test('GET /worlds says maintenance, so the Online card can say it before sign-in
 // multiplayer gets (docs/LEGAL.md: the host serving retail bytes is the act that matters).
 
 async function mwdataServer() {
-  const dir = mkdtempSync(join(tmpdir(), 'mwdata-sp-'));
+  const dir = tmpDir('mwdata-sp-');
   writeFileSync(join(dir, 'Morrowind.esm'), 'RETAIL-BYTES');
   // tok-owner proved ownership; tok-unverified is signed in and never did.
   const owners = new Set(['owner']);

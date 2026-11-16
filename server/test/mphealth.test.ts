@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
 // OT3-196: deploy/mp-health.py reports region handoffs and phase shifts, and no longer has a
 // world reap / world switch section. Run against a test log.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -12,7 +13,7 @@ import { join } from 'node:path';
 const script = join(process.cwd(), '..', 'deploy', 'mp-health.py');
 test('mp-health.py: handoff and phase-shift counts appear; no world reap/switch section',
   existsSync(script) ? {} : { skip: 'deploy/ is not part of the server image' }, () => {
-  const dir = mkdtempSync(join(tmpdir(), 'mphealth-'));
+  const dir = tmpDir('mphealth-');
   const log = join(dir, 'openmw-mp.log');
   const ts = new Date().toISOString();
   const line = (o: object) => JSON.stringify({ ts, level: 'info', ...o });
@@ -33,7 +34,7 @@ test('mp-health.py: handoff and phase-shift counts appear; no world reap/switch 
 
 // OT3-258: the WebGPU opt-in section appears only when some boot asked for a renderer.
 test('mp-health.py: renderer opt-in section only when a boot opted in', existsSync(script) ? {} : { skip: 'deploy/ is not part of the server image' }, () => {
-  const dir = mkdtempSync(join(tmpdir(), 'mphealth-r-'));
+  const dir = tmpDir('mphealth-r-');
   const ts = new Date().toISOString();
   const line = (o: object) => JSON.stringify({ ts, level: 'info', ...o });
   const tel = (extra: string) => line({ event: 'client.log', session: 's1', text: `[telemetry] fps=58.0 worstFrameMs=30 pumps=58 frameMs=9 tier=mid${extra} cell=Balmora` });

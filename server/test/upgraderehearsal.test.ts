@@ -13,6 +13,7 @@
 //
 // Timing: UPGRADE_REHEARSAL_N=3000 node --import tsx --test test/upgraderehearsal.test.ts
 // (default 300 bulk characters). Results are logged as `rehearsal.*` lines on stdout.
+import { tmpDir } from './tmpdirs';
 import nodeTest from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -94,7 +95,7 @@ function cells(root: string): Map<string, CellDoc> {
 }
 const withoutKeyspace = (d: PlayerDoc): PlayerDoc => { const { keyspace: _k, ...rest } = d; return rest; };
 function copyDir(src: string): string {
-  const dst = join(fs.mkdtempSync(join(tmpdir(), 'omw-rehearsal-copy-')), 'data');
+  const dst = join(tmpDir('omw-rehearsal-copy-'), 'data');
   fs.cpSync(src, dst, { recursive: true });
   return dst;
 }
@@ -102,7 +103,7 @@ function copyDir(src: string): string {
 // ------------------------------------------------------------------------------------------
 // The current server, booted as the image does (gateway layout, phase tables via OMW_PHASE_TABLES).
 
-const TABLES = writeTables(join(fs.mkdtempSync(join(tmpdir(), 'omw-rehearsal-tables-')), 'phase-tables'), true);
+const TABLES = writeTables(join(tmpDir('omw-rehearsal-tables-'), 'phase-tables'), true);
 const manifestOf = (list: string[]) => list.map((name, idx) => ({ name, idx, size: 1000 + idx }));
 
 async function boot(root: string, list: string[]) {
@@ -176,11 +177,11 @@ test('fixture: an old build writes the data dir', { timeout: 600_000 }, () => {
 });
 
 test('A: backup with tools/backup-sqlite.mjs (cold), the archive opens and holds every row', { timeout: 120_000 }, () => {
-  const out = join(fs.mkdtempSync(join(tmpdir(), 'omw-rehearsal-bk-')), 'backups');
+  const out = join(tmpDir('omw-rehearsal-bk-'), 'backups');
   const r = backup(fx.root, out);
   assert.equal(r.status, 0, r.stderr);
   archive = join(out, fs.readdirSync(out).find((f) => f.endsWith('.tar.gz'))!);
-  const x = join(fs.mkdtempSync(join(tmpdir(), 'omw-rehearsal-untar-')), 'data');
+  const x = join(tmpDir('omw-rehearsal-untar-'), 'data');
   fs.mkdirSync(x);
   assert.equal(spawnSync('tar', ['xzf', archive, '-C', x]).status, 0);
   sameBig(dumpDir(x), pristine, 'the backup holds the data dir, every row of every db (social.sqlite included)');
@@ -298,7 +299,7 @@ test('B(ii): on a copy, a content list with a file inserted before Morrowind.esm
 // way esbuild.mjs does, they must report exactly what the checkout's tools/*.ts report.
 test('the image\'s bundled tools (dist/tools/*.mjs) report what tools/*.ts report', { timeout: 300_000 }, async () => {
   const { build } = await import('esbuild');
-  const out = join(fs.mkdtempSync(join(tmpdir(), 'omw-rehearsal-dist-')), 'dist', 'tools');
+  const out = join(tmpDir('omw-rehearsal-dist-'), 'dist', 'tools');
   for (const t of ['migrate-quest-facts', 'repair-fact-keys']) {
     await build({ entryPoints: [join(SERVER_DIR, 'tools', `${t}.ts`)], outfile: join(out, `${t}.mjs`), bundle: true, platform: 'node', target: 'node22', format: 'esm',
       external: ['@node-rs/argon2', 'bufferutil', 'utf-8-validate'], logLevel: 'silent',
@@ -336,7 +337,7 @@ test('C: repair-fact-keys dry run reports exactly the planted keys; --apply rewr
   const mid = players(fx.root);
   sameBig([...mid.values()].map(withoutKeyspace), [...before.values()], 'the dry run wrote nothing');
 
-  const bdir = fs.mkdtempSync(join(tmpdir(), 'omw-rehearsal-repairbk-'));
+  const bdir = tmpDir('omw-rehearsal-repairbk-');
   const t0 = performance.now();
   const ap = tool('repair-fact-keys', [...args, '--apply', '--backup-dir', bdir]);
   note('C.apply', { ms: Math.round(performance.now() - t0), out: ap.stdout.split('\n').slice(-4) });
@@ -377,7 +378,7 @@ test('D: migrate-quest-facts dry run, then --apply: quest changes become the rig
   assert.equal(row(SN, 'c:100:1', 'dead')!.attributed.find((a) => a.charId === C('bram'))?.result, 'noop');
   sameBig(players(fx.root), pre, 'dry run wrote nothing');
 
-  const bdir = fs.mkdtempSync(join(tmpdir(), 'omw-rehearsal-migratebk-'));
+  const bdir = tmpDir('omw-rehearsal-migratebk-');
   const t0 = performance.now();
   const ap = tool('migrate-quest-facts', [...args, '--apply', '--backup-dir', bdir]);
   note('D.apply', { ms: Math.round(performance.now() - t0), out: ap.stdout.split('\n').filter((l) => /^(applied|totals|restore drill)/.test(l)) });
@@ -466,11 +467,11 @@ test('F: rollback: restore the step-A backup; and the old build on the upgraded 
 // ever boots (the tools need only world.db's stamped list; unstamped docs are read as in it). A
 // first boot whose peer brings a changed list can then no longer move a scanner key past repair.
 test('alternative order: repair + migrate before the first boot ends in the same data', { timeout: 600_000 }, async () => {
-  const dir = join(fs.mkdtempSync(join(tmpdir(), 'omw-rehearsal-alt-')), 'data');
+  const dir = join(tmpDir('omw-rehearsal-alt-'), 'data');
   fs.mkdirSync(dir);
   assert.equal(spawnSync('tar', ['xzf', archive, '-C', dir]).status, 0);
   const args = ['--data', join(dir, 'worlds', WORLD_ID), '--shared', dir, '--tables', TABLES];
-  const bk = fs.mkdtempSync(join(tmpdir(), 'omw-rehearsal-altbk-'));
+  const bk = tmpDir('omw-rehearsal-altbk-');
   for (const t of ['repair-fact-keys', 'migrate-quest-facts'] as const) {
     const r = tool(t, [...args, '--apply', '--backup-dir', bk]);
     assert.equal(r.status, 0, `${t}: ${r.stderr}`);

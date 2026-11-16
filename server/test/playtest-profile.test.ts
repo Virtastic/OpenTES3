@@ -7,6 +7,7 @@
 //
 // The file lives outside server/, so every test skips when it is absent (the peer image runs
 // this suite against a copy of server/ alone).
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -52,7 +53,7 @@ function withEnv<T>(fn: () => T): T {
 
 /** loadConfig on `toml` as the data dir's config.toml. The loader's JSON log lines are dropped. */
 function load(toml: string): Config {
-  const dir = mkdtempSync(join(tmpdir(), 'omw-playtest-profile-'));
+  const dir = tmpDir('omw-playtest-profile-');
   const write = process.stdout.write.bind(process.stdout);
   process.stdout.write = ((chunk: unknown, ...rest: unknown[]): boolean =>
     typeof chunk === 'string' && chunk.startsWith('{"ts":') ? true : write(chunk as string, ...(rest as []))) as typeof process.stdout.write;
@@ -65,7 +66,7 @@ function load(toml: string): Config {
   }
 }
 
-const tables = mkdtempSync(join(tmpdir(), 'omw-playtest-tables-'));
+const tables = tmpDir('omw-playtest-tables-');
 for (const f of PHASE_TABLE_FILES) writeFileSync(join(tables, f), JSON.stringify({ x: 'y'.repeat(100) }));
 // OT3-327: the checker also wants the content table and the tables stamp next to the phase tables.
 writeFileSync(join(tables, 'content-table.json'), JSON.stringify({ items: ['a'] }));

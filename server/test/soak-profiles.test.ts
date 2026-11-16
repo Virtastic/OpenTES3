@@ -6,6 +6,7 @@
 //
 // deploy/ lives outside server/, so the tests that read it skip when it is absent (the peer image
 // runs this suite against a copy of server/ alone).
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -22,7 +23,7 @@ const noExample = existsSync(EXAMPLE) ? false : 'deploy/config.playtest.example.
 
 /** loadConfig on `toml` as the data dir's config.toml. The loader's JSON log lines are dropped. */
 function load(toml: string): Config {
-  const dir = mkdtempSync(join(tmpdir(), 'omw-soak-profiles-'));
+  const dir = tmpDir('omw-soak-profiles-');
   const write = process.stdout.write.bind(process.stdout);
   process.stdout.write = ((chunk: unknown, ...rest: unknown[]): boolean =>
     typeof chunk === 'string' && chunk.startsWith('{"ts":') ? true : write(chunk as string, ...(rest as []))) as typeof process.stdout.write;
@@ -234,7 +235,7 @@ test('the report ends with the thresholds, one line per kind, and the verdict', 
 });
 
 test('profile.json: absent = defaults; present = its thresholds; unreadable is refused', () => {
-  const out = mkdtempSync(join(tmpdir(), 'soakprofile-'));
+  const out = tmpDir('soakprofile-');
   try {
     assert.deepEqual(readRunInfo(out), { profile: 'default', config: 'minimal', gates: GATES });
     writeFileSync(join(out, 'profile.json'), JSON.stringify(profileMeta('playtest', { base: '/x/config.toml', gates: 'simRealMin=0.9' })));

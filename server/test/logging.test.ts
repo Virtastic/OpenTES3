@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
 // The log module's two production properties: it must not write credentials down, and it must
 // not pay a syscall per line to find out how big it has got.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, existsSync, statSync } from 'node:fs';
@@ -14,7 +15,7 @@ import { log, enableFileLog, recentLogs } from '../src/log';
 // collector keeps forever. A credential that reaches log() has not been briefly visible — it
 // has been published to three places, and rotating it is the only way back.
 test('secret-looking fields are never written down', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'omw-log-'));
+  const dir = tmpDir('omw-log-');
   enableFileLog(dir);
 
   log('info', 'test.secrets', {
@@ -48,7 +49,7 @@ test('secret-looking fields are never written down', () => {
 // An EMPTY credential is not a credential, and masking it would tell an operator their token is
 // set when it is not — the opposite of what a log is for.
 test('an empty secret field is left alone, so absence still looks like absence', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'omw-log-'));
+  const dir = tmpDir('omw-log-');
   enableFileLog(dir);
   log('info', 'test.empty', { serverToken: '', smtpPass: undefined });
   const line = readFileSync(join(dir, 'logs', 'server.log'), 'utf8');
@@ -60,7 +61,7 @@ test('an empty secret field is left alone, so absence still looks like absence',
 // busy server walks thousands of times a minute, to learn something this process is the only
 // writer of. The counter replaces it — and still has to rotate at the right size.
 test('the file rotates on size without measuring itself every line', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'omw-log-'));
+  const dir = tmpDir('omw-log-');
   enableFileLog(dir);
   const path = join(dir, 'logs', 'server.log');
   // MAX_BYTES is 8 MB; a kilobyte of padding per line reaches it without a huge test.

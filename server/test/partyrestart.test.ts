@@ -6,6 +6,7 @@
 // Now the secret lives in the shared dir (loadWireSecret). Also pinned: a restart (every member
 // offline at once) and a brief leader absence never hand the lead over; past the grace it does.
 
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -43,7 +44,7 @@ function proc(store: SocialStore, secretDir: string | undefined, clock: { t: num
 }
 
 test('wire secret: minted once in the shared dir (0600), read back the same; unwritable dir falls back', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'omw-wire-'));
+  const dir = tmpDir('omw-wire-');
   try {
     const a = loadWireSecret(dir);
     const b = loadWireSecret(dir);
@@ -57,7 +58,7 @@ test('wire secret: minted once in the shared dir (0600), read back the same; unw
 });
 
 test('wire secret: worlds starting together on a fresh shared dir agree on ONE secret; a damaged file is replaced', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'omw-wire-'));
+  const dir = tmpDir('omw-wire-');
   try {
     // Separate processes released at the same instant, each minting if the file is absent.
     const mod = join(import.meta.dirname, '..', 'src', 'core', 'social.ts');
@@ -84,7 +85,7 @@ test('wire secret: worlds starting together on a fresh shared dir agree on ONE s
 });
 
 test('restart with every member online: same party, same leader, same leader wire id', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'omw-wire-'));
+  const dir = tmpDir('omw-wire-');
   const store = new SocialStore(':memory:');
   const clock = { t: 1_700_000_000_000 };
   try {
@@ -126,7 +127,7 @@ test('without a persisted secret the wire id changes per process (the s426 failu
 });
 
 test('after a restart the leader back inside the grace keeps the lead; past it the lead passes', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'omw-wire-'));
+  const dir = tmpDir('omw-wire-');
   const store = new SocialStore(':memory:');
   const clock = { t: 1_700_000_000_000 };
   try {

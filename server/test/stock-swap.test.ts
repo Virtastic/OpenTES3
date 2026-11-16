@@ -3,6 +3,7 @@
 // Replacing a stock data file (Morrowind/Tribunal/Bloodmoon .esm/.bsa) with a community copy,
 // through the mod manager. Opt-in twice (config + a tick on the mod); default behaviour unchanged.
 
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -19,7 +20,7 @@ import { modsView } from '../src/net/admin/api-mods';
 import { mwDataRoutes } from '../src/net/mwdata-routes';
 import { loadConfig } from '../src/config';
 
-const tmp = (): string => mkdtempSync(join(tmpdir(), 'swap-'));
+const tmp = (): string => tmpDir('swap-');
 const sha = (s: string): string => createHash('sha256').update(s).digest('hex');
 const mod = (over: Partial<InstalledMod> & { slug: string }): InstalledMod => ({
   name: over.slug, archive: '', source: '', installedAt: '', enabled: true,

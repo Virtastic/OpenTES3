@@ -3,6 +3,7 @@
 // OT3-503 (peer cluster Stage 4, OFF by default): layers. The shared lease table, layer
 // placement, the gateway routing an account to a layer, and two world processes (in-process
 // here) on one shared store keeping an account in the layer it plays in.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -19,7 +20,7 @@ import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
 import { loadConfig } from '../src/config';
 
-const tmp = (p: string): string => mkdtempSync(join(tmpdir(), p));
+const tmp = (p: string): string => tmpDir(p);
 const ON: LayerSettings = { ...LAYER_DEFAULTS, enabled: true, maxLayers: 3, softCap: 2, hardCap: 3 };
 
 test('layers: off by default, and the settings refuse nonsense', () => {

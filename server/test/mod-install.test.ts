@@ -7,6 +7,7 @@
 // inside the zip, and a half-extracted mod left behind after a failure would each be a real
 // problem rather than an inconvenience.
 
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -22,7 +23,7 @@ import { resolveMods } from '../src/modlib/index';
 import { startServer } from '../src/server';
 import { tmpDataDir } from './helpers';
 
-const tmp = (): string => mkdtempSync(join(tmpdir(), 'inst-'));
+const tmp = (): string => tmpDir('inst-');
 
 /** A real zip, in memory. */
 function buildZip(files: { name: string; data: string }[]): Buffer {

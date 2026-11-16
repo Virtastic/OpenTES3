@@ -3,6 +3,7 @@
 // Tier detection. The property that matters most is that an EMPTY folder is tier 1 (full
 // multiplayer, client-simulated NPCs) and never "multiplayer off" — breaking that would take
 // the feature away from every self-hoster who cannot put Morrowind on a server.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
@@ -12,7 +13,7 @@ import { createHash } from 'node:crypto';
 import { detectGameData, buildPeerCfg, buildPeerSettings, gameDataDir, hashContentFiles } from '../src/core/gamedata';
 
 function dirWith(files: string[]): string {
-  const d = mkdtempSync(join(tmpdir(), 'omw-gd-'));
+  const d = tmpDir('omw-gd-');
   for (const f of files) writeFileSync(join(d, f), 'x');
   return d;
 }
@@ -31,7 +32,7 @@ test('an absent folder is tier 1, not an error', () => {
 });
 
 test('an empty folder is tier 1 and says so plainly', () => {
-  const r = detectGameData(mkdtempSync(join(tmpdir(), 'omw-gd-')));
+  const r = detectGameData(tmpDir('omw-gd-'));
   assert.equal(r.ok, false);
   assert.match(r.reason, /empty/);
 });
@@ -135,7 +136,7 @@ test('gameDataDir is the conventional path under the data dir', () => {
 });
 
 test('a non-directory path is handled, not thrown on', () => {
-  const d = mkdtempSync(join(tmpdir(), 'omw-gd-'));
+  const d = tmpDir('omw-gd-');
   const f = join(d, 'afile');
   writeFileSync(f, 'x');
   const r = detectGameData(f);

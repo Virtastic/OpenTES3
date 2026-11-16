@@ -4,6 +4,7 @@
 // single-player probe in deploy/mp-health.py, against a local site built from the server's own
 // client routes, healthy and broken in each way a gate must catch. Plus the deploy scripts'
 // wiring: where the gates sit, and that rollback is untouched.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawnSync } from 'node:child_process';
@@ -27,7 +28,7 @@ const SIGNIN = '<!doctype html><div id="options">Sign in</div>';
 interface Opts { immutableScripts?: boolean; gateway?: 'up' | 'down' | 'sp-off'; wasmType?: string; mwdata?: boolean; noBr?: boolean; root?: string; nomwRedirect?: boolean }
 
 function site(o: Opts): string {
-  const dir = join(mkdtempSync(join(tmpdir(), 'sp-gate-')), 'play');
+  const dir = join(tmpDir('sp-gate-'), 'play');
   mkdirSync(join(dir, 'e', HASH), { recursive: true });
   writeFileSync(join(dir, 'index.html'), `<!doctype html><script>var __ENGINE_VER = "${HASH}";</script>game`);
   writeFileSync(join(dir, 'launcher.html'), o.root ?? CHOOSER);
@@ -114,20 +115,20 @@ const pySkip = !existsSync(HEALTH) ? 'deploy/ is not in this image' : !have('pyt
 test('mp-health.py --probe reports single player and multiplayer separately', { skip: pySkip }, async () => {
   const down = await serve({ gateway: 'down' });
   try {
-    const r = await run('python3', ['-I', HEALTH, '--probe', down.base, '--data', mkdtempSync(join(tmpdir(), 'nologs-'))]);
+    const r = await run('python3', ['-I', HEALTH, '--probe', down.base, '--data', tmpDir('nologs-')]);
     assert.match(r.out, /multiplayer DOWN, single player UP/, r.out);
     assert.match(r.out, /\/worlds answered 502/);
     assert.equal(r.code, 1, 'something is down');
   } finally { await down.stop(); }
   const up = await serve({ gateway: 'up' });
   try {
-    const r = await run('python3', ['-I', HEALTH, '--probe', up.base, '--data', mkdtempSync(join(tmpdir(), 'nologs-'))]);
+    const r = await run('python3', ['-I', HEALTH, '--probe', up.base, '--data', tmpDir('nologs-')]);
     assert.match(r.out, /multiplayer UP, single player UP/, r.out);
     assert.equal(r.code, 0);
   } finally { await up.stop(); }
   const broken = await serve({ gateway: 'up', mwdata: true, wasmType: 'text/plain' });
   try {
-    const r = await run('python3', ['-I', HEALTH, '--probe', broken.base, '--data', mkdtempSync(join(tmpdir(), 'nologs-'))]);
+    const r = await run('python3', ['-I', HEALTH, '--probe', broken.base, '--data', tmpDir('nologs-')]);
     assert.match(r.out, /multiplayer UP, single player DOWN/, r.out);
     assert.match(r.out, /openmw\.wasm content-type/);
     assert.match(r.out, /served to an anonymous visitor/);

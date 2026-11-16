@@ -3,6 +3,7 @@
 // The shared dir (accounts, identities, locker, players) is opened by the front door AND by
 // every world process at once, so the persistence layer's multi-process behaviour is a real
 // requirement, not a theoretical one. These tests pin the two things that make it work.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
@@ -15,7 +16,7 @@ import { openDb } from '../src/persist/sqlite';
 const here = fileURLToPath(new URL('.', import.meta.url));
 
 test('pragmas are ordered so a concurrent opener cannot fail outright', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'omw-sqlite-'));
+  const dir = tmpDir('omw-sqlite-');
   const db = openDb(join(dir, 'x.db'));
   // busy_timeout must be in place BEFORE journal_mode=WAL, which takes a brief EXCLUSIVE
   // lock: a connection that reaches that statement with no timeout set dies with "database
@@ -27,7 +28,7 @@ test('pragmas are ordered so a concurrent opener cannot fail outright', () => {
 });
 
 test('two processes writing the same shared DB both land every row', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'omw-sqlite-'));
+  const dir = tmpDir('omw-sqlite-');
   const child = join(here, 'fixtures', 'concurrent-writer.mjs');
   const run = (tag: string) =>
     new Promise<number>((resolve, reject) => {

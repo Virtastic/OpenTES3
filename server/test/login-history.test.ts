@@ -1,4 +1,5 @@
 // OT3-186: login history records, finds shared addresses, and prunes past retention.
+import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
@@ -7,7 +8,7 @@ import { join } from 'node:path';
 import { LoginLog, LOGIN_RETENTION_MS } from '../src/core/admin-audit';
 
 test('login history: recent, shared address, retention', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'logins-'));
+  const dir = tmpDir('logins-');
   const log = new LoginLog(dir);
   const now = Date.now();
   log.record('Main', 'Hero', '10.0.0.1', now - LOGIN_RETENTION_MS - 1); // stale; pruned by the next write

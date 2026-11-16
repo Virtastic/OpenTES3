@@ -3,6 +3,7 @@
 // OT3-322: deploy/ops/check-offbox-backup.sh takes the newest object name from the bucket listing
 // and substitutes it into FETCH_CMD, which it evals. A name carrying shell syntax (written by
 // whoever holds the bucket's write credentials) must not run on the checking machine.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -13,7 +14,7 @@ import { join } from 'node:path';
 const script = join(process.cwd(), '..', 'deploy', 'ops', 'check-offbox-backup.sh');
 
 function run(listing: string, fetchCmd: string) {
-  const dir = mkdtempSync(join(tmpdir(), 'offbox-'));
+  const dir = tmpDir('offbox-');
   const list = join(dir, 'listing.txt');
   writeFileSync(list, listing);
   const r = spawnSync('bash', [script], {

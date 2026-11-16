@@ -5,6 +5,7 @@
 // flushing one doc last-writer-wins -- an inventory from one under a position from the
 // other. The shared presence row is the arbiter: the world that sees another world's newer
 // row for a player it holds drops that session on its next heartbeat.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
@@ -15,7 +16,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { TestClient, tmpDataDir } from './helpers';
 
 test('opening the character in a second world drops the session in the first', async (t) => {
-  const sharedDir = mkdtempSync(join(tmpdir(), 'omw-shared-'));
+  const sharedDir = tmpDir('omw-shared-');
   const opts = { requireGameData: false, port: 0, host: '127.0.0.1', sharedDir, presenceMs: 300,
     configOverride: { login: { allowHarnessAuth: true } } as never };
   const a = await startServer({ ...opts, dataDir: tmpDataDir(), worldId: 'world-a' });
@@ -43,7 +44,7 @@ test('opening the character in a second world drops the session in the first', a
 // Backlog 334: the presence row carries the CHARACTER. Two characters of one account in two
 // worlds are two players; neither world's heartbeat kicks the other's session.
 test('two characters of one account in two worlds are not a duplicate', async (t) => {
-  const sharedDir = mkdtempSync(join(tmpdir(), 'omw-shared-'));
+  const sharedDir = tmpDir('omw-shared-');
   const opts = { requireGameData: false, port: 0, host: '127.0.0.1', sharedDir, presenceMs: 300,
     configOverride: { login: { allowHarnessAuth: true } } as never };
   const a = await startServer({ ...opts, dataDir: tmpDataDir(), worldId: 'world-a' });
@@ -78,7 +79,7 @@ test('two characters of one account in two worlds are not a duplicate', async (t
 // roster against the shared list on its heartbeat.
 test('an account banned in one world is dropped from another within a heartbeat', async (t) => {
   const { BanStore } = await import('../src/persist/banstore');
-  const sharedDir = mkdtempSync(join(tmpdir(), 'omw-shared-'));
+  const sharedDir = tmpDir('omw-shared-');
   const opts = { requireGameData: false, port: 0, host: '127.0.0.1', sharedDir, presenceMs: 300,
     configOverride: { login: { allowHarnessAuth: true } } as never };
   const b = await startServer({ ...opts, dataDir: tmpDataDir(), worldId: 'world-b' });

@@ -1,6 +1,7 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
 // F3: the world directory. Driven over real HTTP against a fake-spawned supervisor.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -18,14 +19,14 @@ class FakeChild extends EventEmitter {
 }
 
 async function harness(maxWorlds = 5, sim?: { state: string; unsimulatedSec: number }) {
-  const wdir = mkdtempSync(join(tmpdir(), 'omw-dir-'));
+  const wdir = tmpDir('omw-dir-');
   const worlds = new WorldSupervisor({
     settings: {
       worldsDir: wdir, gatewayPort: 8080,
       serverEntry: '/fake/server.mjs', nodeBin: '/fake/node',
       basePort: 42000, maxWorlds, startTimeoutMs: 1000,
       restartBackoffMs: 1000,
-      sharedDir: mkdtempSync(join(tmpdir(), 'omw-shared-')),
+      sharedDir: tmpDir('omw-shared-'),
     },
     spawner: () => new FakeChild() as unknown as ChildProcess,
     fetchStatus: async (port) => ({ playerCount: 0, connectedCount: 0, maxPlayers: 32, name: `w${port}`, ...(sim ? { sim } : {}) }),
@@ -165,7 +166,7 @@ test('directory: the harness session route does not exist unless it was wired', 
 });
 
 test('the multiplayer server hands out the game files the operator uploaded', async () => {
-  const shared = mkdtempSync(join(tmpdir(), 'omw-mwdata-'));
+  const shared = tmpDir('omw-mwdata-');
   mkdirSync(join(shared, 'gamedata'), { recursive: true });
   writeFileSync(join(shared, 'gamedata', 'Morrowind.esm'), 'x'.repeat(64));
   let delivery = 'serve';

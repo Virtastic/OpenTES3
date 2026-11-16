@@ -4,6 +4,7 @@
 // resolveTarget) with the outrank rule, online AND offline; every exit writes an explicit audit
 // outcome (ok | refused | error) with why, the target's key and name at the time, the args and
 // the reason; names with a space, a quote and a non-ASCII letter work.
+import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
@@ -26,7 +27,7 @@ const ACCOUNTS: Record<string, Acct> = {
 const DOCS = new Set(['boss#1', 'own#1', 'pleb#1', 'orph#1']); // orph#1: its account was erased
 
 function setup(opts: { online?: string[]; allow?: boolean; editThrows?: boolean } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'staff-outrank-'));
+  const dir = tmpDir('staff-outrank-');
   const audit = new AdminAudit(dir);
   const fx = { edits: [] as string[], disconnects: [] as string[], sent: [] as string[], bans: [] as string[], mutes: [] as string[],
     restores: [] as string[], renames: [] as string[], cleared: [] as string[] };
@@ -235,7 +236,7 @@ test('every action records actor, target key AND name at the time, args, reason,
 });
 
 test('migration 002: old rows stay readable, vetoed/failed map to refused/error', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'audit-mig-'));
+  const dir = tmpDir('audit-mig-');
   const db = new DatabaseSync(join(dir, 'admin_audit.db'));
   db.exec(`CREATE TABLE schema_migrations (name TEXT PRIMARY KEY, appliedAt TEXT NOT NULL DEFAULT '');
     INSERT INTO schema_migrations (name) VALUES ('001-admin-audit');

@@ -4,6 +4,7 @@
 // lines, the conflict and missing-master reports) so moving the logic into src/modlib/ (OT3-293)
 // cannot change a byte of it. Written against the pre-refactor code and kept green after.
 
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -70,7 +71,7 @@ test('characterisation: peer cfg lines', () => {
 });
 
 test('characterisation: conflicts and missing masters', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'modchar-'));
+  const dir = tmpDir('modchar-');
   mkdirSync(join(dir, MOD_META));
   const lists: Record<string, string[]> = {
     tr: ['Meshes/A.nif', 'Textures/B.dds', 'TR_Mainland.esm'],

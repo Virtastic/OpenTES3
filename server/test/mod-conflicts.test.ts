@@ -7,6 +7,7 @@
 // so the job is to make that decision VISIBLE. A missing master is not survivable: the engine
 // aborts at startup, which reaches the player as a black screen with nothing written anywhere.
 
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -17,7 +18,7 @@ import { computeConflicts, missingMasters, MOD_META } from '../src/core/mod-conf
 import { readMasters } from '../src/core/esm';
 import { emptyDoc, type InstalledMod } from '../src/core/mods';
 
-const tmp = (): string => mkdtempSync(join(tmpdir(), 'confl-'));
+const tmp = (): string => tmpDir('confl-');
 
 const mod = (slug: string, over: Partial<InstalledMod> = {}): InstalledMod => ({
   slug, name: slug, archive: '', source: '', installedAt: '', enabled: true,

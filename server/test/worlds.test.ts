@@ -3,6 +3,7 @@
 // F3: the world supervisor. Fake spawner + injected clock + injected status fetcher, so the
 // lifecycle (cap, idle reap, public-never-reaped, crash backoff) is asserted directly rather
 // than by booting real world processes and waiting minutes.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -26,7 +27,7 @@ const tick = () => new Promise((r) => setImmediate(r));
 
 function harness(over: Partial<WorldSettings> = {}, deps: Partial<WorldDeps> = {}) {
   const settings: WorldSettings = {
-    worldsDir: mkdtempSync(join(tmpdir(), 'omw-worlds-')),
+    worldsDir: tmpDir('omw-worlds-'),
     gatewayPort: 8080,
     serverEntry: '/fake/server.mjs',
     nodeBin: '/fake/node',
@@ -34,7 +35,7 @@ function harness(over: Partial<WorldSettings> = {}, deps: Partial<WorldDeps> = {
     maxWorlds: 3,
     startTimeoutMs: 60_000,
     restartBackoffMs: 15_000,
-    sharedDir: mkdtempSync(join(tmpdir(), 'omw-shared-')),
+    sharedDir: tmpDir('omw-shared-'),
     ...over,
   };
   const spawned: { id: string; args: string[]; child: FakeChild }[] = [];
@@ -116,10 +117,10 @@ test('worlds: a world that stops answering /status is reported down, not silentl
   const { sup } = harness();
   const dead = new WorldSupervisor({
     settings: {
-      worldsDir: mkdtempSync(join(tmpdir(), 'omw-worlds-')), serverEntry: '/f', nodeBin: '/n', gatewayPort: 8080,
+      worldsDir: tmpDir('omw-worlds-'), serverEntry: '/f', nodeBin: '/n', gatewayPort: 8080,
       basePort: 41000, maxWorlds: 2, startTimeoutMs: 1000,
       restartBackoffMs: 1000,
-      sharedDir: mkdtempSync(join(tmpdir(), 'omw-shared-')),
+      sharedDir: tmpDir('omw-shared-'),
     },
     spawner: () => new FakeChild() as unknown as ChildProcess,
     fetchStatus: async () => null, // wedged / not up
@@ -289,7 +290,7 @@ test('rolling restart: a player redialling the instant the old world exits is th
 
 test('rolling restart: a world that will not come back HALTS the rollout', async () => {
   // One broken world must not become a full outage by restarting everything behind it.
-  const worldsDir = mkdtempSync(join(tmpdir(), 'omw-worlds-'));
+  const worldsDir = tmpDir('omw-worlds-');
   const spawned: { id: string; args: string[]; child: FakeChild }[] = [];
   const clock = 1_000_000;
   const dead = new Set<string>();
@@ -297,7 +298,7 @@ test('rolling restart: a world that will not come back HALTS the rollout', async
     settings: {
       worldsDir, serverEntry: '/f', nodeBin: '/n', gatewayPort: 8080, basePort: 43000, maxWorlds: 5,
       startTimeoutMs: 1_000, restartBackoffMs: 100,
-      sharedDir: mkdtempSync(join(tmpdir(), 'omw-shared-')),
+      sharedDir: tmpDir('omw-shared-'),
     },
     now: () => clock,
     spawner: (id, args) => {
@@ -395,9 +396,9 @@ test('worlds: SIGUSR1 is relayed to every world and allExited waits for the last
   }
   const children: LiveChild[] = [];
   const settings: WorldSettings = {
-    worldsDir: mkdtempSync(join(tmpdir(), 'omw-worlds-')), gatewayPort: 8080, serverEntry: '/fake/server.mjs',
+    worldsDir: tmpDir('omw-worlds-'), gatewayPort: 8080, serverEntry: '/fake/server.mjs',
     nodeBin: '/fake/node', basePort: 41000, maxWorlds: 3, startTimeoutMs: 60_000,
-    restartBackoffMs: 15_000, sharedDir: mkdtempSync(join(tmpdir(), 'omw-shared-')),
+    restartBackoffMs: 15_000, sharedDir: tmpDir('omw-shared-'),
   };
   const sup = new WorldSupervisor({
     settings,

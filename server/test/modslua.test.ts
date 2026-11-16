@@ -1,4 +1,5 @@
 // OT3-278: [mods] allowLua (default true = today's behaviour) leaves mods' .omwscripts out when false.
+import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveMods, setAllowLuaMods, type ModDoc } from '../src/core/mods';
@@ -14,7 +15,7 @@ const doc = {
 } as unknown as ModDoc;
 
 test('allowLua: default true keeps .omwscripts; false drops them', () => {
-  assert.equal(loadConfig(mkdtempSync(join(tmpdir(), 'lua-cfg-'))).mods.allowLua, true);
+  assert.equal(loadConfig(tmpDir('lua-cfg-')).mods.allowLua, true);
   assert.ok(resolveMods(doc).content.includes('m.omwscripts'));
   setAllowLuaMods(false);
   try {

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
 // OT3-282: the server ships the script-class table (phase-tables/script-classes.json) to every
 // engine at join, first, when [sharing] scriptClasses is on.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -22,22 +23,22 @@ const SCAN = {
 };
 
 function phaseDir(table: unknown = SCAN): string {
-  const dir = mkdtempSync(join(tmpdir(), 'pt-'));
+  const dir = tmpDir('pt-');
   writeFileSync(join(dir, 'script-classes.json'), JSON.stringify(table));
   return dir;
 }
 
 test('the loader reduces script-classes.json to three lowercased id lists', async () => {
-  const t = await ContentTable.load(mkdtempSync(join(tmpdir(), 'ct-')), phaseDir());
+  const t = await ContentTable.load(tmpDir('ct-'), phaseDir());
   assert.deepEqual(t.scriptClasses, { world: ['doorlock'], client: ['sleepers'], both: ['main'] });
 });
 
 test('no script-classes.json (or one with no run fields): no table', async () => {
-  const none = await ContentTable.load(mkdtempSync(join(tmpdir(), 'ct-')), mkdtempSync(join(tmpdir(), 'pt-')));
+  const none = await ContentTable.load(tmpDir('ct-'), tmpDir('pt-'));
   assert.equal(none.scriptClasses, undefined);
-  const noPhase = await ContentTable.load(mkdtempSync(join(tmpdir(), 'ct-')));
+  const noPhase = await ContentTable.load(tmpDir('ct-'));
   assert.equal(noPhase.scriptClasses, undefined);
-  const old = await ContentTable.load(mkdtempSync(join(tmpdir(), 'ct-')), phaseDir({ a: { classes: ['global'] } }));
+  const old = await ContentTable.load(tmpDir('ct-'), phaseDir({ a: { classes: ['global'] } }));
   assert.equal(old.scriptClasses, undefined);
 });
 
@@ -60,7 +61,7 @@ test('a table past one frame is sent in parts, every id once, each frame inside 
 
 async function boot(t: { after(fn: () => unknown): void }, on: boolean, dir: string | undefined) {
   const prev = process.env.OMW_PHASE_TABLES;
-  process.env.OMW_PHASE_TABLES = dir ?? mkdtempSync(join(tmpdir(), 'pt-empty-'));
+  process.env.OMW_PHASE_TABLES = dir ?? tmpDir('pt-empty-');
   try {
     const server = await startServer({
       requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',

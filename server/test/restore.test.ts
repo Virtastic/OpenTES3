@@ -1,4 +1,5 @@
 // OT3-184: per-character snapshots and point-in-time restore.
+import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
@@ -12,7 +13,7 @@ import type { Player } from '../src/core/players';
 const MIN = 60_000;
 
 test('restore puts one character back to a snapshot and leaves everyone else alone', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'restore-'));
+  const dir = tmpDir('restore-');
   const store = new PlayerStore(dir);
   let t = 1_000_000_000_000;
   store.now = () => t;
@@ -40,7 +41,7 @@ test('restore puts one character back to a snapshot and leaves everyone else alo
 });
 
 test('/restore disconnects the target first, restores, and writes an audit row', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'restore-admin-'));
+  const dir = tmpDir('restore-admin-');
   const order: string[] = [];
   const bob = { id: 2, name: 'Bob', accountKey: 'bob', charId: 'bob#1', rank: 0,
     peer: { disconnect: () => order.push('disconnect') } } as unknown as Player;

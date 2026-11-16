@@ -5,6 +5,7 @@
 // counts (never name+size), the server hashes what actually landed rather than trusting the
 // claim, and the hosted files are refused to anybody without verified ownership.
 
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -170,7 +171,7 @@ test('esm: dropping a hash from the accepted set revokes ownership built on it',
 
 test('esm: hosted files go only to a verified owner, never cached by a shared cache', async () => {
   const { locker, storage } = await mk();
-  const dir = mkdtempSync(join(tmpdir(), 'mwdata-esm-'));
+  const dir = tmpDir('mwdata-esm-');
   writeFileSync(join(dir, 'Morrowind.esm'), 'ABCDEFGHIJ');
   const sessions = { resolve: (t: string) => ({ 'tok-alice': 'alice', 'tok-bob': 'bob' } as Record<string, string>)[t] };
   const gate = esmOwnerGate(locker, sessions);

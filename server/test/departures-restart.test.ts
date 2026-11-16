@@ -4,6 +4,7 @@
 // window to give a stack away and declare the old pack back in the next process unseen. The
 // live entries now cross a graceful restart: once, inside the window, never replayed.
 
+import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -15,7 +16,7 @@ import type { Player } from '../src/core/players';
 const pl = (charId: string): Player => ({ id: 1, name: 'N', charId, accountKey: 'acct' } as unknown as Player);
 
 test('a departure survives a graceful restart and the redeclare is judged in the next process', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'depart-'));
+  const dir = tmpDir('depart-');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'departures.json');
   const now = 1_000_000_000_000;
@@ -37,7 +38,7 @@ test('a departure survives a graceful restart and the redeclare is judged in the
 });
 
 test('without the file (the old behaviour) the next process cannot see it; garbage loads nothing', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'depart-'));
+  const dir = tmpDir('depart-');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'departures.json');
   const now = 1_000_000_000_000;
@@ -55,7 +56,7 @@ test('without the file (the old behaviour) the next process cannot see it; garba
 });
 
 test('an empty ledger writes no file and removes a stale one', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'depart-'));
+  const dir = tmpDir('depart-');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'departures.json');
   writeFileSync(file, '{}');
@@ -101,7 +102,7 @@ test('after a crash the departures are rebuilt from the trade ledger rows of the
 });
 
 test('the server\'s close keeps an empty file: a clean stop with nothing outstanding is not a crash', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'depart-'));
+  const dir = tmpDir('depart-');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'departures.json');
   assert.equal(new Departures().save(file, 1_000_000_000_000, true), 0);

@@ -5,6 +5,7 @@
 // (quests.takeDroppedTalk) was memory only, so the replay was refused and the disposition the talk
 // earned was lost on every deploy. The live notes now cross a graceful restart: once, in the window.
 
+import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -22,7 +23,7 @@ const talking = (q: Quests, refKey: string, playerId: number): void => {
 };
 
 test('a talk the shutdown cut is admitted once by the next process, inside the window', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'droptalk-'));
+  const dir = tmpDir('droptalk-');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'dropped-talks.json');
   const now = 1_000_000_000_000;
@@ -43,7 +44,7 @@ test('a talk the shutdown cut is admitted once by the next process, inside the w
 });
 
 test('an expired note is neither saved nor loaded; garbage loads nothing; none writes no file', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'droptalk-'));
+  const dir = tmpDir('droptalk-');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'dropped-talks.json');
   const now = 1_000_000_000_000;

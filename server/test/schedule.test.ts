@@ -1,4 +1,5 @@
 // OT3-190: a scheduled broadcast fires on time, survives a restart, and can be cancelled.
+import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
@@ -7,7 +8,7 @@ import { join } from 'node:path';
 import { Schedule, type ScheduledKind } from '../src/core/schedule';
 
 test('schedule: fires when due, persists, cancels', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'sched-'));
+  const dir = tmpDir('sched-');
   const fired: [ScheduledKind, string][] = [];
   const fire = (k: ScheduledKind, t: string) => { fired.push([k, t]); };
   const now = Date.now();

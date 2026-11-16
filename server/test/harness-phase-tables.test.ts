@@ -4,6 +4,7 @@
 // ci/jenkins/run-harness.sh defaults HARNESS_PHASE_TABLES=auto when play/mwdata/Morrowind.esm
 // exists; an explicit value (a directory, or off/0/none/"" to drop them) wins. The default block
 // is cut out of the script and run with bash in a scratch dir, so the test needs no docker.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -24,7 +25,7 @@ function block(): string {
 }
 
 function run(retail: boolean, value?: string): string {
-  const dir = mkdtempSync(join(tmpdir(), 'omw-harness-tables-'));
+  const dir = tmpDir('omw-harness-tables-');
   try {
     mkdirSync(join(dir, 'play', 'mwdata'), { recursive: true });
     if (retail) writeFileSync(join(dir, 'play', 'mwdata', 'Morrowind.esm'), 'x');

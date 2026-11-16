@@ -5,6 +5,7 @@
 // member the OT3-90 rule credits) keeps it; a bystander's is observed or, under enforce, refused.
 // The peer's unattributed copy goes to the killer, never to every holder of the quest.
 
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Quests } from '../src/core/quests';
@@ -426,11 +427,11 @@ test('content table: global-defaults.json is read when the table set has it', as
   const { mkdtempSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
-  const dir = mkdtempSync(join(tmpdir(), 'gd-'));
+  const dir = tmpDir('gd-');
   writeFileSync(join(dir, 'global-defaults.json'), JSON.stringify({ RatsKilled: 0, countdown: 7, broken: 'x' }));
   const ct = await ContentTable.load(tmpDataDir(), dir);
   assert.equal(ct.globalDefaults?.get('ratskilled'), 0);
   assert.equal(ct.globalDefaults?.get('countdown'), 7);
   assert.equal(ct.globalDefaults?.has('broken'), false);
-  assert.equal((await ContentTable.load(tmpDataDir(), mkdtempSync(join(tmpdir(), 'gd-')))).globalDefaults, undefined, 'no file: no table');
+  assert.equal((await ContentTable.load(tmpDataDir(), tmpDir('gd-'))).globalDefaults, undefined, 'no file: no table');
 });

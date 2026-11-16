@@ -5,6 +5,7 @@
 // Two holes it had: an empty hash passed unconditionally (so anything opted out of "refuse" by
 // declining to identify itself), and the canonical build was adopted from whichever client
 // arrived first (so on an empty server an attacker defines the standard everyone else fails).
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EngineGate } from '../src/core/manifest';
@@ -151,7 +152,7 @@ test('pin: OMW_ENGINE_PIN overrides the config file, so the deploy can set it', 
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
 
-  const dir = mkdtempSync(join(tmpdir(), 'omw-pin-'));
+  const dir = tmpDir('omw-pin-');
   writeFileSync(join(dir, 'config.toml'), '[engine]\npin = "aaaaaaaaaaaa"\n');
 
   const before = process.env.OMW_ENGINE_PIN;

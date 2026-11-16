@@ -4,6 +4,7 @@
 // container and ships from the host, because the peer image has no rclone. A stub `docker` on
 // PATH stands in for both the container and the rclone image.
 // deploy/ is outside server/, so this skips in the peer image build.
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
@@ -15,7 +16,7 @@ const script = join(import.meta.dirname, '..', '..', 'deploy', 'ops', 'offbox-ba
 const skip = !existsSync(script) && 'deploy/ absent';
 
 function run(backupLine: string, withErasures: boolean): { code: number | null; out: string; calls: string[] } {
-  const dir = mkdtempSync(join(tmpdir(), 'offbox-'));
+  const dir = tmpDir('offbox-');
   try {
     const log = join(dir, 'calls');
     const data = join(dir, 'data');
