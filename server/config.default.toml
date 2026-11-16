@@ -1193,9 +1193,10 @@ ringMargin = 0
 # BUSY: a world entry into a cell no peer holds is refused with the transient SERVER_FULL (the
 # client redials on its own: a queue), an entry into a held cell (a reconnect, joining friends)
 # always gets in, staff always get in, and nobody already in the world is touched. Busy clears
-# at 90 % of the cell budget and sim/real >= the floor + 0.05. With [simPeer.cluster] an entry
-# is refused only when every slot is busy. 0 = off (default). omwmp_sim_busy_refused_total{why},
-# log sim.busy_refused (at most once a minute).
+# at 90 % of the cell budget and sim/real >= the floor + 0.05. With [simPeer.cluster] the budget
+# is per slot: a patch no slot owns yet goes to a slot that is not busy (refused only when every
+# slot is busy), a patch already assigned is judged by its own slot. 0 = off (default).
+# omwmp_sim_busy_refused_total{why}, log sim.busy_refused (at most once a minute).
 admitHeldCellsPerPeer = 0
 admitMinSimReal = 0
 idleReapMs = 120000               # shut down a peer whose region has had no players this long
@@ -1279,17 +1280,18 @@ alertAfterRecoveringSec = 600
 #
 # CLUSTERS (OT3-501, peer cluster Stage 2): instead of hand-cut regions, `peers` interchangeable
 # peer slots (c0, c1, ...) own square patches of `clusterCells` x `clusterCells` exterior cells
-# (each with the interiors whose door is in it), assigned by load. A cluster with players in it is
+# (each with the interiors whose door is in it), assigned by load. A cluster with held cells is
 # handed between peers live: the new peer loads its cells (SimPrepare -> CellsLoaded, at most
 # loadTimeoutMs), the old one sends a fresh snapshot (SimFreeze, at most snapshotTimeoutMs), then
-# authority moves with a new epoch and no client ever sees the cell unheld. An empty cluster moves
-# at once. A slot whose peer is gone for failoverGraceSec has its clusters taken by the live ones
+# authority moves with a new epoch and no client ever sees the cell unheld. A cluster with no held
+# cell moves at once. A slot whose peer is gone for failoverGraceSec has its clusters taken by the live ones
 # (from the last snapshot, <= 5 s old); `spares` warm spares are promoted into a dead slot first.
 # Every `rebalanceSec`, if the busiest peer scores over `imbalance` x the idlest (and by
 # minMoveScore; score = held cells + 2 per player, scaled up by a measured sim/real under 1), the
 # cluster that best halves the gap moves; a moved cluster stays put for moveCooldownSec. A cluster
 # unused for forgetSec is forgotten and placed afresh. Every slot's peer runs (~0.5 GB each).
-# OFF by default; not together with [[simPeer.regions]]. Proven by bots/run-playtest-soak.sh --stage2.
+# OFF by default; not together with [[simPeer.regions]]. How to size it, turn it on and off, what
+# to watch and the soak that validates it: docs/PEER-CLUSTER-RUNBOOK.md (not yet run on a real engine).
 # [simPeer.cluster]
 # enabled = false
 # peers = 4
