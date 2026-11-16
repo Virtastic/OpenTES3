@@ -67,6 +67,17 @@ path.
   (see above). Each agent edits code, runs single test files, and runs the Lua runner.
 - **Merge back with `git cherry-pick`** onto `OpenTES3` from the coordinating session. The
   coordinator is the only one who bakes and sweeps.
+- **Sweeps run from a worktree pinned to the commit the images were baked from:**
+  ```
+  git worktree add --detach .claude/worktrees/sweep-<sha> <sha>
+  ln -s <repo>/play/mwdata <worktree>/play/mwdata
+  ```
+  Then run with `SRC=HOST_SRC=<that worktree>`, and do not symlink `node_modules` (the harness
+  container mounts only the worktree).
+  - The harness refuses to start when the peer image's mp scripts differ from the checkout. So
+    cherry-picking into the main checkout after a bake fails every scenario in under a second
+    (2026-11-16).
+  - The pinned worktree lets integration continue while the sweep runs.
 - **Sweeps.** Triage sweeps run with `HARNESS_LANES=4` to `6`. The OT3-407 *gate* run is the
   exception: it stays at `HARNESS_LANES=1 HARNESS_RETRY=0` on an otherwise idle machine, because
   software rendering makes timing assertions load-sensitive.
