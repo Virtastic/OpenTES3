@@ -34,7 +34,7 @@ import { Atomic } from './persist/atomic';
 import { LeaseStore } from './persist/leasestore';
 import { LayerGuard } from './core/layerguard';
 import { LayerRelay, type RelayMail } from './persist/layerrelay';
-import { layerIndex, layerId } from './gateway/layers';
+import { layerIndex, layerId, layerCores } from './gateway/layers';
 
 /** OT3-503: what started a layer handoff (log field; the metrics label in slice 6). */
 export type LayerTrigger = 'party' | 'operator' | 'gateway' | 'drain' | 'api';
@@ -302,6 +302,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     accountOfChar: (charId) => roster.activeForChar(charId)?.accountKey ?? accounts.characterOwner(charId)?.key,
   }) : undefined;
   if (layerGuard) {
+    // OT3-503 slice 5: this layer's share of [simPeer] cpuCores (every layer process reads the
+    // same list; unsplit, N layers would pin their peers onto the same cores).
+    const split = layerCores(config.simPeer.cpuCores, layerIndex(worldId) ?? 0, config.gateway.layers!.maxLayers);
+    if (split !== undefined) config.simPeer.cpuCores = split;
     playerStore.setWriteFence((charId) => layerGuard.mayWrite(charId));
     log('info', 'layers.world_guard', { layer: worldId, leaseSec: config.gateway.layers!.leaseSec });
   }
@@ -1475,8 +1479,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       if (chatCtx.isMuted?.(t.acct, player.accountKey) !== true) {
         try {
           layerRelay.post(layer, 'whisper', { toAcct: t.acct, from: player.name, fromAcct: player.accountKey, text: line });
+          metrics.layerRelay.inc({ kind: 'whisper', dir: 'sent' });
         } catch (err) { log('warn', 'layers.relay_post_failed', { kind: 'whisper', error: String(err) }); }
-      }
+      } else metrics.layerRelay.inc({ kind: 'whisper', dir: 'dropped' });
       return t.name;
     };
     chatCtx.relayParty = (player, msg, members) => {
@@ -1489,6 +1494,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       for (const [layer, accts] of byLayer) {
         try {
           layerRelay.post(layer, 'party', { accounts: accts, from: player.name, fromAcct: player.accountKey, text: msg.text });
+          metrics.layerRelay.inc({ kind: 'party', dir: 'sent' });
         } catch (err) { log('warn', 'layers.relay_post_failed', { kind: 'party', error: String(err) }); }
       }
     };
@@ -1503,16 +1509,20 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       const p = typeof acct === 'string' ? roster.activeForAccount(acct) : undefined;
       return p?.inWorld && chatCtx.isMuted?.(p.accountKey, fromAcct) !== true ? p : undefined;
     };
+    const count = (dir: 'delivered' | 'dropped'): void => metrics.layerRelay.inc({ kind: mail.kind, dir });
     if (mail.kind === 'whisper') {
       // No fromId: player ids are per process and would name someone else here.
-      hears(b['toAcct'])?.peer.sendEvent('ChatMessage', { channel: 'whisper', from, text } satisfies ChatMessageBody);
+      const p = hears(b['toAcct']);
+      p?.peer.sendEvent('ChatMessage', { channel: 'whisper', from, text } satisfies ChatMessageBody);
+      count(p ? 'delivered' : 'dropped');
     } else if (mail.kind === 'party' && Array.isArray(b['accounts'])) {
       for (const acct of b['accounts']) {
         const p = hears(acct);
         // Still in the speaker's party now (a kick between post and take drops it).
         if (p && socialStore.partyOf(p.accountKey)?.members.includes(fromAcct)) {
           p.peer.sendEvent('ChatMessage', { channel: 'party', from, text } satisfies ChatMessageBody);
-        }
+          count('delivered');
+        } else count('dropped');
       }
     }
   };
@@ -2024,6 +2034,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // it too — and an operator reading this gauge for capacity would be reading one peer per
   // cluster as load.
   const unhooks: (() => void)[] = []; // metric collectors to release at close
+  // OT3-503 slice 5: per-layer population and lease count (layers on only).
+  if (layerGuard) {
+    unhooks.push(
+      metrics.layerPlayers.addCollector(() => [{ labels: { layer: worldId }, value: roster.humansInWorld().filter((p) => !p.bot).length }]),
+      metrics.layerLeases.addCollector(() => [{ labels: { layer: worldId }, value: layerGuard.heldAccounts().length }]),
+    );
+  }
   const unhookGauge = metrics.sessionsInWorld.addCollector(() => roster.humansInWorld().length);
   const backupStatus = join(opts.dataDir, 'backup-status.json');
   const unhookBackupAge = metrics.backupAgeSec.addCollector(() =>
@@ -3723,6 +3740,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     }
     if (!layerGuard.handOff(accountKey, target)) return false;
     log('info', 'layers.handoff_done', { account: accountKey, from: worldId, to: target, trigger });
+    metrics.layerHandoffs.inc({ from: worldId, trigger });
     for (const p of here) {
       if (p.peer.redirect) p.peer.redirect(`/w/${target}`, reason);
       else p.peer.disconnect('SUPERSEDED', reason);

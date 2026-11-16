@@ -1895,11 +1895,13 @@ function renderPlatformOverview(o, stat, upText) {
   const w = o.world;
   const players = o.players || [];
 
+  // OT3-503: layers on ([gateway.layers]) = several world processes; each player names theirs.
+  const layered = Array.isArray(o.layers);
   const playerRows = players.length ? players.map((p) => html`
     <tr><td><a href="#console">${p.name}</a></td>
       <td class="text-secondary">${p.cellKey || '-'}</td>
-      <td>${p.level ?? '-'}</td></tr>`).join('')
-    : html`<tr><td colspan="3" class="vt-empty">Nobody is playing right now.</td></tr>`;
+      <td>${p.level ?? '-'}</td>${raw(layered ? html`<td class="vt-mono small">${p.layer || '-'}</td>` : '')}</tr>`).join('')
+    : html`<tr><td colspan="${layered ? 4 : 3}" class="vt-empty">Nobody is playing right now.</td></tr>`;
 
   // THE LINK TO SEND PEOPLE: the front door. (OT3-40: no invite code rides on it any more.)
   const inviteLink = location.origin;
@@ -1921,10 +1923,11 @@ function renderPlatformOverview(o, stat, upText) {
       ${raw(sysCards(o.system))}
     </div>
     ${raw(worldCard(w))}
+    ${raw(layered ? layersCard(o.layers) : '')}
     <div class="card card-outline card-primary mb-3">
       <div class="card-header"><h3 class="card-title">Playing now</h3></div>
       <div class="table-responsive"><table class="table table-hover mb-0">
-        <thead><tr><th>Player</th><th>Where</th><th>Level</th></tr></thead>
+        <thead><tr><th>Player</th><th>Where</th><th>Level</th>${raw(layered ? '<th>Layer</th>' : '')}</tr></thead>
         <tbody>${raw(playerRows)}</tbody></table></div></div>
     ${raw(setupChecklist())}`;
   $('#copyInvite').onclick = async () => {
@@ -1934,6 +1937,37 @@ function renderPlatformOverview(o, stat, upText) {
     } catch { toast('Could not copy, select the link and copy it yourself.', 'danger'); }
   };
   wireChecklist();
+  // OT3-503: drain a layer into another (POST /admin/api/layers/drain, run as /layer drain in
+  // that layer under this operator: the world checks the rank and writes the audit row).
+  view().querySelectorAll('[data-drain]').forEach((b) => {
+    b.onclick = async () => {
+      const from = b.dataset.drain;
+      const others = (o.layers || []).map((l) => l.id).filter((id) => id !== from);
+      const to = others.length === 1 ? others[0] : prompt(`Move everyone in ${from} to which layer? (${others.join(', ')})`, others[0] || '');
+      if (!to) return;
+      const reason = prompt(`Drain ${from} into ${to}. Reason (shown in the audit):`);
+      if (!reason) return;
+      try {
+        const r = await api('/layers/drain', { method: 'POST', body: { from, to, reason } });
+        toast(r.message || `Draining ${from}.`);
+      } catch (e) { toast(e.message, 'danger'); }
+    };
+  });
+}
+
+/** OT3-503: one row per layer: players, account leases (they run ahead of the players by the
+ *  leave flush window), and the drain action. */
+function layersCard(layers) {
+  const rows = layers.map((l) => html`
+    <tr><td class="vt-mono">${l.id}</td><td>${l.up ? 'up' : 'down'}</td>
+      <td>${l.playerCount}</td><td>${l.leases ?? '?'}</td>
+      <td class="text-end"><button class="btn btn-sm btn-outline-warning" data-drain="${l.id}" ${raw(layers.length < 2 ? 'disabled' : '')}>Drain</button></td></tr>`).join('');
+  return html`
+    <div class="card card-outline card-secondary mb-3" id="layersCard">
+      <div class="card-header"><h3 class="card-title"><i class="bi bi-layers me-2"></i>Layers</h3></div>
+      <div class="table-responsive"><table class="table table-sm mb-0">
+        <thead><tr><th>Layer</th><th>State</th><th>Players</th><th>Leases</th><th></th></tr></thead>
+        <tbody>${raw(rows)}</tbody></table></div></div>`;
 }
 
 /**

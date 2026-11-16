@@ -45,7 +45,7 @@ import { SetupToken } from '../net/admin/setup-token';
 import { createSysInfo } from '../net/admin/sysinfo';
 import { exportDataDir, summariseMetrics } from '../net/admin/ops';
 import { passwordReset } from '../net/admin/reset';
-import type { WorldSupervisor, WorldInfo } from './worlds';
+import { WORLD_ID, type WorldSupervisor, type WorldInfo } from './worlds';
 import type { LeaseStore } from '../persist/leasestore';
 
 interface GatewayAdminDeps {
@@ -109,9 +109,25 @@ export function gatewayAdminRoutes(deps: GatewayAdminDeps): HttpRoute {
       players: g.players,
     };
   };
+  // Layer 0 is the one world by id (layers on, the list holds the other layers too).
+  const worldZero = (): WorldInfo | undefined => {
+    const all = deps.worlds.list();
+    return all.find((w) => w.id === WORLD_ID) ?? all[0];
+  };
   const theWorld = (): WorldCard | null => {
-    const w = deps.worlds.list()[0];
+    const w = worldZero();
     return w ? worldCard(w, Date.now()) : null;
+  };
+  // OT3-503 slice 5: one row per layer (layers on only): who plays where, and the lease count,
+  // which runs ahead of the population by the players still inside the leave flush window.
+  const layerRows = (now: number) => {
+    const L = deps.layers;
+    if (!L) return undefined;
+    return deps.worlds.list().filter((w) => L.isLayer(w.id)).sort((a, b) => a.id.localeCompare(b.id)).map((w) => {
+      let leases: number | null = null;
+      try { leases = L.leases.heldBy('account', w.id).length; } catch { /* busy: shown as unknown */ }
+      return { ...worldCard(w, now), players: undefined, leases };
+    });
   };
 
   const refuse = { ok: false, message: 'This acts on players in the world: use the Players page, which goes to the world process.' };
@@ -143,7 +159,11 @@ export function gatewayAdminRoutes(deps: GatewayAdminDeps): HttpRoute {
         system: await sysInfo(),
         // One world (OT3-34): its health card, or null before it has started.
         world: world && { ...world, players: undefined },
-        players: world?.players ?? [],
+        // OT3-503: with layers on, everyone in every layer, each row naming its layer.
+        players: deps.layers
+          ? deps.worlds.list().filter((w) => deps.layers!.isLayer(w.id)).flatMap((w) => w.players.map((p) => ({ ...p, layer: w.id })))
+          : world?.players ?? [],
+        ...(deps.layers ? { layers: layerRows(now) } : {}),
       };
     },
     reports: async (limit) => ({
@@ -272,7 +292,7 @@ export function gatewayAdminRoutes(deps: GatewayAdminDeps): HttpRoute {
       // all); the world applies its own per-route role to the one forwarded in the headers.
       const ctx = await gate(req, res, auth, 'viewer');
       if (!ctx) return true;
-      const world = deps.worlds.list()[0];
+      const world = worldZero();
       if (!world || !world.up) {
         json(res, 502, { error: 'The world is not running right now. It starts again when somebody plays.' });
         return true;

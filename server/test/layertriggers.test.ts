@@ -7,13 +7,18 @@
 // worlds on one shared dir stand for two layer processes.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LeaseStore } from '../src/persist/leasestore';
 import { SocialStore } from '../src/core/socialstore';
-import { layerId } from '../src/gateway/layers';
-import { layerCommand, layerRequests } from '../src/gateway/admin';
+import { layerCores, layerId } from '../src/gateway/layers';
+import { renderMetrics } from '../src/metrics';
+import { gatewayAdminRoutes, layerCommand, layerRequests, platformMaintenance } from '../src/gateway/admin';
+import { startDirectory } from '../src/gateway/directory';
+import { AccountStore } from '../src/core/accounts';
+import { AdminSessionStore } from '../src/auth/identities';
+import { loadConfig } from '../src/config';
 import { startServer, type RunningServer } from '../src/server';
 import type { Player } from '../src/core/players';
 import { TestClient, tmpDataDir } from './helpers';
@@ -168,4 +173,94 @@ test('the gateway asks a layer to hand off (platform channel), and runs /layer d
   // A viewer may not: the world's own role gate on /admin/api/command.
   const viewer = await layerCommand(worlds, L1, TOKEN, { accountKey: 'v', accountName: 'V', role: 'viewer' }, ['status']);
   assert.equal(viewer.status, 403);
+});
+
+// Slice 5: the dashboard through the gateway (layers on): one row per layer with its lease
+// count, every player labelled with the layer, the per-layer proxy, and the move/drain routes
+// that run /layer in the right layer as the signed-in operator.
+test('gateway dashboard: layer rows, layer proxy, move and drain routes', async (t) => {
+  const sharedDir = tmp('omw-shared-');
+  const worldsDir = join(sharedDir, 'worlds');
+  mkdirSync(worldsDir);
+  const config = loadConfig(sharedDir, undefined, sharedDir);
+  const token = config.gateway.serverToken;
+  const layersCfg = { enabled: true, maxLayers: 2, leaseSec: 30 };
+  const opts = {
+    requireGameData: false, port: 0, host: '127.0.0.1', sharedDir, presenceMs: 300,
+    configOverride: { login: { allowHarnessAuth: true }, gateway: { serverToken: token, layers: layersCfg } } as never,
+  };
+  const w0 = await startServer({ ...opts, dataDir: tmpDataDir(), worldId: L0 });
+  t.after(() => w0.close());
+  const w1 = await startServer({ ...opts, dataDir: tmpDataDir(), worldId: L1 });
+  t.after(() => w1.close());
+  const r = await enter(t, w1, 'Rowan');
+  const leases = new LeaseStore(sharedDir);
+  t.after(() => leases.close());
+  const info = (id: string, port: number, players: { id: number; name: string; cellKey: string; level: number }[]) => ({
+    id, port, up: true, name: id, playerCount: players.length, connectedCount: players.length, maxPlayers: 200,
+    peerCount: 0, startedAt: Date.now(), fastCrashes: 0, players,
+  });
+  const worlds = { list: () => [info(L0, w0.port, []), info(L1, w1.port, [{ id: 1, name: 'Rowan', cellKey: '0,0', level: 1 }])] } as never;
+  const accounts = new AccountStore(sharedDir);
+  t.after(() => accounts.close());
+  const maintenance = platformMaintenance({ worlds, sharedDir, worldsDir, token: () => token });
+  const admin = gatewayAdminRoutes({
+    worlds, sharedDir, config: () => config, accounts, sessions: new AdminSessionStore(),
+    version: 'test', publicBase: () => 'http://test', restart: () => {}, maintenance,
+    layers: { isLayer: (id) => id === L0 || id === L1, leases },
+  });
+  const dir = await startDirectory({ worlds, host: '127.0.0.1', port: 0, admin, maintenance: () => maintenance.get() });
+  t.after(() => dir.close());
+  const base = `http://127.0.0.1:${dir.port}`;
+  const owner = await fetch(`${base}/admin/api/setup/owner`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'owner@example.com', password: 'a-long-enough-passphrase' }),
+  });
+  assert.equal(owner.status, 200);
+  const auth = { authorization: `Bearer ${((await owner.json()) as { token: string }).token}`, 'content-type': 'application/json' };
+  const api = (path: string, init: RequestInit = {}) => fetch(`${base}/admin/api${path}`, { ...init, headers: auth });
+
+  const o = (await (await api('/overview')).json()) as { world: { id: string }; layers: { id: string; playerCount: number; leases: number | null }[]; players: { name: string; layer?: string }[] };
+  assert.equal(o.world.id, L0, 'the world card is layer 0');
+  assert.deepEqual(o.layers.map((l) => [l.id, l.playerCount, l.leases]), [[L0, 0, 0], [L1, 1, 1]]);
+  assert.deepEqual(o.players.map((p) => [p.name, p.layer]), [['Rowan', L1]]);
+
+  const proxied = await api(`/layer/${L1}/overview`);
+  assert.equal(proxied.status, 200, 'the per-layer proxy reaches layer 1');
+  assert.equal((await api('/layer/vvardenfell-l9/overview')).status, 502, 'not a routed layer');
+
+  const bad = await api('/layers/move', { method: 'POST', body: JSON.stringify({ account: 'rowan', to: L0 }) });
+  assert.equal(bad.status, 400, 'a reason is required');
+  const moved = await api('/layers/move', { method: 'POST', body: JSON.stringify({ account: 'rowan', to: L0, reason: 'balance' }) });
+  const body = (await moved.json()) as { ok: boolean; message: string };
+  assert.equal(body.ok, true, body.message);
+  await r.c.waitJson('SessionRedirect');
+  assert.equal(leases.holder('account', 'rowan')?.owner, L0);
+  assert.equal(w1.admin.auditRecent(3, { cmd: 'layer' })[0]?.actorName, 'owner@example.com', 'audited under the operator in layer 1');
+  const drain = await api('/layers/drain', { method: 'POST', body: JSON.stringify({ from: L1, to: L0, reason: 'retire' }) });
+  assert.equal(drain.status, 200);
+  assert.match(((await drain.json()) as { message: string }).message, /0 player\(s\) moved/);
+});
+
+test('layerCores: each layer its own contiguous share of [simPeer] cpuCores', () => {
+  assert.equal(layerCores(undefined, 0, 2), undefined, 'no pinning stays no pinning');
+  assert.deepEqual(layerCores([2, 3, 4, 5], 0, 1), [2, 3, 4, 5], 'one layer keeps them all');
+  assert.deepEqual(layerCores([2, 3, 4, 5], 0, 2), [2, 3]);
+  assert.deepEqual(layerCores([2, 3, 4, 5], 1, 2), [4, 5]);
+  assert.deepEqual([0, 1, 2].map((i) => layerCores([1, 2, 3, 4, 5, 6, 7], i, 3)), [[1, 2, 3], [4, 5], [6, 7]], 'the first layers take the extra');
+  assert.deepEqual([0, 1, 2].map((i) => layerCores([8, 9], i, 3)), [[8], [9], [8]], 'fewer cores than layers: one each, shared');
+});
+
+test('staff tools name the layer: metrics per layer, /list header, a target in another layer', async (t) => {
+  const { w0, w1 } = await twoLayers(t);
+  await enter(t, w1, 'Faraway');
+  await enter(t, w0, 'Nearby');
+  const text = renderMetrics();
+  assert.match(text, new RegExp(`omwmp_layer_players\\{layer="${L1}"\\} 1`));
+  assert.match(text, new RegExp(`omwmp_layer_leases\\{layer="${L0}"\\} 1`));
+  const staff = { id: -1, name: 'Mod', accountKey: 'mod', charId: '', rank: 1, inWorld: false, peer: { disconnect: () => {} } } as unknown as Player;
+  assert.match(await w0.admin.exec(staff, 'list', []), new RegExp(`^Layer ${L0} \\(1 here`));
+  const kick = await w0.admin.exec(staff, 'kick', ['Faraway', 'x']);
+  assert.match(kick, new RegExp(`No player named "Faraway"\\. They play in layer ${L1}`));
+  assert.match(await w0.admin.exec(staff, 'kick', ['Ghost', 'x']), /^No player named "Ghost"\.$/, 'nobody anywhere: the plain refusal');
 });

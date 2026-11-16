@@ -718,6 +718,12 @@ export const metrics = {
   // ---- OT3-70/195: capacity series. Peer ones are measured on arrival (peers/peerload.ts).
   // Per region: the peer is one process per region, so each carries its own ceiling.
   sessionsInRegion: reg(new LabeledGauge('omwmp_sessions_in_region', 'PLAYERS in world, by the region owning their cell.', ['region'])),
+  // ---- OT3-503: layers ([gateway.layers], off by default). Each layer process reports its own
+  // series; the gateway's /metrics folds them, one series per layer (at most 16).
+  layerPlayers: reg(new LabeledGauge('omwmp_layer_players', 'OT3-503: players in world in this layer.', ['layer'])),
+  layerLeases: reg(new LabeledGauge('omwmp_layer_leases', 'OT3-503: account leases this layer holds (online players plus the leave flush window).', ['layer'])),
+  layerHandoffs: reg(new Counter('omwmp_layer_handoffs_total', 'OT3-503: players handed from this layer to another, by what started it (party, operator, gateway, drain, api).', ['from', 'trigger'])),
+  layerRelay: reg(new Counter('omwmp_layer_relay_total', 'OT3-503: cross-layer chat mail (whisper, party): sent from this layer, delivered in it, or dropped (muted, gone, not in the party).', ['kind', 'dir'])),
   peerUp: reg(new LabeledGauge('omwmp_peer_up', '1 when the region has a connected sim peer.', ['region'])),
   peerFrameMs: reg(new LabeledGauge('omwmp_peer_frame_interval_ms',
     'Interval between the peer\'s simulation frames as seen on arrival (50 = on pace; over 50 slows sim time).', ['region', 'quantile'])),

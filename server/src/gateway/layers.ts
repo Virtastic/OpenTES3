@@ -190,6 +190,20 @@ export function layerRouterFrom(settings: LayerSettings, leases: LeaseStore, soc
   });
 }
 
+/** OT3-503 slice 5: each layer's share of [simPeer] cpuCores, so N layer processes do not pin
+ *  their peers to the same cores. Contiguous, as even as the list allows (the first layers
+ *  take one extra); with fewer cores than layers each layer gets one, shared round-robin.
+ *  Undefined/empty in = no pinning, as before. */
+export function layerCores(cores: readonly number[] | undefined, index: number, maxLayers: number): number[] | undefined {
+  if (!cores || cores.length === 0) return cores === undefined ? undefined : [];
+  if (maxLayers <= 1) return [...cores];
+  if (cores.length < maxLayers) return [cores[index % cores.length]!];
+  const base = Math.floor(cores.length / maxLayers);
+  const extra = cores.length % maxLayers;
+  const start = index * base + Math.min(index, extra);
+  return cores.slice(start, start + base + (index < extra ? 1 : 0));
+}
+
 /** OT3-503 slice 2: a layer process CRASHED. Its sessions are gone and nothing flushed for them
  *  after the last write that landed, so its account leases are released at once instead of
  *  holding those players out of every other layer for up to leaseSec. Release keeps each

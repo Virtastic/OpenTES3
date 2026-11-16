@@ -244,7 +244,16 @@ world with its roster (`WorldInfo.players`), so the layer is a column there.
    speaker's party, and delivers without `fromId` (ids are per process). Mail older than a
    minute is dropped, not delivered out of context. Local chat (say, world, global, novice)
    stays per layer by design. Tests: `server/test/layerchat.test.ts`.
-5. Layer-aware staff tools and dashboard; per-layer `cpuCores`; per-layer metrics labels.
+5. **Done: layer-aware staff tools, dashboard and metrics.** Staff: `/list` heads its roster
+   with the layer; a command naming someone who is not here but plays in another layer says
+   which (`No player named "X". They play in layer vvardenfell-l1: ...`); `/layer` (3b).
+   Dashboard (gateway overview, layers on): a `layers` row per layer (state, players, account
+   leases, a Drain button that posts `/admin/api/layers/drain`), every player row names its
+   layer, the world card is layer 0 by id. Metrics, each layer reporting its own series and the
+   gateway's `/metrics` folding them: `omwmp_layer_players{layer}`, `omwmp_layer_leases{layer}`,
+   `omwmp_layer_handoffs_total{from,trigger}`, `omwmp_layer_relay_total{kind,dir}`. `[simPeer]
+   cpuCores` is split per layer (`layerCores`: contiguous, even; one shared core each when there
+   are fewer cores than layers). Tests: `server/test/layertriggers.test.ts`.
 6. A harness scenario with two layers (layer 0 at a tiny `softCap`).
 7. Hub overflow copies with the `cell` lease (only if section 1 measures a hub-specific overload).
 8. Postgres/Redis behind the same lease and store interfaces (only when layers leave one box).

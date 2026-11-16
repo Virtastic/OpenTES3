@@ -238,7 +238,7 @@ export async function resolveTarget(ctx: AdminCtx, actor: Player, who: string, k
   let t: StaffTarget;
   if (kind === 'online') {
     const p = ctx.roster.findByName(who);
-    if (!p) return { refuse: 'notfound', text: `No player named "${who}".` };
+    if (!p) return { refuse: 'notfound', text: `No player named "${who}".${elsewhereHint(ctx, who)}` };
     t = { kind, name: p.name, charKey: p.charId, accountKey: p.accountKey, online: p, rank: p.rank ?? 0 };
   } else if (kind === 'account') {
     if (!ctx.accounts) return { refuse: 'unavailable', text: 'Accounts are not available on this world.' };
@@ -273,6 +273,19 @@ export async function resolveTarget(ctx: AdminCtx, actor: Player, who: string, k
   return t;
 }
 const refused = (x: StaffTarget | TargetRefusal): x is TargetRefusal => 'refuse' in x;
+
+// OT3-503 slice 5: with layers on, a player "not here" may be playing in ANOTHER layer. Say so,
+// and how to reach them, instead of a bare "no player named". '' with layers off.
+function elsewhereHint(ctx: AdminCtx, who: string): string {
+  const L = ctx.layers;
+  if (!L) return '';
+  const charKey = ctx.chars?.byName?.(who);
+  // The character's account, else a handle, else the name as an account key (a lease row for a
+  // key nobody has is simply absent).
+  const acct = (charKey ? ctx.chars?.accountOf?.(charKey) : undefined) ?? ctx.accounts?.keyForUsername(who) ?? who.toLowerCase();
+  const at = L.whereIs(acct);
+  return at && at !== L.layer ? ` They play in layer ${at}: act from that layer (/layer where, the dashboard's layer rows), or /layer move them here from there.` : '';
+}
 
 // OT3-295: what one Admin.exec call writes to admin_audit besides the result text. Every exit of
 // a command sets it: `no(why, text)` for a refusal or an error, `on(target)` once the target is
@@ -365,13 +378,15 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       if (actor.rank < 1) return players.map((p) => `#${p.id} ${p.name} [${RANK_NAMES[p.rank] ?? p.rank}] ${p.cellKey ?? '-'}`).join('\n');
       const down = new Set(ctx.downed?.staffList().down.map((d) => d.id) ?? []);
       const forks = ctx.forks?.all() ?? [];
-      return players.map((p) => {
+      // OT3-503: with layers on, the roster is this layer's; say which.
+      const head = ctx.layers ? [`Layer ${ctx.layers.layer} (${players.length} here; /layer where <account> for the others):`] : [];
+      return [...head, ...players.map((p) => {
         const party = ctx.partyOf?.(p.id).map((id) => ctx.roster.get?.(id)?.name ?? `#${id}`) ?? [];
         const fork = forks.find((f) => f.members.includes(p.charId)) ?? ctx.escorts?.all().find((e) => e.members.includes(p.charId));
         return `#${p.id} ${p.name} (${p.accountKey} ${p.charId}) [${RANK_NAMES[p.rank] ?? p.rank}] ${p.cellKey ?? '-'}`
           + (p.system === true ? ' SIM PEER' : '') + (party.length ? ` party: ${party.join(', ')}` : '')
           + (down.has(p.id) ? ' DOWNED' : '') + (fork ? ` fork ${fork.id}` : '');
-      }).join('\n');
+      })].join('\n');
     },
   },
   motd: {
