@@ -43,6 +43,10 @@ export default async function run(ctx) {
   }
   const a = await ctx.launchClient('doorman', '', { retail: true, joinTimeoutMs: 420_000 });
   await a.waitFor("(function(){var el=document.getElementById('loading');return el.style.display==='none'||el.classList.contains('hide');})()", 60_000, 'the boot screen cleared');
+  // The 'hide' class starts a CSS fade; on a slow (software-rendered, 2-lane) client the boot
+  // screen can still be at opacity 1 seconds later, and the watch below would measure the BOOT
+  // screen, not the door. Wait until it is really gone (display none, as the asserts expect).
+  await a.waitFor(`(function(){var el=document.getElementById('loading');return el.style.display==='none';})()`, 60_000, 'the boot screen finished fading');
   await ctx.sleep(2_000);
 
   await a.eval(WATCH);
