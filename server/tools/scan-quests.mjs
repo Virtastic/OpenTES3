@@ -940,8 +940,18 @@ function refEffects(db, sources, effectsOf, startedEffect, analysis, globalNames
   reach.journal = close([...reach.dialogue, ...journalScripts]);
   reach.questGlobal = close([...reach.journal, ...touches((g) => questGlobals.has(g))]);
   reach.storyGlobal = close([...reach.questGlobal, ...touches(isStoryGlobal)]);
+  // OT3-514: A LOCK A SCRIPT KEEPS FOR ONE CHARACTER. A script that WRITES a per-character (story)
+  // global and locks/unlocks a ref is keeping that lock in step with the character's state: the
+  // publicans' Pub_* scripts set Rent_<inn> (the bed's ownership flag) and `"Rent_<inn>_Door"->Unlock`
+  // the rented room, and Lock it again when the rental ends. Rent_* is set by no dialogue result
+  // or journal script, so the questGlobal rule never reached them and the door stayed shared: one
+  // renter opened the room for everyone. Only lock/unlock: the other ops of such scripts keep the
+  // questGlobal rule (a script that merely READS a story global, Random100 and the like, is not this).
+  const keepsLock = close([...analysis].filter(([, a]) => a.globalsWritten.some((g) => isStoryGlobal(g) && !AMBIENT_GLOBALS.has(g))).map(([id]) => id));
+  const lockOwned = (def, inst) => (def === 'questGlobal' || def === 'storyGlobal') && (inst.op === 'lock' || inst.op === 'unlock')
+    && inst.root.startsWith('script:') && keepsLock.has(inst.root.slice(7));
   const reachable = (def, inst) => def === 'all' || inst.stages.length > 0 ||
-    (def !== 'staged' && (inst.root.startsWith('info:') || reach[def].has(inst.root.slice(7))));
+    (def !== 'staged' && (inst.root.startsWith('info:') || reach[def].has(inst.root.slice(7)))) || lockOwned(def, inst);
 
   // The objects a script runs on: attached to, `x->StartScript S` targets, and for a bare
   // StartScript the starter's own objects (an INFO's speaker, a script's objects), transitively.

@@ -283,6 +283,41 @@ test('wired: every ScriptEffect kind lands as the causer\'s fact and nobody else
   assert.ok(!bb.disabled.includes(PHASED) && !(PHASED in bb.locks) && !(PHASED in bb.moved), 'the shared doc took nothing');
 });
 
+// OT3-514: a publican's Pub_* script unlocks the rented room (`"Rent_<inn>_Door"->Unlock`) and
+// locks it again when the rental ends. The engine reports it twice: the ScriptEffect, then the
+// lock poll's ObjectLock (no `hand`). Without the door in the phase table the poll opened the
+// shared row: one renter opened the room for everyone (the fence below). With it (the scanner
+// lists a lock kept by a script that writes a per-character global), it is the renter's fact.
+test('wired: a rented room door unlocked by the publican\'s script is the renter\'s alone (OT3-514)', async (t) => {
+  const rentDay = async (withTable: boolean) => {
+    const { server, join } = await world(t, withTable);
+    const a = await join('Avis');
+    const b = await join('Brannoc');
+    a.c.inbox.events.length = b.c.inbox.events.length = 0;
+    a.c.sendEvent('ScriptEffect', { ref: R(100), cellKey: CELL, kind: 'unlock', args: { level: 0 }, script: 'pub_balmora_eight' });
+    a.c.sendEvent('ObjectLock', { ref: R(100), cellKey: CELL }); // the cell poll: unlocked, not by hand
+    return { server, a, b };
+  };
+  {
+    const { b } = await rentDay(false);
+    await b.c.waitEvent('ObjectLock');
+    assert.ok(PHASED in (await cellBody(b.c)).locks, 'fence: a door no table lists is opened for everyone');
+  }
+  const { server, a, b } = await rentDay(true);
+  await until(() => JSON.stringify(server.world.viewerFacts?.(a.charId, CELL)?.[PHASED]) === JSON.stringify({ t: 'lock', level: 0 }), 'the renter\'s unlock');
+  await settle();
+  assert.deepEqual(about(b.c, 100), [], 'B is told nothing');
+  assert.ok(!(PHASED in (await cellBody(b.c)).locks), 'B still sees the content lock');
+  assert.equal(server.world.viewerFacts?.(b.charId, CELL), undefined);
+  // The rental ends: the script locks it again (Lock 50), poll and all.
+  a.c.sendEvent('ScriptEffect', { ref: R(100), cellKey: CELL, kind: 'lock', args: { level: 50 }, script: 'pub_balmora_eight' });
+  a.c.sendEvent('ObjectLock', { ref: R(100), cellKey: CELL, lockLevel: 50 });
+  await until(() => JSON.stringify(server.world.viewerFacts?.(a.charId, CELL)?.[PHASED]) === JSON.stringify({ t: 'lock', level: 50 }), 'the relock');
+  await settle();
+  assert.deepEqual(about(b.c, 100), []);
+  assert.ok(!(PHASED in (await cellBody(b.c)).locks), 'the shared row never moved');
+});
+
 test('wired: double reporting either order leaves the world untouched; a lone peer effect applies and is counted (peerUnattributedPhase = hold)', async (t) => {
   const { server, join } = await world(t, true, { peerUnattributedPhase: 'hold' });
   const a = await join('Avis');

@@ -12,6 +12,11 @@
 // What it proves, in order:
 //   1. A and B, both in the Eight Plates, rent from Dulnea through real dialogue (choice 1). Each
 //      engine's Rent_Balmora_Eight reads 1.
+//      OT3-514: between A's rent and B's, the room door (Rent_Balmora_Eight_Door, unlocked by the
+//      publican's script) is A's alone: the server holds A's lock{0} fact on it, captured from A's
+//      engine, and B holds none (before, the script's unlock reached the shared lock row and the
+//      room opened for everyone). Needs phase tables from a scanner with the OT3-514 rule (the
+//      peer image's); without the door in phase-refs.json that part is skipped with a WARN.
 //   2. A rests 24 h (personal). A's calendar day moves on; B's does not.
 //   3. A leaves and comes back (the script waits for CellChanged): A's Rent_Balmora_Eight is 0.
 //      B leaves and comes back too: B's is still 1 (unless the SHARED day turned meanwhile: then
@@ -36,7 +41,7 @@
 // with OwnScripts ([sharing] ownLocalScripts = ["pub_*"]). RETAIL DATA + managed peer + an engine
 // baked with TEST_HOOKS=1. Unrun at commit time.
 import assert from 'node:assert/strict';
-import { BOOT, RETAIL } from './_phase.mjs';
+import { BOOT, RETAIL, factsOf, ownerToken, resolveRef, srvEvents } from './_phase.mjs';
 import { STEP, give, globalOf } from './_journey.mjs';
 import { changeCellAndBack, choose, goodbye, pickTopic, talkTo, topicsOf } from './_dialogue.mjs';
 
@@ -47,6 +52,16 @@ const INN = 'Balmora, Eight Plates', PUBLICAN = 'dulnea ralaal', TOPIC = 'beds',
 const INFO = { rented: '21432111501574114700', adequate: '792795413069525055' };
 const timeOf = async (c) => JSON.parse(await c.eval('window.omw.state.gameTime||"{}"'));
 const rentOf = async (c) => Number((await globalOf(c, RENT)) ?? 0);
+const DOOR = 'rent_balmora_eight_door';
+const doorFact = (facts, key) => {
+  for (const c of (facts?.cells ?? [])) if (String(c.cellKey).toLowerCase() === INN.toLowerCase()) for (const f of (c.facts ?? [])) if (f.refKey === key) return f.fact;
+  return undefined;
+};
+async function doorFactWaits(ctx, token, who, key, pred, what) {
+  let f;
+  for (const until = Date.now() + STEP; Date.now() < until; await ctx.sleep(1_000)) if (pred(doorFact((f = await factsOf(ctx, token, who)), key))) return;
+  throw new Error(`${what}: ${JSON.stringify(f).slice(0, 600)}`);
+}
 
 async function rentWaits(ctx, c, want, what) {
   for (const until = Date.now() + STEP; Date.now() < until && (await rentOf(c)) !== want;) await ctx.sleep(500);
@@ -82,8 +97,23 @@ export default async function run(ctx) {
   const own = a.logMatches(/\[mp\] own scripts: \d+/);
   ctx.log(own.length ? `ok: ${own[own.length - 1].trim()}` : 'WARN: no "[mp] own scripts" line: is [sharing] scriptClasses on (then the class table names them) or are the tables missing?');
 
-  // --- 1. both rent.
+  // --- 1. both rent; between the two, the room door is A's alone (OT3-514).
+  const door = resolveRef(DOOR, INN);
+  const token = door ? await ownerToken(ctx) : null;
+  const [nameA, nameB] = [`rent-a-${ctx.runId}`, `rent-b-${ctx.runId}`];
+  if (!door) ctx.log(`WARN: ${DOOR} is not in phase-refs.json (no tables, or a scanner without OT3-514): the door's lock stays shared, not asserted`);
   await rent(ctx, a, 0);
+  await rentWaits(ctx, a, 1, 'A rented');
+  if (door) {
+    await doorFactWaits(ctx, token, nameA, door.key, (f) => f?.t === 'lock' && f.level === 0, `A holds no lock{0} on ${DOOR} (${door.key}) after renting`);
+    const cap = srvEvents(ctx, 'phase.capture').find((e) => e.kind === 'unlock' && e.refKey === door.key);
+    assert.ok(cap && cap.from === 'human', `the room door's unlock was not captured from A's engine: ${JSON.stringify(cap)}`);
+    await ctx.sleep(3_000); // past the window A's own poll report of the unlock is deduplicated in
+    assert.equal(doorFact(await factsOf(ctx, token, nameB), door.key), undefined, "B holds a lock fact on A's room door");
+    assert.equal(srvEvents(ctx, 'phase.capture').filter((e) => e.refKey === door.key && e.charId !== cap.charId).length, 0,
+      "a second character was credited with A's room");
+    ctx.log(`ok: ${DOOR} is unlocked for A only (B cannot open A's room)`);
+  }
   await rent(ctx, b, Math.PI);
   await rentWaits(ctx, a, 1, 'A rented');
   await rentWaits(ctx, b, 1, 'B rented');
@@ -103,6 +133,10 @@ export default async function run(ctx) {
   // --- 3. the script ends A's rental on the next cell change, and only A's.
   await changeCellAndBack(ctx, a);
   await rentWaits(ctx, a, 0, "A's rental did not end after a personal day and a cell change");
+  if (door) { // the script locks A's room again (Lock 50): A's fact back to the content lock
+    await doorFactWaits(ctx, token, nameA, door.key, (f) => f === undefined || (f.t === 'lock' && f.level > 0), `A's room door stayed unlocked after the rental ended`);
+    ctx.log(`ok: ${DOOR} locked again for A at the end of the rental`);
+  }
   await changeCellAndBack(ctx, b);
   const b2 = await timeOf(b);
   if (`${b2.month}/${b2.day}` !== `${b0.month}/${b0.day}`) {

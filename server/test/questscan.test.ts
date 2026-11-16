@@ -476,3 +476,25 @@ test('quest kinds follow the journal id; a script-set first stage has script giv
   assert.equal(t.report.blindSpots.quests.scriptSet, 1);
   assert.equal(t.report.blindSpots.quests.noSetter, 0);
 });
+
+// OT3-514: a publican's Pub_* script writes the per-character Rent_* global and unlocks / relocks
+// the rented room's door. No dialogue result or journal script sets Rent_*, so the questGlobal
+// rule never reached it and the door stayed shared. A lock kept by a script that WRITES a story
+// global is phase-relevant; one that only READS one (or a time global) is not.
+test('phase-relevant refs: a door a script locks beside a per-character global it writes (inn rooms)', () => {
+  const room = ['dulnea', 'rent_inn_door', 'reader', 'reader_door'];
+  const t = run([[
+    glob('gamehour'), glob('rent_inn'), glob('random100'),
+    dial('beds', 0), info({ id: 'b1', actor: 'dulnea', result: 'set rent to 1' }),
+    scpt('pub_inn', ['Begin Pub_Inn', 'short rent', 'if ( rent == 1 )', '  set Rent_Inn to 1', '  "Rent_Inn_Door"->Unlock',
+      '  if ( CellChanged == 1 )', '    set Rent_Inn to 0', '    "Rent_Inn_Door"->Lock 50', '  endif', 'endif', 'End'].join('\n')),
+    npc('dulnea', 'Pub_Inn'),
+    scpt('dicey', 'Begin Dicey\nif ( Random100 > 50 )\n  "reader_door"->Unlock\nendif\nEnd'), npc('reader', 'Dicey'),
+    cellRefs('Inn', room.map((id, i): [number, string] => [i + 1, id])),
+  ]]);
+  const key = (id: string) => `c:${room.indexOf(id) + 1}:0`;
+  assert.deepEqual(t.refs.inn?.[key('rent_inn_door')], { id: 'rent_inn_door', ops: ['lock', 'unlock'], stages: [] });
+  assert.equal(t.refs.inn?.[key('reader_door')], undefined, 'a lock beside a global it only reads stays shared');
+  assert.ok((t.refEffects.unattributed as Eff[]).some((e) => e.target === 'rent_inn_door' && e.op === 'unlock'),
+    'listed for the effect check (ungated), so enforce does not refuse the renter');
+});
