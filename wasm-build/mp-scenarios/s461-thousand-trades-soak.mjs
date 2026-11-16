@@ -49,7 +49,9 @@ function mulberry32(a) { return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t 
 async function bulkGive(c, id, n) {
   await c.evalAsync(`Promise.all(Array.from({ length: ${n} }, () => window.omw.send('give:${id}'))).then(() => 'sent')`);
 }
-const readPack = async (c) => Object.fromEntries(await Promise.all(ITEMS.map(async (id) => [id, await countOf(c, id)])));
+// One count at a time: countOf clears and reads the page's single window.omw.state.count, so
+// parallel calls all read whichever report landed first (sweep 4: every item 'was' 8).
+const readPack = async (c) => { const out = {}; for (const id of ITEMS) out[id] = await countOf(c, id); return out; };
 const sameMap = (x, y) => ITEMS.every((id) => x[id] === y[id]);
 
 export default async function run(ctx) {
