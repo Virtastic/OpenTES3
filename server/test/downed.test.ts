@@ -897,17 +897,24 @@ test('OT3-322 M2: a client heal off a stored 0 is refused while a respawn is owe
   let owed = true;
   const sent: string[] = [];
   const player = { id: 7, charId: 'c7', name: 'Z', accountKey: 'z', cellKey: '0,0', peer: { sendEvent: (n: string) => sent.push(n) } } as never;
+  const relayed: string[] = [];
+  const viewer = { id: 8, peer: { sendEvent: (n: string) => relayed.push(n) } };
   const ctx = {
     store: { getCached: () => doc, update: (_c: string, fn: (d: typeof doc) => void) => fn(doc) },
-    roster: { inWorld: () => [] }, peerFor: () => undefined, isPeer: () => false, worldPeer: () => undefined,
+    // OT3-515: the bar relay goes through the interest index (Roster.interest.near); a viewer in
+    // the 3x3 records what reaches it, so a refused heal is also seen to relay nothing.
+    roster: { inWorld: () => [], interest: { near: (_cell: string, fn: (p: unknown) => void) => fn(viewer) } },
+    peerFor: () => undefined, isPeer: () => false, worldPeer: () => undefined,
     onPlayerDeath: () => {}, respawnOwed: () => owed,
   } as never;
   const claim = { hp: { c: 80, b: 100 }, mp: { c: 10, b: 50 }, ft: { c: 10, b: 100 } };
   handleStateEvent(ctx, player, 'PlayerStatsDynamic', jsToL(claim));
   assert.equal(doc.stats!.dynamic!.hp.c, 0, 'client-authoritative path: no stand-up off 0 while owed');
+  assert.deepEqual(relayed, [], 'the refused heal reaches no viewer');
   owed = false;
   handleStateEvent(ctx, player, 'PlayerStatsDynamic', jsToL(claim));
   assert.equal(doc.stats!.dynamic!.hp.c, 80, 'after the respawn (nothing owed) the bars flow');
+  assert.deepEqual(relayed, ['PlayerStatsDynamic'], 'and reach the viewers in the 3x3');
   void sent;
 });
 
