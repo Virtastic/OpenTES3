@@ -70,7 +70,7 @@ path.
 - **Sweeps run from a worktree pinned to the commit the images were baked from:**
   ```
   git worktree add --detach .claude/worktrees/sweep-<sha> <sha>
-  ln -s <repo>/play/mwdata <worktree>/play/mwdata
+  cp -al <repo>/play/mwdata <worktree>/play/mwdata   # hard links: no symlinks, the container mounts only the worktree
   ```
   Then run with `SRC=HOST_SRC=<that worktree>`, Do not symlink `node_modules`: the harness container
   mounts only the worktree, and its own fallback `npm ci` leaves out esbuild. Run
