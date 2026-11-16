@@ -1,0 +1,31 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+// s482: TWO PLAYERS JOIN THE IMPERIAL LEGION AND RUN GENERAL DARIUS'S FIRST ORDER
+// (IL_WidowLand), each on their own. Ticket OT3-511 (audit Phase 1 exit). Skeleton: _contract.mjs.
+// The ids, read from Morrowind.esm, all in Gnisis, Madach Tradehouse (where Darius stands):
+//   join: "general darius", "join the imperial legion": the menu INFO (RankRequirement 3) offers
+//         choice 1 = INFO 18847342643332070 PCJoinFaction "Imperial Legion" (+ imperial_chain_cuirass).
+//   take: "orders" (teaches the topic), "land deed": INFO 3541264951818811442 (PC faction
+//         Imperial Legion) Journal IL_WidowLand 10.
+//   work: bk_widowdeed (SEAM: given with give:; the widow and Lugrub gro-Ogdum are not played).
+//   hand: "land deed" (deed held, no axe: menu 1/3), choice 1 = INFO 28477173912627218819:
+//         Journal IL_WidowLand 100, the deed leaves the pack, "imperial broadsword" arrives.
+// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: the rank-0 requirements (else faction: hook, WARN);
+// "orders" teaches "land deed" (else learntopic:, logged).
+// RETAIL DATA + managed peer + TEST_HOOKS. Unrun at commit time.
+import { handOver, run as contract } from './_contract.mjs';
+
+export const managedPeer = true;
+export const bootTimeoutMs = 420_000;
+export const timeoutMs = 30 * 60_000;
+
+export default (ctx) => contract(ctx, {
+  tag: 'il', cell: 'Gnisis, Madach Tradehouse', mark: [85, 86], faction: 'imperial legion',
+  join: { npc: 'general darius', steps: [{ topic: 'join the imperial legion' }, { choice: 1 }] },
+  take: { npc: 'general darius', steps: [{ topic: 'orders' }, { topic: 'land deed' }], quest: 'il_widowland', stage: 10 },
+  work: (ctx, c) => handOver(ctx, c, 'bk_widowdeed', 1, 'the widow\'s land deed'),
+  hand: {
+    npc: 'general darius', steps: [{ topic: 'land deed' }, { choice: 1, expectInfo: '28477173912627218819' }], stage: 100,
+    takes: [['bk_widowdeed', 1]], gets: [['imperial broadsword', 1]],
+  },
+});
