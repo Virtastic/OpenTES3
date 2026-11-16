@@ -40,7 +40,12 @@ def probe(base):
     base = base.rstrip('/')
 
     def req(path, method='GET', headers=None, limit=1 << 20):
-        r = urllib.request.Request(base + path, method=method, headers=headers or {})
+        # An explicit User-Agent: Cloudflare's bot check answers 403 to every request from the
+        # default "Python-urllib/3.x", so the probe saw a DOWN site that players reached fine and
+        # the release deploy rolled itself back on it (2026-11-16 18:54 UTC).
+        h = {'User-Agent': 'opentes3-mp-health/1 (deploy gate)'}
+        h.update(headers or {})
+        r = urllib.request.Request(base + path, method=method, headers=h)
         try:
             with urllib.request.urlopen(r, timeout=15) as resp:
                 return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read(limit) if method == 'GET' else b''
