@@ -31,16 +31,30 @@
 // holds the stage, the items, the gold and the topics, and the server logged no refusal and no
 // unexplained item for any of it. No Lua errors.
 //
-// WHY THE FIRST RUN FAILED (release sweep, bake fa334381). It opened the creation windows with
-// the ui: hook (s405's way) and then set Socucius's `state` to 20 to skip his windows. Jiub's
-// own EnableNameMenu arrived after the hooked name window, so a ChargenName window stayed on
-// the GUI stack for the rest of the run (the log: "ChargenRace: OK at 557,412 -> ChargenName",
-// "hatch try 0: ... uiMode=ChargenName"). Every chargen script starts with
-// `if ( menumode == 1 ) return`, so Socucius's script never ran a line after the `set`, and the
-// box the scenario waited for could not come. Nothing was wrong with the scripts: the scanner
-// classes all of them `client`, so the browser runs them. So: no window is opened by a hook
-// any more, and no script variable is written. s405 still leaves that window up; it ends
-// creation by the global, so it does not notice.
+// WHAT THE EARLIER RUNS FOUND.
+//   Run 1 (sweep 5, bake fa334381) opened the creation windows with the ui: hook (s405's way)
+//   and set Socucius's `state` to 20 to skip his windows. It waited 120 s for his box. A
+//   ChargenName window was on the GUI stack from the race step on ("ChargenRace: OK at 557,412
+//   -> ChargenName"), and every chargen script starts with `if ( menumode == 1 ) return`.
+//   Run 2 (sweep 6, bake 9; this loop, first form) showed where that window comes from: 557,412
+//   is the race window's BACK button, and Back opens the name window (RaceDialog's buttons sit
+//   right-aligned in an HBox: OK ends at x 630, Back is left of it). So race -> Back -> name ->
+//   Enter -> race ... until the loop's cap. s405 presses the same spot and so leaves the name
+//   window up for good (OT3-671). OK is now clicked at 616,411, and a window that closes into
+//   the one its Back button opens is reported as that, at once.
+//   Run 2 also showed that Jiub's name menu did not come by itself in 240 s, with no window and
+//   no box up, while the dock guard's race menu did come once the scenario had typed a name.
+//   Both wait on SayDone. The page starts audio only on a user gesture (the first-join tour's
+//   x is the only click a harness boot gets, and it did not show), and a voice line in a
+//   suspended AudioContext never ends. A Shift tap is no gesture to Chrome (modifier keys do
+//   not activate). The scenario now resumes audio the way the page does on a gesture
+//   (window.__omwResumeAudio under a DevTools user gesture), repeats it while it waits for
+//   Jiub, and prints the contexts' states in every report. A real player arrives by a click on
+//   the launcher, which Chrome carries over to the game page.
+//   The scripts themselves are fine: the scanner classes the CharGen scripts `client`, so the
+//   browser runs them. No window is opened by a hook and no script variable is written.
+//   (Run 2's first attempt never joined: one streamed read blocked a frame for 70 s between
+//   the dial and the hello. That is the client's, fixed in net.lua under this ticket.)
 //
 // HOW IT IS DRIVEN. `drive()` is one loop per player: read the script message box on screen
 // (bot:msgbox, OT3-626: a box has no UI mode, and uiMode says "MessageBox" for any of them) and
@@ -66,15 +80,11 @@
 //   - the class choice box (three ways + Back) is centred and its second button ("Give him the
 //     info (Pick from Class List)") lies about 11 px above the screen centre (openmw_infobox
 //     layout: four 24-27 px buttons, 6 px apart, in a dialog with a 4 px border);
-//   - the review window's OK is the rightmost button of its bottom row (541x428; clicked at
-//     519,404);
+//   - the race window's OK at 616,411 and the review window's at 519,404 (each the rightmost
+//     button of a right-aligned bottom row; read from the layouts, not yet seen to work);
 //   - the scroll window's Take button is at (12,14) of the centred 512x372 window;
-//   - Say/SayDone complete in the harness browser. Jiub's own name menu did open in the first
-//     run, but only after the scenario had pressed keys on the canvas (20 s after the join for
-//     the first player), so either the page held a UI mode until then or the voice line needed
-//     the browser's audio gesture. Both are covered: a Shift tap on the canvas first, and an
-//     Interface mode (the tour's hold) is closed like any other window. If the menu still does
-//     not come, the report prints Jiub's `state` and `timer`;
+//   - audio resumed under a DevTools gesture lets Jiub's line end, so his name menu comes
+//     (run 2: the dock guard's menu came after real key presses; Jiub's own never has yet);
 //   - the server grants the captain's conversation to a character still in creation, and
 //     files what creation's last room gave (journal 1, the items, the topics) once
 //     ChargenComplete lands.
@@ -134,7 +144,7 @@ const inWindow = (c, winW, winH, x, y) => c.eval(`(function(){ var cv = document
 const clickIn = async (c, winW, winH, x, y) => { const q = await inWindow(c, winW, winH, x, y); await c.clickAt(q.x, q.y); };
 
 // ---------------------------------------------------------------- per-player state and reports
-const newState = (c, w) => ({ c, w, hist: [], boxes: [], done: new Map(), typed: false, named: false, tookPapers: false, takeTry: 0, classTry: 0, sameBox: 0, busyAt: Date.now(), soft: [], missing: new Set(), lscript: undefined });
+const newState = (c, w) => ({ c, w, hist: [], boxes: [], done: new Map(), typed: false, named: false, tookPapers: false, takeTry: 0, classTry: 0, sameBox: 0, busyAt: Date.now(), soft: [], missing: new Set(), lscript: undefined, audioSaid: '' });
 function note(ctx, s, text) {
   s.hist.push(text);
   ctx.log(`  ${s.c.name}: ${text}`);
@@ -148,6 +158,17 @@ function withMore(e, text) {
 }
 /** drive() ran out of budget (as opposed to a hook that did not answer, or a window that would not close). */
 class DriveTimeout extends Error {}
+
+/** The states of the page's AudioContexts ("running" / "suspended"); [] when none exists yet. */
+const audioOf = async (c) => JSON.parse(String(await c.eval('JSON.stringify((window.__omwAudioCtxs||[]).map(function(x){return x.state;}))')));
+/** What the page does on a player's first click or key: resume audio. Under a DevTools user
+ *  gesture, which also lets a context the engine creates later start by itself. */
+async function resumeAudio(ctx, s, say) {
+  const r = await safe(() => s.c.evalGesture(`(function(){ if (typeof window.__omwResumeAudio === 'function') window.__omwResumeAudio(); return 'asked'; })()`));
+  await s.c.waitFor('(function(){var a=window.__omwAudioCtxs||[];return a.length>0&&a.every(function(x){return x.state==="running";});})()', 5_000, 'audio running').catch(() => {});
+  const now = await safe(() => audioOf(s.c));
+  if (say || JSON.stringify(now) !== s.audioSaid) { s.audioSaid = JSON.stringify(now); note(ctx, s, `audio after a gesture (${r}): ${JSON.stringify(now)}`); }
+}
 
 /** The script message box on screen (no UI mode of its own) and the UI mode, in one report. */
 const screenOf = (c, timeoutMs = 120_000) => bot(c, 'msgbox', { allowFail: true, timeoutMs, what: 'the box and the window on screen' });
@@ -166,7 +187,8 @@ async function report(ctx, s) {
   const c = s.c;
   const out = [`--- ${c.name} ---`];
   out.push(`cell="${await safe(() => cellOf(c))}" uiMode=${await safe(() => uiModeOf(c))} chargenDone=${await safe(() => st(c, 'chargenDone'))} pose=${JSON.stringify(await safe(() => poseOf(c)))}`
-    + ` tour=${await safe(() => c.eval(`(function(){var t=document.getElementById('omw-tour');return !!t&&t.classList.contains('show');})()`))}`);
+    + ` tour=${await safe(() => c.eval(`(function(){var t=document.getElementById('omw-tour');return !!t&&t.classList.contains('show');})()`))}`
+    + ` audio=${JSON.stringify(await safe(() => audioOf(c)))}`);
   const scr = await safe(() => screenOf(c, 30_000), null);
   out.push(`box on screen: ${scr === null ? '(the bot did not answer)' : scr.msgbox ? `${JSON.stringify(scr.msgboxText)} ${JSON.stringify(scr.msgboxButtons)}` : 'none'}; bot mode=${scr?.mode}`);
   if (s.lscript !== false) {
@@ -201,14 +223,22 @@ async function answerBox(ctx, s, scr) {
 }
 
 // One row of a list (or none), then OK. OK is the rightmost button at the bottom; `okFixed` is
-// where s405 found it (first run: race 557,412; class 477,304 and sign 513,366 = w-14, h-12).
-async function rowAndOk(ctx, s, mode, win, row, okFixed) {
+// tried first (class 477,304 and sign 513,366 = w-14, h-12 are s405's and closed into the window
+// underneath in runs 1 and 2, so they are OK).
+// `backTo`: the window this one's BACK button opens. Landing there means the click pressed Back
+// (run 2: the race window at 557,412 -> the name window, round and round).
+async function rowAndOk(ctx, s, mode, win, row, okFixed, backTo) {
   const c = s.c;
   if (row) await clickIn(c, win.w, win.h, row.x, row.y);
   const tries = [okFixed, { x: win.w - 14, y: win.h - 12 }, { x: win.w - 22, y: win.h - 18 }, { x: win.w - 30, y: win.h - 12 }, { x: win.w - 38, y: win.h - 24 }].filter(Boolean);
   for (const p of tries) {
     await clickIn(c, win.w, win.h, p.x, p.y);
-    if (await gone(c, mode, 20_000)) { note(ctx, s, `${mode}: ${row ? `row at ${row.x},${row.y}, ` : ''}OK at ${p.x},${p.y} -> ${await uiModeOf(c)}`); return; }
+    if (await gone(c, mode, 20_000)) {
+      const now = await uiModeOf(c);
+      note(ctx, s, `${mode}: ${row ? `row at ${row.x},${row.y}, ` : ''}OK at ${p.x},${p.y} -> ${now}`);
+      if (now === backTo) throw new Error(`${c.name}: the click at ${p.x},${p.y} of the ${win.w}x${win.h} ${mode} window pressed its BACK button, not OK: it closed into ${backTo}, the window Back opens (OK is the rightmost button of the bottom row)`);
+      return;
+    }
   }
   throw new Error(`${c.name}: no click on ${mode}'s OK button closed it (tried ${JSON.stringify(tries)} of a centred ${win.w}x${win.h} window)`);
 }
@@ -229,7 +259,9 @@ const WINDOWS = {
     s.named = true;
     note(ctx, s, `ChargenName: "${s.w.name}" by ${how} -> ${await uiModeOf(c)}`);
   },
-  ChargenRace: (ctx, s) => rowAndOk(ctx, s, 'ChargenRace', { w: 640, h: 433 }, { x: 344, y: 49 + s.w.rowDy }, { x: 557, y: 412 }),
+  // The race window (640x433): its button row is an HBox "0 393 626 28" in a client inset by 4,
+  // right-aligned: OK ends at x 630 (about 42 wide), Back is left of it (about 529-582), y 397-425.
+  ChargenRace: (ctx, s) => rowAndOk(ctx, s, 'ChargenRace', { w: 640, h: 433 }, { x: 344, y: 49 + s.w.rowDy }, { x: 616, y: 411 }, 'ChargenName'),
   // The three-way choice (an InfoBoxDialog: no list, four stacked buttons, centred). The second
   // button is "pick from the list". A click in a gap does nothing, so the next offset is tried;
   // a click that lands on another button is named by the mode it opens.
@@ -249,11 +281,11 @@ const WINDOWS = {
         + `the buttons are ${now === 'ChargenClassGenerate' ? 'lower' : 'higher'} on screen than computed (four stacked buttons, centred; pick is the second)`);
     }
   },
-  ChargenClassPick: (ctx, s) => rowAndOk(ctx, s, 'ChargenClassPick', { w: 491, h: 316 }, { x: 100, y: 17 + s.w.rowDy }, { x: 477, y: 304 }),
-  ChargenBirth: (ctx, s) => rowAndOk(ctx, s, 'ChargenBirth', { w: 527, h: 378 }, { x: 120, y: 17 + s.w.rowDy }, { x: 513, y: 366 }),
+  ChargenClassPick: (ctx, s) => rowAndOk(ctx, s, 'ChargenClassPick', { w: 491, h: 316 }, { x: 100, y: 17 + s.w.rowDy }, { x: 477, y: 304 }, 'ChargenClass'),
+  ChargenBirth: (ctx, s) => rowAndOk(ctx, s, 'ChargenBirth', { w: 527, h: 378 }, { x: 120, y: 17 + s.w.rowDy }, { x: 513, y: 366 }, 'ChargenClass'),
   // The review sheet (541x428): its button row is 24 px high at y 392-416 and ends at x 529
   // (openmw_chargen_review.layout: HBox "0 388 525 24" in a client inset by 4), OK rightmost.
-  ChargenClassReview: (ctx, s) => rowAndOk(ctx, s, 'ChargenClassReview', { w: 541, h: 428 }, null, { x: 519, y: 404 }),
+  ChargenClassReview: (ctx, s) => rowAndOk(ctx, s, 'ChargenClassReview', { w: 541, h: 428 }, null, { x: 519, y: 404 }, 'ChargenBirth'),
   // The papers, open to read: its Take button. TakeButton sits at (12,14) of the 512x372
   // window (openmw_scroll.layout); Close is at x >= 415, so none of these can press it.
   Scroll: async (ctx, s) => {
@@ -266,6 +298,13 @@ const WINDOWS = {
     const n = await countOf(c, PAPERS);
     s.tookPapers = n >= 1; // 0 here is not final: the step's goal counts again
     note(ctx, s, `Scroll: Take at ${p.x},${p.y} -> closed, ${n} x ${PAPERS} in the pack`);
+  },
+  // Run 2: one player had the engine's main menu up on the dock (nothing here presses Escape
+  // with no window up; a tab that lost focus?). Closed, and said.
+  MainMenu: async (ctx, s) => {
+    await s.c.cmd('svc:close:MainMenu').catch(() => {});
+    if (!(await gone(s.c, 'MainMenu', 5_000))) { await s.c.eval(`document.getElementById('canvas').focus()`); await s.c.key(ESC); await gone(s.c, 'MainMenu', 5_000); }
+    note(ctx, s, `MainMenu was up: closed -> ${await uiModeOf(s.c)}`);
   },
   // The page's own hold (the first-join tour): closed by its x, as a player does.
   Interface: async (ctx, s) => {
@@ -370,13 +409,13 @@ async function ownWindow(ctx, s, mode, what, opts) {
 // ---------------------------------------------------------------- the opening, one player
 async function creation(ctx, s) {
   const c = s.c, w = s.w;
-  // A player's first key press. The scripts wait on SayDone, and a browser starts audio only on
-  // a gesture on the page: in the first run Jiub's name menu came only after the scenario had
-  // typed into the canvas. Shift does nothing here (the opening holds the controls).
+  // THE PLAYER'S FIRST GESTURE. The scripts wait on SayDone, a voice line in a suspended
+  // AudioContext never ends, and the page starts audio only on a gesture (see run 2 above).
   await c.eval(`document.getElementById('canvas').focus()`);
-  await c.key({ key: 'Shift', code: 'ShiftLeft', keyCode: 16 });
+  await resumeAudio(ctx, s, true);
   // SHIP. Jiub's script: 1 s, his line, EnableNameMenu.
-  await ownWindow(ctx, s, 'ChargenName', 'Jiub\'s name window (CharGenNameNPC: EnableNameMenu after his first line)', { budgetMs: 240_000 });
+  await ownWindow(ctx, s, 'ChargenName', 'Jiub\'s name window (CharGenNameNPC: EnableNameMenu after his first line)',
+    { budgetMs: 240_000, nudgeEveryMs: 10_000, nudge: () => resumeAudio(ctx, s, false) });
   note(ctx, s, 'SEAM: the hatch by door:enter (the walk through the hold with the escort is not played)');
   for (let i = 0; i < 4 && !OUTDOORS.test(await cellOf(c)); i++) {
     await c.eval("window.omw.state.doorEnter = ''; 'cleared'");
