@@ -2564,6 +2564,118 @@ do
       and handler:find('if data.ok ~= true then notice(status) end', 1, true) == nil)
 end
 
+
+-- ============================================================ net.lua: a hello that left late (OT3-619)
+-- s590, sweep 6: the socket opened, one streamed read blocked the next frame for 70 s (streamfs's
+-- own ceiling), the hello left 71 s after the dial, the server's 45 s hello window had closed, and
+-- the client sat in Failed behind "Can't join multiplayer" with nothing wrong on either side.
+print('net.lua -- a hello that left late because the client stalled is dialled again, twice, then it is a failure (OT3-619)')
+do
+  local json
+  local function boot(opts)
+    fresh()
+    local env = stubs.install(opts or { password = 'pw' })
+    local net = require('scripts.mp.net')
+    json = require('scripts.mp.json')
+    return env, net
+  end
+  local HUNG_UP = { t = 'SessionDisconnect', code = 'BAD_PROTO', detail = 'SessionHello not received in time' }
+  local function lastSent(env) local l = env.calls.json[#env.calls.json]; return l and json.decode(l).t end
+
+  -- 1. The stall: dial, 71 s without a frame, then open + the server's goodbye + the close.
+  local env, net = boot()
+  net.start()
+  check('the first dial is made once', env.calls.connects == 1 and net.state == 'Connecting')
+  env.advance(71)
+  net.onOpen()
+  check('the late hello is still sent (a server with a longer window takes it)', lastSent(env) == 'SessionHello' and net.state == 'HelloSent')
+  net.onJson(json.encode(HUNG_UP))
+  check('BAD_PROTO after a late hello does NOT pass through Failed (the page ends the session on Failed)',
+    net.state == 'HelloSent' and env.calls.testSet['state'] ~= 'Failed' and env.calls.testSet['lastError'] == nil,
+    tostring(net.state) .. ' / ' .. tostring(env.calls.testSet['lastError']))
+  net.onClose()
+  check('the close dials again at once: Connecting, a second socket, no error kept',
+    net.state == 'Connecting' and env.calls.connects == 2 and net.lastError == nil and env.calls.testSet['lateHelloRedials'] == '1',
+    tostring(net.state) .. ' connects=' .. tostring(env.calls.connects))
+  -- The second socket's hello leaves in time and the join goes through on the same credential.
+  env.advance(0.2)
+  net.onOpen()
+  net.onJson(json.encode({ t = 'SessionHelloOk', serverName = 'test' }))
+  check('the redial authenticates with the credential the first dial would have used', lastSent(env) == 'SessionRegister', tostring(lastSent(env)))
+  net.onJson(json.encode({ t = 'SessionWelcome', playerId = 7, sessionToken = 'tok', motd = '', characters = {} }))
+  check('...and joins', net.state == 'Joined', tostring(net.state))
+
+  -- 2. Bounded: the stall repeats on every socket. Two redials, then the old failure, with its words.
+  env, net = boot()
+  net.start()
+  local states = {}
+  for i = 1, 3 do
+    env.advance(71)
+    net.onOpen()
+    net.onJson(json.encode(HUNG_UP))
+    net.onClose()
+    states[i] = net.state
+  end
+  check('two redials, then Failed with the server\'s own words',
+    states[1] == 'Connecting' and states[2] == 'Connecting' and states[3] == 'Failed' and env.calls.connects == 3
+      and env.calls.testSet['lastError'] == 'BAD_PROTO SessionHello not received in time',
+    table.concat(states, ',') .. ' connects=' .. tostring(env.calls.connects) .. ' lastError=' .. tostring(env.calls.testSet['lastError']))
+
+  -- 3. A hello that left in time and is refused BAD_PROTO is a verdict, as before: Failed, no redial.
+  env, net = boot()
+  net.start()
+  env.advance(2)
+  net.onOpen()
+  net.onJson(json.encode({ t = 'SessionDisconnect', code = 'BAD_PROTO', detail = 'unsupported protocol' }))
+  local atOnce = net.state
+  net.onClose()
+  check('a timely hello refused BAD_PROTO fails at once and is not redialled',
+    atOnce == 'Failed' and net.state == 'Failed' and env.calls.connects == 1 and env.calls.testSet['lastError'] == 'BAD_PROTO unsupported protocol',
+    tostring(atOnce) .. ' connects=' .. tostring(env.calls.connects))
+
+  -- 4. The goodbye never arrived (a proxy cut the socket): the close alone, after a late hello.
+  env, net = boot()
+  net.start()
+  env.advance(50)
+  net.onOpen()
+  net.onClose()
+  check('a bare close after a late hello is redialled too', net.state == 'Connecting' and env.calls.connects == 2,
+    tostring(net.state) .. ' connects=' .. tostring(env.calls.connects))
+
+  -- 5. A bare close after a TIMELY hello, past the first-dial grace, is still "could not reach the server".
+  env, net = boot()
+  net.start()
+  env.advance(1)
+  net.onOpen()
+  env.advance(60)
+  net.onClose()
+  check('a bare close after a timely hello is not excused', net.state == 'Failed' and env.calls.connects == 1
+    and tostring(env.calls.testSet['lastError']):find('UNREACHABLE', 1, true) ~= nil,
+    tostring(net.state) .. ' / ' .. tostring(env.calls.testSet['lastError']))
+
+  -- 6. A join clears the count: a later stall on the same page gets its two redials again.
+  env, net = boot()
+  net.start()
+  env.advance(71); net.onOpen(); net.onJson(json.encode(HUNG_UP)); net.onClose()
+  env.advance(71); net.onOpen(); net.onJson(json.encode(HUNG_UP)); net.onClose()
+  env.advance(0.1); net.onOpen()
+  net.onJson(json.encode({ t = 'SessionHelloOk', serverName = 'test' }))
+  net.onJson(json.encode({ t = 'SessionWelcome', playerId = 7, sessionToken = 'tok', motd = '', characters = {} }))
+  local joined = net.state == 'Joined'
+  net.resumeToken = 'tok'
+  net.onClose() -- a drop: the reconnect ladder
+  env.advance(120); net.tick()
+  env.advance(71); net.onOpen(); net.onJson(json.encode(HUNG_UP))
+  local held = net.state ~= 'Failed'
+  net.onClose()
+  check('after a join, a late hello on a reconnect is dialled again and never shows Failed',
+    joined and held and net.state == 'Connecting', tostring(joined) .. ' ' .. tostring(held) .. ' ' .. tostring(net.state))
+
+  local n = io.open('./openmw/files/data/scripts/mp/net.lua'):read('*a')
+  check('every dial in net.lua goes through dial(), which stamps the socket the lateness is measured on',
+    select(2, n:gsub('mp%.connect%(', '')) == 1 and n:find('local function dial()\n    if not mp.connect(targetUrl()) then return false end\n    dialedAt = core.getRealTime()', 1, true) ~= nil)
+end
+
 print('recv watchdog, the dead do not talk, svc:open, threat.lua gone, same-cell snap is not a door, revive in place (31, 33, 34, 76, 138, 231)')
 do
   local n = io.open('./openmw/files/data/scripts/mp/net.lua'):read('*a')
@@ -13408,7 +13520,7 @@ end
 -- reviewed and the count below raised.
 do
   local REVIEWED = { ['actors.lua'] = 1, ['avatar.lua'] = 1, ['avatars.lua'] = 4, ['downed.lua'] = 1, ['drift.lua'] = 1, ['global.lua'] = 4, ['outbox.lua'] = 2,
-    ['json.lua'] = 1, ['net.lua'] = 7, ['objects.lua'] = 2, ['puppet.lua'] = 1, ['quests.lua'] = 4, ['reconcile.lua'] = 3,
+    ['json.lua'] = 1, ['net.lua'] = 9, ['objects.lua'] = 2, ['puppet.lua'] = 1, ['quests.lua'] = 4, ['reconcile.lua'] = 3,
     ['world.lua'] = 1 }
   local over = {}
   local p = io.popen('ls ./openmw/files/data/scripts/mp/*.lua')

@@ -135,6 +135,31 @@ local reconnecting = false
 -- redialled on the backoff, SETUP_TRIES times, then Failed.
 local setupFailures, SETUP_TRIES = 0, 3
 local redialAfterSetupError = false
+-- OT3-619: A HELLO THAT LEFT LATE BECAUSE THIS CLIENT STALLED IS REDIALLED, NOT FAILED. The
+-- socket opens at once, but the hello is sent from net.onOpen, which runs on a game frame. One
+-- streamed read may block a frame for up to 70 s (streamfs.js: by design, "survivable" once
+-- the game runs), and the frames right after the first one are where a new game reads its first
+-- sounds. The server hangs up a socket that has not said hello in limits.helloTimeoutMs (45 s),
+-- so such a stall between the dial and the hello ended the join for good: the hello went into a
+-- closed socket, BAD_PROTO "SessionHello not received in time" set Failed, and the page showed
+-- "Can't join multiplayer" over a server that was fine (s590, sweep 6: Connecting 16:40:16.8,
+-- a 70 s read of boat_waves.wav, HelloSent 16:41:27.07, Failed 16:41:27.10; the server had hung
+-- up at 16:41:01.8). Nothing was wrong with the credential, which the server never saw. So a
+-- close before the hello was answered, on a socket whose hello left more than
+-- HELLO_LATE_SECONDS after its dial, dials again at once, LATE_HELLO_REDIALS times before it
+-- is a failure. A hello that left in time is treated exactly as before.
+local HELLO_LATE_SECONDS = 30
+local LATE_HELLO_REDIALS = 2
+local dialedAt = nil -- real time of the last successful mp.connect
+local helloLateBy = nil -- seconds this socket's hello left after its dial, when over the limit
+local lateHelloRedials = 0 -- reset on Joined
+-- Every dial goes through here, so the hello's lateness is measured from the right socket.
+local function dial()
+    if not mp.connect(targetUrl()) then return false end
+    dialedAt = core.getRealTime()
+    helloLateBy = nil
+    return true
+end
 
 -- Set by global.lua, the same way objects.init takes a noticeFn: this module cannot reach the
 -- player script itself, and on the headless sim peer there is no player to tell, so an unset
@@ -298,7 +323,7 @@ function net.start()
     end
     net.lastError = nil
     net.lastErrorDetail = nil
-    if mp.connect(targetUrl()) then
+    if dial() then
         setState('Connecting')
     else
         net.lastError = 'connect failed'
@@ -361,6 +386,9 @@ end
 function net.onOpen()
     lastRecvAt = core.getRealTime()
     silence = 0
+    -- OT3-619: how long after the dial this hello leaves (see HELLO_LATE_SECONDS).
+    local late = dialedAt and (core.getRealTime() - dialedAt) or 0
+    helloLateBy = late > HELLO_LATE_SECONDS and late or nil
     send({
         t = 'SessionHello',
         proto = 3, -- the 2026-09-15 wire (2 = mp912026 overhaul: input tier, Solo/Party)
@@ -407,6 +435,25 @@ function net.onClose()
         scheduleReconnect()
         return
     end
+    -- OT3-619: the server hung up before it answered a hello that left late (see
+    -- HELLO_LATE_SECONDS). That is our own stall, not a refusal: dial again now, on the same
+    -- credential (the server never read it). First join, world switch or reconnect alike; once
+    -- the redials are spent the close is handled below exactly as before.
+    if helloLateBy and (net.state == 'HelloSent' or net.state == 'Connecting')
+        and (net.lastError == nil or net.lastError == 'BAD_PROTO') and lateHelloRedials < LATE_HELLO_REDIALS then
+        lateHelloRedials = lateHelloRedials + 1
+        print(string.format('[mp] the hello left %.0f s after the dial (this client stalled) and the server had hung up (%s) -- dialling again (%d of %d)',
+            helloLateBy, tostring(net.lastErrorDetail or net.lastError or 'closed'), lateHelloRedials, LATE_HELLO_REDIALS))
+        mp.set('lateHelloRedials', string.format('%d', lateHelloRedials))
+        local wasError, wasDetail = net.lastError, net.lastErrorDetail
+        net.lastError = nil
+        net.lastErrorDetail = nil
+        if dial() then
+            setState('Connecting')
+            return
+        end
+        net.lastError, net.lastErrorDetail = wasError, wasDetail -- the dial was refused outright: fail as before
+    end
     -- PROTOCOL.md has no in-band "account already exists" reply: a failed SessionRegister is a
     -- SessionDisconnect(AUTH_FAILED) + close. Implement register-then-login-on-exists as one
     -- reconnect with SessionLoginRequest instead.
@@ -444,7 +491,7 @@ function net.onClose()
         else
             authMode = 'register'
         end
-        if mp.connect(targetUrl()) then
+        if dial() then
             setState('Connecting')
             return
         end
@@ -462,7 +509,7 @@ function net.onClose()
             triedLogin = true
             authMode = 'login'
             net.lastError = nil
-            if mp.connect(targetUrl()) then
+            if dial() then
                 setState('Connecting')
                 return
             end
@@ -709,6 +756,7 @@ dispatch.SessionWelcome = function(msg)
     -- Announce the RECOVERY only if there was an outage to recover from; a first join is not
     -- a reconnection and saying so would be a lie on every login.
     if reconnecting then say('Reconnected.') end
+    lateHelloRedials = 0 -- OT3-619
     reconnectAttempt = 0
     reconnectAt = nil
     reconnecting = false
@@ -818,6 +866,16 @@ dispatch.SessionDisconnect = function(msg)
     -- OT3-503: the close that follows a followed redirect is the move itself, not a failure. A
     -- redirect this client could not follow falls through to Failed (the code is shown).
     if msg.code == 'REDIRECT' and redirectDeadline then return end
+    -- OT3-619: BAD_PROTO on a socket whose hello left late is the server's hello window, not a
+    -- verdict on this client. NOT Failed here: the page reads the state once a second and ends
+    -- the session on Failed. The close that follows decides (net.onClose): a redial, the
+    -- reconnect ladder after a join, or Failed with this code once the redials are spent.
+    if msg.code == 'BAD_PROTO' and helloLateBy and net.state ~= 'Joined' then
+        net.lastError = msg.code
+        net.lastErrorDetail = msg.detail
+        print('[mp] server disconnect: BAD_PROTO (' .. tostring(msg.detail) .. ') after a late hello')
+        return
+    end
     net.lastError = msg.code
     net.lastErrorDetail = msg.detail
     print('[mp] server disconnect: ' .. tostring(msg.code) .. ' (' .. tostring(msg.detail) .. ')')
@@ -907,7 +965,7 @@ function net.tick()
     if redirectDeadline then return end
     if reconnectAt and now >= reconnectAt then
         reconnectAt = nil
-        if mp.connect(targetUrl()) then
+        if dial() then
             setState('Connecting')
         else
             scheduleReconnect() -- dial refused outright; back off and try again
