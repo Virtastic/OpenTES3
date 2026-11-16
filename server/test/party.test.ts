@@ -557,3 +557,59 @@ test('group travel trusts only a real cell change; a follow obeys the summon rul
   now += 1;
   w.stop(); w.store.close();
 });
+
+test('group travel: a PartyTravel sent a frame before its cell change is honoured by that change, and only by it (OT3-667)', () => {
+  let now = 1_700_000_000_000;
+  const w = world(new SocialStore(':memory:'), { now: () => now });
+  const a = w.add('a'); const b = w.add('b');
+  join(w, a, b);
+  const prompts = () => (w.sent.get('b') ?? []).filter((e) => e.name === 'PartyFollowPrompt');
+  const put = (p: Player, cellKey: string) => { (p as { cellKey: string }).cellKey = cellKey; };
+  // What connection.ts handleCellChange does on an accepted change, then tells social.
+  const changeCell = (p: Player, to: string) => {
+    const from = p.cellKey!;
+    travelled(p, from, now); put(p, to);
+    w.social.onCellChange(p, from, to);
+  };
+  put(a, '-2,-9'); put(b, '-2,-9');
+  // The engine's order (the Travel window): the claim while the server still has the leader in
+  // the departure cell, then the cell change a frame later.
+  w.social.partyTravel(a, '-2,-9', 15);
+  assert.equal(prompts().length, 0, 'the claim alone offers nothing');
+  now += 110;
+  changeCell(a, '-3,-3');
+  assert.equal(prompts().length, 1, 'the accepted change out of the named cell makes the offer');
+  assert.equal(prompts()[0]!.body.fare, 15);
+  changeCell(a, '-3,-2');
+  assert.equal(prompts().length, 1, 'one claim, one offer');
+  // OT3-579 holds. A claim the leader never follows with a cell change offers nothing...
+  now += 60_000; // (each case below starts long after the last real change out of -2,-9)
+  put(a, '-2,-9');
+  w.social.partyTravel(a, '-2,-9', 0);
+  assert.equal(prompts().length, 1);
+  // ...nor does one followed too late...
+  now += 60_000;
+  changeCell(a, '-3,-3');
+  assert.equal(prompts().length, 1, 'a stale claim is not an offer');
+  // ...nor one naming a cell the leader does not stand in (the member's cell, from afar)...
+  now += 60_000;
+  put(a, '5,5');
+  w.social.partyTravel(a, '-2,-9', 0);
+  changeCell(a, '5,6');
+  assert.equal(prompts().length, 1, 'the claim named a cell the leader was not in');
+  // ...nor one whose change is out of some other cell...
+  now += 60_000;
+  put(a, '-2,-9');
+  w.social.partyTravel(a, '-2,-9', 0);
+  put(a, '-2,-8'); // (moved without the claim's cell change being told to social)
+  changeCell(a, '-2,-7');
+  assert.equal(prompts().length, 1, 'the change was not out of the named cell');
+  // ...nor one from a leader who is no longer the leader when the change lands.
+  now += 60_000;
+  put(a, '-2,-9');
+  w.social.partyTravel(a, '-2,-9', 0);
+  assert.equal(w.social.partyLead(a, 'b'), 'ok');
+  changeCell(a, '-3,-3');
+  assert.equal(prompts().length, 1, 'only the leader offers');
+  w.stop(); w.store.close();
+});

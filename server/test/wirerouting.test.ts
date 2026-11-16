@@ -85,9 +85,11 @@ test('social and party messages, over the wire', async (t) => {
   b.c.sendEvent('PartyTravel', { state: '0,0', value: 10 });
   await sleep(150);
   assert.equal(a.c.inbox.events.filter((e) => e.name === 'PartyFollowPrompt').length, 0, 'Brem never left 0,0');
+  // OT3-667: the engine's travel sends the claim a frame BEFORE its cell change (as above); the
+  // accepted change out of the named cell is what makes the offer. (The other order, the change
+  // and then the claim, is the free trip below.)
   b.c.sendCellChange('1,0', 8300, 100, 0);
   await b.c.waitUntil(() => server.roster.activeForAccount(b.acct)?.cellKey === '1,0', 'Brem in 1,0');
-  b.c.sendEvent('PartyTravel', { state: '0,0', value: 10 });
   const prompt = (await a.c.waitEvent('PartyFollowPrompt')).value as { leaderAcct: string; leaderName: string; fare: number };
   // integration (social): another player's account key never rides the wire; the prompt names the
   // leader by the opaque per-process id (social.ts wireId), which inbound `acct` fields accept.

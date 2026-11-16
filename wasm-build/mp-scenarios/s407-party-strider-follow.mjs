@@ -21,6 +21,20 @@
 //      refused out loud (SocialResult PartyFollow ok=false no_request), C has not moved, C's purse
 //      is untouched, and C is still in the party.
 //
+// THE ORDER THE ENGINE REPORTS A TRIP IN (OT3-667, release sweep 5): the click moves the player
+// during the input update, and player.lua's onFrame runs before the engine refreshes the
+// player's cell for Lua, so the leader's client sends PlayerCellChange(the OLD cell key, the new
+// position), then PartyTravel, then PlayerCellChange(the new cell) a frame later (server log:
+// player.cell_change -2,-9 then -3,-3, 110 ms apart). The server keeps a PartyTravel that names
+// the cell the leader still stands in for that cell change (social.ts partyTravel); after
+// OT3-579 it dropped it, and step 2 timed out. server/test/partytravel-honest.test.ts sends the
+// same order over a socket under production rules.
+// EXPECTED IN THE SERVER LOG: world.merchant_gold_refused why=not_talking for the leader's fare.
+// svc:open opens the Travel window with NO conversation, and the travel NPC's purse rises only
+// for its talker ([economy] merchantGoldCheck = enforce). A real player opens Travel from the
+// dialogue window and holds the conversation; the fare is then accepted (same test). The
+// refusal touches the NPC's purse only: the leader's own fare has left the pack either way.
+//
 // HOOKS: svc:open:Travel:<npc> opens the real Travel window (the click on it is real input);
 // B's and C's answers are sent as the page command the Social card's buttons send
 // (social:PartyFollow:<acct>), not by clicking the card: opening Social with O and clicking the

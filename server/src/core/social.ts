@@ -1354,6 +1354,17 @@ export class Social {
    *  chargen cells with no party gets the finder pushed once, flagged as a nudge so the
    *  overlay opens it; it is the "you are free now, go find people" moment. */
   onCellChange(player: Player, from: string | undefined, to: string): void {
+    // OT3-667: the travel a PartyTravel announced a frame early has now really happened (see
+    // partyTravel): the accepted change out of the cell it named, soon enough after the claim.
+    const claim = player.travelClaim;
+    if (claim) {
+      delete player.travelClaim;
+      const party = this.d.store.partyOf(player.accountKey);
+      if (from !== undefined && claim.from.toLowerCase() === from.toLowerCase()
+          && this.d.now() - claim.at <= PARTY_TRAVEL_WINDOW_MS && party?.leader === player.accountKey) {
+        this.offerFollow(player, party.members, claim.from, claim.fare);
+      }
+    }
     if (player.system || player.bot) return;
     if (!from || !isChargenCell(from) || isChargenCell(to)) return;
     if ((this.d.levelOf?.(player) ?? 1) >= NOVICE_MAX_LEVEL) return;
@@ -1452,10 +1463,27 @@ export class Social {
     // that member to wherever the leader stands, anywhere, any time.
     const left = player.cellChangedAt;
     if (player.prevCellKey?.toLowerCase() !== from.toLowerCase() || left === undefined
-        || this.d.now() - left > PARTY_TRAVEL_WINDOW_MS) return;
+        || this.d.now() - left > PARTY_TRAVEL_WINDOW_MS) {
+      // OT3-667: THE ENGINE'S TRAVEL SAYS IT FIRST. The Travel window moves the player during the
+      // input update; player.lua's onFrame runs before the engine refreshes the player's cell
+      // for Lua, so its first report is a same-cell jump (the old cell key, the new position),
+      // the travel watch fires on it, and the cell change itself follows a frame later:
+      // PlayerCellChange(from) -> PartyTravel(from) -> PlayerCellChange(to). Dropped here, no
+      // party was ever offered a real strider, boat or guide trip (release sweep 5, s407). A
+      // claim made while the leader still stands in `from` is kept for that cell change
+      // (onCellChange): still only a real, accepted change out of that very cell is believed.
+      if (player.cellKey?.toLowerCase() === from.toLowerCase()) player.travelClaim = { from, fare, at: this.d.now() };
+      return;
+    }
+    this.offerFollow(player, party.members, from, fare);
+  }
+
+  /** The follow offer itself, once the leader's travel out of `from` is the server's own record. */
+  private offerFollow(player: Player, members: readonly AccountKey[], from: string, fare: number): void {
+    const me = player.accountKey;
     fare = Math.max(0, Math.min(Math.round(fare), 100_000));
     const expires = this.d.now() + FOLLOW_TTL_MS;
-    for (const m of party.members) {
+    for (const m of members) {
       if (m === me) continue;
       const p = this.onlinePlayer(m);
       const there = p?.cellKey;
