@@ -78,6 +78,36 @@ async function waitFact(ctx, token, who, ref, pred, what) {
   throw new Error(`${what}: ${JSON.stringify(f).slice(0, 600)}`);
 }
 
+/** OT3-526: runs `mwscript:<rec>:<line>` on `c` and waits for the hook's OWN answer on c's console
+ *  ("mpTestRunScript: <rec> id=..." = the line ran on a content ref). The hook answers "no ref of
+ *  <rec>" when c's engine has no such ref in its 3x3 (nearestContentRef's "saw [...]" says what it
+ *  met): sent again until the budget runs out, then a failure that names the precondition, not a
+ *  capture timeout. Returns the hook's line. */
+async function runHook(ctx, c, rec, line, budgetMs = 4 * STEP) {
+  const said = () => c.logMatches(/\[mp\] (mpTestRunScript|nearestContentRef)/);
+  const until = Date.now() + budgetMs;
+  let last = '';
+  while (Date.now() < until) {
+    const n0 = said().length;
+    await c.cmd(`mwscript:${rec}:${line}`);
+    // A loaded client (1-2 fps) takes a while to run a cmd: wait for ITS answer, never resend
+    // before it (a second AddItem that had only been slow would give Fargoth two).
+    let ran, missed;
+    while (Date.now() < until && !ran && !missed) {
+      await ctx.sleep(500);
+      const fresh = said().slice(n0);
+      if (fresh.length) last = fresh.join(' | ');
+      assert.ok(!fresh.some((l) => /engine built without OMW_TEST_HOOKS/.test(l)), 'the engine has no mp.testRunResult: bake it with TEST_HOOKS=1');
+      ran = fresh.find((l) => /mpTestRunScript: \S+.* id=/.test(l));
+      missed = fresh.some((l) => /mpTestRunScript: no ref of/.test(l));
+    }
+    if (ran) return ran;
+    if (missed) await ctx.sleep(2_000); // no ref near the player yet: ask again
+  }
+  throw new Error(`${c.name}: mwscript:${rec}:${line} never ran: its engine found no ref of ${rec} near the player `
+    + `(cell=${await c.eval('String(window.omw.state.cell||"")')}; console: ${last || 'no answer from the hook'})`);
+}
+
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   if (!ctx.startSimPeer(SEYDA)) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
@@ -86,10 +116,15 @@ export default async function run(ctx) {
   const token = await ownerToken(ctx);
 
   // --- 1. A's quest gives Fargoth an item.
-  await a.cmd(`mwscript:${FARGOTH.id}:AddItem "${ITEM}" 1`);
-  assert.ok(!a.logMatches(/mpTestRunScript: engine built without OMW_TEST_HOOKS/).length, 'the engine has no mp.testRunResult: bake it with TEST_HOOKS=1');
-  const cap = await waitSrv(ctx, 'phase.capture', (es) => es.find((e) => e.kind === 'additem' && e.refKey === FARGOTH.key), STEP,
-    `A's AddItem on Fargoth was captured as a fact${tablesNote(ctx)}`);
+  // OT3-526: the hook needs Fargoth on A's screen. The 2026-11-16 sweep (load 118, clients at 1-2
+  // fps) sent it while A's engine had no Fargoth in its 3x3 ("nearestContentRef fargoth: none of 9
+  // cells; saw []"), so nothing ran and the 30 s capture wait timed out on an effect never made.
+  await a.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(FARGOTH.id)}]`, 4 * STEP,
+    "A's engine shows no Fargoth near A: the AddItem hook would find no ref");
+  ctx.log(`hook: ${await runHook(ctx, a, FARGOTH.id, `AddItem "${ITEM}" 1`)}`);
+  // The note crosses a loaded client's outbox before the server logs it: a longer wait than STEP.
+  const cap = await waitSrv(ctx, 'phase.capture', (es) => es.find((e) => e.kind === 'additem' && e.refKey === FARGOTH.key), 3 * STEP,
+    `A's AddItem on Fargoth ran on A's engine but was never captured as a fact${tablesNote(ctx)}`);
   ctx.log(`captured: ${JSON.stringify(cap)}`);
   assert.equal(String(cap.script ?? '').toLowerCase(), `@dialogue:${FARGOTH.id}`, `the effect did not come from the dialogue-result path: ${JSON.stringify(cap)}`);
   assert.equal(cap.from, 'human', `the gift was reported by the peer, not A's engine: ${JSON.stringify(cap)}`);
@@ -102,7 +137,7 @@ export default async function run(ctx) {
   ctx.log('ok: the gift is A\'s fact alone');
 
   // --- 2. A's quest takes it back: recovered once, the fact is gone.
-  await a.cmd(`mwscript:${FARGOTH.id}:RemoveItem "${ITEM}" 1`);
+  await runHook(ctx, a, FARGOTH.id, `RemoveItem "${ITEM}" 1`);
   await waitFact(ctx, token, nameA, FARGOTH.key, (f) => f === undefined, 'A\'s fact on Fargoth survived the recovery');
   assert.equal(factOf(await factsOf(ctx, token, nameB), FARGOTH.key), undefined, 'the recovery wrote a fact for B');
   ctx.log('ok: the gift was recovered once and A\'s fact cleared');
@@ -111,7 +146,7 @@ export default async function run(ctx) {
   const cellOf = async (c) => String(await c.eval('window.omw.state.cell||""'));
   const outside = await cellOf(b);
   // The hooks find the nearest ref of the record in the 3x3 around the player: no walk needed.
-  await a.cmd(`mwscript:${DOOR.id}:Unlock`);
+  await runHook(ctx, a, DOOR.id, 'Unlock');
   await waitFact(ctx, token, nameA, DOOR.key, (f) => f?.t === 'lock' && f.level === 0, `A holds no lock{0} on ${DOOR.key}`);
   const unl = srvEvents(ctx, 'phase.capture').find((e) => e.kind === 'unlock' && e.refKey === DOOR.key);
   assert.ok(unl && unl.from === 'human' && unl.charId === cap.charId, `the unlock was not captured as A's: ${JSON.stringify(unl)}`);
