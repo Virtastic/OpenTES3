@@ -44,6 +44,11 @@
 	# Correct MIME for WebAssembly (both the raw file and, transparently, its .br sibling).
 	@wasm path *.wasm *.wasm.br
 	header @wasm Content-Type application/wasm
+	# openmw.data has no registered MIME type, so it went out with NO Content-Type (and so did its
+	# precompressed .br answer). The engine reads it as bytes and never cared, but the single-player
+	# gate checks for octet-stream and failed the release deploy on it (2026-11-16).
+	@data path *.data *.data.br
+	header @data Content-Type application/octet-stream
 
 	# Launcher gate: ONLY the bare "/" serves the chooser. Asking for /index.html explicitly
 	# means asking for the GAME.

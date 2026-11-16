@@ -45,6 +45,8 @@ CURL="${CURL:-curl}"
 FAILED=0
 pass() { echo "  ok   $1"; }
 fail() { echo "  FAIL $1 -> $2"; FAILED=$((FAILED+1)); }
+warn() { echo "  WARN $1 -> $2"; WARNED=$((WARNED+1)); }
+WARNED=0
 # Headers of a HEAD request (lowercased names), with optional extra curl args.
 heads() { local u="$1"; shift; $CURL -s -I --max-time 20 "$@" "$u" | tr -d '\r' | sed 's/^\([^:]*\):/\L\1:/'; }
 hval() { sed -n "s/^$2: *//p" <<<"$1" | head -1; }
@@ -137,13 +139,30 @@ for f in openmw.js openmw.wasm openmw.data; do
 done
 # Stable-named page files at the site root: 200, the right type, and NOT cached for a year
 # (they keep their names across releases; "immutable" ran old scripts against new HTML).
-for f in streamfs.js spsaves.js spmods.js modlib.mjs mods.html; do
+# streamfs.js moved into the content-versioned engine directory (e/<hash>/, immutable by design);
+# the page names where it loads it from, so the gate follows the page.
+SFS=streamfs.js
+if [ -n "$DIR" ] && grep -q "src=\"$DIR"'streamfs\.js' <<<"$IDX"; then
+  H=$(heads "$BASE/${DIR}streamfs.js"); s=$(status "$H"); ct=$(hval "$H" content-type)
+  if [ "$s" = 200 ] && grep -qiE '^(text|application)/javascript' <<<"$ct"; then pass "${DIR}streamfs.js 200 $ct (versioned, where the page loads it)"
+  else fail "${DIR}streamfs.js" "status $s, content-type '$ct'"; fi
+  SFS=""
+fi
+for f in $SFS spsaves.js spmods.js modlib.mjs mods.html; do
   case "$f" in *.html) ctre='^text/html' ;; *) ctre='^(text|application)/javascript' ;; esac
   H=$(heads "$BASE/$f")
   s=$(status "$H"); ct=$(hval "$H" content-type); cc=$(hval "$H" cache-control)
   if [ "$s" = 200 ] && grep -qiE "$ctre" <<<"$ct"; then pass "$f 200 $ct"; else fail "$f" "status $s, content-type '$ct'"; fi
   if grep -qi 'immutable' <<<"$cc" || ! grep -qiE 'no-cache|no-store|max-age=0' <<<"$cc"; then
-    fail "$f Cache-Control" "'$cc': a stable-named file must revalidate (no-cache)"
+    # A CDN in front (Cloudflare: cf-ray) may replace the origin's no-cache with its own "Browser
+    # Cache TTL" (max-age=14400 by default) on extensions it treats as static (.js, not .mjs/.html).
+    # That is a CDN zone setting, not this deployment: warn and say which setting, keep failing on
+    # anything immutable or on a bad header with no CDN in between.
+    if grep -qi '^cf-ray:' <<<"$H" && grep -qiE '^max-age=[0-9]+$' <<<"$cc"; then
+      warn "$f Cache-Control" "'$cc' through the CDN: set the zone's Browser Cache TTL to 'Respect Existing Headers' (the origin sends no-cache)"
+    else
+      fail "$f Cache-Control" "'$cc': a stable-named file must revalidate (no-cache)"
+    fi
   fi
   case "$f" in *.html)
     grep -qi '^cross-origin-opener-policy: *same-origin' <<<"$H" || fail "$f COOP" "missing"
@@ -166,5 +185,5 @@ for p in /mwdata-manifest.json /mwdata/Morrowind.esm; do
   [ "$c" != 200 ] && pass "$p refused to an anonymous visitor ($c)" || fail "$p" "served to an anonymous visitor: retail data must not be public"
 done
 
-[ "$FAILED" -eq 0 ] && { echo "==> single-player gate passed"; exit 0; }
-echo "==> single-player gate: $FAILED check(s) failed"; exit 1
+[ "$FAILED" -eq 0 ] && { echo "==> single-player gate passed${WARNED:+ ($WARNED warning(s))}"; exit 0; }
+echo "==> single-player gate: $FAILED check(s) failed${WARNED:+, $WARNED warning(s)}"; exit 1
