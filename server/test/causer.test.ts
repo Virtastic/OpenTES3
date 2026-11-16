@@ -218,11 +218,31 @@ test('OT3-565: a human cannot grow its journal, globals or factions, nor the cam
   }
   const shared = (h.quests as unknown as { ctx: { cells: { worldShared(): { campaignGlobals?: Record<string, number> } } } }).ctx.cells.worldShared();
   assert.ok(Object.keys(shared.campaignGlobals ?? {}).length <= MAX_CAMPAIGN_GLOBALS);
-  // seq=1e300 on an operator-listed world global: stored as at most a bounded lead, so a later
-  // honest write is not stale forever. (A built-in one, ghostfence, a human cannot write: OT3-575.)
+  // seq=1e300 on an operator-listed world global: OT3-535 decision 3 makes every world global
+  // peer-only (OT3-575), so a human's write is refused and stores nothing at all: no seq lockout.
+  const refusedBefore = metrics.protocolErrors.get({ kind: 'world_global_client_write' }) ?? 0;
   h.quests.handleEvent(b, 'GlobalVarUpdate', L({ name: 'mp_world_gate', value: 1, seq: 1e300 }));
-  const g = (shared as unknown as { globals: Record<string, { seq: number }> }).globals['mp_world_gate']!;
-  assert.ok(g.seq <= 1001, `stored seq ${g.seq}`);
+  assert.equal((shared as unknown as { globals: Record<string, unknown> }).globals['mp_world_gate'], undefined, 'a human wrote an operator world global');
+  assert.equal((metrics.protocolErrors.get({ kind: 'world_global_client_write' }) ?? 0) - refusedBefore, 1, 'counted');
+  // The peer's write is the world's, at its own seq.
+  h.quests.handleEvent(h.peer, 'GlobalVarUpdate', L({ name: 'mp_world_gate', value: 1, seq: 4 }));
+  assert.deepEqual((shared as unknown as { globals: Record<string, unknown> }).globals['mp_world_gate'], { value: 1, seq: 4 });
+});
+
+test('OT3-535 decision 3: an operator-listed [sharing].worldGlobals name is peer-only; the writer gets the stored value back', () => {
+  const h = harness({ worldGlobals: ['MP_Dialogue_Only'] });
+  const a = h.add(1);
+  const b = h.add(2);
+  const shared = (h.quests as unknown as { ctx: { cells: { worldShared(): { globals: Record<string, { value: number; seq: number }> } } } }).ctx.cells.worldShared();
+  h.quests.handleEvent(a, 'GlobalVarUpdate', L({ name: 'mp_dialogue_only', value: 5, seq: 1 }));
+  assert.equal(Object.keys(shared.globals).length, 0, 'nothing stored');
+  assert.equal(sentOf(b, 'GlobalVarUpdate').length, 0, 'nothing relayed');
+  h.quests.handleEvent(h.peer, 'GlobalVarUpdate', L({ name: 'mp_dialogue_only', value: 2, seq: 2 }));
+  assert.ok(sentOf(b, 'GlobalVarUpdate').some((e) => e['name'] === 'mp_dialogue_only' && e['value'] === 2), 'the peer\'s write relays');
+  h.quests.handleEvent(a, 'GlobalVarUpdate', L({ name: 'mp_dialogue_only', value: 9, seq: 50 }));
+  assert.equal(shared.globals['mp_dialogue_only']?.value, 2);
+  const back = sentOf(a, 'GlobalVarUpdate').at(-1)!;
+  assert.deepEqual([back['name'], back['value']], ['mp_dialogue_only', 2], "the writer's engine goes back to the world's value");
 });
 
 test("OT3-575: a human cannot write the realm's weather, blight or Ghostfence; the peer can, and the writer is put back", () => {

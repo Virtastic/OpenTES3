@@ -112,10 +112,14 @@ test('journal, factions and crime are per character', async (t) => {
 
 // A global is the character's (OT3-51: its doc, the peer, nobody else) unless it describes the
 // world. The seq/LWW arbitration below governs the WORLD globals, so these tests declare a
-// pair of them to exercise it.
+// pair of them to exercise it. OT3-535 decision 3: a world global, built-in or listed, is
+// written only by the sim peer (OT3-575); a human's write is refused and answered.
 test('global and member variables', async (t) => {
-  const { server } = await boot(t, { sharing: { worldGlobals: ['world_flag', 'seqless_var'] } });
+  const PEER_PASS = 'peer-secret-globals';
+  const { server } = await boot(t, { server: { password: PEER_PASS }, sharing: { worldGlobals: ['world_flag', 'seqless_var'] } });
   const { a, b } = await twoInCell(server);
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
 
   await t.test("a quest-progress global stays on the writer's character (OT3-51)", async () => {
     a.sendEvent('GlobalVarUpdate', { name: 'nerevarine', value: 1, seq: 5 });
@@ -124,24 +128,32 @@ test('global and member variables', async (t) => {
   });
 
   await t.test('world global relays and echoes the accepted seq', async () => {
-    a.sendEvent('GlobalVarUpdate', { name: 'world_flag', value: 1, seq: 5 });
+    peer.sendEvent('GlobalVarUpdate', { name: 'world_flag', value: 1, seq: 5 });
     assert.deepEqual((await b.waitEvent('GlobalVarUpdate')).value, { name: 'world_flag', value: 1, seq: 5 });
   });
 
-  await t.test('stale and equal seq are dropped; higher seq wins', async () => {
-    a.sendEvent('GlobalVarUpdate', { name: 'world_flag', value: 99, seq: 4 }); // stale
-    a.sendEvent('GlobalVarUpdate', { name: 'world_flag', value: 98, seq: 5 }); // equal
+  await t.test("a human's write to an operator-listed world global is refused and answered (OT3-535 decision 3)", async () => {
+    b.inbox.events.length = 0;
+    a.inbox.events.length = 0;
+    a.sendEvent('GlobalVarUpdate', { name: 'world_flag', value: 50, seq: 100 });
+    assert.deepEqual((await a.waitEvent('GlobalVarUpdate')).value, { name: 'world_flag', value: 1, seq: 5 }, 'the stored value comes back');
     await fence(a, b);
-    assert.equal(b.inbox.events.filter((e) => e.name === 'GlobalVarUpdate').length, 0);
-    a.sendEvent('GlobalVarUpdate', { name: 'world_flag', value: 2, seq: 6 });
-    assert.equal(((await b.waitEvent('GlobalVarUpdate')).value as { value: number }).value, 2);
+    assert.equal(b.inbox.events.filter((e) => e.name === 'GlobalVarUpdate').length, 0, 'not relayed');
+  });
+
+  await t.test('stale and equal seq are dropped; higher seq wins', async () => {
+    b.inbox.events.length = 0;
+    peer.sendEvent('GlobalVarUpdate', { name: 'world_flag', value: 99, seq: 4 }); // stale
+    peer.sendEvent('GlobalVarUpdate', { name: 'world_flag', value: 98, seq: 5 }); // equal
+    peer.sendEvent('GlobalVarUpdate', { name: 'world_flag', value: 2, seq: 6 });
+    assert.equal(((await b.waitEvent('GlobalVarUpdate')).value as { value: number }).value, 2, 'the stale and equal ones never relayed');
   });
 
   await t.test('seqless updates are last-write-wins with a server-assigned seq', async () => {
-    a.sendEvent('GlobalVarUpdate', { name: 'seqless_var', value: 7 });
+    peer.sendEvent('GlobalVarUpdate', { name: 'seqless_var', value: 7 });
     const first = (await b.waitEvent('GlobalVarUpdate')).value as { seq: number; value: number };
     assert.equal(first.value, 7);
-    a.sendEvent('GlobalVarUpdate', { name: 'seqless_var', value: 8 });
+    peer.sendEvent('GlobalVarUpdate', { name: 'seqless_var', value: 8 });
     const second = (await b.waitEvent('GlobalVarUpdate')).value as { seq: number; value: number };
     assert.equal(second.value, 8);
     assert.ok(second.seq > first.seq, 'server-assigned seq must climb');

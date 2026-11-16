@@ -70,21 +70,29 @@ test("a client's write to a global the peer just wrote is dropped; after the win
   ]);
   assert.equal(leaked, false, "the client's copy must not clobber the peer's write");
 
-  // Once the peer has been quiet on that name longer than the driving window, a client
-  // write is ordinary again (degraded mode: nobody else is going to advance it).
+  // OT3-535 decision 3: an operator-listed world global is peer-only (as the built-in ones,
+  // OT3-575), so even once the peer has been quiet on that name past the driving window a
+  // client's write is refused, and the writer is answered with the world's value.
   await new Promise((r) => setTimeout(r, 5_300));
+  a.inbox.events.length = 0;
   a.sendEvent('GlobalVarUpdate', { name: 'mp_test_global', value: 100, seq: 3 });
-  const late = await b.waitEvent('GlobalVarUpdate',
-    (v) => gv('mp_test_global')(v) && (v as { value: number }).value === 100);
-  assert.ok(late, 'a client write lands once the peer is no longer writing that name');
+  const back = await a.waitEvent('GlobalVarUpdate', gv('mp_test_global'));
+  assert.equal((back.value as { value: number }).value, 10, "the writer's engine goes back to the peer's value");
+  const lateLeak = await Promise.race([
+    b.waitEvent('GlobalVarUpdate', (v) => gv('mp_test_global')(v) && (v as { value: number }).value === 100).then(() => true),
+    new Promise<false>((r) => setTimeout(() => r(false), 800)),
+  ]);
+  assert.equal(lateLeak, false, 'a client write to a world global never lands (peer-only)');
 });
 
-test('a dialogue-only global (never written by the peer) is untouched by the gate', async (t) => {
+test('a dialogue-only world global (never written by the peer) is not client-writable either (OT3-535 decision 3)', async (t) => {
   const { a, b } = await world(t);
   a.sendEvent('GlobalVarUpdate', { name: 'mp_dialogue_only', value: 3, seq: 1 });
-  const got = await b.waitEvent('GlobalVarUpdate', (v) => gv('mp_dialogue_only')(v));
-  assert.equal((got.value as { value: number }).value, 3,
-    'dialogue-driven quest state stays exactly as it was');
+  const leaked = await Promise.race([
+    b.waitEvent('GlobalVarUpdate', (v) => gv('mp_dialogue_only')(v)).then(() => true),
+    new Promise<false>((r) => setTimeout(() => r(false), 800)),
+  ]);
+  assert.equal(leaked, false, 'a shared global is a world-wide effect: only the peer writes it');
 });
 
 test("a human's campaign global reaches the simulator, not the other human (OT3-51)", async (t) => {

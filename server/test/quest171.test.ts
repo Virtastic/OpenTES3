@@ -141,10 +141,13 @@ test('a rejoiner is given world globals with their seqs, and a stale write is an
     configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16 }, sharing: { worldGlobals: ['mp_world_seq'] } } as never,
   });
   t.after(() => server.close());
+  // OT3-535 decision 3: world globals are peer-only, so the peer writes them.
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
   const a = await TestClient.connect(server.port);
   await a.joinAsNew('Seq');
   await a.waitEvent('PlayerList');
-  for (let i = 1; i <= 3; i++) a.sendEvent('GlobalVarUpdate', { name: 'mp_world_seq', value: i, seq: i });
+  for (let i = 1; i <= 3; i++) peer.sendEvent('GlobalVarUpdate', { name: 'mp_world_seq', value: i, seq: i });
   await sleep(300);
   a.close();
   await sleep(300);

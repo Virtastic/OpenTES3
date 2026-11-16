@@ -94,7 +94,8 @@ const CHARACTER_GLOBALS = new Set([
 // are asymmetric: wrongly sharing a progress global causes the ping-pong above and can
 // skip a player's quest; wrongly shadowing a world global only means it does not
 // propagate, which reads as vanilla single-player behaviour. Operators extend it via
-// [sharing].worldGlobals for total conversions that keep world state in globals.
+// [sharing].worldGlobals for total conversions that keep world state in globals. Every world
+// global, built-in or listed, is written only by the sim peer (OT3-575, OT3-535 decision 3).
 const WORLD_GLOBALS = new Set([
   // Weather/environment the whole realm observes.
   'weather', 'nextweather', 'weatherregion', 'currentweather',
@@ -114,9 +115,6 @@ export const MAX_DOC_QUESTS = 4096;
 export const MAX_DOC_GLOBALS = 2048;
 export const MAX_DOC_FACTIONS = 256;
 export const MAX_CAMPAIGN_GLOBALS = 4096;
-// A client's seq for a world global may lead the stored one by at most this much: seq=1e300
-// otherwise refused every later write as stale, for everyone, forever.
-const MAX_WORLD_GLOBAL_SEQ_LEAD = 1000;
 const MAX_TOPIC_ID = 64;
 const MAX_TOPICS_PER_EVENT = 64;
 const MAX_TOPICS = 4096; // backlog 51: persisted per campaign doc
@@ -1222,12 +1220,14 @@ export class Quests {
       }
       return;
     }
-    if (player.system !== true && WORLD_GLOBALS.has(lower)) {
+    if (player.system !== true && this.isWorldGlobal(lower)) {
       // OT3-575: the realm's weather, blight and Ghostfence are the world's, written by the
       // scripts the peer runs (OT3-284). A human's GlobalVarUpdate for one would be stored,
       // saved and relayed to everyone, so a modified client set them for the whole world. It
       // is counted and refused; the writer's engine gets the stored value back (none stored:
-      // its local copy stays local). Operator-listed [sharing].worldGlobals keep their rule.
+      // its local copy stays local). OT3-535 decision 3: operator-listed [sharing].worldGlobals
+      // are the same, peer-only: a shared global is a world-wide effect, and only the authority
+      // (the peer, which runs the same scripts) writes it.
       metrics.protocolErrors.inc({ kind: 'world_global_client_write' });
       log('debug', 'quest.world_global_client_refused', { name, from: player.name });
       const globals = this.ctx.cells.worldShared().globals;
@@ -1318,10 +1318,10 @@ export class Quests {
       player.peer.sendEvent('GlobalVarUpdate', { name, value: prev.value, seq: prev.seq });
       return;
     }
-    // Absent seq = plain last-write-wins; keep the stored seq monotonic regardless.
-    // OT3-565: a human's seq leads the stored one by a bounded step.
-    const lead = (prev?.seq ?? 0) + MAX_WORLD_GLOBAL_SEQ_LEAD;
-    const nextSeq = seq !== undefined ? (player.system === true ? seq : Math.min(seq, lead)) : (prev ? prev.seq + 1 : 1);
+    // Absent seq = plain last-write-wins; keep the stored seq monotonic regardless. Only the peer
+    // gets here (OT3-535 decision 3: every world global is peer-only), so its seq is taken as
+    // sent (OT3-565's bounded lead was for a human's seq, which is now refused above).
+    const nextSeq = seq !== undefined ? seq : (prev ? prev.seq + 1 : 1);
     shared.globals[name] = { value, seq: nextSeq };
     this.ctx.cells.saveShared();
     this.relayAll(player.id, 'GlobalVarUpdate', { name, value, seq: nextSeq });

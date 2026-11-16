@@ -110,12 +110,15 @@ test('a peer journal entry naming no character is dropped with script classes on
   assert.equal(sentOf(a, 'JournalEntry').length, 1);
 });
 
-test('a world global still reaches the peer and other clients', () => {
+test('a world global is the peer\'s to write and reaches every client (OT3-535 decision 3)', () => {
   const h = harness(table());
   const a = h.add(1);
   const b = h.add(2);
-  h.quests.handleEvent(a, 'GlobalVarUpdate', ev({ name: WORLD, value: 1, seq: 1 }));
-  for (const p of [h.peer, b]) assert.deepEqual(sentOf(p, 'GlobalVarUpdate'), [{ name: WORLD, value: 1, seq: 1 }]);
+  // A human's write is refused: nothing reaches the peer or the other client.
+  h.quests.handleEvent(a, 'GlobalVarUpdate', ev({ name: WORLD, value: 5, seq: 1 }));
+  for (const p of [h.peer, b]) assert.deepEqual(sentOf(p, 'GlobalVarUpdate'), []);
+  h.quests.handleEvent(h.peer, 'GlobalVarUpdate', ev({ name: WORLD, value: 1, seq: 1 }));
+  for (const p of [a, b]) assert.deepEqual(sentOf(p, 'GlobalVarUpdate'), [{ name: WORLD, value: 1, seq: 1 }]);
   h.quests.sendGlobalSync(h.peer);
   const sync = sentOf(h.peer, 'GlobalVarSync').at(-1) as { globals: Record<string, number> };
   assert.equal(sync.globals[WORLD], 1);

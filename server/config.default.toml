@@ -268,7 +268,9 @@ regressAllowlist = []
 # Phase 4. Quest globals are CHARACTER-SHADOWED by default (stored per character, never
 # relayed) — relaying them makes two party members at different stages overwrite each
 # other forever. Only globals describing the WORLD are shared; add total-conversion ones
-# here.
+# here. Like the built-in weather/blight/Ghostfence ones, a listed global is written only by
+# the sim peer (it runs the scripts that write it); a client's write is counted and refused
+# (OT3-575, OT3-535 decision 3).
 #
 # partyCredit IS GONE, not merely defaulted off. It advanced co-present party members' OWN
 # journals, which the per-character model forbids outright: every character keeps its own
