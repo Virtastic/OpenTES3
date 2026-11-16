@@ -1156,7 +1156,7 @@ function validate(t: Tree): Config {
       cellLoadsPer10s: optNonNeg(t, 'limits', 'cellLoadsPer10s', 8),
       cellLoadKickAfter: optNonNeg(t, 'limits', 'cellLoadKickAfter', 30),
       harness: optBool(t, 'limits', 'harness', false),
-      coalesceWrites: optBool(t, 'limits', 'coalesceWrites', true),
+      coalesceWrites: optBool(t, 'limits', 'coalesceWrites', false),
       maxMsgBytes: reqNum(t, 'limits', 'maxMsgBytes'),
       helloTimeoutMs: reqNum(t, 'limits', 'helloTimeoutMs'),
       loginPerMinPerIp: reqNum(t, 'limits', 'loginPerMinPerIp'),
