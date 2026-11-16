@@ -9,6 +9,7 @@
 //   locals   cell-scoped, stored in the cell doc
 // Individual mode stores per-player and never relays.
 
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { lToJs, tbl, finite, str, type LTable, type LValue, type JsLike, bounded } from '../proto/lser';
 import { objRefToJs, parseObjRef, parseRefKey, type ObjRef } from '../proto/ref';
 import type { Player, Roster } from './players';
@@ -1999,6 +2000,38 @@ export class Quests {
     this.droppedTalks.delete(k);
     return now - at <= Quests.DROPPED_TALK_MS;
   }
+  // OT3-557: ACROSS A GRACEFUL RESTART. close() disconnects every session first (each one notes
+  // its talks above), so a conversation the restart cut has its entry here; its ActorDisposition
+  // is replayed into the NEXT process, which held no entry and refused it (the disposition the
+  // talk earned was lost on every deploy). Like the departures (departures.ts) the live entries go
+  // to a file at shutdown and the next boot reads it once. Wall clock: the downtime counts. A
+  // crash writes nothing (the replay is then refused, as before).
+  saveDroppedTalks(path: string, now = Date.now()): number {
+    const rows: [string, number][] = [];
+    for (const [k, at] of this.droppedTalks) if (now - at <= Quests.DROPPED_TALK_MS) rows.push([k, at]);
+    if (rows.length === 0) { try { unlinkSync(path); } catch { /* none */ } return 0; }
+    writeFileSync(path, JSON.stringify({ v: 1, talks: rows }), { mode: 0o600 });
+    return rows.length;
+  }
+  /** Read once and delete (a file left behind must not be replayed by a later boot). */
+  loadDroppedTalks(path: string, now = Date.now()): number {
+    if (!existsSync(path)) return 0;
+    let raw: unknown;
+    try { raw = JSON.parse(readFileSync(path, 'utf8')); } catch { raw = null; }
+    try { unlinkSync(path); } catch { /* already gone */ }
+    const r = raw as { v?: unknown; talks?: unknown } | null;
+    if (r?.v !== 1 || !Array.isArray(r.talks)) return 0;
+    let n = 0;
+    for (const row of r.talks.slice(-Quests.MAX_DROPPED_TALKS)) {
+      if (!Array.isArray(row) || typeof row[0] !== 'string' || !row[0].includes('|') || row[0].length > 512) continue;
+      const at = row[1];
+      if (typeof at !== 'number' || !Number.isFinite(at) || at > now + 60_000 || now - at > Quests.DROPPED_TALK_MS) continue;
+      this.droppedTalks.set(row[0], at);
+      n++;
+    }
+    return n;
+  }
+  private static readonly MAX_DROPPED_TALKS = 10_000;
 
   // Release every lock held by a player (disconnect), or only those bound to a cell they
   // just left (cell change) — walking away ends the conversation.

@@ -79,3 +79,21 @@ line at the end of a scan. Run it against the server's real load order to get th
 Runtime census (`phase.effect_unexpected`, `world_unattributed` by script id) is the metric side of
 the same ticket and is separate work; extending capture to Rotate/SetAngle needs a new effect kind
 in the tables and the peer.
+
+## OT3-557 In-memory state a restart or a crash loses
+
+The restart-state audit (OT3-546, OT3-555, OT3-556) moved what a deploy used to lose onto disk or
+into a file the next boot reads once. A **graceful** restart (SIGTERM, `/restart`, every deploy)
+keeps resume tickets, downs, departures, refusals and staff flags, and (OT3-557) the dropped-talk
+notes that admit a conversation's replayed ActorDisposition (`dropped-talks.json`). A merchant purse
+op is journalled with the character like a container take (`persist/atomic.ts`), so its Ack never
+runs ahead of world.db. What is still memory only, and why that is accepted:
+
+| state | lost on | effect | why accepted |
+|---|---|---|---|
+| resume tickets, downs, departures, refusals, dropped talks | crash only (the files are written at close) | resume falls back to a fresh sign-in; a down comes back as one plain respawn; a redeclare across the crash is not counted; staff lose the recent refusals; a cut talk's disposition is refused | a crash is not player-triggerable; nothing here holds items or gold |
+| world facts from one-shots (ObjectLock/Trap/Enabled, ModRegion, shared NPC member vars) | crash inside the 45 s cell sweep | a door relocks, a trap or disabled ref comes back, region weather reverts | crash only; no item or gold moves (every item and purse move is journalled) |
+| bounty-board progress, world events | any restart | the board's progress and a running world event reset | both plugins are off by default (ponytails) |
+| social lastSummonAt, PvP flag cooldown, helper/inspect/report rate windows | any restart | the window starts over | a player cannot cause a restart, so it is no exploit |
+| itemsource credits (observe only) | any restart | a gain straddling the restart counts as unexplained | metric noise; observe mode decides nothing |
+| trade ids | any restart | ids restart at 1 per process, so trades.db `doc.id` repeats across restarts | live trades are found by player, never by id; the ledger's rowid is unique |

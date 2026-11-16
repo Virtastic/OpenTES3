@@ -9,11 +9,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
+import { DatabaseSync } from 'node:sqlite';
+import { join } from 'node:path';
 
 const REF = { __refnum: { index: 191, contentFile: 0 } };
 
-async function boot(t: test.TestContext, economy: Record<string, unknown> = {}) {
-  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+async function boot(t: test.TestContext, economy: Record<string, unknown> = {}, dataDir = tmpDataDir()) {
+  const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
     configOverride: { time: { scale: 0 }, limits: { maxConnsPerIp: 16 }, economy } });
   t.after(() => server.close());
   return server;
@@ -158,3 +160,27 @@ test('s161: a paid swap lands on the buyer\'s own purse view; an unpaid one is r
   assert.equal(await open(b), 502);
   assert.equal(await open(a), 502);
 });
+
+// OT3-557: the purse op is an outbox one-shot, acked once the player's doc is written. The cell
+// waited for the 45 s sweep, so a crash in between kept the sale's gold in the pack and handed
+// the merchant its purse back. It is now journalled with the character (persist/atomic.ts):
+// what world.db holds right after the op (no flush, no close: what a kill -9 leaves) has it.
+for (const purse of ['shared', 'character'] as const) {
+  test(`a landed purse op is on disk at once, before any flush (${purse} purse)`, async (t) => {
+    const dir = tmpDataDir();
+    const server = await boot(t, { merchantPurse: purse }, dir);
+    const a = await joined(server.port, 'Alice');
+    t.after(() => a.close());
+    assert.equal(await open(a), 500);
+    await talk(a);
+    barter(a, 120);
+    assert.equal((await goldOp(a, -120)).ok, true);
+    const db = new DatabaseSync(join(dir, 'world', 'world.db'));
+    let row: { doc: string } | undefined;
+    try { row = db.prepare('SELECT doc FROM cells WHERE cellKey = ?').get('0,0') as { doc: string } | undefined; } finally { db.close(); }
+    assert.ok(row, 'the cell is on disk');
+    const conts = Object.values((JSON.parse(row.doc) as { containers: Record<string, { gold?: number; purses?: Record<string, { gold: number }> }> }).containers);
+    const golds = conts.flatMap((c) => [c.gold, ...Object.values(c.purses ?? {}).map((v) => v.gold)]);
+    assert.ok(golds.includes(380), `the purse fell on disk (golds ${JSON.stringify(golds)})`);
+  });
+}

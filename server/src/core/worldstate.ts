@@ -4338,6 +4338,7 @@ export class WorldState {
       }
       purses[player.charId] = { gold: after, restockAt: had?.restockAt ?? nowH + GOLD_RESTOCK_HOURS };
       this.cells.markDirty(cellKey);
+      if (!player.system) this.valueMoved?.(player, cellKey); // OT3-557: see below
       reply(true, undefined, cont.stateSeq);
       log('debug', 'world.merchant_gold', { by: player.name, before, after, cellKey, own: true });
       return;
@@ -4345,6 +4346,11 @@ export class WorldState {
     cont.gold = after;
     cont.stateSeq += 1;
     this.cells.markDirty(cellKey);
+    // OT3-557: the purse is the other half of gold the client's pack declared; the op is an outbox
+    // one-shot, acked once the PLAYER doc is written, and this cell used to wait for the 45 s
+    // sweep: a crash in between kept the player's sale gold and gave the merchant its purse back.
+    // Journalled with the character like a take (persist/atomic.ts), so it is on disk at the Ack.
+    if (!player.system) this.valueMoved?.(player, cellKey);
     reply(true, undefined, cont.stateSeq);
     this.relayCellExcept(cellKey, player.id, 'ContainerUpdate', {
       ...objRefToJs(ref), gold: after, stateSeq: cont.stateSeq,

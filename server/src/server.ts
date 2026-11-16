@@ -1307,6 +1307,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     peerJournalFallback: () => config.sharing.peerJournalFallback, // OT3-319
     memberVarIsolation: () => config.sharing.memberVarIsolation, // OT3-319
   });
+  // OT3-557: the talks the previous process's shutdown cut (their replayed ActorDisposition is
+  // admitted once, quests.takeDroppedTalk), read once.
+  const droppedTalksFile = join(opts.dataDir, 'dropped-talks.json');
+  { const n = quests.loadDroppedTalks(droppedTalksFile); if (n > 0) log('info', 'quests.dropped_talks_restored', { talks: n }); }
   world.talkingTo = (refKey, playerId) => quests.isDialogueHolder(refKey, playerId);
   world.talkedToByOther = (refKey, playerId) => quests.heldByOther(refKey, playerId); // OT3-357
   quests.setFineGuardCheck(config.rules.fineGuardCheck);
@@ -4017,6 +4021,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       catch (err) { log('warn', 'departures.save_failed', { error: String(err) }); }
       try { const n = refusals.save(refusalsFile); if (n > 0) log('info', 'refusals.saved', { flags: n }); }
       catch (err) { log('warn', 'refusals.save_failed', { error: String(err) }); }
+      // OT3-557: the same disconnects noted every talk they cut; the next process admits its replay.
+      try { const n = quests.saveDroppedTalks(droppedTalksFile); if (n > 0) log('info', 'quests.dropped_talks_saved', { talks: n }); }
+      catch (err) { log('warn', 'quests.dropped_talks_save_failed', { error: String(err) }); }
       oidc.close();
       tickets.clear();
       log('info', 'server.stop', {});
