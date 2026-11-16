@@ -269,6 +269,11 @@ export class ContentTable {
    *  item (AddItem with a player ref), faction (PCRaiseRank / PCExpell / ModPCFacRep ...), topic
    *  (AddTopic; only from a table that records analysis.addsTopic). */
   onDeathKinds = new Map<string, Set<OnDeathKind>>();
+  /** OT3-616: actor record id -> the spells an OnDeath script attached to it adds to the player
+   *  (analysis.playerSpells: Dagoth Gares -> corprus, the Skaal werewolf -> werewolf blood),
+   *  lowercased; 'any' from a table built before the scanner listed them (AddSpell + a player
+   *  ref somewhere in the script: which spell is not known). */
+  onDeathSpells = new Map<string, Set<string> | 'any'>();
   /** OT3-265: lowercased cellKey -> the refKeys some quest can change (phase-refs.json). Empty =
    *  no table = no ref is phase-relevant, and every object event takes today's shared path. */
   private phaseRefs = new Map<string, Set<string>>();
@@ -299,10 +304,11 @@ export class ContentTable {
   private censusClasses = new Map<string, CensusClass>();
 
   /** OT3-282: reduce the scanner's script-classes.json (id -> {run, ...}) to the three id lists. */
-  setScriptClasses(table: Record<string, { run?: unknown; why?: unknown; attachedTo?: unknown; analysis?: { onActivate?: unknown; onDeath?: unknown; globalsRead?: unknown; globalsWritten?: unknown; readsPlayer?: unknown; refWrites?: unknown; addsTopic?: unknown } }>): void {
+  setScriptClasses(table: Record<string, { run?: unknown; why?: unknown; attachedTo?: unknown; analysis?: { onActivate?: unknown; onDeath?: unknown; globalsRead?: unknown; globalsWritten?: unknown; readsPlayer?: unknown; refWrites?: unknown; addsTopic?: unknown; playerSpells?: unknown } }>): void {
     const out: ScriptClassLists = { world: [], client: [], both: [] };
     this.onDeathGlobals = new Map();
     this.onDeathKinds = new Map();
+    this.onDeathSpells = new Map();
     const onActivate: string[] = [];
     const story = new Set<string>();
     const worldWritten = new Set<string>();
@@ -351,6 +357,19 @@ export class ContentTable {
           const set = this.onDeathKinds.get(a.toLowerCase()) ?? new Set<OnDeathKind>();
           for (const k of kinds) set.add(k);
           this.onDeathKinds.set(a.toLowerCase(), set);
+        }
+        // OT3-616: the spells it gives the player, by id; an older table only says that it gives one.
+        const an = row.analysis;
+        const listed = Array.isArray(an.playerSpells) ? an.playerSpells.filter((x): x is string => typeof x === 'string') : undefined;
+        const coarse = listed === undefined && Array.isArray(an.refWrites) && an.refWrites.includes('addspell')
+          && Array.isArray(an.readsPlayer) && an.readsPlayer.includes('player-ref');
+        if (coarse || (listed && listed.length > 0)) for (const a of row.attachedTo) {
+          if (typeof a !== 'string') continue;
+          const have = this.onDeathSpells.get(a.toLowerCase());
+          if (coarse || have === 'any') { this.onDeathSpells.set(a.toLowerCase(), 'any'); continue; }
+          const set = have ?? new Set<string>();
+          for (const s of listed!) set.add(s.toLowerCase());
+          this.onDeathSpells.set(a.toLowerCase(), set);
         }
       }
     }
@@ -586,6 +605,14 @@ export class ContentTable {
   /** OT3-319: does an OnDeath script on `actor` give the player this kind of effect? */
   isKillEffect(actor: string, kind: OnDeathKind): boolean {
     return this.onDeathKinds.get(actor.toLowerCase())?.has(kind) === true;
+  }
+  /** OT3-616: does an OnDeath script on `actor` add `spell` to the player? 'exact': the script
+   *  names it; 'coarse': it adds some spell (an older table); false: no. */
+  isKillSpell(actor: string, spell: string): 'exact' | 'coarse' | false {
+    const s = this.onDeathSpells.get(actor.toLowerCase());
+    if (s === undefined) return false;
+    if (s === 'any') return 'coarse';
+    return s.has(spell.toLowerCase()) ? 'exact' : false;
   }
   /** OT3-292: does an OnDeath script on `actor` write global `name`? */
   isKillGlobal(actor: string, name: string): boolean {

@@ -62,6 +62,9 @@ export interface KillEffectsCtx {
   isKillGlobal(actor: string, name: string): boolean;
   /** OT3-319: does an OnDeath script on `actor` give the player an item / faction / topic effect? */
   isKillEffect?(actor: string, kind: 'item' | 'faction' | 'topic'): boolean;
+  /** OT3-616: does an OnDeath script on `actor` add `spell` to the player (Dagoth Gares:
+   *  corprus)? 'exact' = the script names it; 'coarse' = it adds some spell (an older table). */
+  isKillSpell?(actor: string, spell: string): 'exact' | 'coarse' | false;
   /** OT3-319: is this player in a conversation, or just out of one? Its effects are its own. */
   talking?(p: Player): boolean;
   /** The killer's party members this reporter shares the kill with (OT3-90 rule). */
@@ -190,9 +193,10 @@ export class KillEffects {
   }
 
   /** The recent death this kill-linked report belongs to, attributed to someone else; undefined = the reporter's own.
-   *  `replays` (OT3-616, exact links only: a stage, a global): with no death in the window, also
-   *  an older fought death still remembered, whose OnDeath the reporter's engine replayed. */
-  private foreignKill(reporter: Player, linked: (actor: string) => boolean, now: number, replays = false): Death | undefined {
+   *  `replayLinked` (OT3-616, exact links only: a stage, a global, a named spell): with no death
+   *  in the window, also an older fought death still remembered that it links, whose OnDeath the
+   *  reporter's engine replayed. */
+  private foreignKill(reporter: Player, linked: (actor: string) => boolean, now: number, replayLinked?: (actor: string) => boolean): Death | undefined {
     this.prune(now);
     let own = false, foreign: Death | undefined;
     for (const d of this.deaths) {
@@ -201,10 +205,10 @@ export class KillEffects {
       if (this.owns(d.fighters, reporter) || d.owners?.has(reporter.charId) === true) own = true;
       else foreign ??= d;
     }
-    if (own || foreign || !replays || this.settled.length === 0) return own ? undefined : foreign;
+    if (own || foreign || !replayLinked || this.settled.length === 0) return own ? undefined : foreign;
     if (this.ctx.talking?.(reporter) === true) return undefined;
     for (const d of this.settled) {
-      if (!linked(d.recordId) || !cellsVisible(reporter.cellKey, d.cellKey)) continue;
+      if (!replayLinked(d.recordId) || !cellsVisible(reporter.cellKey, d.cellKey)) continue;
       if (d.owners?.has(reporter.charId) === true) return undefined;
       foreign ??= d;
     }
@@ -219,14 +223,32 @@ export class KillEffects {
   /** true = apply the report; false = enforce refused it. Humans only (the peer has its own rule). */
   allowJournal(reporter: Player, quest: string, index: number, now = Date.now()): boolean {
     if (reporter.system === true || this.ctx.mode() === 'off' || this.idle()) return true;
-    const d = this.foreignKill(reporter, (a) => this.ctx.isKillStage(a, quest, index), now, true);
+    const linked = (a: string) => this.ctx.isKillStage(a, quest, index);
+    const d = this.foreignKill(reporter, linked, now, linked);
     return d === undefined || this.flag(reporter, 'journal', `${quest}:${index}`, d);
   }
 
   allowGlobal(reporter: Player, name: string, now = Date.now()): boolean {
     if (reporter.system === true || this.ctx.mode() === 'off' || this.idle()) return true;
-    const d = this.foreignKill(reporter, (a) => this.ctx.isKillGlobal(a, name), now, true);
+    const linked = (a: string) => this.ctx.isKillGlobal(a, name);
+    const d = this.foreignKill(reporter, linked, now, linked);
     return d === undefined || this.flag(reporter, 'global', name, d);
+  }
+
+  /** OT3-616: A SPELL A DEAD NPC'S ONDEATH GIVES (s445). Dagoth Gares' CorprusOnPC says
+   *  `player->AddSpell "Corprus"` beside its journal stage, and the Skaal werewolf's script gives
+   *  "werewolf blood" (the only two in the retail data); with the class table off every witness's
+   *  engine runs it and declares the spell in its next PlayerSpellbook. The stage was judged, the
+   *  spell was not: the bystander's record got Corprus, a disease only Divayth Fyr's quest takes
+   *  off. A spell the book did not hold, declared by a character the death does not belong to, is
+   *  judged like the stage (not while they are talking: a bought or taught spell is theirs).
+   *  true = store it; false = enforce refused it (the caller takes it off the client again). */
+  allowSpell(reporter: Player, spell: string, now = Date.now()): boolean {
+    if (reporter.system === true || this.ctx.mode() === 'off' || this.idle() || !this.ctx.isKillSpell) return true;
+    if (this.ctx.talking?.(reporter) === true) return true;
+    const isKillSpell = this.ctx.isKillSpell;
+    const d = this.foreignKill(reporter, (a) => isKillSpell(a, spell) !== false, now, (a) => isKillSpell(a, spell) === 'exact');
+    return d === undefined || this.flag(reporter, 'spell', spell, d);
   }
 
   /** OT3-319: an item grant (ItemGain why="script"), faction change or topic a bystander's own
@@ -274,7 +296,7 @@ export class KillEffects {
     return { found: false };
   }
 
-  private flag(reporter: Player, kind: 'journal' | 'global' | 'item' | 'faction' | 'topic' | 'tally', what: string, d: Death): boolean {
+  private flag(reporter: Player, kind: 'journal' | 'global' | 'item' | 'faction' | 'topic' | 'tally' | 'spell', what: string, d: Death): boolean {
     const mode = this.ctx.mode();
     metrics.killEffectBystander.inc({ kind, mode });
     log('info', 'quest.kill_effect_bystander', { from: reporter.name, kind, what, actor: d.recordId, cellKey: d.cellKey, fighters: d.fighters, mode,

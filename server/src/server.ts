@@ -842,6 +842,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     isKillStage: (a, q, i) => contentTable.isKillStage(a, q, i),
     isKillGlobal: (a, n) => contentTable.isKillGlobal(a, n),
     isKillEffect: (a, k) => contentTable.isKillEffect(a, k), // OT3-319
+    isKillSpell: (a, s) => contentTable.isKillSpell(a, s), // OT3-616: Dagoth Gares' corprus
     talking: (p) => quests.talkingOrJustTalked(p.id), // OT3-319
     isHuman: (id) => { const h = roster.get(id); return !!h && h.system !== true && h.bot !== true; }, // OT3-319
     playerOf: (id) => roster.get(id), // OT3-616: a death's owners are kept by character

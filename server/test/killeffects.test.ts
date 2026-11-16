@@ -29,6 +29,8 @@ const ev = (o: Record<string, unknown>) => new Map(Object.entries(o)) as never;
 const ACTOR = 'ms_bandit';
 const QUEST = 'ms_bandits';
 const GLOBAL = 'ms_bandit_dead';
+const SPELL = 'corprus'; // the spell ACTOR's OnDeath script adds to the player (a table that names it)
+const OLD_TABLE_ACTOR = 'old_table_actor'; // an older table: its script adds some spell, unnamed
 
 function harness(mode: KillEffectMode, party: string[][] = []) {
   const players = new Map<number, Player>();
@@ -51,6 +53,7 @@ function harness(mode: KillEffectMode, party: string[][] = []) {
     mode: () => mode,
     isKillStage: (a, q, i) => a === ACTOR && q === QUEST && i === 20,
     isKillGlobal: (a, n) => a === ACTOR && n === GLOBAL,
+    isKillSpell: (a, sp) => (a === ACTOR && sp.toLowerCase() === SPELL ? 'exact' : a === OLD_TABLE_ACTOR ? 'coarse' : false),
     playerOf: (id) => players.get(id),
     talking: (p) => talking.has(p.id),
     sharesKill: (killerId, m) => {
@@ -434,4 +437,68 @@ test('content table: global-defaults.json is read when the table set has it', as
   assert.equal(ct.globalDefaults?.get('countdown'), 7);
   assert.equal(ct.globalDefaults?.has('broken'), false);
   assert.equal((await ContentTable.load(tmpDataDir(), tmpDir('gd-'))).globalDefaults, undefined, 'no file: no table');
+});
+
+// OT3-616 (s445): Dagoth Gares' OnDeath gives `player->AddSpell "Corprus"`. Judged like the stage.
+test('allowSpell: the killer\'s and the party\'s; a bystander\'s is counted (observe) or refused (enforce); only the spell the script names', () => {
+  const kill = (a: Player) => ({ recordId: ACTOR, cellKey: '0,0', killerId: 99, refKey: 'c:9', hitters: [a.id], witnesses: [1, 2, 3] });
+  const h = harness('enforce', [['p1', 'p3']]);
+  const a = h.add(1), b = h.add(2), mate = h.add(3), far = h.add(4, '30,30');
+  assert.equal(h.kills.allowSpell(b, SPELL), true, 'no death: nothing to judge');
+  h.kills.noteKill(kill(a));
+  assert.equal(h.kills.allowSpell(a, SPELL), true, 'the killer');
+  assert.equal(h.kills.allowSpell(mate, SPELL), true, 'the party member sharing the kill');
+  assert.equal(h.kills.allowSpell(b, 'Corprus'), false, 'the bystander (ids are case-insensitive)');
+  assert.equal(h.kills.allowSpell(b, 'fire_bite'), true, 'a spell the script does not give');
+  assert.equal(h.kills.allowSpell(far, SPELL), true, 'cannot see the death');
+  assert.equal(h.kills.allowSpell(h.peer, SPELL), true, 'never the peer');
+  h.talking.add(b.id);
+  assert.equal(h.kills.allowSpell(b, SPELL), true, 'talking: a bought or taught spell is theirs');
+  const o = harness('observe');
+  const oa = o.add(1), ob = o.add(2);
+  o.kills.noteKill(kill(oa));
+  assert.equal(o.kills.allowSpell(ob, SPELL), true, 'observe applies it');
+  const off = harness('off');
+  const fa = off.add(1), fb = off.add(2);
+  off.kills.noteKill(kill(fa));
+  assert.equal(off.kills.allowSpell(fb, SPELL), true);
+});
+
+test('allowSpell: a replayed death (after the window) is judged for the named spell only; an older table\'s "some spell" only inside the window', () => {
+  const t0 = Date.now() - 60_000;
+  const h = harness('enforce');
+  const a = h.add(1), b = h.add(2);
+  h.kills.noteKill({ recordId: ACTOR, cellKey: '0,0', killerId: 99, refKey: 'c:9', hitters: [a.id], witnesses: [1, 2] }, t0);
+  assert.equal(h.kills.allowSpell(b, SPELL), false, 'a minute later: still not B\'s');
+  assert.equal(h.kills.allowSpell(h.relog(a, 7), SPELL), true, 'the killer on a new connection');
+  const c = harness('enforce');
+  const ca = c.add(1), cb = c.add(2);
+  c.kills.noteKill({ recordId: OLD_TABLE_ACTOR, cellKey: '0,0', killerId: 99, refKey: 'c:8', hitters: [ca.id], witnesses: [1, 2] });
+  assert.equal(c.kills.allowSpell(cb, 'anything'), false, 'in the window: any new spell');
+  const c2 = harness('enforce');
+  const da = c2.add(1), db = c2.add(2);
+  c2.kills.noteKill({ recordId: OLD_TABLE_ACTOR, cellKey: '0,0', killerId: 99, refKey: 'c:8', hitters: [da.id], witnesses: [1, 2] }, t0);
+  assert.equal(c2.kills.allowSpell(db, 'anything'), true, 'after it: an unnamed link is too coarse to judge');
+});
+
+test('scanner + content table: the spells an OnDeath script adds to the PLAYER, by id (CorprusOnPC); another ref\'s AddSpell is not one', async () => {
+  const { analyzeScript } = await import('../tools/scan-quests.mjs' as string) as { analyzeScript: (t: string, g: Set<string>) => { playerSpells: string[]; onDeath: boolean; refWrites: string[]; readsPlayer: string[] } };
+  const gares = analyzeScript('begin CorprusOnPC\nshort doOnce\nif ( OnDeath == 1 )\n\tplayer->AddSpell "Corprus"\n\tJournal A2_2_6thHouse 50\nendif\nend', new Set());
+  assert.deepEqual(gares.playerSpells, ['corprus']);
+  const skaal = analyzeScript('begin w\nif ( OnDeath == 1 )\nPlayer->AddSpell "werewolf blood"\nendif\nend', new Set());
+  assert.deepEqual(skaal.playerSpells, ['werewolf blood']);
+  const vampire = analyzeScript('begin v\nif ( OnDeath == 1 )\n"some npc"->AddSpell "vampire blood"\nAddSpell ghost_curse\nplayer->AddItem gold_001 1\nendif\nend', new Set());
+  assert.deepEqual(vampire.playerSpells, [], 'a spell on another ref or on the script\'s own actor');
+  const ct = await ContentTable.load(tmpDataDir());
+  ct.setScriptClasses({
+    corprusonpc: { run: 'client', attachedTo: ['Dagoth Gares'], analysis: gares },
+    vampirescript: { run: 'client', attachedTo: ['a vampire'], analysis: vampire },
+    oldrow: { run: 'client', attachedTo: ['old one'], analysis: { onDeath: true, refWrites: ['addspell'], readsPlayer: ['player-ref'] } },
+    notdeath: { run: 'client', attachedTo: ['a teacher'], analysis: { onDeath: false, playerSpells: ['corprus'] } },
+  } as never);
+  assert.equal(ct.isKillSpell('dagoth gares', 'Corprus'), 'exact');
+  assert.equal(ct.isKillSpell('dagoth gares', 'fire_bite'), false);
+  assert.equal(ct.isKillSpell('a vampire', 'vampire blood'), false, 'the scanner listed none for the player');
+  assert.equal(ct.isKillSpell('old one', 'anything'), 'coarse', 'a table built before the scanner listed them');
+  assert.equal(ct.isKillSpell('a teacher', 'corprus'), false, 'not an OnDeath script');
 });

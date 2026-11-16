@@ -1171,10 +1171,19 @@ function handleSpellbook(ctx: StateCtx, player: Player, body: LTable): boolean {
       return no('unknown_record');
     }
   }
+  // OT3-616: a spell a dead NPC's OnDeath script gives the player (Dagoth Gares: corprus) that a
+  // bystander's own engine added and declares here. Observe: counted and stored. Enforce: not
+  // stored, and taken off the client's book again (SelfSpells remove), so the disease's effects
+  // and its dialogue filters (PCCorprus) do not stay on that engine until a relog.
+  const refused: string[] = [];
   // OT3-383 (observe): a retail spell the book did not hold, with no server-seen way of learning it.
   {
     const held = new Set(ctx.store.getCached(player.charId)?.spells ?? []);
-    const fresh = add.filter((id) => !held.has(id) && !id.startsWith('$') && !id.startsWith('Generated:') && !ctx.recordOf?.(id));
+    let fresh = add.filter((id) => !held.has(id) && !id.startsWith('$') && !id.startsWith('Generated:') && !ctx.recordOf?.(id));
+    if (ctx.killEffects) {
+      for (const id of fresh) if (!ctx.killEffects.allowSpell(player, id)) refused.push(id);
+      if (refused.length > 0) fresh = fresh.filter((id) => !refused.includes(id));
+    }
     if (fresh.length > 0) {
       progressCheck.noteSpellAdd(player, fresh, cureCheck.causes(player),
         player.inChargen === true || ctx.store.getCached(player.charId)?.stats?.level === undefined);
@@ -1214,7 +1223,7 @@ function handleSpellbook(ctx: StateCtx, player: Player, body: LTable): boolean {
     // the doc. The client re-declares the spell under its net id a tick later (global.lua
     // mpSpellbookOut).
     for (const id of add) {
-      if (id.startsWith('$') || id.startsWith('Generated:') || spells.has(id)) continue;
+      if (id.startsWith('$') || id.startsWith('Generated:') || spells.has(id) || refused.includes(id)) continue;
       spells.add(id);
       src[id] = 'c';
     }
@@ -1233,6 +1242,7 @@ function handleSpellbook(ctx: StateCtx, player: Player, body: LTable): boolean {
     if (app) relayToViewers(ctx.roster, player, 'PlayerAppearance', { id: player.id, ...app });
   }
   if (keep.length > 0) player.peer.sendEvent('SelfSpells', { add: keep, quiet: true });
+  if (refused.length > 0) player.peer.sendEvent('SelfSpells', { remove: refused, quiet: true }); // OT3-616
   if (cured.length > 0) sendSpellCure(ctx, player, cured);
   return true;
 }

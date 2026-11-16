@@ -327,6 +327,10 @@ questEffectAllow = []
 # stage or global it reaches, reported after the 15 s by another character from a cell that sees
 # the body (an older client replays OnDeath when it enters the cell or relogs beside the corpse),
 # is judged the same way and logged with replay=true. Not across a server restart.
+# OT3-616: the same check covers a spell a dead NPC's OnDeath script adds to the player (retail:
+# Dagoth Gares gives Corprus, the Skaal werewolf "werewolf blood"), declared in PlayerSpellbook
+# (kind="spell"). Enforce does not store it and takes it off the client (SelfSpells remove).
+# Keep it with the stage: Caius's corprus topic needs both stage 50 and the disease (PCCorprus).
 killEffectCheck = "observe"
 # OT3-319: WHO KILLED IT. ActorDeath names the holder that reported it (the sim peer, for every NPC
 # it simulates), and the server never sees a melee blow (the peer's avatar swings). So the "killer"

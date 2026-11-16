@@ -11653,6 +11653,38 @@ do
 end
 
 
+print('OT3-616 the server takes back a spell it did not keep (SelfSpells remove: a bystander\'s OnDeath Corprus, s445)')
+do
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local h = g:match('MP_SelfSpells = function%(data%)(.-)\n    end,') or ''
+  check('MP_SelfSpells is found in global.lua', h ~= '')
+  -- The handler's own body, run against stubs for the upvalues it reads.
+  local build = (loadstring or load)('local mp, playerScript, worldmp, types, core, notice = ...\nreturn function(data)' .. h .. '\nend')
+  local function run(system, data, book)
+    local log = { added = {}, removed = {}, notices = 0 }
+    local player = {}
+    local spells = { add = function(_, id) log.added[#log.added + 1] = id end,
+      remove = function(_, id) if book and book.throws then error('no such spell') end log.removed[#log.removed + 1] = id end }
+    local fn = build({ isSystem = function() return system end }, function() return player end,
+      { toLocal = function(id) if id == 'unknown' then return nil end return id end },
+      { Actor = { spells = function(o) assert(o == player) return spells end } },
+      { magic = { spells = { records = {} }, SPELL_TYPE = { Disease = 3, Blight = 2 } }, getGMST = function() return '%s' end },
+      function() log.notices = log.notices + 1 end)
+    local ok, err = pcall(fn, data)
+    return log, ok, err
+  end
+  local l, ok, err = run(false, { remove = { 'corprus' }, quiet = true })
+  check('a client takes a refused spell off its book', ok and #l.removed == 1 and l.removed[1] == 'corprus' and #l.added == 0 and l.notices == 0, tostring(err))
+  l, ok = run(false, { add = { 'ataxia' }, quiet = true })
+  check('an add-only SelfSpells (no remove list) still adds and removes nothing', ok and #l.added == 1 and #l.removed == 0)
+  l, ok = run(false, { remove = { 'unknown', 'werewolf blood' } })
+  check('an id this engine cannot resolve is skipped, the rest is removed', ok and #l.removed == 1 and l.removed[1] == 'werewolf blood')
+  l, ok = run(false, { remove = { 'corprus' } }, { throws = true })
+  check('a remove the engine refuses does not throw out of the handler', ok)
+  l, ok = run(true, { remove = { 'corprus' } })
+  check('the peer never applies SelfSpells', ok and #l.removed == 0)
+end
+
 print('OT3-278 a stale object cannot abort the mp onUpdate (Object is not available)')
 do
   -- A ref the engine noted (a Startup script's Disable in an unloaded cell) that does not

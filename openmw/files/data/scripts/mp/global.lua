@@ -1810,6 +1810,17 @@ local eventHandlers = {
                 end)
             end
         end
+        -- OT3-616: `remove`: the server did not keep a spell this engine added by itself (a
+        -- bystander's copy of a dead NPC's OnDeath script: Dagoth Gares' Corprus, s445). Off
+        -- the book again, with its effects; the next spellbook diff says so and the server,
+        -- which never stored it, ignores that.
+        for _, sid in ipairs(data.remove or {}) do
+            local localId = worldmp.toLocal(sid)
+            if localId then
+                local ok = pcall(function() types.Actor.spells(player):remove(localId) end)
+                print('[mp] spell not kept by the server, removed: ' .. tostring(sid) .. (ok and '' or ' (remove failed)'))
+            end
+        end
     end,
     MP_SelfActiveSpells = function(data)
         if mp.isSystem() then return end
