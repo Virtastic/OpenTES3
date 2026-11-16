@@ -100,3 +100,33 @@ test('social store: the graph survives a reopen', async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// OT3-525: partyOf answers are kept between reads; a party write through this store, or a commit by
+// ANY other connection to the same file (the gateway, another layer's world), is seen at once.
+test('social store: partyOf is kept, and never stale after a write here or on another connection', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'social-party-'));
+  const a = new SocialStore(dir), b = new SocialStore(dir);
+  try {
+    assert.equal(a.partyOf('alice'), undefined);
+    const id = a.createParty('alice', T0);
+    assert.deepEqual(a.partyOf('alice')?.members, ['alice'], 'our own write clears the kept answer');
+    const got = a.partyOf('alice')!;
+    got.members.push('mallory');
+    assert.deepEqual(a.partyOf('alice')?.members, ['alice'], 'callers get a copy');
+    a.addFriend('alice', 'carol', T0); // an unrelated write of ours keeps it
+    b.addPartyMember(id, 'bob', T0 + 1); // another connection
+    assert.deepEqual(a.partyOf('alice')?.members, ['alice', 'bob']);
+    assert.deepEqual(a.partyOf('bob')?.members, ['alice', 'bob']);
+    b.setPartyAnchor(id, 'bob');
+    assert.equal(a.partyOf('alice')?.anchor, 'bob');
+    b.disbandParty(id);
+    assert.equal(a.partyOf('alice'), undefined);
+    assert.equal(a.partyOf('bob'), undefined);
+  } finally {
+    a.close(); b.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

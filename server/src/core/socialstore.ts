@@ -55,6 +55,8 @@ const PRESENCE_DEAD_MS = 5 * 60 * 1000;
 // How long an offline row is kept before it is deleted outright.
 const PRESENCE_KEEP_MS = 24 * 60 * 60 * 1000;
 
+export interface PartyRow { id: number; leader: AccountKey; members: AccountKey[]; anchor?: AccountKey }
+
 export class SocialStore {
   private readonly db: DatabaseSync;
 
@@ -263,7 +265,19 @@ export class SocialStore {
   // Every mutation routes through here, so the closed check exists once.
   private write(sql: string): { run: (...a: unknown[]) => unknown } {
     if (this.closed) return { run: () => undefined };
+    if (/\bparty(_member)?\b/.test(sql)) this.parties.clear(); // OT3-525: a party write of ours (see partyOf)
     return this.db.prepare(sql) as unknown as { run: (...a: unknown[]) => unknown };
+  }
+
+  // OT3-525: partyOf is read per recipient per 10 Hz movement tick (the display cap) and per
+  // player per peer pass: two SQLite queries each, the largest cost left in the gate 08 movement
+  // window at 500 players. Answers are kept until the database changes: every write to the party
+  // tables through this store clears them (no triggers or cascades touch them), and `PRAGMA data_version` (which moves when ANY OTHER connection commits:
+  // the gateway, another layer's world) is checked on each read, so a kept answer is never stale.
+  private parties = new Map<AccountKey, PartyRow | null>();
+  private partiesVersion = -1;
+  private dataVersion(): number {
+    return (this.read('PRAGMA data_version').get() as { data_version: number }).data_version;
   }
 
   /** True once close() has run. Writes after this point are dropped, not thrown. */
@@ -552,7 +566,20 @@ export class SocialStore {
 
   // ------------------------------------------------------------------- parties (OT3-106)
 
-  partyOf(account: AccountKey): { id: number; leader: AccountKey; members: AccountKey[]; anchor?: AccountKey } | undefined {
+  partyOf(account: AccountKey): PartyRow | undefined {
+    if (this.closed) return this.partyOfUncached(account);
+    const v = this.dataVersion();
+    if (v !== this.partiesVersion) { this.parties.clear(); this.partiesVersion = v; }
+    let r = this.parties.get(account);
+    if (r === undefined) {
+      r = this.partyOfUncached(account) ?? null;
+      this.parties.set(account, r);
+    }
+    // A copy: callers may sort or splice the member list.
+    return r === null ? undefined : { ...r, members: [...r.members] };
+  }
+
+  private partyOfUncached(account: AccountKey): PartyRow | undefined {
     const row = this.read(
       'SELECT p.id AS id, p.leader AS leader, p.anchor AS anchor FROM party_member m JOIN party p ON p.id = m.party WHERE m.account = ?',
     ).get(account) as { id: number; leader: string; anchor: string | null } | undefined;
