@@ -10,8 +10,10 @@
 //
 // What it proves:
 //   1. A and B start in the Grand Council Chambers and both talk to Asciene AT ONCE.
-//   2. Each asks "transport to mournhold" and answers the choice menu (1: "I fear I've been
-//      marked by the Dark Brotherhood"): the real dialogue handlers, no stage is set by a hook.
+//   2. Each asks "transport to mournhold", answers the choice menu (1: "I fear I've been
+//      marked by the Dark Brotherhood") and clicks Goodbye: the real dialogue handlers, no stage
+//      is set by a hook. The answer's result is Journal TR_DBAttack 60 / StartScript
+//      MHTransportScript / Goodbye, and the script waits for MenuMode 0 (the window closed).
 //   3. Each arrives in the Royal Palace Reception Area (cell name) and its journal reads
 //      TR_DBAttack 60 -- on its OWN journal (the other's trip does not write it early).
 //   4. Both are in the same new cell: B's puppet of A is drawn within 1500 u of B, and both
@@ -34,13 +36,14 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { BOOT, RETAIL, ROOT } from './_phase.mjs';
 import { STEP, LONG, cellOf, dist, poseOf, srvMatching } from './_journey.mjs';
-import { choose, pickTopic, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
+import { choose, goodbye, pickTopic, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 30 * 60_000;
 const START = 'Ebonheart, Grand Council Chambers', NPC = 'asciene rane', TOPIC = 'transport to mournhold';
 const PALACE = 'mournhold, royal palace: reception area', QUEST = 'tr_dbattack';
+const DB_ANSWER = '25282287292091227193'; // Journal TR_DBAttack 60 / StartScript MHTransportScript / Goodbye
 
 export default async function run(ctx) {
   if (!RETAIL || !existsSync(join(ROOT, 'play', 'mwdata', 'Tribunal.esm'))) { ctx.log('SKIP: Morrowind.esm + Tribunal.esm required in play/mwdata'); return; }
@@ -62,8 +65,12 @@ export default async function run(ctx) {
   for (const c of [a, b]) await c.waitFor('JSON.parse(window.omw.state.dialogueLock||"{}").granted === true', STEP, `${c.name} was not granted a conversation with ${NPC}`);
   for (const c of [a, b]) {
     await pickTopic(c, TOPIC);
-    await choose(c, 1);
+    await choose(c, 1, { expectInfo: DB_ANSWER });
   }
+  // OT3-625: the answer ends in Goodbye, which leaves the window open on its Goodbye link, and
+  // MHTransportScript opens with `if ( MenuMode == 1 ) return`: the jump waits for the click on
+  // Goodbye, as in the game. Sweeps 3 and 4 never clicked it and waited at Asciene for 60 s.
+  for (const c of [a, b]) await goodbye(c);
 
   // --- 3. both land in the palace, each with its own journal entry.
   for (const c of [a, b]) {
