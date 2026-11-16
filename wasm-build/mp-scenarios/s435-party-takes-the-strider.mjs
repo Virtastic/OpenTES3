@@ -62,7 +62,13 @@ export default async function run(ctx) {
   const cell0 = await cellOf(a), poseA0 = await poseOf(a), poseB0 = await poseOf(b), cellB0 = await cellOf(b);
   const followSeq0 = Number((await mirror(b, 'partyFollow')).seq || 0);
   const socialSeq0 = String(await b.eval('window.omw.state.openSocial||""'));
-  await ctx.sleep(3_000); // the purse is on the server's record before anyone pays out of it
+  // The purse is on the SERVER's copy of each pack before anyone pays out of it: since OT3-450
+  // (bb819faa) the member's fare is charged off the server's copy (Trades.charge), and a give:
+  // grant is credited there only by the client's acquisition report through the outbox
+  // (OT3-522). A member the server thinks broke is refused cannot_afford and stays behind.
+  for (const c of [a, b]) {
+    await c.waitFor('window.omw.state.outboxDepth === undefined || window.omw.state.outboxDepth === "0"', STEP, `the server acknowledged ${c.name}'s purse`);
+  }
 
   // --- 2. the leader takes the strider: a real click down the destination list (s181).
   let travelled = false;
