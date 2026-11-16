@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Game overlay states</title>
+<!-- A screenshot harness for play/index.html's HTML overlays (OT3-691). The game page needs the
+     engine and a server to reach most of its states, so this page loads the REAL page's CSS and
+     the REAL overlay markup (fetched from ../index.html at load) and fills them in by hand, the
+     way the page's own JS does, over a painted stand-in for the canvas.
+       ui/game-overlays-states.html?s=loading | reconnect | hud | chat | social | ask | tour |
+                                     uname | downed | error | notices | wizard
+     Serve play/ statically (python3 -m http.server) and open it from there. Not linked from
+     anywhere; it ships with play/ui only because it lives beside the theme it previews. -->
+<style>#ph-err{position:fixed;left:8px;top:8px;z-index:99999;color:#f88;font:12px monospace}</style>
+</head><body>
+<canvas id="canvas"></canvas>
+<script>
+// Copies of the page's own DOM builders for overlays that index.html creates in JS
+// (fatalOverlay, mpErrorModal, the handle picker, the toasts and notices): same ids, classes
+// and inline styles as the page's code. Keep in step with index.html when either changes.
+window.__build = (function(){
+  var B = {};
+  var el = function(tag, cls, h){ var d = document.createElement(tag); if (cls) d.className = cls; if (h != null) d.innerHTML = h; return d; };
+  B.prompt = function(text){ var p = document.createElement('div'); p.id = 'omwPrompt'; p.setAttribute('role','status'); p.textContent = text; document.body.appendChild(p); p.classList.add('show'); };
+  B.lockHint = function(){ var hint = document.createElement('div'); hint.id = 'omw-lock-hint'; hint.className = 'omw-note';
+    hint.style.cssText = 'position:fixed;left:50%;top:40px;transform:translateX(-50%);z-index:44;box-sizing:border-box;'
+       + 'max-width:calc(100vw - 32px);padding:7px 16px;text-align:center;'
+       + 'pointer-events:none;display:none';
+    hint.textContent = 'Mouse released. Click the game to continue, or press Esc for the menu.';
+    document.body.appendChild(hint); hint.style.display = ''; hint.style.top = '96px'; };
+  B.uname = function(){ var wrap = el('div', null, '<div class="panel mw-window mw-msgbox">'
+      + '<div class="kick">One more thing</div>' + '<h2>Choose your handle</h2>'
+      + '<p>This is the name other players see: in chat, on your friends list and in your party. '
+      + 'It is <b>not</b> your character name and <b>not</b> the name on your sign-in account.</p>'
+      + '<input id="omw-uname-in" maxlength="20" aria-label="Public handle" placeholder="handle" autocomplete="off" spellcheck="false">'
+      + '<div id="omw-uname-err" class="err">Handles are at most 20 characters.</div>'
+      + '<button id="omw-uname-go" class="go mw-button mw-button-primary mw-button-large">Continue ▸</button>' + '</div>');
+    wrap.id = 'omw-uname'; wrap.className = 'mw'; document.body.appendChild(wrap); };
+  B.mpError = function(title, msg, opts){
+    var wrap = document.createElement('div'); wrap.id = 'mp-error-modal'; wrap.className = 'mw omw-modal';
+    wrap.style.cssText = 'position:fixed;inset:0;z-index:10000;display:flex;align-items:center;'
+      + 'justify-content:center;padding:24px';
+    var box = document.createElement('div'); box.className = 'mw-window omw-box';
+    box.innerHTML = '<div class="omw-kick">Multiplayer</div>' + '<h2>' + title + '</h2>' + '<p>' + msg + '</p>';
+    var btn = document.createElement('button'); btn.textContent = 'Back to your characters';
+    btn.className = 'mw-button mw-button-primary mw-button-large';
+    if (opts && opts.reload){ var rl = document.createElement('button'); rl.textContent = 'Reload'; rl.className = btn.className;
+      box.appendChild(rl); btn.style.marginTop = '10px'; btn.className = 'mw-button mw-button-large'; }
+    box.appendChild(btn); wrap.appendChild(box); document.body.appendChild(wrap); };
+  B.fatal = function(title, detail){ B.mpError(title, detail, {}); };
+  B.wait = function(){ var e = document.createElement('div'); e.id = 'omw-wait'; e.className = 'mw omw-note';
+    e.style.cssText = 'position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:9000;display:none;'
+      + 'max-width:min(560px,92vw);padding:10px 18px;text-align:center';
+    var msg = document.createElement('div'), btn = document.createElement('button'); btn.type = 'button'; btn.textContent = 'Reload';
+    btn.className = 'mw-button mw-button-primary'; btn.style.cssText = 'display:none;margin:10px auto 0';
+    e.appendChild(msg); e.appendChild(btn); document.body.appendChild(e);
+    msg.textContent = 'Some game data did not arrive. Check your connection and reload: your character is saved and you rejoin where you were.';
+    btn.style.display = 'inline-block'; e.style.display = 'block'; };
+  B.simBanner = function(){ var b = el('div', null, 'The world is still waking up. NPCs appear in a moment.'
+      + '<button class="mw-button">Dismiss</button>');
+    b.id = 'omw-sim-wait'; b.className = 'mw omw-note';
+    b.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:9000;'
+      + 'padding:8px 10px 8px 16px;max-width:calc(100vw - 32px);box-sizing:border-box';
+    b.style.top = '150px'; document.body.appendChild(b); };
+  B.spToast = function(){ var t = document.createElement('div'); t.setAttribute('role','status'); t.className = 'omw-note';
+    t.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:9400;max-width:min(460px,calc(100vw - 32px));'
+      + 'padding:10px 16px;text-align:center';
+    t.textContent = 'Downloaded Save 12.omwsave (Ilvari). Import it from the front page\'s Saves to play it in another browser.';
+    t.style.bottom = '170px'; document.body.appendChild(t); };
+  B.glWarn = function(){ var w = document.createElement('div'); w.id = 'omw-gl-warn'; w.className = 'mw omw-note';
+    w.style.cssText = 'position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:9998;box-sizing:border-box;'
+      + 'max-width:calc(100vw - 32px);padding:10px 14px;text-align:center';
+    w.textContent = 'This browser is drawing without your graphics card, so the game will be very slow. '
+      + 'Turn on hardware acceleration in the browser\'s settings and restart it for a playable frame rate. ';
+    var x = document.createElement('button'); x.type = 'button'; x.textContent = 'Continue anyway'; x.className = 'mw-button';
+    w.appendChild(x); w.style.top = '300px'; document.body.appendChild(w); };
+  B.spSave = function(){ var b = document.createElement('button'); b.type = 'button'; b.id = 'sp-dl-save'; b.textContent = 'Download save';
+    b.className = 'omw-corner-btn'; b.style.cssText = 'position:fixed;top:10px;right:10px;z-index:9300;opacity:.75';
+    b.style.top = '120px'; document.body.appendChild(b); };
+  B.cgBtn = function(){ var c = document.createElement('button'); c.type = 'button'; c.textContent = 'Friends';
+    c.className = 'omw-corner-btn'; c.style.cssText = 'display:none;position:fixed;top:12px;right:12px;z-index:60';
+    c.style.display = ''; c.style.top = '70px'; document.body.appendChild(c); };
+  B.local = function(remembered){ var wrap = document.createElement('div'); wrap.id = 'omw-local'; wrap.className = 'mw omw-modal';
+    wrap.style.cssText = 'position:fixed;inset:0;z-index:9300;display:flex;align-items:center;justify-content:center;padding:16px';
+    var primary = 'mw-button mw-button-primary mw-button-large', ghost = 'mw-button mw-button-large';
+    wrap.innerHTML = '<div class="mw-window omw-box">' + '<div class="omw-kick">Morrowind</div>'
+      + '<h2 id="omw-local-title">Use your Morrowind files</h2>'
+      + '<p>Pick the <b>Data Files</b> folder of your Morrowind install. It is read here in your browser and never uploaded.</p>'
+      + (remembered ? '<button type="button" id="omw-local-again" class="' + primary + '">Use Data Files again</button>' : '')
+      + '<button type="button" id="omw-local-pick" class="' + (remembered ? ghost : primary) + '">Choose folder</button>'
+      + '<p id="omw-local-note" class="omw-err" role="status" aria-live="polite">Access was not granted. Choose the folder instead.</p>'
+      + '<a href="/" class="omw-back">Back</a></div>';
+    document.body.appendChild(wrap); };
+  return B;
+})();
+</script>
+<script>
+(async function(){
+  var S = new URLSearchParams(location.search).get('s') || 'hud';
+  var html = await (await fetch('../index.html', { cache: 'no-store' })).text();
+  var doc = new DOMParser().parseFromString(html, 'text/html');
+  // The page's own stylesheets, in order (the <style> blocks and the theme <link>).
+  doc.querySelectorAll('link[rel="stylesheet"], style').forEach(function(n){
+    document.head.appendChild(document.importNode(n, true)); });
+  // body.mw-less: copy the body's classes, if any (the page sets none today).
+  if (doc.body.className) document.body.className = doc.body.className;
+  // The real overlay markup, by id, in page order.
+  ['hud','log','loading','lkhelp','lkwiz','omw-party','omw-compass','omw-pw-fade','omw-pw-toast','omw-pw-hint',
+   'omw-downed','omw-protect','omw-revive','omw-touch','omw-touch-offer','omw-chat','omw-social','omw-ask','omw-tour']
+    .forEach(function(id){ var n = doc.getElementById(id); if (n) document.body.appendChild(document.importNode(n, true)); });
+  var $ = function(id){ return document.getElementById(id); };
+  paintCanvas();
+  var el = function(tag, cls, h){ var d = document.createElement(tag); if (cls) d.className = cls; if (h != null) d.innerHTML = h; return d; };
+  // Hide the boot screen unless the state is about it (the page hides it on the first frame).
+  if (S !== 'loading' && S !== 'reconnect') $('loading').classList.add('hide');
+  var GLYPH_PARTY = '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><circle cx="18" cy="18" r="6"/><circle cx="32" cy="22" r="5"/><path d="M8 40c0-6 4.5-10 10-10s10 4 10 10"/><path d="M26 40c0-4.5 3.5-8 8-8s8 3.5 8 8"/></svg>';
+  var B = window.__build;
+
+  function chatLines(active){
+    var L = [
+      '<div class="ln c-server">Welcome to Vvardenfell. 23 players online.</div>',
+      '<div class="ln c-world"><span class="tag">[World]</span> <span class="who">Ilvari:</span> anyone heading to Balmora? I can pay the strider fare</div>',
+      '<div class="ln c-party"><span class="tag">[Party]</span> <span class="who">Dravos:</span> meet at the silt strider in Seyda Neen</div>',
+      '<div class="ln c-whisper"><span class="tag">[Whisper]</span> <span class="who">Neloth_fan:</span> thanks for the scrolls!</div>',
+      '<div class="ln c-say emote">* Ilvari waves</div>',
+      '<div class="ln c-novice"><span class="tag">[Novice]</span> <span class="who">Fargoth:</span> how do I open the journal?</div>',
+      '<div class="ln c-world"><span class="tag">[World]</span> <span class="who">Sera:</span> Fargoth: press J</div>' ];
+    $('omw-feed').innerHTML = L.join('');
+    if (active){
+      $('omw-chat').classList.add('active');
+      $('omw-chans').innerHTML = ['world','party','whisper','novice'].map(function(c, i){
+        return '<button type="button" role="tab" aria-selected="'+(i===0)+'" class="chan'+(i===0?' on':'')+'" data-c="'+c+'">'+c+'</button>'; }).join('');
+      $('omw-tx').value = 'on my way, wait for me';
+    } else $('omw-feed').classList.add('idle');
+  }
+  function personRow(name, st, online, acts){
+    var r = el('div','row'), who = el('div','who'); who.appendChild(el('div','nm', name));
+    if (st) who.appendChild(el('div','st'+(online?' on':''), st)); r.appendChild(who);
+    (acts||[]).forEach(function(a){ r.appendChild(el('button','btn'+(a[1]?' pri':''), a[0])); }); return r;
+  }
+  function card(name, st, acts){
+    var c = el('div','card'); c.appendChild(el('div','who','<div class="nm">'+name+'</div><div class="st">'+st+'</div>'));
+    acts.forEach(function(a){ c.appendChild(el('button','btn'+(a[1]?' pri':''), a[0])); }); return c;
+  }
+  function social(){
+    $('omw-social').classList.add('show');
+    var nav = $('omw-nav');
+    [['friends','Friends',3],['players','Players',24],['settings','Settings',null]].forEach(function(t, i){
+      var d = el('button','nv'+(i===0?' on':''), t[1] + (t[2]!=null ? ' <span class="n">'+t[2]+'</span>' : ''));
+      d.type = 'button'; d.setAttribute('role','tab'); d.setAttribute('aria-selected', String(i===0)); nav.appendChild(d); });
+    var sec = el('div');
+    sec.appendChild(card('Dravos', 'invited you to their party', [['join',1],['decline']]));
+    sec.appendChild(card('Sera', 'wants to be your friend', [['accept',1],['block']]));
+    sec.appendChild(el('h3',null,'Party <span class="n">2/6</span>'));
+    sec.appendChild(personRow('Ilvari', 'Leader · Story · Online', true, [['inspect'],['summon']]));
+    sec.appendChild(personRow('Tharn', 'Offline', false, []));
+    sec.appendChild(el('button','btn','Leave party'));
+    sec.appendChild(el('h3',null,'Friends'));
+    sec.appendChild(personRow('Neloth_fan', 'Seyda Neen', true, [['invite'],['party invite'],['whisper'],['remove']]));
+    sec.appendChild(personRow('Galbedir', 'Offline', false, [['remove']]));
+    var add = el('div','addrow'), ai = el('input'); ai.placeholder = 'Add a friend by their username';
+    add.appendChild(ai); add.appendChild(el('button','btn pri','Add')); sec.appendChild(add);
+    $('omw-social-body').appendChild(sec);
+    $('omw-social-status').textContent = 'Friend request sent to Galbedir.';
+  }
+  function ask(){
+    $('omw-ask').classList.add('show');
+    $('omw-ask-glyph').innerHTML = GLYPH_PARTY;
+    $('omw-ask-title').textContent = 'Leave the party?';
+    $('omw-ask-body').innerHTML = 'You stop sharing <b>Ilvari</b>\'s story. Your own quests are kept.';
+    $('omw-ask-yes').textContent = 'Leave';
+  }
+  function tour(){
+    $('omw-tour').classList.add('show');
+    $('omw-tour-glyph').innerHTML = '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M8 10h32v22H22l-8 8v-8H8z"/><path d="M14 18h20M14 24h14"/></svg>';
+    $('omw-tour-title').textContent = 'Chat';
+    $('omw-tour-body').innerHTML = 'Press <span class="key">Enter</span> to talk (<span class="key">T</span> is still Rest). <b>World</b> reaches everyone in the world, <b>Whisper</b> one friend. Tab switches channels.';
+    $('omw-tour-dots').innerHTML = [0,1,2,3,4,5].map(function(i){ return '<span class="dot'+(i===1?' on':'')+'"></span>'; }).join('');
+  }
+  function downed(){
+    $('omw-downed').classList.add('on');
+    var c = 2 * Math.PI * 26; var fg = document.querySelector('#omw-dn-bleed .fg');
+    fg.style.strokeDasharray = c; fg.style.strokeDashoffset = c * 0.38;
+    document.querySelector('#omw-dn-bleed .num').textContent = '37';
+    $('omw-dn-who').textContent = 'Ilvari is coming to help';
+    $('omw-dn-why').textContent = 'Struck down by a Cliff Racer';
+    $('omw-protect').classList.add('on');
+  }
+  function wizard(){
+    $('lkwiz').classList.add('show');
+    $('lkwiz-list').innerHTML = [['Morrowind.esm','done','verified'],['Tribunal.esm','busy','uploading 62%'],['Bloodmoon.esm','','waiting'],['Music, Sound, Video','opt','optional']]
+      .map(function(r){ return '<li class="wz-li '+r[1]+'"><span class="ic">'+(r[1]==='done'?'✓':'')+'</span><span class="nm">'+r[0]+'</span><span class="st">'+r[2]+'</span></li>'; }).join('');
+  }
+
+  if (S === 'loading' || S === 'reconnect'){
+    var L = $('loading'); L.classList.remove('indet'); $('ld-fill').style.setProperty('--p', S === 'loading' ? '0.62' : '0.93');
+    $('ld-title').textContent = 'Morrowind Online';
+    $('ld-status').textContent = S === 'loading' ? 'Signing in' : 'Connection lost';
+    $('ld-detail').textContent = S === 'loading' ? '7205 files ready' : 'Reconnecting…';
+  }
+  if (S === 'hud'){
+    chatLines(false);
+    B.prompt('Dravos is travelling to Balmora. Press Y to follow.');
+    $('omw-pw-toast').textContent = 'You are now in Ilvari\'s story'; $('omw-pw-toast').classList.add('on');
+    $('omw-pw-hint').querySelector('.tx').textContent = 'This door leads into a different story for you.'; $('omw-pw-hint').classList.add('on');
+    B.lockHint();
+  }
+  if (S === 'chat') chatLines(true);
+  if (S === 'social'){ chatLines(false); social(); }
+  if (S === 'ask'){ chatLines(false); ask(); }
+  if (S === 'tour') tour();
+  if (S === 'uname'){ $('loading').classList.remove('hide'); $('ld-status').textContent = 'Signing in'; B.uname(); }
+  if (S === 'downed') downed();
+  if (S === 'error') B.mpError('The server is full', 'The server is full right now. Try again shortly.', { reload: true });
+  if (S === 'fatal') B.fatal('Engine failed to load', 'Could not load the game engine (e/abc/openmw.js). Reload to try again.');
+  if (S === 'notices'){ B.wait(); B.simBanner(); B.spToast(); B.glWarn(); B.spSave(); B.cgBtn(); $('omw-touch-offer').classList.add('on'); }
+  if (S === 'wizard') wizard();
+  if (S === 'local') B.local(true);
+
+  function paintCanvas(){
+    var c = $('canvas'), w = innerWidth, h = innerHeight; c.width = w; c.height = h;
+    var g = c.getContext('2d'), sky = g.createLinearGradient(0, 0, 0, h * 0.62);
+    sky.addColorStop(0, '#2c3a4a'); sky.addColorStop(0.6, '#8a7a62'); sky.addColorStop(1, '#c09a6a');
+    g.fillStyle = sky; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#4a4436'; g.beginPath(); g.moveTo(0, h*0.6);
+    for (var x = 0; x <= w; x += 40) g.lineTo(x, h*0.55 + Math.sin(x/90)*18 + Math.sin(x/37)*7);
+    g.lineTo(w, h); g.lineTo(0, h); g.fill();
+    var gr = g.createLinearGradient(0, h*0.6, 0, h); gr.addColorStop(0, '#3b3a2a'); gr.addColorStop(1, '#1d1c14');
+    g.fillStyle = gr; g.fillRect(0, h*0.66, w, h*0.34);
+    g.fillStyle = 'rgba(30,24,16,.9)'; // a silt strider's silhouette, roughly
+    g.beginPath(); g.ellipse(w*0.7, h*0.42, 70, 26, -0.1, 0, 7); g.fill();
+    g.fillRect(w*0.7-50, h*0.42, 4, h*0.25); g.fillRect(w*0.7+40, h*0.42, 4, h*0.24);
+  }
+})().catch(function(e){ var d = document.createElement('div'); d.id = 'ph-err'; d.textContent = String(e && e.stack || e); document.body.appendChild(d); });
+</script>
+</body></html>

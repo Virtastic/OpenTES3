@@ -57,13 +57,15 @@
       el = document.createElement('div');
       el.id = 'omw-wait';
       el.setAttribute('role', 'status'); el.setAttribute('aria-live', 'polite');
+      // OT3-691: the look is the game page's notice (.omw-note, the Morrowind theme); layout stays here.
+      el.className = 'mw omw-note';
       el.style.cssText = 'position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:9000;display:none;'
-        + 'max-width:min(560px,92vw);padding:12px 18px;border-radius:10px;font:14px/1.45 -apple-system,"Segoe UI",Roboto,sans-serif;'
-        + 'color:#e9dfc9;background:rgba(18,14,8,.92);border:1px solid #6a5f4d;box-shadow:0 6px 24px rgba(0,0,0,.6);text-align:center';
+        + 'max-width:min(560px,92vw);padding:10px 18px;text-align:center';
       msg = document.createElement('div');
       btn = document.createElement('button');
       btn.type = 'button'; btn.textContent = 'Reload';
-      btn.style.cssText = 'display:none;margin:10px auto 0;padding:6px 16px;border-radius:6px;border:1px solid #8a7a58;background:#2a2114;color:#f0e6cf;cursor:pointer;font:inherit';
+      btn.className = 'mw-button mw-button-primary';
+      btn.style.cssText = 'display:none;margin:10px auto 0';
       btn.addEventListener('click', function () { g.__omwAllowLeave = true; location.reload(); });
       el.appendChild(msg); el.appendChild(btn);
       document.body.appendChild(el);

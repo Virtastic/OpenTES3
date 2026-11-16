@@ -40,6 +40,12 @@ window.omw = (function(){
      the v1 canonical/OG tags that named one host are gone. A crawler cannot run the engine. -->
 <meta name="robots" content="noindex">
 <link rel="icon" type="image/png" href="data:image/png;base64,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"><!-- empty favicon: stop the browser's auto /favicon.ico request 404 -->
+<!-- OT3-691: the shared Morrowind theme (colours as --mw-* variables, OpenMW's OFL "Mystic Cards"
+     face, the window/button/input components). The page's HTML overlays draw with it so they read
+     as the engine's own windows; each overlay root opts in with class="mw". Nothing here touches the
+     canvas. Layout and z-order stay in this page's own rules below, so a missing theme only loses
+     the look, never a control. -->
+<link rel="stylesheet" href="/ui/omw-theme.css">
 <style>
  html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#000}
  /* Windowless: the canvas fills the entire browser viewport; its drawing buffer is driven
@@ -61,11 +67,12 @@ window.omw = (function(){
       font:11px/1.35 ui-monospace,Menlo,monospace;text-shadow:0 1px 2px #000;user-select:none}
  #hud.show{display:block}
  #hud:hover{background:rgba(20,20,30,.9)}
- /* --- Themed loading overlay (matches launcher.html: ash + Dwemer bronze + Red Mountain
-    ember). Covers the canvas during download/boot, fades out on the engine's first frame. --- */
+ /* --- Loading overlay in the Morrowind theme (OT3-691): the dark screen, the title in the game's
+    own face, and the status and bar in a small bevelled window like the engine's loading box.
+    Covers the canvas during download/boot, fades out on the engine's first frame. --- */
  #loading{position:fixed;inset:0;z-index:9000;display:flex;align-items:center;justify-content:center;
-   padding:24px;text-align:center;background:#0c0a09;color:#ece0c6;
-   font:16px/1.6 "Optima","Gill Sans","Gill Sans MT",-apple-system,"Segoe UI",Roboto,sans-serif;
+   padding:24px;text-align:center;background:#0a0805;color:var(--mw-text,#caa560);
+   font:17px/1.4 var(--mw-font,Georgia,serif);
    transition:opacity .6s ease}
  /* NEVER a click trap. This is a full-viewport z-9000 sheet, and only `.hide` used to make
     it click-through — so while the world-switch lock held it up, every click aimed at chat
@@ -81,22 +88,29 @@ window.omw = (function(){
  #loading.pending{will-change:opacity;animation:ldPending .5s linear forwards}
  @keyframes ldPending{0%,60%{opacity:0}100%{opacity:1}}
  #loading::before{content:'';position:absolute;inset:0;pointer-events:none;
-   background:radial-gradient(150% 72% at 50% 132%, rgba(198,90,46,.30), rgba(198,90,46,.05) 34%, transparent 60%),
-     radial-gradient(90% 60% at 50% 134%, rgba(233,180,90,.16), transparent 56%);
+   background:radial-gradient(ellipse at 50% 38%, rgba(70,52,28,.38), transparent 60%),
+     radial-gradient(150% 72% at 50% 132%, rgba(198,90,46,.22), rgba(198,90,46,.04) 34%, transparent 60%);
    animation:ldEmber 9s ease-in-out infinite}
  @keyframes ldEmber{0%,100%{opacity:.82}50%{opacity:1}}
- #loading .ld-inner{position:relative;width:100%;max-width:440px}
- #loading .ld-glyph{width:56px;height:56px;margin:0 auto 24px;color:#c69a52;animation:ldSpin 7s linear infinite}
+ #loading .ld-inner{position:relative;width:100%;max-width:460px}
+ #loading .ld-glyph{width:52px;height:52px;margin:0 auto 20px;color:var(--mw-frame-hi,#a38a5c);animation:ldSpin 7s linear infinite}
  #loading .ld-glyph svg{width:100%;height:100%;display:block}
  @keyframes ldSpin{to{transform:rotate(360deg)}}
- #loading .ld-title{margin:0 0 10px;font-family:"Hoefler Text","Baskerville","Palatino Linotype",Palatino,Georgia,serif;
-   font-weight:600;font-size:clamp(28px,5vw,40px);letter-spacing:.01em;color:#ece0c6;
-   text-shadow:0 1px 0 rgba(0,0,0,.5),0 0 34px rgba(211,168,78,.10)}
- #loading .ld-status{margin:0 0 22px;font-size:11.5px;letter-spacing:.2em;text-transform:uppercase;
-   font-weight:600;color:#c69a52}
- #loading .ld-bar{position:relative;height:4px;border-radius:3px;overflow:hidden;background:rgba(138,104,56,.28)}
- #loading .ld-fill{height:100%;width:100%;border-radius:3px;transform-origin:0 50%;transform:scaleX(var(--p,0));
-   background:linear-gradient(90deg,#8a6838,#d3a84e,#eecb78);transition:transform .3s ease}
+ #loading .ld-title{margin:0 0 18px;font-family:var(--mw-font,Georgia,serif);font-weight:normal;
+   font-size:clamp(30px,6vw,44px);line-height:1.15;letter-spacing:.04em;color:var(--mw-text-over,#dfc99f);
+   text-shadow:0 2px 8px #000,0 0 30px rgba(202,165,96,.12)}
+ /* The engine's loading box: a small window holding the step, the bar and the detail line. */
+ #loading .ld-box{margin:0 auto;max-width:420px;padding:12px 16px 10px;text-align:center;
+   background:var(--mw-fill,rgba(12,9,6,.86));border:2px solid var(--mw-frame,#6e5a3a);
+   border-color:var(--mw-frame-hi,#a38a5c) var(--mw-frame-lo,#2e2416) var(--mw-frame-lo,#2e2416) var(--mw-frame-hi,#a38a5c);
+   outline:1px solid var(--mw-frame-outer,#0d0a06);
+   box-shadow:inset 0 0 0 1px var(--mw-frame-outer,#0d0a06),inset 0 0 0 2px rgba(163,138,92,.18),0 10px 40px rgba(0,0,0,.65)}
+ #loading .ld-status{margin:0 0 9px;font-size:18px;letter-spacing:.03em;color:var(--mw-text,#caa560)}
+ /* The bar: Morrowind's HUD bar (black well, bevel edge), filled in the UI's tan. */
+ #loading .ld-bar{position:relative;height:12px;overflow:hidden;background:#000;
+   border:1px solid var(--mw-frame-lo,#2e2416);box-shadow:inset 0 0 0 1px #000}
+ #loading .ld-fill{height:100%;width:100%;transform-origin:0 50%;transform:scaleX(var(--p,0));
+   background:linear-gradient(var(--mw-text,#caa560),#7a6236);transition:transform .3s ease}
  #loading.indet .ld-fill{width:34%;transform:none;animation:ldSlide 1.25s ease-in-out infinite}
  /* THE BAR THAT MOVES WHILE THE PAGE CANNOT. Reading the game data and loading the first area run
     in one blocking engine call (prod: median ~60 s, worst ~4 min) in which nothing repaints. A
@@ -107,92 +121,100 @@ window.omw = (function(){
  #loading.creep .ld-fill{animation:ldCreep 80s cubic-bezier(.2,.7,.3,1) forwards}
  @keyframes ldCreep{from{transform:scaleX(.45)}to{transform:scaleX(.9)}}
  @keyframes ldSlide{0%{transform:translateX(-110%)}100%{transform:translateX(330%)}}
- #loading .ld-detail{margin-top:13px;min-height:16px;font:12px/1.4 ui-monospace,Menlo,monospace;color:#7c705c}
- #loading .ld-credit{margin-top:26px;font-size:11px;letter-spacing:.08em;color:#6a5f4d}
- #loading .ld-credit a{color:#8a6838;text-decoration:none;border-bottom:1px solid rgba(138,104,56,.45)}
+ #loading .ld-detail{margin-top:7px;min-height:18px;font-size:15px;line-height:1.2;color:var(--mw-text-dim,#8c7a52)}
+ #loading .ld-credit{margin-top:22px;font-size:14px;letter-spacing:.04em;color:var(--mw-text-dim,#8c7a52);opacity:.85}
+ #loading .ld-credit a{color:var(--mw-text,#caa560);text-decoration:none;border-bottom:1px solid rgba(202,165,96,.35)}
+ #loading .ld-credit a:hover{color:var(--mw-text-over,#dfc99f)}
  @media (prefers-reduced-motion:reduce){
    #loading::before,#loading .ld-glyph{animation:none}
    #loading.indet .ld-fill{animation:none;width:100%}
  }
 
- /* --- Storage-locker upload wizard (first multiplayer visit) --- */
+ /* --- Storage-locker upload wizard (first multiplayer visit), in the Morrowind theme (OT3-691) --- */
  /* "Where is my Data Files folder?" — the one step people actually get stuck on, so it gets
     a proper sheet rather than a tooltip. Above the wizard (9100) since it opens from it. */
  #lkhelp{position:fixed;inset:0;z-index:9200;display:none;align-items:flex-start;
-   justify-content:center;padding:24px;background:radial-gradient(140% 120% at 50% 0%,#181209,#000 70%);
-   overflow-y:auto;font-family:-apple-system,"Segoe UI",Roboto,sans-serif}
+   justify-content:center;padding:24px;background:radial-gradient(ellipse at 50% 30%,rgba(70,52,28,.35),transparent 60%),#0a0805;
+   overflow-y:auto}
  #lkhelp.show{display:flex}
- #lkhelp .lkhelp-box{position:relative;width:100%;max-width:600px;margin:auto;
-   background:linear-gradient(160deg,#1e1711,#16110d);border:1px solid rgba(138,104,56,.5);
-   border-radius:10px;padding:34px 36px 30px;box-shadow:0 30px 90px rgba(0,0,0,.6)}
- #lkhelp .lkhelp-x{position:absolute;top:12px;right:14px;width:30px;height:30px;border:none;
-   background:none;color:#7c705c;font-size:22px;line-height:1;cursor:pointer;border-radius:50%}
- #lkhelp .lkhelp-x:hover{color:#e8c86a}
- #lkhelp .lkhelp-h3{margin:22px 0 8px;font:600 15px/1.3 "Optima","Gill Sans",sans-serif;
-   letter-spacing:.04em;color:#e8c86a}
- #lkhelp .lkhelp-ul{margin:0 0 4px;padding-left:18px;color:#b9a888;font-size:13.5px;line-height:1.75}
+ /* Both sheets are Morrowind windows: dark body, bronze bevel, square corners. */
+ #lkhelp .lkhelp-box, #lkwiz .wz{position:relative;width:100%;margin:auto;box-sizing:border-box;
+   background:var(--mw-fill-solid,#0f0c08);border:2px solid var(--mw-frame,#6e5a3a);
+   border-color:var(--mw-frame-hi,#a38a5c) var(--mw-frame-lo,#2e2416) var(--mw-frame-lo,#2e2416) var(--mw-frame-hi,#a38a5c);
+   outline:1px solid var(--mw-frame-outer,#0d0a06);
+   box-shadow:inset 0 0 0 1px var(--mw-frame-outer,#0d0a06),inset 0 0 0 2px rgba(163,138,92,.18),0 20px 70px rgba(0,0,0,.7)}
+ #lkhelp .lkhelp-box{max-width:620px;padding:28px 30px 24px}
+ #lkhelp .lkhelp-x{position:absolute;top:10px;right:12px;width:30px;height:30px;padding:0;
+   background:var(--mw-fill-raised,rgba(40,31,19,.75));border:1px solid var(--mw-frame,#6e5a3a);
+   border-color:var(--mw-frame-hi,#a38a5c) var(--mw-frame-lo,#2e2416) var(--mw-frame-lo,#2e2416) var(--mw-frame-hi,#a38a5c);
+   color:var(--mw-text,#caa560);font:20px/1 var(--mw-font,serif);cursor:pointer}
+ #lkhelp .lkhelp-x:hover{color:var(--mw-text-over,#dfc99f)}
+ #lkhelp .lkhelp-h3{margin:22px 0 8px;font:19px/1.3 var(--mw-font,serif);letter-spacing:.04em;color:var(--mw-text-over,#dfc99f)}
+ #lkhelp .lkhelp-ul{margin:0 0 4px;padding-left:18px;color:var(--mw-text,#caa560);font-size:16px;line-height:1.6}
  #lkhelp .lkhelp-ul li{margin-bottom:9px}
- #lkhelp code{background:rgba(8,6,3,.55);border:1px solid rgba(138,104,56,.35);border-radius:3px;
-   padding:1px 5px;font:12.5px/1.5 ui-monospace,Menlo,monospace;color:#d8c9a8;
+ #lkhelp b, #lkwiz b{font-weight:normal;color:var(--mw-text-over,#dfc99f)}
+ #lkhelp code{background:var(--mw-fill-sunken,rgba(0,0,0,.55));border:1px solid var(--mw-frame-lo,#2e2416);
+   padding:1px 5px;font:12.5px/1.5 ui-monospace,Menlo,monospace;color:var(--mw-text-over,#dfc99f);
    word-break:break-all}
- #lkhelp .lkhelp-mut{color:#8a7a5a;font-size:12.5px}
- #lkhelp .lkhelp-tip{color:#8a7a5a;font-size:13px;font-style:italic}
- /* The "?" on the wizard header, same language as the launcher's card help icons. */
- #lkwiz .wz-help{position:absolute;top:18px;right:18px;width:24px;height:24px;display:flex;
-   align-items:center;justify-content:center;border-radius:50%;border:1px solid #6b5433;
-   background:rgba(8,6,3,.5);color:#c69a52;font:600 13px/1 Georgia,"Times New Roman",serif;
-   cursor:pointer;transition:color .16s ease,border-color .16s ease,background .16s ease}
- #lkwiz .wz-help:hover{color:#e8c86a;border-color:#e8c86a;background:rgba(211,168,78,.14)}
- #lkwiz .wz{position:relative}
+ #lkhelp .lkhelp-mut{color:var(--mw-text-dim,#8c7a52);font-size:15px}
+ #lkhelp .lkhelp-tip{color:var(--mw-text-dim,#8c7a52);font-size:15px}
+ /* The "?" on the wizard header: a small bevelled button, like the game's. */
+ #lkwiz .wz-help{position:absolute;top:14px;right:14px;width:28px;height:28px;display:flex;padding:0;
+   align-items:center;justify-content:center;border:1px solid var(--mw-frame,#6e5a3a);
+   border-color:var(--mw-frame-hi,#a38a5c) var(--mw-frame-lo,#2e2416) var(--mw-frame-lo,#2e2416) var(--mw-frame-hi,#a38a5c);
+   background:var(--mw-fill-raised,rgba(40,31,19,.75));color:var(--mw-text,#caa560);font:18px/1 var(--mw-font,serif);
+   cursor:pointer;transition:color .08s linear}
+ #lkwiz .wz-help:hover{color:var(--mw-text-over,#dfc99f)}
  #lkwiz{position:fixed;inset:0;z-index:9100;display:none;align-items:center;justify-content:center;
-   padding:24px;background:radial-gradient(140% 120% at 50% 0%,#181209,#000 70%);overflow-y:auto;
-   font-family:-apple-system,"Segoe UI",Roboto,sans-serif}
+   padding:24px;background:radial-gradient(ellipse at 50% 30%,rgba(70,52,28,.35),transparent 60%),#0a0805;overflow-y:auto}
  #lkwiz.show{display:flex}
- #lkwiz .wz{width:100%;max-width:560px;margin:auto;
-   background:linear-gradient(160deg,#1e1711,#16110d);border:1px solid rgba(138,104,56,.5);
-   border-radius:10px;padding:34px 36px 30px;box-shadow:0 30px 90px rgba(0,0,0,.6)}
- #lkwiz .wz-kick{font:600 10.5px/1 "Optima","Gill Sans",sans-serif;letter-spacing:.22em;
-   text-transform:uppercase;color:#7c705c}
- #lkwiz .wz-h{margin:6px 0 0;font-family:"Hoefler Text","Baskerville",Georgia,serif;font-weight:600;
-   font-size:25px;color:#ece0c6}
- #lkwiz .wz-p{margin:8px 0 0;font-size:14px;line-height:1.6;color:#a5987e}
- #lkwiz .wz-list{list-style:none;margin:22px 0 0;padding:0}
- #lkwiz .wz-li{display:flex;align-items:center;gap:13px;padding:11px 13px;border-radius:7px;
-   border:1px solid rgba(58,46,32,.8);background:rgba(8,6,3,.4);margin-bottom:8px}
- #lkwiz .wz-li .ic{width:22px;height:22px;flex:none;border-radius:50%;display:flex;align-items:center;
-   justify-content:center;border:1.5px solid #3a2e20;color:#7c705c;font-size:13px;transition:all .2s ease}
- #lkwiz .wz-li .nm{flex:1;font:600 14px/1.2 ui-monospace,Menlo,Consolas,monospace;color:#ece0c6}
- #lkwiz .wz-li .st{font-size:12px;color:#7c705c;text-align:right;min-width:74px}
- #lkwiz .wz-li .tag{font:600 9.5px/1 "Optima",sans-serif;letter-spacing:.12em;text-transform:uppercase;
-   color:#6a5f4d;border:1px solid #3a2e20;border-radius:3px;padding:3px 6px;margin-left:2px}
- #lkwiz .wz-li.opt .nm{color:#a5987e}
- #lkwiz .wz-li.busy{border-color:rgba(198,154,82,.55)}
- #lkwiz .wz-li.busy .ic{border-color:#c69a52;color:#c69a52;animation:ldSpin 1.1s linear infinite}
- #lkwiz .wz-li.done{border-color:rgba(169,196,138,.5)}
- #lkwiz .wz-li.done .ic{border-color:#a9c48a;background:#a9c48a;color:#101008}
- #lkwiz .wz-li.done .st{color:#a9c48a}
- #lkwiz .wz-li.err .ic{border-color:#e0836a;color:#e0836a}
- #lkwiz .wz-li.err .st{color:#e0836a}
- #lkwiz .wz-btn{display:inline-flex;align-items:center;justify-content:center;gap:9px;width:100%;
-   box-sizing:border-box;margin-top:20px;padding:13px 20px;border-radius:6px;cursor:pointer;border:1px solid;
-   font:600 12.5px/1 "Optima","Gill Sans",sans-serif;letter-spacing:.12em;text-transform:uppercase;
-   background:linear-gradient(180deg,#d3a84e,#8a6838);color:#1a1207;border-color:#eecb78;
-   transition:filter .15s ease}
- #lkwiz .wz-btn:hover{filter:brightness(1.08)} #lkwiz .wz-btn[disabled]{opacity:.5;cursor:default;filter:none}
- /* Secondary, deliberately NOT a second gold button: adding the expansions is still the
+ #lkwiz .wz{max-width:580px;padding:26px 30px 24px}
+ #lkwiz .wz-kick, #lkhelp .wz-kick{font-size:15px;letter-spacing:.06em;color:var(--mw-text-dim,#8c7a52)}
+ #lkwiz .wz-h, #lkhelp .wz-h{margin:4px 0 0;font:28px/1.15 var(--mw-font,serif);letter-spacing:.03em;color:var(--mw-text-over,#dfc99f)}
+ #lkwiz .wz-p, #lkhelp .wz-p{margin:10px 0 0;font-size:16px;line-height:1.5;color:var(--mw-text,#caa560)}
+ #lkwiz .wz-list{list-style:none;margin:18px 0 0;padding:4px 6px;background:var(--mw-fill-sunken,rgba(0,0,0,.55));
+   border:1px solid var(--mw-frame-lo,#2e2416);border-right-color:rgba(163,138,92,.35);border-bottom-color:rgba(163,138,92,.35)}
+ #lkwiz .wz-li{display:flex;align-items:center;gap:12px;padding:8px 6px;border-bottom:1px solid rgba(46,36,22,.8)}
+ #lkwiz .wz-li:last-child{border-bottom:0}
+ #lkwiz .wz-li .ic{width:20px;height:20px;flex:none;display:flex;align-items:center;
+   justify-content:center;border:1px solid var(--mw-frame,#6e5a3a);color:var(--mw-text-dim,#8c7a52);font-size:13px;transition:all .2s ease}
+ #lkwiz .wz-li .nm{flex:1;font:600 14px/1.2 ui-monospace,Menlo,Consolas,monospace;color:var(--mw-text-over,#dfc99f)}
+ #lkwiz .wz-li .st{font-size:15px;color:var(--mw-text-dim,#8c7a52);text-align:right;min-width:74px}
+ #lkwiz .wz-li .tag{font-size:13px;letter-spacing:.04em;color:var(--mw-text-dim,#8c7a52);
+   border:1px solid var(--mw-frame-lo,#2e2416);padding:1px 6px;margin-left:2px}
+ #lkwiz .wz-li.opt .nm{color:var(--mw-text,#caa560)}
+ #lkwiz .wz-li.busy .ic{border-color:var(--mw-text,#caa560);border-top-color:transparent;color:var(--mw-text,#caa560);border-radius:50%;animation:ldSpin 1.1s linear infinite}
+ #lkwiz .wz-li.busy .st{color:var(--mw-text,#caa560)}
+ #lkwiz .wz-li.done .ic{border-color:var(--mw-good,#8fbf5a);color:var(--mw-good,#8fbf5a)}
+ #lkwiz .wz-li.done .st{color:var(--mw-good,#8fbf5a)}
+ #lkwiz .wz-li.err .ic{border-color:var(--mw-bad,#d7643c);color:var(--mw-bad,#d7643c)}
+ #lkwiz .wz-li.err .st{color:var(--mw-bad,#d7643c)}
+ /* The one obvious next step: a large bevelled button, the theme's .mw-button-primary look. */
+ #lkwiz .wz-btn{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;
+   box-sizing:border-box;margin-top:20px;min-height:46px;padding:8px 20px;cursor:pointer;
+   font:21px/1.1 var(--mw-font,serif);letter-spacing:.04em;color:var(--mw-text-over,#dfc99f);
+   background:var(--mw-fill-raised,rgba(40,31,19,.75));border:1px solid var(--mw-frame-hi,#a38a5c);
+   border-right-color:var(--mw-frame-lo,#2e2416);border-bottom-color:var(--mw-frame-lo,#2e2416);
+   box-shadow:0 0 0 1px var(--mw-frame-outer,#0d0a06),0 0 14px rgba(202,165,96,.18);
+   transition:color .08s linear,background-color .08s linear}
+ #lkwiz .wz-btn:hover{color:var(--mw-text-pressed,#f3eddd);background:rgba(70,55,34,.8)}
+ #lkwiz .wz-btn:active{background:rgba(20,15,9,.9);border-color:var(--mw-frame-lo,#2e2416) var(--mw-frame-hi,#a38a5c) var(--mw-frame-hi,#a38a5c) var(--mw-frame-lo,#2e2416)}
+ #lkwiz .wz-btn[disabled]{opacity:.5;cursor:default;color:var(--mw-text-disabled,#b3a887);background:var(--mw-fill-raised,rgba(40,31,19,.75))}
+ /* Secondary, deliberately NOT a second primary button: adding the expansions is still the
     recommended action, and two equal buttons would read as an even choice. */
- #lkwiz .wz-btn.wz-alt{margin-top:11px;padding:9px 20px;background:none;border-color:transparent;
-   color:#a5987e;letter-spacing:.1em;text-transform:none;font-weight:500;font-size:12.5px;
-   text-decoration:underline;text-underline-offset:3px;text-decoration-color:rgba(165,152,126,.45)}
- #lkwiz .wz-btn.wz-alt:hover{filter:none;color:#e8c86a;text-decoration-color:rgba(232,200,106,.6)}
- #lkwiz .wz-note{margin:14px 0 0;min-height:18px;font-size:13px;line-height:1.5;color:#a5987e}
- #lkwiz .wz-note.err{color:#e0836a} #lkwiz .wz-note.ok{color:#a9c48a}
- #lkwiz .wz-eula-lead{margin:22px 0 0;text-align:left;font-size:12.5px;line-height:1.55;color:#a5987e}
- #lkwiz .wz-eula{margin:14px 0 4px;text-align:left;display:flex;flex-direction:column;gap:12px}
- #lkwiz .wz-eula label{display:flex;gap:11px;align-items:flex-start;font-size:13px;line-height:1.5;
-   color:#c9bda0;cursor:pointer}
- #lkwiz .wz-eula input{margin:1px 0 0;width:17px;height:17px;flex:none;accent-color:#c69a52;cursor:pointer}
- #lkwiz .wz-fine{margin:16px 0 0;font-size:11.5px;line-height:1.55;color:#6a5f4d}
+ #lkwiz .wz-btn.wz-alt{margin-top:11px;min-height:0;padding:6px 20px;background:none;border-color:transparent;box-shadow:none;
+   color:var(--mw-text,#caa560);font-size:17px;
+   text-decoration:underline;text-underline-offset:3px;text-decoration-color:rgba(202,165,96,.4)}
+ #lkwiz .wz-btn.wz-alt:hover{color:var(--mw-text-over,#dfc99f);background:none}
+ #lkwiz .wz-note{margin:14px 0 0;min-height:18px;font-size:16px;line-height:1.4;color:var(--mw-text,#caa560)}
+ #lkwiz .wz-note.err{color:var(--mw-bad,#d7643c)} #lkwiz .wz-note.ok{color:var(--mw-good,#8fbf5a)}
+ #lkwiz .wz-eula-lead{margin:20px 0 0;text-align:left;font-size:15px;line-height:1.45;color:var(--mw-text-dim,#8c7a52)}
+ #lkwiz .wz-eula{margin:12px 0 4px;text-align:left;display:flex;flex-direction:column;gap:10px}
+ #lkwiz .wz-eula label{display:flex;gap:11px;align-items:flex-start;font-size:16px;line-height:1.4;
+   color:var(--mw-text,#caa560);cursor:pointer}
+ #lkwiz .wz-eula label:hover{color:var(--mw-text-over,#dfc99f)}
+ #lkwiz .wz-eula input{margin:2px 0 0;width:17px;height:17px;flex:none;accent-color:var(--mw-text,#caa560);cursor:pointer}
+ #lkwiz .wz-fine{margin:16px 0 0;font-size:14px;line-height:1.45;color:var(--mw-text-dim,#8c7a52)}
 </style></head>
 <body>
 <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="0"></canvas>
@@ -209,9 +231,11 @@ window.omw = (function(){
       </svg>
     </div>
     <div class="ld-title" id="ld-title">Elder Scrolls III: Morrowind</div>
-    <div class="ld-status" id="ld-status">Preparing…</div>
-    <div class="ld-bar"><div class="ld-fill" id="ld-fill"></div></div>
-    <div class="ld-detail" id="ld-detail"></div>
+    <div class="ld-box">
+      <div class="ld-status" id="ld-status">Preparing…</div>
+      <div class="ld-bar"><div class="ld-fill" id="ld-fill"></div></div>
+      <div class="ld-detail" id="ld-detail"></div>
+    </div>
     <div class="ld-credit">OpenMW-Web by <a href="https://virtastic.app" target="_blank" rel="noopener">Virtastic</a>
       &middot; GPLv3 &middot; <a href="https://github.com/Virtastic/openmw-web" target="_blank" rel="noopener">Source</a></div>
   </div>
@@ -220,7 +244,7 @@ window.omw = (function(){
 <!-- First-visit storage-locker upload wizard. Shows which game files the account still needs,
      lets the player pick their Data Files folder once, and checks each off after the server
      verifies the uploaded bytes. Hidden unless the locker is empty on a multiplayer launch. -->
-<div id="lkhelp" role="dialog" aria-modal="true" aria-labelledby="lkhelp-h">
+<div id="lkhelp" role="dialog" class="mw" aria-modal="true" aria-labelledby="lkhelp-h">
   <div class="lkhelp-box">
     <button class="lkhelp-x" id="lkhelp-close" type="button" aria-label="Close">&times;</button>
     <div class="wz-kick">Finding your files</div>
@@ -270,7 +294,7 @@ window.omw = (function(){
        screen, and they go only to your own account's private locker.</p>
   </div>
 </div>
-<div id="lkwiz" role="dialog" aria-modal="true" aria-labelledby="lkwiz-h">
+<div id="lkwiz" role="dialog" class="mw" aria-modal="true" aria-labelledby="lkwiz-h">
   <div class="wz">
     <!-- Set at open time: this same wizard serves the CLOUD LOCKER (single player, no world)
          as well as multiplayer, and saying "Multiplayer" on the cloud tile was wrong long
@@ -1074,16 +1098,14 @@ window.omw = (function(){
      // Announced: a screen reader hears the title and the sentence the moment it appears.
      o.setAttribute('role', 'alertdialog'); o.setAttribute('aria-modal', 'true');
      o.setAttribute('aria-labelledby', 'omw-fatal-t'); o.setAttribute('aria-describedby', 'omw-fatal-d');
+     // OT3-691: the look is the theme's message box (.omw-modal rules beside the overlays' CSS).
+     o.className = 'mw omw-modal';
      o.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;align-items:center;'
-       + 'justify-content:center;padding:24px;font-family:-apple-system,"Segoe UI",Roboto,sans-serif;'
-       + 'background:radial-gradient(140% 120% at 50% 0%,#181209,#000 72%)';
+       + 'justify-content:center;padding:24px';
      var box = document.createElement('div');
-     box.style.cssText = 'width:100%;max-width:460px;background:linear-gradient(160deg,#1e1711,#16110d);'
-       + 'border:1px solid rgba(138,104,56,.5);border-radius:10px;padding:32px 34px;'
-       + 'box-shadow:0 30px 90px rgba(0,0,0,.6);text-align:center';
+     box.className = 'mw-window omw-box';
      var kick = document.createElement('div');
-     kick.style.cssText = 'font:600 10.5px/1 Optima,sans-serif;letter-spacing:.22em;'
-       + 'text-transform:uppercase;color:#7c705c';
+     kick.className = 'omw-kick';
      // The default used to be a flat 'Multiplayer', which is wrong on every fatal that is not
      // about multiplayer — a browser too old for SharedArrayBuffer, a lost GPU context, a
      // corrupt data file — and single player is the common case. Follow the actual mode; the
@@ -1091,19 +1113,14 @@ window.omw = (function(){
      // multiplayer problems either.
      kick.textContent = opts.kicker || (window.__omwMPEnabled ? 'Multiplayer' : 'Morrowind');
      var h = document.createElement('h2');
-     h.style.cssText = 'margin:10px 0 10px;font:600 23px/1.2 "Hoefler Text",Baskerville,Georgia,serif;color:#f4ecd9';
      h.textContent = title; h.id = 'omw-fatal-t';
      var d = document.createElement('p'); d.id = 'omw-fatal-d';
-     d.style.cssText = 'margin:0;color:#b9a888;font-size:14px;line-height:1.6';
      d.textContent = detail || '';
      box.appendChild(kick); box.appendChild(h); box.appendChild(d);
      if (showReload !== false || opts.actionLabel){
        var b = document.createElement('button');
        b.textContent = opts.actionLabel || 'Reload';
-       b.style.cssText = 'margin-top:22px;width:100%;box-sizing:border-box;padding:13px 20px;'
-         + 'border-radius:6px;cursor:pointer;border:1px solid #eecb78;'
-         + 'font:600 12.5px/1 Optima,"Gill Sans",sans-serif;letter-spacing:.12em;text-transform:uppercase;'
-         + 'background:linear-gradient(180deg,#d3a84e,#8a6838);color:#1a1207';
+       b.className = 'mw-button mw-button-primary mw-button-large';
        b.addEventListener('click', function(){
          // A deliberate leave: never let the unsaved-progress beforeunload guard turn the
          // one visible way out of a fatal into a "Leave site?" interrogation.
@@ -1291,14 +1308,14 @@ window.omw = (function(){
      if (!navigator.webdriver) (function(){
        var w = document.createElement('div');
        w.id = 'omw-gl-warn'; w.setAttribute('role', 'status'); w.setAttribute('aria-live', 'polite');
+       w.className = 'mw omw-note';
        w.style.cssText = 'position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:9998;box-sizing:border-box;'
-         + 'max-width:calc(100vw - 32px);padding:10px 14px;border:1px solid #8a6838;border-radius:6px;'
-         + 'background:rgba(14,11,8,.92);color:#f4ecd9;font:13px/1.45 system-ui,sans-serif;text-align:center';
+         + 'max-width:calc(100vw - 32px);padding:10px 14px;text-align:center';
        w.textContent = 'This browser is drawing without your graphics card, so the game will be very slow. '
          + 'Turn on hardware acceleration in the browser\'s settings and restart it for a playable frame rate. ';
        var x = document.createElement('button');
        x.type = 'button'; x.textContent = 'Continue anyway';
-       x.style.cssText = 'margin-left:6px;padding:3px 10px;border:1px solid #8a6838;border-radius:4px;background:#2a2016;color:#f4ecd9;cursor:pointer';
+       x.className = 'mw-button';
        x.onclick = function(){ w.remove(); };
        w.appendChild(x);
        document.body.appendChild(w);
@@ -1764,9 +1781,9 @@ window.omw = (function(){
    (function(){
      var hint = document.createElement('div'), everLocked = false;
      hint.id = 'omw-lock-hint'; hint.setAttribute('role', 'status'); hint.setAttribute('aria-live', 'polite');
+     hint.className = 'omw-note';
      hint.style.cssText = 'position:fixed;left:50%;top:40px;transform:translateX(-50%);z-index:44;box-sizing:border-box;'
-       + 'max-width:calc(100vw - 32px);padding:8px 14px;border:1px solid #8a6838;border-radius:6px;'
-       + 'background:rgba(14,11,8,.88);color:#f4ecd9;font:600 13px/1.4 system-ui,sans-serif;text-align:center;'
+       + 'max-width:calc(100vw - 32px);padding:7px 16px;text-align:center;'
        + 'pointer-events:none;display:none';
      hint.textContent = 'Mouse released. Click the game to continue, or press Esc for the menu.';
      document.body.appendChild(hint);
@@ -1791,7 +1808,7 @@ window.omw = (function(){
        if (padSaid) return; padSaid = true;
        var n = document.createElement('div');
        n.id = 'omw-pad-note'; n.setAttribute('role', 'status'); n.setAttribute('aria-live', 'polite');
-       n.style.cssText = hint.style.cssText; n.style.display = ''; n.style.top = '84px';
+       n.className = hint.className; n.style.cssText = hint.style.cssText; n.style.display = ''; n.style.top = '84px';
        n.textContent = PAD_NOTE;
        document.body.appendChild(n);
        setTimeout(function(){ n.remove(); }, 10000);
@@ -2327,37 +2344,32 @@ window.omw = (function(){
                killEngine(); // top-level: stop the WASM render loop + audio so it stops eating CPU
                if (document.getElementById('mp-error-modal') || document.getElementById('omw-fatal')) return;
                var wrap = document.createElement('div'); wrap.id = 'mp-error-modal';
+               // OT3-691: the theme's message box, the same as fatalOverlay's (.omw-modal rules).
+               wrap.className = 'mw omw-modal';
                wrap.style.cssText = 'position:fixed;inset:0;z-index:10000;display:flex;align-items:center;'
-                 + 'justify-content:center;padding:24px;background:radial-gradient(140% 120% at 50% 0%,#181209,#000 72%);'
-                 + 'font-family:-apple-system,"Segoe UI",Roboto,sans-serif';
+                 + 'justify-content:center;padding:24px';
                var box = document.createElement('div');
-               box.style.cssText = 'width:100%;max-width:440px;background:linear-gradient(160deg,#1e1711,#16110d);'
-                 + 'border:1px solid rgba(138,104,56,.5);border-radius:10px;padding:32px 34px;'
-                 + 'box-shadow:0 30px 90px rgba(0,0,0,.6);text-align:center';
-               box.innerHTML = '<div style="font:600 10.5px/1 Optima,sans-serif;letter-spacing:.22em;'
-                 + 'text-transform:uppercase;color:#7c705c">Multiplayer</div>'
-                 + '<h2 style="margin:8px 0 0;font-family:\'Hoefler Text\',Georgia,serif;font-weight:600;'
-                 + 'font-size:24px;color:#ece0c6">' + title + '</h2>'
-                 + '<p style="margin:12px 0 0;font-size:14px;line-height:1.6;color:#a5987e">' + msg + '</p>';
+               box.className = 'mw-window omw-box';
+               box.innerHTML = '<div class="omw-kick">Multiplayer</div>'
+                 + '<h2>' + title + '</h2>'
+                 + '<p>' + msg + '</p>';
                var btn = document.createElement('button');
                // The session is usually still good (a kick, a duplicate login, an expired
                // boot ticket): take them back to their characters, not through SSO again.
                var signedIn = false; try { signedIn = !!sessionStorage.getItem('omw-mp-session'); } catch(e){}
                btn.textContent = signedIn ? 'Back to your characters' : 'Go back to sign in';
-               btn.style.cssText = 'margin-top:22px;width:100%;box-sizing:border-box;padding:13px 20px;'
-                 + 'border-radius:6px;cursor:pointer;border:1px solid #eecb78;font:600 12.5px/1 Optima,"Gill Sans",sans-serif;'
-                 + 'letter-spacing:.12em;text-transform:uppercase;background:linear-gradient(180deg,#d3a84e,#8a6838);color:#1a1207';
+               btn.className = 'mw-button mw-button-primary mw-button-large';
                // ON PURPOSE: tell the world before going (see net.lua switchTo), so the player
                // leaves now rather than after the crash grace.
                btn.onclick = function(){ window.__omwExitToLauncher(signedIn ? '/join#characters' : '/'); };
                if (opts && opts.reload) {
                  var rl = document.createElement('button');
                  rl.textContent = 'Reload';
-                 rl.style.cssText = btn.style.cssText;
+                 rl.className = btn.className;
                  rl.onclick = function(){ window.__omwAllowLeave = true; try { if (window.Module) Module.__omwRunning = false; } catch(e){} location.reload(); };
                  box.appendChild(rl);
                  btn.style.marginTop = '10px';
-                 btn.style.background = 'none'; btn.style.color = '#d3a84e';
+                 btn.className = 'mw-button mw-button-large'; // second: Reload is the step that fixes it
                }
                box.appendChild(btn); wrap.appendChild(box); document.body.appendChild(wrap);
              }
@@ -2918,9 +2930,9 @@ window.omw = (function(){
          try {
            var t = document.createElement('div');
            t.setAttribute('role', 'status');
+           t.className = 'omw-note';
            t.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:9400;max-width:min(460px,calc(100vw - 32px));'
-             + 'padding:12px 16px;border-radius:6px;background:rgba(22,17,13,.94);border:1px solid rgba(138,104,56,.6);color:#ece0c6;'
-             + 'font:14px/1.5 -apple-system,"Segoe UI",Roboto,sans-serif;box-shadow:0 12px 40px rgba(0,0,0,.5)';
+             + 'padding:10px 16px;text-align:center';
            t.textContent = msg;
            document.body.appendChild(t);
            setTimeout(function(){ if (t.parentNode) t.parentNode.removeChild(t); }, 12000);
@@ -2954,9 +2966,9 @@ window.omw = (function(){
          b.type = 'button'; b.id = 'sp-dl-save'; b.textContent = 'Download save';
          b.setAttribute('aria-label', 'Download your newest save to this computer');
          b.title = 'Download your newest save';
-         b.style.cssText = 'position:fixed;top:10px;right:10px;z-index:9300;padding:6px 10px;border-radius:5px;cursor:pointer;'
-           + 'background:rgba(22,17,13,.82);border:1px solid rgba(138,104,56,.6);color:#ece0c6;font:12px/1.3 -apple-system,"Segoe UI",Roboto,sans-serif;opacity:.75';
-         b.addEventListener('focus', function(){ b.style.opacity = '1'; b.style.outline = '2px solid #e8c77a'; });
+         b.className = 'omw-corner-btn';
+         b.style.cssText = 'position:fixed;top:10px;right:10px;z-index:9300;opacity:.75';
+         b.addEventListener('focus', function(){ b.style.opacity = '1'; b.style.outline = '2px solid #dfc99f'; });
          b.addEventListener('blur', function(){ b.style.opacity = '.75'; b.style.outline = ''; });
          // A MOUSE PRESS ACTS ON THE PRESS, and the game never sees it. While the game is in play
          // it wants the mouse: SDL asks for the pointer lock from its own mouse handlers (and runs
@@ -3955,23 +3967,22 @@ window.omw = (function(){
          function panel(remembered){
            wrap = document.createElement('div'); wrap.id = 'omw-local';
            wrap.setAttribute('role', 'dialog'); wrap.setAttribute('aria-modal', 'true'); wrap.setAttribute('aria-labelledby', 'omw-local-title');
+           // OT3-691: the theme's message box, the same as fatalOverlay's (.omw-modal rules).
+           wrap.className = 'mw omw-modal';
            wrap.style.cssText = 'position:fixed;inset:0;z-index:9300;display:flex;align-items:center;justify-content:center;'
-             + 'padding:16px;font-family:-apple-system,"Segoe UI",Roboto,sans-serif;background:radial-gradient(140% 120% at 50% 0%,#181209,#000 72%)';
-           var btn = 'display:block;margin-top:12px;width:100%;box-sizing:border-box;padding:13px 20px;border-radius:6px;cursor:pointer;'
-             + 'font:600 12.5px/1 Optima,"Gill Sans",sans-serif;letter-spacing:.12em;text-transform:uppercase;';
-           var primary = btn + 'border:1px solid #eecb78;background:linear-gradient(180deg,#d3a84e,#8a6838);color:#1a1207';
-           var ghost = btn + 'border:1px solid #8a6838;background:transparent;color:#d3a84e';
-           wrap.innerHTML = '<div style="width:100%;max-width:460px;background:linear-gradient(160deg,#1e1711,#16110d);'
-             + 'border:1px solid rgba(138,104,56,.5);border-radius:10px;padding:32px 30px;box-shadow:0 30px 90px rgba(0,0,0,.6);text-align:center">'
-             + '<div style="font:600 10.5px/1 Optima,sans-serif;letter-spacing:.22em;text-transform:uppercase;color:#7c705c">Morrowind</div>'
-             + '<h2 id="omw-local-title" style="margin:10px 0;font:600 23px/1.2 \'Hoefler Text\',Baskerville,Georgia,serif;color:#f4ecd9">Use your Morrowind files</h2>'
-             + '<p style="margin:0;color:#b9a888;font-size:14px;line-height:1.6">Pick the <b style="color:#ece0c6">Data Files</b> folder of your Morrowind install. '
+             + 'padding:16px';
+           var primary = 'mw-button mw-button-primary mw-button-large';
+           var ghost = 'mw-button mw-button-large';
+           wrap.innerHTML = '<div class="mw-window omw-box">'
+             + '<div class="omw-kick">Morrowind</div>'
+             + '<h2 id="omw-local-title">Use your Morrowind files</h2>'
+             + '<p>Pick the <b>Data Files</b> folder of your Morrowind install. '
              + 'It is read here in your browser and never uploaded.</p>'
-             + (remembered ? '<button type="button" id="omw-local-again" style="' + primary + '"></button>' : '')
-             + '<button type="button" id="omw-local-pick" style="' + (remembered ? ghost : primary) + '">Choose folder</button>'
+             + (remembered ? '<button type="button" id="omw-local-again" class="' + primary + '"></button>' : '')
+             + '<button type="button" id="omw-local-pick" class="' + (remembered ? ghost : primary) + '">Choose folder</button>'
              + '<input type="file" id="omw-local-dir" webkitdirectory multiple style="display:none">'
-             + '<p id="omw-local-note" role="status" aria-live="polite" style="margin:12px 0 0;min-height:1.2em;color:#e0836a;font-size:13px"></p>'
-             + '<a href="/" style="display:inline-block;margin-top:10px;color:#a5987e;font-size:13px">Back</a></div>';
+             + '<p id="omw-local-note" class="omw-err" role="status" aria-live="polite"></p>'
+             + '<a href="/" class="omw-back">Back</a></div>';
            document.body.appendChild(wrap);
            note = wrap.querySelector('#omw-local-note');
            var again = wrap.querySelector('#omw-local-again');
@@ -4627,19 +4638,85 @@ window.omw = (function(){
      window.omw.send() queue (every command acked), Lua->JS via window.omw.state mirrors. Because
      this is plain HTML served from play/, its look iterates with NO wasm rebuild. -->
 <style>
-#omw-chat, #omw-social{ --panel:#17130e; --panel-2:#211a12; --line:#3a2e1e; --line-soft:rgba(58,46,30,.45);
-  --bronze:#8a6838; --bronze-hi:#c69a4e; --gold:#d3a84e; --gold-hi:#e8c86a; --ink:#e9dcc3; --muted:#b9a888;
-  --faint:#8a7a5e; --c-say:#e9dcc3; --c-world:#8fe58f; --c-party:#ff9f6b; --c-global:#f0d15a;
-  --c-whisper:#dd95f4; --c-server:#a89a80; --c-novice:#7fc8f0;
-  font:13.5px/1.45 "Optima","Gill Sans",-apple-system,"Segoe UI",sans-serif; }
+/* OT3-691: these overlays wear the Morrowind theme (/ui/omw-theme.css, linked in <head>): the
+   game's colours, OpenMW's "Mystic Cards" face, bevelled bronze windows with square corners.
+   Each overlay root carries class="mw"; the window and button look comes from the theme's
+   .mw-window / .mw-button where the markup can carry the class, and from the rules below (written
+   with the theme's --mw-* variables) where the page's JS builds the element. Positions, sizes,
+   z-order and every display/pointer-events rule are unchanged: the harness and pointer lock rely
+   on them. */
+#omw-chat, #omw-social{ --panel:#0f0c08; --line:var(--mw-frame-lo, #2e2416); --line-soft:rgba(46,36,22,.8);
+  --ink:var(--mw-text-over, #dfc99f); --muted:var(--mw-text, #caa560); --faint:var(--mw-text-dim, #8c7a52);
+  --c-say:#dfc99f; --c-world:#dfc99f; --c-party:#e6a25e; --c-global:#f0d77a;
+  --c-whisper:#c4a6ec; --c-server:#a8987a; --c-novice:#8fa8e6;
+  font:16px/1.35 var(--mw-font, Georgia, serif); }
 #omw-chat *, #omw-chat *::before, #omw-chat *::after{ box-sizing:border-box; }
 #omw-social *, #omw-social *::before, #omw-social *::after{ box-sizing:border-box; }
 
+/* The window look, for the page's own panels whose class list the JS does not set: a dark body,
+   the bronze bevel (lit top-left, shaded bottom-right) and a hairline outside it. Same values as
+   the theme's .mw-window. */
+#omw-chat.active .feed, #omw-chat .bar, #omw-social .panel, #omw-downed .panel, #omw-touch-offer, #omw-party,
+.omw-note, #omwPrompt, #omw-pw-toast, #omw-pw-hint, #omw-protect, #omw-revive .txt:not(:empty){
+  background:var(--mw-fill, rgba(12,9,6,.86)); border:2px solid var(--mw-frame, #6e5a3a);
+  border-color:var(--mw-frame-hi, #a38a5c) var(--mw-frame-lo, #2e2416) var(--mw-frame-lo, #2e2416) var(--mw-frame-hi, #a38a5c);
+  outline:1px solid var(--mw-frame-outer, #0d0a06); border-radius:0;
+  box-shadow:inset 0 0 0 1px var(--mw-frame-outer, #0d0a06), inset 0 0 0 2px rgba(163,138,92,.18), 0 8px 30px rgba(0,0,0,.6); }
+/* The button look, for buttons the page's JS creates with its own classes (the Social panel's
+   .btn rows, Stories' .pw-btn): the theme's .mw-button, in selectors that reach them. */
+#omw-social .btn, #omw-social .pw-btn, #omw-pw-hint button, #omw-touch-offer button{
+  display:inline-flex; align-items:center; justify-content:center; min-height:30px; padding:3px 12px;
+  font:15px/1.1 var(--mw-font, Georgia, serif); letter-spacing:.03em; white-space:nowrap; cursor:pointer;
+  color:var(--mw-text, #caa560); background:var(--mw-fill-raised, rgba(40,31,19,.75));
+  border:1px solid var(--mw-frame, #6e5a3a); border-radius:0;
+  border-color:var(--mw-frame-hi, #a38a5c) var(--mw-frame-lo, #2e2416) var(--mw-frame-lo, #2e2416) var(--mw-frame-hi, #a38a5c);
+  transition:color 80ms linear, background-color 80ms linear; }
+#omw-social .btn:hover, #omw-social .pw-btn:hover, #omw-pw-hint button:hover, #omw-touch-offer button:hover{
+  color:var(--mw-text-over, #dfc99f); background:rgba(70,55,34,.8); }
+#omw-social .btn:active, #omw-social .pw-btn:active, #omw-pw-hint button:active, #omw-touch-offer button:active{
+  color:var(--mw-text-pressed, #f3eddd); background:rgba(20,15,9,.9);
+  border-color:var(--mw-frame-lo, #2e2416) var(--mw-frame-hi, #a38a5c) var(--mw-frame-hi, #a38a5c) var(--mw-frame-lo, #2e2416); }
+#omw-social .btn:disabled{ color:var(--mw-text-disabled, #b3a887); opacity:.55; cursor:default; }
+#omw-social .btn.pri{ color:var(--mw-text-over, #dfc99f); border-color:var(--mw-frame-hi, #a38a5c);
+  box-shadow:0 0 0 1px var(--mw-frame-outer, #0d0a06), 0 0 10px rgba(202,165,96,.16); }
+#omw-social .btn.pri:hover{ color:var(--mw-text-pressed, #f3eddd); }
+/* Key caps in the tour and the downed panel: a small sunken box, like a bound key in Controls. */
+#omw-tour .key, #omw-downed kbd, #omw-revive kbd{ display:inline-block; padding:0 6px; font:inherit; line-height:1.2;
+  color:var(--mw-text-pressed, #f3eddd); background:var(--mw-fill-sunken, rgba(0,0,0,.55));
+  border:1px solid var(--mw-frame-lo, #2e2416); border-right-color:rgba(163,138,92,.45); border-bottom-color:rgba(163,138,92,.45); }
+
 /* OT3-278: server prompts (trade ask, follow, finder) are a toast: no focus, no clicks, expires. */
 #omwPrompt{ position:fixed; left:50%; top:22%; transform:translateX(-50%); z-index:55; max-width:min(520px, calc(100vw - 32px));
-  padding:8px 14px; border-radius:6px; background:rgba(20,16,10,.82); color:var(--ink, #e8dcc0); font:600 calc(14px * var(--omw-ui-scale, 1)) system-ui, sans-serif;
+  padding:7px 16px; color:var(--mw-text-over, #dfc99f); font:calc(17px * var(--omw-ui-scale, 1))/1.35 var(--mw-font, Georgia, serif); text-align:center;
   text-shadow:0 1px 2px #000; pointer-events:none; opacity:0; transition:opacity .2s ease; }
 #omwPrompt.show{ opacity:1; }
+/* The page's small notices (lock hint, controller note, software-GL warning, waiting-for-data,
+   single player's toasts and corner buttons, the still-starting banner): Morrowind's message box. */
+.omw-note{ color:var(--mw-text-over, #dfc99f); font:16px/1.4 var(--mw-font, Georgia, serif); text-shadow:0 1px 2px #000; }
+/* Centred with left:50% + translateX(-50%), a box shrinks to the half of the screen right of
+   centre; max-content lets it use the whole width its max-width allows (phones). */
+.omw-note, #omwPrompt, #omw-pw-hint{ width:max-content; box-sizing:border-box; }
+.omw-note button{ margin-left:8px; vertical-align:middle; }
+.omw-note .mw-button{ min-height:28px; padding:2px 12px; font-size:15px; }
+/* The page's full-screen message boxes (fatalOverlay, the multiplayer error, single player's
+   Data Files picker): a dark sheet and one centred window, the theme's .mw-window. */
+.omw-modal{ background:radial-gradient(ellipse at 50% 35%, rgba(70,52,28,.35), transparent 60%), #0a0805; }
+.omw-modal .omw-box{ width:100%; max-width:460px; box-sizing:border-box; padding:24px 28px 22px; text-align:center; }
+.omw-modal .omw-kick{ font-size:14px; line-height:1; letter-spacing:.06em; color:var(--mw-text-dim, #8c7a52); }
+.omw-modal h2{ margin:8px 0 10px; font-size:27px; line-height:1.15; }
+.omw-modal p{ margin:0; color:var(--mw-text, #caa560); }
+.omw-modal p b{ font-weight:normal; color:var(--mw-text-over, #dfc99f); }
+.omw-modal .mw-button{ display:flex; width:100%; margin-top:18px; }
+.omw-modal .mw-button + .mw-button{ margin-top:10px; }
+.omw-modal .omw-err{ margin:12px 0 0; min-height:1.2em; color:var(--mw-bad, #d7643c); font-size:15px; }
+.omw-modal .omw-back{ display:inline-block; margin-top:10px; font-size:15px; color:var(--mw-text, #caa560); }
+/* Small corner buttons over the game (single player's Download save, Friends in character
+   creation): the theme's button, sized for the corner. */
+.omw-corner-btn{ min-height:30px; padding:3px 12px; cursor:pointer; font:15px/1.1 var(--mw-font, Georgia, serif); letter-spacing:.03em;
+  color:var(--mw-text, #caa560); background:var(--mw-fill, rgba(12,9,6,.86)); border:1px solid var(--mw-frame, #6e5a3a); border-radius:0;
+  border-color:var(--mw-frame-hi, #a38a5c) var(--mw-frame-lo, #2e2416) var(--mw-frame-lo, #2e2416) var(--mw-frame-hi, #a38a5c);
+  outline-offset:2px; text-shadow:0 1px 2px #000; }
+.omw-corner-btn:hover{ color:var(--mw-text-over, #dfc99f); background:rgba(70,55,34,.85); }
 
 /* ================= CHAT — MMO style, bottom-right ================= */
 #omw-chat{ position:fixed; right:14px; bottom:calc(14px + var(--omw-hud-reserve-b, 84px)); width:min(440px, 42vw); min-width:min(300px, calc(100vw - 28px)); max-width:calc(100vw - 28px);
@@ -4647,198 +4724,187 @@ window.omw = (function(){
 #omw-chat .feed{ height:min(190px, 24vh); overflow:hidden; padding:4px 10px 6px; display:flex; flex-direction:column;
   justify-content:flex-end; scrollbar-width:none; transition:background .18s ease, height .18s ease; }
 #omw-chat .feed::-webkit-scrollbar{ width:0; }
-#omw-chat .ln{ margin:1.5px 0; text-shadow:0 1px 2px rgba(0,0,0,.95), 0 0 6px rgba(0,0,0,.7);
-  word-wrap:break-word; opacity:.78; animation:omwln .25s ease; transition:opacity 1.2s ease; }
+#omw-chat .ln{ margin:1px 0; text-shadow:0 1px 2px rgba(0,0,0,.95), 0 0 6px rgba(0,0,0,.8);
+  word-wrap:break-word; opacity:.85; animation:omwln .25s ease; transition:opacity 1.2s ease; }
 /* idle: nothing said for a while, the corner clears itself; opening the panel (Enter) brings it all back */
 #omw-chat .feed.idle .ln{ opacity:.5; } /* OT3-145: dimmed, never gone (was 0) */
 @keyframes omwln{ from{ opacity:0; transform:translateY(3px);} to{ transform:none; } }
-#omw-chat .ln .tag{ font-weight:700; letter-spacing:.02em; }
-#omw-chat .ln .who{ font-weight:600; color:var(--ink); }
+#omw-chat .ln .tag{ letter-spacing:.02em; }
+#omw-chat .ln .who{ color:var(--mw-text-pressed, #f3eddd); }
 #omw-chat .ln.emote{ font-style:italic; }
 #omw-chat .c-say{ color:var(--c-say); } #omw-chat .c-world{ color:var(--c-world); } #omw-chat .c-party{ color:var(--c-party); }
 #omw-chat .c-global{ color:var(--c-global); }
 #omw-chat .c-whisper{ color:var(--c-whisper); } #omw-chat .c-novice{ color:var(--c-novice); }
 #omw-chat .c-server{ color:var(--c-server); font-style:italic; }
-/* active (Enter): the feed becomes a real panel with scrollback + the compose bar below it */
+/* active (Enter): the feed becomes a real window with scrollback + the compose bar below it */
 #omw-chat.active{ pointer-events:auto; }
 #omw-chat.active .feed{ height:250px; overflow-y:auto; justify-content:flex-start;
-  background:rgba(10,8,5,.92); border:1px solid var(--line); border-bottom:none; border-radius:8px 8px 0 0;
-  scrollbar-width:thin; scrollbar-color:var(--bronze) transparent; }
+  border-bottom:none; box-shadow:inset 0 0 0 1px var(--mw-frame-outer, #0d0a06), 0 8px 30px rgba(0,0,0,.6);
+  scrollbar-width:thin; }
 #omw-chat.active .ln{ opacity:1; }
-#omw-chat .bar{ display:none; flex-direction:column; background:rgba(10,8,5,.96);
-  border:1px solid var(--line); border-top:1px solid var(--line-soft); border-radius:0 0 8px 8px; }
+#omw-chat .bar{ display:none; flex-direction:column; border-top:1px solid var(--mw-frame-lo, #2e2416); }
 #omw-chat.active .bar{ display:flex; }
-#omw-chat .chans{ display:flex; gap:2px; padding:6px 8px 0; }
-#omw-chat .chan{ padding:4px 10px 6px; cursor:pointer; font-size:11px; letter-spacing:.1em;
-  text-transform:uppercase; color:var(--faint); border-bottom:2px solid transparent; }
-#omw-chat .chan:hover{ color:var(--muted); }
-/* OT3-145: the tabs are real buttons now; undo only what a button adds. */
-#omw-chat button.chan{ background:none; border-top:0; border-left:0; border-right:0; font-family:inherit; }
+#omw-chat .chans{ display:flex; gap:2px; padding:6px 8px 0; border-bottom:1px solid var(--mw-frame, #6e5a3a); margin:0 8px; padding-left:0; padding-right:0; }
+#omw-chat .chan{ padding:3px 12px 2px; cursor:pointer; font-size:15px; letter-spacing:.03em;
+  text-transform:capitalize; color:var(--faint); }
+#omw-chat .chan:hover{ color:var(--ink); }
+/* OT3-145: the tabs are real buttons now; undo only what a button adds. Each is a Morrowind tab. */
+#omw-chat button.chan{ background:rgba(20,15,9,.8); border:1px solid var(--mw-frame-lo, #2e2416); border-bottom:0; border-radius:0; font-family:inherit; }
 #omw-social button.nv{ background:transparent; font-family:inherit; text-align:left; width:100%; }
 #omw-chat button:focus-visible, #omw-social button:focus-visible, #omw-ask button:focus-visible,
 #omw-tour button:focus-visible, #omw-social input:focus-visible, #omw-chat input:focus-visible{
-  outline:2px solid #e8c86a; outline-offset:2px; }
+  outline:1px solid var(--mw-text-over, #dfc99f); outline-offset:2px; }
 @media (prefers-reduced-motion: reduce){
   #omw-chat *, #omw-social *, #omw-ask *, #omw-tour *, #omw-party, #omw-compass{
     animation:none !important; transition:none !important; scroll-behavior:auto !important; }
 }
-#omw-chat .chan.on{ color:var(--ink); }
-#omw-chat .chan.on[data-c="world"]{ border-color:var(--c-world); color:var(--c-world); }
-#omw-chat .chan.on[data-c="whisper"]{ border-color:var(--c-whisper); color:var(--c-whisper); }
-#omw-chat .chan.on[data-c="party"]{ border-color:var(--c-party); color:var(--c-party); }
-#omw-chat .chan.on[data-c="novice"]{ border-color:var(--c-novice); color:var(--c-novice); }
-#omw-chat .r2{ display:flex; align-items:center; gap:7px; padding:7px 9px 9px; }
-#omw-chat .clab{ font-weight:700; font-size:12px; white-space:nowrap; }
-#omw-chat input.wto{ background:rgba(0,0,0,.45); border:1px solid var(--line); color:var(--c-whisper);
-  border-radius:4px; padding:6px 6px; font:inherit; font-size:12.5px; max-width:130px; }
-#omw-chat input.tx{ flex:1; min-width:0; background:rgba(0,0,0,.45); border:1px solid var(--line);
-  color:var(--ink); border-radius:4px; padding:7px 10px; font:inherit; }
-#omw-chat input.tx:focus, #omw-chat input.wto:focus{ outline:none; border-color:var(--gold); }
-#omw-chat .hint{ padding:0 10px 7px; font-size:10.5px; letter-spacing:.06em; color:var(--faint); }
+#omw-chat .chan.on{ color:var(--ink); background:var(--mw-fill-raised, rgba(40,31,19,.75)); border-color:var(--mw-frame, #6e5a3a); }
+#omw-chat .chan.on[data-c="world"]{ color:var(--c-world); }
+#omw-chat .chan.on[data-c="whisper"]{ color:var(--c-whisper); }
+#omw-chat .chan.on[data-c="party"]{ color:var(--c-party); }
+#omw-chat .chan.on[data-c="novice"]{ color:var(--c-novice); }
+#omw-chat .r2{ display:flex; align-items:center; gap:7px; padding:7px 8px 8px; }
+#omw-chat .clab{ font-size:15px; white-space:nowrap; color:var(--muted); }
+#omw-chat input.wto, #omw-chat input.tx, #omw-social .addrow input{ font:inherit; font-size:16px;
+  background:var(--mw-fill-sunken, rgba(0,0,0,.55)); border:1px solid var(--mw-frame-lo, #2e2416); border-radius:0;
+  border-right-color:rgba(163,138,92,.45); border-bottom-color:rgba(163,138,92,.45); }
+#omw-chat input.wto{ color:var(--c-whisper); padding:5px 7px; max-width:130px; }
+#omw-chat input.tx{ flex:1; min-width:0; color:var(--ink); padding:6px 9px; }
+#omw-chat input::placeholder, #omw-social input::placeholder{ color:var(--faint); opacity:1; }
+#omw-chat input.tx:focus, #omw-chat input.wto:focus{ outline:none; border-color:var(--mw-frame-hi, #a38a5c); box-shadow:0 0 0 1px rgba(202,165,96,.3); }
+#omw-chat .hint{ padding:0 10px 7px; font-size:13.5px; line-height:1.3; color:var(--faint); }
+@media (max-width:480px){ #omw-chat .chan{ padding:3px 7px 2px; font-size:14px; } }
 
-/* ================= SOCIAL — settings-style panel ================= */
+/* ================= SOCIAL — a Morrowind window with a title bar ================= */
 #omw-social{ position:fixed; inset:0; z-index:60; display:none; align-items:center; justify-content:center;
   background:rgba(6,5,3,.55); -webkit-backdrop-filter:blur(2px); backdrop-filter:blur(2px); color:var(--ink); }
 #omw-social.show{ display:flex; }
 #omw-social .panel{ width:min(840px,94vw); height:min(580px,88vh); display:flex; flex-direction:column;
-  background:linear-gradient(160deg,var(--panel-2),var(--panel)); border:1px solid var(--bronze);
-  border-radius:10px; box-shadow:0 30px 80px rgba(0,0,0,.62); overflow:hidden; }
-#omw-social .hd{ display:flex; align-items:center; gap:14px; padding:16px 20px 14px;
-  border-bottom:1px solid var(--line-soft); }
+  background:var(--mw-fill-solid, #0f0c08); box-shadow:inset 0 0 0 1px var(--mw-frame-outer, #0d0a06), 0 20px 70px rgba(0,0,0,.7); overflow:hidden; }
+/* The title bar: the window's name centred, the close box at the right (the kicker is for
+   screen readers and stays visible only as the small line above it). */
+#omw-social .hd{ display:flex; align-items:center; gap:14px; padding:5px 8px 4px 46px; text-align:center;
+  border-bottom:1px solid var(--mw-frame-lo, #2e2416); box-shadow:0 1px 0 rgba(163,138,92,.25);
+  background:linear-gradient(rgba(110,90,58,.25), rgba(110,90,58,.05)); }
 #omw-social .hd .ttl{ flex:1; }
-#omw-social .hd .kick{ font:600 10px/1 "Optima","Gill Sans",sans-serif; letter-spacing:.22em;
-  text-transform:uppercase; color:var(--faint); }
-#omw-social .hd h2{ margin:3px 0 0; font:600 22px/1.1 "Hoefler Text","Baskerville",Georgia,serif; }
+#omw-social .hd .kick{ font-size:13px; line-height:1; letter-spacing:.06em; color:var(--faint); }
+#omw-social .hd h2{ margin:1px 0 0; font:21px/1.1 var(--mw-font, Georgia, serif); letter-spacing:.06em; color:var(--ink); }
 /* A corner X, not a labelled button: the panel is a window, and every other overlay here
    closes the same way. The O shortcut lives in the tooltip rather than in the corner. */
-#omw-social .x{ background:transparent; border:none; color:var(--muted); border-radius:50%;
-  width:30px; height:30px; flex:none; display:flex; align-items:center; justify-content:center;
-  cursor:pointer; font:400 22px/1 -apple-system,"Segoe UI",Roboto,sans-serif;
-  transition:color .16s ease, background .16s ease; }
-#omw-social .x:hover{ color:var(--gold-hi); background:rgba(211,168,78,.12); }
-#omw-social .x:focus-visible{ outline:2px solid var(--gold); outline-offset:2px; }
-#omw-social .body{ flex:1; display:flex; min-height:0; }
-#omw-social .nav{ width:168px; flex:none; padding:12px 10px; border-right:1px solid var(--line-soft);
-  display:flex; flex-direction:column; gap:2px; background:rgba(0,0,0,.14); }
-#omw-social .nv{ display:flex; align-items:center; gap:8px; padding:9px 12px; border-radius:6px;
-  cursor:pointer; color:var(--muted); font-size:13.5px; border:1px solid transparent; }
-#omw-social .nv:hover{ color:var(--ink); background:rgba(211,168,78,.06); }
-#omw-social .nv.on{ color:var(--gold-hi); background:rgba(211,168,78,.10); border-color:rgba(138,104,56,.5); }
-#omw-social .nv .n{ margin-left:auto; font-size:11px; color:var(--faint); }
-#omw-social .content{ flex:1; overflow-y:auto; padding:16px 22px 20px; scrollbar-width:thin;
-  scrollbar-color:var(--bronze) transparent; }
-#omw-social .seg{ display:inline-flex; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
-#omw-social .seg button{ background:transparent; color:var(--muted); border:none; padding:7px 15px;
-  cursor:pointer; font:inherit; font-size:12.5px; letter-spacing:.05em; }
+#omw-social .x{ width:30px; height:30px; flex:none; display:flex; align-items:center; justify-content:center; padding:0;
+  cursor:pointer; font:20px/1 var(--mw-font, Georgia, serif); color:var(--muted);
+  background:var(--mw-fill-raised, rgba(40,31,19,.75)); border:1px solid var(--mw-frame, #6e5a3a); border-radius:0;
+  border-color:var(--mw-frame-hi, #a38a5c) var(--mw-frame-lo, #2e2416) var(--mw-frame-lo, #2e2416) var(--mw-frame-hi, #a38a5c);
+  transition:color 80ms linear, background-color 80ms linear; }
+#omw-social .x:hover{ color:var(--ink); background:rgba(70,55,34,.8); }
+#omw-social .x:focus-visible{ outline:1px solid var(--mw-text-over, #dfc99f); outline-offset:2px; }
+#omw-social .body{ flex:1; display:flex; min-height:0; gap:8px; padding:8px; }
+/* The section list and the content are two sunken wells, like the stats window's columns. */
+#omw-social .nav, #omw-social .content{ background:var(--mw-fill-sunken, rgba(0,0,0,.55));
+  border:1px solid var(--mw-frame-lo, #2e2416); border-right-color:rgba(163,138,92,.35); border-bottom-color:rgba(163,138,92,.35); }
+#omw-social .nav{ width:168px; flex:none; padding:6px 4px; display:flex; flex-direction:column; gap:1px; }
+#omw-social .nv{ display:flex; align-items:center; gap:8px; padding:5px 10px; border-radius:0;
+  cursor:pointer; color:var(--muted); font-size:17px; border:1px solid transparent; }
+#omw-social .nv:hover{ color:var(--ink); background:rgba(70,55,34,.35); }
+#omw-social .nv.on{ color:var(--mw-text-pressed, #f3eddd); background:var(--mw-select, rgba(202,165,96,.16)); border-color:rgba(110,90,58,.6); }
+#omw-social .nv .n{ margin-left:auto; font-size:14px; color:var(--faint); }
+#omw-social .content{ flex:1; overflow-y:auto; padding:10px 14px 16px; }
+#omw-social .seg{ display:inline-flex; border:1px solid var(--mw-frame-lo, #2e2416); }
+#omw-social .seg button{ background:rgba(20,15,9,.8); color:var(--faint); border:none; border-right:1px solid var(--mw-frame-lo, #2e2416); padding:4px 13px;
+  cursor:pointer; font:inherit; font-size:15px; letter-spacing:.03em; }
+#omw-social .seg button:last-child{ border-right:none; }
 #omw-social .seg button:hover{ color:var(--ink); }
-#omw-social .seg button.on{ background:var(--gold); color:#1a1207; font-weight:600; }
-#omw-social h3{ margin:4px 0 10px; font:600 11px/1 "Optima","Gill Sans",sans-serif; letter-spacing:.16em;
-  text-transform:uppercase; color:var(--faint); }
-#omw-social .card{ border:1px solid rgba(198,154,78,.4); background:rgba(211,168,78,.07);
-  border-radius:8px; padding:10px 12px; margin-bottom:10px; display:flex; align-items:center; gap:8px; }
-#omw-social .row{ display:flex; align-items:center; gap:8px; padding:9px 4px;
+#omw-social .seg button.on{ background:var(--mw-fill-raised, rgba(40,31,19,.75)); color:var(--mw-text-pressed, #f3eddd); box-shadow:inset 0 0 0 1px var(--mw-frame, #6e5a3a); }
+/* Section headers: the lighter header colour over the thin gold rule. */
+#omw-social h3{ margin:12px 0 4px; padding-bottom:3px; font:18px/1.2 var(--mw-font, Georgia, serif); letter-spacing:.04em;
+  color:var(--ink); border-bottom:1px solid rgba(163,138,92,.35); }
+#omw-social h3:first-child{ margin-top:2px; }
+#omw-social h3 .n{ color:var(--faint); font-size:15px; }
+/* A card (an invite, a request, a trade): a raised plate inside the well. */
+#omw-social .card{ border:1px solid var(--mw-frame, #6e5a3a); border-top-color:rgba(163,138,92,.6); border-left-color:rgba(163,138,92,.6);
+  background:rgba(46,36,22,.55); padding:7px 10px; margin-bottom:8px; display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+#omw-social .row{ display:flex; align-items:center; gap:6px; padding:5px 4px; flex-wrap:wrap;
   border-bottom:1px solid var(--line-soft); }
+#omw-social .row:hover{ background:rgba(70,55,34,.2); }
 #omw-social .row:last-child{ border-bottom:none; }
-#omw-social .who{ flex:1; min-width:0; }
-#omw-social .who .nm{ font-size:15px; color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-#omw-social .who .st{ font-size:11.5px; color:var(--faint); margin-top:1px; }
-#omw-social .who .st.on{ color:var(--c-party); }
-#omw-social .btn{ background:transparent; border:1px solid var(--line); color:var(--muted); border-radius:4px;
-  padding:5px 10px; cursor:pointer; font:inherit; font-size:12px; white-space:nowrap; }
-#omw-social .btn:hover{ border-color:var(--gold); color:var(--gold-hi); }
-#omw-social .btn.pri{ border-color:var(--bronze); color:var(--gold); }
+#omw-social .who{ flex:1; min-width:120px; }
+#omw-social .who .nm{ font-size:17px; color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#omw-social .who .st{ font-size:14px; color:var(--faint); margin-top:0; }
+#omw-social .who .st.on{ color:var(--muted); }
 #omw-social .addrow{ display:flex; gap:8px; margin-top:12px; }
-#omw-social .addrow input{ flex:1; background:rgba(0,0,0,.35); border:1px solid var(--line); color:var(--ink);
-  padding:8px 11px; border-radius:5px; font:inherit; }
-#omw-social .addrow input:focus{ outline:none; border-color:var(--gold); }
-#omw-social .empty{ color:var(--faint); font-size:13px; padding:14px 4px; }
-#omw-social .ft{ padding:9px 20px; border-top:1px solid var(--line-soft); min-height:34px;
-  font-size:12px; color:var(--muted); }
-#omw-social .note{ color:var(--faint); font-size:12.5px; line-height:1.6; margin-top:8px; }
+#omw-social .addrow input{ flex:1; min-width:0; color:var(--ink); padding:5px 9px; }
+#omw-social .addrow input:focus{ outline:none; border-color:var(--mw-frame-hi, #a38a5c); box-shadow:0 0 0 1px rgba(202,165,96,.3); }
+#omw-social .empty{ color:var(--faint); font-size:15px; padding:8px 4px; }
+#omw-social .ft{ padding:4px 14px 6px; border-top:1px solid var(--mw-frame-lo, #2e2416); min-height:28px;
+  font-size:15px; color:var(--muted); }
+#omw-social .note{ color:var(--faint); font-size:15px; line-height:1.45; margin-top:8px; }
 /* Settings rows: label on the left, the control on the right, matching the person rows'
    alignment so the tab does not read as a different panel. */
 #omw-social .setrow{ display:flex; align-items:center; justify-content:space-between;
-  gap:12px; padding:10px 4px; border-bottom:1px solid var(--line); }
-#omw-social .setlbl{ font-size:14px; }
+  gap:12px; padding:7px 4px; border-bottom:1px solid var(--line-soft); }
+#omw-social .setlbl{ font-size:16px; }
+#omw-social select{ font:inherit; font-size:15px; color:var(--ink); background:var(--mw-fill-sunken, rgba(0,0,0,.55));
+  border:1px solid var(--mw-frame-lo, #2e2416); border-radius:0; padding:3px 6px; }
+@media (max-width:560px){
+  #omw-social .panel{ width:100vw; height:100vh; height:100dvh; }
+  #omw-social .body{ flex-direction:column; }
+  #omw-social .nav{ width:auto; flex-direction:row; padding:3px; }
+  #omw-social .nv{ width:auto; flex:1; justify-content:center; font-size:16px; }
+}
 
-/* ================= FEATURE TOUR — shown once, when the character is ready ================= */
-/* Handle picker: same panel language as the onboarding modal. Above the BOOT LOADING SCREEN
-   (9000), not just the tour: the session holds at ProfileNeeded and never reaches Joined, so
-   the loading screen is still up when this appears and would swallow every click. */
+/* ================= MESSAGE BOXES — the handle picker, the tour, confirmations ================= */
+/* All three are Morrowind's message box: a centred window, a line of text, buttons below. The
+   window is the theme's .mw-window (class on .panel); these rules set size and text only. */
+/* Handle picker: above the BOOT LOADING SCREEN (9000), not just the tour: the session holds at
+   ProfileNeeded and never reaches Joined, so the loading screen is still up when this appears and
+   would swallow every click. */
 #omw-uname{ position:fixed; inset:0; z-index:9500; display:flex; align-items:center; justify-content:center;
-  background:rgba(8,7,5,.82); backdrop-filter:blur(3px); font:14px/1.6 "Optima","Gill Sans",sans-serif; }
-#omw-uname .panel{ position:relative; width:min(440px,92vw); padding:32px 34px 26px; text-align:center;
-  background:linear-gradient(180deg,#1a1712,#141110); border:1px solid #4a3c26; border-radius:3px; }
-#omw-uname .kick{ font:600 10px/1 "Optima","Gill Sans",sans-serif; letter-spacing:.22em;
-  text-transform:uppercase; color:#8a7a5a; margin-bottom:10px; }
-#omw-uname h2{ margin:6px 0 10px; font:600 24px/1.15 "Hoefler Text","Baskerville",Georgia,serif; color:#f4ecd9; }
-#omw-uname p{ margin:0 0 18px; color:#b9a888; }
-#omw-uname p b{ color:#e9dcc3; }
-#omw-uname input{ width:100%; padding:10px 12px; background:#0f0d0b; color:#f4ecd9;
-  border:1px solid #4a3c26; border-radius:2px; font:15px/1.4 ui-monospace,Menlo,monospace; outline:none; }
-#omw-uname input:focus{ border-color:#c69a4e; }
-#omw-uname .err{ min-height:18px; margin:8px 0 4px; font-size:12.5px; color:#d08a6a; }
-#omw-uname .go{ margin-top:6px; padding:9px 20px; background:#2a2118; color:#e8c86a;
-  border:1px solid #6b5433; border-radius:2px; font:600 13px/1 "Optima","Gill Sans",sans-serif; cursor:pointer; }
-#omw-uname .go:hover{ background:#342a1e; }
+  background:rgba(8,7,5,.82); backdrop-filter:blur(3px); }
+#omw-uname .panel, #omw-tour .panel, #omw-ask .panel{ position:relative; box-sizing:border-box; text-align:center; }
+#omw-uname .panel{ width:min(440px,92vw); padding:22px 26px 20px; }
+#omw-uname .kick, #omw-tour .kick, #omw-ask .kick{ font-size:14px; line-height:1; letter-spacing:.06em; color:var(--mw-text-dim, #8c7a52); }
+#omw-uname h2, #omw-tour h2, #omw-ask h2{ margin:6px 0 10px; font:26px/1.15 var(--mw-font, Georgia, serif); letter-spacing:.04em; color:var(--mw-text-over, #dfc99f); }
+#omw-uname p, #omw-tour p, #omw-ask p{ color:var(--mw-text, #caa560); }
+#omw-uname p b, #omw-tour p b, #omw-ask p b{ font-weight:normal; color:var(--mw-text-over, #dfc99f); }
+#omw-uname p{ margin:0 0 16px; }
+#omw-uname input{ width:100%; box-sizing:border-box; padding:7px 10px; color:var(--mw-text-over, #dfc99f);
+  background:var(--mw-fill-sunken, rgba(0,0,0,.55)); border:1px solid var(--mw-frame-lo, #2e2416); border-radius:0;
+  border-right-color:rgba(163,138,92,.45); border-bottom-color:rgba(163,138,92,.45);
+  font:17px/1.3 var(--mw-font, Georgia, serif); outline:none; }
+#omw-uname input::placeholder{ color:var(--mw-text-dim, #8c7a52); }
+#omw-uname input:focus{ border-color:var(--mw-frame-hi, #a38a5c); box-shadow:0 0 0 1px rgba(202,165,96,.3); }
+#omw-uname .err{ min-height:20px; margin:8px 0 4px; font-size:15px; color:var(--mw-bad, #d7643c); }
+#omw-uname .go{ margin-top:6px; }
 #omw-tour{ position:fixed; inset:0; z-index:70; display:none; align-items:center; justify-content:center;
-  background:rgba(6,5,3,.6); -webkit-backdrop-filter:blur(2px); backdrop-filter:blur(2px);
-  color:#e9dcc3; font:14px/1.6 "Optima","Gill Sans",-apple-system,"Segoe UI",sans-serif; }
+  background:rgba(6,5,3,.6); -webkit-backdrop-filter:blur(2px); backdrop-filter:blur(2px); }
 #omw-tour.show{ display:flex; }
 #omw-tour *{ box-sizing:border-box; }
-#omw-tour .panel{ position:relative; width:min(480px,92vw); padding:34px 36px 26px; text-align:center;
-  background:linear-gradient(160deg,#211a12,#17130e); border:1px solid #8a6838; border-radius:10px;
-  box-shadow:0 30px 80px rgba(0,0,0,.62); }
-#omw-tour .x{ position:absolute; top:10px; right:12px; width:32px; height:32px; border:none;
-  background:transparent; color:#8a7a5e; font:300 24px/1 sans-serif; cursor:pointer; }
-#omw-tour .x:hover{ color:#e8c86a; }
-#omw-tour .glyph{ width:44px; height:44px; margin:0 auto 12px; color:#c69a4e; }
-#omw-tour .glyph svg{ width:100%; height:100%; display:block; }
-#omw-tour .kick{ font:600 10px/1 "Optima","Gill Sans",sans-serif; letter-spacing:.22em;
-  text-transform:uppercase; color:#8a7a5e; }
-#omw-tour h2{ margin:6px 0 10px; font:600 24px/1.15 "Hoefler Text","Baskerville",Georgia,serif; color:#f4ecd9; }
-#omw-tour p{ margin:0; color:#b9a888; min-height:72px; }
-#omw-tour p b{ color:#e9dcc3; }
-#omw-tour .key{ display:inline-block; padding:1px 8px; border:1px solid #8a6838; border-radius:4px;
-  color:#e8c86a; font-weight:600; }
-#omw-tour .dots{ display:flex; gap:8px; justify-content:center; margin:20px 0 16px; }
-#omw-tour .dot{ width:7px; height:7px; border-radius:50%; background:#3a2e1e; transition:background .15s ease; }
-#omw-tour .dot.on{ background:#d3a84e; }
-#omw-tour .next{ display:inline-flex; align-items:center; gap:8px; padding:11px 24px; border-radius:4px;
-  border:1px solid #e8c86a; cursor:pointer; font:600 12.5px/1 "Optima","Gill Sans",sans-serif;
-  letter-spacing:.12em; text-transform:uppercase; color:#1a1207;
-  background:linear-gradient(180deg,#d3a84e,#8a6838); }
-#omw-tour .next:hover{ background:linear-gradient(180deg,#e8c86a,#d3a84e); }
+#omw-tour .panel{ width:min(480px,92vw); padding:24px 28px 20px; }
+#omw-tour .x{ position:absolute; top:8px; right:8px; width:28px; min-height:28px; height:28px; padding:0; font-size:20px; }
+#omw-tour .glyph, #omw-ask .glyph{ width:40px; height:40px; margin:0 auto 10px; color:var(--mw-frame-hi, #a38a5c); }
+#omw-tour .glyph svg, #omw-ask .glyph svg{ width:100%; height:100%; display:block; }
+#omw-tour p{ margin:0; min-height:72px; }
+/* Progress: small square studs, the lit one in the text colour. */
+#omw-tour .dots{ display:flex; gap:8px; justify-content:center; margin:18px 0 14px; }
+#omw-tour .dot{ width:7px; height:7px; background:var(--mw-frame-lo, #2e2416); border:1px solid var(--mw-frame, #6e5a3a); transition:background .15s ease; }
+#omw-tour .dot.on{ background:var(--mw-text, #caa560); border-color:var(--mw-text-over, #dfc99f); }
 /* CONFIRMATION, in the game's own voice. These warnings are about OTHER PEOPLE — closing a
    world closes it on your guests — so a raw browser confirm() was the
    wrong place to say it: it is the one moment the interface stops looking like the game.
    Same panel as the tour, one extra button. */
 #omw-ask{ position:fixed; inset:0; z-index:75; display:none; align-items:center; justify-content:center;
-  background:rgba(8,6,4,.72); backdrop-filter:blur(3px);
-  font:400 14.5px/1.6 "Optima","Gill Sans","Gill Sans MT",-apple-system,"Segoe UI",Roboto,sans-serif; }
+  background:rgba(8,6,4,.72); backdrop-filter:blur(3px); }
 #omw-ask.show{ display:flex; }
 #omw-ask *{ box-sizing:border-box; }
-#omw-ask .panel{ position:relative; width:min(460px,92vw); padding:34px 36px 26px; text-align:center;
-  background:linear-gradient(160deg,#211a12,#17130e); border:1px solid #8a6838; border-radius:10px;
-  box-shadow:0 30px 80px rgba(0,0,0,.62); }
-#omw-ask .glyph{ width:44px; height:44px; margin:0 auto 12px; color:#c69a4e; }
-#omw-ask .glyph svg{ width:100%; height:100%; display:block; }
-#omw-ask .kick{ font:600 10px/1 "Optima","Gill Sans",sans-serif; letter-spacing:.22em;
-  text-transform:uppercase; color:#8a7a5e; }
-#omw-ask h2{ margin:6px 0 10px; font:600 24px/1.15 "Hoefler Text","Baskerville",Georgia,serif; color:#f4ecd9; }
-#omw-ask p{ margin:0 0 22px; color:#b9a888; }
-#omw-ask p b{ color:#e9dcc3; }
-#omw-ask .row{ display:flex; gap:10px; justify-content:center; }
-#omw-ask button{ padding:11px 22px; border-radius:4px; cursor:pointer;
-  font:600 12.5px/1 "Optima","Gill Sans",sans-serif; letter-spacing:.12em; text-transform:uppercase; }
-#omw-ask .go{ border:1px solid #e8c86a; color:#1a1207; background:linear-gradient(180deg,#d3a84e,#8a6838); }
-#omw-ask .go:hover{ background:linear-gradient(180deg,#e8c86a,#d3a84e); }
-#omw-ask .cancel{ border:1px solid #5a4a32; background:transparent; color:#c9bb9e; }
-#omw-ask .cancel:hover{ border-color:#8a6838; color:#e9dcc3; }
+#omw-ask .panel{ width:min(460px,92vw); padding:24px 28px 20px; }
+#omw-ask p{ margin:0 0 4px; }
+#omw-ask p input{ font:17px/1.3 var(--mw-font, Georgia, serif); }
+#omw-ask .row{ display:flex; gap:10px; justify-content:center; margin-top:18px; flex-wrap:wrap; }
+#omw-ask .row button{ min-width:110px; }
 /* OT3-114/OT3-120: party frame and compass strip. */
 #omw-party{ position:fixed; left:12px; top:96px; z-index:40; display:none; min-width:170px; max-width:240px;
-  background:rgba(14,11,8,.72); border:1px solid #5a4a32; border-radius:6px; padding:6px 8px; color:#e9dcc3;
-  font:12px/1.3 system-ui,sans-serif; pointer-events:none; }
+  padding:6px 8px; color:var(--mw-text, #caa560);
+  font:15px/1.25 var(--mw-font, Georgia, serif); pointer-events:none; }
 #omw-party.on{ display:block; }
 /* OT3-278 layout contract: overlays step aside while a full engine window is open, and the chat
    feed sits above the HUD's minimap + effect icons (--omw-hud-reserve-b, from omwHudLayout). */
@@ -4848,82 +4914,82 @@ body.omw-engine-window #omw-party.on, body.omw-engine-window #omw-compass.on{ di
 body.omw-hud-party #omw-party.on, body.omw-hud-compass #omw-compass.on{ position:fixed; left:0; top:0; width:1px; height:1px; min-width:0; padding:0; border:0;
   overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; }
 body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opacity .15s ease; }
-#omw-party .pm{ margin:4px 0; } #omw-party .pn{ font-weight:600; } #omw-party .pc{ opacity:.7; font-size:11px; }
-#omw-party .bar{ height:5px; margin-top:2px; background:#2a2118; border-radius:2px; overflow:hidden; }
+#omw-party .pm{ margin:4px 0; } #omw-party .pn{ color:var(--mw-text-over, #dfc99f); } #omw-party .pc{ opacity:.7; font-size:13px; }
+/* The HUD's bars: a black well with the game's health / magicka / fatigue colours. */
+#omw-party .bar{ height:5px; margin-top:2px; background:#000; border:1px solid var(--mw-frame-lo, #2e2416); overflow:hidden; }
 #omw-party .bar i{ display:block; height:100%; }
-#omw-party .hp i{ background:#b83a2e; } #omw-party .mp i{ background:#3a6fb8; } #omw-party .ft i{ background:#3f9a4a; }
+#omw-party .hp i{ background:var(--mw-health, #c83c1e); } #omw-party .mp i{ background:var(--mw-magicka, #35459f); } #omw-party .ft i{ background:var(--mw-fatigue, #00963c); }
 #omw-compass{ position:fixed; left:50%; top:8px; transform:translateX(-50%); width:260px; height:22px; z-index:40;
-  display:none; background:rgba(14,11,8,.6); border:1px solid #5a4a32; border-radius:11px; pointer-events:none;
-  overflow:hidden; color:#e9dcc3; font:11px/20px system-ui,sans-serif; }
+  display:none; background:rgba(12,9,6,.7); border:1px solid var(--mw-frame, #6e5a3a); border-top-color:var(--mw-frame-hi, #a38a5c); pointer-events:none;
+  overflow:hidden; color:var(--mw-text-over, #dfc99f); font:14px/20px var(--mw-font, Georgia, serif); }
 #omw-compass.on{ display:block; }
-#omw-compass .tick{ position:absolute; top:0; width:1px; height:100%; background:#8a6838; left:50%; }
+#omw-compass .tick{ position:absolute; top:0; width:1px; height:100%; background:var(--mw-frame-hi, #a38a5c); left:50%; }
 #omw-compass .mk{ position:absolute; top:0; transform:translateX(-50%); white-space:nowrap; text-shadow:0 1px 2px #000; }
 /* ==== OT3-273 PARTY WORLD CSS: BEGIN -- whose story the party is in (frame line, toast, fade, hint, Stories) ==== */
-#omw-party .pw-line{ font-weight:600; font-size:11px; letter-spacing:.03em; color:#e8c86a; padding-bottom:3px; margin-bottom:2px;
-  border-bottom:1px solid #5a4a32; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-#omw-party .pw-anc{ font-size:10px; font-weight:600; border:1px solid #e8c86a; border-radius:3px; padding:0 3px; }
-#omw-party .pw-apart{ font-size:10px; font-style:italic; border:1px dashed #c9bb9e; border-radius:3px; padding:0 3px; }
+#omw-party .pw-line{ font-size:14px; letter-spacing:.03em; color:var(--mw-text-over, #dfc99f); padding-bottom:3px; margin-bottom:2px;
+  border-bottom:1px solid var(--mw-frame-lo, #2e2416); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#omw-party .pw-anc{ font-size:12px; border:1px solid var(--mw-text-over, #dfc99f); padding:0 3px; }
+#omw-party .pw-apart{ font-size:12px; font-style:italic; border:1px dashed var(--mw-text, #caa560); padding:0 3px; }
 #omw-pw-fade{ position:fixed; inset:0; z-index:39; background:#000; opacity:0; pointer-events:none; transition:opacity 250ms ease; }
 #omw-pw-fade.on{ opacity:.85; }
 #omw-pw-toast{ position:fixed; left:50%; top:40px; transform:translateX(-50%); z-index:45; box-sizing:border-box;
-  width:max-content; max-width:min(460px, calc(100vw - 32px)); padding:8px 14px; border:1px solid #8a6838; border-radius:6px;
-  background:rgba(14,11,8,.88); color:#f4ecd9; font:600 13px/1.4 system-ui,sans-serif; text-align:center; pointer-events:none;
+  width:max-content; max-width:min(460px, calc(100vw - 32px)); padding:6px 16px;
+  color:var(--mw-text-over, #dfc99f); font:17px/1.35 var(--mw-font, Georgia, serif); text-align:center; text-shadow:0 1px 2px #000; pointer-events:none;
   opacity:0; visibility:hidden; transition:opacity 200ms ease, visibility 0s linear 200ms; }
 #omw-pw-toast.on{ opacity:1; visibility:visible; transition:opacity 200ms ease; }
 #omw-pw-hint{ position:fixed; left:50%; bottom:max(96px, 14vh); transform:translateX(-50%); z-index:45; display:none; box-sizing:border-box;
-  max-width:min(460px, calc(100vw - 32px)); padding:6px 8px 6px 12px; border:1px solid #8a6838; border-radius:6px; background:rgba(14,11,8,.88);
-  color:#f4ecd9; font:13px/1.4 system-ui,sans-serif; align-items:center; gap:10px; flex-wrap:wrap; }
+  max-width:min(560px, calc(100vw - 32px)); padding:6px 8px 6px 12px;
+  color:var(--mw-text-over, #dfc99f); font:16px/1.35 var(--mw-font, Georgia, serif); align-items:center; gap:10px; flex-wrap:wrap; }
 #omw-pw-hint.on{ display:flex; }
-#omw-pw-hint button, #omw-social .pw-btn{ min-height:32px; padding:4px 10px; border:1px solid #8a6838; border-radius:4px; cursor:pointer;
-  background:rgba(0,0,0,.35); color:#f4ecd9; font:600 12px/1.2 system-ui,sans-serif; }
-#omw-pw-hint button:focus-visible, #omw-social .pw-btn:focus-visible, #omw-pw-stories:focus-visible{ outline:2px solid #e8c86a; outline-offset:2px; }
-#omw-social .pw-now{ font-weight:600; margin:2px 0 6px; }
-#omw-social .pw-qs{ margin:4px 0 6px; padding-left:18px; } #omw-social .pw-qs .qn{ font-weight:600; }
-#omw-social .pw-why{ margin:4px 0 8px; opacity:.85; font-size:12.5px; }
+#omw-pw-hint .tx{ flex:1 1 180px; min-width:0; }
+#omw-pw-hint button, #omw-social .pw-btn{ min-height:32px; padding:3px 12px; }
+#omw-pw-hint button:focus-visible, #omw-social .pw-btn:focus-visible, #omw-pw-stories:focus-visible{ outline:2px solid var(--mw-text-over, #dfc99f); outline-offset:2px; }
+#omw-social .pw-now{ color:var(--mw-text-over, #dfc99f); margin:2px 0 6px; }
+#omw-social .pw-qs{ margin:4px 0 6px; padding-left:18px; } #omw-social .pw-qs .qn{ color:var(--mw-text-over, #dfc99f); }
+#omw-social .pw-why{ margin:4px 0 8px; opacity:.85; font-size:15px; }
 #omw-social .pw-acts{ display:flex; flex-wrap:wrap; gap:6px; margin:4px 0 10px; }
 @media (max-width:480px){ #omw-party .pw-line{ white-space:normal; } #omw-social .pw-btn{ flex:1 1 100%; min-height:44px; } #omw-pw-hint button{ min-height:44px; } }
 @media (prefers-reduced-motion: reduce){ #omw-pw-fade{ display:none !important; } #omw-pw-toast, #omw-pw-hint{ transition:none !important; } }
 /* ==== OT3-273 PARTY WORLD CSS: END ==== */
 /* ==== OT3-294 DOWNED CSS: BEGIN -- one contiguous block (downed overlay, revive prompt/ring, markers) ==== */
-#omw-downed{ --dn-ink:#f4ecd9; --dn-muted:#c9bb9e; --dn-line:#8a6838; --dn-gold:#e8c86a; --dn-panel:rgba(14,11,8,.82);
+#omw-downed{ --dn-ink:var(--mw-text-pressed, #f3eddd); --dn-muted:var(--mw-text, #caa560); --dn-line:var(--mw-frame, #6e5a3a); --dn-gold:var(--mw-text-over, #dfc99f);
   position:fixed; inset:0; z-index:44; display:none; pointer-events:none; color:var(--dn-ink);
-  font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  font:16px/1.35 var(--mw-font, Georgia, serif); }
 #omw-downed.on{ display:block; }
 /* Desaturated, darkened edges: luminance and saturation only, never a red/green cue. */
 #omw-downed .edge{ position:absolute; inset:0; background:radial-gradient(ellipse at center, rgba(0,0,0,0) 38%, rgba(0,0,0,.72) 100%);
   -webkit-backdrop-filter:grayscale(1) brightness(.7); backdrop-filter:grayscale(1) brightness(.7);
   -webkit-mask-image:radial-gradient(ellipse at center, transparent 40%, #000 85%); mask-image:radial-gradient(ellipse at center, transparent 40%, #000 85%); }
 #omw-downed .panel{ position:absolute; left:50%; bottom:max(16px, 9vh); transform:translateX(-50%); width:min(420px, calc(100vw - 32px));
-  box-sizing:border-box; padding:14px 16px; background:var(--dn-panel); border:1px solid var(--dn-line); border-radius:10px;
+  box-sizing:border-box; padding:12px 16px 14px;
   text-align:center; pointer-events:auto; }
-#omw-downed h2{ margin:0 0 8px; font:600 20px/1.2 Georgia,"Hoefler Text",serif; letter-spacing:.04em; }
+#omw-downed h2{ margin:0 0 6px; font:24px/1.2 var(--mw-font, Georgia, serif); font-weight:normal; letter-spacing:.05em; color:var(--dn-gold); }
 #omw-downed .rings{ display:flex; justify-content:center; align-items:center; gap:14px; margin:4px 0 8px; }
 #omw-downed .ring{ position:relative; width:64px; height:64px; flex:none; }
 #omw-downed .ring svg{ width:100%; height:100%; transform:rotate(-90deg); display:block; }
-#omw-downed .ring .bg{ fill:none; stroke:rgba(255,255,255,.16); stroke-width:6; }
-#omw-downed .ring .fg{ fill:none; stroke:var(--dn-ink); stroke-width:6; stroke-linecap:round; }
+#omw-downed .ring .bg{ fill:none; stroke:rgba(0,0,0,.6); stroke-width:6; }
+#omw-downed .ring .fg{ fill:none; stroke:var(--dn-ink); stroke-width:6; stroke-linecap:butt; }
 #omw-downed .ring.hold .fg{ stroke:var(--dn-gold); stroke-dasharray:4 3; }
-#omw-downed .ring .num{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font:700 18px/1 system-ui,sans-serif; }
-#omw-downed .ring.paused .num::after{ content:"II"; font-size:10px; margin-left:3px; opacity:.8; }
-#omw-downed .who{ min-height:1.4em; color:var(--dn-gold); font-weight:600; }
+#omw-downed .ring .num{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font:22px/1 var(--mw-font, Georgia, serif); }
+#omw-downed .ring.paused .num::after{ content:"II"; font-size:12px; margin-left:3px; opacity:.8; }
+#omw-downed .who{ min-height:1.4em; color:var(--dn-gold); }
 #omw-downed .why{ min-height:1.4em; color:var(--dn-muted); }
 #omw-downed .acts{ display:flex; gap:10px; justify-content:center; flex-wrap:wrap; margin-top:8px; }
-#omw-downed button{ position:relative; overflow:hidden; min-height:44px; padding:8px 14px; border-radius:6px; cursor:pointer;
-  font:600 13px/1.2 system-ui,sans-serif; color:var(--dn-ink); background:rgba(0,0,0,.35); border:1px solid var(--dn-line);
+#omw-downed button{ position:relative; overflow:hidden; min-height:44px; padding:6px 16px; cursor:pointer;
+  font:17px/1.2 var(--mw-font, Georgia, serif); letter-spacing:.03em;
   touch-action:none; -webkit-user-select:none; user-select:none; }
 #omw-downed button:focus-visible{ outline:2px solid var(--dn-gold); outline-offset:2px; }
 #omw-downed button[disabled]{ opacity:.55; cursor:default; }
-#omw-downed button .fill{ position:absolute; left:0; top:0; bottom:0; width:0; background:rgba(232,200,106,.28); pointer-events:none; }
+#omw-downed button .fill{ position:absolute; left:0; top:0; bottom:0; width:0; background:rgba(202,165,96,.3); pointer-events:none; }
 #omw-downed button .lb{ position:relative; }
-#omw-downed kbd{ font:600 11px/1 ui-monospace,monospace; padding:2px 5px; border:1px solid var(--dn-muted); border-radius:3px; }
-#omw-protect{ position:fixed; left:50%; top:38px; transform:translateX(-50%); z-index:44; display:none; padding:3px 10px;
-  border:1px dashed #c9bb9e; border-radius:11px; background:rgba(14,11,8,.6); color:#f4ecd9; font:12px/1.4 system-ui,sans-serif; pointer-events:none; }
+#omw-protect{ position:fixed; left:50%; top:38px; transform:translateX(-50%); z-index:44; display:none; padding:2px 12px;
+  color:var(--mw-text-over, #dfc99f); font:15px/1.4 var(--mw-font, Georgia, serif); pointer-events:none; }
 #omw-protect.on{ display:block; }
 .omw-sr{ position:absolute !important; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; }
 /* Part 3: everyone else -- the marker over a downed body, the revive prompt and centre ring. */
   color:#f4ecd9; font:600 11px/1.2 system-ui,sans-serif; text-shadow:0 1px 2px #000; white-space:nowrap; }
 #omw-revive{ position:fixed; left:50%; top:58%; transform:translateX(-50%); z-index:44; pointer-events:none; text-align:center;
-  color:#f4ecd9; font:600 14px/1.4 system-ui,sans-serif; text-shadow:0 1px 3px #000; width:min(420px, calc(100vw - 32px)); }
+  color:var(--mw-text-over, #dfc99f); font:17px/1.4 var(--mw-font, Georgia, serif); text-shadow:0 1px 3px #000; width:min(420px, calc(100vw - 32px)); }
 #omw-revive .ring{ display:block; width:72px; height:72px; margin:0 auto 6px; }
 /* OT3-294 touch: the prompt is the Hold-to-revive button (touch, mouse, pen). Pointer lock sends
    every click to the canvas, so a desktop player in mouse-look never hits it. */
@@ -4931,26 +4997,25 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   min-width:44px; min-height:44px; padding:4px; margin:0; border:0; background:none; color:inherit; font:inherit; text-shadow:inherit;
   cursor:pointer; touch-action:none; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; -webkit-tap-highlight-color:transparent; }
 #omw-rv-btn[hidden]{ display:none; }
-#omw-rv-btn:focus-visible{ outline:2px solid #e8c86a; outline-offset:2px; border-radius:6px; }
-#omw-rv-btn.down .txt{ border-color:#e8c86a; }
+#omw-rv-btn:focus-visible{ outline:2px solid var(--mw-text-over, #dfc99f); outline-offset:2px; }
+#omw-rv-btn.down .txt{ border-color:var(--mw-text-over, #dfc99f); }
 #omw-revive .tap{ display:none; }
 @media (any-pointer:coarse){ #omw-revive .tap{ display:inline; } }
 #omw-revive .ring svg{ width:100%; height:100%; transform:rotate(-90deg); display:block; }
-#omw-revive .ring .bg{ fill:none; stroke:rgba(255,255,255,.2); stroke-width:6; }
-#omw-revive .ring .fg{ fill:none; stroke:#e8c86a; stroke-width:6; stroke-linecap:round; }
-#omw-revive .txt:not(:empty){ display:inline-block; padding:4px 10px; background:rgba(14,11,8,.7); border:1px solid #8a6838; border-radius:6px; }
-#omw-revive .msg{ min-height:1.4em; margin-top:6px; color:#c9bb9e; }
-#omw-revive kbd{ font:600 11px/1 ui-monospace,monospace; padding:2px 5px; border:1px solid #c9bb9e; border-radius:3px; }
-#omw-compass .mk.dn{ font-weight:700; } #omw-compass .mk.dn.help{ outline:1px solid #e8c86a; border-radius:3px; background:rgba(0,0,0,.5); }
-#omw-party .dn{ font-weight:700; letter-spacing:.04em; }
-@media (max-width:480px){ #omw-downed .ring{ width:54px; height:54px; } #omw-downed h2{ font-size:18px; } }
+#omw-revive .ring .bg{ fill:none; stroke:rgba(0,0,0,.55); stroke-width:6; }
+#omw-revive .ring .fg{ fill:none; stroke:var(--mw-text-over, #dfc99f); stroke-width:6; stroke-linecap:butt; }
+#omw-revive .txt:not(:empty){ display:inline-block; padding:4px 12px; }
+#omw-revive .msg{ min-height:1.4em; margin-top:6px; color:var(--mw-text, #caa560); }
+#omw-compass .mk.dn{ color:var(--mw-text-pressed, #f3eddd); } #omw-compass .mk.dn.help{ outline:1px solid var(--mw-text-over, #dfc99f); background:rgba(0,0,0,.5); }
+#omw-party .dn{ color:var(--mw-text-pressed, #f3eddd); letter-spacing:.04em; }
+@media (max-width:480px){ #omw-downed .ring{ width:54px; height:54px; } #omw-downed h2{ font-size:21px; } }
 @media (prefers-reduced-motion: reduce){
   #omw-downed, #omw-downed *, #omw-protect, #omw-revive, #omw-revive *{ animation:none !important; transition:none !important; }
 }
 /* ==== OT3-294 DOWNED CSS: END ==== */
 /* ==== OT3-296 TOUCH CSS: BEGIN -- on-screen touch controls (off unless chosen; see the JS block) ==== */
 #omw-touch{ position:fixed; inset:0; z-index:35; display:none; pointer-events:none; touch-action:none;
-  -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; font:600 13px/1.1 system-ui,sans-serif; color:#f3ead7; }
+  -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; font:15px/1.1 var(--mw-font, Georgia, serif); color:var(--mw-text-over, #dfc99f); }
 #omw-touch[data-mode="game"], #omw-touch[data-mode="menu"]{ display:block; }
 /* Game: the two zones cover the whole canvas, so no touch reaches SDL (its touch->mouse
    emulation would read a tap as an attack and a drag as mouse-look on top of ours). */
@@ -4959,26 +5024,26 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
 #omw-touch .zone.r{ right:0; width:60%; }
 #omw-touch[data-mode="menu"] .zone, #omw-touch[data-mode="menu"] .btns{ display:none; }
 #omw-touch .knob{ position:absolute; width:120px; height:120px; margin:-60px 0 0 -60px; border-radius:50%;
-  border:2px solid rgba(243,234,215,.45); background:rgba(0,0,0,.18); display:none; pointer-events:none; }
+  border:2px solid rgba(202,165,96,.45); background:rgba(0,0,0,.18); display:none; pointer-events:none; }
 #omw-touch .knob i{ position:absolute; left:50%; top:50%; width:48px; height:48px; margin:-24px 0 0 -24px; border-radius:50%;
-  background:rgba(243,234,215,.55); }
+  background:rgba(202,165,96,.55); }
 #omw-touch .knob.on{ display:block; }
-#omw-touch .knob.run{ border-color:rgba(243,234,215,.85); }
+#omw-touch .knob.run{ border-color:rgba(223,201,159,.9); }
 #omw-touch .btns{ position:absolute; right:max(12px, env(safe-area-inset-right)); bottom:max(12px, env(safe-area-inset-bottom));
   display:grid; grid-template-columns:repeat(3, 64px); gap:10px; pointer-events:none; }
 #omw-touch .top{ position:absolute; top:max(10px, env(safe-area-inset-top)); right:max(12px, env(safe-area-inset-right));
   display:flex; gap:10px; pointer-events:none; }
 #omw-touch button{ pointer-events:auto; touch-action:none; min-width:44px; min-height:44px; width:64px; height:64px; border-radius:50%;
-  border:2px solid rgba(243,234,215,.5); background:rgba(20,16,10,.45); color:inherit; font:inherit; padding:0; }
-#omw-touch .top button{ width:auto; height:44px; border-radius:22px; padding:0 14px; }
-#omw-touch button.down, #omw-touch button[aria-pressed="true"]{ background:rgba(243,234,215,.85); color:#1a140c; }
+  border:2px solid rgba(163,138,92,.75); background:rgba(12,9,6,.55); color:inherit; font:inherit; padding:0; text-shadow:0 1px 2px #000; }
+#omw-touch .top button{ width:auto; height:44px; border-radius:0; padding:0 14px;
+  border:1px solid var(--mw-frame, #6e5a3a); border-color:var(--mw-frame-hi, #a38a5c) var(--mw-frame-lo, #2e2416) var(--mw-frame-lo, #2e2416) var(--mw-frame-hi, #a38a5c); }
+#omw-touch button.down, #omw-touch button[aria-pressed="true"]{ background:rgba(202,165,96,.85); color:#1a140c; text-shadow:none; }
 #omw-touch[data-mode="menu"] .top button:not([data-tc="back"]){ display:none; }
 #omw-touch-offer{ position:fixed; left:50%; top:max(12px, env(safe-area-inset-top)); transform:translateX(-50%); z-index:46; display:none;
-  width:min(420px, calc(100vw - 32px)); box-sizing:border-box; padding:10px 12px; border-radius:10px; background:rgba(20,16,10,.92);
-  border:1px solid rgba(243,234,215,.35); color:#f3ead7; font:14px/1.3 system-ui,sans-serif; text-align:center; }
+  width:min(420px, calc(100vw - 32px)); box-sizing:border-box; padding:10px 12px;
+  color:var(--mw-text-over, #dfc99f); font:17px/1.3 var(--mw-font, Georgia, serif); text-align:center; }
 #omw-touch-offer.on{ display:block; }
-#omw-touch-offer button{ min-height:44px; margin:8px 4px 0; padding:0 16px; border-radius:6px; border:1px solid rgba(243,234,215,.5);
-  background:transparent; color:inherit; font:inherit; }
+#omw-touch-offer button{ min-height:44px; margin:8px 4px 0; padding:0 16px; font-size:17px; }
 @media (orientation:portrait){ #omw-touch .btns{ grid-template-columns:repeat(3, 56px); gap:8px; } #omw-touch .btns button{ width:56px; height:56px; } }
 @media (prefers-reduced-motion: reduce){ #omw-touch *{ transition:none !important; } }
 /* ==== OT3-296 TOUCH CSS: END ==== */
@@ -4987,12 +5052,12 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
 <div id="omw-compass" role="img" aria-label="Party compass"></div>
 <!-- ==== OT3-273 PARTY WORLD MARKUP: BEGIN ==== -->
 <div id="omw-pw-fade" aria-hidden="true"></div>
-<div id="omw-pw-toast" role="status" aria-live="polite" aria-atomic="true"></div>
+<div id="omw-pw-toast" role="status" aria-live="polite" aria-atomic="true" class="mw"></div>
 <div class="omw-sr" id="omw-pw-live" role="status" aria-live="polite" aria-atomic="true"></div>
-<div id="omw-pw-hint" role="status" aria-live="polite"><span class="tx"></span><button type="button" id="omw-pw-why">Why?</button><button type="button" id="omw-pw-hint-x" aria-label="Dismiss">&times;</button></div>
+<div id="omw-pw-hint" role="status" aria-live="polite" class="mw"><span class="tx"></span><button type="button" id="omw-pw-why">Why?</button><button type="button" id="omw-pw-hint-x" aria-label="Dismiss">&times;</button></div>
 <!-- ==== OT3-273 PARTY WORLD MARKUP: END ==== -->
 <!-- ==== OT3-294 DOWNED MARKUP: BEGIN -- one contiguous block ==== -->
-<div id="omw-downed" aria-hidden="true">
+<div id="omw-downed" aria-hidden="true" class="mw">
   <div class="edge"></div>
   <div class="panel" role="group" aria-labelledby="omw-downed-title">
     <h2 id="omw-downed-title">You are down</h2>
@@ -5007,13 +5072,13 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     <div class="who" id="omw-dn-who"></div>
     <div class="why" id="omw-dn-why"></div>
     <div class="acts">
-      <button type="button" id="omw-dn-giveup" aria-describedby="omw-dn-giveup-d"><span class="fill"></span><span class="lb">Hold <kbd>G</kbd> to give up</span></button>
-      <button type="button" id="omw-dn-help"><span class="lb">Help! <kbd>H</kbd></span></button>
+      <button type="button" id="omw-dn-giveup" aria-describedby="omw-dn-giveup-d" class="mw-button"><span class="fill"></span><span class="lb">Hold <kbd>G</kbd> to give up</span></button>
+      <button type="button" id="omw-dn-help" class="mw-button mw-button-primary"><span class="lb">Help! <kbd>H</kbd></span></button>
     </div>
     <span class="omw-sr" id="omw-dn-giveup-d">Hold for two seconds to respawn now.</span>
   </div>
 </div>
-<div id="omw-protect" aria-hidden="true">Protected</div>
+<div id="omw-protect" aria-hidden="true" class="mw">Protected</div>
 <div class="omw-sr" id="omw-dn-live" role="status" aria-live="polite" aria-atomic="true"></div>
 <div id="omw-revive" aria-hidden="true">
   <button type="button" id="omw-rv-btn" hidden>
@@ -5043,10 +5108,10 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     <button type="button" data-tc="use" aria-label="Attack or cast (hold)">Attack</button>
   </div>
 </div>
-<div id="omw-touch-offer" role="dialog" aria-label="Touch controls"><div>Play with on-screen touch controls?</div>
+<div id="omw-touch-offer" role="dialog" aria-label="Touch controls" class="mw"><div>Play with on-screen touch controls?</div>
   <button type="button" id="omw-tc-yes">Turn on</button><button type="button" id="omw-tc-no">No thanks</button></div>
 <!-- ==== OT3-296 TOUCH MARKUP: END ==== -->
-<div id="omw-chat"><div class="feed" id="omw-feed" role="log" aria-live="polite" aria-relevant="additions" aria-label="Chat"></div>
+<div id="omw-chat" class="mw"><div class="feed" id="omw-feed" role="log" aria-live="polite" aria-relevant="additions" aria-label="Chat"></div>
   <div class="bar">
     <div class="chans" id="omw-chans" role="tablist" aria-label="Chat channel"></div>
     <div class="r2"><span class="clab" id="omw-clab">[World]</span>
@@ -5054,7 +5119,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       <input class="tx" id="omw-tx" maxlength="1024" aria-label="Chat message" placeholder="Type a message…"></div>
     <div class="hint">Enter send &middot; Tab channel &middot; /r reply &middot; Esc close<br>Chat, including whispers and party chat, is logged and kept for moderation (14 days by default).</div>
   </div></div>
-<div id="omw-social" role="dialog" aria-modal="true" aria-labelledby="omw-social-title"><div class="panel">
+<div id="omw-social" role="dialog" aria-modal="true" aria-labelledby="omw-social-title" class="mw"><div class="panel">
   <div class="hd">
     <div class="ttl"><div class="kick">Multiplayer</div><h2 id="omw-social-title">Social</h2></div>
     <span class="seg" id="omw-avail"></span>
@@ -5066,24 +5131,24 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   </div>
   <div class="ft" id="omw-social-status" role="status" aria-live="polite"></div>
 </div></div>
-<div id="omw-ask" role="dialog" aria-modal="true" aria-labelledby="omw-ask-title" aria-describedby="omw-ask-body"><div class="panel">
+<div id="omw-ask" role="dialog" aria-modal="true" aria-labelledby="omw-ask-title" aria-describedby="omw-ask-body" class="mw"><div class="panel mw-window mw-msgbox">
   <div class="glyph" id="omw-ask-glyph"></div>
   <div class="kick">Multiplayer</div>
   <h2 id="omw-ask-title"></h2>
   <p id="omw-ask-body"></p>
   <div class="row">
-    <button class="cancel" id="omw-ask-no">Cancel</button>
-    <button class="go" id="omw-ask-yes">Continue</button>
+    <button id="omw-ask-no" class="cancel mw-button">Cancel</button>
+    <button id="omw-ask-yes" class="go mw-button mw-button-primary">Continue</button>
   </div>
 </div></div>
-<div id="omw-tour" role="dialog" aria-modal="true" aria-labelledby="omw-tour-title" aria-describedby="omw-tour-body"><div class="panel">
-  <button class="x" id="omw-tour-x" aria-label="Close">×</button>
+<div id="omw-tour" role="dialog" aria-modal="true" aria-labelledby="omw-tour-title" aria-describedby="omw-tour-body" class="mw"><div class="panel mw-window mw-msgbox">
+  <button id="omw-tour-x" aria-label="Close" class="x mw-button">×</button>
   <div class="glyph" id="omw-tour-glyph"></div>
   <div class="kick">Multiplayer</div>
   <h2 id="omw-tour-title"></h2>
   <p id="omw-tour-body"></p>
   <div class="dots" id="omw-tour-dots"></div>
-  <button class="next" id="omw-tour-next">Next ▸</button>
+  <button id="omw-tour-next" class="next mw-button mw-button-primary">Next ▸</button>
 </div></div>
 <script>
 (function(){
@@ -5517,12 +5582,10 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   function simBanner(id, text){
     if (document.getElementById(id)) return;
     var b = el('div', null, text
-      + '<button style="margin-left:10px;cursor:pointer;background:none;border:1px solid #8a6838;'
-      + 'color:#ece0c6;border-radius:4px;padding:2px 8px">Dismiss</button>');
-    b.id = id;
+      + '<button class="mw-button">Dismiss</button>');
+    b.id = id; b.className = 'mw omw-note';
     b.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:9000;'
-      + 'padding:10px 14px;background:rgba(22,17,13,.94);border:1px solid rgba(138,104,56,.5);'
-      + 'border-radius:6px;color:#a5987e;font:14px/1.4 -apple-system,"Segoe UI",Roboto,sans-serif';
+      + 'padding:8px 10px 8px 16px;max-width:calc(100vw - 32px);box-sizing:border-box';
     var gone = function(){ clearInterval(t); if (b.parentNode) b.parentNode.removeChild(b); };
     b.querySelector('button').onclick = gone;
     var t = setInterval(function(){ if (window.omw.state.simReady === '1') gone(); }, 500);
@@ -6028,7 +6091,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // button, never a hotkey: O and Enter belong to the engine's creation screens (name typing).
   var cgBtn = document.createElement('button');
   cgBtn.type = 'button'; cgBtn.textContent = 'Friends'; cgBtn.setAttribute('aria-label', 'Friends and whispers');
-  cgBtn.style.cssText = 'display:none;position:fixed;top:12px;right:12px;z-index:60;padding:6px 12px;border:1px solid #3a2e1e;background:#17130e;color:#d9c9a8;font:600 13px system-ui,sans-serif;border-radius:6px;cursor:pointer';
+  cgBtn.className = 'omw-corner-btn';
+  cgBtn.style.cssText = 'display:none;position:fixed;top:12px;right:12px;z-index:60';
   cgBtn.onclick = function(){ if (socialOpen) closeSocial(); else openSocial(); };
   document.body.appendChild(cgBtn);
   function closeSocial(){ if (!socialOpen) return; socialOpen = false; sEl.classList.remove('show'); uiHold(false); releaseDialogFocus(); }
@@ -6558,8 +6622,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       if (ask){
         field = document.createElement('input');
         field.type = 'text'; field.maxLength = 200; field.placeholder = ask; field.setAttribute('aria-label', ask);
-        field.style.cssText = 'display:block;width:100%;margin-top:12px;padding:9px 10px;background:#0f0c08;'
-          + 'border:1px solid #3a2e1e;border-radius:4px;color:#e9dcc3;font:inherit;';
+        field.className = 'mw-input';
+        field.style.cssText = 'display:block;width:100%;margin-top:12px;';
         field.onkeydown = function(e){ e.stopPropagation(); if (e.key === 'Enter') done(true); if (e.key === 'Escape') done(false); };
         bodyEl.appendChild(field);
       }
@@ -6692,7 +6756,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     // (password/harness) could never satisfy the gate, so ask when we have nothing.
     var email = String(m.profileEmail || '');
     var wrap = el('div', null,
-      '<div class="panel">'
+      '<div class="panel mw-window mw-msgbox">'
       + '<div class="kick">One more thing</div>'
       + '<h2>Choose your handle</h2>'
       + '<p>This is the name other players see: in chat, on your friends list and in your party. '
@@ -6700,9 +6764,9 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       + '<input id="omw-uname-in" maxlength="20" aria-label="Public handle" placeholder="handle" autocomplete="off" spellcheck="false">'
       + (email ? '' : '<input id="omw-uname-em" type="email" aria-label="Email" placeholder="email" autocomplete="off" style="margin-top:8px">')
       + '<div id="omw-uname-err" class="err"></div>'
-      + '<button id="omw-uname-go" class="go">Continue ▸</button>'
+      + '<button id="omw-uname-go" class="go mw-button mw-button-primary mw-button-large">Continue ▸</button>'
       + '</div>');
-    wrap.id = 'omw-uname';
+    wrap.id = 'omw-uname'; wrap.className = 'mw';
     document.body.appendChild(wrap);
     uiHold(true);
     var input = document.getElementById('omw-uname-in');
