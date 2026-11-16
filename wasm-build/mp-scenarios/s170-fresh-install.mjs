@@ -196,7 +196,9 @@ function bootGateway(ctx, dataDir) {
  *  it would), and goes to /join with exactly what enterGame puts in the fragment. */
 async function launcherSignIn(ctx, client, creds, handle) {
   await client.waitFor("(function(){ var t = document.getElementById('card-online'); return !!t && !document.getElementById('chooser').hidden; })()", STEP, 'the chooser offers Morrowind Online');
-  const res = JSON.parse(await client.eval(`(async function(){
+  // evalAsync, not eval: the expression is a promise, and eval returns it unawaited as an empty
+  // object ("[object Object]" is not valid JSON, release sweep 2026-11-16).
+  const res = JSON.parse(await client.evalAsync(`(async function(){
     var r = await fetch('/auth/password', { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify(${JSON.stringify({ name: creds.name, password: creds.password })}) });
     var b = {}; try { b = await r.json(); } catch (e) {}
