@@ -483,12 +483,7 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
       const d = gainOf('mp'); // the net local change: a cast's cost and a restore alike
       // OT3-322: a spend is a cast: its effects are those of the spells pressed cast on just before
       // (CombatCast); none pressed = a spend that cures nothing (a table that knows effects).
-      if (d !== undefined && d < -0.5) {
-        const now = Date.now();
-        const pressed = [...(player.casts ?? [])].filter(([, at]) => now - at <= CAST_EFFECT_MS).map(([id]) => id);
-        cureCheck.noteCause(player, 'cast', cureCheck.effectsOf ? cureCheck.effectsOfIds(pressed) : undefined);
-        castCheck.noteSpend(player);
-      }
+      if (d !== undefined && d < -0.5) noteMagickaSpend(player);
       const want = Math.max(0, Math.min(d !== undefined ? have.c + d : v.c, b));
       return (Math.abs(want - have.c) > 0.5 || b !== have.b) ? { c: want, b } : undefined;
     };
@@ -553,6 +548,19 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
   // and closes the tab in the same second would otherwise rejoin alive — a progress bug and
   // an exploit at once. Being alive is still cheap (sweep), so this costs a write per death,
   // not per tick.
+  // OT3-627: A SPEND IS A SPEND WHOEVER RULES THE BARS. castCheck only heard of magicka spent
+  // inside the peer branch above, so every cast whose claim landed here read as unpaid
+  // (combat.cast_implausible kind=unpaid): a cast in a cell the peer does not hold, and the
+  // claim right after a Recall/Intervention into one. identity.lua still sends the partial
+  // `{mp: {c, b, d}}` there for up to 5 s (its peer clock has not run out) and that claim is
+  // dropped by the full-triple rule just below, spend and all. Noted before that rule; `d`
+  // when the client sent it, else the drop against the stored bar (an older client).
+  {
+    const mpBody = tbl(body.get('mp'));
+    const dm = mpBody ? finite(mpBody.get('d')) : undefined;
+    const had = ctx.store.getCached(player.charId)?.stats?.dynamic?.mp;
+    if (mp && (dm !== undefined ? dm < -0.5 : had !== undefined && mp.c < had.c - 0.5)) noteMagickaSpend(player);
+  }
   // Client-authoritative (nobody simulating this player): the full triple is the contract.
   if (!hp || !mp || !ft) return false;
   // OT3-322 (M2): a respawn owed is collected before this body may report itself alive.
@@ -650,6 +658,15 @@ function attrCureLater(ctx: StateCtx, player: Player, key: string, to: number): 
 }
 // OT3-322: how long a pressed cast (CombatCast) names the spell a magicka spend paid for.
 const CAST_EFFECT_MS = 3_000;
+// OT3-322: a spend is a cast: its effects are those of the spells pressed cast on just before
+// (CombatCast); none pressed = a spend that cures nothing (a table that knows effects). And the
+// cast it pays for is not unpaid (castcheck.ts). Both bar paths call it (OT3-627).
+function noteMagickaSpend(player: Player): void {
+  const now = Date.now();
+  const pressed = [...(player.casts ?? [])].filter(([, at]) => now - at <= CAST_EFFECT_MS).map(([id]) => id);
+  cureCheck.noteCause(player, 'cast', cureCheck.effectsOf ? cureCheck.effectsOfIds(pressed) : undefined);
+  castCheck.noteSpend(player);
+}
 
 // OT3-278 (progression audit F1/F9): A STAT RISES FROM A BUCKET THAT REFILLS, PER KEY. The old
 // rule (+5 per key per 10 s, else refuse the WHOLE map) ratcheted: the stored copy kept the old

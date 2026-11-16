@@ -30,9 +30,22 @@ export const bootTimeoutMs = 420_000;
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 const FAR = { x: -12500, y: -53100, z: 512 }, FAR_CELL = '-2,-7';
 
+// OT3-627: THE REFILL MUST LAND BEFORE THE PRESS. identity.lua claims the bar's NET change per
+// frame. setmp: and press: in one command batch (a 0.27 fps lane runs both in one frame) put the
+// +18 top-up and the cast's -18 into the same measurement: net 0, no claim, and the server saw a
+// cast with no magicka spent (sweep 4: combat.cast_implausible kind=unpaid for the one Recall that
+// teleported). So wait until the peer reports the pool full (the top-up was its own claim), then
+// press. Already full: there is no top-up to cancel the cost, and this returns at once.
+async function refill(ctx, c) {
+  const pool = c.mpPool || 100;
+  await c.cmd('setmp:' + pool);
+  await c.waitFor(`Number(String(window.omw.state.selfMagicka||"").split("/")[0]) >= ${pool - 1}`, 30_000, 'the magicka top-up reached the peer')
+    .catch(async () => ctx.log(`refill: the peer still reports ${await c.eval('window.omw.state.selfMagicka')} (pool ${pool}); pressing anyway`));
+}
+
 async function pressUntil(ctx, c, ok, what, tries = 5) {
   for (let i = 0; i < tries; i++) {
-    await c.cmd('setmp:' + (c.mpPool || 100));
+    await refill(ctx, c);
     await c.cmd('press:500');
     await ctx.sleep(2_500);
     if (await ok()) return;
