@@ -2036,8 +2036,8 @@ local script = {
                 if okd and isDead == true and data.hp.c >= 1 then
                     print(string.format('[mp] self is dead-latched while the peer reports hp=%.1f/%.1f', data.hp.c, tonumber(data.hp.b) or 0))
                 end
-                -- OT3-532: ...and now it can: the peer's living bar stands us up (not while the
-                -- server says we are down). Queued BEFORE the write below, so the resurrect's
+                -- OT3-532: ...and now it can: the peer's living bar, confirmed like the server's
+                -- death refusal (downed.lua newStandUp), stands us up (not while the server says we are down). Queued BEFORE the write below, so the resurrect's
                 -- refill normally lands first; standUpTick covers the frame where it does not.
                 if standUp.report(okd and isDead == true, data.hp.c, downedState.isDowned(), core.getRealTime()) then
                     identity.rebaseBars()

@@ -529,16 +529,31 @@ end
 -- it -- except while the server says we are DOWN: the peer then holds the body at 0 and a living
 -- report is a body it has not laid down yet (avatar.lua holdDowned), not a revive.
 -- Pure, like the rest of this file: player.lua resurrects, writes the bar and rebases the tracker.
+-- NOT ON THE FIRST LIVING REPORT (review of OT3-532): the server's own rule (playerstate.ts
+-- PlayerDeath) waits out the first death it cannot confirm, because the peer's 0 may simply be
+-- late, and stands the player up only on the second refusal within 15 s. Here the same: the first
+-- living report while we lie dead opens the wait, and only a later one, at least STANDUP_CONFIRM_S
+-- after it and within STANDUP_WINDOW_S, stands us up. A report in between that is not a living one
+-- (the peer's late 0, our own revive, a down) closes the wait, so a local death the peer is about
+-- to confirm is not resurrected and killed again (a double death edge and a replayed animation).
 M.STANDUP_REASSERT_S = 2
+M.STANDUP_CONFIRM_S = 1
+M.STANDUP_WINDOW_S = 15
 function M.newStandUp()
-    local L = { pending = nil }
+    local L = { pending = nil, since = nil }
     -- One peer bar report. dead: the engine holds us dead; hp: the peer's current health;
     -- downed: the server says we are down. True = stand up now (mp.resurrect).
     function L.report(dead, hp, downed, now)
         hp = tonumber(hp)
-        if dead ~= true then L.pending = nil; return false end -- alive: the report's own write rules
-        if hp == nil or hp ~= hp or hp < 1 or downed == true then L.pending = nil; return false end
-        L.pending = { hp = hp, untilT = num(now, 0) + M.STANDUP_REASSERT_S }
+        now = num(now, 0)
+        if dead ~= true then L.pending, L.since = nil, nil; return false end -- alive: the report's own write rules
+        if hp == nil or hp ~= hp or hp < 1 or downed == true then L.pending, L.since = nil, nil; return false end
+        if L.since == nil or now - L.since > M.STANDUP_WINDOW_S then
+            L.since = now -- the first: wait (the peer's 0 may be late)
+            return false
+        end
+        if now - L.since < M.STANDUP_CONFIRM_S then return false end
+        L.pending = { hp = hp, untilT = now + M.STANDUP_REASSERT_S }
         return true -- every such report: a resurrect of a living body is a no-op (MechanicsManager)
     end
     -- Per frame, once the resurrect has run: the peer's bar to write again, or nil. The resurrect
