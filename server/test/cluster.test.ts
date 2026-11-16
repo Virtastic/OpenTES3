@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs';
 import { loadConfig } from '../src/config';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
+import { metrics } from '../src/metrics';
 
 const S = (over: Partial<ClusterSettings> = {}): ClusterSettings => ({ ...CLUSTER_DEFAULTS, enabled: true, peers: 3, ...over });
 const live = (...s: string[]): Set<string> => new Set(s);
@@ -591,4 +592,74 @@ test('on the wire: the world\'s new-game scripts run on one peer only, and the s
   assert.equal(o.players.find((p) => p.name === 'Seen')?.region, owner, 'a player\'s row names the slot that simulates them');
   assert.deepEqual(o.cluster?.slots.map((x) => x.live), [true, true, true]);
   assert.equal(o.cluster!.slots.reduce((n, x) => n + x.clusters, 0) >= 1, true);
+});
+
+// ------------------------------------------------------------------- cluster OFF (the default)
+// OT3-697: the live world runs ONE sim peer. Everything the cluster review added on shared paths
+// (the door learned on the cell change, the authority filter, the avatar handover, the revive to
+// every peer, the per-peer refresh, the valve's per-slot judgement) must leave that world exactly
+// as it was. These pin it.
+
+test('cluster off: a written-but-disabled block changes nothing (capacity, remote peer keys)', () => {
+  const dir = tmpDataDir();
+  const block = { enabled: false, peers: 5, spares: 1, rebalanceSec: 60, imbalance: 2, moveCooldownSec: 300 };
+  const off = loadConfig(dir, { server: { maxPlayers: 100 }, simPeer: { cluster: block as never } });
+  assert.equal(off.simPeer.cluster?.enabled, false);
+  assert.equal(off.server.maxPlayers, 100, 'the head cap is maxPlayers');
+  // measuredCapacityPerRegion counts the slots only while the cluster is ON.
+  const measured = { maxPlayers: 100, measuredCapacityPerRegion: 20 };
+  assert.equal(loadConfig(dir, { server: measured, simPeer: { cluster: block as never } }).server.maxPlayers, 20, 'one peer: 20 x 1');
+  assert.equal(loadConfig(dir, { server: measured, simPeer: { cluster: { ...block, enabled: true } as never } }).server.maxPlayers, 100, 'on: 20 x 5');
+  // A remote peer may only be bound to a key this world runs: 'world' with the cluster off.
+  const remote = [{ key: 'c1', account: 'peer-east-1', tokenSha256: 'a'.repeat(64) }];
+  assert.throws(() => loadConfig(dir, { simPeer: { cluster: block as never, remotePeers: remote as never } }), /peer keys \(world\)/);
+});
+
+test('on the wire, cluster off: one world peer; no handover, no authority filter, nothing sent to another engine', async (t) => {
+  const PASS = 'peer-secret-cluster-off';
+  const spawned: string[] = [];
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PASS }, limits: { maxConnsPerIp: 16 } },
+    simPeerSpawner: (key) => { spawned.push(key); return fakeChild(); } });
+  t.after(() => server.close());
+  server.config.simPeer.enabled = true;
+  server.config.simPeer.binary = '/bin/true';
+  await until('the world peer spawned', () => spawned.includes('world'));
+  const peer = await TestClient.simPeer(server.port, PASS, 'simpeer-world');
+  t.after(() => peer.close());
+  // An engine the supervisor did not start (the harness pre-starts one; an operator may): it is
+  // not the world's peer while the supervisor's is in, before the cluster commits and after.
+  const extra = await TestClient.simPeer(server.port, PASS, 'simpeer-extra');
+  t.after(() => extra.close());
+  assert.equal(server.world.peerMayHold, undefined, 'one peer owns the whole world: no per-cell filter');
+  const handoversBefore = metrics.avatarHandovers.get() ?? 0;
+  const p = await TestClient.connect(server.port);
+  t.after(() => p.close());
+  p.playerId = (await p.joinAsNew('Solo'))['playerId'] as number;
+  await p.waitEvent('PlayerList');
+  p.sendCellChange('1,1', mid(1), mid(1), 0);
+  await until('the 3x3 is held by the world peer', () => ring(1, 1).every((c) => server.world.holderOf(c) === peer.playerId));
+  type Doc = { id: number; handover?: boolean; inventory?: { id: string; n: number }[] };
+  const docs = (c: TestClient): Doc[] => c.inbox.events.filter((e) => e.name === 'AvatarState' && (e.value as Doc).id === p.playerId).map((e) => e.value as Doc);
+  // A mid-session change goes to the one peer, as before.
+  p.sendEvent('PlayerInventory', { items: [{ id: 'iron_longsword', n: 1 }] });
+  await until('the world peer has the sword', () => docs(peer).some((d) => d.inventory?.some((i) => i.id === 'iron_longsword') === true));
+  // A revive stands the body up on the world peer (allPeers is [the world peer]).
+  server.api.sendEvent(p.playerId, 'PlayerResurrect', { cellKey: '1,1', x: mid(1), y: mid(1), z: 0, restoreHp: true });
+  await peer.waitEvent('AvatarResurrect', (v) => (v as { id: number }).id === p.playerId, 5_000);
+  // Far across the map, into a room and back out: the same peer holds everything.
+  p.sendCellChange('21,21', mid(21), mid(21), 0);
+  await until('the far 3x3 is held', () => server.world.holderOf('21,21') === peer.playerId);
+  p.sendCellChange('Test Tradehouse', 100, 100, 0);
+  await until('the room is held', () => server.world.holderOf('Test Tradehouse') === peer.playerId);
+  p.sendCellChange('21,21', mid(21), mid(21), 0);
+  await new Promise((r) => setTimeout(r, 2_500)); // a periodic pass too
+  assert.equal(server.world.holderOf('21,21'), peer.playerId);
+  assert.equal(docs(peer).filter((d) => d.handover === true).length, 0, 'never a handover with one peer');
+  assert.equal((metrics.avatarHandovers.get() ?? 0) - handoversBefore, 0);
+  for (const name of ['AvatarState', 'AvatarResurrect', 'ActorAuthorityGrant', 'SimPrepare', 'SimFreeze']) {
+    assert.equal(extra.inbox.events.filter((e) => e.name === name).length, 0, `the other engine is sent no ${name}`);
+  }
+  assert.equal(peer.inbox.events.filter((e) => e.name === 'SimPrepare' || e.name === 'SimFreeze').length, 0, 'no cluster handover messages');
+  assert.deepEqual(spawned, ['world'], 'one engine started: no slot, no spare');
 });
