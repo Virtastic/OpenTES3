@@ -159,7 +159,9 @@ const modeOf = async (c) => String(await c.eval('window.omw.state.uiMode||"none"
 async function signUp(ctx, idp, label, who, handle) {
   idp.next(who);
   const c = await ctx.launchClient(label, '', {
-    url: `${PLAY}/auth/discord/start`, newDocScript: NEW_DOC_SCRIPT, joinTimeoutMs: 120_000,
+    // ?return=: in production the sign-in comes back to "/", which Caddy serves as the
+    // launcher; this harness's play server serves index.html at "/", so name the launcher.
+    url: `${PLAY}/auth/discord/start?return=${encodeURIComponent(`${PLAY}/launcher.html`)}`, newDocScript: NEW_DOC_SCRIPT, joinTimeoutMs: 120_000,
     waitExpr: `/launcher\\.html$/.test(location.pathname) && document.readyState === 'complete'`,
     waitWhat: 'the SSO round trip came back to the launcher',
   });
@@ -268,7 +270,9 @@ export default async function run(ctx) {
     // Discord, the test-sized ESM hashes; then the wizard and its restart, as s170 runs them.
     symlinkSync(mwdata, join(dataDir, 'gamedata'));
     writeFileSync(join(dataDir, 'config.toml'), [
-      '[auth]', `returnUrl = "${PLAY}/launcher.html"`, '',
+      // No [auth] returnUrl: config refuses a loopback pin with SSO on (ac3ba2d4, it once sent
+      // every public sign-in to 127.0.0.1) and the gateway never booted. The round trip names its
+      // return per request instead (signUp's ?return=, same-origin, allowed by resolveReturn).
       '[auth.discord]', 'enabled = true', 'clientId = "s241-client"', 'clientSecret = "s241-secret"',
       `redirectUri = "${PLAY}/auth/discord/callback"`, `issuer = "http://127.0.0.1:${IDP_PORT}"`, '',
       '[locker]', `esmHashes = [${ESM_NAMES.map((n) => `"${n}:${esmSha(n)}"`).join(', ')}]`, `publicBase = "${PLAY}"`, '',
