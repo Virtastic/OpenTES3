@@ -78,7 +78,10 @@ export default async function run(ctx) {
   assert.equal(nb - base.b, 0, `the awake bystander B is shown ${nb - base.b} Brotherhood assassin(s): the sleeper's attacker is not private`);
 
   // --- 3. quiet server.
-  const noise = srvMatching(ctx, /spawn_refused|implausible|rubber|kick/i).slice(noise0);
+  // The scenario's own setlevel:3 (step 1) is a level_jump the server rightly flags; it is the
+  // setup, not the attack (sweep 4: level_jump 1 -> 3 failed this check). Anything else stays.
+  const noise = srvMatching(ctx, /spawn_refused|implausible|rubber|kick/i).slice(noise0)
+    .filter((e) => !(e.event === 'state.implausible_gain' && e.kind === 'level_jump'));
   assert.deepEqual(noise.map((e) => e.event), [], `the server flagged the attack: ${JSON.stringify(noise).slice(0, 500)}`);
   const errs = a.luaErrors().concat(b.luaErrors());
   assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));
