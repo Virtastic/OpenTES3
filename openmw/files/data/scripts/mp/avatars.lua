@@ -1000,11 +1000,16 @@ local function scriptNotesTick()
     -- OT3-307: a world script's pose settles before the meter, and a loop sound already sent is
     -- dropped there (scriptfx.take); settled poses go out once (flushPoses).
     local fx, now = objects.scriptfx, core.getRealTime()
-    if quests.reportScriptRuns then quests.reportScriptRuns(now) end -- OT3-451 (#13)
     if ok and notes then
         for _, n in ipairs(notes) do
             if not (fx and fx.take(n, now)) then queueNote(n) end
         end
+    end
+    -- OT3-451 (#13): after the notes are queued, and guarded: the frame's notes are already taken
+    -- from the engine, so a throw here (sendEvent) before the loop lost them for good.
+    if quests.reportScriptRuns then
+        local rok, rerr = pcall(quests.reportScriptRuns, now)
+        if not rok then print('[mp] entry quests.reportScriptRuns failed: ' .. tostring(rerr)) end
     end
     if fx then fx.flushPoses(now) end
     if #pendingNotes == 0 then return end

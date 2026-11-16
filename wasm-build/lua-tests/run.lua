@@ -11092,6 +11092,21 @@ do
     av.queueNote({ kind = 'enable', i = 3 })
     local tok, terr = pcall(av.scriptNotesTick)
     check('a throwing note does not abort scriptNotesTick or the notes after it', tok and #seen == 2 and seen[2] == 3, tostring(terr) .. ' seen=' .. #seen)
+    -- OT3-451 (review): the census report runs after the taken notes are queued, and a throw
+    -- there (sendEvent) does not lose them.
+    local mpmod = package.loaded['openmw.mp']
+    local savedTake = mpmod.takeScriptNotes
+    mpmod.takeScriptNotes = function() return { { kind = 'enable', i = 4 }, { kind = 'enable', i = 5 } } end
+    fake.quests.reportScriptRuns = function() error('sendEvent: not connected') end
+    seen = {}
+    local logged, savedPrint = {}, _G.print
+    _G.print = function(...) logged[#logged + 1] = table.concat({ ... }, ' ') end
+    tok, terr = pcall(av.scriptNotesTick)
+    _G.print = savedPrint
+    mpmod.takeScriptNotes = savedTake
+    fake.quests.reportScriptRuns = nil
+    check('a throwing reportScriptRuns does not lose the frame\'s taken notes', tok and #seen == 2 and seen[1] == 4 and seen[2] == 5
+      and table.concat(logged, '|'):find('[mp] entry quests.reportScriptRuns failed', 1, true) ~= nil, tostring(terr) .. ' seen=' .. #seen)
   end
   package.loaded['scripts.mp.avatars'] = nil
 
@@ -13960,7 +13975,7 @@ do
   local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
   local sm = io.open('./openmw/apps/openmw/mwscript/scriptmanagerimp.cpp'):read('*a')
   local pp = io.open('./openmw/apps/openmw/mwmp/puppets.cpp'):read('*a')
-  check('the note poller reports the census', av:find('quests.reportScriptRuns(now)', 1, true) ~= nil)
+  check('the note poller reports the census (guarded, after the notes are queued)', av:find('pcall(quests.reportScriptRuns, now)', 1, true) ~= nil)
   check('the binding exists', lb:find('api["takeScriptRuns"]', 1, true) ~= nil)
   local scope, note = sm:find('MWMP::ScriptRunScope runScope(name.getRefIdString());', 1, true), sm:find('MWMP::noteScriptRun();', 1, true)
   check('every script run is counted inside its run scope (the causer is set by then)', scope ~= nil and note ~= nil and note > scope)
