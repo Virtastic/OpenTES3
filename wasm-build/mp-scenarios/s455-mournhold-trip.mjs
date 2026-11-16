@@ -17,8 +17,12 @@
 //   4. Both are in the same new cell: B's puppet of A is drawn within 1500 u of B, and both
 //      are still there 10 s later (the server did not pull the jump back as a teleport).
 //   5. No Lua error, no server rubber-band/kick line for either.
-// THE HOOK, plainly: learntopic: puts the topic on the list (the game adds it from the Tribunal
-// intro quest, which this scenario does not play).
+// THE HOOK, plainly: topic: (teachTopic, the engine's AddTopic) puts the topic on the list (the
+// game teaches it through the Tribunal intro, Apelles Matius's line, which this scenario does
+// not play). Not learntopic:, which only feeds the topic sync: the first run opened Asciene's
+// window with an EMPTY topic list (a ?start= character knows no topics) and failed not-offered.
+// Her INFOs for it (Tribunal.esm) have no filter a fresh character fails: with TR_DBAttack
+// unset and C3_DestroyDagoth not 50 the last one answers, the choice menu (1 = the DB answer).
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
 //   - "Ebonheart, Grand Council Chambers" is a valid ?start= cell and Asciene is in it.
 //   - with no Dagoth-destroyed journal the first INFO for her topic is the choice menu whose
@@ -30,7 +34,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { BOOT, RETAIL, ROOT } from './_phase.mjs';
 import { STEP, LONG, cellOf, dist, poseOf, srvMatching } from './_journey.mjs';
-import { choose, pickTopic, stageOf, talkTo } from './_dialogue.mjs';
+import { choose, pickTopic, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
@@ -49,7 +53,7 @@ export default async function run(ctx) {
     await c.waitFor('window.omw.state.journalSynced === "true"', STEP, `${c.name}: journal synced`);
     await c.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(NPC)}]`, 180_000, `${c.name} sees ${NPC} in "${START}" (cell is "${await cellOf(c)}")`);
     assert.equal(await stageOf(c, QUEST), undefined, `${c.name} already has ${QUEST}`);
-    await c.cmd(`learntopic:${TOPIC}`);
+    await teachTopic(c, TOPIC); // before talkTo: the window reads its list when it opens
   }
 
   // --- 1-2. both talk at once, both ask and answer.
