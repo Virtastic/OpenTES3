@@ -72,8 +72,9 @@ path.
   git worktree add --detach .claude/worktrees/sweep-<sha> <sha>
   ln -s <repo>/play/mwdata <worktree>/play/mwdata
   ```
-  Then run with `SRC=HOST_SRC=<that worktree>`, and do not symlink `node_modules` (the harness
-  container mounts only the worktree).
+  Then run with `SRC=HOST_SRC=<that worktree>`, Do not symlink `node_modules`: the harness container
+  mounts only the worktree, and its own fallback `npm ci` leaves out esbuild. Run
+  `npm ci --include=dev` in `<worktree>/server` on the host first.
   - The harness refuses to start when the peer image's mp scripts differ from the checkout. So
     cherry-picking into the main checkout after a bake fails every scenario in under a second
     (2026-11-16).
