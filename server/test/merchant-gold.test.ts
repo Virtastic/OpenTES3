@@ -10,6 +10,9 @@ import assert from 'node:assert/strict';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
 import { DatabaseSync } from 'node:sqlite';
+import { itemSources } from '../src/core/itemsource';
+import { metrics } from '../src/metrics';
+import type { Player } from '../src/core/players';
 import { join } from 'node:path';
 
 const REF = { __refnum: { index: 191, contentFile: 0 } };
@@ -130,6 +133,79 @@ test('per-character purses: one player\'s sales do not drain the merchant for an
   assert.equal(await open(b), 400);
   server.api.world.advanceTime(24);
   assert.equal(await open(b), 500);
+});
+
+// OT3-585 leftover: a purse fall was bounded only by the gold the client's own BarterDone claimed
+// to have gained. Forge the claim and the merchant paid its whole purse for nothing sold, and the
+// 'sale' credit explained the gold in the pack. With prices in the content table a fall needs a
+// sale the server saw (a put into that merchant's stock), and the gold it explains is bounded by
+// what that sale can fetch without magic.
+test('OT3-585: a forged BarterDone gold moves no purse without a sale, and explains no more than the sale could fetch', async (t) => {
+  const server = await boot(t); // merchantPurse = character, merchantGoldCheck = enforce
+  const prices: Record<string, number> = { gold_001: 1, iron_dagger: 10, misc_soulgem_petty: 10 };
+  server.world.itemValue = (id) => prices[id];
+  const a = await joined(server.port, 'Alice');
+  t.after(() => a.close());
+  a.sendEvent('PlayerInventory', { items: [{ id: 'iron_dagger', n: 3 }, { id: 'misc_soulgem_petty', n: 1 }, { id: 'mystery_item', n: 1 }] });
+  assert.equal(await open(a), 500);
+  await talk(a);
+  const put = async (itemId: string, n = 1): Promise<boolean> => {
+    const opId = ++opSeq;
+    a.sendEvent('ContainerOpRequest', { ref: REF, cellKey: '0,0', opId, op: 'put', itemId, n });
+    return ((await a.waitEvent('ContainerOpResult', (v) => (v as { opId: number }).opId === opId)).value as { ok: boolean }).ok;
+  };
+  const claim = (gold: number) => a.sendEvent('BarterDone', { ref: REF, cellKey: '0,0', got: [], gave: [{ id: 'iron_dagger', n: 1 }], gold });
+  const noted0 = metrics.wireChecks.get({ check: 'barter_value', result: 'observed' }) ?? 0;
+  const overValue = (): number => (metrics.wireChecks.get({ check: 'barter_value', result: 'observed' }) ?? 0) - noted0;
+  const sales: number[] = []; // the gold each landed fall was credited as a server-seen sale
+  const credit = itemSources.credit.bind(itemSources);
+  t.mock.method(itemSources, 'credit', (p: Player, kind: string, id: string | undefined, n: number, cell: string) => {
+    if (kind === 'sale') sales.push(n);
+    return credit(p, kind as Parameters<typeof credit>[1], id, n, cell);
+  });
+
+  // The exploit: nothing sold, a BarterDone claiming 500, a purse op of -500.
+  claim(500);
+  const r = await goldOp(a, -500);
+  assert.deepEqual([r.ok, r.reason], [false, 'refused'], 'the purse does not pay for a sale nobody made');
+  assert.equal(await open(a), 500, 'the purse is untouched');
+  assert.deepEqual(sales, [], 'and no gold is explained');
+
+  // The honest sale: two daggers (base 10 each) at 7 each. The purse falls by 14, all of it a sale.
+  assert.equal(await put('iron_dagger', 2), true);
+  claim(14);
+  assert.equal((await goldOp(a, -14)).ok, true, 'an honest sale lands');
+  assert.equal(await open(a), 486);
+  assert.deepEqual(sales, [14]);
+  assert.equal(overValue(), 0);
+  // That op closed the tally: the same daggers do not pay twice.
+  claim(8);
+  assert.equal((await goldOp(a, -8)).ok, false, 'the sale was spent on the op that paid for it');
+
+  // One dagger really sold, a claim of 400 for it. The engine has no ceiling on a fortified
+  // haggle, so the fall lands; but only what the dagger can fetch without magic is explained
+  // (0.75 x 100/32 of base + the 1 gold floor: 26), and the rest is noted for staff.
+  assert.equal(await put('iron_dagger'), true);
+  claim(400);
+  assert.equal((await goldOp(a, -400)).ok, true);
+  assert.equal(await open(a), 86);
+  assert.deepEqual(sales, [14, 26], 'a dagger worth 10 explains 26 gold, not 400');
+  assert.equal(overValue(), 1, 'the rest is counted and noted for staff (barter_over_value)');
+
+  // A filled soul gem is worth its soul times its value (at most 3 x value x value = 300 here).
+  assert.equal(await put('misc_soulgem_petty'), true);
+  claim(60);
+  assert.equal((await goldOp(a, -60)).ok, true);
+  assert.deepEqual(sales, [14, 26, 60], 'a filled petty soul gem may fetch 60');
+  assert.equal(overValue(), 1);
+
+  // An item the tables cannot price: nothing is clamped or noted on a missing fact.
+  server.world.isKnownItem = () => true;
+  assert.equal(await put('mystery_item'), true);
+  claim(20);
+  assert.equal((await goldOp(a, -20)).ok, true);
+  assert.deepEqual(sales, [14, 26, 60, 20]);
+  assert.equal(overValue(), 1);
 });
 
 // s161 (2026-11-16): a swap at an empty-pursed merchant (sell an item the purse cannot pay for,

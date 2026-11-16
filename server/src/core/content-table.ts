@@ -47,6 +47,8 @@ export const CONTENT_TABLE_SECTIONS: readonly { key: string; impact: string; che
   // OT3-322 (ot3-cures) and the faction-rank work (ot3-fix-progression) add these generator fields.
   { key: 'effects', impact: 'cure matching (a cure is checked against causes only)', check: (d) => nonEmpty(d.effects) },
   { key: 'itemMax', impact: 'item maxima (condition and charge are checked against a sanity bound only)', check: (d) => nonEmpty(d.itemMax) },
+  // OT3-585 (tools/gen-content-table.mjs): item id -> base value.
+  { key: 'itemValues', impact: 'the barter bound (the gold a sale to a merchant pays out is not checked against what was sold)', check: (d) => nonEmpty(d.itemValues) },
   // ot3-fix-worldevents: the generator's quest item list (lowercase record ids).
   { key: 'questItems', impact: 'generated quest items (only the built-in vanilla list / the operator file never deplete)', check: (d) => Array.isArray(d.questItems) && d.questItems.length > 0 },
   { key: 'factions', impact: 'faction rank counts (ranks are not bounded by the faction record)', check: (d) => nonEmpty(d.factions) },
@@ -60,7 +62,7 @@ const nonEmpty = (v: unknown): boolean => !!v && typeof v === 'object' && Object
 // integration (OT3-278): questCarriers/questContainers are derived from the data too (quest-items.mjs).
 // questItems is BOTH: the generator derives it and the operator may add to it, so the two lists
 // are joined (loadDoc), never one shadowing the other.
-const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'itemMax', 'factions',
+const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'itemMax', 'itemValues', 'factions',
   'questCarriers', 'questContainers', 'npcNames', 'rewardArtifacts', 'magic']);
 
 interface ContentTableDoc {
@@ -95,6 +97,8 @@ interface ContentTableDoc {
   // OT3-322 (M1): item id -> its true maximum condition (h: weapon/armor health, tool uses) and
   // enchantment charge (ch; only for a non-autocalc enchantment).
   itemMax?: Record<string, { h?: number; ch?: number }>;
+  // OT3-585: item id -> the record's base value (gold).
+  itemValues?: Record<string, number>;
   // OT3-278: FACT record id (lowercased) -> how many ranks it has (RNAM count). Absent = unchecked.
   factions?: Record<string, number>;
   // OT3-581: magic effect id (Lua's) -> MGEF base cost, and the enchanting GMSTs.
@@ -690,6 +694,12 @@ export class ContentTable {
   }
   itemMax(id: string): { h?: number; ch?: number } | undefined {
     return ownOf(this.doc.itemMax, id);
+  }
+  /** OT3-585: an item record's base value; undefined = the table carries no values (one built
+   *  before the generator wrote them) or does not know this id. */
+  itemValue(id: string): number | undefined {
+    const v = ownOf(this.doc.itemValues, id);
+    return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined;
   }
 
   // OT3-278: the faction's rank count, or undefined for an id no content defines. A table built

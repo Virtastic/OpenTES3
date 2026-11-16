@@ -186,6 +186,12 @@ const GOLD_RESTOCK_HOURS = 24;
 // larger than the unsettled one, so the exceeds_* bounds still hold.
 const GOLD_OPS_PER_MIN = 30;
 const BARTER_PAIR_MS = 20_000;
+// OT3-585: how long the puts into a merchant's stock count toward that merchant's next purse op
+// (a barter window can stay open for minutes; the purse op comes at its close).
+const SALE_TALLY_MS = 30 * 60_000;
+// OT3-585: the most a sale fetches over base value without fortify magic: the 0.75 offer cap
+// times the best haggle a 100/100/100 character at disposition 100 can win (worldstate noteSold).
+const SALE_HAGGLE_MAX = 0.75 * 100 / 32;
 const MAX_PURSE_VIEWS = 2000; // per-character purse views per merchant (merchantPurse = character)
 // fCorpseRespawnDelay (vanilla 72): a peer-rolled levelled spawn (n:) or an actor whose record
 // carries the Respawn flag is forgotten after this many game hours, at which point the engine's
@@ -4513,7 +4519,9 @@ export class WorldState {
     const heldGold = claimed > 0 ? this.heldCount?.(player, GOLD) : undefined;
     const peak = player.goldPeak && Date.now() - player.goldPeak.at <= GOLD_PEAK_MS ? player.goldPeak.n : 0;
     const paidIn = heldGold === undefined ? claimed : Math.min(claimed, Math.max(heldGold, peak));
-    const why = player.system ? undefined : this.goldOpRefusal(player, ref.key, goldDelta);
+    // OT3-585: what the server saw this player sell here since the last purse op (closed by this one).
+    const sale = player.system || this.goldCheck === 'off' ? undefined : this.closeSaleTally(player, ref.key, Date.now());
+    const why = player.system ? undefined : this.goldOpRefusal(player, ref.key, goldDelta, sale);
     if (why) {
       metrics.merchantGoldRefused.inc({ why, mode: this.goldCheck });
       log('warn', 'world.merchant_gold_refused', { by: player.name, account: player.accountKey, goldDelta, why, mode: this.goldCheck, cellKey });
@@ -4532,7 +4540,16 @@ export class WorldState {
     // OT3-278 (false-positives F3): the purse FELL = the merchant paid the player that much (a
     // sale): a server-seen gold credit for the inventory budget. From the purse this character
     // sees (economy's per-character view), never more than it holds.
-    if (goldDelta < 0 && before > 0) itemSources.credit(player, 'sale', GOLD, Math.min(-goldDelta, before), cellKey);
+    // OT3-585: ...and never more than the sale could fetch without magic; past that the fall is
+    // counted and noted (a fortified haggle is vanilla; see noteSold).
+    const fetch = sale?.worth === undefined ? Infinity : Math.ceil(SALE_HAGGLE_MAX * sale.worth);
+    const explained = Math.min(-goldDelta, before, fetch);
+    if (goldDelta < 0 && explained > 0) itemSources.credit(player, 'sale', GOLD, explained, cellKey);
+    if (goldDelta < 0 && -goldDelta > fetch && !player.system) {
+      metrics.wireChecks.inc({ check: 'barter_value', result: 'observed' });
+      this.moderationNote?.(player.accountKey, 'barter_over_value');
+      log('warn', 'world.barter_over_value', { by: player.name, account: player.accountKey, goldDelta, sold: sale?.sold, worth: sale?.worth, cellKey });
+    }
     const after = Math.max(0, before + goldDelta);
     if (goldDelta !== 0 && !player.system) metrics.merchantPurseGold.inc({ dir: goldDelta > 0 ? 'paid_in' : 'paid_out' }, Math.abs(goldDelta)); // OT3-379
     // A trade the window cannot make, noted on the moderation ledger (backlog 166):
@@ -4580,8 +4597,59 @@ export class WorldState {
     log('debug', 'world.merchant_gold', { by: player.name, before, after, cellKey });
   }
 
+  /** OT3-585: an item record's base value (the content table, or a record this world minted);
+   *  undefined = it cannot be priced. Unset = no prices: a sale is not weighed against what was sold. */
+  itemValue?: (id: string) => number | undefined;
+  /**
+   * OT3-585: WHAT A MERCHANT PAYS FOLLOWS FROM WHAT THE SERVER SAW IT SOLD. A purse fall was
+   * bounded only by the gold the client's own BarterDone claimed to have gained, so a forged
+   * BarterDone emptied a purse for nothing sold, and the 'sale' credit explained the gold in the
+   * pack. The server sees the sale itself: the puts that landed in that merchant's stock. Each is
+   * tallied with its base value until that merchant's next purse op closes the tally.
+   *   - Nothing put at all: there was no sale, and the fall is refused (exceeds_sold; enforce
+   *     under merchantGoldCheck, like exceeds_gain).
+   *   - Something sold: the engine has NO ceiling on a haggle (tradewindow.cpp haggle: the roll
+   *     is -4d + 50 + (pcTerm - npcTerm) with uncapped, fortifiable Mercantile, Luck and
+   *     Personality, so a fortified character sells a spoon for the whole purse). What it has is
+   *     the ceiling without magic: the merchant offers at most 0.75 of base value (a creature
+   *     merchant exactly base, and never haggles), and a character at 100 Mercantile, Luck,
+   *     Personality and Disposition with full fatigue (pcTerm 225) can raise that by at most
+   *     100/32, i.e. to SALE_HAGGLE_MAX x base. The 'sale' gold credit (what the item-source
+   *     budget takes as explained) is clamped to that; a fall past it is counted and noted
+   *     (barter_over_value), not refused: refusing it would refuse a vanilla-legal fortified haggle.
+   * A sale's worth counts 1 extra per item (the engine's 1 gold floor per stack). A filled soul gem
+   * is worth its soul times its own value, and holds a soul of at most 3 times its value
+   * (fSoulGemMult). An item nothing here can price leaves the worth unknown (no clamp, no note).
+   */
+  private noteSold(player: Player, key: string, itemId: string, n: number): void {
+    const now = Date.now();
+    let t = player.barterSold;
+    if (!t || t.key !== key || now - t.at > SALE_TALLY_MS) t = player.barterSold = { key, at: now, items: new Map() };
+    t.at = now;
+    const id = itemId.toLowerCase();
+    const row = t.items.get(id);
+    if (row) { row.n += n; return; }
+    if (t.items.size >= 4 * MAX_BARTER_ENTRIES) { t.items.set('', { n: 1, unit: undefined }); return; } // bounded; past it the worth is unknown
+    const base = this.itemValue?.(id);
+    t.items.set(id, { n, unit: base === undefined ? undefined : id.startsWith('misc_soulgem') ? Math.max(base, 3 * base * base) : base });
+  }
+  /** Close this player's tally for a merchant: how many puts landed and what they were worth
+   *  (undefined = something in it cannot be priced). undefined = the tables carry no values. */
+  private closeSaleTally(player: Player, key: string, now: number): { sold: number; worth: number | undefined } | undefined {
+    const t = player.barterSold?.key === key && now - player.barterSold.at <= SALE_TALLY_MS ? player.barterSold : undefined;
+    if (player.barterSold?.key === key) delete player.barterSold;
+    if (this.itemValue?.(GOLD) === undefined) return undefined;
+    let sold = 0;
+    let worth: number | undefined = 0;
+    for (const row of t?.items.values() ?? []) {
+      sold += row.n;
+      worth = worth === undefined || row.unit === undefined ? undefined : worth + row.n * (row.unit + 1);
+    }
+    return { sold, worth };
+  }
+
   /** Why this purse op is not one a barter/service makes, or undefined. Off: never. */
-  private goldOpRefusal(player: Player, key: string, goldDelta: number): string | undefined {
+  private goldOpRefusal(player: Player, key: string, goldDelta: number, sale?: { sold: number }): string | undefined {
     if (this.goldCheck === 'off') return undefined;
     const now = Date.now();
     const w = player.goldOpWindow && now - player.goldOpWindow.at < 60_000 ? player.goldOpWindow : { at: now, n: 0 };
@@ -4597,6 +4665,8 @@ export class WorldState {
       delete player.lastBarter;
       if (!paired) return 'no_barter';
       if (-goldDelta > paired.gold) return 'exceeds_gain';
+      // OT3-585: ...and only for a sale: something this player put into this merchant's stock.
+      if (sale && sale.sold === 0) return 'exceeds_sold';
       return undefined;
     }
     // The purse rose: a purchase (paired: by no more than the player paid) or a service fee
@@ -4860,6 +4930,7 @@ export class WorldState {
       }
       if (item) item.n += n;
       else view.items.push({ id: itemId, n });
+      if (!player.system && cont.gold !== undefined) this.noteSold(player, ref.key, itemId, n); // OT3-585: a sale the server saw
     }
     view.stateSeq++;
     this.cells.markDirty(cellKey);

@@ -402,6 +402,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const knownItem = (id: string): boolean => contentTable.isKnownItem(id)
     || (/^mp_[a-z]+_\d+$/i.test(id) && recordStore.get(id.toLowerCase()) !== undefined);
   world.isKnownItem = (id) => knownItem(id); // OT3-314
+  // OT3-585: what a sold item is worth: the content record's value, or the one a record this
+  // world minted carries (a brewed potion, an enchanted item; bounded at creation, recordschema.ts).
+  world.itemValue = (id) => contentTable.itemValue(id) ?? (/^mp_[a-z]+_\d+$/i.test(id)
+    ? ((v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined))((recordStore.get(id.toLowerCase())?.data as { value?: unknown } | undefined)?.value)
+    : undefined);
   world.privateScriptSpawns = config.sharing.privateScriptSpawns; // OT3-278
   world.moveScripts = () => contentTable.moveScripts; // OT3-278 (wire F2)
   world.contentRefPos = (cellKey, refKey) => contentTable.refPosition(cellKey, refKey); // OT3-278 (wire F3)

@@ -190,6 +190,10 @@ export interface Player {
   // ref key, the player's own gold delta, when), consumed by the purse op that follows it; and
   // the purse-op rate window.
   lastBarter?: { key: string; gold: number; at: number };
+  // OT3-585: what the SERVER saw this player put into one merchant's stock since that merchant's
+  // last purse op (worldstate.ts noteSold): item id -> count and unit value (undefined = the
+  // tables cannot price it). A purse fall is bounded by its worth, whatever BarterDone claims.
+  barterSold?: { key: string; at: number; items: Map<string, { n: number; unit: number | undefined }> };
   // OT3-539: the most gold the server last saw in the pack before a snapshot lowered it, and
   // when (playerstate.ts handleInventory). Bounds what a BarterDone may claim it paid in.
   goldPeak?: { n: number; at: number };
