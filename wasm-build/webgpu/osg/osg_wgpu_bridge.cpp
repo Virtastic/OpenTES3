@@ -46,6 +46,7 @@
 #include <osg/Texture2D>
 #include <osg/Texture2DArray>
 #include <osg/TextureCubeMap>
+#include <osgParticle/ParticleSystem>
 #include <osgUtil/CullVisitor>
 
 #include <components/sceneutil/morphgeometry.hpp>
@@ -584,6 +585,7 @@ namespace
         bool ensureFrameAndPass(osg::RenderInfo& info);
         void record(osg::RenderInfo& info, const osg::Drawable* drawable);
         bool recordGeometry(osg::State& state, const osg::Geometry& g, bool dynamic);
+        bool recordParticles(osg::State& state, const osgParticle::ParticleSystem& ps);
     };
 
     Recorder gRecorder;
@@ -642,7 +644,8 @@ namespace
         return true;
     }
 
-    bool Recorder::recordGeometry(osg::State& state, const osg::Geometry& g, bool dynamic)
+    // The applied program's vertex and fragment shaders, as module sources; false without both.
+    bool programSources(osg::State& state, DrawSource& d)
     {
         const osg::Program::PerContextProgram* pcp = state.getLastAppliedProgramObject();
         const osg::Program* program = pcp ? pcp->getProgram() : nullptr;
@@ -660,13 +663,134 @@ namespace
         }
         if (!vs || !fs)
             return false;
-        DrawSource d;
         d.vertex = shaderSource(shaderInfo(vs, state), vs);
         d.fragment = shaderSource(shaderInfo(fs, state), fs);
+        return true;
+    }
+
+    bool Recorder::recordGeometry(osg::State& state, const osg::Geometry& g, bool dynamic)
+    {
+        DrawSource d;
+        if (!programSources(state, d))
+            return false;
         fillGeometry(d, g, dynamic);
         d.gl = glStateOf(state);
         StateInputs inputs(state, conv);
         d.inputs = &inputs;
+        return Scene::instance().draw(d);
+    }
+
+    // WG7 (OT3-249): osgParticle systems (rain, snow, blight/ash, NIF emitters). osgParticle
+    // draws them with its own GL arrays; here every live QUAD particle becomes four vertices in
+    // these scratch arrays, which the scene copies into its per-frame vertex ring (no buffer is
+    // created per frame). The index list only depends on the particle count, so the scene's
+    // index buffer for the system is rewritten only when the count changes.
+    struct ParticleScratch
+    {
+        std::vector<ParticleIn> in;
+        std::vector<float> positions, colors, uvs;
+        std::vector<std::uint32_t> indices;
+    };
+
+    bool Recorder::recordParticles(osg::State& state, const osgParticle::ParticleSystem& ps)
+    {
+        static ParticleScratch scratch;
+        DrawSource d;
+        if (!programSources(state, d))
+            return false;
+
+        scratch.in.clear();
+        for (int i = 0; i < ps.numParticles(); ++i)
+        {
+            const osgParticle::Particle* p = ps.getParticle(i);
+            if (!p || !p->isAlive())
+                continue;
+            if (p->getShape() != osgParticle::Particle::QUAD)
+            {
+                logOnce("pshape", "[gpu] particle shape not recorded (only QUAD): " + std::to_string(p->getShape()));
+                continue;
+            }
+            ParticleIn q;
+            for (int k = 0; k < 3; ++k)
+                q.center[k] = p->getPosition()[k];
+            // VERIFY at the first bake against WebGL2: Particle::render's corner offset is the
+            // current size times the scale-reference-frame factor (1 for LOCAL, which OpenMW uses).
+            q.halfExtent = p->getCurrentSize();
+            const osg::Vec4& c = p->getCurrentColor();
+            q.rgba[0] = c.r();
+            q.rgba[1] = c.g();
+            q.rgba[2] = c.b();
+            q.rgba[3] = c.a() * p->getCurrentAlpha();
+            q.rotation = p->getAngle().z();
+            q.s = p->getSTexCoord();
+            q.t = p->getTTexCoord();
+            q.sTile = p->getSTexTile();
+            q.tTile = p->getTTexTile();
+            scratch.in.push_back(q);
+        }
+        if (scratch.in.empty())
+            return false;
+
+        float ax[3], ay[3];
+        if (ps.getParticleAlignment() == osgParticle::ParticleSystem::FIXED)
+        {
+            for (int k = 0; k < 3; ++k)
+            {
+                ax[k] = ps.getAlignVectorX()[k];
+                ay[k] = ps.getAlignVectorY()[k];
+            }
+        }
+        else
+        {
+            // BILLBOARD: the eye's x and y axes in the system's local space (columns of the
+            // modelview's rotation, as osg::Matrix::transform3x3(mv, (1,0,0)) gives them).
+            const osg::Matrixd& mv = state.getModelViewMatrix();
+            osg::Vec3d x(mv(0, 0), mv(1, 0), mv(2, 0)), y(mv(0, 1), mv(1, 1), mv(2, 1));
+            x.normalize();
+            y.normalize();
+            for (int k = 0; k < 3; ++k)
+            {
+                ax[k] = static_cast<float>(x[k]);
+                ay[k] = static_cast<float>(y[k]);
+            }
+        }
+        scratch.positions.clear();
+        scratch.colors.clear();
+        scratch.uvs.clear();
+        buildParticleQuads(scratch.in.data(), scratch.in.size(), ax, ay, scratch.positions, scratch.colors, scratch.uvs);
+        const std::uint32_t quads = static_cast<std::uint32_t>(scratch.in.size());
+        if (scratch.indices.size() != static_cast<std::size_t>(quads) * 6)
+        {
+            scratch.indices.clear();
+            quadListIndices(quads, scratch.indices);
+        }
+
+        auto stream = [&](VertexSlot slot, const std::vector<float>& v, std::uint32_t comps) {
+            VertexStream st;
+            st.slot = slot;
+            st.data = v.data();
+            st.count = v.size() / comps;
+            st.glType = Gl::FLOAT;
+            st.components = comps;
+            d.streams.push_back(st);
+        };
+        stream(VertexSlot::Position, scratch.positions, 3);
+        stream(VertexSlot::Color, scratch.colors, 4);
+        stream(VertexSlot::TexCoord, scratch.uvs, 2);
+        d.geometryId = &ps;
+        d.dynamic = true;
+        PrimitiveSource prim;
+        prim.id = &ps;
+        prim.version = quads;
+        prim.glMode = Gl::TRIANGLES;
+        prim.indices = scratch.indices.data();
+        prim.glType = Gl::UNSIGNED_INT;
+        prim.count = quads * 6;
+        d.primitives.push_back(prim);
+        d.gl = glStateOf(state);
+        StateInputs inputs(state, conv);
+        d.inputs = &inputs;
+        observer().watch(&ps);
         return Scene::instance().draw(d);
     }
 
@@ -694,6 +818,11 @@ namespace
         {
             if (const osg::Geometry* g = (morph->*get(MorphGeometryTag{}))(frameNumber))
                 recordGeometry(state, *g, true);
+            return;
+        }
+        if (const auto* ps = dynamic_cast<const osgParticle::ParticleSystem*>(drawable))
+        {
+            recordParticles(state, *ps);
             return;
         }
         // Raw-GL drawables this path cannot reproduce yet (see the file comment).

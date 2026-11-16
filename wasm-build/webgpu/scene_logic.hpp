@@ -26,6 +26,9 @@
 //     has no WebGL source (the compute ripples) by its template name.
 //   - Clip-space conventions (wg_conventions.hpp, wg_shadows.hpp): reversed-Z on the scene camera,
 //     y flipped into render textures so their rows keep GL order.
+//   - Sky and weather (WG7): the sun/moon/flash quads are 4-vertex fans on WebGL2 (indexed by the
+//     primitive conversion above); osgParticle systems (rain, snow, ash, NIF emitters) become
+//     camera-facing or fixed-axis quads streamed through the vertex ring.
 
 #pragma once
 
@@ -622,6 +625,25 @@ namespace OmwWgpu
         // The [gpu] line to print at most once per second, or empty when nothing changed.
         std::string takeLogLine();
     };
+
+    // ---- particles (WG7) ----------------------------------------------------------------------
+    // One osgParticle::Particle as osgParticle's QUAD shape draws it (Particle::render): corners
+    // center -/+ X*h -/+ Y*h with h = halfExtent, X/Y the system's axes (the camera's for
+    // BILLBOARD, the align vectors for FIXED, as rain uses), rotated in their plane by `rotation`,
+    // texcoords (s, t) .. (s + sTile, t + tTile), colour = current colour with alpha * current alpha.
+    struct ParticleIn
+    {
+        float center[3] = { 0, 0, 0 };
+        float halfExtent = 0;
+        float rgba[4] = { 1, 1, 1, 1 };
+        float rotation = 0;
+        float s = 0, t = 0, sTile = 1, tTile = 1;
+    };
+    // Appends 4 vertices per particle: positions (3 floats), colours (4), texcoords (2).
+    void buildParticleQuads(const ParticleIn* particles, std::size_t count, const float axisX[3],
+        const float axisY[3], std::vector<float>& positions, std::vector<float>& colors, std::vector<float>& uvs);
+    // 0,1,2, 0,2,3 per quad (the fan of each quad as a list): `quads` * 6 indices.
+    void quadListIndices(std::uint32_t quads, std::vector<std::uint32_t>& out);
 
     // ---- per-frame ring allocator -------------------------------------------------------------
     // One GPU buffer, rewound at every frame start. queue.writeBuffer is ordered with submits,

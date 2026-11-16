@@ -499,6 +499,40 @@ int main()
         CHECK((comp == std::vector<std::string>{ "templates/core/ripples_simulate.comp.wgsl" }));
     });
 
+    run("particle quads (WG7: rain/snow through the vertex ring)", [] {
+        ParticleIn p;
+        p.center[0] = 10;
+        p.center[2] = 5;
+        p.halfExtent = 2;
+        p.rgba[3] = 0.5f;
+        p.s = 0.25f;
+        p.sTile = 0.25f;
+        // Rain: FIXED alignment, X = (0.1, 0, 0), Y = (0, 0, -1) (sky.cpp).
+        const float ax[3] = { 0.1f, 0, 0 }, ay[3] = { 0, 0, -1 };
+        std::vector<float> pos, col, uv;
+        buildParticleQuads(&p, 1, ax, ay, pos, col, uv);
+        CHECK_EQ(pos.size(), 12u);
+        CHECK_EQ(col.size(), 16u);
+        CHECK_EQ(uv.size(), 8u);
+        auto near = [](float a, float b) { return std::fabs(a - b) < 1e-5f; };
+        // corner 0 = center - X*h - Y*h = (10 - 0.2, 0, 5 + 2)
+        CHECK(near(pos[0], 9.8f) && near(pos[1], 0.f) && near(pos[2], 7.f));
+        // corner 2 = center + X*h + Y*h = (10.2, 0, 3)
+        CHECK(near(pos[6], 10.2f) && near(pos[8], 3.f));
+        CHECK(near(uv[0], 0.25f) && near(uv[2], 0.5f) && near(uv[5], 1.f));
+        CHECK(col[3] == 0.5f && col[15] == 0.5f);
+        // A quarter turn maps X onto Y.
+        p.rotation = 1.5707963f;
+        pos.clear();
+        const float bx[3] = { 1, 0, 0 }, by[3] = { 0, 1, 0 };
+        buildParticleQuads(&p, 1, bx, by, pos, col, uv);
+        CHECK(near(pos[0], 10.f + 2.f) && near(pos[1], -2.f)); // -x'-y' with x' = Y, y' = -X
+
+        std::vector<std::uint32_t> idx;
+        quadListIndices(2, idx);
+        CHECK((idx == std::vector<std::uint32_t>{ 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7 }));
+    });
+
     run("ring allocator: aligned, fails instead of growing mid-frame, grows next frame", [] {
         RingAllocator r(1024, 256);
         r.beginFrame();

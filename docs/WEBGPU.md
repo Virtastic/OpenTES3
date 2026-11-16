@@ -28,7 +28,7 @@ The rules this work keeps:
 | OT3-246 | WG4 device bring-up | **done, unbaked** | `wasm-build/webgpu/omw_webgpu.cpp` (syntax-checked against webgpu-headers only) |
 | OT3-247 | WG5 shaders | **pipeline done, not yet run** | `wasm-build/webgpu/wgsl-bake.mjs`, `fetch-shader-tools.sh`, `?shaderlog=1` capture (below) |
 | OT3-248 | WG6 core scene | **recording path written, unbaked; needs WG5 `.reflect` sidecars** | `wasm-build/webgpu/{scene_logic,wgpu_scene}.{hpp,cpp}`, `webgpu/osg/osg_wgpu_bridge.cpp`; host test `webgpu/test/scene_logic_test.cpp` |
-| OT3-249 | WG7 sky/weather | planned | below |
+| OT3-249 | WG7 sky/weather | **written on the WG6 path, unbaked** | particles in `webgpu/osg/osg_wgpu_bridge.cpp` (`recordParticles`), quads in `scene_logic` (host-tested) |
 | OT3-250 | WG8 water | planned | below |
 | OT3-251 | WG9 shadows | **helpers written, unbaked; call sites wait for WG6** | `wasm-build/webgpu/wg_shadows.{hpp,cpp}`, host test `webgpu/test/wg_shadows_test.cpp` |
 | OT3-252 | WG10 post-processing | **targets/plan/MSAA written, unbaked; omwfx needs WG5, recording WG6** | `wasm-build/webgpu/wg_post.{hpp,cpp}`, host test `webgpu/test/wg_post_test.cpp` |
@@ -333,6 +333,27 @@ WebGL2; MP movement scenario with `HARNESS_RENDERER=webgpu`).
    the max particle count, `writeBuffer` per frame, no buffer creation after warm-up.
 4. Paused-chargen sky (`renderingmanager.cpp:359`) needs no change beyond 1-3; verify.
 Risk: low once WG6 exists.
+
+**Implemented (2026-11-16) on the WG6 path, unbaked and never run.**
+- Sun, moons, flashes: `skyutil.cpp:82` stays as it is (a 4-vertex `TRIANGLE_FAN` on the web, so
+  the default engine is untouched); the recorder indexes every fan/quad/polygon as a triangle list
+  (`convertIndices`), so no sky-specific geometry code is needed. The BIND_OVERALL white colour
+  array of those quads is read through the per-draw (instance-step) vertex buffer.
+- Sky material: the six `syncSkyMaterialUniforms` sites already publish plain uniforms
+  (`skyMaterialEmission`, `skyMaterialDiffuse`); they reach the WGSL blocks by name through the
+  uniform map like any other uniform. No change.
+- Precipitation and every other `osgParticle::ParticleSystem` (rain is a `NifOsg::ParticleSystem`
+  with FIXED alignment, sky.cpp:393): live QUAD particles become 4 vertices each (position,
+  colour x current alpha, tile texcoords), streamed through the scene's per-frame vertex ring;
+  the index list depends only on the particle count. No buffer is created per frame (the ring
+  grows only after a frame that overflowed, logged `[gpu] vertex ring grown`).
+- Paused chargen (`renderingmanager.cpp:359`): nothing WebGPU-specific; to be checked in the walk.
+
+**Remaining for WG7**: the acceptance walk (dawn, noon, night, rain, ash storm, the chargen
+boat) side by side with WebGL2 once WG6 draws; VERIFY the particle half-extent and rotation
+against `osgParticle::Particle::render` (written from its documented corner order); non-QUAD
+particle shapes are logged and skipped; osgParticle depth sorting is not reproduced (draw order
+is the emitter's).
 
 ### WG8 (OT3-250) water
 

@@ -1556,6 +1556,45 @@ namespace OmwWgpu
             + std::to_string(created) + ")";
     }
 
+    // ---- particles ----------------------------------------------------------------------------
+    void buildParticleQuads(const ParticleIn* particles, std::size_t count, const float axisX[3],
+        const float axisY[3], std::vector<float>& positions, std::vector<float>& colors, std::vector<float>& uvs)
+    {
+        positions.reserve(positions.size() + count * 12);
+        colors.reserve(colors.size() + count * 16);
+        uvs.reserve(uvs.size() + count * 8);
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            const ParticleIn& p = particles[i];
+            const float c = std::cos(p.rotation), sn = std::sin(p.rotation);
+            float x[3], y[3];
+            for (int k = 0; k < 3; ++k)
+            {
+                x[k] = (c * axisX[k] + sn * axisY[k]) * p.halfExtent;
+                y[k] = (-sn * axisX[k] + c * axisY[k]) * p.halfExtent;
+            }
+            // Particle::render QUAD order: -x-y, +x-y, +x+y, -x+y.
+            const float sx[4] = { -1, 1, 1, -1 }, sy[4] = { -1, -1, 1, 1 };
+            const float us[4] = { p.s, p.s + p.sTile, p.s + p.sTile, p.s };
+            const float vs[4] = { p.t, p.t, p.t + p.tTile, p.t + p.tTile };
+            for (int v = 0; v < 4; ++v)
+            {
+                for (int k = 0; k < 3; ++k)
+                    positions.push_back(p.center[k] + sx[v] * x[k] + sy[v] * y[k]);
+                colors.insert(colors.end(), p.rgba, p.rgba + 4);
+                uvs.push_back(us[v]);
+                uvs.push_back(vs[v]);
+            }
+        }
+    }
+
+    void quadListIndices(std::uint32_t quads, std::vector<std::uint32_t>& out)
+    {
+        out.reserve(out.size() + static_cast<std::size_t>(quads) * 6);
+        for (std::uint32_t q = 0; q < quads; ++q)
+            convertIndices(Gl::QUADS, nullptr, q * 4, 4, out);
+    }
+
     // ---- ring allocator -----------------------------------------------------------------------
     void RingAllocator::beginFrame()
     {
