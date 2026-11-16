@@ -22,6 +22,7 @@
 // gold leaving in the same declaration (gold_fell: a purchase the server does not see), or none.
 // A playtest in observe yields exactly the counts that enforce would have refused, split by how
 // likely each was honest; moving to enforce is the maintainer's decision (DECISIONS OT3-421).
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { metrics } from '../metrics';
 import { log } from '../log';
 import type { Player } from './players';
@@ -102,6 +103,50 @@ export class Departures {
     // Observe: it landed, so this departure is spent (a later honest gain is not counted twice).
     this.arrive(p, id, suspect);
     return 0;
+  }
+
+  // OT3-547: ACROSS A GRACEFUL RESTART. The ledger was memory only, so a restart (every deploy,
+  // announced minutes ahead by /restart) forgot every departure: give a stack away, wait out the
+  // countdown, declare the old pack in the new process, and the check never saw it (observe: not
+  // counted, so the OT3-421 evidence missed exactly the deploy window; enforce: it landed). Like
+  // resume tickets and downs (server.ts close), the live entries go to a file at shutdown and the
+  // next boot reads it once. Timestamps are wall clock: the downtime counts toward the window.
+  // A crash writes nothing (the ledger is then empty, as before).
+  save(path: string, now = Date.now()): number {
+    const rows: [string, [string, number, number][]][] = [];
+    let n = 0;
+    for (const [c, l] of this.chars) {
+      const ids: [string, number, number][] = [];
+      for (const [id, e] of l.ids) if (now - e.at <= DEPARTURE_MS && e.n > 0) ids.push([id, e.n, e.at]);
+      if (ids.length) { rows.push([c, ids]); n += ids.length; }
+    }
+    if (rows.length === 0) { try { unlinkSync(path); } catch { /* none */ } return 0; }
+    writeFileSync(path, JSON.stringify({ v: 1, chars: rows }), { mode: 0o600 });
+    return n;
+  }
+
+  /** Read once and delete (a file left behind must not be replayed by a later boot). */
+  load(path: string, now = Date.now()): number {
+    if (!existsSync(path)) return 0;
+    let raw: unknown;
+    try { raw = JSON.parse(readFileSync(path, 'utf8')); } catch { raw = null; }
+    try { unlinkSync(path); } catch { /* already gone */ }
+    const chars = (raw as { v?: unknown; chars?: unknown } | null)?.chars;
+    if ((raw as { v?: unknown } | null)?.v !== 1 || !Array.isArray(chars)) return 0;
+    let n = 0;
+    for (const row of chars.slice(-MAX_CHARS)) {
+      if (!Array.isArray(row) || typeof row[0] !== 'string' || row[0] === '' || !Array.isArray(row[1])) continue;
+      for (const e of (row[1] as unknown[]).slice(-MAX_IDS_PER_CHAR)) {
+        if (!Array.isArray(e) || typeof e[0] !== 'string' || !(Number(e[1]) > 0) || !Number.isFinite(e[2])) continue;
+        const at = Number(e[2]);
+        if (now - at > DEPARTURE_MS || at > now + 60_000) continue;
+        const l = this.ledger(row[0], true)!;
+        if (l.ids.size >= MAX_IDS_PER_CHAR) l.ids.delete(l.ids.keys().next().value!);
+        l.ids.set(e[0].toLowerCase(), { n: Math.floor(Number(e[1])), at });
+        n++;
+      }
+    }
+    return n;
   }
 }
 

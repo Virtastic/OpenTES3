@@ -1050,6 +1050,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // OT3-278: observe-only item-source attribution (core/itemsource.ts).
   itemSources.mode = config.limits.itemSourceCheck;
   departures.mode = config.economy.redeclareCheck; // OT3-513
+  // OT3-547: the departures the previous process held at a graceful shutdown, read once.
+  const departuresFile = join(opts.dataDir, 'departures.json');
+  if (departures.mode !== 'off') { const n = departures.load(departuresFile); if (n > 0) log('info', 'departures.restored', { entries: n }); }
   cureCheck.mode = config.limits.cureCheck; // OT3-322
   // OT3-322: what each cause's magic does. A table without effects = causes only. An id the
   // table knows as an item or spell with no effects cures nothing ([]); a custom record (brewed
@@ -3941,6 +3944,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       resume.clear();
       // OT3-294 follow-up: the same disconnects parked every down; the next process takes them up.
       try { downed?.save(downedFile); } catch (err) { log('warn', 'downed.save_failed', { error: String(err) }); }
+      // OT3-547: what left each pack by a server-executed transfer stays outstanding across it.
+      try { if (departures.mode !== 'off') { const n = departures.save(departuresFile); if (n > 0) log('info', 'departures.saved', { entries: n }); } }
+      catch (err) { log('warn', 'departures.save_failed', { error: String(err) }); }
       oidc.close();
       tickets.clear();
       log('info', 'server.stop', {});
