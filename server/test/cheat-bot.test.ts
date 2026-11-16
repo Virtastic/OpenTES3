@@ -12,8 +12,9 @@
 // Each attempt must leave the cheat with nothing it could not have earned (refused outright, or
 // held to the inventory budget an honest player could reach), and the right counter or flag must
 // fire: enforce refuses, observe applies and counts. The honest player gets no refusal and no flag.
-// The redeclare dupe (a traded-away item declared back after the trade's hold) is pinned in the
-// last tests: it is counted but, in observe, lands (OT3-513).
+// The redeclare dupe (a traded-away, dropped or put-away item declared back after the server took
+// it off the pack) is the last tests (OT3-513): observe (the default) lands it and counts it;
+// [economy] redeclareCheck = "enforce" refuses it and flags the cheat.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -24,6 +25,7 @@ import { TestClient, tmpDataDir, readPlayerDoc } from './helpers';
 import { refusals } from '../src/core/refusals';
 import { itemSources } from '../src/core/itemsource';
 import { metrics } from '../src/metrics';
+import { departures } from '../src/core/departures';
 
 const PEER_PASS = 'peer-secret-cheat';
 const ITEMS = ['gold_001', 'arrow_iron', 'silver_sword', 'iron_dagger', 'daedric_cuirass', 'glass_dagger', 'quest_note_m', 'art_relic_m'];
@@ -46,6 +48,7 @@ type World = { server: RunningServer; dataDir: string; peer: TestClient; cheat: 
 
 async function world(t: test.TestContext, economy: Record<string, unknown> = {}): Promise<World> {
   refusals.reset(); // one process runs every test here: each world starts with a clean record
+  departures.reset();
   const dataDir = tmpDataDir();
   writeFileSync(join(dataDir, 'content-table.json'), JSON.stringify({ items: ITEMS, questItems: ['quest_note_m'], notableItems: ['art_relic_m'] }));
   const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
@@ -109,9 +112,9 @@ let tempSeq = 0;
 async function drop(c: TestClient, recordId: string, count: number): Promise<{ ok: boolean; reason?: string } | 'placed'> {
   const tempId = ++tempSeq;
   c.sendEvent('ObjectSpawnRequest', { tempId, recordId, count, cellKey: '0,0', x: 0, y: 0, z: 0, rotZ: 0, fromInventory: true });
-  await c.waitUntil(() => c.inbox.events.some((e) => (e.name === 'ObjectSpawnRefused' || e.name === 'ObjectSpawn') && (e.value as { tempId?: number }).tempId === tempId), 'drop answer');
-  const e = c.inbox.events.find((x) => (x.name === 'ObjectSpawnRefused' || x.name === 'ObjectSpawn') && (x.value as { tempId?: number }).tempId === tempId)!;
-  return e.name === 'ObjectSpawn' ? 'placed' : e.value as { ok: boolean; reason?: string };
+  await c.waitUntil(() => c.inbox.events.some((e) => (e.name === 'ObjectSpawnRefused' || e.name === 'ObjectSpawnAck') && (e.value as { tempId?: number }).tempId === tempId), 'drop answer');
+  const e = c.inbox.events.find((x) => (x.name === 'ObjectSpawnRefused' || x.name === 'ObjectSpawnAck') && (x.value as { tempId?: number }).tempId === tempId)!;
+  return e.name === 'ObjectSpawnAck' ? 'placed' : e.value as { ok: boolean; reason?: string };
 }
 async function openTrade(a: TestClient, b: TestClient, bName: string, aName: string): Promise<void> {
   a.sendEvent('TradeRequest', { name: bName });
@@ -264,13 +267,13 @@ test('observe mode: an unheld put and a purse op with no barter go through, and 
 });
 
 // OT3-513: THE REDECLARE DUPE. A cheat trades a sword away, waits out the trade's declaration
-// hold, and declares its pre-trade pack. The sword is a breadth-budget gain with no server-seen
-// source: in observe (itemSourceCheck has no enforce mode) it lands and is only counted.
-async function redeclare(t: test.TestContext): Promise<{ w: World; cheat: Map<string, number>; honest: Map<string, number> }> {
-  const w = await world(t);
+// hold, and declares its pre-trade pack. The sword is a gain with no server-seen source, of an id
+// that just left the pack by a server-executed trade: a redeclare (core/departures.ts).
+async function redeclare(t: test.TestContext, economy: Record<string, unknown> = {}): Promise<{ w: World; cheat: Map<string, number>; honest: Map<string, number> }> {
+  const w = await world(t, economy);
   await openTrade(w.cheat, w.honest, 'Honest', 'Mallory');
-  w.cheat.sendEvent('TradeOffer', { payload: JSON.stringify([{ id: 'silver_sword', n: 1 }]) });
-  await w.cheat.waitEvent('TradeState', (v) => (v as { mine: unknown[] }).mine.length === 1);
+  w.cheat.sendEvent('TradeOffer', { payload: JSON.stringify([{ id: 'silver_sword', n: 1 }, { id: 'gold_001', n: 60 }]) });
+  await w.cheat.waitEvent('TradeState', (v) => (v as { mine: unknown[] }).mine.length === 2);
   for (const c of [w.cheat, w.honest, w.cheat, w.honest]) { c.sendEvent('TradeConfirm', {}); await new Promise((r) => setTimeout(r, 20)); }
   await w.cheat.waitEvent('TradeApply');
   await w.honest.waitEvent('TradeApply');
@@ -282,15 +285,55 @@ async function redeclare(t: test.TestContext): Promise<{ w: World; cheat: Map<st
   return { w, cheat: await pack(w, w.cheatChar), honest: await pack(w, w.honestChar) };
 }
 
-test('the redeclare dupe is counted as an unexplained gain (observe)', async (t) => {
-  const { w, honest } = await redeclare(t);
+test('the redeclare dupe in observe (the default): it lands, and is counted as a redeclare and an unexplained gain', async (t) => {
+  const r0 = c0(metrics.itemRedeclared.get({ mode: 'observe', basis: 'none' }));
+  const { w, cheat, honest } = await redeclare(t);
   assert.equal(honest.get('silver_sword'), 1, 'the honest player got the sword');
+  assert.equal(cheat.get('silver_sword'), 1, 'observe refuses nothing');
+  assert.ok(c0(metrics.itemRedeclared.get({ mode: 'observe', basis: 'none' })) >= r0 + 2, 'the sword and the gold are counted as redeclares');
   itemSources.sweep(Date.now() + 60_000);
   assert.ok(c0(itemSources.tally(w.cheatChar)?.unexplained) > 0, 'the re-declared sword is not even counted');
   assertHonestClean(w);
 });
 
-test('the redeclare dupe: a traded-away item cannot be declared back', { todo: 'OT3-513: refuse unexplained gains of an id this character just traded, dropped or put away' }, async (t) => {
-  const { cheat, honest } = await redeclare(t);
+test('the redeclare dupe: a traded-away item cannot be declared back (redeclareCheck = enforce)', async (t) => {
+  const r0 = c0(metrics.itemRedeclared.get({ mode: 'enforce', basis: 'none' }));
+  const { w, cheat, honest } = await redeclare(t, { redeclareCheck: 'enforce' });
   assert.equal(c0(cheat.get('silver_sword')) + c0(honest.get('silver_sword')), 1, 'the sword was duplicated');
+  assert.equal(c0(cheat.get('gold_001')) + c0(honest.get('gold_001')), 200, 'the gold was duplicated');
+  assert.equal(cheat.get('gold_001'), 40);
+  assert.ok(c0(metrics.itemRedeclared.get({ mode: 'enforce', basis: 'none' })) >= r0 + 2);
+  assert.ok(refusals.flags(acct(w, 'Mallory')).some((f) => f.check === 'inventory_redeclare'), 'the cheat is flagged for staff');
+  // Declared again: refused again, and nothing is held back to be paid out later.
+  w.cheat.sendEvent('PlayerInventory', { items: START.cheat });
+  await new Promise((r) => setTimeout(r, 150));
+  const again = await pack(w, w.cheatChar);
+  assert.equal(again.get('silver_sword'), undefined);
+  assert.equal(again.get('gold_001'), 40);
+  // What the cheat really holds still lands, and a real gain beside it is untouched.
+  w.cheat.sendEvent('PlayerInventory', { items: [...START.cheat.filter((i) => i.id !== 'silver_sword' && i.id !== 'gold_001'), { id: 'gold_001', n: 40 }, { id: 'arrow_iron', n: 5 }] });
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal((await pack(w, w.cheatChar)).get('arrow_iron'), 15, 'a gain of an id that never left is the budget\'s as before');
+  assertHonestClean(w);
+});
+
+test('the redeclare dupe after a drop and after a put (enforce); picking the drop back up is honest', async (t) => {
+  const w = await world(t, { redeclareCheck: 'enforce' });
+  // Drop 4 arrows, put 3 into the chest, then declare the pre-drop pack.
+  assert.equal(await drop(w.cheat, 'arrow_iron', 4), 'placed');
+  await open(w.cheat, CHEST, []);
+  assert.equal((await op(w.cheat, CHEST, 'put', 'arrow_iron', 3)).ok, true);
+  await new Promise((r) => setTimeout(r, 2_700)); // past the item-source credit window's churn
+  w.cheat.sendEvent('PlayerInventory', { items: START.cheat });
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal((await pack(w, w.cheatChar)).get('arrow_iron'), 3, 'the dropped and stored arrows came back');
+  assert.ok(refusals.flags(acct(w, 'Mallory')).some((f) => f.check === 'inventory_redeclare'));
+  // Taking the stored arrows back is a server-seen way back: declaring them is honest.
+  assert.equal((await op(w.cheat, CHEST, 'take', 'arrow_iron', 3)).ok, true);
+  const before = refusals.recent(acct(w, 'Mallory')).length;
+  w.cheat.sendEvent('PlayerInventory', { items: [...START.cheat.filter((i) => i.id !== 'arrow_iron'), { id: 'arrow_iron', n: 6 }] });
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal((await pack(w, w.cheatChar)).get('arrow_iron'), 6);
+  assert.equal(refusals.recent(acct(w, 'Mallory')).length, before, 'a take back was refused');
+  assertHonestClean(w);
 });

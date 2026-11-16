@@ -11,6 +11,8 @@
 //   - each bound item (quest item, notable item with no loot window) is still its owner's, alone;
 //   - each bot's engine model equals its doc, and no honest bot was refused, flagged or counted.
 // The seed is printed on failure: TRADE_SEED=<n> reruns it; TRADE_COUNT sets the number.
+// OT3-513: the run uses [economy] redeclareCheck = "enforce" (TRADE_REDECLARE overrides), so it
+// also proves the redeclare refusal never touches an honest trader.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -27,6 +29,7 @@ import { metrics } from '../src/metrics';
 const SEED = Number(process.env.TRADE_SEED ?? 20261115);
 const TRADES = Number(process.env.TRADE_COUNT ?? 1000);
 const BOTS = 6;
+const REDECLARE = (process.env.TRADE_REDECLARE ?? 'enforce') as 'enforce' | 'observe' | 'off';
 const CHECK_EVERY = Number(process.env.TRADE_CHECK_EVERY ?? 25); // rounds
 
 const GOLD = 'gold_001';
@@ -80,7 +83,7 @@ async function boot(dataDir: string): Promise<RunningServer> {
     notableItems: Array.from({ length: BOTS }, (_, i) => relic(i)),
   }));
   return startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
-    configOverride: { time: { scale: 0 }, limits: { maxConnsPerIp: 64, probationHours: 0, msgsPerSec: 2000, msgsBurst: 10_000, loginPerMinPerIp: 10_000 } } });
+    configOverride: { time: { scale: 0 }, economy: { redeclareCheck: REDECLARE }, limits: { maxConnsPerIp: 64, probationHours: 0, msgsPerSec: 2000, msgsBurst: 10_000, loginPerMinPerIp: 10_000 } } });
 }
 
 function startInv(i: number): { inv: Item[]; states: States } {
@@ -352,6 +355,9 @@ test(`${TRADES} randomized trades over the wire: no duplication, no loss, bound 
     assert.equal(itemSources.tally(b.charId)?.unexplained ?? 0, 0, fail(`${b.name}: unexplained item gains`));
   }
   assert.equal(metrics.tradeShort.get() ?? 0, 0, fail('no apply reported a shortfall'));
+  for (const basis of ['none', 'client_credit', 'gold_hint', 'gold_fell']) {
+    assert.equal(metrics.itemRedeclared.get({ mode: REDECLARE, basis }) ?? 0, 0, fail(`an honest trader counted as a redeclare (${basis})`));
+  }
   t.diagnostic(`seed ${SEED}: ${attempts} trades in ${Date.now() - t0} ms ${JSON.stringify(stats)}`);
   assert.ok(stats.done > TRADES * 0.6, fail(`most trades complete (${stats.done})`));
   if (TRADES >= 1000) {

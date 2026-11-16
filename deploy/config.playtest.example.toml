@@ -160,6 +160,8 @@ killEffectCheck = "observe"
 # [economy] merchantGoldCheck = "enforce", refuseUnownedPuts = true, containTrade = true
 #                                        refuse only what cannot be honest (no merchant talk,
 #                                        an item the server's pack copy does not hold)
+# [economy] redeclareCheck = "observe"   traded/dropped/put-away items declared back (OT3-513):
+#                                        counted, never refused; enforce after a clean playtest
 # [rules]  pvp = false, duels = true     no open PvP; a duel both accepted is the only player
 #                                        damage, party members included (plugins/builtin/pvp.ts)
 # [rules]  restSky = "shared"            one sun for everyone

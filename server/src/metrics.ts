@@ -427,6 +427,11 @@ export const metrics = {
   // quest, script, chargen, baseline, bound, crafted, gold_<hint>, purchase_*; OT3-314: barter,
   // grant, harvest, alchemy), 'none' if unexplained.
   itemIncrease: reg(new Counter('omwmp_item_increase_total', 'Inventory count increases, by whether a server-seen source explains them.', ['result', 'source'])),
+  // OT3-513 (core/departures.ts, [economy] redeclareCheck): a declared gain of an id that left the
+  // pack by a server-executed trade give / drop / put, with no server-seen way back. basis: what
+  // an honest explanation could have been (client_credit, gold_hint, gold_fell, none).
+  itemRedeclared: reg(new Counter('omwmp_item_redeclared_total', 'Declared gains of an item that recently left the pack by a server-executed transfer (the redeclare dupe), by mode and possible honest basis.', ['mode', 'basis'])),
+  itemRedeclaredCount: reg(new Counter('omwmp_item_redeclared_items_total', 'Item count of those redeclared gains (gold in coins), by mode.', ['mode'])),
   // OT3-314: what an `explained` rests on. exact = a credit naming the record id; wildcard = a
   // credit that names none (a content pickup from an older client, a journal entry); class = a
   // benign class (baseline, chargen, bound_*, an engine-minted id, a gold hint). The playtest

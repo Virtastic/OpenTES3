@@ -57,6 +57,7 @@ import { GOLD_ID, hintGold, wealthSummary, type GoldSource } from './core/econom
 import { refusals } from './core/refusals';
 import { EconStats, sqliteEconSource, TICK_MS as ECON_TICK_MS } from './core/econstats';
 import { itemSources } from './core/itemsource';
+import { departures } from './core/departures';
 import { cureCheck, customEffects } from './core/curecheck';
 import { progressCheck } from './core/progresscheck';
 import { castCheck } from './core/castcheck';
@@ -863,6 +864,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // 2 s inventory diff: a player who dropped a thing for a friend and lost their connection
     // before that diff used to relog still holding it, the friend holding it too.
     const fromDoc = count - fromCredit;
+    // OT3-513: what really left the pack (a drop, a put, a sale) is remembered, so declaring it
+    // back later is a redeclare (core/departures.ts), not a budget-paid gain.
+    const fromDocHeld = Math.min(fromDoc, playerStore.getCached(player.charId)?.inventory?.find((i) => i.id === recordId)?.n ?? 0);
+    departures.depart(player, recordId, fromCredit + Math.max(0, fromDocHeld));
     if (fromDoc <= 0) return;
     playerStore.update(player.charId, (doc) => {
       const inv = doc.inventory;
@@ -893,6 +898,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.setPutEnforcement(config.economy.refuseUnownedPuts);
   world.pickpocket.mode = config.limits.pickpocketCheck; // OT3-386
   world.creditBack = (player, recordId, count) => {
+    departures.arrive(player, recordId, count); // OT3-513: the put did not land: it never left
     playerStore.update(player.charId, (doc) => {
       const inv = (doc.inventory ??= []);
       const hit = inv.find((i) => i.id === recordId);
@@ -908,6 +914,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     if (credit && credit.n < 0) debitInventory(player, credit.id, -credit.n);
     // (n = 0: a put already debited at request time: only the journal commit below)
     else if (credit && credit.n > 0) {
+      departures.arrive(player, credit.id, credit.n); // OT3-513: a server-seen way back
       playerStore.update(player.charId, (doc) => {
         const inv = (doc.inventory ??= []);
         const lc = credit.id.toLowerCase();
@@ -965,6 +972,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   let regionOfImpl: (cellKey: string) => string | null = () => null;
   // OT3-278: observe-only item-source attribution (core/itemsource.ts).
   itemSources.mode = config.limits.itemSourceCheck;
+  departures.mode = config.economy.redeclareCheck; // OT3-513
   cureCheck.mode = config.limits.cureCheck; // OT3-322
   // OT3-322: what each cause's magic does. A table without effects = causes only. An id the
   // table knows as an item or spell with no effects cures nothing ([]); a custom record (brewed

@@ -84,7 +84,8 @@ only after the session data below says so.
 |---|---|---|---|---|
 | Quest stages vs build tables (`[sharing] questEffectCheck`) | observe | stage stored, counted | `omwmp_quest_effect_checks_total{result=~"unexpected_.*"}` | zero unexpected from honest testers over a session |
 | Kill effects from bystanders (`[sharing] killEffectCheck`) | observe (OT3-313) | stage kept, counted | `omwmp_kill_effect_bystander_total` | party/co-fighter rules confirmed by testers |
-| Item sources (`[limits] itemSourceCheck`) | observe (no enforce mode) | counted per source | `omwmp_item_increase_total{result="unexplained"}`, `/admin/api/itemsources` | next: refuse on transfer paths only (trade, drop, put) |
+| Item sources (`[limits] itemSourceCheck`) | observe (no enforce mode) | counted per source | `omwmp_item_increase_total{result="unexplained"}`, `/admin/api/itemsources` | the transfer-path part is the row below |
+| Items declared back after a trade give, drop or put (`[economy] redeclareCheck`, OT3-513) | observe (default) | the gain lands (paid from the inventory budget), counted; log `item.redeclared` | `omwmp_item_redeclared_total{mode,basis}`, `omwmp_item_redeclared_items_total` | zero honest redeclares in a session: any count with `basis` other than `none` is a likely false positive to read first; enforce refuses the gain outright and flags the account (maintainer decision, DECISIONS OT3-421) |
 | Cures with no cause (`[limits] cureCheck`) | observe (OT3-313) | cure applied, counted | `omwmp_cure_refused_total`, `omwmp_refused_total` | no unexplained cures from honest testers |
 | Faction rank/reputation/expulsion (`[limits] factionCheck`) | observe | stored, counted; title capped at the last verified rank | `omwmp_faction_checks_total` | zero false flags on promotions in the session |
 | Spell casting: unpaid and rate (`[limits] castCheck`) | observe (no enforce mode) | counted, one log line per player per 10 s | `omwmp_cast_check_total{kind}` | needs a server magicka bar first (OT3-385 follow-up) |
@@ -109,6 +110,7 @@ only. Both are recorded as follow-ups under OT3-389.
 | `omwmp_simpeer_crashed_total`, `omwmp_simpeer_disabled` | more than 1 crash in the session; disabled = 1 |
 | `omwmp_peer_frame_interval_ms` (p99), `omwmp_peer_sim_real_ratio` | p99 > 50 ms (peer behind); ratio well under 1 |
 | `omwmp_item_increase_total{result="unexplained"}` vs `explained` | a steady stream from ONE character (`/admin/api/itemsources`); a sprinkle across everyone is missing coverage |
+| `omwmp_item_redeclared_total{mode,basis}` (OT3-513) | any count: a cheat's redeclare (`basis="none"`, log `item.redeclared` names the character) or, with another basis, an honest source the server cannot see -- the data for moving `[economy] redeclareCheck` to enforce |
 | `omwmp_phase_captures_total{result="unattributed"}` vs `captured` | unattributed growing with quest activity: effects landing in the shared world (incident 3) |
 | `omwmp_quest_effect_checks_total{result=~"unexpected_.*"}` | any steady growth: clients claiming stages the tables do not allow |
 | `omwmp_phase_cells_over_alert`, `omwmp_phase_capped_total`, `omwmp_phase_max_per_cell` | over_alert > 0; capped growing (players refused their own world). Staff: `/phases` lists who is capped right now; logs `phase.capped`, `phase.cell_over_alert`, `phase.fork_capped` (OT3-400) |

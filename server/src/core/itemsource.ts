@@ -231,6 +231,19 @@ export class ItemSources {
     return n;
   }
 
+  /**
+   * OT3-513: whether `p`'s CLIENT reported a credit naming `id` in the last CREDIT_BACK_MS (a
+   * barter buy, a script grant, a harvest). Read-only, and only a LABEL for the redeclare count
+   * (core/departures.ts basis): it never widens or narrows what a declaration may store.
+   */
+  clientCredit(p: Player, id: string, now = Date.now()): boolean {
+    const s = p.charId ? this.chars.get(p.charId) : undefined;
+    if (!s) return false;
+    const lid = id.toLowerCase();
+    for (const c of s.ring) if (c && c.client && c.id === lid && now - c.at <= CREDIT_BACK_MS) return true;
+    return false;
+  }
+
   /** Expire what waited PENDING_MS: unexplained. Called on each observe and by a periodic sweep. */
   sweep(now = Date.now()): void {
     for (const [charId, s] of this.chars) if (s.pending.length > 0) this.settle(charId, s, now);

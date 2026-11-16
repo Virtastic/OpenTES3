@@ -106,6 +106,7 @@ export const HELP: Record<string, FieldHelp> = {
   'economy.merchantGoldCheck': { text: 'Merchant purse changes are accepted only from a player talking to that merchant, by an amount a barter could make, at a bounded rate. "enforce" (default) refuses the rest, "observe" only counts and logs them, "off" accepts any change.' },
   'economy.merchantPurse': { text: '"character" (default): each character has its own view of every merchant\'s purse, refilled every 24 game hours on that character\'s clock, so one player cannot drain a merchant for everyone. "shared": one purse per merchant for the whole world.' },
   'economy.refuseUnownedPuts': { text: 'Refuse selling or putting into a merchant an item the server does not believe the player holds (or an unknown record). Off: count and log only.' },
+  'economy.redeclareCheck': { text: 'The redeclare dupe: an item that left a player\'s pack by a trade, a drop or a put (or a sale into a merchant) and is then declared back with no server-seen way back. "observe" (default) lets it land and counts it (omwmp_item_redeclared_total); "enforce" refuses it and flags the account; "off" records nothing. Move to enforce only after a playtest shows no honest redeclares.' },
   'economy.containTrade': { text: 'Accounts that are quarantined or on probation cannot trade with other players, as they cannot drop or put items.' },
 
   // --- sharing --------------------------------------------------------------------------

@@ -257,6 +257,10 @@ export interface Config {
     refuseUnownedPuts: boolean;
     /** A contained (quarantined or probation) account may not trade (as for drops and puts). */
     containTrade: boolean;
+    /** OT3-513 (core/departures.ts): a declared gain of an item that left the pack by a trade
+     *  give, drop or put. observe (default) = lands and is counted; enforce = refused and flagged
+     *  (a maintainer decision, DECISIONS OT3-421); off = not recorded. */
+    redeclareCheck: 'enforce' | 'observe' | 'off';
   };
   // OT3-278: how soon a character's one-shot progress (journal, globals, facts, kills, skills,
   // inventory) reaches disk. 0 = the 45 s sweep, as before.
@@ -1007,6 +1011,7 @@ function validate(t: Tree): Config {
       merchantPurse: optEnum(t, 'economy', 'merchantPurse', ['character', 'shared'] as const, 'character'),
       refuseUnownedPuts: optBool(t, 'economy', 'refuseUnownedPuts', true),
       containTrade: optBool(t, 'economy', 'containTrade', true),
+      redeclareCheck: optEnum(t, 'economy', 'redeclareCheck', ['enforce', 'observe', 'off'] as const, 'observe'),
     },
     persist: { progressFlushMs: optNonNeg(t, 'persist', 'progressFlushMs', 1500), viewIdleDays: optNonNeg(t, 'persist', 'viewIdleDays', 60) },
     locker: {

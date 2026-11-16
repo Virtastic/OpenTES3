@@ -24,6 +24,7 @@ import { log } from '../log';
 import { metrics } from '../metrics';
 import { countTrade } from './economy';
 import { itemSources } from './itemsource';
+import { departures } from './departures';
 import { moveStolen, type StolenEntry } from './stolen';
 
 export type Item = { id: string; n: number };
@@ -218,6 +219,11 @@ export class Trades {
     this.commitTrade(entry, nextA, nextB, statesA, statesB, stolenMoved ? { a: stolenA, b: stolenB } : undefined);
     countTrade([t.a.offer, t.b.offer]); // OT3-189
     for (const [s, o] of [[t.a, t.b], [t.b, t.a]] as const) for (const i of o.offer) itemSources.credit(s.p, 'trade', i.id, i.n); // OT3-278
+    // OT3-513: what each side gave left its pack; what it received came back (core/departures.ts).
+    for (const [s, o] of [[t.a, t.b], [t.b, t.a]] as const) {
+      for (const i of s.offer) departures.depart(s.p, i.id, i.n);
+      for (const i of o.offer) departures.arrive(s.p, i.id, i.n);
+    }
     for (const [s, o] of [[t.a, t.b], [t.b, t.a]] as const) {
       for (const i of s.offer) this.d.binding?.handedOver(s.p.charId, o.p.charId, i.id);
     }

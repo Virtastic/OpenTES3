@@ -16,7 +16,8 @@ import { log } from '../log';
 import { serverWhisper } from './chat';
 import { metrics } from '../metrics';
 import { countInventory } from './economy';
-import { itemSources } from './itemsource';
+import { itemSources, CREDIT_BACK_MS } from './itemsource';
+import { departures, type RedeclareBasis } from './departures';
 import { cureCheck, EFFECT, type Eff } from './curecheck';
 import { castCheck } from './castcheck';
 import { progressCheck } from './progresscheck';
@@ -1300,19 +1301,35 @@ function budgetInventory(ctx: StateCtx, player: Player, before: ReadonlyMap<stri
   const evidence: Record<string, unknown>[] = [];
   let flag = false;
   let newHeld = 0;
+  const redeclared: Record<string, unknown>[] = [];
+  const goldFell = (declared.get(GOLD) ?? 0) < (before.get(GOLD) ?? 0);
   for (const [id, n] of declared) {
     const had = before.get(id) ?? 0;
     const gain = n - had;
     if (gain <= 0) continue;
     const credit = itemSources.serverCredit(player, id, nowMs);
-    const unexplained = gain - credit;
+    let unexplained = gain - credit;
     if (unexplained <= 0) continue;
+    // OT3-513: the part of this gain that left the pack by a trade give / drop / put and came
+    // back by no server-seen way is a redeclare: counted always, refused in enforce (not paid,
+    // not held for later). `want` is what the rest of the budget may ever pay up to.
+    const basis: RedeclareBasis = itemSources.clientCredit(player, id, nowMs) ? 'client_credit'
+      : id === GOLD ? (player.goldHint && nowMs - player.goldHint.at <= CREDIT_BACK_MS ? 'gold_hint' : 'none')
+      : goldFell ? 'gold_fell' : 'none';
+    const refused = departures.judge(player, id, unexplained, basis, nowMs);
+    const want = n - refused;
+    if (refused > 0) {
+      unexplained -= refused;
+      allow.set(id, had + credit);
+      redeclared.push({ item: id, from: had, declared: n, credit, refused, basis });
+      if (unexplained <= 0) continue;
+    }
     if (id === GOLD ? unexplained > 20_000 : unexplained >= IMPLAUSIBLE_STACK) {
       noteGain(ctx, player, id === GOLD ? 'inventory_gold' : 'inventory_stack', { item: id, from: had, to: n, credit });
     }
     if (had === 0 && invSpend(player, 'breadth', 1, nowMs) < 1) {
       allow.set(id, 0);
-      held.set(id, n);
+      held.set(id, want);
       newHeld++;
       continue;
     }
@@ -1320,23 +1337,32 @@ function budgetInventory(ctx: StateCtx, player: Player, before: ReadonlyMap<stri
     const grant = invSpend(player, key, unexplained, nowMs);
     if (grant < unexplained) {
       allow.set(id, had + credit + grant);
-      held.set(id, n);
+      held.set(id, want);
       evidence.push({ item: id, from: had, declared: n, credit, stored: had + credit + grant });
       if (unexplained > invRule(key).cap * INV_FLAG_FACTOR) flag = true;
-    }
+    } else if (refused > 0) allow.set(id, had + credit + grant);
+  }
+  if (redeclared.length > 0) {
+    refusals.refuse(player, 'inventory_redeclare', 'departed_item_declared_back', {
+      flag: true, detail: { items: redeclared.slice(0, 8), ids: redeclared.length },
+    });
+    log('warn', 'state.inventory_redeclare_refused', { from: player.name, account: player.accountKey, items: JSON.stringify(redeclared.slice(0, 8)) });
   }
   if (newHeld > 0) {
     if (newHeld >= IMPLAUSIBLE_DISTINCT / 5) flag = true;
     evidence.push({ newIdsHeld: newHeld });
     if (newHeld + INV_BUDGET.breadth.cap >= IMPLAUSIBLE_DISTINCT) noteGain(ctx, player, 'inventory_breadth', { newItems: newHeld + INV_BUDGET.breadth.cap, total: out.length });
   }
-  if (held.size === 0) { delete player.invHeld; return out; }
-  // The newest snapshot is the truth about what the client has: the held set is replaced, never merged.
-  player.invHeld = held;
-  refusals.refuse(player, 'inventory_budget', 'gain_without_server_seen_source', {
-    held: true, tell: HELD_TELL, flag, detail: { items: evidence.slice(0, 8), heldKeys: held.size },
-  });
-  log('info', 'state.inventory_held', { from: player.name, account: player.accountKey, held: held.size, flagged: flag, items: JSON.stringify(evidence.slice(0, 8)) });
+  if (held.size === 0) delete player.invHeld;
+  if (held.size === 0 && redeclared.length === 0) return out;
+  if (held.size > 0) {
+    // The newest snapshot is the truth about what the client has: the held set is replaced, never merged.
+    player.invHeld = held;
+    refusals.refuse(player, 'inventory_budget', 'gain_without_server_seen_source', {
+      held: true, tell: HELD_TELL, flag, detail: { items: evidence.slice(0, 8), heldKeys: held.size },
+    });
+    log('info', 'state.inventory_held', { from: player.name, account: player.accountKey, held: held.size, flagged: flag, items: JSON.stringify(evidence.slice(0, 8)) });
+  }
   // Cut each held id down to its allowance, keeping the entries' shape (stacks) from the front.
   const result: { id: string; n: number }[] = [];
   const left = new Map(allow);

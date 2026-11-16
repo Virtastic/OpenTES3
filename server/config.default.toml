@@ -445,6 +445,15 @@ refuseUnownedPuts = true
 # A contained account (quarantined for impossible declarations, or on probation) cannot trade,
 # for the same reason it cannot drop or put: trade is how an item reaches someone else.
 containTrade = true
+# OT3-513: THE REDECLARE DUPE. A trade give, a drop and a put take the item off the server's copy
+# of the pack; a modified client could then declare its old pack and keep both. The server
+# remembers what left each pack that way for an hour, net of what came back a server-seen way
+# (a trade, a take, a pickup of the placed item). A later declared gain of that id beyond every
+# server-seen source is a redeclare. "observe" (default) lets it land and counts it
+# (omwmp_item_redeclared_total{mode,basis}; basis = what an honest source could have been:
+# client_credit, gold_hint, gold_fell, none); "enforce" refuses it (not held, not paid later) and
+# flags the account; "off" records nothing. Enforce is the maintainer's call (DECISIONS OT3-421).
+redeclareCheck = "observe"
 
 [persist]
 # OT3-278: a character's one-shot progress (journal, globals, topics, factions, facts, kills,
