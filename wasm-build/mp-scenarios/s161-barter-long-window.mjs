@@ -125,7 +125,7 @@ export default async function run(ctx) {
   ctx.log(`waiting ${LONGER_THAN_A_CHEST_WATCH / 1000} s with the window open`);
   await ctx.sleep(LONGER_THAN_A_CHEST_WATCH);
   await a.cmd(`barter:sell:${ITEM}`);
-  await a.waitFor(stockWith(ITEM), STEP, `A's stock mirror never listed the ${ITEM} A sold (the live watch died with the 15 s chest expiry)`);
+  await a.waitFor(stockWith(ITEM), STEP, `A's stock mirror never listed the ${ITEM} A sold (the live watch died with the 15 s chest expiry, or the server refused the put: world.unowned_put / "container op rejected" in the logs)`);
   const stock = Object.values(JSON.parse(await a.eval('window.omw.state.containerItems||"{}"'))).find((s) => (s[ITEM] || 0) > 0);
   const wares = Object.keys(stock).filter((id) => id !== ITEM && !id.startsWith('gold_') && stock[id] > 0);
   assert.ok(wares.length > 0, `"${npc}" carries nothing but the ${ITEM} to buy back (${JSON.stringify(stock)})`);

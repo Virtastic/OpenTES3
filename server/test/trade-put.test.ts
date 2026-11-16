@@ -213,3 +213,31 @@ test('a bound item goes into the own chest copy, never into merchant stock', asy
   assert.equal(shop.reason, 'bound');
   assert.equal((await result(a, put(a, CHEST, 'silver_sword'))).ok, true);
 });
+
+// OT3-591 (s161 on 34ad269c, twice): A is handed an iron_cuirass by no server-seen source (the
+// harness give:, logged item.unexplained_increase, observe only), opens a 0-gold merchant's
+// trade window, waits past the old 15 s chest watch, then sells it. The sale takes the cuirass
+// off the pack, and the 2 s PlayerInventory that says so (a raw send) lands before the stock
+// watch's put (an outbox one-shot on the cell lane): the doc already read 0, so refuseUnownedPuts
+// (enforce) refused the sale as unowned (held 0), the client rolled it back, and A's stock mirror
+// never listed the cuirass. The declaration's departure now funds the put, once.
+test('s161: a sale whose own declaration lands first is not refused as unowned by the merchant', async (t) => {
+  const { a } = await setup(t);
+  const PURSELESS = { __refnum: { index: 303, contentFile: 0 } }; // Seyda Neen villager: barter gold 0
+  const base = [{ id: 'gold_001', n: 100 }, { id: 'silver_sword', n: 1 }, { id: 'arrow', n: 10 }];
+  // The give: lands in a declaration with no credit behind it (observe only: it is stored).
+  a.sendEvent('PlayerInventory', { items: [...base, { id: 'iron_cuirass', n: 1 }] });
+  await new Promise((r) => setTimeout(r, 150));
+  a.sendEvent('ContainerOpen', { ref: PURSELESS, cellKey: '0,0', contents: [{ id: 'iron_dagger', n: 1 }], gold: 0 });
+  await a.waitEvent('ContainerState', (v) => (v as { gold?: number }).gold === 0);
+  // The sale: the declaration without the cuirass overtakes the put.
+  a.sendEvent('PlayerInventory', { items: base });
+  await new Promise((r) => setTimeout(r, 150));
+  const r = await result(a, put(a, PURSELESS, 'iron_cuirass'));
+  assert.equal(r.ok, true, `the honest sale behind its own declaration was refused: ${r.reason}`);
+  // One departure funds one sale: a second cuirass out of nowhere is still a mint.
+  const again = await result(a, put(a, PURSELESS, 'iron_cuirass'));
+  assert.deepEqual([again.ok, again.reason], [false, 'unowned'], 'one departure funded two sales');
+  // The doc was not debited a second time: the rest of the declared pack still sells.
+  assert.equal((await result(a, put(a, PURSELESS, 'arrow', 10))).ok, true, 'the declared arrows were debited by the cuirass sale');
+});
