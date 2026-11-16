@@ -45,13 +45,31 @@ export default async function run(ctx) {
   await a.waitFor('(window.omw.state.equippedIds||"") !== ""', 12_000, 'A holds the test item');
   const itemId = (await a.eval('window.omw.state.equippedIds')).split(',')[0];
   assert.ok(itemId, 'test item id');
+  // THE SERVER MUST KNOW A HOLDS IT before the drop ([economy] refuseUnownedDrops, on by
+  // default since 10f88064: object.unowned_drop_refused held=0). equiptest mints a `Generated:`
+  // record; the drop names it by its SERVER id only once A's RecordCreate is acked, and the
+  // grant's credit is queued at that ack (world.lua creditOnRegister -> PlayerItemAcquired
+  // through the outbox, OT3-522). A drop straight after the equip could carry the local id the
+  // server never heard of. So: the record has its server id, then the outbox is empty.
+  const netRecordsJs = 'JSON.parse(window.omw.state.netRecords||"{}")';
+  await a.waitFor(`Object.values(${netRecordsJs}).includes(${JSON.stringify(itemId)})`, STEP,
+    'the test item record has a server id');
+  const recNetId = await a.eval(
+    `Object.entries(${netRecordsJs}).find(([, l]) => l === ${JSON.stringify(itemId)})[0]`);
+  await a.waitFor('window.omw.state.outboxDepth === undefined || window.omw.state.outboxDepth === "0"',
+    STEP, "the server acknowledged A's acquisition");
   await a.cmd(`drop:${itemId}`);
   await a.waitFor(`${netCount} === 1`, STEP, 'A tracks its drop');
   await b.waitFor(`${netCount} === 1`, STEP, 'B sees the drop');
   const netId = await b.eval('Object.keys(JSON.parse(window.omw.state.netObjects))[0]');
-  ctx.log(`item ${itemId} is net object ${netId}; both hold 0 of it`);
+  // EACH ENGINE NUMBERS ITS OWN DYNAMIC RECORDS (s108, 3acf519c): B builds its own local
+  // `Generated:` id for the shared record, so B's pack is counted by B's id for recNetId, not
+  // by A's. Reading B by A's id only agreed while both counters happened to be in lockstep.
+  await b.waitFor(`${netRecordsJs}[${JSON.stringify(recNetId)}] !== undefined`, STEP, `B knows record ${recNetId}`);
+  const itemIdB = await b.eval(`${netRecordsJs}[${JSON.stringify(recNetId)}]`);
+  ctx.log(`item ${itemId} (B: ${itemIdB}, server ${recNetId}) is net object ${netId}; both hold 0 of it`);
   assert.equal(await countOf(a, itemId), 0, 'A dropped it, so A holds none');
-  assert.equal(await countOf(b, itemId), 0);
+  assert.equal(await countOf(b, itemIdB), 0);
 
   // THE RACE: both activate it as close to simultaneously as two sockets allow.
   await Promise.all([a.cmd(`takenet:${netId}`), b.cmd(`takenet:${netId}`)]);
@@ -63,7 +81,7 @@ export default async function run(ctx) {
   // Let the winner's ActionTake (a delayed action) land before counting.
   await ctx.sleep(2_000);
   const ca = await countOf(a, itemId);
-  const cb = await countOf(b, itemId);
+  const cb = await countOf(b, itemIdB);
   ctx.log(`after the race: A holds ${ca}, B holds ${cb}`);
   assert.equal(ca + cb, 1,
     `exactly one player may keep a contested item; A=${ca} B=${cb}. 2 = the duplication race is `
