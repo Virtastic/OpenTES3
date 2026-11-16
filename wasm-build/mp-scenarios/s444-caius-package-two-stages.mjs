@@ -24,7 +24,18 @@
 //
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
 //   - "Seyda Neen, Census and Excise Office" is a valid ?start= cell and the chargen captain
-//     stands in it with the "duties" topic offered (the captain's own greeting teaches it).
+//     stands in it.
+// HOW "duties" IS LEARNED (OT3-618; sweep 4 failed here with "offered: []" for both runs). In the
+// real tutorial the captain's greeting is the papers one (Greeting 1, filter: carries "chargen
+// statssheet" 1): "...I'm here to welcome you to Morrowind." names the "Morrowind" topic (the
+// chargen class officer's lines name it too), and the captain's "Morrowind" answer ("...I have
+// instructions on your duties.") names "duties". A ?start= character skips all of that: it holds
+// no papers and knows no topic, so the captain greets it "Who are you? Where are your papers?",
+// which names nothing, and the window offers an empty list. That is the game's dialogue doing
+// its job, not a sync fault. So this scenario stands in for the papers greeting with ONE taught
+// topic ("morrowind", the topic: hook = DialogueManager::addTopic, as that greeting's hyperlink
+// does) and then asks the captain about Morrowind by a real click: "duties" must come from his
+// own answer's text, the tutorial's real hand-off.
 //   - Caius's "report to caius cosades" topic is learned from text the captain says (the
 //     engine's keyword highlighting adds topics); otherwise step 2 fails naming the offered list.
 //   - the first INFO that answers the topic is the one with no stage filter (a package carried
@@ -36,7 +47,7 @@
 // RETAIL DATA + an engine baked with TEST_HOOKS=1.
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL } from './_phase.mjs';
-import { choose, countOf, goldOf, goodbye, pickTopic, stageExpr, stageOf, talkTo, topicsOf } from './_dialogue.mjs';
+import { choose, countOf, goldOf, goodbye, pickTopic, stageExpr, stageOf, talkTo, teachTopic, topicsOf } from './_dialogue.mjs';
 import { STEP, docByGlobal, enterDoor, factionOf, hasExpr, pick } from './_journey.mjs';
 import { throughDoor } from './_dayone.mjs';
 
@@ -50,6 +61,7 @@ const QUEST = 'a1_1_findspymaster';
 const PACKAGE = 'bk_a1_1_caiuspackage', DIRECTIONS = 'bk_a1_1_directionscaiuscosades';
 const MARK = 'FreedSlavesCounter';
 const REPORT = 'report to caius cosades';
+const WELCOME = 'morrowind'; // the topic the captain's papers greeting names (see HOW above)
 
 const stored = async (ctx, mark) => {
   const d = await docByGlobal(ctx, MARK, mark);
@@ -75,10 +87,21 @@ export default async function run(ctx) {
   const gold0 = new Map([[a, await goldOf(a)], [b, await goldOf(b)]]);
 
   // --- 1. both at the captain at once.
+  // The papers greeting's hyperlink, which a ?start= character never heard (HOW above). Taught
+  // BEFORE talkTo: the window reads its list when it opens.
+  for (const c of [a, b]) await teachTopic(c, WELCOME);
   const helloA = await talkTo(ctx, a, CAPTAIN, { side: 0 });
   const helloB = await talkTo(ctx, b, CAPTAIN, { side: Math.PI });
   for (const c of [a, b]) await c.waitFor('JSON.parse(window.omw.state.dialogueLock||"{}").granted === true', STEP, `${c.name} holds a conversation with the captain`);
-  for (const [c, h] of [[a, helloA], [b, helloB]]) assert.ok(h.topics.includes('duties'), `${c.name}: the captain does not offer "duties" (offered: ${JSON.stringify(h.topics)})`);
+  for (const [c, h] of [[a, helloA], [b, helloB]]) {
+    assert.ok(h.topics.includes(WELCOME), `${c.name}: the captain does not offer "${WELCOME}" (offered: ${JSON.stringify(h.topics)}; greeting INFO ${h.info})`);
+    assert.ok(!h.topics.includes('duties'), `${c.name}: "duties" is offered before the captain named it (offered: ${JSON.stringify(h.topics)})`);
+  }
+  // Both ask about Morrowind (the other's conversation is still open): his answer names "duties".
+  for (const c of [a, b]) {
+    const told = await pickTopic(c, WELCOME);
+    assert.ok(told.topics.includes('duties'), `${c.name}: the captain's "${WELCOME}" answer (INFO ${told.info}) did not teach "duties" (offered: ${JSON.stringify(told.topics)})`);
+  }
   await pickTopic(a, 'duties');
   await a.waitFor(stageExpr(QUEST, 1), STEP, 'A: duties wrote A1_1_FindSpymaster 1');
   await pickTopic(b, 'duties');
