@@ -16,6 +16,7 @@
 // binary plus retail data must exist for the worlds to simulate anything.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -374,15 +375,57 @@ export default async function run(ctx) {
   const providers = await (await fetch(`${gwBase}/auth/providers`)).json();
   assert.equal(providers.allowPasswordLogin, true, 'players may sign in with a password');
   assert.equal(providers.allowRegistration, false, 'sign-ups are closed, as answered');
-  const manifest = await (await fetch(`${gwBase}/mwdata-manifest.json`)).json();
-  for (const [rel, src] of uploads) {
-    const entry = manifest.find((e) => e.p === rel);
-    assert.ok(entry && entry.s === statSync(join(mwdata, src)).size, `the server hands out ${rel} at its real size`);
+  // THE LIBRARY (v2, OT3-216/219, frontdoor mwdataGate): the gateway hands its game files only to
+  // a signed-in account that PROVED it owns the game (the three ESMs, verified by hash through the
+  // locker). To anyone else the paths do not exist -- a 404, not a 403 (s96). The v1 version of
+  // this step fetched the manifest anonymously and died on JSON.parse("not found").
+  const anon = await fetch(`${gwBase}/mwdata-manifest.json`);
+  assert.equal(anon.status, 404, `the library is a 404 to an anonymous caller (${anon.status})`);
+  // A player's sign-in (password, loopback) carries a locker session; prove ownership with the
+  // very ESMs the operator uploaded (their hashes are what this server accepts: the vanilla
+  // manifest is generated from its own copies at boot), as the launcher's locker wizard does.
+  const pw = await fetch(`${gwBase}/auth/password`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(OWNER) });
+  const pwBody = await pw.json().catch(() => ({}));
+  assert.equal(pw.status, 200, `the owner signs in as a player with the password (${pw.status}: ${JSON.stringify(pwBody)})`);
+  assert.ok(pwBody.locker, 'a password sign-in carries a locker session');
+  const lockerApi = async (method, path, body) => {
+    const r = await fetch(gwBase + path, { method, headers: { authorization: `Bearer ${pwBody.locker}`, 'content-type': 'application/json' }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+    return { status: r.status, body: await r.json().catch(() => null) };
+  };
+  const withLocker = { authorization: `Bearer ${pwBody.locker}` };
+  const noProof = await fetch(`${gwBase}/mwdata-manifest.json`, { headers: withLocker });
+  assert.equal(noProof.status, 404, `signed in without ownership proof the library is still a 404 (${noProof.status})`);
+  const esms = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((n) => [n, realName(n)]);
+  if (esms.some(([, src]) => !src)) {
+    ctx.log(`ok: the library fails closed; ownership not provable here (play/mwdata lacks ${esms.filter(([, s]) => !s).map(([n]) => n).join(', ')})`);
+  } else {
+    const files = esms.map(([name, src]) => {
+      const buf = readFileSync(join(mwdata, src));
+      return { name, size: buf.length, sha256: createHash('sha256').update(buf).digest('hex'), buf };
+    });
+    const claim = (f) => ({ name: f.name, size: f.size, sha256: f.sha256 });
+    assert.equal((await lockerApi('POST', '/locker/attest', { files: files.map(claim) })).status, 200, 'the ownership attestation is recorded');
+    for (const f of files) {
+      const auth = await lockerApi('POST', '/locker/authorize-upload', claim(f));
+      assert.equal(auth.body?.ok, true, `${f.name}: upload authorized (${JSON.stringify(auth.body)})`);
+      const put = await fetch(auth.body.url, { method: 'PUT', body: f.buf });
+      assert.ok(put.ok, `${f.name}: the ownership upload landed (${put.status})`);
+      const done = await lockerApi('POST', '/locker/uploaded', claim(f));
+      assert.equal(done.body?.ok, true, `${f.name}: verified by hash (${JSON.stringify(done.body)})`);
+    }
+    assert.equal((await lockerApi('GET', '/locker/needed')).body?.owned, true, 'three verified ESMs make the account an owner');
+    const mres = await fetch(`${gwBase}/mwdata-manifest.json`, { headers: withLocker });
+    assert.equal(mres.status, 200, `an owner gets the library manifest (${mres.status})`);
+    const manifest = await mres.json();
+    for (const [rel, src] of uploads) {
+      const entry = manifest.find((e) => e.p === rel);
+      assert.ok(entry && entry.s === statSync(join(mwdata, src)).size, `the server hands out ${rel} at its real size`);
+    }
+    const head = await fetch(`${gwBase}/mwdata/Morrowind.esm`, { headers: { ...withLocker, range: 'bytes=0-3' } });
+    assert.equal(head.status, 206, 'game files stream by range');
+    assert.equal(Buffer.from(await head.arrayBuffer()).toString('latin1'), 'TES3', 'and the bytes are Morrowind');
   }
-  const head = await fetch(`${gwBase}/mwdata/Morrowind.esm`, { headers: { range: 'bytes=0-3' } });
-  assert.equal(head.status, 206, 'game files stream by range');
-  assert.equal(Buffer.from(await head.arrayBuffer()).toString('latin1'), 'TES3', 'and the bytes are Morrowind');
-  ctx.log('ok: back on the marker, answers loaded, password sign-in on, the game served');
+  ctx.log('ok: restarted, answers loaded, password sign-in on, the library served only to a proven owner');
 
   // ===================================================================== 4. THE HOST
   phase(4, 'the first player: launcher -> password -> handle -> new character -> the world');
