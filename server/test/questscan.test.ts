@@ -306,6 +306,38 @@ test('run classes: every script has exactly one of world/client/both, and the re
   assert.match(t.stdout, /Run classes: world \d+, client \d+, both \d+; reasons: /);
 });
 
+test('both scripts: every place the content still names an unreferenced script is listed (OT3-451 #13)', () => {
+  const t = run([[
+    scpt('orphan', 'Begin Orphan\n; orphan names itself: never a site\nStopScript Orphan\nEnd'),
+    scpt('watched', 'Begin Watched\nDisable\nEnd'),
+    scpt('loner2', 'Begin Loner2\nDisable\nEnd'),
+    scpt('shadower', 'Begin Shadower\nshort Loner2\nset loner2 to 1\nEnd'), acti('s0', 'Shadower'),
+    scpt('keeper', 'Begin Keeper\nif ( ScriptRunning Watched == 1 )\n  StopScript "watched"\nendif\nif (GetScriptRunning, "Orphan")\n  MessageBox "Watched or not"\nendif\nEnd'), acti('k0', 'Keeper'),
+    scpt('drip2', 'Begin Drip2\nif ( GetSoundPlaying "Cave Drip" == 0 )\n  PlayLoopSound3DVP "Cave Drip", 1.0, 1.0\nendif\nEnd'), acti('d0', 'Drip2'),
+    dial('greeting', 0), info({ id: 'g1', result: 'set loner2_count to 1 ; loner2 in a comment\nMessageBox "Loner2"' }),
+  ]]);
+  const c = t.classes;
+  assert.deepEqual([c.watched.run, c.watched.why], ['both', ['unreferenced']]);
+  assert.deepEqual(c.watched.refSites, [
+    { from: 'script:keeper', line: 2, op: 'scriptrunning' },
+    { from: 'script:keeper', line: 3, op: 'stopscript' },
+  ]);
+  assert.deepEqual(c.orphan.refSites, [{ from: 'script:keeper', line: 5, op: 'scriptrunning' }]);
+  // a quoted string naming it is a mention; a word that only contains it, a comment and a
+  // declared local of the same name (Shadower) are not
+  assert.deepEqual(c.loner2.refSites, [{ from: 'info:greeting:g1', line: 2, op: 'mention' }]);
+  assert.equal(c.keeper.refSites, undefined); // world: not a both script
+  assert.equal(c.drip2.refSites, undefined); // both (ambient), named nowhere
+  const b = t.report.bothScripts;
+  assert.equal(b.total, 4);
+  assert.deepEqual(b.byWhy, { ambient: 1, unreferenced: 3 });
+  assert.equal(b.unreferencedWithSites, 3);
+  assert.deepEqual(b.unreferencedSites.watched, { scriptrunning: 1, stopscript: 1 });
+  assert.deepEqual(b.unreferencedSites.loner2, { mention: 1 });
+  assert.match(t.stdout, /Both scripts: 4 \(ambient 1, unreferenced 3\); 3 unreferenced named elsewhere/);
+  assert.match(t.stdout, /unreferenced but named: watched \(scriptrunning 1, stopscript 1;/);
+});
+
 test('the checked-in overrides file parses', async () => {
   const { loadOverrides, DEFAULT_OVERRIDES } = await import(TOOL);
   assert.equal(typeof loadOverrides(DEFAULT_OVERRIDES), 'object');

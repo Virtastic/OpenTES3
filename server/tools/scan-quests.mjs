@@ -14,7 +14,8 @@
 //   story-kills.json     OT3-164: per actor, the quest stages that are reached through its death
 //                        (actor -> [{quest, index, source}]); the server licenses a character to
 //                        hurt a protected story actor only while on such a quest and below the stage
-//   phase-scan-report.json  StartScript accounting, cycles, unresolved targets, run-class counts
+//   phase-scan-report.json  StartScript accounting, cycles, unresolved targets, run-class counts,
+//                        the both-class scripts' reference sites (OT3-451 bothScripts)
 //
 // Attribution. A script body (an INFO result or an SCPT text) is split into blocks: the top
 // level and each if/elseif/else body. An effect belongs to
@@ -620,6 +621,67 @@ function classifyScripts(db, classes, overrides, analysis) {
   return { counts, reasons, ...(changed.length ? { overrideTextChanged: changed } : {}) };
 }
 
+/*
+ * OT3-451 (mwscript #13): WHERE THE "BOTH" SCRIPTS ARE NAMED. A both-class script runs on every
+ * engine. For `unreferenced` that rests on the scanner seeing nothing that runs it; this lists
+ * every place the content still names it, so a reference the classifier does not count shows up:
+ *   stopscript     StopScript <id>  (something expects it to be running)
+ *   scriptrunning  ScriptRunning / GetScriptRunning <id>  (something tests whether it runs)
+ *   mention        any other statement or dialogue result naming it (a word or a quoted string)
+ * A script's own text never counts, nor a declared local of the same name. Each both entry in script-classes.json gets `refSites`
+ * [{ from, line, op }] (at most 10, `refSitesTotal` past that); the report gets `bothScripts`:
+ * the counts per why, the unreferenced ids with sites, and per id the site count by op. The
+ * soak (OT3-440) checks the rest at run time: the sim peer counts the causer-less runs of every
+ * script and the server files the unreferenced ones under census `unreferenced_ran`.
+ */
+export function bothReferenceSites(db, classes) {
+  const both = new Set(Object.keys(classes).filter((id) => classes[id].run === 'both'));
+  const sites = new Map(); // id -> [{ from, line, op }]
+  const scanText = (from, text, self) => {
+    // A declared local of the same name (vanilla's `short noFlee` beside the NoFlee script) is not the script.
+    const locals = new Set([...text.matchAll(/^\s*(?:short|long|float)\s+([A-Za-z0-9_]+)/gim)].map((m) => m[1].toLowerCase()));
+    text.split(/\r?\n/).forEach((raw, ln) => {
+      const line = stripComment(raw).trim();
+      if (!line || /^begin\b/i.test(line)) return;
+      const arrow = line.match(/^("([^"]*)"|[^\s"]+?)\s*->\s*(.*)$/);
+      const ws = words((arrow ? arrow[3] : line).replace(/[()]/g, ' ')).map((w) => w.toLowerCase());
+      const head = ws[0] === 'if' || ws[0] === 'elseif' || ws[0] === 'while' ? ws[1] : ws[0];
+      const op = head === 'stopscript' ? 'stopscript' : head === 'scriptrunning' || head === 'getscriptrunning' ? 'scriptrunning' : 'mention';
+      const seen = new Set();
+      for (let i = 0; i < ws.length; i++) {
+        const w = ws[i];
+        if (w === self || seen.has(w) || !both.has(w) || locals.has(w)) continue;
+        seen.add(w);
+        // `if ( ScriptRunning X == 1 )` names X right after the function; other words are mentions.
+        const named = op !== 'mention' && ws[i - 1] === head;
+        (sites.get(w) ?? sites.set(w, []).get(w)).push({ from, line: ln + 1, op: named ? op : 'mention' });
+      }
+    });
+  };
+  for (const [id, text] of db.scripts) scanText(`script:${id}`, text, id);
+  for (const dial of db.dials.values()) {
+    for (const info of dial.infos.values()) if (info.result) scanText(`info:${dial.id}:${info.id}`, info.result, undefined);
+  }
+  const byWhy = {}, ids = {};
+  let withSites = 0;
+  for (const id of [...both].sort()) {
+    const e = classes[id];
+    const why = e.why.includes('override') ? 'override' : e.why[0];
+    byWhy[why] = (byWhy[why] ?? 0) + 1;
+    const list = sites.get(id) ?? [];
+    if (list.length) {
+      e.refSites = list.slice(0, 10);
+      if (list.length > 10) e.refSitesTotal = list.length;
+    }
+    if (why !== 'unreferenced' || !list.length) continue;
+    withSites++;
+    const ops = {};
+    for (const s of list) ops[s.op] = (ops[s.op] ?? 0) + 1;
+    ids[id] = ops;
+  }
+  return { total: both.size, byWhy, unreferencedWithSites: withSites, unreferencedSites: ids };
+}
+
 /** Scan a load order; returns the five tables and a report. */
 export function scan(files, opts = {}) {
   const db = load(files);
@@ -668,6 +730,7 @@ export function scan(files, opts = {}) {
   const analysis = new Map();
   for (const [id, text] of db.scripts) analysis.set(id, analyzeScript(text, globalNames));
   report.scriptRun = classifyScripts(db, classes, loadOverrides(opts.overrides === undefined ? DEFAULT_OVERRIDES : opts.overrides), analysis);
+  report.bothScripts = bothReferenceSites(db, classes); // OT3-451 (mwscript #13)
 
   // Transitive effects of a started script: [{ op, ref, args, via: [...], line, self }].
   // An implicit-target effect of a script started as `x->StartScript S` acts on x; one started by
@@ -1144,6 +1207,9 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   console.log(`StartScript: ${r.startScriptCalls} calls, ${r.startScriptTargets} targets, ${r.resolved} resolved, ${r.unresolved.length} unresolved, ${r.cycles.length} cycles`);
   const sr = r.scriptRun;
   console.log(`Run classes: ${Object.entries(sr.counts).map(([k, v]) => `${k} ${v}`).join(', ')}; reasons: ${Object.entries(sr.reasons).sort().map(([k, v]) => `${k} ${v}`).join(', ')}`);
+  const bsr = r.bothScripts;
+  console.log(`Both scripts: ${bsr.total} (${Object.entries(bsr.byWhy).sort().map(([k, v]) => `${k} ${v}`).join(', ')}); ${bsr.unreferencedWithSites} unreferenced named elsewhere`);
+  for (const [id, ops] of Object.entries(bsr.unreferencedSites)) console.log(`  unreferenced but named: ${id} (${Object.entries(ops).map(([k, v]) => `${k} ${v}`).join(', ')}; refSites in script-classes.json)`);
   const re = r.refEffects;
   console.log(`Ref effects (${re.definition}): ${re.total} (${re.character} on the player); ${Object.entries(re.byOp).map(([k, v]) => `${k} ${v}`).join(', ')}`);
   console.log(`Phase-relevant refs: ${re.phaseRefs} in ${re.phaseCells} cells; refs/cell max ${re.refsPerCell.max} (${re.refsPerCell.maxCell}), p95 ${re.refsPerCell.p95}, median ${re.refsPerCell.median}`);
