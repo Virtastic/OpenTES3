@@ -214,6 +214,19 @@ reviveProtectSec = 3
 # (server poses; generous so lag never refuses an honest player). 0 = no facing check. Looking
 # away during a hold never cancels it.
 reviveFacingDeg = 75
+# OT3-647: THE PLAYER'S OWN WAY OUT (server/src/core/stuck.ts). true = a player types /stuck (or
+# presses Stuck? in the page's menu), holds still for stuckChannelSec, and is moved back to the
+# nearest landing that character has already stood on: where they came into the cell they are in,
+# else the outdoor side of the last door they used, else respawn's places (the last temple town,
+# respawnCellKey above, the nearest visited shrine). Refused in character creation, while downed,
+# jailed, in a duel, in a conversation or in a fight (hit, or attacked/cast, within [presence]
+# recentCombatSec); walking, a fight or being hurt during the hold cancels it. One use per
+# character per stuckCooldownMin (a move inside the same cell costs 60 s). Every move is an
+# admin_audit row (cmd "stuck") and counted (omwmp_stuck_total). false = staff only (/send,
+# /unstick).
+stuck = true
+stuckChannelSec = 10
+stuckCooldownMin = 15
 
 [presence]
 # OT3-278: PRESENT BUT NOT LOOKING (server/src/core/busy.ts). A player in any engine window or

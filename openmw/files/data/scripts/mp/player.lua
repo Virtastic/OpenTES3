@@ -1016,6 +1016,7 @@ local PAGE_COMMANDS = { vis = true, leaving = true, chatx = true,
     pause = true, profile = true, social = true, uimode = true, where = true, plates = true,
     downed = true, revive = true, -- OT3-294
     touch = true, -- OT3-296: on-screen controls; only what the keys do (touch.lua)
+    stuck = true, -- OT3-647: the player's own /stuck
     hud = true } -- OT3-296: party frame and compass in the engine GUI (partyui.lua)
 
 -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
@@ -1035,6 +1036,9 @@ local function dispatch(cmd)
     -- OT3-294: the overlay's give-up hold (timed on the page, 2 s) and its Help button.
     local touchArg = cmd:match('^touch:(.*)$') -- OT3-296
     if touchArg then touchState.command(touchArg); return end
+    -- OT3-647: /stuck in chat, or Social > Settings > Stuck?. Only the ask: the server refuses or
+    -- times the hold, moves us (AdminTeleport) and says what happened on the server channel.
+    if cmd == 'stuck' then pcall(function() mp.sendEvent('StuckRequest', {}) end); return end
     if cmd == 'downed:giveup' then downedState.giveUp(); return end
     if cmd == 'downed:help' then downedState.callHelp(); return end
     -- OT3-294: Settings > Revive: hold (default) or toggle, persisted by the page.

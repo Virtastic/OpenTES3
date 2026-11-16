@@ -5181,7 +5181,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     <div class="r2"><span class="clab" id="omw-clab">[World]</span>
       <input class="wto" id="omw-wto" list="omw-wto-list" aria-label="Whisper to" placeholder="Name" autocomplete="off" style="display:none"><datalist id="omw-wto-list"></datalist>
       <input class="tx" id="omw-tx" maxlength="1024" aria-label="Chat message" placeholder="Type a message…"></div>
-    <div class="hint">Enter send &middot; Tab channel &middot; /r reply &middot; Esc close<br>Chat, including whispers and party chat, is logged and kept for moderation (14 days by default).</div>
+    <div class="hint">Enter send &middot; Tab channel &middot; /r reply &middot; /stuck if trapped &middot; Esc close<br>Chat, including whispers and party chat, is logged and kept for moderation (14 days by default).</div>
   </div></div>
 <div id="omw-social" role="dialog" aria-modal="true" aria-labelledby="omw-social-title" class="mw"><div class="panel">
   <div class="hd">
@@ -5965,8 +5965,16 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     return { to: to, text: (m[1]||'').trim() };
   }
   /*END REPLY*/
+  /*STUCK*/
+  // OT3-647: "/stuck" is the player's own way out (wedged in a wall, fallen under the world,
+  // trapped behind a door). The server has no slash commands: the page turns the line into the
+  // 'stuck' command (player.lua sends StuckRequest) and the server answers on the server channel.
+  // The same command is behind Social > Settings > Stuck?.
+  function omwStuckLine(line){ return /^\/(?:stuck|unstuck|unstick)\s*$/i.test(line); }
+  /*END STUCK*/
   function sendChat(){
     var t = tx.value.trim(); if (!t){ closeChat(); return; }
+    if (omwStuckLine(t)){ cmd('stuck'); tx.value = ''; return; } // never a chat line
     var rp = omwReply(t, chatLines());
     if (rp){
       // The reply target becomes the whisper channel's, so the next line goes to them too.
@@ -6523,6 +6531,17 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       });
       dnSettingsRow(sec); // OT3-294: revive hold / toggle
       tcSettingsRow(sec); // OT3-296: touch controls
+      // OT3-647: the way out for a character wedged in a wall, under the world or behind a door.
+      var stRow = el('div','setrow');
+      stRow.appendChild(el('div','setlbl','Stuck?'));
+      var stBtn = el('button','btn','I am stuck');
+      stBtn.setAttribute('data-t','stuck');
+      stBtn.onclick = function(){ cmd('stuck'); setStatus('Asked. Close this and hold still: the answer is in chat.'); };
+      stRow.appendChild(stBtn);
+      sec.appendChild(stRow);
+      sec.appendChild(el('div','note','Wedged in a wall, fallen under the world or trapped behind a door?'
+        + ' Hold still for a few seconds and you are moved back to a safe place you have already stood.'
+        + ' Not in a fight, and only once in a while. Typing /stuck in chat does the same.'));
 
       // PRIVACY: who can see where you are. The server enforces it on every path that could
       // disclose a location or deliver an invite; this is just the switch. It used to live

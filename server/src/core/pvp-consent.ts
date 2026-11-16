@@ -66,6 +66,12 @@ export class PvpConsent {
     return undefined;
   }
 
+  /** OT3-647: in a duel that is still running (/stuck is refused: no leaving a fight you agreed to). */
+  inDuel(id: number): boolean {
+    const duel = this.duels.get(id);
+    return duel !== undefined && this.d.now() < duel.until;
+  }
+
   /** OT3-525: everything consent() reads about `id` besides the two cells (the Arena): the duel
    *  partner and whether it is still running now, and the flag. pvp-pairs.ts re-asks a player's
    *  pairs when this changes, so it must change whenever consent() could answer differently. */

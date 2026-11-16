@@ -15831,6 +15831,42 @@ do
   end
 end
 
+-- ============================== OT3-647: /stuck is a page command that only asks the server
+print('OT3-647 -- /stuck: the page command survives a release bake and sends StuckRequest')
+do
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  check('stuck is a page command (survives release)',
+    (pl:match('local PAGE_COMMANDS = (%b{})') or ''):find('stuck = true', 1, true) ~= nil)
+  local at = pl:find("\n    if cmd == 'stuck' then ", 1, true)
+  local gate = pl:find("if not TEST_HOOKS and not PAGE_COMMANDS[cmd:match('^[^:]*')] then return end", 1, true)
+  check('dispatch() answers it after the release gate', at ~= nil and gate ~= nil and gate < at)
+  -- A release bake blanks every @testhook block (strip-testhooks.awk): the line must sit outside them.
+  local inHook, pos = false, 1
+  while at do
+    local b, e = pl:find('%-%- @testhook (%a+)', pos)
+    if not b or b > at then break end
+    inHook = pl:sub(b, e):find('begin', 1, true) ~= nil
+    pos = e + 1
+  end
+  check('...and outside the @testhook blocks a release bake blanks', at ~= nil and not inHook)
+  -- The line itself, run against a stub transport.
+  local line = at and pl:match('([^\n]*)', at + 1) or ''
+  local mk = (loadstring or load)('return function(cmd, mp)\n' .. line .. '\nreturn "next"\nend')
+  local run = mk and mk()
+  check('the dispatch line compiles on its own', type(run) == 'function')
+  if type(run) == 'function' then
+    local sent = {}
+    local stub = { sendEvent = function(n, b) sent[#sent + 1] = { n = n, b = b } end }
+    local r = run('stuck', stub)
+    check('stuck sends StuckRequest {} and nothing else, then stops',
+      r == nil and #sent == 1 and sent[1].n == 'StuckRequest' and type(sent[1].b) == 'table' and next(sent[1].b) == nil)
+    sent = {}
+    check('no other command sends it', run('stuck:now', stub) == 'next' and run('chatx:say::/stuck', stub) == 'next' and #sent == 0)
+    check('a closed transport does not take the frame handler down',
+      pcall(run, 'stuck', { sendEvent = function() error('closed') end }))
+  end
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

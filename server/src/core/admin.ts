@@ -1651,7 +1651,8 @@ function looksLikeIp(s: string): boolean {
   return /^(?=.*\.)[0-9.]+$/.test(s) || /^(?=.*[.:])[0-9a-fA-F:.]+$/.test(s);
 }
 
-function sendTeleport(player: Player, cellKey: string, pose: { x: number; y: number; z: number }): void {
+/** A move the server orders, live (staff /tp /tpto /send; OT3-647: the player's own /stuck). */
+export function sendTeleport(player: Player, cellKey: string, pose: { x: number; y: number; z: number }): void {
   // OT3-278 (F2): the server ordered this move: connection.ts takes a same-cell jump that lands here.
   player.serverMove = { cellKey, x: pose.x, y: pose.y, z: pose.z, at: Date.now() };
   player.peer.sendEvent('AdminTeleport', { cellKey, x: pose.x, y: pose.y, z: pose.z });

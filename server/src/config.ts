@@ -417,6 +417,10 @@ export interface Config {
     reviveProtectSec?: number;
     /** Half-angle (degrees) of the cone a reviver must face the body within at ReviveStart; 0 = off. */
     reviveFacingDeg?: number;
+    // OT3-647: the player's own /stuck (core/stuck.ts). false = staff only, as before.
+    stuck?: boolean;
+    stuckChannelSec?: number;
+    stuckCooldownMin?: number;
   };
   engine: {
     enforce: 'warn' | 'refuse' | 'off';
@@ -793,6 +797,20 @@ function parseDowned(t: Tree) {
     reviveHpFraction: ranged('reviveHpFraction', 0.25, 0, 1, true),
     reviveProtectSec: ranged('reviveProtectSec', 3, 0, 60),
     reviveFacingDeg: ranged('reviveFacingDeg', 75, 0, 180),
+  };
+}
+
+/** OT3-647: the player's /stuck in [rules]. */
+function parseStuck(t: Tree) {
+  const ranged = (key: string, dflt: number, hi: number): number => {
+    const v = (t['rules'] as Tree | undefined)?.[key];
+    if (v === undefined) return dflt;
+    return typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= hi ? v : fail(`[rules].${key}`, `a number >= 0 and <= ${hi}`);
+  };
+  return {
+    stuck: optBool(t, 'rules', 'stuck', true),
+    stuckChannelSec: ranged('stuckChannelSec', 10, 120),
+    stuckCooldownMin: ranged('stuckCooldownMin', 15, 1440),
   };
 }
 
@@ -1189,6 +1207,7 @@ function validate(t: Tree): Config {
       playerCollision: optEnum(t, 'rules', 'playerCollision', ['on', 'off'] as const, 'off'),
       partyCredit: optEnum(t, 'rules', 'partyCredit', ['adjacent', 'any'] as const, 'adjacent'),
       ...parseDowned(t),
+      ...parseStuck(t),
     },
     presence: parsePresence(t),
     social: parseSocial(t),

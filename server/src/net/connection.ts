@@ -89,7 +89,7 @@ export function noteTestBuildRefused(ip: string, now = Date.now()): void {
 // OT3-90/105: events only a player at the keyboard sends (no timer or regen sends these), so
 // they count as presence for party credit alongside PlayerInput (Player.lastActivityAt).
 const USER_ACTIVITY_EVENTS = new Set([
-  'UiBusy', 'DialogueLock', 'TopicsLearned', 'ContainerOpen', 'ContainerOpRequest', 'ObjectTakeRequest', 'ChatSend',
+  'UiBusy', 'DialogueLock', 'TopicsLearned', 'ContainerOpen', 'ContainerOpRequest', 'ObjectTakeRequest', 'ChatSend', 'StuckRequest',
 ]);
 // OT3-278: item handling refused while downed. ObjectSpawnRequest (script PlaceItem shares it)
 // and BarterDone (the close of a barter the down itself closed) are counted only.
@@ -135,6 +135,7 @@ import { handleAvatarEffectsBatch, handleAvatarItemStatesBatch, handleAvatarSkil
 import type { WorldState } from '../core/worldstate';
 import type { Combat } from '../core/combat';
 import type { Downed } from '../core/downed';
+import { noteArrival, type Stuck } from '../core/stuck';
 import type { Quests } from '../core/quests';
 import type { WorldM7 } from '../core/m7';
 import type { Admin } from '../core/admin';
@@ -269,6 +270,7 @@ export interface ServerCtx {
   pvpConsent?: PvpConsent; // OT3-163
   busy?: BusyFlags; // OT3-105
   downed?: Downed; // OT3-294
+  stuck?: Stuck; // OT3-647
   combatLinger?: CombatLinger; // OT3-278
   peerQuarantine?: PeerQuarantine; // OT3-278
   peerGuard?: PeerGuard; // OT3-391
@@ -860,6 +862,7 @@ export class Connection implements Peer {
       this.ctx.trades?.end(this.player, 'left');
       this.ctx.pvpConsent?.end(this.player);
       this.ctx.busy?.forget(this.player);
+      this.ctx.stuck?.forget(this.player);
       // OT3-278: hurt by the peer in the last few seconds = the body stays a while (combatlinger.ts).
       const linger = !superseded && (this.ctx.combatLinger?.begin(this.player) ?? false);
       this.ctx.roster.remove(this.player, linger);
@@ -1245,6 +1248,7 @@ export class Connection implements Peer {
     if (this.ctx.pvpConsent?.handleEvent(this.player, name, value)) return; // OT3-163
     if (!this.isSystem && this.ctx.busy?.handleEvent(this.player, name, value)) return; // OT3-105
     if (!this.isSystem && this.ctx.downed?.handleEvent(this.player, name, value)) return; // OT3-294
+    if (!this.isSystem && this.ctx.stuck?.handleEvent(this.player, name, value)) return; // OT3-647
     if (this.ctx.social.handleEvent(this.player, name, value)) return; // Phase C family
     if (this.ctx.quests.handleEvent(this.player, name, value)) return; // M6 family
     if (this.ctx.combat.handleEvent(this.player, name, value)) return; // M5 family
@@ -2052,6 +2056,9 @@ export class Connection implements Peer {
     if (oldCell !== cellKey && !this.isSystem) this.ctx.quests.sendPersonalDispositions(player, cellKey); // OT3-155
     const prev = player.pose;
     if (oldCell !== cellKey) this.noteShrine(player, oldCell, cellKey, prev, x, y, z);
+    // OT3-647: the landings /stuck may put this character back on (core/stuck.ts).
+    const door = this.isSystem || player.bot ? undefined : noteArrival(player, oldCell, cellKey, prev, x, y, z);
+    if (door) this.ctx.players.update(player.charId, (doc) => { doc.lastDoor = door; });
     if (oldCell !== cellKey && oldCell !== undefined) this.ctx.trades?.end(player, 'moved');
     player.pose = {
       x, y, z,

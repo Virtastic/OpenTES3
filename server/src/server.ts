@@ -61,7 +61,8 @@ import { StoryLicenceRows } from './core/storylicence';
 import { PvpConsent } from './core/pvp-consent';
 import { BusyFlags } from './core/busy';
 import { Downed, discardDownedFile } from './core/downed';
-import { respawnDowned } from './plugins/builtin/respawn';
+import { Stuck } from './core/stuck';
+import { respawnDowned, nearestShrine } from './plugins/builtin/respawn';
 import { Titles } from './core/titles';
 import { HelperRewards } from './core/helperrewards';
 import { GOLD_ID, hintGold, wealthSummary, type GoldSource } from './core/economy';
@@ -85,7 +86,7 @@ import { Roster, type Player } from './core/players';
 import { ContentGate, EngineGate } from './core/manifest';
 import type { ChatContext } from './core/chat';
 import { Moderation, reportView } from './core/moderation';
-import { Admin, ADMIN_COMMANDS, dashboardRank, operatorRank } from './core/admin';
+import { Admin, ADMIN_COMMANDS, dashboardRank, operatorRank, sendTeleport } from './core/admin';
 import { ResumeStore } from './core/resume';
 import { broadcastChat, makeChatFilter, replayWindow, noviceEligible, type ChatMessageBody } from './core/chat';
 import { HookBus, TICK_MS } from './plugins/loader';
@@ -503,6 +504,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     broadcast: (text) => broadcastChat(roster, { channel: 'server', text }),
     restart: (reason) => { log('warn', 'server.restart_requested', { reason }); process.kill(process.pid, 'SIGTERM'); },
   });
+  const adminAudit = new AdminAudit(opts.dataDir);
   const admin = new Admin({
     get facts() { return factAdmin; },
     get questEffects() { return questEffects; },
@@ -557,7 +559,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       config.server.motd = text; // plugins and Welcome read config.server.motd
     },
     allow: (actor, cmd) => hooks.adminCommand({ id: actor.id, name: actor.name, rank: actor.rank }, cmd),
-    audit: new AdminAudit(opts.dataDir),
+    audit: adminAudit,
     logins, // OT3-186
     schedule, // OT3-190
     restore: (charKey, at) => { // OT3-184
@@ -1706,6 +1708,41 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   });
   world.tradeLock = (p, id) => trades.lockedFor(p, id);
 
+  // OT3-647: the player's own /stuck (core/stuck.ts): a held-still channel, then the staff /send
+  // move to a landing this character has already stood on.
+  const stuck = new Stuck({
+    enabled: config.rules.stuck !== false,
+    channelMs: (config.rules.stuckChannelSec ?? 10) * 1000,
+    cooldownMs: (config.rules.stuckCooldownMin ?? 15) * 60_000,
+  }, {
+    now: () => Date.now(),
+    byId: (id) => roster.get(id),
+    inCombat: (p) => busy.inCombat(p.id),
+    downed: (p) => downed?.isDowned(p.id) ?? false,
+    jailed: (p) => m7.isJailed(p.id),
+    inDuel: (p) => pvpConsent.inDuel(p.id),
+    talking: (p) => quests.talkingOrJustTalked(p.id),
+    savedDoor: (p) => playerStore.getCached(p.charId)?.lastDoor,
+    // Respawn's own places, in respawn's order (plugins/builtin/respawn.ts respawnNow).
+    fallbacks: (p) => {
+      const town = playerStore.getCached(p.charId)?.settlement;
+      const r = config.rules;
+      const shrine = nearestShrine(api, p.id, p.cellKey !== undefined && p.pose ? { cellKey: p.cellKey, x: p.pose.x, y: p.pose.y } : undefined);
+      return [
+        ...(town ? [{ via: `settlement:${town.name}`, at: { cellKey: town.cellKey, x: town.x, y: town.y, z: town.z } }] : []),
+        ...(r.respawnCellKey !== '' ? [{ via: 'respawn_point', at: { cellKey: r.respawnCellKey, x: r.respawnX, y: r.respawnY, z: r.respawnZ } }] : []),
+        ...(shrine ? [{ via: 'shrine', at: shrine }] : []),
+      ];
+    },
+    dry: (at) => { const w = contentTable.cellWater; return w ? w.dry(at) : at; }, // OT3-534
+    tell: serverWhisper,
+    move: (p, at) => sendTeleport(p, at.cellKey, at),
+    audit: (row) => adminAudit.write(row),
+    count: (result) => metrics.stuck.inc({ result }),
+  });
+  const stuckTick = setInterval(() => stuck.sweep(), 1_000);
+  stuckTick.unref?.();
+
   const contentGate = new ContentGate(config.content.enforce);
   // Approved cosmetic mods (meshes/textures) may differ between players; record-bearing
 
@@ -1735,6 +1772,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     pvpConsent,
     busy,
     downed, // OT3-294
+    stuck, // OT3-647
     combatLinger, // OT3-278
     peerQuarantine, // OT3-278
     peerGuard, // OT3-391
@@ -4131,6 +4169,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       clearInterval(pluginTick);
       if (relayTimer) clearInterval(relayTimer); // OT3-503
       clearInterval(itemSourceTick);
+      clearInterval(stuckTick);
       clearInterval(econTick);
       for (const u of econUnhooks) u();
       econStats.close();

@@ -335,6 +335,9 @@ export interface PlayerDoc {
   // them back: on the doorstep outside when they came in from outdoors, else where they
   // arrived inside. Respawn prefers it over the nearest shrine.
   settlement?: { name: string; cellKey: string; x: number; y: number; z: number };
+  // OT3-647: the outdoor side of the last door this character used (core/stuck.ts): where
+  // /stuck puts them when the session has no nearer landing of its own.
+  lastDoor?: { cellKey: string; x: number; y: number; z: number };
   // OT3-199/201: once-per-character reward keys already paid (daily contracts, festival gifts).
   // Most recent last, capped (MAX_CLAIMS): a dropped old key is a day or a year long gone.
   claims?: string[];

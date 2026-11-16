@@ -1003,6 +1003,30 @@ go to the audience only (never global, OT3-176). The death penalty (`onPlayerRes
 the OT3-175 weakening apply on a real respawn only, never on going down or a revive. Down
 counts live in memory only.
 
+### The player's own /stuck (OT3-647, `[rules] stuck = true`)
+
+Client -> server (event tier): `StuckRequest {}` — "I am stuck" (the page's `/stuck` and
+Social > Settings > Stuck?). There is no reply event: the server answers on the `server` chat
+channel and, when it moves the player, with `AdminTeleport` (the client moves and reports the
+landing with `PlayerCellChange`, which the same-cell jump check takes as a server-ordered move).
+
+- Refused at once: off; in character creation; downed; jailed; in a duel; in combat (hit, or
+  attacked/cast, within `[presence] recentCombatSec`; any health drop counts); in a conversation
+  (an arrest is one); inside the cooldown (the answer says how long is left); nowhere known to go.
+- Otherwise a channel of `stuckChannelSec` (default 10) starts. The server's own pose of the player
+  must stay within 96 units horizontally (a fall is not a walk) in the same cell, and none of the
+  refusals above may turn true; else it is cancelled and costs nothing.
+- The move goes to the first of these that is not within 256 units of where they stand: where
+  they came into the cell they are in (a door, travel, a spell or a respawn landing; not a walk
+  across an exterior border, not the saved position of a join); the outdoor side of the last door
+  they used (kept in the character doc as `lastDoor`); respawn's order (the last temple town,
+  `respawnCellKey`, the nearest visited shrine). A point under an interior's water moves to that
+  cell's dry landing or is skipped; a chargen cell is never a destination.
+- Cooldown per character: `stuckCooldownMin` (default 15); a move inside the same cell costs 60 s.
+- Each move writes one `admin_audit` row (`cmd = "stuck"`, the actor is the player, fields
+  `via`, `from`, `to`), a `stuck.moved` log line, and `omwmp_stuck_total{result}` counts every
+  outcome (`started`, `moved`, `refused_<why>`, `cancelled_<why>`).
+
 ## Quest layer (M6)
 
 The milestone that makes retail co-op actually co-op: shared journal, vanilla script state,

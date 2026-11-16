@@ -183,6 +183,12 @@ export interface Player {
   // attribution in server.ts onPlayerDeath, when fresh).
   lastHitBy?: { id: number; name: string; at: number };
   lastOutside?: { x: number; y: number; cellKey?: string; z?: number };
+  // OT3-647 (/stuck, core/stuck.ts noteArrival): where this character entered the cell it is in,
+  // when that was a landing the content placed (a door, travel, a spell, a respawn; not a walk
+  // across an exterior border, not the saved position of a join), and the outdoor side of the
+  // last door it used (doc.lastDoor keeps that one across a relog).
+  arrival?: { cellKey: string; x: number; y: number; z: number };
+  lastDoor?: { cellKey: string; x: number; y: number; z: number };
   // OT3-177: a trade swap rewrote this character's doc; their inventory declarations are held
   // until the client says it applied it (trade.ts), so a stale one cannot undo the swap.
   tradeHoldUntil?: number;
