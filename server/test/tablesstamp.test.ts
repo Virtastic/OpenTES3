@@ -108,6 +108,7 @@ test('build-tables.sh: default list = the masters only (a stray plugin is ignore
   assert.deepEqual(s?.content.map((c) => c.name), ['Morrowind.esm']);
   assert.equal(s?.content[0]?.size, readFileSync(join(d, 'Morrowind.esm')).length);
   assert.ok(s?.tables?.['content-table.json'] && s.tables['phase-refs.json']);
+  assert.deepEqual(JSON.parse(readFileSync(join(out, 'cell-water.json'), 'utf8')), { water: {}, arrivals: {} }, 'OT3-534: written, empty for dry content');
   assert.deepEqual(JSON.parse(readFileSync(join(out, 'phase-load-order.json'), 'utf8')), ['Morrowind.esm']);
 });
 

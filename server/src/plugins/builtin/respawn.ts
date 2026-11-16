@@ -91,15 +91,20 @@ export function respawnNow(api: PluginApi, player: PluginPlayer) {
   // with full health they drown again on the next breath, and again (backlog 485: six
   // deaths in three minutes). An exterior's water surface is z = 0 everywhere in Morrowind,
   // so a where-you-fell below it comes back at the surface of the same spot: breath
-  // restored, able to swim for the shore. Interiors keep their own water levels, which the
-  // server does not know; the operator's configured point is untouched.
+  // restored, able to swim for the shore. Interiors keep their own water levels (OT3-534: the
+  // cell water table, api.dryPoint): a settlement, shrine or where-you-fell under an interior's
+  // water moves to the nearest dry arrival point of that cell (a door's landing), or gives way
+  // to the next choice when the cell has none. The operator's configured point is untouched.
+  const dry = <P extends { cellKey: string; x: number; y: number; z: number }>(p: P | undefined): P | undefined =>
+    p && api.dryPoint ? api.dryPoint(p) : p;
   const town = api.settlementOf?.(player.id); // ahead of even the configured point
-  const settlement = town ? { cellKey: town.cellKey, x: town.x, y: town.y, z: town.z } : undefined;
-  const shrine = configured || settlement ? undefined : nearestShrine(api, player.id, whereTheyFell);
+  const settlement = dry(town ? { cellKey: town.cellKey, x: town.x, y: town.y, z: town.z } : undefined);
+  const shrine = configured || settlement ? undefined : dry(nearestShrine(api, player.id, whereTheyFell));
   const surfaced = whereTheyFell && !configured && !settlement && !shrine && /^-?\d+,-?\d+$/.test(whereTheyFell.cellKey) && whereTheyFell.z < 0
     ? { ...whereTheyFell, z: 32 }
     : undefined;
-  const dest = settlement ?? configured ?? shrine ?? surfaced ?? whereTheyFell;
+  const fellDry = dry(whereTheyFell);
+  const dest = settlement ?? configured ?? shrine ?? surfaced ?? fellDry ?? whereTheyFell;
   if (!dest) {
     // No configured point, and no pose yet (died before ever moving). Nothing to send
     // — the client keeps its own position rather than being teleported into the void.
@@ -114,6 +119,8 @@ export function respawnNow(api: PluginApi, player: PluginPlayer) {
   api.log('info', 'respawn.sent', {
     id: player.id, cellKey: dest.cellKey,
     via: settlement ? `settlement:${town!.name}` : configured ? 'configured' : shrine ? 'shrine' : surfaced ? 'surfaced' : 'where_they_fell', weakened: weak,
+    ...(town && !settlement ? { skipped: 'settlement_underwater' } : {}),
+    ...(whereTheyFell && dest === whereTheyFell && !fellDry ? { underwater: true } : {}),
   });
 }
 

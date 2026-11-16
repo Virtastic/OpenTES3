@@ -28,6 +28,7 @@ import { join } from 'node:path';
 import { log } from '../log';
 import { buildEffectTables, type EffectTables } from '../phase/effectcheck';
 import { remapRefKey } from '../proto/ref';
+import { CellWater } from './cellwater';
 import { DoorLinks } from './doorlinks';
 import { checkSchema, checkStamp, describeProblem, readStamp, type StampProblem, type TablesStamp } from './tables';
 
@@ -655,6 +656,7 @@ export class ContentTable {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_story_kills', { error: String(err) });
       }
       table.doorLinks = DoorLinks.load(phaseDir); // OT3-388: optional; absent = the link check judges nothing
+      table.cellWater = CellWater.load(phaseDir); // OT3-534: optional; absent = every interior is taken as dry
       // OT3-282: the script-class table, shipped to every engine at join ([sharing] scriptClasses).
       try {
         table.setScriptClasses(JSON.parse(await readFile(join(phaseDir, 'script-classes.json'), 'utf8')) as Record<string, { run?: unknown }>);
@@ -760,6 +762,8 @@ export class ContentTable {
 
   /** OT3-388: door-links.json (undefined = none: no interior entry is judged). */
   doorLinks: DoorLinks | undefined = undefined;
+  /** OT3-534: cell-water.json (undefined = none: every interior is taken as dry). */
+  cellWater: CellWater | undefined = undefined;
   /** OT3-278 (tables): the CONTENT_TABLE_SECTIONS keys the loaded doc lacks. */
   missingSections: string[] = [];
   /** OT3-278 (tables): the set's tables-stamp.json (undefined = unstamped or no set). */

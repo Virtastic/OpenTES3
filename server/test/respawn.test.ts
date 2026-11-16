@@ -97,7 +97,8 @@ test('a configured point is honoured on real content too', () => {
 // A drowning fell UNDER the water: put back on the seabed with full health it drowns again on
 // the next breath (backlog 485: six deaths in three minutes). An exterior's water is at z = 0,
 // so where-you-fell below it comes back at the surface of the same spot. An interior's water
-// level is unknown to the server: there, where you fell stays where you fell.
+// level is in the cell water table (OT3-534, cellwater.test.ts); WITHOUT that table (this fake
+// api has no dryPoint), where you fell indoors stays where you fell.
 test('no configured point, drowned outside: back at the surface of the same spot', () => {
   const seabed = { cellKey: '-3,-9', x: -19264, y: -72128, z: -1135 };
   const { api, events, logs } = fakeApi({ respawnCellKey: '', positions: { 1: seabed } });

@@ -173,6 +173,7 @@ import { parseRefKey, objRefToJs, type ObjRef } from '../proto/ref';
 import { HARNESS_PASSWORD } from '../auth/harness';
 import { metrics } from '../metrics';
 import { refusals } from '../core/refusals';
+import type { CellWater } from '../core/cellwater';
 import type { DoorLinks } from '../core/doorlinks';
 import sameCellDoorTable from '../core/same-cell-doors.json';
 
@@ -208,6 +209,8 @@ export interface ServerCtx {
   simReady?(cellKey?: string): boolean;
   /** OT3-388: the door link table (door-links.json); absent = no interior entry is judged. */
   doorLinks?(): DoorLinks | undefined;
+  /** OT3-534: interior water levels (cell-water.json); absent = every interior is taken as dry. */
+  cellWater?(): CellWater | undefined;
   /** OT3-278: nothing simulates the world and nothing is coming back imminently: the SHUTDOWN
    *  detail to refuse a joiner with (undefined = admit), and the rate-limited refusal log. */
   simHealth?: { refusal(cellKey?: string): string | undefined; noteRefused(ip: string): void };
@@ -390,18 +393,23 @@ export class Connection implements Peer {
       player.lastOutside = { x: prev.x, y: prev.y, cellKey: oldCell, z: prev.z };
     }
     if (this.isSystem || player.bot) return;
+    const water = this.ctx.cellWater?.();
     const town = EXTERIOR_CELL.test(cellKey) ? undefined : settlementOf(cellKey);
     if (town) {
       // Outside the door they used, when they just came in from outdoors; else inside.
       const o = oldCell !== undefined && EXTERIOR_CELL.test(oldCell) ? player.lastOutside : undefined;
+      // OT3-534: an arrival under the cell's water (an interior door or ?start= landing below
+      // it) is moved to the cell's nearest dry door landing; with none, the last town stands.
       const at = o?.cellKey !== undefined && o.z !== undefined
         ? { name: town, cellKey: o.cellKey, x: o.x, y: o.y, z: o.z }
-        : { name: town, cellKey, x, y, z };
-      this.ctx.players.update(player.charId, (doc) => { doc.settlement = at; });
+        : water ? water.dry({ name: town, cellKey, x, y, z }) : { name: town, cellKey, x, y, z };
+      if (at) this.ctx.players.update(player.charId, (doc) => { doc.settlement = at; });
     }
     if (!SHRINE_CELL.test(cellKey)) return;
     const out = player.lastOutside;
-    const at = { cellKey, x, y, z, ...(out ? { ex: out.x, ey: out.y } : {}) };
+    const inside = water ? water.dry({ cellKey, x, y, z }) : { cellKey, x, y, z };
+    if (!inside) return;
+    const at = { ...inside, ...(out ? { ex: out.x, ey: out.y } : {}) };
     this.ctx.players.update(player.charId, (doc) => {
       doc.shrines = [...(doc.shrines ?? []).filter((s) => s.cellKey !== cellKey), at].slice(-MAX_SHRINES);
     });

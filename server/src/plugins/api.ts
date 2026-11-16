@@ -58,6 +58,9 @@ export interface PluginApi {
   shrinesOf?(playerId: number): { shrines: { cellKey: string; x: number; y: number; z: number; ex?: number; ey?: number }[]; outside?: { x: number; y: number } };
   /** OT3-174: the character's base health, when their stats are known. */
   maxHealthOf?(playerId: number): number | undefined;
+  /** OT3-534: `p` when it is not under its interior's water; else the nearest dry arrival point
+   *  in the same cell; else undefined (nowhere dry there). Without the cell water table: `p`. */
+  dryPoint?<P extends { cellKey: string; x: number; y: number; z: number }>(p: P): P | undefined;
   /** The last temple town this character entered a building of, and where to respawn. */
   settlementOf?(playerId: number): { name: string; cellKey: string; x: number; y: number; z: number } | undefined;
   /** OT3-199: the character's rank in a faction (lowercase id, e.g. 'fighters guild'), or

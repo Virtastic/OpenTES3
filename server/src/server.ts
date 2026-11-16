@@ -657,6 +657,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         .filter((m): m is Player => m !== undefined && m.inWorld)
         .map((m) => m.id);
     },
+    dryPoint: (p) => { const w = contentTable.cellWater; return w ? w.dry(p) : p; }, // OT3-534
     settlementOf: (playerId) => {
       const p = roster.get(playerId);
       return p ? playerStore.getCached(p.charId)?.settlement : undefined;
@@ -2775,6 +2776,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // Is the cell's region being SIMULATED? A cell with no cellKey yet belongs to the default
   // region. One region's peer dying leaves the others ready (OT3-205).
   ctx.doorLinks = () => contentTable.doorLinks; // OT3-388
+  ctx.cellWater = () => contentTable.cellWater; // OT3-534
   ctx.simReady = (cellKey) => {
     const now = regionHasPeer(cellKey === undefined ? regionMap.defaultId : regionMap.regionOf(cellKey));
     if (now) peerSeen = true;
