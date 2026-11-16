@@ -13902,6 +13902,12 @@ do
   level = 5; tick()
   c = crimes()
   check('a stale shout tags nothing', c[#c].bounty == 5 and c[#c].kind == nil)
+  -- a pickpocket keeps its kind (the server shouts for either)
+  e.advance(10); t = t + 10
+  q.noteThiefShout(e.now(), 'pickpocket')
+  level = 30; tick()
+  c = crimes()
+  check('a witnessed pickpocket tags its raise pickpocket', c[#c].bounty == 30 and c[#c].kind == 'pickpocket')
   package.loaded['scripts.mp.quests'] = nil
 
   -- the peer: MP_CrimeShout -> the nearest live NPC near the avatar says 'thief'
@@ -13956,8 +13962,16 @@ do
   env.advance(5)
   actors.noteVoice({ actor = near, file = 'vo/thief.mp3', text = 'Thief!', rec = 'thief' })
   check('a thief line nobody asked for is not relayed', #says() == 1)
+  -- the witness picking its fight has just rolled an 'attack': the asked-for shout still goes
+  env.advance(5)
+  actors.noteVoice({ actor = near, file = 'vo/attack.mp3', text = 'Die!', rec = 'attack' })
+  actors.handlers.MP_CrimeShout({ byId = 9, cellKey = '3,4', kind = 'theft' })
+  actors.noteVoice({ actor = near, file = 'vo/thief.mp3', text = 'Thief!', rec = 'thief' })
+  local s2 = says()
+  check('an asked-for shout is not held back by the combat voice gap', #s2 == 3 and s2[3].about == 9, tostring(#s2))
+  local nSaid = #said
   actors.handlers.MP_CrimeShout({ byId = 4, cellKey = '3,4', kind = 'theft' })
-  check('no avatar here for that player: nobody shouts', #said == 1)
+  check('no avatar here for that player: nobody shouts', #said == nSaid)
   package.loaded['scripts.mp.quests'] = nil
   package.loaded['scripts.mp.actors'] = nil
 
@@ -13967,10 +13981,17 @@ do
   check('the thief\'s own client skips a relayed shout about itself',
     src:find('local own = deps and deps.ownIdFn and data.about == deps.ownIdFn()', 1, true) ~= nil
     and src:find('if own then return end', 1, true) ~= nil)
-  check('the client hears its own witness shout and tells quests.lua',
-    plsrc:find("if rec == 'thief' and not mp.isSystem() then", 1, true) ~= nil
-    and plsrc:find("core.sendGlobalEvent('mpThiefShout', {})", 1, true) ~= nil
-    and gl:find('pcall(quests.noteThiefShout, core.getRealTime())', 1, true) ~= nil)
+  -- The tag comes from the engine's witnessed-theft note, not the witness's voice line: say()
+  -- skips an NPC already speaking (in the harness browser, whose audio never starts, any NPC
+  -- that ever greeted), and s525's raise went untagged.
+  local avsrc = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+  local cpp = io.open('./openmw/apps/openmw/mwmechanics/mechanicsmanagerimp.cpp'):read('*a')
+  check('the engine notes a witnessed theft and avatars.lua hands it to quests.lua at once',
+    cpp:find('note.mKind = "theftseen";', 1, true) ~= nil
+    and avsrc:find("if n.kind == 'theftseen' then", 1, true) ~= nil
+    and avsrc:find('pcall(quests.noteThiefShout, now, n.recordId)', 1, true) ~= nil
+    and plsrc:find("rec == 'thief' and not mp.isSystem()", 1, true) == nil
+    and gl:find('mpThiefShout', 1, true) == nil)
 end
 
 print('OT3-451 #13: the sim peer reports its causer-less script runs per id (the OT3-440 census)')

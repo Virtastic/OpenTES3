@@ -1002,7 +1002,11 @@ local function scriptNotesTick()
     local fx, now = objects.scriptfx, core.getRealTime()
     if ok and notes then
         for _, n in ipairs(notes) do
-            if not (fx and fx.take(n, now)) then queueNote(n) end
+            if n.kind == 'theftseen' then
+                -- OT3-510: our theft had a witness (mechanicsmanagerimp commitCrime). Never
+                -- queued behind the meter: it tags the bounty raise within quests.lua's window.
+                if not mp.isSystem() then pcall(quests.noteThiefShout, now, n.recordId) end
+            elseif not (fx and fx.take(n, now)) then queueNote(n) end
         end
     end
     -- OT3-451 (#13): after the notes are queued, and guarded: the frame's notes are already taken

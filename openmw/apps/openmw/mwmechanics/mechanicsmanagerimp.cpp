@@ -1278,6 +1278,19 @@ namespace MWMechanics
             }
         }
 
+        // OT3-510: a theft or pickpocket a witness saw on this client: its witnesses complained
+        // ("Thief!" above), and quests.lua tags the bounty raise it makes so the server has the
+        // peer's copy of a witness shout it for everyone else near. Said here, not read back
+        // from the voice: say() skips an NPC already speaking (a greeting just started, or any
+        // line in a browser whose audio never started), and the raise lost its tag with it.
+        if (crimeSeen && (type == OT_Theft || type == OT_Pickpocket) && player == getPlayer() && MWMP::isClient())
+        {
+            MWMP::ScriptNote note;
+            note.mKind = "theftseen";
+            note.mRecordId = type == OT_Theft ? "theft" : "pickpocket";
+            MWMP::recordScriptNote(std::move(note));
+        }
+
         if (crimeSeen)
             reportCrime(player, victim, type, factionId, arg);
         else if (murderHeardOutsidePhase)

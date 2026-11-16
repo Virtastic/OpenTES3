@@ -1918,13 +1918,9 @@ local script = {
             -- @testhook end
             if not (type(data) == 'table' and data.type == 'voice') then return end
             local rec = type(data.recordId) == 'string' and data.recordId:lower() or ''
-            -- OT3-510: OUR witness shouted "Thief!" (commitCrime, theft or pickpocket: judged
-            -- here). quests.lua tags the bounty raise it comes with, and the server has the
-            -- peer's copy of a witness shout it for everyone else near.
-            if rec == 'thief' and not mp.isSystem() then
-                core.sendGlobalEvent('mpThiefShout', {})
-                return
-            end
+            -- OT3-510: our OWN witness's "Thief!" is not read here: the engine notes the
+            -- witnessed theft itself ('theftseen', avatars.lua), since say() skips a witness
+            -- already speaking and the raise went untagged.
             if not mp.isSystem() then return end
             -- 'thief': a witness the peer told to shout at an avatar (actors.lua MP_CrimeShout)
             if rec ~= 'attack' and rec ~= 'hit' and rec ~= 'flee' and rec ~= 'thief' then return end

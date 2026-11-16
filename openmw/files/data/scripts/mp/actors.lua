@@ -1482,8 +1482,11 @@ function actors.noteVoice(d)
         pendingThief[key] = nil
         if not (p and now - p.at <= THIEF_PENDING_S) then return end
         about = p.about
+        print(string.format('[mp] thief shout: %s says it about #%s', tostring(obj.recordId), tostring(about)))
     end
-    if voiceAt[key] and now - voiceAt[key] < VOICE_GAP_S then return end
+    -- The gap is for the AI's own rolls; the shout the server asked for is already one per
+    -- raise, and the witness picking its fight with the thief has just rolled an 'attack'.
+    if about == nil and voiceAt[key] and now - voiceAt[key] < VOICE_GAP_S then return end
     voiceAt[key] = now
     local body = withAddr({ cellKey = cellKey, epoch = held[cellKey].epoch, file = d.file,
         text = type(d.text) == 'string' and d.text or nil, voice = true, about = about }, obj)
@@ -1498,9 +1501,15 @@ end
 actors.handlers.MP_CrimeShout = function(data)
     if not (mp.isSystem() and type(data) == 'table' and type(data.byId) == 'number') then return end
     local thief = deps and deps.playerObjOf and deps.playerObjOf(data.byId) or nil
-    if not (thief and thief:isValid()) then return end
+    if not (thief and thief:isValid()) then
+        print('[mp] thief shout for #' .. tostring(data.byId) .. ': no avatar here')
+        return
+    end
     local cellKey = actors.cellKeyOfObj(thief)
-    if not (cellKey and held[cellKey]) then return end
+    if not (cellKey and held[cellKey]) then
+        print('[mp] thief shout for #' .. tostring(data.byId) .. ': cell ' .. tostring(cellKey) .. ' not held here')
+        return
+    end
     local now = core.getRealTime()
     for k, p in pairs(pendingThief) do if now - p.at > THIEF_PENDING_S then pendingThief[k] = nil end end
     local radius = tonumber(core.getGMST('fAlarmRadius')) or 2000
@@ -1513,7 +1522,11 @@ actors.handlers.MP_CrimeShout = function(data)
         end)
         if ok and d and d <= radius and (not bestD or d < bestD) then best, bestD = obj, d end
     end
-    if not best then return end
+    if not best then
+        print('[mp] thief shout for #' .. tostring(data.byId) .. ': no live NPC within ' .. tostring(radius) .. ' u')
+        return
+    end
+    print(string.format('[mp] thief shout for #%s: %s at %.0f u', tostring(data.byId), tostring(best.recordId), bestD))
     pendingThief[refKeyOf(best)] = { about = data.byId, at = now }
     pcall(mp.say, best, 'thief')
 end

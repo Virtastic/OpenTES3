@@ -436,15 +436,17 @@ local function diffFactions()
     factionsSeeded = true
 end
 
--- OT3-510: "THIEF!" OUT LOUD. Our engine's witness shouted at our theft (player.lua
--- DialogueResponse 'thief'); the raise that theft made is tagged kind 'theft', and the server has
--- the peer's copy of a witness shout it for everyone else near. The shout and the raise land in
--- either order (the voice event reaches this global script a frame or two after the engine
--- raised the bounty, and the raise is polled once a second), so whichever comes second does it:
+-- OT3-510: "THIEF!" OUT LOUD. A witness saw our theft or pickpocket (the engine's 'theftseen'
+-- script note from commitCrime, avatars.lua; not the witness's voice line: say() skips an NPC
+-- already speaking, and in a browser whose audio never started every NPC that ever spoke stays
+-- "speaking"); the raise that crime made is tagged with its kind, and the server has the peer's
+-- copy of a witness shout it for everyone else near. The note and the raise land in either
+-- order (the raise is polled once a second), so whichever comes second does it:
 -- a raise sent untagged is re-sent at the same figure with the tag (base = that figure, so the
 -- server reads no change). The server shouts once per raise and only with one behind it.
 local THIEF_TAG_S = 2
-local thiefHeardAt = nil -- a shout not yet matched with a raise
+local thiefHeardAt = nil -- a witnessed theft not yet matched with a raise
+local thiefKind = 'theft' -- ...and its kind: 'theft' | 'pickpocket'
 local lastRaise = nil -- { at, level, tagged }: the newest raise we sent
 
 local function diffCrime()
@@ -458,7 +460,7 @@ local function diffCrime()
     if not first then
         local now = core.getRealTime()
         local kind = nil
-        if raised and thiefHeardAt and now - thiefHeardAt <= THIEF_TAG_S then kind = 'theft' end
+        if raised and thiefHeardAt and now - thiefHeardAt <= THIEF_TAG_S then kind = thiefKind end
         if raised then thiefHeardAt = nil; lastRaise = { at = now, level = level, tagged = kind ~= nil } end
         -- crime-law F7: `base`, the server total we last applied, so a claim that crosses a
         -- peer-reported raise in flight is read relative to it, not as a drop.
@@ -466,14 +468,15 @@ local function diffCrime()
     end
 end
 
-function quests.noteThiefShout(now)
+function quests.noteThiefShout(now, kind)
+    kind = kind == 'pickpocket' and 'pickpocket' or 'theft'
     local r = lastRaise
     if r and not r.tagged and now - r.at <= THIEF_TAG_S and bounty == r.level then
         r.tagged = true
-        outbox.send('CrimeUpdate', { bounty = r.level, base = r.level, kind = 'theft' })
+        outbox.send('CrimeUpdate', { bounty = r.level, base = r.level, kind = kind })
         return
     end
-    thiefHeardAt = now
+    thiefHeardAt, thiefKind = now, kind
 end
 -- The newest server statement of our own bounty (echo, restore, PlayerCrime total).
 function quests.noteServerBounty(n)
