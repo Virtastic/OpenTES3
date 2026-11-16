@@ -104,14 +104,18 @@ export default async function run(ctx) {
   const [na, nb] = await Promise.all([npcsOf(a), npcsOf(b)]);
   const npc = na.find((r) => nb.includes(r));
   assert.ok(npc, 'no NPC both clients see');
-  const stockOf = async (c) => Object.values(JSON.parse(await c.eval('window.omw.state.containerItems||"{}"')))
-    .find((s) => Object.keys(s).some((id) => !id.startsWith('gold_') && s[id] > 0));
+  // The merchant's stock is the container that APPEARS when the barter window opens: step 1 left
+  // the barrel's state in containerItems too, and "the first container with items" picked the
+  // barrel's shirt ("barter:buy: common_shirt_05 is not in the stock", bake-9 sweep).
+  const keysOf = async (c) => Object.keys(JSON.parse(await c.eval('window.omw.state.containerItems||"{}"')));
   for (const c of [a, b]) {
+    const had = await keysOf(c);
     await c.cmd(`barter:open:${npc}`);
     await c.waitFor('(window.omw.state.barterGold||"") !== ""', STEP, `${c.name} opened a barter window`);
-    await c.waitFor('Object.keys(JSON.parse(window.omw.state.containerItems||"{}")).length > 0', STEP,
+    await c.waitFor(`Object.keys(JSON.parse(window.omw.state.containerItems||"{}")).some(function (k) { return ${JSON.stringify(had)}.indexOf(k) < 0; })`, STEP,
       `${c.name}: the merchant's stock never got a state (the holder's seed)`);
-    const stock = await stockOf(c);
+    const all = JSON.parse(await c.eval('window.omw.state.containerItems||"{}"'));
+    const stock = all[Object.keys(all).find((k) => !had.includes(k))];
     const ware = stock && Object.keys(stock).find((id) => !id.startsWith('gold_') && stock[id] > 0);
     if (!ware) { ctx.log(`SKIP: "${npc}" has nothing to sell`); return; }
     const before = await count(c, ware);
