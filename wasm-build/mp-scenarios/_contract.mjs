@@ -30,7 +30,7 @@
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL } from './_phase.mjs';
 import { STEP, countOf, docByGlobal, factionOf, give, hasExpr, pick, relogFresh } from './_journey.mjs';
-import { choose, goodbye, pickTopic, stageExpr, stageOf, talkTo } from './_dialogue.mjs';
+import { choose, goodbye, pickTopic, stageExpr, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 
 export const MARK = 'FreedSlavesCounter'; // a story global no faction contract reads: tells the stored records apart
 
@@ -38,18 +38,26 @@ export const joined = async (c, faction) => { const f = await factionOf(c, facti
 export const seam = (ctx, c, what) => ctx.log(`SEAM (${c.name}): ${what}`);
 
 /** A conversation with `npc`, then `steps` in order. `{ topic }` asks about a topic; when the
- *  NPC does not offer it (the keyword in an earlier line was not taught), the topic is taught
- *  with the learntopic: hook and that is logged. `{ choice }` answers the open menu by value.
- *  Leaves the conversation open; returns the last report. */
+ *  NPC does not offer it (no earlier line taught the keyword: a ?start= character has heard
+ *  nothing), the conversation is closed, the topic is taught to the ENGINE with the topic: hook
+ *  (teachTopic: learntopic: only feeds the topic sync and never reached the window, s457) and
+ *  the conversation reopened, since the window reads its topic list when it opens; that is
+ *  logged. `{ choice }` answers the open menu by value. Leaves the conversation open when
+ *  keepOpen; returns the last report. */
 export async function converse(ctx, c, npc, steps, { side = 0, keepOpen = false } = {}) {
-  let r = await talkTo(ctx, c, npc, { side });
-  await c.waitFor('JSON.parse(window.omw.state.dialogueLock||"{}").granted === true', STEP, `${c.name} was not granted a conversation with ${npc}`);
+  const open = async () => {
+    const r = await talkTo(ctx, c, npc, { side });
+    await c.waitFor('JSON.parse(window.omw.state.dialogueLock||"{}").granted === true', STEP, `${c.name} was not granted a conversation with ${npc}`);
+    return r;
+  };
+  let r = await open();
   for (const s of steps) {
     if (s.topic) {
       if (!(r.topics ?? []).includes(s.topic)) {
-        ctx.log(`  (${c.name}: ${npc} does not offer "${s.topic}" (offered ${JSON.stringify(r.topics)}): taught with learntopic:)`);
-        await c.cmd(`learntopic:${s.topic}`);
-        await ctx.sleep(1_000);
+        ctx.log(`  (${c.name}: ${npc} does not offer "${s.topic}" (offered ${JSON.stringify(r.topics)}): taught with topic: and the conversation reopened)`);
+        await goodbye(c);
+        await teachTopic(c, s.topic);
+        r = await open();
       }
       r = await pickTopic(c, s.topic, { expectInfo: s.expectInfo ?? null });
     } else if (s.choice !== undefined) {

@@ -13,7 +13,7 @@
 //   hand: "muck" (journal >= 10: menu 1/2), choice 1 = INFO 29192195712933023503 (muck > 4):
 //         Journal HT_Muck 100, five muck leave, menu 3/4; choice 3 = INFO 11014158491572615962.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: the rank requirements (else faction: hook, WARN);
-// "chores" teaches "muck" (else learntopic:, logged).
+// "chores" teaches "muck" (else topic:, logged).
 // RETAIL DATA + managed peer + TEST_HOOKS. Unrun at commit time.
 import { handOver, run as contract } from './_contract.mjs';
 

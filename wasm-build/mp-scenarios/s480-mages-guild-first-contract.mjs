@@ -16,8 +16,8 @@
 //         Journal MG_BCShrooms 100, removes one of each, adds p_restore_health_c 4.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: a ?start= character meets the Mages Guild rank-0
 // requirements (else the join falls back to the faction: hook, logged as WARN); Ajira's
-// "duties" line teaches "mushrooms" (else learntopic:, logged).
-// RETAIL DATA + managed peer + TEST_HOOKS (bot:, give:, learntopic:, faction:). Unrun at commit time.
+// "duties" line teaches "mushrooms" (else topic:, logged).
+// RETAIL DATA + managed peer + TEST_HOOKS (bot:, give:, topic:, faction:). Unrun at commit time.
 import { handOver, run as contract } from './_contract.mjs';
 
 export const managedPeer = true;

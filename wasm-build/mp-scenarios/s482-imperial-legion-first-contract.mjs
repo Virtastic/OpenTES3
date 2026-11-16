@@ -11,7 +11,7 @@
 //   hand: "land deed" (deed held, no axe: menu 1/3), choice 1 = INFO 28477173912627218819:
 //         Journal IL_WidowLand 100, the deed leaves the pack, "imperial broadsword" arrives.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: the rank-0 requirements (else faction: hook, WARN);
-// "orders" teaches "land deed" (else learntopic:, logged).
+// "orders" teaches "land deed" (else topic:, logged).
 // RETAIL DATA + managed peer + TEST_HOOKS. Unrun at commit time.
 import { handOver, run as contract } from './_contract.mjs';
 

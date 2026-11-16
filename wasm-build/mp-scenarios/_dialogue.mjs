@@ -79,6 +79,18 @@ export async function talkTo(ctx, c, npc, opts = {}) {
   return r;
 }
 
+/** TEACH A TOPIC TO THE ENGINE, as a line that names it would (the topic: hook:
+ *  types.Player.addTopic -> DialogueManager::addTopic, the engine's known-topic set). An NPC
+ *  offers a topic only when the character knows it AND the NPC has a response for it.
+ *  NOT learntopic: -- that one only marks the topic for the topic SYNC's diff
+ *  (quests.testLearnTopic, the s73 seam); the engine never learns it, so no NPC offers it
+ *  (s455, s457: "not-offered" with the topic missing from the list).
+ *  The dialogue window builds its list when it opens and after each answer, so teach BEFORE
+ *  talkTo (or reopen the conversation: _contract.mjs converse). The command is acknowledged
+ *  once player.lua ran it, so the topic is known when this resolves; an id with no DIAL record
+ *  prints "[mp] addTopic ... failed". */
+export const teachTopic = (c, topic) => c.cmd(`topic:${topic}`);
+
 /** The topic ids the NPC offers this character now (lower case). */
 export const topicsOf = async (c) => (await bot(c, 'topics')).topics;
 

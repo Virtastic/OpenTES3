@@ -7,7 +7,7 @@
 //   join: Nileno Dorvayn, "join house hlaalu": the menu INFO 1585629843039518751
 //         (RankRequirement 3) offers 1/3; choice 1 = INFO 1733911399141146687 PCJoinFaction "Hlaalu".
 //   take: "alchemical formulas": INFO 1959269981540221952 (PC faction Hlaalu) Journal HH_IndEsp1 10
-//         (taught with learntopic: when no line of hers taught it, logged).
+//         (taught with topic: when no line of hers taught it, logged).
 //   work: bk_auranefrernis1 (SEAM: given with give:, not taken from Aurane Frernis in Vivec).
 //   hand: "alchemical formulas" (journal >= 10: menu 1/2), choice 1 = INFO 26010153641561725387
 //         (holds bk_auranefrernis1): Journal HH_IndEsp1 100 (the result does not take the book).

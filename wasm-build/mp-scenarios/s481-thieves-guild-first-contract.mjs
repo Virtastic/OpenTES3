@@ -13,7 +13,7 @@
 //         14032238021023711406: Journal TG_Diamonds 100, the diamond leaves the pack,
 //         P_Invisibility_E 1 arrives.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: the rank-0 requirements (else faction: hook, WARN);
-// "jobs" teaches "diamond" (else learntopic:, logged).
+// "jobs" teaches "diamond" (else topic:, logged).
 // RETAIL DATA + managed peer + TEST_HOOKS. Unrun at commit time.
 import { handOver, run as contract } from './_contract.mjs';
 

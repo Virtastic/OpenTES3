@@ -20,7 +20,7 @@
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: the rank-0 requirements (else faction: hook, WARN);
 // Bulfim's script runs for the player who cured him (where the engine runs it: OT3-279);
 // Journal 99 with no entry does not stop the result script.
-// RETAIL DATA + managed peer + TEST_HOOKS (bot:, mwscript:, quest:, learntopic:). Unrun at commit time.
+// RETAIL DATA + managed peer + TEST_HOOKS (bot:, mwscript:, quest:, topic:). Unrun at commit time.
 import { STEP } from './_journey.mjs';
 import { stageExpr } from './_dialogue.mjs';
 import { converse, run as contract, scriptMove, seam } from './_contract.mjs';
