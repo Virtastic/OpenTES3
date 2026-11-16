@@ -899,10 +899,15 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     // A REAL key press via CDP (trusted browser input, identical to a physical key): the only
     // honest way to test key-driven UI (T chat / O social) — synthetic KeyboardEvents are
     // untrusted and some paths ignore them. `def` e.g. { key:'t', code:'KeyT', keyCode:84 }.
+    // CDP's Input.dispatchKeyEvent refuses a multi-character `text` ("Invalid 'text' parameter",
+    // s99 in sweep 4): a named key (Enter, Tab, F5, Escape) must not send its NAME as text. Text is
+    // the character the key types: def.text when given, the key itself when it is one character,
+    // a carriage return for Enter, nothing otherwise.
+    const keyText = (def) => def.text !== undefined ? def.text : (String(def.key ?? '').length === 1 ? def.key : (def.key === 'Enter' ? '\r' : undefined));
     handle.key = async (def) => {
       const base = { key: def.key, code: def.code,
         windowsVirtualKeyCode: def.keyCode, nativeVirtualKeyCode: def.keyCode };
-      await bsend('Input.dispatchKeyEvent', { type: 'keyDown', text: def.text ?? def.key, ...base }, sessionId);
+      await bsend('Input.dispatchKeyEvent', { type: 'keyDown', ...(keyText(def) !== undefined ? { text: keyText(def) } : {}), ...base }, sessionId);
       await bsend('Input.dispatchKeyEvent', { type: 'keyUp', ...base }, sessionId);
     };
     // A REAL key HELD (W to walk, a strafe, sneak): keyDown, the hold, keyUp -- what a player's
@@ -911,7 +916,7 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     // cap) -- a hold timed off the server, not off a client that may run at 0.3 fps.
     handle.keyHold = async (def, ms, opts = {}) => {
       const base = { key: def.key, code: def.code, windowsVirtualKeyCode: def.keyCode, nativeVirtualKeyCode: def.keyCode };
-      await bsend('Input.dispatchKeyEvent', { type: 'keyDown', text: def.text ?? def.key, ...base }, sessionId);
+      await bsend('Input.dispatchKeyEvent', { type: 'keyDown', ...(keyText(def) !== undefined ? { text: keyText(def) } : {}), ...base }, sessionId);
       if (typeof opts.until === 'function') {
         const end = Date.now() + ms;
         while (Date.now() < end && !(await opts.until())) await new Promise((r) => setTimeout(r, 100));
