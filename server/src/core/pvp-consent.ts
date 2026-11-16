@@ -64,6 +64,14 @@ export class PvpConsent {
     return undefined;
   }
 
+  /** OT3-525: everything consent() reads about `id` besides the two cells (the Arena): the duel
+   *  partner and whether it is still running now, and the flag. pvp-pairs.ts re-asks a player's
+   *  pairs when this changes, so it must change whenever consent() could answer differently. */
+  stateKey(id: number): string {
+    const duel = this.duels.get(id);
+    return `${this.flagged.has(id) ? 'f' : ''}${duel ? `d${duel.with}${this.d.now() < duel.until ? '+' : '-'}` : ''}`;
+  }
+
   /** Idempotent: the pvp builtin calls it on PlayerDeath, respawn again when it resurrects. */
   diedInDuel(id: number): boolean {
     const now = this.d.now();

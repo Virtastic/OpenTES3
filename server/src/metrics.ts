@@ -352,6 +352,7 @@ export const metrics = {
   // budget: msgs | bytes | login (these disconnect) | move_shed | actor_shed (these drop the
   // frame and keep the session — see Connection.onMessage).
   outboxEvents: reg(new Counter('omwmp_outbox_events_total', 'OT3-278: stamped one-shot events, by verdict (apply, dup = replay of an applied one, gap = seqs skipped).', ['verdict'])),
+  pvpPairsDrift: reg(new Counter('omwmp_pvp_pairs_drift_total', 'OT3-525: PvpPairs answers the slow reconcile found out of step with the kept table (an input the change keys missed); 0 is healthy.', [])),
   rateLimited: reg(new Counter('omwmp_rate_limited_total', 'Rate-limit trips, by which budget ran out.', ['budget'])),
   avatarItemLayoutSkipped: reg(new Counter('omwmp_avatar_item_layout_skipped_total', 'Peer item-state buckets left out because the avatar held a different count than the doc (backlog 507).', [])),
 

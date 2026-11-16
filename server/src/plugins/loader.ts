@@ -109,6 +109,11 @@ export class HookBus {
   tick(nowMs: number): void {
     this.all('onTick', (p) => p.onTick?.(this.api, nowMs));
   }
+  /** OT3-525: the loaded plugins that answer `hook`, in order (pvp-pairs.ts keeps its table
+   *  incrementally only when the builtin pvp is the one answering onPlayerHit). */
+  answering(hook: keyof Plugin): string[] {
+    return this.plugins.filter((p) => typeof p[hook] === 'function').map((p) => p.name);
+  }
   // false = vetoed (player-targeted combat only).
   playerHit(attacker: PluginPlayer, victimId: number, name: string): boolean {
     return this.run('onPlayerHit', (p) => p.onPlayerHit?.(this.api, attacker, victimId, name)) !== false;
