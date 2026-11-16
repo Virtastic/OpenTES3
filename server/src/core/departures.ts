@@ -36,6 +36,9 @@ export const MAX_CHARS = 5_000;          // characters with a ledger (oldest dro
 const LOG_EVERY_MS = 10_000;             // per character
 
 interface Entry { n: number; at: number }
+/** A trade ledger row (core/trade.ts LedgerEntry), as far as rebuild() reads it. */
+export interface TradeRow { id: number; ts: number; reason?: string;
+  a?: { char?: string; gave?: { id: string; n: number }[] }; b?: { char?: string; gave?: { id: string; n: number }[] } }
 interface CharLedger { ids: Map<string, Entry>; lastLogAt: number }
 
 export class Departures {
@@ -57,7 +60,10 @@ export class Departures {
   /** `n` of `id` left `p`'s pack by a server-executed transfer (trade give, drop, put). */
   depart(p: Player, id: string, n: number, now = Date.now()): void {
     if (this.mode === 'off' || p.system === true || !p.charId || !(n > 0)) return;
-    const l = this.ledger(p.charId, true)!;
+    this.departChar(p.charId, id, n, now);
+  }
+  private departChar(charId: string, id: string, n: number, now: number): void {
+    const l = this.ledger(charId, true)!;
     const lid = id.toLowerCase();
     const e = l.ids.get(lid);
     const live = e && now - e.at <= DEPARTURE_MS ? e.n : 0;
@@ -69,7 +75,10 @@ export class Departures {
   /** `n` of `id` came back to `p` by a server-seen transfer: it nets a departure off. */
   arrive(p: Player, id: string, n: number): void {
     if (p.system === true || !p.charId || !(n > 0)) return;
-    const l = this.ledger(p.charId, false);
+    this.arriveChar(p.charId, id, n);
+  }
+  private arriveChar(charId: string, id: string, n: number): void {
+    const l = this.ledger(charId, false);
     const lid = id.toLowerCase();
     const e = l?.ids.get(lid);
     if (!l || !e) return;
@@ -112,7 +121,7 @@ export class Departures {
   // resume tickets and downs (server.ts close), the live entries go to a file at shutdown and the
   // next boot reads it once. Timestamps are wall clock: the downtime counts toward the window.
   // A crash writes nothing (the ledger is then empty, as before).
-  save(path: string, now = Date.now()): number {
+  save(path: string, now = Date.now(), keepEmpty = false): number {
     const rows: [string, [string, number, number][]][] = [];
     let n = 0;
     for (const [c, l] of this.chars) {
@@ -120,8 +129,47 @@ export class Departures {
       for (const [id, e] of l.ids) if (now - e.at <= DEPARTURE_MS && e.n > 0) ids.push([id, e.n, e.at]);
       if (ids.length) { rows.push([c, ids]); n += ids.length; }
     }
-    if (rows.length === 0) { try { unlinkSync(path); } catch { /* none */ } return 0; }
+    // keepEmpty (OT3-673, the server's close): the file itself says "this process closed", so
+    // the next boot does not take a clean stop with nothing outstanding for a crash (rebuild).
+    if (rows.length === 0 && !keepEmpty) { try { unlinkSync(path); } catch { /* none */ } return 0; }
     writeFileSync(path, JSON.stringify({ v: 1, chars: rows }), { mode: 0o600 });
+    return n;
+  }
+
+  // OT3-673: AFTER A CRASH. Nothing above was written (the file is written at close), so the
+  // next process knew of no departure: a giver could declare a traded item back unseen (observe:
+  // not counted; enforce: it landed). The trades themselves are on disk, though: each swap's
+  // ledger row (trades.db) is written with its two docs. With no file from a clean close, the
+  // server replays the rows of the window in order -- what each side gave departs, what it
+  // received arrives, a server charge departs -- and holds the result as if it had never stopped.
+  // Drops and puts are not in that ledger: a redeclare of those across a crash is still unseen
+  // (KNOWN-LIMITS-V2 OT3-557). A character this process already holds entries for is left as it
+  // is (a second server in one process, as in the test suite).
+  rebuild(rows: Iterable<TradeRow>, now = Date.now()): number {
+    if (this.mode === 'off') return 0;
+    const fresh = new Departures();
+    const items = (v: unknown): { id: string; n: number }[] => (Array.isArray(v) ? v : [])
+      .filter((i): i is { id: string; n: number } => typeof i?.id === 'string' && i.id !== '' && Number.isInteger(i?.n) && i.n > 0);
+    const char = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' && !v.startsWith('server:') ? v : undefined);
+    for (const e of rows) {
+      if (!e || !Number.isFinite(e.ts) || now - e.ts > DEPARTURE_MS || e.ts > now + 60_000) continue;
+      const trade = e.id > 0 && e.reason === undefined;
+      const charge = e.id === 0 && typeof e.reason === 'string' && e.reason.startsWith('charge: ');
+      if (!trade && !charge) continue; // a staff restoration, a helper reward, quest loot: no pack lost anything
+      const a = char(e.a?.char), b = char(e.b?.char);
+      for (const [from, gave, to] of [[a, items(e.a?.gave), b], [b, items(e.b?.gave), a]] as const) {
+        if (!from || (charge && from !== a)) continue;
+        for (const i of gave) {
+          fresh.departChar(from, i.id, i.n, e.ts);
+          if (trade && to) fresh.arriveChar(to, i.id, i.n);
+        }
+      }
+    }
+    let n = 0;
+    for (const [c, l] of fresh.chars) {
+      if (this.chars.has(c)) continue;
+      for (const [id, e] of l.ids) { this.departChar(c, id, e.n, e.at); n++; }
+    }
     return n;
   }
 

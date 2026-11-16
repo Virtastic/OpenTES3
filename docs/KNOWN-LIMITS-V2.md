@@ -114,7 +114,7 @@ runs ahead of world.db. What is still memory only, and why that is accepted:
 
 | state | lost on | effect | why accepted |
 |---|---|---|---|
-| resume tickets, downs, departures, refusals, dropped talks | crash only (the files are written at close) | resume falls back to a fresh sign-in; a down comes back as one plain respawn; a redeclare across the crash is not counted; staff lose the recent refusals; a cut talk's disposition is refused | a crash is not player-triggerable; nothing here holds items or gold |
+| resume tickets, downs, departures, refusals, dropped talks | crash only (the files are written at close) | resume falls back to a fresh sign-in; a down comes back as one plain respawn; a redeclare of a dropped or stored item across the crash is not counted (traded items are: the departures of the last hour's trades are rebuilt from trades.db, OT3-673); staff lose the recent refusals; a cut talk's disposition is refused | a crash is not player-triggerable; nothing here holds items or gold |
 | world facts from one-shots (ObjectLock/Trap/Enabled, ModRegion, shared NPC member vars) | crash inside the 45 s cell sweep | a door relocks, a trap or disabled ref comes back, region weather reverts | crash only; no item or gold moves (every item and purse move is journalled) |
 | bounty-board progress, world events | any restart | the board's progress and a running world event reset | both plugins are off by default (ponytails) |
 | social lastSummonAt, PvP flag cooldown, helper/inspect/report rate windows | any restart | the window starts over | a player cannot cause a restart, so it is no exploit |

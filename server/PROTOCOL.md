@@ -1185,6 +1185,13 @@ brings only those ids to the record's count, both ways, and leaves every other i
 next declaration reports it through the normal checks). It no longer grants a "shortfall"
 against a record older than its own pack. A cold boot (a page load) restores as before.
 
+**Credits for what the server wrote itself (OT3-673).** A `PlayerItemAcquired` for items the
+server already put in the record (a container take, a pickup, what a trade's `TradeApply` adds)
+is absorbed, not credited again. Across a session break the same holds by `invSrv`: until a
+session's first accepted `PlayerInventory`, a `PlayerItemAcquired` for an id listed in the
+record's `invSrv` (a replay from the outbox of the session that died) is ignored; the record's
+count stands for those ids.
+
 ## Single sign-on (Phase B)
 
 SSO runs **alongside** account+password, never instead of it (`[auth] allowPasswordLogin`,

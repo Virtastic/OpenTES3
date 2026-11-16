@@ -67,7 +67,7 @@ import { GOLD_ID, hintGold, wealthSummary, type GoldSource } from './core/econom
 import { refusals } from './core/refusals';
 import { EconStats, sqliteEconSource, TICK_MS as ECON_TICK_MS } from './core/econstats';
 import { itemSources } from './core/itemsource';
-import { departures } from './core/departures';
+import { departures, DEPARTURE_MS } from './core/departures';
 import { cureCheck, customEffects } from './core/curecheck';
 import { progressCheck } from './core/progresscheck';
 import { castCheck } from './core/castcheck';
@@ -1078,7 +1078,17 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // OT3-556: the staff flags and recent refusals the previous process held, read once.
   const refusalsFile = join(opts.dataDir, 'refusals.json');
   { const n = refusals.load(refusalsFile); if (n > 0) log('info', 'refusals.restored', { flags: n }); }
-  if (departures.mode !== 'off') { const n = departures.load(departuresFile); if (n > 0) log('info', 'departures.restored', { entries: n }); }
+  if (departures.mode !== 'off') {
+    // OT3-673: no file = the previous process never closed (a crash; or a first boot, where the
+    // trade ledger is empty): the departures of its last hour are rebuilt from the trades on disk.
+    const closedCleanly = existsSync(departuresFile);
+    const n = departures.load(departuresFile);
+    if (n > 0) log('info', 'departures.restored', { entries: n });
+    if (!closedCleanly) {
+      try { const r = departures.rebuild(tradeLedger.after(Date.now() - DEPARTURE_MS)); if (r > 0) log('warn', 'departures.rebuilt_after_crash', { entries: r }); }
+      catch (err) { log('warn', 'departures.rebuild_failed', { error: String(err) }); }
+    }
+  }
   cureCheck.mode = config.limits.cureCheck; // OT3-322
   // OT3-322: what each cause's magic does. A table without effects = causes only. An id the
   // table knows as an item or spell with no effects cures nothing ([]); a custom record (brewed
@@ -4038,7 +4048,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       // OT3-294 follow-up: the same disconnects parked every down; the next process takes them up.
       try { downed?.save(downedFile); } catch (err) { log('warn', 'downed.save_failed', { error: String(err) }); }
       // OT3-547: what left each pack by a server-executed transfer stays outstanding across it.
-      try { if (departures.mode !== 'off') { const n = departures.save(departuresFile); if (n > 0) log('info', 'departures.saved', { entries: n }); } }
+      try { if (departures.mode !== 'off') { const n = departures.save(departuresFile, Date.now(), true); if (n > 0) log('info', 'departures.saved', { entries: n }); } }
       catch (err) { log('warn', 'departures.save_failed', { error: String(err) }); }
       try { const n = refusals.save(refusalsFile); if (n > 0) log('info', 'refusals.saved', { flags: n }); }
       catch (err) { log('warn', 'refusals.save_failed', { error: String(err) }); }

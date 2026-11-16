@@ -304,6 +304,9 @@ export interface Player {
    *  id: the client's own report of the same acquisition (PlayerItemAcquired) is absorbed here
    *  instead of crediting pendingAcquired twice. Cleared with it by each inventory snapshot. */
   serverCredited?: Map<string, number>;
+  /** OT3-673: this session has had an inventory declaration accepted (playerstate.ts
+   *  handleItemAcquired: before it, a credit for an id in doc.invSrv is a replay, not a gain). */
+  invDeclared?: true;
   /** OT3-278 outbox: the highest one-shot seq applied (mirror of the doc's `oseq`); set only for
    *  a client that speaks the outbox, so a sync names it only to clients that can read it. */
   oseqApplied?: number;

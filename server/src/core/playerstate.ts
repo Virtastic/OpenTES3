@@ -1623,6 +1623,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   observeItemRestore(player, ctx.store.getCached(player.charId)?.itemStates, states, before, out); // OT3-322 M1
   const seenRaw = finite(body.get('statesSeen'));
   const statesSeen = seenRaw !== undefined && Number.isInteger(seenRaw) && seenRaw >= 0 ? seenRaw : undefined;
+  player.invDeclared = true; // OT3-673: this session has declared its pack (handleItemAcquired)
   ctx.store.update(player.charId, (doc) => {
     const storedStates = doc.itemStates ?? {};
     doc.inventory = out;
@@ -1701,12 +1702,25 @@ function handleItemAcquired(ctx: StateCtx, player: Player, body: LTable): boolea
   // logout before the next snapshot: a permanent Bound Dagger on relog.
   if (isConjuredBound(id)) return true;
   // OT3-278: what the server already credited into the doc is not credited twice.
-  const pre = player.serverCredited?.get(id) ?? 0;
+  // (OT3-673: a trade's ids are the offer's, lowercase; a report may spell the record its own way.)
+  const sid = player.serverCredited?.has(id) ? id : id.toLowerCase();
+  const pre = player.serverCredited?.get(sid) ?? 0;
   if (pre > 0) {
     const use = Math.min(pre, n);
-    if (pre > use) player.serverCredited!.set(id, pre - use); else player.serverCredited!.delete(id);
+    if (pre > use) player.serverCredited!.set(sid, pre - use); else player.serverCredited!.delete(sid);
     if (n === use) return true;
     return handleItemAcquired(ctx, player, new Map<unknown, unknown>([['id', id], ['n', n - use]]) as LTable);
+  }
+  // OT3-673: THE SAME DOUBLE CREDIT ACROSS A SESSION BREAK. The note above lives in the session;
+  // a report the dead connection swallowed is replayed from the client's outbox into the next
+  // one (after a crash, into a process that never held the note). Until this session's first
+  // accepted declaration, a report for an id the server changed itself since the last one
+  // (doc.invSrv: a trade, a take, a put, written with that change) is not a credit: on a resume
+  // the record's count wins for exactly those ids, both ways (PROTOCOL.md "Warm-resume
+  // inventory"), and the client is setting its pack to it.
+  if (!player.invDeclared && ctx.store.getCached(player.charId)?.invSrv?.includes(id.toLowerCase())) {
+    log('info', 'state.acquired_replay_ignored', { player: player.name, item: id, n, note: 'the server changed this id itself (invSrv); its record stands until the first declaration' });
+    return true;
   }
   const led = (player.pendingAcquired ??= new Map<string, number>());
   // Bounded by the same breadth limit the snapshot uses, so a client cannot grow this map

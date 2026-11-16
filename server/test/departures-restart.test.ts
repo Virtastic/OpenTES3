@@ -62,3 +62,50 @@ test('an empty ledger writes no file and removes a stale one', (t) => {
   assert.equal(new Departures().save(file), 0);
   assert.equal(existsSync(file), false);
 });
+
+// OT3-673: a crash writes no file, so the next process rebuilds the window's departures from the
+// trade ledger (trades.db rows are written with the swap's two docs).
+test('after a crash the departures are rebuilt from the trade ledger rows of the window', () => {
+  const now = 1_000_000_000_000;
+  const rows = [
+    { id: 1, ts: now - DEPARTURE_MS - 1, a: { char: 'c1', gave: [{ id: 'old_item', n: 1 }] }, b: { char: 'c2', gave: [] } }, // outside the window
+    { id: 2, ts: now - 5000, a: { char: 'c1', gave: [{ id: 'Iron Dagger', n: 1 }] }, b: { char: 'c2', gave: [{ id: 'iron longsword', n: 1 }] } },
+    { id: 3, ts: now - 4000, a: { char: 'c2', gave: [{ id: 'iron dagger', n: 1 }] }, b: { char: 'c3', gave: [] } }, // c2 passes it on
+    { id: 4, ts: now - 3000, a: { char: 'c3', gave: [{ id: 'gold_001', n: 300 }] }, b: { char: 'c1', gave: [] } },
+    { id: 5, ts: now - 2500, a: { char: 'c1', gave: [{ id: 'gold_001', n: 100 }] }, b: { char: 'c3', gave: [] } }, // 100 of it goes back
+    { id: 0, ts: now - 2000, reason: 'charge: travel', a: { char: 'c1', gave: [{ id: 'gold_001', n: 40 }] }, b: { char: 'server:travel', gave: [] } },
+    { id: 0, ts: now - 1000, reason: 'restore: ticket 12', a: { char: 'staff', gave: [{ id: 'ebony_shield', n: 1 }] }, b: { char: 'c2', gave: [] } },
+    { id: 0, ts: now - 900, key: 'h:1', a: { char: 'server:helper', gave: [{ id: 'gold_001', n: 50 }] }, b: { char: 'c2', gave: [] } },
+    null, { id: 9, ts: 'x' }, { id: 9, ts: now, a: { char: 'c9', gave: [{ id: 'bad', n: -1 }, { id: '', n: 1 }] } },
+  ];
+  const d = new Departures();
+  d.mode = 'enforce';
+  assert.ok(d.rebuild(rows as never, now) > 0);
+  assert.equal(d.outstanding(pl('c1'), 'iron dagger', now), 1, 'the giver\'s dagger is outstanding');
+  assert.equal(d.outstanding(pl('c1'), 'old_item', now), 0);
+  assert.equal(d.outstanding(pl('c2'), 'iron longsword', now), 1);
+  assert.equal(d.outstanding(pl('c2'), 'iron dagger', now), 1, 'received (nothing to net), then given on');
+  assert.equal(d.outstanding(pl('c3'), 'gold_001', now), 200, '300 given, 100 came back by a trade');
+  assert.equal(d.outstanding(pl('c1'), 'gold_001', now), 140, 'the trade give and the server charge');
+  assert.equal(d.outstanding(pl('staff'), 'ebony_shield', now), 0, 'a staff restoration took nothing from a pack');
+  assert.equal(d.outstanding(pl('c9'), 'bad', now), 0);
+  // The redeclare is judged in the new process.
+  assert.equal(d.judge(pl('c1'), 'iron dagger', 1, 'none', now), 1);
+
+  // A character this process already holds entries for is not counted twice; off rebuilds nothing.
+  assert.equal(d.rebuild(rows as never, now), 0);
+  assert.equal(d.outstanding(pl('c3'), 'gold_001', now), 200);
+  const off = new Departures();
+  off.mode = 'off';
+  assert.equal(off.rebuild(rows as never, now), 0);
+});
+
+test('the server\'s close keeps an empty file: a clean stop with nothing outstanding is not a crash', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'depart-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'departures.json');
+  assert.equal(new Departures().save(file, 1_000_000_000_000, true), 0);
+  assert.equal(existsSync(file), true);
+  assert.equal(new Departures().load(file), 0);
+  assert.equal(existsSync(file), false, 'read once');
+});

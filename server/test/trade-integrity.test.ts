@@ -186,6 +186,9 @@ test(`${TRADES} randomized trades over the wire: no duplication, no loss, bound 
     if (e.name === 'TradeState') e = await nextTrade(b.c, ['TradeApply', 'TradeEnd']);
     if (e.name === 'TradeApply') {
       b.apply(e.value);
+      // OT3-673: a real engine reports every count increase 0.25 s later, the apply's adds included
+      // (identity.lua PlayerItemAcquired). Taken as a credit it doubled the item at the next logout.
+      for (const a of arr<Item>(e.value.add)) b.c.sendEvent('PlayerItemAcquired', { id: a.id, n: a.n });
       b.c.sendEvent('TradeApplied', {});
       const end = await nextTrade(b.c, ['TradeEnd']);
       assert.equal(end.value.ok, true, fail(`${b.name}: an applied trade must end ok`));

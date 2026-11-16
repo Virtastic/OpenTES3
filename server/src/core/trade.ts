@@ -217,6 +217,16 @@ export class Trades {
       b: { char: t.b.p.charId, name: t.b.p.name, gave: t.b.offer },
     };
     this.commitTrade(entry, nextA, nextB, statesA, statesB, stolenMoved ? { a: stolenA, b: stolenB } : undefined);
+    // OT3-673: THE SWAP IS THE CREDIT. What each side received is in its doc now, and its client
+    // reports every count increase 0.25 s after the TradeApply's adds land (PlayerItemAcquired,
+    // identity.lua). Taken as a credit, that report was a second copy of the same items: it sat
+    // in the session's ledger (the declaration that would clear it arrives inside the hold below
+    // and is dropped) and was folded into the doc when the session ended, so a logout, a closed
+    // tab or a deploy after a trade stored one more of everything just received (s426). Noted
+    // here like a container take (server.ts valueMoved); handleItemAcquired absorbs the report.
+    for (const [s, o] of [[t.a, t.b], [t.b, t.a]] as const) {
+      for (const i of o.offer) { const sc = (s.p.serverCredited ??= new Map()); sc.set(i.id, (sc.get(i.id) ?? 0) + i.n); }
+    }
     countTrade([t.a.offer, t.b.offer]); // OT3-189
     for (const [s, o] of [[t.a, t.b], [t.b, t.a]] as const) for (const i of o.offer) itemSources.credit(s.p, 'trade', i.id, i.n); // OT3-278
     // OT3-513: what each side gave left its pack; what it received came back (core/departures.ts).
@@ -438,6 +448,13 @@ export class TradeLedger {
   since(ts: number, char: string): LedgerEntry[] {
     return (this.db.prepare('SELECT doc FROM trades WHERE ts >= ? ORDER BY rowid').all(ts) as { doc: string }[])
       .map((r) => JSON.parse(r.doc) as LedgerEntry).filter((e) => e.a.char === char);
+  }
+  /** OT3-673: every row written at or after `ts`, oldest first (departures.rebuild after a crash). */
+  after(ts: number, limit = 20_000): LedgerEntry[] {
+    const rows = this.db.prepare('SELECT doc FROM (SELECT rowid, doc FROM trades WHERE ts >= ? ORDER BY rowid DESC LIMIT ?) ORDER BY rowid').all(ts, limit) as { doc: string }[];
+    const out: LedgerEntry[] = [];
+    for (const r of rows) { try { out.push(JSON.parse(r.doc) as LedgerEntry); } catch { /* one bad row costs that row */ } }
+    return out;
   }
   recent(limit = 50): LedgerEntry[] {
     return (this.db.prepare('SELECT doc FROM trades ORDER BY rowid DESC LIMIT ?').all(limit) as { doc: string }[])
