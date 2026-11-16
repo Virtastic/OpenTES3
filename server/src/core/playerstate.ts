@@ -2223,8 +2223,20 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
   // OT3-322: relayed to the peer below; the cause carries the record's effects at the indexes.
   if (add.length > 0) cureCheck.noteCause(player, 'effect', activeEffects(add));
   player.actives ??= new Map();
-  for (const op of add) player.actives.set(op.key, op);
   for (const op of remove) player.actives.delete(op.key);
+  // OT3-569: an add never removed stayed for the session, and every joiner got the whole map of
+  // every player: invented keys grew it without bound. Past MAX_LIVE_ACTIVES a NEW key is dropped
+  // (not relayed either); an honest character is under a few dozen effects.
+  for (let k = 0; k < add.length; k++) {
+    const op = add[k]!;
+    if (!player.actives.has(op.key) && player.actives.size >= MAX_LIVE_ACTIVES) {
+      refusals.refuse(player, 'active_spell_count', 'full', { detail: { live: player.actives.size } });
+      add.splice(k--, 1);
+      continue;
+    }
+    player.actives.set(op.key, op);
+  }
+  if (add.length === 0 && remove.length === 0) return true;
   // The peer applies the whole effect to the avatar; every other client gets the same op and
   // keeps only what is VISIBLE on a puppet (invisibility, chameleon, light -- global.lua),
   // so a friend who drank an invisibility potion fades on your screen too.
@@ -2328,6 +2340,8 @@ function handleSelection(ctx: StateCtx, player: Player, body: LTable): boolean {
 }
 
 export const MAX_SAVED_ACTIVES = 64;
+/** OT3-569: live active-spell instances kept (and sent to joiners) per player. */
+export const MAX_LIVE_ACTIVES = 128;
 const MAX_ACTIVE_ELAPSED_S = 1_000_000;
 function handleActivesSave(ctx: StateCtx, player: Player, body: LTable): boolean {
   const t = tbl(body.get('list'));
@@ -2557,7 +2571,7 @@ export function syncStateOnJoin(ctx: StateCtx, joiner: Player): void {
     if (joiner.system === true || other.system === true || cellsVisible(other.cellKey, joiner.cellKey)) sendLooks(ctx.store, joiner, other);
     // What the others are under right now (a joining PEER gets these from each owner's
     // resyncActive on SimReady instead, with their real instance keys).
-    if (joiner.system !== true && other.actives && other.actives.size > 0) {
+    if (joiner.system !== true && other.actives && other.actives.size > 0) { // OT3-569: at most MAX_LIVE_ACTIVES each
       joiner.peer.sendEvent('AvatarActiveSpells', { id: other.id, add: [...other.actives.values()], remove: [] });
     }
     // Phase 2b: a JOINING PEER gets the whole character of everyone already here.

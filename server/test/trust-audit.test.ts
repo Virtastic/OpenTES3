@@ -6,6 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
+import { MAX_LIVE_ACTIVES } from '../src/core/playerstate';
 
 const PEER_PASS = 'peer-secret-audit';
 const settle = (ms = 250) => new Promise((r) => setTimeout(r, ms));
@@ -112,4 +113,21 @@ test('OT3-567: a client cannot hide another player\'s drop (a net ref) for every
   // The placer still may.
   a.c.sendEvent('ObjectEnabled', { net: netId, cellKey: '0,0', enabled: false });
   await b.c.waitEvent('ObjectEnabled');
+});
+
+test('OT3-569: a player\'s live active spells stop growing at the cap; an existing key still updates', async (t) => {
+  const { server, join } = await rig(t);
+  const a = await join('Ann');
+  const b = await join('Bea');
+  a.c.sendEvent('PlayerSpellbook', { add: ['levitate'] });
+  await settle();
+  const me = server.roster.get(a.id)! as unknown as { actives?: Map<string, unknown> };
+  me.actives = new Map(Array.from({ length: MAX_LIVE_ACTIVES }, (_, i) => [`k${i}`, { key: `k${i}`, id: 'levitate', effects: [0] }]));
+  b.c.inbox.events.length = 0;
+  a.c.sendEvent('PlayerActiveSpells', { add: [{ key: 'new1', id: 'levitate', effects: [0] }], remove: [] });
+  a.c.sendEvent('PlayerActiveSpells', { add: [{ key: 'k1', id: 'levitate', effects: [0] }], remove: [] });
+  const got = await b.c.waitEvent('AvatarActiveSpells', (v) => (v as { id?: number }).id === a.id);
+  assert.deepEqual((got.value as { add: { key: string }[] }).add.map((o) => o.key), ['k1'], 'the new key past the cap was neither kept nor relayed');
+  assert.equal(me.actives!.size, MAX_LIVE_ACTIVES);
+  assert.equal(me.actives!.has('new1'), false);
 });
