@@ -24,8 +24,10 @@
 //   2. The joined follower's copy exists in the fork's phase and nowhere else: the server asked
 //      the peer for a variant of it in that one phase (phase.variant_request), the peer stood
 //      it up ("[mp] variant <ref>|<phase> ... ready"), and A alone holds a `forked` fact on it.
-//   3. On A's screen the follower is fighting A (its AI stack holds Combat: the holder's fight,
-//      relayed to the fork's members only).
+//   3. The follower's copy FIGHTS A: the peer logs its blows on an avatar ("[mp] hit on peer:
+//      Generated:<n> by <follower>"), and on A's own screen A's fatigue (the peer-reported bar;
+//      these three are unarmed, a hand-to-hand blow takes fatigue) or health falls below what it
+//      was before A struck. B's bars do not move, so the avatar being hit is A's.
 //   4. On B's screen, sampled twice a second from before the blow, Vadusa and both followers
 //      stand, lose no health and hold no Combat package: the originals are calm. B holds no
 //      `forked` fact, and the shared world recorded no death.
@@ -34,15 +36,26 @@
 //   - "Balmora, Council Club" is a valid ?start= cell and the managed peer anchors it.
 //   - the followers' record AI_F resolves its target on the peer (AiFollow::getTarget by record
 //     id), so I.AI.getTargets('Follow') on the follower lists Vadusa (companion.lua followsActor).
-//   - the followprobe: hook on A reaches the body the fork's variant drives (one body per record
-//     on a client), so the relayed Combat is readable there.
+//   - (confirmed, bake-9 sweep) the room, the fork, both followers' joins, the variants.
+//   - A's fatigue mirror (selfFt) flows in the room and a hand-to-hand blow lowers it enough to
+//     be read between two regeneration ticks.
 //   - a level-1 character with +60 health outlasts three level-9 copies for the few seconds
 //     the assertions need; a death is reported in the failure text, not hidden.
+// NOT ASSERTED, AND WHY (bake-9 sweep, OT3-679). The first version read the follower's AI stack
+// on A's screen and wanted a Combat package there, as a shared NPC's puppet gets when its holder
+// says it fights a player (ActorAI combat). It read "active=Follow ... pkg:Follow" (the record's
+// own package on A's local copy) while the peer logged the copy's blows on A's avatar every
+// 1.5 s and A's client drew that very body swinging. The copy does fight; nothing tells A's
+// engine so: actors.lua noteCombat addresses an actor by content file or net id, a variant has
+// neither, and the report is dropped on the peer. That is true of every fork's copies, the
+// victim's included, and is its own ticket; here the AI stack is logged, not asserted.
+// (The "[mp] Follow on peer" / "follow re-issue on peer" lines in that run are the ORIGINALS,
+// content objects 0x1010828 / 0x101082a standing at their posts; the re-issue is OT3-680.)
 // SERVER CONFIG: [phases] forkAllies = true (the default).
 // RETAIL DATA + the managed sim peer + TEST_HOOKS. Unrun at commit time (needs the engine bake
 // with OT3-553's client Lua and a peer build).
 import assert from 'node:assert/strict';
-import { aiProbe, aiProbeUntil } from './_companion.mjs';
+import { aiProbe } from './_companion.mjs';
 import { raisePool } from './_dayone.mjs';
 import { BOOT, RETAIL, STEP, acctName, factsOf, hasFact, ownerToken, peerLines, probeAll, srvEvents, waitSrv } from './_phase.mjs';
 
@@ -55,6 +68,12 @@ const LEADER = 'vadusa sathryon';
 const SIDERS = ['marasa aren', 'sovor trandel'];
 const ALL = [LEADER, ...SIDERS];
 const barsOf = async (c) => String(await c.eval('window.omw.state.selfStats||""'));
+/** This character's peer-reported health and fatigue, current values (NaN before they flow). */
+const ownBars = async (c) => ({ hp: Number(String(await c.eval('window.omw.state.selfStats||""')).split('/')[0] || NaN),
+  ft: Number(String(await c.eval('window.omw.state.selfFt||""')).split('/')[0] || NaN) });
+/** The engine's id of a content object, as a client's log names it: c:67624:1 -> 0x1010828. */
+const objIdOf = (refKey) => { const m = /^c:(\d+):(\d+)$/.exec(String(refKey)); return m ? '0x' + (Number(m[2]) * 0x1000000 + Number(m[1])).toString(16) : null; };
+const swingsOf = (c, refKey) => { const id = objIdOf(refKey); return id ? c.logMatches(new RegExp(`L${id}\\[scripts/mp/puppet\\.lua\\]:\\s+\\[mp\\] swing probe`)).length : 0; };
 
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
@@ -76,6 +95,8 @@ export default async function run(ctx) {
   for (const rec of SIDERS) ctx.log(`peer on ${rec}'s follow: ${followLine(rec) ?? '(no "Follow on peer" line yet: its active package is not Follow)'}`);
 
   await raisePool(a).catch((e) => ctx.log(`  (A's health was not raised: ${e.message})`));
+  for (const c of [a, b]) await c.waitFor('String(window.omw.state.selfFt||"").indexOf("/") > 0', 60_000, `${c.name}: the peer reports its fatigue (selfFt)`);
+  const [barsA0, barsB0] = [await ownBars(a), await ownBars(b)];
   const before = await probeAll(b);
   const hp0 = Object.fromEntries(ALL.map((rec) => [rec, before[rec].hp]));
   for (const rec of ALL) assert.ok(!/combat/i.test(await aiProbe(b, rec)), `"${rec}" already holds a Combat package on B's screen before anyone struck`);
@@ -135,11 +156,27 @@ export default async function run(ctx) {
     assert.ok(!hasFact(fb, fork.cellKey, key), `the bystander B holds a fact on ${key}: ${JSON.stringify(fb).slice(0, 500)}`);
   }
 
-  // --- 3. on A's screen the follower fights A.
-  const onA = await aiProbeUntil(ctx, a, rec, (s) => /pkg:Combat|active=Combat/.test(s), 60_000);
-  assert.ok(onA.ok, `${rec}'s copy is not fighting A on A's screen (AI stack: ${onA.said}; A's bars ${await barsOf(a)}; `
-    + `disengaged: ${JSON.stringify(srvEvents(ctx, 'phase.fork_disengaged').filter((e) => e.id === fork.id))}; ended: ${JSON.stringify(srvEvents(ctx, 'phase.fork_end').filter((e) => e.id === fork.id))})`);
-  ctx.log(`on A: ${rec} ${onA.said}`);
+  // --- 3. the follower's copy fights A: the peer's blows, and A's own bars on A's screen.
+  const blowsBy = (r) => peerLines(ctx).filter((l) => new RegExp(`hit on peer: generated:\\S+ by ${r} `).test(l.toLowerCase()));
+  for (const until = Date.now() + 60_000; blowsBy(rec).length === 0;) {
+    if (Date.now() > until) {
+      throw new Error(`the peer logged no blow of ${rec}'s copy on an avatar in 60 s ("[mp] hit on peer: Generated:<n> by ${rec}"): it stood up and does not fight\n`
+        + `  peer on its variant:\n    ${peerLines(ctx).filter((l) => l.includes(`variant ${sider.refKey}`)).slice(-4).join('\n    ') || 'nothing'}\n`
+        + `  disengaged: ${JSON.stringify(srvEvents(ctx, 'phase.fork_disengaged').filter((e) => e.id === fork.id))}; ended: ${JSON.stringify(srvEvents(ctx, 'phase.fork_end').filter((e) => e.id === fork.id))}`);
+    }
+    await ctx.sleep(500);
+  }
+  const hurt = `(function(){var f=Number(String(window.omw.state.selfFt||"").split("/")[0]),h=Number(String(window.omw.state.selfStats||"").split("/")[0]);`
+    + `return f<${barsA0.ft - 1}||h<${barsA0.hp - 0.5};})()`;
+  try {
+    await a.waitFor(hurt, 60_000, `A's own fatigue or health falls under the copies' blows (before the blow: ${JSON.stringify(barsA0)})`);
+  } catch (e) {
+    throw new Error(`${e.message}\n  A's bars now ${JSON.stringify(await ownBars(a))}; the peer's blows by ${rec}: ${blowsBy(rec).length}; last: ${blowsBy(rec).at(-1)}`);
+  }
+  const barsA1 = await ownBars(a);
+  const onA = await aiProbe(a, rec).catch((e) => `ERR:${e.message}`);
+  ctx.log(`${rec}'s copy struck an avatar ${blowsBy(rec).length} time(s) on the peer; A's bars ${JSON.stringify(barsA0)} -> ${JSON.stringify(barsA1)}; `
+    + `its body swung ${swingsOf(a, sider.refKey)} time(s) on A's screen; its AI stack there (not asserted, OT3-679): ${onA}`);
 
   // --- 4. the bystander saw three calm townspeople the whole time.
   for (const r of ALL) {
@@ -154,6 +191,13 @@ export default async function run(ctx) {
     assert.ok(s.every((hp) => hp >= hp0[r] - 0.5), `"${r}" lost health on B's screen (${hp0[r]} -> min ${Math.min(...s)}): the fight was not private`);
   }
   assert.equal(srvEvents(ctx, 'world.kill').filter((e) => ALL.includes(String(e.refId).toLowerCase())).length, 0, 'the shared world recorded a death in the Council Club');
+  // Nobody struck B, and the ORIGINALS never swung on B's screen (what B may see of the fight is
+  // the translucent ghost copies, OT3-274: other objects).
+  const barsB1 = await ownBars(b);
+  assert.ok(barsB1.hp >= barsB0.hp - 0.5 && barsB1.ft >= barsB0.ft - 1, `the bystander was hit: B's bars ${JSON.stringify(barsB0)} -> ${JSON.stringify(barsB1)}`);
+  for (const j of [{ refKey: fork.refKey, refId: LEADER }, ...joined]) {
+    assert.equal(swingsOf(b, j.refKey), 0, `the original ${j.refId} (${objIdOf(j.refKey)}) swung on the bystander's screen`);
+  }
   for (const c of [a, b]) assert.deepEqual(c.luaErrors(), [], `${c.name}: no Lua error along the way`);
   ctx.log(`PASS: A's blow on ${LEADER} brought ${joined.map((j) => j.refId).join(' and ')} into A's fork; B saw none of it`);
 }
