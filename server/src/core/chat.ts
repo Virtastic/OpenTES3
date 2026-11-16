@@ -280,11 +280,7 @@ export function handleChatSend(
       channel: 'say', from: player.name, fromId: player.id, text: shown, emote: true,
       ...(emote.anim !== undefined ? { anim: emote.anim } : {}),
     };
-    for (const p of ctx.roster.inWorld()) {
-      if (p.accountKey !== player.accountKey && ctx.isMuted?.(p.accountKey, player.accountKey)) continue;
-      if (p.id !== player.id && !cellsVisible(p.cellKey, player.cellKey)) continue;
-      p.peer.sendEvent('ChatMessage', msg);
-    }
+    sayNear(ctx, player, msg);
     log('info', 'chat.emote', { from: player.name, chars: shown.length });
     return;
   }
@@ -348,15 +344,24 @@ export function handleChatSend(
     // true: four friends spread across Vvardenfell must be able to talk, so 'say' stays
     // world-wide there and this scope follows the world's nature rather than a global
     // preference (see [rules].sayScope).
-    for (const p of ctx.roster.inWorld()) {
-      if (p.accountKey !== player.accountKey && ctx.isMuted?.(p.accountKey, player.accountKey)) continue;
-      if (p.id !== player.id && !cellsVisible(p.cellKey, player.cellKey)) continue;
-      p.peer.sendEvent('ChatMessage', msg);
-    }
+    sayNear(ctx, player, msg);
   } else {
     broadcastChat(ctx.roster, msg, ctx.isMuted, player.accountKey);
   }
   // Scrollback, after delivery: a line nobody received is not part of the conversation.
   ctx.history?.(player, channel, line);
   log('info', 'chat.' + channel, { from: player.name, chars: line.length });
+}
+
+// OT3-509: a proximity line (say, an emote) reaches the speaker and the players in view of them,
+// from the interest index: it walked the whole roster per line.
+function sayNear(ctx: ChatContext, player: Player, msg: ChatMessageBody): void {
+  let self = false;
+  const hear = (p: Player): void => {
+    if (p.id === player.id) self = true;
+    else if (p.accountKey !== player.accountKey && ctx.isMuted?.(p.accountKey, player.accountKey)) return;
+    p.peer.sendEvent('ChatMessage', msg);
+  };
+  if (player.cellKey !== undefined) ctx.roster.interest.near(player.cellKey, hear);
+  if (!self && player.inWorld) player.peer.sendEvent('ChatMessage', msg);
 }

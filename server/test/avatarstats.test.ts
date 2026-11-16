@@ -467,8 +467,11 @@ test("a player's active effects reach the other clients, and a late joiner is ca
   const { server, peer, a } = await world(t);
   const b = await TestClient.connect(server.port);
   t.after(() => b.close());
-  await b.joinAsNew('Watcher');
+  const { playerId: bId } = await b.joinAsNew('Watcher');
   await b.waitEvent('PlayerList');
+  // OT3-509: the op goes to those in view of A (and the peer), not to the whole world.
+  b.sendCellChange('0,0', 0, 0, 0);
+  await b.waitEvent('PlayerCellChange', (v) => (v as { id?: number }).id === bId);
   b.inbox.events.length = 0;
   a.sendEvent('PlayerSpellbook', { add: ['invisibility'] }); // #359: the source must be known
   a.sendEvent('PlayerActiveSpells', { add: [{ key: '7', id: 'invisibility', effects: [0] }], remove: [] });

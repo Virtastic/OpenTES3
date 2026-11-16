@@ -271,9 +271,20 @@ export class SocialStore {
     return this.closed;
   }
 
+  // OT3-509: the hot reads (party of a player, a mute, a block: per listener per line, per pair
+  // per move tick) PREPARED their statement on every call, which the module 08 gate bot measured
+  // as the server's biggest cost at 200 players. Prepared once per SQL text instead.
+  private readonly stmts = new Map<string, ReturnType<DatabaseSync['prepare']>>();
+  private read(sql: string): ReturnType<DatabaseSync['prepare']> {
+    let s = this.stmts.get(sql);
+    if (!s) this.stmts.set(sql, (s = this.db.prepare(sql)));
+    return s;
+  }
+
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.stmts.clear();
     this.db.close();
   }
 
@@ -425,8 +436,7 @@ export class SocialStore {
   // party still sees presence and can still be invited by the person who blocked them —
   // and can trivially re-establish contact.
   blockedEitherWay(x: AccountKey, y: AccountKey): boolean {
-    return this.db
-      .prepare('SELECT 1 FROM block WHERE (blocker = ? AND blocked = ?) OR (blocker = ? AND blocked = ?)')
+    return this.read('SELECT 1 FROM block WHERE (blocker = ? AND blocked = ?) OR (blocker = ? AND blocked = ?)')
       .get(x, y, y, x) !== undefined;
   }
 
@@ -543,12 +553,11 @@ export class SocialStore {
   // ------------------------------------------------------------------- parties (OT3-106)
 
   partyOf(account: AccountKey): { id: number; leader: AccountKey; members: AccountKey[]; anchor?: AccountKey } | undefined {
-    const row = this.db.prepare(
+    const row = this.read(
       'SELECT p.id AS id, p.leader AS leader, p.anchor AS anchor FROM party_member m JOIN party p ON p.id = m.party WHERE m.account = ?',
     ).get(account) as { id: number; leader: string; anchor: string | null } | undefined;
     if (!row) return undefined;
-    const members = (this.db
-      .prepare('SELECT account FROM party_member WHERE party = ? ORDER BY joined, rowid')
+    const members = (this.read('SELECT account FROM party_member WHERE party = ? ORDER BY joined, rowid')
       .all(row.id) as { account: string }[]).map((r) => r.account);
     return { id: row.id, leader: row.leader, members, ...(row.anchor !== null ? { anchor: row.anchor } : {}) };
   }
@@ -635,8 +644,7 @@ export class SocialStore {
   // OT3-185: an expired timed mute stops counting here, the moment it expires; the sweep
   // only tidies the row away.
   isMuted(listener: AccountKey, speaker: AccountKey, now = Date.now()): boolean {
-    return this.db
-      .prepare('SELECT 1 FROM mute WHERE muted = ? AND (muter = ? OR muter = ?) AND (until IS NULL OR until > ?)')
+    return this.read('SELECT 1 FROM mute WHERE muted = ? AND (muter = ? OR muter = ?) AND (until IS NULL OR until > ?)')
       .get(speaker, listener, SocialStore.SERVER_MUTER, now) !== undefined;
   }
 

@@ -340,6 +340,21 @@ export class Roster {
     return this.inWorld().filter((p) => !p.system);
   }
 
+  /** OT3-509: the in-world sim peers (normally one), from the interest index, not a roster walk. */
+  systemsInWorld(): Player[] {
+    const out: Player[] = [];
+    this.interest.systems((p) => out.push(p));
+    return out;
+  }
+
+  /** OT3-509: every in-world player who can see `cellKey` (the same cell, or an exterior within one
+   *  on each axis: cellsVisible) plus every sim peer, each once. What a relay to "the viewers and
+   *  the peer" visits, from the interest index instead of the whole roster. */
+  viewersAndPeers(cellKey: string | undefined, fn: (p: Player) => void): void {
+    if (cellKey === undefined) { this.interest.systems(fn); return; }
+    this.interest.hearers(cellKey, () => true, fn);
+  }
+
   // Hot: read once per broadcaster tick and once per relayed actor batch. Cached because
   // it allocated and re-filtered the whole roster every time. The membership only changes
   // in joinWorld/remove, which invalidate. CALLERS MUST NOT MUTATE the returned array.

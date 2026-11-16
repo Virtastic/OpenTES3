@@ -147,10 +147,11 @@ function recordId(v: LValue | undefined): string | undefined {
 
 // OT3-59: a player's look is for the people who can SEE them (and the sim peer, which models
 // every avatar). Everyone else learns it on entering view (sendLooks, from the cell change).
+// OT3-509: from the interest index (the viewers and the peers), not a walk of the whole roster.
 function relayToViewers(roster: Roster, of: Player, name: string, body: JsLike): void {
-  for (const p of roster.inWorld()) {
-    if (p.id === of.id || p.system === true || cellsVisible(p.cellKey, of.cellKey)) p.peer.sendEvent(name, body);
-  }
+  let self = false;
+  roster.viewersAndPeers(of.cellKey, (p) => { if (p.id === of.id) self = true; p.peer.sendEvent(name, body); });
+  if (!self && of.inWorld) of.peer.sendEvent(name, body);
 }
 
 /** Hand `to` the stored appearance + equipment of `of` (the two coming into view of each other). */
@@ -552,9 +553,8 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
     doc.stats = { ...doc.stats, dynamic: { hp, mp, ft } };
   }, died ? 'now' : 'sweep');
   const msg = { id: player.id, hp, mp, ft, speed: baseSpeed(ctx, player) };
-  for (const p of ctx.roster.inWorld()) {
-    if (cellsVisible(p.cellKey, player.cellKey)) p.peer.sendEvent('PlayerStatsDynamic', msg);
-  }
+  // OT3-509: the 1 Hz bar report reaches the 3x3 from the interest index, not a roster walk.
+  if (player.cellKey !== undefined) ctx.roster.interest.near(player.cellKey, (p) => p.peer.sendEvent('PlayerStatsDynamic', msg));
   return true;
 }
 
@@ -1681,11 +1681,8 @@ export function handleAvatarStatsBatch(ctx: StateCtx, sender: Player, value: LVa
     }, transition ? 'now' : 'sweep');
     const wkOut = ctx.store.getCached(p.charId)?.stats?.werewolfKills;
     const msg = { id: p.id, hp, mp, ft, speed: baseSpeed(ctx, p) };
-    for (const other of ctx.roster.inWorld()) {
-      if (other.id !== p.id && cellsVisible(other.cellKey, p.cellKey)) {
-        other.peer.sendEvent('PlayerStatsDynamic', msg);
-      }
-    }
+    // OT3-509: per player per peer report (N reports a second): the 3x3 from the interest index.
+    if (p.cellKey !== undefined) ctx.roster.interest.near(p.cellKey, (other) => { if (other.id !== p.id) other.peer.sendEvent('PlayerStatsDynamic', msg); });
     // BARE NAME: the engine prefixes MP_ on arrival (mwmp/netmanager.cpp), so sending
     // 'MP_SelfStats' made the client look for a handler named MP_MP_SelfStats and the bars
     // never reached a real player. The unit tests read raw wire names, so they passed.
@@ -2217,9 +2214,11 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
   // The peer applies the whole effect to the avatar; every other client gets the same op and
   // keeps only what is VISIBLE on a puppet (invisibility, chameleon, light -- global.lua),
   // so a friend who drank an invisibility potion fades on your screen too.
-  for (const other of ctx.roster.inWorld()) {
-    if (other.id !== player.id) other.peer.sendEvent('AvatarActiveSpells', { id: player.id, add, remove });
-  }
+  // OT3-509: ...every other client IN VIEW (MP_AvatarActiveSpells drops an op for a player it
+  // has no puppet of), and the peer. It went to the whole world: a potion in Balmora was a
+  // message to everyone in Vvardenfell, and a roster walk per diff.
+  const op = { id: player.id, add, remove };
+  ctx.roster.viewersAndPeers(player.cellKey, (other) => { if (other.id !== player.id) other.peer.sendEvent('AvatarActiveSpells', op); });
   return true;
 }
 

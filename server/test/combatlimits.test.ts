@@ -29,7 +29,7 @@ const sentOf = (p: Player): { name: string }[] =>
 function harness(attackerCell: string, victimCell: string, holder = false) {
   const attacker = fakePlayer(1, attackerCell);
   const victim = fakePlayer(2, victimCell);
-  const roster = { get: (id: number) => (id === 2 ? victim : undefined) } as unknown as Roster;
+  const roster = { get: (id: number) => (id === 2 ? victim : undefined), interest: { near: () => undefined } } as unknown as Roster;
   const combat = new Combat({
     roster, maxHitDamage: 1000, worldPeer: () => undefined,
     // #362: a human CombatHit is relayed only while NO simulator holds the target's cell
@@ -82,7 +82,7 @@ test('hits are rate limited above anything a real client sends', () => {
 function crowd(n: number) {
   const attacker = fakePlayer(1, '0,0');
   const victims = Array.from({ length: n }, (_, i) => fakePlayer(i + 2, '0,0'));
-  const roster = { get: (id: number) => victims.find((v) => v.id === id), inWorld: () => [attacker, ...victims] } as unknown as Roster;
+  const roster = { get: (id: number) => victims.find((v) => v.id === id), inWorld: () => [attacker, ...victims], interest: { near: () => undefined } } as unknown as Roster;
   const combat = new Combat({
     roster, maxHitDamage: 1000, worldPeer: () => undefined,
     holderOf: () => undefined, epochOf: () => 1,
@@ -134,7 +134,7 @@ test('a capped viewer\'s hit on an actor their world shows dead is dropped at th
   const holder = fakePlayer(9, '0,0');
   const attacker = fakePlayer(1, '0,0');
   const hidden = new Set<string>(['n:7']);
-  const roster = { get: (id: number) => (id === 9 ? holder : undefined) } as unknown as Roster;
+  const roster = { get: (id: number) => (id === 9 ? holder : undefined), interest: { near: () => undefined } } as unknown as Roster;
   const combat = new Combat({
     roster, maxHitDamage: 1000, worldPeer: () => undefined, harness: true, // relay under a holder, as the browser scenarios do
     holderOf: () => 9, epochOf: () => 1, allowPlayerHit: () => true, knowsSource: () => 'item' as const,

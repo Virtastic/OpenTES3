@@ -16,10 +16,13 @@ export const PVP_POLICY_EVENT = 'policy';
 /** {victimId: [attackerIds that may hurt them]}; victims nobody may hurt are left out. */
 export type PvpPairsBody = { v: Record<string, number[]> };
 
-export function pvpPairs(ids: readonly number[], allow: (attackerId: number, victimId: number) => boolean): PvpPairsBody {
+/** `near` (OT3-509): the attackers worth asking about for a victim (those in view of them); absent =
+ *  every id. Without it the table is every ordered pair in the world. */
+export function pvpPairs(ids: readonly number[], allow: (attackerId: number, victimId: number) => boolean,
+  near?: (victimId: number) => readonly number[]): PvpPairsBody {
   const v: Record<string, number[]> = {};
   for (const victim of ids) {
-    for (const attacker of ids) {
+    for (const attacker of near ? near(victim) : ids) {
       if (attacker === victim || !allow(attacker, victim)) continue;
       (v[String(victim)] ??= []).push(attacker);
     }

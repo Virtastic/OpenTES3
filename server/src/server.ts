@@ -2074,14 +2074,15 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const regionNeeded = new Set<string>();
   const regionInOutage = (region: string): boolean => regionHealth.get(region)?.inOutage === true;
   // Is a system peer in the world serving this region? No side effects (peerOfRegion has some).
-  const regionHasPeer = (region: string): boolean => roster.inWorld().some((p) => {
+  // OT3-509: the sim peers come from the interest index (hot: once per accepted move).
+  const regionHasPeer = (region: string): boolean => roster.systemsInWorld().some((p) => {
     if (p.system !== true) return false;
     const k = simPeers.keyOfAccount(p.name);
     return k === region || (region === regionMap.defaultId && !regionMap.ids.includes(k ?? '') && !isSpareKey(k));
   });
   const lastPeerOfRegion = new Map<string, number>();
   const peerOfRegion = (region: string): Player | undefined => {
-    const sys = roster.inWorld().filter((pp) => pp.system === true);
+    const sys = roster.systemsInWorld();
     const isRegionKey = (k: string | undefined): boolean => k !== undefined && regionMap.ids.includes(k);
     const chosen = sys.find((pp) => simPeers.keyOfAccount(pp.name) === region)
       // The default region also accepts a peer this supervisor did not spawn (the harness
@@ -2997,7 +2998,17 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // ONE PvP RULE ON THE PEER TOO (pvp-pairs.ts): the plugin's answer for every ordered pair of
   // players, a full table each pass, so a restarted or new peer is current within 2 s.
   pushPvpPairsImpl = (): void => {
+    // OT3-509: only pairs that can SEE each other (the 3x3): every ordered pair in the world was a
+    // plugin call, 250,000 per push at 500 players, pushed on every cell change -- the module 08
+    // gate bot measured the loop stopped for seconds. A pair out of view cannot trade blows, the
+    // peer refuses an unlisted pair (default deny), and the cell change that brings two players
+    // into view pushes the table at once (ctx.onPeerJoined).
     const ids = roster.humansInWorld().map((p) => p.id);
+    const nearOf = (id: number): number[] => {
+      const p = roster.get(id), out: number[] = [];
+      if (p?.cellKey !== undefined) roster.interest.near(p.cellKey, (q) => { if (q.system !== true) out.push(q.id); });
+      return out;
+    };
     const body = pvpPairs(ids, (a, v) => {
       const ap = roster.get(a);
       // integration (OT3-278 x OT3-294): the relayed path (combat.ts) refuses a hit by or on a
@@ -3008,7 +3019,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       // this table. A busy edge pushes the table at once (BusyFlags.notify below).
       if (busy.pvpShielded(v)) return false;
       return ap !== undefined && hooks.playerHit({ id: ap.id, name: ap.name, rank: ap.rank }, v, PVP_POLICY_EVENT);
-    });
+    }, nearOf);
     for (const peer of allPeersImpl()) peer.peer.sendEvent('PvpPairs', body);
   };
   // OT3-278: [limits] afkKickMin (0 = off). Staff (rank > 0), the peer and bots are exempt.
@@ -3372,8 +3383,17 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   }
   const address = httpServer.address();
   const port = typeof address === 'object' && address !== null ? address.port : opts.port;
-  const moveBroadcaster = new MoveBroadcaster(roster, undefined, interest,
-    (recipient, sender) => socialStore.partyOf(recipient.accountKey)?.members.includes(sender.accountKey) === true);
+  // OT3-509: the display cap asks this per (recipient, sender) pair in view, every tick: the party
+  // of each recipient is read once per tick (50 ms stale at most), not once per pair.
+  const tickParty = new Map<string, readonly string[]>();
+  let tickPartyAt = 0;
+  const moveBroadcaster = new MoveBroadcaster(roster, undefined, interest, (recipient, sender) => {
+    const now = Date.now();
+    if (now - tickPartyAt >= 50) { tickParty.clear(); tickPartyAt = now; }
+    let members = tickParty.get(recipient.accountKey);
+    if (!members) tickParty.set(recipient.accountKey, (members = socialStore.partyOf(recipient.accountKey)?.members ?? []));
+    return members.includes(sender.accountKey);
+  });
   moveBroadcaster.start();
   ctx.relayPose = (p) => { moveBroadcaster.relayNow(p); downed?.onPose(p); }; // OT3-294: revive range
   m7.start(); // clock ticking + cell-reset sweep before plugins register schedules

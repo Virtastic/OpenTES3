@@ -1622,7 +1622,10 @@ export class Connection implements Peer {
 
   // PlayerCellChange for every visible occupant, to `player` alone (join, and each arrival).
   private sendVisibleOccupants(player: Player): void {
-    for (const p of this.ctx.roster.inWorld()) {
+    // OT3-509: the 3x3 from the interest index, not a walk of the whole roster per arrival.
+    const near: Player[] = [];
+    if (player.cellKey !== undefined) this.ctx.roster.interest.near(player.cellKey, (p) => near.push(p));
+    for (const p of near) {
       // Same rule as the live fan-out: never hand a joiner the SIM PEER's position, or their
       // very first act in the world is to spawn a puppet of the server's simulator.
       if (p.id === player.id || !cellsVisible(p.cellKey, player.cellKey) || p.system === true) continue;
@@ -1904,7 +1907,14 @@ export class Connection implements Peer {
     // Cell change is a specced persistence flush point.
     this.ctx.players.update(player.charId, (doc) => (doc.position = { cellKey, x, y, z }), 'debounced');
     log('info', 'player.cell_change', { id: player.id, cellKey });
-    for (const p of this.ctx.roster.inWorld()) {
+    // OT3-509: the candidates come from the interest index (the mover, the peers, the 3x3 of the
+    // new cell and of the old one), not a walk of the whole roster per cell change.
+    const told = new Set<Player>();
+    const tell = (p: Player): void => { told.add(p); };
+    if (player.inWorld) tell(player);
+    this.ctx.roster.viewersAndPeers(cellKey, tell);
+    if (oldCell !== undefined && oldCell !== cellKey) this.ctx.roster.interest.near(oldCell, tell);
+    for (const p of told) {
       // Never announce the SIM PEER's movements TO A PLAYER: a client that hears them spawns
       // a puppet of the server's simulator (see MoveBroadcaster.tick). The peer still gets its
       // own echo — that is its confirmation the move landed, and it cannot puppet itself.

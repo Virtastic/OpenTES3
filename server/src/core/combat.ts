@@ -679,9 +679,8 @@ export class Combat {
     const cellKey = player.cellKey;
     if (!cellKey || !this.boundedBody(player, name, body)) return;
     const out = { ...(lToJs(body) as Record<string, JsLike>), fromId: player.id };
-    for (const p of this.ctx.roster.inWorld()) {
-      if (p.id !== player.id && cellsVisible(p.cellKey, cellKey)) p.peer.sendEvent(name, out);
-    }
+    // OT3-509: the 3x3 from the interest index, not a walk of the whole roster per swing.
+    this.ctx.roster.interest.near(cellKey, (p) => { if (p.id !== player.id) p.peer.sendEvent(name, out); });
   }
 
   private cast(player: Player, body: LTable): void {
