@@ -70,3 +70,34 @@ test('in creation the race/class/sign picks are taken; after ChargenComplete the
   assert.equal(got['race'], 'argonian', 'the race chosen in creation is the stored one');
   assert.equal(got['birthsign'], 'elfborn');
 });
+
+// OT3-609 (s222): a viewer (the sim peer is one) is only ever told the stored look. A different
+// head and hair after creation must not reach it: a changed look makes the peer destroy and
+// respawn the avatar (global.lua rebuildPuppet), which a haircut must never do.
+test('a head/hair claimed after creation never reaches a viewer', async (t) => {
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { limits: { maxConnsPerIp: 16, loginPerMinPerIp: 60 } } });
+  t.after(() => server.close());
+  const mk = async (name: string) => {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    const { playerId } = await c.joinAsNew(name);
+    await c.waitEvent('PlayerList');
+    c.sendCellChange('-2,-9', 0, 0, 0);
+    await c.waitEvent('PlayerCellChange');
+    return { c, playerId };
+  };
+  const a = await mk('Vel');
+  const viewer = await mk('Watcher');
+  const isA = (v: unknown): boolean => (v as { id?: number }).id === a.playerId;
+  a.c.sendEvent('PlayerAppearance', LOOK);
+  await viewer.c.waitEvent('PlayerAppearance', isA, 3000);
+  a.c.sendEvent('PlayerAppearance', { ...LOOK, head: 'b_n_dark elf_m_head_02', hair: 'b_n_dark elf_m_hair_02' });
+  await sleep(150);
+  const seen = viewer.c.inbox.events.filter((e) => e.name === 'PlayerAppearance' && isA(e.value)).map((e) => e.value as Record<string, unknown>);
+  assert.ok(seen.length >= 1);
+  for (const v of seen) {
+    assert.equal(v['head'], LOOK.head, 'the viewer was told a head the server put back');
+    assert.equal(v['hair'], LOOK.hair, 'the viewer was told a hair the server put back');
+  }
+});
