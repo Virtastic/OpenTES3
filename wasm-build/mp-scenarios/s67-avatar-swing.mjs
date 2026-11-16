@@ -13,6 +13,15 @@
 // authoritative pose stream sets flags bit 3 -> the owner's state batch (0x0103) carries it
 // -> player.lua mirrors it as `selfFlags`. The swing itself is stock OpenMW: an actor whose
 // controls.use is 1 attacks -- the same code path a single-player character uses.
+//
+// THE WOW MODEL (OT3-300, [limits] clientAuthority, the default since 1.7.0): the server drops
+// the peer's avatar pose stream (connection.ts handleAvatarBatch) and sends the owner no self
+// samples -- only a refused move's correction -- so `selfFlags` is never written and the old
+// first wait timed out every run (sweep 4, the first sweep s67 ran in). That is by design: the
+// avatar is placed on the owner's poses. The use bit still rides the input tier to the peer, and
+// the avatar logs each rising and falling edge of its controls.use ("[mp] avatar use press:",
+// "+0.3s", "release", avatar.lua pressProbe) with the engine's own `attacking`. Under the WoW
+// model the wiring is read there: the press reaches the avatar, the engine swings, it releases.
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -53,6 +62,12 @@ export default async function run(ctx) {
   assert.notEqual(owner, 'none', 'the simulating peer never took the cell');
   ctx.log(`cell owner=${owner}`);
 
+  await a.waitFor(`window.omw.state.clientAuthority === 'true' || window.omw.state.clientAuthority === 'false'`, STEP_TIMEOUT, 'the movement model is known');
+  if (String(await a.eval("String(window.omw.state.clientAuthority||'')")) === 'true') {
+    await wowSwing(ctx, a);
+    return;
+  }
+
   // The state stream must be flowing before the attack, or a missing flag is ambiguous.
   await a.waitFor('window.omw.state.selfFlags !== undefined', STEP_TIMEOUT,
     'the authoritative self state stream reaches the owner (selfFlags mirror)');
@@ -77,4 +92,40 @@ export default async function run(ctx) {
   await a.waitFor('(Number(window.omw.state.selfFlags||0) & 8) === 0', STEP_TIMEOUT,
     'the attacking flag clears once the input stops holding it');
   ctx.log('ok: the attack released');
+}
+
+// THE WOW MODEL: the same held button, read on the peer's avatar (its pressProbe lines).
+const NL = String.fromCharCode(10);
+const useLines = (ctx, edge) => String(ctx.peerLogTail(400_000)).split(NL)
+  .filter((l) => l.indexOf('[mp] avatar use ' + edge) >= 0);
+async function waitPeer(ctx, pred, ms, what) {
+  const until = Date.now() + ms;
+  for (;;) {
+    const v = pred();
+    if (v) return v;
+    if (Date.now() >= until) throw new Error(`timeout (${ms}ms) waiting on the peer for: ${what}`);
+    await ctx.sleep(250);
+  }
+}
+async function wowSwing(ctx, a) {
+  assert.equal(typeof ctx.peerLogTail, 'function', 'the harness exposes the peer log (ctx.peerLogTail)');
+  await armMelee(a);
+  await focus(a); // its 60 ms click may itself press: let that edge pass before the baseline
+  await ctx.sleep(2000);
+  const press0 = useLines(ctx, 'press:').length, after0 = useLines(ctx, '+0.3s:').length;
+  const release0 = useLines(ctx, 'release:').length;
+  const held = a.mouseHold(4000);
+  ctx.log('holding attack (WoW model); waiting for the press on the peer\'s avatar');
+  const press = await waitPeer(ctx, () => useLines(ctx, 'press:')[press0], STEP_TIMEOUT,
+    'the avatar\'s controls.use rises (input use bit -> peer -> avatar)');
+  ctx.log('ok: the press reached the avatar: ' + press.slice(press.indexOf('[mp]'), press.indexOf('[mp]') + 160));
+  // 0.3 s into the press the engine is swinging: the stock attack path, on the peer's body.
+  const swing = await waitPeer(ctx, () => useLines(ctx, '+0.3s:')[after0], STEP_TIMEOUT, 'the avatar\'s +0.3 s probe');
+  assert.match(swing, /attacking=true/, `the avatar's engine swings 0.3 s into the press: ${swing.slice(swing.indexOf('[mp]'), swing.indexOf('[mp]') + 200)}`);
+  ctx.log('ok: the avatar is attacking 0.3 s into the press');
+  await held;
+  // And it RELEASES: a held bit that never clears would be a permanently swinging avatar.
+  await waitPeer(ctx, () => useLines(ctx, 'release:')[release0], STEP_TIMEOUT,
+    'the avatar\'s controls.use falls once the input stops holding it');
+  ctx.log('ok: the attack released on the avatar');
 }
