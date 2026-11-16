@@ -1706,6 +1706,25 @@ export class Connection implements Peer {
 
   // PlayerCellChange for every visible occupant, to `player` alone (join, and each arrival).
   private sendVisibleOccupants(player: Player): void {
+    // A JOINING SIM PEER GETS EVERY PLAYER'S CELL, not the 3x3 of its own. It has no cellKey at
+    // join (its first PlayerCellChange comes after), so the viewer rule gave it nobody, and the
+    // live relay only tells it about a player's NEXT cell change. The peer spawns an avatar
+    // only once it knows the player's cell (global.lua spawnPuppet: "no cell means no spawn"),
+    // so a player already standing in the world when the peer came up (a late or restarted
+    // peer) had no avatar until they next changed cell: no bar reports, no SelfStats (s222:
+    // 300 s of "the peer reports our bars" on a player who stood still). Every peer already
+    // hears every cell change live (viewersAndPeers); this is the same set at join.
+    if (player.system === true) {
+      for (const p of this.ctx.roster.humansInWorld()) {
+        if (p.id === player.id || p.cellKey === undefined || !p.pose) continue; // never a fabricated (0,0,0)
+        const phase = this.ctx.world.avatarPhaseKey(p, p.cellKey); // OT3-207: as the live relay tags it
+        player.peer.sendEvent('PlayerCellChange', phase === undefined
+          ? { id: p.id, cellKey: p.cellKey, x: p.pose.x, y: p.pose.y, z: p.pose.z }
+          : { id: p.id, cellKey: p.cellKey, x: p.pose.x, y: p.pose.y, z: p.pose.z, phase });
+      }
+      this.ctx.downed?.syncTo(player);
+      return;
+    }
     // OT3-509: the 3x3 from the interest index, not a walk of the whole roster per arrival.
     const near: Player[] = [];
     if (player.cellKey !== undefined) this.ctx.roster.interest.near(player.cellKey, (p) => near.push(p));
