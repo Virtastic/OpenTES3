@@ -32,4 +32,19 @@ namespace omw::wg
     constexpr int kMaxFrameHooks = 4;
     // Returns false when all slots are taken. `owner` is any stable pointer naming the caller.
     bool setFrameHooks(const void* owner, BeforeSubmitHook before, AfterSubmitHook after);
+
+    // ---- for the WG6 scene backend (wgpu_scene.cpp, OT3-248) ------------------------------------
+    // Once the scene draws, it presents the frame from inside the engine's draw traversal: after
+    // sceneOwnsSurface() the bring-up loop stops encoding its clear (it would present a frame of
+    // its own between the scene's), and the scene acquires the surface texture and runs the
+    // hooks above around its own submit, with the same arguments drawFrame passed.
+    void sceneOwnsSurface();
+    // This frame's surface texture, after reconfiguring to the canvas size. False when there is
+    // none (minimised, lost, device not running); the caller releases a texture it got.
+    bool acquireSurfaceTexture(WGPUTexture& texture, int& width, int& height);
+    void runBeforeSubmitHooks(WGPUCommandEncoder encoder, WGPUTexture surface, int width, int height);
+    void runAfterSubmitHooks();
+    // Installs the OSG recording hooks (osg/osg_wgpu_bridge.cpp). omw_webgpu_start() calls it,
+    // before main() creates the viewer; nothing does on a boot that did not choose WebGPU.
+    void installSceneBridge();
 }

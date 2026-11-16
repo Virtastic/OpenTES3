@@ -1,0 +1,189 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+//
+// OT3-248 (WG6): the device side of the WebGPU scene path.
+//
+// BUILT ONLY WITH OMW_WEBGPU=1. Three layers, each in its own file:
+//   osg_wgpu_bridge.cpp  OSG -> plain structs (DrawSource, PassTarget, TextureSource). Knows OSG,
+//                        not WebGPU. Hooks the draw traversal (see that file).
+//   wgpu_scene.cpp       plain structs -> WebGPU (this interface). Knows webgpu.h, not OSG:
+//                        caches of shader modules, pipelines, bind groups, textures, samplers and
+//                        buffers; one render pass per OSG camera; one submit per frame.
+//   scene_logic.cpp      the pure decisions both use, host unit-tested.
+// omw_webgpu.cpp (WG4) owns the adapter/device/surface; this uses them through wg_device.hpp
+// (omw::wg::device(), queue(), hasFeature(), acquireSurfaceTexture(), the frame hooks).
+//
+// Objects are identified by the OSG object's address plus a version (osg's modifiedCount): the
+// scene re-uploads when the version changes and never dereferences the address. The bridge calls
+// forgetObject() from the OSG objects' release path so a reused address is not mistaken for the
+// old object (see the bridge for the remaining gap).
+
+#pragma once
+
+#include "scene_logic.hpp"
+#include "wg_device.hpp"
+
+#include <webgpu/webgpu.h>
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace OmwWgpu
+{
+    // ---- plain inputs the bridge fills --------------------------------------------------------
+    struct ShaderSource
+    {
+        std::string templateName; // "compatibility/objects.vert"
+        // sha256(source as WebGL compiles it)[0:16], the wgsl-bake.mjs module key; empty for a
+        // template with no WebGL source (looked up by template name only).
+        std::string hash16;
+        const std::string* glsl = nullptr; // that source, recorded on a miss for the WG5 corpus
+        const void* id = nullptr; // the osg::Shader, for caching the lookup
+    };
+
+    struct TextureLevelData
+    {
+        const std::uint8_t* data = nullptr;
+        std::size_t size = 0;
+    };
+    struct TextureLayerData
+    {
+        std::vector<TextureLevelData> levels; // level 0 first; one entry if the image has no mips
+    };
+    struct TextureSource
+    {
+        const void* id = nullptr;
+        std::uint32_t version = 0;
+        TextureDim dim = TextureDim::D2;
+        std::uint32_t width = 0, height = 0, depthOrLayers = 1;
+        // Image-backed: GL formats as osg::Image reports them, one layer per array slice / cube face.
+        std::uint32_t internalFormat = 0, pixelFormat = 0, dataType = 0;
+        std::vector<TextureLayerData> layers;
+        bool wantsMips = true;
+        // Render target (an RTT camera attachment, or a texture with no image): allocated, not
+        // uploaded, from `internalFormat`.
+        bool renderTarget = false;
+        bool storage = false; // also bound as a storage texture (ripples, WG8)
+        SamplerDesc sampler;
+    };
+
+    struct VertexStream
+    {
+        VertexSlot slot = VertexSlot::Position;
+        std::uint32_t index = 0;
+        const void* data = nullptr;
+        std::size_t count = 0; // elements
+        std::uint32_t glType = Gl::FLOAT;
+        std::uint32_t components = 3;
+        bool normalized = false;
+        bool overall = false; // BIND_OVERALL: one element for the whole draw
+    };
+
+    struct PrimitiveSource
+    {
+        const void* id = nullptr; // the osg::PrimitiveSet
+        std::uint32_t version = 0;
+        std::uint32_t glMode = Gl::TRIANGLES;
+        // DrawElements: the index data (glType UNSIGNED_BYTE/SHORT/INT). DrawArrays: null.
+        const void* indices = nullptr;
+        std::uint32_t glType = Gl::UNSIGNED_SHORT;
+        std::uint32_t first = 0; // DrawArrays first
+        std::uint32_t count = 0;
+        std::uint32_t instances = 1;
+    };
+
+    // What a draw's shaders may read, asked by name/unit as the reflection lists them.
+    struct UniformValue
+    {
+        const float* floats = nullptr;
+        const std::int32_t* ints = nullptr;
+        std::size_t count = 0; // scalars
+    };
+    class DrawInputs
+    {
+    public:
+        virtual ~DrawInputs() = default;
+        virtual bool uniform(std::string_view name, UniformValue& out) const = 0;
+        virtual const TextureSource* texture(std::uint32_t unit) const = 0;
+    };
+
+    struct DrawSource
+    {
+        ShaderSource vertex, fragment;
+        // The geometry's arrays are interleaved into one buffer cached under this id; `version`
+        // changes when any array or the array set changes. `dynamic` streams it through the
+        // per-frame ring instead (rewritten most frames: CPU skinning, morphs, particles).
+        const void* geometryId = nullptr;
+        std::uint64_t geometryVersion = 0;
+        bool dynamic = false;
+        std::vector<VertexStream> streams;
+        std::vector<PrimitiveSource> primitives;
+        GlDrawState gl;
+        const DrawInputs* inputs = nullptr;
+    };
+
+    struct PassTarget
+    {
+        const void* id = nullptr; // the osg::Camera
+        bool surface = true; // the canvas; else the attachments below
+        std::vector<const TextureSource*> color;
+        const TextureSource* depth = nullptr; // a depth texture the scene samples later
+        std::uint32_t depthInternalFormat = 0; // a renderbuffer depth: the scene owns it
+        std::uint32_t width = 0, height = 0;
+        bool clearColor = false, clearDepth = false;
+        float clearRGBA[4] = { 0.f, 0.f, 0.f, 1.f };
+        float clearDepthValue = 1.f;
+        std::int32_t viewport[4] = { 0, 0, 0, 0 }; // 0 size: the whole target
+        // Conventions (wg_conventions.hpp): a canvas pass is reversed-Z (depth32float, clear 0,
+        // mirrored compares) and native rows; a texture pass is standard Z with y flipped. The
+        // bridge remaps the projection matrices the same way (passConvention()).
+    };
+    inline PassConvention passConvention(const PassTarget& t)
+    {
+        PassConvention c;
+        c.reversedZ = t.surface;
+        c.flipY = !t.surface;
+        return c;
+    }
+
+    struct FrameStats
+    {
+        std::uint64_t draws = 0, skipped = 0, passes = 0;
+        std::uint64_t missingModules = 0, missingUniforms = 0, missingTextures = 0;
+    };
+
+    class Scene
+    {
+    public:
+        static Scene& instance();
+
+        // True once the device is running (omw::wg::device()); the bridge records only then.
+        bool ready() const;
+        // A frame is open between these; begin acquires the surface, end submits.
+        bool beginFrame(std::uint64_t frameNumber);
+        void endFrame();
+        bool inFrame() const;
+
+        void beginPass(const PassTarget& target);
+        void endPass();
+        bool draw(const DrawSource& draw);
+
+        // The OSG object at `id` is going away: drop what is cached for it.
+        void forgetObject(const void* id);
+        // The harness (or an in-world signal) says loading is over: count pipelines from now.
+        void markWarm();
+        const FrameStats& lastFrameStats() const;
+        const PipelineStats& pipelineStats() const;
+        // Where the WG5 bake puts modules in the engine's virtual file system.
+        void setWgslRoot(std::string root);
+
+        struct Impl;
+
+    private:
+        Scene();
+        std::unique_ptr<Impl> mImpl;
+    };
+}

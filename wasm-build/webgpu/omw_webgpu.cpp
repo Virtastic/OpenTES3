@@ -89,6 +89,8 @@ namespace
         bool destroying = false;
         // Bit i set: kFeatures[i] was requested on the device (omw::wg::hasFeature).
         std::uint32_t features = 0;
+        // WG6: the scene encodes and submits the frame itself (wg_device.hpp sceneOwnsSurface).
+        bool sceneOwnsSurface = false;
     };
 
     // WG9-WG12 frame hooks (wg_device.hpp). Slots, not a vector: no allocation per frame.
@@ -165,6 +167,8 @@ namespace
 
     void drawFrame()
     {
+        if (g.sceneOwnsSurface)
+            return; // wgpu_scene.cpp presents from the engine's frame
         int w = 0, h = 0;
         if (!canvasSize(w, h))
             return;
@@ -330,6 +334,8 @@ extern "C"
         if (g.state != State::Idle)
             return g.state == State::Failed ? 0 : 1;
         g.state = State::Requesting;
+        // WG6: record OSG's draws for WebGPU (the viewer does not exist yet; see the bridge).
+        omw::wg::installSceneBridge();
 
         g.instance = wgpuCreateInstance(nullptr);
         if (g.instance == nullptr)
@@ -417,5 +423,57 @@ namespace omw::wg
             return false;
         *freeSlot = FrameHooks{ owner, before, after };
         return true;
+    }
+}
+
+// wg_device.hpp, WG6 part: the scene backend presents the frame itself.
+namespace omw::wg
+{
+    void sceneOwnsSurface()
+    {
+        if (!g.sceneOwnsSurface)
+            std::printf("[gpu] scene presents the surface\n");
+        g.sceneOwnsSurface = true;
+    }
+
+    bool acquireSurfaceTexture(WGPUTexture& texture, int& width, int& height)
+    {
+        texture = nullptr;
+        if (g.state != State::Running)
+            return false;
+        int w = 0, h = 0;
+        if (!canvasSize(w, h))
+            return false;
+        if (w != g.width || h != g.height)
+            configure(w, h);
+        WGPUSurfaceTexture st = {};
+        wgpuSurfaceGetCurrentTexture(g.surface, &st);
+        if (st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal
+            && st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal)
+        {
+            if (st.texture)
+                wgpuTextureRelease(st.texture);
+            return false;
+        }
+        texture = st.texture;
+        width = w;
+        height = h;
+        if (++g.frames == 1)
+            std::printf("[gpu] first frame presented\n");
+        return true;
+    }
+
+    void runBeforeSubmitHooks(WGPUCommandEncoder encoder, WGPUTexture surface, int width, int height)
+    {
+        for (const FrameHooks& hk : gHooks)
+            if (hk.owner != nullptr && hk.before != nullptr)
+                hk.before(encoder, surface, width, height);
+    }
+
+    void runAfterSubmitHooks()
+    {
+        for (const FrameHooks& hk : gHooks)
+            if (hk.owner != nullptr && hk.after != nullptr)
+                hk.after();
     }
 }

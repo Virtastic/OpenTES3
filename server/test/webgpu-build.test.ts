@@ -25,6 +25,11 @@ test('link-openmw.sh: WEBGPU_LINK is empty unless OMW_WEBGPU=1, and expands to n
   const block = /\nif \[ "\$\{OMW_WEBGPU:-0\}" = 1 \]; then\n([\s\S]*?)\nfi\n/.exec(s)![1]!;
   assert.match(block, /wasm-build\/webgpu\/\*\.cpp/, 'the webgpu sources compile only inside the OMW_WEBGPU=1 branch');
   assert.equal(s.split('wasm-build/webgpu/*.cpp').length - 1, block.split('wasm-build/webgpu/*.cpp').length - 1);
+  // WG6: the OSG bridge and the WGSL preload are also inside the opt-in branch only.
+  assert.match(block, /wasm-build\/webgpu\/osg\/osg_wgpu_bridge\.cpp/);
+  assert.equal(s.split('osg_wgpu_bridge.cpp').length, block.split('osg_wgpu_bridge.cpp').length);
+  assert.equal(s.split('wasm-build/webgpu/wgsl/').length, block.split('wasm-build/webgpu/wgsl/').length,
+    'the default openmw.data preloads fsroot/ only');
   assert.equal(s.match(/\$\{WEBGPU_LINK\[@\]\+"\$\{WEBGPU_LINK\[@\]\}"\}/g)?.length, 1, 'one use, on the link line');
   assert.doesNotMatch(s, /-sUSE_WEBGPU=/, 'the deprecated setting is not used');
   // The exact expansion the link line uses, under the script's own set -u.

@@ -1,0 +1,1745 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+//
+// OT3-248 (WG6): the device side of the WebGPU scene path. See wgpu_scene.hpp for the layering.
+//
+// BUILT ONLY WITH OMW_WEBGPU=1. UNBUILT AND UNRUN when written: syntax-checked against the
+// upstream webgpu-headers webgpu.h only; emdawnwebgpu's header is the first bake's compile check
+// (docs/WEBGPU.md lists what to verify). Everything here runs on the browser main thread, inside
+// the engine's frame (OSG's draw traversal), between beginFrame and endFrame.
+//
+// Per frame: one command encoder; one render pass per OSG camera that draws (the bridge opens
+// and closes them); one queue.writeBuffer each for the uniform and the streamed-vertex rings
+// (their CPU mirrors are filled while recording); one submit. Nothing is created per draw once
+// the caches are warm: pipelines (counted, PipelineStats), bind groups (cached by their exact
+// resources), textures and static vertex/index buffers (cached by the OSG object and its version).
+
+#include "wgpu_scene.hpp"
+
+#include <emscripten/emscripten.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <set>
+#include <sstream>
+#include <unordered_map>
+
+namespace OmwWgpu
+{
+    namespace
+    {
+        WGPUStringView sv(const char* s)
+        {
+            WGPUStringView v;
+            v.data = s;
+            v.length = WGPU_STRLEN;
+            return v;
+        }
+
+        WGPUStringView sv(const std::string& s)
+        {
+            WGPUStringView v;
+            v.data = s.data();
+            v.length = s.size();
+            return v;
+        }
+
+        // ---- enum translation (scene_logic mirrors -> webgpu.h) -------------------------------
+        WGPUTextureFormat toWgpu(TexFormat f)
+        {
+            switch (f)
+            {
+                case TexFormat::R8Unorm:
+                    return WGPUTextureFormat_R8Unorm;
+                case TexFormat::RG8Unorm:
+                    return WGPUTextureFormat_RG8Unorm;
+                case TexFormat::RGBA8Unorm:
+                    return WGPUTextureFormat_RGBA8Unorm;
+                case TexFormat::RGBA8UnormSrgb:
+                    return WGPUTextureFormat_RGBA8UnormSrgb;
+                case TexFormat::BGRA8Unorm:
+                    return WGPUTextureFormat_BGRA8Unorm;
+                case TexFormat::BGRA8UnormSrgb:
+                    return WGPUTextureFormat_BGRA8UnormSrgb;
+                case TexFormat::R16Float:
+                    return WGPUTextureFormat_R16Float;
+                case TexFormat::RG16Float:
+                    return WGPUTextureFormat_RG16Float;
+                case TexFormat::RGBA16Float:
+                    return WGPUTextureFormat_RGBA16Float;
+                case TexFormat::R32Float:
+                    return WGPUTextureFormat_R32Float;
+                case TexFormat::RGBA32Float:
+                    return WGPUTextureFormat_RGBA32Float;
+                case TexFormat::RG11B10Ufloat:
+                    return WGPUTextureFormat_RG11B10Ufloat;
+                case TexFormat::BC1RGBAUnorm:
+                    return WGPUTextureFormat_BC1RGBAUnorm;
+                case TexFormat::BC1RGBAUnormSrgb:
+                    return WGPUTextureFormat_BC1RGBAUnormSrgb;
+                case TexFormat::BC2RGBAUnorm:
+                    return WGPUTextureFormat_BC2RGBAUnorm;
+                case TexFormat::BC2RGBAUnormSrgb:
+                    return WGPUTextureFormat_BC2RGBAUnormSrgb;
+                case TexFormat::BC3RGBAUnorm:
+                    return WGPUTextureFormat_BC3RGBAUnorm;
+                case TexFormat::BC3RGBAUnormSrgb:
+                    return WGPUTextureFormat_BC3RGBAUnormSrgb;
+                case TexFormat::Depth16Unorm:
+                    return WGPUTextureFormat_Depth16Unorm;
+                case TexFormat::Depth24Plus:
+                    return WGPUTextureFormat_Depth24Plus;
+                case TexFormat::Depth24PlusStencil8:
+                    return WGPUTextureFormat_Depth24PlusStencil8;
+                case TexFormat::Depth32Float:
+                    return WGPUTextureFormat_Depth32Float;
+                case TexFormat::Depth32FloatStencil8:
+                    return WGPUTextureFormat_Depth32FloatStencil8;
+                default:
+                    return WGPUTextureFormat_Undefined;
+            }
+        }
+
+        TexFormat fromWgpu(WGPUTextureFormat f)
+        {
+            switch (f)
+            {
+                case WGPUTextureFormat_BGRA8Unorm:
+                    return TexFormat::BGRA8Unorm;
+                case WGPUTextureFormat_BGRA8UnormSrgb:
+                    return TexFormat::BGRA8UnormSrgb;
+                case WGPUTextureFormat_RGBA8UnormSrgb:
+                    return TexFormat::RGBA8UnormSrgb;
+                case WGPUTextureFormat_RGBA16Float:
+                    return TexFormat::RGBA16Float;
+                default:
+                    return TexFormat::RGBA8Unorm;
+            }
+        }
+
+        WGPUVertexFormat toWgpu(VertexFormat f)
+        {
+            switch (f)
+            {
+                case VertexFormat::Float32:
+                    return WGPUVertexFormat_Float32;
+                case VertexFormat::Float32x2:
+                    return WGPUVertexFormat_Float32x2;
+                case VertexFormat::Float32x3:
+                    return WGPUVertexFormat_Float32x3;
+                case VertexFormat::Float32x4:
+                    return WGPUVertexFormat_Float32x4;
+                case VertexFormat::Float16x2:
+                    return WGPUVertexFormat_Float16x2;
+                case VertexFormat::Float16x4:
+                    return WGPUVertexFormat_Float16x4;
+                case VertexFormat::Unorm8x2:
+                    return WGPUVertexFormat_Unorm8x2;
+                case VertexFormat::Unorm8x4:
+                    return WGPUVertexFormat_Unorm8x4;
+                case VertexFormat::Snorm8x2:
+                    return WGPUVertexFormat_Snorm8x2;
+                case VertexFormat::Snorm8x4:
+                    return WGPUVertexFormat_Snorm8x4;
+                case VertexFormat::Uint8x2:
+                    return WGPUVertexFormat_Uint8x2;
+                case VertexFormat::Uint8x4:
+                    return WGPUVertexFormat_Uint8x4;
+                case VertexFormat::Sint8x2:
+                    return WGPUVertexFormat_Sint8x2;
+                case VertexFormat::Sint8x4:
+                    return WGPUVertexFormat_Sint8x4;
+                case VertexFormat::Unorm16x2:
+                    return WGPUVertexFormat_Unorm16x2;
+                case VertexFormat::Unorm16x4:
+                    return WGPUVertexFormat_Unorm16x4;
+                case VertexFormat::Snorm16x2:
+                    return WGPUVertexFormat_Snorm16x2;
+                case VertexFormat::Snorm16x4:
+                    return WGPUVertexFormat_Snorm16x4;
+                case VertexFormat::Uint16x2:
+                    return WGPUVertexFormat_Uint16x2;
+                case VertexFormat::Uint16x4:
+                    return WGPUVertexFormat_Uint16x4;
+                case VertexFormat::Sint16x2:
+                    return WGPUVertexFormat_Sint16x2;
+                case VertexFormat::Sint16x4:
+                    return WGPUVertexFormat_Sint16x4;
+                case VertexFormat::Uint32:
+                    return WGPUVertexFormat_Uint32;
+                case VertexFormat::Uint32x2:
+                    return WGPUVertexFormat_Uint32x2;
+                case VertexFormat::Uint32x3:
+                    return WGPUVertexFormat_Uint32x3;
+                case VertexFormat::Uint32x4:
+                    return WGPUVertexFormat_Uint32x4;
+                case VertexFormat::Sint32:
+                    return WGPUVertexFormat_Sint32;
+                case VertexFormat::Sint32x2:
+                    return WGPUVertexFormat_Sint32x2;
+                case VertexFormat::Sint32x3:
+                    return WGPUVertexFormat_Sint32x3;
+                case VertexFormat::Sint32x4:
+                    return WGPUVertexFormat_Sint32x4;
+                default:
+                    return WGPUVertexFormat_Float32x4;
+            }
+        }
+
+        WGPUBlendFactor toWgpu(BlendFactor f)
+        {
+            switch (f)
+            {
+                case BlendFactor::Zero:
+                    return WGPUBlendFactor_Zero;
+                case BlendFactor::One:
+                    return WGPUBlendFactor_One;
+                case BlendFactor::Src:
+                    return WGPUBlendFactor_Src;
+                case BlendFactor::OneMinusSrc:
+                    return WGPUBlendFactor_OneMinusSrc;
+                case BlendFactor::SrcAlpha:
+                    return WGPUBlendFactor_SrcAlpha;
+                case BlendFactor::OneMinusSrcAlpha:
+                    return WGPUBlendFactor_OneMinusSrcAlpha;
+                case BlendFactor::Dst:
+                    return WGPUBlendFactor_Dst;
+                case BlendFactor::OneMinusDst:
+                    return WGPUBlendFactor_OneMinusDst;
+                case BlendFactor::DstAlpha:
+                    return WGPUBlendFactor_DstAlpha;
+                case BlendFactor::OneMinusDstAlpha:
+                    return WGPUBlendFactor_OneMinusDstAlpha;
+                case BlendFactor::SrcAlphaSaturated:
+                    return WGPUBlendFactor_SrcAlphaSaturated;
+                case BlendFactor::Constant:
+                    return WGPUBlendFactor_Constant;
+                case BlendFactor::OneMinusConstant:
+                    return WGPUBlendFactor_OneMinusConstant;
+            }
+            return WGPUBlendFactor_One;
+        }
+
+        WGPUBlendOperation toWgpu(BlendOp o)
+        {
+            switch (o)
+            {
+                case BlendOp::Subtract:
+                    return WGPUBlendOperation_Subtract;
+                case BlendOp::ReverseSubtract:
+                    return WGPUBlendOperation_ReverseSubtract;
+                case BlendOp::Min:
+                    return WGPUBlendOperation_Min;
+                case BlendOp::Max:
+                    return WGPUBlendOperation_Max;
+                default:
+                    return WGPUBlendOperation_Add;
+            }
+        }
+
+        WGPUCompareFunction toWgpu(CompareFunc c)
+        {
+            switch (c)
+            {
+                case CompareFunc::Never:
+                    return WGPUCompareFunction_Never;
+                case CompareFunc::Less:
+                    return WGPUCompareFunction_Less;
+                case CompareFunc::Equal:
+                    return WGPUCompareFunction_Equal;
+                case CompareFunc::LessEqual:
+                    return WGPUCompareFunction_LessEqual;
+                case CompareFunc::Greater:
+                    return WGPUCompareFunction_Greater;
+                case CompareFunc::NotEqual:
+                    return WGPUCompareFunction_NotEqual;
+                case CompareFunc::GreaterEqual:
+                    return WGPUCompareFunction_GreaterEqual;
+                default:
+                    return WGPUCompareFunction_Always;
+            }
+        }
+
+        WGPUPrimitiveTopology toWgpu(Topology t)
+        {
+            switch (t)
+            {
+                case Topology::PointList:
+                    return WGPUPrimitiveTopology_PointList;
+                case Topology::LineList:
+                    return WGPUPrimitiveTopology_LineList;
+                case Topology::LineStrip:
+                    return WGPUPrimitiveTopology_LineStrip;
+                case Topology::TriangleStrip:
+                    return WGPUPrimitiveTopology_TriangleStrip;
+                default:
+                    return WGPUPrimitiveTopology_TriangleList;
+            }
+        }
+
+        WGPUIndexFormat toWgpu(IndexFormat f)
+        {
+            return f == IndexFormat::Uint16 ? WGPUIndexFormat_Uint16
+                : f == IndexFormat::Uint32  ? WGPUIndexFormat_Uint32
+                                            : WGPUIndexFormat_Undefined;
+        }
+
+        WGPUAddressMode toWgpu(AddressMode a)
+        {
+            return a == AddressMode::Repeat ? WGPUAddressMode_Repeat
+                : a == AddressMode::MirrorRepeat ? WGPUAddressMode_MirrorRepeat
+                                                 : WGPUAddressMode_ClampToEdge;
+        }
+
+        WGPUTextureViewDimension toWgpu(TextureDim d)
+        {
+            switch (d)
+            {
+                case TextureDim::D2Array:
+                    return WGPUTextureViewDimension_2DArray;
+                case TextureDim::Cube:
+                    return WGPUTextureViewDimension_Cube;
+                case TextureDim::D3:
+                    return WGPUTextureViewDimension_3D;
+                default:
+                    return WGPUTextureViewDimension_2D;
+            }
+        }
+
+        WGPUTextureSampleType toWgpu(TextureSample s)
+        {
+            switch (s)
+            {
+                case TextureSample::UnfilterableFloat:
+                    return WGPUTextureSampleType_UnfilterableFloat;
+                case TextureSample::Depth:
+                    return WGPUTextureSampleType_Depth;
+                case TextureSample::Uint:
+                    return WGPUTextureSampleType_Uint;
+                case TextureSample::Sint:
+                    return WGPUTextureSampleType_Sint;
+                default:
+                    return WGPUTextureSampleType_Float;
+            }
+        }
+
+        struct VecHash
+        {
+            std::size_t operator()(const std::vector<std::uintptr_t>& v) const
+            {
+                return static_cast<std::size_t>(fnv1a64(v.data(), v.size() * sizeof(std::uintptr_t)));
+            }
+        };
+
+        bool readFile(const std::string& path, std::string& out)
+        {
+            std::ifstream f(path, std::ios::binary);
+            if (!f)
+                return false;
+            std::ostringstream ss;
+            ss << f.rdbuf();
+            out = ss.str();
+            return true;
+        }
+    }
+
+    struct Scene::Impl
+    {
+        struct Module
+        {
+            WGPUShaderModule module = nullptr;
+            Reflection reflection;
+            std::string path;
+            std::uint64_t pathHash = 0;
+        };
+
+        struct BindGroupLayoutInfo
+        {
+            WGPUBindGroupLayout layout = nullptr;
+            std::vector<ReflectedBlock> blocks; // sorted by binding
+            std::vector<ReflectedTexture> textures;
+            std::vector<ReflectedSampler> samplers;
+            std::vector<ReflectedStorageTexture> storage;
+        };
+
+        struct Program
+        {
+            std::shared_ptr<Module> vs, fs;
+            std::vector<BindGroupLayoutInfo> groups; // index = group number
+            WGPUPipelineLayout layout = nullptr;
+        };
+
+        struct Tex
+        {
+            std::uint32_t version = 0;
+            WGPUTexture texture = nullptr;
+            WGPUTextureView view = nullptr; // the binding view (dimension per source)
+            WGPUTextureView attachView = nullptr; // a 2D view of layer 0, mip 0 for render passes
+            TexFormat format = TexFormat::Undefined;
+            std::uint32_t width = 0, height = 0;
+        };
+
+        struct VertexBuf
+        {
+            std::uint64_t version = 0;
+            WGPUBuffer buffer = nullptr;
+            std::uint64_t size = 0;
+        };
+
+        struct IndexBuf
+        {
+            std::uint32_t version = 0;
+            WGPUBuffer buffer = nullptr;
+            std::uint64_t size = 0;
+            IndexFormat format = IndexFormat::Uint16;
+            std::uint32_t count = 0;
+        };
+
+        struct OwnedDepth
+        {
+            WGPUTexture texture = nullptr;
+            WGPUTextureView view = nullptr;
+            std::uint32_t width = 0, height = 0;
+            TexFormat format = TexFormat::Undefined;
+        };
+
+        // A geometry's interleaved layout, kept with its buffer.
+        struct GeometryLayout
+        {
+            std::vector<VertexAttributeDesc> perVertex; // location 0xFFFFFFFF: slot below
+            std::vector<std::pair<VertexSlot, std::uint32_t>> perVertexSlots;
+            std::vector<VertexAttributeDesc> perDraw;
+            std::vector<std::pair<VertexSlot, std::uint32_t>> perDrawSlots;
+            std::uint32_t vertexStride = 0, drawStride = 0;
+        };
+
+        std::string wgslRoot = "/resources/shaders/wgsl";
+
+        std::map<std::pair<const void*, bool>, std::shared_ptr<Module>> moduleByShader;
+        std::unordered_map<std::string, std::shared_ptr<Module>> moduleByPath;
+        std::set<std::string> missingLogged;
+        std::map<std::pair<const Module*, const Module*>, std::unique_ptr<Program>> programs;
+        std::unordered_map<std::uint64_t, std::vector<std::pair<PipelineKey, WGPURenderPipeline>>> pipelines;
+        std::unordered_map<std::vector<std::uintptr_t>, WGPUBindGroup, VecHash> bindGroups;
+        std::unordered_map<const void*, Tex> textures;
+        std::unordered_map<std::uint32_t, WGPUSampler> samplers;
+        std::unordered_map<const void*, VertexBuf> vertexBuffers;
+        std::unordered_map<const void*, IndexBuf> indexBuffers;
+        std::unordered_map<const void*, OwnedDepth> ownedDepth;
+        std::vector<std::uint8_t> scratch;
+        std::vector<std::uint32_t> scratchIndices;
+
+        RingAllocator uniformRing{ 1u << 20, 256 }; // minUniformBufferOffsetAlignment
+        WGPUBuffer uniformBuffer = nullptr;
+        std::vector<std::uint8_t> uniformMirror;
+        RingAllocator vertexRing{ 4u << 20, 16 };
+        WGPUBuffer vertexRingBuffer = nullptr;
+        std::vector<std::uint8_t> vertexMirror;
+
+        WGPUBuffer constantAttrib = nullptr; // vec4(0, 0, 0, 1)
+        std::map<std::pair<TextureDim, TextureSample>, Tex> defaults;
+
+        // frame state
+        bool frameOpen = false;
+        WGPUCommandEncoder encoder = nullptr;
+        WGPURenderPassEncoder pass = nullptr;
+        WGPUTexture surfaceTexture = nullptr;
+        WGPUTextureView surfaceView = nullptr;
+        std::uint32_t surfaceWidth = 0, surfaceHeight = 0;
+        std::array<TexFormat, 4> passColor{};
+        std::uint8_t passColorCount = 0;
+        TexFormat passDepth = TexFormat::Undefined;
+        PassConvention passConv;
+        std::uint64_t frameNumber = 0;
+        std::uint64_t firstFrame = 0;
+        bool presentedOnce = false;
+
+        FrameStats stats, last;
+        PipelineStats pipelineStats;
+        double lastLogTime = 0;
+        std::uint64_t framesWithoutCreation = 0;
+        std::uint64_t createdAtFrameStart = 0;
+
+        void logOnce(const std::string& key, const std::string& line)
+        {
+            if (missingLogged.insert(key).second)
+                std::printf("%s\n", line.c_str());
+        }
+
+        // ---- buffers ----------------------------------------------------------------------
+        WGPUBuffer createBuffer(std::uint64_t size, WGPUBufferUsage usage, const char* label)
+        {
+            WGPUBufferDescriptor d = {};
+            d.label = sv(label);
+            d.size = alignUp64(std::max<std::uint64_t>(size, 4), 4);
+            d.usage = usage | WGPUBufferUsage_CopyDst;
+            return wgpuDeviceCreateBuffer(omw::wg::device(), &d);
+        }
+
+        void writeBuffer(WGPUBuffer b, std::uint64_t offset, const void* data, std::uint64_t size)
+        {
+            // writeBuffer sizes must be multiples of 4; pad through scratch when needed.
+            if (size % 4 == 0)
+            {
+                wgpuQueueWriteBuffer(omw::wg::queue(), b, offset, data, size);
+                return;
+            }
+            std::vector<std::uint8_t> padded(alignUp64(size, 4), 0);
+            std::memcpy(padded.data(), data, size);
+            wgpuQueueWriteBuffer(omw::wg::queue(), b, offset, padded.data(), padded.size());
+        }
+
+        void ensureRings()
+        {
+            if (const std::uint64_t want = uniformRing.wantedCapacity(); want || !uniformBuffer)
+            {
+                if (want)
+                    uniformRing.setCapacity(want);
+                if (uniformBuffer)
+                {
+                    wgpuBufferRelease(uniformBuffer);
+                    dropBindGroups(); // they reference the old buffer
+                    std::printf("[gpu] uniform ring grown to %llu bytes\n",
+                        static_cast<unsigned long long>(uniformRing.capacity()));
+                }
+                uniformBuffer = createBuffer(uniformRing.capacity(), WGPUBufferUsage_Uniform, "omw-uniform-ring");
+                uniformMirror.assign(uniformRing.capacity(), 0);
+            }
+            if (const std::uint64_t want = vertexRing.wantedCapacity(); want || !vertexRingBuffer)
+            {
+                if (want)
+                    vertexRing.setCapacity(want);
+                if (vertexRingBuffer)
+                {
+                    wgpuBufferRelease(vertexRingBuffer);
+                    std::printf("[gpu] vertex ring grown to %llu bytes\n",
+                        static_cast<unsigned long long>(vertexRing.capacity()));
+                }
+                vertexRingBuffer = createBuffer(
+                    vertexRing.capacity(), WGPUBufferUsage_Vertex | WGPUBufferUsage_Index, "omw-vertex-ring");
+                vertexMirror.assign(vertexRing.capacity(), 0);
+            }
+            if (!constantAttrib)
+            {
+                const float c[4] = { 0.f, 0.f, 0.f, 1.f };
+                constantAttrib = createBuffer(16, WGPUBufferUsage_Vertex, "omw-constant-attrib");
+                writeBuffer(constantAttrib, 0, c, 16);
+            }
+        }
+
+        void dropBindGroups()
+        {
+            for (auto& [k, bg] : bindGroups)
+                wgpuBindGroupRelease(bg);
+            bindGroups.clear();
+        }
+
+        // ---- shader modules -----------------------------------------------------------------
+        std::shared_ptr<Module> loadModule(const std::string& rel)
+        {
+            if (auto it = moduleByPath.find(rel); it != moduleByPath.end())
+                return it->second;
+            std::string code, reflect;
+            const std::string full = wgslRoot + "/" + rel;
+            if (!readFile(full, code))
+                return nullptr;
+            auto m = std::make_shared<Module>();
+            std::string error;
+            if (!readFile(full + ".reflect", reflect) || !parseReflection(reflect, m->reflection, error))
+            {
+                logOnce("reflect:" + rel, "[gpu] wgsl module " + rel + ": bad or missing .reflect: " + error);
+                moduleByPath[rel] = nullptr;
+                return nullptr;
+            }
+            WGPUShaderSourceWGSL wgsl = {};
+            wgsl.chain.sType = WGPUSType_ShaderSourceWGSL;
+            wgsl.code = sv(code);
+            WGPUShaderModuleDescriptor d = {};
+            d.nextInChain = &wgsl.chain;
+            d.label = sv(rel);
+            m->module = wgpuDeviceCreateShaderModule(omw::wg::device(), &d);
+            m->path = rel;
+            m->pathHash = fnv1a64(rel);
+            moduleByPath[rel] = m;
+            return m;
+        }
+
+        std::shared_ptr<Module> moduleFor(const ShaderSource& s, bool clipDistances)
+        {
+            const auto cacheKey = std::make_pair(s.id, clipDistances);
+            if (auto it = moduleByShader.find(cacheKey); it != moduleByShader.end())
+                return it->second;
+            std::shared_ptr<Module> m;
+            for (const std::string& rel : wgslModuleCandidates(s.templateName, s.hash16, clipDistances))
+                if ((m = loadModule(rel)))
+                    break;
+            if (!m)
+            {
+                // The WG5 corpus input: what a WebGPU run asked for and the bake did not have, in
+                // the omw-shaderlog/1 source shape (window.omwShaderDump can merge it).
+                logOnce("miss:" + s.templateName + s.hash16, "[gpu] wgsl miss: " + s.templateName + " " + s.hash16);
+                static const std::string empty;
+                const std::string& glsl = s.glsl ? *s.glsl : empty;
+                // clang-format off
+                EM_ASM({
+                    var list = globalThis.__omwWgslMisses || (globalThis.__omwWgslMisses = []);
+                    if (list.length < 4096)
+                        list.push({ template: UTF8ToString($0), hash: UTF8ToString($1), source: UTF8ToString($2) });
+                }, s.templateName.c_str(), s.hash16.c_str(), glsl.c_str());
+                // clang-format on
+            }
+            moduleByShader[cacheKey] = m;
+            return m;
+        }
+
+        // ---- programs (bind group + pipeline layouts) ---------------------------------------
+        Program* programFor(const std::shared_ptr<Module>& vs, const std::shared_ptr<Module>& fs)
+        {
+            const auto key = std::make_pair(vs.get(), fs.get());
+            if (auto it = programs.find(key); it != programs.end())
+                return it->second.get();
+            auto p = std::make_unique<Program>();
+            p->vs = vs;
+            p->fs = fs;
+
+            std::uint32_t groupCount = 0;
+            struct Vis
+            {
+                WGPUShaderStage stages = WGPUShaderStage_None;
+            };
+            std::map<std::pair<std::uint32_t, std::uint32_t>, Vis> vis;
+            auto collect = [&](const Reflection& r, WGPUShaderStage stage) {
+                auto touch = [&](std::uint32_t g, std::uint32_t b) {
+                    groupCount = std::max(groupCount, g + 1);
+                    if (p->groups.size() < groupCount)
+                        p->groups.resize(groupCount);
+                    vis[{ g, b }].stages |= stage;
+                };
+                for (const ReflectedBlock& b : r.blocks)
+                {
+                    touch(b.group, b.binding);
+                    auto& blocks = p->groups[b.group].blocks;
+                    auto it = std::find_if(blocks.begin(), blocks.end(),
+                        [&](const ReflectedBlock& x) { return x.binding == b.binding; });
+                    if (it == blocks.end())
+                        blocks.push_back(b);
+                    else
+                        it->size = std::max(it->size, b.size);
+                }
+                for (const ReflectedTexture& t : r.textures)
+                {
+                    touch(t.group, t.binding);
+                    auto& v = p->groups[t.group].textures;
+                    if (std::none_of(v.begin(), v.end(), [&](const auto& x) { return x.binding == t.binding; }))
+                        v.push_back(t);
+                }
+                for (const ReflectedSampler& s : r.samplers)
+                {
+                    touch(s.group, s.binding);
+                    auto& v = p->groups[s.group].samplers;
+                    if (std::none_of(v.begin(), v.end(), [&](const auto& x) { return x.binding == s.binding; }))
+                        v.push_back(s);
+                }
+                for (const ReflectedStorageTexture& s : r.storageTextures)
+                {
+                    touch(s.group, s.binding);
+                    auto& v = p->groups[s.group].storage;
+                    if (std::none_of(v.begin(), v.end(), [&](const auto& x) { return x.binding == s.binding; }))
+                        v.push_back(s);
+                }
+            };
+            if (vs)
+                collect(vs->reflection, vs->reflection.stage == "compute" ? WGPUShaderStage_Compute : WGPUShaderStage_Vertex);
+            if (fs)
+                collect(fs->reflection, WGPUShaderStage_Fragment);
+
+            std::vector<WGPUBindGroupLayout> layouts;
+            for (std::uint32_t g = 0; g < groupCount; ++g)
+            {
+                BindGroupLayoutInfo& info = p->groups[g];
+                std::sort(info.blocks.begin(), info.blocks.end(),
+                    [](const auto& a, const auto& b) { return a.binding < b.binding; });
+                std::vector<WGPUBindGroupLayoutEntry> entries;
+                for (const ReflectedBlock& b : info.blocks)
+                {
+                    WGPUBindGroupLayoutEntry e = {};
+                    e.binding = b.binding;
+                    e.visibility = vis[{ g, b.binding }].stages;
+                    e.buffer.type = WGPUBufferBindingType_Uniform;
+                    e.buffer.hasDynamicOffset = 1;
+                    e.buffer.minBindingSize = b.size;
+                    entries.push_back(e);
+                }
+                for (const ReflectedTexture& t : info.textures)
+                {
+                    WGPUBindGroupLayoutEntry e = {};
+                    e.binding = t.binding;
+                    e.visibility = vis[{ g, t.binding }].stages;
+                    e.texture.sampleType = toWgpu(t.sample);
+                    e.texture.viewDimension = toWgpu(t.dim);
+                    entries.push_back(e);
+                }
+                for (const ReflectedSampler& s : info.samplers)
+                {
+                    WGPUBindGroupLayoutEntry e = {};
+                    e.binding = s.binding;
+                    e.visibility = vis[{ g, s.binding }].stages;
+                    e.sampler.type = s.comparison ? WGPUSamplerBindingType_Comparison : WGPUSamplerBindingType_Filtering;
+                    entries.push_back(e);
+                }
+                for (const ReflectedStorageTexture& s : info.storage)
+                {
+                    WGPUBindGroupLayoutEntry e = {};
+                    e.binding = s.binding;
+                    e.visibility = vis[{ g, s.binding }].stages;
+                    e.storageTexture.access = s.access == StorageAccess::Write ? WGPUStorageTextureAccess_WriteOnly
+                        : s.access == StorageAccess::Read                      ? WGPUStorageTextureAccess_ReadOnly
+                                                                               : WGPUStorageTextureAccess_ReadWrite;
+                    e.storageTexture.format = toWgpu(s.format);
+                    e.storageTexture.viewDimension = WGPUTextureViewDimension_2D;
+                    entries.push_back(e);
+                }
+                WGPUBindGroupLayoutDescriptor d = {};
+                d.entryCount = entries.size();
+                d.entries = entries.data();
+                info.layout = wgpuDeviceCreateBindGroupLayout(omw::wg::device(), &d);
+                layouts.push_back(info.layout);
+            }
+            WGPUPipelineLayoutDescriptor pl = {};
+            pl.bindGroupLayoutCount = layouts.size();
+            pl.bindGroupLayouts = layouts.data();
+            p->layout = wgpuDeviceCreatePipelineLayout(omw::wg::device(), &pl);
+            Program* raw = p.get();
+            programs[key] = std::move(p);
+            return raw;
+        }
+
+        // ---- textures and samplers ----------------------------------------------------------
+        WGPUSampler samplerFor(const SamplerDesc& s, bool comparison)
+        {
+            const std::uint32_t key = s.key() | (comparison ? 0x80000000u : 0);
+            if (auto it = samplers.find(key); it != samplers.end())
+                return it->second;
+            WGPUSamplerDescriptor d = {};
+            d.addressModeU = toWgpu(s.u);
+            d.addressModeV = toWgpu(s.v);
+            d.addressModeW = toWgpu(s.w);
+            d.magFilter = s.mag == FilterMode::Linear ? WGPUFilterMode_Linear : WGPUFilterMode_Nearest;
+            d.minFilter = s.min == FilterMode::Linear ? WGPUFilterMode_Linear : WGPUFilterMode_Nearest;
+            d.mipmapFilter = s.mip == FilterMode::Linear ? WGPUMipmapFilterMode_Linear : WGPUMipmapFilterMode_Nearest;
+            d.lodMinClamp = 0.f;
+            d.lodMaxClamp = s.mipmapped ? 32.f : 0.f; // GL non-mip min filters read level 0 only
+            d.compare = comparison ? WGPUCompareFunction_LessEqual : WGPUCompareFunction_Undefined;
+            d.maxAnisotropy = s.maxAnisotropy;
+            WGPUSampler smp = wgpuDeviceCreateSampler(omw::wg::device(), &d);
+            samplers[key] = smp;
+            return smp;
+        }
+
+        void releaseTex(Tex& t)
+        {
+            if (t.attachView && t.attachView != t.view)
+                wgpuTextureViewRelease(t.attachView);
+            if (t.view)
+                wgpuTextureViewRelease(t.view);
+            if (t.texture)
+            {
+                wgpuTextureDestroy(t.texture);
+                wgpuTextureRelease(t.texture);
+            }
+            t = Tex();
+        }
+
+        Tex createTexture(TextureDim dim, TexFormat format, std::uint32_t w, std::uint32_t h, std::uint32_t layers,
+            std::uint32_t mips, WGPUTextureUsage usage, const char* label)
+        {
+            Tex t;
+            WGPUTextureDescriptor d = {};
+            d.label = sv(label);
+            d.usage = usage;
+            d.dimension = dim == TextureDim::D3 ? WGPUTextureDimension_3D : WGPUTextureDimension_2D;
+            d.size = { w, h, dim == TextureDim::Cube ? 6u : std::max(1u, layers) };
+            d.format = toWgpu(format);
+            d.mipLevelCount = mips;
+            d.sampleCount = 1;
+            t.texture = wgpuDeviceCreateTexture(omw::wg::device(), &d);
+            WGPUTextureViewDescriptor vd = {};
+            vd.format = d.format;
+            vd.dimension = toWgpu(dim);
+            vd.baseMipLevel = 0;
+            vd.mipLevelCount = mips;
+            vd.baseArrayLayer = 0;
+            vd.arrayLayerCount = d.size.depthOrArrayLayers;
+            if (dim == TextureDim::D3)
+                vd.arrayLayerCount = 1;
+            vd.aspect = WGPUTextureAspect_All;
+            t.view = wgpuTextureCreateView(t.texture, &vd);
+            t.attachView = t.view;
+            if (dim != TextureDim::D2 || mips != 1)
+            {
+                WGPUTextureViewDescriptor av = vd;
+                av.dimension = WGPUTextureViewDimension_2D;
+                av.mipLevelCount = 1;
+                av.arrayLayerCount = 1;
+                t.attachView = wgpuTextureCreateView(t.texture, &av);
+            }
+            t.format = format;
+            t.width = w;
+            t.height = h;
+            return t;
+        }
+
+        void writeLevel(WGPUTexture tex, TexFormat format, std::uint32_t level, std::uint32_t layer, std::uint32_t w,
+            std::uint32_t h, const std::uint8_t* data, std::size_t size)
+        {
+            WGPUTexelCopyTextureInfo dst = {};
+            dst.texture = tex;
+            dst.mipLevel = level;
+            dst.origin = { 0, 0, layer };
+            dst.aspect = WGPUTextureAspect_All;
+            WGPUTexelCopyBufferLayout layout = {};
+            layout.offset = 0;
+            layout.bytesPerRow = bytesPerRow(format, w);
+            layout.rowsPerImage = rowsPerImage(format, h);
+            // A BC mip below 4x4 is still one whole block in memory; the copy extent is the
+            // level's physical size rounded to the block (WebGPU's rule for compressed copies).
+            const BlockInfo b = blockInfo(format);
+            WGPUExtent3D extent = { alignUp(w, b.width), alignUp(h, b.height), 1 };
+            wgpuQueueWriteTexture(omw::wg::queue(), &dst, data, size, &layout, &extent);
+        }
+
+        // Uploads one image layer per plan; returns false when the data does not fit the plan.
+        bool uploadLayer(const Tex& t, const TextureSource& src, const UploadPlan& plan, std::uint32_t layer,
+            std::uint32_t mips)
+        {
+            const TextureLayerData& L = src.layers[layer];
+            if (L.levels.empty() || !L.levels[0].data)
+                return false;
+            const std::uint32_t given = static_cast<std::uint32_t>(L.levels.size());
+            std::vector<std::uint8_t> rgba, next;
+            for (std::uint32_t level = 0; level < mips; ++level)
+            {
+                const std::uint32_t w = mipExtent(src.width, level), h = mipExtent(src.height, level);
+                if (level < given && L.levels[level].data)
+                {
+                    const TextureLevelData& d = L.levels[level];
+                    if (plan.conversion == Conversion::None)
+                    {
+                        if (d.size < levelByteSize(plan.format, w, h))
+                            return false;
+                        writeLevel(t.texture, plan.format, level, layer, w, h, d.data, levelByteSize(plan.format, w, h));
+                        continue;
+                    }
+                    rgba.resize(static_cast<std::size_t>(w) * h * 4);
+                    if (!convertToRgba8(plan.conversion, d.data, d.size, w, h, rgba.data()))
+                        return false;
+                }
+                else if (plan.generateMips && level > 0)
+                {
+                    // CPU box filter from the previous level (still in `rgba` / its raw data).
+                    const std::uint32_t pw = mipExtent(src.width, level - 1), ph = mipExtent(src.height, level - 1);
+                    if (rgba.size() != static_cast<std::size_t>(pw) * ph * 4)
+                    {
+                        const TextureLevelData& prev = L.levels[level - 1];
+                        rgba.assign(prev.data, prev.data + std::min(prev.size, static_cast<std::size_t>(pw) * ph * 4));
+                        rgba.resize(static_cast<std::size_t>(pw) * ph * 4);
+                    }
+                    next.resize(static_cast<std::size_t>(w) * h * 4);
+                    downsampleRgba8(rgba.data(), pw, ph, next.data());
+                    rgba.swap(next);
+                }
+                else
+                    return false;
+                writeLevel(t.texture, plan.format, level, layer, w, h, rgba.data(), rgba.size());
+            }
+            return true;
+        }
+
+        const Tex* textureFor(const TextureSource* src)
+        {
+            if (!src)
+                return nullptr;
+            auto it = textures.find(src->id);
+            if (it != textures.end() && it->second.version == src->version && it->second.width == src->width
+                && it->second.height == src->height)
+                return &it->second;
+            if (it != textures.end())
+            {
+                releaseTex(it->second);
+                dropBindGroups();
+            }
+            Tex t;
+            if (src->renderTarget)
+            {
+                const TexFormat f = renderTargetFormat(src->internalFormat);
+                if (f == TexFormat::Undefined || src->width == 0 || src->height == 0)
+                {
+                    logOnce("rtfmt:" + std::to_string(src->internalFormat),
+                        "[gpu] render target format 0x" + hex16(src->internalFormat).substr(12) + " unsupported");
+                    return nullptr;
+                }
+                WGPUTextureUsage usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding
+                    | WGPUTextureUsage_CopySrc;
+                if (src->storage && f == TexFormat::RGBA16Float)
+                    usage |= WGPUTextureUsage_StorageBinding;
+                t = createTexture(src->dim, f, src->width, src->height, src->depthOrLayers, 1, usage, "omw-rtt");
+            }
+            else
+            {
+                const bool hasMips = !src->layers.empty() && src->layers[0].levels.size() > 1;
+                const UploadPlan plan = planUpload(src->internalFormat, src->pixelFormat, src->dataType, src->width,
+                    src->height, hasMips, src->wantsMips && src->sampler.mipmapped, omw::wg::hasFeature(WGPUFeatureName_TextureCompressionBC));
+                if (plan.conversion == Conversion::Unsupported)
+                {
+                    logOnce("fmt:" + plan.reason, "[gpu] texture skipped: " + plan.reason);
+                    return nullptr;
+                }
+                if (plan.conversion >= Conversion::DecodeBC1 && plan.conversion <= Conversion::DecodeBC3)
+                    logOnce("decode:" + plan.reason, "[gpu] BC decoded on the CPU (" + plan.reason + ")");
+                std::uint32_t mips = 1;
+                if (hasMips)
+                    mips = std::min<std::uint32_t>(static_cast<std::uint32_t>(src->layers[0].levels.size()),
+                        mipLevelCount(src->width, src->height));
+                else if (plan.generateMips)
+                    mips = mipLevelCount(src->width, src->height);
+                t = createTexture(src->dim, plan.format, src->width, src->height, src->depthOrLayers, mips,
+                    WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst, "omw-image");
+                for (std::uint32_t layer = 0; layer < src->layers.size(); ++layer)
+                    if (!uploadLayer(t, *src, plan, layer, mips))
+                    {
+                        logOnce("upload", "[gpu] texture upload failed (size or format mismatch)");
+                        break;
+                    }
+            }
+            t.version = src->version;
+            Tex& slot = textures[src->id];
+            slot = t;
+            return &slot;
+        }
+
+        const Tex& defaultTexture(TextureDim dim, TextureSample sample)
+        {
+            auto key = std::make_pair(dim, sample);
+            if (auto it = defaults.find(key); it != defaults.end())
+                return it->second;
+            const bool depth = sample == TextureSample::Depth;
+            const TexFormat f = depth ? TexFormat::Depth32Float : TexFormat::RGBA8Unorm;
+            WGPUTextureUsage usage = WGPUTextureUsage_TextureBinding
+                | (depth ? WGPUTextureUsage_RenderAttachment : WGPUTextureUsage_CopyDst);
+            Tex t = createTexture(dim, f, 1, 1, 1, 1, usage, "omw-default");
+            if (!depth)
+            {
+                // White: a missing texture multiplies to "no texture", never purple.
+                const std::uint8_t white[4] = { 255, 255, 255, 255 };
+                const std::uint32_t layers = dim == TextureDim::Cube ? 6 : 1;
+                for (std::uint32_t l = 0; l < layers; ++l)
+                    writeLevel(t.texture, f, 0, l, 1, 1, white, 4);
+            }
+            // A depth default reads 0 (never cleared): every comparison against it fails "lit"
+            // for LessEqual shadows; WG9 owns shadow maps and replaces it.
+            return defaults[key] = t;
+        }
+
+        // ---- render targets -----------------------------------------------------------------
+        const OwnedDepth* depthFor(const void* id, TexFormat format, std::uint32_t w, std::uint32_t h)
+        {
+            OwnedDepth& d = ownedDepth[id];
+            if (d.texture && d.width == w && d.height == h && d.format == format)
+                return &d;
+            if (d.texture)
+            {
+                wgpuTextureViewRelease(d.view);
+                wgpuTextureDestroy(d.texture);
+                wgpuTextureRelease(d.texture);
+            }
+            WGPUTextureDescriptor td = {};
+            td.label = sv("omw-depth");
+            td.usage = WGPUTextureUsage_RenderAttachment;
+            td.dimension = WGPUTextureDimension_2D;
+            td.size = { w, h, 1 };
+            td.format = toWgpu(format);
+            td.mipLevelCount = 1;
+            td.sampleCount = 1;
+            d.texture = wgpuDeviceCreateTexture(omw::wg::device(), &td);
+            d.view = wgpuTextureCreateView(d.texture, nullptr);
+            d.width = w;
+            d.height = h;
+            d.format = format;
+            return &d;
+        }
+
+        // ---- vertices -----------------------------------------------------------------------
+        // Builds the interleaved layout of `draw` and, when `dst` is non-null, its bytes.
+        bool buildGeometry(const DrawSource& draw, GeometryLayout& L, std::vector<std::uint8_t>* vertexBytes,
+            std::vector<std::uint8_t>* drawBytes, std::size_t& vertexCount)
+        {
+            std::vector<std::uint32_t> vSizes, dSizes;
+            std::vector<const VertexStream*> vStreams, dStreams;
+            std::vector<VertexFormatPlan> vPlans, dPlans;
+            vertexCount = 0;
+            for (const VertexStream& s : draw.streams)
+            {
+                const VertexFormatPlan plan = vertexFormatFor(s.glType, s.components, s.normalized);
+                if (plan.format == VertexFormat::Invalid || !s.data)
+                    continue;
+                if (s.overall)
+                {
+                    dStreams.push_back(&s);
+                    dPlans.push_back(plan);
+                    dSizes.push_back(plan.byteSize);
+                }
+                else
+                {
+                    if (s.slot == VertexSlot::Position)
+                        vertexCount = s.count;
+                    vStreams.push_back(&s);
+                    vPlans.push_back(plan);
+                    vSizes.push_back(plan.byteSize);
+                }
+            }
+            const std::vector<std::uint32_t> vOff = interleave(vSizes, L.vertexStride);
+            const std::vector<std::uint32_t> dOff = interleave(dSizes, L.drawStride);
+            auto fill = [&](const std::vector<const VertexStream*>& streams, const std::vector<VertexFormatPlan>& plans,
+                            const std::vector<std::uint32_t>& offs, std::uint32_t stride, std::size_t count,
+                            std::uint8_t buffer, std::vector<VertexAttributeDesc>& attrs,
+                            std::vector<std::pair<VertexSlot, std::uint32_t>>& slots, std::vector<std::uint8_t>* out) {
+                if (out)
+                    out->assign(static_cast<std::size_t>(stride) * count, 0);
+                std::vector<float> widened;
+                for (std::size_t i = 0; i < streams.size(); ++i)
+                {
+                    const VertexStream& s = *streams[i];
+                    VertexAttributeDesc a;
+                    a.format = plans[i].format;
+                    a.buffer = buffer;
+                    a.offset = offs[i];
+                    a.stride = stride;
+                    attrs.push_back(a);
+                    slots.emplace_back(s.slot, s.index);
+                    if (!out)
+                        continue;
+                    const std::size_t n = std::min(count, s.count);
+                    const std::uint32_t srcElem = plans[i].widenToFloat ? 0 : plans[i].byteSize;
+                    const std::uint8_t* src = static_cast<const std::uint8_t*>(s.data);
+                    if (plans[i].widenToFloat)
+                    {
+                        widened.resize(n * s.components);
+                        widenToFloat(s.glType, s.components, s.normalized, s.data, n, widened.data());
+                        src = reinterpret_cast<const std::uint8_t*>(widened.data());
+                    }
+                    const std::uint32_t elem = srcElem ? srcElem : plans[i].byteSize;
+                    for (std::size_t v = 0; v < n; ++v)
+                        std::memcpy(out->data() + v * stride + offs[i], src + v * elem, elem);
+                }
+            };
+            fill(vStreams, vPlans, vOff, L.vertexStride, vertexCount, PerVertexBuffer, L.perVertex, L.perVertexSlots,
+                vertexBytes);
+            fill(dStreams, dPlans, dOff, L.drawStride, 1, PerDrawBuffer, L.perDraw, L.perDrawSlots, drawBytes);
+            return vertexCount > 0;
+        }
+
+        // ---- pipelines ----------------------------------------------------------------------
+        WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog)
+        {
+            const std::uint64_t h = key.hash();
+            auto& bucket = pipelines[h];
+            for (const auto& [k, p] : bucket)
+                if (k == key)
+                    return p;
+
+            // Vertex buffers: up to three, attributes sorted by location within each.
+            std::vector<WGPUVertexAttribute> attrs[3];
+            std::uint64_t strides[3] = { 0, 0, 16 };
+            for (const VertexAttributeDesc& a : key.attributes)
+            {
+                WGPUVertexAttribute va = {};
+                va.format = toWgpu(a.format);
+                va.offset = a.offset;
+                va.shaderLocation = a.location;
+                attrs[a.buffer].push_back(va);
+                strides[a.buffer] = a.stride;
+            }
+            WGPUVertexBufferLayout buffers[3] = {};
+            for (int b = 0; b < 3; ++b)
+            {
+                buffers[b].stepMode = attrs[b].empty() ? WGPUVertexStepMode_Undefined /* empty: slot unused */
+                    : b == PerVertexBuffer             ? WGPUVertexStepMode_Vertex
+                                                       : WGPUVertexStepMode_Instance;
+                // Per-draw (BIND_OVERALL) and constant inputs: stride 0 would also do, but a
+                // one-element buffer read by instance 0 is valid on every implementation.
+                buffers[b].arrayStride = attrs[b].empty() ? 0 : strides[b];
+                buffers[b].attributeCount = attrs[b].size();
+                buffers[b].attributes = attrs[b].data();
+            }
+
+            const PipelineState& s = key.state;
+            WGPUBlendState blend = {};
+            blend.color = { toWgpu(s.color.op), toWgpu(s.color.src), toWgpu(s.color.dst) };
+            blend.alpha = { toWgpu(s.alpha.op), toWgpu(s.alpha.src), toWgpu(s.alpha.dst) };
+            WGPUColorTargetState targets[4] = {};
+            for (std::uint32_t i = 0; i < key.colorCount && i < 4; ++i)
+            {
+                targets[i].format = toWgpu(key.colorFormats[i]);
+                targets[i].blend = s.blend ? &blend : nullptr;
+                targets[i].writeMask = s.writeMask;
+            }
+
+            WGPUFragmentState frag = {};
+            frag.module = prog.fs->module;
+            frag.entryPoint = sv(prog.fs->reflection.entry);
+            frag.targetCount = key.colorCount;
+            frag.targets = targets;
+
+            WGPUDepthStencilState ds = {};
+            if (key.depthFormat != TexFormat::Undefined)
+            {
+                ds.format = toWgpu(key.depthFormat);
+                ds.depthWriteEnabled = s.depthWrite ? WGPUOptionalBool_True : WGPUOptionalBool_False;
+                ds.depthCompare = toWgpu(s.depthCompare);
+                ds.stencilFront.compare = WGPUCompareFunction_Always;
+                ds.stencilFront.failOp = ds.stencilFront.depthFailOp = ds.stencilFront.passOp
+                    = WGPUStencilOperation_Keep;
+                ds.stencilBack = ds.stencilFront;
+                ds.stencilReadMask = ds.stencilWriteMask = 0xFFFFFFFF;
+                ds.depthBias = s.depthBias;
+                ds.depthBiasSlopeScale = s.depthBiasSlopeScale;
+                ds.depthBiasClamp = 0.f;
+            }
+
+            WGPURenderPipelineDescriptor d = {};
+            d.label = sv(prog.vs->path);
+            d.layout = prog.layout;
+            d.vertex.module = prog.vs->module;
+            d.vertex.entryPoint = sv(prog.vs->reflection.entry);
+            d.vertex.bufferCount = 3;
+            d.vertex.buffers = buffers;
+            d.primitive.topology = toWgpu(key.topology);
+            d.primitive.stripIndexFormat = toWgpu(key.stripIndexFormat);
+            d.primitive.frontFace = s.frontFace == FrontFace::CW ? WGPUFrontFace_CW : WGPUFrontFace_CCW;
+            d.primitive.cullMode = s.cull == CullMode::Front ? WGPUCullMode_Front
+                : s.cull == CullMode::Back                   ? WGPUCullMode_Back
+                                                             : WGPUCullMode_None;
+            d.depthStencil = key.depthFormat != TexFormat::Undefined ? &ds : nullptr;
+            d.multisample.count = key.sampleCount;
+            d.multisample.mask = 0xFFFFFFFF;
+            d.multisample.alphaToCoverageEnabled = s.alphaToCoverage ? 1 : 0;
+            d.fragment = &frag;
+            WGPURenderPipeline p = wgpuDeviceCreateRenderPipeline(omw::wg::device(), &d);
+            pipelineStats.onCreate();
+            bucket.emplace_back(key, p);
+            return p;
+        }
+
+        // ---- bind groups --------------------------------------------------------------------
+        // Packs every block of `prog` from `inputs` into the uniform ring and binds all groups.
+        bool bindResources(const Program& prog, const DrawInputs& inputs, WGPURenderPassEncoder rp,
+            WGPUComputePassEncoder cp)
+        {
+            for (std::uint32_t g = 0; g < prog.groups.size(); ++g)
+            {
+                const BindGroupLayoutInfo& info = prog.groups[g];
+                std::vector<std::uint32_t> dynamicOffsets;
+                std::vector<WGPUBindGroupEntry> entries;
+                std::vector<std::uintptr_t> key{ reinterpret_cast<std::uintptr_t>(info.layout) };
+
+                for (const ReflectedBlock& b : info.blocks)
+                {
+                    const auto off = uniformRing.alloc(b.size);
+                    if (!off)
+                        return false; // ring full this frame; it grows next frame
+                    std::uint8_t* block = uniformMirror.data() + *off;
+                    std::memset(block, 0, b.size);
+                    for (const Module* m : { prog.vs.get(), prog.fs.get() })
+                    {
+                        if (!m)
+                            continue;
+                        for (const ReflectedUniform& u : m->reflection.uniforms)
+                        {
+                            if (u.group != g || u.binding != b.binding)
+                                continue;
+                            UniformValue v;
+                            if (!inputs.uniform(u.name, v))
+                            {
+                                ++stats.missingUniforms;
+                                logOnce("uniform:" + u.name, "[gpu] uniform not found: " + u.name);
+                                continue;
+                            }
+                            if (v.floats)
+                                packUniformFloats(u, v.floats, v.count, block, b.size);
+                            else if (v.ints)
+                                packUniformInts(u, v.ints, v.count, block, b.size);
+                        }
+                    }
+                    dynamicOffsets.push_back(static_cast<std::uint32_t>(*off));
+                    WGPUBindGroupEntry e = {};
+                    e.binding = b.binding;
+                    e.buffer = uniformBuffer;
+                    e.offset = 0;
+                    e.size = b.size;
+                    entries.push_back(e);
+                    key.push_back(reinterpret_cast<std::uintptr_t>(uniformBuffer));
+                }
+                for (const ReflectedTexture& t : info.textures)
+                {
+                    const Tex* tex = textureFor(inputs.texture(t.unit));
+                    if (!tex)
+                    {
+                        ++stats.missingTextures;
+                        tex = &defaultTexture(t.dim, t.sample);
+                    }
+                    WGPUBindGroupEntry e = {};
+                    e.binding = t.binding;
+                    e.textureView = tex->view;
+                    entries.push_back(e);
+                    key.push_back(reinterpret_cast<std::uintptr_t>(tex->view));
+                }
+                for (const ReflectedSampler& s : info.samplers)
+                {
+                    const TextureSource* src = inputs.texture(s.unit);
+                    WGPUSampler smp = samplerFor(src ? src->sampler : SamplerDesc(), s.comparison);
+                    WGPUBindGroupEntry e = {};
+                    e.binding = s.binding;
+                    e.sampler = smp;
+                    entries.push_back(e);
+                    key.push_back(reinterpret_cast<std::uintptr_t>(smp));
+                }
+                for (const ReflectedStorageTexture& s : info.storage)
+                {
+                    const Tex* tex = textureFor(inputs.texture(s.unit));
+                    if (!tex)
+                        return false;
+                    WGPUBindGroupEntry e = {};
+                    e.binding = s.binding;
+                    e.textureView = tex->attachView;
+                    entries.push_back(e);
+                    key.push_back(reinterpret_cast<std::uintptr_t>(tex->attachView));
+                }
+
+                WGPUBindGroup bg;
+                if (auto it = bindGroups.find(key); it != bindGroups.end())
+                    bg = it->second;
+                else
+                {
+                    if (bindGroups.size() > 8192)
+                        dropBindGroups(); // a crude bound; textures streaming in and out churn it
+                    WGPUBindGroupDescriptor d = {};
+                    d.layout = info.layout;
+                    d.entryCount = entries.size();
+                    d.entries = entries.data();
+                    bg = wgpuDeviceCreateBindGroup(omw::wg::device(), &d);
+                    bindGroups.emplace(std::move(key), bg);
+                }
+                // Dynamic offsets go in binding order; info.blocks is sorted by binding.
+                if (rp)
+                    wgpuRenderPassEncoderSetBindGroup(rp, g, bg, dynamicOffsets.size(), dynamicOffsets.data());
+                else
+                    wgpuComputePassEncoderSetBindGroup(cp, g, bg, dynamicOffsets.size(), dynamicOffsets.data());
+            }
+            return true;
+        }
+
+        // ---- indices ------------------------------------------------------------------------
+        // An index buffer for one primitive set (converted when WebGPU lacks its mode, uint8
+        // widened to uint16). Null for a DrawArrays that draws natively.
+        const IndexBuf* indicesFor(const PrimitiveSource& p)
+        {
+            const bool convert = needsIndexConversion(p.glMode);
+            if (!p.indices && !convert)
+                return nullptr;
+            auto it = indexBuffers.find(p.id);
+            if (it != indexBuffers.end() && it->second.version == p.version)
+                return &it->second;
+
+            scratchIndices.clear();
+            std::vector<std::uint32_t> in;
+            if (p.indices)
+            {
+                in.resize(p.count);
+                for (std::uint32_t i = 0; i < p.count; ++i)
+                    in[i] = p.glType == Gl::UNSIGNED_BYTE ? static_cast<const std::uint8_t*>(p.indices)[i]
+                        : p.glType == Gl::UNSIGNED_SHORT  ? static_cast<const std::uint16_t*>(p.indices)[i]
+                                                          : static_cast<const std::uint32_t*>(p.indices)[i];
+            }
+            convertIndices(p.glMode, p.indices ? in.data() : nullptr, p.first, p.count, scratchIndices);
+            std::uint32_t maxIndex = 0;
+            for (std::uint32_t i : scratchIndices)
+                maxIndex = std::max(maxIndex, i);
+
+            IndexBuf b;
+            b.version = p.version;
+            b.count = static_cast<std::uint32_t>(scratchIndices.size());
+            b.format = indexFormatFor(maxIndex);
+            std::vector<std::uint8_t> bytes;
+            if (b.format == IndexFormat::Uint16)
+            {
+                bytes.resize(scratchIndices.size() * 2);
+                for (std::size_t i = 0; i < scratchIndices.size(); ++i)
+                {
+                    const std::uint16_t v = static_cast<std::uint16_t>(scratchIndices[i]);
+                    std::memcpy(bytes.data() + i * 2, &v, 2);
+                }
+            }
+            else
+            {
+                bytes.resize(scratchIndices.size() * 4);
+                std::memcpy(bytes.data(), scratchIndices.data(), bytes.size());
+            }
+            if (it != indexBuffers.end() && it->second.buffer && it->second.size >= bytes.size())
+                b.buffer = it->second.buffer, b.size = it->second.size;
+            else
+            {
+                if (it != indexBuffers.end() && it->second.buffer)
+                    wgpuBufferRelease(it->second.buffer);
+                b.size = alignUp64(std::max<std::size_t>(bytes.size(), 4), 4);
+                b.buffer = createBuffer(b.size, WGPUBufferUsage_Index, "omw-index");
+            }
+            if (!bytes.empty())
+                writeBuffer(b.buffer, 0, bytes.data(), bytes.size());
+            return &(indexBuffers[p.id] = b);
+        }
+    };
+
+    // ---- Scene -----------------------------------------------------------------------------------
+    Scene::Scene()
+        : mImpl(std::make_unique<Impl>())
+    {
+    }
+
+    Scene& Scene::instance()
+    {
+        static Scene s;
+        return s;
+    }
+
+    bool Scene::ready() const
+    {
+        return omw::wg::device() != nullptr;
+    }
+
+    bool Scene::inFrame() const
+    {
+        return mImpl->frameOpen;
+    }
+
+    void Scene::setWgslRoot(std::string root)
+    {
+        mImpl->wgslRoot = std::move(root);
+    }
+
+    void Scene::markWarm()
+    {
+        if (!mImpl->pipelineStats.warm)
+            std::printf("[gpu] warm: %llu pipelines before warm-up\n",
+                static_cast<unsigned long long>(mImpl->pipelineStats.created));
+        mImpl->pipelineStats.warm = true;
+    }
+
+    const FrameStats& Scene::lastFrameStats() const
+    {
+        return mImpl->last;
+    }
+
+    const PipelineStats& Scene::pipelineStats() const
+    {
+        return mImpl->pipelineStats;
+    }
+
+    bool Scene::beginFrame(std::uint64_t frameNumber)
+    {
+        Impl& I = *mImpl;
+        if (I.frameOpen)
+            endFrame();
+        if (!omw::wg::device())
+            return false;
+        int sw = 0, sh = 0;
+        if (!omw::wg::acquireSurfaceTexture(I.surfaceTexture, sw, sh))
+            return false;
+        I.surfaceWidth = static_cast<std::uint32_t>(sw);
+        I.surfaceHeight = static_cast<std::uint32_t>(sh);
+        I.surfaceView = wgpuTextureCreateView(I.surfaceTexture, nullptr);
+        if (!I.presentedOnce)
+        {
+            omw::wg::sceneOwnsSurface();
+            I.presentedOnce = true;
+            I.firstFrame = frameNumber;
+        }
+        I.frameNumber = frameNumber;
+        I.uniformRing.beginFrame();
+        I.vertexRing.beginFrame();
+        I.ensureRings();
+        I.encoder = wgpuDeviceCreateCommandEncoder(omw::wg::device(), nullptr);
+        I.stats = FrameStats();
+        I.createdAtFrameStart = I.pipelineStats.created;
+        I.frameOpen = true;
+        return true;
+    }
+
+    void Scene::endFrame()
+    {
+        Impl& I = *mImpl;
+        if (!I.frameOpen)
+            return;
+        endPass();
+        // One upload each for the rings, queued before the submit that reads them.
+        if (I.uniformRing.used())
+            I.writeBuffer(I.uniformBuffer, 0, I.uniformMirror.data(), alignUp64(I.uniformRing.used(), 4));
+        if (I.vertexRing.used())
+            I.writeBuffer(I.vertexRingBuffer, 0, I.vertexMirror.data(), alignUp64(I.vertexRing.used(), 4));
+        // WG9-WG12 hooks (readback of the surface, ...) with this frame's encoder and surface.
+        omw::wg::runBeforeSubmitHooks(I.encoder, I.surfaceTexture, static_cast<int>(I.surfaceWidth),
+            static_cast<int>(I.surfaceHeight));
+        WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(I.encoder, nullptr);
+        wgpuQueueSubmit(omw::wg::queue(), 1, &cmd);
+        omw::wg::runAfterSubmitHooks();
+        wgpuCommandBufferRelease(cmd);
+        wgpuCommandEncoderRelease(I.encoder);
+        I.encoder = nullptr;
+        wgpuTextureViewRelease(I.surfaceView);
+        wgpuTextureRelease(I.surfaceTexture);
+        I.surfaceView = nullptr;
+        I.surfaceTexture = nullptr;
+        I.frameOpen = false;
+        I.last = I.stats;
+
+        // Warm-up: the harness can call omw_wgpu_mark_warm(); otherwise 600 frames (about 10 s)
+        // in a row with no new pipeline count as warm.
+        if (I.pipelineStats.created == I.createdAtFrameStart)
+            ++I.framesWithoutCreation;
+        else
+            I.framesWithoutCreation = 0;
+        if (!I.pipelineStats.warm && I.framesWithoutCreation >= 600)
+            markWarm();
+        const double now = emscripten_get_now();
+        if (now - I.lastLogTime > 1000.0)
+        {
+            I.lastLogTime = now;
+            const std::string line = I.pipelineStats.takeLogLine();
+            if (!line.empty())
+                std::printf("%s\n", line.c_str());
+            if (I.frameNumber == I.firstFrame || I.last.skipped)
+                std::printf("[gpu] frame %llu: draws=%llu skipped=%llu passes=%llu missingModules=%llu "
+                            "missingUniforms=%llu missingTextures=%llu\n",
+                    static_cast<unsigned long long>(I.frameNumber), static_cast<unsigned long long>(I.last.draws),
+                    static_cast<unsigned long long>(I.last.skipped), static_cast<unsigned long long>(I.last.passes),
+                    static_cast<unsigned long long>(I.last.missingModules),
+                    static_cast<unsigned long long>(I.last.missingUniforms),
+                    static_cast<unsigned long long>(I.last.missingTextures));
+        }
+    }
+
+    void Scene::beginPass(const PassTarget& t)
+    {
+        Impl& I = *mImpl;
+        if (!I.frameOpen)
+            return;
+        endPass();
+
+        WGPURenderPassColorAttachment colors[4] = {};
+        I.passColorCount = 0;
+        I.passConv = passConvention(t);
+        std::uint32_t w = t.width, h = t.height;
+        if (t.surface)
+        {
+            w = I.surfaceWidth;
+            h = I.surfaceHeight;
+            colors[0].view = I.surfaceView;
+            I.passColor[0] = fromWgpu(omw::wg::surfaceFormat());
+            I.passColorCount = 1;
+        }
+        else
+        {
+            for (const TextureSource* c : t.color)
+            {
+                if (I.passColorCount == 4)
+                    break;
+                const Impl::Tex* tex = I.textureFor(c);
+                if (!tex)
+                    continue;
+                colors[I.passColorCount].view = tex->attachView;
+                I.passColor[I.passColorCount] = tex->format;
+                w = tex->width;
+                h = tex->height;
+                ++I.passColorCount;
+            }
+        }
+        for (std::uint32_t i = 0; i < I.passColorCount; ++i)
+        {
+            colors[i].depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+            colors[i].loadOp = t.clearColor ? WGPULoadOp_Clear : WGPULoadOp_Load;
+            colors[i].storeOp = WGPUStoreOp_Store;
+            colors[i].clearValue = { t.clearRGBA[0], t.clearRGBA[1], t.clearRGBA[2], t.clearRGBA[3] };
+        }
+
+        WGPURenderPassDepthStencilAttachment depth = {};
+        I.passDepth = TexFormat::Undefined;
+        WGPUTextureView depthView = nullptr;
+        if (t.depth)
+        {
+            if (const Impl::Tex* tex = I.textureFor(t.depth))
+            {
+                depthView = tex->attachView;
+                I.passDepth = tex->format;
+            }
+        }
+        else
+        {
+            // The canvas and renderbuffer-depth cameras: a depth buffer the scene owns.
+            // The canvas pass is reversed-Z, which wants depth32float (WG9 decision).
+            TexFormat f = t.surface ? TexFormat::Depth32Float : renderTargetFormat(t.depthInternalFormat);
+            if (f == TexFormat::Depth32FloatStencil8 && !omw::wg::hasFeature(WGPUFeatureName_Depth32FloatStencil8))
+                f = TexFormat::Depth24PlusStencil8;
+            if (f != TexFormat::Undefined && w && h)
+            {
+                depthView = I.depthFor(t.id, f, w, h)->view;
+                I.passDepth = f;
+            }
+        }
+        if (depthView)
+        {
+            depth.view = depthView;
+            depth.depthLoadOp = t.clearDepth ? WGPULoadOp_Clear : WGPULoadOp_Load;
+            depth.depthStoreOp = WGPUStoreOp_Store;
+            depth.depthClearValue = I.passConv.reversedZ ? 0.f : t.clearDepthValue;
+            if (hasStencil(I.passDepth))
+            {
+                depth.stencilLoadOp = t.clearDepth ? WGPULoadOp_Clear : WGPULoadOp_Load;
+                depth.stencilStoreOp = WGPUStoreOp_Store;
+            }
+        }
+        if (I.passColorCount == 0 && !depthView)
+            return; // nothing this camera can draw into on WebGPU
+
+        WGPURenderPassDescriptor d = {};
+        d.colorAttachmentCount = I.passColorCount;
+        d.colorAttachments = colors;
+        d.depthStencilAttachment = depthView ? &depth : nullptr;
+        I.pass = wgpuCommandEncoderBeginRenderPass(I.encoder, &d);
+        ++I.stats.passes;
+        if (t.viewport[2] > 0 && t.viewport[3] > 0)
+        {
+            // GL's viewport origin is bottom-left, WebGPU's top-left. In a texture pass clip y
+            // is flipped (rows keep GL order), so GL's y is already the texture's row: no flip.
+            const float vx = static_cast<float>(std::max(0, t.viewport[0]));
+            const float vw = std::min(static_cast<float>(t.viewport[2]), static_cast<float>(w) - vx);
+            const float vh = std::min(static_cast<float>(t.viewport[3]), static_cast<float>(h));
+            const float vy = I.passConv.flipY
+                ? static_cast<float>(std::max(0, t.viewport[1]))
+                : std::max(0.f, static_cast<float>(h) - static_cast<float>(t.viewport[1]) - vh);
+            if (vw > 0 && vh > 0)
+                wgpuRenderPassEncoderSetViewport(I.pass, vx, vy, vw, vh, 0.f, 1.f);
+        }
+    }
+
+    void Scene::endPass()
+    {
+        Impl& I = *mImpl;
+        if (!I.pass)
+            return;
+        wgpuRenderPassEncoderEnd(I.pass);
+        wgpuRenderPassEncoderRelease(I.pass);
+        I.pass = nullptr;
+    }
+
+    bool Scene::draw(const DrawSource& draw)
+    {
+        Impl& I = *mImpl;
+        if (!I.pass || !draw.inputs)
+        {
+            ++I.stats.skipped;
+            return false;
+        }
+        auto skip = [&]() {
+            ++I.stats.skipped;
+            return false;
+        };
+
+        const auto vs = I.moduleFor(draw.vertex, false);
+        const auto fs = I.moduleFor(draw.fragment, false);
+        if (!vs || !fs)
+        {
+            ++I.stats.missingModules;
+            return skip();
+        }
+        const Impl::Program* prog = I.programFor(vs, fs);
+
+        // Vertices: static geometry is cached and re-uploaded when its version changes; dynamic
+        // geometry is streamed through the ring every frame.
+        Impl::GeometryLayout layout;
+        std::vector<std::uint8_t> vbytes, dbytes;
+        std::size_t vertexCount = 0;
+        WGPUBuffer vbuf = nullptr, dbuf = nullptr;
+        std::uint64_t voff = 0, doff = 0;
+        auto& cached = I.vertexBuffers[draw.geometryId];
+        const bool upload = draw.dynamic || cached.version != draw.geometryVersion || !cached.buffer;
+        if (!I.buildGeometry(draw, layout, upload ? &vbytes : nullptr, upload ? &dbytes : nullptr, vertexCount))
+            return skip();
+        if (draw.dynamic)
+        {
+            const auto o1 = I.vertexRing.alloc(vbytes.size());
+            const auto o2 = I.vertexRing.alloc(std::max<std::size_t>(dbytes.size(), 4));
+            if (!o1 || !o2)
+                return skip();
+            std::memcpy(I.vertexMirror.data() + *o1, vbytes.data(), vbytes.size());
+            std::memcpy(I.vertexMirror.data() + *o2, dbytes.data(), dbytes.size());
+            vbuf = dbuf = I.vertexRingBuffer;
+            voff = *o1;
+            doff = *o2;
+        }
+        else
+        {
+            // One buffer holds both: per-vertex bytes, then the per-draw element 256-aligned.
+            const std::uint64_t perDrawAt = alignUp64(layout.vertexStride * vertexCount, 256);
+            const std::uint64_t size = perDrawAt + std::max<std::uint32_t>(layout.drawStride, 4);
+            if (upload)
+            {
+                if (cached.buffer && cached.size < size)
+                {
+                    wgpuBufferRelease(cached.buffer);
+                    cached.buffer = nullptr;
+                }
+                if (!cached.buffer)
+                {
+                    cached.buffer = I.createBuffer(size, WGPUBufferUsage_Vertex, "omw-geometry");
+                    cached.size = alignUp64(size, 4);
+                }
+                I.writeBuffer(cached.buffer, 0, vbytes.data(), vbytes.size());
+                if (!dbytes.empty())
+                    I.writeBuffer(cached.buffer, perDrawAt, dbytes.data(), dbytes.size());
+                cached.version = draw.geometryVersion;
+            }
+            vbuf = dbuf = cached.buffer;
+            voff = 0;
+            doff = perDrawAt;
+        }
+
+        // Vertex attributes the shader reads, from the geometry's streams or the constant.
+        PipelineKey key;
+        key.vertexModule = vs->pathHash;
+        key.fragmentModule = fs->pathHash;
+        bool usesConstant = false;
+        for (const ReflectedVertexInput& in : vs->reflection.inputs)
+        {
+            auto find = [&](const std::vector<std::pair<VertexSlot, std::uint32_t>>& slots,
+                            const std::vector<VertexAttributeDesc>& attrs) -> const VertexAttributeDesc* {
+                for (std::size_t i = 0; i < slots.size(); ++i)
+                {
+                    const bool indexed = in.slot == VertexSlot::TexCoord || in.slot == VertexSlot::Attrib;
+                    if (slots[i].first == in.slot && (!indexed || slots[i].second == in.index))
+                        return &attrs[i];
+                }
+                return nullptr;
+            };
+            const VertexAttributeDesc* a = find(layout.perVertexSlots, layout.perVertex);
+            if (!a)
+                a = find(layout.perDrawSlots, layout.perDraw);
+            VertexAttributeDesc d;
+            if (a)
+                d = *a;
+            else
+            {
+                d.format = VertexFormat::Float32x4;
+                d.buffer = ConstantBuffer;
+                d.offset = 0;
+                d.stride = 16;
+                usesConstant = true;
+            }
+            d.location = in.location;
+            key.attributes.push_back(d);
+        }
+        std::sort(key.attributes.begin(), key.attributes.end(),
+            [](const auto& a, const auto& b) { return a.location < b.location; });
+        for (std::uint32_t i = 0; i < I.passColorCount; ++i)
+            key.colorFormats[i] = I.passColor[i];
+        key.colorCount = I.passColorCount;
+        key.depthFormat = I.passDepth;
+
+        if (!I.bindResources(*prog, *draw.inputs, I.pass, nullptr))
+            return skip();
+        wgpuRenderPassEncoderSetVertexBuffer(I.pass, PerVertexBuffer, vbuf, voff, WGPU_WHOLE_SIZE);
+        wgpuRenderPassEncoderSetVertexBuffer(I.pass, PerDrawBuffer, dbuf, doff, WGPU_WHOLE_SIZE);
+        if (usesConstant)
+            wgpuRenderPassEncoderSetVertexBuffer(I.pass, ConstantBuffer, I.constantAttrib, 0, 16);
+
+        bool drew = false;
+        WGPURenderPipeline current = nullptr;
+        for (const PrimitiveSource& p : draw.primitives)
+        {
+            key.topology = topologyFor(p.glMode);
+            if (key.topology == Topology::Unsupported || p.count == 0)
+                continue;
+            key.state = derivePipelineState(draw.gl, key.topology, I.passDepth != TexFormat::Undefined, I.passConv);
+            if (key.state.drawsNothing)
+                continue;
+            const Impl::IndexBuf* ib = I.indicesFor(p);
+            key.stripIndexFormat
+                = ib && (key.topology == Topology::TriangleStrip || key.topology == Topology::LineStrip)
+                ? ib->format
+                : IndexFormat::Undefined;
+            WGPURenderPipeline pipe = I.pipelineFor(key, *prog);
+            if (pipe != current)
+            {
+                wgpuRenderPassEncoderSetPipeline(I.pass, pipe);
+                current = pipe;
+            }
+            if (ib)
+            {
+                wgpuRenderPassEncoderSetIndexBuffer(I.pass, ib->buffer, toWgpu(ib->format), 0, WGPU_WHOLE_SIZE);
+                wgpuRenderPassEncoderDrawIndexed(I.pass, ib->count, std::max(1u, p.instances), 0, 0, 0);
+            }
+            else
+                wgpuRenderPassEncoderDraw(I.pass, p.count, std::max(1u, p.instances), p.first, 0);
+            drew = true;
+        }
+        if (drew)
+            ++I.stats.draws;
+        return drew;
+    }
+
+    void Scene::forgetObject(const void* id)
+    {
+        Impl& I = *mImpl;
+        if (auto it = I.textures.find(id); it != I.textures.end())
+        {
+            I.releaseTex(it->second);
+            I.textures.erase(it);
+            I.dropBindGroups();
+        }
+        if (auto it = I.vertexBuffers.find(id); it != I.vertexBuffers.end())
+        {
+            if (it->second.buffer)
+                wgpuBufferRelease(it->second.buffer);
+            I.vertexBuffers.erase(it);
+        }
+        if (auto it = I.indexBuffers.find(id); it != I.indexBuffers.end())
+        {
+            if (it->second.buffer)
+                wgpuBufferRelease(it->second.buffer);
+            I.indexBuffers.erase(it);
+        }
+        I.moduleByShader.erase({ id, false });
+        I.moduleByShader.erase({ id, true });
+    }
+}
+
+extern "C"
+{
+    // For the harness: loading is over, count pipelines created from now on.
+    EMSCRIPTEN_KEEPALIVE void omw_wgpu_mark_warm()
+    {
+        OmwWgpu::Scene::instance().markWarm();
+    }
+
+    // Draws recorded in the last WebGPU frame (a harness probe that the scene path runs).
+    EMSCRIPTEN_KEEPALIVE double omw_wgpu_last_draws()
+    {
+        return static_cast<double>(OmwWgpu::Scene::instance().lastFrameStats().draws);
+    }
+
+    EMSCRIPTEN_KEEPALIVE double omw_wgpu_pipelines_after_warmup()
+    {
+        return static_cast<double>(OmwWgpu::Scene::instance().pipelineStats().createdAfterWarmup);
+    }
+}

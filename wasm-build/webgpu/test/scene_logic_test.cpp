@@ -1,0 +1,520 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+//
+// Host unit tests for wasm-build/webgpu/scene_logic.cpp (OT3-248/249/250). No GPU, no OSG, no
+// emscripten. server/test/webgpu-logic.test.ts compiles every test/*_test.cpp as one C++17
+// translation unit, so this includes the .cpp it tests.
+
+#include "../scene_logic.cpp"
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <string>
+#include <vector>
+
+using namespace OmwWgpu;
+
+namespace
+{
+    int gFailures = 0;
+    int gChecks = 0;
+    const char* gTest = "";
+
+    void check(bool ok, const char* expr, int line)
+    {
+        ++gChecks;
+        if (!ok)
+        {
+            ++gFailures;
+            std::printf("FAIL %s:%d: %s\n", gTest, line, expr);
+        }
+    }
+#define CHECK(x) check((x), #x, __LINE__)
+#define CHECK_EQ(a, b) check((a) == (b), #a " == " #b, __LINE__)
+
+    void run(const char* name, const std::function<void()>& f)
+    {
+        gTest = name;
+        const int before = gFailures;
+        f();
+        std::printf("%s %s\n", gFailures == before ? "ok  " : "FAIL", name);
+    }
+
+    float readF(const std::vector<std::uint8_t>& b, std::size_t off)
+    {
+        float f;
+        std::memcpy(&f, b.data() + off, 4);
+        return f;
+    }
+
+    std::int32_t readI(const std::vector<std::uint8_t>& b, std::size_t off)
+    {
+        std::int32_t i;
+        std::memcpy(&i, b.data() + off, 4);
+        return i;
+    }
+}
+
+int main()
+{
+    run("fnv1a64 vectors (the WG5 bake must hash the same way)", [] {
+        CHECK_EQ(fnv1a64(""), 0xcbf29ce484222325ull);
+        CHECK_EQ(fnv1a64("a"), 0xaf63dc4c8601ec8cull);
+        CHECK_EQ(fnv1a64("foobar"), 0x85944171f73967e8ull);
+        CHECK_EQ(hex16(0xaf63dc4c8601ec8cull), std::string("af63dc4c8601ec8c"));
+        CHECK_EQ(hex16(1), std::string("0000000000000001"));
+    });
+
+    run("sha256 vectors (wgsl-bake.mjs hashSource is sha256(source).slice(0, 16))", [] {
+        CHECK_EQ(sha256Hex(""), std::string("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+        CHECK_EQ(sha256Hex("abc"), std::string("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+        CHECK_EQ(sha256Hex("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+            std::string("248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"));
+    });
+
+    run("primitive modes: fans, quads, loops and polygons become lists", [] {
+        CHECK(topologyFor(Gl::TRIANGLES) == Topology::TriangleList);
+        CHECK(topologyFor(Gl::TRIANGLE_STRIP) == Topology::TriangleStrip);
+        CHECK(topologyFor(Gl::TRIANGLE_FAN) == Topology::TriangleList);
+        CHECK(topologyFor(Gl::QUADS) == Topology::TriangleList);
+        CHECK(topologyFor(Gl::LINE_LOOP) == Topology::LineList);
+        CHECK(topologyFor(Gl::POINTS) == Topology::PointList);
+        CHECK(topologyFor(0x42) == Topology::Unsupported);
+        CHECK(!needsIndexConversion(Gl::TRIANGLES));
+        CHECK(needsIndexConversion(Gl::TRIANGLE_FAN));
+
+        std::vector<std::uint32_t> out;
+        // The sky's sun/moon quad on WebGL2 is a 4-vertex TRIANGLE_FAN (skyutil.cpp:82).
+        convertIndices(Gl::TRIANGLE_FAN, nullptr, 0, 4, out);
+        CHECK((out == std::vector<std::uint32_t>{ 0, 1, 2, 0, 2, 3 }));
+        out.clear();
+        // Native desktop OpenMW draws the same quad as QUADS: identical triangles.
+        convertIndices(Gl::QUADS, nullptr, 0, 4, out);
+        CHECK((out == std::vector<std::uint32_t>{ 0, 1, 2, 0, 2, 3 }));
+        out.clear();
+        convertIndices(Gl::QUADS, nullptr, 10, 9, out); // 2 quads, 1 vertex left over
+        CHECK((out == std::vector<std::uint32_t>{ 10, 11, 12, 10, 12, 13, 14, 15, 16, 14, 16, 17 }));
+        out.clear();
+        convertIndices(Gl::QUAD_STRIP, nullptr, 0, 6, out);
+        CHECK((out == std::vector<std::uint32_t>{ 0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4 }));
+        out.clear();
+        const std::uint32_t idx[] = { 7, 8, 9 };
+        convertIndices(Gl::LINE_LOOP, idx, 0, 3, out);
+        CHECK((out == std::vector<std::uint32_t>{ 7, 8, 8, 9, 9, 7 }));
+        out.clear();
+        convertIndices(Gl::POLYGON, idx, 0, 3, out);
+        CHECK((out == std::vector<std::uint32_t>{ 7, 8, 9 }));
+        out.clear();
+        convertIndices(Gl::TRIANGLE_FAN, nullptr, 0, 2, out); // degenerate: nothing
+        CHECK(out.empty());
+        convertIndices(Gl::TRIANGLES, idx, 0, 3, out); // pass-through
+        CHECK((out == std::vector<std::uint32_t>{ 7, 8, 9 }));
+        CHECK(indexFormatFor(65534) == IndexFormat::Uint16);
+        CHECK(indexFormatFor(65535) == IndexFormat::Uint32);
+    });
+
+    run("vertex formats: no 3-component 8/16-bit, unnormalised ints widen like glVertexAttribPointer", [] {
+        CHECK(vertexFormatFor(Gl::FLOAT, 3, false).format == VertexFormat::Float32x3);
+        CHECK(!vertexFormatFor(Gl::FLOAT, 3, false).widenToFloat);
+        CHECK(vertexFormatFor(Gl::UNSIGNED_BYTE, 4, true).format == VertexFormat::Unorm8x4);
+        CHECK_EQ(vertexFormatFor(Gl::UNSIGNED_BYTE, 4, true).byteSize, 4u);
+        const VertexFormatPlan rgb8 = vertexFormatFor(Gl::UNSIGNED_BYTE, 3, true);
+        CHECK(rgb8.widenToFloat);
+        CHECK(rgb8.format == VertexFormat::Float32x3);
+        CHECK_EQ(rgb8.byteSize, 12u);
+        CHECK(vertexFormatFor(Gl::SHORT, 2, false).widenToFloat);
+        CHECK(vertexFormatFor(Gl::DOUBLE, 3, false).format == VertexFormat::Float32x3);
+        CHECK(vertexFormatFor(Gl::FLOAT, 5, false).format == VertexFormat::Invalid);
+        const std::uint8_t c[] = { 255, 0, 51 };
+        float f[3];
+        CHECK(widenToFloat(Gl::UNSIGNED_BYTE, 3, true, c, 1, f));
+        CHECK(f[0] == 1.f && f[1] == 0.f && std::fabs(f[2] - 0.2f) < 1e-6f);
+        const std::int16_t s[] = { -32768, 2 };
+        CHECK(widenToFloat(Gl::SHORT, 2, true, s, 1, f));
+        CHECK(f[0] == -1.f);
+        CHECK(widenToFloat(Gl::SHORT, 2, false, s, 1, f));
+        CHECK(f[0] == -32768.f && f[1] == 2.f);
+    });
+
+    run("interleaved vertex layout", [] {
+        std::uint32_t stride = 0;
+        // position vec3 float, colour 4 x ubyte, uv vec2 float, a widened rgb8 (12 bytes)
+        const std::vector<std::uint32_t> off = interleave({ 12, 4, 8, 12 }, stride);
+        CHECK((off == std::vector<std::uint32_t>{ 0, 12, 16, 24 }));
+        CHECK_EQ(stride, 36u);
+        interleave({ 2, 4 }, stride); // a 2-byte element still leaves the next one 4-aligned
+        CHECK_EQ(stride, 8u);
+        CHECK(interleave({}, stride).empty());
+        CHECK_EQ(stride, 0u);
+    });
+
+    run("pipeline state from GL state", [] {
+        GlDrawState gl; // GL defaults: no depth test -> no depth write, no blend, no cull
+        PipelineState s = derivePipelineState(gl, Topology::TriangleList, true);
+        CHECK(!s.blend && !s.depthWrite && s.depthCompare == CompareFunc::Always && s.cull == CullMode::None);
+        CHECK_EQ(s.writeMask, 0xF);
+
+        gl.depthTest = true;
+        gl.depthFunc = Gl::LEQUAL;
+        gl.cull = true;
+        gl.blend = true;
+        gl.srcRGB = gl.srcAlpha = Gl::SRC_ALPHA;
+        gl.dstRGB = gl.dstAlpha = Gl::ONE_MINUS_SRC_ALPHA;
+        gl.colorMask = { true, true, true, false };
+        gl.polygonOffset = true;
+        gl.offsetFactor = -1.f;
+        gl.offsetUnits = -2.f;
+        s = derivePipelineState(gl, Topology::TriangleList, true);
+        CHECK(s.depthWrite && s.depthCompare == CompareFunc::LessEqual);
+        CHECK(s.cull == CullMode::Back);
+        CHECK(s.blend && s.color.src == BlendFactor::SrcAlpha && s.color.dst == BlendFactor::OneMinusSrcAlpha);
+        CHECK_EQ(s.writeMask, 0x7);
+        CHECK_EQ(s.depthBias, -2);
+        CHECK(s.depthBiasSlopeScale == -1.f);
+
+        // Lines: no cull, no bias (WebGPU rejects a bias on non-triangle topologies).
+        s = derivePipelineState(gl, Topology::LineList, true);
+        CHECK(s.cull == CullMode::None && s.depthBias == 0 && s.depthBiasSlopeScale == 0.f);
+        // No depth attachment: neither test nor write.
+        s = derivePipelineState(gl, Topology::TriangleList, false);
+        CHECK(!s.depthWrite && s.depthCompare == CompareFunc::Always && s.depthBias == 0);
+        // MIN/MAX: factors must be One.
+        gl.eqRGB = Gl::MAX;
+        s = derivePipelineState(gl, Topology::TriangleList, true);
+        CHECK(s.color.op == BlendOp::Max && s.color.src == BlendFactor::One && s.color.dst == BlendFactor::One);
+        gl.cullFace = Gl::FRONT_AND_BACK;
+        CHECK(derivePipelineState(gl, Topology::TriangleList, true).drawsNothing);
+        gl.frontFace = Gl::CW;
+        CHECK(derivePipelineState(gl, Topology::TriangleList, true).frontFace == FrontFace::CW);
+
+        // Conventions: an RTT pass flips y (winding swaps); reversed-Z mirrors compare and bias.
+        GlDrawState g2;
+        g2.depthTest = true;
+        g2.depthFunc = Gl::LEQUAL;
+        g2.polygonOffset = true;
+        g2.offsetFactor = 1.f;
+        g2.offsetUnits = 4.f;
+        PassConvention rtt;
+        rtt.flipY = true;
+        CHECK(derivePipelineState(g2, Topology::TriangleList, true, rtt).frontFace == FrontFace::CW);
+        PassConvention rev;
+        rev.reversedZ = true;
+        s = derivePipelineState(g2, Topology::TriangleList, true, rev);
+        CHECK(s.depthCompare == CompareFunc::GreaterEqual && s.depthBias == -4 && s.depthBiasSlopeScale == -1.f);
+        CHECK(s.frontFace == FrontFace::CCW);
+        CHECK(mirrorCompare(CompareFunc::Less) == CompareFunc::Greater);
+        CHECK(mirrorCompare(CompareFunc::Equal) == CompareFunc::Equal);
+        g2.depthTest = false; // test off stays Always under reversed-Z
+        CHECK(derivePipelineState(g2, Topology::TriangleList, true, rev).depthCompare == CompareFunc::Always);
+
+        // flipClipY negates row 1 of a GL-layout matrix.
+        float m[16] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 };
+        flipClipY(m);
+        CHECK(m[1] == -2.f && m[5] == -6.f && m[9] == -10.f && m[13] == -14.f && m[0] == 1.f && m[2] == 3.f);
+    });
+
+    run("pipeline key: equal state, equal key; any field changes it", [] {
+        PipelineKey a;
+        a.vertexModule = 1;
+        a.fragmentModule = 2;
+        a.attributes = { { 0, VertexFormat::Float32x3, PerVertexBuffer, 0, 16 },
+            { 3, VertexFormat::Unorm8x4, PerVertexBuffer, 12, 16 } };
+        a.colorFormats[0] = TexFormat::BGRA8Unorm;
+        a.depthFormat = TexFormat::Depth24Plus;
+        PipelineKey b = a;
+        CHECK(a == b);
+        CHECK_EQ(a.hash(), b.hash());
+        // Fields that do not apply do not split the cache: blend factors with blending off.
+        b.state.color.src = BlendFactor::SrcAlpha;
+        CHECK(a == b);
+        auto differs = [&](const std::function<void(PipelineKey&)>& f) {
+            PipelineKey c = a;
+            f(c);
+            return !(c == a) && c.hash() != a.hash();
+        };
+        CHECK(differs([](PipelineKey& k) { k.fragmentModule = 3; }));
+        CHECK(differs([](PipelineKey& k) { k.attributes[1].buffer = PerDrawBuffer; }));
+        CHECK(differs([](PipelineKey& k) { k.attributes[1].offset = 16; }));
+        CHECK(differs([](PipelineKey& k) { k.attributes[0].format = VertexFormat::Float32x4; }));
+        CHECK(differs([](PipelineKey& k) { k.topology = Topology::TriangleStrip; }));
+        CHECK(differs([](PipelineKey& k) { k.state.depthWrite = false; }));
+        CHECK(differs([](PipelineKey& k) { k.state.alphaToCoverage = true; }));
+        CHECK(differs([](PipelineKey& k) { k.state.depthBias = 1; }));
+        CHECK(differs([](PipelineKey& k) { k.colorFormats[0] = TexFormat::RGBA16Float; }));
+        CHECK(differs([](PipelineKey& k) { k.depthFormat = TexFormat::Undefined; }));
+        CHECK(differs([](PipelineKey& k) { k.sampleCount = 4; }));
+        CHECK(differs([](PipelineKey& k) { k.state.blend = true; }));
+
+        PipelineStats st;
+        st.onCreate();
+        st.onCreate();
+        CHECK(st.takeLogLine().empty()); // not warm yet
+        st.warm = true;
+        CHECK(st.takeLogLine().empty()); // nothing after warm-up
+        st.onCreate();
+        CHECK_EQ(st.takeLogLine(), std::string("[gpu] pipelines created after warm-up: 1 (total 3)"));
+        CHECK(st.takeLogLine().empty()); // logged once
+    });
+
+    run("texture upload plans: BC where possible, decode otherwise, no CPU swizzle for BGRA", [] {
+        UploadPlan p = planUpload(Gl::COMPRESSED_RGBA_S3TC_DXT5, Gl::COMPRESSED_RGBA_S3TC_DXT5, Gl::UNSIGNED_BYTE,
+            256, 256, true, true, true);
+        CHECK(p.format == TexFormat::BC3RGBAUnorm && p.conversion == Conversion::None && !p.generateMips);
+        p = planUpload(Gl::COMPRESSED_RGBA_S3TC_DXT1, 0, 0, 256, 256, true, true, false);
+        CHECK(p.format == TexFormat::RGBA8Unorm && p.conversion == Conversion::DecodeBC1);
+        CHECK_EQ(p.reason, std::string("no texture-compression-bc"));
+        p = planUpload(Gl::COMPRESSED_RGBA_S3TC_DXT3, 0, 0, 6, 8, true, true, true);
+        CHECK(p.conversion == Conversion::DecodeBC2);
+        CHECK_EQ(p.reason, std::string("bc base level not a multiple of 4"));
+        p = planUpload(Gl::COMPRESSED_RGBA_S3TC_DXT1, 0, 0, 64, 64, false, true, true);
+        CHECK(p.conversion == Conversion::DecodeBC1 && p.generateMips); // no GPU mip gen on BC
+        p = planUpload(Gl::COMPRESSED_RGB_S3TC_DXT1, 0, 0, 64, 64, true, true, true);
+        CHECK(p.conversion == Conversion::DecodeBC1NoAlpha);
+        p = planUpload(Gl::COMPRESSED_SRGB_ALPHA_S3TC_DXT5, 0, 0, 64, 64, true, true, true);
+        CHECK(p.format == TexFormat::BC3RGBAUnormSrgb);
+
+        p = planUpload(Gl::RGBA8, Gl::BGRA, Gl::UNSIGNED_BYTE, 100, 50, false, true, true);
+        CHECK(p.format == TexFormat::BGRA8Unorm && p.conversion == Conversion::None && p.generateMips);
+        p = planUpload(Gl::RGB8, Gl::RGB, Gl::UNSIGNED_BYTE, 4, 4, false, false, true);
+        CHECK(p.format == TexFormat::RGBA8Unorm && p.conversion == Conversion::RgbToRgba && !p.generateMips);
+        p = planUpload(Gl::SRGB8_ALPHA8, Gl::RGBA, Gl::UNSIGNED_BYTE, 4, 4, false, false, true);
+        CHECK(p.format == TexFormat::RGBA8UnormSrgb);
+        p = planUpload(Gl::LUMINANCE, Gl::LUMINANCE, Gl::UNSIGNED_BYTE, 4, 4, false, false, true);
+        CHECK(p.conversion == Conversion::LuminanceToRgba);
+        p = planUpload(Gl::RGBA16F, Gl::RGBA, Gl::HALF_FLOAT, 4, 4, false, true, true);
+        CHECK(p.format == TexFormat::RGBA16Float && !p.generateMips);
+        p = planUpload(Gl::RGB32F, Gl::RGB, Gl::FLOAT, 4, 4, false, false, true);
+        CHECK(p.conversion == Conversion::Unsupported);
+
+        CHECK(renderTargetFormat(Gl::RGBA16F) == TexFormat::RGBA16Float);
+        CHECK(renderTargetFormat(Gl::R11F_G11F_B10F) == TexFormat::RGBA16Float);
+        CHECK(renderTargetFormat(Gl::DEPTH_COMPONENT24) == TexFormat::Depth24Plus);
+        CHECK(renderTargetFormat(Gl::DEPTH24_STENCIL8) == TexFormat::Depth24PlusStencil8);
+        CHECK(renderTargetFormat(0x1234) == TexFormat::Undefined);
+    });
+
+    run("mip extents and row sizes", [] {
+        CHECK_EQ(mipLevelCount(256, 256), 9u);
+        CHECK_EQ(mipLevelCount(256, 64), 9u);
+        CHECK_EQ(mipLevelCount(1, 1), 1u);
+        CHECK_EQ(mipLevelCount(5, 3), 3u);
+        CHECK_EQ(mipExtent(256, 8), 1u);
+        CHECK_EQ(mipExtent(256, 12), 1u);
+        CHECK_EQ(mipExtent(100, 2), 25u);
+        CHECK_EQ(bytesPerRow(TexFormat::BC1RGBAUnorm, 256), 64u * 8);
+        CHECK_EQ(bytesPerRow(TexFormat::BC3RGBAUnorm, 2), 16u); // a 2x2 mip is one block
+        CHECK_EQ(rowsPerImage(TexFormat::BC3RGBAUnorm, 2), 1u);
+        CHECK_EQ(levelByteSize(TexFormat::BC1RGBAUnorm, 1, 1), 8u);
+        CHECK_EQ(levelByteSize(TexFormat::RGBA8Unorm, 3, 5), 60u);
+        CHECK_EQ(alignUp(bytesPerRow(TexFormat::RGBA8Unorm, 100), kCopyRowAlignment), 512u);
+    });
+
+    run("BC1/BC2/BC3 CPU decode (the fallback without texture-compression-bc)", [] {
+        // BC1, c0 = pure red (0xF800) > c1 = pure blue (0x001F): 4-colour mode.
+        // Indices: pixel 0 -> 0, pixel 1 -> 1, pixel 2 -> 2, pixel 3 -> 3, rest 0.
+        const std::uint8_t bc1[8] = { 0x00, 0xF8, 0x1F, 0x00, 0b11100100, 0, 0, 0 };
+        std::vector<std::uint8_t> out(4 * 4 * 4);
+        CHECK(convertToRgba8(Conversion::DecodeBC1, bc1, 8, 4, 4, out.data()));
+        CHECK(out[0] == 255 && out[1] == 0 && out[2] == 0 && out[3] == 255);
+        CHECK(out[4] == 0 && out[5] == 0 && out[6] == 255 && out[7] == 255);
+        CHECK(out[8] == 170 && out[10] == 85); // 2/3 red + 1/3 blue
+        CHECK(out[12] == 85 && out[14] == 170);
+        // 3-colour mode (c0 <= c1): index 3 is transparent black, or opaque black for RGB DXT1.
+        const std::uint8_t bc1t[8] = { 0x1F, 0x00, 0x00, 0xF8, 0xFF, 0xFF, 0xFF, 0xFF };
+        CHECK(convertToRgba8(Conversion::DecodeBC1, bc1t, 8, 4, 4, out.data()));
+        CHECK(out[0] == 0 && out[1] == 0 && out[2] == 0 && out[3] == 0);
+        CHECK(convertToRgba8(Conversion::DecodeBC1NoAlpha, bc1t, 8, 4, 4, out.data()));
+        CHECK(out[3] == 255);
+        // BC2: explicit 4-bit alpha 0x0..0xF; colour white.
+        std::uint8_t bc2[16] = { 0x10, 0x32, 0x54, 0x76, 0x98, 0xBA, 0xDC, 0xFE, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0 };
+        CHECK(convertToRgba8(Conversion::DecodeBC2, bc2, 16, 4, 4, out.data()));
+        CHECK(out[3] == 0 && out[7] == 17 && out[63] == 255 && out[0] == 255);
+        // BC3: a0 = 255 > a1 = 0, 8-alpha mode; pixel 0 index 0 (255), pixel 1 index 1 (0),
+        // pixel 2 index 2 ((6*255)/7 = 218).
+        std::uint8_t bc3[16] = { 255, 0, 0b10001000, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0 };
+        // bits: pixel0 = 000, pixel1 = 001, pixel2 = 010 -> 0b010'001'000 = 0x88, next byte 0.
+        CHECK(convertToRgba8(Conversion::DecodeBC3, bc3, 16, 4, 4, out.data()));
+        CHECK(out[3] == 255 && out[7] == 0 && out[11] == 218);
+        // Non-multiple-of-4 sizes clip the block; short input fails instead of overreading.
+        std::vector<std::uint8_t> small(2 * 3 * 4);
+        CHECK(convertToRgba8(Conversion::DecodeBC1, bc1, 8, 2, 3, small.data()));
+        CHECK(small[0] == 255 && small[4] == 0 && small[6] == 255);
+        CHECK(!convertToRgba8(Conversion::DecodeBC1, bc1, 7, 4, 4, out.data()));
+        CHECK(!convertToRgba8(Conversion::DecodeBC1, bc1, 8, 8, 4, out.data()));
+    });
+
+    run("pixel conversions and box-filter mips", [] {
+        const std::uint8_t bgr[6] = { 1, 2, 3, 4, 5, 6 };
+        std::uint8_t out[8];
+        CHECK(convertToRgba8(Conversion::BgrToRgba, bgr, 6, 2, 1, out));
+        CHECK(out[0] == 3 && out[1] == 2 && out[2] == 1 && out[3] == 255 && out[4] == 6);
+        const std::uint8_t la[4] = { 10, 20, 30, 40 };
+        CHECK(convertToRgba8(Conversion::LuminanceAlphaToRgba, la, 4, 2, 1, out));
+        CHECK(out[0] == 10 && out[2] == 10 && out[3] == 20 && out[7] == 40);
+        CHECK(convertToRgba8(Conversion::AlphaToRgba, la, 2, 2, 1, out));
+        CHECK(out[0] == 0 && out[3] == 10);
+        CHECK(!convertToRgba8(Conversion::RgbToRgba, bgr, 5, 2, 1, out));
+
+        // 2x2 -> 1x1 averages with rounding; 3x1 -> 1x1 clamps at the edge.
+        const std::uint8_t q[16] = { 0, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 1, 1, 1, 1 };
+        std::uint8_t d[4];
+        downsampleRgba8(q, 2, 2, d);
+        CHECK(d[0] == 128); // (0 + 255 + 255 + 1 + 2) / 4
+        const std::uint8_t row[12] = { 0, 0, 0, 0, 100, 100, 100, 100, 200, 200, 200, 200 };
+        downsampleRgba8(row, 3, 1, d);
+        CHECK(d[0] == 50);
+    });
+
+    run("samplers", [] {
+        SamplerDesc s = samplerFor(Gl::LINEAR_MIPMAP_LINEAR, Gl::LINEAR, Gl::REPEAT, Gl::CLAMP_TO_BORDER,
+            Gl::MIRRORED_REPEAT, 4.f);
+        CHECK(s.u == AddressMode::Repeat && s.v == AddressMode::ClampToEdge && s.w == AddressMode::MirrorRepeat);
+        CHECK(s.mipmapped && s.mip == FilterMode::Linear && s.maxAnisotropy == 4);
+        s = samplerFor(Gl::NEAREST_MIPMAP_LINEAR, Gl::LINEAR, Gl::REPEAT, Gl::REPEAT, Gl::REPEAT, 8.f);
+        CHECK(s.min == FilterMode::Nearest && s.maxAnisotropy == 1); // anisotropy needs all-linear
+        s = samplerFor(Gl::LINEAR, Gl::NEAREST, Gl::REPEAT, Gl::REPEAT, Gl::REPEAT, 1.f);
+        CHECK(!s.mipmapped && s.mag == FilterMode::Nearest);
+        CHECK(samplerFor(Gl::LINEAR, Gl::LINEAR, Gl::REPEAT, Gl::REPEAT, Gl::REPEAT, 1.f).key()
+            != samplerFor(Gl::LINEAR, Gl::LINEAR, Gl::CLAMP_TO_EDGE, Gl::REPEAT, Gl::REPEAT, 1.f).key());
+    });
+
+    run("WGSL uniform layout", [] {
+        CHECK_EQ(uniformLayout(UType::Vec3).align, 16u);
+        CHECK_EQ(uniformLayout(UType::Vec3).size, 12u);
+        CHECK_EQ(uniformLayout(UType::Mat3).size, 48u);
+        CHECK_EQ(uniformArrayStride(UType::Float), 16u);
+        CHECK_EQ(uniformArrayStride(UType::Vec3), 16u);
+        CHECK_EQ(uniformArrayStride(UType::Mat4), 64u);
+        std::uint32_t size = 0;
+        // struct { mat4 a; vec3 b; float c; vec2 d; vec3 e[2]; int f; }
+        const std::vector<std::uint32_t> off = layoutBlock(
+            { { UType::Mat4, 0 }, { UType::Vec3, 0 }, { UType::Float, 0 }, { UType::Vec2, 0 }, { UType::Vec3, 2 },
+                { UType::Int, 0 } },
+            size);
+        CHECK((off == std::vector<std::uint32_t>{ 0, 64, 76, 80, 96, 128 }));
+        CHECK_EQ(size, 144u);
+    });
+
+    run("uniform packing by reflection", [] {
+        std::vector<std::uint8_t> block(256, 0xAB);
+        ReflectedUniform mv{ "osg_ModelViewMatrix", 2, 0, 0, UType::Mat4, 0 };
+        float m[16];
+        for (int i = 0; i < 16; ++i)
+            m[i] = static_cast<float>(i);
+        CHECK(packUniformFloats(mv, m, 16, block.data(), 256));
+        CHECK(readF(block, 0) == 0.f && readF(block, 60) == 15.f);
+
+        // mat3: GL's 9 column-major floats -> three 16-byte columns, pad zeroed.
+        ReflectedUniform nm{ "osg_NormalMatrix", 2, 0, 64, UType::Mat3, 0 };
+        float n[9] = { 1, 2, 3, 4, 5, 6, 7, 8, 9 };
+        CHECK(packUniformFloats(nm, n, 9, block.data(), 256));
+        CHECK(readF(block, 64) == 1.f && readF(block, 72) == 3.f && readF(block, 76) == 0.f);
+        CHECK(readF(block, 80) == 4.f && readF(block, 96) == 7.f && readF(block, 104) == 9.f);
+
+        // vec3 array: stride 16; elements past the given values are zeroed.
+        ReflectedUniform pos{ "positions", 2, 0, 112, UType::Vec3, 3 };
+        float p[6] = { 1, 2, 3, 4, 5, 6 };
+        CHECK(packUniformFloats(pos, p, 6, block.data(), 256));
+        CHECK(readF(block, 112) == 1.f && readF(block, 128) == 4.f && readF(block, 136) == 6.f);
+        CHECK(readF(block, 144) == 0.f && readF(block, 152) == 0.f);
+
+        // int and bool.
+        ReflectedUniform cnt{ "positionCount", 2, 0, 160, UType::Int, 0 };
+        std::int32_t three = 3;
+        CHECK(packUniformInts(cnt, &three, 1, block.data(), 256));
+        CHECK_EQ(readI(block, 160), 3);
+        ReflectedUniform flag{ "useFog", 2, 0, 164, UType::Bool, 0 };
+        std::int32_t seven = 7;
+        CHECK(packUniformInts(flag, &seven, 1, block.data(), 256));
+        CHECK_EQ(readI(block, 164), 1);
+
+        // An overrun writes nothing.
+        ReflectedUniform tooFar{ "x", 2, 0, 250, UType::Vec4, 0 };
+        std::vector<std::uint8_t> before = block;
+        CHECK(!packUniformFloats(tooFar, p, 4, block.data(), 256));
+        CHECK(block == before);
+    });
+
+    run("reflection sidecar parsing", [] {
+        const char* text = "omw-wgsl-reflect 1\n"
+                           "# objects.vert, one permutation\n"
+                           "stage vertex\n"
+                           "entry main\n"
+                           "block 0 0 256\n"
+                           "uniform 0 0 0 mat4 0 osg_ProjectionMatrix\n"
+                           "uniform 0 0 64 vec4 0 clipPlane\n"
+                           "block 2 0 128\n"
+                           "uniform 2 0 0 mat4 0 osg_ModelViewMatrix\n"
+                           "uniform 2 0 64 mat3 0 osg_NormalMatrix\n"
+                           "texture 1 0 0 2d float diffuseMap\n"
+                           "sampler 1 1 0 filtering diffuseMapSampler\n"
+                           "input 0 position osg_Vertex\n"
+                           "input 3 color osg_Color\n"
+                           "input 8 texcoord0 osg_MultiTexCoord0\n"
+                           "clipdistances\n";
+        Reflection r;
+        std::string err;
+        CHECK(parseReflection(text, r, err));
+        CHECK_EQ(err, std::string());
+        CHECK_EQ(r.stage, std::string("vertex"));
+        CHECK_EQ(r.blocks.size(), 2u);
+        CHECK_EQ(r.uniforms.size(), 4u);
+        CHECK(r.uniforms[3].type == UType::Mat3 && r.uniforms[3].offset == 64);
+        CHECK(r.textures.size() == 1 && r.textures[0].unit == 0);
+        CHECK(r.samplers.size() == 1 && !r.samplers[0].comparison);
+        CHECK(r.inputs.size() == 3 && r.inputs[2].slot == VertexSlot::TexCoord && r.inputs[2].index == 0);
+        CHECK(r.writesClipDistances);
+
+        const char* comp = "omw-wgsl-reflect 1\nstage compute\nworkgroup 16 16 1\n"
+                           "storage 0 0 0 rgba16float write imageOut\n"
+                           "storage 0 1 1 rgba16float read imageIn\n";
+        CHECK(parseReflection(comp, r, err));
+        CHECK(r.workgroup[0] == 16 && r.workgroup[1] == 16 && r.workgroup[2] == 1);
+        CHECK(r.storageTextures.size() == 2 && r.storageTextures[1].access == StorageAccess::Read);
+
+        CHECK(!parseReflection("omw-wgsl-reflect 2\nstage vertex\n", r, err));
+        CHECK(!parseReflection("omw-wgsl-reflect 1\nstage vertex\nfrobnicate 1\n", r, err));
+        CHECK(err.find("unknown directive") != std::string::npos);
+        CHECK(!parseReflection("omw-wgsl-reflect 1\nstage vertex\nuniform 0 0 0 vec4 0 x\n", r, err));
+        CHECK(err.find("in no block") != std::string::npos);
+        CHECK(!parseReflection("omw-wgsl-reflect 1\nstage vertex\nblock 0 0 16\nuniform 0 0 4 vec4 0 x\n", r, err));
+        CHECK(err.find("overruns") != std::string::npos);
+        CHECK(!parseReflection("omw-wgsl-reflect 1\n", r, err));
+    });
+
+    run("WGSL module naming", [] {
+        CHECK_EQ(templateNameFromShaderName("12 compatibility/objects.vert"), std::string("compatibility/objects.vert"));
+        CHECK_EQ(templateNameFromShaderName("core/ripples_blobber.comp"), std::string("core/ripples_blobber.comp"));
+        CHECK_EQ(templateNameFromShaderName("x1 y"), std::string("x1 y"));
+        CHECK_EQ(stageOfTemplate("compatibility/water.frag"), std::string("frag"));
+        CHECK_EQ(stageOfTemplate("lib/x.glsl"), std::string());
+        const std::vector<std::string> c = wgslModuleCandidates("compatibility/objects.vert", "0123456789abcdef", false);
+        CHECK((c == std::vector<std::string>{ "0123456789abcdef.vert.wgsl", "templates/compatibility/objects.vert.wgsl" }));
+        const std::vector<std::string> cc = wgslModuleCandidates("compatibility/objects.vert", "0123456789abcdef", true);
+        CHECK(cc.size() == 4 && cc[0] == "0123456789abcdef.vert.clip.wgsl"
+            && cc[2] == "templates/compatibility/objects.vert.clip.wgsl");
+        const std::vector<std::string> comp = wgslModuleCandidates("core/ripples_simulate.comp", "", false);
+        CHECK((comp == std::vector<std::string>{ "templates/core/ripples_simulate.comp.wgsl" }));
+    });
+
+    run("ring allocator: aligned, fails instead of growing mid-frame, grows next frame", [] {
+        RingAllocator r(1024, 256);
+        r.beginFrame();
+        CHECK(r.alloc(100) == std::optional<std::uint64_t>(0));
+        CHECK(r.alloc(100) == std::optional<std::uint64_t>(256));
+        CHECK(r.alloc(512) == std::optional<std::uint64_t>(512));
+        CHECK(!r.alloc(1).has_value());
+        CHECK_EQ(r.overflows(), 1u);
+        r.beginFrame();
+        CHECK(r.wantedCapacity() >= 2048); // demand was 1025 -> 1.5x -> pow2, and at least 2x
+        r.setCapacity(r.wantedCapacity());
+        r.beginFrame();
+        CHECK_EQ(r.wantedCapacity(), 0u);
+        CHECK(r.alloc(1000) == std::optional<std::uint64_t>(0));
+    });
+
+    std::printf("%d checks, %d failed\n", gChecks, gFailures);
+    return gFailures == 0 ? 0 : 1;
+}

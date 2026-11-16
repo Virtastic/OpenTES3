@@ -1,0 +1,776 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+//
+// OT3-248 (WG6): the OSG side of the WebGPU scene path. OSG state -> plain structs -> wgpu_scene.
+//
+// BUILT ONLY WITH OMW_WEBGPU=1, by its own line in link-openmw.sh (it needs the OSG and OpenMW
+// headers and C++20, unlike the files one directory up). UNBUILT AND UNRUN when written: its OSG
+// use was syntax-checked with the host g++ against deps/wasm64/include; it has never drawn a frame.
+//
+// How it hooks in, without changing the default engine (nothing under openmw/ calls this):
+//   - omw_webgpu_start() calls omw::wg::installSceneBridge() before main() creates the viewer,
+//     which makes osgUtil::CullVisitor::prototype() a RecordingCullVisitor. Every SceneView the
+//     viewer creates clones it.
+//   - Its apply(osg::Drawable&) gives each drawable it culls a RecorderCallback draw callback
+//     (wrapping any callback it had). OSG then calls that callback in the draw traversal, in the
+//     final sorted bin order, AFTER osg::State has applied the drawable's state to GL: so the
+//     state this file reads (State::getLastApplied*, the uniform map) is exactly the state the
+//     WebGL2 path would draw with. The GL state calls still happen on the hidden GL canvas; the
+//     draw call itself does not (WebGPU replaces it).
+//   - The first recorded draw of an OSG frame opens a WebGPU frame; the GraphicsContext's swap
+//     (a SwapCallback, chained) closes and submits it. A change of osg::RenderInfo's current
+//     camera closes one render pass and opens the next (one pass per camera).
+//
+// Not handled yet (each logged once, by class, as "[gpu] not recorded: <class>"): the post
+// canvas (WG10), MyGUI (WG11), terrain composite maps (CompositeMapRenderer: the textures stay
+// empty, distant terrain draws untextured), and any other drawable that overrides
+// drawImplementation with raw GL. See docs/WEBGPU.md WG6 "remaining".
+
+#include "../wg_device.hpp"
+#include "../wg_shadows.hpp"
+#include "../wgpu_scene.hpp"
+
+#include <osg/BlendEquation>
+#include <osg/BlendFunc>
+#include <osg/Camera>
+#include <osg/ColorMask>
+#include <osg/CullFace>
+#include <osg/Depth>
+#include <osg/FrontFace>
+#include <osg/Geometry>
+#include <osg/GraphicsContext>
+#include <osg/Observer>
+#include <osg/PolygonOffset>
+#include <osg/Program>
+#include <osg/State>
+#include <osg/Texture2D>
+#include <osg/Texture2DArray>
+#include <osg/TextureCubeMap>
+#include <osgUtil/CullVisitor>
+
+#include <components/sceneutil/morphgeometry.hpp>
+#include <components/sceneutil/riggeometry.hpp>
+
+#include <cstdio>
+#include <cstring>
+#include <set>
+#include <string>
+#include <typeinfo>
+#include <unordered_map>
+#include <vector>
+
+#ifndef GL_SAMPLE_ALPHA_TO_COVERAGE
+#define GL_SAMPLE_ALPHA_TO_COVERAGE 0x809E
+#endif
+
+namespace
+{
+    using namespace OmwWgpu;
+
+    // ---- private members of OpenMW classes, without editing openmw/ ----------------------------
+    // The default engine must stay byte-identical, so no accessor is added to OpenMW headers.
+    // An explicit template instantiation may name a private member ([temp.spec.general]/6:
+    // access is not checked there), and a friend defined in it hands the pointer out.
+    template <typename Tag, typename Tag::type M>
+    struct Expose
+    {
+        friend typename Tag::type get(Tag) { return M; }
+    };
+    struct RigGeometryTag
+    {
+        using type = osg::Geometry* (SceneUtil::RigGeometry::*)(unsigned int) const;
+        friend type get(RigGeometryTag);
+    };
+    struct MorphGeometryTag
+    {
+        using type = osg::Geometry* (SceneUtil::MorphGeometry::*)(unsigned int) const;
+        friend type get(MorphGeometryTag);
+    };
+    template struct Expose<RigGeometryTag, &SceneUtil::RigGeometry::getGeometry>;
+    template struct Expose<MorphGeometryTag, &SceneUtil::MorphGeometry::getGeometry>;
+
+    // ---- object lifetime: drop GPU copies when OSG deletes the object ----------------------------
+    class ForgetObserver : public osg::Observer
+    {
+    public:
+        void objectDeleted(void* object) override
+        {
+            Scene::instance().forgetObject(object);
+            mWatched.erase(object);
+            onDeleted(object);
+        }
+
+        void watch(const osg::Referenced* r)
+        {
+            if (mWatched.insert(r).second)
+                r->addObserver(this);
+        }
+
+        // The bridge's own caches keyed by the same address.
+        void (*onDeleted)(void* object) = [](void*) {};
+
+    private:
+        std::set<const void*> mWatched;
+    };
+
+    ForgetObserver& observer()
+    {
+        static ForgetObserver* o = new ForgetObserver; // never destroyed: observers outlive the scene
+        return *o;
+    }
+
+    void logOnce(const std::string& key, const std::string& line)
+    {
+        static std::set<std::string> seen;
+        if (seen.insert(key).second)
+            std::printf("%s\n", line.c_str());
+    }
+
+    // ---- shaders ---------------------------------------------------------------------------------
+    struct ShaderInfo
+    {
+        std::string templateName;
+        std::string hash16;
+        std::string source; // as WebGL compiles it (for the miss record)
+    };
+    std::unordered_map<const osg::Shader*, ShaderInfo> gShaders;
+
+    // The key wgsl-bake.mjs uses is the sha256 of the source the browser's shaderSource() saw:
+    // osg::Shader's source after OSG's own builtin conversion (gl_Vertex -> osg_Vertex, ...),
+    // which PerContextShader applies to vertex shaders when aliasing or the matrix uniforms are
+    // on (both are, engine.cpp:198). Fragment shaders reach GL unchanged.
+    // VERIFY at the first bake: the hash of a captured corpus entry equals this one for the same
+    // shader (OSG 3.6 may also insert its own #define lines; OpenMW sets none on the web).
+    const ShaderInfo& shaderInfo(const osg::Shader* sh, const osg::State& state)
+    {
+        auto it = gShaders.find(sh);
+        if (it != gShaders.end())
+            return it->second;
+        ShaderInfo info;
+        info.templateName = templateNameFromShaderName(sh->getName());
+        info.source = sh->getShaderSource();
+        if (sh->getType() == osg::Shader::VERTEX
+            && (state.getUseVertexAttributeAliasing() || state.getUseModelViewAndProjectionUniforms()))
+            state.convertVertexShaderSourceToOsgBuiltIns(info.source);
+        if (!info.source.empty())
+            info.hash16 = sha256Hex(info.source).substr(0, 16);
+        observer().watch(sh);
+        return gShaders.emplace(sh, std::move(info)).first->second;
+    }
+
+    ShaderSource shaderSource(const ShaderInfo& info, const osg::Shader* sh)
+    {
+        ShaderSource s;
+        s.templateName = info.templateName;
+        s.hash16 = info.hash16;
+        s.glsl = &info.source;
+        s.id = sh;
+        return s;
+    }
+
+    // ---- textures --------------------------------------------------------------------------------
+    struct TextureEntry
+    {
+        TextureSource src;
+        std::uint64_t stamp = ~0ull;
+    };
+    std::unordered_map<const osg::Texture*, TextureEntry> gTextures;
+
+    void fillLayer(const osg::Image* img, TextureLayerData& layer)
+    {
+        layer.levels.clear();
+        if (!img || !img->data())
+            return;
+        const unsigned levels = std::max(1u, img->getNumMipmapLevels());
+        const std::size_t total = img->getTotalSizeInBytesIncludingMipmaps();
+        for (unsigned l = 0; l < levels; ++l)
+        {
+            const std::size_t off = l == 0 ? 0 : img->getMipmapOffset(l);
+            const std::size_t end = l + 1 < levels ? img->getMipmapOffset(l + 1) : total;
+            if (end <= off)
+                break;
+            layer.levels.push_back({ img->data() + off, end - off });
+        }
+    }
+
+    SamplerDesc samplerOf(const osg::Texture& t)
+    {
+        return samplerFor(t.getFilter(osg::Texture::MIN_FILTER), t.getFilter(osg::Texture::MAG_FILTER),
+            t.getWrap(osg::Texture::WRAP_S), t.getWrap(osg::Texture::WRAP_T), t.getWrap(osg::Texture::WRAP_R),
+            t.getMaxAnisotropy());
+    }
+
+    const TextureSource* textureSource(const osg::Texture* tex)
+    {
+        if (!tex)
+            return nullptr;
+        // The stamp changes when an image is replaced or modified, or the size changes.
+        std::uint64_t stamp = static_cast<std::uint64_t>(tex->getTextureWidth()) * 31 + tex->getTextureHeight();
+        for (unsigned i = 0; i < tex->getNumImages(); ++i)
+            if (const osg::Image* img = tex->getImage(i))
+                stamp = stamp * 1000003ull + reinterpret_cast<std::uintptr_t>(img) + img->getModifiedCount();
+        TextureEntry& e = gTextures[tex];
+        if (e.stamp == stamp)
+            return &e.src;
+        e.stamp = stamp;
+        TextureSource& s = e.src;
+        s = TextureSource();
+        s.id = tex;
+        s.version = static_cast<std::uint32_t>(stamp ^ (stamp >> 32));
+        s.sampler = samplerOf(*tex);
+        s.wantsMips = s.sampler.mipmapped;
+        observer().watch(tex);
+
+        const osg::Image* first = tex->getNumImages() ? tex->getImage(0) : nullptr;
+        if (dynamic_cast<const osg::TextureCubeMap*>(tex))
+        {
+            s.dim = TextureDim::Cube;
+            s.depthOrLayers = 6;
+        }
+        else if (const auto* arr = dynamic_cast<const osg::Texture2DArray*>(tex))
+        {
+            s.dim = TextureDim::D2Array;
+            s.depthOrLayers = std::max(1, arr->getTextureDepth());
+        }
+        else if (!dynamic_cast<const osg::Texture2D*>(tex))
+        {
+            logOnce(std::string("tex:") + tex->className(), std::string("[gpu] texture class not recorded: ") + tex->className());
+            return nullptr;
+        }
+
+        if (!first || !first->data())
+        {
+            // An RTT target (water, shadow, local map, ripples), allocated by size and format.
+            s.renderTarget = true;
+            s.internalFormat = tex->getInternalFormat();
+            s.width = static_cast<std::uint32_t>(tex->getTextureWidth());
+            s.height = static_cast<std::uint32_t>(tex->getTextureHeight());
+            return s.width && s.height ? &s : nullptr;
+        }
+        s.width = static_cast<std::uint32_t>(first->s());
+        s.height = static_cast<std::uint32_t>(first->t());
+        s.internalFormat = static_cast<std::uint32_t>(first->getInternalTextureFormat());
+        s.pixelFormat = first->getPixelFormat();
+        s.dataType = first->getDataType();
+        const unsigned layers = s.dim == TextureDim::D2 ? 1u : s.depthOrLayers;
+        s.layers.resize(layers);
+        for (unsigned l = 0; l < layers; ++l)
+            fillLayer(l < tex->getNumImages() ? tex->getImage(l) : nullptr, s.layers[l]);
+        return &s;
+    }
+
+    // ---- render targets --------------------------------------------------------------------------
+    struct TargetEntry
+    {
+        std::vector<const TextureSource*> color;
+        const TextureSource* depth = nullptr;
+    };
+
+    PassTarget targetFor(osg::Camera* cam, osg::State& state)
+    {
+        PassTarget t;
+        t.id = cam;
+        if (cam)
+        {
+            const GLbitfield mask = cam->getClearMask();
+            t.clearColor = (mask & GL_COLOR_BUFFER_BIT) != 0;
+            t.clearDepth = (mask & GL_DEPTH_BUFFER_BIT) != 0;
+            const osg::Vec4& c = cam->getClearColor();
+            t.clearRGBA[0] = c.r();
+            t.clearRGBA[1] = c.g();
+            t.clearRGBA[2] = c.b();
+            t.clearRGBA[3] = c.a();
+            t.clearDepthValue = static_cast<float>(cam->getClearDepth());
+            if (const osg::Viewport* vp = cam->getViewport())
+            {
+                t.viewport[0] = static_cast<std::int32_t>(vp->x());
+                t.viewport[1] = static_cast<std::int32_t>(vp->y());
+                t.viewport[2] = static_cast<std::int32_t>(vp->width());
+                t.viewport[3] = static_cast<std::int32_t>(vp->height());
+            }
+        }
+        // A camera with FBO attachments renders into textures; any other (the view's own camera,
+        // including the post-processing one, whose FBO is applied by a draw callback with an
+        // empty attachment map) renders to the canvas.
+        if (!cam || cam->getRenderTargetImplementation() != osg::Camera::FRAME_BUFFER_OBJECT
+            || cam->getBufferAttachmentMap().empty())
+            return t;
+        t.surface = false;
+        for (const auto& [buffer, att] : cam->getBufferAttachmentMap())
+        {
+            const bool isDepth = buffer == osg::Camera::DEPTH_BUFFER || buffer == osg::Camera::PACKED_DEPTH_STENCIL_BUFFER;
+            const bool isColor = buffer == osg::Camera::COLOR_BUFFER
+                || (buffer >= osg::Camera::COLOR_BUFFER0 && buffer <= osg::Camera::COLOR_BUFFER15);
+            if (att._texture.valid())
+            {
+                const TextureSource* src = textureSource(att._texture.get());
+                if (!src)
+                    continue;
+                if (isDepth)
+                    t.depth = src;
+                else if (isColor)
+                    t.color.push_back(src);
+            }
+            else if (isDepth)
+                t.depthInternalFormat = att._internalFormat ? att._internalFormat : GL_DEPTH_COMPONENT24;
+        }
+        if (const osg::Viewport* vp = cam->getViewport())
+        {
+            t.width = static_cast<std::uint32_t>(vp->width());
+            t.height = static_cast<std::uint32_t>(vp->height());
+        }
+        (void)state;
+        return t;
+    }
+
+    // ---- uniforms --------------------------------------------------------------------------------
+    class StateInputs : public DrawInputs
+    {
+    public:
+        StateInputs(osg::State& state, const PassConvention& conv)
+            : mState(state)
+        {
+            // The builtins OSG would feed (State::updateModelViewAndProjectionMatrixUniforms),
+            // with the projection remapped to WebGPU clip space for this pass.
+            const osg::Matrixd& mv = state.getModelViewMatrix();
+            osg::Matrixd proj = state.getProjectionMatrix();
+            remap(proj, conv);
+            osg::Matrixd mvp = mv * proj; // osg row-vector order: v * MV * P
+            toFloats(mv, mModelView);
+            toFloats(proj, mProjection);
+            toFloats(mvp, mMvp);
+            osg::Matrixd m(mv);
+            m.setTrans(0.0, 0.0, 0.0);
+            osg::Matrixd inv;
+            inv.invert(m);
+            // osg::Matrix3(a00, a01, ...): element (i, j) = inv(j, i), stored row by row; GL
+            // reads those 9 floats as glUniformMatrix3fv does.
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j)
+                    mNormal[i * 3 + j] = static_cast<float>(inv(j, i));
+        }
+
+        static void remap(osg::Matrixd& p, const PassConvention& conv)
+        {
+            omw::wg::shadows::remapGlProjection(p.ptr(), conv.reversedZ);
+            if (conv.flipY)
+                for (int c = 0; c < 4; ++c)
+                    p.ptr()[c * 4 + 1] = -p.ptr()[c * 4 + 1];
+        }
+
+        bool uniform(std::string_view name, UniformValue& out) const override
+        {
+            if (name == "osg_ModelViewMatrix")
+                return set(out, mModelView, 16);
+            if (name == "osg_ProjectionMatrix")
+                return set(out, mProjection, 16);
+            if (name == "osg_ModelViewProjectionMatrix")
+                return set(out, mMvp, 16);
+            if (name == "osg_NormalMatrix")
+                return set(out, mNormal, 9);
+            const auto& map = mState.getUniformMap();
+            const auto it = map.find(std::string(name));
+            if (it == map.end() || it->second.uniformVec.empty())
+                return false;
+            const osg::Uniform* u = it->second.uniformVec.back().first;
+            if (!u)
+                return false;
+            if (const osg::FloatArray* f = u->getFloatArray())
+                return set(out, f->empty() ? nullptr : &(*f)[0], f->size());
+            if (const osg::IntArray* i = u->getIntArray())
+            {
+                out.floats = nullptr;
+                out.ints = i->empty() ? nullptr : reinterpret_cast<const std::int32_t*>(&(*i)[0]);
+                out.count = i->size();
+                return out.ints != nullptr;
+            }
+            if (const osg::UIntArray* ui = u->getUIntArray())
+            {
+                out.floats = nullptr;
+                out.ints = ui->empty() ? nullptr : reinterpret_cast<const std::int32_t*>(&(*ui)[0]);
+                out.count = ui->size();
+                return out.ints != nullptr;
+            }
+            if (const osg::DoubleArray* d = u->getDoubleArray())
+            {
+                mScratch.assign(d->begin(), d->end());
+                return set(out, mScratch.data(), mScratch.size());
+            }
+            return false;
+        }
+
+        const TextureSource* texture(std::uint32_t unit) const override
+        {
+            const osg::StateAttribute* a = mState.getLastAppliedTextureAttribute(unit, osg::StateAttribute::TEXTURE);
+            return textureSource(dynamic_cast<const osg::Texture*>(a));
+        }
+
+    private:
+        static void toFloats(const osg::Matrixd& m, float out[16])
+        {
+            for (int i = 0; i < 16; ++i)
+                out[i] = static_cast<float>(m.ptr()[i]);
+        }
+
+        static bool set(UniformValue& out, const float* f, std::size_t n)
+        {
+            out.floats = f;
+            out.ints = nullptr;
+            out.count = n;
+            return f != nullptr;
+        }
+
+        osg::State& mState;
+        float mModelView[16], mProjection[16], mMvp[16], mNormal[9];
+        mutable std::vector<float> mScratch;
+    };
+
+    // ---- fixed-function state --------------------------------------------------------------------
+    GlDrawState glStateOf(const osg::State& state)
+    {
+        GlDrawState g;
+        g.blend = state.getLastAppliedMode(GL_BLEND);
+        if (const auto* bf = dynamic_cast<const osg::BlendFunc*>(state.getLastAppliedAttribute(osg::StateAttribute::BLENDFUNC)))
+        {
+            g.srcRGB = bf->getSourceRGB();
+            g.dstRGB = bf->getDestinationRGB();
+            g.srcAlpha = bf->getSourceAlpha();
+            g.dstAlpha = bf->getDestinationAlpha();
+        }
+        if (const auto* be
+            = dynamic_cast<const osg::BlendEquation*>(state.getLastAppliedAttribute(osg::StateAttribute::BLENDEQUATION)))
+        {
+            g.eqRGB = be->getEquationRGB();
+            g.eqAlpha = be->getEquationAlpha();
+        }
+        g.depthTest = state.getLastAppliedMode(GL_DEPTH_TEST);
+        if (const auto* d = dynamic_cast<const osg::Depth*>(state.getLastAppliedAttribute(osg::StateAttribute::DEPTH)))
+        {
+            g.depthFunc = d->getFunction();
+            g.depthWrite = d->getWriteMask();
+        }
+        g.cull = state.getLastAppliedMode(GL_CULL_FACE);
+        if (const auto* c = dynamic_cast<const osg::CullFace*>(state.getLastAppliedAttribute(osg::StateAttribute::CULLFACE)))
+            g.cullFace = c->getMode();
+        if (const auto* f = dynamic_cast<const osg::FrontFace*>(state.getLastAppliedAttribute(osg::StateAttribute::FRONTFACE)))
+            g.frontFace = f->getMode();
+        if (const auto* m = dynamic_cast<const osg::ColorMask*>(state.getLastAppliedAttribute(osg::StateAttribute::COLORMASK)))
+            g.colorMask = { m->getRedMask(), m->getGreenMask(), m->getBlueMask(), m->getAlphaMask() };
+        g.polygonOffset = state.getLastAppliedMode(GL_POLYGON_OFFSET_FILL);
+        if (const auto* p
+            = dynamic_cast<const osg::PolygonOffset*>(state.getLastAppliedAttribute(osg::StateAttribute::POLYGONOFFSET)))
+        {
+            g.offsetFactor = p->getFactor();
+            g.offsetUnits = p->getUnits();
+        }
+        // renderingmanager.cpp:195 turns alpha-to-coverage on as a mode; it maps 1:1 to the
+        // pipeline's alphaToCoverageEnabled (only meaningful with MSAA, WG10).
+        g.alphaToCoverage = state.getLastAppliedMode(GL_SAMPLE_ALPHA_TO_COVERAGE);
+        return g;
+    }
+
+    // ---- geometry --------------------------------------------------------------------------------
+    void addStream(DrawSource& d, std::uint64_t& version, const osg::Array* a, VertexSlot slot, std::uint32_t index)
+    {
+        if (!a || a->getNumElements() == 0 || a->getBinding() == osg::Array::BIND_OFF)
+            return;
+        VertexStream s;
+        s.slot = slot;
+        s.index = index;
+        s.data = a->getDataPointer();
+        s.count = a->getNumElements();
+        s.glType = a->getDataType();
+        s.components = static_cast<std::uint32_t>(a->getDataSize());
+        s.normalized = a->getNormalize();
+        s.overall = a->getBinding() == osg::Array::BIND_OVERALL;
+        d.streams.push_back(s);
+        version = version * 1000003ull + reinterpret_cast<std::uintptr_t>(a) + a->getModifiedCount();
+    }
+
+    void addPrimitives(DrawSource& d, const osg::Geometry& g)
+    {
+        for (const auto& ps : g.getPrimitiveSetList())
+        {
+            if (!ps.valid())
+                continue;
+            const osg::PrimitiveSet* p = ps.get();
+            PrimitiveSource s;
+            s.id = p;
+            s.version = p->getModifiedCount();
+            s.glMode = p->getMode();
+            s.instances = std::max(1, p->getNumInstances());
+            switch (p->getType())
+            {
+                case osg::PrimitiveSet::DrawArraysPrimitiveType:
+                {
+                    const auto* da = static_cast<const osg::DrawArrays*>(p);
+                    s.first = static_cast<std::uint32_t>(da->getFirst());
+                    s.count = static_cast<std::uint32_t>(da->getCount());
+                    d.primitives.push_back(s);
+                    break;
+                }
+                case osg::PrimitiveSet::DrawArrayLengthsPrimitiveType:
+                {
+                    const auto* dl = static_cast<const osg::DrawArrayLengths*>(p);
+                    std::uint32_t first = static_cast<std::uint32_t>(dl->getFirst());
+                    for (std::size_t i = 0; i < dl->size(); ++i)
+                    {
+                        PrimitiveSource part = s;
+                        part.id = reinterpret_cast<const char*>(p) + i; // unique per length
+                        part.first = first;
+                        part.count = static_cast<std::uint32_t>((*dl)[i]);
+                        first += part.count;
+                        d.primitives.push_back(part);
+                    }
+                    break;
+                }
+                case osg::PrimitiveSet::DrawElementsUBytePrimitiveType:
+                case osg::PrimitiveSet::DrawElementsUShortPrimitiveType:
+                case osg::PrimitiveSet::DrawElementsUIntPrimitiveType:
+                {
+                    // getDataPointer/getNumIndices are non-const in OSG 3.6; nothing is modified.
+                    auto* de = const_cast<osg::DrawElements*>(static_cast<const osg::DrawElements*>(p));
+                    s.indices = de->getDataPointer();
+                    s.count = de->getNumIndices();
+                    s.glType = de->getDataType();
+                    d.primitives.push_back(s);
+                    break;
+                }
+                default:
+                    break;
+            }
+            observer().watch(p);
+        }
+    }
+
+    void fillGeometry(DrawSource& d, const osg::Geometry& g, bool dynamic)
+    {
+        std::uint64_t version = 0;
+        addStream(d, version, g.getVertexArray(), VertexSlot::Position, 0);
+        addStream(d, version, g.getNormalArray(), VertexSlot::Normal, 0);
+        addStream(d, version, g.getColorArray(), VertexSlot::Color, 0);
+        addStream(d, version, g.getSecondaryColorArray(), VertexSlot::SecondaryColor, 0);
+        addStream(d, version, g.getFogCoordArray(), VertexSlot::FogCoord, 0);
+        for (unsigned i = 0; i < g.getNumTexCoordArrays(); ++i)
+            addStream(d, version, g.getTexCoordArray(i), VertexSlot::TexCoord, i);
+        for (unsigned i = 0; i < g.getNumVertexAttribArrays(); ++i)
+            addStream(d, version, g.getVertexAttribArray(i), VertexSlot::Attrib, i);
+        d.geometryId = &g;
+        d.geometryVersion = version;
+        d.dynamic = dynamic;
+        addPrimitives(d, g);
+        observer().watch(&g);
+    }
+
+    // ---- the recorder ----------------------------------------------------------------------------
+    struct Recorder
+    {
+        unsigned frame = ~0u;
+        const osg::Camera* camera = nullptr;
+        bool passOpen = false;
+        PassConvention conv;
+        bool swapHooked = false;
+        bool frameFailed = false;
+
+        void endFrame()
+        {
+            Scene& scene = Scene::instance();
+            if (scene.inFrame())
+                scene.endFrame();
+            camera = nullptr;
+            passOpen = false;
+        }
+
+        bool ensureFrameAndPass(osg::RenderInfo& info);
+        void record(osg::RenderInfo& info, const osg::Drawable* drawable);
+        bool recordGeometry(osg::State& state, const osg::Geometry& g, bool dynamic);
+    };
+
+    Recorder gRecorder;
+
+    class EndFrameSwap : public osg::GraphicsContext::SwapCallback
+    {
+    public:
+        explicit EndFrameSwap(osg::GraphicsContext::SwapCallback* previous)
+            : mPrevious(previous)
+        {
+        }
+
+        void swapBuffersImplementation(osg::GraphicsContext* gc) override
+        {
+            // Every camera of the frame has drawn: submit, so the browser presents this task.
+            gRecorder.endFrame();
+            if (mPrevious.valid())
+                mPrevious->swapBuffersImplementation(gc);
+            else
+                gc->swapBuffersImplementation();
+        }
+
+    private:
+        osg::ref_ptr<osg::GraphicsContext::SwapCallback> mPrevious;
+    };
+
+    bool Recorder::ensureFrameAndPass(osg::RenderInfo& info)
+    {
+        Scene& scene = Scene::instance();
+        osg::State& state = *info.getState();
+        const unsigned f = state.getFrameStamp() ? state.getFrameStamp()->getFrameNumber() : 0;
+        if (!swapHooked && state.getGraphicsContext())
+        {
+            osg::GraphicsContext* gc = state.getGraphicsContext();
+            gc->setSwapCallback(new EndFrameSwap(gc->getSwapCallback()));
+            swapHooked = true;
+        }
+        if (f != frame || (!scene.inFrame() && !frameFailed))
+        {
+            // A frame whose swap never came (no context swap on this path) ends here.
+            endFrame();
+            frame = f;
+            frameFailed = !scene.beginFrame(f); // no surface this frame: skip its draws, retry next
+        }
+        if (frameFailed)
+            return false;
+        osg::Camera* cam = info.getCurrentCamera();
+        if (cam != camera || !passOpen)
+        {
+            const PassTarget t = targetFor(cam, state);
+            scene.beginPass(t);
+            conv = passConvention(t);
+            camera = cam;
+            passOpen = true;
+        }
+        return true;
+    }
+
+    bool Recorder::recordGeometry(osg::State& state, const osg::Geometry& g, bool dynamic)
+    {
+        const osg::Program::PerContextProgram* pcp = state.getLastAppliedProgramObject();
+        const osg::Program* program = pcp ? pcp->getProgram() : nullptr;
+        if (!program)
+            return false; // no fixed function on WebGPU (nor on WebGL2)
+        const osg::Shader* vs = nullptr;
+        const osg::Shader* fs = nullptr;
+        for (unsigned i = 0; i < program->getNumShaders(); ++i)
+        {
+            const osg::Shader* sh = program->getShader(i);
+            if (sh && sh->getType() == osg::Shader::VERTEX)
+                vs = sh;
+            else if (sh && sh->getType() == osg::Shader::FRAGMENT)
+                fs = sh;
+        }
+        if (!vs || !fs)
+            return false;
+        DrawSource d;
+        d.vertex = shaderSource(shaderInfo(vs, state), vs);
+        d.fragment = shaderSource(shaderInfo(fs, state), fs);
+        fillGeometry(d, g, dynamic);
+        d.gl = glStateOf(state);
+        StateInputs inputs(state, conv);
+        d.inputs = &inputs;
+        return Scene::instance().draw(d);
+    }
+
+    bool nameHas(const osg::Drawable* d, const char* part)
+    {
+        return std::strstr(typeid(*d).name(), part) != nullptr;
+    }
+
+    void Recorder::record(osg::RenderInfo& info, const osg::Drawable* drawable)
+    {
+        if (!ensureFrameAndPass(info))
+            return;
+        osg::State& state = *info.getState();
+        const unsigned frameNumber = frame;
+
+        // CPU-skinned and morphed meshes double-buffer their output geometry by frame
+        // (riggeometry.cpp / morphgeometry.cpp drawImplementation): stream the current one.
+        if (const auto* rig = dynamic_cast<const SceneUtil::RigGeometry*>(drawable))
+        {
+            if (const osg::Geometry* g = (rig->*get(RigGeometryTag{}))(frameNumber))
+                recordGeometry(state, *g, true);
+            return;
+        }
+        if (const auto* morph = dynamic_cast<const SceneUtil::MorphGeometry*>(drawable))
+        {
+            if (const osg::Geometry* g = (morph->*get(MorphGeometryTag{}))(frameNumber))
+                recordGeometry(state, *g, true);
+            return;
+        }
+        // Raw-GL drawables this path cannot reproduce yet (see the file comment).
+        if (nameHas(drawable, "PingPongCanvas") || nameHas(drawable, "CompositeMapRenderer")
+            || nameHas(drawable, "RipplesSurface") || nameHas(drawable, "MyGUI"))
+        {
+            logOnce(typeid(*drawable).name(), std::string("[gpu] not recorded: ") + typeid(*drawable).name());
+            return;
+        }
+        if (const auto* g = dynamic_cast<const osg::Geometry*>(drawable))
+        {
+            recordGeometry(state, *g, false);
+            return;
+        }
+        logOnce(typeid(*drawable).name(), std::string("[gpu] not recorded: ") + typeid(*drawable).name());
+    }
+
+    // ---- hooks into OSG --------------------------------------------------------------------------
+    class RecorderCallback : public osg::Drawable::DrawCallback
+    {
+    public:
+        explicit RecorderCallback(osg::Drawable::DrawCallback* original)
+            : mOriginal(original)
+        {
+        }
+
+        void drawImplementation(osg::RenderInfo& info, const osg::Drawable* drawable) const override
+        {
+            if (Scene::instance().ready())
+            {
+                gRecorder.record(info, drawable);
+                return;
+            }
+            // The page did not start WebGPU (or the device is gone): exactly the GL draw.
+            if (mOriginal.valid())
+                mOriginal->drawImplementation(info, drawable);
+            else
+                drawable->drawImplementation(info);
+        }
+
+    private:
+        osg::ref_ptr<osg::Drawable::DrawCallback> mOriginal;
+    };
+
+    class RecordingCullVisitor : public osgUtil::CullVisitor
+    {
+    public:
+        RecordingCullVisitor() = default;
+        RecordingCullVisitor(const RecordingCullVisitor& o)
+            : osg::Object(o)
+            , osgUtil::CullVisitor(o)
+        {
+        }
+
+        osgUtil::CullVisitor* clone() const override { return new RecordingCullVisitor(*this); }
+
+        void apply(osg::Drawable& drawable) override
+        {
+            if (Scene::instance().ready()
+                && !dynamic_cast<RecorderCallback*>(drawable.getDrawCallback()))
+                drawable.setDrawCallback(new RecorderCallback(drawable.getDrawCallback()));
+            osgUtil::CullVisitor::apply(drawable);
+        }
+    };
+}
+
+namespace omw::wg
+{
+    void installSceneBridge()
+    {
+        // Before main() creates the viewer (omw_webgpu_start runs from onRuntimeInitialized), so
+        // every SceneView's CullVisitor::create() clones this one.
+        osgUtil::CullVisitor::prototype() = new RecordingCullVisitor;
+        observer().onDeleted = [](void* object) {
+            gShaders.erase(static_cast<const osg::Shader*>(object));
+            gTextures.erase(static_cast<const osg::Texture*>(object));
+        };
+        std::printf("[gpu] scene bridge installed\n");
+    }
+}

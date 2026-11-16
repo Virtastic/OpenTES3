@@ -236,7 +236,27 @@ if [ "${OMW_WEBGPU:-0}" = 1 ]; then
       -c "$src" -o "$obj"
     WEBGPU_OBJS+=("$obj")
   done
-  WEBGPU_LINK=(--use-port=emdawnwebgpu "${WEBGPU_OBJS[@]}"
+  # WG6 (OT3-248): the OSG recording bridge needs the OSG and OpenMW headers and C++20 (the
+  # engine's standard), so it is compiled with the main.cpp flags, apart from the loop above.
+  "$EMSDK_BIN/em++" $ARCH_FLAG -O2 -pthread -fwasm-exceptions -msimd128 --use-port=emdawnwebgpu -std=c++20 \
+    -D_LIBCPP_ENABLE_CXX17_REMOVED_FEATURES -DBT_USE_DOUBLE_PRECISION \
+    -include "$OMW_FORCE_INC/mygui_char_traits_fix.h" -include "$OMW_FORCE_INC/gl_compat.h" \
+    -I"$ROOT/openmw" -I"$INC" -I"$ROOT/deps/src/bullet3/src" -I"$ROOT/deps/src/boost_1_85_0" \
+    -c "$ROOT/wasm-build/webgpu/osg/osg_wgpu_bridge.cpp" -o "$BUILD/osg_wgpu_bridge.o"
+  WEBGPU_OBJS+=("$BUILD/osg_wgpu_bridge.o")
+  # WGSL modules (the WG5 bake output in wgsl/out + hand-written templates/), with their .reflect
+  # sidecars, ride in this bake's openmw.data at /resources/shaders/wgsl. The default bake
+  # preloads only fsroot/, so its openmw.data is unchanged.
+  WGSL_PRELOAD=()
+  for d in out templates; do
+    if [ -d "$ROOT/wasm-build/webgpu/wgsl/$d" ]; then
+      dst=/resources/shaders/wgsl; [ "$d" = templates ] && dst=/resources/shaders/wgsl/templates
+      WGSL_PRELOAD+=(--preload-file "$ROOT/wasm-build/webgpu/wgsl/$d@$dst")
+    else
+      echo "==> OMW_WEBGPU=1: no wasm-build/webgpu/wgsl/$d: the scene will log '[gpu] wgsl miss' and draw nothing for those shaders"
+    fi
+  done
+  WEBGPU_LINK=(--use-port=emdawnwebgpu "${WEBGPU_OBJS[@]}" ${WGSL_PRELOAD[@]+"${WGSL_PRELOAD[@]}"}
     "-sEXPORTED_RUNTIME_METHODS=['FS','ENV','callMain','Browser','ccall','stringToNewUTF8','UTF8ToString','wasmMemory','specialHTMLTargets']")
 fi
 

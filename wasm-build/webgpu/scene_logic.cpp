@@ -1,0 +1,1593 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+//
+// OT3-248 (WG6): pure logic of the WebGPU scene path. See scene_logic.hpp.
+
+#include "scene_logic.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <sstream>
+
+namespace OmwWgpu
+{
+    // ---- hashing ------------------------------------------------------------------------------
+    std::uint64_t fnv1a64(const void* data, std::size_t size, std::uint64_t seed)
+    {
+        const auto* p = static_cast<const std::uint8_t*>(data);
+        std::uint64_t h = seed;
+        for (std::size_t i = 0; i < size; ++i)
+        {
+            h ^= p[i];
+            h *= 0x100000001b3ull;
+        }
+        return h;
+    }
+
+    std::string hex16(std::uint64_t v)
+    {
+        static const char* const digits = "0123456789abcdef";
+        std::string s(16, '0');
+        for (int i = 15; i >= 0; --i, v >>= 4)
+            s[static_cast<std::size_t>(i)] = digits[v & 0xF];
+        return s;
+    }
+
+    std::string sha256Hex(std::string_view data)
+    {
+        static const std::uint32_t k[64] = { 0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
+            0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+            0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa,
+            0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
+            0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb,
+            0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624,
+            0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
+            0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb,
+            0xbef9a3f7, 0xc67178f2 };
+        std::uint32_t h[8] = { 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+            0x5be0cd19 };
+        auto rotr = [](std::uint32_t x, int n) { return (x >> n) | (x << (32 - n)); };
+        std::string msg(data);
+        const std::uint64_t bits = static_cast<std::uint64_t>(data.size()) * 8;
+        msg.push_back(static_cast<char>(0x80));
+        while (msg.size() % 64 != 56)
+            msg.push_back('\0');
+        for (int i = 7; i >= 0; --i)
+            msg.push_back(static_cast<char>((bits >> (8 * i)) & 0xFF));
+        for (std::size_t chunk = 0; chunk < msg.size(); chunk += 64)
+        {
+            std::uint32_t w[64];
+            for (int i = 0; i < 16; ++i)
+            {
+                const auto* p = reinterpret_cast<const std::uint8_t*>(msg.data() + chunk + 4 * i);
+                w[i] = (static_cast<std::uint32_t>(p[0]) << 24) | (static_cast<std::uint32_t>(p[1]) << 16)
+                    | (static_cast<std::uint32_t>(p[2]) << 8) | p[3];
+            }
+            for (int i = 16; i < 64; ++i)
+            {
+                const std::uint32_t s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
+                const std::uint32_t s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
+                w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+            }
+            std::uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
+            for (int i = 0; i < 64; ++i)
+            {
+                const std::uint32_t S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+                const std::uint32_t ch = (e & f) ^ (~e & g);
+                const std::uint32_t t1 = hh + S1 + ch + k[i] + w[i];
+                const std::uint32_t S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+                const std::uint32_t mj = (a & b) ^ (a & c) ^ (b & c);
+                const std::uint32_t t2 = S0 + mj;
+                hh = g;
+                g = f;
+                f = e;
+                e = d + t1;
+                d = c;
+                c = b;
+                b = a;
+                a = t1 + t2;
+            }
+            h[0] += a;
+            h[1] += b;
+            h[2] += c;
+            h[3] += d;
+            h[4] += e;
+            h[5] += f;
+            h[6] += g;
+            h[7] += hh;
+        }
+        std::string out;
+        for (std::uint32_t v : h)
+            out += hex16(v).substr(8);
+        return out;
+    }
+
+    // ---- primitives ---------------------------------------------------------------------------
+    Topology topologyFor(std::uint32_t mode)
+    {
+        switch (mode)
+        {
+            case Gl::POINTS:
+                return Topology::PointList;
+            case Gl::LINES:
+            case Gl::LINE_LOOP:
+                return Topology::LineList;
+            case Gl::LINE_STRIP:
+                return Topology::LineStrip;
+            case Gl::TRIANGLES:
+            case Gl::TRIANGLE_FAN:
+            case Gl::POLYGON:
+            case Gl::QUADS:
+            case Gl::QUAD_STRIP:
+                return Topology::TriangleList;
+            case Gl::TRIANGLE_STRIP:
+                return Topology::TriangleStrip;
+            default:
+                return Topology::Unsupported;
+        }
+    }
+
+    bool needsIndexConversion(std::uint32_t mode)
+    {
+        return mode == Gl::LINE_LOOP || mode == Gl::TRIANGLE_FAN || mode == Gl::POLYGON || mode == Gl::QUADS
+            || mode == Gl::QUAD_STRIP;
+    }
+
+    void convertIndices(std::uint32_t mode, const std::uint32_t* in, std::uint32_t first, std::uint32_t count,
+        std::vector<std::uint32_t>& out)
+    {
+        auto v = [&](std::uint32_t i) { return in ? in[i] : first + i; };
+        switch (mode)
+        {
+            case Gl::LINE_LOOP:
+                if (count < 2)
+                    return;
+                for (std::uint32_t i = 0; i + 1 < count; ++i)
+                    out.insert(out.end(), { v(i), v(i + 1) });
+                if (count > 2)
+                    out.insert(out.end(), { v(count - 1), v(0) });
+                return;
+            case Gl::TRIANGLE_FAN:
+            case Gl::POLYGON:
+                for (std::uint32_t i = 1; i + 1 < count; ++i)
+                    out.insert(out.end(), { v(0), v(i), v(i + 1) });
+                return;
+            case Gl::QUADS:
+                for (std::uint32_t q = 0; q + 3 < count; q += 4)
+                    out.insert(out.end(), { v(q), v(q + 1), v(q + 2), v(q), v(q + 2), v(q + 3) });
+                return;
+            case Gl::QUAD_STRIP:
+                // GL quad i is vertices 2i, 2i+1, 2i+3, 2i+2 (spec 10.1.13).
+                for (std::uint32_t i = 0; i + 3 < count; i += 2)
+                    out.insert(out.end(), { v(i), v(i + 1), v(i + 3), v(i), v(i + 3), v(i + 2) });
+                return;
+            default:
+                for (std::uint32_t i = 0; i < count; ++i)
+                    out.push_back(v(i));
+                return;
+        }
+    }
+
+    IndexFormat indexFormatFor(std::uint32_t maxIndex)
+    {
+        // 0xFFFF is the strip restart value for uint16; keep it out of real indices.
+        return maxIndex < 0xFFFF ? IndexFormat::Uint16 : IndexFormat::Uint32;
+    }
+
+    // ---- vertex formats -----------------------------------------------------------------------
+    VertexFormatPlan vertexFormatFor(std::uint32_t type, std::uint32_t n, bool normalized)
+    {
+        VertexFormatPlan p;
+        p.components = n;
+        if (n < 1 || n > 4)
+            return p;
+        auto widen = [&]() {
+            p.format = n == 1 ? VertexFormat::Float32
+                : n == 2      ? VertexFormat::Float32x2
+                : n == 3      ? VertexFormat::Float32x3
+                              : VertexFormat::Float32x4;
+            p.widenToFloat = true;
+            p.byteSize = 4 * n;
+            return p;
+        };
+        auto pick2or4 = [&](VertexFormat f2, VertexFormat f4, std::uint32_t bytesPer) {
+            if (n == 2 || n == 4)
+            {
+                p.format = n == 2 ? f2 : f4;
+                p.byteSize = bytesPer * n;
+                return p;
+            }
+            return widen();
+        };
+        switch (type)
+        {
+            case Gl::FLOAT:
+                p.format = n == 1 ? VertexFormat::Float32
+                    : n == 2      ? VertexFormat::Float32x2
+                    : n == 3      ? VertexFormat::Float32x3
+                                  : VertexFormat::Float32x4;
+                p.byteSize = 4 * n;
+                return p;
+            case Gl::HALF_FLOAT:
+                return pick2or4(VertexFormat::Float16x2, VertexFormat::Float16x4, 2);
+            // glVertexAttribPointer (not IPointer, which OSG uses unless the array preserves its
+            // type) hands a float shader input a converted integer: only normalised integer
+            // formats keep their storage on WebGPU; the rest widen to float like GL does.
+            case Gl::UNSIGNED_BYTE:
+                return normalized ? pick2or4(VertexFormat::Unorm8x2, VertexFormat::Unorm8x4, 1) : widen();
+            case Gl::BYTE:
+                return normalized ? pick2or4(VertexFormat::Snorm8x2, VertexFormat::Snorm8x4, 1) : widen();
+            case Gl::UNSIGNED_SHORT:
+                return normalized ? pick2or4(VertexFormat::Unorm16x2, VertexFormat::Unorm16x4, 2) : widen();
+            case Gl::SHORT:
+                return normalized ? pick2or4(VertexFormat::Snorm16x2, VertexFormat::Snorm16x4, 2) : widen();
+            case Gl::UNSIGNED_INT:
+            case Gl::INT:
+            case Gl::DOUBLE:
+                return widen();
+            default:
+                return p;
+        }
+    }
+
+    bool widenToFloat(std::uint32_t type, std::uint32_t n, bool normalized, const void* src, std::size_t count,
+        float* dst)
+    {
+        const std::size_t total = count * n;
+        auto run = [&](auto tag, float scale) {
+            using T = decltype(tag);
+            const T* s = static_cast<const T*>(src);
+            for (std::size_t i = 0; i < total; ++i)
+            {
+                float f = static_cast<float>(s[i]);
+                if (normalized)
+                    f = std::max(f * scale, -1.f); // signed: max(c / MAX, -1), GL 4.6 eq 2.2
+                dst[i] = f;
+            }
+            return true;
+        };
+        switch (type)
+        {
+            case Gl::FLOAT:
+                std::memcpy(dst, src, total * sizeof(float));
+                return true;
+            case Gl::DOUBLE:
+                return run(double{}, 1.f);
+            case Gl::UNSIGNED_BYTE:
+                return run(std::uint8_t{}, 1.f / 255.f);
+            case Gl::BYTE:
+                return run(std::int8_t{}, 1.f / 127.f);
+            case Gl::UNSIGNED_SHORT:
+                return run(std::uint16_t{}, 1.f / 65535.f);
+            case Gl::SHORT:
+                return run(std::int16_t{}, 1.f / 32767.f);
+            case Gl::UNSIGNED_INT:
+                return run(std::uint32_t{}, 1.f / 4294967295.f);
+            case Gl::INT:
+                return run(std::int32_t{}, 1.f / 2147483647.f);
+            default:
+                return false;
+        }
+    }
+
+    // ---- fixed-function state -----------------------------------------------------------------
+    BlendFactor blendFactorFor(std::uint32_t f)
+    {
+        switch (f)
+        {
+            case Gl::ZERO:
+                return BlendFactor::Zero;
+            case Gl::ONE:
+                return BlendFactor::One;
+            case Gl::SRC_COLOR:
+                return BlendFactor::Src;
+            case Gl::ONE_MINUS_SRC_COLOR:
+                return BlendFactor::OneMinusSrc;
+            case Gl::SRC_ALPHA:
+                return BlendFactor::SrcAlpha;
+            case Gl::ONE_MINUS_SRC_ALPHA:
+                return BlendFactor::OneMinusSrcAlpha;
+            case Gl::DST_COLOR:
+                return BlendFactor::Dst;
+            case Gl::ONE_MINUS_DST_COLOR:
+                return BlendFactor::OneMinusDst;
+            case Gl::DST_ALPHA:
+                return BlendFactor::DstAlpha;
+            case Gl::ONE_MINUS_DST_ALPHA:
+                return BlendFactor::OneMinusDstAlpha;
+            case Gl::SRC_ALPHA_SATURATE:
+                return BlendFactor::SrcAlphaSaturated;
+            // WebGPU has one blend constant (setBlendConstant); CONSTANT_ALPHA reads its alpha
+            // only in GL. OpenMW sets no blend colour, so both read the same default.
+            case Gl::CONSTANT_COLOR:
+            case Gl::CONSTANT_ALPHA:
+                return BlendFactor::Constant;
+            case Gl::ONE_MINUS_CONSTANT_COLOR:
+            case Gl::ONE_MINUS_CONSTANT_ALPHA:
+                return BlendFactor::OneMinusConstant;
+            default:
+                return BlendFactor::One;
+        }
+    }
+
+    BlendOp blendOpFor(std::uint32_t e)
+    {
+        switch (e)
+        {
+            case Gl::FUNC_SUBTRACT:
+                return BlendOp::Subtract;
+            case Gl::FUNC_REVERSE_SUBTRACT:
+                return BlendOp::ReverseSubtract;
+            case Gl::MIN:
+                return BlendOp::Min;
+            case Gl::MAX:
+                return BlendOp::Max;
+            default:
+                return BlendOp::Add;
+        }
+    }
+
+    CompareFunc compareFor(std::uint32_t f)
+    {
+        switch (f)
+        {
+            case Gl::NEVER:
+                return CompareFunc::Never;
+            case Gl::LESS:
+                return CompareFunc::Less;
+            case Gl::EQUAL:
+                return CompareFunc::Equal;
+            case Gl::LEQUAL:
+                return CompareFunc::LessEqual;
+            case Gl::GREATER:
+                return CompareFunc::Greater;
+            case Gl::NOTEQUAL:
+                return CompareFunc::NotEqual;
+            case Gl::GEQUAL:
+                return CompareFunc::GreaterEqual;
+            default:
+                return CompareFunc::Always;
+        }
+    }
+
+    CompareFunc mirrorCompare(CompareFunc c)
+    {
+        switch (c)
+        {
+            case CompareFunc::Less:
+                return CompareFunc::Greater;
+            case CompareFunc::LessEqual:
+                return CompareFunc::GreaterEqual;
+            case CompareFunc::Greater:
+                return CompareFunc::Less;
+            case CompareFunc::GreaterEqual:
+                return CompareFunc::LessEqual;
+            default:
+                return c; // Never, Equal, NotEqual, Always read the same both ways
+        }
+    }
+
+    void flipClipY(float m[16])
+    {
+        // GL layout: element (row r, column c) at m[c * 4 + r]; clip y is row 1.
+        for (int c = 0; c < 4; ++c)
+            m[c * 4 + 1] = -m[c * 4 + 1];
+    }
+
+    PipelineState derivePipelineState(
+        const GlDrawState& gl, Topology topology, bool hasDepth, const PassConvention& convention)
+    {
+        PipelineState s;
+        s.blend = gl.blend;
+        if (gl.blend)
+        {
+            auto comp = [](std::uint32_t eq, std::uint32_t src, std::uint32_t dst) {
+                BlendComponent c;
+                c.op = blendOpFor(eq);
+                const bool minMax = c.op == BlendOp::Min || c.op == BlendOp::Max;
+                c.src = minMax ? BlendFactor::One : blendFactorFor(src);
+                c.dst = minMax ? BlendFactor::One : blendFactorFor(dst);
+                return c;
+            };
+            s.color = comp(gl.eqRGB, gl.srcRGB, gl.dstRGB);
+            s.alpha = comp(gl.eqAlpha, gl.srcAlpha, gl.dstAlpha);
+        }
+        s.writeMask = static_cast<std::uint8_t>((gl.colorMask[0] ? 1 : 0) | (gl.colorMask[1] ? 2 : 0)
+            | (gl.colorMask[2] ? 4 : 0) | (gl.colorMask[3] ? 8 : 0));
+
+        if (!hasDepth || !gl.depthTest)
+        {
+            // GL: with the depth test off, the depth buffer is not written either.
+            s.depthWrite = false;
+            s.depthCompare = CompareFunc::Always;
+        }
+        else
+        {
+            s.depthWrite = gl.depthWrite;
+            s.depthCompare = compareFor(gl.depthFunc);
+        }
+
+        const bool triangles = topology == Topology::TriangleList || topology == Topology::TriangleStrip;
+        if (gl.polygonOffset && hasDepth && triangles)
+        {
+            // glPolygonOffset(factor, units): o = factor * DZ + r * units; WebGPU's depthBias is
+            // in units of r and depthBiasSlopeScale multiplies the slope, the same model.
+            s.depthBias = static_cast<std::int32_t>(std::lround(gl.offsetUnits));
+            s.depthBiasSlopeScale = gl.offsetFactor;
+        }
+
+        if (gl.cull && triangles)
+        {
+            if (gl.cullFace == Gl::FRONT)
+                s.cull = CullMode::Front;
+            else if (gl.cullFace == Gl::BACK)
+                s.cull = CullMode::Back;
+            else if (gl.cullFace == Gl::FRONT_AND_BACK)
+                s.drawsNothing = true;
+        }
+        s.frontFace = (gl.frontFace == Gl::CW) != convention.flipY ? FrontFace::CW : FrontFace::CCW;
+        s.alphaToCoverage = gl.alphaToCoverage;
+        if (convention.reversedZ)
+        {
+            s.depthCompare = mirrorCompare(s.depthCompare);
+            // Depth now decreases with distance: a bias that pulled towards the viewer must too.
+            s.depthBias = -s.depthBias;
+            s.depthBiasSlopeScale = -s.depthBiasSlopeScale;
+        }
+        return s;
+    }
+
+    // ---- textures -----------------------------------------------------------------------------
+    BlockInfo blockInfo(TexFormat f)
+    {
+        switch (f)
+        {
+            case TexFormat::R8Unorm:
+                return { 1, 1, 1 };
+            case TexFormat::RG8Unorm:
+            case TexFormat::R16Float:
+            case TexFormat::Depth16Unorm:
+                return { 1, 1, 2 };
+            case TexFormat::RGBA8Unorm:
+            case TexFormat::RGBA8UnormSrgb:
+            case TexFormat::BGRA8Unorm:
+            case TexFormat::BGRA8UnormSrgb:
+            case TexFormat::RG16Float:
+            case TexFormat::R32Float:
+            case TexFormat::RG11B10Ufloat:
+            case TexFormat::Depth24Plus:
+            case TexFormat::Depth24PlusStencil8:
+            case TexFormat::Depth32Float:
+                return { 1, 1, 4 };
+            case TexFormat::RGBA16Float:
+            case TexFormat::Depth32FloatStencil8:
+                return { 1, 1, 8 };
+            case TexFormat::RGBA32Float:
+                return { 1, 1, 16 };
+            case TexFormat::BC1RGBAUnorm:
+            case TexFormat::BC1RGBAUnormSrgb:
+                return { 4, 4, 8 };
+            case TexFormat::BC2RGBAUnorm:
+            case TexFormat::BC2RGBAUnormSrgb:
+            case TexFormat::BC3RGBAUnorm:
+            case TexFormat::BC3RGBAUnormSrgb:
+                return { 4, 4, 16 };
+            default:
+                return { 1, 1, 0 };
+        }
+    }
+
+    bool isCompressed(TexFormat f)
+    {
+        return blockInfo(f).width == 4;
+    }
+
+    bool isDepth(TexFormat f)
+    {
+        return f == TexFormat::Depth16Unorm || f == TexFormat::Depth24Plus || f == TexFormat::Depth24PlusStencil8
+            || f == TexFormat::Depth32Float || f == TexFormat::Depth32FloatStencil8;
+    }
+
+    bool hasStencil(TexFormat f)
+    {
+        return f == TexFormat::Depth24PlusStencil8 || f == TexFormat::Depth32FloatStencil8;
+    }
+
+    const char* formatName(TexFormat f)
+    {
+        switch (f)
+        {
+            case TexFormat::R8Unorm:
+                return "r8unorm";
+            case TexFormat::RG8Unorm:
+                return "rg8unorm";
+            case TexFormat::RGBA8Unorm:
+                return "rgba8unorm";
+            case TexFormat::RGBA8UnormSrgb:
+                return "rgba8unorm-srgb";
+            case TexFormat::BGRA8Unorm:
+                return "bgra8unorm";
+            case TexFormat::BGRA8UnormSrgb:
+                return "bgra8unorm-srgb";
+            case TexFormat::R16Float:
+                return "r16float";
+            case TexFormat::RG16Float:
+                return "rg16float";
+            case TexFormat::RGBA16Float:
+                return "rgba16float";
+            case TexFormat::R32Float:
+                return "r32float";
+            case TexFormat::RGBA32Float:
+                return "rgba32float";
+            case TexFormat::RG11B10Ufloat:
+                return "rg11b10ufloat";
+            case TexFormat::BC1RGBAUnorm:
+                return "bc1-rgba-unorm";
+            case TexFormat::BC1RGBAUnormSrgb:
+                return "bc1-rgba-unorm-srgb";
+            case TexFormat::BC2RGBAUnorm:
+                return "bc2-rgba-unorm";
+            case TexFormat::BC2RGBAUnormSrgb:
+                return "bc2-rgba-unorm-srgb";
+            case TexFormat::BC3RGBAUnorm:
+                return "bc3-rgba-unorm";
+            case TexFormat::BC3RGBAUnormSrgb:
+                return "bc3-rgba-unorm-srgb";
+            case TexFormat::Depth16Unorm:
+                return "depth16unorm";
+            case TexFormat::Depth24Plus:
+                return "depth24plus";
+            case TexFormat::Depth24PlusStencil8:
+                return "depth24plus-stencil8";
+            case TexFormat::Depth32Float:
+                return "depth32float";
+            case TexFormat::Depth32FloatStencil8:
+                return "depth32float-stencil8";
+            default:
+                return "undefined";
+        }
+    }
+
+    UploadPlan planUpload(std::uint32_t internalFormat, std::uint32_t pixelFormat, std::uint32_t dataType,
+        std::uint32_t width, std::uint32_t height, bool imageHasMips, bool wantsMips, bool bcAvailable)
+    {
+        UploadPlan p;
+        const bool srgbInternal = internalFormat == Gl::SRGB8 || internalFormat == Gl::SRGB8_ALPHA8;
+
+        // S3TC / DXT: what Morrowind ships.
+        struct Bc
+        {
+            std::uint32_t gl;
+            TexFormat native;
+            Conversion decode;
+            bool srgb;
+        };
+        static const Bc bcs[] = {
+            { Gl::COMPRESSED_RGB_S3TC_DXT1, TexFormat::BC1RGBAUnorm, Conversion::DecodeBC1NoAlpha, false },
+            { Gl::COMPRESSED_RGBA_S3TC_DXT1, TexFormat::BC1RGBAUnorm, Conversion::DecodeBC1, false },
+            { Gl::COMPRESSED_RGBA_S3TC_DXT3, TexFormat::BC2RGBAUnorm, Conversion::DecodeBC2, false },
+            { Gl::COMPRESSED_RGBA_S3TC_DXT5, TexFormat::BC3RGBAUnorm, Conversion::DecodeBC3, false },
+            { Gl::COMPRESSED_SRGB_S3TC_DXT1, TexFormat::BC1RGBAUnormSrgb, Conversion::DecodeBC1NoAlpha, true },
+            { Gl::COMPRESSED_SRGB_ALPHA_S3TC_DXT1, TexFormat::BC1RGBAUnormSrgb, Conversion::DecodeBC1, true },
+            { Gl::COMPRESSED_SRGB_ALPHA_S3TC_DXT3, TexFormat::BC2RGBAUnormSrgb, Conversion::DecodeBC2, true },
+            { Gl::COMPRESSED_SRGB_ALPHA_S3TC_DXT5, TexFormat::BC3RGBAUnormSrgb, Conversion::DecodeBC3, true },
+        };
+        for (const Bc& bc : bcs)
+        {
+            if (internalFormat != bc.gl && pixelFormat != bc.gl)
+                continue;
+            // COMPRESSED_RGB_S3TC_DXT1 on bc1-rgba-unorm: the "transparent" index would read
+            // alpha 0 where GL reads opaque black, so that one always decodes. It is rare: NIF
+            // textures are RGBA DXT1/3/5.
+            const bool aligned = width % 4 == 0 && height % 4 == 0;
+            if (bcAvailable && aligned && bc.decode != Conversion::DecodeBC1NoAlpha && (imageHasMips || !wantsMips))
+            {
+                p.format = bc.native;
+                p.conversion = Conversion::None;
+                return p;
+            }
+            p.format = bc.srgb ? TexFormat::RGBA8UnormSrgb : TexFormat::RGBA8Unorm;
+            p.conversion = bc.decode;
+            p.generateMips = wantsMips && !imageHasMips;
+            p.reason = !bcAvailable ? "no texture-compression-bc"
+                : !aligned          ? "bc base level not a multiple of 4"
+                : bc.decode == Conversion::DecodeBC1NoAlpha ? "dxt1 without alpha"
+                                                            : "bc without mips";
+            return p;
+        }
+
+        const bool mippable8 = [&] {
+            switch (pixelFormat)
+            {
+                case Gl::RGBA:
+                case Gl::BGRA:
+                case Gl::RGB:
+                case Gl::BGR:
+                case Gl::LUMINANCE:
+                case Gl::LUMINANCE_ALPHA:
+                case Gl::ALPHA:
+                    return dataType == Gl::UNSIGNED_BYTE;
+                default:
+                    return false;
+            }
+        }();
+        p.generateMips = mippable8 && wantsMips && !imageHasMips;
+
+        if (dataType == Gl::UNSIGNED_BYTE)
+        {
+            const TexFormat rgba = srgbInternal ? TexFormat::RGBA8UnormSrgb : TexFormat::RGBA8Unorm;
+            switch (pixelFormat)
+            {
+                case Gl::RGBA:
+                    p.format = rgba;
+                    p.conversion = Conversion::None;
+                    return p;
+                case Gl::BGRA:
+                    // A sampled bgra8unorm texture reads as RGBA in the shader: no CPU swizzle.
+                    p.format = srgbInternal ? TexFormat::BGRA8UnormSrgb : TexFormat::BGRA8Unorm;
+                    p.conversion = Conversion::None;
+                    return p;
+                case Gl::RGB:
+                    p.format = rgba;
+                    p.conversion = Conversion::RgbToRgba;
+                    return p;
+                case Gl::BGR:
+                    p.format = rgba;
+                    p.conversion = Conversion::BgrToRgba;
+                    return p;
+                case Gl::LUMINANCE:
+                    p.format = rgba;
+                    p.conversion = Conversion::LuminanceToRgba;
+                    return p;
+                case Gl::LUMINANCE_ALPHA:
+                    p.format = rgba;
+                    p.conversion = Conversion::LuminanceAlphaToRgba;
+                    return p;
+                case Gl::ALPHA:
+                    p.format = rgba;
+                    p.conversion = Conversion::AlphaToRgba;
+                    return p;
+                case Gl::RED:
+                    p.format = TexFormat::R8Unorm;
+                    p.conversion = Conversion::None;
+                    return p;
+                case Gl::RG:
+                    p.format = TexFormat::RG8Unorm;
+                    p.conversion = Conversion::None;
+                    return p;
+                default:
+                    break;
+            }
+        }
+        else if (dataType == Gl::FLOAT)
+        {
+            if (pixelFormat == Gl::RGBA)
+                p.format = TexFormat::RGBA32Float;
+            else if (pixelFormat == Gl::RED)
+                p.format = TexFormat::R32Float;
+            if (p.format != TexFormat::Undefined)
+            {
+                p.conversion = Conversion::None;
+                return p;
+            }
+        }
+        else if (dataType == Gl::HALF_FLOAT)
+        {
+            if (pixelFormat == Gl::RGBA)
+                p.format = TexFormat::RGBA16Float;
+            else if (pixelFormat == Gl::RED)
+                p.format = TexFormat::R16Float;
+            else if (pixelFormat == Gl::RG)
+                p.format = TexFormat::RG16Float;
+            if (p.format != TexFormat::Undefined)
+            {
+                p.conversion = Conversion::None;
+                return p;
+            }
+        }
+        p.format = TexFormat::Undefined;
+        p.conversion = Conversion::Unsupported;
+        p.generateMips = false;
+        p.reason = "unsupported pixel format/type";
+        return p;
+    }
+
+    TexFormat renderTargetFormat(std::uint32_t f)
+    {
+        switch (f)
+        {
+            case Gl::RGBA:
+            case Gl::RGB:
+            case Gl::RGBA8:
+            case Gl::RGB8:
+                return TexFormat::RGBA8Unorm;
+            case Gl::SRGB8:
+            case Gl::SRGB8_ALPHA8:
+                return TexFormat::RGBA8UnormSrgb;
+            case Gl::RGBA16F:
+            case Gl::RGB16F:
+            // rg11b10ufloat is only renderable with an optional feature; rgba16float always is.
+            case Gl::R11F_G11F_B10F:
+                return TexFormat::RGBA16Float;
+            case Gl::RGBA32F:
+            case Gl::RGB32F:
+                return TexFormat::RGBA32Float;
+            case Gl::R16F:
+                return TexFormat::R16Float;
+            case Gl::RG16F:
+                return TexFormat::RG16Float;
+            case Gl::R32F:
+                return TexFormat::R32Float;
+            case Gl::R8:
+            case Gl::RED:
+                return TexFormat::R8Unorm;
+            case Gl::RG8:
+                return TexFormat::RG8Unorm;
+            case Gl::DEPTH_COMPONENT16:
+                return TexFormat::Depth16Unorm;
+            case Gl::DEPTH_COMPONENT:
+            case Gl::DEPTH_COMPONENT24:
+            case Gl::DEPTH_COMPONENT32:
+                return TexFormat::Depth24Plus;
+            case Gl::DEPTH_COMPONENT32F:
+                return TexFormat::Depth32Float;
+            case Gl::DEPTH_STENCIL:
+            case Gl::DEPTH24_STENCIL8:
+                return TexFormat::Depth24PlusStencil8;
+            case Gl::DEPTH32F_STENCIL8:
+                return TexFormat::Depth32FloatStencil8;
+            default:
+                return TexFormat::Undefined;
+        }
+    }
+
+    std::uint32_t mipLevelCount(std::uint32_t w, std::uint32_t h)
+    {
+        std::uint32_t m = std::max(w, h), n = 1;
+        while (m > 1)
+        {
+            m >>= 1;
+            ++n;
+        }
+        return n;
+    }
+
+    std::uint32_t mipExtent(std::uint32_t base, std::uint32_t level)
+    {
+        return std::max<std::uint32_t>(1, base >> level);
+    }
+
+    std::uint32_t bytesPerRow(TexFormat f, std::uint32_t width)
+    {
+        const BlockInfo b = blockInfo(f);
+        return (width + b.width - 1) / b.width * b.bytes;
+    }
+
+    std::uint32_t rowsPerImage(TexFormat f, std::uint32_t height)
+    {
+        const BlockInfo b = blockInfo(f);
+        return (height + b.height - 1) / b.height;
+    }
+
+    std::size_t levelByteSize(TexFormat f, std::uint32_t width, std::uint32_t height)
+    {
+        return static_cast<std::size_t>(bytesPerRow(f, width)) * rowsPerImage(f, height);
+    }
+
+    namespace
+    {
+        std::uint16_t le16(const std::uint8_t* p)
+        {
+            return static_cast<std::uint16_t>(p[0] | (p[1] << 8));
+        }
+
+        std::uint32_t le32(const std::uint8_t* p)
+        {
+            return static_cast<std::uint32_t>(p[0]) | (static_cast<std::uint32_t>(p[1]) << 8)
+                | (static_cast<std::uint32_t>(p[2]) << 16) | (static_cast<std::uint32_t>(p[3]) << 24);
+        }
+
+        void rgb565(std::uint16_t c, std::uint8_t* out)
+        {
+            const std::uint32_t r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
+            out[0] = static_cast<std::uint8_t>((r << 3) | (r >> 2));
+            out[1] = static_cast<std::uint8_t>((g << 2) | (g >> 4));
+            out[2] = static_cast<std::uint8_t>((b << 3) | (b >> 2));
+        }
+
+        // A BC1 colour block into a 4x4 RGBA8 tile. `fourColour` forces the 4-colour palette
+        // (the colour half of BC2/BC3 always uses it).
+        void decodeColourBlock(const std::uint8_t* blk, bool fourColour, bool transparentIsOpaque,
+            std::uint8_t tile[16][4])
+        {
+            const std::uint16_t c0 = le16(blk), c1 = le16(blk + 2);
+            std::uint8_t pal[4][4];
+            rgb565(c0, pal[0]);
+            rgb565(c1, pal[1]);
+            pal[0][3] = pal[1][3] = 255;
+            if (fourColour || c0 > c1)
+            {
+                for (int k = 0; k < 3; ++k)
+                {
+                    pal[2][k] = static_cast<std::uint8_t>((2 * pal[0][k] + pal[1][k]) / 3);
+                    pal[3][k] = static_cast<std::uint8_t>((pal[0][k] + 2 * pal[1][k]) / 3);
+                }
+                pal[2][3] = pal[3][3] = 255;
+            }
+            else
+            {
+                for (int k = 0; k < 3; ++k)
+                {
+                    pal[2][k] = static_cast<std::uint8_t>((pal[0][k] + pal[1][k]) / 2);
+                    pal[3][k] = 0;
+                }
+                pal[2][3] = 255;
+                pal[3][3] = transparentIsOpaque ? 255 : 0;
+            }
+            const std::uint32_t idx = le32(blk + 4);
+            for (int i = 0; i < 16; ++i)
+                std::memcpy(tile[i], pal[(idx >> (2 * i)) & 3], 4);
+        }
+
+        void decodeBc2Alpha(const std::uint8_t* blk, std::uint8_t tile[16][4])
+        {
+            for (int i = 0; i < 16; ++i)
+            {
+                const std::uint8_t byte = blk[i / 2];
+                const std::uint8_t a4 = (i & 1) ? (byte >> 4) : (byte & 0xF);
+                tile[i][3] = static_cast<std::uint8_t>(a4 * 17);
+            }
+        }
+
+        void decodeBc3Alpha(const std::uint8_t* blk, std::uint8_t tile[16][4])
+        {
+            const std::uint32_t a0 = blk[0], a1 = blk[1];
+            std::uint8_t pal[8];
+            pal[0] = static_cast<std::uint8_t>(a0);
+            pal[1] = static_cast<std::uint8_t>(a1);
+            if (a0 > a1)
+            {
+                for (std::uint32_t i = 1; i <= 6; ++i)
+                    pal[i + 1] = static_cast<std::uint8_t>(((7 - i) * a0 + i * a1) / 7);
+            }
+            else
+            {
+                for (std::uint32_t i = 1; i <= 4; ++i)
+                    pal[i + 1] = static_cast<std::uint8_t>(((5 - i) * a0 + i * a1) / 5);
+                pal[6] = 0;
+                pal[7] = 255;
+            }
+            std::uint64_t bits = 0;
+            for (int b = 0; b < 6; ++b)
+                bits |= static_cast<std::uint64_t>(blk[2 + b]) << (8 * b);
+            for (int i = 0; i < 16; ++i)
+                tile[i][3] = pal[(bits >> (3 * i)) & 7];
+        }
+
+        bool decodeBc(Conversion c, const std::uint8_t* src, std::size_t srcSize, std::uint32_t w, std::uint32_t h,
+            std::uint8_t* dst)
+        {
+            const std::uint32_t blockBytes = c == Conversion::DecodeBC1 || c == Conversion::DecodeBC1NoAlpha ? 8 : 16;
+            const std::uint32_t bw = (w + 3) / 4, bh = (h + 3) / 4;
+            if (srcSize < static_cast<std::size_t>(bw) * bh * blockBytes)
+                return false;
+            std::uint8_t tile[16][4];
+            for (std::uint32_t by = 0; by < bh; ++by)
+                for (std::uint32_t bx = 0; bx < bw; ++bx)
+                {
+                    const std::uint8_t* blk = src + (static_cast<std::size_t>(by) * bw + bx) * blockBytes;
+                    switch (c)
+                    {
+                        case Conversion::DecodeBC1:
+                            decodeColourBlock(blk, false, false, tile);
+                            break;
+                        case Conversion::DecodeBC1NoAlpha:
+                            decodeColourBlock(blk, false, true, tile);
+                            break;
+                        case Conversion::DecodeBC2:
+                            decodeColourBlock(blk + 8, true, false, tile);
+                            decodeBc2Alpha(blk, tile);
+                            break;
+                        default:
+                            decodeColourBlock(blk + 8, true, false, tile);
+                            decodeBc3Alpha(blk, tile);
+                            break;
+                    }
+                    for (std::uint32_t y = 0; y < 4; ++y)
+                        for (std::uint32_t x = 0; x < 4; ++x)
+                        {
+                            const std::uint32_t px = bx * 4 + x, py = by * 4 + y;
+                            if (px < w && py < h)
+                                std::memcpy(dst + (static_cast<std::size_t>(py) * w + px) * 4, tile[y * 4 + x], 4);
+                        }
+                }
+            return true;
+        }
+    }
+
+    bool convertToRgba8(Conversion c, const std::uint8_t* src, std::size_t srcSize, std::uint32_t w, std::uint32_t h,
+        std::uint8_t* dst)
+    {
+        const std::size_t n = static_cast<std::size_t>(w) * h;
+        auto need = [&](std::size_t bpp) { return srcSize >= n * bpp; };
+        switch (c)
+        {
+            case Conversion::None:
+                if (!need(4))
+                    return false;
+                std::memcpy(dst, src, n * 4);
+                return true;
+            case Conversion::BgraToRgba:
+                if (!need(4))
+                    return false;
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    dst[i * 4 + 0] = src[i * 4 + 2];
+                    dst[i * 4 + 1] = src[i * 4 + 1];
+                    dst[i * 4 + 2] = src[i * 4 + 0];
+                    dst[i * 4 + 3] = src[i * 4 + 3];
+                }
+                return true;
+            case Conversion::RgbToRgba:
+            case Conversion::BgrToRgba:
+            {
+                if (!need(3))
+                    return false;
+                const bool swap = c == Conversion::BgrToRgba;
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    dst[i * 4 + 0] = src[i * 3 + (swap ? 2 : 0)];
+                    dst[i * 4 + 1] = src[i * 3 + 1];
+                    dst[i * 4 + 2] = src[i * 3 + (swap ? 0 : 2)];
+                    dst[i * 4 + 3] = 255;
+                }
+                return true;
+            }
+            case Conversion::LuminanceToRgba:
+                if (!need(1))
+                    return false;
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    dst[i * 4 + 0] = dst[i * 4 + 1] = dst[i * 4 + 2] = src[i];
+                    dst[i * 4 + 3] = 255;
+                }
+                return true;
+            case Conversion::LuminanceAlphaToRgba:
+                if (!need(2))
+                    return false;
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    dst[i * 4 + 0] = dst[i * 4 + 1] = dst[i * 4 + 2] = src[i * 2];
+                    dst[i * 4 + 3] = src[i * 2 + 1];
+                }
+                return true;
+            case Conversion::AlphaToRgba:
+                // GLES samples an ALPHA texture as (0, 0, 0, A).
+                if (!need(1))
+                    return false;
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    dst[i * 4 + 0] = dst[i * 4 + 1] = dst[i * 4 + 2] = 0;
+                    dst[i * 4 + 3] = src[i];
+                }
+                return true;
+            case Conversion::DecodeBC1:
+            case Conversion::DecodeBC1NoAlpha:
+            case Conversion::DecodeBC2:
+            case Conversion::DecodeBC3:
+                return decodeBc(c, src, srcSize, w, h, dst);
+            default:
+                return false;
+        }
+    }
+
+    void downsampleRgba8(const std::uint8_t* src, std::uint32_t w, std::uint32_t h, std::uint8_t* dst)
+    {
+        const std::uint32_t w2 = std::max<std::uint32_t>(1, w / 2), h2 = std::max<std::uint32_t>(1, h / 2);
+        for (std::uint32_t y = 0; y < h2; ++y)
+            for (std::uint32_t x = 0; x < w2; ++x)
+            {
+                const std::uint32_t x0 = std::min(2 * x, w - 1), x1 = std::min(2 * x + 1, w - 1);
+                const std::uint32_t y0 = std::min(2 * y, h - 1), y1 = std::min(2 * y + 1, h - 1);
+                for (int k = 0; k < 4; ++k)
+                {
+                    const std::uint32_t s = src[(static_cast<std::size_t>(y0) * w + x0) * 4 + k]
+                        + src[(static_cast<std::size_t>(y0) * w + x1) * 4 + k]
+                        + src[(static_cast<std::size_t>(y1) * w + x0) * 4 + k]
+                        + src[(static_cast<std::size_t>(y1) * w + x1) * 4 + k];
+                    dst[(static_cast<std::size_t>(y) * w2 + x) * 4 + k] = static_cast<std::uint8_t>((s + 2) / 4);
+                }
+            }
+    }
+
+    std::uint32_t SamplerDesc::key() const
+    {
+        return static_cast<std::uint32_t>(u) | (static_cast<std::uint32_t>(v) << 2)
+            | (static_cast<std::uint32_t>(w) << 4) | (static_cast<std::uint32_t>(mag) << 6)
+            | (static_cast<std::uint32_t>(min) << 7) | (static_cast<std::uint32_t>(mip) << 8)
+            | (static_cast<std::uint32_t>(mipmapped) << 9) | (static_cast<std::uint32_t>(maxAnisotropy) << 16);
+    }
+
+    SamplerDesc samplerFor(std::uint32_t minFilter, std::uint32_t magFilter, std::uint32_t wrapS,
+        std::uint32_t wrapT, std::uint32_t wrapR, float maxAnisotropy)
+    {
+        auto addr = [](std::uint32_t w) {
+            switch (w)
+            {
+                case Gl::REPEAT:
+                    return AddressMode::Repeat;
+                case Gl::MIRRORED_REPEAT:
+                    return AddressMode::MirrorRepeat;
+                default:
+                    return AddressMode::ClampToEdge;
+            }
+        };
+        SamplerDesc s;
+        s.u = addr(wrapS);
+        s.v = addr(wrapT);
+        s.w = addr(wrapR);
+        s.mag = magFilter == Gl::NEAREST ? FilterMode::Nearest : FilterMode::Linear;
+        switch (minFilter)
+        {
+            case Gl::NEAREST:
+                s.min = FilterMode::Nearest;
+                s.mipmapped = false;
+                break;
+            case Gl::LINEAR:
+                s.min = FilterMode::Linear;
+                s.mipmapped = false;
+                break;
+            case Gl::NEAREST_MIPMAP_NEAREST:
+                s.min = FilterMode::Nearest;
+                s.mip = FilterMode::Nearest;
+                break;
+            case Gl::LINEAR_MIPMAP_NEAREST:
+                s.min = FilterMode::Linear;
+                s.mip = FilterMode::Nearest;
+                break;
+            case Gl::NEAREST_MIPMAP_LINEAR:
+                s.min = FilterMode::Nearest;
+                s.mip = FilterMode::Linear;
+                break;
+            default:
+                s.min = FilterMode::Linear;
+                s.mip = FilterMode::Linear;
+                break;
+        }
+        if (!s.mipmapped)
+            s.mip = FilterMode::Nearest;
+        const bool allLinear = s.mag == FilterMode::Linear && s.min == FilterMode::Linear
+            && s.mip == FilterMode::Linear && s.mipmapped;
+        const float a = std::clamp(maxAnisotropy, 1.f, 16.f);
+        s.maxAnisotropy = allLinear ? static_cast<std::uint16_t>(std::lround(a)) : 1;
+        return s;
+    }
+
+    // ---- uniforms -----------------------------------------------------------------------------
+    UType parseUType(std::string_view s)
+    {
+        static const std::pair<std::string_view, UType> names[] = {
+            { "float", UType::Float }, { "vec2", UType::Vec2 }, { "vec3", UType::Vec3 }, { "vec4", UType::Vec4 },
+            { "int", UType::Int }, { "ivec2", UType::IVec2 }, { "ivec3", UType::IVec3 }, { "ivec4", UType::IVec4 },
+            { "uint", UType::UInt }, { "bool", UType::Bool }, { "mat3", UType::Mat3 }, { "mat4", UType::Mat4 },
+        };
+        for (const auto& [n, t] : names)
+            if (n == s)
+                return t;
+        return UType::Invalid;
+    }
+
+    Layout uniformLayout(UType t)
+    {
+        switch (t)
+        {
+            case UType::Float:
+            case UType::Int:
+            case UType::UInt:
+            case UType::Bool:
+                return { 4, 4 };
+            case UType::Vec2:
+            case UType::IVec2:
+                return { 8, 8 };
+            case UType::Vec3:
+            case UType::IVec3:
+                return { 16, 12 };
+            case UType::Vec4:
+            case UType::IVec4:
+                return { 16, 16 };
+            case UType::Mat3:
+                return { 16, 48 };
+            case UType::Mat4:
+                return { 16, 64 };
+            default:
+                return { 0, 0 };
+        }
+    }
+
+    std::uint32_t uniformArrayStride(UType t)
+    {
+        const Layout l = uniformLayout(t);
+        return alignUp(alignUp(l.size, l.align), 16);
+    }
+
+    std::vector<std::uint32_t> layoutBlock(
+        const std::vector<std::pair<UType, std::uint32_t>>& members, std::uint32_t& blockSize)
+    {
+        std::vector<std::uint32_t> offsets;
+        std::uint32_t cur = 0, maxAlign = 16;
+        for (const auto& [type, count] : members)
+        {
+            const Layout l = uniformLayout(type);
+            const std::uint32_t align = count ? std::max<std::uint32_t>(l.align, 16) : l.align;
+            const std::uint32_t size = count ? uniformArrayStride(type) * count : l.size;
+            cur = alignUp(cur, align);
+            offsets.push_back(cur);
+            cur += size;
+            maxAlign = std::max(maxAlign, align);
+        }
+        blockSize = std::max<std::uint32_t>(alignUp(cur, maxAlign), 16);
+        return offsets;
+    }
+
+    std::uint32_t scalarsPerElement(UType t)
+    {
+        switch (t)
+        {
+            case UType::Float:
+            case UType::Int:
+            case UType::UInt:
+            case UType::Bool:
+                return 1;
+            case UType::Vec2:
+            case UType::IVec2:
+                return 2;
+            case UType::Vec3:
+            case UType::IVec3:
+                return 3;
+            case UType::Vec4:
+            case UType::IVec4:
+                return 4;
+            case UType::Mat3:
+                return 9;
+            case UType::Mat4:
+                return 16;
+            default:
+                return 0;
+        }
+    }
+
+    bool isIntegerType(UType t)
+    {
+        return t == UType::Int || t == UType::IVec2 || t == UType::IVec3 || t == UType::IVec4 || t == UType::UInt
+            || t == UType::Bool;
+    }
+
+    namespace
+    {
+        template <typename Src>
+        bool packUniform(const ReflectedUniform& u, const Src* values, std::size_t valueCount, std::uint8_t* block,
+            std::uint32_t blockSize)
+        {
+            const Layout l = uniformLayout(u.type);
+            const std::uint32_t per = scalarsPerElement(u.type);
+            if (l.size == 0 || per == 0)
+                return false;
+            const std::uint32_t elements = std::max<std::uint32_t>(1, u.arrayCount);
+            const std::uint32_t stride = u.arrayCount ? uniformArrayStride(u.type) : 0;
+            const std::uint64_t end = static_cast<std::uint64_t>(u.offset) + (elements - 1) * stride + l.size;
+            if (end > blockSize)
+                return false;
+            const std::size_t given = valueCount / per;
+            for (std::uint32_t e = 0; e < elements; ++e)
+            {
+                std::uint8_t* base = block + u.offset + e * stride;
+                if (e >= given)
+                {
+                    std::memset(base, 0, l.size);
+                    continue;
+                }
+                const Src* v = values + static_cast<std::size_t>(e) * per;
+                auto put = [&](std::uint32_t byteOffset, Src x) {
+                    if (isIntegerType(u.type))
+                    {
+                        std::int32_t i = u.type == UType::Bool ? (x != Src(0) ? 1 : 0) : static_cast<std::int32_t>(x);
+                        std::memcpy(base + byteOffset, &i, 4);
+                    }
+                    else
+                    {
+                        const float f = static_cast<float>(x);
+                        std::memcpy(base + byteOffset, &f, 4);
+                    }
+                };
+                if (u.type == UType::Mat3)
+                {
+                    // mat3x3<f32>: three columns, each a vec3 padded to 16 bytes.
+                    for (std::uint32_t c = 0; c < 3; ++c)
+                    {
+                        for (std::uint32_t r = 0; r < 3; ++r)
+                            put(c * 16 + r * 4, v[c * 3 + r]);
+                        std::memset(base + c * 16 + 12, 0, 4);
+                    }
+                }
+                else
+                {
+                    for (std::uint32_t k = 0; k < per; ++k)
+                        put(k * 4, v[k]);
+                }
+            }
+            return true;
+        }
+    }
+
+    bool packUniformFloats(const ReflectedUniform& u, const float* values, std::size_t valueCount,
+        std::uint8_t* block, std::uint32_t blockSize)
+    {
+        return packUniform(u, values, valueCount, block, blockSize);
+    }
+
+    bool packUniformInts(const ReflectedUniform& u, const std::int32_t* values, std::size_t valueCount,
+        std::uint8_t* block, std::uint32_t blockSize)
+    {
+        return packUniform(u, values, valueCount, block, blockSize);
+    }
+
+    // ---- reflection ---------------------------------------------------------------------------
+    namespace
+    {
+        bool parseSlot(const std::string& s, ReflectedVertexInput& in)
+        {
+            auto tail = [&](std::string_view prefix, VertexSlot slot) {
+                if (s.compare(0, prefix.size(), prefix) != 0 || s.size() == prefix.size())
+                    return false;
+                const std::string num = s.substr(prefix.size());
+                if (num.find_first_not_of("0123456789") != std::string::npos)
+                    return false;
+                in.slot = slot;
+                in.index = static_cast<std::uint32_t>(std::stoul(num));
+                return true;
+            };
+            if (s == "position")
+                in.slot = VertexSlot::Position;
+            else if (s == "normal")
+                in.slot = VertexSlot::Normal;
+            else if (s == "color")
+                in.slot = VertexSlot::Color;
+            else if (s == "secondarycolor")
+                in.slot = VertexSlot::SecondaryColor;
+            else if (s == "fogcoord")
+                in.slot = VertexSlot::FogCoord;
+            else if (!tail("texcoord", VertexSlot::TexCoord) && !tail("attrib", VertexSlot::Attrib))
+                return false;
+            return true;
+        }
+
+        TexFormat parseStorageFormat(const std::string& s)
+        {
+            if (s == "rgba16float")
+                return TexFormat::RGBA16Float;
+            if (s == "rgba8unorm")
+                return TexFormat::RGBA8Unorm;
+            if (s == "r32float")
+                return TexFormat::R32Float;
+            if (s == "rgba32float")
+                return TexFormat::RGBA32Float;
+            return TexFormat::Undefined;
+        }
+    }
+
+    bool parseReflection(std::string_view text, Reflection& out, std::string& error)
+    {
+        out = Reflection();
+        std::istringstream lines{ std::string(text) };
+        std::string line;
+        int lineNo = 0;
+        auto bad = [&](const std::string& why) {
+            error = "line " + std::to_string(lineNo) + ": " + why;
+            return false;
+        };
+        while (std::getline(lines, line))
+        {
+            ++lineNo;
+            if (!line.empty() && line.back() == '\r')
+                line.pop_back();
+            if (line.empty() || line[0] == '#')
+                continue;
+            std::istringstream ls(line);
+            std::string word;
+            ls >> word;
+            if (lineNo == 1 || out.version == 0)
+            {
+                int v = 0;
+                if (word != "omw-wgsl-reflect" || !(ls >> v) || v != 1)
+                    return bad("expected 'omw-wgsl-reflect 1'");
+                out.version = v;
+                continue;
+            }
+            if (word == "stage")
+            {
+                ls >> out.stage;
+                if (out.stage != "vertex" && out.stage != "fragment" && out.stage != "compute")
+                    return bad("unknown stage");
+            }
+            else if (word == "entry")
+            {
+                if (!(ls >> out.entry))
+                    return bad("entry needs a name");
+            }
+            else if (word == "workgroup")
+            {
+                if (!(ls >> out.workgroup[0] >> out.workgroup[1] >> out.workgroup[2]))
+                    return bad("workgroup needs x y z");
+            }
+            else if (word == "block")
+            {
+                ReflectedBlock b;
+                if (!(ls >> b.group >> b.binding >> b.size) || b.size == 0)
+                    return bad("block needs group binding size");
+                out.blocks.push_back(b);
+            }
+            else if (word == "uniform")
+            {
+                ReflectedUniform u;
+                std::string type;
+                if (!(ls >> u.group >> u.binding >> u.offset >> type >> u.arrayCount >> u.name))
+                    return bad("uniform needs group binding offset type arrayCount name");
+                u.type = parseUType(type);
+                if (u.type == UType::Invalid)
+                    return bad("unknown uniform type " + type);
+                out.uniforms.push_back(u);
+            }
+            else if (word == "texture")
+            {
+                ReflectedTexture t;
+                std::string dim, sample;
+                if (!(ls >> t.group >> t.binding >> t.unit >> dim >> sample >> t.name))
+                    return bad("texture needs group binding unit dim sample name");
+                if (dim == "2d")
+                    t.dim = TextureDim::D2;
+                else if (dim == "2darray")
+                    t.dim = TextureDim::D2Array;
+                else if (dim == "cube")
+                    t.dim = TextureDim::Cube;
+                else if (dim == "3d")
+                    t.dim = TextureDim::D3;
+                else
+                    return bad("unknown texture dim " + dim);
+                if (sample == "float")
+                    t.sample = TextureSample::Float;
+                else if (sample == "unfilterable")
+                    t.sample = TextureSample::UnfilterableFloat;
+                else if (sample == "depth")
+                    t.sample = TextureSample::Depth;
+                else if (sample == "uint")
+                    t.sample = TextureSample::Uint;
+                else if (sample == "sint")
+                    t.sample = TextureSample::Sint;
+                else
+                    return bad("unknown sample type " + sample);
+                out.textures.push_back(t);
+            }
+            else if (word == "sampler")
+            {
+                ReflectedSampler s;
+                std::string kind;
+                if (!(ls >> s.group >> s.binding >> s.unit >> kind >> s.name))
+                    return bad("sampler needs group binding unit kind name");
+                if (kind != "filtering" && kind != "comparison")
+                    return bad("unknown sampler kind " + kind);
+                s.comparison = kind == "comparison";
+                out.samplers.push_back(s);
+            }
+            else if (word == "storage")
+            {
+                ReflectedStorageTexture s;
+                std::string format, access;
+                if (!(ls >> s.group >> s.binding >> s.unit >> format >> access >> s.name))
+                    return bad("storage needs group binding unit format access name");
+                s.format = parseStorageFormat(format);
+                if (s.format == TexFormat::Undefined)
+                    return bad("unknown storage format " + format);
+                if (access == "write")
+                    s.access = StorageAccess::Write;
+                else if (access == "read")
+                    s.access = StorageAccess::Read;
+                else if (access == "readwrite")
+                    s.access = StorageAccess::ReadWrite;
+                else
+                    return bad("unknown storage access " + access);
+                out.storageTextures.push_back(s);
+            }
+            else if (word == "input")
+            {
+                ReflectedVertexInput in;
+                std::string slot;
+                if (!(ls >> in.location >> slot >> in.name))
+                    return bad("input needs location slot name");
+                if (!parseSlot(slot, in))
+                    return bad("unknown input slot " + slot);
+                out.inputs.push_back(in);
+            }
+            else if (word == "clipdistances")
+                out.writesClipDistances = true;
+            else
+                return bad("unknown directive " + word);
+        }
+        if (out.version == 0)
+            return bad("empty reflection");
+        if (out.stage.empty())
+            return bad("no stage");
+        // Every uniform must sit inside a declared block.
+        for (const ReflectedUniform& u : out.uniforms)
+        {
+            const auto it = std::find_if(out.blocks.begin(), out.blocks.end(),
+                [&](const ReflectedBlock& b) { return b.group == u.group && b.binding == u.binding; });
+            if (it == out.blocks.end())
+                return bad("uniform " + u.name + " is in no block");
+            const std::uint32_t elements = std::max<std::uint32_t>(1, u.arrayCount);
+            const std::uint32_t stride = u.arrayCount ? uniformArrayStride(u.type) : 0;
+            if (u.offset + (elements - 1) * stride + uniformLayout(u.type).size > it->size)
+                return bad("uniform " + u.name + " overruns its block");
+        }
+        return true;
+    }
+
+    // ---- module naming ------------------------------------------------------------------------
+    std::string templateNameFromShaderName(std::string_view name)
+    {
+        const std::size_t sp = name.find(' ');
+        if (sp == std::string_view::npos || sp == 0)
+            return std::string(name);
+        for (std::size_t i = 0; i < sp; ++i)
+            if (name[i] < '0' || name[i] > '9')
+                return std::string(name);
+        return std::string(name.substr(sp + 1));
+    }
+
+    std::string stageOfTemplate(std::string_view t)
+    {
+        auto ends = [&](std::string_view suffix) {
+            return t.size() >= suffix.size() && t.substr(t.size() - suffix.size()) == suffix;
+        };
+        if (ends(".vert"))
+            return "vert";
+        if (ends(".frag"))
+            return "frag";
+        if (ends(".comp"))
+            return "comp";
+        return std::string();
+    }
+
+    std::vector<std::string> wgslModuleCandidates(
+        std::string_view templateName, std::string_view hash16, bool clipDistances)
+    {
+        std::vector<std::string> out;
+        const std::string stage = stageOfTemplate(templateName);
+        if (!hash16.empty() && !stage.empty())
+        {
+            const std::string base = std::string(hash16) + "." + stage;
+            if (clipDistances)
+                out.push_back(base + ".clip.wgsl");
+            out.push_back(base + ".wgsl");
+        }
+        const std::string t = "templates/" + std::string(templateName);
+        if (clipDistances)
+            out.push_back(t + ".clip.wgsl");
+        out.push_back(t + ".wgsl");
+        return out;
+    }
+
+    // ---- pipeline key -------------------------------------------------------------------------
+    std::vector<std::uint32_t> interleave(const std::vector<std::uint32_t>& sizes, std::uint32_t& stride)
+    {
+        std::vector<std::uint32_t> offsets;
+        std::uint32_t cur = 0;
+        for (std::uint32_t s : sizes)
+        {
+            cur = alignUp(cur, 4);
+            offsets.push_back(cur);
+            cur += s;
+        }
+        stride = alignUp(cur, 4);
+        return offsets;
+    }
+
+    std::vector<std::uint8_t> PipelineKey::encode() const
+    {
+        std::vector<std::uint8_t> b;
+        b.reserve(64 + attributes.size() * 8);
+        auto put = [&](const void* p, std::size_t n) {
+            const auto* c = static_cast<const std::uint8_t*>(p);
+            b.insert(b.end(), c, c + n);
+        };
+        auto u8 = [&](std::uint32_t v) { b.push_back(static_cast<std::uint8_t>(v)); };
+        auto u32 = [&](std::uint32_t v) { put(&v, 4); };
+        put(&vertexModule, 8);
+        put(&fragmentModule, 8);
+        u32(static_cast<std::uint32_t>(attributes.size()));
+        for (const VertexAttributeDesc& a : attributes)
+        {
+            u8(a.location);
+            u8(static_cast<std::uint32_t>(a.format));
+            u8(a.buffer);
+            u32(a.offset);
+            u32(a.stride);
+        }
+        u8(static_cast<std::uint32_t>(topology));
+        u8(static_cast<std::uint32_t>(stripIndexFormat));
+        u8(state.blend);
+        if (state.blend)
+        {
+            for (const BlendComponent* c : { &state.color, &state.alpha })
+            {
+                u8(static_cast<std::uint32_t>(c->op));
+                u8(static_cast<std::uint32_t>(c->src));
+                u8(static_cast<std::uint32_t>(c->dst));
+            }
+        }
+        u8(state.writeMask);
+        u8(state.depthWrite);
+        u8(static_cast<std::uint32_t>(state.depthCompare));
+        u32(static_cast<std::uint32_t>(state.depthBias));
+        put(&state.depthBiasSlopeScale, 4);
+        u8(static_cast<std::uint32_t>(state.cull));
+        u8(static_cast<std::uint32_t>(state.frontFace));
+        u8(state.alphaToCoverage);
+        u8(colorCount);
+        for (std::uint32_t i = 0; i < colorCount && i < colorFormats.size(); ++i)
+            u8(static_cast<std::uint32_t>(colorFormats[i]));
+        u8(static_cast<std::uint32_t>(depthFormat));
+        u8(sampleCount);
+        return b;
+    }
+
+    std::uint64_t PipelineKey::hash() const
+    {
+        const std::vector<std::uint8_t> b = encode();
+        return fnv1a64(b.data(), b.size());
+    }
+
+    std::string PipelineStats::takeLogLine()
+    {
+        if (!warm || createdAfterWarmup == lastLoggedAfterWarmup)
+            return std::string();
+        lastLoggedAfterWarmup = createdAfterWarmup;
+        return "[gpu] pipelines created after warm-up: " + std::to_string(createdAfterWarmup) + " (total "
+            + std::to_string(created) + ")";
+    }
+
+    // ---- ring allocator -----------------------------------------------------------------------
+    void RingAllocator::beginFrame()
+    {
+        mLastDemand = mDemand;
+        mLastOverflowed = mOverflowed;
+        mHead = 0;
+        mDemand = 0;
+        mOverflowed = false;
+    }
+
+    std::optional<std::uint64_t> RingAllocator::alloc(std::uint64_t size)
+    {
+        mDemand = alignUp64(mDemand, mAlignment) + size;
+        const std::uint64_t off = alignUp64(mHead, mAlignment);
+        if (off + size > mCapacity)
+        {
+            mOverflowed = true;
+            ++mOverflows;
+            return std::nullopt;
+        }
+        mHead = off + size;
+        return off;
+    }
+
+    std::uint64_t RingAllocator::wantedCapacity() const
+    {
+        if (!mLastOverflowed)
+            return 0;
+        const std::uint64_t target = mLastDemand + mLastDemand / 2;
+        std::uint64_t c = 1;
+        while (c < target)
+            c <<= 1;
+        return std::max(c, mCapacity * 2);
+    }
+}

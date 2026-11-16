@@ -1,0 +1,659 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
+//
+// OT3-248 (WG6) / OT3-249 (WG7) / OT3-250 (WG8): the pure logic of the WebGPU scene path.
+//
+// BUILT ONLY WITH OMW_WEBGPU=1 (wasm-build/link-openmw.sh), like everything in this directory.
+// It includes neither webgpu.h nor OSG nor GL headers and is plain C++17, so it also compiles on
+// the host: test/scene_logic_test.cpp unit-tests it (server/test/webgpu-logic.test.ts runs every
+// test/*_test.cpp).
+//
+// What lives here, and why it is apart from the device code: every decision that turns OSG/GL
+// state into WebGPU state and can be wrong without a GPU to show it.
+//   - GL primitive modes -> WebGPU topologies (WebGPU has no fans, quads, loops or polygons).
+//   - GL vertex array types -> WebGPU vertex formats (no 3-component 8/16-bit formats).
+//   - GL blend/depth/cull/polygon-offset state -> the pipeline's fixed-function state, and the
+//     pipeline cache key (one pipeline per permutation x vertex layout x state x targets).
+//   - Uniform packing by reflection: WGSL has no loose uniforms, so every GLSL uniform lives in a
+//     block at an offset the WG5 bake reports; we write OSG's values there with WGSL's layout
+//     (vec3 aligned to 16, mat3 as three padded columns, array strides rounded to 16).
+//   - Texture upload plans: GL internal/pixel formats -> WebGPU formats and CPU conversions
+//     (BGRA swizzle, RGB/luminance expansion, BC1/2/3 decode when the adapter or the size forbids
+//     BC), mip extents and row sizes, a box-filter mip chain for uncompressed images.
+//   - A per-frame ring allocator for uniforms and streamed vertices (no buffer creation per draw).
+//   - The WGSL module naming contract with WG5 (OT3-247, wgsl-bake.mjs): a module is found by
+//     the sha256 of the GLSL source WebGL compiles (<hash16>.<stage>.wgsl), and a template that
+//     has no WebGL source (the compute ripples) by its template name.
+//   - Clip-space conventions (wg_conventions.hpp, wg_shadows.hpp): reversed-Z on the scene camera,
+//     y flipped into render textures so their rows keep GL order.
+
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace OmwWgpu
+{
+    // ---- GL enum values (from the GL/GLES specs; no GL header needed) -------------------------
+    namespace Gl
+    {
+        // primitive modes (osg::PrimitiveSet::Mode carries the same values)
+        constexpr std::uint32_t POINTS = 0x0000, LINES = 0x0001, LINE_LOOP = 0x0002, LINE_STRIP = 0x0003,
+                                TRIANGLES = 0x0004, TRIANGLE_STRIP = 0x0005, TRIANGLE_FAN = 0x0006,
+                                QUADS = 0x0007, QUAD_STRIP = 0x0008, POLYGON = 0x0009;
+        // blend factors
+        constexpr std::uint32_t ZERO = 0, ONE = 1, SRC_COLOR = 0x0300, ONE_MINUS_SRC_COLOR = 0x0301,
+                                SRC_ALPHA = 0x0302, ONE_MINUS_SRC_ALPHA = 0x0303, DST_ALPHA = 0x0304,
+                                ONE_MINUS_DST_ALPHA = 0x0305, DST_COLOR = 0x0306, ONE_MINUS_DST_COLOR = 0x0307,
+                                SRC_ALPHA_SATURATE = 0x0308, CONSTANT_COLOR = 0x8001,
+                                ONE_MINUS_CONSTANT_COLOR = 0x8002, CONSTANT_ALPHA = 0x8003,
+                                ONE_MINUS_CONSTANT_ALPHA = 0x8004;
+        // blend equations
+        constexpr std::uint32_t FUNC_ADD = 0x8006, MIN = 0x8007, MAX = 0x8008, FUNC_SUBTRACT = 0x800A,
+                                FUNC_REVERSE_SUBTRACT = 0x800B;
+        // compare functions
+        constexpr std::uint32_t NEVER = 0x0200, LESS = 0x0201, EQUAL = 0x0202, LEQUAL = 0x0203, GREATER = 0x0204,
+                                NOTEQUAL = 0x0205, GEQUAL = 0x0206, ALWAYS = 0x0207;
+        // cull / front face
+        constexpr std::uint32_t FRONT = 0x0404, BACK = 0x0405, FRONT_AND_BACK = 0x0408, CW = 0x0900, CCW = 0x0901;
+        // data types
+        constexpr std::uint32_t BYTE = 0x1400, UNSIGNED_BYTE = 0x1401, SHORT = 0x1402, UNSIGNED_SHORT = 0x1403,
+                                INT = 0x1404, UNSIGNED_INT = 0x1405, FLOAT = 0x1406, HALF_FLOAT = 0x140B,
+                                DOUBLE = 0x140A;
+        // pixel formats
+        constexpr std::uint32_t DEPTH_COMPONENT = 0x1902, RED = 0x1903, ALPHA = 0x1906, RGB = 0x1907, RGBA = 0x1908,
+                                LUMINANCE = 0x1909, LUMINANCE_ALPHA = 0x190A, BGR = 0x80E0, BGRA = 0x80E1,
+                                RG = 0x8227, DEPTH_STENCIL = 0x84F9;
+        // sized internal formats
+        constexpr std::uint32_t RGB8 = 0x8051, RGBA8 = 0x8058, SRGB8 = 0x8C41, SRGB8_ALPHA8 = 0x8C43, R8 = 0x8229,
+                                RG8 = 0x822B, R16F = 0x822D, R32F = 0x822E, RG16F = 0x822F, RGBA32F = 0x8814,
+                                RGB32F = 0x8815, RGBA16F = 0x881A, RGB16F = 0x881B, R11F_G11F_B10F = 0x8C3A,
+                                DEPTH_COMPONENT16 = 0x81A5, DEPTH_COMPONENT24 = 0x81A6,
+                                DEPTH_COMPONENT32 = 0x81A7, DEPTH_COMPONENT32F = 0x8CAC,
+                                DEPTH24_STENCIL8 = 0x88F0, DEPTH32F_STENCIL8 = 0x8CAD;
+        // S3TC (EXT_texture_compression_s3tc and _srgb)
+        constexpr std::uint32_t COMPRESSED_RGB_S3TC_DXT1 = 0x83F0, COMPRESSED_RGBA_S3TC_DXT1 = 0x83F1,
+                                COMPRESSED_RGBA_S3TC_DXT3 = 0x83F2, COMPRESSED_RGBA_S3TC_DXT5 = 0x83F3,
+                                COMPRESSED_SRGB_S3TC_DXT1 = 0x8C4C, COMPRESSED_SRGB_ALPHA_S3TC_DXT1 = 0x8C4D,
+                                COMPRESSED_SRGB_ALPHA_S3TC_DXT3 = 0x8C4E, COMPRESSED_SRGB_ALPHA_S3TC_DXT5 = 0x8C4F;
+        // texture filters / wraps
+        constexpr std::uint32_t NEAREST = 0x2600, LINEAR = 0x2601, NEAREST_MIPMAP_NEAREST = 0x2700,
+                                LINEAR_MIPMAP_NEAREST = 0x2701, NEAREST_MIPMAP_LINEAR = 0x2702,
+                                LINEAR_MIPMAP_LINEAR = 0x2703, REPEAT = 0x2901, CLAMP = 0x2900,
+                                CLAMP_TO_EDGE = 0x812F, CLAMP_TO_BORDER = 0x812D, MIRRORED_REPEAT = 0x8370;
+    }
+
+    // ---- hashing ------------------------------------------------------------------------------
+    // FNV-1a 64. Also the WGSL module key's source hash; the WG5 bake must compute the same one
+    // (vectors in test/scene_logic_test.cpp: "" -> cbf29ce484222325, "a" -> af63dc4c8601ec8c).
+    std::uint64_t fnv1a64(const void* data, std::size_t size, std::uint64_t seed = 0xcbf29ce484222325ull);
+    inline std::uint64_t fnv1a64(std::string_view s)
+    {
+        return fnv1a64(s.data(), s.size());
+    }
+    std::string hex16(std::uint64_t v);
+    // SHA-256 (FIPS 180-4), lower-case hex. wgsl-bake.mjs names a module by the first 16 hex
+    // digits of the sha256 of the captured GLSL source; the engine hashes the same text.
+    std::string sha256Hex(std::string_view data);
+
+    // ---- primitives ---------------------------------------------------------------------------
+    // Mirrors GPUPrimitiveTopology. Unsupported: nothing WebGPU can draw (an unknown GL mode).
+    enum class Topology : std::uint8_t
+    {
+        PointList,
+        LineList,
+        LineStrip,
+        TriangleList,
+        TriangleStrip,
+        Unsupported,
+    };
+
+    // The topology a GL mode is drawn with on WebGPU. Fans, polygons and quads become triangle
+    // lists, line loops become line lists (convertIndices builds the index list); the rest map 1:1.
+    Topology topologyFor(std::uint32_t glMode);
+    // True when the GL mode needs convertIndices (no WebGPU equivalent).
+    bool needsIndexConversion(std::uint32_t glMode);
+    // Appends to `out` the indices that draw `count` vertices of `glMode` as topologyFor(glMode).
+    // `in` is the GL index list (DrawElements) or null for consecutive vertices from `first`
+    // (DrawArrays). For a mode that needs no conversion it copies the indices through.
+    // Incomplete trailing primitives are dropped, as GL does.
+    void convertIndices(
+        std::uint32_t glMode, const std::uint32_t* in, std::uint32_t first, std::uint32_t count,
+        std::vector<std::uint32_t>& out);
+    // Index format for a draw: WebGPU has only uint16 and uint32 (uint8 lists are widened).
+    enum class IndexFormat : std::uint8_t
+    {
+        Undefined,
+        Uint16,
+        Uint32,
+    };
+    IndexFormat indexFormatFor(std::uint32_t maxIndex);
+
+    // ---- vertex formats -----------------------------------------------------------------------
+    // Mirrors GPUVertexFormat (the subset OSG arrays produce).
+    enum class VertexFormat : std::uint8_t
+    {
+        Invalid,
+        Float32,
+        Float32x2,
+        Float32x3,
+        Float32x4,
+        Float16x2,
+        Float16x4,
+        Unorm8x2,
+        Unorm8x4,
+        Snorm8x2,
+        Snorm8x4,
+        Uint8x2,
+        Uint8x4,
+        Sint8x2,
+        Sint8x4,
+        Unorm16x2,
+        Unorm16x4,
+        Snorm16x2,
+        Snorm16x4,
+        Uint16x2,
+        Uint16x4,
+        Sint16x2,
+        Sint16x4,
+        Uint32,
+        Uint32x2,
+        Uint32x3,
+        Uint32x4,
+        Sint32,
+        Sint32x2,
+        Sint32x3,
+        Sint32x4,
+    };
+    struct VertexFormatPlan
+    {
+        VertexFormat format = VertexFormat::Invalid;
+        // The array has no WebGPU format as is (an 8/16-bit vec3 or scalar, doubles): convert it
+        // on the CPU to Float32 x components (normalising if `normalized`) before upload.
+        bool widenToFloat = false;
+        std::uint32_t components = 0;
+        std::uint32_t byteSize = 0; // of one element after any widening
+    };
+    VertexFormatPlan vertexFormatFor(std::uint32_t glType, std::uint32_t components, bool normalized);
+    // Widen `count` elements of (glType, components) at `src` to floats in `dst` (count*components).
+    bool widenToFloat(
+        std::uint32_t glType, std::uint32_t components, bool normalized, const void* src, std::size_t count,
+        float* dst);
+
+    // ---- fixed-function state -> pipeline state -----------------------------------------------
+    enum class BlendFactor : std::uint8_t
+    {
+        Zero,
+        One,
+        Src,
+        OneMinusSrc,
+        SrcAlpha,
+        OneMinusSrcAlpha,
+        Dst,
+        OneMinusDst,
+        DstAlpha,
+        OneMinusDstAlpha,
+        SrcAlphaSaturated,
+        Constant,
+        OneMinusConstant,
+    };
+    enum class BlendOp : std::uint8_t
+    {
+        Add,
+        Subtract,
+        ReverseSubtract,
+        Min,
+        Max,
+    };
+    enum class CompareFunc : std::uint8_t
+    {
+        Never,
+        Less,
+        Equal,
+        LessEqual,
+        Greater,
+        NotEqual,
+        GreaterEqual,
+        Always,
+    };
+    enum class CullMode : std::uint8_t
+    {
+        None,
+        Front,
+        Back,
+    };
+    enum class FrontFace : std::uint8_t
+    {
+        CCW,
+        CW,
+    };
+
+    // The GL state of one draw as osg::State last applied it (the bridge reads it there).
+    // Defaults are GL's initial state.
+    struct GlDrawState
+    {
+        bool blend = false;
+        std::uint32_t srcRGB = Gl::ONE, dstRGB = Gl::ZERO, srcAlpha = Gl::ONE, dstAlpha = Gl::ZERO;
+        std::uint32_t eqRGB = Gl::FUNC_ADD, eqAlpha = Gl::FUNC_ADD;
+        bool depthTest = false;
+        bool depthWrite = true;
+        std::uint32_t depthFunc = Gl::LESS;
+        bool cull = false;
+        std::uint32_t cullFace = Gl::BACK;
+        std::uint32_t frontFace = Gl::CCW;
+        std::array<bool, 4> colorMask{ true, true, true, true };
+        bool polygonOffset = false;
+        float offsetFactor = 0.f;
+        float offsetUnits = 0.f;
+        bool alphaToCoverage = false;
+    };
+
+    struct BlendComponent
+    {
+        BlendOp op = BlendOp::Add;
+        BlendFactor src = BlendFactor::One;
+        BlendFactor dst = BlendFactor::Zero;
+    };
+    struct PipelineState
+    {
+        bool blend = false;
+        BlendComponent color, alpha;
+        std::uint8_t writeMask = 0xF; // GPUColorWrite bits: R=1 G=2 B=4 A=8
+        bool depthWrite = true;
+        CompareFunc depthCompare = CompareFunc::Always;
+        std::int32_t depthBias = 0;
+        float depthBiasSlopeScale = 0.f;
+        CullMode cull = CullMode::None;
+        FrontFace frontFace = FrontFace::CCW;
+        bool alphaToCoverage = false;
+        // FRONT_AND_BACK culling: GL draws nothing (points/lines still draw, but OpenMW never
+        // relies on it); the recorder drops the draw.
+        bool drawsNothing = false;
+    };
+    BlendFactor blendFactorFor(std::uint32_t glFactor);
+    BlendOp blendOpFor(std::uint32_t glEquation);
+    CompareFunc compareFor(std::uint32_t glFunc);
+    // How a pass maps GL clip space (wg_conventions.hpp, wg_shadows.hpp DepthConvention).
+    struct PassConvention
+    {
+        // Reversed-Z (the scene camera on the canvas, WG9's decision): the projection maps near to
+        // 1, the depth clear is 0, and every depth comparison is mirrored (LESS -> GREATER).
+        bool reversedZ = false;
+        // Rendering into a texture: clip y is negated so texel rows keep GL order; that mirrors
+        // the screen-space winding, so the front face swaps (CCW <-> CW).
+        bool flipY = false;
+    };
+    // GL -> WebGPU fixed-function state. `hasDepth` is false for a target without depth (GL then
+    // neither tests nor writes). Depth bias is zeroed for point/line topologies, which WebGPU
+    // rejects with a bias, and negated under reversed-Z. GL MIN/MAX ignore the factors; WebGPU
+    // requires them to be One.
+    PipelineState derivePipelineState(
+        const GlDrawState& gl, Topology topology, bool hasDepth, const PassConvention& convention = {});
+    CompareFunc mirrorCompare(CompareFunc c);
+    // Negates clip y of a GL-layout (column-major, as osg::Matrix::ptr() hands it to GL) 4x4.
+    void flipClipY(float m[16]);
+
+    // ---- textures -----------------------------------------------------------------------------
+    // Mirrors GPUTextureFormat (the subset the scene uses).
+    enum class TexFormat : std::uint8_t
+    {
+        Undefined,
+        R8Unorm,
+        RG8Unorm,
+        RGBA8Unorm,
+        RGBA8UnormSrgb,
+        BGRA8Unorm,
+        BGRA8UnormSrgb,
+        R16Float,
+        RG16Float,
+        RGBA16Float,
+        R32Float,
+        RGBA32Float,
+        RG11B10Ufloat,
+        BC1RGBAUnorm,
+        BC1RGBAUnormSrgb,
+        BC2RGBAUnorm,
+        BC2RGBAUnormSrgb,
+        BC3RGBAUnorm,
+        BC3RGBAUnormSrgb,
+        Depth16Unorm,
+        Depth24Plus,
+        Depth24PlusStencil8,
+        Depth32Float,
+        Depth32FloatStencil8,
+    };
+    struct BlockInfo
+    {
+        std::uint32_t width = 1, height = 1, bytes = 0;
+    };
+    BlockInfo blockInfo(TexFormat f);
+    bool isCompressed(TexFormat f);
+    bool isDepth(TexFormat f);
+    bool hasStencil(TexFormat f);
+    const char* formatName(TexFormat f);
+
+    // CPU work before an upload.
+    enum class Conversion : std::uint8_t
+    {
+        None,
+        BgraToRgba,
+        BgrToRgba,
+        RgbToRgba,
+        LuminanceToRgba,
+        LuminanceAlphaToRgba,
+        AlphaToRgba,
+        DecodeBC1,
+        DecodeBC1NoAlpha, // COMPRESSED_RGB_S3TC_DXT1: the "transparent" index is opaque black
+        DecodeBC2,
+        DecodeBC3,
+        Unsupported,
+    };
+    struct UploadPlan
+    {
+        TexFormat format = TexFormat::Undefined;
+        Conversion conversion = Conversion::Unsupported;
+        // The image carries its own mips (DDS) or must get a CPU box-filter chain.
+        bool generateMips = false;
+        std::string reason; // when Unsupported or a decode fallback: why (logged once per reason)
+    };
+    // `internalFormat`, `pixelFormat`, `dataType` as osg::Image reports them. `bcAvailable`:
+    // the device has texture-compression-bc. BC needs the base level to be a multiple of 4 in
+    // both dimensions; otherwise, or without the feature, it decodes to RGBA8 on the CPU.
+    UploadPlan planUpload(std::uint32_t internalFormat, std::uint32_t pixelFormat, std::uint32_t dataType,
+        std::uint32_t width, std::uint32_t height, bool imageHasMips, bool wantsMips, bool bcAvailable);
+    // Format for a render target (RTT attachment) from the GL internal format; Undefined if none.
+    TexFormat renderTargetFormat(std::uint32_t glInternalFormat);
+
+    std::uint32_t mipLevelCount(std::uint32_t w, std::uint32_t h);
+    std::uint32_t mipExtent(std::uint32_t base, std::uint32_t level);
+    // Bytes in one row of blocks / one level, for writeTexture's layout.
+    std::uint32_t bytesPerRow(TexFormat f, std::uint32_t width);
+    std::uint32_t rowsPerImage(TexFormat f, std::uint32_t height);
+    std::size_t levelByteSize(TexFormat f, std::uint32_t width, std::uint32_t height);
+    // copyTextureToBuffer needs 256-byte aligned rows (WG12 readback uses it too).
+    constexpr std::uint32_t kCopyRowAlignment = 256;
+    inline std::uint32_t alignUp(std::uint32_t v, std::uint32_t a)
+    {
+        return (v + a - 1) / a * a;
+    }
+    inline std::uint64_t alignUp64(std::uint64_t v, std::uint64_t a)
+    {
+        return (v + a - 1) / a * a;
+    }
+
+    // Converts `src` (width x height, layout per `c`) to tightly packed RGBA8 in `dst`
+    // (width*height*4). For the BC decodes `src` is the level's block data.
+    bool convertToRgba8(Conversion c, const std::uint8_t* src, std::size_t srcSize, std::uint32_t width,
+        std::uint32_t height, std::uint8_t* dst);
+    // 2x2 box filter, RGBA8 -> next mip (odd sizes clamp at the edge). dst is mipExtent^2*4.
+    void downsampleRgba8(const std::uint8_t* src, std::uint32_t w, std::uint32_t h, std::uint8_t* dst);
+
+    // Sampler state from GL filter/wrap values.
+    enum class AddressMode : std::uint8_t
+    {
+        Repeat,
+        MirrorRepeat,
+        ClampToEdge,
+    };
+    enum class FilterMode : std::uint8_t
+    {
+        Nearest,
+        Linear,
+    };
+    struct SamplerDesc
+    {
+        AddressMode u = AddressMode::Repeat, v = AddressMode::Repeat, w = AddressMode::Repeat;
+        FilterMode mag = FilterMode::Linear, min = FilterMode::Linear, mip = FilterMode::Linear;
+        bool mipmapped = true;
+        std::uint16_t maxAnisotropy = 1;
+        std::uint32_t key() const;
+    };
+    // CLAMP_TO_BORDER has no WebGPU equivalent: edge clamp (what the WebGL2 path already does).
+    // WebGPU requires all three filters linear for anisotropy > 1; it is dropped otherwise.
+    SamplerDesc samplerFor(std::uint32_t minFilter, std::uint32_t magFilter, std::uint32_t wrapS,
+        std::uint32_t wrapT, std::uint32_t wrapR, float maxAnisotropy);
+
+    // ---- uniforms by reflection (the WG5 <-> WG6 contract) ------------------------------------
+    // GLSL types after WG5 lowered them to host-shareable WGSL (bool -> u32).
+    enum class UType : std::uint8_t
+    {
+        Invalid,
+        Float,
+        Vec2,
+        Vec3,
+        Vec4,
+        Int,
+        IVec2,
+        IVec3,
+        IVec4,
+        UInt,
+        Bool,
+        Mat3,
+        Mat4,
+    };
+    UType parseUType(std::string_view s);
+    struct Layout
+    {
+        std::uint32_t align = 0, size = 0;
+    };
+    // WGSL uniform address space layout of one element.
+    Layout uniformLayout(UType t);
+    // Stride of an array element in the uniform address space (rounded up to 16).
+    std::uint32_t uniformArrayStride(UType t);
+    // Lays out members in declaration order; returns offsets and writes the block size
+    // (rounded to the block alignment, at least 16). For a WG5 bake that wants our layout.
+    std::vector<std::uint32_t> layoutBlock(
+        const std::vector<std::pair<UType, std::uint32_t>>& members, std::uint32_t& blockSize);
+
+    struct ReflectedUniform
+    {
+        std::string name;
+        std::uint32_t group = 0, binding = 0, offset = 0;
+        UType type = UType::Invalid;
+        std::uint32_t arrayCount = 0; // 0 = not an array
+    };
+    enum class TextureDim : std::uint8_t
+    {
+        D2,
+        D2Array,
+        Cube,
+        D3,
+    };
+    enum class TextureSample : std::uint8_t
+    {
+        Float,
+        UnfilterableFloat,
+        Depth,
+        Uint,
+        Sint,
+    };
+    struct ReflectedTexture
+    {
+        std::string name;
+        std::uint32_t group = 0, binding = 0, unit = 0;
+        TextureDim dim = TextureDim::D2;
+        TextureSample sample = TextureSample::Float;
+    };
+    struct ReflectedSampler
+    {
+        std::string name;
+        std::uint32_t group = 0, binding = 0, unit = 0;
+        bool comparison = false;
+    };
+    enum class StorageAccess : std::uint8_t
+    {
+        Write,
+        Read,
+        ReadWrite,
+    };
+    struct ReflectedStorageTexture
+    {
+        std::string name;
+        std::uint32_t group = 0, binding = 0, unit = 0;
+        TexFormat format = TexFormat::RGBA16Float;
+        StorageAccess access = StorageAccess::Write;
+    };
+    struct ReflectedBlock
+    {
+        std::uint32_t group = 0, binding = 0, size = 0;
+    };
+    // OSG vertex input slots (with vertex-attribute aliasing: osg_Vertex is 0, osg_Normal 2,
+    // osg_Color 3, osg_MultiTexCoord<n> 8+n; generic attributes keep their index).
+    enum class VertexSlot : std::uint8_t
+    {
+        Position,
+        Normal,
+        Color,
+        SecondaryColor,
+        FogCoord,
+        TexCoord, // + index
+        Attrib, // + index
+    };
+    struct ReflectedVertexInput
+    {
+        std::uint32_t location = 0;
+        VertexSlot slot = VertexSlot::Position;
+        std::uint32_t index = 0;
+        std::string name;
+    };
+    struct Reflection
+    {
+        int version = 0;
+        std::string stage; // vertex | fragment | compute
+        std::string entry = "main";
+        std::array<std::uint32_t, 3> workgroup{ 1, 1, 1 }; // compute only
+        std::vector<ReflectedBlock> blocks;
+        std::vector<ReflectedUniform> uniforms;
+        std::vector<ReflectedTexture> textures;
+        std::vector<ReflectedSampler> samplers;
+        std::vector<ReflectedStorageTexture> storageTextures;
+        std::vector<ReflectedVertexInput> inputs;
+        bool writesClipDistances = false;
+    };
+    // Parses the `.reflect` sidecar of a WGSL module (format in docs/WEBGPU.md "WG5 <-> WG6
+    // module contract"). Unknown directives are an error: a newer bake must bump the version.
+    bool parseReflection(std::string_view text, Reflection& out, std::string& error);
+
+    // Writes `count` source values into a block at `offset` with WGSL layout. Floats come as
+    // floats; matrices as GL hands them to glUniformMatrix*fv (column-major, 9 or 16 floats per
+    // element). Ints/uints/bools come as int32. Array elements beyond `count` are zeroed.
+    // Returns false (and writes nothing) if the write would overrun `blockSize`.
+    bool packUniformFloats(const ReflectedUniform& u, const float* values, std::size_t valueCount,
+        std::uint8_t* block, std::uint32_t blockSize);
+    bool packUniformInts(const ReflectedUniform& u, const std::int32_t* values, std::size_t valueCount,
+        std::uint8_t* block, std::uint32_t blockSize);
+    // Scalars per element for a source type (a vec3 is 3, a mat3 is 9).
+    std::uint32_t scalarsPerElement(UType t);
+    bool isIntegerType(UType t);
+
+    // ---- WGSL module naming (the WG5 <-> WG6 contract) ----------------------------------------
+    // osg::Shader names are "<counter> <templateName>" (ShaderManager::getShader); returns the
+    // template name ("compatibility/objects.vert"), or the input when it has no counter prefix.
+    std::string templateNameFromShaderName(std::string_view shaderName);
+    // "vert", "frag" or "comp" from the template's extension (wgsl-bake.mjs STAGES), else "".
+    std::string stageOfTemplate(std::string_view templateName);
+    // Candidate module paths, best first, relative to the WGSL root (/resources/shaders/wgsl):
+    //   1. <hash16>.<stage>.clip.wgsl    (only when `clipDistances`; writes clip_distances, WG8)
+    //   2. <hash16>.<stage>.wgsl          wgsl-bake.mjs output for this exact WebGL source
+    //   3. templates/<template>[.clip].wgsl  a template with no WebGL source (compute ripples)
+    // `hash16` is the first 16 hex digits of sha256(source as WebGL compiles it); empty skips 1-2.
+    // Each module has a `<path>.reflect` sidecar (parseReflection).
+    std::vector<std::string> wgslModuleCandidates(
+        std::string_view templateName, std::string_view hash16, bool clipDistances);
+
+    // ---- pipeline cache key -------------------------------------------------------------------
+    // Vertex buffers a draw binds (WebGPU's default maxVertexBuffers is 8, fewer than OpenMW's
+    // texture units can ask for, so every geometry's arrays are interleaved into at most three):
+    enum VertexBufferIndex : std::uint8_t
+    {
+        PerVertexBuffer = 0, // BIND_PER_VERTEX arrays, interleaved
+        PerDrawBuffer = 1, // BIND_OVERALL arrays: one element, stepMode instance
+        ConstantBuffer = 2, // a shader input the geometry lacks: (0, 0, 0, 1), as a disabled
+                            // generic attribute reads on WebGL2 (osg aliases colour to one)
+    };
+    struct VertexAttributeDesc
+    {
+        std::uint32_t location = 0;
+        VertexFormat format = VertexFormat::Invalid;
+        std::uint8_t buffer = PerVertexBuffer;
+        std::uint32_t offset = 0;
+        std::uint32_t stride = 0; // of its buffer
+    };
+    // Interleaved layout: each element at a 4-byte aligned offset, in the given order; returns
+    // the offsets and writes the stride (0 for an empty list).
+    std::vector<std::uint32_t> interleave(const std::vector<std::uint32_t>& elementSizes, std::uint32_t& stride);
+    struct PipelineKey
+    {
+        std::uint64_t vertexModule = 0; // hashes of the module paths actually loaded
+        std::uint64_t fragmentModule = 0;
+        std::vector<VertexAttributeDesc> attributes; // one buffer per attribute, sorted by location
+        Topology topology = Topology::TriangleList;
+        IndexFormat stripIndexFormat = IndexFormat::Undefined; // only for indexed strips
+        PipelineState state;
+        std::array<TexFormat, 4> colorFormats{};
+        std::uint8_t colorCount = 1;
+        TexFormat depthFormat = TexFormat::Undefined;
+        std::uint8_t sampleCount = 1;
+
+        // A canonical byte encoding: equal keys encode equal, so hash and == agree.
+        std::vector<std::uint8_t> encode() const;
+        std::uint64_t hash() const;
+        bool operator==(const PipelineKey& o) const { return encode() == o.encode(); }
+    };
+
+    // Counts pipeline creations and says when one happened after warm-up (acceptance: 0).
+    struct PipelineStats
+    {
+        std::uint64_t created = 0;
+        std::uint64_t createdAfterWarmup = 0;
+        bool warm = false;
+        std::uint64_t lastLoggedAfterWarmup = 0;
+        void onCreate()
+        {
+            ++created;
+            if (warm)
+                ++createdAfterWarmup;
+        }
+        // The [gpu] line to print at most once per second, or empty when nothing changed.
+        std::string takeLogLine();
+    };
+
+    // ---- per-frame ring allocator -------------------------------------------------------------
+    // One GPU buffer, rewound at every frame start. queue.writeBuffer is ordered with submits,
+    // so reusing the bytes next frame is safe. An allocation that does not fit fails (the draw
+    // is skipped this frame) and the high-water mark asks for a bigger buffer next frame:
+    // buffers are only created at a frame start, never per draw.
+    class RingAllocator
+    {
+    public:
+        RingAllocator(std::uint64_t capacity, std::uint32_t alignment)
+            : mCapacity(capacity)
+            , mAlignment(alignment)
+        {
+        }
+        void beginFrame();
+        std::optional<std::uint64_t> alloc(std::uint64_t size);
+        std::uint64_t capacity() const { return mCapacity; }
+        std::uint64_t used() const { return mHead; }
+        // After a frame that overflowed: the capacity to recreate the buffer with (a power of two
+        // >= 1.5x the demand), else 0. The caller resizes and calls setCapacity.
+        std::uint64_t wantedCapacity() const;
+        void setCapacity(std::uint64_t c) { mCapacity = c; }
+        std::uint64_t overflows() const { return mOverflows; }
+
+    private:
+        std::uint64_t mCapacity;
+        std::uint32_t mAlignment;
+        std::uint64_t mHead = 0;
+        std::uint64_t mDemand = 0; // what this frame asked for, aligned, fitting or not
+        std::uint64_t mLastDemand = 0;
+        bool mOverflowed = false;
+        bool mLastOverflowed = false;
+        std::uint64_t mOverflows = 0;
+    };
+}

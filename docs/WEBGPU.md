@@ -27,7 +27,7 @@ The rules this work keeps:
 | OT3-245 | WG3 build | **done, unbaked** | `OMW_WEBGPU=1`: link-openmw.sh, Dockerfile `ARG OMW_WEBGPU=0` (local bake command below) |
 | OT3-246 | WG4 device bring-up | **done, unbaked** | `wasm-build/webgpu/omw_webgpu.cpp` (syntax-checked against webgpu-headers only) |
 | OT3-247 | WG5 shaders | **pipeline done, not yet run** | `wasm-build/webgpu/wgsl-bake.mjs`, `fetch-shader-tools.sh`, `?shaderlog=1` capture (below) |
-| OT3-248 | WG6 core scene | planned | below |
+| OT3-248 | WG6 core scene | **recording path written, unbaked; needs WG5 `.reflect` sidecars** | `wasm-build/webgpu/{scene_logic,wgpu_scene}.{hpp,cpp}`, `webgpu/osg/osg_wgpu_bridge.cpp`; host test `webgpu/test/scene_logic_test.cpp` |
 | OT3-249 | WG7 sky/weather | planned | below |
 | OT3-250 | WG8 water | planned | below |
 | OT3-251 | WG9 shadows | **helpers written, unbaked; call sites wait for WG6** | `wasm-build/webgpu/wg_shadows.{hpp,cpp}`, host test `webgpu/test/wg_shadows_test.cpp` |
@@ -274,6 +274,54 @@ Order: textures -> pipelines -> objects -> terrain -> groundcover -> lights/fog 
 Risks: OSG's per-StateSet model means many pipelines; morph/skinned geometry
 (`morphgeometry.cpp:67`, npcanimation) updates buffers every frame (ring buffer); the scale of the
 OSG fork. This is the bulk of the 27-42 week estimate.
+
+**Implemented (2026-11-16), unbaked and never run.** Three layers, all compiled only with `OMW_WEBGPU=1`:
+
+| file | knows | does |
+|---|---|---|
+| `webgpu/osg/osg_wgpu_bridge.cpp` | OSG, OpenMW headers (C++20, own compile line in link-openmw.sh) | `omw_webgpu_start()` -> `omw::wg::installSceneBridge()` sets `osgUtil::CullVisitor::prototype()` before the viewer exists; the cull visitor gives every culled drawable a draw callback; that callback records the drawable (in OSG's final bin order, after `osg::State` applied its state) instead of the GL draw. Reads GL state from `State::getLastApplied*`, uniforms from `State::getUniformMap()` plus the four matrix builtins, textures from the applied texture units, cameras from `RenderInfo::getCurrentCamera()`. A `GraphicsContext` swap callback ends the frame. Rig/morph geometry streams its per-frame output geometry (private accessor reached by explicit instantiation, no openmw/ edit). |
+| `webgpu/wgpu_scene.{hpp,cpp}` | webgpu.h, not OSG | Caches of WGSL modules, bind group / pipeline layouts, pipelines (`PipelineKey`), bind groups, textures, samplers, interleaved vertex buffers (<= 3 bound per draw: per-vertex, BIND_OVERALL, a (0,0,0,1) constant for missing inputs), index buffers; uniform and streamed-vertex rings (one `writeBuffer` each per frame); one render pass per camera; one submit per frame, with the WG9-WG12 frame hooks run around it (`wg_device.hpp`, the bring-up clear loop stops once the scene presents). |
+| `webgpu/scene_logic.{hpp,cpp}` | nothing (C++17) | All decisions: GL modes -> topologies (fans/quads/loops/polygons indexed), vertex formats (widening), GL blend/depth/cull/offset -> pipeline state, pass conventions, pipeline key, texture upload plans (BC native, CPU BC1/2/3 decode without the feature or for non-multiple-of-4 bases, BGRA as `bgra8unorm`, RGB/L/LA/A expanded, CPU box-filter mips), samplers, WGSL uniform layout and packing by reflection, the reflection parser, module naming, sha256, ring allocator. 200+ host checks. |
+
+**Conventions** (agreed with WG9-WG12, `wg_conventions.hpp`): the canvas pass is reversed-Z
+(depth32float, clear 0, compares mirrored, depth bias negated); render-texture passes keep
+standard Z and **flip clip y** (rows stay in GL order, winding swaps), as the helpers assume.
+The bridge remaps `osg_ProjectionMatrix` and `osg_ModelViewProjectionMatrix` per pass
+(`remapGlProjection` from `wg_shadows.hpp`, then the y flip for textures). OpenMW's own
+`projectionMatrix` uniforms (local map, character preview, precipitation occlusion) are NOT
+remapped: check each where it reaches `gl_Position`.
+
+**WG5 <-> WG6 module contract.** Lookup, under `/resources/shaders/wgsl` (the link preloads
+`wasm-build/webgpu/wgsl/out` there and `wgsl/templates` at `.../templates`, opt-in bake only):
+`<sha256-16>.<vert|frag|comp>[.clip].wgsl` where the hash is over the source as WebGL compiles it
+(the bridge reproduces it: `osg::Shader::getShaderSource()` plus OSG's
+`convertVertexShaderSourceToOsgBuiltIns` for vertex shaders; VERIFY at the first bake that it
+equals the corpus hash), then `templates/<template>[.clip].wgsl` for templates WebGL never sees.
+Each module needs a **`<module>.wgsl.reflect` sidecar** (`omw-wgsl-reflect 1`; lines `stage`,
+`entry`, `workgroup x y z`, `block g b size`, `uniform g b offset type arrayCount name`,
+`texture g b unit 2d|2darray|cube|3d float|unfilterable|depth|uint|sint name`,
+`sampler g b unit filtering|comparison name`, `storage g b unit format write|read|readwrite name`,
+`input location position|normal|color|secondarycolor|fogcoord|texcoordN|attribN name`,
+`clipdistances`). **wgsl-bake.mjs does not write it yet**: that is the open WG5 item (glslang's
+reflection, `-q`, has the block offsets and bindings; the texture unit is the GLSL sampler
+uniform's value, which a capture has to record). Every uniform block is bound with a dynamic
+offset. A miss logs `[gpu] wgsl miss: <template> <hash>` once and appends
+`{template, hash, source}` to `globalThis.__omwWgslMisses` (corpus input); the draw is skipped.
+
+**Probes**: `_omw_wgpu_last_draws()`, `_omw_wgpu_mark_warm()`, `_omw_wgpu_pipelines_after_warmup()`;
+log lines `[gpu] scene bridge installed`, `[gpu] scene presents the surface`, `[gpu] frame N:
+draws= skipped= passes= missingModules= missingUniforms= missingTextures=` (first frame and frames
+with skips, at most 1/s), `[gpu] warm: N pipelines before warm-up` (after `mark_warm` or 600
+frames without a new pipeline), `[gpu] pipelines created after warm-up: n` (acceptance: never).
+
+**Remaining for WG6** (in order): the WG5 `.reflect` sidecars; compile fixes from the first
+`OMW_WEBGPU=1` bake (nothing here has met emdawnwebgpu's header or OSG under em++); terrain
+composite maps (`CompositeMapRenderer` draws raw GL into its textures: logged `not recorded`,
+distant terrain untextured); the post canvas and MyGUI (WG10/WG11, logged `not recorded`; the
+scene draws straight to the canvas, without post effects); a cleared pass for RTT cameras that
+record nothing in a frame; `osg::Observer` covers deletion, but an address reused within one frame
+is not; then the acceptance walk (Seyda Neen, Balmora night, one interior, side by side with
+WebGL2; MP movement scenario with `HARNESS_RENDERER=webgpu`).
 
 ### WG7 (OT3-249) sky and weather
 
