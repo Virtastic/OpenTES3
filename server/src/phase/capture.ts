@@ -77,6 +77,10 @@ export interface CaptureEvent {
   /** The shared doc's explicit enabled row for the ref (undefined = content default). */
   baseOn?: boolean;
   script?: string;
+  /** OT3-676: the server's own derivation (phase/stageenable.ts: the stage this character's
+   *  journal just reached lists the enable), not a client's claim. Never effect-checked, and no
+   *  session is skipped by the fact delta: the client may not show it (see stageenable.ts). */
+  derived?: boolean;
 }
 
 /** world: take today's shared path. captured: written as a fact (or already true). held: parked
@@ -183,7 +187,7 @@ export class PhaseCapture {
     if (ev.causerCharId !== undefined) {
       // S7: a client's claim the stage tables do not know is refused in enforce mode. It does
       // not enter the ledger, so a genuine peer copy of it still reaches the world.
-      if (!ev.system && this.deps.check?.(ev, ev.causerCharId) === 'refuse') {
+      if (!ev.system && !ev.derived && this.deps.check?.(ev, ev.causerCharId) === 'refuse') {
         count('refused');
         const cur = this.deps.facts(ev.causerCharId, ev.cellKey)?.[ev.refKey];
         const claimed = ev.kind === 'additem' || ev.kind === 'removeitem' ? undefined : this.nextFact(ev, ev.causerCharId, undefined);
@@ -200,7 +204,7 @@ export class PhaseCapture {
       count(ok === 'noop' ? 'noop' : 'captured');
       log(ev.kind === 'move' ? 'debug' : 'info', 'phase.capture', {
         kind: ev.kind, cellKey: ev.cellKey, refKey: ev.refKey, charId: ev.causerCharId, script: ev.script ?? null,
-        from: ev.system ? 'peer' : 'human', result: ok,
+        from: ev.derived ? 'stage' : ev.system ? 'peer' : 'human', result: ok,
       });
       return 'captured';
     }
@@ -280,7 +284,7 @@ export class PhaseCapture {
       if (next === undefined) return theirs !== undefined && theirs.t === cur?.t; // clear only the same fact
       return !(theirs && theirs.t !== next.t && RANK[next.t] < RANK[theirs.t]);
     });
-    const ok = this.deps.writeFacts(chars, ev.cellKey, ev.refKey, next, ev.system ? undefined : ev.fromId);
+    const ok = this.deps.writeFacts(chars, ev.cellKey, ev.refKey, next, ev.system || ev.derived ? undefined : ev.fromId);
     return ok ? 'written' : 'conflict';
   }
 

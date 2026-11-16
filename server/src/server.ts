@@ -131,6 +131,7 @@ import { PhaseIndex, setFact, clearFact, canonical, MAX_FACTS_PER_CELL, MAX_FACT
 import { FactAdmin } from './phase/factadmin';
 import { PhaseCapture } from './phase/capture';
 import { EffectCheck } from './phase/effectcheck';
+import { missedStageEnables, stageEnableRefs } from './phase/stageenable';
 import { objRefToJs, parseRefKey } from './proto/ref';
 import { PhaseBudget } from './phase/budget';
 import { PhaseForks, defaultForkSharers, type ForkPlayer } from './phase/fork';
@@ -1294,6 +1295,18 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // OT3-584: with the tables loaded, a quest they do not list has no stages ([]), so a made-up
     // quest id earns no helper gold; with no tables, undefined (nothing is checked).
     questStages: (q) => (contentTable.effectTables ? contentTable.effectTables.questStages.get(q) ?? [] : undefined),
+    // OT3-676: the enables a stage's own writer makes are written by the server (stageenable.ts).
+    stageReached: (p, q, i) => {
+      if (!config.sharing.stageEnables) return;
+      for (const r of stageEnableRefs(contentTable.effectTables, (id) => contentTable.phaseRefsOf(id), q, i)) world.stageEnable(p, r.cellKey, r.refKey, r.stage);
+    },
+    journalJoined: (p) => {
+      if (!config.sharing.stageEnables) return;
+      for (const r of missedStageEnables(contentTable.effectTables, (id) => contentTable.phaseRefsOf(id), playerStore.getCached(p.charId))) {
+        log('info', 'phase.stage_enable_missed', { charId: p.charId, cellKey: r.cellKey, refKey: r.refKey, stage: r.stage });
+        world.stageEnable(p, r.cellKey, r.refKey, r.stage);
+      }
+    },
     isPeer: (p) => isPeerImpl(p), // OT3-584
     roster,
     cells: cellStore,

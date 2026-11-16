@@ -205,6 +205,10 @@ export interface QuestCtx {
   partyCreditRule?(): 'adjacent' | 'any';
   // OT3-278: the quest's journal stage indices, ascending (effectcheck questStages); undefined = no table.
   questStages?(questId: string): readonly number[] | undefined;
+  // OT3-676: a human's own journal write of (quest, index) was just stored; and a human's
+  // journal was just sent at join. The enables those stages' writers make (phase/stageenable.ts).
+  stageReached?(player: Player, questId: string, idx: number): void;
+  journalJoined?(player: Player): void;
   // OT3-91: pay a co-present party member the quest credit gave nothing (see helperrewards.ts).
   helperReward?(writer: Player, helper: Player, questId: string, idx: number): void;
   // OT3-102: run a cell-doc mutation in the world's serial queue (worldstate.inQueue).
@@ -997,6 +1001,9 @@ export class Quests {
       (doc.journal ??= {})[questId] = idx;
       this.logEntry(doc, questId, idx);
     }, 'debounced');
+    // OT3-676: the enables this stage's result script makes are this character's, whether or not
+    // its engine reports them (a ref it holds enabled already reports nothing).
+    this.ctx.stageReached?.(player, questId, idx);
     if (!regressing) this.creditParty(player, questId, idx);
   }
 
@@ -1137,6 +1144,7 @@ export class Quests {
     player.peer.sendEvent('JournalSync', { quests, journalLog, topics, epoch, ...(topicLog.length > 0 ? { topicLog } : {}),
       ...(factionReactions.length > 0 ? { factionReactions } : {}),
       ...(player.oseqApplied !== undefined ? { oseq: player.oseqApplied } : {}) });
+    if (player.system !== true) this.ctx.journalJoined?.(player); // OT3-676
   }
 
   // ---------------------------------------------------------------- globals

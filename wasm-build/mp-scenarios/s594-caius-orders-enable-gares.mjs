@@ -7,10 +7,17 @@
 // as the shared base, so he is disabled for everyone. Only Caius's "Orders" INFO brings him in:
 //   Journal "A2_2_6thHouse" 5 ; Player->AddItem Gold_001 400 ; "dagoth gares"->enable
 // s445 stands in for that INFO with two hooks (quest: 5 and setenabled:). Here the result script
-// itself runs: the enable is of a ref in a cave the player has never loaded, the client reports
-// it under THE OBJECT's cell (objects.lua onScriptNote, mp.takeScriptNotes), and the server
-// captures it as that character's `enabled` fact (phase.capture), which the peer's overlay
-// then stands up in that character's phase and in nobody else's.
+// itself runs, and the character must end up with the `enabled` fact (phase.capture), which the
+// peer's overlay then stands up in that character's phase and in nobody else's.
+// WHO WRITES THE FACT (OT3-676). Not the client's report: this scenario's first run (bake 9)
+// failed here, with no enable note on A's engine. World::enable records a change only, and an
+// engine disables the Startup refs only in the session that plays chargen (Main starts Startup at
+// CharGenState 1): a ?start= client, like every returning character, holds Gares ENABLED (the
+// content default of a cell it has not loaded), so the dialogue's Enable changes nothing and
+// sends nothing. The server derives it instead: the tables list the enable in the same result
+// as `Journal A2_2_6thHouse 5`, so the accepted stage writes the fact (phase/stageenable.ts,
+// phase.capture from=stage). A client that did play chargen this session also reports it
+// (from=human): the same fact again.
 //
 // THE DIALOGUE (Morrowind.esm "Orders" on caius cosades, first match wins):
 //   A2_1_MeetSulMatuul >= 60, no choice open  -> "...Do you think you're ready?"
@@ -25,8 +32,9 @@
 //   1. A and B stand in Caius's house. A has the two earlier stages; B has nothing.
 //   2. A talks to Caius, asks "orders", answers 1 then 3: A's engine journal reads
 //      A2_2_6thHouse 5 and A holds 400 more gold. Nothing sets a stage or enables anything.
-//   3. The server captured ONE enable of Gares' ref in "Ilunibi, Soul's Rattle", from a human,
-//      and A's facts hold `enabled` on it; B's hold nothing there. B's journal has no entry.
+//   3. The server captured the enable of Gares' ref in "Ilunibi, Soul's Rattle" for A (from the
+//      stage; a client's own report may follow), and A's facts hold `enabled` on it; B's hold
+//      nothing there. B's journal has no entry.
 //   4. Both are placed at the cave door inside Soul's Rattle (mwscript: PositionCell, the
 //      contract scenarios' seam: the walk from Balmora to Gnaar Mok is not played). A sees
 //      Dagoth Gares standing, driven by the peer; B, beside A, sees him disabled, still so after
@@ -37,8 +45,8 @@
 //   - Caius's greeting for A1_1_FindSpymaster >= 14 teaches "orders" (keyword highlighting); if
 //     it does not, the topic is taught with the topic: hook and that is LOGGED as a seam.
 //   - the choice values are 1/2 then 3, and a level-1 character gets the mission on choice 1.
-//   - a new-game client's own Startup disabled its local Gares, so the dialogue's Enable is a
-//     change on that engine and World::enable records the note (it records changes only).
+//   - (disproved by the first run, see OT3-676 above: a ?start= client never runs Startup, so
+//     its Enable is no change and reports nothing; the server's stage derivation writes the fact.)
 //   - PositionCell to the cave door's arrival point (-3,2982,12504: the Blackened Heart door's
 //     destination) is safe for the seconds the check needs; Gares stands 4,200 u away, a
 //     levelled ash creature may be nearer. A death is named in the failure, not hidden.
@@ -131,8 +139,8 @@ export default async function run(ctx) {
     throw new Error(`${e.message}\n  A's engine on the enable:\n    ${notes}\n  dropped: ${dropped}\n  server reach/refusal: ${srvEvents(ctx, 'object.out_of_reach').slice(-2).map((x) => JSON.stringify(x)).join(' | ') || 'none'}`);
   }
   ctx.log(`captured: ${JSON.stringify(cap)}`);
-  assert.equal(cap.from, 'human', 'the enable was not the player\'s own engine\'s');
-  assert.equal(cap.result, 'captured', `the enable was not written as a fact (result ${cap.result})`);
+  assert.ok(cap.from === 'stage' || cap.from === 'human', `the enable came from ${cap.from}, neither the stage nor the player's own engine`);
+  assert.equal(cap.result, 'written', `the enable was not written as a fact (result ${cap.result})`);
   const [fa, fb] = [await factsOf(ctx, token, acctName(ctx, 'co-a')), await factsOf(ctx, token, acctName(ctx, 'co-b'))];
   assert.ok(hasFact(fa, cap.cellKey, cap.refKey, 'enabled'), `A holds no enabled fact on ${cap.refKey}: ${JSON.stringify(fa).slice(0, 500)}`);
   assert.ok(!hasFact(fb, cap.cellKey, cap.refKey), `B, who never spoke to Caius, holds a fact on ${cap.refKey}: ${JSON.stringify(fb).slice(0, 500)}`);
@@ -157,7 +165,8 @@ export default async function run(ctx) {
   await b.waitFor(`Number(window.omw.state.actorBatchesIn||0) >= ${in0 + 30}`, 60_000, `B's engine takes the holder's frames in ${CAVE} (actorBatchesIn past ${in0 + 30})`);
   assert.ok(await b.eval(disabledExpr(GARES)), `A's orders enabled ${GARES} for B too: B's row ${JSON.stringify(await rowOf(b, GARES))}, disabled list ${await b.eval('String(window.omw.state.actorProbeOff||"")')}, B's bars ${await barsOf(b)}`);
   assert.ok(await a.eval(driven(GARES)), `${GARES} left A's screen once B was in the cave: ${JSON.stringify(await rowOf(a, GARES))}`);
-  assert.equal(garesEnables().length, 1, `the enable was captured more than once: ${JSON.stringify(garesEnables())}`);
+  assert.ok(garesEnables().every((e) => e.charId === cap.charId), `the enable was captured for another character than A: ${JSON.stringify(garesEnables())}`);
+  assert.ok(garesEnables().length <= 2, `the enable was captured more than twice (the stage, and at most the client's own report): ${JSON.stringify(garesEnables())}`);
   assert.equal(await stageOf(b, QUEST), undefined, "B's journal got the Sixth House quest");
   const errs = a.luaErrors().concat(b.luaErrors());
   assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));

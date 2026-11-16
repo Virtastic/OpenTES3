@@ -347,6 +347,17 @@ default is not 0 resets to 0.
 A causer-less peer Enable/Disable/Lock on a quest-relevant ref is dropped
 (`[sharing] peerUnattributedPhase`).
 
+**Stage enables are written by the server** (`phase/stageenable.ts`, `[sharing] stageEnables`,
+OT3-676). When a human's journal write of a stage is accepted and the tables list an enable in
+the same result script as that `Journal` call (Caius's "Orders" and Dagoth Gares; 55 in the
+retail data), the server runs that enable through the capture as the character's own. The
+client's report is not relied on: an engine records an Enable only when the ref was disabled
+there, and only the session that plays chargen runs Startup, so a returning character's engine
+holds a Startup-disabled ref enabled and sends nothing. The same runs at join for stages the
+journal log already holds, unless the character has any fact on the ref or the tables list a
+disable, delete or kill of it they may have reached since. Enables under a journal gate or
+inside a started script are not derived (when they run is the script's business).
+
 ## The migration tool (`server/tools/migrate-quest-facts.ts`)
 
 This tool is for worlds that ran before facts existed. It is offline only. It moves quest-caused

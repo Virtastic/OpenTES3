@@ -980,6 +980,31 @@ export class WorldState {
     return v !== 'world';
   }
 
+  /** OT3-676: THE SERVER'S OWN ENABLE, DERIVED FROM A JOURNAL STAGE (phase/stageenable.ts).
+   *  The stage `player`'s character holds lists an enable of this ref (the tables: the result
+   *  script that writes the stage enables it in the same block), and the client's own report of
+   *  it may never come: World::enable records a change only, and an engine that did not run
+   *  Startup this session (every returning character) holds the ref enabled already. Run through
+   *  the capture exactly as that client's ObjectEnabled would be (same base row, same rank and
+   *  party rules), so a report that does arrive is the same fact again. */
+  stageEnable(player: Player, cellKey: string, refKey: string, stage: string): void {
+    if (!this.phaseCapture || player.system === true || !player.charId) return;
+    const charId = player.charId;
+    this.enqueue(async () => {
+      if (!this.phaseCapture?.relevant(cellKey, refKey)) return;
+      const cur = this.viewerFacts?.(charId, cellKey)?.[refKey];
+      if (cur?.t === 'enabled') return; // the client's report came first
+      // No doc = nobody ever changed the cell: the ref is at the content default (cells.get
+      // would create one).
+      const baseOn = this.cells.has(cellKey) ? (await this.cells.get(cellKey)).enabled?.[refKey] : undefined;
+      // Only where it changes what this character sees: a base that holds the ref disabled
+      // (Startup), or their own `disabled` fact. A ref that stands anyway gets no fact.
+      if (baseOn !== false && cur?.t !== 'disabled') return;
+      this.phaseCapture.capture({ kind: 'enable', origin: 'object', cellKey, refKey, args: {}, baseOn,
+        causerCharId: charId, fromId: player.id, system: false, derived: true, script: `stage:${stage}` });
+    }, cellKey);
+  }
+
   /** OT3-266: whose world a human sees in this cell (a stronghold guest: the host's; OT3-273 a
    *  party follower: the anchor's). The same order as partyphase.ts worldOf. */
   private viewerOf(p: Player, cellKey: string): string | undefined {

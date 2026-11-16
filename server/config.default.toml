@@ -368,6 +368,15 @@ weatherOverrides = "character"
 # that toggle: otherwise its copy of the script, reading journal 0, switches the peer's one copy
 # of the ref off for every character and nothing brings it back. Under "hold" the peer makes it.
 peerUnattributedPhase = "drop"
+# OT3-676: when a character's journal reaches a stage whose own result script also enables a
+# quest ref (Caius's "Orders": Journal "A2_2_6thHouse" 5 ; "dagoth gares"->enable; 55 such
+# enables in the retail data, 46 of refs a new-game start script disables), the server writes that
+# enable as the character's fact itself. The client's report cannot be relied on: its engine
+# records an Enable only when the ref was disabled THERE, and a returning character's engine
+# never ran Startup, so the ref is enabled there already and nothing is sent (the main quest
+# stopped at Dagoth Gares). Also applied at join for stages the journal log already holds.
+# false: only the client's own report, as before.
+stageEnables = true
 # OT3-278: an actor a character's client-run script places (PlaceAtPC on sleep: the Dark
 # Brotherhood assassin, a sleeper, a werewolf or Hircine spawn) is PRIVATE to that character's
 # world: the peer simulates it in their phase, only they and party members following them are

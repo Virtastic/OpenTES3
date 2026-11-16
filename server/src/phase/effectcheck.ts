@@ -44,6 +44,12 @@ export interface EffectTables {
    *  toggle the object they run on (`implicit: true`; the id is the executing script, from
    *  `site`, so a script started on an object counts as itself). */
   selfToggles: Set<string>;
+  /** OT3-676: "quest:index" -> the record ids a result script enables IN THE SAME BLOCK as the
+   *  `Journal quest index` that writes the stage (Caius's "Orders": Journal "A2_2_6thHouse" 5 ;
+   *  "dagoth gares"->enable). Explicit target, no journal gate (`when`), not reached through a
+   *  StartScript (`via`: that script runs later, under its own gates), resolved. Whoever's
+   *  journal the stage is written to has had that enable: phase/stageenable.ts. */
+  stageEnables: Map<string, string[]>;
 }
 
 /** The scanner ops a capture kind may appear as. */
@@ -52,16 +58,24 @@ const KIND_OPS: Partial<Record<CaptureEvent['kind'], string[]>> = {
   lock: ['lock'], unlock: ['unlock'], additem: ['additem'], removeitem: ['removeitem'],
 };
 
-type Eff = { op?: unknown; target?: unknown; implicit?: unknown; site?: unknown; unresolved?: unknown };
+type Eff = { op?: unknown; target?: unknown; implicit?: unknown; site?: unknown; unresolved?: unknown; when?: unknown; via?: unknown; character?: unknown };
+const none = (v: unknown): boolean => v === undefined || (Array.isArray(v) && v.length === 0);
 const SITE_SCRIPT = /^script:(.+):\d+$/;
 export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; unattributed?: Eff[] },
   quests?: Record<string, { stages?: unknown }>): EffectTables {
   const byOpTarget = new Map<string, Listing[]>();
   const stagesSeen = new Map<string, Set<number>>();
   const selfToggles = new Set<string>();
+  const stageEnables = new Map<string, string[]>();
   const add = (e: Eff, l: Listing) => {
     if (typeof e?.op !== 'string' || typeof e.target !== 'string') return;
     const op = e.op.toLowerCase();
+    if (op === 'enable' && l.quest !== undefined && l.index !== undefined && e.implicit !== true && e.character !== true
+      && e.unresolved === undefined && none(e.when) && none(e.via)) {
+      const sk = `${l.quest}:${l.index}`, id = e.target.toLowerCase();
+      const a = stageEnables.get(sk);
+      if (!a) stageEnables.set(sk, [id]); else if (!a.includes(id)) a.push(id);
+    }
     // Only with a target the scan placed in the world: those refs are in phase-refs.json, so the
     // server already treats their presence as per character. A script whose object the scan
     // could not find (`unresolved`) is left out: its toggle is still the shared world's.
@@ -92,7 +106,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
     for (const i of row.stages) if (typeof i === 'number' && Number.isFinite(i)) s.add(i);
   }
   const questStages = new Map([...stagesSeen].map(([q, s]) => [q, [...s].sort((a, b) => a - b)]));
-  return { byOpTarget, questStages, selfToggles };
+  return { byOpTarget, questStages, selfToggles, stageEnables };
 }
 
 export type EffectVerdict = 'staged' | 'near' | 'ungated' | 'unexpected';

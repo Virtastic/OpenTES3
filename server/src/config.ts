@@ -240,6 +240,10 @@ export interface Config {
     /** OT3-278: an unattributed sim-peer enable/disable/lock on a phase-relevant ref ('drop',
      *  default, unless a world-class script made it; 'hold' = the OT3-265 hold, then the world). */
     peerUnattributedPhase: 'drop' | 'hold';
+    /** OT3-676: the server writes the enables a journal stage's own result script makes as the
+     *  character's facts (phase/stageenable.ts), instead of waiting for the client's report
+     *  (default on). */
+    stageEnables: boolean;
     /** OT3-278: a human's script actor spawn (PlaceAtPC on sleep) is private to its character's
      *  world (default on); off = the shared, deduplicated spawn of OT3-109. */
     privateScriptSpawns: boolean;
@@ -1061,6 +1065,7 @@ function validate(t: Tree): Config {
       ownLocalScripts: optStrArray(t, 'sharing', 'ownLocalScripts', ['pub_*']),
       weatherOverrides: optEnum(t, 'sharing', 'weatherOverrides', ['character', 'shared'] as const, 'character'),
       peerUnattributedPhase: optEnum(t, 'sharing', 'peerUnattributedPhase', ['drop', 'hold'] as const, 'drop'),
+      stageEnables: optBool(t, 'sharing', 'stageEnables', true),
       privateScriptSpawns: optBool(t, 'sharing', 'privateScriptSpawns', true),
       questCorpseLoot: optBool(t, 'sharing', 'questCorpseLoot', true),
       questCorpseLootSeconds: optNum(t, 'sharing', 'questCorpseLootSeconds', 180),
