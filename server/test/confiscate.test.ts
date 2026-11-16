@@ -2,20 +2,28 @@
 // SPDX-License-Identifier: GPL-3.0-or-later | part of openmw-web
 // OT3-475: confiscated goods go to the character's own view of the evidence chest, in a cell
 // they are not in; nobody else's view and the shared row stay empty.
+// OT3-574: only into a `stolen_goods` chest of the content files, only items the character's
+// stolen registry names, and only what the server's pack holds (which loses them).
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CellStore } from '../src/persist/cellstore';
+import { ContentTable } from '../src/core/content-table';
 import { startServer, type RunningServer } from '../src/server';
-import { TestClient, tmpDataDir } from './helpers';
+import { TestClient, tmpDataDir, readPlayerDoc } from './helpers';
 
 const CHEST = { __refnum: { index: 5150, contentFile: 0 } };
 const PRISON = 'vivec, hlaalu prison cells';
+const LOOT = { __refnum: { index: 7777, contentFile: 0 } }; // a never-opened chest elsewhere
+const TOWN = 'balmora, guild of mages';
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-test('Confiscated files the goods under the thief\'s own view of the evidence chest (OT3-475)', async (t) => {
+async function setup(t: test.TestContext, table: boolean) {
   const dataDir = tmpDataDir();
   const server: RunningServer = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1' });
   t.after(() => server.close());
+  if (table) server.world.evidenceChest = (c, k) => c.toLowerCase() === PRISON && k === 'c:5150:0';
+  else server.world.evidenceChest = () => undefined;
   const a = await TestClient.connect(server.port);
   t.after(() => a.close());
   const { playerId } = await a.joinAsNew('Thief');
@@ -23,16 +31,82 @@ test('Confiscated files the goods under the thief\'s own view of the evidence ch
   a.sendCellChange('-3,-9', 0, 0, 0);
   await a.waitEvent('WorldCellState');
   const charId = server.roster.get(playerId)!.charId;
+  a.sendEvent('PlayerInventory', { items: [{ id: 'misc_dwrv_goblet00', n: 3 }, { id: 'ingred_moon_sugar_01', n: 5 }, { id: 'ingred_bread_01', n: 4 }] });
+  a.sendEvent('PlayerStolen', { list: [{ item: 'misc_dwrv_goblet00', owner: 'arrille', count: 3 }, { item: 'ingred_moon_sugar_01', owner: 'arrille', count: 5 }] });
+  await wait(150);
+  return { dataDir, server, a, charId };
+}
 
+test('Confiscated files the goods under the thief\'s own view of the evidence chest (OT3-475)', async (t) => {
+  const { dataDir, server, a, charId } = await setup(t, true);
   a.sendEvent('Confiscated', { ref: CHEST, cellKey: PRISON, itemId: 'misc_dwrv_goblet00', n: 2 });
   a.sendEvent('Confiscated', { ref: CHEST, cellKey: PRISON, itemId: 'misc_dwrv_goblet00', n: 1 });
   a.sendEvent('Confiscated', { ref: CHEST, cellKey: PRISON, itemId: 'ingred_moon_sugar_01', n: 5 });
   a.sendEvent('Confiscated', { ref: CHEST, cellKey: PRISON, itemId: '', n: 1 }); // junk
-  await a.waitEvent('StateRefused', (v) => (v as { kind?: string }).kind === 'Confiscated').catch(() => undefined);
+  await a.waitEvent('StateRefused', (v) => (v as { kind?: string }).kind === 'Confiscated', 300).catch(() => undefined);
   await server.flush();
   const cont = (await new CellStore(dataDir).get(PRISON)).containers['c:5150:0'];
   assert.ok(cont, 'no evidence chest row');
   assert.deepEqual(cont.items, [], 'the shared roll stays empty');
   assert.deepEqual(cont.views?.[charId]?.items, [{ id: 'misc_dwrv_goblet00', n: 3 }, { id: 'ingred_moon_sugar_01', n: 5 }]);
   assert.equal(Object.keys(cont.views ?? {}).length, 1, 'nobody else has a view');
+  const inv = readPlayerDoc(dataDir, charId)?.['inventory'] as { id: string; n: number }[];
+  assert.equal(inv.find((i) => i.id === 'misc_dwrv_goblet00')?.n ?? 0, 0, 'the goblets left the pack');
+  assert.equal(inv.find((i) => i.id === 'ingred_moon_sugar_01')?.n ?? 0, 0, 'the sugar left the pack');
+  assert.equal(inv.find((i) => i.id === 'ingred_bread_01')?.n, 4, 'the rest is kept');
+});
+
+test('Confiscated into any other container is refused: no shared row is made (OT3-574)', async (t) => {
+  const { dataDir, server, a } = await setup(t, true);
+  a.sendEvent('Confiscated', { ref: LOOT, cellKey: TOWN, itemId: 'misc_dwrv_goblet00', n: 1 });
+  a.sendEvent('Confiscated', { ref: LOOT, cellKey: PRISON, itemId: 'misc_dwrv_goblet00', n: 1 });
+  await wait(150);
+  await server.flush();
+  assert.equal((await new CellStore(dataDir).get(TOWN)).containers['c:7777:0'], undefined, 'the town chest still seeds normally');
+  assert.equal((await new CellStore(dataDir).get(PRISON)).containers['c:7777:0'], undefined, 'not an evidence chest');
+});
+
+test('Confiscated cannot mint: unstolen items and more than the pack holds are not filed (OT3-574)', async (t) => {
+  const { dataDir, server, a, charId } = await setup(t, true);
+  a.sendEvent('Confiscated', { ref: CHEST, cellKey: PRISON, itemId: 'ingred_bread_01', n: 4 }); // held, never stolen
+  a.sendEvent('Confiscated', { ref: CHEST, cellKey: PRISON, itemId: 'gold_001', n: 100000 }); // neither
+  a.sendEvent('Confiscated', { ref: CHEST, cellKey: PRISON, itemId: 'misc_dwrv_goblet00', n: 50 }); // 3 held
+  await wait(150);
+  await server.flush();
+  const cont = (await new CellStore(dataDir).get(PRISON)).containers['c:5150:0'];
+  assert.deepEqual(cont?.views?.[charId]?.items, [{ id: 'misc_dwrv_goblet00', n: 3 }], 'only the 3 goblets held');
+  const inv = readPlayerDoc(dataDir, charId)?.['inventory'] as { id: string; n: number }[];
+  assert.equal(inv.find((i) => i.id === 'ingred_bread_01')?.n, 4, 'the bread was never taken');
+});
+
+test('Confiscated with no evidence-chest table files nothing (OT3-574)', async (t) => {
+  const { dataDir, server, a } = await setup(t, false);
+  a.sendEvent('Confiscated', { ref: CHEST, cellKey: PRISON, itemId: 'misc_dwrv_goblet00', n: 1 });
+  await wait(150);
+  await server.flush();
+  assert.equal((await new CellStore(dataDir).get(PRISON)).containers['c:5150:0'], undefined);
+});
+
+test('Confiscated still files an item whose stolen mark the engine dropped first (OT3-574)', async (t) => {
+  const { dataDir, server, a, charId } = await setup(t, true);
+  // The engine clears the marks as it confiscates; its snapshot can outrun the note.
+  a.sendEvent('PlayerStolen', { list: [{ item: 'misc_dwrv_goblet00', owner: 'arrille', count: 3 }] });
+  await wait(100);
+  a.sendEvent('Confiscated', { ref: CHEST, cellKey: PRISON, itemId: 'ingred_moon_sugar_01', n: 5 });
+  await wait(150);
+  await server.flush();
+  const cont = (await new CellStore(dataDir).get(PRISON)).containers['c:5150:0'];
+  assert.deepEqual(cont?.views?.[charId]?.items, [{ id: 'ingred_moon_sugar_01', n: 5 }]);
+});
+
+test('the scan lists every placed stolen_goods chest, and the table answers per ref (OT3-574)', async () => {
+  const { evidenceChests } = await import('../tools/scan-quests.mjs' as string) as { evidenceChests: (p: Map<string, { id: string; cell?: string }>) => Record<string, Record<string, number>> };
+  const placed = new Map([['c:5150:0', { id: 'stolen_goods', cell: PRISON }], ['c:7777:0', { id: 'chest_small_01', cell: TOWN }]]);
+  const t = evidenceChests(placed);
+  assert.deepEqual(t, { [PRISON]: { 'c:5150:0': 1 } });
+  const ct = ContentTable.defaults();
+  assert.equal(ct.isEvidenceChest(PRISON, 'c:5150:0'), undefined, 'no table: unknown');
+  ct.setEvidenceChests(t);
+  assert.equal(ct.isEvidenceChest('Vivec, Hlaalu Prison Cells', 'c:5150:0'), true);
+  assert.equal(ct.isEvidenceChest(TOWN, 'c:7777:0'), false);
 });

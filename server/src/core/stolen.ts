@@ -58,3 +58,24 @@ export function moveStolen(from: readonly StolenEntry[], to: readonly StolenEntr
   }
   return { from: src.filter((e) => e.count > 0), to: dst.slice(-MAX_STOLEN), changed };
 }
+
+/** OT3-574: how long an item that left the registry still counts as stolen for a confiscation
+ *  (the engine drops the marks as it moves the goods, and its PlayerStolen snapshot can reach
+ *  the server before the Confiscated note does). */
+export const UNSTOLEN_GRACE_MS = 120_000;
+const MAX_UNSTOLEN = 256;
+
+/** OT3-574: remember (lowercase id -> now) every item whose total mark count went down between
+ *  two registry snapshots, so its confiscation is still recognised (worldstate confiscated). */
+export function noteUnstolen(at: Map<string, number>, before: readonly StolenEntry[] | undefined,
+  after: readonly StolenEntry[], now = Date.now()): void {
+  if (!before?.length) return;
+  const total = (list: readonly StolenEntry[]): Map<string, number> => {
+    const m = new Map<string, number>();
+    for (const e of list) m.set(e.item.toLowerCase(), (m.get(e.item.toLowerCase()) ?? 0) + e.count);
+    return m;
+  };
+  const was = total(before), left = total(after);
+  for (const [id, n] of was) if ((left.get(id) ?? 0) < n) { at.delete(id); at.set(id, now); }
+  for (const [id, t] of at) if (now - t > UNSTOLEN_GRACE_MS || at.size > MAX_UNSTOLEN) at.delete(id); else break;
+}

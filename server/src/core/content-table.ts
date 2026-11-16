@@ -423,6 +423,25 @@ export class ContentTable {
   }
   get refPositionCells(): number { return Object.keys(this.refPositions).length; }
 
+  /** OT3-574: evidence-chests.json -- cellKey -> refKey -> 1 for every placed `stolen_goods`
+   *  container (where an arrest files confiscated goods), in the world's key space. Unset = no
+   *  table: isEvidenceChest answers undefined and no confiscation is filed. */
+  private rawEvidenceChests: Record<string, Record<string, unknown>> | undefined = undefined;
+  private evidenceChests: Set<string> | undefined = undefined;
+  setEvidenceChests(table: Record<string, Record<string, unknown>>): void {
+    this.rawEvidenceChests = table;
+    const out = new Set<string>();
+    for (const [cell, refs] of Object.entries(remapTableKeys(table, this.scanIdxMap) ?? {})) {
+      if (!refs || typeof refs !== 'object') continue;
+      for (const r of Object.keys(refs)) out.add(`${cell.toLowerCase()}|${r}`);
+    }
+    this.evidenceChests = out;
+  }
+  isEvidenceChest(cellKey: string, refKey: string): boolean | undefined {
+    return this.evidenceChests === undefined ? undefined : this.evidenceChests.has(`${cellKey.toLowerCase()}|${refKey}`);
+  }
+  get evidenceChestCount(): number { return this.evidenceChests?.size ?? 0; }
+
   // OT3-278: THE SCANNER'S FILE INDEX IS NOT THE ENGINE'S. scan-quests.mjs keys a ref
   // "c:<refnum>:<i>" with i its position among the .esm/.esp/.omwaddon files it read; the
   // engine's contentFile index counts its whole content list, which starts with the implicit
@@ -455,6 +474,7 @@ export class ContentTable {
     this.setPhaseRefs(this.rawPhaseRefs);
     this.setPhaseLocks(this.rawPhaseLocks);
     this.setRefPositions(this.rawRefPositions);
+    if (this.rawEvidenceChests) this.setEvidenceChests(this.rawEvidenceChests); // OT3-574
     if (this.phaseRefCount > 0 || this.phaseLockCount > 0) {
       log('info', 'content_table.phase_rekeyed', { map: Object.fromEntries(map), byName: this.scanOrder !== undefined, refs: this.phaseRefCount });
     }
@@ -697,6 +717,13 @@ export class ContentTable {
         log('info', 'content_table.ref_positions', { cells: table.refPositionCells });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_ref_positions', { error: String(err) });
+      }
+      // OT3-574: the evidence chests. Missing = none: an arrest's confiscation is not filed.
+      try {
+        table.setEvidenceChests(JSON.parse(await readFile(join(phaseDir, 'evidence-chests.json'), 'utf8')) as Record<string, Record<string, unknown>>);
+        log('info', 'content_table.evidence_chests', { refs: table.evidenceChestCount });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_evidence_chests', { error: String(err) });
       }
       // OT3-287: every quest effect the scan found, by stage (and the quests' stage lists, for "one step from").
       try {

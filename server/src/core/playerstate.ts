@@ -24,7 +24,7 @@ import { castCheck } from './castcheck';
 import { progressCheck } from './progresscheck';
 import { refusals } from './refusals';
 import { triageLevel } from './triage';
-import { parseStolen } from './stolen';
+import { noteUnstolen, parseStolen } from './stolen';
 
 const MAX_RECORD_ID = 64;
 // A DoS BOUND, NOT A GAMEPLAY BOUND -- and the difference is the whole point. This was 512
@@ -920,6 +920,7 @@ function handleStolen(ctx: StateCtx, player: Player, body: LTable): boolean {
   const list = parseStolen(body.get('list'));
   if (!list) return false;
   ctx.store.update(player.charId, (doc) => {
+    noteUnstolen((player.unstolenAt ??= new Map()), doc.stolen, list); // OT3-574
     if (list.length) doc.stolen = list; else delete doc.stolen;
   });
   return true;

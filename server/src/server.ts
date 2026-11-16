@@ -43,6 +43,7 @@ import { evictUnreferenced, scanFiles } from './core/recordevict';
 import { RecordStore } from './persist/recordstore';
 import { BanStore } from './persist/banstore';
 import { pushAvatarsToPeer } from './core/playerstate';
+import { UNSTOLEN_GRACE_MS } from './core/stolen';
 import type { StateCtx } from './core/playerstate';
 import { WorldState } from './core/worldstate';
 import { Combat } from './core/combat';
@@ -397,6 +398,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.privateScriptSpawns = config.sharing.privateScriptSpawns; // OT3-278
   world.moveScripts = () => contentTable.moveScripts; // OT3-278 (wire F2)
   world.contentRefPos = (cellKey, refKey) => contentTable.refPosition(cellKey, refKey); // OT3-278 (wire F3)
+  world.evidenceChest = (cellKey, refKey) => contentTable.isEvidenceChest(cellKey, refKey); // OT3-574
+  world.wasStolen = (player, itemId) => { // OT3-574: the registry (OT3-505), or a mark just dropped
+    const lc = itemId.toLowerCase();
+    if (playerStore.getCached(player.charId)?.stolen?.some((e) => e.item.toLowerCase() === lc)) return true;
+    const at = player.unstolenAt?.get(lc);
+    return at !== undefined && Date.now() - at <= UNSTOLEN_GRACE_MS;
+  };
   world.reachCheck = config.limits.reachCheck;
   world.acceptScriptOrders = config.sharing.scriptClasses === true; // OT3-561
   world.positionClaimCheck = config.limits.positionClaimCheck;

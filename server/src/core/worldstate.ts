@@ -897,6 +897,11 @@ export class WorldState {
   contentRefId?: (cellKey: string, refKey: string) => string | undefined;
   /** OT3-278 (wire F3): where the content files put a ref (ContentTable.refPosition). */
   contentRefPos?: (cellKey: string, refKey: string) => { x: number; y: number; z: number } | undefined;
+  /** OT3-574: is this ref a `stolen_goods` evidence chest (evidence-chests.json)? undefined = no
+   *  table loaded, in which case no confiscation is filed. */
+  evidenceChest?: (cellKey: string, refKey: string) => boolean | undefined;
+  /** OT3-574: does (or did, a moment ago) this character's stolen registry name this item? */
+  wasStolen?: (player: Player, itemId: string) => boolean;
   /** OT3-278 (wire F3): 'observe' counts a reach miss on a content position and lets it through;
    *  'enforce' refuses one past REACH_FAR; 'off' = the old rule (known positions only). */
   reachCheck: 'observe' | 'enforce' | 'off' = 'observe';
@@ -3613,11 +3618,18 @@ export class WorldState {
   // character's stolen goods into the nearest prison's `stolen_goods` chest on their engine,
   // a chest in a far cell that nobody opened, so the server never heard of it and the goods were
   // gone with the session. Filed under the character's OWN view of that chest (OT3-82), seen by
-  // nobody else and recovered by breaking in as in vanilla. A chest with no row gets an empty
-  // seeded one (vanilla evidence chests are empty; the opener's declaration must not become
-  // everyone's roll), with an empty origin so a reset carries the view as a deposit. Like a put
-  // into a private chest the goods are not checked against the pack (counted by the inventory
-  // diff); bounded per message and per minute. No reach gate: the prison is elsewhere.
+  // nobody else and recovered by breaking in as in vanilla. No reach gate: the prison is elsewhere.
+  // OT3-574: THE CLIENT NAMES THE CHEST AND THE GOODS, SO BOTH ARE CHECKED. Any ref used to be
+  // accepted, and a ref with no row got a seeded EMPTY shared row, so one message per chest
+  // emptied every never-opened chest, corpse and merchant for everyone; and any item at any
+  // count landed in the sender's view, to be taken out later as loot. Now:
+  //  - the ref must be a `stolen_goods` chest of the content files (evidence-chests.json; no
+  //    table = nothing is filed). Vanilla evidence chests are empty, so their seeded empty
+  //    shared row is the truth, and no other container is ever touched;
+  //  - the item must be in the character's stolen registry (OT3-505), or have left it a moment
+  //    ago (the engine drops the marks as it confiscates and may report that first);
+  //  - only what the server's copy of the pack holds is filed, and it comes off the pack
+  //    (debit + journal, like a put): the chest can only receive what the character loses.
   private confiscations = new Map<number, { from: number; n: number }>();
   private async confiscated(player: Player, body: LTable): Promise<void> {
     if (player.system || !player.charId) return;
@@ -3637,6 +3649,24 @@ export class WorldState {
       log('warn', 'world.confiscated_rate', { player: player.name, cellKey, itemId });
       return;
     }
+    const evidence = this.evidenceChest?.(cellKey, ref.key);
+    if (evidence !== true) {
+      log('warn', 'world.confiscated_refused', { player: player.name, cellKey, key: ref.key, itemId, n,
+        reason: evidence === false ? 'not_evidence_chest' : 'no_table' });
+      if (evidence === false) this.moderationNote?.(player.accountKey, 'confiscated_not_evidence');
+      return;
+    }
+    if (this.wasStolen?.(player, itemId) !== true) {
+      log('warn', 'world.confiscated_refused', { player: player.name, cellKey, key: ref.key, itemId, n, reason: 'not_stolen' });
+      this.moderationNote?.(player.accountKey, 'confiscated_not_stolen');
+      return;
+    }
+    const held = this.heldCount?.(player, itemId) ?? 0;
+    const take = Math.min(n, held);
+    if (take <= 0) {
+      log('warn', 'world.confiscated_refused', { player: player.name, cellKey, key: ref.key, itemId, n, reason: 'not_held' });
+      return;
+    }
     const doc = await this.cells.get(cellKey);
     let cont = doc.containers[ref.key];
     if (!cont) {
@@ -3646,10 +3676,11 @@ export class WorldState {
     const view = containerView(cont, player.charId, false, true);
     if (view === cont) return; // a merchant's row is never an evidence chest
     const have = view.items.find((i) => i.id === itemId);
-    if (have) have.n += n; else view.items.push({ id: itemId, n });
+    if (have) have.n += take; else view.items.push({ id: itemId, n: take });
     view.stateSeq++;
     this.cells.markDirty(cellKey);
-    log('info', 'world.confiscated', { player: player.name, cellKey, key: ref.key, itemId, n });
+    this.valueMoved?.(player, cellKey, { id: itemId, n: -take }); // off the pack, both docs journalled
+    log('info', 'world.confiscated', { player: player.name, cellKey, key: ref.key, itemId, n: take, ...(take < n ? { claimed: n } : {}) });
   }
 
   // Phase 4: enable/disable of a placed ref. Morrowind's quest scripts reveal and hide

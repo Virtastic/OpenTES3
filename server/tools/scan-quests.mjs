@@ -521,6 +521,14 @@ export function refPositions(placed, kinds) {
   return out;
 }
 
+/** OT3-574: evidence-chests.json -- cellKey -> refKey -> 1 for every placed `stolen_goods`
+ *  container (the chest an arrest files confiscated goods into; the engine finds it by that id). */
+export function evidenceChests(placed) {
+  const out = {};
+  for (const [refKey, p] of placed) if (p.id === 'stolen_goods' && p.cell) (out[p.cell] ??= {})[refKey] = 1;
+  return out;
+}
+
 /** OT3-272: is a placed ref locked in the content files (ESM::CellRef::mIsLocked on load)? */
 const contentLocked = (p) => (p.lock ?? 0) > 0 || p.key !== undefined;
 
@@ -918,7 +926,9 @@ export function scan(files, opts = {}) {
     allLocked: [...db.placed.values()].filter(contentLocked).length };
   const positions = refPositions(db.placed, db.kinds);
   report.refPositions = { cells: Object.keys(positions).length, refs: Object.values(positions).reduce((n, c) => n + Object.keys(c).length, 0) };
-  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, report };
+  const evidence = evidenceChests(db.placed); // OT3-574
+  report.evidenceChests = Object.values(evidence).reduce((n, c) => n + Object.keys(c).length, 0);
+  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, evidence, report };
 }
 
 /*
@@ -1185,6 +1195,7 @@ export function writeTables(outDir, t) {
   if (t.locks) w('phase-locks.json', t.locks);
   // OT3-278 (wire F3): compact (one line), it is the largest table and only read by the server.
   if (t.positions) writeFileSync(join(outDir, 'ref-positions.json'), JSON.stringify(t.positions) + '\n');
+  if (t.evidence) w('evidence-chests.json', t.evidence); // OT3-574
   // OT3-278: the files behind every "c:<refnum>:<i>" key's i, so the server can re-key the
   // tables into the world's content list (which also counts builtin.omwscripts).
   if (t.loadOrder) w('phase-load-order.json', t.loadOrder);
