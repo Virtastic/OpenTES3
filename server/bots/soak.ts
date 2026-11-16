@@ -54,18 +54,39 @@
 //                        spread = within 3800 (still inside the cell); unset = the legacy 2500.
 //                        --layout on synthetic multi-cell keys is refused (it would do nothing).
 //
+// OT3-699 (the 100-player capacity soak, bots/soak-profiles.ts scale100):
+//   --groups "seyda:40,balmora:35,vivecfq:25"  place the fleet in named groups of real cells
+//                        (bots/soak-plan.ts GROUP_PRESETS: the three crowded towns and spread25,
+//                        25 separate towns/camps with NPCs). Counts must add up to --bots; groups
+//                        are interleaved so every join batch holds each in proportion; hops stay
+//                        inside the bot's own group. Excludes --onecell, --ramp, --mixed, --cellkeys.
+//   --admit-retry        a SERVER_FULL at entry (the admission valve, [simPeer] admitHeldCellsPerPeer
+//                        / admitMinSimReal, or maxPlayers) is a QUEUE, not a drop: the bot redials
+//                        on the client's backoff (5, 10, 20, 30 s ...) with its own account until
+//                        let in or the run ends. Refusals, refused bots, the longest wait and the
+//                        bots still queued at the end go in the step row ("admit"); a bot still
+//                        queued at the end fails the run like a dropped one.
+//   --no-join-probe      skip the extra joiner at 60 % of the window (a server at maxPlayers = --bots
+//                        would refuse it, which is the cap working, not a finding).
+// Every attached run with --metrics-token also samples the per-slot peer series (sim/real, frame
+// p99, held cells), the event-loop p99 and the container RSS every 10 s into --json as
+// {"sample": ...} rows, and ends each step with a 5 s movement check (whose poses reached another
+// bot; who /status lists in a cell): the step row's inWorld / observable / seenMoving.
+//
 // Exits nonzero if any assertion fails: unexpected disconnects, RSS growth past the
 // threshold (leak), latency regression, lost broadcasts, or actor-state divergence.
 
 import { spawn, type ChildProcess } from 'node:child_process';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, existsSync, writeFileSync } from 'node:fs';
+import { execFile, execFileSync } from 'node:child_process';
+import { appendFileSync, mkdtempSync, rmSync, existsSync, writeFileSync } from 'node:fs';
+import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MANIFEST, TestClient } from '../test/helpers';
 import { containerCycle, dropOp, pickOp } from './soak-ops';
-import { detectLeaks, inBatches, liveLeak, mixedShape, parseFraction, questPlan, SOAK_MEMBER_VAR, type QuestPlan } from './soak-plan';
+import { assignGroups, detectLeaks, inBatches, liveLeak, mixedShape, parseFraction, parseGroups, peerRegions, questPlan, SOAK_MEMBER_VAR,
+  type PlacementGroup, type QuestPlan, type RegionSample } from './soak-plan';
 import { MSG_PLAYER_MOVE_BATCH, MSG_ACTOR_MOVE_BATCH } from '../src/proto/envelope';
 import { formatViolation, IsoSession, isoTableFromPhaseDir, syntheticIsoTable, writeIsoTableDir, type IsoTable } from './isolation';
 import { unpackActorMoveBatch, unpackMoveBatch, type ActorEntry } from '../src/proto/movement';
@@ -232,9 +253,23 @@ if (MIXED && (ONECELL || CELL_KEYS.length || process.argv.includes('--cells'))) 
 }
 // --layout used to be silently ignored outside --onecell. It now shapes the in-cell offset
 // on real cell keys, and is refused where nothing would honour it.
-if (LAYOUT_EXPLICIT && !ONECELL && !CELL_KEYS.length && !MIXED) {
+if (LAYOUT_EXPLICIT && !ONECELL && !CELL_KEYS.length && !MIXED && !strArg('groups')) {
   throw new Error('--layout needs --onecell, --cellkeys or --mixed: on the synthetic multi-cell keys every bot stands at its cell origin and a layout would do nothing');
 }
+// --groups (OT3-699): named placement groups of real cells.
+const GROUPS: PlacementGroup[] = strArg('groups') ? parseGroups(strArg('groups')) : [];
+const GROUP_OF = GROUPS.length ? assignGroups(GROUPS) : [];
+if (GROUPS.length && (ONECELL || MIXED || CELL_KEYS.length || process.argv.includes('--cells'))) {
+  throw new Error('--groups picks its own cells; it cannot be combined with --onecell, --ramp, --mixed, --cellkeys or --cells');
+}
+if (GROUPS.length && GROUP_OF.length !== MAX_BOTS) {
+  throw new Error(`--groups places ${GROUP_OF.length} bots but --bots is ${MAX_BOTS}: the counts must add up`);
+}
+const ADMIT_RETRY = flag('admit-retry');
+if (ADMIT_RETRY && (flag('quests') || flag('isolation'))) {
+  throw new Error('--admit-retry re-logs a refused bot in on a new session; --quests and --isolation track the first one, so they cannot be combined');
+}
+const JOIN_PROBE = !flag('no-join-probe');
 const QUESTS = flag('quests');
 const QUEST_NPC = (() => {
   const v = strArg('quest-npc') || '300:0';
@@ -259,6 +294,11 @@ function botHome(i: number): BotHome {
     const s = mixedShape(i, MIXED, CELL_PRESETS['balmora']!, CELL_PRESETS['spread20']!);
     const keys = CELL_PRESETS[s.group === 'hub' ? 'balmora' : 'spread20']!;
     return { group: s.group, keys, cell: keys.indexOf(s.cellKey) };
+  }
+  if (GROUPS.length) {
+    const a = GROUP_OF[i]!;
+    const g = GROUPS[a.group]!;
+    return { group: g.name, keys: [...g.keys], cell: a.groupIndex % g.keys.length };
   }
   if (CELL_KEYS.length) return { group: 'all', keys: CELL_KEYS, cell: i % CELL_KEYS.length };
   return { group: 'all', keys: null, cell: i % CELLS };
@@ -340,8 +380,33 @@ interface StepRow {
   peerCpuPct: number;
   nodeRssMb: number;
   nodeCpuPct: number;
-  // --mixed: the client-side numbers per group (hub / spread). Absent otherwise.
+  // --mixed / --groups: the client-side numbers per group. Absent otherwise.
   groups?: Record<string, { n: number; rxKbMean: number; rxKbMax: number; playerEntryHz: number; visPeersMean: number }>;
+  // OT3-699: the end-of-step movement check (5 s). inWorld: live bots /status lists in a cell
+  // (NaN = /status unreadable); observable: live bots sharing their cell with another live bot;
+  // seenMoving: of those, the ones whose poses reached another bot in the check.
+  inWorld: number;
+  observable: number;
+  seenMoving: number;
+  // OT3-699: worst 10-s sample of the window (the soak's own scrapes reset the gauge, so the end
+  // value alone covers only the last sample interval); also folded into loopP99Ms.
+  loopP99MaxMs: number;
+  // OT3-699 --admit-retry: entries refused with SERVER_FULL (every attempt), distinct bots refused,
+  // bots still queued at the end of the step, the longest wait (s, ongoing waits included).
+  admit?: { refusals: number; botsRefused: number; stillQueued: number; longestWaitS: number };
+}
+
+/** One {"sample": ...} row of --json (OT3-699): per-slot peer figures every 10 s. */
+interface TimelineSample {
+  s: number; // seconds since the run started
+  win: boolean; // inside a measurement window (after the settle)
+  alive: number;
+  queued: number;
+  regions: Record<string, RegionSample>;
+  loopP99Ms: number;
+  peerRssMb: number;
+  nodeRssMb: number;
+  peers: number;
 }
 
 // Synthetic actor load for the correctness invariant. 16 actors at the client's own move
@@ -434,6 +499,15 @@ function containerStat(): ContainerStat | null {
   if (!CONTAINER) return null;
   let out = '';
   try { out = execFileSync('docker', ['exec', CONTAINER, 'ps', '-eo', 'rss=,time=,args=']).toString(); } catch { return null; }
+  return parseContainerPs(out);
+}
+const execFileP = promisify(execFile);
+/** containerStat without blocking the bots' event loop (the 10-s timeline samples). */
+async function containerStatAsync(): Promise<ContainerStat | null> {
+  if (!CONTAINER) return null;
+  try { return parseContainerPs((await execFileP('docker', ['exec', CONTAINER, 'ps', '-eo', 'rss=,time=,args='], { timeout: 8_000 })).stdout); } catch { return null; }
+}
+function parseContainerPs(out: string): ContainerStat {
   const st: ContainerStat = { nodeRssMb: 0, nodeCpuSec: 0, peerRssMb: 0, peerCpuSec: 0, peers: 0 };
   for (const line of out.split('\n')) {
     const m = /^\s*(\d+)\s+(?:(\d+)-)?(\d+):(\d+):(\d+)\s+(.*)$/.exec(line);
@@ -492,6 +566,8 @@ interface Bot {
   y: number;
   chatsSeen: number;
   disconnected: boolean;
+  // --admit-retry: when the current wait in the SERVER_FULL queue started (undefined = not queued).
+  queuedSince?: number;
   // --- wire instrumentation (own ws listener; independent of TestClient's inbox) --------
   rxBytes: number;
   rxFrames: number;
@@ -640,6 +716,9 @@ async function main(): Promise<void> {
   const failures: string[] = [];
   const bots: Bot[] = [];
   let fakePeer: TestClient | null = null;
+  // OT3-699 --admit-retry: sessions of queued bots still redialing, and the switch that stops them.
+  const redials = new Set<TestClient>();
+  let stopping = false;
   let iso: IsoSession | null = null;
 
   try {
@@ -684,6 +763,87 @@ async function main(): Promise<void> {
     let peerHeld = false;
     let rssStart = NaN;
     const authVerified = new Set<string>(); // non-holders whose ActorAuthorityInfo has landed
+    // OT3-699: the per-slot timeline (sampled every SAMPLE_MS while metrics are scrapeable), the
+    // measurement-window flag it is tagged with, and the admission queue's tally.
+    const timeline: TimelineSample[] = [];
+    let inWindow = false;
+    const admit = { refusals: 0, refused: new Set<number>(), waitsMs: [] as number[] };
+    const queuedNow = (): number => bots.filter((b) => b && b.queuedSince !== undefined).length;
+    const sampleTimeline = async (elapsedMs: number): Promise<void> => {
+      const win = inWindow;
+      let text = '';
+      try {
+        const res = await fetch(`http://127.0.0.1:${port}/metrics`, { headers: { Authorization: `Bearer ${SCRAPE_TOKEN_ARG}` } });
+        if (!res.ok) return;
+        text = await res.text();
+      } catch { return; }
+      const { regions, loopP99Ms } = peerRegions(text);
+      const c = await containerStatAsync();
+      const sample: TimelineSample = {
+        s: Math.round(elapsedMs / 1000), win, alive: bots.filter((b) => b && !b.disconnected).length, queued: queuedNow(),
+        regions, loopP99Ms, peerRssMb: c ? c.peerRssMb : NaN, nodeRssMb: c ? c.nodeRssMb : NaN, peers: c ? c.peers : NaN,
+      };
+      timeline.push(sample);
+      if (JSON_OUT) appendFileSync(JSON_OUT, JSON.stringify({ t: new Date().toISOString(), sample }) + '\n');
+    };
+
+    // --- admission queue (--admit-retry) --------------------------------------------------
+    // A SERVER_FULL at entry is the valve (or maxPlayers) queueing the player: the real client
+    // redials on its backoff ladder with a parked resume ticket. The bot does the same with its
+    // own account until it is let in or the run ends.
+    const REDIAL_MS = [5_000, 10_000, 20_000, 30_000];
+    const watchClose = (bot: Bot, client: TestClient): void => {
+      void client.closed.then(() => {
+        if (bot.client !== client) return; // a superseded session
+        bot.disconnected = true;
+        if (ADMIT_RETRY && !stopping && /SessionDisconnect SERVER_FULL/.test(client.closeInfo)) {
+          admit.refusals++;
+          admit.refused.add(bot.index);
+          bot.queuedSince ??= Date.now();
+          void redial(bot);
+        }
+      });
+    };
+    const redial = async (bot: Bot): Promise<void> => {
+      for (let k = 0; !stopping; k++) {
+        await sleep(REDIAL_MS[Math.min(k, REDIAL_MS.length - 1)]!);
+        if (stopping) return;
+        let c: TestClient | undefined;
+        try {
+          c = await TestClient.connect(port);
+          redials.add(c);
+          c.simulatesActors = !ATTACH;
+          c.hello(CONTENT_MANIFEST);
+          await c.waitJson('SessionHelloOk', 15_000);
+          c.login(bot.name, 'hunter22');
+          const w = await c.waitJson('SessionWelcome', 15_000);
+          c.sendJson({ t: 'SessionReady' });
+          // The valve answers Ready at once; a session still open after this is in the world.
+          const refused = await c.waitDisconnect('SERVER_FULL', 3_000).then(() => true, () => c!.isClosed);
+          redials.delete(c);
+          if (refused || stopping) {
+            if (refused) admit.refusals++;
+            c.ws.close();
+            continue;
+          }
+          bot.client = c;
+          bot.playerId = w['playerId'] as number;
+          instrument(bot);
+          const p = homePos(botHome(bot.index), bot.index);
+          bot.cell = botHome(bot.index).cell;
+          bot.cellKey = keyAt(bot.keys, bot.cell);
+          bot.x = p.x; bot.y = p.y;
+          c.sendCellChange(bot.cellKey, bot.x, bot.y, 0);
+          admit.waitsMs.push(Date.now() - (bot.queuedSince ?? Date.now()));
+          bot.queuedSince = undefined;
+          bot.disconnected = false;
+          watchClose(bot, c);
+          return;
+        } catch {
+          if (c) { redials.delete(c); try { c.ws.close(); } catch {} }
+        }
+      }
+    };
 
     // --- fleet ---------------------------------------------------------------------------
     const joinBot = async (i: number): Promise<number> => {
@@ -719,7 +879,7 @@ async function main(): Promise<void> {
       instrument(bot);
       iso?.add(i, name, client, () => bot.cellKey, playerId);
       bots[i] = bot; // by index, not push: joins run in parallel batches
-      client.closed.then(() => { bot.disconnected = true; });
+      watchClose(bot, client);
       return welcomeMs;
     };
 
@@ -823,7 +983,8 @@ async function main(): Promise<void> {
         if (!ONECELL && tick % (MOVE_HZ * 11) === 0) {
           // Authority thrash: a bot ping-pongs between cells, forcing claim/handoff churn.
           const b = bots[(tick / (MOVE_HZ * 11)) % bots.length];
-          if (b && !b.disconnected) {
+          // OT3-699: a one-cell --groups town has nowhere to hop to (a same-cell jump is not a hop).
+          if (b && !b.disconnected && !(GROUPS.length && cellCount(b.keys) < 2)) {
             b.cell = (b.cell + 1) % cellCount(b.keys);
             b.cellKey = keyAt(b.keys, b.cell);
             if (b.keys) { const p = spreadPos(b.cellKey, b.playerId); b.x = p.x; b.y = p.y; } else b.x = b.cell * 8192;
@@ -931,6 +1092,8 @@ async function main(): Promise<void> {
           }
           const rss = rssMb(serverPid);
           samples.push({ t: now - t0, rss, latency });
+          // OT3-699: not awaited -- the scrape and the docker exec must not stall the 15 Hz loop.
+          if (ATTACH && SCRAPE_TOKEN_ARG) void sampleTimeline(now - t0);
           const alive = bots.filter((b) => !b.disconnected).length;
           console.log(
             `[soak] t=${String(Math.round((now - t0) / 1000)).padStart(4)}s alive=${alive}/${bots.length} ` +
@@ -1023,14 +1186,16 @@ async function main(): Promise<void> {
 
       // Join probe ~60% into the window, so N bots are fully in steady state around it.
       let probeResult: { welcomeMs: number; firstBatchMs: number } = { welcomeMs: NaN, firstBatchMs: NaN };
-      const probeTimer = setTimeout(() => {
+      const probeTimer = !JOIN_PROBE ? undefined : setTimeout(() => {
         void joinProbe(target)
           .then((r) => { probeResult = r; })
           // A probe that cannot even connect IS the finding at this N — record it, never drop it.
           .catch((e: unknown) => failures.push(`join probe at N=${target} failed: ${String(e)}`));
       }, holdMs * 0.6);
-      probeTimer.unref?.();
+      probeTimer?.unref?.();
+      inWindow = true;
       await drive(holdMs, stepPings);
+      inWindow = false;
       clearTimeout(probeTimer);
 
       const dt = (Date.now() - winT0) / 1000;
@@ -1047,7 +1212,7 @@ async function main(): Promise<void> {
       // Visible peers per client: the direct read-out of culling. In cluster layout this
       // must stay at N-1 (the radius never bites); in spread it should fall well below.
       const visiblePeers = bots.map((b) => b.sendersSeen.size);
-      const groups: StepRow['groups'] = MIXED ? {} : undefined;
+      const groups: StepRow['groups'] = MIXED || GROUPS.length ? {} : undefined;
       if (groups) {
         for (const g of [...new Set(bots.map((b) => b.group))].sort()) {
           const idx = bots.map((b, i) => (b.group === g ? i : -1)).filter((i) => i >= 0);
@@ -1062,6 +1227,26 @@ async function main(): Promise<void> {
         }
       }
       const leaveViews = bots.reduce((acc, b, i) => acc + (b.client.inbox.events.filter((e) => e.name === 'PlayerLeaveView').length - leaveView0[i]!), 0);
+
+      // --- movement check (OT3-699): is every bot still in the world and moving? 5 s more of
+      // traffic, then: whose poses reached another bot (only judgeable for a bot that shares its
+      // cell with another live one), and who /status lists in a cell.
+      for (const b of bots) b.sendersSeen.clear();
+      await drive(5_000, stepPings);
+      const liveBots = bots.filter((b) => !b.disconnected);
+      const seenIds = new Set<number>();
+      for (const b of liveBots) for (const id of b.sendersSeen) seenIds.add(id);
+      const cellPop = new Map<string, number>();
+      for (const b of liveBots) cellPop.set(b.cellKey, (cellPop.get(b.cellKey) ?? 0) + 1);
+      const observableBots = liveBots.filter((b) => (cellPop.get(b.cellKey) ?? 0) > 1);
+      const seenMoving = observableBots.filter((b) => seenIds.has(b.playerId)).length;
+      let inWorld = NaN;
+      try {
+        const st = await (await fetch(`http://127.0.0.1:${port}/status`)).json() as { players: { id: number; cellKey: string | null }[] };
+        const ids = new Set(st.players.filter((p) => p.cellKey).map((p) => p.id));
+        inWorld = liveBots.filter((b) => ids.has(b.playerId)).length;
+      } catch { /* NaN: not judged */ }
+      const winLoop = timeline.filter((x) => x.win && x.s * 1000 >= winT0 - t0 - 1000 && Number.isFinite(x.loopP99Ms)).map((x) => x.loopP99Ms);
 
       // --- quiesce, then CORRECTNESS ---
       actorPaused = true;
@@ -1162,7 +1347,9 @@ async function main(): Promise<void> {
         peerSimReal: m1 ? m1['peer_sim_real']! : NaN,
         peerHeldCells: m1 ? m1['peer_held']! : NaN,
         peerActors: m1 ? m1['peer_actors']! : NaN,
-        loopP99Ms: m1 ? m1['loop_p99']! * 1000 : NaN,
+        // The worst of the window's 10-s samples and the end scrape (OT3-699: the samples reset it).
+        loopP99Ms: m1 ? Math.max(m1['loop_p99']! * 1000, ...winLoop) : NaN,
+        loopP99MaxMs: m1 ? Math.max(m1['loop_p99']! * 1000, ...winLoop) : (winLoop.length ? Math.max(...winLoop) : NaN),
         bytesOutPerSession: m1 && m0 && m1['sessions']! > 0 ? (m1['bytes_out']! - m0['bytes_out']!) / dt / m1['sessions']! : NaN,
         relayChecksHz: m1 && m0 ? (m1['relay_checks']! - m0['relay_checks']!) / dt : NaN,
         opQueueDepth: m1 ? m1['op_queue']! : NaN,
@@ -1171,7 +1358,14 @@ async function main(): Promise<void> {
         nodeRssMb: c1 ? c1.nodeRssMb : NaN,
         nodeCpuPct: c1 && c0 ? ((c1.nodeCpuSec - c0.nodeCpuSec) / dt) * 100 : NaN,
         ...(groups ? { groups } : {}),
+        inWorld, observable: observableBots.length, seenMoving,
+        ...(ADMIT_RETRY ? { admit: {
+          refusals: admit.refusals, botsRefused: admit.refused.size, stillQueued: queuedNow(),
+          longestWaitS: Math.round(Math.max(0, ...admit.waitsMs, ...bots.filter((b) => b.queuedSince !== undefined).map((b) => Date.now() - b.queuedSince!)) / 1000),
+        } } : {}),
       };
+      console.log(`[move] N=${row.n} alive=${row.alive} inWorld=${String(inWorld)} seenMoving=${seenMoving}/${observableBots.length} (bots sharing a cell)`
+        + (row.admit ? ` | admit: refusals=${row.admit.refusals} botsRefused=${row.admit.botsRefused} stillQueued=${row.admit.stillQueued} longestWait=${row.admit.longestWaitS}s` : ''));
       for (const [g, v] of Object.entries(groups ?? {})) {
         console.log(`[group] N=${row.n} ${g}: bots=${v.n} rx/client=${v.rxKbMean.toFixed(1)}KB/s (max ${v.rxKbMax.toFixed(1)}) `
           + `poses=${v.playerEntryHz.toFixed(1)}/s vis=${v.visPeersMean.toFixed(1)}`);
@@ -1189,7 +1383,6 @@ async function main(): Promise<void> {
         );
       }
       if (JSON_OUT) {
-        const { appendFileSync } = await import('node:fs');
         appendFileSync(JSON_OUT, JSON.stringify({ t: new Date().toISOString(), cellKeys: CELL_KEYS.length, onecell: ONECELL, mixed: MIXED || undefined, quests: QUESTS || undefined, ...row }) + '\n');
       }
       rows.push(row);
@@ -1263,8 +1456,11 @@ async function main(): Promise<void> {
 
     // --- assertions --------------------------------------------------------------------
     const rssEnd = rssMb(serverPid);
+    stopping = true; // OT3-699: a bot still in the admission queue now stays out
     const alive = bots.filter((b) => !b.disconnected).length;
-    if (alive !== MAX_BOTS) failures.push(`${MAX_BOTS - alive} bot(s) disconnected unexpectedly`);
+    const queued = bots.filter((b) => b.disconnected && b.queuedSince !== undefined).length;
+    if (alive + queued !== MAX_BOTS) failures.push(`${MAX_BOTS - alive - queued} bot(s) disconnected unexpectedly`);
+    if (queued) failures.push(`${queued} bot(s) still queued by SERVER_FULL (the admission valve or maxPlayers) at the end`);
 
     // Leak check: compare the second half's mean against the first half's. A healthy
     // server plateaus; steady growth across a multi-minute run is the signal we want.
@@ -1402,6 +1598,8 @@ async function main(): Promise<void> {
       }
     }
   } finally {
+    stopping = true;
+    for (const c of redials) { try { c.ws.close(); } catch {} }
     for (const b of bots) { try { b.client.ws.close(); } catch {} }
     try { fakePeer?.ws.close(); } catch {}
     await sleep(500);

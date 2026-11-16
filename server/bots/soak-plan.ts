@@ -159,3 +159,122 @@ export async function inBatches<T>(n: number, width: number, fn: (i: number) => 
   }
   return out;
 }
+
+// ---------------------------------------------------------------- placement groups (--groups)
+
+// OT3-699: named placements for --groups. Each is a list of exterior cell keys (bot j of a group
+// stands in key j % length). The three towns are the hubs players actually crowd (one cell each:
+// the town square); spread25 is 25 more towns and camps with NPCs (retail ESMs, NPC references
+// per exterior cell), none closer than 3 cells (Chebyshev) to another or to a town, so each one is
+// a separate 3x3 grid on the peer: the expensive, honest case. Interiors would be cheaper (one cell,
+// not nine), so leaving them out errs on the side of more load.
+export const GROUP_PRESETS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  seyda: ['-2,-9'], // Seyda Neen
+  balmora: ['-3,-2'], // Balmora (the same cell as the hub steps)
+  vivecfq: ['3,-10'], // Vivec, Foreign Quarter
+  spread25: [
+    '-2,6', // Ald-ruhn
+    '17,4', // Sadrith Mora
+    '13,-8', // Molag Mar
+    '-11,11', // Gnisis
+    '-11,15', // Ald Velothi
+    '15,-13', // Tel Branora
+    '1,-13', // Ebonheart
+    '-2,2', // Caldera
+    '-3,12', // Maar Gan
+    '-6,-5', // Hla Oad
+    '-8,3', // Gnaar Mok
+    '13,14', // Tel Mora
+    '10,14', // Tel Vos
+    '7,22', // Dagon Fel
+    '6,-7', // Suran
+    '-5,9', // Bal Isra
+    '2,4', // Ghostgate
+    '-20,25', // Skaal Village
+    '-25,19', // Raven Rock
+    '-22,17', // Fort Frostmoth
+    '-1,18', // Valenvaryon
+    '8,-12', // Bal Fell
+    '4,-3', // Marandus
+    '9,10', // Zainab Camp
+    '13,-1', // Erabenimsun Camp
+  ],
+});
+
+export interface PlacementGroup { name: string; count: number; keys: readonly string[] }
+
+/** "seyda:40,balmora:35,vivecfq:25" -> the groups, in order. A name is a GROUP_PRESETS key. */
+export function parseGroups(spec: string, presets: Readonly<Record<string, readonly string[]>> = GROUP_PRESETS): PlacementGroup[] {
+  const out: PlacementGroup[] = [];
+  for (const part of spec.split(',')) {
+    const m = /^([a-z0-9_]+):(\d+)$/.exec(part.trim());
+    if (!m) throw new Error(`--groups: "${part}" is not name:count (e.g. seyda:40,balmora:35)`);
+    const keys = Object.hasOwn(presets, m[1]!) ? presets[m[1]!] : undefined;
+    if (!keys) throw new Error(`--groups: unknown placement "${m[1]!}" (known: ${Object.keys(presets).join(', ')})`);
+    const count = Number(m[2]);
+    if (count < 1) throw new Error(`--groups: ${m[1]!} needs at least 1 bot`);
+    if (out.some((g) => g.name === m[1])) throw new Error(`--groups: ${m[1]!} is named twice`);
+    out.push({ name: m[1]!, count, keys });
+  }
+  if (!out.length) throw new Error('--groups: no groups');
+  return out;
+}
+
+/** Which group bot i joins, and its index in that group. Interleaved by deficit (bot i goes to
+ *  the group furthest below its share of the first i+1 bots; ties to the earlier group), so every
+ *  prefix of the fleet -- the joins run in batches over a minute -- holds each group in
+ *  proportion, and the totals are exactly the counts. */
+export function assignGroups(groups: PlacementGroup[]): { group: number; groupIndex: number }[] {
+  const n = groups.reduce((a, g) => a + g.count, 0);
+  const taken = groups.map(() => 0);
+  const out: { group: number; groupIndex: number }[] = [];
+  for (let i = 0; i < n; i++) {
+    let best = -1;
+    let bestDeficit = -Infinity;
+    for (let g = 0; g < groups.length; g++) {
+      if (taken[g]! >= groups[g]!.count) continue;
+      const deficit = (groups[g]!.count * (i + 1)) / n - taken[g]!;
+      if (deficit > bestDeficit + 1e-9) { best = g; bestDeficit = deficit; }
+    }
+    out.push({ group: best, groupIndex: taken[best]!++ });
+  }
+  return out;
+}
+
+/** Exterior cells between two keys along the worse axis: under 3 = their 3x3 grids overlap. */
+export function cellDistance(a: string, b: string): number {
+  const [ax, ay] = a.split(',').map(Number) as [number, number];
+  const [bx, by] = b.split(',').map(Number) as [number, number];
+  return Math.max(Math.abs(ax - bx), Math.abs(ay - by));
+}
+
+// ---------------------------------------------------------------- per-slot peer samples
+
+/** One region's (peer slot's) figures from a /metrics scrape. Absent = not reported. */
+export interface RegionSample { simReal?: number; frameP99?: number; held?: number; up?: number }
+
+/** The per-region peer series and the event-loop p99 (ms) of a /metrics text. The soak samples
+ *  these every 10 s so the verdict can judge each slot over time, not only at the end. */
+export function peerRegions(text: string): { regions: Record<string, RegionSample>; loopP99Ms: number } {
+  const regions: Record<string, RegionSample> = {};
+  let loopP99Ms = NaN;
+  const at = (r: string): RegionSample => (regions[r] ??= {});
+  for (const line of text.split('\n')) {
+    if (!line || line.startsWith('#')) continue;
+    const sp = line.lastIndexOf(' ');
+    if (sp < 0) continue;
+    const key = line.slice(0, sp).trim();
+    const v = Number(line.slice(sp + 1));
+    if (!Number.isFinite(v)) continue;
+    if (key === 'omwmp_event_loop_delay_p99_seconds') { loopP99Ms = v * 1000; continue; }
+    const m = /^(omwmp_peer_[a-z_]+)\{(.*)\}$/.exec(key);
+    if (!m) continue;
+    const region = /(?:^|,)region="([^"]*)"/.exec(m[2]!)?.[1];
+    if (region === undefined) continue;
+    if (m[1] === 'omwmp_peer_sim_real_ratio') at(region).simReal = v;
+    else if (m[1] === 'omwmp_peer_held_cells') at(region).held = v;
+    else if (m[1] === 'omwmp_peer_up') at(region).up = v;
+    else if (m[1] === 'omwmp_peer_frame_interval_ms' && /quantile="0\.99"/.test(m[2]!)) at(region).frameP99 = v;
+  }
+  return { regions, loopP99Ms };
+}

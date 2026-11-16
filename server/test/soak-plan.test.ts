@@ -4,7 +4,8 @@
 // assignment, and the cross-character leak detector the quest read-back is judged by.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { detectLeaks, inBatches, isHubBot, liveLeak, mixedShape, parseFraction, questPlan, SOAK_QUEST_IDS } from '../bots/soak-plan';
+import { assignGroups, cellDistance, detectLeaks, GROUP_PRESETS, inBatches, isHubBot, liveLeak, mixedShape, parseFraction, parseGroups,
+  peerRegions, questPlan, SOAK_QUEST_IDS } from '../bots/soak-plan';
 
 const HUB = ['-3,-2', '-2,-2', '-3,-3', '-2,-3'];
 const SPREAD = ['a', 'b', 'c', 'd', 'e'];
@@ -102,4 +103,74 @@ test('inBatches keeps index order and bounds concurrency', async () => {
   }, 2);
   assert.deepEqual(out, [2, 3, 4, 5, 6, 7, 8, 9]);
   assert.ok(peak <= 3);
+});
+
+// ---------------------------------------------------------------- OT3-699: --groups and per-slot samples
+
+test('groups: the spec names presets with counts; typos, duplicates and zero counts are refused', () => {
+  const g = parseGroups('seyda:40,balmora:35,vivecfq:25');
+  assert.deepEqual(g.map((x) => `${x.name}:${x.count}:${x.keys.join(';')}`), ['seyda:40:-2,-9', 'balmora:35:-3,-2', 'vivecfq:25:3,-10']);
+  assert.equal(parseGroups('spread25:40')[0]!.keys.length, 25);
+  assert.throws(() => parseGroups('seyda:40,balmroa:35'), /unknown placement "balmroa"/);
+  assert.throws(() => parseGroups('seyda:40,seyda:2'), /named twice/);
+  assert.throws(() => parseGroups('seyda:0'), /at least 1/);
+  assert.throws(() => parseGroups('seyda=40'), /not name:count/);
+  assert.throws(() => parseGroups('constructor:1'), /unknown placement/);
+});
+
+test('groups: exact totals, every prefix in proportion, stable, group-local round robin', () => {
+  for (const spec of ['seyda:40,balmora:35,vivecfq:25', 'seyda:24,balmora:21,vivecfq:15,spread25:40']) {
+    const g = parseGroups(spec);
+    const a = assignGroups(g);
+    assert.equal(a.length, 100);
+    assert.deepEqual(assignGroups(g), a, 'deterministic');
+    for (let k = 0; k < g.length; k++) {
+      const mine = a.filter((x) => x.group === k);
+      assert.equal(mine.length, g[k]!.count, `${spec}: ${g[k]!.name}`);
+      assert.deepEqual(mine.map((x) => x.groupIndex), [...Array(g[k]!.count).keys()], 'indexes 0..count-1 in join order');
+    }
+    // Any prefix (a join batch boundary) is within one bot of each group's share.
+    for (let n = 1; n <= 100; n++) {
+      for (let k = 0; k < g.length; k++) {
+        const have = a.slice(0, n).filter((x) => x.group === k).length;
+        assert.ok(Math.abs(have - (g[k]!.count * n) / 100) <= 1, `${spec}: prefix ${n}, ${g[k]!.name} has ${have}`);
+      }
+    }
+  }
+  // spread25 with 40 bots: 15 areas get 2, 10 get 1.
+  const g = parseGroups('spread25:40');
+  const per = new Map<string, number>();
+  for (const x of assignGroups(g)) { const k = g[0]!.keys[x.groupIndex % 25]!; per.set(k, (per.get(k) ?? 0) + 1); }
+  assert.equal(per.size, 25);
+  assert.deepEqual([...per.values()].sort(), [...Array(10).fill(1), ...Array(15).fill(2)]);
+});
+
+test('placement presets: real exterior keys, 25 spread areas, every area a separate 3x3 grid from every other and from the towns', () => {
+  const all = Object.values(GROUP_PRESETS).flat();
+  for (const k of all) assert.match(k, /^-?\d+,-?\d+$/);
+  assert.equal(new Set(GROUP_PRESETS['spread25']).size, 25);
+  assert.equal(new Set(all).size, all.length, 'no key twice');
+  for (let i = 0; i < all.length; i++) {
+    for (let j = i + 1; j < all.length; j++) assert.ok(cellDistance(all[i]!, all[j]!) >= 3, `${all[i]!} and ${all[j]!} share grid cells`);
+  }
+  assert.equal(cellDistance('-2,-9', '0,-7'), 2); // Pelagiad would overlap Seyda Neen's grid: why it is not in spread25
+});
+
+test('peer regions: per-slot sim/real, frame p99, held cells, up, and the loop p99 from a scrape', () => {
+  const r = peerRegions([
+    '# HELP omwmp_peer_sim_real_ratio x',
+    'omwmp_peer_sim_real_ratio{region="c0"} 0.97',
+    'omwmp_peer_sim_real_ratio{region="c1"} 0.71',
+    'omwmp_peer_frame_interval_ms{region="c0",quantile="0.5"} 50',
+    'omwmp_peer_frame_interval_ms{region="c0",quantile="0.99"} 88.5',
+    'omwmp_peer_held_cells{region="c0"} 27',
+    'omwmp_peer_up{region="c0"} 1',
+    'omwmp_peer_up{region="c1"} 1',
+    'omwmp_event_loop_delay_p99_seconds 0.034',
+    'omwmp_peer_sim_real_ratio NaN-without-labels 1',
+    'omwmp_sessions_in_world 100',
+  ].join('\n'));
+  assert.deepEqual(r.regions, { c0: { simReal: 0.97, frameP99: 88.5, held: 27, up: 1 }, c1: { simReal: 0.71, up: 1 } });
+  assert.equal(Math.round(r.loopP99Ms), 34);
+  assert.ok(Number.isNaN(peerRegions('').loopP99Ms));
 });

@@ -10,12 +10,13 @@ import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadConfig, type Config } from '../src/config';
-import { getProfile, profileMeta, profileSteps, PROFILES, soakConfig, stepLine, FLEET, ISO_CELLKEYS } from '../bots/soak-profiles';
-import { describeGates, evaluateStep, GATES, gatesFromJson, kindLine, parseGates, readRunInfo, report, type StepInput } from '../bots/soak-verdict';
+import { getProfile, profileMeta, profileSteps, PROFILES, soakConfig, stepLine, FLEET, ISO_CELLKEYS, SPREAD100, TOWNS100 } from '../bots/soak-profiles';
+import { assignGroups, parseGroups } from '../bots/soak-plan';
+import { describeGates, evaluateStep, GATES, gatesFromJson, kindLine, parseGates, readRunInfo, report, SCALE_GATES, type StepInput } from '../bots/soak-verdict';
 
 const SERVER = join(import.meta.dirname, '..');
 const EXAMPLE = join(SERVER, '..', 'deploy', 'config.playtest.example.toml');
@@ -257,6 +258,59 @@ test('profile.json: absent = defaults; present = its thresholds; unreadable is r
   }
 });
 
+// ---------------------------------------------------------------- OT3-699: scale100
+
+test('scale100: hub100, towns100, spread100 at 100 bots, 10 minutes, queueing joins, no isolation step', () => {
+  const steps = profileSteps('scale100');
+  assert.deepEqual(steps.map((x) => `${x.name}:${x.kind}:${x.bots}`), ['hub100:capacity:100', 'towns100:capacity:100', 'spread100:capacity:100']);
+  for (const x of steps) {
+    const a = x.args.join(' ');
+    assert.match(a, /--bots 100 --minutes 10/);
+    assert.match(a, /--admit-retry --no-join-probe$/, `${x.name}: a refused entry queues; no 101st joiner`);
+  }
+  assert.match(steps[0]!.args.join(' '), /^--onecell --cellkey -3,-2 --layout cluster/);
+  assert.equal(steps[1]!.args[1], TOWNS100);
+  assert.equal(steps[2]!.args[1], SPREAD100);
+  // The towns are 40/35/25; the spread keeps that ratio over 60 and puts 40 on 25 separate areas.
+  assert.deepEqual(parseGroups(TOWNS100).map((g) => `${g.name}:${g.count}`), ['seyda:40', 'balmora:35', 'vivecfq:25']);
+  const sp = parseGroups(SPREAD100);
+  assert.deepEqual(sp.map((g) => `${g.name}:${g.count}`), ['seyda:24', 'balmora:21', 'vivecfq:15', 'spread25:40']);
+  assert.equal(sp.filter((g) => g.name !== 'spread25').reduce((a, g) => a + g.count, 0), 60);
+  for (const spec of [TOWNS100, SPREAD100]) assert.equal(assignGroups(parseGroups(spec)).length, 100);
+  assert.deepEqual(profileSteps('scale100', { minutes: 2 }).map((x) => x.args.includes('2')), [true, true, true]);
+  assert.throws(() => profileSteps('scale100', { capacity: false }), /nothing to run/);
+  assert.equal(getProfile('scale100').config, 'playtest');
+});
+
+test('scale100 config: maxPlayers 100 and the valve at 72 cells / 0.8 win over the base and the fleet; the real loader takes it', () => {
+  const base = '[server]\nmaxPlayers = 30\n[simPeer]\nadmitHeldCellsPerPeer = 72\nadmitMinSimReal = 0.9\n[rules]\ndowned = false\n';
+  const c = soakConfig(base, { token: 'tok', overrides: getProfile('scale100').overrides });
+  const cfg = load(c.toml);
+  assert.equal(cfg.server.maxPlayers, 100);
+  assert.equal(cfg.simPeer.admitHeldCellsPerPeer, 72);
+  assert.equal(cfg.simPeer.admitMinSimReal, 0.8);
+  assert.equal(cfg.limits.maxConnsPerIp, FLEET.maxConnsPerIp, 'the fleet keys stay');
+  assert.equal(cfg.login.allowHarnessAuth, true);
+  // Without the profile's keys the fleet cap applies, as before.
+  assert.equal(load(soakConfig(base, { token: 'tok' }).toml).server.maxPlayers, FLEET.maxPlayers);
+  for (const name of Object.keys(PROFILES)) if (name !== 'scale100') assert.equal(getProfile(name).overrides, undefined, name);
+});
+
+test('scale100 meta: profile.json carries the 100-player thresholds and readRunInfo returns them', () => {
+  const m = profileMeta('scale100', { base: '/x/config.toml' });
+  assert.deepEqual(m.scale, { ...SCALE_GATES });
+  assert.equal(profileMeta('playtest', { base: '/x' }).scale, undefined);
+  const out = tmpDir('soakscale-');
+  try {
+    writeFileSync(join(out, 'profile.json'), JSON.stringify(m));
+    assert.deepEqual(readRunInfo(out).scale, { ...SCALE_GATES });
+    writeFileSync(join(out, 'profile.json'), JSON.stringify({ ...m, scale: { ...SCALE_GATES, simRealFloor: 'x' } }));
+    assert.throws(() => readRunInfo(out), /scale\.simRealFloor/);
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
 // ---------------------------------------------------------------- the script's --dry-run
 
 const SCRIPT = join(SERVER, 'bots', 'run-playtest-soak.sh');
@@ -301,4 +355,47 @@ test('run-playtest-soak.sh --dry-run --profile playtest prints the plan and touc
   const gate = run(['--profile', 'playtest', '--gates', 'simRealMin=95']);
   assert.equal(gate.status, 2, gate.stdout + gate.stderr);
   assert.match(gate.stderr, /simRealMin=95 is outside/);
+});
+
+test('run-playtest-soak.sh --dry-run --profile scale100 --cpus 6.5 --cpuset auto: the budget on the container, the bots off it', { skip: noDry, timeout: 120_000 }, () => {
+  const out = join(tmpdir(), `soak-dry100-${process.pid}-does-not-exist`);
+  const run = (args: string[]) => spawnSync('bash', [SCRIPT, '--dry-run', '--image', 'openmw-mp:none', '--out', out, ...args],
+    { encoding: 'utf8', env: { ...process.env, MWDATA_DIR: '', ISO_CELLKEYS: '', OSG_STATS: '0', PHASE_TABLES: '', SOAK_CONTENT: '', SOAK_MEM: '', MIN_FREE_GB: '' } });
+  // The run asks for 6.5; a smaller host (CI) gets a budget it has, the same code path.
+  const CPUS = availableParallelism() >= 7 ? '6.5' : '1.5';
+  const r = run(['--profile', 'scale100', '--cpus', CPUS]);
+  const text = r.stdout + r.stderr;
+  assert.equal(r.status, 0, text);
+  assert.equal(existsSync(out), false, 'a dry run writes nothing');
+  assert.deepEqual([...text.matchAll(/=== step \d\/3: (\w+) \(capacity, (\d+) bots\)/g)].map((m) => `${m[1]!}:${m[2]!}`),
+    ['hub100:100', 'towns100:100', 'spread100:100']);
+  assert.match(text, /thresholds: every peer slot: mean sim\/real >= 0\.9/);
+  assert.match(text, /set by profile scale100 .*\[server\] maxPlayers = 100; \[simPeer\] admitHeldCellsPerPeer = 72, admitMinSimReal = 0\.8/);
+  assert.match(text, new RegExp(`docker create .*--memory 18g --memory-swap 18g --cpus ${CPUS.replace('.', '\\.')} -p`));
+  assert.doesNotMatch(text, /--cpuset-cpus|taskset/, 'no cpuset asked: a CFS quota only');
+  assert.match(text, /--groups seyda:40\\?,balmora:35\\?,vivecfq:25 --layout cluster --bots 100 --minutes 10 --admit-retry --no-join-probe/);
+  // Nonsense budgets stop before anything is planned.
+  for (const bad of [['--cpus', '0'], ['--cpus', 'six'], ['--cpuset', 'auto'], ['--cpus', '1', '--cpuset', '2;3']]) {
+    const b = run(['--profile', 'scale100', ...bad]);
+    assert.equal(b.status, 2, `${bad.join(' ')}: ${b.stdout}${b.stderr}`);
+  }
+  // With a cpuset the container is pinned and the bots run everywhere else (needs the cores and taskset).
+  const need = Math.ceil(Number(CPUS));
+  const sys = '/sys/devices/system/cpu';
+  const cores = existsSync(sys) ? new Set(readdirSync(sys).filter((d) => /^cpu\d+$/.test(d)).flatMap((d) => {
+    const f = join(sys, d, 'topology', 'thread_siblings_list');
+    return existsSync(f) ? [readFileSync(f, 'utf8').trim().split(/[,-]/)[0]!] : [];
+  })).size : 0;
+  if (cores - 2 < need || !has('taskset')) return;
+  const pinned = run(['--profile', 'scale100', '--cpus', CPUS, '--cpuset', 'auto', '--only', 'spread100', '--cluster', '4:1']);
+  const pt = pinned.stdout + pinned.stderr;
+  assert.equal(pinned.status, 0, pt);
+  const set = /--cpuset-cpus ([0-9\\,]+) --cpus /.exec(pt)?.[1]?.replace(/\\/g, '');
+  assert.ok(set, pt);
+  assert.equal(set.split(',').length, need, 'ceil(--cpus) cores');
+  const bots = /taskset -c ([0-9\\,]+) npx tsx bots\/soak\.ts/.exec(pt)?.[1]?.replace(/\\/g, '');
+  assert.ok(bots, pt);
+  for (const c of set.split(',')) assert.ok(!bots.split(',').includes(c), `cpu ${c} is the server's and the bots'`);
+  assert.match(pt, /peers = 4/);
+  assert.match(pt, /=== step 1\/1: spread100/);
 });

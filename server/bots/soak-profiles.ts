@@ -8,8 +8,8 @@
 //   tsx bots/soak-profiles.ts steps  --profile <name> [--capacity|--isolation] [--minutes N]
 //                                    [--iso-bots N] [--iso-minutes N] [--iso-cellkeys K]
 //        one line per step: name|kind|bots|soak.ts args
-//   tsx bots/soak-profiles.ts config --token <t> [--base <config.toml>] [--osg-stats]
-//        the step's config.toml on stdout; what was kept from --base on stderr
+//   tsx bots/soak-profiles.ts config --token <t> [--base <config.toml>] [--osg-stats] [--profile <name>]
+//        the step's config.toml on stdout; what was kept from --base (and what the profile sets) on stderr
 //   tsx bots/soak-profiles.ts meta   --profile <name> [--gates k=v,...] [--base <config.toml>]
 //        the profile.json bots/soak-verdict.ts reads (profile, config, thresholds)
 //   tsx bots/soak-profiles.ts wants  --profile <name>      playtest | minimal (which config it runs with)
@@ -27,7 +27,7 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { parse, stringify } from 'smol-toml';
-import { GATES, parseGates, describeGates, type Gates } from './soak-verdict';
+import { GATES, SCALE_GATES, parseGates, describeGates, describeScaleGates, type Gates, type ScaleGates } from './soak-verdict';
 
 export interface SoakStep {
   name: string;
@@ -59,6 +59,10 @@ export interface SoakProfile {
   capacity: (minutes: number) => SoakStep[];
   /** false: the profile has no iso24 step of its own (its capacity steps are the measurement). Default true. */
   isolation?: boolean;
+  /** Keys set on every step's config AFTER the fleet keys (OT3-699: the live maxPlayers and valve). */
+  overrides?: Record<string, Record<string, unknown>>;
+  /** OT3-699: judge the steps by the 100-player verdict (per-slot sim/real over time, ...). */
+  scale?: ScaleGates;
 }
 
 // The six OT3-209 cells with the most quest-toggled refs (test/phasesim.ts phasedExteriors on the
@@ -73,6 +77,16 @@ const hub = (n: number, m: number, name = `cap${n}_hub`): SoakStep =>
   ({ name, kind: 'capacity', bots: n, args: ['--onecell', '--cellkey', TOWN, '--layout', 'cluster', '--bots', String(n), '--minutes', String(m)] });
 const mixed = (n: number, m: number, name = `cap${n}_mixed`): SoakStep =>
   ({ name, kind: 'capacity', bots: n, args: ['--mixed', '0.5', '--bots', String(n), '--minutes', String(m)] });
+/** OT3-699: bots placed by named groups of real cells (bots/soak-plan.ts GROUP_PRESETS). */
+const groups = (name: string, spec: string, n: number, m: number): SoakStep =>
+  ({ name, kind: 'capacity', bots: n, args: ['--groups', spec, '--layout', 'cluster', '--bots', String(n), '--minutes', String(m)] });
+/** OT3-699: a refused entry queues and redials like the client; no extra joiner past maxPlayers. */
+const QUEUE_ARGS = ['--admit-retry', '--no-join-probe'];
+const queued = (s: SoakStep): SoakStep => ({ ...s, args: [...s.args, ...QUEUE_ARGS] });
+/** OT3-699: the 100-player towns and the realistic spread: 40/35/25 over Seyda Neen, Balmora and
+ *  Vivec's Foreign Quarter, and 60 there in the same proportion plus 40 over 25 separate areas. */
+export const TOWNS100 = 'seyda:40,balmora:35,vivecfq:25';
+export const SPREAD100 = 'seyda:24,balmora:21,vivecfq:15,spread25:40';
 
 export const PROFILES: Record<string, SoakProfile> = {
   // Section 4.3 of the audit: "ten testers in one town" is the unmeasured case. town10 is that;
@@ -131,6 +145,21 @@ export const PROFILES: Record<string, SoakProfile> = {
     gates: GATES,
     isolation: false,
     capacity: (m) => [hub(30, m, 'loss30_town'), spread(30, m, 'loss30_spread')],
+  },
+  // OT3-699 (maintainer: "we want minimum of 100 players"): does the VPS hold 100? The live config
+  // (DECISIONS-V2 rows 9 and 15: maxPlayers 100, the admission valve on at 72 cells / 0.8) on the
+  // playtest tables; run with --cpus 6.5 (the VPS's share) and once more each with --cluster 4:1
+  // and --cluster 5:1. A refused entry queues (--admit-retry); the verdict is SCALE_GATES.
+  scale100: {
+    name: 'scale100',
+    about: 'OT3-699: 100 players, live config (maxPlayers 100, valve 72/0.8): one Balmora cell, three towns 40/35/25, towns + 25 areas',
+    config: 'playtest',
+    minutes: 10,
+    gates: GATES,
+    isolation: false,
+    overrides: { server: { maxPlayers: 100 }, simPeer: { admitHeldCellsPerPeer: 72, admitMinSimReal: 0.8 } },
+    scale: SCALE_GATES,
+    capacity: (m) => [hub(100, m, 'hub100'), groups('towns100', TOWNS100, 100, m), groups('spread100', SPREAD100, 100, m)].map(queued),
   },
   default: {
     name: 'default',
@@ -219,7 +248,7 @@ export interface SoakConfig {
   dropped: string[];
 }
 
-export function soakConfig(base: string | null, o: { token: string; osgStats?: boolean; farActorTick?: number }): SoakConfig {
+export function soakConfig(base: string | null, o: { token: string; osgStats?: boolean; farActorTick?: number; overrides?: SoakProfile['overrides'] }): SoakConfig {
   if (!/^[A-Za-z0-9<>_-]+$/.test(o.token)) throw new Error('the metrics token must be letters, digits, - or _');
   const out: Record<string, Table> = {};
   const kept: string[] = [];
@@ -253,14 +282,19 @@ export function soakConfig(base: string | null, o: { token: string; osgStats?: b
     if (!(o.farActorTick === 0 || (Number.isInteger(o.farActorTick) && o.farActorTick >= 2 && o.farActorTick <= 20))) throw new Error('--far-actor-tick is 0 (off) or 2..20');
     out['simPeer'] = { ...(out['simPeer'] ?? {}), farActorTick: o.farActorTick };
   }
+  // The profile's own keys win over the base and the fleet (OT3-699: maxPlayers 100 is the cap
+  // under test, not the fleet's 256).
+  for (const [t, kv] of Object.entries(o.overrides ?? {})) out[t] = { ...(out[t] ?? {}), ...kv };
   return { toml: stringify(out) + '\n', kept: kept.sort(), dropped: dropped.sort() };
 }
 
 /** What run-playtest-soak.sh writes to <out>/profile.json for the verdict. */
-export function profileMeta(name: string, o: { gates?: string; base?: string } = {}): { profile: string; config: string; base: string | null; gates: Gates } {
+export function profileMeta(name: string, o: { gates?: string; base?: string } = {}):
+  { profile: string; config: string; base: string | null; gates: Gates; scale?: ScaleGates } {
   const p = getProfile(name);
   if (p.config === 'playtest' && !o.base) throw new Error(`profile ${p.name} runs with the playtest config: pass --base <config.toml>`);
-  return { profile: p.name, config: o.base ? 'playtest' : 'minimal', base: o.base ?? null, gates: parseGates(o.gates, p.gates) };
+  return { profile: p.name, config: o.base ? 'playtest' : 'minimal', base: o.base ?? null, gates: parseGates(o.gates, p.gates),
+    ...(p.scale ? { scale: { ...p.scale } } : {}) };
 }
 
 // ---------------------------------------------------------------- CLI
@@ -305,7 +339,8 @@ function cli(argv: string[]): number {
     if (!token) throw new Error('config needs --token');
     const base = vals.get('base');
     const farActorTick = n('far-actor-tick');
-    const c = soakConfig(base ? readFileSync(base, 'utf8') : null, { token, osgStats: flags.has('osg-stats'), ...(farActorTick === undefined ? {} : { farActorTick }) });
+    const overrides = vals.has('profile') ? getProfile(profile).overrides : undefined;
+    const c = soakConfig(base ? readFileSync(base, 'utf8') : null, { token, osgStats: flags.has('osg-stats'), ...(farActorTick === undefined ? {} : { farActorTick }), overrides });
     process.stdout.write(c.toml);
     if (base) {
       console.error(`kept from ${base} (${c.kept.length} keys):`);
@@ -314,12 +349,16 @@ function cli(argv: string[]): number {
     }
     console.error(`set for the fleet: [server] maxPlayers = ${FLEET.maxPlayers}; [login] allowHarnessAuth = true; `
       + `[limits] maxConnsPerIp = ${FLEET.maxConnsPerIp}, loginPerMinPerIp = ${FLEET.loginPerMinPerIp}; [metrics] enabled, a per-run token`);
+    if (overrides) {
+      console.error(`set by profile ${profile} (last, over the base and the fleet): `
+        + Object.entries(overrides).map(([t, kv]) => `[${t}] ${Object.entries(kv).map(([k, v]) => `${k} = ${JSON.stringify(v)}`).join(', ')}`).join('; '));
+    }
     return 0;
   }
   if (cmd === 'meta') {
     const m = profileMeta(profile, { gates: vals.get('gates'), base: vals.get('base') });
     console.log(JSON.stringify(m));
-    console.error(`thresholds: ${describeGates(m.gates)}`);
+    console.error(`thresholds: ${m.scale ? describeScaleGates(m.scale) : describeGates(m.gates)}`);
     return 0;
   }
   throw new Error('usage: soak-profiles.ts steps|config|meta|wants|list [options] (see the file header)');

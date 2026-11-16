@@ -14,6 +14,15 @@
 #   hub        with the playtest config. capacity: hub25 hub50 (one Balmora cell), 10 min each (OT3-443)
 #   default    default settings. capacity: cap15_spread cap30_spread | cap30_hub | cap30_mixed, 5 min each
 #   full       default settings. 25/50/100 bots x spread20 / one cell / mixed, 10 min each (OT3-139; --full is the same)
+#   scale100   OT3-699, WITH THE PLAYTEST CONFIG plus the live cap and valve ([server] maxPlayers 100, [simPeer]
+#              admitHeldCellsPerPeer 72, admitMinSimReal 0.8), 10 min each, no isolation step:
+#                hub100     100 bots in one Balmora cell (avatar cost, relay fan-out, the Node process)
+#                towns100   100 over Seyda Neen / Balmora / Vivec Foreign Quarter, 40/35/25
+#                spread100  24/21/15 in those towns + 40 over 25 separate towns and camps (bots/soak-plan.ts spread25)
+#              A refused entry queues and redials (soak.ts --admit-retry); the verdict judges each peer slot
+#              over the window (soak-verdict.ts SCALE_GATES). Container memory 18g, MIN_FREE_GB 26 by default
+#              (the verdict's 16 GB peer RSS gate decides, not the OOM killer). Run it three times: alone,
+#              --cluster 4:1, --cluster 5:1, each with --cpus 6.5 --cpuset auto (the VPS's share).
 #   Every profile's isolation step is iso24: --isolation, the image's (or PHASE_TABLES') real tables, 24 bots, 5 min.
 #
 # The playtest config: --config <config.toml>, default deploy/config.playtest.example.toml for the
@@ -43,6 +52,14 @@
 # --cluster N[:S] (OT3-308) run the profile's own steps with [simPeer.cluster] on: N peer slots, S warm
 #                spares (default 0), rebalance 60 s / imbalance 2 / cooldown 300 s (the launch candidate).
 #                PIN_CORES pins the peers. Memory cap 6g.
+# --cpus X       (OT3-699) a CPU BUDGET for the whole server container: gateway-less world (Node) AND every sim
+#                peer process (they all run in the one container), docker --cpus X. The bots run on the host,
+#                outside it: they stand in for remote players and never spend the server's budget.
+# --cpuset LIST|auto  (OT3-699) also pin the container to these logical CPUs (docker --cpuset-cpus). auto = one
+#                thread on each of ceil(X) physical cores, skipping the first two cores, so turbo/SMT sharing is
+#                closer to a VPS's dedicated vCPUs. With a cpuset the bots are pinned (taskset) to every other
+#                CPU, the sibling threads of the server's cores excluded, so they never contend with it.
+#                PIN_CORES (peer cpuCores) must then be inside the cpuset.
 #
 # Options:  --minutes N (capacity step length)  --iso-bots N  --iso-minutes N  --port N (127.0.0.1, default 18737)
 #           --gates simRealMin=0.95,peerFrameP99MaxMs=100,loopP99MaxMs=50,bpDropMaxPct=2 (override a threshold)
@@ -68,7 +85,7 @@ SERVER="$(dirname "$HERE")"
 
 NETEM=''
 IMAGE='' OUT='' DRY=0 PROFILE=default DO_CAP=1 DO_ISO=1 BASE_CONFIG='' GATES_SPEC='' STAGE1=0 STAGE2=0
-MINUTES='' ISO_BOTS=24 ISO_MINUTES=5 PORT=18737 ONLY='' CLUSTER=''
+MINUTES='' ISO_BOTS=24 ISO_MINUTES=5 PORT=18737 ONLY='' CLUSTER='' CPUS='' CPUSET=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --image) IMAGE="$2"; shift 2 ;;
@@ -83,13 +100,15 @@ while [ $# -gt 0 ]; do
     --stage2) STAGE2=1; shift ;; # OT3-501
     --only) ONLY="$2"; shift 2 ;; # OT3-308
     --cluster) CLUSTER="$2"; shift 2 ;; # OT3-308
+    --cpus) CPUS="$2"; shift 2 ;; # OT3-699
+    --cpuset) CPUSET="$2"; shift 2 ;; # OT3-699
     --capacity) DO_ISO=0; shift ;;
     --isolation) DO_CAP=0; shift ;;
     --minutes) MINUTES="$2"; shift 2 ;;
     --iso-bots) ISO_BOTS="$2"; shift 2 ;;
     --iso-minutes) ISO_MINUTES="$2"; shift 2 ;;
     --port) PORT="$2"; shift 2 ;;
-    -h|--help) sed -n '4,62p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -h|--help) awk 'NR >= 4 { if (/^set -euo/) exit; print }' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -97,6 +116,14 @@ done
 [ -n "$OUT" ] || { echo "--out <results dir> is required" >&2; exit 2; }
 if [ -n "$CLUSTER" ] && ! [[ "$CLUSTER" =~ ^[0-9]+(:[0-9]+)?$ ]]; then echo "--cluster must look like 3 or 3:1" >&2; exit 2; fi
 if [ -n "$ONLY" ] && ! [[ "$ONLY" =~ ^[a-z0-9_]+(,[a-z0-9_]+)*$ ]]; then echo "--only must look like spread30,town30" >&2; exit 2; fi
+if [ -n "$CPUS" ]; then
+  [[ "$CPUS" =~ ^[0-9]+(\.[0-9]+)?$ ]] && awk -v c="$CPUS" -v n="$(nproc)" 'BEGIN{exit !(c > 0 && c <= n)}' \
+    || { echo "--cpus must be a number of CPUs > 0 and <= $(nproc), e.g. 6.5" >&2; exit 2; }
+fi
+if [ -n "$CPUSET" ]; then
+  if [ "$CPUSET" = auto ]; then [ -n "$CPUS" ] || { echo "--cpuset auto needs --cpus X (it picks ceil(X) cores)" >&2; exit 2; }
+  elif ! [[ "$CPUSET" =~ ^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$ ]]; then echo "--cpuset must be auto or a CPU list like 2-8 or 2,3,4" >&2; exit 2; fi
+fi
 if [ "$DO_CAP" = 0 ] && [ "$DO_ISO" = 0 ]; then echo "--capacity and --isolation exclude each other; pass neither for both" >&2; exit 2; fi
 for n in "$ISO_BOTS" "$ISO_MINUTES" "$PORT" ${MINUTES:+"$MINUTES"}; do
   [[ "$n" =~ ^[0-9]+$ ]] || { echo "not a number: $n" >&2; exit 2; }
@@ -110,6 +137,9 @@ if [ -n "${PHASE_TABLES:-}" ] && [ "$DRY" = 0 ] && [ ! -f "$PHASE_TABLES/phase-r
   echo "PHASE_TABLES=$PHASE_TABLES has no phase-refs.json" >&2; exit 2
 fi
 # --stage1 runs up to 4 region peers + the spare (~0.5 GB each) beside Node.
+# OT3-699 scale100: up to 5 slots + a spare at 100 players; the verdict's peer RSS gate (16 GB) must be what
+# fails a step, not the container's OOM killer.
+if [ "$PROFILE" = scale100 ]; then SOAK_MEM="${SOAK_MEM:-18g}"; MIN_FREE_GB="${MIN_FREE_GB:-26}"; fi
 if [ "$STAGE1" = 1 ] || [ "$STAGE2" = 1 ] || [ -n "$CLUSTER" ]; then SOAK_MEM="${SOAK_MEM:-6g}"; else SOAK_MEM="${SOAK_MEM:-3g}"; fi
 READY_TIMEOUT="${READY_TIMEOUT:-600}"
 if [ -n "$NETEM" ] && ! [[ "$NETEM" =~ ^[a-z0-9\ .%:/-]+$ ]]; then echo "--netem looks wrong: $NETEM" >&2; exit 2; fi
@@ -122,6 +152,44 @@ done
 MIN_FREE_GB="${MIN_FREE_GB:-10}"
 
 say() { echo "[playtest-soak] $*"; }
+
+# ------------------------------------------------------------------ CPU budget (OT3-699)
+expand_cpus() { # "0-3,8" -> one CPU per line
+  tr ',' '\n' <<<"$1" | while IFS=- read -r a b; do [ -n "$a" ] && seq "$a" "${b:-$a}"; done
+}
+siblings_of() { # $1 cpu -> its SMT siblings (itself included), one per line
+  local f="/sys/devices/system/cpu/cpu$1/topology/thread_siblings_list"
+  if [ -r "$f" ]; then expand_cpus "$(cat "$f")"; else echo "$1"; fi
+}
+CPUARGS=() BOT_CPUS=''
+if [ -n "$CPUSET" ]; then
+  if [ "$CPUSET" = auto ]; then
+    NEED="$(awk -v c="$CPUS" 'BEGIN{n = int(c); if (n < c) n++; print n}')"
+    # The lowest thread of each physical core, in core order; skip the first two cores (IRQs, the desktop).
+    mapfile -t CORES < <(for f in /sys/devices/system/cpu/cpu[0-9]*/topology/thread_siblings_list; do l="$(cat "$f")"; echo "${l%%[,-]*}"; done | sort -n | uniq)
+    CORES=("${CORES[@]:2}")
+    # One NUMA node when one has enough of them (a VPS's vCPUs share a socket; the 1950X has two dies).
+    PICK=()
+    for nl in /sys/devices/system/node/node[0-9]*/cpulist; do
+      [ -r "$nl" ] || continue
+      mapfile -t IN < <(expand_cpus "$(cat "$nl")" | grep -xF -f <(printf '%s\n' "${CORES[@]}") | sort -n)
+      if [ "${#IN[@]}" -ge "$NEED" ]; then PICK=("${IN[@]:0:$NEED}"); break; fi
+    done
+    [ "${#PICK[@]}" -eq "$NEED" ] || PICK=("${CORES[@]:0:$NEED}")
+    [ "${#PICK[@]}" -eq "$NEED" ] || { say "--cpuset auto: need $NEED physical cores after the first two, found ${#PICK[@]}"; exit 2; }
+    CPUSET="$(IFS=,; echo "${PICK[*]}")"
+  fi
+  SERVER_THREADS="$(for c in $(expand_cpus "$CPUSET"); do siblings_of "$c"; done | sort -n | uniq)"
+  BOT_CPUS="$(expand_cpus "$(cat /sys/devices/system/cpu/online 2>/dev/null || echo "0-$(($(nproc) - 1))")" | grep -vxF -f <(printf '%s\n' $SERVER_THREADS) | paste -sd, -)"
+  [ -n "$BOT_CPUS" ] || { say "--cpuset $CPUSET leaves no CPU for the bots"; exit 2; }
+  CPUARGS+=(--cpuset-cpus "$CPUSET")
+fi
+[ -n "$CPUS" ] && CPUARGS+=(--cpus "$CPUS")
+TASKSET=()
+if [ -n "$BOT_CPUS" ]; then
+  if command -v taskset >/dev/null; then TASKSET=(taskset -c "$BOT_CPUS")
+  else say "WARNING: no taskset: the bots are not kept off the server's CPUs"; fi
+fi
 
 # ------------------------------------------------------------------ the plan
 # Steps, thresholds and the step config all come from bots/soak-profiles.ts (unit-tested), so the
@@ -218,6 +286,9 @@ META=(--profile "$PROFILE")
 [ -n "$BASE_CONFIG" ] && META+=(--base "$BASE_CONFIG")
 say "profile $PROFILE; config: ${BASE_CONFIG:-defaults (no playtest config)}"
 PROFILE_JSON="$(profiles meta "${META[@]}")" || exit 2 # prints the thresholds line itself
+if [ -n "$CPUS$CPUSET" ]; then
+  say "server container CPU budget: ${CPUS:+--cpus $CPUS }${CPUSET:+--cpuset-cpus $CPUSET}; bots on ${BOT_CPUS:-any CPU (no cpuset: the budget is a CFS quota only)}"
+fi
 # The [simPeer] / [phases] keys a Stage-1 step adds (OT3-500) to the step config $2 (a file, or
 # '-' for stdin -> stdout). Keys go under an existing [simPeer] / [phases] header (TOML refuses a
 # second one), else under a new one; [[simPeer.regions]] go last.
@@ -268,7 +339,8 @@ if [ "$DRY" = 0 ]; then
   mkdir -p "$OUT"
   OUT="$(cd "$OUT" && pwd)"
   printf '%s\n' "$PROFILE_JSON" > "$OUT/profile.json"
-  { echo "image=$IMAGE"; echo "load=$LOAD"; echo "availGb=$AVAIL_GB"; echo "start=$(date -u +%FT%TZ)"; echo "steps=${#STEPS[@]}"; } > "$OUT/preflight.txt"
+  { echo "image=$IMAGE"; echo "load=$LOAD"; echo "availGb=$AVAIL_GB"; echo "start=$(date -u +%FT%TZ)"; echo "steps=${#STEPS[@]}"
+    echo "cpus=$CPUS"; echo "cpuset=$CPUSET"; echo "botCpus=$BOT_CPUS"; echo "mem=$SOAK_MEM"; echo "cluster=$CLUSTER"; } > "$OUT/preflight.txt"
 fi
 
 RUN_ID="$(date +%s)-$$"
@@ -328,7 +400,7 @@ for s in "${STEPS[@]}"; do
   # token, harness auth on (the bots arrive through docker's NAT, not loopback, so password login
   # needs it; the port is published on 127.0.0.1 only). No [server] password: the peer's own is
   # generated in the volume. No phases.soakVariantsPerCell: the bots' own isolation cohorts phase.
-  CFGARGS=(--token "$TOKEN")
+  CFGARGS=(--token "$TOKEN" --profile "$PROFILE") # OT3-699: the profile's own keys (scale100: maxPlayers, valve)
   [ -n "$BASE_CONFIG" ] && CFGARGS+=(--base "$BASE_CONFIG")
   # Stage 1 writes osgStatsFile itself, beside its other [simPeer] keys.
   [ "${OSG_STATS:-0}" = 1 ] && [ -z "$SPROF" ] && CFGARGS+=(--osg-stats)
@@ -357,7 +429,7 @@ for s in "${STEPS[@]}"; do
   # its /metrics directly. Passed as an explicit command, which the entrypoint runs verbatim after
   # its ownership repair and privilege drop; the image's own start is the gateway only (OT3-299).
   # Same program, arguments and heap as the removed "single" mode ran.
-  CUR_C="$C"; run docker create --name "$C" --memory "$SOAK_MEM" --memory-swap "$SOAK_MEM" \
+  CUR_C="$C"; run docker create --name "$C" --memory "$SOAK_MEM" --memory-swap "$SOAK_MEM" "${CPUARGS[@]}" \
     "${ENVARGS[@]}" -p "127.0.0.1:$PORT:8080" \
     -v "$V:/data" -v "$MWDATA_DIR:/data/gamedata:ro" "${PT[@]}" "$IMAGE" \
     sh -c 'exec node --max-old-space-size="${OMW_HEAP_MB:-512}" dist/server.mjs --data /data --port 8080' >/dev/null
@@ -398,7 +470,7 @@ for s in "${STEPS[@]}"; do
   fi
   STARTED="$(date -u +%FT%T.%3NZ)"
   # shellcheck disable=SC2086 # ARGS is a word list by construction (no spaces inside a value)
-  SOAK=(npx tsx bots/soak.ts --attach "$PORT" --metrics-token "$TOKEN" --container "$C" --content "$CONTENT"
+  SOAK=("${TASKSET[@]}" npx tsx bots/soak.ts --attach "$PORT" --metrics-token "$TOKEN" --container "$C" --content "$CONTENT"
         --prefix "${NAME}_${RUN_ID//-/_}_" --json "$DIR/rows.jsonl" $ARGS "${EXTRA[@]}")
   # OT3-501 failover step: kill -9 the second peer process (not Node) part-way through.
   KILLER=''
@@ -430,8 +502,8 @@ for s in "${STEPS[@]}"; do
       done
     fi
     docker logs "$C" > "$DIR/server.log" 2>&1 || true
-    printf '{"step":"%s","kind":"%s","bots":%s,"regions":%s,"exitCode":%s,"startedAt":"%s","endedAt":"%s","netem":"%s","netemApplied":%s,"env":"%s"}\n' \
-      "$NAME" "$KIND" "$BOTS" "$REGIONS" "$RC" "$STARTED" "$ENDED" "${NETEM:+$NETEM}" "$NETEM_OK" "${SOAK_ENV:-}" > "$DIR/meta.json"
+    printf '{"step":"%s","kind":"%s","bots":%s,"regions":%s,"exitCode":%s,"startedAt":"%s","endedAt":"%s","netem":"%s","netemApplied":%s,"env":"%s","cpus":"%s","cpuset":"%s","cluster":"%s"}\n' \
+      "$NAME" "$KIND" "$BOTS" "$REGIONS" "$RC" "$STARTED" "$ENDED" "${NETEM:+$NETEM}" "$NETEM_OK" "${SOAK_ENV:-}" "$CPUS" "$CPUSET" "$CLUSTER" > "$DIR/meta.json"
   else
     echo "+ scrape /metrics -> metrics.after.txt; docker logs -> server.log; write meta.json"
   fi

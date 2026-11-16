@@ -16,6 +16,12 @@
 //   metrics.before.txt   /metrics scraped after the peer was ready, before the bots joined
 //   metrics.after.txt    /metrics scraped after soak.ts exited
 //
+// OT3-699: a profile with `scale` thresholds (scale100, the 100-player soak) is judged per peer SLOT
+// over the measurement window from soak.ts's 10-s {"sample": ...} rows instead of the end-of-step
+// figures: every slot's mean sim/real, the longest stretch under the floor, the worst event-loop
+// p99, the peer RSS total, every bot in the world and moving at the end, and the admission
+// valve's refusals (listed, never a failure by themselves). Each such step gets a one-screen block.
+//
 // MISSING DATA IS A FAIL, never a pass: a NaN frame p99, an absent row, an unreadable scrape or a
 // null isolation counter means the gate could not be judged, and an unjudged gate does not hold.
 
@@ -81,6 +87,115 @@ export function describeGates(g: Gates): string {
   return `peer sim_real_ratio >= ${g.simRealMin}, peer frame p99 < ${g.peerFrameP99MaxMs} ms, node event-loop p99 < ${g.loopP99MaxMs} ms, `
     + `backpressure move drops < ${g.bpDropMaxPct} %, cross-character writes = 0`;
 }
+/** OT3-699: the 100-player verdict (profile scale100). */
+export interface ScaleGates {
+  /** Every peer slot's mean sim/real over the measurement window: at least this. */
+  simRealAvgMin: number;
+  /** ... and no slot under this ... */
+  simRealFloor: number;
+  /** ... for longer than this many seconds in one stretch. */
+  simRealFloorMaxSec: number;
+  /** Node event-loop delay p99, worst 10-s sample of the window: below this. */
+  loopP99MaxMs: number;
+  /** Every sim peer's RSS together, worst sample: below this (the VPS's 22 GB, shared). */
+  peerRssTotalMaxMb: number;
+  /** The bots' own process (one Node, % of a core): at or over this the harness, not the server,
+   *  may be the limit, so the step is not judged. */
+  botCpuMaxPct: number;
+}
+export const SCALE_GATES: ScaleGates = Object.freeze({
+  simRealAvgMin: 0.9,
+  simRealFloor: 0.8,
+  simRealFloorMaxSec: 30,
+  loopP99MaxMs: 100,
+  peerRssTotalMaxMb: 16384,
+  botCpuMaxPct: 90,
+});
+const SCALE_RANGE: Record<keyof ScaleGates, [number, number]> = {
+  simRealAvgMin: [0.01, 2], simRealFloor: [0.01, 2], simRealFloorMaxSec: [0, 3600], loopP99MaxMs: [1, 10000],
+  peerRssTotalMaxMb: [1, 1_000_000], botCpuMaxPct: [1, 10000],
+};
+/** profile.json's `scale`: every field a number in range, or the file is refused. */
+export function scaleGatesFromJson(v: unknown): ScaleGates {
+  if (typeof v !== 'object' || v === null) throw new Error('scale is not an object');
+  const o = v as Record<string, unknown>;
+  const out = {} as ScaleGates;
+  for (const k of Object.keys(SCALE_RANGE) as (keyof ScaleGates)[]) {
+    const x = o[k];
+    const [lo, hi] = SCALE_RANGE[k];
+    if (typeof x !== 'number' || !(x >= lo && x <= hi)) throw new Error(`scale.${k} is missing or outside ${lo}..${hi}`);
+    out[k] = x;
+  }
+  return out;
+}
+export function describeScaleGates(g: ScaleGates): string {
+  return `every peer slot: mean sim/real >= ${g.simRealAvgMin} over the window and never < ${g.simRealFloor} for > ${g.simRealFloorMaxSec} s; `
+    + `node event-loop p99 < ${g.loopP99MaxMs} ms (worst 10-s sample); no peer crash or restart; peer RSS total < ${g.peerRssTotalMaxMb} MB; `
+    + `every bot in the world and moving at the end; bot process CPU < ${g.botCpuMaxPct} %; admission valve refusals listed`;
+}
+
+/** One soak.ts {"sample": ...} row (OT3-699). */
+export interface TimelineSample {
+  s: number;
+  win: boolean;
+  alive?: number;
+  queued?: number;
+  regions: Record<string, { simReal?: number; frameP99?: number; held?: number; up?: number }>;
+  loopP99Ms: number;
+  peerRssMb: number;
+  nodeRssMb?: number;
+  peers?: number;
+}
+export interface SlotStat {
+  region: string;
+  samples: number;
+  avg: number;
+  min: number;
+  /** Longest stretch of consecutive samples under the floor, in seconds (one sample = one interval). */
+  longestBelowSec: number;
+  frameP99Max: number;
+  heldMax: number;
+}
+
+/** The longest stretch of consecutive points under `floor`, in seconds: from the first point under
+ *  it to the last, plus one sample interval (the median spacing; 10 s when it cannot be told). */
+export function longestBelow(points: { s: number; v: number }[], floor: number): number {
+  const p = [...points].sort((a, b) => a.s - b.s);
+  const gaps = p.slice(1).map((x, i) => x.s - p[i]!.s).filter((g) => g > 0).sort((a, b) => a - b);
+  const step = gaps.length ? gaps[Math.floor(gaps.length / 2)]! : 10;
+  let best = 0;
+  let from: number | undefined;
+  let last = 0;
+  for (const x of p) {
+    if (x.v < floor) { from ??= x.s; last = x.s; best = Math.max(best, last - from + step); } else from = undefined;
+  }
+  return best;
+}
+
+/** Per peer slot (region) over the window samples: mean / min sim/real, the longest stretch under
+ *  `floor`, the worst frame p99 and the most cells held. A slot with no sim/real sample is left out. */
+export function slotStats(samples: TimelineSample[], floor: number): SlotStat[] {
+  const win = samples.filter((x) => x.win);
+  const names = [...new Set(win.flatMap((x) => Object.keys(x.regions ?? {})))].sort();
+  const out: SlotStat[] = [];
+  for (const region of names) {
+    const pts = win.flatMap((x) => {
+      const v = x.regions[region]?.simReal;
+      return typeof v === 'number' && Number.isFinite(v) ? [{ s: x.s, v }] : [];
+    });
+    if (!pts.length) continue;
+    const vals = pts.map((x) => x.v);
+    const frames = win.map((x) => x.regions[region]?.frameP99).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+    const held = win.map((x) => x.regions[region]?.held).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+    out.push({
+      region, samples: pts.length, avg: vals.reduce((a, b) => a + b, 0) / vals.length, min: Math.min(...vals),
+      longestBelowSec: longestBelow(pts, floor),
+      frameP99Max: frames.length ? Math.max(...frames) : NaN, heldMax: held.length ? Math.max(...held) : NaN,
+    });
+  }
+  return out;
+}
+
 /** OT3-500: with 2+ regions a region's peer starts (or the spare is promoted) when the bots first
  *  stand in it, inside the step; peer starts and unsimulated-cell warnings in this first window
  *  are reported, not failed. (Not a threshold: --gates does not set it.) */
@@ -110,6 +225,10 @@ export interface StepMeta {
   /** OT3-444: the tc netem spec the step asked for and whether it was applied (absent = none asked). */
   netem?: string;
   netemApplied?: number;
+  /** OT3-699: the server container's CPU budget (docker --cpus / --cpuset-cpus) and --cluster, as run. */
+  cpus?: string;
+  cpuset?: string;
+  cluster?: string;
 }
 
 export interface StepInput {
@@ -133,6 +252,24 @@ export interface StepVerdict {
   cost: { heldCells: number; actors: number; rssMbPerCell: number; cpuPctPerCell: number; cpuPctPerActor: number };
   /** OT3-441: the phase budget's figures for the step; NaN = not read. */
   phase: { cappedPlayers: number; cappedKeys: number; maxPerCell: number; maxDemandPerCell: number };
+  /** OT3-699: the 100-player figures (only when judged with ScaleGates). */
+  scale?: ScaleSummary;
+}
+export interface ScaleSummary {
+  slots: SlotStat[];
+  windowSamples: number;
+  loopMaxMs: number;
+  peerRssMaxMb: number;
+  nodeRssMaxMb: number;
+  peersMax: number;
+  botCpuPct: number;
+  alive: number;
+  inWorld: number;
+  observable: number;
+  seenMoving: number;
+  valve: { cells: number; simReal: number; refusals: number; botsRefused: number; stillQueued: number; longestWaitS: number; log: string[] };
+  /** How the step ran: "1 peer" or "cluster 4:1", and the container's CPU budget. */
+  setup: string;
 }
 
 /** Prometheus text -> series key ("name{labels}") -> value. Null when the text holds no omwmp_ series. */
@@ -182,9 +319,12 @@ const fmt = (v: number, d = 1): string => (Number.isFinite(v) ? v.toFixed(d) : '
 
 // The parameter shadows the module's GATES on purpose: every gate below reads the thresholds
 // this run was started with.
-export function evaluateStep(s: StepInput, GATES: Gates = DEFAULT_GATES): StepVerdict {
+export function evaluateStep(s: StepInput, GATES: Gates = DEFAULT_GATES, scale?: ScaleGates): StepVerdict {
   const checks: Check[] = [];
   const add = (gate: string, ok: boolean, value: string) => checks.push({ gate, ok, value });
+  // Under ScaleGates the end-of-step thresholds below are reported, not judged: the per-slot
+  // timeline checks further down replace them.
+  const gate = (name: string, ok: boolean, value: string) => (scale ? checks.push({ gate: `${name} (info: judged per slot below)`, ok: true, value }) : add(name, ok, value));
   const { meta } = s;
   const regions = Math.max(1, meta.regions ?? 1);
 
@@ -198,11 +338,11 @@ export function evaluateStep(s: StepInput, GATES: Gates = DEFAULT_GATES): StepVe
     row ? `n=${String(row['n'])} alive=${fmt(alive, 0)} of ${meta.bots}` : 'no step row in rows.jsonl');
 
   const simReal = row ? num(row['peerSimReal']) : NaN;
-  add(`peer sim/real >= ${GATES.simRealMin}`, simReal >= GATES.simRealMin, fmt(simReal, 3));
+  gate(`peer sim/real >= ${GATES.simRealMin}`, simReal >= GATES.simRealMin, fmt(simReal, 3));
   const frameP99 = row ? num(row['peerFrameP99']) : NaN;
-  add(`peer frame p99 < ${GATES.peerFrameP99MaxMs} ms`, frameP99 < GATES.peerFrameP99MaxMs, `${fmt(frameP99)} ms`);
+  gate(`peer frame p99 < ${GATES.peerFrameP99MaxMs} ms`, frameP99 < GATES.peerFrameP99MaxMs, `${fmt(frameP99)} ms`);
   const loopP99 = row ? num(row['loopP99Ms']) : NaN;
-  add(`node event-loop p99 < ${GATES.loopP99MaxMs} ms`, loopP99 < GATES.loopP99MaxMs, `${fmt(loopP99)} ms`);
+  gate(`node event-loop p99 < ${GATES.loopP99MaxMs} ms`, loopP99 < GATES.loopP99MaxMs, `${fmt(loopP99)} ms`);
 
   const m0 = parseProm(s.before);
   const m1 = parseProm(s.after);
@@ -219,7 +359,7 @@ export function evaluateStep(s: StepInput, GATES: Gates = DEFAULT_GATES): StepVe
     const bpMove = d('omwmp_backpressure_dropped_total', /kind="move"/);
     const bpActor = d('omwmp_backpressure_dropped_total', /kind="actor"/);
     bpPct = bpMove === 0 ? 0 : frames > 0 ? (bpMove / frames) * 100 : Infinity;
-    add(`backpressure move drops < ${GATES.bpDropMaxPct} %`, bpPct < GATES.bpDropMaxPct,
+    gate(`backpressure move drops < ${GATES.bpDropMaxPct} %`, bpPct < GATES.bpDropMaxPct,
       `${fmt(bpPct, 2)} % (${bpMove} of ${frames} frames; actor drops ${bpActor})`);
     phase.cappedPlayers = d('omwmp_phase_capped_players_total');
     phase.cappedKeys = d('omwmp_phase_capped_total');
@@ -317,6 +457,8 @@ export function evaluateStep(s: StepInput, GATES: Gates = DEFAULT_GATES): StepVe
     }
   }
 
+  const scaleSummary = scale ? judgeScale(s, row, scale, add, m0, m1, inStep, log) : undefined;
+
   const held = row ? num(row['peerHeldCells']) : NaN;
   const actors = row ? num(row['peerActors']) : NaN;
   const rss = row ? num(row['peerRssMb']) : NaN;
@@ -330,7 +472,87 @@ export function evaluateStep(s: StepInput, GATES: Gates = DEFAULT_GATES): StepVe
   return {
     step: meta.step, kind: meta.kind, bots: meta.bots, pass: checks.every((c) => c.ok), checks,
     summary: { simReal, frameP99, loopP99, bpPct, peerRssMb: rss, alive, crossWrites }, cost, phase,
+    ...(scaleSummary ? { scale: scaleSummary } : {}),
   };
+}
+
+/** OT3-699: the per-slot checks of a ScaleGates step; returns the figures for the report. */
+function judgeScale(s: StepInput, row: Record<string, unknown> | undefined, g: ScaleGates,
+  add: (gate: string, ok: boolean, value: string) => void, m0: Map<string, number> | null, m1: Map<string, number> | null,
+  inStep: (l: LogLine) => boolean, log: LogLine[]): ScaleSummary {
+  const samples = s.rows.flatMap((r) => (r['sample'] && typeof r['sample'] === 'object' ? [r['sample'] as TimelineSample] : []));
+  const win = samples.filter((x) => x.win);
+  const slots = slotStats(samples, g.simRealFloor);
+  const list = (f: (x: SlotStat) => string) => slots.map((x) => `${x.region} ${f(x)}`).join('; ');
+  add(`every peer slot: mean sim/real >= ${g.simRealAvgMin} over the window`, slots.length > 0 && slots.every((x) => x.avg >= g.simRealAvgMin),
+    slots.length ? list((x) => `${fmt(x.avg, 3)} (${x.samples} samples)`) : `no per-slot samples (${samples.length} sample rows, ${win.length} in the window)`);
+  add(`no peer slot under sim/real ${g.simRealFloor} for more than ${g.simRealFloorMaxSec} s`,
+    slots.length > 0 && slots.every((x) => x.longestBelowSec <= g.simRealFloorMaxSec),
+    slots.length ? list((x) => `longest ${x.longestBelowSec} s, min ${fmt(x.min, 3)}`) : 'no per-slot samples');
+
+  const winLoop = win.map((x) => x.loopP99Ms).filter(Number.isFinite);
+  const rowLoop = row ? num(row['loopP99MaxMs'] ?? row['loopP99Ms']) : NaN;
+  const loopMax = Math.max(...winLoop, ...(Number.isFinite(rowLoop) ? [rowLoop] : []));
+  add(`node event-loop p99 < ${g.loopP99MaxMs} ms (worst 10-s sample of the window)`, Number.isFinite(loopMax) && loopMax < g.loopP99MaxMs,
+    `${fmt(loopMax)} ms over ${winLoop.length} samples`);
+
+  const rssPts = [...win.map((x) => x.peerRssMb), ...(row ? [num(row['peerRssMb'])] : [])].filter(Number.isFinite);
+  const rssMax = rssPts.length ? Math.max(...rssPts) : NaN;
+  const peersMax = Math.max(0, ...win.map((x) => x.peers ?? 0).filter(Number.isFinite));
+  add(`peer RSS total < ${g.peerRssTotalMaxMb} MB (worst sample)`, rssMax < g.peerRssTotalMaxMb, `${fmt(rssMax, 0)} MB over ${peersMax} peer process(es)`);
+  const nodeRss = [...win.map((x) => x.nodeRssMb ?? NaN), ...(row ? [num(row['nodeRssMb'])] : [])].filter(Number.isFinite);
+
+  const alive = row ? num(row['alive']) : NaN;
+  const inWorld = row ? num(row['inWorld']) : NaN;
+  const observable = row ? num(row['observable']) : NaN;
+  const seenMoving = row ? num(row['seenMoving']) : NaN;
+  const bots = s.meta.bots;
+  add('every bot connected, in the world and moving at the end', alive === bots && inWorld === bots && seenMoving === observable,
+    `alive ${fmt(alive, 0)}/${bots}, in a cell (/status) ${fmt(inWorld, 0)}, poses seen ${fmt(seenMoving, 0)} of ${fmt(observable, 0)} bots sharing a cell`);
+  const botCpu = row ? num(row['botCpuPct']) : NaN;
+  add(`bot process CPU < ${g.botCpuMaxPct} % (else the harness may be the limit)`, botCpu < g.botCpuMaxPct, `${fmt(botCpu, 0)} %`);
+
+  const d = (name: string, labels: RegExp) => (m0 && m1 ? sum(m1, name, labels) - sum(m0, name, labels) : NaN);
+  const a = (row?.['admit'] ?? {}) as Record<string, unknown>;
+  const busy = log.filter((l) => l.event === 'sim.busy_refused' && inStep(l));
+  const valve = {
+    cells: d('omwmp_sim_busy_refused_total', /why="cells"/), simReal: d('omwmp_sim_busy_refused_total', /why="sim_real"/),
+    refusals: num(a['refusals']), botsRefused: num(a['botsRefused']), stillQueued: num(a['stillQueued']), longestWaitS: num(a['longestWaitS']),
+    log: busy.slice(0, 10).map((l) => `${String(l.ts ?? '?').slice(11, 19)} region=${String(l['region'])} why=${String(l['why'])} cell=${String(l['cellKey'])}`
+      + ` loads=${JSON.stringify(l['loads'] ?? null)}`),
+  };
+  if (busy.length > 10) valve.log.push(`... and ${busy.length - 10} more sim.busy_refused lines (logged at most once a minute)`);
+  add('admission valve refusals (info: a refusal is the valve working; a bot still queued fails the bot check above)', true,
+    `server: cells ${fmt(valve.cells, 0)}, sim_real ${fmt(valve.simReal, 0)}; bots: ${fmt(valve.refusals, 0)} refusals of ${fmt(valve.botsRefused, 0)} bots, `
+    + `${fmt(valve.stillQueued, 0)} still queued, longest wait ${fmt(valve.longestWaitS, 0)} s`);
+  return {
+    slots, windowSamples: win.length, loopMaxMs: loopMax, peerRssMaxMb: rssMax, nodeRssMaxMb: nodeRss.length ? Math.max(...nodeRss) : NaN,
+    peersMax, botCpuPct: botCpu, alive, inWorld, observable, seenMoving, valve,
+    setup: `${s.meta.cluster ? `cluster ${s.meta.cluster}` : `${Math.max(1, s.meta.regions ?? 1)} peer region(s)`}, `
+      + `${s.meta.cpus ? `--cpus ${s.meta.cpus}` : 'no CPU cap'}${s.meta.cpuset ? ` on cpus ${s.meta.cpuset}` : ''}`,
+  };
+}
+
+/** OT3-699: the one-screen block of a ScaleGates step. */
+export function scaleBlock(v: StepVerdict, minutes?: number): string[] {
+  const x = v.scale;
+  if (!x) return [];
+  const pad = (t: string, n: number) => t.padEnd(n);
+  const out = [`== ${v.step}: ${v.pass ? 'PASS' : 'FAIL'}  (${v.bots} bots; ${x.setup}; ${x.slots.length} slot(s) reporting${minutes ? `, ${minutes} min` : ''}, ${x.windowSamples} window samples)`];
+  out.push(`   ${pad('slot', 14)}${pad('samples', 9)}${pad('avg s/r', 9)}${pad('min s/r', 9)}${pad('<floor', 9)}${pad('frameP99max', 13)}held max`);
+  for (const sl of x.slots) {
+    out.push(`   ${pad(sl.region, 14)}${pad(String(sl.samples), 9)}${pad(fmt(sl.avg, 3), 9)}${pad(fmt(sl.min, 3), 9)}${pad(`${sl.longestBelowSec} s`, 9)}`
+      + `${pad(`${fmt(sl.frameP99Max)} ms`, 13)}${fmt(sl.heldMax, 0)}`);
+  }
+  if (!x.slots.length) out.push('   (no per-slot samples: was the run attached with --metrics-token?)');
+  out.push(`   node loop p99 max ${fmt(x.loopMaxMs)} ms | peer RSS max ${fmt(x.peerRssMaxMb, 0)} MB (${x.peersMax} procs) | node RSS max ${fmt(x.nodeRssMaxMb, 0)} MB | bot cpu ${fmt(x.botCpuPct, 0)} %`);
+  out.push(`   bots: alive ${fmt(x.alive, 0)}/${v.bots}, in a cell ${fmt(x.inWorld, 0)}, moving ${fmt(x.seenMoving, 0)}/${fmt(x.observable, 0)} observable`);
+  const q = x.valve;
+  out.push(`   valve: server refused cells ${fmt(q.cells, 0)} / sim_real ${fmt(q.simReal, 0)}; bots ${fmt(q.refusals, 0)} refusals over ${fmt(q.botsRefused, 0)} bots, `
+    + `${fmt(q.stillQueued, 0)} still queued, longest wait ${fmt(q.longestWaitS, 0)} s`);
+  for (const l of q.log) out.push(`     ${l}`);
+  for (const c of v.checks.filter((c) => !c.ok)) out.push(`   FAIL ${c.gate}: ${c.value}`);
+  return out;
 }
 
 export function readStepDir(dir: string): StepInput {
@@ -345,7 +567,7 @@ export function readStepDir(dir: string): StepInput {
   return { meta, rows, log: read('server.log') ?? '', before: read('metrics.before.txt'), after: read('metrics.after.txt') };
 }
 
-export interface RunInfo { profile: string; config: string; gates: Gates }
+export interface RunInfo { profile: string; config: string; gates: Gates; scale?: ScaleGates }
 
 /** One line per kind of step: "CAPACITY: PASS (4 of 4 steps)". Null when the run had none. */
 export function kindLine(verdicts: StepVerdict[], kind: StepMeta['kind']): string | null {
@@ -380,8 +602,10 @@ export function report(verdicts: StepVerdict[], run: RunInfo = { profile: 'defau
     lines.push('', `[${v.pass ? 'PASS' : 'FAIL'}] ${v.step} (${v.kind}, ${v.bots} bots)`);
     for (const c of v.checks) lines.push(`  ${c.ok ? 'ok  ' : 'FAIL'} ${c.gate}: ${c.value}`);
   }
+  // OT3-699: one screen per step, last, so the summary is what stays on the terminal.
+  for (const v of verdicts) if (v.scale) lines.push('', ...scaleBlock(v));
   const failed = verdicts.filter((v) => !v.pass).map((v) => v.step);
-  lines.push('', `THRESHOLDS (profile ${run.profile}, ${run.config} config): ${describeGates(run.gates)}`);
+  lines.push('', `THRESHOLDS (profile ${run.profile}, ${run.config} config): ${run.scale ? describeScaleGates(run.scale) : describeGates(run.gates)}`);
   for (const kind of ['capacity', 'isolation'] as const) {
     const l = kindLine(verdicts, kind);
     if (l) lines.push(l);
@@ -399,14 +623,17 @@ export function readRunInfo(out: string): RunInfo {
   let j: Record<string, unknown>;
   try { j = JSON.parse(readFileSync(f, 'utf8')) as Record<string, unknown>; } catch (err) { throw new Error(`${f}: ${(err as Error).message}`); }
   if (typeof j['profile'] !== 'string' || typeof j['config'] !== 'string') throw new Error(`${f}: no profile or config name`);
-  try { return { profile: j['profile'], config: j['config'], gates: gatesFromJson(j['gates']) }; } catch (err) { throw new Error(`${f}: ${(err as Error).message}`); }
+  try {
+    return { profile: j['profile'], config: j['config'], gates: gatesFromJson(j['gates']),
+      ...(j['scale'] !== undefined ? { scale: scaleGatesFromJson(j['scale']) } : {}) };
+  } catch (err) { throw new Error(`${f}: ${(err as Error).message}`); }
 }
 
-export function evaluateDir(out: string, gates: Gates = readRunInfo(out).gates): StepVerdict[] {
+export function evaluateDir(out: string, gates: Gates = readRunInfo(out).gates, scale: ScaleGates | undefined = readRunInfo(out).scale): StepVerdict[] {
   return readdirSync(out).sort()
     .map((d) => join(out, d))
     .filter((d) => statSync(d).isDirectory() && existsSync(join(d, 'meta.json')))
-    .map((d) => evaluateStep(readStepDir(d), gates));
+    .map((d) => evaluateStep(readStepDir(d), gates, scale));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -414,7 +641,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (!out) { console.error('usage: soak-verdict.ts <out-dir>'); process.exit(2); }
   let run: RunInfo;
   try { run = readRunInfo(out); } catch (err) { console.log(`VERDICT: FAIL (${(err as Error).message})`); process.exit(1); }
-  const verdicts = evaluateDir(out, run.gates);
+  const verdicts = evaluateDir(out, run.gates, run.scale);
   console.log(report(verdicts, run));
   // Machine-readable twin of the report (the coordinator's runs read this, not the text).
   try { writeFileSync(join(out, 'verdict.json'), JSON.stringify({ profile: run.profile, config: run.config, gates: run.gates, pass: verdicts.length > 0 && verdicts.every((v) => v.pass), steps: verdicts }, null, 2) + '\n'); } catch { /* read-only dir */ }
