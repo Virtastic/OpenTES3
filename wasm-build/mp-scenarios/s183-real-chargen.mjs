@@ -14,6 +14,7 @@
 //
 // RETAIL DATA REQUIRED: the chargen classes, races and signs are Morrowind.esm's.
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -72,7 +73,15 @@ export default async function run(ctx) {
     ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)');
     return;
   }
-  const a = await ctx.launchClient('newbie', '', { retail: true, newGame: true, joinTimeoutMs: 420_000 });
+  // A PROVISIONAL ID (#mpchar), as the launcher gives every new character (frontdoor
+  // character_provisional, then mpchar=<id>&mpnew=1). It is what tells the SERVER this player
+  // is in creation (conn.chargen_state inChargen=true). Without it the register auto-creates a
+  // slot the server treats as a finished test character (every ?start= scenario relies on
+  // that), and since OT3-278 (3f5c65c4) a finished character's race/sign/head/hair are the
+  // stored ones: the picks below were put back (state.appearance_frozen) and the relog came
+  // back as the template's dark elf with no sign. A launcher-booted player never takes that path.
+  const charId = 'c' + randomBytes(12).toString('hex');
+  const a = await ctx.launchClient('newbie', '', { retail: true, newGame: true, joinTimeoutMs: 420_000, charId });
   await a.dismissTour(15_000); // the first-join tour sits over the canvas and takes every click
   const cell0 = String(await a.eval('window.omw.state.cell||""'));
   ctx.log(`a new game starts in "${cell0}", chargenDone=${await a.eval('window.omw.state.chargenDone')}`);
@@ -82,6 +91,8 @@ export default async function run(ctx) {
   ctx.log('[store] ' + await a.eval('JSON.stringify(window.StreamFS ? { store: StreamFS.stats().store, preMem: StreamFS.stats().preMem } : null)'));
   ctx.log('[bootset] ' + await a.eval('JSON.stringify(window.StreamFS && StreamFS.bootSet ? StreamFS.bootSet() : null)'));
   assert.notEqual(await a.eval('window.omw.state.chargenDone'), '1', 'a fresh slot must start IN character creation');
+  assert.match(ctx.serverLogTail(400), new RegExp(`"conn\\.chargen_state".*"charId":"${charId}","inChargen":true`),
+    'the server must see this slot IN creation, as it does a launcher-booted new character');
   const before = await whoami(a);
   ctx.log(`template: ${JSON.stringify(before)}`);
 
@@ -118,11 +129,13 @@ export default async function run(ctx) {
   await ctx.sleep(4000); // the identity upload and ChargenComplete reach the server
   const log = ctx.serverLogTail(2000);
   ctx.log(`server saw chargen end: ${/chargen/i.test(log)}`);
+  assert.ok(!/state\.appearance_frozen/.test(log), 'choices made IN creation were put back as if creation were over');
 
   // RELOG: the same character, out of chargen.
   a.close();
   await ctx.sleep(3000);
-  const a2 = await ctx.launchClient('newbie', '', { retail: true, joinTimeoutMs: 420_000 });
+  // The launcher boots the slot ChargenComplete wrote (same id, now a real slot, no mpnew).
+  const a2 = await ctx.launchClient('newbie', '', { retail: true, joinTimeoutMs: 420_000, charId });
   await a2.waitFor('window.omw.state.restored === "1"', 60_000, 'rejoin restore applied');
   await ctx.sleep(3000);
   const back = await whoami(a2);

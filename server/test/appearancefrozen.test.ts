@@ -33,3 +33,38 @@ test('a look changed after creation is put back; a vampire spell needs the spell
   await sleep(150);
   assert.equal(looks().at(-1)!['vampireSpell'], 'vampire aundae specials');
 });
+
+// s183 (the real-chargen journey): a character IN creation picks race, class and sign one window
+// at a time, so each new claim is taken; only after ChargenComplete is the look fixed. A slot is in
+// creation when it is booted the launcher's way, under a provisional id.
+test('in creation the race/class/sign picks are taken; after ChargenComplete they are fixed', async (t) => {
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { limits: { maxConnsPerIp: 16, loginPerMinPerIp: 60 } } });
+  t.after(() => server.close());
+  const a = await TestClient.connect(server.port); t.after(() => a.close());
+  a.hello();
+  await a.waitJson('SessionHelloOk');
+  a.register('Newbie', 'hunter22', { characterId: 'c' + 'cd'.repeat(12) }); // provisional = in creation
+  const w = await a.waitJson('SessionWelcome');
+  a.sendJson({ t: 'SessionReady' });
+  await sleep(100);
+  const me = server.roster.get(w['playerId'] as number)!;
+  assert.equal(me.inChargen, true, 'a provisional slot is in creation');
+  const looks = () => a.inbox.events.filter((e) => e.name === 'PlayerAppearance').map((e) => e.value as Record<string, unknown>);
+  const TEMPLATE = { ...LOOK, name: 'Vivia', birthsign: '', class: 'acrobat' };
+  a.sendEvent('PlayerAppearance', TEMPLATE);
+  await sleep(100);
+  const PICKED = { ...TEMPLATE, race: 'argonian', head: 'b_n_argonian_f_head_01', hair: 'b_n_argonian_f_hair01', birthsign: 'elfborn' };
+  a.sendEvent('PlayerAppearance', PICKED);
+  await sleep(100);
+  assert.equal(looks().at(-1)!['race'], 'argonian', 'no pick was put back while in creation');
+  assert.equal(looks().at(-1)!['birthsign'], 'elfborn');
+  a.sendEvent('ChargenComplete', {});
+  await sleep(100);
+  assert.equal(me.inChargen, false);
+  a.sendEvent('PlayerAppearance', { ...PICKED, race: 'breton', birthsign: 'the lady' });
+  await sleep(100);
+  const got = looks().at(-1)!;
+  assert.equal(got['race'], 'argonian', 'the race chosen in creation is the stored one');
+  assert.equal(got['birthsign'], 'elfborn');
+});
