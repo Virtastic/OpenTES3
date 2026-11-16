@@ -88,8 +88,25 @@ export async function walkTo(ctx, c, getTarget, reach = 150, budgetMs = 20_000, 
 // 4 s from 110-146 u short). Refusing short snaps instead left a fight blocked by the room stuck
 // for good (#172 s157: 0 swings). From close by, hop 400 u straight away from the mark first,
 // let the avatar follow, then in: two real jumps.
+// THE WOW MODEL (OT3-300, [limits] clientAuthority, the default): the avatar is PLACED on our
+// accepted poses and the server sends us no self samples (only a refused move's correction), so
+// selfDivergence is never written. Waiting on it cost every snap 15 s (30 with the hop out) and
+// logged "the avatar did NOT follow" for an avatar that had (OT3-518 s120: A spent its 240 s
+// budget on four snaps and timed-out walks, 0 swings). There the hop out is not needed and what
+// can go wrong is OUR teleport (a slow frame, a refused move): wait for our own pose at the spot.
 export async function snapBeside(ctx, c, t, side = 0) {
   const spot = { x: Math.round(t.x + 60 * Math.cos(side)), y: Math.round(t.y + 60 * Math.sin(side)), z: Math.round(t.z + 8) };
+  const wow = String(await c.eval("String(window.omw.state.clientAuthority||'')")) === 'true';
+  if (wow) {
+    await c.cmd(`snapto:${spot.x},${spot.y},${spot.z}`);
+    const atSpot = `(function(){ var p = JSON.parse(window.omw.state.pose||"null"); return !!p && Math.hypot(p.x - (${spot.x}), p.y - (${spot.y})) < 120; })()`;
+    const came = await c.waitFor(atSpot, 15_000, 'the snap landed').then(() => true, () => false);
+    if (!came) {
+      const me = await poseOf(c);
+      ctx.log(`  (the snap did NOT land: our pose ${me ? Math.round(flat(spot, me)) : '?'} u from the spot)`);
+    }
+    return came;
+  }
   const me = await poseOf(c);
   if (me && flat(spot, me) < 300) {
     const away = Math.atan2(me.y - t.y, me.x - t.x);
@@ -117,7 +134,7 @@ export async function snapBeside(ctx, c, t, side = 0) {
 // every time a fighting NPC stepped past reach cost s118 four minutes for ten swings (#158).
 export async function swingUntil(ctx, c, getTarget, done, { reach = 110, closeIn = 300, holdMs = 1500, budgetMs = 180_000, maxSwings = Infinity, side = 0 } = {}) {
   const until = Date.now() + budgetMs;
-  let swings = 0, snaps = 0, near = 0, lastMark = null;
+  let swings = 0, snaps = 0, near = 0, lastMark = null, turn = 0;
   // IN CONTACT IS IN REACH (OT3-278 s120): `reach` is centre to centre, the engine's is to the
   // mark's BOUNDS (combat.cpp getDistanceToBounds). A wide creature's own body holds a player
   // further off than 110 u -- A's mudcrab at the shore stayed 128 u away for 30 close-in steps,
@@ -157,11 +174,14 @@ export async function swingUntil(ctx, c, getTarget, done, { reach = 110, closeIn
         await c.eval(`window.omw.send('face:${Math.round(t.x)},${Math.round(t.y)},${Math.round(t.z + 30)}'); 1`);
         if (++near % 3 === 0) await c.keyHold(W, 300); else await ctx.sleep(400);
         // Squaring up that never gets there is a wall or a counter between: snap in (#172 s157).
-        if (near % 30 === 0) { ctx.log(`  (${Math.round(d)} u off after ${near} close-in steps: snapping beside the mark)`); await snapBeside(ctx, c, t, side); snaps++; contact.best = Infinity; contact.stall = 0; contact.swings = 0; }
+        // ANOTHER SIDE EACH TIME (OT3-518 s120 retry): A's shore mudcrab, snapped beside on the
+        // same side three times, left A 184-253 u off every time -- that spot is water or rock the
+        // snap's onGround trace cannot stand on. A quarter turn round the mark per blocked approach.
+        if (near % 30 === 0) { turn++; ctx.log(`  (${Math.round(d)} u off after ${near} close-in steps: snapping beside the mark, side +${turn}/4 turn)`); await snapBeside(ctx, c, t, side + turn * Math.PI / 2); snaps++; contact.best = Infinity; contact.stall = 0; contact.swings = 0; }
         continue;
       }
-      const w = await walkTo(ctx, c, getTarget, reach - 30, 20_000, side);
-      if (w.snapped) snaps++;
+      const w = await walkTo(ctx, c, getTarget, reach - 30, 20_000, side + turn * Math.PI / 2);
+      if (w.snapped) { snaps++; if (snaps > 1) turn++; }
       continue;
     }
     // CATCH BREATH, as a player does: every swing costs fatigue, and nonstop swinging drained it

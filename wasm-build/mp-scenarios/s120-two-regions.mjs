@@ -69,9 +69,14 @@ export default async function run(ctx) {
     // reach-limited pick fell through to a named NPC every time (#184: eldafire, bounty 40, arrested,
     // twice red). The anchored regex: an unanchored /rat/ matched 'indrele rathryon' (#182).
     const creatureRe = /^(mudcrab|scrib|rat|kwama .*|guar|alit|cliff racer|kagouti|nix-hound|shalk)$/i;
-    const nearestCreature = Object.keys(pa)
+    // ON DRY LAND FIRST (OT3-518): the pick was Seyda Neen's lone mudcrab at the shore, ~3700 u
+    // off, and three runs (2026-11-12, be3e844c twice) left A 150-250 u from it after every snap
+    // and close-in, 0 swings -- the shore beside a creature at the waterline is not ground a snap or
+    // a walk holds. A creature above sea level (z 0) when there is one; the shore one otherwise.
+    const creatures = Object.keys(pa)
       .filter((r) => r !== 'player' && !pa[r].dead && !pa[r].guard && (pa[r].n ?? 1) === 1 && creatureRe.test(r))
-      .sort((r1, r2) => (ma ? Math.hypot(pa[r1].x - ma.x, pa[r1].y - ma.y) - Math.hypot(pa[r2].x - ma.x, pa[r2].y - ma.y) : 0))[0];
+      .sort((r1, r2) => (ma ? Math.hypot(pa[r1].x - ma.x, pa[r1].y - ma.y) - Math.hypot(pa[r2].x - ma.x, pa[r2].y - ma.y) : 0));
+    const nearestCreature = creatures.find((r) => Number(pa[r].z) > 0) ?? creatures[0];
     // ...a duplicated creature record before any NPC (a crime is worse than an ambiguous probe row).
     const dupCreature = Object.keys(pa).filter((r) => !pa[r].dead && !pa[r].guard && creatureRe.test(r))
       .sort((r1, r2) => (ma ? Math.hypot(pa[r1].x - ma.x, pa[r1].y - ma.y) - Math.hypot(pa[r2].x - ma.x, pa[r2].y - ma.y) : 0))[0];
