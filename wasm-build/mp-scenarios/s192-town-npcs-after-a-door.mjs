@@ -11,6 +11,14 @@
 // scripts to unload, come back out. Asserted: the puppet count did not collapse at the door, and
 // no NPC with its own pose stream sits more than 150 u from it for 5 s running.
 //
+// AT A FEW FPS A LAGGING PUPPET IS NOT A FROZEN ONE (OT3-596). A sweep at load ~37 failed this
+// twice on Eldafire (356 u off) while A's frames took 2-4 s: the engine simulates at most 200 ms
+// a frame, so every walking NPC falls behind its poses and is far-gap snapped every few seconds
+// (s190 failed the same sweep the same way). The server relayed every frame of the cell. Below
+// S192_REALTIME_FPS (5) client frames a second, an NPC counts as frozen only when its drawn body
+// also did not move (< 16 u) through those 5 samples -- the #161 fault (no key, AI off) never
+// moves it; a lagging puppet steps or is snapped. At real time the 150 u bar alone stands.
+//
 // RETAIL DATA REQUIRED.
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -30,7 +38,7 @@ const OFF = `(function(){
     var v = parseInt(p.id, 16); return Math.floor(v / 16777216) + ':' + (v % 16777216); }
   for (var rec in pr) { var p = pr[rec]; if (rec === 'player' || !p || p.dead || (p.n || 1) !== 1 || !p.puppet) continue;
     var k = key(p), m = k && tap.last[k]; if (!m || now - m.t > 1000) continue;
-    out[rec] = Math.round(Math.hypot(m.x - p.x, m.y - p.y)); }
+    out[rec] = [Math.round(Math.hypot(m.x - p.x, m.y - p.y)), Math.round(p.x), Math.round(p.y)]; }
   return JSON.stringify(out); })()`;
 
 export default async function run(ctx) {
@@ -59,19 +67,27 @@ export default async function run(ctx) {
   const after = await puppeted();
   ctx.log(`back in ${await cell()}: ${after} puppets (before ${before})`);
 
-  // 12 s of samples: an NPC is frozen if it stays > 150 u from its own pose for 5 s running.
-  const run_ = {};
-  let frozen = [];
+  // 12 s of samples: an NPC is frozen if it stays > 150 u from its own pose for 5 s running (and,
+  // below real time, its drawn body stood still through them).
+  await a.eval('(function(){ window.__s192f = 0; window.__s192t0 = Date.now(); (function f(){ if (window.__s192stop) return; window.__s192f++; requestAnimationFrame(f); })(); return 1; })()');
+  const run_ = {}, path = {}, lag = [];
   for (let i = 0; i < 12; i++) {
     const off = JSON.parse(await a.eval(OFF));
-    for (const [rec, d] of Object.entries(off)) {
-      run_[rec] = d > 150 ? (run_[rec] || 0) + 1 : 0;
-      if (run_[rec] >= 5 && !frozen.includes(rec)) frozen.push(rec);
+    for (const [rec, [d, x, y]] of Object.entries(off)) {
+      if (d > 150) { run_[rec] = (run_[rec] || 0) + 1; (path[rec] ||= []).push([x, y]); } else { run_[rec] = 0; path[rec] = []; }
+      if (run_[rec] >= 5 && !lag.some((l) => l.rec === rec)) {
+        const p = path[rec].slice(-5);
+        lag.push({ rec, d, still: Math.max(...p.map(([px, py]) => Math.hypot(px - p[0][0], py - p[0][1]))) < 16 });
+      }
     }
-    if (i === 0) ctx.log(`tracked NPCs: ${Object.keys(off).length}; offsets ${JSON.stringify(off).slice(0, 300)}`);
+    if (i === 0) ctx.log(`tracked NPCs: ${Object.keys(off).length}; offsets ${JSON.stringify(Object.fromEntries(Object.entries(off).map(([r, v]) => [r, v[0]]))).slice(0, 300)}`);
     await ctx.sleep(1000);
   }
-  ctx.log(`frozen (>150 u from own pose for 5 s): ${frozen.length ? frozen.join(', ') : 'none'}`);
+  const win = JSON.parse(await a.eval('window.__s192stop = 1; JSON.stringify({ f: window.__s192f, s: (Date.now() - window.__s192t0) / 1000 })'));
+  const fps = win.f / win.s, REALTIME_FPS = Number(process.env.S192_REALTIME_FPS ?? 5), realtime = fps >= REALTIME_FPS;
+  const frozen = lag.filter((l) => realtime || l.still).map((l) => l.rec);
+  ctx.log(`client ${fps.toFixed(1)} fps (${realtime ? 'real time' : `< ${REALTIME_FPS}: only a body that did not move counts`}); >150 u for 5 samples: ${lag.length ? lag.map((l) => `${l.rec}${l.still ? ' (still)' : ' (moving)'}`).join(', ') : 'none'}`);
+  ctx.log(`frozen: ${frozen.length ? frozen.join(', ') : 'none'}`);
   assert.ok(after >= Math.floor(before * 0.6), `the puppets collapsed at the door: ${before} -> ${after}`);
   assert.deepEqual(frozen, [], 'NPCs stood still while their own poses arrived');
   assert.deepEqual(a.luaErrors(), [], 'no Lua error');
