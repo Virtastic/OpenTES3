@@ -315,6 +315,8 @@ export class AccountStore {
   // In memory: a gateway restart forgets them and the launcher mints a fresh one.
   private readonly provisional = new Map<string, string>();
   private readonly caseChangedAt = new Map<string, number>(); // OT3-583, in memory: a restart may reset it
+  private readonly provisionalBy = new Map<string, string[]>(); // OT3-586: account -> its ids, oldest first
+  static PROVISIONAL_PER_ACCOUNT = 4;
 
   constructor(dataDir: string) {
     assertV2DataDir(join(dataDir, 'accounts.db'));
@@ -541,9 +543,23 @@ export class AccountStore {
   provisionalCharacterId(accountKey?: string): string {
     const id = `c${randomBytes(12).toString('hex')}`;
     if (accountKey !== undefined) {
+      // OT3-586: an account holds at most PROVISIONAL_PER_ACCOUNT ids; its own oldest goes. A loop
+      // of POST /auth/characters used to evict OTHER players' ids mid-chargen out of the shared map.
+      const mine = this.provisionalBy.get(accountKey) ?? [];
+      while (mine.length >= AccountStore.PROVISIONAL_PER_ACCOUNT) {
+        const old = mine.shift()!;
+        if (this.provisional.get(old) === accountKey) this.provisional.delete(old);
+      }
+      mine.push(id);
+      this.provisionalBy.set(accountKey, mine);
       this.provisional.set(id, accountKey);
       // ponytail: oldest-first eviction at 10k; a player mid-chargen past that re-mints an id.
-      if (this.provisional.size > 10_000) this.provisional.delete(this.provisional.keys().next().value!);
+      if (this.provisional.size > 10_000) {
+        const [oldId, oldAcct] = this.provisional.entries().next().value!;
+        this.provisional.delete(oldId);
+        const l = this.provisionalBy.get(oldAcct)?.filter((x) => x !== oldId);
+        if (l && l.length > 0) this.provisionalBy.set(oldAcct, l); else this.provisionalBy.delete(oldAcct);
+      }
     }
     return id;
   }

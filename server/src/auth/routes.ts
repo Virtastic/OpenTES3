@@ -140,8 +140,13 @@ export function createAuthRoutes(deps: AuthDeps, also?: HttpRoute): HttpRoute {
     if (!oidc.enabled(provider)) return fail(req, res, 'provider_disabled', `provider ${provider} is not enabled`, ip);
     let started;
     try {
-      started = await oidc.start(provider, link, requestOrigin(req)); // OT3-96: per-domain callback
+      started = await oidc.start(provider, link, requestOrigin(req), ip); // OT3-96: per-domain callback; OT3-586: per-address cap
     } catch (err) {
+      // OT3-586: too many round trips in flight from this address: a rate refusal, not an outage.
+      if (err instanceof OidcError && err.code === 'busy') {
+        metrics.rateLimited.inc({ budget: 'login' });
+        return fail(req, res, 'rate', String(err), ip);
+      }
       // Discovery/JWKS reachability problems are the operator's, not the player's.
       log('error', 'auth.start_failed', { provider, error: String(err) });
       return fail(req, res, 'provider_unreachable', String(err), ip);

@@ -111,3 +111,14 @@ test('path traversal in a filename is rejected', async (t) => {
   const r = await call(base, '/locker/authorize-upload', aliceAuth, 'POST', evil);
   assert.equal(r.status, 400);
 });
+
+test('OT3-586: /locker/uploaded and /locker/authorize-upload are rate limited per account', async (t) => {
+  const { base, aliceAuth, sessions } = await boot(t);
+  const post = (path: string, auth: string) => fetch(`${base}${path}`, { method: 'POST', headers: { authorization: auth, 'content-type': 'application/json' }, body: JSON.stringify(FILE) }).then((r) => r.status);
+  const statuses: number[] = [];
+  for (let i = 0; i < 30; i++) statuses.push(await post('/locker/uploaded', aliceAuth));
+  assert.ok(statuses.includes(429), 'thirty re-hashes of a 128 MB blob in a row were all served');
+  assert.ok(statuses.slice(0, 6).every((s) => s !== 429), 'an honest upload of three files is not throttled');
+  assert.equal(await post('/locker/authorize-upload', aliceAuth), 429, 'the same budget covers minting PUTs');
+  assert.notEqual(await post('/locker/uploaded', `Bearer ${sessions.mint('bob')}`), 429, 'another account is unaffected');
+});

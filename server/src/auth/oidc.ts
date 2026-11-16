@@ -106,6 +106,19 @@ const FETCH_TIMEOUT_MS = 10_000;
 const CLOCK_SKEW_SEC = 120;
 const PENDING_TTL_MS = 10 * 60 * 1000; // an authorization round trip that takes >10 min is dead
 const MAX_PENDING = 10_000; // bounded: /auth/start is unauthenticated
+// OT3-586: one address (an IPv6 /64) holds at most this many round trips in flight, so ~200
+// addresses at 5 starts a minute can no longer fill the table for the 10-minute TTL and fail
+// every real sign-in; a full table drops its oldest entry instead of refusing everyone.
+export const MAX_PENDING_PER_ADDR = 16;
+/** OT3-586: the key a start is counted under: the address, or its /64 for IPv6. */
+export function pendingAddrKey(ip: string): string {
+  if (!ip.includes(':') || ip.toLowerCase().startsWith('::ffff:')) return ip;
+  const [l = '', r] = ip.split('%')[0]!.split('::');
+  const left = l === '' ? [] : l.split(':');
+  const right = r === undefined || r === '' ? [] : r.split(':');
+  const groups = r === undefined ? left : [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right];
+  return groups.slice(0, 4).map((h) => (parseInt(h, 16) || 0).toString(16)).join(':') + '::/64';
+}
 
 // A leg of an authorization round trip, held server-side and keyed by `state`. The
 // verifier NEVER leaves this process — that is the entire point of PKCE.
@@ -114,6 +127,7 @@ interface Pending {
   verifier: string;
   nonce: string;
   createdAt: number;
+  addr?: string; // OT3-586: pendingAddrKey of the caller
   linkAccountKey?: string; // set by /auth/link/:provider — bind, do not log in
   linkAccountName?: string;
   // This round trip signs in to the ADMIN DASHBOARD, not the game: the callback mints an
@@ -183,11 +197,12 @@ export class OidcService {
   close(): void {
     clearInterval(this.sweepTimer);
     this.pending.clear();
+    this.perAddr.clear();
   }
 
   private sweep(): void {
     const cutoff = Date.now() - PENDING_TTL_MS;
-    for (const [state, p] of this.pending) if (p.createdAt < cutoff) this.pending.delete(state);
+    for (const [state, p] of this.pending) if (p.createdAt < cutoff) this.drop(state);
   }
 
   providerConfig(id: ProviderId): AuthProviderConfig {
@@ -256,11 +271,21 @@ export class OidcService {
   // caller sets the cookie; the callback requires BOTH the server-side entry and a
   // matching cookie, so a pasted callback URL cannot log the victim into the attacker's
   // account (login CSRF).
-  async start(id: ProviderId, link?: { accountKey: string; accountName: string }, origin = ''): Promise<{ url: string; state: string }> {
+  async start(id: ProviderId, link?: { accountKey: string; accountName: string }, origin = '', ip?: string): Promise<{ url: string; state: string }> {
     if (!this.enabled(id)) throw new OidcError('disabled', `provider ${id} is not enabled`);
+    const addr = ip === undefined ? undefined : pendingAddrKey(ip);
+    if (addr !== undefined && (this.perAddr.get(addr) ?? 0) >= MAX_PENDING_PER_ADDR) {
+      this.sweep();
+      if ((this.perAddr.get(addr) ?? 0) >= MAX_PENDING_PER_ADDR) throw new OidcError('busy', 'too many authorization requests from this address');
+    }
     if (this.pending.size >= MAX_PENDING) {
       this.sweep();
-      if (this.pending.size >= MAX_PENDING) throw new OidcError('busy', 'too many authorization requests in flight');
+      // The oldest round trip goes (a Map iterates in insertion order), never everyone's next one.
+      while (this.pending.size >= MAX_PENDING) {
+        const oldest = this.pending.keys().next();
+        if (oldest.done) break;
+        this.drop(oldest.value);
+      }
     }
     const p = this.cfg[id];
     const ep = await this.endpoints(id);
@@ -275,6 +300,7 @@ export class OidcService {
       verifier,
       nonce,
       createdAt: Date.now(),
+      ...(addr !== undefined ? { addr } : {}),
       ...(link ? { linkAccountKey: link.accountKey, linkAccountName: link.accountName } : {}),
     });
     const url = new URL(ep.authorizeUrl);
@@ -295,7 +321,20 @@ export class OidcService {
     // Discord account is about to be bound, never silently take whoever is signed into
     // Discord in this browser (a shared machine, a second Discord account).
     if (id === 'discord' && !link) url.searchParams.set('prompt', 'none');
+    if (addr !== undefined) this.perAddr.set(addr, (this.perAddr.get(addr) ?? 0) + 1);
     return { url: url.toString(), state };
+  }
+
+  private readonly perAddr = new Map<string, number>();
+  /** Forget one pending round trip (and its address's count). */
+  private drop(state: string): void {
+    const p = this.pending.get(state);
+    if (!p) return;
+    this.pending.delete(state);
+    if (p.addr !== undefined) {
+      const n = (this.perAddr.get(p.addr) ?? 1) - 1;
+      if (n > 0) this.perAddr.set(p.addr, n); else this.perAddr.delete(p.addr);
+    }
   }
 
   // ---------------------------------------------------------------- callback
@@ -309,7 +348,7 @@ export class OidcService {
   private claim(state: string, cookieState: string): Pending {
     const p = this.pending.get(state);
     if (!p) throw new OidcError('state', 'unknown or expired state');
-    this.pending.delete(state);
+    this.drop(state);
     if (Date.now() - p.createdAt > PENDING_TTL_MS) throw new OidcError('state', 'authorization request expired');
     if (!safeEqual(state, cookieState)) throw new OidcError('state', 'state does not match the browser cookie');
     return p;

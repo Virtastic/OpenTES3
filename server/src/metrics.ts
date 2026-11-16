@@ -747,6 +747,8 @@ export const metrics = {
   serverCrashes: reg(new Counter('omwmp_server_crashes_total', 'Process-level crashes caught by the last-gasp handler.', ['kind'])),
   accountsCreated: reg(new Counter('omwmp_accounts_created_total', 'Accounts created (password and SSO).', [])),
   clientErrors: reg(new Counter('omwmp_client_errors_total', 'Error-level lines the page and engine posted to /clientlog.', [])),
+  // OT3-586: /clientlog lines past the per-address or whole-endpoint byte budget (not logged).
+  clientLogDropped: reg(new Counter('omwmp_client_log_dropped_total', '/clientlog lines dropped by the byte budget.', [])),
   // OT3-278: other players' puppets on a client vs their newest received pose (drift.lua), one
   // observation per client 10 s window and quantile; delay = the interpolation delay in use.
   puppetDrift: reg(new Histogram('omwmp_client_puppet_drift_units', 'Per-client 10 s window: units between a drawn player puppet and its newest received pose (q = p50|p95|max).', ['q'], [4, 8, 16, 32, 64, 128, 256, 512, 1024])),

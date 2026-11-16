@@ -20,6 +20,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Locker, LockerFile } from './locker';
 import { clientIp, corsOrigin, isSecureRequest, json, readCookie, readJsonBody, setCookie } from '../net/http';
 import { log } from '../log';
+import { IpRateLimiter } from '../net/ratelimit';
 
 interface LockerSessions {
   resolve(token: string): string | undefined; // token -> accountKey
@@ -82,6 +83,10 @@ function parseFile(v: unknown): LockerFile | undefined {
 }
 
 export function lockerRoutes(deps: LockerRouteDeps) {
+  // OT3-586: each /locker/uploaded re-reads and hashes up to 128 MB of the account's own blob,
+  // and /locker/authorize-upload mints a fresh 128 MB PUT: per ACCOUNT, an honest upload of the
+  // three ESMs needs a handful of each.
+  const uploadLimiter = new IpRateLimiter(10, 12);
   return async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> => {
     if (!url.pathname.startsWith('/locker/')) return false;
     // The game page is served from a different origin than the server, so the locker is a
@@ -113,6 +118,12 @@ export function lockerRoutes(deps: LockerRouteDeps) {
         if (files.some((f) => f === undefined)) { json(res, 400, { error: 'bad_files' }); return true; }
         const att = await deps.locker.attest(accountKey, files as LockerFile[], clientIp(req));
         json(res, 200, { ok: true, statement: att.statement, at: att.at });
+        return true;
+      }
+
+      if (req.method === 'POST' && (url.pathname === '/locker/uploaded' || url.pathname === '/locker/authorize-upload')
+          && !uploadLimiter.allow(accountKey)) {
+        json(res, 429, { error: 'slow_down' });
         return true;
       }
 

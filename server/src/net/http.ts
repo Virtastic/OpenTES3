@@ -405,13 +405,40 @@ export function sendJson(res: ServerResponse, code: number, value: unknown): voi
 
 // Bounds for /clientlog. Generous enough for a real burst of engine warnings on a bad boot,
 // small enough that the endpoint cannot be used as storage or a flood vector.
-const MAX_CLIENT_LOG_BYTES = 256 * 1024;
+const MAX_CLIENT_LOG_BYTES = 64 * 1024; // OT3-586: was 256 KiB a request
 const MAX_CLIENT_LOG_LINES = 500;
 const MAX_CLIENT_LOG_LINE = 2000;
 // Per-IP budget: a token bucket refilling at ~1 batch/sec with a burst of 20. A client shipping
 // on a 5 s timer never notices; something looping does.
 const CLIENT_LOG_BURST = 20;
 const clientLogBuckets = new Map<string, { tokens: number; at: number }>();
+// OT3-586: what reaches the log, in bytes: 20 requests of 256 KiB a second per address was
+// ~256 KB/s per IP into stdout and the log file. Per address 4 KiB/s (burst 64 KiB), and the
+// whole endpoint 64 KiB/s (burst 1 MiB); lines past either are counted, not logged.
+const CLIENT_LOG_IP_BPS = 4 * 1024, CLIENT_LOG_IP_BURST = 64 * 1024;
+const CLIENT_LOG_ALL_BPS = 64 * 1024, CLIENT_LOG_ALL_BURST = 1024 * 1024;
+const clientLogBytes = new Map<string, { tokens: number; at: number }>();
+const clientLogAll = { tokens: CLIENT_LOG_ALL_BURST, at: Date.now() };
+function takeBytes(b: { tokens: number; at: number }, rate: number, burst: number, n: number, now: number): boolean {
+  b.tokens = Math.min(burst, b.tokens + Math.max(0, now - b.at) / 1000 * rate);
+  b.at = Math.max(b.at, now);
+  if (b.tokens < n) return false;
+  b.tokens -= n;
+  return true;
+}
+/** OT3-586: may `n` more bytes from `ip` be logged? Exported for the test. */
+export function clientLogBytesAllowed(ip: string, n: number, now = Date.now()): boolean {
+  let b = clientLogBytes.get(ip);
+  if (!b) {
+    if (clientLogBytes.size >= 4096) for (const [k, v] of clientLogBytes) if (now - v.at > 60_000) clientLogBytes.delete(k);
+    b = { tokens: CLIENT_LOG_IP_BURST, at: now };
+    clientLogBytes.set(ip, b);
+  }
+  // The address first: one sender out of budget must not spend the shared one.
+  if (!takeBytes(b, CLIENT_LOG_IP_BPS, CLIENT_LOG_IP_BURST, n, now)) return false;
+  if (!takeBytes(clientLogAll, CLIENT_LOG_ALL_BPS, CLIENT_LOG_ALL_BURST, n, now)) { b.tokens += n; return false; }
+  return true;
+}
 
 function clientLogAllowed(ip: string): boolean {
   const now = Date.now();
@@ -490,6 +517,7 @@ export function clientLogRoute(req: IncomingMessage, res: ServerResponse, path: 
           : /\bwarn/i.test(text) ? 'warn' : 'info';
         if (level === 'error') metrics.clientErrors.inc();
         observePuppetDrift(text); // OT3-278
+        if (!clientLogBytesAllowed(ip, text.length + session.length + 64)) { metrics.clientLogDropped.inc(); continue; } // OT3-586
         log(level, 'client.log', { ip, session, text });
       }
       res.writeHead(204);

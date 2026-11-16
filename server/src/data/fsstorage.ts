@@ -18,7 +18,7 @@
 // front door and every world process must verify each other's URLs.
 
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, statfsSync, writeFileSync } from 'node:fs';
 import { rm, mkdir, rename, stat } from 'node:fs/promises';
 import { join, resolve, sep, dirname } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -34,6 +34,40 @@ export class FsStorage {
     private readonly secret: Buffer,
   ) {
     mkdirSync(root, { recursive: true });
+  }
+
+  // OT3-586: WHAT UPLOADS MAY HOLD OF THE DISK AT ONCE. A presigned PUT may carry up to its
+  // signed size (128 MB for game data) and is good for an hour, and every writer streams to its
+  // own temp file, so N parallel PUTs of one URL needed N x 128 MB of a shared VPS's disk.
+  // Each PUT now reserves its signed cap: refused (503) while the reservations would pass
+  // maxInflightBytes or leave less than minFreeBytes free, and (409) past maxPutsPerKey
+  // writers of one key (a retrying mirror or a second tab still fits).
+  maxInflightBytes = 1024 * 1024 * 1024;
+  minFreeBytes = 1024 * 1024 * 1024;
+  maxPutsPerKey = 8;
+  private inflightBytes = 0;
+  private readonly inflightPerKey = new Map<string, number>();
+  /** Free bytes on the storage volume (statfs); undefined when it cannot be read. */
+  freeBytes(): number | undefined {
+    try { const s = statfsSync(this.root); return s.bavail * s.bsize; } catch { return undefined; }
+  }
+  /** Reserve a PUT's cap; a release function, or why it is refused. */
+  reservePut(key: string, cap: number): (() => void) | 409 | 503 {
+    const n = this.inflightPerKey.get(key) ?? 0;
+    if (n >= this.maxPutsPerKey) return 409;
+    if (this.inflightBytes + cap > this.maxInflightBytes) return 503;
+    const free = this.freeBytes();
+    if (free !== undefined && free - this.inflightBytes - cap < this.minFreeBytes) return 503;
+    this.inflightBytes += cap;
+    this.inflightPerKey.set(key, n + 1);
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      this.inflightBytes -= cap;
+      const m = (this.inflightPerKey.get(key) ?? 1) - 1;
+      if (m > 0) this.inflightPerKey.set(key, m); else this.inflightPerKey.delete(key);
+    };
   }
 
   // The ONE place a key becomes a path. On S3 a key is an opaque string; here it is a real
@@ -237,7 +271,13 @@ export function blobRoutes(storage: FsStorage | undefined): HttpRoute {
     if (req.method === 'PUT') {
       const cap = storage.verify(token, 'PUT', key);
       if (cap === undefined) { res.writeHead(403); res.end(); return true; }
-      await putBlob(req, res, path, cap);
+      const release = storage.reservePut(key, cap); // OT3-586
+      if (typeof release === 'number') {
+        log('warn', 'blob.put_refused', { key, cap, status: release });
+        res.writeHead(release, { 'retry-after': '30' }); res.end();
+        return true;
+      }
+      try { await putBlob(req, res, path, cap); } finally { release(); }
       return true;
     }
     if (req.method === 'GET' || req.method === 'HEAD') {
