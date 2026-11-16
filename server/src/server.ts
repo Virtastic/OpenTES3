@@ -48,7 +48,7 @@ import { WorldState } from './core/worldstate';
 import { Combat } from './core/combat';
 import { Quests, presentForCredit } from './core/quests';
 import { KillEffects } from './core/killeffects';
-import { Social, socialTuning } from './core/social';
+import { Social, socialTuning, loadWireSecret } from './core/social';
 import { CombatLinger } from './core/combatlinger';
 import { PeerQuarantine } from './core/peerquarantine';
 import { PeerGuard } from './core/peerguard';
@@ -1388,6 +1388,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     store: socialStore,
     roster,
     worldId: worldId ?? 'default',
+    wireSecret: loadWireSecret(sharedDir), // OT3-536: wire ids survive a restart
     // The USERNAME is the public handle (accounts.ts: "shown everywhere in-game — nametags,
     // chat, friends, admin views"). account.name is the LOGIN IDENTIFIER, and for an SSO
     // account it is the provider's name claim, i.e. the person's real name. Every social

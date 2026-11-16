@@ -13,6 +13,8 @@ import { SocialStore, type AccountKey, type PresenceRow } from './socialstore';
 import type { LValue, LTable, JsLike } from '../proto/lser';
 import { log } from '../log';
 import { createHmac, randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { MENTOR_MIN_LEVEL, NOVICE_MAX_LEVEL, noviceEligible } from './chat';
 import { isChargenCell, parseExterior, cellsVisible } from './movement';
 
@@ -165,11 +167,35 @@ interface SocialDeps {
    *  travel fare. false = they cannot cover it (nothing taken). Absent = the client pays (old). */
   chargeGold?(player: Player, gold: number, reason: string): boolean;
   // A4/3.8: file a report into the moderation queue (the same store /report writes).
+  /** OT3-536: the secret wireId hashes under. Pass loadWireSecret(sharedDir) so an account's
+   *  wire id survives a restart and agrees between worlds. Absent = a per-process secret. */
+  wireSecret?: Buffer;
   report?(doc: {
     reporter: { id: number; account: string; name: string };
     target: { id: number | null; account: string | null; name: string; cellKey: string | null };
     reason: string;
   }): Promise<unknown>;
+}
+
+/** OT3-536: the wire-id secret, kept in `dir` (the shared dir every world of this server reads)
+ *  as `social-wire-secret`, 0600, minted on first use like gateway-token and peer-password.
+ *  An unreadable or unwritable dir falls back to a per-process secret (ids then change on a
+ *  restart, the old behaviour) rather than failing the boot. */
+export function loadWireSecret(dir: string): Buffer {
+  const path = join(dir, 'social-wire-secret');
+  try {
+    if (existsSync(path)) {
+      const b = Buffer.from(readFileSync(path, 'utf8').trim(), 'base64url');
+      if (b.length >= 32) return b;
+    }
+    mkdirSync(dir, { recursive: true });
+    const minted = randomBytes(32);
+    writeFileSync(path, minted.toString('base64url'), { mode: 0o600 });
+    return minted;
+  } catch (e) {
+    log('warn', 'social.wire_secret_unpersisted', { error: String(e) });
+    return randomBytes(32);
+  }
 }
 
 export class Social {
@@ -190,6 +216,7 @@ export class Social {
   constructor(deps: SocialDeps, tuning: SocialTuning = socialTuning) {
     this.d = deps;
     this.tuning = tuning;
+    this.wireSecret = deps.wireSecret ?? randomBytes(32);
   }
 
   // OT3-278: WHAT ANOTHER CLIENT IS TOLD AN ACCOUNT IS. The account key is the login identifier
@@ -199,7 +226,12 @@ export class Social {
   // process (a heartbeat snapshot matches the last one) and means nothing outside it. Inbound
   // `acct` fields are mapped back (acctIn); a raw key is still accepted, as before, for older
   // clients and the harness. Staff tools read accounts server-side and are unaffected.
-  private readonly wireSecret = randomBytes(32);
+  // OT3-536: the secret is read from the shared data dir (loadWireSecret), not minted per
+  // process: with a per-process secret every deploy, restart or crash gave every account a new
+  // id, so the party leader, member and friend rows and the invites a client held from before
+  // it no longer matched anything (s426: 'the party leader changed across the deploy' with no
+  // handover), and two layer worlds named one account differently.
+  private readonly wireSecret: Buffer;
   private readonly fromWire = new Map<string, AccountKey>();
   wireId(acct: AccountKey): string {
     if (acct === '') return '';
