@@ -19,6 +19,14 @@
 //      knows A fought it from A's relayed hits (combat.ts actorHit) / the rat's combat target.
 // CONSERVATIVE: whether B's engine reports anything at all depends on the dead rat's script on
 // B's puppet; a run where B reported nothing is logged as "not reproduced", not failed.
+// THE RATS EXIST ONLY FROM EB_PEST 20 (sweep 2026-11-16: "A puppets the Underworks" timed out
+// for 300 s). eb_pestScript Disables each rat while GetJournalIndex EB_Pest < 20, and the 10 rats
+// are the cell's only actors, so a fresh character's Underworks (and its phase on the peer: the
+// cell is phased on eb_pest:20) held nothing to puppet. Both characters are put on EB_Pest 20
+// first, so they share one phase and B sees A's kill. ?start= lands at the exterior grate's
+// destination, (2061,688,-123), UNDER the cell's water (level 0): both avatars drowned on the
+// peer every ~16 s and the settlement respawn put them back in the same water. They are snapped
+// onto the walkway at the south-west trapdoor's landing (1744,1168,96), beside three rats.
 // RETAIL DATA + the managed sim peer required. Unrun at commit time.
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL, STEP, hitUntil, realTables, srvEvents, waitSrv } from './_phase.mjs';
@@ -29,6 +37,10 @@ export const serverEnv = () => { const d = realTables(); return d ? { OMW_PHASE_
 const CELL = 'Vivec, Telvanni Underworks';
 const RAT = 'rat_telvanni_unique';
 const GLOBAL = 'ratskilled';
+const QUEST = 'eb_pest', RATS_FROM = 20; // eb_pestScript: Enable from GetJournalIndex EB_Pest >= 20
+const WALKWAY = '1744,1168,96'; // the Canalworks trapdoor's landing, above the water
+const stageExpr = (stage) =>
+  `Object.entries(JSON.parse(window.omw.state.journalEngine||"{}")).some(([k,v])=>k.toLowerCase()===${JSON.stringify(QUEST)}&&v>=${stage})`;
 const kills = (ctx) => srvEvents(ctx, 'world.kill').filter((k) => String(k.refId).toLowerCase() === RAT);
 // "<record>=<n>": the character's own tally for the last record it was told about (s198).
 const tallyOf = async (c) => {
@@ -43,7 +55,13 @@ export default async function run(ctx) {
   const a = await ctx.launchClient('ob-a', '', boot);
   const b = await ctx.launchClient('ob-b', '', boot);
   for (const c of [a, b]) {
-    await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, `${c.name} puppets the Underworks (the managed peer anchors it)`);
+    await c.waitFor('window.omw.state.journalSynced === "true"', 300_000, `${c.name} synced`);
+    await c.cmd(`snapto:${WALKWAY}`); // out of the water before the first breath runs out
+    await c.cmd(`quest:${QUEST}:${RATS_FROM}`);
+  }
+  for (const c of [a, b]) await c.waitFor(stageExpr(RATS_FROM), STEP, `${c.name} on ${QUEST} ${RATS_FROM} (the rats are enabled for it)`);
+  for (const c of [a, b]) {
+    await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 120_000, `${c.name} puppets the Underworks rats (the managed peer anchors it)`);
   }
   await a.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(RAT)}]`, 60_000, `A sees a ${RAT}`);
   await b.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(RAT)}]`, 60_000, `B sees a ${RAT}`);
