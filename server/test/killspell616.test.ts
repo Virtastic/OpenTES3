@@ -8,12 +8,12 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startServer } from '../src/server';
 import { metrics } from '../src/metrics';
 import { TestClient, tmpDataDir } from './helpers';
+import { tmpDir } from './tmpdirs';
 
 const PEER_PASS = 'peer-secret-1';
 const REF = { __refnum: { index: 42, contentFile: 0 } };
@@ -25,7 +25,7 @@ const EXACT = { corprusonpc: { run: 'client', attachedTo: [GARES], analysis: { o
 const COARSE = { corprusonpc: { run: 'client', attachedTo: [GARES], analysis: { onDeath: true, readsPlayer: ['journal', 'player-ref'], refWrites: ['addspell'] } } };
 
 async function scene(t: { after(fn: () => unknown): void }, mode: 'observe' | 'enforce', table: object = EXACT) {
-  const dir = mkdtempSync(join(tmpdir(), 'pt-'));
+  const dir = tmpDir('pt-');
   writeFileSync(join(dir, 'script-classes.json'), JSON.stringify(table));
   const prev = process.env.OMW_PHASE_TABLES;
   process.env.OMW_PHASE_TABLES = dir;

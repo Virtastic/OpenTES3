@@ -8,12 +8,12 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, rmSync, statSync, writeFileSync, mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { startServer } from '../src/server';
 import { tmpDataDir } from './helpers';
+import { tmpDir } from './tmpdirs';
 import { AccountStore } from '../src/core/accounts';
 import { AdminSessionStore } from '../src/auth/identities';
 import { IpRateLimiter } from '../src/net/ratelimit';
@@ -464,7 +464,7 @@ test('HTTP: [admin] requireTotp refuses an account with no second factor, and ca
 // ---------------------------------------------------------------------------------------
 
 test('configcheck admin.totp: WARN for production while an owner has no TOTP; the flag alone is INFO', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'omw-totp-cc-'));
+  const dir = tmpDir('omw-totp-cc-');
   const cfg = loadConfig(dir);
   assert.equal(cfg.admin.requireTotp, false, 'the default must not lock the first deploy out');
   const sev = (profile: 'playtest' | 'production', requireTotp: boolean, adminTotp?: { owners: number; unenrolled: number }): string[] =>
