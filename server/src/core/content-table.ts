@@ -416,6 +416,17 @@ export class ContentTable {
     const lower: Record<string, Record<string, unknown>> = {};
     for (const [cell, refs] of Object.entries(remapTableKeys(table, this.scanIdxMap) ?? {})) lower[cell.toLowerCase()] = refs;
     this.refPositions = lower;
+    // OT3-585: a scan that records the Organic/Respawn flag marks those refs [x, y, z, 1]; a table
+    // with no mark at all predates it (vanilla has thousands of plants) and says nothing.
+    this.organicKnown = Object.values(lower).some((refs) => Object.values(refs).some((p) => Array.isArray(p) && p[3] === 1));
+  }
+  private organicKnown = false;
+  /** OT3-585: is this ref an organic or respawning container (it refills per character)? undefined
+   *  = the table cannot say; false for any ref it does not mark, net objects included. */
+  refOrganic(cellKey: string, refKey: string): boolean | undefined {
+    if (!this.organicKnown) return undefined;
+    const p = this.refPositions[cellKey.toLowerCase()]?.[refKey];
+    return Array.isArray(p) && p[3] === 1;
   }
   refPosition(cellKey: string, refKey: string): { x: number; y: number; z: number } | undefined {
     const p = this.refPositions[cellKey.toLowerCase()]?.[refKey];

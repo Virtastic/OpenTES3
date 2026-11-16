@@ -18,6 +18,7 @@ import { cellStateBody } from '../src/core/worldstate';
 import { emptyCellDoc, type CellDoc } from '../src/persist/cellstore';
 import { startServer, type RunningServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
+import { itemSources } from '../src/core/itemsource';
 
 const CELL = '0,0';
 const NPC = 'c:100:1';
@@ -315,6 +316,26 @@ test('wired: A gives N a quest item, double-reported with the echoes; the shared
   peer.sendEvent('ContainerOpRequest', { ref: R(refIdx(NPC)), cellKey: CELL, opId: 2, op: 'put', itemId: 'ash_yam', n: 2 });
   await peer.waitEvent('ContainerOpResult', (v) => (v as { opId: number }).opId === 2);
   assert.deepEqual(doc.containers[NPC]!.items, [{ id: 'gold_001', n: 5 }, { id: 'ash_yam', n: 2 }]);
+});
+
+test('wired: an echo take of a script removeitem credits nothing (OT3-585)', async (t) => {
+  const { server, join } = await world(t);
+  const a = await join('Avis');
+  await seedRow(server, NPC, [{ id: 'gold_001', n: 5 }, { id: GIFT, n: 1 }]);
+  const credits: string[] = [];
+  const orig = itemSources.credit.bind(itemSources);
+  itemSources.credit = ((p, kind, id, ...rest) => { if (p.charId === a.charId) credits.push(`${kind}:${id}`); return orig(p, kind, id, ...rest); }) as typeof itemSources.credit;
+  t.after(() => { itemSources.credit = orig; });
+  // A's script removes the item from N; A's engine then reports the same move as a take.
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  const remove = { ref: R(refIdx(NPC)), cellKey: CELL, kind: 'removeitem', args: { item: GIFT, count: 1 }, script: 'questscript' };
+  a.c.sendEvent('ScriptEffect', remove as never);
+  peer.sendEvent('ScriptEffect', { ...remove, by: a.id } as never);
+  await until(() => server.world.viewerFacts?.(a.charId, CELL)?.[NPC] !== undefined, 'the fact');
+  const r = await op(a.c, NPC, 'take', GIFT, 1);
+  assert.equal(r.ok, true, 'the echo is swallowed');
+  assert.deepEqual(credits, [], 'a removeitem deletes the item: the echo explains nothing in A\'s pack');
 });
 
 test('wired: acceptance -- B kills N (shared or B\'s copy) and loots the corpse: never A\'s item; A recovers it exactly once', async (t) => {

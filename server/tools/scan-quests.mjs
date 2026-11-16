@@ -387,6 +387,7 @@ export function load(files) {
   const placed = new Map();       // refKey -> { id, cell }
   const interiors = new Set();    // cell keys of interior cells
   const kinds = new Map();        // OT3-278 (wire F3): obj id -> its record type, for the interactable ones
+  const organic = new Set();      // OT3-585: CONT ids flagged Organic or Respawns
   const names = files.map((f) => f.replace(/^.*[\\/]/, '').toLowerCase());
   for (const [fi, f] of files.entries()) {
     let dial = null;
@@ -485,6 +486,12 @@ export function load(files) {
         const s = sub(rec, 'SCRI');
         const id = zstr(sub(rec, 'NAME')).toLowerCase();
         if (id && INTERACTABLE.has(t)) kinds.set(id, t);
+        // OT3-585: a container that refills (CONT FLAG: 1 Organic, 2 Respawns), so the server never
+        // has to take a client's word for it. A later record replaces an earlier one's flags.
+        if (id && t === 'CONT') {
+          const fl = sub(rec, 'FLAG');
+          if (fl && fl.length >= 4 && (fl.readUInt32LE(0) & 3) !== 0) organic.add(id); else organic.delete(id);
+        }
         if (s && id) {
           const sid = zstr(s).toLowerCase();
           if (!attached.has(sid)) attached.set(sid, []);
@@ -500,7 +507,7 @@ export function load(files) {
     if (!refsById.has(id)) refsById.set(id, []);
     refsById.get(id).push({ refKey, cell });
   }
-  return { scripts, startup, globals, attached, actorAttached, dials, cells, refCells, refsById, interiors, placed, kinds };
+  return { scripts, startup, globals, attached, actorAttached, dials, cells, refCells, refsById, interiors, placed, kinds, organic };
 }
 
 // OT3-278 (wire F3): what a player can reach for -- containers, doors, activators, the carryable
@@ -512,11 +519,13 @@ const INTERACTABLE = new Set(['CONT', 'DOOR', 'ACTI', 'WEAP', 'ARMO', 'CLOT', 'M
 
 /** OT3-278 (wire F3): ref-positions.json -- cellKey -> refKey -> [x, y, z] (whole units) of every
  *  placed interactable ref, where the content files put it; the server's reach check reads it. */
-export function refPositions(placed, kinds) {
+export function refPositions(placed, kinds, organic = new Set()) {
   const out = {};
   for (const [refKey, p] of placed) {
     if (!p.pos || !kinds.has(p.id)) continue;
-    (out[p.cell] ??= {})[refKey] = p.pos.map((n) => Math.round(n));
+    const at = p.pos.map((n) => Math.round(n));
+    // OT3-585: [x, y, z, 1] = an organic / respawning container (ContentTable.refOrganic).
+    (out[p.cell] ??= {})[refKey] = organic.has(p.id) ? [...at, 1] : at;
   }
   return out;
 }
@@ -924,7 +933,7 @@ export function scan(files, opts = {}) {
   const locks = phaseLocks(db.placed, refTables.refs);
   report.locks = { phaseLocked: Object.values(locks).reduce((n, c) => n + Object.keys(c).length, 0),
     allLocked: [...db.placed.values()].filter(contentLocked).length };
-  const positions = refPositions(db.placed, db.kinds);
+  const positions = refPositions(db.placed, db.kinds, db.organic);
   report.refPositions = { cells: Object.keys(positions).length, refs: Object.values(positions).reduce((n, c) => n + Object.keys(c).length, 0) };
   const evidence = evidenceChests(db.placed); // OT3-574
   report.evidenceChests = Object.values(evidence).reduce((n, c) => n + Object.keys(c).length, 0);

@@ -915,6 +915,9 @@ export class WorldState {
   evidenceChest?: (cellKey: string, refKey: string) => boolean | undefined;
   /** OT3-574: does (or did, a moment ago) this character's stolen registry name this item? */
   wasStolen?: (player: Player, itemId: string) => boolean;
+  /** OT3-585: is this content ref an organic / respawning container (ContentTable.refOrganic)?
+   *  undefined = the tables cannot say (no table, or one scanned before the flag was recorded). */
+  contentOrganic?: (cellKey: string, refKey: string) => boolean | undefined;
   /** OT3-278 (wire F3): 'observe' counts a reach miss on a content position and lets it through;
    *  'enforce' refuses one past REACH_FAR; 'off' = the old rule (known positions only). */
   reachCheck: 'observe' | 'enforce' | 'off' = 'observe';
@@ -4039,7 +4042,10 @@ export class WorldState {
   private async fallbackSeedable(cellKey: string, refKey: string): Promise<boolean> {
     if (this.contentRefPos?.(cellKey, refKey) !== undefined) return true;
     const doc = await this.cells.get(cellKey);
-    return doc.placed[refKey] !== undefined || doc.actorDeaths?.[refKey] !== undefined;
+    // OT3-585: a player-placed object's contents are its placer's claim; with the peer silent
+    // they never become the row.
+    const placed = doc.placed[refKey];
+    return (placed !== undefined && placed.byAccount === undefined) || doc.actorDeaths?.[refKey] !== undefined;
   }
 
   private async containerOpen(player: Player, body: LTable, mode: 'open' | 'answered' | 'fallback' = 'open'): Promise<void> {
@@ -4157,7 +4163,14 @@ export class WorldState {
     }
     // OT3-380: a client-reported plant (organic) regrows for a character after 30 game days.
     if (!player.system && cont.gold === undefined) {
-      if (body.get('organic') === true && !cont.organic && !cont.stash) { cont.organic = true; this.cells.markDirty(cellKey); } // OT3-322: never a stash
+      // OT3-585: whether it regrows is the CONTENT's word (the container record's Organic or
+      // Respawn flag, ref-positions.json) when the tables carry it; the opener's claim let any
+      // looted chest or boss corpse be re-looted after 30 game days. A claim stands only with
+      // no such table, and a row a claim flagged before is put right.
+      const known = this.contentOrganic?.(cellKey, ref.key);
+      const organic = known ?? body.get('organic') === true;
+      if (organic && !cont.organic && !cont.stash) { cont.organic = true; this.cells.markDirty(cellKey); } // OT3-322: never a stash
+      else if (known === false && cont.organic) { delete cont.organic; this.cells.markDirty(cellKey); }
       if (expireOrganicViews(cont, absGameHours(this.cells.worldM7().time))) this.cells.markDirty(cellKey);
     }
     // THE 24h RESTOCK, checked on open because that is when anyone can observe it. Without
@@ -4410,8 +4423,10 @@ export class WorldState {
       const signed = op === 'put' ? n : -n;
       if (player.system !== true ? this.invEcho.humanEcho(player.charId, cellKey, ref.key, itemId, signed)
         : this.invEcho.peerEcho(cellKey, ref.key, itemId, signed)) {
+        // OT3-585: an echo is the engine reporting the script's own item move (a removeitem deletes
+        // the item, it lands in nobody's pack), so nothing is credited: crediting it 'script'
+        // explained a forged take of an item a refused removeitem had named.
         log('info', 'world.container_script_echo', { from: player.name, cellKey, key: ref.key, op, itemId, n });
-        if (op === 'take') itemSources.credit(player, 'script', itemId, n, cellKey); // OT3-278
         reply(true, undefined, cont?.stateSeq ?? 0);
         return true;
       }

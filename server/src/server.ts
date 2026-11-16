@@ -406,6 +406,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const at = player.unstolenAt?.get(lc);
     return at !== undefined && Date.now() - at <= UNSTOLEN_GRACE_MS;
   };
+  world.contentOrganic = (cellKey, refKey) => contentTable.refOrganic(cellKey, refKey); // OT3-585
   world.reachCheck = config.limits.reachCheck;
   world.acceptScriptOrders = config.sharing.scriptClasses === true; // OT3-561
   world.positionClaimCheck = config.limits.positionClaimCheck;

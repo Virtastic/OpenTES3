@@ -61,6 +61,8 @@ const MAX_RECORD_ID = 64;
 export class PickpocketRolls {
   static TIMEOUT_MS = 1500;
   static MAX_PENDING = 256;
+  /** OT3-585: one thief's rolls in flight at once (a real hand takes one item per click). */
+  static MAX_PENDING_PER_THIEF = 8;
   /** Tally lines: one per character per this many verdicts. */
   static TALLY_EVERY = 10;
 
@@ -76,6 +78,15 @@ export class PickpocketRolls {
     if (this.mode === 'off') return Promise.resolve('unrolled');
     const holderId = this.deps.holderOf(cellKey);
     const holder = holderId === undefined ? undefined : this.deps.player(holderId);
+    // OT3-585: one thief's flood fills only their own share of the pending table, so it cannot
+    // make everyone else's rolls 'unrolled'. Their own takes past it count as seen.
+    let mine = 0;
+    for (const p of this.pending.values()) if (p.charId === thief.charId) mine++;
+    if (mine >= PickpocketRolls.MAX_PENDING_PER_THIEF) {
+      metrics.pickpocketChecks.inc({ result: 'flood' });
+      log('info', 'world.pickpocket_flood', { thief: thief.name, cellKey, key: ref.key, itemId, pending: mine });
+      return Promise.resolve('detected');
+    }
     if (!holder || holder.system !== true || holderId === thief.id || this.pending.size >= PickpocketRolls.MAX_PENDING) {
       metrics.pickpocketChecks.inc({ result: 'unrolled' });
       log('info', 'world.pickpocket_unrolled', { thief: thief.name, cellKey, key: ref.key, itemId, why: holder ? 'busy' : 'no_holder' });
