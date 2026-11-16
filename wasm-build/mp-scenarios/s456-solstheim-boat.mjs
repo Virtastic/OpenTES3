@@ -10,7 +10,7 @@
 // silt strider on the mainland; nothing crossed the water.
 //
 // What it proves (two players, each by the Travel window's own handler, the quest bot):
-//   1. A and B start in Khuul with 300 gold each and talk to S'virr; the Travel window lists a
+//   1. A and B walk out of a Khuul shack with 300 gold each and talk to S'virr; the Travel window lists a
 //      destination (service:Travel, row 1).
 //   2. A takes the boat: A lands within 4000 u of the Fort Frostmoth dock, far (>50 000 u) from
 //      Khuul; A's fare left A's pack; B (still in Khuul) paid nothing and did not move.
@@ -20,7 +20,13 @@
 //   5. A sails back with Basks In The Sun (row naming Khuul): A is in Khuul again, B still on
 //      the island, and A paid a second fare. No server rubber-band/kick lines, no Lua errors.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
-//   - ?start=-9,17 puts the player in Khuul with S'virr loaded within a snap (talkTo walks up).
+//   - the shack's only load door (door:enter) lands at its DODT (-68892,141077,300), ~1100 u
+//     from S'virr, with him loaded (talkTo snaps up the rest).
+// NOT ?start=-9,17: Khuul has no cocmarkerheading/xmarkerheading, so the engine places a
+// grid start at the cell centre (-69632,143360) and adjustPosition drops the player onto the
+// LAND there, which is SEABED at z=-728 (Morrowind.esm VHGT). Both players drowned and the
+// respawn plugin put them at the harness's [rules] respawn point, Seyda Neen -2,-9 (the
+// 2026-11-16 sweep's "sees s'virr (cell -2,-9)" timeout). They start indoors and walk out.
 //   - the first row of S'virr's Travel list is Fort Frostmoth (his only destination); Basks In
 //     The Sun's list has a Khuul row the bot finds by that name ("khuul"), else row 1.
 //   - fares are positive and paid out of the pack, as for a strider.
@@ -35,7 +41,7 @@ import { closeAll, goodbye, openService, talkTo, travelTo } from './_dialogue.mj
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 35 * 60_000;
-const START = '-9,17', SVIRR = "s'virr", BASKS = 'basks_in_the_sun';
+const START = '-9,17', SHACK = "Khuul, Nelmyne Andules's Shack", SVIRR = "s'virr", BASKS = 'basks_in_the_sun';
 const DOCK = { x: -174024, y: 136824, z: 458 }, KHUUL = { x: -69201, y: 142118, z: 214 };
 const PURSE = 300;
 
@@ -47,15 +53,27 @@ async function sail(ctx, c, npc, dest) {
   await closeAll(c);
 }
 
+/** Out of the shack into Khuul by its one load door (door:enter, s117/s442). */
+async function walkOut(ctx, c) {
+  for (let i = 0; i < 3; i++) {
+    await c.eval('window.omw.state.doorEnter = ""; 1');
+    await c.cmd('door:enter');
+    if (await c.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(START)}`, 40_000, 'out').then(() => true, () => false)) return;
+    ctx.log(`  ${c.name}: door:enter try ${i + 1} did not reach ${START} (doorEnter="${await c.eval('String(window.omw.state.doorEnter||"")')}", cell="${await cellOf(c)}")`);
+  }
+  throw new Error(`${c.name}: could not walk out of ${SHACK} into Khuul (${START}); cell is "${await cellOf(c)}"`);
+}
+
 export default async function run(ctx) {
   if (!RETAIL || !existsSync(join(ROOT, 'play', 'mwdata', 'Bloodmoon.esm'))) { ctx.log('SKIP: Morrowind.esm + Bloodmoon.esm required in play/mwdata'); return; }
   if (!ctx.startSimPeer(START)) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
-  const boot = { ...BOOT, startCell: START };
+  const boot = { ...BOOT, startCell: SHACK };
   const a = await ctx.launchClient('boat-a', '', boot);
   const b = await ctx.launchClient('boat-b', '', boot);
   const noise0 = srvMatching(ctx, /rubber|kick|teleport.*refus/i).length;
   for (const c of [a, b]) {
     await c.waitFor('window.omw.state.journalSynced === "true"', STEP, `${c.name}: journal synced`);
+    await walkOut(ctx, c);
     await c.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(SVIRR)}]`, 180_000, `${c.name} sees ${SVIRR} in Khuul (cell "${await cellOf(c)}")`);
     await give(ctx, c, GOLD, PURSE);
   }
