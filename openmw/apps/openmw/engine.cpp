@@ -75,6 +75,12 @@
 
 #include "mwgui/nullwindowmanager.hpp"
 #include "mwgui/windowmanagerimp.hpp"
+#ifdef OMW_TEST_HOOKS
+// OT3-608: omw_debug_msgbox
+#include <MyGUI_Button.h>
+#include <vector>
+#include "mwgui/messagebox.hpp"
+#endif
 
 #include "mwlua/luamanagerimp.hpp"
 #include "mwlua/worker.hpp"
@@ -1459,6 +1465,32 @@ extern "C" EMSCRIPTEN_KEEPALIVE int omw_debug_giveweapon()
     store.equip(MWWorld::InventoryStore::Slot_CarriedRight, it);
     world->getPlayer().setDrawState(MWMechanics::DrawState::Weapon);
     return 1;
+}
+
+// OT3-608: the interactive message box on screen (a load's "mods differ" prompt, a script's
+// MessageBox), for a boot with no mp Lua to ask through: single player. OT3-626's
+// mp.testDialogue "msgbox" is the same thing for multiplayer. Returns -1 when no unanswered box
+// is up, else its number of buttons. press >= 0 first clicks that button (0 = the first) through
+// its own click event, which is what a mouse click on it fires; -2 when there is no such button.
+// press < 0 only reads. Ints only: a raw wasm64 export cannot take or return a pointer from JS.
+extern "C" EMSCRIPTEN_KEEPALIVE int omw_debug_msgbox(int press)
+{
+    MWBase::WindowManager* base = &*MWBase::Environment::get().getWindowManager();
+    MWGui::WindowManager* wm = static_cast<MWGui::WindowManager*>(base);
+    MWGui::MessageBoxManager* boxes = wm->testMessageBoxManager();
+    const MWGui::InteractiveMessageBox* box = boxes != nullptr ? boxes->getInteractiveMessageBox() : nullptr;
+    if (box == nullptr || box->mMarkedToDelete)
+        return -1;
+    const std::vector<MyGUI::Button*>& buttons = box->testButtons();
+    const int count = static_cast<int>(buttons.size());
+    if (press >= 0)
+    {
+        if (press >= count)
+            return -2;
+        MyGUI::Button* button = buttons[static_cast<size_t>(press)];
+        button->eventMouseButtonClick(button);
+    }
+    return count;
 }
 #endif // OMW_TEST_HOOKS
 #endif

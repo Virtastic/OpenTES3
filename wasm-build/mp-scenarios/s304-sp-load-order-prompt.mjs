@@ -9,11 +9,26 @@
 // must appear, naming the first differing position, and its default button (Yes = "load
 // anyway") must load the game.
 //
-// The prompt is read from the engine log line it writes ("Saved game load order differs at
-// position N: was X, now Y") -- the box itself is MyGUI, not DOM. Yes is the box's default key
-// focus (InteractiveMessageBox::getDefaultKeyFocus picks the #{sYes} button), so Enter takes it.
+// The prompt's text is read from the engine log line it writes ("Saved game load order differs at
+// position N: was X, now Y"); the box itself is MyGUI, not DOM. That the box is ON SCREEN, and its
+// answer, go through the test-build export omw_debug_msgbox (engine.cpp, OT3-608; ints only):
+// Module._omw_debug_msgbox(-1) is the number of buttons of the unanswered box (-1: none), and
+// Module._omw_debug_msgbox(0) clicks the first button, Yes, through the button's own click event,
+// which is what a mouse click on it fires. Single player loads no mp Lua, so OT3-626's bot:msgbox
+// is not there to ask.
 //
-// Same harness facilities as s300/s303. Unverified until a bake of this branch and a harness run.
+// ONE ANSWER, NEVER A KEY REPEATED UNTIL THE GAME RUNS (OT3-608). On 34ad269c and fa334381 the
+// box never reached the screen: the load's own cleanup destroyed it, the player was back at the
+// main menu, and the old Enter-every-3-s loop there pressed Load Game, then OK on the save, which
+// started the same load again every 6 s. The log line alone could not tell that from a prompt.
+//
+// Two rounds. (1) From the title menu: F9, the box is up with Yes and No, Yes is clicked once, the
+// game runs and nothing asks again. (2) From the running game: F9 asks again (the Yes was for one
+// load), and this time the answer is one real Enter, which takes the default button; if Enter
+// does not take it the round says so in the log and clicks Yes instead, and the load must still
+// land.
+//
+// Same harness facilities as s300/s303. Needs the engine baked from OT3-608's second commit.
 import assert from 'node:assert/strict';
 import { s303Mods } from './_spmods.mjs';
 
@@ -45,10 +60,50 @@ async function pressUntilRunning(c, ctx, key, what) {
   }
   if (!(await c.eval(running))) throw new Error(`timeout (${STEP}ms) waiting for: engine running (${what})`);
 }
-// Prompt lines from this tab: the harness console capture, else the page's own #log.
+// The unanswered interactive message box: its number of buttons, -1 when none is up, -9 when
+// this engine has no omw_debug_msgbox (an image baked before OT3-608, or a release build).
+const BOX = "((window.Module && typeof Module._omw_debug_msgbox === 'function') ? Module._omw_debug_msgbox(-1) : -9)";
+const CLICK_YES = "((window.Module && typeof Module._omw_debug_msgbox === 'function') ? Module._omw_debug_msgbox(0) : -9)";
+// Prompt lines from this tab: the harness console capture (kept across page loads), else the
+// page's own #log. The larger of the two, never their sum: one prompt writes one line to each.
 async function promptLines(c) {
-  const page = String(await c.eval("(document.getElementById('log')||{}).innerText||''")).split('\n');
-  return [...c.logMatches(PROMPT), ...page.filter((l) => PROMPT.test(l))];
+  const page = String(await c.eval("(document.getElementById('log')||{}).innerText||''")).split('\n').filter((l) => PROMPT.test(l));
+  const con = c.logMatches(PROMPT);
+  return con.length >= page.length ? con : page;
+}
+// F9, then the load-order prompt: a new log line naming the two files, the game not running, and
+// (with the export) the box on screen with its two buttons. Returns whether the export is there.
+async function quickloadAsks(c, ctx, seen, what) {
+  await c.eval("document.getElementById('canvas').focus(); 1");
+  await c.key(F9);
+  let line = null;
+  for (const by = Date.now() + STEP; Date.now() < by && !line;) {
+    const got = await promptLines(c);
+    if (got.length > seen) line = got[got.length - 1];
+    else await ctx.sleep(2_000);
+  }
+  assert.ok(line, `${what}: F9 loaded a reordered save with no load-order prompt (no "Saved game load order differs" line)`);
+  const m = PROMPT.exec(line);
+  ctx.log(`  ${what}: prompt: ${m[0]}`);
+  assert.deepEqual([m[2], m[3]], ['s303-a.esp', 's303-b.omwaddon'], `${what}: the prompt names the wrong files: ${m[0]}`);
+  await c.waitFor(`!${running}`, 15_000, `${what}: the game is not running while the prompt waits`);
+  const hook = (await c.eval(BOX)) !== -9;
+  if (hook) {
+    // The box goes up on the frame after the load gave up.
+    await c.waitFor(`${BOX} !== -1`, 20_000, `${what}: the load-order prompt is on screen (the log line was written, but no message box is up)`);
+    assert.equal(await c.eval(BOX), 2, `${what}: the prompt's buttons (Yes, No)`);
+    await ctx.sleep(3_000);
+    assert.equal(await c.eval(BOX), 2, `${what}: the prompt stays up until it is answered`);
+    assert.equal(await c.eval(running), false, `${what}: the game started before the prompt was answered`);
+  }
+  return hook;
+}
+// The save loads after the answer, and the load that was confirmed did not ask again.
+async function loadsOnce(c, ctx, asked, what) {
+  await c.waitFor(running, STEP, `${what}: the save loads after Yes`);
+  await ctx.sleep(5_000);
+  assert.equal(await c.eval(running), true, `${what}: the game stopped again after loading`);
+  assert.equal((await promptLines(c)).length, asked, `${what}: the confirmed load asked again instead of loading`);
 }
 
 export default async function run(ctx) {
@@ -98,7 +153,7 @@ export default async function run(ctx) {
   assert.equal(moved.ok, true, `reordering failed: ${moved.why}`);
   assert.deepEqual(moved.plugins, ['s303-b.omwaddon', 's303-a.esp'], `reorder result ${JSON.stringify(moved.plugins)}`);
 
-  // 4. Boot again, F9 at the title menu: the load-order prompt, then Enter (Yes) loads.
+  // 4. Boot again, F9 at the title menu: the load-order prompt, answered once, loads the save.
   const seen = (await promptLines(c)).length;
   await goTo(c, ctx, demoUrl);
   await c.waitFor(firstFrame, bootTimeoutMs, 'first frame (plugins b, a)');
@@ -106,21 +161,33 @@ export default async function run(ctx) {
   const cfg = String(await c.eval("FS.readFile('/openmw.cfg',{encoding:'utf8'})")).split('\n').map((l) => l.trim())
     .filter((l) => l.startsWith('content=')).map((l) => l.slice(8));
   assert.ok(cfg.indexOf('s303-b.omwaddon') >= 0 && cfg.indexOf('s303-b.omwaddon') < cfg.indexOf('s303-a.esp'), `cfg order did not follow the move: ${cfg.join(', ')}`);
-  await c.eval("document.getElementById('canvas').focus(); 1");
-  await c.key(F9);
-  let line = null;
-  for (const by = Date.now() + STEP; Date.now() < by && !line;) {
-    const got = await promptLines(c);
-    if (got.length > seen) line = got[got.length - 1];
-    else await ctx.sleep(2_000);
+  // Round 1, from the title menu: the box is up, Yes is clicked once, the game runs.
+  const hook = await quickloadAsks(c, ctx, seen, 'title menu');
+  if (hook) {
+    assert.equal(await c.eval(CLICK_YES), 2, 'title menu: clicking Yes');
+    ctx.log('  title menu: Yes clicked (omw_debug_msgbox)');
+  } else {
+    // No export in this engine: one real Enter (Yes is the default button). Never repeated.
+    ctx.log('  title menu: no omw_debug_msgbox in this engine; answering with one Enter');
+    await ctx.sleep(3_000);
+    await c.key(ENTER);
   }
-  assert.ok(line, 'F9 loaded a reordered save with no load-order prompt (no "Saved game load order differs" line)');
-  const m = PROMPT.exec(line);
-  ctx.log(`  prompt: ${m[0]}`);
-  assert.deepEqual([m[2], m[3]], ['s303-a.esp', 's303-b.omwaddon'], `the prompt names the wrong files: ${m[0]}`);
-  assert.equal(await c.eval(running), false, 'the game started before the prompt was answered');
-  await pressUntilRunning(c, ctx, ENTER, '"load anyway" (Yes) on the load-order prompt');
-  await ctx.sleep(5_000);
+  await loadsOnce(c, ctx, seen + 1, 'title menu');
+
+  // Round 2, from the running game: the Yes was for one load, so F9 asks again; one real Enter.
+  if (hook) {
+    await quickloadAsks(c, ctx, seen + 1, 'in game');
+    await c.key(ENTER);
+    let entered = true;
+    try { await c.waitFor(running, 20_000, 'Enter takes Yes'); } catch (e) { entered = false; }
+    if (!entered) {
+      const box = await c.eval(BOX);
+      assert.equal(box, 2, `in game: after one Enter the prompt is gone (box ${box}) and the save did not load`);
+      ctx.log('  in game: WARNING: one Enter did not take Yes (the default button has no key focus); clicking Yes instead');
+      assert.equal(await c.eval(CLICK_YES), 2, 'in game: clicking Yes');
+    } else ctx.log('  in game: one Enter took Yes');
+    await loadsOnce(c, ctx, seen + 2, 'in game');
+  }
   const log = String(await c.eval("(document.getElementById('log')||{}).innerText||''"));
   assert.doesNotMatch(log, /MissingContentFiles|is missing\./, 'the missing-files prompt fired for a save whose files are all present');
 

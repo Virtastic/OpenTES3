@@ -6,6 +6,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "../mwbase/statemanager.hpp"
 
@@ -13,22 +14,27 @@
 
 namespace MWState
 {
+    // OT3-608 (web): the browser build's interactive message box does not block, and a box put up
+    // inside loadGame is destroyed by that load's own cleanup. So a load that has to ask the player
+    // first (missing or reordered content files) is kept with its question; StateManager::update
+    // shows the box on the next frame and finishes the load when it is answered Yes.
+    struct PendingLoadPrompt
+    {
+        const Character* mCharacter = nullptr;
+        std::filesystem::path mPath;
+        std::vector<std::string> mMissingFiles; // the missing-files prompt (it has a Copy button)
+        std::string mOrderMessage; // else the load-order prompt's text
+        bool mShown = false;
+    };
+
     class StateManager : public MWBase::StateManager
     {
         bool mQuitRequest;
         bool mAskLoadRecent;
         bool mNewGameRequest = false;
         std::optional<std::pair<const Character*, std::filesystem::path>> mLoadRequest;
-        // OT3-608 (web): the browser build's interactive message box does not block, so a load
-        // that asks the player first (missing or reordered content files) returns with the box
-        // still up. The load is remembered here and finished from update() when the box is
-        // answered Yes; mConfirmedLoadPath lets that one load past the prompt it already passed.
-        struct PendingLoadPrompt
-        {
-            const Character* mCharacter;
-            std::filesystem::path mPath;
-            std::string mCopyText; // the missing-files list for that box's Copy button; empty: no Copy
-        };
+        // OT3-608 (web): see PendingLoadPrompt. mConfirmedLoadPath lets the one load the player
+        // said Yes to past the prompt it already passed.
         std::optional<PendingLoadPrompt> mPendingLoadPrompt;
         std::filesystem::path mConfirmedLoadPath;
         State mState;

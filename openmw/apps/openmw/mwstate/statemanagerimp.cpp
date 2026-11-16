@@ -6,7 +6,10 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <vector>
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -67,13 +70,15 @@ namespace
     // can change which plugin wins a record. Extra files active now are named in the same prompt
     // but never prompt on their own (upstream deliberately tolerates them). Single player only:
     // the caller has already returned for a joined MP client, and a headless peer never prompts.
-    // Returns false when the player cancels.
-    bool confirmLoadOrder(const std::vector<std::string>& saved, const std::vector<std::string>& current)
+    // loadOrderPrompt is the question (nothing when the save loads without asking); confirmLoadOrder
+    // puts it up. They are two steps because the web shows the box a frame later (OT3-608).
+    std::optional<std::string> loadOrderPrompt(
+        const std::vector<std::string>& saved, const std::vector<std::string>& current)
     {
         if (std::getenv("OPENMW_HEADLESS") != nullptr)
-            return true;
+            return std::nullopt;
         if (MWMP::NetManager::instance().state() != MWMP::NetManager::State::Offline)
-            return true;
+            return std::nullopt;
 
         constexpr size_t displayLimit = 12;
 
@@ -110,7 +115,7 @@ namespace
             if (!extra.empty())
                 Log(Debug::Info) << "Saved game was made without " << extra.size()
                                  << " content file(s) active now; loading anyway";
-            return true;
+            return std::nullopt;
         }
 
         Log(Debug::Warning) << "Warning: Saved game load order differs at position " << (firstDiff + 1) << ": was "
@@ -139,7 +144,14 @@ namespace
         else
             message += "\n";
         message += "\nLoad anyway?";
+        return message;
+    }
 
+    // Returns false when the player cancels. On the web the box does not block
+    // (WindowManager::interactiveMessageBox), so this returns false with the box still up and
+    // StateManager::update reads the answer.
+    bool confirmLoadOrder(const std::string& message)
+    {
         std::vector<std::string> buttons;
         buttons.emplace_back("#{Interface:Yes}");
         buttons.emplace_back("#{Interface:No}");
@@ -655,27 +667,41 @@ void MWState::StateManager::loadGame(const Character* character, const std::file
                     // OT3-608: a load the player already said Yes to (web, see update()) skips the prompt.
                     const bool confirmed = !mConfirmedLoadPath.empty() && mConfirmedLoadPath == filepath;
                     mConfirmedLoadPath.clear();
-                    if (!confirmed
-                        && (missingFiles.empty() ? !confirmLoadOrder(profile.mContentFiles, selectedContentFiles)
-                                                 : !confirmLoading(missingFiles)))
+                    std::optional<std::string> orderPrompt;
+                    if (!confirmed && missingFiles.empty())
+                        orderPrompt = loadOrderPrompt(profile.mContentFiles, selectedContentFiles);
+                    if (!confirmed && (!missingFiles.empty() || orderPrompt.has_value()))
                     {
 #ifdef __EMSCRIPTEN__
-                        // The box does not block on the web (WindowManager::interactiveMessageBox), so
-                        // a false here is "not answered yet", never "No": the box is still up. Keep
-                        // the load and finish it when the player answers (update()). Before this, Yes
-                        // on the load-order prompt could never load the save (s304, 34ad269c).
-                        std::string copyText;
+                        // THE WEB CANNOT ASK HERE. Its message box does not block
+                        // (WindowManager::interactiveMessageBox), so the answer is not known yet, and
+                        // a box put up now does not live to be answered: giving the load up runs
+                        // cleanup(true) -> WindowManager::clear -> MessageBoxManager::clear, which
+                        // destroys it. The player was left at the main menu with no prompt, and
+                        // every Load ended the same way (s304 on 34ad269c and fa334381). The load and
+                        // its question are kept instead; update() puts the box up on the next frame,
+                        // after this cleanup and the loading screen, and finishes the load on Yes.
+                        PendingLoadPrompt pending;
+                        pending.mCharacter = character;
+                        pending.mPath = filepath;
                         for (std::string_view file : missingFiles)
-                        {
-                            if (!copyText.empty())
-                                copyText += "\n";
-                            copyText += file;
-                        }
-                        mPendingLoadPrompt = PendingLoadPrompt{ character, filepath, std::move(copyText) };
-#endif
+                            pending.mMissingFiles.emplace_back(file);
+                        if (orderPrompt.has_value())
+                            pending.mOrderMessage = *orderPrompt;
                         cleanup(true);
                         MWBase::Environment::get().getWindowManager()->pushGuiMode(MWGui::GM_MainMenu);
+                        mPendingLoadPrompt = std::move(pending);
                         return;
+#else
+                        const bool loadAnyway
+                            = orderPrompt.has_value() ? confirmLoadOrder(*orderPrompt) : confirmLoading(missingFiles);
+                        if (!loadAnyway)
+                        {
+                            cleanup(true);
+                            MWBase::Environment::get().getWindowManager()->pushGuiMode(MWGui::GM_MainMenu);
+                            return;
+                        }
+#endif
                     }
                     mTimePlayed = profile.mTimePlayed;
                     Log(Debug::Info) << "Loading saved game '" << profile.mDescription << "' for character '"
@@ -966,25 +992,58 @@ void MWState::StateManager::update(float duration)
         }
     }
 
-    // OT3-608 (web): the answer to a load's prompt (see loadGame). Yes loads that save, past the
-    // prompt; Copy (missing files only) copies the list and asks again, as the desktop loop does;
-    // No leaves the player at the main menu, where loadGame already put them.
+    // OT3-608 (web): a load's prompt (see loadGame). The box goes up here, on the frame after the
+    // load gave up, so nothing of that load can clear it. Yes loads that save, past the prompt;
+    // Copy (missing files only) copies the list and asks again, as the desktop loop does; No leaves
+    // the player at the main menu, where loadGame already put them. A box that went away unanswered
+    // (another load or a new game cleared the windows) takes its question with it, so a later box's
+    // answer is never taken for this one.
     if (mPendingLoadPrompt)
     {
-        const int iButton = MWBase::Environment::get().getWindowManager()->readPressedButton();
-        if (iButton != -1)
+        auto windowManager = MWBase::Environment::get().getWindowManager();
+        if (!mPendingLoadPrompt->mShown)
         {
-            PendingLoadPrompt pending = std::move(*mPendingLoadPrompt);
-            mPendingLoadPrompt.reset();
-            if (iButton == 0)
+            mPendingLoadPrompt->mShown = true;
+            if (mPendingLoadPrompt->mMissingFiles.empty())
+                confirmLoadOrder(mPendingLoadPrompt->mOrderMessage);
+            else
             {
-                mConfirmedLoadPath = pending.mPath;
-                mLoadRequest.emplace(pending.mCharacter, pending.mPath);
+                std::vector<std::string_view> missing;
+                for (const std::string& file : mPendingLoadPrompt->mMissingFiles)
+                    missing.push_back(file);
+                confirmLoading(missing);
             }
-            else if (iButton == 1 && !pending.mCopyText.empty())
+        }
+        else
+        {
+            const int iButton = windowManager->readPressedButton();
+            if (iButton == -1)
             {
-                SDL_SetClipboardText(pending.mCopyText.c_str());
-                mLoadRequest.emplace(pending.mCharacter, pending.mPath);
+                if (!windowManager->isInteractiveMessageBoxActive())
+                    mPendingLoadPrompt.reset();
+            }
+            else
+            {
+                PendingLoadPrompt pending = std::move(*mPendingLoadPrompt);
+                mPendingLoadPrompt.reset();
+                if (iButton == 0)
+                {
+                    mConfirmedLoadPath = pending.mPath;
+                    mLoadRequest.emplace(pending.mCharacter, pending.mPath);
+                }
+                else if (iButton == 1 && !pending.mMissingFiles.empty())
+                {
+                    std::string copyText;
+                    for (const std::string& file : pending.mMissingFiles)
+                    {
+                        if (!copyText.empty())
+                            copyText += "\n";
+                        copyText += file;
+                    }
+                    SDL_SetClipboardText(copyText.c_str());
+                    pending.mShown = false;
+                    mPendingLoadPrompt = std::move(pending);
+                }
             }
         }
     }
