@@ -29,8 +29,11 @@ It fails if the newest archive is stale, unreadable, or does not boot (`restore-
 Loss is bounded by the backup interval (one hour) plus the write-behind flush.
 
 ## 4. External uptime
-`deploy/ops/uptime-probe.sh https://<host>` from cron on a different machine, with
-`ALERT_WEBHOOK` set. It alerts after 3 failed `/healthz` probes and again on recovery. Keep the
+`PROBE_PATHS="/ /worlds" WORLD=vvardenfell deploy/ops/uptime-probe.sh https://<host>` from cron
+on a different machine, with `ALERT_WEBHOOK` set. It alerts after 3 failed probes and again on
+recovery. `WORLD` also fails the probe when `/worlds/<id>` says the world is down or has no sim
+peer (`recovering`). Behind the public Caddy, keep `PROBE_PATHS` set: the default `/healthz` is
+not proxied there (it is for a probe that reaches the gateway directly). Keep the
 in-box Prometheus alerts (they cover degradation; this covers the box being gone).
 
 ## 5. Core pinning (host change, apply by hand)
