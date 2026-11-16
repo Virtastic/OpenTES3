@@ -205,7 +205,10 @@ local function applyAvatarDoc(id)
         local key = 'p:' .. kit.idKey(id)
         local items = {}
         for _, entry in ipairs(doc.inventory or {}) do
-            items[#items + 1] = { id = worldmp.toLocal(entry.id), n = entry.n or 1 }
+            local rid = worldmp.toLocal(entry.id)
+            -- OT3-629: a bound record is never granted from a doc (an old doc or a folded credit
+            -- may still list one): that would be a permanent copy beside the effect's own.
+            if not shared.isBoundRecord(core, rid) then items[#items + 1] = { id = rid, n = entry.n or 1 } end
         end
         -- What the body spends by itself is not re-granted from a doc that predates the shot
         -- (OT3-278, reconcile.spendableWant); a new body takes the doc as it is.
@@ -224,6 +227,10 @@ local function applyAvatarDoc(id)
         local keep = {}
         local eq = remoteIdentity[id] and remoteIdentity[id].equipment
         for _, recordId in pairs((eq and eq.slots) or {}) do keep[worldmp.toLocal(recordId)] = true end
+        -- OT3-629 (s454): what the body's own running Bound effect conjured is kept for as long
+        -- as the effect runs, whatever the relayed equipment says; the engine takes it back at
+        -- expiry, and with the effect gone the next pass sheds any copy left.
+        for rid in pairs(shared.conjuredBoundRecords(core, types.Actor.activeSpells(obj))) do keep[rid] = true end
         local r = reconcile.reconcileInventory({
             inventory = inventory, items = items, key = key, keep = keep, shed = doc.inventory ~= nil,
             createObject = function(rid, n) return world.createObject(rid, n) end,

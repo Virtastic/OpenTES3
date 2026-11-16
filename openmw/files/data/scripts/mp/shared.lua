@@ -53,6 +53,35 @@ function shared.isBoundRecord(core, id)
     return boundIds[string.lower(tostring(id))] == true
 end
 
+-- OT3-629: THE BOUND RECORDS AN ACTOR'S RUNNING EFFECTS CONJURE (lowercase record id -> true),
+-- read from its active spells. The doc never lists a bound item (identity.lua keeps them out),
+-- so the avatar's inventory reconcile shed the conjured blade the moment the relayed equipment
+-- stopped naming it: the peer fought on with no weapon while the owner still held one. A record
+-- here is kept while its effect runs; the engine takes it back when the effect ends.
+local BOUND_EFFECT_GMSTS = {
+    bounddagger = { 'sMagicBoundDaggerID' }, boundlongsword = { 'sMagicBoundLongswordID' },
+    boundmace = { 'sMagicBoundMaceID' }, boundbattleaxe = { 'sMagicBoundBattleAxeID' },
+    boundspear = { 'sMagicBoundSpearID' }, boundlongbow = { 'sMagicBoundLongbowID' },
+    boundcuirass = { 'sMagicBoundCuirassID' }, boundhelm = { 'sMagicBoundHelmID' },
+    boundboots = { 'sMagicBoundBootsID' }, boundshield = { 'sMagicBoundShieldID' },
+    boundgloves = { 'sMagicBoundLeftGauntletID', 'sMagicBoundRightGauntletID' },
+}
+function shared.conjuredBoundRecords(core, activeSpells)
+    local out = {}
+    pcall(function()
+        for _, sp in pairs(activeSpells) do
+            for _, e in ipairs(sp.effects or {}) do
+                local names = BOUND_EFFECT_GMSTS[string.lower(tostring(e.id))]
+                for _, name in ipairs(names or {}) do
+                    local v = core.getGMST(name)
+                    if type(v) == 'string' and v ~= '' then out[string.lower(v)] = true end
+                end
+            end
+        end
+    end)
+    return out
+end
+
 -- setEquipment only works once the granted items exist in the inventory (createObject+moveInto
 -- lands a frame or more later): wait until every pending record is there or the deadline
 -- passes, then equip. Returns true once it has tried, and the caller drops `pending`.

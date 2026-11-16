@@ -955,7 +955,11 @@ function identity.tick(now)
             nextAt.acquire = now + ACQUIRE_INTERVAL
             local counts = {}
             for _, item in ipairs(Actor.inventory(self):getAll()) do
-                counts[item.recordId] = (counts[item.recordId] or 0) + item.count
+                -- OT3-629: a conjured bound item is not an acquisition either (snapInventory):
+                -- the server folds unspent credits into the doc at logout.
+                if not isBoundRecord(item.recordId) then
+                    counts[item.recordId] = (counts[item.recordId] or 0) + item.count
+                end
             end
             -- The FIRST pass only seeds the baseline. Reporting everything a character already owns
             -- as freshly acquired would credit their whole inventory twice over — once here and

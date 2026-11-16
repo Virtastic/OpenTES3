@@ -2400,7 +2400,25 @@ do
       sh.isBoundRecord(fakeCore, 'Bound_Dagger') and sh.isBoundRecord(fakeCore, 'bound_cuirass')
       and not sh.isBoundRecord(fakeCore, 'iron dagger')
       and g:find('if mp.isSystem() and shared.isBoundRecord(core, grantId) then', 1, true) ~= nil)
+    -- OT3-629 (s454): the avatar keeps what its own running Bound effect conjured, and never
+    -- takes a bound record from a doc; the owner never credits one as an acquisition.
+    local gm2 = { sMagicBoundDaggerID = 'Bound_Dagger', sMagicBoundLeftGauntletID = 'bound_gauntlet_left',
+      sMagicBoundRightGauntletID = 'bound_gauntlet_right' }
+    local core2 = { getGMST = function(n) return gm2[n] end }
+    local running = { { effects = { { id = 'boundDagger' } } }, { effects = { { id = 'boundgloves' }, { id = 'fortifyhealth' } } },
+      { effects = { { id = 'boundcuirass' } } } } -- no GMST for the cuirass here: nothing kept for it
+    local kept = sh.conjuredBoundRecords(core2, running)
+    local n = 0; for _ in pairs(kept) do n = n + 1 end
+    check('OT3-629: shared.conjuredBoundRecords maps running Bound effects to their records (gloves = both gauntlets)',
+      kept.bound_dagger and kept.bound_gauntlet_left and kept.bound_gauntlet_right and n == 3
+      and next(sh.conjuredBoundRecords(core2, {})) == nil
+      and next(sh.conjuredBoundRecords(core2, { { effects = { { id = 'levitate' } } } })) == nil)
     local avb = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+    local idb = io.open('./openmw/files/data/scripts/mp/identity.lua'):read('*a')
+    check('OT3-629: applyAvatarDoc keeps the conjured blade while its effect runs and grants no bound record from a doc; no bound acquisition',
+      avb:find('for rid in pairs(shared.conjuredBoundRecords(core, types.Actor.activeSpells(obj))) do keep[rid] = true end', 1, true) ~= nil
+      and avb:find('if not shared.isBoundRecord(core, rid) then items[#items + 1] = { id = rid, n = entry.n or 1 } end', 1, true) ~= nil
+      and idb:find('if not isBoundRecord(item.recordId) then\n                    counts[item.recordId]', 1, true) ~= nil)
     check('the peer says how many copies of a bound item each avatar holds, on change (s454 reads it)',
       avb:find("if shared.isBoundRecord(core, item.recordId) then", 1, true) ~= nil
       and avb:find("'[mp] avatar #%s bound item %s count=%s'", 1, true) ~= nil

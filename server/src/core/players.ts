@@ -214,6 +214,9 @@ export interface Player {
   /** OT3-278 (wire F5): a vampireSpell an appearance named before the spellbook held it. */
   vampireClaim?: string;
   equipClaim?: { slots: Record<number, string>; stripped: number; timer?: NodeJS.Timeout; logged?: boolean };
+  /** OT3-629: the set last relayed, conjured bound slots included (the stored doc.equipment
+   *  leaves those out): what a viewer coming into view is handed while the player is live. */
+  equipRelayed?: Record<number, string>;
   // #361: the last moments this player did something that legitimately teleports them --
   // a spell cast (Recall/Intervention), an animated door, a conversation (guild guide, a
   // travel fare). A same-cell jump with none of them recent is a declared teleport.

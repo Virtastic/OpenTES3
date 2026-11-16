@@ -53,6 +53,10 @@ export type ItemResult = 'explained' | 'unobservable-source-likely' | 'unexplain
 export type ExplainBasis = 'exact' | 'wildcard' | 'class';
 
 export const CREDIT_BACK_MS = 30_000; // the same window economy.ts gives a gold hint
+/** OT3-629: a CONJURED bound record (Bound Dagger's bound_dagger, ...): it lives as long as the
+ *  effect that made it, so it is never a possession -- not in the pack, not a credit, not a stored
+ *  equipment slot. Retail names every one bound_* (the sMagicBound*ID GMSTs). */
+export function isConjuredBound(id: string): boolean { return id.toLowerCase().startsWith('bound_'); }
 export const PENDING_MS = 10_000;     // a credit may land this long after the declaration
 export const RING = 32;               // credits kept per character
 export const MAX_PENDING = 16;        // unmatched increases held per character
@@ -197,7 +201,7 @@ export class ItemSources {
       const id = e.id.toLowerCase();
       if (baseline) { this.count(s, 'explained', 'baseline', 'class'); continue; }
       if (p.inChargen === true) { this.count(s, 'explained', 'chargen', 'class'); continue; }
-      if (id.startsWith('bound_')) { this.count(s, 'explained', 'bound', 'class'); continue; } // conjured, temporary
+      if (isConjuredBound(id)) { this.count(s, 'explained', 'bound', 'class'); continue; } // conjured, temporary
       if (isGenerated(id)) { this.count(s, 'explained', 'crafted', 'class'); continue; } // brewed / enchanted
       if (id === 'gold_001' && p.goldHint && now - p.goldHint.at <= CREDIT_BACK_MS) { this.count(s, 'explained', `gold_${p.goldHint.source}`, 'class'); continue; }
       const { left, kind, wild } = this.match(s, id, d, now);

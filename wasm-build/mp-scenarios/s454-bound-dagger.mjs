@@ -22,6 +22,8 @@
 //      stream beside the one its own mirrored effect conjured: two blades, one permanent. Read
 //      from the peer's "[mp] avatar #<id> bound item bound_dagger count=<n>" lines (avatars.lua,
 //      printed on change from the 2 s item-state walk; simpeer.output in the server log).
+//   6. OT3-629: the blade stays in B's view and on the avatar after the 2 s snapshots spend its
+//      acquisition credit (it is never declared), and the server logs no equipment_not_held.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
 //   - the item's record id is bound_dagger (the engine's own "Conjure Bound Dagger" creates it)
 //     and the effect is equipped automatically; equippedIds lists record ids.
@@ -60,7 +62,7 @@ export default async function run(ctx) {
   const idA = String(await a.eval('window.omw.state.playerId'));
   const rowOf = `(JSON.parse(window.omw.state.puppets||"{}")[${JSON.stringify(idA)}]||{})`;
   await b.waitFor(`${rowOf}.x !== undefined`, 120_000, 'B draws A');
-  const noise0 = srvMatching(ctx, /implausible_gain|stat_refused|gain_refused|inventory_refused/i).length;
+  const noise0 = srvMatching(ctx, /implausible_gain|stat_refused|gain_refused|inventory_refused|equipment_not_held/i).length;
   assert.equal(await countOf(a, DAGGER), 0, 'A starts with a bound dagger');
 
   // --- 1. the cast.
@@ -87,12 +89,14 @@ export default async function run(ctx) {
 
   // --- 3. nothing flagged while it lives.
   await ctx.sleep(6_000);
-  const noise = srvMatching(ctx, /implausible_gain|stat_refused|gain_refused|inventory_refused/i).slice(noise0);
+  const noise = srvMatching(ctx, /implausible_gain|stat_refused|gain_refused|inventory_refused|equipment_not_held/i).slice(noise0);
   assert.deepEqual(noise.map((e) => e.event), [], `the server flagged the conjured item: ${JSON.stringify(noise).slice(0, 600)}`);
   const living = avatarDaggerCounts(ctx, idA);
   assert.equal(living.at(-1), 1, `A's avatar no longer holds exactly one dagger while the spell runs: [${living.join(',')}]`);
   assert.ok(living.every((n) => n <= 1), `A's avatar held more than one bound dagger (the doubled blade): [${living.join(',')}]`);
   ctx.log(`ok: A's avatar on the peer holds one bound dagger (counts [${living.join(',')}])`);
+  // OT3-629: the relayed equipment kept the blade past the snapshots that spent its credit.
+  assert.ok(await b.eval(`(${rowOf}.eq||[]).indexOf(${JSON.stringify(DAGGER)}) >= 0`), "B's puppet of A lost the bound dagger while the spell runs");
 
   // --- 4. it expires, everywhere.
   const left = Math.max(1_000, t0 + 60_000 - Date.now());

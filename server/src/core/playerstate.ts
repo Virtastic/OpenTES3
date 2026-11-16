@@ -17,7 +17,7 @@ import { serverWhisper } from './chat';
 import { fanOut } from '../proto/fanout';
 import { metrics } from '../metrics';
 import { countInventory } from './economy';
-import { itemSources, CREDIT_BACK_MS } from './itemsource';
+import { itemSources, CREDIT_BACK_MS, isConjuredBound } from './itemsource';
 import { departures, type RedeclareBasis } from './departures';
 import { cureCheck, EFFECT, type Eff } from './curecheck';
 import { castCheck } from './castcheck';
@@ -166,7 +166,8 @@ function relayToViewers(roster: Roster, of: Player, name: string, body: JsLike):
 export function sendLooks(store: PlayerStore, to: Player, of: Player): void {
   const doc = store.getCached(of.charId);
   if (doc?.appearance) to.peer.sendEvent('PlayerAppearance', { id: of.id, ...doc.appearance });
-  if (doc?.equipment) to.peer.sendEvent('PlayerEquipment', { id: of.id, slots: equipmentToL(doc.equipment) });
+  const eq = (of.inWorld && of.equipRelayed) || doc?.equipment; // OT3-629: a live conjured blade too
+  if (eq) to.peer.sendEvent('PlayerEquipment', { id: of.id, slots: equipmentToL(eq) });
 }
 
 // ------------------------------------------------------- per-message handlers
@@ -324,8 +325,15 @@ function applyEquipment(ctx: StateCtx, player: Player, final: boolean): void {
   const held = player.system || player.bot ? undefined : heldIds(ctx, player);
   const kept: Record<number, string> = {};
   const missing: string[] = [];
+  // OT3-629: a conjured bound item is worn and relayed but never checked against the pack (the
+  // client keeps it out: it is the effect's, not a possession) and never stored -- a relog must not
+  // restore a slot for a blade the effect has taken back. Until s454 it passed only while the
+  // acquisition credit lasted (to the next 2 s snapshot); the next claim relayed the set without
+  // it, viewers saw an empty hand, and the peer's avatar shed the blade it was fighting with.
+  const stored: Record<number, string> = {};
   for (const [k, id] of Object.entries(claim.slots)) {
-    if (held && !held.has(id.toLowerCase())) missing.push(id); else kept[Number(k)] = id;
+    if (isConjuredBound(id)) { kept[Number(k)] = id; continue; }
+    if (held && !held.has(id.toLowerCase())) missing.push(id); else kept[Number(k)] = stored[Number(k)] = id;
   }
   if (missing.length > 0 && !final) {
     if (!claim.timer) {
@@ -341,7 +349,8 @@ function applyEquipment(ctx: StateCtx, player: Player, final: boolean): void {
   const stripped = missing.length;
   if (stripped === 0 && claim.timer) { clearTimeout(claim.timer); claim.timer = undefined; }
   claim.stripped = stripped;
-  ctx.store.update(player.charId, (doc) => (doc.equipment = kept), 'debounced');
+  ctx.store.update(player.charId, (doc) => (doc.equipment = stored), 'debounced');
+  player.equipRelayed = kept;
   relayToViewers(ctx.roster, player, 'PlayerEquipment', { id: player.id, slots: equipmentToL(kept) });
 }
 
@@ -1534,6 +1543,9 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
       malformed.push(id);
       continue;
     }
+    // OT3-629: a conjured bound item is the effect's, never a possession (identity.lua leaves it
+    // out): dropped here too, so no client can store a permanent one.
+    if (isConjuredBound(id)) continue;
     // P4: an id no content file defines is an invented item. Drop that entry only: a stale
     // whitelist then costs one modded item, never the whole inventory sync.
     if (ctx.isKnownItem && !ctx.isKnownItem(id)) {
@@ -1657,6 +1669,9 @@ function handleItemAcquired(ctx: StateCtx, player: Player, body: LTable): boolea
   const n = finite(body.get('n'));
   const cap = id === GOLD ? MAX_GOLD : MAX_COUNT;
   if (!id || n === undefined || !Number.isInteger(n) || n < 1 || n > cap) return false;
+  // OT3-629: a conjured bound item is no acquisition. Credited, it was folded into the doc by a
+  // logout before the next snapshot: a permanent Bound Dagger on relog.
+  if (isConjuredBound(id)) return true;
   // OT3-278: what the server already credited into the doc is not credited twice.
   const pre = player.serverCredited?.get(id) ?? 0;
   if (pre > 0) {
