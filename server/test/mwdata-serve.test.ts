@@ -281,3 +281,67 @@ test('mwdata-mods.json files carry an mtime for the chunk-cache key', async () =
     assert.ok(Number.isInteger(f.m) && f.m > 0, 'an integer mtime rides along');
   } finally { await s.stop(); }
 });
+
+// OT3-523: the boot downloads each content file whole (streamfs.js wholeFetch): 94 MB of ESMs raw,
+// ~36 MB as brotli. A whole GET is compressed; a Range is always raw bytes; Vary keeps any cache
+// from handing one to the other; the ownership gate still comes first.
+test('OT3-523: a whole GET of a content file is compressed (br, else gzip); a Range stays raw', async () => {
+  const { brotliDecompressSync, brotliCompressSync, gunzipSync } = await import('node:zlib');
+  const { request } = await import('node:http');
+  const dir = fixture();
+  const esm = Buffer.from('TES3'.repeat(5000));
+  writeFileSync(join(dir, 'Morrowind.esm'), esm);
+  // node's fetch decodes bodies itself; read the wire bytes instead.
+  const get = (base: string, headers: Record<string, string>, path = '/mwdata/Morrowind.esm?v=2&z=1') =>
+    new Promise<{ status: number; h: Record<string, unknown>; body: Buffer }>((ok, fail) => {
+      request(`${base}${path}`, { headers }, (r) => {
+        const parts: Buffer[] = [];
+        r.on('data', (c: Buffer) => parts.push(c));
+        r.on('end', () => ok({ status: r.statusCode ?? 0, h: r.headers, body: Buffer.concat(parts) }));
+      }).on('error', fail).end();
+    });
+  const closed = await serve(dir, 'verify');
+  try {
+    const no = await get(closed.base, { 'accept-encoding': 'br' });
+    assert.equal(no.status, 404, 'an unverified account still gets nothing');
+    assert.equal(no.h['content-encoding'], undefined);
+  } finally { await closed.stop(); }
+  const s = await serve(dir, 'serve');
+  try {
+    const br = await get(s.base, { 'accept-encoding': 'gzip, deflate, br' });
+    assert.equal(br.status, 200);
+    assert.equal(br.h['content-encoding'], 'br');
+    assert.equal(br.h.vary, 'accept-encoding');
+    assert.match(String(br.h['cache-control']), /^private/, 'never in a shared cache');
+    assert.ok(br.body.length < esm.length / 10, 'smaller on the wire');
+    assert.ok(brotliDecompressSync(br.body).equals(esm), 'decodes to the file');
+    assert.equal((await get(s.base, { 'accept-encoding': 'br', 'if-none-match': String(br.h.etag) })).status, 304);
+
+    const gz = await get(s.base, { 'accept-encoding': 'gzip' });
+    assert.equal(gz.h['content-encoding'], 'gzip');
+    assert.ok(gunzipSync(gz.body).equals(esm));
+    assert.notEqual(gz.h.etag, br.h.etag, 'each encoding its own validator');
+
+    const raw = await get(s.base, { 'accept-encoding': 'gzip, br', range: 'bytes=4-11', 'if-range': String(br.h.etag) });
+    assert.equal(raw.status, 206, 'a compressed tag still names this version for If-Range');
+    assert.equal(raw.h['content-encoding'], undefined, 'a Range is raw bytes');
+    assert.equal(raw.h.vary, 'accept-encoding');
+    assert.equal(raw.body.toString(), 'TES3TES3');
+
+    const plain = await get(s.base, {});
+    assert.equal(plain.h['content-encoding'], undefined);
+    assert.ok(plain.body.equals(esm), 'no Accept-Encoding: the plain file');
+
+    // A fresh .br sibling is sent as it is.
+    const sibBytes = brotliCompressSync(esm);
+    writeFileSync(join(dir, 'Morrowind.esm.br'), sibBytes);
+    const sib = await get(s.base, { 'accept-encoding': 'br' });
+    assert.equal(sib.h['content-encoding'], 'br');
+    assert.ok(sib.body.equals(sibBytes) && !sib.body.equals(br.body), 'the sibling itself, not a fresh compression');
+
+    // Not a content file: unchanged, raw, with its length.
+    const media = await get(s.base, { 'accept-encoding': 'br' }, '/mwdata/Music/Explore/track.mp3');
+    assert.equal(media.h['content-encoding'], undefined);
+    assert.equal(media.h['content-length'], '3');
+  } finally { await s.stop(); }
+});

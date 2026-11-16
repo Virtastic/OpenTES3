@@ -25,6 +25,8 @@
 import { createReadStream } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { readdir, stat } from 'node:fs/promises';
+import { pipeline } from 'node:stream';
+import { constants as Z, createBrotliCompress, createGzip } from 'node:zlib';
 import { join, relative, resolve, sep } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { HttpRoute } from './http';
@@ -36,6 +38,13 @@ import { MODS_SUBDIR, resolveMods, type ModDoc } from '../core/mods';
  *  (ms, integer). The browser folds `m` into its persistent chunk-cache key so a re-installed
  *  mod file of the same size does not serve the old bytes (backlog 306). */
 interface Entry { p: string; s: number; m: number }
+
+/** OT3-523: compressed on a whole-file GET: the content files the boot downloads whole (streamfs.js
+ *  wholeFetch). Archives and media are already compressed or read by range, and stay raw. */
+const COMPRESS = /\.(esm|esp|omwaddon)$/i;
+/** At most this many on-the-fly compressions at once (each holds a brotli window); past it a whole
+ *  GET is sent raw, which the client stores the same way. A .br sibling does not count. */
+const MAX_COMPRESS = 8;
 
 /** Skipped wholesale: not game data, and one of them is an operator secret. */
 const SKIP_DIR = /^(\.|__pycache__$|node_modules$)/;
@@ -93,6 +102,7 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
   // 40,000 files, and this was rebuilt from scratch on every request — the client asks once per
   // boot, but nothing stops anything else asking. Same mtime key as the manifest above.
   let modCache: { at: string; body: string } | undefined;
+  let compressing = 0;
 
   return async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> => {
     const isManifest = url.pathname === '/mwdata-manifest.json';
@@ -231,10 +241,12 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
 
     let size: number;
     let etag: string;
+    let mtimeMs: number;
     try {
       const st = await stat(path);
       if (!st.isFile()) throw new Error('not a file');
       size = st.size;
+      mtimeMs = st.mtimeMs;
       etag = `"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
     } catch {
       res.writeHead(404); res.end(); return true;
@@ -256,10 +268,34 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
       'content-type': 'application/octet-stream',
       'cache-control': isModFile ? noCache : `private, max-age=31536000, immutable`,
       etag,
+      // OT3-523: the same URL answers raw (a Range) or compressed (a whole GET of a content file),
+      // so no cache may hand one to the other. The client also asks for the whole file under its
+      // own query (z=1). The answer is private (never in a shared cache) either way.
+      vary: 'accept-encoding',
     };
+    // OT3-523: THE CONTENT FILES, COMPRESSED. The boot fetched Morrowind/Tribunal/Bloodmoon.esm as
+    // ~94 MB of raw ranges; whole and brotli it is ~36 MB. Only a whole-file GET: a Range is always
+    // raw bytes. A fresh .br sibling when there is one (the retail mount ships none today; an
+    // operator can add them), else compressed on the fly as a stream -- brotli quality 5 measured
+    // 31.6 MB for Morrowind.esm in 1.3 s, as small as a quality-11 sibling (31.9 MB). The stream
+    // follows the client's pace (backpressure), so a slow link costs little CPU.
+    let enc: 'br' | 'gzip' | undefined;
+    let sibling: string | undefined;
+    if (req.headers.range === undefined && COMPRESS.test(path)) {
+      const accept = String(req.headers['accept-encoding'] ?? '');
+      if (/\bbr\b/.test(accept)) enc = 'br';
+      else if (/\bgzip\b/.test(accept)) enc = 'gzip';
+      if (enc === 'br') {
+        try { if ((await stat(path + '.br')).mtimeMs >= mtimeMs) sibling = path + '.br'; } catch { /* none */ }
+      }
+      if (enc && !sibling && compressing >= MAX_COMPRESS) enc = undefined; // raw: still one request
+      if (enc) { head['content-encoding'] = enc; head.etag = etag = etag.slice(0, -1) + '-' + enc + '"'; }
+    }
     if (req.headers['if-none-match'] === etag) { res.writeHead(304, head); res.end(); return true; }
     const ifRange = req.headers['if-range'];
-    const range = ifRange !== undefined && ifRange !== etag ? null
+    // A tag from a compressed whole GET names the same version of the file (size+mtime): a Range
+    // is honoured against it, raw.
+    const range = ifRange !== undefined && String(ifRange).replace(/-(br|gzip)"$/, '"') !== etag.replace(/-(br|gzip)"$/, '"') ? null
       : /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ''));
     if (range && (range[1] !== '' || range[2] !== '')) {
       // A suffix range ("-500") is the last N bytes; otherwise start..end inclusive.
@@ -277,6 +313,18 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
       return true;
     }
 
+    if (enc) {
+      // No content-length: the compressed size is not known until it is sent.
+      res.writeHead(200, head);
+      if (req.method === 'HEAD') { res.end(); return true; }
+      if (sibling) { pipeline(createReadStream(sibling), res, () => { /* a dropped client */ }); return true; }
+      const z = enc === 'br'
+        ? createBrotliCompress({ params: { [Z.BROTLI_PARAM_QUALITY]: 5, [Z.BROTLI_PARAM_SIZE_HINT]: size } })
+        : createGzip();
+      compressing++;
+      pipeline(createReadStream(path), z, res, () => { compressing--; });
+      return true;
+    }
     res.writeHead(200, { ...head, 'content-length': String(size) });
     if (req.method === 'HEAD') { res.end(); return true; }
     createReadStream(path).pipe(res);

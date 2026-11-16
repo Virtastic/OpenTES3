@@ -389,16 +389,72 @@
       // 241 MB of writes the store answered slower than the hedge, so the engine fetched the whole
       // of Morrowind.esm again, a chunk at a time (prod 2026-10-21: 126/126 preloaded, then 21 slow
       // reads of 0.4-5.6 s and a 117 s engine start). A memory hit has no store and no worker in it.
+      // OT3-523: THE CONTENT FILES IN ONE COMPRESSED REQUEST. Range chunks are raw bytes: ~94 MB of
+      // ESMs on every first boot, where the whole file as brotli is ~36 MB (Morrowind.esm 79.8 MB ->
+      // 31.9). A plain GET lets the browser take Content-Encoding br/gzip and hand back the decoded
+      // bytes; they are cut into the same chunks at the same keys the range path stores, so every
+      // later read, the warm-up and the eviction see no difference. Its own query (z=1) keeps the
+      // compressed answer apart from the raw ranges in any cache. Throws on any failure: what arrived
+      // whole is stored, the rest goes by range (preload). A raw 200 (no encoding) works the same.
+      async function wholeFetch(f, chunk, onChunk) {
+        const ac = new AbortController();
+        let t = setTimeout(() => ac.abort(), ATTEMPT_MS);
+        let got = 0, fill = 0, part = new Uint8Array(Math.min(chunk, f.size));
+        try {
+          const r = await fetch(f.url + (f.url.indexOf('?') < 0 ? '?' : '&') + 'z=1', { signal: ac.signal });
+          if (r.status !== 200) throw new Error('HTTP ' + r.status);
+          const rd = r.body.getReader();
+          for (;;) {
+            const { done, value } = await rd.read();
+            if (done) break;
+            clearTimeout(t); t = setTimeout(() => ac.abort(), ATTEMPT_MS); // silence, not the whole read
+            for (let o = 0; o < value.length;) {
+              if (got >= f.size) { rd.cancel().catch(() => {}); throw new Error('longer than ' + f.size); }
+              const n = Math.min(value.length - o, part.length - fill);
+              part.set(value.subarray(o, o + n), fill); fill += n; o += n; got += n;
+              if (fill === part.length) { await onChunk(got - fill, part); part = new Uint8Array(Math.min(chunk, f.size - got)); fill = 0; }
+            }
+          }
+          if (got !== f.size) throw new Error('short body ' + got + '/' + f.size);
+        } finally { clearTimeout(t); }
+      }
       async function preload(files, chunk, id) {
-        const jobs = [];
+        const jobs = [], wholes = [];
         files.forEach((f, fi) => {
+          if (f.whole && !f.offs) { wholes.push({ f, fi }); return; }
           const offs = f.offs || [];
           if (!f.offs) for (let s = 0; s < f.size; s += chunk) offs.push(s);
           for (const s of offs) if (s < f.size) jobs.push({ f, s, fi });
         });
         // bytes: fetched over the network; have: every chunk ready, from this device's store too.
         let done = 0, bytes = 0, have = 0, next = 0;
-        const total = jobs.length;
+        const total = jobs.length + wholes.reduce((n, w) => n + Math.ceil(w.f.size / chunk), 0);
+        const give = (fi, s, buf) => {
+          const copy = buf.slice(); // its own buffer, transferred; the store keeps the original
+          postMessage({ preload: id, done, total, bytes, have, fi, s, buf: copy }, [copy.buffer]);
+        };
+        // Whole only when most of the file is missing: a returning player's stored chunks are not
+        // downloaded again. Whatever is left afterwards is a range job like any other.
+        const whole = async ({ f, fi }) => {
+          const left = new Set();
+          let missing = 0;
+          for (let s = 0; s < f.size; s += chunk) {
+            left.add(s);
+            let stored = false;
+            try { stored = (await opfsHas(f.pkey, s, chunk)) || !!(await cacheMatch('https://sfs.chunk/' + encodeURIComponent(f.pkey) + '/' + s, false)); } catch (err) { /* a miss */ }
+            if (!stored) missing++;
+          }
+          if (missing * 2 > left.size) {
+            try {
+              await wholeFetch(f, chunk, async (s, buf) => {
+                bytes += buf.length; have += buf.length;
+                if (!(await opfsPut(f.pkey, s, buf, chunk))) await cachePut('https://sfs.chunk/' + encodeURIComponent(f.pkey) + '/' + s, buf);
+                left.delete(s); done++; give(fi, s, buf);
+              });
+            } catch (err) { /* the rest by range */ }
+          }
+          for (const s of left) jobs.push({ f, s, fi, first: true });
+        };
         const one = async (j) => {
           const ckey = 'https://sfs.chunk/' + encodeURIComponent(j.f.pkey) + '/' + j.s;
           let buf;
@@ -418,10 +474,15 @@
           done++;
           if (buf) have += buf.length;
           if (!buf) { postMessage({ preload: id, done, total, bytes, have }); return; }
-          const copy = buf.slice(); // its own buffer, transferred; the store keeps the original
-          postMessage({ preload: id, done, total, bytes, have, fi: j.fi, s: j.s, buf: copy }, [copy.buffer]);
+          give(j.fi, j.s, buf);
         };
         const lane = async () => { while (next < jobs.length) await one(jobs[next++]); };
+        // The content files FIRST, as when they led the job list: their chunks take the page's LRU
+        // before the sounds and movies do, and what did not come whole goes ahead of the rest.
+        if (wholes.length) {
+          await Promise.all(wholes.map(whole));
+          jobs.sort((a, b) => (b.first ? 1 : 0) - (a.first ? 1 : 0)); // stable: order kept within each
+        }
         await Promise.all([lane(), lane(), lane(), lane()]);
         postMessage({ preload: id, end: true, done, total, bytes, have });
       }
@@ -948,7 +1009,10 @@
       const files = [];
       for (const it of items) {
         const src = S.urlSrcs.get(it.path);
-        if (src && src.pkey && src.size) files.push({ url: src.url, pkey: src.pkey, size: src.size, offs: it.offs || null, key: src.key });
+        // OT3-523: a content file asked for whole is downloaded whole, compressed (wholeFetch in the
+        // worker). Same origin only: a data origin (OT3-44) is a bucket that sends raw bytes.
+        if (src && src.pkey && src.size) files.push({ url: src.url, pkey: src.pkey, size: src.size, offs: it.offs || null, key: src.key,
+          whole: !it.offs && /\.(esm|esp|omwaddon)$/i.test(it.path) && new URL(src.url).origin === location.origin });
       }
       if (!S.worker || !files.length || typeof caches === 'undefined' || (navigator.connection && navigator.connection.saveData)) return Promise.resolve(null);
       const id = ++S.nextId;
@@ -961,7 +1025,7 @@
           if (d.buf && S.cache.size < LRU_MAX - 8) { S.cache.set(files[d.fi].key + ':' + d.s, d.buf); ST.preMem = (ST.preMem || 0) + 1; }
           delete d.buf;
           if (onProgress) try { onProgress(d); } catch (e) {} if (d.end) { clearTimeout(timer); end(d); } });
-        S.worker.postMessage({ preload: files.map(({ url, pkey, size, offs }) => ({ url, pkey, size, offs })), chunk: CHUNK, id });
+        S.worker.postMessage({ preload: files.map(({ url, pkey, size, offs, whole }) => ({ url, pkey, size, offs, whole })), chunk: CHUNK, id });
       });
     },
     // A FILE THE ENGINE WILL ASK FOR, BY ITS VFS PATH ("meshes/x/ex_hlaalu_b_01.nif"): fetch its
