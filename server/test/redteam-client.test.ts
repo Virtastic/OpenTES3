@@ -658,20 +658,27 @@ test('level progress rides on PlayerLevel into the doc, survives malformed and o
   assert.equal(doc.stats?.levelProgress?.progress, 0);
 });
 
-// #369/#422: a base above 100 is not a player's -- the example template's Acrobatics 125 is
-// content, and a map carrying it is refused whole (the demo bot's skills persist once the
-// party world's class rebuild normalises them). 100 itself is fine.
-test('a skill above 100 refuses the whole map; 100 is a legal base', async (t) => {
+// #369/#422: the example template's Acrobatics 125 is content, not a player's base, and is not
+// stored. OT3-589: ONLY that key -- refusing the whole map left the other skills unsaved. 100 and
+// a vanilla script reward just past it (ModMercantile +3) are legal bases.
+test('a skill above the bound is left out, the rest of the map lands', async (t) => {
   const { server, dataDir } = await boot(t);
   const { c, charId } = await join(t, server, 'Tumbler');
-  const refused = c.waitEvent('StateRefused');
   c.sendEvent('PlayerSkills', { acrobatics: 125, handtohand: 100, longblade: 5 });
-  assert.equal(((await refused).value as { kind: string }).kind, 'PlayerSkills');
+  await settle();
+  await server.flush();
+  let doc = readPlayerDoc(dataDir, charId) as { stats?: { skills?: Record<string, number> } };
+  assert.equal(doc.stats?.skills?.acrobatics, undefined);
+  assert.equal(doc.stats?.skills?.handtohand, 100);
+  assert.equal(doc.stats?.skills?.longblade, 5);
+  // The key the record never took is a raise from nothing (#393), paid from its bucket.
   c.sendEvent('PlayerSkills', { acrobatics: 100, handtohand: 100, longblade: 5 });
   await settle();
   await server.flush();
-  const doc = readPlayerDoc(dataDir, charId) as { stats?: { skills?: Record<string, number> } };
-  assert.deepEqual(doc.stats?.skills, { acrobatics: 100, handtohand: 100, longblade: 5 });
+  doc = readPlayerDoc(dataDir, charId) as { stats?: { skills?: Record<string, number> } };
+  assert.ok((doc.stats?.skills?.acrobatics ?? 0) <= 15, `acrobatics ${doc.stats?.skills?.acrobatics}`);
+  assert.equal(doc.stats?.skills?.handtohand, 100);
+  assert.equal(doc.stats?.skills?.longblade, 5);
 });
 
 test('#370 a resync reads only what the player can see', async (t) => {
@@ -878,12 +885,12 @@ test('OT3-278 a base over 100 after creation is clamped per key, the rest lands'
   const { c, charId } = await join(t, server, 'Overachiever');
   c.sendEvent('PlayerSkills', { acrobatics: 98, longblade: 30 });
   await settle();
-  c.sendEvent('PlayerSkills', { acrobatics: 105, longblade: 31 });
+  c.sendEvent('PlayerSkills', { acrobatics: 115, longblade: 31 });
   await settle();
   assert.equal(c.inbox.events.filter((e) => e.name === 'StateRefused').length, 0);
   await server.flush();
   const sk = (readPlayerDoc(dataDir, charId) as { stats?: { skills?: Record<string, number> } }).stats?.skills;
-  assert.deepEqual(sk, { acrobatics: 100, longblade: 31 });
+  assert.deepEqual(sk, { acrobatics: 110, longblade: 31 }); // OT3-589: the bound is 110
 });
 
 // F13: a skill raise used to wait for the 45 s sweep, so a world-process crash lost it. It is

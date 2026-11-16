@@ -50,14 +50,19 @@ const MAX_SPELLS = 1024;
 const OWN_WEAR_TYPES = new Set(['Lockpick', 'Probe', 'Repair', 'Light']);
 const MAX_STAT_ENTRIES = 64;
 const MAX_STAT_KEY = 32;
-// #369: a player's BASE attribute or skill never legitimately passes 100 (level-ups and
-// training stop there; fortifies never travel here). The example suite's player template
-// ships Acrobatics 125, so a ?nomw harness bot's raw-template map is refused whole on its
-// first join (#105 s159, state.invalid_body x4) -- harmless and, it turned out, load-
-// bearing: with the bound at 255 (#106 s132) the raw template's skills (every 5) were
-// stored and later restored OVER the class kit the party world rebuilds the character
-// with. Refusing the template is right. Damage keys ("<id>_damage") share the map.
-const MAX_STAT_VALUE = 100;
+// #369: a player's BASE attribute or skill reaches 100 by play (level-ups, training and use stop
+// there). Fortify Skill/Attribute, abilities and werewolf form are MODIFIERS (actorutil.cpp
+// setModifier) and never travel here: snapProgression sends `.base` only, so an honest Fortify
+// Acrobatics item is never measured against this. OT3-589: a base DOES pass 100 through the
+// content's own scripts -- Morrowind.esm rewards Player->ModMercantile +1/+2/+3 and
+// Player->ModStrength +2, and a player already at 100 keeps them -- so the bound is 100 plus
+// that headroom. The raise budget (STAT_BUCKET_*) is what paces a climb to it.
+// The example suite's player template ships Acrobatics 125 (every ?nomw harness bot): that key
+// is out of bound, and since OT3-589 ONLY that key is (see parseNumberMap); refusing the whole map
+// left every harness bot's 26 other skills unsaved. Damage keys ("<id>_damage") share the map.
+const MAX_STAT_VALUE = 110;
+// OT3-589: an over-bound key is logged once per player, key and value, not on every 1 s diff.
+const statRefusalSeen = new WeakMap<Player, Set<string>>();
 const LEVEL_STEP_MS = 10_000;
 // #369: how much reputation may RISE per window (a few points per quest). Attributes and
 // skills use the refilling bucket below (STAT_BUCKET_CAP).
@@ -573,8 +578,14 @@ function baseSpeed(ctx: StateCtx, player: Player): number | undefined {
   return ctx.store.getCached(player.charId)?.stats?.attributes?.speed;
 }
 
-// Flat string->finite-number map (attributes, skills).
-function parseNumberMap(body: LTable, player: Player, name: string, clampOver = false): Record<string, number> | undefined {
+// Flat string->finite-number map (attributes, skills). A MALFORMED body (too many keys, a bad
+// key, a non-number, a negative) is refused whole. A key over MAX_STAT_VALUE never drops the
+// rest of the map (OT3-589): with `clampOver` (the character has a stored, budgeted map) it is
+// clamped to the bound; without (first declaration, chargen, harness) it is not taken from the
+// client at all -- it keeps `keep[k]` (what the record held) or is left out. That is still the
+// #369/#422 rule for the template (its 125 is never stored over a real character), but per key.
+function parseNumberMap(body: LTable, player: Player, name: string, clampOver = false,
+  keep?: Record<string, number>): Record<string, number> | undefined {
   const refuse = (why: string, key?: unknown, value?: unknown) => {
     log('warn', 'state.stat_refused', { from: player.name, name, why, key: String(key ?? ''), value: String(value ?? '') });
     return undefined;
@@ -585,24 +596,23 @@ function parseNumberMap(body: LTable, player: Player, name: string, clampOver = 
     const n = finite(v);
     if (typeof k !== 'string' || k.length === 0 || k.length > MAX_STAT_KEY || n === undefined) return refuse('shape', k, v);
     if (n < 0) return refuse('negative', k, v);
-    // An attribute or skill lives in [0, 100] in the game's own rules and fortifies past it
-    // only through effects, which never travel here (base values do). A DoS bound, like the
-    // inventory's: a modified client declaring Strength 999 was stored and pushed to the avatar.
-    // REFUSED WHOLE, on purpose (#369/#422): a base over 100 is the engine TEMPLATE (the
-    // example suite's Acrobatics 125), not a player, and storing any of that map would write the
-    // template over the real character. The refusal now says which key (s132, #157).
-    // OT3-278 (F9): ...but once the character HAS a stored map (not chargen, not the harness),
-    // a template is no longer what arrives: a base over 100 there is a script or console line
-    // (SetX/ModX), and refusing the whole map stopped ALL its persistence for good (the client
-    // re-sends the same map). That one key is clamped to 100 and logged; the rest lands.
     if (n > MAX_STAT_VALUE) {
-      if (!clampOver) return refuse('over_bound', k, v);
-      log('warn', 'state.stat_clamped', { from: player.name, name, key: k, value: n });
-      out[k] = MAX_STAT_VALUE;
+      let seen = statRefusalSeen.get(player);
+      if (!seen) statRefusalSeen.set(player, seen = new Set());
+      const sig = `${name}:${k}=${n}`;
+      if (!seen.has(sig) && seen.size < MAX_STAT_ENTRIES * 2) {
+        seen.add(sig);
+        log('warn', clampOver ? 'state.stat_clamped' : 'state.stat_refused',
+          { from: player.name, name, why: 'over_bound', key: k, value: String(n), bound: MAX_STAT_VALUE });
+      }
+      if (clampOver) out[k] = MAX_STAT_VALUE;
+      else if (keep?.[k] !== undefined) out[k] = keep[k];
       continue;
     }
     out[k] = n;
   }
+  // Nothing the client sent was taken: not an (empty) map to store over the record.
+  if (body.size > 0 && Object.keys(out).length === 0) return refuse('over_bound', 'all');
   return { ...out };
 }
 
@@ -722,7 +732,7 @@ function handleNumberMap(ctx: StateCtx, player: Player, body: LTable, field: 'at
   // (+10 favoured attributes, +15..25 major skills) is a raise no window allows. Refused, it
   // never landed: prod Arf/Kovroi kept race-only stats and lost the class on the next login.
   const budgeted = !!had && !ctx.harness && player.inChargen !== true;
-  const map = parseNumberMap(body, player, field, budgeted);
+  const map = parseNumberMap(body, player, field, budgeted, had);
   if (!map) return false;
   if (budgeted) {
     const nowMs = Date.now();
