@@ -1605,7 +1605,18 @@ handlers.MP_DialogueLockResult = function(data)
         quests.releaseLock('idle')
         return
     end
+    -- OT3-352 (s340): the answer to one of our RELEASES is never the answer to a request. At
+    -- 1-2 fps a 'noopen' release and the late re-run activation's new request crossed: this ack
+    -- was taken as the refusal of the new request, and the grant that followed was ignored.
+    if data.released then return end
     if not lockPending or lockPending.id ~= obj.id then
+        -- A grant nobody waits for any more (we asked for someone else, or let go): give it
+        -- back, or the server holds -- and parks the NPC for everyone -- a conversation this
+        -- client does not know it has, which no Goodbye will ever release.
+        if data.granted and not (lockHeld and lockHeld:isValid() and lockHeld.id == obj.id) then
+            local a = npcAddr(obj)
+            if a then mp.sendEvent('DialogueLock', { ref = a.ref, net = a.net, cellKey = deps.ownCellKeyFn(), want = false }) end
+        end
         return -- a want=false acknowledgement, or a result we no longer care about
     end
     lockPending = nil

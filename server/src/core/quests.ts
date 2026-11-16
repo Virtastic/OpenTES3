@@ -1733,7 +1733,12 @@ export class Quests {
         // that state polls at 1 Hz. Keep "who was just talking to it" for a moment.
         this.recentlyHeld.set(recentKey(ref.key, player.id), { at: Date.now() });
       }
-      player.peer.sendEvent('DialogueLockResult', { ref: refBody(ref), granted: false });
+      // OT3-352 (s340): marked as the answer to a RELEASE. Unmarked, a client that let go and
+      // at once asked again (a 'noopen' release, then the re-run activation landing late at
+      // 1-2 fps) read this ack as the refusal of its new request and ignored the real grant
+      // that followed: the server kept the lock and the park, the client thought it held
+      // nothing and never released, and the NPC stood parked through the escort it was given.
+      player.peer.sendEvent('DialogueLockResult', { ref: refBody(ref), granted: false, released: true });
       return;
     }
     // #367: you talk to what you can see, and to one NPC at a time -- a new request ends the

@@ -49,7 +49,14 @@ export default async function run(ctx) {
   await b.eval('window.omw.state.scriptOrderRefused = ""');
   await startEscort(b, 'B');
   // Not parked for A: while B talks, A's guide still walks (A strides after it as in s123).
-  const before = (await probeOf(a))[rec];
+  // At 1-2 fps A's probe can briefly miss the NPC (attempt 2 of the 2026-11-16 sweep read
+  // undefined here): wait for it rather than crash on a missing sample.
+  let before;
+  for (const until = Date.now() + 20_000; !before && Date.now() < until;) {
+    before = (await probeOf(a))[rec];
+    if (!before) await ctx.sleep(1_000);
+  }
+  assert.ok(before, `"${rec}" is not on A's screen while B talks to it`);
   await a.cmd(`snapto:${Math.round(before.x + 300)},${Math.round(before.y)},${Math.round(before.z + 8)}`);
   await ctx.sleep(8_000);
   const after = (await probeOf(a))[rec];

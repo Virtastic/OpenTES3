@@ -226,8 +226,20 @@ test('a dialogue lock parks the NPC on the holder until it is released', async (
   // ...and who is talking, so it turns to face them (the engine's greeting turn faces the
   // peer's dummy player, not the person speaking).
   assert.equal((parked.value as { by?: number }).by, bobId, 'the hold carries the talker');
+  bob.inbox.events.length = 0;
   bob.sendEvent('DialogueLock', { ref: NPC_REF, cellKey: '0,0', want: false });
   await peer.waitEvent('ActorAI', (v) => (v as { hold?: boolean }).hold === false, 3000);
+  // OT3-352 (s340): the answer to a release says so. Unmarked, a client that let go and asked
+  // again at once (a 'noopen' release, then the late re-run activation) read it as the refusal
+  // of its new request, ignored the real grant, and never released: the NPC stayed parked.
+  const ack = (await bob.waitEvent('DialogueLockResult')).value as { granted: boolean; released?: boolean };
+  assert.equal(ack.granted, false);
+  assert.equal(ack.released, true, 'a want=false answer is marked as the release ack');
+  bob.inbox.events.length = 0;
+  bob.sendEvent('DialogueLock', { ref: NPC_REF, cellKey: '9,9', want: true }); // a refusal (lock from afar)
+  const refused = (await bob.waitEvent('DialogueLockResult')).value as { granted: boolean; released?: boolean };
+  assert.equal(refused.granted, false);
+  assert.equal(refused.released, undefined, 'a refusal is not marked as a release');
   // Walking off mid-conversation lets it go too (releaseDialogueLocks on a cell change).
   bob.sendEvent('DialogueLock', { ref: NPC_REF, cellKey: '0,0', want: true });
   await peer.waitEvent('ActorAI', (v) => (v as { hold?: boolean }).hold === true, 3000);

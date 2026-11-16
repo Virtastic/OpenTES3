@@ -6023,6 +6023,51 @@ do
   check('no window after a stall and 5 frames: released (a non-talker still lets go)', run(false, { 11, 0.5, 0.5, 0.5, 0.5 }) == true)
 end
 
+print('OT3-352 (s340) quests.lua -- a release ack is not a refusal, and a grant nobody waits for is given back')
+do
+  local function wants(e)
+    local out = {}
+    for _, c in ipairs(e.calls.events) do if c.name == 'DialogueLock' then out[#out + 1] = c.body.want end end
+    return out
+  end
+  -- The s340 sequence at 1-2 fps: grant, 'noopen' release, the late re-run activation asks again,
+  -- then the server's ack of the release and the real grant arrive in that order.
+  local e, q = questEnv()
+  local npc = { id = 'npc', recordId = 'npc', contentFile = 'morrowind.esm', isValid = function() return true end, activateBy = function() end }
+  q.onNpcActivate(npc, { id = 'player' })
+  q.handlers.MP_DialogueLockResult({ ref = npc, granted = true })
+  q.releaseLock('noopen')
+  q.onNpcActivate(npc, { id = 'player' }) -- the re-run activation, after the release
+  q.handlers.MP_DialogueLockResult({ ref = npc, granted = false, released = true })
+  q.handlers.MP_DialogueLockResult({ ref = npc, granted = true })
+  e.advance(5) -- past isTalkingTo's 4 s grace after the 'noopen' release
+  check('the second grant is held (the ack did not answer the request)', q.isTalkingTo(npc) == true)
+  local before = #wants(e)
+  q.releaseLock('windowclosed')
+  local w = wants(e)
+  check('Goodbye then releases it on the server', #w == before + 1 and w[#w] == false)
+
+  -- Without the mark (an old server), the grant that arrives unasked is given back at once.
+  local e2, q2 = questEnv()
+  q2.onNpcActivate(npc, { id = 'player' })
+  q2.handlers.MP_DialogueLockResult({ ref = npc, granted = true })
+  q2.releaseLock('noopen')
+  q2.onNpcActivate(npc, { id = 'player' })
+  q2.handlers.MP_DialogueLockResult({ ref = npc, granted = false }) -- unmarked ack: read as the refusal
+  local n2 = #wants(e2)
+  q2.handlers.MP_DialogueLockResult({ ref = npc, granted = true })
+  local w2 = wants(e2)
+  check('an orphan grant is released, never left parking the NPC', #w2 == n2 + 1 and w2[#w2] == false)
+
+  -- A duplicate grant for the conversation we hold is not given back.
+  local e3, q3 = questEnv()
+  q3.onNpcActivate(npc, { id = 'player' })
+  q3.handlers.MP_DialogueLockResult({ ref = npc, granted = true })
+  local n3 = #wants(e3)
+  q3.handlers.MP_DialogueLockResult({ ref = npc, granted = true })
+  check('a repeated grant for the held NPC is kept', #wants(e3) == n3 and q3.isTalkingTo(npc) == true)
+end
+
 print('1.7.1 actors.lua -- a per-frame scripted move reaches the holder once, where the actor settles, with its facing')
 do
   fresh()
