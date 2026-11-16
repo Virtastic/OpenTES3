@@ -1523,6 +1523,34 @@ quests.tick(1)
 check('one tick still respects the send budget', #globalUpdates(env.calls) <= 24,
   'sent ' .. #globalUpdates(env.calls) .. ' in a single tick')
 
+-- OT3-528: Random100 is re-rolled EVERY frame by Morrowind.esm's always-running `Main`
+-- (`Set Random100 to Random, 101`). Sent, it was a one-shot per second that kept the outbox
+-- from ever draining (s127/s134 waited for outboxDepth 0 forever) and a doc write per second.
+print('quests.lua -- Random100 (this engine\'s per-frame dice) never travels (OT3-528)')
+fresh()
+package.loaded['scripts.mp.quests'] = nil
+env = stubs.install({})
+quests = require('scripts.mp.quests')
+quests.init({ playerFn = function() return nil end })
+env.setGlobal('Random100', 7)
+env.setGlobal('quest_control', 0)
+quests.tick(0)
+for t = 1, 5 do env.setGlobal('Random100', 10 + t); quests.tick(t) end
+env.setGlobal('quest_control', 1)
+quests.tick(6)
+quests.onGlobalWritten('Random100', 99) -- the engine's write hook reports it every frame too
+local sentNames = globalUpdates(env.calls)
+local r100 = 0
+for _, n in ipairs(sentNames) do if string.lower(n) == 'random100' then r100 = r100 + 1 end end
+check('a re-rolled Random100 is never sent (diff or write hook); a quest global still is',
+  r100 == 0 and sentNames[#sentNames] == 'quest_control', table.concat(sentNames, ','))
+quests.handlers.MP_GlobalVarSync({ globals = { Random100 = 55, quest_control = 2 } })
+quests.handlers.MP_GlobalVarUpdate({ name = 'random100', value = 66 })
+local gv = require('openmw.world').mwscript.getGlobalVariables()
+check('...and a stored or relayed Random100 is never applied over the local roll (a quest global is)',
+  gv.Random100 == 15 and gv.random100 == nil and gv.quest_control == 2,
+  tostring(gv.Random100) .. ' ' .. tostring(gv.random100) .. ' ' .. tostring(gv.quest_control))
+
 -- ============================================================ quests.lua: a rejoin keeps the journal (OT3-454)
 -- A JournalEntry sent on a half-open socket is lost; the rejoin's JournalSync used to apply the
 -- server's older stage as authoritative and walk the engine back. Same epoch: the engine's stage

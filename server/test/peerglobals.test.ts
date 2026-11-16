@@ -25,7 +25,7 @@ const sentOf = (p: Player, name: string) =>
 const ev = (o: Record<string, unknown>) => new Map(Object.entries(o)) as never;
 
 const STORY = 'ms_quest_state';
-const AMBIENT = 'random100'; // a GLOB no quest script touches
+const AMBIENT = 'ambient_glob'; // a GLOB no quest script touches (not random100: a per-frame dice roll that never travels, OT3-528)
 const WORLD = 'mp_world_flag';
 
 function harness(story: ReadonlySet<string> | undefined, isolate?: ReadonlySet<string>) {

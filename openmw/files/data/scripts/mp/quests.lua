@@ -93,6 +93,16 @@ local MAX_GLOBALS_PER_TICK = 24 -- stay well inside the server's 60 msg/s bucket
 local TIME_GLOBALS = {
     gamehour = true, day = true, month = true, year = true, dayspassed = true,
 }
+-- OT3-528: this engine's own dice, never anyone's state. Morrowind.esm's always-running `Main`
+-- sets Random100 to a fresh roll EVERY frame outside menus, so it changed at every 1 s diff:
+-- a GlobalVarUpdate per second through the one-shot outbox, which therefore never drained (the
+-- next roll was always in flight before the last one's Ack), and a doc write per second on the
+-- server. Never sent, never applied (the server drops it too: quests.ts CLIENT_GLOBALS).
+local LOCAL_GLOBALS = { random100 = true }
+local function notShared(name)
+    local l = string.lower(name)
+    return TIME_GLOBALS[l] == true or LOCAL_GLOBALS[l] == true
+end
 
 -- --- state -------------------------------------------------------------------------------
 
@@ -343,7 +353,7 @@ local function diffGlobals()
     -- 1. Notice every change and ENQUEUE it. Detection is not rate limited; only sending is,
     --    so a change can never be missed just because the tick's budget was already spent.
     for name, value in pairs(store) do
-        if not TIME_GLOBALS[string.lower(name)] then
+        if not notShared(name) then
             if globals[name] ~= value then
                 globals[name] = value
                 if globalsSeeded and not globalQueued[name] then
@@ -380,7 +390,7 @@ end
 -- it also covers anything the hook's exclusions skip — and the queue/echo machinery is
 -- shared, so a pushed change cannot double-send.
 function quests.onGlobalWritten(name, value)
-    if TIME_GLOBALS[string.lower(name)] then return end
+    if notShared(name) then return end
     if globals[name] == value then return end -- echo of our own apply, or no real change
     globals[name] = value
     -- OT3-283: the hook fires INSIDE the writing script's run, so its causer is current now.
@@ -1169,7 +1179,7 @@ end
 
 handlers.MP_GlobalVarUpdate = function(data)
     if type(data.name) ~= 'string' or type(data.value) ~= 'number' then return end
-    if TIME_GLOBALS[string.lower(data.name)] then return end
+    if notShared(data.name) then return end
     -- Cache first (echo guard), then write through to the engine.
     globals[data.name] = data.value
     if type(data.seq) == 'number' then globalSeq[data.name] = data.seq end
@@ -1200,7 +1210,7 @@ handlers.MP_GlobalVarSync = function(data)
             globals[name] = mine[name].value
             -- ...and its next write is stamped above the replay's, or the server refuses it.
             if type(mine[name].seq) == 'number' then globalSeq[name] = math.max(globalSeq[name] or 0, mine[name].seq) end
-        elseif type(name) == 'string' and type(value) == 'number' and not TIME_GLOBALS[string.lower(name)] then
+        elseif type(name) == 'string' and type(value) == 'number' and not notShared(name) then
             globals[name] = value
             applying = true
             local ok, err = pcall(function() globalStore()[name] = value end)

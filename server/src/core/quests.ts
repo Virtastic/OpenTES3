@@ -57,7 +57,16 @@ const TIME_GLOBALS = new Set(['gamehour', 'day', 'month', 'year', 'dayspassed'])
 // let the player out: "I gave the item and clicked duties, and it still says I have to do
 // it." The client already latches chargen completion on its own (global.lua chargenTick), so
 // there is nothing to restore here and everything to break.
-const CLIENT_GLOBALS = new Set(['chargenstate']);
+//
+// random100 is a dice roll, not state: Morrowind.esm's always-running `Main` script does
+// `Set Random100 to Random, 101` on EVERY frame outside menus (dialogue filters read it). Every
+// engine -- each client and the peer -- rolls its own. Taken as a story global it was a
+// GlobalVarUpdate per player per second through the one-shot outbox, a doc write per player per
+// second, a relay to the peer and the peer's campaign seed; and the client's outbox could never
+// drain, because the next roll was always in flight before the previous one's Ack (OT3-528).
+// The client no longer sends it (quests.lua LOCAL_GLOBALS); dropped here for older clients and
+// stripped from the sync for docs that already hold one.
+const CLIENT_GLOBALS = new Set(['chargenstate', 'random100']);
 
 // CHARACTER globals: the vampire/werewolf state the vanilla and Bloodmoon scripts keep in
 // globals although it describes ONE BODY (GLOB records of Morrowind.esm / Bloodmoon.esm).

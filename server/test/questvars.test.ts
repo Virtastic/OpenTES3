@@ -27,6 +27,8 @@ test('chargenstate is never stored, and never restored to a rejoining player', a
 
   // Mid-tutorial value, then a normal quest global alongside it as the control.
   a.sendEvent('GlobalVarUpdate', { name: 'chargenstate', value: 4 });
+  // OT3-528: Random100 is re-rolled every frame by Main; an older client still sends it.
+  a.sendEvent('GlobalVarUpdate', { name: 'Random100', value: 42 });
   a.sendEvent('GlobalVarUpdate', { name: 'FreedSlavesCounter', value: 3 });
   await new Promise((r) => setTimeout(r, 300));
   a.close();
@@ -37,6 +39,7 @@ test('chargenstate is never stored, and never restored to a rejoining player', a
   assert.equal(globals['FreedSlavesCounter'], 3, 'the control global must still be shadowed');
   assert.equal(globals['chargenstate'], undefined,
     'chargenstate was stored — a rejoin will roll the tutorial back');
+  assert.equal(globals['Random100'], undefined, 'Random100 (a per-frame dice roll) was stored on the character');
 
   // Rejoin: the sync must carry the control and nothing else.
   const b = await TestClient.connect(server.port);
@@ -51,5 +54,6 @@ test('chargenstate is never stored, and never restored to a rejoining player', a
   assert.ok(sent.includes('FreedSlavesCounter'), 'the control global must be restored: ' + sent);
   assert.ok(!/chargenstate/i.test(sent),
     'chargenstate was restored to the client — this is the Census duties blocker: ' + sent);
+  assert.ok(!/random100/i.test(sent), 'Random100 was restored to the client: ' + sent);
   b.close();
 });
