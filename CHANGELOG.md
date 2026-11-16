@@ -2,6 +2,105 @@
 
 Notable changes to OpenMW-Web. Dates are release dates, newest first.
 
+## 2.0 (OpenTES3), 2026-11-17
+
+The first OpenTES3 (v2) release since the 2026-11-09 build on play.opentes3.com: about 790
+commits on `OpenTES3`, OT3-37 to OT3-542. Player-facing notes: `docs/RELEASE-NOTES-2026-11-17.md`.
+Plane holds per-ticket status; much of this was still Awaiting Bake/Sweep at writing, and the
+OT3-407 gate status is in the readiness module and `docs/GATE-EVIDENCE-V2.md`. Accepted limits:
+`docs/KNOWN-LIMITS-V2.md`. Decisions: `docs/DECISIONS-V2.md` (OT3-410 to OT3-426).
+
+**Per-character world (module 18, the 2.0 core).** Quest effects on phase-relevant refs become
+the causing character's facts, with per-viewer cell state and actor streams, phase-only actor
+variants on the peer, licensed story fights that fork into the killer's phase, per-character
+deaths, NPC moves, quest inventory and locks, party phase on the anchor, and translucent ghosts
+(OT3-263 to OT3-277). The scanner classifies scripts world/client/both and the server ships the
+class table at join; peer events carry their causer, and world-class globals and scripts stay off
+character docs (OT3-279, OT3-282 to OT3-292, OT3-319, OT3-339, OT3-341, OT3-451). Script-made AI
+orders, escorts, StartCombat and followers fork or stay with their owner (OT3-356 to OT3-358,
+OT3-530). Vanilla Startup runs once for the world, not per character (OT3-541); quest-spawned
+attackers stay private (OT3-542). Strongholds, inn rooms, pickpocketing and hand-opened locks are
+per character (OT3-350, OT3-153, OT3-514, OT3-386, OT3-381); plants and Respawn containers regrow
+per character (OT3-380); traps stay disarmed (OT3-366). Story actors stand again after 2 game
+hours (OT3-164). Phase budgets and degradation are visible (OT3-275, OT3-400); scanner blind
+spots are counted (OT3-359); effect census (OT3-440); offline fact migration and staff fact tools
+(OT3-276, OT3-277); the cell fact cap scales with phase refs (OT3-445).
+
+**Progression and character state (modules 05, 07).** Journal rejoin no longer rolls back
+(OT3-454); global-script locals, skill progress, timed effects, selected spell, stance, quick
+keys and map notes persist (OT3-278, OT3-469); explored map persists. Removed JournalSync.borrowed
+(OT3-298). Cures and restores reach the avatar (OT3-300); dead-latched clients stand up on a live
+peer report (OT3-532); a late-joining peer spawns existing avatars (OT3-533). Weapon skill uses
+follow the avatar's real hit (OT3-447). Werewolf state reaches peer NPCs (OT3-348); Random100 is
+never synced (OT3-528). Observe-mode progression, spellbook, faction and casting plausibility
+checks with reason codes (OT3-383, OT3-497, OT3-498).
+
+**Clock and crime (module 13).** One shared sky: a personal rest offset reaches the rester's sky
+only in whole days (`[rules] restSky = "shared"`, OT3-278), no longer kept modulo a year; jail
+advances the personal clock (OT3-448). Rest ambushes in peer cells are rolled by the peer
+(OT3-345). Crime marks follow the character, witnesses turn on the criminal only, bystanders hear
+"Thief!" (OT3-278, OT3-504, OT3-510); confiscated goods go to the evidence chest (OT3-475);
+client bounty raises are logged (OT3-477).
+
+**Death, trade and storage (module 15).** Respawn at the last temple/chapel town entered, ahead
+of the configured point, never under interior water (OT3-534). Hold-to-revive (`[rules] downed`,
+off by default), with resume across drops and restarts (OT3-294). Non-modal trade asks (OT3-455),
+item state moves with trades, escrow integrity gate of 1,000 randomized trades (OT3-512), the
+redeclare dupe closed (OT3-513). Bound items may go into the character's own chest copy, never a
+shared row (OT3-367, OT3-460); quest-reward artifacts bind at once and the notable-item list names
+real records (OT3-445). Quest loot owed from a body is filed at the death (OT3-337). Merchant
+purses are per character (`merchantPurse = "character"`) with paired purse ops (OT3-155,
+OT3-539).
+
+**Parties and social (modules 09, 12, 14).** Party frame and compass in the engine GUI (OT3-296),
+party story UI (OT3-273), server-charged group travel fare, inspect (`[social] inspect = "party"`),
+summon (`summonFriend`, off), `/r` and `/reply`, chat bubbles, reserved NPC names (OT3-450);
+nameplate level and friend cue (OT3-504); friends in chargen (OT3-370); friend accept by acct fixed
+(OT3-538); handle changes broadcast live (OT3-297); invite gating and rate limits (OT3-392);
+cosmetic remote projectiles (OT3-517); opaque per-world wire ids, stable across restarts (OT3-278,
+OT3-536). Kill credit counts co-fighters and summons; party credit is adjacent-stage only;
+consent-based PvP and duels; threat-lite NPC targeting (OT3-478); objects only movable by whoever
+may alter them (OT3-516); dialogue never parks an NPC (OT3-352).
+
+**Trust and moderation (modules 00, 01, 05, 16).** Observe/enforce decision table for the
+playtest (OT3-389, OT3-421, OT3-496); one refusal surface; item-source attribution (OT3-314);
+record ids bound for the peer checked against the content table (OT3-391); door-link check
+(OT3-388); merchant gold check hardened (OT3-539); write coalescing keeps backpressure limits
+(OT3-525). Staff tools: /refstate, /forks, /downed, /respawn, /send, /inventory, /takeitem,
+/pvpoff, /live, /list, log windows, one target resolver with outrank (OT3-159, OT3-295, OT3-323).
+Ban appeal contact (OT3-336); account export and delete with an erasure log (OT3-395, OT3-396);
+chat logging notice; character-name case folding.
+
+**Network and capacity (modules 08, 09, 17).** Interest index for hot relays, encode-once fan-out,
+per-tick party lookup, coalesced socket writes (OT3-515, OT3-452, OT3-527, OT3-525); crowded pose
+batching (OT3-280); `maxVisiblePlayers = 50`; idle anchors hold one cell (OT3-288); peer cluster
+stages 1-3 and the stage 4 design, all off by default (OT3-500 to OT3-503); module gate bots
+(OT3-509, OT3-512); soak tooling (OT3-281, OT3-308).
+
+**Persistence and ops (modules 10, 20).** Intent journal for take/put/pickup/drop; player facts
+and per-character pickups in their own rows (migrations 004, 005; OT3-508); SQLite quick_check at
+boot; social.sqlite backed up by VACUUM INTO, private backups, restore tool and upgrade rehearsal
+(OT3-305, OT3-322, OT3-397); hub-cell publish no longer lost on SQLITE_BUSY (OT3-503); one table
+build with a stamp checked at boot (OT3-327); `deploy/build-prod.sh` and smoke-test-before-stop in
+`deploy-compose.sh` (OT3-117); recovering-world status on /worlds and /healthz (OT3-301); admin
+live map draws the world.
+
+**Client, performance and first run (modules 20, 22).** First boot downloads the three ESMs whole
+and compressed, ~94 MB to ~36 MB (OT3-523); ports of v1 engine fixes: regex-free GLES shader
+rewrite (~150x), no local-map readback per cell crossing, faster Lua storage (OT3-521);
+data-driven mesh fix list (OT3-214); hidden-tab frame pacer in a worker (OT3-504); waiting/offline
+overlay for stalled data (OT3-482); message boxes no longer pause the local game in MP (OT3-483,
+OT3-505); pre-flight browser/WebGL2/touch checks, Esc/pointer-lock hint, physical-key shortcuts
+(Enter chat, O Social, T rest), IME-safe chat, gamepad note (OT3-159); touch controls prototype,
+off (OT3-296); single-player load-order warning (OT3-310); refused masters name the accepted
+release (OT3-369). Opt-in WebGPU renderer track, not in the default bake (OT3-245 to OT3-258).
+
+**Tests and docs.** New harness scenarios for the per-character world, journeys, factions and
+first contracts (OT3-158, OT3-278, OT3-428 to OT3-439, OT3-442, OT3-511, OT3-518 to OT3-526);
+Lua sandbox checker and binding check in the runner; AGENTS.md/CLAUDE.md for v2 (OT3-506), README
+deploy section (OT3-507), PLAYTEST-OPS and the dry-run checklist (OT3-389, OT3-427),
+KNOWN-LIMITS-V2 (OT3-401 to OT3-403, OT3-359).
+
 ## 1.7.19
 
 **Installing a mod again replaces it instead of adding another copy.** Uploading the same archive
