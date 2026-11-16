@@ -33,3 +33,26 @@ export async function goToCompanion(ctx, a, rec, start) {
   await ctx.sleep(10_000);
   return at;
 }
+
+/** WHAT AN ACTOR'S AI STACK HOLDS, on this client: the followprobe: hook's answer for the first
+ *  active actor of `rec` ("active=<type> followTargets=<n> [first=<record>/player=<bool>]
+ *  pkg:<type> ..."; companion.lua mpTestFollowProbe, test builds). On a client the stack is
+ *  state only (a puppet's AI is off): Follow is there while the server relays a follow claim for
+ *  it (actors.lua MP_ActorAI), Combat while its holder says it fights a player. The mirror is
+ *  cleared first, so the answer is this call's. */
+export async function aiProbe(c, rec, timeoutMs = 20_000) {
+  await c.eval('window.omw.state.followProbe = ""; 1');
+  await c.cmd(`followprobe:${rec}`);
+  await c.waitFor('String(window.omw.state.followProbe||"").length > 0', timeoutMs, `${c.name}: the followprobe: hook answered for "${rec}" (is it an active actor here?)`);
+  return String(await c.eval('window.omw.state.followProbe'));
+}
+/** Polls aiProbe until `pred(answer)`; returns the last answer and whether it held. */
+export async function aiProbeUntil(ctx, c, rec, pred, timeoutMs = 60_000) {
+  let said = '';
+  for (const until = Date.now() + timeoutMs; ;) {
+    said = await aiProbe(c, rec).catch((e) => `ERR:${e.message}`);
+    if (pred(said)) return { ok: true, said };
+    if (Date.now() > until) return { ok: false, said };
+    await ctx.sleep(1_000);
+  }
+}
