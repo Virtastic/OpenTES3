@@ -45,10 +45,13 @@ export default async function run(ctx) {
       await cli.waitFor('window.omw.state.profileOk !== undefined', STEP, `${who} profile answered`);
       assert.equal(await cli.eval('window.omw.state.profileOk'), 'true', `${who} needs a handle`);
     }
-    // No read before the join: in a ?nomw world the bot's character is an unclassed template
-    // until the world's chargen gate classes it on arrival (measured: 5 before, 35 on
-    // arrival). The claim under test is the DELTA training adds, so the baseline is what the
-    // guest arrives with.
+    // The baseline is what the guest arrives with, whatever that is: the claim under test is
+    // the DELTA training adds, and that the relog brings it back. A ?nomw bot is the example
+    // suite's player record (every skill 5) and nothing classes it on its first join.
+    // OT3-653: this used to wait for a value above 5 ("the world's chargen gate classes it on
+    // arrival: 5 before, 35 on arrival"). That was v1's SECOND join: the redial into a friend's
+    // world restored the stored look, and mp.applyChargen rebuilt the template from its class.
+    // One world has one join, so the wait could never end.
     await host.client.cmd(`social:FriendRequest:${guestHandle}`);
     await guest.client.waitFor(`JSON.parse(window.omw.state.friendRequests||'[]').length > 0`, STEP, 'the request arrives');
     await guest.client.cmd(`social:FriendAccept:${hostHandle}`);
@@ -63,9 +66,8 @@ export default async function run(ctx) {
     await guest.client.waitFor('window.omw.state.state === "Joined"', 60_000, 'the guest is joined');
     await grantLockerSession(guest.client, GW_PORT, guest.account);
     await guest.client.waitFor('String(window.omw.state.baselineReady||"") === "1"', 60_000, 'the guest character is settled in the world');
-    let visiting = 5;
-    for (const by = Date.now() + 60_000; Date.now() < by && visiting <= 5;) { visiting = await skillOf(guest.client); if (visiting <= 5) await ctx.sleep(1_000); }
-    assert.ok(visiting > 5, `the guest character never got a class in the world (${SKILL} stayed at the template 5)`);
+    const visiting = await skillOf(guest.client);
+    assert.ok(visiting >= 1 && visiting <= 95, `the guest's own ${SKILL} could not be read, or leaves no room to train: ${visiting}`);
     ctx.log(`guest ${SKILL} on arrival: ${visiting} | docs: ${docSkill(ctx)}`);
 
     // The evening's training: the skill rises by 5 in the world -- one window's budget
@@ -85,6 +87,9 @@ export default async function run(ctx) {
     ctx.log(`docs after the relog: ${docSkill(ctx)}`);
     const home = await skillOf(guest.client);
     ctx.log(`guest ${SKILL} after the relog: ${home}`);
+    // The relog's restore rebuilds the character from its stored class first (the class kit, or
+    // the template again) and then writes the stored skills over it: only the server's record
+    // can put `want` back.
     assert.equal(home, want, 'the skill learned in the world did not survive the relog: progression was written to the wrong character, or the restore dropped it');
     ctx.log('PASS: what a player learns is theirs after a relog');
   } finally {
