@@ -121,7 +121,7 @@ export default async function run(ctx) {
   const myDoc = async () => { const docs = (await storedDocs(ctx)).filter((d) => Array.isArray(d.inventory)); return docs.length === 1 ? docs[0] : null; };
   const staffGive = async (id, n) => {
     const had = await countOf(a, id);
-    const r = await staffCommand(ctx, token, `/give ${name} ${id} ${n} s431 honest-player setup`);
+    const r = await staffCommand(ctx, token, `/give ${name} ${/\s/.test(id) ? JSON.stringify(id) : id} ${n} s431 honest-player setup`); // 'iron arrow' has a space: quote it (OT3-295 command line)
     assert.equal(r.status, 200, `staff /give ${id} x${n} answered ${JSON.stringify(r)}`);
     const now = await countUntil(ctx, a, id, (x) => x >= had + n, STEP);
     assert.ok(now >= had + n, `staff /give ${id} x${n} did not reach the pack (${had} -> ${now}); the command answered ${JSON.stringify(r)}`);
