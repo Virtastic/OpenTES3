@@ -239,6 +239,22 @@ local function barsOf(obj)
     return { hp = stat(d.health(obj)), mp = stat(d.magicka(obj)), ft = stat(d.fatigue(obj)) }
 end
 
+-- OT3-720: an actor's disposition (NPCs; toward the peer's own player, as actors.lua reads the
+-- original's) and Fight/Flee/Alarm, with a fingerprint. nil when neither can be read.
+local function feelOf(obj)
+    local ownPlayer = world.players[1]
+    local okD, disp = pcall(function()
+        if not (ownPlayer and ownPlayer:isValid() and types.NPC.objectIsInstance(obj)) then return nil end
+        return types.NPC.getBaseDisposition(obj, ownPlayer)
+    end)
+    if not okD or type(disp) ~= 'number' then disp = nil end
+    local ai = deps and deps.aiSettings and deps.aiSettings(obj) or nil
+    if disp == nil and ai == nil then return nil end
+    local fp = tostring(disp) .. '/' .. (ai and (tostring(ai.fight) .. '/' .. tostring(ai.flee) .. '/' .. tostring(ai.alarm)) or '')
+    return { disp = disp, ai = ai, fp = fp }
+end
+variants._feelOf = feelOf
+
 -- Equipment (setEquipment is Self-gated: companion.lua mpSetEquipment), bars and Fight/Flee/
 -- Alarm (mpSetStats, same), disposition (global-context call), and the fight it was forked for.
 local function copyState(v)
@@ -493,19 +509,29 @@ function variants.broadcast(cellKey, epoch, now, ps, recorded, poseFn, tagIdFn, 
                 -- bill_mt_writ bodyguards) read the puppet's own flags, which nothing set: the
                 -- original's beat (actors.lua, OT3-505 `cm` / OT3-356 `ap`) never reaches phase K
                 -- and the variant sent none. Same beat, change-only, under the original + vphase
-                -- (the server relays it to K only); no disposition or `ai`, which stay the shared
-                -- original's.
+                -- (the server relays it to K only).
+                -- OT3-720: AND HOW IT FEELS, once a script changed that on the copy. A world script's
+                -- SetDisposition / SetFight on the copy (the causer's phaseView read, OT3-562) changed
+                -- only the copy, and it rode no beat: K's screens kept the original's values. The
+                -- copy's disposition and Fight/Flee/Alarm ride the beat while they differ from the
+                -- original's (once more when they agree again); the server relays them to K only
+                -- and never takes them as the original's shared base.
                 if not t.nextMind or now >= t.nextMind then
                     t.nextMind = now + EQUIP_MIN_INTERVAL
                     local cm = deps and deps.combatMemory and deps.combatMemory(v.obj) or nil
                     local ap = deps and deps.aiPackageState and deps.aiPackageState(v.obj) or nil
-                    if cm or ap then
+                    local fc, fo = feelOf(v.obj), feelOf(v.orig)
+                    local feelFp = (fc and fo and fc.fp ~= fo.fp) and fc.fp or ''
+                    if cm or ap or feelFp ~= '' or t.feelSent then
                         local fp = (cm and (tostring(cm.fh) .. (cm.att and 'a' or '-') .. (cm.al and 'l' or '-')) or '')
                             .. '|' .. (ap and (tostring(ap.t) .. '>' .. tostring(ap.tr or '') .. '#' .. tostring(ap.tp or '')) or '')
+                            .. '|' .. feelFp
                         if fp ~= t.mindFp then
                             t.mindFp = fp
-                            mp.sendEvent('ActorDisposition', { cellKey = cellKey, epoch = epoch, ref = v.orig, vphase = v.phase,
-                                cm = cm, ap = ap })
+                            local body = { cellKey = cellKey, epoch = epoch, ref = v.orig, vphase = v.phase, cm = cm, ap = ap }
+                            if fc and (feelFp ~= '' or t.feelSent) then body.disposition, body.ai = fc.disp, fc.ai end
+                            t.feelSent = (feelFp ~= '') or nil
+                            mp.sendEvent('ActorDisposition', body)
                         end
                     end
                 end

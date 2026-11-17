@@ -173,6 +173,22 @@ local function withAddr(body, obj)
     body.net = a.net
     return body
 end
+-- OT3-720: the same, for a note the PEER's engine made about a body that may be a fork's copy.
+-- A copy has no content ref and no net id, so withAddr named nothing and its Say, combat voice,
+-- AI-done and travel were dropped: on its phase's screens the line was never heard and a
+-- GetAiPackageDone poller waited forever. It goes as its original plus `vphase`, as its bars and
+-- death do; the server relays it to that phase only, without `vphase` (worldstate.ts
+-- variantHolderEvent / relayVariant).
+local function withAddrOrFork(body, obj)
+    local orig = variants.originalOf and variants.originalOf(obj) or nil
+    if orig then
+        body.ref = orig
+        body.vphase = variants.phaseOf(obj)
+        return body.vphase ~= nil and body or nil
+    end
+    return withAddr(body, obj)
+end
+actors._withAddrOrFork = withAddrOrFork
 
 -- The actor a relayed body names, here: a content ref, or our copy of a net actor.
 local pendingDeaths = {} -- refKey -> true: recorded dead by the world, not yet a puppet here
@@ -1412,7 +1428,7 @@ function actors.noteTravel(obj, dest, initial)
         if initial == true and not talkingTo(obj) then return end
         if appliedTravel[refKeyOf(obj)] == travelKeyOf(dest.x, dest.y, dest.z) then return end
     end
-    local body = withAddr({
+    local body = withAddrOrFork({
         cellKey = cellKey, epoch = actors.epochOf(cellKey) or 0,
         travel ={ x = dest.x, y = dest.y or 0, z = dest.z or 0 },
     }, obj)
@@ -1467,7 +1483,7 @@ function actors.noteSay(n)
     local obj = n.ref
     local cellKey = type(n.cellKey) == 'string' and n.cellKey ~= '' and n.cellKey or nil
     if not (obj and obj:isValid() and cellKey and held[cellKey] and type(n.recordId) == 'string') then return end
-    local body = withAddr({ cellKey = cellKey, epoch = held[cellKey].epoch, file = n.recordId, text = n.cellName }, obj)
+    local body = withAddrOrFork({ cellKey = cellKey, epoch = held[cellKey].epoch, file = n.recordId, text = n.cellName }, obj)
     if body then mp.sendEvent('ActorSay', body) end
 end
 
@@ -1479,7 +1495,7 @@ function actors.noteAiDone(n)
     local obj = n.ref
     local cellKey = type(n.cellKey) == 'string' and n.cellKey ~= '' and n.cellKey or nil
     if not (obj and obj:isValid() and cellKey and held[cellKey]) then return end
-    local body = withAddr({ cellKey = cellKey, epoch = held[cellKey].epoch, done = true }, obj)
+    local body = withAddrOrFork({ cellKey = cellKey, epoch = held[cellKey].epoch, done = true }, obj)
     if body then mp.sendEvent('ActorAI', body) end
 end
 
@@ -1547,7 +1563,7 @@ function actors.noteVoice(d)
     -- raise, and the witness picking its fight with the thief has just rolled an 'attack'.
     if about == nil and voiceAt[key] and now - voiceAt[key] < VOICE_GAP_S then return end
     voiceAt[key] = now
-    local body = withAddr({ cellKey = cellKey, epoch = held[cellKey].epoch, file = d.file,
+    local body = withAddrOrFork({ cellKey = cellKey, epoch = held[cellKey].epoch, file = d.file,
         text = type(d.text) == 'string' and d.text or nil, voice = true, about = about }, obj)
     if body then mp.sendEvent('ActorSay', body) end
 end
@@ -1604,9 +1620,25 @@ function actors.noteRelayedVoice(obj, now)
     relayedAt[refKeyOf(obj)] = now
 end
 
+-- OT3-720 (s761): relayed lines heard here, by record id ("id=n;id=n"), for the scenarios.
+local saysHeard, saysHeardN = {}, 0
+local function countSay(obj)
+    local rid = tostring(obj.recordId or '?')
+    if saysHeard[rid] == nil then
+        if saysHeardN >= 64 then return end
+        saysHeardN = saysHeardN + 1
+    end
+    saysHeard[rid] = (saysHeard[rid] or 0) + 1
+    local parts = {}
+    for k, n in pairs(saysHeard) do parts[#parts + 1] = k .. '=' .. n end
+    table.sort(parts)
+    pcall(mp.set, 'saysHeard', table.concat(parts, ';'))
+end
+
 actors.handlers.MP_ActorSay = function(data)
     local obj = actorOf(data)
     if not obj or not puppetActors[refKeyOf(obj)] or type(data.file) ~= 'string' then return end
+    countSay(obj)
     -- OT3-510: a "Thief!" about us: our own engine's witness already shouted it at our theft.
     -- Counted for the scenarios (s525): thiefSays heard here, thiefOwnSkipped about ourselves.
     if data.about ~= nil then

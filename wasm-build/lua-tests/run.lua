@@ -3040,6 +3040,34 @@ do
   actors.noteCombat(shared, avatar)
   b = lastAI()
   check('a shared content actor is unchanged: its own ref, no vphase', b and b.ref == shared and b.vphase == nil and b.combat == 3)
+  -- OT3-720: the copy's Say, combat voice, AI-done and travel went the same way to nowhere.
+  local function lastOf(name)
+    for i = #env.calls.events, 1, -1 do
+      local c = env.calls.events[i]
+      if c.name == name then return c.body end
+    end
+  end
+  local function fork(x) return x and x.ref == orig and x.vphase == 'K' and x.net == nil end
+  env.calls.events = {}
+  actors.noteSay({ ref = copy, cellKey = '0,0', recordId = 'vo\\d\\m\\x.mp3', cellName = 'Die, outlander!' })
+  local say = lastOf('ActorSay')
+  check('OT3-720: a copy\'s scripted Say goes out as the original plus vphase', fork(say) and say.text == 'Die, outlander!', say and tostring(say.vphase) or 'dropped')
+  env.calls.events = {}
+  actors.noteAiDone({ ref = copy, cellKey = '0,0' })
+  local done = lastOf('ActorAI')
+  check('OT3-720: ...its AI-done', fork(done) and done.done == true, done and tostring(done.vphase) or 'dropped')
+  env.calls.events = {}
+  actors.noteVoice({ actor = copy, file = 'vo\\d\\m\\atk.mp3', text = 'x' })
+  local voice = lastOf('ActorSay')
+  check('OT3-720: ...its combat voice', fork(voice) and voice.voice == true, voice and tostring(voice.vphase) or 'dropped')
+  env.calls.events = {}
+  actors.noteTravel(copy, { x = 1, y = 2, z = 3 })
+  local travel = lastOf('ActorAI')
+  check('OT3-720: ...its travel', fork(travel) and travel.travel and travel.travel.x == 1, travel and tostring(travel.vphase) or 'dropped')
+  env.calls.events = {}
+  actors.noteSay({ ref = shared, cellKey = '0,0', recordId = 'f', cellName = 't' })
+  say = lastOf('ActorSay')
+  check('OT3-720: a shared actor\'s Say is unchanged: its own ref, no vphase', say and say.ref == shared and say.vphase == nil)
   package.loaded['scripts.mp.variants'] = nil
   package.loaded['scripts.mp.quests'] = nil
   package.loaded['scripts.mp.actors'] = nil
@@ -9421,7 +9449,7 @@ do
   local mind = { cm = { fh = 0, att = true, al = false }, ap = { t = 1, tp = 5 } }
   variants.init({ ownIdFn = function() return 9 end, isHolderOf = function() return held end,
     playerObjOf = function(id) return id == 5 and { id = 'avatar5', isValid = function() return true end } or nil end,
-    aiSettings = function() return { fight = 90, flee = 0, alarm = 0 } end,
+    aiSettings = function(o) return (o.id ~= 'orig' and mind.ai) or { fight = 90, flee = 0, alarm = 0 } end,
     combatMemory = function(o) return o.id ~= 'orig' and mind.cm or nil end,
     aiPackageState = function(o) return o.id ~= 'orig' and mind.ap or nil end })
 
@@ -9505,6 +9533,26 @@ do
   variants.broadcast('3,4', 5, 4.6, { sets = { K = 7 } }, true, poseFn, tagIdFn, nil)
   minds = mindsSent()
   check('OT3-562: a new target goes out', #minds == 1 and minds[1].ap.tp == 7, #minds)
+  -- OT3-720: a script changed the copy's Fight/Alarm: it rides the beat to K while it differs.
+  mind.ai = { fight = 100, flee = 0, alarm = 100 }
+  env.calls.events = {}
+  variants.broadcast('3,4', 5, 5.2, { sets = { K = 7 } }, true, poseFn, tagIdFn, nil)
+  minds = mindsSent()
+  check('OT3-720: the copy\'s own Fight/Alarm go out under the original + vphase',
+    #minds == 1 and minds[1].ref == orig and minds[1].vphase == 'K' and minds[1].ai and minds[1].ai.fight == 100
+    and minds[1].ai.alarm == 100, #minds)
+  env.calls.events = {}
+  variants.broadcast('3,4', 5, 5.8, { sets = { K = 7 } }, true, poseFn, tagIdFn, nil)
+  check('OT3-720: change-only', #mindsSent() == 0, #mindsSent())
+  mind.ai = nil -- agrees with the original again
+  env.calls.events = {}
+  variants.broadcast('3,4', 5, 6.4, { sets = { K = 7 } }, true, poseFn, tagIdFn, nil)
+  minds = mindsSent()
+  check('OT3-720: once more when it agrees with the original again (K\'s screens back to its values)',
+    #minds == 1 and minds[1].ai and minds[1].ai.fight == 90, #minds)
+  env.calls.events = {}
+  variants.broadcast('3,4', 5, 7.0, { sets = { K = 7 } }, true, poseFn, tagIdFn, nil)
+  check('OT3-720: then nothing (agreeing values are the original\'s, not the copy\'s to state)', #mindsSent() == 0, #mindsSent())
   deadSet[vobj.id] = true
   env.calls.events = {}
   variants.broadcast('3,4', 5, 4, { sets = { K = 7 } }, true, poseFn, tagIdFn, nil)

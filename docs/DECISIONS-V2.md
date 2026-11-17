@@ -633,3 +633,23 @@ the OT3-715 set: actors with a local script that some player fought, held on eve
 sees the cell, for the server's 6 h memory or until a relog. A held actor's script does no non-fight per-character
 work on the bystander's screen while the hold lasts. That is accepted, because the actors that report
 fights are the scripted actors someone fought.
+
+## OT3-720 A fork's notes are its phase's (2026-11-17, delegated)
+
+**Decision.** The sim peer's notes about a fork's copy are sent as the copy's original plus `vphase`,
+the same address its bars, death and fight already use. That covers a scripted Say, a combat voice,
+AI-done, the holder's travel, and the copy's disposition and Fight/Flee/Alarm. The server relays
+each note to the copy's phase only, without `vphase`. It never takes the copy's disposition or AI
+settings as the original's shared base. A crime or script-combat claim from a phase member that names
+the original is already routed to the copy (OT3-268). A ScriptDisposition note is already filed on
+the character who made it.
+
+**Why.** A copy has no content ref and no net id, so these notes were silently dropped. On the phase's
+screens the copy's lines were never heard, a GetAiPackageDone poller waited forever, and a world
+script's SetDisposition or SetFight on the copy stayed on the peer. "Applies to the fork's owner
+only" means the copy's phase: its members share the copy, the same way they share its death and loot.
+
+**Implies.** The copy's disposition and AI settings ride its beat only while they differ from the
+original's, plus one more time when they agree again. So a phase screen goes back to the original's
+values when a script resets them, and the original's own beats are not repeated as the copy's. This
+needs an engine rebake and a peer rebuild, because the change is in the peer's Lua.

@@ -2952,10 +2952,13 @@ export class WorldState {
     // #401: the holder's ActorDisposition.ai is bounded like the dialogue path's (0..100 per key).
     // OT3-278: the holder's disposition is the SHARED base; remembered to turn an older
     // client's absolute value into a modifier. A holder never states anyone's modifier.
+    // OT3-720: a fork's copy's (`vphase`) is its phase's alone: relayed to K below, never the
+    // original's shared base or Fight/Flee/Alarm.
+    const ofCopy = variantPhaseOf(out) !== undefined;
     if (name === 'ActorDisposition') {
       delete out['personal']; delete out['personalFor']; delete out['own']; delete out['mod'];
       const d = out['disposition'];
-      if (typeof d === 'number' && Number.isFinite(d)) this.sharedDisp.set(ref.key, Math.max(0, Math.min(100, d)));
+      if (typeof d === 'number' && Number.isFinite(d) && !ofCopy) this.sharedDisp.set(ref.key, Math.max(0, Math.min(100, d)));
     }
     // OT3-505: the holder's combat memory (dialogue filters FriendHit/Attacked/Alarmed):
     // three bounded fields or nothing.
@@ -2981,7 +2984,7 @@ export class WorldState {
     }
     if (name === 'ActorDisposition' && out['ai'] !== null && typeof out['ai'] === 'object') {
       out['ai'] = Object.fromEntries(Object.entries(out['ai'] as Record<string, JsLike>).map(([k, v]) => [k, Math.max(0, Math.min(100, typeof v === 'number' && Number.isFinite(v) ? v : 0))]));
-      this.sharedAi.set(ref.key, { ...this.sharedAi.get(ref.key), ...(out['ai'] as Record<string, number>) }); // OT3-278
+      if (!ofCopy) this.sharedAi.set(ref.key, { ...this.sharedAi.get(ref.key), ...(out['ai'] as Record<string, number>) }); // OT3-278
     }
     // ActorSay (#217) is a script line the PEER's engine spoke: only the system peer sends it,
     // and its strings are bounded -- a human holder in degraded mode must not push free text

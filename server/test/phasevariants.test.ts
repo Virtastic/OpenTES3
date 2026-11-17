@@ -400,3 +400,55 @@ test('OT3-679 wired: a copy\'s fight reaches its phase only; a retire calms it n
   await settle(300);
   assert.equal(calmOf(a.c).length, 1, 'no second calm: the copy was not fighting when it went');
 });
+
+test('OT3-720 wired: a copy\'s Say, combat voice, AI-done, travel and feelings reach its phase only; the original\'s shared base is untouched', async (t) => {
+  const { server, peer, epoch, join } = await world(t);
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  server.phaseFacts.set(a.charId, CELL, 'c:43:0', { t: 'enabled' });
+  await settle();
+  const K = server.phases.keyOf(a.charId, CELL)!;
+  assert.deepEqual(server.world.requestVariant(CELL, ORIG, K, { combat: a.id }), { ok: true });
+  await settle();
+  // The original's own beat sets the shared base first.
+  peer.sendEvent('ActorDisposition', { ref: R(50), cellKey: CELL, epoch, disposition: 40, ai: { fight: 30, flee: 30, alarm: 0 } });
+  await b.c.waitUntil(() => evs(b.c, 'ActorDisposition').length > 0, 'B gets the original\'s beat');
+  assert.equal(server.world.sharedDispositionOf(ORIG), 40);
+
+  a.c.inbox.events.length = 0; b.c.inbox.events.length = 0;
+  peer.sendEvent('ActorSay', { ref: R(50), cellKey: CELL, epoch, vphase: K, file: 'vo\\d\\m\\atk_dm001.mp3', text: 'Die!' });
+  peer.sendEvent('ActorSay', { ref: R(50), cellKey: CELL, epoch, vphase: K, file: 'vo\\d\\m\\hlo_dm001.mp3', text: 'x', voice: true });
+  peer.sendEvent('ActorAI', { ref: R(50), cellKey: CELL, epoch, vphase: K, done: true });
+  peer.sendEvent('ActorAI', { ref: R(50), cellKey: CELL, epoch, vphase: K, travel: { x: 10, y: 20, z: 0 } });
+  peer.sendEvent('ActorDisposition', { ref: R(50), cellKey: CELL, epoch, vphase: K, disposition: 5, ai: { fight: 90, flee: 0, alarm: 100 } });
+  await a.c.waitUntil(() => evs(a.c, 'ActorSay').length === 2 && evs(a.c, 'ActorAI').length === 2 && evs(a.c, 'ActorDisposition').length === 1,
+    'the K viewer gets every note about the copy');
+  await settle();
+  for (const name of ['ActorSay', 'ActorAI', 'ActorDisposition']) {
+    for (const e of evs(a.c, name)) {
+      assert.equal('vphase' in e, false, `${name}: without the variant's name`);
+      assert.deepEqual(e['ref'], R(50), `${name}: as the original, the K viewer's object for the copy`);
+    }
+    assert.equal(evs(b.c, name).length, 0, `${name}: the base viewer never hears the copy`);
+  }
+  assert.deepEqual(evs(a.c, 'ActorSay').map((e) => [e['text'], e['voice'] === true]), [['Die!', false], ['x', true]]);
+  assert.deepEqual(evs(a.c, 'ActorAI').map((e) => e['done'] === true || (e['travel'] as Body | undefined)?.['x'] === 10), [true, true]);
+  const feel = evs(a.c, 'ActorDisposition')[0]!;
+  assert.equal(feel['disposition'], 5, 'the copy\'s disposition, for its phase');
+  assert.equal((feel['ai'] as Body)['fight'], 90);
+  assert.equal(server.world.sharedDispositionOf(ORIG), 40, 'the original\'s shared base is not the copy\'s');
+
+  // The original's own beats still set its shared base.
+  b.c.inbox.events.length = 0;
+  peer.sendEvent('ActorDisposition', { ref: R(50), cellKey: CELL, epoch, disposition: 41 });
+  await b.c.waitUntil(() => evs(b.c, 'ActorDisposition').length > 0, 'B gets the original\'s next beat');
+  assert.equal(server.world.sharedDispositionOf(ORIG), 41);
+
+  // A copy the server no longer has: its notes go nowhere.
+  server.world.retireVariant(CELL, ORIG, K, 'test');
+  await settle();
+  a.c.inbox.events.length = 0; b.c.inbox.events.length = 0;
+  peer.sendEvent('ActorSay', { ref: R(50), cellKey: CELL, epoch, vphase: K, file: 'f', text: 'late' });
+  await settle(300);
+  assert.equal(evs(a.c, 'ActorSay').length + evs(b.c, 'ActorSay').length, 0, 'a stale copy\'s line is never relayed as the original');
+});
