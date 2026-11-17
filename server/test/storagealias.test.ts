@@ -191,5 +191,8 @@ test('no page code names a storage key by its old spelling, and every new key ha
       }
     }
   }
-  assert.ok(seen > 20, `${seen} storage keys checked`);
+  // The gateway pages (server/web) alone name 17 keys; with play/ there are over 20. The peer
+  // image's test stage has server/ only, so the floor follows what this copy holds.
+  const floor = noPlay ? 12 : 20;
+  assert.ok(seen > floor, `${seen} storage keys checked (expected more than ${floor})`);
 });
