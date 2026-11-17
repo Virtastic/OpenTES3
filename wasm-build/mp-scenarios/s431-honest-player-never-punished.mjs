@@ -69,6 +69,13 @@ const WITHDRAW = 25_000, ARROW = 'iron arrow', ARROWS = 1_000;
 const SKILL = 'acrobatics', TRAININGS = 5;
 const ATTR = 'strength', DRAIN = 50, RESTORE = 'p_restore_strength_s';
 const SPEED_POTION = 'p_fortify_speed_e';
+// OT3-738: the run's lane, read from Morrowind.esm (LAND heights and every placed ref of the cells
+// around; the method is on the ticket): from (-16300,-69120) in -2,-9 at heading 15 deg (east of north) the ground rises 64 -> 200
+// and falls to 128 over 2,000 u (never water, no step over 48 u per 100 u), and no placed object
+// stands within 750 u of the line. The spawn (the cell's centre in Seyda Neen) faces north into
+// something solid: a run there "moved 41 u" while the same run reversed covered 263 u (sweep of 58613fc9).
+const RUN_LANE = { x: -16300, y: -69120, z: 64, headingDeg: 15 };
+const SCRIPT_NPC = 'fargoth'; // a Seyda Neen NPC whose script context runs the Position (s782)
 // The cell mirror is the engine's lowercase key: every comparison below is case-insensitive (s380
 // skipped on the case alone in the sweep of 2026-11-17, OT3-498).
 // OT3-755: start beside in_v_s_trapdoor_01 (floor hatch, 120 u away; every other load door 400+ u)
@@ -271,7 +278,13 @@ export default async function run(ctx) {
     }
   });
 
-  // --- 5. run with a speed buff.
+  // --- 5. run with a speed buff. Setup (not judged, like the drain): to an open lane, facing along it.
+  await a.cmd(`mwscript:${SCRIPT_NPC}:Player->Position ${RUN_LANE.x} ${RUN_LANE.y} ${RUN_LANE.z + 60} 0`);
+  const onLane = `(function(){var p=JSON.parse(window.omw.state.pose||"null");return !!p&&Math.hypot(p.x-(${RUN_LANE.x}),p.y-(${RUN_LANE.y}))<300;})()`;
+  await a.waitFor(onLane, STEP, `setup: the Position did not put the player on the run's lane (at ${JSON.stringify(await poseOf(a))})`);
+  const laneRad = RUN_LANE.headingDeg * Math.PI / 180;
+  await a.cmd(`face:${Math.round(RUN_LANE.x + Math.sin(laneRad) * 3000)},${Math.round(RUN_LANE.y + Math.cos(laneRad) * 3000)},${RUN_LANE.z + 200}`);
+  await ctx.sleep(8_000); // the scripted move settles before the step's snapshot
   await step('5. run with a speed buff', async () => {
     const mode = String(await a.eval('window.omw.state.uiMode||"none"'));
     assert.equal(mode, 'none', `SCENARIO ASSUMPTION: a UI mode is up before the run (${mode}): a body in a window does not move`);
