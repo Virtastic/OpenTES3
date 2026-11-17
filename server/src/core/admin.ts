@@ -962,8 +962,13 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       if (typeof got === 'string') return got;
       const res = await ctx.chars.rename(got.charKey, newName);
       if (typeof res === 'string') return rec.no('invalid', res);
+      // The character's own stored look carries the name too, and it is the one that counts at
+      // the next login: the Welcome restores it into the engine, the client declares it back,
+      // OT3-570's freeze holds the declaration to it, and onCharacterNamed writes it onto the
+      // slot. Renaming only the slot was undone by that login (OT3-194).
+      ctx.chars.edit(got.charKey, (doc) => { if (doc.appearance) doc.appearance.name = newName; });
       audit(rec, actor, 'rename', { oldName: res.old, newName, reason });
-      return `Renamed ${res.old} to ${newName}; others see it from their next login (old name kept in the audit).`;
+      return `Renamed ${res.old} to ${newName}; they and others see it from their next login (old name kept in the audit).`;
     },
   },
   // OT3-323: an offensive HANDLE (the account's public name; /rename is the character's). Live,
