@@ -1636,6 +1636,40 @@ local function dispatch(cmd)
         -- ':'; the line may.
         local msRec, msLine = cmd:match('^mwscript:([^:]+):(.+)$')
         if msRec then core.sendGlobalEvent('mpTestRunScript', { id = msRec, line = msLine }) end
+        -- OT3-469 (s780): the quick keys and map notes a relog must keep, set through the same
+        -- engine bindings the restore uses. quickkey:<1-9>:<item|spell|magicitem|none>[:<id>]
+        -- assigns one key (the other eight as the engine holds them); mapnote:<text> adds a
+        -- custom map note at the player's spot in this cell; uiprobe mirrors both, as the engine
+        -- reads them now (window.omw.state.quickKeys / mapNotes, JSON). The bindings queue their
+        -- write to the end of the frame: probe a frame or more later.
+        local qkSlot, qkKind, qkId = cmd:match('^quickkey:([1-9]):(%a+):?(.*)$')
+        if qkSlot then
+            local kinds = { item = 0, spell = 1, magicitem = 2, none = 3 }
+            local t = kinds[qkKind]
+            if not (t and mp.getQuickKeys and mp.setQuickKeys) or (t ~= 3 and qkId == '') then
+                print('[mp] quickkey: refused ' .. cmd .. (mp.setQuickKeys and '' or ' (no binding)'))
+            else
+                local keys = identity.quickKeyList(mp.getQuickKeys())
+                keys[tonumber(qkSlot)] = t == 3 and { type = 3 } or { type = t, id = qkId }
+                mp.setQuickKeys(keys)
+                print('[mp] quickkey: ' .. qkSlot .. ' = ' .. qkKind .. ' ' .. qkId)
+            end
+        end
+        local noteText = cmd:match('^mapnote:(.+)$')
+        if noteText then
+            if not (mp.getMapNotes and mp.setMapNotes) then print('[mp] mapnote: no binding')
+            else
+                local notes = identity.mapNoteList(mp.getMapNotes())
+                local p = self.position
+                notes[#notes + 1] = { cell = tostring(self.cell.id), x = p.x, y = p.y, note = noteText }
+                mp.setMapNotes(notes)
+                print('[mp] mapnote: ' .. noteText .. ' in ' .. tostring(self.cell.id))
+            end
+        end
+        if cmd == 'uiprobe' then
+            mp.set('quickKeys', json.encode(mp.getQuickKeys and identity.quickKeyList(mp.getQuickKeys()) or {}))
+            mp.set('mapNotes', json.encode(mp.getMapNotes and identity.mapNoteList(mp.getMapNotes()) or {}))
+        end
         -- gscript:<script id>[:<nonce>]: publish a global script's running flag and locals, the
         -- nonce echoed so a read knows its own answer (OT3-614, s427).
         local gsId, gsNonce = cmd:match('^gscript:([^:]+):?(.*)$')

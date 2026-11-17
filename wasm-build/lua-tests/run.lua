@@ -16567,6 +16567,59 @@ do
       and html:find("'hud-net-toggle'", 1, true) ~= nil)
 end
 
+-- ====================================== OT3-469: the quickkey: / mapnote: / uiprobe hooks (s780)
+print('player.lua -- OT3-469 test hooks: quickkey:, mapnote:, uiprobe')
+do
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local b = pl:find('        -- OT3-469 (s780): the quick keys and map notes a relog must keep', 1, true)
+  local e = pl:find('        -- gscript:<script id>[:<nonce>]: publish', 1, true)
+  local gate = pl:find("if not TEST_HOOKS and not PAGE_COMMANDS[cmd:match('^[^:]*')] then return end", 1, true)
+  check('the hooks sit in dispatch() after the release gate', b ~= nil and e ~= nil and gate ~= nil and gate < b and b < e)
+  local mk = b and e and (loadstring or load)('return function(cmd, mp, identity, self, json, print)\n' .. pl:sub(b, e - 1) .. '\nend')
+  local run = mk and mk()
+  check('the hook block compiles on its own', type(run) == 'function')
+  if type(run) == 'function' then
+    fresh()
+    stubs.install({})
+    local idn = require('scripts.mp.identity')
+    local keys = { { type = 3 }, { type = 1, id = 'fireball' } }
+    local notes = {}
+    local mirror, said = {}, {}
+    local mpStub = {
+      getQuickKeys = function() return keys end, setQuickKeys = function(l) keys = l end,
+      getMapNotes = function() return notes end, setMapNotes = function(l) notes = l end,
+      set = function(k, v) mirror[k] = v end,
+    }
+    local selfStub = { position = { x = 12.5, y = -40, z = 3 }, cell = { id = 'seyda neen, census and excise office' } }
+    local jsonMod = require('scripts.mp.json')
+    local say = function(m) said[#said + 1] = m end
+    run('quickkey:1:item:p_cure_blight_s', mpStub, idn, selfStub, jsonMod, say)
+    check('quickkey: assigns that slot and keeps the others as the engine holds them',
+      #keys == 9 and keys[1].type == 0 and keys[1].id == 'p_cure_blight_s' and keys[2].type == 1 and keys[2].id == 'fireball' and keys[9].type == 3)
+    run('quickkey:2:none', mpStub, idn, selfStub, jsonMod, say)
+    check('quickkey:<n>:none unassigns it', keys[2].type == 3 and keys[2].id == nil and keys[1].id == 'p_cure_blight_s')
+    local before = keys
+    run('quickkey:3:spell', mpStub, idn, selfStub, jsonMod, say)
+    run('quickkey:3:bogus:x', mpStub, idn, selfStub, jsonMod, say)
+    check('a key with no id, or of an unknown kind, is refused and said', keys == before and #said >= 2
+      and said[#said]:find('quickkey: refused', 1, true) ~= nil)
+    run('mapnote:Fargoth hides here', mpStub, idn, selfStub, jsonMod, say)
+    run('mapnote:second', mpStub, idn, selfStub, jsonMod, say)
+    check('mapnote: adds a note at the player in this cell (by its id), after the others',
+      #notes == 2 and notes[1].note == 'Fargoth hides here' and notes[1].cell == 'seyda neen, census and excise office'
+      and notes[1].x == 12.5 and notes[1].y == -40 and notes[2].note == 'second')
+    run('uiprobe', mpStub, idn, selfStub, jsonMod, say)
+    local qk, mn = jsonMod.decode(mirror.quickKeys or 'null'), jsonMod.decode(mirror.mapNotes or 'null')
+    check('uiprobe mirrors both as the engine reads them', type(qk) == 'table' and qk[1].id == 'p_cure_blight_s'
+      and type(mn) == 'table' and #mn == 2 and mn[2].note == 'second')
+    local n0 = #said
+    run('quickkey:1:item:x', { set = mpStub.set }, idn, selfStub, jsonMod, say)
+    run('mapnote:x', { set = mpStub.set }, idn, selfStub, jsonMod, say)
+    check('an engine without the bindings says so and throws nothing', #said == n0 + 2)
+    package.loaded['scripts.mp.identity'] = nil
+  end
+end
+
 -- ====================================== OT3-511: the restore hold is mirrored (s484)
 print('global.lua -- the restore position hold says when it is on and off')
 do
