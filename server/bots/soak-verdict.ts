@@ -229,6 +229,9 @@ export interface StepMeta {
   cpus?: string;
   cpuset?: string;
   cluster?: string;
+  /** OT3-704 (run-playtest-soak.sh --expect-queue): 1 = bots still in the valve's queue at the end are
+   *  the expected outcome (one peer, more areas than its budget) and are judged as a queue. */
+  expectQueue?: number;
 }
 
 export interface StepInput {
@@ -334,8 +337,15 @@ export function evaluateStep(s: StepInput, GATES: Gates = DEFAULT_GATES, scale?:
 
   const row = s.rows.filter((r) => typeof r['n'] === 'number').pop();
   const alive = row ? num(row['alive']) : NaN;
-  add('step row present, all bots alive', !!row && num(row['n']) === meta.bots && alive === meta.bots,
-    row ? `n=${String(row['n'])} alive=${fmt(alive, 0)} of ${meta.bots}` : 'no step row in rows.jsonl');
+  if (scale && meta.expectQueue === 1) {
+    // OT3-704: bots still in the valve's queue are not alive by design; judgeScale accounts for every bot.
+    const q = num(((row?.['admit'] ?? {}) as Record<string, unknown>)['stillQueued']);
+    add('step row present, every bot alive or in the valve\'s queue', !!row && num(row['n']) === meta.bots && alive + q === meta.bots,
+      row ? `n=${String(row['n'])} alive=${fmt(alive, 0)} queued=${fmt(q, 0)} of ${meta.bots}` : 'no step row in rows.jsonl');
+  } else {
+    add('step row present, all bots alive', !!row && num(row['n']) === meta.bots && alive === meta.bots,
+      row ? `n=${String(row['n'])} alive=${fmt(alive, 0)} of ${meta.bots}` : 'no step row in rows.jsonl');
+  }
 
   const simReal = row ? num(row['peerSimReal']) : NaN;
   gate(`peer sim/real >= ${GATES.simRealMin}`, simReal >= GATES.simRealMin, fmt(simReal, 3));
@@ -512,13 +522,26 @@ function judgeScale(s: StepInput, row: Record<string, unknown> | undefined, g: S
   const observable = row ? num(row['observable']) : NaN;
   const seenMoving = row ? num(row['seenMoving']) : NaN;
   const bots = s.meta.bots;
-  add('every bot connected, in the world and moving at the end', alive === bots && inWorld === bots && seenMoving === observable,
-    `alive ${fmt(alive, 0)}/${bots}, in a cell (/status) ${fmt(inWorld, 0)}, poses seen ${fmt(seenMoving, 0)} of ${fmt(observable, 0)} bots sharing a cell`);
+  const a = (row?.['admit'] ?? {}) as Record<string, unknown>;
+  const stillQueued = num(a['stillQueued']);
+  const expectQueue = s.meta.expectQueue === 1;
+  const botsSeen = `alive ${fmt(alive, 0)}/${bots}, in a cell (/status) ${fmt(inWorld, 0)}, poses seen ${fmt(seenMoving, 0)} of ${fmt(observable, 0)} bots sharing a cell`;
+  if (!expectQueue) {
+    add('every bot connected, in the world and moving at the end', alive === bots && inWorld === bots && seenMoving === observable, botsSeen);
+  } else {
+    // OT3-704: one peer, more areas than its budget. The valve's job is to keep the world at real
+    // time by queueing the newest entries, so a queue is the outcome under test. Every admitted bot
+    // must still be in the world and moving, every other one in the queue (not dropped), and the
+    // queue must be the valve's (held cells / sim/real), not maxPlayers. The per-slot sim/real
+    // gates above are unchanged: a valve that queues while the world still slows fails there.
+    add('every admitted bot in the world and moving at the end; every other bot queued, none dropped',
+      alive > 0 && alive + stillQueued === bots && inWorld === alive && seenMoving === observable,
+      `${botsSeen}; still queued ${fmt(stillQueued, 0)}`);
+  }
   const botCpu = row ? num(row['botCpuPct']) : NaN;
   add(`bot process CPU < ${g.botCpuMaxPct} % (else the harness may be the limit)`, botCpu < g.botCpuMaxPct, `${fmt(botCpu, 0)} %`);
 
   const d = (name: string, labels: RegExp) => (m0 && m1 ? sum(m1, name, labels) - sum(m0, name, labels) : NaN);
-  const a = (row?.['admit'] ?? {}) as Record<string, unknown>;
   const busy = log.filter((l) => l.event === 'sim.busy_refused' && inStep(l));
   const valve = {
     cells: d('omwmp_sim_busy_refused_total', /why="cells"/), simReal: d('omwmp_sim_busy_refused_total', /why="sim_real"/),
@@ -530,11 +553,17 @@ function judgeScale(s: StepInput, row: Record<string, unknown> | undefined, g: S
   add('admission valve refusals (info: a refusal is the valve working; a bot still queued fails the bot check above)', true,
     `server: cells ${fmt(valve.cells, 0)}, sim_real ${fmt(valve.simReal, 0)}; bots: ${fmt(valve.refusals, 0)} refusals of ${fmt(valve.botsRefused, 0)} bots, `
     + `${fmt(valve.stillQueued, 0)} still queued, longest wait ${fmt(valve.longestWaitS, 0)} s`);
+  if (expectQueue) {
+    add('the queue is the admission valve\'s (held cells or sim/real refusals on the server), not maxPlayers',
+      stillQueued === 0 || valve.cells + valve.simReal > 0,
+      `${fmt(stillQueued, 0)} still queued; server valve refusals: cells ${fmt(valve.cells, 0)}, sim_real ${fmt(valve.simReal, 0)}`);
+  }
   return {
     slots, windowSamples: win.length, loopMaxMs: loopMax, peerRssMaxMb: rssMax, nodeRssMaxMb: nodeRss.length ? Math.max(...nodeRss) : NaN,
     peersMax, botCpuPct: botCpu, alive, inWorld, observable, seenMoving, valve,
     setup: `${s.meta.cluster ? `cluster ${s.meta.cluster}` : `${Math.max(1, s.meta.regions ?? 1)} peer region(s)`}, `
-      + `${s.meta.cpus ? `--cpus ${s.meta.cpus}` : 'no CPU cap'}${s.meta.cpuset ? ` on cpus ${s.meta.cpuset}` : ''}`,
+      + `${s.meta.cpus ? `--cpus ${s.meta.cpus}` : 'no CPU cap'}${s.meta.cpuset ? ` on cpus ${s.meta.cpuset}` : ''}`
+      + `${expectQueue ? ', queue expected' : ''}`,
   };
 }
 

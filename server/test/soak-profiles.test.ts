@@ -374,6 +374,11 @@ test('run-playtest-soak.sh --dry-run --profile scale100 --cpus 6.5 --cpuset auto
   assert.match(text, new RegExp(`docker create .*--memory 18g --memory-swap 18g --cpus ${CPUS.replace('.', '\\.')} -p`));
   assert.doesNotMatch(text, /--cpuset-cpus|taskset/, 'no cpuset asked: a CFS quota only');
   assert.match(text, /--groups seyda:40\\?,balmora:35\\?,vivecfq:25 --layout cluster --bots 100 --minutes 10 --admit-retry --no-join-probe/);
+  assert.doesNotMatch(text, /--queue-ok/, 'a queued bot fails the step unless --expect-queue is asked');
+  // OT3-704: --expect-queue hands the queueing steps --queue-ok (the verdict judges the queue).
+  const q = run(['--profile', 'scale100', '--cpus', CPUS, '--only', 'spread100', '--expect-queue']);
+  assert.equal(q.status, 0, q.stdout + q.stderr);
+  assert.match(q.stdout + q.stderr, /--admit-retry --no-join-probe --queue-ok/);
   // Nonsense budgets stop before anything is planned.
   for (const bad of [['--cpus', '0'], ['--cpus', 'six'], ['--cpuset', 'auto'], ['--cpus', '1', '--cpuset', '2;3']]) {
     const b = run(['--profile', 'scale100', ...bad]);

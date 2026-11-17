@@ -66,6 +66,10 @@
 //                        let in or the run ends. Refusals, refused bots, the longest wait and the
 //                        bots still queued at the end go in the step row ("admit"); a bot still
 //                        queued at the end fails the run like a dropped one.
+//   --queue-ok           (OT3-704, needs --admit-retry) a bot still in the valve's queue at the end
+//                        is the expected outcome (one peer, more areas than its budget): it is
+//                        reported in the row's "admit", not failed. The verdict then judges the
+//                        queue (run-playtest-soak.sh --expect-queue). A dropped bot still fails.
 //   --no-join-probe      skip the extra joiner at 60 % of the window (a server at maxPlayers = --bots
 //                        would refuse it, which is the cap working, not a finding).
 // Every attached run with --metrics-token also samples the per-slot peer series (sim/real, frame
@@ -269,6 +273,9 @@ const ADMIT_RETRY = flag('admit-retry');
 if (ADMIT_RETRY && (flag('quests') || flag('isolation'))) {
   throw new Error('--admit-retry re-logs a refused bot in on a new session; --quests and --isolation track the first one, so they cannot be combined');
 }
+// OT3-704: a bot still queued at the end is the valve working, not a failure (see the header).
+const QUEUE_OK = flag('queue-ok');
+if (QUEUE_OK && !ADMIT_RETRY) throw new Error('--queue-ok needs --admit-retry (without it a refused bot is dropped, not queued)');
 const JOIN_PROBE = !flag('no-join-probe');
 const QUESTS = flag('quests');
 const QUEST_NPC = (() => {
@@ -1464,7 +1471,8 @@ async function main(): Promise<void> {
     const alive = bots.filter((b) => !b.disconnected).length;
     const queued = bots.filter((b) => b.disconnected && b.queuedSince !== undefined).length;
     if (alive + queued !== MAX_BOTS) failures.push(`${MAX_BOTS - alive - queued} bot(s) disconnected unexpectedly`);
-    if (queued) failures.push(`${queued} bot(s) still queued by SERVER_FULL (the admission valve or maxPlayers) at the end`);
+    if (queued && QUEUE_OK) console.log(`[soak] ${queued} bot(s) still queued by SERVER_FULL at the end (--queue-ok: the verdict judges the queue)`);
+    else if (queued) failures.push(`${queued} bot(s) still queued by SERVER_FULL (the admission valve or maxPlayers) at the end`);
 
     // Leak check: compare the second half's mean against the first half's. A healthy
     // server plateaus; steady growth across a multi-minute run is the signal we want.

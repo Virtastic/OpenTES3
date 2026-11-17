@@ -23,6 +23,8 @@
 #              over the window (soak-verdict.ts SCALE_GATES). Container memory 18g, MIN_FREE_GB 26 by default
 #              (the verdict's 16 GB peer RSS gate decides, not the OOM killer). Run it three times: alone,
 #              --cluster 4:1, --cluster 5:1, each with --cpus 6.5 --cpuset auto (the VPS's share).
+#              Alone (one peer, the shipped config) spread100 needs more areas than the valve's 72 cells:
+#              judge it with --expect-queue (OT3-704), which proves the overflow is queued, not slowing the world.
 #   Every profile's isolation step is iso24: --isolation, the image's (or PHASE_TABLES') real tables, 24 bots, 5 min.
 #
 # The playtest config: --config <config.toml>, default deploy/config.playtest.example.toml for the
@@ -60,6 +62,11 @@
 #                closer to a VPS's dedicated vCPUs. With a cpuset the bots are pinned (taskset) to every other
 #                CPU, the sibling threads of the server's cores excluded, so they never contend with it.
 #                PIN_CORES (peer cpuCores) must then be inside the cpuset.
+# --expect-queue (OT3-704) the single-peer proof of the admission valve: a capacity step that queues
+#                (scale100's --admit-retry) may end with bots still in the valve's queue. The verdict then
+#                asks that every ADMITTED bot is in the world and moving, that every other one is queued
+#                by the valve (held cells or sim/real, never maxPlayers), and that each slot still held
+#                its sim/real; a dropped bot still fails. Without it a queued bot fails the step.
 #
 # Options:  --minutes N (capacity step length)  --iso-bots N  --iso-minutes N  --port N (127.0.0.1, default 18737)
 #           --gates simRealMin=0.95,peerFrameP99MaxMs=100,loopP99MaxMs=50,bpDropMaxPct=2 (override a threshold)
@@ -85,7 +92,7 @@ SERVER="$(dirname "$HERE")"
 
 NETEM=''
 IMAGE='' OUT='' DRY=0 PROFILE=default DO_CAP=1 DO_ISO=1 BASE_CONFIG='' GATES_SPEC='' STAGE1=0 STAGE2=0
-MINUTES='' ISO_BOTS=24 ISO_MINUTES=5 PORT=18737 ONLY='' CLUSTER='' CPUS='' CPUSET=''
+MINUTES='' ISO_BOTS=24 ISO_MINUTES=5 PORT=18737 ONLY='' CLUSTER='' CPUS='' CPUSET='' EXPECT_QUEUE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --image) IMAGE="$2"; shift 2 ;;
@@ -102,6 +109,7 @@ while [ $# -gt 0 ]; do
     --cluster) CLUSTER="$2"; shift 2 ;; # OT3-308
     --cpus) CPUS="$2"; shift 2 ;; # OT3-699
     --cpuset) CPUSET="$2"; shift 2 ;; # OT3-699
+    --expect-queue) EXPECT_QUEUE=1; shift ;; # OT3-704
     --capacity) DO_ISO=0; shift ;;
     --isolation) DO_CAP=0; shift ;;
     --minutes) MINUTES="$2"; shift 2 ;;
@@ -453,6 +461,11 @@ for s in "${STEPS[@]}"; do
     fi
     EXTRA=(--iso-tables "$ISO_TABLES_DIR")
   fi
+  # OT3-704: a bot still queued by the valve is judged by the verdict, not failed by soak.ts.
+  if [ "$EXPECT_QUEUE" = 1 ]; then
+    if [[ " $ARGS " == *" --admit-retry "* ]]; then EXTRA+=(--queue-ok)
+    else say "--expect-queue: step $NAME does not queue (no --admit-retry), judged as usual"; fi
+  fi
 
   [ "$DRY" = 1 ] || scrape "$TOKEN" "$DIR/metrics.before.txt"
   # OT3-444: the database probe, before and after (node:sqlite read-only, inside the container).
@@ -502,8 +515,9 @@ for s in "${STEPS[@]}"; do
       done
     fi
     docker logs "$C" > "$DIR/server.log" 2>&1 || true
-    printf '{"step":"%s","kind":"%s","bots":%s,"regions":%s,"exitCode":%s,"startedAt":"%s","endedAt":"%s","netem":"%s","netemApplied":%s,"env":"%s","cpus":"%s","cpuset":"%s","cluster":"%s"}\n' \
-      "$NAME" "$KIND" "$BOTS" "$REGIONS" "$RC" "$STARTED" "$ENDED" "${NETEM:+$NETEM}" "$NETEM_OK" "${SOAK_ENV:-}" "$CPUS" "$CPUSET" "$CLUSTER" > "$DIR/meta.json"
+    printf '{"step":"%s","kind":"%s","bots":%s,"regions":%s,"exitCode":%s,"startedAt":"%s","endedAt":"%s","netem":"%s","netemApplied":%s,"env":"%s","cpus":"%s","cpuset":"%s","cluster":"%s","expectQueue":%s}\n' \
+      "$NAME" "$KIND" "$BOTS" "$REGIONS" "$RC" "$STARTED" "$ENDED" "${NETEM:+$NETEM}" "$NETEM_OK" "${SOAK_ENV:-}" "$CPUS" "$CPUSET" "$CLUSTER" \
+      "$([[ "$EXPECT_QUEUE" = 1 && " $ARGS " == *" --admit-retry "* ]] && echo 1 || echo 0)" > "$DIR/meta.json"
   else
     echo "+ scrape /metrics -> metrics.after.txt; docker logs -> server.log; write meta.json"
   fi

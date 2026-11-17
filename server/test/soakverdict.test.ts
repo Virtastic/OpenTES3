@@ -257,3 +257,47 @@ test('scale100: loop p99, peer RSS, bots, harness load and missing samples each 
   // A peer crash still fails (the existing check stays).
   assert.ok(scaleFailed({ ...scaleStep(), after: prom({ frames: 10000, crashed: 1 }) + VALVE }).some((g) => /no peer crash/.test(g)));
 });
+
+// ---------------------------------------------------------------- OT3-704: the valve's queue as the outcome
+// run-playtest-soak.sh --expect-queue: one peer, spread100 needs more areas than the valve's budget.
+const QBOTS = 'every admitted bot in the world and moving at the end; every other bot queued, none dropped';
+const QVALVE = 'the queue is the admission valve\'s (held cells or sim/real refusals on the server), not maxPlayers';
+/** 70 admitted (in the world, moving), 30 queued by the valve at the end. */
+const QROW = { alive: 70, inWorld: 70, observable: 60, seenMoving: 60, admit: { refusals: 300, botsRefused: 34, stillQueued: 30, longestWaitS: 580 } };
+const queueStep = (o: { row?: Record<string, unknown>; samples?: Record<string, unknown>[]; after?: string; expect?: number } = {}): StepInput => {
+  const st = scaleStep({ row: { ...QROW, ...o.row }, ...(o.samples ? { samples: o.samples } : {}) });
+  return { ...st, meta: { ...st.meta, step: 'spread100', expectQueue: o.expect ?? 1 }, ...(o.after !== undefined ? { after: o.after } : {}) };
+};
+
+test('expect-queue: admitted bots in the world, the rest queued by the valve, the slot held: PASS', () => {
+  const v = evaluateStep(queueStep(), undefined, SCALE_GATES);
+  assert.equal(v.pass, true, JSON.stringify(v.checks.filter((c) => !c.ok)));
+  assert.match(v.checks.find((c) => c.gate === QBOTS)!.value, /alive 70\/100, in a cell \(\/status\) 70, .*still queued 30/);
+  assert.match(scaleBlock(v)[0]!, /queue expected/);
+  // Nothing queued at all is fine too (the valve had room).
+  assert.equal(evaluateStep(queueStep({ row: { alive: 100, inWorld: 100, admit: { refusals: 0, botsRefused: 0, stillQueued: 0, longestWaitS: 0 } } }), undefined, SCALE_GATES).pass, true);
+});
+
+test('expect-queue: without the flag the same queue fails, as before', () => {
+  assert.ok(scaleFailed(queueStep({ expect: 0 })).includes('every bot connected, in the world and moving at the end'));
+});
+
+test('expect-queue: a dropped bot, an admitted bot out of the world or not moving, each fail', () => {
+  const QALIVE = 'step row present, every bot alive or in the valve\'s queue';
+  assert.deepEqual(scaleFailed(queueStep({ row: { alive: 69, inWorld: 69 } })), [QALIVE, QBOTS], 'one bot neither in the world nor queued');
+  assert.deepEqual(scaleFailed(queueStep({ row: { inWorld: 68 } })), [QBOTS], 'admitted but not in a cell');
+  assert.deepEqual(scaleFailed(queueStep({ row: { seenMoving: 55 } })), [QBOTS], 'admitted but not moving');
+  assert.deepEqual(scaleFailed(queueStep({ row: { admit: { refusals: 1 } } })), [QALIVE, QBOTS], 'no queue count: not judged as a pass');
+  assert.deepEqual(scaleFailed(queueStep({ row: { alive: 0, inWorld: 0, observable: 0, seenMoving: 0, admit: { refusals: 1, botsRefused: 100, stillQueued: 100, longestWaitS: 600 } } })),
+    [QBOTS], 'nobody let in is not a valve, it is a closed door');
+});
+
+test('expect-queue: a queue the valve did not make (maxPlayers, or no metrics) fails', () => {
+  assert.deepEqual(scaleFailed(queueStep({ after: prom({ frames: 10000, bpMove: 50 }) })), [QVALVE]);
+});
+
+test('expect-queue: the queue does not excuse a slow world: the per-slot gates still judge', () => {
+  const failedGates = scaleFailed(queueStep({ samples: series(Array(54).fill(0.7)) }));
+  assert.ok(failedGates.includes('every peer slot: mean sim/real >= 0.9 over the window'), failedGates.join());
+  assert.ok(failedGates.includes('no peer slot under sim/real 0.8 for more than 30 s'), failedGates.join());
+});
