@@ -1,0 +1,193 @@
+// OT3-645: the quest-completability plans (tools/quest-plans.mjs) over synthetic TES3 files
+// written here. No Bethesda data: every record below comes from the tiny writer in this file
+// (the same one questscan.test.ts uses).
+
+import { tmpDir } from './tmpdirs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { writeFileSync, readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+
+const TOOL = join(dirname(fileURLToPath(import.meta.url)), '..', 'tools', 'quest-plans.mjs');
+
+type Sub = [string, Buffer];
+const z = (s: string) => Buffer.from(s + '\0', 'latin1');
+const raw = (s: string) => Buffer.from(s, 'latin1');
+const i32 = (...v: number[]) => { const b = Buffer.alloc(4 * v.length); v.forEach((x, i) => b.writeInt32LE(x, i * 4)); return b; };
+const u8 = (v: number) => Buffer.from([v]);
+const f32 = (...v: number[]) => { const b = Buffer.alloc(4 * v.length); v.forEach((x, i) => b.writeFloatLE(x, i * 4)); return b; };
+
+function record(type: string, subs: Sub[], flags = 0): Buffer {
+  const body = Buffer.concat(subs.map(([n, d]) => { const h = Buffer.alloc(8); h.write(n, 0, 'latin1'); h.writeUInt32LE(d.length, 4); return Buffer.concat([h, d]); }));
+  const h = Buffer.alloc(16);
+  h.write(type, 0, 'latin1'); h.writeUInt32LE(body.length, 4); h.writeUInt32LE(flags, 12);
+  return Buffer.concat([h, body]);
+}
+const header = () => record('TES3', [['HEDR', Buffer.alloc(300)]]);
+function scpt(id: string, text: string): Buffer {
+  const schd = Buffer.alloc(52); schd.write(id, 0, 'latin1');
+  return record('SCPT', [['SCHD', schd], ['SCTX', raw(text)]]);
+}
+const dial = (id: string, type: number) => record('DIAL', [['NAME', z(id)], ['DATA', u8(type)]]);
+function info(o: { id: string; index?: number; disposition?: number; result?: string; actor?: string; faction?: string; pcFaction?: string; pcRank?: number; name?: boolean; finished?: boolean; conds?: [string, number][] }): Buffer {
+  const data = Buffer.alloc(12); data.writeInt32LE(o.index ?? o.disposition ?? 0, 4); data.writeInt8(-1, 8); data.writeInt8(-1, 9); data.writeInt8(o.pcRank ?? -1, 10);
+  const subs: Sub[] = [['INAM', z(o.id)], ['PNAM', z('')], ['NNAM', z('')], ['DATA', data]];
+  if (o.actor) subs.push(['ONAM', z(o.actor)]);
+  if (o.faction) subs.push(['FNAM', z(o.faction)]);
+  if (o.pcFaction) subs.push(['DNAM', z(o.pcFaction)]);
+  subs.push(['NAME', raw('text')]);
+  for (const [c, v] of o.conds ?? []) subs.push(['SCVR', raw(c)], ['INTV', i32(v)]);
+  if (o.result) subs.push(['BNAM', raw(o.result)]);
+  if (o.name) subs.push(['QSTN', u8(1)]);
+  if (o.finished) subs.push(['QSTF', u8(1)]);
+  return record('INFO', subs);
+}
+function npc(id: string, o: { faction?: string; rank?: number; script?: string } = {}): Buffer {
+  const npdt = Buffer.alloc(12); npdt.writeInt16LE(5, 0); npdt.writeUInt8(50, 2); npdt.writeUInt8(o.rank ?? 0, 4);
+  const subs: Sub[] = [['NAME', z(id)], ['RNAM', z('Dark Elf')], ['CNAM', z('Guard')], ['NPDT', npdt], ['FLAG', i32(0)]];
+  if (o.faction) subs.push(['ANAM', z(o.faction)]);
+  if (o.script) subs.push(['SCRI', z(o.script)]);
+  return record('NPC_', subs);
+}
+function fact(id: string, skills: number[]): Buffer {
+  const d = Buffer.alloc(240);
+  d.writeInt32LE(0, 0); d.writeInt32LE(5, 4); // Strength, Endurance
+  for (let r = 0; r < 10; r++) { const o = 8 + r * 20; d.writeInt32LE(30 + r * 5, o); d.writeInt32LE(30 + r * 5, o + 4); d.writeInt32LE(10 + r * 10, o + 8); d.writeInt32LE(r * 5, o + 12); d.writeInt32LE(r * 5, o + 16); }
+  for (let s = 0; s < 7; s++) d.writeInt32LE(skills[s] ?? -1, 208 + s * 4);
+  return record('FACT', [['NAME', z(id)], ['FNAM', z(id)], ['RNAM', z('Associate')], ['RNAM', z('Apprentice')], ['FADT', d]]);
+}
+// A cell whose refs stand at given positions (refnums unique across the file, as in a real one).
+let refNum = 0;
+function cell(name: string, refs: [string, number, number, number][], interior = true, x = 0, y = 0): Buffer {
+  const subs: Sub[] = [['NAME', z(name)], ['DATA', i32(interior ? 1 : 0, x, y)]];
+  refs.forEach(([id, px, py, pz]) => subs.push(['FRMR', i32(++refNum)], ['NAME', z(id)], ['DATA', Buffer.concat([f32(px, py, pz), Buffer.alloc(12)])]));
+  return record('CELL', subs);
+}
+
+function run(recs: Buffer[], args: string[] = []) {
+  const dir = tmpDir('questplans-');
+  const p = join(dir, 'Test.esm');
+  writeFileSync(p, Buffer.concat([header(), ...recs]));
+  const out = join(dir, 'out');
+  const r = spawnSync(process.execPath, [TOOL, '--out-dir', out, ...args, p], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const t = JSON.parse(readFileSync(join(out, 'plans.json'), 'utf8'));
+  const byId = Object.fromEntries(t.plans.map((x: { id: string }) => [x.id, x]));
+  return { ...t, byId, summary: JSON.parse(readFileSync(join(out, 'summary.json'), 'utf8')), stdout: r.stdout };
+}
+
+// q_debt: stage 10 by asking the giver about "debt"; stage 20 (a refusal branch, needs another
+// choice); stage 30 by the giver once the player carries the money, answering choice 1 of the
+// opener; stage 50 (finished) by the debtor's OnDeath.
+const world = (): Buffer[] => [
+  dial('q_debt', 4),
+  info({ id: 'qn', name: true }),
+  info({ id: 'j10', index: 10 }), info({ id: 'j20', index: 20 }), info({ id: 'j30', index: 30 }), info({ id: 'j40', index: 40 }),
+  info({ id: 'j50', index: 50, finished: true }),
+  dial('debt', 0),
+  info({ id: 'ask', actor: 'giver', conds: [['04JX0q_debt', 0]], result: 'Journal q_debt 10' }), // journal == 0 (unset)
+  info({ id: 'open', actor: 'giver', conds: [['04JX0q_debt', 10]], result: 'Choice "Pay" 1 "Refuse" 2' }),
+  info({ id: 'pay', actor: 'giver', conds: [['01500', 1], ['05IX3gold_001', 500]], result: 'Journal q_debt 30\nPlayer->RemoveItem gold_001 500' }),
+  info({ id: 'refuse', actor: 'giver', conds: [['01500', 2], ['04JX0q_debt', 10]], result: 'Journal q_debt 20' }),
+  info({ id: 'later', actor: 'giver', conds: [['04JX0q_debt', 20]], result: 'Journal q_debt 40' }),
+  scpt('debtorscript', 'Begin DebtorScript\nif ( OnDeath == 1 )\n  if ( GetJournalIndex q_debt >= 30 )\n    Journal q_debt 50\n  endif\nendif\nEnd'),
+  npc('giver'), npc('debtor', { script: 'DebtorScript' }),
+  record('DOOR', [['NAME', z('hall_door')]]),
+  cell('Test Hall', [['hall_door', 0, 0, 0], ['giver', 100, 200, 30]]),
+  cell('', [['debtor', 9000, -8000, 400]], false, 1, -1),
+  // A faction that ranks by skill, its advancement line, and its readmission.
+  fact('test guild', [5, 6, 7, 8]),
+  npc('master', { faction: 'test guild', rank: 5 }),
+  cell('Guild Hall', [['master', 10, 20, 30]]),
+  dial('advancement', 0),
+  info({ id: 'adv3', faction: 'test guild', conds: [['01020', 3]], result: 'PCRaiseRank' }),
+  dial('join the test guild', 0),
+  info({ id: 'rejoin?', faction: 'test guild', conds: [['01390', 1]], result: 'Choice "Pay" 3 "No" 4' }),
+  info({ id: 'rejoin', faction: 'test guild', conds: [['01500', 3]], result: 'PCClearExpelled' }),
+];
+
+test('a quest path in stage order: a topic, a refusal branch through its opener, a later stage, then a kill', () => {
+  const t = run(world());
+  const p = t.byId.q_debt;
+  assert.equal(p.kind, 'quest');
+  assert.equal(p.exp, 'test');
+  assert.equal(p.complete, true);
+  const s = p.steps;
+  // 30 (pay) needs the journal at 10, so after the refusal it is another branch: 10, 20, 40, 50.
+  assert.deepEqual(s.map((x: { act: string; stage: number }) => [x.act, x.stage]), [['talk', 10], ['talk', 20], ['talk', 40], ['kill', 50]]);
+  assert.equal(s[0].npc, 'giver');
+  assert.equal(s[0].topic, 'debt');
+  assert.equal(s[0].expectInfo, 'ask');
+  assert.equal(s[0].cell, 'test hall');
+  assert.deepEqual(s[0].pos, [100, 200, 30]);
+  assert.deepEqual(s[0].seams, []);
+  // Stage 20 (the refusal) is played as a branch the path takes in order: open, choice 2.
+  assert.equal(s[1].stage, 20);
+  assert.equal(s[1].expectInfo, 'open');
+  assert.deepEqual(s[1].choices, [{ n: 2, expectInfo: 'refuse' }]);
+});
+
+test('a choice INFO whose opener needs an earlier stage is reached through that opener, with the money as a seam', () => {
+  // Without the refusal branch: stage 30 straight after 10.
+  const recs = world().filter((b) => !b.includes(Buffer.from('refuse')) && !b.includes(Buffer.from('later')));
+  const p = run(recs).byId.q_debt;
+  const pay = p.steps.find((x: { stage: number }) => x.stage === 30);
+  assert.ok(pay, JSON.stringify(p.steps));
+  assert.equal(pay.expectInfo, 'open');
+  assert.deepEqual(pay.choices, [{ n: 1, expectInfo: 'pay' }]);
+  assert.deepEqual(pay.seams, [{ k: 'item', id: 'gold_001', n: 500 }]);
+  const kill = p.steps.find((x: { stage: number }) => x.stage === 50);
+  assert.equal(kill.act, 'kill');
+  assert.equal(kill.npc, 'debtor');
+  assert.equal(kill.cell, '1,-1');
+  assert.equal(kill.script, 'debtorscript');
+  assert.equal(p.class, 'seams');
+  assert.deepEqual(p.skipped.map((x: { stage: number }) => x.stage), [20, 40]);
+});
+
+test('every cell a step stands in has a ref to run a script line on (a door first)', () => {
+  const t = run(world());
+  assert.equal(t.cells['test hall'].via, 'hall_door');
+  assert.equal(t.cells['test hall'].interior, true);
+  assert.equal(t.cells['test hall'].name, 'Test Hall');
+  assert.equal(t.cells['1,-1'].interior, false);
+  assert.equal(t.cells['1,-1'].via, 'debtor'); // the only ref there
+});
+
+test('a rank-up: the faction table says what the next rank needs; readmission after an expulsion', () => {
+  const t = run(world());
+  const r = t.byId['rank:test guild'];
+  assert.ok(r, Object.keys(t.byId).join(', '));
+  const st = r.steps[0];
+  assert.equal(st.npc, 'master');
+  assert.equal(st.topic, 'advancement');
+  assert.equal(st.expectInfo, 'adv3');
+  assert.equal(st.expectRank, 2);
+  assert.deepEqual(st.seams, [
+    { k: 'faction', id: 'test guild', rank: 1 },
+    { k: 'attribute', id: 'strength', value: 35 }, { k: 'attribute', id: 'endurance', value: 35 },
+    { k: 'skill', id: 'longblade', value: 20 }, { k: 'skill', id: 'axe', value: 5 }, { k: 'skill', id: 'spear', value: 5 },
+    { k: 'reputation', faction: 'test guild', value: 5 },
+  ]);
+  const re = t.byId['readmit:test guild'];
+  assert.ok(re);
+  assert.equal(re.steps[0].expectInfo, 'rejoin?');
+  assert.deepEqual(re.steps[0].choices, [{ n: 3, expectInfo: 'rejoin' }]);
+  assert.deepEqual(re.steps[0].seams.slice(0, 2), [{ k: 'faction', id: 'test guild', rank: 1 }, { k: 'expel', faction: 'test guild' }]);
+});
+
+test('a stage nothing playable sets becomes a hook step; --quests narrows the plans; no text in the output', () => {
+  const recs = [...world(), dial('q_odd', 4), info({ id: 'o10', index: 10 }), info({ id: 'o20', index: 20, finished: true }),
+    dial('odd', 3), info({ id: 'persuade', actor: 'giver', result: 'Journal q_odd 10' }),
+    dial('odd topic', 0), info({ id: 'odd20', actor: 'giver', conds: [['04JX0q_odd', 10]], result: 'Journal q_odd 20' })];
+  const t = run(recs, ['--quests', '^q_odd$']);
+  assert.deepEqual(Object.keys(t.byId), ['q_odd']);
+  const p = t.byId.q_odd;
+  assert.deepEqual(p.steps.map((x: { act: string; stage: number }) => [x.act, x.stage]), [['hook', 10], ['talk', 20]]);
+  assert.match(p.steps[0].why, /persuasion/);
+  assert.equal(p.class, 'unplayable');
+  assert.equal(t.summary.total, 1);
+  assert.ok(!JSON.stringify(t).includes('"text"'), 'dialogue text leaked into the plans');
+});

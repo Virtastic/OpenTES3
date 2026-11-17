@@ -160,11 +160,67 @@ Needs an engine bake with `TEST_HOOKS=1` (C++ and Lua changed) and retail data. 
 9. **s441 step 3 and s442 steps 2 and 4 are product assertions**, not bot checks: a failure
    there with clean bot reports is a finding about per-character variables, purses or refunds.
 
-## Plan: a data-driven "play every quest's dialogue path" generator
+## The matrix: every quest's dialogue path (OT3-645)
+
+**Status: built, not yet run.** The generator is `server/tools/quest-plans.mjs` (unit test
+`server/test/questplans.test.ts`, synthetic records only); the runner is the scenario
+`s710-quest-matrix.mjs`. A measurement, not a gate: s710 SKIPs unless `QUEST_MATRIX=1`.
+
+```
+QUEST_MATRIX=1 [QUEST_MODE=pair] [QUEST_FILTER='^fg_'] [QUEST_LIMIT=40] [HARNESS_SCRIPT_CLASSES=1] \
+  SRC=... HOST_SRC=... ENGINE_TAG=morrowind:test PEER_TAG=openmw-mp:tier2 SCENARIOS=s710 LOG=<file> \
+  bash ci/jenkins/run-harness.sh
+```
+
+**Generation** (`node server/tools/quest-plans.mjs --out-dir <tmp> --data-dir play/mwdata`; s710
+runs it itself into a temp dir, or reads `QUEST_PLANS`). From the load order's DIAL/INFO, SCPT,
+NPC_, FACT and CELL records, per journal:
+
+1. Stages in ascending order. A stage is taken when one of its setters is reachable from the
+   path so far; a setter that needs the quest's own journal elsewhere is another branch and is
+   passed over; the path ends at the first finished stage. A path that stops short gets a `hook`
+   step (the stage set by `quest:`) for the first stage past it that any record sets.
+2. A dialogue setter becomes `{ npc, cell, pos, topic | greeting, expectInfo, choices: [{ n,
+   expectInfo }] }`: the speaker is the INFO's actor, or a placed NPC its filters admit (faction
+   and rank, race, class, sex, cell prefix, the Not* conditions); a Choice condition walks back
+   to the INFO of the same topic that offers that value (up to 12 opener chains are tried).
+3. Every condition talking cannot meet is a SEAM: `journal`, `global`, `item`, `faction` (the
+   PC-faction filter with its rank), `skill`, `attribute`, `pcreputation`, `disposition` (the
+   INFO's above the NPC's own), `local`, `dead`, `expel`, `level`, or `unsupported` (a
+   persuasion INFO, a creature speaker, a stat with no hook). PcGender, SameSex, SameRace and
+   TalkedToPc are listed as `requires`: the character decides them at run time.
+4. A stage reached through an actor's death (scan-quests `killStages`: OnDeath, GetDeadCount)
+   is a `kill` step; one only a script sets is a `script` step.
+5. Two more kinds: per faction that ranks by skill, a **rank-up** (rank 1 to 2 through the
+   `advancement` INFO with PCRaiseRank under RankRequirement 3; the FACT table's attributes,
+   skills and reputation are the seams); per faction with a PCClearExpelled line, a
+   **readmission** (PCExpell is the seam, the paid line is played).
+6. Per cell a step stands in, a content ref to run a script line on (a door first): the
+   runner travels with `mwscript:<that ref>:Player->PositionCell` (or `Position` outdoors).
+
+The plans hold ids, cell names and positions only. On the retail masters (2026-11-17): 772
+plans (758 quests, 7 rank-ups, 7 readmissions); planned classes talk 50, seams 506, script 159,
+unplayable 57 (17 with no step at all). INFO order across expansions is the file order
+(PNAM/NNAM are not resolved), so `mayAnswerFirst` is a hint; the run's `expectInfo` decides.
+
+**Running** (s710): per step, travel, meet the seams (each logged), `talkTo`, teach the topic
+when it is not offered (a logged seam), `pickTopic`, `choose`, check every answering INFO,
+wait for the stage (or the rank, or the readmission), `goodbye`. Per plan one `MATRIX` line:
+`played`, `seams` (with the list), `blocked@<stage>` (with what answered instead), `no-path` or
+`not-run` (past `QUEST_BUDGET_MIN`). `QUEST_MODE=pair`: B plays each step right after A, one
+stage behind and beside A; A's step must not move B's journal or gold (a `LEAK` line, and the
+run fails). The JSON goes to `quest-matrix/<run id>-<mode>[-classes].json` (gitignored).
+
+**Still to do**: the first run on a baked image, script classes off and on; every `blocked`
+row becomes a ticket; the totals go into docs/GATE-EVIDENCE-V2.md. Then persuasion and message
+boxes in the bot, which turn some `unsupported` seams into steps.
+
+## The original plan (kept for the reasoning)
+
 
 Goal: one runner scenario that takes a generated plan per quest and plays its dialogue path
 with the helper, alone and with a second player one stage behind, and prints a matrix of
-quests against verdicts. Nothing below is built.
+quests against verdicts. Built as "The matrix" above.
 
 **Inputs** (read at generation time from the operator's own data; nothing copied into the repo):
 

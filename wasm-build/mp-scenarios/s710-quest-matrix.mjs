@@ -1,0 +1,314 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// s710: THE QUEST-COMPLETABILITY MATRIX (OT3-645; QUESTBOT.md "Plan"). Plays the generated plan
+// of every quest (server/tools/quest-plans.mjs: per stage the NPC, the topic, the choices, the
+// INFO that must answer and the stage that must follow) through the quest bot's real dialogue
+// clicks, alone or with a second player one stage behind, and prints one row per quest:
+//   played        every stage reached by talking (and the kills/scripts the plan names)
+//   seams         reached, with hooks for what talking cannot do; each seam is listed
+//   blocked@N     stage N was not reached; the row says what answered instead (the INFO id
+//                 names the filter that decided) or what failed
+// plus the faction rank-ups (the faction's own rank table met by seams, then the real
+// "advancement" line with PCRaiseRank) and the readmissions after an expulsion (PCExpell as a
+// seam, then the real PCClearExpelled line). Every "blocked" row becomes a ticket.
+//
+// A MEASUREMENT, NOT A GATE: it SKIPs unless QUEST_MATRIX=1 (like s470's MEASURE_ON), because a
+// full matrix is hours of play. It fails only when the runner itself is broken (nothing could be
+// played) or, with QUEST_MODE=pair, when one character's step moved the other's journal or purse.
+//   QUEST_MATRIX=1 SCENARIOS=s710 [QUEST_MODE=solo|pair] [QUEST_FILTER=<regex on the plan id>]
+//     [QUEST_KINDS=quest,rank,readmit] [QUEST_LIMIT=n] [QUEST_BUDGET_MIN=720]
+//     [QUEST_PLANS=<plans.json or its dir>] [QUEST_OUT=<file>] (relative paths: to the checkout) [HARNESS_SCRIPT_CLASSES=1] \
+//     ... bash ci/jenkins/run-harness.sh      (the full command: CLAUDE.md "Build and sweep commands")
+// The plans are generated at the start from play/mwdata into a temp dir (nothing from retail
+// data goes into git); the matrix is written as JSON to QUEST_OUT, by default
+// quest-matrix/<run id>-<mode>.json under the checkout (gitignored), and each row is logged as
+// a "MATRIX" line. Run it twice, script classes off and on (HARNESS_SCRIPT_CLASSES=1), and diff.
+// Repeatable on the pinned sweep worktree: the plans depend only on the data and the tool.
+//
+// THE HOOKS, plainly (each is logged as a SEAM on the row it served):
+//   travel     mwscript:<a ref in the current cell>:Player->PositionCell (or Position) to the
+//              speaker's placed spot (s460/s431's route), then the bot's moveNear snap
+//   topic      topic: (the engine's AddTopic) when the NPC does not offer the plan's topic: the
+//              line that teaches it is not played (s455)
+//   journal    quest:   global gvar:   item mwscript Player->AddItem (or give:)   faction faction:
+//   skill      setskill:   attribute / PC reputation / faction reputation / expulsion / disposition:
+//              an mwscript: line (Player->SetStrength, SetReputation, ModPCFacRep, PCExpell,
+//              ModDisposition on the speaker)   local mvar:   level setlevel:   dead killnpc:
+//   script     a stage a script sets: waited for, then a cell change and back, then quest:
+//   hook       a stage nothing playable sets: quest:
+// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
+//   - mwscript: runs Player->PositionCell from any content ref of the current cell (a door is
+//     preferred; the plan names one per cell), and Player->Position from an interior lands in
+//     the exterior (MWScript OpPosition does); the cell mirror then reads the plan's cell key.
+//   - the speaker stands near the placed spot the ESM gives it (townsfolk wander: moveNear
+//     follows the probe); an NPC disabled at the start is reported blocked ("not seen").
+//   - one character can play hundreds of quests in a row: what one quest does to the character
+//     (factions joined, NPCs killed, disposition) may block a later one; such rows say so.
+// RETAIL DATA (+ Tribunal/Bloodmoon for their rows) + the managed peer + TEST_HOOKS. Unrun at
+// commit time.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
+import { BOOT, RETAIL, ROOT, deadOrGoneExpr } from './_phase.mjs';
+import { countOf, factionOf } from './_journey.mjs';
+import { bot, changeCellAndBack, choose, closeAll, goodbye, pickTopic, stageExpr, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
+
+export const managedPeer = true;
+export const bootTimeoutMs = 420_000;
+const BUDGET_MIN = Number(process.env.QUEST_BUDGET_MIN ?? 720);
+export const timeoutMs = BUDGET_MIN * 60_000;
+const ON = /^(1|true|on|yes)$/i.test(process.env.QUEST_MATRIX ?? '');
+const MODE = process.env.QUEST_MODE === 'pair' ? 'pair' : 'solo';
+const FILTER = process.env.QUEST_FILTER ? new RegExp(process.env.QUEST_FILTER, 'i') : null;
+const KINDS = new Set((process.env.QUEST_KINDS ?? 'quest,rank,readmit').split(',').map((s) => s.trim()));
+const LIMIT = Number(process.env.QUEST_LIMIT ?? 0) || Infinity;
+const STAGE_MS = 15_000;
+const ATTR_CMD = { strength: 'SetStrength', intelligence: 'SetIntelligence', willpower: 'SetWillpower', agility: 'SetAgility', speed: 'SetSpeed', endurance: 'SetEndurance', personality: 'SetPersonality', luck: 'SetLuck' };
+const OUTDOOR = /^-?\d+,-?\d+$/;
+
+const lc = (s) => String(s ?? '').toLowerCase();
+const cellNow = async (c) => lc(await c.eval('window.omw.state.cell||""'));
+
+function loadPlans(ctx) {
+  let file = process.env.QUEST_PLANS; // inside the checkout when the harness runs in its container
+  if (file && !isAbsolute(file)) file = join(ROOT, file);
+  if (file && existsSync(file) && statSync(file).isDirectory()) file = join(file, 'plans.json');
+  if (!file) {
+    const out = mkdtempSync(join(tmpdir(), 'ot3-645-plans-'));
+    execFileSync(process.execPath, [join(ROOT, 'server', 'tools', 'quest-plans.mjs'), '--out-dir', out, '--data-dir', join(ROOT, 'play', 'mwdata')], { stdio: 'inherit' });
+    file = join(out, 'plans.json');
+  }
+  ctx.log(`plans: ${file}`);
+  return JSON.parse(readFileSync(file, 'utf8'));
+}
+
+/** A content ref of the cell the client stands in, to run a script line on: the plan's door or
+ *  object for that cell, else any actor the probe lists there. */
+async function viaHere(c, cells) {
+  const here = await cellNow(c);
+  if (cells[here]?.via) return cells[here].via;
+  const probe = JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'));
+  const pick = Object.keys(probe).find((k) => !k.includes(':') && probe[k] && probe[k].dead !== true);
+  if (pick) return pick;
+  throw new Error(`no ref to run a script line on in "${here}" (no via in the plans, no actor in the probe)`);
+}
+
+/** Stand at `pos` in cell `key`: a snap inside the same worldspace, else a script move. */
+async function goTo(ctx, c, cells, key, pos, side = 0) {
+  const [x0, y0, z] = pos;
+  const x = Math.round(x0 + 60 * Math.cos(side)), y = Math.round(y0 + 60 * Math.sin(side));
+  const here = await cellNow(c);
+  const target = cells[key] ?? { name: key, interior: !OUTDOOR.test(key) };
+  if (here === key || (OUTDOOR.test(key) && OUTDOOR.test(here))) {
+    await c.cmd(`snapto:${x},${y},${z + 10}`);
+    await c.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(key)}`, 60_000, `${c.name} snapped into ${key}`);
+    await ctx.sleep(1_500);
+    return 'snap';
+  }
+  const via = await viaHere(c, cells);
+  const line = target.interior ? `Player->PositionCell ${x} ${y} ${z + 10} 0 ${JSON.stringify(target.name)}` : `Player->Position ${x} ${y} ${z + 10} 0`;
+  await c.cmd(`mwscript:${via}:${line}`);
+  await c.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(key)}`, 90_000,
+    `${c.name} moved from "${here}" to "${key}" (mwscript:${via}:${line}; console: ${c.logMatches(/mpTestRunScript/).slice(-2).join(' | ')})`);
+  await ctx.sleep(3_000); // the cell's actors arrive in the probe
+  return 'move';
+}
+
+/** Meet one seam with its hook; returns its label for the row. */
+async function applySeam(ctx, c, cells, s, step) {
+  const label = JSON.stringify(s);
+  const runLine = async (line, onRec) => c.cmd(`mwscript:${onRec ?? await viaHere(c, cells)}:${line}`);
+  switch (s.k) {
+    case 'journal':
+      await c.cmd(`quest:${s.quest}:${s.value}`);
+      await c.waitFor(stageExpr(s.quest, s.value), 20_000, `${c.name}: seam ${label}`);
+      break;
+    case 'global': await c.cmd(`gvar:${s.name}:${s.value}`); await ctx.sleep(1_500); break;
+    case 'item': {
+      const had = await countOf(c, s.id);
+      if (s.n <= 3 && s.id !== 'gold_001') for (let i = 0; i < s.n; i++) await c.cmd(`give:${s.id}`);
+      else await runLine(`Player->AddItem ${JSON.stringify(s.id)} ${s.n}`);
+      for (const until = Date.now() + 20_000; Date.now() < until && (await countOf(c, s.id)) < had + s.n;) await ctx.sleep(1_000);
+      break;
+    }
+    case 'faction':
+      await c.cmd(`faction:${s.id}:${s.rank}`);
+      for (const until = Date.now() + 20_000; Date.now() < until && !(Number(String((await factionOf(c, s.id)) ?? '0|').split('|')[0]) >= s.rank);) await ctx.sleep(1_000);
+      break;
+    case 'skill': await c.cmd(`setskill:${s.id}:${Math.max(5, s.value)}`); break;
+    case 'attribute': await runLine(`Player->${ATTR_CMD[s.id] ?? 'SetStrength'} ${Math.max(30, s.value)}`); break;
+    case 'reputation': if (s.value > 0) await runLine(`Player->ModPCFacRep ${s.value} ${JSON.stringify(s.faction)}`); break;
+    case 'pcreputation': await runLine(`Player->SetReputation ${s.value}`); break;
+    case 'expel':
+      await runLine(`Player->PCExpell ${JSON.stringify(s.faction)}`);
+      for (const until = Date.now() + 20_000; Date.now() < until && !String((await factionOf(c, s.faction)) ?? '').endsWith('|true');) await ctx.sleep(1_000);
+      break;
+    case 'disposition': await c.cmd(`mwscript:${s.npc ?? step.npc}:ModDisposition ${s.value}`); break;
+    case 'local': await c.cmd(`mvar:${s.npc ?? step.npc}:${s.name}:${s.value}`); break;
+    case 'level': await c.cmd(`setlevel:${s.value}`); break;
+    case 'dead':
+      if (s.cell && s.pos) await goTo(ctx, c, cells, s.cell, s.pos);
+      await c.cmd(`killnpc:${s.npc}`);
+      await c.waitFor(deadOrGoneExpr(s.npc), 30_000, `${c.name}: seam ${label}`);
+      break;
+    default: break; // unsupported: logged, the step decides
+  }
+  await ctx.sleep(500);
+  return s.k === 'unsupported' ? `UNSUPPORTED ${s.what}` : label;
+}
+
+const answered = (r, want) => [String(r.info), ...((r.responses ?? []).filter((x) => x && x.type !== 'voice').map((x) => String(x.info)))].includes(String(want));
+
+/** Wait for what a step must leave behind. */
+function doneExpr(plan, step) {
+  if (step.expectRank) return `(function(){var f=JSON.parse(window.omw.state.factions||"{}");for(var k in f){if(k.toLowerCase()===${JSON.stringify(plan.faction)})return Number(String(f[k]).split("|")[0])>=${Number(step.expectRank)};}return false;})()`;
+  if (step.expectReadmit) return `(function(){var f=JSON.parse(window.omw.state.factions||"{}");for(var k in f){if(k.toLowerCase()===${JSON.stringify(plan.faction)})return String(f[k]).split("|")[2]==="false";}return false;})()`;
+  return stageExpr(plan.id, step.stage);
+}
+
+/** One step for one character. Resolves { seams: [...] } or throws Blocked. */
+class Blocked extends Error {}
+async function playStep(ctx, c, cells, plan, step, side) {
+  const seams = [];
+  const fail = (why) => { throw new Blocked(why); };
+  if (step.act === 'hook') {
+    seams.push(`HOOK stage ${step.stage} (${step.why})`);
+    await c.cmd(`quest:${plan.id}:${step.stage}`);
+    await c.waitFor(stageExpr(plan.id, step.stage), 20_000, `${c.name}: hook ${plan.id} ${step.stage}`);
+    return { seams };
+  }
+  if (step.act === 'script') {
+    const done = () => c.eval(stageExpr(plan.id, step.stage));
+    for (const until = Date.now() + 8_000; Date.now() < until && !(await done());) await ctx.sleep(1_000);
+    if (!(await done())) {
+      await changeCellAndBack(ctx, c, { settleMs: 2_000 }).catch((e) => ctx.log(`  (${c.name}: no cell change for ${step.script}: ${e.message})`));
+      for (const until = Date.now() + 8_000; Date.now() < until && !(await done());) await ctx.sleep(1_000);
+    }
+    if (!(await done())) {
+      seams.push(`SCRIPT ${step.script} did not set ${step.stage}: set by quest:`);
+      await c.cmd(`quest:${plan.id}:${step.stage}`);
+      await c.waitFor(stageExpr(plan.id, step.stage), 20_000, `${c.name}: hook ${plan.id} ${step.stage}`);
+    }
+    return { seams };
+  }
+  if (step.act === 'kill') {
+    await goTo(ctx, c, cells, step.cell, step.pos, side);
+    await c.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(step.npc)}]`, 60_000, `${c.name} sees ${step.npc}`).catch(() => fail(`${step.npc} not seen in ${step.cell}`));
+    seams.push(`KILL ${step.npc} by killnpc:`);
+    await c.cmd(`killnpc:${step.npc}`);
+    await c.waitFor(deadOrGoneExpr(step.npc), 30_000, `${c.name}: ${step.npc} dead`).catch(() => fail(`${step.npc} did not die`));
+    await c.waitFor(stageExpr(plan.id, step.stage), STAGE_MS, 'stage').catch(async () => fail(`the death of ${step.npc} did not set ${step.stage} (${step.script}; journal ${await stageOf(c, plan.id)})`));
+    return { seams };
+  }
+  // talk
+  await goTo(ctx, c, cells, step.cell, step.pos, side);
+  for (const s of step.seams ?? []) seams.push(await applySeam(ctx, c, cells, s, step));
+  let r;
+  try { r = await talkTo(ctx, c, step.npc, { side }); } catch (e) { fail(`talk to ${step.npc}: ${e.message.slice(0, 200)}`); }
+  if (step.topic) {
+    if (!(r.topics ?? []).includes(step.topic)) {
+      await goodbye(c).catch(() => closeAll(c));
+      await teachTopic(c, step.topic);
+      seams.push(`TOPIC "${step.topic}" taught with topic:`);
+      try { r = await talkTo(ctx, c, step.npc, { side }); } catch (e) { fail(`talk to ${step.npc} again: ${e.message.slice(0, 200)}`); }
+      if (!(r.topics ?? []).includes(step.topic)) fail(`${step.npc} does not offer "${step.topic}" even once taught (offered ${JSON.stringify(r.topics)})`);
+    }
+    r = await pickTopic(c, step.topic, { allowFail: true });
+    if (!r.ok) fail(`topic "${step.topic}": ${r.result}`);
+  }
+  if (!answered(r, step.expectInfo)) fail(`${step.topic ? `"${step.topic}"` : 'the greeting'} was answered by INFO ${r.info}, the plan wants ${step.expectInfo}`);
+  for (const ch of step.choices ?? []) {
+    r = await choose(c, ch.n, { allowFail: true });
+    if (!r.ok) fail(`choice ${ch.n}: ${r.result} (choices ${JSON.stringify(r.choices)})`);
+    if (!answered(r, ch.expectInfo)) fail(`choice ${ch.n} was answered by INFO ${r.info}, the plan wants ${ch.expectInfo}`);
+  }
+  const ok = await c.waitFor(doneExpr(plan, step), STAGE_MS, 'done').then(() => true, () => false);
+  await goodbye(c).catch(() => closeAll(c));
+  if (!ok) fail(step.stage !== undefined ? `INFO ${r.info} answered but the journal reads ${await stageOf(c, plan.id)}, not ${step.stage}` : `the ${plan.kind} did not take: factions ${JSON.stringify(await factionOf(c, plan.faction))}`);
+  return { seams };
+}
+
+const verdictOf = (row) => (row.blocked ? `blocked@${row.blockedAt}` : row.seams.length ? 'seams' : 'played');
+
+export default async function run(ctx) {
+  if (!ON) { ctx.log('SKIP: a measurement run (set QUEST_MATRIX=1; QUESTBOT.md "The matrix")'); return; }
+  if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
+  if (!ctx.startSimPeer('-2,-9')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
+  const t0 = Date.now();
+  const { plans: all, cells } = loadPlans(ctx);
+  const order = { quest: 0, rank: 1, readmit: 2 };
+  const plans = all.filter((p) => KINDS.has(p.kind) && (!FILTER || FILTER.test(p.id)) && p.steps.length > 0)
+    .sort((x, y) => order[x.kind] - order[y.kind] || String(x.steps[0]?.cell ?? '').localeCompare(String(y.steps[0]?.cell ?? '')) || x.id.localeCompare(y.id))
+    .slice(0, LIMIT);
+  ctx.log(`${plans.length} plans to play (${MODE}), of ${all.length}; budget ${BUDGET_MIN} min`);
+  const a = await ctx.launchClient('qm-a', '', BOOT);
+  const b = MODE === 'pair' ? await ctx.launchClient('qm-b', '', BOOT) : null;
+  for (const c of [a, b].filter(Boolean)) {
+    await c.waitFor('window.omw.state.journalSynced === "true"', 60_000, `${c.name}: journal synced`);
+    await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, `${c.name}: the peer holds the start cell`);
+  }
+  const rows = [];
+  const leaks = [];
+  // A plan with no step: nothing in the data sets any of its stages the runner could reach.
+  for (const p of all.filter((x) => KINDS.has(x.kind) && (!FILTER || FILTER.test(x.id)) && x.steps.length === 0)) {
+    rows.push({ id: p.id, kind: p.kind, exp: p.exp, line: p.line, planned: p.class, verdict: 'no-path', seams: [], why: JSON.stringify(p.skipped ?? []).slice(0, 300) });
+    ctx.log(`MATRIX no-path ${p.id} [${p.kind} ${p.exp} ${p.line}] skipped: ${JSON.stringify(p.skipped ?? []).slice(0, 300)}`);
+  }
+  for (const plan of plans) {
+    if (Date.now() - t0 > (BUDGET_MIN - 10) * 60_000) { rows.push({ id: plan.id, kind: plan.kind, exp: plan.exp, line: plan.line, planned: plan.class, verdict: 'not-run', seams: [] }); continue; }
+    const row = { id: plan.id, kind: plan.kind, exp: plan.exp, line: plan.line, planned: plan.class, seams: [], stage: null };
+    const rowB = b ? { seams: [], stage: null } : null;
+    for (const step of plan.steps) {
+      const watchB = !!b && !rowB.blocked;
+      const goldB0 = watchB ? await countOf(b, 'gold_001') : null;
+      if (!row.blocked) try {
+        const got = await playStep(ctx, a, cells, plan, step, 0);
+        row.seams.push(...got.seams);
+        row.stage = step.stage ?? row.stage;
+      } catch (e) {
+        row.blocked = true; row.blockedAt = step.stage ?? step.act; row.why = String(e.message).slice(0, 400);
+        if (!(e instanceof Blocked)) row.why = `runner: ${row.why}`;
+        await closeAll(a).catch(() => {});
+      }
+      if (watchB) {
+        // B, one stage behind and beside A: A's step left B's journal and purse alone ...
+        const bStage = await stageOf(b, plan.id);
+        if ((bStage ?? null) !== rowB.stage) leaks.push(`${plan.id}: A's step ${step.act} ${step.stage ?? ''} moved B's journal ${rowB.stage} -> ${bStage}`);
+        const goldB1 = await countOf(b, 'gold_001');
+        if (goldB1 !== goldB0) leaks.push(`${plan.id}: A's step ${step.act} ${step.stage ?? ''} moved B's gold ${goldB0} -> ${goldB1}`);
+        // ... and B plays the same step.
+        try {
+          const got = await playStep(ctx, b, cells, plan, step, Math.PI);
+          rowB.seams.push(...got.seams);
+          rowB.stage = step.stage ?? rowB.stage;
+        } catch (e) {
+          rowB.blocked = true; rowB.blockedAt = step.stage ?? step.act; rowB.why = String(e.message).slice(0, 400);
+          if (!(e instanceof Blocked)) rowB.why = `runner: ${rowB.why}`;
+          await closeAll(b).catch(() => {});
+        }
+      }
+      if (row.blocked && (!b || rowB.blocked)) break;
+      if (row.blocked && b) continue; // B goes on alone: how far a second character gets
+    }
+    row.verdict = verdictOf(row);
+    if (rowB) { rowB.verdict = verdictOf(rowB); row.b = rowB; }
+    rows.push(row);
+    ctx.log(`MATRIX ${row.verdict} ${plan.id} [${plan.kind} ${plan.exp} ${plan.line} planned=${plan.class}]${rowB ? ` B=${rowB.verdict}` : ''}${row.blocked ? ` why: ${row.why}` : ''}${row.seams.length ? ` seams: ${row.seams.join('; ')}` : ''}`);
+  }
+  const totals = {};
+  for (const r of rows) { const k = r.verdict.replace(/@.*/, ''); totals[k] = (totals[k] ?? 0) + 1; }
+  const out = process.env.QUEST_OUT ? (isAbsolute(process.env.QUEST_OUT) ? process.env.QUEST_OUT : join(ROOT, process.env.QUEST_OUT)) : join(ROOT, 'quest-matrix', `${ctx.runId}-${MODE}${/^(1|true|on|yes)$/i.test(process.env.HARNESS_SCRIPT_CLASSES ?? '') ? '-classes' : ''}.json`);
+  try {
+    mkdirSync(join(out, '..'), { recursive: true });
+    writeFileSync(out, JSON.stringify({ mode: MODE, scriptClasses: process.env.HARNESS_SCRIPT_CLASSES ?? '', filter: process.env.QUEST_FILTER ?? '', totals, leaks, rows }, null, 1) + '\n');
+    ctx.log(`matrix written to ${out}`);
+  } catch (e) { ctx.log(`(the matrix could not be written to ${out}: ${e.message})`); }
+  ctx.log(`MATRIX TOTALS ${JSON.stringify(totals)}; leaks ${leaks.length}`);
+  for (const l of leaks) ctx.log(`LEAK ${l}`);
+  const playedAny = rows.some((r) => r.verdict === 'played' || r.verdict === 'seams');
+  assert.ok(plans.length === 0 || playedAny, `not one plan could be played: the runner is broken (first rows: ${JSON.stringify(rows.slice(0, 3))})`);
+  assert.deepEqual(leaks, [], 'one character\'s steps moved the other\'s state');
+  ctx.log(`PASS: ${rows.length} plans, ${JSON.stringify(totals)}`);
+}

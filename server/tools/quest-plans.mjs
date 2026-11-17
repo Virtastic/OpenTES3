@@ -1,0 +1,568 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// OT3-645: THE QUEST-COMPLETABILITY PLANS. Reads a load order's dialogue, journal, script, NPC,
+// faction and cell records and writes, per quest, the path a player takes through it -- which
+// NPC to stand beside, which topic to ask, which choices to answer, which INFO must answer and
+// which journal stage must follow -- plus every condition talking alone cannot meet, as an
+// explicit SEAM the runner satisfies with a test hook and logs. The runner scenario
+// (wasm-build/mp-scenarios/s710-quest-matrix.mjs) plays the plans in a browser and prints the
+// matrix: played / played with seams / blocked at stage N. QUESTBOT.md "Plan" is the design.
+//
+//   plans.json    { generated, loadOrder, cells: { cellKey: { name, interior, via } },
+//                   plans: [ { kind: 'quest' | 'rank' | 'readmit', id, exp, line, steps, ... } ] }
+//   summary.json  counts per kind, per expansion, per class (talk / seams / script / unplayable)
+//
+// A STEP is one of
+//   { act: 'talk', stage?, npc, cell, pos, topic|null (null: the greeting answers), choices: [{ n, expectInfo }],
+//     expectInfo, seams: [...], mayAnswerFirst?: [infoId] }
+//   { act: 'kill', stage, npc, cell, pos, script, seams }   -- the stage follows the actor's death
+//   { act: 'script', stage, script, seams }                  -- a script sets it; the runner waits,
+//                                                              then sets the stage by hook (a seam)
+//   { act: 'hook', stage, why }                               -- nothing in the data sets it
+// A SEAM is { k, ... } with k one of: journal (quest, value), global (name, value), item (id, n),
+// faction (id, rank: 1-based), skill (id, value), attribute (id, value), reputation (faction, value),
+// disposition (npc, value), local (npc, name, value), dead (npc), expel (faction), level (value),
+// unsupported (what): the runner cannot meet it and says so (persuasion, a PC stat it has no hook
+// for, a disposition below the NPC's own).
+//
+// What it reads is the operator's own data; the plans hold ids, cell names and positions only
+// (no dialogue or journal text), and are written to a temp dir, never into the repo.
+//
+// Static and greedy on purpose: one branch per quest (stages in ascending order, each taken when
+// a setter's journal conditions hold on the path so far, ending at the first finished stage).
+// INFO order across expansions follows the file order (PNAM/NNAM chains are not resolved), so
+// `mayAnswerFirst` is a hint: the runner's expectInfo is the judge.
+//
+// Usage:
+//   node tools/quest-plans.mjs --out-dir <dir> [--quests <regex>] (--data-dir <Data Files> | --content-list <file> | <files...>)
+
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { readRecords, zstr, sub } from './esm-reader.mjs';
+import { factionOfQuest, killStages, load, parseScript } from './scan-quests.mjs';
+import { takeContentArgs } from './content-args.mjs';
+
+export const SKILLS = ['block', 'armorer', 'mediumarmor', 'heavyarmor', 'bluntweapon', 'longblade', 'axe', 'spear',
+  'athletics', 'enchant', 'destruction', 'alteration', 'illusion', 'conjuration', 'mysticism', 'restoration', 'alchemy',
+  'unarmored', 'security', 'sneak', 'acrobatics', 'lightarmor', 'shortblade', 'marksman', 'mercantile', 'speechcraft',
+  'handtohand'];
+export const ATTRIBUTES = ['strength', 'intelligence', 'willpower', 'agility', 'speed', 'endurance', 'personality', 'luck'];
+const MAIN_QUEST = /^(a1|a2|b\d[a-z]?|c\d)_/;
+const EXPANSION_MAIN = new Set(['tr_dbattack', 'tr_dbhunt', 'tr_mhattack', 'tr_champion', 'tr_mazedband', 'tr_shrinedead', 'tr_bamz',
+  'tr_blade', 'tr_showpower', 'tr_sothasil', 'tr_assassins', 'tr_killgoblins', 'bm_rumors', 'bm_morale', 'bm_ceremony1', 'bm_ceremony2',
+  'bm_trial', 'bm_skaalattack', 'bm_wildhunt', 'bm_stones', 'bm_cariusgone', 'bm_smugglers', 'bm_frostgiant1', 'bm_frostgiant2']);
+const DIAL_KIND = { 0: 'topic', 1: 'voice', 2: 'greeting', 3: 'persuasion', 4: 'journal' };
+const CMP = ['eq', 'ne', 'gt', 'ge', 'lt', 'le'];
+
+/** A dialogue condition (load()'s { type, fn, cmp, name, value }) in plain terms. */
+export function decodeCond(c) {
+  const cmp = CMP[String(c.cmp).charCodeAt(0) - 48] ?? 'eq';
+  const value = Number(c.value ?? 0);
+  const kind = { 1: 'func', 2: 'global', 3: 'local', 4: 'journal', 5: 'item', 6: 'dead', 7: 'notId', 8: 'notFaction', 9: 'notClass', A: 'notRace', B: 'notCell', C: 'notLocal' }[c.type] ?? 'unknown';
+  return { kind, fn: kind === 'func' ? Number(c.fn) : undefined, name: c.name, cmp, value };
+}
+export const compare = (lhs, cmp, v) => ({ eq: lhs === v, ne: lhs !== v, gt: lhs > v, ge: lhs >= v, lt: lhs < v, le: lhs <= v })[cmp] ?? false;
+/** The smallest non-negative integer meeting `cmp v` (null when none: `< 0`). */
+export function satisfying(cmp, v) {
+  if (cmp === 'eq' || cmp === 'ge') return v;
+  if (cmp === 'gt') return Math.floor(v) + 1;
+  if (cmp === 'le') return v >= 0 ? Math.min(0, v) : null;
+  if (cmp === 'lt') return v > 0 ? 0 : null;
+  if (cmp === 'ne') return v === 0 ? 1 : 0;
+  return null;
+}
+/** The values a `Choice "a" 1 "b" 2` result offers. */
+export function choicesOffered(result) {
+  const out = [];
+  for (const line of String(result ?? '').split(/\r?\n/)) {
+    const m = /^\s*choice\b(.*)$/i.exec(line.replace(/;.*$/, ''));
+    if (!m) continue;
+    const re = /"[^"]*"\s*,?\s*(\d+)/g;
+    let x;
+    while ((x = re.exec(m[1]))) out.push(Number(x[1]));
+  }
+  return out;
+}
+
+/** The records load() leaves out: NPC_ (race, class, faction, rank, female), FACT (rank
+ *  requirements), the INFO fields a speaker filter needs (race, class, sex, PC rank, disposition)
+ *  and the file that first defined each journal. */
+export function loadExtras(files) {
+  const npcs = new Map(), factions = new Map(), infos = new Map(), journalFile = new Map(), creatures = new Set();
+  for (const [fi, f] of files.entries()) {
+    let dialType = null, dialId = null;
+    for (const rec of readRecords(f)) {
+      const t = rec.type;
+      if (t === 'DIAL') {
+        dialId = zstr(sub(rec, 'NAME')).toLowerCase();
+        const d = sub(rec, 'DATA');
+        dialType = d && d.length ? d[0] : 0;
+        if (dialType === 4 && !journalFile.has(dialId)) journalFile.set(dialId, fi);
+        continue;
+      }
+      if (t === 'INFO' && dialId !== null) {
+        const iid = zstr(sub(rec, 'INAM'));
+        const d = sub(rec, 'DATA');
+        infos.set(iid, {
+          race: zstr(sub(rec, 'RNAM')).toLowerCase() || undefined,
+          cls: zstr(sub(rec, 'CNAM')).toLowerCase() || undefined,
+          disposition: d && d.length >= 8 && dialType !== 4 ? d.readInt32LE(4) : 0,
+          sex: d && d.length >= 10 ? d.readInt8(9) : -1,
+          pcRank: d && d.length >= 11 ? d.readInt8(10) : -1,
+        });
+        continue;
+      }
+      dialId = null;
+      if (t === 'NPC_') {
+        const id = zstr(sub(rec, 'NAME')).toLowerCase();
+        const d = sub(rec, 'NPDT');
+        const rank = d ? (d.length >= 52 ? d.readUInt8(46) : d.length >= 12 ? d.readUInt8(4) : 0) : 0;
+        const flag = sub(rec, 'FLAG');
+        npcs.set(id, {
+          id, race: zstr(sub(rec, 'RNAM')).toLowerCase(), cls: zstr(sub(rec, 'CNAM')).toLowerCase(),
+          faction: zstr(sub(rec, 'ANAM')).toLowerCase() || undefined, rank,
+          female: flag && flag.length >= 4 ? (flag.readUInt32LE(0) & 1) === 1 : false,
+          disposition: d ? (d.length >= 52 ? d.readUInt8(44) : d.length >= 12 ? d.readUInt8(2) : 50) : 50,
+        });
+      } else if (t === 'CREA') {
+        creatures.add(zstr(sub(rec, 'NAME')).toLowerCase());
+      } else if (t === 'FACT') {
+        const id = zstr(sub(rec, 'NAME')).toLowerCase();
+        const d = sub(rec, 'FADT');
+        if (!d || d.length < 236) continue;
+        const ranks = [];
+        for (let r = 0; r < 10; r++) {
+          const o = 8 + r * 20;
+          ranks.push({ attr1: d.readInt32LE(o), attr2: d.readInt32LE(o + 4), primary: d.readInt32LE(o + 8), favoured: d.readInt32LE(o + 12), reputation: d.readInt32LE(o + 16) });
+        }
+        const skills = [];
+        for (let s = 0; s < 7; s++) { const v = d.readInt32LE(208 + s * 4); if (v >= 0 && v < SKILLS.length) skills.push(v); }
+        const rankNames = rec.subs.filter(([k]) => k === 'RNAM').map(([, v]) => zstr(v)).filter(Boolean);
+        factions.set(id, { id, attributes: [d.readInt32LE(0), d.readInt32LE(4)], ranks: ranks.slice(0, Math.max(1, rankNames.length)), skills });
+      }
+    }
+  }
+  return { npcs, factions, infos, journalFile, creatures };
+}
+
+// ---------------------------------------------------------------- the simulated character
+const newState = (db) => ({ journal: new Map(), globals: new Map([...db.globals]), items: new Map(), dead: new Set(), faction: new Map(), expelled: new Set() });
+const cloneState = (s) => ({ journal: new Map(s.journal), globals: new Map(s.globals), items: new Map(s.items), dead: new Set(s.dead), faction: new Map(s.faction), expelled: new Set(s.expelled) });
+
+/** Apply what a result script does to the simulated character (journal, story globals, the
+ *  player's items, faction membership). */
+function applyResult(state, text) {
+  for (const s of parseScript(String(text ?? '')).stagesSet) state.journal.set(s.quest, s.index);
+  for (const raw of String(text ?? '').split(/\r?\n/)) {
+    const line = raw.replace(/;.*$/, '').trim();
+    let m;
+    if ((m = /^set\s+([\w]+)\s+to\s+(-?[\d.]+)\s*$/i.exec(line)) && state.globals.has(m[1].toLowerCase())) state.globals.set(m[1].toLowerCase(), Number(m[2]));
+    else if ((m = /^(?:"?player"?\s*->\s*)?(additem|removeitem)\s*,?\s*"?([^",]+?)"?\s*,?\s*(\d+)\s*$/i.exec(line)) && /player/i.test(raw)) {
+      const id = m[2].toLowerCase(), n = Number(m[3]) * (m[1].toLowerCase() === 'additem' ? 1 : -1);
+      state.items.set(id, Math.max(0, (state.items.get(id) ?? 0) + n));
+    } else if ((m = /^pcjoinfaction\s*,?\s*"?([^"]+?)"?\s*$/i.exec(line))) state.faction.set(m[1].toLowerCase(), 1);
+    else if ((m = /^pcclearexpelled/i.exec(line))) state.expelled.clear();
+  }
+}
+
+const speakerFits = (npc, info, extra) => {
+  if (!npc) return false;
+  if (info.actor && info.actor !== npc.id) return false;
+  if (info.faction && (npc.faction !== info.faction || (info.rank ?? -1) > npc.rank)) return false;
+  if (extra?.race && extra.race !== npc.race) return false;
+  if (extra?.cls && extra.cls !== npc.cls) return false;
+  if (extra && extra.sex === 0 && npc.female) return false;
+  if (extra && extra.sex === 1 && !npc.female) return false;
+  for (const c of info.conds.map(decodeCond)) {
+    const want = c.cmp === 'eq' ? c.value !== 0 : c.cmp === 'ne' ? c.value === 0 : null; // "not X == 1" means: not X
+    if (want === null) continue;
+    if (c.kind === 'notId' && (npc.id === c.name) === want) return false;
+    if (c.kind === 'notFaction' && (npc.faction === c.name) === want) return false;
+    if (c.kind === 'notClass' && (npc.cls === c.name) === want) return false;
+    if (c.kind === 'notRace' && (npc.race === c.name) === want) return false;
+  }
+  return true;
+};
+
+export function buildPlans(files, { quests: questRe = null } = {}) {
+  const db = load(files);
+  const ex = loadExtras(files);
+  const loadOrder = files.map((f) => f.replace(/^.*[\\/]/, ''));
+  const expOf = (fi) => (fi === undefined ? 'unknown' : String(loadOrder[fi] ?? '').replace(/\.(esm|esp|omwaddon)$/i, '').toLowerCase());
+
+  // Where every placed NPC stands (first ref), and a door/object to run a script line on per cell.
+  const placedAt = new Map();
+  for (const [refKey, p] of db.placed) if (ex.npcs.has(p.id) && !placedAt.has(p.id)) placedAt.set(p.id, { cell: p.cell, pos: (p.pos ?? [0, 0, 0]).map((n) => Math.round(n)), refKey });
+  const cells = {};
+  const cellRow = (key) => {
+    if (cells[key]) return cells[key];
+    const c = db.cells.get(key);
+    cells[key] = { name: c?.name ?? key, interior: db.interiors.has(key), via: null, viaPos: null };
+    return cells[key];
+  };
+  const viaRank = (id) => (ex.npcs.has(id) || ex.creatures.has(id) ? 3 : db.kinds.get(id) === 'DOOR' ? 0 : db.kinds.has(id) ? 1 : 2);
+  const viaBest = new Map();
+  for (const p of db.placed.values()) {
+    if (!p.cell || p.id.includes(':')) continue;
+    const r = viaRank(p.id), cur = viaBest.get(p.cell);
+    if (!cur || r < cur.r) viaBest.set(p.cell, { r, id: p.id, pos: p.pos });
+  }
+
+  // Every NPC that can speak a filtered INFO, by faction (the common filter), lazily.
+  const npcsByFaction = new Map();
+  for (const n of ex.npcs.values()) {
+    if (!placedAt.has(n.id)) continue;
+    const k = n.faction ?? '';
+    if (!npcsByFaction.has(k)) npcsByFaction.set(k, []);
+    npcsByFaction.get(k).push(n);
+  }
+  const allPlaced = [...ex.npcs.values()].filter((n) => placedAt.has(n.id));
+  function speakerFor(info, nearCell) {
+    const extra = ex.infos.get(info.id);
+    if (info.actor) {
+      if (ex.creatures.has(info.actor)) return { creature: true };
+      const n = ex.npcs.get(info.actor);
+      return n && placedAt.has(n.id) && speakerFits(n, info, extra) ? n : null;
+    }
+    const pool = info.faction ? (npcsByFaction.get(info.faction) ?? []) : allPlaced;
+    const fits = pool.filter((n) => speakerFits(n, info, extra) && (!info.cell || placedAt.get(n.id).cell.startsWith(info.cell)));
+    if (!fits.length) return null;
+    fits.sort((x, y) => (placedAt.get(x.id).cell === nearCell ? 0 : 1) - (placedAt.get(y.id).cell === nearCell ? 0 : 1)
+      || (db.interiors.has(placedAt.get(x.id).cell) ? 0 : 1) - (db.interiors.has(placedAt.get(y.id).cell) ? 0 : 1)
+      || x.id.localeCompare(y.id));
+    return fits[0];
+  }
+
+  // Who sets each stage.
+  const setters = new Map(); // "q:i" -> [{ src:'info', dial, info } | { src:'script', script }]
+  const addSetter = (q, i, s) => { const k = `${q}:${i}`; if (!setters.has(k)) setters.set(k, []); setters.get(k).push(s); };
+  const infoDial = new Map();
+  for (const d of db.dials.values()) {
+    for (const inf of d.infos.values()) {
+      infoDial.set(inf.id, d);
+      if (d.type === 4 || !inf.result) continue;
+      for (const s of parseScript(inf.result).stagesSet) addSetter(s.quest, s.index, { src: 'info', dial: d, info: inf });
+    }
+  }
+  const killSet = new Map(); // "q:i" -> { actor, script }
+  for (const [id, text] of db.scripts) {
+    for (const s of parseScript(text).stagesSet) addSetter(s.quest, s.index, { src: 'script', script: id });
+    const own = (db.attached.get(id) ?? []).find((o) => ex.npcs.has(o) || ex.creatures.has(o));
+    for (const k of killStages(text, own)) if (!killSet.has(`${k.quest}:${k.index}`)) killSet.set(`${k.quest}:${k.index}`, { actor: k.actor, script: id });
+  }
+
+  // Conditions the simulated character fails, as seams; null when one can never be met.
+  function seamsFor(info, state, npc) {
+    const seams = [];
+    const extra = ex.infos.get(info.id);
+    for (const c of info.conds.map(decodeCond)) {
+      if (c.kind === 'journal') {
+        const cur = state.journal.get(c.name) ?? 0;
+        if (compare(cur, c.cmp, c.value)) continue;
+        const v = satisfying(c.cmp, c.value);
+        if (v === null) return null;
+        seams.push({ k: 'journal', quest: c.name, value: v });
+      } else if (c.kind === 'global') {
+        const cur = state.globals.get(c.name) ?? 0;
+        if (compare(cur, c.cmp, c.value)) continue;
+        const v = satisfying(c.cmp, c.value);
+        if (v === null) return null;
+        seams.push({ k: 'global', name: c.name, value: v });
+      } else if (c.kind === 'item') {
+        const cur = state.items.get(c.name) ?? 0;
+        if (compare(cur, c.cmp, c.value)) continue;
+        const v = satisfying(c.cmp, c.value);
+        if (v === null || v < cur) seams.push({ k: 'unsupported', what: `item ${c.name} ${c.cmp} ${c.value} (have ${cur})` });
+        else seams.push({ k: 'item', id: c.name, n: v - cur });
+      } else if (c.kind === 'dead') {
+        const cur = state.dead.has(c.name) ? 1 : 0;
+        if (compare(cur, c.cmp, c.value)) continue;
+        if (satisfying(c.cmp, c.value) >= 1) seams.push({ k: 'dead', npc: c.name, ...(placedAt.get(c.name) ?? {}) });
+        else seams.push({ k: 'unsupported', what: `${c.name} must be alive` });
+      } else if (c.kind === 'local' || c.kind === 'notLocal') {
+        if (c.kind === 'notLocal') continue; // "the speaker has no such local": a speaker filter
+        if (compare(0, c.cmp, c.value)) continue; // a fresh local reads 0
+        const v = satisfying(c.cmp, c.value);
+        seams.push(v === null ? { k: 'unsupported', what: `local ${c.name} ${c.cmp} ${c.value}` } : { k: 'local', npc: npc?.id, name: c.name, value: v });
+      } else if (c.kind === 'func') {
+        const v = satisfying(c.cmp, c.value);
+        if (c.fn === 50) continue; // Choice: the path
+        if (c.fn === 39) { // PcExpelled (from the speaker's faction)
+          const fac = npc?.faction ?? info.faction;
+          const want = v >= 1;
+          if (want === state.expelled.has(fac)) continue;
+          if (want) seams.push({ k: 'expel', faction: fac });
+          else seams.push({ k: 'unsupported', what: `not expelled from ${fac}` });
+        } else if (c.fn === 46) { // SameFaction
+          const fac = npc?.faction ?? info.faction;
+          if ((v >= 1) === state.faction.has(fac)) continue;
+          if (v >= 1) seams.push({ k: 'faction', id: fac, rank: 1 });
+          else seams.push({ k: 'unsupported', what: `not a member of ${fac}` });
+        } else if (c.fn === 6) { // PcLevel
+          if (compare(1, c.cmp, c.value)) continue;
+          seams.push(v === null ? { k: 'unsupported', what: `PC level ${c.cmp} ${c.value}` } : { k: 'level', value: Math.max(1, v) });
+        } else if (c.fn === 10) { // PC Strength
+          if (compare(40, c.cmp, c.value)) continue;
+          seams.push(v === null ? { k: 'unsupported', what: `PC strength ${c.cmp} ${c.value}` } : { k: 'attribute', id: 'strength', value: v });
+        } else if (c.fn >= 11 && c.fn <= 37) { // PC skills, Block (11) to Hand-to-hand (37)
+          if (compare(5, c.cmp, c.value)) continue;
+          seams.push(v === null ? { k: 'unsupported', what: `PC ${SKILLS[c.fn - 11]} ${c.cmp} ${c.value}` } : { k: 'skill', id: SKILLS[c.fn - 11], value: v });
+        } else if (c.fn >= 51 && c.fn <= 57) { // PC attributes after Strength
+          const id = ATTRIBUTES[c.fn - 50];
+          if (compare(40, c.cmp, c.value)) continue;
+          seams.push(v === null ? { k: 'unsupported', what: `PC ${id} ${c.cmp} ${c.value}` } : { k: 'attribute', id, value: v });
+        } else if (c.fn === 38 || c.fn === 44 || c.fn === 45 || c.fn === 63) {
+          // PcGender, SameSex, SameRace, TalkedToPc: what the character IS (or the greeting just
+          // did); the runner's character decides, so they are noted, not seamed.
+          seams.push({ k: 'requires', what: `function #${c.fn} ${c.cmp} ${c.value}` });
+        } else if (c.fn === 5) { // PcReputation
+          if (compare(0, c.cmp, c.value)) continue;
+          seams.push(v === null ? { k: 'unsupported', what: `PC reputation ${c.cmp} ${c.value}` } : { k: 'pcreputation', value: v });
+        } else if (c.fn === 2) { // RankRequirement: the faction's next rank (rank seams are the rank plans' business)
+          if (c.value >= 3) seams.push({ k: 'unsupported', what: 'RankRequirement 3 (see the rank plans)' });
+        } else if ([0, 1, 3, 4, 5, 7, 8, 9, 38, 40, 41, 42, 43, 44, 45, 47, 48, 49, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73].includes(c.fn)) {
+          // State a fresh, healthy, unwanted character of either sex usually meets (health, crime,
+          // disease, weather, the speaker's own state): judged at run time, listed for the reader.
+          const easy = { 4: 100, 7: 100, 8: 50, 9: 100, 43: 0, 40: 0, 41: 0, 58: 0, 60: 0, 72: 0, 73: 0, 3: 0, 47: 0, 48: 0, 49: 0, 65: 0, 66: 0, 67: 0, 68: 0, 69: 0, 70: 0, 71: 0, 62: 0, 63: 0, 64: 0 };
+          if (easy[c.fn] !== undefined && compare(easy[c.fn], c.cmp, c.value)) continue;
+          seams.push({ k: 'unsupported', what: `function #${c.fn} ${c.cmp} ${c.value}` });
+        } else seams.push({ k: 'unsupported', what: `function #${c.fn} ${c.cmp} ${c.value}` });
+      }
+    }
+    if (info.pcFaction) {
+      const want = Math.max(1, (extra?.pcRank ?? -1) + 1);
+      if ((state.faction.get(info.pcFaction) ?? 0) < want) seams.push({ k: 'faction', id: info.pcFaction, rank: want });
+    }
+    if (npc && extra && extra.disposition > npc.disposition) seams.push({ k: 'disposition', npc: npc.id, value: extra.disposition });
+    return seams;
+  }
+  // The opener chains of a choice INFO: [[{ info, n }...]], each ending at `info` (at most 12).
+  function choicePaths(dial, info, depth = 0) {
+    const ch = info.conds.map(decodeCond).find((c) => c.kind === 'func' && c.fn === 50);
+    if (!ch) return [[{ info, n: null }]];
+    if (depth > 4) return [];
+    const list = [...dial.infos.values()];
+    const at = list.indexOf(info);
+    const openers = list.filter((x) => x !== info && choicesOffered(x.result).includes(ch.value) && (!info.actor || !x.actor || x.actor === info.actor));
+    openers.sort((x, y) => Math.abs(list.indexOf(x) - at) - Math.abs(list.indexOf(y) - at));
+    const out = [];
+    for (const o of openers) {
+      for (const p of choicePaths(dial, o, depth + 1)) { out.push([...p, { info, n: ch.value }]); if (out.length >= 12) return out; }
+    }
+    return out;
+  }
+  // INFOs of the same dialogue that would answer first for this speaker and state (a hint).
+  function shadows(dial, info, npc, state) {
+    const out = [];
+    for (const x of dial.infos.values()) {
+      if (x === info) break;
+      if (!speakerFits(npc, x, ex.infos.get(x.id))) continue;
+      if (x.cell && !(placedAt.get(npc.id)?.cell ?? '').startsWith(x.cell)) continue;
+      if (x.pcFaction && !state.faction.has(x.pcFaction)) continue;
+      const s = seamsFor(x, state, npc);
+      if (s && s.length === 0 && !x.conds.map(decodeCond).some((c) => c.kind === 'func' && c.fn === 50)) out.push(x.id);
+    }
+    return out;
+  }
+
+  function talkStep(setter, state, stage, nearCell, questId) {
+    const { dial, info } = setter;
+    const kind = DIAL_KIND[dial.type];
+    if (kind !== 'topic' && kind !== 'greeting') return { cost: 1000, why: `${kind} INFO ${info.id}` };
+    const npc = speakerFor(info, nearCell);
+    if (!npc) return { cost: 1000, why: `no placed NPC can speak INFO ${info.id} (${dial.id})` };
+    if (npc.creature) return { cost: 1000, why: `a creature (${info.actor}) speaks INFO ${info.id}` };
+    const chains = choicePaths(dial, info);
+    if (!chains.length) return { cost: 1000, why: `no INFO of "${dial.id}" offers the choice INFO ${info.id} answers` };
+    let best = null, branch = false;
+    for (const chain of chains) {
+      const seams = [];
+      const sim = cloneState(state);
+      let ok = true;
+      for (const link of chain) {
+        const s = seamsFor(link.info, sim, npc);
+        if (!s) { ok = false; break; }
+        for (const x of s) { seams.push(x); applySeam(sim, x); }
+        if (link !== chain[chain.length - 1]) applyResult(sim, link.info.result);
+      }
+      if (!ok) continue;
+      // A chain that needs THIS quest elsewhere than the path put it is another branch.
+      if (seams.some((x) => x.k === 'journal' && x.quest === questId)) { branch = true; continue; }
+      const plain = seams.filter((x) => x.k !== 'requires');
+      const cost = plain.length + plain.filter((x) => x.k === 'unsupported').length * 100 + (kind === 'greeting' ? 0.5 : 0) + chain.length * 0.01;
+      if (!best || cost < best.cost) best = { chain, seams, sim, cost };
+    }
+    if (!best) return { cost: 1000, why: branch ? `another branch (INFO ${info.id})` : `INFO ${info.id}: a condition no value meets` };
+    const { chain, seams, sim } = best;
+    const at = placedAt.get(npc.id);
+    const requires = [...new Set(seams.filter((x) => x.k === 'requires').map((x) => x.what))];
+    const step = {
+      act: 'talk', stage, npc: npc.id, cell: at.cell, pos: at.pos, topic: kind === 'topic' ? dial.id : null,
+      expectInfo: chain[0].info.id, choices: chain.slice(1).map((l) => ({ n: l.n, expectInfo: l.info.id })), seams: seams.filter((x) => x.k !== 'requires'),
+    };
+    if (requires.length) step.requires = requires;
+    const sh = shadows(dial, chain[0].info, npc, sim);
+    if (sh.length) step.mayAnswerFirst = sh.slice(0, 5);
+    return { step, sim, cost: best.cost, result: info.result };
+  }
+  function applySeam(s, x) {
+    if (x.k === 'journal') s.journal.set(x.quest, x.value);
+    else if (x.k === 'global') s.globals.set(x.name, x.value);
+    else if (x.k === 'item') s.items.set(x.id, (s.items.get(x.id) ?? 0) + x.n);
+    else if (x.k === 'dead') s.dead.add(x.npc);
+    else if (x.k === 'faction') s.faction.set(x.id, Math.max(s.faction.get(x.id) ?? 0, x.rank));
+    else if (x.k === 'expel') s.expelled.add(x.faction);
+  }
+
+  const plans = [];
+  const quests = [...db.dials.values()].filter((d) => d.type === 4 && (!questRe || questRe.test(d.id)));
+  for (const q of quests) {
+    const stages = [...q.infos.values()].filter((i) => !i.isName).sort((a, b) => a.index - b.index);
+    const plan = { kind: 'quest', id: q.id, exp: expOf(ex.journalFile.get(q.id)), line: factionOfQuest(q.id) ?? (MAIN_QUEST.test(q.id) || EXPANSION_MAIN.has(q.id) ? 'main' : 'side'),
+      stages: stages.map((s) => s.index), finished: stages.filter((s) => s.finished).map((s) => s.index), steps: [], skipped: [] };
+    let state = newState(db);
+    let cur = 0, nearCell = null, done = false;
+    const skipped = new Map(); // stage -> why (a branch not taken, or nothing playable sets it)
+    const bestFor = (st) => {
+      const cands = setters.get(`${q.id}:${st.index}`) ?? [];
+      let best = null;
+      for (const s of cands.filter((x) => x.src === 'info')) {
+        const t = talkStep(s, state, st.index, nearCell, q.id);
+        if (t.step && (!best || !best.step || t.cost < best.cost)) best = t;
+        else if (!t.step && !best) best = { cost: t.cost, why: t.why };
+      }
+      const kill = killSet.get(`${q.id}:${st.index}`);
+      if ((!best || !best.step || best.cost > 5) && kill && placedAt.has(kill.actor)) {
+        const at = placedAt.get(kill.actor);
+        best = { cost: 5, step: { act: 'kill', stage: st.index, npc: kill.actor, cell: at.cell, pos: at.pos, script: kill.script, seams: [] }, sim: cloneState(state) };
+        best.sim.dead.add(kill.actor);
+      }
+      const script = cands.find((x) => x.src === 'script');
+      if ((!best || !best.step || best.cost > 10) && script) {
+        best = { cost: 10, step: { act: 'script', stage: st.index, script: script.script, seams: [] }, sim: cloneState(state) };
+      }
+      return best ?? { why: 'no setter' };
+    };
+    for (let pass = 0; !done && pass <= stages.length; pass++) {
+      for (const st of stages) {
+        if (st.index <= cur) continue;
+        const best = bestFor(st);
+        if (!best.step) { skipped.set(st.index, best.why); continue; }
+        skipped.delete(st.index);
+        plan.steps.push(best.step);
+        state = best.sim;
+        if (best.result) applyResult(state, best.result);
+        state.journal.set(q.id, st.index);
+        cur = st.index;
+        if (best.step.cell) nearCell = best.step.cell;
+        if (st.finished) { done = true; break; }
+      }
+      if (done) break;
+      // The path stopped short of a finished stage: the first stage past it that some record
+      // sets is set by hook (a seam the matrix counts as unplayable), and the path goes on.
+      const next = stages.find((st) => st.index > cur && (setters.get(`${q.id}:${st.index}`) ?? []).length > 0);
+      if (!next) break;
+      plan.steps.push({ act: 'hook', stage: next.index, why: skipped.get(next.index) ?? 'no setter the runner can play' });
+      skipped.delete(next.index);
+      state.journal.set(q.id, next.index);
+      cur = next.index;
+      if (next.finished) done = true;
+    }
+    plan.skipped = [...skipped].map(([stage, why]) => ({ stage, why }));
+    plan.complete = done;
+    plan.class = classify(plan);
+    plans.push(plan);
+  }
+
+  // A rank-up per faction that ranks by skill: from rank 1 (index 0) to rank 2 through the
+  // "advancement" INFO that runs PCRaiseRank under RankRequirement 3 (the faction's own table
+  // says what the next rank needs: both favoured attributes, one primary and two favoured skills,
+  // the reputation).
+  const adv = db.dials.get('advancement');
+  for (const f of ex.factions.values()) {
+    if (questRe || !adv || f.ranks.length < 2 || f.skills.length < 3) continue;
+    const info = [...adv.infos.values()].find((i) => i.faction === f.id && /pcraiserank/i.test(i.result) && i.conds.map(decodeCond).some((c) => c.kind === 'func' && c.fn === 2));
+    if (!info) continue;
+    const npc = speakerFor({ ...info, conds: info.conds.filter((c) => decodeCond(c).fn !== 2) });
+    if (!npc || npc.creature) continue;
+    const need = f.ranks[1];
+    const seams = [{ k: 'faction', id: f.id, rank: 1 },
+      { k: 'attribute', id: ATTRIBUTES[f.attributes[0]], value: need.attr1 }, { k: 'attribute', id: ATTRIBUTES[f.attributes[1]], value: need.attr2 },
+      ...f.skills.slice(0, 3).map((s, i) => ({ k: 'skill', id: SKILLS[s], value: i === 0 ? need.primary : need.favoured })),
+      { k: 'reputation', faction: f.id, value: need.reputation }];
+    const at = placedAt.get(npc.id);
+    plans.push({ kind: 'rank', id: `rank:${f.id}`, faction: f.id, exp: 'any', line: f.id, class: 'seams',
+      steps: [{ act: 'talk', expectRank: 2, npc: npc.id, cell: at.cell, pos: at.pos, topic: 'advancement', expectInfo: info.id, choices: [], seams }] });
+  }
+  // Expelled, then taken back: the INFO that runs PCClearExpelled, per faction (the expulsion
+  // itself is the seam: PCExpell run as a script line).
+  for (const d of questRe ? [] : db.dials.values()) {
+    if (d.type !== 0) continue;
+    for (const info of d.infos.values()) {
+      if (!/^\s*pcclearexpelled/im.test(info.result ?? '') || !info.faction || plans.some((p) => p.kind === 'readmit' && p.faction === info.faction)) continue;
+      const npc = speakerFor(info);
+      if (!npc || npc.creature) continue;
+      const chain = choicePaths(d, info)[0];
+      if (!chain) continue;
+      const sim = newState(db);
+      sim.faction.set(info.faction, 1);
+      sim.expelled.add(info.faction);
+      const seams = [{ k: 'faction', id: info.faction, rank: 1 }, { k: 'expel', faction: info.faction }];
+      for (const link of chain) { const s = seamsFor(link.info, sim, npc) ?? [{ k: 'unsupported', what: `INFO ${link.info.id}` }]; for (const x of s) { seams.push(x); applySeam(sim, x); } applyResult(sim, link.info.result); }
+      const at = placedAt.get(npc.id);
+      plans.push({ kind: 'readmit', id: `readmit:${info.faction}`, faction: info.faction, exp: 'any', line: info.faction, class: 'seams',
+        steps: [{ act: 'talk', expectReadmit: true, npc: npc.id, cell: at.cell, pos: at.pos, topic: d.id, expectInfo: chain[0].info.id, choices: chain.slice(1).map((l) => ({ n: l.n, expectInfo: l.info.id })), seams }] });
+    }
+  }
+
+  for (const p of plans) for (const s of p.steps) if (s.cell) {
+    const row = cellRow(s.cell);
+    const v = viaBest.get(s.cell);
+    if (v && !row.via) { row.via = v.id; row.viaPos = (v.pos ?? [0, 0, 0]).map((n) => Math.round(n)); }
+    for (const x of s.seams ?? []) if (x.k === 'dead' && x.cell) { const r2 = cellRow(x.cell); const v2 = viaBest.get(x.cell); if (v2 && !r2.via) { r2.via = v2.id; r2.viaPos = (v2.pos ?? [0, 0, 0]).map((n) => Math.round(n)); } }
+  }
+  return { generated: new Date().toISOString(), loadOrder, cells, plans, summary: summarize(plans) };
+}
+
+/** talk: every stage by dialogue with no seam; seams: playable with hooks for what talking cannot
+ *  do; script: a stage only a script (or a kill) sets; unplayable: a stage nothing playable sets,
+ *  or a condition the runner has no hook for. */
+export function classify(plan) {
+  if (plan.steps.length === 0) return 'unplayable';
+  if (plan.steps.some((s) => s.act === 'hook' || (s.seams ?? []).some((x) => x.k === 'unsupported'))) return 'unplayable';
+  if (plan.steps.some((s) => s.act === 'script')) return 'script';
+  if (plan.steps.some((s) => s.act === 'kill' || (s.seams ?? []).length)) return 'seams';
+  return 'talk';
+}
+export function summarize(plans) {
+  const out = { total: plans.length, byKind: {}, byClass: {}, byExp: {} };
+  for (const p of plans) {
+    out.byKind[p.kind] = (out.byKind[p.kind] ?? 0) + 1;
+    out.byClass[p.class] = (out.byClass[p.class] ?? 0) + 1;
+    const e = (out.byExp[p.exp] ??= {});
+    e[p.class] = (e[p.class] ?? 0) + 1;
+  }
+  return out;
+}
+
+export function writePlans(outDir, t) {
+  mkdirSync(outDir, { recursive: true });
+  writeFileSync(join(outDir, 'plans.json'), JSON.stringify({ generated: t.generated, loadOrder: t.loadOrder, cells: t.cells, plans: t.plans }) + '\n');
+  writeFileSync(join(outDir, 'summary.json'), JSON.stringify(t.summary, null, 1) + '\n');
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  const args = process.argv.slice(2);
+  const opt = (k) => { const i = args.indexOf(k); if (i === -1) return undefined; const v = args[i + 1]; args.splice(i, 2); return v; };
+  const outDir = opt('--out-dir');
+  const q = opt('--quests');
+  if (!outDir) { console.error('usage: quest-plans.mjs --out-dir <dir> [--quests <regex>] (--data-dir <Data Files> | --content-list <file> | <content files...>)'); process.exit(2); }
+  const files = takeContentArgs(args) ?? args;
+  if (!files.length) { console.error('no content files given'); process.exit(2); }
+  const t = buildPlans(files, { quests: q ? new RegExp(q, 'i') : null });
+  writePlans(outDir, t);
+  const s = t.summary;
+  console.log(`${files.length} files: ${s.total} plans (${Object.entries(s.byKind).map(([k, v]) => `${k} ${v}`).join(', ')}); ${Object.entries(s.byClass).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+  for (const [e, c] of Object.entries(s.byExp)) console.log(`  ${e}: ${Object.entries(c).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+}

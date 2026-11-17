@@ -185,3 +185,6 @@ play/modlib.mjs
 # OT3-247 (WG5): pinned shader tools (fetch-shader-tools.sh) and the WGSL bake output (wgsl-bake.mjs)
 wasm-build/webgpu/.tools/
 wasm-build/webgpu/wgsl/out/
+
+# OT3-645: the quest matrix runs (s710) write their JSON here; generated from retail data.
+/quest-matrix/
