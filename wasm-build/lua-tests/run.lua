@@ -14981,18 +14981,31 @@ end
 do
   local AC = './openmw/files/data/scripts/mp/actors.lua'
   local a = io.open(AC):read('*a')
-  local np = {}
+  local np, npz = {}, {}
+  local clock = { now = 10 }
   local fn, err = excerpt(AC, '        for oid, o in pairs(netPending) do\n', '        -- Re-assert server truth', nil, nil,
-    { netPending = np, pairs = pairs, pcall = pcall })
+    setmetatable({ netPending = np, netPendingZero = npz, NET_PENDING_GRACE_S = 1, pairs = pairs, pcall = pcall },
+      { __index = function(_, k) if k == 'now' then return clock.now end end }))
   check('the netPending prune is where this test expects it', fn ~= nil, tostring(err))
   if fn then
     np.live = { count = 1, isValid = function() return true end }
     np.expired = { count = 0, isValid = function() return true end }
     np.removed = sandbox.staleObject('removed')
     np.unreadable = setmetatable({ isValid = function() return true end }, { __index = function() error('Object is not available') end })
+    np.teleporting = { count = 0, isValid = function() return true end }
     local ok, e = pcall(fn)
+    check('OT3-751: a body at count 0 keeps its netPending row for the grace (a teleport, not yet an expired summon)',
+      ok and np.expired ~= nil and np.teleporting ~= nil and np.removed == nil, tostring(e))
+    np.teleporting.count = 1 -- the teleport landed next frame
+    clock.now = 10.5
+    ok, e = pcall(fn)
+    check('OT3-751: a body back at count 1 keeps its row and its zero stamp is cleared (never asked a name twice)',
+      ok and np.teleporting ~= nil and npz.teleporting == nil, tostring(e))
+    clock.now = 11.2
+    ok, e = pcall(fn)
     check('netPending lets go of a removed body and an expired summon; a live or unreadable one keeps its row (never asked twice)',
-      ok and np.live ~= nil and np.unreadable ~= nil and np.expired == nil and np.removed == nil, tostring(e))
+      ok and np.live ~= nil and np.unreadable ~= nil and np.teleporting ~= nil and np.expired == nil and np.removed == nil
+        and npz.expired == nil, tostring(e))
   end
   local reset = a:match('\nfunction actors%.reset%(%)\n(.-)\nend\n') or ''
   check('actors.reset forgets netPending, movedTo and pendingDeaths with the session (objects.reset forgot the net ids)',

@@ -224,6 +224,9 @@ end
 
 -- Runtime actors the holder has asked the server to name (netId pending).
 local netPending = {}
+-- OT3-751: when a pending body was first seen at count 0 (see the prune in actors.tick).
+local netPendingZero = {}
+local NET_PENDING_GRACE_S = 1
 
 local cellKeyOf = shared.cellKeyOf
 
@@ -2397,9 +2400,24 @@ function actors.tick(now)
         end
         -- ...and a runtime actor we asked a name for, once its body is gone (count 0 is an
         -- expired summon, see broadcastCell): one row per spawn for the life of the peer.
+        -- OT3-751: count 0 FOR A FRAME IS A TELEPORT (a summon carried through a door with its
+        -- avatar): the engine gives the count back next frame (objectbindings.cpp). Dropped
+        -- then, the row was gone when the body reappeared still unnamed, and it was asked a
+        -- name a second time: two net objects for one body. Count 0 is gone only once it has
+        -- lasted NET_PENDING_GRACE_S; an invalid body is gone at once.
         for oid, o in pairs(netPending) do
-            local okV, gone = pcall(function() return not o:isValid() or o.count == 0 end)
-            if okV and gone then netPending[oid] = nil end
+            local okV, valid = pcall(function() return o:isValid() end)
+            local okC, cnt = pcall(function() return o.count end)
+            local gone = false
+            if okV and not valid then
+                gone = true
+            elseif okV and okC and cnt == 0 then
+                netPendingZero[oid] = netPendingZero[oid] or now
+                gone = now - netPendingZero[oid] >= NET_PENDING_GRACE_S
+            else
+                netPendingZero[oid] = nil
+            end
+            if gone then netPending[oid], netPendingZero[oid] = nil, nil end
         end
         -- Re-assert server truth over any local engine death increments (see authKills).
         for refId, count in pairs(authKills) do
@@ -2533,6 +2551,7 @@ function actors.reset()
     -- "asked" here was never named again after a reconnect (nobody saw it); a recorded move or
     -- death of the old session must not be applied to the next one.
     netPending = {}
+    netPendingZero = {}
     movedTo = {}
     pendingDeaths = {}
     sawDie = {}
