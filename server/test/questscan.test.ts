@@ -152,6 +152,24 @@ test('GetJournalIndex conditions attribute the enclosed effects; same-block Jour
   assert.deepEqual(t.cells['abandoned mine'].phaseKeys, ['q_rescue:10', 'q_rescue:20', 'q_rescue:30']);
 });
 
+test('a stage the content sets with no journal record is listed apart as unlisted (OT3-661)', () => {
+  const recs = [...base(), scpt('sidekick', [
+    'Begin Sidekick',
+    'if ( GetJournalIndex "q_rescue" > 20 )', // names 21, sets nothing
+    '  "crate_01"->Enable',
+    'endif',
+    'if ( GetJournalIndex "q_rescue" == 10 )',
+    '  SetJournalIndex "q_rescue" 15', // a real, script-set stage with no INFO
+    '  Journal "q_rescue" 20', // listed: not repeated
+    'endif',
+    'Journal "no_such_quest" 5', // no journal DIAL: nothing to attach it to
+    'End'].join('\n'))];
+  const q = run([recs]).quests.q_rescue;
+  assert.deepEqual(q.stages, [10, 20, 30], 'the listed stages (the adjacent rule reads them) are unchanged');
+  assert.deepEqual(q.unlisted, [15]);
+  assert.equal(run([base()]).quests.q_rescue.unlisted, undefined, 'a quest with none has no field');
+});
+
 test('cycles and unresolved targets are reported, not fatal', () => {
   const recs = [
     dial('q_loop', 4), info({ id: 's1', index: 1, text: 'start' }),

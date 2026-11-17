@@ -40,6 +40,10 @@ export interface EffectTables {
   byOpTarget: Map<string, Listing[]>;
   /** quest -> its journal stage indices, ascending. */
   questStages: Map<string, number[]>;
+  /** OT3-661: quest -> the indexes the content sets with no journal record (phase-quests.json
+   *  `unlisted`). Real stages for realStage (helper gold), never in questStages: the 'adjacent'
+   *  party-credit rule and judgeEffect read that list, and an extra stage there would stop credit. */
+  unlistedStages: Map<string, Set<number>>;
   /** OT3-607: the scripts (lowercased ids) with an IMPLICIT enable/disable in the scan: they
    *  toggle the object they run on (`implicit: true`; the id is the executing script, from
    *  `site`, so a script started on an object counts as itself). */
@@ -62,11 +66,12 @@ type Eff = { op?: unknown; target?: unknown; implicit?: unknown; site?: unknown;
 const none = (v: unknown): boolean => v === undefined || (Array.isArray(v) && v.length === 0);
 const SITE_SCRIPT = /^script:(.+):\d+$/;
 export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; unattributed?: Eff[] },
-  quests?: Record<string, { stages?: unknown }>): EffectTables {
+  quests?: Record<string, { stages?: unknown; unlisted?: unknown }>): EffectTables {
   const byOpTarget = new Map<string, Listing[]>();
   const stagesSeen = new Map<string, Set<number>>();
   const selfToggles = new Set<string>();
   const stageEnables = new Map<string, string[]>();
+  const unlistedStages = new Map<string, Set<number>>();
   const add = (e: Eff, l: Listing) => {
     if (typeof e?.op !== 'string' || typeof e.target !== 'string') return;
     const op = e.op.toLowerCase();
@@ -100,13 +105,17 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
   }
   for (const e of Array.isArray(effects.unattributed) ? effects.unattributed : []) add(e, {});
   for (const [q, row] of Object.entries(quests ?? {})) {
+    if (Array.isArray(row?.unlisted)) {
+      const u = new Set(row.unlisted.filter((i): i is number => typeof i === 'number' && Number.isFinite(i)));
+      if (u.size > 0) unlistedStages.set(q.toLowerCase(), u);
+    }
     if (!Array.isArray(row?.stages)) continue;
     let s = stagesSeen.get(q.toLowerCase());
     if (!s) stagesSeen.set(q.toLowerCase(), (s = new Set()));
     for (const i of row.stages) if (typeof i === 'number' && Number.isFinite(i)) s.add(i);
   }
   const questStages = new Map([...stagesSeen].map(([q, s]) => [q, [...s].sort((a, b) => a - b)]));
-  return { byOpTarget, questStages, selfToggles, stageEnables };
+  return { byOpTarget, questStages, unlistedStages, selfToggles, stageEnables };
 }
 
 export type EffectVerdict = 'staged' | 'near' | 'ungated' | 'unexpected';

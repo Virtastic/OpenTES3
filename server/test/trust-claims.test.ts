@@ -9,6 +9,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Combat } from '../src/core/combat';
 import { Quests } from '../src/core/quests';
+import { buildEffectTables } from '../src/phase/effectcheck';
 import { HookBus } from '../src/plugins/loader';
 import { PlayerStore } from '../src/persist/playerstore';
 import { CellStore } from '../src/persist/cellstore';
@@ -102,6 +103,31 @@ test('helper gold is paid only for a stage the quest really has', async () => {
   assert.deepEqual(paid, [], 'an invented quest id or stage paid the partner');
   q.handleEvent(alt, 'JournalEntry', entry('A1_1_FindSpymaster', 20));
   assert.equal(paid.length, 1, 'a real stage still pays');
+  await players.close(); await cells.close();
+});
+
+test('helper gold is paid for a stage the content sets with no journal record (OT3-661)', async () => {
+  const dir = tmpDataDir();
+  const players = new PlayerStore(dir, 'w1');
+  const cells = new CellStore(dir);
+  const writer = fake(1, '0,0'); const helper = fake(2, '0,0', { lastInputAt: Date.now() });
+  const list = [writer, helper];
+  const roster = { inWorld: () => list, activeForAccount: (k: string) => list.find((p) => p.accountKey === k) } as unknown as Roster;
+  const paid: string[] = [];
+  const t = buildEffectTables({}, { tt_mountkand: { stages: [10, 20, 100], unlisted: [11, 12] } });
+  const q = new Quests({
+    roster, cells, players, regressAllowed: () => false,
+    partyMembers: () => ['p1', 'p2'],
+    helperReward: (_w: Player, h: Player, qid: string, i: number) => void paid.push(`${h.accountKey}:${qid}:${i}`),
+    questStages: (id: string) => t.questStages.get(id) ?? [],
+    unlistedStage: (id: string, i: number) => t.unlistedStages.get(id)?.has(i) === true,
+  });
+  assert.deepEqual(t.questStages.get('tt_mountkand'), [10, 20, 100], 'the unlisted stages stay out of the adjacent rule\'s list');
+  const entry = (questId: string, index: number) => new Map<string, unknown>([['questId', questId], ['index', index]]) as never;
+  q.handleEvent(writer, 'JournalEntry', entry('TT_MountKand', 11));
+  assert.deepEqual(paid, ['p2:TT_MountKand:11'], 'a script-set stage with no INFO paid nothing');
+  q.handleEvent(writer, 'JournalEntry', entry('TT_MountKand', 13));
+  assert.equal(paid.length, 1, 'an index the content never sets still pays nothing');
   await players.close(); await cells.close();
 });
 

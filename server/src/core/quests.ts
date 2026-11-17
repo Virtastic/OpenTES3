@@ -209,6 +209,9 @@ export interface QuestCtx {
   partyCreditRule?(): 'adjacent' | 'any';
   // OT3-278: the quest's journal stage indices, ascending (effectcheck questStages); undefined = no table.
   questStages?(questId: string): readonly number[] | undefined;
+  // OT3-661: an index the content sets with no journal record (a script's Journal call): a real
+  // stage for helper gold and party credit, but not in questStages (the 'adjacent' rule's list).
+  unlistedStage?(questId: string, idx: number): boolean;
   // OT3-676: a human's own journal write of (quest, index) was just stored; and a human's
   // journal was just sent at join. The enables those stages' writers make (phase/stageenable.ts).
   stageReached?(player: Player, questId: string, idx: number): void;
@@ -1086,7 +1089,7 @@ export class Quests {
   private realStage(questId: string, idx: number): boolean {
     if (!this.ctx.questStages) return true;
     const stages = this.ctx.questStages(questId.toLowerCase());
-    return stages === undefined || stages.includes(idx);
+    return stages === undefined || stages.includes(idx) || this.ctx.unlistedStage?.(questId.toLowerCase(), idx) === true;
   }
 
   private creditParty(player: Player, questId: string, idx: number): void {

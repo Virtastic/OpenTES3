@@ -812,6 +812,20 @@ export function scan(files, opts = {}) {
     q.stages.sort((a, b) => a - b);
     q.branches.sort((a, b) => a - b);
   }
+  // OT3-661: the indexes the content SETS (Journal / SetJournalIndex in a script or a dialogue
+  // result) that the quest has no journal record for. The engine sets them anyway, so they are
+  // real stages (helper gold pays for them), but they stay OUT of `stages`: that list is what the
+  // 'adjacent' party-credit rule and the effect check read, and an extra in-between stage there
+  // would stop honest credit. (A stage only a GetJournalIndex test names is not one: nothing sets it.)
+  for (const s of sources) {
+    for (const st of s.parsed.stagesSet) {
+      const q = quests[st.quest];
+      if (!q || q.stages.includes(st.index)) continue;
+      const u = (q.unlisted ??= []);
+      if (!u.includes(st.index)) u.push(st.index);
+    }
+  }
+  for (const q of Object.values(quests)) q.unlisted?.sort((a, b) => a - b);
   const stageFor = (s) => {
     const key = `${s.quest}:${s.index}`;
     return (stages[key] ??= { quest: s.quest, index: s.index, text: '', finished: false, effects: [], undeclared: true });

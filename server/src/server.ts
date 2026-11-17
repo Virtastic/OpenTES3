@@ -1326,6 +1326,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // OT3-584: with the tables loaded, a quest they do not list has no stages ([]), so a made-up
     // quest id earns no helper gold; with no tables, undefined (nothing is checked).
     questStages: (q) => (contentTable.effectTables ? contentTable.effectTables.questStages.get(q) ?? [] : undefined),
+    unlistedStage: (q, i) => contentTable.effectTables?.unlistedStages.get(q)?.has(i) === true, // OT3-661
     // OT3-676: the enables a stage's own writer makes are written by the server (stageenable.ts).
     stageReached: (p, q, i) => {
       if (!config.sharing.stageEnables) return;
