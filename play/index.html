@@ -2205,8 +2205,10 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
    // 100 ms: a hidden tab gets no frames and must not stall its boot).
    // The engine names the model files of nearby door destinations and exterior cells (Scene::
    // prefetchNearbyFiles); streamfs fetches them, and the textures they carry, in the background.
-   __omwPrefetch: function(text){
-     try { if (window.StreamFS && StreamFS.prefetchPaths) StreamFS.prefetchPaths(String(text).split(String.fromCharCode(10)).filter(Boolean)); } catch (e) {}
+   // OT3-482: urgent = 1 for the cell whose loading screen just began (Scene::changeCellGrid,
+   // changeToInteriorCell): fetched four at a time beside the engine's own blocking reads.
+   __omwPrefetch: function(text, urgent){
+     try { if (window.StreamFS && StreamFS.prefetchPaths) StreamFS.prefetchPaths(String(text).split(String.fromCharCode(10)).filter(Boolean), undefined, !!urgent); } catch (e) {}
    },
    monitorRunDependencies: function(left){
      window.__omwDepsLeft = left;

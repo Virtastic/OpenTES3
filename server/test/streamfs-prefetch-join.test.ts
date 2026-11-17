@@ -89,3 +89,40 @@ test('OT3-648: a prefetch of ANOTHER chunk still yields to the game\'s read, and
   await until('the prefetch finishes', () => w.posted.some((p) => p.prefetched === 8));
   assert.ok(!w.posted.some((p) => p.pfJoined), 'nothing joined');
 });
+
+// OT3-482: the cell the game is loading NOW is named as its loading screen starts (urgent). The
+// engine's own reads block the game one miss at a time; the urgent prefetch must fetch beside
+// them (not stand aside), never yield, and join a background prefetch of the same chunk.
+test('OT3-482: an urgent prefetch fetches beside a pending game read, four at a time, and never yields', { skip, timeout: 20_000 }, async () => {
+  const w = boot();
+  // The game is blocked on chunk 512 (the load's first read).
+  const read = w.onmessage({ data: { url, pkey, start: 512, end: 576, gen: 1, chunk: CHUNK, next: null } });
+  await until('the game read goes to the network', () => w.fetches.length === 1);
+  void w.onmessage({ data: { prefetch: 1, urgent: 1, id: 9, chunk: CHUNK, meshes: [], files: [{ url, pkey, size: 1000, offs: [0, 64, 128, 192, 256] }] } });
+  await until('four urgent chunks in flight beside the game read', () => w.fetches.length === 5, 2000);
+  await new Promise((r) => setTimeout(r, 1800)); // past a background fetch's 1.5 s yield
+  assert.ok(w.fetches.slice(1).every((f) => !f.aborted), 'no urgent chunk was given up for the game read');
+  for (const f of w.fetches) f.release();
+  await read;
+  await until('the fifth chunk', () => w.fetches.length === 6);
+  w.fetches[5]!.release();
+  await until('the urgent prefetch finishes', () => w.posted.some((p) => p.prefetched === 9));
+  assert.equal((w.posted.find((p) => p.prefetched === 9) as { fetched: number }).fetched, 5);
+});
+
+test('OT3-482: an urgent prefetch joins a background prefetch of the same chunk instead of fetching it twice', { skip, timeout: 20_000 }, async () => {
+  const w = boot();
+  void w.onmessage({ data: { prefetch: 1, id: 10, chunk: CHUNK, meshes: [], files: [{ url, pkey, size: 1000, offs: [0] }] } });
+  await until('the background prefetch fetches chunk 0', () => w.fetches.length === 1);
+  void w.onmessage({ data: { prefetch: 1, urgent: 1, id: 11, chunk: CHUNK, meshes: [], files: [{ url, pkey, size: 1000, offs: [0] }] } });
+  // A game read of another chunk: the background fetch would yield after 1.5 s, but the urgent
+  // job has marked it wanted, so it does not.
+  const read = w.onmessage({ data: { url, pkey, start: 256, end: 320, gen: 1, chunk: CHUNK, next: null } });
+  await until('the game read goes to the network', () => w.fetches.length === 2);
+  await new Promise((r) => setTimeout(r, 1800));
+  assert.equal(w.fetches[0]!.aborted, false, 'the joined background fetch was not given up');
+  assert.equal(w.fetches.filter((f) => /^bytes=0-63$/.test(f.range)).length, 1, 'chunk 0 fetched once');
+  for (const f of w.fetches) f.release();
+  await read;
+  await until('both prefetches finish', () => w.posted.some((p) => p.prefetched === 10) && w.posted.some((p) => p.prefetched === 11));
+});

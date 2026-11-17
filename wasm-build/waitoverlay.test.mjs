@@ -48,8 +48,58 @@ assert.equal(s.kind, 'ok', 'and gone after its time');
 const src = readFileSync(new URL('../play/streamfs.js', import.meta.url), 'utf8');
 assert.ok(src.includes('Atomics.store(ctrl, 2, fg)') && src.includes('Atomics.store(ctrl, 3,'), 'in-flight count and start are published');
 assert.ok(src.includes('Atomics.add(ctrl, 4, 1)'), 'failed attempts are counted');
-assert.ok(src.includes('new SharedArrayBuffer(24)'), 'room for the counters');
+assert.ok(src.includes('new SharedArrayBuffer(32)'), 'room for the counters (ctrl[0..6]: OT3-683 added the ack and the given-up generation)');
 assert.ok(/waiting\(\) \{/.test(src), 'StreamFS.waiting() is the page-facing read');
 const html = readFileSync(new URL('../play/index.html', import.meta.url), 'utf8');
 assert.ok(html.includes('<script src="waitoverlay.js"></script>'), 'the page loads the overlay');
 console.log('waitoverlay: ok');
+
+// THE BLIND NOTICE (the main thread is blocked on a read, so no timer runs): a compositor
+// animation that fades in after STALL_MS unless a drawn frame starts it over first.
+{
+  const frames = [];
+  const loading = { classList: { contains: (c) => c === 'hide' && loading.hidden }, style: {}, hidden: false };
+  const made = [];
+  const doc = {
+    visibilityState: 'visible',
+    body: { appendChild: (e) => made.push(e) },
+    getElementById: (id) => (id === 'loading' ? loading : null),
+    createElement: () => {
+      const e = { style: {}, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } };
+      e.animate = (keys, opts) => {
+        e.anim = { keys, opts, currentTime: 999, playState: 'running', plays: 0,
+          play() { this.playState = 'running'; this.plays++; }, pause() { this.playState = 'paused'; } };
+        return e.anim;
+      };
+      return e;
+    },
+  };
+  const st = W.installStall(doc, (f) => frames.push(f));
+  assert.ok(st && made[0] === st.el && st.el.id === 'omw-stall', 'the notice is in the page from the start');
+  assert.equal(st.el.textContent, W.STALL_TEXT);
+  assert.match(st.el.style.cssText, /opacity:0/, 'invisible until the animation says otherwise');
+  assert.deepEqual(st.anim.keys, [{ opacity: 0 }, { opacity: 1 }], 'an opacity animation: the compositor runs it without the main thread');
+  assert.equal(st.anim.opts.delay, W.STALL_MS);
+  assert.equal(st.anim.opts.fill, 'both', 'held at 0 through the delay, at 1 after it');
+  // Under the boot's own loading screen: paused at 0, every frame.
+  frames.shift()();
+  assert.deepEqual([st.anim.playState, st.anim.currentTime], ['paused', 0]);
+  // In the game: each drawn frame starts it over (currentTime 0, running) -- only a frame that
+  // never comes lets it reach the delay.
+  loading.hidden = true;
+  frames.shift()();
+  assert.deepEqual([st.anim.playState, st.anim.currentTime], ['running', 0]);
+  st.anim.currentTime = 1700; // the compositor's clock moved on during one long frame
+  frames.shift()();
+  assert.equal(st.anim.currentTime, 0, 'the next frame resets it');
+  assert.equal(frames.length, 1, 'and asks for the next frame');
+  // A hidden tab draws nothing: paused, so it is not shown on return before the first frame.
+  doc.visibilityState = 'hidden';
+  frames.shift()();
+  assert.deepEqual([st.anim.playState, st.anim.currentTime], ['paused', 0]);
+  assert.equal(W.stallArmed({ visibilityState: 'visible', getElementById: () => null }), true, 'no #loading at all: armed');
+  // Wired: install() builds it once (the page's own script, not a test seam).
+  const src = readFileSync(new URL('../play/waitoverlay.js', import.meta.url), 'utf8');
+  assert.ok(/installStall\(document, g\.requestAnimationFrame/.test(src), 'install() starts the blind notice on the page');
+}
+console.log('waitoverlay: blind notice ok');

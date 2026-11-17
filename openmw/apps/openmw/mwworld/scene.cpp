@@ -966,6 +966,24 @@ namespace MWWorld
 
         sortCellsToLoad(playerCellX, playerCellY, cellsPositionsToLoad);
 
+#ifdef __EMSCRIPTEN__
+        // OT3-482: THE CELLS THIS LOADING SCREEN IS FOR, named to the page before the first is
+        // loaded. Every model below is otherwise read one blocking miss at a time; the page pulls
+        // the same chunks four at a time beside those reads (StreamFS.prefetchPaths urgent).
+        for (const auto& [x, y] : cellsPositionsToLoad)
+        {
+            try
+            {
+                prefetchCellFiles(
+                    mWorld.getWorldModel().getExterior(ESM::ExteriorCellLocation(x, y, playerCellIndex.mWorldspace)),
+                    true);
+            }
+            catch (const std::exception&)
+            {
+            }
+        }
+#endif
+
         for (const auto& [x, y] : cellsPositionsToLoad)
         {
             ESM::ExteriorCellLocation indexToLoad = { x, y, playerCellIndex.mWorldspace };
@@ -1259,6 +1277,17 @@ namespace MWWorld
         mNavigator.setSimAnchorGrids({});
         mNavigator.updateBounds(
             cell.getCell()->getWorldSpace(), std::nullopt, position.asVec3(), navigatorUpdateGuard.get());
+
+#ifdef __EMSCRIPTEN__
+        // OT3-482: the room's files, named to the page before its blocking reads (see changeCellGrid).
+        try
+        {
+            prefetchCellFiles(cell, true);
+        }
+        catch (const std::exception&)
+        {
+        }
+#endif
 
         // Load cell.
         mPagedRefs.clear();
@@ -1565,9 +1594,9 @@ namespace MWWorld
         }
     }
 
-    void Scene::prefetchCellFiles(CellStore& cell)
+    void Scene::prefetchCellFiles(CellStore& cell, bool urgent)
     {
-        if (!mPrefetchedCells.insert(cell.getCell()->getId()).second)
+        if (!mPrefetchedCells.insert(cell.getCell()->getId()).second && !urgent)
             return;
         const MWWorld::ESMStore& store = mWorld.getStore();
         std::vector<std::string_view> models;
@@ -1647,7 +1676,7 @@ namespace MWWorld
             }
         }
         if (!out.empty())
-            EM_ASM({ if (Module.__omwPrefetch) Module.__omwPrefetch(UTF8ToString($0)); }, out.c_str());
+            EM_ASM({ if (Module.__omwPrefetch) Module.__omwPrefetch(UTF8ToString($0), $1); }, out.c_str(), urgent ? 1 : 0);
     }
 #endif
 

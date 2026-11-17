@@ -83,10 +83,54 @@
       el.style.display = 'block';
     }
     setInterval(poll, 500);
+    var stallGo = function () { if (!g.__omwStall) g.__omwStall = installStall(document, g.requestAnimationFrame ? g.requestAnimationFrame.bind(g) : null); };
+    if (document.body) stallGo(); else document.addEventListener('DOMContentLoaded', stallGo);
     if (g.addEventListener) { g.addEventListener('online', poll); g.addEventListener('offline', poll); }
   }
 
-  var api = { decide: decide, install: install, WAIT_MS: WAIT_MS, FAIL_SHOW_MS: FAIL_SHOW_MS, OFFLINE_RELOAD_MS: OFFLINE_RELOAD_MS, HIDE_AFTER_MS: HIDE_AFTER_MS };
+  // OT3-482: A NOTICE THAT PAINTS WHILE THE GAME IS BLOCKED. The engine runs on the page's main
+  // thread and a streamed read the store does not have holds that thread until the bytes arrive
+  // (streamfs.js fetchChunkSync spins: Atomics.wait is not allowed there). The poller above is a
+  // timer on that same thread, so during the read itself it never runs and its DOM never paints:
+  // the overlay could only say "waiting" after the wait was over. This one needs no JS while the
+  // thread is stuck: a compositor animation (opacity: the compositor runs it on its own thread)
+  // fades the notice in after STALL_MS, and every frame the page DOES draw starts it over. A
+  // frame that never comes is what lets it finish. Not under the boot's own loading screen
+  // (#loading), not in a hidden tab (no frames there), and paused, not running, while either holds.
+  var STALL_MS = 3000;
+  var STALL_TEXT = 'Still loading, please wait...';
+  function stallArmed(doc) {
+    if (doc.visibilityState === 'hidden') return false;
+    var ld = doc.getElementById('loading');
+    return !ld || (ld.classList && ld.classList.contains('hide')) || (ld.style && ld.style.display === 'none');
+  }
+  /** Builds the notice and its animation; returns {el, anim, frame}: frame() is one drawn frame. */
+  function installStall(doc, raf) {
+    if (!doc || !doc.body || typeof doc.createElement !== 'function') return null;
+    var el = doc.createElement('div');
+    el.id = 'omw-stall';
+    el.setAttribute('role', 'status');
+    el.className = 'mw omw-note';
+    // Top centre: the status overlay above has the bottom. will-change keeps it its own layer.
+    el.style.cssText = 'position:fixed;left:50%;top:28px;transform:translateX(-50%);z-index:9001;opacity:0;'
+      + 'pointer-events:none;will-change:opacity;max-width:min(560px,92vw);padding:10px 18px;text-align:center';
+    el.textContent = STALL_TEXT;
+    doc.body.appendChild(el);
+    if (typeof el.animate !== 'function') return null; // no Web Animations: no blind notice
+    var anim = el.animate([{ opacity: 0 }, { opacity: 1 }], { delay: STALL_MS, duration: 250, fill: 'both' });
+    anim.pause();
+    var frame = function () {
+      try {
+        if (stallArmed(doc)) { anim.currentTime = 0; if (anim.playState !== 'running') anim.play(); }
+        else { anim.pause(); anim.currentTime = 0; }
+      } catch (e) { /* never let the notice break a frame */ }
+      if (raf) raf(frame);
+    };
+    if (raf) raf(frame);
+    return { el: el, anim: anim, frame: frame };
+  }
+
+  var api = { decide: decide, install: install, installStall: installStall, stallArmed: stallArmed, STALL_MS: STALL_MS, STALL_TEXT: STALL_TEXT, WAIT_MS: WAIT_MS, FAIL_SHOW_MS: FAIL_SHOW_MS, OFFLINE_RELOAD_MS: OFFLINE_RELOAD_MS, HIDE_AFTER_MS: HIDE_AFTER_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else { g.OmwWait = api; install(); }
 })(typeof globalThis !== 'undefined' ? globalThis : this);

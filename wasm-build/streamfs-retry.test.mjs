@@ -526,6 +526,15 @@ await assert.rejects(rf('u', 0, 8), (e) => /short body 3\/8/.test(e.message) && 
   assert.equal(ctx.StreamFS.stats().pfFetched, 2);
   // Asking again for the same paths fetches nothing twice.
   assert.equal(ctx.StreamFS.prefetchPaths(['meshes/b.nif']), 0);
+  // OT3-482: URGENT (the cell whose loading screen just began) names a chunk again even though the
+  // background prefetch named it, and goes to the worker at once, beside a busy queue.
+  posted.length = 0;
+  assert.equal(ctx.StreamFS.prefetchPaths(['meshes/loose.nif'], undefined, true), 1, 'named again when urgent');
+  const ur = posted.at(-1);
+  assert.ok(ur && ur.prefetch && ur.urgent === 1 && ur.id > 0, 'sent at once, flagged urgent');
+  assert.equal(ctx.StreamFS.stats().pfUrgent, 1);
+  ctx.worker.onmessage({ data: { prefetched: ur.id, fetched: 1, chunks: 1, tex: [] } });
+  assert.equal(ctx.StreamFS.stats().pfFetched, 3, 'its fetches are counted with the rest');
 
   // A SLOW READ SAYS WHETHER THE PREFETCH HAD NAMED ITS CHUNK (telemetry sfsSlowPf=named/unnamed).
   // The fake worker answers a read at once; the page's clock moves 60 ms a look: over the 50 ms

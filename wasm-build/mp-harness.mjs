@@ -758,7 +758,14 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
       const kbps = (v) => (v > 0 ? Math.round(v * 1000 / 8) : -1); // bytes per second; -1 = unlimited
       const cond = { offline: false, latency: opts.network.latencyMs ?? 0,
         downloadThroughput: kbps(opts.network.downKbps), uploadThroughput: kbps(opts.network.upKbps) };
-      const shaped = handle.netShaped = { page: false, workers: 0, errors: [], cond };
+      const shaped = handle.netShaped = { page: false, workers: 0, errors: [], cond, sessions: [] };
+      // OT3-482: re-shape the WORKERS' link mid-run (the streaming worker's reads), leaving the
+      // page's own (its WebSocket) alone: a stalled game read without a dropped session.
+      handle.setWorkerNetwork = async (c) => {
+        const full = { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1, ...c };
+        for (const s of shaped.sessions) await bsend('Network.emulateNetworkConditions', full, s);
+        return shaped.sessions.length;
+      };
       browser.addEventListener('message', (ev) => {
         const m = JSON.parse(ev.data);
         if (m.method !== 'Target.attachedToTarget' || m.sessionId !== sessionId) return;
@@ -769,6 +776,7 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
               await bsend('Network.enable', {}, child);
               await bsend('Network.emulateNetworkConditions', cond, child);
               shaped.workers++;
+              shaped.sessions.push(child);
             } catch (e) { shaped.errors.push(`${type}: ${e.message}`); }
           }
           await bsend('Runtime.runIfWaitingForDebugger', {}, child).catch(() => {});
@@ -854,6 +862,12 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     };
     // OT3-442: a raw CDP call on this client's page (Emulation.setCPUThrottlingRate, ...).
     handle.cdp = (method, params = {}) => bsend(method, params, sessionId);
+    // OT3-482: this page's CDP events (e.g. Page.screencastFrame); returns the unsubscribe.
+    handle.onCdp = (method, fn) => {
+      const on = (ev) => { const m = JSON.parse(ev.data); if (m.sessionId === sessionId && m.method === method) fn(m.params); };
+      browser.addEventListener('message', on);
+      return () => browser.removeEventListener('message', on);
+    };
     // Like eval, for an expression that yields a promise: waits for it and returns the value.
     handle.evalAsync = async (expr) => {
       const r = await bsend('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, sessionId);

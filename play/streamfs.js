@@ -536,13 +536,20 @@
         }
         return [...out];
       }
+      // OT3-482: URGENT = the cell the game is loading NOW, named as its loading screen starts
+      // (Scene::changeCellGrid / changeToInteriorCell). The engine then reads those files one at a
+      // time with the game blocked, each miss a full round trip; this pulls the same chunks four
+      // at a time beside it, so most of its reads find the chunk stored or already in flight (and
+      // join it, pfFlight). It does not stand aside for the game's read (that read is this load)
+      // and never yields; a chunk a background prefetch is already fetching is joined, not refetched.
       async function prefetchFiles(m) {
+        const urgent = !!m.urgent;
         const chunk = m.chunk, jobs = [], keep = new Map(), want = new Set();
         m.files.forEach((f, fi) => { for (const s of f.offs) jobs.push({ f, fi, s }); });
         for (const [fi, off, size] of m.meshes || []) for (let s = Math.floor(off / chunk) * chunk; s < off + size; s += chunk) want.add(fi + ':' + s);
         let next = 0, fetched = 0;
         const one = async (j) => {
-          while (fg > 0) await nap(25); // the game is waiting on a read: it goes first
+          if (!urgent) while (fg > 0) await nap(25); // the game is waiting on a read: it goes first
           const end = Math.min(j.s + chunk, j.f.size);
           const ckey = 'https://sfs.chunk/' + encodeURIComponent(j.f.pkey) + '/' + j.s;
           let buf;
@@ -552,8 +559,10 @@
               buf = cacheDead ? undefined : await cacheRead(ckey);
               if (buf) await opfsAdopt(j.f.pkey, ckey, j.s, buf, chunk);
             }
+            const prior = urgent && !buf ? pfFlight.get(ckey) : undefined;
+            if (prior) { prior.wanted = true; buf = await prior.done; if (buf) { if (want.has(j.fi + ':' + j.s)) keep.set(j.fi + ':' + j.s, buf); return; } }
             if (!buf) {
-              const fl = { wanted: false, done: null };
+              const fl = { wanted: urgent, done: null };
               const p = rangeFetch(j.f.url, j.s, end, 2, 20000, fl);
               fl.done = p.then((b) => b, () => undefined);
               pfFlight.set(ckey, fl);
@@ -568,7 +577,7 @@
           if (buf && want.has(j.fi + ':' + j.s)) keep.set(j.fi + ':' + j.s, buf);
         };
         const lane = async () => { while (next < jobs.length) await one(jobs[next++]); };
-        await Promise.all([lane(), lane()]);
+        await Promise.all(urgent ? [lane(), lane(), lane(), lane()] : [lane(), lane()]);
         const tex = new Set();
         for (const [fi, off, size] of m.meshes || []) {
           const bytes = new Uint8Array(size);
@@ -1131,7 +1140,11 @@
     // Resolution follows the engine's VFS: a loose file over any archive, a later archive over an
     // earlier one (the asset pack over Bloodmoon over Tribunal over Morrowind). Persistable sources
     // only; one request in flight, the rest queued.
-    prefetchPaths(paths, meshes) {
+    // OT3-482: `urgent` = the cell being loaded right now (its loading screen just began): sent
+    // at once beside any background prefetch (not queued behind one stalled by the game's reads),
+    // chunks a background prefetch already named are named again (the worker joins them), and the
+    // worker fetches four at a time without standing aside. Its texture pass goes to the queue.
+    prefetchPaths(paths, meshes, urgent) {
       if (!S.worker || !paths || !paths.length) return 0;
       const files = [], at = new Map(), scan = [];
       const add = (src, off, size, isMesh) => {
@@ -1139,7 +1152,7 @@
         if (fi === undefined) { fi = files.length; at.set(src.key, fi); files.push({ url: src.url, pkey: src.pkey, size: src.size, offs: [] }); }
         for (let s = Math.floor(off / CHUNK) * CHUNK; s < off + size; s += CHUNK) {
           const k = src.key + ':' + s;
-          if (S.cache.has(k) || S.pfSeen.has(k)) continue;
+          if (S.cache.has(k) || (!urgent && S.pfSeen.has(k))) continue;
           S.pfSeen.add(k);
           files[fi].offs.push(s);
         }
@@ -1152,8 +1165,19 @@
       const live = files.filter((f) => f.offs.length);
       if (!live.length && !scan.length) return 0;
       ST.pfFiles = (ST.pfFiles || 0) + paths.length;
-      S.pfQueue.push({ prefetch: 1, files, chunk: CHUNK, meshes: scan });
-      pfNext();
+      if (urgent) {
+        const m = { prefetch: 1, urgent: 1, files, chunk: CHUNK, meshes: scan, id: ++S.nextId };
+        ST.pfUrgent = (ST.pfUrgent || 0) + 1;
+        S.preloads.set(m.id, (d) => {
+          S.preloads.delete(m.id);
+          ST.pfFetched = (ST.pfFetched || 0) + (d.fetched || 0);
+          if (d.tex && d.tex.length) window.StreamFS.prefetchPaths(texturePaths(d.tex), false);
+        });
+        S.worker.postMessage(m);
+      } else {
+        S.pfQueue.push({ prefetch: 1, files, chunk: CHUNK, meshes: scan });
+        pfNext();
+      }
       return live.reduce((n, f) => n + f.offs.length, 0);
     },
 
