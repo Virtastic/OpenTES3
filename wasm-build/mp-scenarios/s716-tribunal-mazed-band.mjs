@@ -1,0 +1,128 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// s716: TRIBUNAL, BARILZAR'S MAZED BAND FOR TWO PLAYERS (OT3-646, beat "Barilzar's Mazed Band: a
+// bound quest item", OT3-410, OT3-388). From Tribunal.esm:
+//   - barilzarScript on lich_barilzar (Old Mournhold: Abandoned Crypt): within 512 u of a player
+//     with TR_MazedBand >= 20, ForceGreeting once; his greeting INFO 1842725074327928094 writes
+//     Journal TR_MazedBand 60 and StartCombat Player.
+//   - mazed_band is in his inventory (a quest item: content-table questCarriers, never depletes
+//     from his corpse) and carries mazedbandScript: Journal 70 while the player holds it.
+//   - the hand-in chain, all dialogue: Fedris Hler "barilzar's mazed band" (INFO
+//     200419903282923223, 80), Gavas Drin (INFO 94403376266721707, 90), Gavas's "speak with her
+//     directly" (INFO 640775832622819308: `almalexia->enable`, the goddess is disabled by her own
+//     almaScript below TR_MazedBand 90), Almalexia (INFO 429323921202362942: a choice; choice 2,
+//     INFO 100447372526118390: the band removed, the spell "almalexia's light", Journal 100).
+// THE TELEPORT the ticket names is NOT in this data: mazed_band has no enchantment in Tribunal.esm
+// (CLOT with SCRI only); the band's dimension travel is only told in TR_SothaSil's journal. So
+// the "bound quest item" half is what is proven: the item is each character's own.
+// What it proves:
+//   1. A (stage 20 by hook) walks up to Barilzar: the greeting opens on A's screen and writes 60;
+//      B beside A without the quest: no greeting, journal unchanged.
+//   2. A kills him with real blows and takes the band from the body: 70. B: no band, no 70.
+//   3. A's real hand-in chain to Almalexia: 80, 90, her enable, 100, the band gone, the spell.
+//      B, moved into the High Chapel with A, still sees Almalexia DISABLED (A's enable is A's).
+//   4. B (stage 20 by hook) plays the same: Barilzar greets B (FINDING if A's kill took him from
+//      B's world; B still loots its own band from the body either way), the same chain to 100.
+//   5. Both relog; the stored records: stage 100, no band, the spell.
+// THE HOOKS: quest: (stages 10-55, the questions about the band), jump() (PositionCell between the
+// crypt, the Temple's rooms and the chapel: the walk is not played), toughen, hitn:, loot:.
+// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: "Old Mournhold: Abandoned Crypt" is a valid ?start= cell
+// held by the peer; the anchor statics of _trib.mjs exist in each room; two level-1 characters
+// with +240 health survive the lich long enough; the topics are taught by teachTopic when needed.
+// RETAIL DATA (Morrowind + Tribunal) + managed peer + TEST_HOOKS. Unrun at commit time.
+import assert from 'node:assert/strict';
+import { deadExpr, disabledExpr, hitUntil, realTables, standingExpr } from './_phase.mjs';
+import { LONG, barsOf, countOf, toughen } from './_journey.mjs';
+import { goodbye } from './_dialogue.mjs';
+import { snapTo } from './_dayone.mjs';
+import { MARKS, converse, findings, inDialogue, jumpFrom, pair, reaches, relogBoth, sameAs, skipped, snapshotOf, stageByHook, stageNow, stored, storedHas, storedStage } from './_trib.mjs';
+
+export const managedPeer = true;
+export const serverEnv = () => { const d = realTables(); return d ? { OMW_PHASE_TABLES: d } : {}; };
+export const bootTimeoutMs = 420_000;
+export const timeoutMs = 50 * 60_000;
+const CRYPT = 'Old Mournhold: Abandoned Crypt';
+const LICH = { rec: 'lich_barilzar', at: { x: -5030, y: 1703, z: 471 } };
+const BAND = 'mazed_band', QUEST = 'tr_mazedband', TOPIC = "barilzar's mazed band", SPELL = "almalexia's light";
+const RECEPTION = { cell: 'Mournhold Temple: Reception Area', npc: 'fedris hler', at: { x: -116, y: 383, z: -684 } };
+const OFFICE = { cell: 'Mournhold Temple: Office of the Lord Archcanon', npc: 'gavas drin', at: { x: -1120, y: 0, z: -229 } };
+const CHAPEL = { cell: 'Mournhold Temple: High Chapel', npc: 'almalexia', at: { x: 1, y: -51, z: -659 } };
+const INFO = { greet: '1842725074327928094', fedris: '200419903282923223', gavas: '94403376266721707', enable: '640775832622819308', offer: '429323921202362942', give: '100447372526118390' };
+const WATCH = { quests: [QUEST], globals: [], actors: [] };
+const beside = (p, dx = 0) => ({ x: p.at.x + 150 + dx, y: p.at.y, z: p.at.z + 20 });
+
+async function band(ctx, c, f) {
+  await snapTo(ctx, c, { x: LICH.at.x + 300, y: LICH.at.y, z: LICH.at.z }, { cell: CRYPT, within: 500, what: 'before Barilzar' });
+  if (await c.waitFor(standingExpr(LICH.rec), 20_000, 'x').then(() => true, () => false)) {
+    await c.waitFor('window.omw.state.uiMode==="Dialogue"', LONG, `${c.name}: Barilzar's forced greeting (barilzarScript, within 512 u at TR_MazedBand >= 20)`);
+    await reaches(c, QUEST, 60, `Barilzar's greeting (INFO ${INFO.greet})`);
+    await goodbye(c).catch(() => {});
+    const n = await hitUntil(ctx, c, LICH.rec, deadExpr(LICH.rec), { dmg: 60, budgetMs: 180_000 });
+    assert.ok(n >= 0, `Barilzar never died from ${c.name}'s blows (bars ${JSON.stringify(await barsOf(c))})`);
+  } else f.add(`Barilzar is not standing for ${c.name} (${await c.eval(`JSON.stringify(JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(LICH.rec)}]||null)`)}): another character's kill took him`);
+  await c.eval('window.omw.state.lootTest = ""; 1');
+  await c.cmd(`loot:${LICH.rec}:${BAND}`);
+  await c.waitFor('String(window.omw.state.lootTest||"").length > 0', 30_000, `${c.name}: the loot: hook answered for ${LICH.rec}`);
+  assert.equal(await countOf(c, BAND), 1, `${c.name} took no Mazed Band from Barilzar's body (loot: said ${await c.eval('window.omw.state.lootTest')})`);
+  await reaches(c, QUEST, 70, 'holding the band (mazedbandScript)');
+}
+
+async function handIn(ctx, c, side, bystander, f) {
+  await jumpFrom(ctx, c, RECEPTION.cell, beside(RECEPTION), 'the walk up to the Temple');
+  await converse(ctx, c, RECEPTION.npc, [{ topic: TOPIC, expectInfo: INFO.fedris }], { side });
+  await reaches(c, QUEST, 80, `Fedris Hler (INFO ${INFO.fedris})`);
+  await jumpFrom(ctx, c, OFFICE.cell, beside(OFFICE), "the Lord Archcanon's office");
+  await converse(ctx, c, OFFICE.npc, [{ topic: TOPIC, expectInfo: INFO.gavas }, { topic: 'speak with her directly', expectInfo: INFO.enable }], { side });
+  await reaches(c, QUEST, 90, `Gavas Drin (INFO ${INFO.gavas})`);
+  await jumpFrom(ctx, c, CHAPEL.cell, beside(CHAPEL), 'the High Chapel');
+  if (bystander) {
+    await jumpFrom(ctx, bystander, CHAPEL.cell, beside(CHAPEL, 200), 'B follows A into the chapel');
+    await ctx.sleep(6_000);
+    if (!(await bystander.eval(disabledExpr(CHAPEL.npc)))) f.add(`B sees Almalexia in the High Chapel after A's enable (B's probe: ${await bystander.eval(`JSON.stringify(JSON.parse(window.omw.state.actorProbe||"{}").almalexia||null)`)})`);
+  }
+  await c.waitFor(standingExpr(CHAPEL.npc), LONG, `${c.name} does not see Almalexia after Gavas's enable (INFO ${INFO.enable})`);
+  await converse(ctx, c, CHAPEL.npc, [{ topic: TOPIC, expectInfo: INFO.offer }, { choice: 2, expectInfo: INFO.give }], { side });
+  await reaches(c, QUEST, 100, `Almalexia (INFO ${INFO.give})`);
+  assert.equal(await countOf(c, BAND), 0, `${c.name} still holds the Mazed Band after giving it`);
+}
+
+export default async function run(ctx) {
+  if (skipped(ctx)) return;
+  const f = findings(ctx);
+  let { a, b, boot } = await pair(ctx, 'mzb', CRYPT);
+  await Promise.all([toughen(ctx, a, 4), toughen(ctx, b, 4)]);
+
+  // --- 1-2. A's greeting, kill and band; B beside A.
+  await stageByHook(ctx, a, QUEST, 20, "Fedris's errand and the questions about the band");
+  const b0 = await snapshotOf(b, WATCH);
+  await snapTo(ctx, b, { x: LICH.at.x + 350, y: LICH.at.y + 150, z: LICH.at.z }, { cell: CRYPT, within: 500, what: 'beside A' });
+  await band(ctx, a, f);
+  await ctx.sleep(6_000);
+  if (await inDialogue(b)) { f.add("Barilzar's greeting opened on B's screen (B has no TR_MazedBand)"); await goodbye(b).catch(() => {}); }
+  f.add(sameAs(b0, await snapshotOf(b, WATCH), 'B', 'A met Barilzar and took the band'));
+  if ((await countOf(b, BAND)) !== 0) f.add("B holds a Mazed Band after A's loot");
+
+  // --- 3. A's hand-in; B looks into the chapel with A.
+  await handIn(ctx, a, 0, b, f);
+
+  // --- 4. B, the same beat.
+  await stageByHook(ctx, b, QUEST, 20, 'B takes the same errand');
+  await jumpFrom(ctx, b, CRYPT, { x: LICH.at.x + 900, y: LICH.at.y, z: LICH.at.z + 20 }, 'down to the crypt');
+  await band(ctx, b, f);
+  await handIn(ctx, b, Math.PI, null, f);
+
+  // --- 5. relog and the stored records.
+  await ctx.sleep(6_000);
+  [a, b] = await relogBoth(ctx, a, b, 'mzb', boot);
+  for (const [c, m] of [[a, MARKS.a], [b, MARKS.b]]) {
+    assert.equal(await stageNow(c, QUEST), 100, `${c.name}'s journal after the relog: ${await stageNow(c, QUEST)}`);
+    const d = await stored(ctx, m);
+    assert.equal(storedStage(d, QUEST), 100, `${c.name}'s stored ${QUEST}: ${storedStage(d, QUEST)}`);
+    if (storedHas(d, BAND)) f.add(`${c.name}'s stored inventory still holds the Mazed Band`);
+    if (!(d.spells ?? []).map((s) => String(s).toLowerCase()).includes(SPELL)) f.add(`${c.name}'s stored spellbook lacks "${SPELL}"`);
+  }
+  const errs = a.luaErrors().concat(b.luaErrors());
+  assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));
+  f.check("Barilzar's Mazed Band for two players");
+  ctx.log("PASS: each character met Barilzar, took its own Mazed Band and gave it to Almalexia; the other's journal, pack and view of the goddess never moved");
+}
