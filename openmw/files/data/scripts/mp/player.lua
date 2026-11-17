@@ -1097,7 +1097,8 @@ local function dispatch(cmd)
             -- `acct` meant the server saw an empty value and refused with no_such_player --
             -- silently, because SocialResult is not surfaced. The privacy control had
             -- therefore never worked. Route by what each op actually reads.
-            local FIELD = { PresenceMode = 'mode', SetAvailability = 'state', MentorOptIn = 'state', SetLfg = 'state', TradeOffer = 'payload', PvpFlag = 'state' }
+            local FIELD = { PresenceMode = 'mode', SetAvailability = 'state', MentorOptIn = 'state', SetLfg = 'state', TradeOffer = 'payload', PvpFlag = 'state',
+                MailCollect = 'id', MailReturn = 'id', MailDelete = 'id' } -- OT3-650
             local field = FIELD[sop]
             local body = { op = sop }
             if field then body[field] = sarg
@@ -1108,6 +1109,11 @@ local function dispatch(cmd)
             if sop == 'ReportPlayer' then
                 local n, why = sarg:match('^([^:]*):(.*)$')
                 if n then body.name = n; body.reason = why end
+            end
+            -- OT3-650: 'social:MailSend:<character name>:<JSON letter>'. A character name has no ':'.
+            if sop == 'MailSend' then
+                local n, letter = sarg:match('^([^:]*):(.*)$')
+                body.name = n or ''; body.payload = letter or ''; body.acct = nil
             end
             core.sendGlobalEvent('mpSocial', body)
         end

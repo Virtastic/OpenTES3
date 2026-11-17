@@ -109,12 +109,12 @@ export class Mail {
     return true;
   }
 
-  /** A joining character hears about letters waiting for them. */
+  /** A joining character gets its mailbox (unread: the client says so), which is also how the
+   *  page learns that mail is on here and shows the Mail tab. */
   onJoin(p: Player): void {
     if (!this.cfg.enabled || p.system) return;
     try {
-      const n = this.d.store.unseen(p.charId);
-      if (n > 0) this.list(p, false);
+      this.list(p, false);
     } catch (err) { log('warn', 'mail.join_failed', { player: p.name, error: String(err) }); }
   }
 

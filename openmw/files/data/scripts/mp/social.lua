@@ -40,6 +40,7 @@ local tab = 'players' -- players | friends | chars
 
 local roster = {} -- everyone in the world: {id, name}
 local trade, tradeSeq = nil, 0 -- OT3-177
+local mailSeq, mailUnseenSaid = 0, -1 -- OT3-650
 local friends = {} -- {acct, name, online, playerId, cellKey}
 local blocked = {} -- {acct, name}: who I have blocked, so the panel can offer unblock
 local muted = {} -- {acct, name}: who I have muted, so the panel can offer unmute
@@ -174,6 +175,37 @@ local function socialText(op, ok, detail)
     local byOp = SOCIAL_FAIL_BY_OP[op]
     return (byOp and byOp[detail]) or SOCIAL_FAIL[detail]
         or (tostring(op) .. ': ' .. tostring(detail or '?'))
+end
+
+-- OT3-650: MailResult {op, ok, detail} in English. op is the wire op without 'Mail'. A refusal
+-- naming an item ('not_held:<id>', 'bound:<id>') says which.
+local MAIL_FAIL = {
+    disabled = 'Mail is turned off on this server.',
+    not_ready = 'Not yet: you are still arriving.',
+    busy = 'Not while fighting or down.',
+    bad_payload = 'That letter could not be read.',
+    too_long = 'That letter is too long.',
+    too_many_items = 'A letter carries at most 12 kinds of item.',
+    empty = 'That letter is empty.',
+    no_such_player = 'No character by that name.',
+    self = 'That is you.',
+    rate = 'You have sent a lot of letters; wait a while.',
+    mailbox_full = 'Their mailbox is full.',
+    contained = 'Your account cannot send items right now.',
+    failed = 'The letter could not be written; nothing was taken. Try again.',
+    no_such_mail = 'That letter is gone.',
+    has_items = 'Collect or return what it carries first.',
+}
+local MAIL_OK = { Send = 'Letter sent.', Collect = 'You collected what the letter carried.',
+    Return = 'Sent back to its sender.', Delete = 'Letter thrown away.' }
+local function mailText(op, ok, detail)
+    if ok then return MAIL_OK[op] or 'Done.' end
+    local d = tostring(detail or '')
+    local held = d:match('^not_held:(.+)$')
+    if held then return 'You do not have that many of ' .. held .. '.' end
+    local bound = d:match('^bound:(.+)$')
+    if bound then return 'You cannot send ' .. bound .. ': it is bound to you.' end
+    return MAIL_FAIL[d] or ('Mail: ' .. d)
 end
 
 local function send(op, body)
@@ -532,6 +564,31 @@ return guard.script({
             trade = { seq = tradeSeq, phase = 'end', ok = data.ok == true, why = data.why }
             mp.set('trade', json.encode(trade))
             notice(data.ok == true and 'Trade complete.' or ('Trade ended: ' .. tostring(data.why or 'cancelled')))
+        end,
+        -- OT3-650: the whole mailbox, mirrored to the page's Mail tab with what we could attach
+        -- (read-only: the server checks every attachment against the persisted pack).
+        MP_MailBox = function(data)
+            local types = require('openmw.types')
+            local inv = {}
+            pcall(function()
+                for _, item in ipairs(types.Actor.inventory(self):getAll()) do
+                    local ok, rec = pcall(function() return item.type.record(item) end)
+                    inv[#inv + 1] = { id = item.recordId, name = ok and rec and rec.name or item.recordId, n = item.count or 1 }
+                end
+            end)
+            mailSeq = mailSeq + 1
+            local unseen = tonumber(data.unseen) or 0
+            mp.set('mail', json.encode({ seq = mailSeq, unseen = unseen, mails = data.mails or {}, inv = inv }))
+            if unseen > 0 and unseen ~= mailUnseenSaid then
+                notice(unseen == 1 and 'A letter is waiting for you (O, Mail).' or (unseen .. ' letters are waiting for you (O, Mail).'))
+            end
+            mailUnseenSaid = unseen
+        end,
+        MP_MailResult = function(data)
+            local text = mailText(tostring(data.op or ''), data.ok == true, data.detail)
+            notice(text)
+            mailSeq = mailSeq + 1
+            mp.set('mailResult', json.encode({ seq = mailSeq, op = data.op, ok = data.ok == true, detail = data.detail, text = text }))
         end,
         MP_SocialNotice = function(data)
             status = 'Something changed: ' .. tostring(data.kind or 'notice')

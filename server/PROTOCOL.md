@@ -46,6 +46,23 @@ Corrections, each checked against the validator or handler named:
   client: `TradeAsk {fromName}`, `TradeState {id, with, mine, theirs, myStage, theirStage}`,
   `TradeApply {id, remove, add}` (docs already swapped and ledgered in trades.db; the client's
   inventory declarations are held until it acks), `TradeEnd {ok, why?}`.
+- Mail (OT3-650, `[mail] enabled`, off by default), client -> server: `MailList` (the mailbox;
+  marks it read), `MailSend {name: character name, payload: JSON {subject?, body?, items?:
+  [{id,n}] <=12 lines with gold, gold?}}`, `MailCollect {id}`, `MailReturn {id}` (back to the
+  sender unopened, once), `MailDelete {id}` (an empty letter only). Server -> client: `MailBox
+  {unseen, mails: [{id, from, subject, body, sentAt, expiresAt?, items, returned, seen}]}` (also
+  sent at join), `MailResult {op: List|Send|Collect|Return|Delete, ok, detail}` (`detail` = the
+  letter id, or why: `disabled`, `not_ready`, `busy`, `bad_payload`, `too_long`,
+  `too_many_items`, `empty`, `no_such_player` (also a block or a mute either way), `self`,
+  `rate`, `mailbox_full`, `contained`, `failed`, `not_held:<id>`, `bound:<id>`, `no_such_mail`,
+  `has_items`). A send's attachments leave the sender's server doc into the letter's escrow in
+  ONE players.db transaction (table `mail`, migration 006-mail), and a collect moves them into
+  the recipient's doc the same way, emptying the letter only if it still holds them (a second
+  collect rolls back). Item states and stolen marks travel inside the letter. Either side's
+  client is then told by `TradeApply {id: 0, remove | add, states?, stolen?}` and acks with
+  `TradeApplied` (declarations held meanwhile); ledger rows in trades.db read `mail: send <id>` /
+  `mail: collect <id>`. A letter still holding items at `expiryDays` goes back to its sender (and
+  then never expires); an empty one is deleted. Not stamped (a request whose answer is awaited).
 - Bound items (OT3-178): a quest or notable item in a drop (`fromInventory`) or a container
   `put` is refused with reason `bound`; a trade offer with one gets `TradeEnd {why:
   "bound:<id>"}` unless it is notable loot inside its 2 h party window.
@@ -1185,7 +1202,7 @@ Every client→server event the Lua client sends, by kind:
 | one-shot, saved progress | `JournalEntry`, `GlobalVarUpdate`, `FactionUpdate`, `CrimeUpdate` (its own `base` semantics unchanged), `TopicsLearned`, `MemberVarUpdate`, `PlayerTalkedTo`, `PlayerBooksRead`, `PlayerSpellbook`, `PlayerDeath` (the edge; the 5 s re-send while dead is plain), `WorldTimeRequest` (rest), `WorldMapExplored`, `WorldModRegion`, `ActorDisposition` from a conversation's end | stamped |
 | one-shot, items and cell state | `PlayerItemAcquired`, `ItemGain`, `ContainerOpRequest`, `BarterDone`, `ObjectSpawnRequest` (a drop; a script's placement or actor spawn), `ObjectLock`, `ObjectEnabled`, `ScriptEffect`, `ObjectPose` | stamped; the ack covering a replayed one re-asks that cell (`ResyncRequest`) |
 | re-declared from state after every (re)join | `PlayerInventory`, `PlayerEquipment`, `PlayerSkills`, `PlayerAttributes`, `PlayerLevel`, `PlayerMark`, `PlayerStatsDynamic`, `PlayerActiveSpells`, `PlayerAppearance`, `PlayerCellChange`, `ChargenComplete`, `GlobalScriptsUpdate`, `RecordCreate` (re-registered on the next use), `WorldRegionChange`, `ClientVisibility`, `UiBusy`, `SetAvailability` | not stamped |
-| request whose native action waits for the answer | `ObjectTakeRequest` (a granted take whose answer was lost comes back through `invSrv`, below), `ContainerOpen`, `DialogueLock`, `ResyncRequest`, `ActorForkRequest`, `CharacterCreate`, `ProfileSetup`, the trade / party / friend / duel / report / downed-revive ops, `TradeApplied` (the trade is already written; `invSrv`) | not stamped |
+| request whose native action waits for the answer | `ObjectTakeRequest` (a granted take whose answer was lost comes back through `invSrv`, below), `ContainerOpen`, `DialogueLock`, `ResyncRequest`, `ActorForkRequest`, `CharacterCreate`, `ProfileSetup`, the trade / mail / party / friend / duel / report / downed-revive ops, `TradeApplied` (the trade is already written; `invSrv`) | not stamped |
 | trigger for the world peer | `ScriptActivate`, `ScriptDefaultActivate`, `ScriptStart`, `PeerScriptStart`, `ObjectActivated` | not stamped (a replay seconds later would run a script in a world that moved on) |
 | real-time / holder streams | movement, `CombatHit` / `CombatCast` / `CombatSpellHit`, `AvatarSkillUse`, `ChatSend`, `DoorState`, `ScriptSound`, `WorldWeather`, `WorldWeatherScript`, every `Actor*` a holder sends (`ActorDeath` is re-declared by the death edge when a holder tracks the corpse again; its epoch-checked claim could not be replayed), `ObjectDelete`, `Avatar*Batch` / `PlayerCrime` / `PlayerArrest` (sim peer only) | not stamped |
 

@@ -17121,6 +17121,72 @@ do
     ob:find("guard.step('objects.viewTick', objects.viewTick)", 1, true) ~= nil and ob:find('local VIEW_CELLS_PER_TICK = 4', 1, true) ~= nil)
 end
 
+-- ==================================================== OT3-650: mail (social.lua / global.lua / player.lua)
+-- The mailbox is mirrored whole to the page's Mail tab, results are read in English, and the
+-- page's 'social:MailSend:<name>:<JSON>' reaches the server as MailSend {name, payload}.
+print('social.lua -- OT3-650 mail: the mailbox mirror, results in English, the wire')
+do
+  local SO = './openmw/files/data/scripts/mp/social.lua'
+  local src = io.open(SO):read('*a'):gsub('\r\n', '\n')
+  local chunk = src:match('(local MAIL_FAIL = .-\nlocal function mailText.-\nend\n)')
+  check('the mail message tables were found', chunk ~= nil)
+  local mailText = chunk and assert((loadstring or load)(chunk .. '\nreturn mailText'))()
+  if mailText then
+    check('a sent letter says so', mailText('Send', true, '5') == 'Letter sent.', mailText('Send', true, '5'))
+    for _, code in ipairs({ 'disabled', 'no_such_player', 'mailbox_full', 'rate', 'failed', 'has_items', 'no_such_mail', 'empty', 'contained' }) do
+      local t = mailText('Send', false, code)
+      check('mail refusal "' .. code .. '" reads as a sentence', t ~= ('Mail: ' .. code) and not t:find('_', 1, true), t)
+    end
+    check('a refusal naming an item says which', mailText('Send', false, 'not_held:iron_dagger'):find('iron_dagger', 1, true) ~= nil
+      and mailText('Send', false, 'bound:bk_a1_1_caiuspackage'):find('bound', 1, true) ~= nil)
+    check('an unknown code still returns text', type(mailText('Send', false, 'nope')) == 'string')
+  end
+  -- MP_MailBox: the mirror carries the letters, the unread count and what we could attach;
+  -- the unread notice is said once per count, not at every refresh.
+  local set, notes = {}, {}
+  local item = { recordId = 'iron_dagger', count = 2, type = { record = function() return { name = 'Iron Dagger' } end } }
+  local names = {
+    mp = { set = function(k, v) set[k] = v end },
+    json = { encode = function(t) return t end },
+    require = function() return { Actor = { inventory = function() return { getAll = function() return { item } end } end } } end,
+    notice = function(t) notes[#notes + 1] = t end,
+    mailSeq = 0, mailUnseenSaid = -1, mailText = mailText,
+  }
+  local box = excerpt(SO, '        MP_MailBox = function(data)\n', '\n        MP_MailResult = function', 'local t = {', '}\nreturn t.MP_MailBox', names)
+  check('MP_MailBox is where this test expects it', box ~= nil)
+  if box then
+    local h = box()
+    h({ unseen = 2, mails = { { id = 7, from = 'P1', items = { { id = 'gold_001', n = 5 } } } } })
+    local m = set.mail
+    check('the mailbox mirror holds the letters, the unread count and the pack to attach from',
+      type(m) == 'table' and m.unseen == 2 and m.mails[1].id == 7 and m.inv[1].id == 'iron_dagger' and m.inv[1].name == 'Iron Dagger' and m.inv[1].n == 2)
+    h({ unseen = 2, mails = {} })
+    check('the unread notice is said once per count', #notes == 1 and notes[1]:find('2 letters', 1, true) ~= nil, table.concat(notes, ' | '))
+    h({ unseen = 0, mails = {} })
+    check('...and not for an empty count', #notes == 1)
+  end
+  local res = excerpt(SO, '        MP_MailResult = function(data)\n', '\n        MP_SocialNotice = function', 'local t = {', '}\nreturn t.MP_MailResult', names)
+  check('MP_MailResult is where this test expects it', res ~= nil)
+  if res then
+    res()({ op = 'Send', ok = false, detail = 'mailbox_full' })
+    check('MP_MailResult says the result in English and mirrors it', notes[#notes] == 'Their mailbox is full.'
+      and set.mailResult.text == 'Their mailbox is full.' and set.mailResult.ok == false)
+  end
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('global.lua forwards the mail ops and both answers',
+    g:find('MailList = true, MailSend = true, MailCollect = true, MailReturn = true, MailDelete = true', 1, true) ~= nil
+      and g:find("MP_MailBox = function(data) toPlayer('MP_MailBox', data) end", 1, true) ~= nil
+      and g:find("MP_MailResult = function(data) toPlayer('MP_MailResult', data) end", 1, true) ~= nil)
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  check('player.lua sends a letter as {name, payload} and a letter op by id',
+    pl:find("MailCollect = 'id', MailReturn = 'id', MailDelete = 'id'", 1, true) ~= nil
+      and pl:find("if sop == 'MailSend' then", 1, true) ~= nil
+      and pl:find("body.name = n or ''; body.payload = letter or ''; body.acct = nil", 1, true) ~= nil)
+  -- The split itself: a JSON letter may contain ':' (and does: {"body":"..."}); the name may not.
+  local n, letter = ('Fargoth:{"body":"a:b"}'):match('^([^:]*):(.*)$')
+  check('the name/letter split keeps every colon in the letter', n == 'Fargoth' and letter == '{"body":"a:b"}')
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

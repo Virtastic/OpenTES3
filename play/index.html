@@ -6176,6 +6176,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
 
   // ================================ SOCIAL ================================
   var socialOpen = false, seenOpenSocial = 0, sTab = 'friends', seenSocialResult = '', seenFinderSeq = 0, answeredFollowSeq = 0, seenFollowSeq = 0, answeredTradeSeq = 0, seenTradeSeq = 0, closedInspectSeq = 0;
+  // OT3-650: the letter being written, kept across re-renders (the panel rebuilds its DOM).
+  var mailDraft = { to: '', subject: '', body: '', gold: '', qty: {} }, mailSentSeq = 0;
   // CHAT VISIBILITY, remembered per browser. Some players want the world without a chat box
   // in the corner, and the only way to get that was not to look at it. localStorage rather
   // than a server setting: it is a per-PERSON display preference, not a property of the
@@ -6376,7 +6378,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     // report. Measured before the fix: the input element was replaced 5 times in 2 seconds.
     // The status line is LOCAL state, but this render DRAWS it, so it belongs in the signature.
     var sig = [sTab, sStatusText, m.friends, m.players, m.friendRequests,
-      m.invites, m.availability, m.presenceMode, m.blocked, m.muted, m.party, m.partyInvites, m.partyFinder, m.partyFollow, answeredFollowSeq, m.trade, answeredTradeSeq, m.partyWorld, m.inspect, closedInspectSeq, m.inspectMode, m.summonFriend].join(' ')
+      m.invites, m.availability, m.presenceMode, m.blocked, m.muted, m.party, m.partyInvites, m.partyFinder, m.partyFollow, answeredFollowSeq, m.trade, answeredTradeSeq, m.partyWorld, m.inspect, closedInspectSeq, m.inspectMode, m.summonFriend, m.mail, m.mailResult].join(' ')
     if (!force && sig === lastSocialSig) return;
     lastSocialSig = sig;
     var friends = pj(m.friends)||[], players = pj(m.players)||[];
@@ -6427,12 +6429,18 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     var otherPlayers = players.filter(function(p){
       if (selfId && p.id != null) return String(p.id) !== selfId;
       return String(p.name||'').toLowerCase() !== selfName; });
-    [['friends','Friends', friends.length],['players','Players', otherPlayers.length + (selfDisplay ? 1 : 0)],['settings','Settings', null]]
+    // OT3-650: the Mail tab exists once the server sent a mailbox (it does at join when [mail] is on).
+    var mailBox = pj(m.mail);
+    var navTabs = [['friends','Friends', friends.length],['players','Players', otherPlayers.length + (selfDisplay ? 1 : 0)]];
+    if (mailBox) navTabs.push(['mail','Mail', Number(mailBox.unseen) > 0 ? Number(mailBox.unseen) : null]);
+    navTabs.push(['settings','Settings', null]);
+    if (sTab === 'mail' && !mailBox) sTab = 'friends';
+    navTabs
       .forEach(function(t){
         var d = el('button','nv'+(sTab===t[0]?' on':''), esc(t[1]) + (t[2]!=null ? ' <span class="n">'+t[2]+'</span>' : ''));
         d.type = 'button'; d.setAttribute('role','tab'); d.setAttribute('aria-selected', sTab===t[0] ? 'true' : 'false');
         d.setAttribute('data-t', t[0]); // stable hook for the click regression test
-        d.onclick = function(){ sTab = t[0]; renderSocial(); var nb = sNav.querySelector('[data-t="'+t[0]+'"]'); if (nb) nb.focus(); };
+        d.onclick = function(){ if (t[0] === 'mail' && sTab !== 'mail') cmd('social:MailList:'); sTab = t[0]; renderSocial(); var nb = sNav.querySelector('[data-t="'+t[0]+'"]'); if (nb) nb.focus(); };
         sNav.appendChild(d);
       });
     // content
@@ -6648,6 +6656,71 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
           : p.reqIn ? 'Wants to be friends' : null;
         sec.appendChild(personRow(p.name, note, false, acts));
       });
+    } else if (sTab === 'mail'){
+      // OT3-650: letters between characters, with items and gold attached. The server takes the
+      // attachments off your pack into the letter as you send it, and gives them to the
+      // recipient's pack when they collect; a letter nobody collects goes back after a month.
+      var mails = Array.isArray(mailBox.mails) ? mailBox.mails : [], minv = Array.isArray(mailBox.inv) ? mailBox.inv : [];
+      var mNameOf = {}; minv.forEach(function(i){ mNameOf[String(i.id).toLowerCase()] = i.name; });
+      var mLine = function(i){ var k = String(i.id).toLowerCase();
+        return (i.n > 1 ? i.n+' × ' : '') + esc(k === 'gold_001' ? 'Gold' : (mNameOf[k] || i.id)); };
+      var stopKeys = function(x){ x.onkeydown = function(e){ e.stopPropagation(); }; x.onkeyup = function(e){ e.stopPropagation(); }; return x; };
+      sec.appendChild(el('h3',null,'Mail'));
+      var mres = pj(m.mailResult);
+      // The draft is cleared only once the server says the letter went (a refusal keeps it).
+      if (mres && mres.op === 'Send' && mres.ok && mres.seq > mailSentSeq){ mailSentSeq = mres.seq; mailDraft = { to: '', subject: '', body: '', gold: '', qty: {} }; }
+      if (mres && mres.text) sec.appendChild(el('div','empty', esc(mres.text)));
+      if (!mails.length) sec.appendChild(el('div','empty','No letters.'));
+      mails.forEach(function(ml){
+        var c = el('div','card'); c.style.display = 'block'; c.setAttribute('data-mail', String(ml.id));
+        var items = Array.isArray(ml.items) ? ml.items : [];
+        var head = (ml.returned ? 'Returned to you · ' : 'From ') + esc(ml.from) + (ml.subject ? ' · ' + esc(ml.subject) : '');
+        var when = new Date(Number(ml.sentAt) || 0).toLocaleString();
+        c.appendChild(el('div','who','<div class="nm">'+head+'</div><div class="st'+(ml.seen ? '' : ' on')+'">'+(ml.seen ? '' : 'new · ')+esc(when)+'</div>'));
+        if (ml.body){ var bd = el('div'); bd.textContent = String(ml.body); bd.style.cssText = 'white-space:pre-wrap;margin:4px 0'; c.appendChild(bd); }
+        if (items.length) c.appendChild(el('div','st','Carries: '+items.map(mLine).join(', ')));
+        var acts = [];
+        if (items.length){
+          acts.push(['collect', function(){ cmd('social:MailCollect:'+ml.id); }, true]);
+          if (!ml.returned) acts.push(['send back', function(){ cmd('social:MailReturn:'+ml.id); }]);
+        } else acts.push(['throw away', function(){ cmd('social:MailDelete:'+ml.id); }]);
+        acts.forEach(function(a){ var b = el('button','btn'+(a[2]?' pri':''),a[0]); b.onclick = function(){ b.disabled = true; a[1](); }; c.appendChild(b); });
+        sec.appendChild(c);
+      });
+      sec.appendChild(el('h3',null,'Write a letter'));
+      var wc = el('div','card'); wc.style.display = 'block';
+      var field = function(label, node){ var r = el('div'); r.style.cssText = 'display:flex;gap:8px;align-items:center;margin:3px 0';
+        var l = el('span',null,esc(label)); l.style.minWidth = '5em'; r.appendChild(l); r.appendChild(node); wc.appendChild(r); return node; };
+      var toI = stopKeys(document.createElement('input')); toI.value = mailDraft.to; toI.placeholder = 'character name'; toI.id = 'omw-mail-to';
+      toI.oninput = function(){ mailDraft.to = toI.value; }; field('To', toI);
+      var subI = stopKeys(document.createElement('input')); subI.value = mailDraft.subject; subI.maxLength = 64;
+      subI.oninput = function(){ mailDraft.subject = subI.value; }; field('Subject', subI);
+      var bodyI = stopKeys(document.createElement('textarea')); bodyI.value = mailDraft.body; bodyI.rows = 4; bodyI.maxLength = 1000; bodyI.style.width = '100%';
+      bodyI.oninput = function(){ mailDraft.body = bodyI.value; }; wc.appendChild(bodyI);
+      var goldHave = 0; minv.forEach(function(i){ if (String(i.id).toLowerCase() === 'gold_001') goldHave += Number(i.n) || 0; });
+      var goldI = stopKeys(document.createElement('input')); goldI.type = 'number'; goldI.min = 0; goldI.max = goldHave; goldI.style.width = '7em';
+      goldI.value = mailDraft.gold; goldI.oninput = function(){ mailDraft.gold = goldI.value; }; field('Gold (of '+goldHave+')', goldI);
+      wc.appendChild(el('div','st','Attach (up to 12 kinds):'));
+      minv.filter(function(i){ return String(i.id).toLowerCase() !== 'gold_001'; }).slice(0, 60).forEach(function(i){
+        var r = el('div'); r.style.cssText = 'display:flex;justify-content:space-between;gap:6px;margin:2px 0';
+        var q = stopKeys(document.createElement('input')); q.type = 'number'; q.min = 0; q.max = i.n; q.style.width = '4.5em';
+        q.value = mailDraft.qty[i.id] || 0; q.oninput = function(){ mailDraft.qty[i.id] = q.value; };
+        r.appendChild(el('span',null,esc(i.name)+(i.n > 1 ? ' ('+i.n+')' : ''))); r.appendChild(q); wc.appendChild(r); });
+      var sendB = el('button','btn pri','Send letter');
+      sendB.onclick = function(){
+        var items = Object.keys(mailDraft.qty).map(function(id){ return { id: id, n: Math.floor(Number(mailDraft.qty[id]) || 0) }; })
+          .filter(function(o){ return o.n > 0; });
+        var gold = Math.floor(Number(mailDraft.gold) || 0);
+        var to = String(mailDraft.to || '').trim();
+        if (!to || to.indexOf(':') >= 0){ setStatus('Write the name of the character the letter is for.'); return; }
+        var letter = { subject: mailDraft.subject, body: mailDraft.body, items: items, gold: gold };
+        var go = function(){ sendB.disabled = true; cmd('social:MailSend:'+to+':'+JSON.stringify(letter)); };
+        if (!items.length && gold <= 0) return go();
+        var carries = items.map(mLine).concat(gold > 0 ? [gold+' gold'] : []).join(', ');
+        askConfirm('Send this letter?', 'To '+esc(to)+', carrying '+carries+'.<br>It leaves your pack now.', GLYPH_PARTY, 'Send').then(function(ok){ if (ok) go(); });
+      };
+      wc.appendChild(sendB);
+      sec.appendChild(wc);
     } else if (sTab === 'settings'){
       // A SETTINGS TAB, back by request -- but only with controls somebody actually wants. The
       // previous one carried presence filtering nobody used and was removed for it; the lesson

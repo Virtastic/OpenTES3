@@ -1727,6 +1727,10 @@ local eventHandlers = {
     MP_TradeAsk = function(data) toPlayer('MP_TradeAsk', data) end,
     MP_TradeState = function(data) toPlayer('MP_TradeState', data) end,
     MP_TradeEnd = function(data) toPlayer('MP_TradeEnd', data) end,
+    -- OT3-650: mail. The mailbox lives on the page (social.lua mirrors it); what a letter takes
+    -- or gives comes through MP_TradeApply (id 0) like a trade's swap.
+    MP_MailBox = function(data) toPlayer('MP_MailBox', data) end,
+    MP_MailResult = function(data) toPlayer('MP_MailResult', data) end,
     -- The server already swapped both docs; make this engine match. `short` = what we were
     -- told to give and no longer held (dropped in the doc's 2 s lag): the server logs it.
     MP_TradeApply = function(data)
@@ -3336,6 +3340,8 @@ local eventHandlers = {
             -- OT3-177 trade.
             TradeRequest = true, TradeAccept = true, TradeOffer = true,
             TradeConfirm = true, TradeCancel = true,
+            -- OT3-650 mail.
+            MailList = true, MailSend = true, MailCollect = true, MailReturn = true, MailDelete = true,
             -- OT3-163 consent PvP.
             DuelRequest = true, PvpFlag = true,
         }
