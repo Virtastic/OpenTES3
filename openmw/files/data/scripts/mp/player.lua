@@ -1542,6 +1542,12 @@ local function dispatch(cmd)
             end)
             mp.set('attrOf', ok and v or ('err:' .. tostring(v)))
         end
+        -- setattr:<id>:<n>: what a level-up or a trainer does to an attribute's base (OT3-620:
+        -- s446's endgame character climbs to it in steps the server's stat budget allows).
+        local saId, saVal = cmd:match('^setattr:([%w_]+):(%d+)$')
+        if saId then
+            pcall(function() types.Actor.stats.attributes[saId](self).base = tonumber(saVal) end)
+        end
         local dmgId, dmgN = cmd:match('^damageattr:([%w_]+):(%d+)$')
         if dmgId then
             pcall(function() types.Actor.stats.attributes[dmgId](self).damage = tonumber(dmgN) end)

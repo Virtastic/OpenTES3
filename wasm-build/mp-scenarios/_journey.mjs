@@ -248,14 +248,14 @@ export const enterCave = (ctx, c) => enterDoor(ctx, c, CAVE);
  *  window has surely passed. A step the avatar never shows ends the ladder there (said in the
  *  log); the caller asserts what it needs. No peer report at all (the client's own bars rule):
  *  the old blind ladder. The fill is waited for too, and said once more if it did not land. */
-export async function toughen(ctx, c, steps = 2) {
+export async function toughen(ctx, c, steps = 2, { onStep } = {}) {
   const bars = await barsOf(c);
   const watched = !!(bars && bars.b > 0);
   let base = watched ? bars.b : 40;
   const maxIs = (n) => `(function(){var m=String(window.omw.state.selfStats||"").match(/^(-?[\\d.]+)\\/(-?[\\d.]+)$/);return !!m&&Number(m[2])>=${n - 1};})()`;
   for (let i = 0; i < steps; i++) {
     await c.cmd(`sethpbase:${base + 60}`);
-    if (!watched) { base += 60; await ctx.sleep(11_000); continue; }
+    if (!watched) { base += 60; if (onStep) await onStep(i); await ctx.sleep(11_000); continue; }
     const seen = await c.waitFor(maxIs(base + 60), 40_000, `toughen step ${i + 1}`).then(() => true, () => false);
     if (!seen) {
       ctx.log(`  toughen: step ${i + 1} (max ${base + 60}) never reached the avatar in 40 s (peer bars ${JSON.stringify(await barsOf(c))}); the ladder stops at ${base}`);
@@ -263,6 +263,7 @@ export async function toughen(ctx, c, steps = 2) {
       break;
     }
     base += 60;
+    if (onStep) await onStep(i); // OT3-620: s446 climbs its attributes in the same gaps
     if (i < steps - 1) await ctx.sleep(11_000);
   }
   await c.cmd(`sethp:${base}`);

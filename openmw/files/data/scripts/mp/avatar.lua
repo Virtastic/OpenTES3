@@ -772,7 +772,20 @@ return guard.script({
                     local d = stats.dynamic and stats.dynamic[k]
                     if d then
                         local stat = types.Actor.stats.dynamic[statName](self)
-                        if d.b then stat.base = d.b end
+                        -- OT3-620: THE FATIGUE MAXIMUM IS THIS BODY'S OWN SUM. The engine derives it
+                        -- from this body's MODIFIED strength + willpower + agility + endurance, and
+                        -- only when one of them moves (creaturestats.cpp setAttribute), so a `b`
+                        -- written here sticks until the next attribute change. A restore's ft.b is
+                        -- the OWNER's engine's sum (OT3-733 forwards it from 0 up to the stored
+                        -- attributes): an owner lagging the drains this body took, or one already
+                        -- restored, left the body at a maximum its attributes do not give -- in
+                        -- s446 (ee5bc661) a fatigue maximum that fell to 0/0 and a body that never
+                        -- swung again. The same for a MID-SESSION doc (an attribute, skill or
+                        -- inventory refresh): its ft.b is the server's copy of an older report, and
+                        -- it landed right after the doc's own attributes had re-derived the right
+                        -- one (s446: the endgame attributes never became fatigue). Only a SEEDING
+                        -- doc (a new body, a handover) writes it; everything else, never.
+                        if d.b and not (k == 'ft' and not (stats.doc and docSeeds)) then stat.base = d.b end
                         -- A restore carries its change (`g`, playerstate.ts): added to what the
                         -- body holds NOW, so a bite or a report in between is not undone (s165).
                         if d.g then stat.current = math.max(0, math.min(stat.base + (stat.modifier or 0), stat.current + d.g)) -- base + modifier: a Fortify raises the cap; capping at base cut a fortified bar on every spend (prod scan 2026-10-23)

@@ -43,13 +43,54 @@ export async function leaveHeart(ctx, c, who, start) {
 // (state.implausible_gain base_step hp 35 -> 640) and A at 35 health on the peer: the fight was
 // never the one this scenario means. The +600 must be ON THE AVATAR (the body Dagoth Ur hits)
 // and filled before the Heart, or the run says so instead of dying at it.
+// OT3-620 / sweep of ee5bc661 (try 2, toughened 635/635): A still died, with 0 blows on the
+// Heart in 68 presses: the avatar was staggered at every press and its fatigue maximum fell
+// 34 -> 20 -> 13 -> 3 -> 0. Dagoth Ur (dagoth_ur_2, a creature) casts "wrath of dagoth"
+// (Morrowind.esm: Damage Health 5-50 for 3 s, and Damage Attribute 1-3 on Strength, Speed,
+// Endurance, Agility, Willpower and Luck, on target), and fatigue's maximum IS strength +
+// willpower + agility + endurance: a level-1 template's ~12 each is gone in a handful of casts,
+// and a body at 0 fatigue lies down and never swings. A player who reaches the Heart is an
+// endgame character, so A is made one, the way one gets there: the four attributes climb to
+// ATTR_GOAL in steps inside the server's stat budget (+10 at once, then +5 per ladder step:
+// STAT_BUCKET_CAP 15, 0.5 a second), and A wears the Cuirass of the Savior's Hide
+// (cuirass_savior_unique, constant Resist Magicka 60, "hircine's blessing"), a real endgame
+// find. Dagoth Ur stays: the Heart is still struck in turn with him in the chamber.
+export const ATTRS = ['strength', 'willpower', 'agility', 'endurance'];
+export const ATTR_GOAL = 90;
+export const RESIST = 'cuirass_savior_unique'; // Cuirass slot (1)
+async function attrOf(c, id) {
+  await c.eval("if (window.omw.state) window.omw.state.attrOf = ''; 1");
+  await c.cmd(`attrof:${id}`);
+  await c.waitFor('/^-?[0-9.]+\\//.test(String(window.omw.state.attrOf||""))', 10_000, `${c.name}: attrof ${id}`);
+  return Number(String(await c.eval('window.omw.state.attrOf')).split('/')[0]);
+}
 export async function toughened(ctx, c, who) {
   const b0 = await barsOf(c);
-  await toughen(ctx, c, STEPS);
+  const attrs = {};
+  for (const a of ATTRS) attrs[a] = await attrOf(c, a);
+  const climb = async (by) => {
+    for (const a of ATTRS) {
+      const to = Math.min(ATTR_GOAL, attrs[a] + by);
+      if (to > attrs[a]) { attrs[a] = to; await c.cmd(`setattr:${a}:${to}`); }
+    }
+  };
+  ctx.log(`  ${who}: attributes before ${JSON.stringify(attrs)}`);
+  await climb(10);
+  await toughen(ctx, c, STEPS, { onStep: () => climb(5) });
+  while (ATTRS.some((a) => attrs[a] < ATTR_GOAL)) { await ctx.sleep(11_000); await climb(5); }
   const b = await barsOf(c);
   const want = (b0?.b ?? 35) + 60 * STEPS - 1;
   assert.ok(b && b.b >= want && b.c >= Math.floor(b.b * 0.9),
     `${who}: the avatar was not toughened before the Heart (peer bars ${JSON.stringify(b)}, wanted ${want + 1} and filled): a death there would be the ladder's, not Dagoth Ur's`);
+  // The avatar's own fatigue maximum is its four attributes: the proof they reached the body.
+  const ftWant = Math.floor(ATTRS.length * ATTR_GOAL * 0.9);
+  await c.waitFor(`(function(){var m=String(window.omw.state.selfFt||"").match(/^(-?[0-9.]+)\\/(-?[0-9.]+)$/);return !!m&&Number(m[2])>=${ftWant};})()`,
+    60_000, `${who}: the avatar's fatigue maximum reaches ${ftWant} (its attributes at ${ATTR_GOAL})`)
+    .catch(async (e) => { throw new Error(`${e.message}; selfFt=${await c.eval('String(window.omw.state.selfFt||"")')}`); });
+  await c.cmd(`give:${RESIST}`);
+  await c.cmd(`equip:${RESIST}:1`);
+  await c.waitFor(`(window.omw.state.equippedIds||"").indexOf(${JSON.stringify(RESIST)}) >= 0`, 15_000, `${who}: the Cuirass of the Savior's Hide is worn`);
+  ctx.log(`  ${who}: endgame: attributes ${JSON.stringify(attrs)}, peer bars ${JSON.stringify(b)}, fatigue ${await c.eval('String(window.omw.state.selfFt||"")')}, ${RESIST} worn`);
 }
 
 export async function destroyHeart(ctx, c, who, side, { afterWeapon } = {}) {

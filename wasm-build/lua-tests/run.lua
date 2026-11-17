@@ -10801,6 +10801,20 @@ do
     dead = true; hp.current = 0
     av.eventHandlers.mpAvatarDowned({ kind = 'revive', hp = 20, protectMs = 3000 })
     check('a revive that reaches a body still dead does not write bars onto the corpse', hp.current == 0)
+    -- OT3-620 (s446): a restore's fatigue maximum is the owner's sum; this body derives its own.
+    dead = false
+    ft.base, ft.current = 100, 60
+    av.eventHandlers.mpAvatarStats({ dynamic = { ft = { c = 60, b = 0, g = 0 } } })
+    check('a restore does not write the fatigue maximum (the body derives it)', ft.base == 100, tostring(ft.base))
+    hp.base = 100
+    av.eventHandlers.mpAvatarStats({ dynamic = { hp = { c = 20, b = 160, g = 0 } } })
+    check('...while a restore still raises the health maximum', hp.base == 160, tostring(hp.base))
+    av.eventHandlers.mpAvatarStats({ doc = true, reseed = true, dynamic = { ft = { c = 60, b = 120 } } })
+    check('...and a seeding doc still sets the fatigue maximum', ft.base == 120, tostring(ft.base))
+    ft.base = 360 -- the next doc's attributes re-derived it (the engine, on their change)
+    av.eventHandlers.mpAvatarStats({ doc = true, dynamic = { ft = { b = 50 } } })
+    check('...but a mid-session doc does not put back an old one', ft.base == 360, tostring(ft.base))
+    hp.base, ft.base = 80, 100
     -- OT3-175: a weakened respawn halves the resurrect's full bars on the body too.
     dead = false; hp.current, mpp.current, ft.current = 80, 30, 100
     av.eventHandlers.mpAvatarDowned({ kind = 'revive', weakened = true })
