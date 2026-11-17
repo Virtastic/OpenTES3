@@ -43,3 +43,74 @@ test('the warm-up rests in proportion to its fetches, at a quarter share on ever
   assert.match(page, /var share = 0.25;/); // CL10: every v2 server is a self-deployment
   assert.match(page, /StreamFS\.warm\(plan\.re, plan\.first, share\)/);
 });
+
+// OT3-683: a streamed read stalled for the page's full 70 s twice in one boot (s590, sweep 6), the
+// worker never answering. Three guards: the worker acks every read before its first await, so the
+// page can tell a worker that never got to it (it then reads the range itself, synchronously); the
+// file store's open has a deadline in the game's read path; a read the page gave up on is never
+// written into the shared buffer afterwards.
+function workerSrc(): string {
+  const sfs = readFileSync(SFS, 'utf8');
+  const m = /function workerSource\(\) \{\s*return `([\s\S]*?)`;\s*\}/.exec(sfs);
+  assert.ok(m, 'workerSource() template not found');
+  return m[1]!;
+}
+
+test('OT3-683: the worker acks a read before its first await, and skips a read the page gave up on', { skip }, () => {
+  const w = workerSrc();
+  const i = w.indexOf('// m: {url|id, start, end, gen}');
+  assert.ok(i > 0, 'the read branch');
+  const branch = w.slice(i);
+  const ack = branch.indexOf('Atomics.store(ctrl, 5, m.gen);');
+  assert.ok(ack > 0 && ack < branch.indexOf('await '), 'ack before the first await');
+  assert.equal(branch.match(/if \(m\.gen > Atomics\.load\(ctrl, 6\)\) \{/g)?.length, 2, 'both the bytes and the error are guarded');
+  assert.match(branch, /const fromFile = ckey \? await opfsGetInTime\(/, 'the file store answers the game within a deadline');
+});
+
+test('OT3-683: the file store\'s late answer is a miss, and three in a row switch it off', { skip }, async () => {
+  const w = workerSrc();
+  const m = /const OPFS_MS = \d+;\s*let opfsStrikes = 0;\s*const opfsGetInTime = [\s\S]*?\n      \};\n/.exec(w);
+  assert.ok(m, 'opfsGetInTime block');
+  const posted: unknown[] = [];
+  const env = new Function('opfsGet', 'nap', 'postMessage', `let opfsOff = false;\n${m[0]}\nreturn { get: opfsGetInTime, off: () => opfsOff };`)(
+    (_p: string, s: number) => (s === 0 ? new Promise(() => {}) : Promise.resolve(new Uint8Array([s]))), // chunk 0 never answers
+    () => Promise.resolve(), (x: unknown) => posted.push(x)) as { get: (p: string, s: number, e: number, c: number) => Promise<Uint8Array | undefined>; off: () => boolean };
+  assert.deepEqual(await env.get('f', 4, 5, 1), new Uint8Array([4]), 'an answer in time is the answer');
+  assert.equal(await env.get('f', 0, 1, 1), undefined, 'late: a miss, the network serves it');
+  assert.equal(env.off(), false, 'one late answer is not a dead store');
+  await env.get('f', 0, 1, 1); await env.get('f', 0, 1, 1);
+  assert.equal(env.off(), true, 'three in a row: off for the page');
+  assert.deepEqual(posted, [{ store: 'cache', opfsSlow: 1 }]);
+});
+
+test('OT3-683: a read the worker never picked up is read on the page by a synchronous range request', { skip }, () => {
+  const sfs = readFileSync(SFS, 'utf8');
+  const loop = /while \(Atomics\.load\(S\.ctrl, 0\) !== gen\) \{([\s\S]*?)\n    \}\n/.exec(sfs);
+  assert.ok(loop, 'the wait loop');
+  assert.match(loop[1]!, /if \(src\.url && Atomics\.load\(S\.ctrl, 5\) < gen && performance\.now\(\) - t0 > ACK_MS\) \{\s*Atomics\.store\(S\.ctrl, 6, gen\);/);
+  assert.match(loop[1]!, /own = syncRange\(src\.url, start, end\);\s*break;/);
+  assert.match(loop[1]!, /Atomics\.store\(S\.ctrl, 6, gen\); \/\/ given up/, 'the 70 s timeout gives the read up too');
+  assert.match(sfs, /const ACK_MS = 4000;/);
+  assert.match(sfs, /const ctrlBuf = new SharedArrayBuffer\(32\);/, 'room for ctrl[5] and ctrl[6]');
+  // The decoder, against a fake XHR: a 206 range and a 200 whole file give the same bytes.
+  const fn = /function syncRange\(url, start, end\) \{[\s\S]*?\n  \}\n/.exec(sfs);
+  assert.ok(fn, 'syncRange');
+  const file = Uint8Array.from({ length: 300 }, (_, i) => (i * 7) & 0xff);
+  const make = (status: number) => class {
+    status = 0; responseText = ''; range = '';
+    open() {} overrideMimeType() {}
+    setRequestHeader(_k: string, v: string) { this.range = v; }
+    send() {
+      this.status = status;
+      const [a, b] = /bytes=(\d+)-(\d+)/.exec(this.range)!.slice(1).map(Number) as [number, number];
+      const bytes = status === 206 ? file.subarray(a, b + 1) : file;
+      this.responseText = String.fromCharCode(...bytes); // what x-user-defined hands back, per byte
+    }
+  };
+  for (const status of [206, 200]) {
+    const read = new Function('XMLHttpRequest', `${fn[0]}; return syncRange;`)(make(status)) as (u: string, s: number, e: number) => Uint8Array;
+    assert.deepEqual(read('u', 100, 228), file.subarray(100, 228), `HTTP ${status}`);
+  }
+  const bad = new Function('XMLHttpRequest', `${fn[0]}; return syncRange;`)(make(404)) as (u: string, s: number, e: number) => Uint8Array;
+  assert.throws(() => bad('u', 0, 10), /direct read HTTP 404/);
+});

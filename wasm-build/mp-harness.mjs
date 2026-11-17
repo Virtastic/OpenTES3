@@ -1079,7 +1079,15 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
       : `window.omw.state.state === "Joined" || (${TERMINAL_REFUSAL})`);
     const waitWhat = opts.waitWhat ?? (opts.noJoin ? 'the page loaded (noJoin)' : 'omw.state.state === Joined');
     // Retail boots stream ~hundreds of MB of game data before the world exists.
-    await handle.waitFor(waitExpr, opts.joinTimeoutMs ?? JOIN_TIMEOUT_MS, waitWhat);
+    // OT3-683: a boot that never joined says what the streamed reads did (a worker that never
+    // answered, unacked reads read by the page itself, the store's state, a worker error). The
+    // read is bounded: a main thread spinning on a read cannot answer an eval.
+    await handle.waitFor(waitExpr, opts.joinTimeoutMs ?? JOIN_TIMEOUT_MS, waitWhat).catch(async (e) => {
+      const sfs = await Promise.race([handle.eval('JSON.stringify(window.__streamfsStats || null)').catch((x) => `unreadable: ${x}`),
+        new Promise((r) => setTimeout(() => r('no answer in 5 s (the main thread is blocked)'), 5_000))]);
+      e.message += `\n--- streamfs (window.__streamfsStats) ---\n${sfs}`;
+      throw e;
+    });
     if (defaultJoin && await handle.eval(TERMINAL_REFUSAL).catch(() => false)) {
       const why = await handle.eval('String(window.omw.state.lastError || "")').catch(() => '?');
       handle.close();

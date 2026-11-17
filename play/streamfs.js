@@ -267,6 +267,23 @@
         try { if (f.h.read(b, { at: start }) === b.length) return b; } catch (err) { /* a miss */ }
         return undefined;
       }
+      // OT3-683: THE GAME'S READ WAITS ON THE FILE STORE FOR AT MOST OPFS_MS. Opening a file in
+      // the store (getDirectory, getFileHandle, createSyncAccessHandle) had no deadline, unlike
+      // every Cache API step: a read of a file never opened before stalled the main thread for
+      // the page's full 70 s twice in one boot (s590, sweep 6: two loose sounds, each a new file).
+      // Late = a miss for this read (the network serves it; the open goes on in the background),
+      // and three late answers in a row switch the store off for the page, as for the Cache API.
+      const OPFS_MS = 2000;
+      let opfsStrikes = 0;
+      const opfsGetInTime = (pkey, start, end, chunk) => {
+        let settled = false;
+        const q = opfsGet(pkey, start, end, chunk).then((v) => { settled = true; opfsStrikes = 0; return v; },
+          () => { settled = true; return undefined; });
+        return Promise.race([q, nap(OPFS_MS).then(() => {
+          if (!settled && ++opfsStrikes >= 3 && !opfsOff) { opfsOff = true; postMessage({ store: 'cache', opfsSlow: 1 }); }
+          return undefined;
+        })]);
+      };
       async function opfsHas(pkey, start, chunk) {
         const f = await opfsFile(pkey);
         const i = start / chunk;
@@ -559,6 +576,9 @@
         // goes straight into the files map and the m.id read path below slices it locally.
         if (m.mountBlob) { files.set(m.mountBlob.id, m.mountBlob.blob); return; }
         // m: {url|id, start, end, gen}
+        // OT3-683: picked up. The page reads this to tell a worker that never got to the read (a
+        // dead worker, a blocked event loop) from one still working on it (see fetchChunkSync).
+        Atomics.store(ctrl, 5, m.gen);
         fg++; lastFg = Date.now(); // the game is waiting on this: the warm-up stands aside
         // OT3-482: the page (a different thread: this one blocks the engine's) shows a waiting overlay from
         // this: ctrl[2] = reads in flight, ctrl[3] = when the oldest began (ms after the page's t0, + 1).
@@ -584,7 +604,7 @@
               // read ran the worker past the page's limit.
               try { await Promise.race([prefetch.done, nap(CACHE_MS)]); } catch (e) { /* best effort */ }
             }
-            const fromFile = ckey ? await opfsGet(m.pkey, m.start, m.end, m.chunk) : undefined;
+            const fromFile = ckey ? await opfsGetInTime(m.pkey, m.start, m.end, m.chunk) : undefined;
             const got = fromFile ? { buf: fromFile, net: false, file: true } : await readChunk(m.url, m.start, m.end, ckey);
             buf = got.buf;
             // Not awaited: the copy into the shared buffer below reads buf, the store keeps its own
@@ -595,10 +615,14 @@
               keep.then((ok) => { if (!ok && got.net) return cachePut(ckey, buf); }).catch(() => {});
             }
           }
-          data.set(buf.subarray(0, Math.min(buf.length, data.length)), 0);
-          ctrl[1] = buf.length;         // bytes delivered
-          Atomics.store(ctrl, 0, m.gen);  // completion flag = generation
-          Atomics.notify(ctrl, 0);
+          // A read the page gave up on (ctrl[6]: it timed out, or read the bytes itself) writes
+          // nothing: the shared buffer may already hold a newer read's bytes.
+          if (m.gen > Atomics.load(ctrl, 6)) {
+            data.set(buf.subarray(0, Math.min(buf.length, data.length)), 0);
+            ctrl[1] = buf.length;         // bytes delivered
+            Atomics.store(ctrl, 0, m.gen);  // completion flag = generation
+            Atomics.notify(ctrl, 0);
+          }
           // SEQUENTIAL PREFETCH (backlog 389): the main thread says this miss followed the
           // previous chunk of the same file (m.next = the chunk after it), which is what a
           // first TR boot looks like -- ~500 serial range requests, each a full round trip
@@ -624,10 +648,12 @@
         } catch (err) {
           // WHY, for the page's error line: ASCII in the shared buffer, its length as -1 - n.
           const why = String(err && err.message || err).replace(/[^\x20-\x7e]/g, '?').slice(0, 400);
-          for (let k = 0; k < why.length; k++) data[k] = why.charCodeAt(k);
-          ctrl[1] = -1 - why.length;
-          Atomics.store(ctrl, 0, m.gen);
-          Atomics.notify(ctrl, 0);
+          if (m.gen > Atomics.load(ctrl, 6)) {
+            for (let k = 0; k < why.length; k++) data[k] = why.charCodeAt(k);
+            ctrl[1] = -1 - why.length;
+            Atomics.store(ctrl, 0, m.gen);
+            Atomics.notify(ctrl, 0);
+          }
         } finally { fg--; lastFg = Date.now(); Atomics.store(ctrl, 2, fg); if (fg === 0) Atomics.store(ctrl, 3, 0); }
       };`;
   }
@@ -659,12 +685,28 @@
     // the frame. ST.stallMs is what makes that cost visible (window.__streamfsStats) — an
     // eviction-thrashing working set shows up as misses climbing without bytes growing.
     const t0 = performance.now();
+    let own = null;
     while (Atomics.load(S.ctrl, 0) !== gen) {
       // Above the worker's whole budget (a prefetch wait, 3 s, a cache read, 3 s, its own fetch,
       // 48 s, plus the backoff between attempts, ~6 s): a slow network fails as "read failed" with
       // the reason, never as a bare timeout here.
       // so a read that is still being retried is never abandoned here first.
-      if (performance.now() - t0 > 70000) throw new Error('streamfs: read timeout ' + cacheKey + '@' + start);
+      if (performance.now() - t0 > 70000) {
+        Atomics.store(S.ctrl, 6, gen); // given up: the worker must not write it into the buffer later
+        throw new Error('streamfs: read timeout ' + cacheKey + '@' + start);
+      }
+      // OT3-683: THE WORKER NEVER PICKED THE READ UP. It acks every read (ctrl[5]) before its
+      // first await, so a read still unacked after ACK_MS is not a slow network: the worker is
+      // dead or its event loop is blocked, and spinning here for 70 s only freezes the game
+      // (s590, sweep 6: two reads of 70 s each in one boot, the join lost). A URL source is read
+      // here instead, by a synchronous range request; a local file has no other way in and waits.
+      if (src.url && Atomics.load(S.ctrl, 5) < gen && performance.now() - t0 > ACK_MS) {
+        Atomics.store(S.ctrl, 6, gen);
+        ST.unacked = (ST.unacked || 0) + 1;
+        ST.lastUnacked = cacheKey.slice(cacheKey.lastIndexOf('/') + 1) + ' at ' + Math.round((Date.now() - S.t0) / 1000) + 's';
+        own = syncRange(src.url, start, end);
+        break;
+      }
     }
     const waited = performance.now() - t0;
     ST.misses++; ST.stallMs += waited;
@@ -684,15 +726,38 @@
     if (waited > 300 && typeof window !== 'undefined' && typeof window.__omwSlowRead === 'function') {
       try { window.__omwSlowRead(decodeURIComponent(cacheKey.slice(0, cacheKey.lastIndexOf(':')).split('/').pop()).replace(/\?.*$/, ''), start, Math.round(waited), named); } catch (e) {}
     }
-    const n = S.ctrl[1];
-    if (n < 0) throw new Error('streamfs: read failed ' + cacheKey + '@' + start + ' after ' + Math.round(waited) + 'ms: '
-      + String.fromCharCode.apply(null, S.data.subarray(0, -1 - n)));
-    const chunk = new Uint8Array(n);
-    chunk.set(S.data.subarray(0, n));
+    let chunk;
+    if (own) chunk = own;
+    else {
+      const n = S.ctrl[1];
+      if (n < 0) throw new Error('streamfs: read failed ' + cacheKey + '@' + start + ' after ' + Math.round(waited) + 'ms: '
+        + String.fromCharCode.apply(null, S.data.subarray(0, -1 - n)));
+      chunk = new Uint8Array(n);
+      chunk.set(S.data.subarray(0, n));
+    }
+    const n = chunk.length;
     S.cache.set(cacheKey, chunk);
     ST.bytes += n;
     if (S.cache.size > LRU_MAX) { S.cache.delete(S.cache.keys().next().value); ST.evictions++; } // evict oldest
     return chunk;
+  }
+
+  // OT3-683: the read the worker never picked up, done on this thread. A synchronous XHR is the
+  // one way to wait for the network here (no await while the engine's call is on the stack);
+  // x-user-defined keeps every byte as one char code. A 200 (Range ignored) is the whole file.
+  const ACK_MS = 4000;
+  function syncRange(url, start, end) {
+    const x = new XMLHttpRequest();
+    x.open('GET', url, false);
+    x.setRequestHeader('Range', 'bytes=' + start + '-' + (end - 1));
+    x.overrideMimeType('text/plain; charset=x-user-defined');
+    x.send();
+    if (x.status !== 206 && x.status !== 200) throw new Error('streamfs: read failed (worker unresponsive, direct read HTTP ' + x.status + ') ' + url + '@' + start);
+    const t = x.responseText, off = x.status === 200 ? start : 0, n = end - start;
+    if (t.length - off < n) throw new Error('streamfs: read failed (worker unresponsive, direct read short ' + (t.length - off) + '/' + n + ') ' + url + '@' + start);
+    const out = new Uint8Array(n);
+    for (let i = 0; i < n; i++) out[i] = t.charCodeAt(off + i) & 0xff;
+    return out;
   }
 
   function readSync(src, keyPrefix, size, buffer, offset, length, position) {
@@ -867,13 +932,18 @@
       if (!LRU_MAX) LRU_MAX = (typeof window !== 'undefined' && window.__omwLruDefault | 0) || 128;
       if (!self.crossOriginIsolated) throw new Error('streamfs needs crossOriginIsolated (COOP/COEP)');
       S.t0 = Date.now();
-      const ctrlBuf = new SharedArrayBuffer(24); // [0] done gen, [1] bytes, [2] reads in flight, [3] oldest start, [4] failed attempts
+      // [0] done gen, [1] bytes, [2] reads in flight, [3] oldest start, [4] failed attempts,
+      // [5] last read gen the worker picked up, [6] last gen the page gave up on (OT3-683)
+      const ctrlBuf = new SharedArrayBuffer(32);
       const dataBuf = new SharedArrayBuffer(CHUNK);
       S.ctrl = new Int32Array(ctrlBuf);
       S.data = new Uint8Array(dataBuf);
       S.worker = new Worker(URL.createObjectURL(new Blob([workerSource()], { type: 'text/javascript' })));
       S.worker.postMessage({ init: 1, ctrl: ctrlBuf, data: dataBuf, t0: S.t0 });
-      S.worker.onmessage = (e) => { if (e.data && e.data.prefetched !== undefined) { const p = S.preloads.get(e.data.prefetched); if (p) p(e.data); return; } if (e.data && e.data.preload !== undefined) { const p = S.preloads.get(e.data.preload); if (p) p(e.data); return; } if (e.data && e.data.cacheSlow) ST.cacheSlow = 1; if (e.data && e.data.store && ST.store !== 'file') ST.store = e.data.store; if (e.data && e.data.warmed !== undefined) { ST.warmed = (ST.warmed || 0) + e.data.warmed; if (e.data.done) { ST.warmDone = true; if (e.data.err) ST.warmErr = e.data.err; } } };
+      S.worker.onmessage = (e) => { if (e.data && e.data.prefetched !== undefined) { const p = S.preloads.get(e.data.prefetched); if (p) p(e.data); return; } if (e.data && e.data.preload !== undefined) { const p = S.preloads.get(e.data.preload); if (p) p(e.data); return; } if (e.data && e.data.cacheSlow) ST.cacheSlow = 1; if (e.data && e.data.opfsSlow) ST.opfsSlow = 1; if (e.data && e.data.store && ST.store !== 'file') ST.store = e.data.store; if (e.data && e.data.warmed !== undefined) { ST.warmed = (ST.warmed || 0) + e.data.warmed; if (e.data.done) { ST.warmDone = true; if (e.data.err) ST.warmErr = e.data.err; } } };
+      // OT3-683: a worker that died says why (the stall's next report carries it).
+      S.worker.onerror = (e) => { ST.workerErr = String((e && e.message) || 'error').slice(0, 200); };
+      S.worker.onmessageerror = () => { ST.workerErr = 'messageerror'; };
       try { Object.defineProperty(window, '__streamfsStats', { get: () => window.StreamFS.stats() }); } catch (e) {}
     },
 
