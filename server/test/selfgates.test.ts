@@ -225,3 +225,36 @@ test('OT3-665 retail tables: 73 quest scripts toggle another phase ref by name; 
   const world = new Set(table.world);
   for (const s of scripts) assert.ok(!world.has(s) && !s.startsWith('strong'), `${s} must not be gated on the peer`);
 });
+
+// OT3-741 (s726, sweep of 1d545cd5): the world's new-game scripts are never gated. BMStartUpScript
+// is client-class and toggles phase refs by name ("< 85": bm_hircine2 and the three aspects), so
+// OT3-665 listed its pairs and the peer's run of it (OT3-543, the world's defaults) disabled
+// nothing: the aspects (fight 100) stood in the Huntsman's Hall and killed both players.
+test('OT3-741: a world new-game script\'s toggles are never refGates (Startup, MarkTRStartScript, BMStartUpScript)', () => {
+  const t = buildEffectTables({ stages: {}, unattributed: [
+    { op: 'disable', source: 'script:bmstartupscript', site: 'script:bmstartupscript:60', target: 'bm_hircine2' },
+    { op: 'disable', source: 'script:Startup', site: 'script:startup:12', target: 'dagoth gares' },
+    { op: 'disable', source: 'script:marktrstartscript', site: 'script:marktrstartscript:3', target: 'shrine cleanse' },
+    { op: 'enable', source: 'script:controller', site: 'script:controller:9', target: 'some_npc' },
+  ] });
+  assert.ok(t.refToggles.has('bmstartupscript|bm_hircine2'), 'the scan still lists the pair');
+  const table = { world: [], client: ['BMStartUpScript', 'Startup', 'controller'], both: ['MarkTRStartScript'] };
+  assert.deepEqual(peerOnlyScriptClasses(table, [], undefined, t.refToggles)?.refGates, ['controller|some_npc']);
+  assert.equal(peerOnlyScriptClasses(table, [], undefined, new Set(['bmstartupscript|bm_hircine2'])), undefined,
+    'only setup pairs: nothing to gate, no table');
+});
+
+test('OT3-741 retail tables: BMStartUpScript disables Hircine and his aspects on the peer; hircine2Script\'s own toggles stay gated', { skip: haveTables ? false : 'no retail table set in OMW_PHASE_TABLES' }, () => {
+  const effects = JSON.parse(readFileSync(join(TABLES!, 'phase-ref-effects.json'), 'utf8')) as Parameters<typeof buildEffectTables>[0];
+  const classes = JSON.parse(readFileSync(join(TABLES!, 'script-classes.json'), 'utf8')) as Record<string, { run?: string }>;
+  const table = { world: [] as string[], client: [] as string[], both: [] as string[] };
+  for (const [id, row] of Object.entries(classes)) if (row.run === 'world' || row.run === 'client' || row.run === 'both') table[row.run].push(id.toLowerCase());
+  const t = buildEffectTables(effects);
+  const gates = new Set(peerOnlyScriptClasses(table, ['strong*'], t.selfToggles, t.refToggles)?.refGates ?? []);
+  for (const target of ['bm_hircine2', 'bm_hircine_straspect', 'bm_hircine_spdaspect', 'bm_hircine_huntaspect']) {
+    if (!t.refToggles.has(`bmstartupscript|${target}`)) continue; // a table without Bloodmoon
+    assert.ok(!gates.has(`bmstartupscript|${target}`), `the peer must run BMStartUpScript's ${target}->Disable`);
+  }
+  for (const k of gates) assert.ok(!/^(startup|marktrstartscript|bmstartupscript)\|/.test(k), `${k}: a world new-game script is gated`);
+  if (t.refToggles.has('hircine2script|bm_hircine_straspect')) assert.ok(gates.has('hircine2script|bm_hircine_straspect'), 'the choice\'s Enable stays per character');
+});

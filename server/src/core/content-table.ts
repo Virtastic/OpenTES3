@@ -32,6 +32,7 @@ import { CellWater } from './cellwater';
 import { RegionTable } from './regiontable';
 import type { MagicCosts } from './recordschema';
 import { DoorLinks } from './doorlinks';
+import { isWorldSetupScript } from './worldsetup';
 import { checkSchema, checkStamp, describeProblem, readStamp, type StampProblem, type TablesStamp } from './tables';
 
 /** OT3-278 (tables): the content-table.json sections this server reads, and what silently
@@ -232,8 +233,17 @@ export function peerOnlyScriptClasses(table: ScriptClassLists | undefined, patte
   }
   // OT3-665: a pair's script by the same rule as selfGates: never world-class (a world script's
   // toggle is the world's) and never one the peer skips whole.
+  // OT3-741: nor one of the world's new-game scripts (core/worldsetup.ts: Startup,
+  // MarkTRStartScript, BMStartUpScript). The peer runs those for nobody and their toggles are the
+  // shared world's defaults (OT3-543); gated, BMStartUpScript's "< 85" disables never happened on
+  // the peer, so Hircine's three aspects (fight 100) stood enabled in the Huntsman's Hall for
+  // everyone and killed the players waiting for Hircine's question (s726: both respawned at the
+  // harness point in -2,-9, BM_WildHunt still 82).
   const runs = new Set(both.slice(table.world.length).map((id) => id.toLowerCase()));
-  const refGates = [...refToggles ?? []].filter((k) => runs.has(k.slice(0, k.indexOf('|')))).sort();
+  const refGates = [...refToggles ?? []].filter((k) => {
+    const script = k.slice(0, k.indexOf('|'));
+    return runs.has(script) && !isWorldSetupScript(script);
+  }).sort();
   if (client.length === 0 && selfGates.length === 0 && refGates.length === 0) return undefined;
   return { world: [], client, both, ...(selfGates.length > 0 ? { selfGates } : {}), ...(refGates.length > 0 ? { refGates } : {}) };
 }
