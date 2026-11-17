@@ -46,8 +46,8 @@
 #include "../mwgui/tradewindow.hpp"
 #include "../mwgui/windowmanagerimp.hpp"
 #include "../mwworld/cellref.hpp"
-#include "../mwclass/creaturelevlist.hpp" // OT3-664: mp.rerollLevelled
 #endif
+#include "../mwclass/creaturelevlist.hpp" // OT3-664: mp.rerollLevelled (peer and every build, not a test hook)
 #include "../mwbase/environment.hpp"
 #include "../mwbase/inputmanager.hpp"
 #include "../mwbase/journal.hpp"
