@@ -1705,6 +1705,9 @@ local eventHandlers = {
         end
     end,
     MP_PartyInviteReceived = function(data) toPlayer('MP_PartyInviteReceived', data) end,
+    -- OT3-650: the fellowship (persistent friend group): its roster and the invites waiting.
+    MP_FellowshipState = function(data) toPlayer('MP_FellowshipState', data) end,
+    MP_FellowshipInviteReceived = function(data) toPlayer('MP_FellowshipInviteReceived', data) end,
     MP_PartyFinder = function(data) toPlayer('MP_PartyFinder', data) end,
     MP_PartyFollowPrompt = function(data) toPlayer('MP_PartyFollowPrompt', data) end,
     -- OT3-450: an inspect answer. The server sends record ids; names are resolved here (the
@@ -3344,6 +3347,10 @@ local eventHandlers = {
             MailList = true, MailSend = true, MailCollect = true, MailReturn = true, MailDelete = true,
             -- OT3-163 consent PvP.
             DuelRequest = true, PvpFlag = true,
+            -- OT3-650 fellowships.
+            FellowshipCreate = true, FellowshipInvite = true, FellowshipAccept = true,
+            FellowshipDecline = true, FellowshipLeave = true, FellowshipKick = true,
+            FellowshipLead = true, FellowshipDisband = true,
         }
         local op = tostring(data.op or '')
         if not OPS[op] then return end

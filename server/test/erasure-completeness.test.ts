@@ -84,6 +84,10 @@ test('deleting an account leaves no trace in any database', async (t) => {
   social.setPresence('victim', 'w', 'Victim', '1,1', false, nowMs);
   social.appendChat(
     { ts: nowMs, channel: 'say', scope: 'w', acct: 'victim', name: 'Victim', text: 'private' }, 50);
+  // OT3-650: a fellowship the person LEADS, with one other member: the membership goes and the
+  // lead passes on, so the fellowship row stops naming them too.
+  const fid = social.createFellowship('Ashlander Band', 'victim', nowMs);
+  social.addFellowshipMember(fid, 'other', nowMs + 1);
   social.close();
 
   // THE CREDENTIALS (backlog 122 / commit b3564422): erase.ts deletes this account's rows from
@@ -103,8 +107,13 @@ test('deleting an account leaves no trace in any database', async (t) => {
     // BOTH copies of the person's chat: the moderation log and the social history.
     chatLines: 2, reports: 1,
     locker: true, saves: 2,   // one per scope: erasure must not leave a mode behind
-    socialRows: 3,            // friend + block + presence (the chat line is counted above)
+    socialRows: 4,            // friend + block + presence + fellowship member (the chat line is counted above)
   });
+  {
+    const after = new SocialStore(dir);
+    assert.equal(after.fellowshipOf('other')?.leader, 'other', 'the fellowship passed to the remaining member');
+    after.close();
+  }
 
   // Sweep every table in every database for the account key or its character id. Anything
   // that survives is a leak, whichever store it belongs to.

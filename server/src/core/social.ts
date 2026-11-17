@@ -93,7 +93,13 @@ type SocialFailure =
   | 'jailed'
   | 'no_teleport'
   // OT3-503 (layers): the party plays in a layer that is at its hard cap.
-  | 'layer_full';
+  | 'layer_full'
+  // OT3-650: fellowships.
+  | 'in_fellowship'
+  | 'not_in_fellowship'
+  | 'fellowship_full'
+  | 'bad_name'
+  | 'name_taken';
 
 /** OT3-450: [social] inspect. */
 export type InspectMode = 'off' | 'party' | 'friends' | 'all';
@@ -113,6 +119,18 @@ export interface SummonRules {
   cooldownMs: number;
   /** Cells nobody may be summoned into (case-insensitive prefix of the cell name). */
   denyCells: string[];
+}
+
+/** OT3-650: how many accounts a fellowship holds. A friend group, not a guild (OT3-424). */
+export const FELLOWSHIP_MAX = 30;
+/** OT3-650: a fellowship invite waits this long (the invitee is usually offline when it is sent). */
+export const FELLOWSHIP_INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+/** OT3-650: a fellowship's name: 3 to 24 letters, digits, spaces, apostrophes and hyphens,
+ *  starting with a letter or digit. Returns the tidied name, or undefined. */
+export function fellowshipName(raw: string): string | undefined {
+  const n = raw.normalize('NFC').replace(/\s+/g, ' ').trim();
+  if (n.length < 3 || n.length > 24) return undefined;
+  return /^[\p{L}\p{N}][\p{L}\p{N} '\-]*$/u.test(n) ? n : undefined;
 }
 
 /** OT3-106: party size cap. */
@@ -169,6 +187,9 @@ interface SocialDeps {
    *  travel fare. false = they cannot cover it (nothing taken). Absent = the client pays (old). */
   chargeGold?(player: Player, gold: number, reason: string): boolean;
   // A4/3.8: file a report into the moderation queue (the same store /report writes).
+  /** OT3-650: the public-channel word filter (chat.ts makeChatFilter), applied to fellowship
+   *  names: a name every member wears is as public as a world line. Absent = no filtering. */
+  nameFilter?(text: string): string;
   /** OT3-536: the secret wireId hashes under. Pass loadWireSecret(sharedDir) so an account's
    *  wire id survives a restart and agrees between worlds. Absent = a per-process secret. */
   wireSecret?: Buffer;
@@ -286,7 +307,7 @@ export class Social {
   // OT3-278: invite/request spam. In memory per world process: a sender spread across worlds
   // gets a cap per world, which still bounds the toasts any one target sees per window.
   private readonly spamSent = new Map<string, number[]>();
-  private spamRefused(kind: 'party' | 'friend', from: AccountKey, to: AccountKey): boolean {
+  private spamRefused(kind: 'party' | 'friend' | 'fellowship', from: AccountKey, to: AccountKey): boolean {
     const t = this.tuning;
     const now = this.d.now();
     const win = t.spamWindowMs ?? 600_000;
@@ -496,6 +517,15 @@ export class Social {
       }
     }
     for (const [viewer, changes] of out) viewer.peer.sendEvent('PresenceDelta', { changes: changes.map((c) => ({ ...c, acct: this.wireId(c.acct) })) as unknown as never });
+    // OT3-650: a fellowship's roster shows who is online; a member who came, went or (in
+    // another world) changed state re-sends the roster to the mates here, once per fellowship.
+    // A cell change alone is not a roster change (the roster carries no location).
+    const fellowships = new Set<number>();
+    for (const subject of changed) {
+      if (before.has(subject) === now.has(subject)) continue;
+      const f = this.d.store.fellowshipOf(subject);
+      if (f && !fellowships.has(f.id)) { fellowships.add(f.id); for (const m of f.members) this.sendFellowshipState(m); }
+    }
     return changed.length;
   }
 
@@ -561,6 +591,7 @@ export class Social {
       this.sendFriendList(player);
       this.drainInvites(player);
       this.pushParty(acct);
+      this.sendFellowshipState(acct); // OT3-650
       return; // no PresenceUpdate at all — they were never shown offline
     }
     this.sendFriendList(player);
@@ -569,6 +600,8 @@ export class Social {
     // The party is persisted, so a reconnect lands straight back in it; the rest of the
     // party is re-pushed too so they see this member come online.
     this.pushParty(acct);
+    // OT3-650: the fellowship is persisted like the party; the mates see this member come online.
+    this.pushFellowship(acct);
     this.notifyFriends(acct, true);
   }
 
@@ -592,6 +625,7 @@ export class Social {
       if (this.onlinePlayer(acct)) return;
       this.notifyFriends(acct, false);
       this.pushParty(acct);
+      this.pushFellowship(acct); // OT3-650
     }, this.tuning.presenceGraceMs);
     timer.unref?.();
     this.offlineTimers.set(acct, timer);
@@ -1086,6 +1120,32 @@ export class Social {
         }
         // A decline echoes the inviter so the client can drop that card.
         this.reply(player, name, r === 'ok', name === 'PartyDecline' ? this.wireId(who) : r);
+        return true;
+      }
+      // OT3-650: fellowships. Create/Invite take a name; Accept/Decline the fellowship's id;
+      // Kick/Lead a member (name or acct); Leave/Disband nothing.
+      case 'FellowshipCreate':
+      case 'FellowshipInvite':
+      case 'FellowshipAccept':
+      case 'FellowshipDecline':
+      case 'FellowshipKick':
+      case 'FellowshipLead':
+      case 'FellowshipLeave':
+      case 'FellowshipDisband': {
+        const idRaw = body?.get('id');
+        const id = typeof idRaw === 'number' ? idRaw : typeof idRaw === 'string' ? Number(idRaw) : NaN;
+        let r: SocialFailure | 'ok';
+        switch (name) {
+          case 'FellowshipCreate': r = this.fellowshipCreate(player, str('name')); break;
+          case 'FellowshipInvite': r = this.fellowshipInvite(player, this.targetAcct(body) ?? ''); break;
+          case 'FellowshipAccept': r = this.fellowshipAccept(player, id); break;
+          case 'FellowshipDecline': r = this.fellowshipDecline(player, id); break;
+          case 'FellowshipKick': r = this.fellowshipKick(player, this.targetAcct(body) ?? str('acct')); break;
+          case 'FellowshipLead': r = this.fellowshipLead(player, this.targetAcct(body) ?? str('acct')); break;
+          case 'FellowshipDisband': r = this.fellowshipDisband(player); break;
+          default: r = this.fellowshipLeave(player.accountKey);
+        }
+        this.reply(player, name, r === 'ok', r);
         return true;
       }
       case 'InviteAccept': {
@@ -1588,6 +1648,170 @@ export class Social {
   }
 
   /** Party accounts for `acct`, itself included; empty when unpartied (for OT3-90 kill credit). */
+  // ------------------------------------------------------------ fellowships (OT3-650)
+  // OT3-424: no player guilds for the beta, but a FELLOWSHIP: a named friend group with a
+  // roster (who is online) and its own chat channel, persisted in the social store so it
+  // outlives every logout, restart and deploy. One per account. The leader invites, kicks,
+  // passes the lead and disbands; anyone leaves. Blocks refuse an invite (answered as
+  // not_online, as a party invite is, so a handle cannot be probed for a block), and chat
+  // delivery honours mutes and blocks like every other channel (chat.ts isMuted).
+
+  fellowshipMembers(acct: AccountKey): AccountKey[] {
+    return this.d.store.fellowshipOf(acct)?.members ?? [];
+  }
+
+  /** The chat_history scope of this account's fellowship channel, or undefined. */
+  fellowshipIdOf(acct: AccountKey): number | undefined {
+    return this.d.store.fellowshipOf(acct)?.id;
+  }
+
+  fellowshipCreate(player: Player, rawName: string): SocialFailure | 'ok' {
+    const me = player.accountKey;
+    if (this.d.store.fellowshipOf(me)) return 'in_fellowship';
+    const name = fellowshipName(rawName);
+    if (name === undefined) return 'bad_name';
+    if (this.d.nameFilter && this.d.nameFilter(name) !== name) return 'bad_name';
+    if (this.d.store.fellowshipNameTaken(name)) return 'name_taken';
+    const id = this.d.store.createFellowship(name, me, this.d.now());
+    if (id === 0) return 'name_taken';
+    log('info', 'social.fellowship_created', { id, leader: me });
+    this.sendFellowshipState(me);
+    return 'ok';
+  }
+
+  fellowshipInvite(player: Player, targetAcct: AccountKey): SocialFailure | 'ok' {
+    const from = player.accountKey;
+    if (!targetAcct) return 'no_such_player';
+    if (targetAcct === from) return 'self';
+    const f = this.d.store.fellowshipOf(from);
+    if (!f) return 'not_in_fellowship';
+    if (f.leader !== from) return 'not_leader';
+    if (f.members.length >= FELLOWSHIP_MAX) return 'fellowship_full';
+    // As a party invite (OT3-583): a block either way and 'private' answer as not_online. A
+    // stranger may be asked only while standing in this world; a friend may be asked offline
+    // (the invite waits for them, which is the point of a group that spans time zones).
+    if (this.d.store.blockedEitherWay(from, targetAcct) || this.presenceMode(targetAcct) === 'private') return 'not_online';
+    if (!this.d.store.areFriends(from, targetAcct) && !this.onlinePlayer(targetAcct)) return 'not_online';
+    if (this.d.store.fellowshipOf(targetAcct)?.id === f.id) return 'in_fellowship';
+    if (this.spamRefused('fellowship', from, targetAcct)) return 'too_many_requests';
+    this.d.store.addFellowshipInvite(f.id, from, targetAcct, this.d.now(), FELLOWSHIP_INVITE_TTL_MS);
+    const here = this.onlinePlayer(targetAcct);
+    if (here) {
+      here.peer.sendEvent('FellowshipInviteReceived', { id: f.id, name: f.name, fromAcct: this.wireId(from), fromName: player.name });
+      this.sendFellowshipState(targetAcct); // the pending card rides the snapshot too
+    }
+    return 'ok';
+  }
+
+  fellowshipAccept(player: Player, id: number): SocialFailure | 'ok' {
+    const me = player.accountKey;
+    const now = this.d.now();
+    const inv = this.d.store.fellowshipInvitesFor(me, now).find((i) => i.id === id);
+    if (!inv) return 'no_request';
+    // An inviter who blocked you since: the invite is gone (not an announced block).
+    if (this.d.store.blockedEitherWay(me, inv.from)) return 'no_request';
+    if (this.d.store.fellowshipOf(me)) return 'in_fellowship';
+    const f = this.d.store.fellowshipById(id);
+    if (!f) { this.d.store.removeFellowshipInvite(id, me); return 'no_request'; }
+    if (f.members.length >= FELLOWSHIP_MAX) return 'fellowship_full';
+    this.d.store.addFellowshipMember(id, me, now);
+    this.d.store.removeFellowshipInvite(id, me);
+    log('info', 'social.fellowship_joined', { id, account: me });
+    this.pushFellowship(me);
+    return 'ok';
+  }
+
+  fellowshipDecline(player: Player, id: number): SocialFailure | 'ok' {
+    this.d.store.removeFellowshipInvite(id, player.accountKey);
+    this.sendFellowshipState(player.accountKey);
+    return 'ok';
+  }
+
+  fellowshipLeave(acct: AccountKey): SocialFailure | 'ok' {
+    const f = this.d.store.fellowshipOf(acct);
+    if (!f) return 'not_in_fellowship';
+    const rest = f.members.filter((m) => m !== acct);
+    if (rest.length === 0) {
+      this.d.store.disbandFellowship(f.id); // the last member out closes it
+    } else {
+      this.d.store.removeFellowshipMember(acct);
+      if (f.leader === acct) this.d.store.setFellowshipLeader(f.id, rest[0]!); // next by join order
+    }
+    this.sendFellowshipState(acct);
+    for (const m of rest) this.sendFellowshipState(m);
+    return 'ok';
+  }
+
+  fellowshipKick(player: Player, targetAcct: AccountKey): SocialFailure | 'ok' {
+    const f = this.d.store.fellowshipOf(player.accountKey);
+    if (!f) return 'not_in_fellowship';
+    if (f.leader !== player.accountKey) return 'not_leader';
+    if (targetAcct === player.accountKey) return 'self';
+    if (!f.members.includes(targetAcct)) return 'not_in_fellowship';
+    return this.fellowshipLeave(targetAcct);
+  }
+
+  fellowshipLead(player: Player, targetAcct: AccountKey): SocialFailure | 'ok' {
+    const f = this.d.store.fellowshipOf(player.accountKey);
+    if (!f) return 'not_in_fellowship';
+    if (f.leader !== player.accountKey) return 'not_leader';
+    if (!f.members.includes(targetAcct)) return 'not_in_fellowship';
+    this.d.store.setFellowshipLeader(f.id, targetAcct);
+    for (const m of f.members) this.sendFellowshipState(m);
+    return 'ok';
+  }
+
+  fellowshipDisband(player: Player): SocialFailure | 'ok' {
+    const f = this.d.store.fellowshipOf(player.accountKey);
+    if (!f) return 'not_in_fellowship';
+    if (f.leader !== player.accountKey) return 'not_leader';
+    this.d.store.disbandFellowship(f.id);
+    log('info', 'social.fellowship_disbanded', { id: f.id, by: player.accountKey });
+    for (const m of f.members) this.sendFellowshipState(m);
+    return 'ok';
+  }
+
+  /** Re-send the fellowship view to every member of acct's fellowship (or just acct). */
+  private pushFellowship(acct: AccountKey): void {
+    for (const m of this.d.store.fellowshipOf(acct)?.members ?? [acct]) this.sendFellowshipState(m);
+  }
+
+  /** OT3-650: the whole fellowship view, to one ONLINE account: its fellowship (id 0 = none)
+   *  with the roster's online state, and the invites waiting for it. Sent on join, after every
+   *  change, and when a member's presence changes (presenceDeltas). Online follows the same
+   *  rule as a friend row: the Offline setting reads as offline. No location is carried. */
+  sendFellowshipState(acct: AccountKey): void {
+    const p = this.onlinePlayer(acct);
+    if (!p || p.system || p.bot) return;
+    const now = this.d.now();
+    const invites = this.d.store.fellowshipInvitesFor(acct, now)
+      .filter((i) => !this.d.store.blockedEitherWay(acct, i.from))
+      .map((i) => ({ id: i.id, name: i.name, fromAcct: this.wireId(i.from), fromName: this.nameOf(i.from) }));
+    const f = this.d.store.fellowshipOf(acct);
+    if (!f) {
+      p.peer.sendEvent('FellowshipState', { id: 0, name: '', leader: '', youLead: false, members: [], invites: invites as unknown as never });
+      return;
+    }
+    p.peer.sendEvent('FellowshipState', {
+      id: f.id,
+      name: f.name,
+      leader: this.wireId(f.leader),
+      youLead: f.leader === acct,
+      members: f.members.map((m) => {
+        const online = m === acct || (this.presenceOf(m).online && this.isAvailable(m));
+        const local = online ? this.onlinePlayer(m) : undefined;
+        return {
+          acct: this.wireId(m),
+          name: this.nameOf(m),
+          online,
+          ...(m === f.leader ? { leader: true } : {}),
+          ...(local ? { playerId: local.id } : {}),
+        };
+      }) as unknown as never,
+      invites: invites as unknown as never,
+    });
+  }
+
   partyMembers(acct: AccountKey): AccountKey[] {
     return this.d.store.partyOf(acct)?.members ?? [];
   }

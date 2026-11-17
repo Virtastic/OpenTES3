@@ -20,6 +20,7 @@ local self = require('openmw.self')
 
 local json = require('scripts.mp.json')
 local guard = require('scripts.mp.guard') -- OT3-278
+local socialchan = require('scripts.mp.socialchan') -- OT3-650
 
 -- One-line notices go to the HTML chat feed (bottom-right, rendered by index.html from the
 -- chatLog mirror that player.lua keeps), the same place join/leave and connection notices
@@ -49,6 +50,9 @@ local invites = {} -- acct -> {name=} (world invites: come stand next to me)
 local invitesSaid = {} -- acct -> true once toasted; forgotten when the invite leaves the snapshot
 local party = { id = 0, leader = '', members = {} } -- OT3-106: the server's PartyState, verbatim
 local partyInvites = {} -- acct -> name (pending party invites)
+-- OT3-650: the fellowship (socialchan.fellowship of the server's FellowshipState).
+local fellowship = socialchan.fellowship(nil)
+local fellowshipInvitesSaid = {} -- fellowship id -> true once toasted
 local finderSeq = 0 -- OT3-73: bumped per PartyFinder so the overlay sees a fresh nudge
 local followSeq = 0 -- OT3-79: bumped per follow prompt
 local inspectSeq = 0 -- OT3-450: bumped per inspect answer
@@ -121,11 +125,24 @@ local SOCIAL_FAIL = {
     disabled          = 'That is turned off on this server.',
     not_allowed       = 'You cannot do that with this player.',
     layer_full        = 'Their part of the world is full right now; try again shortly.',
+    -- OT3-650 fellowships.
+    in_fellowship     = 'Already in a fellowship.',
+    not_in_fellowship = 'Not in your fellowship.',
+    fellowship_full   = 'The fellowship is full.',
+    bad_name          = 'That name cannot be used (3-24 letters, digits, spaces).',
+    name_taken        = 'A fellowship by that name already exists.',
 }
 
 local SOCIAL_FAIL_BY_OP = {
     PartyAccept = { in_party = 'Leave your current party first.' },
     PartyLeave = { not_in_party = 'You are not in a party.' },
+    FellowshipLeave = { not_in_fellowship = 'You are not in a fellowship.' },
+    FellowshipInvite = { not_leader = 'Only the fellowship leader can invite.', not_in_fellowship = 'Found a fellowship first.',
+        in_fellowship = 'They are already in your fellowship.' },
+    FellowshipKick = { not_leader = 'Only the fellowship leader can do that.' },
+    FellowshipLead = { not_leader = 'Only the fellowship leader can do that.' },
+    FellowshipDisband = { not_leader = 'Only the fellowship leader can disband it.', not_in_fellowship = 'You are not in a fellowship.' },
+    FellowshipAccept = { in_fellowship = 'Leave your current fellowship first.' },
     PartyFollow = { no_request = 'That travel offer has expired.', not_online = 'Your leader is offline.',
         cannot_afford = 'You cannot afford the fare.', in_combat = 'Not while either of you is fighting or down.',
         jailed = 'Not while either of you is in jail.', no_teleport = 'You cannot be brought there.',
@@ -159,6 +176,14 @@ local SOCIAL_OK = {
     SetLfg        = 'Looking-for-group updated.',
     PartyFollowDecline = 'You stay here.',
     SummonRequest = 'Summon sent.',
+    FellowshipCreate  = 'Fellowship founded.',
+    FellowshipInvite  = 'Fellowship invitation sent.',
+    FellowshipAccept  = 'You joined the fellowship.',
+    FellowshipDecline = 'Fellowship invitation declined.',
+    FellowshipLeave   = 'You left the fellowship.',
+    FellowshipKick    = 'Removed from the fellowship.',
+    FellowshipLead    = 'Fellowship lead passed.',
+    FellowshipDisband = 'Fellowship disbanded.',
 }
 
 local SOCIAL_SILENT = {}
@@ -242,6 +267,7 @@ local function mirror()
     for acct, name in pairs(partyInvites) do pinv[#pinv + 1] = { acct = acct, name = name } end
     mp.set('partyInvites', json.encode(pinv))
     mp.set('party', json.encode(party))
+    mp.set('fellowship', json.encode(fellowship)) -- OT3-650
 end
 
 -- Raise the openSocial signal the HTML overlay polls. (isOpen/toggle semantics are gone with
@@ -488,6 +514,31 @@ return guard.script({
             if party.id ~= 0 then partyInvites = {} end -- in a party: other invites are moot
             if party.id == 0 then mp.set('partyFrame', '[]') end -- left or disbanded: frame and compass go
             mirror()
+        end,
+        -- OT3-650: the fellowship view, pushed on join, after every change and when a mate
+        -- comes or goes. Rebuilt from the snapshot (the server is authoritative). A pending
+        -- invite is said once, in the feed, as the party's are.
+        MP_FellowshipState = function(data)
+            fellowship = socialchan.fellowship(data)
+            local pending = {}
+            for _, iv in ipairs(fellowship.invites) do
+                pending[iv.id] = true
+                if not fellowshipInvitesSaid[iv.id] and fellowship.id == 0 then
+                    fellowshipInvitesSaid[iv.id] = true
+                    notice(tostring(iv.fromName) .. ' invited you to the fellowship ' .. tostring(iv.name) .. ' (O)')
+                end
+            end
+            for id in pairs(fellowshipInvitesSaid) do
+                if not pending[id] then fellowshipInvitesSaid[id] = nil end
+            end
+            mirror()
+        end,
+        MP_FellowshipInviteReceived = function(data)
+            local id = type(data) == 'table' and tonumber(data.id) or nil
+            if id and not fellowshipInvitesSaid[id] then
+                fellowshipInvitesSaid[id] = true
+                notice(tostring(data.fromName or '?') .. ' invited you to the fellowship ' .. tostring(data.name or '?') .. ' (O)')
+            end
         end,
         -- OT3-114/OT3-120: the low-rate (2 s) frame of the OTHER members' bars, cell and position.
         -- Mirrored verbatim; the page draws the party frame and the compass from it.

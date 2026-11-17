@@ -461,8 +461,8 @@ Event-body conventions: arrays = 1-based integer-keyed tables; nil fields = omit
 
 | name | dir | body |
 |---|---|---|
-| `ChatSend` | C→S | `{text=string, channel="say"\|"party"\|"global"\|"whisper"?, to=string?}` — without `channel` the line is `say` (typed `!`/`@` prefixes are not channel markers); `to` names a whisper target. A `/`-prefixed line is chat like any other (there is no command path, §Ops). Own `chat` rate bucket; over it the sender is whispered once and the line dropped |
-| `ChatMessage` | S→C | `{channel="say"\|"party"\|"global"\|"server"\|"whisper", from=string?, fromId=u16?, to=string?, text=string}` — `say` is proximity when `[chat] sayProximity`; `server` is never muted; a whisper is echoed to the sender with `to` |
+| `ChatSend` | C→S | `{text=string, channel="say"\|"world"\|"party"\|"global"\|"whisper"\|"novice"\|"fellowship"?, to=string?}` — `fellowship` (OT3-650) reaches the sender's fellowship (refused with a server whisper when in none), unfiltered like party, and is kept as the fellowship's scrollback; without `channel` the line is `say` (typed `!`/`@` prefixes are not channel markers); `to` names a whisper target. A `/`-prefixed line is chat like any other (there is no command path, §Ops). Own `chat` rate bucket; over it the sender is whispered once and the line dropped |
+| `ChatMessage` | S→C | `{channel="say"\|"world"\|"party"\|"global"\|"server"\|"whisper"\|"novice"\|"fellowship", from=string?, fromId=u16?, to=string?, text=string}` — `say` is proximity when `[chat] sayProximity`; `server` is never muted; a whisper is echoed to the sender with `to` |
 | `PlayerJoinWorld` | S→C | `{id=u16, name=string}` — also RE-SENT for an id already in-world when that player's display name changes mid-session (OT3-297: a `ProfileSetup` handle chosen or changed after joining, or a handle saved through the gateway's front door `POST /auth/profile`, which the gateway relays to every running world as the platform-principal admin action `{kind:"handleChanged", target:<accountKey>}`; the world re-reads the name from the account store, and the HTTP reply carries `live:true` when a session showed it at once, `live:false` when it applies at next join), to the same audience as the join (every in-world session, the renamer included). A client that already knows the id treats it as a rename: it updates its roster, player list and that player's nameplate, and posts no join line. Later `ChatMessage.from` carries the new name |
 | `PlayerLeaveWorld` | S→C | `{id=u16}` |
 | `PlayerList` | S→C | `{players={{id=u16, name=string}, …}}` — humans only (system peers are omitted) |
@@ -1410,6 +1410,41 @@ Server → client:
 - `PartyFinder{nudge, lfg, players=[…]}`.
 - `PhaseShift{reason, viewing="party"|"own", …hint}` — the player's world changed (they joined,
   left or re-synced a party); the cell deltas follow (server.ts deliverShift, OT3-273).
+
+### Fellowships (OT3-650, OT3-424)
+
+A fellowship is a named, persistent friend group: a roster with online state and one chat
+channel (`ChatSend{channel="fellowship"}`), stored in `social.sqlite` (`fellowship`,
+`fellowship_member`, `fellowship_invite`; the channel's scrollback is `chat_history` scope
+`fellowship:<id>`, replayed on join with the other channels). One fellowship per account, at
+most 30 members (`FELLOWSHIP_MAX`). It outlives logout, restart and deploy; it ends when its
+leader disbands it or its last member leaves (the scrollback and pending invites go with it).
+Account erasure removes the member and their invites and passes a lead on.
+
+Client → server (each answered by `SocialResult{op=<name>, ok, detail}`):
+
+- `FellowshipCreate{name}` — 3-24 letters, digits, spaces, `'` and `-`, starting with a letter or
+  digit; unique ignoring case; refused `bad_name` (also when the `[limits] chatFilterWords`
+  filter would mask it), `name_taken`, `in_fellowship`.
+- `FellowshipInvite{name|acct}` — leader only (`not_leader`, `not_in_fellowship`,
+  `fellowship_full`, `in_fellowship` when already a member, `too_many_requests` under the
+  party/friend spam limits). A friend may be invited while offline (the invite waits 7 days);
+  a stranger only while in this world. A block either way, `private`, or an absent stranger all
+  answer `not_online`.
+- `FellowshipAccept{id}` · `FellowshipDecline{id}` — `id` is the fellowship's (number or string).
+  Accept refuses `no_request` (expired, or the inviter blocked you since), `in_fellowship`,
+  `fellowship_full`.
+- `FellowshipKick{name|acct}` · `FellowshipLead{name|acct}` · `FellowshipDisband{}` — leader only.
+- `FellowshipLeave{}` — the leader leaving passes the lead to the longest-standing member.
+
+Server → client:
+
+- `FellowshipState{id, name, leader, youLead, members=[{acct, name, online, leader?, playerId?}],
+  invites=[{id, name, fromAcct, fromName}]}` — full snapshot on join, after every change, and when
+  a member comes online or goes offline; `id=0` = in no fellowship (`invites` still lists what
+  waits). `online` follows the friend-row rule (the Offline setting reads offline); no location.
+- `FellowshipInviteReceived{id, name, fromAcct, fromName}` — pushed when the invitee is in this
+  world; otherwise the next `FellowshipState` carries it.
 
 Storage is `node:sqlite` in the existing data dir. This is only correct because the world
 is single-process; if the map is ever region-sharded across processes, the social data has

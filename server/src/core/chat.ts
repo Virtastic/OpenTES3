@@ -20,6 +20,8 @@ export interface ChatContext {
   worldOf?(accountKey: string): string[];
   // OT3-110: party chat. The accountKeys of this player's party (empty when unpartied).
   partyMembers?(accountKey: string): string[];
+  // OT3-650: fellowship chat. The accountKeys of this player's fellowship (empty when in none).
+  fellowshipMembers?(accountKey: string): string[];
   // Phase 2.5: is plain 'say' proximity-scoped in THIS world? True for public worlds.
   sayProximity?: boolean;
   // OT3-23: accountKey -> when it last spoke on global. Per server, created on first use.
@@ -152,7 +154,8 @@ export type ChatMessageBody = {
   //   server  announcements; never muted, never proximity-filtered
   //   whisper one recipient
   //   novice  new characters + mentors (OT3-67)
-  channel: 'say' | 'world' | 'party' | 'global' | 'server' | 'whisper' | 'novice';
+  //   fellowship  your fellowship (OT3-650), and only them
+  channel: 'say' | 'world' | 'party' | 'global' | 'server' | 'whisper' | 'novice' | 'fellowship';
   from?: string;
   fromId?: number;
   // Whisper only: on the SENDER's echo copy, the recipient's display name, so the client can
@@ -314,10 +317,11 @@ export function handleChatSend(
   // the same actions was a second place for the permission check to be wrong.
   if (!hooks.onChat(player, trimmed)) return; // vetoed lines were never delivered, so never logged
   // Channel resolution: the explicit channel from the selector, else 'say'.
-  let channel: 'say' | 'world' | 'party' | 'global' | 'whisper' | 'novice' = 'say';
+  let channel: 'say' | 'world' | 'party' | 'global' | 'whisper' | 'novice' | 'fellowship' = 'say';
   let line = trimmed.trim();
   if (explicitChannel === 'say' || explicitChannel === 'world' || explicitChannel === 'party'
-    || explicitChannel === 'global' || explicitChannel === 'whisper' || explicitChannel === 'novice') {
+    || explicitChannel === 'global' || explicitChannel === 'whisper' || explicitChannel === 'novice'
+    || explicitChannel === 'fellowship') {
     channel = explicitChannel;
   }
   if (line === '') return; // a blank line is not a message
@@ -365,13 +369,19 @@ export function handleChatSend(
   // OT3-110: 'party' means the party now. A client from before the rename sends its world
   // chat as 'party'; unpartied, it is told so rather than its line reaching a group it is not in.
   const members = channel === 'world' ? ctx.worldOf?.(player.accountKey) ?? []
-    : channel === 'party' ? ctx.partyMembers?.(player.accountKey) ?? [] : [];
+    : channel === 'party' ? ctx.partyMembers?.(player.accountKey) ?? []
+    : channel === 'fellowship' ? ctx.fellowshipMembers?.(player.accountKey) ?? [] : [];
   if (channel === 'party' && members.length === 0) {
     serverWhisper(player, 'You are not in a party.');
     return;
   }
+  if (channel === 'fellowship' && members.length === 0) {
+    serverWhisper(player, 'You are not in a fellowship.');
+    return;
+  }
   recordChat(mod, player, channel, line);
-  if (channel !== 'party' && ctx.filter) {
+  // Party and fellowship lines are between people who chose each other (OT3-185): unfiltered.
+  if (channel !== 'party' && channel !== 'fellowship' && ctx.filter) {
     const shown = ctx.filter(line);
     if (shown !== line) {
       log('info', 'chat.filtered', { from: player.name, account: player.accountKey, channel });
@@ -379,8 +389,9 @@ export function handleChatSend(
     }
   }
   const msg: ChatMessageBody = { channel, from: player.name, fromId: player.id, text: line };
-  if (channel === 'world' || channel === 'party') {
-    // WORLD: the people in your world (server.ts commandCtx). PARTY: its members.
+  if (channel === 'world' || channel === 'party' || channel === 'fellowship') {
+    // WORLD: the people in your world (server.ts commandCtx). PARTY / FELLOWSHIP: its members
+    // here (a member offline reads the channel's scrollback on their next join).
     if (members.length === 0) {
       serverWhisper(player, 'Nobody is here to hear you.');
       return;

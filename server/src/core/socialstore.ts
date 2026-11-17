@@ -55,6 +55,11 @@ const PRESENCE_DEAD_MS = 5 * 60 * 1000;
 // How long an offline row is kept before it is deleted outright.
 const PRESENCE_KEEP_MS = 24 * 60 * 60 * 1000;
 
+/** OT3-650: a fellowship, its members in join order. */
+export interface FellowshipRow { id: number; name: string; leader: AccountKey; members: AccountKey[] }
+/** OT3-650: the chat_history scope of a fellowship's channel. */
+export const fellowshipScope = (id: number): string => `fellowship:${id}`;
+
 export interface PartyRow { id: number; leader: AccountKey; members: AccountKey[]; anchor?: AccountKey }
 
 export class SocialStore {
@@ -149,7 +154,11 @@ export class SocialStore {
       -- OT3-46: scope was '' (server-wide) or a world id. World-scoped rows are dropped
       -- deliberately: old private worlds' chat must not replay on the one public world.
       -- Server-wide rows keep their place under their channel. Idempotent.
-      DELETE FROM chat_history WHERE scope <> '' AND scope <> channel;
+      -- OT3-650: a fellowship's channel is scoped 'fellowship:<id>' (and a faction's
+      -- 'faction:<id>'), so this boot-time cleanup must leave those scopes alone or every
+      -- restart would wipe their scrollback.
+      DELETE FROM chat_history WHERE scope <> '' AND scope <> channel
+        AND scope NOT LIKE 'fellowship:%' AND scope NOT LIKE 'faction:%';
       UPDATE chat_history SET scope = channel WHERE scope = '';
       CREATE TABLE IF NOT EXISTS presence (
         account       TEXT PRIMARY KEY,
@@ -219,6 +228,33 @@ export class SocialStore {
         account TEXT PRIMARY KEY,
         since   INTEGER NOT NULL
       );
+      -- OT3-650 (OT3-424): FELLOWSHIPS, the persistent friend group. Unlike a party it has a
+      -- name, no size of six and no phase: it is a roster and a channel that outlive every
+      -- logout and restart. One fellowship per account, as one party per account. The name is
+      -- unique without regard to case, so "Red Mountain" and "red mountain" are one name.
+      CREATE TABLE IF NOT EXISTS fellowship (
+        id      INTEGER PRIMARY KEY AUTOINCREMENT,
+        name    TEXT NOT NULL COLLATE NOCASE UNIQUE,
+        leader  TEXT NOT NULL,
+        created INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS fellowship_member (
+        account    TEXT PRIMARY KEY,
+        fellowship INTEGER NOT NULL,
+        joined     INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS fellowship_member_f ON fellowship_member(fellowship);
+      -- One standing invite per (fellowship, invitee): re-inviting refreshes it. Kept for days,
+      -- not minutes, like a friend request: the invitee is usually offline when it is sent.
+      CREATE TABLE IF NOT EXISTS fellowship_invite (
+        fellowship INTEGER NOT NULL,
+        toAcct     TEXT NOT NULL,
+        fromAcct   TEXT NOT NULL,
+        sent       INTEGER NOT NULL,
+        expires    INTEGER NOT NULL,
+        PRIMARY KEY (fellowship, toAcct)
+      );
+      CREATE INDEX IF NOT EXISTS fellowship_invite_to ON fellowship_invite(toAcct);
     `);
 
     // COLUMNS ADDED TO AN EXISTING TABLE. `CREATE TABLE IF NOT EXISTS` above is a no-op on a
@@ -649,6 +685,89 @@ export class SocialStore {
     this.write('DELETE FROM party_invite WHERE fromAcct = ? AND toAcct = ?').run(from, to);
   }
 
+  // ------------------------------------------------------------- fellowships (OT3-650)
+
+  fellowshipOf(account: AccountKey): FellowshipRow | undefined {
+    const row = this.read(
+      'SELECT f.id AS id, f.name AS name, f.leader AS leader FROM fellowship_member m JOIN fellowship f ON f.id = m.fellowship WHERE m.account = ?',
+    ).get(account) as { id: number; name: string; leader: string } | undefined;
+    if (!row) return undefined;
+    return { id: row.id, name: row.name, leader: row.leader, members: this.fellowshipMembers(row.id) };
+  }
+
+  fellowshipById(id: number): FellowshipRow | undefined {
+    const row = this.read('SELECT id, name, leader FROM fellowship WHERE id = ?').get(id) as
+      { id: number; name: string; leader: string } | undefined;
+    return row ? { id: row.id, name: row.name, leader: row.leader, members: this.fellowshipMembers(row.id) } : undefined;
+  }
+
+  /** Join order (the next leader is the longest-standing member). */
+  fellowshipMembers(id: number): AccountKey[] {
+    return (this.read('SELECT account FROM fellowship_member WHERE fellowship = ? ORDER BY joined, rowid')
+      .all(id) as { account: string }[]).map((r) => r.account);
+  }
+
+  fellowshipNameTaken(name: string): boolean {
+    return this.read('SELECT 1 FROM fellowship WHERE name = ?').get(name) !== undefined;
+  }
+
+  /** The new fellowship's id, or 0 when the name is taken (another process won the race). */
+  createFellowship(name: string, leader: AccountKey, now: number): number {
+    if (this.closed) return 0;
+    try {
+      const r = this.write('INSERT INTO fellowship (name, leader, created) VALUES (?, ?, ?)')
+        .run(name, leader, now) as { lastInsertRowid?: number | bigint } | undefined;
+      const id = Number(r?.lastInsertRowid ?? 0);
+      if (id > 0) this.addFellowshipMember(id, leader, now);
+      return id;
+    } catch (err) {
+      if (String(err).includes('UNIQUE')) return 0;
+      throw err;
+    }
+  }
+
+  addFellowshipMember(id: number, account: AccountKey, now: number): void {
+    this.write('INSERT OR REPLACE INTO fellowship_member (account, fellowship, joined) VALUES (?, ?, ?)')
+      .run(account, id, now);
+  }
+
+  removeFellowshipMember(account: AccountKey): void {
+    this.write('DELETE FROM fellowship_member WHERE account = ?').run(account);
+  }
+
+  setFellowshipLeader(id: number, leader: AccountKey): void {
+    this.write('UPDATE fellowship SET leader = ? WHERE id = ?').run(leader, id);
+  }
+
+  /** Members, pending invites and the channel's scrollback go with it. */
+  disbandFellowship(id: number): void {
+    this.write('DELETE FROM fellowship_member WHERE fellowship = ?').run(id);
+    this.write('DELETE FROM fellowship_invite WHERE fellowship = ?').run(id);
+    this.write('DELETE FROM chat_history WHERE scope = ?').run(fellowshipScope(id));
+    this.write('DELETE FROM fellowship WHERE id = ?').run(id);
+  }
+
+  addFellowshipInvite(id: number, from: AccountKey, to: AccountKey, now: number, ttlMs: number): void {
+    this.write('INSERT OR REPLACE INTO fellowship_invite (fellowship, toAcct, fromAcct, sent, expires) VALUES (?, ?, ?, ?, ?)')
+      .run(id, to, from, now, now + ttlMs);
+  }
+
+  fellowshipInvitesFor(to: AccountKey, now: number): { id: number; name: string; from: AccountKey }[] {
+    return (this.read(
+      `SELECT i.fellowship AS id, f.name AS name, i.fromAcct AS fromAcct FROM fellowship_invite i
+         JOIN fellowship f ON f.id = i.fellowship WHERE i.toAcct = ? AND i.expires > ? ORDER BY i.sent`,
+    ).all(to, now) as { id: number; name: string; fromAcct: string }[]).map((r) => ({ id: r.id, name: r.name, from: r.fromAcct }));
+  }
+
+  fellowshipInvitesFrom(id: number, now: number): AccountKey[] {
+    return (this.read('SELECT toAcct FROM fellowship_invite WHERE fellowship = ? AND expires > ? ORDER BY sent')
+      .all(id, now) as { toAcct: string }[]).map((r) => r.toAcct);
+  }
+
+  removeFellowshipInvite(id: number, to: AccountKey): void {
+    this.write('DELETE FROM fellowship_invite WHERE fellowship = ? AND toAcct = ?').run(id, to);
+  }
+
   // --------------------------------------------------------------------- mutes
 
   static readonly SERVER_MUTER = '@server';
@@ -689,6 +808,7 @@ export class SocialStore {
     // re-delivered on every join — expiry-on-read hides it, but it never goes away.
     this.write('DELETE FROM invite WHERE expires <= ?').run(now);
     this.write('DELETE FROM party_invite WHERE expires <= ?').run(now);
+    this.write('DELETE FROM fellowship_invite WHERE expires <= ?').run(now); // OT3-650
     this.write('DELETE FROM mute WHERE until IS NOT NULL AND until <= ?').run(now); // OT3-185
     return before - (count('friend_request') + count('invite'));
   }

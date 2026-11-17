@@ -17187,6 +17187,45 @@ do
   check('the name/letter split keeps every colon in the letter', n == 'Fargoth' and letter == '{"body":"a:b"}')
 end
 
+print('OT3-650: fellowships -- the client mirrors the roster and invites, and the ops reach the server (socialchan.lua)')
+do
+  package.loaded['scripts.mp.socialchan'] = nil
+  local sc = require('scripts.mp.socialchan')
+  local none = sc.fellowship(nil)
+  check('no body is no fellowship (never a throw)', none.id == 0 and #none.members == 0 and #none.invites == 0 and none.youLead == false)
+  local f = sc.fellowship({ id = 7, name = 'Tea Drinkers', leader = 'p1', youLead = true,
+    members = { { acct = 'p1', name = 'Alice', online = true, leader = true }, { acct = 'p2', name = 'Bobby', online = false },
+      'junk', { name = 'no acct' } },
+    invites = { { id = 9, name = 'Other', fromAcct = 'p3', fromName = 'Carol' }, { id = 'x' } } })
+  check('the roster keeps well-formed members in order, with online state and the leader',
+    f.id == 7 and f.name == 'Tea Drinkers' and #f.members == 2 and f.members[1].leader == true and f.members[1].online == true
+      and f.members[2].online == false and f.members[2].leader == false and f.online == 1 and f.youLead == true)
+  check('invites keep their fellowship id; a malformed one is dropped', #f.invites == 1 and f.invites[1].id == 9 and f.invites[1].fromName == 'Carol')
+  local out = sc.fellowship({ id = 0, members = { { acct = 'p1' } }, invites = { { id = '4', name = 'Join us' } } })
+  check('id 0: no roster, but the invites waiting for us still show', #out.members == 0 and #out.invites == 1 and out.invites[1].id == 4)
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local p = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local so = io.open('./openmw/files/data/scripts/mp/social.lua'):read('*a')
+  local cm = io.open('./openmw/files/data/CMakeLists.txt'):read('*a')
+  local okOps = true
+  for _, op in ipairs({ 'FellowshipCreate', 'FellowshipInvite', 'FellowshipAccept', 'FellowshipDecline',
+      'FellowshipLeave', 'FellowshipKick', 'FellowshipLead', 'FellowshipDisband' }) do
+    if not g:find(op .. ' = true', 1, true) then okOps = false end
+    if not so:find(op .. ' ', 1, true) then okOps = false end -- an English line for each op
+  end
+  check('every fellowship op is on the mpSocial whitelist and has its own success line', okOps)
+  check('global.lua hands FellowshipState and FellowshipInviteReceived to the player script',
+    g:find("MP_FellowshipState = function(data) toPlayer('MP_FellowshipState', data) end", 1, true) ~= nil
+      and g:find("toPlayer('MP_FellowshipInviteReceived', data)", 1, true) ~= nil)
+  check('player.lua sends create/invite as a name and accept/decline as the fellowship id',
+    p:find("or sop == 'FellowshipCreate' or sop == 'FellowshipInvite'", 1, true) ~= nil
+      and p:find("FellowshipAccept = 'id', FellowshipDecline = 'id'", 1, true) ~= nil)
+  check('social.lua mirrors the fellowship for the page from socialchan', so:find("mp.set('fellowship', json.encode(fellowship))", 1, true) ~= nil
+    and so:find('fellowship = socialchan.fellowship(data)', 1, true) ~= nil)
+  check('the image ships socialchan.lua', cm:find('scripts/mp/socialchan.lua', 1, true) ~= nil)
+  package.loaded['scripts.mp.socialchan'] = nil
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

@@ -4865,7 +4865,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
 #omw-chat, #omw-social{ --panel:#0f0c08; --line:var(--mw-frame-lo, #2e2416); --line-soft:rgba(46,36,22,.8);
   --ink:var(--mw-text-over, #dfc99f); --muted:var(--mw-text, #caa560); --faint:var(--mw-text-dim, #8c7a52);
   --c-say:#dfc99f; --c-world:#dfc99f; --c-party:#e6a25e; --c-global:#f0d77a;
-  --c-whisper:#c4a6ec; --c-server:#a8987a; --c-novice:#8fa8e6;
+  --c-whisper:#c4a6ec; --c-server:#a8987a; --c-novice:#8fa8e6; --c-fellowship:#8fd0a8;
   font:16px/1.35 var(--mw-font, Georgia, serif); }
 #omw-chat *, #omw-chat *::before, #omw-chat *::after{ box-sizing:border-box; }
 #omw-social *, #omw-social *::before, #omw-social *::after{ box-sizing:border-box; }
@@ -4952,6 +4952,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
 #omw-chat .c-say{ color:var(--c-say); } #omw-chat .c-world{ color:var(--c-world); } #omw-chat .c-party{ color:var(--c-party); }
 #omw-chat .c-global{ color:var(--c-global); }
 #omw-chat .c-whisper{ color:var(--c-whisper); } #omw-chat .c-novice{ color:var(--c-novice); }
+#omw-chat .c-fellowship{ color:var(--c-fellowship); }
 #omw-chat .c-server{ color:var(--c-server); font-style:italic; }
 /* active (Enter): the feed becomes a real window with scrollback + the compose bar below it */
 #omw-chat.active{ pointer-events:auto; }
@@ -4980,6 +4981,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
 #omw-chat .chan.on[data-c="whisper"]{ color:var(--c-whisper); }
 #omw-chat .chan.on[data-c="party"]{ color:var(--c-party); }
 #omw-chat .chan.on[data-c="novice"]{ color:var(--c-novice); }
+#omw-chat .chan.on[data-c="fellowship"]{ color:var(--c-fellowship); }
 #omw-chat .r2{ display:flex; align-items:center; gap:7px; padding:7px 8px 8px; }
 #omw-chat .clab{ font-size:15px; white-space:nowrap; color:var(--muted); }
 #omw-chat input.wto, #omw-chat input.tx, #omw-social .addrow input{ font:inherit; font-size:16px;
@@ -6019,11 +6021,12 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     if (!chatReady) return ['whisper'];
     var m = mpState(), cs = CHANS.slice();
     if ((pj(m.party) || {}).id) cs.splice(1, 0, 'party');
+    if ((pj(m.fellowship) || {}).id) cs.splice(cs.indexOf('whisper'), 0, 'fellowship'); // OT3-650
     if (m.novice === 'true') cs.push('novice');
     return cs;
   }
-  var CLABEL = { world:'[World]', party:'[Party]', whisper:'[Whisper]', novice:'[Novice]' };
-  var WIRE = { world:'world', party:'party', whisper:'whisper', novice:'novice' };
+  var CLABEL = { world:'[World]', party:'[Party]', whisper:'[Whisper]', novice:'[Novice]', fellowship:'[Fellowship]' };
+  var WIRE = { world:'world', party:'party', whisper:'whisper', novice:'novice', fellowship:'fellowship' };
   var ready = false; // chargen done? overlays stay hidden until the character exists
   var chChan = 'world', chWhisper = '', chatOpen = false, seenChatSeq = 0, seenOpenChat = 0;
   var feed = document.getElementById('omw-feed'), chatEl = document.getElementById('omw-chat');
@@ -6354,6 +6357,54 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     (actions||[]).forEach(function(a){ var b = el('button','btn'+(a[2]?' pri':''),a[0]); b.onclick = a[1]; r.appendChild(b); });
     return r;
   }
+  // OT3-650 (OT3-424): the FELLOWSHIP, a named friend group that lasts: its roster (who is online),
+  // its invites, and the leader's tools. The server answers every action (SocialResult -> the feed).
+  var FELLOWSHIP_MAX = 30; // keep equal to server/src/core/social.ts FELLOWSHIP_MAX
+  function fellowshipSection(sec, f, isSelf){
+    var invs = Array.isArray(f.invites) ? f.invites : [];
+    var members = Array.isArray(f.members) ? f.members : []; // an empty Lua table encodes as {}
+    invs.forEach(function(iv){ var c = el('div','card');
+      c.appendChild(el('div','who','<div class="nm">'+esc(iv.name)+'</div><div class="st">'+esc(iv.fromName)+' invited you to their fellowship</div>'));
+      [['join', function(){ cmd('social:FellowshipAccept:'+iv.id); }, true],
+       ['decline', function(){ cmd('social:FellowshipDecline:'+iv.id); }]].forEach(function(a){
+        var b = el('button','btn'+(a[2]?' pri':''),a[0]); b.onclick = function(){ b.disabled = true; a[1](); }; c.appendChild(b); });
+      sec.appendChild(c); });
+    if (!f.id){
+      sec.appendChild(el('h3',null,'Fellowship'));
+      sec.appendChild(el('div','empty','A fellowship is a lasting group of friends with its own chat. It keeps its members when they log out.'));
+      var cr = el('div','addrow'); var ci = el('input'); ci.placeholder = 'Name a new fellowship'; ci.setAttribute('aria-label','Name a new fellowship');
+      ci.maxLength = 24;
+      var cb = el('button','btn pri','Found'); cb.onclick = function(){ var n = ci.value.trim(); if (n){ cmd('social:FellowshipCreate:'+n); setStatus('Founding '+n+'…'); ci.value=''; } };
+      ci.onkeydown = function(e){ e.stopPropagation(); if (e.key === 'Enter') cb.onclick(); };
+      cr.appendChild(ci); cr.appendChild(cb); sec.appendChild(cr);
+      return;
+    }
+    sec.appendChild(el('h3',null,'Fellowship · '+esc(f.name)+' <span class="n">'+members.length+'/'+FELLOWSHIP_MAX+' · '+(f.online||0)+' online</span>'));
+    members.forEach(function(fm){
+      var acts = [], mine = isSelf(fm);
+      if (f.youLead && !fm.leader){
+        acts.push(['make leader', function(){ cmd('social:FellowshipLead:'+fm.acct); }]);
+        acts.push(['remove', function(){ cmd('social:FellowshipKick:'+fm.acct); }]);
+      }
+      if (!mine && fm.online) acts.push(['whisper', function(){ closeSocial(); chChan='whisper'; chWhisper=fm.name; openChat(); renderChans(); }]);
+      sec.appendChild(personRow(fm.name, (fm.leader ? 'Leader · ' : '') + (fm.online ? 'Online' : 'Offline'), fm.online, acts));
+    });
+    var talk = el('button','btn pri','Fellowship chat');
+    talk.onclick = function(){ closeSocial(); chChan='fellowship'; openChat(); renderChans(); };
+    sec.appendChild(talk);
+    if (f.youLead){
+      var ir = el('div','addrow'); var ii = el('input'); ii.placeholder = 'Invite by username'; ii.setAttribute('aria-label','Invite to the fellowship by username');
+      var ib = el('button','btn','Invite'); ib.onclick = function(){ var n = ii.value.trim(); if (n){ cmd('social:FellowshipInvite:'+n); setStatus('Inviting '+n+' to '+f.name+'…'); ii.value=''; } };
+      ii.onkeydown = function(e){ e.stopPropagation(); if (e.key === 'Enter') ib.onclick(); };
+      ir.appendChild(ii); ir.appendChild(ib); sec.appendChild(ir);
+      var db = el('button','btn','Disband');
+      db.onclick = function(){ askConfirm('Disband '+esc(f.name)+'?', 'Every member leaves and its chat history is deleted.', GLYPH_PARTY, 'Disband').then(function(ok){
+        if (ok){ db.disabled = true; cmd('social:FellowshipDisband:'); } }); };
+      sec.appendChild(db);
+    }
+    var lv = el('button','btn','Leave fellowship'); lv.onclick = function(){ lv.disabled = true; cmd('social:FellowshipLeave:'); };
+    sec.appendChild(lv);
+  }
   // OT3-450: what the server let you see of another character (social.lua mirrors InspectResult):
   // level, race, class and the gear they wear. Shown on top of Friends and Players until closed.
   function inspectCard(sec, m){
@@ -6378,7 +6429,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     // report. Measured before the fix: the input element was replaced 5 times in 2 seconds.
     // The status line is LOCAL state, but this render DRAWS it, so it belongs in the signature.
     var sig = [sTab, sStatusText, m.friends, m.players, m.friendRequests,
-      m.invites, m.availability, m.presenceMode, m.blocked, m.muted, m.party, m.partyInvites, m.partyFinder, m.partyFollow, answeredFollowSeq, m.trade, answeredTradeSeq, m.partyWorld, m.inspect, closedInspectSeq, m.inspectMode, m.summonFriend, m.mail, m.mailResult].join(' ')
+      m.invites, m.availability, m.presenceMode, m.blocked, m.muted, m.party, m.partyInvites, m.partyFinder, m.partyFollow, answeredFollowSeq, m.trade, answeredTradeSeq, m.partyWorld, m.inspect, closedInspectSeq, m.inspectMode, m.summonFriend, m.mail, m.mailResult, m.fellowship].join(' ')
     if (!force && sig === lastSocialSig) return;
     lastSocialSig = sig;
     var friends = pj(m.friends)||[], players = pj(m.players)||[];
@@ -6571,6 +6622,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
           sec.appendChild(personRow(lp.name, 'Level '+lp.level+(lp.near?' · nearby':''), true, [partyInviteAct(lp.name)]));
         });
       }
+      fellowshipSection(sec, pj(m.fellowship) || {id: 0}, function(fm){ return partyRowIsSelf(fm, selfId, selfName); }); // OT3-650
       sec.appendChild(el('h3',null,'Friends'));
       if (!friends.length) sec.appendChild(el('div','empty','No friends yet. Add someone below, or from Players.'));
       friends.forEach(function(f){

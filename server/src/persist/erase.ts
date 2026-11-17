@@ -200,7 +200,18 @@ function eraseSocialDb(dataDir: string, key: string): { rows: number; chatLines:
       + del('DELETE FROM mute WHERE muter = ? OR muted = ?', key, key)
       + del('DELETE FROM presence WHERE account = ?', key)
       + del('DELETE FROM presence_pref WHERE account = ?', key)
-      + del('DELETE FROM availability_pref WHERE account = ?', key);
+      + del('DELETE FROM availability_pref WHERE account = ?', key)
+      // OT3-650: fellowships. The erased member leaves; a fellowship they led passes to the
+      // longest-standing member, and one left empty is closed (with its scrollback).
+      + del('DELETE FROM fellowship_member WHERE account = ?', key)
+      + del('DELETE FROM fellowship_invite WHERE toAcct = ? OR fromAcct = ?', key, key);
+    del(`UPDATE fellowship SET leader = (SELECT account FROM fellowship_member m WHERE m.fellowship = fellowship.id
+           ORDER BY joined, rowid LIMIT 1) WHERE leader = ?
+           AND EXISTS (SELECT 1 FROM fellowship_member m WHERE m.fellowship = fellowship.id)`, key);
+    del(`DELETE FROM chat_history WHERE scope LIKE 'fellowship:%' AND CAST(substr(scope, 12) AS INTEGER)
+           NOT IN (SELECT fellowship FROM fellowship_member)`);
+    del('DELETE FROM fellowship_invite WHERE fellowship NOT IN (SELECT fellowship FROM fellowship_member)');
+    del('DELETE FROM fellowship WHERE id NOT IN (SELECT fellowship FROM fellowship_member)');
     return { rows, chatLines };
   });
 }

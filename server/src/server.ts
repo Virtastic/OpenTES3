@@ -54,7 +54,7 @@ import { Social, socialTuning, loadWireSecret } from './core/social';
 import { CombatLinger } from './core/combatlinger';
 import { PeerQuarantine } from './core/peerquarantine';
 import { PeerGuard } from './core/peerguard';
-import { SocialStore } from './core/socialstore';
+import { SocialStore, fellowshipScope } from './core/socialstore';
 import { Trades, TradeLedger } from './core/trade';
 import { PvpPairsTable, PVP_POLICY_EVENT, pvpRule } from './core/pvp-pairs';
 import { StoryLicenceRows } from './core/storylicence';
@@ -918,6 +918,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       ? roster.humansInWorld().filter((p) => !p.bot).map((p) => p.accountKey)
       : []),
     partyMembers: (accountKey) => socialStore.partyOf(accountKey)?.members ?? [],
+    fellowshipMembers: (accountKey) => socialStore.fellowshipOf(accountKey)?.members ?? [], // OT3-650
     // Opt-in per deployment: a crowded public world wants proximity say, a co-op session
     // very much does not (friends spread across the map must still be able to talk).
     sayProximity: config.rules.sayScope === 'proximity',
@@ -930,10 +931,17 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // rows stored as 'party' before the rename were world chat and simply age out.
     // 'say' is proximity (replaying a conversation from a cell you were not in is noise),
     // and 'whisper' is nobody else's business.
+    // OT3-650: a fellowship's channel is replayed to its members (scope 'fellowship:<id>'),
+    // which is what lets friends in different time zones read what was said while they slept.
     history: (player, channel, text) => {
-      if (channel !== 'global' && channel !== 'server' && channel !== 'world') return;
+      let scope: string = channel;
+      if (channel === 'fellowship') {
+        const id = socialStore.fellowshipOf(player.accountKey)?.id;
+        if (id === undefined) return;
+        scope = fellowshipScope(id);
+      } else if (channel !== 'global' && channel !== 'server' && channel !== 'world') return;
       socialStore.appendChat({
-        ts: Date.now(), channel, scope: channel,
+        ts: Date.now(), channel, scope,
         acct: player.accountKey, name: player.name, text,
       }, CHAT_HISTORY_KEEP);
     },
@@ -1606,6 +1614,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     levelOf,
     journalOf: (p) => playerStore.getCached(p.charId)?.journal ?? {},
     partyChanged: () => refreshParty(), // OT3-273: the party's shared world follows at once
+    ...(chatFilter ? { nameFilter: chatFilter } : {}), // OT3-650: fellowship names
     // OT3-503 slice 4 (layers on only): a party plays in its leader's layer. A join into a layer
     // at its hard cap is refused; otherwise the joiner is handed to the leader's layer once the
     // accept's answer has gone out (one loading screen; the party frame is there on arrival).
@@ -1901,6 +1910,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         socialStore.recentChat('global', CHAT_HISTORY_REPLAY),
         socialStore.recentChat('server', CHAT_HISTORY_REPLAY),
         socialStore.recentChat('world', CHAT_HISTORY_REPLAY),
+        ...((): ReturnType<typeof socialStore.recentChat>[] => { // OT3-650: the fellowship's channel
+          const id = socialStore.fellowshipOf(player.accountKey)?.id;
+          return id === undefined ? [] : [socialStore.recentChat(fellowshipScope(id), CHAT_HISTORY_REPLAY)];
+        })(),
       );
       for (const l of lines) {
         // A listener who muted the speaker never received the line live, and must not get it
@@ -1911,7 +1924,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
           && (socialRef?.isMuted(player.accountKey, l.acct)
             || socialStore.blockedEitherWay(player.accountKey, l.acct))) continue;
         player.peer.sendEvent('ChatMessage', {
-          channel: l.channel as 'global' | 'server' | 'party',
+          channel: l.channel as 'global' | 'server' | 'party' | 'fellowship',
           ...(l.channel === 'server' ? {} : { from: l.name }),
           text: l.text,
         });

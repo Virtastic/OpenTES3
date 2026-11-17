@@ -1091,6 +1091,8 @@ local function dispatch(cmd)
             local byName = (sop == 'FriendRequest' or sop == 'BlockAdd' or sop == 'FriendAccept'
                 or sop == 'MuteAdd' or sop == 'ReportPlayer' or sop == 'WorldKick'
                 or sop == 'PartyInvite' or sop == 'TradeRequest' or sop == 'TradeAccept'
+                -- OT3-650: a fellowship's NAME for create, a person's for invite.
+                or sop == 'FellowshipCreate' or sop == 'FellowshipInvite'
                 or sop == 'DuelRequest' or inspectByName)
             -- The arg does NOT always belong in name/acct. PresenceMode reads `mode` and
             -- SetAvailability reads `state` on the server, so routing their argument into
@@ -1098,7 +1100,8 @@ local function dispatch(cmd)
             -- silently, because SocialResult is not surfaced. The privacy control had
             -- therefore never worked. Route by what each op actually reads.
             local FIELD = { PresenceMode = 'mode', SetAvailability = 'state', MentorOptIn = 'state', SetLfg = 'state', TradeOffer = 'payload', PvpFlag = 'state',
-                MailCollect = 'id', MailReturn = 'id', MailDelete = 'id' } -- OT3-650
+                MailCollect = 'id', MailReturn = 'id', MailDelete = 'id', -- OT3-650 mail
+                FellowshipAccept = 'id', FellowshipDecline = 'id' } -- OT3-650: an invite is the fellowship's id
             local field = FIELD[sop]
             local body = { op = sop }
             if field then body[field] = sarg

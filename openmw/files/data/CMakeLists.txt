@@ -155,6 +155,7 @@ set(BUILTIN_DATA_FILES
     scripts/mp/pickpocket.lua
     scripts/mp/restoregate.lua
     scripts/mp/chargenseal.lua
+    scripts/mp/socialchan.lua
     scripts/mp/sleephook.lua
     scripts/mp/scriptfx.lua
     scripts/mp/retry.lua
