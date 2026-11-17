@@ -172,6 +172,27 @@ namespace MWMP
         return ESM::RefNum();
     }
 
+    ESM::RefNum variantInPhaseOf(ESM::RefNum original, ESM::RefNum reader)
+    {
+        if (!reader.isSet() || !original.isSet() || variantRegistry().empty())
+            return ESM::RefNum();
+        const PhaseMask rm = phaseMaskOf(reader);
+        const PhaseMask om = phaseMaskOf(original);
+        // An untagged reader is in every phase, and an untagged original is seen by all of them:
+        // the shared original. A reader whose phase still holds the original reads it too.
+        if (rm == 0 || om == 0 || (rm & om) != 0)
+            return ESM::RefNum();
+        for (const auto& [variant, entry] : variantRegistry())
+        {
+            if (!(entry.mOriginal == original))
+                continue;
+            const PhaseMask vm = phaseMaskOf(variant);
+            if (vm != 0 && (vm & rm) != 0)
+                return variant;
+        }
+        return ESM::RefNum();
+    }
+
     void clearPhases()
     {
         registry() = Registry();

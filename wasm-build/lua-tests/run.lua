@@ -9846,18 +9846,35 @@ do
   local S = './openmw/apps/openmw/'
   local function src(f) return io.open(S .. f):read('*a') end
   local ref, ph, phh, lb = src('mwscript/ref.cpp'), src('mwmp/phases.cpp'), src('mwmp/phases.hpp'), src('mwmp/luabindings.cpp')
-  local pv = ref:match('MWWorld::Ptr phaseView%(const MWWorld::Ptr& found%)(.-)\n    }\n') or ''
+  local pv = ref:match('MWWorld::Ptr phaseView%(const MWWorld::Ptr& found, Interpreter::Runtime& runtime%)(.-)\n    }\n') or ''
   check('phaseView: peer only, a no-op with no registered copy',
     pv:find('if (found.isEmpty() || !MWMP::hasVariants() || !MWMP::isSimPeer())', 1, true) ~= nil)
   check('phaseView: a found copy counts as its original; the causer\'s copy, else the original',
     pv:find('MWMP::variantOriginal(foundRef)', 1, true) ~= nil
-    and pv:find('MWMP::variantForPlayer(original, MWMP::currentCauser())', 1, true) ~= nil
+    and pv:find('MWMP::variantForPlayer(original, causer)', 1, true) ~= nil
     and pv:find('want = original;', 1, true) ~= nil
     and pv:find('getWorldModel()->getPtr(want)', 1, true) ~= nil
     and pv:find('return view.isEmpty() ? found : view;', 1, true) ~= nil)
   check('both explicit lookups go through it',
-    ref:find('return phaseView(MWBase::Environment::get().getWorld()->getPtr(id, activeOnly));', 1, true) ~= nil
-    and ref:find('return phaseView(MWBase::Environment::get().getWorld()->searchPtr(id, activeOnly));', 1, true) ~= nil)
+    ref:find('return phaseView(MWBase::Environment::get().getWorld()->getPtr(id, activeOnly), runtime);', 1, true) ~= nil
+    and ref:find('return phaseView(MWBase::Environment::get().getWorld()->searchPtr(id, activeOnly), runtime);', 1, true) ~= nil)
+  -- OT3-562 gaps: a phase member never registered (a party member who did not strike X) reads
+  -- through its avatar's phase tag; a causer-less script reads in its own object's phase.
+  local cAv = pv:find('if (!want.isSet() && causer > 0)', 1, true)
+  local cRd = pv:find('getReference(false)', 1, true)
+  check('OT3-562: an unregistered causer reads the copy its avatar\'s phase tag shares (after the registry)',
+    cAv ~= nil and pv:find('MWMechanics::causerAvatar()', 1, true) ~= nil
+    and pv:find('want = MWMP::variantInPhaseOf(original, body.getCellRef().getRefNum());', 1, true) ~= nil
+    and (pv:find('MWMP::variantForPlayer(original, causer)', 1, true) or math.huge) < cAv)
+  check('OT3-562: a causer-less read uses the running script\'s own object (only with no causer)',
+    cRd ~= nil and cAv < cRd and pv:find('else if (!want.isSet())', 1, true) ~= nil
+    and pv:find('want = MWMP::variantInPhaseOf(original, reader.getCellRef().getRefNum());', 1, true) ~= nil)
+  local vi = ph:match('ESM::RefNum variantInPhaseOf%(ESM::RefNum original, ESM::RefNum reader%)(.-)\n    }\n') or ''
+  check('OT3-562: variantInPhaseOf: an untagged reader or original, or a reader whose phase holds the original, reads the original',
+    vi:find('if (rm == 0 || om == 0 || (rm & om) != 0)', 1, true) ~= nil
+    and phh:find('ESM::RefNum variantInPhaseOf(ESM::RefNum original, ESM::RefNum reader);', 1, true) ~= nil)
+  check('OT3-562: ...else the registered copy of THAT original sharing a phase with the reader',
+    vi:find('if (!(entry.mOriginal == original))', 1, true) ~= nil and vi:find('if (vm != 0 && (vm & rm) != 0)', 1, true) ~= nil)
   check('the registry is declared, filled per player and cleared with the tags',
     phh:find('void setVariantOf(ESM::RefNum variant, ESM::RefNum original, const std::vector<int>& players);', 1, true) ~= nil
     and ph:find('if (playerId <= 0)', 1, true) ~= nil and ph:find('variantRegistry().clear();', 1, true) ~= nil)

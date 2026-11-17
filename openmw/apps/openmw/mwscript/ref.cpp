@@ -22,7 +22,13 @@ namespace
     // A read made for a player the copy is registered to (the running script's causer: the
     // fighter, the striker, the escorted) gets that copy; every other read gets the original.
     // Clients and singleplayer have no registered copies: unchanged.
-    MWWorld::Ptr phaseView(const MWWorld::Ptr& found)
+    // The two gaps left by that (closed by the copies' and avatars' phase tags,
+    // MWMP::variantInPhaseOf): a phase member the copy is not registered to (a party member who
+    // never struck X) reads its phase's copy through its avatar's tag (OT3-207); and a script
+    // run with NO causer (a copy's own every-frame local script naming itself by id, a
+    // phase-tagged object's script) reads in the phase of the object it runs on. A shared
+    // (untagged) object's causer-less script still reads the original.
+    MWWorld::Ptr phaseView(const MWWorld::Ptr& found, Interpreter::Runtime& runtime)
     {
         if (found.isEmpty() || !MWMP::hasVariants() || !MWMP::isSimPeer())
             return found;
@@ -30,7 +36,21 @@ namespace
         ESM::RefNum original = MWMP::variantOriginal(foundRef);
         if (!original.isSet())
             original = foundRef;
-        ESM::RefNum want = MWMP::variantForPlayer(original, MWMP::currentCauser());
+        const int causer = MWMP::currentCauser();
+        ESM::RefNum want = MWMP::variantForPlayer(original, causer);
+        if (!want.isSet() && causer > 0)
+        {
+            const MWWorld::Ptr body = MWMechanics::causerAvatar();
+            if (!body.isEmpty())
+                want = MWMP::variantInPhaseOf(original, body.getCellRef().getRefNum());
+        }
+        else if (!want.isSet())
+        {
+            const MWWorld::Ptr reader
+                = static_cast<MWScript::InterpreterContext&>(runtime.getContext()).getReference(false);
+            if (!reader.isEmpty() && reader.getCell() != nullptr)
+                want = MWMP::variantInPhaseOf(original, reader.getCellRef().getRefNum());
+        }
         if (!want.isSet())
             want = original;
         if (want == foundRef)
@@ -58,9 +78,9 @@ MWWorld::Ptr MWScript::ExplicitRef::operator()(Interpreter::Runtime& runtime, bo
     }
 
     if (required)
-        return phaseView(MWBase::Environment::get().getWorld()->getPtr(id, activeOnly));
+        return phaseView(MWBase::Environment::get().getWorld()->getPtr(id, activeOnly), runtime);
     else
-        return phaseView(MWBase::Environment::get().getWorld()->searchPtr(id, activeOnly));
+        return phaseView(MWBase::Environment::get().getWorld()->searchPtr(id, activeOnly), runtime);
 }
 
 MWWorld::Ptr MWScript::ImplicitRef::operator()(Interpreter::Runtime& runtime, bool required, bool activeOnly) const

@@ -64,6 +64,13 @@ namespace MWMP
     ESM::RefNum variantOriginal(ESM::RefNum ref);
     /** The copy of `original` registered for `playerId`; an unset RefNum when none (or id <= 0). */
     ESM::RefNum variantForPlayer(ESM::RefNum original, int playerId);
+    /** OT3-562 (the two gaps): the copy of `original` in the phase `reader` stands in, read by its
+     *  tags. `reader` is a phase-tagged body: the causer's avatar (tagged with its player's phase,
+     *  OT3-207), so a phase member who never struck X (a party member) reads the phase's copy; or
+     *  the object whose script runs with no causer (a copy's own every-frame script naming itself
+     *  by id). Unset when `reader` is untagged, when it still sees the original (their masks
+     *  meet), or when no registered copy shares a phase with it. */
+    ESM::RefNum variantInPhaseOf(ESM::RefNum original, ESM::RefNum reader);
 
     /** Forget every tag (and every registered variant) -- session loss. */
     void clearPhases();
