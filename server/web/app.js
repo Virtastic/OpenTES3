@@ -4784,7 +4784,7 @@ async function pageBackup() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `openmw-web-backup-${new Date().toISOString().slice(0, 10)}.tar.gz`;
+    a.download = `opentes3-backup-${new Date().toISOString().slice(0, 10)}.tar.gz`;
     a.click();
     URL.revokeObjectURL(url);
   };

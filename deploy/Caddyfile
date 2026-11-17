@@ -148,7 +148,10 @@
 	# is in this matcher so the address-header rules below apply to it too. /metrics, /healthz and
 	# /status stay unreachable.
 	@gateway path /w/* /ws /auth/* /locker/* /worlds /worlds/* /clientlog /mwdata/* /mwdata-manifest.json /mwdata-mods.json /admin /admin/* /play /robots.txt /sitemap.xml
-	reverse_proxy @gateway {$MP_UPSTREAM:openmw-mp:8080} {
+	# OT3-713: the fallback is v2's own gateway container. It was openmw-mp, the name of v1's
+	# gateway on the same shared host and network: an engine compose that lost its MP_UPSTREAM line
+	# would have sent sign-in and gameplay to v1 instead of failing. The live compose sets it.
+	reverse_proxy @gateway {$MP_UPSTREAM:opentes3-mp:8080} {
 		# STRIP CLIENT-SUPPLIED ADDRESS HEADERS. The gateway trusts these because its peer is
 		# this proxy, on a private network — but "the peer is private" only means the header
 		# survived the hop, not that the hop authored it. Caddy forwards request headers

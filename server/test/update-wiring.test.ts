@@ -33,6 +33,11 @@ test('compose: the two v2 containers from locally built images, no published ima
   assert.match(compose, /^ {2}opentes3:$/m, 'the engine container');
   assert.match(compose, /^ {2}opentes3-mp:$/m, 'the gateway + sim peer container');
   assert.ok(compose.includes('MP_UPSTREAM=opentes3-mp:8080'), 'the engine proxies to the gateway by name');
+  // OT3-713: and without the variable, the engine image falls back to v2's gateway, never to
+  // openmw-mp (v1's gateway container, on the same shared host).
+  const caddy = read('deploy/Caddyfile');
+  assert.match(caddy, /reverse_proxy @gateway \{\$MP_UPSTREAM:opentes3-mp:8080\}/);
+  assert.ok(!caddy.includes('openmw-mp:8080'), 'no fallback to v1');
   assert.ok(compose.includes('image: ${ENGINE_TAG:-'), 'engine image by local tag');
   assert.ok(compose.includes('image: ${PEER_TAG:-'), 'peer image by local tag');
   assert.ok(compose.includes('LOCAL EXAMPLE ONLY'), 'labelled as an example, not the deploy');
