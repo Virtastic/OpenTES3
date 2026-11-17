@@ -19,8 +19,12 @@
 //   4. Both relog; journals, the global and the stored records agree.
 // THE HOOKS: quest: (stages 10-40: Fedris's "new recruits", the townsfolk's rumours), jump()
 // (PositionCell between the sewers and the Temple), toughen, hitn: (the blows), the quest bot.
-// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: "Old Mournhold: Tears of Amun-Shae" is a valid ?start=
-// cell held by the managed peer; snapto: beside each warchief's placed position lands on the
+// BOTH START IN THE TEMPLE'S RECEPTION AREA and jump() into the cave only once toughened. The
+// first run (1d545cd5) booted them straight into the cave with ?start=: the engine lands a
+// ?start= character on the cave door's landing (findInteriorPosition), beside two goblin
+// bruisers, and a fresh level-1 character died there before its journal synced and respawned at
+// the harness's respawn point in Seyda Neen ("cell is -2,-9", both runs).
+// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: the cave is held by the managed peer; snapto: beside each warchief's placed position lands on the
 // cave floor; the warchiefs' licence (story-kills.json, OnDeath -> TR_KillGoblins 50) lets A
 // hurt them while A is on the quest below 50; Fedris answers a ?start= character's "goblin army"
 // (the topic is taught by teachTopic when he does not offer it, logged by converse()).
@@ -30,7 +34,7 @@ import assert from 'node:assert/strict';
 import { deadExpr, hitUntil, realTables, standingExpr } from './_phase.mjs';
 import { LONG, barsOf, countOf, toughen } from './_journey.mjs';
 import { snapTo } from './_dayone.mjs';
-import { MARKS, converse, findings, jump, pair, reaches, relogBoth, sameAs, skipped, snapshotOf, stageByHook, stageNow, stageWithin, stored, storedGlobal, storedStage } from './_trib.mjs';
+import { ANCHOR, MARKS, converse, findings, jump, pair, reaches, relogBoth, sameAs, skipped, snapshotOf, stageByHook, stageNow, stageWithin, stored, storedGlobal, storedStage } from './_trib.mjs';
 
 export const managedPeer = true;
 export const serverRules = '\n[sharing]\nkillEffectCheck = "enforce"\n';
@@ -44,6 +48,11 @@ const FEDRIS = { rec: 'fedris hler', at: { x: -116, y: 383, z: -684 } };
 const QUEST = 'tr_killgoblins', GLOBAL = 'gobchiefdead';
 const REWARD = '499418722108683701';
 const WATCH = { quests: [QUEST], globals: [GLOBAL], actors: [] };
+/** A static of the cave (Tribunal.esm), for jump()'s `via` out of it: the warchiefs are dead by then. */
+const CAVE_ANCHOR = 'in_moldcave2_s_05';
+/** Into the cave from the reception area, beside the first warchief (`dx` apart for A and B). */
+const intoCave = (ctx, c, dx) => jump(ctx, c, ANCHOR[RECEPTION.toLowerCase()], CAVE,
+  { x: CHIEFS[0].at.x + dx, y: CHIEFS[0].at.y, z: CHIEFS[0].at.z + 20 }, 'the walk down through the sewers to the goblin cave');
 
 async function killChiefs(ctx, c, f) {
   for (const ch of CHIEFS) {
@@ -58,7 +67,7 @@ async function killChiefs(ctx, c, f) {
 }
 
 async function paid(ctx, c, side) {
-  await jump(ctx, c, CHIEFS[1].rec, RECEPTION, { x: FEDRIS.at.x + 150, y: FEDRIS.at.y, z: FEDRIS.at.z + 20 }, 'the walk back up to the Temple');
+  await jump(ctx, c, CAVE_ANCHOR, RECEPTION, { x: FEDRIS.at.x + 150, y: FEDRIS.at.y, z: FEDRIS.at.z + 20 }, 'the walk back up to the Temple');
   const gold0 = await countOf(c, 'gold_001');
   await converse(ctx, c, FEDRIS.rec, [{ topic: 'goblin army', expectInfo: REWARD }], { side });
   await reaches(c, QUEST, 100, `Fedris's reward (INFO ${REWARD})`);
@@ -69,8 +78,10 @@ async function paid(ctx, c, side) {
 export default async function run(ctx) {
   if (skipped(ctx)) return;
   const f = findings(ctx);
-  let { a, b, boot } = await pair(ctx, 'gob', CAVE);
+  let { a, b, boot } = await pair(ctx, 'gob', RECEPTION);
   await Promise.all([toughen(ctx, a, 3), toughen(ctx, b, 3)]);
+  await intoCave(ctx, a, 180);
+  await intoCave(ctx, b, 330);
 
   // --- 1. A's kills; B beside A without the quest.
   await stageByHook(ctx, a, QUEST, 40, "Fedris's errand and the rumours of the Godsreach sewers");
@@ -84,7 +95,7 @@ export default async function run(ctx) {
   // --- 2. A's reward.
   await paid(ctx, a, 0);
 
-  // --- 3. B, the same beat.
+  // --- 3. B, the same beat (B never left the cave).
   await stageByHook(ctx, b, QUEST, 40, 'B takes the same errand');
   if (await killChiefs(ctx, b, f)) await paid(ctx, b, Math.PI);
   else f.add("B could not play the warchiefs: A's kills took them from B's world");
