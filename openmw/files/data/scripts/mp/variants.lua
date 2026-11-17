@@ -93,6 +93,22 @@ local function valid(obj)
     return ok and v == true
 end
 
+-- OT3-751: GONE, OR ONLY MID-TELEPORT. The engine's Lua teleport of a non-player object sets its
+-- count to 0 at once and gives it back when the frame's delayed TeleportAction lands
+-- (mwlua/objectbindings.cpp). A copy carried through a door with its leader (global.lua
+-- follow-teleport) read count 0 for one tick: valid() said gone, the tick stood up a second
+-- body, and the first one (left in place, as it read invalid) kept escorting untracked: two
+-- guides for one escort. A live object at count 0 is gone only once that outlasts GONE_GRACE;
+-- a real removal stays at 0, a teleport is back the next frame.
+local GONE_GRACE = 1.0
+local function bodyGone(v, now)
+    if valid(v.obj) then v.zeroSince = nil; return false end
+    local ok, live = pcall(function() return v.obj:isValid() end)
+    if not (ok and live == true) then return true end
+    v.zeroSince = v.zeroSince or now
+    return now - v.zeroSince >= GONE_GRACE
+end
+
 local function cellArgOf(cell)
     return (cell and not cell.isExterior) and cell.name or ''
 end
@@ -134,7 +150,7 @@ local function removeBody(v, why)
         end
         print(string.format('[mp] variant %s|%s torn down (%s)', v.refKey, v.phase, tostring(why)))
     end
-    v.obj, v.orig, v.state, v.tracked, v.fails = nil, nil, 'pending', {}, nil
+    v.obj, v.orig, v.state, v.tracked, v.fails, v.zeroSince = nil, nil, 'pending', {}, nil, nil
 end
 
 local function retire(v, why)
@@ -558,7 +574,7 @@ function variants.tick(now)
     if not next(byCell) then return end
     for _, cell in pairs(byCell) do
         for _, v in pairs(cell) do
-            if v.state ~= 'pending' and not valid(v.obj) then
+            if v.state ~= 'pending' and bodyGone(v, now) then
                 removeBody(v, 'body gone') -- removed by the engine (cell reset): stand it up again
             end
             if v.state ~= 'pending' and deps and deps.isHolderOf and not deps.isHolderOf(v.cellKey) then

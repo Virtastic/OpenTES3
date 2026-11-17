@@ -10091,6 +10091,35 @@ do
     variants.tick(600)
     check('the happy path is unchanged', variants.dump('3,4') == '3,4: c:42:1|Q=placed', variants.dump('3,4'))
   end
+  -- OT3-751: a copy mid-teleport (count 0 until the frame's TeleportAction lands) is not 'gone':
+  -- tearing it down stood up a second body while the first kept escorting untracked.
+  do
+    held = true
+    variants.reset()
+    variants.applyCellState('3,4', { { ref = 'c:42:1', phase = 'T' } })
+    variants.tick(700)
+    local body = variants.resolve({ ref = orig, vphase = 'T' })
+    local made = nextId
+    body.count = 0 -- obj:teleport just ran (the follow-teleport carried it with its leader)
+    variants.tick(700.02)
+    body.count = 1 -- landed next frame
+    variants.tick(700.04)
+    check('OT3-751: a body at count 0 for a frame (a teleport) keeps its row and no second body is made',
+      nextId == made and variants.resolve({ ref = orig, vphase = 'T' }) == body and variants.dump('3,4') ~= '3,4: c:42:1|T=pending',
+      variants.dump('3,4') .. ' made=' .. (nextId - made))
+    body.count = 0 -- a removal: stays at 0
+    variants.tick(701)
+    local still = nextId == made and variants.dump('3,4') ~= '3,4: c:42:1|T=pending'
+    variants.tick(702.1)
+    check('OT3-751: a body that stays at count 0 past the grace is gone and stood up again',
+      still and variants.resolve({ ref = orig, vphase = 'T' }) ~= body and nextId > made, variants.dump('3,4'))
+    removed[body.id] = true
+    local body2 = variants.resolve({ ref = orig, vphase = 'T' })
+    if body2 then removed[body2.id] = true end
+    variants.tick(703)
+    check('OT3-751: an invalid body is still gone at once', body2 ~= nil and variants.dump('3,4') == '3,4: c:42:1|T=pending',
+      variants.dump('3,4'))
+  end
   variants.reset()
   -- A player client never acts on rows.
   env = stubs.install({ system = false })
