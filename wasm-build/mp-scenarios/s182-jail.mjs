@@ -18,6 +18,13 @@
 // hook forfeited the bounty with no conversation and the server rightly refused it. dlg: is a
 // real Activate of a Seyda Neen guard (no peer here, so the guard is not Alarmed and greets
 // without the crime menu; the hook then runs what Choice 2's result runs).
+// OT3-728: WHERE "TAKEN TO THE MARKER" IS JUDGED. The check was "a new cell, or more than 1024 u
+// from where the player stood", but Seyda Neen's PrisonMarker is in -2,-9 itself, beside the
+// guards' beat: on 1d545cd5 the first try failed it with the player standing exactly on the
+// marker (-10204,-71510; the retry, with the guard elsewhere, passed at the same spot). Now the
+// player must be ON the marker (Morrowind.esm, cell -2,-9), and stands on the far side of the
+// guard from it beforehand, so the scene of the crime is always at least 120 u off the marker
+// and a snap back still fails the check.
 // RETAIL DATA REQUIRED: the prison markers are Morrowind.esm's.
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -28,9 +35,13 @@ const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 const BOUNTY = 300; // iDaysinPrisonMod 100 -> three days
 const GUARD = 'imperial guard';
+// Seyda Neen's PrisonMarker (Morrowind.esm, exterior -2,-9; z is the marker's, the player lands below it).
+const MARKER = { cell: '-2,-9', x: -10204, y: -71510 };
+const MARKER_SLOP = 64; // the engine places the player on the marker itself (0 u off in both 1d545cd5 tries)
 export const bootTimeoutMs = 420_000;
 
 const dist = (p, q) => Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
+const flat = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
 const timeOf = async (c) => JSON.parse(await c.eval('window.omw.state.gameTime||"{}"'));
 
 export default async function run(ctx) {
@@ -45,13 +56,15 @@ export default async function run(ctx) {
   // Stand beside the guard (the lock is granted only in view, #367).
   await a.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(GUARD)}]`, 120_000, `a ${GUARD} is near`);
   const g = JSON.parse(await a.eval('window.omw.state.actorProbe||"{}"'))[GUARD];
-  await a.cmd(`snapto:${Math.round(g.x + 120)},${Math.round(g.y)},${Math.round(g.z + 8)}`);
+  // Beside the guard, on the side away from the prison marker.
+  const away = flat(g, MARKER) > 1 ? { x: (g.x - MARKER.x) / flat(g, MARKER), y: (g.y - MARKER.y) / flat(g, MARKER) } : { x: 1, y: 0 };
+  await a.cmd(`snapto:${Math.round(g.x + 120 * away.x)},${Math.round(g.y + 120 * away.y)},${Math.round(g.z + 8)}`);
   await ctx.sleep(3_000);
   const cell0 = String(await a.eval('window.omw.state.cell||""'));
   const pose0 = JSON.parse(await a.eval('window.omw.state.pose||"null"'));
   const t0 = await timeOf(a);
   const req0 = Number(await a.eval('window.omw.state.timeRequests||0'));
-  ctx.log(`before: cell=${cell0} gameTime=${JSON.stringify(t0)} bounty=${BOUNTY}`);
+  ctx.log(`before: cell=${cell0} pose=${JSON.stringify(pose0)} ${Math.round(flat(pose0, MARKER))} u from the prison marker gameTime=${JSON.stringify(t0)} bounty=${BOUNTY}`);
 
   await a.cmd(`dlg:${GUARD}`);
   await a.waitFor('JSON.parse(window.omw.state.dialogueLock||"{}").granted === true', 30_000, 'the server granted the conversation with the guard');
@@ -67,7 +80,10 @@ export default async function run(ctx) {
   const t1 = await timeOf(a);
   const req1 = Number(await a.eval('window.omw.state.timeRequests||0'));
   ctx.log(`after: cell=${cell1} pose=${JSON.stringify(pose1)} gameTime=${JSON.stringify(t1)} timeRequests ${req0}->${req1}`);
-  assert.ok(cell1 !== cell0 || dist(pose1, pose0) > 1024, 'the player was not taken to the prison marker, or was snapped back');
+  ctx.log(`after: ${Math.round(flat(pose1, MARKER))} u from the prison marker, ${Math.round(dist(pose1, pose0))} u from the scene`);
+  assert.ok(flat(pose0, MARKER) > 2 * MARKER_SLOP, `the scene was set on the prison marker itself (${Math.round(flat(pose0, MARKER))} u), so a snap back could not be told apart`);
+  assert.ok(cell1 === MARKER.cell && flat(pose1, MARKER) <= MARKER_SLOP,
+    `the player was not taken to the prison marker, or was snapped back (cell ${cell1}, ${Math.round(flat(pose1, MARKER))} u from it)`);
   assert.ok(req1 > req0, 'the days served never reached the server as a time request');
   assert.ok(t1.abs - t0.abs > 24, `the world clock kept ${(t1.abs - t0.abs).toFixed(1)} h of a three-day sentence`);
   assert.deepEqual(a.luaErrors(), [], 'no Lua error along the way');
