@@ -14307,6 +14307,55 @@ do
   end
 end
 
+print('OT3-767 an item picked up and put in the chest inside the match window: the put is reported (s690)')
+do
+  local OB = './openmw/files/data/scripts/mp/objects.lua'
+  local store, pack, sent, logged, t = {}, {}, {}, {}, 100
+  local function items(counts)
+    local out = {}
+    for id, n in pairs(counts) do out[#out + 1] = { recordId = id, count = n } end
+    return out
+  end
+  local names = {
+    frameNo = 0, guard = freshGuard(), dropOut = function() end,
+    print = function(...) logged[#logged + 1] = table.concat({ ... }, ' ') end,
+    deps = { playerFn = function() return { id = 'me' } end },
+    types = { Actor = { inventory = function() return { getAll = function() return items(pack) end } end } },
+    core = { getRealTime = function() return t end },
+    snapshotContainer = function() local c = {}; for id, n in pairs(store) do c[id] = n end; return c end,
+    objects = { sendContainerOp = function(_, op, id, n) sent[#sent + 1] = op .. ':' .. id .. ':' .. n end },
+  }
+  local fn, err = excerpt(OB, 'local function sameCounts(a, b)', 'local function trackContainerData(',
+    nil, 'return diffContainer', names)
+  check('diffContainer is where this test expects it', fn ~= nil, tostring(err))
+  if fn then
+    local diff = fn()
+    local obj = { id = 'stash' }
+    local w = { obj = obj, last = {}, pack = { gold_001 = 5 } }
+    local function poll(dt) t = t + (dt or 0.25); names.frameNo = names.frameNo + 1; diff(obj, w) end
+    pack = { gold_001 = 5 }
+    poll()
+    pack = { gold_001 = 5, ingred_moon_sugar_01 = 1 } -- picked up (s690: the give: hook)
+    poll()
+    pack = { gold_001 = 5 } -- 0.5 s later, into the chest: the pack side this frame...
+    poll()
+    store = { ingred_moon_sugar_01 = 1 } -- ...the store's at its end
+    poll()
+    for _ = 1, 10 do poll() end
+    check('the put is reported once, though the pack rose and fell inside the window',
+      #sent == 1 and sent[1] == 'put:ingred_moon_sugar_01:1', table.concat(sent, ',') .. ' | ' .. table.concat(logged, ' | '))
+    -- And a take followed by a drop of the same item (pack +1, then -1 elsewhere): one take, nothing else.
+    sent, logged = {}, {}
+    store = {}
+    pack = { gold_001 = 5, ingred_moon_sugar_01 = 1 }
+    poll()
+    pack = { gold_001 = 5 } -- dropped on the floor: not this container's
+    for _ = 1, 10 do poll() end
+    check('a take then a drop elsewhere: one take, the drop is nobody\'s put', #sent == 1 and sent[1] == 'take:ingred_moon_sugar_01:1',
+      table.concat(sent, ','))
+  end
+end
+
 -- OT3-529 (review): a REFUSED TAKE takes its +n back out of the pack's baseline. The rebase keeps the
 -- pack's, so without it the undo booked p=-n, a retake inside MATCH_WINDOW_S netted against it, no
 -- take was sent, and the item sat in our pack while the server's container still held it.

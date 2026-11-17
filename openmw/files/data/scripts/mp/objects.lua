@@ -577,10 +577,17 @@ local function diffContainer(obj, watch, final)
     local now = core.getRealTime()
     local acc = watch.acc or {}
     watch.acc = acc
+    -- OT3-767: RISES AND FALLS KEPT APART. One net count per side let a pack change that is not
+    -- this container's cancel the half of a move that is: an item picked up (or given) and put in
+    -- the chest within MATCH_WINDOW_S netted the pack to 0, the store's +1 found no pack fall,
+    -- and a real put into a rented-room stash was dropped as "not ours" (s690, sweep of
+    -- 58613fc9: the give 1.3 s before the put). A take is a store fall against a pack rise, a put
+    -- a store rise against a pack fall; whatever is left over expires as before.
     local function add(recId, dc, dp)
         if dc == 0 and dp == 0 then return end
-        local a = acc[recId] or { c = 0, p = 0, since = now }
-        a.c, a.p = a.c + dc, a.p + dp
+        local a = acc[recId] or { cu = 0, cd = 0, pu = 0, pd = 0, since = now }
+        if dc > 0 then a.cu = a.cu + dc else a.cd = a.cd - dc end
+        if dp > 0 then a.pu = a.pu + dp else a.pd = a.pd - dp end
         acc[recId] = a
     end
     local recs = {}
@@ -592,18 +599,21 @@ local function diffContainer(obj, watch, final)
         add(recId, (current[recId] or 0) - (watch.last[recId] or 0), (pack[recId] or 0) - (prevPack[recId] or 0))
     end
     for recId, a in pairs(acc) do
-        local mine = 0
-        if a.c < 0 and a.p > 0 then mine = math.min(-a.c, a.p)
-        elseif a.c > 0 and a.p < 0 then mine = math.min(a.c, -a.p) end
-        if mine > 0 then
-            objects.sendContainerOp(obj, a.c < 0 and 'take' or 'put', recId, mine, watch) -- OT3-617: its barter's, even once let go
-            if a.c < 0 then a.c, a.p = a.c + mine, a.p - mine else a.c, a.p = a.c - mine, a.p + mine end
+        local took = math.min(a.cd, a.pu)
+        if took > 0 then
+            objects.sendContainerOp(obj, 'take', recId, took, watch) -- OT3-617: its barter's, even once let go
+            a.cd, a.pu = a.cd - took, a.pu - took
         end
-        if a.c == 0 and a.p == 0 then acc[recId] = nil
+        local put = math.min(a.cu, a.pd)
+        if put > 0 then
+            objects.sendContainerOp(obj, 'put', recId, put, watch)
+            a.cu, a.pd = a.cu - put, a.pd - put
+        end
+        if a.cu == 0 and a.cd == 0 and a.pu == 0 and a.pd == 0 then acc[recId] = nil
         elseif now - a.since > MATCH_WINDOW_S then
-            if a.c ~= 0 then
+            if a.cu ~= 0 or a.cd ~= 0 then
                 print(string.format('[mp] loot: %s %s x %s changed with no matching change in our pack -- not ours, not reported',
-                    guard.rid(obj), guard.int(a.c), tostring(recId))) -- OT3-278: %d threw on a non-integer under 5.4
+                    guard.rid(obj), guard.int(a.cu - a.cd), tostring(recId))) -- OT3-278: %d threw on a non-integer under 5.4
             end
             acc[recId] = nil -- a lone pack change (a potion drunk, a pickup) is not this container's business
         end
