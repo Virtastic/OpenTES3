@@ -1344,6 +1344,22 @@ namespace MWMechanics
             }
             if (!(effect.mFlags & ESM::ActiveEffect::Flag_Applied) && !onStrike)
             {
+                // OT3-339: THE PLAYER'S HARMFUL SPELL ON A PUPPET WITH A CLIENT-CLASS SCRIPT.
+                // The desktop path reaches onHit through applyProtections below, which set
+                // OnPCHitMe; this seam returns first, and the peer's copy (where the spell
+                // lands) does not run a client-class script. So the only copy that runs it (this
+                // one) never saw a spell hit: the writ bodyguards and every client-class
+                // OnPCHitMe script ignored a Fire Bite. Set it here, once per effect instance, as
+                // onHit would (a spell has no hit object, so HitOnMe stays the weapon's). A world
+                // or both-class script runs on the peer, where the avatar's cast sets it.
+                if (caster == getPlayer() && (magicEffect->mData.mFlags & ESM::MagicEffect::Harmful)
+                    && MWMP::isClient())
+                {
+                    const ESM::RefId& script = target.getClass().getScript(target);
+                    if (!script.empty()
+                        && MWMP::scriptClassOf(script.getRefIdString()) == MWMP::ScriptClass::Client)
+                        target.getRefData().getLocals().setVarByInt(script, "onpchitme", 1);
+                }
                 MWMP::MagicHit hit{ target.getCellRef().getRefNum(),
                     caster.isEmpty() ? ESM::RefNum{} : caster.getCellRef().getRefNum(),
                     effect.mEffectId.serializeText(), spellParams.getSourceSpellId().serializeText(),

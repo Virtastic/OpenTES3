@@ -1,0 +1,84 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// THE HEART OF LORKHAN, DESTROYED WITH REAL SWINGS: the steps s446 (classes off, two players in
+// turn) and s860 (script classes ON, OT3-339) share. Moved here from s446 unchanged, except
+// destroyHeart's optional afterWeapon(weapon, swingResult) callback (s860 reads the Heart's
+// script locals between Sunder and Keening). The why of each step (Wraithguard first, the walk
+// back to a door detector, the toughening) is in s446's header. Library, not a scenario.
+import assert from 'node:assert/strict';
+import { focus, poseOf, probeOf as probeRec, snapBeside, swingUntil } from './_realfight.mjs';
+import { LONG, STEP, barsOf, dist, hasExpr, globalOf, toughen } from './_journey.mjs';
+
+export const CELL = "Akulakhan's Chamber";
+export const HEART = 'heart_akulakhan';
+export const QUEST = 'c3_destroydagoth';
+export const FLAG = 'HeartDestroyed';
+export const GUARD = 'wraithguardEquipped';
+export const STEPS = 10; // toughen: +60 health each, one per 11 s
+// Morrowind.esm, Akulakhan's Chamber: the two DagothDoorDetector refs (frmr 262016, 262017).
+export const DETECTORS = [{ x: 131, y: 1327, z: 1726 }, { x: -225, y: 246, z: -11 }];
+export const DETECT_RANGE = 1200;
+export const nearestDetector = (p) => DETECTORS.map((d) => ({ d, u: dist(p, d) })).sort((l, r) => l.u - r.u)[0];
+
+// Back toward the way out, as a player leaves the Heart: the spawn pose (the door side), then
+// beside the nearest bucket if that is still not within range.
+export async function leaveHeart(ctx, c, who, start) {
+  if (start) {
+    await c.cmd(`snapto:${Math.round(start.x)},${Math.round(start.y)},${Math.round(start.z)}`);
+    await c.waitFor(`(function(){ var p = JSON.parse(window.omw.state.pose||"null"); return !!p && Math.hypot(p.x - (${Math.round(start.x)}), p.y - (${Math.round(start.y)})) < 150; })()`, 20_000, `${who}: back at the arrival spot`).catch(() => {});
+  }
+  let me = await poseOf(c);
+  let near = me && nearestDetector(me);
+  ctx.log(`  ${who} left the Heart: ${near ? Math.round(near.u) : '?'} u from the nearest door detector`);
+  if (!near || near.u > DETECT_RANGE - 100) {
+    const t = (near ?? { d: DETECTORS[1] }).d;
+    await snapBeside(ctx, c, { x: t.x, y: t.y, z: t.z }, 0);
+    me = await poseOf(c);
+    near = me && nearestDetector(me);
+    ctx.log(`  ${who} snapped beside the bucket: ${near ? Math.round(near.u) : '?'} u from it`);
+  }
+}
+
+// OT3-620 / sweep of 1d545cd5 (both tries): "A died ... (Dagoth Ur?)" with the ladder refused
+// (state.implausible_gain base_step hp 35 -> 640) and A at 35 health on the peer: the fight was
+// never the one this scenario means. The +600 must be ON THE AVATAR (the body Dagoth Ur hits)
+// and filled before the Heart, or the run says so instead of dying at it.
+export async function toughened(ctx, c, who) {
+  const b0 = await barsOf(c);
+  await toughen(ctx, c, STEPS);
+  const b = await barsOf(c);
+  const want = (b0?.b ?? 35) + 60 * STEPS - 1;
+  assert.ok(b && b.b >= want && b.c >= Math.floor(b.b * 0.9),
+    `${who}: the avatar was not toughened before the Heart (peer bars ${JSON.stringify(b)}, wanted ${want + 1} and filled): a death there would be the ladder's, not Dagoth Ur's`);
+}
+
+export async function destroyHeart(ctx, c, who, side, { afterWeapon } = {}) {
+  const start = await poseOf(c);
+  await c.cmd('give:sunder');
+  await c.cmd('give:keening');
+  await c.cmd('equip:wraithguard:6');
+  await c.waitFor(`(window.omw.state.equippedIds||"").indexOf("wraithguard") >= 0`, 15_000, `${who}: Wraithguard worn`);
+  await c.waitFor(hasExpr('globalVars', GUARD, 1), STEP, `${who}: ${GUARD} never became 1 (wraithguardScript did not see the equip): Sunder and Keening would kill the wielder`);
+  await ctx.sleep(2_000);
+  await focus(c);
+  const heartOn = () => probeRec(c, HEART);
+  const destroyed = async () => (await c.eval(hasExpr('globalVars', FLAG, 1))) === true;
+  // one Sunder hit first (the script waits for it), then Keening until the flag is set
+  for (const [weapon, skill, opts] of [['sunder', 'bluntweapon', { maxSwings: 4 }], ['keening', 'shortblade', {}]]) {
+    await c.cmd(`equip:${weapon}:16`);
+    await c.waitFor(`(window.omw.state.equippedIds||"").indexOf(${JSON.stringify(weapon)}) >= 0`, 15_000, `${who}: ${weapon} in hand`);
+    await c.cmd(`setskill:${skill}:100`);
+    await c.cmd('stance:weapon');
+    await c.waitFor('window.omw.state.stance === "weapon"', 10_000, `${who}: ${weapon} drawn`);
+    const r = await swingUntil(ctx, c, heartOn, destroyed, { reach: 250, budgetMs: 150_000, side, ...opts });
+    ctx.log(`  ${who} swung ${weapon}: ${JSON.stringify(r)}`);
+    assert.ok(!r.died, `${who} died in Akulakhan's Chamber while at the Heart (Dagoth Ur?)`);
+    if (afterWeapon) await afterWeapon(weapon, r);
+    if (r.done) break;
+  }
+  await c.waitFor(hasExpr('globalVars', FLAG, 1), LONG, `${who}: HeartDestroyed never became 1 on ${who}'s screen after Sunder and Keening`);
+  await leaveHeart(ctx, c, who, start);
+  await c.waitFor(hasExpr('journalEngine', QUEST, 20), 120_000, `${who}: C3_DestroyDagoth never reached 20 within ${DETECT_RANGE} u of a door detector (EndGame did not start)`);
+  ctx.log(`  ${who}: ${GUARD} ${await globalOf(c, GUARD)} at the end`);
+  ctx.log(`ok: ${who} destroyed the Heart and is at ${QUEST} 20`);
+}

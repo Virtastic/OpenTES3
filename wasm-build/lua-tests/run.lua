@@ -854,6 +854,17 @@ do
   check('puppet.lua notes the player\'s blow for a client-class script (OT3-339)',
     pp:find("pcall(mp.notePcHit, self.object, attack.ammo or (weapon and weapon.recordId) or nil, attack.successful == true)", 1, true) ~= nil
     and pp:find('if not playerId and attack.attacker and types.Player.objectIsInstance(attack.attacker) then', 1, true) ~= nil)
+  -- OT3-339: the player's harmful SPELL on such a puppet sets OnPCHitMe too, inside the puppet
+  -- seam's once-per-effect branch (the seam returns before applyProtections' onHit), and only
+  -- for the local player's cast on a client-class script.
+  local se = io.open('./openmw/apps/openmw/mwmechanics/spelleffects.cpp'):read('*a')
+  local seam = se:find('if (!(effect.mFlags & ESM::ActiveEffect::Flag_Applied) && !onStrike)', 1, true)
+  local note = se:find('target.getRefData().getLocals().setVarByInt(script, "onpchitme", 1);', 1, true)
+  local park = se:find('MWMP::recordMagicHit(hit);\n                effect.mFlags |= ESM::ActiveEffect::Flag_Applied;', 1, true)
+  check('a spell hit on a client-class puppet sets OnPCHitMe in the seam, once (OT3-339)',
+    seam ~= nil and note ~= nil and park ~= nil and seam < note and note < park
+    and se:find('if (caster == getPlayer() && (magicEffect->mData.mFlags & ESM::MagicEffect::Harmful)', 1, true) ~= nil
+    and se:find('MWMP::scriptClassOf(script.getRefIdString()) == MWMP::ScriptClass::Client)', seam, true) ~= nil)
   types.Book = nil
 end
 
