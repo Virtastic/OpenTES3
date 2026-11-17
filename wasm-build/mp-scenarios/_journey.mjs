@@ -22,6 +22,18 @@ export const factionOf = async (c, id) => pick(await mirror(c, 'factions'), id);
 export const hasExpr = (key, name, value) =>
   `Object.entries(JSON.parse(window.omw.state[${JSON.stringify(key)}]||"{}")).some(([k,v])=>k.toLowerCase()===${JSON.stringify(String(name).toLowerCase())}&&v===${JSON.stringify(value)})`;
 export const cellOf = async (c) => String(await c.eval('window.omw.state.cell||""'));
+/** Expression: the client stands in `cell`. The cell mirror is shared.cellKeyOf (global.lua
+ *  puppetTick): "gx,gy" outdoors, the LOWER-CASED name indoors, so a record name such as
+ *  "Balmora, Lucky Lockup" never equals it as written (s460, s690: both moves landed and the
+ *  wait timed out on the case). */
+export const inCellExpr = (cell) =>
+  `String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(String(cell).toLowerCase())}`;
+/** Waits until the client stands in `cell` (case-insensitive); the timeout names the cell it
+ *  is in THEN, not the one it was in before the wait began. */
+export const waitInCell = async (c, cell, timeoutMs, what) => {
+  try { await c.waitFor(inCellExpr(cell), timeoutMs, what); }
+  catch (e) { e.message = `${e.message.split('\n')[0]} (cell now "${await cellOf(c).catch(() => '?')}")\n${e.message.split('\n').slice(1).join('\n')}`; throw e; }
+};
 export const poseOf = async (c) => JSON.parse(await c.eval('window.omw.state.pose||"null"'));
 export const dist = (p, q) => Math.hypot(p.x - q.x, p.y - q.y, (p.z ?? 0) - (q.z ?? 0));
 /** The peer-reported health bar "cur/base" (selfStats, player.lua MP_SelfStats); null before it flows. */

@@ -53,7 +53,7 @@
 // RETAIL DATA + managed sim peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL, deadExpr, goneExpr, hitUntil, rowOf, waitSrv } from './_phase.mjs';
-import { STEP, LONG, cellOf, countOf, countUntil, docByGlobal, enterDoor, hasExpr, pick, srv, toughen } from './_journey.mjs';
+import { STEP, LONG, cellOf, countOf, countUntil, docByGlobal, enterDoor, hasExpr, pick, srv, toughen, waitInCell } from './_journey.mjs';
 import { goodbye, pickTopic, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 
 export const managedPeer = true;
@@ -125,7 +125,7 @@ export default async function run(ctx) {
 
   // --- 4. Stacey.
   await a.cmd(`mwscript:${BRALLION}:Player->PositionCell 6300 -800 -200 0 ${JSON.stringify(ROOM)}`);
-  await a.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(ROOM)}`, LONG, `A never reached ${ROOM} (cell "${await cellOf(a)}")`);
+  await waitInCell(a, ROOM, LONG, `A never reached ${ROOM}`);
   await a.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(STACEY)}]`, LONG, 'A sees Stacey');
   // Taught to the engine BEFORE the window opens (teachTopic): learntopic: only feeds the topic
   // sync, and the window reads its topic list when it opens, so it was never offered.

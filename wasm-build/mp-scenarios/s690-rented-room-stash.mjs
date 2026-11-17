@@ -18,6 +18,7 @@
 // Written without a run (no harness in the authoring session).
 import assert from 'node:assert/strict';
 import { RETAIL, BOOT, STEP, srvEvents, tablesNote } from './_phase.mjs';
+import { waitInCell } from './_journey.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
@@ -46,8 +47,7 @@ export default async function run(ctx) {
     await c.waitFor('window.omw.state.state === "Joined"', 300_000, `${c.name} joined`);
     await c.waitFor('String(window.omw.state.baselineReady||"") === "1"', 120_000, `${c.name} is settled`);
     await c.cmd(`mwscript:fargoth:Player->PositionCell ${SPOT[0]} ${SPOT[1]} ${SPOT[2]} 0 ${JSON.stringify(CELL)}`);
-    await c.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(CELL)}`, 60_000,
-      `${c.name}: the mwscript: hook did not move it into ${CELL} (cell "${await cellOf(c)}")`);
+    await waitInCell(c, CELL, 60_000, `${c.name}: the mwscript: hook did not move it into ${CELL}`);
   }
   await ctx.sleep(4_000); // the cell's objects load before the chest is looked for
 
