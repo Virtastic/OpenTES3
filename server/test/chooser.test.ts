@@ -123,7 +123,7 @@ test('the remembered choice survives a reload and a blocked storage never breaks
   assert.equal(loadChooser(store).recall(), 'sp');
   loadChooser(store).remember('online');
   assert.equal(loadChooser(store).recall(), 'online');
-  store['omw.chooser.last'] = 'junk';
+  store['opentes3.chooser.last'] = 'junk';
   assert.equal(loadChooser(store).recall(), null);
   const blocked = loadChooser('throws');
   assert.doesNotThrow(() => blocked.remember('sp'));

@@ -116,7 +116,7 @@ test('revivers: prompt, centre ring from the server, markers, party frame, compa
   assert.match(js, /if \(rv && rv\.state === 'holding'\)\{/, 'the centre ring runs only once the server said the hold started');
   // The body markers moved into the engine UI (nameplates.lua): no HTML marker layer, no bridge value.
   assert.doesNotMatch(html, /omw-dn-marks|downedMarks/, 'no HTML body markers left on the page');
-  assert.match(js, /localStorage\.getItem\('omw\.reviveMode'\)/);
+  assert.match(js, /localStorage\.getItem\('opentes3\.reviveMode'\)/);
   assert.match(js, /cmd\('revive:' \+ m\)/);
   // the hooks outside the block are one call each
   assert.match(html, /Math\.round\(\(me\.yaw\|\|0\)\*20\), dnPartySig\(\)\]\); \/\/ OT3-294/);

@@ -584,8 +584,8 @@
   function lsGet(k){ try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
   function lsSet(k, v){ try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
   function markChanged(names){
-    var c = lsGet('omw.sp.modsChanged') || { at: 0, names: [] };
-    lsSet('omw.sp.modsChanged', { at: Date.now(), names: c.names.concat(names).slice(-20) });
+    var c = lsGet('opentes3.sp.modsChanged') || { at: 0, names: [] };
+    lsSet('opentes3.sp.modsChanged', { at: Date.now(), names: c.names.concat(names).slice(-20) });
   }
   function fmt(n){ return root.OmwSpSaves ? root.OmwSpSaves.fmtBytes(n) : Math.round(n / 1048576) + ' MB'; }
 

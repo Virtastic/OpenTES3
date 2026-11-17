@@ -1,5 +1,6 @@
 <!doctype html><html lang="en"><head><!-- Copyright (C) 2025-2026 Virtastic - https://virtastic.app | SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3 --><meta charset="utf-8">
 <title>OpenTES3</title>
+<script src="storagealias.js"></script><!-- OT3-713: before any script that reads or writes storage -->
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <!-- OT3-690: the shared Morrowind theme (OT3-689): its colours, OpenMW's OFL fonts and the window,
@@ -223,7 +224,7 @@
  //    Sign-in comes back to "/" too (auth/routes.ts resolveReturn), so a returning ticket is
  //    passed on to /join and an error to the sign-in page (/play), which owns the one error map.
  //    The exception is a sign-in the player started from the Morrowind card: that ticket stays
- //    here and unlocks the hosted copy (the "omw.chooser.intent" marker says so).
+ //    here and unlocks the hosted copy (the "opentes3.chooser.intent" marker says so).
  //  - THE DOOR (/join): the front door signs a player in and hands the ticket here: the
  //    username, character and world steps, nothing else. Nothing to continue without a ticket,
  //    an error or a session to return to: back to the door.
@@ -232,10 +233,10 @@
  if (window.__omwChooserMode) {
    (function(){
      var h = location.hash || '', sp = false;
-     try { sp = sessionStorage.getItem('omw.chooser.intent') === 'sp'; } catch(e){}
-     if (/[#&]mperror=/.test(h)) { try { sessionStorage.removeItem('omw.chooser.intent'); } catch(e){} location.replace('/play' + h); }
+     try { sp = sessionStorage.getItem('opentes3.chooser.intent') === 'sp'; } catch(e){}
+     if (/[#&]mperror=/.test(h)) { try { sessionStorage.removeItem('opentes3.chooser.intent'); } catch(e){} location.replace('/play' + h); }
      else if (/[#&]mpticket=/.test(h) && !sp) {
-       try { localStorage.setItem('omwmp:returning', '1'); } catch(e){}
+       try { localStorage.setItem('opentes3:returning', '1'); } catch(e){}
        location.replace('/join' + h);
      }
    })();
@@ -494,7 +495,7 @@
  // migrates any session an older build already wrote, with no eviction step.
  function mpSession(){
    let s = null;
-   try { s = JSON.parse(sessionStorage.getItem('omw-mp-session') || 'null'); } catch(e){}
+   try { s = JSON.parse(sessionStorage.getItem('opentes3-mp-session') || 'null'); } catch(e){}
    if (!s) return null;
    s.gwUrl = mpServerUrl();
    s.gwHttp = httpBaseOf(s.gwUrl);
@@ -773,7 +774,7 @@
      else ticket = (r.ok && (await r.json()).ticket) || ticket;
    } catch(e){}
    if (!ticket){
-     try { sessionStorage.removeItem('omw-mp-session'); } catch(_){}
+     try { sessionStorage.removeItem('opentes3-mp-session'); } catch(_){}
      launcherError('Session expired', 'Please sign in again to keep playing.'); return;
    }
    const frag = (hosted ? '#mwdata=1&mphome=' : '#mphome=') + encodeURIComponent(worldWs)
@@ -838,7 +839,7 @@
    // token is the SSO proof; /auth/ticket mints fresh boot tickets from it. sessionStorage =
    // this tab only, gone when the tab closes.
    // Deliberately NOT storing gwHttp/gwUrl — see mpSession(). They are derived on read.
-   try { sessionStorage.setItem('omw-mp-session', JSON.stringify({ account, lockerToken })); } catch(e){}
+   try { sessionStorage.setItem('opentes3-mp-session', JSON.stringify({ account, lockerToken })); } catch(e){}
    // First-login onboarding: pick a public username (and a contact email if we have none) BEFORE
    // entering any world, so a new player is never shown by their real name. Skipped once set.
    try {
@@ -852,12 +853,12 @@
      // id, directory or join link is ever built from the account's real name.
      if (st && st.username) {
        try {
-         const cur = JSON.parse(sessionStorage.getItem('omw-mp-session') || '{}');
+         const cur = JSON.parse(sessionStorage.getItem('opentes3-mp-session') || '{}');
          cur.username = st.username;
          // Never write an address back: a read-modify-write would re-persist the stale
          // gwHttp/gwUrl of a session an older build wrote, undoing the migration.
          delete cur.gwHttp; delete cur.gwUrl;
-         sessionStorage.setItem('omw-mp-session', JSON.stringify(cur));
+         sessionStorage.setItem('opentes3-mp-session', JSON.stringify(cur));
        } catch(e){}
      }
    } catch(e){ /* if the check fails, proceed; the in-game gate is the backstop */ }
@@ -869,7 +870,7 @@
    if (!chosenChar) return leaveDoor(); // backed out
    // Everyone boots into the one world; a new character runs chargen there (mpnew=1).
    let username = '';
-   try { username = (JSON.parse(sessionStorage.getItem('omw-mp-session') || '{}')).username || ''; } catch(e){}
+   try { username = (JSON.parse(sessionStorage.getItem('opentes3-mp-session') || '{}')).username || ''; } catch(e){}
    await bootGame({ gwHttp, gwUrl, account, lockerToken, username }, decodeURIComponent(tk[1]), chosenChar);
  })();
 </script>
@@ -879,7 +880,7 @@
  // THE CHOOSER'S DECISIONS, as plain functions (OT3-293), so server/test/chooser.test.ts can run
  // them without a browser. No DOM in here.
  window.OmwChooser = (function(){
-   var LAST = 'omw.chooser.last';
+   var LAST = 'opentes3.chooser.last';
    // Single-player boot URLs. NONE carries mp=, mphome= or mpticket=: index.html is multiplayer
    // only when the fragment or query names a world. Every one carries a query, which keeps the
    // game page's "nobody chose anything" gate (bare /index.html -> /) out of the way.
@@ -951,7 +952,7 @@
    const C = window.OmwChooser, $ = (id) => document.getElementById(id);
    const chooser = $('chooser'), step = $('sp-source');
    let worldsRes = null, verified = false;
-   function session(){ let s = null; try { s = JSON.parse(sessionStorage.getItem('omw-mp-session') || 'null'); } catch(e){} return s; }
+   function session(){ let s = null; try { s = JSON.parse(sessionStorage.getItem('opentes3-mp-session') || 'null'); } catch(e){} return s; }
 
    // A sign-in started from the Morrowind card came back with a ticket: keep the session (the
    // same record /join keeps) and stay on the Morrowind step. The ticket itself is not used.
@@ -960,9 +961,9 @@
    if (/[#&]mpticket=/.test(h)) {
      const lk = /[#&]mplocker=([^&]+)/.exec(h), ac = /[#&]mpaccount=([^&]+)/.exec(h);
      try {
-       if (lk) sessionStorage.setItem('omw-mp-session', JSON.stringify({
+       if (lk) sessionStorage.setItem('opentes3-mp-session', JSON.stringify({
          account: ac ? decodeURIComponent(ac[1]) : '', lockerToken: decodeURIComponent(lk[1]) }));
-       sessionStorage.removeItem('omw.chooser.intent');
+       sessionStorage.removeItem('opentes3.chooser.intent');
      } catch(e){}
      history.replaceState(null, '', location.pathname + location.search);
      fromSignIn = true;
@@ -1014,7 +1015,7 @@
      const s = session();
      bootSingle('hosted', { lockerToken: s && s.lockerToken, gwHttp: location.origin });
    });
-   $('src-signin').addEventListener('click', () => { try { sessionStorage.setItem('omw.chooser.intent', 'sp'); } catch(e){} });
+   $('src-signin').addEventListener('click', () => { try { sessionStorage.setItem('opentes3.chooser.intent', 'sp'); } catch(e){} });
 
    // SAFE MODE, OFFERED (OT3-293): a single-player boot that never reached its first frame
    // after the mod list changed. Names what changed and what the engine said; one click plays
@@ -1022,8 +1023,8 @@
    (function safeOffer(){
      const M = window.OmwSpMods;
      if (!M) return;
-     const pending = M.lsGet('omw.sp.boot');
-     const d = M.safeModeDecision(pending, pending ? M.lsGet('omw.sp.good.' + pending.source) : null);
+     const pending = M.lsGet('opentes3.sp.boot');
+     const d = M.safeModeDecision(pending, pending ? M.lsGet('opentes3.sp.good.' + pending.source) : null);
      if (!d.offer) return;
      const parts = [];
      if (d.added.length) parts.push('Added or changed since the last game that started: ' + d.added.join(', ') + '.');
@@ -1034,10 +1035,10 @@
      $('ch-safe').hidden = false;
      $('ch-safe-go').addEventListener('click', () => {
        $('sp-safe').checked = true;
-       if (d.source === 'demo') { M.lsSet('omw.sp.boot', null); bootSingle('demo'); return; }
+       if (d.source === 'demo') { M.lsSet('opentes3.sp.boot', null); bootSingle('demo'); return; }
        showSource();
      });
-     $('ch-safe-no').addEventListener('click', () => { M.lsSet('omw.sp.boot', null); $('ch-safe').hidden = true; });
+     $('ch-safe-no').addEventListener('click', () => { M.lsSet('opentes3.sp.boot', null); $('ch-safe').hidden = true; });
    })();
 
    // First paint: the deep link, a sign-in for the Morrowind card, or the two cards.
@@ -1198,7 +1199,7 @@
    };
    window.__omwSaveBadge = function(v, nm){
      if (!ctx) return;
-     const e = (M.lsGet('omw.sp.saveProfiles.' + v.source) || {})[v.key];
+     const e = (M.lsGet('opentes3.sp.saveProfiles.' + v.source) || {})[v.key];
      if (e && e.profileName) nm.querySelector('.sv-meta').textContent += ' · ' + e.profileName;
      const mm = M.saveMismatch(e, ctx.content, ctx.st.profiles);
      if (!mm) return;

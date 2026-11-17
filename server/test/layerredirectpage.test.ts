@@ -26,7 +26,7 @@ function follow(pageUrl: string, target: string, history: number[] = []): { rebo
   const rebooted: string[] = [];
   const log: string[] = [];
   const ticks: (() => void)[] = [];
-  const store = new Map<string, string>([['omw-layer-redirects', JSON.stringify(history)]]);
+  const store = new Map<string, string>([['opentes3-layer-redirects', JSON.stringify(history)]]);
   const window = { omw: { state: { layerRedirect: `${Date.now()}|${target}` } } };
   vm.runInNewContext(html.slice(from, to + 5), {
     window, URL, JSON, Date, String, Promise,

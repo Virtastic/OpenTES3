@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><!-- Copyright (C) 2025-2026 Virtastic - https://virtastic.app | SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3 --><meta charset="utf-8"><title>Morrowind</title><script>
+<!doctype html><html lang="en"><head><!-- Copyright (C) 2025-2026 Virtastic - https://virtastic.app | SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3 --><meta charset="utf-8"><title>Morrowind</title><script src="storagealias.js"></script><!-- OT3-713: before any script that reads or writes storage --><script>
 // THE PAGE<->GAME BRIDGE, defined before any other script so nothing has to guard against it
 // being absent: the overlays, the cell-load watch and the error modal all read it.
 // THE PAGE<->GAME BRIDGE. window.omw.state is what Lua mirrors (mp.set); the page
@@ -33,8 +33,13 @@ window.omw = (function(){
   function on(name, fn){ (listeners[name] = listeners[name] || []).push(fn); }
   return { state: state, queue: queue, send: send, emit: emit, on: on, pending: pending };
 })();
+// OT3-713 (rename phase 2): window.opentes3 is the bridge under the project's name. An accessor,
+// not a copy: it IS window.omw, whatever window.omw is at the time (the engine's EM_ASM writes
+// w.omw.state, and every harness scenario reads window.omw, which stays as it is).
+try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable: true,
+  get: function(){ return window.omw; }, set: function(v){ window.omw = v; } }); } catch (e) { window.opentes3 = window.omw; }
 </script>
-<script>/* Lock the tab title: the engine calls SDL_SetWindowTitle (document.title=...) on boot; shadow the property so those writes are ignored. OT3-293: the tab names the game that is running, "Morrowind Online" for a multiplayer boot (mp= in the fragment or query, or an F5 whose fragment sessionStorage still holds) and "Morrowind" for single player. The only writer is window.__omwBadge(n): an unread count prefix "(n) " for the alt-tabbed player (backlog 350); 0 clears it. */(function(){var LOCK="Morrowind";try{var q=location.search||"",h=location.hash||"";if(/(^|[#&?])mp=/.test(h)||/[?&]mp=/.test(q)||(!h&&(q===""||q==="?")&&sessionStorage.getItem("omwmp:bootfrag")))LOCK="Morrowind Online";}catch(e){}var badge=0;function paint(){var t=document.getElementsByTagName("title")[0];if(t)t.textContent=(badge>0?"("+badge+") ":"")+LOCK;}try{Object.defineProperty(document,"title",{configurable:true,get:function(){return LOCK},set:function(){}});}catch(e){}try{paint();}catch(e){}window.__omwBadge=function(n){badge=n>0?n:0;try{paint();}catch(e){}};})();</script>
+<script>/* Lock the tab title: the engine calls SDL_SetWindowTitle (document.title=...) on boot; shadow the property so those writes are ignored. OT3-293: the tab names the game that is running, "Morrowind Online" for a multiplayer boot (mp= in the fragment or query, or an F5 whose fragment sessionStorage still holds) and "Morrowind" for single player. The only writer is window.__omwBadge(n): an unread count prefix "(n) " for the alt-tabbed player (backlog 350); 0 clears it. */(function(){var LOCK="Morrowind";try{var q=location.search||"",h=location.hash||"";if(/(^|[#&?])mp=/.test(h)||/[?&]mp=/.test(q)||(!h&&(q===""||q==="?")&&sessionStorage.getItem("opentes3:bootfrag")))LOCK="Morrowind Online";}catch(e){}var badge=0;function paint(){var t=document.getElementsByTagName("title")[0];if(t)t.textContent=(badge>0?"("+badge+") ":"")+LOCK;}try{Object.defineProperty(document,"title",{configurable:true,get:function(){return LOCK},set:function(){}});}catch(e){}try{paint();}catch(e){}window.__omwBadge=function(n){badge=n>0?n:0;try{paint();}catch(e){}};})();</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <!-- No SEO here (CL10): every v2 server is a self-deployment on its operator's own domain, so
      the v1 canonical/OG tags that named one host are gone. A crawler cannot run the engine. -->
@@ -1068,8 +1073,8 @@ window.omw = (function(){
    function warmOpt(){
      var m = /[?&]warm=([^&]*)/.exec(location.search);
      try {
-       if (m) { var v = decodeURIComponent(m[1]); localStorage.setItem('omw_warm', v); return v; }
-       return localStorage.getItem('omw_warm') || '';
+       if (m) { var v = decodeURIComponent(m[1]); localStorage.setItem('opentes3_warm', v); return v; }
+       return localStorage.getItem('opentes3_warm') || '';
      } catch (e) { return m ? decodeURIComponent(m[1]) : ''; }
    }
    function E(){
@@ -1360,7 +1365,7 @@ window.omw = (function(){
  // launcher check runs, so a reload rejoins the same world in the same role.
  try {
    if (!location.hash && (location.search === '' || location.search === '?')) {
-     var savedFrag = sessionStorage.getItem('omwmp:bootfrag');
+     var savedFrag = sessionStorage.getItem('opentes3:bootfrag');
      if (savedFrag) {
        history.replaceState(null, '', location.pathname + location.search + '#' + savedFrag);
        // ...BUT ONLY IF THAT CHARACTER STILL EXISTS. A tab left open on a character that was
@@ -1379,7 +1384,7 @@ window.omw = (function(){
            .then(function(d){
              if (!d || !Array.isArray(d.characters)) return;
              if (d.characters.some(function(c){ return c && c.id === savedChar; })) return;
-             try { sessionStorage.removeItem('omwmp:bootfrag'); } catch (e) {}
+             try { sessionStorage.removeItem('opentes3:bootfrag'); } catch (e) {}
              window.__omwAllowLeave = true;
              location.replace('/join#characters');
            }).catch(function(){});
@@ -1653,19 +1658,19 @@ window.omw = (function(){
  /*RENDERER_BOOT*/
  (function(){
    var store = function(op, k, v){ try { return op === 'get' ? localStorage.getItem(k) : op === 'set' ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch (e) { return null; } };
-   var lostCount = function(){ try { return Number(sessionStorage.getItem('omw.gpuLost')) || 0; } catch (e) { return 0; } };
+   var lostCount = function(){ try { return Number(sessionStorage.getItem('opentes3.gpuLost')) || 0; } catch (e) { return 0; } };
    window.__omwRendererTelemetry = function(){ return omwRendererTelemetry(window.__omwRenderer); };
    // The settings switch (WG16): 'webgpu', 'webgl2', or null for the browser's default. Persists
    // and reloads, because the renderer is fixed for the life of the engine.
    window.omwSetRenderer = function(r){
-     if (r === 'webgpu' || r === 'webgl2') store('set', 'omw.renderer', r); else store('del', 'omw.renderer');
-     try { sessionStorage.removeItem('omw.gpuLost'); } catch (e) {}
+     if (r === 'webgpu' || r === 'webgl2') store('set', 'opentes3.renderer', r); else store('del', 'opentes3.renderer');
+     try { sessionStorage.removeItem('opentes3.gpuLost'); } catch (e) {}
      location.reload();
    };
    // Called by the engine loader with the versioned engine dir. Returns the decision directly
    // for a WebGL2 boot (the default: nothing awaited, nothing probed) or a Promise of it.
    window.omwSelectRenderer = function(){
-     var req = omwRendererRequest(location.search, store('get', 'omw.renderer'), OMW_RENDERER_POLICY, omwBrowserFamily(navigator.userAgent));
+     var req = omwRendererRequest(location.search, store('get', 'opentes3.renderer'), OMW_RENDERER_POLICY, omwBrowserFamily(navigator.userAgent));
      var finish = function(dec, probe){
        dec.adapter = probe && probe.adapter ? omwAdapterName(probe.adapter) : '';
        dec.lost = lostCount();
@@ -1711,7 +1716,7 @@ window.omw = (function(){
    // sends the reload to WebGL2. The words 'context lost' are what smoke.mjs watches for.
    window.omwWebGpuDeviceLost = function(reason, message){
      var n = lostCount() + 1;
-     try { sessionStorage.setItem('omw.gpuLost', String(n)); } catch (e) {}
+     try { sessionStorage.setItem('opentes3.gpuLost', String(n)); } catch (e) {}
      if (window.__omwRenderer) window.__omwRenderer.lost = n;
      try { if (window.__omwSync) window.__omwSync(); } catch (ex) {}
      append('[gpu] device lost (WebGPU context lost) reason=' + reason + ' n=' + n + ' ' + String(message || '').slice(0, 200), 'err');
@@ -1805,8 +1810,8 @@ window.omw = (function(){
    var ss = 1;
    try {
      if (window.__superSample) ss = window.__superSample;
-     else if (_ssm) { ss = parseFloat(_ssm[1]); localStorage.setItem('omw_ss', String(ss)); }
-     else { ss = parseFloat(localStorage.getItem('omw_ss')) || 1; }
+     else if (_ssm) { ss = parseFloat(_ssm[1]); localStorage.setItem('opentes3_ss', String(ss)); }
+     else { ss = parseFloat(localStorage.getItem('opentes3_ss')) || 1; }
    } catch (e) { ss = _ssm ? parseFloat(_ssm[1]) : 1; }
    ss = Math.max(1, Math.min(2, ss));
    window.__baseScale = scale;   // budget-capped scale BEFORE SSAA (basis for the live SSAA resize)
@@ -1881,7 +1886,7 @@ window.omw = (function(){
    // GPU absorbs the 4x fragments). Persisted to localStorage so it sticks across reloads. ---
    window.__omwSetSSAA = function(factor){
      factor = Math.max(1, Math.min(2, +factor || 1));
-     try { localStorage.setItem('omw_ss', String(factor)); } catch(e){}
+     try { localStorage.setItem('opentes3_ss', String(factor)); } catch(e){}
      // Recompute the buffer from scratch each call (display size × budget-capped base × factor), then
      // apply the SAME memory-safety ceiling as boot, so the live path can never OOM either and there's
      // no drift from repeated relative rescales.
@@ -2104,7 +2109,7 @@ window.omw = (function(){
    } catch(e){}
  };
  window.__omwMark('scriptStart');
- try { window.__omwSwitchAt = Number(sessionStorage.getItem('omwmp:switchAt') || 0); sessionStorage.removeItem('omwmp:switchAt'); } catch(e){}
+ try { window.__omwSwitchAt = Number(sessionStorage.getItem('opentes3:switchAt') || 0); sessionStorage.removeItem('opentes3:switchAt'); } catch(e){}
 
  window.__omwSyncing = false;
  window.__omwSyncAgain = false;
@@ -2269,12 +2274,12 @@ window.omw = (function(){
        // OT3-322 (M4) SCRUB: BEGIN
        // A SINGLE-PLAYER BOOT CARRIES NO ONLINE CREDENTIAL. Single player and online share this
        // origin, and every Lua script (a single-player mod included) gets the openmw.mp package,
-       // whose getResumeToken() reads sessionStorage 'omwmp:resume'. An earlier online session in
-       // this tab left that token (and 'omwmp:bootfrag', which holds the locker Bearer token) for
+       // whose getResumeToken() reads sessionStorage 'opentes3:resume'. An earlier online session in
+       // this tab left that token (and 'opentes3:bootfrag', which holds the locker Bearer token) for
        // any mod to read. Removed here, in preRun: before main(), so before any Lua can run.
        // The other online values (OPENMW_MP_PASS / OPENMW_MP_TICKET, read by mp.getPassword /
        // mp.getLoginTicket) are ENV entries this page sets only on an online boot (below).
-       // NOT removed: the launcher's sign-in ('omw-mp-session', with its locker token) -- no
+       // NOT removed: the launcher's sign-in ('opentes3-mp-session', with its locker token) -- no
        // binding reads it, and removing it would sign the player out of the launcher.
        window.__omwScrubOnline = function(ss, ls){
          var gone = [];
@@ -2282,7 +2287,7 @@ window.omw = (function(){
            if (!st) return;
            try {
              var keys = [];
-             for (var i = 0; i < st.length; i++) { var k = st.key(i); if (k && /^omwmp:(resume|bootfrag|chatlog|switchAt)$/.test(k)) keys.push(k); }
+             for (var i = 0; i < st.length; i++) { var k = st.key(i); if (k && /^(opentes3|omwmp):(resume|bootfrag|chatlog|switchAt)$/.test(k)) keys.push(k); }
              keys.forEach(function(k){ st.removeItem(k); gone.push(k); });
            } catch (e) {}
          });
@@ -2423,7 +2428,7 @@ window.omw = (function(){
                  // makes the first join fail ("resume token expired or unknown") and then
                  // dead-ends at the disabled password path ("wrong server password"). Drop it
                  // so the ticket is used. The old localStorage key is cleared for one release.
-                 try { sessionStorage.removeItem('omwmp:resume'); localStorage.removeItem('omwmp:resume'); } catch(e){}
+                 try { sessionStorage.removeItem('opentes3:resume'); localStorage.removeItem('opentes3:resume'); } catch(e){}
                }
                var lok = /[#&]mplocker=([^&]+)/.exec(h);
                if (lok) window.__omwLockerToken = decodeURIComponent(lok[1]); // Bearer for /locker/*
@@ -2467,7 +2472,7 @@ window.omw = (function(){
                  // engine reported chargenstate -1 on frame 1, ChargenComplete was accepted
                  // and the slot was a template forever (backlog 405).
                  try {
-                   sessionStorage.setItem('omwmp:bootfrag', window.__omwBootFrag.split('&')
+                   sessionStorage.setItem('opentes3:bootfrag', window.__omwBootFrag.split('&')
                      .filter(function(kv){ return !/^(mpticket|mpclosed|mpclosedby|mperror)=/.test(kv); }).join('&'));
                  } catch (e) {}
                  history.replaceState(null, '', location.pathname + location.search);
@@ -2532,7 +2537,7 @@ window.omw = (function(){
              // once per tab (sessionStorage), before the modal ever shows; the modal keeps a
              // Reload button for the second time round.
              var BAD_CONTENT_REMEDY = 'The world’s mod list changed since this page loaded — reload to fetch it.';
-             var BAD_CONTENT_RELOADED = 'omw-badcontent-reloaded';
+             var BAD_CONTENT_RELOADED = 'opentes3-badcontent-reloaded';
              function mpErrorModal(title, msg, opts){
                killEngine(); // top-level: stop the WASM render loop + audio so it stops eating CPU
                if (document.getElementById('mp-error-modal') || document.getElementById('omw-fatal')) return;
@@ -2549,7 +2554,7 @@ window.omw = (function(){
                var btn = document.createElement('button');
                // The session is usually still good (a kick, a duplicate login, an expired
                // boot ticket): take them back to their characters, not through SSO again.
-               var signedIn = false; try { signedIn = !!sessionStorage.getItem('omw-mp-session'); } catch(e){}
+               var signedIn = false; try { signedIn = !!sessionStorage.getItem('opentes3-mp-session'); } catch(e){}
                btn.textContent = signedIn ? 'Back to your characters' : 'Go back to sign in';
                btn.className = 'mw-button mw-button-primary mw-button-large';
                // ON PURPOSE: tell the world before going (see net.lua switchTo), so the player
@@ -2999,7 +3004,7 @@ window.omw = (function(){
          // the first sync that finds a save asks the browser to keep this site's storage, once,
          // and says what it answered (a non-persistent store can be evicted under pressure).
          var __spSync0 = window.__omwSyncfs, __spAsked = false;
-         try { __spAsked = !!localStorage.getItem('omw.sp.persistAsked'); } catch(e){}
+         try { __spAsked = !!localStorage.getItem('opentes3.sp.persistAsked'); } catch(e){}
          window.__omwSyncfs = function(){
            __spSync0.apply(this, arguments);
            __spTrackSaves(false);
@@ -3011,7 +3016,7 @@ window.omw = (function(){
              if (!any) return;
            } catch(e){ return; }
            __spAsked = true;
-           try { localStorage.setItem('omw.sp.persistAsked', '1'); } catch(e){}
+           try { localStorage.setItem('opentes3.sp.persistAsked', '1'); } catch(e){}
            window.OmwSpSaves.askPersist().then(function(r){
              append('[sp] durable storage ' + (r.persisted ? 'granted' : 'not granted'));
              if (!r.persisted && r.warnOnce) __spToast('Your saves are kept in this browser, which may clear them when space runs low. Export them from the front page to keep a copy.');
@@ -3068,7 +3073,7 @@ window.omw = (function(){
            var mine = new Set(); M.playerMods.forEach(function(m){ m.plugins.forEach(function(p){ if (p.enabled) mine.add(p.file.toLowerCase()); }); });
            rec.content = M.safe ? [] : rec.content.filter(function(f){ return mine.has(f.toLowerCase()); });
            window.__omwSpBoot = rec;
-           S.lsSet('omw.sp.boot', rec);
+           S.lsSet('opentes3.sp.boot', rec);
            if (r.stack.content.length || r.stack.groundcover.length || r.stack.dataDirs.length)
              append('[sp-mods] ' + (M.profile ? '"' + M.profile.name + '": ' : '') + (names.length ? names.join(', ') : 'no mods')
                + ' -> ' + r.stack.content.concat(r.stack.groundcover.map(function(g){ return g + ' (groundcover)'; })).join(', '));
@@ -3083,7 +3088,7 @@ window.omw = (function(){
          window.__omwShipLog = function(t, cls){
            if (cls === 'err' && window.__omwSpBoot && !window.__omwSpBoot.good && /error|fail|missing|abort|exception|cannot|unable/i.test(t)) {
              errs.push(String(t).slice(0, 300)); if (errs.length > 4) errs.shift();
-             window.__omwSpBoot.error = errs.join('\n'); window.OmwSpMods.lsSet('omw.sp.boot', window.__omwSpBoot);
+             window.__omwSpBoot.error = errs.join('\n'); window.OmwSpMods.lsSet('opentes3.sp.boot', window.__omwSpBoot);
            }
            if (prevShip) return prevShip.apply(this, arguments);
          };
@@ -3093,9 +3098,9 @@ window.omw = (function(){
            var rec = window.__omwSpBoot;
            if (!rec) return;
            rec.good = true; delete rec.error;
-           if (!rec.safe) window.OmwSpMods.lsSet('omw.sp.good.' + rec.source, rec);   // safe mode proves nothing about the mods
-           window.OmwSpMods.lsSet('omw.sp.boot', null);
-           window.OmwSpMods.lsSet('omw.sp.modsChanged', null);
+           if (!rec.safe) window.OmwSpMods.lsSet('opentes3.sp.good.' + rec.source, rec);   // safe mode proves nothing about the mods
+           window.OmwSpMods.lsSet('opentes3.sp.boot', null);
+           window.OmwSpMods.lsSet('opentes3.sp.modsChanged', null);
            __spTrackSaves(true);
          }, 1000);
        })();
@@ -3111,7 +3116,7 @@ window.omw = (function(){
              if (d === '.' || d === '..') return;
              try { FS.readdir(sv + '/' + d).forEach(function(f){ if (/\.omwsave$/i.test(f)) keys.push(sv + '/' + d + '/' + f); }); } catch(e){}
            });
-           var k = 'omw.sp.saveProfiles.' + rec.source, map = window.OmwSpMods.lsGet(k) || {};
+           var k = 'opentes3.sp.saveProfiles.' + rec.source, map = window.OmwSpMods.lsGet(k) || {};
            var r = window.OmwSpMods.recordSaves(map, keys, atBoot && !window.OmwSpMods.lsGet(k)
              ? { profile: null, profileName: '', hash: '', content: null, at: Date.now() }
              : { profile: rec.profile, profileName: rec.profileName, hash: rec.hash, content: rec.content, at: Date.now(), prune: true });
@@ -4125,7 +4130,7 @@ window.omw = (function(){
              .filter(function(kv){ return kv && !/^(mpticket|mpclosed|mpclosedby|mperror|mwdata|mplocker)=/.test(kv); });
            hf.push('mplocker=' + encodeURIComponent(TOKEN), 'mwdata=1');
            hf = hf.join('&');
-           try { if (sessionStorage.getItem('omwmp:bootfrag') !== null) sessionStorage.setItem('omwmp:bootfrag', hf); } catch(e){}
+           try { if (sessionStorage.getItem('opentes3:bootfrag') !== null) sessionStorage.setItem('opentes3:bootfrag', hf); } catch(e){}
            append('[locker] Morrowind ownership verified, loading the game from the server.');
            window.__omwAllowLeave = true;
            history.replaceState(null, '', location.pathname + location.search + '#' + hf);
@@ -4746,7 +4751,7 @@ window.omw = (function(){
    // game ended). Wait a moment and try again, twice at most; past that it is a real shortage.
    if (/WebAssembly\.Memory\(\): could not allocate memory|Out of memory/i.test(String(e.message))
        && !(window.Module && window.Module.__omwRunning !== undefined)) {
-     var MKEY = 'omw-mem-retries', now = Date.now(), tries = [];
+     var MKEY = 'opentes3-mem-retries', now = Date.now(), tries = [];
      try { tries = JSON.parse(sessionStorage.getItem(MKEY) || '[]').filter(function(t){ return now - t < 120000; }); } catch (x) {}
      if (tries.length < 2) {
        tries.push(now);
@@ -4800,7 +4805,7 @@ window.omw = (function(){
    // (the files already in the cache are not fetched again), then say it.
    else if (/^network error$|Failed to fetch|Load failed|NetworkError/i.test(String(e.reason && e.reason.message || e.reason))
        && !(window.Module && window.Module.__omwRunning !== undefined)) {
-     var NKEY = 'omw-net-retry', last = 0;
+     var NKEY = 'opentes3-net-retry', last = 0;
      try { last = Number(sessionStorage.getItem(NKEY) || 0); } catch (x) {}
      if (Date.now() - last > 120000) {
        try { sessionStorage.setItem(NKEY, String(Date.now())); } catch (x) {}
@@ -5422,7 +5427,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     }
     // Nothing names a destination any more (no world switching, OT3-298): the callers are the
     // character switch and the SSO rescue, both into the one world.
-    try { sessionStorage.setItem('omwmp:switchAt', String(Date.now())); } catch (e) {}
+    try { sessionStorage.setItem('opentes3:switchAt', String(Date.now())); } catch (e) {}
     window.__omwLoading.show('Changing world', 'Getting you a seat…');
     // A SEAT MINTED AHEAD. Opening the social panel asks for a ticket in the background
     // (__omwPremintTicket below), so the click that follows does not wait a round trip for it.
@@ -5573,7 +5578,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     window.__omwAllowLeave = true;
     // OT3-322 (M4): a deliberate exit ends the session (the server parks no resume ticket for it),
     // so its token leaves this tab with it -- a single-player boot here next must find none.
-    try { sessionStorage.removeItem('omwmp:bootfrag'); sessionStorage.removeItem('omwmp:chatlog'); sessionStorage.removeItem('omwmp:resume'); localStorage.removeItem('omwmp:resume'); } catch (e) {}
+    try { sessionStorage.removeItem('opentes3:bootfrag'); sessionStorage.removeItem('opentes3:chatlog'); sessionStorage.removeItem('opentes3:resume'); localStorage.removeItem('opentes3:resume'); } catch (e) {}
     var go = function(){
       try { if (window.Module) Module.__omwRunning = false; } catch (e) {}
       location.href = dest || '/join#characters';
@@ -5634,7 +5639,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
         try { console.warn('[mp] layer redirect to ' + target + ' refused: this page is ' + location.host); } catch (e) {}
         return;
       }
-      var RKEY = 'omw-layer-redirects';
+      var RKEY = 'opentes3-layer-redirects';
       var now = Date.now(), hist = [];
       try { hist = JSON.parse(sessionStorage.getItem(RKEY) || '[]').filter(function(t){ return now - t < 120000; }); } catch (e) {}
       if (hist.length >= 3) {
@@ -5670,7 +5675,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       var target = want.split('|')[1] || '';
       var why = want.split('|')[2] || 'auth dead-end';
       if (!target) { mpLog('[mp] auth rescue asked with no target — ignoring', 'err'); return; }
-      var RKEY = 'omw-sso-rescues';
+      var RKEY = 'opentes3-sso-rescues';
       var now = Date.now(), hist = [];
       try { hist = JSON.parse(sessionStorage.getItem(RKEY) || '[]').filter(function(t){ return now - t < 600000; }); } catch (e) {}
       if (hist.length >= 3) {
@@ -6031,7 +6036,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // led to it. The lines seen so far ride in sessionStorage like omwmp:bootfrag does (this tab
   // only, gone with it), and the feed is those plus whatever the engine has mirrored since.
   var chatPrior = [];
-  try { chatPrior = JSON.parse(sessionStorage.getItem('omwmp:chatlog') || '[]') || []; } catch(e){ chatPrior = []; }
+  try { chatPrior = JSON.parse(sessionStorage.getItem('opentes3:chatlog') || '[]') || []; } catch(e){ chatPrior = []; }
   var lastChatAt = Date.now();
   function chatLines(){
     var all = chatPrior.concat(pj(mpState().chatLog) || []);
@@ -6039,7 +6044,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     return chatReady ? all : all.filter(function(l){ return l && l.channel === 'whisper'; });
   }
   function persistChat(){
-    try { sessionStorage.setItem('omwmp:chatlog', JSON.stringify(chatLines().slice(-CHAT_KEEP))); } catch(e){}
+    try { sessionStorage.setItem('opentes3:chatlog', JSON.stringify(chatLines().slice(-CHAT_KEEP))); } catch(e){}
   }
   setInterval(function(){
     feed.classList.toggle('idle', !chatOpen && Date.now() - lastChatAt > IDLE_FADE_MS);
@@ -6179,14 +6184,14 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // Wrapped in try/catch because storage throws outright in a private window and in some
   // embedded contexts; a preference that cannot be read must not stop the game loading.
   function chatHidden(){
-    try { return localStorage.getItem('omw.chatHidden') === '1'; } catch(e){ return false; }
+    try { return localStorage.getItem('opentes3.chatHidden') === '1'; } catch(e){ return false; }
   }
   // OT3-99: nameplates over other players; on by default, remembered per browser like the chat.
   function platesOn(){
-    try { return localStorage.getItem('omw.plates') !== '0'; } catch(e){ return true; }
+    try { return localStorage.getItem('opentes3.plates') !== '0'; } catch(e){ return true; }
   }
   function setPlates(on){
-    try { localStorage.setItem('omw.plates', on ? '1' : '0'); } catch(e){}
+    try { localStorage.setItem('opentes3.plates', on ? '1' : '0'); } catch(e){}
     cmd('plates:' + (on ? 'on' : 'off'));
   }
   // OT3-296: the party frame and the compass drawn by the game's own GUI instead of this page
@@ -6194,7 +6199,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // nameplates. what = 'party' | 'compass'.
   // OT3-652: 'net', the connection indicator the game draws (scripts/mp/netstatus.lua): ON unless
   // the player hid it, so it has no page twin and no body class.
-  var HUD_KEYS = { party: 'omw.hudParty', compass: 'omw.hudCompass', net: 'omw.hudNet' };
+  var HUD_KEYS = { party: 'opentes3.hudParty', compass: 'opentes3.hudCompass', net: 'opentes3.hudNet' };
   var HUD_DEFAULT_ON = { net: true };
   function hudOn(what){
     try {
@@ -6212,7 +6217,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     applyHud(what, true);
   }
   function setChatHidden(v){
-    try { localStorage.setItem('omw.chatHidden', v ? '1' : '0'); } catch(e){}
+    try { localStorage.setItem('opentes3.chatHidden', v ? '1' : '0'); } catch(e){}
     applyChatVisibility();
   }
   // One place decides whether the chat box is on screen, so the chargen gate and this
@@ -6811,7 +6816,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     { t: 'If you fall', g: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M24 6c-8 0-13 5-13 12 0 4 2 7 4 9v7h18v-7c2-2 4-5 4-9 0-7-5-12-13-12z"/><path d="M19 22h2M27 22h2M21 34v4M27 34v4"/></svg>',
       b: 'Death is not the end. You wake at the nearest temple or shrine with your gear on your own corpse. <b>Rest</b> (<span class="key">T</span>) passes time for you alone: the shared sky and other players are not moved.' },
   ];
-  var tourEl = document.getElementById('omw-tour'), tourIdx = 0, tourDeck = TOURS.unlocked, tourKey = 'omw-mp-tour';
+  var tourEl = document.getElementById('omw-tour'), tourIdx = 0, tourDeck = TOURS.unlocked, tourKey = 'opentes3-mp-tour';
   var tourShown = { intro: false, unlocked: false };
   // Storage unavailable (private mode, blocked) reads as SEEN: a modal that cannot remember
   // being dismissed would reappear on every single boot, which is worse than never showing.
@@ -6820,7 +6825,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // shared across every character meant making a second one silently skipped both. The
   // unsuffixed key is the fallback for a boot with no character id (last-played).
   function tourKeyFor(which){
-    var base = which === 'intro' ? 'omw-mp-intro' : 'omw-mp-tour';
+    var base = which === 'intro' ? 'opentes3-mp-intro' : 'opentes3-mp-tour';
     var id = window.__omwCharId || '';
     return id ? base + ':' + id : base;
   }
@@ -7382,8 +7387,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // ---- part 3: everyone else's view of a downed player ----
   // Revive input mode (Settings): hold (default) or toggle, remembered per browser like the
   // nameplates and re-sent to the engine once the character exists.
-  function dnReviveMode(){ try { return localStorage.getItem('omw.reviveMode') === 'toggle' ? 'toggle' : 'hold'; } catch (e) { return 'hold'; } }
-  function dnSetReviveMode(m){ try { localStorage.setItem('omw.reviveMode', m); } catch (e) {} cmd('revive:' + m); }
+  function dnReviveMode(){ try { return localStorage.getItem('opentes3.reviveMode') === 'toggle' ? 'toggle' : 'hold'; } catch (e) { return 'hold'; } }
+  function dnSetReviveMode(m){ try { localStorage.setItem('opentes3.reviveMode', m); } catch (e) {} cmd('revive:' + m); }
   var dnModeSent = false;
   setInterval(function(){ if (ready && !dnModeSent){ dnModeSent = true; cmd('revive:' + dnReviveMode()); } if (!ready) dnModeSent = false; }, 500);
   // The settings row (called from the Social > Settings tab).
@@ -7582,8 +7587,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   }
   window.__omwSendKey = function(type, name){ if (name === 'Escape') tcKey(type, TC_KEYS.menu); }; // OT3-326
   var tc = { root: document.getElementById('omw-touch'), mode: 'none', stick: null, look: null, held: {}, acc: { x: 0, y: 0 }, last: '' };
-  function tcStored(){ try { return localStorage.getItem('omw.touch'); } catch (x) { return null; } }
-  function tcSetStored(v){ try { localStorage.setItem('omw.touch', v); } catch (x) {} }
+  function tcStored(){ try { return localStorage.getItem('opentes3.touch'); } catch (x) { return null; } }
+  function tcSetStored(v){ try { localStorage.setItem('opentes3.touch', v); } catch (x) {} }
   function tcCoarse(){ try { return !!(window.matchMedia && matchMedia('(pointer: coarse)').matches); } catch (x) { return false; } }
   function tcOn(){ return tcPref(tcStored(), tcCoarse()) === 'on'; }
   // Let go of everything held (a mode change, the tab hidden, the setting turned off).
@@ -7743,8 +7748,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       ready = r;
       // Creation is over: an F5 from here is a returning character, not a new one (405).
       if (ready) try {
-        var bf = sessionStorage.getItem('omwmp:bootfrag');
-        if (bf && /(^|&)mpnew=/.test(bf)) sessionStorage.setItem('omwmp:bootfrag', bf.split('&').filter(function(kv){ return !/^mpnew=/.test(kv); }).join('&'));
+        var bf = sessionStorage.getItem('opentes3:bootfrag');
+        if (bf && /(^|&)mpnew=/.test(bf)) sessionStorage.setItem('opentes3:bootfrag', bf.split('&').filter(function(kv){ return !/^mpnew=/.test(kv); }).join('&'));
       } catch (e) {}
       // ...and in the address bar, where the ownership reboot left it (OT3-688, above).
       if (ready) try { window.__omwDropMpnewFromHash(location, history); } catch (e) {}

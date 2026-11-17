@@ -26,7 +26,7 @@ const view = () => $('#view');
 // ---------------------------------------------------------------------------------------
 // api
 // ---------------------------------------------------------------------------------------
-const TOKEN_KEY = 'omwmp_admin_token';
+const TOKEN_KEY = 'opentes3_admin_token';
 const token = {
   get: () => sessionStorage.getItem(TOKEN_KEY) || '',
   set: (t) => sessionStorage.setItem(TOKEN_KEY, t),
@@ -343,7 +343,7 @@ function seedFromServer() {
 // Answers and position survive a reload. Setup is the longest uninterrupted stretch of
 // typing in the whole product, and losing it to an accidental refresh, or to the restart
 // the server itself may perform, would mean starting the questionnaire again.
-const WIZ_KEY = 'omwmp_wizard';
+const WIZ_KEY = 'opentes3_wizard';
 function loadWizard() {
   try {
     const saved = JSON.parse(sessionStorage.getItem(WIZ_KEY) || 'null');
@@ -570,7 +570,7 @@ function renderWizard() {
  * (there IS a key, just the wrong one) and the operator is stuck on "wrong setup key" with
  * nowhere to type the right one. See the 401 handler in stepOwner.
  */
-const SETUP_KEY_STORE = 'omwmp_setup_key';
+const SETUP_KEY_STORE = 'opentes3_setup_key';
 function readSetupKey() {
   const m = /^#setup=(.+)$/.exec(location.hash);
   if (m) {
@@ -2191,7 +2191,7 @@ function wireSaves(account, box, reload) {
 
 /** Post-onboarding nudges, derived from real state rather than a stored progress flag. */
 function setupChecklist() {
-  if (localStorage.getItem('omwmp_checklist_hidden') === '1') return '';
+  if (localStorage.getItem('opentes3_checklist_hidden') === '1') return '';
   const items = [
     { done: !!state.name, label: 'Create an administrator account' },
     // Owner-only: pointing a viewer at the wizard sent them through every question to a
@@ -2201,7 +2201,7 @@ function setupChecklist() {
     ...(can('owner') ? [{ done: state.setupCompleted === true, label: 'Run the setup wizard' }] : []),
     { done: state.twoFactor === true, label: 'Add two-factor authentication to your account', hash: '#security' },
     // On the multiplayer server too: game data is shared by every game and lives on the platform.
-    { done: localStorage.getItem('omwmp_mods_seen') === '1', label: 'Review the game data and mod list', hash: '#mods' },
+    { done: localStorage.getItem('opentes3_mods_seen') === '1', label: 'Review the game data and mod list', hash: '#mods' },
     // NOTHING USED TO SAY THIS. An operator could finish setup, upload every file, and still
     // have no way for anyone to play, because the player-facing app ships separately and no
     // screen mentioned it. Derived from a live check, so it clears itself once staged.
@@ -2243,7 +2243,7 @@ function setupChecklist() {
 }
 function wireChecklist() {
   const b = $('#hideChecklist');
-  if (b) b.onclick = () => { localStorage.setItem('omwmp_checklist_hidden', '1'); route(); };
+  if (b) b.onclick = () => { localStorage.setItem('opentes3_checklist_hidden', '1'); route(); };
 }
 
 // ---------------------------------------------------------------------------------------
@@ -3035,7 +3035,7 @@ const isBase = (e) => e.file.toLowerCase() === 'morrowind.esm';
  */
 async function pageMods() {
   setTitle('Mod manager', 'Install mods, choose what they overwrite, and switch them off.');
-  localStorage.setItem('omwmp_mods_seen', '1');
+  localStorage.setItem('opentes3_mods_seen', '1');
   const m = await api('/mods');
   const editable = can('owner');
 

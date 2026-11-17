@@ -26,7 +26,7 @@
   var DIR_MODE = 16895, FILE_MODE = 33206;        // 0o40777 / 0o100666, what FS.mkdir/writeFile give
   var SOURCES = ['demo', 'mw'];
   var LEGACY = '/userdata';
-  var MIGRATED_KEY = 'omw.sp.migrated.v1';
+  var MIGRATED_KEY = 'opentes3.sp.migrated.v1';
 
   function sourceOf(search){ return /[?&]nomw\b/.test(String(search || '')) ? 'demo' : 'mw'; }
   function sourceLabel(s){ return s === 'demo' ? 'Free demo' : 'Morrowind'; }
@@ -246,7 +246,7 @@
     return { moved: moved, skipped: false };
   }
   async function seed(source, storage){
-    var ls = storage || (typeof localStorage !== 'undefined' ? localStorage : null), mk = 'omw.sp.seeded.' + source;
+    var ls = storage || (typeof localStorage !== 'undefined' ? localStorage : null), mk = 'opentes3.sp.seeded.' + source;
     try { if (ls && ls.getItem(mk)) return []; } catch (e) {}
     var done = [];
     await withDb(LEGACY, async function(legacyDb){
@@ -448,7 +448,7 @@
     if (r.persisted) return r;
     try { if (navigator.storage.persist) { r.persisted = await navigator.storage.persist(); r.asked = true; } } catch (e) {}
     var warn = false;
-    try { if (!r.persisted && ls && !ls.getItem('omw.sp.persistWarned')) { ls.setItem('omw.sp.persistWarned', '1'); warn = true; } } catch (e) {}
+    try { if (!r.persisted && ls && !ls.getItem('opentes3.sp.persistWarned')) { ls.setItem('opentes3.sp.persistWarned', '1'); warn = true; } } catch (e) {}
     r.warnOnce = warn;
     return r;
   }

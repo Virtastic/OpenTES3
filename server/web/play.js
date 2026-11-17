@@ -116,14 +116,14 @@
   // A returning player who comes through the link redeems it too (the server never asks them).
   let invited = new URLSearchParams(location.search).get('invite') || '';
   try {
-    if (invited) sessionStorage.setItem('omwmp:invite', invited);
-    else invited = sessionStorage.getItem('omwmp:invite') || '';
+    if (invited) sessionStorage.setItem('opentes3:invite', invited);
+    else invited = sessionStorage.getItem('opentes3:invite') || '';
   } catch { /* storage blocked: the query is all there is */ }
   // A REFUSED INVITE IS A STALE ONE, forgotten BEFORE the links are drawn: the refusal lands
   // back here, and re-reading the stored code put the same wrong code on every link (v1 s176).
   if (/[#&]mperror=invite_required(&|$)/.test(location.hash)) {
     invited = '';
-    try { sessionStorage.removeItem('omwmp:invite'); } catch { /* blocked */ }
+    try { sessionStorage.removeItem('opentes3:invite'); } catch { /* blocked */ }
   }
   if (providers.length) {
     // The theme's large buttons, the first (Google, in NICE's order) as the primary one.
@@ -136,7 +136,7 @@
   box.addEventListener('click', (e) => {
     const a = e.target.closest('a.prov');
     if (!a) return;
-    try { sessionStorage.setItem('omwmp:prov', a.href); } catch { /* blocked */ }
+    try { sessionStorage.setItem('opentes3:prov', a.href); } catch { /* blocked */ }
   });
   // The code rides on every provider link as ?invite= (checked server-side, never stored there).
   const carry = (code) => {
@@ -167,7 +167,7 @@
     box.prepend(form);
     const apply = () => {
       const code = String($('#inviteCode').value || '').trim();
-      try { if (code) sessionStorage.setItem('omwmp:invite', code); else sessionStorage.removeItem('omwmp:invite'); } catch { /* blocked */ }
+      try { if (code) sessionStorage.setItem('opentes3:invite', code); else sessionStorage.removeItem('opentes3:invite'); } catch { /* blocked */ }
       carry(code);
     };
     // THE BUTTONS ARE NEVER GREYED (v1 1.7.6 locked returning players out on a new browser).
@@ -196,7 +196,7 @@
    * to a server, written to an access log, or leaked through Referer.
    */
   const enterGame = (res) => {
-    try { localStorage.setItem('omwmp:returning', '1'); } catch { /* blocked */ }
+    try { localStorage.setItem('opentes3:returning', '1'); } catch { /* blocked */ }
     const acct = res.account ? `&mpaccount=${encodeURIComponent(res.account)}` : '';
     // The token always rides along: it is what buys server-side saves, whichever library the
     // game data itself comes from. mwdata=1 is what picks the library.
@@ -239,9 +239,9 @@
     if (code === 'state') {
       let again = '';
       try {
-        const last = Number(sessionStorage.getItem('omwmp:stateRetry') || 0);
-        if (Date.now() - last > 120000) again = sessionStorage.getItem('omwmp:prov') || '';
-        if (again) sessionStorage.setItem('omwmp:stateRetry', String(Date.now()));
+        const last = Number(sessionStorage.getItem('opentes3:stateRetry') || 0);
+        if (Date.now() - last > 120000) again = sessionStorage.getItem('opentes3:prov') || '';
+        if (again) sessionStorage.setItem('opentes3:stateRetry', String(Date.now()));
       } catch { /* blocked: say it instead */ }
       if (again.startsWith(location.origin + '/auth/')) { location.href = again; return; }
     }

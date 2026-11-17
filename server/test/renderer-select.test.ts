@@ -90,8 +90,8 @@ test('decision, log line and telemetry', opts, async () => {
 // The boot glue, run against stubs: what a default boot does, and what an opt-in one does.
 function boot(search: string, opt: { stored?: string | null; gpu?: unknown; lost?: number } = {}) {
   const logs: [string, string | undefined][] = [], overlays: string[] = [];
-  const ls = new Map<string, string>(opt.stored ? [['omw.renderer', opt.stored]] : []);
-  const ss = new Map<string, string>(opt.lost ? [['omw.gpuLost', String(opt.lost)]] : []);
+  const ls = new Map<string, string>(opt.stored ? [['opentes3.renderer', opt.stored]] : []);
+  const ss = new Map<string, string>(opt.lost ? [['opentes3.gpuLost', String(opt.lost)]] : []);
   let gpuAsked = 0, reloaded = 0;
   const main = { width: 640, height: 360, attrs: {} as Record<string, string>, setAttribute(k: string, v: string) { this.attrs[k] = v; } };
   const g: Any = {
@@ -152,15 +152,15 @@ test('device loss: same recovery as a lost WebGL context, the second loss falls 
   const b = boot('?renderer=webgpu', { gpu: gpu(adapter(['texture-compression-bc'])), lost: 1 });
   await b.g.omwSelectRenderer();
   b.g.omwWebGpuDeviceLost(1, 'driver reset');
-  assert.equal(b.ss.get('omw.gpuLost'), '2'); assert.equal(b.reloaded(), 1);
+  assert.equal(b.ss.get('opentes3.gpuLost'), '2'); assert.equal(b.reloaded(), 1);
   assert.deepEqual(b.overlays, ['Graphics context lost']);
   assert.match(b.logs.at(-1)![0], /context lost/, 'smoke.mjs matches /context lost/');
   const again = boot('?renderer=webgpu', { gpu: gpu(adapter(['texture-compression-bc'])), lost: 2 });
   assert.equal((await again.g.omwSelectRenderer()).reason, 'device-lost-repeatedly');
   // the settings switch persists and clears the loss count
   again.g.omwSetRenderer('webgl2');
-  assert.equal(again.ls.get('omw.renderer'), 'webgl2'); assert.equal(again.ss.has('omw.gpuLost'), false);
-  again.g.omwSetRenderer(null); assert.equal(again.ls.has('omw.renderer'), false);
+  assert.equal(again.ls.get('opentes3.renderer'), 'webgl2'); assert.equal(again.ss.has('opentes3.gpuLost'), false);
+  again.g.omwSetRenderer(null); assert.equal(again.ls.has('opentes3.renderer'), false);
 });
 
 test('page wiring: loader waits only for a promise, runtime hook and telemetry are in place', opts, () => {

@@ -74,7 +74,7 @@ test('the multiplayer scrub is still in place', clientOpts, () => {
 test('the F5 fragment keeps mpnew until chargen is done, then drops it', clientOpts, () => {
   // 405: stripping mpnew at stash time turned an F5 mid-creation into a --skip-menu boot whose
   // frame-1 chargenstate -1 was accepted as ChargenComplete -- a template forever.
-  const stash = /sessionStorage\.setItem\('omwmp:bootfrag', window\.__omwBootFrag\.split\('&'\)\r?\n\s*\.filter\(function\(kv\)\{ return !\/\^\(([a-z|]+)\)=\/\.test\(kv\); \}\)/.exec(index);
+  const stash = /sessionStorage\.setItem\('opentes3:bootfrag', window\.__omwBootFrag\.split\('&'\)\r?\n\s*\.filter\(function\(kv\)\{ return !\/\^\(([a-z|]+)\)=\/\.test\(kv\); \}\)/.exec(index);
   assert.ok(stash, 'the bootfrag stash filter moved');
   const dropped = String(stash[1]).split('|');
   assert.ok(!dropped.includes('mpnew'), 'mpnew must survive into the stash');
@@ -118,7 +118,7 @@ test('chargenDone drops mpnew from the address bar too: the ownership reboot lea
     assert.equal(r.calls.length, 0, h);
   }
   // Called where creation ends, after the stash is cleaned, and only then.
-  assert.match(index, /if \(ready\) try \{\s*var bf = sessionStorage\.getItem\('omwmp:bootfrag'\);[\s\S]{0,300}?\} catch \(e\) \{\}\s*(?:\/\/[^\n]*\n\s*)*if \(ready\) try \{ window\.__omwDropMpnewFromHash\(location, history\); \} catch \(e\) \{\}/);
+  assert.match(index, /if \(ready\) try \{\s*var bf = sessionStorage\.getItem\('opentes3:bootfrag'\);[\s\S]{0,300}?\} catch \(e\) \{\}\s*(?:\/\/[^\n]*\n\s*)*if \(ready\) try \{ window\.__omwDropMpnewFromHash\(location, history\); \} catch \(e\) \{\}/);
 });
 
 test('a rescue reboot mid-creation keeps mpnew, a character switch still drops it', clientOpts, () => {
@@ -139,7 +139,7 @@ test('an F5 into a deleted character goes to the character screen, not a dead wo
   assert.ok(block, 'no stale-character check on the restored fragment');
   assert.match(block[0], /fetch\('\/auth\/characters'/);
   assert.match(block[0], /!\/\(\^\|&\)mpnew=\/\.test\(savedFrag\)/, 'a character in creation must be exempt');
-  assert.match(block[0], /sessionStorage\.removeItem\('omwmp:bootfrag'\)/);
+  assert.match(block[0], /sessionStorage\.removeItem\('opentes3:bootfrag'\)/);
 });
 
 test('the launcher no longer emits mpstart and index.html no longer boots with --start', clientOpts, () => {
@@ -300,14 +300,14 @@ test('the invite link pre-fills the code, a typed one rides every provider link,
   assert.match(play, /class="mw-input" id="inviteCode"/, 'the field is a theme input');
   assert.match(play, /auth\.inviteRequired && !invited/, 'asked only on an invite-only server and only without a link');
   // A stale code is forgotten before the links are drawn (v1 s176).
-  assert.ok(play.indexOf("sessionStorage.removeItem('omwmp:invite')") < play.indexOf('const carry'),
+  assert.ok(play.indexOf("sessionStorage.removeItem('opentes3:invite')") < play.indexOf('const carry'),
     'a refused code is dropped before the links are built');
 });
 
 test('the front door: sign-in buttons are never greyed, a lost state cookie retries once, Chromium only', () => {
   assert.doesNotMatch(play, /aria-disabled|classList\.toggle\('off'/, 'returning players are never locked out of the buttons');
-  assert.match(play, /localStorage\.setItem\('omwmp:returning', '1'\)/, 'a sign-in that worked is remembered');
-  assert.match(play, /if \(code === 'state'\) \{[\s\S]*?omwmp:stateRetry[\s\S]*?location\.href = again/, 'state is retried');
+  assert.match(play, /localStorage\.setItem\('opentes3:returning', '1'\)/, 'a sign-in that worked is remembered');
+  assert.match(play, /if \(code === 'state'\) \{[\s\S]*?opentes3:stateRetry[\s\S]*?location\.href = again/, 'state is retried');
   assert.ok(play.indexOf("if (code === 'state')") < play.indexOf('const said = {'), 'retried before it is said');
   assert.match(play, /b\.brand === 'Chromium'/, 'the browser gate names the brand');
 });
@@ -316,12 +316,12 @@ test('a boot that cannot get its memory yet retries, then says so', clientOpts, 
   // prod 2026-10-20: "WebAssembly.Memory(): could not allocate memory" right after the same
   // browser's previous game ended; the boot screen just sat there.
   assert.ok(index.includes('WebAssembly\.Memory\(\): could not allocate memory'), 'the allocation failure is recognised');
-  assert.ok(index.includes("var MKEY = 'omw-mem-retries'"), 'retries are bounded per tab');
+  assert.ok(index.includes("var MKEY = 'opentes3-mem-retries'"), 'retries are bounded per tab');
   assert.ok(index.includes("fatalOverlay('Not enough memory to start the game'"), 'past the retries it says what to do');
 });
 
 test('boot survives a cut download and an early resize, and preloads the most-missed files', clientOpts, () => {
-  assert.ok(index.includes("var NKEY = 'omw-net-retry'"), 'a dropped download reloads once per tab');
+  assert.ok(index.includes("var NKEY = 'opentes3-net-retry'"), 'a dropped download reloads once per tab');
   assert.ok(index.includes("fatalOverlay('The download was interrupted'"), 'then says so');
   assert.match(index, /Module\._omw_set_resolution && Module\.__omwRunning !== undefined\)\)\{\s*window\.__omwResizePending = true/,
     'no resize reaches the engine before its first frame');

@@ -1,5 +1,6 @@
 <!doctype html><html lang="en"><head><!-- Copyright (C) 2025-2026 Virtastic - https://virtastic.app | SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3 --><meta charset="utf-8">
 <title>Mods</title>
+<script src="storagealias.js"></script><!-- OT3-713: before any script that reads or writes storage -->
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <!-- The shared Morrowind-style page theme (play/ui, OT3-689). -->
@@ -178,8 +179,8 @@
    const game = () => $('game-sel').value;
    function live(t){ $('live').textContent = ''; setTimeout(() => { $('live').textContent = t; }, 30); }
    function say(id, t, cls){ $(id).textContent = t; $(id).className = 'note' + (cls ? ' ' + cls : ''); }
-   try { $('game-sel').value = localStorage.getItem('omw.sp.modsGame') || 'goty'; } catch(e){}
-   $('game-sel').addEventListener('change', () => { try { localStorage.setItem('omw.sp.modsGame', game()); } catch(e){} render(); });
+   try { $('game-sel').value = localStorage.getItem('opentes3.sp.modsGame') || 'goty'; } catch(e){}
+   $('game-sel').addEventListener('change', () => { try { localStorage.setItem('opentes3.sp.modsGame', game()); } catch(e){} render(); });
 
    async function save(){ await M.saveProfiles(st.profiles); M.markChanged([]); await reload(); }
    async function reload(){ st = await M.state(modlib); render(); usage(); }
