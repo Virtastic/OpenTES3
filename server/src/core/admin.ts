@@ -72,6 +72,8 @@ const MAX_SCRIPT = 4096;
 const MAX_REPORT_LIST = 50;
 const MAX_CHATLOG_LINES = 40;
 const MAX_CHATLOG_MINUTES = 60 * 24 * 7;
+const MAX_RECORD_ROWS = 200; // OT3-719 /records
+const MAX_RECORD_SHOWN = 200; // characters of a book's text per row
 
 interface AdminCtx {
   roster: Roster;
@@ -599,6 +601,32 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
         .slice(-MAX_CHATLOG_LINES)
         .map((l) => `${l.ts} [${l.channel}] ${l.name}: ${l.text}`)
         .join('\n');
+    },
+  },
+  // OT3-719: the names and texts of the custom records an account made (spells, potions,
+  // enchanted items, books), AS TYPED, newest first; [masked] = other players see the word
+  // filter's copy. A read: no outrank check, as /chatlog.
+  records: {
+    minRank: 1,
+    usage: '/records <account> [count]',
+    help: 'list the names and texts of a player\'s custom spells, potions, items and books (moderator)',
+    async run(ctx, actor, args, rec) {
+      const name = arg(args, 0);
+      if (!name) return usage(rec, '/records <account> [count]');
+      const n = args[1] === undefined ? 30 : Number(args[1]);
+      if (!Number.isInteger(n) || n < 1 || n > MAX_RECORD_ROWS) return rec.no('args', `count must be an integer 1-${MAX_RECORD_ROWS}.`);
+      const t = await resolveTarget(ctx, actor, name, 'account', { outrank: false });
+      if (refused(t)) return rec.miss(name, t);
+      rec.on(t);
+      const rows = ctx.moderation.recordTexts.listFor(t.accountKey!, n);
+      if (rows.length === 0) return `${t.name} has made no named custom records.`;
+      const shown = (s: string, chars: number) => {
+        const one = s.replace(/\s+/g, ' ');
+        return one.length > MAX_RECORD_SHOWN || chars > s.length ? `${one.slice(0, MAX_RECORD_SHOWN)}... (${chars} chars)` : one;
+      };
+      return [`${t.name}: ${rows.length} custom record text(s), newest first`,
+        ...rows.map((r) => `${new Date(r.tsMs).toISOString().slice(0, 16).replace('T', ' ')} ${r.kind} ${r.recordNetId} `
+          + `(${r.name}) ${r.field}: "${shown(r.text, r.chars)}"${r.masked ? ' [masked]' : ''}`)].join('\n');
     },
   },
   mentor: {

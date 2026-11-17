@@ -16,7 +16,7 @@ import type { Player, Roster } from './players';
 import { WorldClock } from './worldtime';
 import { WeatherRegions } from './weather';
 import type { RegionTable } from './regiontable';
-import { serverWhisper } from './chat';
+import { serverWhisper, sanitizeChatText } from './chat';
 import type { CellStore, CellDoc } from '../persist/cellstore';
 import type { PlayerStore } from '../persist/playerstore';
 import { RecordStore, RECORD_KINDS, type RecordKind, type CustomRecord } from '../persist/recordstore';
@@ -176,6 +176,35 @@ interface M7Ctx {
   evictRecords?(target: number): Promise<{ evicted: number; ok: boolean }>;
   /** OT3-581: what magic costs in this content (content-table.json `magic`); absent = unchecked. */
   magicCosts?(): MagicCosts | undefined;
+  /** OT3-719: the public-channel chat filter (chat.ts makeChatFilter); absent = names unfiltered. */
+  textFilter?: (line: string) => string;
+  /** OT3-719: keep a minted record's texts as typed for staff (moderation.db record_texts). */
+  noteRecordTexts?(player: Player, kind: string, recordNetId: string, texts: readonly RecordText[]): void;
+}
+
+/** OT3-719: a player-typed field of a custom record, as typed, and whether others see it masked. */
+export interface RecordText { field: 'name' | 'text'; raw: string; masked: boolean }
+
+// OT3-719: THE TEXT FIELDS OTHER PLAYERS ARE SHOWN. A custom record's name (a spell, a potion, an
+// enchanted item) appears in every inventory, tooltip and spell list it reaches, and a book's
+// text on every screen that opens it: chat by another route. Names lose control and bidi
+// characters (sanitizeChatText, as a chat line does); both go through the public-channel word
+// filter. MASKED, NOT REFUSED: the author's engine has already made the item (and charged for
+// it), so a refusal would lose it -- as the value clamp above, the stored copy is corrected and
+// the author is told. Returns what was typed, field by field, for the moderation log.
+export function screenRecordTexts(data: JsLike, filter?: (line: string) => string): RecordText[] {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return [];
+  const d = data as Record<string, unknown>;
+  const out: RecordText[] = [];
+  for (const field of ['name', 'text'] as const) {
+    const raw = d[field];
+    if (typeof raw !== 'string' || raw === '') continue;
+    const clean = field === 'name' ? sanitizeChatText(raw) : raw;
+    const shown = filter ? filter(clean) : clean;
+    if (shown !== raw) d[field] = shown;
+    out.push({ field, raw, masked: shown !== clean });
+  }
+  return out;
 }
 
 /** OT3-581: the book text one account's custom records may hold in all (an honest player
@@ -444,6 +473,16 @@ export class WorldM7 {
       player.peer.sendEvent('RecordCreateRefused', { tempId, reason: verdict.beyondCaps ? 'beyond caps' : 'invalid field' });
       return;
     }
+    // OT3-719: after the schema (it refuses a non-string name; a mask keeps the length).
+    const texts = screenRecordTexts(jsData, this.ctx.textFilter);
+    const masked = texts.filter((t) => t.masked);
+    if (masked.length > 0) {
+      log('info', 'records.filtered', { from: player.name, account: accountKey, kind, fields: masked.map((t) => t.field).join(',') });
+      const what = masked.map((t) => (t.field === 'name' ? 'name' : 'text')).join(' and ');
+      const shownName = (jsData as { name?: unknown }).name;
+      serverWhisper(player, `The ${what} of your ${kind} matched this server's word filter: other players see it masked`
+        + (typeof shownName === 'string' && masked.some((t) => t.field === 'name') ? ` ("${shownName}").` : '.'));
+    }
     const json = JSON.stringify(jsData);
     this.recordQueue = this.recordQueue
       .then(async () => {
@@ -457,6 +496,8 @@ export class WorldM7 {
           const asker = this.ctx.roster.get(playerId);
           asker?.peer.sendEvent('RecordCreateAck', { tempId, recordNetId: existing.recordNetId });
           if (asker) (asker.knownRecords ??= new Set()).add(existing.recordNetId); // it can build it from its own body
+          // A masked attempt is still evidence, though it minted nothing new.
+          if (masked.length > 0) this.ctx.noteRecordTexts?.(player, kind, existing.recordNetId, texts);
           return;
         }
         if (this.ctx.records.countBy(accountKey) >= MAX_RECORDS_PER_ACCOUNT) {
@@ -482,6 +523,7 @@ export class WorldM7 {
         }
         const record = await this.ctx.records.create(kind as RecordKind, jsData, accountKey);
         log('info', 'records.created', { recordNetId: record.recordNetId, kind, by: accountKey });
+        this.ctx.noteRecordTexts?.(player, kind, record.recordNetId, texts); // OT3-719
         // Ack the creator first (per-connection FIFO maps tempId -> recordNetId before
         // anything referencing the record arrives), then push the single new record to
         // every OTHER in-world client as a one-entry RecordsSync — peers must be able to

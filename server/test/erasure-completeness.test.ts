@@ -14,7 +14,7 @@ import { AccountStore } from '../src/core/accounts';
 import { PlayerStore } from '../src/persist/playerstore';
 import { BanStore } from '../src/persist/banstore';
 import { IdentityStore, LockerSessionStore, LoginTicketStore } from '../src/auth/identities';
-import { ChatLog, ReportStore } from '../src/core/moderation';
+import { ChatLog, ReportStore, RecordTextStore } from '../src/core/moderation';
 import { deleteAccount } from '../src/persist/erase';
 import { Locker } from '../src/data/locker';
 import { SaveStore } from '../src/data/save-routes';
@@ -58,6 +58,11 @@ test('deleting an account leaves no trace in any database', async (t) => {
     reason: 'r',
     context: [],
   });
+
+  // OT3-719: the names and texts of the custom records the account made, as typed.
+  new RecordTextStore(new ReportStore(dir, 14).handle).record([{
+    tsMs: Date.now(), account: 'victim', name: 'Victim', kind: 'spell', recordNetId: 'mp_spell_1', field: 'name', text: 'secret spell', masked: false,
+  }]);
 
   // The locker attestation names the person and is written by the server, so it must go too.
   // Left in place deliberately: the OFFLINE eraser has to reach it. It did not, for as long

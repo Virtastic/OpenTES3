@@ -522,3 +522,26 @@ sends `ForcedGreeting {mine}` live and again with the cell state. The engine has
 Not covered: a bystander's copy still runs the script's other lines. Those are the KarrodBeaten story
 global for a bystander at the same duel stage, and resurrect or StopCombat orders. They are a
 follow-up ticket.
+
+## OT3-719 Player-made record names are masked, not refused (2026-11-17, delegated)
+
+**Decision.** The name of a player-made spell, potion, enchantment or item, and the text of a
+player-made book, go through the public-channel chat filter (`[limits] chatFilterWords`,
+`chatFilterLinks`) at RecordCreate. A match is masked with asterisks in the stored record, which is
+the copy every other player and the sim peer build. The record is not refused. The author is told by
+a server line. A name also loses control and bidi characters, as a chat line does. Every minted
+record's texts are kept as typed in moderation.db (`record_texts`), and staff list an account's with
+`/records <account>` (rank 1, a read, so no outrank check).
+
+**Why.** The author's engine has already made the item and charged for it (spellmaker or enchanter
+gold, potion ingredients). A refusal would leave it on their screen with no server id, so it could
+not be traded, dropped or shown. This is the same reasoning as the value clamp on RecordCreate. The
+masked copy is what others see, so the filter does its job. Party chat and whispers are exempt
+from the chat filter because the people in them chose each other. A record can reach anyone, so it
+is filtered like a public line.
+
+**Implies.** The author's own engine shows the name as typed until their next join, which builds
+from the stored, masked copy. The log keeps the newest 2,000 rows per account, and a book's text is
+cut to 4,096 characters with its full length kept. It is not pruned by age, because an item outlives
+the chat retention. Erasure deletes the account's rows. With an empty word list, only links are
+masked (`chatFilterLinks` defaults to on).

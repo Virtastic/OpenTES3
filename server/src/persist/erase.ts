@@ -255,6 +255,8 @@ export async function deleteAccount(dataDir: string, name: string, record = true
   const key = name.toLowerCase();
   if (record) logErasure(dataDir, key, accountCharIds(dataDir, key));
   const dbErased = eraseModerationDb(dataDir, key);
+  // OT3-719: the names and texts of the custom records the account made (a pre-004 db has none).
+  withDb(join(dataDir, 'moderation.db'), 0, (db) => Number(db.prepare('DELETE FROM record_texts WHERE account = ?').run(key).changes));
   // Order matters: character docs are found VIA the account file, so erase them first.
   const player = erasePlayerDocs(dataDir, key);
   const lockerErased = eraseLockerAndSaves(dataDir, key);

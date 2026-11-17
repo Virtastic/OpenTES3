@@ -778,6 +778,8 @@ globalChatCooldownSec = 10
 # Public chat (say, world, global, novice) masks these words, whole words in any case, with
 # asterisks. Party chat and whispers are never filtered. Links (http://, www., foo.com) are
 # masked too unless chatFilterLinks = false. The moderation log keeps the unmasked line.
+# OT3-719: the names of player-made spells, potions and items and the text of player-made books
+# are filtered the same way when they are created (staff list what was typed with /records).
 chatFilterWords = []
 chatFilterLinks = true
 # HARNESS ONLY. The browser scenarios drive things a real client never sends -- a relayed

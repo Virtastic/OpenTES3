@@ -68,6 +68,26 @@ const MIGRATIONS = [
       )`);
     },
   },
+  {
+    // OT3-719: the names and texts of player-made records (spells, potions, enchanted items,
+    // books), as typed, beside whether the word filter masked what others are shown.
+    name: '004-record-texts',
+    up: (db: DatabaseSync) => {
+      db.exec(`CREATE TABLE record_texts (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        tsMs        INTEGER NOT NULL,
+        account     TEXT NOT NULL,
+        name        TEXT NOT NULL,   -- the character's name at the time
+        kind        TEXT NOT NULL,   -- spell | potion | book | ...
+        recordNetId TEXT NOT NULL,
+        field       TEXT NOT NULL,   -- 'name' | 'text'
+        text        TEXT NOT NULL,   -- as typed, first RECORD_TEXT_LOG_CHARS characters
+        chars       INTEGER NOT NULL, -- the whole length
+        masked      INTEGER NOT NULL  -- 1 when others are shown a filtered copy
+      )`);
+      db.exec('CREATE INDEX record_texts_account ON record_texts (account, id)');
+    },
+  },
 ];
 
 export type ReportStatus = 'open' | 'assigned' | 'closed';
@@ -338,6 +358,59 @@ export class QuarantineStore {
   }
 }
 
+// OT3-719: PLAYER-MADE RECORD TEXTS, for staff. A custom spell, potion, enchanted item or book
+// carries a name (and a book its text) that other players are shown, so it is chat by another
+// route: the word filter masks it at RecordCreate (m7.ts) and the text as typed is kept here,
+// where /records lists an account's. Bounded per account (RECORD_TEXTS_PER_ACCOUNT newest rows;
+// an account mints at most 1,000 records) and per row (a book's text is cut to
+// RECORD_TEXT_LOG_CHARS, its length kept). Not pruned by age: an item outlives the chat retention.
+export const RECORD_TEXT_LOG_CHARS = 4096;
+export const RECORD_TEXTS_PER_ACCOUNT = 2000;
+
+export interface RecordTextRow {
+  tsMs: number;
+  account: string;
+  name: string;
+  kind: string;
+  recordNetId: string;
+  field: 'name' | 'text';
+  text: string;
+  chars: number;
+  masked: boolean;
+}
+
+export class RecordTextStore {
+  constructor(private readonly db: DatabaseSync) {}
+
+  record(rows: readonly Omit<RecordTextRow, 'chars'>[]): void {
+    if (rows.length === 0) return;
+    const ins = this.db.prepare(`INSERT INTO record_texts (tsMs, account, name, kind, recordNetId, field, text, chars, masked)
+                                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    const accounts = new Set<string>();
+    tx(this.db, () => {
+      for (const r of rows) {
+        ins.run(r.tsMs, r.account, r.name, r.kind, r.recordNetId, r.field,
+          r.text.slice(0, RECORD_TEXT_LOG_CHARS), r.text.length, r.masked ? 1 : 0);
+        accounts.add(r.account);
+      }
+      for (const a of accounts) {
+        this.db.prepare(`DELETE FROM record_texts WHERE account = ? AND id <= (
+                           SELECT id FROM record_texts WHERE account = ? ORDER BY id DESC LIMIT 1 OFFSET ?)`)
+          .run(a, a, RECORD_TEXTS_PER_ACCOUNT);
+      }
+    });
+  }
+
+  /** An account's record texts, newest first. */
+  listFor(account: string, limit = 50): RecordTextRow[] {
+    const n = Number.isFinite(limit) ? Math.max(1, Math.min(500, Math.trunc(limit))) : 50;
+    return (this.db.prepare(`SELECT tsMs, account, name, kind, recordNetId, field, text, chars, masked
+                             FROM record_texts WHERE account = ? ORDER BY id DESC LIMIT ?`)
+      .all(account.toLowerCase(), n) as unknown as (Omit<RecordTextRow, 'masked'> & { masked: number })[])
+      .map((r) => ({ ...r, tsMs: Number(r.tsMs), chars: Number(r.chars), field: r.field, masked: Number(r.masked) === 1 }));
+  }
+}
+
 export class ReportStore {
   private readonly db: DatabaseSync;
   /** The moderation db, shared with the quarantine table (OT3-497). */
@@ -414,6 +487,8 @@ export class Moderation {
   readonly chat: ChatLog;
   readonly reports: ReportStore;
   readonly quarantine: QuarantineStore;
+  /** OT3-719: player-made record names and texts, for /records. */
+  readonly recordTexts: RecordTextStore;
   // Phase 3.6: per-account anomaly tallies (implausible movement, capped hits, refused
   // content). In memory by design — this is a LIVE signal a moderator reads next to the
   // report queue ("this account tripped the speed envelope 400 times this session"), not
@@ -458,6 +533,7 @@ export class Moderation {
     this.chat = new ChatLog(dataDir, cfg);
     this.reports = new ReportStore(dataDir, cfg.retentionDays);
     this.quarantine = new QuarantineStore(this.reports.handle);
+    this.recordTexts = new RecordTextStore(this.reports.handle);
     // Same rationale as the chat prune: boot is the reliable moment.
     void this.reports.prune().catch((err) => log('error', 'reports.prune_failed', { error: String(err) }));
   }

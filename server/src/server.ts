@@ -588,8 +588,19 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       safePoint: () => ({ cellKey: config.rules.respawnCellKey, x: config.rules.respawnX, y: config.rules.respawnY, z: config.rules.respawnZ }),
     },
   });
+  // OT3-185: the public-channel word and link filter; OT3-719: player-made record names too.
+  const chatFilter = makeChatFilter(config.limits.chatFilterWords, config.limits.chatFilterLinks);
   const m7 = new WorldM7({
     roster,
+    textFilter: chatFilter,
+    noteRecordTexts: (p, kind, recordNetId, texts) => { // OT3-719: staff read them with /records
+      if (p.system || texts.length === 0) return;
+      try {
+        moderation.recordTexts.record(texts.map((t) => ({
+          tsMs: Date.now(), account: p.accountKey, name: p.name, kind, recordNetId, field: t.field, text: t.raw, masked: t.masked,
+        })));
+      } catch (err) { log('error', 'records.text_log_failed', { error: String(err) }); }
+    },
     cells: cellStore,
     records: recordStore,
     evictRecords: async (target) => { // OT3-377
@@ -906,7 +917,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // very much does not (friends spread across the map must still be able to talk).
     sayProximity: config.rules.sayScope === 'proximity',
     globalCooldownMs: config.limits.globalChatCooldownSec * 1000,
-    filter: makeChatFilter(config.limits.chatFilterWords, config.limits.chatFilterLinks), // OT3-185
+    filter: chatFilter, // OT3-185
     noviceOk: (p) => noviceEligible(levelOf(p), socialStore.getMentor(p.accountKey)),
     // SCROLLBACK. Only the channels a newcomer may legitimately replay: 'global' and 'server'
     // are the server-wide conversation, and world chat is the one world's. History is scoped
