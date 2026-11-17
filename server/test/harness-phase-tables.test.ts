@@ -60,6 +60,8 @@ test('only scenarios that boot retail get the run-level phase tables', copts, as
     assert.equal(bootsRetail(join(SCENARIOS, f)), false, `${f} boots the example suite`);
   }
   assert.equal(bootsRetail(join(SCENARIOS, 's184-fargoth-lookout.mjs')), true, 's184 boots retail itself');
+  // OT3-759: s50 boots the demo and imports duel() from a retail helper; its declaration wins.
+  assert.equal(bootsRetail(join(SCENARIOS, 's50-combat.mjs')), false, 's50 boots the example suite (it says so)');
   const dir = tmpDir('omw-scenario-content-');
   try {
     writeFileSync(join(dir, '_boot.mjs'), "export const BOOT = { retail: true, joinTimeoutMs: 1 };\n");
@@ -69,6 +71,11 @@ test('only scenarios that boot retail get the run-level phase tables', copts, as
     assert.equal(bootsRetail(join(dir, 's1-via-helper.mjs')), true, 'retail through a helper two imports away');
     assert.equal(bootsRetail(join(dir, 's2-demo.mjs')), false, 'a demo scenario (and its self-import ends)');
     assert.equal(bootsRetail(join(dir, 'missing.mjs')), false);
+    writeFileSync(join(dir, 's3-demo-uses-helper.mjs'), "import { BOOT } from './_mid.mjs';\nexport const retailWorld = false;\nexport default async () => BOOT;\n");
+    writeFileSync(join(dir, '_says.mjs'), "export const retailWorld = false;\nexport const BOOT = { retail: true };\n");
+    writeFileSync(join(dir, 's4-helper-says.mjs'), "import { BOOT } from './_says.mjs';\nexport default async () => BOOT;\n");
+    assert.equal(bootsRetail(join(dir, 's3-demo-uses-helper.mjs')), false, "a scenario's own retailWorld = false wins over a retail helper");
+    assert.equal(bootsRetail(join(dir, 's4-helper-says.mjs')), true, "a helper's declaration is not the scenario's");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

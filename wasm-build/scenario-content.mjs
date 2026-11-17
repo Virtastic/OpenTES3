@@ -19,7 +19,14 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
+// OT3-759 (sweep of 58613fc9, s50): A HELPER IS NOT A BOOT. s50 boots the example suite and
+// imports only duel() from _downed.mjs, whose BOOT says retail: true for the downed scenarios; the
+// transitive scan called s50 retail, its world got the retail tables, and every demo character's
+// race "human" was refused (state.appearance_unknown_content): "puppet of B on A" never came. A
+// scenario may say which game its world loads -- `export const retailWorld = false` (or true) --
+// and that word wins over the scan.
 const RETAIL = /\bretail\s*:\s*true\b/;
+const DECLARED = /^\s*export\s+const\s+retailWorld\s*=\s*(true|false)\b/m;
 const LOCAL_IMPORT = /\bfrom\s+['"](\.{1,2}\/[^'"]+\.m?js)['"]|\bimport\s*\(\s*['"](\.{1,2}\/[^'"]+\.m?js)['"]\s*\)/g;
 
 /** True when the scenario at `file` (or a local module it imports) boots a client on retail data. */
@@ -28,6 +35,9 @@ export function bootsRetail(file, seen = new Set()) {
   if (seen.has(path) || !existsSync(path)) return false;
   seen.add(path);
   const text = readFileSync(path, 'utf8');
+  // The scenario's own declaration (never a helper's: only the file the harness runs is asked).
+  const declared = seen.size === 1 ? DECLARED.exec(text) : null;
+  if (declared) return declared[1] === 'true';
   if (RETAIL.test(text)) return true;
   for (const m of text.matchAll(LOCAL_IMPORT)) {
     if (bootsRetail(join(dirname(path), m[1] ?? m[2]), seen)) return true;

@@ -10,6 +10,8 @@ import { duel } from './_downed.mjs';
 
 // PvP is OFF by default server-side; this scenario is the enabled path (s52 covers the gate).
 export const serverRules = 'pvp = true';
+// OT3-759: the example suite, whatever _downed.mjs (imported for duel()) boots: no retail tables.
+export const retailWorld = false;
 
 const STEP_TIMEOUT = 15_000;
 const RAW_DAMAGE = 20;
