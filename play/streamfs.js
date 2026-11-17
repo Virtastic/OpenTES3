@@ -73,6 +73,11 @@
   // (see fetchChunkSync), so this is the only place the stall is observable. Two adds per read —
   // cheap enough to leave always-on, unlike the flag-gated ?glcount/?perfstats probes.
   const ST = { hits: 0, misses: 0, stallMs: 0, evictions: 0, bytes: 0 };
+  // OT3-648: EACH MISS, WHEN AND HOW LONG, so a measured hitch can name the read it waited on (s850):
+  // [start (performance.now()), ms waited, source URL or local id, offset, bytes, prefetch had named it].
+  // The last MISS_LOG only: a few hundred bytes a miss, read with StreamFS.missLog(since).
+  const MISS_LOG = 4000;
+  const missLog = [];
 
   function workerSource() {
     return `
@@ -80,6 +85,13 @@
       const handles = new Map();   // id -> FileSystemFileHandle
       const files = new Map();     // id -> File (cached getFile() result)
       let prefetch = null;         // {ckey, done}: the one outstanding sequential prefetch (backlog 389)
+      // OT3-648: THE CELL PREFETCH'S CHUNKS IN FLIGHT, ckey -> {wanted, done}. Crossing into a cell
+      // whose files the prefetch was still pulling, the game read the same chunk again from byte
+      // 0 beside it, and 1.5 s later the prefetch gave its half-downloaded copy up (yielded): on a
+      // slow link that was the chunk's whole time twice over, with the main thread blocked. The
+      // game's read now joins the fetch already under way (done) and marks it wanted, so it is
+      // not given up.
+      const pfFlight = new Map();
       // ONE DROPPED REQUEST WAS FATAL. A range read that failed threw straight into the engine
       // ("read failed"), and one that hung became "read timeout" after 30 s: prod 2026-10-15, a
       // player on a slow link stuck on the loading screen for five minutes, another's game dead
@@ -107,6 +119,8 @@
       // requeue. On a slow link a 2 MB background chunk shared the pipe with the game's read for
       // tens of seconds (prod 2026-10-24: two players at ~100 KB/s, game reads of 10-48 s, three
       // boots let in on the settle cap). A fast link finishes a chunk in ~0.2 s and never yields.
+      // OT3-648: bg may be an object; once its .wanted is set (the game is waiting on exactly this
+      // chunk, see pfFlight) it no longer yields: the game's read is this fetch.
       async function rangeFetch(url, start, end, tries = ATTEMPTS, budget = BUDGET_MS, bg = false) {
         let last;
         const seen = [];
@@ -120,7 +134,7 @@
           let t = setTimeout(() => ac.abort(), clock());
           const t0 = Date.now();
           let what = '', got = 0, yielded = false;
-          const yi = bg && setInterval(() => { if (fg > 0 && Date.now() - t0 > 1500) { yielded = true; ac.abort(); } }, 100);
+          const yi = bg && setInterval(() => { if (fg > 0 && !bg.wanted && Date.now() - t0 > 1500) { yielded = true; ac.abort(); } }, 100);
           try {
             const r = await fetch(url, { headers: { Range: 'bytes=' + start + '-' + (end - 1) }, signal: ac.signal });
             what = r.status + ' cl=' + r.headers.get('content-length') + ' cr=' + r.headers.get('content-range');
@@ -539,7 +553,11 @@
               if (buf) await opfsAdopt(j.f.pkey, ckey, j.s, buf, chunk);
             }
             if (!buf) {
-              buf = await rangeFetch(j.f.url, j.s, end, 2, 20000, true);
+              const fl = { wanted: false, done: null };
+              const p = rangeFetch(j.f.url, j.s, end, 2, 20000, fl);
+              fl.done = p.then((b) => b, () => undefined);
+              pfFlight.set(ckey, fl);
+              try { buf = await p; } finally { pfFlight.delete(ckey); }
               fetched++;
               if (!(await opfsPut(j.f.pkey, j.s, buf, chunk))) await cachePut(ckey, buf);
             }
@@ -597,6 +615,10 @@
             // still hits, and a re-uploaded file of a new size misses. pkey is null for URLs
             // that should not persist (cross-origin or query-carrying, i.e. presigned S3).
             const ckey = m.pkey ? 'https://sfs.chunk/' + encodeURIComponent(m.pkey) + '/' + m.start : null;
+            // OT3-648: the cell prefetch is fetching exactly this chunk: wanted at once (before any
+            // await, so it cannot yield meanwhile), and its bytes are taken below (it stores them).
+            const joined = ckey ? pfFlight.get(ckey) : undefined;
+            if (joined) { joined.wanted = true; postMessage({ pfJoined: 1 }); }
             if (ckey && prefetch && prefetch.ckey === ckey) {
               // A prefetch of exactly this chunk may be in flight (backlog 389): wait for it
               // rather than fetching the same bytes twice -- but no longer than a cache step: the
@@ -604,8 +626,9 @@
               // read ran the worker past the page's limit.
               try { await Promise.race([prefetch.done, nap(CACHE_MS)]); } catch (e) { /* best effort */ }
             }
-            const fromFile = ckey ? await opfsGetInTime(m.pkey, m.start, m.end, m.chunk) : undefined;
-            const got = fromFile ? { buf: fromFile, net: false, file: true } : await readChunk(m.url, m.start, m.end, ckey);
+            const fromPf = joined ? await joined.done : undefined;
+            const fromFile = fromPf ? undefined : ckey ? await opfsGetInTime(m.pkey, m.start, m.end, m.chunk) : undefined;
+            const got = fromPf ? { buf: fromPf, net: false, file: true } : fromFile ? { buf: fromFile, net: false, file: true } : await readChunk(m.url, m.start, m.end, ckey);
             buf = got.buf;
             // Not awaited: the copy into the shared buffer below reads buf, the store keeps its own
             // reference, and nothing mutates buf afterwards. A chunk from the network or the old
@@ -736,6 +759,8 @@
       chunk.set(S.data.subarray(0, n));
     }
     const n = chunk.length;
+    missLog.push([Math.round(t0 * 10) / 10, Math.round(waited * 10) / 10, cacheKey.slice(0, cacheKey.lastIndexOf(':')), start, n, named ? 1 : 0]);
+    if (missLog.length > MISS_LOG) missLog.splice(0, missLog.length - MISS_LOG);
     S.cache.set(cacheKey, chunk);
     ST.bytes += n;
     if (S.cache.size > LRU_MAX) { S.cache.delete(S.cache.keys().next().value); ST.evictions++; } // evict oldest
@@ -924,6 +949,8 @@
     },
 
     stats() { return Object.assign({ cached: S.cache.size, lruMax: LRU_MAX }, ST); },
+    // OT3-648: the misses that ended at or after `since` (performance.now() ms), oldest first.
+    missLog(since) { const t = +since || 0; return missLog.filter((m) => m[0] + m[1] >= t); },
 
     init() {
       if (S.worker) return;
@@ -940,7 +967,7 @@
       S.data = new Uint8Array(dataBuf);
       S.worker = new Worker(URL.createObjectURL(new Blob([workerSource()], { type: 'text/javascript' })));
       S.worker.postMessage({ init: 1, ctrl: ctrlBuf, data: dataBuf, t0: S.t0 });
-      S.worker.onmessage = (e) => { if (e.data && e.data.prefetched !== undefined) { const p = S.preloads.get(e.data.prefetched); if (p) p(e.data); return; } if (e.data && e.data.preload !== undefined) { const p = S.preloads.get(e.data.preload); if (p) p(e.data); return; } if (e.data && e.data.cacheSlow) ST.cacheSlow = 1; if (e.data && e.data.opfsSlow) ST.opfsSlow = 1; if (e.data && e.data.store && ST.store !== 'file') ST.store = e.data.store; if (e.data && e.data.warmed !== undefined) { ST.warmed = (ST.warmed || 0) + e.data.warmed; if (e.data.done) { ST.warmDone = true; if (e.data.err) ST.warmErr = e.data.err; } } };
+      S.worker.onmessage = (e) => { if (e.data && e.data.prefetched !== undefined) { const p = S.preloads.get(e.data.prefetched); if (p) p(e.data); return; } if (e.data && e.data.preload !== undefined) { const p = S.preloads.get(e.data.preload); if (p) p(e.data); return; } if (e.data && e.data.pfJoined) { ST.pfJoined = (ST.pfJoined || 0) + 1; return; } if (e.data && e.data.cacheSlow) ST.cacheSlow = 1; if (e.data && e.data.opfsSlow) ST.opfsSlow = 1; if (e.data && e.data.store && ST.store !== 'file') ST.store = e.data.store; if (e.data && e.data.warmed !== undefined) { ST.warmed = (ST.warmed || 0) + e.data.warmed; if (e.data.done) { ST.warmDone = true; if (e.data.err) ST.warmErr = e.data.err; } } };
       // OT3-683: a worker that died says why (the stall's next report carries it).
       S.worker.onerror = (e) => { ST.workerErr = String((e && e.message) || 'error').slice(0, 200); };
       S.worker.onmessageerror = () => { ST.workerErr = 'messageerror'; };

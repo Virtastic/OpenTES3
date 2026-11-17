@@ -64,7 +64,7 @@ test('OT3-683: the worker acks a read before its first await, and skips a read t
   const ack = branch.indexOf('Atomics.store(ctrl, 5, m.gen);');
   assert.ok(ack > 0 && ack < branch.indexOf('await '), 'ack before the first await');
   assert.equal(branch.match(/if \(m\.gen > Atomics\.load\(ctrl, 6\)\) \{/g)?.length, 2, 'both the bytes and the error are guarded');
-  assert.match(branch, /const fromFile = ckey \? await opfsGetInTime\(/, 'the file store answers the game within a deadline');
+  assert.match(branch, /const fromFile = [^;]*\bckey \? await opfsGetInTime\(/, 'the file store answers the game within a deadline'); // OT3-648: unless the cell prefetch's fetch answered (fromPf)
 });
 
 test('OT3-683: the file store\'s late answer is a miss, and three in a row switch it off', { skip }, async () => {

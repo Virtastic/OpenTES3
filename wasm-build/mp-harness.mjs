@@ -748,6 +748,40 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     await bsend('Page.enable', {}, sessionId);
     await bsend('Runtime.enable', {}, sessionId);
     await bsend('Log.enable', {}, sessionId);
+    // OT3-648: opts.network = { latencyMs, downKbps, upKbps }: the client's link shaped from before
+    // the navigation (CDP Network.emulateNetworkConditions), so the boot and every streamed read
+    // pay it. streamfs reads in a dedicated Worker, its own DevTools target with its own network
+    // agent: auto-attach holds each new worker at its first line until it is shaped too.
+    // handle.netShaped says what took ({ page, workers, errors }), so a run on a Chrome that
+    // refuses it reads as unshaped, never as a slow link.
+    if (opts.network) {
+      const kbps = (v) => (v > 0 ? Math.round(v * 1000 / 8) : -1); // bytes per second; -1 = unlimited
+      const cond = { offline: false, latency: opts.network.latencyMs ?? 0,
+        downloadThroughput: kbps(opts.network.downKbps), uploadThroughput: kbps(opts.network.upKbps) };
+      const shaped = handle.netShaped = { page: false, workers: 0, errors: [], cond };
+      browser.addEventListener('message', (ev) => {
+        const m = JSON.parse(ev.data);
+        if (m.method !== 'Target.attachedToTarget' || m.sessionId !== sessionId) return;
+        const child = m.params.sessionId, type = m.params.targetInfo?.type ?? '';
+        (async () => {
+          if (/worker/.test(type)) {
+            try {
+              await bsend('Network.enable', {}, child);
+              await bsend('Network.emulateNetworkConditions', cond, child);
+              shaped.workers++;
+            } catch (e) { shaped.errors.push(`${type}: ${e.message}`); }
+          }
+          await bsend('Runtime.runIfWaitingForDebugger', {}, child).catch(() => {});
+        })();
+      });
+      try {
+        await bsend('Network.enable', {}, sessionId);
+        await bsend('Network.emulateNetworkConditions', cond, sessionId);
+        shaped.page = true;
+      } catch (e) { shaped.errors.push(`page: ${e.message}`); }
+      await bsend('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, sessionId)
+        .catch((e) => shaped.errors.push(`autoAttach: ${e.message}`));
+    }
     // opts.newDocScript: JS run at the top of EVERY document this tab loads, before the page's
     // own scripts (Page.addScriptToEvaluateOnNewDocument). A scenario that drives the real
     // launcher never builds the game URL itself -- the launcher does, and navigates -- so this
