@@ -821,8 +821,20 @@ local function mirrorPuppets()
             table.sort(actives)
             local okD, dead = pcall(types.Actor.isDead, p.obj)
             local okW, were = pcall(types.NPC.isWerewolf, p.obj) -- OT3-439: s459 reads the wolf form a friend sees
+            -- OT3-649: the vampire face a friend sees. The head swap reads a Vampirism effect on the
+            -- body; the puppet gets it from appearance.vampireSpell (spawnPuppet adds that spell), so
+            -- s728 reads whether this body carries a spell with that effect, as identity.lua does.
+            local okV, vamp = pcall(function()
+                for _, spell in pairs(types.Actor.spells(p.obj)) do
+                    for _, e in ipairs(spell.effects or {}) do
+                        if e.id == 'vampirism' then return true end
+                    end
+                end
+                return false
+            end)
             m[kit.idKey(id)] = { x = pos.x, y = pos.y, z = pos.z,
-                name = rec and rec.name or p.name, eq = eq, actives = actives, dead = okD and dead or false, were = okW and were == true or false, falls = p.falls or 0,
+                name = rec and rec.name or p.name, eq = eq, actives = actives, dead = okD and dead or false, were = okW and were == true or false,
+                vamp = okV and vamp == true or false, falls = p.falls or 0,
                 flags = lastFlags[id] or 0, jumps = jumpEdges[id] or 0, stance = okS and st or -1 }
         end
     end
