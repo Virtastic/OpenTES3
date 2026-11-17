@@ -56,7 +56,7 @@
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL, realTables } from './_phase.mjs';
 import { focus, poseOf, probeOf as probeRec, snapBeside, swingUntil } from './_realfight.mjs';
-import { STEP, LONG, dist, docByGlobal, globalOf, hasExpr, pick, srv, stageOf, toughen } from './_journey.mjs';
+import { STEP, LONG, barsOf, dist, docByGlobal, globalOf, hasExpr, pick, srv, stageOf, toughen } from './_journey.mjs';
 import { closeWindows } from './_dayone.mjs';
 
 export const managedPeer = true;
@@ -93,6 +93,19 @@ async function leaveHeart(ctx, c, who, start) {
     near = me && nearestDetector(me);
     ctx.log(`  ${who} snapped beside the bucket: ${near ? Math.round(near.u) : '?'} u from it`);
   }
+}
+
+// OT3-620 / sweep of 1d545cd5 (both tries): "A died ... (Dagoth Ur?)" with the ladder refused
+// (state.implausible_gain base_step hp 35 -> 640) and A at 35 health on the peer: the fight was
+// never the one this scenario means. The +600 must be ON THE AVATAR (the body Dagoth Ur hits)
+// and filled before the Heart, or the run says so instead of dying at it.
+async function toughened(ctx, c, who) {
+  const b0 = await barsOf(c);
+  await toughen(ctx, c, STEPS);
+  const b = await barsOf(c);
+  const want = (b0?.b ?? 35) + 60 * STEPS - 1;
+  assert.ok(b && b.b >= want && b.c >= Math.floor(b.b * 0.9),
+    `${who}: the avatar was not toughened before the Heart (peer bars ${JSON.stringify(b)}, wanted ${want + 1} and filled): a death there would be the ladder's, not Dagoth Ur's`);
 }
 
 async function destroyHeart(ctx, c, who, side) {
@@ -135,7 +148,7 @@ export default async function run(ctx) {
   await a.cmd(`gvar:${MARK}:61`);
   await a.waitFor(hasExpr('globalVars', MARK, 61), STEP, 'A: marker global set');
   await closeWindows(ctx, a).catch(() => {});
-  await toughen(ctx, a, STEPS);
+  await toughened(ctx, a, 'A');
   await destroyHeart(ctx, a, 'A', 0);
   await ctx.sleep(8_000);
   const docA = await docByGlobal(ctx, MARK, 61);
@@ -154,7 +167,7 @@ export default async function run(ctx) {
   const row = await probeRec(b, HEART);
   assert.ok(row && row.dead !== true, `the Heart is dead on B's screen on arrival (${JSON.stringify(row)})`);
   await closeWindows(ctx, b).catch(() => {});
-  await toughen(ctx, b, STEPS);
+  await toughened(ctx, b, 'B');
   const handed0 = srv(ctx, 'quest.peer_story_handed').length;
 
   // --- 3. B does the same.

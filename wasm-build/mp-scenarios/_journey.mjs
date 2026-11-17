@@ -238,16 +238,40 @@ export async function enterDoor(ctx, c, place) {
 export const enterCave = (ctx, c) => enterDoor(ctx, c, CAVE);
 
 /** More health for a fight that must last: `steps` legal base steps of +60 (playerstate
- *  MAX_BASE_STEP per 10 s; s147's ladder), then the bar filled to it. Returns the new base. */
+ *  MAX_BASE_STEP per 10 s; s147's ladder), then the bar filled to it. Returns the new base.
+ *  EACH STEP IS SEEN ON THE AVATAR BEFORE THE NEXT (s446 on 1d545cd5, both tries: the server
+ *  refused "hp 35 -> 640" as one base step and A met Dagoth Ur at 35 health). The ladder slept
+ *  11 s per step and never looked: one step lost or late (a 1 fps bot reads a command seconds
+ *  late, and a second step inside the server's 10 s window is refused) and every later one is
+ *  +120, +180 ... from the record, refused for good. So each step waits for the peer's report
+ *  (selfStats, the avatar's maximum) and the next is said 11 s after that, when the server's
+ *  window has surely passed. A step the avatar never shows ends the ladder there (said in the
+ *  log); the caller asserts what it needs. No peer report at all (the client's own bars rule):
+ *  the old blind ladder. The fill is waited for too, and said once more if it did not land. */
 export async function toughen(ctx, c, steps = 2) {
   const bars = await barsOf(c);
-  let base = bars && bars.b > 0 ? bars.b : 40;
+  const watched = !!(bars && bars.b > 0);
+  let base = watched ? bars.b : 40;
+  const maxIs = (n) => `(function(){var m=String(window.omw.state.selfStats||"").match(/^(-?[\\d.]+)\\/(-?[\\d.]+)$/);return !!m&&Number(m[2])>=${n - 1};})()`;
   for (let i = 0; i < steps; i++) {
+    await c.cmd(`sethpbase:${base + 60}`);
+    if (!watched) { base += 60; await ctx.sleep(11_000); continue; }
+    const seen = await c.waitFor(maxIs(base + 60), 40_000, `toughen step ${i + 1}`).then(() => true, () => false);
+    if (!seen) {
+      ctx.log(`  toughen: step ${i + 1} (max ${base + 60}) never reached the avatar in 40 s (peer bars ${JSON.stringify(await barsOf(c))}); the ladder stops at ${base}`);
+      await c.cmd(`sethpbase:${base}`); // the client's own maximum back to what the avatar holds
+      break;
+    }
     base += 60;
-    await c.cmd(`sethpbase:${base}`);
-    await ctx.sleep(11_000);
+    if (i < steps - 1) await ctx.sleep(11_000);
   }
   await c.cmd(`sethp:${base}`);
+  if (watched) {
+    const fullIs = `(function(){var m=String(window.omw.state.selfStats||"").match(/^(-?[\\d.]+)\\//);return !!m&&Number(m[1])>=${Math.floor(base * 0.9)};})()`;
+    let full = await c.waitFor(fullIs, 20_000, 'toughen fill').then(() => true, () => false);
+    if (!full) { await c.cmd(`sethp:${base}`); full = await c.waitFor(fullIs, 20_000, 'toughen fill').then(() => true, () => false); }
+    ctx.log(`  toughen: max ${base}, ${full ? 'filled' : 'NOT filled'} (peer bars ${JSON.stringify(await barsOf(c))})`);
+  }
   return base;
 }
 
