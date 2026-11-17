@@ -13,6 +13,7 @@
 #include "../mwworld/customdata.hpp"
 #include "../mwworld/esmstore.hpp"
 #include "../mwworld/manualref.hpp"
+#include "../mwworld/scene.hpp"
 #include "../mwworld/worldmodel.hpp"
 
 #include "../mwmechanics/creaturestats.hpp"
@@ -111,7 +112,13 @@ namespace MWClass
         CreatureLevListCustomData& customData = ptr.getRefData().getCustomData()->asCreatureLevListCustomData();
         if (!customData.mSpawn)
             return;
+        rollNow(ptr, customData);
+    }
 
+    // The roll itself (OT3-664: factored out of insertObjectRendering so the server's respawn pace
+    // can re-roll a list in a cell the peer keeps loaded, rerollLevelledSpawn below).
+    void CreatureLevList::rollNow(const MWWorld::Ptr& ptr, CreatureLevListCustomData& customData) const
+    {
         const MWWorld::ESMStore& store = *MWBase::Environment::get().getESMStore();
         auto& prng = MWBase::Environment::get().getWorld()->getPrng();
         // WHAT LEVEL IS "THE PLAYER" HERE? On the sim peer getLevelledItem's own fallback is
@@ -165,6 +172,71 @@ namespace MWClass
         }
         else
             customData.mSpawn = false;
+    }
+
+    namespace
+    {
+        // OT3-664: the list ref (in a cell this engine has loaded) whose spawned actor is `spawned`,
+        // or an empty Ptr. The spawn's own cell first (it rarely wanders out), then every active cell.
+        MWWorld::Ptr listOfSpawn(const MWWorld::Ptr& spawned)
+        {
+            if (spawned.isEmpty() || !spawned.isInCell())
+                return {};
+            const ESM::RefNum ref = spawned.getCellRef().getRefNum();
+            if (!ref.isSet())
+                return {};
+            MWWorld::Ptr found;
+            auto scan = [&](MWWorld::CellStore* cell) {
+                cell->forEachType<ESM::CreatureLevList>([&](const MWWorld::Ptr& list) {
+                    const MWWorld::CustomData* data = list.getRefData().getCustomData();
+                    if (data != nullptr && data->asCreatureLevListCustomData().mSpawnedActor == ref)
+                    {
+                        found = list;
+                        return false;
+                    }
+                    return true;
+                });
+            };
+            MWWorld::CellStore* own = spawned.getCell();
+            scan(own);
+            if (found.isEmpty())
+            {
+                for (MWWorld::CellStore* cell : MWBase::Environment::get().getWorldScene()->getActiveCells())
+                {
+                    if (cell == own)
+                        continue;
+                    scan(cell);
+                    if (!found.isEmpty())
+                        break;
+                }
+            }
+            return found;
+        }
+    }
+
+    bool isLevelledSpawn(const MWWorld::Ptr& spawned)
+    {
+        return !listOfSpawn(spawned).isEmpty();
+    }
+
+    bool rerollLevelledSpawn(const MWWorld::Ptr& spawned)
+    {
+        // Only a DEAD list spawn is replaced: the server's word is about a recorded death, and a
+        // creature that is up again (a scripted Resurrect) keeps its body.
+        if (spawned.isEmpty() || !spawned.getClass().isActor()
+            || !spawned.getClass().getCreatureStats(spawned).isDead())
+            return false;
+        const MWWorld::Ptr list = listOfSpawn(spawned);
+        if (list.isEmpty())
+            return false;
+        CreatureLevListCustomData& customData = list.getRefData().getCustomData()->asCreatureLevListCustomData();
+        customData.mSpawn = true;
+        // The roll deletes the previous creature (the corpse) and places a fresh one at the list's
+        // spot, rolled at the level the avatars around it give (nearestAvatarLevel, OT3-663).
+        static_cast<const CreatureLevList&>(list.getClass()).rollNow(list, customData);
+        Log(Debug::Info) << "[mp] levelled reroll " << list.getCellRef().getRefId() << " in "
+                         << MWMP::cellKeyOf(*list.getCell()) << " (server pace)";
+        return true;
     }
 
     void CreatureLevList::ensureCustomData(const MWWorld::Ptr& ptr) const

@@ -5,6 +5,17 @@
 
 namespace MWClass
 {
+    class CreatureLevListCustomData;
+
+    /** OT3-664, SIM PEER: true when `spawned` is the creature a levelled list in a loaded cell rolled
+     *  (its mSpawnedActor), so not a summon or a script-placed actor. */
+    bool isLevelledSpawn(const MWWorld::Ptr& spawned);
+    /** OT3-664, SIM PEER: the server's respawn pace says this list spawn's death is forgotten: delete
+     *  the corpse and roll and place a fresh creature now, in a cell the peer keeps loaded (the
+     *  engine's own re-roll waits for a cell load, 72 h after the death). False when `spawned` is not
+     *  a dead list spawn here. */
+    bool rerollLevelledSpawn(const MWWorld::Ptr& spawned);
+
     class CreatureLevList : public MWWorld::RegisteredClass<CreatureLevList>
     {
         friend MWWorld::RegisteredClass<CreatureLevList>;
@@ -12,6 +23,8 @@ namespace MWClass
         CreatureLevList();
 
         void ensureCustomData(const MWWorld::Ptr& ptr) const;
+        void rollNow(const MWWorld::Ptr& ptr, CreatureLevListCustomData& customData) const;
+        friend bool rerollLevelledSpawn(const MWWorld::Ptr& spawned);
 
     public:
         std::string_view getName(const MWWorld::ConstPtr& ptr) const override;

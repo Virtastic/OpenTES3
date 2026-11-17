@@ -306,11 +306,16 @@ player too, so the vanilla delay stays wherever one character plays alone and th
 bounded (1 to 72 hours at load, a WARN under 4). Traffic is memory only: after a restart every cell
 is quiet until players walk through it again, which errs toward vanilla.
 
-**Not covered (OT3-664).** Levelled-list spawns: 5,082 of the 5,415 outdoor creature placements in
+**Levelled-list spawns (OT3-664, 2026-11-17).** 5,082 of the 5,415 outdoor creature placements in
 Morrowind.esm (56 of 58 around Seyda Neen) are levelled lists. The peer's engine re-rolls a list
-only when it loads the cell, 72 hours after the death, and the server cannot tell a list's spawn
-from a summon or a script-placed creature, so these keep the engine's timer. Pacing them needs an
-engine hook (re-roll a list on the server's word in a loaded cell).
+only when it loads the cell, 72 hours after the death, so a busy area it never unloads stayed
+empty. Now the holder flags the death of a list's spawn (ActorDeath `lev`: the engine finds the
+list whose spawned actor it is, so a summon or a script-placed creature is never flagged); the row
+is paced like an open-world mob's (same exclusions: a named record or a quest-item carrier keeps
+72 h), never forgotten while its killer stands in the cell, and when the server forgets it, paced or
+at 72 h, it asks the holder to re-roll the list (ActorReroll, `mp.rerollLevelled`): the corpse is
+deleted and a fresh creature is rolled at the lowest level around it (OT3-663) and named like any
+list spawn. A summon's or a PlaceAt's death keeps the old rules.
 
 **Implies.** Built: `server/src/core/respawnpace.ts`, `liveDeaths` in `worldstate.ts`, the `paced`
 flag on a death row, `omwmp_actor_deaths_shared_total`, `omwmp_actor_respawns_total{kind,pace}`,

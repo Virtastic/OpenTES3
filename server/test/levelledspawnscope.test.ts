@@ -93,3 +93,31 @@ test('s199 reads the rolls of the peer the server anchors', { skip: existsSync(S
   assert.doesNotMatch(src, /peerLogTail/, 'a hand-started peer\'s stdout: empty under managedPeer');
   assert.match(src, /Date\.parse\(e\.ts\) >= since/, 'rolls are taken by server time, not by an index into a sliding tail');
 });
+
+// OT3-664: the server's respawn pace reaches levelled lists. The engine re-rolls a list only when
+// it loads the cell (insertObjectRendering), so the roll is factored out (rollNow) and called on
+// the server's word for a DEAD list spawn (rerollLevelledSpawn), deferred like every world change
+// a Lua binding makes (addAction), and the death edge can tell a list spawn from a summon.
+test('a levelled list can be re-rolled on the server\'s word, for a dead list spawn only (OT3-664)', { skip }, () => {
+  const src = readFileSync(LEV, 'utf8');
+  const ins = src.slice(src.indexOf('void CreatureLevList::insertObjectRendering('), src.indexOf('void CreatureLevList::rollNow('));
+  assert.match(ins, /if \(!customData\.mSpawn\)\s*return;\s*rollNow\(ptr, customData\);/, 'a cell load rolls exactly as before');
+  const re = src.slice(src.indexOf('bool rerollLevelledSpawn('), src.indexOf('void CreatureLevList::ensureCustomData('));
+  assert.match(re, /!spawned\.getClass\(\)\.getCreatureStats\(spawned\)\.isDead\(\)\)\s*return false;/, 'a live creature is never replaced');
+  assert.match(re, /const MWWorld::Ptr list = listOfSpawn\(spawned\);/);
+  assert.match(re, /customData\.mSpawn = true;/);
+  assert.match(re, /\.rollNow\(list, customData\);/);
+  const find = src.slice(src.indexOf('MWWorld::Ptr listOfSpawn('), src.indexOf('bool isLevelledSpawn('));
+  assert.match(find, /asCreatureLevListCustomData\(\)\.mSpawnedActor == ref/, 'only the list whose spawn it is');
+  assert.match(find, /getWorldScene\(\)->getActiveCells\(\)/);
+  const hpp = readFileSync(join(ROOT, 'openmw', 'apps', 'openmw', 'mwclass', 'creaturelevlist.hpp'), 'utf8');
+  assert.match(hpp, /bool rerollLevelledSpawn\(const MWWorld::Ptr& spawned\);/);
+  assert.match(hpp, /friend bool rerollLevelledSpawn\(const MWWorld::Ptr& spawned\);/);
+  const lb = readFileSync(join(ROOT, 'openmw', 'apps', 'openmw', 'mwmp', 'luabindings.cpp'), 'utf8');
+  const bind = lb.slice(lb.indexOf('api["rerollLevelled"]'), lb.indexOf('"MPRerollLevelled"'));
+  assert.match(bind, /luaManager->addAction\(/, 'the world change is deferred');
+  assert.match(bind, /getWorldModel\(\)->getPtr\(ref\)/, 'resolved again when it runs');
+  assert.match(lb, /api\["isLevelledSpawn"\]/);
+  // NotNullPtr trap (bake 5): no cast on an Environment getter.
+  assert.doesNotMatch(re + find + bind, /(dynamic|static)_cast<[^>]*>\(\s*MWBase::Environment/);
+});

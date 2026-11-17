@@ -145,3 +145,40 @@ test('OT3-641: named actors, quest-item carriers, spawned actors and unnamed rec
   off.advance(71);
   assert.deepEqual((await off.enter('Visitor')).deaths, ['c:61:0'], 'busyHours = 72: the vanilla delay however busy the cell');
 });
+
+// OT3-664: most outdoor creatures are levelled-list spawns (n:), which the peer's engine re-rolls
+// only when it loads the cell, 72 h after the death: a busy cell it never unloads stayed empty.
+// The holder flags a list spawn's death (`lev`); its row is paced like an open-world mob's, and
+// when the server forgets it the holder is asked to re-roll the list (ActorReroll) until it
+// answers ActorRerolled. A summon or a script's PlaceAt (no `lev`) keeps the old rules.
+test('OT3-664: a levelled spawn is paced, and the holder is asked to re-roll its list until it answers', async (t) => {
+  const { peer, epoch, enter, leave, advance } = await cave(t, { busyVisitors: 2 });
+  const named = async (tempId: number, recordId: string) => {
+    peer.sendEvent('ObjectSpawnRequest', { tempId, recordId, cellKey: CELL, x: 1, y: 2, z: 3, rotZ: 0, count: 1, actor: true });
+    return ((await peer.waitEvent('ObjectSpawnAck', (v) => (v as { tempId: number }).tempId === tempId)).value as { netId: number }).netId;
+  };
+  const crab = await named(1, 'mudcrab');
+  const summon = await named(2, 'bonewalker_summon');
+  const a = await enter('Hunter');
+  await leave(await enter('Passer'));
+  peer.sendEvent('ActorDeath', { net: crab, cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'mudcrab', lev: true, hitters: [a.id] });
+  peer.sendEvent('ActorDeath', { net: summon, cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'bonewalker_summon' });
+  await settle();
+  const rerolls = () => peer.inbox.events.filter((e) => e.name === 'ActorReroll').map((e) => (e.value as { net: number; cellKey: string; epoch: number }));
+  advance(13);
+  assert.deepEqual((await enter('Visitor')).deaths.sort(), [`n:${crab}`, `n:${summon}`].sort(), 'due at the busy delay, but its killer still stands there');
+  assert.deepEqual(rerolls(), []);
+  await leave(a);
+  assert.deepEqual((await enter('Next')).deaths, [`n:${summon}`], 'the list spawn is forgotten at the busy delay; the summon keeps 72 h');
+  await settle();
+  assert.deepEqual(rerolls().map((r) => [r.net, r.cellKey, r.epoch]), [[crab, CELL, epoch]], 'the holder is asked to re-roll the crab\'s list');
+  // Not answered (the corpse was not loaded there): asked again with the cell's next state send.
+  await enter('Another');
+  await settle();
+  assert.equal(rerolls().length, 2, 'asked again until it answers');
+  peer.sendEvent('ActorRerolled', { net: crab, cellKey: CELL, epoch, ok: true });
+  await settle();
+  await enter('After');
+  await settle();
+  assert.equal(rerolls().length, 2, 'answered: not asked again');
+});

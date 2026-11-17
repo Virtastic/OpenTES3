@@ -15948,6 +15948,40 @@ do
   end
 end
 
+-- OT3-664: the server forgot a levelled list spawn's death; the holder re-rolls the list.
+do
+  package.loaded['scripts.mp.actors'] = nil
+  local envR = stubs.install({ system = true })
+  local corpse = { id = 'lev1', recordId = 'mudcrab', isValid = function() return true end }
+  local asked = {}
+  envR.mp.rerollLevelled = function(o) asked[#asked + 1] = o; return o == corpse end
+  local actorsR = require('scripts.mp.actors')
+  actorsR.init({ ownIdFn = function() return 1 end, netIdOf = function() return 42 end, playerIdOf = function() return nil end,
+    ownCellKeyFn = function() return '0,0' end, objOfNet = function(n) return n == 42 and corpse or nil end })
+  local function answers()
+    local out = {}
+    for _, e in ipairs(envR.calls.events) do if e.name == 'ActorRerolled' then out[#out + 1] = e.body end end
+    return out
+  end
+  actorsR.handlers.MP_ActorReroll({ net = 42, cellKey = '-2,-9', epoch = 3 })
+  local a = answers()
+  check('OT3-664: the holder re-rolls the corpse\'s list and answers with the same address',
+    #asked == 1 and asked[1] == corpse and #a == 1 and a[1].net == 42 and a[1].cellKey == '-2,-9' and a[1].epoch == 3 and a[1].ok == true)
+  actorsR.handlers.MP_ActorReroll({ net = 7, cellKey = '-2,-9', epoch = 3 })
+  check('...a corpse not loaded here is not answered (the server asks again)', #answers() == 1 and #asked == 1)
+  envR.mp.rerollLevelled = function() return false end
+  actorsR.handlers.MP_ActorReroll({ net = 42, cellKey = '-2,-9', epoch = 3 })
+  local a2 = answers()
+  check('...not a dead list spawn here: answered without ok', #a2 == 2 and a2[2].ok == nil)
+  envR.mp.rerollLevelled = nil
+  check('...an engine without the binding answers instead of throwing',
+    pcall(actorsR.handlers.MP_ActorReroll, { net = 42, cellKey = '-2,-9', epoch = 3 }) and #answers() == 3)
+  local acs = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+  check('OT3-664: the death edge flags a runtime actor a levelled list rolled (lev)',
+    acs:find("if not obj.contentFile and mp.isLevelledSpawn then\n                local okL, isLev = pcall(mp.isLevelledSpawn, obj)", 1, true) ~= nil
+    and acs:find('                lev = lev,\n', 1, true) ~= nil)
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

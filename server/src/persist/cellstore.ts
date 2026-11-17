@@ -266,7 +266,7 @@ export interface CellDoc {
   // `openWorld`: any other unique actor's, forgotten after UNIQUE_OPEN_WORLD_HOURS (worldstate.ts).
   // `paced` (OT3-641): an ordinary content actor that comes back anyway (Respawn-flagged or open
   // world): forgotten sooner in a cell many characters use (core/respawnpace.ts).
-  actorDeaths?: Record<string, { deathNo: number; atH: number; respawns?: true; story?: true; reset?: true; openWorld?: true; paced?: true }>;
+  actorDeaths?: Record<string, { deathNo: number; atH: number; respawns?: true; story?: true; reset?: true; openWorld?: true; paced?: true; lev?: true }>;
   // M6: per-object MWScript locals, refKey -> {varName: value}.
   memberVars?: Record<string, Record<string, number>>;
   // Phase 4: refKey -> the enabled state a script last set. A `true` is a scripted reveal

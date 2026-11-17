@@ -657,6 +657,8 @@ export const metrics = {
   // spawn, a summon) | content; pace: busy (sooner than 72 h for the cell's traffic) | vanilla.
   actorDeathsShared: reg(new Counter('omwmp_actor_deaths_shared_total', 'Actor deaths recorded in the shared world, by kind.', ['kind'])),
   actorRespawns: reg(new Counter('omwmp_actor_respawns_total', 'Shared actor deaths the world forgot (the actor may stand again), by kind and pace.', ['kind', 'pace'])),
+  // OT3-664: levelled lists the holder re-rolled on the server's word (a forgotten list spawn's death).
+  levelledRerolls: reg(new Counter('omwmp_levelled_rerolls_total', 'Levelled creature lists the holder re-rolled when the server forgot their spawn\'s death.', [])),
   actorRespawnHeld: reg(new Counter('omwmp_actor_respawn_held_total', 'Due respawns that waited because a character that fought the actor was still in the cell.', [])),
   // OT3-640: units of a merchant's fixed (non-restocking) stock minted back by its per-item timer.
   merchantFixedRestocked: reg(

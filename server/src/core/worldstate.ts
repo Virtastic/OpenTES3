@@ -306,7 +306,8 @@ const ACTOR_RELAY_EVENTS = new Set([
   'ActorStatsDynamic', 'ActorEquip', 'ActorAI', 'ActorDisposition', 'ActorCellChange', 'ActorEffects', 'ActorSay',
 ]);
 // ActorRevive (#293) is ActorDeath's inverse: the doc forgets the death, then it relays.
-const ACTOR_EVENTS = new Set([...ACTOR_RELAY_EVENTS, 'ActorSnapshot', 'ActorDeath', 'ActorRevive']);
+// ActorRerolled (OT3-664): the holder's answer to an ActorReroll (a levelled list re-rolled, or not).
+const ACTOR_EVENTS = new Set([...ACTOR_RELAY_EVENTS, 'ActorSnapshot', 'ActorDeath', 'ActorRevive', 'ActorRerolled']);
 
 function coord(v: LValue | undefined): number | undefined {
   return typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= MAX_ABS_COORD ? v : undefined;
@@ -549,8 +550,9 @@ const disabledKeys = (doc: CellDoc): string[] => Object.keys(doc.enabled ?? {}).
 const enabledKeys = (doc: CellDoc): string[] => Object.keys(doc.enabled ?? {}).filter((k) => doc.enabled![k] === true);
 
 /** OT3-641: a shared death's kind, for the death / respawn counters. */
-function deathKind(key: string, d: { respawns?: true; reset?: true; openWorld?: true; story?: true }): string {
-  return d.reset === true || d.story === true ? 'story' : d.openWorld === true ? 'open_world' : key.startsWith('n:') ? 'spawned' : d.respawns === true ? 'respawning' : 'content';
+function deathKind(key: string, d: { respawns?: true; reset?: true; openWorld?: true; story?: true; lev?: true }): string {
+  return d.reset === true || d.story === true ? 'story' : d.openWorld === true ? 'open_world' : d.lev === true ? 'levelled'
+    : key.startsWith('n:') ? 'spawned' : d.respawns === true ? 'respawning' : 'content';
 }
 
 function itemCount(v: LValue | undefined, id?: string): number | undefined {
@@ -2148,6 +2150,12 @@ export class WorldState {
   // no live crab (s486). cellKey -> refKeys; sent to the holder as ActorRevive until it says the
   // actor stood up (its revive edge) or died again, for at most REVIVE_DUE_MS.
   private readonly reviveDue = new Map<string, Map<string, number>>();
+  // OT3-664: levelled list spawns (`n:` rows with `lev`) whose death the server forgot. The engine
+  // re-rolls a list only when it loads the cell, 72 h after the death on its own clock, so in a
+  // cell the peer keeps loaded the corpse stayed and nothing came back. cellKey -> refKeys; sent
+  // to the holder as ActorReroll (actors.lua MP_ActorReroll: mp.rerollLevelled) until it answers
+  // ActorRerolled, for at most REVIVE_DUE_MS. The new creature is named like any list spawn.
+  private readonly rerollDue = new Map<string, Map<string, number>>();
   // OT3-641: POPULATION-AWARE RESPAWN ([respawn], respawnpace.ts). `traffic` is who entered which
   // cell lately. `killers` is who landed a blow on each recorded death and has not left the cell
   // since ("<cellKey>|<refKey>" -> charIds; `held` = its hold was counted); `killsOf` is the same
@@ -2818,6 +2826,12 @@ export class WorldState {
       await this.actorDeath(player, cellKey, ref, body);
       return;
     }
+    if (name === 'ActorRerolled') { // OT3-664: rolled (a fresh creature is being named) or not a list spawn there
+      this.rerollDone(cellKey, ref.key);
+      log('info', 'world.levelled_rerolled', { cellKey, refKey: ref.key, ok: body.get('ok') === true });
+      if (body.get('ok') === true) metrics.levelledRerolls.inc();
+      return;
+    }
     if (name === 'ActorRevive') {
       this.reviveDone(cellKey, ref.key); // OT3-634
       const doc = await this.cells.get(cellKey);
@@ -2987,10 +3001,14 @@ export class WorldState {
     // OT3-641: an ordinary content actor that comes back anyway (Respawn-flagged, or an open-world
     // mob) is `paced`: sooner in a busy cell. Not a named actor (the content table's unique list),
     // not a quest item's carrier, not one whose record the holder did not name: those keep 72 h.
-    const paced = !phased && !storied && ref.key.startsWith('c:') && (respawns || unique) && deadRecord !== undefined
+    // OT3-664: a runtime actor the holder says a levelled list rolled (not a summon or a script's
+    // PlaceAt: those it cannot tell apart from the net id alone) is paced too, and re-rolled on
+    // the holder when its death is forgotten (liveDeaths -> ActorReroll).
+    const lev = !phased && ref.key.startsWith('n:') && body.get('lev') === true;
+    const paced = !phased && !storied && (lev || (ref.key.startsWith('c:') && (respawns || unique))) && deadRecord !== undefined
       && !this.uniqueActors.has(deadRecord) && (this.questItemsCarriedBy?.(deadRecord) ?? []).length === 0;
     if (!phased) deaths[ref.key] = { deathNo, atH: nowH, ...(respawns ? { respawns: true } : {}),
-      ...(storied ? { reset: true } : unique ? { openWorld: true } : {}), ...(paced ? { paced: true } : {}) };
+      ...(storied ? { reset: true } : unique ? { openWorld: true } : {}), ...(paced ? { paced: true } : {}), ...(lev ? { lev: true } : {}) };
     if (!phased) metrics.actorDeathsShared.inc({ kind: deathKind(ref.key, deaths[ref.key]!) });
     if (!phased) this.noteRefWriter(cellKey, ref.key, 'death', player, finite(body.get('killerPlayerId')));
     this.cells.markDirty(cellKey);
@@ -5292,6 +5310,9 @@ export class WorldState {
       // the engine's, as before: a revive request left pending there read a fresh kill of the
       // actor the engine had already respawned as its old corpse (actor.test.ts).
       if (key.startsWith('c:') && (d.respawns !== true || after < CORPSE_RESPAWN_HOURS)) this.noteReviveDue(cellKey, key);
+      // OT3-664: a levelled list's spawn: the holder re-rolls the list now (paced or at 72 h: a
+      // cell the peer keeps loaded never reloads, so the engine's own re-roll never comes).
+      if (d.lev === true && key.startsWith('n:')) this.noteDue(this.rerollDue, cellKey, key);
       delete doc.placed[key];
       // OT3-278: and its loot row (the shared roll and every character's looted copy). Kept, it
       // was sent on the next entry and applied to the RESPAWNED actor: it stood up with what its
@@ -5305,12 +5326,43 @@ export class WorldState {
   }
 
   private noteReviveDue(cellKey: string, refKey: string): void {
-    let due = this.reviveDue.get(cellKey);
+    this.noteDue(this.reviveDue, cellKey, refKey);
+  }
+
+  private noteDue(map: Map<string, Map<string, number>>, cellKey: string, refKey: string): void {
+    let due = map.get(cellKey);
     if (!due) {
-      if (this.reviveDue.size >= WorldState.REVIVE_DUE_MAX) this.reviveDue.delete(this.reviveDue.keys().next().value!);
-      this.reviveDue.set(cellKey, (due = new Map()));
+      if (map.size >= WorldState.REVIVE_DUE_MAX) map.delete(map.keys().next().value!);
+      map.set(cellKey, (due = new Map()));
     }
     due.set(refKey, Date.now());
+  }
+
+  /** OT3-664: the holder re-rolls each forgotten levelled spawn's list (MP_ActorReroll). Re-sent
+   *  on every state send and grant of the cell until it answers ActorRerolled: a cell the peer has
+   *  not loaded yet resolves no corpse, and it answers nothing for one. */
+  private flushRerolls(cellKey: string): void {
+    const due = this.rerollDue.get(cellKey);
+    if (!due || due.size === 0) return;
+    const holderId = this.authority.holderOf(cellKey);
+    const holder = holderId === undefined ? undefined : this.roster.get(holderId);
+    if (!holder) return;
+    const epoch = this.authority.currentEpoch(cellKey) ?? 0;
+    const now = Date.now();
+    for (const [refKey, at] of due) {
+      if (now - at > WorldState.REVIVE_DUE_MS) { due.delete(refKey); continue; }
+      const ref = parseRefKey(refKey);
+      if (ref) holder.peer.sendEvent('ActorReroll', { ...objRefToJs(ref), cellKey, epoch });
+    }
+    if (due.size === 0) this.rerollDue.delete(cellKey);
+    else log('info', 'world.levelled_reroll_asked', { cellKey, n: due.size, holder: holderId });
+  }
+
+  private rerollDone(cellKey: string, refKey: string): void {
+    const due = this.rerollDue.get(cellKey);
+    if (!due) return;
+    due.delete(refKey);
+    if (due.size === 0) this.rerollDue.delete(cellKey);
   }
 
   /** OT3-634: the holder stands up what the server forgot (actors.lua MP_ActorRevive: the engine's
@@ -5318,6 +5370,7 @@ export class WorldState {
    *  the entry. Re-sent on every state send and grant of the cell until then: a cell the peer has
    *  not loaded yet resolves no actor, and a resurrect of a living actor is a no-op. */
   private flushRevives(cellKey: string): void {
+    this.flushRerolls(cellKey); // OT3-664: the same moments (a state send, a grant, liveDeaths)
     const due = this.reviveDue.get(cellKey);
     if (!due || due.size === 0) return;
     const holderId = this.authority.holderOf(cellKey);

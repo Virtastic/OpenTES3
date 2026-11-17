@@ -539,6 +539,13 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
             tracked.deathNo = (tracked.deathNo or 0) + 1
             -- OT3-10: only a Respawn-flagged record may come back; the server keeps the rest dead.
             local okR, respawns = pcall(function() return obj.type.record(obj).isRespawning end)
+            -- OT3-664: a runtime actor a levelled list rolled (not a summon, not a script's
+            -- PlaceAt): the server paces its respawn and asks for a reroll (MP_ActorReroll).
+            local lev = nil
+            if not obj.contentFile and mp.isLevelledSpawn then
+                local okL, isLev = pcall(mp.isLevelledSpawn, obj)
+                lev = (okL and isLev == true) or nil
+            end
             mp.sendEvent('ActorDeath', {
                 cellKey = cellKey,
                 epoch = epoch,
@@ -548,6 +555,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
                 deathNo = tracked.deathNo,
                 killedRecordId = obj.recordId,
                 respawns = (okR and respawns == true) or nil,
+                lev = lev,
                 -- Kill credit: every player whose hand landed a blow in the last 30 s.
                 hitters = (function() local h = actors.hittersOf(obj) return #h > 0 and h or nil end)(),
             })
@@ -1997,6 +2005,21 @@ actors.handlers.MP_ActorRevive = function(data)
     sawDie[refKeyOf(obj)] = nil -- OT3-616: alive again: its next death is a new one
     if mp.muteOnDeath then pcall(mp.muteOnDeath, obj, false) end
     if puppetActors[refKeyOf(obj)] then pcall(function() obj:sendEvent('MP_Revive', {}) end) end
+end
+
+-- OT3-664: the server forgot a levelled list spawn's death (its respawn pace, respawnpace.ts):
+-- the list deletes the corpse and rolls a fresh creature now (mp.rerollLevelled), which is named
+-- like any list spawn. Answered once the corpse resolved here, rolled or not; a corpse not loaded
+-- here is asked again with the cell's next state send.
+actors.handlers.MP_ActorReroll = function(data)
+    local obj = actorOf(data)
+    if not obj then return end
+    local ok, did = false, false
+    if mp.rerollLevelled then ok, did = pcall(mp.rerollLevelled, obj) end
+    did = ok and did == true
+    print(string.format('[mp] levelled reroll asked for n:%s in %s -> %s', tostring(data.net), tostring(data.cellKey),
+        did and 'rolling' or 'not a dead list spawn here'))
+    mp.sendEvent('ActorRerolled', { cellKey = data.cellKey, epoch = data.epoch, net = data.net, ok = did or nil })
 end
 
 -- Server-authoritative kill tallies, re-asserted every mirror tick.

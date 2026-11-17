@@ -46,6 +46,7 @@
 #include "../mwgui/tradewindow.hpp"
 #include "../mwgui/windowmanagerimp.hpp"
 #include "../mwworld/cellref.hpp"
+#include "../mwclass/creaturelevlist.hpp" // OT3-664: mp.rerollLevelled
 #endif
 #include "../mwbase/environment.hpp"
 #include "../mwbase/inputmanager.hpp"
@@ -1897,6 +1898,35 @@ namespace MWMP
                         wm->removeGuiMode(MWGui::GM_MainMenu);
                 },
                 "MPResurrect");
+        };
+        // OT3-664 (sim peer): LEVELLED LISTS UNDER THE SERVER'S RESPAWN PACE. isLevelledSpawn: is
+        // this actor the creature a levelled list in a loaded cell rolled (so not a summon or a
+        // script-placed actor)? Its death row says so (actors.lua ActorDeath `lev`).
+        // rerollLevelled: the server forgot that death (respawnpace.ts): the list deletes the
+        // corpse and rolls and places a fresh creature now, in a cell the peer keeps loaded, where
+        // the engine's own re-roll would wait for a cell load. The new creature is named like any
+        // other list spawn (actors.lua requestNetActor). True when the reroll was queued.
+        api["isLevelledSpawn"] = [](const sol::object& who) {
+            if (!who.is<MWLua::Object>())
+                return false;
+            const MWWorld::Ptr ptr = who.as<MWLua::Object>().ptrOrEmpty();
+            return !ptr.isEmpty() && MWClass::isLevelledSpawn(ptr);
+        };
+        api["rerollLevelled"] = [luaManager = context.mLuaManager](const sol::object& who) {
+            if (!who.is<MWLua::Object>())
+                return false;
+            const MWWorld::Ptr ptr = who.as<MWLua::Object>().ptrOrEmpty();
+            if (ptr.isEmpty() || !MWClass::isLevelledSpawn(ptr))
+                return false;
+            const ESM::RefNum ref = ptr.getCellRef().getRefNum();
+            luaManager->addAction(
+                [ref] {
+                    const MWWorld::Ptr body = MWBase::Environment::get().getWorldModel()->getPtr(ref);
+                    if (!body.isEmpty() && !MWClass::rerollLevelledSpawn(body))
+                        Log(Debug::Info) << "[mp] levelled reroll refused: not a dead list spawn any more";
+                },
+                "MPRerollLevelled");
+            return true;
         };
         // OT3-291: the holder carries out a client-class script's Cast / ExplodeSpell order: the
         // caster casts `spellId` at `target` (an object: the reporting player's avatar, or the
