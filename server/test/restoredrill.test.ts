@@ -9,11 +9,17 @@
 // This runs the drill itself: the plain round trip (gateway layout, seeded canary, backup,
 // wipe, restore, verify), then `--from` on the archive it made (the canary is found and
 // verified in worlds/vvardenfell), then `--from` on a copy with a damaged world.db (refused).
+//
+// OT3-727: and it leaves no server behind. The drill killed npx's pid only, so tsx and the
+// server outlived every run (16 of them, 2.8 GB, hours later). Every drill run here is followed
+// by a check that no `testhost.ts --data <its tmp dir>` process survives -- on a pass, on a
+// failure with the server up, and when the drill is killed with SIGTERM (spawnSync's timeout,
+// the capped.sh scope) -- and the test's finally kills any that did, so a red test leaks nothing.
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, writeFileSync, openSync, writeSync, closeSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, openSync, writeSync, closeSync } from 'node:fs';
 import { join } from 'node:path';
 
 const SERVER = join(import.meta.dirname, '..');
@@ -21,16 +27,42 @@ const DRILL = join(SERVER, 'scripts', 'restore-drill.sh');
 const hasCurl = spawnSync('sh', ['-c', 'command -v curl'], { encoding: 'utf8' }).status === 0;
 const opts = !existsSync(DRILL) ? { skip: 'scripts/ is not in this copy' } : !hasCurl ? { skip: 'no curl' } : {};
 
+/** The live processes running testhost.ts on a data dir under `tmp` (Linux /proc; [] elsewhere). */
+function servers(tmp: string): number[] {
+  if (!existsSync('/proc/self/cmdline')) return [];
+  const found: number[] = [];
+  for (const d of readdirSync('/proc')) {
+    if (!/^\d+$/.test(d) || Number(d) === process.pid) continue;
+    let argv: string[];
+    try { argv = readFileSync(`/proc/${d}/cmdline`, 'utf8').split('\0'); } catch { continue; }
+    if (argv.some((a) => a.endsWith('testhost.ts')) && argv.some((a) => a.startsWith(tmp))) found.push(Number(d));
+  }
+  return found;
+}
+
+/** Kill whatever survived (the test's own cleanup, so a failing test leaks nothing either). */
+function reap(tmp: string): void {
+  for (const pid of servers(tmp)) { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } }
+}
+
+/** Runs the drill and asserts its servers are gone once it has exited. */
 function drill(tmp: string, ...args: string[]): { status: number | null; out: string } {
   const r = spawnSync('bash', [DRILL, ...args], {
     cwd: SERVER, encoding: 'utf8', timeout: 180_000,
     env: { ...process.env, TMPDIR: tmp },
   });
+  const left = servers(tmp);
+  reap(tmp);
+  assert.deepEqual(left, [], `restore-drill.sh ${args.join(' ')} left its testhost server(s) running (OT3-727)`);
   return { status: r.status, out: `${r.stdout}${r.stderr}`.slice(-4000) };
 }
 
 test('restore-drill.sh: round trip, --from a gateway-layout archive, --from a corrupt one', { ...opts, timeout: 600_000 }, () => {
   const tmp = tmpDir('omw-restoredrill-');
+  try { roundTrip(tmp); } finally { reap(tmp); }
+});
+
+function roundTrip(tmp: string): void {
 
   const plain = drill(tmp, '--keep');
   assert.equal(plain.status, 0, `the plain round trip passes:\n${plain.out}`);
@@ -68,4 +100,40 @@ test('restore-drill.sh: round trip, --from a gateway-layout archive, --from a co
   const junk = join(tmp, 'sqlite-junk.tar.gz');
   writeFileSync(junk, 'not a tarball');
   assert.notEqual(drill(tmp, '--from', junk).status, 0, '--from fails on a file that is not an archive');
+}
+
+test('restore-drill.sh: a drill that fails with its server up leaves no server behind (OT3-727)', { ...opts, timeout: 120_000 }, () => {
+  const tmp = tmpDir('omw-restoredrill-fail-');
+  try {
+    const r = spawnSync('bash', [DRILL], {
+      cwd: SERVER, encoding: 'utf8', timeout: 90_000,
+      env: { ...process.env, TMPDIR: tmp, OMW_DRILL_FAIL_AFTER_BOOT: '1' },
+    });
+    const out = `${r.stdout}${r.stderr}`.slice(-4000);
+    assert.equal(r.status, 1, `the drill fails:\n${out}`);
+    assert.match(out, /server up on port/, 'the server was up when it failed');
+    assert.deepEqual(servers(tmp), [], `the failed drill left its server running:\n${out}`);
+  } finally { reap(tmp); }
+});
+
+test('restore-drill.sh: a drill killed with SIGTERM mid-run leaves no server behind (OT3-727)', { ...opts, timeout: 120_000 }, async () => {
+  const tmp = tmpDir('omw-restoredrill-term-');
+  try {
+    const child = spawn('bash', [DRILL], { cwd: SERVER, env: { ...process.env, TMPDIR: tmp }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    const up = new Promise<void>((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error(`no server came up in 60 s:\n${out.slice(-4000)}`)), 60_000);
+      const seen = (d: Buffer): void => { out += String(d); if (/server up on port/.test(out)) { clearTimeout(t); resolve(); } };
+      child.stdout.on('data', seen);
+      child.stderr.on('data', seen);
+      child.on('exit', () => { clearTimeout(t); reject(new Error(`the drill ended before its server came up:\n${out.slice(-4000)}`)); });
+    });
+    const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
+    await up;
+    assert.ok(servers(tmp).length > 0, 'the server is seen running before the kill (the check can see one)');
+    child.kill('SIGTERM');
+    const code = await exited;
+    assert.notEqual(code, 0, 'a killed drill does not pass');
+    assert.deepEqual(servers(tmp), [], `the killed drill left its server running:\n${out.slice(-2000)}`);
+  } finally { reap(tmp); }
 });

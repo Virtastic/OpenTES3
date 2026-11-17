@@ -69,9 +69,24 @@ PID=""
 step() { printf '\n=== %s\n' "$*"; }
 fail() { printf 'restore-drill FAIL: %s\n' "$*" >&2; exit 1; }
 
+# OT3-727: THE SERVER IS A PROCESS GROUP, AND IT IS KILLED AS ONE. `npx tsx src/testhost.ts` is
+# three processes (npx, the tsx cli, the node that runs the server), and $! is npx's pid: killing
+# that pid alone let npx exit while tsx and the server lived on, so every drill (a pass too) left
+# its servers running for hours (16 of them, 2.8 GB, on 2026-11-17). boot() starts the server as
+# the leader of its own group (setsid), and everything here signals the group (-$PID).
+group_alive() { [[ -n "$PID" ]] && kill -0 -- "-$PID" 2>/dev/null; }
+kill_group() { # kill_group <signal>
+  [[ -n "$PID" ]] && kill "-$1" -- "-$PID" 2>/dev/null || true
+}
+
 cleanup() {
   local rc=$?
-  [[ -n "$PID" ]] && kill "$PID" 2>/dev/null || true
+  trap - EXIT INT TERM HUP
+  if group_alive; then
+    kill_group TERM
+    for _ in $(seq 1 25); do group_alive || break; sleep 0.2; done
+    kill_group KILL
+  fi
   wait "$PID" 2>/dev/null || true
   if (( KEEP )); then
     printf '\n(scratch kept: %s)\n' "$WORK"
@@ -81,6 +96,11 @@ cleanup() {
   exit $rc
 }
 trap cleanup EXIT
+# A signal (spawnSync's timeout, a Ctrl-C, the capped.sh scope being stopped) ends the drill
+# through the same cleanup: bash runs no EXIT trap when a signal kills it outright.
+trap 'exit 143' TERM
+trap 'exit 130' INT
+trap 'exit 129' HUP
 
 # Ephemeral port: ask the kernel for a free one rather than guessing, so concurrent drills
 # (and a busy CI box) cannot collide.
@@ -91,11 +111,14 @@ free_port() {
 boot() { # boot <logfile> <world id, or "" for the single-world layout>
   PORT="$(free_port)"
   if [[ -n "$2" ]]; then
-    OMW_WORLD_ID="$2" npx tsx src/testhost.ts --data "$DATA/worlds/$2" --shared "$DATA" --port "$PORT" >"$1" 2>&1 &
+    OMW_WORLD_ID="$2" setsid npx tsx src/testhost.ts --data "$DATA/worlds/$2" --shared "$DATA" --port "$PORT" >"$1" 2>&1 &
   else
-    npx tsx src/testhost.ts --data "$DATA" --port "$PORT" >"$1" 2>&1 &
+    setsid npx tsx src/testhost.ts --data "$DATA" --port "$PORT" >"$1" 2>&1 &
   fi
   PID=$!
+  # setsid did not fork (a background job of a non-interactive shell is not a group leader), so
+  # $! leads the server's own group. Anything else and the group kill below would miss it.
+  [[ "$(ps -o pgid= -p "$PID" 2>/dev/null | tr -d ' ')" == "$PID" ]] || { kill "$PID" 2>/dev/null; fail "the server is not the leader of its own process group (setsid)"; }
   for _ in $(seq 1 150); do
     if ! kill -0 "$PID" 2>/dev/null; then
       cat "$1" >&2
@@ -113,11 +136,12 @@ boot() { # boot <logfile> <world id, or "" for the single-world layout>
 
 stop() {
   [[ -z "$PID" ]] && return 0
-  kill -TERM "$PID" 2>/dev/null || true
+  kill_group TERM
   # SIGTERM broadcasts SessionDisconnect SHUTDOWN and flushes; give it the same grace the
-  # production compose does (stop_grace_period: 45s).
+  # production compose does (stop_grace_period: 45s). Done when the whole group is gone, not
+  # just npx (OT3-727).
   for _ in $(seq 1 225); do
-    kill -0 "$PID" 2>/dev/null || { PID=""; return 0; }
+    group_alive || { wait "$PID" 2>/dev/null || true; PID=""; return 0; }
     sleep 0.2
   done
   fail "server did not exit within 45s of SIGTERM"
@@ -195,6 +219,9 @@ step "1/6 boot a world on a scratch data dir (gateway layout: $DATA + worlds/$WO
 mkdir -p "$DATA/worlds/$WORLD_ID"
 boot "$LOG1" "$WORLD_ID"
 check_opened "$LOG1" "$WORLD_ID"
+
+# OT3-727: a test seam: fail with the first server up, so the test can see the cleanup path.
+[[ "${OMW_DRILL_FAIL_AFTER_BOOT:-}" == 1 ]] && fail "OMW_DRILL_FAIL_AFTER_BOOT set: failing with the server up"
 
 step "2/6 create known state (account + character + cell + chat line)"
 npx tsx scripts/drill-bot.ts seed "$PORT" || fail "seeding failed"
