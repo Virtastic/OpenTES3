@@ -3699,9 +3699,110 @@ do
     body ~= nil and body:find('luaManager->addAction(', 1, true) == nil
     and body:find('getMechanicsManager()->rest(1, sleep)', 1, true) ~= nil
     and body:find('res["hp"] = stats.getHealth().getCurrent() - hp0', 1, true) ~= nil)
-  check('player.lua banks what the rest healed into the claim',
-    pl:find('local ok, healed = pcall(function() return mp.restHours(tonumber(sleepHours), true) end)', 1, true) ~= nil
-    and pl:find("if ok and type(healed) == 'table' then identity.bankGain(healed) end", 1, true) ~= nil)
+  local sh = io.open('./openmw/files/data/scripts/mp/sleephook.lua'):read('*a')
+  check('player.lua banks what the rest healed into the claim (OT3-714: per hour, sleephook.lua)',
+    pl:find("bank = function(gains) identity.bankGain(gains) end", 1, true) ~= nil
+    and pl:find("if sleepHours then sleepHook.start(tonumber(sleepHours)) end", 1, true) ~= nil
+    and sh:find("local ok, healed = pcall(d.mp.restHours, 1, true)", 1, true) ~= nil
+    and sh:find("if type(healed) == 'table' then d.bank(healed) end", 1, true) ~= nil)
+end
+
+print('OT3-714 the sleep: hook sleeps across frames with GetPCSleep held, and a WakeUpPC ends it')
+do
+  package.loaded['scripts.mp.sleephook'] = nil
+  local sleephookM = require('scripts.mp.sleephook')
+  -- A model of the engine: the hook flag (mwmp/puppets.cpp sHookSleep), the clock, and the
+  -- MWScripts that read GetPCSleep between two Lua frames.
+  local function engine()
+    local e = { flag = 0, hour = 0, rested = 0, banked = 0, reports = {}, dead = false, seen = {} }
+    e.mp = {
+      sleepHook = function(op)
+        if op == 'start' then e.flag = 1 elseif op == 'stop' then e.flag = 0 end
+        return e.flag == 1 and 'sleeping' or (e.flag == 2 and 'woken' or 'off')
+      end,
+      restHours = function(n, sleep)
+        assert(sleep == true, 'the hook sleeps, it does not wait')
+        e.hour = e.hour + n; e.rested = e.rested + n
+        return { hp = 2 * n, mp = 0, ft = n }
+      end,
+    }
+    e.getPCSleep = function() return e.flag == 1 and 1 or 0 end
+    e.wakeUpPC = function() if e.flag == 1 then e.flag = 2 end end
+    e.hook = sleephookM.new({ mp = e.mp, bank = function(g) e.banked = e.banked + g.hp end,
+      report = function(t) e.reports[#e.reports + 1] = t end, isDead = function() return e.dead end })
+    -- one engine frame: Lua's onFrame step, then the scripts
+    e.frame = function(script) e.hook.tick(); e.seen[#e.seen + 1] = e.getPCSleep(); if script then script(e) end end
+    return e
+  end
+  local e = engine()
+  e.hook.start(3)
+  check('start holds GetPCSleep before any hour is rested (the window fades out first)', e.getPCSleep() == 1 and e.rested == 0)
+  e.frame()
+  check('...the first frame rests nothing and a script reads the player asleep', e.rested == 0 and e.seen[1] == 1)
+  e.frame(); e.frame(); e.frame()
+  check('...then one hour per frame, asleep after each', e.rested == 3 and e.seen[2] == 1 and e.seen[4] == 1 and #e.reports == 0)
+  e.frame()
+  check('...the frame after the last hour ends it: GetPCSleep 0, slept=3, each hour banked',
+    e.getPCSleep() == 0 and e.reports[1] == '3' and e.banked == 6 and not e.hook.active())
+
+  -- VampireCheck (Morrowind.esm/Bloodmoon.esm): a day counted on each frame Day changed, the wake
+  -- at dayCount >= 3 while asleep. 72 hours in one call (the old hook) counted one day.
+  local v = engine()
+  v.hour = 20
+  local vs = { currentDay = math.floor(20 / 24), dayCount = 0, state = 0 }
+  local function vampireCheck(x)
+    local day = math.floor(x.hour / 24)
+    if vs.state == 10 then return end
+    if vs.currentDay ~= day then vs.dayCount = vs.dayCount + 1; vs.currentDay = day end
+    if vs.dayCount >= 3 and x.getPCSleep() == 1 then x.wakeUpPC(); vs.state = 10 end
+  end
+  v.hook.start(72)
+  for _ = 1, 100 do if v.hook.active() then v.frame(vampireCheck) end end
+  check('a 72 h sleep counts three days and VampireCheck\'s WakeUpPC wakes the sleeper (state 10)',
+    vs.dayCount == 3 and vs.state == 10)
+  check('...the wake ends the sleep early and the mirror says the hours slept',
+    not v.hook.active() and tonumber(v.reports[1]) == v.rested and v.rested < 72 and v.rested >= 52 and v.getPCSleep() == 0)
+
+  -- dbattackScript: sleepOnce is set on the first sleeping frame and cleared on a waking one, so
+  -- two sleep:1 in a row each give it a roll (s458 sleeps one hour at a time).
+  local d = engine()
+  local rolls, sleepOnce = 0, 0
+  local function dbattack(x)
+    if x.getPCSleep() == 1 then
+      if sleepOnce == 0 then sleepOnce = 1; rolls = rolls + 1 end
+    else sleepOnce = 0 end
+  end
+  for _ = 1, 2 do
+    d.hook.start(1)
+    for _ = 1, 5 do d.frame(dbattack) end
+  end
+  check('two one-hour sleeps give dbattackScript two rolls', rolls == 2 and #d.reports == 2 and d.reports[2] == '1')
+
+  local x = engine()
+  x.hook.start(5); x.frame(); x.frame(); x.dead = true; x.frame()
+  check('a death ends the sleep', not x.hook.active() and x.reports[1] == '1' and x.getPCSleep() == 0)
+  local y = engine()
+  y.hook.start(5); y.frame(); y.frame(); y.hook.start(2)
+  check('a second sleep: ends the first (its hours reported) and starts anew', y.reports[1] == '1' and y.hook.active() and y.getPCSleep() == 1)
+
+  local old = { reports = {}, banked = 0 }
+  local oldMp = setmetatable({ restHours = function(n) return { hp = n } end }, { __index = function() return function() end end })
+  local oh = sleephookM.new({ mp = oldMp, bank = function(g) old.banked = old.banked + g.hp end,
+    report = function(t) old.reports[#old.reports + 1] = t end, isDead = function() return false end })
+  oh.start(4)
+  check('an engine without mp.sleepHook still rests inline and answers', old.reports[1] == '4' and old.banked == 4 and not oh.active())
+
+  local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+  local wm = io.open('./openmw/apps/openmw/mwgui/windowmanagerimp.cpp'):read('*a')
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  check('GetPCSleep (getPlayerSleeping) reads the hook flag beside the window',
+    wm:find('return mWaitDialog->getSleeping() || MWMP::hookSleepState() == 1;', 1, true) ~= nil)
+  check('WakeUpPC during the hook sleep ends it and leaves the window alone',
+    (wm:find('if (MWMP::wakeHookSleep())\n            return;\n        mWaitDialog->wakeUp();', 1, true)) ~= nil)
+  check('the engine binds mp.sleepHook', lb:find('api["sleepHook"]', 1, true) ~= nil)
+  check('player.lua ticks the hook every frame, after the commands',
+    (pl:find("step('sleepHook', sleepHook.tick)", 1, true) or 0) > (pl:find("step('pollCommands', pollCommands)", 1, true) or math.huge))
+  package.loaded['scripts.mp.sleephook'] = nil
 end
 print('#461 a client heal reaches the avatar in full: the claim carries the GAIN, not the bar')
 do

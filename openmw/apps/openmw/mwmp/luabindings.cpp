@@ -1717,6 +1717,17 @@ namespace MWMP
             res["ft"] = stats.getFatigue().getCurrent() - ft0;
             return res;
         };
+        // OT3-714: the sleep: hook's "the player is asleep" (mwmp/puppets.hpp setHookSleep).
+        // "start" / "stop" set it; every call answers the state: "sleeping", "woken" (a script's
+        // WakeUpPC ended it) or "off". Read by GetPCSleep through WindowManager::getPlayerSleeping.
+        api["sleepHook"] = [](std::string_view op) -> std::string {
+            if (op == "start")
+                MWMP::setHookSleep(true);
+            else if (op == "stop")
+                MWMP::setHookSleep(false);
+            const int s = MWMP::hookSleepState();
+            return s == 1 ? "sleeping" : (s == 2 ? "woken" : "off");
+        };
         // Phase B SSO: a one-time login ticket the boot JS lifted out of the URL fragment
         // after the provider round trip. Empty when signing in with a password.
         api["getLoginTicket"] = []() { return getEnvString("OPENMW_MP_TICKET"); };

@@ -22,9 +22,9 @@
 // THE HOOKS, plainly: quest: for BM_WildHunt 10 (SEAM: the three signs are not played), sleep: for the
 // rest (s458), sethpbase:/sethp: so the woken sleeper survives the four wolves until the move (toughen).
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
-//   - GetPCSleep reads true inside sleep: (mp.restHours(h, true)); s458 has the same assumption and a
-//     fallback. There is no fallback here: if the natural path never fires the scenario fails and says
-//     so, because the abduction IS the beat;
+//   - GetPCSleep reads true while sleep: runs (OT3-714: one hour per frame with the engine's sleeping
+//     flag held, as the rest window does). There is no fallback here: if the natural path never fires
+//     the scenario fails and says so, because the abduction IS the beat;
 //   - Korst's greeting at BM_WildHunt 10 keeps the window open (INFO 290657327146159536).
 // SKIPS without Bloodmoon.esm. RETAIL DATA + managed peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';

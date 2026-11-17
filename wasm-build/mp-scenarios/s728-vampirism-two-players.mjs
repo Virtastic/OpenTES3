@@ -45,9 +45,10 @@
 //     sethp: refills while the vampires work (the fight is theirs; A never swings);
 //   - FALLBACK, only if 6 minutes of blows pass no disease (2.5 % a hit): mwscript: AddSpell of
 //     the blood on A's engine, a WARNING, and step 1's 'p' assertion is skipped;
-//   - the GetPCSleep wake: sleep: runs the rest inline (mp.restHours), so a frame may never see
-//     GetPCSleep (s458 has the same open question). If 8 one-hour sleeps after day 3 do not wake
-//     A, StartScript Vampire_Quarra_PC (what state 10 starts) through mwscript:, a WARNING;
+//   - the GetPCSleep wake: OT3-714 makes sleep: rest one hour per frame with GetPCSleep held (as
+//     the rest window does), so VampireCheck counts each day and wakes A itself. If 8 one-hour
+//     sleeps after day 3 still do not wake A, StartScript Vampire_Quarra_PC (what state 10
+//     starts) through mwscript: so the rest runs, and a FINDING fails the scenario at the end;
 //   - moves between cells: mwscript: Player->PositionCell (_contract.mjs scriptMove, s460);
 //   - MS_VampireCure 20 (Derar Hlervu's line: she is Fight 115) and 40 (Molag Grunda and Nomeg
 //     Gwai killed in Dubdilla) by the quest: hook; if Derar attacks A on arrival she is disabled
@@ -264,7 +265,8 @@ export default async function run(ctx) {
     woke = await a.waitFor(vampireNow, 5_000, 'PCVampire').then(() => true, () => false);
   }
   if (!woke) {
-    ctx.log('WARNING: eight one-hour sleeps after day three never woke A (GetPCSleep is not true inside the inline rest?): starting Vampire_Quarra_PC as state 10 does');
+    ctx.log('WARNING: eight one-hour sleeps after day three never woke A: starting Vampire_Quarra_PC as state 10 does');
+    findings.push('VampireCheck never woke the sleeping A after day three (GetPCSleep under sleep:, OT3-714)');
     seam(ctx, a, 'mwscript: StartScript Vampire_Quarra_PC (the GetPCSleep wake did not fire)');
     await a.cmd(`mwscript:${SHOP_VIA}:StartScript Vampire_Quarra_PC`);
     await a.waitFor(vampireNow, STEP, "A's PCVampire never reached 1 (Vampire_Quarra_PC)");

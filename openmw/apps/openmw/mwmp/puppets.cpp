@@ -997,6 +997,29 @@ namespace MWMP
 
     namespace
     {
+        int sHookSleep = 0; // OT3-714: 0 off, 1 sleeping, 2 woken by WakeUpPC
+    }
+
+    void setHookSleep(bool on)
+    {
+        sHookSleep = on ? 1 : 0;
+    }
+
+    int hookSleepState()
+    {
+        return sHookSleep;
+    }
+
+    bool wakeHookSleep()
+    {
+        if (sHookSleep != 1)
+            return false;
+        sHookSleep = 2;
+        return true;
+    }
+
+    namespace
+    {
         std::vector<ScriptNote>& scriptNotes()
         {
             static std::vector<ScriptNote> v;

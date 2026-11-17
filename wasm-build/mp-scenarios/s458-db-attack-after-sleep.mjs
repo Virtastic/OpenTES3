@@ -22,9 +22,10 @@
 // PlaceAtPC would, a WARNING is logged, and step 2-3 still run, so a failing natural trigger
 // shows up as a log line, not as a hidden pass.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
-//   - GetPCSleep reads true inside mp.restHours(h, true) (the loop advances the clock but the
-//     script runs on frames; a 1.5 s pause per night lets it see the state, else the natural
-//     path never fires and the fallback is used).
+//   - GetPCSleep reads true while sleep: runs: OT3-714 rests one hour per frame with the
+//     engine's sleeping flag held, as the rest window does, so dbattackScript sees a sleeping
+//     player. The fallback still runs steps 2-3, but a natural path that never fires FAILS the
+//     scenario at the end (it is OT3-714's proof).
 //   - dbattackScript is attached (a global script from Tribunal.esm is not needed: it is
 //     Morrowind.esm's "dbattackScript" start script when TR_DBAttack < 50).
 //   - B and A stand in -2,-7 (as s345) which the managed peer simulates.
@@ -85,5 +86,6 @@ export default async function run(ctx) {
   assert.deepEqual(noise.map((e) => e.event), [], `the server flagged the attack: ${JSON.stringify(noise).slice(0, 500)}`);
   const errs = a.luaErrors().concat(b.luaErrors());
   assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));
-  ctx.log(`PASS: A (${natural ? 'by the script after real sleeps' : 'by the hook, natural path unproven'}) was attacked while B, awake beside A, saw no assassin`);
+  assert.ok(natural, `B saw no assassin, but dbattackScript never attacked A in ${NIGHTS} real sleeps (GetPCSleep under sleep:, OT3-714); the privacy checks ran on the scriptspawn: fallback`);
+  ctx.log(`PASS: A was attacked by the script after ${nights} real sleep(s) while B, awake beside A, saw no assassin`);
 }

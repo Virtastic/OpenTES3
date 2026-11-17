@@ -20,6 +20,16 @@ local restoregate = require('scripts.mp.restoregate') -- OT3-278 (state F9)
 local shared = require('scripts.mp.shared')
 local guard = require('scripts.mp.guard') -- OT3-278
 local nameplates = require('scripts.mp.nameplates')
+-- OT3-714: sleep:<hours> rests one hour per frame with GetPCSleep held (scripts/mp/sleephook.lua)
+local sleepHook = require('scripts.mp.sleephook').new({
+    mp = mp,
+    bank = function(gains) identity.bankGain(gains) end,
+    report = function(text) mp.set('slept', text) end,
+    isDead = function()
+        local ok, dead = pcall(function() return types.Actor.isDead(self) end)
+        return ok and dead == true
+    end,
+})
 local plates = nil -- OT3-99: built on first use (needs the engine camera and ui)
 local platesParty = {} -- OT3-278: playerId -> {hp, busy} of our party members (PartyUpdate)
 local platesOn = true -- the page persists the toggle and re-sends it as plates:on|off at boot
@@ -1675,16 +1685,12 @@ local function dispatch(cmd)
         local restHours = cmd:match('^rest:([%d.]+)$')
         if restHours then core.sendGlobalEvent('mpTestRest', { hours = tonumber(restHours) }) end
         -- sleep:<hours>: the real thing (the wait dialog's loop: heal + advance, per hour),
-        -- not the clock-only rest above. -1 in the mirror when the binding is missing.
+        -- not the clock-only rest above. OT3-714: one hour per frame with GetPCSleep held, so
+        -- the scripts that act on a sleeping player run (sleephook.lua); `slept` is mirrored
+        -- when the sleep ENDS (the hours slept: fewer when a WakeUpPC cut it short), -1 when
+        -- the binding is missing. Each hour's raise is BANKED, never measured (backlog 460).
         local sleepHours = cmd:match('^sleep:(%d+)$')
-        if sleepHours then
-            -- The raise is BANKED, not measured: the rest ran inline on the real stat and a
-            -- peer report in the same frame overwrites it before any read could see it
-            -- (backlog 460). restHours says what it healed; identity claims exactly that.
-            local ok, healed = pcall(function() return mp.restHours(tonumber(sleepHours), true) end)
-            if ok and type(healed) == 'table' then identity.bankGain(healed) end
-            mp.set('slept', ok and sleepHours or '-1')
-        end
+        if sleepHours then sleepHook.start(tonumber(sleepHours)) end
         -- The engine's rest verdict (bit 4 = enemies nearby): does a fight the peer runs
         -- against us count as one on THIS screen? -1 when the binding is missing.
         if cmd == 'canrest' then
@@ -1929,6 +1935,7 @@ local script = {
                 simAcc = simAcc + (dt or 0) -- 0 while paused: a menu simulates nothing
                 simFrameDt = dt or 0
                 step('pollCommands', pollCommands)
+                step('sleepHook', sleepHook.tick) -- OT3-714: one hour of the sleep: hook per frame
                 -- OT3-278 (state F9): the restore gate, isolated like every other step
                 step('restoreGate', function() restoregate.tick(core.getRealTime(), identity.phase2Runs()) end)
                 step('faceTick', faceTick)

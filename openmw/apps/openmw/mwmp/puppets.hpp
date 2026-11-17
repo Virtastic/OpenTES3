@@ -359,6 +359,19 @@ namespace MWMP
     /** The headless sim peer: a session URL and OPENMW_MP_SYSTEM. Read once. */
     bool isSimPeer();
 
+    /** OT3-714: THE SLEEP: HOOK SLEEPS ACROSS FRAMES. GetPCSleep is the rest window's
+     *  "sleeping and the time advancer is running", true for every frame of a real rest, and
+     *  what VampireCheck (the day-3 wake), dbattackScript, wildhuntStartScript, the dream and
+     *  totem scripts wait for. The harness cannot press the Rest button, so player.lua's sleep:
+     *  hook rests one hour per frame (mp.restHours) and holds this flag the whole time:
+     *  WindowManager::getPlayerSleeping reads it beside the window's own state, and a WakeUpPC
+     *  while it is held ends the hook's sleep the way it ends the window's (state 2 = woken;
+     *  the hook reads it and stops). 0 = not sleeping, 1 = sleeping, 2 = woken by a script. */
+    void setHookSleep(bool on);
+    int hookSleepState();
+    /** WakeUpPC during a hook sleep: true when there was one to wake (the window is untouched). */
+    bool wakeHookSleep();
+
     /** A SCRIPT DID SOMETHING ONLY THIS ENGINE SAW (backlog 213/214/216). Player-gated mwscripts
      *  -- dialogue results, OnActivate, GetPCSleep, Startup -- run on the client that triggered
      *  them and nowhere else: an Enable/Disable of a ref in a far cell, a PlaceAtPC actor the

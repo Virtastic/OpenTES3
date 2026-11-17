@@ -1898,11 +1898,16 @@ namespace MWGui
 
     bool WindowManager::getPlayerSleeping()
     {
-        return mWaitDialog->getSleeping();
+        // OT3-714: the harness's sleep: hook rests across frames without the window; it holds
+        // the same "the player is asleep" a real rest does (mwmp/puppets.hpp setHookSleep).
+        return mWaitDialog->getSleeping() || MWMP::hookSleepState() == 1;
     }
 
     void WindowManager::wakeUpPlayer()
     {
+        // OT3-714: a WakeUpPC during the hook's sleep ends that sleep (player.lua stops resting).
+        if (MWMP::wakeHookSleep())
+            return;
         mWaitDialog->wakeUp();
     }
 
