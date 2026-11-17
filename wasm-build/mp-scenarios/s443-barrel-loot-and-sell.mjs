@@ -43,7 +43,7 @@
 // RETAIL DATA + the managed sim peer + an engine baked with TEST_HOOKS=1.
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL, STEP } from './_phase.mjs';
-import { buy, countOf, goldOf, goodbye, offer, openService, purseOf, sell, talkTo } from './_dialogue.mjs';
+import { bot, buy, closeAll, countOf, goldOf, goodbye, offer, openService, purseOf, sell, talkTo } from './_dialogue.mjs';
 import { docByGlobal, hasExpr } from './_journey.mjs';
 
 export const managedPeer = true;
@@ -172,7 +172,11 @@ export default async function run(ctx) {
   await openService(b, 'Barter');
   const look = await buy(b, soldA.it, 1, { allowFail: true });
   assert.ok(look.ok, `B's trade window does not list the ${soldA.it} A sold (${look.result}): the sale never reached the shared stock`);
-  await goodbye(b); // drops the open offer with the window
+  // The Barter window is still up (a look, no Offer), and Goodbye is a dialogue button: on 177300fd
+  // bot:bye failed twice with 'no-dialogue (goodbye) | mode=Barter'. Close the window (that drops
+  // the open offer with it), then say goodbye if the conversation is still open.
+  await closeAll(b);
+  await bot(b, 'bye', { allowFail: true, what: 'goodbye after the look' });
   const soldB = await sellOne(b, Math.PI, 'B');
 
   const errs = a.luaErrors().concat(b.luaErrors());
