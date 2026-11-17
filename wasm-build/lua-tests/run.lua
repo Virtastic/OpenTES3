@@ -2703,8 +2703,12 @@ do
   -- #33: the death edge closes the conversation client-side; the server drops the lock too
   -- (quests.test.ts "the holder dying releases the lock").
   check('identity.lua closes the Dialogue window on the death edge',
-    idn:find("oneShot('PlayerDeath', {})", 1, true) ~= nil -- OT3-278: the edge rides the outbox
-    and idn:find("oneShot('PlayerDeath', {})", 1, true) < idn:find("pcall(function() I.UI.removeMode('Dialogue') end)", 1, true))
+    idn:find("oneShot('PlayerDeath', { n = deathN })", 1, true) ~= nil -- OT3-278: the edge rides the outbox
+    and idn:find("oneShot('PlayerDeath', { n = deathN })", 1, true) < idn:find("pcall(function() I.UI.removeMode('Dialogue') end)", 1, true))
+  -- OT3-707: the edge numbers the death and the 5 s resend repeats the same number.
+  check('identity.lua numbers each death edge and resends it with the same n',
+    idn:find("deathN = deathN + 1\n            oneShot('PlayerDeath', { n = deathN })", 1, true) ~= nil
+    and idn:find("if dead and wasDead and now - (deathSentAt or 0) >= 5 then\n            mp.sendEvent('PlayerDeath', { n = deathN })", 1, true) ~= nil)
   -- #34: svc:open:<Mode>[:<recordId>] / svc:close:<Mode>; barter:open/close stay as aliases.
   check('player.lua opens any service window through svc:open and keeps barter:open as its alias',
     p:find('local SERVICE_MODES = { Barter = true, Training = true, Travel = true, SpellCreation = true, Enchanting = true }', 1, true) ~= nil

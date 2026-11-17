@@ -2666,6 +2666,10 @@ export function handleStateEvent(ctx: StateCtx, player: Player, name: string, va
   const invSettled = !!player.invHeld && name !== 'PlayerInventory' && settleHeldInventory(ctx, player);
   if (statsSettled || invSettled) sendAvatarRefresh(ctx, player);
   if (name === 'PlayerDeath') {
+    { // OT3-707: the death's number (a resend repeats it); core/downed.ts tells a new death by it.
+      const n = tbl(value)?.get('n');
+      player.deathSeq = typeof n === 'number' && Number.isInteger(n) ? n : undefined;
+    }
     // A death the peer does not confirm is not a death. The peer rules this player's bars,
     // and the raise-only path already refuses a client's hp claim -- but the death EVENT
     // used to be taken on faith, and a respawn is a free full heal and a teleport.
@@ -2691,7 +2695,7 @@ export function handleStateEvent(ctx: StateCtx, player: Player, name: string, va
         return true;
       }
     }
-    ctx.onPlayerDeath(player); // body is {} and carries nothing
+    ctx.onPlayerDeath(player); // the body carries only the death's number (deathSeq above)
     return true;
   }
   const handler = HANDLERS[name];

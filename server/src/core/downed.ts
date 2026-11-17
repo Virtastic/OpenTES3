@@ -60,7 +60,8 @@ export const WIPE_NOTICE_MS = 5_000;
  *  the join (the client re-sends it every 5 s); a down that bled out while they were away is
  *  respawned at this deadline even if no report comes (the penalty is never skipped). */
 export const ARRIVED_DEAD_MS = 15_000;
-/** A PlayerDeath this soon after a downed player respawned is the client's 5 s resend. */
+/** A PlayerDeath this soon after a downed player respawned is the client's 5 s resend, unless
+ *  it carries a death number other than the one that was taken (OT3-707). */
 export const RESEND_GUARD_MS = 10_000;
 const HELP_BURST = 2;
 /** OT3-322 (M3): a hold pauses the bleed, so start/cancel loops just short of completion kept a
@@ -145,6 +146,7 @@ export class Downed {
   private readonly history = new Map<string, number[]>(); // charId -> down times (in memory only)
   private readonly protectUntil = new Map<number, number>();
   private readonly ended = new Map<number, number>(); // id -> when they last respawned out of downed
+  private readonly takenSeq = new Map<number, number>(); // id -> the client's number of the last death taken (OT3-707)
   private readonly away = new Map<string, Down>(); // charId -> a down whose owner is offline (clock running)
   private readonly owed = new Map<string, number>(); // charId -> bled out while away at (respawn owed)
   private readonly arrivedDead = new Map<number, { until: number; owed: boolean; timer?: Timer }>(); // id -> joined with a dead body
@@ -188,7 +190,17 @@ export class Downed {
     const now = this.d.now();
     if (this.isProtected(p.id)) return 'resend'; // the 5 s resend racing the stand-up
     const endedAt = this.ended.get(p.id);
-    if (endedAt !== undefined && now - endedAt < RESEND_GUARD_MS) return 'again';
+    if (endedAt !== undefined && now - endedAt < RESEND_GUARD_MS) {
+      // OT3-707: PlayerDeath used to carry nothing, so a NEW death this soon after the respawn
+      // (killed again at the respawn point, s205) was taken for the resend and plainly
+      // respawned, no down. A numbered death other than the one taken is new; with no number
+      // on either side (an older client, or a respawn this session did not take a death for:
+      // arrived dead, bled out away) it is still the resend.
+      const taken = this.takenSeq.get(p.id);
+      if (p.deathSeq === undefined || taken === undefined || p.deathSeq === taken) return 'again';
+      log('info', 'downed.new_death_in_guard', { id: p.id, name: p.name, n: p.deathSeq, taken, sinceMs: now - endedAt });
+    }
+    if (p.deathSeq !== undefined) this.takenSeq.set(p.id, p.deathSeq); else this.takenSeq.delete(p.id);
     this.cancelHoldBy(p.id, 'reviver_down');
     const arrived = this.arrivedDead.get(p.id);
     if (arrived) {
@@ -511,6 +523,7 @@ export class Downed {
     this.protectUntil.delete(id);
     this.help.delete(id);
     this.ended.delete(id);
+    this.takenSeq.delete(id);
     this.dropArrived(id);
     if (this.downed.size > 0) this.checkWipe();
   }

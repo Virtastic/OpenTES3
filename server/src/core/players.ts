@@ -121,6 +121,9 @@ export interface Player {
   // When this player's last PlayerDeath was refused (peer says alive): a second refusal stands
   // the client back up instead of leaving it a corpse (playerstate.ts PlayerDeath).
   deathRefusedAt?: number;
+  /** OT3-707: the client's number for the death its last PlayerDeath reports (identity.lua
+   *  deathN; a resend repeats it). Undefined from a client that does not number them. */
+  deathSeq?: number;
   // Wall-clock of the peer's newest avatar item-state (wear/charge/soul) report; while fresh
   // the client's own itemStates (inside PlayerInventory) are ignored -- counts still land.
   peerItemStatesAt?: number;

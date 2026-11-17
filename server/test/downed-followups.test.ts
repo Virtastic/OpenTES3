@@ -13,6 +13,7 @@ import { TestClient, tmpDataDir } from './helpers';
 import { loadConfig } from '../src/config';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { onLog, type LogEntry } from '../src/log';
 
 const RULES: DownedRules = {
   whenAlone: false, reviveBy: 'anyone', holdMs: 5000, range: 150,
@@ -270,4 +271,50 @@ test('a downed player whose connection drops and resumes is still down, with les
   assert.equal(again.resumed, true);
   assert.ok(again.bleedMs <= first.bleedMs - 1000, `the clock ran while away (${first.bleedMs} -> ${again.bleedMs})`);
   await b.waitEvent('PlayerDowned', (v) => (v as { id?: number }).id === newId, 3000);
+});
+
+// OT3-707 end to end: the PlayerDeath body's number reaches core/downed.ts. A gives up (respawned),
+// is killed again 1 s later (a new number, inside the 10 s resend guard): a second down, not a
+// plain respawn; the resend of that number while downed is nothing new.
+test('a numbered death inside the resend guard downs again over the wire (OT3-707)', async (t) => {
+  const server = await startServer({
+    requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { rules: { downed: true } as never },
+  });
+  t.after(() => server.close());
+  const join = async (name: string, x: number) => {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    const { playerId } = await c.joinAsNew(name);
+    c.playerId = playerId;
+    await c.waitEvent('PlayerList');
+    c.sendCellChange('0,0', x, 0, 0);
+    await c.waitEvent('PlayerCellChange', (v) => (v as { id?: number }).id === playerId);
+    c.sendMove({ x, y: 0, z: 0 });
+    return c;
+  };
+  const a = await join('Twice', 0);
+  await join('Witness', 100);
+  await new Promise((r) => setTimeout(r, 200));
+  const die = async (n: number) => {
+    a.sendEvent('PlayerStatsDynamic', { hp: { c: 0, b: 50 }, mp: { c: 10, b: 10 }, ft: { c: 10, b: 10 } });
+    await new Promise((r) => setTimeout(r, 100));
+    a.sendEvent('PlayerDeath', { n });
+  };
+  const logged: LogEntry[] = [];
+  t.after(onLog((e) => { if (e.event === 'downed.down' || e.event === 'downed.new_death_in_guard') logged.push(e); }));
+  const downs = () => logged.filter((e) => e.event === 'downed.down' && e['id'] === a.playerId).length;
+  await die(1);
+  await a.waitEvent('PlayerDowned', (v) => (v as { id?: number }).id === a.playerId, 3000);
+  a.sendEvent('DownedGiveUp', {});
+  await a.waitEvent('PlayerResurrect', () => true, 3000);
+  a.sendEvent('PlayerStatsDynamic', { hp: { c: 50, b: 50 }, mp: { c: 10, b: 10 }, ft: { c: 10, b: 10 } });
+  await new Promise((r) => setTimeout(r, 300));
+  a.sendEvent('PlayerDeath', { n: 1 }); // a late resend of death 1: re-sent, no down
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(downs(), 1, 'the resend of death 1 downed A again');
+  await die(2);
+  await a.waitEvent('PlayerDowned', (v) => (v as { id?: number }).id === a.playerId && (v as { downs?: number }).downs === 2, 3000);
+  assert.equal(downs(), 2);
+  assert.equal(logged.filter((e) => e.event === 'downed.new_death_in_guard').length, 1, 'inside the guard');
 });

@@ -65,6 +65,10 @@ local creditedUndeclared = {}
 local declareNow = false
 local wasDead = false
 local deathSentAt = nil -- the last PlayerDeath sent (resent while still dead)
+-- OT3-707: this client's death count, sent with every PlayerDeath (the edge and its 5 s resends
+-- carry the same n). The server takes a PlayerDeath with a NEW n inside its 10 s resend guard
+-- after a respawn for the new death it is, not for a resend of the old one.
+local deathN = 0
 local restoring = false -- suppress broadcasts while the rejoin record is being applied
 -- BASELINE GATE. Until this is true we do not know what this character IS yet, so the
 -- persistent halves of the sync stay silent.
@@ -865,7 +869,8 @@ function identity.tick(now)
             -- Death edge: dynamic snapshot NOW (hp 0) + PlayerDeath, ahead of any timer.
             last.dynamic = fingerprint(snapDynamic())
             mp.sendEvent('PlayerStatsDynamic', snapDynamic())
-            oneShot('PlayerDeath', {})
+            deathN = deathN + 1
+            oneShot('PlayerDeath', { n = deathN })
             -- The dead do not talk (backlog 33): close a conversation the killer interrupted,
             -- which also lets go of the DialogueLock this client holds; the server drops it on
             -- PlayerDeath too, so a corpse never keeps an NPC refused to everyone else.
@@ -875,7 +880,7 @@ function identity.tick(now)
         -- (a heal racing it, a reconnect) left the player a corpse for good (s22 #172: hp 0 for five
         -- minutes, never respawned). The respawn answers either message; alive, nothing is resent.
         if dead and wasDead and now - (deathSentAt or 0) >= 5 then
-            mp.sendEvent('PlayerDeath', {})
+            mp.sendEvent('PlayerDeath', { n = deathN })
             deathSentAt = now
         end
         if dead and not wasDead then deathSentAt = now end

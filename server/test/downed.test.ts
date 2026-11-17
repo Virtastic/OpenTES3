@@ -156,6 +156,40 @@ test('bleed-out respawns at exactly the bleed time, with PlayerDownedEnd to the 
   assert.equal(r.d.onDeath(r.players.get(1)!), 'again', 'the client\'s resend after the respawn re-sends it, no new down');
 });
 
+// OT3-707 (s205, overnight sweep 177300fd): B killed A 5 s after A's bleed-out respawn, inside
+// RESEND_GUARD_MS, and the new death was taken for the resend of the old one: a plain respawn,
+// no down. The client numbers its deaths; a resend repeats the number, a new death does not.
+test('a numbered new death inside the resend guard is a new down; its resend, and an unnumbered one, are not', () => {
+  const r = rig();
+  r.add(mk(1), mk(2));
+  const a = r.players.get(1)!;
+  a.deathSeq = 1;
+  assert.equal(r.d.onDeath(a), 'down');
+  r.advance(45_000); // bled out: respawned
+  assert.deepEqual(r.respawns.map((x) => x.reason), ['bleedout']);
+  r.advance(2_000);
+  assert.equal(r.d.onDeath(a), 'again', 'the resend of death 1 (same n) re-sends the respawn');
+  r.advance(3_000); // 5 s after the respawn, still inside the guard
+  a.deathSeq = 2;
+  assert.equal(r.d.onDeath(a), 'down', 'death 2 inside the guard is a new down');
+  assert.equal(r.downs.length, 2);
+  r.d.giveUp(a);
+  r.advance(1_000);
+  assert.equal(r.d.onDeath(a), 'again', 'the resend of death 2 after its give-up');
+  a.deathSeq = undefined;
+  assert.equal(r.d.onDeath(a), 'again', 'an older client (no number) keeps the guard');
+});
+
+test('a numbered death after a respawn the session took no death for keeps the guard (OT3-707)', () => {
+  const r = rig();
+  r.add(mk(1), mk(2));
+  const a = r.players.get(1)!;
+  assert.equal(r.d.onDeath(a), 'down'); // no number: an older client, or the harness hook
+  r.d.giveUp(a);
+  a.deathSeq = 7; // nothing to compare it with
+  assert.equal(r.d.onDeath(a), 'again');
+});
+
 test('the 5 s PlayerDeath resend while downed is ignored', () => {
   const r = rig();
   r.add(mk(1), mk(2));
