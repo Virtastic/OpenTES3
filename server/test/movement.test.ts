@@ -493,7 +493,11 @@ test('LOD: a distant player yields strictly fewer updates than a near one', () =
   assert.equal(h.leaves(1, 4), 0);
 });
 
-test('relayNow: a near observer gets the pose on arrival, mid/far stay on the tick, at the client rate', async () => {
+test('relayNow: a near observer gets the pose on arrival, mid/far stay on the tick, at the client rate', async (t) => {
+  // OT3-747: the per-sender rate limit reads Date.now(); a clock the test moves keeps a CPU-starved
+  // run (a cgroup-throttled pause between two relayNow calls) from looking like a slow client.
+  let now = 1_000_000;
+  t.mock.method(Date, 'now', () => now);
   const h = harness(settings({ interestRadius: 0, lodNearRadius: 1000, lodMidRadius: 3000, lodNearHz: 15, lodMidHz: 5, lodFarHz: 1 }));
   const sender = h.add(1, '0,0', 0);
   h.add(2, '0,0', 500); // near
@@ -516,7 +520,7 @@ test('relayNow: a near observer gets the pose on arrival, mid/far stay on the ti
   sender.poseVersion++;
   h.bc.relayNow(sender);
   assert.equal(h.updates(2, 1), before2 + 2, 'the jump edge was held back');
-  await new Promise((r) => setTimeout(r, 60));
+  now += 60;
   h.moveTo(sender, 30);
   h.bc.relayNow(sender);
   assert.equal(h.updates(2, 1), before2 + 3);

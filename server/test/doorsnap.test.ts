@@ -47,12 +47,16 @@ async function doorThenWalk(t: { after(fn: () => unknown): void }, walkTo: numbe
     { id: a.playerId!, lastInputSeq: me.inputSeq ?? 0, pose: pose(0) },
   ]), 60);
   t.after(() => clearInterval(streamTimer));
-  await new Promise((r) => setTimeout(r, 800));
-  clearInterval(streamTimer);
-  const snapped = a.inbox.stateBatches.some((sb) => sb.entries.some((e) => e.id === a.playerId && Math.abs(e.pose.x) < 1));
-  const moved = peer.inbox.events.find((e) => e.name === 'PlayerCellChange'
+  const isSnapped = () => a.inbox.stateBatches.some((sb) => sb.entries.some((e) => e.id === a.playerId && Math.abs(e.pose.x) < 1));
+  const findMoved = () => peer.inbox.events.find((e) => e.name === 'PlayerCellChange'
     && (e.value as { id: number }).id === a.playerId) as { value: { cellKey: string; x: number } } | undefined;
-  return { snapped, moved };
+  await new Promise((r) => setTimeout(r, 800));
+  // OT3-747: 800 ms of the stream is the observation window; on a loaded machine the verdict
+  // (either one) may land later, so keep streaming until one does, bounded.
+  const until = Date.now() + 20_000;
+  while (!isSnapped() && !findMoved() && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+  clearInterval(streamTimer);
+  return { snapped: isSnapped(), moved: findMoved() };
 }
 
 test('a slow interior load moves the avatar to the player, not the player to the door', async (t) => {

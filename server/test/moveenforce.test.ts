@@ -28,6 +28,22 @@ import { TestClient, tmpDataDir } from './helpers';
 // 60000 units per 260 ms is ~230000 units/s — nowhere near plausible.
 const WARP = 60_000;
 
+// OT3-747: no positive assertion after a fixed sleep. `settled` returns once the server has handled
+// everything the client sent (a SessionPing behind it on the same socket); `furthestSeen` is the
+// largest x the watcher was told for anyone else, and positive expectations wait for it, bounded.
+async function settled(c: TestClient): Promise<void> {
+  c.sendJson({ t: 'SessionPing', clientTime: 1 });
+  await c.waitJson('SessionPong');
+}
+function furthestSeen(watcher: TestClient): number {
+  let furthest = 0;
+  for (const b of watcher.inbox.batches) {
+    for (const e of b.entries) if (e.id !== watcher.playerId && e.pose.x > furthest) furthest = e.pose.x;
+  }
+  return furthest;
+}
+const BOUND_MS = 20_000;
+
 /** A character created in its own world, so the lobby's chargen gate admits it later. */
 async function makeCharacter(dataDir: string, name: string): Promise<void> {
   const solo = await startServer({
@@ -100,13 +116,16 @@ async function warpsSeenByPeer(
     // without a verdict by design — see the burst test below for why that matters.
     await new Promise((r) => setTimeout(r, 260));
   }
+  await settled(warper);
+  if (clientAuthority) {
+    // Refused: the correction is the positive half; the 250 ms after it is for a wrongly relayed hop.
+    await warper.waitUntil(() => warper.inbox.stateBatches.length >= 1, 'a correction', BOUND_MS).catch(() => {});
+  } else {
+    await watcher.waitUntil(() => furthestSeen(watcher) >= WARP * n, `hop ${n} at the watcher`, BOUND_MS).catch(() => {});
+  }
   await new Promise((r) => setTimeout(r, 250));
   // The furthest the watcher was EVER told the warper had got, expressed in hops.
-  const mine = watcher.playerId;
-  let furthest = 0;
-  for (const b of watcher.inbox.batches) {
-    for (const e of b.entries) if (e.id !== mine && e.pose.x > furthest) furthest = e.pose.x;
-  }
+  const furthest = furthestSeen(watcher);
   if (corrections) corrections.n = warper.inbox.stateBatches.length;
   warper.close();
   watcher.close();
@@ -168,13 +187,10 @@ test('a burst delivered after a stall is not mistaken for a warp', async (t) => 
   // a levitating character (~130 units), all arriving within milliseconds of each other.
   const STEP = 130, FRAMES = 12;
   for (let i = 1; i <= FRAMES; i++) stally.sendMove({ x: i * STEP, y: 0, z: 0 });
-  await new Promise((r) => setTimeout(r, 500));
+  await settled(stally);
+  await watcher.waitUntil(() => Math.abs(furthestSeen(watcher) - FRAMES * STEP) < 1, 'the burst\'s last pose', BOUND_MS).catch(() => {});
 
-  const mine = watcher.playerId;
-  let furthest = 0;
-  for (const b of watcher.inbox.batches) {
-    for (const e of b.entries) if (e.id !== mine && e.pose.x > furthest) furthest = e.pose.x;
-  }
+  const furthest = furthestSeen(watcher);
   // Judged per-frame this is ~130 units over ~0 ms — astronomically fast. Judged over a
   // window it is 1560 units in ~0.5 s, comfortably inside the envelope, which is the truth
   // — so no anomaly is counted against a player whose connection merely stalled.
@@ -238,15 +254,12 @@ test('travelling between cells is never mistaken for a warp', async (t) => {
     traveller.sendMove({ x: lastWalk, y: 0, z: 0 }); // an ordinary step after arriving
     await new Promise((r) => setTimeout(r, 260));
   }
-  await new Promise((r) => setTimeout(r, 300));
+  await settled(traveller);
 
   const mine = watcher.playerId;
-  let sawLastWalk = false;
-  for (const b of watcher.inbox.batches) {
-    for (const e of b.entries) {
-      if (e.id !== mine && Math.round(e.pose.x) === lastWalk) sawLastWalk = true;
-    }
-  }
+  const sawIt = () => watcher.inbox.batches.some((b) => b.entries.some((e) => e.id !== mine && Math.round(e.pose.x) === lastWalk));
+  await watcher.waitUntil(sawIt, `x=${lastWalk} at the watcher`, BOUND_MS).catch(() => {});
+  const sawLastWalk = sawIt();
   assert.ok(sawLastWalk,
     `a player who walked after arriving by door was frozen: peers never saw x=${lastWalk}`);
   traveller.close();

@@ -175,7 +175,7 @@ test('a stalled reader is shed, then dropped, without touching its neighbours', 
   // The holder streams the actor frames that back up on a stalled reader, so it is the peer.
   const alice = await TestClient.simPeer(server.port, PEER_PASS, 'stalled_alice');
   const bob = await TestClient.connect(server.port);
-  await bob.joinAsNew('stalled_bob');
+  const { playerId: bobId } = await bob.joinAsNew('stalled_bob');
   await bob.waitEvent('PlayerList');
   const carol = await TestClient.connect(server.port);
   await carol.joinAsNew('stalled_carol');
@@ -212,12 +212,16 @@ test('a stalled reader is shed, then dropped, without touching its neighbours', 
   await t.test('the hard ceiling is not enforced for ~2 s after a cell entry (#269)', async () => {
     // Bob entered 92,92 moments ago: nine cell docs may be what fills his buffer. The
     // frame is still shed (soft limit), the session is not dropped.
+    // OT3-747: "moments ago" is pinned, not timed: on a loaded machine the setup above can take
+    // longer than the 2 s window, which would make this a test of the expired case.
+    server.roster.get(bobId)!.cellStateBurstAt = Date.now();
     stalledBytes = 1_048_577;
     alice.sendActorMoveBatch(epoch, [{ ...REF_ENTRY, pose: { ...REF_ENTRY.pose, x: 98 } }]);
     await carol.waitActorBatch((b) => b.batch.entries[0]!.pose.x === 98);
     assert.equal(bob.isClosed, false, 'dropped inside the entry window');
     assert.equal(metrics.disconnects.get({ code: 'BACKLOG' }) ?? 0, 0);
-    await new Promise((r) => setTimeout(r, 2100));
+    // The window is over: as if the entry burst was more than 2 s ago (no 2.1 s sleep).
+    server.roster.get(bobId)!.cellStateBurstAt = 0;
   });
 
   await t.test('past the hard ceiling the stalled session is disconnected, the peers are not', async () => {

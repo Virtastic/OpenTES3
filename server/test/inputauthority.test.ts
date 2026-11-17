@@ -165,7 +165,8 @@ test('a CLIENT sending AvatarMoveBatch is refused and counted; the real peer sti
   a.sendAvatarMoveBatch([
     { id: a.playerId, lastInputSeq: 1, pose: { x: 99999, y: 0, z: 0, yaw: 0, pitch: 128, flags: 0, animVel: 0, counter: 0 } },
   ]);
-  await new Promise((r) => setTimeout(r, 200));
+  // OT3-747: bounded wait for the count, not a fixed 200 ms a loaded machine can overrun.
+  await poll(() => ((metrics.avatarBatchRejected.get({ reason: 'not_peer' }) ?? 0) > before ? true : undefined), 20_000, 'the rejected batch').catch(() => {});
   assert.equal((metrics.avatarBatchRejected.get({ reason: 'not_peer' }) ?? 0), before + 1,
     'the forged batch must be counted, mirroring actor_batch_rejected{not_holder}');
 
@@ -199,7 +200,7 @@ test('with no peer, input is dropped and the client-authored path stays live (de
 
   const before = (metrics.playerInputDropped.get({ reason: 'no_peer' }) ?? 0);
   a.sendInput({ move: 1 });
-  await new Promise((r) => setTimeout(r, 200));
+  await poll(() => ((metrics.playerInputDropped.get({ reason: 'no_peer' }) ?? 0) > before ? true : undefined), 20_000, 'the dropped input').catch(() => {});
   assert.equal((metrics.playerInputDropped.get({ reason: 'no_peer' }) ?? 0), before + 1);
 
   // The old path still works: a watcher sees the client-authored move.

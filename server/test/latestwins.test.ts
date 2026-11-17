@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { startServer } from '../src/server';
 import { Connection, mergeLossy } from '../src/net/connection';
 import { metrics } from '../src/metrics';
+import { RELAY_MIN_MS } from '../src/core/movement';
 import { packEnvelope, unpackEnvelope, MSG_ACTOR_MOVE_BATCH, MSG_PLAYER_MOVE_BATCH } from '../src/proto/envelope';
 import { packActorMoveBatch, unpackActorMoveBatch, packMoveBatch, unpackMoveBatch, type ActorEntry, type PlayerPose } from '../src/proto/movement';
 import { TestClient, tmpDataDir } from './helpers';
@@ -204,38 +205,44 @@ test('OT3-725: a slow near watcher of a busy cell loses no pose and ends at ever
     for (const e of b.entries) sighted.add(e.id);
   }
 
+  // OT3-747: no wall-clock windows. A step ends only when the server has handled every mover's
+  // pose (a SessionPing after the move on the same socket: its pong proves the move landed), so
+  // the stall phase is a count of STEPS the server saw, not of milliseconds a loaded machine may
+  // stretch. The 50 ms pause keeps each step at least RELAY_MIN_MS after the last, so every pose
+  // is relayed on arrival (relayNow) and three of them per mover fold while rx is behind.
   const dropped0 = metrics.backpressureDropped.get({ kind: 'move' }) ?? 0;
   const coalesced0 = metrics.lossyCoalesced.get({ kind: 'move' }) ?? 0;
-  const frames0 = metrics.moveBatchFrames.get({}) ?? 0;
-  const STEPS = 30; // 1.5 s of 20 Hz poses from each mover
+  const frames0 = (metrics.moveBatchFrames.get({}) ?? 0) + (metrics.moveRelayNow.get({}) ?? 0);
+  const STEPS = 30;
   for (let step = 1; step <= STEPS; step++) {
-    // A slow reader: behind the soft limit for 150 ms of every 300 (longer than RELAY_MIN_MS,
-    // so the same mover's poses do fold over each other while it is behind).
+    // A slow reader: behind the soft limit for 3 steps of every 6.
     stalled = step % 6 < 3 ? 300_000 : 0;
     for (let i = 0; i < movers.length; i++) movers[i]!.c.sendMove(at(i, step));
-    await new Promise((r) => setTimeout(r, 50));
+    for (const m of movers) m.c.sendJson({ t: 'SessionPing', clientTime: step });
+    await Promise.all(movers.map((m) => m.c.waitJson('SessionPong')));
+    await new Promise((r) => setTimeout(r, RELAY_MIN_MS));
   }
   stalled = 0;
 
   // The receiver ends at each mover's latest pose (arrival order; the newest frame wins).
-  const deadline = Date.now() + 5000;
+  // Bounded generously: on an idle machine this returns within a tick or two.
   const last = new Map<number, number>();
   let seen = 0;
-  for (;;) {
+  await rx.waitUntil(() => {
     const bs = rx.inbox.batches;
     for (; seen < bs.length; seen++) for (const e of bs[seen]!.entries) last.set(e.id, e.pose.x);
-    if (movers.every((m, i) => last.get(m.id) === at(i, STEPS).x)) break;
-    if (Date.now() > deadline) {
-      assert.fail(`rx is stale: ${movers.map((m, i) => `${m.id}:${last.get(m.id)}/${at(i, STEPS).x}`).join(' ')}`);
-    }
-    await new Promise((r) => setTimeout(r, 20));
-  }
+    return movers.every((m, i) => last.get(m.id) === at(i, STEPS).x);
+  }, 'every mover\'s latest pose at rx', 30_000).catch(() => {
+    assert.fail(`rx is stale: ${movers.map((m, i) => `${m.id}:${last.get(m.id)}/${at(i, STEPS).x}`).join(' ')}`);
+  });
 
   const dropped = (metrics.backpressureDropped.get({ kind: 'move' }) ?? 0) - dropped0;
   const coalesced = (metrics.lossyCoalesced.get({ kind: 'move' }) ?? 0) - coalesced0;
-  const frames = (metrics.moveBatchFrames.get({}) ?? 0) - frames0;
+  // Every move frame sent: the tick's batches plus the on-arrival relays (with every pose relayed,
+  // the tick may have nothing left to send, which is what OT3-747's 'no move batch frames' was).
+  const frames = (metrics.moveBatchFrames.get({}) ?? 0) + (metrics.moveRelayNow.get({}) ?? 0) - frames0;
   assert.ok(coalesced > 0, 'the receiver was never behind: the test proves nothing');
-  assert.ok(frames > 0, 'no move batch frames sent');
+  assert.ok(frames > 0, 'no move frames sent');
   assert.ok(dropped / frames < 0.02, `backpressure move drops ${dropped} of ${frames} frames`);
   assert.equal(dropped, 0, 'a pose was lost although every fold kept every player');
   assert.equal(rx.isClosed, false);
