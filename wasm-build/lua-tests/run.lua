@@ -505,6 +505,53 @@ identity.tick(1.80)
 got = dynEvents(env.calls)
 check('a raised maximum is claimed even with no change in current', #got == n1 + 1 and got[#got].hp and got[#got].hp.b == 110,
   'events=' .. #got .. ' b=' .. tostring(got[#got] and got[#got].hp and got[#got].hp.b))
+-- s138 on 1d545cd5: the maximum moved BEFORE the first tick under the peer's rule (a 1 fps bot
+-- took its first SelfStats and the sethpbase in frames before the 0.25 s step). Nothing had been
+-- said, so the change was recorded as said and never sent. The avatar's maximum is the yardstick.
+fresh()
+env = stubs.install({})
+identity = require('scripts.mp.identity')
+identity.markBaselineReady()
+env.dyn.health.base = 100; env.dyn.health.current = 100
+identity.tick(0) -- our own bars rule (no report yet): a full snapshot
+env.calls.events = {}
+identity.notePeerBars(100, nil, nil, { hp = 100 }) -- the first report: the avatar holds 100
+env.dyn.health.base = 160                       -- ...and the raise, in the same frames
+identity.tick(0.3)
+got = dynEvents(env.calls)
+check('a maximum raised before the first peer-ruled tick is claimed (s138)', #got == 1 and got[1].hp and got[1].hp.b == 160,
+  'events=' .. #got .. ' b=' .. tostring(got[1] and got[1].hp and got[1].hp.b))
+-- The claim was dropped (the server's peer clock had lapsed: OT3-685's quiet partial drop). The
+-- avatar still says 100: the claim is said again past the server's 10 s base-step window, and
+-- only a few times.
+env.calls.events = {}
+local t, said = 0.3, 0
+for _ = 1, 240 do -- 60 s of 0.25 s steps, the peer reporting the old maximum all along
+  t = t + 0.25; env.advance(0.25)
+  identity.notePeerBars(100, nil, nil, { hp = 100 })
+  identity.tick(t)
+end
+for _, b in ipairs(dynEvents(env.calls)) do if b.hp and b.hp.b == 160 then said = said + 1 end end
+check('a base claim the avatar never took is said again, at most 3 more times', said == 3, 'said=' .. said)
+-- Once the avatar holds it, nothing more is said.
+fresh()
+env = stubs.install({})
+identity = require('scripts.mp.identity')
+identity.markBaselineReady()
+env.dyn.health.base = 100; env.dyn.health.current = 100
+identity.notePeerBars(100, nil, nil, { hp = 100 }); identity.tick(0)
+env.dyn.health.base = 160
+identity.tick(0.3)
+env.calls.events = {}
+t = 0.3
+for _ = 1, 120 do
+  t = t + 0.25; env.advance(0.25)
+  identity.notePeerBars(100, nil, nil, { hp = 160 })
+  identity.tick(t)
+end
+said = 0
+for _, b in ipairs(dynEvents(env.calls)) do if b.hp and b.hp.b == 160 then said = said + 1 end end
+check('a base claim the avatar took is not said again', said == 0, 'said=' .. said)
 
 -- ==================================================== social.lua: refusal text for the player
 -- SocialResult carries a WIRE CODE. It was rendered straight into the UI, so a refused op

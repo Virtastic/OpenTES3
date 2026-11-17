@@ -265,7 +265,7 @@ local function equipRestoreRate(simNow)
     equipRestore.rate = rate
     return rate
 end
-for _, t in pairs(tracked) do t.peer = nil; t.prev = nil; t.delta = 0; t.baseSaid = nil end
+for _, t in pairs(tracked) do t.peer = nil; t.prev = nil; t.delta = 0; t.baseSaid = nil; t.peerB = nil; t.baseClaimAt = nil; t.baseRetries = nil end
 local peerBarsAt = nil -- when the peer last reported; past PEER_RULES_S our own bars rule again
 -- A FALL THIS ENGINE MEASURED. Under the WoW model the avatar is placed on our poses and never
 -- falls by itself (prod 2026-10-23: the longest avatar fall since 1.6.6 was 248 u, against 300-550
@@ -332,9 +332,17 @@ function identity.applyScriptLossLocally()
 end
 function identity.dropScriptLoss() scriptLoss.hp, scriptLoss.ft = 0, 0 end
 local PEER_RULES_S = 5 -- server/src/core/players.ts INPUT_DRIVING_MS, the same predicate
+local BASE_RECLAIM_S, BASE_RECLAIM_MAX = 11, 3 -- past playerstate.ts BASE_STEP_WINDOW_MS (10 s)
 local trackLocalChange -- defined below; the report handler needs it first
-function identity.notePeerBars(hp, mpv, ft)
+-- `bases` (optional): the peer's maximums ({hp=, mp=, ft=}, MP_SelfStats' `b`). What the AVATAR
+-- holds is the yardstick for a base claim (OT3-685 follow-up, s138): see the dynamic step.
+function identity.notePeerBars(hp, mpv, ft, bases)
     peerBarsAt = core.getRealTime()
+    if type(bases) == 'table' then
+        for k, t in pairs(tracked) do
+            if type(bases[k]) == 'number' then t.peerB = bases[k] end
+        end
+    end
     -- BANK THE LOCAL CHANGE BEFORE THE REPORT OVERWRITES IT. The per-frame measurement runs
     -- in onUpdate; a heal and a report landing in the same frame BEFORE that -- a rest, a
     -- potion, then the 4 Hz report -- had the report's write (and its prev) erase the raise
@@ -940,7 +948,26 @@ function identity.tick(now)
                     -- A changed MAXIMUM is a claim too (a level-up, endurance, intelligence): the
                     -- base is ours to say, and the avatar must get it or the new maximum exists
                     -- on no body that fights.
-                    local baseMoved = t.baseSaid ~= nil and math.abs(dyn[k].b - t.baseSaid) > 0.5
+                    -- A BASE CLAIM IS NEVER LOST (s138 on 1d545cd5: "A's max rose" timed out with no
+                    -- refusal). Two ways it was: (1) the maximum moved before the first tick under the
+                    -- peer's rule, when nothing had been said yet (baseSaid nil), so the change was
+                    -- recorded as said and never sent -- a streamed bot at 1 fps takes its first
+                    -- SelfStats and the sethpbase in frames before this 0.25 s step; (2) the claim went
+                    -- out in the gap where our 5 s peer clock still ran and the server's had lapsed
+                    -- (a peer stall), and a partial claim there is dropped quietly (playerstate.ts
+                    -- OT3-685). The avatar's own maximum (the peer's report) is the yardstick: nothing
+                    -- said yet compares against it, and while it still differs a few seconds after a
+                    -- claim the claim is said again -- spaced past the server's 10 s base-step window,
+                    -- a few times at most, so a refused step is not repeated forever.
+                    local said = t.baseSaid or t.peerB
+                    local baseMoved = said ~= nil and math.abs(dyn[k].b - said) > 0.5
+                    if baseMoved then
+                        t.baseClaimAt, t.baseRetries = now, 0
+                    elseif t.peerB ~= nil and math.abs(dyn[k].b - t.peerB) > 0.5 and t.baseClaimAt ~= nil
+                        and now - t.baseClaimAt >= BASE_RECLAIM_S and (t.baseRetries or 0) < BASE_RECLAIM_MAX then
+                        baseMoved = true
+                        t.baseClaimAt, t.baseRetries = now, (t.baseRetries or 0) + 1
+                    end
                     if t.peer ~= nil and (math.abs(t.delta) > 0.5 or baseMoved) then
                         -- THE GAIN RIDES ALONG AS `d` (backlog 461). `c` is `last report + gain`,
                         -- and the last report is stale for a round trip after every raise the
@@ -1248,7 +1275,7 @@ end
 function identity.reset()
     last = {}
     forgets = {}
-    for _, t in pairs(tracked) do t.peer = nil; t.prev = nil; t.delta = 0; t.baseSaid = nil end
+    for _, t in pairs(tracked) do t.peer = nil; t.prev = nil; t.delta = 0; t.baseSaid = nil; t.peerB = nil; t.baseClaimAt = nil; t.baseRetries = nil end
     peerBarsAt = nil
     identity.statesSeen = nil -- OT3-278: a new session's server counts its stamps from 0
     -- nil, NOT {}: the next pass must re-seed the baseline rather than treat the whole restored

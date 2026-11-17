@@ -2100,7 +2100,8 @@ local script = {
             mp.set('selfStats', string.format('%.0f/%.0f', hpB.c, tonumber(hpB.b) or 0))
             if ftB then mp.set('selfFt', string.format('%.0f/%.0f', ftB.c, tonumber(ftB.b) or 0)) end
             if mpB then mp.set('selfMagicka', string.format('%.0f/%.0f', mpB.c, tonumber(mpB.b) or 0)) end
-            identity.notePeerBars(hpB.c, mpB and mpB.c, ftB and ftB.c)
+            identity.notePeerBars(hpB.c, mpB and mpB.c, ftB and ftB.c,
+                { hp = tonumber(hpB.b), mp = mpB and tonumber(mpB.b), ft = ftB and tonumber(ftB.b) })
             -- #314: kills the avatar made as a werewolf happened on the peer; the owner's own
             -- NpcStats (PcWerewolfKills dialogue) only learns of them here. Raise-only.
             if type(data.wk) == 'number' then
