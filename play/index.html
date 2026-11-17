@@ -2336,7 +2336,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
              window.__omwMPEnabled = true;
              // OT3-721: coded game messages render in the page's language (scripts/mp/l10n.lua).
              // English needs no command (the game's default).
-             try { if (window.OMW_L10N && OMW_L10N.lang !== 'en') window.omw.send('lang:' + OMW_L10N.lang); } catch(e){}
+             try { if (window.OMW_L10N && window.OMW_L10N.lang !== 'en') window.omw.send('lang:' + window.OMW_L10N.lang); } catch(e){}
              // ONE CONTINUOUS SCREEN. The engine calls __omwLoading.done() on its first frame,
              // which lands BEFORE the multiplayer session has joined and settled — so holding
              // for the settle after that would hide the screen and immediately bring it back,
@@ -2519,7 +2519,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
              // Lua writes "CODE detail" (net.lua): the code decides the title and the fallback
              // sentence, the detail is the useful half of the sentence.
              // OT3-721: the words are message codes (l10n.js, from server/src/l10n/en.json).
-             function T(c, a){ try { return window.OMW_L10N ? OMW_L10N.t(c, a) : c; } catch(e){ return c; } }
+             function T(c, a){ try { return window.OMW_L10N ? window.OMW_L10N.t(c, a) : c; } catch(e){ return c; } }
              function mpErrorCode(raw){ var s = String(raw || ''); var sp = s.indexOf(' '); return sp > 0 ? s.slice(0, sp) : s; }
              function friendlyMpError(raw){
                var s = String(raw || ''); var sp = s.indexOf(' ');
@@ -2539,7 +2539,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
              function netfailText(st){
                try {
                  var m = JSON.parse(st.netfailMsg || 'null');
-                 if (m && window.OMW_L10N) { var t = OMW_L10N.render(m); return m.detail ? t + ' (' + m.detail + ')' : t; }
+                 if (m && window.OMW_L10N) { var t = window.OMW_L10N.render(m); return m.detail ? t + ' (' + m.detail + ')' : t; }
                } catch(e){}
                return String(st.netfail || '');
              }
