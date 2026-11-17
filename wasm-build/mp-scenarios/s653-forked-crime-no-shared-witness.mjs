@@ -13,7 +13,12 @@
 //   2. A strikes her once: the server forks the fight (phase.fork);
 //   3. for 20 s: A's bounty stays 0, no guard on the peer remembers a crime of A's avatar and no
 //      guard reaches A; B is not wanted either.
-// RETAIL DATA + the managed sim peer required. Unrun at commit time (needs an engine + tier2 bake).
+// RETAIL DATA + the managed sim peer required.
+// FIRST SWEEP (1d545cd5): (a) the one "imperial guard" row the probe keeps (first wins by
+// record; Seyda Neen has three) wandered 2893 u off in the 120 s allowed: now 300 s. (b) the
+// one witness note was the VICTIM'S OWN COPY ("fork assault: avatar 153 struck @0xa1 first",
+// then "witness 161 remembers": 161 = 0xa1), which is tagged into A's phase and may remember its
+// attacker (crime-law F6); A's bounty stayed 0. Notes by the struck copies are left out.
 import assert from 'node:assert/strict';
 import { RETAIL, STEP, peerLines, rowOf, probeAll, seydaPair, srvEvents, waitSrv } from './_phase.mjs';
 import { dist } from './_journey.mjs';
@@ -27,6 +32,7 @@ const SIGHT = 2_000; // within a guard's reach of the scene (fAlarmRadius-sized)
 const bountyOf = async (c) => Number(await c.eval('window.omw.state.bounty||"0"') || 0);
 const REMEMBERS = /\[mp\] witness (\d+) remembers a crime of avatar (\d+)/;
 const REACHED = /\[mp\] guard (\d+) reached wanted avatar (\d+)/;
+const ASSAULT = /\[mp\] fork assault: avatar (\d+) struck @0x([0-9a-f]+) first/i;
 
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
@@ -39,7 +45,7 @@ export default async function run(ctx) {
   // 1. The victim, and a guard in sight of her (guards wander; wait for one to come near).
   const victim = await rowOf(a, VICTIM);
   let guardDist = Infinity;
-  for (const until = Date.now() + 120_000; Date.now() < until;) {
+  for (const until = Date.now() + 300_000; Date.now() < until;) {
     const p = await probeAll(a);
     const g = p[GUARD];
     const v = p[VICTIM];
@@ -64,7 +70,11 @@ export default async function run(ctx) {
 
   // 3. Nobody outside the copy's phase saw it.
   await ctx.sleep(20_000);
-  const newNotes = peerLines(ctx).filter((l) => REMEMBERS.test(l)).slice(remembered0);
+  // The copy A struck is in A's phase: it remembering its own attacker is the design, not a leak.
+  const copies = new Set(peerLines(ctx).map((l) => ASSAULT.exec(l)).filter(Boolean).map((m) => String(parseInt(m[2], 16))));
+  const newNotes = peerLines(ctx).filter((l) => REMEMBERS.test(l)).slice(remembered0)
+    .filter((l) => !copies.has(REMEMBERS.exec(l)[1]));
+  ctx.log(`the struck copies (left out of the witness notes): ${[...copies].join(',') || 'none logged'}`);
   const reached = peerLines(ctx).filter((l) => REACHED.test(l));
   ctx.log(`after 20 s: A bounty ${await bountyOf(a)}, B bounty ${await bountyOf(b)}; witness notes ${newNotes.length}; guards reached ${reached.length}`);
   assert.equal(await bountyOf(a), 0, `A is wanted for a blow on a private copy (bounty ${await bountyOf(a)}): a shared witness reported it`);
