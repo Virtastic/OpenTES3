@@ -7583,6 +7583,97 @@ do
       and html:find('body.omw-hud-revive #omw-downed h2', 1, true) ~= nil and html:find('id="omw-dn-live"', 1, true) ~= nil)
   package.loaded['scripts.mp.reviveui'] = nil
 end
+-- ============================== OT3-744: party members on the map (scripts/mp/partymap.lua + mwmp/partymarkers)
+print('partymap.lua -- PartyUpdate rows to map markers, hand over on change, clear, mirror; engine wiring')
+do
+  package.loaded['scripts.mp.partymap'] = nil
+  local pm = require('scripts.mp.partymap')
+  local rows = {
+    { acct = 'a1', name = 'Bob', playerId = 4, cell = '-2,-9', x = 100, y = 200 },
+    { acct = 'a2', name = 'Ann', playerId = 5, cell = "arrille's tradehouse", x = 10, y = 20 },
+    { acct = 'a3', name = 'Off' }, -- offline: no playerId, no position
+    { acct = 'a4', name = 'New', playerId = 6 }, -- online, not placed yet
+    { acct = 'a5', name = 'Odd', playerId = 7, cell = '', x = 1, y = 1 },
+  }
+  local ms = pm.markers(rows)
+  check('online placed members only: an exterior (negative grid) and an interior; offline / unplaced skipped',
+    #ms == 2 and ms[1].name == 'Bob' and ms[1].exterior == true and ms[1].cell == '' and ms[1].x == 100 and ms[1].y == 200
+      and ms[2].name == 'Ann' and ms[2].exterior == false and ms[2].cell == "arrille's tradehouse", pm.sig(ms))
+  check('no rows / junk -> no markers', #pm.markers(nil) == 0 and #pm.markers({ 'x', 3 }) == 0)
+  local applied, mirrored = {}, {}
+  local drawnBy = {
+    minimap = { cellPx = 256, { name = 'Bob', dx = 3.125, dy = -6.04 } },
+    map = nil,
+    global = { cellPx = 0, { name = 'Bob', dx = 1, dy = 2 } },
+  }
+  local m = pm.new({
+    apply = function(list) applied[#applied + 1] = list end,
+    drawn = function(view) return drawnBy[view] end,
+    mirror = function(names, drawn) mirrored[#mirrored + 1] = { names = names, drawn = drawn } end,
+  })
+  check('the first PartyUpdate is handed to the engine', m.set(rows) == true and #applied == 1 and #applied[1] == 2)
+  check('the same rows again (2 s later, nobody moved): not handed over again', m.set(rows) == false and #applied == 1)
+  rows[1].x = 160
+  check('a member moved: handed over, with the new position', m.set(rows) == true and #applied == 2 and applied[2][1].x == 160)
+  check('mirrored on the next step: the names and what each view drew (pixels to 0.1, a view that never drew left out)',
+    m.update(50) == true and #mirrored == 1 and table.concat(mirrored[1].names, ',') == 'Bob,Ann'
+      and mirrored[1].drawn.minimap.cellPx == 256 and mirrored[1].drawn.minimap.markers[1].dx == 3.1
+      and mirrored[1].drawn.minimap.markers[1].dy == -6 and mirrored[1].drawn.map == nil
+      and mirrored[1].drawn.global.markers[1].name == 'Bob')
+  check('then once a second of real time (the map is open in a paused menu: dt is 0 there)',
+    m.update(50.5) == false and m.update(51) == true and #mirrored == 2)
+  check('left the party / session reset: cleared once, then nothing to do', m.clear() == true and #applied[#applied] == 0 and m.clear() == false)
+  check('cleared: the next step mirrors no names', m.update(51.2) == true and #mirrored[#mirrored].names == 0)
+  -- Wiring.
+  local pls = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local cm = io.open('./openmw/files/data/CMakeLists.txt'):read('*a')
+  local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+  local mw = io.open('./openmw/apps/openmw/mwgui/mapwindow.cpp'):read('*a')
+  local mh = io.open('./openmw/apps/openmw/mwgui/mapwindow.hpp'):read('*a')
+  local acm = io.open('./openmw/apps/openmw/CMakeLists.txt'):read('*a')
+  check('player.lua builds it (not on the sim peer) and hands it to mp.setPartyMarkers',
+    pls:find("local partymap = require('scripts.mp.partymap')", 1, true) ~= nil
+      and pls:find('apply = function(list) mp.setPartyMarkers(list) end', 1, true) ~= nil
+      and pls:find("-- OT3-744: party members on the map window", 1, true) ~= nil)
+  check('fed by PartyUpdate, cleared on leaving the party and on a session reset, stepped every frame',
+    pls:find("if partyUi and partyUi.map then partyUi.map.set(type(data) == 'table' and data.members or {}) end -- OT3-744", 1, true) ~= nil
+      and select(2, pls:gsub('if partyUi and partyUi.map then partyUi.map.clear%(%) end %-%- OT3%-744', '')) == 2
+      and pls:find("step('partyMap', function() partyUi.map.update(core.getRealTime()) end)", 1, true) ~= nil)
+  check('partymap.lua is installed by CMake', cm:find('scripts/mp/partymap.lua', 1, true) ~= nil)
+  check('the bindings exist in every build (DC5): setPartyMarkers queued to the main thread, partyMarkersDrawn',
+    lb:find('api["setPartyMarkers"]', 1, true) ~= nil and lb:find('"MPSetPartyMarkers"', 1, true) ~= nil
+      and lb:find('api["partyMarkersDrawn"]', 1, true) ~= nil and lb:find('#include "partymarkers.hpp"', 1, true) ~= nil
+      and (function()
+        -- Neither binding sits inside an #ifdef OMW_TEST_HOOKS region.
+        local depth, bad = 0, false
+        for line in lb:gmatch('[^\n]*') do
+          if line:find('^#if') then depth = depth + ((line:find('OMW_TEST_HOOKS', 1, true) or depth > 0) and 1 or 0)
+          elseif line:find('^#endif') and depth > 0 then depth = depth - 1 end
+          if depth > 0 and (line:find('setPartyMarkers', 1, true) or line:find('partyMarkersDrawn', 1, true)) then bad = true end
+        end
+        return not bad
+      end)())
+  check('partymarkers.cpp is compiled (mwmp dir list)', acm:find('websocket netmanager luabindings puppets phases partymarkers', 1, true) ~= nil)
+  check('the map views draw them: 4 Hz with the magic markers, forced on a cell change, on opening the map, moved on zoom',
+    mw:find('#include "../mwmp/partymarkers.hpp"', 1, true) ~= nil
+      and mw:find('            updateMagicMarkers();\n            updatePartyMarkers(false);', 1, true) ~= nil
+      and mw:find('        updateCustomMarkers();\n        updatePartyMarkers(true);', 1, true) ~= nil
+      and mw:find('// OT3-744: onFrame (and its 4 Hz marker pass) does not run while the window is closed.\n        updatePartyMarkers(false);', 1, true) ~= nil
+      and mw:find('for (MyGUI::Widget* widget : mPartyMarkerWidgets)\n        {\n            const PartyMarkerData& data', 1, true) ~= nil)
+  check('a local map shows a member in this interior or any exterior; the world map every exterior one; each view notes what it drew',
+    mw:find('if (!MWMP::partyMarkerInCell(marker, exterior, mActiveCell->getNameId()))', 1, true) ~= nil
+      and mw:find('if (!marker.exterior)\n                continue;', 1, true) ~= nil
+      and mw:find('MWMP::notePartyMarkersDrawn(partyMarkerView(), std::move(drawn), getWidgetSize());', 1, true) ~= nil
+      and mw:find('MWMP::notePartyMarkersDrawn("global", std::move(drawn), 0.f);', 1, true) ~= nil
+      and mh:find('std::string_view partyMarkerView() const override { return "map"; }', 1, true) ~= nil
+      and mh:find('virtual std::string_view partyMarkerView() const { return "minimap"; }', 1, true) ~= nil)
+  check('not map notes: never saved, never editable (no customMarkerCreated, not in CustomMarkerCollection)',
+    (function()
+      local body = mw:match('void LocalMapBase::updatePartyMarkers%(bool force%)(.-)\n    }\n')
+      return body ~= nil and body:find('customMarkerCreated', 1, true) == nil and body:find('mCustomMarkers', 1, true) == nil
+    end)())
+  package.loaded['scripts.mp.partymap'] = nil
+end
 -- ============================== OT3-296: the party frame in the engine GUI (scripts/mp/partyui.lua)
 print('partyui.lua -- rows, story tags, downed countdown, layout, setting, redraw on change')
 do

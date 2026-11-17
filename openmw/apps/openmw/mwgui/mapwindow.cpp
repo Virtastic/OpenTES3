@@ -32,6 +32,8 @@
 #include "../mwrender/globalmap.hpp"
 #include "../mwrender/localmap.hpp"
 
+#include "../mwmp/partymarkers.hpp" // OT3-744: party members on the map
+
 #include "confirmationdialog.hpp"
 
 #include <numeric>
@@ -495,6 +497,7 @@ namespace MWGui
 
         updateMagicMarkers();
         updateCustomMarkers();
+        updatePartyMarkers(true);
     }
 
     void LocalMapBase::requestMapRender(const MWWorld::CellStore* cell)
@@ -599,6 +602,7 @@ namespace MWGui
         {
             mMarkerUpdateTimer = 0;
             updateMagicMarkers();
+            updatePartyMarkers(false);
         }
 
         updateRequiredMaps();
@@ -800,6 +804,71 @@ namespace MWGui
 
         for (MyGUI::Widget* widget : mMagicMarkerWidgets)
             updateMarkerCoordinates(widget, 8);
+
+        for (MyGUI::Widget* widget : mPartyMarkerWidgets)
+        {
+            const PartyMarkerData& data = *widget->getUserData<PartyMarkerData>();
+            widget->setCoord(getMarkerCoordinates(data.worldX, data.worldY, markerPos, 16));
+        }
+    }
+
+    // OT3-744: party members (player.lua feeds them from PartyUpdate, every 2 s). Drawn like a map
+    // note in another colour, the name as the tooltip, but not one: no save, no double-click edit.
+    void LocalMapBase::updatePartyMarkers(bool force)
+    {
+        const std::uint32_t version = MWMP::partyMarkersVersion();
+        if (force || !mPartyMarkersBuilt || version != mPartyMarkersSeen)
+        {
+            mPartyMarkersSeen = version;
+            mPartyMarkersBuilt = true;
+            for (MyGUI::Widget* widget : mPartyMarkerWidgets)
+                MyGUI::Gui::getInstance().destroyWidget(widget);
+            mPartyMarkerWidgets.clear();
+            if (mActiveCell && mLocalMap)
+            {
+                const bool exterior = mActiveCell->isExterior();
+                for (const MWMP::PartyMarker& marker : MWMP::partyMarkers())
+                {
+                    if (!MWMP::partyMarkerInCell(marker, exterior, mActiveCell->getNameId()))
+                        continue;
+                    MarkerUserData markerPos(mLocalMapRender);
+                    MarkerWidget* markerWidget = mLocalMap->createWidget<MarkerWidget>("CustomMarkerButton",
+                        getMarkerCoordinates(marker.x, marker.y, markerPos, 16), MyGUI::Align::Default);
+                    markerWidget->setDepth(Local_MarkerAboveFogLayer);
+                    markerWidget->setUserString("ToolTipType", "Layout");
+                    markerWidget->setUserString("ToolTipLayout", "TextToolTipOneLine");
+                    markerWidget->setUserString("Caption_TextOneLine", MyGUI::TextIterator::toTagsString(marker.name));
+                    markerWidget->setNormalColour(MyGUI::Colour(0.35f, 0.75f, 1.0f));
+                    markerWidget->setHoverColour(MyGUI::Colour(0.7f, 0.9f, 1.0f));
+                    markerWidget->setUserData(PartyMarkerData{ marker.name, marker.x, marker.y });
+                    markerWidget->setNeedMouseFocus(true);
+                    mPartyMarkerWidgets.push_back(markerWidget);
+                }
+                redraw();
+            }
+        }
+        notePartyMarkers();
+    }
+
+    // Each marker's centre relative to the player arrow's, in pixels, and pixels per cell: a
+    // scenario turns that back into the world offset (exteriors: dx * 8192 / cellPx, y flipped).
+    void LocalMapBase::notePartyMarkers()
+    {
+        std::vector<MWMP::PartyMarkerDrawn> drawn;
+        if (mCompass)
+        {
+            const MyGUI::IntPoint arrow = mCompass->getPosition() + MyGUI::IntPoint{ 16, 16 };
+            for (MyGUI::Widget* widget : mPartyMarkerWidgets)
+            {
+                const MyGUI::IntCoord& c = widget->getCoord();
+                MWMP::PartyMarkerDrawn d;
+                d.name = widget->getUserData<PartyMarkerData>()->name;
+                d.dx = c.left + c.width / 2.f - arrow.left;
+                d.dy = c.top + c.height / 2.f - arrow.top;
+                drawn.push_back(std::move(d));
+            }
+        }
+        MWMP::notePartyMarkersDrawn(partyMarkerView(), std::move(drawn), getWidgetSize());
     }
 
     // ------------------------------------------------------------------------------------------
@@ -1304,6 +1373,42 @@ namespace MWGui
         ensureGlobalMapLoaded();
 
         globalMapUpdatePlayer();
+
+        // OT3-744: onFrame (and its 4 Hz marker pass) does not run while the window is closed.
+        updatePartyMarkers(false);
+    }
+
+    // OT3-744: the local map as the HUD does, plus every member in an exterior on the world map.
+    // Rebuilt each pass (4 Hz while open, a handful of widgets): a zoom moves them.
+    void MapWindow::updatePartyMarkers(bool force)
+    {
+        LocalMapBase::updatePartyMarkers(force);
+        for (MyGUI::Widget* widget : mGlobalPartyMarkerWidgets)
+            MyGUI::Gui::getInstance().destroyWidget(widget);
+        mGlobalPartyMarkerWidgets.clear();
+        std::vector<MWMP::PartyMarkerDrawn> drawn;
+        const MyGUI::IntPoint arrow = mPlayerArrowGlobal->getPosition() + MyGUI::IntPoint{ 16, 16 };
+        for (const MWMP::PartyMarker& marker : MWMP::partyMarkers())
+        {
+            if (!marker.exterior)
+                continue;
+            float x, y;
+            worldPosToGlobalMapImageSpace(marker.x, marker.y, x, y);
+            constexpr int size = 8;
+            MyGUI::Widget* markerWidget = mGlobalMap->createWidget<MyGUI::Widget>("MarkerButton",
+                MyGUI::IntCoord(static_cast<int>(x) - size / 2, static_cast<int>(y) - size / 2, size, size),
+                MyGUI::Align::Default);
+            markerWidget->setColour(MyGUI::Colour(0.35f, 0.75f, 1.0f));
+            markerWidget->setDepth(Global_MarkerLayer);
+            markerWidget->setNeedMouseFocus(false);
+            mGlobalPartyMarkerWidgets.push_back(markerWidget);
+            MWMP::PartyMarkerDrawn d;
+            d.name = marker.name;
+            d.dx = x - arrow.left;
+            d.dy = y - arrow.top;
+            drawn.push_back(std::move(d));
+        }
+        MWMP::notePartyMarkersDrawn("global", std::move(drawn), 0.f);
     }
 
     void MapWindow::globalMapUpdatePlayer()

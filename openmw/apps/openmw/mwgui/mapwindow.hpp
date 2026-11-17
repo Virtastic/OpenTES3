@@ -3,6 +3,9 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
 
 #include <osg/Vec2f>
 
@@ -153,6 +156,16 @@ namespace MWGui
         std::vector<MyGUI::Widget*> mMagicMarkerWidgets;
         std::vector<MyGUI::Widget*> mCustomMarkerWidgets;
         std::vector<MarkerWidget*> mDoorMarkersToRecycle;
+        // OT3-744: party members (mwmp/partymarkers.hpp). Not map notes: never saved, not editable.
+        struct PartyMarkerData
+        {
+            std::string name;
+            float worldX = 0.f;
+            float worldY = 0.f;
+        };
+        std::vector<MyGUI::Widget*> mPartyMarkerWidgets;
+        std::uint32_t mPartyMarkersSeen = 0;
+        bool mPartyMarkersBuilt = false;
 
         std::vector<MarkerWidget*>& currentDoorMarkersWidgets();
 
@@ -177,6 +190,12 @@ namespace MWGui
 
         void updateMagicMarkers();
         void addDetectionMarkers(int type);
+
+        // OT3-744: rebuilt when the set changed (or `force`, on a cell change); the drawn positions
+        // are noted for the scenarios every call. MapWindow adds the world map.
+        virtual void updatePartyMarkers(bool force);
+        virtual std::string_view partyMarkerView() const { return "minimap"; }
+        void notePartyMarkers();
 
         void redraw();
         float getWidgetSize() const;
@@ -258,6 +277,9 @@ namespace MWGui
 
         void updateCustomMarkers() override;
 
+        void updatePartyMarkers(bool force) override;
+        std::string_view partyMarkerView() const override { return "map"; }
+
         /// Clear all savegame-specific data
         void clear() override;
 
@@ -324,6 +346,9 @@ namespace MWGui
 
             bool operator<(const MapMarkerType& right) const { return widget < right.widget; }
         };
+
+        // OT3-744: party members in exteriors on the world map, rebuilt while the window is open.
+        std::vector<MyGUI::Widget*> mGlobalPartyMarkerWidgets;
 
         std::map<std::string, MapMarkerType> mGlobalMapMarkersByName;
         std::map<MapMarkerType, std::vector<MapMarkerType>> mGlobalMapMarkers;

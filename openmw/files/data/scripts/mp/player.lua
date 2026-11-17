@@ -60,6 +60,7 @@ local function pwOnPartyState(data)
         platesParty = {}
         if plates then plates.setParty(platesParty) end
         if partyUi then partyUi.setMembers({}) end -- OT3-296
+        if partyUi and partyUi.map then partyUi.map.clear() end -- OT3-744
     end
     pwMirror(false)
 end
@@ -229,6 +230,22 @@ do
             destroy = function() if renv then renv.destroy() end end,
         })
     end)())
+    -- OT3-744: party members on the map window, the minimap and the world map (partymap.lua), fed
+    -- from PartyUpdate below. Not on the sim peer: no map, no party. partymapMarkers / partymapDrawn
+    -- mirror the names handed over and what each view drew, on change (s880 reads them).
+    if not mp.isSystem() then
+        local partymap = require('scripts.mp.partymap')
+        local lastNames, lastDrawn = nil, nil
+        partyUi.map = partymap.new({
+            apply = function(list) mp.setPartyMarkers(list) end,
+            drawn = function(view) return mp.partyMarkersDrawn(view) end,
+            mirror = function(names, drawn)
+                local n, d = json.encode(names), json.encode(drawn)
+                if n ~= lastNames then lastNames = n; mp.set('partymapMarkers', n) end
+                if d ~= lastDrawn then lastDrawn = d; mp.set('partymapDrawn', d) end
+            end,
+        })
+    end
 end
 -- OT3-79: a Travel window (strider, boat, guide, gondola) is open or just closed. The next
 -- cell change or jump is the trip; it is reported so the party can be offered to follow.
@@ -1362,6 +1379,10 @@ local function dispatch(cmd)
         -- addMode records the mode in the mirror at once, so the off always finds it.
         if ui_mode == 'on' then pageHold = true; I.UI.addMode('Interface', { windows = {} })
         elseif ui_mode == 'off' then I.UI.removeMode('Interface') end
+        -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+        -- OT3-744 (s880): the map window alone, in the Interface mode that uimode:off removes.
+        if ui_mode == 'map' then I.UI.addMode('Interface', { windows = { 'Map' } }) end
+        -- @testhook end
         -- NO-OP ON PURPOSE. This used to try to stop the world behind the pre-chargen intro
         -- modal, first through UI modes (which never took effect: omw/ui.lua only recomputes
         -- the pause when the mode stack CHANGES, and uimode:on has already entered Interface
@@ -2012,6 +2033,7 @@ local script = {
                     pcall(plates.mirror, t1 - t0, t1, function(k, v) mp.set(k, v) end, json.encode)
                 end
                 if partyUi and partyUi.active() then step('partyUi', function() partyUi.update(dt) end) end -- OT3-296
+                if partyUi and partyUi.map then step('partyMap', function() partyUi.map.update(core.getRealTime()) end) end -- OT3-744
                 simAcc = simAcc + (dt or 0) -- 0 while paused: a menu simulates nothing
                 simFrameDt = dt or 0
                 step('pollCommands', pollCommands)
@@ -2082,6 +2104,7 @@ local script = {
             platesParty = m
             if plates then plates.setParty(m) end
             if partyUi then partyUi.setMembers(type(data) == 'table' and data.members or {}) end -- OT3-296
+            if partyUi and partyUi.map then partyUi.map.set(type(data) == 'table' and data.members or {}) end -- OT3-744
         end,
         MP_PhaseRefused = pwOnRefused,
         -- OT3-652: the connection indicator's feed (global.lua net.qualityFn, 2 Hz + state changes).
@@ -2286,6 +2309,7 @@ local script = {
             mp.set('trade', '{"seq":0,"phase":"end"}')
             mp.set('partyFrame', '[]')
             if partyUi then partyUi.setMembers({}) end -- OT3-296
+            if partyUi and partyUi.map then partyUi.map.clear() end -- OT3-744
             mp.set('sessionReset', tostring(core.getRealTime()))
             downedUi.marks = {}
             if plates then plates.setStatus(nameplates.mergeStatus(downedUi.status, {})) end

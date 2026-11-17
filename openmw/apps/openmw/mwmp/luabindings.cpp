@@ -1,6 +1,7 @@
 // Added by Virtastic (https://virtastic.app) for OpenTES3, 2026.
 // See WASM_ADAPTATIONS.md at the repository root for details.
 #include "luabindings.hpp"
+#include "partymarkers.hpp"
 #include "phases.hpp"
 #include "puppets.hpp"
 
@@ -573,6 +574,46 @@ namespace MWMP
                     MWBase::Environment::get().getMechanicsManager()->setStolenItems(items);
                 },
                 "MPSetStolenItems");
+        };
+        // OT3-744: party members on the map (partymarkers.hpp). list = { {name, x, y, cell, exterior} };
+        // the whole set is replaced, on the main thread (the map views read it there).
+        api["setPartyMarkers"] = [luaManager = context.mLuaManager](const sol::table& list) {
+            std::vector<PartyMarker> markers;
+            for (size_t i = 1; i <= list.size(); ++i)
+            {
+                sol::optional<sol::table> e = list[i];
+                if (!e)
+                    continue;
+                PartyMarker m;
+                m.name = (*e).get_or<std::string>("name", "");
+                m.cell = (*e).get_or<std::string>("cell", "");
+                m.exterior = (*e).get_or("exterior", false);
+                m.x = (*e).get_or("x", 0.f);
+                m.y = (*e).get_or("y", 0.f);
+                markers.push_back(std::move(m));
+            }
+            luaManager->addAction(
+                [markers = std::move(markers)]() mutable { setPartyMarkers(std::move(markers)); }, "MPSetPartyMarkers");
+        };
+        // What a map view ('map', 'minimap', 'global') last drew: { cellPx = n, {name, dx, dy}... },
+        // dx/dy the marker's centre minus the player arrow's in pixels; nil if it never drew.
+        api["partyMarkersDrawn"] = [](sol::this_state state, std::string_view view) -> sol::object {
+            std::vector<PartyMarkerDrawn> drawn;
+            float cellPx = 0.f;
+            if (!partyMarkersDrawn(view, drawn, cellPx))
+                return sol::nil;
+            sol::table out(state, sol::create);
+            out["cellPx"] = cellPx;
+            int i = 1;
+            for (const PartyMarkerDrawn& d : drawn)
+            {
+                sol::table e(state, sol::create);
+                e["name"] = d.name;
+                e["dx"] = d.dx;
+                e["dy"] = d.dy;
+                out[i++] = e;
+            }
+            return out;
         };
         // PUPPET REGISTRY (see puppets.hpp). Lua knows which actors a remote peer simulates;
         // the C++ magic-damage site needs that answer synchronously, because it applies damage
