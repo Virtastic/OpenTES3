@@ -121,7 +121,7 @@ import { startTestBots } from './dev/testbots';
 import { metrics } from './metrics';
 import { SimPeerSupervisor, type Spawner } from './core/simpeer';
 import { SimHealth } from './core/simhealth';
-import { SimAdmission, SIM_ADMIT_DEFAULTS } from './core/simadmit';
+import { SimAdmission, SIM_ADMIT_DEFAULTS, projectHeld, footprint } from './core/simadmit';
 import { SlowPeerPolicy, SLOW_RECENT_MS } from './core/slowpeer';
 import { PeerLoad } from './peers/peerload';
 import { RegionMap, partitionAnchors, AnchorSender, ringCells, type AnchorPlayer, type CellOwnership } from './peers/regions';
@@ -3571,18 +3571,35 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     ctx.simAdmit = (cellKey, rank) => {
       const now = Date.now();
       const live = regionMap.ids.filter((r) => regionHasPeer(r));
-      const loads = live.map((region) => {
-        const rec = peerLoad.recent(region, now, SIM_ADMIT_DEFAULTS.windowMs);
-        return { region, heldCells: rtOf(region).claimed.size, ...(rec ? { recent: { frames: rec.frames, simReal: rec.simReal } } : {}) };
-      });
       // A static region map knows the cell's region without side effects, and so does a cluster
       // map for a patch it has already assigned: that slot is the one the entry loads (OT3-501).
       // A patch nobody owns yet goes to a slot with room (ClusterMap.busy below): judge them all.
-      const region = cellKey === undefined ? undefined
-        : cluster ? cluster.ownerOfCluster(cluster.clusterOf(cellKey)) : regionMap.regionOf(cellKey);
+      const ownerOf = (ck: string): string | undefined =>
+        cluster ? cluster.ownerOfCluster(cluster.clusterOf(ck)) : regionMap.regionOf(ck);
+      // OT3-704: held = the peer's claims PLUS the footprint of every player already standing in
+      // the world (core/simadmit.ts projectHeld). The claims alone follow the anchor pass (1.5 s
+      // past a join) and the peer's load, so a burst of entries was judged against an empty
+      // world. Bots are left out exactly as simPeerPass leaves them out (no anchor, no grid). A
+      // player admitted at Ready whose client has not placed itself yet (it is still loading)
+      // counts at the saved cell Ready judged, so a burst of returning players is held too.
+      const projected = projectHeld(
+        new Map(live.map((r) => [r, rtOf(r).claimed] as const)),
+        roster.humansInWorld().filter((p) => !p.bot)
+          .map((p) => p.cellKey ?? playerStore.getCached(p.charId)?.position?.cellKey)
+          .filter((ck): ck is string => ck !== undefined),
+        ownerOf,
+      );
+      const loads = live.map((region) => {
+        const rec = peerLoad.recent(region, now, SIM_ADMIT_DEFAULTS.windowMs);
+        return { region, heldCells: projected.get(region)?.size ?? 0, ...(rec ? { recent: { frames: rec.frames, simReal: rec.simReal } } : {}) };
+      });
+      const region = cellKey === undefined ? undefined : ownerOf(cellKey);
+      // An entry into a cell already held or covered by someone standing there costs an avatar,
+      // not a grid; a chargen room is never simulated by the peer (footprint is empty).
+      const held = cellKey !== undefined && (world.holderOf(cellKey) !== undefined || footprint(cellKey).length === 0
+        || [...projected.values()].some((cells) => cells.has(cellKey)));
       const v = simAdmission.admit({
-        cellKey, rank, loads,
-        held: cellKey !== undefined && world.holderOf(cellKey) !== undefined,
+        cellKey, rank, loads, held,
         ...(region !== undefined && live.includes(region) ? { region } : {}),
       });
       if (v.ok) return undefined;

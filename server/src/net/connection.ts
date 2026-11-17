@@ -441,6 +441,9 @@ export class Connection implements Peer {
   private sessionToken = ''; // M8: parked as a resume ticket when an in-world session drops
   private resumed?: ResumeTicket;
   private leftDeliberately = false; // OT3-322 (M4): PlayerLeaving -- parks no resume ticket
+  /** OT3-704: Ready had no cell to judge (a new character, a lost position): the admission valve
+   *  judges this session's first placement instead (handleCellChange). */
+  private admitAtPlacement = false;
   private readonly msgBucket: SustainedBucket;
   private readonly byteBucket: SustainedBucket;
   private readonly moveBucket: TokenBucket; // movement has its own budget (PROTOCOL.md M1)
@@ -1903,6 +1906,17 @@ export class Connection implements Peer {
     //  - anything else (mod content, or no table at all) is counted per ACCOUNT, not per
     //    session: the old per-session cap of 4096 was cleared by a reconnect.
     if (!this.isSystem && !this.cellKeyAdmitted(player, cellKey)) return;
+    // OT3-704: THE FIRST PLACEMENT OF AN ENTRY READY COULD NOT JUDGE (no cell then). If it would
+    // load a new grid on a busy peer, the session goes back to the SERVER_FULL queue before it is
+    // placed: nobody has seen it (a player is invisible until this message), no position is
+    // written, and the resume ticket cleanup() parks carries no cell, so the redial is judged
+    // again from scratch. The valve was asked only at Ready before, so a burst of new characters
+    // that placed themselves in far cells (the spread100 soak) was never judged at all.
+    if (this.admitAtPlacement) {
+      this.admitAtPlacement = false;
+      const busy = player.bot ? undefined : this.ctx.simAdmit?.(cellKey, player.rank);
+      if (busy !== undefined) { this.disconnect('SERVER_FULL', busy); return; }
+    }
     const oldCell = player.cellKey;
     // #361: A SAME-CELL JUMP IS A TELEPORT THE CLIENT DECLARED (player.lua sends one for any
     // >256 u frame), and the peer moves the ruling body there. The legitimate ones leave a
@@ -2980,8 +2994,14 @@ export class Connection implements Peer {
       const outage = this.ctx.simHealth?.refusal(at);
       if (outage !== undefined) { this.refuseEnterUnsimulated(outage, at); return; }
       // OT3-308: a busy peer takes no new grid; the redial (SERVER_FULL is transient) is the queue.
-      const busy = this.ctx.simAdmit?.(at, this.player.rank);
-      if (busy !== undefined) { this.refuseEnterBusy(busy, at); return; }
+      // OT3-704: with no cell known yet there is nothing to judge here: the first placement is
+      // the entry (a new character's is a chargen room, which the peer never simulates; a soak
+      // bot's or a lost position's can be anywhere), and it is judged when it comes.
+      if (at === undefined && this.ctx.simAdmit) this.admitAtPlacement = true;
+      else {
+        const busy = this.ctx.simAdmit?.(at, this.player.rank);
+        if (busy !== undefined) { this.refuseEnterBusy(busy, at); return; }
+      }
     }
     this.state = 'IN_WORLD';
     // OT3-282: the script-class table goes FIRST, ahead of every sync below that can start a

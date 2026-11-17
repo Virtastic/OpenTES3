@@ -22,7 +22,22 @@
 //    refused only when EVERY slot is busy; a patch already assigned is judged by its own slot.
 // Players already in the world are never touched. Staff (rank >= 1) always enter.
 //
+// OT3-704: WHAT AN ENTRY IS, AND WHAT IS HELD. The scale100 spread100 soak admitted all 100 bots
+// while the one peer fell to sim/real 0.135, for two reasons, both fixed here:
+//  * the valve was asked only at Ready, and a new character (or a lost position) has no cell
+//    there: it was judged against an idle world and then PLACED itself anywhere, a path the valve
+//    never saw. Now an entry with no cell at Ready is judged at its FIRST PLACEMENT (the first
+//    PlayerCellChange of the session, connection.ts), which is where the grid is loaded. A chargen
+//    room costs the peer nothing (it never simulates them) and is admitted.
+//  * "held" was the peer's claims, which follow the anchor pass (1.5 s past a join, then the
+//    peer's load): 100 joins in 1.4 s were all judged against 0 held cells. Now a region's held
+//    cells are its claims PLUS the footprint of every player standing in it (projectHeld below):
+//    an admitted entry counts against the budget the moment it is placed, and an entry into an
+//    area someone already stands in is "held" before the peer has claimed it.
+//
 // Both thresholds 0 (the default) = off: the world behaves exactly as before.
+
+import { isChargenCell, parseExterior } from './movement';
 
 export interface SimAdmitSettings {
   /** Busy at this many held cells on one peer. 0 = no cell budget. */
@@ -59,6 +74,49 @@ export interface AdmitQuery {
 }
 
 export type AdmitVerdict = { ok: true } | { ok: false; region: string; why: 'cells' | 'sim_real'; detail: string };
+
+/** OT3-704: the cells a player standing in `cellKey` makes a peer load: the 3x3 around an
+ *  exterior (server.ts simPeerPass's ring at ringMargin 0, an upper bound with a margin), the
+ *  cell itself for an interior, nothing for a chargen room (never simulated by the peer). */
+export function footprint(cellKey: string): string[] {
+  if (isChargenCell(cellKey)) return [];
+  const e = parseExterior(cellKey);
+  if (!e) return [cellKey];
+  const out: string[] = [];
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = -1; dy <= 1; dy++) {
+      const n = `${e.x + dx},${e.y + dy}`;
+      if (!isChargenCell(n)) out.push(n);
+    }
+  }
+  return out;
+}
+
+/** OT3-704: each region's held cells as the valve counts them: what its peer has claimed, plus
+ *  the footprint of every player standing in the world (`occupied`: their cells), each cell to
+ *  the region `regionOfCell` gives it (undefined = no owner yet: counted nowhere). Lag-free: a
+ *  player counts the moment their position is known, not after the anchor pass and the peer's load. */
+export function projectHeld(
+  claimed: ReadonlyMap<string, Iterable<string>>,
+  occupied: Iterable<string>,
+  regionOfCell: (cellKey: string) => string | undefined,
+): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  for (const [r, cells] of claimed) out.set(r, new Set(cells));
+  const seen = new Set<string>();
+  for (const ck of occupied) {
+    if (seen.has(ck)) continue;
+    seen.add(ck);
+    for (const n of footprint(ck)) {
+      const r = regionOfCell(n);
+      if (r === undefined) continue;
+      let set = out.get(r);
+      if (!set) { set = new Set(); out.set(r, set); }
+      set.add(n);
+    }
+  }
+  return out;
+}
 
 export class SimAdmission {
   private readonly busy = new Map<string, 'cells' | 'sim_real'>();

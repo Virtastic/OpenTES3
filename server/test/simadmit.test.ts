@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SimAdmission, SIM_ADMIT_DEFAULTS, MIN_FRAMES, type RegionLoad } from '../src/core/simadmit';
+import { SimAdmission, SIM_ADMIT_DEFAULTS, MIN_FRAMES, type RegionLoad, footprint, projectHeld } from '../src/core/simadmit';
 import { loadConfig } from '../src/config';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
@@ -72,6 +72,44 @@ test('static regions judge the cell\'s region; a cluster (no region) is refused 
   assert.equal(v.admit({ cellKey: '9,9', held: false, rank: 0, loads: [] }).ok, true);
 });
 
+test('footprint: 3x3 around an exterior, the cell for an interior, nothing for a chargen room (OT3-704)', () => {
+  assert.equal(footprint('5,5').length, 9);
+  assert.ok(footprint('5,5').includes('4,6'));
+  assert.deepEqual(footprint('Balmora, Guild of Mages'), ['Balmora, Guild of Mages']);
+  assert.deepEqual(footprint('Imperial Prison Ship'), []);
+});
+
+test('projectHeld: claims plus every standing player\'s footprint, per region, before the peer claims (OT3-704)', () => {
+  const regionOf = (ck: string) => (ck.startsWith('-') ? 'west' : 'east');
+  const p = projectHeld(new Map([['west', ['-9,0']], ['east', [] as string[]]]), ['5,5', '5,5', '20,20', 'Vivec, Arena'], regionOf);
+  assert.equal(p.get('east')!.size, 9 + 9 + 1); // two separate grids and an interior; the duplicate counts once
+  assert.equal(p.get('west')!.size, 1);
+  // A cell nobody owns yet (an unassigned cluster patch) is counted nowhere.
+  assert.equal(projectHeld(new Map(), ['5,5'], () => undefined).size, 0);
+});
+
+test('the spread100 burst, decided cell by cell: held at the budget although the peer has claimed nothing (OT3-704)', () => {
+  // 100 entries over 28 areas in ~1.4 s, the peer's claims still 0 and its sim/real still ~0.9
+  // (the window has not moved): admitted only while the projected footprint is under 72 cells.
+  const v = valve(72, 0.8);
+  const areas = Array.from({ length: 28 }, (_, i) => `${(i % 7) * 10},${Math.floor(i / 7) * 10}`);
+  const standing: string[] = [];
+  let admitted = 0, queued = 0;
+  for (let i = 0; i < 100; i++) {
+    const cellKey = areas[i % areas.length]!;
+    const proj = projectHeld(new Map([['world', [] as string[]]]), standing, () => 'world');
+    const held = proj.get('world')!.has(cellKey);
+    const r = v.admit({ cellKey, held, rank: 0, region: 'world', loads: [load('world', proj.get('world')!.size, 0.9)] });
+    if (r.ok) { admitted++; standing.push(cellKey); } else queued++;
+  }
+  // 8 separate grids = 72 cells: the first 8 areas' players get in (100 / 28 per area, rounded).
+  assert.equal(new Set(standing).size, 8);
+  assert.equal(projectHeld(new Map(), standing, () => 'world').get('world')!.size, 72);
+  assert.equal(admitted + queued, 100);
+  assert.equal(admitted, standing.length);
+  assert.ok(queued > 0);
+});
+
 test('[simPeer] admitHeldCellsPerPeer / admitMinSimReal parse and are validated', () => {
   const dir = tmpDir('simadmit-');
   try {
@@ -105,12 +143,80 @@ test('on the wire: at its cell budget a new entry gets the transient SERVER_FULL
     if (Date.now() > end) assert.fail('the 3x3 around 5,0 was never held');
     await new Promise((r) => setTimeout(r, 50));
   }
-  // 9 cells held = the budget: a new character (no cell yet) waits in the redial queue.
+  // 9 cells held = the budget: a new character (no cell yet) is judged at its first placement
+  // (OT3-704): one that would open a new grid waits in the redial queue.
   const second = await TestClient.connect(server.port);
   t.after(() => second.close());
-  void second.joinAsNew('Latecomer');
+  await second.joinAsNew('Latecomer');
+  second.sendCellChange('20,20', 20 * 8192 + 4096, 20 * 8192 + 4096, 0);
   const dc = await second.waitDisconnect('SERVER_FULL', 10_000);
   assert.match(String(dc['reason'] ?? dc['detail'] ?? ''), /busy/);
+  // ...and one whose first placement is a chargen room (never simulated by the peer) gets in.
+  const third = await TestClient.connect(server.port);
+  t.after(() => third.close());
+  await third.joinAsNew('Newborn');
+  third.sendCellChange('Imperial Prison Ship', 0, 0, 0);
+  await new Promise((r) => setTimeout(r, 500));
+  assert.ok(!third.inbox.json.some((m) => m.t === 'SessionDisconnect'), 'a new character in chargen was queued');
   // The player already in is not touched.
   assert.ok(!first.inbox.json.some((m) => m.t === 'SessionDisconnect'), 'the player in the world was disconnected');
+});
+
+// OT3-704: the scale100 spread100 soak let all 100 bots in while the one peer fell to sim/real
+// 0.135. Every bot joined as a new character (no cell at Ready, so nothing to judge but an idle
+// peer) and then PLACED itself in a far cell, a path the valve never saw; and the held count it
+// judged by (the peer's claims) only moves on the anchor pass, 1.5 s past each join. 100 joins in
+// 1.4 s were all decided against 0 held cells. Here: a 2-grid budget and six newcomers placing in
+// six separate far cells at once. Two get in; four wait in the SERVER_FULL queue.
+test('on the wire: a burst of newcomers placing in separate far cells is held at the budget (OT3-704)', async (t) => {
+  const PASS = 'peer-secret-burst';
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PASS }, limits: { maxConnsPerIp: 32, loginPerMinPerIp: 1000 }, simPeer: { admitHeldCellsPerPeer: 18 } } });
+  t.after(() => server.close());
+  server.config.simPeer.enabled = true;
+  const peer = await TestClient.simPeer(server.port, PASS);
+  t.after(() => peer.close());
+  const far = ['10,10', '20,20', '-10,-10', '-20,5', '5,-20', '15,-5'];
+  const clients = await Promise.all(far.map(async (cellKey, i) => {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    await c.joinAsNew(`Spreader${i}`);
+    const [x, y] = cellKey.split(',').map(Number) as [number, number];
+    c.sendCellChange(cellKey, x * 8192 + 4096, y * 8192 + 4096, 0);
+    return c;
+  }));
+  const refused = (c: TestClient) => c.inbox.json.some((m) => m.t === 'SessionDisconnect' && m.code === 'SERVER_FULL');
+  const end = Date.now() + 10_000;
+  while (clients.filter(refused).length < 4 && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
+  await new Promise((r) => setTimeout(r, 500)); // nobody else is refused late
+  assert.equal(clients.filter(refused).length, 4, 'four of six separate far placements wait at an 18-cell budget');
+  const admitted = clients.filter((c) => !refused(c));
+  assert.equal(admitted.length, 2);
+  // An entry into an area someone already stands in costs an avatar, not a grid: it gets in at
+  // once, before the peer has claimed anything there.
+  const inCell = server.roster.humansInWorld().find((p) => p.cellKey !== undefined)!.cellKey!;
+  const friend = await TestClient.connect(server.port);
+  t.after(() => friend.close());
+  await friend.joinAsNew('Friend');
+  const [fx, fy] = inCell.split(',').map(Number) as [number, number];
+  friend.sendCellChange(inCell, fx * 8192 + 2048, fy * 8192 + 2048, 0);
+  await new Promise((r) => setTimeout(r, 500));
+  assert.ok(!refused(friend), 'an entry into an occupied area was queued');
+  // A queued newcomer's refused placement wrote no position: its redial is judged again at its
+  // placement, and while the peer is still over budget it waits again.
+  const back = await TestClient.connect(server.port);
+  t.after(() => back.close());
+  await back.joinAsNew('Returner');
+  back.sendCellChange('-30,-30', -30 * 8192 + 4096, -30 * 8192 + 4096, 0);
+  await back.waitDisconnect('SERVER_FULL', 5_000);
+  const again = await TestClient.connect(server.port);
+  t.after(() => again.close());
+  again.hello();
+  await again.waitJson('SessionHelloOk');
+  again.login('Returner', 'hunter22');
+  await again.waitJson('SessionWelcome');
+  again.sendJson({ t: 'SessionReady' });
+  again.sendCellChange('-30,-30', -30 * 8192 + 4096, -30 * 8192 + 4096, 0);
+  await again.waitDisconnect('SERVER_FULL', 5_000);
+  for (const c of admitted) assert.ok(!c.inbox.json.some((m) => m.t === 'SessionDisconnect'), 'an admitted player was disconnected');
 });

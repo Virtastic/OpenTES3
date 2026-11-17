@@ -818,7 +818,13 @@ async function main(): Promise<void> {
           c.login(bot.name, 'hunter22');
           const w = await c.waitJson('SessionWelcome', 15_000);
           c.sendJson({ t: 'SessionReady' });
-          // The valve answers Ready at once; a session still open after this is in the world.
+          // OT3-704: placed at once, as the client does once Joined: a bot with no saved cell is
+          // judged by the valve at this first placement, not at Ready. Either refusal arrives at
+          // once; a session still open after this is in the world.
+          const p = homePos(botHome(bot.index), bot.index);
+          const home = botHome(bot.index).cell;
+          const homeKey = keyAt(bot.keys, home);
+          c.sendCellChange(homeKey, p.x, p.y, 0);
           const refused = await c.waitDisconnect('SERVER_FULL', 3_000).then(() => true, () => c!.isClosed);
           redials.delete(c);
           if (refused || stopping) {
@@ -829,11 +835,9 @@ async function main(): Promise<void> {
           bot.client = c;
           bot.playerId = w['playerId'] as number;
           instrument(bot);
-          const p = homePos(botHome(bot.index), bot.index);
-          bot.cell = botHome(bot.index).cell;
-          bot.cellKey = keyAt(bot.keys, bot.cell);
+          bot.cell = home;
+          bot.cellKey = homeKey;
           bot.x = p.x; bot.y = p.y;
-          c.sendCellChange(bot.cellKey, bot.x, bot.y, 0);
           admit.waitsMs.push(Date.now() - (bot.queuedSince ?? Date.now()));
           bot.queuedSince = undefined;
           bot.disconnected = false;
