@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
-// s655: A FRIEND IN CHARACTER CREATION CAN OPEN THE FRIEND LIST AND WHISPER (OT3-370).
+// s655: A FRIEND IN CHARACTER CREATION GETS WHISPERS AND CAN ANSWER THEM (OT3-370, OT3-763).
 //
 // Chat and the friend list unlocked only after character creation, so the faster of two friends
 // waited 5-10 minutes with no way to say where they were. The server never gated whispers; the
@@ -9,10 +9,11 @@
 // locked: the feed shows whispers only until creation ends.
 //   1. A starts a NEW game (in creation, s313's boot); B is an established character in Seyda
 //      Neen;
-//   2. A's page shows the Friends button; clicking it opens the social panel, clicking again
-//      closes it;
+//   2. OT3-763 (maintainer, 2026-11-17): the top-right corner is the connection indicator's
+//      alone, so the Friends button is gone: no page button sits there during creation;
 //   3. B whispers A by account key: A receives it (chat mirror, channel whisper) and A's feed
-//      shows it; B's World line never shows in A's feed while A is in creation;
+//      is on screen and shows it (Enter answers it); B's World line never shows in A's feed
+//      while A is in creation;
 //   4. A whispers B back by name: B receives it.
 // RETAIL DATA REQUIRED. Unrun at commit time (needs an engine image with the OT3-370 page).
 import assert from 'node:assert/strict';
@@ -24,7 +25,9 @@ const st = async (c, k) => String(await c.eval(`String(window.omw.state.${k}||''
 const nameOf = async (c) => String(await c.eval('window.__omwSelfName || ""'));
 const say = (c, channel, to, text) => c.eval(`window.omw.send(${JSON.stringify(`chatx:${channel}:${to}:${text}`)})`);
 const FRIENDS_BTN = `[...document.querySelectorAll('button')].find(function(b){return b.getAttribute('aria-label')==='Friends and whispers';})`;
-const btnShown = `(function(){var b=${FRIENDS_BTN};return !!b&&b.style.display!=='none';})()`;
+// Any page button fixed in the top-right corner (the connection indicator is the engine's).
+const topRightButtons = `[...document.querySelectorAll('button')].filter(function(b){var r=b.getBoundingClientRect();return r.width>0&&r.top<80&&r.right>innerWidth-120;}).map(function(b){return b.id||b.textContent;}).join(',')`;
+const feedOnScreen = `(function(){var c=document.getElementById('omw-chat');return !!c&&c.style.display!=='none';})()`;
 const socialShown = `!!document.getElementById('omw-social')&&document.getElementById('omw-social').classList.contains('show')`;
 const feedHas = (text) => `String((document.getElementById('omw-feed')||{}).textContent||'').indexOf(${JSON.stringify(text)}) >= 0`;
 const heard = (text) => `String(window.omw.state.lastChat||'').indexOf(${JSON.stringify(text)}) >= 0`;
@@ -39,13 +42,12 @@ export default async function run(ctx) {
   await a.waitFor('window.omw.state.state === "Joined"', STEP, 'A joined the world (in creation)');
   assert.notEqual(await st(a, 'chargenDone'), '1', 'a fresh slot must start IN character creation');
 
-  // 2. The Friends button, and the panel it opens.
-  await a.waitFor(btnShown, STEP, 'the Friends button is on screen during creation');
-  await a.eval(`${FRIENDS_BTN}.click()`);
-  await a.waitFor(socialShown, 10_000, 'the Friends button opened the social panel');
-  await a.eval(`${FRIENDS_BTN}.click()`);
-  await a.waitFor(`!(${socialShown})`, 10_000, 'a second click closed it');
-  ctx.log('ok: the friend list opens from the creation screen');
+  // 2. Nothing of the page's in the top-right corner (OT3-763).
+  await ctx.sleep(2_000);
+  assert.ok(!(await a.eval(`!!${FRIENDS_BTN}`)), 'the Friends button is still on the page');
+  assert.equal(String(await a.eval(topRightButtons)), '', 'a page button sits in the top-right corner');
+  assert.ok(!(await a.eval(socialShown)), 'the social panel is open in creation');
+  ctx.log('ok: the top-right corner holds no page button during creation');
 
   // 3. B -> A: the whisper arrives; B's World line does not reach A's feed.
   const n1 = 'S655-W-' + randomBytes(3).toString('hex');
@@ -56,6 +58,7 @@ export default async function run(ctx) {
     .catch(async (e) => { throw new Error(`${e.message}\n  B's chat: ${await st(b, 'lastChat')}`); });
   assert.match(await st(a, 'lastChat'), /whisper/, 'the line A got is not a whisper');
   await a.waitFor(feedHas(n1), 10_000, 'A\'s feed shows the whisper');
+  await a.waitFor(feedOnScreen, 10_000, 'A\'s feed is on screen once a whisper arrived (OT3-763)');
   await ctx.sleep(3_000);
   assert.ok(!(await a.eval(feedHas(n2))), 'A\'s feed showed a World line during creation (World is locked until creation ends)');
   ctx.log('ok: whispers reach a player in creation, World lines stay out of the feed');
@@ -69,5 +72,5 @@ export default async function run(ctx) {
     .catch(async (e) => { throw new Error(`${e.message}\n  A's chat: ${await st(a, 'lastChat')}`); });
   assert.notEqual(await st(a, 'chargenDone'), '1', 'A left creation during the test; the checks above no longer prove it');
   for (const c of [a, b]) assert.deepEqual(c.luaErrors(), [], `${c.name}: no Lua error along the way`);
-  ctx.log('PASS: a player in character creation can open the friend list and whisper both ways, World stays locked');
+  ctx.log('PASS: a player in character creation gets whispers on screen and whispers back, World stays locked, the top-right corner is clear');
 }

@@ -13,7 +13,7 @@ const opts = existsSync(indexUrl) ? {} : { skip: 'play/ is not part of the serve
 const html = existsSync(indexUrl) ? readFileSync(indexUrl, 'utf8') : '';
 
 type Ev = { code?: string; key?: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; isComposing?: boolean; keyCode?: number };
-type St = { ready?: boolean; netHold?: boolean; chatOpen?: boolean; socialOpen?: boolean; engineWindow?: boolean; downed?: boolean; prompt?: boolean; engineMode?: string };
+type St = { ready?: boolean; netHold?: boolean; chatOpen?: boolean; socialOpen?: boolean; engineWindow?: boolean; downed?: boolean; prompt?: boolean; engineMode?: string; whisperIn?: boolean };
 function route(): (e: Ev, s: St) => string | null {
   const m = /\/\*KEYROUTE\*\/([\s\S]*?)\/\*END KEYROUTE\*\//.exec(html);
   assert.ok(m, 'route block present');
@@ -44,7 +44,8 @@ test('key route with chat or Social open, or an engine window up', opts, () => {
   assert.equal(r({ code: 'KeyO', key: 'o' }, { ready: true, socialOpen: true }), 'social', 'O closes Social again');
   assert.equal(r({ code: 'Enter', key: 'Enter' }, { ready: true, engineWindow: true }), null, 'dialogue / Rest window owns Enter');
   assert.equal(r({ code: 'KeyO', key: 'o' }, { ready: true, engineWindow: true }), null);
-  assert.equal(r({ code: 'Enter', key: 'Enter' }, { ready: false }), null, 'nothing before the character exists');
+  assert.equal(r({ code: 'Enter', key: 'Enter' }, { ready: false, engineWindow: true }), null, 'creation screens (name typing) keep Enter');
+  assert.equal(r({ code: 'KeyO', key: 'o' }, { ready: false, engineWindow: true }), null, 'and O');
   assert.equal(r({ code: 'Enter', key: 'Enter' }, { ready: true, netHold: true }), null, 'nothing behind Reconnecting');
   assert.equal(r({ code: 'Enter', key: 'Process', isComposing: true }, world), null, 'an IME composition is not a shortcut');
   assert.equal(r({ code: 'Enter', key: 'Process', keyCode: 229 }, world), null);
@@ -148,4 +149,19 @@ test('OT3-278: online, a lowered actors processing range is raised to the page\'
   const blk = html.slice(i, i + 1400);
   assert.match(blk, /if \(ENV\.OPENMW_MP_URL && FS\.analyzePath\(ucfg2\)\.exists\)/);
   assert.match(blk, /Number\(mR\[1\]\) < floorR/);
+});
+
+test('OT3-763: in character creation Enter and O say they unlock later; Enter answers a whisper', opts, () => {
+  const r = route();
+  const cg: St = { ready: false };
+  assert.equal(r({ code: 'Enter', key: 'Enter' }, cg), 'locked', 'Enter in the world in creation: the toast');
+  assert.equal(r({ code: 'KeyO', key: 'o' }, cg), 'locked', 'O: the toast');
+  assert.equal(r({ code: 'KeyT', key: 't' }, cg), null, 'other keys are the game\'s');
+  assert.equal(r({ code: 'Enter', key: 'Enter' }, { ready: false, whisperIn: true }), 'chat', 'a friend whispered: Enter answers');
+  assert.equal(r({ code: 'KeyO', key: 'o' }, { ready: false, whisperIn: true }), 'locked', 'Social stays locked');
+  assert.equal(r({ code: 'Enter', key: 'Enter' }, { ready: false, chatOpen: true }), null, 'the open whisper chat keeps its field');
+  assert.equal(r({ code: 'Enter', key: 'Enter' }, { ready: false, netHold: true }), null, 'nothing behind Reconnecting');
+  assert.equal(r({ code: 'Enter', key: 'Enter' }, { ready: false, whisperIn: true, engineWindow: true }), null, 'an engine window keeps Enter');
+  // the page shows the toast and lets the key reach the game
+  assert.match(html, /if \(act === 'locked'\)\{ showCgNote\(\); return; \}/);
 });
