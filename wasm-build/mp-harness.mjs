@@ -318,6 +318,9 @@ async function startGameServer(extraRules = '', extraEnv = {}, opts = {}) {
   }
   return {
     port, scriptClassesOn,
+    // The phase tables THIS world was given (the run's, or the scenario's own), so a scenario
+    // that spawns its own gateway hands its worlds the same set (OT3-684, ctx.phaseTablesEnv).
+    phaseTables: extraEnv.OMW_PHASE_TABLES,
     // Scenarios that spawn a gateway must point it at THIS dir: accounts, friends and
     // parties live here, and a world that cannot see them refuses its own members.
     dataDir, motd,
@@ -1324,6 +1327,12 @@ for (const file of files) {
       // managed peers' lines) -- for a scenario that needs the far side's narration.
       childLogTail: (label, n = 6000) => childLogs.filter((c) => c.label === label && c.full).map((c) => c.full(n)).join(NL),
       serverDataDir: server.dataDir,
+      // OT3-684: env for a gateway the scenario spawns itself (s170's bootGateway, _gateway.mjs).
+      // The gateway's worlds inherit its env, so they load the same phase tables as the harness
+      // world. Without it they fell back to server/phase-tables (absent in a checkout) and ran
+      // with module 18 off: content_table.phase_tables_missing, quest effects SHARED. Empty when
+      // this scenario's world has no tables (no HARNESS_PHASE_TABLES, or a ?nomw world).
+      phaseTablesEnv: server.phaseTables ? { OMW_PHASE_TABLES: server.phaseTables } : {},
       serverStatus: server.status,
       // For a scenario whose worlds are spawned OUTSIDE this harness's testhost (a gateway
       // running the real server.mjs, s170): their peers still have to run the scripts under test.

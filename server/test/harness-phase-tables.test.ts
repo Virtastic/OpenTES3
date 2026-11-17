@@ -8,7 +8,7 @@ import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -71,5 +71,30 @@ test('only scenarios that boot retail get the run-level phase tables', copts, as
     assert.equal(bootsRetail(join(dir, 'missing.mjs')), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// OT3-684: a scenario that spawns its own gateway (s170, s241 through the image's entrypoint;
+// every _gateway.mjs scenario through dist/gateway.mjs) used process.env alone, so the worlds
+// that gateway spawned had no OMW_PHASE_TABLES and ran with module 18 off
+// (content_table.phase_tables_missing). The harness puts the tables its own world got on
+// ctx.phaseTablesEnv; every such spawn must pass it on.
+test('every scenario-spawned gateway gets the harness world\'s phase tables', copts, () => {
+  const harness = readFileSync(join(import.meta.dirname, '..', '..', 'wasm-build', 'mp-harness.mjs'), 'utf8');
+  assert.match(harness, /phaseTablesEnv: server\.phaseTables \? \{ OMW_PHASE_TABLES: server\.phaseTables \} : \{\}/);
+  assert.match(harness, /phaseTables: extraEnv\.OMW_PHASE_TABLES/);
+  const spawners: string[] = [];
+  for (const f of readdirSync(SCENARIOS).filter((n) => n.endsWith('.mjs'))) {
+    const text = readFileSync(join(SCENARIOS, f), 'utf8');
+    // Each spawn( call whose argument list names the gateway or the image entrypoint.
+    for (const m of text.matchAll(/spawn\(([\s\S]*?)\n\s*\}\);/g)) {
+      const args = m[1] ?? '';
+      if (!/gateway\.mjs'|docker-entrypoint\.sh'/.test(args)) continue;
+      spawners.push(f);
+      assert.match(args, /env: \{ \.\.\.process\.env, \.\.\.\(ctx\.phaseTablesEnv \?\? \{\}\)/, `${f}: its gateway spawn passes ctx.phaseTablesEnv`);
+    }
+  }
+  for (const f of ['_gateway.mjs', 's170-fresh-install.mjs', 's241-new-player-to-friend.mjs']) {
+    assert.ok(spawners.includes(f), `${f} spawns a gateway (the scan found it)`);
   }
 });

@@ -156,7 +156,9 @@ async function waitHttp(url, timeoutMs) {
 function bootGateway(ctx, dataDir) {
   const gw = spawn('sh', [join(ROOT, 'server', 'docker-entrypoint.sh')], {
     cwd: join(ROOT, 'server'),
-    env: { ...process.env, OMW_DATA: dataDir,
+    // OT3-684: the run's phase tables (ctx.phaseTablesEnv), as the production image bakes them:
+    // without them the world logged content_table.phase_tables_missing and ran with phases off.
+    env: { ...process.env, ...(ctx.phaseTablesEnv ?? {}), OMW_DATA: dataDir,
       OMW_PORT: String(GW_PORT), OMW_BASE_PORT: String(GW_PORT + 2000),
       // OT3-302: the harness engine is a TEST_HOOKS=1 bake, and this world is not a harness world.
       OMW_ALLOW_TEST_BUILDS: '1' },

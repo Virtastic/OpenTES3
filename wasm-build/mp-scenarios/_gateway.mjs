@@ -178,7 +178,8 @@ export async function startGatewayAndClient(ctx, opts = {}) {
     // PIPED, not discarded: a gateway whose spawned worlds all crash comes up "healthy" and is
     // indistinguishable from a working one.
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, OMW_ALLOW_HARNESS_AUTH: '1' },
+    // ctx.phaseTablesEnv: the harness world's phase tables, so the worlds it spawns run module 18 (OT3-684).
+    env: { ...process.env, ...(ctx.phaseTablesEnv ?? {}), OMW_ALLOW_HARNESS_AUTH: '1' },
     // ITS OWN PROCESS GROUP, so the worlds the gateway spawns -- and the peers those worlds
     // spawn -- die with it. A SIGTERM to the gateway alone starts a drain the harness's own
     // teardown then SIGKILLs mid-way, and the worlds (which do not exit on TERM) and their

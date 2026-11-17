@@ -140,7 +140,8 @@ async function waitHttp(url, timeoutMs) {
 function bootGateway(ctx, dataDir) {
   const gw = spawn('sh', [join(ROOT, 'server', 'docker-entrypoint.sh')], {
     cwd: join(ROOT, 'server'),
-    env: { ...process.env, OMW_DATA: dataDir,
+    // OT3-684: the run's phase tables, so the gateway's world runs module 18 as production does.
+    env: { ...process.env, ...(ctx.phaseTablesEnv ?? {}), OMW_DATA: dataDir,
       OMW_PORT: String(GW_PORT), OMW_BASE_PORT: String(GW_PORT + 2000), OMW_ALLOW_TEST_BUILDS: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: true,
