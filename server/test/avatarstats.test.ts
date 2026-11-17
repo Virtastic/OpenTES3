@@ -222,6 +222,18 @@ test('a client heal reaches the peer, and sustained fake healing is refused', as
   assert.ok(!peer.inbox.events.some((e) => e.name === 'AvatarRestore' && (e.value as { hp?: { b?: number } })?.hp?.b === 900),
     'a 785-point jump in maximum health was forwarded to the avatar');
 
+  // OT3-737: a fatigue maximum above the stored attributes is a Fortify on the owner's engine
+  // (the avatar derives its own from its mirrored copy), not a level-up step: ignored quietly,
+  // neither forwarded nor refused (s446: 51 -> 152 refused as implausible on every claim).
+  peer.inbox.events.length = 0;
+  a.inbox.events.length = 0;
+  a.sendEvent('PlayerStatsDynamic', { ft: { c: 80, b: 1500, d: 0 } });
+  await new Promise((r) => setTimeout(r, 400));
+  assert.ok(!peer.inbox.events.some((e) => e.name === 'AvatarRestore' && (e.value as { ft?: { b?: number } })?.ft?.b === 1500),
+    'a Fortify-raised fatigue maximum was forwarded to the avatar');
+  assert.ok(!a.inbox.events.some((e) => e.name === 'Refused'),
+    `a Fortify-raised fatigue maximum was refused as an implausible step: ${JSON.stringify(a.inbox.events.filter((e) => e.name === 'Refused').map((e) => e.value))}`);
+
   // Now the cheat: claim full health over and over. The budget (2x max health per 10s) runs
   // out and further claims are ignored -- the peer's bars stand.
   peer.inbox.events.length = 0;

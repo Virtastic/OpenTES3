@@ -441,6 +441,14 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
       // Anything from 0 up to the four stored BASE attributes is a real character; above it (a
       // Fortify) the step rule still applies.
       if (k === 'ft' && v.b >= 0 && v.b <= fatigueCeiling) return v.b;
+      // OT3-737: ...and ABOVE it is a Fortify (Wraithguard, the Heart's blades, a potion) or a
+      // cheat, never a level-up: the owner's engine derives it from its own view of the effects,
+      // the avatar from its mirrored copy, so the two disagree for as long as the effect lasts.
+      // s446 (1d545cd5): the owner's 152, 112, 105, 145 against a record of 51 were refused as
+      // implausible steps on every claim, a warn line, a Refused and an anomaly each. Ignored,
+      // quietly: the avatar's report keeps the doc, the claim's `c`/`d` still apply, and nothing
+      // a client says can raise its fatigue maximum past its attributes.
+      if (k === 'ft') return undefined;
       if (v.b < 1 || v.b > MAX_BASE || Math.abs(v.b - have.b) > MAX_BASE_STEP
         || (steps[k] !== undefined && nowMs - steps[k] < BASE_STEP_WINDOW_MS)) {
         noteGain(ctx, player, 'base_step', { stat: k, from: have.b, to: v.b });
