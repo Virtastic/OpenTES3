@@ -17,7 +17,7 @@ export function immutableMatcher(text: string): { paths: string[]; nots: string[
   const m = /@immutable\s*\{([\s\S]*?)\n\s*\}/.exec(text);
   assert.ok(m, '@immutable matcher present');
   const paths: string[] = []; const nots: string[] = [];
-  for (const raw of m[1].split('\n')) {
+  for (const raw of (m[1] ?? '').split('\n')) {
     const line = raw.replace(/#.*/, '').trim();
     if (line.startsWith('not path ')) nots.push(...line.slice(9).trim().split(/\s+/));
     else if (line.startsWith('path ')) paths.push(...line.slice(5).trim().split(/\s+/));
