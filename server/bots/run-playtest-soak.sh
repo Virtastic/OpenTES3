@@ -80,6 +80,8 @@
 #           SOAK_MEM (container memory cap, default 3g)  SOAK_CONTENT (override the content list read from
 #           the log)  ISO_CELLKEYS (isolation cells)  OSG_STATS=1 (per-frame peer timings, [simPeer] osgStatsFile)
 #           FAR_ACTOR_TICK ([simPeer] farActorTick for the run, OT3-656: 0 = the peer's actor tiering off, 2..20)
+#           FAR_AI ([simPeer] farAi for the run, OT3-698: 1 = far-actor AI decimation inside the processing range on,
+#                  0 = off; unset = the config's own, off by default)
 #           READY_TIMEOUT (seconds to wait for the peer, default 600)  MIN_FREE_GB (default 10)
 #           SOAK_ENV  extra server environment, KEY=VALUE words, e.g. "OMWMP_NET_DELAY_MS=150 OMWMP_NET_STALL=200/3.3"
 #                     (src/net/netdelay.ts: an in-process delay and a stall that models TCP loss; no root needed)
@@ -415,6 +417,8 @@ for s in "${STEPS[@]}"; do
   # OT3-656: FAR_ACTOR_TICK=0 runs the step with the peer's distance-tiered actors off (the A side
   # of the A/B); unset = the config's own value (default 4).
   [ -n "${FAR_ACTOR_TICK:-}" ] && CFGARGS+=(--far-actor-tick "$FAR_ACTOR_TICK")
+  # OT3-698: FAR_AI=1 is the B side of the far-AI A/B (same image, same farActorTick).
+  [ -n "${FAR_AI:-}" ] && CFGARGS+=(--far-ai "$FAR_AI")
   REGIONS=1
   if [ -n "$SPROF" ]; then
     REGIONS="$(region_count "$(step_regions "$SPROF")")"; [ "$REGIONS" -ge 1 ] 2>/dev/null || REGIONS=1

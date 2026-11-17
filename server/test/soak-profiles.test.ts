@@ -111,6 +111,19 @@ test('step config: --far-actor-tick sets [simPeer] farActorTick, and only when a
   assert.throws(() => soakConfig(null, { token: 'abc123', farActorTick: 1 }), /far-actor-tick/);
 });
 
+// OT3-698: FAR_AI=1 is the B side of the far-AI A/B; the config's distance and stride stay.
+test('step config: --far-ai sets [simPeer] farAi, and only when asked', () => {
+  assert.equal(load(soakConfig(null, { token: 'abc123' }).toml).simPeer.farAi, false, 'unset: off, the default');
+  const on = load(soakConfig(null, { token: 'abc123', farAi: true, farActorTick: 4 }).toml).simPeer;
+  assert.equal(on.farAi, true);
+  assert.equal(on.farActorTick, 4);
+  assert.equal(on.farAiDistance, 3500, 'the default distance stays');
+  const base = '[simPeer]\nfarAi = true\nfarAiEvery = 3\n';
+  const off = load(soakConfig(base, { token: 'abc123', farAi: false }).toml).simPeer;
+  assert.equal(off.farAi, false, 'the switch wins over the base');
+  assert.equal(off.farAiEvery, 3, 'the base\'s stride stays');
+});
+
 test('step config from the playtest example: the decided game values stay, the deployment keys do not', { skip: noExample }, () => {
   const c = soakConfig(readFileSync(EXAMPLE, 'utf8'), { token: 'abc123' });
   assert.doesNotMatch(c.toml, /<[A-Z][A-Z0-9_]*>/, 'no placeholder may reach the step config');

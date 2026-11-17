@@ -248,7 +248,7 @@ export interface SoakConfig {
   dropped: string[];
 }
 
-export function soakConfig(base: string | null, o: { token: string; osgStats?: boolean; farActorTick?: number; overrides?: SoakProfile['overrides'] }): SoakConfig {
+export function soakConfig(base: string | null, o: { token: string; osgStats?: boolean; farActorTick?: number; farAi?: boolean; overrides?: SoakProfile['overrides'] }): SoakConfig {
   if (!/^[A-Za-z0-9<>_-]+$/.test(o.token)) throw new Error('the metrics token must be letters, digits, - or _');
   const out: Record<string, Table> = {};
   const kept: string[] = [];
@@ -282,6 +282,9 @@ export function soakConfig(base: string | null, o: { token: string; osgStats?: b
     if (!(o.farActorTick === 0 || (Number.isInteger(o.farActorTick) && o.farActorTick >= 2 && o.farActorTick <= 20))) throw new Error('--far-actor-tick is 0 (off) or 2..20');
     out['simPeer'] = { ...(out['simPeer'] ?? {}), farActorTick: o.farActorTick };
   }
+  // OT3-698: the A/B switch of far-actor AI decimation inside the processing range ([simPeer] farAi,
+  // off by default); absent = the config's own. farAiDistance / farAiEvery stay the config's.
+  if (o.farAi !== undefined) out['simPeer'] = { ...(out['simPeer'] ?? {}), farAi: o.farAi };
   // The profile's own keys win over the base and the fleet (OT3-699: maxPlayers 100 is the cap
   // under test, not the fleet's 256).
   for (const [t, kv] of Object.entries(o.overrides ?? {})) out[t] = { ...(out[t] ?? {}), ...kv };
@@ -303,7 +306,7 @@ function cli(argv: string[]): number {
   const [cmd, ...rest] = argv;
   const flags = new Set<string>();
   const vals = new Map<string, string>();
-  const VALUE = ['profile', 'minutes', 'iso-bots', 'iso-minutes', 'iso-cellkeys', 'token', 'base', 'gates', 'far-actor-tick'];
+  const VALUE = ['profile', 'minutes', 'iso-bots', 'iso-minutes', 'iso-cellkeys', 'token', 'base', 'gates', 'far-actor-tick', 'far-ai'];
   const FLAG = ['capacity', 'isolation', 'osg-stats'];
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i]!.replace(/^--/, '');
@@ -339,8 +342,11 @@ function cli(argv: string[]): number {
     if (!token) throw new Error('config needs --token');
     const base = vals.get('base');
     const farActorTick = n('far-actor-tick');
+    const fa = vals.get('far-ai');
+    if (fa !== undefined && fa !== '0' && fa !== '1') throw new Error('--far-ai is 0 (off) or 1 (on)');
     const overrides = vals.has('profile') ? getProfile(profile).overrides : undefined;
-    const c = soakConfig(base ? readFileSync(base, 'utf8') : null, { token, osgStats: flags.has('osg-stats'), ...(farActorTick === undefined ? {} : { farActorTick }), overrides });
+    const c = soakConfig(base ? readFileSync(base, 'utf8') : null, { token, osgStats: flags.has('osg-stats'), ...(farActorTick === undefined ? {} : { farActorTick }),
+      ...(fa === undefined ? {} : { farAi: fa === '1' }), overrides });
     process.stdout.write(c.toml);
     if (base) {
       console.error(`kept from ${base} (${c.kept.length} keys):`);
