@@ -254,6 +254,13 @@ void OMW::Engine::executeLocalScripts()
         // frame -- the same range that already freezes the actors there. False everywhere else.
         if (MWMechanics::skipSimScripts(script.second))
             continue;
+        // OT3-718, clients only: a bystander of a fight others fought with this actor (the
+        // server's ForcedGreeting {mine:false}, mp.blockForcedGreeting) does not run its local
+        // script: a yield script's beaten state is the peer's health, the same on every screen,
+        // and its lines (story globals, orders, the greeting) are the fighters'.
+        if (MWMP::isClient() && script.second.isInCell()
+            && MWMP::fightBystanderScriptHeld(script.second.getCellRef().getRefNum()))
+            continue;
         // OT3-278 diagnostic, clients only: the first time a PUPPET's own local script passes
         // every gate above and is handed to the interpreter, say so (once per ref and script,
         // at most 512 lines). Settles "do quest scripts on puppeted NPCs run on a browser".

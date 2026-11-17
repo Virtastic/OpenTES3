@@ -12456,6 +12456,20 @@ do
         < (fg:find('pushGuiMode(MWGui::GM_Dialogue, ptr)', 1, true) or 0))
   end
   do
+    -- OT3-718: the bystander's engine holds the fought actor's whole local script (story globals,
+    -- orders, the greeting), on a client only, before the interpreter runs it.
+    local en = io.open('./openmw/apps/openmw/engine.cpp'):read('*a')
+    local pc = io.open('./openmw/apps/openmw/mwmp/puppets.cpp'):read('*a')
+    local loop = en:match('void OMW::Engine::executeLocalScripts%(%)(.-)\nvoid ') or ''
+    local held = loop:find('MWMP::isClient() && script.second.isInCell()\n            && MWMP::fightBystanderScriptHeld(script.second.getCellRef().getRefNum()))\n            continue;', 1, true)
+    local runs = loop:find('mScriptManager->run(script.first, interpreterContext)', 1, true)
+    local body = pc:match('bool fightBystanderScriptHeld%(ESM::RefNum ref%)(.-)\n    }\n') or ''
+    check('OT3-718: a fight bystander\'s client skips the actor\'s local script before it runs',
+      held ~= nil and runs ~= nil and held < runs)
+    check('...held by the same list ForcedGreeting {mine} fills (greetingBlocks)',
+      body:find('greetingBlocks()', 1, true) ~= nil and body:find('return true;', 1, true) ~= nil)
+  end
+  do
     local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
     check('the peer drains knockouts every frame (OT3-451)', gl:find("tickStep('actors.knockoutTick', actors.knockoutTick)", 1, true) ~= nil)
   end

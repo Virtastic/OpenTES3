@@ -610,6 +610,13 @@ namespace MWMP
     void blockForcedGreeting(ESM::RefNum ref, bool block);
     /** Blocked? Logs the first refusal per ref. */
     bool forcedGreetingBlocked(ESM::RefNum ref);
+    /** OT3-718: the same bystanders do not run the actor's local script at all while the block
+     *  holds (engine.cpp executeLocalScripts, clients only). A yield script's other lines read
+     *  the same peer health the greeting did: karrodScript's story global KarrodBeaten,
+     *  dandrasScript's deathbed and its resurrect / ModHealth orders, StopCombat / SetFight /
+     *  SetDisposition. Its locals stay as they were; a bystander who fights the actor becomes a
+     *  fighter, the block lifts, and the script plays the beat for them. Logs once per ref. */
+    bool fightBystanderScriptHeld(ESM::RefNum ref);
     /** s214 diagnostics: is a grant waiting on `ref` (not consumed)? */
     bool hasOnDeathGrant(ESM::RefNum ref);
     /** s214 diagnostics: true once per stored grant on `ref` and trace point `bit` (a power of

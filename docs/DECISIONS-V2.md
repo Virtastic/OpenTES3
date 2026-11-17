@@ -611,3 +611,25 @@ IndexedDB mount path is inside every row and in `openmw.cfg`), so they stay.
 section 9: the env names after a host edit, a pre-flight check and two releases; the `omwmp_`
 metrics after the rules, tools and scenarios move; the storage mirror after the engine writes
 `opentes3:resume` and one release has passed; the storage read fallback is best kept.
+## OT3-718 A bystander's engine holds a fought actor's local script (2026-11-17, delegated)
+
+**Decision.** The OT3-715 block covers the whole local script, not just its `ForceGreeting`. While
+the server says a client is a bystander of a fight with an actor (`ForcedGreeting {mine:false}`),
+that client's engine does not run the actor's local script (engine.cpp executeLocalScripts,
+`MWMP::fightBystanderScriptHeld`). The peer and the fighters run it as before. The script's locals
+stay where they were. When the bystander fights the actor, they become a fighter, the block lifts,
+and the script plays the beat for them.
+
+**Why.** Every line of a yield script reads the same peer health that the greeting did. A bystander's
+copy wrote karrodScript's per-character story global `KarrodBeaten = 1`, so their own duel never
+yielded. It kept dandrasScript's `deathbed = 1`, and so ordered Dandras's resurrect and `ModHealth 100`
+when he died. It also sent StopCombat, SetFight and SetDisposition orders for a fight it did not fight.
+Judging each of these on the server would need the server to know which script wrote a global, and a
+global write does not carry that. Holding the script on the bystander's engine stops all of them at
+once. It also means the bystander's script never records a beaten state that would greet them later.
+
+**Implies.** This changes only the engine (C++), so it needs an engine rebake. The set of held actors is
+the OT3-715 set: actors with a local script that some player fought, held on every other client that
+sees the cell, for the server's 6 h memory or until a relog. A held actor's script does no non-fight per-character
+work on the bystander's screen while the hold lasts. That is accepted, because the actors that report
+fights are the scripted actors someone fought.

@@ -1473,6 +1473,7 @@ namespace MWMP
         {
             ESM::RefNum mRef;
             bool mLogged = false;
+            bool mScriptLogged = false; // OT3-718
         };
         constexpr std::size_t sMaxGreetingBlocks = 1024;
         std::vector<GreetingBlock>& greetingBlocks()
@@ -1516,6 +1517,24 @@ namespace MWMP
             {
                 b.mLogged = true;
                 Log(Debug::Info) << "[mp] ForceGreeting refused: a bystander of the fight with " << ref.toString();
+            }
+            return true;
+        }
+        return false;
+    }
+
+    bool fightBystanderScriptHeld(ESM::RefNum ref)
+    {
+        if (!ref.isSet())
+            return false;
+        for (GreetingBlock& b : greetingBlocks())
+        {
+            if (!(b.mRef == ref))
+                continue;
+            if (!b.mScriptLogged)
+            {
+                b.mScriptLogged = true;
+                Log(Debug::Info) << "[mp] local script held: a bystander of the fight with " << ref.toString();
             }
             return true;
         }

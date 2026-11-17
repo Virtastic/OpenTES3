@@ -40,14 +40,14 @@ export const managedPeer = true;
 export const serverEnv = () => { const d = realTables(); return d ? { OMW_PHASE_TABLES: d } : {}; };
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 40 * 60_000;
-const THRONE = 'Mournhold, Royal Palace Throne Room';
-const KING = 'king hlaalu helseth', KARROD = 'karrod';
-const KARROD_AT = { x: -188, y: -49, z: -93 };
-const QUEST = 'tr_champion', DAGGER = 'glass dagger_symmachus_unique';
+export const THRONE = 'Mournhold, Royal Palace Throne Room';
+export const KING = 'king hlaalu helseth', KARROD = 'karrod';
+export const KARROD_AT = { x: -188, y: -49, z: -93 };
+export const QUEST = 'tr_champion', DAGGER = 'glass dagger_symmachus_unique';
 const INFO = { ask: '110562582019886957', duel: '367250812126122308', reward: '14707155682221223996' };
 const WATCH = { quests: [QUEST], globals: ['karrodfightstart', 'karrodbeaten', 'karrodbribe'], actors: [KING, KARROD] };
 
-async function duel(ctx, c, side, f) {
+export async function duel(ctx, c, side, f) { // also s760 (OT3-718)
   await stageByHook(ctx, c, 'tr_bamz', 100, 'the Bamz-Amschend report; helsethScript enables the King at TR_Bamz >= 50');
   await c.waitFor(standingExpr(KING), LONG, `${c.name} does not see King Helseth after TR_Bamz 100 (helsethScript)`);
   await converse(ctx, c, KING, [{ topic: 'fight my champion', expectInfo: INFO.ask }], { side });
