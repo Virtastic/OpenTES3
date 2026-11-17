@@ -1320,13 +1320,22 @@ do
     check(luaHandler .. ' was found', handler ~= nil)
     local reasons = reasonsIn(fnName)
     check(fnName .. '() refusal reasons were discovered', #reasons > 0, '#' .. #reasons)
+    -- OT3-585: answered only to an op the client marked `script` (flushScriptItemOps); the handler
+    -- returns for those before any wording (the player did nothing), pinned below.
+    local unsaid = { containerOp = { script_refused = true } }
     for _, r in ipairs(reasons) do
+      if (unsaid[fnName] or {})[r] then
+        check(fnName .. ' "' .. r .. '" is a script op: resynced, not said',
+          handler ~= nil and handler:find('if op.script then', 1, true) ~= nil
+          and handler:find('if op.script then', 1, true) < (handler:find('deps.noticeFn', 1, true) or 0))
+      else
       -- Match the MAPPING ENTRY (`reason = '...'`), not the bare word. A plain substring search
       -- passes on any mention -- including the comment right above the table, which is how the
       -- first version of this test passed its own negative control.
       check(fnName .. ' "' .. r .. '" is worded for the player',
         handler ~= nil and handler:find(r .. "%s*=%s*'") ~= nil,
         'the item vanishes (or never moves) with nothing said')
+      end
     end
   end
 end
@@ -1377,7 +1386,7 @@ do
     ocn:find('rec.isOrganic == true or rec.isRespawning == true', 1, true) ~= nil
       and ocn:find('organic = isOrganic or nil', 1, true) ~= nil,
     'a Respawn-flagged chest never refills')
-  local sco = o:match('function objects%.sendContainerOp%(obj, op, itemId, n, watch%)(.-)\nend') or ''
+  local sco = o:match('function objects%.sendContainerOp%(obj, op, itemId, n, watch, script%)(.-)\nend') or ''
   check('sendContainerOp maps the item id toNet before it is pended and sent', sco:find('itemId = worldmp.toNet(itemId)', 1, true) ~= nil)
   local scc = o:match('local function setContainerContents%(obj, items%)(.-)\nend') or ''
   check('setContainerContents creates from worldmp.toLocal(entry.id)', scc:find('id = worldmp.toLocal(entry.id)', 1, true) ~= nil and scc:find('reconcile.reconcileInventory', 1, true) ~= nil,
@@ -7926,6 +7935,55 @@ do
   objects.onItemTransferred(npc, 'ring_keening', 1, false, true) -- same frame: nets to zero
   objects.flushScriptItemOps(math.huge)
   check('an add then a remove in one frame, and engine-made moves, report nothing', #env.calls.events == before)
+end
+-- OT3-585: the report of a script's item move is marked, and its refusal is never undone on the
+-- pack (the script never touched it): the container is resynced and nothing is said.
+print('objects.lua -- a refused script item op resyncs and leaves the pack alone (OT3-585)')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  env = stubs.install({})
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local objects = require('scripts.mp.objects')
+  local said, packTouched = {}, 0
+  local item = { recordId = 'ingred_ash_yam_01', count = 3, remove = function() packTouched = packTouched + 1 end }
+  local player = { id = 'me' }
+  ty.Actor = ty.Actor or {}
+  local inv0 = ty.Actor.inventory
+  ty.Actor.inventory = function() return { getAll = function() return { item } end } end
+  objects.init({ playerFn = function() return player end, ownCellKeyFn = function() return '0,0' end,
+    noticeFn = function(t) said[#said + 1] = t end })
+  local chest = { id = 'chest1', recordId = 'chest_small', contentFile = 'morrowind.esm', isValid = function() return true end }
+  local function sent(name)
+    local last
+    for _, c in ipairs(env.calls.events) do if c.name == name then last = c end end
+    return last
+  end
+  local function resyncs()
+    local n = 0
+    for _, c in ipairs(env.calls.events) do if c.name == 'ResyncRequest' then n = n + 1 end end
+    return n
+  end
+  local id = objects.sendContainerOp(chest, 'take', 'ingred_ash_yam_01', 1, nil, true)
+  local req = sent('ContainerOpRequest')
+  check('a script op says so on the wire', id ~= nil and req ~= nil and req.body.script == true,
+    req and tostring(req.body.script) or 'no request')
+  local r0 = resyncs()
+  objects.handlers.MP_ContainerOpResult({ opId = id, ok = false, reason = 'script_refused' })
+  check('its refusal leaves the pack alone, says nothing, and resyncs the container',
+    packTouched == 0 and #said == 0 and resyncs() == r0 + 1, 'pack=' .. packTouched .. ' said=' .. #said)
+  -- Negative control: the player's own take is still undone on the pack.
+  local mine = objects.sendContainerOp(chest, 'take', 'ingred_ash_yam_01', 1)
+  check('a hand take carries no script mark', sent('ContainerOpRequest').body.script == nil)
+  objects.handlers.MP_ContainerOpResult({ opId = mine, ok = false, reason = 'gone' })
+  check('a refused hand take is still undone on the pack and said', packTouched == 1 and #said == 1,
+    'pack=' .. packTouched .. ' said=' .. #said)
+  ty.Actor.inventory = inv0
+  local ob = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
+  check('flushScriptItemOps marks its ops', (ob:match('function objects%.flushScriptItemOps%(now%)(.-)\nend') or '')
+    :find("math.abs(delta), nil, true)", 1, true) ~= nil)
 end
 -- OT3-75: script placements are placements, not player drops.
 print('objects.lua -- PlaceItem is reported as a placement (OT3-75)')
@@ -16448,7 +16506,7 @@ do
   local o = io.open(OB):read('*a')
   local sc = o:match('function objects%.sendContainerOp%((.-)\nend') or ''
   check('sendContainerOp links a take to the watch that diffed it (onBarterClose lets the watch go first)',
-    sc:find('obj, op, itemId, n, watch)', 1, true) == 1 and sc:find('local bw = watch or containerWatch[obj.id]', 1, true) ~= nil)
+    sc:find('obj, op, itemId, n, watch, script)', 1, true) == 1 and sc:find('local bw = watch or containerWatch[obj.id]', 1, true) ~= nil)
   local bc = o:match('function objects%.onBarterClose%(%)(.-)\nend') or ''
   check('onBarterClose and the expiry run the FINAL diff',
     bc:find("diffContainer, watch.obj, watch, true)", 1, true) ~= nil and o:find("'containerWatch.final', diffContainer, obj, watch, true)", 1, true) ~= nil)

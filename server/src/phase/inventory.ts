@@ -245,6 +245,9 @@ interface Budget { n: number; at: number }
 export class InvEcho {
   /** charId|cell|ref|item|sign -> what that character's own engine may still echo. */
   private own = new Map<string, Budget>();
+  /** charId|cell|ref|item|sign -> the same for a REFUSED claim (fact:false): its echo is answered
+   *  not-ok (OT3-585), and only an op the client marked as a script's report may spend it. */
+  private ownRefused = new Map<string, Budget>();
   /** cell|ref|item|sign -> what a peer op / seed may still be dropped for. */
   private peer = new Map<string, Budget>();
   /** cell|ref|item|sign -> the peer itself reported such an effect (its copy ran the script). */
@@ -284,20 +287,36 @@ export class InvEcho {
     const s = this.seen.get(sk);
     if (s && s.fromId !== opts.fromId && this.now() - s.at <= this.windowMs()) { this.seen.delete(sk); return; }
     this.seen.set(sk, { at: this.now(), fromId: opts.fromId });
-    this.add(this.own, `${opts.charId}|${at}`, n);
-    // A refused claim (S7 enforce) is not a fact: only the claimant's own echo is swallowed.
-    if (opts.fact !== false) this.add(this.peer, at, n);
+    // A refused claim (S7 enforce) is not a fact: only the claimant's own echo is swallowed, and
+    // it is answered not-ok (humanEcho 'refused').
+    if (opts.fact !== false) {
+      this.add(this.own, `${opts.charId}|${at}`, n);
+      this.add(this.peer, at, n);
+    } else {
+      this.add(this.ownRefused, `${opts.charId}|${at}`, n);
+    }
     this.prune();
   }
 
-  /** A human's put (+) / take (-) of `n`: is it the echo of their own captured effect? Consumes. */
-  humanEcho(charId: string, cellKey: string, refKey: string, item: string, signed: number): boolean {
+  /** A human's put (+) / take (-) of `n`: is it the echo of their own captured effect ('echo')
+   *  or of their own refused claim ('refused')? Consumes. OT3-585: a refused claim's budget is
+   *  spent only by an op the client marked `script` (objects.lua flushScriptItemOps): an
+   *  unmarked take of that item is a real take from the row, not an echo answered ok without
+   *  touching it. A captured fact's echo is still recognised unmarked (an older client). */
+  humanEcho(charId: string, cellKey: string, refKey: string, item: string, signed: number, script = false): 'echo' | 'refused' | false {
     const n = Math.abs(signed);
     const k = `${charId}|${lc(cellKey)}|${refKey}|${lc(item)}|${signed > 0 ? '+' : '-'}`;
     const b = this.own.get(k);
-    if (!this.live(b) || b.n < n) return false;
-    this.take(this.own, k, n);
-    return true;
+    if (this.live(b) && b.n >= n) {
+      this.take(this.own, k, n);
+      return 'echo';
+    }
+    const r = this.ownRefused.get(k);
+    if (script && this.live(r) && r.n >= n) {
+      this.take(this.ownRefused, k, n);
+      return 'refused';
+    }
+    return false;
   }
 
   /** A peer's put/take of `n`: covered by an attributed capture? Consumes. */
@@ -351,9 +370,9 @@ export class InvEcho {
   }
 
   private prune(): void {
-    if (this.own.size + this.peer.size + this.seen.size + this.peerRan.size + this.seeded.size < InvEcho.PRUNE_AT) return;
+    if (this.own.size + this.ownRefused.size + this.peer.size + this.seen.size + this.peerRan.size + this.seeded.size < InvEcho.PRUNE_AT) return;
     const cut = this.now() - 2 * this.windowMs();
-    for (const m of [this.own, this.peer]) for (const [k, b] of m) if (b.at < cut) m.delete(k);
+    for (const m of [this.own, this.ownRefused, this.peer]) for (const [k, b] of m) if (b.at < cut) m.delete(k);
     for (const [k, s] of this.seen) if (s.at < cut) this.seen.delete(k);
     for (const [k, at] of this.peerRan) if (at < cut) this.peerRan.delete(k);
     for (const [k, at] of this.seeded) if (at < cut) this.seeded.delete(k);

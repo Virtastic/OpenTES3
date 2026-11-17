@@ -138,7 +138,7 @@ test('pure: InvEcho -- one gift per effect, swallowed once per engine, seeds cor
   e.note(CELL, NPC, 'quest_key', 1, { charId: 'A', system: true, fromId: 9 }); // the peer's copy of it
   assert.equal(e.humanEcho('B', CELL, NPC, 'quest_key', 1), false, 'not B\'s');
   assert.equal(e.humanEcho('A', CELL, NPC, 'quest_key', -1), false, 'wrong direction');
-  assert.equal(e.humanEcho('A', CELL, NPC, 'quest_key', 1), true);
+  assert.equal(e.humanEcho('A', CELL, NPC, 'quest_key', 1), 'echo');
   assert.equal(e.humanEcho('A', CELL, NPC, 'quest_key', 1), false, 'a second report was the same gift');
   assert.deepEqual(e.stripSeed(CELL, NPC, [{ id: 'quest_key', n: 1 }, { id: 'gold_001', n: 3 }]), [{ id: 'gold_001', n: 3 }]);
   assert.equal(e.peerEcho(CELL, NPC, 'quest_key', 1), false, 'the seed spent it');
@@ -151,6 +151,18 @@ test('pure: InvEcho -- one gift per effect, swallowed once per engine, seeds cor
   e.note(CELL, NPC, 'k', 1, { charId: 'A', system: false, fromId: 1 });
   t = 10_700;
   assert.equal(e.humanEcho('A', CELL, NPC, 'k', 1), false, 'expired after two windows');
+});
+
+test('pure: InvEcho -- a refused claim\'s echo is spent only by a script-marked op, and says so (OT3-585)', () => {
+  const e = new InvEcho(() => 300, () => 0);
+  e.note(CELL, CHEST, 'x', -1, { charId: 'A', system: false, fromId: 1, fact: false });
+  assert.equal(e.humanEcho('A', CELL, CHEST, 'x', -1), false, 'an unmarked take is a real take, not the echo');
+  assert.equal(e.humanEcho('A', CELL, CHEST, 'x', -1, true), 'refused');
+  assert.equal(e.humanEcho('A', CELL, CHEST, 'x', -1, true), false, 'once');
+  e.note(CELL, CHEST, 'y', 1, { charId: 'A', system: false, fromId: 1 });
+  assert.equal(e.humanEcho('A', CELL, CHEST, 'y', 1, true), 'echo', 'a captured fact\'s echo, marked');
+  e.note(CELL, CHEST, 'y', 1, { charId: 'A', system: false, fromId: 1 });
+  assert.equal(e.humanEcho('A', CELL, CHEST, 'y', 1), 'echo', '...or unmarked (an older client)');
 });
 
 test('pure: InvEcho.lateSeed -- a peer seed that beat the attributed report is corrected once', () => {
@@ -336,6 +348,39 @@ test('wired: an echo take of a script removeitem credits nothing (OT3-585)', asy
   const r = await op(a.c, NPC, 'take', GIFT, 1);
   assert.equal(r.ok, true, 'the echo is swallowed');
   assert.deepEqual(credits, [], 'a removeitem deletes the item: the echo explains nothing in A\'s pack');
+});
+
+test('wired: the echo of a REFUSED script removeitem is answered not-ok and changes nothing; an unmarked take of it is a real take (OT3-585)', async (t) => {
+  const { server, join } = await world(t);
+  const a = await join('Avis');
+  const ITEM = 'ingred_ash_yam_01'; // not a quest item: the shared row depletes
+  const doc = await seedRow(server, CHEST, [{ id: 'gold_001', n: 5 }, { id: ITEM, n: 2 }]);
+  const credits: string[] = [];
+  const orig = itemSources.credit.bind(itemSources);
+  itemSources.credit = ((p, kind, id, ...rest) => { if (p.charId === a.charId) credits.push(`${kind}:${id}`); return orig(p, kind, id, ...rest); }) as typeof itemSources.credit;
+  t.after(() => { itemSources.credit = orig; });
+  // A's claim that its script removed one ITEM from N was refused (S7 enforce): not a fact.
+  const peer = await TestClient.simPeer(server.port, PEER_PASS); // its content list re-keys the tables
+  t.after(() => peer.close());
+  await until(() => server.phaseCapture.relevant(CELL, CHEST), 'the phase tables');
+  const echo = (server.world as unknown as { invEcho: InvEcho }).invEcho;
+  echo.note(CELL, CHEST, ITEM, -1, { charId: a.charId, system: false, fromId: a.id, fact: false });
+  // A take that does not say it is a script's report spends nothing of that claim: it is a take.
+  const opId = ++opSeq;
+  a.c.sendEvent('ContainerOpRequest', { ref: R(refIdx(CHEST)), cellKey: CELL, opId, op: 'take', itemId: ITEM, n: 1 });
+  const real = (await a.c.waitEvent('ContainerOpResult', (v) => (v as { opId: number }).opId === opId)).value as { ok: boolean };
+  assert.equal(real.ok, true);
+  assert.deepEqual((await open(a.c, CHEST)).find((i) => i.id === ITEM), { id: ITEM, n: 1 }, 'A\'s copy lost the item taken');
+  assert.deepEqual(credits, [`container:${ITEM}`], 'a real take, credited as one');
+  // The engine's own report of the refused removeitem: answered not-ok, the row untouched.
+  const opId2 = ++opSeq;
+  a.c.sendEvent('ContainerOpRequest', { ref: R(refIdx(CHEST)), cellKey: CELL, opId: opId2, op: 'take', itemId: ITEM, n: 1, script: true });
+  const r = (await a.c.waitEvent('ContainerOpResult', (v) => (v as { opId: number }).opId === opId2)).value as { ok: boolean; reason?: string };
+  assert.equal(r.ok, false);
+  assert.equal(r.reason, 'script_refused');
+  assert.deepEqual((await open(a.c, CHEST)).find((i) => i.id === ITEM), { id: ITEM, n: 1 }, 'not a fact: nothing changes');
+  assert.deepEqual(doc.containers[CHEST]!.items.find((i) => i.id === ITEM), { id: ITEM, n: 2 }, 'the shared row neither');
+  assert.deepEqual(credits, [`container:${ITEM}`], 'and nothing more is credited');
 });
 
 test('wired: acceptance -- B kills N (shared or B\'s copy) and loots the corpse: never A\'s item; A recovers it exactly once', async (t) => {

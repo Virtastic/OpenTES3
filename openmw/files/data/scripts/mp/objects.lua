@@ -1118,7 +1118,9 @@ function objects.flushScriptItemOps(now)
                     if containerData[refKeyOfObj(obj)] then
                         for recId, delta in pairs(q.d) do
                             if delta ~= 0 then
-                                objects.sendContainerOp(obj, delta > 0 and 'put' or 'take', recId, math.abs(delta))
+                                -- OT3-585: marked as the script's report, so a refusal of it
+                                -- (its claim was not a fact) is never undone on the pack.
+                                objects.sendContainerOp(obj, delta > 0 and 'put' or 'take', recId, math.abs(delta), nil, true)
                             end
                         end
                     else
@@ -1985,6 +1987,16 @@ handlers.MP_ContainerOpResult = function(data)
         return
     end
     pendingOps[data.opId] = nil
+    -- OT3-585: A SCRIPT'S ITEM MOVE IS NOT UNDONE ON THE PACK. The engine's report of a script's
+    -- AddItem/RemoveItem on this container never touched the player's pack, so the take/put undo
+    -- below would remove (or return) an item the player holds for some other reason. The server
+    -- refuses it ('script_refused') when the script's claim was not a fact: the container is
+    -- trued up to the server's copy, and nothing is said (the player did nothing).
+    if op.script then
+        print('[mp] script item op not taken: ' .. tostring(data.reason))
+        mp.sendEvent('ResyncRequest', { cellKey = deps.ownCellKeyFn() })
+        return
+    end
     -- Lost the race ("gone"): undo the optimistic local take — the item leaves the player
     -- inventory again, and the container is trued up by the ResyncRequest cell state.
     print('[mp] container op rejected: ' .. tostring(data.reason))
@@ -2900,7 +2912,7 @@ function objects.tick(now)
     end)
 end
 
-function objects.sendContainerOp(obj, op, itemId, n, watch)
+function objects.sendContainerOp(obj, op, itemId, n, watch, script)
     -- SAID, so a lost loot can be followed on prod (clientlog ships '[mp] loot:' lines).
     print(string.format('[mp] loot: %s %s x %s %s %s', tostring(op), guard.int(n or 0), tostring(itemId), op == 'take' and 'from' or 'into', guard.rid(obj)))
     if isChargenCell(cellKeyOfObj(obj)) then
@@ -2916,7 +2928,8 @@ function objects.sendContainerOp(obj, op, itemId, n, watch)
         return nil
     end
     itemId = worldmp.toNet(itemId) -- net form: the Update echo names it in net form and consumes this op
-    pendingOps[opCounter] = { op = op, itemId = itemId, n = n, key = refKeyOfObj(obj), obj = obj, at = core.getRealTime() }
+    pendingOps[opCounter] = { op = op, itemId = itemId, n = n, key = refKeyOfObj(obj), obj = obj, at = core.getRealTime(),
+        script = script == true or nil }
     -- OT3-278: an op a barter window made settles with that barter's purse delta (settleBarter).
     -- OT3-617: the watch that diffed it, when given: onBarterClose lets the watch go BEFORE its last
     -- diff, so a take that diff found was linked to no barter: a lost race ('gone') took the item
@@ -2929,6 +2942,7 @@ function objects.sendContainerOp(obj, op, itemId, n, watch)
     end
     local body = { opId = opCounter, op = op, itemId = itemId, n = n, cellKey = cellKeyOfObj(obj) }
     if bw and bw.pick and op == 'take' then body.pick = true end -- OT3-386: the peer rolls it
+    if script == true then body.script = true end -- OT3-585: a script's item move, not the player's hand
     for k, v in pairs(addr) do body[k] = v end
     outbox.send('ContainerOpRequest', body) -- OT3-278: the item already moved here
     return opCounter

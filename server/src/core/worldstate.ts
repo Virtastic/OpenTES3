@@ -5124,8 +5124,18 @@ export class WorldState {
     }
     if (!isGold && itemId && n !== undefined && this.phaseCapture?.relevant(cellKey, ref.key)) {
       const signed = op === 'put' ? n : -n;
-      if (player.system !== true ? this.invEcho.humanEcho(player.charId, cellKey, ref.key, itemId, signed)
-        : this.invEcho.peerEcho(cellKey, ref.key, itemId, signed)) {
+      const echo = player.system !== true
+        ? this.invEcho.humanEcho(player.charId, cellKey, ref.key, itemId, signed, body.get('script') === true)
+        : (this.invEcho.peerEcho(cellKey, ref.key, itemId, signed) ? 'echo' : false);
+      if (echo === 'refused') {
+        // OT3-585: the engine's report of a script item move whose claim was refused (S7 enforce):
+        // not a fact, so nothing changes, and the answer says so. The client does not undo a
+        // script op on its pack (the script never touched the pack); it resyncs the container.
+        log('info', 'world.container_script_refused', { from: player.name, cellKey, key: ref.key, op, itemId, n });
+        reply(false, 'script_refused', cont?.stateSeq ?? 0);
+        return;
+      }
+      if (echo === 'echo') {
         // OT3-585: an echo is the engine reporting the script's own item move (a removeitem deletes
         // the item, it lands in nobody's pack), so nothing is credited: crediting it 'script'
         // explained a forged take of an item a refused removeitem had named.
