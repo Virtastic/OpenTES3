@@ -838,5 +838,5 @@ test('OT3-278: the crowd rule is on /metrics -- deferred, relayed-now and batch-
   assert.equal(v(metrics.moveCrowdDeferred), d0 + 1, 'a sparse pose is never deferred');
   const out: string[] = [];
   metrics.moveCrowdDeferred.render(out);
-  assert.ok(out.some((l) => l.startsWith('omwmp_move_crowd_deferred_total ')), out.join(' | '));
+  assert.ok(out.some((l) => l.startsWith('opentes3_move_crowd_deferred_total ')), out.join(' | '));
 });

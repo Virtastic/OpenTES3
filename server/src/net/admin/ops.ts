@@ -8,7 +8,7 @@ import type { ServerResponse } from 'node:http';
 import { readdirSync, type Dirent } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { basename, dirname, join } from 'node:path';
-import { renderMetrics } from '../../metrics';
+import { METRIC_PREFIX, renderMetrics } from '../../metrics';
 import { log } from '../../log';
 import { checkpoint } from '../../persist/sqlite';
 import { TOTP_FILE } from './totp-store';
@@ -48,14 +48,14 @@ export function checkpointAll(dir: string): number {
  */
 export function summariseMetrics(): { groups: Record<string, { name: string; value: string }[]> } {
   const groups: Record<string, { name: string; value: string }[]> = {};
-  for (const line of renderMetrics().split('\n')) {
+  for (const line of renderMetrics({ legacy: false }).split('\n')) {
     if (line === '' || line.startsWith('#')) continue;
     const sp = line.lastIndexOf(' ');
     if (sp === -1) continue;
     const name = line.slice(0, sp);
     const value = line.slice(sp + 1);
-    // Group on the first underscore-separated word: omwmp_auth_attempts -> "auth".
-    const parts = name.replace(/^omwmp_/, '').split('_');
+    // Group on the first underscore-separated word: opentes3_auth_attempts -> "auth".
+    const parts = (name.startsWith(METRIC_PREFIX) ? name.slice(METRIC_PREFIX.length) : name).split('_');
     const group = parts.length > 1 ? parts[0]! : 'general';
     (groups[group] ??= []).push({ name, value });
   }

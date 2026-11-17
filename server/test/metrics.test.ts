@@ -278,3 +278,33 @@ test('metrics: no series carries a world label', () => {
     else process.env['OMW_WORLD_ID'] = prev;
   }
 });
+
+// OT3-713 (rename phase 2): every family is opentes3_*, and each is emitted AGAIN under the old
+// omwmp_ prefix with the same samples, so alert rules, soak tools and scenarios that read the
+// old names keep working until they move (docs/RENAME-OPENTES3.md).
+test('OT3-713: /metrics carries every family under the new and the old prefix, same samples', () => {
+  metrics.connOpened.inc();
+  const text = renderMetrics();
+  const lines = text.split('\n').filter(Boolean);
+  const fresh = lines.filter((l) => l.startsWith('opentes3_'));
+  const old = lines.filter((l) => l.startsWith('omwmp_'));
+  assert.ok(fresh.length > 20, `${fresh.length} new-prefix samples`);
+  assert.equal(old.length, fresh.length, 'one old-prefix sample per new one');
+  const oldSet = new Set(old);
+  const missing = fresh.filter((l) => !oldSet.has(`omwmp_${l.slice('opentes3_'.length)}`));
+  assert.deepEqual(missing.slice(0, 3), [], 'each sample has its old twin with the same labels and value');
+  assert.match(text, /^# TYPE opentes3_connections_opened_total counter$/m);
+  assert.match(text, /^# TYPE omwmp_connections_opened_total counter$/m, 'the old name keeps its TYPE');
+  assert.match(text, /^# HELP omwmp_connections_opened_total /m);
+  // No family is split: every old-prefix line comes after every new-prefix line.
+  const lastNew = lines.findLastIndex((l) => l.includes('opentes3_') && !l.includes('omwmp_'));
+  const firstOld = lines.findIndex((l) => /^(# (HELP|TYPE) )?omwmp_/.test(l));
+  assert.ok(lastNew < firstOld, 'the old names are one block after the new ones');
+  assert.ok(!lines.some((l) => /^(# (HELP|TYPE) )?(?!opentes3_|omwmp_)[a-z]/.test(l)), 'no family outside the two prefixes');
+});
+
+test('OT3-713: renderMetrics({ legacy: false }) is the new names only (the admin summary)', () => {
+  const text = renderMetrics({ legacy: false });
+  assert.doesNotMatch(text, /^(# (HELP|TYPE) )?omwmp_/m);
+  assert.match(text, /^opentes3_connections_opened_total /m);
+});

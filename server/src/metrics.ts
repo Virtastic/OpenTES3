@@ -338,23 +338,23 @@ const SECONDS_FAST = [0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5] a
 const SECONDS_JOIN = [0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60] as const;
 
 export const metrics = {
-  connOpened: reg(new Counter('omwmp_connections_opened_total', 'WebSocket sessions accepted.', [])),
+  connOpened: reg(new Counter('opentes3_connections_opened_total', 'WebSocket sessions accepted.', [])),
   // reason: ip_banned | ip_cap | no_subprotocol
   connRefused: reg(
-    new Counter('omwmp_connections_refused_total', 'Sockets refused before the session state machine ran.', ['reason']),
+    new Counter('opentes3_connections_refused_total', 'Sockets refused before the session state machine ran.', ['reason']),
   ),
   // code: a PROTOCOL.md DisconnectCode, or CLIENT_CLOSE when the socket simply went away
   // (alt-F4, tab close, network drop) — that path never calls disconnect().
-  disconnects: reg(new Counter('omwmp_disconnects_total', 'Sessions closed, by disconnect code.', ['code'])),
+  disconnects: reg(new Counter('opentes3_disconnects_total', 'Sessions closed, by disconnect code.', ['code'])),
   // Its own series rather than a disconnect code: terminate() also runs the CLIENT_CLOSE
   // path, and one dead socket must not be counted twice in the disconnect total.
-  pongTimeouts: reg(new Counter('omwmp_pong_timeout_drops_total', 'Sockets reaped by the ping keepalive.', [])),
+  pongTimeouts: reg(new Counter('opentes3_pong_timeout_drops_total', 'Sockets reaped by the ping keepalive.', [])),
   // budget: msgs | bytes | login (these disconnect) | move_shed | actor_shed (these drop the
   // frame and keep the session — see Connection.onMessage).
-  outboxEvents: reg(new Counter('omwmp_outbox_events_total', 'OT3-278: stamped one-shot events, by verdict (apply, dup = replay of an applied one, gap = seqs skipped).', ['verdict'])),
-  pvpPairsDrift: reg(new Counter('omwmp_pvp_pairs_drift_total', 'OT3-525: PvpPairs answers the slow reconcile found out of step with the kept table (an input the change keys missed); 0 is healthy.', [])),
-  rateLimited: reg(new Counter('omwmp_rate_limited_total', 'Rate-limit trips, by which budget ran out.', ['budget'])),
-  avatarItemLayoutSkipped: reg(new Counter('omwmp_avatar_item_layout_skipped_total', 'Peer item-state buckets left out because the avatar held a different count than the doc (backlog 507).', [])),
+  outboxEvents: reg(new Counter('opentes3_outbox_events_total', 'OT3-278: stamped one-shot events, by verdict (apply, dup = replay of an applied one, gap = seqs skipped).', ['verdict'])),
+  pvpPairsDrift: reg(new Counter('opentes3_pvp_pairs_drift_total', 'OT3-525: PvpPairs answers the slow reconcile found out of step with the kept table (an input the change keys missed); 0 is healthy.', [])),
+  rateLimited: reg(new Counter('opentes3_rate_limited_total', 'Rate-limit trips, by which budget ran out.', ['budget'])),
+  avatarItemLayoutSkipped: reg(new Counter('opentes3_avatar_item_layout_skipped_total', 'Peer item-state buckets left out because the avatar held a different count than the doc (backlog 507).', [])),
 
   // Actor batches dropped on arrival. 'not_holder' is the anti-cheat surface: a client
   // authoring NPC state for a cell it does not hold. A steady non-zero rate from one
@@ -364,29 +364,29 @@ export const metrics = {
   // box is full and somebody's world is running without a peer (falling back to client
   // authority), which is a capacity signal rather than an error.
   // OT3-63: seconds since tools/backup-sqlite.mjs last wrote a good snapshot; -1 = never.
-  backupAgeSec: reg(new Gauge('omwmp_backup_age_seconds', 'Seconds since the last good SQLite backup (-1 = none yet).')),
-  simPeerRunning: reg(new Gauge('omwmp_simpeer_running', 'Headless simulation peers currently up.')),
-  simPeerSpawned: reg(new Counter('omwmp_simpeer_spawned_total', 'Headless simulation peers started.', [])),
-  simPeerReaped: reg(new Counter('omwmp_simpeer_reaped_total', 'Sim peers stopped after going idle.', [])),
-  simPeerCrashed: reg(new Counter('omwmp_simpeer_crashed_total', 'Sim peers that exited unexpectedly.', [])),
+  backupAgeSec: reg(new Gauge('opentes3_backup_age_seconds', 'Seconds since the last good SQLite backup (-1 = none yet).')),
+  simPeerRunning: reg(new Gauge('opentes3_simpeer_running', 'Headless simulation peers currently up.')),
+  simPeerSpawned: reg(new Counter('opentes3_simpeer_spawned_total', 'Headless simulation peers started.', [])),
+  simPeerReaped: reg(new Counter('opentes3_simpeer_reaped_total', 'Sim peers stopped after going idle.', [])),
+  simPeerCrashed: reg(new Counter('opentes3_simpeer_crashed_total', 'Sim peers that exited unexpectedly.', [])),
   // OT3-278 (core/peerquarantine.ts): sessions whose forwarded messages were in flight at a peer
   // crash, and those disconnected for being in flight at two crashes inside the window.
-  peerCrashImplicated: reg(new Counter('omwmp_peer_crash_implicated_total', 'Sessions with messages in flight to the sim peer when it crashed.', [])),
-  peerQuarantined: reg(new Counter('omwmp_peer_quarantined_total', 'Sessions disconnected for being in flight at repeated sim peer crashes.', [])),
+  peerCrashImplicated: reg(new Counter('opentes3_peer_crash_implicated_total', 'Sessions with messages in flight to the sim peer when it crashed.', [])),
+  peerQuarantined: reg(new Counter('opentes3_peer_quarantined_total', 'Sessions disconnected for being in flight at repeated sim peer crashes.', [])),
   simPeerRefused: reg(
-    new Counter('omwmp_simpeer_refused_total', 'Sim peer starts declined.', ['reason'])),
+    new Counter('opentes3_simpeer_refused_total', 'Sim peer starts declined.', ['reason'])),
   // OT3-278: is anything simulating this world, and for how long has nothing been. Alert on
-  // omwmp_world_simulated == 0 for longer than a restart (a few minutes); simpeer_disabled = 1
+  // opentes3_world_simulated == 0 for longer than a restart (a few minutes); simpeer_disabled = 1
   // means the supervisor is in its slow recovery loop and the log line simpeer.disabled says why.
-  worldSimulated: reg(new Gauge('omwmp_world_simulated', '1 while a sim peer is in the world simulating it, 0 during an outage (worlds with no peer configured report 1).')),
-  worldUnsimulatedSec: reg(new Gauge('omwmp_world_unsimulated_seconds', 'Seconds the current sim outage has lasted (0 while simulated).')),
-  simPeerDisabled: reg(new Gauge('omwmp_simpeer_disabled', '1 while the sim peer supervisor is disabled and retrying on its slow recovery backoff.')),
-  simOutageRefused: reg(new Counter('omwmp_sim_outage_refused_total', 'Joins refused because nothing simulates the world.', [])),
+  worldSimulated: reg(new Gauge('opentes3_world_simulated', '1 while a sim peer is in the world simulating it, 0 during an outage (worlds with no peer configured report 1).')),
+  worldUnsimulatedSec: reg(new Gauge('opentes3_world_unsimulated_seconds', 'Seconds the current sim outage has lasted (0 while simulated).')),
+  simPeerDisabled: reg(new Gauge('opentes3_simpeer_disabled', '1 while the sim peer supervisor is disabled and retrying on its slow recovery backoff.')),
+  simOutageRefused: reg(new Counter('opentes3_sim_outage_refused_total', 'Joins refused because nothing simulates the world.', [])),
   // OT3-308: entries refused by the admission valve ([simPeer] admitHeldCellsPerPeer / admitMinSimReal).
-  simBusyRefused: reg(new Counter('omwmp_sim_busy_refused_total', 'World entries refused (transient SERVER_FULL) because the sim peer that would load the new cells is at its cell budget or below its sim/real floor.', ['why'])),
+  simBusyRefused: reg(new Counter('opentes3_sim_busy_refused_total', 'World entries refused (transient SERVER_FULL) because the sim peer that would load the new cells is at its cell budget or below its sim/real floor.', ['why'])),
   // OT3-301: the same, per region of a [[simPeer.regions]] world (a region nobody stands in is 0).
-  simPeerSlowRestarts: reg(new Counter('omwmp_simpeer_slow_restarts_total', 'Region peers restarted for running far below real time ([simPeer] slowRestart).', ['region'])),
-  regionUnsimulatedSec: reg(new LabeledGauge('omwmp_region_unsimulated_seconds', 'Seconds the region has been needed (players in it) with no sim peer (0 while simulated or unoccupied).', ['region'])),
+  simPeerSlowRestarts: reg(new Counter('opentes3_simpeer_slow_restarts_total', 'Region peers restarted for running far below real time ([simPeer] slowRestart).', ['region'])),
+  regionUnsimulatedSec: reg(new LabeledGauge('opentes3_region_unsimulated_seconds', 'Seconds the region has been needed (players in it) with no sim peer (0 while simulated or unoccupied).', ['region'])),
 
   // GATEWAY-ONLY (these render on the gateway process, which supervises worlds; a world
   // process leaves them at zero). worldRefused is the one to alert on: reason="memory" (the
@@ -396,9 +396,9 @@ export const metrics = {
   // saw and nobody else did.
   // Peers are what spend the RAM (one per occupied cell, ~487 MB each); graph this against
   // the host's memory.
-  gatewayPeersRunning: reg(new Gauge('omwmp_gateway_peers_running', 'Sim peers across every supervised world (normally one per world).')),
+  gatewayPeersRunning: reg(new Gauge('opentes3_gateway_peers_running', 'Sim peers across every supervised world (normally one per world).')),
   worldRefused: reg(
-    new Counter('omwmp_world_refused_total', 'World starts declined.', ['reason'])),
+    new Counter('opentes3_world_refused_total', 'World starts declined.', ['reason'])),
 
   // Move frames REFUSED (not merely counted) after sustained implausibility in the shared
   // lobby. Distinct from implausibleMoves, which counts the signal wherever it fires: this one
@@ -406,47 +406,47 @@ export const metrics = {
   // Drops REFUSED for conservation, as opposed to unownedDrops which counts the signal
   // wherever it fires. Only rises where [economy] refuseUnownedDrops is on.
   unownedDropsRefused: reg(
-    new Counter('omwmp_unowned_drops_refused_total', 'Object drops refused: the sender does not hold the item.', [])),
+    new Counter('opentes3_unowned_drops_refused_total', 'Object drops refused: the sender does not hold the item.', [])),
 
   // Non-adjacent exterior cell changes over [limits] farTravelPerMin. Rises where a client is
   // hopping the map faster than any spell or silt strider allows.
   farTravelRefused: reg(
-    new Counter('omwmp_far_travel_refused_total', 'Cell changes refused: teleporting across the grid too often.', [])),
+    new Counter('opentes3_far_travel_refused_total', 'Cell changes refused: teleporting across the grid too often.', [])),
   // #361: same-cell jumps beyond a room with no cast/door/conversation/respawn to explain them.
   // OT3-278: cell changes through a load (either side an interior, or a far exterior jump) over
   // [limits] cellLoadsPer10s. Each one makes the shared peer load a cell; honest doors never get near.
   cellLoadRefused: reg(
-    new Counter('omwmp_cell_load_refused_total', 'Cell changes refused: loading cells faster than doors allow.', [])),
+    new Counter('opentes3_cell_load_refused_total', 'Cell changes refused: loading cells faster than doors allow.', [])),
   cellChangeRefused: reg(
-    new Counter('omwmp_cell_change_refused_total', 'Same-cell teleports refused: nothing seen that explains the jump.', [])),
+    new Counter('opentes3_cell_change_refused_total', 'Same-cell teleports refused: nothing seen that explains the jump.', [])),
 
   // OT3-189 (core/economy.ts): gold into / out of player inventories by source (loot |
   // merchant | quest | trade | admin | other). A dupe is a spike, usually on 'other'.
-  goldIn: reg(new Counter('omwmp_gold_in_total', 'Gold entering player inventories, by source.', ['source'])),
-  goldOut: reg(new Counter('omwmp_gold_out_total', 'Gold leaving player inventories, by source.', ['source'])),
+  goldIn: reg(new Counter('opentes3_gold_in_total', 'Gold entering player inventories, by source.', ['source'])),
+  goldOut: reg(new Counter('opentes3_gold_out_total', 'Gold leaving player inventories, by source.', ['source'])),
   // OT3-278 (core/itemsource.ts, observe only): every count increase a declaration shows, by
   // whether a server-seen event explains it. result: explained | unobservable-source-likely |
   // unexplained; source: the credit or benign class (pickup, container, trade, staff, reward,
   // quest, script, chargen, baseline, bound, crafted, gold_<hint>, purchase_*; OT3-314: barter,
   // grant, harvest, alchemy), 'none' if unexplained.
-  itemIncrease: reg(new Counter('omwmp_item_increase_total', 'Inventory count increases, by whether a server-seen source explains them.', ['result', 'source'])),
+  itemIncrease: reg(new Counter('opentes3_item_increase_total', 'Inventory count increases, by whether a server-seen source explains them.', ['result', 'source'])),
   // OT3-513 (core/departures.ts, [economy] redeclareCheck): a declared gain of an id that left the
   // pack by a server-executed trade give / drop / put, with no server-seen way back. basis: what
   // an honest explanation could have been (client_credit, gold_hint, gold_fell, none).
-  itemRedeclared: reg(new Counter('omwmp_item_redeclared_total', 'Declared gains of an item that recently left the pack by a server-executed transfer (the redeclare dupe), by mode and possible honest basis.', ['mode', 'basis'])),
-  itemRedeclaredCount: reg(new Counter('omwmp_item_redeclared_items_total', 'Item count of those redeclared gains (gold in coins), by mode.', ['mode'])),
+  itemRedeclared: reg(new Counter('opentes3_item_redeclared_total', 'Declared gains of an item that recently left the pack by a server-executed transfer (the redeclare dupe), by mode and possible honest basis.', ['mode', 'basis'])),
+  itemRedeclaredCount: reg(new Counter('opentes3_item_redeclared_items_total', 'Item count of those redeclared gains (gold in coins), by mode.', ['mode'])),
   // OT3-314: what an `explained` rests on. exact = a credit naming the record id; wildcard = a
   // credit that names none (a content pickup from an older client, a journal entry); class = a
   // benign class (baseline, chargen, bound_*, an engine-minted id, a gold hint). The playtest
   // reads exact vs wildcard: everything on wildcard is a hole a cheat could ride.
-  itemExplained: reg(new Counter('omwmp_item_explained_total', 'Explained inventory increases, by what the explanation rests on.', ['basis'])),
+  itemExplained: reg(new Counter('opentes3_item_explained_total', 'Explained inventory increases, by what the explanation rests on.', ['basis'])),
   // OT3-314: client-reported credits (ObjectTakeRequest itemId, BarterDone, ItemGain), by
   // kind and result (accepted | over_budget | invalid | implausible).
-  itemCreditReports: reg(new Counter('omwmp_item_credit_reports_total', 'Client-reported item-source credits, by kind and result.', ['kind', 'result'])),
-  itemMovers: reg(new TopMovers('omwmp_item_top_movers', 'Items gained most across players over the last 1-2 hours (top 10).')),
+  itemCreditReports: reg(new Counter('opentes3_item_credit_reports_total', 'Client-reported item-source credits, by kind and result.', ['kind', 'result'])),
+  itemMovers: reg(new TopMovers('opentes3_item_top_movers', 'Items gained most across players over the last 1-2 hours (top 10).')),
 
   movesRefused: reg(
-    new Counter('omwmp_moves_refused_total', 'Player move frames refused for sustained implausible speed.', [])),
+    new Counter('opentes3_moves_refused_total', 'Player move frames refused for sustained implausible speed.', [])),
 
   // WHY THIS EXISTS: a dropped combat event is an attack that visibly did NOTHING. The
   // attacker's client has already cancelled its own damage (puppet.lua's onHit interceptor
@@ -461,52 +461,52 @@ export const metrics = {
   // damage, so a drop costs the whole attack). `held` rising with `delivered` is a peer
   // restarting and recovering; `held` rising with `expired` is a peer that is not coming back.
   combatHeld: reg(
-    new Counter('omwmp_combat_held_total', 'Combat events parked while a cell had no simulator.', ['outcome'])),
+    new Counter('opentes3_combat_held_total', 'Combat events parked while a cell had no simulator.', ['outcome'])),
 
   combatDropped: reg(
-    new Counter('omwmp_combat_dropped_total', 'Combat events dropped, by reason. Each one is a swing the player lost.', ['reason'])),
+    new Counter('opentes3_combat_dropped_total', 'Combat events dropped, by reason. Each one is a swing the player lost.', ['reason'])),
   // OT3-500: blows a non-canonical region peer's creature landed on its copy of a player's avatar,
   // sent on to the peer that owns the player's cell. Zero with one region.
   combatBorderRouted: reg(
-    new Counter('omwmp_combat_border_routed_total', 'Border hits on a non-canonical avatar routed to the canonical region peer.', [])),
+    new Counter('opentes3_combat_border_routed_total', 'Border hits on a non-canonical avatar routed to the canonical region peer.', [])),
   // OT3-501 (peer cluster Stage 2, [simPeer.cluster] only): cluster handovers between peers.
   // result: ok | timeout_load (the new peer never reported every cell loaded) | timeout_snapshot
   // (the old peer's fresh snapshot did not arrive in time) | aborted (the target peer went down).
   clusterHandovers: reg(
-    new Counter('omwmp_cluster_handovers_total', 'Live cluster handovers between sim peers, by result.', ['result'])),
+    new Counter('opentes3_cluster_handovers_total', 'Live cluster handovers between sim peers, by result.', ['result'])),
   // From the freeze (fresh snapshot asked of the old peer) to the grant on the new one.
   clusterHandoverGap: reg(
-    new Histogram('omwmp_cluster_handover_gap_seconds', 'Freeze-to-grant time of a cluster handover.', [], [0.05, 0.1, 0.25, 0.5, 1, 1.5, 2, 3, 5])),
+    new Histogram('opentes3_cluster_handover_gap_seconds', 'Freeze-to-grant time of a cluster handover.', [], [0.05, 0.1, 0.25, 0.5, 1, 1.5, 2, 3, 5])),
   // why: cold (nobody in it, moved at once) | failover (its peer was down past the grace).
   clusterMoves: reg(
-    new Counter('omwmp_cluster_moves_total', 'Clusters moved to another sim peer without a live handover, by why.', ['why'])),
+    new Counter('opentes3_cluster_moves_total', 'Clusters moved to another sim peer without a live handover, by why.', ['why'])),
 
   // OT3-283: who caused a quest / object event (core/causer.ts). source: human | peer |
   // peer_charid | unattributed | unknown. A rising peer `unattributed` is a script path the
   // engine does not yet follow to a player.
   eventCausers: reg(
-    new Counter('omwmp_event_causers_total', 'Quest and object events by how their causing character was known.', ['event', 'source'])),
+    new Counter('opentes3_event_causers_total', 'Quest and object events by how their causing character was known.', ['event', 'source'])),
   // OT3-284: a sim peer's story-global write or journal entry with no causing character. With
   // the script-class table on, story state is a character's, so it is dropped, not credited by
   // fallback. kind: global | journal | journal_fallback (OT3-319: scriptClasses off, no death behind it)
   // | reset (OT3-278: a story value the peer held for a character who left, set back to 0).
   peerStoryDropped: reg(
-    new Counter('omwmp_peer_story_dropped_total', 'Sim-peer story-global writes and journal entries dropped for naming no character.', ['kind'])),
+    new Counter('opentes3_peer_story_dropped_total', 'Sim-peer story-global writes and journal entries dropped for naming no character.', ['kind'])),
   // OT3-278: private script spawns (a sleeper's assassin, a summon a client-run script placed).
   // result: placed | unasked (a holder named one nobody asked for: shared) | owner_left | timeout.
   privateSpawns: reg(
-    new Counter('omwmp_private_spawns_total', 'Script-placed actors private to one character\'s world.', ['result'])),
+    new Counter('opentes3_private_spawns_total', 'Script-placed actors private to one character\'s world.', ['result'])),
   // OT3-278: a quest item from a quest actor's body given to a credited character (once).
   // result: owed (filed on the doc at the death) | granted | offline (away when it fell due:
   // kept, paid at their next join; OT3-337).
   questCorpseLoot: reg(
-    new Counter('omwmp_quest_corpse_loot_total', 'Quest items from a quest actor\'s body given to a credited character.', ['result'])),
+    new Counter('opentes3_quest_corpse_loot_total', 'Quest items from a quest actor\'s body given to a credited character.', ['result'])),
   // OT3-278 (weather): a quest script's ModRegion / ChangeWeather is the character's own sky
   // ([sharing] weatherOverrides = "character"). kind: modregion | weather; result: stored (a
   // character's override) | peer_dropped (the sim peer's copy of a client script: never the
   // shared sky) | capped (the character holds MAX_PERSONAL_REGIONS already).
   weatherOverride: reg(
-    new Counter('omwmp_weather_override_total', 'Script weather changes kept per character instead of shared.', ['kind', 'result'])),
+    new Counter('opentes3_weather_override_total', 'Script weather changes kept per character instead of shared.', ['kind', 'result'])),
   // OT3-319: NPC locals with script classes off ([sharing] memberVarIsolation). result:
   // peer_attributed (a peer write after one character's touch went to that character only) |
   // own_not_overwritten (an unattributed peer value not pushed over a character's own) |
@@ -514,24 +514,24 @@ export const metrics = {
   // peer_echo_dropped (OT3-278: the peer's copy rewrote, on its own clock, a var the causer had
   // just written; classes off only).
   memberVarIsolation: reg(
-    new Counter('omwmp_member_var_isolation_total', 'NPC local-variable writes kept per character instead of shared.', ['result'])),
+    new Counter('opentes3_member_var_isolation_total', 'NPC local-variable writes kept per character instead of shared.', ['result'])),
   // OT3-292: a client's kill-reached journal stage / OnDeath global reported by a bystander
   // (core/killeffects.ts; kind: journal | global | faction | topic | item (OT3-319), mode: observe | enforce).
   // Combat fix: casting plausibility, observe only (core/castcheck.ts; kind: paid | unpaid | rate).
   castCheck: reg(
-    new Counter('omwmp_cast_check_total', 'Declared spell casts judged against magicka spent and cast rate (observe only).', ['kind'])),
+    new Counter('opentes3_cast_check_total', 'Declared spell casts judged against magicka spent and cast rate (observe only).', ['kind'])),
   // OT3-384 (core/progresscheck.ts, observe only; kind: level_ok | level_no_skill | attr_ok | attr_no_level | progress_jump).
   progressCheck: reg(
-    new Counter('omwmp_progress_check_total', 'Level-ups, attribute rises and progress counters judged against the skill increases behind them (observe only).', ['kind'])),
+    new Counter('opentes3_progress_check_total', 'Level-ups, attribute rises and progress counters judged against the skill increases behind them (observe only).', ['kind'])),
   // OT3-383: retail spell ids the client added to a book (result: chargen | caused:<cause> | uncaused; observe only).
   spellAddCheck: reg(
-    new Counter('omwmp_spell_add_check_total', 'Retail spells added to a spellbook, by whether the server saw a way of learning them (observe only).', ['result'])),
+    new Counter('opentes3_spell_add_check_total', 'Retail spells added to a spellbook, by whether the server saw a way of learning them (observe only).', ['result'])),
   killEffectBystander: reg(
-    new Counter('omwmp_kill_effect_bystander_total', 'Kill-reached quest effects reported by a client that neither made nor shares the kill.', ['kind', 'mode'])),
+    new Counter('opentes3_kill_effect_bystander_total', 'Kill-reached quest effects reported by a client that neither made nor shares the kill.', ['kind', 'mode'])),
   // OT3-286: script effects reported by clients and peers (kind: additem | removeitem | setdelete
   // | lock | unlock | kill | move | ai | combat | unknown; result: accepted | invalid | out_of_reach).
   scriptEffects: reg(
-    new Counter('omwmp_script_effects_total', 'Quest-script effects on world refs reported to the server (not applied yet).', ['kind', 'result'])),
+    new Counter('opentes3_script_effects_total', 'Quest-script effects on world refs reported to the server (not applied yet).', ['kind', 'result'])),
   // OT3-291: client-class script orders on peer-owned actors (core/scriptorders.ts). kind: ai |
   // combat | aisetting | cast | spell | stat | resurrect | unknown; result: forwarded | peer |
   // unknown | out_of_reach | no_holder | own_holder | absent_in_phase | target | bounds |
@@ -540,28 +540,28 @@ export const metrics = {
   // event: ObjectPose | ScriptSound | ScriptMessage; result: relayed | to_causer | duplicate |
   // unattributed | rate | invalid | not_peer | not_holder.
   scriptFx: reg(
-    new Counter('omwmp_script_fx_total', 'World-script poses, sounds and messages from the sim peer, by what became of them.', ['event', 'result'])),
+    new Counter('opentes3_script_fx_total', 'World-script poses, sounds and messages from the sim peer, by what became of them.', ['event', 'result'])),
   scriptOrders: reg(
-    new Counter('omwmp_script_orders_total', 'Client-class script orders on peer-owned actors, by what became of them.', ['kind', 'result'])),
+    new Counter('opentes3_script_orders_total', 'Client-class script orders on peer-owned actors, by what became of them.', ['kind', 'result'])),
   // OT3-576 (OT3-535 decision 2): a human's unlock without the `hand` flag (its cell poll's
   // report of a script unlock, or a modified client) is never the shared lock's. result: own
   // (kept as the sender's own unlock) | noop (the shared row was already open).
   unflaggedUnlocks: reg(
-    new Counter('omwmp_unflagged_unlocks_total', 'Human unlocks without the hand flag, kept per character instead of shared.', ['result'])),
+    new Counter('opentes3_unflagged_unlocks_total', 'Human unlocks without the hand flag, kept per character instead of shared.', ['result'])),
   // OT3-267: requests refused because their target is not in the requester's phase of the cell.
   phaseRefused: reg(
-    new Counter('omwmp_phase_refused_total', 'Requests on an actor/object absent from the requester\'s phase, refused.', ['event'])),
+    new Counter('opentes3_phase_refused_total', 'Requests on an actor/object absent from the requester\'s phase, refused.', ['event'])),
   // OT3-265: quest effects on phase-relevant refs (phase/capture.ts). result: captured | noop |
   // conflict | deduped (an unattributed or second copy of an attributed capture) | held |
   // world_unattributed (applied to the shared world after the hold) | unattributed (a
   // ScriptEffect nobody was named for) | transient (ai/combat: no fact).
   phaseCaptures: reg(
-    new Counter('omwmp_phase_captures_total', 'Quest effects on phase-relevant refs, by what became of them.', ['kind', 'result'])),
+    new Counter('opentes3_phase_captures_total', 'Quest effects on phase-relevant refs, by what became of them.', ['kind', 'result'])),
   // OT3-287 (S7): a human's quest effect on a phase-relevant ref against the stage tables.
   // result: staged | near | ungated (gated by globals: accepted) | override | no_table |
   // unexpected_observed | unexpected_refused.
   questEffectChecks: reg(
-    new Counter('omwmp_quest_effect_checks_total', 'Client quest effects checked against the build-time stage tables.', ['kind', 'result'])),
+    new Counter('opentes3_quest_effect_checks_total', 'Client quest effects checked against the build-time stage tables.', ['kind', 'result'])),
   // OT3-322 (H1/H2): a client-declared cure (attribute damage falling, a spell leaving the book)
   // with no server-seen cause. kind: attr_combat | attr_budget | attr_nocause | spell_nocause |
   // spell_protected (refused; attr_budget under enforce only), *_observed (cureCheck=observe:
@@ -570,57 +570,57 @@ export const metrics = {
   // report (core/playerstate.ts observeItemRestore). kind: condition | charge (observe only);
   // condition_over_max | charge_over_max: a declared value above the record maximum, clamped.
   itemRestoreUnexplained: reg(
-    new Counter('omwmp_item_restore_unexplained_total', 'Client-declared item condition/charge rises with no cause in the same report.', ['kind'])),
+    new Counter('opentes3_item_restore_unexplained_total', 'Client-declared item condition/charge rises with no cause in the same report.', ['kind'])),
   // OT3-278: FactionUpdate plausibility (core/quests.ts). why: unknown_faction | rank_bound |
   // multi_step | no_cause; result: observed | refused | clamped.
   factionChecks: reg(
-    new Counter('omwmp_faction_checks_total', 'Client-declared faction changes that failed a plausibility check.', ['why', 'result'])),
+    new Counter('opentes3_faction_checks_total', 'Client-declared faction changes that failed a plausibility check.', ['why', 'result'])),
   cureRefused: reg(
-    new Counter('omwmp_cure_refused_total', 'Client-declared cures refused or observed without a cause.', ['kind'])),
+    new Counter('opentes3_cure_refused_total', 'Client-declared cures refused or observed without a cause.', ['kind'])),
   actorBatchRejected: reg(
-    new Counter('omwmp_actor_batch_rejected_total', 'Inbound ActorMoveBatch frames dropped.', ['reason'])),
+    new Counter('opentes3_actor_batch_rejected_total', 'Inbound ActorMoveBatch frames dropped.', ['reason'])),
   // OT3-204: actors handed from one region peer to another at a border, and avatar reports
   // ignored because they came from a peer that is not the player's region peer.
   actorHandoffs: reg(
-    new Counter('omwmp_actor_region_handoffs_total', 'Actors handed to another region peer on a border crossing.', [])),
+    new Counter('opentes3_actor_region_handoffs_total', 'Actors handed to another region peer on a border crossing.', [])),
   avatarHandovers: reg(
-    new Counter('omwmp_avatar_peer_handovers_total', 'Avatars handed to a new canonical sim peer (a border crossing, a cluster handover or failover): the character re-sent with its bars.', [])),
+    new Counter('opentes3_avatar_peer_handovers_total', 'Avatars handed to a new canonical sim peer (a border crossing, a cluster handover or failover): the character re-sent with its bars.', [])),
   avatarBatchRejected: reg(
-    new Counter('omwmp_avatar_batch_rejected_total', 'Inbound AvatarMoveBatch frames dropped (only the world peer may author avatar poses).', ['reason'])),
+    new Counter('opentes3_avatar_batch_rejected_total', 'Inbound AvatarMoveBatch frames dropped (only the world peer may author avatar poses).', ['reason'])),
   playerInputForwarded: reg(
-    new Counter('omwmp_player_input_forwarded_total', 'PlayerInput frames forwarded to the world peer.', [])),
+    new Counter('opentes3_player_input_forwarded_total', 'PlayerInput frames forwarded to the world peer.', [])),
   playerInputDropped: reg(
-    new Counter('omwmp_player_input_dropped_total', 'PlayerInput frames dropped.', ['reason'])),
+    new Counter('opentes3_player_input_dropped_total', 'PlayerInput frames dropped.', ['reason'])),
   // kind: move | state | actor. Pending lossy frames superseded by a newer one before the
   // socket drained (connection.ts latest-state-wins); a rising rate means a client is not keeping up.
   backpressureDropped: reg(
-    new Counter('omwmp_backpressure_dropped_total', 'Lossy outbound frames dropped on a backed-up socket.', ['kind']),
+    new Counter('opentes3_backpressure_dropped_total', 'Lossy outbound frames dropped on a backed-up socket.', ['kind']),
   ),
   // kind: bad_lser | unknown_event | reserved_type | binary_before_in_world | internal_error
-  protocolErrors: reg(new Counter('omwmp_protocol_errors_total', 'Malformed or out-of-state client frames.', ['kind'])),
+  protocolErrors: reg(new Counter('opentes3_protocol_errors_total', 'Malformed or out-of-state client frames.', ['kind'])),
   // op: register | login | resume; result: success | AUTH_FAILED | BANNED | RATE
   // OT3-192: SSO sign-ups refused before an account existed. reason: signup_limited (the
   // per-address budget, auth/signup.ts) | email_unverified | registration_disabled.
-  signupRefused: reg(new Counter('omwmp_signup_refused_total', 'New-account sign-ups refused, by reason.', ['reason'])),
-  auth: reg(new Counter('omwmp_auth_total', 'Authentication attempts, by operation and outcome.', ['op', 'result'])),
-  // Counted apart from omwmp_auth_total because it is the outcome of the OTHER session:
-  // the incoming auth still succeeded. Mirrors omwmp_disconnects_total{code="SUPERSEDED"}.
-  authSuperseded: reg(new Counter('omwmp_auth_superseded_total', 'Live sessions displaced by a re-login.', [])),
+  signupRefused: reg(new Counter('opentes3_signup_refused_total', 'New-account sign-ups refused, by reason.', ['reason'])),
+  auth: reg(new Counter('opentes3_auth_total', 'Authentication attempts, by operation and outcome.', ['op', 'result'])),
+  // Counted apart from opentes3_auth_total because it is the outcome of the OTHER session:
+  // the incoming auth still succeeded. Mirrors opentes3_disconnects_total{code="SUPERSEDED"}.
+  authSuperseded: reg(new Counter('opentes3_auth_superseded_total', 'Live sessions displaced by a re-login.', [])),
   // Phase 3.6 anti-cheat telemetry. Counted, never enforced: the client authors its own
   // position, so these are the signal moderation acts on, not a physics engine.
   implausibleMoves: reg(
-    new Counter('omwmp_implausible_moves_total', 'Pose updates exceeding the plausible-speed envelope.', []),
+    new Counter('opentes3_implausible_moves_total', 'Pose updates exceeding the plausible-speed envelope.', []),
   ),
   implausibleGains: reg(
-    new Counter('omwmp_implausible_gains_total',
+    new Counter('opentes3_implausible_gains_total',
       'Character-state declarations whose jump exceeds the plausible envelope.', ['kind']),
   ),
   unownedDrops: reg(
-    new Counter('omwmp_unowned_drops_total',
+    new Counter('opentes3_unowned_drops_total',
       'ObjectSpawnRequests placing more of an item than the sender is believed to hold.', []),
   ),
   merchantGoldRefused: reg(
-    new Counter('omwmp_merchant_gold_refused_total',
+    new Counter('opentes3_merchant_gold_refused_total',
       'Merchant purse ops failing the barter check ([economy] merchantGoldCheck; refused only in enforce).', ['why', 'mode']),
   ),
   // OT3-386 (core/pickpocket.ts): the peer's detection roll on a pickpocket take, and the
@@ -628,166 +628,166 @@ export const metrics = {
   // detected_refused, unrolled (no holder / timeout / peer could not resolve), quest_repeat_refused
   // (a pickpocket take of a quest item this character already took), quest_repeat_observed.
   pickpocketChecks: reg(
-    new Counter('omwmp_pickpocket_checks_total',
+    new Counter('opentes3_pickpocket_checks_total',
       'Pickpocket takes judged by the peer roll and the quest-item ledger, by result.', ['result']),
   ),
   unownedPuts: reg(
-    new Counter('omwmp_unowned_puts_total',
+    new Counter('opentes3_unowned_puts_total',
       'Container puts of an item the sender is not believed to hold, by row kind and outcome.', ['row', 'result']),
   ),
   // OT3-379 (core/econstats.ts): the stock side of the economy, from a sliced pass over the saved
   // characters and cells. Values are those of the last complete pass (age: econScanAge, -1 =
   // none yet). scope: shared (a merchant's one purse) | character (each character's own view).
-  econGoldSupply: reg(new Gauge('omwmp_econ_gold_supply', 'Gold held in saved characters\' inventories, summed (last complete pass).')),
-  econCharacters: reg(new Gauge('omwmp_econ_characters', 'Saved characters the last economy pass read.')),
-  econGoldPerCharacter: reg(new LabeledGauge('omwmp_econ_gold_per_character', 'Gold per saved character at a quantile (1 = the richest).', ['quantile'])),
-  econPurseGold: reg(new LabeledGauge('omwmp_econ_merchant_purse_gold', 'Merchant purse gold, summed: what = now | origin (untouched).', ['scope', 'what'])),
-  econPurses: reg(new LabeledGauge('omwmp_econ_merchant_purses', 'Merchant purses seen: state = all | empty (0 gold, origin above 0).', ['scope', 'state'])),
-  econSinkSource: reg(new Gauge('omwmp_econ_sink_source_ratio', 'Gold out / gold in of player inventories over the last hour, player trades left out (-1 = no gold came in).')),
-  econScanAge: reg(new Gauge('omwmp_econ_scan_age_seconds', 'Seconds since the last complete economy pass (-1 = none since the process started).')),
+  econGoldSupply: reg(new Gauge('opentes3_econ_gold_supply', 'Gold held in saved characters\' inventories, summed (last complete pass).')),
+  econCharacters: reg(new Gauge('opentes3_econ_characters', 'Saved characters the last economy pass read.')),
+  econGoldPerCharacter: reg(new LabeledGauge('opentes3_econ_gold_per_character', 'Gold per saved character at a quantile (1 = the richest).', ['quantile'])),
+  econPurseGold: reg(new LabeledGauge('opentes3_econ_merchant_purse_gold', 'Merchant purse gold, summed: what = now | origin (untouched).', ['scope', 'what'])),
+  econPurses: reg(new LabeledGauge('opentes3_econ_merchant_purses', 'Merchant purses seen: state = all | empty (0 gold, origin above 0).', ['scope', 'state'])),
+  econSinkSource: reg(new Gauge('opentes3_econ_sink_source_ratio', 'Gold out / gold in of player inventories over the last hour, player trades left out (-1 = no gold came in).')),
+  econScanAge: reg(new Gauge('opentes3_econ_scan_age_seconds', 'Seconds since the last complete economy pass (-1 = none since the process started).')),
   // A TradeApply the client could not honour: it was told to remove items it did not hold, while
   // the other side already received them server-side (core/trade.ts `trade.short`).
-  tradeShort: reg(new Counter('omwmp_trade_short_total', 'Player trades where one client did not hold what it traded away.', [])),
+  tradeShort: reg(new Counter('opentes3_trade_short_total', 'Player trades where one client did not hold what it traded away.', [])),
   // OT3-379 (b2): purse movement at merchants (dir: paid_in = the purse rose, the player paid;
   // paid_out = it fell, the merchant paid), applied purse ops only.
   merchantPurseGold: reg(
-    new Counter('omwmp_merchant_purse_gold_total', 'Gold moved through merchant purses by applied ops, by direction.', ['dir'])),
+    new Counter('opentes3_merchant_purse_gold_total', 'Gold moved through merchant purses by applied ops, by direction.', ['dir'])),
   // OT3-641: shared actor deaths recorded and forgotten (the actor may stand again). kind: story (a
   // `reset` death) | open_world | respawning (Respawn flag) | spawned (a runtime actor: a levelled
   // spawn, a summon) | content; pace: busy (sooner than 72 h for the cell's traffic) | vanilla.
-  actorDeathsShared: reg(new Counter('omwmp_actor_deaths_shared_total', 'Actor deaths recorded in the shared world, by kind.', ['kind'])),
-  actorRespawns: reg(new Counter('omwmp_actor_respawns_total', 'Shared actor deaths the world forgot (the actor may stand again), by kind and pace.', ['kind', 'pace'])),
+  actorDeathsShared: reg(new Counter('opentes3_actor_deaths_shared_total', 'Actor deaths recorded in the shared world, by kind.', ['kind'])),
+  actorRespawns: reg(new Counter('opentes3_actor_respawns_total', 'Shared actor deaths the world forgot (the actor may stand again), by kind and pace.', ['kind', 'pace'])),
   // OT3-664: levelled lists the holder re-rolled on the server's word (a forgotten list spawn's death).
-  levelledRerolls: reg(new Counter('omwmp_levelled_rerolls_total', 'Levelled creature lists the holder re-rolled when the server forgot their spawn\'s death.', [])),
-  actorRespawnHeld: reg(new Counter('omwmp_actor_respawn_held_total', 'Due respawns that waited because a character that fought the actor was still in the cell.', [])),
+  levelledRerolls: reg(new Counter('opentes3_levelled_rerolls_total', 'Levelled creature lists the holder re-rolled when the server forgot their spawn\'s death.', [])),
+  actorRespawnHeld: reg(new Counter('opentes3_actor_respawn_held_total', 'Due respawns that waited because a character that fought the actor was still in the cell.', [])),
   // OT3-640: units of a merchant's fixed (non-restocking) stock minted back by its per-item timer.
   merchantFixedRestocked: reg(
-    new Counter('omwmp_merchant_fixed_restocked_total', 'Units of fixed merchant stock returned by the per-item restock timer.', [])),
+    new Counter('opentes3_merchant_fixed_restocked_total', 'Units of fixed merchant stock returned by the per-item restock timer.', [])),
   // Pulled at scrape from the character docs (cached 60 s): total gold held by characters, how
-  // many hold any, and the wealth percentiles (q = p50|p90|p99|max). The omwmp_econ_* figures
+  // many hold any, and the wealth percentiles (q = p50|p90|p99|max). The opentes3_econ_* figures
   // above are the same stock from the 5-min sliced pass.
-  goldSupply: reg(new Gauge('omwmp_gold_supply', 'Gold held by every character doc (money supply).')),
-  goldHolders: reg(new Gauge('omwmp_gold_holders', 'Character docs holding any gold.')),
-  goldWealth: reg(new LabeledGauge('omwmp_gold_wealth', 'Per-character gold at a percentile of holders.', ['q'])),
+  goldSupply: reg(new Gauge('opentes3_gold_supply', 'Gold held by every character doc (money supply).')),
+  goldHolders: reg(new Gauge('opentes3_gold_holders', 'Character docs holding any gold.')),
+  goldWealth: reg(new LabeledGauge('opentes3_gold_wealth', 'Per-character gold at a percentile of holders.', ['q'])),
   tradeLocked: reg(
-    new Counter('omwmp_trade_locked_total',
+    new Counter('opentes3_trade_locked_total',
       'Puts/drops refused because the stack is offered in an open trade.', ['action']),
   ),
   refused: reg(
-    new Counter('omwmp_refused_total',
+    new Counter('opentes3_refused_total',
       'A client claim the server did not take (or held back), by check (core/refusals.ts).', ['check']),
   ),
   // OT3-647: the player's own /stuck (core/stuck.ts). result: started | moved |
   // refused_<why> | cancelled_<why>.
-  stuck: reg(new Counter('omwmp_stuck_total', 'Player /stuck requests, by how they ended (core/stuck.ts).', ['result'])),
+  stuck: reg(new Counter('opentes3_stuck_total', 'Player /stuck requests, by how they ended (core/stuck.ts).', ['result'])),
   containedActions: reg(
-    new Counter('omwmp_contained_actions_total',
+    new Counter('opentes3_contained_actions_total',
       'Actions refused in the shared world because the account is quarantined.', ['action']),
   ),
   testBuildsRefused: reg(
-    new Counter('omwmp_test_builds_refused_total',
+    new Counter('opentes3_test_builds_refused_total',
       'Clients refused because their hello said testHooks in a world that is not a harness world (OT3-302).', []),
   ),
   // OT3-278 (wire audit): client claims refused or observed by the wire checks. check: position |
   // reach | equipment | appearance | resync | report; result: refused | observed.
   wireChecks: reg(
-    new Counter('omwmp_wire_checks_total', 'Client claims refused (or, in observe mode, let through) by a wire check.', ['check', 'result']),
+    new Counter('opentes3_wire_checks_total', 'Client claims refused (or, in observe mode, let through) by a wire check.', ['check', 'result']),
   ),
   recordsRefused: reg(
-    new Counter('omwmp_records_refused_total',
+    new Counter('opentes3_records_refused_total',
       'Custom records (RecordCreate) refused for a field beyond the vanilla caps.', []),
   ),
   resumeNoPose: reg(
-    new Counter('omwmp_resume_no_pose_total', 'Resumes that fell back to the stored doc position (rubber-band risk).', []),
+    new Counter('opentes3_resume_no_pose_total', 'Resumes that fell back to the stored doc position (rubber-band risk).', []),
   ),
   // kind: grant (fresh claim of a dormant cell) | handoff (holder left, next inherits) |
   // dormant (last occupant left; snapshot folded into the doc)
-  cellAuthority: reg(new Counter('omwmp_cell_authority_total', 'Cell actor-authority transitions.', ['kind'])),
+  cellAuthority: reg(new Counter('opentes3_cell_authority_total', 'Cell actor-authority transitions.', ['kind'])),
   // store: players | cells | records | bans
   persistFlush: reg(
-    new Histogram('omwmp_persist_flush_seconds', 'Duration of a persistence flush.', ['store'], SECONDS_FAST),
+    new Histogram('opentes3_persist_flush_seconds', 'Duration of a persistence flush.', ['store'], SECONDS_FAST),
   ),
-  persistFlushFailed: reg(new Counter('omwmp_persist_flush_failed_total', 'Persistence flushes that threw.', ['store'])),
+  persistFlushFailed: reg(new Counter('opentes3_persist_flush_failed_total', 'Persistence flushes that threw.', ['store'])),
   // OT3-278: write volume and doc size, so a doc growing toward the whole-rewrite cost shows up.
-  persistRows: reg(new Counter('omwmp_persist_rows_written_total', 'SQLite rows written by persistence flushes.', ['store'])),
-  persistDocBytes: reg(new Histogram('omwmp_persist_doc_bytes', 'Size of a document as written (player docs exclude their fact rows).', ['store'],
+  persistRows: reg(new Counter('opentes3_persist_rows_written_total', 'SQLite rows written by persistence flushes.', ['store'])),
+  persistDocBytes: reg(new Histogram('opentes3_persist_doc_bytes', 'Size of a document as written (player docs exclude their fact rows).', ['store'],
     [1e3, 1e4, 5e4, 1e5, 2.5e5, 5e5, 1e6, 2.5e6, 5e6, 1e7])),
-  persistDocOversize: reg(new Counter('omwmp_persist_doc_oversize_total', 'Writes of a document past the size warning (logged, rate-limited).', ['store'])),
-  persistIntents: reg(new Counter('omwmp_persist_intents_total', 'Cross-database commits through the intent journal, by outcome.', ['outcome'])),
+  persistDocOversize: reg(new Counter('opentes3_persist_doc_oversize_total', 'Writes of a document past the size warning (logged, rate-limited).', ['store'])),
+  persistIntents: reg(new Counter('opentes3_persist_intents_total', 'Cross-database commits through the intent journal, by outcome.', ['outcome'])),
   // OT3-278 (state F10): character record size at join, per top-level section and 'total'.
-  playerDocBytes: reg(new Histogram('omwmp_player_doc_bytes', 'Character record JSON size at join, by section.', ['section'],
+  playerDocBytes: reg(new Histogram('opentes3_player_doc_bytes', 'Character record JSON size at join, by section.', ['section'],
     [1_000, 10_000, 50_000, 100_000, 250_000, 500_000, 1_000_000, 2_000_000, 5_000_000, 15_000_000])),
   joinLatency: reg(
-    new Histogram('omwmp_join_latency_seconds', 'Socket accept to IN_WORLD.', [], SECONDS_JOIN),
+    new Histogram('opentes3_join_latency_seconds', 'Socket accept to IN_WORLD.', [], SECONDS_JOIN),
   ),
-  sessionsInWorld: reg(new Gauge('omwmp_sessions_in_world', 'PLAYERS currently in world (the sim peer is infrastructure and is not counted).')),
+  sessionsInWorld: reg(new Gauge('opentes3_sessions_in_world', 'PLAYERS currently in world (the sim peer is infrastructure and is not counted).')),
   // Server-side memory held for clients that have not read it yet; the thing the shed above
   // is defending. Sampled from the live sockets at scrape time.
   outboundBuffered: reg(
-    new Gauge('omwmp_outbound_buffered_bytes', 'Bytes queued for delivery across all live sockets.'),
+    new Gauge('opentes3_outbound_buffered_bytes', 'Bytes queued for delivery across all live sockets.'),
   ),
   // OT3-70: p50 and max share the delay histogram with p99 below, so they are registered FIRST:
   // the p99 collector resets the histogram after reading, and these read before that.
   eventLoopP50: reg(
-    new Gauge('omwmp_event_loop_delay_p50_seconds', 'Event-loop delay p50 since the last scrape.'),
+    new Gauge('opentes3_event_loop_delay_p50_seconds', 'Event-loop delay p50 since the last scrape.'),
   ),
   eventLoopMax: reg(
-    new Gauge('omwmp_event_loop_delay_max_seconds', 'Event-loop delay max since the last scrape.'),
+    new Gauge('opentes3_event_loop_delay_max_seconds', 'Event-loop delay max since the last scrape.'),
   ),
   // OT3-140: a page fires when this stays above 100 ms. p99 since the previous scrape.
   eventLoopP99: reg(
-    new Gauge('omwmp_event_loop_delay_p99_seconds', 'Event-loop delay p99 since the last scrape.'),
+    new Gauge('opentes3_event_loop_delay_p99_seconds', 'Event-loop delay p99 since the last scrape.'),
   ),
 
   // ---- OT3-70/195: capacity series. Peer ones are measured on arrival (peers/peerload.ts).
   // Per region: the peer is one process per region, so each carries its own ceiling.
-  sessionsInRegion: reg(new LabeledGauge('omwmp_sessions_in_region', 'PLAYERS in world, by the region owning their cell.', ['region'])),
+  sessionsInRegion: reg(new LabeledGauge('opentes3_sessions_in_region', 'PLAYERS in world, by the region owning their cell.', ['region'])),
   // ---- OT3-503: layers ([gateway.layers], off by default). Each layer process reports its own
   // series; the gateway's /metrics folds them, one series per layer (at most 16).
-  layerPlayers: reg(new LabeledGauge('omwmp_layer_players', 'OT3-503: players in world in this layer.', ['layer'])),
-  layerLeases: reg(new LabeledGauge('omwmp_layer_leases', 'OT3-503: account leases this layer holds (online players plus the leave flush window).', ['layer'])),
-  layerHandoffs: reg(new Counter('omwmp_layer_handoffs_total', 'OT3-503: players handed from this layer to another, by what started it (party, operator, gateway, drain, api).', ['from', 'trigger'])),
-  layerRelay: reg(new Counter('omwmp_layer_relay_total', 'OT3-503: cross-layer chat mail (whisper, party): sent from this layer, delivered in it, or dropped (muted, gone, not in the party).', ['kind', 'dir'])),
-  peerUp: reg(new LabeledGauge('omwmp_peer_up', '1 when the region has a connected sim peer.', ['region'])),
-  peerFrameMs: reg(new LabeledGauge('omwmp_peer_frame_interval_ms',
+  layerPlayers: reg(new LabeledGauge('opentes3_layer_players', 'OT3-503: players in world in this layer.', ['layer'])),
+  layerLeases: reg(new LabeledGauge('opentes3_layer_leases', 'OT3-503: account leases this layer holds (online players plus the leave flush window).', ['layer'])),
+  layerHandoffs: reg(new Counter('opentes3_layer_handoffs_total', 'OT3-503: players handed from this layer to another, by what started it (party, operator, gateway, drain, api).', ['from', 'trigger'])),
+  layerRelay: reg(new Counter('opentes3_layer_relay_total', 'OT3-503: cross-layer chat mail (whisper, party): sent from this layer, delivered in it, or dropped (muted, gone, not in the party).', ['kind', 'dir'])),
+  peerUp: reg(new LabeledGauge('opentes3_peer_up', '1 when the region has a connected sim peer.', ['region'])),
+  peerFrameMs: reg(new LabeledGauge('opentes3_peer_frame_interval_ms',
     'Interval between the peer\'s simulation frames as seen on arrival (50 = on pace; over 50 slows sim time).', ['region', 'quantile'])),
-  peerSimReal: reg(new LabeledGauge('omwmp_peer_sim_real_ratio', 'Sim time over real time for the region (1 = real time).', ['region'])),
-  peerHeldCells: reg(new LabeledGauge('omwmp_peer_held_cells', 'Cells the region\'s peer holds authority for.', ['region'])),
-  peerActiveActors: reg(new LabeledGauge('omwmp_peer_active_actors', 'Actors in the region\'s latest simulation frame.', ['region'])),
-  opQueueDepth: reg(new Gauge('omwmp_op_queue_depth', 'World ops queued or running (the per-cell lanes plus the global lane).')),
-  opQueueWait: reg(new Histogram('omwmp_op_queue_wait_seconds', 'Time a world op waited in its lane before it ran.', [], SECONDS_FAST)),
-  displayCapped: reg(new Counter('omwmp_display_capped_total', 'Player-views withheld by the per-client display cap (limits.maxVisiblePlayers).', [])),
-  relayChecks: reg(new Counter('omwmp_relay_checks_total', 'Sender-candidates examined by the movement relay (rate() = checks/s).', [])),
+  peerSimReal: reg(new LabeledGauge('opentes3_peer_sim_real_ratio', 'Sim time over real time for the region (1 = real time).', ['region'])),
+  peerHeldCells: reg(new LabeledGauge('opentes3_peer_held_cells', 'Cells the region\'s peer holds authority for.', ['region'])),
+  peerActiveActors: reg(new LabeledGauge('opentes3_peer_active_actors', 'Actors in the region\'s latest simulation frame.', ['region'])),
+  opQueueDepth: reg(new Gauge('opentes3_op_queue_depth', 'World ops queued or running (the per-cell lanes plus the global lane).')),
+  opQueueWait: reg(new Histogram('opentes3_op_queue_wait_seconds', 'Time a world op waited in its lane before it ran.', [], SECONDS_FAST)),
+  displayCapped: reg(new Counter('opentes3_display_capped_total', 'Player-views withheld by the per-client display cap (limits.maxVisiblePlayers).', [])),
+  relayChecks: reg(new Counter('opentes3_relay_checks_total', 'Sender-candidates examined by the movement relay (rate() = checks/s).', [])),
   // OT3-278 (OT3-280 crowd rule, core/movement.ts): what relayNow did with each client pose, and
   // the tick's per-recipient batch frames. Deferred rises only past [limits] relayCrowdThreshold.
-  moveCrowdDeferred: reg(new Counter('omwmp_move_crowd_deferred_total', 'Player poses relayNow left to the next tick\'s batch because the sender had more than relayCrowdThreshold near watchers.', [])),
-  moveRelayNow: reg(new Counter('omwmp_move_relay_now_total', 'Player poses fanned out on arrival (relayNow) to at least one watcher.', [])),
-  moveBatchFrames: reg(new Counter('omwmp_move_batch_frames_total', 'Per-recipient movement batch frames sent by the 66 ms tick.', [])),
-  bytesOut: reg(new Counter('omwmp_bytes_out_total', 'Bytes written to player sockets (divide rate() by omwmp_sessions_in_world for bytes/session).', [])),
-  bytesIn: reg(new Counter('omwmp_bytes_in_total', 'Bytes read from player sockets.', [])),
-  serverCrashes: reg(new Counter('omwmp_server_crashes_total', 'Process-level crashes caught by the last-gasp handler.', ['kind'])),
-  accountsCreated: reg(new Counter('omwmp_accounts_created_total', 'Accounts created (password and SSO).', [])),
-  clientErrors: reg(new Counter('omwmp_client_errors_total', 'Error-level lines the page and engine posted to /clientlog.', [])),
+  moveCrowdDeferred: reg(new Counter('opentes3_move_crowd_deferred_total', 'Player poses relayNow left to the next tick\'s batch because the sender had more than relayCrowdThreshold near watchers.', [])),
+  moveRelayNow: reg(new Counter('opentes3_move_relay_now_total', 'Player poses fanned out on arrival (relayNow) to at least one watcher.', [])),
+  moveBatchFrames: reg(new Counter('opentes3_move_batch_frames_total', 'Per-recipient movement batch frames sent by the 66 ms tick.', [])),
+  bytesOut: reg(new Counter('opentes3_bytes_out_total', 'Bytes written to player sockets (divide rate() by opentes3_sessions_in_world for bytes/session).', [])),
+  bytesIn: reg(new Counter('opentes3_bytes_in_total', 'Bytes read from player sockets.', [])),
+  serverCrashes: reg(new Counter('opentes3_server_crashes_total', 'Process-level crashes caught by the last-gasp handler.', ['kind'])),
+  accountsCreated: reg(new Counter('opentes3_accounts_created_total', 'Accounts created (password and SSO).', [])),
+  clientErrors: reg(new Counter('opentes3_client_errors_total', 'Error-level lines the page and engine posted to /clientlog.', [])),
   // OT3-586: /clientlog lines past the per-address or whole-endpoint byte budget (not logged).
-  clientLogDropped: reg(new Counter('omwmp_client_log_dropped_total', '/clientlog lines dropped by the byte budget.', [])),
+  clientLogDropped: reg(new Counter('opentes3_client_log_dropped_total', '/clientlog lines dropped by the byte budget.', [])),
   // OT3-278: other players' puppets on a client vs their newest received pose (drift.lua), one
   // observation per client 10 s window and quantile; delay = the interpolation delay in use.
-  puppetDrift: reg(new Histogram('omwmp_client_puppet_drift_units', 'Per-client 10 s window: units between a drawn player puppet and its newest received pose (q = p50|p95|max).', ['q'], [4, 8, 16, 32, 64, 128, 256, 512, 1024])),
-  puppetDelay: reg(new Histogram('omwmp_client_puppet_interp_delay_seconds', 'Per-client 10 s window: mean interpolation delay of player puppets.', [], [0.05, 0.075, 0.1, 0.15, 0.2, 0.3, 0.5])),
-  puppetLate: reg(new Counter('omwmp_client_puppet_late_poses_total', 'Player poses that reached a client already behind its render time.', [])),
-  puppetResets: reg(new Counter('omwmp_client_puppet_buffer_resets_total', 'Player puppet pose buffers restarted on a far jump (teleport).', [])),
+  puppetDrift: reg(new Histogram('opentes3_client_puppet_drift_units', 'Per-client 10 s window: units between a drawn player puppet and its newest received pose (q = p50|p95|max).', ['q'], [4, 8, 16, 32, 64, 128, 256, 512, 1024])),
+  puppetDelay: reg(new Histogram('opentes3_client_puppet_interp_delay_seconds', 'Per-client 10 s window: mean interpolation delay of player puppets.', [], [0.05, 0.075, 0.1, 0.15, 0.2, 0.3, 0.5])),
+  puppetLate: reg(new Counter('opentes3_client_puppet_late_poses_total', 'Player poses that reached a client already behind its render time.', [])),
+  puppetResets: reg(new Counter('opentes3_client_puppet_buffer_resets_total', 'Player puppet pose buffers restarted on a far jump (teleport).', [])),
   // OT3-642: browser tab memory. The page's 5 s telemetry line carries heapMb (the wasm heap) and
   // the quality tier; its [mem] lines say when a client passed its budget, came close to running
   // out, or failed to grow (play/index.html omwMemory).
-  clientHeap: reg(new Histogram('omwmp_client_wasm_heap_mb', 'Per-client 5 s telemetry window: the wasm heap in MB, by quality tier.', ['tier'], [1536, 2048, 2560, 3072, 4096, 5120, 6144, 8192, 12288, 16384])),
-  clientMemoryEvents: reg(new Counter('omwmp_client_memory_events_total', 'Client memory events: warn (past the tier budget), critical (1.5x or a failed growth), oom (growth failed or the engine aborted out of memory).', ['kind'])),
+  clientHeap: reg(new Histogram('opentes3_client_wasm_heap_mb', 'Per-client 5 s telemetry window: the wasm heap in MB, by quality tier.', ['tier'], [1536, 2048, 2560, 3072, 4096, 5120, 6144, 8192, 12288, 16384])),
+  clientMemoryEvents: reg(new Counter('opentes3_client_memory_events_total', 'Client memory events: warn (past the tier budget), critical (1.5x or a failed growth), oom (growth failed or the engine aborted out of memory).', ['kind'])),
   // ---- OT3-275: the phase budget (phase/budget.ts). Collectors wired in server.ts.
-  phaseActive: reg(new LabeledGauge('omwmp_phase_active_peer_phases', 'Distinct peer phase keys the region\'s peer holds (engine mask: 64; cap [phases] maxActivePerRegion).', ['region'])),
-  phaseMaxPerCell: reg(new LabeledGauge('omwmp_phase_max_per_cell', 'Most peer phases admitted in one cell of the region (cap [phases] maxActivePerCell).', ['region'])),
-  phaseMaxDemandPerCell: reg(new LabeledGauge('omwmp_phase_max_demand_per_cell', 'Most peer phases DEMANDED (admitted + capped) in one cell of the region.', ['region'])),
-  phaseCellsOverAlert: reg(new LabeledGauge('omwmp_phase_cells_over_alert', 'Cells demanding more than [phases] alertActivePerCell peer phases (alert on > 0).', ['region'])),
-  phaseCappedPlayers: reg(new LabeledGauge('omwmp_phase_capped_players', 'Players simulated as the base phase on the peer because their phase was capped.', ['region'])),
-  phaseCapped: reg(new Counter('omwmp_phase_capped_total', 'Peer phase assignments refused by the budget (a cell+key that went to base).', [])),
+  phaseActive: reg(new LabeledGauge('opentes3_phase_active_peer_phases', 'Distinct peer phase keys the region\'s peer holds (engine mask: 64; cap [phases] maxActivePerRegion).', ['region'])),
+  phaseMaxPerCell: reg(new LabeledGauge('opentes3_phase_max_per_cell', 'Most peer phases admitted in one cell of the region (cap [phases] maxActivePerCell).', ['region'])),
+  phaseMaxDemandPerCell: reg(new LabeledGauge('opentes3_phase_max_demand_per_cell', 'Most peer phases DEMANDED (admitted + capped) in one cell of the region.', ['region'])),
+  phaseCellsOverAlert: reg(new LabeledGauge('opentes3_phase_cells_over_alert', 'Cells demanding more than [phases] alertActivePerCell peer phases (alert on > 0).', ['region'])),
+  phaseCappedPlayers: reg(new LabeledGauge('opentes3_phase_capped_players', 'Players simulated as the base phase on the peer because their phase was capped.', ['region'])),
+  phaseCapped: reg(new Counter('opentes3_phase_capped_total', 'Peer phase assignments refused by the budget (a cell+key that went to base).', [])),
   // OT3-440: the effect census (class Census above). One series per (event, by, id), top 200 ids
   // per (event, by), the rest as id="other". Read it with tools/census-export.mjs.
   //   event peer_dropped        a causer-less sim-peer effect on a quest ref, dropped (phase/capture.ts)
@@ -804,22 +804,22 @@ export const metrics = {
   //                             unreferenced | ambient | both | unclassified)
   //         unreferenced_ran    ...one the scanner calls unreferenced (OT3-451, mwscript #13)
   //   by    script | cell | record (the target's record id) | why (fork_refused, peer_script_ran)
-  census: reg(new Census('omwmp_census_total', 'Shared-world effect and phase-budget census, by script, cell, record or reason (top 200 ids per event, the rest as "other").')),
-  phaseCappedPlayersTotal: reg(new Counter('omwmp_phase_capped_players_total', 'Players near a phase key at the moment the budget capped it (they are simulated as base on the peer).', [])),
+  census: reg(new Census('opentes3_census_total', 'Shared-world effect and phase-budget census, by script, cell, record or reason (top 200 ids per event, the rest as "other").')),
+  phaseCappedPlayersTotal: reg(new Counter('opentes3_phase_capped_players_total', 'Players near a phase key at the moment the budget capped it (they are simulated as base on the peer).', [])),
   // OT3-269/270: player attacks on per-character actors (phase/fork.ts). result: forked | already |
   // capped (no peer phase slot: the blow was refused) | killed | disengaged | stale | refused_<why>.
-  phaseForks: reg(new Counter('omwmp_phase_forks_total', 'Fights forked into the attacker\'s own phase, by outcome.', ['result'])),
+  phaseForks: reg(new Counter('opentes3_phase_forks_total', 'Fights forked into the attacker\'s own phase, by outcome.', ['result'])),
   // OT3-400: why a fork was refused (budget | not_admitted | variant_refused | ...): each one is a blow withheld from a player.
-  phaseForkCapped: reg(new Counter('omwmp_phase_fork_capped_total', 'Blows withheld because the fight could not be forked, by reason.', ['why'])),
-  phaseFactsMax: reg(new Gauge('omwmp_phase_facts_per_character_max', 'Facts held by the online character with the most (all cells).')),
+  phaseForkCapped: reg(new Counter('opentes3_phase_fork_capped_total', 'Blows withheld because the fight could not be forked, by reason.', ['why'])),
+  phaseFactsMax: reg(new Gauge('opentes3_phase_facts_per_character_max', 'Facts held by the online character with the most (all cells).')),
   // TODO(OT3-268): collector from phase/variants.ts once it lands; until then nothing feeds it (0).
-  phaseVariantsMax: reg(new Gauge('omwmp_phase_variants_max_per_cell', 'Most ref variants registered for one cell (OT3-268; 0 until wired).')),
+  phaseVariantsMax: reg(new Gauge('opentes3_phase_variants_max_per_cell', 'Most ref variants registered for one cell (OT3-268; 0 until wired).')),
   // OT3-274: ghosts (phase/ghosts.ts). A relay/view feature: never a peer phase slot.
-  phaseGhostPlayers: reg(new Gauge('omwmp_phase_ghost_players', 'Viewer->player ghost pairs shown (a player acting on something absent from the viewer\'s phase).')),
-  phaseGhostTargets: reg(new Gauge('omwmp_phase_ghost_targets', 'Ghost targets shown, summed over viewers (cap [phases] maxGhostTargetsPerViewer each).')),
-  phaseGhostTargetsMaxPerViewer: reg(new Gauge('omwmp_phase_ghost_targets_max_per_viewer', 'Most ghost targets shown to one viewer.')),
-  phaseGhostEngagements: reg(new Gauge('omwmp_phase_ghost_engagements', 'Open or lingering engagements of players with a phased ref.')),
-  phaseTagSetWraps: reg(new Counter('omwmp_phase_tagset_id_wraps_total', 'Per-cell actor tag-set ids that ran past 255 and restarted at 1 (phase/stream.ts).', [])),
+  phaseGhostPlayers: reg(new Gauge('opentes3_phase_ghost_players', 'Viewer->player ghost pairs shown (a player acting on something absent from the viewer\'s phase).')),
+  phaseGhostTargets: reg(new Gauge('opentes3_phase_ghost_targets', 'Ghost targets shown, summed over viewers (cap [phases] maxGhostTargetsPerViewer each).')),
+  phaseGhostTargetsMaxPerViewer: reg(new Gauge('opentes3_phase_ghost_targets_max_per_viewer', 'Most ghost targets shown to one viewer.')),
+  phaseGhostEngagements: reg(new Gauge('opentes3_phase_ghost_engagements', 'Open or lingering engagements of players with a phased ref.')),
+  phaseTagSetWraps: reg(new Counter('opentes3_phase_tagset_id_wraps_total', 'Per-cell actor tag-set ids that ran past 255 and restarted at 1 (phase/stream.ts).', [])),
 };
 
 /** OT3-440: one census event under each id given (a key present with no value counts as id
@@ -854,9 +854,36 @@ export async function timeFlush<T>(store: string, fn: () => Promise<T>): Promise
   }
 }
 
-export function renderMetrics(): string {
+/** OT3-713 (rename phase 2): every family is named opentes3_*. */
+export const METRIC_PREFIX = 'opentes3_';
+/** The old prefix. Each family is ALSO emitted under it, same samples, so the alert rules
+ *  (deploy/monitoring), the soak and capacity tools and the harness scenarios that read
+ *  omwmp_* keep working until they move. When it can go: docs/RENAME-OPENTES3.md. */
+export const LEGACY_METRIC_PREFIX = 'omwmp_';
+
+/** One exposition line under the old prefix, or undefined for a line that names no family. */
+function legacyLine(line: string): string | undefined {
+  if (line.startsWith(METRIC_PREFIX)) return LEGACY_METRIC_PREFIX + line.slice(METRIC_PREFIX.length);
+  const meta = /^# (HELP|TYPE) /.exec(line);
+  if (meta && line.startsWith(METRIC_PREFIX, meta[0].length)) {
+    return meta[0] + LEGACY_METRIC_PREFIX + line.slice(meta[0].length + METRIC_PREFIX.length);
+  }
+  return undefined;
+}
+
+/** The Prometheus text. `legacy` (default on) appends every family again under the old
+ *  omwmp_ prefix, HELP and TYPE included, as its own block so no family is split. The admin
+ *  dashboard's summary passes false (one name per figure is enough for a human). */
+export function renderMetrics(opts: { legacy?: boolean } = {}): string {
   const out: string[] = [];
   for (const m of registry) m.render(out);
+  if (opts.legacy !== false) {
+    const n = out.length;
+    for (let i = 0; i < n; i++) {
+      const l = legacyLine(out[i]!);
+      if (l !== undefined) out.push(l);
+    }
+  }
   return out.join('\n') + '\n';
 }
 

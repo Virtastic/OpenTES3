@@ -237,8 +237,8 @@ test('a stalled reader is shed, then dropped, without touching its neighbours', 
   await t.test('buffered bytes are exposed as a gauge', () => {
     stalledBytes = 0;
     const text = metrics.outboundBuffered.toText();
-    assert.match(text, /# TYPE omwmp_outbound_buffered_bytes gauge/);
-    assert.match(text, /^omwmp_outbound_buffered_bytes \d+$/m);
+    assert.match(text, /# TYPE opentes3_outbound_buffered_bytes gauge/);
+    assert.match(text, /^opentes3_outbound_buffered_bytes \d+$/m);
   });
 
   alice.close();
