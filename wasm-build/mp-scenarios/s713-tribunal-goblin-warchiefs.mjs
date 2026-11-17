@@ -48,6 +48,13 @@ const FEDRIS = { rec: 'fedris hler', at: { x: -116, y: 383, z: -684 } };
 const QUEST = 'tr_killgoblins', GLOBAL = 'gobchiefdead';
 const REWARD = '499418722108683701';
 const WATCH = { quests: [QUEST], globals: [GLOBAL], actors: [] };
+// SURVIVING THE CAVE. Sweep of 58613fc9 (both tries): A's blows landed (peer "hit on peer:
+// goblin_warchief1 by Generated:0x10 ok=true"), but a warchief has 500 health (Tribunal.esm) and
+// hits for 25-75, his bruisers and officers join in, and at 60 a blow A needed nine blows: B (215
+// health, standing by) died first, A 2 s later, both respawned in the reception area, and every
+// later blow found "no victim" ("bars {c:215,b:215}" was A's own respawned health). Blows of 250
+// (under [limits] maxHitDamage 1000) kill a warchief in two, and both are toughened to ~515.
+const CHIEF_BLOW = 250, TOUGHEN_STEPS = 8;
 /** A static of the cave (Tribunal.esm), for jump()'s `via` out of it: the warchiefs are dead by then. */
 const CAVE_ANCHOR = 'in_moldcave2_s_05';
 /** Into the cave from the reception area, beside the first warchief (`dx` apart for A and B). */
@@ -59,8 +66,8 @@ async function killChiefs(ctx, c, f) {
     await snapTo(ctx, c, { x: ch.at.x + 180, y: ch.at.y, z: ch.at.z }, { cell: CAVE, within: 600, what: `beside ${ch.rec}` });
     const seen = await c.waitFor(standingExpr(ch.rec), LONG, 'x').then(() => true, () => false);
     if (!seen) { f.add(`${c.name} does not see ${ch.rec} standing (${await c.eval(`JSON.stringify(JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(ch.rec)}]||null)`)})`); return false; }
-    const n = await hitUntil(ctx, c, ch.rec, deadExpr(ch.rec), { dmg: 60, budgetMs: 150_000 });
-    assert.ok(n >= 0, `${ch.rec} never died from ${c.name}'s blows (bars ${JSON.stringify(await barsOf(c))})`);
+    const n = await hitUntil(ctx, c, ch.rec, deadExpr(ch.rec), { dmg: CHIEF_BLOW, budgetMs: 150_000 });
+    assert.ok(n >= 0, `${ch.rec} never died from ${c.name}'s blows (${c.name}'s own bars ${JSON.stringify(await barsOf(c))}, in "${await c.eval('window.omw.state.cell||""')}")`);
   }
   await reaches(c, QUEST, 50, "the second warchief's death (goblinchiefScript)", LONG);
   return true;
@@ -79,7 +86,7 @@ export default async function run(ctx) {
   if (skipped(ctx)) return;
   const f = findings(ctx);
   let { a, b, boot } = await pair(ctx, 'gob', RECEPTION);
-  await Promise.all([toughen(ctx, a, 3), toughen(ctx, b, 3)]);
+  await Promise.all([toughen(ctx, a, TOUGHEN_STEPS), toughen(ctx, b, TOUGHEN_STEPS)]);
   await intoCave(ctx, a, 180);
   await intoCave(ctx, b, 330);
 
