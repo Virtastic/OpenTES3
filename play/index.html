@@ -5707,36 +5707,49 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // paused A's game, so no swing reached the avatar and A saw no bite). The browser's own Esc
   // release goes through no script, so every exitPointerLock call is stamped and a lock that ends
   // within a second of one is not forwarded.
+  //
+  // OT3-687: A SECOND IS NOT ENOUGH ON A LOADING SCREEN. The engine runs on the main thread and a
+  // cell load blocks it (streamfs misses spin; the loading screen draws from inside the load). The
+  // loading screen's input update gives the lock back at its start (GM_Loading is a GUI mode), but
+  // the pointerlockchange event is only dispatched when the load returns to the browser, seconds
+  // later, so the 1 s window had passed, the engine was back in play, and the Escape opened the
+  // MAIN MENU on the dock right after the prison ship's hatch (s590, both players). So a call to
+  // exitPointerLock made WHILE the lock is held also marks the release it causes (exitAsked): the
+  // next unlock is that call's, however late its event arrives. The browser's own Esc release
+  // makes no such call and is still forwarded.
   /*ESCFWD*/
   function omwEscForward(s){
-    return !!(s.wasLocked && !s.locked && s.uiRefs === 0 && s.focused && !s.fatal && s.canSend
+    return !!(s.wasLocked && !s.locked && s.uiRefs === 0 && s.focused && !s.fatal && s.canSend && !s.exitAsked
       && s.now - s.escSeenAt > 400 && s.now - s.uiReleasedAt > 1500 && s.now - s.scriptExitAt > 1000
       && s.uiMode === 'none');
   }
   /*END ESCFWD*/
-  var wasLocked = false, escSeenAt = 0, scriptExitAt = 0;
+  var wasLocked = false, escSeenAt = 0, scriptExitAt = 0, exitPending = false;
   try {
     var _exitPointerLock = document.exitPointerLock;
     if (typeof _exitPointerLock === 'function') {
-      document.exitPointerLock = function(){ scriptExitAt = Date.now(); return _exitPointerLock.apply(document, arguments); };
+      document.exitPointerLock = function(){ scriptExitAt = Date.now(); if (document.pointerLockElement) exitPending = true; return _exitPointerLock.apply(document, arguments); };
     }
   } catch(e){}
-  function escForwardNow(locked){
+  function escForwardNow(locked, asked){
     return omwEscForward({ wasLocked: true, locked: locked, uiRefs: uiRefs, focused: document.hasFocus(),
       fatal: !!document.getElementById('omw-fatal'), canSend: typeof window.__omwSendKey === 'function',
       now: Date.now(), escSeenAt: escSeenAt, uiReleasedAt: window.__omwUiReleasedAt || 0, scriptExitAt: scriptExitAt,
-      uiMode: String(((window.omw && window.omw.state) || {}).uiMode || 'none') });
+      exitAsked: !!asked, uiMode: String(((window.omw && window.omw.state) || {}).uiMode || 'none') });
   }
   window.addEventListener('keydown', function(e){ if (e.key === 'Escape' && e.isTrusted) escSeenAt = Date.now(); }, true);
   document.addEventListener('pointerlockchange', function(){
+    // Read (and spend) the pending exit BEFORE the overlay's own re-exit below, which marks the
+    // NEXT release, not this one.
+    var asked = exitPending; exitPending = false;
     if (uiRefs > 0 && document.pointerLockElement){
       try { document.exitPointerLock(); } catch(e){}
     }
     var locked = !!document.pointerLockElement;
-    if (wasLocked && escForwardNow(locked)) {
+    if (wasLocked && escForwardNow(locked, asked)) {
       setTimeout(function(){
         // Re-asked: the engine may have opened a window (or released through SDL) meanwhile.
-        if (!escForwardNow(!!document.pointerLockElement)) return;
+        if (!escForwardNow(!!document.pointerLockElement, asked)) return;
         window.__omwSendKey('keydown', 'Escape'); window.__omwSendKey('keyup', 'Escape');
       }, 250);
     }

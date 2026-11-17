@@ -46,7 +46,7 @@ test('lock hint: announced, says what to do, and Esc is left to the engine', opt
 // exits the lock through document.exitPointerLock when its mode changes; a loading screen never
 // reaches the uiMode mirror), and the engine, back in play, opened the main menu (s172).
 type F = { wasLocked: boolean; locked: boolean; uiRefs: number; focused: boolean; fatal: boolean; canSend: boolean;
-  now: number; escSeenAt: number; uiReleasedAt: number; scriptExitAt: number; uiMode: string };
+  now: number; escSeenAt: number; uiReleasedAt: number; scriptExitAt: number; exitAsked?: boolean; uiMode: string };
 function fwd(): (s: F) => boolean {
   const m = /\/\*ESCFWD\*\/([\s\S]*?)\/\*END ESCFWD\*\//.exec(html);
   assert.ok(m, 'block present');
@@ -74,9 +74,51 @@ test('esc forward: only a release no script asked for presses Escape for the gam
 });
 
 test('esc forward: every exitPointerLock is stamped, and both checks use the predicate', opts, () => {
-  assert.match(html, /document\.exitPointerLock = function\(\)\{ scriptExitAt = Date\.now\(\);/);
+  assert.match(html, /document\.exitPointerLock = function\(\)\{ scriptExitAt = Date\.now\(\); if \(document\.pointerLockElement\) exitPending = true;/);
   const i = html.indexOf('/*END ESCFWD*/');
   const tail = html.slice(i, i + 3000);
-  assert.match(tail, /if \(wasLocked && escForwardNow\(locked\)\)/, 'the change event asks the predicate');
-  assert.match(tail, /if \(!escForwardNow\(!!document\.pointerLockElement\)\) return;/, 'and the 250 ms re-check asks it again');
+  assert.match(tail, /if \(wasLocked && escForwardNow\(locked, asked\)\)/, 'the change event asks the predicate');
+  assert.match(tail, /if \(!escForwardNow\(!!document\.pointerLockElement, asked\)\) return;/, 'and the 250 ms re-check asks it again');
+});
+
+// OT3-687: a loading screen gives the lock back at its start, but the main thread is busy with the
+// cell load, so the release's event arrives seconds later, past the 1 s window, and the Escape
+// opened the main menu on the dock right after the prison ship's hatch (s590).
+test('esc forward: a release a script asked for while locked is never forwarded, however late its event', opts, () => {
+  const f = fwd();
+  assert.equal(f({ ...f0, scriptExitAt: NOW - 8000, exitAsked: true }), false, 'the loading screen\'s exit, event 8 s late');
+  assert.equal(f({ ...f0, scriptExitAt: NOW - 8000, exitAsked: false }), true, 'the player\'s Esc after an old exit call');
+});
+
+test('esc forward: the pending exit is spent by the change event before the overlay re-exits', opts, () => {
+  // Drive the page's own handler with a fake document: lock, a script exit, a late unlock.
+  const i = html.indexOf('/*ESCFWD*/');
+  const j = html.indexOf('// THE click fix.', i);
+  assert.ok(i > 0 && j > i, 'block and its handler present');
+  const src = html.slice(i, j);
+  let handler: (() => void) | null = null;
+  const sent: string[] = [];
+  const timers: Array<() => void> = [];
+  const doc: any = {
+    pointerLockElement: null as unknown,
+    exitPointerLock() { doc.pointerLockElement = null; },
+    hasFocus: () => true,
+    getElementById: () => null,
+    addEventListener: (ev: string, fn: () => void) => { if (ev === 'pointerlockchange') handler = fn; },
+  };
+  const win: any = { addEventListener() {}, __omwSendKey: (t: string, k: string) => sent.push(t + ':' + k), omw: { state: { uiMode: 'none' } } };
+  let clock = 1_000_000;
+  const DateF = { now: () => clock };
+  new Function('document', 'window', 'Date', 'setTimeout', `var uiRefs = 0;\n${src}`)(doc, win, DateF, (fn: () => void) => { timers.push(fn); });
+  assert.ok(handler, 'handler registered');
+  const change = () => { handler!(); };
+  doc.pointerLockElement = {}; change();                   // locked
+  doc.exitPointerLock();                                    // the loading screen's SDL exit (lock gone at once)
+  clock += 8000; change();                                  // its event, 8 s later
+  while (timers.length) timers.shift()!();
+  assert.deepEqual(sent, [], 'no Escape for the engine\'s own release');
+  doc.pointerLockElement = {}; change();                   // the player clicks back in
+  doc.pointerLockElement = null; clock += 5000; change();  // and presses Esc (the browser's release: no call)
+  while (timers.length) timers.shift()!();
+  assert.deepEqual(sent, ['keydown:Escape', 'keyup:Escape'], 'the player\'s own Esc still reaches the game');
 });
