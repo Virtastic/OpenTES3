@@ -73,7 +73,8 @@ echo "==> scenarios: ${SCENARIOS:-<full suite>} (log: $LOG)"
 # scanner's tables, and sweeps without them tested a different world (s472, s486). With retail
 # data in play/mwdata, HARNESS_PHASE_TABLES defaults to "auto" (mp-harness.mjs builds them once
 # per lane from play/mwdata, ~5 s). A scenario that brings its own OMW_PHASE_TABLES keeps them
-# (mp-harness.mjs startGameServer). HARNESS_PHASE_TABLES=off (or 0/none/"") runs without tables;
+# (mp-harness.mjs startGameServer); a scenario whose clients boot the ?nomw demo gets none (they
+# are retail tables; wasm-build/scenario-content.mjs). HARNESS_PHASE_TABLES=off (or 0/none/"") runs without tables;
 # a directory path uses tables built elsewhere. s170/s241 start their own gateway from an empty
 # data dir and are not affected.
 if [ -z "${HARNESS_PHASE_TABLES+set}" ] && [ -f play/mwdata/Morrowind.esm ]; then

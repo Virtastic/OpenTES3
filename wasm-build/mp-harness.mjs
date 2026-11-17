@@ -24,6 +24,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { writeFileSync } from 'node:fs';
 import { webgpuMode, withRenderer, RENDERER_EXPR, rendererVerdict } from './gpu-modes.mjs'; // OT3-256
+import { bootsRetail } from './scenario-content.mjs'; // run-level phase tables only for retail worlds
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url))); // repo root
 const SCENARIO_DIR = join(ROOT, 'wasm-build', 'mp-scenarios');
@@ -235,8 +236,13 @@ async function startGameServer(extraRules = '', extraEnv = {}, opts = {}) {
   // (server/tools/build-phase-tables.sh, ~5 s, into a temp dir, never into the repo); any other
   // value is a directory that already holds them. Unset = no tables. ci/jenkins/run-harness.sh
   // sets "auto" by default when play/mwdata has Morrowind.esm (OT3-535 decision 12).
+  // They are the RETAIL tables, so only a scenario whose world loads retail gets them
+  // (opts.retailWorld, scenario-content.mjs): on a `?nomw` world they are tables for another
+  // game, and the server judged the demo's race "human" unknown and refused every new demo
+  // character's appearance, so no puppet was ever built (s10, s11, s20, s153, s159 on 177300fd).
   if (process.env.HARNESS_PHASE_TABLES && !extraEnv.OMW_PHASE_TABLES) {
-    extraEnv = { ...extraEnv, OMW_PHASE_TABLES: harnessPhaseTables() };
+    if (opts.retailWorld === false) console.log('[harness] phase tables: not for this scenario (its clients boot the ?nomw example suite, the tables are retail)');
+    else extraEnv = { ...extraEnv, OMW_PHASE_TABLES: harnessPhaseTables() };
   }
   // OT3-307: is the switch on in the config as finally written (last writer wins per key)?
   const scriptClassesOn = (sections.get('sharing') ?? []).some((l) => /^scriptClasses\s*=\s*true\b/.test(l));
@@ -1243,7 +1249,8 @@ for (const file of files) {
     luaErrorsAllowed = !!allowLuaErrors;
     rulesText = typeof serverRules === 'string' ? serverRules : '';
     const envForRun = typeof serverEnv === 'function' ? serverEnv(RUN_ID) : (serverEnv ?? {});
-    server = await startGameServer(serverRules, envForRun, { managedPeer: !!managedPeer });
+    server = await startGameServer(serverRules, envForRun, { managedPeer: !!managedPeer,
+      retailWorld: bootsRetail(join(SCENARIO_DIR, file)) });
     // A CEILING PER SCENARIO. run() was awaited bare: a scenario looping on a cheap eval with
     // no deadline hung the whole sweep, and Jenkins killed the job with no summary at all.
     // Twenty minutes is longer than any honest scenario (the slowest boots twice and waits
