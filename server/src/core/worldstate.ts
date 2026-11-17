@@ -2592,6 +2592,22 @@ export class WorldState {
       // OT3-119: ONE OWNER. The server arbitrates: a companion already following someone else
       // (a claim not yet expired, OT3-118) refuses the second recruiter.
       const owner = this.followedBy.get(ref.key);
+      // s722 (sweep of 1d545cd5): A QUEST NPC A DIALOGUE RECRUITS FORKS FOR THE RECRUITER, as the
+      // same AiFollow from a script order does (OT3-271, scriptorders.ts). Rigmor Halfhand's
+      // "investigate a crime" result (AiFollow Player) claimed the SHARED original for A: he walked
+      // out of his hut after A, and B, on the same case later, found him "streamed in another
+      // cell" (DialogueLock dropped) and never got to talk to him. A phase-relevant NPC with no
+      // owner now becomes the recruiter's escort copy; the original stays at its post for everyone
+      // else. Anything escort.ts does not start (not phase-relevant, refused, no phase slot) keeps
+      // the shared one-owner claim below.
+      if (!owner && this.onEscortOrder) {
+        const forked = this.onEscortOrder(player, this.refHome(player, cellKey, ref.key) ?? cellKey, cellKey, ref.key,
+          escort ? { x: escort['x']!, y: escort['y']!, z: escort['z']!, duration: escort['duration']! } : undefined);
+        if (forked === 'forked' || forked === 'already') {
+          log('info', 'actor.follow_claim', { from: player.name, cellKey, key: ref.key, follow, escort: escort !== undefined, by: 'fork' });
+          return;
+        }
+      }
       if (owner && owner.charId !== player.charId) {
         // OT3-278 (F5): A SECOND CHARACTER ON THE SAME ESCORT. Their dialogue already advanced
         // their journal; refusing in silence left "she agreed to come but just stands there".

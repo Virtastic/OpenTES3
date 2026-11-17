@@ -960,12 +960,15 @@ test('a second follow claim on an owned NPC forks a private copy, or is refused 
     await c.waitEvent('DialogueLockResult', (v) => (v as { granted: boolean }).granted);
   };
   const forks: number[] = [];
-  let outcome: 'forked' | 'not_relevant' = 'forked';
+  // Bob's claim takes the shared original (escort.ts starts nothing for him: say no phase slot).
+  let outcome: 'forked' | 'not_relevant' | 'capped' = 'capped';
   server.world.onEscortOrder = (p) => { forks.push(p.id); return outcome; };
 
   await talk(bob);
   bob.sendEvent('ActorAI', { cellKey: '0,0', epoch: 0, ref: NPC, follow: bobId, escort: { x: 1, y: 2, z: 3, duration: 0 } });
   await peer.waitEvent('ActorAI', (v) => (v as { follow?: number }).follow === bobId);
+  forks.length = 0;
+  outcome = 'forked';
 
   // Alice starts the same escort: her own copy.
   await talk(alice);
@@ -990,6 +993,36 @@ test('a second follow claim on an owned NPC forks a private copy, or is refused 
     && /someone else/.test((v as { text?: string }).text ?? ''));
   bob.sendEvent('ActorAI', { cellKey: '0,0', epoch: 0, ref: NPC }); // bob dismisses
   await alice.waitEvent('ChatMessage', (v) => /free again/.test((v as { text?: string }).text ?? ''));
+});
+
+// s722 (sweep of 1d545cd5): THE FIRST RECRUITER of a phase-relevant NPC forks it too. Rigmor
+// Halfhand's dialogue AiFollow claimed the shared original for A; he followed A out of his hut and
+// B, on the same case, found him "streamed in another cell". The claim now starts A's escort copy
+// (escort.ts), the original is not handed to A; a follower escort.ts starts nothing for keeps the
+// shared one-owner claim.
+test('a first follow claim on a phase-relevant NPC forks a copy and leaves the shared original at its post', async (t) => {
+  const { server, peer, human } = await heldCell(t);
+  const { c: alice, playerId: aliceId } = await human('Alice');
+  alice.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: true });
+  await alice.waitEvent('DialogueLockResult', (v) => (v as { granted: boolean }).granted);
+  const forks: number[] = [];
+  let outcome: 'forked' | 'not_relevant' = 'forked';
+  server.world.onEscortOrder = (p) => { forks.push(p.id); return outcome; };
+
+  peer.inbox.events.length = 0;
+  alice.sendEvent('ActorAI', { cellKey: '0,0', epoch: 0, ref: NPC, follow: aliceId });
+  alice.sendEvent('ChatSend', { text: 'firstfork' });
+  await alice.waitEvent('ChatMessage', (v) => (v as { text?: string }).text === 'firstfork');
+  assert.deepEqual(forks, [aliceId], 'the recruit started her escort copy');
+  assert.equal(peer.inbox.events.filter((e) => e.name === 'ActorAI' && (e.value as { follow?: number }).follow === aliceId).length, 0,
+    'the shared original was not sent after her');
+  assert.equal(server.world.npcBusyFor('c:' + NPC.__refnum.index + ':' + NPC.__refnum.contentFile, { id: 99, charId: 'someone-else' } as never), undefined,
+    'nobody owns the shared original');
+
+  // A plain follower (escort.ts: not relevant) is the shared one-owner claim, as before.
+  outcome = 'not_relevant';
+  alice.sendEvent('ActorAI', { cellKey: '0,0', epoch: 0, ref: NPC, follow: aliceId });
+  await peer.waitEvent('ActorAI', (v) => (v as { follow?: number }).follow === aliceId);
 });
 
 // #293: ActorRevive is ActorDeath's inverse. The doc forgets the death (worldstate.ts
