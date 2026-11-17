@@ -39,6 +39,7 @@ import { ScriptOrders, ORDER_ONLY_KINDS, orderArgsOk } from './scriptorders';
 import { PickpocketRolls } from './pickpocket';
 import { ScriptFx, SCRIPT_FX_EVENTS } from './scriptfx';
 import { isWorldSetupScript } from './worldsetup';
+import { takeSent, takeDone } from './takesinflight';
 import { InvEcho, invDeltaOf, withInvDelta, planTake, consumeDelta, deltaCount, lockedByFact, lockRefused, privateSwing, doorOpenRelayed,
   refHiddenFor, variantInvDelta, negateDelta, type ContentLock } from '../phase/inventory';
 
@@ -1985,6 +1986,13 @@ export class WorldState {
           if (opId !== undefined) player.peer.sendEvent('ContainerOpResult', { opId, ok: false, reason: pre.refuse, stateSeq: 0 });
           break;
         }
+        // OT3-736: a take is on its way from here until containerOpWith decides it; a declaration
+        // that overtakes it defers what it could bring (takesinflight.ts).
+        if (!player.system && body.get('op') === 'take') {
+          const tid = str(body.get('itemId'), MAX_RECORD_ID);
+          const tn = tid ? itemCount(body.get('n'), tid) : undefined;
+          if (tid && tn !== undefined) takeSent(player, tid, tn);
+        }
         // OT3-386: a pickpocket take (the client's watch was a Container window on a live actor)
         // is rolled by the holder, which owns the NPC; under enforce the take waits for it.
         if (!player.system && body.get('op') === 'take' && body.get('pick') === true && this.pickpocket.mode !== 'off') {
@@ -2002,6 +2010,7 @@ export class WorldState {
               void rolled.then((v) => {
                 if (v === 'detected') {
                   log('info', 'world.pickpocket_refused', { thief: player.name, cellKey, key: ref.key, itemId, n });
+                  takeDone(player, itemId, n); // OT3-736
                   this.undoAcquired(player, itemId, n);
                   const opId = finite(body.get('opId'));
                   if (opId !== undefined) player.peer.sendEvent('ContainerOpResult', { opId, ok: false, reason: 'detected', stateSeq: 0 });
@@ -5009,6 +5018,11 @@ export class WorldState {
   private async containerOpWith(player: Player, body: LTable, pre: ReturnType<WorldState['prePut']>): Promise<void> {
     let landed = false;
     try { landed = (await this.containerOp(player, body, false, pre)) === true; } finally {
+      if (!player.system && body.get('op') === 'take') { // OT3-736: decided (landed, refused or parked)
+        const tid = str(body.get('itemId'), MAX_RECORD_ID);
+        const tn = tid ? itemCount(body.get('n'), tid) : undefined;
+        if (tid && tn !== undefined) takeDone(player, tid, tn);
+      }
       if (pre?.debited && !landed) this.creditBack?.(player, pre.itemId, pre.n);
     }
   }
@@ -5022,6 +5036,11 @@ export class WorldState {
       const opId = finite(body.get('opId'));
       if (opId !== undefined) player.peer.sendEvent('ContainerOpResult', { opId, ok: false, reason: pre.refuse, stateSeq: 0 });
       return;
+    }
+    if (!player.system && body.get('op') === 'take') { // OT3-736: on its way again (containerOpWith settles it)
+      const tid = str(body.get('itemId'), MAX_RECORD_ID);
+      const tn = tid ? itemCount(body.get('n'), tid) : undefined;
+      if (tid && tn !== undefined) takeSent(player, tid, tn);
     }
     await this.containerOpWith(player, body, pre);
   }

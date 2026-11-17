@@ -19,6 +19,7 @@ import { fanOut } from '../proto/fanout';
 import { metrics } from '../metrics';
 import { countInventory } from './economy';
 import { itemSources, CREDIT_BACK_MS, isConjuredBound } from './itemsource';
+import { takesInFlight } from './takesinflight';
 import { departures, type RedeclareBasis } from './departures';
 import { cureCheck, EFFECT, type Eff } from './curecheck';
 import { castCheck } from './castcheck';
@@ -1406,6 +1407,7 @@ function budgetInventory(ctx: StateCtx, player: Player, before: ReadonlyMap<stri
   let flag = false;
   let newHeld = 0;
   const redeclared: Record<string, unknown>[] = [];
+  const deferredLog: { item: string; n: number }[] = []; // OT3-736
   const goldFell = (declared.get(GOLD) ?? 0) < (before.get(GOLD) ?? 0);
   for (const [id, n] of declared) {
     const had = before.get(id) ?? 0;
@@ -1414,6 +1416,17 @@ function budgetInventory(ctx: StateCtx, player: Player, before: ReadonlyMap<stri
     const credit = itemSources.serverCredit(player, id, nowMs);
     let unexplained = gain - credit;
     if (unexplained <= 0) continue;
+    // OT3-736: the part a container take still on its way may bring is DEFERRED: not judged, not
+    // stored now. The take credits the doc itself when it lands (valueMoved); refused, it brings
+    // nothing and the client puts the item back. A declaration that overtook its take (s431:
+    // 25,000 gold out of the player's own chest) was counted as an implausible gain.
+    const deferred = Math.min(unexplained, takesInFlight(player, id, nowMs));
+    if (deferred > 0) {
+      unexplained -= deferred;
+      allow.set(id, n - deferred);
+      deferredLog.push({ item: id, n: deferred });
+      if (unexplained <= 0) continue;
+    }
     // OT3-513: the part of this gain that left the pack by a trade give / drop / put and came
     // back by no server-seen way is a redeclare: counted always, refused in enforce (not paid,
     // not held for later). `want` is what the rest of the budget may ever pay up to.
@@ -1421,7 +1434,7 @@ function budgetInventory(ctx: StateCtx, player: Player, before: ReadonlyMap<stri
       : id === GOLD ? (player.goldHint && nowMs - player.goldHint.at <= CREDIT_BACK_MS ? 'gold_hint' : 'none')
       : goldFell ? 'gold_fell' : 'none';
     const refused = departures.judge(player, id, unexplained, basis, nowMs);
-    const want = n - refused;
+    const want = n - refused - deferred;
     if (refused > 0) {
       unexplained -= refused;
       allow.set(id, had + credit);
@@ -1446,6 +1459,7 @@ function budgetInventory(ctx: StateCtx, player: Player, before: ReadonlyMap<stri
       if (unexplained > invRule(key).cap * INV_FLAG_FACTOR) flag = true;
     } else if (refused > 0) allow.set(id, had + credit + grant);
   }
+  if (deferredLog.length > 0) log('info', 'state.inventory_take_deferred', { from: player.name, items: JSON.stringify(deferredLog.slice(0, 8)) });
   if (redeclared.length > 0) {
     refusals.refuse(player, 'inventory_redeclare', 'departed_item_declared_back', {
       flag: true, detail: { items: redeclared.slice(0, 8), ids: redeclared.length },
@@ -1458,7 +1472,7 @@ function budgetInventory(ctx: StateCtx, player: Player, before: ReadonlyMap<stri
     if (newHeld + INV_BUDGET.breadth.cap >= IMPLAUSIBLE_DISTINCT) noteGain(ctx, player, 'inventory_breadth', { newItems: newHeld + INV_BUDGET.breadth.cap, total: out.length });
   }
   if (held.size === 0) delete player.invHeld;
-  if (held.size === 0 && redeclared.length === 0) return out;
+  if (held.size === 0 && redeclared.length === 0 && deferredLog.length === 0) return out;
   if (held.size > 0) {
     // The newest snapshot is the truth about what the client has: the held set is replaced, never merged.
     player.invHeld = held;

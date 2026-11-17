@@ -120,3 +120,38 @@ test('OT3-322: a flood of bucket keys never refills the gold budget', () => {
   const p = r.player as { invBucket: Record<string, unknown> };
   assert.ok(Object.keys(p.invBucket).length <= 2048 + 2, `${Object.keys(p.invBucket).length} buckets kept`);
 });
+
+// OT3-736 (s431 step 1): the declaration overtook its own container take (the cell lane, the
+// outbox backlog): 25,000 gold out of the player's own chest was counted inventory_gold with
+// credit 0. What a take in flight could bring is deferred: not judged, not stored by the
+// declaration; the take credits the doc itself when it lands, and a refused one brings nothing.
+test('OT3-736: a withdrawal whose take is still on its way is deferred, not counted as an implausible gain', async () => {
+  const { metrics } = await import('../src/metrics');
+  const { takeSent, takeDone } = await import('../src/core/takesinflight');
+  const gains = () => metrics.implausibleGains.get({ kind: 'inventory_gold' }) ?? 0;
+  const g0 = gains();
+  const r = rig([{ id: 'gold_001', n: 0 }]);
+  takeSent(r.player as never, 'gold_001', 25_000);
+  assert.equal(r.declare([{ id: 'gold_001', n: 25_000 }]), true);
+  assert.equal(gains() - g0, 0, 'an honest withdrawal is not an implausible gain');
+  assert.equal(r.count('gold_001'), 0, 'nothing stored on the declaration\'s word');
+  assert.equal(r.sent.filter((e) => e.name === 'Refused').length, 0, 'nothing refused, nothing held');
+  // The take lands: the server's own path credits the doc (worldstate valueMoved), then settles the op.
+  const at = r.doc.inventory!.find((i) => i.id === 'gold_001');
+  if (at) at.n += 25_000; else r.doc.inventory!.push({ id: 'gold_001', n: 25_000 });
+  takeDone(r.player as never, 'gold_001', 25_000);
+  assert.equal(r.count('gold_001'), 25_000, 'the take, not the declaration, stored it');
+  assert.equal(r.declare([{ id: 'gold_001', n: 25_000 }]), true);
+  assert.equal(r.count('gold_001'), 25_000, 'the next declaration agrees');
+  assert.equal(gains() - g0, 0);
+
+  // A forged take (refused: the chest held nothing) brings nothing, and the gain it fronted is
+  // judged as any other once it is decided.
+  const f = rig([{ id: 'gold_001', n: 0 }]);
+  takeSent(f.player as never, 'gold_001', 30_000);
+  f.declare([{ id: 'gold_001', n: 30_000 }]);
+  assert.equal(f.count('gold_001'), 0, 'a take in flight grants nothing');
+  takeDone(f.player as never, 'gold_001', 30_000); // refused
+  f.declare([{ id: 'gold_001', n: 30_000 }]);
+  assert.equal(gains() - g0, 1, 'the unexplained 30,000 is counted once the take is decided');
+});

@@ -324,6 +324,8 @@ export interface Player {
    *  id: the client's own report of the same acquisition (PlayerItemAcquired) is absorbed here
    *  instead of crediting pendingAcquired twice. Cleared with it by each inventory snapshot. */
   serverCredited?: Map<string, number>;
+  /** OT3-736: container takes received and not yet decided, by lowercase record id (takesinflight.ts). */
+  takesInFlight?: Map<string, { n: number; at: number }>;
   /** OT3-673: this session has had an inventory declaration accepted (playerstate.ts
    *  handleItemAcquired: before it, a credit for an id in doc.invSrv is a replay, not a gain). */
   invDeclared?: true;
