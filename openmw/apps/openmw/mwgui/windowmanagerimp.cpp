@@ -151,6 +151,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE void omw_skip_video()
 #include "videowidget.hpp"
 #include "waitdialog.hpp"
 
+#include "../mwmp/puppets.hpp"
+
 namespace MWGui
 {
     namespace
