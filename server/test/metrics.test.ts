@@ -297,7 +297,7 @@ test('OT3-713: /metrics carries every family under the new and the old prefix, s
   assert.match(text, /^# TYPE omwmp_connections_opened_total counter$/m, 'the old name keeps its TYPE');
   assert.match(text, /^# HELP omwmp_connections_opened_total /m);
   // No family is split: every old-prefix line comes after every new-prefix line.
-  const lastNew = lines.findLastIndex((l) => l.includes('opentes3_') && !l.includes('omwmp_'));
+  const lastNew = lines.reduce((at, l, i) => (l.includes('opentes3_') && !l.includes('omwmp_') ? i : at), -1);
   const firstOld = lines.findIndex((l) => /^(# (HELP|TYPE) )?omwmp_/.test(l));
   assert.ok(lastNew < firstOld, 'the old names are one block after the new ones');
   assert.ok(!lines.some((l) => /^(# (HELP|TYPE) )?(?!opentes3_|omwmp_)[a-z]/.test(l)), 'no family outside the two prefixes');
