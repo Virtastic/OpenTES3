@@ -28,7 +28,20 @@ import { countOf, give, GOLD } from './_journey.mjs';
 export const serverRules = `${DOWNED_RULES}respawnCellKey = "-2,-9"\nrespawnX = -12288.0\nrespawnY = -69632.0\nrespawnZ = 87.0\n`;
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
-const WILD = { x: -12500, y: -53100, z: 512 }, WILD_CELL = '-2,-7';
+// OT3-604 (sweep of ee5bc661, both tries): A was downed fine, then B's hold ended at once
+// ("downed: our hold ended: knocked") while the peer logged "hit on peer: Generated:0x12 by kwama
+// forager" every two seconds: B's avatar was being bitten and knocked down, and a knock ends a
+// hold by design (nobody revives a friend while a forager chews on them). The spot is s138's,
+// where the peer names a scrib and a kwama forager. So the pair goes to the first of these quiet
+// wilderness spots where, for 8 s, no creature lands a blow on either player's avatar (the peer's
+// own hit lines); the revive is still a revive in open country, not in town.
+const SPOTS = [
+  { x: -12500, y: -53100, z: 512, cell: '-2,-7' },
+  { x: -10200, y: -50500, z: 900, cell: '-2,-7' },
+  { x: -4500, y: -53500, z: 900, cell: '-1,-7' },
+];
+let WILD = SPOTS[0], WILD_CELL = SPOTS[0].cell;
+const creatureBites = (ctx) => (String(ctx.serverLogTail(1e9)).match(/hit on peer: Generated:0x[0-9a-f]+ by (?!Generated:)[^\n"]*? ok=true/g) || []).length;
 const HOME = { x: -12288, y: -69632 };
 const poseOf = async (c) => JSON.parse(await c.eval('window.omw.state.pose||"null"'));
 const upExpr = '(function(){var d=JSON.parse(window.omw.state.downed||"{}");return d.on&&!d.self;})()';
@@ -38,10 +51,20 @@ export default async function run(ctx) {
   const { a, b, idA } = p;
   await b.waitFor('window.omw.state.pvp === "true"', STEP, 'pvp on (the kill is a player blow)');
 
-  // --- out into the wilds, both.
-  await a.cmd(`snapto:${WILD.x},${WILD.y},${WILD.z}`);
-  await b.cmd(`snapto:${WILD.x + 250},${WILD.y},${WILD.z}`);
-  for (const c of [a, b]) await c.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(WILD_CELL)}`, 60_000, `${c.name} stands in ${WILD_CELL}`);
+  // --- out into the wilds, both: the first quiet spot.
+  let quiet = false;
+  for (const spot of SPOTS) {
+    WILD = spot; WILD_CELL = spot.cell;
+    await a.cmd(`snapto:${WILD.x},${WILD.y},${WILD.z}`);
+    await b.cmd(`snapto:${WILD.x + 250},${WILD.y},${WILD.z}`);
+    for (const c of [a, b]) await c.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(WILD_CELL)}`, 60_000, `${c.name} stands in ${WILD_CELL}`);
+    const bites0 = creatureBites(ctx);
+    await ctx.sleep(8_000);
+    const bites = creatureBites(ctx) - bites0;
+    ctx.log(`  ${WILD_CELL} at ${WILD.x},${WILD.y}: ${bites} creature blow(s) on the pair in 8 s`);
+    if (bites === 0) { quiet = true; break; }
+  }
+  assert.ok(quiet, 'no quiet wilderness spot: a creature bit the pair at every one (a knocked reviver cannot hold)');
   await give(ctx, a, GOLD, 7);
   const gold0 = await countOf(a, GOLD);
   await ctx.sleep(4_000);
