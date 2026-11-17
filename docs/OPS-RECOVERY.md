@@ -19,6 +19,11 @@ export FETCH_CMD='rclone copyto offsite:openmw-backups/{} {dest}'
 deploy/ops/check-offbox-backup.sh --max-age-min 180 --drill
 ```
 It fails if the newest archive is stale, unreadable, or does not boot (`restore-drill.sh --from`).
+The drill runs from a checkout (`npm ci` in `server/` once, node 22, curl): it restores the archive
+with `tools/restore-sqlite.mjs` (every database integrity-checked) and boots the archive's world
+(`worlds/vvardenfell` on the shared stores at the root, as the gateway does) on the harness entry
+`src/testhost.ts`, which needs no game data or sim peer (OT3-657). A boot with the peer and game
+data is the peer image's job: docs/PLAYTEST-OPS.md "Backups and restore".
 
 ## 3. Restore after a host loss
 1. New host, same compose files and `config.toml`. Do not start the stack.

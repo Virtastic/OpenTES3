@@ -10,7 +10,10 @@
 #
 # 1. lists the bucket, takes the newest sqlite-*.tar.gz, fails if it is older than --max-age-min
 # 2. downloads it and checks that tar can read it
-# 3. --drill: runs server/scripts/restore-drill.sh --from <archive> (boots a server on it)
+# 3. --drill: runs server/scripts/restore-drill.sh --from <archive>: restores it with
+#    tools/restore-sqlite.mjs (a corrupt archive fails there) and boots each world in it on the
+#    archive's own data (gateway layout, worlds/<id> + the shared stores), from this checkout.
+#    Needs `npm ci` in server/ once, node 22 and curl.
 # 4. checks erasures.jsonl was shipped (OT3-396) and prints its age
 set -euo pipefail
 MAX=180; DRILL=0

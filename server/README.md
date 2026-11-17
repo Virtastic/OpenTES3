@@ -802,18 +802,27 @@ evidence:
 server/scripts/restore-drill.sh          # ~15 s; --keep leaves the scratch dir for inspection
 ```
 
-It boots a server on an ephemeral port and a scratch data dir, drives a **real** omw-mp/1
-client to create an account plus a known character (appearance, cell, coordinates) and a
-chat line, takes a backup with `tools/backup-sqlite.mjs` **exactly the way the cron above
-does**, deletes the data dir, restores from the archive, boots again, and then
-**asserts** the state came back: the account logs in, `SessionWelcome.playerRecord` carries
-the same appearance and position, and the chat log still contains the seeded line. Any
-mismatch exits nonzero with a reason, so it can gate CI — it never prints "probably fine".
+It boots a world on an ephemeral port and a scratch data dir in the production (gateway)
+layout, the shared stores at the root and the world under `worlds/vvardenfell/`, drives a
+**real** omw-mp/1 client to create an account plus a known character (appearance, cell,
+coordinates) and a chat line, takes a backup with `tools/backup-sqlite.mjs` **exactly the way
+the cron above does**, deletes the data dir, restores with `tools/restore-sqlite.mjs --apply`,
+boots again, and then **asserts** the state came back: the account logs in,
+`SessionWelcome.playerRecord` carries the same appearance and position, and `moderation.db`
+still holds the seeded chat line. Any mismatch exits nonzero with a reason, so it can gate CI —
+it never prints "probably fine". Test: `test/restoredrill.test.ts`.
+
+It boots the world with `src/testhost.ts` (OT3-657), the harness entry: the same server and
+stores, no game data and no sim peer. `main.ts` cannot pass from a checkout: without game data
+and a headless openmw it comes up in setup mode and `/healthz` answers 503 by design. A boot
+with the peer is the peer image's job (docs/PLAYTEST-OPS.md "Backups and restore").
 
 `restore-drill.sh --from <sqlite-*.tar.gz>` drills a **real** backup instead: fetch the last
-archive back from off-box storage, and the drill restores it into a scratch dir and boots
-on it. If the archive holds the drill's canary account (run the seed once against that
-server), the seeded character is verified too.
+archive back from off-box storage, and the drill restores it into a scratch dir with
+`tools/restore-sqlite.mjs` (a corrupt archive is refused there) and boots each world in it on
+the archive's own data (`worlds/<id>`; an archive from the old single-world layout boots that).
+If the archive holds the drill's canary account (run the seed once against that server), the
+seeded character is verified too.
 
 Run it after any change to the persistence layer, the flush path, or the backup command
 itself. If it fails, the nightly cron is not a backup, it is a tarball.

@@ -77,7 +77,7 @@ Use 4 testers with deliberately different progress, e.g. A = fresh level 1 (just
 Only after sections 1-7 pass with a human party.
 - [ ] Set the player cap deliberately (`limits.maxPlayers`, today 256 by default; choose the beta number) and optionally `limits.maxVisiblePlayers` (0 = off) [OT3-139, 197].
 - [ ] Off-box uptime probe and alerting exist and a stopped world pages someone (module 20: OT3-133, 136, 140) before inviting outsiders.
-- [ ] Backups: the hourly backup restores (`restore-drill.sh`) [OT3-63, 66].
+- [ ] Backups: the hourly backup restores: `server/scripts/restore-drill.sh` (round trip) and `deploy/ops/check-offbox-backup.sh --drill` (the newest off-box archive, `restore-drill.sh --from`) both end `restore-drill PASS` [OT3-63, 66, 657].
 
 ## Known gaps to tell testers up front
 
