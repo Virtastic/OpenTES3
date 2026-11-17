@@ -2986,6 +2986,65 @@ do
     ac:find('if foeId == nil or foeId ~= own or (mp.isSystem()) then return end', 1, true) ~= nil)
 end
 
+print('OT3-679 the peer reports a fork copy\'s fight as its original + vphase (it has no content ref or net id)')
+do
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  local env = stubs.install({ system = true })
+  env.types.Player.objectIsInstance = function(o) return o.isAvatar == true end
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+  local orig = { id = 'orig', recordId = 'vadusa sathryon', contentFile = 'morrowind.esm' }
+  local origAlly = { id = 'origAlly', recordId = 'marasa aren', contentFile = 'morrowind.esm' }
+  local cell = { isExterior = true, gridX = 0, gridY = 0 }
+  local copy = { id = 'copy', recordId = 'vadusa sathryon', cell = cell }
+  local ally = { id = 'ally', recordId = 'marasa aren', cell = cell }
+  local shared = { id = 'shared', recordId = 'rat', contentFile = 'morrowind.esm', cell = cell }
+  for _, o in ipairs({ copy, ally, shared }) do o.isValid = function() return true end end
+  local avatar = { id = 'b3', isAvatar = true, isValid = function() return true end }
+  package.loaded['scripts.mp.variants'] = {
+    originalOf = function(o)
+      if o == copy then return orig, '0,0' end
+      if o == ally then return origAlly, '0,0' end
+      return nil
+    end,
+    phaseOf = function(o) return (o == copy or o == ally) and 'K' or nil end,
+    resolve = function() return nil end,
+  }
+  setmetatable(package.loaded['scripts.mp.variants'], { __index = function() return function() end end })
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return nil end, netIdOf = function() return nil end,
+    playerIdOf = function(o) return o == avatar and 3 or nil end })
+  actors.handlers.MP_ActorAuthorityGrant({ cellKey = '0,0', epoch = 5 })
+  local function lastAI()
+    for i = #env.calls.events, 1, -1 do
+      local c = env.calls.events[i]
+      if c.name == 'ActorAI' then return c.body end
+    end
+  end
+  env.calls.events = {}
+  actors.noteCombat(copy, avatar)
+  local b = lastAI()
+  check('a copy fighting its player is reported (it was dropped: no address)', b ~= nil)
+  check('...as the original plus vphase, with the player as foe', b and b.ref == orig and b.vphase == 'K' and b.combat == 3 and b.net == nil,
+    b and (tostring(b.ref and b.ref.id) .. ' ' .. tostring(b.vphase) .. ' ' .. tostring(b.combat)) or 'nil')
+  env.calls.events = {}
+  actors.noteCombat(copy, nil)
+  b = lastAI()
+  check('...and its calm the same way', b and b.ref == orig and b.vphase == 'K' and b.combat == false)
+  env.calls.events = {}
+  actors.noteCombat(ally, copy)
+  b = lastAI()
+  check('a copy fighting another copy names the foe by ITS original', b and b.ref == origAlly and b.vphase == 'K' and b.combat == false and b.foeRef == orig,
+    b and tostring(b.foeRef and b.foeRef.id) or 'nil')
+  env.calls.events = {}
+  actors.noteCombat(shared, avatar)
+  b = lastAI()
+  check('a shared content actor is unchanged: its own ref, no vphase', b and b.ref == shared and b.vphase == nil and b.combat == 3)
+  package.loaded['scripts.mp.variants'] = nil
+  package.loaded['scripts.mp.quests'] = nil
+  package.loaded['scripts.mp.actors'] = nil
+end
+
 print('combat fix: the peer names who landed blows on an actor (avatar, summon, follower) for kill credit')
 do
   fresh()
@@ -8327,7 +8386,7 @@ do
   local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   check('the holder puts a non-player foe\'s address beside combat=false',
     ac:find('body.foeRef = foeAddr.ref', 1, true) ~= nil and ac:find('body.foeNet = foeAddr.net', 1, true) ~= nil
-    and ac:find('not types.Player.objectIsInstance(target)', 1, true) ~= nil)
+    and ac:find('if not target:isValid() or types.Player.objectIsInstance(target) then return nil end', 1, true) ~= nil)
 end
 
 print('combat fix: mind spells on a SHARED actor never take another player\'s fight')

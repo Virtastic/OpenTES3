@@ -41,14 +41,10 @@
 //     be read between two regeneration ticks.
 //   - a level-1 character with +60 health outlasts three level-9 copies for the few seconds
 //     the assertions need; a death is reported in the failure text, not hidden.
-// NOT ASSERTED, AND WHY (bake-9 sweep, OT3-679). The first version read the follower's AI stack
-// on A's screen and wanted a Combat package there, as a shared NPC's puppet gets when its holder
-// says it fights a player (ActorAI combat). It read "active=Follow ... pkg:Follow" (the record's
-// own package on A's local copy) while the peer logged the copy's blows on A's avatar every
-// 1.5 s and A's client drew that very body swinging. The copy does fight; nothing tells A's
-// engine so: actors.lua noteCombat addresses an actor by content file or net id, a variant has
-// neither, and the report is dropped on the peer. That is true of every fork's copies, the
-// victim's included, and is its own ticket; here the AI stack is logged, not asserted.
+// OT3-679 (bake-9 sweep): the follower's AI stack on A's screen read "active=Follow ... pkg:Follow"
+// while the peer logged the copy's blows on A's avatar: actors.lua noteCombat addressed an actor
+// by content file or net id, a variant has neither, and the report was dropped on the peer. It
+// now goes as the original + vphase; step 3 asserts the Combat package on A's screen again.
 // (The "[mp] Follow on peer" / "follow re-issue on peer" lines in that run are the ORIGINALS,
 // content objects 0x1010828 / 0x101082a standing at their posts; the re-issue is OT3-680.)
 // SERVER CONFIG: [phases] forkAllies = true (the default).
@@ -174,9 +170,21 @@ export default async function run(ctx) {
     throw new Error(`${e.message}\n  A's bars now ${JSON.stringify(await ownBars(a))}; the peer's blows by ${rec}: ${blowsBy(rec).length}; last: ${blowsBy(rec).at(-1)}`);
   }
   const barsA1 = await ownBars(a);
-  const onA = await aiProbe(a, rec).catch((e) => `ERR:${e.message}`);
+  // OT3-679: the peer now reports the copy's fight as its original + vphase, and the server relays
+  // it to A's phase: A's copy of the follower holds a (state-only) Combat package, so A's engine
+  // knows it is in a fight (rest refused, battle music).
+  let onA = '';
+  for (const until = Date.now() + 30_000; !/combat/i.test(onA);) {
+    onA = await aiProbe(a, rec).catch((e) => `ERR:${e.message}`);
+    if (/combat/i.test(onA)) break;
+    if (Date.now() > until) {
+      throw new Error(`"${rec}" fights A on the peer (${blowsBy(rec).length} blow(s)) but holds no Combat package on A's screen: ${onA}\n`
+        + `  server: ${JSON.stringify(srvEvents(ctx, 'phase.variant_stale').filter((e) => e.key === sider.refKey).slice(-3))}`);
+    }
+    await ctx.sleep(500);
+  }
   ctx.log(`${rec}'s copy struck an avatar ${blowsBy(rec).length} time(s) on the peer; A's bars ${JSON.stringify(barsA0)} -> ${JSON.stringify(barsA1)}; `
-    + `its body swung ${swingsOf(a, sider.refKey)} time(s) on A's screen; its AI stack there (not asserted, OT3-679): ${onA}`);
+    + `its body swung ${swingsOf(a, sider.refKey)} time(s) on A's screen; its AI stack there: ${onA}`);
 
   // --- 4. the bystander saw three calm townspeople the whole time.
   for (const r of ALL) {

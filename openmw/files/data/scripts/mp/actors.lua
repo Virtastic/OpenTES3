@@ -1348,16 +1348,31 @@ function actors.noteCombat(obj, target)
         -- back and claimed it as ours -- refused by the server, every time a creature engaged.
         if not talkingTo(obj) then return end
     end
-    local body = withAddr({
-        cellKey = cellKey, epoch = actors.epochOf(cellKey) or 0, combat = foeId or false,
-    }, obj)
+    local body = { cellKey = cellKey, epoch = actors.epochOf(cellKey) or 0, combat = foeId or false }
+    -- OT3-679: A FORK'S COPY has no content ref and no net id, so withAddr named nothing and its
+    -- fight never left the peer: on its player's screen the copy (their copy of the original)
+    -- swung with no Combat package, so rest stayed open mid-fight and no battle music played.
+    -- It goes as its original plus `vphase`, as knockoutTick does; the server relays it to that
+    -- phase only, without `vphase`, and says `combat = false` when the copy is retired.
+    local vOrig = variants.originalOf and variants.originalOf(obj) or nil
+    if vOrig then
+        body.ref = vOrig
+        body.vphase = variants.phaseOf(obj)
+    else
+        body = withAddr(body, obj)
+    end
     -- #351: a non-player foe (an NPC against a companion, creature against NPC). `combat` stays
     -- false -- the server's combatOf and the taunt claim are about PLAYER foes -- and the foe's
     -- own address rides beside it, so a client's AI-off puppet can hold a Combat package too and
     -- the engine's battle music (any actor with a combat target near the player) plays.
     if body and foeId == nil and target ~= nil then
         local okF, foeAddr = pcall(function()
-            if target:isValid() and not types.Player.objectIsInstance(target) then return actorAddr(target) end
+            if not target:isValid() or types.Player.objectIsInstance(target) then return nil end
+            -- OT3-679: a copy fighting another copy (a fork's ally): named by its original, which
+            -- is the object the phase's viewers hold for it.
+            local fo = variants.originalOf and variants.originalOf(target) or nil
+            if fo then return { ref = fo } end
+            return actorAddr(target)
         end)
         if okF and foeAddr then
             body.foeRef = foeAddr.ref

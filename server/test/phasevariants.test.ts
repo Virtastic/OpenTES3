@@ -336,3 +336,67 @@ test('wired: no variant anywhere = the peer\'s cell state is byte-identical with
   const two = JSON.stringify((await resync()).state);
   assert.equal(two, one, 'request + retire leaves no trace');
 });
+
+// OT3-679: the holder reports a copy's fight as ActorAI with the original's ref + vphase (actors.lua
+// noteCombat). Its phase sees it (a Combat package on their copy: rest refused, battle music), and
+// when the copy is retired the server says combat=false to whoever was shown the fight: at once if
+// they still hear the cell, else after their next cell state of it.
+test('OT3-679 wired: a copy\'s fight reaches its phase only; a retire calms it now, or on the next entry', async (t) => {
+  const { server, peer, epoch, join } = await world(t);
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  server.phaseFacts.set(a.charId, CELL, 'c:43:0', { t: 'enabled' });
+  await settle();
+  const K = server.phases.keyOf(a.charId, CELL)!;
+  assert.deepEqual(server.world.requestVariant(CELL, ORIG, K, { combat: a.id }), { ok: true });
+  await settle();
+
+  const fight = () => peer.sendEvent('ActorAI', { ref: R(50), cellKey: CELL, epoch, vphase: K, combat: a.id });
+  const calmOf = (c: TestClient) => evs(c, 'ActorAI').filter((e) => e['combat'] === false);
+  a.c.inbox.events.length = 0; b.c.inbox.events.length = 0;
+  fight();
+  await a.c.waitUntil(() => evs(a.c, 'ActorAI').some((e) => e['combat'] === a.id), 'A sees the copy fight');
+  await settle();
+  assert.equal('vphase' in evs(a.c, 'ActorAI')[0]!, false, 'without the variant\'s name');
+  assert.equal(evs(b.c, 'ActorAI').length, 0, 'B (base) never hears the copy\'s fight');
+
+  // 1. retired while A stands there: calm at once, to A only.
+  a.c.inbox.events.length = 0; b.c.inbox.events.length = 0;
+  assert.equal(server.world.retireVariant(CELL, ORIG, K, 'test'), true);
+  await a.c.waitUntil(() => calmOf(a.c).length === 1, 'A is told the original is calm');
+  const calm = calmOf(a.c)[0]!;
+  assert.deepEqual(calm['ref'], { __refnum: { index: 50, contentFile: 0 } });
+  assert.equal(calm['cellKey'], CELL);
+  await settle();
+  assert.equal(evs(b.c, 'ActorAI').length, 0, 'B was never shown the fight: nothing to calm');
+
+  // 2. a fight A walks away from: the calm waits for A's next cell state of the cell.
+  assert.deepEqual(server.world.requestVariant(CELL, ORIG, K, { combat: a.id }), { ok: true });
+  await settle();
+  fight();
+  await a.c.waitUntil(() => evs(a.c, 'ActorAI').some((e) => e['combat'] === a.id), 'the second fight');
+  a.c.sendCellChange('20,20', 20 * 8192 + 4096, 20 * 8192 + 4096, 0);
+  await a.c.waitUntil(() => server.roster.inWorld().some((p) => p.id === a.id && p.cellKey === '20,20'), 'A far away');
+  a.c.inbox.events.length = 0;
+  server.world.retireVariant(CELL, ORIG, K, 'test'); // (or the sweep already did: phase_empty)
+  await settle(300);
+  assert.equal(calmOf(a.c).length, 0, 'not to a client that has no copy loaded');
+  a.c.sendCellChange(CELL, 4096, 4096, 0);
+  await a.c.waitUntil(() => calmOf(a.c).length === 1, 'calm on the way back in');
+  const order = a.c.inbox.events.map((e) => e.name);
+  assert.ok(order.indexOf('WorldCellState') < order.indexOf('ActorAI'), 'after the cell state, never before it');
+  await settle();
+  assert.equal(calmOf(a.c).length, 1, 'once');
+
+  // 3. a calm (combat=false) from the holder ends it: nothing owed after a retire.
+  assert.deepEqual(server.world.requestVariant(CELL, ORIG, K, { combat: a.id }), { ok: true });
+  await settle();
+  a.c.inbox.events.length = 0;
+  fight();
+  await a.c.waitUntil(() => evs(a.c, 'ActorAI').some((e) => e['combat'] === a.id), 'the third fight');
+  peer.sendEvent('ActorAI', { ref: R(50), cellKey: CELL, epoch, vphase: K, combat: false });
+  await a.c.waitUntil(() => calmOf(a.c).length === 1, 'the holder\'s own calm is relayed');
+  server.world.retireVariant(CELL, ORIG, K, 'test');
+  await settle(300);
+  assert.equal(calmOf(a.c).length, 1, 'no second calm: the copy was not fighting when it went');
+});

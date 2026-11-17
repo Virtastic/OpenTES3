@@ -1629,6 +1629,7 @@ export class WorldState {
     for (const v of this.variants.inCell(cellKey)) {
       if (v.kind === 'rest' && !want.has(`${v.refKey}|${v.phase}`)) {
         this.variants.retire(cellKey, v.refKey, v.phase);
+        this.calmVariantFight(cellKey, v); // OT3-679
         log('info', 'phase.variant_retire', { cellKey, key: v.refKey, phase: v.phase, why: 'relocation_gone', state: v.state });
       }
     }
@@ -1709,6 +1710,7 @@ export class WorldState {
       }
       case 'ActorAI': // never the original's combatOf / handoff bookkeeping
         this.relayActor(cellKey, player.id, name, out, ref.key);
+        if (body.has('combat')) this.noteVariantFight(cellKey, ref.key, vphase, body);
         return true;
       default: return false;
     }
@@ -1801,7 +1803,64 @@ export class WorldState {
     log('info', 'phase.variant_retire', { cellKey, key: refKey, phase, why, state: v.state });
     this.resendPeerCell(cellKey);
     this.ghosts.releaseRef(cellKey, refKey, phase); // OT3-274
+    this.calmVariantFight(cellKey, v); // OT3-679
     return true;
+  }
+
+  // OT3-679: A FORK'S FIGHT ON ITS PLAYERS' SCREENS. The holder reports a copy's fight as ActorAI
+  // (the original's ref + vphase) and its phase's viewers stack a state-only Combat package on
+  // their copy of the original (actors.lua MP_ActorAI): rest is refused and the battle music
+  // plays, as for a shared NPC. Only an explicit `combat = false` removes that package, and a
+  // retired copy reports nothing more (a late report is phase.variant_stale). So the server
+  // remembers who was shown the fight and, when the copy is retired (its phase left the cell,
+  // staff, an escort's end), tells each of them the original is calm: now if they still hear
+  // the cell, else on their next WorldCellState of it. A relog starts a fresh engine: nothing owed.
+  private readonly calmOwed = new WeakMap<Player, Set<string>>(); // cellKey \0 refKey
+  private noteVariantFight(cellKey: string, refKey: string, phase: string, body: LTable): void {
+    const v = this.variants.get(cellKey, refKey, phase);
+    if (!v) return;
+    const fighting = finite(body.get('combat')) !== undefined || body.get('foeRef') !== undefined || body.get('foeNet') !== undefined;
+    v.fighting = fighting;
+    if (!fighting) { delete v.fightSeenBy; return; }
+    const seen = new Set(v.fightSeenBy ?? []);
+    for (const p of this.roster.inWorld()) {
+      if (p.system === true || !this.hears(p, cellKey) || (this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE) !== phase) continue;
+      seen.add(p.id);
+      this.calmOwed.get(p)?.delete(`${cellKey}\0${refKey}`); // shown fighting again: the live fight wins
+    }
+    v.fightSeenBy = [...seen].slice(-32);
+  }
+  private calmVariantFight(cellKey: string, v: { refKey: string; fighting?: boolean; fightSeenBy?: number[] }): void {
+    if (v.fighting !== true || !v.fightSeenBy?.length) return;
+    const ref = parseRefKey(v.refKey);
+    if (!ref) return;
+    const body = { ...objRefToJs(ref), cellKey, combat: false };
+    let now = 0, owed = 0;
+    for (const id of v.fightSeenBy) {
+      const p = this.roster.get(id);
+      if (!p || p.system === true || !p.inWorld) continue;
+      if (this.hears(p, cellKey)) { p.peer.sendEvent('ActorAI', body); now++; continue; }
+      let set = this.calmOwed.get(p);
+      if (!set) this.calmOwed.set(p, (set = new Set()));
+      if (set.size < 64) { set.add(`${cellKey}\0${v.refKey}`); owed++; }
+    }
+    log('info', 'phase.variant_calm', { cellKey, key: v.refKey, now, owed });
+  }
+  /** OT3-679: after a human's WorldCellState of `cellKey`, the calm owed for a copy retired while
+   *  they were away -- unless a copy of that ref in their phase is fighting now. */
+  private payCalm(p: Player, cellKey: string): void {
+    const set = this.calmOwed.get(p);
+    if (!set || set.size === 0) return;
+    const phase = this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE;
+    for (const k of [...set]) {
+      const at = k.indexOf('\0');
+      if (k.slice(0, at) !== cellKey) continue;
+      set.delete(k);
+      const refKey = k.slice(at + 1);
+      if (this.variants.get(cellKey, refKey, phase)?.fighting === true) continue;
+      const ref = parseRefKey(refKey);
+      if (ref) p.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, combat: false });
+    }
   }
 
   /** Retires every variant whose phase has nobody in or beside its cell. Cheap when there are
@@ -5262,7 +5321,7 @@ export class WorldState {
       if (player.system) this.withPeerView(cellKey, body); // OT3-206 phases, OT3-268 variants
       player.peer.sendEvent('WorldCellState', player.system ? body : withoutPrivateSpawns(body, doc, viewer));
       if (player.system) this.notePeerPhases(player, cellKey, body); // OT3-267
-      else this.scriptFx.replay(player, cellKey); // OT3-307: the gate as it stands on the peer
+      else { this.scriptFx.replay(player, cellKey); this.payCalm(player, cellKey); } // OT3-307; OT3-679
     }
   }
 

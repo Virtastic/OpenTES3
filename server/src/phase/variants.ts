@@ -87,6 +87,12 @@ export interface Variant {
   blow?: boolean;
   /** OT3-540: with `blow`, the replay commits the assault crime ([phases] forkAssaultCrime). */
   crime?: boolean;
+  /** OT3-679: the holder last reported the copy fighting (ActorAI with a combat target), and the
+   *  humans (player ids) its fight was relayed to. Each of them holds a mirrored Combat package
+   *  on their copy of the original, which only an explicit `combat = false` removes: a retire
+   *  sends that (worldstate.ts calmVariantFight). */
+  fighting?: boolean;
+  fightSeenBy?: number[];
 }
 
 export type VariantRefusal = 'not_content_ref' | 'bad_phase' | 'cell_full' | 'full';
