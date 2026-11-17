@@ -251,6 +251,14 @@ user to sign up require invite code".
 the next engine bake; the server change ships with the next peer build. Operator steps on the live
 config: `[login] requireInvite = true` and, when wanted, `[content] serveToInvited = true`.
 
+- **UAT server (maintainer, 2026-11-17):** play.opentes3.com is a UAT server for the maintainer's
+  own testing. It requires the invite code (`[login] requireInvite = true`) AND serves the hosted
+  files to invited accounts (`[content] serveToInvited = true`), so a tester signing in from a new
+  account or device never uploads the game files. Both are set in the live config and in
+  `deploy/config.playtest.example.toml`; a deploy reads the live config and never rewrites it.
+  The public site's "you need your own Morrowind" copy states the ownership requirement; on this
+  server the invite is the gate.
+
 ## OT3-640 A merchant's fixed stock in a shared world (2026-11-16, delegated)
 
 **Decision.** A merchant's own first-seen stock that is not a restocking entry comes back on a
