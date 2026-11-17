@@ -6,8 +6,15 @@
 // forks a private copy for B (escort.ts), any other NPC refuses OUT LOUD (ScriptOrderRefused
 // follower_owned, mirrored as scriptOrderRefused; a server line in B's chat) and B's client
 // takes its local package back off. A's escort is untouched either way.
+// OT3-749: since OT3-739 a phase-relevant NPC is forked for the FIRST recruiter too (server
+// actor.follow_claim by:"fork"): A's guide is A's private copy and the shared original stays at
+// its post, escorting nobody. B then talks to that original, and holding it for the talk is right
+// (A's own talk got the same hold); the no-park checks are for the case where A's escort IS the
+// shared original. Forked, the checks become: any hold B's talk made is on the original (no
+// vphase), never on A's copy, and A's copy still walks.
 import assert from 'node:assert/strict';
 import { pickUntil } from './_probe.mjs';
+import { srvEvents } from './_phase.mjs';
 
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 const probeOf = async (c) => JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'));
@@ -41,6 +48,8 @@ export default async function run(ctx) {
   await startEscort(a, 'A');
   await a.cmd('dlg:release');
   await ctx.sleep(3_000);
+  const aForked = srvEvents(ctx, 'actor.follow_claim', 1e9).some((e) => e.from === a.name && e.by === 'fork');
+  ctx.log(`A's claim on "${rec}": ${aForked ? 'forked (A\'s guide is A\'s private copy, OT3-739)' : 'the shared original'}`);
 
   // B walks up and asks the same NPC.
   const now = (await probeOf(b))[rec] || start;
@@ -115,8 +124,14 @@ export default async function run(ctx) {
     const qb = (await probeOf(b))[rec];
     assert.ok(qb, `"${rec}" vanished from B's screen with neither a copy nor a refusal`);
   }
-  assert.equal(newHolds.length, 0, `B's talk parked "${rec}" on the server while it escorted A: ${newHolds.join(' | ')}`);
-  assert.equal(peerParks, 0, `the peer parked "${rec}" (dialogue hold ON) while it escorted A and B talked to it`);
+  if (aForked) {
+    // The original B talked to escorts nobody: a hold on it is the normal talk. A's copy is never held.
+    const onCopy = newHolds.filter((l) => { try { return JSON.parse(l.slice(l.indexOf('{'))).vphase; } catch { return false; } });
+    assert.equal(onCopy.length, 0, `B's talk held A's private copy of "${rec}" on the server: ${onCopy.join(' | ')}`);
+  } else {
+    assert.equal(newHolds.length, 0, `B's talk parked "${rec}" on the server while it escorted A: ${newHolds.join(' | ')}`);
+    assert.equal(peerParks, 0, `the peer parked "${rec}" (dialogue hold ON) while it escorted A and B talked to it`);
+  }
   assert.ok(peerGain > 40 || screenGain > 40, `"${rec}" did not walk toward A's destination while B talked to it (peer ${Math.round(peerGain)} u, A's screen ${Math.round(screenGain)} u) although A kept up with it`);
-  ctx.log(`ok: B's escort of "${rec}" was ${refused ? 'refused out loud' : 'given a private copy'}, and A's escort kept walking`);
+  ctx.log(`ok: B's escort of "${rec}" was ${refused ? 'refused out loud' : 'given a private copy'}, and A's ${aForked ? 'private copy' : 'escort'} kept walking`);
 }
