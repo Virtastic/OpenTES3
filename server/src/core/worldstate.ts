@@ -10,6 +10,7 @@
 import { lToJs, lserNodeCount, str, finite, type LTable, type LValue, type JsLike } from '../proto/lser';
 import { parseObjRef, objRefToJs, netRefKey, parseRefKey, contentRefKey, type ObjRef } from '../proto/ref';
 import { GOLD_PEAK_MS, INPUT_DRIVING_MS, type Player, type Roster } from './players';
+import { noteUnpaidFee, purseRose, unpaidFee } from './feepair';
 import { cellsVisible, lodStride, parseExterior, MAX_ABS_COORD, type InterestSettings, loadedCells, isChargenCell } from './movement';
 import { MONTH_DAYS } from './worldtime';
 import { cellsAround, CellTraffic, CORPSE_RESPAWN_HOURS, DEFAULT_RESPAWN_RULES, respawnDelayHours, type RespawnRules } from './respawnpace';
@@ -4750,8 +4751,25 @@ export class WorldState {
     // OT3-379: a PURCHASE (the rise matched by this player's BarterDone paying at least as
     // much) is never one, whatever the starting purse: Seyda Neen's outdoor NPCs start at 0,
     // and the old |delta| > goldOrigin flagged every honest purchase from them.
-    const anomaly = goldDelta < 0 ? -goldDelta > before
-      : goldDelta > paidIn && cont.goldOrigin !== undefined && goldDelta > cont.goldOrigin;
+    // OT3-668: a SERVICE FEE (a travel fare, training, a spell, a repair) is such a rise, and
+    // every travel NPC starts at 0, so every honest trip was noted. A fee is now held to the
+    // pack (feepair.ts): excused once the server sees the payer's gold fall by as much within
+    // FEE_PAIR_MS, in either order; noted at once only when it is more than any gold the server
+    // has seen in the pack (no pack doc = none seen: nothing backs the payment); otherwise
+    // noted when the window passes unpaid (the next declaration or purse op).
+    let anomaly = goldDelta < 0 && -goldDelta > before;
+    if (!player.system) {
+      const late = unpaidFee(player);
+      if (late) noteUnpaidFee((a, k) => this.moderationNote?.(a, k), player, late);
+    }
+    if (goldDelta > 0 && !player.system) {
+      const paid = Math.min(goldDelta, paidIn);
+      const gated = goldDelta > paidIn && cont.goldOrigin !== undefined && goldDelta > cont.goldOrigin;
+      const fee = gated ? goldDelta - paid : 0;
+      const seen = Math.max(this.heldCount?.(player, GOLD) ?? 0, peak);
+      if (fee > seen) anomaly = true;
+      else purseRose(player, paid, fee, { cellKey, goldDelta, ...(cont.goldOrigin !== undefined ? { goldOrigin: cont.goldOrigin } : {}) });
+    }
     if (anomaly) {
       this.moderationNote?.(player.accountKey, 'merchant_gold_delta');
       log('warn', 'world.merchant_gold_anomaly', { by: player.name, account: player.accountKey, goldDelta, goldOrigin: cont.goldOrigin, cellKey });

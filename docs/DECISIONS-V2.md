@@ -419,3 +419,29 @@ edition, so a mixed load order stays refused under `sizes`/`hashes` (OT3-492). E
 sell (Spanish, Italian, Polish, Russian, Czech, the 2002 disc) stay unaccepted until a genuine copy
 or a public manifest gives their hashes (docs/DATA-RELEASE.md "Collected hashes").
 
+## OT3-668 A service fee is held to the payer's pack (2026-11-17, delegated)
+
+**Problem.** A purse RISE no BarterDone paid for, beyond the merchant's starting purse, was noted as
+a `merchant_gold_delta` anomaly. A service fee (travel fare, training, spell, repair) is exactly
+that, and every travel NPC in Morrowind.esm starts with 0 barter gold, so every honest strider,
+boat or guild guide trip added a note to the traveller's account.
+
+**Decision (option b of the ticket).** The fee is excused when the server sees the payer's own
+pack gold fall by at least as much within **30 s** (`FEE_PAIR_MS`, `server/src/core/feepair.ts`),
+in either order: the purse op leaves at the window's close, the declaration showing the payment on
+the 2 s inventory beat. It is noted:
+- at once, when the fee is more than any gold the server has seen in the pack (held now, or the
+  OT3-539 peak; no pack doc = none seen);
+- otherwise once the 30 s have passed unpaid: at the payer's next declaration, next purse op, or
+  the 5 s server sweep of players in the world.
+
+A purchase (the part a BarterDone explains) soaks up its own fall too, so a purchase's fall cannot
+excuse a later fake fee. Falls and fees are paired by amount, not by merchant.
+
+**Rejected.** (a) excusing a fee up to the gold the pack holds: a modified client could raise a
+purse unnoted by up to its own gold, again on every op; (c) a fixed fee floor: either too low for a
+long boat trip or a costly trainer, or high enough to hide real abuse.
+
+**Known gaps.** A pack fall that went somewhere else (gold dropped or put in a chest) inside the
+window can pay for a fee. A payer who disconnects inside the window is not noted (they are no
+longer swept). It is a moderation note either way: nothing is refused, as before.

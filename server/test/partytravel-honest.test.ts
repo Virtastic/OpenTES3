@@ -22,10 +22,10 @@
 //   - a member's yes: the server takes the fare (TradeApply), sends PartyFollowGo, and the member's
 //     client teleports (a Lua teleport: one report, the new cell and the leader's spot).
 // Every step must be accepted: no Refused event, nothing new in the account's refusal list (which
-// also holds what the observe-mode checks would have refused), no warning in the log. ONE KNOWN
-// EXCEPTION, filtered by name: every travel NPC in Morrowind.esm starts with 0 barter gold, so the
-// accepted fare is also noted as world.merchant_gold_anomaly (a staff note, nothing refused):
-// OT3-668.
+// also holds what the observe-mode checks would have refused), no warning in the log. Every
+// travel NPC in Morrowind.esm starts with 0 barter gold, so the fare is a purse rise beyond the
+// starting purse that no BarterDone paid for: it is excused because the pack's declared gold fell
+// by as much (OT3-668, feepair.ts), and noted on the moderation ledger otherwise.
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer } from '../src/server';
@@ -94,7 +94,6 @@ async function boot(t: TestContext, from: Spot) {
   // From here on nothing may be refused, held back, or warned about.
   const warned: string[] = [];
   t.after(onLog((e) => {
-    if (e.event === 'world.merchant_gold_anomaly') return; // OT3-668 (see the header)
     if (e.level === 'warn' || e.level === 'error') warned.push(JSON.stringify(e));
   }));
   const refused0 = new Map([lead, mate, idle].map((w) => [w.acct, refusals.recent(w.acct).length]));
@@ -135,6 +134,9 @@ async function leaderTravels(lead: Who, from: Spot, to: Spot, order: 'jump-first
   const paid = (await lead.c.waitEvent('ContainerOpResult', (v) => (v as { opId: number }).opId === opId)).value as { ok: boolean; reason?: string };
   assert.deepEqual([paid.ok, paid.reason], [true, undefined], 'the fare reached the travel NPC\'s purse');
   await lead.c.waitUntil(() => lead.me().cellKey === to.cellKey, 'the leader\'s cell change was accepted');
+  // OT3-668: the fare is paired with the pack's fall, so nothing is owed (and nothing is noted
+  // when its window passes).
+  await lead.c.waitUntil(() => lead.me().feeOwed === undefined, 'the fare was paired with the pack\'s fall');
   const pose = lead.me().pose!;
   assert.deepEqual([pose.x, pose.y, pose.z], [to.x, to.y, to.z], 'the leader stands where the trip ended');
 }

@@ -83,6 +83,7 @@ import { Schedule } from './core/schedule';
 import type { JsLike } from './proto/lser';
 import { WorldM7 } from './core/m7';
 import { Roster, type Player } from './core/players';
+import { noteUnpaidFee, unpaidFee } from './core/feepair';
 import { ContentGate, EngineGate } from './core/manifest';
 import type { ChatContext } from './core/chat';
 import { Moderation, reportView } from './core/moderation';
@@ -1134,7 +1135,15 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   castCheck.isPower = (id) => contentTable.spellType(id) === 5;
   progressCheck.mode = config.limits.progressCheck; // OT3-384, observe only
   progressCheck.spellMode = config.limits.spellCheck; // OT3-383, observe only
-  const itemSourceTick = setInterval(() => itemSources.sweep(), 5_000);
+  const itemSourceTick = setInterval(() => {
+    itemSources.sweep();
+    // OT3-668: a service fee the pack was never seen to pay, noted once its window has passed,
+    // also for a player who declares nothing more (feepair.ts).
+    for (const p of roster.inWorld()) {
+      const late = p.system ? undefined : unpaidFee(p);
+      if (late) noteUnpaidFee((a, k) => moderation.noteAnomaly(a, k), p, late);
+    }
+  }, 5_000);
   (itemSourceTick as { unref?: () => void }).unref?.();
   // OT3-379: money supply, wealth spread and merchant purses, one slice of saved rows per tick.
   const econStats = new EconStats({ source: sqliteEconSource(join(sharedDir, 'players.db'), join(opts.dataDir, 'world', 'world.db')) });

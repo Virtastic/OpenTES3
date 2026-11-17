@@ -209,6 +209,10 @@ export interface Player {
   // OT3-539: the most gold the server last saw in the pack before a snapshot lowered it, and
   // when (playerstate.ts handleInventory). Bounds what a BarterDone may claim it paid in.
   goldPeak?: { n: number; at: number };
+  // OT3-668 (feepair.ts): falls of the pack's gold no purse rise has used yet, and purse rises
+  // the pack has not yet been seen to pay for (a service fee is excused once it is).
+  goldCredit?: { n: number; at: number };
+  feeOwed?: import('./feepair').FeeOwed;
   goldOpWindow?: { at: number; n: number }; // OT3-174: the last exterior spot they left, for "nearest shrine"
   // When the level last stepped up: one step per window (playerstate.ts handleLevel).
   levelStepAt?: number;

@@ -9,6 +9,7 @@ import { CombatLinger } from './combatlinger';
 import { tbl, finite, type LValue, type LTable, type JsLike } from '../proto/lser';
 import type { Player, Roster } from './players';
 import { GOLD_PEAK_MS, INPUT_DRIVING_MS } from './players';
+import { noteUnpaidFee, packGoldFell, unpaidFee } from './feepair';
 import type { PlayerStore, PlayerAppearanceDoc, PlayerDoc, DynamicStatDoc, ItemStateDoc } from '../persist/playerstore';
 import { cellsVisible } from './movement';
 import { parseObjRef } from '../proto/ref';
@@ -1639,7 +1640,9 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
     const now = Date.now();
     const recent = player.goldPeak && now - player.goldPeak.at <= GOLD_PEAK_MS ? player.goldPeak.n : 0;
     player.goldPeak = { n: Math.max(goldBefore, recent), at: now };
+    packGoldFell(player, goldBefore - goldAfter, now); // OT3-668: pays a service fee the purse took
   }
+  { const late = unpaidFee(player); if (late) noteUnpaidFee((a, k) => ctx.noteAnomaly?.(a, k), player, late); } // OT3-668
   // PER-ITEM STATE, carried alongside rather than folded into the counts. `out` keeps its exact
   // shape because the client's restore grants the SHORTFALL between it and countOf(); changing
   // how entries aggregate would make that subtraction duplicate or destroy real items. States
