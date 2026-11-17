@@ -31,6 +31,8 @@ export interface QuestLootDeps<P> {
   metric(result: 'granted' | 'owed' | 'offline'): void;
   schedule(fn: () => void, ms: number): void;
   now(): number;
+  /** OT3-758: take a private kill's body off its members' screens (the loot was just paid). */
+  hideBody?(charIds: string[], cellKey: string, refKey: string): void;
 }
 
 export class QuestLoot<P> {
@@ -80,6 +82,13 @@ export class QuestLoot<P> {
     const pay = (): void => { for (const c of new Set(charIds)) this.settle(c); };
     if (wait === 0) pay();
     else this.d.schedule(pay, wait);
+    // OT3-758: a private fight's corpse is nobody's to loot (the copy is gone, the original stands
+    // for everyone else: a take is refused absent_in_phase), and its quest loot is in the pack
+    // now. Left lying (OT3-269 keeps a fork's corpse until the next load of the cell) it invited
+    // a take the server refused with "That is not here in the story you are in"; gone at once (a
+    // take in the first seconds after the kill met the refusal too: OT3-758's acceptance), it
+    // reads as vanilla's looted body cleared away.
+    if (how === 'fork') this.d.hideBody?.([...new Set(charIds)].filter(Boolean), cellKey, refKey);
   }
 
   /** Pay what is due to this character, if they are in the world. Called when a grace runs out

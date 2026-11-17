@@ -24,7 +24,7 @@
 //   2. A kills him there (hitn: relay hook); the body is dead on A's screen.
 //   3. The ring is A's: Brallion is a story actor, the kill was A's private fork, and the server
 //      pays its quest loot at once (quest.corpse_loot; OT3-756): exactly one in the pack, still
-//      one 12 s later, never an unexplained item.
+//      one 12 s later, never an unexplained item; the corpse then leaves A's screen (OT3-758).
 //   4. A is placed in Stacey's room (mwscript PositionCell), talks to her by the real dialogue
 //      handlers, asks "brallion's ring": INFO 139727119662819232 answers and the journal reads
 //      120; A still holds the ring.
@@ -36,7 +36,7 @@
 //     after the kill so a guard's arrest does not take the conversation).
 // RETAIL DATA + managed sim peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
-import { BOOT, RETAIL, deadExpr, hitUntil, waitSrv } from './_phase.mjs';
+import { BOOT, RETAIL, deadExpr, goneExpr, hitUntil, waitSrv } from './_phase.mjs';
 import { STEP, LONG, cellOf, countOf, countUntil, docByGlobal, hasExpr, pick, srv, toughen, waitInCell } from './_journey.mjs';
 import { goodbye, pickTopic, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 
@@ -65,8 +65,19 @@ export default async function run(ctx) {
   const n = await hitUntil(ctx, a, BRALLION, deadExpr(BRALLION), { dmg: 40, budgetMs: 180_000 });
   assert.ok(n >= 0, `${BRALLION} never died on A's screen from A's blows (hitn: hook)`);
   ctx.log(`A killed ${BRALLION} in ${n} blow(s)`);
+  // OT3-758 acceptance: a take from the body within 2 s of the kill meets no phase refusal (the
+  // private corpse leaves A's screen as the loot is paid; the loot: hook finds no body).
+  const refused = () => a.logMatches(/\[mp\] container op rejected/);
+  const refused0 = refused().length;
+  await ctx.sleep(1_000);
+  await a.eval('window.omw.state.lootTest = ""; 1');
+  await a.cmd(`loot:${BRALLION}:${RING}`);
+  await a.waitFor('String(window.omw.state.lootTest||"").length > 0', STEP, 'the loot: hook never answered');
+  const early = String(await a.eval('window.omw.state.lootTest'));
+  ctx.log(`a take 1 s after the kill: loot: answered "${early}"`);
   await a.cmd('bounty:0'); // the murder's bounty: a guard's arrest would take the conversation
   await ctx.sleep(3_000);
+  assert.equal(refused().length, refused0, `a take right after the kill was refused: ${refused().slice(-2).join(' | ')}`);
 
   // --- 3. the ring. OT3-756: Brallion is a story actor, so A's blows forked him into A's private
   // copy and the kill wrote A's `dead` fact; the original stands on for everyone else and the
@@ -78,6 +89,11 @@ export default async function run(ctx) {
   const paid = await waitSrv(ctx, 'quest.corpse_loot', (l) => l.find((e) => e.name === a.name && String(e.item).toLowerCase() === RING), STEP,
     `the server did not pay A ${RING} for the private kill (no quest.corpse_loot line)`);
   ctx.log(`quest loot paid: ${JSON.stringify(paid)}`);
+  // OT3-758: the body is not A's to loot (not in A's phase) and what it carried for the story is
+  // paid, so it leaves A's screen at once, instead of lying there for the next cell load and refusing a take with "That is not here in the story you are in".
+  await waitSrv(ctx, 'phase.private_corpse_hidden', (l) => l.find((e) => (e.viewers ?? []).includes(a.name)), STEP,
+    `the server never took the private corpse off A's screen (no phase.private_corpse_hidden)`);
+  await a.waitFor(goneExpr(BRALLION), 15_000, `${BRALLION}'s private corpse still lies on A's screen after the loot was paid`);
   assert.equal(await countUntil(ctx, a, RING, (c) => c === 1, 15_000), 1, 'the ring is not in A\'s pack');
   await ctx.sleep(12_000);
   assert.equal(await countOf(a, RING), 1, 'the paid ring was taken back or doubled');

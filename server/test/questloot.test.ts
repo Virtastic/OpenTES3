@@ -10,6 +10,7 @@ function harness() {
   const docs = new Map<string, QuestLootDoc>();
   const online = new Set<string>();
   const given: [string, string][] = [];
+  const hidden: [string[], string, string][] = [];
   const timers: { fn: () => void; at: number }[] = [];
   let now = 1_000;
   const ql = new QuestLoot<string>({
@@ -23,12 +24,13 @@ function harness() {
     metric: () => {},
     schedule: (fn, ms) => { timers.push({ fn, at: now + ms }); },
     now: () => now,
+    hideBody: (chars, cell, ref) => { hidden.push([chars, cell, ref]); },
   });
   const advance = (ms: number) => {
     now += ms;
     for (const t of timers.splice(0).filter((x) => { if (x.at <= now) return true; timers.push(x); return false; })) t.fn();
   };
-  return { ql, docs, online, given, advance };
+  return { ql, docs, online, given, hidden, advance };
 }
 
 test('a private (forked) kill pays its members at once, once (OT3-338)', () => {
@@ -91,4 +93,22 @@ test('an actor that carries no quest item owes nothing', () => {
   h.ql.onDead(['A'], 'c', 'r', 'mudcrab', 'fork');
   assert.equal(h.given.length, 0);
   assert.equal(h.docs.get('A'), undefined);
+});
+
+test('OT3-758: a private kill\'s body leaves its members\' screens as its quest loot is paid', () => {
+  const h = harness();
+  h.online.add('A'); h.online.add('B');
+  h.ql.onDead(['A', 'B', 'A'], '17,4', 'c:359946:1', 'brallion', 'fork');
+  assert.deepEqual(h.given, [['A', 'exquisite_ring_brallion'], ['B', 'exquisite_ring_brallion']], 'paid first');
+  assert.equal(h.hidden.length, 1, 'one hide for the fork');
+  assert.deepEqual(h.hidden[0], [['A', 'B'], '17,4', 'c:359946:1'], 'every member, once each, that body');
+});
+
+test('OT3-758: a shared body stays lootable, and a body with no quest loot keeps OT3-269\'s lying corpse', () => {
+  const h = harness();
+  h.online.add('A'); h.online.add('B');
+  h.ql.onDead(['A', 'B'], 'c', 'vemyn', 'dagoth vemyn', 'shared');
+  h.advance(180_000);
+  h.ql.onDead(['A'], 'c', 'rat1', 'rat', 'fork');
+  assert.equal(h.hidden.length, 0);
 });

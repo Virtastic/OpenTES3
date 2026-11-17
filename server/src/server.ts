@@ -3025,6 +3025,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     metric: (result) => metrics.questCorpseLoot.inc({ result }),
     schedule: (fn, ms) => { setTimeout(fn, ms).unref(); },
     now: () => Date.now(),
+    hideBody: (charIds, cellKey, refKey) => { void world.hideCorpseFor(charIds, cellKey, refKey); }, // OT3-758
   });
   const forks = new PhaseForks({
     player: (id) => roster.get(id),

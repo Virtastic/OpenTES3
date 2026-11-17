@@ -1235,6 +1235,24 @@ export class WorldState {
     });
   }
 
+  /** OT3-758: a private fight's corpse leaves the screens of the characters whose `dead` fact it
+   *  is, now (factDelta sends nothing for forked -> dead: OT3-269 leaves the body lying until the
+   *  next load of the cell). Called when the server has paid its quest loot: the body is not in
+   *  their phase, so a take from it is refused, and what it carried for the story is in the pack.
+   *  The events are the ones a `dead` fact on a standing actor gets (ObjectEnabled false). */
+  hideCorpseFor(charIds: string[], cellKey: string, refKey: string): Promise<void> {
+    const chars = new Set(charIds);
+    return this.inCellQueue(cellKey, async () => {
+      const viewers = this.roster.inWorld().filter((p) => p.system !== true && cellsVisible(p.cellKey, cellKey)
+        && chars.has(this.viewerOf(p, cellKey) ?? ''));
+      if (viewers.length === 0) return;
+      const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey)) ?? emptyCellDoc();
+      const out = this.refDeltaEvents(doc, cellKey, refKey, undefined, { t: 'dead' });
+      for (const p of viewers) for (const [name, body] of out) p.peer.sendEvent(name, body);
+      log('info', 'phase.private_corpse_hidden', { cellKey, refKey, viewers: viewers.map((p) => p.name) });
+    });
+  }
+
   /** The live events (name, body) that move a screen from fact `before` to `after` for one ref. */
   private refDeltaEvents(doc: CellDoc, cellKey: string, refKey: string, before: Fact | undefined, after: Fact | undefined): [string, JsLike][] {
     const ref = parseRefKey(refKey);
