@@ -376,3 +376,20 @@ Facility Cavern's `enable_teleport` activator.
 `types.Player.isLevitationEnabled` binding; the `worldflags:` test hook; and scenario s700.
 Revisit if content without Tribunal is supported, or if a mod sets a flag once and relies on the
 save keeping it: then the flags belong in the character record (vanilla saves them as TELE/LEVT).
+## OT3-663 Levelled roll level in the cells around a player (2026-11-17, delegated)
+
+**Decision.** A levelled list (creature or item) rolls at, in order: the **lowest** level among the
+avatars in its own cell (OT3-97, OT3-598, unchanged); else the **lowest** level among the avatars
+in the 3x3 of exterior cells around it (the ring whose load rolled it); else the nearest avatar
+anywhere; else the peer's dummy (level 1, now logged as such). Avatars are read from the peer's
+avatar registry, so a body moved into a cell the peer has not inserted yet counts.
+
+**Why.** OT3-419 said "nearest avatar solo, the party anchor for parties" and the release table
+(row 7) and OT3-97 say "lowest present". Most lists roll as a NEIGHBOUR of the player's cell, where
+"present" was empty and "nearest" was whoever the peer's actor list held: another player three
+cells away, the dummy's level 1, or for a group the member who happened to be nearer. The lowest in
+the ring extends the release rule to the cells a player's arrival loads, so a newcomer next to a
+veteran meets newcomer spawns and a level-30 player arriving alone meets their own level.
+
+**Implies.** Engine C++ (`mwmechanics/actors.cpp` nearestAvatarLevel, `mwmp/puppets` avatarRefs,
+`mwclass/creaturelevlist.cpp` logging): engine rebake and peer rebuild. s199's last hop asserts it.

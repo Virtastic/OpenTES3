@@ -2500,41 +2500,49 @@ namespace MWMechanics
             if (cellLevel > 0)
                 return cellLevel;
         }
-        int level = 0;
+        // OT3-663: NOBODY IN THE CELL. The peer loads the 3x3 around every player, so most lists
+        // roll in a NEIGHBOUR of the cell a player is in. This used to take the nearest avatar in
+        // mActors, at any distance: a body follow-teleported into a cell the peer does not hold
+        // yet is out of mActors until that cell is inserted, and the ring loads in order of
+        // distance from the peer's dummy, so the ring cells on the dummy's side rolled before the
+        // arrival cell at someone else's level (a veteran three cells away) or, with nobody else
+        // online, at the dummy's 1. And a L2 and a L20 walking in together gave each list
+        // whoever stood nearer, not the lowest. Now (DECISIONS-V2, OT3-663): the avatar REGISTRY
+        // (every body, loaded cell or not); the LOWEST level among the avatars in the 3x3 around
+        // the list's exterior cell (the ring that loads it, as OT3-97 does for the cell itself);
+        // only when none is there, the nearest avatar anywhere.
+        const bool ext = cell != nullptr && cell->isExterior();
+        const int gx = ext ? cell->getCell()->getGridX() : 0;
+        const int gy = ext ? cell->getCell()->getGridY() : 0;
+        const ESM::RefId ws = ext ? cell->getCell()->getWorldSpace() : ESM::RefId();
+        int ringLevel = 0;
+        int nearLevel = 0;
         float bestDist2 = std::numeric_limits<float>::max();
-        bool inCell = false;
-        for (const Actor& actor : mActors)
+        MWWorld::WorldModel* model = MWBase::Environment::get().getWorldModel();
+        for (const ESM::RefNum& ref : MWMP::avatarRefs())
         {
-            if (actor.isInvalid())
+            const MWWorld::Ptr body = model->getPtr(ref);
+            if (body.isEmpty() || !body.isInCell() || body.getCellRef().getCount() <= 0)
                 continue;
-            const MWWorld::Ptr& body = actor.getPtr();
-            if (!MWMP::isAvatar(body.getCellRef().getRefNum()))
-                continue;
-            const bool here = cell != nullptr && body.getCell() == cell;
-            if (inCell && !here)
-                continue;
-            if (here && !inCell)
-            {
-                inCell = true;
-                level = 0; // drop any nearer-elsewhere pick
-            }
             const int lvl = body.getClass().getCreatureStats(body).getLevel();
-            if (here)
+            if (lvl <= 0)
+                continue;
+            const MWWorld::CellStore* at = body.getCell();
+            if (ext && at->isExterior() && at->getCell()->getWorldSpace() == ws
+                && std::abs(at->getCell()->getGridX() - gx) <= 1 && std::abs(at->getCell()->getGridY() - gy) <= 1)
             {
-                // OT3-97: the LOWEST level present in the cell, so a L2 and a L20 together meet
-                // L2-appropriate spawns (a lone player is just their own level).
-                if (level == 0 || lvl < level)
-                    level = lvl;
+                if (ringLevel == 0 || lvl < ringLevel)
+                    ringLevel = lvl;
                 continue;
             }
             const float d2 = (body.getRefData().getPosition().asVec3() - pos).length2();
             if (d2 < bestDist2)
             {
                 bestDist2 = d2;
-                level = lvl;
+                nearLevel = lvl;
             }
         }
-        return level;
+        return ringLevel > 0 ? ringLevel : nearLevel;
     }
 
     void Actors::rest(double hours, bool sleep) const

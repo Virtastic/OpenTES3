@@ -280,6 +280,15 @@ namespace MWMP
         return avatars().find(ref) != avatars().end();
     }
 
+    std::vector<ESM::RefNum> avatarRefs()
+    {
+        std::vector<ESM::RefNum> out;
+        out.reserve(avatars().size());
+        for (const auto& [ref, _] : avatars())
+            out.push_back(ref);
+        return out;
+    }
+
     namespace
     {
         bool sAvatarsPlaced = false;

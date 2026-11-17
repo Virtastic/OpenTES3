@@ -125,11 +125,20 @@ namespace MWClass
         const ESM::RefId& id = MWMechanics::getLevelledItem(
             store.get<ESM::CreatureLevList>().find(ptr.getCellRef().getRefId()), true, prng,
             avatarLevel > 0 ? std::optional<int>(avatarLevel) : std::nullopt);
-        // Said once per roll so the harness can see which level the world was scaled to.
-        if (avatarLevel > 0)
-            Log(Debug::Info) << "[mp] levelled spawn " << ptr.getCellRef().getRefId() << " rolled at level "
-                             << avatarLevel << " (avatars in cell)"
-                             << " -> " << id;
+        // Said once per roll so the harness can see which level the world was scaled to. OT3-663:
+        // only where the roll is used (the sim peer; a client never rolls, localSpawnsEnabled, and
+        // used to print a level it then threw away), and on the sim peer a roll that found no
+        // avatar at all says so too, so a scenario can tell "no roll" from "rolled blind".
+        if (MWMP::localSpawnsEnabled() && !id.empty())
+        {
+            if (avatarLevel > 0)
+                Log(Debug::Info) << "[mp] levelled spawn " << ptr.getCellRef().getRefId() << " rolled at level "
+                                 << avatarLevel << " (lowest avatar in the cell, else its 3x3, else the nearest)"
+                                 << " -> " << id;
+            else if (MWMP::isSimPeer())
+                Log(Debug::Info) << "[mp] levelled spawn " << ptr.getCellRef().getRefId()
+                                 << " rolled at the dummy's level (no avatar) -> " << id;
+        }
 
         // Multiplayer client: the peer rolls this list and its creature arrives as a net
         // object (mwmp/puppets.hpp localSpawnsEnabled). Rolling here too would put a second,

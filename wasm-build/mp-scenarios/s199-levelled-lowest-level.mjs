@@ -5,9 +5,10 @@
 // roll on the sim peer, once, while it LOADS their cell (creaturelevlist.cpp
 // insertObjectRendering), against mwmechanics/actors.cpp nearestAvatarLevel: the LOWEST level
 // among the avatar bodies in the list's own cell (OT3-97, read from the cell's refs since
-// OT3-598), else the nearest avatar the peer is simulating, else the peer's level-1 dummy -- and
-// only the first two are logged:
-//   "[mp] levelled spawn <list> rolled at level N (avatars in cell) -> <creature>"
+// OT3-598), else the LOWEST among the avatars in the 3x3 around it, else the nearest avatar
+// anywhere (both from the peer's avatar registry since OT3-663), else the peer's level-1 dummy:
+//   "[mp] levelled spawn <list> rolled at level N (lowest avatar in the cell, else its 3x3, else the nearest) -> <creature>"
+//   "[mp] levelled spawn <list> rolled at the dummy's level (no avatar) -> <creature>"
 //
 // THE SERVER'S OWN PEER (managedPeer), and that is the point (OT3-662). A peer loads a cell
 // because the server ANCHORS it there (simPeerPass, SimAnchors: the 3x3 around every player).
@@ -34,11 +35,13 @@
 // "nearest". Covering that needs a peer-side hook that re-rolls a list on demand (not present).
 // The lowest-level rule itself is source-pinned by server/test/levelledspawnscope.test.ts.
 //
-// MEASURED, NOT ASSERTED (OT3-663), after the verdict: L hops on alone to -3,-4 while H stays in
-// -2,-7. The peer loads a ring in order of distance from its own dummy (Seyda Neen), so -2,-4,
-// -3,-5 and -2,-3 load BEFORE the cell L's body is waiting in, and a body in a cell not yet
-// loaded is not in the actor list. By the code those lists (8) take the nearest avatar that is:
-// H, 13. The hop only prints what the peer rolled; it becomes an assertion with OT3-663's fix.
+// OT3-663, after the verdict: L hops on alone to -3,-4 while H stays in -2,-7. The peer loads a
+// ring in order of distance from its own dummy (Seyda Neen), so -2,-4, -3,-5 and -2,-3 load
+// BEFORE the cell L's body is waiting in, and that body is not in the actor list until its cell
+// is inserted: those lists used to take the nearest avatar the actor list had, H at 13. They now
+// read the avatar registry and take the lowest level in their own 3x3 (L's 1; H is three rows
+// away). Asserted when the hop completes and the peer rolled something: no roll at H's level,
+// every roll at 1, and none blind (L is in the registry the whole time).
 // RETAIL DATA + the managed peer.
 import assert from 'node:assert/strict';
 import { BOOT, NL, RETAIL, SEYDA, STEP, srvEvents } from './_phase.mjs';
@@ -106,16 +109,23 @@ export default async function run(ctx) {
   assert.ok(levels.every((v) => v === 1), `every roll must use the lowest level present (1): ${levels.join(', ')}`);
   ctx.log(`PASS: ${rolls.length} levelled roll(s) in the cells a level-1 player loaded, all at level 1; a level-${HIGH} player two cells away, then in the cell, changed none`);
 
-  // --- MEASURED, NOT ASSERTED (OT3-663): the ring cells that load before the arrival cell.
+  // --- OT3-663: the ring cells that load before the arrival cell roll at L's level too.
+  const hop = Date.now();
   try {
-    const hop = Date.now();
     await l.cmd('snapto:' + SPOT_ON);
     await l.waitFor('String(window.omw.state.cell||"") === "-3,-4"', STEP, 'L stands in -3,-4');
-    await ctx.sleep(25_000);
-    const far = rollsSince(hop);
-    ctx.log(`MEASURED (OT3-663), L alone into -3,-4 with H (level ${HIGH}) left in -2,-7: ${far.length} roll(s), levels in load order ${far.map(levelOf).join(',') || 'none'}; `
-      + `at H's level: ${far.filter((x) => levelOf(x) >= HIGH).length}${NL}  ${far.join(NL + '  ')}`);
   } catch (e) {
-    ctx.log(`MEASURED (OT3-663): the hop to -3,-4 did not complete (${String(e.message).split(NL)[0]}); nothing measured, the verdict above stands`);
+    ctx.log(`OT3-663: the hop to -3,-4 did not complete (${String(e.message).split(NL)[0]}); nothing measured, the verdict above stands`);
+    return;
   }
+  await ctx.sleep(25_000);
+  const far = rollsSince(hop);
+  const blind = peerSaid(/\[mp\] levelled spawn .* rolled at the dummy's level/, hop).map(said);
+  ctx.log(`OT3-663, L alone into -3,-4 with H (level ${HIGH}) left in -2,-7: ${far.length} roll(s), levels in load order ${far.map(levelOf).join(',') || 'none'}; `
+    + `at H's level: ${far.filter((x) => levelOf(x) >= HIGH).length}; blind: ${blind.length}${NL}  ${[...far, ...blind].join(NL + '  ')}`);
+  if (far.length === 0 && blind.length === 0) { ctx.log('OT3-663: the peer rolled nothing around -3,-4 (no lists loaded there); nothing to assert'); return; }
+  assert.equal(far.filter((x) => levelOf(x) >= HIGH).length, 0, `a ring cell around -3,-4 rolled at the veteran's level ${HIGH} (H is three cells away; OT3-663)`);
+  assert.ok(far.every((x) => levelOf(x) === 1), `every roll around -3,-4 must use L's level 1: ${far.map(levelOf).join(', ')}`);
+  assert.equal(blind.length, 0, `a list around -3,-4 rolled with no avatar at all although L was arriving (OT3-663):${NL}  ${blind.join(NL + '  ')}`);
+  ctx.log(`PASS (OT3-663): ${far.length} roll(s) around -3,-4, all at L's level 1`);
 }

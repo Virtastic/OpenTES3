@@ -84,6 +84,10 @@ namespace MWMP
     /** True when this actor is a player's avatar on the sim peer. */
     bool isAvatar(ESM::RefNum ref);
 
+    /** OT3-663: every avatar in the registry (sim peer; empty elsewhere), wherever its body is,
+     *  including a body moved into a cell the peer has not inserted yet (out of mActors). */
+    std::vector<ESM::RefNum> avatarRefs();
+
     /** The avatar is protected (a revive's window, avatars.lua). Peer AI does not START a fight
      *  with it (Actors::engageCombat call site); a fight already running is untouched. OT3-535
      *  decision 4: a player's menu (the server's busy) no longer sets it: busy is social only.

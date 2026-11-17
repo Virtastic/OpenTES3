@@ -17,25 +17,54 @@ test('nearestAvatarLevel is per cell, lowest level, with no world-wide party ove
   const src = readFileSync(ACT, 'utf8');
   const body = src.slice(src.indexOf('int Actors::nearestAvatarLevel'), src.indexOf('void Actors::rest('));
   assert.match(body, /const MWWorld::CellStore\* cell/);
-  assert.match(body, /body\.getCell\(\) == cell/);
-  assert.match(body, /lvl < level/);
+  assert.match(body, /lvl < cellLevel/);
   assert.doesNotMatch(body, /partyLevel/);
 });
 
 // OT3-598 (s199): the avatar whose arrival made the peer load the cell is in the cell's NPC refs
 // (moved there out of the scene) but not yet in mActors when the cell's levelled lists roll
 // (insertCell adds CreatureLevList before NPC). The cell's own refs are read first.
-test('nearestAvatarLevel reads the cell refs for avatars before mActors', { skip }, () => {
+test('nearestAvatarLevel reads the cell refs for avatars before anything else', { skip }, () => {
   const src = readFileSync(ACT, 'utf8');
   const body = src.slice(src.indexOf('int Actors::nearestAvatarLevel'), src.indexOf('void Actors::rest('));
   const scan = body.indexOf('forEachType<ESM::NPC>');
   assert.ok(scan > 0, 'the spawn cell\'s NPC refs are scanned');
-  assert.ok(scan < body.indexOf('for (const Actor& actor : mActors)'), 'the cell scan runs before the mActors fallback');
-  const block = body.slice(scan, body.indexOf('for (const Actor& actor : mActors)'));
+  const reg = body.indexOf('MWMP::avatarRefs()');
+  assert.ok(scan < reg, 'the cell scan runs before the registry fallback');
+  const block = body.slice(scan, reg);
   assert.match(block, /MWMP::isAvatar\(body\.getCellRef\(\)\.getRefNum\(\)\)/);
   assert.match(block, /lvl < cellLevel/, 'lowest level present (OT3-97)');
   assert.match(block, /return cellLevel;/);
   assert.match(src, /#include <components\/esm3\/loadnpc\.hpp>/);
+});
+
+// OT3-663: with nobody in the list's own cell, the fallback read mActors, which a body moved into
+// a cell the peer has not inserted yet is not in (the ring cells on the dummy's side rolled at a
+// veteran's level elsewhere, or the dummy's 1), and took the NEAREST, not the lowest. Now: the
+// avatar registry, the LOWEST level in the 3x3 around the list's exterior cell, the nearest
+// anywhere only when none is there.
+test('nearestAvatarLevel falls back to the avatar registry: lowest in the 3x3, else the nearest (OT3-663)', { skip }, () => {
+  const src = readFileSync(ACT, 'utf8');
+  const body = src.slice(src.indexOf('int Actors::nearestAvatarLevel'), src.indexOf('void Actors::rest('));
+  assert.doesNotMatch(body, /for \(const Actor& actor : mActors\)/, 'mActors misses a body in a cell not inserted yet');
+  assert.match(body, /for \(const ESM::RefNum& ref : MWMP::avatarRefs\(\)\)/);
+  assert.match(body, /getWorldModel\(\);/);
+  assert.match(body, /std::abs\(at->getCell\(\)->getGridX\(\) - gx\) <= 1 && std::abs\(at->getCell\(\)->getGridY\(\) - gy\) <= 1/);
+  assert.match(body, /at->getCell\(\)->getWorldSpace\(\) == ws/);
+  assert.match(body, /if \(ringLevel == 0 \|\| lvl < ringLevel\)/, 'the lowest in the ring');
+  assert.match(body, /return ringLevel > 0 \? ringLevel : nearLevel;/);
+  const pup = readFileSync(join(ROOT, 'openmw', 'apps', 'openmw', 'mwmp', 'puppets.cpp'), 'utf8');
+  assert.match(pup, /std::vector<ESM::RefNum> avatarRefs\(\)\n    \{/);
+  assert.match(readFileSync(join(ROOT, 'openmw', 'apps', 'openmw', 'mwmp', 'puppets.hpp'), 'utf8'), /std::vector<ESM::RefNum> avatarRefs\(\);/);
+});
+
+// OT3-663 (c, d): a roll is logged only where it is used (a client never rolls), and the sim
+// peer logs a roll that found no avatar too.
+test('a levelled roll is logged only where it is used, a blind one on the peer too (OT3-663)', { skip }, () => {
+  const src = readFileSync(LEV, 'utf8');
+  assert.match(src, /if \(MWMP::localSpawnsEnabled\(\) && !id\.empty\(\)\)\n        \{\n            if \(avatarLevel > 0\)/);
+  assert.match(src, /else if \(MWMP::isSimPeer\(\)\)\n                Log\(Debug::Info\) << "\[mp\] levelled spawn "/);
+  assert.match(src, /rolled at the dummy's level \(no avatar\)/);
 });
 
 test('levelled creature spawns pass their own cell to the level lookup', { skip }, () => {
