@@ -2,6 +2,10 @@
 // See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "soundmanagerimp.hpp"
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 #include <algorithm>
 #include <map>
 #include <numeric>
@@ -327,12 +331,19 @@ namespace MWSound
         MWBase::World* world = MWBase::Environment::get().getWorld();
         const osg::Vec3f pos = world->getActorHeadTransform(ptr).getTrans();
 
+#ifdef __EMSCRIPTEN__
+        const double length = voiceLength(decoder);
+#endif
         stopSay(ptr);
         StreamPtr sound = playVoice(std::move(decoder), pos, (ptr == MWMechanics::getPlayer()));
         if (!sound)
             return;
 
-        mSaySoundsQueue.emplace(ptr.mRef, SaySound{ ptr.mCell, std::move(sound) });
+        SaySound say{ ptr.mCell, std::move(sound) };
+#ifdef __EMSCRIPTEN__
+        say.mLength = length;
+#endif
+        mSaySoundsQueue.emplace(ptr.mRef, std::move(say));
     }
 
     float SoundManager::getSaySoundLoudness(const MWWorld::ConstPtr& ptr) const
@@ -356,19 +367,65 @@ namespace MWSound
         if (!decoder)
             return;
 
+#ifdef __EMSCRIPTEN__
+        const double length = voiceLength(decoder);
+#endif
         stopSay(MWWorld::ConstPtr());
         StreamPtr sound = playVoice(std::move(decoder), osg::Vec3f(), true);
         if (!sound)
             return;
 
-        mActiveSaySounds.emplace(nullptr, SaySound{ nullptr, std::move(sound) });
+        SaySound say{ nullptr, std::move(sound) };
+#ifdef __EMSCRIPTEN__
+        say.mLength = length;
+#endif
+        mActiveSaySounds.emplace(nullptr, std::move(say));
     }
+
+    // OT3-682: THE OPENING WAITED ON AUDIO. In the browser the output is a Web Audio context that
+    // starts suspended until the player's first click or key press on the page. Nothing queued on it
+    // plays, so a voice line stays "playing" for ever, and every script that waits on SayDone hangs:
+    // Jiub never asked the new player's name (CharGenNameNPC: Say, then `if ( SayDone == 1 )
+    // EnableNameMenu`), nor did the escort or the dock guard (s590, two players, 240 s). While the
+    // output is suspended a line now ends when its nominal length has passed (a line of unknown
+    // length after 8 s), as it would have with sound. Native builds are unchanged.
+    bool SoundManager::sayExpired(const SaySound& say) const
+    {
+#ifdef __EMSCRIPTEN__
+        if (!mOutputSuspended)
+            return false;
+        const double length = say.mLength > 0.0 ? say.mLength : 8.0;
+        return say.mAge >= length + 0.25;
+#else
+        (void)say;
+        return false;
+#endif
+    }
+
+#ifdef __EMSCRIPTEN__
+    // The voice file's nominal length in seconds (< 0 when the container does not say). Read
+    // through SoundManager's friend access to the decoder, so the decoder interface is untouched.
+    double SoundManager::voiceLength(const DecoderPtr& decoder)
+    {
+        const FFmpegDecoder* ff = dynamic_cast<const FFmpegDecoder*>(decoder.get());
+        if (ff == nullptr)
+            return -1.0;
+        if (ff->mStream != nullptr && *ff->mStream != nullptr && (*ff->mStream)->duration != AV_NOPTS_VALUE
+            && (*ff->mStream)->duration > 0)
+            return static_cast<double>((*ff->mStream)->duration) * av_q2d((*ff->mStream)->time_base);
+        if (ff->mFormatCtx != nullptr && ff->mFormatCtx->duration != AV_NOPTS_VALUE && ff->mFormatCtx->duration > 0)
+            return static_cast<double>(ff->mFormatCtx->duration) / AV_TIME_BASE;
+        return -1.0;
+    }
+#endif
 
     bool SoundManager::sayDone(const MWWorld::ConstPtr& ptr) const
     {
         SaySoundMap::const_iterator snditer = mActiveSaySounds.find(ptr.mRef);
         if (snditer != mActiveSaySounds.end())
         {
+            if (sayExpired(snditer->second))
+                return true;
             if (mOutput->isStreamPlaying(snditer->second.mStream.get()))
                 return false;
             return true;
@@ -389,6 +446,8 @@ namespace MWSound
         snditer = mActiveSaySounds.find(ptr.mRef);
         if (snditer != mActiveSaySounds.end())
         {
+            if (sayExpired(snditer->second))
+                return false;
             if (mOutput->isStreamPlaying(snditer->second.mStream.get()))
                 return true;
             return false;
@@ -1027,7 +1086,12 @@ namespace MWSound
                 cull3DSound(sound);
             }
 
-            if (!sound->updateFade(duration) || !mOutput->isStreamPlaying(sound))
+#ifdef __EMSCRIPTEN__
+            sayiter->second.mAge += duration;
+#endif
+            // A line that ran its length on a suspended output is finished like one that played:
+            // left queued, it would start late, over the next lines, once the page resumes audio.
+            if (!sound->updateFade(duration) || !mOutput->isStreamPlaying(sound) || sayExpired(sayiter->second))
             {
                 mOutput->finishStream(sound);
                 sayiter = mActiveSaySounds.erase(sayiter);
@@ -1090,6 +1154,20 @@ namespace MWSound
     {
         if (!mOutput->isInitialized() || mPlaybackPaused)
             return;
+
+#ifdef __EMSCRIPTEN__
+        // OT3-682: suspended = the page's AudioContexts (index.html tracks each one the engine makes
+        // in window.__omwAudioCtxs) exist and none of them runs yet.
+        mOutputSuspended = EM_ASM_INT({
+            var c = (typeof window !== 'undefined' && window.__omwAudioCtxs) || [];
+            if (!c.length)
+                return 0;
+            for (var i = 0; i < c.length; i++)
+                if (c[i] && c[i].state === 'running')
+                    return 0;
+            return 1;
+        }) != 0;
+#endif
 
         MWBase::StateManager::State state = MWBase::Environment::get().getStateManager()->getState();
         bool isMainMenu = MWBase::Environment::get().getWindowManager()->containsMode(MWGui::GM_MainMenu)

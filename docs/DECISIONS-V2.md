@@ -316,3 +316,20 @@ engine hook (re-roll a list on the server's word in a loaded cell).
 flag on a death row, `omwmp_actor_deaths_shared_total`, `omwmp_actor_respawns_total{kind,pace}`,
 `omwmp_actor_respawn_held_total`. Server only. The early revive of a Respawn-flagged actor on the
 peer is unproven until a sweep runs it (open-world actors use the OT3-634 path as it is).
+
+## OT3-682 A voice line on silent audio ends on time (2026-11-17, delegated)
+
+**Decision.** The engine side, not a page prompt. While the browser's audio output is suspended
+(no click or key press on the game page yet), a voice line counts as finished once its nominal
+length has passed (8 s when the file does not say), so `SayDone` and everything waiting on it go
+on: Jiub asks the name, the escort and the dock guard speak and move on. The line is then dropped,
+so it does not start late over the next ones once the page resumes audio. With audio running
+nothing changes.
+
+**Why.** A "click to begin" prompt would still leave the game stalled until the player found it,
+and any other path to a suspended context (a reload, a bookmark, a browser that does not carry the
+launcher's click over) would hang the opening the same way. The scripts must not depend on the
+output device; silent lines that run their length keep the opening's pacing.
+
+**Implies.** `openmw/apps/openmw/mwsound/soundmanagerimp.cpp` (web build only; it reads the page's
+`window.__omwAudioCtxs`). Needs an engine rebake; s590 proves it.

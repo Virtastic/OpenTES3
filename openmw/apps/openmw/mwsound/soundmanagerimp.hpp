@@ -78,7 +78,20 @@ namespace MWSound
         {
             const MWWorld::CellStore* mCell;
             StreamPtr mStream;
+#ifdef __EMSCRIPTEN__
+            // OT3-682: the line's nominal length (s; < 0 unknown) and how long it has been out,
+            // so a line on a suspended web audio output can end on time (see sayExpired).
+            double mLength = -1.0;
+            float mAge = 0.f;
+#endif
         };
+#ifdef __EMSCRIPTEN__
+        // OT3-682: the browser's audio output is suspended (no user gesture yet): nothing it
+        // queues is played, so a voice line never ends by itself. Read once per update.
+        bool mOutputSuspended = false;
+        static double voiceLength(const DecoderPtr& decoder);
+#endif
+        bool sayExpired(const SaySound& say) const;
 
         typedef std::map<const MWWorld::LiveCellRefBase*, SaySound> SaySoundMap;
         SaySoundMap mSaySoundsQueue;
