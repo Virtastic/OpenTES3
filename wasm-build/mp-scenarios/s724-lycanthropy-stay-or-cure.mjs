@@ -62,6 +62,19 @@ async function restTo(ctx, c, hour, cmd = 'rest') {
   await ctx.sleep(4_000);
   ctx.log(`  ${c.name}: ${cmd} ${by} h: hour ${h0.toFixed(1)} -> ${(await hourOf(c)).toFixed(1)}`);
 }
+/** WereChangeScript as this engine holds it (gscript:, OT3-614): {present, running, vars}. */
+async function wereChange(ctx, c) {
+  const nonce = String(Date.now() % 1e9);
+  for (const until = Date.now() + 30_000; Date.now() < until;) {
+    await c.cmd(`gscript:werechangescript:${nonce}`);
+    for (const again = Math.min(until, Date.now() + 6_000); Date.now() < again;) {
+      const raw = String(await c.eval('window.omw.state.globalScript||""'));
+      if (raw) { const p = JSON.parse(raw); if (String(p.id).toLowerCase() === 'werechangescript' && String(p.nonce) === nonce) return p; }
+      await ctx.sleep(500);
+    }
+  }
+  return null;
+}
 const wolfRow = (idA) => `(JSON.parse(window.omw.state.puppets||"{}")[${JSON.stringify(idA)}]||{})`;
 
 export default async function run(ctx) {
@@ -115,8 +128,18 @@ export default async function run(ctx) {
   await restTo(ctx, a, 8);
   await b.waitFor(`${wolfRow(idA)}.were === false`, 90_000, 'A stayed a wolf by day');
   assert.equal(await stageOf(a, DREAM), undefined, `the first change already wrote ${DREAM}`);
+  // The change back leaves WereChangeScript at fadecontrol 2 until it has seen 5 real seconds of
+  // DAYTIME frames (then EnablePlayerControls, fadecontrol 0), and its night branch acts only at
+  // fadecontrol 0 or 1. Sleeping at once (sweep of 1d545cd5: the sleep began ~1 s after A was
+  // human again) runs the day's hours in a dozen frames, so the night set makewolf 1 with
+  // fadecontrol still 2 and the script stood still: no dream, no wolf. A player would have looked
+  // around first; so does A: the script back at rest (makewolf 0, fadecontrol 0) before the sleep.
+  let wc = await wereChange(ctx, a);
+  for (const until = Date.now() + 60_000; Date.now() < until && !(wc?.vars?.makewolf === 0 && wc?.vars?.fadecontrol === 0); await ctx.sleep(2_000)) wc = await wereChange(ctx, a);
+  assert.ok(wc?.vars?.makewolf === 0 && wc?.vars?.fadecontrol === 0, `A's WereChangeScript did not settle by day: ${JSON.stringify(wc)}`);
   await restTo(ctx, a, 22, 'sleep');
-  await stageIs(a, DREAM, 10, 'the second night\'s dream (WereChangeScript, firstdream 1)', 90_000);
+  await stageIs(a, DREAM, 10, 'the second night\'s dream (WereChangeScript, firstdream 1)', 90_000)
+    .catch(async (e) => { throw new Error(`${e.message}; WereChangeScript: ${JSON.stringify(await wereChange(ctx, a))}`); });
   await restTo(ctx, a, 8);
   assert.equal(await stageOf(b, DREAM), undefined, `A's dream wrote B's ${DREAM}`);
 
