@@ -216,7 +216,11 @@ export interface QuestCtx {
   unlistedStage?(questId: string, idx: number): boolean;
   // OT3-676: a human's own journal write of (quest, index) was just stored; and a human's
   // journal was just sent at join. The enables those stages' writers make (phase/stageenable.ts).
-  stageReached?(player: Player, questId: string, idx: number): void;
+  /** `via` (OT3-717): a dialogue result's write (the character is talking, or just let go) or a
+   *  script's. */
+  stageReached?(player: Player, questId: string, idx: number, via?: 'dialogue' | 'script'): void;
+  /** OT3-717: a human's engine reports these global scripts started (accepted onto their doc). */
+  scriptsStarted?(player: Player, started: string[]): void;
   journalJoined?(player: Player): void;
   // OT3-91: pay a co-present party member the quest credit gave nothing (see helperrewards.ts).
   helperReward?(writer: Player, helper: Player, questId: string, idx: number): void;
@@ -863,6 +867,7 @@ export class Quests {
       // OT3-278: a stopped script's locals go with it (a fresh StartScript starts fresh).
       if (doc.scriptVars) for (const s of stopped) delete doc.scriptVars[s];
     });
+    if (started.length > 0) this.ctx.scriptsStarted?.(player, [...started]);
   }
 
   // OT3-278: C->S GlobalScriptVars {id, vars={name=value}}: the locals of one of this character's
@@ -1091,7 +1096,7 @@ export class Quests {
     }, 'debounced');
     // OT3-676: the enables this stage's result script makes are this character's, whether or not
     // its engine reports them (a ref it holds enabled already reports nothing).
-    this.ctx.stageReached?.(player, questId, idx);
+    this.ctx.stageReached?.(player, questId, idx, this.talkingOrJustTalked(player.id) ? 'dialogue' : 'script');
     if (!regressing) this.creditParty(player, questId, idx);
   }
 

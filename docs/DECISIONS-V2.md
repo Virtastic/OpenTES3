@@ -653,3 +653,26 @@ only" means the copy's phase: its members share the copy, the same way they shar
 original's, plus one more time when they agree again. So a phase screen goes back to the original's
 values when a script resets them, and the original's own beats are not repeated as the copy's. This
 needs an engine rebake and a peer rebuild, because the change is in the peer's Lua.
+
+## OT3-717 Which writer of a shared stage made its enable (2026-11-17, delegated)
+
+**Decision.** The scanner now lists the writers of each journal stage. The server derives a stage's
+enable only for a write whose writer makes that enable. The server cannot name the writer of a
+client's journal write, only its kind:
+- A write made while the character talks (their dialogue lock is held, or was let go within 5 s) is
+  a dialogue result's.
+- Any other write is a script's.
+
+So the enable is derived when every listed writer of that kind makes it. At join the kind is not
+known, so every listed writer must make it. If no writer of that kind is listed, or the table has no
+writers at all, the old rule applies. In the retail data this decides exactly one stage enable:
+HH_GuardMerchant 50 and Drarel Andus. Ralen Tilvur's greeting enables the placed Drarel, but
+ringDrarelSummoning places its own Drarel, so the placed one is not stood up for the ring's write.
+
+A global script's journal-gated enable is also the character's while that script runs for them
+(their running scripts). It is applied on the journal write that opens the gate, when the script
+starts while the gate already holds, and at join. The retail data has 13 such listings, in 5
+client-run global scripts: bonescript, scrollsales, colonyassassin, colonyguards and werechangescript.
+
+**Not done here** (OT3-723): gates that read globals, timers or distances, and option (a), which
+mirrors the character's phase view into the client's engine.

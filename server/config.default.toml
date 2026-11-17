@@ -411,7 +411,11 @@ peerUnattributedPhase = "drop"
 # GetJournalIndex EB_Bone >= 60 : "dwarven ghost_jeanne_u"->Enable"; 244 such enables of 113
 # scripts in the retail data), written when the character's journal opens the gate (and at join
 # when it already does). Only over a base that holds the ref disabled or the character's own
-# `disabled` fact. Global scripts and gates that read anything but the journal are left out.
+# `disabled` fact. OT3-717: also a global script's, while it runs for the character (their
+# running scripts: on the gate's journal write, when the script starts, at join); and a stage two
+# writers share is enabled only for a writer that makes the enable (a write while talking is a
+# dialogue result's, any other a script's; HH_GuardMerchant 50). Gates that read anything but the
+# journal (a global, a day counter, a distance) are left out.
 # false: only the client's own report, as before.
 stageEnables = true
 # OT3-278: an actor a character's client-run script places (PlaceAtPC on sleep: the Dark

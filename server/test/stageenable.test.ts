@@ -12,7 +12,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startServer } from '../src/server';
 import { buildEffectTables } from '../src/phase/effectcheck';
-import { gatedEnableRefs, journalHolds, missedGatedEnables, missedStageEnables, stageEnableRefs, takenAwaySince } from '../src/phase/stageenable';
+import { gatedEnableRefs, journalHolds, missedGatedEnables, missedStageEnables, stageEnableRefs, startedGatedEnables, takenAwaySince } from '../src/phase/stageenable';
 import { TestClient, tmpDataDir } from './helpers';
 
 const CAVE = "ilunibi, soul's rattle";
@@ -314,4 +314,87 @@ test('OT3-681 wired: a character whose journal already opens the gate gets the e
   await back.joinExisting('Cid');
   await back.waitUntil(() => server.world.viewerFacts?.(server.roster.inWorld().find((p) => p.name === 'Cid')?.charId ?? '', GHOST_CELL)?.[GHOST]?.t === 'enabled',
     'the join brought the gated enable');
+});
+
+// ------------------------------------------------------------------ OT3-717
+// A stage two writers share, only one making the enable (vanilla HH_GuardMerchant 50: Ralen
+// Tilvur's greeting enables Drarel Andus; ringDrarelSummoning PlaceAtPCs a Drarel of its own).
+const RING = 'script:ordersring';
+// Polls a condition (TestClient.waitUntil only wakes on its own socket's traffic).
+async function until(pred: () => boolean, what: string, timeoutMs = 20_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!pred()) {
+    if (Date.now() > deadline) assert.fail(`timeout waiting for: ${what}`);
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+const EFFECTS_W = { ...EFFECTS, writers: { 'a2_2_6thhouse:5': [ORDERS, RING], 'q:10': ['info:t:3'] } };
+
+test('OT3-717 pure: a stage enable is derived only for the writers that make it', () => {
+  const t = buildEffectTables(EFFECTS_W);
+  assert.deepEqual(t.stageWriters.get('a2_2_6thhouse:5'), [ORDERS, RING]);
+  assert.deepEqual([...(t.stageEnableSources.get('a2_2_6thhouse:5')?.get('dagoth gares') ?? [])], [ORDERS]);
+  const gares = (kind?: 'dialogue' | 'script') => stageEnableRefs(t, refsById, 'a2_2_6thhouse', 5, kind).map((r) => r.target);
+  assert.deepEqual(gares('dialogue'), ['dagoth gares'], 'a write while talking: the greeting\'s, which enables him');
+  assert.deepEqual(gares('script'), [], 'a script\'s write: the ring\'s, which does not');
+  assert.deepEqual(gares(), [], 'writer not known (the join): not every writer makes it, so not derived');
+  assert.deepEqual(stageEnableRefs(t, refsById, 'q', 10, 'script').map((r) => r.target), ['guest'],
+    'no script writer listed for the stage: the old rule');
+  assert.deepEqual(stageEnableRefs(buildEffectTables(EFFECTS), refsById, 'a2_2_6thhouse', 5, 'script').map((r) => r.target), ['dagoth gares'],
+    'a table with no writers: the old rule');
+  assert.deepEqual(missedStageEnables(t, refsById, { journal: { a2_2_6thhouse: 5 } }), [], 'join: the writer is not known');
+});
+
+test('OT3-717 wired: the shared stage enables him for a write made in dialogue, not for a script\'s', async (t) => {
+  const { server, join1, startup } = await world(t, true, { effects: EFFECTS_W });
+  await startup();
+  const ann = await join1('Ann');
+  const bob = await join1('Bob');
+  ann.c.sendEvent('DialogueLock', { ref: { __refnum: { index: 77, contentFile: 0 } }, cellKey: '0,0', want: true });
+  assert.equal(((await ann.c.waitEvent('DialogueLockResult')).value as { granted: boolean }).granted, true, 'Ann is talking');
+  ann.c.sendEvent('JournalEntry', { questId: 'A2_2_6thHouse', index: 5 });
+  bob.c.sendEvent('JournalEntry', { questId: 'A2_2_6thHouse', index: 5 }); // the ring's write: no conversation
+  await until(() => server.world.viewerFacts?.(ann.charId, CAVE)?.[GARES] !== undefined, 'the greeting\'s enable is Ann\'s fact');
+  await until(() => server.playerStore.getCached(bob.charId)?.journal?.A2_2_6thHouse === 5, 'Bob\'s stage stored');
+  await settle();
+  assert.equal(server.world.viewerFacts?.(bob.charId, CAVE), undefined, 'the ring summoned its own: the placed one stays disabled for Bob');
+});
+
+const LAMP = 'c:7:1';
+test('OT3-717 pure: a running global script\'s gated enable, on the gate\'s write and on the script\'s start', () => {
+  const t = buildEffectTables(EFFECTS_G);
+  const runs = (s: string) => isLocalG(s) || s === 'globalctl';
+  assert.deepEqual(gatedEnableRefs(t, refsByIdG, runs, 'EB_Bone', { eb_bone: 60 }).map((r) => r.target).sort(),
+    ['dwarven ghost_jeanne_u', 'lamp_g'], 'globalctl runs for this character');
+  assert.deepEqual(startedGatedEnables(t, refsByIdG, ['GlobalCtl'], { eb_bone: 60 }).map((r) => r.refKey), ['c:7:0'], 'started while the gate holds');
+  assert.deepEqual(startedGatedEnables(t, refsByIdG, ['globalctl'], { eb_bone: 50 }), [], 'the gate does not hold yet');
+  assert.deepEqual(startedGatedEnables(t, refsByIdG, ['other'], { eb_bone: 60 }), []);
+  assert.deepEqual(missedGatedEnables(t, refsByIdG, runs, { journal: { eb_bone: 60 } }).map((r) => r.target).sort(),
+    ['dwarven ghost_jeanne_u', 'lamp_g'], 'at join, with the script in their running list');
+});
+
+test('OT3-717 wired: starting a global script whose gate holds, and a stage while it runs, give the character its enable', async (t) => {
+  const { server, join1 } = await world(t, true, { refs: REFS_G, effects: EFFECTS_G, classes: CLASSES_G });
+  const peer = await TestClient.simPeer(server.port, PEER_PASS, 'simpeer-717');
+  t.after(() => peer.close());
+  const baseOf = () => (server.world as unknown as { cells: { getCached(k: string): { enabled?: Record<string, boolean> } | undefined } })
+    .cells.getCached(GHOST_CELL)?.enabled?.[LAMP];
+  peer.sendEvent('ObjectEnabled', { ref: { __refnum: { index: 7, contentFile: 1 } }, cellKey: GHOST_CELL, enabled: false, script: 'Startup' });
+  await peer.waitUntil(() => baseOf() === false, 'Startup disabled the lamp in the base');
+  const ann = await join1('Ann');
+  const bob = await join1('Bob');
+  // Ann: the gate first, then the script starts.
+  ann.c.sendEvent('JournalEntry', { questId: 'EB_Bone', index: 60 });
+  await until(() => server.playerStore.getCached(ann.charId)?.journal?.EB_Bone === 60, 'Ann at 60');
+  await settle();
+  assert.equal(server.world.viewerFacts?.(ann.charId, GHOST_CELL)?.[LAMP], undefined, 'the global script is not running for her yet');
+  ann.c.sendEvent('GlobalScriptsUpdate', { started: ['globalctl'], stopped: [] });
+  await until(() => server.world.viewerFacts?.(ann.charId, GHOST_CELL)?.[LAMP] !== undefined, 'the started script\'s enable is Ann\'s');
+  assert.deepEqual(server.world.viewerFacts?.(ann.charId, GHOST_CELL)?.[LAMP], { t: 'enabled' });
+  // Bob: the script first, then the stage.
+  bob.c.sendEvent('GlobalScriptsUpdate', { started: ['globalctl'], stopped: [] });
+  await until(() => server.playerStore.getCached(bob.charId)?.scripts?.includes('globalctl') === true, 'running for Bob');
+  bob.c.sendEvent('JournalEntry', { questId: 'EB_Bone', index: 60 });
+  await until(() => server.world.viewerFacts?.(bob.charId, GHOST_CELL)?.[LAMP] !== undefined, 'the stage opens the running script\'s gate for Bob');
+  assert.equal(baseOf(), false, 'the base still holds it disabled');
 });

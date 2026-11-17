@@ -564,3 +564,18 @@ test('phase-relevant refs: a door a script locks beside a per-character global i
   assert.ok((t.refEffects.unattributed as Eff[]).some((e) => e.target === 'rent_inn_door' && e.op === 'unlock'),
     'listed for the effect check (ungated), so enforce does not refuse the renter');
 });
+
+test('OT3-717: phase-ref-effects.json names each stage\'s writers (a dialogue result, a script, a StartScript chain\'s last script)', () => {
+  const t = run([[
+    dial('hh_guard', 4), info({ id: 's50', index: 50, text: 'Drarel' }),
+    dial('greeting 5', 0),
+    info({ id: 'g1', actor: 'ralen', result: 'Journal HH_Guard 50\n"drarel"->Enable' }),
+    scpt('ringsummon', 'Begin RingSummon\nPlaceAtPC "drarel" 1 128 1\nJournal "HH_Guard" 50\nEnd'),
+    dial('other', 0), info({ id: 'o1', actor: 'ralen', result: 'StartScript Chained' }),
+    scpt('chained', 'Begin Chained\nJournal HH_Guard 50\nStopScript Chained\nEnd'),
+    cellRefs('Home', [[1, 'ralen'], [2, 'drarel']]),
+  ]]);
+  assert.deepEqual(t.refEffects.writers['hh_guard:50'], ['info:greeting 5:g1', 'script:chained', 'script:ringsummon']);
+  const en = effs(t, 'hh_guard:50').filter((e) => e.op === 'enable' && e.target === 'drarel');
+  assert.deepEqual(en.map((e) => e.source), ['info:greeting 5:g1'], 'only the greeting makes the enable');
+});

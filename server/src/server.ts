@@ -135,7 +135,7 @@ import { PhaseIndex, setFact, clearFact, canonical, MAX_FACTS_PER_CELL, MAX_FACT
 import { FactAdmin } from './phase/factadmin';
 import { PhaseCapture } from './phase/capture';
 import { EffectCheck } from './phase/effectcheck';
-import { gatedEnableRefs, lowerJournal, missedGatedEnables, missedStageEnables, stageEnableRefs } from './phase/stageenable';
+import { gatedEnableRefs, lowerJournal, missedGatedEnables, missedStageEnables, stageEnableRefs, startedGatedEnables } from './phase/stageenable';
 import { objRefToJs, parseRefKey } from './proto/ref';
 import { PhaseBudget } from './phase/budget';
 import { PhaseForks, defaultForkSharers, type ForkPlayer } from './phase/fork';
@@ -1344,6 +1344,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     if (!ownLocalOf || ownLocalOf.table !== table) ownLocalOf = { table, out: ownLocalScriptIds(table, config.sharing.ownLocalScripts) };
     return ownLocalOf.out;
   };
+  // OT3-681 / OT3-717: the scripts that run in a character's world: every local script, and the
+  // global scripts running for them (their doc's `scripts`).
+  const runsFor = (doc: { scripts?: string[] } | undefined): ((script: string) => boolean) => {
+    const running = new Set((doc?.scripts ?? []).map((x) => x.toLowerCase()));
+    return (script) => contentTable.isLocalScript(script) || running.has(script);
+  };
   const quests = new Quests({
     // OT3-267; OT3-268: a viewer in a variant's phase may talk to / activate the NPC (the variant).
     phaseRefused: (p, name, cellKey, refKey) => world.variantRouteFor(p, cellKey, refKey) === undefined && world.phaseRefused(p, name, cellKey, refKey),
@@ -1360,13 +1366,24 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     unlistedStage: (q, i) => contentTable.effectTables?.unlistedStages.get(q)?.has(i) === true, // OT3-661
     // OT3-676: the enables a stage's own writer makes are written by the server (stageenable.ts).
     // OT3-681: and a local script's enable under a journal-only gate that this journal now holds.
-    stageReached: (p, q, i) => {
+    // OT3-717: or a global script's that runs for the character (their doc's `scripts`).
+    stageReached: (p, q, i, via) => {
       if (!config.sharing.stageEnables) return;
       const refsOf = (id: string) => contentTable.phaseRefsOf(id);
-      for (const r of stageEnableRefs(contentTable.effectTables, refsOf, q, i)) world.stageEnable(p, r.cellKey, r.refKey, r.stage);
-      const journal = lowerJournal(playerStore.getCached(p.charId)?.journal);
-      for (const r of gatedEnableRefs(contentTable.effectTables, refsOf, (s) => contentTable.isLocalScript(s), q, journal)) {
+      // OT3-717: only the enables the writer of this write (a dialogue result or a script) makes.
+      for (const r of stageEnableRefs(contentTable.effectTables, refsOf, q, i, via)) world.stageEnable(p, r.cellKey, r.refKey, r.stage);
+      const doc = playerStore.getCached(p.charId);
+      const journal = lowerJournal(doc?.journal);
+      for (const r of gatedEnableRefs(contentTable.effectTables, refsOf, runsFor(doc), q, journal)) {
         world.stageEnable(p, r.cellKey, r.refKey, `${r.stage} gated`);
+      }
+    },
+    // OT3-717: a global script the character just started, whose journal gate already holds.
+    scriptsStarted: (p, started) => {
+      if (!config.sharing.stageEnables) return;
+      const journal = lowerJournal(playerStore.getCached(p.charId)?.journal);
+      for (const r of startedGatedEnables(contentTable.effectTables, (id) => contentTable.phaseRefsOf(id), started, journal)) {
+        world.stageEnable(p, r.cellKey, r.refKey, `${r.stage} gated started`);
       }
     },
     journalJoined: (p) => {
@@ -1377,7 +1394,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         log('info', 'phase.stage_enable_missed', { charId: p.charId, cellKey: r.cellKey, refKey: r.refKey, stage: r.stage });
         world.stageEnable(p, r.cellKey, r.refKey, r.stage);
       }
-      for (const r of missedGatedEnables(contentTable.effectTables, refsOf, (s) => contentTable.isLocalScript(s), doc)) {
+      for (const r of missedGatedEnables(contentTable.effectTables, refsOf, runsFor(doc), doc)) {
         log('info', 'phase.stage_enable_missed', { charId: p.charId, cellKey: r.cellKey, refKey: r.refKey, stage: r.stage, gated: true });
         world.stageEnable(p, r.cellKey, r.refKey, `${r.stage} gated`);
       }

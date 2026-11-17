@@ -48,22 +48,53 @@
 //   missedGatedEnables()  at join, as missedStageEnables (no fact of theirs on the ref, nothing
 //                         listed that may have taken it away since).
 // Same writer (worldstate.stageEnable): only over a base that holds the ref disabled, or their own
-// `disabled` fact. Global scripts are left out (they run only once started).
-//   - a stage two writers share where only one enables the ref (vanilla: HH_GuardMerchant 50,
-//     also written by ringDrarelSummoning, which PlaceAtPCs its own Drarel): the ref is enabled
-//     for both. The tables do not name a stage's writers.
+// `disabled` fact.
+// OT3-717: AND A RUNNING GLOBAL SCRIPT'S. A global script runs only once started, but once it runs
+// for the character (their doc's `scripts`: Jeanne's "change her luck" starts bonescript, the
+// colony's hire-guards INFOs start colonyguards) its journal-gated enable is theirs the same way,
+// wherever they are. The caller's `runs(script)` says which scripts run in the character's world:
+// the local ones, plus their running global ones. Three moments: the journal write that opens the
+// gate, the start of the script while the gate already holds (startedGatedEnables), and the join.
+// Retail: 13 such listings, in 5 client-run global scripts.
+// OT3-717: A STAGE TWO WRITERS SHARE. Vanilla's HH_GuardMerchant 50 is written by Ralen Tilvur's
+// greeting, whose result enables Drarel Andus, and by ringDrarelSummoning, which PlaceAtPCs a
+// Drarel of its own. The tables now name each stage's writers (scanner `writers`), so an enable
+// is derived only for a write that came from a writer making it. The server cannot name the
+// writer itself, only its kind: a write while the character talks (dialogue lock held, or let
+// go a moment ago) is a dialogue result's, any other a script's. So for a live write of kind K,
+// the enable is derived when every listed writer of kind K makes it. At join the kind is not
+// known, so every listed writer must make it. A stage with no listed writer of that kind, or a
+// table with no `writers`, derives it as before. Retail: one such stage enable
+// (HH_GuardMerchant 50 / drarel andus).
 import type { CellFacts } from './facts';
 import type { EffectTables, JournalCond } from './effectcheck';
 
 export interface StageRef { cellKey: string; refKey: string; target: string; stage: string }
 type RefsById = (id: string) => readonly { cellKey: string; refKey: string; stages: readonly string[] }[];
 
+/** OT3-717: how the server knows a journal write came: from a dialogue result or a script. */
+export type WriterKind = 'dialogue' | 'script';
+export const writerKindOf = (source: string): WriterKind => (source.startsWith('info:') ? 'dialogue' : 'script');
+
+/** OT3-717: did the writer of this stage write make the enable of `target`? Every listed writer
+ *  of kind `kind` (undefined: the kind is not known, every listed writer) must make it. True when
+ *  none is listed (the old rule). */
+export function writtenWithEnable(tables: EffectTables, stage: string, target: string, kind?: WriterKind): boolean {
+  const writers = (tables.stageWriters?.get(stage) ?? []).filter((w) => kind === undefined || writerKindOf(w) === kind);
+  if (writers.length === 0) return true;
+  const makers = tables.stageEnableSources?.get(stage)?.get(target);
+  return writers.every((w) => makers?.has(w) === true);
+}
+
 /** The refs the writer of stage (quest, index) enables: for each listed record id, its ONE
- *  placed ref whose phase-refs row lists the stage. */
-export function stageEnableRefs(tables: EffectTables | undefined, refsById: RefsById, questId: string, index: number): StageRef[] {
+ *  placed ref whose phase-refs row lists the stage. `kind` (OT3-717): how this write came, when
+ *  known; an enable only some writers of that kind make is left to the client's report. */
+export function stageEnableRefs(tables: EffectTables | undefined, refsById: RefsById, questId: string, index: number,
+  kind?: WriterKind): StageRef[] {
   const stage = `${questId.toLowerCase()}:${index}`;
   const out: StageRef[] = [];
   for (const target of tables?.stageEnables.get(stage) ?? []) {
+    if (!writtenWithEnable(tables!, stage, target, kind)) continue;
     const refs = refsById(target).filter((r) => r.stages.includes(stage));
     if (refs.length === 1) out.push({ cellKey: refs[0]!.cellKey, refKey: refs[0]!.refKey, target, stage });
   }
@@ -83,7 +114,8 @@ export function journalHolds(when: readonly JournalCond[], journal: Record<strin
 
 /** OT3-681: the refs a LOCAL script's journal-gated enable stands up for this journal, among the
  *  listings whose gate names `questId` (just written). One placed ref per target whose phase-refs
- *  row lists the listing's stage, as stageEnableRefs. `journal`: lowercased quest -> index. */
+ *  row lists the listing's stage, as stageEnableRefs. `journal`: lowercased quest -> index.
+ *  `isLocal` (OT3-717: `runs`): the scripts that run in the character's world. */
 export function gatedEnableRefs(tables: EffectTables | undefined, refsById: RefsById, isLocal: (script: string) => boolean,
   questId: string, journal: Record<string, number>): StageRef[] {
   const out: StageRef[] = [];
@@ -114,6 +146,26 @@ export function missedGatedEnables(tables: EffectTables | undefined, refsById: R
       const at = r.stage.lastIndexOf(':');
       if (takenAwaySince(tables, r.target, r.stage.slice(0, at), Number(r.stage.slice(at + 1)), journal)) continue;
       out.push(r);
+    }
+  }
+  return out;
+}
+
+/** OT3-717: the character just started global scripts `started` (lowercased): the gated enables
+ *  in them whose gate their journal already holds. */
+export function startedGatedEnables(tables: EffectTables | undefined, refsById: RefsById, started: readonly string[],
+  journal: Record<string, number>): StageRef[] {
+  if (!tables || tables.gatedEnables.size === 0 || started.length === 0) return [];
+  const want = new Set(started.map((x) => x.toLowerCase()));
+  const out: StageRef[] = [];
+  const seen = new Set<string>();
+  for (const list of tables.gatedEnables.values()) {
+    for (const g of list) {
+      if (!want.has(g.script) || !journalHolds(g.when, journal)) continue;
+      const refs = refsById(g.target).filter((r) => r.stages.includes(g.stage));
+      if (refs.length !== 1 || seen.has(refs[0]!.refKey)) continue;
+      seen.add(refs[0]!.refKey);
+      out.push({ cellKey: refs[0]!.cellKey, refKey: refs[0]!.refKey, target: g.target, stage: g.stage });
     }
   }
   return out;
@@ -156,7 +208,7 @@ export function missedStageEnables(tables: EffectTables | undefined, refsById: R
     if (!reached.has(stage)) continue;
     const at = stage.lastIndexOf(':');
     const quest = stage.slice(0, at), index = Number(stage.slice(at + 1));
-    for (const r of stageEnableRefs(tables, refsById, quest, index)) {
+    for (const r of stageEnableRefs(tables, refsById, quest, index)) { // the writer's kind is not known here
       if (doc.facts?.[r.cellKey]?.[r.refKey] !== undefined) continue; // their world already has a say on it
       if (takenAwaySince(tables, r.target, quest, index, journal)) continue;
       out.push(r);

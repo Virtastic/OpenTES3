@@ -1245,9 +1245,34 @@ function refEffects(db, sources, effectsOf, startedEffect, analysis, globalNames
     return cells;
   };
 
+  // OT3-717: WHO WRITES EACH STAGE. "q:i" -> every source whose statement writes `Journal q i`
+  // (or SetJournalIndex): an INFO result as `info:<dial>:<info>`, a script as `script:<id>`, and a
+  // stage a StartScript chain writes as the last script of the chain. The server derives a stage's
+  // same-block enable (stageEnables) only for the writers that make it: HH_GuardMerchant 50 is
+  // written by Ralen Tilvur's greeting (which enables Drarel Andus) and by ringDrarelSummoning
+  // (which PlaceAtPCs its own Drarel), so the ring's write must not stand the placed one up.
+  const writers = {};
+  for (const s of sources) {
+    const rootScript = s.from.startsWith('script:') ? s.from.slice(7) : null;
+    for (const e of s.parsed.effects) {
+      const list = [{ op: e.op, args: e.args, via: [] }];
+      if (e.op === 'startscript' && e.args[0]) {
+        const sub = effectsOf(e.args[0], rootScript ? [rootScript] : []);
+        if (sub) list.push(...sub.map((x) => startedEffect(x, e.ref)));
+      }
+      for (const x of list) {
+        if ((x.op !== 'journal' && x.op !== 'setjournalindex') || !x.args[0] || !/^-?\d+$/.test(x.args[1] ?? '')) continue;
+        const who = x.via.length ? `script:${x.via[x.via.length - 1]}` : s.from;
+        const a = (writers[`${x.args[0]}:${Number(x.args[1])}`] ??= []);
+        if (!a.includes(who)) a.push(who);
+      }
+    }
+  }
+  for (const a of Object.values(writers)) a.sort();
+
   // Effects output (chosen definition): per stage, and the unattributed ones. Deduped by
   // site + target + source + via; the instance fields root/stages are internal.
-  const out = { stages: {}, unattributed: [] };
+  const out = { stages: {}, unattributed: [], writers };
   const attributedSites = new Set(insts.filter((i) => i.stages.length).map((i) => `${i.site}|${i.target}`));
   const seen = new Set();
   const pub = (i) => { const { root, stages, ...rest } = i; return rest; };

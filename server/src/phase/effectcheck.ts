@@ -66,6 +66,12 @@ export interface EffectTables {
    *  keeps only local scripts (they run wherever their object's cell is loaded in the character's
    *  world; a global one runs only once started). phase/stageenable.ts gatedEnableRefs. */
   gatedEnables: Map<string, GatedEnable[]>;
+  /** OT3-717: "quest:index" -> the sources that write the stage (scanner `writers`: `info:..` for
+   *  a dialogue result, `script:<id>` for a script), and for each stageEnables target the sources
+   *  that make that enable. Empty when the table predates `writers`: every listed enable is
+   *  derived as before. phase/stageenable.ts stageEnableRefs. */
+  stageWriters: Map<string, string[]>;
+  stageEnableSources: Map<string, Map<string, Set<string>>>;
 }
 
 export type JournalCmp = 'ge' | 'gt' | 'eq' | 'lt' | 'le' | 'ne';
@@ -90,16 +96,23 @@ const KIND_OPS: Partial<Record<CaptureEvent['kind'], string[]>> = {
   lock: ['lock'], unlock: ['unlock'], additem: ['additem'], removeitem: ['removeitem'],
 };
 
-type Eff = { op?: unknown; target?: unknown; implicit?: unknown; site?: unknown; unresolved?: unknown; when?: unknown; via?: unknown; character?: unknown };
+type Eff = { op?: unknown; target?: unknown; implicit?: unknown; site?: unknown; unresolved?: unknown; when?: unknown; via?: unknown; character?: unknown; source?: unknown };
 const none = (v: unknown): boolean => v === undefined || (Array.isArray(v) && v.length === 0);
 const SITE_SCRIPT = /^script:(.+):\d+$/;
-export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; unattributed?: Eff[] },
+export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; unattributed?: Eff[]; writers?: Record<string, unknown> },
   quests?: Record<string, { stages?: unknown; unlisted?: unknown }>): EffectTables {
   const byOpTarget = new Map<string, Listing[]>();
   const stagesSeen = new Map<string, Set<number>>();
   const selfToggles = new Set<string>();
   const refToggles = new Set<string>();
   const stageEnables = new Map<string, string[]>();
+  const stageEnableSources = new Map<string, Map<string, Set<string>>>();
+  const stageWriters = new Map<string, string[]>();
+  for (const [k, v] of Object.entries(effects.writers ?? {})) {
+    if (!Array.isArray(v)) continue;
+    const ws = v.filter((w): w is string => typeof w === 'string' && w.length > 0 && w.length <= 256).map((w) => w.toLowerCase());
+    if (ws.length > 0) stageWriters.set(k.toLowerCase(), ws);
+  }
   const unlistedStages = new Map<string, Set<number>>();
   const gatedEnables = new Map<string, GatedEnable[]>();
   const gatedSeen = new Set<string>();
@@ -111,6 +124,13 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
       const sk = `${l.quest}:${l.index}`, id = e.target.toLowerCase();
       const a = stageEnables.get(sk);
       if (!a) stageEnables.set(sk, [id]); else if (!a.includes(id)) a.push(id);
+      if (typeof e.source === 'string') {
+        let bt = stageEnableSources.get(sk);
+        if (!bt) stageEnableSources.set(sk, (bt = new Map()));
+        let ss = bt.get(id);
+        if (!ss) bt.set(id, (ss = new Set()));
+        ss.add(e.source.toLowerCase());
+      }
     }
     if (op === 'enable' && l.quest !== undefined && l.index !== undefined && e.character !== true && e.unresolved === undefined
       && none(e.via) && typeof e.site === 'string') {
@@ -169,7 +189,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
     for (const i of row.stages) if (typeof i === 'number' && Number.isFinite(i)) s.add(i);
   }
   const questStages = new Map([...stagesSeen].map(([q, s]) => [q, [...s].sort((a, b) => a - b)]));
-  return { byOpTarget, questStages, unlistedStages, selfToggles, refToggles, stageEnables, gatedEnables };
+  return { byOpTarget, questStages, unlistedStages, selfToggles, refToggles, stageEnables, gatedEnables, stageWriters, stageEnableSources };
 }
 
 export type EffectVerdict = 'staged' | 'near' | 'ungated' | 'unexpected';
