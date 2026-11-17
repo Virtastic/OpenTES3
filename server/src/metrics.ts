@@ -591,10 +591,18 @@ export const metrics = {
     new Counter('opentes3_player_input_forwarded_total', 'PlayerInput frames forwarded to the world peer.', [])),
   playerInputDropped: reg(
     new Counter('opentes3_player_input_dropped_total', 'PlayerInput frames dropped.', ['reason'])),
-  // kind: move | state | actor. Pending lossy frames superseded by a newer one before the
-  // socket drained (connection.ts latest-state-wins); a rising rate means a client is not keeping up.
+  // kind: move | state | actor. OT3-725: entities a backed-up socket really lost -- entries of a
+  // pending lossy frame cut by the 255-entry cap when a newer frame folded into it
+  // (connection.ts mergeLossy). A fold that keeps every entity, or replaces a pose with a newer
+  // one of the same entity, is not a loss: that is lossyCoalesced.
   backpressureDropped: reg(
-    new Counter('opentes3_backpressure_dropped_total', 'Lossy outbound frames dropped on a backed-up socket.', ['kind']),
+    new Counter('opentes3_backpressure_dropped_total', 'Lossy outbound entities lost on a backed-up socket (pending frame over the 255-entry cap).', ['kind']),
+  ),
+  // kind: move | state | actor. Poses replaced in a pending lossy frame by a newer pose of the
+  // same entity before the socket drained (latest state wins). A rising rate means a client is
+  // behind; the receiver still ends at the newest pose.
+  lossyCoalesced: reg(
+    new Counter('opentes3_lossy_coalesced_total', 'Lossy outbound poses superseded by a newer pose of the same entity on a backed-up socket.', ['kind']),
   ),
   // kind: bad_lser | unknown_event | reserved_type | binary_before_in_world | internal_error
   protocolErrors: reg(new Counter('opentes3_protocol_errors_total', 'Malformed or out-of-state client frames.', ['kind'])),

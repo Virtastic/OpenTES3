@@ -119,7 +119,7 @@ only. Both are recorded as follow-ups under OT3-389.
 | `omwmp_phase_fork_capped_total{why}` | growing: players' blows on town NPCs withheld ("too many stories unfolding here"); `why` says budget vs variant cap |
 | `omwmp_phase_forks_total{result}` | `staff_end` > 0 or `stale` growing: forks not ending by themselves |
 | `omwmp_disconnects_total`, `omwmp_pong_timeout_drops_total` | a jump that matches a peer restart or lag |
-| `omwmp_backpressure_dropped_total`, `omwmp_outbound_buffered_bytes` | drops growing: a client or the box cannot keep up |
+| `omwmp_backpressure_dropped_total`, `omwmp_lossy_coalesced_total`, `omwmp_outbound_buffered_bytes` | drops (really lost poses) or coalesced (superseded poses) growing: a client or the box cannot keep up |
 | `omwmp_persist_flush_failed_total` | anything > 0: characters are not being saved |
 | `omwmp_event_loop_delay_max_seconds` | > 0.1 s again and again |
 

@@ -7,6 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer } from '../src/server';
 import { Connection, mergeLossy } from '../src/net/connection';
+import { metrics } from '../src/metrics';
 import { packEnvelope, unpackEnvelope, MSG_ACTOR_MOVE_BATCH, MSG_PLAYER_MOVE_BATCH } from '../src/proto/envelope';
 import { packActorMoveBatch, unpackActorMoveBatch, packMoveBatch, unpackMoveBatch, type ActorEntry, type PlayerPose } from '../src/proto/movement';
 import { TestClient, tmpDataDir } from './helpers';
@@ -134,4 +135,112 @@ test('a hidden tab is idle: streams held to the newest frame, no BACKLOG, avatar
 
   for (const c of [peer, bob, carol]) c.close();
   await Promise.all([peer.closed, bob.closed, carol.closed]);
+});
+
+test('OT3-725: mergeLossy tallies superseded and lost entries, and carries a superseded jump', () => {
+  const mv = (seq: number, ids: number[], x: number, flags = 0) =>
+    packEnvelope(MSG_PLAYER_MOVE_BATCH, seq, packMoveBatch(ids.map((id) => ({ id, pose: { ...pose(x), flags } }))));
+  // Different players: nothing superseded, nothing lost.
+  let tally = { superseded: 0, lost: 0 };
+  mergeLossy(mv(1, [5], 1), mv(2, [6], 2), tally);
+  assert.deepEqual(tally, { superseded: 0, lost: 0 });
+  // Same player: superseded (latest wins), not lost; the jump edge of the older pose survives
+  // on the newer one, and the shared newer frame is not written.
+  tally = { superseded: 0, lost: 0 };
+  const newer = mv(4, [5], 9, 1);
+  const merged = unpackMoveBatch(unpackEnvelope(mergeLossy(mv(3, [5], 1, 4), newer, tally)).payload);
+  assert.deepEqual(tally, { superseded: 1, lost: 0 });
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0]!.pose.x, 9);
+  assert.equal(merged[0]!.pose.flags, 1 | 4, 'the superseded jump was dropped');
+  assert.equal(unpackMoveBatch(unpackEnvelope(newer).payload)[0]!.pose.flags, 1, 'the shared newer frame was written');
+  // Over the 255 cap: the older entries that do not fit are the loss.
+  tally = { superseded: 0, lost: 0 };
+  const full = Array.from({ length: 255 }, (_, i) => i + 1);
+  const capped = unpackMoveBatch(unpackEnvelope(mergeLossy(mv(5, [300, 301, 1], 1), mv(6, full, 2), tally)).payload);
+  assert.deepEqual(tally, { superseded: 1, lost: 2 });
+  assert.equal(capped.length, 255);
+});
+
+test('OT3-725: a slow near watcher of a busy cell loses no pose and ends at every mover\'s latest one', async (t) => {
+  // The iso24 soak's shape: a cell of near watchers under relayCrowdThreshold (12), so every
+  // accepted pose is relayed on arrival as a one-entry frame per watcher (movement.ts relayNow).
+  // A watcher whose socket is behind folds those frames into one pending frame per stream. That
+  // used to count one backpressure drop per fold (2.2-2.7 % of move frames) although a fold of
+  // different players keeps them all and a newer pose of the same player replaces an older one.
+  const server = await startServer({ requireGameData: false,
+    dataDir: tmpDataDir(),
+    port: 0,
+    host: '127.0.0.1',
+    configOverride: { limits: { maxConnsPerIp: 200, loginPerMinPerIp: 10_000, clientAuthority: false } },
+  });
+  t.after(() => server.close());
+  let stalled = 0;
+  Connection.bufferedAmountReader = (conn) => (conn.player?.name === 'slow_rx' ? stalled : undefined);
+  t.after(() => { Connection.bufferedAmountReader = undefined; });
+
+  const CELL = '95,95';
+  const rx = await TestClient.connect(server.port);
+  await rx.joinAsNew('slow_rx');
+  await rx.waitEvent('PlayerList');
+  rx.sendCellChange(CELL, 0, 0, 0);
+  await rx.waitEvent('PlayerCellChange');
+  rx.sendMove({ x: 0, y: 0, z: 0 });
+  const movers: { c: TestClient; id: number }[] = [];
+  for (let i = 0; i < 10; i++) {
+    const c = await TestClient.connect(server.port);
+    const { playerId } = await c.joinAsNew(`mover_${i}`);
+    await c.waitEvent('PlayerList');
+    c.sendCellChange(CELL, 0, 0, 0);
+    await c.waitEvent('PlayerCellChange');
+    movers.push({ c, id: playerId });
+  }
+  const at = (i: number, step: number) => ({ x: 50 + i * 20 + step, y: 100, z: 0, flags: 1, animVel: 100 });
+  for (let i = 0; i < movers.length; i++) movers[i]!.c.sendMove(at(i, 0));
+  // Every mover is in rx's view (first sightings go out on the tick) before the stall begins.
+  const sighted = new Set<number>();
+  while (sighted.size < movers.length) {
+    const b = await rx.waitBatch();
+    for (const e of b.entries) sighted.add(e.id);
+  }
+
+  const dropped0 = metrics.backpressureDropped.get({ kind: 'move' }) ?? 0;
+  const coalesced0 = metrics.lossyCoalesced.get({ kind: 'move' }) ?? 0;
+  const frames0 = metrics.moveBatchFrames.get({}) ?? 0;
+  const STEPS = 30; // 1.5 s of 20 Hz poses from each mover
+  for (let step = 1; step <= STEPS; step++) {
+    // A slow reader: behind the soft limit for 150 ms of every 300 (longer than RELAY_MIN_MS,
+    // so the same mover's poses do fold over each other while it is behind).
+    stalled = step % 6 < 3 ? 300_000 : 0;
+    for (let i = 0; i < movers.length; i++) movers[i]!.c.sendMove(at(i, step));
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  stalled = 0;
+
+  // The receiver ends at each mover's latest pose (arrival order; the newest frame wins).
+  const deadline = Date.now() + 5000;
+  const last = new Map<number, number>();
+  let seen = 0;
+  for (;;) {
+    const bs = rx.inbox.batches;
+    for (; seen < bs.length; seen++) for (const e of bs[seen]!.entries) last.set(e.id, e.pose.x);
+    if (movers.every((m, i) => last.get(m.id) === at(i, STEPS).x)) break;
+    if (Date.now() > deadline) {
+      assert.fail(`rx is stale: ${movers.map((m, i) => `${m.id}:${last.get(m.id)}/${at(i, STEPS).x}`).join(' ')}`);
+    }
+    await new Promise((r) => setTimeout(r, 20));
+  }
+
+  const dropped = (metrics.backpressureDropped.get({ kind: 'move' }) ?? 0) - dropped0;
+  const coalesced = (metrics.lossyCoalesced.get({ kind: 'move' }) ?? 0) - coalesced0;
+  const frames = (metrics.moveBatchFrames.get({}) ?? 0) - frames0;
+  assert.ok(coalesced > 0, 'the receiver was never behind: the test proves nothing');
+  assert.ok(frames > 0, 'no move batch frames sent');
+  assert.ok(dropped / frames < 0.02, `backpressure move drops ${dropped} of ${frames} frames`);
+  assert.equal(dropped, 0, 'a pose was lost although every fold kept every player');
+  assert.equal(rx.isClosed, false);
+
+  for (const m of movers) m.c.close();
+  rx.close();
+  await Promise.all([rx.closed, ...movers.map((m) => m.c.closed)]);
 });

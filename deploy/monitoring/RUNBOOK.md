@@ -88,9 +88,10 @@ First: `omwmp_disconnects_total` by code; RATE and BACKLOG point at clients, the
 server.
 
 ### BackpressureDropsRising
-Lossy frames dropped on backed-up sockets at over 1/s and twice the hour before. Clients on bad
-links, or the box's outbound falling behind. First: `omwmp_outbound_buffered_bytes`, box
-network, `omwmp_backpressure_dropped_total` by `kind`.
+Lossy poses lost or superseded on backed-up sockets at over 1/s and twice the hour before. Clients
+on bad links, or the box's outbound falling behind. First: `omwmp_outbound_buffered_bytes`, box
+network, `omwmp_backpressure_dropped_total` (really lost: a pending frame over 255 entries) and
+`omwmp_lossy_coalesced_total` (a newer pose of the same entity replaced an older one) by `kind`.
 
 ### JoinSlow
 Join p95 over 30 s for 15 min. First: whether the world is booting or its peer restarting

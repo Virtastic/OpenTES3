@@ -197,11 +197,14 @@ test('a stalled reader is shed, then dropped, without touching its neighbours', 
 
   await t.test('over the soft limit only the stalled session loses movement', async () => {
     stalledBytes = 262_145;
-    const before = metrics.backpressureDropped.get({ kind: 'actor' }) ?? 0;
+    const before = metrics.lossyCoalesced.get({ kind: 'actor' }) ?? 0;
+    const lostBefore = metrics.backpressureDropped.get({ kind: 'actor' }) ?? 0;
     for (let i = 0; i < 5; i++) alice.sendActorMoveBatch(epoch, [{ ...REF_ENTRY, pose: { ...REF_ENTRY.pose, x: i } }]);
     // Carol is the fence: once she has the last batch, bob's would have been sent too.
     await carol.waitActorBatch((b) => b.batch.entries[0]!.pose.x === 4);
-    assert.ok((metrics.backpressureDropped.get({ kind: 'actor' }) ?? 0) > before, 'no backpressure drop counted');
+    // OT3-725: one actor's newer poses folding over its older ones is coalescing, not a loss.
+    assert.ok((metrics.lossyCoalesced.get({ kind: 'actor' }) ?? 0) > before, 'no superseded pose counted');
+    assert.equal(metrics.backpressureDropped.get({ kind: 'actor' }) ?? 0, lostBefore, 'a superseded pose was counted as lost');
     assert.equal(bob.inbox.actorBatches.length, 0, 'stalled session was still fed actor batches');
     assert.equal(bob.isClosed, false, 'a soft-limit overrun must not close the session');
   });

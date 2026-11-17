@@ -46,12 +46,14 @@ groups:
           runbook_url: deploy/monitoring/RUNBOOK.md#abnormaldisconnects
 
       - alert: BackpressureDropsRising
-        # Lossy frames dropped on backed-up sockets, at more than twice the rate of the hour
-        # before and at least 1/s: clients or the box falling behind.
+        # Lossy poses lost or superseded on backed-up sockets, at more than twice the rate of the
+        # hour before and at least 1/s: clients or the box falling behind. OT3-725: a superseded
+        # pose (newer one of the same entity, latest wins) is lossy_coalesced, not a drop; both
+        # say a socket is behind, so the rule watches both.
         expr: |
-          sum(rate(omwmp_backpressure_dropped_total{job="omwmp"}[15m]))
-            > 2 * sum(rate(omwmp_backpressure_dropped_total{job="omwmp"}[1h] offset 15m))
-          and sum(rate(omwmp_backpressure_dropped_total{job="omwmp"}[15m])) > 1
+          sum(rate({__name__=~"omwmp_backpressure_dropped_total|omwmp_lossy_coalesced_total",job="omwmp"}[15m]))
+            > 2 * sum(rate({__name__=~"omwmp_backpressure_dropped_total|omwmp_lossy_coalesced_total",job="omwmp"}[1h] offset 15m))
+          and sum(rate({__name__=~"omwmp_backpressure_dropped_total|omwmp_lossy_coalesced_total",job="omwmp"}[15m])) > 1
         for: 15m
         labels: { severity: ticket }
         annotations:

@@ -487,10 +487,11 @@ are the `default` profile.
 A table (alive, sim/real, frame p99, loop p99, backpressure %, peer RSS) and per step every
 gate as `ok`/`FAIL`, then `VERDICT: PASS|FAIL`; the script exits 1 on any FAIL. Gates:
 soak.ts's own exit status (drops, leaks, latency); every bot alive; peer `sim_real_ratio` >= 0.95
-and frame p99 < 100 ms (worst region, end of step; the peer is paced at 50 ms a frame, OT3-587); Node event-loop p99 < 50 ms; move frames
-superseded on backed-up sockets < 2 % of move frames sent (`omwmp_backpressure_dropped_total
-{kind="move"}` / `omwmp_move_batch_frames_total`, deltas over the step; actor drops reported,
-not gated); no `omwmp_quest_effect_checks_total{result=~"unexpected_.*"}` increase; no
+and frame p99 < 100 ms (worst region, end of step; the peer is paced at 50 ms a frame, OT3-587); Node event-loop p99 < 50 ms; player poses
+lost on backed-up sockets < 2 % of move frames sent (`omwmp_backpressure_dropped_total
+{kind="move"}` / `omwmp_move_batch_frames_total`, deltas over the step; a pose superseded by a
+newer one of the same player is coalesced, not lost, and reported as `omwmp_lossy_coalesced_total`,
+OT3-725; actor drops reported, not gated); no `omwmp_quest_effect_checks_total{result=~"unexpected_.*"}` increase; no
 `quest.peer_journal_unattributed` line in the log; no peer crash or restart
 (`omwmp_simpeer_crashed_total` / `_spawned_total` unchanged, `omwmp_world_simulated` 1) and no
 `sim.state`, `simpeer.crashed|disabled|...` or `sim.outage_*` line inside the step window.

@@ -33,7 +33,7 @@ import { MSG_EVENT, MSG_PLAYER_MOVE, MSG_PLAYER_MOVE_BATCH, MSG_ACTOR_MOVE_BATCH
 import { MSG_PLAYER_INPUT, MSG_AVATAR_MOVE_BATCH, MSG_PLAYER_STATE_BATCH, INPUT_PAYLOAD_BYTES, POSE_OBSERVER_BIT, packInputForward, unpackAvatarMoveBatch, packPlayerStateBatch, type AvatarMoveEntry } from '../proto/input';
 import { unpackMove, packMoveBatch } from '../proto/movement';
 import { eventPayload } from '../proto/fanout';
-import { MAX_ABS_COORD , isChargenCell, isChargenArea, parseExterior, cellsVisible, acceptPeerPose } from '../core/movement';
+import { MAX_ABS_COORD , isChargenCell, isChargenArea, parseExterior, cellsVisible, acceptPeerPose, POSE_EDGE_BITS } from '../core/movement';
 
 /** Distinct cells one session may enter. Vanilla Morrowind is around 1,800 cells in total and
  *  a long session sees a few hundred, so this is far above honest play — it exists only to
@@ -109,26 +109,51 @@ const LOSSY_KIND: Record<number, string> = {
   [MSG_PLAYER_MOVE_BATCH]: 'move', [MSG_PLAYER_STATE_BATCH]: 'state', [MSG_ACTOR_MOVE_BATCH]: 'actor',
 };
 
+// A PlayerMoveBatch entry is u16 id + the pose (writeMove): flags is pose byte 15.
+const MOVE_FLAGS_AT = 2 + 15;
+
 /** Two pending frames of one lossy stream folded into one: every entry of `newer`, plus each
  *  entry of `older` whose entity `newer` does not carry. A batch is not the whole picture --
  *  actors.lua chunks a big cell into 255-actor batches, the peer hears one player per 0x0101 --
  *  so replacing the older frame outright would freeze whatever only it carried. Takes the
- *  newer frame's envelope (its seq). Capped at the u8 count; the overflow is the OLDER entries. */
-export function mergeLossy(older: Buffer, newer: Buffer): Buffer {
-  const l = LOSSY[newer.readUInt16LE(0)]!;
+ *  newer frame's envelope (its seq). Capped at the u8 count; the overflow is the OLDER entries.
+ *
+ *  OT3-725: `tally` says what the fold cost. `superseded`: older entries whose entity the newer
+ *  frame carries -- latest state wins, the receiver still ends at that entity's newest pose, so
+ *  nothing is lost. `lost`: older entries cut by the 255 cap, the only entities a fold really
+ *  drops. A player pose's one-sample edges (jump/use, POSE_EDGE_BITS) ride over onto the newer
+ *  entry of the same player (as acceptPeerPose does between ticks), so a superseded jump is not
+ *  lost either. `newer` may be shared by every recipient of a broadcast: it is never written. */
+export function mergeLossy(older: Buffer, newer: Buffer, tally?: { superseded: number; lost: number }): Buffer {
+  const type = newer.readUInt16LE(0);
+  const l = LOSSY[type]!;
   const h = 6 + l.hdr;
-  const seen = new Set<string>();
-  for (let off = h; off + l.size <= newer.length; off += l.size) seen.add(newer.toString('latin1', off, off + l.key));
+  const seen = new Map<string, number>();
+  for (let off = h; off + l.size <= newer.length; off += l.size) seen.set(newer.toString('latin1', off, off + l.key), off);
   const parts: Buffer[] = [newer];
+  let edges: [number, number][] | undefined; // [offset in newer, flag bits to OR in]
   let n = newer[h - 1]!;
-  for (let off = h; off + l.size <= older.length && n < 255; off += l.size) {
-    if (seen.has(older.toString('latin1', off, off + l.key))) continue;
+  for (let off = h; off + l.size <= older.length; off += l.size) {
+    const at = seen.get(older.toString('latin1', off, off + l.key));
+    if (at !== undefined) {
+      if (tally) tally.superseded++;
+      if (type === MSG_PLAYER_MOVE_BATCH) {
+        const carry = older[off + MOVE_FLAGS_AT]! & POSE_EDGE_BITS & ~newer[at + MOVE_FLAGS_AT]!;
+        if (carry !== 0) (edges ??= []).push([at, carry]);
+      }
+      continue;
+    }
+    if (n >= 255) {
+      if (tally) tally.lost++;
+      continue;
+    }
     parts.push(older.subarray(off, off + l.size));
     n++;
   }
-  if (parts.length === 1) return newer;
+  if (parts.length === 1 && !edges) return newer;
   const out = Buffer.concat(parts);
   out[h - 1] = n;
+  if (edges) for (const [at, carry] of edges) out[at + MOVE_FLAGS_AT] = out[at + MOVE_FLAGS_AT]! | carry;
   return out;
 }
 import { handleAvatarEffectsBatch, handleAvatarItemStatesBatch, handleAvatarSkillUse, handleAvatarStatsBatch, handleStateEvent, syncStateOnJoin, sendLooks, type StateCtx, clampToChargenCeiling, settlePendingStats, settleHeldInventory } from '../core/playerstate';
@@ -660,11 +685,18 @@ export class Connection implements Peer {
     }
     const key = type === MSG_ACTOR_MOVE_BATCH ? `${type}:${frame.readUInt32LE(6)}` : String(type);
     const prev = this.held.get(key);
-    // A superseded pending frame is what "shed" means now; true is still the honest answer
-    // (callers mark the pose delivered): its entities ride in the merged frame, or a newer
-    // pose of theirs does.
-    if (prev) metrics.backpressureDropped.inc({ kind: LOSSY_KIND[type]! });
-    this.held.set(key, prev ? mergeLossy(prev, frame) : frame);
+    // True is the honest answer (callers mark the pose delivered): the pending frame's entities
+    // ride in the merged one, or a newer pose of theirs does. OT3-725: a fold is counted by what
+    // it cost, not as a drop per fold. Folding two frames of DIFFERENT players (a near watcher
+    // gets one relayNow frame per mover) or a newer pose over an older one of the same player
+    // loses nothing the receiver needs; only entities cut by the 255 cap are dropped.
+    if (prev) {
+      const tally = { superseded: 0, lost: 0 };
+      this.held.set(key, mergeLossy(prev, frame, tally));
+      const kind = LOSSY_KIND[type]!;
+      if (tally.superseded > 0) metrics.lossyCoalesced.inc({ kind }, tally.superseded);
+      if (tally.lost > 0) metrics.backpressureDropped.inc({ kind }, tally.lost);
+    } else this.held.set(key, frame);
     this.armFlush();
     return true;
   }

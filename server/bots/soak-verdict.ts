@@ -352,15 +352,20 @@ export function evaluateStep(s: StepInput, GATES: Gates = DEFAULT_GATES, scale?:
     add('metrics scraped before and after', false, `${m0 ? 'before ok' : 'before MISSING'}, ${m1 ? 'after ok' : 'after MISSING'}`);
   } else {
     const d = (name: string, labels?: RegExp) => sum(m1, name, labels) - sum(m0, name, labels);
-    // Move frames handed to a socket (merged-away ones included) vs. those superseded on a
-    // backed-up socket: the share of pose frames a slow reader lost. Actor drops have no
-    // denominator on /metrics and are reported, not gated (soak.ts gates delivery itself).
+    // Move batch frames sent by the tick vs. player poses a backed-up socket really lost (cut by
+    // the 255-entry cap of a pending frame). OT3-725: this used to count every fold of a pending
+    // frame, and a near watcher folds one relayNow frame per mover (different players, nothing
+    // lost) whenever a write is in flight, so a 24-bot cell of near watchers read 2.2-2.7 %
+    // with no pose lost. Poses superseded by a newer one of the same player are reported, not
+    // gated: latest state wins. Actor drops have no denominator on /metrics and are reported,
+    // not gated (soak.ts gates delivery itself).
     const frames = d('omwmp_move_batch_frames_total');
     const bpMove = d('omwmp_backpressure_dropped_total', /kind="move"/);
     const bpActor = d('omwmp_backpressure_dropped_total', /kind="actor"/);
+    const coalesced = d('omwmp_lossy_coalesced_total', /kind="move"/);
     bpPct = bpMove === 0 ? 0 : frames > 0 ? (bpMove / frames) * 100 : Infinity;
     gate(`backpressure move drops < ${GATES.bpDropMaxPct} %`, bpPct < GATES.bpDropMaxPct,
-      `${fmt(bpPct, 2)} % (${bpMove} of ${frames} frames; actor drops ${bpActor})`);
+      `${fmt(bpPct, 2)} % (${bpMove} of ${frames} frames; actor drops ${bpActor}; superseded move poses ${fmt(coalesced, 0)})`);
     phase.cappedPlayers = d('omwmp_phase_capped_players_total');
     phase.cappedKeys = d('omwmp_phase_capped_total');
     phase.maxPerCell = has(m1, 'omwmp_phase_max_per_cell') ? Math.max(0, ...[...m1].filter(([k]) => k.startsWith('omwmp_phase_max_per_cell')).map(([, v]) => v)) : NaN;

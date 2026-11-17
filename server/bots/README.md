@@ -58,7 +58,7 @@ VERDICT: PASS (5 steps)
 | peer sim_real_ratio >= 0.95 | `omwmp_peer_sim_real_ratio`, worst region at the end of the step | `simRealMin` |
 | peer frame p99 < 100 ms (the peer is paced at 50 ms a frame; OT3-587) | `omwmp_peer_frame_interval_ms` p99, worst region | `peerFrameP99MaxMs` |
 | node event-loop p99 < 50 ms | the server's event-loop delay p99 over the step | `loopP99MaxMs` |
-| backpressure move drops < 2 % | `omwmp_backpressure_dropped_total{kind="move"}` / `omwmp_move_batch_frames_total`, deltas over the step | `bpDropMaxPct` |
+| backpressure move drops < 2 % | `omwmp_backpressure_dropped_total{kind="move"}` (poses really lost: cut by a pending frame's 255-entry cap) / `omwmp_move_batch_frames_total`, deltas over the step; superseded poses (`omwmp_lossy_coalesced_total`) are reported, not gated (OT3-725) | `bpDropMaxPct` |
 | cross-character writes = 0 | isolation violations: a value of one character seen on another, live, in a resync, in the staff facts listing or after relog | fixed |
 
 `--gates simRealMin=0.9,loopP99MaxMs=80` overrides a threshold for one run; the THRESHOLDS line
