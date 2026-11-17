@@ -321,6 +321,13 @@ function M.applyRestore(id, data)
         local dyn = doc.stats and doc.stats.dynamic
         for _, k in ipairs({ 'hp', 'mp', 'ft' }) do
             local r, d = data[k], dyn and dyn[k]
+            -- OT3-620 (s446 on ee5bc661): A RAISED MAXIMUM IS THE DOC'S TOO. The base rode to the
+            -- body and nowhere else, and the held doc is applied again whenever the body is rebuilt
+            -- or an inventory reconcile is in flight (applyAvatarDoc: "bases always land"): each
+            -- time the body went back to the join-time maximum, its next report wrote that into
+            -- the server's record, and every later +60 step was refused from it (hp 35 -> 460 ..
+            -- 640 while toughened): the ladder never stuck, and A fought at 35.
+            if type(r) == 'table' and type(r.b) == 'number' and type(d) == 'table' then d.b = r.b end
             if type(r) == 'table' and type(r.g) == 'number' and type(d) == 'table' and type(d.c) == 'number' then
                 local cap = (type(r.b) == 'number' and r.b) or d.b or math.huge
                 d.c = math.max(0, math.min(cap, d.c + r.g))

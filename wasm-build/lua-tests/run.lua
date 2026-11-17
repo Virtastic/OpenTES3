@@ -12738,6 +12738,18 @@ do
     av.applyAvatarDoc(5)
     check('the body built from it comes up restored and cured', events[1] and events[1].data.dynamic.hp.c == 70
       and book.ataxia == nil and book.fireball == true)
+    -- OT3-620 (s446): a raised maximum (a level-up step: g = 0, b moved) is the held doc's too,
+    -- or the next re-apply of the doc puts the body back at the join-time maximum.
+    av.avatarDocs[6] = { stats = { dynamic = { hp = { c = 35, b = 35 }, ft = { c = 50, b = 50 } } } }
+    av.applyRestore(6, { hp = { c = 35, b = 95, g = 0 } })
+    check('a raised maximum is folded into the held doc', av.avatarDocs[6].stats.dynamic.hp.b == 95,
+      tostring(av.avatarDocs[6].stats.dynamic.hp.b))
+    events = {}
+    init({ [6] = { obj = body } })
+    av.applyAvatarDoc(6)
+    check('...so a re-applied doc keeps the body at it', events[1] and events[1].data.dynamic.hp.b == 95,
+      tostring(events[1] and events[1].data.dynamic.hp.b))
+    init({ [5] = { obj = body } })
     -- A disease the PEER gave this body (no doc granted it), cured by the owner at a shrine.
     book['rust chancre'] = true
     events = {}
