@@ -674,6 +674,138 @@ window.omw = (function(){
      });
    };
  })();
+ // OT3-642: BROWSER TAB MEMORY. The wasm64 heap starts at 1.5 GB, grows up to 16 GiB and never
+ // shrinks, and nothing measured it or said anything before the tab died ("Aw, Snap" mid-fight
+ // leaves the body in the shared world). This measures it, warns, and turns a failed growth into
+ // a message and a rejoin instead of a dead tab:
+ //  - window.__omwMem, for the harness and support: heapMb (the wasm heap), jsMb (the JS heap,
+ //    Chrome), tabMb (the whole tab, performance.measureUserAgentSpecificMemory, Chrome on a
+ //    cross-origin-isolated page, every 60 s), peakMb, puppets (player puppets drawn), budgetMb
+ //    and level (ok | warn | critical), grows / growFailed (WebAssembly.Memory.grow on this
+ //    thread), and samples[] (one a minute: t s, heap, js, tab, puppets; 5 h kept) with
+ //    report() -> { ..., slopeLastHourMbPerHour } for a long-session trend.
+ //  - BUDGET by quality tier (the boot's __omwTier, from navigator.deviceMemory): low 2048,
+ //    mid 3072, high 4096 MB of wasm heap. PROVISIONAL until the coordinator's 2-hour tour
+ //    measures it (server/README.md "Browser memory"); ?membudget=<MB> overrides. Past the budget:
+ //    one non-blocking note and a "[mem] warn" line; past 1.5x or a failed growth: "[mem]
+ //    critical" and a note offering to rejoin now (a reload rejoins in place; the heap starts
+ //    fresh). The lines reach /clientlog, where the server counts them
+ //    (omwmp_client_memory_events_total) and files heapMb from the telemetry line by tier.
+ //  - ?memcap=<MB> (a test hook, harmless to anyone else): growth past it fails on this thread,
+ //    as on a machine out of memory, so a scenario can prove the message and the rejoin.
+ /*MEMWATCH*/
+ (function omwMemory(){
+   var q = location.search || '';
+   var capMb = +((/[?&]memcap=(\d+)/.exec(q) || [])[1] || 0);
+   var forcedBudget = +((/[?&]membudget=(\d+)/.exec(q) || [])[1] || 0);
+   var BUDGET_MB = { low: 2048, mid: 3072, high: 4096 };
+   var t0 = Date.now(), lastSampleAt = 0, lastTabAt = 0;
+   var M = window.__omwMem = { heapMb: 0, jsMb: null, tabMb: null, peakMb: 0, puppets: 0, budgetMb: 0, level: 'ok',
+     grows: 0, growFailed: 0, capMb: capMb || null, samples: [], said: {} };
+   function tier(){ return (window.__omwTier && window.__omwTier.tier) || 'mid'; }
+   function heapNow(){
+     try { var mod = window.Module; return mod && mod.wasmMemory ? Math.round(mod.wasmMemory.buffer.byteLength / 1048576) : 0; } catch(e){ return 0; }
+   }
+   function online(){ return !!window.__omwMPEnabled; }
+   // The note: the theme's colours, bottom centre above the HUD bars, takes no focus and no input
+   // unless it carries the rejoin button (the player frees the mouse with Esc to press it).
+   var noteEl = null, noteTimer = 0;
+   function note(text, rejoin){
+     try {
+       if (!noteEl){
+         noteEl = document.createElement('div');
+         noteEl.id = 'omw-mem-note'; noteEl.className = 'mw';
+         noteEl.setAttribute('role', 'status'); noteEl.setAttribute('aria-live', 'polite');
+         noteEl.style.cssText = 'position:fixed;left:50%;bottom:calc(14px + var(--omw-hud-reserve-b, 84px));transform:translateX(-50%);'
+           + 'z-index:9200;max-width:min(560px,calc(100vw - 32px));padding:10px 16px;background:var(--mw-fill,rgba(12,9,6,.86));'
+           + 'border:2px solid var(--mw-frame,#6e5a3a);border-color:var(--mw-frame-hi,#a38a5c) var(--mw-frame-lo,#2e2416) var(--mw-frame-lo,#2e2416) var(--mw-frame-hi,#a38a5c);'
+           + 'color:var(--mw-text,#caa560);font:16px/1.4 var(--mw-font,serif);display:none';
+         document.body.appendChild(noteEl);
+       }
+       noteEl.textContent = text;
+       if (rejoin){
+         var b = document.createElement('button');
+         b.type = 'button'; b.className = 'mw-button'; b.textContent = online() ? 'Rejoin now' : 'Reload now';
+         b.setAttribute('data-t', 'mem-rejoin'); b.style.marginLeft = '12px';
+         b.addEventListener('click', function(){ window.__omwAllowLeave = true; try { if (window.__omwSync) window.__omwSync(); } catch(e){} location.reload(); });
+         noteEl.appendChild(b);
+       }
+       noteEl.style.display = 'block';
+       clearTimeout(noteTimer);
+       noteTimer = setTimeout(function(){ noteEl.style.display = 'none'; }, rejoin ? 60000 : 20000);
+     } catch(e){}
+   }
+   M.note = note;
+   function say(kind, detail, cls){
+     M.said[kind] = (M.said[kind] || 0) + 1;
+     try { append('[mem] ' + kind + ' heapMb=' + M.heapMb + ' budgetMb=' + M.budgetMb + ' tier=' + tier()
+       + (M.jsMb != null ? ' jsMb=' + M.jsMb : '') + (M.tabMb != null ? ' tabMb=' + M.tabMb : '') + ' puppets=' + M.puppets
+       + ' growFailed=' + M.growFailed + (detail ? ' ' + detail : ''), cls); } catch(e){}
+   }
+   // GROWTH, seen where it happens (this thread; a worker's own growth shows in heapMb only).
+   try {
+     var P = WebAssembly.Memory.prototype, grow = P.grow;
+     P.grow = function(delta){
+       var beforeMb = 0; try { beforeMb = this.buffer.byteLength / 1048576; } catch(e){}
+       var addMb = Number(delta) * 65536 / 1048576;
+       if (capMb && beforeMb + addMb > capMb){
+         M.growFailed++;
+         say('oom', 'growth refused at ' + Math.round(beforeMb + addMb) + ' MB (memcap test hook)', 'err');
+         throw new RangeError('WebAssembly.Memory.grow(): Maximum memory size exceeded (memcap ' + capMb + ' MB)');
+       }
+       try { var r = grow.apply(this, arguments); M.grows++; return r; }
+       catch(e){ M.growFailed++; say('oom', 'growth to ' + Math.round(beforeMb + addMb) + ' MB failed: ' + (e && e.message || e), 'err'); throw e; }
+     };
+   } catch(e){}
+   function slope(){
+     var now = (Date.now() - t0) / 1000, pts = M.samples.filter(function(x){ return x.t >= now - 3600; });
+     if (pts.length < 3) return null;
+     var n = pts.length, sx = 0, sy = 0, sxx = 0, sxy = 0;
+     pts.forEach(function(x){ sx += x.t; sy += x.heap; sxx += x.t * x.t; sxy += x.t * x.heap; });
+     var d = n * sxx - sx * sx;
+     return d ? Math.round(((n * sxy - sx * sy) / d) * 3600) : null;
+   }
+   M.report = function(){
+     return { heapMb: M.heapMb, peakMb: M.peakMb, jsMb: M.jsMb, tabMb: M.tabMb, puppets: M.puppets, tier: tier(),
+       budgetMb: M.budgetMb, level: M.level, grows: M.grows, growFailed: M.growFailed, minutes: Math.round((Date.now() - t0) / 60000),
+       slopeLastHourMbPerHour: slope(), samples: M.samples.length };
+   };
+   function sample(){
+     var now = Date.now();
+     M.heapMb = heapNow();
+     if (M.heapMb > M.peakMb) M.peakMb = M.heapMb;
+     try { M.jsMb = performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null; } catch(e){}
+     try { M.puppets = Object.keys(JSON.parse((window.omw && window.omw.state && window.omw.state.puppets) || '{}')).length; } catch(e){}
+     M.budgetMb = forcedBudget || BUDGET_MB[tier()] || BUDGET_MB.mid;
+     if (now - lastTabAt >= 60000 && window.crossOriginIsolated && performance.measureUserAgentSpecificMemory){
+       lastTabAt = now;
+       try { performance.measureUserAgentSpecificMemory().then(function(r){ M.tabMb = Math.round(r.bytes / 1048576); }, function(){}); } catch(e){}
+     }
+     if (now - lastSampleAt >= 60000 && M.heapMb){
+       lastSampleAt = now;
+       M.samples.push({ t: Math.round((now - t0) / 1000), heap: M.heapMb, js: M.jsMb, tab: M.tabMb, puppets: M.puppets });
+       if (M.samples.length > 300) M.samples.shift();
+     }
+     if (!M.heapMb) return;
+     var level = M.growFailed > 0 || M.heapMb >= M.budgetMb * 1.5 ? 'critical' : (M.heapMb >= M.budgetMb ? 'warn' : 'ok');
+     if (level === M.level) return;
+     var rank = { ok: 0, warn: 1, critical: 2 };
+     var worse = rank[level] > rank[M.level];
+     M.level = level;
+     if (!worse) return;
+     if (level === 'warn' && !M.said.warn){
+       say('warn', '(over the ' + tier() + ' budget)');
+       note('The game is using a lot of memory (' + (M.heapMb / 1024).toFixed(1) + ' GB). If it slows down, close other tabs.');
+     } else if (level === 'critical' && !M.said.critical){
+       say('critical', '', 'err');
+       note('The game is close to running out of memory (' + (M.heapMb / 1024).toFixed(1) + ' GB). '
+         + (online() ? 'Rejoin at a safe moment: you come back where you stand, with the memory freed.' : 'Save, then reload to free it.'), true);
+     }
+   }
+   M.sample = sample;
+   setInterval(sample, 5000);
+ })();
+ /*END MEMWATCH*/
  // MOVEMENT TELEMETRY, every 5 s while in a multiplayer world: what the player's screen is
  // doing, which the server otherwise never sees. Frame rate and the worst frame gap (browser
  // stalls), the self-correction distances (selfDivergence, sampled every 100 ms: p50/p95/max),
@@ -4429,10 +4561,21 @@ window.omw = (function(){
    onAbort: function(w){
      append('ABORT: '+w,'err');
      try { if (window.__omwSync) window.__omwSync(); } catch(e){}
-     fatalOverlay('The game hit a fatal error', String(w||'') +
-       (String(w).toLowerCase().indexOf('memory') >= 0
-        ? ' — the browser could not grow WebAssembly memory. Close other tabs/apps and reload.'
-        : ' . Your saves are safe, and reloading may fix it.'));
+     // OT3-642: OUT OF MEMORY is not a crash to stare at. Said as such, counted ([mem] oom), and
+     // the one button rejoins (a reload rejoins in place in multiplayer; saves are safe in single).
+     var mem = window.__omwMem;
+     if (/memory|\bOOM\b|enlarge|bad_alloc/i.test(String(w || '')) || (mem && mem.growFailed > 0)){
+       try { append('[mem] oom heapMb=' + (mem ? mem.heapMb : '?') + ' peakMb=' + (mem ? mem.peakMb : '?')
+         + ' tier=' + ((window.__omwTier && window.__omwTier.tier) || '-') + ' abort: ' + String(w || '').slice(0, 120), 'err'); } catch(e){}
+       fatalOverlay('The game ran out of memory',
+         'Your browser could not give the game more memory'
+         + (mem && mem.peakMb ? ' (it was using ' + (mem.peakMb / 1024).toFixed(1) + ' GB)' : '') + '. '
+         + (window.__omwMPEnabled ? 'Rejoin to carry on: you come back where you were. ' : 'Your saves are safe. ')
+         + 'Closing other tabs and apps first gives it more room.',
+         true, { actionLabel: window.__omwMPEnabled ? 'Rejoin' : 'Reload' });
+       return;
+     }
+     fatalOverlay('The game hit a fatal error', String(w||'') + ' . Your saves are safe, and reloading may fix it.');
    },
    setStatus: (t)=>{ if(t){ append('[status] '+t);
      // Emscripten reports the wasm/.data preload as "Downloading data... (x/y)" — feed the bar.

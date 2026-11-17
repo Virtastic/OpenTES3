@@ -776,6 +776,11 @@ export const metrics = {
   puppetDelay: reg(new Histogram('omwmp_client_puppet_interp_delay_seconds', 'Per-client 10 s window: mean interpolation delay of player puppets.', [], [0.05, 0.075, 0.1, 0.15, 0.2, 0.3, 0.5])),
   puppetLate: reg(new Counter('omwmp_client_puppet_late_poses_total', 'Player poses that reached a client already behind its render time.', [])),
   puppetResets: reg(new Counter('omwmp_client_puppet_buffer_resets_total', 'Player puppet pose buffers restarted on a far jump (teleport).', [])),
+  // OT3-642: browser tab memory. The page's 5 s telemetry line carries heapMb (the wasm heap) and
+  // the quality tier; its [mem] lines say when a client passed its budget, came close to running
+  // out, or failed to grow (play/index.html omwMemory).
+  clientHeap: reg(new Histogram('omwmp_client_wasm_heap_mb', 'Per-client 5 s telemetry window: the wasm heap in MB, by quality tier.', ['tier'], [1536, 2048, 2560, 3072, 4096, 5120, 6144, 8192, 12288, 16384])),
+  clientMemoryEvents: reg(new Counter('omwmp_client_memory_events_total', 'Client memory events: warn (past the tier budget), critical (1.5x or a failed growth), oom (growth failed or the engine aborted out of memory).', ['kind'])),
   // ---- OT3-275: the phase budget (phase/budget.ts). Collectors wired in server.ts.
   phaseActive: reg(new LabeledGauge('omwmp_phase_active_peer_phases', 'Distinct peer phase keys the region\'s peer holds (engine mask: 64; cap [phases] maxActivePerRegion).', ['region'])),
   phaseMaxPerCell: reg(new LabeledGauge('omwmp_phase_max_per_cell', 'Most peer phases admitted in one cell of the region (cap [phases] maxActivePerCell).', ['region'])),

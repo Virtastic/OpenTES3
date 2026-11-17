@@ -637,6 +637,38 @@ three, and roughly halves the per-avatar cost against no LOD at all.
 > the figures should not have been published as headline capacity. Capacity claims are only
 > meaningful from an idle box, which is what the script above exists to enforce.
 
+### Browser tab memory (OT3-642)
+
+**Not measured yet: the budgets below are provisional.** The engine links with a 1.5 GB initial
+wasm heap that may grow to 16 GiB and never shrinks. The game page (`play/index.html`
+`omwMemory`) now measures it:
+
+- `window.__omwMem` (what the harness reads): `heapMb` (the wasm heap), `jsMb` (the JS heap,
+  Chrome), `tabMb` (the whole tab, Chrome, once a minute), `peakMb`, `puppets` (player puppets
+  drawn), `budgetMb`, `level` (`ok`/`warn`/`critical`), `grows`/`growFailed`, `samples[]` (one a
+  minute) and `report()` (with the last hour's slope).
+- Budget of wasm heap by quality tier (`navigator.deviceMemory` picks it, `?tier=` forces it):
+  **low 2048, mid 3072, high 4096 MB** (provisional). Past it the player gets a quiet note and the
+  page logs `[mem] warn`; past 1.5x, or when a growth fails, `[mem] critical` and a note with
+  **Rejoin now** (a reload rejoins in place, the heap starts fresh); an engine abort out of memory
+  shows "The game ran out of memory" with **Rejoin** instead of a dead tab (`[mem] oom`).
+- Server side, from `/clientlog`: `omwmp_client_wasm_heap_mb{tier}` (each client's 5 s telemetry
+  window) and `omwmp_client_memory_events_total{kind=warn|critical|oom}`.
+- `?memcap=<MB>` (test hook) makes a growth past that size fail, as on a full machine (s743);
+  `?membudget=<MB>` overrides the budget.
+
+To measure (the coordinator, after the bake, on an idle machine): `MEASURE_ON=1 MEASURE_TIER=<tier>
+SCENARIOS="s742" ... run-harness.sh` once per tier: a 2-hour tour (heap at start/end/peak, the last
+hour's slope) and a crowd step (MB per visible player). Then replace the provisional budgets in
+`omwMemory` and this section with the measured figures, and publish the minimum RAM per tier in
+the player docs.
+
+| tier | budget (provisional) | heap after 2 h | last-hour slope | MB per visible player |
+| --- | --- | --- | --- | --- |
+| low | 2048 MB | not measured | not measured | not measured |
+| mid | 3072 MB | not measured | not measured | not measured |
+| high | 4096 MB | not measured | not measured | not measured |
+
 ### Per-cell agreement under crowd load
 
 `s42-crowded-cell` measures how far two clients disagree about a shared NPC's position while

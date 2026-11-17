@@ -455,6 +455,24 @@ function clientLogAllowed(ip: string): boolean {
   return true;
 }
 
+// OT3-642: the page's 5 s telemetry line carries ` tier=<low|mid|high|-> ... heapMb=<n>`; a
+// `[mem] warn|critical|oom ...` line is one memory event (play/index.html omwMemory, onAbort).
+// Unauthenticated like the rest of /clientlog: labels are a closed set and values are clamped.
+const MEM_TIERS = new Set(['low', 'mid', 'high']);
+const MEM_EVENT_RE = /^\[mem\] (warn|critical|oom)\b/;
+const HEAP_RE = /\btier=(\S+) .*?\bheapMb=(\d+)\b/;
+export function observeClientMemory(text: string): string | undefined {
+  const ev = MEM_EVENT_RE.exec(text);
+  if (ev) { metrics.clientMemoryEvents.inc({ kind: ev[1]! }); return ev[1]; }
+  if (!text.startsWith('[telemetry]')) return undefined;
+  const m = HEAP_RE.exec(text);
+  if (!m) return undefined;
+  const mb = Math.min(Number(m[2]), 65536);
+  if (!(mb > 0)) return undefined;
+  metrics.clientHeap.observe({ tier: MEM_TIERS.has(m[1]!) ? m[1]! : 'unknown' }, mb);
+  return 'heap';
+}
+
 // OT3-278: the page's telemetry line carries ` puppetDrift p50=.. p95=.. max=.. n=.. delayMs=..
 // late=.. resets=..` (drift.lua, one 10 s window); filed into histograms. Values are clamped:
 // the endpoint is unauthenticated, so one client may skew the histograms but never break them.
@@ -517,6 +535,7 @@ export function clientLogRoute(req: IncomingMessage, res: ServerResponse, path: 
           : /\bwarn/i.test(text) ? 'warn' : 'info';
         if (level === 'error') metrics.clientErrors.inc();
         observePuppetDrift(text); // OT3-278
+        observeClientMemory(text); // OT3-642
         if (!clientLogBytesAllowed(ip, text.length + session.length + 64)) { metrics.clientLogDropped.inc(); continue; } // OT3-586
         log(level, 'client.log', { ip, session, text });
       }
