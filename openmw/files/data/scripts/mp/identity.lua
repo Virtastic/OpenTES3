@@ -63,6 +63,27 @@ local nextAt = { appearance = 0, equipment = 0, dynamic = 0, progression = 0, in
 -- once (not at the 2 s beat) when a credited count has already gone down again.
 local creditedUndeclared = {}
 local declareNow = false
+-- OT3-669: A USE IS DECLARED AT ONCE. A drink, a read scroll or an eaten ingredient reached the
+-- server only through the next 2 s declaration, and nothing is sent when the tab closes or the
+-- socket dies, so an item used inside that beat and followed by a disconnect was back at the
+-- next login. A count that falls on a used-up kind (the types below) now sends the declaration
+-- from the next acquisition pass (0.25 s). Not ammunition or thrown weapons: a volley would send
+-- the whole pack at 4 Hz. At most one such early declaration per USED_MIN_GAP: a potion spree
+-- costs 2 snapshots a second, not 4.
+local USED_KINDS = { 'Potion', 'Ingredient', 'Book', 'Lockpick', 'Probe', 'Repair' }
+local USED_MIN_GAP = 0.5
+local usedKind = {} -- recordId -> true for a used-up kind seen in the pack (kept: a used-up stack is gone)
+local usedNow, usedAt = false, nil
+local function isUsedKind(item)
+    for _, k in ipairs(USED_KINDS) do
+        local T = types[k]
+        if T and T.objectIsInstance then
+            local ok, yes = pcall(T.objectIsInstance, item)
+            if ok and yes then return true end
+        end
+    end
+    return false
+end
 local wasDead = false
 local deathSentAt = nil -- the last PlayerDeath sent (resent while still dead)
 -- OT3-707: this client's death count, sent with every PlayerDeath (the edge and its 5 s resends
@@ -1069,6 +1090,7 @@ function identity.tick(now)
                 -- the server folds unspent credits into the doc at logout.
                 if not isBoundRecord(item.recordId) then
                     counts[item.recordId] = (counts[item.recordId] or 0) + item.count
+                    if usedKind[item.recordId] == nil then usedKind[item.recordId] = isUsedKind(item) end
                 end
             end
             -- The FIRST pass only seeds the baseline. Reporting everything a character already owns
@@ -1078,6 +1100,10 @@ function identity.tick(now)
                 -- OT3-666: a credited item already leaving again, before any declaration held it.
                 for id in pairs(creditedUndeclared) do
                     if (counts[id] or 0) < (last.acquired[id] or 0) then declareNow = true end
+                end
+                -- OT3-669: a used-up kind went down (drunk, read, eaten, broken): declare it now.
+                for id, before in pairs(last.acquired) do
+                    if usedKind[id] and (counts[id] or 0) < before then usedNow = true end
                 end
                 for id, n in pairs(counts) do
                     local before = last.acquired[id] or 0
@@ -1104,6 +1130,11 @@ function identity.tick(now)
             -- OT3-666: a credit is outstanding: this declaration goes out even if the pack reads
             -- as last declared (the server's ledger is cleared by a declaration, nothing else).
             if declareNow then nextAt.inventory = 0 end
+            -- OT3-669: a use goes out at once, spaced by USED_MIN_GAP.
+            if usedNow and (usedAt == nil or now - usedAt >= USED_MIN_GAP or now < usedAt) then
+                nextAt.inventory = 0
+                usedAt, usedNow = now, false
+            end
             if next(creditedUndeclared) ~= nil and now >= nextAt.inventory then last.inventory = nil end
             diffSend('inventory', 'PlayerInventory', snapInventory, now, function(_, snap)
                 -- OT3-278: the newest peer item-state update applied before this snapshot (player.lua
@@ -1111,6 +1142,7 @@ function identity.tick(now)
                 snap.statesSeen = identity.statesSeen
                 core.sendGlobalEvent('mpInventoryOut', snap)
                 creditedUndeclared, declareNow = {}, false -- OT3-666: sent; the credits are answered
+                usedNow = false -- OT3-669: this declaration carries the use
             end)
         end
     end)
@@ -1223,6 +1255,7 @@ function identity.reset()
     -- inventory as newly acquired.
     last.acquired = nil
     creditedUndeclared, declareNow = {}, false -- OT3-666
+    usedNow, usedAt = false, nil -- OT3-669 (usedKind is content, kept)
     nextAt = { appearance = 0, equipment = 0, dynamic = 0, progression = 0, inventory = 0, acquire = 0, active = 0, activesSave = 0 }
     wasDead = false
     restoring = false

@@ -137,6 +137,10 @@ function M.install(opts)
     -- A fake item carries its state as a plain `itemData` field; `item.itemData` on a real
     -- GameObject is nil, which is exactly the bug the s160/s163 checks pin.
     Item = { itemData = function(it) return type(it) == 'table' and it.itemData or nil end },
+    -- Item kinds a fake item names with a plain `kind` field (OT3-669: identity.lua's used-up kinds).
+    Potion = { objectIsInstance = function(it) return type(it) == 'table' and it.kind == 'Potion' end },
+    Ingredient = { objectIsInstance = function(it) return type(it) == 'table' and it.kind == 'Ingredient' end },
+    Book = { objectIsInstance = function(it) return type(it) == 'table' and it.kind == 'Book' end },
     Player = {
       stashJournal = function() end,
       unstashJournal = function() end,

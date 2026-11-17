@@ -343,6 +343,68 @@ do
   check('after a reset only the session\'s first declaration goes out', #declarations() == dr + 1, (#declarations() - dr) .. ' declarations')
 end
 
+-- OT3-669: a drink, a read scroll or an eaten ingredient reached the server only through the next
+-- 2 s declaration, and nothing is sent when the tab closes, so a use followed by a disconnect inside
+-- that beat was back at the next login. A used-up kind whose count falls is declared from the next
+-- acquisition pass; arrows (a volley) are not; a spree is spaced by 0.5 s.
+print('identity.lua — a potion drunk is declared at once, an arrow shot waits for the beat (OT3-669)')
+do
+  fresh()
+  env = stubs.install({})
+  local id669 = require('scripts.mp.identity')
+  local function decls()
+    local out = {}
+    for _, c in ipairs(env.calls.events) do if c.name == 'mpInventoryOut' then out[#out + 1] = c.body end end
+    return out
+  end
+  local function countIn(body, rec)
+    for _, e in ipairs(body.items or {}) do if e.id == rec then return e.n end end
+    return 0
+  end
+  local GOLD = { recordId = 'gold_001', count = 30 }
+  local function pack(potions, arrows, scrolls)
+    local t = { GOLD }
+    if potions > 0 then t[#t + 1] = { recordId = 'p_restore_health_s', count = potions, kind = 'Potion' } end
+    if arrows > 0 then t[#t + 1] = { recordId = 'iron arrow', count = arrows, kind = 'Weapon' } end
+    if scrolls > 0 then t[#t + 1] = { recordId = 'sc_firstbarrier', count = scrolls, kind = 'Book' } end
+    return t
+  end
+  env.setInventory(pack(3, 50, 1))
+  id669.markBaselineReady()
+  id669.tick(200.0) -- seeds the baseline; the first declaration (next due 202.0)
+  local d0 = #decls()
+  check('the pack is declared once at the start', d0 == 1, d0 .. ' declarations')
+  -- Arrows shot: waits for the beat.
+  env.setInventory(pack(3, 40, 1))
+  id669.tick(200.3)
+  id669.tick(200.6)
+  check('arrows shot are not declared early', #decls() == d0, #decls() .. ' declarations')
+  id669.tick(202.1)
+  check('...but at the beat', #decls() == d0 + 1 and countIn(decls()[#decls()], 'iron arrow') == 40)
+  -- A potion drunk: declared from the next acquisition pass, not at the beat (204.1).
+  env.setInventory(pack(2, 40, 1))
+  id669.tick(202.4)
+  local ds = decls()
+  check('a potion drunk is declared at once', #ds == d0 + 2 and countIn(ds[#ds], 'p_restore_health_s') == 2,
+    #ds .. ' declarations by 202.4 (the next beat is 204.1)')
+  -- A second drink 0.25 s later waits out the 0.5 s gap, then goes.
+  env.setInventory(pack(1, 40, 1))
+  id669.tick(202.65)
+  check('a second drink inside 0.5 s waits', #decls() == d0 + 2, #decls() .. ' declarations')
+  id669.tick(202.9)
+  ds = decls()
+  check('...and goes once the gap has passed', #ds == d0 + 3 and countIn(ds[#ds], 'p_restore_health_s') == 1)
+  -- The last potion and the scroll, used up entirely (the stacks are gone from the pack).
+  env.setInventory(pack(0, 40, 0))
+  id669.tick(203.5)
+  ds = decls()
+  check('a stack used up entirely is declared at once', #ds == d0 + 4
+    and countIn(ds[#ds], 'p_restore_health_s') == 0 and countIn(ds[#ds], 'sc_firstbarrier') == 0, #ds .. ' declarations')
+  id669.tick(203.8)
+  id669.tick(205.6)
+  check('...once: an unchanged pack is silent again', #decls() == d0 + 4, #decls() .. ' declarations')
+end
+
 -- An active effect is judged against the book and the inventory (#359), so it waits behind the
 -- same gate: a chargen cast / Fargoth's ring used in the census office went out first, was
 -- refused as active_spell_unknown on prod, and the diff cache never sent it again.
