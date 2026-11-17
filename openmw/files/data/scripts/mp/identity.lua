@@ -1125,12 +1125,15 @@ function identity.tick(now)
             -- again in the snapshot — and on a rejoin-restore that is the entire restored doc.
             if last.acquired ~= nil then
                 -- OT3-666: a credited item already leaving again, before any declaration held it.
+                -- (OT3-726: a fall the last pass saw is held in the baseline one more pass; it
+                -- was acted on then, so here only a further fall counts.)
+                local seen = last.dipped or {}
                 for id in pairs(creditedUndeclared) do
-                    if (counts[id] or 0) < (last.acquired[id] or 0) then declareNow = true end
+                    if (counts[id] or 0) < (seen[id] or last.acquired[id] or 0) then declareNow = true end
                 end
                 -- OT3-669: a used-up kind went down (drunk, read, eaten, broken): declare it now.
                 for id, before in pairs(last.acquired) do
-                    if usedKind[id] and (counts[id] or 0) < before then usedNow = true end
+                    if usedKind[id] and (counts[id] or 0) < (seen[id] or before) then usedNow = true end
                 end
                 for id, n in pairs(counts) do
                     local before = last.acquired[id] or 0
@@ -1143,6 +1146,27 @@ function identity.tick(now)
                         core.sendGlobalEvent('mpItemAcquiredOut', { id = id, n = n - before })
                     end
                 end
+                -- OT3-726: A FALL LOWERS THE BASELINE ONLY ONCE A SECOND PASS STILL SEES IT. This
+                -- pass runs in onFrame, which the engine calls BEFORE it applies the frame's
+                -- delayed actions (luamanagerimp.cpp synchronizedUpdate). An item-state restore
+                -- (reconcile.applyItemStates: a trade's `states`, the rejoin restore,
+                -- MP_SelfItemStates) splits a stack: split() lowers the stack at once, the
+                -- piece's moveInto lands after this pass. Taken as the baseline, that one-frame
+                -- dip made the next pass report the piece coming back as an ACQUISITION, which no
+                -- server credit covered: the server folded it into the record at the next trade or
+                -- logout and the relog granted it (s461: 10 iron longswords stored, 8 held). A
+                -- fall that is still there on the next pass is real and lowers the baseline then.
+                -- Cost: a real fall and a real gain of one record inside one pass (0.25 s) credit
+                -- only the net gain; the 2 s declaration still carries the count.
+                local dipped = {} -- recordId -> the count this pass saw, under the held baseline
+                for id, before in pairs(last.acquired) do
+                    local n = counts[id] or 0
+                    if n < before and seen[id] == nil then
+                        dipped[id] = n
+                        counts[id] = before
+                    end
+                end
+                last.dipped = dipped
             end
             last.acquired = counts
         end

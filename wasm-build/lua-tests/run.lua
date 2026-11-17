@@ -405,6 +405,91 @@ do
   check('...once: an unchanged pack is silent again', #decls() == d0 + 4, #decls() .. ' declarations')
 end
 
+-- OT3-726 (s461: 10 iron longswords stored, 8 held after 1000 trades): an item-state restore
+-- (reconcile.applyItemStates) splits a stack; split() lowers the count at once and the piece's
+-- moveInto lands after the acquisition pass (onFrame runs before the delayed actions). The
+-- one-pass dip became the baseline and the piece coming back was credited as an ACQUISITION no
+-- server credit covered; the server folded it into the record. A fall now lowers the baseline
+-- only when the next pass still sees it.
+print('identity.lua — a one-pass dip (a stack split by a state restore) is not an acquisition (OT3-726)')
+do
+  fresh()
+  env = stubs.install({})
+  local id726 = require('scripts.mp.identity')
+  local function credits(rec)
+    local out = {}
+    for _, c in ipairs(env.calls.events) do
+      if c.name == 'mpItemAcquiredOut' and (rec == nil or c.body.id == rec) then out[#out + 1] = c.body end
+    end
+    return out
+  end
+  local function decls()
+    local n = 0
+    for _, c in ipairs(env.calls.events) do if c.name == 'mpInventoryOut' then n = n + 1 end end
+    return n
+  end
+  local GOLD = { recordId = 'gold_001', count = 30 }
+  local function pack(swords, potions)
+    local t = { GOLD }
+    if swords > 0 then t[#t + 1] = { recordId = 'iron longsword', count = swords, kind = 'Weapon' } end
+    if potions > 0 then t[#t + 1] = { recordId = 'p_restore_health_s', count = potions, kind = 'Potion' } end
+    return t
+  end
+  env.setInventory(pack(4, 3))
+  id726.markBaselineReady()
+  id726.tick(300.0) -- seeds the baseline; first declaration (next due 302.0)
+  -- The split: one pass sees 3 swords, the next 4 again (the piece landed).
+  env.setInventory(pack(3, 3))
+  id726.tick(300.3)
+  env.setInventory(pack(4, 3))
+  id726.tick(300.6)
+  id726.tick(300.9)
+  check('a stack split for one pass and back is not credited', #credits('iron longsword') == 0,
+    #credits('iron longsword') .. ' credits (each is folded into the record: a phantom sword)')
+
+  -- A real fall (a sword given away) seen on two passes lowers the baseline, so a later real
+  -- gain is credited exactly.
+  env.setInventory(pack(2, 3))
+  id726.tick(301.2)
+  id726.tick(301.5) -- still 2: real
+  env.setInventory(pack(3, 3))
+  id726.tick(301.8)
+  local cr = credits('iron longsword')
+  check('a fall seen on two passes is real: the next gain is credited for itself', #cr == 1 and cr[1].n == 1,
+    #cr .. ' credits, n=' .. tostring(cr[1] and cr[1].n))
+  -- A fall that goes on falling on the second pass is real too.
+  env.setInventory(pack(2, 3))
+  id726.tick(302.1)
+  env.setInventory(pack(1, 3))
+  id726.tick(302.4)
+  env.setInventory(pack(2, 3))
+  id726.tick(302.7)
+  cr = credits('iron longsword')
+  check('a fall that deepens on the second pass lowers the baseline: a gain from there is credited',
+    #cr == 2 and cr[2].n == 1, #cr .. ' credits, n=' .. tostring(cr[2] and cr[2].n))
+
+  -- OT3-669 still declares a drink at once, once, though the fall is held one pass.
+  local d0 = decls()
+  id726.tick(304.5) -- the beat: declares the swords' changes
+  d0 = decls()
+  env.setInventory(pack(2, 2))
+  id726.tick(304.8)
+  check('a potion drunk is still declared at once (OT3-669)', decls() == d0 + 1, (decls() - d0) .. ' declarations')
+  id726.tick(305.4)
+  id726.tick(305.7)
+  check('...and the held fall does not declare it again on the next pass', decls() == d0 + 1, (decls() - d0) .. ' declarations')
+
+  -- OT3-666 still declares a credited item used up at once.
+  env.setInventory(pack(2, 3))
+  id726.tick(306.0)
+  check('the gained potion is credited', #credits('p_restore_health_s') == 1)
+  local d1 = decls()
+  env.setInventory(pack(2, 2))
+  id726.tick(306.3)
+  check('a credited item used up before any declaration is declared at once (OT3-666)', decls() == d1 + 1,
+    (decls() - d1) .. ' declarations')
+end
+
 -- An active effect is judged against the book and the inventory (#359), so it waits behind the
 -- same gate: a chargen cast / Fargoth's ring used in the census office went out first, was
 -- refused as active_spell_unknown on prod, and the diff cache never sent it again.
