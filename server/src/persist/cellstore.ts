@@ -656,6 +656,18 @@ export class CellStore {
         ...(cont.goldRestockAt !== undefined ? { goldRestockAt: cont.goldRestockAt } : {}),
         ...(cont.restock ? { restock: cont.restock.map((i) => ({ ...i })) } : {}) };
     }
+    // OT3-709: what a reset is NOT about rides through. A reset restocks containers and puts the
+    // cell's shared deltas back to the content files; it does not undo what a CHARACTER did or a
+    // quest decided. `taken` is per-character pickups (OT3-165): dropping it offered every unique
+    // floor item again to the character who already holds it (a dupe). `enabled` is the state a
+    // script last set (a quest reveal, a scripted disable): dropping it reverted quest progress
+    // for everyone. `memberVars` are the cell's object locals (a quest NPC's state machine), and
+    // `follows` who follows whom (a companion would stop following at a reset).
+    if (before.taken) doc.taken = Object.fromEntries(Object.entries(before.taken).map(([k, who]) => [k, [...who]]));
+    if (before.enabled) doc.enabled = { ...before.enabled };
+    if (before.memberVars) doc.memberVars = Object.fromEntries(Object.entries(before.memberVars).map(([k, v]) => [k, { ...v }]));
+    if (before.follows) doc.follows = Object.fromEntries(Object.entries(before.follows).map(([k, f]) =>
+      [k, { charId: f.charId, ...(f.escort ? { escort: { ...f.escort } } : {}) }]));
     this.cache.set(cellKey, doc);
     this.dirty.add(cellKey);
     await this.flushKey(cellKey);

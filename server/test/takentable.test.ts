@@ -47,9 +47,10 @@ test('OT3-508: the doc is written without taken; the pickups are rows; a reload 
   // Evicted clean and reloaded: the same.
   assert.equal(again.evictClean(CELL), true);
   assert.deepEqual((await again.get(CELL)).taken, { 'c:1:1': ['a', 'b'], 'c:2:1': ['b', 'c'] });
-  // A reset forgets the per-character pickups, as before: the rows go with it.
+  // OT3-709: a reset keeps the per-character pickups (forgetting them offered a unique floor item
+  // back to its taker): the rows stay.
   await again.resetCell(CELL);
-  assert.deepEqual(rows(db), []);
+  assert.deepEqual(rows(db), ['c:1:1 a', 'c:1:1 b', 'c:2:1 b', 'c:2:1 c']);
   await again.close();
   db.close();
 });

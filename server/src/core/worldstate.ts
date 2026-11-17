@@ -5482,6 +5482,11 @@ export class WorldState {
         return b;
       }
       const facts = this.factsFor(p, cellKey);
+      // OT3-709: a viewer with rows of their own in the doc (a ref they took, a lock they opened,
+      // their container copy) gets their own frame, as on entry (sendCellState): the shared one
+      // offered a taken unique floor item back to its taker until the next cell load.
+      const viewer = this.viewerOf(p, cellKey);
+      if (!viewerFree(doc, viewer, undefined, undefined, undefined)) return cellStateBody(cellKey, doc, deaths, false, viewer, undefined, facts);
       const key = phaseKeyOf(facts) ?? '';
       let b = groups.get(key);
       if (!b) { b = cellStateBody(cellKey, doc, deaths, false, undefined, undefined, facts); groups.set(key, b); }

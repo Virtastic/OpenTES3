@@ -175,6 +175,80 @@ test('CellSnapshotReplace carries locks and deaths', async (t) => {
   assert.equal(snap.deaths.length, 0);
 });
 
+// OT3-709: a reset restocks containers and puts the shared deltas back; it does not undo what a
+// character did or a quest decided. taken (per-character pickups), enabled (scripted reveals and
+// disables), memberVars and follows used to be dropped: unique floor items came back to their
+// takers and quest reveals reverted.
+test('OT3-709: a reset carries taken, enabled, memberVars and follows forward (and to disk)', async () => {
+  const dataDir = tmpDataDir();
+  const cells = new CellStore(dataDir);
+  const doc = await cells.get('Balmora, Bar');
+  doc.taken = { 'c:900:0': ['char-alice'] };
+  doc.enabled = { 'c:901:0': true, 'c:902:0': false };
+  doc.memberVars = { 'c:903:0': { state: 3 } };
+  doc.follows = { 'c:904:0': { charId: 'char-alice', escort: { done: 1 } } };
+  doc.locks['c:905:0'] = 50; // a shared delta: this one a reset DOES undo
+  cells.markDirty('Balmora, Bar');
+  await cells.flushKey('Balmora, Bar');
+
+  const restored = await cells.resetCell('Balmora, Bar');
+  assert.deepEqual(restored.taken, { 'c:900:0': ['char-alice'] }, 'the pickup stays the taker\'s');
+  assert.deepEqual(restored.enabled, { 'c:901:0': true, 'c:902:0': false }, 'scripted reveals and disables stay');
+  assert.deepEqual(restored.memberVars, { 'c:903:0': { state: 3 } }, 'object locals stay');
+  assert.deepEqual(restored.follows, { 'c:904:0': { charId: 'char-alice', escort: { done: 1 } } }, 'followers stay');
+  assert.equal(restored.locks['c:905:0'], undefined, 'shared deltas are still reset');
+  // a copy, not the old doc's objects
+  assert.notEqual(restored.taken, doc.taken);
+  await cells.close();
+
+  const again = new CellStore(dataDir);
+  const back = await again.get('Balmora, Bar');
+  assert.deepEqual(back.taken, { 'c:900:0': ['char-alice'] }, 'the taken rows were not deleted by the reset flush');
+  assert.deepEqual(back.enabled, { 'c:901:0': true, 'c:902:0': false });
+  assert.deepEqual(back.memberVars, { 'c:903:0': { state: 3 } });
+  await again.close();
+});
+
+test('OT3-709: after a reset a taken unique floor item is not offered again to its taker', async (t) => {
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { cellReset: { cells: ['0,0'], intervalSec: 0 } } });
+  t.after(() => server.close());
+  const join = async (name: string) => {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    await c.joinAsNew(name);
+    await c.waitEvent('PlayerList');
+    c.sendCellChange('0,0', 0, 0, 0);
+    await c.waitEvent('WorldCellState');
+    return c;
+  };
+  const a = await join('Alice');
+  const b = await join('Bob');
+  a.sendEvent('ObjectTakeRequest', { opId: 1, ref: { __refnum: { index: 900, contentFile: 0 } }, cellKey: '0,0' });
+  const r = (await a.waitEvent('ObjectTakeResult')).value as { ok: boolean; reason?: string };
+  assert.equal(r.ok, true, JSON.stringify(r));
+
+  a.inbox.events.length = 0;
+  b.inbox.events.length = 0;
+  await server.api.world.resetCell('0,0');
+  const sa = (await a.waitEvent('CellSnapshotReplace')).value as { deleted: string[] };
+  const sb = (await b.waitEvent('CellSnapshotReplace')).value as { deleted: string[] };
+  assert.ok(sa.deleted.includes('c:900:0'), `Alice took it: her resync keeps it gone (${JSON.stringify(sa.deleted)})`);
+  assert.ok(!sb.deleted.includes('c:900:0'), 'Bob never took it: it is still there for him');
+
+  // and on her next entry too
+  a.inbox.events.length = 0;
+  a.sendCellChange('1,1', 0, 0, 0);
+  await a.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === '1,1');
+  a.sendCellChange('0,0', 0, 0, 0);
+  const st = (await a.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === '0,0')).value as { deleted: string[] };
+  assert.ok(st.deleted.includes('c:900:0'));
+  // a second take is refused: she already has it
+  a.sendEvent('ObjectTakeRequest', { opId: 2, ref: { __refnum: { index: 900, contentFile: 0 } }, cellKey: '0,0' });
+  const r2 = (await a.waitEvent('ObjectTakeResult', (v) => (v as { opId: number }).opId === 2)).value as { ok: boolean };
+  assert.equal(r2.ok, false, 'a reset must not let the taker pick it up again');
+});
+
 test('a journal advance is on disk by the time the player leaves, not on the 45s sweep', async (t) => {
   const dataDir = tmpDataDir();
   const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1' });
