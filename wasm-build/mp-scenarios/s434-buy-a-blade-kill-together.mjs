@@ -45,8 +45,8 @@
 // RETAIL DATA + the managed sim peer + an engine baked with TEST_HOOKS=1. Unrun at commit time.
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL } from './_phase.mjs';
-import { focus, swingUntil, probeOf as probeRec } from './_realfight.mjs';
-import { STEP, LONG, cellOf, countOf, countUntil, enterDoor } from './_journey.mjs';
+import { focus, swingUntil, poseOf, probeOf as probeRec } from './_realfight.mjs';
+import { STEP, LONG, cellOf, countOf, countUntil, enterDoor, toughen } from './_journey.mjs';
 
 export const managedPeer = true;
 export const serverRules = '\n[rules]\nrespawnCellKey = ""\n';
@@ -56,6 +56,42 @@ const SHOP = { cell: "Seyda Neen, Arrille's Tradehouse", outsideCell: '-2,-9', o
 const SPOT = '-12500,-53100,512'; // open country in -2,-7 where the peer names wild creatures (s109, s198)
 const BUYS = [{ seller: 'hrisskar flat-foot', weapon: 'imperial broadsword', skill: 'longblade' }, { seller: 'tandram andalen', weapon: 'chitin dagger', skill: 'shortblade' }];
 const refused = (c) => c.logMatches(/\[mp\] container op rejected/);
+const probeAll = async (c) => JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'));
+const netObjs = async (c) => JSON.parse(await c.eval('window.omw.state.netObjects||"{}"'));
+const flat = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
+
+// THE MARK BOTH CAN SWING AT (OT3-710). netObjects lists every net object the client has built,
+// in every loaded cell; actorProbe (what swingUntil aims with) lists only the actors of the
+// player's OWN cell, keyed by record, first wins. The sweep on 177300fd took the first net id both
+// clients agreed on -- a mudcrab -- and A's actorProbe never had a "mudcrab" row: A's getTarget
+// read null for the whole 240 s budget, so A never walked or swung and printed nothing. A mark
+// must be in both probes, standing, alone of its record (n 1, so both aim at the same body), the
+// peer's (puppet), and not past the processing range; of those, the nearest to A.
+async function pickMark(ctx, a, b, timeoutMs = 120_000) {
+  const until = Date.now() + timeoutMs;
+  for (;;) {
+    const [oa, ob, pa, pb, me] = [await netObjs(a), await netObjs(b), await probeAll(a), await probeAll(b), await poseOf(a)];
+    const shared = [...new Set(Object.keys(oa).filter((id) => ob[id] === oa[id]).map((id) => oa[id]))];
+    const ok = (p, r) => p[r] && p[r].dead !== true && (p[r].n ?? 1) === 1 && p[r].puppet === true && !p[r].far && (p[r].hp ?? 1) > 0;
+    const marks = shared.filter((r) => ok(pa, r) && ok(pb, r)).sort((r, q) => (me ? flat(pa[r], me) - flat(pa[q], me) : 0));
+    if (marks.length) {
+      ctx.log(`the mark: "${marks[0]}" (${me ? Math.round(flat(pa[marks[0]], me)) : '?'} u from A; named by the peer and in both probes: ${JSON.stringify(marks)}; named but not swingable: ${JSON.stringify(shared.filter((r) => !marks.includes(r)))})`);
+      return marks[0];
+    }
+    if (Date.now() > until) {
+      throw new Error(`no creature the peer named stands in both players' own cell (actorProbe, alone of its record): named by both ${JSON.stringify(shared)}; `
+        + `A's probe ${JSON.stringify(Object.fromEntries(Object.entries(pa).map(([k, v]) => [k, { n: v.n, dead: v.dead, puppet: v.puppet, far: v.far }])))}; B's probe keys ${JSON.stringify(Object.keys(pb))}`);
+    }
+    await ctx.sleep(2_000);
+  }
+}
+
+// WHAT HIT THE PLAYER (OT3-710): B died at the fight spot before its first swing, to a kwama
+// forager (companion.lua 'hit on peer: <avatar> by kwama forager'), not the mark. The peer's lines
+// for hits on avatars, last few.
+const hitsOnPeer = (ctx) => (ctx.serverLogTail ? ctx.serverLogTail(20000) : '').split(String.fromCharCode(10))
+  .filter((l) => /hit on peer:/.test(l)).map((l) => { try { return JSON.parse(l).text.replace(/^.*hit on peer: /, ''); } catch { return l.slice(0, 160); } });
+
 const tallyOf = async (c, rec) => {
   const m = String(await c.eval('window.omw.state.killCountOf||""')).match(/^(.*)=(\d+)$/);
   return m && m[1].toLowerCase() === rec.toLowerCase() ? Number(m[2]) : 0;
@@ -98,6 +134,11 @@ export default async function run(ctx) {
     await c.waitFor(`(window.omw.state.equippedIds||"").indexOf(${JSON.stringify(buy.weapon)}) >= 0`, 15_000, `${label}: using the bought ${buy.weapon} did not equip it (equippedIds: ${await c.eval('String(window.omw.state.equippedIds||"")')})`);
     await c.cmd(`setskill:${buy.skill}:100`);
   }
+  // HEALTH FOR THE WAIT (OT3-710): out at the spot the clients wait up to 3 min for the peer to
+  // name a creature, and the wild ones there do not wait. B (a fresh character, ~40 hp) was worn
+  // down by a kwama forager and died before its first swing. +120 hp each, legally (two base
+  // steps, _journey toughen), in the shop where nothing bites.
+  await Promise.all([a, b].map((c) => toughen(ctx, c, 2)));
 
   // --- 3. out, and the fight.
   for (const [c, label] of who) {
@@ -107,11 +148,8 @@ export default async function run(ctx) {
     await c.cmd('snapto:' + SPOT);
   }
   for (const [c, label] of who) await c.waitFor('Object.keys(JSON.parse(window.omw.state.netObjects||"{}")).length > 0', 180_000, `${label} built no named creature at the spot`);
-  const oa = JSON.parse(await a.eval('window.omw.state.netObjects||"{}"')), ob = JSON.parse(await b.eval('window.omw.state.netObjects||"{}"'));
-  const netId = Object.keys(oa).find((id) => ob[id] === oa[id]);
-  assert.ok(netId, `no creature both clients agree on: A=${JSON.stringify(oa)} B=${JSON.stringify(ob)}`);
-  const victim = oa[netId];
   for (const c of [a, b]) await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', LONG, `${c.name} puppeted the cell actors at the spot`);
+  const victim = await pickMark(ctx, a, b);
   const before = { a: await tallyOf(a, victim), b: await tallyOf(b, victim) };
   const deadExpr = `((JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(victim)}]||{}).dead === true)`;
   const fwd0 = await Promise.all([a, b].map((c) => c.eval('String(window.omw.state.hitFwdCount||0)')));
@@ -122,8 +160,18 @@ export default async function run(ctx) {
     assert.ok(String(await c.eval('window.omw.state.equippedIds||""')).includes(buy.weapon), `${label}: the ${buy.weapon} is no longer equipped at the fight`);
   }
   const dead = async () => (await a.eval(deadExpr)) === true || (await b.eval(deadExpr)) === true;
-  const [ra, rb] = await Promise.all([a, b].map((c, i) => swingUntil(ctx, c, () => probeRec(c, victim), dead, { budgetMs: 240_000, side: i * Math.PI })));
-  ctx.log(`the ${victim}: A swung ${ra.swings}, B swung ${rb.swings}`);
+  // A getTarget that counts its misses: a mark that leaves a player's probe (walked into the next
+  // cell, or the probe picked another body) reads null, and swingUntil then waits in silence.
+  const misses = [0, 0];
+  const target = (c, i) => async () => { const t = await probeRec(c, victim); if (!t) misses[i]++; return t; };
+  const [ra, rb] = await Promise.all([a, b].map((c, i) => swingUntil(ctx, c, target(c, i), dead, { budgetMs: 240_000, side: i * Math.PI })));
+  ctx.log(`the ${victim}: A swung ${ra.swings}${ra.died ? ' (died)' : ''}, B swung ${rb.swings}${rb.died ? ' (died)' : ''}; reads with no ${victim} in the probe: A ${misses[0]}, B ${misses[1]}`);
+  if (ra.died || rb.died) ctx.log(`  hits the peer logged on avatars, last: ${hitsOnPeer(ctx).slice(-6).join(' | ')}`);
+  for (const [c, label, r, i] of [[a, 'A', ra, 0], [b, 'B', rb, 1]]) {
+    if (r.swings > 0 || r.died) continue;
+    const [p, me] = [await probeAll(c), await poseOf(c)];
+    ctx.log(`  ${label} never swung: ${misses[i]} reads found no "${victim}" in its probe; its row now ${JSON.stringify(p[victim] ?? null)}, ${p[victim] && me ? Math.round(flat(p[victim], me)) + ' u away' : 'no distance'}; probe keys ${JSON.stringify(Object.keys(p))}; cell ${await cellOf(c)}`);
+  }
   assert.ok(await dead(), `the ${victim} never died from ${ra.swings + rb.swings} real swings with the bought weapons (s109 covers the fight with a conjured sword: if that passes, the bought weapon did not reach the avatar)`);
   for (const [c, label] of who) await c.waitFor(deadExpr, STEP, `${label} does not see the ${victim} dead`);
   assert.deepEqual(await Promise.all([a, b].map((c) => c.eval('String(window.omw.state.hitFwdCount||0)'))), fwd0, 'a real swing was forwarded by a client: the blow would land twice');
