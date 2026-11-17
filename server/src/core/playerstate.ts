@@ -593,7 +593,18 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
     if (mp && (dm !== undefined ? dm < -0.5 : had !== undefined && mp.c < had.c - 0.5)) noteMagickaSpend(player);
   }
   // Client-authoritative (nobody simulating this player): the full triple is the contract.
-  if (!hp || !mp || !ft) return false;
+  // OT3-685: A PARTIAL CLAIM HERE IS THE CLIENT'S PEER CLOCK, NOT A BAD BODY. identity.lua sends
+  // only the bars it changed while ITS clock says the peer rules (5 s past the last SelfStats),
+  // and the server drops its own mark sooner: at every respawn (server.ts PlayerResurrect, so the
+  // restored bars rule), and when the player's cell is not the peer's (holderOf above). A claim
+  // in that gap (the resurrect's refill, a Recall's spend) was refused as 'shape': a warn line,
+  // a StateRefused and a counted refusal for nothing the client did wrong. Dropped quietly; the
+  // client's full snapshot follows once its clock runs out. A body with no bar at all is still
+  // malformed (above).
+  if (!hp || !mp || !ft) {
+    log('debug', 'state.dynamic_partial_dropped', { from: player.name, hp: !!hp, mp: !!mp, ft: !!ft });
+    return true;
+  }
   // OT3-322 (M2): a respawn owed is collected before this body may report itself alive.
   const stored = ctx.store.getCached(player.charId)?.stats?.dynamic?.hp;
   if (hp.c > 0 && stored !== undefined && stored.c <= 0 && ctx.respawnOwed?.(player) === true) {
