@@ -39,13 +39,19 @@ test('envAliasReport: old names in use and conflicts, never values', () => {
   const r = envAliasReport({
     OMW_ENGINE_PIN: 'abc', // old only -> old
     OPENTES3_PHASE_TABLES: '/t', OMW_PHASE_TABLES: '/t', // same value -> fine
-    OPENTES3_HEAP_MB: '2048', OMW_HEAP_MB: '512', // differ -> conflict
+    OPENTES3_DATA: '/a', OMW_DATA: '/b', // differ -> conflict
     OMW_OIDC_TWITCH_SECRET: 's3cret', // any provider
     OPENTES3_CONFIG_PROFILE: 'playtest', OMW_CONFIG_PROFILE: '', // blank old -> nothing
   });
   assert.deepEqual(r.old, ['OMW_ENGINE_PIN', 'OMW_OIDC_TWITCH_SECRET']);
-  assert.deepEqual(r.conflicts, ['HEAP_MB']);
+  assert.deepEqual(r.conflicts, ['DATA']);
   assert.doesNotMatch(JSON.stringify(r), /s3cret|abc/);
+});
+
+test('envAliasReport: the image-baked OMW_HEAP_MB / OMW_RUN_AS are neither old names in use nor conflicts', () => {
+  // server/Dockerfile.simpeer bakes OMW_HEAP_MB=512 and OMW_RUN_AS=app; the operator overrides with the new name.
+  const r = envAliasReport({ OMW_HEAP_MB: '512', OMW_RUN_AS: 'app', OPENTES3_HEAP_MB: '2048' });
+  assert.deepEqual(r, { old: [], conflicts: [] });
 });
 
 test('resolveTablesDir reads both spellings, the new one first', () => {

@@ -45,9 +45,15 @@ export interface EnvAliasReport {
   conflicts: string[];
 }
 
+/** The names the images bake a default for under the OLD spelling (server/Dockerfile*,
+ *  `ENV OMW_RUN_AS`, `ENV OMW_HEAP_MB`). Every container has them, so they say nothing about the
+ *  host, and an operator's OPENTES3_HEAP_MB beside the baked OMW_HEAP_MB=512 is the intended
+ *  override, not a conflict. Left out of the report. */
+export const BAKED_ENV: readonly string[] = ['HEAP_MB', 'RUN_AS'];
+
 /** Which old spellings this environment still relies on, and which names it sets twice. */
 export function envAliasReport(env: Env = process.env): EnvAliasReport {
-  const names = new Set<string>(ALIASED_ENV);
+  const names = new Set<string>(ALIASED_ENV.filter((n) => !BAKED_ENV.includes(n)));
   // Any other provider's secret, spelled either way.
   for (const k of Object.keys(env)) {
     const m = /^(?:OPENTES3|OMW)_(OIDC_[A-Z0-9]+_SECRET)$/.exec(k);
