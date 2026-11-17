@@ -14,7 +14,7 @@ in a tracked file. Hosts are named by ssh alias only.
 |---|---|---|
 | Branches | `main`, `dev` (integration), `ovhcloud` (prod), `release/*` | **`OpenTES3`** (+ short-lived `ot3-*` topic branches) |
 | What it is | OpenMW in the browser, plus Solo/Party multiplayer worlds | **One shared Morrowind world in the browser** (an MMO), plus a browser-only single-player game |
-| Hosted at | morrowind.virtastic.app | **play.opentes3.com** (opentes3.com and www redirect there) |
+| Hosted at | morrowind.virtastic.app | **play.opentes3.com** (the game); **opentes3.com** and www: the landing page (Cloudflare Pages project `opentes3`, repo `Virtastic/opentes3-site`) |
 | Tickets | (none) | Plane project **OpenTES3**, identifier `OT3` |
 | Status | maintenance only, frozen for agents | **all current work** |
 
@@ -185,7 +185,7 @@ for **each** deploy.
    ```
    deploy/deploy-compose.sh --host ovh-vps --engine-dir /opt/opentes3 --peer-dir /opt/opentes3-mp \
      --engine-tag opentes3:prod --peer-tag opentes3-mp:prod \
-     --public-host play.opentes3.com --apex-host opentes3.com \
+     --public-host play.opentes3.com \
      --config-path /opt/opentes3-mp/data/config.toml --config-profile playtest|production
    ```
    - **`--engine-tag` and `--peer-tag` are required** (OT3-544; there are no defaults). The
