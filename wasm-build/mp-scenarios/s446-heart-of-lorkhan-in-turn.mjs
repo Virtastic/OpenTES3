@@ -57,7 +57,7 @@ import assert from 'node:assert/strict';
 import { BOOT, RETAIL, realTables } from './_phase.mjs';
 import { probeOf as probeRec } from './_realfight.mjs';
 import { STEP, docByGlobal, globalOf, hasExpr, pick, srv, stageOf } from './_journey.mjs';
-import { CELL, FLAG, HEART, QUEST, destroyHeart, toughened } from './_heart.mjs';
+import { FLAG, HEART, PREP_CELL, QUEST, destroyHeart, enterChamber, toughened } from './_heart.mjs';
 import { closeWindows } from './_dayone.mjs';
 
 export const managedPeer = true;
@@ -69,15 +69,16 @@ const MARK = 'FreedSlavesCounter';
 
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
-  const boot = { ...BOOT, startCell: CELL };
+  // OT3-620: both prepare in a peaceful interior and walk into the chamber ready (_heart.mjs).
+  const boot = { ...BOOT, startCell: PREP_CELL };
   // --- 1. A, alone.
   const a = await ctx.launchClient('hl-a', '', boot);
   await a.waitFor('window.omw.state.journalSynced === "true"', STEP, 'A: journal synced');
-  await a.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(HEART)}]`, 300_000, 'A sees the Heart');
   await a.cmd(`gvar:${MARK}:61`);
   await a.waitFor(hasExpr('globalVars', MARK, 61), STEP, 'A: marker global set');
   await closeWindows(ctx, a).catch(() => {});
   await toughened(ctx, a, 'A');
+  await enterChamber(ctx, a, 'A');
   await destroyHeart(ctx, a, 'A', 0);
   await ctx.sleep(8_000);
   const docA = await docByGlobal(ctx, MARK, 61);
@@ -87,16 +88,16 @@ export default async function run(ctx) {
   // --- 2. B arrives later: A's destruction is A's.
   const b = await ctx.launchClient('hl-b', '', boot);
   await b.waitFor('window.omw.state.journalSynced === "true"', STEP, 'B: journal synced');
-  await b.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(HEART)}]`, 300_000, 'B sees the Heart');
   await b.cmd(`gvar:${MARK}:62`);
   await b.waitFor(hasExpr('globalVars', MARK, 62), STEP, 'B: marker global set');
   const flagB = await globalOf(b, FLAG);
   assert.ok(!flagB, `B's ${FLAG} is ${flagB} on arrival: A's destruction of the Heart is in B's world (the seed kept it)`);
   assert.equal(await stageOf(b, QUEST), undefined, "B's journal already holds the C3 quest");
-  const row = await probeRec(b, HEART);
-  assert.ok(row && row.dead !== true, `the Heart is dead on B's screen on arrival (${JSON.stringify(row)})`);
   await closeWindows(ctx, b).catch(() => {});
   await toughened(ctx, b, 'B');
+  await enterChamber(ctx, b, 'B');
+  const row = await probeRec(b, HEART);
+  assert.ok(row && row.dead !== true, `the Heart is dead on B's screen on arrival (${JSON.stringify(row)})`);
   const handed0 = srv(ctx, 'quest.peer_story_handed').length;
 
   // --- 3. B does the same.

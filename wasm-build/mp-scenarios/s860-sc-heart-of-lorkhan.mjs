@@ -27,7 +27,7 @@ import { BOOT, RETAIL, SCRIPT_CLASSES_RULES, STEP, scriptClassesEnv, waitClasses
 import { hasExpr, stageOf } from './_journey.mjs';
 import { closeWindows } from './_dayone.mjs';
 import { probeOf } from './_realfight.mjs';
-import { CELL, FLAG, HEART, QUEST, destroyHeart, toughened } from './_heart.mjs';
+import { CELL, FLAG, HEART, PREP_CELL, QUEST, destroyHeart, enterChamber, toughened } from './_heart.mjs';
 import { localsOf } from './_mwread.mjs';
 
 export const managedPeer = true;
@@ -38,10 +38,13 @@ export const timeoutMs = 30 * 60_000;
 
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
-  const a = await ctx.launchClient('sch-a', '', { ...BOOT, startCell: CELL });
+  // OT3-620: A prepares in a peaceful interior and walks into the chamber ready (_heart.mjs).
+  const a = await ctx.launchClient('sch-a', '', { ...BOOT, startCell: PREP_CELL });
   ctx.log(`A: ${await waitClasses(a)}`);
   await a.waitFor('window.omw.state.journalSynced === "true"', STEP, 'A: journal synced');
-  await a.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(HEART)}]`, 300_000, 'A sees the Heart');
+  await closeWindows(ctx, a).catch(() => {});
+  await toughened(ctx, a, 'A');
+  await enterChamber(ctx, a, 'A');
   const row = await probeOf(a, HEART);
   assert.ok(row && row.puppet === true, `the Heart is not a puppet on A's screen (${JSON.stringify(row)}): the peer does not hold the chamber, so this run would not test the relay`);
   await closeWindows(ctx, a).catch(() => {});
@@ -53,7 +56,6 @@ export default async function run(ctx) {
   assert.equal(l0.vars?.sunderhit ?? 0, 0, 'sunderHit is already 1 before any swing');
   assert.notEqual(await a.eval(hasExpr('globalVars', FLAG, 1)), true, `${FLAG} is 1 before any swing`);
 
-  await toughened(ctx, a, 'A');
   // --- 2 + 3. the swings, with the Sunder read between the weapons.
   let sunderSeen = null;
   await destroyHeart(ctx, a, 'A', 0, {

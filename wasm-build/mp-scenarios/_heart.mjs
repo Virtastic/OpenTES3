@@ -8,6 +8,7 @@
 import assert from 'node:assert/strict';
 import { focus, poseOf, probeOf as probeRec, snapBeside, swingUntil } from './_realfight.mjs';
 import { LONG, STEP, barsOf, dist, hasExpr, globalOf, toughen } from './_journey.mjs';
+import { jump } from './_trib.mjs';
 
 export const CELL = "Akulakhan's Chamber";
 export const HEART = 'heart_akulakhan';
@@ -55,6 +56,20 @@ export async function leaveHeart(ctx, c, who, start) {
 // STAT_BUCKET_CAP 15, 0.5 a second), and A wears the Cuirass of the Savior's Hide
 // (cuirass_savior_unique, constant Resist Magicka 60, "hircine's blessing"), a real endgame
 // find. Dagoth Ur stays: the Heart is still struck in turn with him in the chamber.
+// OT3-620 / sweep of 58613fc9 (both tries): the preparation itself was the fight. A booted at
+// the chamber's door landing (-96,1280,1824), and dagoth_ur_2 stands 700 u from it (-61,1975,1751,
+// Morrowind.esm): his blows (75-100) and his wrath landed through the whole climb, so A died twice
+// mid-ladder (respawn where they fell, the ladder undone: base_step hp 280 -> 580) or the drains
+// kept the fatigue maximum under 324 for good. A player who reaches the Heart got strong first and
+// walked in, so A and B prepare in a peaceful interior (Arrille's Tradehouse, Seyda Neen) and
+// then go through the door's own landing into the chamber (enterChamber), where Dagoth Ur waits.
+export const PREP_CELL = "Seyda Neen, Arrille's Tradehouse";
+const PREP_ANCHOR = 'in_c_door_arched'; // a static of the tradehouse, for the PositionCell line
+export const ARRIVAL = { x: -96, y: 1280, z: 1824 }; // door_dwrv_double00's landing (Facility Cavern -> chamber)
+export async function enterChamber(ctx, c, who) {
+  await jump(ctx, c, PREP_ANCHOR, CELL, ARRIVAL, `${who} walks into the chamber, prepared`);
+  await c.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(HEART)}]`, 300_000, `${who} sees the Heart`);
+}
 export const ATTRS = ['strength', 'willpower', 'agility', 'endurance'];
 export const ATTR_GOAL = 90;
 export const RESIST = 'cuirass_savior_unique'; // Cuirass slot (1)
