@@ -28,7 +28,12 @@ const GW_PORT = 19200; // ten apart from its neighbours (see s102)
 const STEP = 30_000;
 // INDOORS: at the Seyda Neen dock a level-1 character idling through the setup below was
 // killed by a slaughterfish (mw_death.mp3 at +4 min), and a dead player cannot walk or exit.
-const BOOT = { retail: true, joinTimeoutMs: 420_000, startCell: 'Seyda Neen, Census and Excise Office' };
+// NOT THE CENSUS OFFICE (OT3-706): it is a chargen sanctuary (shared.isChargenCell), and a client
+// standing in one never builds a puppet (global.lua: "NEVER into the chargen cells"), so B could
+// not see A there however long it waited. Diagnosed on 1d545cd5 by the view below: both in the
+// office at the same spot, B with 4 of A's moves received and no puppet. The warehouse next door
+// is an ordinary interior (s201 starts there).
+const BOOT = { retail: true, joinTimeoutMs: 420_000, startCell: 'Seyda Neen, Census and Excise Warehouse' };
 const ESC = { key: 'Escape', code: 'Escape', keyCode: 27, text: '' };
 // The engine's own widgets at the default 640x360 harness window, as fractions of the canvas
 // (measured from a screenshot of the menu; mp-harness clickCanvas).
@@ -106,6 +111,7 @@ export default async function run(ctx) {
     // The 2026-11-17 sweep (177300fd) stopped here twice with nothing to say why: the peer had
     // spawned A's avatar in the office, B's roster had A, and B's log tail was weather. So a
     // miss says what each side saw: cells, poses, B's received-move count and its puppets.
+    // (It was the office itself: a chargen sanctuary builds no puppets. BOOT above.)
     const view = async (c) => JSON.parse(await c.eval(`JSON.stringify({ cell: window.omw.state.cell, pose: window.omw.state.pose,
       moveRx: window.omw.state.moveRx, puppets: window.omw.state.puppets, uiMode: window.omw.state.uiMode, state: window.omw.state.state })`).catch((e) => JSON.stringify({ err: String(e) })));
     await B.waitFor(`!!JSON.parse(window.omw.state.puppets||'{}')['${idA}']`, 120_000, "A's puppet on B").catch(async (e) => {
