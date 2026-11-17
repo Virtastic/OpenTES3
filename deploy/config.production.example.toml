@@ -130,7 +130,7 @@ killEffectCheck = "observe"      # ships "observe"; enforce = a co-fighter outsi
 # [dev]    bots = 0                   [phases] soakVariantsPerCell = 0
 # Outcome checks (OT3-421; observe = counted, never refused):
 # [limits] cureCheck, pickpocketCheck, factionCheck, castCheck, progressCheck, spellCheck,
-#          reachCheck, doorLinkCheck, peerRecordIdCheck, itemSourceCheck = "observe"
+#          reachCheck, doorLinkCheck, peerRecordIdCheck, itemSourceCheck, chargenCeilingCheck = "observe"
 # [rules]  fineGuardCheck = "observe"
 # [sharing] questEffectCheck = "observe", scriptClasses = false, peerStoryIsolation = true
 # Enforced because they refuse only what cannot be honest:

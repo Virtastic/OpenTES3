@@ -1194,6 +1194,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     itemMax: (id) => contentTable.itemMax(id), // OT3-322 (M1): condition/charge clamped to the record
     respawnOwed: (p) => downed?.respawnOwed(p) === true, // OT3-322 (M2): no heal off 0 before an owed respawn
     chargenCeiling: (a) => contentTable.chargenCeiling(a), // OT3-9: creation's stats, clamped at ChargenComplete
+    chargenCeilingCheck: () => config.limits.chargenCeilingCheck, // OT3-654: observe until a playtest says
     // Chargen named the character: put that name on the slot, replacing the placeholder the
     // slot was auto-created with. Only ever an upgrade — a slot the player already named is
     // left alone.

@@ -140,6 +140,8 @@ export interface StateCtx {
   // OT3-9: the most base attributes/skills chargen can give this pick (ContentTable). Absent or
   // undefined = unchecked.
   chargenCeiling?(appearance: PlayerAppearanceDoc): { attributes: Record<string, number>; skills: Record<string, number> } | undefined;
+  // OT3-654: [limits] chargenCeilingCheck. Absent = 'enforce' (unit ctxs that give a ceiling).
+  chargenCeilingCheck?(): 'observe' | 'enforce';
   // #393: limits.harness -- the scenarios declare +100 skills and level steps of 4. The rate
   // windows are skipped; the caps (100, 255, the jump limit) stand.
   harness?: boolean;
@@ -854,6 +856,8 @@ function handleNumberMap(ctx: StateCtx, player: Player, body: LTable, field: 'at
   ctx.store.update(player.charId, (doc) => {
     doc.stats = { ...doc.stats, [field]: map };
   }, rose ? 'debounced' : 'sweep');
+  // OT3-654: the first declaration after creation ended in this session is creation's result.
+  if (!had && player.chargenCeilingDue) clampToChargenCeiling(ctx, player, [field]);
   if (Object.keys(cures).length > 0) {
     ctx.peerFor(player.cellKey)?.peer.sendEvent('AvatarRestore', { id: player.id, ad: cures });
   }
@@ -899,14 +903,26 @@ export function settlePendingStats(ctx: StateCtx, player: Player): boolean {
 // OT3-9: CREATION IS OVER, so the stored stats must be ones creation can make. Clamped, not
 // refused: the client already shows them, and a refused diff is never re-sent. Not checked
 // mid-creation because the race and class can still change there. Returns what was cut.
-export function clampToChargenCeiling(ctx: StateCtx, player: Player): string[] {
+// OT3-654: THE REAL CLIENT'S ORDER. The shipped client keeps attributes and skills silent until
+// creation ends (identity.lua baselineReady opens on MP_ChargenDone) and sends ChargenComplete in
+// that same tick, so at ChargenComplete nothing is stored and there is nothing to clamp; the first
+// PlayerAttributes / PlayerSkills then came with no baseline and were taken whole (only the 110
+// bound held). So a field not yet stored at that edge is DUE: this is asked again when its first
+// declaration lands (handleNumberMap), for this session only. A returning character has stored
+// stats and never comes here; a character whose stats predate the edge is checked at the edge.
+// [limits] chargenCeilingCheck: observe counts and logs the excess and keeps it (OT3-421: a check
+// is enforced only after a playtest shows no false refusals); enforce clamps.
+export function clampToChargenCeiling(ctx: StateCtx, player: Player,
+  fields: readonly ('attributes' | 'skills')[] = ['attributes', 'skills']): string[] {
   const doc = ctx.store.getCached(player.charId);
+  if (doc?.stats?.attributes && doc?.stats?.skills) delete player.chargenCeilingDue;
+  else player.chargenCeilingDue = true;
   const ceil = doc?.appearance ? ctx.chargenCeiling?.(doc.appearance) : undefined;
   if (!ceil || ctx.harness || player.system) return [];
   const cut: string[] = [];
   const clamp = (field: 'attributes' | 'skills') => {
     const m = doc?.stats?.[field];
-    if (!m) return m;
+    if (!m || !fields.includes(field)) return undefined;
     const out = { ...m };
     for (const [k, max] of Object.entries(ceil[field])) {
       if ((out[k] ?? 0) > max) { cut.push(`${field}:${k}=${out[k]}>${max}`); out[k] = max; }
@@ -915,7 +931,9 @@ export function clampToChargenCeiling(ctx: StateCtx, player: Player): string[] {
   };
   const attributes = clamp('attributes'), skills = clamp('skills');
   if (cut.length === 0) return cut;
-  noteGain(ctx, player, 'chargen_over', { cut });
+  const mode = ctx.chargenCeilingCheck?.() ?? 'enforce';
+  noteGain(ctx, player, 'chargen_over', { cut, mode });
+  if (mode === 'observe') return cut;
   ctx.store.update(player.charId, (d) => {
     d.stats = { ...d.stats, ...(attributes ? { attributes } : {}), ...(skills ? { skills } : {}) };
   });

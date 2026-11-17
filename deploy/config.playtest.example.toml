@@ -233,6 +233,7 @@ maxBusyMin = 10
 # [sharing] peerStoryIsolation = true    peer writes never outrank a character's own
 # [sharing] peerWorldSeedOnly = false    true would make peer NPCs act on fresh-game globals
 # [limits] itemSourceCheck = "observe"   counts where items came from; never refuses
+# [limits] chargenCeilingCheck = "observe"  a new character's stats past what creation gives: counted, kept
 # [limits] factionCheck = "observe"      rank/reputation/expulsion claims counted, title capped
 # [limits] castCheck = "observe"         unpaid casts and cast rate counted; never refuses
 # [limits] reachCheck = "observe"        reaches past 800 u counted; never refuses

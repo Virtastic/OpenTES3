@@ -20,6 +20,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startServer } from '../src/server';
+import { onLog } from '../src/log';
 import { TestClient, tmpDataDir, readPlayerDoc } from './helpers';
 
 test('an absurd declared hoard is recorded and refused', async (t) => {
@@ -380,7 +381,8 @@ test('OT3-9: the chargen ceiling is race + class, and unknown spells are flagged
 test('OT3-9: ChargenComplete clamps stats to the ceiling; the book refuses invented spells', async (t) => {
   const dataDir = tmpDataDir();
   writeFileSync(join(dataDir, 'content-table.json'), JSON.stringify(OT39_TABLE));
-  const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1' });
+  const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
+    configOverride: { limits: { chargenCeilingCheck: 'enforce' } } });
   t.after(() => server.close());
   const c = await TestClient.connect(server.port);
   t.after(() => c.close());
@@ -405,4 +407,82 @@ test('OT3-9: ChargenComplete clamps stats to the ceiling; the book refuses inven
   assert.equal(doc.stats?.attributes?.['speed'], 50, 'a stat within the ceiling is untouched');
   assert.equal(doc.stats?.skills?.['longblade'], 40);
   assert.equal(doc.stats?.skills?.['destruction'], 15);
+});
+
+// OT3-654: THE REAL CLIENT'S ORDER. identity.lua keeps attributes and skills silent until creation
+// ends, and global.lua sends ChargenComplete in that same tick: the server gets ChargenComplete
+// with nothing stored, then the first declaration. That declaration is creation's result and is
+// checked against the ceiling: counted in observe (the default), clamped in enforce. A returning
+// character's first declaration of a session is not.
+async function realOrder(t: { after(fn: () => void): void }, mode: 'observe' | 'enforce' | undefined) {
+  const dataDir = tmpDataDir();
+  writeFileSync(join(dataDir, 'content-table.json'), JSON.stringify(OT39_TABLE));
+  const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
+    ...(mode ? { configOverride: { limits: { chargenCeilingCheck: mode } } } : {}) });
+  t.after(() => server.close());
+  const seen: Array<Record<string, unknown>> = [];
+  t.after(onLog((e) => { if (e.event === 'state.implausible_gain' && (e as Record<string, unknown>)['kind'] === 'chargen_over') seen.push(e as Record<string, unknown>); }));
+  const charId = 'c' + 'ef'.repeat(12);
+  let first = true;
+  const login = async () => {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    c.hello();
+    await c.waitJson('SessionHelloOk');
+    if (first) c.register('Realorder', 'hunter22', { characterId: charId }); // provisional = in creation
+    else c.login('Realorder', 'hunter22', { characterId: charId });
+    first = false;
+    await c.waitJson('SessionWelcome');
+    c.sendJson({ t: 'SessionReady' });
+    return c;
+  };
+  const fence = async (c: TestClient, text: string) => {
+    c.sendEvent('ChatSend', { text });
+    await c.waitEvent('ChatMessage', (v) => (v as { text?: string }).text === text);
+    await server.flush();
+  };
+  const c = await login();
+  c.sendEvent('PlayerAppearance', { race: 'dark elf', head: 'h', hair: 'h', isMale: true, class: 'warrior', name: 'Realorder' });
+  c.sendEvent('ChargenComplete', {});
+  c.sendEvent('PlayerAttributes', { strength: 100, speed: 50 });
+  c.sendEvent('PlayerSkills', { longblade: 100, destruction: 15 });
+  await fence(c, 'fence');
+  const doc = () => readPlayerDoc(dataDir, charId) as { stats?: { attributes?: Record<string, number>; skills?: Record<string, number> } };
+  return { server, dataDir, charId, c, doc, seen, fence, login };
+}
+
+test('OT3-654: in the real order (ChargenComplete, then the first stats) enforce clamps to the ceiling', async (t) => {
+  const r = await realOrder(t, 'enforce');
+  assert.equal(r.doc().stats?.attributes?.['strength'], 50, 'clamped to race + favoured');
+  assert.equal(r.doc().stats?.attributes?.['speed'], 50, 'within the ceiling: untouched');
+  assert.equal(r.doc().stats?.skills?.['longblade'], 40, 'clamped to major + specialization + race');
+  assert.equal(r.doc().stats?.skills?.['destruction'], 15);
+  assert.equal(r.seen.length, 2, 'one chargen_over per field: ' + JSON.stringify(r.seen));
+  assert.ok(r.seen.every((e) => e['mode'] === 'enforce'));
+  // Later raises are the budget's business, not the ceiling's.
+  r.c.sendEvent('PlayerSkills', { longblade: 41, destruction: 15 });
+  await r.fence(r.c, 'fence2');
+  assert.equal(r.doc().stats?.skills?.['longblade'], 41, 'a later declaration is not clamped to the ceiling');
+  assert.equal(r.seen.length, 2);
+});
+
+test('OT3-654: observe (the shipping mode) counts the excess and keeps it', async (t) => {
+  const r = await realOrder(t, undefined);
+  assert.equal(r.doc().stats?.attributes?.['strength'], 100, 'observe stores what was declared');
+  assert.equal(r.doc().stats?.skills?.['longblade'], 100);
+  assert.equal(r.seen.length, 2, 'but each field\'s excess is counted once: ' + JSON.stringify(r.seen));
+  assert.ok(r.seen.every((e) => e['mode'] === 'observe'));
+  assert.deepEqual(r.seen.map((e) => String(e['cut'])).sort(), ['attributes:strength=100>50', 'skills:longblade=100>40']);
+});
+
+test('OT3-654: a returning character\'s first declaration of a session is not checked', async (t) => {
+  const r = await realOrder(t, 'enforce');
+  r.c.close();
+  await r.server.flush();
+  const before = r.seen.length;
+  const c2 = await r.login();
+  c2.sendEvent('ChargenComplete', {}); // re-reported every login
+  c2.sendEvent('PlayerSkills', { longblade: 45, destruction: 15 });
+  await r.fence(c2, 'fence3');
+  assert.equal(r.seen.length, before, 'no chargen_over for a finished character');
 });

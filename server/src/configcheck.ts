@@ -435,6 +435,7 @@ export function checkModes(cfg: Config): { key: string; value: string; ships: st
   const l = cfg.limits, e = cfg.economy;
   return [
     { key: '[limits] cureCheck', value: l.cureCheck ?? 'observe', ships: 'observe', code: 'core/curecheck.ts' },
+    { key: '[limits] chargenCeilingCheck', value: l.chargenCeilingCheck ?? 'observe', ships: 'observe', code: 'OT3-654 stats past what creation gives' },
     { key: '[limits] pickpocketCheck', value: l.pickpocketCheck ?? 'observe', ships: 'observe', code: 'OT3-386' },
     { key: '[limits] factionCheck', value: l.factionCheck ?? 'observe', ships: 'observe', code: 'faction claims' },
     { key: '[limits] castCheck', value: l.castCheck ?? 'observe', ships: 'observe', code: 'unpaid casts' },

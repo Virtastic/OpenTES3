@@ -333,3 +333,20 @@ output device; silent lines that run their length keep the opening's pacing.
 
 **Implies.** `openmw/apps/openmw/mwsound/soundmanagerimp.cpp` (web build only; it reads the page's
 `window.__omwAudioCtxs`). Needs an engine rebake; s590 proves it.
+
+## OT3-654 The chargen ceiling binds in the real client's order, observed first (2026-11-17, delegated)
+
+**Decision.** A new character's first attributes and skills after ChargenComplete (the shipped
+client's order: it stays silent until creation ends) are checked against the most its race, class
+and sign can give, once per field, in that session only. One mode covers this and the older OT3-9
+check at the ChargenComplete edge: `[limits] chargenCeilingCheck`, **observe** by default (the
+excess is counted as `chargen_over` and stored as declared), **enforce** clamps.
+
+**Why.** The OT3-9 clamp had only ever been exercised in an order the client does not use, so in
+practice it has never run against real new characters; a content-table misreading (a custom class,
+a birthsign) would cut an honest character's stats for good. OT3-421: a check is enforced only after
+a playtest shows no false refusals. The counter says when to switch.
+
+**Implies.** `server/src/core/playerstate.ts` (`clampToChargenCeiling`, `handleNumberMap`),
+`Player.chargenCeilingDue`, `[limits] chargenCeilingCheck` (config, configcheck's mode table,
+PLAYTEST-OPS "Checks"). Server only.

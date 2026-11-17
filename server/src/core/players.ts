@@ -88,6 +88,9 @@ export interface Player {
   // and disables their AI, so the sequence stops dead. The cells cannot be identified by NAME
   // (the walk between them is ordinary Seyda Neen exterior), only by who is standing there.
   inChargen?: boolean;
+  // OT3-654: creation ended in this session before its attributes or skills were stored (the real
+  // client's order): the first declaration of each is checked against the chargen ceiling.
+  chargenCeilingDue?: boolean;
   pose?: PlayerPose;
   moveSeq: number; // last accepted PlayerMove envelope seq (stale-drop)
   // Phase 3 input authority. inputSeq: last accepted PlayerInput PAYLOAD seq (player.lua's

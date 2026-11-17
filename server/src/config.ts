@@ -533,6 +533,11 @@ export interface Config {
     // OT3-322: core/curecheck.ts. observe = a client cure with no server-seen cause is counted,
     // logged and applied; enforce = refused. The combat-window and budget rules apply in both.
     cureCheck: 'observe' | 'enforce';
+    // OT3-9 / OT3-654: core/playerstate.ts clampToChargenCeiling. The stats a new character ends
+    // creation with, against the most its race, class and sign can give. observe = an excess is
+    // counted and logged (state.implausible_gain chargen_over) and stored as declared; enforce =
+    // clamped to the ceiling.
+    chargenCeilingCheck: 'observe' | 'enforce';
     // OT3-386: core/pickpocket.ts. A pickpocket take is rolled by the cell's holder (the peer owns
     // the NPC). observe = the verdict is counted and logged, the take goes through; enforce = a take
     // the peer's roll detects is refused ('detected'); off = the peer is not asked.
@@ -1313,6 +1318,7 @@ function validate(t: Tree): Config {
       probationHours: optNum(t, 'limits', 'probationHours', 24),
       itemSourceCheck: optEnum(t, 'limits', 'itemSourceCheck', ['observe', 'off'] as const, 'observe'),
       cureCheck: optEnum(t, 'limits', 'cureCheck', ['observe', 'enforce'] as const, 'observe'),
+      chargenCeilingCheck: optEnum(t, 'limits', 'chargenCeilingCheck', ['observe', 'enforce'] as const, 'observe'),
       pickpocketCheck: optEnum(t, 'limits', 'pickpocketCheck', ['off', 'observe', 'enforce'] as const, 'observe'),
       factionCheck: optEnum(t, 'limits', 'factionCheck', ['observe', 'enforce'] as const, 'observe'),
       castCheck: optEnum(t, 'limits', 'castCheck', ['observe', 'off'] as const, 'observe'),
