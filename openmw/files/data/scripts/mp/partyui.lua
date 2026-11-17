@@ -26,6 +26,15 @@ M.BAR_H, M.BAR_GAP = 5, 2
 M.ROW_GAP = 4
 M.NAME_MAX = 22
 
+-- The text of each text primitive (or compass mark) in order: what a piece shows, for a mirror.
+function M.texts(list)
+    local out = {}
+    for _, q in ipairs(type(list) == 'table' and list or {}) do
+        if type(q) == 'table' and type(q.text) == 'string' and q.kind ~= 'bar' then out[#out + 1] = q.text end
+    end
+    return out
+end
+
 -- {cur, base} -> 0..1, or nil when the pair is unusable (same rule as the page's bar()).
 function M.fraction(v)
     if type(v) ~= 'table' then return nil end
@@ -298,23 +307,28 @@ end
 
 -- The pieces behind one object for player.lua: the same state feeds each, a switch apiece.
 -- net (optional, OT3-652): the connection indicator (netstatus.new), fed by setNet.
-function M.newHud(env, net)
-    local hud = { frame = M.new(env), compass = M.newCompass(env), net = net }
+-- revive (optional, OT3-296 part 1): the revive HUD (reviveui.new), fed by setRevive.
+function M.newHud(env, net, revive)
+    local hud = { frame = M.new(env), compass = M.newCompass(env), net = net, revive = revive }
     function hud.setMembers(list) hud.frame.setMembers(list); hud.compass.setMembers(list) end
     function hud.setDowned(others) hud.frame.setDowned(others); hud.compass.setDowned(others) end
     function hud.setWorld(w) hud.frame.setWorld(w) end
     function hud.setNet(q) if hud.net then hud.net.push(q) end end
-    -- what = 'party' | 'compass' | 'net'; -> true when it named a piece
+    function hud.setRevive(snap) if hud.revive then hud.revive.setSnapshot(snap) end end
+    -- what = 'party' | 'compass' | 'net' | 'revive'; -> true when it named a piece
     function hud.setEnabled(what, on)
         if what == 'party' then hud.frame.setEnabled(on) return true end
         if what == 'compass' then hud.compass.setEnabled(on) return true end
         if what == 'net' and hud.net then hud.net.setEnabled(on) return true end
+        if what == 'revive' and hud.revive then hud.revive.setEnabled(on) return true end
         return false
     end
-    function hud.active() return hud.frame.enabled or hud.compass.enabled or (hud.net ~= nil and hud.net.enabled) end
+    function hud.active() return hud.frame.enabled or hud.compass.enabled or (hud.net ~= nil and hud.net.enabled)
+        or (hud.revive ~= nil and hud.revive.enabled) end
     function hud.update(dt)
         hud.frame.update(dt); hud.compass.update(dt)
         if hud.net then hud.net.update(dt) end
+        if hud.revive then hud.revive.update(dt) end
     end
     return hud
 end

@@ -195,10 +195,12 @@ do
         now = function() return core.getRealTime() end,
         cellKey = function() return cellKey() end,
         pose = pose,
-        render = function(lay) local e = engine(); if e then e.render(lay) end end,
-        hide = function() if penv then penv.hide() end end,
-        renderCompass = function(marks) local e = engine(); if e then e.renderCompass(marks) end end,
-        hideCompass = function() if penv then penv.hideCompass() end end,
+        -- hudPartyDrawn / hudCompassDrawn / hudReviveDrawn: the texts the engine HUD draws, on
+        -- change only (s873 reads them; '[]' = hidden).
+        render = function(lay) local e = engine(); if e then e.render(lay) end; mp.set('hudPartyDrawn', json.encode(partyui.texts(lay.prims))) end,
+        hide = function() if penv then penv.hide() end; mp.set('hudPartyDrawn', '[]') end,
+        renderCompass = function(marks) local e = engine(); if e then e.renderCompass(marks) end; mp.set('hudCompassDrawn', json.encode(partyui.texts(marks))) end,
+        hideCompass = function() if penv then penv.hideCompass() end; mp.set('hudCompassDrawn', '[]') end,
         destroy = function() if penv then penv.destroy() end end,
     }, (function() -- OT3-652: the connection indicator, on by default (hud:net:off hides it)
         local netstatus = require('scripts.mp.netstatus')
@@ -211,6 +213,20 @@ do
             render = function(lay) local e = nengine(); if e then e.render(lay) end end,
             hide = function() if nenv then nenv.hide() end end,
             destroy = function() if nenv then nenv.destroy() end end,
+        })
+    end)(), (function() -- OT3-296 part 1: the revive HUD, off until hud:revive:on
+        local reviveui = require('scripts.mp.reviveui')
+        local renv = nil
+        local function rengine()
+            if not renv and not mp.isSystem() then renv = reviveui.engineEnv() end
+            return renv
+        end
+        return reviveui.new({
+            now = function() return core.getRealTime() end,
+            text = function(code, args) return l10n.text(code, args) end,
+            render = function(lay) local e = rengine(); if e then e.render(lay) end; mp.set('hudReviveDrawn', json.encode(partyui.texts(lay.prims))) end,
+            hide = function() if renv then renv.hide() end; mp.set('hudReviveDrawn', '[]') end,
+            destroy = function() if renv then renv.destroy() end end,
         })
     end)())
 end
@@ -898,7 +914,7 @@ local downedState = require('scripts.mp.downed').new({
         for _, o in ipairs(snap.others or {}) do st[o.id] = o.held and 'Downed - being revived' or 'Downed' end
         downedUi.status = st
         downedUi.others = snap.others or {}
-        if partyUi then partyUi.setDowned(downedUi.others) end -- OT3-296
+        if partyUi then partyUi.setDowned(downedUi.others); partyUi.setRevive(snap) end -- OT3-296 (parts 2-3; part 1: the revive HUD)
         -- The marker over each downed body: drawn by the engine UI as part of that player's
         -- nameplate (nameplates.lua markerText), anchored to the world there.
         if not plates and next(downedUi.others) and not mp.isSystem() then

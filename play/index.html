@@ -5149,6 +5149,17 @@ body.omw-engine-window #omw-party.on, body.omw-engine-window #omw-compass.on{ di
    visually hidden regions so screen readers still read the party state. */
 body.omw-hud-party #omw-party.on, body.omw-hud-compass #omw-compass.on{ position:fixed; left:0; top:0; width:1px; height:1px; min-width:0; padding:0; border:0;
   overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; }
+/* OT3-296 part 1: the game draws the downed panel, the revive prompt and hold and the protection
+   line (scripts/mp/reviveui.lua). The page keeps the text visually hidden (screen readers; the
+   live region omw-dn-live still announces) and keeps the buttons on touch screens, where a tap is
+   the only way to give up, call for help or hold a revive; keys and gamepad work either way. */
+body.omw-hud-revive #omw-downed h2, body.omw-hud-revive #omw-downed .rings, body.omw-hud-revive #omw-downed .who,
+body.omw-hud-revive #omw-downed .why, body.omw-hud-revive #omw-protect.on, body.omw-hud-revive #omw-revive .msg{
+  position:absolute; width:1px; height:1px; margin:0; padding:0; border:0; overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; }
+@media not all and (any-pointer:coarse){
+  body.omw-hud-revive #omw-downed .panel, body.omw-hud-revive #omw-revive{ position:fixed; left:0; top:0; width:1px; height:1px; min-width:0; padding:0; border:0;
+    overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; transform:none; }
+}
 body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opacity .15s ease; }
 #omw-party .pm{ margin:4px 0; } #omw-party .pn{ color:var(--mw-text-over, #dfc99f); } #omw-party .pc{ opacity:.7; font-size:13px; }
 /* The HUD's bars: a black well with the game's health / magicka / fatigue colours. */
@@ -6246,10 +6257,11 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   }
   // OT3-296: the party frame and the compass drawn by the game's own GUI instead of this page
   // (scripts/mp/partyui.lua). Off by default during the switch; remembered per browser like the
-  // nameplates. what = 'party' | 'compass'.
+  // nameplates. what = 'party' | 'compass' | 'revive' (part 1: the downed panel, the revive prompt
+  // and hold, the protection line; scripts/mp/reviveui.lua).
   // OT3-652: 'net', the connection indicator the game draws (scripts/mp/netstatus.lua): ON unless
   // the player hid it, so it has no page twin and no body class.
-  var HUD_KEYS = { party: 'opentes3.hudParty', compass: 'opentes3.hudCompass', net: 'opentes3.hudNet' };
+  var HUD_KEYS = { party: 'opentes3.hudParty', compass: 'opentes3.hudCompass', net: 'opentes3.hudNet', revive: 'opentes3.hudRevive' };
   var HUD_DEFAULT_ON = { net: true };
   function hudOn(what){
     try {
@@ -6856,7 +6868,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       sec.appendChild(plRow);
       // OT3-296: party frame and compass drawn by the game (scale with the game's UI, stay while
       // the mouse is captured). A preview while both exist.
-      [['party', 'Party frame', 'the party frame'], ['compass', 'Party compass', 'the party compass']].forEach(function(h){
+      [['party', 'Party frame', 'the party frame'], ['compass', 'Party compass', 'the party compass'], ['revive', 'Revive prompt and timers', 'the revive prompt and timers']].forEach(function(h){
         var hRow = el('div','setrow');
         var hBtn = el('button','btn', hudOn(h[0]) ? 'Drawn by the game' : 'Drawn by the page');
         hBtn.setAttribute('data-t','hud-' + h[0] + '-toggle');
@@ -7930,7 +7942,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       // The lines carried across a world switch are on screen before anyone speaks.
       if (ready && chatPrior.length) renderFeed();
       if (ready) cmd('plates:' + (platesOn() ? 'on' : 'off')); // OT3-99: the saved choice reaches the engine
-      if (ready) { applyHud('party', true); applyHud('compass', true); applyHud('net', true); } // OT3-296: and the party frame's / compass's (OT3-652: the connection indicator's)
+      if (ready) { applyHud('party', true); applyHud('compass', true); applyHud('net', true); applyHud('revive', true); } // OT3-296: and the party frame's / compass's (OT3-652: the connection indicator's)
       // The moment multiplayer unlocks, walk a first-timer through what just appeared.
       if (ready && !tourSeen('unlocked')) openTour('unlocked');
     }

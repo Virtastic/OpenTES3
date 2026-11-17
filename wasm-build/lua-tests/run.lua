@@ -7501,6 +7501,88 @@ do
     gl:find('core.factions.records[t.faction].ranks[t.rank].name', 1, true) ~= nil and gl:find("toPlayer('MP_Nameplates'", 1, true) ~= nil)
   check('nameplates.lua is installed by CMake', cm:find('scripts/mp/nameplates.lua', 1, true) ~= nil)
 end
+-- ============================== OT3-296 part 1: the revive HUD in the engine GUI (scripts/mp/reviveui.lua)
+print('reviveui.lua -- downed panel, reviver prompt and hold, protection, setting, redraw on change')
+do
+  package.loaded['scripts.mp.reviveui'] = nil
+  local ru = require('scripts.mp.reviveui')
+  local l10n = require('scripts.mp.l10n')
+  local T = function(code, args) return l10n.text(code, args) end
+  local function texts(v) local o = {} for _, q in ipairs(v and v.prims or {}) do if q.kind == 'text' then o[#o + 1] = q.text end end return o end
+  local function bars(v) local o = {} for _, q in ipairs(v and v.prims or {}) do if q.kind == 'bar' then o[#o + 1] = q end end return o end
+  check('nothing to draw: no snapshot, off, or up and nobody near', ru.view(nil, 0, T) == nil and ru.view({ on = false }, 0, T) == nil
+    and ru.view({ on = true, others = {} }, 0, T) == nil)
+  -- Downed: the bleed-out drains from the snapshot's number, counted from when it was seen.
+  local down = { on = true, self = { bleedMs = 20000, bleedTotalMs = 30000, paused = false, helpReadyMs = 0 } }
+  local v = ru.view(down, 2, T)
+  local tx = texts(v)
+  check('downed: the title, the seconds left (20 s seen 2 s ago = 18 s), Help and Give up',
+    v.at == 'down' and tx[1] == 'You are down' and tx[2] == '18 s until you bleed out'
+      and tx[3] == 'Press H to call for help' and tx[4] == 'Hold G to give up', table.concat(tx, '|'))
+  check('downed: the bleed bar is the share of the whole down left (18 of 30 s)', math.abs(bars(v)[1].frac - 0.6) < 1e-9)
+  local held = { on = true, self = { bleedMs = 9000, bleedTotalMs = 30000, paused = true, helpReadyMs = 4000,
+    held = { by = 'Ann', holdMs = 5000, elapsedMs = 1000 } }, msg = { seq = 3, text = 'x' } }
+  v = ru.view(held, 1, T)
+  tx = texts(v)
+  check('being revived: the timer is frozen and says so, the reviver is named, the hold fills (2 of 5 s)',
+    tx[2] == '9 s until you bleed out (paused while you are being revived)' and tx[3] == 'Ann is reviving you'
+      and math.abs(bars(v)[2].frac - 0.4) < 1e-9, table.concat(tx, '|'))
+  check('the help cooldown counts down; the reason line shows', tx[4] == 'x' and tx[5] == 'Help again in 3 s', table.concat(tx, '|'))
+  -- The reviver.
+  v = ru.view({ on = true, prompt = { id = 4, name = 'Bob' }, mode = 'hold' }, 0, T)
+  check('a body in reach: "Hold Activate to revive Bob" under the crosshair', v.at == 'prompt' and texts(v)[1] == 'Hold Activate to revive Bob')
+  check('toggle mode says Press', texts(ru.view({ on = true, prompt = { id = 4, name = 'Bob' }, mode = 'toggle' }, 0, T))[1] == 'Press Activate to revive Bob')
+  v = ru.view({ on = true, revive = { id = 4, name = 'Bob', state = 'holding', holdMs = 5000, elapsedMs = 2500 } }, 0.5, T)
+  check('holding: the hold bar fills (3 of 5 s) and names who', math.abs(bars(v)[1].frac - 0.6) < 1e-9 and texts(v)[1] == 'Reviving Bob')
+  v = ru.view({ on = true, protectMs = 2500 }, 0, T)
+  check('protection after a revive: "Protected 3 s"', v and texts(v)[1] == 'Protected 3 s')
+  check('fr: the same view in French when the table has it, English otherwise',
+    (function() l10n.setLang('fr'); local t = texts(ru.view(down, 0, T))[1]; l10n.setLang('en'); return type(t) == 'string' and t ~= '' end)())
+  -- The piece: off by default, redraw only on change, hidden when the snapshot clears.
+  local t, renders, hides = 100, 0, 0
+  local hud = ru.new({ now = function() return t end, text = T,
+    render = function() renders = renders + 1 end, hide = function() hides = hides + 1 end })
+  hud.setSnapshot(down)
+  check('off by default: no draw (the page panel stays the one players see)', hud.update(1) == nil and renders == 0)
+  hud.setEnabled(true)
+  check('on: the first update draws', hud.update(0) ~= nil and renders == 1)
+  check('rate limited, and no redraw when nothing changed', hud.update(0.05) == nil and hud.update(0.1) ~= nil and renders == 1)
+  t = t + 1.1
+  hud.update(0.2)
+  check('the seconds tick redraws (20 s -> 19 s)', renders == 2)
+  hud.setSnapshot({ on = true, others = {} })
+  hud.update(0)
+  check('revived: the panel hides', hides == 1)
+  hud.setSnapshot(down)
+  hud.update(0)
+  hud.setEnabled(false)
+  check('switched off: hidden, no more work', hides == 2 and hud.update(5) == nil)
+  -- Wiring.
+  local pls = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local pus = io.open('./openmw/files/data/scripts/mp/partyui.lua'):read('*a')
+  local cm = io.open('./openmw/files/data/CMakeLists.txt'):read('*a')
+  local html = io.open('./play/index.html'):read('*a')
+  check('player.lua builds it into the HUD and feeds it the published snapshot',
+    pls:find("local reviveui = require('scripts.mp.reviveui')", 1, true) ~= nil and pls:find('partyUi.setRevive(snap)', 1, true) ~= nil)
+  check("partyui's HUD switches it with hud:revive and steps it",
+    pus:find("if what == 'revive' and hud.revive then hud.revive.setEnabled(on) return true end", 1, true) ~= nil
+      and pus:find('if hud.revive then hud.revive.update(dt) end', 1, true) ~= nil)
+  check('no engine UI on the sim peer', pls:find('if not renv and not mp.isSystem() then', 1, true) ~= nil)
+  package.loaded['scripts.mp.partyui'] = nil
+  local pu2 = require('scripts.mp.partyui')
+  check('partyui.texts: the texts of text prims and marks, never a bar',
+    table.concat(pu2.texts({ { kind = 'text', text = 'a' }, { kind = 'bar', frac = 1 }, { text = 'b' } }), '|') == 'a|b' and #pu2.texts(nil) == 0)
+  check('the drawn texts are mirrored for the scenarios (hudPartyDrawn, hudCompassDrawn, hudReviveDrawn)',
+    pls:find("mp.set('hudPartyDrawn', json.encode(partyui.texts(lay.prims)))", 1, true) ~= nil
+      and pls:find("mp.set('hudCompassDrawn', json.encode(partyui.texts(marks)))", 1, true) ~= nil
+      and pls:find("mp.set('hudReviveDrawn', json.encode(partyui.texts(lay.prims)))", 1, true) ~= nil
+      and pls:find("mp.set('hudReviveDrawn', '[]')", 1, true) ~= nil)
+  check('reviveui.lua is installed by CMake', cm:find('scripts/mp/reviveui.lua', 1, true) ~= nil)
+  check('the page remembers and sends the revive switch and keeps its text for screen readers',
+    html:find("revive: 'opentes3.hudRevive'", 1, true) ~= nil and html:find("applyHud('revive', true)", 1, true) ~= nil
+      and html:find('body.omw-hud-revive #omw-downed h2', 1, true) ~= nil and html:find('id="omw-dn-live"', 1, true) ~= nil)
+  package.loaded['scripts.mp.reviveui'] = nil
+end
 -- ============================== OT3-296: the party frame in the engine GUI (scripts/mp/partyui.lua)
 print('partyui.lua -- rows, story tags, downed countdown, layout, setting, redraw on change')
 do
