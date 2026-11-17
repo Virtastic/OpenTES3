@@ -127,6 +127,12 @@ export default async function run(ctx) {
     for (const by = Date.now() + 60_000; Date.now() < by && !(await slots()).includes(charId); ) await ctx.sleep(2000);
     assert.ok((await slots()).includes(charId), `A's character never became a slot: ${JSON.stringify(await slots())}`);
     ctx.log(`ok: A (#${idA}, ${charId}) plays in ${worldA}; B watches; the peer holds A's avatar`);
+    // OT3-748: the world's count with both of us in it. v2 has ONE world and B stays in it, so
+    // "A is gone" is this minus one, not zero (zero was v1, when A's world was A's alone).
+    const countOf = async () => (await (await fetch(`${gw}/worlds/${worldA}`)).json().catch(() => ({}))).playerCount;
+    let countBoth = await countOf();
+    for (const by = Date.now() + 30_000; Date.now() < by && !(countBoth >= 2);) { await ctx.sleep(1000); countBoth = await countOf(); }
+    assert.ok(countBoth >= 2, `the world does not count A and B while both play: ${countBoth}`);
 
     // A plays for a moment: walks where B can see. A fresh retail character boots with a
     // window up (uiMode Interface), which owns the controls -- Escape closes it first.
@@ -198,10 +204,19 @@ export default async function run(ctx) {
     assert.ok(despawnAt >= 0, `the peer never despawned A's avatar (#${idA}): a ghost body on the simulator`);
     assert.ok(!respawn, "the peer spawned A's avatar again after A left");
 
-    // And the world's roster: A's world is retired with the character, or at least empty of A.
-    const w = await (await fetch(`${gw}/worlds/${worldA}`)).json().catch(() => ({}));
-    ctx.log(`A's world after the delete: ${JSON.stringify(w)}`);
-    assert.ok(!w.up || w.playerCount === 0 || w.error, `A's world still counts players after A left and deleted: ${JSON.stringify(w)}`);
+    // And the world's roster no longer counts A (OT3-748): one fewer than with both in, while B,
+    // who never left, is still joined and still has no row for A. The count is the world's
+    // polled status, so it gets a few seconds to catch up.
+    let w = {};
+    for (const by = Date.now() + 30_000; Date.now() < by;) {
+      w = await (await fetch(`${gw}/worlds/${worldA}`)).json().catch(() => ({}));
+      if (w.playerCount === countBoth - 1) break;
+      await ctx.sleep(1000);
+    }
+    ctx.log(`the world after A left and deleted: ${JSON.stringify(w)} (with both in: ${countBoth})`);
+    assert.equal(w.playerCount, countBoth - 1, `the world still counts A after A left and deleted: ${JSON.stringify(w)}, ${countBoth} with both in`);
+    assert.equal(await B.eval('window.omw.state.state'), 'Joined', 'B, who stayed, is no longer joined');
+    assert.equal(await B.eval(`${rowOf(A_HANDLE)}.id === undefined`), true, "A's row came back on B");
     ctx.log(`PASS: exit -> delete accepted at +${firstTry} ms; B lost A's row in ${rowGone} ms and puppet in ${puppetGone} ms; the peer despawned the avatar`);
   } finally {
     watch.stop();
