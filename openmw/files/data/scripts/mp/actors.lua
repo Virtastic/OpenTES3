@@ -1658,6 +1658,11 @@ end
 local HIT_CREDIT_S = 30
 local hitBy = {} -- refKey -> {[playerId] = real time}
 local hitByN = 0
+-- OT3-715: the same blows name the actor's fighters to the server (ActorFought), which decides
+-- whose engine may open the actor's scripted ForceGreeting. Once per FOUGHT_REPORT_S per player
+-- and actor, and only for an actor with a local script (nothing else can force a greeting).
+local FOUGHT_REPORT_S = 60
+local foughtSent = { at = {}, n = 0 } -- "<refKey>|<playerId>" -> real time reported
 function actors.playerOfHand(obj)
     if not obj then return nil end
     local okC, combatMod = pcall(require, 'scripts.mp.combat')
@@ -1689,6 +1694,34 @@ function actors.noteHitBy(actor, attacker, now)
         hitBy[key], hitByN = {}, hitByN + 1
     end
     hitBy[key][pid] = now or core.getRealTime()
+    actors.reportFought(actor, key, pid, hitBy[key][pid])
+end
+-- OT3-715 (peer): tell the server `pid` fought `actor` (see FOUGHT_REPORT_S). A fork's variant
+-- goes as its original plus `vphase`, as a knockout does.
+function actors.reportFought(actor, key, pid, now)
+    if not mp.isSystem() then return end
+    local sk = key .. '|' .. tostring(pid)
+    local last = foughtSent.at[sk]
+    if last and now - last < FOUGHT_REPORT_S then return end
+    local okS, script = pcall(world.mwscript.getLocalScript, actor)
+    if not (okS and script) then return end
+    local body
+    local orig, ck = variants.originalOf(actor)
+    if orig then
+        body = { ref = orig, cellKey = ck, vphase = variants.phaseOf(actor) }
+    else
+        local addr = actorAddr(actor)
+        if not addr then return end
+        body = { ref = addr.ref, net = addr.net, cellKey = cellKeyOf(actor.cell) }
+    end
+    if not body.cellKey then return end
+    body.by = pid
+    if not last then
+        if foughtSent.n >= 4096 then foughtSent.at, foughtSent.n = {}, 0 end
+        foughtSent.n = foughtSent.n + 1
+    end
+    foughtSent.at[sk] = now
+    mp.sendEvent('ActorFought', body)
 end
 function actors.hittersOf(actor, now)
     local key = refKeyOf(actor)
@@ -1968,6 +2001,18 @@ actors.handlers.MP_ActorOnKnockout = function(data)
     local obj = actorOf(data)
     if obj then pcall(mp.grantOnKnockout, obj) end
     print(string.format('[mp] OnKnockout granted: %s', obj and tostring(obj.recordId) or 'no such actor here'))
+end
+
+-- OT3-715: whether this character fought that actor (server: quests.ts noteFought). A client
+-- that did not blocks the actor's scripted ForceGreeting (mwscript OpForceGreeting): its copy of
+-- a yield script (dandrasScript, karrodScript) saw someone else beat the actor, and the greeting
+-- would run that beat's results -- a journal stage -- on this character. A fighter unblocks.
+-- A content actor not loaded yet is blocked by its id (the cell state comes before the cell).
+actors.handlers.MP_ForcedGreeting = function(data)
+    if mp.isSystem() or not mp.blockForcedGreeting then return end
+    local obj = actorOf(data)
+    if not obj and data.vphase == nil and data.net == nil and data.ref ~= nil then obj = data.ref end
+    if obj then pcall(mp.blockForcedGreeting, obj, data.mine ~= true) end
 end
 
 -- OT3-451: this character murdered that actor (server: quests.ts peerMurder). The murder

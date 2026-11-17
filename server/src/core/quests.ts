@@ -29,6 +29,7 @@ import type { ScriptClassLists } from './content-table';
 import { countedCauserOf } from './causer';
 import { WORLD_SETUP_SCRIPTS, isWorldSetupScript } from './worldsetup';
 import type { KillEffects } from './killeffects';
+import { GreetOwners } from './greetowners';
 import { metrics, census } from '../metrics';
 import { TokenBucket } from '../net/ratelimit';
 import { fanOut } from '../proto/fanout';
@@ -147,6 +148,7 @@ export const QUEST_EVENTS = new Set([
   'PeerKnockout', // OT3-451: peer -> the fighters' clients (ActorOnKnockout)
   'ScriptDisposition', // OT3-451: a client-class script's disposition change, the character's own
   'PeerScriptRuns', // OT3-451 (#13): the sim peer's causer-less script runs, counted per id (census)
+  'ActorFought', // OT3-715: peer -> a player landed a blow on a scripted actor (ForcedGreeting owners)
 ]);
 // OT3-451: one PeerScriptRuns report names at most this many ids (the engine keeps 2048 in all).
 const MAX_SCRIPT_RUN_IDS = 512;
@@ -477,6 +479,7 @@ export class Quests {
       case 'PeerKnockout': this.peerKnockout(player, body); break;
       case 'ScriptDisposition': this.scriptDisposition(player, body); break;
       case 'PeerScriptRuns': this.peerScriptRuns(player, body); break;
+      case 'ActorFought': this.actorFought(player, body); break;
     }
     return true;
   }
@@ -606,6 +609,53 @@ export class Quests {
         log('warn', 'quest.unreferenced_ran', { script: id, runs: n });
       }
     }
+  }
+
+  // OT3-715: A FORCED GREETING FROM A FOUGHT ACTOR IS ITS FIGHTERS' (core/greetowners.ts). The
+  // peer names who landed a blow on a scripted actor it simulates (actors.lua noteHitBy, once a
+  // minute per player and actor; a fork's variant as its original plus `vphase`); a relayed
+  // spell hit counts too (server.ts combat actorHit -> noteFought). Every human who sees the cell,
+  // in the actor's phase, is told whether they are among its fighters (ForcedGreeting {mine}):
+  // a client that is not blocks the actor's ForceGreeting (mwscript OpForceGreeting), so a
+  // bystander's copy of dandrasScript cannot open Dandras's deathbed greeting and its journal.
+  readonly greetOwners = new GreetOwners();
+  private actorFought(player: Player, body: LTable, now = Date.now()): void {
+    if (this.notPeer(player)) { this.drop(player, 'ActorFought', 'not a peer'); return; }
+    const ref = parseObjRef(body);
+    const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
+    if (!ref || !cellKey) { this.drop(player, 'ActorFought', 'invalid shape'); return; }
+    const c = countedCauserOf(player, body, this.ctx.roster, 'ActorFought');
+    const fighter = c.causerId === undefined ? undefined : this.ctx.roster.get(c.causerId);
+    if (!fighter || !fighter.charId) return; // a player gone, a bot, the peer's own dummy: nobody's
+    this.noteFought(fighter, cellKey, ref, str(body.get('vphase'), 64), now);
+  }
+
+  /** OT3-715: `fighter` landed a blow on actor `ref` in `cellKey` (the peer's report, a relayed spell). */
+  noteFought(fighter: Player, cellKey: string, ref: ObjRef, vphase?: string, now = Date.now()): void {
+    if (fighter.system === true || fighter.bot === true || !fighter.charId) return;
+    const { row, changed } = this.greetOwners.note(cellKey, ref, vphase, fighter.charId, now);
+    if (!changed) return;
+    log('info', 'quest.forced_greeting_owners', { cellKey, ref: ref.key, ...(vphase !== undefined ? { vphase } : {}),
+      owners: row.owners.size, by: fighter.name });
+    for (const p of this.ctx.roster.inWorld()) {
+      if (p.system === true || !cellsVisible(p.cellKey, cellKey)) continue;
+      if ((this.ctx.variantRoute?.(p, cellKey, ref.key) ?? undefined) !== row.vphase) continue;
+      this.sendForcedGreeting(p, row);
+    }
+  }
+
+  /** OT3-715: a player now sees `cellKey` (its cell state was just sent): the fought actors there. */
+  replayForcedGreetings(player: Player, cellKey: string, now = Date.now()): void {
+    if (player.system === true) return;
+    for (const row of this.greetOwners.rowsIn(cellKey, now)) {
+      if ((this.ctx.variantRoute?.(player, cellKey, row.ref.key) ?? undefined) !== row.vphase) continue;
+      this.sendForcedGreeting(player, row);
+    }
+  }
+
+  private sendForcedGreeting(p: Player, row: { cellKey: string; ref: ObjRef; vphase?: string; owners: Map<string, number> }): void {
+    p.peer.sendEvent('ForcedGreeting', { ...objRefToJs(row.ref), cellKey: row.cellKey,
+      ...(row.vphase !== undefined ? { vphase: row.vphase } : {}), mine: GreetOwners.mine(row, p.charId) });
   }
 
   // OT3-451: ONKNOCKOUT IS THE FIGHTERS'. An actor the peer simulates was knocked out; every

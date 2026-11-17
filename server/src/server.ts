@@ -1241,7 +1241,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
 
   const combat = new Combat({
     roster,
-    actorHit: (p, _ck, refKey) => killEffects.noteFight(refKey, p.id), // OT3-319 assists
+    actorHit: (p, ck, refKey) => {
+      killEffects.noteFight(refKey, p.id); // OT3-319 assists
+      // OT3-715: a relayed spell's blow makes its caster a fighter of the actor (forced greetings).
+      const ref = parseRefKey(refKey);
+      if (ref) quests.noteFought(p, ck, ref, world.variantRouteFor(p, ck, refKey));
+    },
     worldPeer: () => worldPeerImpl(),
     peerFor: (ck) => peerForImpl(ck),
     peersNear: (ck) => ctx.peersNear?.(ck) ?? [], // OT3-500: border hits
@@ -1428,6 +1433,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   };
   world.personalDisposition = (player, ref, cellKey, d, m) => quests.notePersonalDisposition(player, ref, cellKey, d, m);
   world.conversationStart = (refKey, playerId) => quests.conversationStart(refKey, playerId); // OT3-446
+  world.cellStateSent = (p, cellKey) => quests.replayForcedGreetings(p, cellKey); // OT3-715
   quests.sharedDispositionOf = (refKey) => world.sharedDispositionOf(refKey); // OT3-278
   world.talkerAiRaise = config.sharing.talkerAiRaise; // OT3-278 (dialogue F7)
 

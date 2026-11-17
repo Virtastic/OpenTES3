@@ -863,6 +863,9 @@ export class WorldState {
   /** OT3-319: an actor's holder says it now fights this player (ActorAI combat). OT3-616: only a
    *  fighter of its death when no human is known to have landed a blow (killeffects noteTarget). */
   onFight?: (refKey: string, playerId: number) => void;
+  /** OT3-715: a HUMAN's state for `cellKey` was just sent: the fought actors there and whether
+   *  their forced greetings are this player's (quests.ts replayForcedGreetings). */
+  cellStateSent?: (player: Player, cellKey: string) => void;
 
   // Public-realm rules: unique NPCs respawn (the world is stateless) and therefore must
   // not be farmable. Off by default — a private or party campaign keeps vanilla loot.
@@ -5349,7 +5352,11 @@ export class WorldState {
       if (player.system) this.withPeerView(cellKey, body); // OT3-206 phases, OT3-268 variants
       player.peer.sendEvent('WorldCellState', player.system ? body : withoutPrivateSpawns(body, doc, viewer));
       if (player.system) this.notePeerPhases(player, cellKey, body); // OT3-267
-      else { this.scriptFx.replay(player, cellKey); this.payCalm(player, cellKey); } // OT3-307; OT3-679
+      else {
+        this.scriptFx.replay(player, cellKey); // OT3-307: the gate as it stands on the peer
+        this.payCalm(player, cellKey); // OT3-679
+        this.cellStateSent?.(player, cellKey); // OT3-715: the fought actors' forced greetings
+      }
     }
   }
 

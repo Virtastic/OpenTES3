@@ -1467,6 +1467,61 @@ namespace MWMP
         Log(Debug::Info) << "[mp] OnKnockout grant stored: " << ref.toString();
     }
 
+    namespace
+    {
+        struct GreetingBlock
+        {
+            ESM::RefNum mRef;
+            bool mLogged = false;
+        };
+        constexpr std::size_t sMaxGreetingBlocks = 1024;
+        std::vector<GreetingBlock>& greetingBlocks()
+        {
+            static std::vector<GreetingBlock> v;
+            return v;
+        }
+    }
+
+    void blockForcedGreeting(ESM::RefNum ref, bool block)
+    {
+        if (!ref.isSet())
+            return;
+        auto& v = greetingBlocks();
+        const auto it = std::find_if(v.begin(), v.end(), [&](const GreetingBlock& b) { return b.mRef == ref; });
+        if (!block)
+        {
+            if (it != v.end())
+            {
+                v.erase(it);
+                Log(Debug::Info) << "[mp] forced greeting unblocked (this character fought it): " << ref.toString();
+            }
+            return;
+        }
+        if (it != v.end())
+            return;
+        if (v.size() >= sMaxGreetingBlocks)
+            v.erase(v.begin());
+        v.push_back(GreetingBlock{ ref });
+        Log(Debug::Info) << "[mp] forced greeting blocked (fought by others): " << ref.toString();
+    }
+
+    bool forcedGreetingBlocked(ESM::RefNum ref)
+    {
+        auto& v = greetingBlocks();
+        for (GreetingBlock& b : v)
+        {
+            if (!(b.mRef == ref))
+                continue;
+            if (!b.mLogged)
+            {
+                b.mLogged = true;
+                Log(Debug::Info) << "[mp] ForceGreeting refused: a bystander of the fight with " << ref.toString();
+            }
+            return true;
+        }
+        return false;
+    }
+
     bool takeOnKnockoutGrant(ESM::RefNum ref)
     {
         auto& v = knockoutGrants();

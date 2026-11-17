@@ -601,6 +601,15 @@ namespace MWMP
      *  vanilla: a script that does not look then never sees it). */
     void grantOnKnockout(ESM::RefNum ref);
     bool takeOnKnockoutGrant(ESM::RefNum ref);
+    /** OT3-715: A FORCED GREETING FROM A FOUGHT ACTOR IS ITS FIGHTERS'. The server tells each
+     *  client whether it fought an actor others fought (ForcedGreeting {mine}, quests.ts
+     *  noteFought); one that did not blocks that actor's mwscript ForceGreeting here, so a
+     *  bystander's copy of a yield script (dandrasScript) never opens the beaten actor's
+     *  greeting and its results. Bounded (oldest dropped first); no time limit: the server
+     *  says when the fight is forgotten by not replaying it after a relog. */
+    void blockForcedGreeting(ESM::RefNum ref, bool block);
+    /** Blocked? Logs the first refusal per ref. */
+    bool forcedGreetingBlocked(ESM::RefNum ref);
     /** s214 diagnostics: is a grant waiting on `ref` (not consumed)? */
     bool hasOnDeathGrant(ESM::RefNum ref);
     /** s214 diagnostics: true once per stored grant on `ref` and trace point `bit` (a power of

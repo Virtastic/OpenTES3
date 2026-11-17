@@ -1,0 +1,103 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// OT3-715: A FORCED GREETING FROM A FOUGHT ACTOR IS ITS FIGHTERS'.
+//
+// A local script that greets on a beaten actor (Tribunal's dandrasScript: `GetHealth <= 50` ->
+// deathbed 1 -> ForceGreeting, whose greeting writes Journal TR_DBHunt 100; karrodScript's
+// KarrodBeaten yield; the vanilla yield/brawl scripts) is CLIENT-class (it reads the player):
+// every client in the cell runs its own copy against its puppet of the actor, and the puppet's
+// health is the peer's, the same on every screen. A bystander's copy therefore saw the actor
+// beaten by someone else, opened the greeting on the bystander's screen and ran its results:
+// the journal stage, the INFO's script. The lock that arrives after (quests.lua onDialogueForced)
+// can close the window, never undo what the greeting already ran.
+//
+// So the window must not open at all. The peer knows who lands blows on the actors it simulates
+// (actors.lua noteHitBy: avatars, their summons and followers) and reports each player once a
+// minute per scripted actor (ActorFought); relayed spells count too (combat.ts actorHit). The
+// server keeps, per actor, the CHARACTERS who fought it, and tells every client that sees the
+// cell whether it is one of them (ForcedGreeting {mine}): a client that is not blocks the
+// actor's ForceGreeting in its engine (mwscript OpForceGreeting, mp.blockForcedGreeting); a
+// fighter's is free. An actor nobody fought is unaffected (the greetings a player's approach
+// triggers stay every approaching player's own). A player entering the cell later is told
+// with the cell state (replayIn). Remembered for MEMORY_MS after the last blow (a fought death's
+// owners are kept as long: killeffects.ts REPLAY_MS): the bystander's engine keeps the beaten
+// state in the script's local, and would greet the moment the block lifted. Fighting the actor
+// yourself makes you an owner: your own run of the beat greets you.
+import type { ObjRef } from '../proto/ref';
+
+export interface FoughtRow {
+  cellKey: string;
+  ref: ObjRef;
+  /** OT3-268: the phase whose variant was fought; undefined = the original. */
+  vphase?: string;
+  /** charId -> when they last landed a blow (ms). */
+  owners: Map<string, number>;
+}
+
+export class GreetOwners {
+  static MEMORY_MS = 6 * 3600_000;
+  static MAX_ROWS = 2048;
+  static MAX_OWNERS = 32;
+  private rows = new Map<string, FoughtRow>();
+
+  private static keyOf(cellKey: string, refKey: string, vphase?: string): string {
+    return `${cellKey}|${refKey}|${vphase ?? ''}`;
+  }
+
+  /** `charId` fought the actor. Returns the row and whether its owners changed (a new fighter,
+   *  or one whose memory had lapsed): only then are the viewers told. */
+  note(cellKey: string, ref: ObjRef, vphase: string | undefined, charId: string, now = Date.now()): { row: FoughtRow; changed: boolean } {
+    const key = GreetOwners.keyOf(cellKey, ref.key, vphase);
+    let row = this.rows.get(key);
+    if (row) this.expire(row, now);
+    if (!row || row.owners.size === 0) {
+      if (row) this.rows.delete(key);
+      if (this.rows.size >= GreetOwners.MAX_ROWS) this.prune(now);
+      if (this.rows.size >= GreetOwners.MAX_ROWS) this.rows.delete(this.rows.keys().next().value!);
+      row = { cellKey, ref, ...(vphase !== undefined ? { vphase } : {}), owners: new Map() };
+      this.rows.set(key, row);
+    }
+    const had = row.owners.has(charId);
+    if (!had && row.owners.size >= GreetOwners.MAX_OWNERS) {
+      let oldest: string | undefined;
+      for (const [c, at] of row.owners) if (oldest === undefined || at < row.owners.get(oldest)!) oldest = c;
+      if (oldest !== undefined) row.owners.delete(oldest);
+    }
+    // Re-inserted, so the map stays oldest-first by last blow.
+    row.owners.delete(charId);
+    row.owners.set(charId, now);
+    this.rows.delete(key);
+    this.rows.set(key, row);
+    return { row, changed: !had };
+  }
+
+  /** The rows of `cellKey` with a fighter still remembered. */
+  rowsIn(cellKey: string, now = Date.now()): FoughtRow[] {
+    const out: FoughtRow[] = [];
+    for (const [key, row] of this.rows) {
+      if (row.cellKey !== cellKey) continue;
+      this.expire(row, now);
+      if (row.owners.size === 0) this.rows.delete(key);
+      else out.push(row);
+    }
+    return out;
+  }
+
+  /** May `charId` be force-greeted by this actor? Yes when nobody fought it, or they did. */
+  static mine(row: FoughtRow, charId: string | undefined): boolean {
+    return row.owners.size === 0 || (charId !== undefined && row.owners.has(charId));
+  }
+
+  get size(): number { return this.rows.size; }
+
+  private expire(row: FoughtRow, now: number): void {
+    for (const [c, at] of row.owners) if (now - at > GreetOwners.MEMORY_MS) row.owners.delete(c);
+  }
+
+  private prune(now: number): void {
+    for (const [key, row] of this.rows) {
+      this.expire(row, now);
+      if (row.owners.size === 0) this.rows.delete(key);
+    }
+  }
+}

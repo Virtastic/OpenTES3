@@ -497,3 +497,28 @@ admits it (`omwmp_phase_forks_total{result="story_unlicensed"}`). s200 pins the 
 flag off; s660 drives the Vivec kill. Not proven yet: that Wraithguard reaches the killer as
 quest corpse loot (the generated content table must list it as a quest item vivec_god carries),
 and CX_BackPath end to end.
+## OT3-715 A forced greeting from a fought actor is its fighters' (2026-11-17, delegated)
+
+**Decision.** While an actor's fight is remembered (6 h after the last blow a player landed on it),
+its scripted `ForceGreeting` opens only on the screens of the characters who fought it. Every other
+client that sees the cell blocks it in the engine before the window opens. An actor nobody fought
+is unchanged, so a greeting that a player's approach triggers is still each approaching player's own.
+A bystander who later fights the actor becomes one of its fighters, so their own run of the beat greets
+them.
+
+**Why.** Yield scripts (Tribunal's dandrasScript and karrodScript, the vanilla brawl and yield
+scripts) are client-class and read the actor's health, which comes from the peer and is the same on
+every screen. A bystander's copy saw someone else beat the actor and opened its greeting. Dandras's
+greeting has no journal filter: its results (SetHealth 0, Journal TR_DBHunt 100) ran on the bystander.
+The dialogue lock arrives after the window opens. It can close the window, but it cannot undo what the
+greeting already ran. So the window must not open at all. The memory is as long as a fought death's
+owners (killeffects REPLAY_MS): the bystander's engine keeps the beaten state in the script's local
+and would greet them the moment the block lifted.
+
+**Implies.** The peer reports `ActorFought` (who landed a blow on a scripted actor, once a minute per
+player). A relayed spell hit counts too. The server keeps the fighters (`core/greetowners.ts`) and
+sends `ForcedGreeting {mine}` live and again with the cell state. The engine has
+`mp.blockForcedGreeting` and a check in OpForceGreeting. It needs an engine rebake and a peer rebuild.
+Not covered: a bystander's copy still runs the script's other lines. Those are the KarrodBeaten story
+global for a bystander at the same duel stage, and resurrect or StopCombat orders. They are a
+follow-up ticket.

@@ -3070,6 +3070,30 @@ do
   check('ActorDeath carries hitters', src:find('hitters = (function() local h = actors.hittersOf(obj) return #h > 0 and h or nil end)(),', 1, true) ~= nil)
   local cs = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
   check('companion.lua reports a landed blow (once a second per attacker)', cs:find("core.sendGlobalEvent('mpActorHitBy'", 1, true) ~= nil)
+
+  -- OT3-715: the same blows name the actor's fighters to the server, once a minute per player
+  -- and actor, and only for an actor with a local script (only a script forces a greeting).
+  local fought = function()
+    local out = {}
+    for _, c in ipairs(package.loaded['openmw.mp']._calls.events) do if c.name == 'ActorFought' then out[#out + 1] = c.body end end
+    return out
+  end
+  local world = package.loaded['openmw.world']
+  local dandras = { id = 'dandras', contentFile = 'tribunal.esm', cell = { isExterior = false, name = 'Mournhold, Hideout' } }
+  local oldLocal = world.mwscript.getLocalScript
+  world.mwscript.getLocalScript = function(o) if o.id == 'dandras' then return { recordId = 'dandrasscript' } end return nil end
+  actors.noteHitBy(mob, { id = 'b3' }, 200) -- an unscripted actor: kill credit only
+  actors.noteHitBy(dandras, { id = 'b3' }, 200)
+  actors.noteHitBy(dandras, { id = 'b3' }, 230) -- the same fight, inside the minute
+  actors.noteHitBy(dandras, { id = 'scamp' }, 231) -- B's summon: B fought it too
+  actors.noteHitBy(dandras, { id = 'npc' }, 232) -- a guard's blow: nobody's
+  local f = fought()
+  check('OT3-715: the peer reports each player fighting a scripted actor once (address, cell, by)',
+    #f == 2 and f[1].net == 42 and f[1].cellKey == 'mournhold, hideout' and f[1].by == 3
+      and f[2].by == 4, string.format('%d reports', #f))
+  actors.noteHitBy(dandras, { id = 'b3' }, 261)
+  check('...and again a minute later (the server\'s memory is refreshed)', #fought() == 3 and fought()[3].by == 3)
+  world.mwscript.getLocalScript = oldLocal
   mp.summonerOf = oldSummoner
   package.loaded['scripts.mp.combat'] = nil
   package.loaded['scripts.mp.actors'] = nil
@@ -12390,6 +12414,46 @@ do
       check('a client grants OnKnockout on the loaded actor and never drains or forwards knockouts',
         okG and okT and #granted == 1 and granted[1] == duelist and drained == 0 and #sent == 0, tostring(errG))
     end
+  end
+  -- OT3-715: ForcedGreeting. A client blocks a fought actor's ForceGreeting unless it is `mine`
+  -- (by id, even before the cell is loaded); the peer never blocks; a client never reports fights.
+  for _, system in ipairs({ false, true }) do
+    fresh()
+    package.loaded['scripts.mp.actors'] = nil
+    local envF = stubs.install({ system = system })
+    local blocks = {}
+    envF.mp.blockForcedGreeting = function(o, on) blocks[#blocks + 1] = { o = o, on = on } end
+    local dandras = { id = '0x1009', recordId = 'dandras vules', contentFile = 'tribunal.esm',
+      cell = { isExterior = false, name = 'Mournhold, Hideout' }, isValid = function() return true end }
+    local unloaded = { id = '0x100a', isValid = function() return false end }
+    local actorsF = require('scripts.mp.actors')
+    actorsF.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end, playerIdOf = function() return nil end,
+      ownCellKeyFn = function() return '0,0' end })
+    local ok1 = pcall(actorsF.handlers.MP_ForcedGreeting, { ref = dandras, cellKey = 'mournhold, hideout', mine = false })
+    local ok2 = pcall(actorsF.handlers.MP_ForcedGreeting, { ref = dandras, cellKey = 'mournhold, hideout', mine = true })
+    local ok3 = pcall(actorsF.handlers.MP_ForcedGreeting, { ref = unloaded, cellKey = 'mournhold, hideout', mine = false })
+    local ok4 = pcall(actorsF.handlers.MP_ForcedGreeting, { net = 55, cellKey = 'mournhold, hideout', mine = false })
+    pcall(actorsF.reportFought, dandras, 'o:0x1009', 3, 100)
+    local reported = 0
+    for _, c in ipairs(envF.calls.events) do if c.name == 'ActorFought' then reported = reported + 1 end end
+    if system then
+      check('OT3-715: the peer never blocks a forced greeting', ok1 and ok2 and #blocks == 0)
+    else
+      check('OT3-715: a bystander blocks the fought actor\'s ForceGreeting, a fighter unblocks it',
+        ok1 and ok2 and blocks[1] and blocks[1].o == dandras and blocks[1].on == true and blocks[2].on == false)
+      check('...a content actor not loaded yet is blocked by its id; an unknown runtime actor is skipped',
+        ok3 and ok4 and #blocks == 3 and blocks[3].o == unloaded and blocks[3].on == true)
+      check('...and a client never reports a fight', reported == 0)
+    end
+  end
+  do
+    local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+    local de = io.open('./openmw/apps/openmw/mwscript/dialogueextensions.cpp'):read('*a')
+    local fg = de:match('class OpForceGreeting(.-)class OpGoodbye') or ''
+    check('OT3-715: mp.blockForcedGreeting exists and OpForceGreeting refuses a blocked actor before the window opens',
+      lb:find('api["blockForcedGreeting"]', 1, true) ~= nil
+      and (fg:find('MWMP::isClient() && MWMP::forcedGreetingBlocked(ptr.getCellRef().getRefNum())', 1, true) or math.huge)
+        < (fg:find('pushGuiMode(MWGui::GM_Dialogue, ptr)', 1, true) or 0))
   end
   do
     local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')

@@ -1539,6 +1539,13 @@ namespace MWMP
                 return;
             grantOnKnockout(obj.as<MWLua::Object>().id());
         };
+        // OT3-715: the server says whether this character fought `obj` (ForcedGreeting {mine});
+        // true blocks its mwscript ForceGreeting here (dialogueextensions.cpp OpForceGreeting).
+        api["blockForcedGreeting"] = [](const sol::object& obj, bool block) {
+            if (!obj.is<MWLua::Object>())
+                return;
+            blockForcedGreeting(obj.as<MWLua::Object>().id(), block);
+        };
         // OT3-451: the actors knocked out on this peer since the last call (GObjects; peer).
         api["takeKnockouts"] = [](sol::this_state state) {
             sol::table out(state, sol::create);

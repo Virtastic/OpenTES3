@@ -15,6 +15,7 @@
 #include "../mwbase/world.hpp"
 
 #include "../mwmechanics/npcstats.hpp"
+#include "../mwmp/puppets.hpp"
 #include "../mwworld/class.hpp"
 #include "../mwworld/esmstore.hpp"
 
@@ -183,6 +184,14 @@ namespace MWScript
 
                 const MWWorld::Ptr& player = MWBase::Environment::get().getWorld()->getPlayerPtr();
                 if (player.getClass().getNpcStats(player).isWerewolf() && !greetWerewolves)
+                    return;
+
+                // OT3-715: a multiplayer client's copy of a yield script saw an actor others
+                // fought reach its beaten state (the puppet's health is the peer's, the same on
+                // every screen): its greeting, and the journal stage it writes, belong to the
+                // fighters. The server names them (mp.blockForcedGreeting); refused here before
+                // the window opens and its results run.
+                if (MWMP::isClient() && MWMP::forcedGreetingBlocked(ptr.getCellRef().getRefNum()))
                     return;
 
                 MWBase::Environment::get().getWindowManager()->pushGuiMode(MWGui::GM_Dialogue, ptr);
