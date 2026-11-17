@@ -2028,6 +2028,22 @@ do
   check('the miss names what the scan saw and what the bot handed over', said:find('same record: none', 1, true) ~= nil and said:find('picked: 0x2003845 usable=false', 1, true) ~= nil, said)
   env.world.activeActors = { npc('@0x9', 'gavas drin', nil), npc('0x2000111', 'gavas drin', 'tribunal.esm') }
   check('without a handed-over object the content NPC of the record is activated', quests.testActivateNpc('gavas drin') == true and hits[2] == '0x2000111<player')
+  -- OT3-765 (s660): vivec_god is a CREA record; a living creature is talked to, a dead one is not.
+  local deadIds = {}
+  env.types.Creature = { objectIsInstance = function(o) return type(o) == 'table' and o.crea == true end }
+  local prevDead = env.types.Actor.isDead
+  env.types.Actor.isDead = function(o) return deadIds[o.id] == true end
+  local vivec = npc('0x106300b', 'vivec_god', 'morrowind.esm'); vivec.npc = false; vivec.crea = true
+  env.world.activeActors = { vivec }
+  check('a living talking creature (Vivec) is activated by the scan', quests.testActivateNpc('vivec_god') == true and hits[3] == '0x106300b<player')
+  check('and when the bot hands it over', quests.testActivateNpc('vivec_god', vivec) == true and hits[4] == '0x106300b<player')
+  deadIds['0x106300b'] = true
+  check('a dead creature is not talked to', quests.testActivateNpc('vivec_god', vivec) == false and #hits == 4)
+  local crate = npc('0xc', 'crate_01', 'morrowind.esm'); crate.npc = false
+  env.world.activeActors = { crate }
+  check('neither NPC nor creature: not activated', quests.testActivateNpc('crate_01') == false and #hits == 4)
+  env.types.Actor.isDead = prevDead
+  env.types.Creature = nil
 end
 
 -- ============================================================ quests.lua: global script locals survive a relog (OT3-278)

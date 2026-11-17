@@ -2107,6 +2107,18 @@ end
 
 -- Activate an NPC by record id through the engine's activation pipeline, so the dialogue
 -- lock is exercised by the same handler a mouse click would hit.
+-- OT3-765: A TALKER IS AN NPC OR A LIVING CREATURE. Vivec, Almalexia, Yagrum Bagarn, Dagoth Ur,
+-- Creeper and some forty more speakers are CREA records (s660: "no NPC vivec_god among the active
+-- actors ... npc=false"); the engine's activation of a living creature is a talk (Creature::activate
+-- -> ActionTalk), so the bot asks the same pipeline for them.
+local function talker(obj)
+    if types.NPC.objectIsInstance(obj) then return true end
+    local okC, isC = pcall(function() return types.Creature ~= nil and types.Creature.objectIsInstance(obj) end)
+    if not (okC and isC) then return false end
+    local okD, dead = pcall(types.Actor.isDead, obj)
+    return not (okD and dead)
+end
+
 function quests.testActivateNpc(recordId, picked)
     local player = playerObj()
     if not player then return false end
@@ -2115,7 +2127,7 @@ function quests.testActivateNpc(recordId, picked)
     -- active actors": the conversation was never asked for. The bot now hands over the object
     -- it measured; it is activated when it is still a valid NPC here.
     local okp, usable = pcall(function()
-        return picked ~= nil and picked:isValid() and picked.recordId == recordId and types.NPC.objectIsInstance(picked)
+        return picked ~= nil and picked:isValid() and picked.recordId == recordId and talker(picked)
     end)
     if okp and usable then
         picked:activateBy(player)
@@ -2127,7 +2139,7 @@ function quests.testActivateNpc(recordId, picked)
     local seen = {}
     for _, obj in ipairs(world.activeActors) do
         if obj:isValid() and obj.recordId == recordId then
-            if obj.contentFile and types.NPC.objectIsInstance(obj) then
+            if obj.contentFile and talker(obj) then
                 obj:activateBy(player)
                 return true
             end
