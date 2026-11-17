@@ -229,7 +229,16 @@ async function pickAndOk(ctx, c, mode, win, row, okFixed, backTo) {
       return;
     }
   }
-  throw new Error(`${c.name}: no click on ${mode}'s OK button closed it`);
+  // WHAT TOOK THE CLICKS (sweep 177300fd: s405's A failed here twice in 62 s, keys had worked a
+  // moment before, s183's identical single-client clicks passed). Name the element on top of the
+  // OK point, the canvas's pointer-events and the open page overlays, so a page layer that sits
+  // over the canvas (a tour, a notice, the loading screen) is named instead of guessed at.
+  const ok = await inWindow(c, win.w, win.h, (okFixed ?? { x: win.w - 14 }).x, (okFixed ?? { y: win.h - 12 }).y);
+  const cover = await c.eval(`(function(){ var e = document.elementFromPoint(${ok.x}, ${ok.y}), cv = document.getElementById('canvas');
+    var d = function(n){ return n ? (n.tagName + (n.id ? '#' + n.id : '') + (n.className && typeof n.className === 'string' ? '.' + n.className.trim().split(/\\s+/).join('.') : '')) : 'none'; };
+    var up = [].slice.call(document.querySelectorAll('[id^="omw-"].show, [id^="omw-"].on, #loading:not(.hide)')).map(d);
+    return JSON.stringify({ top: d(e), topIsCanvas: e === cv, canvasPE: getComputedStyle(cv).pointerEvents, open: up, uiMode: String(window.omw.state.uiMode) }); })()`).catch((e) => String(e));
+  throw new Error(`${c.name}: no click on ${mode}'s OK button closed it; at the OK point: ${cover}`);
 }
 
 /** RACE (640x433, list at 264,39; its bottom row an HBox "0 393 626 28" in a client inset by 4,
