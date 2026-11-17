@@ -72,6 +72,20 @@ honours the header only when the walk ends on an address in `cdnRanges`.
 The CDN's ranges change occasionally; refresh `CDN_RANGES` (and `cdnRanges` if used) from the
 CDN's published list when it does.
 
+## CDN cache settings (OT3-693, OT3-694)
+
+- **Browser Cache TTL: "Respect Existing Headers"** (zone setting `browser_cache_ttl = 0`, set
+  2026-11-17). Any other value overrides the origin's `no-cache` on the stable-named page files
+  (index.html, launcher.html, spsaves.js, spmods.js, waitoverlay.js, /ui/*, /play.js), so a
+  returning browser keeps an old page for that long after a deploy and runs it against a new
+  engine. The origin already sends the right header per file: `no-cache` for those, a year and
+  `immutable` for the content-hashed `/e/<hash>/*` (deploy/Caddyfile; test caddy-immutable).
+  Check: `curl -sI --http1.1 https://play.opentes3.com/spsaves.js` shows `Cache-Control: no-cache`.
+- **Purge after each deploy:** `deploy/deploy-compose.sh` step 7b purges those page URLs at the
+  edge once the new containers are healthy. It reads a Cloudflare API token with Zone > Cache
+  Purge from `CF_API_TOKEN` or `~/.config/opentes3/cf-purge-token` (never the repo); without one
+  it prints the URLs to purge by hand.
+
 ## Maintainer steps
 
 1. **DNS** at the CDN: `<PUBLIC_HOST>` and `<APEX_HOST>` (and `www`, optional) proxied through
