@@ -16654,6 +16654,54 @@ do
   local tick = g:find('local function restorePositionTick(now)', 1, true)
   check('the lapse at the deadline mirrors restoreHold=0',
     tick ~= nil and g:find("restoreTarget = nil\n        mp.set('restoreHold', '0')\n        return", tick, true) ~= nil)
+
+  -- OT3-722: a quest script's move of the player inside the hold stands. The three functions
+  -- are cut out of global.lua as written and run over stub upvalues.
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local drain = pl:find('pcall(mp.takeSelfScriptMove)', 1, true)
+  check('player.lua forwards each drained script move of us to global (mpPlayerScriptMoved)',
+    drain ~= nil and pl:find("core.sendGlobalEvent('mpPlayerScriptMoved', { cellKey = m.cellKey, x = m.x, y = m.y, z = m.z })", drain, true) ~= nil)
+  local handler = g:find('mpPlayerScriptMoved = function(data) releaseHoldForScriptMove(data) end,', 1, true)
+  local tbBegin = handler and g:sub(1, handler):match('.*()%-%- @testhook begin')
+  local tbEnd = handler and g:sub(1, handler):match('.*()%-%- @testhook end')
+  check('global.lua handles mpPlayerScriptMoved outside any test-hook block (release bakes keep it)',
+    handler ~= nil and (tbBegin == nil or (tbEnd ~= nil and tbEnd > tbBegin)))
+  local function cut(name)
+    local s = g:find('local function ' .. name .. '(', 1, true)
+    local e = s and g:find('\nend\n', s, true)
+    return s and e and g:sub(s, e + 4) or ''
+  end
+  local src = 'local mp, print, playerScript, shared, teleportPlayerTo, RESTORE_EPSILON = ...\nlocal restoreTarget\n'
+    .. cut('dist3') .. cut('releaseRestoreHold') .. cut('releaseHoldForScriptMove')
+    .. 'return releaseHoldForScriptMove, function(t) restoreTarget = t end, function() return restoreTarget end\n'
+  local chunk = loadstring(src)
+  check('the hold functions cut out of global.lua compile', chunk ~= nil)
+  if chunk then
+    local mirrored, teleports = {}, {}
+    local player = { cell = { isExterior = false, name = 'Ald-ruhn, Temple' }, position = { x = 0, y = 0, z = 0 } }
+    local release, arm, held = chunk({ set = function(k, v) mirrored[k] = v end }, function() end,
+      function() return player end, { cellKeyOf = function(c) return c.isExterior and '' or string.lower(c.name) end },
+      function(p) teleports[#teleports + 1] = p end, 25)
+    local move = { cellKey = 'maelkashishi, shrine', x = 100, y = 200, z = 300 }
+    -- no hold: nothing done, nothing thrown
+    release(move); release(nil)
+    check('with no hold, a script move does nothing (the move already stands)', #teleports == 0 and mirrored.restoreHold == nil)
+    -- the hold put the player back at the login spot before the event arrived: the move is put back
+    arm({ cellKey = 'ald-ruhn, temple', x = 0, y = 0, z = 0, deadline = 1e9 })
+    release(move)
+    check('inside the hold, a script move releases it and re-applies the destination it was undone from',
+      held() == nil and mirrored.restoreHold == '0' and #teleports == 1 and teleports[1].cellKey == 'maelkashishi, shrine'
+        and teleports[1].x == 100 and teleports[1].z == 300)
+    -- the move stuck (player already there): released, no second teleport
+    arm({ cellKey = 'ald-ruhn, temple', x = 0, y = 0, z = 0, deadline = 1e9 })
+    player.cell = { isExterior = false, name = 'Maelkashishi, Shrine' }; player.position = { x = 105, y = 200, z = 300 }
+    release(move)
+    check('inside the hold, a move that already stands is only released (no teleport)', held() == nil and #teleports == 1)
+    -- a malformed body still releases (the script did move us) but teleports nowhere
+    arm({ cellKey = 'ald-ruhn, temple', x = 0, y = 0, z = 0, deadline = 1e9 })
+    release({ cellKey = '', x = 1 })
+    check('a malformed move releases the hold and teleports nowhere', held() == nil and #teleports == 1)
+  end
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),

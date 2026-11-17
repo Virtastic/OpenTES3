@@ -695,7 +695,11 @@ local function movementTick()
     -- move of the player; drained every frame, named on the jump it explains.
     if mp.takeSelfScriptMove then
         local okM, m = pcall(mp.takeSelfScriptMove)
-        if okM and type(m) == 'table' then m.at = now; selfScriptMove = m end
+        if okM and type(m) == 'table' then
+            m.at = now; selfScriptMove = m
+            -- OT3-722: the post-login restore hold (global.lua) lets go of a script's move.
+            core.sendGlobalEvent('mpPlayerScriptMoved', { cellKey = m.cellKey, x = m.x, y = m.y, z = m.z })
+        end
     end
     -- NEVER ANNOUNCE THE ORIGIN. The engine reports (0,0,0) for a frame or two before the
     -- player is actually placed in the world, and the join-time cell change is sent the

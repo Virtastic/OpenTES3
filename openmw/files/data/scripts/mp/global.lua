@@ -1004,13 +1004,34 @@ end
 -- the player does. Any control input, or a scripted snap, ends the hold on the spot.
 -- The hold is mirrored as restoreHold ('1' while it re-asserts, '0' once it lapsed or was
 -- released): a scripted move inside the window (a quest's PositionCell on the player in the
--- first seconds after a login) is undone by it, so the harness waits it out before moving a
--- character it just logged back in (s484 after its relog, sweep of 2026-11-17).
+-- first seconds after a login) was undone by it (s484 after its relog, sweep of 2026-11-17).
+-- OT3-722: a script's move of the player ends the hold too (releaseHoldForScriptMove). The
+-- engine's late placement is never an mwscript opcode (worldimp's ?start= / spawn), while a
+-- quest's PositionCell / Position / SetPos on the player is (noteSelfScriptMove, OT3-349).
 local function releaseRestoreHold(why)
     if restoreTarget then
         restoreTarget = nil
         mp.set('restoreHold', '0')
         print('[mp] restore hold released: ' .. tostring(why))
+    end
+end
+
+-- OT3-722: player.lua drained a script move of us (mp.takeSelfScriptMove) and forwarded it.
+-- The event lands a frame or two after the move, and the hold may have re-asserted the login
+-- spot in between (a teleport, deferred); so once the hold lets go, the script's destination
+-- is put back if the player is not standing on it. With no hold, nothing is done: the move
+-- already stands.
+local function releaseHoldForScriptMove(move)
+    if not restoreTarget then return end
+    releaseRestoreHold('script')
+    if type(move) ~= 'table' or type(move.cellKey) ~= 'string' or move.cellKey == ''
+        or type(move.x) ~= 'number' or type(move.y) ~= 'number' or type(move.z) ~= 'number' then return end
+    local player = playerScript()
+    if not player then return end
+    local here = shared.cellKeyOf(player.cell)
+    if here ~= move.cellKey or dist3(player.position, move) > RESTORE_EPSILON then
+        print('[mp] restore hold: the script move to ' .. move.cellKey .. ' put back')
+        teleportPlayerTo({ cellKey = move.cellKey, x = move.x, y = move.y, z = move.z })
     end
 end
 
@@ -3814,6 +3835,8 @@ local eventHandlers = {
     -- @testhook end
     -- The player pressed something (player.lua): the rejoin position hold must let go.
     mpPlayerTookControls = function() releaseRestoreHold('controls') end,
+    -- OT3-722: a quest script moved the player (player.lua): the hold must not undo it.
+    mpPlayerScriptMoved = function(data) releaseHoldForScriptMove(data) end,
     -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
     mpTestFollow = function(data)
         for _, obj in ipairs(world.activeActors) do
