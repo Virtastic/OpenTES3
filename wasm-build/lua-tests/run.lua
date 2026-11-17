@@ -8030,6 +8030,61 @@ do
 end
 
 do
+  -- OT3-712: an effect the PEER put on the avatar is marked and applied by the player script in
+  -- ONE handler. global.lua used to add it and send the mark beside it; the mark landed a frame
+  -- after the instance, the 0.1 s active diff saw it unmarked and declared it as cast by the
+  -- player (s458: the assassin's Wild Vipersword strike -> active_spell_unknown).
+  fresh()
+  local e = stubs.install({})
+  local id = require('scripts.mp.identity')
+  local added, removed = {}, {}
+  local ops = { __index = {
+    add = function(_, o) added[#added + 1] = o end,
+    remove = function(_, aid) removed[#removed + 1] = aid end,
+  } }
+  e.setActive(setmetatable({}, ops))
+  id.markBaselineReady()
+  id.tick(0)
+  local function outs() local o = {} for _, ev in ipairs(e.calls.events) do if ev.name == 'mpActiveSpellsOut' then o[#o + 1] = ev.body end end return o end
+  local function mentions(rec)
+    for _, b in ipairs(outs()) do
+      for _, k in ipairs({ 'add', 'remove' }) do for _, op in ipairs(b[k] or {}) do if op.id == rec then return k end end end
+    end
+    return nil
+  end
+  id.applyPeerEffect({ id = 'wild vipersword', on = true, effects = { 0 }, magnitudes = { [0] = 5 } })
+  local a1 = added[1] or {}
+  check('the peer\'s effect is put on our body by the player script', #added == 1 and a1.id == 'wild vipersword'
+    and a1.effects[1] == 0 and a1.magnitudes[0] == 5 and a1.stackable == true and a1.ignoreResistances == true, #added .. ' adds')
+  -- The engine shows the instance (on the next update at the earliest): the diff must skip it.
+  e.setActive(setmetatable({ { id = 'wild vipersword', activeSpellId = '9', temporary = true,
+    effects = { { index = 0, magnitudeThisFrame = 5, minMagnitude = 5 } } } }, ops))
+  id.tick(0.2)
+  id.tick(0.4)
+  check('...and never declared back as our own cast (no active_spell_unknown, no double strike)', mentions('wild vipersword') == nil,
+    tostring(mentions('wild vipersword')))
+  -- The peer says it ended: one instance off, then the mark; neither an own add nor a "cure".
+  id.applyPeerEffect({ id = 'wild vipersword', on = false, remove = true })
+  check('the end removes that instance', removed[1] == '9', tostring(removed[1]))
+  e.setActive(setmetatable({}, ops))
+  id.tick(0.6)
+  check('...and is not reported as a cure', mentions('wild vipersword') == nil, tostring(mentions('wild vipersword')))
+  -- Our OWN cast of a record still goes out.
+  e.setActive(setmetatable({ { id = 'fire_bite', activeSpellId = '10', temporary = true,
+    effects = { { index = 0, magnitudeThisFrame = 3 } } } }, ops))
+  id.tick(0.8)
+  check('an effect we cast ourselves is still declared', mentions('fire_bite') == 'add', tostring(mentions('fire_bite')))
+  -- global.lua no longer adds or removes on the player's body itself: it hands the effect over.
+  local g = globalSrc()
+  local h = g:match('\n    MP_SelfActiveSpells = function%(data%)(.-)\n    end,\n') or ''
+  check('global.lua MP_SelfActiveSpells hands the effect to the player script (no add/remove of its own)',
+    h ~= '' and h:find('spells:add', 1, true) == nil and h:find('spells:remove', 1, true) == nil
+    and h:find("toPlayer('MP_PeerEffect', { id = localId, on = true, effects = effects,", 1, true) ~= nil, #h .. ' chars')
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  check('player.lua MP_PeerEffect calls identity.applyPeerEffect', pl:find('if data then identity.applyPeerEffect(data) end', 1, true) ~= nil)
+end
+
+do
   -- ...and the restore re-adds each one, after the spellbook purge, with its elapsed time.
   fresh()
   local e = stubs.install({})

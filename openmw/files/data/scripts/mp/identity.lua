@@ -495,6 +495,47 @@ end
 -- Paralyzation, Cure Poison, Dispel), and the peer must hear that or the avatar stays frozen
 -- and poisoned until the timer runs out, pinning the owner in place through reconciliation.
 local peerLocal = {} -- activeSpellId -> record id
+
+-- OT3-712: MP_PeerEffect from global.lua (MP_SelfActiveSpells): mark the record AND put the
+-- effect on (or take one instance off) our own body in this one handler. The mark has to be in
+-- place before the instance can be seen, or the 0.5 s active diff below declares the peer's
+-- effect as one we cast (s458: the assassin's Wild Vipersword strike -> active_spell_unknown).
+-- data: { id, on, effects, magnitudes } to add; { id, on = false, remove = true } to remove.
+function identity.applyPeerEffect(data)
+    if type(data) ~= 'table' or type(data.id) ~= 'string' then return end
+    local spells = Actor.activeSpells(self)
+    if data.on == true then
+        identity.notePeerEffect(data.id, true)
+        if type(data.effects) == 'table' and #data.effects > 0 then
+            local ok, err = pcall(function()
+                spells:add({ id = data.id, effects = data.effects, caster = self.object, stackable = true,
+                    magnitudes = data.magnitudes,
+                    ignoreResistances = true, ignoreSpellAbsorption = true, ignoreReflect = true })
+            end)
+            if not ok then print('[mp] peer effect apply failed: ' .. tostring(err)) end
+        end
+        return
+    end
+    if data.remove == true then
+        -- The instance goes first (a deferred engine action, gone by the next update); the
+        -- count after it, so no diff sees it here and uncounted, nor gone and still counted.
+        local gone
+        pcall(function()
+            for _, active in pairs(spells) do
+                if active.temporary and active.id == data.id and active.activeSpellId then
+                    gone = tostring(active.activeSpellId)
+                    spells:remove(active.activeSpellId)
+                    break
+                end
+            end
+        end)
+        -- The removed instance is not one the player cured: forget it, or the next diff finds it
+        -- missing while another instance of the record still counts, and reports a cure.
+        if gone then peerLocal[gone] = nil end
+    end
+    identity.notePeerEffect(data.id, false)
+end
+
 local function snapActive()
     local set = {}
     local peerNow = {}

@@ -1822,38 +1822,33 @@ local eventHandlers = {
             end
         end
     end,
+    -- OT3-712: THE PLAYER SCRIPT MARKS AND APPLIES, IN ONE HANDLER. This used to add the effect
+    -- here and send the player script an MP_PeerEffect mark beside it. The add reached the body
+    -- a frame before the mark reached identity.lua (an event sent from a global handler is
+    -- delivered on the NEXT frame's event pass, after that frame's onUpdate), so the active-
+    -- effects diff could see the instance unmarked and declare it as the player's own: s458's
+    -- assassin's Wild Vipersword strike, put on the avatar by the peer, came back from A as
+    -- "A cast wild vipersword" and the server refused it (state.implausible_gain
+    -- active_spell_unknown; on a pass it would have landed on the avatar twice). The same gap
+    -- in reverse made an expiry read as a cure. identity.applyPeerEffect notes, then adds or
+    -- removes, on the player's own body (activeSpells of self), so no diff ever runs between.
     MP_SelfActiveSpells = function(data)
         if mp.isSystem() then return end
         local player = playerScript()
         if not player or not data then return end
-        local spells = types.Actor.activeSpells(player)
         for _, sp in ipairs(data.add or {}) do
             local localId = sp.id and worldmp.toLocal(sp.id)
             local effects = localId and av.withoutBarCarried(localId, sp.effects or {}) or {}
             if localId and #effects > 0 then
-                toPlayer('MP_PeerEffect', { id = localId, on = true })
-                local ok, err = pcall(function()
-                    spells:add({ id = localId, effects = effects, caster = player, stackable = true,
-                        magnitudes = av.rolledMagnitudes(sp),
-                        ignoreResistances = true, ignoreSpellAbsorption = true, ignoreReflect = true })
-                end)
-                if not ok then print('[mp] peer effect apply failed: ' .. tostring(err)) end
+                toPlayer('MP_PeerEffect', { id = localId, on = true, effects = effects,
+                    magnitudes = av.rolledMagnitudes(sp),
+                })
             end
         end
         for _, sp in ipairs(data.remove or {}) do
             local localId = sp.id and worldmp.toLocal(sp.id)
-            if localId then
-                -- One instance, not all: a second potion of the same kind is a second instance.
-                pcall(function()
-                    for _, active in pairs(spells) do
-                        if active.temporary and active.id == localId and active.activeSpellId then
-                            spells:remove(active.activeSpellId)
-                            break
-                        end
-                    end
-                end)
-                toPlayer('MP_PeerEffect', { id = localId, on = false })
-            end
+            -- One instance, not all: a second potion of the same kind is a second instance.
+            if localId then toPlayer('MP_PeerEffect', { id = localId, on = false, remove = true }) end
         end
     end,
 

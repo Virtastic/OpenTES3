@@ -1986,7 +1986,7 @@ local script = {
         -- Arrest (global.lua MP_PlayerArrest): the guard that reached our avatar, resolved
         -- to our copy of it. UI modes are player-script-only, hence the hop.
         MP_PeerEffect = function(data)
-            if data then identity.notePeerEffect(data.id, data.on == true) end
+            if data then identity.applyPeerEffect(data) end -- OT3-712: mark and apply together
         end,
         MP_OpenDialogue = function(data)
             local target = data and data.target
