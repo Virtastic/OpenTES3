@@ -1387,7 +1387,7 @@ do
   local c2i = o:match('local function countsToItems%(counts%)(.-)\nend') or ''
   check('ContainerOpen contents / put-take ids go out through worldmp.toNet', c2i:find('worldmp.toNet(id)', 1, true) ~= nil)
   -- OT3-126: a merchant's first open reports which entries restock, in wire form.
-  local ocn = o:match('local function openContainerNow%(object, now, live, packAtOpen, pick, contentsAtOpen%)(.-)\nend') or ''
+  local ocn = o:match('local function openContainerNow%(object, now, live, packAtOpen, pick, contentsAtOpen, goldAtOpen%)(.-)\nend') or ''
   check('ContainerOpen carries the record\'s restockingItems (toNet) for a live merchant',
     ocn:find('.restockingItems', 1, true) ~= nil and ocn:find('worldmp.toNet(id)', 1, true) ~= nil
       and ocn:find('restocking = restocking', 1, true) ~= nil,
@@ -8177,8 +8177,8 @@ do
   end
   local ob = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
   check('the open records its contents and the deferred arm reads them',
-    ob:find('contents = snapshotContainer(object) }', 1, true) ~= nil
-      and ob:find('pending.pick, pending.contents)', 1, true) ~= nil)
+    ob:find('contents = okc and contentsNow or nil }', 1, true) ~= nil
+      and ob:find('pending.pick, pending.contents, pending.gold)', 1, true) ~= nil)
 end
 -- OT3-585: the report of a script's item move is marked, and its refusal is never undone on the
 -- pack (the script never touched it): the container is resynced and nothing is said.
@@ -16874,7 +16874,7 @@ do
     objects = { sendContainerOp = function(_, op, id, n) sent[#sent + 1] = op .. ':' .. id .. ':' .. n end },
   }
   local dfn, derr = excerpt(OB, 'local function sameCounts(a, b)', 'local function trackContainerData(', nil, 'return diffContainer', names)
-  local ofn, oerr = excerpt(OB, 'local function openContainerNow(object, now, live, packAtOpen, pick, contentsAtOpen)', '\n-- BARTER. A merchant', nil,
+  local ofn, oerr = excerpt(OB, 'local function openContainerNow(object, now, live, packAtOpen, pick, contentsAtOpen, goldAtOpen)', '\n-- BARTER. A merchant', nil,
     'return openContainerNow', names)
   check('diffContainer and openContainerNow are where this test expects them', dfn ~= nil and ofn ~= nil, tostring(derr) .. ' ' .. tostring(oerr))
   if dfn and ofn then
@@ -16926,6 +16926,21 @@ do
       poll(0.016)
       check('a stack taken before the watch armed is reported as a take of the whole stack',
         #sent == 1 and sent[1] == 'take:gold_001:25000', table.concat(sent, ',') .. ' | ' .. table.concat(logged, ' | '))
+      for _ = 1, 10 do poll() end
+      check('...once', #sent == 1, table.concat(sent, ','))
+      -- OT3-760 (s320 step 3, s431 step 2): a SALE made in a barter window before its watch armed.
+      -- The merchant's stock already holds the item, so nothing was reported: the server never
+      -- refused a bound item (it vanished from the pack), and sold wares were missing from the
+      -- stock at the next visit ("iron arrow is not in the stock").
+      cw.chest, sent = nil, {}
+      store, pack = { iron_dagger = 2 }, { misc_soulgem_azura = 1 }
+      local stockAtOpen, packAtBarter = copy(store), copy(pack)
+      store, pack = { iron_dagger = 2, misc_soulgem_azura = 1 }, {} -- sold before the arm
+      t = t + 0.2
+      openNow(chest, t, true, packAtBarter, nil, stockAtOpen, 500)
+      poll(0.016)
+      check('a sale made in a barter window before its watch armed is reported as a put',
+        #sent == 1 and sent[1] == 'put:misc_soulgem_azura:1', table.concat(sent, ',') .. ' | ' .. table.concat(logged, ' | '))
       for _ = 1, 10 do poll() end
       check('...once', #sent == 1, table.concat(sent, ','))
     end

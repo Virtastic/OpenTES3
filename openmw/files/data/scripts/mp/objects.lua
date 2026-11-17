@@ -769,8 +769,9 @@ function objects.onActivate(object, actor)
         -- (CONTAINER_OPEN_DELAY later) has already left the pack by then (s31).
         -- OT3-736: and the contents as they were (nil when the engine has not populated them yet):
         -- a take or put made before the watch arms is reported against them (openContainerNow).
+        local okc, contentsNow = pcall(snapshotContainer, object)
         containerOpenPending[object.id] = { obj = object, at = now + CONTAINER_OPEN_DELAY, pack = packSnapshot(),
-            contents = snapshotContainer(object) }
+            contents = okc and contentsNow or nil }
     end
 end
 
@@ -795,26 +796,31 @@ function objects.preArmContents(snapshot, contentsAtOpen, packAtOpen, packNow)
     local ids = {}
     for id in pairs(snapshot) do ids[id] = true end
     for id in pairs(contentsAtOpen) do ids[id] = true end
+    local moved = false
     for id in pairs(ids) do
         local dc = (snapshot[id] or 0) - (contentsAtOpen[id] or 0)
         local dp = (packNow[id] or 0) - (packAtOpen[id] or 0)
-        if dc < 0 and dp > 0 then out[id] = (out[id] or 0) + math.min(-dc, dp)
-        elseif dc > 0 and dp < 0 then out[id] = (out[id] or 0) - math.min(dc, -dp) end
+        if dc < 0 and dp > 0 then out[id] = (out[id] or 0) + math.min(-dc, dp); moved = true
+        elseif dc > 0 and dp < 0 then out[id] = (out[id] or 0) - math.min(dc, -dp); moved = true end
         if out[id] == 0 then out[id] = nil end
     end
-    return out
+    return out, moved -- moved: something went between the pack and the container before the arm
 end
 
-local function openContainerNow(object, now, live, packAtOpen, pick, contentsAtOpen)
+local function openContainerNow(object, now, live, packAtOpen, pick, contentsAtOpen, goldAtOpen)
     if not (object and object:isValid()) then return end
     local snapshot = snapshotContainer(object, live)
-    if not live and contentsAtOpen then snapshot = objects.preArmContents(snapshot, contentsAtOpen, packAtOpen, packAtOpen and packSnapshot()) end
+    local movedBeforeArm = false
+    if contentsAtOpen then snapshot, movedBeforeArm = objects.preArmContents(snapshot, contentsAtOpen, packAtOpen, packAtOpen and packSnapshot()) end
     -- A merchant's purse rides the open alongside its stock: same object, same refKey, and it
     -- becomes canonical on the same first-opener rule.
     local gold = nil
     if live and types.Actor.objectIsInstance(object) then
         local okg, g = pcall(function() return types.Actor.getBarterGold(object) end)
         if okg and type(g) == 'number' then gold = g end
+        -- OT3-760: a trade made before the watch armed moved the purse too: its baseline is the
+        -- purse at the open, or the close's purse op misses that sale (or purchase).
+        if movedBeforeArm and type(goldAtOpen) == 'number' then gold = goldAtOpen end
     end
     -- OT3-126: which of the merchant's entries RESTOCK (negative count in the record). The server
     -- cannot read the ESM; without this list it can only restock the purse, never the stock.
@@ -866,7 +872,7 @@ local function openContainerNow(object, now, live, packAtOpen, pick, contentsAtO
         local tries = (openRetries[object.id] or 0) + 1
         if object:isValid() and tries <= CONTAINER_OPEN_RETRIES then
             openRetries[object.id] = tries
-            containerOpenPending[object.id] = { obj = object, at = now + CONTAINER_OPEN_DELAY, live = live, pack = packAtOpen, pick = pick, contents = contentsAtOpen }
+            containerOpenPending[object.id] = { obj = object, at = now + CONTAINER_OPEN_DELAY, live = live, pack = packAtOpen, pick = pick, contents = contentsAtOpen, gold = goldAtOpen }
             harvestTaken[object.id] = harvested
         else
             openRetries[object.id] = nil
@@ -955,8 +961,13 @@ function objects.onBarterOpen(merchant, mode)
     local pack = packSnapshot()
     -- OT3-386: a Container window on a live actor is a PICKPOCKET: its takes are marked so the
     -- server has the peer (which owns the NPC) roll the detection.
+    -- OT3-760: the stock and the purse as they were too: a sale or purchase made before the watch
+    -- arms (CONTAINER_OPEN_DELAY) is reported against them, as for a chest (OT3-736).
+    local okg, goldNow = pcall(function() return types.Actor.getBarterGold(merchant) end)
+    local okc, stockNow = pcall(snapshotContainer, merchant, true)
     containerOpenPending[merchant.id] = { obj = merchant, at = now + CONTAINER_OPEN_DELAY, live = true, pack = pack,
-        pick = mode == 'Container' or nil }
+        pick = mode == 'Container' or nil, contents = okc and stockNow or nil,
+        gold = okg and type(goldNow) == 'number' and goldNow or nil }
     if barterSession and barterSession.obj == merchant then
         barterSession.barter = barterSession.barter or mode == 'Barter'
     else
@@ -2778,7 +2789,7 @@ function objects.tick(now)
             if now >= pending.at then
                 containerOpenPending[id] = nil
                 local hadWatch = containerWatch[id]
-                openContainerNow(pending.obj, now, pending.live, pending.pack, pending.pick, pending.contents)
+                openContainerNow(pending.obj, now, pending.live, pending.pack, pending.pick, pending.contents, pending.gold)
                 -- OT3-72: a script-op first report is a one-shot canonical read, not a window.
                 if pending.once and not hadWatch then containerWatch[id] = nil end
             end
