@@ -96,14 +96,22 @@ The world runs the server's own copy of the masters. Players reach it two ways:
   - `sizes`: another edition is refused with a message naming the file and the edition the world runs.
   - `hashes` (`strict`): per-file sha256 as well.
 - **Locker upload** (ownership proof): the upload must hash-match a known release: the server's
-  own copies (`vanilla-manifest.json`, regenerated when the server's data changes) or
-  `[locker] esmHashes`. A refusal logs the edition by size (`locker.refused_esm`).
+  own copies (`vanilla-manifest.json`, regenerated when the server's data changes),
+  `[locker] esmHashes`, or (OT3-643, `[locker] acceptKnownEditions`, on by default) every master
+  catalogued with a hash in `server/src/core/editions.ts`: English, French and German GOTY. A
+  localized copy is a **proof only**: the player plays on the server's own (English) data, and
+  the upload wizard says so (`/locker/needed` `editions`). A refusal logs the edition by size
+  (`locker.refused_esm`) and tells the player every accepted edition by name and size.
 
 ### Adding an accepted edition
 
-1. Get the three masters from a genuine install of that release (never from a download site).
+1. Get the three masters from a genuine install of that release (never from a download site),
+   or the store's public depot manifest (GOG's lists each file's size and MD5; see below).
 2. `sha256sum Morrowind.esm Tribunal.esm Bloodmoon.esm` and note the sizes.
-3. Add `"Morrowind.esm:<sha256>"` (and the others) to `[locker] esmHashes`.
+3. Add `"Morrowind.esm:<sha256>"` (and the others) to `[locker] esmHashes`, or
+   `"Morrowind.esm:md5:<md5>:<size>"` when only an MD5 is known (the server hashes the uploaded
+   bytes with both). For every server: add the edition with its `hashes` to
+   `server/src/core/editions.ts` (accepted by default through `acceptKnownEditions`).
 4. For own-files play with `enforce = "sizes"` the world must run the SAME edition: a
    localized edition renames interior cells, so it needs its own world built on its own data
    (`[content] encoding` set to its code page, tables regenerated). Do not mix editions in one world.
@@ -120,18 +128,44 @@ Measured from the maintainer's `play/mwdata` (sizes match `data-edition.json`'s 
 | Tribunal.esm | 4554200 | `bc7345f1df41388401cbcca1e32e4497f04efda2de5f4418651a0b6b1798000d` |
 | Bloodmoon.esm | 9631798 | `bd27090d0e6ad4c1bf1abc83f1a2dac56fcc82cae7bfe8263c413fb301801357` |
 
-A server running this edition already accepts these (its own copies); list them in
-`[locker] esmHashes` only on a server that runs another edition, so English GOTY owners are still
-admitted. **Still missing, needs a genuine copy of each:** the original 2002 retail disc
-(Morrowind 1.2.0722 / Tribunal 1.0 / Bloodmoon 1.0 unpatched), the Official Plugins-patched
-variants if their bytes differ from 1.6.1820, and localized editions (French, German, Spanish,
-Polish, Russian, Italian, Czech). Steam and GOG are assumed byte-identical to the GOTY disc
-(same sizes); confirm with a hash from each store copy.
+A server running this edition already accepts these (its own copies); they are also catalogued
+in `server/src/core/editions.ts`, so a server running another edition admits English GOTY owners
+too (`acceptKnownEditions`).
+
+**From GOG's public depot manifests (OT3-643).** GOG's Morrowind GOTY (product 1435828767,
+1.6.1820; gen-1 build 48337741016460508 of 2015 and gen-2 build 58079389027822550 of 2024 carry
+the same bytes) ships three languages. Sizes and MD5s as the manifests list them
+(`cdn.gog.com/content-system/v1/manifests/1435828767/windows/46886702/<depot>.json`, and the gen-2
+`content-system/v2/meta` files); all are in `editions.ts` and accepted by default:
+
+| Edition | File | Size | MD5 |
+|---|---|---|---|
+| English (GOG, en-US) | Morrowind.esm | 79837557 | `8bb62fbd41ce4563fa7961f03a5f43ee` (the maintainer's copy above) |
+| | Tribunal.esm | 4565686 | `a4af4712efd0a184c2a91305f5fde672` (**not** the maintainer's 4554200-byte file, MD5 `29397a80329bf998c0c1a3c522396b51`) |
+| | Bloodmoon.esm | 9631798 | `13f1de00f34c4df2fce9253b0356f5c5` (the maintainer's copy) |
+| French (GOG, fr-FR) | Morrowind.esm | 80681814 | `b6ca649748c4b003e9ef77151703fd8a` |
+| | Tribunal.esm | 4697358 | `f57627c10e3eaee374fb10aa5dd85fe3` |
+| | Bloodmoon.esm | 10015689 | `2243c9facc2c972225f157e8970697f5` |
+| German (GOG, de-DE) | Morrowind.esm | 80640776 | `823a1667dd33bee74439ad75d0e187b3` |
+| | Tribunal.esm | 6069165 | `ed9e4c9db561005555fa58478d9e5117` |
+| | Bloodmoon.esm | 9797295 | `87531567da88724077ccf38c90b80079` |
+
+So Steam, GOG and the disc are **not** all byte-identical: GOG's English Tribunal.esm differs from
+the maintainer's. Before OT3-643 a GOG English owner was refused at Tribunal.esm unless production
+`esmHashes` listed it. The SHA-256 of each GOG file is logged the first time a player proves with
+it (`locker.esm_verified` `by=md5`, `sha256`); copy it into this table then.
+
+**Still missing, needs a genuine copy or a public manifest of each:** the original 2002 retail
+disc (Morrowind 1.2.0722 / Tribunal 1.0 / Bloodmoon 1.0 unpatched), the Official Plugins-patched
+variants if their bytes differ from 1.6.1820, the Steam copy (confirm it is the maintainer's), and
+the localized editions GOG does not sell: Spanish, Italian, Polish, Russian (1C) and Czech. Their
+owners are refused with a message naming the accepted editions.
 
 ### Tester-facing text (for the playtest invite)
 
-> You need Morrowind with Tribunal and Bloodmoon (the Game of the Year edition, English, from
-> Steam, GOG or the GOTY disc). If you choose "use your own files" and your copy is a different
+> You need Morrowind with Tribunal and Bloodmoon (the Game of the Year edition, from Steam, GOG
+> or the GOTY disc; an English, French or German copy proves you own it, and everyone plays the
+> server's English game). If you choose "use your own files" and your copy is a different
 > release (the original non-GOTY version, or a translated one), you can still join this
 > playtest, but some interiors, people and quests may be wrong for you. If that happens, tell us
 > which release you have, and play with the server's files instead.

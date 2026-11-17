@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { ESM_MAX_BYTES, Locker } from '../src/data/locker';
+import { KNOWN_EDITIONS } from '../src/core/editions';
 import { esmOwnerGate, invitedGrant, lockerRoutes, MWDATA_COOKIE } from '../src/data/locker-routes';
 import { mwDataRoutes } from '../src/net/mwdata-routes';
 import { tmpDataDir } from './helpers';
@@ -287,4 +288,125 @@ test('the game page skips the upload wizard for an invited grant', (t) => {
   assert.match(html, /lkInvited = nj\.owned === true && nj\.grant === 'invited';/);
   const at = html.indexOf('if (lkInvited){');
   assert.ok(at > 0 && at < html.indexOf("append('[locker] first visit"), 'checked before the first-visit wizard');
+});
+
+// OT3-643: the owner of a French or German (or GOG English) copy proves ownership too. The
+// catalogue (core/editions.ts) knows those masters by the MD5 in GOG's public depot manifests;
+// the browser hashes SHA-256 only, so the claim is let through on the catalogued SIZE and the
+// server's own read-back decides by MD5. A localized master is a proof, never the world's data.
+const md5 = (s: string | Buffer) => createHash('md5').update(s).digest('hex');
+const LOCALIZED = 'TES3 Morrowind, version francaise';
+
+test('editions: an MD5 entry proves ownership from the bytes read back, and revokes when dropped', async () => {
+  const { locker, storage, vanilla } = await mk([`Bloodmoon.esm:${sha(BYTES['Bloodmoon.esm'])}`, `Morrowind.esm:md5:${md5(LOCALIZED)}:${Buffer.byteLength(LOCALIZED)}`]);
+  try {
+    await locker.attest('amelie', [], 'ip');
+    // The entry's size gates the claim before any byte.
+    assert.equal((await locker.authorizeUpload('amelie', { name: 'Morrowind.esm', size: 999, sha256: 'e'.repeat(64) })).ok, false);
+    // Her browser claims her file's SHA-256, which no list holds: authorized on the MD5 entry.
+    const claim = { name: 'Morrowind.esm', size: Buffer.byteLength(LOCALIZED), sha256: sha(LOCALIZED) };
+    const auth = await locker.authorizeUpload('amelie', claim);
+    assert.ok(auth.ok, JSON.stringify(auth));
+    storage.blobs.set(auth.key, Buffer.from(LOCALIZED));
+    assert.deepEqual(await locker.recordUploaded('amelie', claim), { ok: true });
+    const kept = (await locker.filesOf('amelie')).find((f) => f.name === 'Morrowind.esm');
+    assert.equal(kept?.md5, md5(LOCALIZED), 'the measured MD5 is kept for ownsGame');
+    assert.equal(kept?.sha256, sha(LOCALIZED), 'and the measured SHA-256 (for the docs)');
+    for (const n of ['Tribunal.esm', 'Bloodmoon.esm'] as EsmName[]) assert.deepEqual(await upload(locker, storage, 'amelie', n), { ok: true });
+    assert.equal(await locker.ownsGame('amelie'), true, 'a localized Morrowind.esm with the other two genuine: an owner');
+    // Other bytes under the same claim: the read-back refuses them.
+    await locker.attest('mallory', [], 'ip');
+    const a2 = await locker.authorizeUpload('mallory', claim);
+    assert.ok(a2.ok);
+    storage.blobs.set(a2.key, Buffer.from('TES3 Morrowind, version pirate'));
+    assert.equal((await locker.recordUploaded('mallory', claim)).ok, false);
+    // The operator drops the entry: ownership built on it goes.
+    locker.configureAccepted(vanilla, { esmHashes: [`Bloodmoon.esm:${sha(BYTES['Bloodmoon.esm'])}`] });
+    assert.equal(await locker.ownsGame('amelie'), false);
+    // An entry without a size lets any claim through to the read-back, which still decides.
+    locker.configureAccepted(vanilla, { esmHashes: [`Morrowind.esm:md5:${md5(LOCALIZED)}`] });
+    assert.equal((await locker.authorizeUpload('amelie', { name: 'Morrowind.esm', size: 999, sha256: 'e'.repeat(64) })).ok, true);
+  } finally { await storage.stop(); }
+});
+
+test('editions: the catalogued French and German masters are accepted by default, and only at their size', async () => {
+  const { locker, storage, vanilla } = await mk();
+  try {
+    await locker.attest('jean', [], 'ip');
+    const fr = { name: 'Morrowind.esm', size: 80681814, sha256: 'a'.repeat(64) }; // GOG fr-FR Morrowind.esm
+    const de = { name: 'Tribunal.esm', size: 6069165, sha256: 'b'.repeat(64) }; // GOG de-DE Tribunal.esm
+    const gogEn = { name: 'Tribunal.esm', size: 4565686, sha256: 'c'.repeat(64) }; // GOG en-US Tribunal.esm
+    for (const c of [fr, de, gogEn]) assert.equal((await locker.authorizeUpload('jean', c)).ok, true, `${c.name} ${c.size}`);
+    const off = await locker.authorizeUpload('jean', { ...fr, size: fr.size + 1 });
+    assert.equal(off.ok, false, 'a size no catalogued edition has is refused before any byte');
+    // The bytes still decide: a French-sized file that is not the French master is refused.
+    const auth = await locker.authorizeUpload('jean', fr);
+    assert.ok(auth.ok);
+    storage.blobs.set(auth.key, Buffer.alloc(16, 1));
+    assert.equal((await locker.recordUploaded('jean', fr)).ok, false);
+    const names = locker.acceptedEditions().map((e) => e.name);
+    assert.deepEqual(names.map((n) => n.split(' ')[0]), ['English', 'English', 'French', 'German'], names.join(' | '));
+    assert.match(locker.acceptedEditionsText(), /^Any genuine English, French or German Game of the Year copy proves you own the game\. .*in English/);
+    // Switched off: only this server's own copies and esmHashes.
+    locker.configureAccepted(vanilla, { esmHashes: [], acceptKnownEditions: false });
+    assert.equal((await locker.authorizeUpload('jean', fr)).ok, false);
+    assert.deepEqual(locker.acceptedEditions(), [], 'stand-in copies match no catalogued edition');
+    assert.equal(locker.acceptedEditionsText(), '');
+  } finally { await storage.stop(); }
+});
+
+test('editions: an unknown edition is refused with a message naming every accepted one', async () => {
+  const { locker, storage } = await mk();
+  try {
+    await locker.attest('olaf', [], 'ip');
+    const r = await locker.authorizeUpload('olaf', { name: 'Morrowind.esm', size: 78000000, sha256: 'd'.repeat(64) });
+    assert.equal(r.ok, false);
+    const detail = String(!r.ok && r.detail);
+    assert.match(detail, /^Morrowind\.esm: yours is a 78000000-byte copy \(an edition this server does not know\); this server accepts /);
+    for (const want of [/English Game of the Year \(1\.6\.1820\), 79837557 bytes/, /French Game of the Year \(1\.6\.1820, GOG\), 80681814 bytes/,
+      /German Game of the Year \(1\.6\.1820, GOG\), 80640776 bytes/]) assert.match(detail, want);
+    assert.ok(!/[0-9a-f]{32}/.test(detail), 'no hash in a refusal');
+  } finally { await storage.stop(); }
+});
+
+test('editions: /locker/needed tells the wizard which copies count; the page shows it', async (t) => {
+  const { locker, storage } = await mk();
+  const api = lockerRoutes({ locker, sessions: { resolve: (k: string) => (k === 'tok' ? 'amelie' : undefined) } });
+  const srv: Server = createServer((req, res) => {
+    void (async () => { if (!(await api(req, res, new URL(req.url ?? '/', 'http://x')))) { res.writeHead(404); res.end(); } })();
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  try {
+    const body = await (await fetch(`http://127.0.0.1:${(srv.address() as { port: number }).port}/locker/needed`,
+      { headers: { authorization: 'Bearer tok' } })).json() as { editions?: string };
+    assert.equal(body.editions, locker.acceptedEditionsText());
+    assert.match(String(body.editions), /French/);
+  } finally {
+    await new Promise<void>((r) => { srv.closeAllConnections(); srv.close(() => r()); });
+    await storage.stop();
+  }
+  const page = join(process.cwd(), '..', 'play', 'index.html');
+  if (!existsSync(page)) { t.skip('play/index.html is not in this tree'); return; }
+  const html = readFileSync(page, 'utf8');
+  assert.match(html, /<p class="wz-p" id="lkwiz-editions" hidden><\/p>/);
+  assert.match(html, /typeof nj\.editions === 'string' && nj\.editions\) \{ edEl\.textContent = nj\.editions; edEl\.hidden = false; \}/);
+});
+
+test('editions: the catalogue is consistent (three masters each, sizes match data-edition.json for the harness edition)', (t) => {
+  for (const e of KNOWN_EDITIONS) {
+    assert.deepEqual(Object.keys(e.sizes).sort(), ['bloodmoon.esm', 'morrowind.esm', 'tribunal.esm'], e.name);
+    for (const [n, h] of Object.entries(e.hashes ?? {})) {
+      assert.ok(e.sizes[n] !== undefined, `${e.name}: a hash for ${n} with no size`);
+      if (h.md5) assert.match(h.md5, /^[0-9a-f]{32}$/);
+      if (h.sha256) assert.match(h.sha256, /^[0-9a-f]{64}$/);
+    }
+  }
+  const de = join(process.cwd(), '..', 'wasm-build', 'data-edition.json');
+  if (!existsSync(de)) { t.skip('wasm-build/ is not in this tree'); return; }
+  const harness = (JSON.parse(readFileSync(de, 'utf8')) as { editions: { name: string; sizes: Record<string, number> }[] }).editions;
+  for (const h of harness) {
+    const mine = KNOWN_EDITIONS.find((e) => e.name === h.name);
+    assert.ok(mine, `data-edition.json names "${h.name}", editions.ts does not`);
+    for (const [n, size] of Object.entries(h.sizes)) assert.equal(mine!.sizes[n.toLowerCase()], size, `${h.name} ${n}`);
+  }
 });

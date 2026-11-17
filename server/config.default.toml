@@ -482,12 +482,15 @@ maxSaveBytesPerAccount = 536870912
 # Tribunal.esm and Bloodmoon.esm; each must hash-match EXACTLY. Accepted by default: the
 # server's own copies (vanilla-manifest.json). Add other genuine releases here, e.g.
 # esmHashes = ["Morrowind.esm:<64 hex sha256>", "Tribunal.esm:<64 hex sha256>"]
-# English GOTY 1.6.1820 (Steam, GOG, GOTY disc), for a server whose own data is another edition:
-#   "Morrowind.esm:5c3c8c2cbd20e25901b59b3ece33d36b7ef0e3d60ad8d11828bcc61a5ead1647",
-#   "Tribunal.esm:bc7345f1df41388401cbcca1e32e4497f04efda2de5f4418651a0b6b1798000d",
-#   "Bloodmoon.esm:bd27090d0e6ad4c1bf1abc83f1a2dac56fcc82cae7bfe8263c413fb301801357"
+# An entry may name an MD5 instead (a store's public manifest gives one), with the file's size so
+# a claim of another size is refused before any byte: "Morrowind.esm:md5:<32 hex>:<bytes>".
 # Other editions still to collect: docs/DATA-RELEASE.md "Collected hashes".
 esmHashes = []
+# OT3-643: also accept every edition catalogued in server/src/core/editions.ts as proof: the
+# English GOTY 1.6.1820 (the maintainer's copy and GOG's, whose Tribunal.esm differs), and GOG's
+# French and German GOTY. A proof only: everybody plays on this server's own data. false = only
+# this server's own copies and esmHashes above.
+acceptKnownEditions = true
 
 [economy]
 # Public-realm rule: unique/named NPCs respawn there (the world is stateless), so their

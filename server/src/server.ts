@@ -1427,7 +1427,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // of them left a world process configured with vanilla:0 whenever it won the race, which
   // refuses every upload while the front door looks correctly configured.
   await ensureVanillaManifest(sharedDir, gameDataDir(sharedDir));
-  locker.configureAccepted(await loadVanillaManifest(sharedDir), { esmHashes: config.locker.esmHashes });
+  locker.configureAccepted(await loadVanillaManifest(sharedDir), { esmHashes: config.locker.esmHashes, acceptKnownEditions: config.locker.acceptKnownEditions });
   // Persisted for the same reason as the gateway's: a restart must not sign a playing
   // player out (see LockerSessionStore).
   const lockerSessions = new LockerSessionStore(24 * 60 * 60 * 1000, sharedDir, (k) => !!bans.isAccountBanned(k));

@@ -418,7 +418,7 @@ export async function buildFrontDoor(
   // manifest configured yet", and the only clue is a log line reading vanilla:0 — an
   // operator-only step that nothing prompted for and nothing checked.
   await ensureVanillaManifest(sharedDir, gameDataDir(sharedDir));
-  locker.configureAccepted(await loadVanillaManifest(sharedDir), { esmHashes: config.locker.esmHashes });
+  locker.configureAccepted(await loadVanillaManifest(sharedDir), { esmHashes: config.locker.esmHashes, acceptKnownEditions: config.locker.acceptKnownEditions });
 
   const providers = ['google', 'discord'].filter(
     (p) => (config.auth as unknown as Record<string, { enabled?: boolean }>)[p]?.enabled,

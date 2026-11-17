@@ -206,6 +206,9 @@ export function lockerRoutes(deps: LockerRouteDeps) {
           // What the world runs. A client missing any of these cannot join it, so the
           // launcher refuses to start rather than letting them find out three screens later.
           content: deps.requiredContent?.() ?? [],
+          // OT3-643: which copies prove ownership here (English, French, German...) and that the
+          // world is the server's own, whatever the language of the player's copy.
+          editions: deps.locker.acceptedEditionsText(),
         });
         return true;
       }

@@ -21,7 +21,7 @@
 // via presigned URLs — routing 4 GB through the relay would be pointless cost and would
 // make us the distributor in a way the presigned model does not.
 
-import { describeEdition, expectedEditionText } from '../core/editions';
+import { acceptedEditionsText, describeEdition, expectedEditionText, KNOWN_EDITIONS, type Edition } from '../core/editions';
 import { readFile } from 'node:fs/promises';
 import type { DatabaseSync } from 'node:sqlite';
 import { openDb } from '../persist/sqlite';
@@ -68,10 +68,11 @@ import { log } from '../log';
 // Retail Morrowind, by sha256. Only the three ESMs are ever accepted, and only by exact hash —
 // that is what keeps a backup locker from becoming a warez drop.
 //
-// EMPTY BY DEFAULT AND THAT IS DELIBERATE: we do not ship Bethesda's hashes as a
-// convenience for people who do not own the game. An operator generates this from their
-// own legally acquired copy (tools/gen-vanilla-manifest), which is also the only way the
-// list is correct for their region and release.
+// EMPTY BY DEFAULT AND THAT IS DELIBERATE: an operator generates this from their own legally
+// acquired copy (tools/gen-vanilla-manifest), which is also the only way the list matches the
+// data their world runs. (OT3-643: the OTHER genuine releases a player may prove ownership with
+// are catalogued by hash in core/editions.ts; a hash is not the file and opens nothing by itself,
+// the server reads the uploaded bytes back.)
 export interface VanillaManifest {
   files: { name: string; size: number; sha256: string }[];
 }
@@ -90,6 +91,9 @@ export interface LockerFile {
   name: string;
   size: number;
   sha256: string;
+  /** OT3-643: the MD5 the server measured, kept when the file was accepted by an MD5 entry (a
+   *  catalogued edition known only by its store manifest's MD5), so ownsGame can re-check it. */
+  md5?: string;
   /** The server hashed the bytes that landed and they matched. */
   verified?: boolean;
 }
@@ -166,6 +170,9 @@ export class Locker {
   private readonly db: DatabaseSync;
   private vanilla: VanillaManifest = { files: [] };
   private esmAccepted = new Map<string, Set<string>>(); // nameLower -> accepted sha256s
+  // OT3-643: nameLower -> accepted md5 -> its size (undefined: an esmHashes entry, size unknown).
+  private esmAcceptedMd5 = new Map<string, Map<string, number | undefined>>();
+  private editionsAccepted: readonly Edition[] = [];
 
   constructor(private readonly settings: LockerSettings) {
     this.db = openDb(join(settings.dataDir, 'locker.db'), LOCKER_MIGRATIONS);
@@ -189,18 +196,69 @@ export class Locker {
   // OWN copies (the vanilla manifest is generated from its game-data folder), plus
   // "<Name>.esm:<sha256>" extras for other genuine releases. Never name+size: a verified ESM
   // unlocks the server's hosted copy of everything else.
-  configureAccepted(vanilla: VanillaManifest, opts: { esmHashes?: readonly string[] } = {}): void {
+  //
+  // OT3-643: and, with acceptKnownEditions (on by default), every master catalogued in
+  // core/editions.ts: the English, French and German GOTY releases, some known only by the MD5 in
+  // GOG's public depot manifest. An MD5 entry is matched against the bytes the server reads back
+  // (a second preimage of MD5 is out of reach; only collisions are cheap), with the size the
+  // catalogue gives. A localized master is a proof of ownership: the world runs the server's data.
+  configureAccepted(vanilla: VanillaManifest, opts: { esmHashes?: readonly string[]; acceptKnownEditions?: boolean } = {}): void {
     this.vanilla = vanilla;
     this.esmAccepted = new Map(ESM_NAMES.map((n) => [n.toLowerCase(), new Set<string>()]));
-    const extra = (opts.esmHashes ?? []).map((e) => {
+    this.esmAcceptedMd5 = new Map(ESM_NAMES.map((n) => [n.toLowerCase(), new Map<string, number | undefined>()]));
+    const extra: { name: string; sha256?: string; md5?: string; size?: number }[] = [];
+    for (const e of opts.esmHashes ?? []) {
       const m = /^([^:]+):([0-9a-f]{64})$/i.exec(e.trim());
-      if (!m) log('error', 'locker.bad_esm_hash', { entry: e });
-      return m ? { name: m[1]!, sha256: m[2]! } : undefined;
-    });
-    for (const f of [...vanilla.files, ...extra]) {
-      if (f) this.esmAccepted.get(f.name.toLowerCase())?.add(f.sha256.toLowerCase());
+      // "<Name>.esm:md5:<md5>[:<size>]": the size, when given, also gates the upload's claim.
+      const m5 = /^([^:]+):md5:([0-9a-f]{32})(?::(\d+))?$/i.exec(e.trim());
+      if (m) extra.push({ name: m[1]!, sha256: m[2]! });
+      else if (m5) extra.push({ name: m5[1]!, md5: m5[2]!, ...(m5[3] ? { size: Number(m5[3]) } : {}) });
+      else log('error', 'locker.bad_esm_hash', { entry: e });
     }
-    log('info', 'locker.accepted_configured', { vanilla: vanilla.files.length });
+    for (const f of [...vanilla.files, ...extra]) {
+      if (f.sha256) this.esmAccepted.get(f.name.toLowerCase())?.add(f.sha256.toLowerCase());
+      if ('md5' in f && f.md5) this.esmAcceptedMd5.get(f.name.toLowerCase())?.set(f.md5.toLowerCase(), 'size' in f ? f.size : undefined);
+    }
+    const known = opts.acceptKnownEditions ?? true;
+    if (known) {
+      for (const ed of KNOWN_EDITIONS) {
+        for (const [name, h] of Object.entries(ed.hashes ?? {})) {
+          if (h.sha256) this.esmAccepted.get(name)?.add(h.sha256.toLowerCase());
+          if (h.md5) this.esmAcceptedMd5.get(name)?.set(h.md5.toLowerCase(), ed.sizes[name]);
+        }
+      }
+    }
+    // The editions a refusal names: those whose three masters this server now accepts.
+    this.editionsAccepted = KNOWN_EDITIONS.filter((ed) => ESM_NAMES.every((n) => {
+      const k = n.toLowerCase();
+      const h = ed.hashes?.[k];
+      return (h?.sha256 !== undefined && this.esmAccepted.get(k)!.has(h.sha256))
+        || (h?.md5 !== undefined && this.esmAcceptedMd5.get(k)!.has(h.md5));
+    }));
+    log('info', 'locker.accepted_configured', { vanilla: vanilla.files.length, knownEditions: known,
+      editions: this.editionsAccepted.map((e) => e.name) });
+  }
+
+  /** OT3-643: the catalogued editions this server accepts as proof (named in refusals). */
+  acceptedEditions(): readonly Edition[] { return this.editionsAccepted; }
+  /** OT3-643: the upload wizard's sentence on which copies count and what the player gets. */
+  acceptedEditionsText(): string { return acceptedEditionsText(this.editionsAccepted); }
+
+  /** Before the bytes: may a claim of (name, size, sha256) be uploaded? The claimed sha256 is
+   *  accepted, or an MD5 entry exists for the file of that size (or of any size, for an
+   *  esmHashes MD5): the browser hashes SHA-256 only, and the read-back decides. */
+  private mayUpload(nameLower: string, size: number, sha256: string): boolean {
+    if (this.esmAccepted.get(nameLower)?.has(sha256.toLowerCase())) return true;
+    for (const s of this.esmAcceptedMd5.get(nameLower)?.values() ?? []) if (s === undefined || s === size) return true;
+    return false;
+  }
+
+  /** After the bytes: does what the server read match an accepted hash? */
+  private acceptsBytes(nameLower: string, size: number, sha256: string, md5: string): 'sha256' | 'md5' | undefined {
+    if (sha256 && this.esmAccepted.get(nameLower)?.has(sha256)) return 'sha256';
+    const m = this.esmAcceptedMd5.get(nameLower);
+    if (md5 && m?.has(md5) && (m.get(md5) === undefined || m.get(md5) === size)) return 'md5';
+    return undefined;
   }
 
   /** The configured backend, for callers that must reach it directly (CORS registration). */
@@ -267,10 +325,10 @@ export class Locker {
     const name = ESM_NAMES.find((n) => n.toLowerCase() === file.name.toLowerCase());
     if (!name) return { ok: false, reason: 'not-recognized' };
     if (file.size > ESM_MAX_BYTES) return { ok: false, reason: 'too-large' };
-    if (!this.esmAccepted.get(name.toLowerCase())?.has(String(file.sha256).toLowerCase())) {
+    if (!this.mayUpload(name.toLowerCase(), Number(file.size), String(file.sha256))) {
       log('warn', 'locker.refused_esm', { account: accountKey, name: file.name, size: file.size, sha256: file.sha256,
         edition: describeEdition(name, Number(file.size)), fix: 'a genuine release this server does not know: add its hash to [locker] esmHashes (docs/DATA-RELEASE.md)' });
-      return { ok: false, reason: 'not-recognized', detail: expectedEditionText(name, Number(file.size)) }; // OT3-369
+      return { ok: false, reason: 'not-recognized', detail: expectedEditionText(name, Number(file.size), this.editionsAccepted) }; // OT3-369
     }
     // OT3-586: the URL is signed for the size this server knows the claimed file has, not for
     // whatever the client says (up to 128 MB): its own copies carry a size, an extra accepted
@@ -310,31 +368,38 @@ export class Locker {
     if (!storage || !name) return { ok: false, reason: 'not-recognized' };
     const key = `gamedata/${accountKey}/${name}`; // the canonical name authorizeUpload signed
     let sha256 = '';
+    let md5 = '';
     let size = 0;
     try {
       const r = await fetch(await storage.presignGet(key));
       if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`);
       const h = createHash('sha256');
+      const h5 = createHash('md5'); // OT3-643: editions known by their store manifest's MD5
       for await (const chunk of r.body) {
         size += chunk.byteLength;
         if (size > ESM_MAX_BYTES) break;
         h.update(chunk);
+        h5.update(chunk);
       }
       sha256 = h.digest('hex');
+      md5 = h5.digest('hex');
     } catch (err) {
       log('error', 'locker.esm_read_failed', { account: accountKey, name, error: String(err) });
     }
     try { await storage.delete(key); } catch { /* already gone is fine */ }
-    const accepted = this.esmAccepted.get(name.toLowerCase());
     if (size > ESM_MAX_BYTES) return { ok: false, reason: 'too-large' };
-    if (!sha256 || !accepted?.has(sha256)) {
+    const by = this.acceptsBytes(name.toLowerCase(), size, sha256, md5);
+    if (!by) {
       log('warn', 'locker.rejected_esm_content', { account: accountKey, name, size, sha256, edition: describeEdition(name, size) });
-      return { ok: false, reason: 'not-recognized', detail: expectedEditionText(name, size) }; // OT3-369
+      return { ok: false, reason: 'not-recognized', detail: expectedEditionText(name, size, this.editionsAccepted) }; // OT3-369
     }
     const files = (await this.filesOf(accountKey)).filter((f) => f.name.toLowerCase() !== name.toLowerCase());
-    files.push({ name, size, sha256, verified: true });
+    files.push({ name, size, sha256, ...(by === 'md5' ? { md5 } : {}), verified: true });
     this.putFiles(accountKey, files);
-    log('info', 'locker.esm_verified', { account: accountKey, name });
+    // OT3-643: the edition, and for an MD5 match the SHA-256 the server measured, which is what
+    // docs/DATA-RELEASE.md "Collected hashes" still lacks for the localized releases.
+    log('info', 'locker.esm_verified', { account: accountKey, name, by, edition: describeEdition(name, size),
+      ...(by === 'md5' ? { sha256 } : {}) });
     return { ok: true };
   }
 
@@ -344,7 +409,8 @@ export class Locker {
     const files = await this.filesOf(accountKey);
     return ESM_NAMES.every((n) => files.some((f) => f.verified === true
       && f.name.toLowerCase() === n.toLowerCase()
-      && this.esmAccepted.get(n.toLowerCase())?.has(f.sha256.toLowerCase())));
+      && (this.esmAccepted.get(n.toLowerCase())?.has(f.sha256.toLowerCase())
+        || (f.md5 !== undefined && this.acceptsBytes(n.toLowerCase(), f.size, '', f.md5.toLowerCase()) === 'md5'))));
   }
 
   async filesOf(accountKey: string): Promise<LockerFile[]> {

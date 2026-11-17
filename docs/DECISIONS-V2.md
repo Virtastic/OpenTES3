@@ -398,3 +398,24 @@ veteran meets newcomer spawns and a level-30 player arriving alone meets their o
 
 **Implies.** Engine C++ (`mwmechanics/actors.cpp` nearestAvatarLevel, `mwmp/puppets` avatarRefs,
 `mwclass/creaturelevlist.cpp` logging): engine rebake and peer rebuild. s199's last hop asserts it.
+## OT3-643 Localized copies prove ownership; the world stays the server's (2026-11-17, delegated)
+
+**Decision.** A genuine localized Morrowind (so far: GOG's French and German GOTY, and GOG's
+English copy, whose Tribunal.esm differs from the maintainer's) is accepted as **ownership proof
+only**, by default (`[locker] acceptKnownEditions = true`). Its owner plays on the server's own
+English data, exactly like an English owner; nothing of their copy is loaded. The upload wizard
+says so before the upload ("Any genuine English, French or German Game of the Year copy proves you
+own the game. Your files are only the proof: the world and its text are in English..."), and a
+refused master names every accepted edition by name and size.
+
+**How.** `server/src/core/editions.ts` catalogues each edition's sizes and hashes. GOG's public
+depot manifests give MD5s, not SHA-256s, so the locker also hashes the uploaded bytes with MD5 and
+accepts a catalogued MD5 at its catalogued size (a second preimage of MD5 is out of reach; only
+collisions are cheap, and a collision does not help anyone match a published file). An operator can
+add `"<Name>.esm:md5:<md5>:<size>"` to `[locker] esmHashes` the same way.
+
+**Not changed.** The own-files route (`[content] enforce`) still compares sizes against the world's
+edition, so a mixed load order stays refused under `sizes`/`hashes` (OT3-492). Editions GOG does not
+sell (Spanish, Italian, Polish, Russian, Czech, the 2002 disc) stay unaccepted until a genuine copy
+or a public manifest gives their hashes (docs/DATA-RELEASE.md "Collected hashes").
+

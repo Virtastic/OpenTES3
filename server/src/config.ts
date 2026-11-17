@@ -337,8 +337,11 @@ export interface Config {
     endpoint: string; region: string; bucket: string; maxBytesPerAccount: number;
     acceptByNameAndSize: boolean; publicBase: string; hosts: string[]; maxSaveBytesPerAccount: number;
     accessKeyId: string; secretAccessKey: string;
-    /** deliveryModel "esm": extra accepted ESM hashes, "<Name>.esm:<sha256>". */
+    /** deliveryModel "esm": extra accepted ESM hashes, "<Name>.esm:<sha256>" or "<Name>.esm:md5:<md5>[:<size>]". */
     esmHashes: string[];
+    /** OT3-643: accept every master catalogued in core/editions.ts (English, French, German GOTY)
+     *  as ownership proof. The world still runs the server's own data. */
+    acceptKnownEditions: boolean;
   };
   /** OT3-278: present but not looking (core/busy.ts PresenceConfig, in ms). */
   /** OT3-450: [social] -- player-facing social features that are product decisions. */
@@ -1191,6 +1194,7 @@ function validate(t: Tree): Config {
       accessKeyId: optStr(t, 'locker', 'accessKeyId', ''),
       secretAccessKey: optStr(t, 'locker', 'secretAccessKey', ''),
       esmHashes: optStrArray(t, 'locker', 'esmHashes', []),
+      acceptKnownEditions: optBool(t, 'locker', 'acceptKnownEditions', true),
     },
     rules: {
       fineGuardCheck: optEnum(t, 'rules', 'fineGuardCheck', ['enforce', 'observe'] as const, 'observe'),

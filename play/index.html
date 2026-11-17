@@ -367,6 +367,8 @@ window.omw = (function(){
        Morrowind <b>Data Files</b> folder once and we find everything below inside it, including
        music, videos and voices. It uploads to your private locker and is verified. You only do
        this the first time.</p>
+    <!-- OT3-643: which copies count here and what the player gets (from /locker/needed). -->
+    <p class="wz-p" id="lkwiz-editions" hidden></p>
     <ul class="wz-list" id="lkwiz-list"></ul>
     <p class="wz-eula-lead">The Elder Scrolls III: Morrowind is © Bethesda Softworks. We do not
        provide the game. You may only upload files from a copy you legally own, as a private backup
@@ -3915,6 +3917,9 @@ window.omw = (function(){
              // OT3-700: an account that came in with the invite code, on a server that hands
              // its own files to invited accounts: nothing to upload, boot the hosted copy.
              lkInvited = nj.owned === true && nj.grant === 'invited';
+             // OT3-643: "Any genuine English, French or German Game of the Year copy proves...".
+             try { var edEl = document.getElementById('lkwiz-editions');
+               if (edEl && typeof nj.editions === 'string' && nj.editions) { edEl.textContent = nj.editions; edEl.hidden = false; } } catch(e){}
            }
            catch(e){
              // Silent failure here used to mean "no prompt, ever" — the account would keep
