@@ -2104,19 +2104,38 @@ end
 
 -- Activate an NPC by record id through the engine's activation pipeline, so the dialogue
 -- lock is exercised by the same handler a mouse click would hit.
-function quests.testActivateNpc(recordId)
+function quests.testActivateNpc(recordId, picked)
     local player = playerObj()
     if not player then return false end
+    -- s717 (sweep of 1d545cd5, both tries): the bot's own search (nearby.actors, questbot.lua
+    -- findNpc) found Almalexia within reach, and this scan then answered "no NPC among the
+    -- active actors": the conversation was never asked for. The bot now hands over the object
+    -- it measured; it is activated when it is still a valid NPC here.
+    local okp, usable = pcall(function()
+        return picked ~= nil and picked:isValid() and picked.recordId == recordId and types.NPC.objectIsInstance(picked)
+    end)
+    if okp and usable then
+        picked:activateBy(player)
+        return true
+    end
     -- Every loaded actor, not player.cell:getAll: the harness probe lists the whole loaded
     -- neighbourhood, and an NPC one exterior cell over (Vodunius Nuccius at Seyda Neen's
     -- edge, s114/s123 in #105-#106) answered "no NPC in cell" while standing 80 u away.
+    local seen = {}
     for _, obj in ipairs(world.activeActors) do
-        if obj:isValid() and obj.recordId == recordId and obj.contentFile and types.NPC.objectIsInstance(obj) then
-            obj:activateBy(player)
-            return true
+        if obj:isValid() and obj.recordId == recordId then
+            if obj.contentFile and types.NPC.objectIsInstance(obj) then
+                obj:activateBy(player)
+                return true
+            end
+            seen[#seen + 1] = string.format('%s content=%s npc=%s', tostring(obj.id), tostring(obj.contentFile),
+                tostring(types.NPC.objectIsInstance(obj)))
         end
     end
-    print('[mp] testActivateNpc: no NPC "' .. tostring(recordId) .. '" among the active actors')
+    -- What the scan did see of that record, and what the bot handed over: the next run says why.
+    print('[mp] testActivateNpc: no NPC "' .. tostring(recordId) .. '" among the active actors'
+        .. ' (same record: ' .. (#seen > 0 and table.concat(seen, '; ') or 'none')
+        .. '; picked: ' .. (picked ~= nil and tostring(picked.id) .. ' usable=' .. tostring(okp and usable) or 'none') .. ')')
     return false
 end
 

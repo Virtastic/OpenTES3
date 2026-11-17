@@ -206,7 +206,7 @@ function M.new(env)
             -- The hand's Activate, through the engine's activation and every handler on it
             -- (global.lua mpTestDialogue -> obj:activateBy(player)): quests.lua asks the server
             -- for the conversation and the window opens on the grant, as in play.
-            core.sendGlobalEvent('mpTestDialogue', { id = p.npc })
+            core.sendGlobalEvent('mpTestDialogue', { id = p.npc, obj = npc }) -- the NPC measured above (s717)
             p.phase = 'opening'
             p.waiting = 'the Dialogue window (activation -> conversation grant -> greeting)'
         elseif p.phase == 'opening' then

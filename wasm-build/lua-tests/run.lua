@@ -1978,6 +1978,33 @@ check('no change, no event', #scriptUpdates(env.calls) == 3)
 quests.handlers.MP_GlobalScriptsSync({ running = { 'MoveMehra', 'chargenstate' } })
 check('the join sync starts the campaign scripts and skips chargen ones', #startedIds == 1 and startedIds[1] == 'MoveMehra')
 
+-- ============================================================ quests.lua: the bot's talk activates the NPC it measured (s717)
+print('quests.lua -- testActivateNpc takes the NPC the bot measured, and says what it saw when it finds none')
+fresh()
+package.loaded['scripts.mp.quests'] = nil
+env = stubs.install({})
+do
+  local player = { id = 'player' }
+  quests = require('scripts.mp.quests')
+  quests.init({ playerFn = function() return player end })
+  env.types.NPC.objectIsInstance = function(o) return type(o) == 'table' and o.npc == true end
+  local hits = {}
+  local function npc(id, rec, content)
+    return { id = id, recordId = rec, contentFile = content, npc = true,
+      isValid = function() return true end, activateBy = function(o, by) hits[#hits + 1] = o.id .. '<' .. by.id end }
+  end
+  -- s717: the scan of activeActors misses the NPC the bot found within reach.
+  local alma = npc('0x2003845', 'almalexia', 'tribunal.esm')
+  env.world.activeActors = {}
+  check('the measured NPC is activated even when the scan misses it', quests.testActivateNpc('almalexia', alma) == true and hits[1] == '0x2003845<player')
+  check('a handed-over object of another record is not taken', quests.testActivateNpc('gavas drin', alma) == false and #hits == 1)
+  local said = ''
+  for _, line in ipairs(env.calls.prints) do if line:find('testActivateNpc: no NPC', 1, true) then said = line end end
+  check('the miss names what the scan saw and what the bot handed over', said:find('same record: none', 1, true) ~= nil and said:find('picked: 0x2003845 usable=false', 1, true) ~= nil, said)
+  env.world.activeActors = { npc('@0x9', 'gavas drin', nil), npc('0x2000111', 'gavas drin', 'tribunal.esm') }
+  check('without a handed-over object the content NPC of the record is activated', quests.testActivateNpc('gavas drin') == true and hits[2] == '0x2000111<player')
+end
+
 -- ============================================================ quests.lua: global script locals survive a relog (OT3-278)
 print('quests.lua -- a running global script\'s locals are sent on change and restored once it runs again')
 fresh()

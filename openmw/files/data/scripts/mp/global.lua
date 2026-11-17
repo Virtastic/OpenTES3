@@ -3831,7 +3831,7 @@ local eventHandlers = {
         pcall(function() best:activateBy(player) end)
     end,
     mpTestFaction = function(data) quests.testJoinFaction(data.id, data.rank) end,
-    mpTestDialogue = function(data) quests.testActivateNpc(data.id) end,
+    mpTestDialogue = function(data) quests.testActivateNpc(data.id, data.obj) end,
     -- @testhook end
     -- The player pressed something (player.lua): the rejoin position hold must let go.
     mpPlayerTookControls = function() releaseRestoreHold('controls') end,
