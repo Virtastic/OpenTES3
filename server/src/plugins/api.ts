@@ -6,6 +6,7 @@
 import type { Config } from '../config';
 import type { LogLevel } from '../log';
 import type { ChatMessageBody } from '../core/chat';
+import type { Msg } from '../l10n';
 import type { JsLike } from '../proto/lser';
 import type { ShareFamily } from '../core/quests';
 
@@ -70,7 +71,7 @@ export interface PluginApi {
   partyIdOf?(playerId: number): number | undefined;
   /** OT3-199: put items on a player the way the helper reward does (AdminGive), with a line the
    *  player reads; written to the item ledger as from `server:<source>`. */
-  give?(playerId: number, recordId: string, count: number, note: string, source: string): void;
+  give?(playerId: number, recordId: string, count: number, note: Msg, source: string): void; // OT3-721: a coded line
   /** OT3-199/201: true the FIRST time this character claims `key` (persisted on the character,
    *  so a relog or restart does not pay twice); false after. */
   claimOnce?(playerId: number, key: string): boolean;

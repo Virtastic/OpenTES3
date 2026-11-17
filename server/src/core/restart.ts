@@ -10,6 +10,8 @@
 // (gateway/worlds.ts: a clean exit is not a crash, the next dial revives it). Either way the
 // clients' SHUTDOWN redial lands them back in place.
 
+import { msg, type Msg } from '../l10n';
+
 export const RESTART_MARKS_MS = [10 * 60_000, 5 * 60_000, 3 * 60_000, 2 * 60_000, 60_000, 30_000, 10_000];
 export const RESTART_REFUSE_JOINS_MS = 30_000;
 export const MAX_RESTART_MINUTES = 120;
@@ -18,14 +20,14 @@ export interface RestartDeps {
   now(): number;
   setTimer(fn: () => void, ms: number): unknown;
   clearTimer(t: unknown): void;
-  broadcast(text: string): void;
+  broadcast(m: Msg): void; // OT3-721: a coded server line
   /** The graceful path (server.ts restart -> SIGTERM -> close()). */
   restart(reason: string): void;
 }
 
 export interface RestartPlan { at: number; reason: string; by: string }
 
-const span = (ms: number): string => (ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : `${Math.round(ms / 1000)} s`);
+const span = (ms: number): Msg => (ms >= 60_000 ? msg('srv.time.min', { n: Math.round(ms / 60_000) }) : msg('srv.time.s', { n: Math.round(ms / 1000) }));
 
 export class RestartCountdown {
   private plan: RestartPlan | undefined;
@@ -55,7 +57,7 @@ export class RestartCountdown {
     for (const t of this.timers) this.deps.clearTimer(t);
     this.timers = [];
     this.plan = undefined;
-    this.deps.broadcast(`The server restart is cancelled (${by}).`);
+    this.deps.broadcast(msg('srv.restart.cancelled', { by }));
     return was;
   }
 
@@ -73,15 +75,14 @@ export class RestartCountdown {
 
   private say(left: number): void {
     if (!this.plan) return;
-    this.deps.broadcast(`Server restart in ${span(left)}: ${this.plan.reason}. `
-      + 'You will be reconnected automatically where you stand; finish trades and leave dialogue.');
+    this.deps.broadcast(msg('srv.restart.in', { in: span(left), reason: this.plan.reason }));
   }
 
   private fire(): void {
     const p = this.plan;
     if (!p) return;
     this.timers = [];
-    this.deps.broadcast('Restarting now. You will be reconnected automatically.');
+    this.deps.broadcast(msg('srv.restart.now'));
     this.deps.restart(`/restart by ${p.by}: ${p.reason}`);
   }
 }

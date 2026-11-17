@@ -68,7 +68,7 @@ local function dropOldest()
     mpApi().set('outboxDropped', tostring(dropped))
     print(string.format('[mp] outbox full: dropped %s #%d unacknowledged', e.name, e.seq))
     if dropped == 1 or dropped % 50 == 0 then
-        if M.noticeFn then pcall(M.noticeFn, 'Connection trouble: some recent progress could not be kept for the server.') end
+        if M.noticeFn then pcall(M.noticeFn, require('scripts.mp.l10n').msg('cl.net.outbox_dropped')) end -- OT3-721
     end
 end
 

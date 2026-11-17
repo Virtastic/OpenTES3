@@ -19,6 +19,8 @@
 // containers of the owner's to protect.
 
 import type { Plugin, PluginApi, PluginPlayer } from '../api';
+import { msg } from '../../l10n';
+import { serverLine } from '../../core/chat';
 
 export interface Stronghold { quest: string; name: string; cell: RegExp }
 
@@ -57,7 +59,9 @@ export const strongholds: Plugin = {
   onPlayerCellChange(api, player: PluginPlayer, _from, to) {
     const host = hostIn(api, player.id, to);
     if (host === undefined) return;
-    const owner = api.players().find((p) => p.id === host)?.name ?? 'your friend';
-    api.chat(player.id, { channel: 'server', text: `You are a guest in ${owner}'s ${strongholdAt(to)!.name}: look around, but leave their things where they are.` });
+    const owner = api.players().find((p) => p.id === host)?.name;
+    const place = strongholdAt(to)!.name; // the cell's own name
+    api.chat(player.id, serverLine(owner !== undefined ? msg('srv.stronghold.guest', { owner, place })
+      : msg('srv.stronghold.guest_friend', { place })));
   },
 };

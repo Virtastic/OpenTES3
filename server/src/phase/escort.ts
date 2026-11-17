@@ -51,6 +51,7 @@
 // THE BUDGET. An escort needs a new peer phase in the cell like a fight. No slot: the escort is
 // refused (ScriptOrderRefused escort_capped, the player is told, counted), nothing is written,
 // the shared NPC is untouched; the script's next order (talking to the NPC again) retries.
+import { msg, type Msg } from '../l10n';
 import { randomBytes } from 'node:crypto';
 import { log } from '../log';
 import { metrics } from '../metrics';
@@ -58,7 +59,7 @@ import type { CellFacts, Fact } from './facts';
 import type { ForeignOpts, VariantDeath } from './variants';
 import type { ForkPlayer } from './fork';
 
-export const ESCORT_REFUSED_TEXT = 'Too many stories are unfolding here; try asking again shortly.';
+export const ESCORT_REFUSED_TEXT = msg('srv.escort.refused');
 export const ESCORT_GRACE_MS = 120_000;
 const CONTENT_REF = /^c:\d+:\d+$/;
 
@@ -105,7 +106,7 @@ export interface EscortDeps {
   sharers?(p: ForkPlayer): string[];
   /** Is any online session of this character in or beside `cellKey`? */
   near(charId: string, cellKey: string): boolean;
-  tell?(playerId: number, text: string): void;
+  tell?(playerId: number, m: Msg): void; // OT3-721: a coded server line
   now?(): number;
 }
 

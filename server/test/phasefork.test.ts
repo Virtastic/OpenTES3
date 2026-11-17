@@ -5,6 +5,7 @@
 // facts), and the wired path: the peer's withheld first blow -> a variant seeded with it; a
 // bystander sees and talks to the untouched original throughout; the death is the members'
 // fact only and survives a re-entry and a restart; a second killer shares the dead phase.
+import type { Msg } from '../src/l10n';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
@@ -67,7 +68,7 @@ function harness(opts: { hp?: { c: number; b: number }; fell?: boolean; clock?: 
   const players = new Map<number, ForkPlayer>([[1, { id: 1, charId: 'B', cellKey: CELL }], [2, { id: 2, charId: 'A', cellKey: CELL }],
     [3, { id: 3, charId: 'C', cellKey: CELL }]]);
   const variants = new Map<string, { state: 'live' | 'dead'; combat?: number; seed?: unknown }>();
-  const told: [number, string][] = [];
+  const told: [number, Msg][] = [];
   const keyOf = (c: string) => peerKeyOf(facts.get(c)?.[CELL]);
   const deps: ForkDeps = {
     player: (id) => players.get(id),

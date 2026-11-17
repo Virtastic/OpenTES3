@@ -20,6 +20,7 @@ local restoregate = require('scripts.mp.restoregate') -- OT3-278 (state F9)
 local shared = require('scripts.mp.shared')
 local guard = require('scripts.mp.guard') -- OT3-278
 local nameplates = require('scripts.mp.nameplates')
+local l10n = require('scripts.mp.l10n') -- OT3-721: message codes, rendered here
 -- OT3-714: sleep:<hours> rests one hour per frame with GetPCSleep held (scripts/mp/sleephook.lua)
 local sleepHook = require('scripts.mp.sleephook').new({
     mp = mp,
@@ -1045,6 +1046,7 @@ local PAGE_COMMANDS = { vis = true, leaving = true, chatx = true,
     pause = true, profile = true, social = true, uimode = true, where = true, plates = true,
     downed = true, revive = true, -- OT3-294
     touch = true, -- OT3-296: on-screen controls; only what the keys do (touch.lua)
+    lang = true, -- OT3-721: the page's language for coded messages (l10n.lua)
     stuck = true, -- OT3-647: the player's own /stuck
     hud = true } -- OT3-296: party frame and compass in the engine GUI (partyui.lua)
 
@@ -1126,6 +1128,10 @@ local function dispatch(cmd)
 
         -- The page's tab went to the background or came back (index.html visibilitychange):
         -- the server holds our pose streams to the newest frame and stands the avatar still.
+        -- OT3-721: the page chose a language: coded lines from now on render in it.
+        local lang = cmd:match('^lang:(%a+)$')
+        if lang then l10n.setLang(lang); mp.set('lang', l10n.lang) end
+
         local vis = cmd:match('^vis:(%a+)$')
         if vis then mp.sendEvent('ClientVisibility', { hidden = vis == 'hidden' }) end
 
@@ -2168,6 +2174,7 @@ local script = {
             end
         end,
         MP_UiChatMessage = function(data)
+            l10n.localize(data) -- OT3-721: a coded line in the player's language (text stays the fallback)
             pushMessage(data)
             -- OT3-450: a bubble over the speaker's plate (nameplates.lua bubbleFor decides which).
             if plates and type(data) == 'table' then pcall(plates.say, data) end

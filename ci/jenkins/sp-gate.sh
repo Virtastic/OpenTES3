@@ -28,7 +28,7 @@
 #      unstamped): openmw.js, openmw.wasm, openmw.data and their .br siblings 200; the right
 #      content-type (javascript / application/wasm / application/octet-stream), also on the
 #      brotli answer; CORP present (the isolated page may only load what allows it); the root
-#      page files streamfs.js, storagealias.js (OT3-713), spsaves.js, spmods.js, modlib.mjs, mods.html: 200, right type,
+#      page files streamfs.js, storagealias.js (OT3-713), l10n.js (OT3-721), spsaves.js, spmods.js, modlib.mjs, mods.html: 200, right type,
 #      Cache-Control no-cache (never immutable), mods.html with COOP/COEP like the other pages.
 #   4. index.html?nomw (the free demo) answers 200 with NO redirect, and is the game, not a
 #      sign-in page.
@@ -148,7 +148,7 @@ if [ -n "$DIR" ] && grep -q "src=\"$DIR"'streamfs\.js' <<<"$IDX"; then
   else fail "${DIR}streamfs.js" "status $s, content-type '$ct'"; fi
   SFS=""
 fi
-for f in $SFS storagealias.js spsaves.js spmods.js modlib.mjs mods.html; do
+for f in $SFS storagealias.js l10n.js spsaves.js spmods.js modlib.mjs mods.html; do
   case "$f" in *.html) ctre='^text/html' ;; *) ctre='^(text|application)/javascript' ;; esac
   H=$(heads "$BASE/$f")
   s=$(status "$H"); ct=$(hval "$H" content-type); cc=$(hval "$H" cache-control)

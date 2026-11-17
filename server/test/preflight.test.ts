@@ -4,6 +4,7 @@
 // cross-origin isolation, no memory64, touch only, no WebGL2) says what to do, is announced,
 // and leaves one line in /clientlog. Executes the WebGL2 probe and the refusal helper.
 
+import { STRINGS } from '../src/l10n';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -94,8 +95,11 @@ const doorUrl = new URL('../web/play.js', import.meta.url);
 test('front door: says which check failed, announces it, logs it', () => {
   const js = readFileSync(doorUrl, 'utf8');
   for (const k of ["return 'browser'", "return 'phone'", "return 'memory64'"]) assert.ok(js.includes(k), k);
-  assert.match(js, /memory64: 'This browser is too old[^]*Firefox<\/b> 134\+/);
-  assert.match(js, /phone: 'This game needs a <b>keyboard and mouse<\/b>/);
+  // OT3-721: the sentences are message codes; the English is in the string table.
+  assert.match(js, /memory64: T\('page\.door\.unsupported_memory64'\)/);
+  assert.match(js, /phone: T\('page\.door\.unsupported_phone'\)/);
+  assert.match(STRINGS.en['page.door.unsupported_memory64'] ?? '', /^This browser is too old[^]*Firefox<\/b> 134\+/);
+  assert.match(STRINGS.en['page.door.unsupported_phone'] ?? '', /^This game needs a <b>keyboard and mouse<\/b>/);
   assert.match(js, /class="note err" role="alert"/);
   assert.match(js, /'\[preflight\] door refused: ' \+ unsupported/);
 });

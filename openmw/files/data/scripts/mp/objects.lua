@@ -16,6 +16,7 @@ local mp = require('openmw.mp')
 local I = require('openmw.interfaces')
 
 local json = require('scripts.mp.json')
+local l10n = require('scripts.mp.l10n') -- OT3-721
 local worldmp = require('scripts.mp.world')
 -- remove/teleport that survive an in-flight teleport (count 0 until the end of the frame)
 local retry = require('scripts.mp.retry')
@@ -1198,7 +1199,7 @@ local function settleBarter(w)
             pcall(function() types.Actor.setBarterGold(w.obj, math.max(0, math.floor(w.gold + send))) end)
         end
         print(string.format('[mp] barter settled: purse %+d, %+d gold back to the player for refused items', send, toPlayer))
-        if deps.noticeFn and toPlayer > 0 then deps.noticeFn(guard.int(toPlayer) .. ' gold returned.') end
+        if deps.noticeFn and toPlayer > 0 then deps.noticeFn(l10n.msg('cl.barter.gold_returned', { gold = guard.int(toPlayer) })) end
     end
     if send ~= 0 and w.obj and w.obj:isValid() then objects.sendGoldOp(w.obj, send) end
 end
@@ -1423,18 +1424,19 @@ handlers.MP_ObjectSpawnRefused = function(data)
     end
     if deps.noticeFn then
         local why = {
-            unowned = 'That drop was refused: the world does not think you are carrying it.',
-            contained = 'Your account cannot place items in a shared world right now.',
-            cell_full = 'This place is too cluttered to drop anything more here.',
-            bound = 'That item is bound to you and cannot be dropped.',
-            trade_locked = 'That is on the table in your trade: take it off the offer first.',
-            hub_copy = 'The town is crowded and this is an overflow copy of it: nothing dropped here would stay.', -- OT3-503
+            unowned = 'cl.drop.unowned',
+            contained = 'cl.drop.contained',
+            cell_full = 'cl.drop.cell_full',
+            bound = 'cl.drop.bound',
+            trade_locked = 'cl.drop.trade_locked',
+            hub_copy = 'cl.drop.hub_copy', -- OT3-503
             -- #399: a human ObjectSpawnRequest{actor} (a PlaceAtPC the engine declined) has tempId 0
             -- and no drop behind it; reach/rate are its refusals, not a drop's.
-            reach = 'That summons was refused: too far away, or too many at once.',
-            rate = 'That summons was refused: too many creatures this minute.',
+            reach = 'cl.drop.reach',
+            rate = 'cl.drop.rate',
         }
-        deps.noticeFn(why[tostring(data and data.reason or '')] or 'That drop was refused.')
+        local code = why[tostring(data and data.reason or '')] or 'cl.drop.refused' -- OT3-721: message codes
+        deps.noticeFn(l10n.msg(code))
     end
 end
 
@@ -1605,14 +1607,14 @@ handlers.MP_ObjectTakeResult = function(data)
         -- the Lua test suite, so a new one server-side fails a test here instead of shipping.
         if deps.noticeFn then
             local why = {
-                gone = 'Someone got there first.',
-                unreachable = 'You cannot reach that.',
-                cell_full = 'This place has seen too much taken; it cannot be picked up here.',
-                guest = 'You are a guest here: look, but leave what belongs to the owner where it is.',
-                hub_copy = 'The town is crowded and this is an overflow copy of it: nothing here can change hands.', -- OT3-503
-                absent_in_phase = 'That is not here in the story you are in.', -- OT3-273
+                gone = 'cl.take.gone',
+                unreachable = 'cl.take.unreachable',
+                cell_full = 'cl.take.cell_full',
+                guest = 'cl.take.guest',
+                hub_copy = 'cl.take.hub_copy', -- OT3-503
+                absent_in_phase = 'cl.take.absent_in_phase', -- OT3-273
             }
-            deps.noticeFn(why[tostring(data.reason or '')] or 'You cannot take that right now.')
+            deps.noticeFn(l10n.msg(why[tostring(data.reason or '')] or 'cl.take.refused')) -- OT3-721: message codes
         end
         if data.reason == 'absent_in_phase' then phaseRefused(op.obj) end
         -- OT3-600: a book's take was made natively before the ask: the copy goes back out of
@@ -1995,25 +1997,25 @@ handlers.MP_ContainerOpResult = function(data)
     -- the game ignoring you at the exact moment it is doing something interesting.
     if deps.noticeFn then
         local why = {
-            gone = 'Somebody else took that first.',
-            rolling = 'The party is rolling for that one.',
-            full = 'You cannot carry any more of that.',
-            contained = 'That cannot be moved directly.',
-            bound = 'That item is bound to its owner and cannot be moved.',
-            nostate = 'That container is still opening — try again.',
-            guest = 'You are a guest here: look, but leave what belongs to the owner where it is.',
-            members = 'This is the guild store: only its members may keep things here.', -- OT3-716
-            hub_copy = 'The town is crowded and this is an overflow copy of it: nothing here can change hands.', -- OT3-503
-            locked = 'It is locked.', -- OT3-272: locked in your world by your quest
-            absent_in_phase = 'That is not here in the story you are in.', -- OT3-273
-            unowned = 'That was refused: the world does not think you are carrying it.',
-            trade_locked = 'That is on the table in your trade: take it off the offer first.',
-            refused = 'The merchant does not agree to that.',
-            detected = 'You were noticed: it stays where it was.', -- OT3-386: the peer's pickpocket roll
-            taken = 'You already lifted that one from them.', -- OT3-386: a quest item, once per character
+            gone = 'cl.container.gone',
+            rolling = 'cl.container.rolling',
+            full = 'cl.container.full',
+            contained = 'cl.container.contained',
+            bound = 'cl.container.bound',
+            nostate = 'cl.container.nostate',
+            guest = 'cl.container.guest',
+            members = 'cl.container.members', -- OT3-716
+            hub_copy = 'cl.container.hub_copy', -- OT3-503
+            locked = 'cl.container.locked', -- OT3-272: locked in your world by your quest
+            absent_in_phase = 'cl.container.absent_in_phase', -- OT3-273
+            unowned = 'cl.container.unowned',
+            trade_locked = 'cl.container.trade_locked',
+            refused = 'cl.container.refused',
+            detected = 'cl.container.detected', -- OT3-386: the peer's pickpocket roll
+            taken = 'cl.container.taken', -- OT3-386: a quest item, once per character
         }
-        deps.noticeFn(why[tostring(data.reason or '')]
-            or (op.op == 'take' and 'You could not take that.' or 'That would not go in.'))
+        deps.noticeFn(l10n.msg(why[tostring(data.reason or '')] -- OT3-721: message codes
+            or (op.op == 'take' and 'cl.container.take_failed' or 'cl.container.put_failed')))
     end
     if data.reason == 'absent_in_phase' then phaseRefused(op.obj) end
     if op.op == 'take' then

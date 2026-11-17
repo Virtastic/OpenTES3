@@ -8,6 +8,7 @@
 // per-session, so an id-keyed friendship would expire on every reconnect; the live playerId
 // is carried alongside, and only when the friend is actually online.
 
+import { msg, type Msg } from '../l10n';
 import type { Player, Roster } from './players';
 import { SocialStore, type AccountKey, type PresenceRow } from './socialstore';
 import type { LValue, LTable, JsLike } from '../proto/lser';
@@ -15,7 +16,7 @@ import { log } from '../log';
 import { createHmac, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { MENTOR_MIN_LEVEL, NOVICE_MAX_LEVEL, noviceEligible } from './chat';
+import { MENTOR_MIN_LEVEL, NOVICE_MAX_LEVEL, noviceEligible, serverLine } from './chat';
 import { isChargenCell, parseExterior, cellsVisible } from './movement';
 
 interface SocialTuning {
@@ -1375,15 +1376,16 @@ export class Social {
         if (since === undefined) { map.set(party.id, now); return false; }
         return now - since >= grace;
       };
-      const tell = (text: string): void => {
-        for (const m of party.members) this.onlinePlayer(m)?.peer.sendEvent('ChatMessage', { channel: 'server', text });
+      const tell = (m: Msg): void => {
+        const line = serverLine(m);
+        for (const a of party.members) this.onlinePlayer(a)?.peer.sendEvent('ChatMessage', line);
       };
       const name = (a: AccountKey): string => this.nameOf(a);
       if (party.anchor !== undefined && party.anchor !== party.leader && away(this.anchorAway, party.anchor)) {
         this.anchorAway.delete(party.id);
         this.d.store.setPartyAnchor(party.id, undefined);
         log('info', 'party.anchor_away', { party: party.id, anchor: party.anchor, leader: party.leader });
-        tell(`${name(party.anchor)} has been away for a while: your party now shares ${name(party.leader)}'s world.`);
+        tell(msg('srv.party.anchor_away', { away: name(party.anchor), leader: name(party.leader) }));
         this.pushParty(party.leader);
         changed++;
         continue; // the leader rule runs on the next tick against the fresh row
@@ -1397,8 +1399,7 @@ export class Social {
       if (party.anchor === undefined || party.anchor === party.leader) this.d.store.setPartyAnchor(party.id, undefined);
       log('info', 'party.lead_away', { party: party.id, from: party.leader, to: next });
       const anchorNow = this.phaseAnchorOf(this.d.store.partyOf(next)!);
-      tell(`${name(party.leader)} has been away for a while: ${name(next)} now leads the party`
-        + ` and it shares ${name(anchorNow)}'s world.`);
+      tell(msg('srv.party.lead_away', { away: name(party.leader), next: name(next), anchor: name(anchorNow) }));
       this.pushParty(next);
       changed++;
     }

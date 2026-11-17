@@ -25,6 +25,7 @@
 // dead (doc hp 0) with no down to take up respawns on its first death report: one plain
 // respawn, one penalty, never a second down from scratch.
 
+import { msg, type Msg } from '../l10n';
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import type { Player } from './players';
 import { cellsVisible } from './movement';
@@ -98,7 +99,7 @@ export interface DownedDeps {
   partyOf(id: number): number[];
   isBusy(id: number): boolean;
   send(p: Player, name: string, body: Record<string, unknown>): void;
-  chat(p: Player, channel: 'party' | 'server', text: string): void;
+  chat(p: Player, channel: 'party' | 'server', m: Msg): void; // OT3-721: a coded line
   /** The real respawn (respawn plugin policy + death penalty). */
   respawn(p: Player, reason: EndReason): void;
   maxHealth(id: number): number | undefined;
@@ -230,11 +231,10 @@ export class Downed {
     const secs = Math.round(s.left / 1000);
     for (const t of this.audience(s)) {
       if (t.id === p.id) continue;
-      this.d.chat(t, this.isParty(p.id, t.id) ? 'party' : 'server',
-        `${p.name} is down. Hold revive on them within ${secs} s to stand them up.`);
+      this.d.chat(t, this.isParty(p.id, t.id) ? 'party' : 'server', msg('srv.downed.other_down', { name: p.name, s: secs }));
     }
     // OT3-294: the engine dismisses summons at death (vanilla); a revived player re-summons.
-    this.d.chat(p, 'server', `You are down. Someone has ${secs} s to revive you, or give up to respawn now. Your summons are gone: cast them again once you are up.`);
+    this.d.chat(p, 'server', msg('srv.downed.you_down', { s: secs }));
     log('info', 'downed.down', { id: p.id, name: p.name, downs: s.downs, bleedMs: s.left, cellKey: s.cellKey });
     this.checkWipe();
     return 'down';
@@ -376,7 +376,7 @@ export class Downed {
     for (const t of to) this.d.send(t, 'PlayerRevived', t.id === by.id && reward !== undefined ? { ...body, reward } : body);
     this.toPeers('PlayerRevived', body);
     for (const t of this.audience(s)) {
-      if (t.id !== p.id) this.d.chat(t, this.isParty(p.id, t.id) ? 'party' : 'server', `${by.name} revived ${p.name}.`);
+      if (t.id !== p.id) this.d.chat(t, this.isParty(p.id, t.id) ? 'party' : 'server', msg('srv.downed.revived', { by: by.name, name: p.name }));
     }
     log('info', 'downed.revived', { id: p.id, by: by.id, method, hp });
     this.checkWipe();
@@ -685,7 +685,7 @@ export class Downed {
     const body = { ...this.downedBody(s), resumed: true };
     this.tell(s, 'PlayerDowned', body);
     this.toPeers('PlayerDowned', body);
-    this.d.chat(p, 'server', `You are still down. Someone has ${Math.round(s.left / 1000)} s to revive you, or give up to respawn now.`);
+    this.d.chat(p, 'server', msg('srv.downed.still_down', { s: Math.round(s.left / 1000) }));
     log('info', 'downed.taken_up', { id: p.id, charId: s.charId, bleedMs: s.left, downs: s.downs });
     this.checkWipe();
   }
@@ -808,7 +808,7 @@ export class Downed {
         s.wipeTimer = undefined;
       } else if (!reach && s.wipeTimer === undefined) {
         const p = this.d.byId(s.id);
-        if (p) this.d.chat(p, 'server', `Nobody can reach you. You return in ${Math.round(WIPE_NOTICE_MS / 1000)} s.`);
+        if (p) this.d.chat(p, 'server', msg('srv.downed.wipe', { s: Math.round(WIPE_NOTICE_MS / 1000) }));
         s.wipeTimer = this.d.setTimer(() => {
           s.wipeTimer = undefined;
           if (this.downed.get(s.id) !== s) return;

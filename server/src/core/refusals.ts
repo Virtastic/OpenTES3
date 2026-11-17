@@ -10,6 +10,8 @@
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { metrics } from '../metrics';
 import type { Player } from './players';
+import type { Msg } from '../l10n';
+import { serverLine } from './chat';
 
 export const RECENT_PER_ACCOUNT = 20;
 export const FLAG_TTL_MS = 24 * 60 * 60 * 1000;
@@ -24,8 +26,8 @@ export interface RefuseOpts {
   detail?: Record<string, unknown>;
   /** Send `Refused` to the client (state it must reconcile). Default true. */
   client?: boolean;
-  /** A plain sentence the player sees once per session for this check. */
-  tell?: string;
+  /** A plain sentence the player sees once per session for this check (OT3-721: a coded message). */
+  tell?: Msg;
   /** Raise a staff flag (auto-expiring). */
   flag?: boolean;
   now?: number;
@@ -54,7 +56,7 @@ export class Refusals {
       if (!s) this.told.set(player, (s = new Set()));
       if (!s.has(check)) {
         s.add(check);
-        player.peer.sendEvent('ChatMessage', { channel: 'server', text: opts.tell });
+        player.peer.sendEvent('ChatMessage', serverLine(opts.tell));
       }
     }
   }

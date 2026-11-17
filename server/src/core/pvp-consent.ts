@@ -9,6 +9,7 @@
 // The pvp builtin asks `consent()`; respawn asks `diedInDuel()` to waive the OT3-175 debuff.
 // ponytail: in memory on purpose (a duel or flag means "right now"); a restart clears both.
 
+import { msg, type Msg } from '../l10n';
 import type { Player } from './players';
 import type { LValue } from '../proto/lser';
 import { log } from '../log';
@@ -28,7 +29,7 @@ export type Consent = 'duel' | 'flag' | 'arena';
 export interface ConsentDeps {
   findByName(name: string): Player | undefined;
   byId(id: number): Player | undefined;
-  tell(p: Player, text: string): void;
+  tell(p: Player, m: Msg): void; // OT3-721: a coded server line
   now(): number;
   /** A duel or a flag changed: the peers' PvpPairs table is stale (pvp-pairs.ts). */
   changed?(): void;
@@ -91,7 +92,7 @@ export class PvpConsent {
       this.d.changed?.();
       if (now < duel.until) {
         this.duelDeaths.set(id, now);
-        const text = `${them?.name ?? 'Someone'} won the duel against ${me?.name ?? 'someone'}.`;
+        const text = msg('srv.pvp.duel_won', { winner: them?.name ?? msg('srv.who.someone'), loser: me?.name ?? msg('srv.who.someone_lc') });
         for (const p of [me, them]) if (p) this.d.tell(p, text);
         log('info', 'pvp.duel_won', { winner: them?.name, loser: me?.name });
       }
@@ -108,7 +109,7 @@ export class PvpConsent {
       this.duels.delete(p.id);
       this.duels.delete(duel.with);
       const them = this.d.byId(duel.with);
-      if (them) this.d.tell(them, `${p.name} left; the duel is over.`);
+      if (them) this.d.tell(them, msg('srv.pvp.duel_left', { name: p.name }));
     }
     const was = duel !== undefined || this.flagged.has(p.id);
     this.flagged.delete(p.id);
@@ -122,59 +123,59 @@ export class PvpConsent {
     const r = { duel: this.duels.has(p.id), flag: this.flagged.has(p.id) };
     this.end(p);
     this.flagChangedAt.set(p.name.toLowerCase(), this.d.now());
-    if (r.duel || r.flag) this.d.tell(p, 'A moderator ended your PvP (duel and flag).');
+    if (r.duel || r.flag) this.d.tell(p, msg('srv.pvp.staff_end'));
     log('info', 'pvp.staff_end', { name: p.name, ...r });
     return r;
   }
 
   private duel(p: Player, name: string): void {
     const t = this.d.findByName(name);
-    if (!t || t.id === p.id || !t.inWorld) return this.d.tell(p, 'There is nobody by that name here to duel.');
-    if (t.cellKey !== p.cellKey) return this.d.tell(p, `${t.name} is too far away to duel.`);
-    if (this.d.busy?.(t.id)) return this.d.tell(p, `${t.name} is busy right now.`);
+    if (!t || t.id === p.id || !t.inWorld) return this.d.tell(p, msg('srv.pvp.nobody'));
+    if (t.cellKey !== p.cellKey) return this.d.tell(p, msg('srv.pvp.too_far', { name: t.name }));
+    if (this.d.busy?.(t.id)) return this.d.tell(p, msg('srv.pvp.busy', { name: t.name }));
     const now = this.d.now();
     for (const x of [p, t]) {
       const busy = this.duels.get(x.id);
-      if (busy && now < busy.until) return this.d.tell(p, `${x.id === p.id ? 'You are' : `${t.name} is`} already in a duel.`);
+      if (busy && now < busy.until) return this.d.tell(p, x.id === p.id ? msg('srv.pvp.you_in_duel') : msg('srv.pvp.they_in_duel', { name: t.name }));
     }
     // OT3-571: a blocked pair, and a repeat challenge while one is pending, deliver nothing: each
     // ask was a "challenges you" line on the target's screen at the message rate. Same answer as
     // nobody-here, so a block is not announced.
-    if (this.d.blocked?.(p, t)) return this.d.tell(p, 'There is nobody by that name here to duel.');
+    if (this.d.blocked?.(p, t)) return this.d.tell(p, msg('srv.pvp.nobody'));
     const mine = this.asks.get(`${p.id}>${t.id}`);
-    if (mine !== undefined && now - mine < DUEL_ASK_MS) return this.d.tell(p, `You already challenged ${t.name}.`);
+    if (mine !== undefined && now - mine < DUEL_ASK_MS) return this.d.tell(p, msg('srv.pvp.already_asked', { name: t.name }));
     const theirs = this.asks.get(`${t.id}>${p.id}`);
     if (theirs !== undefined && now - theirs < DUEL_ASK_MS) {
       this.asks.delete(`${t.id}>${p.id}`);
       const until = now + DUEL_MAX_MS;
       this.duels.set(p.id, { with: t.id, until });
       this.duels.set(t.id, { with: p.id, until });
-      for (const x of [p, t]) this.d.tell(x, `The duel between ${t.name} and ${p.name} begins. The first to fall loses.`);
+      for (const x of [p, t]) this.d.tell(x, msg('srv.pvp.duel_begins', { a: t.name, b: p.name }));
       log('info', 'pvp.duel_start', { a: t.name, b: p.name });
       this.d.changed?.();
       return;
     }
     this.asks.set(`${p.id}>${t.id}`, now);
-    this.d.tell(t, `${p.name} challenges you to a duel. Press duel on their row within 30 seconds to accept.`);
-    this.d.tell(p, `You challenged ${t.name} to a duel.`);
+    this.d.tell(t, msg('srv.pvp.challenged_by', { name: p.name }));
+    this.d.tell(p, msg('srv.pvp.challenged', { name: t.name }));
   }
 
   private flag(p: Player, state: string): void {
     const on = state === 'toggle' ? !this.flagged.has(p.id) : state === 'on';
-    if (on === this.flagged.has(p.id)) return this.d.tell(p, `Your PvP flag is already ${on ? 'on' : 'off'}.`);
+    if (on === this.flagged.has(p.id)) return this.d.tell(p, msg(on ? 'srv.pvp.flag_already_on' : 'srv.pvp.flag_already_off'));
     if (!FLAG_PLACE.test(p.cellKey ?? '') || /^-?\d+,-?\d+$/.test(p.cellKey ?? '')) {
-      return this.d.tell(p, 'You can only change your PvP flag inside a temple or a town building.');
+      return this.d.tell(p, msg('srv.pvp.flag_place'));
     }
     const key = p.name.toLowerCase();
     const now = this.d.now();
     const last = this.flagChangedAt.get(key);
     if (last !== undefined && now - last < FLAG_COOLDOWN_MS) {
-      return this.d.tell(p, `You changed your PvP flag recently. Try again in ${Math.ceil((FLAG_COOLDOWN_MS - (now - last)) / 60_000)} min.`);
+      return this.d.tell(p, msg('srv.pvp.flag_cooldown', { min: Math.ceil((FLAG_COOLDOWN_MS - (now - last)) / 60_000) }));
     }
     this.flagChangedAt.set(key, now);
     if (on) this.flagged.add(p.id); else this.flagged.delete(p.id);
     this.d.changed?.();
-    this.d.tell(p, on ? 'PvP flag ON: other flagged players can attack you, and you them.' : 'PvP flag OFF.');
+    this.d.tell(p, msg(on ? 'srv.pvp.flag_on' : 'srv.pvp.flag_off'));
     log('info', 'pvp.flag', { name: p.name, on });
   }
 }

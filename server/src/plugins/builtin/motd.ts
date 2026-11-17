@@ -3,6 +3,7 @@
 // Sends the MOTD as a server chat line — ONCE per player, on first arrival.
 
 import type { Plugin } from '../api';
+import { operatorLine } from '../../core/chat';
 
 // Names already greeted by this world process.
 //
@@ -39,6 +40,6 @@ export const motd: Plugin = {
     if (greeted.has(player.name)) return;
     if (greeted.size >= GREETED_CAP) greeted.clear();
     greeted.add(player.name);
-    api.chat(player.id, { channel: 'server', text });
+    api.chat(player.id, operatorLine(text)); // the operator's own words (OT3-721: not coded)
   },
 };

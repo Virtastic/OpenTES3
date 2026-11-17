@@ -23,7 +23,7 @@ function rig(levels: Record<string, number>, revoked = new Set<string>()) {
     now: () => now,
     levelOf: (p) => levels[p.name] ?? 1,
     mentorOk: (p) => !revoked.has(p.name),
-    give: (p, gold, note) => void gave.push({ to: p.name, gold, note }),
+    give: (p, gold, note) => void gave.push({ to: p.name, gold, note: note.text }),
     ledger: (e) => void ledger.push(e),
   });
   return { hr, gave, ledger, advance: (ms: number) => { now += ms; } };
@@ -93,7 +93,7 @@ const luaUrl = new URL('../../openmw/files/data/scripts/mp/admin.lua', import.me
 test('wiring: the server pays through AdminGive with a note and the Lua shows it',
   existsSync(luaUrl) ? {} : { skip: 'openmw/ is not part of the server image' }, () => {
   const srv = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8');
-  assert.match(srv, /sendEvent\('AdminGive', \{ recordId: GOLD_ID, count: gold, note \}\)/);
+  assert.match(srv, /sendEvent\('AdminGive', \{ recordId: GOLD_ID, count: gold, \.\.\.coded\('note', note\) \}\)/);
   const lua = readFileSync(luaUrl, 'utf8');
   assert.match(lua, /data\.note/);
 });

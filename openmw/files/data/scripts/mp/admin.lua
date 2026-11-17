@@ -10,6 +10,7 @@ local types = require('openmw.types')
 local util = require('openmw.util')
 local world = require('openmw.world')
 local mp = require('openmw.mp')
+local l10n = require('scripts.mp.l10n') -- OT3-721
 
 local admin = {}
 
@@ -42,13 +43,15 @@ handlers.MP_AdminGive = function(data)
     local ok, item = pcall(function() return world.createObject(recordId, count) end)
     if not ok then
         print('[mp] AdminGive: unknown record "' .. tostring(recordId) .. '": ' .. tostring(item))
-        deps.noticeFn('An admin sent you an item this client does not have: ' .. tostring(data.recordId))
+        deps.noticeFn(l10n.msg('cl.admin.unknown_item', { item = tostring(data.recordId) }))
         return
     end
     item:moveInto(types.Actor.inventory(player))
     lastGive = recordId .. 'x' .. count
     mp.set('adminGive', lastGive)
-    deps.noticeFn(type(data.note) == 'string' and data.note ~= '' and data.note or ('An admin gave you ' .. count .. 'x ' .. recordId))
+    -- OT3-721: the server's note is coded ({note, noteCode, noteArgs}); an older server's is plain.
+    local note = type(data.note) == 'string' and data.note ~= '' and l10n.field(data, 'note')
+    deps.noticeFn(note or l10n.msg('cl.admin.gave', { count = count, item = recordId }))
 end
 
 handlers.MP_ConsoleCommand = function(data)
@@ -56,7 +59,7 @@ handlers.MP_ConsoleCommand = function(data)
     lastConsole = data.script
     mp.set('adminConsole', data.script)
     print('[mp] admin console command: ' .. data.script)
-    deps.noticeFn('An admin ran a console command on your client')
+    deps.noticeFn(l10n.msg('cl.admin.console'))
     -- mp.runConsole is the engine's own console executor (mwmp/luabindings.cpp); there is
     -- no vanilla Lua API for running MWScript console text.
     local ok, err = pcall(function() mp.runConsole(data.script) end)

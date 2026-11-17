@@ -18,6 +18,7 @@
 --
 -- Pure: every engine touch (clock, wire, sound, page) is injected, so wasm-build/lua-tests/run.lua
 -- executes the state machine directly.
+local l10n = require('scripts.mp.l10n') -- OT3-721: the *_TEXT tables hold message codes
 local M = {}
 
 M.HELP_BURST = 2      -- = server HELP_BURST (core/downed.ts)
@@ -28,38 +29,38 @@ M.MSG_SECONDS = 4
 
 -- Why a hold on US ended, in plain words (ReviveState without byId).
 M.CANCEL_TEXT = {
-    released = '%s let go.',
-    too_far = '%s moved too far away.',
-    reviver_down = '%s went down.',
-    reviver_moved_cell = '%s left the area.',
-    reviver_left = '%s disconnected.',
-    busy = '%s opened a menu.',
-    replaced = '%s stopped reviving you.',
+    released = 'cl.downed.cancel.released',
+    too_far = 'cl.downed.cancel.too_far',
+    reviver_down = 'cl.downed.cancel.reviver_down',
+    reviver_moved_cell = 'cl.downed.cancel.reviver_moved_cell',
+    reviver_left = 'cl.downed.cancel.reviver_left',
+    busy = 'cl.downed.cancel.busy',
+    replaced = 'cl.downed.cancel.replaced',
 }
 -- Why OUR ReviveStart was refused (ReviveResult).
 M.REFUSE_TEXT = {
-    too_far = 'Too far away.',
-    busy = 'Close the menu first.',
-    already = '%s is already being revived.',
-    not_downed = '%s is not down any more.',
-    not_allowed = 'You cannot revive %s.',
-    self = 'You cannot revive yourself.',
-    not_facing = 'Face %s to revive them.',
-    cooldown = 'Wait a moment before trying to revive %s again.', -- OT3-322
+    too_far = 'cl.downed.refuse.too_far',
+    busy = 'cl.downed.refuse.busy',
+    already = 'cl.downed.refuse.already',
+    not_downed = 'cl.downed.refuse.not_downed',
+    not_allowed = 'cl.downed.refuse.not_allowed',
+    self = 'cl.downed.refuse.self',
+    not_facing = 'cl.downed.refuse.not_facing',
+    cooldown = 'cl.downed.refuse.cooldown', -- OT3-322
 }
 M.END_TEXT = {
-    bleedout = 'You bled out.',
-    giveup = 'You gave up.',
-    wipe = 'Nobody can reach you.',
+    bleedout = 'cl.downed.end.bleedout',
+    giveup = 'cl.downed.end.giveup',
+    wipe = 'cl.downed.end.wipe',
 }
 -- Why WE let go (tick causes): only the ones worth saying.
 -- Why the page's Hold-to-revive button let go (S.pageRelease); anything else reads 'released'.
 M.PAGE_CAUSES = { released = true, left = true, pointercancel = true, hidden = true, blur = true }
 M.LETGO_TEXT = {
-    too_far = 'You moved too far away.',
-    menu = 'Revive cancelled.',
-    combat = 'Revive cancelled.',
-    knocked = 'You were knocked down.',
+    too_far = 'cl.downed.letgo.too_far',
+    menu = 'cl.downed.letgo.menu',
+    combat = 'cl.downed.letgo.combat',
+    knocked = 'cl.downed.letgo.knocked',
     down = nil,
 }
 
@@ -69,10 +70,10 @@ local function num(v, d)
     return v
 end
 
-local function fmt(t, name)
-    if not t then return nil end
-    if t:find('%s', 1, true) then return string.format(t, name) end
-    return t
+-- OT3-721: a message code and the name its {name} takes -> {code, args}; nil code -> nil.
+local function fmt(code, name)
+    if not code then return nil end
+    return { code = code, args = { name = name } }
 end
 
 -- deps = { now() -> seconds, send(name, body), sound(kind), publish(snapshotTable) }
@@ -100,12 +101,15 @@ function M.new(deps)
         if type(n) == 'string' and n ~= '' then return n end
         n = S.names[id]
         if n and n ~= '' then return n end
-        return 'Someone'
+        return l10n.text('cl.who.someone')
     end
-    local function say(text)
-        if not text or text == '' then return end
+    -- OT3-721: `m` is a message code, or {code, args}; the text is rendered in the player's
+    -- language, and the code rides along for the page.
+    local function say(m, args)
+        if not m or m == '' then return end
+        if type(m) == 'string' then m = { code = m, args = args } end
         S.msgSeq = S.msgSeq + 1
-        S.msg = { seq = S.msgSeq, text = text, at = now() }
+        S.msg = { seq = S.msgSeq, text = l10n.text(m.code, m.args), code = m.code, args = m.args, at = now() }
         S.dirty = true
     end
     local function sound(kind) if deps.sound then pcall(deps.sound, kind) end end
@@ -168,7 +172,7 @@ function M.new(deps)
             S.self = { bleedMs = bleed, total = total, at = now(), downs = num(d.downs, 1), held = nil }
             S.protectUntil = 0
             stopRevive(false) -- going down ends our own hold (the server cancels it too)
-            if fresh and d.resumed == true then say('You are still down.')
+            if fresh and d.resumed == true then say('cl.downed.still_down')
             elseif fresh then sound('down') end
         else
             local o = S.others[d.id] or {}
@@ -203,7 +207,7 @@ function M.new(deps)
             S.self.bleedMs, S.self.at = bleed, now()
             if by then
                 S.self.held = { byId = by, holdMs = holdMs, at = holdAt(d, holdMs) }
-                say(nameOf(by) .. ' is reviving you.')
+                say('cl.downed.reviving_you', { name = nameOf(by) })
             else
                 local was = S.self.held
                 S.self.held = nil
@@ -230,7 +234,7 @@ function M.new(deps)
                     local cause = d.reason
                     stopRevive(false)
                     if cause and cause ~= 'released' and cause ~= 'replaced' then
-                        say(cause == 'too_far' and 'You moved too far away.' or 'Revive cancelled.')
+                        say(cause == 'too_far' and 'cl.downed.letgo.too_far' or 'cl.downed.letgo.menu')
                     end
                 end
             end
@@ -246,14 +250,15 @@ function M.new(deps)
             S.self = nil
             S.protectUntil = now() + math.max(0, num(d.protectMs, 0)) / 1000
             sound('complete')
-            say(d.method == 'spell' and (nameOf(d.byId) .. ' healed you back up.') or (nameOf(d.byId) .. ' revived you.'))
+            say(d.method == 'spell' and 'cl.downed.healed_you' or 'cl.downed.revived_you', { name = nameOf(d.byId) })
         else
             S.others[d.id] = nil
             if S.revive and S.revive.id == d.id then stopRevive(false) end
             if isMe(d.byId) then
                 sound('complete')
                 local gold = tonumber(d.reward)
-                say('You revived ' .. nameOf(d.id) .. '.' .. ((gold and gold > 0 and gold < math.huge) and string.format(' +%d gold', math.floor(gold)) or ''))
+                if gold and gold > 0 and gold < math.huge then say('cl.downed.you_revived_gold', { name = nameOf(d.id), gold = string.format('%d', math.floor(gold)) })
+                else say('cl.downed.you_revived', { name = nameOf(d.id) }) end
             end
         end
         S.dirty = true
@@ -284,14 +289,14 @@ function M.new(deps)
         S.pingSeq = S.pingSeq + 1
         S.ping = { seq = S.pingSeq, id = d.id, name = nameOf(d.id) }
         sound('help')
-        say(nameOf(d.id) .. ' calls for help!')
+        say('cl.downed.calls_for_help', { name = nameOf(d.id) })
     end
 
     -- ReviveResult {ok: false, id, reason} -- to us only
     function S.onResult(d)
         if not on() or type(d) ~= 'table' or d.ok == true then return end
         if S.revive and (d.id == nil or d.id == 0 or d.id == S.revive.id) then stopRevive(false) end
-        say(fmt(M.REFUSE_TEXT[d.reason or ''] or 'You cannot revive them now.', nameOf(d.id)))
+        say(fmt(M.REFUSE_TEXT[d.reason or ''] or 'cl.downed.refuse.other', nameOf(d.id)))
     end
 
     -- PlayerResurrect (via MP_DoResurrect): ANY resurrect means we are up -- the server's word.
@@ -310,7 +315,7 @@ function M.new(deps)
         if not on() or type(id) ~= 'number' or isMe(id) then return nil end
         local o = S.others[id]
         if not o then return nil end
-        if S.self then say(M.REFUSE_TEXT.not_allowed:format(nameOf(id))); return nil end
+        if S.self then say(fmt(M.REFUSE_TEXT.not_allowed, nameOf(id))); return nil end
         -- Toggle: the same press can arrive twice (the key edge and the activation event).
         if S.mode == 'toggle' and S.toggleCancelAt and now() - S.toggleCancelAt < 0.4 then return 'cancel' end
         local r = S.revive

@@ -18,6 +18,9 @@
 
 (async () => {
   const $ = (s) => document.querySelector(s);
+  // OT3-721: the words are message codes (l10n.js, generated from server/src/l10n/en.json). A
+  // page.* template may carry <b>/<a> markup: it is written with innerHTML, never an argument.
+  const T = (c, a) => (window.OMW_L10N ? window.OMW_L10N.t(c, a) : c);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -40,8 +43,7 @@
   // PLAIN HTTP cannot run the game: the engine needs cross-origin isolation, which browsers
   // grant only to https://. Say it here, before they sign in, rather than on the game page after.
   if (!self.isSecureContext) {
-    note('This page is plain <b>http://</b>, and the game only runs on a secure page. Use this '
-      + "server's <b>https://</b> address.", 'err');
+    note(T('page.door.insecure'), 'err');
   }
 
   try {
@@ -72,20 +74,19 @@
     return '';
   })();
   const UNSUPPORTED = {
-    browser: 'This game runs in <b>Chrome</b>, <b>Edge</b> or <b>Firefox 134+</b> on a desktop or laptop. Open this page there.',
-    phone: 'This game needs a <b>keyboard and mouse</b>: it has no touch controls yet. Open this page on a desktop or laptop.',
-    memory64: 'This browser is too old for the game (it needs 64-bit WebAssembly memory: <b>Chrome</b> or <b>Edge</b> 133+, '
-      + '<b>Firefox</b> 134+). Update it, then open this page again.',
+    browser: T('page.door.unsupported_browser'),
+    phone: T('page.door.unsupported_phone'),
+    memory64: T('page.door.unsupported_memory64'),
   };
   if (self.isSecureContext && unsupported) {
     // One line for staff (the same /clientlog the game page ships to): why this tester stopped here.
     fetch('/clientlog', { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ session: 'door', lines: ['[preflight] door refused: ' + unsupported + ' ua=' + String(navigator.userAgent).slice(0, 200)] }) }).catch(() => {});
     $('#options').innerHTML = '<div class="note err" role="alert">' + UNSUPPORTED[unsupported] + '</div>'
-      + '<button class="btn mw-button" type="button" id="copyLink">Copy this link</button>';
+      + '<button class="btn mw-button" type="button" id="copyLink">' + T('page.door.copy_link') + '</button>';
     const copy = $('#copyLink');
     copy.onclick = async () => {
-      try { await navigator.clipboard.writeText(location.href); copy.textContent = 'Link copied'; }
+      try { await navigator.clipboard.writeText(location.href); copy.textContent = T('page.door.link_copied'); }
       catch { copy.textContent = location.href; }
     };
     return;
@@ -95,8 +96,7 @@
   try { auth = await (await fetch('/auth/providers', { cache: 'no-store' })).json(); } catch { /* handled below */ }
   const box = $('#options');
   if (!auth) {
-    box.innerHTML = '<div class="note">Could not reach the server to ask how sign-in works. '
-      + 'It may be starting up. Try again in a moment.</div>';
+    box.innerHTML = '<div class="note">' + T('page.door.no_providers_answer') + '</div>';
     return;
   }
 
@@ -104,8 +104,7 @@
   const providers = Object.keys(NICE).filter((p) => (auth.providers || []).includes(p));
   // Password sign-in is for the harness and the peer only (CL13), never offered here.
   if (!providers.length) {
-    box.innerHTML = '<div class="note">This server has no sign-in method switched on yet. '
-      + 'Its operator can turn one on in the <a href="/admin">admin dashboard</a>.</div>';
+    box.innerHTML = '<div class="note">' + T('page.door.no_providers') + '</div>';
     return;
   }
 
@@ -128,7 +127,7 @@
   if (providers.length) {
     // The theme's large buttons, the first (Google, in NICE's order) as the primary one.
     providers.forEach((p, i) => {
-      out += `<a class="prov mw-button mw-button-large${i ? '' : ' mw-button-primary'}" href="/auth/${esc(p)}/start">${ICONS[p] || ''}<span>Continue with ${NICE[p]}</span></a>`;
+      out += `<a class="prov mw-button mw-button-large${i ? '' : ' mw-button-primary'}" href="/auth/${esc(p)}/start">${ICONS[p] || ''}<span>${esc(T('page.door.continue_with', { provider: NICE[p] }))}</span></a>`;
     });
   }
   box.innerHTML = out;

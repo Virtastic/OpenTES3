@@ -285,7 +285,7 @@ test('duel: a busy player cannot be challenged', () => {
   const a = { id: 1, name: 'Alice', cellKey: 'c', inWorld: true } as unknown as Player;
   const b = { id: 7, name: 'Ann', cellKey: 'c', inWorld: true } as unknown as Player;
   const pc = new PvpConsent({ findByName: (n) => [a, b].find((x) => x.name === n), byId: (id) => [a, b].find((x) => x.id === id),
-    tell: (p, t) => void told.push(`${p.name}: ${t}`), now: () => 0, busy: (id) => r.busy.pvpShielded(id) });
+    tell: (p, t) => void told.push(`${p.name}: ${t.text}`), now: () => 0, busy: (id) => r.busy.pvpShielded(id) });
   r.busy.set(b, true);
   pc.handleEvent(a, 'DuelRequest', new Map([['name', 'Ann']]) as never);
   assert.deepEqual(told, ['Alice: Ann is busy right now.']);

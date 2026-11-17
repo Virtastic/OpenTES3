@@ -15,6 +15,7 @@ local json = require('scripts.mp.json')
 local net = require('scripts.mp.net')
 local shared = require('scripts.mp.shared')
 local guard = require('scripts.mp.guard') -- OT3-278: isolated steps, handlers, batch entries
+local l10n = require('scripts.mp.l10n') -- OT3-721: notices are message codes (rendered by player.lua)
 
 -- Helpers that would each cost one of the main chunk's 200 locals (Lua's hard limit; global.lua
 -- sits at it), kept as fields of one table instead.
@@ -272,8 +273,13 @@ end
 -- visible without the chat window open — that's the whole point for real players.
 local pendingNotices = {}
 
-local function notice(text)
-    pendingNotices[#pendingNotices + 1] = { channel = 'server', text = text }
+-- OT3-721: `m` is a coded message (l10n.msg) or, for the engine's own words (a GMST), a string.
+local function notice(m)
+    if type(m) == 'table' then
+        pendingNotices[#pendingNotices + 1] = { channel = 'server', text = m.text, code = m.code, args = m.args }
+    else
+        pendingNotices[#pendingNotices + 1] = { channel = 'server', text = m }
+    end
 end
 
 local function flushNotices()
@@ -289,24 +295,19 @@ local function flushNotices()
     end
 end
 
--- Human-readable reasons for the codes a real player can actually hit.
-local FAIL_TEXT = {
-    -- The detail carries the reason (expired ticket, wrong character, sign in again); a
-    -- fixed "wrong password" here was wrong for every one of them (backlog 276).
-    AUTH_FAILED = 'sign-in was refused',
-    BAD_CONTENT = 'your game data does not match the server',
-    BAD_ENGINE = 'your game build does not match the server',
-    BAD_PROTO = 'protocol mismatch — update the game or the server',
-    SERVER_FULL = 'the server is full',
-    BANNED = 'you are banned from this server',
-    KICKED = 'you were kicked',
-    RATE = 'disconnected for flooding',
-    SUPERSEDED = 'this character logged in from somewhere else',
-    SHUTDOWN = 'the server shut down',
-    TEST_BUILD = 'this client is a test build; load the release game', -- OT3-302
-    UNREACHABLE = 'could not reach the server',
-    CLIENT_ERROR = 'joining failed (a client error; it was logged)', -- OT3-278: net.lua setupFailures
-}
+-- Human-readable reasons for the codes a real player can actually hit. OT3-721: each is the
+-- message code cl.fail.<CODE> (the English is in the string table). The detail carries the
+-- reason (expired ticket, wrong character, sign in again); a fixed "wrong password" for
+-- AUTH_FAILED was wrong for every one of them (backlog 276). TEST_BUILD: OT3-302;
+-- CLIENT_ERROR: OT3-278 (net.lua setupFailures).
+local FAIL_TEXT = {}
+for _, code in ipairs({ 'AUTH_FAILED', 'BAD_CONTENT', 'BAD_ENGINE', 'BAD_PROTO', 'SERVER_FULL', 'BANNED',
+    'KICKED', 'RATE', 'SUPERSEDED', 'SHUTDOWN', 'TEST_BUILD', 'UNREACHABLE', 'CLIENT_ERROR' }) do
+    FAIL_TEXT[code] = 'cl.fail.' .. code
+end
+-- OT3-721: the crime kinds CrimeUpdate names (OT3-510), as the player reads them.
+local CRIME_KIND = { theft = 'cl.crime.kind.theft', pickpocket = 'cl.crime.kind.pickpocket', crime = 'cl.crime.kind.crime',
+    assault = 'cl.crime.kind.assault', murder = 'cl.crime.kind.murder', trespass = 'cl.crime.kind.trespass' }
 
 local wasJoined = false
 
@@ -1229,11 +1230,10 @@ local function restoreTick()
         local fb = net.flags and net.flags.respawn
         print('[mp] restore: cell "' .. tostring(record.position.cellKey) .. '" is not in this load order')
         if type(fb) == 'table' and type(fb.cellKey) == 'string' and cellExists(fb.cellKey) then
-            notice('Your last location no longer exists (a mod was removed); you were moved to '
-                .. tostring(fb.cellKey))
+            notice(l10n.msg('cl.restore.moved_to', { cell = tostring(fb.cellKey) }))
             record.position = { cellKey = fb.cellKey, x = fb.x or 0, y = fb.y or 0, z = fb.z or 0 }
         else
-            notice('Your last location no longer exists (a mod was removed); you start where the game puts you')
+            notice(l10n.msg('cl.restore.start_default'))
             record.position = nil
         end
     end
@@ -1556,8 +1556,8 @@ local function start()
             -- the actual conversation off the top of the log.
             if not announcedConnect then
                 announcedConnect = true
-                notice('Connected to ' .. tostring(net.serverName or 'the server')
-                    .. ' as ' .. tostring(mp.getName() or '?'))
+                notice(net.serverName and l10n.msg('cl.net.connected', { server = tostring(net.serverName), name = tostring(mp.getName() or '?') })
+                    or l10n.msg('cl.net.connected_server', { name = tostring(mp.getName() or '?') }))
             end
             -- OT3-480: a RESUME into an engine that was already in play keeps the live
             -- inventory; the stored doc is older than it (a potion drunk or an item dropped just
@@ -1574,11 +1574,15 @@ local function start()
                 if not mp.isSystem() then toPlayer('MP_ScriptGate', { on = true }) end
             end
         elseif state == 'Failed' then
-            local why = FAIL_TEXT[net.lastError] or net.lastError or 'connection failed'
+            local whyMsg = FAIL_TEXT[net.lastError] and l10n.msg(FAIL_TEXT[net.lastError])
+                or (net.lastError and { text = tostring(net.lastError) }) or l10n.msg('cl.fail.connection')
+            local why = whyMsg.text
             local detail = net.lastErrorDetail
             -- UNREACHABLE's detail is the same sentence; do not say it twice.
             if detail == why then detail = nil end
             mp.set('netfail', why .. (detail and detail ~= '' and (' (' .. detail .. ')') or ''))
+            -- OT3-721: the same, coded, for the page to render in the player's language.
+            mp.set('netfailMsg', json.encode({ code = whyMsg.code, text = why, detail = detail }))
         end
         -- CONNECTION STATE IS A MODAL, NOT CHAT. A drop repeats every backoff tick, so
         -- narrating it in the chat log buried the actual conversation under a wall of
@@ -1966,7 +1970,11 @@ local eventHandlers = {
                 end
             end)
         end
-        notice(string.format('Your %s was reported. Bounty +%s.', tostring(data.kind or 'crime'), guard.int((tonumber(data.bounty) or 0) + 0.5))) -- OT3-278: %d of a NaN threw in 5.4
+        -- OT3-278: guard.int, as %d of a NaN threw in 5.4. OT3-721: the kind is a code where known.
+        local kind = tostring(data.kind or 'crime')
+        local kindCode = CRIME_KIND[kind]
+        notice(l10n.msg('cl.crime.reported', { kind = kindCode and l10n.msg(kindCode) or kind,
+            bounty = guard.int((tonumber(data.bounty) or 0) + 0.5) }))
     end,
 
     MP_PlayerArrest = function(data)
@@ -2184,7 +2192,7 @@ local eventHandlers = {
         -- player exactly where they were, having just pressed "accept" — which reads as the
         -- invite being broken rather than the travel being. One line each is the whole fix.
         if not data.cellKey then
-            notice('Could not work out where they are — ask them to try again.')
+            notice(l10n.msg('cl.travel.where_unknown'))
             return
         end
         -- The rejoin position hold re-asserts the stored spot for 8 s; a returning guest who
@@ -2202,7 +2210,7 @@ local eventHandlers = {
         end)
         if not ok then
             print('[mp] invite teleport failed: ' .. tostring(err))
-            notice('Could not travel to them just now.')
+            notice(l10n.msg('cl.travel.failed'))
         end
         mp.set('invitedTo', tostring(data.cellKey))
     end,
@@ -2214,25 +2222,25 @@ local eventHandlers = {
     MP_PartyFollowGo = function(data)
         local player = playerScript()
         if not player then return end
-        if not data.cellKey then notice('Could not work out where your leader went.') return end
+        if not data.cellKey then notice(l10n.msg('cl.travel.leader_unknown')) return end
         local fare = math.max(0, math.floor(tonumber(data.fare) or 0))
         if fare > 0 then
             local inv = types.Actor.inventory(player)
             if inv:countOf('gold_001') < fare then
-                notice('You cannot afford the ' .. fare .. ' gold fare.')
+                notice(l10n.msg('cl.travel.cannot_afford', { fare = fare }))
                 return
             end
             local gold = inv:find('gold_001')
             if gold then gold:remove(fare) end
         end
         local paid = math.max(0, math.floor(tonumber(data.paid) or 0))
-        if paid > 0 then notice('You pay the ' .. paid .. ' gold fare.') end
+        if paid > 0 then notice(l10n.msg('cl.travel.paid', { fare = paid })) end
         local ok, err = pcall(function()
             player:teleport(inviteCellArg(tostring(data.cellKey)), util.vector3(data.x or 0, data.y or 0, data.z or 0))
         end)
         if not ok then
             print('[mp] party follow teleport failed: ' .. tostring(err))
-            notice('Could not follow just now.')
+            notice(l10n.msg('cl.travel.follow_failed'))
         end
     end,
 
@@ -2286,8 +2294,8 @@ local eventHandlers = {
         -- Not your own arrival: you know you just joined, and on a world switch the server
         -- re-announces every occupant including you.
         if data.id ~= net.playerId then
-            toPlayer('MP_UiChatMessage',
-                { channel = 'server', text = tostring(data.name) .. ' joined the world.' })
+            local m = l10n.msg('cl.world.joined', { name = tostring(data.name) })
+            toPlayer('MP_UiChatMessage', { channel = 'server', text = m.text, code = m.code, args = m.args })
         end
     end,
 
@@ -2295,8 +2303,8 @@ local eventHandlers = {
         if data.id == nil then return end -- no key, nothing to clear: t[nil] = nil throws, and a throwing handler goes silent
         for i, p in ipairs(roster) do
             if p.id == data.id then
-                toPlayer('MP_UiChatMessage',
-                    { channel = 'server', text = tostring(p.name) .. ' left the world.' })
+                local m = l10n.msg('cl.world.left', { name = tostring(p.name) })
+                toPlayer('MP_UiChatMessage', { channel = 'server', text = m.text, code = m.code, args = m.args })
                 table.remove(roster, i)
                 break
             end
@@ -3436,7 +3444,7 @@ local eventHandlers = {
         end)
         if ok then
             print('[mp] quest spawn replayed: ' .. tostring(data.recordId))
-            if not (mp.isSystem()) then notice('Something stirs nearby.') end
+            if not (mp.isSystem()) then notice(l10n.msg('cl.quest.spawn_nearby')) end
         else
             print('[mp] quest spawn failed: ' .. tostring(err))
         end

@@ -16,6 +16,7 @@
 // rather than "unknown command": a moderator who cannot ban should learn that, and hiding
 // the command's existence buys nothing when the command list is in the protocol doc.
 
+import { coded, msg, type Msg } from '../l10n';
 import type { AuditOutcome, AuditRow, LoginLog } from './admin-audit';
 import type { Schedule } from './schedule';
 import type { LedgerEntry } from './trade';
@@ -26,7 +27,7 @@ import type { BanStore } from '../persist/banstore';
 import type { ResumeStore } from './resume';
 import type { Moderation } from './moderation';
 import { refusals } from './refusals';
-import { broadcastChat } from './chat';
+import { broadcastChat, operatorLine, serverLine } from './chat';
 import { log } from '../log';
 import { GOLD_ID, hintGold } from './economy';
 import { itemSources } from './itemsource';
@@ -401,7 +402,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       if (actor.rank < 2) return rec.no('minrank', refusal('motd', 2, actor.rank));
       if (text.length > 512) return rec.no('args', 'MOTD too long (max 512 chars).');
       ctx.setMotd(text);
-      broadcastChat(ctx.roster, { channel: 'server', text });
+      broadcastChat(ctx.roster, operatorLine(text)); // the operator's own words
       audit(rec, actor, 'motd', { text });
       return `MOTD set to: ${text}`;
     },
@@ -512,7 +513,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
         const applied = effects ? await ctx.questEffects!.apply(got.charKey, questId, index) : undefined;
         if (live) {
           live.peer.sendEvent('JournalEntry', { questId, index, regress: true });
-          live.peer.sendEvent('ChatMessage', { channel: 'server', text: `${actor.name} set your journal for ${questId} to stage ${index}.` });
+          live.peer.sendEvent('ChatMessage', serverLine(msg('srv.staff.journal_set', { staff: actor.name, quest: questId, index })));
         }
         audit(rec, actor, 'quest', { sub, questId, ...(sub === 'set' ? { index, effects } : {}), ...(wantLive ? { live: live !== undefined } : {}),
           ...(facts ? { factsRemoved: facts.removed, factsKept: facts.kept.length } : {}),
@@ -710,7 +711,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       ctx.moderation.forgetAnomalies(key); // a stale tally would mislead /flags
       audit(rec, actor, 'quarantine_lift', { lifted });
       if (!lifted) return `${t.name} is not quarantined.`;
-      t.online?.peer.sendEvent('ChatMessage', { channel: 'server', text: 'A moderator lifted the review hold on your account: you can drop items and use containers again.' });
+      t.online?.peer.sendEvent('ChatMessage', serverLine(msg('srv.staff.quarantine_lifted')));
       return `Lifted the quarantine of ${t.name}.`;
     },
   },
@@ -732,9 +733,8 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       const reason = args.slice(2).join(' ').slice(0, MAX_ARG) || `muted by ${actor.name}`;
       const until = minutes > 0 ? Date.now() + minutes * 60_000 : undefined;
       ctx.setMuted(t.accountKey!, true, until, reason);
-      t.online?.peer.sendEvent('ChatMessage', {
-        channel: 'server', text: `You are muted ${minutes > 0 ? `for ${minutes} min` : 'until a moderator lifts it'}: ${reason}`,
-      });
+      t.online?.peer.sendEvent('ChatMessage', serverLine(minutes > 0
+        ? msg('srv.staff.muted_for', { minutes, reason }) : msg('srv.staff.muted_perm', { reason })));
       audit(rec, actor, 'mute', { minutes: minutes || 'perm', reason });
       return `Muted ${t.name} ${minutes > 0 ? `for ${minutes} min` : 'permanently'}: ${reason}`;
     },
@@ -1034,7 +1034,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       }
       const until = new Date(lockUntil).toISOString().slice(0, 16).replace('T', ' ');
       for (const p of ctx.roster.inWorld()) {
-        if (p.accountKey === t.accountKey) p.peer.sendEvent('ChatMessage', { channel: 'server', text: `${actor.name} changed your handle to ${handle}: ${reason}` });
+        if (p.accountKey === t.accountKey) p.peer.sendEvent('ChatMessage', serverLine(msg('srv.staff.handle_changed', { staff: actor.name, handle, reason })));
       }
       audit(rec, actor, 'handle', { old: r.old, handle, reset, lockedUntil: new Date(lockUntil).toISOString(), live: r.sessions, reason });
       return `Handle of ${t.accountKey} is now ${handle} (was ${r.old ?? 'none'}); `
@@ -1081,7 +1081,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
           const p = t.online;
           if (recordId === GOLD_ID) hintGold(p, 'admin');
           itemSources.credit(p, 'staff', recordId, count);
-          p.peer.sendEvent('AdminGive', { recordId, count, note: `${actor.name} gave you back ${count}x ${recordId}.` });
+          p.peer.sendEvent('AdminGive', { recordId, count, ...coded('note', msg('srv.staff.gave_back', { staff: actor.name, count, item: recordId })) });
           ctx.ledger({ id: 0, ts: Date.now(), reason: `restore by ${actor.name}: ${reason}`,
             a: { char: `staff:${actor.accountKey}`, name: actor.name, gave: [{ id: recordId, n: count }] },
             b: { char: p.charId, name: p.name, gave: [] } });
@@ -1249,10 +1249,12 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       rec.on(t);
       let at: { cellKey: string; x: number; y: number; z: number };
       let label: string;
+      let told: Msg; // OT3-721: what the moved player reads
       if (dest.toLowerCase() === '@respawn') {
         if (!ctx.chars) return rec.no('unavailable', 'The respawn point is not known on this world.');
         at = ctx.chars.safePoint();
         label = `the respawn point (${at.cellKey})`;
+        told = msg('srv.staff.moving_to_respawn', { staff: actor.name, cell: at.cellKey });
       } else {
         const to = ctx.roster.findByName(dest);
         if (!to) return rec.no('notfound', `No player named "${dest}".`);
@@ -1260,9 +1262,10 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
         if (!to.cellKey || !to.pose) return rec.no('invalid', `${to.name} is not in a cell yet.`);
         at = { cellKey: to.cellKey, x: to.pose.x, y: to.pose.y, z: to.pose.z };
         label = `${to.name} (${to.cellKey})`;
+        told = msg('srv.staff.moving_to_player', { staff: actor.name, name: to.name, cell: to.cellKey });
       }
       sendTeleport(t.online!, at.cellKey, at);
-      t.online!.peer.sendEvent('ChatMessage', { channel: 'server', text: `${actor.name} is moving you to ${label}.` });
+      t.online!.peer.sendEvent('ChatMessage', serverLine(told));
       audit(rec, actor, 'send', { to: dest, cellKey: at.cellKey });
       return `Teleporting ${t.name} to ${label}. If they do not arrive (still loading, client stuck), /unstick moves their saved position.`;
     },

@@ -12,7 +12,7 @@ test('parseEmote: /me, canned emotes, plain slash lines', () => {
   assert.deepEqual(parseEmote('/me waves hello'), { text: 'waves hello' });
   assert.deepEqual(parseEmote('/ME  grins  '), { text: 'grins' });
   assert.deepEqual(parseEmote('/me'), { empty: true });
-  assert.deepEqual(parseEmote('/wave'), { text: 'waves.', anim: 'idle2' });
+  assert.deepEqual(parseEmote('/wave'), { text: 'waves.', anim: 'idle2', code: 'srv.emote.wave' }, 'OT3-721: the canned words carry their code');
   assert.equal(parseEmote('/constructor'), undefined, 'prototype keys are not emotes');
   assert.equal(parseEmote('/unknown x'), undefined);
   assert.equal(parseEmote('hello /me'), undefined);

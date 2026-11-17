@@ -54,7 +54,7 @@ function rig(over: Partial<DownedRules> = {}, opts: { party?: number[][]; busy?:
     partyOf,
     isBusy: (id) => busy.has(id),
     send: (p, name, body) => void sent.push({ to: p.id, name, body }),
-    chat: (p, channel, text) => void chats.push({ to: p.id, channel, text }),
+    chat: (p, channel, text) => void chats.push({ to: p.id, channel, text: text.text }),
     respawn: (p, reason) => void respawns.push({ id: p.id, reason, at: now }),
     maxHealth: () => 80,
     helperCredit: (r, v) => void credits.push({ rescuer: r.id, rescued: v.id }),

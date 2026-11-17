@@ -6,6 +6,7 @@ import type { LValue } from '../proto/lser';
 import { fanOut } from '../proto/fanout';
 import type { Player, Roster } from './players';
 import type { Moderation } from './moderation';
+import { msg as tr, type Msg, type MsgArgs, type MsgCode } from '../l10n'; // `msg` is a local name here
 
 /** What chat delivery needs to know about the world it runs in. */
 export interface ChatContext {
@@ -103,11 +104,11 @@ export function replayWindow<T extends { ts: number }>(...sources: T[][]): T[] {
 const MAX_GLOBAL_CHARS = 256;
 
 // Returns the refusal to whisper back, or null when the line may go out.
-function globalRefusal(lastGlobalAt: Map<string, number>, cooldownMs: number, player: Player, now: number): string | null {
-  if ((player.probationUntil ?? 0) > now) return 'New accounts cannot use global chat for their first day.';
+function globalRefusal(lastGlobalAt: Map<string, number>, cooldownMs: number, player: Player, now: number): Msg | null {
+  if ((player.probationUntil ?? 0) > now) return tr('srv.chat.global_probation');
   const last = lastGlobalAt.get(player.accountKey) ?? 0;
   if (now - last < cooldownMs) {
-    return `Global chat: wait ${Math.ceil((cooldownMs - (now - last)) / 1000)} s before the next line.`;
+    return tr('srv.chat.global_wait', { s: Math.ceil((cooldownMs - (now - last)) / 1000) });
   }
   // ponytail: one entry per account that ever spoke globally; prune when it passes 10k.
   if (lastGlobalAt.size > 10_000) {
@@ -129,14 +130,14 @@ const WIDE_BURST = 8;
 const WIDE_EVERY_MS = 2_000;
 const WIDE_PROBATION_EVERY_MS = 5_000;
 
-function wideRefusal(budget: Map<string, { tokens: number; at: number }>, player: Player, now: number): string | null {
+function wideRefusal(budget: Map<string, { tokens: number; at: number }>, player: Player, now: number): Msg | null {
   const every = (player.probationUntil ?? 0) > now ? WIDE_PROBATION_EVERY_MS : WIDE_EVERY_MS;
   const b = budget.get(player.accountKey) ?? { tokens: WIDE_BURST, at: now };
   b.tokens = Math.min(WIDE_BURST, b.tokens + (now - b.at) / every);
   b.at = now;
   if (b.tokens < 1) {
     budget.set(player.accountKey, b);
-    return `Everyone hears this channel: wait ${Math.ceil(((1 - b.tokens) * every) / 1000)} s before the next line.`;
+    return tr('srv.chat.wide_wait', { s: Math.ceil(((1 - b.tokens) * every) / 1000) });
   }
   b.tokens -= 1;
   budget.set(player.accountKey, b);
@@ -169,6 +170,11 @@ export type ChatMessageBody = {
   // render "-> Name: text" instead of "Name: text". Absent on the recipient's copy.
   to?: string;
   text: string;
+  // OT3-721: a line the SERVER wrote (a notice, a refusal, a canned emote) also carries its
+  // message code and parameters; the client renders it in the player's language and falls back
+  // to `text`. Player chat carries none: what a player typed is not translated.
+  code?: MsgCode;
+  args?: MsgArgs;
   // OT3-103: an action line ("Alice waves"): the client draws it as "* Alice waves" and, for a
   // named emote, plays `anim` on the speaker's body if it has that animation group.
   emote?: boolean;
@@ -177,18 +183,20 @@ export type ChatMessageBody = {
 
 // OT3-103: the canned emotes. "/wave" shows "<name> waves." to everyone in range; `anim` is the
 // animation group the client tries on the speaker (a group the body lacks is simply skipped).
-export const EMOTES: Readonly<Record<string, { text: string; anim: string }>> = {
-  wave: { text: 'waves.', anim: 'idle2' },
-  bow: { text: 'bows.', anim: 'idle3' },
-  laugh: { text: 'laughs.', anim: 'idle4' },
-  cheer: { text: 'cheers.', anim: 'idle5' },
-  shrug: { text: 'shrugs.', anim: 'idle6' },
-  salute: { text: 'salutes.', anim: 'idle7' },
-  dance: { text: 'dances.', anim: 'idle8' },
+// OT3-721: `code` names the canned text in the string table (a /me line is the player's own words).
+const emote = (code: MsgCode, anim: string): { text: string; anim: string; code: MsgCode } => ({ text: tr(code).text, anim, code });
+export const EMOTES: Readonly<Record<string, { text: string; anim: string; code: MsgCode }>> = {
+  wave: emote('srv.emote.wave', 'idle2'),
+  bow: emote('srv.emote.bow', 'idle3'),
+  laugh: emote('srv.emote.laugh', 'idle4'),
+  cheer: emote('srv.emote.cheer', 'idle5'),
+  shrug: emote('srv.emote.shrug', 'idle6'),
+  salute: emote('srv.emote.salute', 'idle7'),
+  dance: emote('srv.emote.dance', 'idle8'),
 };
 
 /** "/me waves" -> {text:'waves'}; "/wave" -> the canned emote; anything else -> undefined. */
-export function parseEmote(line: string): { text: string; anim?: string } | { empty: true } | undefined {
+export function parseEmote(line: string): { text: string; anim?: string; code?: MsgCode } | { empty: true } | undefined {
   const m = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(line);
   if (!m) return undefined;
   const cmd = m[1]!.toLowerCase();
@@ -197,7 +205,7 @@ export function parseEmote(line: string): { text: string; anim?: string } | { em
     return t === '' ? { empty: true } : { text: t };
   }
   const e = Object.prototype.hasOwnProperty.call(EMOTES, cmd) ? EMOTES[cmd] : undefined;
-  return e ? { text: e.text, anim: e.anim } : undefined;
+  return e ? { text: e.text, anim: e.anim, code: e.code } : undefined;
 }
 
 // isMuted: Phase 3.8/2.5 — a listener who muted the speaker (or a moderator mute, which
@@ -220,8 +228,19 @@ export function broadcastChat(
   });
 }
 
-export function serverWhisper(player: Player, text: string): void {
-  player.peer.sendEvent('ChatMessage', { channel: 'server', text } satisfies ChatMessageBody);
+/** OT3-721: a server line as it goes on the wire: the English text plus its code and parameters. */
+export function serverLine(m: Msg): ChatMessageBody {
+  return { channel: 'server', text: m.text, code: m.code, ...(m.args ? { args: m.args } : {}) };
+}
+
+/** OT3-721: a server line in an OPERATOR's own words (MOTD, a broadcast, a schedule): sent as
+ *  typed, with no code. Never for a sentence written in this code base (use msg()). */
+export function operatorLine(text: string): ChatMessageBody {
+  return { channel: 'server', text };
+}
+
+export function serverWhisper(player: Player, m: Msg): void {
+  player.peer.sendEvent('ChatMessage', serverLine(m));
 }
 
 interface ChatHooks {
@@ -259,12 +278,12 @@ function deliverWhisper(
   mod?: Moderation,
 ): void {
   if (toAcct === '' || toAcct === player.accountKey) {
-    serverWhisper(player, 'Pick someone to whisper.');
+    serverWhisper(player, tr('srv.chat.whisper_pick'));
     return;
   }
   const target = ctx.roster.activeForAccount(toAcct) ?? ctx.roster.findByName(toAcct);
   if (target === player) {
-    serverWhisper(player, 'Pick someone to whisper.');
+    serverWhisper(player, tr('srv.chat.whisper_pick'));
     return;
   }
   if (!target || !target.inWorld) {
@@ -279,7 +298,7 @@ function deliverWhisper(
       log('info', 'chat.whisper', { from: player.name, to: relayed, chars: line.length, relayed: true });
       return;
     }
-    serverWhisper(player, `Nobody called ${toAcct} is online here.`);
+    serverWhisper(player, tr('srv.chat.whisper_nobody', { name: toAcct }));
     return;
   }
   recordChat(mod, player, 'whisper', line);
@@ -336,12 +355,14 @@ export function handleChatSend(
   // speaker is in (always proximity, whatever sayScope says: an emote is a thing you SEE).
   const emote = channel === 'say' || channel === 'world' || channel === 'global' ? parseEmote(line) : undefined;
   if (emote !== undefined) {
-    if ('empty' in emote) { serverWhisper(player, 'Usage: /me <action>'); return; }
+    if ('empty' in emote) { serverWhisper(player, tr('srv.chat.me_usage')); return; }
     recordChat(mod, player, 'say', line);
     const shown = ctx.filter ? ctx.filter(emote.text) : emote.text;
     const msg: ChatMessageBody = {
       channel: 'say', from: player.name, fromId: player.id, text: shown, emote: true,
       ...(emote.anim !== undefined ? { anim: emote.anim } : {}),
+      // A canned emote's words are the server's (translated); a /me line is the player's.
+      ...(emote.code !== undefined && shown === emote.text ? { code: emote.code } : {}),
     };
     sayNear(ctx, player, msg);
     log('info', 'chat.emote', { from: player.name, chars: shown.length });
@@ -376,7 +397,7 @@ export function handleChatSend(
     return;
   }
   if (channel === 'novice' && ctx.noviceOk?.(player) !== true) {
-    serverWhisper(player, `The Novice channel is for characters below level ${NOVICE_MAX_LEVEL} and mentors.`);
+    serverWhisper(player, tr('srv.chat.novice_only', { level: NOVICE_MAX_LEVEL }));
     return;
   }
   // OT3-110: 'party' means the party now. A client from before the rename sends its world
@@ -385,11 +406,11 @@ export function handleChatSend(
     : channel === 'party' ? ctx.partyMembers?.(player.accountKey) ?? []
     : channel === 'fellowship' ? ctx.fellowshipMembers?.(player.accountKey) ?? [] : [];
   if (channel === 'party' && members.length === 0) {
-    serverWhisper(player, 'You are not in a party.');
+    serverWhisper(player, tr('srv.chat.no_party'));
     return;
   }
   if (channel === 'fellowship' && members.length === 0) {
-    serverWhisper(player, 'You are not in a fellowship.');
+    serverWhisper(player, tr('srv.chat.no_fellowship'));
     return;
   }
   recordChat(mod, player, channel, line);
@@ -406,7 +427,7 @@ export function handleChatSend(
     // WORLD: the people in your world (server.ts commandCtx). PARTY / FELLOWSHIP: its members
     // here (a member offline reads the channel's scrollback on their next join).
     if (members.length === 0) {
-      serverWhisper(player, 'Nobody is here to hear you.');
+      serverWhisper(player, tr('srv.chat.nobody_hears'));
       return;
     }
     // OT3-124: one pass with a Set; includes() per recipient was O(N^2) on world chat.
@@ -450,7 +471,7 @@ export function handleChatSend(
 function deliverFaction(ctx: ChatContext, player: Player, factionId: string, rawLine: string, mod?: Moderation): void {
   const me = ctx.factionStanding?.(player, factionId);
   if (!me) {
-    serverWhisper(player, 'You are not a member of that faction.');
+    serverWhisper(player, tr('srv.chat.not_in_faction'));
     return;
   }
   const refused = wideRefusal(ctx.wideChat ??= new Map(), player, Date.now());

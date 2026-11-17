@@ -6,6 +6,7 @@
 // in their own phase, while a third still reaches the original at home; crossing cells keeps
 // the copy (re-homed, not dropped); arrival, abandonment, death, the cap, the party, restart and
 // relog; a non-phase-relevant follower keeps the shared one-owner claim.
+import type { Msg } from '../src/l10n';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PhaseIndex, type CellFacts, type Fact } from '../src/phase/facts';
@@ -35,7 +36,7 @@ function rig(opts: { room?: () => boolean; party?: Record<string, string[]> } = 
   const index = new PhaseIndex({ facts: (c) => facts.get(c), members, visible: (at, c) => at === c,
     arrivals: (c, cell) => moved.into(c, cell), arrivalCells: (c) => moved.cells(c) });
   const variants = new VariantRegistry();
-  const told: [number, string][] = [];
+  const told: [number, Msg][] = [];
   const rehomes: unknown[] = [];
   const quietWrites: boolean[] = [];
   const write = (c: string, cell: string, ref: string, f: Fact | undefined) => {

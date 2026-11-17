@@ -50,7 +50,7 @@ function rig(over: Partial<StuckRules> = {}) {
     savedDoor: (p) => saved.get(p.charId),
     fallbacks: () => fallbacks,
     dry: (at) => (wet.has(at.cellKey) ? undefined : at),
-    tell: (p, text) => void told.push({ to: p.id, text }),
+    tell: (p, text) => void told.push({ to: p.id, text: text.text }),
     move: (p, at) => sendTeleport(p, at.cellKey, at), // the staff path itself
     audit: (row) => void audits.push(row),
     count: (r) => { counts[r] = (counts[r] ?? 0) + 1; },

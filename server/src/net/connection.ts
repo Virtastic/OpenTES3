@@ -4,6 +4,7 @@
 // CONNECTED -> (Hello <= timeout) -> HELLO_OK -> (auth) -> AUTHED -> (Ready) -> IN_WORLD.
 // Text frames = JSON session tier; binary frames = enveloped event tier.
 
+import { msg } from '../l10n';
 import { inbound, type PeerQuarantine } from '../core/peerquarantine';
 import type { PeerGuard } from '../core/peerguard';
 import type { CombatLinger } from '../core/combatlinger';
@@ -1452,9 +1453,7 @@ export class Connection implements Peer {
       // which is the one thing that makes a flood worse.
       if (!this.chatWarned) {
         this.chatWarned = true;
-        serverWhisper(this.player, onProbation
-          ? 'New accounts can send one message every 5 seconds for their first day.'
-          : 'You are sending messages too quickly.');
+        serverWhisper(this.player, onProbation ? msg('srv.chat.rate_probation') : msg('srv.chat.rate'));
         log('warn', 'chat.rate_limited', { ip: this.ip, player: this.player.name });
         metrics.rateLimited.inc({ budget: 'chat' });
       }

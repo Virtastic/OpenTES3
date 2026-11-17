@@ -648,11 +648,13 @@ print('social.lua -- SocialResult is rendered in English')
 do
   local f = io.open('./openmw/files/data/scripts/mp/social.lua')
   local src = f:read('*a'):gsub('\r\n', '\n'); f:close() -- a Windows checkout (autocrlf) hands back CRLF
-  local chunk = src:match('(local SOCIAL_FAIL = .-\nend\n)')
+  -- OT3-721: the tables hold message codes; socialText returns {code, args, text}.
+  local chunk = src:match('(local SOCIAL_FAIL = .-local function socialText.-\nend\n)')
   check('the message tables were found', chunk ~= nil)
   local socialText
   if chunk then
-    socialText = assert((loadstring or load)(chunk .. '\nreturn socialText'))()
+    local coded = assert((loadstring or load)("local l10n = require('scripts.mp.l10n')\n" .. chunk .. '\nreturn socialText'))()
+    socialText = function(...) return coded(...).text end
   end
   check('socialText loaded', type(socialText) == 'function')
   if type(socialText) == 'function' then
@@ -1152,13 +1154,13 @@ do
   local fl = s:match('MP_FriendList = function%(data%)(.-)MP_FriendRequestReceived')
   check('social.lua MP_FriendList notices a newly present friend request and invite',
     fl ~= nil and fl:find("if not requestsSaid[acct] then", 1, true) ~= nil
-    and fl:find("notice(tostring(name) .. ' sent you a friend request (O)')", 1, true) ~= nil
+    and fl:find("notice(l10n.msg('cl.social.friend_request', { name = tostring(name) }))", 1, true) ~= nil
     and fl:find("if not invitesSaid[acct] then", 1, true) ~= nil
-    and fl:find("notice(tostring(iv.name) .. ' invited you to join them (O)')", 1, true) ~= nil,
+    and fl:find("notice(l10n.msg('cl.social.invite', { name = tostring(iv.name) }))", 1, true) ~= nil,
     'a cross-world request or invite is silent again')
   -- Backlog 276: AUTH_FAILED is not always a wrong password; the detail says which.
   check("global.lua does not blame every AUTH_FAILED on the password",
-    g:find("AUTH_FAILED = 'sign-in was refused'", 1, true) ~= nil
+    g:find("'AUTH_FAILED'", 1, true) ~= nil and require('scripts.mp.strings').en['cl.fail.AUTH_FAILED'] == 'sign-in was refused'
     and g:find('if detail == why then detail = nil end', 1, true) ~= nil)
   -- Backlog 136: pose bit 3 is USE on both ends. player.lua sent inAir there and puppet.lua
   -- read it as a swing, so every landing in degraded mode played a phantom chop.
@@ -1341,7 +1343,10 @@ do
     (ts:match('private async take%(.-\10  }') or ''):find("reply(false, 'guest'", 1, true) ~= nil)
   for _, h in ipairs({ 'MP_ContainerOpResult', 'MP_ObjectTakeResult' }) do
     local body = lua:match(h .. ' = function%(data%)(.-)\10end') or ''
-    check(h .. ' words the guest refusal', body:find("guest%s*=%s*'You are a guest here") ~= nil)
+    -- OT3-721: the wording is a message code; the sentence lives in the string table.
+    local code = body:match("guest%s*=%s*'(cl%.[%w_.]+)'")
+    local strings = require('scripts.mp.strings')
+    check(h .. ' words the guest refusal', code ~= nil and (strings.en[code] or ''):find('^You are a guest here') ~= nil, tostring(code))
   end
 end
 
@@ -2562,6 +2567,7 @@ do
       plateState = { sig = 'old' },
       net = { playerId = 9 },
       mirrored = 0, chats = {},
+      l10n = require('scripts.mp.l10n'), -- OT3-721
     }
     env.mirrorRoster = function() env.mirrored = env.mirrored + 1 end
     env.toPlayer = function(ev, d) env.chats[#env.chats + 1] = d.text end
@@ -2597,7 +2603,7 @@ do
     g:find('if gx then return world.getExteriorCell(gx, gy) end', 1, true) ~= nil
     and g:find('return world.getCellByName(cellKey)', 1, true) ~= nil)
   check('the player is told where they were moved',
-    g:find("notice('Your last location no longer exists (a mod was removed); you were moved to '", 1, true) ~= nil)
+    g:find("notice(l10n.msg('cl.restore.moved_to', { cell = tostring(fb.cellKey) }))", 1, true) ~= nil) -- OT3-721
 end
 
 -- Backlog 333-346 (adversarial review of the parallel commits): the client halves.
@@ -15963,11 +15969,12 @@ do
   local nt = io.open('./openmw/files/data/scripts/mp/net.lua'):read('*a')
   check('SummonRequest is on the mpSocial whitelist; a summon prompt reads as one',
     gl:find('InspectPlayer = true, SummonRequest = true,', 1, true) ~= nil
-      and so:find("summon = data.summon == true", 1, true) ~= nil and so:find(' asks you to join them. Go? (O)', 1, true) ~= nil)
+      and so:find("summon = data.summon == true", 1, true) ~= nil and so:find("l10n.msg('cl.party.summon_ask'", 1, true) ~= nil)
   check('the Welcome flags tell the page which social buttons the server allows',
     nt:find("mp.set('inspectMode',", 1, true) ~= nil and nt:find("mp.set('summonFriend', tostring(net.flags.summon == true))", 1, true) ~= nil)
-  local chunk = so:gsub('\r\n', '\n'):match('(local SOCIAL_FAIL = .-\nend\n)')
-  local socialText = chunk and assert((loadstring or load)(chunk .. '\nreturn socialText'))()
+  local chunk = so:gsub('\r\n', '\n'):match('(local SOCIAL_FAIL = .-local function socialText.-\nend\n)')
+  local coded = chunk and assert((loadstring or load)("local l10n = require('scripts.mp.l10n')\n" .. chunk .. '\nreturn socialText'))()
+  local socialText = coded and function(...) return coded(...).text end
   if socialText then
     for _, code in ipairs({ 'disabled', 'not_allowed', 'cannot_afford' }) do
       local t = socialText('InspectPlayer', false, code)
@@ -17130,7 +17137,9 @@ do
   local src = io.open(SO):read('*a'):gsub('\r\n', '\n')
   local chunk = src:match('(local MAIL_FAIL = .-\nlocal function mailText.-\nend\n)')
   check('the mail message tables were found', chunk ~= nil)
-  local mailText = chunk and assert((loadstring or load)(chunk .. '\nreturn mailText'))()
+  -- OT3-721: the tables hold message codes; mailText returns {code, args, text}.
+  local codedMail = chunk and assert((loadstring or load)("local l10n = require('scripts.mp.l10n')\n" .. chunk .. '\nreturn mailText'))()
+  local mailText = codedMail and function(...) return codedMail(...).text end
   if mailText then
     check('a sent letter says so', mailText('Send', true, '5') == 'Letter sent.', mailText('Send', true, '5'))
     for _, code in ipairs({ 'disabled', 'no_such_player', 'mailbox_full', 'rate', 'failed', 'has_items', 'no_such_mail', 'empty', 'contained' }) do
@@ -17149,8 +17158,8 @@ do
     mp = { set = function(k, v) set[k] = v end },
     json = { encode = function(t) return t end },
     require = function() return { Actor = { inventory = function() return { getAll = function() return { item } end } end } } end,
-    notice = function(t) notes[#notes + 1] = t end,
-    mailSeq = 0, mailUnseenSaid = -1, mailText = mailText,
+    notice = function(t) notes[#notes + 1] = type(t) == 'table' and t.text or t end,
+    mailSeq = 0, mailUnseenSaid = -1, mailText = codedMail, l10n = require('scripts.mp.l10n'),
   }
   local box = excerpt(SO, '        MP_MailBox = function(data)\n', '\n        MP_MailResult = function', 'local t = {', '}\nreturn t.MP_MailBox', names)
   check('MP_MailBox is where this test expects it', box ~= nil)
@@ -17211,7 +17220,8 @@ do
   for _, op in ipairs({ 'FellowshipCreate', 'FellowshipInvite', 'FellowshipAccept', 'FellowshipDecline',
       'FellowshipLeave', 'FellowshipKick', 'FellowshipLead', 'FellowshipDisband' }) do
     if not g:find(op .. ' = true', 1, true) then okOps = false end
-    if not so:find(op .. ' ', 1, true) then okOps = false end -- an English line for each op
+    -- OT3-721: a success line for each op, as a message code in the string table.
+    if not so:find("'" .. op .. "'", 1, true) or not require('scripts.mp.strings').en['cl.social.ok.' .. op] then okOps = false end
   end
   check('every fellowship op is on the mpSocial whitelist and has its own success line', okOps)
   check('global.lua hands FellowshipState and FellowshipInviteReceived to the player script',
@@ -17260,6 +17270,100 @@ do
     p:find("faction = type(data.faction) == 'string' and data.faction or nil,", 1, true) ~= nil
       and p:find('rank = tonumber(data.rank),', 1, true) ~= nil)
   package.loaded['scripts.mp.socialchan'] = nil
+end
+
+-- ======================================================= OT3-721: message codes and the string table
+print('l10n.lua -- OT3-721: coded messages render from the string table, English text is the fallback')
+do
+  package.loaded['scripts.mp.l10n'] = nil
+  local l10n = require('scripts.mp.l10n')
+  local strings = require('scripts.mp.strings')
+  check('the generated table holds English, and French and German tables exist (may be empty)',
+    type(strings.en) == 'table' and strings.en['srv.chat.no_party'] == 'You are not in a party.'
+      and type(strings.fr) == 'table' and type(strings.de) == 'table')
+  check('a known code renders its template with its args',
+    l10n.render({ code = 'srv.pvp.too_far', args = { name = 'Ann' }, text = 'x' }) == 'Ann is too far away to duel.')
+  check('a nested message argument is rendered too',
+    l10n.render({ code = 'srv.state.not_saved', text = 'x', args = {
+      what = { code = 'srv.state.kind.skills', text = 'skills' },
+      why = { code = 'srv.state.why.level_jump', text = 'y' } } })
+      == 'The server did not save a change to your skills: the level jumped by more than one at once.')
+  check('an unknown code falls back to the text the line carries (an older table, a newer server)',
+    l10n.render({ code = 'srv.not.a.code', text = 'Plain words.' }) == 'Plain words.')
+  check('a line with no code is left as it is', l10n.localize({ channel = 'say', text = 'hi' }).text == 'hi')
+  check('a missing {name} stays visible rather than throwing',
+    l10n.render({ code = 'srv.pvp.too_far', text = 'x' }) == '{name} is too far away to duel.')
+  check('an argument with a % in it is copied, not a pattern', l10n.text('srv.pvp.too_far', { name = '100%' }) == '100% is too far away to duel.')
+  check('msg() fills the English text for a client notice',
+    l10n.msg('cl.travel.paid', { fare = 30 }).text == 'You pay the 30 gold fare.' and l10n.msg('cl.travel.paid').code == 'cl.travel.paid')
+  check('setLang keeps English for a language with no table', l10n.setLang('xx') == 'en')
+  -- A translation renders, and a code the translation lacks falls back to English.
+  strings.fr['srv.chat.no_party'] = "Vous n'êtes pas dans un groupe."
+  check('setLang to a table that exists', l10n.setLang('fr') == 'fr')
+  check('a translated code renders in the chosen language',
+    l10n.localize({ channel = 'server', code = 'srv.chat.no_party', text = 'You are not in a party.' }).text == "Vous n'êtes pas dans un groupe.")
+  check('...an untranslated one falls back to English, not to nothing',
+    l10n.text('srv.chat.rate') == 'You are sending messages too quickly.')
+  strings.fr['srv.chat.no_party'] = nil
+  l10n.setLang('en')
+  check('a coded field of another event ({note, noteCode, noteArgs}) reads as a message',
+    l10n.render(l10n.field({ note = 'You revived Ann: 20 gold.', noteCode = 'srv.helper.revived', noteArgs = { name = 'Ann', gold = 20 } }, 'note'))
+      == 'You revived Ann: 20 gold.' and l10n.field({}, 'note') == nil)
+
+  -- WIRING: one place renders (player.lua), the page picks the language.
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local ui = pl:match('MP_UiChatMessage = function%(data%)(.-)end,')
+  check('player.lua localizes a chat line before it is shown or bubbled',
+    ui ~= nil and ui:find('l10n.localize(data)', 1, true) ~= nil
+      and ui:find('l10n.localize(data)', 1, true) < (ui:find('pushMessage(data)', 1, true) or 0))
+  check("the page's lang: command is a page command and sets the language",
+    pl:find('lang = true, -- OT3-721', 1, true) ~= nil and pl:find("local lang = cmd:match('^lang:(%a+)$')", 1, true) ~= nil
+      and pl:find('l10n.setLang(lang)', 1, true) ~= nil)
+  local cm = io.open('./openmw/files/data/CMakeLists.txt'):read('*a')
+  check('the engine data ships l10n.lua and strings.lua',
+    cm:find('scripts/mp/l10n.lua', 1, true) ~= nil and cm:find('scripts/mp/strings.lua', 1, true) ~= nil)
+
+  -- LINT: a client notice is a code. A notice/say/noticeFn call with a quoted sentence (a string
+  -- with a space in it) on its line is an English literal on the screen. Engine text (a GMST) is
+  -- not a literal and passes.
+  local function sentenceNotice(line)
+    local code = line:gsub('%-%-.*$', '')
+    if not (code:find('notice%(') or code:find('noticeFn%(') or code:find('%f[%w]say%(')) then return false end
+    for lit in code:gmatch("'([^']*)'") do if lit:find(' ', 1, true) then return true end end
+    for lit in code:gmatch('"([^"]*)"') do if lit:find(' ', 1, true) then return true end end
+    return false
+  end
+  check('the notice lint catches a sentence and passes a code',
+    sentenceNotice("notice('You pay the ' .. paid .. ' gold fare.')") and sentenceNotice('deps.noticeFn("Too far away.")')
+      and sentenceNotice("say(nameOf(by) .. ' is reviving you.')")
+      and not sentenceNotice("notice(l10n.msg('cl.travel.paid', { fare = paid }))")
+      and not sentenceNotice("say(a and 'cl.x' or 'cl.y') -- a comment with words in it"))
+  local found = {}
+  for _, f in ipairs({ 'global.lua', 'social.lua', 'objects.lua', 'quests.lua', 'downed.lua', 'net.lua', 'outbox.lua',
+      'admin.lua', 'netstatus.lua', 'player.lua', 'actors.lua', 'scriptorders.lua', 'companion.lua', 'partyworld.lua',
+      'pickpocket.lua', 'combat.lua', 'world.lua' }) do
+    local fh = io.open('./openmw/files/data/scripts/mp/' .. f)
+    if fh then
+      local n = 0
+      for line in (fh:read('*a') .. '\n'):gmatch('(.-)\n') do
+        n = n + 1
+        if sentenceNotice(line) then found[#found + 1] = f .. ':' .. n .. ': ' .. line:gsub('^%s+', '') end
+      end
+      fh:close()
+    end
+  end
+  check('no client notice is an English literal (use l10n.msg)', #found == 0, table.concat(found, '\n        '))
+  -- Every cl.* code a Lua file names is in the table.
+  local missing = {}
+  for _, f in ipairs({ 'global.lua', 'social.lua', 'objects.lua', 'quests.lua', 'downed.lua', 'net.lua', 'outbox.lua',
+      'admin.lua', 'netstatus.lua' }) do
+    local src = io.open('./openmw/files/data/scripts/mp/' .. f):read('*a')
+    for c in src:gmatch("'(cl%.[%w_%.]+[%w_])'") do
+      if strings.en[c] == nil then missing[#missing + 1] = f .. ': ' .. c end
+    end
+  end
+  check('every cl.* code the Lua names is in the string table', #missing == 0, table.concat(missing, ', '))
+  package.loaded['scripts.mp.l10n'] = nil
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),

@@ -5,6 +5,7 @@
 // id, sender included, mirroring PlayerCellChange; dynamic stats -> VISIBLE only;
 // attributes/skills/level/spellbook/inventory -> store only; death -> plugin hooks).
 
+import { msg, type Msg, type MsgCode } from '../l10n';
 import { CombatLinger } from './combatlinger';
 import { tbl, finite, type LValue, type LTable, type JsLike } from '../proto/lser';
 import type { Player, Roster } from './players';
@@ -118,7 +119,7 @@ export interface StateCtx {
   // shows "Adventurer" next to a character the player named something else.
   onCharacterNamed?(player: Player, name: string): void;
   // OT3-32: why a chargen name may not be shown on the public world (null = fine). Absent = no rules.
-  characterNameRefusal?(player: Player, name: string): string | null;
+  characterNameRefusal?(player: Player, name: string): Msg | null;
   // Anti-cheat telemetry, same contract movement uses: the client authors its own character,
   // so this is the SIGNAL moderation acts on, never a rejection.
   noteAnomaly?(accountKey: string, kind: string): void;
@@ -286,7 +287,7 @@ function handleAppearance(ctx: StateCtx, player: Player, body: LTable): boolean 
   if (refused !== null) {
     log('info', 'state.character_name_refused', { from: player.name, name: appearance.name });
     appearance.name = player.name;
-    serverWhisper(player, `${refused} You appear as ${player.name} for now.`);
+    serverWhisper(player, msg('srv.name.refused_in_world', { why: refused, name: player.name }));
   }
   ctx.store.update(player.charId, (doc) => (doc.appearance = appearance));
   ctx.onCharacterNamed?.(player, appearance.name);
@@ -1410,7 +1411,7 @@ function invSpend(player: Player, key: string, want: number, nowMs: number): num
   return grant;
 }
 
-const HELD_TELL = 'Some of your items are being verified; they will be saved in a moment. Nothing is lost.';
+const HELD_TELL = msg('srv.inventory.held');
 
 // Applies INV_BUDGET to one declaration: returns the snapshot to store (the surplus of each key
 // beyond its budget taken off) and records what is held in player.invHeld.
@@ -2662,24 +2663,27 @@ let refusedWhy: string | undefined;
 function no(why: string): false { refusedWhy = why; return false; }
 // The player-facing sentence for a refusal code (told once per session per kind; refusals.ts).
 // 'shape' is a client bug, not something the player did: logged and counted, never told.
-const STATE_KIND_WORDS: Record<string, string> = {
-  PlayerAttributes: 'attributes', PlayerSkills: 'skills', PlayerLevel: 'level', PlayerSpellbook: 'spellbook',
-  PlayerInventory: 'inventory', PlayerItemAcquired: 'inventory', PlayerAppearance: 'appearance',
+// OT3-721: message codes; the English sentences are in src/l10n/en.json.
+const STATE_KIND_WORDS: Record<string, MsgCode> = {
+  PlayerAttributes: 'srv.state.kind.attributes', PlayerSkills: 'srv.state.kind.skills', PlayerLevel: 'srv.state.kind.level',
+  PlayerSpellbook: 'srv.state.kind.spellbook', PlayerInventory: 'srv.state.kind.inventory',
+  PlayerItemAcquired: 'srv.state.kind.inventory', PlayerAppearance: 'srv.state.kind.appearance',
 };
-const STATE_WHY_WORDS: Record<string, string> = {
-  raise_rate: 'it rose faster than the server allows; it is saved once the change settles',
-  level_rate: 'two level-ups came too close together; the next one is saved in a few seconds',
-  level_jump: 'the level jumped by more than one at once',
-  foreign_record: 'it names a custom spell made by another account',
-  unknown_record: 'it names a spell this world does not have',
-  too_many_items: 'the pack holds more distinct items than the server stores; drop or stash some',
-  incomplete: 'the character is missing its race, head, class or name',
-  unknown_content: 'it names a race or class this world does not have',
+const STATE_WHY_WORDS: Record<string, MsgCode> = {
+  raise_rate: 'srv.state.why.raise_rate',
+  level_rate: 'srv.state.why.level_rate',
+  level_jump: 'srv.state.why.level_jump',
+  foreign_record: 'srv.state.why.foreign_record',
+  unknown_record: 'srv.state.why.unknown_record',
+  too_many_items: 'srv.state.why.too_many_items',
+  incomplete: 'srv.state.why.incomplete',
+  unknown_content: 'srv.state.why.unknown_content',
 };
-export function stateRefusalTell(kind: string, why: string): string | undefined {
-  const words = STATE_WHY_WORDS[why];
+export function stateRefusalTell(kind: string, why: string): Msg | undefined {
+  const words = Object.prototype.hasOwnProperty.call(STATE_WHY_WORDS, why) ? STATE_WHY_WORDS[why] : undefined;
   if (!words) return undefined;
-  return `The server did not save a change to your ${STATE_KIND_WORDS[kind] ?? 'character'}: ${words}.`;
+  const what = Object.prototype.hasOwnProperty.call(STATE_KIND_WORDS, kind) ? STATE_KIND_WORDS[kind]! : 'srv.state.kind.character';
+  return msg('srv.state.not_saved', { what: msg(what), why: msg(words) });
 }
 
 const HANDLERS: Record<string, (ctx: StateCtx, player: Player, body: LTable) => boolean> = {

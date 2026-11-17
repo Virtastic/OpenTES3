@@ -24,6 +24,7 @@ local I = require('openmw.interfaces')
 local json = require('scripts.mp.json')
 local shared = require('scripts.mp.shared')
 local guard = require('scripts.mp.guard') -- OT3-278
+local l10n = require('scripts.mp.l10n') -- OT3-721
 local scriptClasses = require('scripts.mp.scriptclasses')
 -- OT3-278: one-shot progress (journal, story globals, factions, crime, topics, NPC locals) is
 -- held until the server acknowledges it and replayed after a reconnect.
@@ -1207,7 +1208,7 @@ function quests.dropBorrowedCurse(player)
         if q and (q.stage or 0) >= 50 then return end
         spells:remove('corprus')
         print('[mp] corprus: removed a curse from another campaign')
-        notice("Dagoth Gares' curse belongs to a quest your journal has not reached, so it was lifted.")
+        notice(l10n.msg('cl.quest.curse_lifted'))
     end)
 end
 
@@ -1655,7 +1656,7 @@ handlers.MP_DialogueLockResult = function(data)
     -- time. Say so, close the window and release as Goodbye does: the release sends what the
     -- conversation agreed (disposition, Fight/Flee), which the server still admits for a while.
     if data.reason == 'idle' and not data.granted and lockHeld and lockHeld:isValid() and lockHeld.id == obj.id then
-        notice('You have been silent too long; ' .. refName(obj) .. ' turns back to their business.')
+        notice(l10n.msg('cl.dialogue.idle', { name = refName(obj) }))
         local player = playerObj()
         if player then pcall(function() player:sendEvent('MP_CloseDialogue', {}) end) end
         quests.releaseLock('idle')
@@ -1704,22 +1705,23 @@ handlers.MP_DialogueLockResult = function(data)
         -- OT3-278 (dialogue F6): fighting another player; nobody talks to it until that ends.
         if data.reason == 'busy_combat' then
             mirrorLock({ ref = obj.recordId, granted = false, reason = 'busy_combat' })
-            notice(refName(obj) .. ' is fighting and will not talk now.')
+            notice(l10n.msg('cl.dialogue.busy_combat', { name = refName(obj) }))
             return
         end
         -- OT3-273: not "talking to someone else": absent in the story this player is in.
         if data.reason == 'absent_in_phase' then
             mirrorLock({ ref = obj.recordId, granted = false, reason = 'absent_in_phase' })
-            notice(refName(obj) .. ' is not here in the story you are in.')
+            notice(l10n.msg('cl.dialogue.absent_in_phase', { name = refName(obj) }))
             if deps.phaseRefusedFn then deps.phaseRefusedFn(refName(obj)) end
             return
         end
         local holder = data.holderId and deps.rosterNameFn and deps.rosterNameFn(data.holderId)
-        local who = holder or (data.holderId and ('player ' .. string.format('%.0f', data.holderId)))
-            or 'someone else'
+        local whoArg = holder or (data.holderId and l10n.msg('cl.who.player', { id = string.format('%.0f', data.holderId) }))
+            or l10n.msg('cl.who.someone_else')
+        local who = type(whoArg) == 'table' and whoArg.text or whoArg
         mirrorLock({ ref = obj.recordId, granted = false,
             holderId = data.holderId and string.format('%.0f', data.holderId) or nil, holder = who })
-        notice(refName(obj) .. ' is talking to ' .. who .. ' — wait your turn')
+        notice(l10n.msg('cl.dialogue.held', { name = refName(obj), who = whoArg }))
     end
 end
 

@@ -10,14 +10,19 @@
 // INFO record) the server cannot author; the festival speaks through server chat.
 
 import type { Plugin, PluginApi, PluginPlayer } from '../api';
+import { msg, type MsgCode } from '../../l10n';
+import { serverLine } from '../../core/chat';
 
 export interface Festival {
   id: string;
-  name: string;
+  // OT3-721: message codes (src/l10n/en.json): `name` mid-sentence ("the New Life Festival"),
+  // `title` at the start of one ("The New Life Festival").
+  name: MsgCode;
+  title: MsgCode;
   month: number; // 0-based (Morning Star = 0)
   day: number;   // 1-based
-  gift: { recordId: string; count: number; what: string };
-  lines: string[];
+  gift: { recordId: string; count: number; what: MsgCode };
+  line: MsgCode;
 }
 
 // Dates from the Tamrielic calendar. New Life (1 Morning Star) and Heart's Day (16 Sun's Dawn)
@@ -26,19 +31,19 @@ export interface Festival {
 // Gifts are vanilla Morrowind.esm ids: Cyrodiilic Brandy, heather, bonemeal.
 export const FESTIVALS: Festival[] = [
   {
-    id: 'newlife', name: 'the New Life Festival', month: 0, day: 1,
-    gift: { recordId: 'potion_cyro_brandy_01', count: 1, what: 'a bottle of Cyrodiilic Brandy' },
-    lines: ['The taverns pour for free tonight: a new year, a New Life.'],
+    id: 'newlife', name: 'srv.festival.newlife', title: 'srv.festival.newlife.title', month: 0, day: 1,
+    gift: { recordId: 'potion_cyro_brandy_01', count: 1, what: 'srv.festival.newlife.gift' },
+    line: 'srv.festival.newlife.line',
   },
   {
-    id: 'heartsday', name: "Heart's Day", month: 1, day: 16,
-    gift: { recordId: 'ingred_heather_01', count: 3, what: 'a sprig of heather' },
-    lines: ['Bards sing of Polydor and Eloisa; inns give their beds to lovers tonight.'],
+    id: 'heartsday', name: 'srv.festival.heartsday', title: 'srv.festival.heartsday.title', month: 1, day: 16,
+    gift: { recordId: 'ingred_heather_01', count: 3, what: 'srv.festival.heartsday.gift' },
+    line: 'srv.festival.heartsday.line',
   },
   {
-    id: 'witches', name: 'the Witches Festival', month: 4, day: 30,
-    gift: { recordId: 'ingred_bonemeal_01', count: 2, what: 'a pouch of bonemeal' },
-    lines: ['Hags and conjurers walk the roads tonight. Keep a ward about you.'],
+    id: 'witches', name: 'srv.festival.witches', title: 'srv.festival.witches.title', month: 4, day: 30,
+    gift: { recordId: 'ingred_bonemeal_01', count: 2, what: 'srv.festival.witches.gift' },
+    line: 'srv.festival.witches.line',
   },
 ];
 
@@ -61,9 +66,9 @@ function today(api: PluginApi): { fest?: Festival; year: number } {
 
 function gift(api: PluginApi, p: PluginPlayer, f: Festival, year: number): void {
   if (!api.claimOnce?.(p.id, `festival:${f.id}:${year}`)) return;
-  api.give?.(p.id, f.gift.recordId, f.gift.count, `A gift for ${f.name}: ${f.gift.what}.`, `festival:${f.id}`);
+  api.give?.(p.id, f.gift.recordId, f.gift.count, msg('srv.festival.gift', { festival: msg(f.name), what: msg(f.gift.what) }), `festival:${f.id}`);
   const gold = api.config.festivals.giftGold;
-  if (gold > 0) api.give?.(p.id, 'gold_001', gold, `And ${gold} gold to spend on ${f.name}.`, `festival:${f.id}`);
+  if (gold > 0) api.give?.(p.id, 'gold_001', gold, msg('srv.festival.gold', { gold, festival: msg(f.name) }), `festival:${f.id}`);
 }
 
 export const festivals: Plugin = {
@@ -72,7 +77,7 @@ export const festivals: Plugin = {
     if (!api.config.festivals.enabled) return;
     const { fest, year } = today(api);
     if (!fest) return;
-    api.chat(player.id, { channel: 'server', text: `Today is ${fest.name}. ${fest.lines[0] ?? ''}`.trim() });
+    api.chat(player.id, serverLine(msg('srv.festival.today', { festival: msg(fest.name), line: msg(fest.line) })));
     gift(api, player, fest, year);
   },
   onTick(api) {
@@ -82,9 +87,9 @@ export const festivals: Plugin = {
     if (fest?.id === was) return;
     activeBy.set(api, fest?.id);
     const ended = FESTIVALS.find((f) => f.id === was);
-    if (ended) api.chat('all', { channel: 'server', text: `${ended.name[0]!.toUpperCase()}${ended.name.slice(1)} is over for another year.` });
+    if (ended) api.chat('all', serverLine(msg('srv.festival.over', { festival: msg(ended.title) })));
     if (!fest) return;
-    api.chat('all', { channel: 'server', text: `${fest.name[0]!.toUpperCase()}${fest.name.slice(1)} has begun! ${fest.lines.join(' ')}` });
+    api.chat('all', serverLine(msg('srv.festival.begun', { festival: msg(fest.title), line: msg(fest.line) })));
     for (const p of api.players()) gift(api, p, fest, year);
     api.log('info', 'festival.start', { id: fest.id, year });
   },

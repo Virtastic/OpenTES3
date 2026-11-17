@@ -32,7 +32,7 @@ export function stampedImmutable(text: string, reqPath: string): boolean {
   return paths.some(hit) && !nots.some(hit);
 }
 
-const STABLE = ['/play.js', '/spsaves.js', '/spmods.js', '/waitoverlay.js', '/modlib.mjs', '/missing.js',
+const STABLE = ['/play.js', '/l10n.js', '/admin/static/l10n.js', '/spsaves.js', '/spmods.js', '/waitoverlay.js', '/modlib.mjs', '/missing.js',
   '/index.html', '/launcher.html', '/ui/omw-theme.css', '/admin/static/play.js', '/mwdata/Morrowind.esm'];
 
 test('no stable-named page file (or its 404) is stamped immutable', { skip: !existsSync(caddyfile) && 'deploy/ not in this tree' }, () => {

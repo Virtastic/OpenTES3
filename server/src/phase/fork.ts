@@ -84,6 +84,7 @@
 // follows or escorts the attacker (worldstate followedBy), onForked drops that follow (the holder's
 // package, the claim): the copy fights its leader in the fork, and nobody else's world shows the
 // original still trailing the player who attacked it.
+import { msg, type Msg } from '../l10n';
 import { randomBytes } from 'node:crypto';
 import { log } from '../log';
 import { metrics } from '../metrics';
@@ -93,15 +94,15 @@ import type { BlowOpts, VariantDeath, VariantStats } from './variants';
 
 /** OT3-363: said to a member when their private fight is dropped (they left, or the fighter was
  *  retired) and the NPC goes back to the world whole. */
-export const FORK_ENDED_TEXT = 'The fight is over: you broke off, and your opponent recovers.';
+export const FORK_ENDED_TEXT = msg('srv.fork.ended');
 /** OT3-363: the same, when the opponent is wounded and keeps its wounds for a while. */
-export const FORK_ENDED_WOUNDED_TEXT = 'The fight is over: you broke off. Your opponent keeps its wounds for 5 minutes if you return, then recovers.';
+export const FORK_ENDED_WOUNDED_TEXT = msg('srv.fork.ended_wounded');
 /** OT3-363: said to a member who fell in the fight. */
-export const FORK_FELL_TEXT = 'You fell, and the fight is over. Your opponent keeps its wounds for 5 minutes if you return, then recovers.';
+export const FORK_FELL_TEXT = msg('srv.fork.fell');
 /** OT3-363: how long a dropped fight's opponent keeps its wounds for the attacker who returns. */
 export const WOUND_KEEP_MS = 5 * 60_000;
 const MAX_WOUNDS = 2048;
-export const FORK_REFUSED_TEXT = 'Too many stories are unfolding here; try again shortly.';
+export const FORK_REFUSED_TEXT = msg('srv.fork.refused');
 const CONTENT_REF = /^c:\d+:\d+$/;
 /** How long a refused (capped) fork keeps the attacker from being told again. */
 const TELL_EVERY_MS = 10_000;
@@ -173,7 +174,7 @@ export interface ForkDeps {
   forkable?(req: ForkRequest, story: boolean): boolean;
   /** The characters who fork with `attacker` (P11 replaces it). Default: the attacker alone. */
   sharers?(attacker: ForkPlayer, ctx: { cellKey: string; refKey: string; recordId?: string }): string[];
-  tell?(playerId: number, text: string): void;
+  tell?(playerId: number, m: Msg): void; // OT3-721: a coded server line
   now?(): number;
   /** OT3-278: these characters now hold `dead` for this actor (a fork's copy died, or a shared
    *  death credited them): their quest loot from its body (server.ts questCorpseLoot). */

@@ -64,7 +64,7 @@ test('/quarantine lists and lifts; /flags clear lifts too', async () => {
 });
 
 test('StateRefused reasons a player can act on have a sentence; a malformed body does not', () => {
-  assert.match(stateRefusalTell('PlayerSkills', 'raise_rate')!, /your skills/);
-  assert.match(stateRefusalTell('PlayerInventory', 'too_many_items')!, /inventory/);
+  assert.match(stateRefusalTell('PlayerSkills', 'raise_rate')!.text, /your skills/);
+  assert.match(stateRefusalTell('PlayerInventory', 'too_many_items')!.text, /inventory/);
   assert.equal(stateRefusalTell('PlayerSkills', 'shape'), undefined);
 });

@@ -32,7 +32,7 @@ function site(o: Opts): string {
   mkdirSync(join(dir, 'e', HASH), { recursive: true });
   writeFileSync(join(dir, 'index.html'), `<!doctype html><script>var __ENGINE_VER = "${HASH}";</script>game`);
   writeFileSync(join(dir, 'launcher.html'), o.root ?? CHOOSER);
-  for (const f of ['streamfs.js', 'storagealias.js', 'spsaves.js', 'spmods.js', 'modlib.mjs']) writeFileSync(join(dir, f), `// ${f}`);
+  for (const f of ['streamfs.js', 'storagealias.js', 'l10n.js', 'spsaves.js', 'spmods.js', 'modlib.mjs']) writeFileSync(join(dir, f), `// ${f}`);
   writeFileSync(join(dir, 'mods.html'), '<!doctype html>mods');
   for (const f of ['openmw.js', 'openmw.wasm', 'openmw.data']) {
     writeFileSync(join(dir, 'e', HASH, f), `raw ${f}`);

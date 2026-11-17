@@ -14,7 +14,7 @@ function world(blocked = false) {
   const c = new PvpConsent({
     findByName: (n) => ps.find((p) => p.name.toLowerCase() === n.toLowerCase()),
     byId: (id) => ps.find((p) => p.id === id),
-    tell: (p, t) => told.push(`${p.name}: ${t}`),
+    tell: (p, t) => told.push(`${p.name}: ${t.text}`),
     now: () => now,
     blocked: () => blocked,
   });

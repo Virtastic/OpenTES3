@@ -6,6 +6,7 @@ local mp = require('openmw.mp')
 
 local json = require('scripts.mp.json')
 local guard = require('scripts.mp.guard') -- OT3-278
+local l10n = require('scripts.mp.l10n') -- OT3-721
 -- OT3-278: one-shot events held until the server acknowledges them, replayed after a reconnect.
 local outbox = require('scripts.mp.outbox')
 -- OT3-302: the same read as player.lua's TEST_HOOKS gate, so the hello and the hooks agree.
@@ -255,7 +256,7 @@ local function scheduleReconnect()
     -- in-place rejoin. Announced on the FIRST attempt only: the backoff can run for minutes
     -- and a line per attempt would bury the chat it is sharing.
     if reconnectAttempt == 1 then
-        say('Connection lost — reconnecting. Please wait rather than reloading.')
+        say(l10n.msg('cl.net.lost'))
     end
 end
 
@@ -771,7 +772,7 @@ dispatch.SessionWelcome = function(msg)
     -- than inheriting a 30s ceiling from an earlier bad patch.
     -- Announce the RECOVERY only if there was an outage to recover from; a first join is not
     -- a reconnection and saying so would be a lie on every login.
-    if reconnecting then say('Reconnected.') end
+    if reconnecting then say(l10n.msg('cl.net.reconnected')) end
     lateHelloRedials = 0 -- OT3-619
     reconnectAttempt = 0
     reconnectAt = nil

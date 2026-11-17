@@ -28,6 +28,8 @@
 // the browser harness config. An operator who sets a point set it on purpose: no warning.
 
 import type { Plugin, PluginApi, PluginPlayer } from '../api';
+import { msg } from '../../l10n';
+import { serverLine } from '../../core/chat';
 
 export const DOWNED_MS = 30_000;
 const REVIVE_HP_FRACTION = 0.25;
@@ -115,7 +117,7 @@ export function respawnNow(api: PluginApi, player: PluginPlayer) {
   // OT3-163: a duel or Arena death was agreed to; it neither weakens nor counts.
   const weak = !api.diedInDuel?.(player.id) && weakened(api, player);
   api.sendEvent(player.id, 'PlayerResurrect', { ...dest, restoreHp: true, ...(weak ? { weakened: true } : {}) });
-  if (weak) api.chat(player.id, { channel: 'server', text: 'You died again so soon: you return weakened (half health, magicka and fatigue).' });
+  if (weak) api.chat(player.id, serverLine(msg('srv.respawn.weakened')));
   api.log('info', 'respawn.sent', {
     id: player.id, cellKey: dest.cellKey,
     via: settlement ? `settlement:${town!.name}` : configured ? 'configured' : shrine ? 'shrine' : surfaced ? 'surfaced' : 'where_they_fell', weakened: weak,
@@ -143,7 +145,7 @@ function onDeathDowned(api: PluginApi, player: PluginPlayer) {
   if (cell !== undefined) {
     for (const p of api.players()) if (api.posOfPlayer?.(p.id)?.cellKey === cell) told.add(p.id);
   }
-  for (const id of told) api.chat(id, { channel: 'server', text: `${player.name} has fallen.` });
+  for (const id of told) api.chat(id, serverLine(msg('srv.respawn.fallen', { name: player.name })));
   respawnDowned(api, player, 'straight');
 }
 
@@ -165,7 +167,7 @@ export const respawn: Plugin = {
     if (cell !== undefined) {
       for (const p of api.players()) if (api.posOfPlayer?.(p.id)?.cellKey === cell) told.add(p.id);
     }
-    for (const id of told) api.chat(id, { channel: 'server', text: `${player.name} has fallen.` });
+    for (const id of told) api.chat(id, serverLine(msg('srv.respawn.fallen', { name: player.name })));
 
     if (party.length === 0) { respawnNow(api, player); return; }
     const timer = setTimeout(() => { downed.delete(player.id); respawnNow(api, player); }, DOWNED_MS);
@@ -173,9 +175,9 @@ export const respawn: Plugin = {
     downed.set(player.id, timer);
     const secs = Math.round(DOWNED_MS / 1000);
     for (const id of party) {
-      api.chat(id, { channel: 'party', text: `${player.name} is down. Restore Health (spell or scroll) on them within ${secs} s to revive them.` });
+      api.chat(id, { ...serverLine(msg('srv.respawn.party_member_down', { name: player.name, s: secs })), channel: 'party' });
     }
-    api.chat(player.id, { channel: 'party', text: `You are down. Your party has ${secs} s to revive you before you return to the last town you visited.` });
+    api.chat(player.id, { ...serverLine(msg('srv.respawn.party_down', { s: secs })), channel: 'party' });
     api.log('info', 'respawn.downed', { id: player.id, party });
   },
 

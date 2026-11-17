@@ -36,6 +36,7 @@
 // FOR STAFF: every move is one admin_audit row (cmd 'stuck', the actor is the player) and a
 // stuck.moved log line with from/to; every outcome is counted (omwmp_stuck_total{result}).
 
+import { msg, type Msg, type MsgCode } from '../l10n';
 import type { Player } from './players';
 import type { LValue } from '../proto/lser';
 import type { AuditRow } from './admin-audit';
@@ -74,7 +75,7 @@ export interface StuckDeps {
   fallbacks(p: Player): { via: string; at: Point }[];
   /** OT3-534: `at` when dry, the cell's nearest dry landing, or undefined. Absent = all dry. */
   dry?(at: Point): Point | undefined;
-  tell(p: Player, text: string): void;
+  tell(p: Player, m: Msg): void; // OT3-721: a coded server line
   /** The staff /send mechanics: Player.serverMove + AdminTeleport. */
   move(p: Player, at: Point): void;
   audit?(row: AuditRow): void;
@@ -83,34 +84,35 @@ export interface StuckDeps {
 
 interface Channel { cellKey: string; x: number; y: number; until: number; via: string; to: Point }
 
-const span = (ms: number): string => {
+const span = (ms: number): Msg => {
   const s = Math.max(1, Math.ceil(ms / 1000));
-  return s >= 120 ? `${Math.ceil(s / 60)} min` : `${s} s`;
+  return s >= 120 ? msg('srv.time.min', { n: Math.ceil(s / 60) }) : msg('srv.time.s', { n: s });
 };
 const where = (p: Player): Point | undefined =>
   p.cellKey !== undefined && p.pose ? { cellKey: p.cellKey, x: p.pose.x, y: p.pose.y, z: p.pose.z } : undefined;
 const round = (at: Point): Point => ({ cellKey: at.cellKey, x: Math.round(at.x), y: Math.round(at.y), z: Math.round(at.z) });
 
-const REFUSAL_TEXT: Record<Exclude<StuckRefusal, 'cooldown' | 'channelling'>, string> = {
-  disabled: '/stuck is off on this world. Report it (Social > Report) and staff will move you.',
-  not_in_world: 'You are not in the world yet.',
-  chargen: 'You cannot use /stuck during character creation.',
-  downed: 'You cannot use /stuck while you are down: wait for a revive or give up to respawn.',
-  jailed: 'You cannot use /stuck while you serve a sentence.',
-  duel: 'You cannot use /stuck during a duel.',
-  in_combat: 'You cannot use /stuck in a fight (or within a few seconds of being hurt).',
-  talking: 'You cannot use /stuck in a conversation.',
-  no_destination: 'No safe place is known for this character yet. Report it (Social > Report) and staff will move you.',
+// OT3-721: message codes (src/l10n/en.json).
+const REFUSAL_TEXT: Record<Exclude<StuckRefusal, 'cooldown' | 'channelling'>, MsgCode> = {
+  disabled: 'srv.stuck.refuse.disabled',
+  not_in_world: 'srv.stuck.refuse.not_in_world',
+  chargen: 'srv.stuck.refuse.chargen',
+  downed: 'srv.stuck.refuse.downed',
+  jailed: 'srv.stuck.refuse.jailed',
+  duel: 'srv.stuck.refuse.duel',
+  in_combat: 'srv.stuck.refuse.in_combat',
+  talking: 'srv.stuck.refuse.talking',
+  no_destination: 'srv.stuck.refuse.no_destination',
 };
-const CANCEL_TEXT: Record<StuckCancel, string> = {
-  moved: 'You moved: /stuck cancelled.',
-  in_combat: 'You are in a fight: /stuck cancelled.',
-  downed: 'You are down: /stuck cancelled.',
-  jailed: 'You were jailed: /stuck cancelled.',
-  duel: 'You are in a duel: /stuck cancelled.',
-  talking: 'You are in a conversation: /stuck cancelled.',
-  chargen: '/stuck cancelled.',
-  not_in_world: '/stuck cancelled.',
+const CANCEL_TEXT: Record<StuckCancel, MsgCode> = {
+  moved: 'srv.stuck.cancel.moved',
+  in_combat: 'srv.stuck.cancel.in_combat',
+  downed: 'srv.stuck.cancel.downed',
+  jailed: 'srv.stuck.cancel.jailed',
+  duel: 'srv.stuck.cancel.duel',
+  talking: 'srv.stuck.cancel.talking',
+  chargen: 'srv.stuck.cancel.plain',
+  not_in_world: 'srv.stuck.cancel.plain',
 };
 
 /** OT3-647: one accepted cell change of a human (connection.ts handleCellChange, before the new
@@ -182,26 +184,26 @@ export class Stuck {
 
   request(p: Player): StuckRefusal | 'ok' {
     const now = this.d.now();
-    const refuse = (why: StuckRefusal, text: string): StuckRefusal => {
+    const refuse = (why: StuckRefusal, text: Msg): StuckRefusal => {
       this.d.tell(p, text);
       this.d.count?.(`refused_${why}`);
       log('info', 'stuck.refused', { player: p.name, account: p.accountKey, why, cellKey: p.cellKey });
       return why;
     };
     if (p.system === true) return 'not_in_world';
-    if (!this.rules.enabled) return refuse('disabled', REFUSAL_TEXT.disabled);
+    if (!this.rules.enabled) return refuse('disabled', msg(REFUSAL_TEXT.disabled));
     const running = this.channels.get(p.id);
-    if (running) return refuse('channelling', `Hold still: ${span(running.until - now)} to go.`);
+    if (running) return refuse('channelling', msg('srv.stuck.channelling', { left: span(running.until - now) }));
     const why = this.blocked(p);
-    if (why) return refuse(why, REFUSAL_TEXT[why]);
+    if (why) return refuse(why, msg(REFUSAL_TEXT[why]));
     const ready = this.readyAt.get(p.charId);
-    if (ready !== undefined && now < ready) return refuse('cooldown', `You used /stuck recently: it works again in ${span(ready - now)}.`);
+    if (ready !== undefined && now < ready) return refuse('cooldown', msg('srv.stuck.cooldown', { in: span(ready - now) }));
     const dest = this.destination(p);
-    if (!dest) return refuse('no_destination', REFUSAL_TEXT.no_destination);
+    if (!dest) return refuse('no_destination', msg(REFUSAL_TEXT.no_destination));
     const here = where(p)!;
     this.channels.set(p.id, { cellKey: here.cellKey, x: here.x, y: here.y, until: now + this.rules.channelMs, via: dest.via, to: dest.to });
     this.d.count?.('started');
-    this.d.tell(p, `Hold still for ${span(this.rules.channelMs)}: you will be moved to a safe place you have stood. Walking, fighting or being hurt cancels it.`);
+    this.d.tell(p, msg('srv.stuck.start', { for: span(this.rules.channelMs) }));
     if (this.rules.channelMs <= 0) this.sweep();
     return 'ok';
   }
@@ -218,7 +220,7 @@ export class Stuck {
       if (why) {
         this.channels.delete(id);
         this.d.count?.(`cancelled_${why}`);
-        this.d.tell(p, CANCEL_TEXT[why]);
+        this.d.tell(p, msg(CANCEL_TEXT[why]));
         log('info', 'stuck.cancelled', { player: p.name, account: p.accountKey, why });
         continue;
       }
@@ -235,8 +237,8 @@ export class Stuck {
     if (cooldownMs > 0) this.readyAt.set(p.charId, now + cooldownMs);
     this.d.move(p, c.to);
     const text = hop
-      ? `Moved you to where you came into this place. Still trapped? /stuck again in ${span(cooldownMs)} takes you further out.`
-      : `Moved you to a safe place you have stood. /stuck works again in ${span(cooldownMs)}.`;
+      ? msg('srv.stuck.moved_hop', { in: span(cooldownMs) })
+      : msg('srv.stuck.moved', { in: span(cooldownMs) });
     this.d.tell(p, text);
     this.d.count?.('moved');
     const fields = { via: c.via, from: round(from), to: round(c.to), cooldownMs };

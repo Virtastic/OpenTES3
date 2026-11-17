@@ -18,7 +18,7 @@ function clock() {
     now: () => now,
     setTimer: (fn, ms) => { timers.set(++seq, { at: now + ms, fn }); return seq; },
     clearTimer: (t) => { timers.delete(t as number); },
-    broadcast: (t) => said.push(t),
+    broadcast: (t) => said.push(t.text),
     restart: (r) => restarts.push(r),
   });
   const advance = (ms: number) => {

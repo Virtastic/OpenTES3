@@ -7,6 +7,8 @@
 // are transactional: first-opener contents become canonical, take/put conserve items,
 // the losing racer gets ok=false.
 
+import { serverLine } from './chat';
+import { msg } from '../l10n';
 import { lToJs, lserNodeCount, str, finite, type LTable, type LValue, type JsLike } from '../proto/lser';
 import { parseObjRef, objRefToJs, netRefKey, parseRefKey, contentRefKey, type ObjRef } from '../proto/ref';
 import { GOLD_PEAK_MS, INPUT_DRIVING_MS, type Player, type Roster } from './players';
@@ -997,7 +999,7 @@ export class WorldState {
     if (this.quarantined?.(player.accountKey) === true) {
       // OT3-278 (false-positives F10): say why, once a session, and how it ends.
       refusals.refuse(player, 'quarantine', 'account_under_review', { client: false,
-        tell: 'Your account cannot drop items or put them in containers while a moderator reviews it. Ask a moderator if you think this is a mistake.' });
+        tell: msg('srv.contain.review') });
       return true;
     }
     return this.onProbation(player);
@@ -1010,7 +1012,8 @@ export class WorldState {
     // OT3-278 (F11): every refusal is counted; the player is told once, with WHEN it ends.
     const hours = Math.max(1, Math.ceil((until - now) / 3_600_000));
     refusals.refuse(player, 'probation', 'new_account', { client: false,
-      tell: `New accounts cannot drop items or put them in containers for their first day. This ends in about ${hours} hour${hours === 1 ? '' : 's'} (${new Date(until).toISOString().slice(0, 16).replace('T', ' ')} UTC).` });
+      tell: msg(hours === 1 ? 'srv.contain.probation_one' : 'srv.contain.probation',
+        { hours, until: new Date(until).toISOString().slice(0, 16).replace('T', ' ') }) });
     return true;
   }
 
@@ -2314,13 +2317,13 @@ export class WorldState {
   // OT3-278 (F5): who asked for a follower another character had (refKey -> playerIds), told
   // when it is free again; the order is theirs to repeat (talk to it again).
   private readonly followWaiters = new Map<string, Set<number>>();
-  static readonly FOLLOWER_OWNED_TEXT = 'They are already travelling with someone else. You will be told when they are free; then ask again.';
-  static readonly FOLLOWER_FREE_TEXT = 'Someone you asked to travel with you is free again.';
+  static readonly FOLLOWER_OWNED_TEXT = msg('srv.follow.owned');
+  static readonly FOLLOWER_FREE_TEXT = msg('srv.follow.free');
   private tellFollowWaiters(refKey: string): void {
     const waiting = this.followWaiters.get(refKey);
     if (!waiting) return;
     this.followWaiters.delete(refKey);
-    for (const id of waiting) this.roster.get(id)?.peer.sendEvent('ChatMessage', { channel: 'server', text: WorldState.FOLLOWER_FREE_TEXT });
+    for (const id of waiting) this.roster.get(id)?.peer.sendEvent('ChatMessage', serverLine(WorldState.FOLLOWER_FREE_TEXT));
   }
   // OT3-118: a claim whose character has been gone (offline, not seen to claim or change
   // cell) this long lets the companion go -- no escort NPC held forever by one player.
@@ -2624,7 +2627,7 @@ export class WorldState {
         log('warn', 'actor.dropped', { from: player.name, name: 'ActorAI', cellKey, why: 'follower owned', key: ref.key, fork: forked });
         player.peer.sendEvent('ScriptOrderRefused', { ...objRefToJs(ref), cellKey, kind: 'ai', why: forked === 'capped' ? 'escort_capped' : 'follower_owned' });
         if (forked !== 'capped') { // escort.ts tells a capped player itself
-          player.peer.sendEvent('ChatMessage', { channel: 'server', text: WorldState.FOLLOWER_OWNED_TEXT });
+          player.peer.sendEvent('ChatMessage', serverLine(WorldState.FOLLOWER_OWNED_TEXT));
         }
         let waiting = this.followWaiters.get(ref.key);
         if (!waiting) this.followWaiters.set(ref.key, (waiting = new Set()));
@@ -3594,7 +3597,7 @@ export class WorldState {
     log('info', 'world.spawn', { netId, recordId, cellKey, by: player.name });
   }
 
-  static readonly LITTER_EXPIRED_TEXT = 'Items you drop are temporary: your oldest drop here has vanished to make room. Store things you want to keep in a container.';
+  static readonly LITTER_EXPIRED_TEXT = msg('srv.litter.expired');
   private readonly litterWarnAt = new Map<string, number>();
 
   // OT3-167: make room for one more human drop. Oldest = lowest netId (allocNetId is monotonic).
@@ -3627,7 +3630,7 @@ export class WorldState {
       const now = Date.now();
       if (now - (this.litterWarnAt.get(accountKey) ?? 0) > 60_000) {
         this.litterWarnAt.set(accountKey, now);
-        dropper.peer.sendEvent('ChatMessage', { channel: 'server', text: WorldState.LITTER_EXPIRED_TEXT });
+        dropper.peer.sendEvent('ChatMessage', serverLine(WorldState.LITTER_EXPIRED_TEXT));
       }
     }
     if (expire.length) this.cells.markDirty(cellKey);

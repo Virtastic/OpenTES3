@@ -16,46 +16,49 @@
 // there is no board UI yet -- the board is told in server chat on arrival and on rotation.
 
 import type { Plugin, PluginApi, PluginKill, PluginPlayer } from '../api';
+import { msg, type Msg, type MsgCode } from '../../l10n';
+import { serverLine } from '../../core/chat';
 
 export const DAY_MS = 24 * 60 * 60_000;
 const GOLD = 'gold_001';
 
 export type Guild = 'fighters guild' | 'morag tong' | 'thieves guild';
 export const GUILDS: Guild[] = ['fighters guild', 'morag tong', 'thieves guild'];
-const GUILD_NAME: Record<Guild, string> = {
-  'fighters guild': 'Fighters Guild', 'morag tong': 'Morag Tong', 'thieves guild': 'Thieves Guild',
+// OT3-721: message codes (src/l10n/en.json: Fighters Guild, Morag Tong, Thieves Guild).
+const GUILD_NAME: Record<Guild, MsgCode> = {
+  'fighters guild': 'srv.guild.fighters', 'morag tong': 'srv.guild.morag_tong', 'thieves guild': 'srv.guild.thieves',
 };
 
 export type Contract =
-  | { kind: 'kill'; targets: string[]; n: number; what: string }
-  | { kind: 'unlock'; town: string; n: number; what: string };
+  | { kind: 'kill'; targets: string[]; n: number; what: MsgCode }
+  | { kind: 'unlock'; town: string; n: number; what: MsgCode };
 
 // Vanilla record ids. rat, mudcrab, cliff racer, nix-hound, scamp, slaughterfish and ash_ghoul
 // are already named elsewhere in this tree; kagouti, alit, ash_slave, ash_zombie,
 // corprus_stalker and corprus_lame are standard Morrowind.esm creature ids.
 export const POOLS: Record<Guild, Contract[]> = {
   'fighters guild': [
-    { kind: 'kill', targets: ['kagouti'], n: 3, what: 'kagouti' },
-    { kind: 'kill', targets: ['alit'], n: 3, what: 'alit' },
-    { kind: 'kill', targets: ['nix-hound'], n: 4, what: 'nix-hounds' },
-    { kind: 'kill', targets: ['cliff racer'], n: 5, what: 'cliff racers' },
-    { kind: 'kill', targets: ['mudcrab'], n: 4, what: 'mudcrabs' },
-    { kind: 'kill', targets: ['rat'], n: 6, what: 'rats' },
-    { kind: 'kill', targets: ['slaughterfish', 'slaughterfish_small'], n: 4, what: 'slaughterfish' },
+    { kind: 'kill', targets: ['kagouti'], n: 3, what: 'srv.bounty.what.kagouti' },
+    { kind: 'kill', targets: ['alit'], n: 3, what: 'srv.bounty.what.alit' },
+    { kind: 'kill', targets: ['nix-hound'], n: 4, what: 'srv.bounty.what.nix_hounds' },
+    { kind: 'kill', targets: ['cliff racer'], n: 5, what: 'srv.bounty.what.cliff_racers' },
+    { kind: 'kill', targets: ['mudcrab'], n: 4, what: 'srv.bounty.what.mudcrabs' },
+    { kind: 'kill', targets: ['rat'], n: 6, what: 'srv.bounty.what.rats' },
+    { kind: 'kill', targets: ['slaughterfish', 'slaughterfish_small'], n: 4, what: 'srv.bounty.what.slaughterfish' },
   ],
   'morag tong': [
-    { kind: 'kill', targets: ['ash_slave'], n: 3, what: 'ash slaves of the Sixth House' },
-    { kind: 'kill', targets: ['ash_zombie'], n: 3, what: 'ash zombies of the Sixth House' },
-    { kind: 'kill', targets: ['ash_ghoul'], n: 1, what: 'an ash ghoul of the Sixth House' },
-    { kind: 'kill', targets: ['corprus_stalker', 'corprus_lame'], n: 2, what: 'corprus beasts' },
+    { kind: 'kill', targets: ['ash_slave'], n: 3, what: 'srv.bounty.what.ash_slaves_of_the_sixth_house' },
+    { kind: 'kill', targets: ['ash_zombie'], n: 3, what: 'srv.bounty.what.ash_zombies_of_the_sixth_house' },
+    { kind: 'kill', targets: ['ash_ghoul'], n: 1, what: 'srv.bounty.what.an_ash_ghoul_of_the_sixth_house' },
+    { kind: 'kill', targets: ['corprus_stalker', 'corprus_lame'], n: 2, what: 'srv.bounty.what.corprus_beasts' },
   ],
   'thieves guild': [
-    { kind: 'unlock', town: 'balmora', n: 3, what: 'locks in Balmora' },
-    { kind: 'unlock', town: 'vivec', n: 3, what: 'locks in Vivec' },
-    { kind: 'unlock', town: "ald'ruhn", n: 3, what: "locks in Ald'ruhn" },
-    { kind: 'unlock', town: 'sadrith mora', n: 3, what: 'locks in Sadrith Mora' },
-    { kind: 'unlock', town: 'caldera', n: 2, what: 'locks in Caldera' },
-    { kind: 'unlock', town: 'pelagiad', n: 2, what: 'locks in Pelagiad' },
+    { kind: 'unlock', town: 'balmora', n: 3, what: 'srv.bounty.what.locks_in_balmora' },
+    { kind: 'unlock', town: 'vivec', n: 3, what: 'srv.bounty.what.locks_in_vivec' },
+    { kind: 'unlock', town: "ald'ruhn", n: 3, what: 'srv.bounty.what.locks_in_aldruhn' },
+    { kind: 'unlock', town: 'sadrith mora', n: 3, what: 'srv.bounty.what.locks_in_sadrith_mora' },
+    { kind: 'unlock', town: 'caldera', n: 2, what: 'srv.bounty.what.locks_in_caldera' },
+    { kind: 'unlock', town: 'pelagiad', n: 2, what: 'srv.bounty.what.locks_in_pelagiad' },
   ],
 };
 
@@ -93,13 +96,14 @@ const groupOf = (api: PluginApi, id: number): string => {
 };
 const membersOf = (api: PluginApi, id: number): number[] => [id, ...(api.partyOnline?.(id) ?? [])];
 
-export function boardText(api: PluginApi, nowMs: number, forId?: number): string[] {
+export function boardText(api: PluginApi, nowMs: number, forId?: number): Msg[] {
   const day = dayOf(nowMs);
   return GUILDS
     .filter((g) => forId === undefined || isMember(api, forId, g))
     .map((g) => {
       const c = contractFor(g, day);
-      return `${GUILD_NAME[g]} contract today: ${c.kind === 'kill' ? 'slay' : 'open'} ${c.n} ${c.what} (${api.config.bounties.goldPerContract} gold each, party-shared).`;
+      return msg(c.kind === 'kill' ? 'srv.bounty.today_slay' : 'srv.bounty.today_open',
+        { guild: msg(GUILD_NAME[g]), n: c.n, what: msg(c.what), gold: api.config.bounties.goldPerContract });
     });
 }
 
@@ -120,17 +124,17 @@ function credit(api: PluginApi, guild: Guild, ids: number[], nowMs: number): voi
     const now = before + 1;
     b.progress.set(key, now);
     if (now < c.n) {
-      for (const m of members) api.chat(m, { channel: 'server', text: `${GUILD_NAME[guild]} contract: ${now}/${c.n} ${c.what}.` });
+      for (const m of members) api.chat(m, serverLine(msg('srv.bounty.progress', { guild: msg(GUILD_NAME[guild]), now, n: c.n, what: msg(c.what) })));
       continue;
     }
     const gold = api.config.bounties.goldPerContract;
     for (const m of members) {
       if (!isMember(api, m, guild)) continue;
       if (api.claimOnce && !api.claimOnce(m, `bounty:${b.day}:${guild}`)) {
-        api.chat(m, { channel: 'server', text: `${GUILD_NAME[guild]} contract complete. You were already paid for today's.` });
+        api.chat(m, serverLine(msg('srv.bounty.already_paid', { guild: msg(GUILD_NAME[guild]) })));
         continue;
       }
-      if (gold > 0) api.give?.(m, GOLD, gold, `${GUILD_NAME[guild]} contract complete: ${gold} gold.`, `bounty:${guild}`);
+      if (gold > 0) api.give?.(m, GOLD, gold, msg('srv.bounty.paid', { guild: msg(GUILD_NAME[guild]), gold }), `bounty:${guild}`);
     }
     api.log('info', 'bounty.complete', { guild, group: g, members, gold, day: b.day });
   }
@@ -140,7 +144,7 @@ export const bountyBoard: Plugin = {
   name: 'bounty-board',
   onPlayerJoinWorld(api, player: PluginPlayer) {
     if (!api.config.bounties.enabled) return;
-    for (const text of boardText(api, Date.now(), player.id)) api.chat(player.id, { channel: 'server', text });
+    for (const m of boardText(api, Date.now(), player.id)) api.chat(player.id, serverLine(m));
   },
   onTick(api, nowMs) {
     if (!api.config.bounties.enabled) return;
@@ -149,7 +153,7 @@ export const bountyBoard: Plugin = {
     b.announced = true;
     // A new day: everyone online hears their guilds' new board (the first tick after a
     // start is a "new day" too; a player who just joined hears it twice, which is harmless).
-    for (const p of api.players()) for (const text of boardText(api, nowMs, p.id)) api.chat(p.id, { channel: 'server', text });
+    for (const p of api.players()) for (const m of boardText(api, nowMs, p.id)) api.chat(p.id, serverLine(m));
   },
   onActorKilled(api, kill: PluginKill) {
     if (!api.config.bounties.enabled || kill.witnesses.length === 0) return;

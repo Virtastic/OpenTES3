@@ -16,6 +16,8 @@
 // ponytail: one event at a time, in memory; a restart mid-event drops it unpaid.
 
 import type { Plugin, PluginApi, PluginKill } from '../api';
+import { msg, type MsgCode } from '../../l10n';
+import { serverLine } from '../../core/chat';
 
 export type EventKind = 'blight' | 'daedric' | 'sixthhouse';
 export const KILL_POINTS = 3;
@@ -27,21 +29,19 @@ const EXTERIOR = /^-?\d+,-?\d+$/;
 // 6 = Ashstorm, 7 = Blight. Creature ids: dremora, scamp, clannfear, ash_slave, ash_zombie and
 // ash_ghoul are vanilla Morrowind.esm; the blighted variants' exact ids are the least certain
 // (see the commit) and every list can be replaced with [worldEvents] spawns.
-export const KINDS: Record<EventKind, { name: string; weather?: number; spawns: string[]; start: string; end: string }> = {
+// OT3-721: name/start/end are message codes (src/l10n/en.json); {region} is the region's name.
+export const KINDS: Record<EventKind, { name: MsgCode; weather?: number; spawns: string[]; start: MsgCode; end: MsgCode }> = {
   blight: {
-    name: 'blight storm', weather: 7, spawns: ['rat_blighted', 'cliff racer_blighted', 'kagouti_blighted'],
-    start: 'A blight storm is rolling in over the %r, and the beasts are sick and mad with it.',
-    end: 'The blight storm over the %r has blown itself out.',
+    name: 'srv.event.blight', weather: 7, spawns: ['rat_blighted', 'cliff racer_blighted', 'kagouti_blighted'],
+    start: 'srv.event.blight.start', end: 'srv.event.blight.end',
   },
   daedric: {
-    name: 'Daedric incursion', spawns: ['scamp', 'clannfear', 'dremora'],
-    start: 'The veil is thin in the %r: daedra are coming through.',
-    end: 'The Daedric incursion in the %r is over.',
+    name: 'srv.event.daedric', spawns: ['scamp', 'clannfear', 'dremora'],
+    start: 'srv.event.daedric.start', end: 'srv.event.daedric.end',
   },
   sixthhouse: {
-    name: 'Sixth House raid', weather: 6, spawns: ['ash_slave', 'ash_zombie', 'ash_ghoul'],
-    start: 'Ash on the wind over the %r: the Sixth House is raiding.',
-    end: 'The Sixth House raiders in the %r are scattered.',
+    name: 'srv.event.sixthhouse', weather: 6, spawns: ['ash_slave', 'ash_zombie', 'ash_ghoul'],
+    start: 'srv.event.sixthhouse.start', end: 'srv.event.sixthhouse.end',
   },
 };
 
@@ -100,8 +100,8 @@ export function startEvent(api: PluginApi, nowMs: number, kind: EventKind, regio
     score: new Map(), lastPresence: nowMs,
   };
   st.active = ev;
-  const text = `${k.start.replace('%r', regionName(region))} Anyone there can join; everyone who helps is rewarded.`;
-  for (const id of here) api.chat(id, { channel: 'server', text });
+  const line = serverLine(msg('srv.event.started', { start: msg(k.start, { region: regionName(region) }) }));
+  for (const id of here) api.chat(id, line);
   api.log('info', 'worldevent.start', { kind, region, players: here.length, placed });
   return ev;
 }
@@ -117,13 +117,13 @@ function endEvent(api: PluginApi, st: State): void {
   for (const [id, pts] of ev.score) {
     if (!online.has(id)) continue;
     if (pts < cfg.threshold) {
-      api.chat(id, { channel: 'server', text: `${k.end.replace('%r', regionName(ev.region))} You did not do enough to share the reward (${pts}/${cfg.threshold}).` });
+      api.chat(id, serverLine(msg('srv.event.not_enough', { end: msg(k.end, { region: regionName(ev.region) }), pts, threshold: cfg.threshold })));
       continue;
     }
     if (api.claimOnce && !api.claimOnce(id, `worldevent:${ev.id}`)) continue;
     paid.push(id);
-    api.chat(id, { channel: 'server', text: k.end.replace('%r', regionName(ev.region)) });
-    if (cfg.rewardGold > 0) api.give?.(id, 'gold_001', cfg.rewardGold, `For your part against the ${k.name}: ${cfg.rewardGold} gold.`, `worldevent:${ev.kind}`);
+    api.chat(id, serverLine(msg(k.end, { region: regionName(ev.region) })));
+    if (cfg.rewardGold > 0) api.give?.(id, 'gold_001', cfg.rewardGold, msg('srv.event.reward', { event: msg(k.name), gold: cfg.rewardGold }), `worldevent:${ev.kind}`);
   }
   api.log('info', 'worldevent.end', { kind: ev.kind, region: ev.region, paid, scored: ev.score.size });
 }

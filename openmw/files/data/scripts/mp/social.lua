@@ -21,14 +21,20 @@ local self = require('openmw.self')
 local json = require('scripts.mp.json')
 local guard = require('scripts.mp.guard') -- OT3-278
 local socialchan = require('scripts.mp.socialchan') -- OT3-650
+local l10n = require('scripts.mp.l10n') -- OT3-721
 
 -- One-line notices go to the HTML chat feed (bottom-right, rendered by index.html from the
 -- chatLog mirror that player.lua keeps), the same place join/leave and connection notices
 -- land. They used to be ui.showMessage, which is MyGUI's bottom-centre message box: the same
 -- kind of message popped in two corners with two looks, and outside the shared queue. The
 -- feed lives in a sibling PLAYER script, and an event is the only door between the two.
-local function notice(text)
-    self:sendEvent('MP_UiChatMessage', { channel = 'server', text = tostring(text) })
+-- OT3-721: `m` is a coded message (l10n.msg); player.lua renders it in the player's language.
+local function notice(m)
+    if type(m) == 'table' then
+        self:sendEvent('MP_UiChatMessage', { channel = 'server', text = tostring(m.text), code = m.code, args = m.args })
+    else
+        self:sendEvent('MP_UiChatMessage', { channel = 'server', text = tostring(m) })
+    end
 end
 
 -- `isOpen` is deliberately separate from `element`. Using the element slot itself as the
@@ -95,143 +101,111 @@ local reportDraft = ''
 local MAX_ROWS = 12
 
 local PRESENCE_MODES = { 'public', 'friends', 'private' }
-local PRESENCE_HELP = {
-    public = 'anyone can see where you are',
-    friends = 'only friends can see where you are',
-    private = 'nobody can see you, and invites are refused',
-}
-
 -- WHAT THE PLAYER IS TOLD WHEN A SOCIAL ACTION IS REFUSED.
 --
 -- Every social op answers with a `SocialResult` carrying a protocol code — `blocked`,
 -- `private`. Those are wire identifiers, and they used to be shown to the player verbatim,
 -- which is the difference between a game telling you what happened and a game leaking its
 -- own internals at you.
-local SOCIAL_FAIL = {
-    no_such_player    = 'No player by that name.',
-    blocked           = 'You cannot do that with this player.',
-    already_friends   = 'You are already friends.',
-    self              = 'That is you.',
-    too_many_requests = 'Too many requests pending — try again shortly.',
-    no_request        = 'That invitation has expired.',
-    not_online        = 'They are offline.',
-    private           = 'They are not accepting invitations.',
-    revoked           = 'A moderator has removed your mentor status.',
-    too_low           = 'Mentors must be level 10 or higher.',
-    not_leader        = 'Only the party leader can do that.',
-    party_full        = 'The party is full (6).',
-    in_party          = 'They are already in a party.',
-    not_in_party      = 'Not in your party.',
-    cannot_afford     = 'You cannot afford that.',
-    disabled          = 'That is turned off on this server.',
-    not_allowed       = 'You cannot do that with this player.',
-    layer_full        = 'Their part of the world is full right now; try again shortly.',
-    -- OT3-650 fellowships.
-    in_fellowship     = 'Already in a fellowship.',
-    not_in_fellowship = 'Not in your fellowship.',
-    fellowship_full   = 'The fellowship is full.',
-    bad_name          = 'That name cannot be used (3-24 letters, digits, spaces).',
-    name_taken        = 'A fellowship by that name already exists.',
-}
+-- OT3-721: the sentences are message codes in the string table (scripts/mp/strings.lua, from
+-- server/src/l10n/en.json): cl.social.fail.<code>, cl.social.fail.<Op>.<code> (an op's own
+-- wording wins), cl.social.ok.<Op>. Listed here so an unknown code is told as one, not as a
+-- missing sentence.
+local SOCIAL_FAIL = {}
+for _, code in ipairs({ 'no_such_player', 'blocked', 'already_friends', 'self', 'too_many_requests',
+    'no_request', 'not_online', 'private', 'revoked', 'too_low', 'not_leader',
+    'party_full', 'in_party', 'not_in_party', 'cannot_afford', 'disabled', 'not_allowed',
+    'layer_full', 'in_fellowship', 'not_in_fellowship', 'fellowship_full', 'bad_name',
+    'name_taken' }) do
+    SOCIAL_FAIL[code] = 'cl.social.fail.' .. code
+end
 
 local SOCIAL_FAIL_BY_OP = {
-    PartyAccept = { in_party = 'Leave your current party first.' },
-    PartyLeave = { not_in_party = 'You are not in a party.' },
-    FellowshipLeave = { not_in_fellowship = 'You are not in a fellowship.' },
-    FellowshipInvite = { not_leader = 'Only the fellowship leader can invite.', not_in_fellowship = 'Found a fellowship first.',
-        in_fellowship = 'They are already in your fellowship.' },
-    FellowshipKick = { not_leader = 'Only the fellowship leader can do that.' },
-    FellowshipLead = { not_leader = 'Only the fellowship leader can do that.' },
-    FellowshipDisband = { not_leader = 'Only the fellowship leader can disband it.', not_in_fellowship = 'You are not in a fellowship.' },
-    FellowshipAccept = { in_fellowship = 'Leave your current fellowship first.' },
-    PartyFollow = { no_request = 'That travel offer has expired.', not_online = 'Your leader is offline.',
-        cannot_afford = 'You cannot afford the fare.', in_combat = 'Not while either of you is fighting or down.',
-        jailed = 'Not while either of you is in jail.', no_teleport = 'You cannot be brought there.',
-        disabled = 'Summoning is turned off on this server.' },
-    SummonRequest = { not_in_party = 'You can only summon members of your party.', cooldown = 'You summoned someone a moment ago; wait a little.',
-        in_combat = 'Not while either of you is fighting or down.', jailed = 'Not while either of you is in jail.',
-        no_teleport = 'Nobody can be summoned to where you stand.', disabled = 'Summoning is turned off on this server.' },
-    InspectPlayer = { not_allowed = 'You can only inspect players your server allows (party, friends or nearby).',
-        too_many_requests = 'Not so fast.' },
+    PartyAccept = { in_party = 'cl.social.fail.PartyAccept.in_party' },
+    PartyLeave = { not_in_party = 'cl.social.fail.PartyLeave.not_in_party' },
+    FellowshipLeave = { not_in_fellowship = 'cl.social.fail.FellowshipLeave.not_in_fellowship' },
+    FellowshipInvite = {
+        not_leader = 'cl.social.fail.FellowshipInvite.not_leader',
+        not_in_fellowship = 'cl.social.fail.FellowshipInvite.not_in_fellowship',
+        in_fellowship = 'cl.social.fail.FellowshipInvite.in_fellowship',
+    },
+    FellowshipKick = { not_leader = 'cl.social.fail.FellowshipKick.not_leader' },
+    FellowshipLead = { not_leader = 'cl.social.fail.FellowshipLead.not_leader' },
+    FellowshipDisband = {
+        not_leader = 'cl.social.fail.FellowshipDisband.not_leader',
+        not_in_fellowship = 'cl.social.fail.FellowshipDisband.not_in_fellowship',
+    },
+    FellowshipAccept = { in_fellowship = 'cl.social.fail.FellowshipAccept.in_fellowship' },
+    PartyFollow = {
+        no_request = 'cl.social.fail.PartyFollow.no_request',
+        not_online = 'cl.social.fail.PartyFollow.not_online',
+        cannot_afford = 'cl.social.fail.PartyFollow.cannot_afford',
+        in_combat = 'cl.social.fail.PartyFollow.in_combat',
+        jailed = 'cl.social.fail.PartyFollow.jailed',
+        no_teleport = 'cl.social.fail.PartyFollow.no_teleport',
+        disabled = 'cl.social.fail.PartyFollow.disabled',
+    },
+    SummonRequest = {
+        not_in_party = 'cl.social.fail.SummonRequest.not_in_party',
+        cooldown = 'cl.social.fail.SummonRequest.cooldown',
+        in_combat = 'cl.social.fail.SummonRequest.in_combat',
+        jailed = 'cl.social.fail.SummonRequest.jailed',
+        no_teleport = 'cl.social.fail.SummonRequest.no_teleport',
+        disabled = 'cl.social.fail.SummonRequest.disabled',
+    },
+    InspectPlayer = {
+        not_allowed = 'cl.social.fail.InspectPlayer.not_allowed',
+        too_many_requests = 'cl.social.fail.InspectPlayer.too_many_requests',
+    },
 }
 
-local SOCIAL_OK = {
-    InviteSend    = 'Invitation sent.',
-    InviteAccept  = 'Invitation accepted.',
-    FriendAccept  = 'You are now friends.',
-    FriendRemove  = 'Friend removed.',
-    BlockAdd      = 'Blocked.',
-    WorldKick     = 'Sent home.',
-    BlockRemove   = 'Unblocked.',
-    MuteAdd       = 'Muted.',
-    MuteRemove    = 'Unmuted.',
-    ReportPlayer  = 'Report sent to the moderators.',
-    MentorOptIn   = 'Mentor setting saved.',
-    PartyInvite   = 'Party invitation sent.',
-    PartyAccept   = 'You joined the party.',
-    PartyDecline  = 'Party invitation declined.',
-    PartyLeave    = 'You left the party.',
-    PartyKick     = 'Removed from the party.',
-    PartyLead     = 'Party lead passed.',
-    PartySync     = 'Party synced.',
-    SetLfg        = 'Looking-for-group updated.',
-    PartyFollowDecline = 'You stay here.',
-    SummonRequest = 'Summon sent.',
-    FellowshipCreate  = 'Fellowship founded.',
-    FellowshipInvite  = 'Fellowship invitation sent.',
-    FellowshipAccept  = 'You joined the fellowship.',
-    FellowshipDecline = 'Fellowship invitation declined.',
-    FellowshipLeave   = 'You left the fellowship.',
-    FellowshipKick    = 'Removed from the fellowship.',
-    FellowshipLead    = 'Fellowship lead passed.',
-    FellowshipDisband = 'Fellowship disbanded.',
-}
+local SOCIAL_OK = {}
+for _, op in ipairs({ 'InviteSend', 'InviteAccept', 'FriendAccept', 'FriendRemove', 'BlockAdd', 'WorldKick',
+    'BlockRemove', 'MuteAdd', 'MuteRemove', 'ReportPlayer', 'MentorOptIn', 'PartyInvite',
+    'PartyAccept', 'PartyDecline', 'PartyLeave', 'PartyKick', 'PartyLead', 'PartySync',
+    'SetLfg', 'PartyFollowDecline', 'SummonRequest', 'FellowshipCreate',
+    'FellowshipInvite', 'FellowshipAccept', 'FellowshipDecline', 'FellowshipLeave',
+    'FellowshipKick', 'FellowshipLead', 'FellowshipDisband' }) do
+    SOCIAL_OK[op] = 'cl.social.ok.' .. op
+end
 
 local SOCIAL_SILENT = {}
 
 -- FriendRequest answers 'sent' or 'accepted' — a request that crosses one already waiting the
 -- other way completes on the spot, and saying "request sent" there would be wrong.
+-- Returns a coded message (l10n.msg): .text is the English.
 local function socialText(op, ok, detail)
     if ok then
         if op == 'FriendRequest' then
-            return detail == 'accepted' and 'You are now friends.' or 'Friend request sent.'
+            return l10n.msg(detail == 'accepted' and 'cl.social.ok.FriendRequest.accepted' or 'cl.social.ok.FriendRequest.sent')
         end
-        return SOCIAL_OK[op] or 'Done.'
+        return l10n.msg(SOCIAL_OK[op] or 'cl.social.ok.done')
     end
     local byOp = SOCIAL_FAIL_BY_OP[op]
-    return (byOp and byOp[detail]) or SOCIAL_FAIL[detail]
-        or (tostring(op) .. ': ' .. tostring(detail or '?'))
+    local code = (byOp and byOp[detail]) or SOCIAL_FAIL[detail]
+    if code then return l10n.msg(code) end
+    return l10n.msg('cl.social.unknown', { op = tostring(op), detail = tostring(detail or '?') })
 end
 
 -- OT3-650: MailResult {op, ok, detail} in English. op is the wire op without 'Mail'. A refusal
 -- naming an item ('not_held:<id>', 'bound:<id>') says which.
-local MAIL_FAIL = {
-    disabled = 'Mail is turned off on this server.',
-    not_ready = 'Not yet: you are still arriving.',
-    busy = 'Not while fighting or down.',
-    bad_payload = 'That letter could not be read.',
-    too_long = 'That letter is too long.',
-    too_many_items = 'A letter carries at most 12 kinds of item.',
-    empty = 'That letter is empty.',
-    no_such_player = 'No character by that name.',
-    self = 'That is you.',
-    rate = 'You have sent a lot of letters; wait a while.',
-    mailbox_full = 'Their mailbox is full.',
-    contained = 'Your account cannot send items right now.',
-    failed = 'The letter could not be written; nothing was taken. Try again.',
-    no_such_mail = 'That letter is gone.',
-    has_items = 'Collect or return what it carries first.',
-}
-local MAIL_OK = { Send = 'Letter sent.', Collect = 'You collected what the letter carried.',
-    Return = 'Sent back to its sender.', Delete = 'Letter thrown away.' }
+-- OT3-721: message codes cl.mail.fail.<code> / cl.mail.ok.<Op> (the English is in the string table).
+local MAIL_FAIL = {}
+for _, code in ipairs({ 'disabled', 'not_ready', 'busy', 'bad_payload', 'too_long', 'too_many_items', 'empty', 'no_such_player', 'self', 'rate', 'mailbox_full', 'contained', 'failed', 'no_such_mail', 'has_items' }) do
+    MAIL_FAIL[code] = 'cl.mail.fail.' .. code
+end
+local MAIL_OK = {}
+for _, op in ipairs({ 'Send', 'Collect', 'Return', 'Delete' }) do MAIL_OK[op] = 'cl.mail.ok.' .. op end
+-- Returns a coded message (l10n.msg): .text is the English.
 local function mailText(op, ok, detail)
-    if ok then return MAIL_OK[op] or 'Done.' end
+    if ok then return l10n.msg(MAIL_OK[op] or 'cl.social.ok.done') end
     local d = tostring(detail or '')
     local held = d:match('^not_held:(.+)$')
-    if held then return 'You do not have that many of ' .. held .. '.' end
+    if held then return l10n.msg('cl.mail.not_held', { item = held }) end
     local bound = d:match('^bound:(.+)$')
-    if bound then return 'You cannot send ' .. bound .. ': it is bound to you.' end
-    return MAIL_FAIL[d] or ('Mail: ' .. d)
+    if bound then return l10n.msg('cl.mail.bound', { item = bound }) end
+    if MAIL_FAIL[d] then return l10n.msg(MAIL_FAIL[d]) end
+    return l10n.msg('cl.mail.unknown', { detail = d })
 end
 
 local function send(op, body)
@@ -368,7 +342,7 @@ return guard.script({
             for acct, name in pairs(requests) do
                 if not requestsSaid[acct] then
                     requestsSaid[acct] = true
-                    notice(tostring(name) .. ' sent you a friend request (O)')
+                    notice(l10n.msg('cl.social.friend_request', { name = tostring(name) }))
                 end
             end
             for acct in pairs(requestsSaid) do
@@ -377,7 +351,7 @@ return guard.script({
             for acct, iv in pairs(invites) do
                 if not invitesSaid[acct] then
                     invitesSaid[acct] = true
-                    notice(tostring(iv.name) .. ' invited you to join them (O)')
+                    notice(l10n.msg('cl.social.invite', { name = tostring(iv.name) }))
                 end
             end
             -- INVITES ARE NOT CLEARED HERE, and used to be. A pending friend REQUEST from
@@ -397,7 +371,7 @@ return guard.script({
                 requests[data.fromAcct] = data.fromName or data.fromAcct
                 if not requestsSaid[data.fromAcct] then
                     requestsSaid[data.fromAcct] = true
-                    notice(tostring(requests[data.fromAcct]) .. ' sent you a friend request (O)')
+                    notice(l10n.msg('cl.social.friend_request', { name = tostring(requests[data.fromAcct]) }))
                 end
                 mirror()
                 render()
@@ -411,7 +385,7 @@ return guard.script({
                 invites[data.fromAcct] = { name = data.fromName or data.fromAcct }
                 if not invitesSaid[data.fromAcct] then
                     invitesSaid[data.fromAcct] = true
-                    notice(tostring(invites[data.fromAcct].name) .. ' invited you to join them (O)')
+                    notice(l10n.msg('cl.social.invite', { name = tostring(invites[data.fromAcct].name) }))
                 end
                 mirror()
                 render()
@@ -434,17 +408,17 @@ return guard.script({
         MP_Characters = function(data)
             characters = data.characters or {}
             activeCharId = tostring(data.active or '')
-            if data.ok == true then status = 'Character created.'
+            if data.ok == true then status = l10n.msg('cl.chars.created')
             elseif data.ok == false then
-                status = data.error == 'full' and 'All character slots are used.'
+                status = data.error == 'full' and l10n.msg('cl.chars.full')
                     or type(data.reason) == 'string' and data.reason
-                    or data.error == 'badname' and 'That name cannot be used.'
-                    or 'Could not create the character.'
+                    or data.error == 'badname' and l10n.msg('cl.chars.badname')
+                    or l10n.msg('cl.chars.failed')
             end
             render()
         end,
         MP_ProfileResult = function(data)
-            status = data.ok and 'Profile saved.' or ('Profile not saved: ' .. tostring(data.error or 'error'))
+            status = data.ok and l10n.msg('cl.profile.saved') or l10n.msg('cl.profile.not_saved', { error = tostring(data.error or 'error') })
             render()
         end,
         MP_PresenceUpdate = function(data)
@@ -490,9 +464,13 @@ return guard.script({
             -- world", "you cannot pass time here"), so pass it through
             -- rather than re-deriving it from a code that does not exist. A lookup table here
             -- would silently stop matching the day someone adds a reason.
-            local reason = tostring(data.reason or '')
-            if reason == '' then reason = 'you cannot pass time here' end
-            status = reason:sub(1, 1):upper() .. reason:sub(2) .. '.'
+            -- OT3-721: a coded reason (reasonCode) is rendered in the player's language by
+            -- cl.time.refused ("{reason}."), its text capitalised; an older server's is plain.
+            local reason = data.reasonCode and l10n.render({ code = data.reasonCode, args = data.reasonArgs, text = data.reason })
+                or tostring(data.reason or '')
+            if reason == '' then reason = l10n.text('cl.time.cannot_pass') end
+            reason = reason:sub(1, 1):upper() .. reason:sub(2)
+            status = l10n.msg('cl.time.refused', { reason = reason })
             notice(status)
             render()
         end,
@@ -503,9 +481,9 @@ return guard.script({
         MP_CombatRefused = function(data)
             local why = tostring(data.reason or '')
             if why == 'stale epoch' then
-                status = 'The world is handing this area over — try that again.'
+                status = l10n.msg('cl.combat.handover')
             else
-                status = 'This area is not being simulated right now; attacks will not land.'
+                status = l10n.msg('cl.combat.unsimulated')
             end
             notice(status)
         end,
@@ -527,7 +505,7 @@ return guard.script({
                 pending[iv.id] = true
                 if not fellowshipInvitesSaid[iv.id] and fellowship.id == 0 then
                     fellowshipInvitesSaid[iv.id] = true
-                    notice(tostring(iv.fromName) .. ' invited you to the fellowship ' .. tostring(iv.name) .. ' (O)')
+                    notice(l10n.msg('cl.fellowship.invite', { from = tostring(iv.fromName), name = tostring(iv.name) }))
                 end
             end
             for id in pairs(fellowshipInvitesSaid) do
@@ -547,7 +525,7 @@ return guard.script({
             local id = type(data) == 'table' and tonumber(data.id) or nil
             if id and not fellowshipInvitesSaid[id] then
                 fellowshipInvitesSaid[id] = true
-                notice(tostring(data.fromName or '?') .. ' invited you to the fellowship ' .. tostring(data.name or '?') .. ' (O)')
+                notice(l10n.msg('cl.fellowship.invite', { from = tostring(data.fromName or '?'), name = tostring(data.name or '?') }))
             end
         end,
         -- OT3-114/OT3-120: the low-rate (2 s) frame of the OTHER members' bars, cell and position.
@@ -564,9 +542,9 @@ return guard.script({
                 summon = data.summon == true, -- OT3-450: they asked us to come to them
             }))
             if data.summon == true then
-                notice(tostring(data.leaderName) .. ' asks you to join them. Go? (O)')
+                notice(l10n.msg('cl.party.summon_ask', { name = tostring(data.leaderName) }))
             else
-                notice(tostring(data.leaderName) .. ' is travelling. Follow? (O)')
+                notice(l10n.msg('cl.party.follow_ask', { name = tostring(data.leaderName) }))
             end
         end,
         -- OT3-450: what the server let us see of another character: level, race, class, gear.
@@ -576,11 +554,13 @@ return guard.script({
             for _, g in ipairs(data.gear or {}) do gear[#gear + 1] = tostring(g) end
             mp.set('inspect', json.encode({ seq = inspectSeq, name = data.name, level = data.level or 1,
                 race = data.race or '', class = data.class or '', gear = gear }))
-            local who = tostring(data.name or '?') .. ', level ' .. tostring(data.level or 1)
+            local who = ''
             for _, part in ipairs({ tostring(data.race or ''), tostring(data.class or '') }) do
                 if part ~= '' then who = who .. ' ' .. part end
             end
-            notice(who .. (#gear > 0 and (' -- wearing ' .. table.concat(gear, ', ')) or ''))
+            local args = { name = tostring(data.name or '?'), level = tostring(data.level or 1), who = who,
+                gear = table.concat(gear, ', ') }
+            notice(l10n.msg(#gear > 0 and 'cl.social.inspect_gear' or 'cl.social.inspect', args))
         end,
         MP_PartyFinder = function(data)
             finderSeq = finderSeq + 1
@@ -589,13 +569,13 @@ return guard.script({
                 players = data.players or {},
             }))
             if data.nudge == true then
-                notice('Better together: find a party for Addamasartus (O)')
+                notice(l10n.msg('cl.party.finder_nudge'))
             end
         end,
         MP_PartyInviteReceived = function(data)
             if data.fromAcct and not partyInvites[data.fromAcct] then
                 partyInvites[data.fromAcct] = data.fromName or data.fromAcct
-                notice(tostring(partyInvites[data.fromAcct]) .. ' invited you to their party (O)')
+                notice(l10n.msg('cl.party.invite', { name = tostring(partyInvites[data.fromAcct]) }))
                 mirror()
             end
         end,
@@ -604,7 +584,7 @@ return guard.script({
             tradeSeq = tradeSeq + 1
             trade = { seq = tradeSeq, phase = 'ask', from = data.fromName }
             mp.set('trade', json.encode(trade))
-            notice(tostring(data.fromName) .. ' wants to trade (O)')
+            notice(l10n.msg('cl.trade.ask', { name = tostring(data.fromName) }))
         end,
         MP_TradeState = function(data)
             -- What we could offer: the page picks from this. Read-only here; the server checks
@@ -624,7 +604,7 @@ return guard.script({
             tradeSeq = tradeSeq + 1
             trade = { seq = tradeSeq, phase = 'end', ok = data.ok == true, why = data.why }
             mp.set('trade', json.encode(trade))
-            notice(data.ok == true and 'Trade complete.' or ('Trade ended: ' .. tostring(data.why or 'cancelled')))
+            notice(data.ok == true and l10n.msg('cl.trade.complete') or l10n.msg('cl.trade.ended', { why = tostring(data.why or 'cancelled') }))
         end,
         -- OT3-650: the whole mailbox, mirrored to the page's Mail tab with what we could attach
         -- (read-only: the server checks every attachment against the persisted pack).
@@ -641,18 +621,20 @@ return guard.script({
             local unseen = tonumber(data.unseen) or 0
             mp.set('mail', json.encode({ seq = mailSeq, unseen = unseen, mails = data.mails or {}, inv = inv }))
             if unseen > 0 and unseen ~= mailUnseenSaid then
-                notice(unseen == 1 and 'A letter is waiting for you (O, Mail).' or (unseen .. ' letters are waiting for you (O, Mail).'))
+                notice(unseen == 1 and l10n.msg('cl.mail.waiting_one') or l10n.msg('cl.mail.waiting', { n = unseen }))
             end
             mailUnseenSaid = unseen
         end,
         MP_MailResult = function(data)
-            local text = mailText(tostring(data.op or ''), data.ok == true, data.detail)
-            notice(text)
+            local m = mailText(tostring(data.op or ''), data.ok == true, data.detail)
+            notice(m)
             mailSeq = mailSeq + 1
-            mp.set('mailResult', json.encode({ seq = mailSeq, op = data.op, ok = data.ok == true, detail = data.detail, text = text }))
+            -- OT3-721: the page's line is rendered here; the code rides along.
+            mp.set('mailResult', json.encode({ seq = mailSeq, op = data.op, ok = data.ok == true, detail = data.detail,
+                text = l10n.render(m), code = m.code, args = m.args }))
         end,
         MP_SocialNotice = function(data)
-            status = 'Something changed: ' .. tostring(data.kind or 'notice')
+            status = l10n.msg('cl.social.changed', { kind = tostring(data.kind or 'notice') })
             notice(status)
             mirror()
             render()
@@ -660,11 +642,10 @@ return guard.script({
         MP_SocialResult = function(data)
             if data.op == 'PresenceMode' and data.ok == true then
                 presence = tostring(data.detail)
-                status = 'Visibility set to ' .. presence .. '.'
+                status = l10n.msg('cl.social.visibility', { mode = presence })
             elseif data.op == 'SetAvailability' and data.ok == true then
                 availability = tostring(data.detail)
-                status = availability == 'offline'
-                    and 'You are offline (hidden).' or 'You are online.'
+                status = l10n.msg(availability == 'offline' and 'cl.social.offline' or 'cl.social.online')
             elseif SOCIAL_SILENT[data.op] then
                 -- Machinery, not a player action. Never narrated, success or failure.
             else

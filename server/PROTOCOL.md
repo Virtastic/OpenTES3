@@ -457,12 +457,40 @@ while `[engine] pin` is empty. Join semantics:
 the joiner only; MOTD arrives both in Welcome and as a `channel:"server"` ChatMessage.
 Event-body conventions: arrays = 1-based integer-keyed tables; nil fields = omitted keys.
 
+## Message codes and the string table (OT3-721)
+
+Every player-facing sentence the server sends is a **message code** plus **parameters**, and it
+still carries the English sentence, so a client that knows no codes shows what it always showed.
+
+- **Where.** `ChatMessage {…, text, code, args}`; any other event's coded text field `f` is
+  `{f=english, fCode=code, fArgs=args}` (`AdminGive.note`, `WorldTimeRefused.reason`).
+- **Codes.** Dotted ids: `srv.*` sent by the server, `cl.*` the client Lua's own notices,
+  `page.*` the page's. The table is `server/src/l10n/en.json` (the source; every code), plus
+  `fr.json` and `de.json` (any subset; a missing code falls back to English). A template's
+  `{name}` is filled from `args`; an argument may itself be a message `{code, args, text}`,
+  rendered in the same language (`srv.state.not_saved {what, why}`). Names, cells, region
+  names, operator reasons and other data are plain arguments, never translated.
+- **Copies.** `npx tsx tools/gen-l10n.ts` (in `server/`) writes the client Lua table
+  (`openmw/files/data/scripts/mp/strings.lua`, baked into `openmw.data`) and the page tables
+  (`play/l10n.js`, `server/web/l10n.js`); `test/l10n.test.ts` fails while a copy is stale.
+- **Rendering.** The client renders in ONE place, the player script's `MP_UiChatMessage`
+  (`scripts/mp/l10n.lua` `localize`): the code in the chosen language, else English, else `text`.
+  The page chooses the language (`?lang=xx`, then the saved choice, then the browser's, among
+  tables that hold strings; `window.OMW_L10N`) and tells the game with the page command
+  `lang:<xx>` (none for English, the default).
+- **Enforced.** The server's notice paths take a `Msg` (`msg(code, args)`), so a sentence cannot
+  be passed where a code is due; `test/l10n-lint.test.ts` fails on a hand-built chat or event
+  body with a literal sentence, and the Lua runner on a client notice that is a literal.
+  `operatorLine(text)` is the one uncoded server line: an operator's own words.
+- **Not coded yet:** the session tier's (JSON) failure details and character/profile results,
+  admin command replies (staff-facing), the dashboard.
+
 ## Event-tier messages (M0)
 
 | name | dir | body |
 |---|---|---|
 | `ChatSend` | C→S | `{text=string, channel="say"\|"world"\|"party"\|"global"\|"whisper"\|"novice"\|"fellowship"\|"faction"?, to=string?, faction=string?}` — `faction` (OT3-650) speaks on one in-game faction's channel, named by `faction` (or `to`, which the page's chat command uses), any case; `fellowship` (OT3-650) reaches the sender's fellowship (refused with a server whisper when in none), unfiltered like party, and is kept as the fellowship's scrollback; without `channel` the line is `say` (typed `!`/`@` prefixes are not channel markers); `to` names a whisper target. A `/`-prefixed line is chat like any other (there is no command path, §Ops). Own `chat` rate bucket; over it the sender is whispered once and the line dropped |
-| `ChatMessage` | S→C | `{channel="say"\|"world"\|"party"\|"global"\|"server"\|"whisper"\|"novice"\|"fellowship"\|"faction", faction=string?, rank=int?, from=string?, fromId=u16?, to=string?, text=string}` — `say` is proximity when `[chat] sayProximity`; `server` is never muted; a whisper is echoed to the sender with `to` |
+| `ChatMessage` | S→C | `{channel="say"\|"world"\|"party"\|"global"\|"server"\|"whisper"\|"novice"\|"fellowship"\|"faction", faction=string?, rank=int?, from=string?, fromId=u16?, to=string?, text=string, code=string?, args=table?}` — `say` is proximity when `[chat] sayProximity`; `server` is never muted; a whisper is echoed to the sender with `to` OT3-721: a line the SERVER wrote (every `server` line but an operator's own words — MOTD, a broadcast, a schedule — a server-written `party` line, a canned emote's words) also carries its message `code` and `args` (see "Message codes"); `text` is its English, what a client without the table shows |
 | `PlayerJoinWorld` | S→C | `{id=u16, name=string}` — also RE-SENT for an id already in-world when that player's display name changes mid-session (OT3-297: a `ProfileSetup` handle chosen or changed after joining, or a handle saved through the gateway's front door `POST /auth/profile`, which the gateway relays to every running world as the platform-principal admin action `{kind:"handleChanged", target:<accountKey>}`; the world re-reads the name from the account store, and the HTTP reply carries `live:true` when a session showed it at once, `live:false` when it applies at next join), to the same audience as the join (every in-world session, the renamer included). A client that already knows the id treats it as a rename: it updates its roster, player list and that player's nameplate, and posts no join line. Later `ChatMessage.from` carries the new name |
 | `PlayerLeaveWorld` | S→C | `{id=u16}` |
 | `PlayerList` | S→C | `{players={{id=u16, name=string}, …}}` — humans only (system peers are omitted) |
@@ -1105,7 +1133,7 @@ until the next login's `GlobalVarSync`. Persistence: a human's write lands on th
 | name | dir | body |
 |---|---|---|
 | `WorldTime` | S→C (60 s + on change + at join) | `{gameHour=number, day=number, month=number, year=number, timeScale=number}` — the server owns the clock; clients slew rather than snap |
-| `WorldTimeRequest` | C→S | `{advanceHours=number (0 < h ≤ 720), reason="rest"\|"wait"\|"script"}` — the server applies and rebroadcasts, so resting advances time for everyone; refused per `[rules] timeSkip` with `WorldTimeRefused {reason}` |
+| `WorldTimeRequest` | C→S | `{advanceHours=number (0 < h ≤ 720), reason="rest"\|"wait"\|"script"}` — the server applies and rebroadcasts, so resting advances time for everyone; refused per `[rules] timeSkip` with `WorldTimeRefused {reason, reasonCode?, reasonArgs?}` (`reason` an English clause; OT3-721: `reasonCode` its message code) |
 | `WorldRegionChange` | C→S | `{region=string}` — the client declares which region it is in (cell→region mapping lives in the content files, so the server cannot derive it); drives region occupancy and weather-authority handoff |
 | `WorldWeather` | C→S from the region authority; S→C broadcast | `{region=string, current=number, next=number?, transition=0..1?}` — non-holders are dropped; also replayed per known region at join |
 | `WorldWeatherScript` | C→S; S→C to the holder | `{region=string, current=number}` (OT3-83) — a script's `ChangeWeather` that ran on an engine NOT holding the region. Forwarded to the holder, which applies it and says it with its next `WorldWeather`; with no holder it becomes the region's saved weather and is broadcast as `WorldWeather` |
@@ -1135,7 +1163,7 @@ target's current cell and the last `[moderation] contextLines` chat lines; `repo
 |---|---|---|
 | `ConsoleCommand` | S→C, owner-gated | `{script=string}` executed client-side. Remote code execution on the player's own machine: rank 3 only, removable with `[admin] allowConsole=false`, and every use is logged with actor, target and full payload |
 | `AdminTeleport` | S→C | `{cellKey=string, x=, y=, z=}` — the `tp` and `tpto` effect; the client moves the player and then reports the move normally (`PlayerCellChange`) |
-| `AdminGive` | S→C | `{recordId=string, count=number}` — the `give` effect; the client adds the item and reports inventory as usual |
+| `AdminGive` | S→C | `{recordId=string, count=number, note=string?, noteCode=string?, noteArgs=table?}` — the `give` effect; the client adds the item and reports inventory as usual. `note` is the line the player reads (a reward, a festival gift, quest loot, a staff restore); OT3-721: `noteCode`/`noteArgs` are its message code |
 
 Commands and their minimum rank: `list` `motd` (read) 0 · `kick` `tp` `tpto` 1 ·
 `motd <text>` `ban` `unban` `ipban` `give` 2 · `setrank` `console` 3. A player who
@@ -1478,7 +1506,7 @@ silently skipped every one of them.
 | name | dir | body |
 |---|---|---|
 | `CombatRefused` | S→C | `{reason=string}` — an M5 attack the server would not apply (rate, shape, PvP veto). Told rather than dropped, so a swing that does nothing is explainable |
-| `WorldTimeRefused` | S→C | `{reason=string}` — the `[rules] timeSkip` refusal. A Rest that silently does nothing gets pressed again and reported as a bug |
+| `WorldTimeRefused` | S→C | `{reason=string, reasonCode=string?, reasonArgs=table?}` (OT3-721: coded) — the `[rules] timeSkip` refusal. A Rest that silently does nothing gets pressed again and reported as a bug |
 | `ObjectSpawnRefused` | S→C | `{tempId=number, ok=bool, reason=string}` — M3 drop conservation and placement refusals |
 | `ObjectTakeResult` | S→C | `{opId=number, ok=bool, reason=string?}` — the paired answer to `ObjectTakeRequest`; always sent, so a client never waits |
 | `CellSnapshotReplace` | S→C | `{cellKey=string, placed={…}, deleted={…}}` — the restored cell truth pushed straight after a `WorldCellReset`, so a reset is transparent rather than a kick. OT3-266: one frame per fact group (see below), the peer's with `phaseRefs` |

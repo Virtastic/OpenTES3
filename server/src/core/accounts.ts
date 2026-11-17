@@ -4,6 +4,7 @@
 // p=1). Mutations write through the dirty queue; flush() drains it (SIGUSR1 / shutdown /
 // 30 s timer).
 
+import { msg, type Msg } from '../l10n';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
@@ -185,17 +186,20 @@ export function characterNameKey(name: string): string {
 }
 
 export function characterNameProblem(name: string): string | null {
+  return characterNameProblemMsg(name)?.text ?? null;
+}
+
+/** OT3-721: the same, as a coded message (the in-world notice is rendered in the player's language). */
+export function characterNameProblemMsg(name: string): Msg | null {
   const n = name.trim();
   if (n.length < CHARACTER_NAME_MIN || n.length > CHARACTER_NAME_MAX) {
-    return `Character names are ${CHARACTER_NAME_MIN}-${CHARACTER_NAME_MAX} characters long.`;
+    return msg('srv.name.length', { min: CHARACTER_NAME_MIN, max: CHARACTER_NAME_MAX });
   }
-  if (!CHARACTER_NAME_RE.test(n)) {
-    return 'Character names use letters only, with single spaces, apostrophes or hyphens between words.';
-  }
+  if (!CHARACTER_NAME_RE.test(n)) return msg('srv.name.letters');
   const lower = n.toLowerCase();
   if (PLACEHOLDER_NAMES.has(lower) || RESERVED_CHARACTER_NAMES.has(lower) || RESERVED_NAME_PREFIXES.some((x) => lower.startsWith(x))
-    || npcReservedNames.has(characterNameKey(n))) return 'That name belongs to someone in the game.';
-  if (lower.split(/[ '-]/).some((w) => USERNAME_BLOCKLIST.has(w))) return 'Character names cannot read as staff or the server.';
+    || npcReservedNames.has(characterNameKey(n))) return msg('srv.name.npc');
+  if (lower.split(/[ '-]/).some((w) => USERNAME_BLOCKLIST.has(w))) return msg('srv.name.staff');
   return null;
 }
 
@@ -677,7 +681,12 @@ export class AccountStore {
 
   /** The refusal for a character name, rules then uniqueness; null when it may be used. */
   characterNameRefusal(name: string, accountKey: string): string | null {
-    return characterNameProblem(name) ?? (this.characterNameTaken(name, accountKey) ? 'Another character already has that name.' : null);
+    return this.characterNameRefusalMsg(name, accountKey)?.text ?? null;
+  }
+
+  /** OT3-721: the same, as a coded message. */
+  characterNameRefusalMsg(name: string, accountKey: string): Msg | null {
+    return characterNameProblemMsg(name) ?? (this.characterNameTaken(name, accountKey) ? msg('srv.name.taken') : null);
   }
 
   /** OT3-194: staff force a new name on a character (the nameCharacter placeholder guard does

@@ -9,6 +9,8 @@
 //   locals   cell-scoped, stored in the cell doc
 // Individual mode stores per-player and never relays.
 
+import { msg } from '../l10n';
+import { serverLine } from './chat';
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { lToJs, tbl, finite, str, type LTable, type LValue, type JsLike, bounded } from '../proto/lser';
 import { objRefToJs, parseObjRef, parseRefKey, type ObjRef } from '../proto/ref';
@@ -1169,8 +1171,7 @@ export class Quests {
       if (gap.length > 0) {
         log('info', 'quest.party_credit_gap', { questId, index: idx, have, skipped: gap, from: player.name, to: m.name });
         this.ctx.helperReward?.(player, m, questId, idx);
-        m.peer.sendEvent('ChatMessage', { channel: 'server',
-          text: `Your party moved further along a quest you are behind on (${questId}). Catch up on your own to share the next step.` });
+        m.peer.sendEvent('ChatMessage', serverLine(msg('srv.party.quest_behind', { quest: questId })));
         continue;
       }
       this.ctx.players.update(m.charId, (doc) => {

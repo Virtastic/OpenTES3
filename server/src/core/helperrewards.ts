@@ -10,6 +10,7 @@
 // engine's skill-gain by PARTY_SKILL_GAIN while in a party of two or more.
 // ponytail: flat amounts, not scaled by quest value; tune HELPER_GOLD once there is data.
 
+import { msg, type Msg } from '../l10n';
 import type { Player } from './players';
 import type { LedgerEntry } from './trade';
 import { GOLD_ID } from './economy';
@@ -31,7 +32,7 @@ export interface HelperDeps {
   /** false for a staff-revoked mentor. */
   mentorOk(p: Player): boolean;
   /** Put gold on the helper (AdminGive-style client add) with a line the player reads. */
-  give(p: Player, gold: number, note: string): void;
+  give(p: Player, gold: number, note: Msg): void; // OT3-721: a coded line
   ledger(e: LedgerEntry): void;
   /** Ledger rows of server:helper payouts since `ts`. The paid set, revive pairs and daily
    *  caps were in memory only, so every restart reset the 600/day cap; they are rebuilt from
@@ -79,8 +80,7 @@ export class HelperRewards {
       a: { char: 'server:helper', name: 'helper reward', gave: [{ id: GOLD_ID, n: gold }] },
       b: { char: helper.charId, name: helper.name, gave: [] },
     });
-    this.d.give(helper, gold, `${writer.name}'s party reached a stage you helped with: ${gold} gold`
-      + (mentor ? ' (mentor bonus included)' : '') + '.');
+    this.d.give(helper, gold, msg(mentor ? 'srv.helper.stage_mentor' : 'srv.helper.stage', { name: writer.name, gold }));
     this.seq++;
     log('info', 'party.helper_reward', { helper: helper.name, writer: writer.name, questId, index: idx, gold, mentor });
     return gold;
@@ -104,7 +104,7 @@ export class HelperRewards {
       a: { char: 'server:helper', name: 'helper reward', gave: [{ id: GOLD_ID, n: REVIVE_GOLD }] },
       b: { char: helper.charId, name: helper.name, gave: [] },
     });
-    this.d.give(helper, REVIVE_GOLD, `You revived ${rescued.name}: ${REVIVE_GOLD} gold.`);
+    this.d.give(helper, REVIVE_GOLD, msg('srv.helper.revived', { name: rescued.name, gold: REVIVE_GOLD }));
     this.seq++;
     log('info', 'party.revive_reward', { helper: helper.name, rescued: rescued.name, gold: REVIVE_GOLD });
     return REVIVE_GOLD;

@@ -131,7 +131,8 @@ test('end to end: kills reported by the peer pay the witness through AdminGive',
     peer.sendEvent('ActorDeath', { cellKey: '0,0', epoch, ref: { __refnum: { index: 100 + i, contentFile: 0 } }, killerPlayerId: bId, deathNo: 1, killedRecordId: target });
   }
   const give = await b.waitEvent('AdminGive');
-  assert.deepEqual({ ...(give.value as object), note: undefined }, { recordId: 'gold_001', count: 77, note: undefined });
+  const { recordId, count, noteCode } = give.value as { recordId: string; count: number; noteCode?: string };
+  assert.deepEqual({ recordId, count, noteCode }, { recordId: 'gold_001', count: 77, noteCode: 'srv.bounty.paid' }, 'OT3-721: the note is coded');
   b.close(); peer.close();
   await b.closed; await peer.closed;
 });

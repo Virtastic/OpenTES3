@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><!-- Copyright (C) 2025-2026 Virtastic - https://virtastic.app | SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3 --><meta charset="utf-8"><title>Morrowind</title><script src="storagealias.js"></script><!-- OT3-713: before any script that reads or writes storage --><script>
+<!doctype html><html lang="en"><head><!-- Copyright (C) 2025-2026 Virtastic - https://virtastic.app | SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3 --><meta charset="utf-8"><title>Morrowind</title><script src="storagealias.js"></script><!-- OT3-713: before any script that reads or writes storage --><script src="l10n.js"></script><!-- OT3-721: the string table (window.OMW_L10N) --><script>
 // THE PAGE<->GAME BRIDGE, defined before any other script so nothing has to guard against it
 // being absent: the overlays, the cell-load watch and the error modal all read it.
 // THE PAGE<->GAME BRIDGE. window.omw.state is what Lua mirrors (mp.set); the page
@@ -2334,6 +2334,9 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
                     + '. Open the launcher fresh instead of reusing an old link.','err');
            } else {
              window.__omwMPEnabled = true;
+             // OT3-721: coded game messages render in the page's language (scripts/mp/l10n.lua).
+             // English needs no command (the game's default).
+             try { if (window.OMW_L10N && OMW_L10N.lang !== 'en') window.omw.send('lang:' + OMW_L10N.lang); } catch(e){}
              // ONE CONTINUOUS SCREEN. The engine calls __omwLoading.done() on its first frame,
              // which lands BEFORE the multiplayer session has joined and settled — so holding
              // for the settle after that would hide the screen and immediately bring it back,
@@ -2515,19 +2518,30 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
              // to the launcher to sign in again. Lua mirrors state/lastError via mp.set.
              // Lua writes "CODE detail" (net.lua): the code decides the title and the fallback
              // sentence, the detail is the useful half of the sentence.
+             // OT3-721: the words are message codes (l10n.js, from server/src/l10n/en.json).
+             function T(c, a){ try { return window.OMW_L10N ? OMW_L10N.t(c, a) : c; } catch(e){ return c; } }
              function mpErrorCode(raw){ var s = String(raw || ''); var sp = s.indexOf(' '); return sp > 0 ? s.slice(0, sp) : s; }
              function friendlyMpError(raw){
                var s = String(raw || ''); var sp = s.indexOf(' ');
                var code = mpErrorCode(s), detail = sp > 0 ? s.slice(sp + 1) : '';
                var base;
                switch(code){
-                 case 'AUTH_FAILED': base = 'Your sign-in could not be verified, or it expired during loading. Please sign in again.'; break;
-                 case 'BANNED':      base = 'This account is not allowed on the server. If you think this is a mistake, you can appeal to the server operators (the message below says where).'; break;
-                 case 'BAD_CONTENT': base = 'Your game files do not match the server.'; break;
-                 case 'FULL': case 'SERVER_FULL': base = 'The server is full right now. Try again shortly.'; break;
-                 default:            base = 'The server could not be reached'+(code?' ('+code+')':'')+'.';
+                 case 'AUTH_FAILED': base = T('page.mperr.auth_failed'); break;
+                 case 'BANNED':      base = T('page.mperr.banned'); break;
+                 case 'BAD_CONTENT': base = T('page.mperr.bad_content'); break;
+                 case 'FULL': case 'SERVER_FULL': base = T('page.mperr.full'); break;
+                 default:            base = code ? T('page.mperr.unreachable_code', { code: code }) : T('page.mperr.unreachable');
                }
                return detail ? base + ' (' + detail + ')' : base;
+             }
+             // The game's own sentence for the failure (global.lua netfailMsg: a code, its English
+             // text and the server's detail), in the page's language; '' when there is none.
+             function netfailText(st){
+               try {
+                 var m = JSON.parse(st.netfailMsg || 'null');
+                 if (m && window.OMW_L10N) { var t = OMW_L10N.render(m); return m.detail ? t + ' (' + m.detail + ')' : t; }
+               } catch(e){}
+               return String(st.netfail || '');
              }
              // A themed modal (matching the app) with an explicit "Go back" button, rather than
              // a raw overlay + auto-redirect. The auto-redirect fired the browser's "Leave site?"
@@ -2536,7 +2550,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
              // the page fetches it at load, so a reload is the fix. One is tried automatically,
              // once per tab (sessionStorage), before the modal ever shows; the modal keeps a
              // Reload button for the second time round.
-             var BAD_CONTENT_REMEDY = 'The world’s mod list changed since this page loaded — reload to fetch it.';
+             var BAD_CONTENT_REMEDY = T('page.mperr.bad_content_remedy');
              var BAD_CONTENT_RELOADED = 'opentes3-badcontent-reloaded';
              function mpErrorModal(title, msg, opts){
                killEngine(); // top-level: stop the WASM render loop + audio so it stops eating CPU
@@ -2548,21 +2562,21 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
                  + 'justify-content:center;padding:24px';
                var box = document.createElement('div');
                box.className = 'mw-window omw-box';
-               box.innerHTML = '<div class="omw-kick">Multiplayer</div>'
+               box.innerHTML = '<div class="omw-kick">' + T('page.mperr.kicker') + '</div>'
                  + '<h2>' + title + '</h2>'
                  + '<p>' + msg + '</p>';
                var btn = document.createElement('button');
                // The session is usually still good (a kick, a duplicate login, an expired
                // boot ticket): take them back to their characters, not through SSO again.
                var signedIn = false; try { signedIn = !!sessionStorage.getItem('opentes3-mp-session'); } catch(e){}
-               btn.textContent = signedIn ? 'Back to your characters' : 'Go back to sign in';
+               btn.textContent = T(signedIn ? 'page.mperr.back_characters' : 'page.mperr.back_signin');
                btn.className = 'mw-button mw-button-primary mw-button-large';
                // ON PURPOSE: tell the world before going (see net.lua switchTo), so the player
                // leaves now rather than after the crash grace.
                btn.onclick = function(){ window.__omwExitToLauncher(signedIn ? '/join#characters' : '/'); };
                if (opts && opts.reload) {
                  var rl = document.createElement('button');
-                 rl.textContent = 'Reload';
+                 rl.textContent = T('page.mperr.reload');
                  rl.className = btn.className;
                  rl.onclick = function(){ window.__omwAllowLeave = true; try { if (window.Module) Module.__omwRunning = false; } catch(e){} location.reload(); };
                  box.appendChild(rl);
@@ -2583,7 +2597,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
                    // join that failed; the title says which.
                    var code = mpErrorCode(window.omw.state.lastError);
                    var ended = code === 'KICKED' || code === 'SUPERSEDED' || code === 'BANNED' || code === 'SHUTDOWN';
-                   var msg = String(window.omw.state.netfail || '') || friendlyMpError(window.omw.state.lastError);
+                   var msg = netfailText(window.omw.state) || friendlyMpError(window.omw.state.lastError);
                    if (code === 'BAD_CONTENT') {
                      var reloaded = false;
                      try { reloaded = sessionStorage.getItem(BAD_CONTENT_RELOADED) === '1'; } catch(e){}
@@ -2596,10 +2610,10 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
                        location.reload();
                        return;
                      }
-                     mpErrorModal('Can’t join multiplayer', msg + ' ' + BAD_CONTENT_REMEDY, { reload: true });
+                     mpErrorModal(T('page.mperr.cant_join'), msg + ' ' + BAD_CONTENT_REMEDY, { reload: true });
                      return;
                    }
-                   mpErrorModal(ended ? 'Disconnected' : 'Can’t join multiplayer', msg);
+                   mpErrorModal(T(ended ? 'page.mperr.disconnected' : 'page.mperr.cant_join'), msg);
                  }
                }, 1000);
              })();

@@ -335,7 +335,7 @@ test('pvpoff: ends a duel and drops the flag, and the flag stays off for the coo
   const told: string[] = [];
   let x: ReturnType<typeof staffRig> | undefined;
   const pvp = new PvpConsent({ findByName: (n) => x!.players.find((p) => p.name === n), byId: (id) => x!.players.find((p) => p.id === id),
-    tell: (p, t) => told.push(`${p.name}: ${t}`), now: () => 1_000_000 });
+    tell: (p, t) => told.push(`${p.name}: ${t.text}`), now: () => 1_000_000 });
   x = staffRig({ pvp });
   const [ann, bob] = x.players;
   pvp.handleEvent(ann!, 'DuelRequest', new Map([['name', 'Bob']]));

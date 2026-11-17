@@ -15,6 +15,7 @@
 -- are plain Lua, executed by wasm-build/lua-tests/run.lua; engineEnv only turns primitives into
 -- widgets, in the game's own window look (I.MWUI's thin border, the menu transparency, the
 -- GMST font colours).
+local l10n = require('scripts.mp.l10n') -- OT3-721: the words are message codes
 local M = {}
 
 M.RATE = 0.25 -- redraw check; a redraw happens only when the signature changed
@@ -58,15 +59,15 @@ function M.view(q, ms)
     if type(q) ~= 'table' or q.everJoined ~= true then return nil end -- single player, first boot
     local st = q.state
     if RECONNECTING[st] then
-        return { mode = 'reconnecting', lit = 0, text = 'Reconnecting...', sub = 'Putting you back in the world' }
+        return { mode = 'reconnecting', lit = 0, text = l10n.text('cl.netstatus.reconnecting'), sub = l10n.text('cl.netstatus.reconnecting_sub') }
     end
     if st ~= 'Joined' then return nil end -- Failed / Offline: the page's own screen says why
     if (tonumber(q.silence) or 0) >= M.STALL_S then
-        return { mode = 'stall', lit = 0, text = 'Connection stalled', sub = 'Waiting for the server. Hold still' }
+        return { mode = 'stall', lit = 0, text = l10n.text('cl.netstatus.stalled'), sub = l10n.text('cl.netstatus.stalled_sub') }
     end
     local band = M.band(ms)
     return { mode = 'ok', band = band, ms = ms, lit = band and LIT[band] or 0,
-        text = ms and (math.floor(ms + 0.5) .. ' ms') or '... ms' }
+        text = ms and l10n.text('cl.netstatus.ms', { ms = math.floor(ms + 0.5) }) or l10n.text('cl.netstatus.ms_unknown') }
 end
 
 -- View -> primitives. The corner indicator (bars + text) unless the player hid it (corner =
@@ -84,7 +85,7 @@ function M.layout(v, corner)
             style = (i <= v.lit and v.band) or 'off' }
         x = x + M.BAR_W + M.BAR_GAP
     end
-    local cornerText = v.mode == 'ok' and v.text or (v.mode == 'stall' and 'stalled' or 'offline')
+    local cornerText = v.mode == 'ok' and v.text or l10n.text(v.mode == 'stall' and 'cl.netstatus.corner_stalled' or 'cl.netstatus.corner_offline')
     prims[#prims + 1] = { kind = 'text', x = x + 4, y = M.H / 2, text = cornerText,
         style = v.mode == 'ok' and 'normal' or 'bad' }
     local out = { corner = corner ~= false and { w = M.W, h = M.H, prims = prims } or nil }

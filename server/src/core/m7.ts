@@ -9,6 +9,7 @@
 // Everything inbound is validated and warn+dropped — a malformed frame costs the sender
 // its message budget, never the shared world.
 
+import { coded, msg, type Msg, type MsgCode } from '../l10n';
 import type { LTable, LValue, JsLike } from '../proto/lser';
 import { lToJs, str } from '../proto/lser';
 import { fanOut } from '../proto/fanout';
@@ -110,6 +111,13 @@ const RESET_TICK_MS = 1_000;
 // dearest retail enchanted artifacts). Weight may not go negative either.
 const MAX_POTION_VALUE = 2000;
 const MAX_ITEM_VALUE = 100_000;
+// OT3-721: a custom record's kind as the player reads it (src/l10n/en.json).
+const RECORD_KIND_CODE: Record<RecordKind, MsgCode> = {
+  spell: 'srv.records.kind.spell', potion: 'srv.records.kind.potion', enchantment: 'srv.records.kind.enchantment',
+  armor: 'srv.records.kind.armor', weapon: 'srv.records.kind.weapon', clothing: 'srv.records.kind.clothing',
+  book: 'srv.records.kind.book', misc: 'srv.records.kind.misc',
+};
+
 export function clampRecordValue(data: unknown, kind?: string): void {
   if (!data || typeof data !== 'object') return;
   const d = data as Record<string, unknown>;
@@ -158,7 +166,7 @@ interface M7Ctx {
   // Used to push the restored cell truth to occupants right after a reset.
   world?: { sendCellSnapshot(cellKey: string, doc: CellDoc): void };
   // Phase 2.5 time-skip policy. Absent = unrestricted (M7 behaviour).
-  maySkipTime?(player: Player): { may: boolean; why: string };
+  maySkipTime?(player: Player): { may: true } | { may: false; why: Msg }; // OT3-721: a coded reason
   /** OT3-108: rest/wait move a personal clock offset instead of asking for the world's. */
   restsPersonal?(): boolean;
   /** OT3-278: [rules] restSky: 'shared' (absent: only whole days of a rest offset reach the
@@ -284,7 +292,7 @@ export class WorldM7 {
     log('info', 'time.jailed', { from: player.name, hours, ms });
     const timer = setTimeout(() => {
       this.sentences.delete(player.id);
-      if (this.ctx.roster.get(player.id)) serverWhisper(player, 'You have served your sentence.');
+      if (this.ctx.roster.get(player.id)) serverWhisper(player, msg('srv.jail.served'));
     }, ms);
     timer.unref();
     this.sentences.set(player.id, timer);
@@ -319,11 +327,11 @@ export class WorldM7 {
           this.personalRest(player, hrs);
           break;
         }
-        const verdict = this.ctx.maySkipTime?.(player) ?? { may: true, why: '' };
+        const verdict = this.ctx.maySkipTime?.(player) ?? { may: true };
         if (!verdict.may) {
-          log('info', 'time.skip_refused', { from: player.name, why: verdict.why });
+          log('info', 'time.skip_refused', { from: player.name, why: verdict.why.text });
           player.restRefusedAt = Date.now();
-          player.peer.sendEvent('WorldTimeRefused', { reason: verdict.why });
+          player.peer.sendEvent('WorldTimeRefused', coded('reason', verdict.why));
           break;
         }
         this.clock.request(player.name, body);
@@ -478,10 +486,13 @@ export class WorldM7 {
     const masked = texts.filter((t) => t.masked);
     if (masked.length > 0) {
       log('info', 'records.filtered', { from: player.name, account: accountKey, kind, fields: masked.map((t) => t.field).join(',') });
-      const what = masked.map((t) => (t.field === 'name' ? 'name' : 'text')).join(' and ');
+      const fields = new Set(masked.map((t) => (t.field === 'name' ? 'name' : 'text')));
+      const what = msg(fields.size > 1 ? 'srv.records.field.both' : fields.has('name') ? 'srv.records.field.name' : 'srv.records.field.text');
       const shownName = (jsData as { name?: unknown }).name;
-      serverWhisper(player, `The ${what} of your ${kind} matched this server's word filter: other players see it masked`
-        + (typeof shownName === 'string' && masked.some((t) => t.field === 'name') ? ` ("${shownName}").` : '.'));
+      const kindMsg = msg(RECORD_KIND_CODE[kind as RecordKind] ?? 'srv.records.kind.misc');
+      serverWhisper(player, typeof shownName === 'string' && fields.has('name')
+        ? msg('srv.records.masked_as', { what, kind: kindMsg, name: shownName })
+        : msg('srv.records.masked', { what, kind: kindMsg }));
     }
     const json = JSON.stringify(jsData);
     this.recordQueue = this.recordQueue

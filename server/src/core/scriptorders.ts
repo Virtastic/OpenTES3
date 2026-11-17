@@ -48,6 +48,8 @@
 //         cap of DECISIONS-V2 OT3-413). The latest waiting order per NPC wins.
 //     A full per-character walking copy (a new variant kind) is the larger follow-up.
 
+import { msg } from '../l10n';
+import { serverLine } from './chat';
 import { str, type JsLike } from '../proto/lser';
 import { objRefToJs, type ObjRef } from '../proto/ref';
 import { cellsVisible, MAX_ABS_COORD } from './movement';
@@ -277,7 +279,7 @@ export class ScriptOrders {
           ...objRefToJs(ref), cellKey, kind, why: claim === 'owned' ? 'follower_owned' : 'follower_cap',
         });
         // OT3-278 (F5): said to the player too, not only to the log and the scenario mirror.
-        if (claim === 'owned') player.peer.sendEvent('ChatMessage', { channel: 'server', text: 'They are already travelling with someone else. Ask again later.' });
+        if (claim === 'owned') player.peer.sendEvent('ChatMessage', serverLine(msg('srv.follow.owned_later')));
         return drop(claim === 'owned' ? 'follower_owned' : 'follower_cap');
       }
     }

@@ -3,6 +3,7 @@
 // Composition root: wires config, stores, gates, plugins, HTTP and WS into a running
 // server. main.ts is the CLI face; tests call startServer() directly.
 
+import { coded, msg, type Msg } from './l10n';
 import { RestartCountdown } from './core/restart';
 import { Arrivals } from './core/arrivals';
 import { VERSION } from './version';
@@ -92,7 +93,7 @@ import type { ChatContext } from './core/chat';
 import { Moderation, reportView } from './core/moderation';
 import { Admin, ADMIN_COMMANDS, dashboardRank, operatorRank, sendTeleport } from './core/admin';
 import { ResumeStore } from './core/resume';
-import { broadcastChat, makeChatFilter, replayWindow, noviceEligible, type ChatMessageBody } from './core/chat';
+import { broadcastChat, operatorLine, serverLine, makeChatFilter, replayWindow, noviceEligible, type ChatMessageBody } from './core/chat';
 import { HookBus, TICK_MS } from './plugins/loader';
 import type { PluginApi } from './plugins/api';
 import { MoveBroadcaster, interestFromLimits } from './core/movement';
@@ -491,7 +492,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       motd = text;
       config.server.motd = text;
     }
-    broadcastChat(roster, { channel: 'server', text });
+    broadcastChat(roster, operatorLine(text)); // the operator's own words
   });
   schedule.start();
   // OT3-177: the swap writes both docs; the ledger sits next to them in the shared dir.
@@ -508,7 +509,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     now: () => Date.now(),
     setTimer: (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; },
     clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
-    broadcast: (text) => broadcastChat(roster, { channel: 'server', text }),
+    broadcast: (m) => broadcastChat(roster, serverLine(m)),
     restart: (reason) => { log('warn', 'server.restart_requested', { reason }); process.kill(process.pid, 'SIGTERM'); },
   });
   const adminAudit = new AdminAudit(opts.dataDir);
@@ -620,11 +621,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     players: playerStore,
     // One world, no owner (OT3-53): 'owner' means the operator's staff, so it keys on rank.
     maySkipTime: (player) => {
-      if (config.rules.timeSkip === 'off') return { may: false, why: 'time does not skip in this world' };
+      if (config.rules.timeSkip === 'off') return { may: false, why: msg('srv.time_skip.off') };
       if (config.rules.timeSkip === 'owner' && player.rank < TIME_SKIP_RANK) {
-        return { may: false, why: 'only staff can move the world clock' };
+        return { may: false, why: msg('srv.time_skip.staff') };
       }
-      return { may: true, why: '' };
+      return { may: true };
     },
     restsPersonal: () => config.rules.timeSkip !== 'off', // OT3-108
     weatherMode: () => config.sharing.weatherOverrides, // OT3-278
@@ -736,7 +737,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         a: { char: `server:${source}`, name: source, gave: [{ id: recordId, n: count }] },
         b: { char: p.charId, name: p.name, gave: [] },
       });
-      p.peer.sendEvent('AdminGive', { recordId, count, note });
+      p.peer.sendEvent('AdminGive', { recordId, count, ...coded('note', note) });
     },
     regionOf: (playerId) => m7.weather.regionOf(playerId), // OT3-200: as the client declared it
     spawnNear: (playerId, recordId, count) => {
@@ -838,7 +839,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     partyOf: (id) => api.partyOnline!(id),
     isBusy: (id) => busy.isBusy(id),
     send: (p, name, body) => api.sendEvent(p.id, name, body as JsLike), // PlayerResurrect also reaches the peer
-    chat: (p, channel, text) => p.peer.sendEvent('ChatMessage', { channel, text }),
+    chat: (p, channel, m) => p.peer.sendEvent('ChatMessage', { ...serverLine(m), channel }),
     respawn: (p, reason) => respawnDowned(api, { id: p.id, name: p.name, rank: p.rank }, reason),
     maxHealth: (id) => api.maxHealthOf!(id),
     helperCredit: (rescuer, rescued) => helperRewards.reviveReward(rescued, rescuer), // gold granted (0 = none), shown in the reviver's toast
@@ -1242,7 +1243,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // left alone.
     // Same sink the movement envelope feeds: anomalies are what moderation acts on.
     noteAnomaly: (accountKey, kind) => moderation.noteAnomaly(accountKey, kind),
-    characterNameRefusal: (player, name) => accounts.characterNameRefusal(name, player.accountKey),
+    characterNameRefusal: (player, name) => accounts.characterNameRefusalMsg(name, player.accountKey),
     onCharacterNamed: (player, name) => {
       // TRACKED: this writes the name the player typed in chargen onto their slot. Untracked,
       // a shutdown landing between the read and the write both loses the name and throws from
@@ -1332,7 +1333,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     give: (p, gold, note) => {
       hintGold(p, 'quest');
       itemSources.credit(p, 'reward', GOLD_ID, gold); // OT3-278
-      p.peer.sendEvent('AdminGive', { recordId: GOLD_ID, count: gold, note });
+      p.peer.sendEvent('AdminGive', { recordId: GOLD_ID, count: gold, ...coded('note', note) });
     },
     ledger: (e) => tradeLedger.write(e),
     history: (ts) => tradeLedger.since(ts, 'server:helper'),
@@ -2207,7 +2208,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
           return asStaff('layer', ['drain', target, '--', detail || `requested by ${by || 'the gateway'}`], /^Draining /);
         case 'broadcast':
           if (detail === '') return { ok: false, message: 'nothing to say' };
-          broadcastChat(roster, { channel: 'server', text: detail });
+          broadcastChat(roster, operatorLine(detail));
           return { ok: true, message: 'broadcast sent' };
         case 'resetCell':
           await m7.resetCellNow(target);
@@ -3017,7 +3018,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       itemSources.credit(p, 'reward', item, 1);
       tradeLedger.write({ id: 0, ts: Date.now(), reason: 'quest corpse loot',
         a: { char: 'server:questloot', name: 'quest loot', gave: [{ id: item, n: 1 }] }, b: { char: p.charId, name: p.name, gave: [] } });
-      p.peer.sendEvent('AdminGive', { recordId: item, count: 1, note: 'You take what you came for from the body.' });
+      p.peer.sendEvent('AdminGive', { recordId: item, count: 1, ...coded('note', msg('srv.questloot.taken')) });
       log('info', 'quest.corpse_loot', { name: p.name, cellKey, refKey, item });
     },
     metric: (result) => metrics.questCorpseLoot.inc({ result }),
