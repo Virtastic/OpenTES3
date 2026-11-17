@@ -175,7 +175,12 @@ export default async function run(ctx) {
     try { await fn(); } finally {
       await a.cmd('barter:close'); // the BarterDone and the purse op go at the close, inside the conversation
       await ctx.sleep(1_500);
+      // OT3-738: and the conversation window too, as a player leaves a merchant. dlg:release only
+      // lets go of the lock: the Dialogue window stayed up for the rest of the run, and a body in
+      // a UI mode does not move (step 5 "ran" 41 u in eight seconds, both tries on 1d545cd5).
+      await a.cmd('svc:close:Dialogue');
       await a.cmd('dlg:release');
+      await a.waitFor('String(window.omw.state.uiMode||"none") === "none"', STEP, 'the merchant\'s windows closed (uiMode none)');
     }
   };
   const arrows0 = (await countOf(a, ARROW)) - ARROWS;
@@ -226,7 +231,9 @@ export default async function run(ctx) {
       await a.evalAsync(`Promise.all(Array.from({ length: ${ARROWS} }, () => window.omw.send(${JSON.stringify('barter:buypaid:' + ARROW)}, 240000))).then(() => 'sent')`);
       await ctx.sleep(1_500);
     });
-    assert.ok(await countOf(a, GOLD) < goldBefore, `the 1,000 arrows were not paid for (gold ${goldBefore} -> ${await countOf(a, GOLD)}): barter:buypaid did not take the price`);
+    // OT3-738: the hook says why it bought nothing ("is not in the stock", "costs N, the pack holds M").
+    const hookSaid = () => [...new Set(a.logMatches(/\[mp\] barter:(buypaid|buy|sell): /))].slice(-3).join(' | ') || 'the hook printed nothing';
+    assert.ok(await countOf(a, GOLD) < goldBefore, `the 1,000 arrows were not paid for (gold ${goldBefore} -> ${await countOf(a, GOLD)}): barter:buypaid did not take the price; the hook: ${hookSaid()}`);
     assert.equal(await countUntil(ctx, a, ARROW, (n) => n === arrows0 + ARROWS, STEP), arrows0 + ARROWS, 'the 1,000 arrows are not all in the pack after the purchase');
     await ctx.sleep(6_000);
     assert.equal(await countOf(a, ARROW), arrows0 + ARROWS, `arrows were taken back out of the pack (${await countOf(a, ARROW)} of ${arrows0 + ARROWS})`);
@@ -263,6 +270,8 @@ export default async function run(ctx) {
 
   // --- 5. run with a speed buff.
   await step('5. run with a speed buff', async () => {
+    const mode = String(await a.eval('window.omw.state.uiMode||"none"'));
+    assert.equal(mode, 'none', `SCENARIO ASSUMPTION: a UI mode is up before the run (${mode}): a body in a window does not move`);
     for (let i = 0; i < 3; i++) { await a.cmd(`use:${SPEED_POTION}`); await ctx.sleep(500); }
     const start = await poseOf(a);
     await a.cmd('walk:0,1,8000:run');
