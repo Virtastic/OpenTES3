@@ -58,6 +58,11 @@ while (( $# )); do
 done
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/openmw-mp-drill.XXXXXX")"
+# tsx opens an IPC socket at $TMPDIR/tsx-<uid>/<pid>.pipe, and a unix socket path is at most 107
+# bytes: under a long TMPDIR (an agent scratchpad, 2026-11-17) every `npx tsx` here died with
+# "listen EINVAL" and the drill failed at boot. The drill's own scratch ($WORK) stays where
+# TMPDIR says; the processes it starts get a short one.
+T="${TMPDIR:-}"; if (( ${#T} > 70 )); then export TMPDIR=/tmp; fi
 DATA="$WORK/data"          # the shared dir: production's /data
 WORLD_ID="vvardenfell"     # the one world (gateway/worlds.ts WORLD_ID)
 BACKUPS="$WORK/backups"
