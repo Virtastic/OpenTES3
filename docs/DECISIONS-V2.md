@@ -445,3 +445,34 @@ long boat trip or a costly trainer, or high enough to hide real abuse.
 **Known gaps.** A pack fall that went somewhere else (gold dropped or put in a chest) inside the
 window can pay for a fee. A payer who disconnects inside the window is not noted (they are no
 longer swept). It is a moderation note either way: nothing is refused, as before.
+
+## OT3-179 Which chests are personal stashes (2026-11-17, delegated)
+
+**Decision.** Every rented room's own chest is a personal stash, derived from the content files
+(no hand list): for each bed that a `rent_*` global lets the player use (the ACTI ref's BNAM, the
+global the publican sets when renting the room), the nearest container in the same cell within
+**300 units** of the bed whose record holds no items (no NPCO), does not refill (not Organic or
+Respawns) and is not locked or keyed. `tools/scan-quests.mjs stashChests` writes it as
+`stash-chests.json` with the phase tables; the server re-keys it into the world's content list like
+every scanner table and adds the operator's own `stashes` list to it.
+
+On the retail data that is 10 rooms: Ald-ruhn Ald Skar Inn; Balmora Council Club and Lucky Lockup;
+Caldera Shenk's Shovel; Maar Gan Andus Tradehouse; Pelagiad Halfway Tavern; Sadrith Mora Gateway
+Inn; Tel Mora The Covenant; Vivec Black Shalk Cornerclub and The Lizard's Head. Left out by the
+rule: Balmora Eight Plates and Ghostgate (the nearest empty chest is 593 and 359 units from the
+bed, outside the room's reach), Vivec Flowers of Gold (the room's chest is locked at 25), Balmora
+South Wall, Ebonheart Six Fishes, Sadrith Mora Fara's and Mournhold Winged Guar (no empty
+container by the bed).
+
+- The room is reached as in vanilla: rent it (or pick its door). The stash itself is always the
+  character's own: each character sees only what they put in, it survives restarts and cell resets.
+- The server marks a stash's ContainerState `stash`, and the client forgets the chest's owner (the
+  innkeeper), so taking back what you stored is not theft.
+- A chest that was already opened as an ordinary one before this shipped becomes a stash at its
+  next open when it holds nothing shared (`world.stash_adopted`); one holding shared items stays
+  shared (`world.stash_not_adopted`, once per process).
+
+**Guild strongboxes: none.** Morrowind has no guild strongbox object. Faction-owned empty
+containers exist in only a handful of halls (three chests in the Ald-ruhn Fighters Guild; NPC
+desks and sacks elsewhere), and the full guild chests hold the guild's supplies, which a stash
+would empty. A guild stash needs a new placed container per hall: a follow-up ticket.

@@ -1807,6 +1807,21 @@ handlers.MP_ContainerState = function(data)
     if watch then guard.entry('containerState.flush', diffContainer, obj, watch) end
     if obj then setContainerContents(obj, objects.withPendingOps(key, data.items or {})) end
     applyMerchantGold(obj, data.gold)
+    if obj and data.stash == true then objects.ownStash(obj) end
+end
+
+-- OT3-179: A STASH IS YOURS. The rented rooms' stash chests are the innkeeper's in the content
+-- files, and the engine judges a take by the container's owner: taking back what you stored
+-- there was theft (a bounty if seen, the item flagged stolen). The server marks a stash's state
+-- (worldstate.ts containerOpen); this engine forgets the chest's owner, for this character only.
+function objects.ownStash(obj)
+    local ok = pcall(function()
+        if obj.owner.recordId ~= nil then obj.owner.recordId = nil end
+        if obj.owner.factionId ~= nil then obj.owner.factionId = nil end
+    end)
+    -- The page mirror (s690): which chest, and whether it still has an owner.
+    local okO, left = pcall(function() return obj.owner.recordId or obj.owner.factionId end)
+    mp.set('stashOwned', guard.rid(obj) .. '|' .. ((ok and okO and left == nil) and 'unowned' or 'owned'))
 end
 
 -- OT3-278: A STATE DOES NOT YET HOLD OUR UNANSWERED OPS. The server answers an op after the

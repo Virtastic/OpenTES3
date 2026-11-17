@@ -2772,6 +2772,21 @@ local eventHandlers = {
         mp.set('chestPut', tostring(data.id) .. '=no-item')
     end,
 
+    -- OT3-179: chest:adopt:<recordId> -- the nearest content container of that record is the
+    -- chest from here on (s690: a rented room's stash). chestAdopted = its containerItems key
+    -- ('o:<object id>'), or 'none'.
+    mpTestAdoptChest = function(data)
+        local best = nearestContentRef(data.id, function(obj) return types.Container.objectIsInstance(obj) end)
+        if not best then
+            print('[mp] mpTestAdoptChest: no container ' .. tostring(data.id))
+            mp.set('chestAdopted', 'none')
+            return
+        end
+        chestObj = best
+        print(string.format('[mp] mpTestAdoptChest: %s id=%s', tostring(best.recordId), tostring(best.id)))
+        mp.set('chestAdopted', 'o:' .. tostring(best.id))
+    end,
+
     -- Open the chest formally (ContainerOpen with a contents snapshot; the first opener's
     -- snapshot becomes canonical server-side).
     mpChestOpen = function(data)

@@ -534,6 +534,26 @@ export class ContentTable {
   }
   get evidenceChestCount(): number { return this.evidenceChests?.size ?? 0; }
 
+  /** OT3-179: stash-chests.json -- cellKey -> refKey -> record id of each rented room's stash
+   *  (tools/scan-quests.mjs stashChests), in the world's key space. The operator's `stashes`
+   *  ("<cellKey>|<refKey>" in the world's keys, as the wire names them) are added to it. */
+  private rawStashChests: Record<string, Record<string, unknown>> | undefined = undefined;
+  private stashChests = new Set<string>();
+  setStashChests(table: Record<string, Record<string, unknown>>): void {
+    this.rawStashChests = table;
+    const out = new Set<string>();
+    for (const [cell, refs] of Object.entries(remapTableKeys(table, this.scanIdxMap) ?? {})) {
+      if (!refs || typeof refs !== 'object') continue;
+      for (const r of Object.keys(refs)) out.add(`${cell.toLowerCase()}|${r}`);
+    }
+    this.stashChests = out;
+  }
+  get stashChestCount(): number { return this.stashChests.size; }
+  isStash(cellKey: string, refKey: string): boolean {
+    const k = `${cellKey}|${refKey}`.toLowerCase();
+    return this.stashChests.has(k) || this.stashes.has(k);
+  }
+
   // OT3-278: THE SCANNER'S FILE INDEX IS NOT THE ENGINE'S. scan-quests.mjs keys a ref
   // "c:<refnum>:<i>" with i its position among the .esm/.esp/.omwaddon files it read; the
   // engine's contentFile index counts its whole content list, which starts with the implicit
@@ -567,6 +587,7 @@ export class ContentTable {
     this.setPhaseLocks(this.rawPhaseLocks);
     this.setRefPositions(this.rawRefPositions);
     if (this.rawEvidenceChests) this.setEvidenceChests(this.rawEvidenceChests); // OT3-574
+    if (this.rawStashChests) this.setStashChests(this.rawStashChests); // OT3-179
     if (this.phaseRefCount > 0 || this.phaseLockCount > 0) {
       log('info', 'content_table.phase_rekeyed', { map: Object.fromEntries(map), byName: this.scanOrder !== undefined, refs: this.phaseRefCount });
     }
@@ -832,6 +853,13 @@ export class ContentTable {
         log('info', 'content_table.ref_positions', { cells: table.refPositionCells });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_ref_positions', { error: String(err) });
+      }
+      // OT3-179: the rented rooms' stash chests. Missing = none (the operator's list still counts).
+      try {
+        table.setStashChests(JSON.parse(await readFile(join(phaseDir, 'stash-chests.json'), 'utf8')) as Record<string, Record<string, unknown>>);
+        log('info', 'content_table.stash_chests', { refs: table.stashChestCount });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_stash_chests', { error: String(err) });
       }
       // OT3-574: the evidence chests. Missing = none: an arrest's confiscation is not filed.
       try {

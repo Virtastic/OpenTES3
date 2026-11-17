@@ -1524,6 +1524,10 @@ local function dispatch(cmd)
         if cmd == 'chest:spawn' then core.sendGlobalEvent('mpSpawnChest', {}) end
         local spawnRec = cmd:match('^scriptspawn:(.+)$') -- OT3-278 (test builds: global hook)
         if spawnRec then core.sendGlobalEvent('mpTestScriptSpawn', { recordId = spawnRec }) end
+        -- chest:adopt:<recordId>: the nearest content container of that record becomes the chest
+        -- chest:open / chest:put / chesttake work on (OT3-179, s690: a rented room's stash).
+        local adoptRec = cmd:match('^chest:adopt:(.+)$')
+        if adoptRec then core.sendGlobalEvent('mpTestAdoptChest', { id = adoptRec }) end
         local openNet = cmd:match('^chest:open:?(%d*)$')
         if openNet then core.sendGlobalEvent('mpChestOpen', { netId = tonumber(openNet) }) end
         local putId = cmd:match('^chest:put:(.+)$')

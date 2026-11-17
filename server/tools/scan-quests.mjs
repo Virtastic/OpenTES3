@@ -402,6 +402,7 @@ export function load(files) {
   const interiors = new Set();    // cell keys of interior cells
   const kinds = new Map();        // OT3-278 (wire F3): obj id -> its record type, for the interactable ones
   const organic = new Set();      // OT3-585: CONT ids flagged Organic or Respawns
+  const emptyConts = new Set();   // OT3-179: CONT ids whose record holds no items (no NPCO)
   const names = files.map((f) => f.replace(/^.*[\\/]/, '').toLowerCase());
   for (const [fi, f] of files.entries()) {
     let dial = null;
@@ -494,6 +495,8 @@ export function load(files) {
           else if (cur && k === 'FLTV' && v.length >= 4) cur.lock = v.readInt32LE(0);
           else if (cur && k === 'KNAM') cur.key = zstr(v).toLowerCase() || undefined;
           else if (cur && k === 'TNAM') cur.trap = zstr(v).toLowerCase() || undefined;
+          // OT3-179: the global variable that lets the player use an owned ref (a rented bed).
+          else if (cur && k === 'BNAM') cur.glob = zstr(v).toLowerCase() || undefined;
         }
       } else {
         // Any record with a SCRI is an object carrying a local script.
@@ -505,6 +508,7 @@ export function load(files) {
         if (id && t === 'CONT') {
           const fl = sub(rec, 'FLAG');
           if (fl && fl.length >= 4 && (fl.readUInt32LE(0) & 3) !== 0) organic.add(id); else organic.delete(id);
+          if (rec.subs.some(([k]) => k === 'NPCO')) emptyConts.delete(id); else emptyConts.add(id); // OT3-179
         }
         if (s && id) {
           const sid = zstr(s).toLowerCase();
@@ -521,7 +525,7 @@ export function load(files) {
     if (!refsById.has(id)) refsById.set(id, []);
     refsById.get(id).push({ refKey, cell });
   }
-  return { scripts, startup, globals, attached, actorAttached, dials, cells, refCells, refsById, interiors, placed, kinds, organic };
+  return { scripts, startup, globals, attached, actorAttached, dials, cells, refCells, refsById, interiors, placed, kinds, organic, emptyConts };
 }
 
 // OT3-278 (wire F3): what a player can reach for -- containers, doors, activators, the carryable
@@ -549,6 +553,30 @@ export function refPositions(placed, kinds, organic = new Set()) {
 export function evidenceChests(placed) {
   const out = {};
   for (const [refKey, p] of placed) if (p.id === 'stolen_goods' && p.cell) (out[p.cell] ??= {})[refKey] = 1;
+  return out;
+}
+
+/** OT3-179: stash-chests.json -- cellKey -> refKey -> record id of every rented room's stash: for
+ *  each bed a `rent_*` global lets the player use (the ACTI ref's BNAM, set when the publican rents
+ *  the room), the nearest container in the same cell within STASH_REACH units of the bed whose
+ *  record holds no items, does not refill (Organic/Respawns) and is not locked or keyed. Every
+ *  vanilla inn put an empty chest by the rented bed; a room without one (or with only a full or
+ *  locked one) gets no stash. docs/DECISIONS-V2.md OT3-179 lists the result. */
+export const STASH_REACH = 300;
+export function stashChests(placed, kinds, organic, emptyConts) {
+  const out = {};
+  const refs = [...placed].filter(([, p]) => p.cell && p.pos);
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  for (const [, bed] of refs) {
+    if (kinds.get(bed.id) !== 'ACTI' || !bed.glob?.startsWith('rent_')) continue;
+    let best = null;
+    for (const [refKey, p] of refs) {
+      if (p.cell !== bed.cell || kinds.get(p.id) !== 'CONT' || !emptyConts.has(p.id) || organic.has(p.id) || contentLocked(p)) continue;
+      const d = dist(p.pos, bed.pos);
+      if (d <= STASH_REACH && (!best || d < best.d)) best = { refKey, id: p.id, d };
+    }
+    if (best) (out[bed.cell] ??= {})[best.refKey] = best.id;
+  }
   return out;
 }
 
@@ -965,12 +993,14 @@ export function scan(files, opts = {}) {
   report.refPositions = { cells: Object.keys(positions).length, refs: Object.values(positions).reduce((n, c) => n + Object.keys(c).length, 0) };
   const evidence = evidenceChests(db.placed); // OT3-574
   report.evidenceChests = Object.values(evidence).reduce((n, c) => n + Object.keys(c).length, 0);
+  const stashes = stashChests(db.placed, db.kinds, db.organic, db.emptyConts); // OT3-179
+  report.stashChests = Object.values(stashes).reduce((n, c) => n + Object.keys(c).length, 0);
   // OT3-616: every GLOB's value in the content (lowercased id -> number, the last file's wins): what
   // an engine holds for a global its character never wrote. The server sends a client back to it
   // when it refuses a write of a global the character has no stored value for (core/quests.ts).
   const globalDefaults = Object.fromEntries([...db.globals].filter(([, v]) => Number.isFinite(v)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   report.globalDefaults = Object.keys(globalDefaults).length;
-  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, evidence, globalDefaults, report };
+  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, evidence, stashes, globalDefaults, report };
 }
 
 /*
@@ -1238,6 +1268,7 @@ export function writeTables(outDir, t) {
   // OT3-278 (wire F3): compact (one line), it is the largest table and only read by the server.
   if (t.positions) writeFileSync(join(outDir, 'ref-positions.json'), JSON.stringify(t.positions) + '\n');
   if (t.evidence) w('evidence-chests.json', t.evidence); // OT3-574
+  if (t.stashes) w('stash-chests.json', t.stashes); // OT3-179
   if (t.globalDefaults) w('global-defaults.json', t.globalDefaults); // OT3-616 (optional for the server)
   // OT3-278: the files behind every "c:<refnum>:<i>" key's i, so the server can re-key the
   // tables into the world's content list (which also counts builtin.omwscripts).

@@ -396,7 +396,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   log('info', 'content_table.reserved_npc_names', { names: setReservedNpcNames(contentTable.npcNames) });
   world.setQuestItems(contentTable.questItems);
   world.questItemsCarriedBy = (rid) => contentTable.questItemsCarriedBy(rid); // integration: ActorStripLoot keep order
-  world.setStashes(contentTable.stashes); // OT3-179
+  world.setStashes((cellKey, refKey) => contentTable.isStash(cellKey, refKey)); // OT3-179
   world.contentLock = (cellKey, refKey) => contentTable.phaseLock(cellKey, refKey); // OT3-272
   world.contentRefId = (cellKey, refKey) => contentTable.phaseRefId(cellKey, refKey); // OT3-314
   // ECONOMY FIX 4: a player-made item is named by its server record id (mp_<kind>_<n>), which no

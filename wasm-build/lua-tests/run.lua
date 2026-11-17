@@ -5241,6 +5241,38 @@ do
   package.loaded['scripts.mp.world'] = nil
 end
 
+-- OT3-179: a rented room's stash chest is the innkeeper's in the content files, and the engine
+-- judges a take by the container's owner: taking back what you stored was theft. A ContainerState
+-- the server marks `stash` makes this engine forget the chest's owner; any other leaves it.
+print('objects.lua -- OT3-179 a stash\'s owner is forgotten on its state, nothing else\'s')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  env = stubs.install({})
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return '0,0' end, ownIdFn = function() return 1 end })
+  local function chest(id) return { id = id, recordId = 'de_p_chest_02_empty', contentFile = 'morrowind.esm', isValid = function() return true end,
+    owner = { recordId = 'dulnea ralaal', factionId = nil } } end
+  local stash, shop = chest('stash1'), chest('shop1')
+  objects.ownStash(stash)
+  check('ownStash forgets the owner', stash.owner.recordId == nil and stash.owner.factionId == nil)
+  check('...and says so on the page mirror (s690)', env.calls.testSet.stashOwned == 'de_p_chest_02_empty|unowned', tostring(env.calls.testSet.stashOwned))
+  local guild = chest('guild1'); guild.owner = { recordId = nil, factionId = 'fighters guild' }
+  objects.ownStash(guild)
+  check('...and a faction owner', guild.owner.factionId == nil)
+  check('a broken object is not an error', pcall(objects.ownStash, { id = 'x' }) == true)
+  objects.ownStash(shop); shop.owner.recordId = 'dulnea ralaal' -- put back: the next state decides
+  local o = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
+  local cs = o:match('handlers%.MP_ContainerState = function%(data%)(.-)\nend') or ''
+  check('wired: MP_ContainerState owns the chest only when the state says stash',
+    cs:find('if obj and data.stash == true then objects.ownStash(obj) end', 1, true) ~= nil)
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+end
+
 -- OT3-475: a confiscation note becomes one Confiscated per stolen stack, addressed to the chest.
 print('objects.lua -- OT3-475 confiscated goods are filed at the evidence chest')
 do

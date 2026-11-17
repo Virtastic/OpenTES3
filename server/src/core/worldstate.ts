@@ -820,7 +820,8 @@ export class WorldState {
   // Phase 4: lowercased record ids of quest-critical items that must never deplete from a
   // container (see containerOp). Loaded from the content table; empty = vanilla behaviour.
   private questItems: ReadonlySet<string> = new Set();
-  private stashes: ReadonlySet<string> = new Set();
+  private isStash: (cellKey: string, refKey: string) => boolean = () => false;
+  private stashSkipLogged = new Set<string>();
   // Phase 3 public economy: named/unique actors whose corpses drop nothing in a world
   // that respawns everything, and whether this world enforces that rule at all.
   private uniqueActors: ReadonlySet<string> = new Set();
@@ -836,9 +837,10 @@ export class WorldState {
     this.lootParty = lootParty;
   }
 
-  /** OT3-179: personal stash containers, as lower-cased "<cellKey>|<refKey>". */
-  setStashes(keys: ReadonlySet<string>): void {
-    this.stashes = keys;
+  /** OT3-179: is this container a personal stash (ContentTable.isStash: the generated rented-room
+   *  chests plus the operator's list)? Asked at open, so a content list adopted later counts. */
+  setStashes(isStash: (cellKey: string, refKey: string) => boolean): void {
+    this.isStash = isStash;
   }
 
   /** Integration (OT3-278): the quest items an actor record carries (content table questCarriers). */
@@ -4496,9 +4498,24 @@ export class WorldState {
     // OT3-380: a client-reported plant regrows for a character after 30 game days.
     // OT3-179: a stash starts empty whatever the opener declares; each character's first put
     // makes their own copy (containerView), so nobody sees anyone else's.
-    if (!cont && this.stashes.has(`${cellKey}|${ref.key}`.toLowerCase())) {
-      cont = doc.containers[ref.key] = { items: [], stateSeq: 1, stash: true };
-      this.cells.markDirty(cellKey);
+    if (!cont?.stash && this.isStash(cellKey, ref.key)) {
+      if (!cont) {
+        cont = doc.containers[ref.key] = { items: [], stateSeq: 1, stash: true };
+        this.cells.markDirty(cellKey);
+      } else if (cont.items.length === 0 && cont.gold === undefined) {
+        // A chest that became a stash after it was first opened (the rented-room set shipped
+        // over a live world): it holds nothing shared, so nothing is copied into anyone's view;
+        // what a character already put there (their own view) stays theirs.
+        cont.stash = true;
+        cont.stateSeq += 1;
+        this.cells.markDirty(cellKey);
+        log('info', 'world.stash_adopted', { cellKey, key: ref.key, views: Object.keys(cont.views ?? {}).length });
+      } else if (!this.stashSkipLogged.has(`${cellKey}|${ref.key}`)) {
+        // Shared items in it already: as a stash every character's first view would copy them.
+        // Left shared (an operator can empty it); said once per process.
+        this.stashSkipLogged.add(`${cellKey}|${ref.key}`);
+        log('warn', 'world.stash_not_adopted', { cellKey, key: ref.key, sharedItems: cont.items.length });
+      }
     }
     if (cont?.stripped && player.system === true) {
       // OT3-278: the holder's corpse after a unique's no-drop strip: only its quest items count.
@@ -4670,6 +4687,8 @@ export class WorldState {
       items: player.system ? view.items.map((i) => ({ ...i })) : withInvDelta(view.items, invDeltaOf(this.factsFor(player, cellKey), ref.key)),
       stateSeq: view.stateSeq,
       ...(purse !== undefined ? { gold: purse.gold } : {}),
+      // OT3-179: the client clears the chest's owner, so taking back what you stored is no theft.
+      ...(cont.stash ? { stash: true } : {}),
     });
     if (player.system === true || mode === 'fallback') await this.seedAnswered(cellKey, ref.key);
   }
