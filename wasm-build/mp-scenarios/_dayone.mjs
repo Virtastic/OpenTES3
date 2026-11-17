@@ -6,6 +6,7 @@
 // form an existing scenario already uses (named beside it), with a wait on state and a failure
 // message that says what was missing and prints the server's side of it.
 import { NL, STEP, srvEvents } from './_phase.mjs';
+import { bot } from './_dialogue.mjs';
 
 export const cellOf = async (c) => String(await c.eval('window.omw.state.cell||""'));
 export const poseOf = async (c) => JSON.parse(await c.eval('window.omw.state.pose||"null"'));
@@ -211,22 +212,51 @@ export async function chargenNameOwn(ctx, c, name, budgetMs = 180_000) {
 // `backTo`: the window this one's BACK button opens. Landing there means the click pressed Back
 // (OT3-671: s405 clicked the race window at 557,412, its Back, and left a name window up from
 // there to the end: MenuMode 1, every chargen script frozen).
+// THE OPENING'S OWN TUTORIAL BOX (OT3-671, s405 on 177300fd and 1d545cd5). Once Jiub's name is
+// in, the boat guard's CharGenWalkNPC counts 8 s, walks up (the client logs "AiTravel: 90, -90,
+// -88"), says his line and, when it ends (on silent audio too since OT3-682), puts up
+// MessageBox "^ActionForward and ^ActionBack move ...", "Ok". An interactive box is MODAL: over a
+// race window opened by the ui: hook it takes every click, so no OK or Back could close the window,
+// while the uiMode mirror still read "ChargenRace" (player.lua reports 'MessageBox' only when no
+// mode is up). A player sees the box on top and presses its Ok first; so does this. The box is
+// read and answered by the bot (questbot.lua bot:msgbox, OT3-626: the button's own click handler,
+// TEST_HOOKS builds), whatever window is under it. Returns the texts answered.
+export async function answerBoxes(ctx, c, max = 4) {
+  const answered = [];
+  for (let i = 0; i < max; i++) {
+    const r = await bot(c, 'msgbox', { allowFail: true, what: 'the message box on screen' }).catch(() => null);
+    if (!r || !r.ok || !r.msgbox) break; // none up (or an engine without the hook: nothing to answer with)
+    const buttons = Array.isArray(r.msgboxButtons) ? r.msgboxButtons : [];
+    const n = Math.max(0, buttons.findIndex((b) => /^ok$/i.test(String(b))));
+    ctx.log(`  ${c.name}: a message box is up (${JSON.stringify(String(r.msgboxText).slice(0, 80))} ${JSON.stringify(buttons)}): pressing "${buttons[n] ?? n}"`);
+    await bot(c, `msgbox:${n}`, { allowFail: true, what: `the box's "${buttons[n] ?? n}" button` });
+    answered.push(String(r.msgboxText));
+  }
+  return answered;
+}
+
 async function pickAndOk(ctx, c, mode, win, row, okFixed, backTo) {
+  await answerBoxes(ctx, c);
   await openMode(ctx, c, mode);
   const r = await inWindow(c, win.w, win.h, row.x, row.y);
-  await c.clickAt(r.x, r.y);
-  await ctx.sleep(600);
   const tries = okFixed ? [okFixed, { x: okFixed.x, y: okFixed.y + 6 }, { x: okFixed.x - 8, y: okFixed.y }]
     : [14, 22, 30, 38].flatMap((dx) => [12, 18, 24].map((dy) => ({ x: win.w - dx, y: win.h - dy })));
-  for (const p of tries) {
-    const q = await inWindow(c, win.w, win.h, p.x, p.y);
-    await c.clickAt(q.x, q.y);
-    await ctx.sleep(1000);
-    const now = await uiModeOf(c);
-    if (now !== mode) {
-      ctx.log(`  ${c.name} ${mode}: OK at ${p.x},${p.y} -> ${now}`);
-      if (backTo && now === backTo) throw new Error(`${c.name}: the click at ${p.x},${p.y} of the ${win.w}x${win.h} ${mode} window pressed its BACK button, not OK: it closed into ${backTo}, the window Back opens (OK is the rightmost button of the bottom row)`);
-      return;
+  // Two rounds: a box that came up over the window after it opened is answered between them (the
+  // walk guard's line can end at any moment of these clicks), and the row is clicked again.
+  for (let round = 0; round < 2; round++) {
+    if (round > 0 && (await answerBoxes(ctx, c)).length === 0) break;
+    await c.clickAt(r.x, r.y);
+    await ctx.sleep(600);
+    for (const p of tries) {
+      const q = await inWindow(c, win.w, win.h, p.x, p.y);
+      await c.clickAt(q.x, q.y);
+      await ctx.sleep(1000);
+      const now = await uiModeOf(c);
+      if (now !== mode) {
+        ctx.log(`  ${c.name} ${mode}: OK at ${p.x},${p.y} -> ${now}`);
+        if (backTo && now === backTo) throw new Error(`${c.name}: the click at ${p.x},${p.y} of the ${win.w}x${win.h} ${mode} window pressed its BACK button, not OK: it closed into ${backTo}, the window Back opens (OK is the rightmost button of the bottom row)`);
+        return;
+      }
     }
   }
   // WHAT TOOK THE CLICKS (sweep 177300fd: s405's A failed here twice in 62 s, keys had worked a
@@ -237,8 +267,10 @@ async function pickAndOk(ctx, c, mode, win, row, okFixed, backTo) {
   const cover = await c.eval(`(function(){ var e = document.elementFromPoint(${ok.x}, ${ok.y}), cv = document.getElementById('canvas');
     var d = function(n){ return n ? (n.tagName + (n.id ? '#' + n.id : '') + (n.className && typeof n.className === 'string' ? '.' + n.className.trim().split(/\\s+/).join('.') : '')) : 'none'; };
     var up = [].slice.call(document.querySelectorAll('[id^="omw-"].show, [id^="omw-"].on, #loading:not(.hide)')).map(d);
-    return JSON.stringify({ top: d(e), topIsCanvas: e === cv, canvasPE: getComputedStyle(cv).pointerEvents, open: up, uiMode: String(window.omw.state.uiMode) }); })()`).catch((e) => String(e));
-  throw new Error(`${c.name}: no click on ${mode}'s OK button closed it; at the OK point: ${cover}`);
+    return JSON.stringify({ top: d(e), topIsCanvas: e === cv, canvasPE: getComputedStyle(cv).pointerEvents, open: up, uiMode: String(window.omw.state.uiMode),
+      pointerLocked: !!document.pointerLockElement }); })()`).catch((e) => String(e));
+  const box = await bot(c, 'msgbox', { allowFail: true }).then((b) => (b.msgbox ? `${JSON.stringify(b.msgboxText)} ${JSON.stringify(b.msgboxButtons)}` : 'none'), (e) => `unreadable: ${e.message}`);
+  throw new Error(`${c.name}: no click on ${mode}'s OK button closed it; at the OK point: ${cover}; message box on screen: ${box}`);
 }
 
 /** RACE (640x433, list at 264,39; its bottom row an HBox "0 393 626 28" in a client inset by 4,

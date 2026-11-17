@@ -35,6 +35,10 @@
 // resumed by a DevTools gesture, and from the OT3-682 bake a line on silent audio ends by itself),
 // types the name, and it closes to nothing; then the hooked race (OK at 616,411; landing in the
 // name window again fails at once), class and sign, after which no creation window may be up.
+// THE WALK GUARD'S BOX (sweeps of 177300fd and 1d545cd5): once the name is in, CharGenWalkNPC walks
+// up and puts up the interactive "^ActionForward ... move" box ("Ok"), which is modal and took
+// every click on the hooked race window (uiMode still read ChargenRace). The helper answers any
+// such box before each window and between click rounds (_dayone.mjs answerBoxes, bot:msgbox).
 // Others see a player by their HANDLE (the roster name, global.lua spawnPuppet), not by the
 // character's typed name, so the cross-view asserts the body, not the typed name.
 //
