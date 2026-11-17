@@ -15980,6 +15980,8 @@ do
   check('OT3-664: the death edge flags a runtime actor a levelled list rolled (lev)',
     acs:find("if not obj.contentFile and mp.isLevelledSpawn then\n                local okL, isLev = pcall(mp.isLevelledSpawn, obj)", 1, true) ~= nil
     and acs:find('                lev = lev,\n', 1, true) ~= nil)
+end
+
 -- ============================== OT3-652: the connection indicator (scripts/mp/netstatus.lua + net.lua's feed)
 print('OT3-652 netstatus.lua -- latency bands, stall notice, reconnecting, nothing in single player; net.lua feeds it')
 do
