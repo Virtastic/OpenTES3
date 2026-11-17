@@ -456,3 +456,31 @@ test('protected spells: a curse only with a Remove Curse effect; an ability or v
     assert.equal(spellRemovable(ctx, p, 'vampire attributes', 'p'), true, 'the cure quest');
   } finally { u.restore(); }
 });
+
+test('OT3-732 observe: a cure reported a beat before its potion leaves the pack is not counted; an unexplained one is, after the grace', () => {
+  const u = unit('observe');
+  try {
+    const later = { accept() {}, refuse() {} };
+    const p = { name: 'o727', accountKey: 'k727' } as Player;
+    const kind = { kind: 'attr_nocause_observed' };
+    const c0 = metrics.cureRefused.get(kind) ?? 0;
+    // s431 step 4: the attribute report went first, the potion's declaration in the same frame after it.
+    assert.equal(attr(p, 'strength', later), 'accept', 'observe applies the cure at once');
+    assert.equal(cureCheck.observingCount(p), 1, 'its count waits for a cause');
+    u.advance(300);
+    cureCheck.noteCause(p, 'item', cureCheck.effectsOfIds(['p_restore_strength']));
+    assert.equal(cureCheck.observingCount(p), 0, 'the potion explains it');
+    u.advance(CURE_GRACE_MS + 1);
+    cureCheck.sweep();
+    assert.equal((metrics.cureRefused.get(kind) ?? 0) - c0, 0, 'an honest potion is never counted as a cure with no cause');
+    // A cure nothing explains is still counted, once the grace is over.
+    const q = { name: 'o727b', accountKey: 'k727' } as Player;
+    assert.equal(attr(q, 'speed', later), 'accept');
+    cureCheck.sweep();
+    assert.equal((metrics.cureRefused.get(kind) ?? 0) - c0, 0, 'not inside the grace');
+    u.advance(CURE_GRACE_MS + 1);
+    cureCheck.sweep();
+    assert.equal((metrics.cureRefused.get(kind) ?? 0) - c0, 1, 'counted after it');
+    assert.equal(cureCheck.observingCount(q), 0);
+  } finally { u.restore(); }
+});

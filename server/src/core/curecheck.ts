@@ -95,6 +95,7 @@ export type Need = { what: 'attr'; attr: string } | { what: 'spell'; id: string;
 
 interface Cause { kind: CureCause; at: number; effects?: Eff[] }
 interface Pending { need: Need; combat: boolean; at: number; later: { accept(): void; refuse(): void } }
+interface Observing { need: Need; at: number }
 interface State {
   causes: Cause[];
   hitAt?: number;
@@ -102,6 +103,7 @@ interface State {
   budget: Map<string, { at: number; n: number }>;
   reports: Map<CureCause, { at: number; n: number }>;
   pending: Map<string, Pending>;
+  observing: Map<string, Observing>; // OT3-732: observe-mode cures whose count waits for a late cause
   talk?: { at: number; effects?: Eff[] };
   loggedAt?: number;
   suppressed: number;
@@ -110,7 +112,7 @@ const states = new WeakMap<Player, State>();
 const withPending = new Set<Player>();
 const stateOf = (p: Player): State => {
   let s = states.get(p);
-  if (!s) states.set(p, (s = { causes: [], attrHitAt: new Map(), budget: new Map(), reports: new Map(), pending: new Map(), suppressed: 0 }));
+  if (!s) states.set(p, (s = { causes: [], attrHitAt: new Map(), budget: new Map(), reports: new Map(), pending: new Map(), observing: new Map(), suppressed: 0 }));
   return s;
 };
 
@@ -249,7 +251,16 @@ export const cureCheck = {
     const base = need.what === 'attr' ? 'attr' : 'spell';
     const why = combat ? `${base}_combat` : `${base}_${verdict}`;
     if (!combat && this.mode === 'observe') {
-      this.count(p, `${why}_observed`, this.detail(need, live));
+      // OT3-732 (s431 step 4): the cure lands now (observe never undoes one), but its COUNT waits
+      // CURE_GRACE_MS for the cause like an enforce refusal does (ORDER above): the potion's
+      // declaration and the attribute report go out on separate beats, and when both fall in one
+      // frame the attribute goes first, so an honest Restore potion was counted `attr_nocause_observed`
+      // -- a false refusal on the surface that decides when the check may enforce.
+      if (later) {
+        const had = s.observing.get(key);
+        s.observing.set(key, { need, at: had?.at ?? now });
+        withPending.add(p);
+      } else this.count(p, `${why}_observed`, this.detail(need, live));
       return this.accepted(p, need, live, true);
     }
     if (later) {
@@ -292,15 +303,16 @@ export const cureCheck = {
   },
 
   recheck(p: Player, s: State): void {
-    if (s.pending.size === 0) return;
+    if (s.pending.size === 0 && s.observing.size === 0) return;
     const live = this.live(p);
+    for (const [key, e] of [...s.observing]) if (this.judge(e.need, false, live) === 'ok') s.observing.delete(key); // OT3-732: explained after all
     for (const [key, e] of [...s.pending]) {
       if (this.judge(e.need, e.combat, live) !== 'ok') continue;
       s.pending.delete(key);
       this.accepted(p, e.need, live, false);
       e.later.accept();
     }
-    if (s.pending.size === 0) withPending.delete(p);
+    if (s.pending.size === 0 && s.observing.size === 0) withPending.delete(p);
   },
 
   /** Refuse every cure that waited CURE_GRACE_MS for a cause (server.ts ticks it). */
@@ -316,10 +328,21 @@ export const cureCheck = {
         this.refuse(p, e.combat ? `${base}_combat` : `${base}_${this.judge(e.need, false, live)}`, this.detail(e.need, live));
         e.later.refuse();
       }
-      if (s.pending.size === 0) withPending.delete(p);
+      // OT3-732: an observed cure no cause explained within the grace is counted now.
+      for (const [key, e] of [...s.observing]) {
+        if (now - e.at < CURE_GRACE_MS) continue;
+        s.observing.delete(key);
+        const live = this.live(p);
+        const verdict = this.judge(e.need, false, live);
+        if (verdict === 'ok') continue;
+        this.count(p, `${e.need.what === 'attr' ? 'attr' : 'spell'}_${verdict}_observed`, this.detail(e.need, live));
+      }
+      if (s.pending.size === 0 && s.observing.size === 0) withPending.delete(p);
     }
   },
   pendingCount(p: Player): number { return stateOf(p).pending.size; },
+  /** OT3-732: observed cures still waiting for a cause before they are counted. */
+  observingCount(p: Player): number { return stateOf(p).observing.size; },
 
   detail(need: Need, live: Cause[]): Record<string, unknown> {
     return { ...(need.what === 'attr' ? { attr: need.attr } : { spell: need.id }), causes: [...new Set(live.map((c) => c.kind))] };
