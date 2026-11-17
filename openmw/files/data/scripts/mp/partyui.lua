@@ -296,20 +296,26 @@ function M.newCompass(env)
     return self
 end
 
--- Both pieces behind one object for player.lua: the same state feeds each, a switch apiece.
-function M.newHud(env)
-    local hud = { frame = M.new(env), compass = M.newCompass(env) }
+-- The pieces behind one object for player.lua: the same state feeds each, a switch apiece.
+-- net (optional, OT3-652): the connection indicator (netstatus.new), fed by setNet.
+function M.newHud(env, net)
+    local hud = { frame = M.new(env), compass = M.newCompass(env), net = net }
     function hud.setMembers(list) hud.frame.setMembers(list); hud.compass.setMembers(list) end
     function hud.setDowned(others) hud.frame.setDowned(others); hud.compass.setDowned(others) end
     function hud.setWorld(w) hud.frame.setWorld(w) end
-    -- what = 'party' | 'compass'; -> true when it named a piece
+    function hud.setNet(q) if hud.net then hud.net.push(q) end end
+    -- what = 'party' | 'compass' | 'net'; -> true when it named a piece
     function hud.setEnabled(what, on)
         if what == 'party' then hud.frame.setEnabled(on) return true end
         if what == 'compass' then hud.compass.setEnabled(on) return true end
+        if what == 'net' and hud.net then hud.net.setEnabled(on) return true end
         return false
     end
-    function hud.active() return hud.frame.enabled or hud.compass.enabled end
-    function hud.update(dt) hud.frame.update(dt); hud.compass.update(dt) end
+    function hud.active() return hud.frame.enabled or hud.compass.enabled or (hud.net ~= nil and hud.net.enabled) end
+    function hud.update(dt)
+        hud.frame.update(dt); hud.compass.update(dt)
+        if hud.net then hud.net.update(dt) end
+    end
     return hud
 end
 

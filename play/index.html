@@ -6044,9 +6044,15 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // OT3-296: the party frame and the compass drawn by the game's own GUI instead of this page
   // (scripts/mp/partyui.lua). Off by default during the switch; remembered per browser like the
   // nameplates. what = 'party' | 'compass'.
-  var HUD_KEYS = { party: 'omw.hudParty', compass: 'omw.hudCompass' };
+  // OT3-652: 'net', the connection indicator the game draws (scripts/mp/netstatus.lua): ON unless
+  // the player hid it, so it has no page twin and no body class.
+  var HUD_KEYS = { party: 'omw.hudParty', compass: 'omw.hudCompass', net: 'omw.hudNet' };
+  var HUD_DEFAULT_ON = { net: true };
   function hudOn(what){
-    try { return localStorage.getItem(HUD_KEYS[what]) === '1'; } catch(e){ return false; }
+    try {
+      var v = localStorage.getItem(HUD_KEYS[what]);
+      return HUD_DEFAULT_ON[what] ? v !== '0' : v === '1';
+    } catch(e){ return !!HUD_DEFAULT_ON[what]; }
   }
   function applyHud(what, send){
     var on = hudOn(what);
@@ -6542,6 +6548,25 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
         hRow.appendChild(hBtn);
         sec.appendChild(hRow);
       });
+      // OT3-652: the connection indicator (top right, drawn by the game) and the round trip now.
+      var ncRow = el('div','setrow');
+      var nv = String((window.omw && window.omw.state && window.omw.state.netview) || '').split('|');
+      var NC_BAND = { good: 'good', fair: 'fair: fights may feel a beat late', poor: 'poor: expect missed swings' };
+      var ncNote = nv[0] === 'ok' && nv[2] ? 'Round trip to the server: ' + nv[2] + ' ms (' + (NC_BAND[nv[1]] || 'measuring') + ').'
+        : nv[0] === 'stall' ? 'The connection is stalled right now.' : 'Round trip to the server: measuring.';
+      var ncBtn = el('button','btn', hudOn('net') ? 'Hide indicator' : 'Show indicator');
+      ncBtn.setAttribute('data-t','hud-net-toggle');
+      ncBtn.setAttribute('aria-pressed', hudOn('net') ? 'true' : 'false');
+      ncBtn.onclick = function(){
+        setHud('net', !hudOn('net'));
+        ncBtn.textContent = hudOn('net') ? 'Hide indicator' : 'Show indicator';
+        ncBtn.setAttribute('aria-pressed', hudOn('net') ? 'true' : 'false');
+        setStatus(hudOn('net') ? 'Connection indicator shown.' : 'Connection indicator hidden. A stall is still announced.');
+      };
+      ncRow.appendChild(el('div','setlbl','Connection'));
+      ncRow.appendChild(ncBtn);
+      sec.appendChild(ncRow);
+      sec.appendChild(el('div','note', ncNote + ' Green under 150 ms, amber under 400 ms, red above.'));
       dnSettingsRow(sec); // OT3-294: revive hold / toggle
       tcSettingsRow(sec); // OT3-296: touch controls
       // OT3-647: the way out for a character wedged in a wall, under the world or behind a door.
@@ -7582,7 +7607,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       // The lines carried across a world switch are on screen before anyone speaks.
       if (ready && chatPrior.length) renderFeed();
       if (ready) cmd('plates:' + (platesOn() ? 'on' : 'off')); // OT3-99: the saved choice reaches the engine
-      if (ready) { applyHud('party', true); applyHud('compass', true); } // OT3-296: and the party frame's / compass's
+      if (ready) { applyHud('party', true); applyHud('compass', true); applyHud('net', true); } // OT3-296: and the party frame's / compass's (OT3-652: the connection indicator's)
       // The moment multiplayer unlocks, walk a first-timer through what just appeared.
       if (ready && !tourSeen('unlocked')) openTour('unlocked');
     }

@@ -61,6 +61,7 @@ local lastRecvAt = 0
 local PING_EVERY_SECONDS = 3
 local LIVENESS_SECONDS = 12
 local LIVENESS_STEP_MAX = 1
+local STALL_PROBE_SECONDS = 1 -- OT3-652: see the probe in net.tick
 local silence = 0
 local lastTickAt = nil
 local lastPingAt = 0
@@ -170,6 +171,20 @@ local function say(text)
 end
 outbox.noticeFn = say -- OT3-278: an outbox that had to drop events says so
 
+-- OT3-652: the connection indicator (scripts/mp/netstatus.lua, drawn by the player script).
+-- global.lua sets net.qualityFn (a relay to the player); this hands it the state, the newest
+-- round trip (rttSeq moves with each pong) and the silence, every QUALITY_EVERY seconds of real
+-- time and at once on a state change. Only once a session has joined: single player never has
+-- one, and the sim peer has no one to show it to.
+local QUALITY_EVERY = 0.5
+local lastQualityAt = 0
+local function pushQuality(now)
+    if not net.qualityFn or not everJoined or mp.isSystem() then return end
+    lastQualityAt = now
+    pcall(net.qualityFn, { state = net.state, rttMs = net.rttMs, rttSeq = net.rttSeq,
+        silence = silence, everJoined = true })
+end
+
 local function setState(s)
     if net.state == s then return end
     if s ~= 'Joined' then outbox.onLost() end -- one-shots wait in the outbox, not in a dead socket
@@ -177,6 +192,7 @@ local function setState(s)
     mp._setState(s)
     mp.set('state', s)
     net.onStateChanged(s)
+    pushQuality(core.getRealTime()) -- OT3-652
 end
 
 local function nowMs()
@@ -816,6 +832,7 @@ end
 
 dispatch.SessionPong = function(msg)
     net.rttMs = nowMs() - msg.clientTime
+    net.rttSeq = (net.rttSeq or 0) + 1 -- OT3-652: a new sample for the indicator's median
     mp.set('rttMs', tostring(net.rttMs))
 end
 
@@ -988,7 +1005,13 @@ function net.tick()
         return
     end
     outbox.tick(now)
-    if now - lastSendTime >= PING_IDLE_SECONDS or now - lastPingAt >= PING_EVERY_SECONDS then
+    if now - lastQualityAt >= QUALITY_EVERY then pushQuality(now) end -- OT3-652
+    -- OT3-652: a STALL PROBE. Silence is reset by session frames only, which on a quiet link are
+    -- the 3 s pongs, so 2-3 s of it was normal and could not tell a stall. After STALL_PROBE_SECONDS
+    -- without one, a ping goes out each second: a healthy link answers within its round trip, and
+    -- silence past netstatus.STALL_S (2.5 s) is a stall the player is shown.
+    if now - lastSendTime >= PING_IDLE_SECONDS or now - lastPingAt >= PING_EVERY_SECONDS
+        or (silence >= STALL_PROBE_SECONDS and now - lastPingAt >= STALL_PROBE_SECONDS) then
         lastPingAt = now
         send({ t = 'SessionPing', clientTime = nowMs() })
     end

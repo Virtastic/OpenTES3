@@ -15980,6 +15980,135 @@ do
   check('OT3-664: the death edge flags a runtime actor a levelled list rolled (lev)',
     acs:find("if not obj.contentFile and mp.isLevelledSpawn then\n                local okL, isLev = pcall(mp.isLevelledSpawn, obj)", 1, true) ~= nil
     and acs:find('                lev = lev,\n', 1, true) ~= nil)
+-- ============================== OT3-652: the connection indicator (scripts/mp/netstatus.lua + net.lua's feed)
+print('OT3-652 netstatus.lua -- latency bands, stall notice, reconnecting, nothing in single player; net.lua feeds it')
+do
+  package.loaded['scripts.mp.netstatus'] = nil
+  local ns = require('scripts.mp.netstatus')
+  check('bands: the harness shaper at 50 / 200 / 500 ms reads green / amber / red',
+    ns.band(50) == 'good' and ns.band(200) == 'fair' and ns.band(500) == 'poor' and ns.band(nil) == nil
+      and ns.band(149) == 'good' and ns.band(150) == 'fair' and ns.band(400) == 'poor')
+  check('median of the last samples (one spike does not flip the band)', ns.median({ 50, 900, 60 }) == 60 and ns.median({}) == nil)
+  check('single player / before the first join: nothing', ns.view(nil, 50) == nil
+    and ns.view({ state = 'Offline' }, nil) == nil and ns.view({ state = 'Connecting', everJoined = false }, nil) == nil)
+  check('a failed session: nothing (the page owns that screen)', ns.view({ state = 'Failed', everJoined = true }, 50) == nil)
+  local v = ns.view({ state = 'Reconnecting', everJoined = true }, 50)
+  check('a resume in progress says Reconnecting', v and v.mode == 'reconnecting' and v.text:find('Reconnecting', 1, true) == 1)
+  for _, st in ipairs({ 'Connecting', 'HelloSent', 'Authing' }) do
+    local w = ns.view({ state = st, everJoined = true }, nil)
+    check('...through ' .. st .. ' too', w and w.mode == 'reconnecting')
+  end
+  v = ns.view({ state = 'Joined', everJoined = true, silence = 2.6 }, 60)
+  check('Joined with 2.6 s of silence: Connection stalled', v and v.mode == 'stall' and v.text == 'Connection stalled')
+  v = ns.view({ state = 'Joined', everJoined = true, silence = 1.2 }, 212.4)
+  check('Joined and answering: the band and the number', v and v.mode == 'ok' and v.band == 'fair' and v.text == '212 ms' and v.lit == 2)
+  local lay = ns.layout(v)
+  local bars, texts = {}, {}
+  for _, q in ipairs(lay.corner.prims) do if q.kind == 'bar' then bars[#bars + 1] = q.style else texts[#texts + 1] = q.text end end
+  check('layout: three bars, two lit in the band colour, the number beside them, no notice',
+    table.concat(bars, ',') == 'fair,fair,off' and texts[1] == '212 ms' and lay.notice == nil, table.concat(bars, ','))
+  lay = ns.layout(ns.view({ state = 'Joined', everJoined = true, silence = 5 }, 60))
+  check('layout: a stall dims the bars, says so in the corner and adds the centred notice',
+    lay.notice ~= nil and lay.notice.prims[1].text == 'Connection stalled' and lay.corner.prims[4].text == 'stalled'
+      and lay.corner.prims[1].style == 'off')
+  check('the corner hidden by the player: nothing while healthy, the notice alone in a stall',
+    ns.layout(ns.view({ state = 'Joined', everJoined = true, silence = 0 }, 60), false) == nil
+      and (function() local l = ns.layout(ns.view({ state = 'Joined', everJoined = true, silence = 5 }, 60), false)
+        return l and l.corner == nil and l.notice ~= nil end)())
+
+  -- The live object: samples by pong count, redraw only on change, the switch.
+  local renders, hides, last = 0, 0, nil
+  local hud = ns.new({ render = function(l) renders = renders + 1; last = l end, hide = function() hides = hides + 1 end })
+  local seq = 0
+  local function q(ms, silence, state)
+    if ms then seq = seq + 1 end
+    hud.push({ state = state or 'Joined', rttMs = ms, rttSeq = seq, silence = silence or 0, everJoined = true })
+  end
+  q(50); hud.update(1)
+  check('first sample at 50 ms: green, drawn', renders == 1 and last.corner.prims[1].style == 'good' and last.corner.prims[3].style == 'good')
+  hud.push({ state = 'Joined', rttMs = 50, rttSeq = seq, silence = 0.5, everJoined = true }); hud.update(1)
+  check('the same sample again (no new pong) and nothing new: no redraw', renders == 1 and #hud.samples == 1)
+  q(500); hud.update(1)
+  check('one 500 ms spike after a 50: the median of two is the spike (upper middle)', hud.ms() == 500)
+  q(50); q(50); hud.update(1)
+  check('...and two more good samples bring it back', hud.ms() == 50)
+  -- The shaper goes to 500: two pongs (two 3 s pings, inside the ticket's 10 s) turn it red.
+  q(510); q(505); hud.update(1)
+  check('two samples at 500 ms: red within two pongs', last.corner.prims[1].style == 'poor' and last.corner.prims[2].style == 'off')
+  q(nil, 3); hud.update(1)
+  check('a 3 s stall shows the notice', last.notice ~= nil and last.notice.prims[1].text == 'Connection stalled')
+  q(505, 0); hud.update(1)
+  check('...and recovery clears it', last.notice == nil)
+  local before = renders
+  hud.setEnabled(false); hud.update(1)
+  check('hud:net:off hides the corner', hides == 1 and renders == before)
+  q(nil, 4); hud.update(1)
+  check('...but a stall is still announced', renders == before + 1 and last.corner == nil and last.notice ~= nil)
+  q(nil, 0, 'Reconnecting'); hud.update(1)
+  check('a reconnect forgets the old link\'s samples and says Reconnecting', #hud.samples == 0 and last.notice.prims[1].text == 'Reconnecting...')
+  package.loaded['scripts.mp.netstatus'] = nil
+
+  -- net.lua: the feed (only after a join), the round-trip counter, the 1 s stall probe.
+  fresh()
+  local e = stubs.install({})
+  local json = require('scripts.mp.json')
+  local wire = {}
+  e.mp.sendJson = function(str) wire[#wire + 1] = json.decode(str) end
+  local net = require('scripts.mp.net')
+  local fed = {}
+  net.qualityFn = function(x) fed[#fed + 1] = x end
+  net.tick(); e.advance(1); net.tick()
+  check('net.lua: no feed before a session ever joined (single player never draws it)', #fed == 0)
+  net.onOpen()
+  net.onJson(json.encode({ t = 'SessionHelloOk', serverName = 'test' }))
+  net.onJson(json.encode({ t = 'SessionWelcome', playerId = 7, sessionToken = 'tok', motd = '', characters = {}, characterId = 'c1', flags = {} }))
+  check('net.lua: joining pushes the state at once', #fed >= 1 and fed[#fed].state == 'Joined' and fed[#fed].everJoined == true)
+  local function pings() local n = 0; for _, w in ipairs(wire) do if w.t == 'SessionPing' then n = n + 1 end end; return n end
+  net.tick() -- first ping
+  local p0 = pings()
+  net.onJson(json.encode({ t = 'SessionPong', clientTime = 0 }))
+  local seq0 = net.rttSeq
+  check('net.lua: each pong counts a sample (rttSeq)', type(seq0) == 'number' and seq0 >= 1)
+  for _ = 1, 4 do e.advance(0.5); net.tick() end -- 2 s of silence at 2 fps
+  check('net.lua: after 1 s of silence a probe ping goes out each second (not only every 3 s)', pings() >= p0 + 1, tostring(pings() - p0))
+  check('net.lua: the feed runs at 2 Hz and carries the silence', fed[#fed].silence >= 1.5 and fed[#fed].state == 'Joined', tostring(fed[#fed].silence))
+  for _ = 1, 2 do e.advance(0.5); net.tick() end
+  check('net.lua: 3 s with no answer is past the stall threshold', fed[#fed].silence >= ns.STALL_S)
+  net.onJson(json.encode({ t = 'SessionPong', clientTime = 0 }))
+  e.advance(0.5); net.tick()
+  check('net.lua: an answer resets it and counts a new sample', fed[#fed].silence < 1 and net.rttSeq == seq0 + 1)
+  net.onClose()
+  check('net.lua: a drop pushes Reconnecting at once', fed[#fed].state == 'Reconnecting')
+  package.loaded['scripts.mp.net'] = nil
+
+  -- The sim peer has no one to show it to.
+  fresh()
+  e = stubs.install({ system = true })
+  net = require('scripts.mp.net')
+  fed = {}
+  net.qualityFn = function(x) fed[#fed + 1] = x end
+  net.onOpen()
+  net.onJson(json.encode({ t = 'SessionHelloOk', serverName = 'test' }))
+  net.onJson(json.encode({ t = 'SessionWelcome', playerId = 7, sessionToken = 'tok', motd = '', characters = {}, characterId = 'c1', flags = {} }))
+  e.advance(1); net.tick()
+  check('net.lua: no feed on the sim peer', #fed == 0)
+  package.loaded['scripts.mp.net'] = nil
+
+  -- The wiring: relay, handler, HUD piece, CMake, page.
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local pls = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local pu = io.open('./openmw/files/data/scripts/mp/partyui.lua'):read('*a')
+  local cm = io.open('./openmw/files/data/CMakeLists.txt'):read('*a')
+  local html = io.open('./play/index.html'):read('*a')
+  check('global.lua relays the feed to the player', gl:find("net.qualityFn = function(q) toPlayer('MP_NetQuality', q) end", 1, true) ~= nil)
+  check('player.lua feeds the HUD and mirrors what it shows', pls:find('MP_NetQuality = function(q)', 1, true) ~= nil
+    and pls:find('partyUi.setNet(q)', 1, true) ~= nil and pls:find("mp.set('netview'", 1, true) ~= nil
+    and pls:find("if not nenv and not mp.isSystem() then nenv = netstatus.engineEnv() end", 1, true) ~= nil)
+  check('partyui.newHud takes the net piece and its hud:net switch', pu:find("if what == 'net' and hud.net then hud.net.setEnabled(on) return true end", 1, true) ~= nil)
+  check('netstatus.lua is installed by CMake', cm:find('scripts/mp/netstatus.lua', 1, true) ~= nil)
+  check('the page sends the saved choice (on by default) and has a Settings row',
+    html:find("applyHud('net', true)", 1, true) ~= nil and html:find("var HUD_DEFAULT_ON = { net: true };", 1, true) ~= nil
+      and html:find("'hud-net-toggle'", 1, true) ~= nil)
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),

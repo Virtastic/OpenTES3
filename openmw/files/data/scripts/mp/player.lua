@@ -186,7 +186,19 @@ do
         renderCompass = function(marks) local e = engine(); if e then e.renderCompass(marks) end end,
         hideCompass = function() if penv then penv.hideCompass() end end,
         destroy = function() if penv then penv.destroy() end end,
-    })
+    }, (function() -- OT3-652: the connection indicator, on by default (hud:net:off hides it)
+        local netstatus = require('scripts.mp.netstatus')
+        local nenv = nil
+        local function nengine()
+            if not nenv and not mp.isSystem() then nenv = netstatus.engineEnv() end
+            return nenv
+        end
+        return netstatus.new({
+            render = function(lay) local e = nengine(); if e then e.render(lay) end end,
+            hide = function() if nenv then nenv.hide() end end,
+            destroy = function() if nenv then nenv.destroy() end end,
+        })
+    end)())
 end
 -- OT3-79: a Travel window (strider, boat, guide, gondola) is open or just closed. The next
 -- cell change or jump is the trip; it is reported so the party can be offered to follow.
@@ -1269,6 +1281,7 @@ local function dispatch(cmd)
         end
         -- OT3-296: in-play HUD pieces drawn by the engine GUI instead of the page, one switch
         -- each while both exist ('hud:party|compass:on|off'; the page persists the choice).
+        -- OT3-652: 'hud:net:on|off', the connection indicator (on unless the player hid it).
         local hudWhat, hudOn = cmd:match('^hud:(%a+):(%a+)$')
         if hudWhat and partyUi and partyUi.setEnabled(hudWhat, hudOn == 'on') then
             mp.set('hud_' .. hudWhat, hudOn == 'on' and 'on' or 'off') -- the scenarios read it back
@@ -1980,6 +1993,14 @@ local script = {
             if partyUi then partyUi.setMembers(type(data) == 'table' and data.members or {}) end -- OT3-296
         end,
         MP_PhaseRefused = pwOnRefused,
+        -- OT3-652: the connection indicator's feed (global.lua net.qualityFn, 2 Hz + state changes).
+        MP_NetQuality = function(q)
+            if not partyUi or not partyUi.net then return end
+            partyUi.setNet(q)
+            -- What the indicator shows (mode|band|ms), for the scenarios and the page's Settings row.
+            local v = partyUi.net.view()
+            mp.set('netview', v and (v.mode .. '|' .. tostring(v.band or '') .. '|' .. tostring(v.ms and math.floor(v.ms + 0.5) or '')) or 'none')
+        end,
         -- Phase 3: our authoritative pose from the peer (own entry of PlayerStateBatch).
         MP_SelfState = onSelfState,
         -- Phase 4A: our authoritative bars, as the peer simulated them (NPC swings, falls,
