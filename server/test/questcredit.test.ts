@@ -258,3 +258,24 @@ test('step 12 gate: party of 4 over 10 quests, journals and helper rewards match
   assert.equal(w.helped.filter((a) => a === 'outsider').length, 5);
   await w.close();
 });
+
+// OT3-660 (s198, release sweep 5): kc-a's client reported ms_lookout 50, a stage the quest does
+// not have (10 20 30 40 100), and party credit copied it into kc-c's journal (the 'adjacent'
+// rule sees no listed stage between 40 and 50); kc-c's engine then failed "unknown journal index".
+test('party credit copies no stage the quest does not have; a real one still goes through (OT3-660)', async () => {
+  const w = harness({ party: ['lead', 'mate'], rule: 'adjacent', stages: { ms_lookout: [10, 20, 30, 40, 100] } });
+  const lead = w.add('lead');
+  const mate = w.add('mate');
+  (mate as { lastInputAt?: number }).lastInputAt = Date.now();
+  w.setJournal('lead', 'ms_lookout', 40);
+  w.setJournal('mate', 'ms_lookout', 40);
+  w.quests.handleEvent(lead, 'JournalEntry', entry('ms_lookout', 50));
+  assert.equal(w.journalOf('lead').ms_lookout, 50, "the writer's own journal is theirs (nothing to share)");
+  assert.equal(w.journalOf('mate').ms_lookout, 40, 'the made-up stage was copied to the partner');
+  assert.equal(w.events('mate', 'JournalEntry').length, 0, "the partner's client was sent it");
+  assert.deepEqual(w.helped, [], 'and no helper gold for it');
+  w.quests.handleEvent(lead, 'JournalEntry', entry('ms_lookout', 100));
+  assert.equal(w.journalOf('mate').ms_lookout, 100, 'a real stage is still credited');
+  assert.equal(w.events('mate', 'JournalEntry').length, 1);
+  await w.close();
+});

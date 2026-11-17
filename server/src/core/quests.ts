@@ -1095,17 +1095,24 @@ export class Quests {
   private creditParty(player: Player, questId: string, idx: number): void {
     const members = this.ctx.partyMembers?.(player.accountKey) ?? [];
     const now = Date.now();
-    const pays = this.realStage(questId, idx);
+    // OT3-660: a stage the quest's content does not have (a modified client's made-up index) is
+    // credited to nobody: copying it would put a member's journal and engine on an index no
+    // dialogue filter matches. OT3-584 already kept the helper gold from it. Script-set stages
+    // with no journal record are real (realStage, OT3-661) and still credited.
+    if (members.length > 1 && !this.realStage(questId, idx)) {
+      log('info', 'quest.party_credit_unreal', { questId, index: idx, from: player.name });
+      return;
+    }
     for (const acct of members) {
       if (acct === player.accountKey) continue;
       const m = this.ctx.roster.activeForAccount(acct);
       if (!m || !this.creditEligible(player, m, now)) continue;
       const have = this.ctx.players.getCached(m.charId)?.journal?.[questId];
-      if (have === undefined || have >= idx) { if (pays) this.ctx.helperReward?.(player, m, questId, idx); continue; } // OT3-91
+      if (have === undefined || have >= idx) { this.ctx.helperReward?.(player, m, questId, idx); continue; } // OT3-91
       const gap = this.creditGap(questId, have, idx);
       if (gap.length > 0) {
         log('info', 'quest.party_credit_gap', { questId, index: idx, have, skipped: gap, from: player.name, to: m.name });
-        if (pays) this.ctx.helperReward?.(player, m, questId, idx);
+        this.ctx.helperReward?.(player, m, questId, idx);
         m.peer.sendEvent('ChatMessage', { channel: 'server',
           text: `Your party moved further along a quest you are behind on (${questId}). Catch up on your own to share the next step.` });
         continue;
