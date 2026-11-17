@@ -59,6 +59,29 @@ export interface EffectTables {
    *  StartScript (`via`: that script runs later, under its own gates), resolved. Whoever's
    *  journal the stage is written to has had that enable: phase/stageenable.ts. */
   stageEnables: Map<string, string[]>;
+  /** OT3-681: quest -> the enables a SCRIPT makes under a journal-only gate (`when`: every condition
+   *  a GetJournalIndex comparison, at least one of them a reached stage: ge/gt/eq), keyed by every
+   *  quest its gate names. Explicit or implicit target, resolved, not reached through a
+   *  StartScript (`via`), not the player. `script` is the executing script (`site`): the caller
+   *  keeps only local scripts (they run wherever their object's cell is loaded in the character's
+   *  world; a global one runs only once started). phase/stageenable.ts gatedEnableRefs. */
+  gatedEnables: Map<string, GatedEnable[]>;
+}
+
+export type JournalCmp = 'ge' | 'gt' | 'eq' | 'lt' | 'le' | 'ne';
+export interface JournalCond { quest: string; cmp: JournalCmp; value: number }
+export interface GatedEnable { target: string; stage: string; script: string; when: JournalCond[] }
+const CMPS = new Set<JournalCmp>(['ge', 'gt', 'eq', 'lt', 'le', 'ne']);
+/** A `when` list of GetJournalIndex comparisons only (lowercased quests), else undefined. */
+function journalGate(when: unknown): JournalCond[] | undefined {
+  if (!Array.isArray(when) || when.length === 0) return undefined;
+  const out: JournalCond[] = [];
+  for (const c of when as { quest?: unknown; cmp?: unknown; value?: unknown }[]) {
+    if (typeof c?.quest !== 'string' || typeof c.cmp !== 'string' || !CMPS.has(c.cmp as JournalCmp)
+      || typeof c.value !== 'number' || !Number.isFinite(c.value)) return undefined;
+    out.push({ quest: c.quest.toLowerCase(), cmp: c.cmp as JournalCmp, value: c.value });
+  }
+  return out.some((c) => c.cmp === 'ge' || c.cmp === 'gt' || c.cmp === 'eq') ? out : undefined;
 }
 
 /** The scanner ops a capture kind may appear as. */
@@ -78,6 +101,8 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
   const refToggles = new Set<string>();
   const stageEnables = new Map<string, string[]>();
   const unlistedStages = new Map<string, Set<number>>();
+  const gatedEnables = new Map<string, GatedEnable[]>();
+  const gatedSeen = new Set<string>();
   const add = (e: Eff, l: Listing) => {
     if (typeof e?.op !== 'string' || typeof e.target !== 'string') return;
     const op = e.op.toLowerCase();
@@ -86,6 +111,22 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
       const sk = `${l.quest}:${l.index}`, id = e.target.toLowerCase();
       const a = stageEnables.get(sk);
       if (!a) stageEnables.set(sk, [id]); else if (!a.includes(id)) a.push(id);
+    }
+    if (op === 'enable' && l.quest !== undefined && l.index !== undefined && e.character !== true && e.unresolved === undefined
+      && none(e.via) && typeof e.site === 'string') {
+      const m = SITE_SCRIPT.exec(e.site);
+      const gate = m ? journalGate(e.when) : undefined;
+      if (m && gate) {
+        const g: GatedEnable = { target: e.target.toLowerCase(), stage: `${l.quest}:${l.index}`, script: m[1]!.toLowerCase(), when: gate };
+        const k = `${g.script}|${g.target}|${g.stage}|${JSON.stringify(gate)}`;
+        if (!gatedSeen.has(k)) {
+          gatedSeen.add(k);
+          for (const q of new Set(gate.map((c) => c.quest))) {
+            const a = gatedEnables.get(q);
+            if (!a) gatedEnables.set(q, [g]); else a.push(g);
+          }
+        }
+      }
     }
     // Only with a target the scan placed in the world: those refs are in phase-refs.json, so the
     // server already treats their presence as per character. A script whose object the scan
@@ -128,7 +169,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
     for (const i of row.stages) if (typeof i === 'number' && Number.isFinite(i)) s.add(i);
   }
   const questStages = new Map([...stagesSeen].map(([q, s]) => [q, [...s].sort((a, b) => a - b)]));
-  return { byOpTarget, questStages, unlistedStages, selfToggles, refToggles, stageEnables };
+  return { byOpTarget, questStages, unlistedStages, selfToggles, refToggles, stageEnables, gatedEnables };
 }
 
 export type EffectVerdict = 'staged' | 'near' | 'ungated' | 'unexpected';

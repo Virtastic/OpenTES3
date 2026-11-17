@@ -135,7 +135,7 @@ import { PhaseIndex, setFact, clearFact, canonical, MAX_FACTS_PER_CELL, MAX_FACT
 import { FactAdmin } from './phase/factadmin';
 import { PhaseCapture } from './phase/capture';
 import { EffectCheck } from './phase/effectcheck';
-import { missedStageEnables, stageEnableRefs } from './phase/stageenable';
+import { gatedEnableRefs, lowerJournal, missedGatedEnables, missedStageEnables, stageEnableRefs } from './phase/stageenable';
 import { objRefToJs, parseRefKey } from './proto/ref';
 import { PhaseBudget } from './phase/budget';
 import { PhaseForks, defaultForkSharers, type ForkPlayer } from './phase/fork';
@@ -1341,15 +1341,27 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     questStages: (q) => (contentTable.effectTables ? contentTable.effectTables.questStages.get(q) ?? [] : undefined),
     unlistedStage: (q, i) => contentTable.effectTables?.unlistedStages.get(q)?.has(i) === true, // OT3-661
     // OT3-676: the enables a stage's own writer makes are written by the server (stageenable.ts).
+    // OT3-681: and a local script's enable under a journal-only gate that this journal now holds.
     stageReached: (p, q, i) => {
       if (!config.sharing.stageEnables) return;
-      for (const r of stageEnableRefs(contentTable.effectTables, (id) => contentTable.phaseRefsOf(id), q, i)) world.stageEnable(p, r.cellKey, r.refKey, r.stage);
+      const refsOf = (id: string) => contentTable.phaseRefsOf(id);
+      for (const r of stageEnableRefs(contentTable.effectTables, refsOf, q, i)) world.stageEnable(p, r.cellKey, r.refKey, r.stage);
+      const journal = lowerJournal(playerStore.getCached(p.charId)?.journal);
+      for (const r of gatedEnableRefs(contentTable.effectTables, refsOf, (s) => contentTable.isLocalScript(s), q, journal)) {
+        world.stageEnable(p, r.cellKey, r.refKey, `${r.stage} gated`);
+      }
     },
     journalJoined: (p) => {
       if (!config.sharing.stageEnables) return;
-      for (const r of missedStageEnables(contentTable.effectTables, (id) => contentTable.phaseRefsOf(id), playerStore.getCached(p.charId))) {
+      const refsOf = (id: string) => contentTable.phaseRefsOf(id);
+      const doc = playerStore.getCached(p.charId);
+      for (const r of missedStageEnables(contentTable.effectTables, refsOf, doc)) {
         log('info', 'phase.stage_enable_missed', { charId: p.charId, cellKey: r.cellKey, refKey: r.refKey, stage: r.stage });
         world.stageEnable(p, r.cellKey, r.refKey, r.stage);
+      }
+      for (const r of missedGatedEnables(contentTable.effectTables, refsOf, (s) => contentTable.isLocalScript(s), doc)) {
+        log('info', 'phase.stage_enable_missed', { charId: p.charId, cellKey: r.cellKey, refKey: r.refKey, stage: r.stage, gated: true });
+        world.stageEnable(p, r.cellKey, r.refKey, `${r.stage} gated`);
       }
     },
     isPeer: (p) => isPeerImpl(p), // OT3-584

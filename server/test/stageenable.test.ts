@@ -12,7 +12,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startServer } from '../src/server';
 import { buildEffectTables } from '../src/phase/effectcheck';
-import { missedStageEnables, stageEnableRefs, takenAwaySince } from '../src/phase/stageenable';
+import { gatedEnableRefs, journalHolds, missedGatedEnables, missedStageEnables, stageEnableRefs, takenAwaySince } from '../src/phase/stageenable';
 import { TestClient, tmpDataDir } from './helpers';
 
 const CAVE = "ilunibi, soul's rattle";
@@ -97,11 +97,12 @@ type Srv = Awaited<ReturnType<typeof startServer>>;
 const baseRow = (server: Srv): boolean | undefined =>
   (server.world as unknown as { cells: { getCached(k: string): { enabled?: Record<string, boolean> } | undefined } }).cells.getCached(CAVE)?.enabled?.[GARES];
 
-async function world(t: test.TestContext, stageEnables = true) {
+async function world(t: test.TestContext, stageEnables = true, tables: { refs?: unknown; effects?: unknown; classes?: unknown } = {}) {
   const dir = join(tmpDataDir(), 'phase-tables');
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'phase-refs.json'), JSON.stringify(REFS));
-  writeFileSync(join(dir, 'phase-ref-effects.json'), JSON.stringify(EFFECTS));
+  writeFileSync(join(dir, 'phase-refs.json'), JSON.stringify(tables.refs ?? REFS));
+  writeFileSync(join(dir, 'phase-ref-effects.json'), JSON.stringify(tables.effects ?? EFFECTS));
+  if (tables.classes) writeFileSync(join(dir, 'script-classes.json'), JSON.stringify(tables.classes));
   writeFileSync(join(dir, 'phase-quests.json'), JSON.stringify({ a2_2_6thhouse: { stages: [1, 5, 7, 50] } }));
   const prev = process.env.OMW_PHASE_TABLES;
   process.env.OMW_PHASE_TABLES = dir;
@@ -186,4 +187,131 @@ test('wired: a character whose journal already holds the stage gets the enable a
   t.after(() => back.close());
   await back.joinExisting(dataName);
   await back.waitUntil(() => server.world.viewerFacts?.(server.roster.inWorld().find((p) => p.name === dataName)?.charId ?? '', CAVE)?.[GARES]?.t === 'enabled', 'the join brought the enable');
+});
+
+// ------------------------------------------------------------------ OT3-681: journal-gated enables
+// A LOCAL script's enable under a journal-only gate (bonescript-style: "if GetJournalIndex EB_Bone
+// >= 60 : "dwarven ghost_jeanne_u"->Enable", often run once). A returning character's engine holds
+// the ref at the content default until its cell loads, so that Enable changes nothing there and is
+// never reported; a one-shot script never heals it. The server writes it once the gate holds.
+const GHOST_CELL = 'vivec, jeanne: trader';
+const GHOST_SCAN = 'c:440484:0';
+const GHOST = 'c:440484:1';
+const GHOST_REF = { __refnum: { index: 440484, contentFile: 1 } };
+const EFFECTS_G = {
+  stages: {
+    'eb_bone:60': [
+      { op: 'enable', source: 'script:bonescript', site: 'script:bonescript:20', when: [{ quest: 'eb_bone', cmp: 'ge', value: 60 }], target: 'dwarven ghost_jeanne_u' },
+      // A global script (not attached to anything): it runs only once started. Left out.
+      { op: 'enable', source: 'script:globalctl', site: 'script:globalctl:5', when: [{ quest: 'eb_bone', cmp: 'ge', value: 60 }], target: 'lamp_g' },
+      // A gate that reads more than the journal (a global): left out.
+      { op: 'enable', source: 'script:bonescript', site: 'script:bonescript:22', when: [{ quest: 'eb_bone', cmp: 'ge', value: 60 }, { global: 'bone', cmp: 'eq', value: 1 }], target: 'lamp_x' },
+      // Reached through a StartScript: left out.
+      { op: 'enable', source: 'info:x:1', via: ['bonescript'], site: 'script:bonescript:24', when: [{ quest: 'eb_bone', cmp: 'ge', value: 60 }], target: 'lamp_v' },
+    ],
+    'eb_bone:10': [
+      // Only "below a stage" (no reached stage in the gate): left out.
+      { op: 'enable', source: 'script:bonescript', site: 'script:bonescript:8', when: [{ quest: 'eb_bone', cmp: 'lt', value: 10 }], target: 'lamp_lt' },
+    ],
+    'eb_bone:80': [
+      { op: 'kill', source: 'script:bonescript', site: 'script:bonescript:30', when: [{ quest: 'eb_bone', cmp: 'eq', value: 80 }], target: 'dwarven ghost_jeanne_u' },
+    ],
+    // A two-quest gate: listed under both quests, holds only when both do.
+    'q2:20': [
+      { op: 'enable', source: 'script:twoq', site: 'script:twoq:3', when: [{ quest: 'q1', cmp: 'ge', value: 5 }, { quest: 'q2', cmp: 'ge', value: 20 }], target: 'both_npc' },
+    ],
+  },
+};
+const REFS_G = {
+  [GHOST_CELL]: { [GHOST_SCAN]: { id: 'dwarven ghost_jeanne_u', ops: ['enable', 'kill'], stages: ['eb_bone:60', 'eb_bone:80'] },
+    'c:7:0': { id: 'lamp_g', ops: ['enable'], stages: ['eb_bone:60'] } },
+  'cell b': { 'c:9:0': { id: 'both_npc', ops: ['enable'], stages: ['q2:20'] } },
+};
+const CLASSES_G = {
+  bonescript: { run: 'client', attachedTo: ['active_bone_marker'] },
+  twoq: { run: 'client', attachedTo: ['twoq_marker'] },
+  globalctl: { run: 'client', attachedTo: [], classes: ['global'] },
+};
+const refsByIdG = (id: string) => Object.entries(REFS_G).flatMap(([cellKey, refs]) =>
+  Object.entries(refs).filter(([, r]) => r.id === id).map(([refKey, r]) => ({ cellKey, refKey, stages: r.stages })));
+const isLocalG = (s: string) => s === 'bonescript' || s === 'twoq';
+
+test('OT3-681 pure: gatedEnables lists a script\'s journal-only-gated enable under every quest its gate names', () => {
+  const t = buildEffectTables(EFFECTS_G);
+  const bone = t.gatedEnables.get('eb_bone') ?? [];
+  assert.deepEqual(bone.map((g) => `${g.script}>${g.target}@${g.stage}`).sort(),
+    ['bonescript>dwarven ghost_jeanne_u@eb_bone:60', 'globalctl>lamp_g@eb_bone:60'],
+    'no global-read gate, no StartScript, no "below a stage" gate, no kill');
+  assert.equal(t.gatedEnables.get('q1')?.[0]?.target, 'both_npc');
+  assert.equal(t.gatedEnables.get('q2')?.[0]?.target, 'both_npc');
+  // the stage writers' own enables are untouched by it (a gated one was never one of them)
+  assert.equal(t.stageEnables.size, 0);
+  assert.equal(journalHolds([{ quest: 'q', cmp: 'lt', value: 10 }], {}), true, 'GetJournalIndex of an unstarted quest reads 0');
+  assert.equal(journalHolds([{ quest: 'q', cmp: 'ge', value: 10 }], { q: 10 }), true);
+  assert.equal(journalHolds([{ quest: 'q', cmp: 'eq', value: 10 }], { q: 20 }), false);
+});
+
+test('OT3-681 pure: gatedEnableRefs on a journal write: a local script\'s, when its whole gate holds, one placed ref', () => {
+  const t = buildEffectTables(EFFECTS_G);
+  assert.deepEqual(gatedEnableRefs(t, refsByIdG, isLocalG, 'EB_Bone', { eb_bone: 50 }), [], 'below the gate');
+  assert.deepEqual(gatedEnableRefs(t, refsByIdG, isLocalG, 'EB_Bone', { eb_bone: 60 }),
+    [{ cellKey: GHOST_CELL, refKey: GHOST_SCAN, target: 'dwarven ghost_jeanne_u', stage: 'eb_bone:60' }], 'the global script\'s lamp is not');
+  assert.deepEqual(gatedEnableRefs(t, refsByIdG, isLocalG, 'q2', { q2: 20 }), [], 'the other quest of the gate is not there yet');
+  assert.equal(gatedEnableRefs(t, refsByIdG, isLocalG, 'q1', { q1: 5, q2: 20 }).length, 1, 'either write completes it');
+  assert.deepEqual(gatedEnableRefs(undefined, refsByIdG, isLocalG, 'eb_bone', { eb_bone: 60 }), []);
+});
+
+test('OT3-681 pure: missedGatedEnables at join: the gate holds, no fact of theirs, nothing listed took it away since', () => {
+  const t = buildEffectTables(EFFECTS_G);
+  assert.deepEqual(missedGatedEnables(t, refsByIdG, isLocalG, { journal: { EB_Bone: 70 } }).map((r) => r.refKey), [GHOST_SCAN]);
+  assert.deepEqual(missedGatedEnables(t, refsByIdG, isLocalG, { journal: { eb_bone: 80 } }), [], 'killed at 80 (listed): not stood up again');
+  assert.deepEqual(missedGatedEnables(t, refsByIdG, isLocalG, { journal: { eb_bone: 70 }, facts: { [GHOST_CELL]: { [GHOST_SCAN]: { t: 'disabled' } } } }), [],
+    'their world already has a say on it');
+  assert.deepEqual(missedGatedEnables(t, refsByIdG, isLocalG, { journal: { eb_bone: 20 } }), []);
+});
+
+test('OT3-681 wired: the journal write that opens a local script\'s gate gives the character the enabled fact over a Startup-disabled base', async (t) => {
+  const { server, join1 } = await world(t, true, { refs: REFS_G, effects: EFFECTS_G, classes: CLASSES_G });
+  const peer = await TestClient.simPeer(server.port, PEER_PASS, 'simpeer-681');
+  t.after(() => peer.close());
+  const baseOf = () => (server.world as unknown as { cells: { getCached(k: string): { enabled?: Record<string, boolean> } | undefined } })
+    .cells.getCached(GHOST_CELL)?.enabled?.[GHOST];
+  peer.sendEvent('ObjectEnabled', { ref: GHOST_REF, cellKey: GHOST_CELL, enabled: false, script: 'Startup' });
+  await peer.waitUntil(() => baseOf() === false, 'Startup disabled the ghost in the base');
+  const ann = await join1('Ann');
+  const bob = await join1('Bob');
+  ann.c.sendEvent('JournalEntry', { questId: 'EB_Bone', index: 20 });
+  await settle();
+  assert.equal(server.world.viewerFacts?.(ann.charId, GHOST_CELL), undefined, 'the gate is not open at 20');
+  // 60, and NO ObjectEnabled: her engine holds the ghost at the content default, so the script's
+  // Enable changed nothing there.
+  ann.c.sendEvent('JournalEntry', { questId: 'EB_Bone', index: 60 });
+  await ann.c.waitUntil(() => server.world.viewerFacts?.(ann.charId, GHOST_CELL)?.[GHOST] !== undefined, 'the gated enable is Ann\'s fact');
+  assert.deepEqual(server.world.viewerFacts?.(ann.charId, GHOST_CELL), { [GHOST]: { t: 'enabled' } });
+  assert.equal(server.world.viewerFacts?.(bob.charId, GHOST_CELL), undefined, 'Bob is not on the quest');
+  assert.equal(baseOf(), false, 'the base still holds it disabled');
+});
+
+test('OT3-681 wired: a character whose journal already opens the gate gets the enable at the next join', async (t) => {
+  const { server } = await world(t, true, { refs: REFS_G, effects: EFFECTS_G, classes: CLASSES_G });
+  const c = await TestClient.connect(server.port);
+  t.after(() => c.close());
+  await c.joinAsNew('Cid');
+  await c.waitUntil(() => server.roster.inWorld().some((p) => p.name === 'Cid'), 'Cid in the world');
+  const charId = server.roster.inWorld().find((p) => p.name === 'Cid')!.charId;
+  c.sendEvent('JournalEntry', { questId: 'eb_bone', index: 60 }); // the base still had it standing: nothing to write
+  await c.waitUntil(() => server.playerStore.getCached(charId)?.journal?.eb_bone === 60, 'journal stored');
+  await settle();
+  assert.equal(server.world.viewerFacts?.(charId, GHOST_CELL), undefined);
+  c.close();
+  await c.waitUntil(() => !server.roster.inWorld().some((p) => p.name === 'Cid'), 'left');
+  const peer = await TestClient.simPeer(server.port, PEER_PASS, 'simpeer-681b');
+  t.after(() => peer.close());
+  peer.sendEvent('ObjectEnabled', { ref: GHOST_REF, cellKey: GHOST_CELL, enabled: false, script: 'Startup' });
+  await settle(500);
+  const back = await TestClient.connect(server.port);
+  t.after(() => back.close());
+  await back.joinExisting('Cid');
+  await back.waitUntil(() => server.world.viewerFacts?.(server.roster.inWorld().find((p) => p.name === 'Cid')?.charId ?? '', GHOST_CELL)?.[GHOST]?.t === 'enabled',
+    'the join brought the gated enable');
 });

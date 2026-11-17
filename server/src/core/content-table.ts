@@ -264,6 +264,9 @@ export class ContentTable {
   readonly stashes: ReadonlySet<string>;
   /** OT3-282: where each MWScript runs (script-classes.json `run`), lowercased ids; undefined = no table. */
   scriptClasses: ScriptClassLists | undefined = undefined;
+  /** OT3-681: the scripts attached to an object (script-classes.json attachedTo), lowercased. */
+  localScripts: ReadonlySet<string> = new Set();
+  isLocalScript(id: string): boolean { return this.localScripts.has(id.toLowerCase()); }
   /** OT3-278 (wire F2): scripts whose analysis.refWrites include a teleporting op (PositionCell,
    *  Position, SetPos, SetAtStart, MoveWorld), lowercased; undefined = no table. */
   moveScripts: ReadonlySet<string> | undefined = undefined;
@@ -328,7 +331,10 @@ export class ContentTable {
     const moves = new Set<string>();
     const census = new Map<string, CensusClass>();
     const actorGlobals = new Map<string, Set<string>>();
+    const local = new Set<string>();
     for (const [id, row] of Object.entries(table)) {
+      // OT3-681: a LOCAL script (attached to an object): it runs wherever that object's cell is loaded.
+      if (Array.isArray(row?.attachedTo) && row.attachedTo.some((a) => typeof a === 'string')) local.add(id.toLowerCase());
       const run = row?.run;
       // OT3-451 (#13): the census class of a peer run; `why` leads with the classifier's reason.
       const why0 = Array.isArray(row?.why) ? row.why[0] : undefined;
@@ -390,6 +396,7 @@ export class ContentTable {
     this.censusClasses = census;
     this.scriptClasses = out.world.length + out.client.length + out.both.length > 0 ? out : undefined;
     this.moveScripts = this.scriptClasses ? moves : undefined;
+    this.localScripts = local;
     for (const g of worldWritten) story.delete(g);
     this.storyGlobals = this.scriptClasses ? story : undefined;
     this.actorStoryGlobals = new Map();

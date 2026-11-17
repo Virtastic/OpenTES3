@@ -407,6 +407,11 @@ peerUnattributedPhase = "drop"
 # records an Enable only when the ref was disabled THERE, and a returning character's engine
 # never ran Startup, so the ref is enabled there already and nothing is sent (the main quest
 # stopped at Dagoth Gares). Also applied at join for stages the journal log already holds.
+# OT3-681: the same for an enable a LOCAL script makes under a journal-only gate ("if
+# GetJournalIndex EB_Bone >= 60 : "dwarven ghost_jeanne_u"->Enable"; 244 such enables of 113
+# scripts in the retail data), written when the character's journal opens the gate (and at join
+# when it already does). Only over a base that holds the ref disabled or the character's own
+# `disabled` fact. Global scripts and gates that read anything but the journal are left out.
 # false: only the client's own report, as before.
 stageEnables = true
 # OT3-278: an actor a character's client-run script places (PlaceAtPC on sleep: the Dark
