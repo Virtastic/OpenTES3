@@ -2092,10 +2092,11 @@ function quests.testSetBounty(n)
     if player then types.Player.setCrimeLevel(player, n) end
 end
 
-function quests.testJoinFaction(id, rank)
+function quests.testJoinFaction(id, rank, expel)
     local player = playerObj()
     if not player then return end
     local ok, err = pcall(function()
+        if expel then types.NPC.expel(player, id); return end -- PCExpell (OT3-650 s841)
         types.NPC.joinFaction(player, id)
         types.NPC.setFactionRank(player, id, rank)
     end)

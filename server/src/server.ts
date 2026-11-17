@@ -55,6 +55,7 @@ import { CombatLinger } from './core/combatlinger';
 import { PeerQuarantine } from './core/peerquarantine';
 import { PeerGuard } from './core/peerguard';
 import { SocialStore, fellowshipScope } from './core/socialstore';
+import { FactionChannels, factionScope } from './core/factionchat';
 import { Trades, TradeLedger } from './core/trade';
 import { PvpPairsTable, PVP_POLICY_EVENT, pvpRule } from './core/pvp-pairs';
 import { StoryLicenceRows } from './core/storylicence';
@@ -905,8 +906,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const CHAT_HISTORY_KEEP = 200;
   const CHAT_HISTORY_REPLAY = 60;
   const levelOf = (p: Player): number => playerStore.getCached(p.charId)?.stats?.level ?? 1;
+  // OT3-650: faction chat channels: membership is the character's own faction standing.
+  const factionChannels = new FactionChannels({ roster,
+    factionsOf: (p) => playerStore.getCached(p.charId)?.factions,
+    unverifiedOf: (p) => playerStore.getCached(p.charId)?.factionsUnverified });
   const chatCtx: ChatContext = {
     roster,
+    factionStanding: (p, id) => factionChannels.standing(p, id), // OT3-650
     // Mutes are enforced at DELIVERY (chat.ts), not in the client: a mute a modified
     // client can ignore is not a mute. A block (either direction) silences live chat too;
     // before, it only filtered join replay and blocked players kept talking live.
@@ -933,9 +939,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // and 'whisper' is nobody else's business.
     // OT3-650: a fellowship's channel is replayed to its members (scope 'fellowship:<id>'),
     // which is what lets friends in different time zones read what was said while they slept.
-    history: (player, channel, text) => {
+    history: (player, channel, text, factionScopeKey) => {
       let scope: string = channel;
-      if (channel === 'fellowship') {
+      if (channel === 'faction') { // OT3-650: one scope per faction, replayed to its members
+        if (factionScopeKey === undefined) return;
+        scope = factionScopeKey;
+      } else if (channel === 'fellowship') {
         const id = socialStore.fellowshipOf(player.accountKey)?.id;
         if (id === undefined) return;
         scope = fellowshipScope(id);
@@ -1914,6 +1923,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
           const id = socialStore.fellowshipOf(player.accountKey)?.id;
           return id === undefined ? [] : [socialStore.recentChat(fellowshipScope(id), CHAT_HISTORY_REPLAY)];
         })(),
+        // OT3-650: each faction channel the character belongs to NOW (an expelled member gets none).
+        ...factionChannels.channelsOf(player).map((c) =>
+          socialStore.recentChat(factionScope(c.id), CHAT_HISTORY_REPLAY).map((l) => ({ ...l, faction: c.id }))),
       );
       for (const l of lines) {
         // A listener who muted the speaker never received the line live, and must not get it
@@ -1924,7 +1936,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
           && (socialRef?.isMuted(player.accountKey, l.acct)
             || socialStore.blockedEitherWay(player.accountKey, l.acct))) continue;
         player.peer.sendEvent('ChatMessage', {
-          channel: l.channel as 'global' | 'server' | 'party' | 'fellowship',
+          channel: l.channel as 'global' | 'server' | 'party' | 'fellowship' | 'faction',
+          ...('faction' in l && typeof l.faction === 'string' ? { faction: l.faction } : {}),
           ...(l.channel === 'server' ? {} : { from: l.name }),
           text: l.text,
         });
@@ -3685,7 +3698,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       }
     }
   };
-  const simPeerTick = setInterval(() => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); social.pushPartyUpdates(); pushPvpPairs(undefined, true); for (const p of roster.humansInWorld()) { castCheck.sweep(p); progressCheck.sweep(p); } social.sweepAwayLeads(); afkSweep(); titles.tick(); busy.sweep((id) => roster.get(id)); world.sweepVariants(); world.sweepPrivateSpawns(); escorts.sweep(); forks.sweep();  }, 2_000);
+  const simPeerTick = setInterval(() => { refreshParty(); syncPhases(); simPeerPass(); pushStoryLicence(); social.pushPartyUpdates(); pushPvpPairs(undefined, true); for (const p of roster.humansInWorld()) { castCheck.sweep(p); progressCheck.sweep(p); } social.sweepAwayLeads(); afkSweep(); titles.tick(); factionChannels.tick(); busy.sweep((id) => roster.get(id)); world.sweepVariants(); world.sweepPrivateSpawns(); escorts.sweep(); forks.sweep();  }, 2_000);
   // A peer finishing its hello should not wait up to a full tick to be put to work —
   // that is 5s of the player holding a loading screen for no reason.
   ctx.onPeerJoined = (mover?: Player) => { refreshParty(mover); syncPhases(mover); simPeerPass(); pushStoryLicence(mover); pushPvpPairs(mover); }; // OT3-164: the actor list at once

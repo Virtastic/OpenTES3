@@ -461,8 +461,8 @@ Event-body conventions: arrays = 1-based integer-keyed tables; nil fields = omit
 
 | name | dir | body |
 |---|---|---|
-| `ChatSend` | C→S | `{text=string, channel="say"\|"world"\|"party"\|"global"\|"whisper"\|"novice"\|"fellowship"?, to=string?}` — `fellowship` (OT3-650) reaches the sender's fellowship (refused with a server whisper when in none), unfiltered like party, and is kept as the fellowship's scrollback; without `channel` the line is `say` (typed `!`/`@` prefixes are not channel markers); `to` names a whisper target. A `/`-prefixed line is chat like any other (there is no command path, §Ops). Own `chat` rate bucket; over it the sender is whispered once and the line dropped |
-| `ChatMessage` | S→C | `{channel="say"\|"world"\|"party"\|"global"\|"server"\|"whisper"\|"novice"\|"fellowship", from=string?, fromId=u16?, to=string?, text=string}` — `say` is proximity when `[chat] sayProximity`; `server` is never muted; a whisper is echoed to the sender with `to` |
+| `ChatSend` | C→S | `{text=string, channel="say"\|"world"\|"party"\|"global"\|"whisper"\|"novice"\|"fellowship"\|"faction"?, to=string?, faction=string?}` — `faction` (OT3-650) speaks on one in-game faction's channel, named by `faction` (or `to`, which the page's chat command uses), any case; `fellowship` (OT3-650) reaches the sender's fellowship (refused with a server whisper when in none), unfiltered like party, and is kept as the fellowship's scrollback; without `channel` the line is `say` (typed `!`/`@` prefixes are not channel markers); `to` names a whisper target. A `/`-prefixed line is chat like any other (there is no command path, §Ops). Own `chat` rate bucket; over it the sender is whispered once and the line dropped |
+| `ChatMessage` | S→C | `{channel="say"\|"world"\|"party"\|"global"\|"server"\|"whisper"\|"novice"\|"fellowship"\|"faction", faction=string?, rank=int?, from=string?, fromId=u16?, to=string?, text=string}` — `say` is proximity when `[chat] sayProximity`; `server` is never muted; a whisper is echoed to the sender with `to` |
 | `PlayerJoinWorld` | S→C | `{id=u16, name=string}` — also RE-SENT for an id already in-world when that player's display name changes mid-session (OT3-297: a `ProfileSetup` handle chosen or changed after joining, or a handle saved through the gateway's front door `POST /auth/profile`, which the gateway relays to every running world as the platform-principal admin action `{kind:"handleChanged", target:<accountKey>}`; the world re-reads the name from the account store, and the HTTP reply carries `live:true` when a session showed it at once, `live:false` when it applies at next join), to the same audience as the join (every in-world session, the renamer included). A client that already knows the id treats it as a rename: it updates its roster, player list and that player's nameplate, and posts no join line. Later `ChatMessage.from` carries the new name |
 | `PlayerLeaveWorld` | S→C | `{id=u16}` |
 | `PlayerList` | S→C | `{players={{id=u16, name=string}, …}}` — humans only (system peers are omitted) |
@@ -1445,6 +1445,25 @@ Server → client:
   waits). `online` follows the friend-row rule (the Offline setting reads offline); no location.
 - `FellowshipInviteReceived{id, name, fromAcct, fromName}` — pushed when the invitee is in this
   world; otherwise the next `FellowshipState` carries it.
+
+### Faction chat channels (OT3-650, OT3-424)
+
+One channel per in-game faction. There is nothing to join: a character may read and speak on a
+faction's channel while its OWN standing (`PlayerDoc.factions`, from `FactionUpdate`) says it is
+a member: rank ≥ 1 after the unverified cap (`factionsUnverified`, as on nameplates) and not
+expelled. Checked when a line is sent and for every listener, so an expulsion takes the channel
+away with the update that expels (`src/core/factionchat.ts`).
+
+- `ChatSend{channel="faction", faction|to=<faction id>, text}` — refused with a server whisper
+  ("not a member") otherwise. Held to the wide-chat budget and line length (OT3-583), filtered
+  (`[limits] chatFilterWords`/links) and logged to moderation as channel `faction:<id>`, like the
+  public channels (OT3-185); mutes and blocks are honoured at delivery.
+- `ChatMessage{channel="faction", faction=<the doc's id>, rank=<the speaker's 1-based rank>, from,
+  fromId, text}` — to every member in the world. Kept as `chat_history` scope
+  `faction:<lower-case id>` and replayed on join to current members (without `rank`).
+- `FactionChannels{channels=[{id, rank}]}` (S→C) — the channels this character may use, sent from
+  the 2 s tick when the set changes (and once after each join). The client names the faction and
+  the rank from its own game data (`core.factions`), as for `PlayerTitles`.
 
 Storage is `node:sqlite` in the existing data dir. This is only correct because the world
 is single-process; if the map is ever region-sharded across processes, the social data has

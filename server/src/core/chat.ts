@@ -12,7 +12,7 @@ export interface ChatContext {
   roster: Roster;
   /** Record a delivered line for SCROLLBACK. Optional so a partial context in a test still
    *  constructs, and absent simply means no history is kept. */
-  history?(player: Player, channel: string, text: string): void;
+  history?(player: Player, channel: string, text: string, scope?: string): void;
   // Phase 2.5: mute lookup for chat delivery (see broadcastChat). Optional so a partial
   // context in a test still constructs.
   isMuted?(listenerAcct: string, speakerAcct: string): boolean;
@@ -22,6 +22,9 @@ export interface ChatContext {
   partyMembers?(accountKey: string): string[];
   // OT3-650: fellowship chat. The accountKeys of this player's fellowship (empty when in none).
   fellowshipMembers?(accountKey: string): string[];
+  // OT3-650: faction chat. This player's standing in a faction (any case) when a member (rank
+  // >= 1, not expelled), else undefined. Read per line and per listener (factionchat.ts).
+  factionStanding?(player: Player, factionId: string): { id: string; rank: number } | undefined;
   // Phase 2.5: is plain 'say' proximity-scoped in THIS world? True for public worlds.
   sayProximity?: boolean;
   // OT3-23: accountKey -> when it last spoke on global. Per server, created on first use.
@@ -155,7 +158,11 @@ export type ChatMessageBody = {
   //   whisper one recipient
   //   novice  new characters + mentors (OT3-67)
   //   fellowship  your fellowship (OT3-650), and only them
-  channel: 'say' | 'world' | 'party' | 'global' | 'server' | 'whisper' | 'novice' | 'fellowship';
+  //   faction the members of one in-game faction (OT3-650): `faction` names it, `rank` is the
+  //           speaker's (1-based; the client names it from its own game data)
+  channel: 'say' | 'world' | 'party' | 'global' | 'server' | 'whisper' | 'novice' | 'fellowship' | 'faction';
+  faction?: string;
+  rank?: number;
   from?: string;
   fromId?: number;
   // Whisper only: on the SENDER's echo copy, the recipient's display name, so the client can
@@ -317,11 +324,11 @@ export function handleChatSend(
   // the same actions was a second place for the permission check to be wrong.
   if (!hooks.onChat(player, trimmed)) return; // vetoed lines were never delivered, so never logged
   // Channel resolution: the explicit channel from the selector, else 'say'.
-  let channel: 'say' | 'world' | 'party' | 'global' | 'whisper' | 'novice' | 'fellowship' = 'say';
+  let channel: 'say' | 'world' | 'party' | 'global' | 'whisper' | 'novice' | 'fellowship' | 'faction' = 'say';
   let line = trimmed.trim();
   if (explicitChannel === 'say' || explicitChannel === 'world' || explicitChannel === 'party'
     || explicitChannel === 'global' || explicitChannel === 'whisper' || explicitChannel === 'novice'
-    || explicitChannel === 'fellowship') {
+    || explicitChannel === 'fellowship' || explicitChannel === 'faction') {
     channel = explicitChannel;
   }
   if (line === '') return; // a blank line is not a message
@@ -360,6 +367,12 @@ export function handleChatSend(
 
   if (channel === 'whisper') {
     deliverWhisper(ctx, player, whisperTo, line, mod);
+    return;
+  }
+  if (channel === 'faction') {
+    // The faction rides in `faction`; the page's chatx command carries it in `to`.
+    const fRaw = body instanceof Map && typeof body.get('faction') === 'string' ? (body.get('faction') as string) : whisperTo;
+    deliverFaction(ctx, player, fRaw, line, mod);
     return;
   }
   if (channel === 'novice' && ctx.noviceOk?.(player) !== true) {
@@ -428,6 +441,47 @@ export function handleChatSend(
   // Scrollback, after delivery: a line nobody received is not part of the conversation.
   ctx.history?.(player, channel, line);
   log('info', 'chat.' + channel, { from: player.name, chars: line.length });
+}
+
+// OT3-650: a faction channel line. Membership is the character's own standing, checked when the
+// line is sent and again for every listener, so an expulsion takes effect with the update that
+// expels. A guild can be large, so the line is held to the wide-chat budget and length (OT3-583),
+// and it is filtered and logged like the public channels (OT3-185).
+function deliverFaction(ctx: ChatContext, player: Player, factionId: string, rawLine: string, mod?: Moderation): void {
+  const me = ctx.factionStanding?.(player, factionId);
+  if (!me) {
+    serverWhisper(player, 'You are not a member of that faction.');
+    return;
+  }
+  const refused = wideRefusal(ctx.wideChat ??= new Map(), player, Date.now());
+  if (refused !== null) {
+    serverWhisper(player, refused);
+    log('info', 'chat.wide_refused', { from: player.name, channel: 'faction' });
+    return;
+  }
+  let line = rawLine.slice(0, MAX_GLOBAL_CHARS);
+  const scope = `faction:${me.id.toLowerCase()}`;
+  recordChat(mod, player, scope, line);
+  if (ctx.filter) {
+    const shown = ctx.filter(line);
+    if (shown !== line) {
+      log('info', 'chat.filtered', { from: player.name, account: player.accountKey, channel: scope });
+      line = shown;
+    }
+  }
+  const msg: ChatMessageBody = { channel: 'faction', faction: me.id, rank: me.rank, from: player.name, fromId: player.id, text: line };
+  let heard = 0;
+  fanOut(msg, (m) => {
+    for (const p of ctx.roster.inWorld()) {
+      if (p.system || p.bot) continue;
+      if (p.id !== player.id && !ctx.factionStanding?.(p, me.id)) continue;
+      if (p.accountKey !== player.accountKey && ctx.isMuted?.(p.accountKey, player.accountKey)) continue;
+      p.peer.sendEvent('ChatMessage', m);
+      heard++;
+    }
+  });
+  ctx.history?.(player, 'faction', line, scope);
+  log('info', 'chat.faction', { from: player.name, faction: me.id, chars: line.length, heard });
 }
 
 // OT3-509: a proximity line (say, an emote) reaches the speaker and the players in view of them,

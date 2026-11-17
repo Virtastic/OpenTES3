@@ -85,6 +85,9 @@ local function pushMessage(data)
         to = data.to and tostring(data.to) or nil,
         text = tostring(data.text or ''),
         emote = data.emote == true or nil, -- OT3-103: "* Name waves." action line
+        -- OT3-650: a faction channel line names its faction and the speaker's rank (1-based).
+        faction = type(data.faction) == 'string' and data.faction or nil,
+        rank = tonumber(data.rank),
     }
     if #chatHistory > CHAT_LOG_MAX then table.remove(chatHistory, 1) end
     chatSeq = chatSeq + 1
@@ -1801,6 +1804,9 @@ local function dispatch(cmd)
         if facId then
             core.sendGlobalEvent('mpTestFaction', { id = facId, rank = tonumber(facRank) })
         end
+        -- factionexpel:<id>: what PCExpell does (a crime against a member): OT3-650's s841.
+        local facExpel = cmd:match('^factionexpel:([^:]+)$')
+        if facExpel then core.sendGlobalEvent('mpTestFaction', { id = facExpel, expel = true }) end
         local mvRec, mvName, mvVal = cmd:match('^mvar:([^:]+):([^:]+):(-?[%d.]+)$')
         if mvRec then
             core.sendGlobalEvent('mpTestMemberVar',

@@ -53,6 +53,7 @@ local partyInvites = {} -- acct -> name (pending party invites)
 -- OT3-650: the fellowship (socialchan.fellowship of the server's FellowshipState).
 local fellowship = socialchan.fellowship(nil)
 local fellowshipInvitesSaid = {} -- fellowship id -> true once toasted
+local factionChannels = {} -- OT3-650: socialchan.factionChannels of the server's FactionChannels
 local finderSeq = 0 -- OT3-73: bumped per PartyFinder so the overlay sees a fresh nudge
 local followSeq = 0 -- OT3-79: bumped per follow prompt
 local inspectSeq = 0 -- OT3-450: bumped per inspect answer
@@ -268,6 +269,7 @@ local function mirror()
     mp.set('partyInvites', json.encode(pinv))
     mp.set('party', json.encode(party))
     mp.set('fellowship', json.encode(fellowship)) -- OT3-650
+    mp.set('factionChannels', json.encode(factionChannels)) -- OT3-650
 end
 
 -- Raise the openSocial signal the HTML overlay polls. (isOpen/toggle semantics are gone with
@@ -531,6 +533,14 @@ return guard.script({
             for id in pairs(fellowshipInvitesSaid) do
                 if not pending[id] then fellowshipInvitesSaid[id] = nil end
             end
+            mirror()
+        end,
+        -- OT3-650: the faction channels this character may use, from its own faction standing
+        -- on the server (joined, ranked, expelled). Named from our game data.
+        MP_FactionChannels = function(data)
+            local records = nil
+            pcall(function() records = core.factions.records end)
+            factionChannels = socialchan.factionChannels(type(data) == 'table' and data.channels or nil, records)
             mirror()
         end,
         MP_FellowshipInviteReceived = function(data)

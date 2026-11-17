@@ -4865,7 +4865,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
 #omw-chat, #omw-social{ --panel:#0f0c08; --line:var(--mw-frame-lo, #2e2416); --line-soft:rgba(46,36,22,.8);
   --ink:var(--mw-text-over, #dfc99f); --muted:var(--mw-text, #caa560); --faint:var(--mw-text-dim, #8c7a52);
   --c-say:#dfc99f; --c-world:#dfc99f; --c-party:#e6a25e; --c-global:#f0d77a;
-  --c-whisper:#c4a6ec; --c-server:#a8987a; --c-novice:#8fa8e6; --c-fellowship:#8fd0a8;
+  --c-whisper:#c4a6ec; --c-server:#a8987a; --c-novice:#8fa8e6; --c-fellowship:#8fd0a8; --c-faction:#d9b36c;
   font:16px/1.35 var(--mw-font, Georgia, serif); }
 #omw-chat *, #omw-chat *::before, #omw-chat *::after{ box-sizing:border-box; }
 #omw-social *, #omw-social *::before, #omw-social *::after{ box-sizing:border-box; }
@@ -4952,7 +4952,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
 #omw-chat .c-say{ color:var(--c-say); } #omw-chat .c-world{ color:var(--c-world); } #omw-chat .c-party{ color:var(--c-party); }
 #omw-chat .c-global{ color:var(--c-global); }
 #omw-chat .c-whisper{ color:var(--c-whisper); } #omw-chat .c-novice{ color:var(--c-novice); }
-#omw-chat .c-fellowship{ color:var(--c-fellowship); }
+#omw-chat .c-fellowship{ color:var(--c-fellowship); } #omw-chat .c-faction{ color:var(--c-faction); }
 #omw-chat .c-server{ color:var(--c-server); font-style:italic; }
 /* active (Enter): the feed becomes a real window with scrollback + the compose bar below it */
 #omw-chat.active{ pointer-events:auto; }
@@ -4982,6 +4982,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
 #omw-chat .chan.on[data-c="party"]{ color:var(--c-party); }
 #omw-chat .chan.on[data-c="novice"]{ color:var(--c-novice); }
 #omw-chat .chan.on[data-c="fellowship"]{ color:var(--c-fellowship); }
+#omw-chat .chan.on[data-c^="f:"]{ color:var(--c-faction); }
 #omw-chat .r2{ display:flex; align-items:center; gap:7px; padding:7px 8px 8px; }
 #omw-chat .clab{ font-size:15px; white-space:nowrap; color:var(--muted); }
 #omw-chat input.wto, #omw-chat input.tx, #omw-social .addrow input{ font:inherit; font-size:16px;
@@ -6023,8 +6024,29 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     if ((pj(m.party) || {}).id) cs.splice(1, 0, 'party');
     if ((pj(m.fellowship) || {}).id) cs.splice(cs.indexOf('whisper'), 0, 'fellowship'); // OT3-650
     if (m.novice === 'true') cs.push('novice');
+    // OT3-650: one tab per in-game faction the character belongs to (the server says which).
+    factionChans().forEach(function(fc){ cs.push('f:' + fc.id); });
     return cs;
   }
+  /*FACTIONCHAN*/
+  // OT3-650: faction channels. social.lua mirrors [{id, name, rank, rankName, ranks}]; a tab is
+  // 'f:<id>'. A line names its faction and the speaker's 1-based rank, named from our own list.
+  function factionChans(){ var l = pj(mpState().factionChannels); return Array.isArray(l) ? l : []; }
+  function factionOf(id){
+    var k = String(id||'').toLowerCase(), l = factionChans();
+    for (var i = 0; i < l.length; i++) if (String(l[i].id).toLowerCase() === k) return l[i];
+    return null;
+  }
+  function chanLabel(c){
+    if (String(c).indexOf('f:') === 0){ var f = factionOf(c.slice(2)); return '[' + (f ? f.name : c.slice(2)) + ']'; }
+    return CLABEL[c] || '';
+  }
+  function chanTab(c){ if (String(c).indexOf('f:') === 0){ var f = factionOf(c.slice(2)); return f ? f.name : c.slice(2); } return c; }
+  function rankNameOf(factionId, rank){
+    var f = factionOf(factionId), r = Math.floor(Number(rank) || 0);
+    return f && Array.isArray(f.ranks) && r >= 1 ? (f.ranks[r - 1] || '') : '';
+  }
+  /*END FACTIONCHAN*/
   var CLABEL = { world:'[World]', party:'[Party]', whisper:'[Whisper]', novice:'[Novice]', fellowship:'[Fellowship]' };
   var WIRE = { world:'world', party:'party', whisper:'whisper', novice:'novice', fellowship:'fellowship' };
   var ready = false; // chargen done? overlays stay hidden until the character exists
@@ -6057,6 +6079,11 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     if (ch === 'server') return '<div class="ln c-server">'+esc(m.text)+'</div>';
     if (m.emote) return '<div class="ln c-say emote">* '+esc(m.from||'?')+' '+esc(m.text)+'</div>'; // OT3-103
     if (ch === 'global' || ch === 'say') ch = 'world'; // one world, one channel
+    if (ch === 'faction'){ // OT3-650: [Fighters Guild] Name (Swordsman): text
+      var fac = factionOf(m.faction), rn = rankNameOf(m.faction, m.rank);
+      return '<div class="ln c-faction"><span class="tag">['+esc(fac ? fac.name : (m.faction||'Faction'))+']</span> '
+        + '<span class="who">'+esc(m.from||'?')+(rn ? ' ('+esc(rn)+')' : '')+':</span> '+esc(m.text)+'</div>';
+    }
     var who = (ch === 'whisper')
       ? (m.to ? ('to '+esc(m.to)) : esc(m.from||'?'))
       : esc(m.from||'?');
@@ -6082,9 +6109,9 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   function renderChans(){
     if (chans().indexOf(chChan) < 0) chChan = 'world';
     chansEl.innerHTML = chans().map(function(c){
-      return '<button type="button" role="tab" aria-selected="'+(c===chChan?'true':'false')+'" tabindex="'+(c===chChan?'0':'-1')+'" class="chan'+(c===chChan?' on':'')+'" data-c="'+c+'">'+c+'</button>'; }).join('');
-    clab.textContent = CLABEL[chChan];
-    clab.style.color = 'var(--c-'+chChan+')';
+      return '<button type="button" role="tab" aria-selected="'+(c===chChan?'true':'false')+'" tabindex="'+(c===chChan?'0':'-1')+'" class="chan'+(c===chChan?' on':'')+'" data-c="'+esc(c)+'">'+esc(chanTab(c))+'</button>'; }).join('');
+    clab.textContent = chanLabel(chChan);
+    clab.style.color = 'var(--c-'+(String(chChan).indexOf('f:') === 0 ? 'faction' : chChan)+')';
     wto.style.display = (chChan === 'whisper') ? '' : 'none';
     if (chChan === 'whisper'){
       // OT3-134: any online player by typed name; the server resolves it and enforces blocks.
@@ -6154,6 +6181,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       t = rp.text;
     }
     var to = (chChan === 'whisper') ? (chWhisper||'') : '';
+    // OT3-650: a faction tab sends on 'faction' with the faction's id where a whisper names its target.
+    if (String(chChan).indexOf('f:') === 0){ cmd('chatx:faction:'+chChan.slice(2)+':'+t); tx.value = ''; return; }
     cmd('chatx:'+(WIRE[chChan]||chChan)+':'+to+':'+t); tx.value = '';
   }
   // Named so the window-capture shield can run it directly. The shield must stop the event

@@ -31,4 +31,36 @@ function M.fellowship(data)
     return out
 end
 
+-- FactionChannels -> the page's `factionChannels` mirror: one row per channel the server says
+-- this character may use, named from OUR game data (the wire carries only the faction id and the
+-- 1-based rank, as PlayerTitles does). `records` is core.factions.records (indexable by id); a
+-- faction it does not know keeps its id as its name. `ranks` lets the page name another
+-- speaker's rank on a line of that channel.
+function M.factionChannels(list, records)
+    local out = {}
+    for _, c in ipairs(type(list) == 'table' and list or {}) do
+        if type(c) == 'table' and type(c.id) == 'string' and c.id ~= '' then
+            local rec
+            if records then pcall(function() rec = records[c.id] end) end
+            local ranks = {}
+            if rec then
+                -- Indexed, not ipairs: the engine's list is userdata (rankTitle in global.lua
+                -- indexes it the same way). Past its end an index may throw; pcall stops there.
+                pcall(function()
+                    for i = 1, 30 do
+                        local r = rec.ranks[i]
+                        if r == nil then break end
+                        ranks[i] = tostring(r.name or '')
+                    end
+                end)
+            end
+            local rank = math.floor(tonumber(c.rank) or 0)
+            local name = c.id
+            if rec then pcall(function() if type(rec.name) == 'string' and rec.name ~= '' then name = rec.name end end) end
+            out[#out + 1] = { id = c.id, name = name, rank = rank, rankName = ranks[rank] or '', ranks = ranks }
+        end
+    end
+    return out
+end
+
 return M

@@ -1708,6 +1708,7 @@ local eventHandlers = {
     -- OT3-650: the fellowship (persistent friend group): its roster and the invites waiting.
     MP_FellowshipState = function(data) toPlayer('MP_FellowshipState', data) end,
     MP_FellowshipInviteReceived = function(data) toPlayer('MP_FellowshipInviteReceived', data) end,
+    MP_FactionChannels = function(data) toPlayer('MP_FactionChannels', data) end, -- OT3-650
     MP_PartyFinder = function(data) toPlayer('MP_PartyFinder', data) end,
     MP_PartyFollowPrompt = function(data) toPlayer('MP_PartyFollowPrompt', data) end,
     -- OT3-450: an inspect answer. The server sends record ids; names are resolved here (the
@@ -3874,7 +3875,7 @@ local eventHandlers = {
         pcall(function() player:teleport(player.cell, best.position + util.vector3(40, 0, 8)) end)
         pcall(function() best:activateBy(player) end)
     end,
-    mpTestFaction = function(data) quests.testJoinFaction(data.id, data.rank) end,
+    mpTestFaction = function(data) quests.testJoinFaction(data.id, data.rank, data.expel == true) end,
     mpTestDialogue = function(data) quests.testActivateNpc(data.id, data.obj) end,
     -- @testhook end
     -- The player pressed something (player.lua): the rejoin position hold must let go.

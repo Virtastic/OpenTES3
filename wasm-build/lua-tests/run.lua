@@ -17226,6 +17226,42 @@ do
   package.loaded['scripts.mp.socialchan'] = nil
 end
 
+print('OT3-650: faction chat channels -- named from our own game data, the rank shown beside a speaker (socialchan.lua)')
+do
+  package.loaded['scripts.mp.socialchan'] = nil
+  local sc = require('scripts.mp.socialchan')
+  local fg = { name = 'Fighters Guild', ranks = { { name = 'Associate' }, { name = 'Apprentice' }, { name = 'Journeyman' } } }
+  -- The engine's rank list is userdata: indexing past its end may throw (socialchan stops there).
+  local throwingRanks = setmetatable({}, { __index = function(_, i) if i == 1 then return { name = 'Novice' } end error('out of range') end })
+  local records = { ['fighters guild'] = fg, ['odd guild'] = { name = 'Odd Guild', ranks = throwingRanks } }
+  local out = sc.factionChannels({ { id = 'fighters guild', rank = 2 }, { id = 'unknown guild', rank = 1 }, { id = 'odd guild', rank = 1 },
+    'junk', { id = '' }, { rank = 3 } }, records)
+  check('one row per well-formed channel, in the server\'s order', #out == 3 and out[1].id == 'fighters guild'
+    and out[2].id == 'unknown guild' and out[3].id == 'odd guild')
+  check('the faction and the rank are named from the records (1-based rank)', out[1].name == 'Fighters Guild'
+    and out[1].rank == 2 and out[1].rankName == 'Apprentice' and #out[1].ranks == 3 and out[1].ranks[3] == 'Journeyman')
+  check('a faction our data lacks keeps its id and no rank name', out[2].name == 'unknown guild' and out[2].rankName == '' and #out[2].ranks == 0)
+  check('a rank list that throws past its end keeps what it read', out[3].rankName == 'Novice' and #out[3].ranks == 1)
+  check('no list, or no records, is never a throw', #sc.factionChannels(nil, nil) == 0
+    and sc.factionChannels({ { id = 'fighters guild', rank = 1 } }, nil)[1].name == 'fighters guild')
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local p = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local so = io.open('./openmw/files/data/scripts/mp/social.lua'):read('*a')
+  check('global.lua forwards FactionChannels; social.lua mirrors it named from core.factions.records',
+    g:find("MP_FactionChannels = function(data) toPlayer('MP_FactionChannels', data) end", 1, true) ~= nil
+      and so:find('factionChannels = socialchan.factionChannels(', 1, true) ~= nil
+      and so:find("mp.set('factionChannels', json.encode(factionChannels))", 1, true) ~= nil
+      and so:find('records = core.factions.records', 1, true) ~= nil)
+  check('the factionexpel: hook expels through types.NPC.expel (s841)',
+    p:find("cmd:match('^factionexpel:([^:]+)$')", 1, true) ~= nil
+      and g:find('quests.testJoinFaction(data.id, data.rank, data.expel == true)', 1, true) ~= nil
+      and io.open('./openmw/files/data/scripts/mp/quests.lua'):read('*a'):find('if expel then types.NPC.expel(player, id); return end', 1, true) ~= nil)
+  check('player.lua keeps a faction line\'s faction and rank in the chat log for the page',
+    p:find("faction = type(data.faction) == 'string' and data.faction or nil,", 1, true) ~= nil
+      and p:find('rank = tonumber(data.rank),', 1, true) ~= nil)
+  package.loaded['scripts.mp.socialchan'] = nil
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)
