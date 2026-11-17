@@ -8,7 +8,8 @@
 //   1. A and B each loot the same fresh barrel (BARREL, nearest of that record): both keep the item
 //      (per-character loot), the server commits each take (the looter's own state of the barrel
 //      loses it), and no take was refused.
-//   2. A and B each buy one ware from the same merchant: both hold it after the window closes.
+//   2. A and B each buy one ware from the same merchant (Arrille, through the nearest door from
+//      the start pose): both hold it after the window closes.
 //   3. A sells a bound item (Azura's Star, OT3-178): the server refuses the put ('bound') and the
 //      item comes BACK into A's pack instead of vanishing.
 //
@@ -99,11 +100,25 @@ export default async function run(ctx) {
     await c.waitFor(nearExpr(start.x, start.y, 150), STEP, `${c.name}: did not get back to the start pose`);
   }
 
-  // 2. The fresh merchant: a shared NPC both can reach.
-  const npcsOf = async (c) => JSON.parse(await c.eval('window.omw.state.cellNpcs||"[]"'));
-  const [na, nb] = await Promise.all([npcsOf(a), npcsOf(b)]);
-  const npc = na.find((r) => nb.includes(r));
-  assert.ok(npc, 'no NPC both clients see');
+  // 2. The fresh merchant. It used to be "the first NPC both clients see" in the cell, which in
+  // Seyda Neen's exterior is a chargen guard with no barter service: the 2026-11-17 sweep
+  // SKIPped with '"chargen boat guard 1" has nothing to sell' and steps 2-3 never ran. Now both
+  // walk through the nearest load door from the start pose, which s442 asserts is Arrille's
+  // Tradehouse, and barter with Arrille (a trader with a stock and a purse). S320_MERCHANT and
+  // S320_SHOP name another one.
+  const npc = process.env.S320_MERCHANT || 'arrille';
+  const shop = (process.env.S320_SHOP || "seyda neen, arrille's tradehouse").toLowerCase();
+  const cellOf = async (c) => String(await c.eval('window.omw.state.cell||""')).toLowerCase();
+  for (const c of [a, b]) {
+    const outside = await cellOf(c);
+    if (outside !== shop) {
+      await c.cmd('door:enter');
+      await c.waitFor(`String(window.omw.state.cell||"").toLowerCase() !== ${JSON.stringify(outside)}`, STEP, `${c.name} went through the nearest door`);
+    }
+    assert.equal(await cellOf(c), shop, `${c.name}: the nearest door from the start pose did not lead into ${shop}`);
+    await c.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(npc)}]`, 120_000, `${c.name} sees ${npc}`);
+  }
+  await ctx.sleep(4_000); // the shop's cell state lands before the baselines below
   // The merchant's stock is the container that APPEARS when the barter window opens: step 1 left
   // the barrel's state in containerItems too, and "the first container with items" picked the
   // barrel's shirt ("barter:buy: common_shirt_05 is not in the stock", bake-9 sweep).
@@ -120,7 +135,7 @@ export default async function run(ctx) {
     const all = JSON.parse(await c.eval('window.omw.state.containerItems||"{}"'));
     const stock = all[Object.keys(all).find((k) => !had.includes(k))];
     const ware = stock && Object.keys(stock).find((id) => !id.startsWith('gold_') && stock[id] > 0);
-    if (!ware) { ctx.log(`SKIP: "${npc}" has nothing to sell`); return; }
+    assert.ok(ware, `${c.name}: "${npc}" has nothing to sell (stock ${JSON.stringify(stock)})`);
     const before = await count(c, ware);
     await c.cmd(`barter:buy:${ware}`);
     await ctx.sleep(1_500);
