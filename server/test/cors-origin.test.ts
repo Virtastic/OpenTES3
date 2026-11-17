@@ -30,3 +30,17 @@ test('OT3-104: no Origin header (same-site fetch, curl) still varies on Origin',
   assert.equal(h.get('vary'), 'Origin');
   assert.equal(h.has('access-control-allow-origin'), false);
 });
+
+test('OT3-586: a loopback page is not echoed on the public host', () => {
+  for (const origin of ['http://localhost:8000', 'http://127.0.0.1:3000', 'http://[::1]:5173']) {
+    const h = run({ host: 'play.opentes3.com', origin });
+    assert.equal(h.has('access-control-allow-origin'), false, origin);
+    assert.equal(h.get('vary'), 'Origin');
+  }
+});
+
+test('OT3-586: local dev (loopback page, loopback gateway on another port) is still allowed', () => {
+  assert.equal(run({ host: 'localhost:8080', origin: 'http://localhost:8000' }).get('access-control-allow-origin'), 'http://localhost:8000');
+  assert.equal(run({ host: '127.0.0.1:8080', origin: 'http://localhost:8000' }).get('access-control-allow-origin'), 'http://localhost:8000');
+  assert.equal(run({ host: '[::1]:8080', origin: 'http://[::1]:8000' }).get('access-control-allow-origin'), 'http://[::1]:8000');
+});

@@ -377,6 +377,15 @@ export async function readJsonBody(req: IncomingMessage, limit: number): Promise
 // the origin the request arrived on -- the page and the gateway are one origin in every
 // deployment -- or a loopback page (local dev serves play/ on its own port) is allowed; any
 // other Origin gets no Access-Control-Allow-Origin at all.
+// OT3-586: the loopback exception holds only when the request itself was addressed to a
+// loopback host (local dev: page on localhost:A, gateway on localhost:B). On the public site
+// the Host is play.opentes3.com, and a page some local program serves on localhost (or an
+// attacker's tunnel that resolves there) is just another foreign origin: before, it got its
+// Origin echoed on every authenticated API and could read the answers with a stolen bearer.
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+function hostnameOfHostHeader(h: string): string {
+  try { return new URL('http://' + h).hostname; } catch { return ''; }
+}
 const corsDecided = new WeakSet<ServerResponse>();
 export function corsOrigin(req: IncomingMessage, res: ServerResponse): void {
   corsDecided.add(res);
@@ -385,8 +394,10 @@ export function corsOrigin(req: IncomingMessage, res: ServerResponse): void {
   if (!origin) return;
   let host = '';
   try { host = new URL(origin).hostname; } catch { return; }
-  const self = `${isSecureRequest(req) ? 'https' : 'http'}://${header(req, 'host') ?? ''}`;
-  if (origin === self || host === 'localhost' || host === '127.0.0.1' || host === '[::1]') {
+  const hostHeader = header(req, 'host') ?? '';
+  const self = `${isSecureRequest(req) ? 'https' : 'http'}://${hostHeader}`;
+  const localDev = LOOPBACK_HOSTS.has(host) && LOOPBACK_HOSTS.has(hostnameOfHostHeader(hostHeader));
+  if (origin === self || localDev) {
     res.setHeader('access-control-allow-origin', origin);
   }
 }

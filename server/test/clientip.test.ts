@@ -125,7 +125,8 @@ test('a foreign Origin gets no Access-Control-Allow-Origin', () => {
   assert.equal(acao('http://game.example'), 'http://game.example');
   assert.equal(acao('https://game.example'), undefined, 'scheme must match too');
   assert.equal(acao('https://game.example', '172.18.0.2'), undefined, 'no XFP: the proxy hop is http');
-  assert.equal(acao('http://localhost:8910'), 'http://localhost:8910');
+  // OT3-586: a loopback page is foreign to a public host; it is allowed only in local dev.
+  assert.equal(acao('http://localhost:8910'), undefined);
   assert.equal(acao('null'), undefined);
 });
 
