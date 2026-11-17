@@ -93,6 +93,16 @@ export default async function run(ctx) {
     return prev;
   };
   const dist = (p) => Math.hypot(p.x - LOOKOUT.x, p.y - LOOKOUT.y, p.z - LOOKOUT.z);
+  let pa = null, fromLookout = Infinity;
+  // A MISSED GALLERY IS A ~1000 u FALL (about 50 health on a fresh character), and the peer's
+  // avatar is the body that falls: client health does not protect it. One legal +60 base step
+  // (the server's cap: playerstate.ts newBase), then a heal back to full before every try.
+  // (OT3-595's rewrite dropped these lines, and the loop's first sethp threw ReferenceError.)
+  await a.waitFor('String(window.omw.state.selfStats||"").indexOf("/") > 0', STEP, 'the peer reports the bars of A');
+  const hb = String(await a.eval('window.omw.state.selfStats') || '0/0').split('/').map(Number);
+  const maxHp = hb[1] + 60;
+  await a.cmd(`sethpbase:${maxHp}`);
+  await a.waitFor(`Number(String(window.omw.state.selfStats||"0/0").split("/")[1]) >= ${maxHp - 2}`, STEP, "A's max rose by one legal step");
   for (const [ox, oy] of [[0, 0], [0, -96], [96, 0], [-96, 0], [0, 96], [160, 0], [0, 160]]) {
     await a.cmd(`sethp:${maxHp}`);
     await a.waitFor(`Number(String(window.omw.state.selfStats||"0/0").split("/")[0]) >= ${maxHp - 10}`, STEP, 'A at full health before the drop');
