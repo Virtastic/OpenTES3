@@ -131,9 +131,11 @@ export async function whoami(c) {
   return JSON.parse(raw);
 }
 
-/** Escape until no engine window is up (a forced greeting, a message box of the opening). */
+/** Escape until no engine window is up (a forced greeting, a message box of the opening). A
+ *  creation window is left alone: Escape would drop it, and the script that opened it (Jiub's
+ *  EnableNameMenu) does not open it again (OT3-671). */
 export async function escapeWindows(ctx, c, tries = 4) {
-  for (let i = 0; i < tries && (await uiModeOf(c)) !== 'none'; i++) {
+  for (let i = 0; i < tries && !/^(none|Chargen.*)$/.test(await uiModeOf(c)); i++) {
     await c.eval(`document.getElementById('canvas').focus()`);
     await c.key(ESC);
     await ctx.sleep(900);
@@ -155,9 +157,7 @@ async function openMode(ctx, c, mode) {
   await ctx.sleep(800);
 }
 
-/** The name window: typed, then Enter (or its OK button). */
-export async function chargenName(ctx, c, name) {
-  await openMode(ctx, c, 'ChargenName');
+async function typeName(c, name) {
   await c.eval(`document.getElementById('canvas').focus()`);
   for (const ch of name) await c.key({ key: ch, code: `Key${ch.toUpperCase()}`, keyCode: ch.toUpperCase().charCodeAt(0), text: ch });
   await c.key(ENTER);
@@ -167,9 +167,51 @@ export async function chargenName(ctx, c, name) {
   await c.waitFor(`window.omw.state.uiMode !== 'ChargenName'`, 10_000, `${c.name}: the name window closed after typing "${name}" (Enter, then its OK button)`);
 }
 
+/** The name window: opened by the ui: hook, typed, then Enter (or its OK button). */
+export async function chargenName(ctx, c, name) {
+  await openMode(ctx, c, 'ChargenName');
+  await typeName(c, name);
+}
+
+// The page starts audio only on a user gesture: a DevTools gesture, as s590 does (OT3-682; from
+// that engine bake a line on a suspended output also ends by itself after its length).
+const resumeAudio = (c) => c.evalGesture(`(function(){ if (typeof window.__omwResumeAudio === 'function') window.__omwResumeAudio(); return 'asked'; })()`).catch(() => {});
+
+/** JIUB'S OWN NAME WINDOW (OT3-671). His script (CharGenNameNPC) says his first line and then
+ *  calls EnableNameMenu by itself. A name window opened by the hook BEFORE that does not stop
+ *  his: it comes later, over whatever is up, and since creation is then past the name, its
+ *  Enter opens the race window, and so on (CharacterCreation::handleDialogDone). So the name is
+ *  typed into HIS window, which closes to nothing (creation starts there). If it never comes
+ *  within `budgetMs`, the hook opens one and that is logged as a seam (returns 'hook'). */
+export async function chargenNameOwn(ctx, c, name, budgetMs = 180_000) {
+  const t0 = Date.now();
+  let lastResume = 0;
+  while (Date.now() - t0 < budgetMs) {
+    const mode = await uiModeOf(c);
+    if (mode === 'ChargenName') break;
+    if (mode === 'MessageBox') { await c.eval(`document.getElementById('canvas').focus()`); await c.key({ key: ' ', code: 'Space', keyCode: 32, text: ' ' }); }
+    if (Date.now() - lastResume > 10_000) { lastResume = Date.now(); await resumeAudio(c); }
+    await ctx.sleep(1_000);
+  }
+  if ((await uiModeOf(c)) !== 'ChargenName') {
+    ctx.log(`  SEAM ${c.name}: Jiub's name window did not come by itself in ${Math.round(budgetMs / 1000)} s (uiMode=${await uiModeOf(c)}); opened by the ui: hook`);
+    await chargenName(ctx, c, name);
+    return 'hook';
+  }
+  ctx.log(`  ${c.name}: Jiub's own name window after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  await ctx.sleep(800);
+  await typeName(c, name);
+  const now = await uiModeOf(c);
+  if (/^Chargen/.test(now)) throw new Error(`${c.name}: Jiub's name window closed into ${now}, not to nothing (creation was already past the name: a window opened before his?)`);
+  return 'own';
+}
+
 // Click a row of a list, then OK. OK sits bottom-right in the button box (or at a fixed spot);
 // sweep from the right edge inward so OK -- the rightmost button -- is met before Back.
-async function pickAndOk(ctx, c, mode, win, row, okFixed) {
+// `backTo`: the window this one's BACK button opens. Landing there means the click pressed Back
+// (OT3-671: s405 clicked the race window at 557,412, its Back, and left a name window up from
+// there to the end: MenuMode 1, every chargen script frozen).
+async function pickAndOk(ctx, c, mode, win, row, okFixed, backTo) {
   await openMode(ctx, c, mode);
   const r = await inWindow(c, win.w, win.h, row.x, row.y);
   await c.clickAt(r.x, r.y);
@@ -181,18 +223,26 @@ async function pickAndOk(ctx, c, mode, win, row, okFixed) {
     await c.clickAt(q.x, q.y);
     await ctx.sleep(1000);
     const now = await uiModeOf(c);
-    if (now !== mode) { ctx.log(`  ${c.name} ${mode}: OK at ${p.x},${p.y} -> ${now}`); return; }
+    if (now !== mode) {
+      ctx.log(`  ${c.name} ${mode}: OK at ${p.x},${p.y} -> ${now}`);
+      if (backTo && now === backTo) throw new Error(`${c.name}: the click at ${p.x},${p.y} of the ${win.w}x${win.h} ${mode} window pressed its BACK button, not OK: it closed into ${backTo}, the window Back opens (OK is the rightmost button of the bottom row)`);
+      return;
+    }
   }
   throw new Error(`${c.name}: no click on ${mode}'s OK button closed it`);
 }
 
-/** RACE (640x433, list at 264,39; OK at 532,397), CLASS PICK (491x316, list at 8,8), BIRTHSIGN
- *  (527x378, list at 8,8): one row of each list, `rowDy` GUI units below the first row (0 = the
- *  first row, s183; two players pass different offsets to end up different characters). */
+/** RACE (640x433, list at 264,39; its bottom row an HBox "0 393 626 28" in a client inset by 4,
+ *  right-aligned: OK ends at x 630, Back at about 529-582, so OK at 616,411), CLASS PICK
+ *  (491x316, list at 8,8), BIRTHSIGN (527x378, list at 8,8): one row of each list, `rowDy` GUI
+ *  units below the first row (0 = the first row, s183; two players pass different offsets to end
+ *  up different characters). Each must close to nothing: no creation window is left up (OT3-671). */
 export async function chargenPicks(ctx, c, rowDy = 0) {
-  await pickAndOk(ctx, c, 'ChargenRace', { w: 640, h: 433 }, { x: 344, y: 49 + rowDy }, { x: 557, y: 412 });
-  await pickAndOk(ctx, c, 'ChargenClassPick', { w: 491, h: 316 }, { x: 100, y: 17 + rowDy });
-  await pickAndOk(ctx, c, 'ChargenBirth', { w: 527, h: 378 }, { x: 120, y: 17 + rowDy });
+  await pickAndOk(ctx, c, 'ChargenRace', { w: 640, h: 433 }, { x: 344, y: 49 + rowDy }, { x: 616, y: 411 }, 'ChargenName');
+  await pickAndOk(ctx, c, 'ChargenClassPick', { w: 491, h: 316 }, { x: 100, y: 17 + rowDy }, null, 'ChargenClass');
+  await pickAndOk(ctx, c, 'ChargenBirth', { w: 527, h: 378 }, { x: 120, y: 17 + rowDy }, null, 'ChargenClass');
+  const left = await uiModeOf(c);
+  if (/^Chargen/.test(left)) throw new Error(`${c.name}: a creation window is still up after the race, class and birthsign windows (uiMode=${left}): MenuMode 1 freezes every chargen script`);
 }
 
 /** Out of the prison ship through its hatches into the Seyda Neen exterior, still in creation

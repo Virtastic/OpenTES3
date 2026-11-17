@@ -22,10 +22,19 @@
 //   5. NO CELL PIN: each walks, and the walk is not dragged back (no reconciliation snap, the
 //      avatar's divergence stays under 32 u: s155's tell of a frozen avatar pinning the player).
 //
-// NOT REAL, and said so: the windows are opened by UI mode (ui:Chargen*), not by talking to Jiub
-// and the census officers (no hook can click a dialogue topic or choice; a dialogue-driving hook
-// is being added elsewhere), and creation is ended by writing chargenstate, not by walking the
-// office. What IS real is every window's input and the whole server/peer side of two creations.
+// NOT REAL, and said so: the race, class and birthsign windows are opened by UI mode
+// (ui:Chargen*), not by the dock guard and the census officer (s590 walks those), and creation is
+// ended by writing chargenstate, not by walking the office. What IS real is every window's input
+// and the whole server/peer side of two creations.
+// THE NAME WINDOW IS JIUB'S OWN (OT3-671). Until then the name window was opened by the hook and
+// the race window's "OK" click (557,412) was its BACK button, which opens the name window again:
+// a ChargenName window stayed up from the race step to the end (MenuMode 1, every chargen script
+// frozen, for both players, through every check below). Jiub's own window cannot be pre-empted
+// either: his script opens it after his first line whatever is up, and once creation is past the
+// name its Enter opens the race window. So each player waits for HIS window (the page's audio is
+// resumed by a DevTools gesture, and from the OT3-682 bake a line on silent audio ends by itself),
+// types the name, and it closes to nothing; then the hooked race (OK at 616,411; landing in the
+// name window again fails at once), class and sign, after which no creation window may be up.
 // Others see a player by their HANDLE (the roster name, global.lua spawnPuppet), not by the
 // character's typed name, so the cross-view asserts the body, not the typed name.
 //
@@ -48,7 +57,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { RETAIL, STEP, srvEvents, waitSrv } from './_phase.mjs';
-import { cellOf, chargenName, chargenPicks, escapeWindows, leaveShip, poseOf, whoami, withEvidence } from './_dayone.mjs';
+import { cellOf, chargenNameOwn, chargenPicks, escapeWindows, leaveShip, poseOf, whoami, withEvidence } from './_dayone.mjs';
 
 export const managedPeer = true;
 export const windowSize = '1280,720';
@@ -103,10 +112,12 @@ export default async function run(ctx) {
 
   // --- 1. the windows, interleaved: both are mid-creation the whole time.
   for (const c of clients) await escapeWindows(ctx, c);
-  for (const [i, c] of clients.entries()) await chargenName(ctx, c, WHO[i].name);
+  const nameBy = [];
+  for (const [i, c] of clients.entries()) nameBy.push(await chargenNameOwn(ctx, c, WHO[i].name));
   for (const [i, c] of clients.entries()) await chargenPicks(ctx, c, WHO[i].rowDy);
+  for (const c of clients) assert.doesNotMatch(await st(c, 'uiMode'), /^Chargen/, `${c.name}: a creation window is still up after creation's windows (MenuMode 1 freezes every chargen script)`);
   const made = [await whoami(a), await whoami(b)];
-  ctx.log(`created: ${JSON.stringify(made)}`);
+  ctx.log(`created: ${JSON.stringify(made)} (name windows: ${nameBy.join(', ')}; 'hook' = Jiub's never came, a seam)`);
   for (const [i, c] of clients.entries()) {
     assert.equal(made[i].name, WHO[i].name, `${c.name} typed "${WHO[i].name}" and is called "${made[i].name}"`);
     assert.ok(made[i].race && made[i].class && made[i].sign, `${c.name}: race, class and birthsign are not all set: ${JSON.stringify(made[i])}`);
