@@ -22,9 +22,9 @@
 // What it proves (one player, A, outside the Thieves Guild, TG_SS_GreedySlaver never started):
 //   1. A starts in Sadrith Mora (17,4) and sees Brallion in the Great Market.
 //   2. A kills him there (hitn: relay hook); the body is dead on A's screen.
-//   3. A loots exquisite_ring_brallion from the body (loot: hook = the container window's take):
-//      the pack holds exactly one, still one 12 s later, no "container op rejected", no seed
-//      timeout in 17,4 and the ring is never an unexplained item.
+//   3. The ring is A's: Brallion is a story actor, the kill was A's private fork, and the server
+//      pays its quest loot at once (quest.corpse_loot; OT3-756): exactly one in the pack, still
+//      one 12 s later, never an unexplained item.
 //   4. A is placed in Stacey's room (mwscript PositionCell), talks to her by the real dialogue
 //      handlers, asks "brallion's ring": INFO 139727119662819232 answers and the journal reads
 //      120; A still holds the ring.
@@ -36,7 +36,7 @@
 //     after the kill so a guard's arrest does not take the conversation).
 // RETAIL DATA + managed sim peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
-import { BOOT, RETAIL, deadExpr, hitUntil } from './_phase.mjs';
+import { BOOT, RETAIL, deadExpr, hitUntil, waitSrv } from './_phase.mjs';
 import { STEP, LONG, cellOf, countOf, countUntil, docByGlobal, hasExpr, pick, srv, toughen, waitInCell } from './_journey.mjs';
 import { goodbye, pickTopic, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 
@@ -68,20 +68,19 @@ export default async function run(ctx) {
   await a.cmd('bounty:0'); // the murder's bounty: a guard's arrest would take the conversation
   await ctx.sleep(3_000);
 
-  // --- 3. the ring off the body.
-  const refused = () => a.logMatches(/\[mp\] container op rejected/);
-  const refused0 = refused().length;
-  await a.eval('window.omw.state.lootTest = ""; 1');
-  await a.cmd(`loot:${BRALLION}:${RING}`);
-  await a.waitFor('String(window.omw.state.lootTest||"").length > 0', STEP, 'the loot: hook never answered');
-  const res = String(await a.eval('window.omw.state.lootTest'));
-  assert.equal(res, 'moved:1', `A could not take ${RING} from ${BRALLION}'s body (loot: answered "${res}")`);
-  assert.equal(await countUntil(ctx, a, RING, (c) => c === 1, 8_000), 1, 'the ring is not in A\'s pack');
+  // --- 3. the ring. OT3-756: Brallion is a story actor, so A's blows forked him into A's private
+  // copy and the kill wrote A's `dead` fact; the original stands on for everyone else and the
+  // copy's corpse is A's for a moment only (the fact hides it), so the server pays a private
+  // fight's quest loot to its members at once (questloot.ts onDead 'fork', OT3-337/338:
+  // quest.corpse_loot, an AdminGive). The sweep of 58613fc9 failed here twice: the scenario
+  // looted the corpse in the seconds before it went, the take was refused absent_in_phase (the
+  // body is not in A's phase any more), and the ring was already in A's pack from the grant.
+  const paid = await waitSrv(ctx, 'quest.corpse_loot', (l) => l.find((e) => e.name === a.name && String(e.item).toLowerCase() === RING), STEP,
+    `the server did not pay A ${RING} for the private kill (no quest.corpse_loot line)`);
+  ctx.log(`quest loot paid: ${JSON.stringify(paid)}`);
+  assert.equal(await countUntil(ctx, a, RING, (c) => c === 1, 15_000), 1, 'the ring is not in A\'s pack');
   await ctx.sleep(12_000);
-  assert.equal(await countOf(a, RING), 1, 'the looted ring was taken back');
-  assert.equal(refused().length, refused0, `the take was refused: ${refused().slice(-2).join(' | ')}`);
-  const timedOut = srv(ctx, 'world.container_seed_timeout').filter((e) => String(e.cellKey).toLowerCase() === START);
-  assert.equal(timedOut.length, 0, `the holder never answered for the body: ${JSON.stringify(timedOut.slice(-1))}`);
+  assert.equal(await countOf(a, RING), 1, 'the paid ring was taken back or doubled');
   const unexplained = srv(ctx, 'item.unexplained_increase').filter((e) => e.item === RING);
   assert.equal(unexplained.length, 0, `the server could not explain the ring: ${JSON.stringify(unexplained.slice(-1))}`);
 
