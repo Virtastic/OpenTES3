@@ -4197,6 +4197,15 @@ export class WorldState {
     // unattributed copy (BMStartUpScript is client-class: [sharing] peerUnattributedPhase dropped
     // all of it, and the base kept the Caenlorn wolves, the Gandrung smugglers ... enabled).
     if (player.system === true && isStartupWrite(body.get('script'))) bypassCapture = true;
+    // s720 (sweep of 1d545cd5): and a HUMAN's run of one is nothing. A fresh browser runs the
+    // expansions' start scripts at its new game, before the character's journal is restored
+    // (BMStartUpScript then reads BM_Smugglers 0), so A's relog sent "Saenus Lusius"->Disable and
+    // it became A's fact over the enable A's own return to Fort Frostmoth had made: A no longer
+    // saw him. The world's run set the defaults; a character's state is its own facts.
+    if (player.system !== true && isStartupWrite(body.get('script'))) {
+      log('debug', 'world.startup_client_dropped', { cellKey, key: ref.key, enabled: on, from: player.name });
+      return;
+    }
     // OT3-265: a quest toggle of a phase-relevant ref is the causer's fact; the peer's unattributed
     // copy is held and dropped when an attributed one matches (phase/capture.ts).
     if (!bypassCapture && this.captured(player, body, {

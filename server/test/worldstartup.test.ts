@@ -155,3 +155,43 @@ test('a peer BMStartUpScript disable of a phase-relevant ref is the world\'s, no
   assert.equal(peer.inbox.events.filter((e) => e.name === 'ObjectEnabled' && (e.value as { enabled: boolean }).enabled === true).length, 0,
     'the peer is not corrected back to enabled');
 });
+
+// s720 (sweep of 1d545cd5): a relogging character's fresh browser runs BMStartUpScript at its new
+// game, before its journal is restored, so "Saenus Lusius"->Disable reached the server from A and
+// became A's fact over the enable A's own return to Fort Frostmoth had made. A human's run of a
+// world new-game script is now nothing: not a fact, not a shared row.
+test('a human\'s run of a world new-game script is neither the character\'s fact nor the world\'s row', async (t) => {
+  const tables = join(tmpDataDir(), 'phase-tables');
+  mkdirSync(tables, { recursive: true });
+  writeFileSync(join(tables, 'phase-refs.json'), JSON.stringify({ 'fort frostmoth, general quarters': { 'c:23705:1': { id: 'saenus lusius' } } }));
+  const prev = process.env.OMW_PHASE_TABLES;
+  process.env.OMW_PHASE_TABLES = tables;
+  const server = await startServer({
+    requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PEER_PASS } } as never,
+  });
+  if (prev === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = prev;
+  t.after(() => server.close());
+  const CELL = 'fort frostmoth, general quarters', KEY = 'c:23705:1';
+  const SAENUS = { __refnum: { index: 23705, contentFile: 1 } };
+
+  const ann = await TestClient.connect(server.port);
+  t.after(() => ann.close());
+  await ann.joinAsNew('Ann');
+  ann.sendCellChange(CELL, 0, 0, 0);
+  await ann.waitEvent('PlayerCellChange');
+  const charId = server.roster.inWorld().find((p) => p.name === 'Ann')!.charId!;
+
+  // Ann's own quest script reveals Saenus: her fact.
+  ann.sendEvent('ObjectEnabled', { ref: SAENUS, cellKey: CELL, enabled: true, script: 'cariusgoneScript' });
+  await ann.waitUntil(() => server.world.viewerFacts?.(charId, CELL)?.[KEY] !== undefined, 'Ann\'s enable became her fact');
+  const fact = JSON.stringify(server.world.viewerFacts?.(charId, CELL)?.[KEY]);
+
+  // Her next session's BMStartUpScript, run before the journal came back, hides him again.
+  ann.sendEvent('ObjectEnabled', { ref: SAENUS, cellKey: CELL, enabled: false, script: 'BMStartUpScript' });
+  ann.sendEvent('ChatSend', { text: 'fence-720' });
+  await ann.waitEvent('ChatMessage', (v) => (v as { text?: string }).text === 'fence-720');
+  await settle();
+  assert.equal(JSON.stringify(server.world.viewerFacts?.(charId, CELL)?.[KEY]), fact, 'Ann\'s fact is unchanged');
+  assert.equal((await server.world.staffRefState(CELL, KEY)).enabled, undefined, 'and the shared doc holds no row from it');
+});
