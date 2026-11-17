@@ -434,8 +434,23 @@ namespace MWGui
     {
         if (mNameDialog)
         {
-            mPlayerName = mNameDialog->getTextInput();
-            MWBase::Environment::get().getMechanicsManager()->setPlayerName(mPlayerName);
+            // OT3-682 (MP): NEVER AN EMPTY NAME. The OK button refuses an empty field
+            // (TextInputDialog::onOkClicked), but the QA auto-chargen in onFrame calls this
+            // directly, and a relog booted with ?start= (every harness relog) restored onto the
+            // prison ship meets Jiub's own name window again: CharGenNameNPC runs on that fresh
+            // engine, and since OT3-682 his line ends on a silent page, so EnableNameMenu opened
+            // the window with this engine's empty mPlayerName and the auto-chargen wrote "" over
+            // the name the restore had just put on the record (s183: the relog came back nameless,
+            // and the next PlayerAppearance was frozen back to the stored name). An empty field
+            // keeps the name the record already has.
+            const std::string typed = mNameDialog->getTextInput();
+            if (!typed.empty())
+            {
+                mPlayerName = typed;
+                MWBase::Environment::get().getMechanicsManager()->setPlayerName(mPlayerName);
+            }
+            else
+                mPlayerName = MWBase::Environment::get().getWorld()->getPlayerPtr().get<ESM::NPC>()->mBase->mName;
             MWBase::Environment::get().getWindowManager()->removeDialog(std::move(mNameDialog));
         }
 
