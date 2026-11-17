@@ -1002,9 +1002,14 @@ end
 -- appears was dragged back to the spawn for the rest of the window, twice in a row (s110
 -- measured it as a snap that never stuck). The engine's late placement never presses a key;
 -- the player does. Any control input, or a scripted snap, ends the hold on the spot.
+-- The hold is mirrored as restoreHold ('1' while it re-asserts, '0' once it lapsed or was
+-- released): a scripted move inside the window (a quest's PositionCell on the player in the
+-- first seconds after a login) is undone by it, so the harness waits it out before moving a
+-- character it just logged back in (s484 after its relog, sweep of 2026-11-17).
 local function releaseRestoreHold(why)
     if restoreTarget then
         restoreTarget = nil
+        mp.set('restoreHold', '0')
         print('[mp] restore hold released: ' .. tostring(why))
     end
 end
@@ -1018,6 +1023,7 @@ local function restorePositionTick(now)
             print('[mp] restore position never took hold')
         end
         restoreTarget = nil
+        mp.set('restoreHold', '0')
         return
     end
     if dist3(player.position, restoreTarget) > RESTORE_EPSILON then teleportPlayerTo(restoreTarget) end
@@ -1187,6 +1193,7 @@ local function restoreTick()
             x = record.position.x, y = record.position.y, z = record.position.z,
             deadline = core.getRealTime() + RESTORE_HOLD_SECONDS,
         }
+        mp.set('restoreHold', '1')
     end
     end)
     run('standing', function()

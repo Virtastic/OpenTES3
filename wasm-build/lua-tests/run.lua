@@ -16567,6 +16567,20 @@ do
       and html:find("'hud-net-toggle'", 1, true) ~= nil)
 end
 
+-- ====================================== OT3-511: the restore hold is mirrored (s484)
+print('global.lua -- the restore position hold says when it is on and off')
+do
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local arm = g:find("deadline = core.getRealTime() + RESTORE_HOLD_SECONDS,\n        }\n        mp.set('restoreHold', '1')", 1, true)
+  check('arming the hold mirrors restoreHold=1', arm ~= nil)
+  local rel = g:find('local function releaseRestoreHold(why)', 1, true)
+  check('a release mirrors restoreHold=0',
+    rel ~= nil and g:find("restoreTarget = nil\n        mp.set('restoreHold', '0')\n        print('[mp] restore hold released: '", rel, true) ~= nil)
+  local tick = g:find('local function restorePositionTick(now)', 1, true)
+  check('the lapse at the deadline mirrors restoreHold=0',
+    tick ~= nil and g:find("restoreTarget = nil\n        mp.set('restoreHold', '0')\n        return", tick, true) ~= nil)
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

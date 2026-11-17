@@ -75,9 +75,24 @@ export async function converse(ctx, c, npc, steps, { side = 0, keepOpen = false 
  *  `Player->PositionCell x y z 0 "<interior>"`, or `Player->Position x y z 0` for an exterior
  *  (the player is moved to the exterior cell at those coordinates). Waits for `cellRe`. */
 export async function scriptMove(ctx, c, viaRec, line, cellRe, what) {
-  await c.cmd(`mwscript:${viaRec}:${line}`);
-  await c.waitFor(`${cellRe}.test(String(window.omw.state.cell||""))`, 60_000, `${c.name}: ${what} (mwscript: ${line}; console: ${c.logMatches(/mpTestRunScript/).slice(-2).join(' | ')})`);
-  await ctx.sleep(3_000);
+  // OT3-511 (s484, sweep of 2026-11-17): after a relog the client re-asserts the logged-out spot
+  // for 8 s (global.lua restorePositionTick), and a PositionCell inside that window was undone
+  // 0.4 s later: B "arrived" in Maelkashishi and was back in Ald-ruhn, Temple before Bulfim
+  // could be seen. Wait the hold out first (restoreHold '1' while it re-asserts; an engine
+  // without the mirror reads "" and falls through to the bounce check below).
+  await c.waitFor('String(window.omw.state.restoreHold||"") !== "1"', 20_000, `${c.name}: the restore hold never lapsed`)
+    .catch(() => ctx.log(`  (${c.name}: the restore hold still reads on after 20 s; moving anyway)`));
+  const here = `${cellRe}.test(String(window.omw.state.cell||""))`;
+  for (let attempt = 1; ; attempt++) {
+    await c.cmd(`mwscript:${viaRec}:${line}`);
+    await c.waitFor(here, 60_000, `${c.name}: ${what} (mwscript: ${line}; console: ${c.logMatches(/mpTestRunScript/).slice(-2).join(' | ')})`);
+    await ctx.sleep(3_000);
+    if (await c.eval(here)) return;
+    const now = await c.eval('String(window.omw.state.cell||"")');
+    assert.ok(attempt < 3, `${c.name}: ${what} did not stick: moved, then back in "${now}" (${attempt} tries; restoreHold=${await c.eval('String(window.omw.state.restoreHold||"")')})`);
+    ctx.log(`  (${c.name}: ${what}: the move was undone (now in "${now}"); waiting 9 s and moving again)`);
+    await ctx.sleep(9_000);
+  }
 }
 
 /** Give `n` of `item` one by one (give: hook) and log it as a seam: where the player would have
