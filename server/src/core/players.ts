@@ -118,6 +118,11 @@ export interface Player {
   // Wall-clock of the peer's newest avatar-bars report for this player; while fresh the
   // client's own PlayerStatsDynamic assertion is ignored (Phase 4A one-writer rule).
   peerStatsAt?: number;
+  // OT3-766: the CLIENT ruled this player's bars (their cell is not the reporting peer's): the
+  // peer's body stood frozen meanwhile. Set at the holder mismatch, cleared once the body has been
+  // reseeded from the record (`reseed`: what was sent and when) and reports it back.
+  barsClientRuled?: boolean;
+  barsReseed?: { at: number; hp: number; b: number };
   // When this player's last PlayerDeath was refused (peer says alive): a second refusal stands
   // the client back up instead of leaving it a corpse (playerstate.ts PlayerDeath).
   deathRefusedAt?: number;

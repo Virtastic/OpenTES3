@@ -934,6 +934,38 @@ test("a peer report for an avatar in a cell the peer does not hold never reaches
   assert.ok(seen, 'the client simulates this cell, so its bars rule');
 });
 
+// OT3-766 (live, 1d545cd5): a NEW CHARACTER came out of chargen short of health. The body was
+// seeded at join, the chargen rooms are client-ruled, chargen raised the maxima (bases only reach
+// the body mid-session) and the client finished at full; back in a held cell, the frozen body's
+// first report (old current, new maximum) became the player's. It must be reseeded instead.
+test('back in a held cell after a client-ruled stretch, the frozen body is reseeded from the record, not believed', async (t) => {
+  const { peer, a } = await world(t);
+  let seq = 0;
+  a.sendInput({ move: 1 }, ++seq);
+  const timer = setInterval(() => a.sendInput({ move: 1 }, ++seq), 100);
+  t.after(() => clearInterval(timer));
+  let body = { hp: { c: 35, b: 100 }, mp: { c: 50, b: 50 }, ft: { c: 80, b: 100 } }; // join-time current, chargen's maximum
+  const reporter = setInterval(() => peer.sendEvent('AvatarStatsBatch', { entries: [{ id: a.playerId, ...body }] }), 100);
+  t.after(() => clearInterval(reporter));
+  a.sendCellChange('seyda neen, census and excise office', 0, 0, 0); // chargen: never held
+  await new Promise((r) => setTimeout(r, 400));
+  a.sendEvent('PlayerStatsDynamic', { hp: { c: 100, b: 100 }, mp: { c: 50, b: 50 }, ft: { c: 100, b: 100 } }); // chargen done: full
+  await new Promise((r) => setTimeout(r, 300));
+  peer.inbox.events.length = 0;
+  a.inbox.events.length = 0;
+  a.sendCellChange('0,0', 0, 0, 0); // out into the held world
+  const seed = await peer.waitEvent('AvatarState', (v) => (v as { id?: number; handover?: boolean })?.id === a.playerId
+    && (v as { handover?: boolean }).handover === true, 3000);
+  const seededHp = (seed.value as { stats?: { dynamic?: { hp?: { c?: number } } } }).stats?.dynamic?.hp?.c;
+  assert.equal(seededHp, 100, 'the body is reseeded with the record\'s full health');
+  await new Promise((r) => setTimeout(r, 500));
+  const short = a.inbox.events.filter((e) => e.name === 'SelfStats' && (e.value as { hp?: { c?: number } }).hp?.c === 35);
+  assert.equal(short.length, 0, 'the frozen body\'s 35/100 never reached the owner');
+  body = { hp: { c: 100, b: 100 }, mp: { c: 50, b: 50 }, ft: { c: 100, b: 100 } }; // the seed applied
+  const full = await a.waitEvent('SelfStats', (v) => (v as { hp?: { c?: number } })?.hp?.c === 100, 3000);
+  assert.ok(full, 'once the body says the seeded bars, the peer rules again');
+});
+
 // OT3-300: a cure the owner's engine did WITHOUT a relayed effect (a shrine, a temple's cure or
 // restore bought in dialogue, a quest script) reaches the avatar as an explicit AvatarRestore.
 test('a fall of <attr>_damage reaches the peer as an explicit reduction; a rise does not', async (t) => {

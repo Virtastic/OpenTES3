@@ -1905,7 +1905,35 @@ export function handleAvatarStatsBatch(ctx: StateCtx, sender: Player, value: LVa
     // A death there is the same frozen body, so it is not taken either.
     if (ctx.holderOf && (p.cellKey === undefined || ctx.holderOf(p.cellKey) !== sender.id)) {
       p.peerStatsAt = undefined;
+      p.barsClientRuled = true;
       continue;
+    }
+    // OT3-766: BACK UNDER THE PEER, THE FROZEN BODY IS NOT THE TRUTH. While the cell was the
+    // client's, the client's bars ruled and went into the record; the peer's body stood at what it
+    // last had. A NEW CHARACTER is the plain case (live, 1d545cd5): the body is seeded from the
+    // record at join, the chargen rooms are never held, chargen raises the maxima (the body only
+    // takes bases mid-session) and the client finishes at full; stepping out into Seyda Neen, the
+    // body's first report -- the join-time current under the new maximum -- was taken as the
+    // player's, and they started the game short of health and magicka. So the first report after
+    // a client-ruled stretch reseeds the body from the record instead (a handover doc: its bars,
+    // avatars.lua `reseed`), and reports are not taken until the body says the seeded health
+    // (within a point) or 5 s have passed (a hit landing that soon is a report like any other).
+    if (p.barsClientRuled === true && !p.barsReseed) {
+      const doc = ctx.store.getCached(p.charId);
+      const seeded = doc?.stats?.dynamic?.hp;
+      if (doc && seeded && seeded.c > 0) {
+        sender.peer.sendEvent('AvatarState', { ...(avatarStateBody(p.id, doc, p.bounty, JOIN_SEED, p) as Record<string, JsLike>), handover: true });
+        p.barsReseed = { at: now, hp: seeded.c, b: seeded.b };
+        log('info', 'simpeer.avatar_bars_reseeded', { id: p.id, hp: Math.round(seeded.c), max: Math.round(seeded.b), body: `${Math.round(hp.c)}/${Math.round(hp.b)}` });
+        continue;
+      }
+      p.barsClientRuled = false;
+    }
+    if (p.barsReseed) {
+      const r = p.barsReseed;
+      if (now - r.at < 5_000 && !(Math.abs(hp.c - r.hp) <= 1 && Math.abs(hp.b - r.b) <= 1)) continue;
+      p.barsReseed = undefined;
+      p.barsClientRuled = false;
     }
     p.statsDropLogged = false;
     p.peerStatsAt = now;

@@ -15,6 +15,7 @@
 // RETAIL DATA REQUIRED: the chargen classes, races and signs are Morrowind.esm's.
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,7 +23,20 @@ import { fileURLToPath } from 'node:url';
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 export const windowSize = '1280,720'; // the race window alone is 640x433
 export const bootTimeoutMs = 420_000;
+// OT3-766: the server's own sim peer, as production runs: the short-health bug lives in the hand-off
+// from the client-ruled chargen rooms to the peer-ruled world, which a peerless run never reaches.
+export const managedPeer = true;
 const NAME = 'Vivia';
+// OT3-766: one character's stored bars (players.db, read-only, as s138 reads it).
+function recordOf(ctx, charId) {
+  try {
+    const db = new DatabaseSync(join(ctx.serverDataDir, 'players.db'), { readOnly: true });
+    const row = db.prepare('SELECT doc FROM players WHERE key = ?').get(charId);
+    db.close();
+    const d = row ? JSON.parse(row.doc) : null;
+    return d?.stats?.dynamic ?? null;
+  } catch (e) { ctx.log(`(players.db: ${e.message})`); return null; }
+}
 const ESC = { key: 'Escape', code: 'Escape', keyCode: 27, text: '' };
 const ENTER = { key: 'Enter', code: 'Enter', keyCode: 13, text: '\r' };
 
@@ -130,6 +144,11 @@ export default async function run(ctx) {
   const log = ctx.serverLogTail(2000);
   ctx.log(`server saw chargen end: ${/chargen/i.test(log)}`);
   assert.ok(!/state\.appearance_frozen/.test(log), 'choices made IN creation were put back as if creation were over');
+  // OT3-766: A NEW CHARACTER STARTS AT FULL HEALTH (vanilla). The record ChargenComplete left:
+  // health at its new maximum (magicka is only logged: below a raised maximum is vanilla until rest).
+  const rec0 = recordOf(ctx, charId);
+  ctx.log(`the record after chargen: hp ${JSON.stringify(rec0?.hp)} mp ${JSON.stringify(rec0?.mp)}`);
+  assert.ok(rec0?.hp && rec0.hp.b > 0 && rec0.hp.c >= rec0.hp.b - 1, `the new character's record is short of health after chargen (${JSON.stringify(rec0?.hp)})`);
 
   // RELOG: the same character, out of chargen.
   a.close();
@@ -170,6 +189,17 @@ export default async function run(ctx) {
     for (const m of ['ChargenName', 'ChargenRace', 'ChargenClass', 'ChargenClassPick', 'ChargenBirth'])
       assert.ok(!modes.has(m), `${m} came up on the ship after the relog: the finished character is replaying the opening`);
   } else ctx.log(`relog restored to "${cellBack}", not the ship: the OT3-724 check needs the ship`);
+  // OT3-766 (live, 1d545cd5): out into the world the PEER holds, the body there rules the bars;
+  // it was seeded at join and stood frozen through the client-ruled chargen rooms, and its first
+  // report (the join-time current under chargen's maximum) became the player's. Seyda Neen is
+  // where a new character steps out: health must still be full there, by the peer's own report.
+  await a2.cmd('snapto:-11000,-71000,400');
+  await a2.waitFor('String(window.omw.state.cell||"") === "-2,-9"', 60_000, 'the new character stands in Seyda Neen');
+  await a2.waitFor('/^[0-9.]+\\/[0-9.]+$/.test(String(window.omw.state.selfStats||""))', 60_000, "the peer reports the new character's bars");
+  await ctx.sleep(3_000); // past the reseed of the body (playerstate.ts barsReseed) and a report or two
+  const [hpC, hpB] = String(await a2.eval('window.omw.state.selfStats')).split('/').map(Number);
+  ctx.log(`in Seyda Neen after the relog: peer bars ${hpC}/${hpB}, magicka ${await a2.eval('String(window.omw.state.selfMagicka||"")')}`);
+  assert.ok(hpB > 0 && hpC >= hpB - 1, `the new character is short of health in the world after chargen and a relog (peer bars ${hpC}/${hpB})`);
   assert.deepEqual(a2.luaErrors(), [], 'no Lua error along the way');
   ctx.log('ok: a real new character was named, given a race, class and sign, and came back as themselves');
 }
