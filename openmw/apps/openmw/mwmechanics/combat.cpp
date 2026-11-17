@@ -319,7 +319,13 @@ namespace MWMechanics
         {
             // Non-enchanted arrows shot at enemies have a chance to turn up in their inventory
             // MP #313: a puppet's inventory is the owner's; the local roll would give it a phantom arrow
-            if (victim != getPlayer() && !appliedEnchantment && !MWMP::isPuppet(victim.getCellRef().getRefNum()))
+            // OT3-328: and on the sim peer the avatar IS a player: vanilla never stores a projectile in
+            // the player (victim != getPlayer()), so neither does the avatar. Stored, the arrow sat on
+            // the body as a stack the player's record lacks: the server credited nothing (OT3-322),
+            // the next AvatarState took it off again, and until then that ammo's item states were
+            // skipped as a layout mismatch.
+            if (victim != getPlayer() && !appliedEnchantment && !MWMP::isPuppet(victim.getCellRef().getRefNum())
+                && !MWMP::isAvatar(victim.getCellRef().getRefNum()))
             {
                 static const float fProjectileThrownStoreChance
                     = gmst.find("fProjectileThrownStoreChance")->mValue.getFloat();

@@ -7985,6 +7985,20 @@ do
   check('flushScriptItemOps marks its ops', (ob:match('function objects%.flushScriptItemOps%(now%)(.-)\nend') or '')
     :find("math.abs(delta), nil, true)", 1, true) ~= nil)
 end
+-- OT3-328: vanilla never stores a projectile in the player it hit; on the sim peer the avatar is
+-- that player, so its body gets none either (and the record never has to take one back off).
+print('combat.cpp -- an arrow that hits an avatar is not stored in it (OT3-328)')
+do
+  local cb = io.open('./openmw/apps/openmw/mwmechanics/combat.cpp'):read('*a')
+  local fn = cb:match('void projectileHit%(.-\n    }\n') or ''
+  local cond = fn:match('if %((victim != getPlayer%(%) && !appliedEnchantment.-)%)\n%s*{') or ''
+  check('projectileHit found', fn ~= '' and cond ~= '')
+  check('the store roll skips an avatar victim, as it skips the player and a puppet',
+    cond:find('!MWMP::isAvatar(victim.getCellRef().getRefNum())', 1, true) ~= nil
+    and cond:find('!MWMP::isPuppet(victim.getCellRef().getRefNum())', 1, true) ~= nil, cond)
+  check('...and the roll it guards is the projectile store',
+    (fn:sub((fn:find(cond, 1, true) or #fn))):find('getContainerStore(victim).add(projectile, 1)', 1, true) ~= nil)
+end
 -- OT3-75: script placements are placements, not player drops.
 print('objects.lua -- PlaceItem is reported as a placement (OT3-75)')
 do
