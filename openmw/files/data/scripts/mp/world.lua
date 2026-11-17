@@ -751,6 +751,7 @@ handlers.MP_WeatherOverrides = function(data)
     end
     for region, current in pairs(weather) do
         if type(region) == 'string' and type(current) == 'number' then
+            current = math.floor(current + 0.5) -- a whole weather index (it came as a float)
             local low = string.lower(region)
             local prev = personalWeather[low]
             nextWeather[low] = (prev and prev.current == current) and prev or { current = current, shared = lastShared[low] }
@@ -923,7 +924,10 @@ local function mirror()
     mp.set('modRegionApplied', tostring(modRegionApplied))
     local po = {}
     for k in pairs(personalChances) do po[#po + 1] = 'm:' .. k end
-    for k, w in pairs(personalWeather) do po[#po + 1] = 'w:' .. k .. '=' .. tostring(w.current) end
+    -- %.0f, not tostring: a weather index that came over the network is a float on this Lua
+    -- (tostring(6.0) == "6.0"), one the engine noted is an integer ("6"), and the set read
+    -- "w:mournhold region=6.0" after a relog (s719/s717, sweep of 1d545cd5).
+    for k, w in pairs(personalWeather) do po[#po + 1] = 'w:' .. k .. '=' .. string.format('%.0f', w.current) end
     table.sort(po)
     mp.set('weatherOverrides', table.concat(po, ','))
     mp.set('weatherOverridesApplied', tostring(weatherOverrideCount))

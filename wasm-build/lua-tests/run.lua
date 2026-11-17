@@ -8098,6 +8098,16 @@ do
     check('a new shared roll ends a ChangeWeather override', changed[#changed] == 'Mournhold Region=cloudy')
     w.handlers.MP_WeatherOverrides({ modRegions = {}, weather = { ['Mournhold Region'] = 6 } })
     check('an override set from the server is applied', changed[#changed] == 'Mournhold Region=ash')
+    -- s719/s717 (sweep of 1d545cd5): the index came over the network as a float and the page
+    -- read "w:mournhold region=6.0" after the relog. A whole index, and the mirror says "=6".
+    w.handlers.MP_WeatherOverrides({ modRegions = {}, weather = { ['Mournhold Region'] = 6.2 } })
+    check('a server override index is made whole', changed[#changed] == 'Mournhold Region=ash')
+    w.tick(1000)
+    check('the page mirror names the override as a whole index', env.calls.testSet.weatherOverrides == 'w:mournhold region=6',
+      tostring(env.calls.testSet.weatherOverrides))
+    local src = io.open('./openmw/files/data/scripts/mp/world.lua'):read('*a')
+    check('the mirror formats the index with %.0f (tostring(6.0) is "6.0" on the engine\'s Lua)',
+      src:find("'w:' .. k .. '=' .. string.format('%.0f', w.current)", 1, true) ~= nil)
   end
   -- The peer: its copy of a client script's ChangeWeather goes back to the shared weather.
   local okp, wp, envp, changedp = load(true)
