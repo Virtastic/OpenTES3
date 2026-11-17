@@ -63,7 +63,13 @@ export interface TradeDeps {
   /** OT3-505: the stolen marks (doc.stolen) move with the items. Absent = none. */
   stolenOf?(charId: string): StolenEntry[] | undefined;
   setStolen?(charId: string, list: StolenEntry[]): void;
+  /** OT3-650 (mail escrow): the doc writes `fn` makes and `rows` (the letter) in ONE players.db
+   *  transaction (PlayerStore.batchWith); throws when nothing landed. Absent = fn() then rows(). */
+  commitWith?(fn: () => void, rows: () => void): void;
 }
+
+/** OT3-650: what a letter carries out of a pack: the items, their per-stack states and stolen marks. */
+export interface EscrowLoad { items: Item[]; states?: States; stolen?: StolenEntry[] }
 
 export interface LedgerEntry {
   id: number; ts: number;
@@ -305,6 +311,109 @@ export class Trades {
     return 'ok';
   }
 
+  /** OT3-650 MAIL: `items` leave p's pack INTO A LETTER, the trade's one-sided twin with the
+   *  same checks (containment, the pack less what an open trade holds, bound/quest items). The
+   *  doc and the letter (`rows`, which returns the letter's id) are ONE players.db commit
+   *  (commitWith): a crash leaves the items in the pack or in the letter. The ledger row, the
+   *  departure (redeclare check) and the client's TradeApply follow the commit. The letter gets
+   *  the stacks' states and stolen marks with the items (`load`). `to`: the recipient's charId,
+   *  for the binding check. */
+  escrowOut(p: Player, items: Item[], to: string, reason: string, rows: (load: EscrowLoad) => number):
+  { ok: true; id: number; load: EscrowLoad } | { ok: false; why: string } {
+    const want = mergeItems(items);
+    if (want.length === 0) return { ok: false, why: 'empty' };
+    if (this.d.contained?.(p)) {
+      log('warn', 'contain.trade_refused', { player: p.name, account: p.accountKey, via: 'mail' });
+      return { ok: false, why: 'contained' };
+    }
+    const bound = want.find((i) => this.d.binding && !this.d.binding.mayTrade(p.charId, to, i.id));
+    if (bound) return { ok: false, why: `bound:${bound.id}` };
+    this.d.foldPending?.(p);
+    const inv = this.d.inventoryOf(p.charId);
+    const short = shortOf(want.map((i) => ({ id: i.id, n: i.n + this.lockedFor(p, i.id) })), inv);
+    if (short) return { ok: false, why: `not_held:${short}` };
+    const prev = this.snapshot(p.charId);
+    const states = cloneStates(prev.states);
+    const carried: States = {};
+    moveStates(states, carried, want);
+    const st = moveStolen(prev.stolen ?? [], [], want);
+    const load: EscrowLoad = { items: want,
+      ...(Object.values(carried).some((b) => b.some(stateful)) ? { states: carried } : {}),
+      ...(st.to.length ? { stolen: st.to } : {}) };
+    let id = 0;
+    const ok = this.commitEscrow(p.charId, prev, { inv: sub(prev.inv, want), states, stolen: st.changed ? st.from : undefined },
+      () => { id = rows(load); });
+    if (!ok) return { ok: false, why: 'failed' };
+    this.d.ledger({ id: 0, ts: this.d.now(), reason: `mail: send ${id}`,
+      a: { char: p.charId, name: p.name, gave: want }, b: { char: `mail:${id}`, name: reason, gave: [] } });
+    for (const i of want) departures.depart(p, i.id, i.n);
+    for (const i of want) this.d.binding?.handedOver(p.charId, to, i.id);
+    p.tradeHoldUntil = this.d.now() + HOLD_MS;
+    this.d.send(p, 'TradeApply', { id: 0, remove: want, add: [], ...(st.changed ? { stolen: st.from } : {}) });
+    log('info', 'mail.escrowed', { player: p.name, mail: id, items: want });
+    return { ok: true, id, load };
+  }
+
+  /** OT3-650 MAIL: a letter's escrow INTO p's pack. The doc and `rows` (which empties the
+   *  letter, and throws when it is already empty) are ONE commit, so a second collect -- another
+   *  tab, a replay -- rolls back with nothing credited. What lands is the server's (the client's
+   *  acquisition report of it is absorbed, OT3-673), and its client is told by TradeApply. */
+  escrowIn(p: Player, load: EscrowLoad, mailId: number, fromName: string, rows: () => void): boolean {
+    const give = mergeItems(load.items);
+    const prev = this.snapshot(p.charId);
+    const states = cloneStates(prev.states);
+    moveStates(cloneStates(load.states), states, give);
+    const st = moveStolen(load.stolen ?? [], prev.stolen ?? [], give);
+    const ok = this.commitEscrow(p.charId, prev, { inv: add(prev.inv, give), states, stolen: st.changed ? st.to : undefined }, rows);
+    if (!ok) return false;
+    this.d.ledger({ id: 0, ts: this.d.now(), reason: `mail: collect ${mailId}`,
+      a: { char: `mail:${mailId}`, name: fromName, gave: give }, b: { char: p.charId, name: p.name, gave: [] } });
+    const sc = (p.serverCredited ??= new Map());
+    for (const i of give) {
+      sc.set(i.id, (sc.get(i.id) ?? 0) + i.n);
+      itemSources.credit(p, 'trade', i.id, i.n);
+      departures.arrive(p, i.id, i.n);
+    }
+    countTrade([give]);
+    const out: States = {};
+    for (const i of give) {
+      const b = bucketOf(states, i.id);
+      if (b?.some(stateful)) out[i.id] = b;
+    }
+    p.tradeHoldUntil = this.d.now() + HOLD_MS;
+    this.d.send(p, 'TradeApply', { id: 0, remove: [], add: give, ...(Object.keys(out).length ? { states: out } : {}),
+      ...(st.changed ? { stolen: st.to } : {}) });
+    log('info', 'mail.collected', { player: p.name, mail: mailId, items: give });
+    return true;
+  }
+
+  private snapshot(charId: string): { inv: Item[]; states: States; stolen?: StolenEntry[] } {
+    const stolen = this.d.stolenOf?.(charId);
+    return { inv: this.d.inventoryOf(charId).map((i) => ({ ...i })), states: cloneStates(this.d.statesOf?.(charId)),
+      ...(stolen ? { stolen: stolen.map((e) => ({ ...e })) } : {}) };
+  }
+
+  /** The doc change and the letter in one commit. On a failure the doc is put back as it was
+   *  (in memory, and written: what is on disk already is that), and false is returned. */
+  private commitEscrow(charId: string, prev: { inv: Item[]; states: States; stolen?: StolenEntry[] },
+    next: { inv: Item[]; states: States; stolen?: StolenEntry[] }, rows: () => void): boolean {
+    const write = (v: { inv: Item[]; states: States; stolen?: StolenEntry[] }) => (): void => {
+      this.d.setInventory(charId, v.inv);
+      this.d.setStates?.(charId, v.states);
+      if (v.stolen) this.d.setStolen?.(charId, v.stolen);
+    };
+    try {
+      if (this.d.commitWith) this.d.commitWith(write(next), rows);
+      else { write(next)(); rows(); }
+      return true;
+    } catch (err) {
+      const back = write({ ...prev, stolen: next.stolen ? (prev.stolen ?? []) : undefined });
+      if (this.d.atomically) this.d.atomically(back); else back();
+      log('warn', 'mail.commit_failed', { char: charId, error: String(err) });
+      return false;
+    }
+  }
+
   /** The client applied a TradeApply. `short`: what it was told to remove and did not hold. */
   private applied(p: Player, short: LValue | undefined): void {
     if (p.tradeHoldUntil === undefined) return;
@@ -362,6 +471,17 @@ export function parseOffer(payload: string): Item[] | undefined {
     const id = (e as Item)?.id, n = (e as Item)?.n;
     if (typeof id !== 'string' || id === '' || id.length > 64 || !Number.isInteger(n) || n < 1) return undefined;
     sum.set(id.toLowerCase(), (sum.get(id.toLowerCase()) ?? 0) + n);
+  }
+  return [...sum].map(([id, n]) => ({ id, n }));
+}
+
+/** Lower-cased ids, positive integer counts, one line per id. */
+function mergeItems(items: readonly Item[]): Item[] {
+  const sum = new Map<string, number>();
+  for (const i of items) {
+    const n = Math.trunc(i.n);
+    if (typeof i.id !== 'string' || i.id === '' || !(n > 0)) continue;
+    sum.set(i.id.toLowerCase(), (sum.get(i.id.toLowerCase()) ?? 0) + n);
   }
   return [...sum].map(([id, n]) => ({ id, n }));
 }

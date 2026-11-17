@@ -150,11 +150,19 @@ export class Departures {
     const fresh = new Departures();
     const items = (v: unknown): { id: string; n: number }[] => (Array.isArray(v) ? v : [])
       .filter((i): i is { id: string; n: number } => typeof i?.id === 'string' && i.id !== '' && Number.isInteger(i?.n) && i.n > 0);
-    const char = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' && !v.startsWith('server:') ? v : undefined);
+    const char = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' && !v.startsWith('server:') && !v.startsWith('mail:') ? v : undefined);
     for (const e of rows) {
       if (!e || !Number.isFinite(e.ts) || now - e.ts > DEPARTURE_MS || e.ts > now + 60_000) continue;
       const trade = e.id > 0 && e.reason === undefined;
-      const charge = e.id === 0 && typeof e.reason === 'string' && e.reason.startsWith('charge: ');
+      // OT3-650: a letter's send is a charge (the sender's pack lost it); its collect is an
+      // arrival for the recipient (core/trade.ts escrowOut/escrowIn).
+      const mailIn = e.id === 0 && typeof e.reason === 'string' && e.reason.startsWith('mail: collect ');
+      if (mailIn) {
+        const to = char(e.b?.char);
+        if (to) for (const i of items(e.a?.gave)) fresh.arriveChar(to, i.id, i.n);
+        continue;
+      }
+      const charge = e.id === 0 && typeof e.reason === 'string' && (e.reason.startsWith('charge: ') || e.reason.startsWith('mail: send '));
       if (!trade && !charge) continue; // a staff restoration, a helper reward, quest loot: no pack lost anything
       const a = char(e.a?.char), b = char(e.b?.char);
       for (const [from, gave, to] of [[a, items(e.a?.gave), b], [b, items(e.b?.gave), a]] as const) {

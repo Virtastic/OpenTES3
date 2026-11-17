@@ -62,6 +62,8 @@ import { PvpConsent } from './core/pvp-consent';
 import { BusyFlags } from './core/busy';
 import { Downed, discardDownedFile } from './core/downed';
 import { Stuck } from './core/stuck';
+import { Mail } from './core/mail'; // OT3-650
+import { MailStore } from './persist/mailstore';
 import { respawnDowned, nearestShrine } from './plugins/builtin/respawn';
 import { Titles } from './core/titles';
 import { HelperRewards } from './core/helperrewards';
@@ -1768,6 +1770,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     setStates: (charId, states) => playerStore.update(charId, (doc) => {
       if (Object.keys(states).length) doc.itemStates = states; else delete doc.itemStates;
     }, 'now'),
+    commitWith: (fn, rows) => playerStore.batchWith(fn, () => rows()), // OT3-650 mail escrow
     stolenOf: (charId) => playerStore.getCached(charId)?.stolen, // OT3-505
     setStolen: (charId, list) => playerStore.update(charId, (doc) => {
       if (list.length) doc.stolen = list; else delete doc.stolen;
@@ -1789,6 +1792,25 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     busy: (id) => busy.isBusy(id),
   });
   world.tradeLock = (p, id) => trades.lockedFor(p, id);
+
+  // OT3-650: mail with attachments held in escrow (core/mail.ts); the letters live in players.db.
+  const mailStore = new MailStore(playerStore.database);
+  const mail = new Mail(config.mail ?? { enabled: false, mailboxCap: 50, expiryMs: 30 * 86_400_000, sendsPerHour: 20, maxBodyChars: 1000 }, {
+    store: mailStore,
+    trades,
+    db: playerStore.database,
+    characterByName: (name) => accounts.characterByName(name),
+    onlineChar: (charId) => { const p = roster.activeForChar(charId); return p?.inWorld ? p : undefined; },
+    refuses: (from, to) => socialStore.blockedEitherWay(from, to) || socialStore.isMuted(to, from),
+    send: (p, event, body) => p.peer.sendEvent(event, body as JsLike),
+    now: () => Date.now(),
+    downed: (id) => downed?.isDowned(id) ?? false,
+    inCombat: (id) => busy.inCombat(id),
+  });
+  const mailTick = setInterval(() => {
+    try { mail.sweep(); } catch (err) { log('warn', 'mail.sweep_failed', { error: String(err) }); }
+  }, 60_000);
+  mailTick.unref?.();
 
   // OT3-647: the player's own /stuck (core/stuck.ts): a held-still channel, then the staff /send
   // move to a landing this character has already stood on.
@@ -1850,6 +1872,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     quests,
     social,
     trades,
+    mail, // OT3-650
     arrivals: new Arrivals(),
     pvpConsent,
     busy,
@@ -3661,6 +3684,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     markPlayed();
     // OT3-337: quest loot owed from a body while they were away, once their world has loaded.
     setTimeout(() => { if (p.inWorld) questLoot.settle(p.charId); }, 10_000).unref();
+    setTimeout(() => { if (p.inWorld) mail.onJoin(p); }, 8_000).unref(); // OT3-650: letters waiting
     try { socialStore.setPresence(p.accountKey, presenceWorld, p.name, p.cellKey, false, Date.now(), 'public', p.charId); }
     catch (err) { log('warn', 'presence.join_write_failed', { error: String(err) }); }
   };
@@ -4283,6 +4307,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       if (relayTimer) clearInterval(relayTimer); // OT3-503
       clearInterval(itemSourceTick);
       clearInterval(stuckTick);
+      clearInterval(mailTick); // OT3-650
       clearInterval(econTick);
       for (const u of econUnhooks) u();
       econStats.close();

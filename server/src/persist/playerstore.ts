@@ -11,6 +11,7 @@ import { unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { checkpoint, openDb, tx } from './sqlite';
+import { eraseCharMail } from './mailstore';
 import { metrics } from '../metrics';
 import { contentIndexMap, remapRefKey, sameContentList } from '../proto/ref';
 
@@ -92,6 +93,27 @@ const PLAYER_MIGRATIONS = [
       db.exec('CREATE TABLE player_rev (key TEXT PRIMARY KEY, rev INTEGER NOT NULL)');
       const moved = splitFactsSql(db);
       log('info', 'players.facts_split', { ...moved, ms: Date.now() - t0 });
+    },
+  },
+  {
+    // OT3-650: mail with attachments. The attachments are held HERE, in players.db, so taking
+    // them off the sender's doc (or onto the recipient's) and writing the letter is ONE
+    // transaction (PlayerStore.batchWith): a crash leaves the items in the pack or in the
+    // letter, never both and never neither. `escrow` is the held items as JSON ({items, states?,
+    // stolen?}), NULL once collected (or for a letter that never carried any). persist/mailstore.ts.
+    name: '006-mail',
+    up: (db: DatabaseSync) => {
+      db.exec(`CREATE TABLE mail (
+        id INTEGER PRIMARY KEY,
+        to_char TEXT NOT NULL, to_name TEXT NOT NULL,
+        from_char TEXT NOT NULL, from_name TEXT NOT NULL,
+        sent_at INTEGER NOT NULL, expires_at INTEGER,
+        subject TEXT NOT NULL, body TEXT NOT NULL,
+        escrow TEXT, returned INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL DEFAULT 0
+      )`);
+      db.exec('CREATE INDEX mail_to ON mail (to_char)');
+      db.exec('CREATE INDEX mail_from ON mail (from_char, sent_at)');
+      db.exec('CREATE INDEX mail_expiry ON mail (expires_at)');
     },
   },
 ];
@@ -789,6 +811,7 @@ export class PlayerStore {
       this.db.prepare('DELETE FROM player_facts WHERE key = ?').run(key); // OT3-278
       this.db.prepare('DELETE FROM player_rev WHERE key = ?').run(key);
       this.db.prepare('DELETE FROM snapshots WHERE key = ?').run(key); // OT3-184: erasure means the history too
+      eraseCharMail(this.db, key); // OT3-650
       this.db.prepare('INSERT OR REPLACE INTO erased (key, at) VALUES (?, ?)').run(key, Date.now());
     } catch (err) {
       log('warn', 'playerstore.erase_failed', { key, error: String(err) });
@@ -960,6 +983,48 @@ export class PlayerStore {
         this.commitKeys(keys);
       }
     }
+  }
+
+  /** OT3-650: batch() whose ONE players.db transaction also runs `rows` (another table of
+   *  players.db: the mail escrow). All or nothing: every doc fn wrote with 'now' and the rows
+   *  land together, or none of them does and this throws -- the docs are dirty again and the
+   *  caller must put back what fn changed in memory. A doc that cannot be written now (a
+   *  character in creation, erased, held by another layer) fails the whole call, so rows never
+   *  land without the doc they belong with. Not nestable inside batch(). */
+  batchWith<T>(fn: () => T, rows: (db: DatabaseSync) => void): T {
+    if (this.batching > 0) throw new Error('players.batchWith inside a batch');
+    this.batching++;
+    let out: T;
+    try {
+      out = fn();
+    } catch (err) {
+      this.batchKeys.clear(); // still dirty: the sweep writes whatever the caller puts back
+      throw err;
+    } finally {
+      this.batching--;
+    }
+    const keys = [...this.batchKeys];
+    this.batchKeys.clear();
+    const staged = this.stageKeys(keys);
+    if (staged.length !== keys.length) {
+      this.unstage(staged);
+      for (const k of keys) if (this.cache.has(k)) this.dirty.add(k);
+      throw new Error('players.batch_with_unwritable');
+    }
+    try {
+      const { rows: n } = tx(this.db, () => {
+        const r = applyStagedRows(this.db, staged, this.now());
+        rows(this.db);
+        return r;
+      });
+      this.committed(staged);
+      metrics.persistRows.inc({ store: 'players' }, n);
+    } catch (err) {
+      this.unstage(staged);
+      log('error', 'players.batch_with_failed', { players: keys, error: String(err) });
+      throw err;
+    }
+    return out;
   }
 
   async flushKey(key: string): Promise<void> {

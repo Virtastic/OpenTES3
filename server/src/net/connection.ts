@@ -23,6 +23,7 @@ import type { HookBus } from '../plugins/loader';
 import { handleChatSend, serverWhisper, type ChatContext } from '../core/chat';
 import type { Social } from '../core/social';
 import type { Trades } from '../core/trade';
+import type { Mail } from '../core/mail'; // OT3-650
 import type { PvpConsent } from '../core/pvp-consent';
 import type { BusyFlags } from '../core/busy';
 import type { Moderation } from '../core/moderation';
@@ -291,6 +292,7 @@ export interface ServerCtx {
   quests: Quests;
   social: Social;
   trades?: Trades; // OT3-177
+  mail?: Mail; // OT3-650
   arrivals?: Arrivals; // OT3-147
   pvpConsent?: PvpConsent; // OT3-163
   busy?: BusyFlags; // OT3-105
@@ -1277,6 +1279,7 @@ export class Connection implements Peer {
     }
     if (this.ctx.m7.handleEvent(this.player, name, value)) return; // M7 family
     if (this.ctx.trades?.handleEvent(this.player, name, value)) return; // OT3-177
+    if (this.ctx.mail?.handleEvent(this.player, name, value)) return; // OT3-650
     if (this.ctx.pvpConsent?.handleEvent(this.player, name, value)) return; // OT3-163
     if (!this.isSystem && this.ctx.busy?.handleEvent(this.player, name, value)) return; // OT3-105
     if (!this.isSystem && this.ctx.downed?.handleEvent(this.player, name, value)) return; // OT3-294

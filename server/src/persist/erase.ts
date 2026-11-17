@@ -21,6 +21,7 @@
 //   * stdout logs — they are the operator's to rotate (see PRIVACY.md); this tool prints
 //     what to grep for instead of pretending it can rewrite an operator's log pipeline.
 
+import { eraseCharMail } from './mailstore';
 import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -162,6 +163,7 @@ function erasePlayerDocs(dataDir: string, key: string, charIds: string[] = accou
       // OT3-278: the fact rows and write stamp. Pre-005 databases have no tables.
       try { if (Number(db.prepare('DELETE FROM player_facts WHERE key = ?').run(k).changes) > 0) erased = true; } catch { /* pre-005 */ }
       try { db.prepare('DELETE FROM player_rev WHERE key = ?').run(k); } catch { /* pre-005 */ }
+      try { eraseCharMail(db, k); } catch { /* pre-006: no mail table */ }
       // THE TOMBSTONE. A world that still has this doc cached writes it straight back at its
       // next flush unless the `erased` table says not to (playerstore.ts flushKey). The
       // in-process eraser wrote it; this one did not, so a dashboard delete on a gateway

@@ -285,6 +285,20 @@ summonFare = 50
 summonCooldownSec = 300
 summonDenyCells = ["Dagoth Ur", "Akulakhan's Chamber", "Mournhold, Royal Palace: Jail", "Vivec, Hlaalu Prison Cells", "Vivec, Telvanni Prison Cells", "Vivec, Redoran Prison Cells"]
 
+[mail]
+# OT3-650 (decision OT3-424): LETTERS between characters, read in Social > Mail, with up to 12
+# item stacks and gold attached. Sending takes the attachments off the sender's server-held pack
+# into the letter in ONE players.db commit (the trade's checks: what the pack holds, bound and
+# quest items refused, [economy] containTrade); the recipient collects them into their pack the
+# same way. A letter still holding items after expiryDays goes back to its sender (and then
+# waits there until collected); an empty one is deleted. Off by default: a new way for items to
+# move between characters is the maintainer's to open.
+enabled = false
+mailboxCap = 50       # letters a mailbox holds; a full one refuses new mail (returns always land)
+expiryDays = 30
+sendsPerHour = 20     # per character
+maxBodyChars = 1000
+
 [sharing]
 # M6 sharing policy, enforced by the `sharing` plugin. Journal, quest globals, factions and
 # crime are per character since OT3-51/OT3-113 and have no switch any more (an old config

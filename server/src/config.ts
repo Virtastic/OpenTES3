@@ -361,6 +361,15 @@ export interface Config {
     summonCooldownSec: number;
     summonDenyCells: string[];
   };
+  /** OT3-650: [mail] -- letters between characters, with items and gold held in escrow
+   *  (core/mail.ts). Times in ms here, days/hours in the file. */
+  mail?: {
+    enabled: boolean;
+    mailboxCap: number;
+    expiryMs: number;
+    sendsPerHour: number;
+    maxBodyChars: number;
+  };
   presence?: {
     renewMs: number; afkMs: number; recentCombatMs: number; hiddenAwayMs: number;
     arrivalGraceMs: number; arrivalCapMs: number; pvpShield: boolean; hiddenMoveCounts: boolean;
@@ -755,6 +764,17 @@ function parseSocial(t: Tree): NonNullable<Config['social']> {
     summonFare: optNonNeg(t, 'social', 'summonFare', 50),
     summonCooldownSec: optNonNeg(t, 'social', 'summonCooldownSec', 300),
     summonDenyCells: optStrArray(t, 'social', 'summonDenyCells', SUMMON_DENY_CELLS),
+  };
+}
+
+/** OT3-650: [mail]. Off by default (a new economy path: the maintainer turns it on). */
+function parseMail(t: Tree): NonNullable<Config['mail']> {
+  return {
+    enabled: optBool(t, 'mail', 'enabled', false),
+    mailboxCap: optRange(t, 'mail', 'mailboxCap', 50, 1, 500),
+    expiryMs: optRange(t, 'mail', 'expiryDays', 30, 1, 365) * 86_400_000,
+    sendsPerHour: optRange(t, 'mail', 'sendsPerHour', 20, 1, 1000),
+    maxBodyChars: optRange(t, 'mail', 'maxBodyChars', 1000, 1, 4000),
   };
 }
 
@@ -1229,6 +1249,7 @@ function validate(t: Tree): Config {
     },
     presence: parsePresence(t),
     social: parseSocial(t),
+    mail: parseMail(t), // OT3-650
     engine: {
       enforce: reqEnum(t, 'engine', 'enforce', ENUM_OPTIONS['engine.enforce']),
       // ENV WINS, AND THAT IS THE WHOLE POINT. A pin written into config.toml by hand is a

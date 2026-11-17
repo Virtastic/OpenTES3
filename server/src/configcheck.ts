@@ -473,6 +473,7 @@ export function productKeys(cfg: Config): { key: string; value: unknown; ships: 
     { key: '[rules] playerCollision', value: r.playerCollision ?? 'off', ships: 'off', why: 'strangers do not block doorways' },
     { key: '[rules] partyCredit', value: r.partyCredit ?? 'adjacent', ships: 'adjacent', why: 'party quest credit only for a member one stage behind (OT3-409)' },
     { key: '[social] inspect', value: so?.inspect ?? 'party', ships: 'party', why: 'who may inspect a character (OT3-450)' },
+    { key: '[mail] enabled', value: cfg.mail?.enabled ?? false, ships: false, why: 'letters with items and gold in escrow between characters (OT3-650); a new way for items to move, opened by the maintainer' },
     { key: '[presence] plateLevel', value: pr?.plateLevel ?? 'party', ships: 'party', why: 'who sees a player\'s level on the nameplate (OT3-504)' },
     { key: '[presence] friendCue', value: pr?.friendCue ?? true, ships: true, why: 'a friend\'s plate carries a cue (OT3-504)' },
     { key: '[presence] maxBusyMin', value: (pr?.maxBusyMs ?? 600_000) / 60_000, ships: 10, why: 'one unbroken busy claim shields from players for at most 10 minutes; busy never shields from NPCs (OT3-535 decision 4, OT3-580)' },
@@ -496,6 +497,7 @@ const FILE_KEY_FIELDS: Record<string, string> = {
   'presence.busyRenewSec': 'renewMs', 'presence.afkMin': 'afkMs', 'presence.recentCombatSec': 'recentCombatMs',
   'presence.hiddenAwaySec': 'hiddenAwayMs', 'presence.arrivalGraceSec': 'arrivalGraceMs', 'presence.arrivalCapSec': 'arrivalCapMs',
   'presence.maxBusyMin': 'maxBusyMs', // OT3-580
+  'mail.expiryDays': 'expiryMs', // OT3-650
 };
 
 /** Config paths whose string value (or an array entry) still contains a <PLACEHOLDER>. */
