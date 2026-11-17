@@ -132,10 +132,23 @@
  .ch-grid, #ch-separate{animation:fade .3s ease}
  .ch-grid{display:flex; flex-direction:column; align-items:center; gap:clamp(10px,2.6vh,24px);
    margin:clamp(14px,5vh,52px) 0 0; padding:0; list-style:none}
- .ch-card{display:block; padding:2px 18px 6px; font:inherit; color:var(--mw-text); text-align:center; cursor:pointer;
-   background:none; border:0; border-radius:0}
+ /* Each choice is a bevelled bronze button, like the game's own: plain words alone did not read
+    as something to click (maintainer, 2026-11-17). Lit edge top-left, shaded edge bottom-right;
+    hover warms the fill, press sinks the bevel. */
+ .ch-card{display:block; width:min(500px,88vw); box-sizing:border-box; padding:12px 22px 14px; font:inherit;
+   color:var(--mw-text); text-align:center; cursor:pointer; border-radius:0;
+   background:linear-gradient(rgba(52,41,26,.88), rgba(20,15,9,.92));
+   border:2px solid var(--mw-frame); border-top-color:var(--mw-frame-hi); border-left-color:var(--mw-frame-hi);
+   border-right-color:var(--mw-frame-lo); border-bottom-color:var(--mw-frame-lo);
+   outline:1px solid var(--mw-frame-outer);
+   box-shadow:inset 0 0 0 1px rgba(163,138,92,.18), 0 6px 22px rgba(0,0,0,.55);
+   transition:background-color 80ms linear, border-color 80ms linear}
+ .ch-card:hover{background:linear-gradient(rgba(78,62,38,.92), rgba(30,23,14,.94)); border-color:var(--mw-frame-hi)}
+ .ch-card:active{border-top-color:var(--mw-frame-lo); border-left-color:var(--mw-frame-lo);
+   border-right-color:var(--mw-frame-hi); border-bottom-color:var(--mw-frame-hi); background:rgba(14,10,6,.95)}
+ .ch-card.ch-minor{width:auto; padding:6px 20px 8px; background:rgba(20,15,9,.7); box-shadow:none}
  .ch-card:focus-visible, .ch-opt:focus-visible, .ch-link:focus-visible{outline:2px solid var(--gold); outline-offset:3px}
- .ch-card .nm{display:block; font-size:clamp(30px,7vw,42px); line-height:1.15; color:var(--mw-text); letter-spacing:.06em;
+ .ch-card .nm{display:block; font-size:clamp(26px,6.4vw,38px); line-height:1.15; color:var(--mw-text); letter-spacing:.06em;
    text-shadow:0 2px 6px #000; transition:color 80ms linear}
  .ch-card:hover .nm, .ch-card:focus-visible .nm{color:var(--mw-text-over)}
  .ch-card:active .nm{color:var(--mw-text-pressed)}
@@ -316,9 +329,8 @@
        If you carry no game files, a small free demo is waiting for you.</p>
     <p><b>Travel together.</b> Morrowind Online is one island shared by everyone on it. Each
        traveller keeps their own journal and their own story, and the road is open to friends.</p>
-    <p><b>Your papers.</b> For the shared world, come with an invite, or show once that you own
-       the Game of the Year edition, in English, with Tribunal and Bloodmoon. Either way the
-       whole game, its music, voices and video included, comes to you from the island's stores.</p>
+    <p><b>Your papers.</b> For the shared world, bring your invite. The whole game, its music,
+       voices and video included, comes to you from the island's stores.</p>
     <p>Bring a keyboard, a mouse and a recent Chrome, Edge or Firefox.</p>
     <p class="nt-sign">Stamped and filed. Walk well, outlander.
       <span class="nt-glyph mw-daedric" aria-hidden="true">welcome</span></p>
