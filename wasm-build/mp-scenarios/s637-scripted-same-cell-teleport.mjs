@@ -41,6 +41,7 @@ const CELL_MID = { x: -12288, y: -69632 }; // the middle of -2,-9
 const HOP = 1500;
 
 const refusedLines = (ctx) => String(ctx.serverLogTail(1e9)).split('\n').filter((l) => l.includes('conn.cell_change_refused'));
+const cellChangeLines = (ctx) => String(ctx.serverLogTail(1e9)).split('\n').filter((l) => l.includes('"event":"player.cell_change"') && l.includes('"cellKey":"-2,-9"'));
 const poseOf = async (c) => JSON.parse(await c.eval('window.omw.state.pose||"null"'));
 const dist2 = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
 /** A point HOP u from p, toward the middle of the cell (so it stays in -2,-9). */
@@ -65,10 +66,28 @@ export default async function run(ctx) {
   assert.equal(String(await a.eval('window.omw.state.cell||""')), SEYDA, 'A is not in Seyda Neen');
   const r0 = refusedLines(ctx).length;
   const t1 = hopFrom(p0);
+  const changes0 = cellChangeLines(ctx).length;
+  await a.eval('window.omw.state.selfSnapAsked = ""; 1');
   await a.cmd(`snapto:${t1.x},${t1.y},${t1.z}`);
-  for (const until = Date.now() + 15_000; Date.now() < until && refusedLines(ctx).length === r0;) await ctx.sleep(500);
+  // OT3-768: the sweep of 58613fc9 failed here twice with NO trace of the hop on the server (no
+  // player.cell_change, no refusal): say which link broke before blaming the check. (1) the
+  // engine took the snap, (2) A's engine stood within reach of the target at some poll, (3)
+  // the server heard a declaration (accepted = player.cell_change, refused = the line we want).
+  await a.waitFor('String(window.omw.state.selfSnapAsked||"") !== ""', 10_000, 'the snapto: hook never reached the global script');
+  const asked = String(await a.eval('window.omw.state.selfSnapAsked'));
+  assert.ok(/ ok$/.test(asked), `the engine refused the control snap (${asked}): no hop happened, so nothing was judged`);
+  let landed = null;
+  for (const until = Date.now() + 15_000; Date.now() < until && refusedLines(ctx).length === r0;) {
+    const p = await poseOf(a);
+    if (p && dist2(p, t1) < 400) landed = landed ?? p;
+    await ctx.sleep(250);
+  }
   const control = refusedLines(ctx).slice(r0);
-  assert.ok(control.length > 0, `a bare ${HOP} u hop inside ${SEYDA} was not refused: the same-cell check is off in this run, so step 2 would prove nothing`);
+  const heard = cellChangeLines(ctx).slice(changes0);
+  ctx.log(`control: snap ${asked}; A's engine ${landed ? `reached (${Math.round(landed.x)},${Math.round(landed.y)})` : 'never stood near the target'}; server: ${control.length} refusal(s), ${heard.length} accepted cell change(s)`);
+  assert.ok(control.length > 0 || heard.length > 0 || landed, `the control hop never left A's engine (snap ${asked}, pose ${JSON.stringify(await poseOf(a))}): no jump was declared, so nothing was judged (not the server's check)`);
+  assert.ok(control.length > 0 || heard.length > 0, `A's engine made the ${HOP} u hop but declared no PlayerCellChange: the server never judged it (player.lua's jump detector)`);
+  assert.ok(control.length > 0, `a bare ${HOP} u hop inside ${SEYDA} was declared and ACCEPTED (${heard[0]?.slice(0, 200)}): the same-cell check explained it or is off in this run, so step 2 would prove nothing`);
   ctx.log(`control: the bare hop was refused (${control[0].slice(0, 200)})`);
   await ctx.sleep(8_000); // the snap back lands; then standing again
 

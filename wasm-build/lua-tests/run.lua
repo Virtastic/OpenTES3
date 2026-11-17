@@ -17300,6 +17300,17 @@ do
   end
 end
 
+-- ====================================== OT3-768: a refused self snap is said, not swallowed (s637)
+print('global.lua -- mpSelfSnap says when the engine refuses the teleport')
+do
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local at = g:find('mpSelfSnap = function(data)', 1, true)
+  local body = at and g:sub(at, (g:find('\n    end,', at, true) or at) + 8) or ''
+  check('the snap is pcall-ed with its result kept', body:find('local ok, err = pcall(function()', 1, true) ~= nil)
+  check('a refused snap prints why', body:find("if not ok then print('[mp] self snap refused: ' .. tostring(err)) end", 1, true) ~= nil)
+  check('and mirrors what was asked and the outcome (selfSnapAsked)', body:find("mp.set('selfSnapAsked'", 1, true) ~= nil)
+end
+
 -- ====================================== OT3-511: the restore hold is mirrored (s484)
 print('global.lua -- the restore position hold says when it is on and off')
 do

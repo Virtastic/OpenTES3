@@ -3557,9 +3557,12 @@ local eventHandlers = {
         local player = playerScript()
         if not player or not data or not data.x then return end
         releaseRestoreHold('snap')
-        pcall(function()
+        local ok, err = pcall(function()
             player:teleport(player.cell, util.vector3(data.x, data.y, data.z), { onGround = data.onGround == true })
         end)
+        -- OT3-768: a refused snap was silent (s637's control hop never moved A and nothing said why).
+        if not ok then print('[mp] self snap refused: ' .. tostring(err)) end
+        mp.set('selfSnapAsked', string.format('%.0f,%.0f,%.0f %s', data.x, data.y, data.z, ok and 'ok' or 'refused'))
     end,
 
     mpAvatarLanded = av.avatarLanded,
