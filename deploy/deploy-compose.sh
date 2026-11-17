@@ -529,59 +529,12 @@ say "7/8 wait for health (up to ${HEALTH_TIMEOUT}s)"
 wait_healthy || rollback "the new containers did not become healthy"
 
 # ---------------------------------------------------------------- 7b. CDN purge (OT3-694)
-# The page files keep their names across releases (index.html, launcher.html, the root .js, /ui/*).
-# The origin sends no-cache for them, but a CDN edge can still hold a copy from before the swap
-# (2026-11-16: an edge served a cached 404-immutable from the old build and failed the gates), so
-# purge exactly those URLs once the new containers are healthy and before the gates read them.
-# Content-hashed files (/e/<hash>/*) and the game data are left cached. The token is a Cloudflare
-# API token with Zone.Cache Purge on the zone; it never lives in the repo: CF_API_TOKEN, or the
-# file named by CF_API_TOKEN_FILE (default ~/.config/opentes3/cf-purge-token). CF_ZONE_ID names
-# the zone; without it the zone is looked up by the public host's registrable name. No token: the
-# step prints the URLs to purge by hand and the deploy goes on (the gates then read the edge).
-cdn_purge_urls() {
-  local f
-  for f in "" $(docker run --rm --entrypoint sh "$ENGINE_IMAGE" -c \
-      'cd /srv && { find . -maxdepth 1 -type f; find ./ui -type f; } | sed "s#^\./##" | grep -v "\.br$"' 2>/dev/null); do
-    echo "https://$PUBLIC_HOST/$f"
-  done
-  echo "https://$PUBLIC_HOST/play"; echo "https://$PUBLIC_HOST/play.js"
-}
-cdn_purge() {
-  [ "${CDN_PURGE:-1}" = 1 ] || { say "7b/8 CDN purge: skipped (--no-cdn-purge)"; return 0; }
-  [ -n "${PUBLIC_HOST:-}" ] || { say "7b/8 CDN purge: no --public-host, nothing to purge"; return 0; }
-  local tok="${CF_API_TOKEN:-}" tf="${CF_API_TOKEN_FILE:-$HOME/.config/opentes3/cf-purge-token}" urls
-  [ -z "$tok" ] && [ -r "$tf" ] && tok="$(tr -d ' \n' < "$tf")"
-  urls="$(cdn_purge_urls)"
-  say "7b/8 CDN purge of $(printf '%s\n' "$urls" | wc -l) stable-named page URLs on $PUBLIC_HOST"
-  if [ -z "$tok" ]; then
-    echo "    WARN: no CF_API_TOKEN (or $tf): purge these by hand if the CDN caches them:" >&2
-    printf '      %s\n' $urls >&2
-    return 0
-  fi
-  [ "$DRY" = 1 ] && { printf '    + purge %s\n' $urls; return 0; }
-  CF_TOKEN="$tok" CF_ZONE_ID="${CF_ZONE_ID:-}" PURGE_HOST="$PUBLIC_HOST" PURGE_URLS="$urls" python3 - <<'PYEOF' \
-    || echo "    WARN: CDN purge failed (above); the gates may read a stale edge copy" >&2
-import json, os, sys, urllib.request
-tok, host = os.environ["CF_TOKEN"], os.environ["PURGE_HOST"]
-urls = [u for u in os.environ["PURGE_URLS"].split() if u]
-def api(method, path, body=None):
-    req = urllib.request.Request("https://api.cloudflare.com/client/v4" + path, method=method,
-        data=None if body is None else json.dumps(body).encode(),
-        headers={"Authorization": "Bearer " + tok, "Content-Type": "application/json",
-                 "User-Agent": "opentes3-deploy/1"})
-    return json.load(urllib.request.urlopen(req, timeout=20))
-zone = os.environ.get("CF_ZONE_ID") or ""
-if not zone:
-    name = ".".join(host.split(".")[-2:])
-    r = api("GET", "/zones?name=" + name)
-    if not r.get("result"): sys.exit("zone %s not visible to the token" % name)
-    zone = r["result"][0]["id"]
-for i in range(0, len(urls), 30):
-    r = api("POST", "/zones/%s/purge_cache" % zone, {"files": urls[i:i+30]})
-    if not r.get("success"): sys.exit("purge refused: %s" % r.get("errors"))
-print("    purged %d URLs" % len(urls))
-PYEOF
-}
+# Purge the edge copy of the stable-named page files (index.html, launcher.html, the root .js,
+# /ui/*) now that the new containers are healthy, before the gates read them. Token and zone come
+# from the environment (CF_API_TOKEN / CLOUDFLARE_API_TOKEN, CF_ZONE_ID / CLOUDFLARE_ZONE_ID) or
+# ~/.config/opentes3/cf-purge-token, never the repo; without a token it warns and goes on.
+# shellcheck source=deploy/lib/cdn-purge.sh
+. "$REPO/deploy/lib/cdn-purge.sh"
 cdn_purge
 
 # ---------------------------------------------------------------- 8. gates

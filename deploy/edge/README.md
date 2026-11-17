@@ -82,9 +82,12 @@ CDN's published list when it does.
   `immutable` for the content-hashed `/e/<hash>/*` (deploy/Caddyfile; test caddy-immutable).
   Check: `curl -sI --http1.1 https://play.opentes3.com/spsaves.js` shows `Cache-Control: no-cache`.
 - **Purge after each deploy:** `deploy/deploy-compose.sh` step 7b purges those page URLs at the
-  edge once the new containers are healthy. It reads a Cloudflare API token with Zone > Cache
-  Purge from `CF_API_TOKEN` or `~/.config/opentes3/cf-purge-token` (never the repo); without one
-  it prints the URLs to purge by hand.
+  edge once the new containers are healthy (`deploy/lib/cdn-purge.sh`). It reads a Cloudflare
+  API token with Zone > Cache Purge from `CF_API_TOKEN` or `CLOUDFLARE_API_TOKEN` in the
+  environment, or `~/.config/opentes3/cf-purge-token` (never the repo), and the zone id from
+  `CF_ZONE_ID` or `CLOUDFLARE_ZONE_ID` (without one it looks the zone up by name, which also needs
+  Zone > Read). Without a token it warns and prints the URLs to purge by hand; `--dry-run` prints
+  the API requests it would send, with the token hidden.
 
 ## Maintainer steps
 
