@@ -17154,7 +17154,7 @@ do
   local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
   local drain = pl:find('pcall(mp.takeSelfScriptMove)', 1, true)
   check('player.lua forwards each drained script move of us to global (mpPlayerScriptMoved)',
-    drain ~= nil and pl:find("core.sendGlobalEvent('mpPlayerScriptMoved', { cellKey = m.cellKey, x = m.x, y = m.y, z = m.z })", drain, true) ~= nil)
+    drain ~= nil and pl:find("core.sendGlobalEvent('mpPlayerScriptMoved', { cellKey = m.cellKey, x = m.x, y = m.y, z = m.z, script = m.script })", drain, true) ~= nil)
   local handler = g:find('mpPlayerScriptMoved = function(data) releaseHoldForScriptMove(data) end,', 1, true)
   local tbBegin = handler and g:sub(1, handler):match('.*()%-%- @testhook begin')
   local tbEnd = handler and g:sub(1, handler):match('.*()%-%- @testhook end')
@@ -17166,7 +17166,7 @@ do
     return s and e and g:sub(s, e + 4) or ''
   end
   local src = 'local mp, print, playerScript, shared, teleportPlayerTo, RESTORE_EPSILON = ...\nlocal restoreTarget\n'
-    .. cut('dist3') .. cut('releaseRestoreHold') .. cut('releaseHoldForScriptMove')
+    .. cut('dist3') .. cut('releaseRestoreHold') .. cut('newGameScriptMove') .. cut('releaseHoldForScriptMove')
     .. 'return releaseHoldForScriptMove, function(t) restoreTarget = t end, function() return restoreTarget end\n'
   local chunk = loadstring(src)
   check('the hold functions cut out of global.lua compile', chunk ~= nil)
@@ -17195,6 +17195,20 @@ do
     arm({ cellKey = 'ald-ruhn, temple', x = 0, y = 0, z = 0, deadline = 1e9 })
     release({ cellKey = '', x = 1 })
     check('a malformed move releases the hold and teleports nowhere', held() == nil and #teleports == 1)
+    -- OT3-752: the new game's own start script (the ?nomw demo's Main: player->positioncell
+    -- "village", run when the restore gate lets MWScript go) is the late placement the hold undoes.
+    local target = { cellKey = 'ald-ruhn, temple', x = 0, y = 0, z = 0, deadline = 1e9 }
+    for _, name in ipairs({ 'Main', 'main', 'Startup', 'BMStartUpScript', 'MarkTRStartScript' }) do
+      arm(target)
+      release({ cellKey = 'village', x = 216831, y = 204909, z = 1000, script = name })
+      check('OT3-752: a move by the start script ' .. name .. ' keeps the hold and is not put back',
+        held() == target and #teleports == 1)
+    end
+    player.cell = { isExterior = false, name = 'Ald-ruhn, Temple' }; player.position = { x = 0, y = 0, z = 0 }
+    arm(target)
+    release({ cellKey = 'maelkashishi, shrine', x = 100, y = 200, z = 300, script = 'templeScript' })
+    check('OT3-752: a quest script\'s move (not a start script) still releases the hold and is put back',
+      held() == nil and #teleports == 2 and teleports[2].cellKey == 'maelkashishi, shrine')
   end
 end
 

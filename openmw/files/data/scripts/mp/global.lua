@@ -1053,8 +1053,24 @@ end
 -- spot in between (a teleport, deferred); so once the hold lets go, the script's destination
 -- is put back if the player is not standing on it. With no hold, nothing is done: the move
 -- already stands.
+-- OT3-752: NOT A NEW GAME'S OWN START SCRIPT. Every session is a new game (--skip-menu), and
+-- its start scripts ("main", which the engine always starts, and the StartScript records)
+-- run as soon as the restore gate lets MWScript go: the ?nomw demo's Main is
+-- `player->positioncell ... "village"`, the new game's own placement done as mwscript. That is
+-- exactly the late placement the hold exists to undo (s21 on ee5bc661: the rejoined player was
+-- put back at the village spawn, 402 u off the logout spot). Such a move neither releases the
+-- hold nor is put back; the hold goes on re-asserting the login spot.
+local function newGameScriptMove(move)
+    local name = type(move) == 'table' and type(move.script) == 'string' and string.lower(move.script) or ''
+    return name == 'main' or name == 'startup' or name == 'marktrstartscript' or name == 'bmstartupscript'
+end
+
 local function releaseHoldForScriptMove(move)
     if not restoreTarget then return end
+    if newGameScriptMove(move) then
+        print('[mp] restore hold: a move by the new game\'s start script ' .. tostring(move.script) .. ' does not release it')
+        return
+    end
     releaseRestoreHold('script')
     if type(move) ~= 'table' or type(move.cellKey) ~= 'string' or move.cellKey == ''
         or type(move.x) ~= 'number' or type(move.y) ~= 'number' or type(move.z) ~= 'number' then return end

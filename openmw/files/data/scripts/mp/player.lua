@@ -735,7 +735,7 @@ local function movementTick()
         if okM and type(m) == 'table' then
             m.at = now; selfScriptMove = m
             -- OT3-722: the post-login restore hold (global.lua) lets go of a script's move.
-            core.sendGlobalEvent('mpPlayerScriptMoved', { cellKey = m.cellKey, x = m.x, y = m.y, z = m.z })
+            core.sendGlobalEvent('mpPlayerScriptMoved', { cellKey = m.cellKey, x = m.x, y = m.y, z = m.z, script = m.script })
         end
     end
     -- NEVER ANNOUNCE THE ORIGIN. The engine reports (0,0,0) for a frame or two before the
