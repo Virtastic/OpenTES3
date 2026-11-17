@@ -14,6 +14,17 @@
 // Work deferred past that frame (timers, awaits, the 66 ms pose batches) carries no session and
 // is not recorded: poses are fixed-size numbers, the event paths are what parse strings.
 // One crash implicates every session in flight (the innocent bystanders too), hence two strikes.
+//
+// OT3-391: POISON MESSAGES. Kicking the session does not stop a crash loop on its own: the kicked
+// account comes back, or another player sends the same input (a cell, an appearance id, a record
+// a mod broke). So each client-originated event also carries a SIGNATURE: its name plus the
+// strings it carries (ids, cell names: the strings are what the peer parses; the numbers are
+// bounded on the way in). A signature in flight at `strikes` crashes inside windowMs is POISON
+// for poisonTtlMs, whoever sends it next, across every peer restart:
+//   observe (the default, DECISIONS-V2 OT3-421) = forwarded, counted and logged;
+//   enforce = never forwarded again (dropped, counted, logged);
+//   off     = no signatures at all.
+// opentes3_peer_poison_total{mode} counts the sends that matched; peer.poison logs a new one.
 
 import { log } from '../log';
 import { metrics } from '../metrics';
@@ -24,36 +35,101 @@ export interface InboundSession { id: number; account: string; name: string; lab
 /** The human session whose inbound frame is being handled right now (undefined otherwise). */
 export const inbound: { current?: InboundSession } = {};
 
+export type PoisonMode = 'off' | 'observe' | 'enforce';
+
 export interface QuarantineSettings {
   enabled: boolean;
   ringSize: number;
   inflightMs: number;
   windowMs: number;
   strikes: number;
+  /** OT3-391: what a poison signature does (default 'observe'). */
+  poison?: PoisonMode;
+  /** OT3-391: how long a signature stays poison after its last strike (default 24 h). */
+  poisonTtlMs?: number;
   now?: () => number;
 }
 
-export interface RingRow { at: number; id: number; account: string; name: string; inbound: string; sent: string }
+export interface RingRow { at: number; id: number; account: string; name: string; inbound: string; sent: string; sig?: string }
+
+const SIG_STRINGS = 8;
+const SIG_STRING_LEN = 64;
+const SIG_NODES = 200;
+const POISON_MAX = 1000;
+
+/**
+ * OT3-391: the signature of an event bound for the peer: its name and the first few strings of
+ * its body in traversal order (each cut to 64 chars), keys included only as the path to them.
+ * Numbers and booleans are left out: two honest sends differ in them all the time. Bounded work.
+ */
+export function eventSignature(name: string, body: unknown): string {
+  const strs: string[] = [];
+  let nodes = 0;
+  const walk = (v: unknown, path: string): void => {
+    if (strs.length >= SIG_STRINGS || ++nodes > SIG_NODES) return;
+    if (typeof v === 'string') { strs.push(`${path}=${v.slice(0, SIG_STRING_LEN)}`); return; }
+    if (v === null || typeof v !== 'object') return;
+    if (v instanceof Map) { for (const [k, x] of v) walk(x, `${path}.${String(k).slice(0, 32)}`); return; }
+    if (Array.isArray(v)) { v.forEach((x, i) => walk(x, `${path}[${i}]`)); return; }
+    for (const k of Object.keys(v as object)) walk((v as Record<string, unknown>)[k], `${path}.${k.slice(0, 32)}`);
+  };
+  walk(body, '');
+  return `${name}|${strs.join('|')}`;
+}
 
 export class PeerQuarantine {
   private readonly rings = new Map<string, RingRow[]>();
   private readonly strikes = new Map<string, number[]>();
+  /** OT3-391: signature -> crash times it was in flight at (inside windowMs). */
+  private readonly sigStrikes = new Map<string, number[]>();
+  /** OT3-391: poison signature -> until (ms). */
+  private readonly poison = new Map<string, number>();
+  private readonly poisonSaid = new Map<string, number>();
   private readonly now: () => number;
+  private readonly poisonMode: PoisonMode;
+  private readonly poisonTtlMs: number;
 
   constructor(private readonly s: QuarantineSettings) {
     this.now = s.now ?? Date.now;
+    this.poisonMode = s.poison ?? 'observe';
+    this.poisonTtlMs = s.poisonTtlMs ?? 24 * 3600_000;
   }
+
+  /** OT3-391: is this signature poison right now? (An expired one is forgotten here.) */
+  isPoison(sig: string): boolean {
+    const until = this.poison.get(sig);
+    if (until === undefined) return false;
+    if (until <= this.now()) { this.poison.delete(sig); return false; }
+    return true;
+  }
+
+  /** OT3-391: the live poison signatures (staff/test seam). */
+  poisoned(): string[] { return [...this.poison.keys()].filter((k) => this.isPoison(k)); }
 
   /** Wrap a peer session's outbound so client-originated sends are recorded under `key`. */
   wrap(key: string, peer: Peer): Peer {
-    const rec = (sent: string): void => {
+    const rec = (sent: string, sig?: string): void => {
       const cur = inbound.current;
-      if (cur) this.record(key, { at: this.now(), id: cur.id, account: cur.account, name: cur.name, inbound: cur.label, sent });
+      if (cur) this.record(key, { at: this.now(), id: cur.id, account: cur.account, name: cur.name, inbound: cur.label, sent, ...(sig ? { sig } : {}) });
     };
     const sendEvent = peer.sendEvent.bind(peer);
     const sendBinary = peer.sendBinary.bind(peer);
     const sendBinaryFrame = peer.sendBinaryFrame.bind(peer);
-    peer.sendEvent = (name, body) => { rec(name); sendEvent(name, body); };
+    peer.sendEvent = (name, body) => {
+      const cur = inbound.current;
+      const sig = cur && this.poisonMode !== 'off' ? eventSignature(name, body) : undefined;
+      if (sig && this.isPoison(sig)) {
+        metrics.peerPoison.inc({ mode: this.poisonMode });
+        const t = this.now();
+        if ((this.poisonSaid.get(sig) ?? -Infinity) + 60_000 <= t) {
+          this.poisonSaid.set(sig, t);
+          log('warn', 'peer.poison_sent', { key, account: cur!.account, sig, mode: this.poisonMode, dropped: this.poisonMode === 'enforce' });
+        }
+        if (this.poisonMode === 'enforce') return; // never forwarded again
+      }
+      rec(name, sig);
+      sendEvent(name, body);
+    };
     peer.sendBinary = (type, payload) => { rec(`bin:${type}`); return sendBinary(type, payload); };
     peer.sendBinaryFrame = (type, frame) => { rec(`bin:${type}`); return sendBinaryFrame(type, frame); };
     return peer;
@@ -67,7 +143,7 @@ export class PeerQuarantine {
   }
 
   /** The peer under `key` crashed. Returns the accounts to disconnect (empty when off). */
-  onCrash(key: string): { implicated: string[]; quarantine: { account: string; evidence: RingRow[] }[] } {
+  onCrash(key: string): { implicated: string[]; quarantine: { account: string; evidence: RingRow[] }[]; poisoned: string[] } {
     const now = this.now();
     const ring = this.rings.get(key) ?? [];
     this.rings.delete(key); // a fresh peer starts a fresh ring
@@ -89,7 +165,28 @@ export class PeerQuarantine {
       }
     }
     if (this.strikes.size > 10_000) this.strikes.clear();
-    return { implicated, quarantine };
+    const poisoned = this.poisonMode === 'off' ? [] : this.strikeSignatures(key, now, inflight);
+    return { implicated, quarantine, poisoned };
+  }
+
+  /** OT3-391: one strike for each distinct signature in flight; `strikes` inside the window = poison. */
+  private strikeSignatures(key: string, now: number, inflight: RingRow[]): string[] {
+    const out: string[] = [];
+    for (const sig of new Set(inflight.map((r) => r.sig).filter((x): x is string => !!x))) {
+      const hits = (this.sigStrikes.get(sig) ?? []).filter((t) => now - t <= this.s.windowMs);
+      hits.push(now);
+      this.sigStrikes.set(sig, hits);
+      if (hits.length < this.s.strikes) continue;
+      this.sigStrikes.delete(sig);
+      if (this.poison.size >= POISON_MAX) this.poison.delete(this.poison.keys().next().value!);
+      this.poison.set(sig, now + this.poisonTtlMs);
+      out.push(sig);
+      const accounts = [...new Set(inflight.filter((r) => r.sig === sig).map((r) => r.account))];
+      log('error', 'peer.poison', { key, sig, crashes: hits.length, windowMs: this.s.windowMs, mode: this.poisonMode,
+        untilMs: now + this.poisonTtlMs, accounts });
+    }
+    if (this.sigStrikes.size > 10_000) this.sigStrikes.clear();
+    return out;
   }
 
   /** Test/staff seam. */

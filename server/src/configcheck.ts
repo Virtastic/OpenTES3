@@ -455,6 +455,7 @@ export function checkModes(cfg: Config): { key: string; value: string; ships: st
     { key: '[limits] doorLinkCheck', value: l.doorLinkCheck ?? 'observe', ships: 'observe', code: 'core/doorlinks.ts' },
     { key: '[limits] regionWeatherCheck', value: l.regionWeatherCheck ?? 'observe', ships: 'observe', code: 'core/weather.ts' },
     { key: '[limits] peerRecordIdCheck', value: l.peerRecordIdCheck ?? 'observe', ships: 'observe', code: 'core/peerguard.ts' },
+    { key: '[limits] peerPoisonCheck', value: l.peerPoisonCheck ?? 'observe', ships: 'observe', code: 'core/peerquarantine.ts' },
     { key: '[limits] positionClaimCheck', value: l.positionClaimCheck ?? 'enforce', ships: 'enforce', code: 'ActorAI position claims' },
     { key: '[limits] sameCellJump', value: l.sameCellJump ?? 'enforce', ships: 'enforce', code: 'same-cell jumps over 1024 u' },
     { key: '[economy] merchantGoldCheck', value: e.merchantGoldCheck ?? 'enforce', ships: 'enforce', code: 'core/economy.ts' },

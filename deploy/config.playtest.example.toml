@@ -275,7 +275,7 @@ maxBusyMin = 10
 # [rules]  thiefShout = true             a reported theft's witness shouts "Thief!" (OT3-510)
 # [economy] handUnlocksShared = false    a lock one player opened stays locked for others (OT3-381)
 # [sharing] ownLocalScripts = ["pub_*"]  publicans' rent scripts filed per character
-# [limits] pickpocketCheck, doorLinkCheck, peerRecordIdCheck, spellCheck, progressCheck = "observe"
+# [limits] pickpocketCheck, doorLinkCheck, peerRecordIdCheck, peerPoisonCheck, spellCheck, progressCheck = "observe"
 # [limits] maxVisiblePlayers = 50        0 = no cap (WARN)
 # [limits] peerCrashQuarantine = true    a crash-the-peer input is cut off after two crashes
 # [limits] coalesceWrites = true         OT3-525, open decision (OT3-535 C1); ships on

@@ -373,6 +373,9 @@ export const metrics = {
   // crash, and those disconnected for being in flight at two crashes inside the window.
   peerCrashImplicated: reg(new Counter('opentes3_peer_crash_implicated_total', 'Sessions with messages in flight to the sim peer when it crashed.', [])),
   peerQuarantined: reg(new Counter('opentes3_peer_quarantined_total', 'Sessions disconnected for being in flight at repeated sim peer crashes.', [])),
+  // OT3-391: client-originated events matching a poison signature (in flight at repeated peer
+  // crashes); mode=enforce were dropped, mode=observe forwarded anyway.
+  peerPoison: reg(new Counter('opentes3_peer_poison_total', 'Events bound for the sim peer that matched a poison signature.', ['mode'])),
   simPeerRefused: reg(
     new Counter('opentes3_simpeer_refused_total', 'Sim peer starts declined.', ['reason'])),
   // OT3-278: is anything simulating this world, and for how long has nothing been. Alert on

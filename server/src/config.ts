@@ -629,6 +629,11 @@ export interface Config {
      *  table. Malformed ids are never forwarded (unless off); unknown ones are counted in observe
      *  and left out in enforce. */
     peerRecordIdCheck: 'off' | 'observe' | 'enforce';
+    /** OT3-391 (core/peerquarantine.ts): an event signature in flight at two peer crashes inside
+     *  peerCrashWindowMin is poison for peerPoisonHours: observe = counted and logged, enforce =
+     *  never forwarded to the peer again, off = no signatures. */
+    peerPoisonCheck: 'off' | 'observe' | 'enforce';
+    peerPoisonHours: number;
     /** OT3-278: disconnect a player (rank 0) with no input or activity for this long. 0 = off. */
     afkKickMin: number;
   };
@@ -1389,6 +1394,8 @@ function validate(t: Tree): Config {
       peerCrashQuarantine: optBool(t, 'limits', 'peerCrashQuarantine', true),
       peerCrashWindowMin: optNonNeg(t, 'limits', 'peerCrashWindowMin', 30),
       peerRecordIdCheck: optEnum(t, 'limits', 'peerRecordIdCheck', ['off', 'observe', 'enforce'] as const, 'observe'),
+      peerPoisonCheck: optEnum(t, 'limits', 'peerPoisonCheck', ['off', 'observe', 'enforce'] as const, 'observe'),
+      peerPoisonHours: optNonNeg(t, 'limits', 'peerPoisonHours', 24),
       afkKickMin: optNonNeg(t, 'limits', 'afkKickMin', 0),
     },
     authority: {

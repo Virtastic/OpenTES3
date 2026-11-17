@@ -913,6 +913,15 @@ combatLogWindowSec = 10
 # false = log and count only.
 peerCrashQuarantine = true
 peerCrashWindowMin = 30
+# OT3-391: POISON MESSAGES. A kick does not end a crash loop if the same input comes back (the
+# account rejoins, or another player walks into the same broken cell or record). Each event a
+# player's message makes the server send the peer has a signature: its name and the strings it
+# carries. A signature in flight at two crashes within peerCrashWindowMin is poison for
+# peerPoisonHours (peer.poison, with the accounts): "observe" forwards it still and counts each
+# send (opentes3_peer_poison_total{mode="observe"}, peer.poison_sent); "enforce" never forwards
+# it again (mode="enforce"); "off" keeps no signatures.
+peerPoisonCheck = "observe"
+peerPoisonHours = 24
 # OT3-391: record ids the server sends the sim peer (avatar equipment, pack, race/class, spells,
 # a relayed hit's weapon, quest spawns) are checked against the content table. A malformed id
 # (empty, over 64 chars, control characters) is never forwarded; an id the table does not list is

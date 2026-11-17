@@ -6,7 +6,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import type { ChildProcess } from 'node:child_process';
-import { PeerQuarantine, inbound } from '../src/core/peerquarantine';
+import { PeerQuarantine, inbound, eventSignature, type PoisonMode } from '../src/core/peerquarantine';
+import { metrics } from '../src/metrics';
 import { SimPeerSupervisor, type SimPeerSettings } from '../src/core/simpeer';
 import type { Peer } from '../src/core/players';
 
@@ -15,9 +16,9 @@ function fakePeer(): Peer & { got: string[] } {
   return { got, sendEvent: (n: string) => void got.push(n), sendBinary: () => true, sendBinaryFrame: () => true, disconnect: () => {} } as unknown as Peer & { got: string[] };
 }
 
-function rig(enabled = true) {
+function rig(enabled = true, poison: PoisonMode = 'observe') {
   let t = 1_000_000;
-  const q = new PeerQuarantine({ enabled, ringSize: 4, inflightMs: 10_000, windowMs: 30 * 60_000, strikes: 2, now: () => t });
+  const q = new PeerQuarantine({ enabled, ringSize: 4, inflightMs: 10_000, windowMs: 30 * 60_000, strikes: 2, poison, poisonTtlMs: 3600_000, now: () => t });
   const peer = q.wrap('world', fakePeer());
   const from = (account: string, fn: () => void) => {
     inbound.current = { id: 1, account, name: account, label: 'text:Event' };
@@ -90,4 +91,72 @@ test('combat bodies re-serialised to the peer are bounded (OT3-278 schema check)
   assert.equal(c.boundedBody({}, 'CombatHit', deep), false);
   assert.equal(c.boundedBody({}, 'CombatHit', new Map([...Array(30).keys()].map((i) => [`k${i}`, i]))), false);
   assert.equal(dropped.length, 3);
+});
+
+// ---- OT3-391: poison signatures --------------------------------------------------------------
+const poisonCount = async (mode: string): Promise<number> => metrics.peerPoison.get({ mode }) ?? 0;
+
+test('OT3-391: a signature is the event name and the strings it carries, not its numbers, and bounded', () => {
+  const a = eventSignature('PlayerAppearance', { race: 'dark elf', head: 'b_n_dark elf_m_head_01', hp: 40 });
+  assert.equal(a, eventSignature('PlayerAppearance', { race: 'dark elf', head: 'b_n_dark elf_m_head_01', hp: 99 }), 'numbers do not matter');
+  assert.notEqual(a, eventSignature('PlayerAppearance', { race: 'dark elf', head: 'b_n_dark elf_f_head_01', hp: 40 }));
+  assert.notEqual(a, eventSignature('PlayerEquip', { race: 'dark elf', head: 'b_n_dark elf_m_head_01' }), 'the name is part of it');
+  assert.equal(eventSignature('CombatHit', new Map<string, unknown>([['weapon', 'iron dagger'], ['damage', new Map([['health', 5]])]])),
+    'CombatHit|.weapon=iron dagger', 'a Map body (combat) is walked too');
+  const huge = { list: Array.from({ length: 100_000 }, (_, i) => `id${i}`), long: 'x'.repeat(100_000) };
+  const sig = eventSignature('AvatarState', huge);
+  assert.ok(sig.length < 1200, `bounded (${sig.length} chars)`);
+});
+
+test('OT3-391: a signature in flight at two crashes is poison across the restart; observe forwards it and counts', async () => {
+  const r = rig(true, 'observe');
+  const bad = { race: 'dark elf', head: 'b_n_bad\u0000head' };
+  r.from('mallory', () => r.peer.sendEvent('PlayerAppearance', bad as never));
+  assert.deepEqual(r.q.onCrash('world').poisoned, [], 'one crash never poisons');
+  r.advance(120_000);
+  // The peer restarted; a DIFFERENT account sends the same input (no single session to blame).
+  r.from('trudy', () => r.peer.sendEvent('PlayerAppearance', bad as never));
+  r.from('alice', () => r.peer.sendEvent('PlayerCellChange', { cell: '-2,-9' } as never));
+  r.advance(15_000); // alice's honest message is no longer in flight
+  r.from('trudy', () => r.peer.sendEvent('PlayerAppearance', bad as never));
+  const second = r.q.onCrash('world');
+  assert.deepEqual(second.poisoned, [eventSignature('PlayerAppearance', bad)]);
+  assert.deepEqual(second.quarantine, [], 'no single account reached two strikes: the signature is what repeats');
+  const got = (r.peer as unknown as { got: string[] }).got;
+  const before = got.length, n0 = await poisonCount('observe');
+  r.advance(60_000);
+  r.from('eve', () => r.peer.sendEvent('PlayerAppearance', bad as never));
+  assert.equal(got.length, before + 1, 'observe: still forwarded');
+  assert.equal(await poisonCount('observe'), n0 + 1, 'and counted');
+  r.from('eve', () => r.peer.sendEvent('PlayerAppearance', { race: 'dark elf', head: 'b_n_dark elf_m_head_01' } as never));
+  assert.equal(await poisonCount('observe'), n0 + 1, 'an honest appearance is not poison');
+  r.peer.sendEvent('PlayerAppearance', bad as never); // server-originated: never matched, never dropped
+  assert.equal(got.length, before + 3);
+});
+
+test('OT3-391: enforce never forwards a poison signature again, until it expires; off keeps none', async () => {
+  const r = rig(true, 'enforce');
+  const bad = { cell: 'Poison Cell, Upper' };
+  for (const who of ['m1', 'm2']) {
+    r.from(who, () => r.peer.sendEvent('PlayerCellChange', bad as never));
+    r.q.onCrash('world');
+    r.advance(60_000);
+  }
+  assert.deepEqual(r.q.poisoned(), [eventSignature('PlayerCellChange', bad)]);
+  const got = (r.peer as unknown as { got: string[] }).got;
+  const before = got.length, n0 = await poisonCount('enforce');
+  r.from('m3', () => r.peer.sendEvent('PlayerCellChange', bad as never));
+  assert.equal(got.length, before, 'enforce: dropped, the peer never sees it');
+  assert.equal(await poisonCount('enforce'), n0 + 1);
+  assert.equal(r.q.ring('world').length, 0, 'a dropped send is not in flight either');
+  r.from('m3', () => r.peer.sendEvent('PlayerCellChange', { cell: 'Balmora' } as never));
+  assert.equal(got.length, before + 1, 'another cell goes through');
+  r.advance(3600_000);
+  r.from('m3', () => r.peer.sendEvent('PlayerCellChange', bad as never));
+  assert.equal(got.length, before + 2, 'past poisonTtlMs it is forwarded again');
+  assert.deepEqual(r.q.poisoned(), []);
+
+  const off = rig(true, 'off');
+  for (let i = 0; i < 3; i++) { off.from('m' + i, () => off.peer.sendEvent('PlayerCellChange', bad as never)); assert.deepEqual(off.q.onCrash('world').poisoned, []); }
+  assert.equal(off.q.ring('world').length, 0);
 });

@@ -1200,6 +1200,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const peerQuarantine = new PeerQuarantine({
     enabled: config.limits.peerCrashQuarantine, ringSize: 64, inflightMs: 10_000,
     windowMs: config.limits.peerCrashWindowMin * 60_000, strikes: 2,
+    poison: config.limits.peerPoisonCheck, poisonTtlMs: config.limits.peerPoisonHours * 3600_000, // OT3-391
   });
   // OT3-391: record ids bound for the sim peer, checked against the content this world runs.
   const peerGuard = new PeerGuard({
