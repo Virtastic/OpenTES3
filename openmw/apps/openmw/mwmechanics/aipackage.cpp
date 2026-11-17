@@ -146,8 +146,29 @@ bool MWMechanics::AiPackage::pathTo(const MWWorld::Ptr& actor, const osg::Vec3f&
                     = world->getStore().get<ESM::Pathgrid>().search(*actor.getCell()->getCell());
                 const DetourNavigator::Flags navigatorFlags = getNavigatorFlags(actor);
                 const DetourNavigator::AreaCosts areaCosts = getAreaCosts(actor, navigatorFlags);
-                mPathFinder.buildLimitedPath(actor, position, dest, getPathGridGraph(pathgrid), agentBounds,
-                    navigatorFlags, areaCosts, endTolerance, pathType);
+                const PathgridGraph& pathgridGraph = getPathGridGraph(pathgrid);
+#ifdef __EMSCRIPTEN__
+                // OT3-761: NOT ON A NAVMESH STILL BEING BUILT. Desktop OpenMW holds the loading screen
+                // until the navmesh around the player is generated; the web build never waits
+                // (AsyncNavMeshUpdater::wait is a no-op there) and builds tiles on one background
+                // thread, nearest the player first. So an actor sent walking in the first seconds of a
+                // cell (the prison ship's escort: CharGenWalkNPC's AiTravel 8 s into a new game, its
+                // AiEscort right after) planned over a navmesh with tiles still missing or about to be
+                // rebuilt, could set off along that plan, and turned round only when a later plan saw
+                // the finished tiles (live report: the escort walked the wrong way, then led right). While tiles between the actor and its destination are pending, the
+                // cell's own pathgrid (the route its author laid; what Morrowind itself walked) is
+                // the plan, marked provisional, and doesPathNeedRecalc plans again by the navmesh as
+                // soon as those tiles are built. Interiors only: one is loaded whole and its tiles
+                // settle, where an exterior's keep streaming in around a moving player (and its
+                // pathgrid ends at the cell's edge). A cell without a pathgrid plans as before.
+                const bool provisional = pathgrid != nullptr && !pathgrid->mPoints.empty()
+                    && !actor.getCell()->getCell()->isExterior()
+                    && world->getNavigator()->hasPendingTiles(agentBounds, position, dest)
+                    && mPathFinder.buildProvisionalPath(actor, position, dest, pathgridGraph);
+                if (!provisional)
+#endif
+                    mPathFinder.buildLimitedPath(actor, position, dest, pathgridGraph, agentBounds, navigatorFlags,
+                        areaCosts, endTolerance, pathType);
                 mRotateOnTheRunChecks = 3;
 
                 // give priority to go directly on target if there is minimal opportunity
@@ -400,8 +421,19 @@ bool MWMechanics::AiPackage::checkWayIsClearForActor(
 
 bool MWMechanics::AiPackage::doesPathNeedRecalc(const osg::Vec3f& newDest, const MWWorld::Ptr& actor) const
 {
-    return mPathFinder.getPath().empty() || getPathDistance(actor, mPathFinder.getPath().back(), newDest) > 10
-        || mPathFinder.getPathCell() != actor.getCell();
+    if (mPathFinder.getPath().empty() || getPathDistance(actor, mPathFinder.getPath().back(), newDest) > 10
+        || mPathFinder.getPathCell() != actor.getCell())
+        return true;
+    // OT3-761: a pathgrid plan made while the navmesh was being built is replaced by a navmesh plan
+    // once the tiles between the actor and its destination are there (never true on a build that
+    // waits for the navmesh: only pathTo's web branch makes provisional paths).
+    if (mPathFinder.isProvisional())
+    {
+        MWBase::World* world = MWBase::Environment::get().getWorld();
+        return !world->getNavigator()->hasPendingTiles(
+            world->getPathfindingAgentBounds(actor), actor.getRefData().getPosition().asVec3(), newDest);
+    }
+    return false;
 }
 
 bool MWMechanics::AiPackage::isNearInactiveCell(const MWWorld::Ptr& actor, const osg::Vec3f& position)

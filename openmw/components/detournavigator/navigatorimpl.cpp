@@ -165,6 +165,12 @@ namespace DetourNavigator
         return mNavMeshManager.getNavMesh(agentBounds);
     }
 
+    bool NavigatorImpl::hasPendingTiles(
+        const AgentBounds& agentBounds, const osg::Vec3f& start, const osg::Vec3f& end) const
+    {
+        return mNavMeshManager.hasPendingTiles(agentBounds, start, end);
+    }
+
     std::map<AgentBounds, SharedNavMeshCacheItem> NavigatorImpl::getNavMeshes() const
     {
         return mNavMeshManager.getNavMeshes();

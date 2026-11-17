@@ -455,6 +455,23 @@ namespace DetourNavigator
         mProcessingTiles.wait(mProcessed, [](const auto& v) { return v.empty(); });
     }
 
+    bool AsyncNavMeshUpdater::hasPendingTiles(
+        const AgentBounds& agentBounds, const TilePosition& min, const TilePosition& max) const
+    {
+        const auto inRange = [&](const std::tuple<AgentBounds, TilePosition>& v) {
+            const TilePosition& tile = std::get<1>(v);
+            return std::get<0>(v) == agentBounds && tile.x() >= min.x() && tile.x() <= max.x() && tile.y() >= min.y()
+                && tile.y() <= max.y();
+        };
+        {
+            const std::scoped_lock lock(mMutex);
+            if (std::any_of(mPushed.begin(), mPushed.end(), inRange))
+                return true;
+        }
+        const auto locked = mProcessingTiles.lockConst();
+        return std::any_of(locked->begin(), locked->end(), inRange);
+    }
+
     AsyncNavMeshUpdaterStats AsyncNavMeshUpdater::getStats() const
     {
         AsyncNavMeshUpdaterStats result;

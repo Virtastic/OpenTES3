@@ -10,6 +10,7 @@
 #include "settingsutils.hpp"
 #include "waitconditiontype.hpp"
 
+#include <algorithm>
 #include <chrono>
 
 #include <components/debug/debuglog.hpp>
@@ -297,6 +298,16 @@ namespace DetourNavigator
     SharedNavMeshCacheItem NavMeshManager::getNavMesh(const AgentBounds& agentBounds) const
     {
         return getCached(agentBounds);
+    }
+
+    bool NavMeshManager::hasPendingTiles(
+        const AgentBounds& agentBounds, const osg::Vec3f& start, const osg::Vec3f& end) const
+    {
+        const TilePosition a = toNavMeshTilePosition(mSettings.mRecast, start);
+        const TilePosition b = toNavMeshTilePosition(mSettings.mRecast, end);
+        const TilePosition min(std::min(a.x(), b.x()) - 1, std::min(a.y(), b.y()) - 1);
+        const TilePosition max(std::max(a.x(), b.x()) + 1, std::max(a.y(), b.y()) + 1);
+        return mAsyncNavMeshUpdater.hasPendingTiles(agentBounds, min, max);
     }
 
     std::map<AgentBounds, SharedNavMeshCacheItem> NavMeshManager::getNavMeshes() const

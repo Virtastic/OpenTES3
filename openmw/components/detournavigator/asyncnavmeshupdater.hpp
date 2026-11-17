@@ -225,6 +225,11 @@ namespace DetourNavigator
 
         void stop();
 
+        // OT3-761: whether any tile of agentBounds in [min, max] (inclusive) still has work queued or
+        // running: a tile pushed for (re)generation and not yet built, or one being built now. A
+        // tile nobody pushed is empty space, not pending. Never blocks on the worker.
+        bool hasPendingTiles(const AgentBounds& agentBounds, const TilePosition& min, const TilePosition& max) const;
+
         AsyncNavMeshUpdaterStats getStats() const;
 
         void enqueueJob(JobIt job);

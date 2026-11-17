@@ -193,6 +193,17 @@ namespace DetourNavigator
         virtual SharedNavMeshCacheItem getNavMesh(const AgentBounds& agentBounds) const = 0;
 
         /**
+         * @brief hasPendingTiles tells whether the navmesh of agentBounds between start and end (real
+         * coordinates) is still being generated: a tile queued or being built. OT3-761: the web build
+         * never waits for the navmesh (AsyncNavMeshUpdater::wait), so AI may plan before it is there.
+         */
+        virtual bool hasPendingTiles(
+            const AgentBounds& /*agentBounds*/, const osg::Vec3f& /*start*/, const osg::Vec3f& /*end*/) const
+        {
+            return false;
+        }
+
+        /**
          * @brief getNavMeshes returns all current navmeshes
          * @return map of agent half extents to navmesh
          */

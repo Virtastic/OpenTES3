@@ -97,6 +97,7 @@ namespace MWMechanics
         void clearPath()
         {
             mConstructed = false;
+            mProvisional = false;
             mPath.clear();
             mCell = nullptr;
         }
@@ -117,6 +118,16 @@ namespace MWMechanics
             const PathgridGraph& pathgridGraph, const DetourNavigator::AgentBounds& agentBounds,
             const DetourNavigator::Flags flags, const DetourNavigator::AreaCosts& areaCosts, float endTolerance,
             PathType pathType);
+
+        /// OT3-761: a path by the cell's pathgrid alone, for while the navmesh around the actor is still
+        /// being generated (the web build never waits for it). Marked provisional: the AI plans again
+        /// by the navmesh once it is there. Returns false (and builds nothing) when the pathgrid gives
+        /// no path.
+        bool buildProvisionalPath(const MWWorld::ConstPtr& actor, const osg::Vec3f& startPoint,
+            const osg::Vec3f& endPoint, const PathgridGraph& pathgridGraph);
+
+        /// OT3-761: the path was made by buildProvisionalPath.
+        bool isProvisional() const { return mProvisional; }
 
         /// Remove front point if exist and within tolerance
         void update(const osg::Vec3f& position, float pointTolerance, float destinationTolerance,
@@ -145,6 +156,7 @@ namespace MWMechanics
 
     private:
         bool mConstructed = false;
+        bool mProvisional = false;
         std::deque<osg::Vec3f> mPath;
         const MWWorld::CellStore* mCell = nullptr;
 

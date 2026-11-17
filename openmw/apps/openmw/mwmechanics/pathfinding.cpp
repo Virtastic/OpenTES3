@@ -359,6 +359,18 @@ namespace MWMechanics
         mPath.clear();
         mPath.push_back(endPoint);
         mConstructed = true;
+        mProvisional = false;
+    }
+
+    bool PathFinder::buildProvisionalPath(const MWWorld::ConstPtr& actor, const osg::Vec3f& startPoint,
+        const osg::Vec3f& endPoint, const PathgridGraph& pathgridGraph)
+    {
+        mPath.clear();
+        mCell = actor.getCell();
+        buildPathByPathgridImpl(startPoint, endPoint, pathgridGraph, std::back_inserter(mPath));
+        mConstructed = !mPath.empty();
+        mProvisional = mConstructed;
+        return mConstructed;
     }
 
     void PathFinder::buildPathByNavMesh(const MWWorld::ConstPtr& actor, const osg::Vec3f& startPoint,
@@ -367,6 +379,7 @@ namespace MWMechanics
         std::span<const osg::Vec3f> checkpoints)
     {
         mPath.clear();
+        mProvisional = false;
 
         // If it's not possible to build path over navmesh due to disabled navmesh generation fallback to straight path
         DetourNavigator::Status status = buildPathByNavigatorImpl(actor, startPoint, endPoint, agentBounds, flags,
@@ -402,6 +415,7 @@ namespace MWMechanics
     {
         mPath.clear();
         mCell = actor.getCell();
+        mProvisional = false;
 
         DetourNavigator::Status status = DetourNavigator::Status::NavMeshNotFound;
 

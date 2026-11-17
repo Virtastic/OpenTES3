@@ -64,6 +64,10 @@ namespace DetourNavigator
 
         SharedNavMeshCacheItem getNavMesh(const AgentBounds& agentBounds) const;
 
+        // OT3-761: whether agentBounds' navmesh still has tiles queued or being built between start
+        // and end (real coordinates), one tile of margin around them.
+        bool hasPendingTiles(const AgentBounds& agentBounds, const osg::Vec3f& start, const osg::Vec3f& end) const;
+
         std::map<AgentBounds, SharedNavMeshCacheItem> getNavMeshes() const;
 
         Stats getStats() const;

@@ -65,6 +65,9 @@ namespace DetourNavigator
 
         SharedNavMeshCacheItem getNavMesh(const AgentBounds& agentBounds) const override;
 
+        bool hasPendingTiles(
+            const AgentBounds& agentBounds, const osg::Vec3f& start, const osg::Vec3f& end) const override;
+
         std::map<AgentBounds, SharedNavMeshCacheItem> getNavMeshes() const override;
 
         const Settings& getSettings() const override;
