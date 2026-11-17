@@ -17,6 +17,9 @@ export const serverEnv = { HARNESS_REAL_CHECKS: '1' };
 export const bootTimeoutMs = 420_000;
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 const CELL = 'Vivec, Justice Offices';
+// The client mirrors the engine's cell key, which is lowercase ("vivec, justice offices"): every
+// cell comparison here is case-insensitive (the sweep of 2026-11-17 skipped on the case alone).
+const CELL_KEY = CELL.toLowerCase();
 // The two same-cell destinations (DODT) in the retail data.
 const DESTS = [[-450, -791, -30], [3282, -1885, -112]];
 const STEP = 30_000;
@@ -31,7 +34,7 @@ export default async function run(ctx) {
   await a.waitFor('window.omw.state.state === "Joined"', 300_000, 'joined');
   await a.waitFor('String(window.omw.state.baselineReady||"") === "1"', 120_000, 'settled');
   await a.cmd(`mwscript:fargoth:Player->PositionCell ${DESTS[1][0]} ${DESTS[1][1]} ${DESTS[1][2] + 20} 0 ${JSON.stringify(CELL)}`);
-  const arrived = await a.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(CELL)}`, STEP, 'in the Justice Offices')
+  const arrived = await a.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(CELL_KEY)}`, STEP, 'in the Justice Offices')
     .then(() => true, () => false);
   if (!arrived) { ctx.log(`SKIP: could not reach ${CELL} through the mwscript hook (cell=${await a.eval('window.omw.state.cell')})`); return; }
   // Stand still well past the 5 s "moving" grace, so only the door can explain the jump.
@@ -40,7 +43,7 @@ export default async function run(ctx) {
   await a.waitFor('String(window.omw.state.doorEnter||"") !== ""', STEP, 'a load door was used');
   const used = String(await a.eval('window.omw.state.doorEnter'));
   ctx.log(`door: ${used}`);
-  if (!used.endsWith(`-> ${CELL}`)) { ctx.log('SKIP: the nearest load door is not a same-cell one'); return; }
+  if (!used.toLowerCase().endsWith(`-> ${CELL_KEY}`)) { ctx.log('SKIP: the nearest load door is not a same-cell one'); return; }
   // Landed on the other destination, and STAYS there (no snap back) for 10 s.
   await a.waitFor(`(function(){var p=JSON.parse(window.omw.state.pose||"null");return !!p && Math.hypot(p.x-(${DESTS[0][0]}),p.y-(${DESTS[0][1]}),p.z-(${DESTS[0][2]}))<512;})()`,
     STEP, 'landed at the trapdoor destination');
@@ -48,7 +51,7 @@ export default async function run(ctx) {
   while (Date.now() < until) {
     const p = await poseOf(a);
     assert.ok(near(p, DESTS[0], 1024), `snapped back from the trapdoor destination: ${JSON.stringify(p)}`);
-    assert.equal(String(await a.eval('window.omw.state.cell||""')), CELL, 'left the cell');
+    assert.equal(String(await a.eval('window.omw.state.cell||""')).toLowerCase(), CELL_KEY, 'left the cell');
     await ctx.sleep(500);
   }
   ctx.log('PASS: the same-cell trapdoor landed and stuck');
