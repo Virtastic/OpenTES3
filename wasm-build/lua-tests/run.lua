@@ -7473,7 +7473,27 @@ do
   bad.setPlates({ { name = 'noid', obj = { pos = { x = 10, y = 0, z = 0 } } }, list[1], list[2] })
   local okB, nB = pcall(bad.update, 0.2)
   check('a plate with no id is skipped; the others still show', okB and nB == 2, tostring(nB))
+  -- OT3-99: the on-screen texts and the frame-cost mirror (s871 reads them).
+  local mir = np.new(env(true))
+  mir.setPlates({ { id = 1, name = 'Ann', title = 'Associate', obj = { pos = { x = 50, y = 0, z = 0 } } }, list[2] })
+  mir.update(0.2)
+  local texts = mir.shownTexts()
+  check('shownTexts: one text per drawn plate, the title under the name',
+    #texts == 2 and texts[1] == 'Ann\nAssociate', table.concat(texts, '|'))
+  local got = {}
+  local set = function(k, v) assert(type(v) == 'string', k .. ' must be a string (mp.set)'); got[k] = v end
+  local enc = function(t) return '#' .. #t end
+  check('mirror: the first call mirrors at once', mir.mirror(0.002, 10, set, enc) == true
+    and got.platesShown == '2' and got.platesSelected == '2' and got.platesOn == 'true' and got.platesTexts == '#2' and got.platesCostMs == '2.000')
+  got = {}
+  check('mirror: then at most once a second', mir.mirror(0.004, 10.5, set, enc) == false and got.platesShown == nil)
+  check('mirror: the cost is the mean over the frames of that second', mir.mirror(0.0, 11.1, set, enc) == true
+    and got.platesCostMs == '2.000', tostring(got.platesCostMs))
+  mir.setEnabled(false)
+  mir.mirror(0, 12.2, set, enc)
+  check('mirror: plates off shows nothing and says so', got.platesOn == 'false' and got.platesShown == '0' and got.platesSelected == '0')
   local pls = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  check('player.lua times plates.update and mirrors it', pls:find('pcall(plates.mirror, t1 - t0, t1,', 1, true) ~= nil)
   local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   local cm = io.open('./openmw/files/data/CMakeLists.txt'):read('*a')
   check('plates is a page command (survives release)', (pls:match('local PAGE_COMMANDS = (%b{})') or ''):find('plates = true', 1, true) ~= nil)

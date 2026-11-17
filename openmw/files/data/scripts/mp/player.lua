@@ -1989,7 +1989,12 @@ local script = {
                 if not ok then guard.log('onFrame step', name, err) end -- '[mp] onFrame step <name> failed'
             end
             return function(dt) -- runs while paused too — the harness must not stall in menus
-                if plates then pcall(plates.update, dt) end -- OT3-99 (plates off: only the OT3-294 downed markers)
+                if plates then -- OT3-99 (plates off: only the OT3-294 downed markers); timed for the frame-cost check
+                    local t0 = core.getRealTime()
+                    pcall(plates.update, dt)
+                    local t1 = core.getRealTime()
+                    pcall(plates.mirror, t1 - t0, t1, function(k, v) mp.set(k, v) end, json.encode)
+                end
                 if partyUi and partyUi.active() then step('partyUi', function() partyUi.update(dt) end) end -- OT3-296
                 simAcc = simAcc + (dt or 0) -- 0 while paused: a menu simulates nothing
                 simFrameDt = dt or 0

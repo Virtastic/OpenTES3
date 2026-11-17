@@ -381,7 +381,7 @@ function M.new(env)
                 if not c or math.abs(sx - c.sx) >= 0.5 or math.abs(sy - c.sy) >= 0.5
                     or c.key ~= key or math.abs(c.alpha - s.alpha) >= 0.02 then
                     e.show(s.text, sx, sy, s.style, s.alpha)
-                    self.drawn[i] = { sx = sx, sy = sy, key = key, alpha = s.alpha }
+                    self.drawn[i] = { sx = sx, sy = sy, key = key, alpha = s.alpha, text = s.text }
                 end
                 shown = shown + 1
             elseif c ~= false then
@@ -393,6 +393,35 @@ function M.new(env)
             if self.drawn[i] ~= false then self.pool[i].hide(); self.drawn[i] = false end
         end
         return shown
+    end
+
+    -- OT3-99: what is on screen now, for the harness and the frame-cost check: the text of every
+    -- plate drawn (name, then title / party bars / status lines), in slot order.
+    function self.shownTexts()
+        local out = {}
+        for i = 1, #self.pool do
+            local c = self.drawn[i]
+            if c and c.text then out[#out + 1] = c.text end
+        end
+        return out
+    end
+
+    -- OT3-99: the frame cost of the plates, measured by the caller around update() (real seconds)
+    -- and mirrored once a second: platesOn, platesShown, platesSelected, platesTexts (JSON) and platesCostMs, the
+    -- mean ms per frame over that second. `set(k, v)` is mp.set (strings only), `encode` json.
+    function self.mirror(costS, t, set, encode)
+        self.costAcc = (self.costAcc or 0) + math.max(0, costS or 0)
+        self.costFrames = (self.costFrames or 0) + 1
+        if self.mirAt and t - self.mirAt < 1 and t >= self.mirAt then return false end
+        local ms = self.costFrames > 0 and self.costAcc * 1000 / self.costFrames or 0
+        self.mirAt, self.costAcc, self.costFrames = t, 0, 0
+        local texts = self.shownTexts()
+        set('platesOn', tostring(self.enabled == true))
+        set('platesShown', tostring(#texts))
+        set('platesSelected', tostring(self.enabled and #self.sel or 0)) -- in range and worked on each frame
+        set('platesTexts', encode(texts))
+        set('platesCostMs', string.format('%.3f', ms))
+        return true
     end
 
     function self.destroy()
