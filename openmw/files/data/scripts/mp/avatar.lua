@@ -292,14 +292,30 @@ function pvp.sweep()
         for _, aid in ipairs(drop) do pcall(function() actives:remove(aid) end) end
     end)
 end
+-- OT3-604 (s204 on 1d545cd5): a second kill blow on a revived body reached the peer ("hit on
+-- peer ... ok=true health=500") and nothing followed: no death, no word of why. A blow this body
+-- refuses is said, at most once a second per reason, with what the refusal read.
+local vetoSaidAt = {}
+local function sayVeto(why, attack) pcall(function()
+    local now = core.getRealTime()
+    if now - (vetoSaidAt[why] or -10) < 1 then return end
+    vetoSaidAt[why] = now
+    local okr, rec = pcall(function() return attack.attacker and attack.attacker.recordId end)
+    local owner = pvp.ownerOf(attack.attacker)
+    local may = {}
+    for k in pairs(pvp.mayHitMe or {}) do may[#may + 1] = tostring(k) end
+    print(string.format('[mp] avatar #%s hit vetoed (%s): by %s owner=%s mayHitMe=[%s] downed=%s protectLeft=%.1f',
+        tostring(pvp.me), why, okr and tostring(rec) or '?', tostring(owner), table.concat(may, ','),
+        tostring(dn.on), math.max(0, dn.protectUntil - now)))
+end) end -- never a throw inside the veto: the refusal must stand whatever the log line does
 local function registerHitVeto()
     if hitHandlerRegistered or not I.Combat then return end
     -- OT3-278: marked registered only once the add went through (as puppet.lua does): a failed
     -- add left the flag set and the PvP veto lost for good. Tried again on the next call.
     local okAdd = pcall(I.Combat.addOnHitHandler, function(attack)
         -- OT3-294: downed or inside a revive's protection: nothing lands, from anyone.
-        if dn.on or dn.protectedNow() then return false end
-        if not pvp.allows(attack.attacker) then return false end
+        if dn.on or dn.protectedNow() then sayVeto(dn.on and 'downed' or 'protected', attack); return false end
+        if not pvp.allows(attack.attacker) then sayVeto('pvp pair not listed', attack); return false end
         if border and not attack.mpBorder then
             if attack.successful ~= false and type(attack.damage) == 'table' then
                 local hp = attack.hitPos

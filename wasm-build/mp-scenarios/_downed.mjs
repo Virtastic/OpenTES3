@@ -70,7 +70,14 @@ export async function duel(ctx, { a, b }) {
 export async function downA(ctx, { a, b, idA }, opts = {}) {
   if (opts.duel !== false) await duel(ctx, { a, b });
   await b.cmd(`hitp:${idA}:500`);
-  await a.waitFor('(function(){var d=JSON.parse(window.omw.state.downed||"{}");return !!(d.on&&d.self);})()', 60_000, 'A is DOWNED (overlay state), not respawned');
+  // OT3-604: when the kill does not land, say what the peer did with it (avatar.lua: the hit
+  // line, a veto and its reason, the downed flags), not just that A stayed up.
+  await a.waitFor('(function(){var d=JSON.parse(window.omw.state.downed||"{}");return !!(d.on&&d.self);})()', 60_000, 'A is DOWNED (overlay state), not respawned')
+    .catch((e) => {
+      const lines = String(ctx.serverLogTail(1e9)).split('\n')
+        .filter((l) => /hit vetoed|hit on peer|CombatHit on peer|\] downed:|downed\.|pvp\.duel|combat\.dropped/.test(l)).slice(-12);
+      throw new Error(`${e.message}\n-- the peer and the server on the blow:\n${lines.join('\n')}`);
+    });
   await a.waitFor('document.getElementById("omw-downed").classList.contains("on")', 5_000, 'the overlay is on screen');
   await b.waitFor(`(function(){var d=JSON.parse(window.omw.state.downed||"{}");return (d.others||[]).some(function(o){return o.id===${idA};});})()`, 10_000, 'B sees A downed');
   ctx.log(`A down: ${JSON.stringify((await downedOf(a)).self)}`);

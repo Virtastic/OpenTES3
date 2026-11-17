@@ -10440,7 +10440,7 @@ do
     and gl:find('av.busyOf', 1, true) == nil)
   local avsrc = io.open('./openmw/files/data/scripts/mp/avatar.lua'):read('*a')
   check('avatar.lua: the hit veto checks downed/protected before the pvp policy',
-    avsrc:find('if dn.on or dn.protectedNow() then return false end\n        if not pvp.allows(attack.attacker) then return false end', 1, true) ~= nil)
+    avsrc:find("if dn.on or dn.protectedNow() then sayVeto(dn.on and 'downed' or 'protected', attack); return false end\n        if not pvp.allows(attack.attacker) then sayVeto('pvp pair not listed', attack); return false end", 1, true) ~= nil)
 end
 
 -- OT3-294: downed, not dead -- the downed player's own client (scripts/mp/downed.lua, wired in
