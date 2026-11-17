@@ -2912,6 +2912,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     requestVariant: (cellKey, refKey, phase, opts) => world.requestVariant(cellKey, refKey, phase, opts),
     assaultCrime: () => config.phases.forkAssaultCrime, // OT3-540
     allies: () => config.phases.forkAllies, // OT3-553
+    storyUnlicensed: () => config.phases.storyUnlicensedFork, // OT3-644
     onForked: (p, _cellKey, refKey) => { world.dropFollowOnTurn(p.charId, refKey); }, // OT3-563
     beforeFight: (p, recordId) => { const h = roster.get(p.id); if (h) quests.peerStoryForFight(h, recordId); }, // OT3-670
     retireVariant: (cellKey, refKey, phase, why) => world.retireVariant(cellKey, refKey, phase, why),
@@ -3494,7 +3495,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const licence = mover !== undefined && mover.system !== true
       ? licenceRows.moved(mover.inWorld && !mover.bot ? human(mover) : undefined)
       : licenceRows.full(roster.humansInWorld().filter((p) => !p.bot).map(human));
-    for (const peer of allPeersImpl()) peer.peer.sendEvent('StoryLicense', licence);
+    // OT3-644: `open` = the peer forks an unlicensed blow on a story actor instead of sparing it.
+    const body = config.phases.storyUnlicensedFork ? { ...licence, open: true } : licence;
+    for (const peer of allPeersImpl()) peer.peer.sendEvent('StoryLicense', body);
   };
   // ONE PvP RULE ON THE PEER TOO (pvp-pairs.ts): the plugin's answer for every ordered pair of
   // players in view of each other, the whole table each push, so a restarted or new peer is

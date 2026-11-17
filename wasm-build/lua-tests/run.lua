@@ -8520,6 +8520,17 @@ do
   check('OT3-270: a Respawn-flagged actor stays shared', fr.decide({ story = false, content = true, fight = 0, respawning = true }) == nil)
   check('OT3-270: a levelled spawn / summon (no content file) stays shared', fr.decide({ story = false, content = false, fight = 0 }) == nil)
   check('a story actor forks on a licensed blow whatever its Fight', fr.decide({ story = true, licensed = true, content = true, fight = 100 }) == 'fork')
+  -- OT3-644: [phases] storyUnlicensedFork (the licence's `open`): Vivec for the back path.
+  check('OT3-644: open licence: an unlicensed blow on a story original forks too', fr.decide({ story = true, licensed = false, open = true, content = true }) == 'fork')
+  check('OT3-644: ...and on its copy (the fight in the attacker\'s world) it is an ordinary hit', fr.decide({ story = true, licensed = false, open = true, content = false }) == nil)
+  check('OT3-644: ...a story corpse never forks', fr.decide({ story = true, open = true, content = true, dead = true }) == nil)
+  check('OT3-644: ...a story ally siding with a forked victim joins', fr.siderJoins({ story = true, licensed = false, open = true, content = true }) == true)
+  local cbs = io.open('./openmw/files/data/scripts/mp/combat.lua'):read('*a')
+  local cps = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
+  check('OT3-644: the peer keeps the licence\'s open flag and every verdict reads it (melee, spells, siders)',
+    cbs:find("open = data.open == true", 1, true) ~= nil and cbs:find("section:set('open', story.open)", 1, true) ~= nil
+    and select(2, cbs:gsub('info%.open = story%.open == true', '')) == 2
+    and cps:find("info.open = section:get('open') == true", 1, true) ~= nil)
   local fakeTypes = { Actor = { isDead = function() return false end, stats = { ai = { fight = function(o) return { modified = o.fight } end } } } }
   local function obj(t) t.type = { record = function(o) return { isRespawning = o.resp } end }; return t end
   local inf = fr.actorInfo(obj({ contentFile = 'morrowind.esm', fight = 90, resp = true }), fakeTypes)

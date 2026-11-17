@@ -189,6 +189,11 @@ export interface Config {
      *  variant in the fork's phase (no new phase key). true = vanilla (the default); false = the
      *  pre-OT3-553 rule: a fight in a fork is one on one. */
     forkAllies: boolean;
+    /** OT3-644: a player's blow on a protected story actor (content-table storyActors) they hold
+     *  no licence for forks into their own world like a licensed one: the fight, the death and its
+     *  consequences are theirs alone (vanilla's "thread of prophecy severed", the main quest's back
+     *  path through Vivec). true = vanilla (the default); false = such a blow is spared (OT3-164). */
+    storyUnlicensedFork: boolean;
   };
   login: {
     allowRegistration: boolean;
@@ -843,8 +848,9 @@ function parsePhases(t: Tree): Config['phases'] {
   const requireMatchingTables = optBool(t, 'phases', 'requireMatchingTables', !harnessAuth);
   const forkAssaultCrime = optBool(t, 'phases', 'forkAssaultCrime', true);
   const forkAllies = optBool(t, 'phases', 'forkAllies', true);
+  const storyUnlicensedFork = optBool(t, 'phases', 'storyUnlicensedFork', true);
   return { maxActivePerCell, maxActivePerRegion, alertActivePerCell, releaseGraceSec, maxGhostTargetsPerViewer, soakVariantsPerCell,
-    requireMatchingTables, forkAssaultCrime, forkAllies };
+    requireMatchingTables, forkAssaultCrime, forkAllies, storyUnlicensedFork };
 }
 
 /**

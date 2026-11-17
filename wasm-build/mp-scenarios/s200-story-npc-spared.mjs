@@ -37,6 +37,9 @@ import { join } from 'node:path';
 const PHASE = mkdtempSync(join(tmpdir(), 's200-phase-'));
 writeFileSync(join(PHASE, 'story-kills.json'), JSON.stringify({ fargoth: [{ quest: 'ms_fargothring', index: 100, source: 's200' }] }));
 export const serverEnv = { OMW_PHASE_TABLES: PHASE };
+// OT3-644: step 1 is the spare rule, which is now [phases] storyUnlicensedFork = false (the default
+// forks an unlicensed blow into the attacker's own world: s660).
+export const serverRules = '\n[phases]\nstoryUnlicensedFork = false\n';
 const STEP = 30_000;
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 export const bootTimeoutMs = 420_000;

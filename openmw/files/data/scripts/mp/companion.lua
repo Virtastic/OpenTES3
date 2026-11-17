@@ -272,6 +272,7 @@ return guard.script({
                         local info = fr.actorInfo(self.object, types) -- OT3-270: content, Respawn flag, Fight
                         info.story = actors[rid] == true
                         info.licensed = lic ~= nil and lic[rid] == true
+                        info.open = section:get('open') == true -- OT3-644: an unlicensed blow forks too
                         -- OT3-551: our leader's blow is a friendly hit (the engine forgives the
                         -- first ones, Npc::onHit friendlyHit), not a fight to fork.
                         if followsActor(attack.attacker) then

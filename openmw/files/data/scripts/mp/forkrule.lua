@@ -1,13 +1,15 @@
 -- OT3-269: WHAT A PLAYER'S BLOW ON AN ACTOR DOES ON THE SIM PEER (pure; no engine calls).
 -- Used by companion.lua (melee, on the victim) and combat.lua (spells). See
 -- server/src/phase/fork.ts for the design. Verdicts:
---   'spare' -- refused, nothing lands: a story actor the attacker holds no licence for (OT3-164).
+--   'spare' -- refused, nothing lands: a story actor the attacker holds no licence for (OT3-164),
+--              unless the server's licence says `open` (OT3-644, [phases] storyUnlicensedFork):
+--              then that blow forks like a licensed one, into the attacker's own world.
 --   'fork'  -- refused HERE, and the peer asks the server to fork the fight into the attacker's
 --              own phase (ActorForkRequest); the blow is replayed onto the variant as its
 --              starting health. Only ever on the ORIGINAL content actor: a variant (a runtime
 --              copy, no content file) is the fight itself and takes the blow normally.
 --   nil     -- an ordinary hit.
--- info = { story, licensed, content, dead, respawning, follower (booleans), fight, friendlyHits (numbers) }.
+-- info = { story, licensed, open, content, dead, respawning, follower (booleans), fight, friendlyHits (numbers) }.
 --
 -- OT3-270: every unique content actor dies per character, not only story actors. Unique = placed
 -- by a content file (a levelled spawn or a summon is a runtime object: no content file) and not
@@ -26,7 +28,7 @@ forkrule.FRIENDLY_HITS = 4
 
 function forkrule.decide(i)
     if type(i) ~= 'table' then return nil end
-    if i.story and not i.licensed then return 'spare' end
+    if i.story and not i.licensed and not i.open then return 'spare' end
     if i.dead or not i.content then return nil end
     -- OT3-551: a stray swing at one's own companion is the engine's friendly hit, not a fight.
     if i.follower and (tonumber(i.friendlyHits) or 0) < forkrule.FRIENDLY_HITS then return nil end

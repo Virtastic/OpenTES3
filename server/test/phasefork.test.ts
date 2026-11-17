@@ -62,7 +62,7 @@ test('pure: budget.hasRoom counts idle slots it could give up', () => {
 // ------------------------------------------------------------------ pure: the registry
 
 type Facts = Map<string, Record<string, CellFacts>>;
-function harness(opts: { hp?: { c: number; b: number }; fell?: boolean; clock?: { t: number }; room?: boolean; licensed?: Set<string>; story?: Set<string>; sharers?: string[]; variantOk?: boolean } = {}) {
+function harness(opts: { hp?: { c: number; b: number }; fell?: boolean; clock?: { t: number }; room?: boolean; licensed?: Set<string>; story?: Set<string>; sharers?: string[]; variantOk?: boolean; storyUnlicensed?: boolean } = {}) {
   const facts: Facts = new Map();
   const players = new Map<number, ForkPlayer>([[1, { id: 1, charId: 'B', cellKey: CELL }], [2, { id: 2, charId: 'A', cellKey: CELL }],
     [3, { id: 3, charId: 'C', cellKey: CELL }]]);
@@ -95,6 +95,7 @@ function harness(opts: { hp?: { c: number; b: number }; fell?: boolean; clock?: 
     isStory: (r) => (opts.story ?? new Set(['fargoth'])).has(r),
     licensed: (p, r) => (opts.licensed ?? new Set(['B'])).has(p.charId) && r === 'fargoth',
     ...(opts.sharers ? { sharers: () => opts.sharers! } : {}),
+    ...(opts.storyUnlicensed !== undefined ? { storyUnlicensed: () => opts.storyUnlicensed === true } : {}),
     tell: (id, text) => told.push([id, text]),
     ...(opts.hp ? { variantHp: () => opts.hp } : {}),
     ...(opts.fell !== undefined ? { fell: () => opts.fell === true } : {}),
@@ -120,6 +121,24 @@ test('pure: a licensed first blow forks: fact for the attacker, a variant in the
   assert.equal(h.forks.request(req(3, { recordId: 'rat', refKey: 'c:60:0' })), 'forked', 'OT3-270: any player forks a unique actor the peer asks about');
   assert.equal(h.forks.request(req(1, { refKey: 'n:5' })), 'not_forkable', 'content actors only');
   assert.equal(h.forks.request(req(99)), 'no_player');
+});
+
+// OT3-644: the main quest's back path. With [phases] storyUnlicensedFork an unlicensed blow on a
+// story actor forks into the attacker's own world (Vivec dies for them alone) instead of being
+// refused; off, the OT3-164 rule stands.
+test('OT3-644 pure: storyUnlicensed forks an unlicensed blow on a story actor into the attacker\'s world', () => {
+  const off = harness();
+  assert.equal(off.forks.request(req(2)), 'unlicensed', 'off (absent): refused as before');
+  assert.equal(harness({ storyUnlicensed: false }).forks.request(req(2)), 'unlicensed', 'off: refused as before');
+  const h = harness({ storyUnlicensed: true });
+  assert.equal(h.forks.request(req(2)), 'forked');
+  const f = h.facts.get('A')![CELL]![X] as Extract<Fact, { t: 'forked' }>;
+  assert.equal(f.t, 'forked', 'the fact is the attacker\'s');
+  const K = h.keyOf('A')!;
+  assert.ok(K);
+  assert.equal(h.variants.get(`${CELL}|${X}|${K}`)?.combat, 2, 'their copy fights them');
+  assert.equal(h.facts.get('B'), undefined, 'the licensed bystander is untouched (their story actor stands)');
+  assert.equal(h.facts.get('C'), undefined);
 });
 
 test('OT3-540/547 pure: a blow fork replays the blow (with the crime unless [phases] forkAssaultCrime is off); a script fight does not', () => {
@@ -334,7 +353,7 @@ type Body = Record<string, unknown>;
 const evs = (c: TestClient, name: string) => c.inbox.events.filter((e) => e.name === name).map((e) => e.value as Body);
 
 async function world(t: test.TestContext, dataDir = tmpDataDir(), peerName = 'simpeer-world', phaseRefs?: Record<string, Record<string, { id: string }>>,
-  storyKills?: Record<string, { quest: string; index: number }[]>) {
+  storyKills?: Record<string, { quest: string; index: number }[]>, storyUnlicensedFork = false) {
   writeFileSync(pathJoin(dataDir, 'content-table.json'), JSON.stringify({ storyActors: { fargoth: ['fq'] } }));
   const savedTables = process.env.OMW_PHASE_TABLES;
   if (phaseRefs || storyKills) {
@@ -344,7 +363,9 @@ async function world(t: test.TestContext, dataDir = tmpDataDir(), peerName = 'si
   } else process.env.OMW_PHASE_TABLES = pathJoin(dataDir, 'no-tables');
   const server = await startServer({
     requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
-    configOverride: { server: { password: PEER_PASS }, limits: { harness: true }, time: { scale: 0 } },
+    // OT3-644: these tests pin the licence (OT3-164: an unlicensed blow is refused); the default
+    // (on) has its own test below.
+    configOverride: { server: { password: PEER_PASS }, limits: { harness: true }, time: { scale: 0 }, phases: { storyUnlicensedFork } },
   });
   if (savedTables === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = savedTables;
   let closed = false;
@@ -383,6 +404,21 @@ async function world(t: test.TestContext, dataDir = tmpDataDir(), peerName = 'si
     { cellKey: CELL, epoch, ref: R(index), recordId, playerId, hp: { c: 70, b: 100 } });
   return { server, peer, epoch, join, license, lastPeerState, forkHit, close };
 }
+
+// OT3-644 wired: the default. An unlicensed character's blow on a story actor forks into their own
+// world; the licensed bystander (and everyone else) keeps the original, and the peer is told the
+// licence is open (StoryLicense open=true: forkrule.lua forks instead of sparing).
+test('OT3-644 wired: [phases] storyUnlicensedFork (default) forks an unlicensed blow; the peer is told', async (t) => {
+  const { server, peer, join, forkHit } = await world(t, tmpDataDir(), 'simpeer-world', undefined, undefined, true);
+  const a = await join('Avis');     // no quest stage: the would-be back-path killer
+  const b = await join('Brannoc');  // a bystander beside the actor
+  await peer.waitUntil(() => evs(peer, 'StoryLicense').some((e) => e['open'] === true), 'the peer is told the licence is open');
+  forkHit(a.id);
+  await a.c.waitUntil(() => server.forks.size === 1, 'the fork');
+  await settle(300);
+  assert.ok(server.phases.keyOf(a.charId, CELL), 'A is in their own world now');
+  assert.equal(server.phases.keyOf(b.charId, CELL), undefined, 'B keeps the shared original');
+});
 
 test('wired: the first licensed blow forks; the bystander keeps, sees and talks to the original; death is B\'s fact only', async (t) => {
   const { server, peer, epoch, join, license, lastPeerState, forkHit } = await world(t);

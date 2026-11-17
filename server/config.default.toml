@@ -1484,6 +1484,12 @@ forkAssaultCrime = true
 # join the fork and fight the attacker, as vanilla's ally aid does; each costs a variant in the
 # fork's phase (no new phase key). false = a fight in a fork is one on one (the rule before OT3-553).
 forkAllies = true
+# OT3-644: a blow on a protected story actor (Vivec, Caius, Divayth Fyr, Yagrum Bagarn, Fargoth...)
+# from a character no quest stage licenses forks the fight into that character's own world, as a
+# licensed one does: the actor dies for the killer only ("the thread of prophecy is severed" on
+# their screen), everyone else keeps theirs, and the main quest's back path (Vivec's Wraithguard to
+# Yagrum Bagarn, CX_BackPath) can be played. false = such a blow is spared, nothing lands (OT3-164).
+storyUnlicensedFork = true
 maxGhostTargetsPerViewer = 6      # OT3-274: ghost NPCs (another phase's fight/talk/escort) one viewer sees at once, nearest first
 # TEST ONLY (OT3-209 soak): give every online character one synthetic peer-visible fact in the
 # cell they stand in (variant = hash(character) mod N), so a bot soak produces phased cells.

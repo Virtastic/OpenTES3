@@ -165,6 +165,9 @@ export interface ForkDeps {
   /** A protected story actor (content-table storyActors): only a licensed player forks it. */
   isStory(recordId: string): boolean;
   licensed(p: ForkPlayer, recordId: string): boolean;
+  /** OT3-644 ([phases] storyUnlicensedFork): an unlicensed player's blow on a story actor forks too
+   *  (into their own world; nobody else's actor is touched). Absent = false (OT3-164: refused). */
+  storyUnlicensed?(): boolean;
   /** Does this request fork? Default (OT3-270): every content actor the peer asks about -- the
    *  peer decides by forkrule.lua (not hostile by default, not Respawn-flagged). */
   forkable?(req: ForkRequest, story: boolean): boolean;
@@ -253,7 +256,10 @@ export class PhaseForks {
     if (!CONTENT_REF.test(req.refKey)) { count('refused_not_content'); return 'not_forkable'; }
     const rid = req.recordId?.toLowerCase();
     const story = rid !== undefined && this.deps.isStory(rid);
-    if (story && !this.deps.licensed(p, rid)) { count('refused_unlicensed'); return 'unlicensed'; }
+    if (story && !this.deps.licensed(p, rid)) {
+      if (this.deps.storyUnlicensed?.() !== true) { count('refused_unlicensed'); return 'unlicensed'; }
+      count('story_unlicensed'); // OT3-644: their own world's story actor, theirs to kill
+    }
     if (this.deps.forkable && !this.deps.forkable(req, story)) { count('refused_not_forkable'); return 'not_forkable'; }
     const cur = this.deps.facts(p.charId, req.cellKey)?.[req.refKey];
     if (cur?.t === 'forked') {

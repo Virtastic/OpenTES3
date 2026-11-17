@@ -476,3 +476,24 @@ container by the bed).
 containers exist in only a handful of halls (three chests in the Ald-ruhn Fighters Guild; NPC
 desks and sacks elsewhere), and the full guild chests hold the guild's supplies, which a stash
 would empty. A guild stash needs a new placed container per hall: a follow-up ticket.
+## OT3-644 A story actor dies for whoever kills it, in their own world (2026-11-17, delegated)
+
+**Decision.** A player's blow on a protected story actor (content-table `storyActors`: Vivec,
+Caius, Divayth Fyr, Yagrum Bagarn, Fargoth, ...) that no quest stage of theirs licenses forks the
+fight into that player's own world, exactly as a licensed blow does (OT3-269), instead of being
+spared (OT3-164). `[phases] storyUnlicensedFork = true` is the default; `false` restores the spare.
+
+**Why.** Vanilla lets one player kill any of them at a price ("the thread of prophecy is
+severed"), and the main quest's back path needs it: Vivec's Wraithguard taken to Yagrum Bagarn
+(CX_BackPath). OT3-164 protected these actors because a kill in the shared world ended the story
+for everyone. Since OT3-269/270 a fork is private: the copy, its death, its corpse and the
+consequences belong to the attacker (and the party members who share the fork), the original
+stands untouched for everyone else, so the protection has nothing left to protect. A licence still
+matters for who joins a fork as a sharer (fork.ts defaultForkSharers).
+
+**Implies.** The server sends the peer's StoryLicense with `open = true`; forkrule.lua forks an
+unlicensed blow when it is set (melee in companion.lua, spells and siders in combat.lua); fork.ts
+admits it (`omwmp_phase_forks_total{result="story_unlicensed"}`). s200 pins the old rule with the
+flag off; s660 drives the Vivec kill. Not proven yet: that Wraithguard reaches the killer as
+quest corpse loot (the generated content table must list it as a quest item vivec_god carries),
+and CX_BackPath end to end.

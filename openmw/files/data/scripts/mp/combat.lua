@@ -598,10 +598,13 @@ combat.handlers.MP_StoryLicense = function(data)
         local obj = deps and deps.puppetObjOf(tonumber(pid))
         if obj then byAvatar[obj.id] = byPlayer[pidKey(pid)] end
     end
-    story = { actors = set(data.actors), byPlayer = byPlayer }
+    -- OT3-644: `open` = an unlicensed blow on a story actor forks into the attacker's world
+    -- (the fight and the death are theirs alone) instead of being spared (forkrule.decide).
+    story = { actors = set(data.actors), byPlayer = byPlayer, open = data.open == true }
     local section = require('openmw.storage').globalSection('mpStory')
     section:set('actors', story.actors)
     section:set('byAvatar', byAvatar)
+    section:set('open', story.open)
 end
 
 -- OT3-164: every player avatar body on this peer, licensed or not yet mapped, so the melee veto
@@ -702,6 +705,7 @@ function combat.onForkSider(data)
     local info = forkrule.actorInfo(a, types)
     info.story = story.actors[rid] == true
     info.licensed = lic ~= nil and lic[rid] == true
+    info.open = story.open == true -- OT3-644
     if not forkrule.siderJoins(info) then return false end
     local hp = nil
     pcall(function()
@@ -759,6 +763,7 @@ function combat.forkGate(victim, attackerId)
     local info = forkrule.actorInfo(victim, types) -- OT3-270: content, Respawn flag, Fight
     info.story = story.actors[rid] == true
     info.licensed = lic ~= nil and lic[rid] == true
+    info.open = story.open == true -- OT3-644
     local verdict = forkrule.decide(info)
     if verdict ~= 'fork' then return false end
     if combat.requestFork(victim, tonumber(attackerId), nil) then combat.askSiders(victim, tonumber(attackerId)) end -- OT3-553

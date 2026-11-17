@@ -153,6 +153,7 @@ killEffectCheck = "observe"      # ships "observe"; enforce = a co-fighter outsi
 # [setup]  singlePlayer = true            the front page offers single player
 # [phases] forkAssaultCrime = true        assaulting a peaceful NPC in a forked fight is vanilla's assault (OT3-540)
 # [phases] forkAllies = true              a forked victim's followers and escorts join its fight (OT3-553)
+# [phases] storyUnlicensedFork = true     an unlicensed blow on a story actor forks into the attacker's world (OT3-644)
 # Capacity and hygiene:
 # [limits] maxVisiblePlayers = 50         0 = no cap (WARN)
 # [limits] peerCrashQuarantine = true     a crash-the-peer input is cut off after two crashes
