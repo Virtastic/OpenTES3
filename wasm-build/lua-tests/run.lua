@@ -14800,9 +14800,9 @@ do
   local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   check('the teleport-door overlay hook runs through guard.hook (a throw there kept the door shut)',
     gl:find("I.Activation.addHandlerForType(types.Door, guard.hook('global.doorCellLoad', function(door, actor)", 1, true) ~= nil)
-  check('interface hooks in mp/*.lua: 10 reviewed sites (4 guarded: skillUsed, weapon-use gate (OT3-447), companion onHit, door overlay; 6 veto by design: pickup, NPC dialogue lock, ghost x2, PvP veto, puppet hit)',
-    n == 10, n .. ': ' .. table.concat(sites, ' '))
-  hookLine = string.format('\nhooks:    %d handed to builtin interfaces: 4 guarded (guard.hook / pcall body), %d bare on purpose (a throw vetoes: fail closed)', n, n - 4)
+  check('interface hooks in mp/*.lua: 11 reviewed sites (5 guarded: skillUsed, weapon-use gate (OT3-447), companion onHit, door overlay, chargen tutorial doors (OT3-742); 6 veto by design: pickup, NPC dialogue lock, ghost x2, PvP veto, puppet hit)',
+    n == 11, n .. ': ' .. table.concat(sites, ' '))
+  hookLine = string.format('\nhooks:    %d handed to builtin interfaces: 5 guarded (guard.hook / pcall body), %d bare on purpose (a throw vetoes: fail closed)', n, n - 5)
   package.loaded['scripts.mp.guard'] = nil
 end
 
@@ -16959,6 +16959,78 @@ do
     g:find("tickStep('chargenTick', chargenTick)\n            tickStep('chargenSealTick', kit.chargenSealTick)", 1, true) ~= nil
       and g:find("world.mwscript.getGlobalVariables()['chargenstate']", 1, true) ~= nil
       and cm:find('scripts/mp/chargenseal.lua', 1, true) ~= nil)
+  package.loaded['scripts.mp.chargenseal'] = nil
+end
+
+print('OT3-742: a finished character can always leave the census office (chargenseal.lua)')
+do
+  package.loaded['scripts.mp.chargenseal'] = nil
+  local seal = require('scripts.mp.chargenseal')
+  local shared = require('scripts.mp.shared')
+  local function mkScript(rid, vars)
+    local v = setmetatable({}, { __index = function(_, k) return vars[k] end,
+      __newindex = function(_, k, val) if vars[k] == nil then error('No variable "' .. k .. '"') end; vars[k] = val end })
+    return { recordId = rid, variables = v, vars = vars }
+  end
+  local scripts, locks, teleportFlag, dests = {}, {}, {}, {}
+  local function mkObj(id, recordId, script, locked, dest)
+    local o = { id = id, recordId = recordId }
+    scripts[o] = script; locks[o] = locked; teleportFlag[o] = dest ~= nil; dests[o] = dest
+    return o
+  end
+  local hall = mkObj('h', 'chargen door hall', nil, true)
+  local front = mkObj('f', 'ex_nord_door_01', nil, true, { cell = 'Seyda Neen', pos = 'dock' })
+  local guardNpc = mkObj('g', 'chargen door guard', mkScript('CharGenDoorGuardTalker', { done = 0, timer = 0 }))
+  local exitCaptain = mkObj('x', 'CharGen Exit Door', mkScript('CharGenDoorExitCaptain', { done = 0 }), false, { cell = 'Seyda Neen', pos = 'town' })
+  local enterCaptain = mkObj('e', 'chargen door captain', mkScript('CharGenDoorEnterCaptain', { done = 0 }), false, { cell = 'Seyda Neen, Census and Excise Office', pos = 'captain' })
+  local stuffExit = mkObj('s', 'chargen door exit', mkScript('CharGenDoorExit', { done = 0 }), false, { cell = 'Seyda Neen', pos = 'courtyard' })
+  local office = { isExterior = false, name = 'Seyda Neen, Census and Excise Office',
+    getAll = function() return { hall, front, guardNpc, exitCaptain, stuffExit } end }
+  local lockable = { isLocked = function(o) return locks[o] == true end, unlock = function(o) locks[o] = false end }
+  local door = { isTeleport = function(o) return teleportFlag[o] end, destCell = function(o) return dests[o].cell end,
+    destPosition = function(o) return dests[o].pos end, destRotation = function() return 'rot' end }
+  local cs = -1
+  local player = { cell = office }
+  local moved = {}
+  local env = { types = { NPC = {} }, isChargenCell = shared.isChargenCell, isSystem = false, player = player,
+    exteriorCell = function() return nil end, getLocalScript = function(o) return scripts[o] end,
+    chargenState = function() return cs end, lockable = lockable, door = door,
+    teleport = function(a, cell, pos, rot) moved[#moved + 1] = { a = a, cell = cell, pos = pos, rot = rot } end }
+  local function at(t) env.cellKey = shared.cellKeyOf(player.cell); return seal.tick(t, env) end
+
+  seal.reset(); cs = 10
+  at(0)
+  check('in creation the hall door stays locked (the papers open it)', locks[hall] == true and scripts[guardNpc].vars.done == 0)
+  check('...and the captain\'s doors keep their requirement (the handler leaves the activation to the engine)',
+    seal.onDoorActivate(exitCaptain, player, env) == nil and seal.onDoorActivate(enterCaptain, player, env) == nil and #moved == 0)
+  seal.reset(); cs = -1
+  at(10)
+  check('a finished character in the office: the hall door is unlocked and the guard no longer asks for papers',
+    locks[hall] == false and scripts[guardNpc].vars.done == 1)
+  check('...the first room\'s door to the dock keeps its lock (as in the game)', locks[front] == true)
+  check('...no door script\'s done flag is written (it would stop the door passing the activation on)',
+    scripts[exitCaptain].vars.done == 0 and scripts[stuffExit].vars.done == 0)
+  check('the captain\'s exit takes a finished character to its destination without the package',
+    seal.onDoorActivate(exitCaptain, player, env) == false and #moved == 1 and moved[1].a == player
+      and moved[1].cell == 'Seyda Neen' and moved[1].pos == 'town' and moved[1].rot == 'rot')
+  check('...so does the courtyard door to the captain without the ring', seal.onDoorActivate(enterCaptain, player, env) == false
+    and #moved == 2 and moved[2].pos == 'captain')
+  check('...the stuff room\'s exit (its script passes the activation on itself) and plain doors are left to the engine',
+    seal.onDoorActivate(stuffExit, player, env) == nil and seal.onDoorActivate(front, player, env) == nil and #moved == 2)
+  locks[exitCaptain] = true
+  check('...a locked captain door is the engine\'s to refuse', seal.onDoorActivate(exitCaptain, player, env) == nil and #moved == 2)
+  locks[exitCaptain] = false
+  check('...another actor activating it is left alone', seal.onDoorActivate(exitCaptain, { id = 'npc' }, env) == nil and #moved == 2)
+  env.isSystem = true
+  check('...and never on the sim peer', seal.onDoorActivate(exitCaptain, player, env) == nil and #moved == 2)
+  env.isSystem = false
+  env.teleport = function() error('mid-teleport') end
+  check('...a teleport that throws leaves the activation to the engine', seal.onDoorActivate(exitCaptain, player, env) == nil)
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local a1 = g:find("guard.hook('global.chargenSealDoor'", 1, true)
+  local a2 = g:find("guard.hook('global.doorCellLoad'", 1, true)
+  check('global.lua registers the door handler before the cell-load one (that one still runs first)',
+    a1 ~= nil and a2 ~= nil and a1 < a2 and g:find('lockable = types.Lockable', 1, true) ~= nil)
   package.loaded['scripts.mp.chargenseal'] = nil
 end
 

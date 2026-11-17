@@ -102,7 +102,18 @@ do
         exteriorCell = function(x, y) return world.getExteriorCell(x, y) end,
         getLocalScript = function(obj) return world.mwscript.getLocalScript(obj) end,
         chargenState = function() return world.mwscript.getGlobalVariables()['chargenstate'] end,
+        door = types.Door,
+        lockable = types.Lockable, -- OT3-742: the census hall door
+        teleport = function(actor, cell, pos, rot) actor:teleport(cell, pos, rot) end,
     }
+    -- OT3-742: the captain's tutorial doors let a finished character through. Registered before
+    -- the door cell-load handler below, so that one (handlers run last-added first) still raises
+    -- the loading overlay before this one answers the activation.
+    I.Activation.addHandlerForType(types.Door, guard.hook('global.chargenSealDoor', function(door, actor)
+        env.isSystem = mp.isSystem()
+        env.player = world.players[1]
+        return chargenseal.onDoorActivate(door, actor, env)
+    end))
     function kit.chargenSealTick()
         env.isSystem = mp.isSystem()
         env.player = world.players[1]

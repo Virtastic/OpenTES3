@@ -18,8 +18,23 @@
 -- opening actor's script in reach is put in the state vanilla leaves it in once the tutorial is
 -- past it (the state its own script ends on: -1 / done 1), on THIS engine only. A character
 -- still in creation (chargenstate >= 0) is never touched, so no step they have not done is
--- skipped. Never on the sim peer. Door scripts are left alone: their done flag also stops them
--- passing the activation on, so a sealed door would never open.
+-- skipped. Never on the sim peer. A script that reads OnActivate is never given a done flag: once
+-- it has polled OnActivate the engine holds the object's activation for it (RefData
+-- Flag_SuppressActivate, cleared only by its own Activate), and a done flag that returns before
+-- that call would leave the door or the papers dead for the session.
+--
+-- OT3-742: THE WAY OUT. The office's tutorial doors gate on what creation hands out, and on a
+-- fresh engine they are as a new game leaves them: the hall door locked (100) until the door
+-- guard sees "CharGen StatsSheet", the courtyard's door to the captain refusing without
+-- "ring_keley" (CharGenDoorEnterCaptain), the captain's exit to the town refusing without
+-- "bk_a1_1_caiuspackage" (CharGenDoorExitCaptain); the first room's own door to the dock is
+-- locked 100 in the game itself. A finished character in the first room (in through the dock's
+-- customs door, Seyda Neen's PrisonMarker after an arrest, a relog there) who no longer carries
+-- the papers, the ring or the package was held inside. While creation is over: the hall door is
+-- unlocked on this engine (what the guard's script did in their own creation; the office is a
+-- chargen cell, local-only), and the two captain doors take a finished character through
+-- (seal.onDoorActivate: the activation is answered by the door's own destination, the script's
+-- requirement is not asked again).
 local seal = {}
 
 -- script record id (lower case) -> the locals its own script ends on, written only when they differ.
@@ -33,8 +48,13 @@ seal.FINISHED = {
     chargenfatiguebarrel = { done = 1 },    -- the courtyard barrel's map-menu box
     chargenjournalmessage = { done = 1 },   -- the "press Journal" box outside the office
     chargenbed = { done = 1 },              -- the bed's rest box (activation still opens the rest menu)
-    chargenstatssheet = { state = 20 },     -- the papers' inventory-menu boxes
+    chargendoorguardtalker = { done = 1 },  -- the hall guard's "no further until you have your papers" (OT3-742)
 }
+
+-- OT3-742: content refs (record id, lower case) unlocked on a finished character's engine.
+seal.UNLOCK = { ['chargen door hall'] = true }
+-- OT3-742: door scripts whose requirement a finished character is not asked again.
+seal.PASS_DOORS = { chargendoorentercaptain = true, chargendoorexitcaptain = true }
 
 seal.WINDOW_S = 10   -- how long after entering a cell its actors are checked (cells stream in)
 seal.RESCAN_S = 0.5
@@ -67,6 +87,43 @@ function seal.sealObject(obj, getLocalScript)
         print('[mp] chargenseal: ' .. line .. ' set to its finished state (creation is over)')
     end
     return n
+end
+
+-- OT3-742: unlock one of seal.UNLOCK. env.lockable is types.Lockable. Returns 1 when unlocked.
+function seal.unlockObject(obj, env)
+    local okR, rid = pcall(function() return string.lower(tostring(obj.recordId)) end)
+    if not (okR and seal.UNLOCK[rid]) then return 0 end
+    local okL, locked = pcall(function() return env.lockable.isLocked(obj) end)
+    if not (okL and locked) then return 0 end
+    if not pcall(env.lockable.unlock, obj) then return 0 end
+    state.log[#state.log + 1] = rid .. '.unlocked'
+    print('[mp] chargenseal: ' .. rid .. ' unlocked (creation is over)')
+    return 1
+end
+
+-- OT3-742: an I.Activation handler for doors. A finished character activating one of the
+-- captain's tutorial doors goes through it: the door's own destination, as an unscripted door
+-- would take them. Returns false when it handled the activation (the engine's, and so the
+-- script's, is skipped), nil otherwise. env: { isSystem, player, chargenState, getLocalScript,
+-- door (types.Door), lockable (types.Lockable), teleport(actor, cell, pos, rot) }.
+function seal.onDoorActivate(door, actor, env)
+    if env.isSystem or not actor or actor ~= env.player then return nil end
+    local okC, cs = pcall(env.chargenState)
+    if not okC or cs ~= -1 then return nil end -- in creation: the tutorial's own rule stands
+    local okS, script = pcall(env.getLocalScript, door)
+    if not okS or not script then return nil end
+    local okR, rid = pcall(function() return string.lower(tostring(script.recordId)) end)
+    if not (okR and seal.PASS_DOORS[rid]) then return nil end
+    local okT, tp = pcall(env.door.isTeleport, door)
+    if not (okT and tp) then return nil end
+    local okL, locked = pcall(function() return env.lockable.isLocked(door) end)
+    if okL and locked then return nil end -- a lock is the engine's to refuse
+    local okD, cell, pos, rot = pcall(function() return env.door.destCell(door), env.door.destPosition(door), env.door.destRotation(door) end)
+    if not okD or not cell then return nil end
+    if not pcall(env.teleport, actor, cell, pos, rot) then return nil end
+    state.log[#state.log + 1] = rid .. '.passed'
+    print('[mp] chargenseal: ' .. tostring(door.recordId) .. ' (' .. rid .. ') let a finished character through')
+    return false
 end
 
 -- The objects to check for the player standing in `cell`: everything in a chargen interior
@@ -110,6 +167,7 @@ function seal.tick(now, env)
     local okP, cell = pcall(function() return player.cell end)
     for _, obj in ipairs(seal.candidates(okP and cell or nil, env)) do
         n = n + seal.sealObject(obj, env.getLocalScript)
+        if env.lockable then n = n + seal.unlockObject(obj, env) end
     end
     state.written = state.written + n
     return n
