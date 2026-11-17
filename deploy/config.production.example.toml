@@ -14,9 +14,10 @@
 # Check it (read-only; inside the peer image so the tables are checked too):
 #   docker run --rm -i --entrypoint node <PEER_TAG> dist/tools/check-config.mjs - --profile production < config.toml
 # or let the deploy do it: deploy/deploy-compose.sh ... --config-path <DATA_DIR>/config.toml
-# (OMW_CONFIG_PROFILE=production in the peer container's environment = the boot line's profile.)
+# (OPENTES3_CONFIG_PROFILE=production in the peer container's environment = the boot line's profile.)
 #
-# Secrets stay out of this file: OMW_OIDC_GOOGLE_SECRET / OMW_OIDC_DISCORD_SECRET, OMW_ENGINE_PIN.
+# Secrets stay out of this file: OPENTES3_OIDC_GOOGLE_SECRET / OPENTES3_OIDC_DISCORD_SECRET, OPENTES3_ENGINE_PIN
+# (the old OMW_* spellings are still read: OT3-713, server/src/envnames.ts).
 # Placeholders: as deploy/config.playtest.example.toml, plus <APPEAL_CONTACT>.
 # Decisions: Plane OT3-535 (digest) and DECISIONS-V2.md; the key each decision maps to is on OT3-535.
 
@@ -37,7 +38,7 @@ sameCellJump = "observe"         # ships "enforce": same-cell jumps over 1024 u 
 msgsBurst = 300                  # = default; 5 s of msgsPerSec so a lag spike's backlog is not a kick
 
 [engine]
-pin = "<ENGINE_HASH>"            # or OMW_ENGINE_PIN; empty = the first client defines the standard
+pin = "<ENGINE_HASH>"            # or OPENTES3_ENGINE_PIN; empty = the first client defines the standard
 enforce = "refuse"               # a WRONG pin refuses everyone: check it against the served engine
 
 [auth]

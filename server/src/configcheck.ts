@@ -22,6 +22,7 @@ import { LOCKER_ACCOUNT_MAX_BYTES } from './data/locker';
 import { DOOR_LINKS_FILE } from './core/doorlinks';
 import { CELL_WATER_FILE } from './core/cellwater';
 import { WEATHER_REGIONS_FILE } from './core/regiontable';
+import { envAliasReport, envValue } from './envnames';
 
 export type Severity = 'ERROR' | 'WARN' | 'INFO' | 'OK';
 export type Profile = 'playtest' | 'production';
@@ -39,7 +40,7 @@ export interface Finding {
 
 export interface CheckOptions {
   profile: Profile;
-  /** The phase tables directory the server would read (server.ts: OMW_PHASE_TABLES, else
+  /** The phase tables directory the server would read (server.ts: OPENTES3_PHASE_TABLES or OMW_PHASE_TABLES, else
    *  ./phase-tables). Undefined = the checker cannot see it (INFO). */
   phaseTablesDir?: string;
   /** OT3-457: the content list the world will load (names, load order), compared with the tables' stamp. */
@@ -77,6 +78,15 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
   if (envSet.length) add('env.test_switch', '(environment)', 'WARN',
     `${envSet.join(', ')} set in the environment this config was loaded under; config.ts applies them over the file, so this report describes that environment, not the file alone`,
     'unset them, or check from a clean shell; deploy-compose.sh separately refuses them in the compose config');
+  // OT3-713: the operator variables were renamed OMW_* -> OPENTES3_* (envnames.ts). The old
+  // spelling still works; one set under BOTH names with different values is a half-edited host.
+  const alias = envAliasReport(env);
+  if (alias.conflicts.length) add('env.alias_conflict', '(environment)', 'ERROR',
+    `${alias.conflicts.map((n) => `OPENTES3_${n} and OMW_${n}`).join(', ')} are both set, to different values; the OPENTES3_ one wins (envnames.ts)`,
+    'keep one spelling: OPENTES3_<NAME> (OMW_<NAME> is the old name, still read)');
+  if (alias.old.length) add('env.alias_old', '(environment)', 'INFO',
+    `${alias.old.join(', ')} read under the old name (still honoured)`,
+    'rename to OPENTES3_<NAME> at the next host edit (docs/RENAME-OPENTES3.md "What was aliased")');
 
   // ---- deploy/config.playtest.example.toml placeholders left in -----------------------------
   for (const path of placeholders(cfg)) add('config.placeholder', path.replace(/^([^.]+)\.(.+)$/, '[$1] $2'), 'ERROR',
@@ -103,7 +113,7 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
   else add('engine.test_builds', '[engine] refuseTestBuilds', 'OK', 'test builds refused');
   if (cfg.engine.pin === '') add('engine.pin', '[engine] pin', 'WARN',
     'empty: the FIRST client to connect defines the canonical engine build (core/manifest.ts EngineGate)',
-    'pin = "<ENGINE_HASH>" (the 12-hex build in the engine image: /srv/engine-version.txt), or OMW_ENGINE_PIN');
+    'pin = "<ENGINE_HASH>" (the 12-hex build in the engine image: /srv/engine-version.txt), or OPENTES3_ENGINE_PIN (old name OMW_ENGINE_PIN)');
   else add('engine.pin', '[engine] pin', 'OK', `pinned to ${cfg.engine.pin}`);
   if (cfg.engine.enforce !== 'refuse') add('engine.enforce', '[engine] enforce', 'WARN',
     `"${cfg.engine.enforce}": a client on another build is ${cfg.engine.enforce === 'off' ? 'not checked at all' : 'only logged (engine.hash_mismatch)'} (core/manifest.ts)`,
@@ -148,7 +158,7 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
     'on: accounts that redeemed the invite code read this server\'s own Data Files without uploading their ESMs (OT3-700; docs/LEGAL.md, DECISIONS-V2)');
   if (!providers.length) add('auth.providers', '[auth.google] / [auth.discord] enabled', 'ERROR',
     'no SSO provider is enabled: password sign-in reaches only loopback and the harness (auth/routes.ts:325), so no tester can sign in',
-    'enable [auth.google] and/or [auth.discord] with clientId, redirectUri (secret via OMW_OIDC_<P>_SECRET)');
+    'enable [auth.google] and/or [auth.discord] with clientId, redirectUri (secret via OPENTES3_OIDC_<P>_SECRET or OMW_OIDC_<P>_SECRET)');
   for (const p of providers) {
     const uris = cfg.auth[p].redirectUri.split(/\s+/).filter(Boolean);
     for (const uri of uris.length ? uris : ['']) {
@@ -237,7 +247,7 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
     'off with scriptClasses off: a sim-peer write to a story global can outrank a character\'s own (server.ts:917)', 'peerStoryIsolation = true');
 
   // ---- phase tables (core/content-table.ts:409) -----------------------------------------------
-  if (o.phaseTablesDir === undefined) add('phase.tables', 'phase tables (OMW_PHASE_TABLES / ./phase-tables)', 'INFO',
+  if (o.phaseTablesDir === undefined) add('phase.tables', 'phase tables (OPENTES3_PHASE_TABLES or OMW_PHASE_TABLES / ./phase-tables)', 'INFO',
     'not visible to this check; run it inside the peer image (it ships /app/phase-tables) to check them');
   else {
     const missing = PHASE_TABLE_FILES.filter((f) => {
@@ -248,7 +258,7 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
       .filter((f) => !missing.includes(f) && statSync(join(o.phaseTablesDir!, f)).size <= 64);
     if (missing.length || thin.length) add('phase.tables', 'phase tables', 'ERROR',
       `${o.phaseTablesDir}: ${[...missing.map((f) => `${f} missing/empty`), ...thin.map((f) => `${f} effectively empty`)].join(', ')}: the per-character world is SILENTLY off (quest effects, locks, story kills stay shared; content_table.phase_tables_missing)`,
-      'build the peer with --build-context mwdata=<Data Files> (deploy/build-prod.sh) or mount the tables and set OMW_PHASE_TABLES');
+      'build the peer with --build-context mwdata=<Data Files> (deploy/build-prod.sh) or mount the tables and set OPENTES3_PHASE_TABLES');
     else add('phase.tables', 'phase tables', 'OK', `${PHASE_TABLE_FILES.length} tables in ${o.phaseTablesDir}`);
     // OT3-456: content-table.json (spell/item/chargen ceilings, cure effects) comes from the same build.
     const ct = join(o.phaseTablesDir, 'content-table.json');
@@ -546,10 +556,10 @@ export function formatReport(findings: readonly Finding[], profile: Profile, sou
 
 /** Boot: the same rules as one config.profile_check line (server.ts, gateway/main.ts). Never
  *  throws and changes nothing: the boot behaviour is exactly what it was. The profile is
- *  OMW_CONFIG_PROFILE (playtest|production), default production. */
+ *  OPENTES3_CONFIG_PROFILE (or the old OMW_CONFIG_PROFILE): playtest|production, default production. */
 export function logProfileCheck(cfg: Config, log: (level: 'info' | 'warn', event: string, fields: Record<string, unknown>) => void, phaseTablesDir?: string, adminTotp?: CheckOptions['adminTotp']): void {
   try {
-    const raw = process.env.OMW_CONFIG_PROFILE ?? '';
+    const raw = (envValue('CONFIG_PROFILE') ?? '').trim();
     const profile: Profile = (PROFILES as readonly string[]).includes(raw) ? raw as Profile : 'production';
     const findings = checkConfig(cfg, { profile, phaseTablesDir, env: process.env, ...(adminTotp ? { adminTotp } : {}) });
     log(worst(findings) === 'ERROR' || worst(findings) === 'WARN' ? 'warn' : 'info', 'config.profile_check', summarise(findings, profile));

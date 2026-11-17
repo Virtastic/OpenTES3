@@ -51,6 +51,7 @@ import { readFullDoc, writeFullDoc, type PlayerDoc } from '../src/persist/player
 import { rekeyPhaseTable, scanIndexMap } from '../src/core/content-table';
 import { contentRefKey, sameContentList } from '../src/proto/ref';
 import { LiveStoreError, openExclusive, stampedContentList } from './migrate-quest-facts';
+import { envValue } from '../src/envnames';
 
 export interface RepairOptions {
   data: string;
@@ -202,7 +203,7 @@ function cli(argv: string[]): number {
   try {
     const r = repairFactKeys({
       data: resolve(data), ...(opt('--shared') ? { shared: resolve(opt('--shared')!) } : {}),
-      tables: resolve(opt('--tables') ?? process.env.OMW_PHASE_TABLES ?? 'phase-tables'),
+      tables: resolve(opt('--tables') ?? envValue('PHASE_TABLES') ?? 'phase-tables'),
       ...(opt('--content-list') ? { contentList: opt('--content-list')!.split(',') } : {}),
       apply: flag('--apply'), ...(opt('--backup-dir') ? { backupDir: opt('--backup-dir')! } : {}),
     });

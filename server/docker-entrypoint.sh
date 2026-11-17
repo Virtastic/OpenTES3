@@ -26,7 +26,12 @@ set -e
 # The ordinary docker idiom: anything that is not a flag is a command to exec verbatim. Flags
 # (and no arguments at all) fall through and are forwarded to the gateway,
 # which is what the compose files rely on.
-DATA="${OMW_DATA:-/data}"
+# OT3-713: every variable here is OPENTES3_<NAME>, with the old OMW_<NAME> still read. The new
+# name wins; blank counts as unset for both (`:-`). The images bake their defaults under the OLD
+# names (ENV OMW_RUN_AS, OMW_HEAP_MB in the Dockerfiles), so an operator's OPENTES3_ value always
+# beats a baked default and an operator's OMW_ value replaces it as it always did. Same rule as
+# src/envnames.ts.
+DATA="${OPENTES3_DATA:-${OMW_DATA:-/data}}"
 
 # ------------------------------------------------------------------ ownership repair
 #
@@ -40,7 +45,8 @@ DATA="${OMW_DATA:-/data}"
 # change. Renumbering either image would have broken whichever data dirs already existed
 # owned the other way, including production's.
 #
-# So the uid is made not to matter. Each image names its own runtime user in OMW_RUN_AS and
+# So the uid is made not to matter. Each image names its own runtime user in OMW_RUN_AS (an operator
+# may override it as OPENTES3_RUN_AS) and
 # starts as root; this repairs ownership when it is actually wrong, then drops privileges for
 # good. Recursive chown only when the top of the tree is already wrong -- /data/gamedata is
 # thousands of files and hundreds of megabytes, and paying for that on every boot to change
@@ -48,7 +54,7 @@ DATA="${OMW_DATA:-/data}"
 #
 # The drop must EXEC, never fork: this process is PID 1, and the dashboard's restart button
 # works by the server exiting cleanly on SIGTERM. `su` would fork and swallow the signal.
-RUN_AS="${OMW_RUN_AS:-}"
+RUN_AS="${OPENTES3_RUN_AS:-${OMW_RUN_AS:-}}"
 if [ -n "$RUN_AS" ] && [ "$(id -u)" = "0" ]; then
   WANT_UID="$(id -u "$RUN_AS" 2>/dev/null || echo '')"
   WANT_GID="$(id -g "$RUN_AS" 2>/dev/null || echo '')"
@@ -68,7 +74,7 @@ if [ -n "$RUN_AS" ] && [ "$(id -u)" = "0" ]; then
     # /client too: an optional mount of the player app (play/). v2 production serves the
     # player app from the engine container, so it is usually absent and skipped.
     mkdir -p "$DATA/caddy" 2>/dev/null || true
-    for d in "$DATA" "$DATA/gamedata" "$DATA/caddy" "${OMW_CLIENT:-/client}"; do
+    for d in "$DATA" "$DATA/gamedata" "$DATA/caddy" "${OPENTES3_CLIENT:-${OMW_CLIENT:-/client}}"; do
       # Plain `if`, not `[ x = y ] && continue`: this script runs under `set -e`, where a
       # bare AND-OR list whose test fails is the classic way to exit a shell by accident.
       if [ ! -d "$d" ]; then continue; fi
@@ -107,7 +113,7 @@ fi
 
 # Heap cap well under the compose mem_limit so the process degrades (GC pressure) rather
 # than getting OOM-killed mid-flush.
-HEAP="${OMW_HEAP_MB:-256}"
+HEAP="${OPENTES3_HEAP_MB:-${OMW_HEAP_MB:-256}}"
 
 # The gateway supervises the world process, so it takes --worlds (where world data dirs go),
 # --shared (the one dir holding accounts and config that every world reads) and --base-port
@@ -116,4 +122,4 @@ HEAP="${OMW_HEAP_MB:-256}"
 echo "{\"event\":\"entrypoint.mode\",\"mode\":\"gateway\"}"
 exec node --max-old-space-size="$HEAP" dist/gateway.mjs \
   --worlds "$DATA/worlds" --shared "$DATA" \
-  --port "${OMW_PORT:-${SERVER_PORT:-8080}}" --base-port "${OMW_BASE_PORT:-9000}" "$@"
+  --port "${OPENTES3_PORT:-${OMW_PORT:-${SERVER_PORT:-8080}}}" --base-port "${OPENTES3_BASE_PORT:-${OMW_BASE_PORT:-9000}}" "$@"

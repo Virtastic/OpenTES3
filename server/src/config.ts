@@ -17,6 +17,7 @@ export const FAR_AI_MIN_DISTANCE = 1024;
 import { parseClusterSettings, slotKey, type ClusterSettings } from './peers/cluster';
 import { parseRemotePeers, type RemotePeerDef } from './peers/remotepeer';
 import { parseLayerSettings, type LayerSettings } from './gateway/layers';
+import { envValue } from './envnames';
 
 export interface Config {
   /** maxPlayers is the EFFECTIVE cap: measuredCapacityPerRegion x region count when that is set
@@ -947,9 +948,10 @@ function provider(auth: Tree, id: string): AuthProviderConfig {
   // locker already follows ("credentials come from the env so they stay out of config
   // files"). Without this an operator has to put a live OAuth secret in config.toml and
   // then ship that file around. Env wins when set; the TOML value stays the fallback so
-  // existing configs keep working. Provider id is upper-cased: OMW_OIDC_GOOGLE_SECRET.
-  const envSecret = process.env[`OMW_OIDC_${id.toUpperCase()}_SECRET`];
-  const clientSecret = envSecret !== undefined && envSecret !== '' ? envSecret : s('clientSecret');
+  // existing configs keep working. Provider id is upper-cased: OPENTES3_OIDC_GOOGLE_SECRET (or
+  // the old OMW_OIDC_GOOGLE_SECRET, OT3-713 envnames.ts).
+  const envSecret = envValue(`OIDC_${id.toUpperCase()}_SECRET`);
+  const clientSecret = envSecret !== undefined ? envSecret : s('clientSecret');
   return { enabled, clientId: s('clientId'), clientSecret, redirectUri: s('redirectUri'), issuer: s('issuer'), scope: s('scope') };
 }
 
@@ -1241,8 +1243,9 @@ function validate(t: Tree): Config {
       // .trim() then ||: a PRESENT BUT BLANK env var must fall through to the config rather
       // than erase it. `${OMW_ENGINE_PIN:-}` in compose becomes an empty string when unset, and
       // treating that as "the operator cleared the pin" would quietly turn a stated build back
-      // into first-arrival-wins on the next deploy.
-      pin: (process.env.OMW_ENGINE_PIN ?? '').trim() || optStr(t, 'engine', 'pin', ''),
+      // into first-arrival-wins on the next deploy. OT3-713: OPENTES3_ENGINE_PIN, else the old
+      // OMW_ENGINE_PIN (the live compose sets that one), blank falling through both.
+      pin: (envValue('ENGINE_PIN') ?? '').trim() || optStr(t, 'engine', 'pin', ''),
       meshCleanup: optBool(t, 'engine', 'meshCleanup', true),
       refuseTestBuilds: optBool(t, 'engine', 'refuseTestBuilds', true),
     },

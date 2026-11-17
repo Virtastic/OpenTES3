@@ -28,9 +28,10 @@ import { extname, resolve, sep } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { HttpRoute } from './http';
 import { TYPES } from './admin/static';
+import { envValue } from '../envnames';
 
-/** Where the player app is mounted: /client in the Docker images, OMW_CLIENT where the volume lives elsewhere (Pterodactyl/Pelican). */
-export const defaultClientDir = (): string => process.env.OMW_CLIENT || '/client';
+/** Where the player app is mounted: /client in the Docker images, OPENTES3_CLIENT (or OMW_CLIENT) where the volume lives elsewhere (Pterodactyl/Pelican). */
+export const defaultClientDir = (): string => envValue('CLIENT') || '/client';
 
 interface ClientDeps {
   /** The folder holding index.html, launcher.html and e/<hash>/. */

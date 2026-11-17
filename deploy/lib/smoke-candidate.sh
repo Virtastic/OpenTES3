@@ -16,8 +16,8 @@
 #   LIVE_PEER_CID      the running peer container ('-' on a first deploy). Its bind mounts other
 #                      than /data itself (the game data, host phase tables, ...) are given to the
 #                      candidate READ-ONLY, so it sees the same files without being able to write
-#                      a byte of them. Its OMW_PHASE_TABLES/OMW_HEAP_MB/OMW_CONFIG_PROFILE/
-#                      OMW_ENGINE_PIN/LOG_LEVEL are copied too (an allowlist; nothing else).
+#                      a byte of them. Its {OPENTES3,OMW}_PHASE_TABLES/_HEAP_MB/_CONFIG_PROFILE/
+#                      _ENGINE_PIN and LOG_LEVEL are copied too (an allowlist; nothing else).
 #   GAMEDATA_FALLBACK  host dir mounted read-only at /data/gamedata when the live container has
 #                      no separate /data/gamedata mount (game data kept inside the data dir)
 #   NAME               unique prefix (opentes3-smoke-<stamp>); every object made here carries it
@@ -102,7 +102,10 @@ fi
 envs=()
 if [ "$LIVE" != - ]; then
   while IFS= read -r kv; do
-    case "$kv" in OMW_PHASE_TABLES=*|OMW_HEAP_MB=*|OMW_CONFIG_PROFILE=*|OMW_ENGINE_PIN=*|LOG_LEVEL=*) envs+=(-e "$kv") ;; esac
+    # OT3-713: both spellings (OPENTES3_* is the new name, OMW_* the old one, still read), or the
+    # candidate would be smoke-tested with a different heap, tables, profile or pin than will run.
+    case "$kv" in OMW_PHASE_TABLES=*|OMW_HEAP_MB=*|OMW_CONFIG_PROFILE=*|OMW_ENGINE_PIN=*|LOG_LEVEL=*) envs+=(-e "$kv") ;;
+      OPENTES3_PHASE_TABLES=*|OPENTES3_HEAP_MB=*|OPENTES3_CONFIG_PROFILE=*|OPENTES3_ENGINE_PIN=*) envs+=(-e "$kv") ;; esac
   done < <(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$LIVE" 2>/dev/null)
 fi
 if [ "$have_gd" = 0 ]; then

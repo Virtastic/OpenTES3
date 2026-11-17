@@ -25,6 +25,7 @@ import { pathToFileURL } from 'node:url';
 import { loadConfig } from '../src/config';
 import { onLog } from '../src/log';
 import { checkConfig, formatReport, PROFILES, type Finding, type Profile } from '../src/configcheck';
+import { envValue } from '../src/envnames';
 
 export interface RunResult { code: number; findings: Finding[]; text: string }
 
@@ -80,7 +81,7 @@ export function cli(argv: string[]): number {
   let text: string;
   try { text = readFileSync(file === '-' ? 0 : resolve(file), 'utf8'); } catch (err) { console.error(`check-config: cannot read ${file}: ${(err as Error).message}`); return 2; }
   const fallback = join(process.cwd(), 'phase-tables');
-  const phaseTablesDir = phase ?? process.env.OMW_PHASE_TABLES ?? (existsSync(fallback) ? fallback : undefined);
+  const phaseTablesDir = phase ?? envValue('PHASE_TABLES') ?? (existsSync(fallback) ? fallback : undefined);
   let contentList: string[] | undefined;
   if (contentListFile) {
     try {

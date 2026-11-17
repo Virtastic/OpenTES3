@@ -853,7 +853,7 @@ export class ContentTable {
       if (missing.length === PHASE_TABLE_FILES.length) {
         log('error', 'content_table.phase_tables_missing', { dir: phaseDir, missing,
           impact: 'no per-character world: quest effects, locks and story kills stay SHARED and nothing is checked',
-          fix: 'build the image with --build-context mwdata=<Data Files> or mount the tables and set OMW_PHASE_TABLES' });
+          fix: 'build the image with --build-context mwdata=<Data Files> or mount the tables and set OPENTES3_PHASE_TABLES' });
       } else if (missing.length > 0) {
         log('warn', 'content_table.phase_tables_incomplete', { dir: phaseDir, missing });
       }

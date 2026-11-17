@@ -20,6 +20,7 @@ import { join } from 'node:path';
 import schema from '../../tools/tables-schema.json';
 import type { GameData } from './gamedata';
 import type { ModStack } from './mods';
+import { envValue } from '../envnames';
 
 export const STAMP_FILE = 'tables-stamp.json';
 /** The generator schema this server's loader accepts (tools/tables-schema.json). */
@@ -107,11 +108,13 @@ export function describeProblem(p: StampProblem): string {
   }
 }
 
-/** OT3-278 (tables): where the server reads its table set. OMW_PHASE_TABLES wins; then a set
+/** OT3-278 (tables): where the server reads its table set. OPENTES3_PHASE_TABLES (or the old
+ *  OMW_PHASE_TABLES, OT3-713) wins; then a set
  *  the dashboard regenerated for the current load order (<shared>/tables/current, swapped
  *  atomically by tablebuild.ts); then the set baked into the image (./phase-tables). */
 export function resolveTablesDir(sharedDir: string, env: NodeJS.ProcessEnv = process.env, cwd = process.cwd()): string {
-  if (env.OMW_PHASE_TABLES) return env.OMW_PHASE_TABLES;
+  const set = envValue('PHASE_TABLES', env);
+  if (set) return set;
   const regenerated = join(sharedDir, 'tables', 'current');
   if (existsSync(join(regenerated, STAMP_FILE))) return regenerated;
   return join(cwd, 'phase-tables');

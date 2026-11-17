@@ -342,7 +342,7 @@ case "$1" in
       case "$3" in
         *Mounts*) printf 'bind|/srv/retail|/data/gamedata\\nbind|/opt/opentes3-mp/data|/data\\nvolume|tables|/app/phase-tables\\n' ;;
         *Running*) echo "\${FAKE_RUNNING:-true}" ;;
-        *Config.Env*) printf 'PATH=/usr/bin\nOMW_PHASE_TABLES=/tables\nS3_SECRET_ACCESS_KEY=nope\nOMW_HEAP_MB=512\n' ;;
+        *Config.Env*) printf 'PATH=/usr/bin\nOMW_PHASE_TABLES=/tables\nS3_SECRET_ACCESS_KEY=nope\nOMW_HEAP_MB=512\nOPENTES3_ENGINE_PIN=0123456789cd\nOPENTES3_SECRETISH=nope\n' ;;
       esac
     fi
     exit 0 ;;
@@ -408,8 +408,9 @@ test('smoke host script: a booted candidate passes, isolated, and is torn down',
   assert.match(peerRun, /--mount type=bind,source=\/srv\/retail,target=\/data\/gamedata,readonly/);
   assert.match(peerRun, /--mount type=volume,source=tables,target=\/app\/phase-tables,readonly/);
   assert.doesNotMatch(peerRun, /\/opt\/opentes3-mp\/data/, 'the live data dir is never mounted');
-  assert.match(peerRun, /-e OMW_PHASE_TABLES=\/tables -e OMW_HEAP_MB=512 /, 'allowlisted live env copied');
-  assert.doesNotMatch(peerRun, /S3_SECRET|PATH=/, 'nothing else from the live environment');
+  assert.match(peerRun, /-e OMW_PHASE_TABLES=\/tables -e OMW_HEAP_MB=512 /, 'allowlisted live env copied (the old OMW_ names still)');
+  assert.match(peerRun, /-e OPENTES3_ENGINE_PIN=0123456789cd /, 'OT3-713: and the new OPENTES3_ names');
+  assert.doesNotMatch(peerRun, /S3_SECRET|PATH=|SECRETISH/, 'nothing else from the live environment');
   const engRun = r.calls.find((c) => c.startsWith('run -d --name opentes3-smoke-t1-1-engine'))!;
   assert.match(engRun, /MP_UPSTREAM=opentes3-smoke-t1-1-peer:8080/);
   for (const c of r.calls.filter((x) => x.startsWith('run '))) {

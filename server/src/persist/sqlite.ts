@@ -15,6 +15,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { log } from '../log';
+import { envValue } from '../envnames';
 
 type Migration = {
   // Human label, logged when applied. Keep it descriptive: it is the schema's changelog.
@@ -37,7 +38,7 @@ export function corruptDbMessage(path: string, detail: string): string {
     + 'database spreads the damage. Restore: stop every process using the data dir; move the file '
     + 'and its -wal/-shm aside (keep them); extract the newest sqlite-*.tar.gz written by '
     + 'tools/backup-sqlite.mjs and copy that file back into place; start again (server/README.md, '
-    + 'Backups). Set OMW_SQLITE_CHECK=off only to inspect the damaged file, never to serve players.';
+    + 'Backups). Set OPENTES3_SQLITE_CHECK=off (or OMW_SQLITE_CHECK=off) only to inspect the damaged file, never to serve players.';
 }
 
 // One check per path per process: shared stores are opened by several owners in tests.
@@ -86,7 +87,7 @@ function openDbInner(path: string, migrations: Migration[]): DatabaseSync {
   // OT3-278: a corrupt file is refused at boot with the restore steps, instead of serving
   // from it until a write hits the damaged page. quick_check is O(pages) without the index
   // cross-checks: measured ~0.3 s on a 3,000-character players.db (durability.test.ts).
-  if (!created && !checked.has(path) && process.env['OMW_SQLITE_CHECK'] !== 'off') {
+  if (!created && !checked.has(path) && envValue('SQLITE_CHECK') !== 'off') {
     checked.add(path);
     const rows = db.prepare('PRAGMA quick_check').all() as Record<string, unknown>[];
     const first = rows.length ? String(Object.values(rows[0]!)[0]) : 'no result';

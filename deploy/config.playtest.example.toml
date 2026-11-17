@@ -13,11 +13,12 @@
 #   docker run --rm -i --entrypoint node <PEER_TAG> dist/tools/check-config.mjs - --profile playtest < config.toml
 # or let the deploy do it: deploy/deploy-compose.sh ... --config-path <DATA_DIR>/config.toml
 # The server logs the same verdict at boot as one config.profile_check line
-# (OMW_CONFIG_PROFILE=playtest in the peer container's environment selects this profile).
+# (OPENTES3_CONFIG_PROFILE=playtest in the peer container's environment selects this profile).
 #
 # Secrets stay out of this file where the code allows it:
-#   OMW_OIDC_GOOGLE_SECRET / OMW_OIDC_DISCORD_SECRET  (config.ts provider(): env wins)
-#   OMW_ENGINE_PIN                                     (config.ts: env wins over [engine] pin)
+#   OPENTES3_OIDC_GOOGLE_SECRET / OPENTES3_OIDC_DISCORD_SECRET  (config.ts provider(): env wins)
+#   OPENTES3_ENGINE_PIN                                          (config.ts: env wins over [engine] pin)
+# The old OMW_* spellings of these names are still read (OT3-713, server/src/envnames.ts).
 #
 # Placeholders: <PUBLIC_HOST> (game hostname), <PUBLIC_ORIGIN> (https://<PUBLIC_HOST>),
 # <DOCKER_SUBNET_CIDR> (the docker network the edge and engine Caddies share:
@@ -64,7 +65,7 @@ positionClaimCheck = "observe"
 
 [engine]
 # The engine the engine container serves. Empty = the first client to connect becomes the
-# standard (core/manifest.ts). Prefer OMW_ENGINE_PIN in the compose env (it wins over this).
+# standard (core/manifest.ts). Prefer OPENTES3_ENGINE_PIN in the compose env (it wins over this).
 pin = "<ENGINE_HASH>"
 # DECIDE (engine gate). "refuse" turns a stale or foreign build away with BAD_ENGINE; with a
 # WRONG pin it turns EVERY tester away (check the pin against the served engine first).
@@ -80,7 +81,7 @@ requireSso = true
 [auth.google]
 enabled = true
 clientId = "<GOOGLE_CLIENT_ID>"
-# clientSecret: OMW_OIDC_GOOGLE_SECRET in the compose env.
+# clientSecret: OPENTES3_OIDC_GOOGLE_SECRET in the compose env.
 redirectUri = "<PUBLIC_ORIGIN>/auth/google/callback"   # registered byte for byte at the provider
 
 [auth.discord]

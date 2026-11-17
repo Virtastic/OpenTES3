@@ -63,3 +63,26 @@ test('the soak script no longer relies on the removed mode', { skip: SKIP }, () 
   assert.match(soak, /dist\/server\.mjs --data \/data --port 8080/, 'it names the world server command explicitly');
   assert.doesNotMatch(readFileSync(ENTRY, 'utf8'), /^MODE=|\$OMW_DEFAULT_MODE|\$\{OMW_DEFAULT_MODE/m);
 });
+
+// OT3-713: every variable the entrypoint reads is OPENTES3_<NAME> now, with the old OMW_<NAME>
+// still read (the live compose and the image's own baked ENV lines use the old names).
+test('OT3-713: the old OMW_ names still work', { skip: SKIP }, () => {
+  const out = boot([], { OMW_HEAP_MB: '700', OMW_PORT: '8181', OMW_BASE_PORT: '9100' });
+  assert.match(out, /^NODE --max-old-space-size=700 dist\/gateway\.mjs --worlds <tmp>\/data\/worlds --shared <tmp>\/data --port 8181 --base-port 9100$/m);
+});
+
+test('OT3-713: the new OPENTES3_ names work, and win over the old ones and the baked default', { skip: SKIP }, () => {
+  // OMW_HEAP_MB=512 is what server/Dockerfile.simpeer bakes; the operator's new name beats it.
+  const out = boot([], { OMW_HEAP_MB: '512', OPENTES3_HEAP_MB: '2048', OPENTES3_PORT: '8282', OMW_PORT: '8181', OPENTES3_BASE_PORT: '9200' });
+  assert.match(out, /^NODE --max-old-space-size=2048 dist\/gateway\.mjs --worlds <tmp>\/data\/worlds --shared <tmp>\/data --port 8282 --base-port 9200$/m);
+});
+
+test('OT3-713: a blank new name falls through to the old one (compose passes ${X:-} as "")', { skip: SKIP }, () => {
+  const out = boot([], { OPENTES3_HEAP_MB: '', OMW_HEAP_MB: '640', OPENTES3_DATA: '' });
+  assert.match(out, /^NODE --max-old-space-size=640 dist\/gateway\.mjs --worlds <tmp>\/data\/worlds --shared <tmp>\/data /m);
+});
+
+test('OT3-713: OPENTES3_DATA wins over OMW_DATA', { skip: SKIP }, () => {
+  const out = boot([], { OPENTES3_DATA: '/srv/elsewhere' });
+  assert.match(out, /--worlds \/srv\/elsewhere\/worlds --shared \/srv\/elsewhere /);
+});

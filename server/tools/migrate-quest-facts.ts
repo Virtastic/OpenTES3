@@ -61,6 +61,7 @@ import { readFullDoc, writeFullDoc, type PlayerDoc } from '../src/persist/player
 import type { CellDoc } from '../src/persist/cellstore';
 import { rekeyPhaseTable } from '../src/core/content-table';
 import { sameContentList } from '../src/proto/ref';
+import { envValue } from '../src/envnames';
 
 export type ChangeKind = 'disabled' | 'enabled' | 'deleted' | 'dead' | 'moved' | 'lock';
 type Cond = { quest?: string; global?: string; cmp?: string; value?: number };
@@ -576,7 +577,7 @@ function cli(argv: string[]): number {
   try {
     const r = migrate({
       data: resolve(data), ...(opt('--shared') ? { shared: resolve(opt('--shared')!) } : {}),
-      tables: resolve(opt('--tables') ?? process.env.OMW_PHASE_TABLES ?? 'phase-tables'),
+      tables: resolve(opt('--tables') ?? envValue('PHASE_TABLES') ?? 'phase-tables'),
       apply: flag('--apply'), restoreDrill: flag('--restore-drill'),
       ...(opt('--backup-dir') ? { backupDir: opt('--backup-dir')! } : {}),
       unattributable: un, ...(opt('--content-list') ? { contentList: opt('--content-list')!.split(',') } : {}),
