@@ -146,6 +146,30 @@ export default async function run(ctx) {
   // restored there (#154 -- where the player was is where they come back), so the cell is not
   // the test. Chargen starting over would be: the ship's scripts, the name prompt again.
   assert.equal(String(await a2.eval('window.omw.state.chargenDone||""')), '1', 'the relog put the character back into character creation');
+  // OT3-724: RESTORED ONTO THE SHIP, THE OPENING DOES NOT PLAY AGAIN. The fresh engine's ship
+  // actors start at state 0 (Jiub: Say, then EnableNameMenu; the escort: AiTravel and the
+  // movement box). chargenseal.lua puts them in their finished state while chargenstate is -1:
+  // the escort reads -1 (unsealed he is still at 0..30 this soon: 8 s wait, a walk, a line) and
+  // no creation window comes up over 15 s (a box is only logged: the hatch's may beat the first scan).
+  const cellBack = String(await a2.eval('window.omw.state.cell||""'));
+  if (/imperial prison ship/i.test(cellBack)) {
+    const modes = new Set();
+    for (const t0 = Date.now(); Date.now() - t0 < 15_000;) { modes.add(await modeOf(a2)); await ctx.sleep(400); }
+    const sealed = String(await a2.eval('window.omw.state.chargenSealed||""'));
+    ctx.log(`back on the ship: ui modes seen ${JSON.stringify([...modes])}, chargenSealed=${sealed}`);
+    let escort = null;
+    try {
+      const nonce = randomBytes(4).toString('hex');
+      await a2.cmd(`lscript:chargen boat guard 2:${nonce}`);
+      await a2.waitFor(`(function(){try{return JSON.parse(window.omw.state.localScript||"{}").nonce===${JSON.stringify(nonce)};}catch(e){return false;}})()`, 10_000, 'lscript answered');
+      escort = JSON.parse(await a2.eval('window.omw.state.localScript'));
+    } catch (e) { ctx.log(`(no lscript: answer: ${e.message})`); }
+    if (escort) ctx.log(`escort script: ${JSON.stringify(escort)}`);
+    assert.ok(Number(sealed) >= 2, `no opening actor was put in its finished state on the ship (chargenSealed=${sealed || 'unset'})`);
+    if (escort && escort.scripted) assert.equal(escort.vars.state, -1, `the escort's CharGenWalkNPC is at state ${escort.vars.state}: the opening is replaying`);
+    for (const m of ['ChargenName', 'ChargenRace', 'ChargenClass', 'ChargenClassPick', 'ChargenBirth'])
+      assert.ok(!modes.has(m), `${m} came up on the ship after the relog: the finished character is replaying the opening`);
+  } else ctx.log(`relog restored to "${cellBack}", not the ship: the OT3-724 check needs the ship`);
   assert.deepEqual(a2.luaErrors(), [], 'no Lua error along the way');
   ctx.log('ok: a real new character was named, given a race, class and sign, and came back as themselves');
 }

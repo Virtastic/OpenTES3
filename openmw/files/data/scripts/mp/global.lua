@@ -92,6 +92,26 @@ local worldmp = require('scripts.mp.world')
 local admin = require('scripts.mp.admin')
 -- Inventory reconciliation under the engine's end-of-frame rule (backlog 507, MP-READINESS-AUDIT).
 local reconcile = require('scripts.mp.reconcile')
+-- OT3-724: a finished character's engine puts the opening's actors in their finished state.
+-- In a block, as a kit field: the main chunk has no locals to spare (see kit above).
+do
+    local chargenseal = require('scripts.mp.chargenseal')
+    local env = {
+        types = types,
+        isChargenCell = shared.isChargenCell,
+        exteriorCell = function(x, y) return world.getExteriorCell(x, y) end,
+        getLocalScript = function(obj) return world.mwscript.getLocalScript(obj) end,
+        chargenState = function() return world.mwscript.getGlobalVariables()['chargenstate'] end,
+    }
+    function kit.chargenSealTick()
+        env.isSystem = mp.isSystem()
+        env.player = world.players[1]
+        env.cellKey = env.player and shared.cellKeyOf(env.player.cell) or nil
+        if chargenseal.tick(core.getRealTime(), env) > 0 then
+            pcall(function() mp.set('chargenSealed', tostring(chargenseal._state.written)) end) -- scenario mirror (s183)
+        end
+    end
+end
 
 local roster = {} -- array of {id=u16, name=string}, server order
 -- Said once per session, not once per join: a world switch and every reconnect re-enter the
@@ -4044,6 +4064,7 @@ return guard.script({
             tickStep('restorePositionTick', function() restorePositionTick(core.getRealTime()) end)
             tickStep('puppetTick', puppetTick)
             tickStep('chargenTick', chargenTick)
+            tickStep('chargenSealTick', kit.chargenSealTick) -- OT3-724: no opening replay for a finished character
             if net.state == 'Joined' then
                 local now = core.getRealTime()
                 tickStep('droppedInboundTick', function() droppedInboundTick(now) end)

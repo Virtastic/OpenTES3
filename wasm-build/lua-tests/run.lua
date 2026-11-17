@@ -16873,6 +16873,95 @@ do
   end
 end
 
+print('OT3-724: a finished character on the prison ship does not replay the opening (chargenseal.lua)')
+do
+  package.loaded['scripts.mp.chargenseal'] = nil
+  local seal = require('scripts.mp.chargenseal')
+  local shared = require('scripts.mp.shared')
+  -- An engine-shaped local script: `variables` reads nil for an undeclared local, a write to one throws.
+  local function mkScript(rid, vars)
+    local v = setmetatable({}, { __index = function(_, k) return vars[k] end,
+      __newindex = function(_, k, val) if vars[k] == nil then error('No variable "' .. k .. '"') end; vars[k] = val end })
+    return { recordId = rid, variables = v, vars = vars }
+  end
+  local scripts = {}
+  local function mkObj(id, recordId, script) local o = { id = id, recordId = recordId }; scripts[o] = script; return o end
+  local jiub = mkObj('1', 'chargen name', mkScript('CharGenNameNPC', { state = 0, timer = 0, wandering = 0 }))
+  local escort = mkObj('2', 'chargen boat guard 2', mkScript('CharGenWalkNPC', { state = 0, timer = 0 }))
+  local hatch = mkObj('3', 'chargen_shipdoor', mkScript('CharGenCustomsDoor', { done = 0 }))
+  local woman = mkObj('4', 'chargen boat woman', mkScript('CharGenBoatWomen', { state = 0, timer = 0 }))
+  local exitDoor = mkObj('5', 'chargen door captain', mkScript('CharGenDoorExitCaptain', { done = 0 }))
+  local crate = mkObj('6', 'chargen_crate_01', nil)
+  local ship = { isExterior = false, name = 'Imperial Prison Ship',
+    getAll = function(_, t) return { jiub, escort, hatch, woman, exitDoor, crate } end }
+  local dockGuard = mkObj('7', 'chargen dock guard', mkScript('CharGenRaceNPC', { state = 0, timer = 0 }))
+  local fargoth = mkObj('8', 'fargoth', mkScript('FargothScript', { state = 0 }))
+  local barrel = mkObj('9', 'barrel', mkScript('CharGenFatigueBarrel', { done = 0 }))
+  local NPC = {}
+  local asked = {}
+  local function ext(x, y)
+    return { isExterior = true, gridX = x, gridY = y, getAll = function(_, t)
+      asked[#asked + 1] = t
+      if x == -2 and y == -9 then return t == NPC and { dockGuard, fargoth } or { dockGuard, fargoth, barrel } end
+      return {}
+    end }
+  end
+  local cs = -1
+  local player = { cell = ship }
+  local env = { types = { NPC = NPC }, isChargenCell = shared.isChargenCell, isSystem = false, player = player,
+    exteriorCell = ext, getLocalScript = function(o) return scripts[o] end, chargenState = function() return cs end }
+  local function at(t, cell) player.cell = cell; env.cellKey = shared.cellKeyOf(cell); return seal.tick(t, env) end
+
+  -- A character still in creation: nothing is touched, whatever the cell.
+  seal.reset(); cs = 10
+  check('in creation (chargenstate 10) the opening\'s scripts are left alone', at(0, ship) == 0
+    and scripts[jiub].vars.state == 0 and scripts[escort].vars.state == 0 and scripts[hatch].vars.done == 0)
+  -- Restored onto the ship after creation: Jiub, the escort and the hatch box are put past the opening.
+  seal.reset(); cs = -1
+  local n = at(100, ship)
+  check('a finished character on the ship: Jiub (no name window), the escort (no walk, no box) and the hatch box are finished',
+    n == 3 and scripts[jiub].vars.state == -1 and scripts[escort].vars.state == -1 and scripts[hatch].vars.done == 1,
+    'wrote ' .. n)
+  check('...the boat woman (lines only) and the exit door (its done flag would stop it opening) are left alone',
+    scripts[woman].vars.state == 0 and scripts[exitDoor].vars.done == 0)
+  check('...and the other locals (timer, wandering) are untouched', scripts[jiub].vars.timer == 0 and scripts[jiub].vars.wandering == 0)
+  check('...the write is logged by record and script', seal._state.log[#seal._state.log - 2] ~= nil
+    and table.concat(seal._state.log, ','):find('chargen name.chargennamenpc', 1, true) ~= nil)
+  -- Rescanned while the cell streams in, but a finished state is never written twice.
+  check('a rescan before RESCAN_S does nothing', at(100 + seal.RESCAN_S / 2, ship) == 0)
+  scripts[jiub].vars.state = 0 -- a ref reloaded with fresh locals
+  check('a rescan inside the window finishes a ref that came back fresh', at(100 + seal.RESCAN_S, ship) == 1 and scripts[jiub].vars.state == -1)
+  scripts[jiub].vars.state = 0
+  check('after the window nothing is scanned (no per-frame cost)', at(100 + seal.WINDOW_S + 1, ship) == 0 and scripts[jiub].vars.state == 0)
+  scripts[jiub].vars.state = -1
+  -- Seyda Neen: the dock guard (an NPC of the 3x3 grid); a non-NPC there is not even listed.
+  asked = {}
+  check('outdoors, the dock guard is finished (no race window, controls kept)', at(200, ext(-2, -9)) == 1 and scripts[dockGuard].vars.state == -1)
+  check('...an unrelated NPC script is never written', scripts[fargoth].vars.state == 0)
+  local npcOnly = #asked == 9
+  for _, t in ipairs(asked) do if t ~= NPC then npcOnly = false end end
+  check('...outdoors only the NPCs of the 3x3 grid are read', npcOnly and scripts[barrel].vars.done == 0, #asked .. ' cells')
+  -- Any other interior: not scanned at all.
+  local read = false
+  local other = { isExterior = false, name = 'Balmora, Caius Cosades\' House', getAll = function() read = true; return { jiub } end }
+  check('another interior is not scanned', at(300, other) == 0 and read == false)
+  -- Never on the sim peer.
+  seal.reset(); scripts[escort].vars.state = 0; env.isSystem = true
+  check('the sim peer never seals', at(400, ship) == 0 and scripts[escort].vars.state == 0)
+  env.isSystem = false
+  -- A missing chargenstate (unknown) is not "finished".
+  seal.reset(); cs = nil
+  check('an unknown chargenstate is not creation finished', at(500, ship) == 0 and scripts[escort].vars.state == 0)
+  -- Wiring: global.lua ticks it every frame, outside Joined too (a restore lands before Joined work).
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local cm = io.open('./openmw/files/data/CMakeLists.txt'):read('*a')
+  check('global.lua ticks chargenseal right after chargenTick, and the peer image ships it',
+    g:find("tickStep('chargenTick', chargenTick)\n            tickStep('chargenSealTick', kit.chargenSealTick)", 1, true) ~= nil
+      and g:find("world.mwscript.getGlobalVariables()['chargenstate']", 1, true) ~= nil
+      and cm:find('scripts/mp/chargenseal.lua', 1, true) ~= nil)
+  package.loaded['scripts.mp.chargenseal'] = nil
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)
