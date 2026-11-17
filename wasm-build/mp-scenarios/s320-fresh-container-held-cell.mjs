@@ -130,10 +130,24 @@ export default async function run(ctx) {
     const had = hadBy.get(c);
     await c.cmd(`barter:open:${npc}`);
     await c.waitFor('(window.omw.state.barterGold||"") !== ""', STEP, `${c.name} opened a barter window`);
-    await c.waitFor(`Object.keys(JSON.parse(window.omw.state.containerItems||"{}")).some(function (k) { return ${JSON.stringify(had)}.indexOf(k) < 0; })`, STEP,
-      `${c.name}: the merchant's stock never got a state (the holder's seed)`);
+    // OT3-754: a new key with a ware ON IT. The key alone was not enough: A's purchase is
+    // relayed to B as a ContainerUpdate (objects.lua MP_ContainerUpdate), which creates B's row
+    // for the merchant holding only that delta ({"sc_heartwise":0}, A's one bought scroll at
+    // max(0, 0 - 1)) before B's own ContainerState (the whole stock) lands. B read that stub
+    // and failed '"arrille" has nothing to sell' on ee5bc661, both tries. The full state
+    // replaces the stub (trackContainerData), so wait for a ware in stock.
+    const wareIn = `(function(){var all=JSON.parse(window.omw.state.containerItems||"{}"),had=${JSON.stringify(had)};`
+      + `for(var k in all){if(had.indexOf(k)>=0)continue;for(var id in all[k]){if(id.indexOf('gold_')!==0&&all[k][id]>0)return true;}}return false;})()`;
+    try {
+      await c.waitFor(wareIn, STEP, `${c.name}: the merchant's stock never got a state with a ware in it (the holder's seed)`);
+    } catch (e) {
+      const all = JSON.parse(await c.eval('window.omw.state.containerItems||"{}"'));
+      const fresh = Object.fromEntries(Object.entries(all).filter(([k]) => !had.includes(k)));
+      throw new Error(`${e.message}; new rows: ${JSON.stringify(fresh).slice(0, 400)}`);
+    }
     const all = JSON.parse(await c.eval('window.omw.state.containerItems||"{}"'));
-    const stock = all[Object.keys(all).find((k) => !had.includes(k))];
+    const stockKey = Object.keys(all).find((k) => !had.includes(k) && Object.keys(all[k]).some((id) => !id.startsWith('gold_') && all[k][id] > 0));
+    const stock = stockKey && all[stockKey];
     const ware = stock && Object.keys(stock).find((id) => !id.startsWith('gold_') && stock[id] > 0);
     assert.ok(ware, `${c.name}: "${npc}" has nothing to sell (stock ${JSON.stringify(stock)})`);
     const before = await count(c, ware);
