@@ -266,6 +266,14 @@ export class PhaseForks {
         count('already');
         return 'already';
       }
+    } else if (cur?.t === 'enabled') {
+      // THEIR OWN QUEST BROUGHT X IN (an `enabled` fact: capture.ts files it only over a base that
+      // has X disabled). Nobody outside their phase sees X, so there is no bystander to keep out
+      // of the fight and no shared original to protect: nothing to fork, the order goes on as is.
+      // Refusing it (as below) dropped every StartCombat of a quest-enabled NPC (s212, sweep
+      // 177300fd: drarelAndusScript, script_order_dropped why=fork_refused).
+      count('not_forkable_enabled');
+      return 'not_forkable';
     } else if (cur !== undefined) {
       // dead / disabled / moved: the original is not in their world (a stale hit). Nothing to fork.
       count('refused_has_fact');

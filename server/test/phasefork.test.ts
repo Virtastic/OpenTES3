@@ -172,6 +172,19 @@ test('pure: death -> `dead` for the fork members only; a second killer shares th
   assert.equal(h.forks.request(req(1)), 'refused', 'a dead X is not forked again');
 });
 
+test('pure: an X their own quest enabled is not forked: the combat order goes on (s212, OT3-708)', () => {
+  const h = harness();
+  // B's quest brought X in (capture.ts files `enabled` only over a base with X disabled).
+  h.facts.set('B', { [CELL]: { [X]: { t: 'enabled' } } });
+  assert.equal(h.forks.request(req(1)), 'not_forkable', 'their own X: no fork, so ScriptOrders forwards the StartCombat');
+  assert.deepEqual(h.facts.get('B')![CELL]![X], { t: 'enabled' }, 'the enabled fact is kept (a fork would overwrite it)');
+  assert.equal(h.forks.size, 0);
+  assert.equal(h.variants.size, 0);
+  // A dead or disabled X is still not in their world: refused as before.
+  h.facts.set('B', { [CELL]: { [X]: { t: 'disabled' } } });
+  assert.equal(h.forks.request(req(1)), 'refused');
+});
+
 test('pure: disengage (variant retired) drops the fork; stale `forked` facts are cleared; a dead fork waits for onDeath', () => {
   const h = harness();
   h.forks.request(req(1));
