@@ -197,7 +197,10 @@ export type CensusClass = 'world' | 'client' | 'both' | 'unreferenced' | 'ambien
 export interface ScriptClassLists { world: string[]; client: string[]; both: string[]; worldOnActivate?: string[];
   /** OT3-607: sim peer only (peerOnlyScriptClasses): the scripts whose implicit Enable/Disable the
    *  peer's engine skips (mwmp/puppets.hpp setScriptGatesSelf). They still run there. */
-  selfGates?: string[] }
+  selfGates?: string[];
+  /** OT3-665: sim peer only: "script|target" pairs whose EXPLICIT `"target"->Enable/Disable` the
+   *  peer's engine skips (mwmp/puppets.hpp setScriptGatesRef). The script still runs there. */
+  refGates?: string[] }
 
 /** OT3-350: with [sharing] scriptClasses off, the table the SIM PEER gets: every script the game
  *  data classes runs everywhere ('both', what an empty table means), except the ids matching
@@ -207,11 +210,13 @@ export interface ScriptClassLists { world: string[]; client: string[]; both: str
  *  object) become `selfGates`, less the world-class ids (a world script's toggle is the world's;
  *  capture.ts holds it instead of dropping it) and the ids the peer skips anyway. The peer still
  *  runs a self-gating script; only its implicit Enable/Disable does nothing there.
+ *  OT3-665: `refToggles` ("script|target", EffectTables.refToggles) become `refGates` by the same
+ *  rule: the peer skips that script's explicit toggle of that record.
  *  Undefined when there is no table or neither list has an entry -- the peer then gets no table
  *  at all, exactly as before. */
 export function peerOnlyScriptClasses(table: ScriptClassLists | undefined, patterns: readonly string[],
-  selfToggles?: ReadonlySet<string>): ScriptClassLists | undefined {
-  if (!table || (patterns.length === 0 && !selfToggles?.size)) return undefined;
+  selfToggles?: ReadonlySet<string>, refToggles?: ReadonlySet<string>): ScriptClassLists | undefined {
+  if (!table || (patterns.length === 0 && !selfToggles?.size && !refToggles?.size)) return undefined;
   const pats = patterns.map((p) => p.toLowerCase());
   const hit = (id: string) => pats.some((p) => (p.endsWith('*') ? id.startsWith(p.slice(0, -1)) : id === p));
   const client: string[] = [];
@@ -225,8 +230,12 @@ export function peerOnlyScriptClasses(table: ScriptClassLists | undefined, patte
       if (selfToggles?.has(lc)) selfGates.push(id);
     }
   }
-  if (client.length === 0 && selfGates.length === 0) return undefined;
-  return { world: [], client, both, ...(selfGates.length > 0 ? { selfGates } : {}) };
+  // OT3-665: a pair's script by the same rule as selfGates: never world-class (a world script's
+  // toggle is the world's) and never one the peer skips whole.
+  const runs = new Set(both.slice(table.world.length).map((id) => id.toLowerCase()));
+  const refGates = [...refToggles ?? []].filter((k) => runs.has(k.slice(0, k.indexOf('|')))).sort();
+  if (client.length === 0 && selfGates.length === 0 && refGates.length === 0) return undefined;
+  return { world: [], client, both, ...(selfGates.length > 0 ? { selfGates } : {}), ...(refGates.length > 0 ? { refGates } : {}) };
 }
 
 /** OT3-153: with the class table off, the client-class ids matching `patterns` (a trailing * matches

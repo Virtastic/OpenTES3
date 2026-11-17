@@ -301,6 +301,21 @@ namespace MWScript
             return ref.hasContentFile() && MWMP::scriptGatesSelf(MWMP::runningScript());
         }
 
+        // OT3-665: an EXPLICIT `"x"->Enable / Disable` on the sim peer does nothing when the running
+        // script and the target record are a pair the server lists (ScriptClasses `refGates`: a
+        // non-world script's toggle of a phase ref the scan placed) and the ref is a content ref.
+        // A controller script reading the peer's dummy journal put the one copy back as a fresh
+        // game has it, for every character, every frame (the server drops the report and corrects
+        // once in 30 s). Any other explicit toggle, every world-class script and every client are
+        // unchanged.
+        static bool peerRefGated(const MWWorld::Ptr& ptr)
+        {
+            if (ptr.isEmpty() || !MWMP::isSimPeer() || !ptr.isInCell())
+                return false;
+            return ptr.getCellRef().getRefNum().hasContentFile()
+                && MWMP::scriptGatesRef(MWMP::runningScript(), ptr.getCellRef().getRefId().getRefIdString());
+        }
+
         template <class R>
         class OpEnable : public Interpreter::Opcode0
         {
@@ -309,6 +324,8 @@ namespace MWScript
             {
                 MWWorld::Ptr ptr = R()(runtime);
                 if (R::implicit && peerPhaseGated(ptr))
+                    return;
+                if (!R::implicit && peerRefGated(ptr))
                     return;
                 MWBase::Environment::get().getWorld()->enable(ptr);
             }
@@ -335,6 +352,8 @@ namespace MWScript
                         Log(Debug::Error) << error;
                         return;
                     }
+                    if (peerRefGated(ptr))
+                        return;
                 }
                 else
                 {

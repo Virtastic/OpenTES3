@@ -551,6 +551,15 @@ namespace MWMP
      *  an empty list changes nothing. */
     void setScriptGatesSelf(std::string_view scriptId);
     bool scriptGatesSelf(std::string_view scriptId);
+    /** OT3-665: THE SAME FOR A SCRIPT'S EXPLICIT TOGGLE OF ANOTHER REF (ScriptClasses `refGates`,
+     *  "script|target", sim peer only). A quest script that Enables / Disables a phase ref BY NAME
+     *  from the journal (a controller script bringing its quest's NPC in): on the peer's dummy
+     *  journal it put the one copy back as a fresh game has it for every character, every frame.
+     *  For a listed pair the peer's explicit Enable / Disable does nothing; the pair, not the
+     *  script, so the same script's toggle of a ref the scan could not place stays the world's.
+     *  Cleared with the class table; an empty list changes nothing. */
+    void setScriptGatesRef(std::string_view pair);
+    bool scriptGatesRef(std::string_view scriptId, std::string_view targetId);
     /** OT3-292: ONDEATH FOR CLIENT SCRIPTS. A puppet's death animation sets the engine's died
      *  flag on every client that sees it, but only the characters the server credits with the
      *  kill (ActorOnDeath) may run a client-class script's OnDeath. The grant waits on the ref

@@ -37,7 +37,7 @@ const EFFECTS = {
       { op: 'enable', cmd: 'enable', args: [], source: 'script:eb_pestscript', site: 'script:eb_pestscript:15', implicit: true, target: 'rat_telvanni_unique' },
       // A dialogue result's Enable of a named ref: not a script toggling itself.
       { op: 'enable', cmd: 'enable', args: [], source: 'info:rat infestation:1', site: 'info:rat infestation:1:3', target: 'rat_telvanni_unique' },
-      // An explicit x->Enable from a script: the peer still applies it (not covered here).
+      // An explicit x->Enable from a script (OT3-665: listed as the pair controller|some_npc).
       { op: 'enable', cmd: 'enable', args: [], source: 'script:controller', site: 'script:controller:4', target: 'some_npc' },
       // A script started on an object: the id is the script that executes the line (`via`).
       { op: 'disable', cmd: 'disable', args: [], source: 'script:starter', via: ['Started_One'], site: 'script:Started_One:7', implicit: true, target: 'crate_x' },
@@ -52,6 +52,11 @@ const EFFECTS = {
     { op: 'disable', cmd: 'disable', args: [], source: 'script:noobject', site: 'script:noobject:3', implicit: true, target: null, unresolved: 'script-no-object' },
     { op: 'disable', cmd: 'disable', args: [], source: 'script:worldtimer', site: 'script:worldtimer:9', implicit: true, target: 'gate_z' },
     { op: 'disable', cmd: 'disable', args: [], source: 'script:strong1', site: 'script:strong1:5', implicit: true, target: 'wall_1' },
+    // OT3-665: explicit toggles of another ref by name.
+    { op: 'disable', cmd: 'disable', args: [], source: 'script:controller', site: 'script:controller:9', target: 'Some_NPC' },
+    { op: 'disable', cmd: 'disable', args: [], source: 'script:controller', site: 'script:controller:11', target: 'lost_ref', unresolved: 'not-placed' },
+    { op: 'enable', cmd: 'enable', args: [], source: 'script:worldtimer', site: 'script:worldtimer:12', target: 'gate_z' },
+    { op: 'additem', cmd: 'additem', args: ['gold_001', '1'], source: 'script:controller', site: 'script:controller:13', target: 'some_npc' },
   ],
 };
 
@@ -62,6 +67,33 @@ test('the scan\'s implicit enable/disable names the scripts that toggle their ow
   // The op|target index is unchanged by it.
   assert.equal(t.byOpTarget.get('enable|rat_telvanni_unique')?.length, 2);
   assert.equal(t.byOpTarget.get('disable|never_placed')?.length, 1);
+});
+
+// OT3-665: a script's explicit "x"->Enable/Disable of a phase ref, keyed by the pair.
+test('OT3-665: the scan\'s explicit toggles of a placed ref are listed as script|target pairs', () => {
+  const t = buildEffectTables(EFFECTS);
+  assert.deepEqual([...t.refToggles].sort(), ['controller|some_npc', 'worldtimer|gate_z'],
+    'not a dialogue result (info:), not an unresolved target, not an implicit toggle, not an AddItem; lowercased');
+  const table = { world: ['worldtimer', 'lookout'], client: ['eb_pestscript', 'controller', 'strong1'], both: ['Started_One'] };
+  const out = peerOnlyScriptClasses(table, ['strong*'], t.selfToggles, t.refToggles)!;
+  assert.deepEqual(out.refGates, ['controller|some_npc'], 'a world-class script\'s toggle is the world\'s');
+  assert.deepEqual(peerOnlyScriptClasses(table, ['controller'], undefined, t.refToggles)?.refGates, undefined,
+    'a script the peer skips whole needs no gate');
+  const alone = peerOnlyScriptClasses(table, [], undefined, t.refToggles)!;
+  assert.deepEqual(alone.refGates, ['controller|some_npc'], 'the pairs alone still make a table');
+  assert.equal(peerOnlyScriptClasses(table, [], undefined, new Set(['worldtimer|gate_z'])), undefined, 'nothing to say: no table');
+});
+
+test('OT3-665: refGates goes to the sim peer only, in the ScriptClasses parts', () => {
+  const table = { world: [], client: [], both: ['controller'], refGates: ['controller|some_npc'] };
+  const sent: Record<string, unknown>[] = [];
+  const mk = (system: boolean) => ({ system, peer: { sendEvent: (_n: string, b: Record<string, unknown>) => sent.push(b) } }) as unknown as Player;
+  const q = new Quests({ scriptClasses: () => undefined, peerScriptClasses: () => table } as unknown as ConstructorParameters<typeof Quests>[0]);
+  q.sendScriptClasses(mk(false));
+  assert.equal(sent.length, 0);
+  q.sendScriptClasses(mk(true));
+  assert.deepEqual(sent[0]!['refGates'], ['controller|some_npc']);
+  assert.equal('selfGates' in sent[0]!, false);
 });
 
 test('the peer\'s table lists them as selfGates: never a world-class script, never one it skips anyway', () => {
@@ -179,4 +211,17 @@ test('retail tables: eb_pestScript and the other self-gating quest scripts are l
     assert.ok(!world.has(id), `${id} is world-class: its toggle is the world's`);
     assert.ok(!id.startsWith('strong'), `${id} is already skipped whole by the peer`);
   }
+});
+
+test('OT3-665 retail tables: 73 quest scripts toggle another phase ref by name; none world-class goes to the peer', { skip: haveTables ? false : 'no retail table set in OMW_PHASE_TABLES' }, () => {
+  const effects = JSON.parse(readFileSync(join(TABLES!, 'phase-ref-effects.json'), 'utf8')) as Parameters<typeof buildEffectTables>[0];
+  const classes = JSON.parse(readFileSync(join(TABLES!, 'script-classes.json'), 'utf8')) as Record<string, { run?: string }>;
+  const table = { world: [] as string[], client: [] as string[], both: [] as string[] };
+  for (const [id, row] of Object.entries(classes)) if (row.run === 'world' || row.run === 'client' || row.run === 'both') table[row.run].push(id.toLowerCase());
+  const t = buildEffectTables(effects);
+  const out = peerOnlyScriptClasses(table, ['strong*'], t.selfToggles, t.refToggles)!;
+  const scripts = new Set((out.refGates ?? []).map((k) => k.slice(0, k.indexOf('|'))));
+  assert.ok(scripts.size >= 50, `expected about 73 scripts with explicit toggles, got ${scripts.size}`);
+  const world = new Set(table.world);
+  for (const s of scripts) assert.ok(!world.has(s) && !s.startsWith('strong'), `${s} must not be gated on the peer`);
 });

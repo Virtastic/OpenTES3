@@ -1303,14 +1303,18 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // OT3-607: plus the self-gating scripts (the scan's implicit Enable/Disable). Only while the
   // server drops the peer's unattributed toggle of a phase ref (peerUnattributedPhase = "drop"):
   // under "hold" that toggle is the shared world's after 3 s, so the peer must still make it.
-  let peerClassesOf: { table: ScriptClassLists | undefined; self: ReadonlySet<string> | undefined; out: ScriptClassLists | undefined } | undefined;
+  // OT3-665: and the scripts' explicit toggles of another phase ref by name, as pairs.
+  let peerClassesOf: { table: ScriptClassLists | undefined; self: ReadonlySet<string> | undefined; refs: ReadonlySet<string> | undefined; out: ScriptClassLists | undefined } | undefined;
   const peerScriptClasses = (): ScriptClassLists | undefined => {
     if (config.sharing.scriptClasses) return undefined;
     const table = contentTable.scriptClasses;
-    const self = config.sharing.peerUnattributedPhase === 'drop' ? contentTable.effectTables?.selfToggles : undefined;
-    if (!peerClassesOf || peerClassesOf.table !== table || peerClassesOf.self !== self) {
-      peerClassesOf = { table, self, out: peerOnlyScriptClasses(table, config.sharing.peerClientScripts, self) };
-      if (peerClassesOf.out) log('info', 'content_table.peer_script_classes', { client: peerClassesOf.out.client.length, selfGates: peerClassesOf.out.selfGates?.length ?? 0 });
+    const drop = config.sharing.peerUnattributedPhase === 'drop';
+    const self = drop ? contentTable.effectTables?.selfToggles : undefined;
+    const refs = drop ? contentTable.effectTables?.refToggles : undefined;
+    if (!peerClassesOf || peerClassesOf.table !== table || peerClassesOf.self !== self || peerClassesOf.refs !== refs) {
+      peerClassesOf = { table, self, refs, out: peerOnlyScriptClasses(table, config.sharing.peerClientScripts, self, refs) };
+      if (peerClassesOf.out) log('info', 'content_table.peer_script_classes', { client: peerClassesOf.out.client.length,
+        selfGates: peerClassesOf.out.selfGates?.length ?? 0, refGates: peerClassesOf.out.refGates?.length ?? 0 });
     }
     return peerClassesOf.out;
   };

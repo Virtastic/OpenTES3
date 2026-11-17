@@ -1375,6 +1375,16 @@ namespace MWMP
                     setScriptGatesSelf(*id);
             }
         };
+        // OT3-665: ScriptClasses `refGates` -- "script|target" pairs whose explicit Enable / Disable
+        // the sim peer skips (puppets.hpp setScriptGatesRef). Call after setScriptClasses.
+        api["setScriptsGatingRefs"] = [](sol::table pairs) {
+            for (std::size_t i = 1; i <= pairs.size(); ++i)
+            {
+                sol::optional<std::string> pair = pairs[i];
+                if (pair && !pair->empty())
+                    setScriptGatesRef(*pair);
+            }
+        };
         // OT3-290: the activating player's half of a default action a world script asked for on
         // the peer (ScriptDefaultActivate): the standard activation, run here directly, so it is
         // NOT forwarded again (the forward lives in _runStandardActivationAction) and does not

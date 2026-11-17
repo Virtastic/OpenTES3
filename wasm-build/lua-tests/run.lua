@@ -15620,6 +15620,37 @@ do
   e.mp.setScriptsGatingSelf = function() order[#order + 1] = 'gates' end
   q.handlers.MP_ScriptClasses({ world = { 'w' }, client = {}, both = { 'eb_pestscript' }, selfGates = { 'eb_pestscript' }, part = 1, parts = 1 })
   check('a player client never sets it (its own script copy is the one that toggles)', #order == 1 and order[1] == 'classes', table.concat(order, ' '))
+
+  -- OT3-665: refGates ("script|target") reach the engine on the peer only, after the classes, and
+  -- the engine skips that script's EXPLICIT toggle of that record on the peer (never an implicit
+  -- one by this rule, never on a client, never a runtime spawn).
+  e, q = boot(true)
+  order = {}
+  e.mp.setScriptClasses = function() order[#order + 1] = 'classes' end
+  e.mp.setScriptsGatingRefs = function(ids) order[#order + 1] = 'refs:' .. table.concat(ids, ',') end
+  q.handlers.MP_ScriptClasses({ world = {}, client = {}, both = { 'controller' }, refGates = { 'controller|some_npc' }, part = 1, parts = 2 })
+  q.handlers.MP_ScriptClasses({ world = {}, client = {}, both = {}, refGates = { 'barassscript|light_bar1_unique' }, part = 2, parts = 2 })
+  check('OT3-665: the peer hands refGates to the engine, collected over the parts, after setScriptClasses',
+    #order == 2 and order[1] == 'classes' and order[2] == 'refs:controller|some_npc,barassscript|light_bar1_unique', table.concat(order, ' '))
+  local saidRefs = false
+  for _, l in ipairs(e.calls.prints) do if l:find('2 ref-gating', 1, true) then saidRefs = true end end
+  check('OT3-665: ...and logs how many', saidRefs)
+  e, q = boot(false)
+  order = {}
+  e.mp.setScriptClasses = function() order[#order + 1] = 'classes' end
+  e.mp.setScriptsGatingRefs = function() order[#order + 1] = 'refs' end
+  q.handlers.MP_ScriptClasses({ world = {}, client = {}, both = { 'controller' }, refGates = { 'controller|some_npc' }, part = 1, parts = 1 })
+  check('OT3-665: a player client never sets them', #order == 1 and order[1] == 'classes', table.concat(order, ' '))
+  local refGate = cpp:match('static bool peerRefGated%(const MWWorld::Ptr& ptr%)(.-)\n        }\n') or ''
+  check('OT3-665: OpEnable/OpDisable skip an EXPLICIT toggle on the peer when (running script, target record) is a listed pair',
+    cpp:find('if (!R::implicit && peerRefGated(ptr))', 1, true) ~= nil
+      and cpp:find('return;\n                    }\n                    if (peerRefGated(ptr))\n                        return;', 1, true) ~= nil
+      and refGate:find('if (ptr.isEmpty() || !MWMP::isSimPeer() || !ptr.isInCell())', 1, true) ~= nil
+      and refGate:find('getRefNum().hasContentFile()', 1, true) ~= nil
+      and refGate:find('MWMP::scriptGatesRef(MWMP::runningScript(), ptr.getCellRef().getRefId().getRefIdString())', 1, true) ~= nil)
+  check('OT3-665: the pair set lowercases both halves, is cleared with the class table, and mp.setScriptsGatingRefs fills it',
+    pp:find("key += '|';", 1, true) ~= nil and pp:find('selfGateScripts().clear();\n        refGatePairs().clear();', 1, true) ~= nil
+      and lb:find('api["setScriptsGatingRefs"]', 1, true) ~= nil and lb:find('setScriptGatesRef(*pair);', 1, true) ~= nil)
 end
 
 -- OT3-611 (s426): a reconnect keeps the net objects it had. objects.reset() used to forget them while

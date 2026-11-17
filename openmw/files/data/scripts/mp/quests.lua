@@ -73,6 +73,12 @@ local function applyScriptClasses(classes)
         local ok, err = pcall(mp.setScriptsGatingSelf, classes.selfGates)
         if not ok then print('[mp] setScriptsGatingSelf failed: ' .. tostring(err)) end
     end
+    -- OT3-665: the "script|target" pairs whose explicit "target"->Enable / Disable the peer skips
+    -- (a quest script toggling ANOTHER phase ref by name on its dummy journal). Sim peer only.
+    if type(classes.refGates) == 'table' and #classes.refGates > 0 and mp.isSystem() and mp.setScriptsGatingRefs then
+        local ok, err = pcall(mp.setScriptsGatingRefs, classes.refGates)
+        if not ok then print('[mp] setScriptsGatingRefs failed: ' .. tostring(err)) end
+    end
 end
 applyScriptClasses(scriptClasses)
 
@@ -1409,8 +1415,8 @@ end
 local pendingClasses = nil
 handlers.MP_ScriptClasses = function(data)
     local part, parts = tonumber(data.part) or 1, tonumber(data.parts) or 1
-    if part == 1 or not pendingClasses then pendingClasses = { world = {}, client = {}, both = {}, worldOnActivate = {}, selfGates = {} } end
-    for _, k in ipairs({ 'world', 'client', 'both', 'worldOnActivate', 'selfGates' }) do
+    if part == 1 or not pendingClasses then pendingClasses = { world = {}, client = {}, both = {}, worldOnActivate = {}, selfGates = {}, refGates = {} } end
+    for _, k in ipairs({ 'world', 'client', 'both', 'worldOnActivate', 'selfGates', 'refGates' }) do
         local dst = pendingClasses[k]
         for _, id in ipairs(type(data[k]) == 'table' and data[k] or {}) do
             if type(id) == 'string' and id ~= '' then dst[#dst + 1] = id end
@@ -1420,9 +1426,10 @@ handlers.MP_ScriptClasses = function(data)
     local t = pendingClasses
     pendingClasses = nil
     if not guard.entry('ScriptClasses', applyScriptClasses, t) then return end -- OT3-278: said, not thrown
-    print(string.format('[mp] script classes: %d world (%d on-activate), %d client, %d both%s',
+    print(string.format('[mp] script classes: %d world (%d on-activate), %d client, %d both%s%s',
         #t.world, #t.worldOnActivate, #t.client, #t.both,
-        #t.selfGates > 0 and (', ' .. #t.selfGates .. ' self-gating') or ''))
+        #t.selfGates > 0 and (', ' .. #t.selfGates .. ' self-gating') or '',
+        #t.refGates > 0 and (', ' .. #t.refGates .. ' ref-gating') or ''))
 end
 
 handlers.MP_GlobalScriptsSync = function(data)

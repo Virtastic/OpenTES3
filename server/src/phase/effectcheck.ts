@@ -48,6 +48,11 @@ export interface EffectTables {
    *  toggle the object they run on (`implicit: true`; the id is the executing script, from
    *  `site`, so a script started on an object counts as itself). */
   selfToggles: Set<string>;
+  /** OT3-665: "script|target" (lowercased) for every EXPLICIT `"target"->Enable/Disable` a script
+   *  makes (the id is the executing script, from `site`) on a target the scan placed: a phase
+   *  ref, whose presence is each character's. A dialogue result is not listed (the peer talks to
+   *  nobody), nor a target the scan could not resolve (its toggle stays the shared world's). */
+  refToggles: Set<string>;
   /** OT3-676: "quest:index" -> the record ids a result script enables IN THE SAME BLOCK as the
    *  `Journal quest index` that writes the stage (Caius's "Orders": Journal "A2_2_6thHouse" 5 ;
    *  "dagoth gares"->enable). Explicit target, no journal gate (`when`), not reached through a
@@ -70,6 +75,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
   const byOpTarget = new Map<string, Listing[]>();
   const stagesSeen = new Map<string, Set<number>>();
   const selfToggles = new Set<string>();
+  const refToggles = new Set<string>();
   const stageEnables = new Map<string, string[]>();
   const unlistedStages = new Map<string, Set<number>>();
   const add = (e: Eff, l: Listing) => {
@@ -87,6 +93,13 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
     if (e.implicit === true && e.unresolved === undefined && (op === 'enable' || op === 'disable') && typeof e.site === 'string') {
       const m = SITE_SCRIPT.exec(e.site);
       if (m) selfToggles.add(m[1]!.toLowerCase());
+    }
+    // OT3-665: the same for a script's explicit toggle of ANOTHER ref by name (a controller script
+    // enabling its quest's NPC): keyed by the pair, so only that script's toggle of that record.
+    if (e.implicit !== true && e.character !== true && e.unresolved === undefined && (op === 'enable' || op === 'disable')
+      && typeof e.site === 'string') {
+      const m = SITE_SCRIPT.exec(e.site);
+      if (m) refToggles.add(`${m[1]!.toLowerCase()}|${e.target.toLowerCase()}`);
     }
     const k = `${op}|${e.target.toLowerCase()}`;
     let a = byOpTarget.get(k);
@@ -115,7 +128,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
     for (const i of row.stages) if (typeof i === 'number' && Number.isFinite(i)) s.add(i);
   }
   const questStages = new Map([...stagesSeen].map(([q, s]) => [q, [...s].sort((a, b) => a - b)]));
-  return { byOpTarget, questStages, unlistedStages, selfToggles, stageEnables };
+  return { byOpTarget, questStages, unlistedStages, selfToggles, refToggles, stageEnables };
 }
 
 export type EffectVerdict = 'staged' | 'near' | 'ungated' | 'unexpected';
