@@ -41,7 +41,10 @@ function idToken(p) {
   const now = Math.floor(Date.now() / 1000);
   const body = `${b64({ alg: 'RS256', typ: 'JWT', kid: 's176' })}.${b64({
     iss: ISSUER, sub: p.sub, aud: CLIENT_ID, iat: now, exp: now + 600, nonce: p.nonce,
-    preferred_username: p.name })}`;
+    preferred_username: p.name,
+    // A NEW account needs a provider-verified address (H2, OT3-4: routes.ts refuses
+    // email_unverified before it looks at the invite), as Google sends it.
+    email: `${p.name}@example.test`, email_verified: true })}`;
   return `${body}.${sign('sha256', Buffer.from(body), privateKey).toString('base64url')}`;
 }
 const http = createServer((req, res) => {
