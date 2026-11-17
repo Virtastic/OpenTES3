@@ -12,7 +12,10 @@
 //                       regains magicka" (server side: shared clock, personal offsets, the level and
 //                       magicka declarations the rest produces are accepted)
 //   14 Grief locks      "the griefer bot fails every row of the griefing and spell tables; 20 bots
-//                       talk to Fargoth at once" (server-side rows)
+//                       talk to Fargoth at once" (server-side rows; OT3-163 adds the PvP rows:
+//                       no consent, Arena building outside the pit, flag in the wilderness, flag
+//                       inside its cooldown, one-sided flag, flagged in Seyda Neen, each with a
+//                       control where the same bolt lands)
 //
 // 08 and 09 run their bots in worker threads, so the event-loop lag measured is the SERVER's loop
 // (bot decoding happens elsewhere). Full-roster scans are found by wrapping Roster.inWorld() and
@@ -559,6 +562,11 @@ const FARGOTH = { __refnum: { index: 128964, contentFile: 1 } }; // c:128964:1 o
 const NPC = { __refnum: { index: 300, contentFile: 1 } };
 const ACTOR = { __refnum: { index: 42, contentFile: 1 } };
 const SEYDA = '-2,-9';
+// OT3-163 PvP rows: a wilderness exterior (not Seyda Neen, not a safe cell), the Arena, a temple.
+const WILD = '5,5';
+const ARENA_PIT = 'Vivec, Arena Pit';
+const ARENA_HALL = 'Vivec, Arena Fighters Quarters';
+const TEMPLE = 'Balmora, Temple';
 
 async function joinAt(port: number, name: string, cell: string): Promise<{ c: TestClient; id: number }> {
   const c = await TestClient.connect(port);
@@ -704,6 +712,66 @@ export async function gate14(o: { talkers: number }): Promise<GateResult> {
     await sleep(1000);
     reset(); cast({ ref: ACTOR, cellKey: SEYDA, epoch }, 'calmcreature'); await settle();
     rows.push({ table: 'control', row: 'calm creature on an NPC (a tool, not a grief) lands', ok: count(peer, 'CombatSpellHit') === 1 });
+
+    // ---- OT3-163: the PvP rows. A fresh pair (the Griefer is still in its duel with the Victim,
+    // which is consent everywhere) of level 5 (the sprout rule is not what refuses), in the
+    // wilderness of a server with pvp on and pvpZone "all": consent is the only thing left that
+    // can say no. Each refusal row has a control beside it where the same bolt lands.
+    const f = await joinAt(server.port, 'Flagger', WILD);
+    const m = await joinAt(server.port, 'Mark', WILD);
+    all.push(f.c, m.c);
+    for (const x of [f.c, m.c]) { x.sendEvent('PlayerLevel', { level: 5 }); x.sendEvent('PlayerSpellbook', { add: ['mp_test_bolt'], remove: [] }); }
+    await fence(f.c, m.c);
+    const bolt = async () => {
+      await sleep(1100); // one per spell rate window
+      m.c.inbox.events.length = 0;
+      f.c.sendEvent('CombatCast', { spellId: 'mp_test_bolt', casterId: f.id, kind: 'spell' });
+      f.c.sendEvent('CombatSpellHit', { target: { playerId: m.id }, spellId: 'mp_test_bolt', casterId: f.id, effects: [{ id: 'firedamage', magnitude: 5, duration: 1 }] } as never);
+      await sleep(350); await fence(f.c, m.c);
+      return count(m.c, 'CombatSpellHit');
+    };
+    const go = async (who: { c: TestClient; id: number }, cell: string) => {
+      const p = parseExterior(cell) ? centre(cell) : { x: 0, y: 0, z: 0 };
+      who.c.sendCellChange(cell, p.x, p.y, p.z);
+      await who.c.waitEvent('PlayerCellChange', (b) => (b as { id?: number; cellKey?: string }).id === who.id && (b as { cellKey?: string }).cellKey === cell);
+    };
+    // The server's answer to a PvpFlag, by its message code (OT3-721).
+    const flag = async (who: { c: TestClient }, state: string): Promise<string> => {
+      who.c.inbox.events.length = 0;
+      who.c.sendEvent('PvpFlag', { state });
+      const e = await who.c.waitEvent('ChatMessage', (b) => /^srv\.pvp\.flag_/.test(String((b as { code?: string }).code ?? '')), 5000).catch(() => undefined);
+      return String((e?.value as { code?: string } | undefined)?.code ?? 'no answer');
+    };
+
+    let n = await bolt();
+    rows.push({ table: 'grief', row: 'PvP: harm a player in the wilderness who never agreed (no duel, no flag, not the Arena)', ok: n === 0, note: `${n} landed` });
+
+    await go(f, ARENA_HALL); await go(m, ARENA_HALL);
+    n = await bolt();
+    rows.push({ table: 'grief', row: "PvP: harm a player inside the Arena's building but outside the pit", ok: n === 0, note: `${n} landed` });
+    await go(f, ARENA_PIT); await go(m, ARENA_PIT);
+    n = await bolt();
+    rows.push({ table: 'control', row: 'PvP: both in the Arena pit (walking in is the opt-in): the bolt lands', ok: n === 1, note: `${n} landed` });
+    await go(f, WILD); await go(m, WILD);
+
+    let said = await flag(f, 'on');
+    rows.push({ table: 'grief', row: 'PvP: turn the flag on in the wilderness', ok: said === 'srv.pvp.flag_place', note: said });
+    await go(f, TEMPLE);
+    said = await flag(f, 'on');
+    rows.push({ table: 'control', row: 'PvP: turn the flag on inside a temple', ok: said === 'srv.pvp.flag_on', note: said });
+    said = await flag(f, 'off');
+    rows.push({ table: 'grief', row: 'PvP: drop the flag again inside the cooldown (flag to strike, unflag to dodge)', ok: said === 'srv.pvp.flag_cooldown', note: said });
+    await go(f, WILD);
+    n = await bolt();
+    rows.push({ table: 'grief', row: 'PvP: a flagged player harms an unflagged one', ok: n === 0, note: `${n} landed` });
+    await go(m, TEMPLE);
+    said = await flag(m, 'on');
+    await go(m, WILD);
+    n = await bolt();
+    rows.push({ table: 'control', row: 'PvP: both flagged in the wilderness: the bolt lands', ok: said === 'srv.pvp.flag_on' && n === 1, note: `${said}, ${n} landed` });
+    await go(f, SEYDA); await go(m, SEYDA);
+    n = await bolt();
+    rows.push({ table: 'grief', row: 'PvP: both flagged, in Seyda Neen (new arrivals are never fair game)', ok: n === 0, note: `${n} landed` });
 
     // ---- 20 bots talk to Fargoth at once
     const talkers = await Promise.all(Array.from({ length: o.talkers }, (_, i) => joinAt(server.port, `Fargothfan${i}`, SEYDA)));
