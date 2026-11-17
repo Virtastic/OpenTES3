@@ -289,7 +289,21 @@ export default async function run(ctx) {
       far = Math.max(far, d); prev = p;
     }
     assert.equal(back, null, `the player was rubber-banded while running: ${back}`);
-    assert.ok(far > 600, `eight seconds of running moved the player only ${Math.round(far)} u: movement was held`);
+    if (far <= 600) {
+      // OT3-738: WHAT HELD IT. 41 u twice on ee5bc661 with no window up, no movement counter and no
+      // server line: the client blocked (a wall, a knock-down: corrPath ~0) or pulled back to an
+      // avatar that did not run (corrPath large). The peer's pose, our bars and the reverse run say which.
+      const st = async (k) => String(await a.eval(`window.omw.state.${k}||""`));
+      const diag = { from: start, to: prev, ft: await st('selfFt'), hp: await st('selfStats'), divergence: await st('selfDivergence'),
+        corrPath: await st('selfCorrPath'), snap: await st('selfSnap'), ui: await st('uiMode'), cell: await cellOf(a) };
+      const back0 = await poseOf(a);
+      await a.cmd('walk:0,-1,3000:run');
+      await ctx.sleep(3_500);
+      const back1 = await poseOf(a);
+      diag.reverseRun = back0 && back1 ? Math.round(dist({ x: back1.x, y: back1.y }, { x: back0.x, y: back0.y })) : null;
+      diag.clientLines = [...new Set(a.logMatches(/\[mp\] (rubber|SELF SNAP|catch-?up)/i))].slice(-4);
+      assert.fail(`eight seconds of running moved the player only ${Math.round(far)} u: movement was held; ${JSON.stringify(diag)}`);
+    }
   });
 
   // --- 6. the same-cell trapdoor.
