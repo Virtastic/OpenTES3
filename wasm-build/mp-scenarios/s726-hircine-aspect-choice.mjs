@@ -56,13 +56,25 @@ const CHOICES = [ // button -> stage, aspect, prize
 ];
 const MARKS = [732, 733];
 const cellOf = async (c) => String(await c.eval('window.omw.state.cell||""'));
+/** hircine2Script as this engine runs it (lscript:, OT3-619): where it stands (speech 6: waiting
+ *  for the player within 512 u at 82; 7-9: enable and the first line; 10: the box) and how far
+ *  the player is. Sweep of 1d545cd5 ended with 82 and no box twice and could not say which. */
+async function hircineScript(ctx, c) {
+  const n = `h${Date.now() % 1e9}`;
+  await c.cmd(`lscript:bm_hircine2:${n}`);
+  for (const until = Date.now() + 10_000; Date.now() < until; await ctx.sleep(500)) {
+    const r = JSON.parse(String(await c.eval('window.omw.state.localScript||"{}"')));
+    if (r.nonce === n) return { enabled: r.enabled, d: r.d, speech: r.vars?.speech, timer: r.vars?.timer, scripted: r.scripted, cell: await cellOf(c) };
+  }
+  return { cell: await cellOf(c), lscript: 'no answer' };
+}
 
 async function face(ctx, c, ch, other) {
   const g0 = await countOf(c, ch.prize);
   await seamStage(ctx, c, HUNT, 82, 'the maze, Carius, Heart-Fang and Karstaag are not played');
   await snapTo(ctx, c, HIRCINE_AT, { cell: HALL, within: 300, what: "Hircine's place" });
   const box = await waitBox(ctx, c, { buttons: 3, ms: 120_000 });
-  assert.ok(box, `${c.name}: Hircine's three-button box never came (BM_WildHunt ${await stageOf(c, HUNT)}; on screen ${JSON.stringify((await boxOf(c)).msgboxButtons)})`);
+  assert.ok(box, `${c.name}: Hircine's three-button box never came (BM_WildHunt ${await stageOf(c, HUNT)}; on screen ${JSON.stringify((await boxOf(c)).msgboxButtons)}; hircine2Script ${JSON.stringify(await hircineScript(ctx, c))})`);
   await stageIs(c, HUNT, 85, "Hircine's question");
   if (other) {
     const ob = await boxOf(other);
