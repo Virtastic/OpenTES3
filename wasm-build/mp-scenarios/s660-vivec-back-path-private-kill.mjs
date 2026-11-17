@@ -25,10 +25,14 @@
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
 //   - "Vivec, Palace of Vivec" is a valid ?start= cell and the managed peer anchors it.
 //   - the hitn: hook's damage reaches a story original through the same onHit chain as melee
-//     (s200 step 4), and a level-1 character with +400 health outlasts Vivec's copy for the few
-//     blows of 3000 the kill takes (a death of A is reported in the failure text).
-// RETAIL DATA + the managed sim peer + TEST_HOOKS. Unrun at commit time (needs the engine bake
-// and a peer build with OT3-644's Lua: combat.lua, companion.lua, forkrule.lua).
+//     (s200 step 4), and a level-1 character with +60 health outlasts Vivec's copy for the four
+//     blows of 900 the kill takes (a death of A is reported in the failure text).
+// RETAIL DATA + the managed sim peer + TEST_HOOKS.
+// FIRST SWEEP (1d545cd5): the fork worked (phase.fork vivec_god, attacker A; A's copy at 2999
+// after the 1-point blow), but every 3000-point blow was refused by the server's sanity bound
+// (combat.dropped "damage.health over cap": [limits] maxHitDamage = 1000), so Vivec never died;
+// and the +400 health raise was refused as one base step (MAX_BASE_STEP 60: "refused base_step:
+// implausible"). Now blows of 900 (Vivec has 3000: four do it) and the default +60 raise.
 import assert from 'node:assert/strict';
 import { raisePool } from './_dayone.mjs';
 import { BOOT, RETAIL, STEP, acctName, factsOf, hasFact, ownerToken, peerLines, srvEvents, waitSrv } from './_phase.mjs';
@@ -39,7 +43,7 @@ export const bootTimeoutMs = 420_000;
 export const timeoutMs = 20 * 60_000;
 const CELL = 'Vivec, Palace of Vivec';
 const NPC = 'vivec_god';
-const DMG = 3000;
+const DMG = 900; // under [limits] maxHitDamage (1000), the server's bound on a relayed blow
 
 const probeOf = async (c) => (JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'))[NPC]) || null;
 const deadOrGone = `(function(){var r=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(NPC)}];return !r||r.dead===true;})()`;
@@ -56,7 +60,7 @@ export default async function run(ctx) {
       `${c.name} sees Vivec standing in "${await c.eval('String(window.omw.state.cell||"")')}"`);
   }
   const token = await ownerToken(ctx);
-  await raisePool(a, 400).catch((e) => ctx.log(`  (A's health was not raised: ${e.message})`));
+  await raisePool(a).catch((e) => ctx.log(`  (A's health was not raised: ${e.message})`));
   await ctx.sleep(5_000); // two StoryLicense pushes: the peer maps both avatars and reads `open`
   const hpB0 = (await probeOf(b)).hp;
   const tallyB0 = String(await b.eval('window.omw.state.killCountOf||""'));
