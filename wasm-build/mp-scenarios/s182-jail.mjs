@@ -36,7 +36,7 @@ const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 const BOUNTY = 300; // iDaysinPrisonMod 100 -> three days
 const GUARD = 'imperial guard';
 // Seyda Neen's PrisonMarker (Morrowind.esm, exterior -2,-9; z is the marker's, the player lands below it).
-const MARKER = { cell: '-2,-9', x: -10204, y: -71510 };
+const MARKER = { cell: '-2,-9', x: -10204, y: -71510, z: 328 };
 const MARKER_SLOP = 64; // the engine places the player on the marker itself (0 u off in both 1d545cd5 tries)
 export const bootTimeoutMs = 420_000;
 
@@ -84,6 +84,16 @@ export default async function run(ctx) {
   assert.ok(flat(pose0, MARKER) > 2 * MARKER_SLOP, `the scene was set on the prison marker itself (${Math.round(flat(pose0, MARKER))} u), so a snap back could not be told apart`);
   assert.ok(cell1 === MARKER.cell && flat(pose1, MARKER) <= MARKER_SLOP,
     `the player was not taken to the prison marker, or was snapped back (cell ${cell1}, ${Math.round(flat(pose1, MARKER))} u from it)`);
+  // OT3-743: ON A FLOOR, NOT IN THE VOID. The marker's DESTINATION, (-67, 341, 192) in the Census
+  // and Excise Office, lies outside the office's rooms; the release is the marker's OWN spot
+  // (JailScreen -> teleportToClosestMarker; server/test/jailrelease.test.ts pins the source).
+  // Standing: no void reset since the sentence, and 8 s later the player is still within a
+  // fall's reach below the marker (z 328 on the ESM, the ground about 230), not falling.
+  const voids = a.logMatches(/falling into the void/).length;
+  assert.equal(voids, 0, `the release dropped the player into the void (${voids} "falling into the void" resets)`);
+  assert.ok(pose1 && pose1.z > MARKER.z - 400 && pose1.z <= MARKER.z + 1, `the released player is not standing below the marker (z ${pose1 && Math.round(pose1.z)}, marker z ${MARKER.z})`);
+  const pose1b = JSON.parse(await a.eval('window.omw.state.pose||"null"'));
+  assert.ok(pose1b && Math.abs(pose1b.z - pose1.z) < 16, `the released player is still falling (z ${Math.round(pose1.z)} -> ${pose1b && Math.round(pose1b.z)})`);
   assert.ok(req1 > req0, 'the days served never reached the server as a time request');
   assert.ok(t1.abs - t0.abs > 24, `the world clock kept ${(t1.abs - t0.abs).toFixed(1)} h of a three-day sentence`);
   assert.deepEqual(a.luaErrors(), [], 'no Lua error along the way');

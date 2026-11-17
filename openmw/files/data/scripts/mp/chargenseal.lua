@@ -8,7 +8,7 @@
 -- (--skip-menu: chargenstate -1, every local 0), and a character's own creation is never filed
 -- (quests.ts: nothing a player in creation writes is stored). So a finished character who stands
 -- among those actors again -- restored where they logged out on the ship (#154), back through
--- the deck's trapdoor, jailed at the census office's PrisonMarker, near the dock guard -- meets
+-- the deck's trapdoor, walking back into the census office, near the dock guard -- meets
 -- the opening at state 0: Jiub says his line and opens the NAME window, the escort walks up and
 -- puts up the movement box, the dock guard takes the controls and opens the RACE window,
 -- Socucius Ergalla takes the controls for the class interview.
@@ -29,7 +29,7 @@
 -- "ring_keley" (CharGenDoorEnterCaptain), the captain's exit to the town refusing without
 -- "bk_a1_1_caiuspackage" (CharGenDoorExitCaptain); the first room's own door to the dock is
 -- locked 100 in the game itself. A finished character in the first room (in through the dock's
--- customs door, Seyda Neen's PrisonMarker after an arrest, a relog there) who no longer carries
+-- customs door, a relog there; not a jail release: OT3-743, that is the marker's own spot outdoors) who no longer carries
 -- the papers, the ring or the package was held inside. While creation is over: the hall door is
 -- unlocked on this engine (what the guard's script did in their own creation; the office is a
 -- chargen cell, local-only), and the two captain doors take a finished character through
