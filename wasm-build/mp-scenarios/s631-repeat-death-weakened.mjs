@@ -68,10 +68,25 @@ export default async function run(ctx) {
   if (!peer) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset)'); return; }
   const a = await ctx.launchClient('twice', '', BOOT);
   await a.waitFor("window.omw.state.selfStats !== undefined", 300_000, 'the peer reports this player\'s bars (MP_SelfStats)');
-  await a.cmd(`setlevel:${LEVEL}`);
+  // One level at a time, each step waited for on the server's roster: the server refuses a
+  // jump of more than one (#369, state.implausible_gain level_jump) and keeps its own level, so
+  // a straight setlevel:6 left the server at 1 and the debuff waived (sweep of 1d545cd5).
+  const serverLevel = async () => (await ctx.serverStatus()).players.find((p) => p.name === a.name)?.level;
+  for (let lvl = 2; lvl <= LEVEL; lvl++) {
+    await a.cmd(`setlevel:${lvl}`);
+    let got;
+    for (const until = Date.now() + STEP; Date.now() < until;) {
+      got = await serverLevel();
+      if (got === lvl) break;
+      await ctx.sleep(300);
+    }
+    if (got !== lvl) {
+      const said = srv(ctx, 'state.implausible_gain').slice(-3).map((e) => JSON.stringify(e)).join(' | ') || 'none';
+      throw new Error(`the server never took level ${lvl} (its roster says ${got}); refusals: ${said}`);
+    }
+  }
   await a.cmd('levelof');
   await a.waitFor(`window.omw.state.levelOf === "${LEVEL}"`, STEP, `the character is level ${LEVEL} (the debuff is waived below 5)`);
-  await ctx.sleep(4_000); // the sheet carrying the level reaches the server before the first death
   await give(ctx, a, 'iron dagger', 1);
   const items0 = {};
   for (const id of KEPT) items0[id] = await countOf(a, id);

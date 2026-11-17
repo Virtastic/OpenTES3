@@ -10281,6 +10281,11 @@ do
     dead = true; hp.current = 0
     av.eventHandlers.mpAvatarDowned({ kind = 'revive', hp = 20, protectMs = 3000 })
     check('a revive that reaches a body still dead does not write bars onto the corpse', hp.current == 0)
+    -- OT3-175: a weakened respawn halves the resurrect's full bars on the body too.
+    dead = false; hp.current, mpp.current, ft.current = 80, 30, 100
+    av.eventHandlers.mpAvatarDowned({ kind = 'revive', weakened = true })
+    check('weakened revive: health, magicka and fatigue at half base', hp.current == 40 and mpp.current == 15 and ft.current == 50,
+      hp.current .. '/' .. mpp.current .. '/' .. ft.current)
   end
   print = savedPrint
 
@@ -10361,8 +10366,16 @@ do
     check('PlayerRevived lets go of the down on a peer that gets no resurrect', not avs.isDowned(1))
     -- A respawn's resurrect (no protectMs) clears without protecting.
     avs.handlers.MP_PlayerDowned({ id = 1, bleedMs = 45000 })
+    local nBody = #bodyEv
     avs.downedRevive(1, { cellKey = 'x', x = 1, y = 2, z = 3, restoreHp = true })
     check('a respawn resurrect clears the down and protects nothing', not avs.isDowned(1) and not avs.isProtected(1))
+    check('...and sends the body no bars (the resurrect\'s full refill stands)', #bodyEv == nBody + 1 and bodyEv[#bodyEv].d.kind == 'off')
+    -- OT3-175: a weakened respawn (a second death inside 5 minutes) tells the body to halve.
+    avs.statsHoldUntil[1] = nil
+    avs.downedRevive(1, { cellKey = 'x', x = 1, y = 2, z = 3, restoreHp = true, weakened = true })
+    local wk = last('mpAvatarDowned')
+    check('a weakened respawn: the body is told to come back at half, and the stat report holds',
+      wk.d.kind == 'revive' and wk.d.weakened == true and not wk.d.hp and (avs.statsHoldUntil[1] or 0) > env.now() and not avs.isProtected(1))
     -- A client ignores all of it.
     env.mp.isSystem = function() return false end
     avs.handlers.MP_PlayerDowned({ id = 1, bleedMs = 45000 })

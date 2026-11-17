@@ -1281,9 +1281,13 @@ end
 function M.downedRevive(id, data)
     M.downedClear(id, 'resurrect')
     local ms = tonumber(data.protectMs) or 0
-    if data.hp then M.statsHoldUntil[id] = core.getRealTime() + 0.3 end
-    if data.hp or data.fatigueFraction or ms > 0 then
-        toBody(id, { kind = 'revive', hp = tonumber(data.hp), fatigueFraction = tonumber(data.fatigueFraction),
+    -- OT3-175: a repeat death's respawn comes back at half. The resurrect above refilled the
+    -- body to base, and this peer rules the player's bars, so its next report would have
+    -- handed the owner full health back (undoing the client's halving).
+    local weak = data.weakened == true or nil
+    if data.hp or weak then M.statsHoldUntil[id] = core.getRealTime() + 0.3 end
+    if data.hp or data.fatigueFraction or ms > 0 or weak then
+        toBody(id, { kind = 'revive', hp = tonumber(data.hp), fatigueFraction = tonumber(data.fatigueFraction), weakened = weak,
             protectMs = math.min(ms, PROTECT_MAX_S * 1000) })
     end
     if ms <= 0 then return end

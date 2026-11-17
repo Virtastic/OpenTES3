@@ -805,6 +805,10 @@ return guard.script({
                     pcall(function()
                         local d = types.Actor.stats.dynamic
                         local hp, ft = d.health(self), d.fatigue(self)
+                        -- OT3-175: a repeat death within minutes: half of each base, as on the client.
+                        if ev.weakened then
+                            for _, s in ipairs({ hp, d.magicka(self), ft }) do s.current = math.max(1, math.floor(s.base / 2)) end
+                        end
                         if ev.hp then hp.current = math.max(1, math.min(ev.hp, hp.base + (hp.modifier or 0))) end
                         if ev.fatigueFraction then ft.current = ft.base * math.max(0, math.min(1, ev.fatigueFraction)) end
                     end)
