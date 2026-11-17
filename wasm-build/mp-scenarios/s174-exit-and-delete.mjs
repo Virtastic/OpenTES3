@@ -103,7 +103,16 @@ export default async function run(ctx) {
     // and A's puppet, the world has a peer, the peer spawned A's avatar, and the character is
     // a real slot on the account (it is only written when creation finishes).
     await B.waitFor(`${rowOf(A_HANDLE)}.id === ${idA}`, STEP, "A in B's roster");
-    await B.waitFor(`!!JSON.parse(window.omw.state.puppets||'{}')['${idA}']`, 120_000, "A's puppet on B");
+    // The 2026-11-17 sweep (177300fd) stopped here twice with nothing to say why: the peer had
+    // spawned A's avatar in the office, B's roster had A, and B's log tail was weather. So a
+    // miss says what each side saw: cells, poses, B's received-move count and its puppets.
+    const view = async (c) => JSON.parse(await c.eval(`JSON.stringify({ cell: window.omw.state.cell, pose: window.omw.state.pose,
+      moveRx: window.omw.state.moveRx, puppets: window.omw.state.puppets, uiMode: window.omw.state.uiMode, state: window.omw.state.state })`).catch((e) => JSON.stringify({ err: String(e) })));
+    await B.waitFor(`!!JSON.parse(window.omw.state.puppets||'{}')['${idA}']`, 120_000, "A's puppet on B").catch(async (e) => {
+      ctx.log(`no puppet of A (#${idA}) on B. B sees: ${JSON.stringify(await view(B))}; A sees: ${JSON.stringify(await view(A))}`);
+      ctx.log(`B's roster row of A: ${await B.eval(`JSON.stringify(${rowOf(A_HANDLE)})`).catch(() => '?')}`);
+      throw e;
+    });
     await B.waitFor('String(window.omw.state.authorityHolder||"none") !== "none"', 300_000, "A's world has a peer holding the cell");
     const spawnedRe = new RegExp(`avatar spawned for #${idA}\\b`);
     for (const by = Date.now() + 180_000; Date.now() < by && !spawnedRe.test(ctx.childLogTail('gateway')); ) await ctx.sleep(2000);
