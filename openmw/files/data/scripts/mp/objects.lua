@@ -767,7 +767,10 @@ function objects.onActivate(object, actor)
         -- Deferred: the contents may not exist yet at this instant (see CONTAINER_OPEN_DELAY).
         -- The pack as it was WHEN the player opened it: a put made before the watch arms
         -- (CONTAINER_OPEN_DELAY later) has already left the pack by then (s31).
-        containerOpenPending[object.id] = { obj = object, at = now + CONTAINER_OPEN_DELAY, pack = packSnapshot() }
+        -- OT3-736: and the contents as they were (nil when the engine has not populated them yet):
+        -- a take or put made before the watch arms is reported against them (openContainerNow).
+        containerOpenPending[object.id] = { obj = object, at = now + CONTAINER_OPEN_DELAY, pack = packSnapshot(),
+            contents = snapshotContainer(object) }
     end
 end
 
@@ -776,9 +779,36 @@ end
 -- declared before openContainerNow, which reads it (a later `local` left it an undefined global there)
 local harvestTaken = {} -- obj.id -> {recordId -> n}: OT3-278, a harvest the deferred open reports as takes
 
-local function openContainerNow(object, now, live, packAtOpen, pick)
+-- OT3-736: WHAT MOVED BEFORE THE WATCH ARMED. The watch's baseline is read CONTAINER_OPEN_DELAY
+-- after the open, so a take (or put) inside that gap was already in it: the container side never
+-- changed, the pack's rise was "not this container's business", no ContainerOpRequest went out,
+-- and the server's row kept the stack while the pack held it too (s431: 25,000 gold out of the
+-- player's own chest the moment it opened; the declaration then carried 25,000 nothing explained,
+-- and a reopen served the chest's 25,000 again). Matched like diffContainer (the container down by
+-- what the pack rose, or up by what it fell), the contents BEFORE those moves are the seed and the
+-- baseline, so the first poll reports them. Without a readable snapshot at the open (contents not
+-- populated yet) nothing changes. Exposed for the Lua runner.
+function objects.preArmContents(snapshot, contentsAtOpen, packAtOpen, packNow)
+    if not (snapshot and contentsAtOpen and packAtOpen and packNow) then return snapshot end
+    local out = {}
+    for id, n in pairs(snapshot) do out[id] = n end
+    local ids = {}
+    for id in pairs(snapshot) do ids[id] = true end
+    for id in pairs(contentsAtOpen) do ids[id] = true end
+    for id in pairs(ids) do
+        local dc = (snapshot[id] or 0) - (contentsAtOpen[id] or 0)
+        local dp = (packNow[id] or 0) - (packAtOpen[id] or 0)
+        if dc < 0 and dp > 0 then out[id] = (out[id] or 0) + math.min(-dc, dp)
+        elseif dc > 0 and dp < 0 then out[id] = (out[id] or 0) - math.min(dc, -dp) end
+        if out[id] == 0 then out[id] = nil end
+    end
+    return out
+end
+
+local function openContainerNow(object, now, live, packAtOpen, pick, contentsAtOpen)
     if not (object and object:isValid()) then return end
     local snapshot = snapshotContainer(object, live)
+    if not live and contentsAtOpen then snapshot = objects.preArmContents(snapshot, contentsAtOpen, packAtOpen, packAtOpen and packSnapshot()) end
     -- A merchant's purse rides the open alongside its stock: same object, same refKey, and it
     -- becomes canonical on the same first-opener rule.
     local gold = nil
@@ -836,7 +866,7 @@ local function openContainerNow(object, now, live, packAtOpen, pick)
         local tries = (openRetries[object.id] or 0) + 1
         if object:isValid() and tries <= CONTAINER_OPEN_RETRIES then
             openRetries[object.id] = tries
-            containerOpenPending[object.id] = { obj = object, at = now + CONTAINER_OPEN_DELAY, live = live, pack = packAtOpen, pick = pick }
+            containerOpenPending[object.id] = { obj = object, at = now + CONTAINER_OPEN_DELAY, live = live, pack = packAtOpen, pick = pick, contents = contentsAtOpen }
             harvestTaken[object.id] = harvested
         else
             openRetries[object.id] = nil
@@ -2748,7 +2778,7 @@ function objects.tick(now)
             if now >= pending.at then
                 containerOpenPending[id] = nil
                 local hadWatch = containerWatch[id]
-                openContainerNow(pending.obj, now, pending.live, pending.pack, pending.pick)
+                openContainerNow(pending.obj, now, pending.live, pending.pack, pending.pick, pending.contents)
                 -- OT3-72: a script-op first report is a one-shot canonical read, not a window.
                 if pending.once and not hadWatch then containerWatch[id] = nil end
             end

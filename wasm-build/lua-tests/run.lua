@@ -1387,7 +1387,7 @@ do
   local c2i = o:match('local function countsToItems%(counts%)(.-)\nend') or ''
   check('ContainerOpen contents / put-take ids go out through worldmp.toNet', c2i:find('worldmp.toNet(id)', 1, true) ~= nil)
   -- OT3-126: a merchant's first open reports which entries restock, in wire form.
-  local ocn = o:match('local function openContainerNow%(object, now, live, packAtOpen, pick%)(.-)\nend') or ''
+  local ocn = o:match('local function openContainerNow%(object, now, live, packAtOpen, pick, contentsAtOpen%)(.-)\nend') or ''
   check('ContainerOpen carries the record\'s restockingItems (toNet) for a live merchant',
     ocn:find('.restockingItems', 1, true) ~= nil and ocn:find('worldmp.toNet(id)', 1, true) ~= nil
       and ocn:find('restocking = restocking', 1, true) ~= nil,
@@ -8139,6 +8139,46 @@ do
   objects.onItemTransferred(npc, 'ring_keening', 1, false, true) -- same frame: nets to zero
   objects.flushScriptItemOps(math.huge)
   check('an add then a remove in one frame, and engine-made moves, report nothing', #env.calls.events == before)
+end
+-- OT3-736 (s431: 25,000 gold taken from the player's own chest the moment it opened): the watch's
+-- baseline was read CONTAINER_OPEN_DELAY after the open, so a take inside that gap was never
+-- reported and the server's row kept the stack. The contents before the moves are now the seed and
+-- the baseline (objects.preArmContents), so the first poll reports them.
+print('objects.lua -- a take or put before the watch arms is reported against the contents at the open (OT3-736)')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  env = stubs.install({})
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local objects = require('scripts.mp.objects')
+  local pre = objects.preArmContents
+  check('preArmContents exists', type(pre) == 'function')
+  if type(pre) == 'function' then
+    -- The whole stack taken before arming: the chest reads empty, the pack +25,000.
+    local base = pre({}, { gold_001 = 25000 }, { gold_001 = 0 }, { gold_001 = 25000 })
+    check('a stack taken before the watch armed is back in the baseline (the first poll reports the take)',
+      base.gold_001 == 25000, tostring(base.gold_001))
+    -- A put before arming: the chest +3, the pack -3.
+    base = pre({ gold_001 = 10, ingred_ash_yam_01 = 3 }, { gold_001 = 10 }, { ingred_ash_yam_01 = 5 }, { ingred_ash_yam_01 = 2 })
+    check('a put before the watch armed is out of the baseline', base.ingred_ash_yam_01 == nil and base.gold_001 == 10,
+      tostring(base.ingred_ash_yam_01))
+    -- A container that changed on its own (a levelled list resolved on first open) with the pack unchanged.
+    base = pre({ iron_dagger = 1, gold_001 = 7 }, {}, { gold_001 = 50 }, { gold_001 = 50 })
+    check('contents populated by the engine, the pack unchanged: the snapshot stands',
+      base.iron_dagger == 1 and base.gold_001 == 7)
+    -- A partial take: only what the pack gained is credited back.
+    base = pre({ iron_arrow = 40 }, { iron_arrow = 100 }, { iron_arrow = 0 }, { iron_arrow = 25 })
+    check('a pack that rose by less than the chest fell credits only what it rose', base.iron_arrow == 65, tostring(base.iron_arrow))
+    -- No snapshot at the open (contents not populated yet): unchanged.
+    local snap = { a = 1 }
+    check('no contents at the open: the snapshot as before', pre(snap, nil, {}, {}) == snap)
+  end
+  local ob = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
+  check('the open records its contents and the deferred arm reads them',
+    ob:find('contents = snapshotContainer(object) }', 1, true) ~= nil
+      and ob:find('pending.pick, pending.contents)', 1, true) ~= nil)
 end
 -- OT3-585: the report of a script's item move is marked, and its refusal is never undone on the
 -- pack (the script never touched it): the container is resynced and nothing is said.
@@ -16808,7 +16848,7 @@ do
     objects = { sendContainerOp = function(_, op, id, n) sent[#sent + 1] = op .. ':' .. id .. ':' .. n end },
   }
   local dfn, derr = excerpt(OB, 'local function sameCounts(a, b)', 'local function trackContainerData(', nil, 'return diffContainer', names)
-  local ofn, oerr = excerpt(OB, 'local function openContainerNow(object, now, live, packAtOpen, pick)', '\n-- BARTER. A merchant', nil,
+  local ofn, oerr = excerpt(OB, 'local function openContainerNow(object, now, live, packAtOpen, pick, contentsAtOpen)', '\n-- BARTER. A merchant', nil,
     'return openContainerNow', names)
   check('diffContainer and openContainerNow are where this test expects them', dfn ~= nil and ofn ~= nil, tostring(derr) .. ' ' .. tostring(oerr))
   if dfn and ofn then
@@ -16845,6 +16885,24 @@ do
     cw.chest = nil
     openNow(chest, t, nil, copy(pack))
     check('with no watch left, an open starts a new one', cw.chest ~= nil and cw.chest ~= w1 and cw.chest.last.ingred_moon_sugar_01 == 1)
+    -- OT3-736 (s431): the whole stack taken between the open and the arm (the window's first frame,
+    -- or a slow one): the arm's snapshot is already empty. Reported from the contents at the open.
+    local pfn = excerpt(OB, 'function objects.preArmContents(', 'local function openContainerNow(', 'local objects = {}', 'return objects.preArmContents', names)
+    check('preArmContents is where this test expects it', pfn ~= nil)
+    if pfn then
+      names.objects.preArmContents = pfn()
+      cw.chest, sent = nil, {}
+      store, pack = { gold_001 = 25000 }, { ['iron dagger'] = 1 }
+      local contentsAtOpen, packAtOpen = copy(store), copy(pack)
+      store, pack = {}, { ['iron dagger'] = 1, gold_001 = 25000 } -- taken before the arm
+      t = t + 0.2
+      openNow(chest, t, nil, packAtOpen, nil, contentsAtOpen)
+      poll(0.016)
+      check('a stack taken before the watch armed is reported as a take of the whole stack',
+        #sent == 1 and sent[1] == 'take:gold_001:25000', table.concat(sent, ',') .. ' | ' .. table.concat(logged, ' | '))
+      for _ = 1, 10 do poll() end
+      check('...once', #sent == 1, table.concat(sent, ','))
+    end
   end
   -- The chest:put test hook: a script's put is not made before the open's watch has armed.
   local GL = './openmw/files/data/scripts/mp/global.lua'
