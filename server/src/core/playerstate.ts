@@ -424,6 +424,9 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
     // is a real character; the step rule still guards the range above it.
     const intel = ctx.store.getCached(player.charId)?.stats?.attributes?.intelligence;
     const MP_MULT_MAX = 5;
+    const attrs = ctx.store.getCached(player.charId)?.stats?.attributes;
+    const fatigueCeiling = ['strength', 'willpower', 'agility', 'endurance']
+      .reduce((sum, a) => sum + (typeof attrs?.[a] === 'number' ? attrs[a] : 0), 0);
     const newBase = (k: 'hp' | 'mp' | 'ft', v: DynamicStatDoc): number | undefined => {
       const have = cur?.[k]; if (have === undefined) return undefined;
       if (Math.abs(v.b - have.b) < 0.5) return undefined;
@@ -431,6 +434,13 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
       const steps = (player.baseStepAt ??= {});
       const racialMagicka = k === 'mp' && typeof intel === 'number' && v.b >= 1 && v.b <= Math.min(MAX_BASE, intel * MP_MULT_MAX);
       if (racialMagicka) return v.b;
+      // OT3-733 (s431 step 4): FATIGUE IS STRENGTH + WILLPOWER + AGILITY + ENDURANCE, each MODIFIED
+      // (creaturestats.cpp setAttribute), so a Damage Strength lowers the base at once and every
+      // Restore potion raises it 10 a drink. A 50-point drain was refused as one implausible step
+      // and each potion after it fell inside the 10 s window: five honest potions, four refusals.
+      // Anything from 0 up to the four stored BASE attributes is a real character; above it (a
+      // Fortify) the step rule still applies.
+      if (k === 'ft' && v.b >= 0 && v.b <= fatigueCeiling) return v.b;
       if (v.b < 1 || v.b > MAX_BASE || Math.abs(v.b - have.b) > MAX_BASE_STEP
         || (steps[k] !== undefined && nowMs - steps[k] < BASE_STEP_WINDOW_MS)) {
         noteGain(ctx, player, 'base_step', { stat: k, from: have.b, to: v.b });

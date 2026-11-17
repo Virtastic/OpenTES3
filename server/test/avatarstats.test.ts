@@ -276,6 +276,43 @@ test('a racial or birthsign magicka maximum reaches the avatar; a pool past 5x i
     'a 400-point pool on 50 intelligence was forwarded to the avatar');
 });
 
+// OT3-733 (s431 step 4): FATIGUE'S MAXIMUM IS STRENGTH + WILLPOWER + AGILITY + ENDURANCE, MODIFIED.
+// A 50-point Damage Strength lowers it 50 at once and each Restore potion raises it 10, a drink
+// every two seconds: the fall was refused as one implausible step and every potion inside the
+// 10 s window after it too. Anything up to the four stored base attributes is a real character;
+// past it the step rule holds.
+test('a fatigue maximum moved by attribute damage and its restores reaches the avatar; past the attributes it does not', async (t) => {
+  const { peer, a } = await world(t);
+  let seq = 0;
+  a.sendInput({ move: 1 }, ++seq);
+  const timer = setInterval(() => a.sendInput({ move: 1 }, ++seq), 100);
+  t.after(() => clearInterval(timer));
+  const reporter = setInterval(() => peer.sendEvent('AvatarStatsBatch', { entries: [{ id: a.playerId, ...bars(100) }] }), 150);
+  t.after(() => clearInterval(reporter));
+  await a.waitEvent('SelfStats', (v) => (v as { hp?: { c?: number } })?.hp?.c === 100);
+  a.sendEvent('PlayerAttributes', { strength: 50, willpower: 50, agility: 50, endurance: 50 });
+  await new Promise((r) => setTimeout(r, 200));
+  const ftBase = (b: number) => peer.waitEvent('AvatarRestore',
+    (v) => (v as { id?: number; ft?: { b?: number } })?.id === a.playerId && (v as { ft?: { b?: number } }).ft?.b === b, 3000);
+  const ft = (b: number) => ({ ...bars(100), ft: { c: Math.min(80, b), b } });
+  a.sendEvent('PlayerStatsDynamic', ft(200));
+  await ftBase(200);
+  // A 100-point damage: one fall far over the 60-point step.
+  a.sendEvent('PlayerStatsDynamic', ft(100));
+  await ftBase(100);
+  // Five potions in a row, inside one 10 s window.
+  for (const b of [110, 120, 130, 140, 150]) {
+    a.sendEvent('PlayerStatsDynamic', ft(b));
+    await ftBase(b);
+  }
+  // Past the four attributes (200): a Fortify, or a cheat -- the step rule holds (one step per window).
+  peer.inbox.events.length = 0;
+  a.sendEvent('PlayerStatsDynamic', ft(600));
+  await new Promise((r) => setTimeout(r, 400));
+  assert.ok(!peer.inbox.events.some((e) => e.name === 'AvatarRestore' && (e.value as { ft?: { b?: number } })?.ft?.b === 600),
+    'a 600-point fatigue maximum on 200 points of attributes was forwarded to the avatar');
+});
+
 // THE GAIN, NOT THE BAR (backlog 461, s165 +6..+10 of 50; s150 +0). The client's `c` is
 // `last peer report + what it healed since`, and that report is a round trip stale after every
 // raise this handler applies: the next claim computed `old report + small gain`, sat BELOW the
