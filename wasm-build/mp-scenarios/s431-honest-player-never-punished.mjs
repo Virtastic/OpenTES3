@@ -69,6 +69,8 @@ const WITHDRAW = 25_000, ARROW = 'iron arrow', ARROWS = 1_000;
 const SKILL = 'acrobatics', TRAININGS = 5;
 const ATTR = 'strength', DRAIN = 50, RESTORE = 'p_restore_strength_s';
 const SPEED_POTION = 'p_fortify_speed_e';
+// The cell mirror is the engine's lowercase key: every comparison below is case-insensitive (s380
+// skipped on the case alone in the sweep of 2026-11-17, OT3-498).
 const TRAPDOOR = { cell: 'Vivec, Justice Offices', from: [3282, -1885, -112], to: [-450, -791, -30] }; // the two same-cell DODT destinations
 // What must not move for an honest player. merchant_gold is logged only (see the header).
 const COUNTERS = ['omwmp_refused_total', 'omwmp_moves_refused_total', 'omwmp_implausible_moves_total', 'omwmp_cell_change_refused_total',
@@ -281,7 +283,7 @@ export default async function run(ctx) {
   // --- 6. the same-cell trapdoor.
   const guide = JSON.parse(await a.eval("window.omw.state.cellNpcs||'[]'"))[0] ?? npc;
   await a.cmd(`mwscript:${guide}:Player->PositionCell ${TRAPDOOR.from[0]} ${TRAPDOOR.from[1]} ${TRAPDOOR.from[2] + 20} 0 ${JSON.stringify(TRAPDOOR.cell)}`);
-  const there = await a.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(TRAPDOOR.cell)}`, LONG, 'arrival').then(() => true, () => false);
+  const there = await a.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(TRAPDOOR.cell.toLowerCase())}`, LONG, 'arrival').then(() => true, () => false);
   if (!there) bad.push(`6. same-cell trapdoor: SCENARIO ASSUMPTION failed, not judged: the mwscript: hook could not move the player to ${TRAPDOOR.cell} (cell is "${await cellOf(a)}")`);
   else {
     await ctx.sleep(8_000); // well past the 5 s "moving" grace, so only the door can explain the jump
@@ -290,12 +292,12 @@ export default async function run(ctx) {
       await a.cmd('door:enter');
       await a.waitFor('String(window.omw.state.doorEnter||"") !== ""', STEP, 'no load door was used (door:enter)');
       const used = String(await a.eval('window.omw.state.doorEnter'));
-      assert.ok(used.endsWith(`-> ${TRAPDOOR.cell}`), `SCENARIO ASSUMPTION: the nearest load door is not a same-cell one ("${used}")`);
+      assert.ok(used.toLowerCase().endsWith(`-> ${TRAPDOOR.cell.toLowerCase()}`), `SCENARIO ASSUMPTION: the nearest load door is not a same-cell one ("${used}")`);
       const near = (r) => `(function(){var p=JSON.parse(window.omw.state.pose||"null");return !!p && Math.hypot(p.x-(${TRAPDOOR.to[0]}),p.y-(${TRAPDOOR.to[1]}),p.z-(${TRAPDOOR.to[2]}))<${r};})()`;
       await a.waitFor(near(512), STEP, 'the trapdoor did not land the player at its other end');
       for (const until = Date.now() + 10_000; Date.now() < until;) {
         assert.ok(await a.eval(near(1024)), `snapped back from the trapdoor's destination: ${JSON.stringify(await poseOf(a))} (F1)`);
-        assert.equal(await cellOf(a), TRAPDOOR.cell, 'left the cell after the trapdoor');
+        assert.equal((await cellOf(a)).toLowerCase(), TRAPDOOR.cell.toLowerCase(), 'left the cell after the trapdoor');
         await ctx.sleep(500);
       }
     });

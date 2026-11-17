@@ -15446,6 +15446,15 @@ do
     f({ id = 'iron dagger' })
     check('the plain form still asks the server for one unit and moves nothing',
       #env.ops == 1 and env.ops[1].op == 'take' and env.ops[1].id == 'iron dagger' and env.ops[1].n == 1 and #chestStore.items == 1)
+    -- OT3-498 (s782): '**' is the window's Take All: every stack, in one call.
+    chestStore.items = { stack('ingred_muck_01', 3, chestStore), stack('p_cure_blight_s', 2, chestStore), stack('iron dagger', 1, chestStore) }
+    local packBefore, opsBefore = #pack.items, #env.ops
+    f({ id = '**' })
+    check("'**' moves every stack into the pack, sends no server op and answers *=<units>/<stacks>",
+      #chestStore.items == 0 and #pack.items == packBefore + 3 and #env.ops == opsBefore and env.mirrors.chestTakeAll == '*=6/3',
+      tostring(env.mirrors.chestTakeAll))
+    f({ id = '**' })
+    check("'**' on an empty chest answers *=0/0", env.mirrors.chestTakeAll == '*=0/0')
     env.chestObj = nil
     f({ id = 'gold_001*' })
     check('no chest says so instead of throwing', env.mirrors.chestTakeAll == 'no-chest')
