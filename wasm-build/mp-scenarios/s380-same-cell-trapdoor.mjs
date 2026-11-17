@@ -21,7 +21,12 @@ const CELL = 'Vivec, Justice Offices';
 // cell comparison here is case-insensitive (the sweep of 2026-11-17 skipped on the case alone).
 const CELL_KEY = CELL.toLowerCase();
 // The two same-cell destinations (DODT) in the retail data.
-const DESTS = [[-450, -791, -30], [3282, -1885, -112]];
+// OT3-755: start at (-450,-791,-30), beside in_v_s_trapdoor_01 (a floor hatch at -512,-768,-130,
+// 120 u away; every other load door is 400+ u off), and ride it to the second. Started at the second
+// (the old way), the player falls to z -207 under in_v_s_trapdoor_02 (a ceiling hatch at z 48), where
+// the Secret Library door (3206,-2137,-208) is 263 u away and the hatch 264: door:enter took the
+// library door and both s380 and s431 step 6 skipped (sweep of ee5bc661).
+const DESTS = [[3282, -1885, -112], [-450, -791, -30]];
 const STEP = 30_000;
 const poseOf = async (c) => JSON.parse(String(await c.eval('window.omw.state.pose||"null"')));
 const near = (p, d, r) => p && Math.hypot(p.x - d[0], p.y - d[1], p.z - d[2]) <= r;

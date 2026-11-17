@@ -71,7 +71,10 @@ const ATTR = 'strength', DRAIN = 50, RESTORE = 'p_restore_strength_s';
 const SPEED_POTION = 'p_fortify_speed_e';
 // The cell mirror is the engine's lowercase key: every comparison below is case-insensitive (s380
 // skipped on the case alone in the sweep of 2026-11-17, OT3-498).
-const TRAPDOOR = { cell: 'Vivec, Justice Offices', from: [3282, -1885, -112], to: [-450, -791, -30] }; // the two same-cell DODT destinations
+// OT3-755: start beside in_v_s_trapdoor_01 (floor hatch, 120 u away; every other load door 400+ u)
+// and ride it to its far end. Started at the other end, the player fell to z -207 under the ceiling
+// hatch and the Secret Library door was the nearer by 1 u (sweep of ee5bc661, both tries).
+const TRAPDOOR = { cell: 'Vivec, Justice Offices', from: [-450, -791, -30], to: [3282, -1885, -112] }; // the two same-cell DODT destinations
 // What must not move for an honest player. merchant_gold is logged only (see the header).
 const COUNTERS = ['omwmp_refused_total', 'omwmp_moves_refused_total', 'omwmp_implausible_moves_total', 'omwmp_cell_change_refused_total',
   'omwmp_far_travel_refused_total', 'omwmp_cell_load_refused_total', 'omwmp_cure_refused_total', 'omwmp_implausible_gains_total',
