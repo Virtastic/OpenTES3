@@ -2207,8 +2207,14 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
    // prefetchNearbyFiles); streamfs fetches them, and the textures they carry, in the background.
    // OT3-482: urgent = 1 for the cell whose loading screen just began (Scene::changeCellGrid,
    // changeToInteriorCell): fetched four at a time beside the engine's own blocking reads.
-   __omwPrefetch: function(text, urgent){
-     try { if (window.StreamFS && StreamFS.prefetchPaths) StreamFS.prefetchPaths(String(text).split(String.fromCharCode(10)).filter(Boolean), undefined, !!urgent); } catch (e) {}
+   // OT3-762: mode 2 = the surroundings of a nearby door's exterior landing (the grid and the
+   // ring within the viewing distance), named while the player is still inside (the Imperial
+   // Prison Ship's hatch -> Seyda Neen): background, like 0. ?pfarea=0 drops them (A/B, s905).
+   __omwPrefetch: function(text, mode){
+     try {
+       if (mode === 2 && /[?&]pfarea=0\b/.test(location.search)) return;
+       if (window.StreamFS && StreamFS.prefetchPaths) StreamFS.prefetchPaths(String(text).split(String.fromCharCode(10)).filter(Boolean), undefined, mode === 1, mode === 2 ? 'area' : undefined);
+     } catch (e) {}
    },
    monitorRunDependencies: function(left){
      window.__omwDepsLeft = left;

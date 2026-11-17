@@ -13,6 +13,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <string>
 #include <vector>
 
 #include <components/esm/exteriorcelllocation.hpp>
@@ -190,6 +191,11 @@ namespace MWWorld
         void prefetchNearbyFiles(const osg::Vec3f& playerPos, const osg::Vec3f& predictedPos);
         // urgent (OT3-482): the cell being loaded now; named again even if named before.
         void prefetchCellFiles(CellStore& cell, bool urgent = false);
+        // OT3-762: every cell a grid load around `pos` reads (the grid, then the ring within the
+        // viewing distance), in one message to the page; mode as postPrefetch in scene.cpp.
+        void prefetchGridArea(const osg::Vec3f& pos, const ESM::ExteriorCellLocation& centre, int halfGrid, int mode);
+        // Appends the files a cell's load reads to `out`, one per line, each once (`seen`).
+        void collectCellFiles(CellStore& cell, bool pagedOnly, std::set<std::string>& seen, std::string& out);
 #endif
         void preloadTeleportDoorDestinations(const osg::Vec3f& playerPos, const osg::Vec3f& predictedPos);
         void preloadExteriorGrid(const osg::Vec3f& playerPos, const osg::Vec3f& predictedPos);

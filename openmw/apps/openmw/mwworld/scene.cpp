@@ -308,6 +308,59 @@ namespace
         return false;
     }
 
+#ifdef __EMSCRIPTEN__
+    // OT3-762: THE EXTERIOR CELLS ONE GRID LOAD AROUND `pos` READS, in the order they are wanted.
+    // The grid around `centre` first (nearest to `pos` first), then, with distant terrain on,
+    // every cell within the viewing distance (nearest first, at most three cells out): the
+    // terrain LOD and object paging read those cells' ground textures and static models inside
+    // the same blocking load (preloadTerrain(sync) in changeCellGrid). .second: a ring cell, of
+    // which only the paged models (statics, activators, doors, containers) are read.
+    std::vector<std::pair<osg::Vec2i, bool>> cellsReadByGridLoad(
+        const osg::Vec3f& pos, const osg::Vec2i& centre, int halfGrid, int cellSize)
+    {
+        const float size = static_cast<float>(cellSize);
+        const float reach = Settings::terrain().mDistantTerrain
+            ? std::min(Settings::camera().mViewingDistance.get(), 3.f * size)
+            : 0.f;
+        const int outer = halfGrid + static_cast<int>(std::ceil(reach / size));
+        std::vector<std::pair<float, std::pair<osg::Vec2i, bool>>> cells;
+        for (int dx = -outer; dx <= outer; ++dx)
+        {
+            for (int dy = -outer; dy <= outer; ++dy)
+            {
+                const osg::Vec2i c(centre.x() + dx, centre.y() + dy);
+                const bool ring = std::abs(dx) > halfGrid || std::abs(dy) > halfGrid;
+                // Distance from pos to the cell's square (0 inside it).
+                const float x0 = static_cast<float>(c.x()) * size;
+                const float y0 = static_cast<float>(c.y()) * size;
+                const float ex = std::max({ x0 - pos.x(), 0.f, pos.x() - (x0 + size) });
+                const float ey = std::max({ y0 - pos.y(), 0.f, pos.y() - (y0 + size) });
+                const float d = std::sqrt(ex * ex + ey * ey);
+                if (ring && d >= reach)
+                    continue;
+                cells.emplace_back((ring ? 1e9f : 0.f) + d, std::make_pair(c, ring));
+            }
+        }
+        std::stable_sort(
+            cells.begin(), cells.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        std::vector<std::pair<osg::Vec2i, bool>> out;
+        out.reserve(cells.size());
+        for (const auto& c : cells)
+            out.push_back(c.second);
+        return out;
+    }
+
+    // To the page (index.html __omwPrefetch -> StreamFS.prefetchPaths). mode 0: background (a
+    // cell the player may enter); 1: urgent (the load that is starting now, OT3-482); 2:
+    // background, the surroundings of a nearby door's exterior destination (OT3-762; the page
+    // drops these under ?pfarea=0, for an A/B on one bake).
+    void postPrefetch(const std::string& files, int mode)
+    {
+        if (!files.empty())
+            EM_ASM({ if (Module.__omwPrefetch) Module.__omwPrefetch(UTF8ToString($0), $1); }, files.c_str(), mode);
+    }
+#endif
+
     bool removeFromSorted(ESM::RefNum refNum, std::vector<ESM::RefNum>& pagedRefs)
     {
         const auto it = std::lower_bound(pagedRefs.begin(), pagedRefs.end(), refNum);
@@ -898,6 +951,24 @@ namespace MWWorld
         mCurrentGridCenter = osg::Vec2i(playerCellX, playerCellY);
         osg::Vec4i newGrid = gridCenterToBounds(mCurrentGridCenter);
 
+#ifdef __EMSCRIPTEN__
+        // OT3-482: THE CELLS THIS LOADING SCREEN IS FOR, named to the page before anything below
+        // reads them. Every model and texture is otherwise read one blocking miss at a time; the
+        // page pulls the same chunks four at a time beside those reads (StreamFS.prefetchPaths
+        // urgent). OT3-762: named BEFORE preloadTerrain, not after it: its synchronous terrain
+        // load (object paging, terrain LOD over the viewing distance) reads the statics and ground
+        // textures of the whole area first, and used to do it with nothing named; and the ring of
+        // cells within the viewing distance is named too (the same load reads its statics). One
+        // message, the grid first, so the nearest cells' chunks lead.
+        try
+        {
+            prefetchGridArea(pos, playerCellIndex, halfGridSize, 1);
+        }
+        catch (const std::exception&)
+        {
+        }
+#endif
+
         // NOTE: setActiveGrid must be after enableTerrain, otherwise we set the grid in the old exterior worldspace
         mRendering.enableTerrain(true, playerCellIndex.mWorldspace);
         mRendering.setActiveGrid(newGrid);
@@ -965,24 +1036,6 @@ namespace MWWorld
         loadingListener->setProgressRange(refsToLoad);
 
         sortCellsToLoad(playerCellX, playerCellY, cellsPositionsToLoad);
-
-#ifdef __EMSCRIPTEN__
-        // OT3-482: THE CELLS THIS LOADING SCREEN IS FOR, named to the page before the first is
-        // loaded. Every model below is otherwise read one blocking miss at a time; the page pulls
-        // the same chunks four at a time beside those reads (StreamFS.prefetchPaths urgent).
-        for (const auto& [x, y] : cellsPositionsToLoad)
-        {
-            try
-            {
-                prefetchCellFiles(
-                    mWorld.getWorldModel().getExterior(ESM::ExteriorCellLocation(x, y, playerCellIndex.mWorldspace)),
-                    true);
-            }
-            catch (const std::exception&)
-            {
-            }
-        }
-#endif
 
         for (const auto& [x, y] : cellsPositionsToLoad)
         {
@@ -1554,12 +1607,28 @@ namespace MWWorld
                     continue;
                 try
                 {
-                    prefetchCellFiles(mWorld.getWorldModel().getCell(dest));
+                    CellStore& destCell = mWorld.getWorldModel().getCell(dest);
+                    // OT3-762: A DOOR OUT TO AN EXTERIOR LOADS A WHOLE AREA, not one cell: the grid
+                    // around its landing and, with distant terrain, the statics and ground of every
+                    // cell within the viewing distance. Only the landing's own cell used to be named,
+                    // so leaving the Imperial Prison Ship (every new player's first exterior) read the
+                    // other eight cells of Seyda Neen and the ring around them one blocking miss at a
+                    // time behind the loading screen, after minutes spent beside the hatch. Named here
+                    // in the background (mode 2), the landing's cell first.
+                    if (destCell.getCell()->isExterior())
+                    {
+                        const ESM::RefId ws = destCell.getCell()->getWorldSpace();
+                        prefetchGridArea(ptr.getCellRef().getDoorDest().asVec3(),
+                            destCell.getCell()->getExteriorCellLocation(),
+                            ESM::isEsm4Ext(ws) ? Constants::ESM4CellGridRadius : Constants::CellGridRadius, 2);
+                    }
+                    else
+                        prefetchCellFiles(destCell);
                 }
                 catch (const std::exception&)
                 {
-                    mPrefetchedCells.insert(dest);
                 }
+                mPrefetchedCells.insert(dest);
             }
         }
 
@@ -1598,9 +1667,49 @@ namespace MWWorld
     {
         if (!mPrefetchedCells.insert(cell.getCell()->getId()).second && !urgent)
             return;
+        std::set<std::string> seen;
+        std::string out;
+        collectCellFiles(cell, false, seen, out);
+        postPrefetch(out, urgent ? 1 : 0);
+    }
+
+    void Scene::prefetchGridArea(
+        const osg::Vec3f& pos, const ESM::ExteriorCellLocation& centre, int halfGrid, int mode)
+    {
+        std::set<std::string> seen;
+        std::string out;
+        for (const auto& [c, ring] : cellsReadByGridLoad(
+                 pos, osg::Vec2i(centre.mX, centre.mY), halfGrid, ESM::getCellSize(centre.mWorldspace)))
+        {
+            try
+            {
+                CellStore& cell
+                    = mWorld.getWorldModel().getExterior(ESM::ExteriorCellLocation(c.x(), c.y(), centre.mWorldspace));
+                if (mActiveCells.count(&cell))
+                    continue; // in memory already
+                // A grid cell named in full counts as prefetched (prefetchNearbyFiles skips it); a
+                // ring cell's paged models are not all of it, so it does not.
+                if (mode != 1 && !ring)
+                    mPrefetchedCells.insert(cell.getCell()->getId());
+                collectCellFiles(cell, ring, seen, out);
+            }
+            catch (const std::exception&)
+            {
+            }
+        }
+        postPrefetch(out, mode);
+    }
+
+    void Scene::collectCellFiles(CellStore& cell, bool pagedOnly, std::set<std::string>& seen, std::string& out)
+    {
         const MWWorld::ESMStore& store = mWorld.getStore();
         std::vector<std::string_view> models;
         cell.forEachConst([&](const MWWorld::ConstPtr& ptr) {
+            // OT3-762: a ring cell past the grid is read only by object paging (objectpaging.cpp:
+            // statics, activators, doors, containers); its actors and items wait for its own load.
+            if (pagedOnly && ptr.getType() != ESM::Static::sRecordId && ptr.getType() != ESM::Activator::sRecordId
+                && ptr.getType() != ESM::Door::sRecordId && ptr.getType() != ESM::Container::sRecordId)
+                return true;
             ptr.getClass().getModelsToPreload(ptr, models);
             // AN NPC IN A CELL NEVER VISITED HAS NO INVENTORY YET, so getModelsToPreload names no
             // worn parts. Its base inventory's clothing, armour and weapons are what it will wear.
@@ -1631,8 +1740,6 @@ namespace MWWorld
             return true;
         });
         const VFS::Manager* vfs = MWBase::Environment::get().getResourceSystem()->getVFS();
-        std::set<std::string> seen;
-        std::string out;
         for (std::string_view model : models)
         {
             if (model.empty())
@@ -1675,8 +1782,6 @@ namespace MWWorld
                 }
             }
         }
-        if (!out.empty())
-            EM_ASM({ if (Module.__omwPrefetch) Module.__omwPrefetch(UTF8ToString($0), $1); }, out.c_str(), urgent ? 1 : 0);
     }
 #endif
 

@@ -1,0 +1,148 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// OT3-762: the loading screen leaving the Imperial Prison Ship for Seyda Neen (every new player's
+// first exterior, streamed from /mwdata) waited on reads nothing had named in time. The engine now
+// names the whole area of a nearby door's exterior landing while the player is still inside (mode
+// 2, background), and names the area a grid load reads before its synchronous terrain load (mode
+// 1, urgent). This runs the PAGE side of play/streamfs.js (window.StreamFS.prefetchPaths, a fake
+// Worker records what it is sent) and index.html's Module.__omwPrefetch:
+//   - an urgent call names a chunk once, however many of its files share it;
+//   - an urgent call's texture pass is urgent too (it went to the background queue, which stands
+//     aside for every read the game makes, i.e. for the whole loading screen);
+//   - an 'area' call is background (queued), and counted in stats().pfArea;
+//   - __omwPrefetch: mode 1 is urgent, mode 2 is an area call, dropped under ?pfarea=0.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import vm from 'node:vm';
+
+const SFS = join(process.cwd(), '..', 'play', 'streamfs.js');
+const HTML = join(process.cwd(), '..', 'play', 'index.html');
+const skip = existsSync(SFS) && existsSync(HTML) ? false : 'play/ is not in this build context';
+const CHUNK = 2048 * 1024;
+
+type Msg = Record<string, any>;
+
+function page(search = '') {
+  const sent: Msg[] = [];
+  let worker: { onmessage: ((e: { data: Msg }) => void) | null } | null = null;
+  class FakeWorker {
+    onmessage: ((e: { data: Msg }) => void) | null = null;
+    onerror: unknown = null;
+    onmessageerror: unknown = null;
+    constructor() { worker = this; }
+    postMessage(m: Msg) { if (!m.init) sent.push(m); }
+  }
+  const node = () => ({ node_ops: { getattr: () => ({}) }, stream_ops: {} });
+  const location = { href: 'https://play.example/', origin: 'https://play.example', search };
+  const window: Record<string, any> = { location };
+  const ctx = vm.createContext({
+    window, self: { crossOriginIsolated: true }, location, navigator: {},
+    Worker: FakeWorker, Blob: class { constructor(public parts: unknown[]) {} },
+    URL: Object.assign(class extends URL {}, { createObjectURL: () => 'blob:x' }),
+    SharedArrayBuffer, Atomics, Int32Array, Uint8Array, Map, Set, Math, Date, JSON, Object, String, Number, RegExp, Error, Promise,
+    performance, setTimeout, clearTimeout, console,
+    FS: { createFile: node, ErrnoError: class {} },
+  });
+  vm.runInContext(readFileSync(SFS, 'utf8'), ctx);
+  const SF = window.StreamFS;
+  SF.init();
+  // Loose files resolve without reading an archive directory (resolveVfs: a loose file first).
+  const mount = (p: string, size: number) => SF.mount('/mwdata/' + p, 'mwdata/' + p, size);
+  const reply = (d: Msg) => worker!.onmessage!({ data: d });
+  return { SF, sent, mount, reply, window, ctx };
+}
+
+test('OT3-762: an urgent prefetch names a chunk once, however many of its paths share it', { skip }, () => {
+  const p = page();
+  p.mount('meshes/x/ex_dock.nif', 3 * CHUNK);
+  // The same file named twice in one call (as two archive entries in one chunk are).
+  assert.equal(p.SF.prefetchPaths(['meshes/x/ex_dock.nif', 'meshes/x/ex_dock.nif'], undefined, true), 3);
+  assert.equal(p.sent.length, 1);
+  const m = p.sent[0]!;
+  assert.equal(m.urgent, 1);
+  assert.deepEqual([...m.files[0].offs], [0, CHUNK, 2 * CHUNK], 'each chunk once');
+});
+
+test('OT3-762: the texture pass of an urgent prefetch is urgent too, not queued behind the game\'s reads', { skip }, () => {
+  const p = page();
+  p.mount('meshes/x/ex_dock.nif', 1000);
+  p.mount('textures/tx_dock.dds', 5000);
+  p.SF.prefetchPaths(['meshes/x/ex_dock.nif'], undefined, true);
+  const first = p.sent[0]!;
+  assert.equal(first.urgent, 1);
+  assert.equal(first.meshes.length, 1, 'the model is scanned for the textures it names');
+  // The worker answers with the texture names it found in the model.
+  p.reply({ prefetched: first.id, fetched: 1, chunks: 1, tex: ['tx_dock.tga'] });
+  assert.equal(p.sent.length, 2, 'the texture pass went straight to the worker');
+  const tex = p.sent[1]!;
+  assert.equal(tex.urgent, 1, 'urgent: fetched four at a time beside the loading screen\'s reads');
+  assert.equal(tex.files.length, 1);
+  assert.equal(tex.files[0].url, 'https://play.example/mwdata/textures/tx_dock.dds', '.dds preferred, as the engine resolves it');
+});
+
+test('OT3-762: an area prefetch is background (queued, one at a time) and counted in stats().pfArea', { skip }, () => {
+  const p = page();
+  p.mount('meshes/x/a.nif', 2 * CHUNK + 10);
+  p.mount('meshes/x/b.nif', 100);
+  p.mount('meshes/x/c.nif', 100); // every file is mounted at boot, before any prefetch
+  assert.equal(p.SF.prefetchPaths(['meshes/x/a.nif', 'meshes/x/b.nif'], undefined, false, 'area'), 4);
+  assert.equal(p.sent.length, 1);
+  assert.equal(p.sent[0]!.urgent, undefined, 'background: stands aside while the game reads');
+  assert.equal(p.SF.stats().pfArea, 4);
+  // A second background request waits for the first (one in flight).
+  p.SF.prefetchPaths(['meshes/x/c.nif'], undefined, false);
+  assert.equal(p.sent.length, 1, 'queued behind the area prefetch');
+  p.reply({ prefetched: p.sent[0]!.id, fetched: 4, chunks: 4, tex: [] });
+  assert.equal(p.sent.length, 2, 'sent once the area prefetch finished');
+  // The same chunks named again in the background are not fetched twice; urgently they are named again (joined).
+  assert.equal(p.SF.prefetchPaths(['meshes/x/a.nif'], false, false, 'area'), 0);
+  assert.equal(p.SF.prefetchPaths(['meshes/x/a.nif'], false, true), 3);
+});
+
+/** index.html's Module.__omwPrefetch, run against a recording StreamFS. */
+function omwPrefetch(search: string) {
+  const html = readFileSync(HTML, 'utf8');
+  const m = /__omwPrefetch: (function\(text, mode\)\{[\s\S]*?\n   \}),\n/.exec(html);
+  assert.ok(m, 'index.html: __omwPrefetch(text, mode) not found');
+  const calls: unknown[][] = [];
+  const window = { StreamFS: { prefetchPaths: (...a: unknown[]) => { calls.push(a); return 1; } } };
+  const fn = vm.runInNewContext(`(${m[1]!})`, { window, StreamFS: window.StreamFS, location: { search }, String });
+  return { fn: fn as (text: string, mode: number) => void, calls };
+}
+
+test('OT3-762: __omwPrefetch: mode 1 is urgent, mode 2 an area prefetch, mode 0 background; ?pfarea=0 drops mode 2 only', { skip }, () => {
+  const a = omwPrefetch('?x=1');
+  a.fn('meshes/a.nif\nmeshes/b.nif\n', 0);
+  a.fn('meshes/c.nif\n', 1);
+  a.fn('meshes/d.nif\n', 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(a.calls)), [
+    [['meshes/a.nif', 'meshes/b.nif'], null, false, null],
+    [['meshes/c.nif'], null, true, null],
+    [['meshes/d.nif'], null, false, 'area'],
+  ]);
+  const b = omwPrefetch('?pfarea=0');
+  b.fn('meshes/c.nif\n', 1);
+  b.fn('meshes/d.nif\n', 2);
+  assert.equal(b.calls.length, 1, 'the area prefetch is dropped');
+  assert.equal(b.calls[0]![2], true);
+});
+
+const SCENE = join(process.cwd(), '..', 'openmw', 'apps', 'openmw', 'mwworld', 'scene.cpp');
+test('OT3-762: the engine names a grid load\'s area before its synchronous terrain load, and a door\'s exterior landing as an area', { skip: existsSync(SCENE) ? false : 'openmw/ is not in this build context' }, () => {
+  const src = readFileSync(SCENE, 'utf8');
+  const body = (name: string) => {
+    const at = src.indexOf(`void Scene::${name}(`);
+    assert.ok(at >= 0, `Scene::${name} not found`);
+    return src.slice(at, src.indexOf('\n    void Scene::', at + 1));
+  };
+  const grid = body('changeCellGrid');
+  const named = grid.indexOf('prefetchGridArea(pos, playerCellIndex, halfGridSize, 1)');
+  assert.ok(named >= 0, 'changeCellGrid names its area, urgent');
+  assert.ok(named < grid.indexOf('preloadTerrain(pos'), 'before preloadTerrain reads it (sync)');
+  assert.ok(named < grid.indexOf('loadCell(cell, loadingListener'), 'before the cells are loaded');
+  const near = body('prefetchNearbyFiles');
+  assert.match(near, /isExterior\(\)\)\s*\{[\s\S]*?prefetchGridArea\([\s\S]*?getDoorDest\(\)[\s\S]*?, 2\);/, 'a door out to an exterior names its landing\'s area (mode 2)');
+});

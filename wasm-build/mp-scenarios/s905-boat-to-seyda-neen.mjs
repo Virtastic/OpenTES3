@@ -1,0 +1,121 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// s905 (OT3-762): THE LOADING SCREEN COMING OFF THE BOAT, every new player's first exterior, with
+// the game data streamed over a shaped link. A measurement, not a gate: it SKIPS unless
+// MEASURE_ON=1 (docs/MEASUREMENTS.md), like s850.
+//
+// Each PASS is a fresh new character (newGame: the Imperial Prison Ship, a fresh browser profile,
+// so the chunk store is cold, as for a first visit) on a link shaped from before the boot (CDP,
+// page and streamfs worker: MEASURE_NET_KBPS down, default 20000; MEASURE_NET_RTT_MS, default 60;
+// MEASURE_NET=off for the bare loopback). It stays on the ship MEASURE_SHIP_S (default 60: Jiub,
+// the name, the walk to the hatch; nothing on screen is answered, so no creation window opens)
+// while the page streams what it was told to, then goes out by the hatch (door:enter: the
+// chargen_shipdoor to Seyda Neen, -2,-9) and measures:
+//   seconds   the door mark to the first frame drawn in Seyda Neen without the loading overlay
+//             (_hitch.mjs analyse, as s850's doors);
+//   misses    the streamed reads the load waited on (StreamFS.missLog inside the load): how many,
+//             their total ms, their bytes, and how many a prefetch had named;
+//   streamfs  the counters at the hatch and after (pfArea: chunks the OT3-762 area prefetch
+//             named; pfUrgent, pfFetched, misses, stallMs).
+// MEASURE_PASSES (default "area,noarea"): "area" is the page as shipped; "noarea" boots with
+// &pfarea=0, which drops the OT3-762 door-landing area prefetch (the engine's mode 2), so ONE bake
+// gives the before/after of the prefetch on the ship. (The other half of OT3-762, the grid load
+// naming its area before the synchronous terrain load, is in both passes; compare against a bake
+// of the commit before OT3-762 for that.) MEASURE_TIER as s850.
+// Result: wasm-build/harness-out/measure-boatload-<tier>-<net>.json. Verdict: none (a measurement);
+// it fails only when a pass never got off the boat or recorded no frames. Unrun at commit time.
+//
+//   MEASURE_ON=1 [MEASURE_TIER=low|mid|high] [MEASURE_NET_KBPS=20000 MEASURE_NET_RTT_MS=60] \
+//     [MEASURE_PASSES=area,noarea] [MEASURE_SHIP_S=60] \
+//     SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:test PEER_TAG=openmw-mp:tier2 \
+//     SCENARIOS="s905" LOG=/tmp/s905.log bash ci/jenkins/run-harness.sh
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { measuring, num, writeResult } from './_measure.mjs';
+import { RECORDER, TAKE, analyse, markExpr } from './_hitch.mjs';
+import { cellOf } from './_journey.mjs';
+
+const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
+const TIER = /^(low|mid|high)$/.test(process.env.MEASURE_TIER ?? '') ? process.env.MEASURE_TIER : null;
+const NET_OFF = /^(0|off|no)$/i.test(process.env.MEASURE_NET ?? '');
+const NET_KBPS = num('MEASURE_NET_KBPS', 20_000);
+const NET_RTT = num('MEASURE_NET_RTT_MS', 60);
+const SHIP_S = num('MEASURE_SHIP_S', 60);
+const PASSES = (process.env.MEASURE_PASSES ?? 'area,noarea').split(',').map((s) => s.trim()).filter((s) => s === 'area' || s === 'noarea');
+const SHIP = 'Imperial Prison Ship';
+const OUTDOORS = /^-?\d+,-?\d+$/;
+
+export const timeoutMs = 60 * 60_000;
+
+const sfsOf = async (c) => JSON.parse(await c.eval('JSON.stringify((window.StreamFS && window.StreamFS.stats) ? window.StreamFS.stats() : null)'));
+const pick = (s) => (s ? { misses: s.misses, stallMs: Math.round(s.stallMs || 0), bytesMb: Math.round((s.bytes || 0) / 1048576),
+  pfArea: s.pfArea || 0, pfUrgent: s.pfUrgent || 0, pfFetched: s.pfFetched || 0, pfJoined: s.pfJoined || 0, store: s.store || null } : null);
+
+async function onePass(ctx, pass, label) {
+  const params = `${TIER ? `&tier=${TIER}` : ''}${pass === 'noarea' ? '&pfarea=0' : ''}`;
+  const boot = { retail: true, newGame: true, joinTimeoutMs: 600_000, charId: 'c' + randomBytes(12).toString('hex'),
+    ...(NET_OFF ? {} : { network: { latencyMs: NET_RTT, downKbps: NET_KBPS, upKbps: Math.max(1_000, Math.round(NET_KBPS / 4)) } }) };
+  const c = await ctx.launchClient(label, params, boot);
+  try {
+    const shaped = c.netShaped ?? null;
+    if (!NET_OFF) assert.ok(shaped && shaped.page, `${pass}: the link was not shaped: ${JSON.stringify(shaped)}`);
+    await c.dismissTour(15_000).catch(() => {});
+    await c.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(SHIP)}`, 300_000, `${pass}: on the ship`);
+    assert.ok(['installed', 'already'].includes(await c.eval(RECORDER)), 'the hitch recorder installed');
+    // The player's minute on the ship: the page streams in the background what it was told to.
+    await ctx.sleep(SHIP_S * 1000);
+    const atHatch = pick(await sfsOf(c));
+    ctx.log(`${pass}: ${SHIP_S} s on the ship; streamfs at the hatch ${JSON.stringify(atHatch)}`);
+    await c.eval(TAKE); // the boot and the ship are not the load being measured
+
+    // The hatch. door:enter teleports through the nearest load door (s590's seam), raising the
+    // loading overlay as the door's activation does.
+    let tries = 0;
+    for (; tries < 4 && !OUTDOORS.test(await cellOf(c)); tries++) {
+      await c.eval("window.omw.state.doorEnter = ''; 'cleared'");
+      await c.eval(markExpr('door', `${pass}: the hatch (try ${tries + 1})`));
+      await c.cmd('door:enter');
+      await c.waitFor('/^-?\\d+,-?\\d+$/.test(String(window.omw.state.cell||""))', 120_000, 'outdoors').catch(() => {});
+      ctx.log(`${pass}: hatch try ${tries + 1}: cell=${await cellOf(c)} door=${await c.eval('String(window.omw.state.doorEnter||"")')}`);
+    }
+    const cell = await cellOf(c);
+    assert.match(cell, OUTDOORS, `${pass}: never left "${SHIP}" by its hatch (still in "${cell}")`);
+    await ctx.sleep(8_000); // the arrival's first seconds belong to this load
+    const seg = JSON.parse(await c.eval(TAKE));
+    const a = analyse(seg);
+    const load = a.doors.filter((d) => d.kind === 'door').pop() ?? null;
+    // The reads the load waited on: the misses inside it (from its mark to its first clear frame).
+    const inLoad = (load ? (seg.miss || []).filter((m) => m[0] + m[1] >= load.t && m[0] <= load.end) : []);
+    const misses = { n: inLoad.length, ms: Math.round(inLoad.reduce((s, m) => s + m[1], 0)),
+      mb: Math.round(inLoad.reduce((s, m) => s + (m[4] || 0), 0) / 104857.6) / 10, named: inLoad.filter((m) => m[5]).length,
+      worst: inLoad.sort((x, y) => y[1] - x[1]).slice(0, 5).map((m) => `${String(m[2]).split('/').pop()}@${m[3]} ${Math.round(m[1])} ms${m[5] ? ' named' : ''}`) };
+    const after = pick(await sfsOf(c));
+    ctx.log(`${pass}: hatch -> ${cell}: ${load?.seconds ?? 'never'} s (worst frame ${load?.worstMs ?? '?'} ms); `
+      + `waited on ${misses.n} reads, ${misses.ms} ms, ${misses.mb} MB, ${misses.named} named; worst ${misses.worst.join(', ')}; streamfs after ${JSON.stringify(after)}`);
+    assert.ok(a.all.frames > 20, `${pass}: no frames recorded: the recorder never ran`);
+    return { pass, cell, tries, seconds: load?.seconds ?? null, worstMs: load?.worstMs ?? null, misses, atHatch, after,
+      link: NET_OFF ? null : { kbps: NET_KBPS, rttMs: NET_RTT, shaped } };
+  } finally {
+    try { c.close(); } catch { /* gone */ }
+  }
+}
+
+export default async function run(ctx) {
+  if (!measuring()) { ctx.log('SKIP: a measurement scenario (set MEASURE_ON=1; docs/MEASUREMENTS.md)'); return; }
+  if (!existsSync(join(ROOT, 'play', 'mwdata', 'Morrowind.esm'))) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent'); return; }
+  if (!ctx.startSimPeer('-2,-9')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
+  assert.ok(PASSES.length, 'MEASURE_PASSES names no pass (area, noarea)');
+  const netLabel = NET_OFF ? 'loopback' : `${NET_KBPS}kbps-${NET_RTT}ms`;
+  const passes = [];
+  for (const [i, pass] of PASSES.entries()) passes.push(await onePass(ctx, pass, `boat${i}`));
+  const file = writeResult(`measure-boatload-${TIER ?? 'default'}-${netLabel}`, { measure: 'boat-to-seyda-neen', ticket: 'OT3-762',
+    tier: TIER ?? 'default', shipSeconds: SHIP_S, gl: process.env.SMOKE_GL ?? 'default', passes });
+  for (const p of passes) {
+    ctx.log(`RESULT ${p.pass}: hatch -> first Seyda Neen frame ${p.seconds ?? 'never'} s; ${p.misses.n} blocking reads (${p.misses.ms} ms, ${p.misses.mb} MB, ${p.misses.named} named); area chunks named on the ship ${p.atHatch?.pfArea ?? 0}`);
+  }
+  ctx.log(`RESULT: measured -> ${file}`);
+  for (const p of passes) assert.ok(p.seconds !== null, `${p.pass}: no frame was drawn in Seyda Neen without the overlay`);
+}

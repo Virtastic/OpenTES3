@@ -1143,16 +1143,22 @@
     // OT3-482: `urgent` = the cell being loaded right now (its loading screen just began): sent
     // at once beside any background prefetch (not queued behind one stalled by the game's reads),
     // chunks a background prefetch already named are named again (the worker joins them), and the
-    // worker fetches four at a time without standing aside. Its texture pass goes to the queue.
-    prefetchPaths(paths, meshes, urgent) {
+    // worker fetches four at a time without standing aside. OT3-762: its texture pass is urgent too
+    // (it used to go to the background queue, which stands aside for every read the game makes,
+    // and a loading screen is nothing but such reads: the models came early, their textures did
+    // not); and a chunk two of its files share is named once.
+    // `tag` 'area' (OT3-762): the surroundings of a nearby door's exterior landing (counted in
+    // stats().pfArea, the chunks it named).
+    prefetchPaths(paths, meshes, urgent, tag) {
       if (!S.worker || !paths || !paths.length) return 0;
-      const files = [], at = new Map(), scan = [];
+      const files = [], at = new Map(), scan = [], mine = new Set();
       const add = (src, off, size, isMesh) => {
         let fi = at.get(src.key);
         if (fi === undefined) { fi = files.length; at.set(src.key, fi); files.push({ url: src.url, pkey: src.pkey, size: src.size, offs: [] }); }
         for (let s = Math.floor(off / CHUNK) * CHUNK; s < off + size; s += CHUNK) {
           const k = src.key + ':' + s;
-          if (S.cache.has(k) || (!urgent && S.pfSeen.has(k))) continue;
+          if (S.cache.has(k) || mine.has(k) || (!urgent && S.pfSeen.has(k))) continue;
+          mine.add(k);
           S.pfSeen.add(k);
           files[fi].offs.push(s);
         }
@@ -1165,13 +1171,14 @@
       const live = files.filter((f) => f.offs.length);
       if (!live.length && !scan.length) return 0;
       ST.pfFiles = (ST.pfFiles || 0) + paths.length;
+      if (tag === 'area') ST.pfArea = (ST.pfArea || 0) + live.reduce((n, f) => n + f.offs.length, 0);
       if (urgent) {
         const m = { prefetch: 1, urgent: 1, files, chunk: CHUNK, meshes: scan, id: ++S.nextId };
         ST.pfUrgent = (ST.pfUrgent || 0) + 1;
         S.preloads.set(m.id, (d) => {
           S.preloads.delete(m.id);
           ST.pfFetched = (ST.pfFetched || 0) + (d.fetched || 0);
-          if (d.tex && d.tex.length) window.StreamFS.prefetchPaths(texturePaths(d.tex), false);
+          if (d.tex && d.tex.length) window.StreamFS.prefetchPaths(texturePaths(d.tex), false, true);
         });
         S.worker.postMessage(m);
       } else {
