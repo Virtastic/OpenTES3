@@ -86,8 +86,13 @@ export default async function run(ctx) {
   ctx.log(`A's own engine moved ${movedLocally.length} actor(s) in 10 s: ${movedLocally.slice(0, 6).join(', ')}`);
 
   // B fights a creature the peer named (Seyda Neen's shore: mudcrabs, scribs, rats).
-  await b.waitFor('Object.keys(JSON.parse(window.omw.state.netObjects||"{}")).length > 0', 180_000, 'B built a named creature');
-  const victim = Object.values(await netObjs(b))[0];
+  // A LAND creature. The first named one was a slaughterfish twice on 177300fd: swingUntil walked
+  // B into the sea after it, the avatar went under (peer: 'submerged ... breath=0'), drowned
+  // (player.death) and respawned, and B never swung. Fish and dreugh are left to the sea.
+  const WATER = /slaughterfish|dreugh/i;
+  await b.waitFor(`Object.values(JSON.parse(window.omw.state.netObjects||"{}")).some(function (r) { return !${WATER}.test(String(r)); })`,
+    180_000, 'B built a named land creature');
+  const victim = Object.values(await netObjs(b)).find((r) => !WATER.test(String(r)));
   ctx.log(`B attacking the peer's "${victim}"`);
   const deadExpr = `((JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(victim)}]||{}).dead === true)`;
   await focus(b);
