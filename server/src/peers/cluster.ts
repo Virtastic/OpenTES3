@@ -14,12 +14,24 @@
 // ownership through the same CellOwnership interface as the static RegionMap.
 //
 // RULES
-//  * A cluster is first assigned when something asks who owns it (a held cell, a player's
-//    input): to the live slot that already owns most of its neighbours unless that slot is
-//    overloaded, else to the least-loaded live slot. With no live slot it is answered with the
-//    default slot and NOT recorded, so the first live peer gets it properly. A slot the admission
-//    valve calls busy (`busy`, core/simadmit.ts) gets no new cluster while another live slot is
-//    not busy: the valve admits an entry because SOME slot has room, so it must land there.
+//  * LOAD is counted in CELLS, the unit of the admission valve's budget (core/simadmit.ts), and
+//    without lag (OT3-705): a slot's load is the cells of the clusters it owns, each cluster's
+//    cells being its held cells, the 3x3 footprint of every player standing in it (StepInput
+//    `extra`: a just-joined player is not anchored for 1.5 s, and the peer claims after that), and
+//    the cells RESERVED since by place() / a first assignment (kept RESERVE_MS, so a burst of
+//    entries between two passes counts every one of them).
+//  * A cluster is first assigned when something asks who owns it. A player's placement (place():
+//    every entry the valve admits, and every player each pass) assigns the clusters of the whole
+//    3x3 footprint at once, together: to the slot that owns the rest of that footprint if it has
+//    room for the new cells, else to the live slot with the most headroom (fewest cells). A lone
+//    question (a ring cell, an interior) goes to the slot owning most of its neighbours unless
+//    that slot is overloaded, else to the one with the most headroom. With no live slot it is
+//    answered with the default slot and NOT recorded, so the first live peer gets it properly. A
+//    slot the admission valve calls busy (`busy`, core/simadmit.ts), or with no room under
+//    `cellBudget` for the new cells, gets no new cluster while a live slot with room exists: the
+//    valve admits an entry because SOME slot has room, so it must land there. A COLD cluster
+//    (nothing held, nobody in it, nothing reserved) owned by a full slot is re-homed the same way
+//    when a placement needs it: nothing runs there, so the move costs nothing.
 //  * HANDOVER of a cluster with players in it, one at a time, driven by the anchor pass:
 //      1. prepare: the new slot (B) is told to load the cluster's cells (they ride in its
 //         SimAnchors; SimPrepare asks it to report CellsLoaded). The old slot (A) keeps
@@ -36,6 +48,13 @@
 //  * FAILOVER: a slot with no live peer for failoverGraceSec has its clusters reassigned to live
 //    slots; they claim from the last snapshot (<= 5 s old). A handover from a dead slot
 //    completes at once to its target; a handover to a dead slot is aborted.
+//  * RELIEF (OT3-705), any pass with no handover in flight: a live slot over `cellBudget` gives a
+//    cluster to the live slot with the fewest cells that is not busy and stays under the budget
+//    with it (and under where the hot one was). Cold clusters first (no handover at all), then
+//    ones nobody stands in, then the smallest that brings the slot back under the budget. No
+//    timer: one handover at a time, and each moved cluster is not moved again for
+//    moveCooldownSec (per cluster, not per slot), so a slot sheds load within a few passes and
+//    a cluster never bounces.
 //  * REBALANCE every rebalanceSec, only with no handover in flight: if the hottest live slot's
 //    score exceeds the coldest's by `imbalance` x and by minMoveScore, move the cluster off it
 //    that best halves the gap (clusters nobody stands in weighted up: no avatar goes with them).
@@ -47,6 +66,7 @@
 // peer) run exactly as before.
 
 import { parseExterior } from '../core/movement';
+import { footprint } from '../core/simadmit';
 import type { CellOwnership } from './regions';
 
 export interface ClusterSettings {
@@ -137,7 +157,16 @@ export interface ClusterStats {
   cells: string[];
   /** Humans standing in it. */
   players: number;
+  /** OT3-705: cells of the cluster a player's 3x3 footprint covers that are not held yet (a
+   *  player not anchored yet, or not claimed yet). Counted as load only: a handover loads and
+   *  snapshots `cells`, never these. */
+  extra?: string[];
 }
+
+/** OT3-705: how long a reserved cell (place(), a first assignment) counts without a pass
+ *  confirming it: a burst of entries counts before the next pass, a player still loading at a
+ *  saved cell counts while they load. */
+export const RESERVE_MS = 30_000;
 
 export interface StepInput {
   /** Slots whose peer is connected and in the world. */
@@ -172,7 +201,7 @@ interface Handover {
 }
 
 export interface ClusterStatus {
-  slots: { slot: string; live: boolean; clusters: number; score: number }[];
+  slots: { slot: string; live: boolean; clusters: number; score: number; cells: number }[];
   handover?: { cluster: string; from: string; to: string; phase: string; ageMs: number };
 }
 
@@ -187,6 +216,9 @@ export class ClusterMap implements CellOwnership {
   private live = new Set<string>();
   private score = new Map<string, number>();
   private handover: Handover | undefined;
+  /** OT3-705: each cluster's cells as load: held + footprints + reservations (see RULES). */
+  private cellsOf = new Map<string, Set<string>>();
+  private readonly reserved = new Map<string, { cluster: string; until: number }>(); // cell -> reservation
   private lastRebalance: number;
   private now: number;
   /** The exterior an interior is entered from, by the content (server.ts: door-links.json,
@@ -196,6 +228,9 @@ export class ClusterMap implements CellOwnership {
    *  slot is passed over for a new cluster, a failover and a rebalance target while a live slot
    *  that is not busy exists. Default: nobody is. */
   busy: (slot: string) => boolean = () => false;
+  /** OT3-705: the cells one slot should hold at most (server.ts: [simPeer]
+   *  admitHeldCellsPerPeer, the valve's budget). 0 = unknown: no room check, no relief. */
+  cellBudget = 0;
 
   constructor(private readonly s: ClusterSettings, now = Date.now(), doors: Record<string, string> = {}) {
     this.ids = Array.from({ length: Math.max(1, s.peers) }, (_, i) => slotKey(i));
@@ -243,7 +278,46 @@ export class ClusterMap implements CellOwnership {
   /** The slot that owns this cell (assigned on first ask; see RULES). */
   regionOf(cellKey: string): string {
     const c = this.clusterOf(cellKey);
-    return this.owner.get(c) ?? this.assign(c);
+    return this.owner.get(c) ?? this.assign(c, cellKey);
+  }
+
+  /**
+   * OT3-705: a player is (about to be) placed in `cellKey`: assign every cluster of its 3x3
+   * footprint that nobody owns (or that is cold on a full slot) TOGETHER, to the slot owning the
+   * rest of the footprint if it has room, else to the slot with the most headroom; and reserve
+   * the footprint's cells, so the next placement (before any pass) sees this one. Returns the
+   * cell's owner. Called for every entry the valve admits and for every player each pass.
+   */
+  place(cellKey: string): string {
+    const groups = new Map<string, string[]>();
+    for (const n of footprint(cellKey)) {
+      const c = this.clusterOf(n);
+      const g = groups.get(c);
+      if (g) g.push(n); else groups.set(c, [n]);
+    }
+    if (groups.size > 0 && this.live.size > 0) {
+      let load: Map<string, number> | undefined; // only a cold cluster needs it
+      const full = (s: string): boolean => this.busy(s)
+        || (this.cellBudget > 0 && (load ??= this.cellLoad()).get(s)! >= this.cellBudget);
+      const fresh: string[] = [];
+      const owners = new Map<string, number>();
+      let cost = 0;
+      for (const [c, cells] of groups) {
+        const o = this.owner.get(c);
+        const cold = (this.cellsOf.get(c)?.size ?? 0) === 0 && this.handover?.cluster !== c;
+        if (o === undefined || (cold && full(o))) { fresh.push(c); cost += cells.length; }
+        else owners.set(o, (owners.get(o) ?? 0) + cells.length);
+      }
+      if (fresh.length > 0) {
+        const prefer = [...owners].sort((a, b) => b[1] - a[1] || this.ids.indexOf(a[0]) - this.ids.indexOf(b[0])).map(([s]) => s);
+        const to = this.pickFor(cost, prefer, 'footprint');
+        if (to !== undefined) {
+          for (const c of fresh) { this.owner.set(c, to); this.lastUsed.set(c, this.now); }
+        }
+      }
+      for (const [c, cells] of groups) if (this.owner.has(c)) for (const n of cells) this.reserve(n, c);
+    }
+    return this.regionOf(cellKey);
   }
 
   /** The owner of a cluster id, if assigned. */
@@ -271,45 +345,76 @@ export class ClusterMap implements CellOwnership {
     return [own, ...this.regionsTouching(cellKey).filter((r) => r !== own)];
   }
 
+  /** The players-weighted, sim/real-scaled score (the periodic rebalance and /status). */
   private load(slot: string): number { return this.score.get(slot) ?? 0; }
+
+  /** OT3-705: cells per slot, now (see RULES: LOAD). */
+  private cellLoad(): Map<string, number> {
+    const out = new Map<string, number>(this.ids.map((s) => [s, 0]));
+    for (const [c, cells] of this.cellsOf) {
+      const o = this.owner.get(c);
+      if (o !== undefined) out.set(o, out.get(o)! + cells.size);
+    }
+    return out;
+  }
+
+  private reserve(cellKey: string, cluster: string): void {
+    this.reserved.set(cellKey, { cluster, until: this.now + RESERVE_MS });
+    let set = this.cellsOf.get(cluster);
+    if (!set) { set = new Set(); this.cellsOf.set(cluster, set); }
+    set.add(cellKey);
+  }
 
   private liveSlots(exclude?: string): string[] {
     return this.ids.filter((s) => s !== exclude && this.live.has(s));
   }
 
-  /** Pick a slot for a cluster: neighbour affinity unless overloaded, else the least loaded. */
-  private pick(cluster: string, exclude?: string): string | undefined {
-    let live = this.liveSlots(exclude);
-    if (live.length === 0) return undefined;
-    const open = live.filter((s) => !this.busy(s));
-    if (open.length > 0) live = open; // every slot busy: the least loaded of them, as before
-    const min = Math.min(...live.map((s) => this.load(s)));
-    const ok = (s: string): boolean => this.load(s) <= min * this.s.imbalance + this.s.minMoveScore;
-    const idx = (s: string): number => this.ids.indexOf(s);
+  /** Live slots owning the cluster's exterior neighbours, most neighbours first. */
+  private neighbourOwners(cluster: string): string[] {
     const m = /^e:(-?\d+),(-?\d+)$/.exec(cluster);
+    if (!m) return [];
+    const x = Number(m[1]), y = Number(m[2]);
     const nb = new Map<string, number>();
-    if (m) {
-      const x = Number(m[1]), y = Number(m[2]);
-      for (let dx = -1; dx <= 1; dx++) {
-        for (let dy = -1; dy <= 1; dy++) {
-          if (dx === 0 && dy === 0) continue;
-          const o = this.owner.get(`e:${x + dx},${y + dy}`);
-          if (o !== undefined && live.includes(o)) nb.set(o, (nb.get(o) ?? 0) + 1);
-        }
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        if (dx === 0 && dy === 0) continue;
+        const o = this.owner.get(`e:${x + dx},${y + dy}`);
+        if (o !== undefined && this.live.has(o)) nb.set(o, (nb.get(o) ?? 0) + 1);
       }
     }
-    const byAffinity = [...nb].filter(([s]) => ok(s))
-      .sort((a, b) => b[1] - a[1] || this.load(a[0]) - this.load(b[0]) || idx(a[0]) - idx(b[0]));
-    if (byAffinity.length > 0) return byAffinity[0]![0];
-    return [...live].sort((a, b) => this.load(a) - this.load(b) || idx(a) - idx(b))[0];
+    return [...nb].sort((a, b) => b[1] - a[1] || this.ids.indexOf(a[0]) - this.ids.indexOf(b[0])).map(([s]) => s);
   }
 
-  private assign(cluster: string): string {
-    const slot = this.pick(cluster);
+  /**
+   * Pick a slot for `cost` new cells: among live slots that are not busy and have room for them
+   * under cellBudget (none: the open ones, then all live: the valve refuses entries then), the
+   * first of `prefer` that is not overloaded, else the one with the fewest cells. `footprint`
+   * affinity (the rest of one player's 3x3) needs only room; `neighbour` affinity also has to be
+   * within imbalance of the emptiest slot.
+   */
+  private pickFor(cost: number, prefer: readonly string[], kind: 'footprint' | 'neighbour', exclude?: string): string | undefined {
+    const live = this.liveSlots(exclude);
+    if (live.length === 0) return undefined;
+    const load = this.cellLoad();
+    const B = this.cellBudget;
+    const open = live.filter((s) => !this.busy(s));
+    let pool = open.filter((s) => B <= 0 || load.get(s)! + cost <= B);
+    if (pool.length === 0) pool = open.length > 0 ? open : live;
+    const min = Math.min(...pool.map((s) => load.get(s)!));
+    const ok = (s: string): boolean => pool.includes(s)
+      && ((kind === 'footprint' && B > 0) || load.get(s)! <= min * this.s.imbalance + this.s.minMoveScore);
+    for (const s of prefer) if (ok(s)) return s;
+    const idx = (s: string): number => this.ids.indexOf(s);
+    return [...pool].sort((a, b) => load.get(a)! - load.get(b)! || this.load(a) - this.load(b) || idx(a) - idx(b))[0];
+  }
+
+  private assign(cluster: string, cellKey: string): string {
+    const slot = this.pickFor(1, this.neighbourOwners(cluster), 'neighbour');
     if (slot === undefined) return this.defaultId; // nobody live: answer, do not record
     this.owner.set(cluster, slot);
     this.lastUsed.set(cluster, this.now);
-    this.score.set(slot, this.load(slot) + 1); // provisional, so a burst of new clusters spreads
+    // Counted at once (a reserved cell), so a burst of new clusters spreads.
+    if (footprint(cellKey).length > 0) this.reserve(cellKey, cluster);
     return slot;
   }
 
@@ -356,6 +461,20 @@ export class ClusterMap implements CellOwnership {
       if (this.live.has(s)) this.deadSince.delete(s);
       else if (!this.deadSince.has(s)) this.deadSince.set(s, now);
     }
+
+    // OT3-705: each cluster's cells as load (held + footprints + unexpired reservations).
+    for (const [ck, r] of this.reserved) if (r.until <= now) this.reserved.delete(ck);
+    this.cellsOf = new Map();
+    const addCell = (c: string, ck: string): void => {
+      let set = this.cellsOf.get(c);
+      if (!set) { set = new Set(); this.cellsOf.set(c, set); }
+      set.add(ck);
+    };
+    for (const [c, st] of input.clusters) {
+      for (const ck of st.cells) addCell(c, ck);
+      for (const ck of st.extra ?? []) addCell(c, ck);
+    }
+    for (const [ck, r] of this.reserved) addCell(r.cluster, ck);
 
     // Scores: held cells + 2 per player, scaled up when the peer is measurably slow.
     const factor = (s: string): number => {
@@ -425,7 +544,7 @@ export class ClusterMap implements CellOwnership {
       if (now - since < this.s.failoverGraceSec * 1000) continue;
       for (const [c, o] of [...this.owner]) {
         if (o !== slot) continue;
-        const to = this.pick(c, slot);
+        const to = this.pickFor(this.cellsOf.get(c)?.size ?? 0, this.neighbourOwners(c), 'neighbour', slot);
         if (to === undefined) break; // nobody live: they wait
         this.owner.set(c, to);
         this.score.set(to, this.load(to) + weight(input.clusters.get(c) ?? { cells: [], players: 0 }));
@@ -436,12 +555,45 @@ export class ClusterMap implements CellOwnership {
     // Rebalance. Not in a step that already moved a cluster: the scores above are from before it
     // (a grant followed at once by a second move chosen on the old gap); the next pass has them.
     const settled = !out.some((a) => a.kind === 'granted' || a.kind === 'moved');
-    if (!this.handover && settled && now - this.lastRebalance >= this.s.rebalanceSec * 1000) {
+    const relief = !this.handover && settled ? this.relieve(now, input) : undefined;
+    if (relief) out.push(...this.begin(relief.cluster, relief.to, now, input));
+    else if (!this.handover && settled && now - this.lastRebalance >= this.s.rebalanceSec * 1000) {
       this.lastRebalance = now;
       const plan = this.plan(now, input, factor, weight);
       if (plan) out.push(...this.begin(plan.cluster, plan.to, now, input));
     }
     return out;
+  }
+
+  /** OT3-705 RELIEF: a slot over cellBudget gives one cluster to the emptiest slot that stays
+   *  under the budget with it (see RULES). Undefined = nothing to do (or nothing that fits). */
+  private relieve(now: number, input: StepInput): { cluster: string; to: string } | undefined {
+    const B = this.cellBudget;
+    const live = this.liveSlots();
+    if (B <= 0 || live.length < 2) return undefined;
+    const load = this.cellLoad();
+    const idx = (s: string): number => this.ids.indexOf(s);
+    const hot = live.filter((s) => load.get(s)! > B).sort((a, b) => load.get(b)! - load.get(a)! || idx(a) - idx(b));
+    for (const s of hot) {
+      const to = live.filter((t) => t !== s && !this.busy(t))
+        .sort((a, b) => load.get(a)! - load.get(b)! || idx(a) - idx(b))[0];
+      if (to === undefined) return undefined;
+      const need = load.get(s)! - B;
+      let best: { cluster: string; rank: [number, number] } | undefined;
+      for (const [c, cells] of this.cellsOf) {
+        const w = cells.size;
+        if (this.owner.get(c) !== s || w <= 0 || (this.cooldown.get(c) ?? 0) > now) continue;
+        if (load.get(to)! + w >= B || load.get(to)! + w >= load.get(s)!) continue; // would only move the problem
+        const st = input.clusters.get(c);
+        const tier = !st || st.cells.length === 0 ? 0 : st.players === 0 ? 1 : 2; // cold, unoccupied, occupied
+        const fit = w >= need ? w - need : 10_000 - w; // the smallest that is enough, else the largest
+        const rank: [number, number] = [tier, fit];
+        if (!best || rank[0] < best.rank[0] || (rank[0] === best.rank[0] && (rank[1] < best.rank[1]
+          || (rank[1] === best.rank[1] && c < best.cluster)))) best = { cluster: c, rank };
+      }
+      if (best) return { cluster: best.cluster, to };
+    }
+    return undefined;
   }
 
   private plan(now: number, input: StepInput, factor: (s: string) => number, weight: (st: ClusterStats) => number): { cluster: string; to: string } | undefined {
@@ -456,10 +608,13 @@ export class ClusterMap implements CellOwnership {
     const gap = this.load(hot) - this.load(cold);
     if (gap < this.s.minMoveScore || this.load(hot) <= this.load(cold) * this.s.imbalance) return undefined;
     let best: { cluster: string; rank: number } | undefined;
+    const cells = this.cellLoad();
     for (const [c, st] of input.clusters) {
       if (this.owner.get(c) !== hot || (this.cooldown.get(c) ?? 0) > now) continue;
       const w = weight(st) * factor(hot);
       if (w <= 0 || w > gap / 2) continue; // moving it would just swap which slot is hot
+      // OT3-705: never push the target to its cell budget (the valve would call it busy).
+      if (this.cellBudget > 0 && cells.get(cold)! + (this.cellsOf.get(c)?.size ?? 0) >= this.cellBudget) continue;
       const rank = w * (st.players === 0 ? 2 : 1);
       if (!best || rank > best.rank || (rank === best.rank && c < best.cluster)) best = { cluster: c, rank };
     }
@@ -488,9 +643,11 @@ export class ClusterMap implements CellOwnership {
   status(now = this.now): ClusterStatus {
     const count = new Map<string, number>();
     for (const o of this.owner.values()) count.set(o, (count.get(o) ?? 0) + 1);
+    const cells = this.cellLoad();
     const h = this.handover;
     return {
-      slots: this.ids.map((slot) => ({ slot, live: this.live.has(slot), clusters: count.get(slot) ?? 0, score: Math.round(this.load(slot) * 10) / 10 })),
+      slots: this.ids.map((slot) => ({ slot, live: this.live.has(slot), clusters: count.get(slot) ?? 0,
+        score: Math.round(this.load(slot) * 10) / 10, cells: cells.get(slot) ?? 0 })),
       ...(h ? { handover: { cluster: h.cluster, from: h.from, to: h.to, phase: h.phase, ageMs: now - h.startedAt } } : {}),
     };
   }

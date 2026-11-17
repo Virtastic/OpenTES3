@@ -17,9 +17,11 @@
 //    not a grid, and it is what a reconnect looks like (the cell is held for anchorIdleSec).
 //  * otherwise, while the region the entry would land in is busy, it is refused with the
 //    TRANSIENT SERVER_FULL (net.lua redials on its backoff ladder, a resume ticket is parked):
-//    in effect a queue that drains as players gather or leave. With [simPeer.cluster] a patch
-//    no slot owns yet goes to a slot that is not busy (ClusterMap.busy), so such an entry is
-//    refused only when EVERY slot is busy; a patch already assigned is judged by its own slot.
+//    in effect a queue that drains as players gather or leave. With [simPeer.cluster] an entry
+//    is judged against EVERY slot (OT3-705) and refused only when every slot is busy: a patch no
+//    slot owns, or a cold one on a busy slot, goes to a slot with room (ClusterMap.place), and
+//    a slot pushed over its budget by an entry into its warm patch sheds a cluster in the next
+//    pass (ClusterMap relief).
 // Players already in the world are never touched. Staff (rank >= 1) always enter.
 //
 // OT3-704: WHAT AN ENTRY IS, AND WHAT IS HELD. The scale100 spread100 soak admitted all 100 bots

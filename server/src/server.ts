@@ -3260,6 +3260,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       const ck = p.cellKey!;
       if (parseExterior(ck)) lastExterior.set(p.id, ck);
       else { const from = lastExterior.get(p.id); if (from !== undefined) regionMap.learnDoor(ck, from); }
+      // OT3-705: the player's whole 3x3 is assigned together and counted at once (ClusterMap.place).
+      if (cluster) cluster.place(ck);
       // A border crossing is today's authority handoff between two region peers; logged for
       // deploy/mp-health.py. Only with 2+ regions: one region has no borders.
       if (regionMap.size > 1) {
@@ -3282,7 +3284,14 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         return st;
       };
       for (const ck of held) statOf(cluster.clusterOf(ck)).cells.push(ck);
-      for (const p of humans) statOf(cluster.clusterOf(p.cellKey!)).players++;
+      // OT3-705: load without lag: a player counts their 3x3 the moment they stand there, not
+      // 1.5 s later when anchored (JOIN_SETTLE_MS) nor when the peer claims it.
+      const extra = new Set<string>();
+      for (const p of humans) {
+        statOf(cluster.clusterOf(p.cellKey!)).players++;
+        for (const n of footprint(p.cellKey!)) if (!held.has(n)) extra.add(n);
+      }
+      for (const n of extra) (statOf(cluster.clusterOf(n)).extra ??= []).push(n);
       runClusterActions(cluster.step(now, {
         live: new Set(cluster.ids.filter((s) => regionHasPeer(s))),
         clusters: stats,
@@ -3640,6 +3649,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // OT3-501: the valve admits an entry into an unheld cell because SOME slot has room, so the
   // new patch must go to such a slot (it went by neighbour affinity, onto the busy one next door).
   if (cluster && simAdmission.enabled) cluster.busy = (slot) => simAdmission.busyRegions().includes(slot);
+  // OT3-705: the scheduler places and relieves by the valve's own unit (held cells per slot).
+  if (cluster) cluster.cellBudget = Math.max(0, config.simPeer.admitHeldCellsPerPeer ?? 0);
   if (simAdmission.enabled) {
     ctx.simAdmit = (cellKey, rank) => {
       const now = Date.now();
@@ -3671,11 +3682,18 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       // not a grid; a chargen room is never simulated by the peer (footprint is empty).
       const held = cellKey !== undefined && (world.holderOf(cellKey) !== undefined || footprint(cellKey).length === 0
         || [...projected.values()].some((cells) => cells.has(cellKey)));
+      // OT3-705: with a cluster an entry is judged against EVERY slot: it is queued only when no
+      // slot has room. A patch on a full slot is either cold (place() re-homes it to a slot with
+      // room) or warm, and then the scheduler's relief moves a cluster off that slot in a pass.
       const v = simAdmission.admit({
         cellKey, rank, loads, held,
-        ...(region !== undefined && live.includes(region) ? { region } : {}),
+        ...(!cluster && region !== undefined && live.includes(region) ? { region } : {}),
       });
-      if (v.ok) return undefined;
+      if (v.ok) {
+        // Counted at once, so the next entry of a burst (before any pass) sees this one.
+        if (cluster && cellKey !== undefined) cluster.place(cellKey);
+        return undefined;
+      }
       metrics.simBusyRefused.inc({ why: v.why });
       if (now - lastAdmitLog >= 60_000) {
         lastAdmitLog = now;

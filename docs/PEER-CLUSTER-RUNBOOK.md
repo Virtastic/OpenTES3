@@ -154,7 +154,7 @@ Metrics and log lines:
 | signal | healthy | act when |
 |---|---|---|
 | `omwmp_peer_up{region}` | 1 for every slot | a slot at 0 for more than a minute: read `simpeer.crashed` (`fatal` / `lastOutput`) |
-| `omwmp_peer_sim_real_ratio{region}` | >= 0.95 each | one slot low for minutes while others idle: the rebalance is not keeping up (lower `rebalanceSec`, or it is one hub cluster, which cannot be split) |
+| `omwmp_peer_sim_real_ratio{region}` | >= 0.95 each | one slot low for minutes while others idle: the rebalance is not keeping up (lower `rebalanceSec`, or it is one hub cluster, which cannot be split). Placement and relief (section 6, OT3-705) balance by CELLS against `admitHeldCellsPerPeer`; a slot low with fewer cells than the others is the score-based rebalance's job (`rebalanceSec`) |
 | `omwmp_peer_held_cells{region}` | under ~72 each | all slots near 72: the world is full; `omwmp_sim_busy_refused_total` will climb (lower `/live maxPlayers`, or add a slot at the next restart) |
 | `omwmp_cluster_handovers_total{result}` | `ok`, `timeout_load` | `timeout_snapshot` or `aborted` repeating |
 | `omwmp_cluster_handover_gap_seconds` | p99 < 1 s | over 2 s: players at that border see actors stall |
@@ -189,6 +189,25 @@ There is no live toggle. If a slot misbehaves and a restart must wait: the dashb
 peer restart replaces every engine without restarting the world.
 
 ## 6. What changed in the 2026-11-16 review, and what is still unknown
+
+**OT3-705 (2026-11-17), placement by cells.** The scale100 spread100 soak (`--cluster 5:1`, 72-cell
+budgets) left `c1` and `c2` at 99 held cells (sim/real 0.43 / 0.42) while `c0` 15, `c3` 9 and
+`c4` 30: all 100 bots joined within 2.7 s, before any rebalance, and the first assignment went by a
+score that did not see them (held cells start 1.5 s after a join, `JOIN_SETTLE_MS`; each new
+cluster added 1 to its slot's score, not its 9 cells) and followed neighbour affinity onto the
+loaded slots. The rebalance then moved one cluster per `rebalanceSec` (60 s): five in ten minutes.
+Now (`peers/cluster.ts` RULES):
+- load is CELLS, the valve's unit, without lag: held cells + every player's 3x3 footprint +
+  cells reserved by a placement in the last 30 s;
+- a placement (every entry the valve admits, every player each pass) assigns its whole footprint
+  together, to the slot that has the rest of it if that has room, else to the slot with the most
+  headroom; a burst spreads because each placement is counted at once;
+- relief: a slot over `admitHeldCellsPerPeer` gives a cluster (cold first, then nobody in it) to
+  the emptiest slot that stays under the budget, in the next pass, one handover at a time, each
+  cluster then cooled for `moveCooldownSec`;
+- with a cluster the valve queues an entry only when EVERY slot is busy.
+Replayed over the soak's own placements (`cluster.test.ts`): 45-54 cells per slot, nobody queued;
+at a 40-cell budget, 3 of 100 queued and every refusal came with all five slots busy.
 
 Fixed, each with a test that fails on the head before it (`server/test/cluster.test.ts`,
 `regionhandoff.test.ts`, `soak-profiles.test.ts`, the Lua runner):
@@ -238,7 +257,7 @@ nothing):
    scripts in the world's list run on each engine, and a world global written by two engines is
    settled by per-name sequence (last accepted wins). No case is known to diverge; none was run.
 8. **Start-up skew** (section 3) and the rebalance pace (one cluster per `rebalanceSec`) under
-   real joins.
+   real joins. (Relief by cells acts every pass since OT3-705; the score rebalance is unchanged.)
 9. **`timeout_load` share** (section 2) and the real handover gap.
 10. **CPU pinning on the shared VPS**: `taskset` inside the container and the box's other
     tenants on the same cores.

@@ -7,11 +7,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import type { ChildProcess } from 'node:child_process';
-import { ClusterMap, parseClusterSettings, CLUSTER_DEFAULTS, isSpareKey, spareKey, type ClusterSettings, type ClusterStats, type StepInput } from '../src/peers/cluster';
+import { ClusterMap, parseClusterSettings, CLUSTER_DEFAULTS, isSpareKey, spareKey, type ClusterSettings, type ClusterStats, type StepInput, type ClusterAction } from '../src/peers/cluster';
 import { partitionAnchors } from '../src/peers/regions';
 import { DoorLinks } from '../src/core/doorlinks';
 import { PeerLoad } from '../src/peers/peerload';
 import { readFileSync } from 'node:fs';
+import { footprint, projectHeld, SimAdmission, SIM_ADMIT_DEFAULTS } from '../src/core/simadmit';
 import { loadConfig } from '../src/config';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
@@ -245,6 +246,186 @@ test('a slot at its admission budget gets no new cluster, failover or rebalance 
   const acts = m2.step(10_000, { live: live('c0', 'c1', 'c2'), clusters: st2 });
   assert.equal(acts.length, 1);
   assert.equal((acts[0] as { to: string }).to, 'c2', 'the rebalance target is the idle slot with room, not the idle busy one');
+});
+
+// ------------------------------------------------------------------- OT3-705: placement by cells
+
+// The scale100 spread100 soak (2026-11-17 01:12, --cluster 5:1, 72-cell budgets): the first cell
+// each of the 100 bots placed itself in, in order (server.log player.cell_change), 3 towns and 25
+// spread areas, 28 cells, 252 held cells in all. All of them joined within 2.7 s.
+const SPREAD100 = [
+  '-2,-9', '13,-8', '-2,-9', '17,4', '-3,-2', '3,-10', '-2,6', '-3,-2', '-11,11', '-11,15',
+  '15,-13', '-2,-9', '3,-10', '-3,-2', '3,-10', '-2,-9', '1,-13', '-3,-2', '-2,2', '-2,-9',
+  '3,-10', '-2,-9', '-3,-2', '-3,12', '-2,-9', '-3,-2', '3,-10', '-8,3', '-6,-5', '-3,-2',
+  '13,14', '10,14', '-2,-9', '3,-10', '7,22', '-3,-2', '-2,-9', '-5,9', '-2,-9', '6,-7',
+  '3,-10', '-2,-9', '-3,-2', '-25,19', '2,4', '-3,-2', '-20,25', '-2,-9', '-1,18', '-2,-9',
+  '-22,17', '3,-10', '-3,-2', '8,-12', '-3,-2', '-2,-9', '9,10', '4,-3', '3,-10', '-2,-9',
+  '-3,-2', '-2,6', '13,-1', '3,-10', '-3,-2', '17,4', '-2,-9', '3,-10', '-2,-9', '-3,-2',
+  '13,-8', '-11,11', '3,-10', '-2,-9', '-11,15', '1,-13', '-2,-9', '15,-13', '-3,-2', '-3,-2',
+  '-2,-9', '-2,2', '-3,-2', '3,-10', '-3,12', '-3,-2', '-6,-5', '-2,-9', '-8,3', '-2,-9',
+  '3,-10', '-3,-2', '10,14', '13,14', '-2,-9', '3,-10', '6,-7', '7,22', '-3,-2', '-2,-9',
+];
+
+/** The server's anchor pass, for the scheduler: every player is placed; held = the footprints of
+ *  players anchored (1.5 s after their entry, JOIN_SETTLE_MS); the rest of each footprint is
+ *  `extra`. Then the step, then the held cells are asked about (partitionAnchors). Warm handovers
+ *  report loaded and snapshotted at once. */
+function soakWorld(budget: number, over: Partial<ClusterSettings> = {}) {
+  const m = new ClusterMap(S({ clusterCells: 4, peers: 5, rebalanceSec: 60, imbalance: 2, moveCooldownSec: 300, ...over }), 0);
+  const valve = new SimAdmission({ ...SIM_ADMIT_DEFAULTS, heldCellsPerPeer: budget });
+  m.cellBudget = budget;
+  m.busy = (s) => valve.busyRegions().includes(s);
+  const all = live('c0', 'c1', 'c2', 'c3', 'c4');
+  const placed: { at: number; cellKey: string }[] = [];
+  const moves: ClusterAction[] = [];
+  const holder = new Map<string, string>();
+  m.step(0, { live: all, clusters: new Map() });
+  const pass = (now: number): void => {
+    for (const p of placed) m.place(p.cellKey);
+    const held = new Set<string>();
+    for (const p of placed) if (now - p.at >= 1_500) for (const n of footprint(p.cellKey)) held.add(n);
+    const st = new Map<string, ClusterStats>();
+    const of = (c: string): ClusterStats => { let x = st.get(c); if (!x) { x = { cells: [], players: 0 }; st.set(c, x); } return x; };
+    for (const ck of held) of(m.clusterOf(ck)).cells.push(ck);
+    for (const p of placed) {
+      of(m.clusterOf(p.cellKey)).players++;
+      for (const n of footprint(p.cellKey)) if (!held.has(n)) (of(m.clusterOf(n)).extra ??= []).push(n);
+    }
+    const acts = m.step(now, { live: all, clusters: st, heldBy: (ck) => holder.get(ck) });
+    for (const a of acts) {
+      if (a.kind === 'prepare') m.noteLoaded(a.to, a.cells);
+      if (a.kind === 'freeze') for (const ck of a.cells) m.noteSnapshot(a.from, ck);
+      if (a.kind === 'moved' || a.kind === 'granted') moves.push(a);
+    }
+    for (const ck of held) holder.set(ck, m.regionOf(ck));
+  };
+  /** One entry through the valve as server.ts asks it (every slot judged, held = projected). */
+  const enter = (cellKey: string, now: number): boolean => {
+    const proj = projectHeld(new Map(), placed.map((p) => p.cellKey), (ck) => m.ownerOfCluster(m.clusterOf(ck)));
+    const loads = m.ids.map((region) => ({ region, heldCells: proj.get(region)?.size ?? 0 }));
+    const held = [...proj.values()].some((c) => c.has(cellKey));
+    if (!valve.admit({ cellKey, held, rank: 0, loads }).ok) return false;
+    m.place(cellKey);
+    placed.push({ at: now, cellKey });
+    return true;
+  };
+  const cells = (): number[] => m.status().slots.map((x) => x.cells);
+  return { m, valve, pass, enter, cells, moves, placed };
+}
+
+test('OT3-705: the spread100 burst (100 entries, 28 areas, 5 slots, 72 cells each) is spread by cells as it lands, nobody queued', () => {
+  const w = soakWorld(72);
+  let now = 1_000, queued = 0, worst = 0;
+  for (const [i, ck] of SPREAD100.entries()) {
+    now += 27; // 100 joins in 2.7 s, as in the soak
+    if (!w.enter(ck, now)) queued++;
+    worst = Math.max(worst, ...w.cells());
+    if (i % 8 === 7) w.pass(now); // a pass every ~200 ms (cell changes trigger one)
+  }
+  w.pass(now);
+  assert.equal(queued, 0, 'the world has room (252 cells of 5 x 72): nobody waits');
+  assert.equal(w.placed.length, 100);
+  const after = w.cells();
+  assert.equal(after.reduce((a, b) => a + b, 0), 252, 'every held cell counted once, on its owner');
+  // Tonight's run: c1 99 and c2 99 cells (0.43 / 0.42 sim/real) while c0 15, c3 9, c4 30.
+  assert.ok(worst <= 72, `no slot ever over its budget during the burst (worst ${worst})`);
+  assert.ok(Math.max(...after) - Math.min(...after) <= 18, `spread within two footprints: ${after}`);
+  // Two minutes of passes later: still within budget, and the relief had nothing to fix.
+  for (let t = 0; t < 80; t++) { now += 1_500; w.pass(now); }
+  assert.deepEqual(w.cells(), after, 'stable: nothing moved');
+  assert.deepEqual(w.moves, []);
+});
+
+test('OT3-705: with too little room the valve queues only once NO slot has room, and no slot is left over while another has room', () => {
+  const B = 40; // 5 x 40 = 200 cells for 252 wanted
+  const w = soakWorld(B);
+  let now = 1_000, queued = 0;
+  for (const [i, ck] of SPREAD100.entries()) {
+    now += 27;
+    const before = w.cells();
+    if (!w.enter(ck, now)) {
+      queued++;
+      // Refused only when every slot is busy by the valve's own count.
+      assert.deepEqual(w.valve.busyRegions().sort(), [...w.m.ids].sort(), `refused with room left: ${before}`);
+    }
+    if (i % 8 === 7) w.pass(now);
+  }
+  for (let t = 0; t < 40; t++) { now += 1_500; w.pass(now); }
+  const after = w.cells();
+  // An entry admitted because one slot had a few cells left can overshoot it by part of a footprint.
+  for (const c of after) assert.ok(c <= B + 9, `${after}`);
+  assert.ok(Math.min(...after) > B - 9, `the room is used before anyone waits: ${after}`);
+  // 225 cells held (48 42 45 43 47): 3 spread entries wait; the towns, where most bots are,
+  // stay open (an entry into a held cell costs an avatar, not a grid).
+  assert.equal(queued, 3);
+});
+
+test('OT3-705 relief: a slot over its cell budget sheds within a pass, not after rebalanceSec; cold, then unoccupied, then occupied; a cluster never bounces', () => {
+  const m = new ClusterMap(S({ clusterCells: 4, peers: 2, rebalanceSec: 600, moveCooldownSec: 300 }), 0);
+  m.cellBudget = 20;
+  m.step(0, { live: live('c0'), clusters: new Map() });
+  for (const ck of ['1,1', '21,21', '41,41', '61,61']) m.regionOf(ck); // all on c0 (c1 was down)
+  // c0: 9 + 9 + 9 cells held + 3 footprint cells not held yet = 30 > 20; c1 empty.
+  const st = stats(m, [[ring(1, 1), 3], [ring(21, 21), 0], [ring(41, 41), 1]]);
+  st.set(m.clusterOf('61,61'), { cells: [], players: 1, extra: ['61,61', '61,62', '62,61'] });
+  const input = (): StepInput => ({ live: live('c0', 'c1'), clusters: st, heldBy: () => 'c0' });
+  // First pass with c1 up: the cold one goes at once (nothing runs there yet).
+  assert.deepEqual(m.step(1_000, input()), [{ kind: 'moved', cluster: 'e:15,15', from: 'c0', to: 'c1', why: 'cold' }]);
+  // c0 27 > 20, c1 3: the cluster nobody stands in (a neighbour's ring) next, a handover.
+  assert.deepEqual(m.step(2_000, input()).map((a) => [a.kind, a.cluster]), [['prepare', 'e:5,5']]);
+  m.noteLoaded('c1', ring(21, 21));
+  const fr = m.step(2_500, input());
+  assert.equal(fr[0]!.kind, 'freeze');
+  for (const ck of ring(21, 21)) m.noteSnapshot('c0', ck);
+  assert.equal(m.step(2_600, input())[0]!.kind, 'granted');
+  // c0 18, c1 12: both under the budget. Nothing more, and nothing comes back.
+  for (let t = 3_000; t < 60_000; t += 1_000) assert.deepEqual(m.step(t, input()), [], `t=${t}`);
+  assert.deepEqual(m.status().slots.map((x) => x.cells), [18, 12]);
+});
+
+test('OT3-705 relief: never onto a busy slot, never to the target\'s budget', () => {
+  const m = new ClusterMap(S({ clusterCells: 4, peers: 3, rebalanceSec: 600 }), 0);
+  m.step(0, { live: live('c0'), clusters: new Map() });
+  for (const ck of ['1,1', '21,21', '41,41']) m.regionOf(ck); // c0
+  m.step(1, { live: live('c2'), clusters: new Map() });
+  m.regionOf('81,81'); // c2
+  const st = stats(m, [[ring(1, 1), 1], [ring(21, 21), 0], [ring(41, 41), 0], [ring(81, 81), 1]]); // c0 27, c1 0, c2 9
+  const input = (): StepInput => ({ live: live('c0', 'c1', 'c2'), clusters: st, heldBy: () => 'c0' });
+  m.busy = (s) => s === 'c1'; // the emptiest, but the valve calls it busy (slow, say)
+  m.cellBudget = 17; // 9 + 9 = 18 would put c2 over it: nothing fits
+  assert.deepEqual(m.step(2_000, input()), []);
+  m.cellBudget = 20; // 18 < 20: an unoccupied ring goes to c2, never to the busy c1
+  assert.deepEqual(m.step(3_000, input()).map((a) => [a.kind, a.cluster, (a as { to: string }).to]), [['prepare', 'e:10,10', 'c2']]);
+});
+
+test('OT3-705 place(): one player\'s 3x3 is assigned together where there is room; a cold patch on a full slot is re-homed', () => {
+  const m = new ClusterMap(S({ clusterCells: 4, peers: 3 }), 0);
+  m.cellBudget = 12;
+  m.step(0, { live: live('c0', 'c1', 'c2'), clusters: new Map() });
+  // 4,4 sits on the corner of four clusters: all four go to one slot, with all 9 cells counted.
+  const s0 = m.place('4,4');
+  for (const ck of ['3,3', '3,5', '5,3', '5,5']) assert.equal(m.regionOf(ck), s0);
+  assert.equal(m.status().slots.find((x) => x.slot === s0)!.cells, 9);
+  // A second player far away goes to an empty slot (counted before any pass).
+  const s1 = m.place('41,41');
+  assert.notEqual(s1, s0);
+  // Next to the first: the footprint's other clusters are s0's, but s0 has no room for 3 more
+  // (9 + 3 = 12 is the budget, room is <= 12: it fits exactly)...
+  assert.equal(m.place('6,4'), s0, 'the rest of the footprint stays with the slot that has it while it has room');
+  // ...the next one does not fit (12 + 3 > 12): the new cluster goes to the emptiest slot.
+  const s2 = m.place('8,4');
+  assert.notEqual(m.regionOf('9,4'), s0);
+  assert.equal(s2, m.regionOf('8,4'));
+  // A cold cluster owned by a full slot (nothing held, nobody in it, nothing reserved: the
+  // reservations ran out) is re-homed at the next placement into it; nothing runs there.
+  const m2 = new ClusterMap(S({ clusterCells: 4, peers: 2 }), 0);
+  m2.step(0, { live: live('c0', 'c1'), clusters: new Map() });
+  assert.equal(m2.regionOf('21,21'), 'c0');
+  assert.equal(m2.regionOf('1,1'), 'c1');
+  m2.step(40_000, { live: live('c0', 'c1'), clusters: stats(m2, [[ring(21, 21), 1]]) });
+  m2.busy = (s) => s === 'c1';
+  assert.equal(m2.place('1,1'), 'c0', 'cold on a busy slot: re-homed');
+  assert.equal(m2.place('1,1'), 'c0', 'and it stays (reserved now)');
 });
 
 // ------------------------------------------------------------------- failover
