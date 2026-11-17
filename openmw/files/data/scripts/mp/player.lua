@@ -1432,6 +1432,15 @@ local function dispatch(cmd)
             local ok, v = pcall(function() return types.Actor.stats.level(self).current end)
             mp.set('levelOf', tostring(ok and v or -1))
         end
+        -- worldflags: this engine's teleporting and levitation switches, 'tele=1;lev=0' ('?' =
+        -- unreadable), for s700 (OT3-651: Mournhold's rule is the player's in Mournhold only).
+        if cmd == 'worldflags' then
+            local function flag(fn)
+                local ok, v = pcall(fn, self)
+                return ok and (v and '1' or '0') or '?'
+            end
+            mp.set('worldFlags', 'tele=' .. flag(types.Player.isTeleportingEnabled) .. ';lev=' .. flag(types.Player.isLevitationEnabled))
+        end
         local skId, skVal = cmd:match('^setskill:([%w_]+):(%d+)$')
         if skId then
             pcall(function() types.NPC.stats.skills[skId](self).base = tonumber(skVal) end)

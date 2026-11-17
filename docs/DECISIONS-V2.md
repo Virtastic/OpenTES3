@@ -350,3 +350,29 @@ a playtest shows no false refusals. The counter says when to switch.
 **Implies.** `server/src/core/playerstate.ts` (`clampToChargenCeiling`, `handleNumberMap`),
 `Player.chargenCeilingDue`, `[limits] chargenCeilingCheck` (config, configcheck's mode table,
 PLAYTEST-OPS "Checks"). Server only.
+## OT3-651 Teleporting and levitation switches are each player's engine's (2026-11-17, delegated)
+
+**Context.** Vanilla keeps one teleporting flag and one levitation flag in the engine's World.
+Scripts that test where the player is switch them: TribunalMain (a startup script, every frame:
+levitation off in "Mournhold...", both off in "Sotha Sil,...", both on elsewhere), BloodmoonMain
+(Mortrag Glacier, on a change of cell), Dagoth Ur's welcome (DisableTeleporting once) and the
+Facility Cavern's `enable_teleport` activator.
+
+**Decision.**
+- Each player's own engine runs those scripts (they are client class, or everything runs
+  everywhere with `[sharing] scriptClasses` off) and keeps its own flags.
+- The sim peer never applies the four opcodes. Its player is a dummy that stands beside whichever
+  real player anchors a cell, so with classes off TribunalMain there switched levitation off for
+  every avatar the peer simulates (npc.cpp / creature.cpp fly only while it is on).
+- The flags are **not** added to the character record. TribunalMain re-applies the rule every
+  frame, so a relog inside Mournhold or Sotha Sil is back under the rule within a frame. That
+  same per-frame `EnableTeleporting` also overrides Dagoth Ur's one-shot DisableTeleporting and
+  BloodmoonMain's Mortrag Glacier switch in vanilla with all three ESMs loaded, and we keep that
+  vanilla behaviour.
+- `enable_teleport` (classed world) is moot for the same reason and is left as classed.
+
+**Implies.** Built: the peer no-op in `mwscript/miscextensions.cpp`, which logs
+`[mp] world flag: <op> from script '<id>' not applied on the sim peer`; the
+`types.Player.isLevitationEnabled` binding; the `worldflags:` test hook; and scenario s700.
+Revisit if content without Tribunal is supported, or if a mod sets a flag once and relies on the
+save keeping it: then the flags belong in the character record (vanilla saves them as TELE/LEVT).

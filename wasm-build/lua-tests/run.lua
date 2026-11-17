@@ -8085,6 +8085,28 @@ do
 end
 
 do
+  -- OT3-651: the teleporting / levitation switches are each player's engine's. The sim peer's one
+  -- World never takes them from a script (its player is a dummy beside whichever real player
+  -- anchors a cell: TribunalMain there turned levitation off for every avatar).
+  local misc = io.open('./openmw/apps/openmw/mwscript/miscextensions.cpp'):read('*a')
+  local function body(op) return misc:match('class ' .. op .. ' : public Interpreter::Opcode0(.-)\n        };') or '' end
+  for _, op in ipairs({ 'OpEnableTeleporting', 'OpEnableLevitation' }) do
+    local b = body(op)
+    local guard, apply = b:find('if (peerKeepsWorldFlag(', 1, true), b:find('world->enable', 1, true)
+    check(op .. ' returns on the sim peer before it touches the World flag', guard ~= nil and apply ~= nil and guard < apply, #b .. ' chars')
+  end
+  local keep = misc:match('inline bool peerKeepsWorldFlag%(const char%* what%)(.-)\n        }') or ''
+  check('peerKeepsWorldFlag is the sim peer only (clients and single player keep vanilla)',
+    keep:find('if (!MWMP::isSimPeer())\n                return false;', 1, true) ~= nil, #keep .. ' chars')
+  local pt = io.open('./openmw/apps/openmw/mwlua/types/player.cpp'):read('*a')
+  check('types.Player.isLevitationEnabled reads the World flag', pt:find('player["isLevitationEnabled"]', 1, true) ~= nil
+    and pt:find('return MWBase::Environment::get().getWorld()->isLevitationEnabled();', 1, true) ~= nil)
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  check('player.lua worldflags: mirrors both switches',
+    pl:find("mp.set('worldFlags', 'tele=' .. flag(types.Player.isTeleportingEnabled) .. ';lev=' .. flag(types.Player.isLevitationEnabled))", 1, true) ~= nil)
+end
+
+do
   -- ...and the restore re-adds each one, after the spellbook purge, with its elapsed time.
   fresh()
   local e = stubs.install({})

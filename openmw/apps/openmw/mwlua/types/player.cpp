@@ -414,6 +414,12 @@ namespace MWLua
             verifyPlayer(object);
             return MWBase::Environment::get().getWorld()->isTeleportingEnabled();
         };
+        // OT3-651 (MP): the levitation flag beside the teleporting one, read-only, so a harness
+        // scenario can tell one player's flags from another's (Mournhold vs. Balmora).
+        player["isLevitationEnabled"] = [](const Object& object) -> bool {
+            verifyPlayer(object);
+            return MWBase::Environment::get().getWorld()->isLevitationEnabled();
+        };
         player["setTeleportingEnabled"] = [](const Object& object, bool state) {
             verifyPlayer(object);
             if (object.isLObject() && !object.isSelfObject())

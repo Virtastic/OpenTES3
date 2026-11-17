@@ -3,7 +3,9 @@
 #include <chrono>
 #include <cstdlib>
 #include <iomanip>
+#include <set>
 #include <sstream>
+#include <string>
 
 #include <components/compiler/extensions.hpp>
 #include <components/compiler/locals.hpp>
@@ -1198,12 +1200,36 @@ namespace MWScript
             }
         };
 
+        // OT3-651: TELEPORTING AND LEVITATION ARE A PLAYER'S, NOT THE SIM PEER'S. Vanilla keeps one
+        // flag of each in World, switched by the scripts that test where THE player is
+        // (TribunalMain: GetPCCell "Mournhold" / "Sotha Sil,"; BloodmoonMain: Mortrag Glacier;
+        // Dagoth Ur's welcome). Every player's own engine runs those scripts (client class, or
+        // everything with [sharing] scriptClasses off) and keeps its own flag. On the sim peer
+        // there is one World for everybody, and its player is the dummy that stands beside
+        // whichever real player anchors a cell: with scriptClasses off TribunalMain ran there,
+        // and one player in Mournhold switched levitation off for every avatar the peer
+        // simulates, anywhere (npc.cpp / creature.cpp fly only while it is on), until the dummy
+        // moved. The peer leaves both flags on and says once per opcode and script that it did.
+        inline bool peerKeepsWorldFlag(const char* what)
+        {
+            if (!MWMP::isSimPeer())
+                return false;
+            static std::set<std::string> said;
+            const std::string key = std::string(what) + " " + MWMP::runningScript();
+            if (said.size() < 64 && said.insert(key).second)
+                Log(Debug::Info) << "[mp] world flag: " << what << " from script '" << MWMP::runningScript()
+                                 << "' not applied on the sim peer (each player's engine keeps its own)";
+            return true;
+        }
+
         template <bool Enable>
         class OpEnableTeleporting : public Interpreter::Opcode0
         {
         public:
             void execute(Interpreter::Runtime& runtime) override
             {
+                if (peerKeepsWorldFlag(Enable ? "EnableTeleporting" : "DisableTeleporting"))
+                    return;
                 MWBase::World* world = MWBase::Environment::get().getWorld();
                 world->enableTeleporting(Enable);
             }
@@ -1215,6 +1241,8 @@ namespace MWScript
         public:
             void execute(Interpreter::Runtime& runtime) override
             {
+                if (peerKeepsWorldFlag(Enable ? "EnableLevitation" : "DisableLevitation"))
+                    return;
                 MWBase::World* world = MWBase::Environment::get().getWorld();
                 world->enableLevitation(Enable);
             }
