@@ -1298,12 +1298,17 @@ test('a silent holder about a player-placed chest that already has a row: the wa
   const st = (await bob.waitEvent('ContainerState')).value as { items: unknown[]; net?: number };
   assert.equal(st.items.length, 0, `the waiter's claim became the row: ${JSON.stringify(st.items)}`);
   assert.equal(doc.containers['n:900']!.items.length, 0, 'the row took the claim');
-  // No row yet: nothing of the opener's seeds it, and no state is made up for it (OT3-585).
+  // No row yet: nothing of the opener's seeds it (OT3-585), but it is not left parked either
+  // (OT3-711, s431: the placer's own chest in a peer-held cell never answered an open). The peer
+  // cannot resolve a player-placed container, so it starts EMPTY.
+  const before = bob.inbox.events.filter((e) => e.name === 'ContainerState').length;
   bob.sendEvent('ContainerOpen', { net: 901, cellKey: '0,0', contents: [{ id: 'daedric_longsword', n: 3 }] });
   await peer.waitEvent('ContainerSeedAsk');
-  await new Promise((r) => setTimeout(r, 250));
-  assert.equal(bob.inbox.events.filter((e) => e.name === 'ContainerState').length, 0, 'a state for a row that does not exist');
-  assert.equal(doc.containers['n:901'], undefined, 'the claim seeded a player-placed chest');
+  for (let i = 0; i < 40 && bob.inbox.events.filter((e) => e.name === 'ContainerState').length === before; i++) await new Promise((r) => setTimeout(r, 25));
+  const states = bob.inbox.events.filter((e) => e.name === 'ContainerState');
+  assert.equal(states.length, before + 1, 'the opener of a player-placed chest with no row was left without a state');
+  assert.equal(((states.at(-1)!.value as { items: unknown[] }).items).length, 0, 'the claim seeded a player-placed chest');
+  assert.deepEqual(doc.containers['n:901']?.items, [], 'the row is not empty');
 });
 
 test('containerSeedFallback = false: no answer leaves the container unseeded', async (t) => {

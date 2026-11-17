@@ -4413,6 +4413,17 @@ export class WorldState {
       // cell it held, s175): the waiters get that row as it is, nothing of theirs becomes it.
       // Left parked they never got a state at all.
       for (const w of waiters) await this.containerOpen(w.player, w.body, 'answered');
+    } else if (waiters.length && (await this.cells.get(cellKey)).placed[refKey]?.byAccount !== undefined) {
+      // OT3-711: a PLAYER-PLACED container in a cell the peer holds, opened before any row exists.
+      // The peer cannot resolve it (a dynamic record only its placer has: OT3-592), so it never
+      // answers, and its placer's claim may not seed it (OT3-585). It starts EMPTY: nothing of
+      // anyone's claim becomes it, every later put is conserved against the putter's pack. Left
+      // parked, the chest never answered an open at all (s431 on 177300fd).
+      const doc = await this.cells.get(cellKey);
+      doc.containers[refKey] = { items: [], stateSeq: 1, origin: [] };
+      this.cells.markDirty(cellKey);
+      log('info', 'world.container_seeded_empty', { cellKey, key: refKey, why: 'player_placed', waiters: waiters.length });
+      for (const w of waiters) await this.containerOpen(w.player, w.body, 'answered');
     }
     for (const o of ask.ops) if (this.online(o.player)) await this.replayParkedOp(o.player, o.body);
   }
