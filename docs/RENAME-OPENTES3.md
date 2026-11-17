@@ -9,6 +9,10 @@ production, in what order, and which test proves the step.
   headers (`part of openmw-web` → `part of opentes3`), docs, page copy, log messages, package
   metadata. It changes no identifier that code, a config, a browser or an operator depends on.
 - **Phase 2** (this plan) is what phase 1 left alone on purpose.
+- **Phase 2 is done for part of it (OT3-713, 2026-11-17)**, each rename with a compatibility alias
+  so the old name keeps working. Section 9 lists what was aliased, how, and when each alias can
+  go. The ticket asked for more than the recommendations below (window.omw and the storage keys
+  were "never" here); section 9 says how those were made safe.
 
 Three constraints shape every decision below:
 
@@ -30,10 +34,10 @@ Three constraints shape every decision below:
 | 1 | GitHub repository `Virtastic/openmw-web` and the 22 lines that link to it | **Rename.** GitHub redirects the old URL. Checklist in section 6. |
 | 2 | Local checkout directory `openmw-web` | **Rename**, on an idle machine, with the checklist in section 6. |
 | 3 | Local and test image tags (`morrowind:test`, `openmw-mp:tier2`, `openmw-simpeer:local`, `openmw-harness-peer:local`, `openmw-builder64:1`) | **Rename by retagging.** Production tags are already `opentes3:prod` / `opentes3-mp:prod`. |
-| 4 | Metric prefix `omwmp_` (about 160 families) and the scrape job `omwmp` | **Rename once, now, or never.** No Prometheus scrapes production yet, so today it is one mechanical commit with no compatibility cost. Once a dashboard keeps history, keep the old prefix for good. |
-| 4a | The engine image's default gateway upstream, `openmw-mp:8080` (`deploy/Caddyfile:144`) | **Rename to `opentes3-mp:8080`.** `openmw-mp` is v1's container name; the live compose overrides it, so the change is free. |
-| 5 | Operator environment variables (12 names, `OMW_ENGINE_PIN` first) | **Optional.** If done: `OPENTES3_*` aliases, both names read, removal gated by the deploy pre-flight. Low value: v2 has one operator. |
-| 6 | Everything a browser stores, the wire protocol, cookies, the `window.omw` bridge, engine env contract, Lua paths, lock and slice names | **Never.** Section 5 gives the reason for each. |
+| 4 | Metric prefix `omwmp_` (about 160 families) and the scrape job `omwmp` | **Done (OT3-713): `opentes3_`, the old names still emitted (9.2).** Was: **Rename once, now, or never.** No Prometheus scrapes production yet, so today it is one mechanical commit with no compatibility cost. Once a dashboard keeps history, keep the old prefix for good. |
+| 4a | The engine image's default gateway upstream, `openmw-mp:8080` (`deploy/Caddyfile:144`) | **Done (OT3-713).** Rename to `opentes3-mp:8080`. `openmw-mp` is v1's container name; the live compose overrides it, so the change is free. |
+| 5 | Operator environment variables (12 names, `OMW_ENGINE_PIN` first) | **Done (OT3-713): `OPENTES3_*`, the old names still read (9.1).** Was: **Optional.** If done: `OPENTES3_*` aliases, both names read, removal gated by the deploy pre-flight. Low value: v2 has one operator. |
+| 6 | Everything a browser stores, the wire protocol, cookies, the `window.omw` bridge, engine env contract, Lua paths, lock and slice names | **Never**, section 5 gives the reason for each. **Except (OT3-713):** the localStorage/sessionStorage keys are renamed behind a two-way alias (9.3), and `window.opentes3` is added beside `window.omw` (9.4). |
 
 The short prefix `omw` stays for good. It is also upstream OpenMW's own abbreviation (36 of the
 100 `OMW_*` tokens in the tree are engine-side: `OMW_REVERSE_Z`, `OMW_ADD_EXE`, shader include
@@ -772,3 +776,121 @@ git grep -I -o -h -E "['\"]/?omw[A-Za-z0-9_:./-]*['\"]" -- play server/web | sor
 for p in 'morrowind:test' 'openmw-mp:tier2' 'openmw-simpeer' 'openmw-harness-peer' 'openmw-builder64:1'; do
   echo "$p: $(git grep -I -e "$p" | wc -l) / $(git grep -I -l -e "$p" | wc -l)"; done
 ```
+
+## 9. What was aliased (OT3-713), and when each alias can go
+
+Commits on `OpenTES3` (branch `ot3-fan15-rename`), all `CL (OT3-713)`: env (9.1), metrics (9.2),
+storage and bridge (9.3, 9.4), Caddyfile default and backup name (9.5). Every alias has a test
+that the OLD name still works. None of them needs a change on the VPS: the live compose files,
+the live `OMW_ENGINE_PIN`, players' browsers and the harness keep working as they are.
+
+### 9.1 Operator environment variables: `OMW_<NAME>` → `OPENTES3_<NAME>`
+
+| What | How the old name keeps working |
+|---|---|
+| `ENGINE_PIN`, `CONFIG_PROFILE`, `PHASE_TABLES`, `OIDC_<P>_SECRET`, `SQLITE_CHECK`, `CLIENT` (server) | `server/src/envnames.ts` `envValue`: the new name when non-blank, else the old one; blank is unset for both (compose's `${X:-}`). Used by `config.ts`, `configcheck.ts`, `core/tables.ts`, `net/client-routes.ts`, `persist/sqlite.ts`, `tools/check-config.ts`, `migrate-quest-facts.ts`, `repair-fact-keys.ts` |
+| `DATA`, `CLIENT`, `RUN_AS`, `HEAP_MB`, `PORT`, `BASE_PORT` (entrypoint) | `server/docker-entrypoint.sh`: `${OPENTES3_X:-${OMW_X:-default}}`. The images still bake their defaults under the old names (`ENV OMW_RUN_AS`, `ENV OMW_HEAP_MB`), so an operator's new name always beats a baked default |
+| both set, different values | `checkConfig` finding `env.alias_conflict` (ERROR; the new value wins); an old name in use is `env.alias_old` (INFO). Names only, never values |
+| the deploy smoke | `deploy/lib/smoke-candidate.sh` copies both spellings from the live container |
+
+Tests: `envnames.test.ts`, `entrypoint.test.ts`, `deploy-smoke.test.ts`; and the ~20 server tests
+that set `process.env.OMW_PHASE_TABLES` still pass, through the old name.
+
+Not aliased (one name on purpose): the test-only switches (`OMW_ALLOW_*`, `OMW_NO_PROBATION`,
+`OMW_DEV_BOTS`, `OMW_TRIAGE_DIAG`, `OMWMP_NET_*`; the deploy refuses them by name),
+`OMW_WORLD_ID`, `OPENMW_MP_*`, `OPENMW_HEADLESS`, and the build, harness and dev `OMW_*` (3.1 c to h).
+
+**Removal of the old names**, in this order, each step its own release:
+1. With the maintainer's go-ahead for the host edit: the peer compose line and `.env` key become
+   `OPENTES3_ENGINE_PIN` (the only old name on the live host, 3.1). Check the boot line: no
+   `env.alias_old`, and `[engine] pin … pinned to <hash>`.
+2. The repo's own setters move: `ci/jenkins/run-harness.sh`, `wasm-build/mp-harness.mjs`,
+   `server/bots/*` (soak, `run-playtest-soak.sh`), the tests and the 18 scenarios that set
+   `OMW_PHASE_TABLES`, `deploy/build-prod.sh` (host mode), the docs.
+3. `deploy/lib/preflight-host.sh` fails when the host's effective compose config still sets an old
+   name. Ship that.
+4. No earlier than two releases after step 1: delete `LEGACY_ENV_PREFIX` reads and the inner
+   `${OMW_X:-…}` fallbacks, move the Dockerfile `ENV` lines to the new names **in the same
+   commit** (and `smoke-candidate.sh`'s `OMW_RUN_AS` chown line), drop the old names from the
+   smoke allowlist. A date alone must not gate this (4.1: an unread pin unpins the engine
+   silently).
+
+### 9.2 Metrics: `omwmp_*` → `opentes3_*`
+
+The registry (`server/src/metrics.ts`, 166 names) is `opentes3_*` (`METRIC_PREFIX`).
+`renderMetrics()` appends every family again under `omwmp_` (`LEGACY_METRIC_PREFIX`), HELP, TYPE and
+samples identical, as one block after the new names. So the alert and ticket rules in
+`deploy/monitoring`, the soak/measure/isolation/census tools, the scenarios that read `/metrics`,
+and saved captures keep working unchanged. The gateway's folded `/metrics` carries both. The admin
+dashboard summary reads the new names only. The scrape job name `omwmp` is unchanged (nothing is
+deployed). Tests: `metrics.test.ts` (every sample has its old twin), `gatewaymetrics`,
+`capacitymetrics`, `econstats`.
+
+**Removal of the old names** (stop the legacy block): after `deploy/monitoring/*.yml` and their
+rule tests, `server/bots/*` (accepting both prefixes for old captures), `server/tools/census-export.mjs`,
+the scenarios (s42, s93, s207, s212, s213, s216, s390, s431), the server tests and the operator
+docs read `opentes3_*`. If a production Prometheus has started scraping by then, also wait one
+retention period with the alerts on the new names. The cost of keeping it meanwhile is a /metrics
+body twice the size.
+
+### 9.3 Browser storage keys (localStorage, sessionStorage)
+
+| Old | New |
+|---|---|
+| `omwmp:<x>` (resume, returning, bootfrag, switchAt, chatlog, stateRetry, prov, invite) | `opentes3:<x>` |
+| `omwmp_<x>` (admin_token, wizard, setup_key, checklist_hidden, mods_seen) | `opentes3_<x>` |
+| `omw.<x>` (`omw.sp.*`, renderer, touch, reviveMode, plates, chatHidden, hud*, chooser.*, gpuLost) | `opentes3.<x>` |
+| `omw-<x>` (mp-session, mp-tour*, mp-intro*, mem-retries, net-retry, layer-redirects, sso-rescues, badcontent-reloaded) | `opentes3-<x>` |
+| `omw_ss`, `omw_warm` | `opentes3_ss`, `opentes3_warm` |
+
+The pages' code uses the new names. `play/storagealias.js` (and its identical copy
+`server/web/storagealias.js`), the first script of every page that touches storage, wraps
+`Storage.prototype` for a key in either spelling: **read** the new key, else the old one;
+**write** the new key and mirror the old one; **delete** both. So a returning player keeps the
+launcher sign-in, the single-player safe-mode record, save profiles and every preference; a tab of
+the previous build, a rollback to `:prev`, the engine (`openmw.wasm` still reads and writes
+`'omwmp:resume'`) and the scenarios that read `omw-mp-session`, `omwmp:bootfrag`, `omwmp:invite`
+(s170, s176) or seed `omwmp_admin_token` (s93) all see the same values. Nothing is moved in bulk and
+nothing old is deleted on load. Tests: `storagealias.test.ts`, `spscrub.test.ts` (old keys are
+scrubbed too).
+
+**Not renamed, and still never:** IndexedDB (`/omwsp/*` single-player saves, `omw-launcher`), OPFS
+`omw-sp-mods`, Web Locks `omw-sp-running-*`, cookies `omwmp_oauth`, `omw_mw` (4.4: moving them
+moves saves and mods; no alias makes that safe).
+
+**Removal**, two separate steps:
+1. Stop mirroring writes to the old keys (keep reading them, keep deleting both) once (a) the
+   engine's `setResumeToken`/`getResumeToken` (`openmw/apps/openmw/mwmp/luabindings.cpp`) use
+   `'opentes3:resume'` (an engine rebake), and (b) one release has shipped since the rename's
+   release, so a rollback to `:prev` lands on a page that has the alias.
+2. Stop reading the old keys: not recommended. It costs one extra `getItem` on a miss, and a player
+   who comes back after months would otherwise lose their saved choices and their single-player
+   safe-mode record. If it is ever done, wait at least six months after step 1.
+
+### 9.4 The page bridge: `window.opentes3`
+
+`window.opentes3` is an accessor onto `window.omw` (`play/index.html`, first script), so it is the
+same object whatever `window.omw` is. `window.omw` is unchanged and stays: the engine's EM_ASM
+writes `w.omw.state`, 2,281 scenario lines read it, and 4.3 still holds for `__omw*`, `Omw*`,
+`omw_*` exports and `omw-*` DOM ids. New page code may use either name. Test:
+`bridgealias.test.ts`. **Removal:** the alias costs nothing; `window.omw` is not planned to go.
+
+### 9.5 Renamed with no alias needed
+
+- `deploy/Caddyfile` fallback upstream `openmw-mp:8080` → `opentes3-mp:8080` (4.1a; the live
+  compose and `docker-compose.yml` set `MP_UPSTREAM`). Test: `update-wiring.test.ts`.
+- Backup download `openmw-web-backup-<date>.tar.gz` → `opentes3-backup-<date>.tar.gz`. Test:
+  `backupname.test.ts`. (The TOTP issuer was already `OpenTES3`.)
+
+### 9.6 Left open
+
+- **GitHub repository** `Virtastic/openmw-web` → `Virtastic/OpenTES3`: the maintainer's call
+  (section 6). GitHub redirects the old URL.
+- **Local image tags** (4.8, `morrowind:test` → `opentes3:test`, …): needs `docker tag` on the
+  laptop between sweeps and the defaults in `ci/jenkins/run-harness.sh` and `CLAUDE.md` changed in
+  the same step. Production tags are already `opentes3:prod` / `opentes3-mp:prod`; nothing on the
+  VPS is renamed.
+- Proof on a bake: an engine image rebuild (the runtime stage: `index.html`, `launcher.html`,
+  `mods.html`, `storagealias.js`, the Caddyfile; no C++ or Lua change) and a peer rebuild (server,
+  dashboard pages), then a sweep in which s170, s176, s93, s80 and the `/metrics` scenarios pass
+  unchanged.

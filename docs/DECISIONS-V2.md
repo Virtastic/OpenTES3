@@ -588,3 +588,26 @@ OT3-278 plausibility check). The engine's 1-based rank must be at least the cont
 expelled member keeps what they stored and can take it back, but cannot add to it. Client Lua words
 the `members` refusal, so it needs an engine rebake (a client without it says "That would not go
 in."). The peer rebuild regenerates the tables. s770 proves it in the Ald-ruhn barracks.
+## OT3-713 Functional names move to OpenTES3 behind aliases; saves and the wire keep theirs (2026-11-17, delegated)
+
+**Decision.** The operator environment variables, the metric prefix and the localStorage /
+sessionStorage keys are renamed to OpenTES3 names, and every old name keeps working: the server
+and the entrypoint read `OPENTES3_<NAME>` and then `OMW_<NAME>`; `/metrics` carries every family as
+`opentes3_*` and again as `omwmp_*`; the pages use `opentes3*` storage keys and
+`play/storagealias.js` reads the old key on a miss, mirrors each write to it and deletes both. The
+page bridge gets `window.opentes3` as an accessor beside `window.omw`, which stays. IndexedDB
+(`/omwsp/*` saves), OPFS (`omw-sp-mods`), Web Locks, cookies, the WebSocket subprotocol, the internal
+headers, the test-only switches and the engine contract (`OPENMW_MP_*`) keep their names.
+
+**Why.** The ticket asks for each functional identifier under the new name with an alias, and for
+nothing to break for live players or the live compose files. RENAME-OPENTES3.md had put the storage
+keys and `window.omw` on the "never" list because a missed migration loses data on the player's
+machine. A two-way alias on `Storage` avoids that: nothing is moved, nothing old is deleted, and
+whichever spelling a reader uses (the page, the engine's `omwmp:resume`, a harness scenario, a tab of
+the previous build) gets the same value. Saves, mods and cookies cannot be aliased that way (an
+IndexedDB mount path is inside every row and in `openmw.cfg`), so they stay.
+
+**Implies.** The removal of each alias has its own conditions, written in RENAME-OPENTES3.md
+section 9: the env names after a host edit, a pre-flight check and two releases; the `omwmp_`
+metrics after the rules, tools and scenarios move; the storage mirror after the engine writes
+`opentes3:resume` and one release has passed; the storage read fallback is best kept.
