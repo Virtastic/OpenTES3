@@ -59,9 +59,18 @@ export default async function run(ctx) {
   ctx.log(`start: level ${level0}, endurance ${end0}, peer bars ${bars0.c}/${bars0.b}`);
 
   // --- 1. the rest.
+  // OT3-757: Tribunal's dbattackScript rolls a Dark Brotherhood ambush on every rest (GetPCSleep,
+  // Random 100, any level): WakeUpPC in the first hour, 0 hours slept, nothing filed (sweep of
+  // ee5bc661, FLAKY). Its own exit is TR_dbAttack >= 50; this scenario is about the level-up.
+  await a.cmd('quest:tr_dbattack:50');
+  await a.waitFor(`Object.entries(JSON.parse(window.omw.state.journalEngine||"{}")).some(([k,v])=>k.toLowerCase()==="tr_dbattack"&&v>=50)`,
+    STEP, 'TR_DBAttack reads 50 (the ambush script stands down)');
+  await a.eval('window.omw.state.slept = ""; 1');
   await a.cmd(`sleep:${HOURS}`);
   await a.waitFor('String(window.omw.state.slept||"") !== ""', STEP, 'the engine answered the sleep');
-  assert.notEqual(await a.eval('window.omw.state.slept'), '-1', 'mp.restHours is not bound on this engine');
+  const slept = String(await a.eval('window.omw.state.slept'));
+  assert.notEqual(slept, '-1', 'mp.restHours is not bound on this engine');
+  assert.equal(slept, String(HOURS), `A slept ${slept} of ${HOURS} h: something woke A (WakeUpPC) or A died`);
   // The rest is PERSONAL (OT3-108): the server files it as A's own offset (m7.ts personalRest ->
   // time.personal). Under the default [rules] restSky = "shared" (053a05f4, OT3-278) only WHOLE
   // DAYS of it reach A's clock, so after 8 h the engine clock is back on the shared sky by design:
@@ -75,7 +84,7 @@ export default async function run(ctx) {
   }
   const t1 = await timeOf(a);
   ctx.log(`the rest: time.personal offset ${total} h; A's engine clock ${t0.abs} -> ${t1.abs}`);
-  assert.ok(total >= HOURS - 0.5, `the server did not file A's ${HOURS} h rest as A's personal offset (time.personal total ${total})`);
+  assert.ok(total >= HOURS - 0.5, `the server did not file A's ${HOURS} h rest as A's personal offset (${Number.isNaN(total) ? 'no time.personal line for A' : `time.personal total ${total}`})`);
   await ctx.sleep(3_000);
 
   // --- 2. the level-up the dialog's OK makes.
