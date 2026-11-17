@@ -30,7 +30,8 @@ export default async function run(ctx) {
   const ring = Number(await a.eval('document.querySelector("#omw-dn-bleed .num").textContent'));
   assert.ok(ring <= Math.ceil(s1 / 1000) - 2, `the bleed ring runs down (${s1} ms -> ${ring} s shown)`);
   await a.waitFor('(function(){var d=JSON.parse(window.omw.state.downed||"{}");return d.on&&!d.self;})()', 45_000, 'the overlay clears at the bleed-out');
-  ctx.log(`bled out after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  const bledOutAt = Date.now(); // the server ended the down before the overlay cleared
+  ctx.log(`bled out after ${((bledOutAt - t0) / 1000).toFixed(1)} s`);
   assert.ok(/downed\.end.*bleedout/.test(ctx.serverLogTail(1e9)), 'the server logged the bleed-out');
   await a.waitFor(`(function(){var p=JSON.parse(window.omw.state.pose||"null");return !!p&&Math.hypot(p.x-(${RESPAWN.x}),p.y-(${RESPAWN.y}))<256;})()`, 20_000, 'the usual respawn followed');
   await a.waitFor('Number(window.omw.state.hp||"0") > 0', 8_000, 'alive after the respawn');
@@ -41,6 +42,13 @@ export default async function run(ctx) {
   const pa = JSON.parse(await a.eval('window.omw.state.pose||"null"'));
   await b.cmd(`snapto:${Math.round(pa.x + 300)},${Math.round(pa.y)},${Math.round(pa.z + 8)}`);
   await ctx.sleep(3_000);
+  // A DEATH WITHIN RESEND_GUARD_MS (10 s) OF THE BLEED-OUT IS TAKEN FOR THE CLIENT'S 5 s RESEND
+  // of the old one (core/downed.ts onDeath 'again'): a plain respawn, never a down. On the GPU
+  // sweep (177300fd) the respawn, B's snap and the duel took only 5 s, so B's blow landed inside
+  // the guard: player.death, pvp.duel_won, respawn.sent and no downed.down, twice. Sweep 4, at a
+  // few fps, was past it by then. Wait the guard out (plus a margin).
+  const guardLeft = bledOutAt + 11_000 - Date.now();
+  if (guardLeft > 0) await ctx.sleep(guardLeft);
   await downA(ctx, p);
   const t1 = Date.now();
   await a.keyHold(G, 2_400);
