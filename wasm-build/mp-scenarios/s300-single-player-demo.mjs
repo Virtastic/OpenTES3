@@ -35,6 +35,12 @@ async function pressUntilRunning(c, ctx, key, what) {
   if (!(await c.eval(running))) throw new Error(`timeout (${STEP}ms) waiting for: engine running (${what})`);
 }
 
+// The page's own storage lines (#log: [sp], [idbfs], [syncfs], [cfg]), for a failure message.
+async function storageLines(c) {
+  const log = String(await c.eval("(document.getElementById('log')||{}).innerText||''").catch(() => ''));
+  return JSON.stringify(log.split('\n').filter((l) => /\[(sp|idbfs|idbfs load err|idbfs setup err|syncfs|cfg)\b/.test(l)).slice(-12));
+}
+
 export default async function run(ctx) {
   const c = await ctx.launchClient('sp-demo', '', { rawPath: '/', noAuto: true, noJoin: true });
   // 1. The chooser renders before any sign-in, Morrowind leads to the source step.
@@ -64,6 +70,24 @@ export default async function run(ctx) {
   await c.waitFor(`${countSaves} > 0`, STEP, 'the quicksave is written');
   await c.eval("new Promise(function(r){ window.__omwSync(); setTimeout(function(){ r('synced'); }, 2000); })");
   ctx.log(`  saves before=${before} after=${await c.eval(countSaves)}`);
+  // OT3-753: the reload is only a test of the store once the save IS in the store. A fixed 2 s
+  // after one sync was the whole wait, and on ee5bc661 (both tries) the reloaded page found no
+  // save with nothing to say whether it never reached IndexedDB or was not read back. The
+  // database is read directly (spsaves.js listSaves, no engine, no mount), syncing again while
+  // it is not there; a save that never lands fails HERE, naming the sync state and the page's
+  // own storage lines.
+  const inDb = "(async function(){ try { return (await OmwSpSaves.listSaves('demo')).length; } catch (e) { return -1; } })()";
+  let dbSaves = 0;
+  for (const by = Date.now() + STEP; Date.now() < by;) {
+    dbSaves = Number(await c.evalAsync(inDb));
+    if (dbSaves > 0) break;
+    await c.eval("window.__omwSync(); 1");
+    await ctx.sleep(2_000);
+  }
+  if (!(dbSaves > 0)) {
+    throw new Error(`the quicksave never reached IndexedDB /omwsp/demo (listSaves ${dbSaves}, syncing=${await c.eval('String(window.__omwSyncing)')}): ${await storageLines(c)}`);
+  }
+  ctx.log(`  saves in IndexedDB before the reload: ${dbSaves}`);
 
   // 4. Reload: the save is still there (IDBFS), and F9 at the title menu loads it without a
   //    refusal box. At the menu there is no current character, and the browser build's F9 loads
@@ -71,7 +95,13 @@ export default async function run(ctx) {
   //    The game running again IS the load landing.
   await c.reload();
   await c.waitFor('window.__omwBoot && window.__omwBoot.firstFrame !== undefined', bootTimeoutMs, 'first frame after reload');
-  await c.waitFor(`${countSaves} > 0`, STEP, 'the save survived the reload');
+  try {
+    await c.waitFor(`${countSaves} > 0`, STEP, 'the save survived the reload');
+  } catch (e) {
+    // In the store but not in the mounted FS: the mount or its load is what lost it.
+    const after = Number(await c.evalAsync(inDb).catch(() => -2));
+    throw new Error(`${e.message} (IndexedDB /omwsp/demo holds ${after} save(s); page: ${await storageLines(c)})`);
+  }
   await pressUntilRunning(c, ctx, F9, 'F9 quickload from the title menu');
   await ctx.sleep(10_000);
   const log = String(await c.eval("(document.getElementById('log')||{}).innerText||''"));
