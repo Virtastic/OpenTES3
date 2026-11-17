@@ -87,3 +87,34 @@ test('enforce: a witness the NPC attacked gets no tally when the killer\'s blows
   assert.equal(tallies(s.killer), 1);
   assert.equal(tallies(s.watcher), 0, 'attacked, never landed a blow: a bystander');
 });
+
+// OT3-672: under enforce a bystander's engine must not read the death's OnDeath at all (its
+// journal entry, item, topic and message stayed local until relog). The relay marks the
+// bystander's ActorDeath `mute` (actors.lua MP_ActorDeath mutes instead of lifting); the owner's
+// is unmarked. Observe and a death no human fought mute nobody.
+const deathsOf = (c: TestClient) => c.inbox.events.filter((e) => e.name === 'ActorDeath').map((e) => e.value as { mute?: boolean });
+test('OT3-672 enforce: the bystander\'s ActorDeath carries mute, the killer\'s does not', async (t) => {
+  const s = await scene(t, 'enforce');
+  await fight(s);
+  assert.equal(deathsOf(s.killer).length, 1);
+  assert.equal(deathsOf(s.killer)[0]!.mute, undefined, 'the killer\'s engine runs OnDeath');
+  assert.equal(deathsOf(s.watcher).length, 1);
+  assert.equal(deathsOf(s.watcher)[0]!.mute, true, 'the bystander\'s engine reads OnDeath 0');
+  assert.equal(deathsOf(s.far).length, 0);
+});
+
+test('OT3-672 observe: nobody is muted', async (t) => {
+  const s = await scene(t, 'observe');
+  await fight(s);
+  assert.equal(deathsOf(s.watcher).length, 1);
+  assert.equal(deathsOf(s.watcher)[0]!.mute, undefined);
+});
+
+test('OT3-672 enforce: a death no human fought (a guard, a fall) is every witness\'s: nobody muted', async (t) => {
+  const s = await scene(t, 'enforce');
+  s.peer.sendEvent('ActorDeath', { cellKey: '0,0', epoch: s.epoch, ref: REF, killerPlayerId: s.peer.playerId, deathNo: 1, killedRecordId: 'smuggler' });
+  s.peer.sendEvent('ChatSend', { text: 'fence', channel: 'global' });
+  for (const c of [s.killer, s.watcher]) await c.waitEvent('ChatMessage', (v) => (v as { text?: string }).text === 'fence');
+  assert.equal(deathsOf(s.killer)[0]!.mute, undefined);
+  assert.equal(deathsOf(s.watcher)[0]!.mute, undefined);
+});

@@ -445,12 +445,53 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
             end
         end
 
+        local dead = types.Actor.isDead(obj)
+        -- OT3-672: THE DEATH EDGE GOES BEFORE THE BARS. puppet.lua MP_Stats kills a puppet on hp 0, and
+        -- with killEffectCheck = "enforce" a bystander's ActorDeath carries `mute` (OnDeath reads 0
+        -- there). Sent after the stats, a bystander's engine could play the death from the bars and
+        -- let a script read OnDeath a frame before the mute landed.
+        -- Death edge -> ActorDeath (killedRecordId is the tally key the server counts on).
+        if dead and not tracked.dead then
+            tracked.dead = true
+            tracked.deathNo = (tracked.deathNo or 0) + 1
+            -- OT3-10: only a Respawn-flagged record may come back; the server keeps the rest dead.
+            local okR, respawns = pcall(function() return obj.type.record(obj).isRespawning end)
+            -- OT3-664: a runtime actor a levelled list rolled (not a summon, not a script's
+            -- PlaceAt): the server paces its respawn and asks for a reroll (MP_ActorReroll).
+            local lev = nil
+            if not obj.contentFile and mp.isLevelledSpawn then
+                local okL, isLev = pcall(mp.isLevelledSpawn, obj)
+                lev = (okL and isLev == true) or nil
+            end
+            mp.sendEvent('ActorDeath', {
+                cellKey = cellKey,
+                epoch = epoch,
+                ref = actorAddr(obj) and actorAddr(obj).ref or nil,
+                net = actorAddr(obj) and actorAddr(obj).net or nil,
+                killerPlayerId = deps.ownIdFn(), -- holder attribution; nil-safe on the server
+                deathNo = tracked.deathNo,
+                killedRecordId = obj.recordId,
+                respawns = (okR and respawns == true) or nil,
+                lev = lev,
+                -- Kill credit: every player whose hand landed a blow in the last 30 s.
+                hitters = (function() local h = actors.hittersOf(obj) return #h > 0 and h or nil end)(),
+            })
+            actors.forgetHits(obj)
+            if deps.corpseFn then pcall(deps.corpseFn, obj) end -- #297: our copy is the loot
+        elseif not dead then
+            -- Revive edge (#293): a scripted Resurrect on the holder stands the actor up
+            -- everywhere, and the server forgets the death so a cell entry stops re-killing it.
+            if tracked.dead then
+                mp.sendEvent('ActorRevive', withAddr({ cellKey = cellKey, epoch = epoch }, obj))
+            end
+            tracked.dead = false
+        end
+
         -- Stats diff (0.25 s min): hp/mp/ft change or death.
         -- NOT BEFORE THE RECORD (#431): a restarted peer loads the cell alive, and its first
         -- bars for a recorded corpse (hp 57) reached every puppet a round trip before the
         -- ResyncRequest above brought the death back and killed the body (s157 in #105).
         -- Poses are harmless (a dead puppet ignores them); the bars wait for the record.
-        local dead = types.Actor.isDead(obj)
         if cell.recorded and (not tracked.nextStats or now >= tracked.nextStats) then
             local dyn = dynSnapshot(obj)
             local fp = dyn.hp.c .. '/' .. dyn.mp.c .. '/' .. dyn.ft.c
@@ -533,42 +574,6 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
             end
         end
 
-        -- Death edge -> ActorDeath (killedRecordId is the tally key the server counts on).
-        if dead and not tracked.dead then
-            tracked.dead = true
-            tracked.deathNo = (tracked.deathNo or 0) + 1
-            -- OT3-10: only a Respawn-flagged record may come back; the server keeps the rest dead.
-            local okR, respawns = pcall(function() return obj.type.record(obj).isRespawning end)
-            -- OT3-664: a runtime actor a levelled list rolled (not a summon, not a script's
-            -- PlaceAt): the server paces its respawn and asks for a reroll (MP_ActorReroll).
-            local lev = nil
-            if not obj.contentFile and mp.isLevelledSpawn then
-                local okL, isLev = pcall(mp.isLevelledSpawn, obj)
-                lev = (okL and isLev == true) or nil
-            end
-            mp.sendEvent('ActorDeath', {
-                cellKey = cellKey,
-                epoch = epoch,
-                ref = actorAddr(obj) and actorAddr(obj).ref or nil,
-                net = actorAddr(obj) and actorAddr(obj).net or nil,
-                killerPlayerId = deps.ownIdFn(), -- holder attribution; nil-safe on the server
-                deathNo = tracked.deathNo,
-                killedRecordId = obj.recordId,
-                respawns = (okR and respawns == true) or nil,
-                lev = lev,
-                -- Kill credit: every player whose hand landed a blow in the last 30 s.
-                hitters = (function() local h = actors.hittersOf(obj) return #h > 0 and h or nil end)(),
-            })
-            actors.forgetHits(obj)
-            if deps.corpseFn then pcall(deps.corpseFn, obj) end -- #297: our copy is the loot
-        elseif not dead then
-            -- Revive edge (#293): a scripted Resurrect on the holder stands the actor up
-            -- everywhere, and the server forgets the death so a cell entry stops re-killing it.
-            if tracked.dead then
-                mp.sendEvent('ActorRevive', withAddr({ cellKey = cellKey, epoch = epoch }, obj))
-            end
-            tracked.dead = false
-        end
     end
 
     -- ACTORS THAT LEFT THIS CELL. Everything above describes actors we can still see; this
@@ -1916,9 +1921,19 @@ end
 actors.handlers.MP_ActorDeath = function(data)
     local obj = actorOf(data)
     -- OT3-616: shown live: this engine is a witness (a mute left by an older record is lifted).
+    -- OT3-672: unless the server marks it `mute` ([sharing] killEffectCheck = "enforce", this
+    -- character is a bystander of that death, killeffects.deathOwners): then OnDeath reads 0 here,
+    -- so the dead actor's script never writes its journal entry, item, topic or message on a
+    -- bystander's engine. The mute goes on BEFORE the puppet is killed below (the peer sends the
+    -- death edge before the bars that would kill it too).
     if obj then
-        sawDie[refKeyOf(obj)] = true
-        if mp.muteOnDeath then pcall(mp.muteOnDeath, obj, false) end
+        if data.mute == true then
+            sawDie[refKeyOf(obj)] = nil
+            if mp.muteOnDeath then pcall(mp.muteOnDeath, obj, true) end
+        else
+            sawDie[refKeyOf(obj)] = true
+            if mp.muteOnDeath then pcall(mp.muteOnDeath, obj, false) end
+        end
     end
     if obj and puppetActors[refKeyOf(obj)] then
         pcall(function() obj:sendEvent('MP_Kill', {}) end)

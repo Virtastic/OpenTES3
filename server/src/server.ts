@@ -1405,6 +1405,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const { owners, bystanders } = killEffects.deathOwners(kill, seen);
     quests.sendOnDeath(ck, ref, owners.map((p) => p.id), bystanders.map((p) => p.name));
   };
+  // OT3-672: under enforce a bystander's engine never reads the death's OnDeath (ActorDeath `mute`).
+  world.deathBystanders = (kill, viewers) => {
+    if (config.sharing.killEffectCheck !== 'enforce') return undefined;
+    return new Set(killEffects.deathOwners(kill, viewers).bystanders.map((p) => p.id));
+  };
   world.personalDisposition = (player, ref, cellKey, d, m) => quests.notePersonalDisposition(player, ref, cellKey, d, m);
   world.conversationStart = (refKey, playerId) => quests.conversationStart(refKey, playerId); // OT3-446
   quests.sharedDispositionOf = (refKey) => world.sharedDispositionOf(refKey); // OT3-278

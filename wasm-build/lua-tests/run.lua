@@ -12213,6 +12213,21 @@ do
     -- The key refKeyOf gives the body (the puppet table's), as noteCellDeaths passes it.
     actorsD._killRecorded1(seen, 'o:0x1043122')
     check('a death shown live is never muted by the record that repeats it (the witness keeps OnDeath)', mutes(seen, true) == 0)
+    -- OT3-672: killEffectCheck = "enforce": the server marks a bystander's ActorDeath `mute`. The
+    -- mute goes on before the puppet is killed, and the record that repeats it later mutes again
+    -- (a bystander is no witness).
+    local by = body('0x1043124')
+    muted, kills = {}, {}
+    local okB = pcall(actorsD.handlers.MP_ActorDeath, { ref = by, cellKey = '0,0', mute = true })
+    check('OT3-672: a death marked mute mutes OnDeath on the bystander\'s body, and lifts nothing',
+      okB and mutes(by, true) == 1 and mutes(by, false) == 0, tostring(#muted))
+    actorsD._killRecorded1(by, 'o:0x1043124')
+    check('...and the record repeating it mutes it again (the bystander is not a witness)', mutes(by, true) == 2)
+    local ac672 = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+    local bc = ac672:match('local function broadcastCell%(.-\nend\n') or ''
+    local iDeath, iStats = bc:find("mp.sendEvent('ActorDeath'", 1, true), bc:find("mp.sendEvent('ActorStatsDynamic'", 1, true)
+    check('...and the holder sends the death edge before the bars that would kill the puppet a frame early',
+      iDeath ~= nil and iStats ~= nil and iDeath < iStats, tostring(iDeath) .. ' / ' .. tostring(iStats))
     -- Resurrected, then recorded dead again while we were away: a death we were not shown.
     envD.mp.resurrect = function() end
     pcall(actorsD.handlers.MP_ActorRevive, { ref = seen, cellKey = '0,0' })

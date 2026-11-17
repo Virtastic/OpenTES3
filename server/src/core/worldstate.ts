@@ -1062,6 +1062,12 @@ export class WorldState {
    *  Called BEFORE onKill: onKill forgets the actor's recent fights (killeffects noteKill). */
   onDeathCredit?: (cellKey: string, ref: Record<string, JsLike>, witnesses: number[],
     kill: { recordId: string; cellKey: string; killerId?: number; refKey?: string; foe?: number; hitters?: number[] }) => void;
+  /** OT3-672: [sharing] killEffectCheck = "enforce" only: the player ids among `viewers` that are
+   *  bystanders of this death (killeffects.deathOwners). Their ActorDeath carries `mute`, so their
+   *  engine's OnDeath reads 0 and the dead actor's script runs its consequences on the owners'
+   *  engines only. Undefined (unset, observe, off) = nobody is muted. */
+  deathBystanders?: (kill: { recordId: string; cellKey: string; killerId?: number; refKey?: string; foe?: number; hitters?: number[] },
+    viewers: Player[]) => Set<number> | undefined;
   /** OT3-270: a unique content actor died in the shared world; `witnesses` = the credited humans. */
   onSharedUniqueDeath?: (cellKey: string, refKey: string, witnesses: number[], recordId?: string) => void;
   /** OT3-278: a character took a quest item from a container or corpse (it never depletes). */
@@ -3082,7 +3088,10 @@ export class WorldState {
     if (!phased) this.noteKillers(cellKey, ref.key, [...(hitters ?? []), foe]); // OT3-641: no respawn on top of them
     this.combatOf.delete(ref.key);
     delete doc.follows?.[ref.key];
-    if (!phased) this.relayActor(cellKey, player.id, 'ActorDeath', lToJs(body) as Record<string, JsLike>, ref.key);
+    if (!phased) {
+      const out = lToJs(body) as Record<string, JsLike>;
+      this.relayActor(cellKey, player.id, 'ActorDeath', out, ref.key, cellKey, this.deathMuteAlt(cellKey, ref.key, body, out, foe, hitters));
+    }
     // Shared kill tally. Counted for EVERY death that names a record, not only
     // player-attributed ones: vanilla `GetDeadCount` counts deaths of a record regardless
     // of cause, and quest gates depend on that. An NPC finished off by a guard, a trap, a
@@ -3145,6 +3154,25 @@ export class WorldState {
       if (storied) this.onSharedUniqueDeath?.(cellKey, ref.key, witnesses, killedRecordId); // OT3-270: phase-relevant / story only
       log('info', 'world.kill', { refId: killedRecordId, count, by: killer !== undefined ? player.name : 'unattributed' });
     }
+  }
+
+  /** OT3-672: the relay's per-recipient body for a death's bystanders under killEffectCheck =
+   *  "enforce": the same ActorDeath with `mute` (actors.lua MP_ActorDeath mutes OnDeath instead of
+   *  lifting it). Undefined when nobody is muted. */
+  private deathMuteAlt(cellKey: string, refKey: string, body: LTable, out: Record<string, JsLike>, foe: number | undefined,
+    hitters: number[] | undefined): { body: JsLike; to: (p: Player) => boolean } | undefined {
+    if (!this.deathBystanders) return undefined;
+    const recordId = str(body.get('killedRecordId'), MAX_RECORD_ID)?.toLowerCase();
+    if (!recordId) return undefined;
+    const killer = finite(body.get('killerPlayerId'));
+    const viewers: Player[] = [];
+    for (const p of this.roster.inWorld()) if (p.system !== true && this.hears(p, cellKey)) viewers.push(p);
+    if (viewers.length === 0) return undefined;
+    const mute = this.deathBystanders({ recordId, cellKey, refKey, ...(killer !== undefined ? { killerId: killer } : {}),
+      ...(foe !== undefined ? { foe } : {}), ...(hitters ? { hitters } : {}) }, viewers);
+    if (!mute || mute.size === 0) return undefined;
+    log('info', 'world.death_muted', { cellKey, refKey, refId: recordId, muted: mute.size });
+    return { body: { ...out, mute: true }, to: (p) => mute.has(p.id) };
   }
 
   // ActorMoveBatch (binary 0x0200): validate holder+epoch, relay the raw payload
