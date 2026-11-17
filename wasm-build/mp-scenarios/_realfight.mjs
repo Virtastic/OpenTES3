@@ -147,9 +147,21 @@ export async function swingUntil(ctx, c, getTarget, done, { reach = 110, closeIn
     if (await done()) return { done: true, swings, snaps };
     // A DEAD SWINGER SWINGS AT NOTHING: say so and stop (#172 s118: both players died to the mark
     // and its summon, and B went on "swinging" 110 times with its bars frozen).
-    if (Number(String(await c.eval('window.omw.state.selfStats') || '1/1').split('/')[0]) <= 0) {
-      ctx.log(`  the swinger died after ${swings} swing(s)`);
-      return { done: false, swings, snaps, died: true };
+    // ONE ZERO IS NOT A DEATH (sweep 177300fd: s219 and s313 "died after 0 swing(s)" on their
+    // first read and never fought; s219's retry, same build, fought fine, and no player.death was
+    // logged). The peer's bars can read 0 for a moment (a body still being built reports 0/0), so
+    // a death is a zero with a real base that is still zero 2 s later; anything else is logged
+    // and the fight goes on.
+    const barsOf = async () => String(await c.eval('window.omw.state.selfStats') || '1/1').split('/').map(Number);
+    if ((await barsOf())[0] <= 0) {
+      await ctx.sleep(2_000);
+      const [hp, base] = await barsOf();
+      const own = await c.eval('String(window.omw.state.hp||"?")').catch(() => '?');
+      if (hp <= 0 && base > 0) {
+        ctx.log(`  the swinger died after ${swings} swing(s) (peer bars ${hp}/${base}, own hp ${own})`);
+        return { done: false, swings, snaps, died: true };
+      }
+      ctx.log(`  (a zero health read was not a death: peer bars now ${hp}/${base}, own hp ${own})`);
     }
     if (await closeEngineBox(ctx, c)) continue;
     const [t, me] = [await getTarget(), await poseOf(c)];
