@@ -1995,6 +1995,7 @@ handlers.MP_ContainerOpResult = function(data)
             bound = 'That item is bound to its owner and cannot be moved.',
             nostate = 'That container is still opening — try again.',
             guest = 'You are a guest here: look, but leave what belongs to the owner where it is.',
+            members = 'This is the guild store: only its members may keep things here.', -- OT3-716
             hub_copy = 'The town is crowded and this is an overflow copy of it: nothing here can change hands.', -- OT3-503
             locked = 'It is locked.', -- OT3-272: locked in your world by your quest
             absent_in_phase = 'That is not here in the story you are in.', -- OT3-273

@@ -250,6 +250,21 @@ export function ownLocalScriptIds(table: ScriptClassLists | undefined, patterns:
 
 const MOVE_OPS = new Set(['positioncell', 'position', 'setpos', 'setatstart', 'moveworld']);
 
+/** OT3-716: a guild member stash: the owning faction (lower-case id) and the rank a member needs,
+ *  0-based as in the content files (INDX: 0 = the faction's first rank). */
+export interface GuildStash { faction: string; rank: number }
+
+/** OT3-716: may a character with these faction standings store things in this guild stash? A
+ *  member at the content rank or above who is not expelled. The stored rank is the engine's
+ *  (1 = joined, the first rank), so content rank R needs a stored rank of R + 1, the same rule the
+ *  engine applies to a faction-owned item. */
+export function guildStashMember(g: GuildStash | undefined,
+  factions: Readonly<Record<string, { rank: number; expelled?: boolean }>> | undefined): boolean {
+  if (!g) return true;
+  const hit = factions && Object.entries(factions).find(([k]) => k.toLowerCase() === g.faction)?.[1];
+  return !!hit && !hit.expelled && hit.rank >= g.rank + 1;
+}
+
 export class ContentTable {
   readonly questItems: ReadonlySet<string>;
   readonly uniqueActors: ReadonlySet<string>;
@@ -555,16 +570,33 @@ export class ContentTable {
    *  ("<cellKey>|<refKey>" in the world's keys, as the wire names them) are added to it. */
   private rawStashChests: Record<string, Record<string, unknown>> | undefined = undefined;
   private stashChests = new Set<string>();
+  // OT3-716: a guild member stash's row is {id, faction, rank} (a rented room's is the record id).
+  private guildStashes = new Map<string, GuildStash>();
   setStashChests(table: Record<string, Record<string, unknown>>): void {
     this.rawStashChests = table;
     const out = new Set<string>();
+    const guild = new Map<string, GuildStash>();
     for (const [cell, refs] of Object.entries(remapTableKeys(table, this.scanIdxMap) ?? {})) {
       if (!refs || typeof refs !== 'object') continue;
-      for (const r of Object.keys(refs)) out.add(`${cell.toLowerCase()}|${r}`);
+      for (const [r, v] of Object.entries(refs as Record<string, unknown>)) {
+        const k = `${cell.toLowerCase()}|${r}`;
+        out.add(k);
+        const g = v as { faction?: unknown; rank?: unknown } | null;
+        if (g && typeof g === 'object' && typeof g.faction === 'string' && g.faction !== '') {
+          guild.set(k, { faction: g.faction.toLowerCase(), rank: typeof g.rank === 'number' && Number.isInteger(g.rank) && g.rank > 0 ? g.rank : 0 });
+        }
+      }
     }
     this.stashChests = out;
+    this.guildStashes = guild;
   }
   get stashChestCount(): number { return this.stashChests.size; }
+  get guildStashCount(): number { return this.guildStashes.size; }
+  /** OT3-716: the faction (and content rank, 0-based) whose members a guild stash is for;
+   *  undefined for a rented room's stash, the operator's own and any other container. */
+  guildStash(cellKey: string, refKey: string): GuildStash | undefined {
+    return this.guildStashes.get(`${cellKey}|${refKey}`.toLowerCase());
+  }
   isStash(cellKey: string, refKey: string): boolean {
     const k = `${cellKey}|${refKey}`.toLowerCase();
     return this.stashChests.has(k) || this.stashes.has(k);

@@ -497,6 +497,9 @@ export function load(files) {
           else if (cur && k === 'TNAM') cur.trap = zstr(v).toLowerCase() || undefined;
           // OT3-179: the global variable that lets the player use an owned ref (a rented bed).
           else if (cur && k === 'BNAM') cur.glob = zstr(v).toLowerCase() || undefined;
+          // OT3-716: the faction that owns the ref (CNAM) and the rank a member needs (INDX).
+          else if (cur && k === 'CNAM') cur.faction = zstr(v).toLowerCase() || undefined;
+          else if (cur && k === 'INDX' && v.length >= 4) cur.rank = v.readInt32LE(0);
         }
       } else {
         // Any record with a SCRI is an object carrying a local script.
@@ -556,7 +559,8 @@ export function evidenceChests(placed) {
   return out;
 }
 
-/** OT3-179: stash-chests.json -- cellKey -> refKey -> record id of every rented room's stash: for
+/** OT3-179: stash-chests.json -- cellKey -> refKey -> record id of every rented room's stash (and,
+ *  OT3-716, {id, faction, rank} of every guild member stash, guildStashes below): for
  *  each bed a `rent_*` global lets the player use (the ACTI ref's BNAM, set when the publican rents
  *  the room), the nearest container in the same cell within STASH_REACH units of the bed whose
  *  record holds no items, does not refill (Organic/Respawns) and is not locked or keyed. Every
@@ -576,6 +580,42 @@ export function stashChests(placed, kinds, organic, emptyConts) {
       if (d <= STASH_REACH && (!best || d < best.d)) best = { refKey, id: p.id, d };
     }
     if (best) (out[bed.cell] ??= {})[best.refKey] = best.id;
+  }
+  return out;
+}
+
+/** OT3-716: the GUILD MEMBER STASHES -- cellKey -> refKey -> {id, faction, rank}: every container
+ *  in an interior cell that the content files give to a faction (the ref's owner faction, CNAM,
+ *  and the rank a member needs, INDX), whose record holds no items, does not refill, is not
+ *  locked or keyed, and whose id no script names (a script acting on it by id would act on one
+ *  character's copy). Vanilla lets a member at that rank use such a container freely: it is the
+ *  guild's own storage for its members (the Ald-ruhn Fighters' barracks chests, the Balmora Mages'
+ *  and Morag Tong's desks, the Caldera Mages' sacks, Fort Darius's chests, the Great House
+ *  strongholds' closets and drawers). A hall with none (the Temple, the Imperial Cult, the
+ *  Thieves Guild, most Fighters and Mages halls) gets none. docs/DECISIONS-V2.md OT3-716. */
+export function guildStashes(placed, kinds, organic, emptyConts, interiors, scripts) {
+  const cand = new Map();
+  for (const [refKey, p] of placed) {
+    if (!p.faction || !p.cell || !interiors.has(p.cell) || kinds.get(p.id) !== 'CONT') continue;
+    if (!emptyConts.has(p.id) || organic.has(p.id) || contentLocked(p)) continue;
+    cand.set(refKey, p);
+  }
+  const ids = new Set([...cand.values()].map((p) => p.id));
+  const named = new Set();
+  const word = (c) => c !== undefined && /[a-z0-9_]/.test(c);
+  for (const text of scripts.values()) {
+    const low = text.toLowerCase();
+    for (const id of ids) {
+      if (named.has(id)) continue;
+      for (let i = low.indexOf(id); i >= 0; i = low.indexOf(id, i + 1)) {
+        if (!word(low[i - 1]) && !word(low[i + id.length])) { named.add(id); break; }
+      }
+    }
+  }
+  const out = {};
+  for (const [refKey, p] of cand) {
+    if (named.has(p.id)) continue;
+    (out[p.cell] ??= {})[refKey] = { id: p.id, faction: p.faction, rank: Math.max(0, p.rank ?? 0) };
   }
   return out;
 }
@@ -995,6 +1035,11 @@ export function scan(files, opts = {}) {
   report.evidenceChests = Object.values(evidence).reduce((n, c) => n + Object.keys(c).length, 0);
   const stashes = stashChests(db.placed, db.kinds, db.organic, db.emptyConts); // OT3-179
   report.stashChests = Object.values(stashes).reduce((n, c) => n + Object.keys(c).length, 0);
+  // OT3-716: the guild member stashes ride the same table, as {id, faction, rank}; a rented room's
+  // chest (a record id string) wins a ref both rules pick.
+  const guild = guildStashes(db.placed, db.kinds, db.organic, db.emptyConts, db.interiors, db.scripts);
+  report.guildStashes = Object.values(guild).reduce((n, c) => n + Object.keys(c).length, 0);
+  for (const [cell, rows] of Object.entries(guild)) stashes[cell] = { ...rows, ...stashes[cell] };
   // OT3-616: every GLOB's value in the content (lowercased id -> number, the last file's wins): what
   // an engine holds for a global its character never wrote. The server sends a client back to it
   // when it refuses a write of a global the character has no stored value for (core/quests.ts).

@@ -475,7 +475,8 @@ container by the bed).
 **Guild strongboxes: none.** Morrowind has no guild strongbox object. Faction-owned empty
 containers exist in only a handful of halls (three chests in the Ald-ruhn Fighters Guild; NPC
 desks and sacks elsewhere), and the full guild chests hold the guild's supplies, which a stash
-would empty. A guild stash needs a new placed container per hall: a follow-up ticket.
+would empty. A guild stash needs a new placed container per hall: a follow-up ticket. (Settled by
+OT3-716 below: the faction-owned empty containers are the member stashes, and nothing is placed.)
 ## OT3-644 A story actor dies for whoever kills it, in their own world (2026-11-17, delegated)
 
 **Decision.** A player's blow on a protected story actor (content-table `storyActors`: Vivec,
@@ -545,3 +546,45 @@ from the stored, masked copy. The log keeps the newest 2,000 rows per account, a
 cut to 4,096 characters with its full length kept. It is not pruned by age, because an item outlives
 the chat retention. Erasure deletes the account's rows. With an empty word list, only links are
 masked (`chatFilterLinks` defaults to on).
+
+## OT3-716 Guild member stashes are the containers the content gives a faction (2026-11-17, delegated)
+
+**Decision.** A guild member stash is any container in an interior cell that the content files give
+to a faction and that a member could already use freely in vanilla. The ref names an owner faction
+(CNAM) and a rank (INDX). Its record holds no items, it does not refill, it is not locked or keyed,
+and no script names its id. Each one is a personal stash as in OT3-179: every character sees only
+what they put in, it survives restarts and cell resets, and the client forgets its owner. Only
+members of that faction at that rank or above, and not expelled, may put things in (the server
+refuses anyone else with `members`). Taking needs no check, because anyone else's copy is empty. The
+scanner (`tools/scan-quests.mjs guildStashes`) writes these into `stash-chests.json` as
+`{id, faction, rank}`. A rented room's chest, a plain record id, wins a ref that both rules pick.
+Nothing is placed, and no hall gets a hand-chosen container.
+
+On the retail data that is 44 containers in 17 cells:
+- Ald-ruhn Fighters Guild: the 3 barracks chests.
+- Balmora Mages Guild: 2 desks.
+- Balmora Morag Tong: 4 desks, rank 3.
+- Caldera Mages Guild: 4 sacks.
+- Gnisis Barracks: 4 sacks. Fort Darius: 4 chests. Both Imperial Legion, rank 6.
+- The Great House strongholds: Rethan Manor (Hlaalu), Indarys Manor and its services (Redoran) and
+  two Tel Uvirith houses (Telvanni), rank 2.
+- The Vivec Hlaalu, Redoran and Telvanni plazas: their empty crates, rank 0.
+- The Raven Rock storehouses: East Empire Company, rank 6.
+
+The Temple, the Imperial Cult, the Thieves Guild and the other Fighters and Mages halls get none:
+their content gives the faction no empty container. A rented room (OT3-179) is everyone's storage
+in those towns.
+
+**Why.** Vanilla already answers the ticket's question: a faction-owned container is the faction's
+own, and a member at its rank uses it without a crime. The empty ones are member storage (the
+barracks chest at the foot of each bed, the members' desks, the strongholds' closets). A placed
+container per hall would be a hand list with hand-picked positions, which nothing could check
+without a harness run per hall. A full guild chest stays the guild's supplies, shared as before.
+Any player may enter a guild hall, so a stash open to anyone there would be a free bank in every
+hall. The membership gate is what makes it the guild's.
+
+**Implies.** The rank is the character's declared faction standing (`FactionUpdate`, under the
+OT3-278 plausibility check). The engine's 1-based rank must be at least the content rank + 1. An
+expelled member keeps what they stored and can take it back, but cannot add to it. Client Lua words
+the `members` refusal, so it needs an engine rebake (a client without it says "That would not go
+in."). The peer rebuild regenerates the tables. s770 proves it in the Ald-ruhn barracks.

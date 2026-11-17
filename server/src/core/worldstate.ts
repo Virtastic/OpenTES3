@@ -839,9 +839,14 @@ export class WorldState {
 
   /** OT3-179: is this container a personal stash (ContentTable.isStash: the generated rented-room
    *  chests plus the operator's list)? Asked at open, so a content list adopted later counts. */
-  setStashes(isStash: (cellKey: string, refKey: string) => boolean): void {
+  setStashes(isStash: (cellKey: string, refKey: string) => boolean,
+    mayStore?: (player: Player, cellKey: string, refKey: string) => boolean): void {
     this.isStash = isStash;
+    this.mayStoreInStash = mayStore;
   }
+  /** OT3-716: may this character put things into this stash (a guild stash: its members only)?
+   *  Absent = anyone. */
+  private mayStoreInStash?: (player: Player, cellKey: string, refKey: string) => boolean;
 
   /** Integration (OT3-278): the quest items an actor record carries (content table questCarriers). */
   questItemsCarriedBy?: (recordId: string) => string[];
@@ -5117,6 +5122,13 @@ export class WorldState {
     // OT3-198: a stronghold guest looks at the owner's copy and changes nothing in it.
     if (!player.system && this.viewAs?.(player, cellKey)?.readOnly) {
       reply(false, 'guest', cont.stateSeq);
+      return;
+    }
+    // OT3-716: a guild member stash takes things from its faction's members only. A take needs no
+    // check: anyone else's copy of it is empty (a stash starts empty for everyone).
+    if (op === 'put' && cont.stash && !player.system && this.mayStoreInStash && !this.mayStoreInStash(player, cellKey, ref.key)) {
+      log('info', 'world.stash_not_member', { player: player.name, cellKey, key: ref.key, itemId });
+      reply(false, 'members', cont.stateSeq);
       return;
     }
     // OT3-460: containment (quarantine, probation) stops a suspect account reaching SOMEONE ELSE. A put
