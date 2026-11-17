@@ -278,7 +278,8 @@ export interface Config {
     peerUnattributedPhase: 'drop' | 'hold';
     /** OT3-676: the server writes the enables a journal stage's own result script makes as the
      *  character's facts (phase/stageenable.ts), instead of waiting for the client's report
-     *  (default on). */
+     *  (default on). OT3-723: and mirrors the character's view of the refs a script Enables into
+     *  their client's engine (phase/viewmirror.ts). */
     stageEnables: boolean;
     /** OT3-278: a human's script actor spawn (PlaceAtPC on sleep) is private to its character's
      *  world (default on); off = the shared, deduplicated spawn of OT3-109. */

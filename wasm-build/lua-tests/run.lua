@@ -17034,6 +17034,93 @@ do
   package.loaded['scripts.mp.chargenseal'] = nil
 end
 
+-- OT3-723: the character's view of the refs a script can Enable, mirrored into this engine for the
+-- cells it has not loaded, so a gated Enable there is a real change and is reported.
+print('OT3-723 objects.lua -- MP_PhaseView: the refs off in the character\'s view, in cells not loaded')
+local okV, errV = pcall(function() for _, role in ipairs({ 'client', 'peer' }) do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  package.loaded['scripts.mp.outbox'] = nil
+  local env = stubs.install({ system = role == 'peer' })
+  local U = package.loaded['openmw.util']
+  U.transform = U.transform or { rotateZ = function(z) return { rotZ = z } end }
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local MP = package.loaded['openmw.mp']
+  MP.isSystem = function() return role == 'peer' end
+  local sent = {}
+  MP.sendEvent = function(name, body) sent[#sent + 1] = { name = name, body = body } end
+  local W = package.loaded['openmw.world']
+  local loaded = {}
+  local function ref(id, cell)
+    return { id = id, cell = cell, enabled = true, contentFile = 'Morrowind.esm', isValid = function() return true end }
+  end
+  local gares = ref('gares', 'ilunibi')
+  local shrine = ref('shrine', 'shrine hall')
+  local prop = ref('prop', 'imperial prison ship')
+  shrine.teleport = function() end
+  local byIndex = { [470765] = gares, [12] = shrine, [30] = prop }
+  env.core.getFormId = function(_, index) return index end
+  W.getObjectByFormId = function(index)
+    local o = byIndex[index]
+    return (o and loaded[o.cell]) and o or nil
+  end
+  local loads = 0
+  W.getCellByName = function(name) return { getAll = function() loads = loads + 1; loaded[name] = true; return {} end } end
+  W.getExteriorCell = function(x, y) return { getAll = function() loaded[x .. ',' .. y] = true; return {} end } end
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return '0,0' end, noticeFn = function() end })
+  objects.handlers.MP_PhaseView({ full = true, cells = { ilunibi = { 'c:470765:1' }, ['imperial prison ship'] = { 'c:30:1' } } })
+  for _ = 1, 3 do objects.viewTick() end
+  if role == 'peer' then
+    check('peer: the phase view is never applied on the sim peer', gares.enabled == true and loads == 0
+      and objects.viewMirror().full == 0)
+  else
+    check('client: the cell store is loaded and the ref switched off (a network apply)', loaded.ilunibi == true and gares.enabled == false)
+    check('client: never a chargen cell', prop.enabled == true and not loaded['imperial prison ship'])
+    check('client: the mirror holds it', objects.viewMirror('c:470765:1').held == true and objects.viewMirror().off == 1)
+    -- The engine's note for our own apply is the network apply's echo: nothing is sent.
+    objects.onScriptNote({ kind = 'enable', ref = gares, on = false, cellKey = 'ilunibi', script = '' })
+    check('client: the apply\'s own note is muted', #sent == 0)
+    -- A quest script's Enable there now CHANGES the ref, and the note goes out as ObjectEnabled.
+    gares.enabled = true
+    objects.onScriptNote({ kind = 'enable', ref = gares, on = true, cellKey = 'ilunibi', script = 'shrineboethiah' })
+    check('client: a script\'s Enable of a mirrored ref is reported under its own cell',
+      #sent == 1 and sent[1].name == 'ObjectEnabled' and sent[1].body.enabled == true and sent[1].body.cellKey == 'ilunibi'
+        and sent[1].body.script == 'shrineboethiah', tostring(sent[1] and sent[1].name))
+    -- A delta: their fact switched the shrine off; a store not loaded is loaded for an OFF only.
+    objects.handlers.MP_PhaseView({ cells = { ['shrine hall'] = { ['c:12:1'] = true } } })
+    objects.viewTick()
+    check('client: an ON for a store not loaded loads nothing (it stands at the content default)', loaded['shrine hall'] == nil)
+    objects.handlers.MP_PhaseView({ cells = { ['shrine hall'] = { ['c:12:1'] = false } } })
+    objects.viewTick()
+    check('client: a delta OFF loads the store and switches it off', loaded['shrine hall'] == true and shrine.enabled == false)
+    -- A newer full view (a reconnect) that no longer lists the shrine turns it back on.
+    objects.reset()
+    objects.handlers.MP_PhaseView({ full = true, cells = {} })
+    objects.viewTick()
+    check('client: a newer full view turns back on what it no longer lists', shrine.enabled == true
+      and objects.viewMirror('c:12:1').held == false)
+    -- A relocated ref is the relocation's, not the mirror's.
+    objects.handlers.MP_WorldCellState({ cellKey = '2,-9', foreign = { ['c:12:1'] = { from = 'shrine hall', x = 1, y = 2, z = 3, rotZ = 0 } } })
+    objects.handlers.MP_PhaseView({ cells = { ['shrine hall'] = { ['c:12:1'] = false } } })
+    objects.viewTick()
+    check('client: never a relocated ref', shrine.enabled == true)
+    objects.handlers.MP_PhaseView({ cells = 'nonsense' })
+    objects.handlers.MP_PhaseView({ full = true, cells = { [1] = 'x', ilunibi = { 5, 'c:470765:1' } } })
+    for _ = 1, 3 do objects.viewTick() end
+    check('client: malformed entries are skipped, the rest applies', gares.enabled == false)
+  end
+  package.loaded['scripts.mp.objects'] = nil
+end end)
+check('OT3-723: the phase view block ran whole', okV, tostring(errV))
+do
+  local ob = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
+  check('objects.tick applies the phase view a few cells per frame',
+    ob:find("guard.step('objects.viewTick', objects.viewTick)", 1, true) ~= nil and ob:find('local VIEW_CELLS_PER_TICK = 4', 1, true) ~= nil)
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

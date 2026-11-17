@@ -114,6 +114,13 @@ local function applyEnabled(obj, want)
     enablePending[obj.id] = { want = want, polls = 0 }
     pcall(function() obj.enabled = want end)
 end
+-- OT3-723: THE CHARACTER'S VIEW OF THE REFS A SCRIPT CAN ENABLE (server/src/phase/viewmirror.ts).
+-- refKey -> cellKey: refs this session's engine holds OFF because the server's PhaseView said so.
+local viewOff = {}
+local viewQueue = {} -- { cellKey=, refs={ refKey -> bool } }, applied a few cells per frame
+local viewMuting = {} -- obj.id -> true: our own apply's script note, not worth a log line
+local viewStats = { full = 0, deltas = 0, cells = 0, off = 0, on = 0 }
+local VIEW_CELLS_PER_TICK = 4
 -- Same poll, for locks a SCRIPT sets (a quest unlocking a door, a trap re-locking a chest):
 -- lockWatch only watches for 4 s after an activation, and a Lock with nobody touching the
 -- object was never seen. obj.id -> lock level (false = unlocked); doubles as the echo mute.
@@ -2286,6 +2293,101 @@ handlers.MP_WorldCellState = function(data)
     end
 end
 
+-- OT3-723: MIRROR THE CHARACTER'S VIEW INTO THIS ENGINE. World::enable records a script note
+-- only when the ref WAS disabled here, and this engine never ran Startup: a cell it has not
+-- loaded holds every ref at the content default (enabled), whatever the world's base or the
+-- character's facts say, so a quest script's Enable there (a gate on a global, a day counter, a
+-- distance) changed nothing and was never reported. The server sends the refs some script
+-- Enables that are OFF in the character's view, for the cells their screen does not show:
+--   { full = true, cells = { cellKey = { refKey, ... } } }  at join: these off, every other
+--                                                          ref this mirror held off back on;
+--   { cells = { cellKey = { refKey = bool } } }            one fact of theirs changed it.
+-- A cell's store is loaded (as a global script's cell:getAll does) only to switch a ref OFF: a
+-- ref of a store not loaded stands at the content default already. Each apply is a network
+-- apply (applyEnabled: muted, never reported back). The cell state still governs a cell when it
+-- loads (same view). Never on the sim peer, never a chargen cell, never a relocated ref.
+local function applyViewCell(cellKey, refs)
+    if type(cellKey) ~= 'string' or isChargenCell(cellKey) or type(refs) ~= 'table' then return end
+    local loaded = false
+    for refKey, on in pairs(refs) do
+        guard.entry('PhaseView.ref', function()
+            if type(refKey) ~= 'string' or type(on) ~= 'boolean' or relocated[refKey] ~= nil then return end
+            local obj = resolveRefKey(refKey)
+            if not on and not (obj and obj:isValid()) and not loaded then
+                loaded = true
+                loadCellStore(cellKey)
+                obj = resolveRefKey(refKey)
+            end
+            if on then viewOff[refKey] = nil else viewOff[refKey] = cellKey end
+            if not (obj and obj:isValid() and inWorld(obj)) then return end
+            if (obj.enabled == true) ~= on then
+                viewMuting[obj.id] = true
+                applyEnabled(obj, on)
+                if on then viewStats.on = viewStats.on + 1 else viewStats.off = viewStats.off + 1 end
+            end
+        end)
+    end
+    viewStats.cells = viewStats.cells + 1
+end
+
+handlers.MP_PhaseView = function(data)
+    if mp.isSystem() or type(data) ~= 'table' or type(data.cells) ~= 'table' then return end
+    if data.full == true then
+        viewQueue = {} -- a newer full view replaces everything still queued
+        local listed = {}
+        for cellKey, list in pairs(data.cells) do
+            if type(cellKey) == 'string' and type(list) == 'table' then
+                local refs = {}
+                for _, refKey in ipairs(list) do
+                    if type(refKey) == 'string' then refs[refKey] = false; listed[refKey] = true end
+                end
+                viewQueue[#viewQueue + 1] = { cellKey = cellKey, refs = refs }
+            end
+        end
+        -- What this mirror held off and the new view does not: back on (a reconnect's newer view).
+        local back = {}
+        for refKey, cellKey in pairs(viewOff) do
+            if not listed[refKey] then
+                back[cellKey] = back[cellKey] or {}
+                back[cellKey][refKey] = true
+            end
+        end
+        for cellKey, refs in pairs(back) do viewQueue[#viewQueue + 1] = { cellKey = cellKey, refs = refs } end
+        viewStats.full = viewStats.full + 1
+        print('[mp] phase view: ' .. tostring(#viewQueue) .. ' cells queued')
+        return
+    end
+    for cellKey, refs in pairs(data.cells) do
+        if type(cellKey) == 'string' and type(refs) == 'table' then
+            viewQueue[#viewQueue + 1] = { cellKey = cellKey, refs = refs }
+        end
+    end
+    viewStats.deltas = viewStats.deltas + 1
+end
+
+-- A few cells per frame: a join's view loads cell stores like a new game's Startup does.
+function objects.viewTick()
+    if #viewQueue == 0 then return 0 end
+    local n = 0
+    while n < VIEW_CELLS_PER_TICK and #viewQueue > 0 do
+        local e = table.remove(viewQueue, 1)
+        applyViewCell(e.cellKey, e.refs)
+        n = n + 1
+    end
+    if #viewQueue == 0 then
+        print('[mp] phase view applied: cells=' .. tostring(viewStats.cells) .. ' off=' .. tostring(viewStats.off) .. ' on=' .. tostring(viewStats.on))
+    end
+    return n
+end
+
+-- For the tests and the scenario probe: what the mirror did, and whether refKey is held off by it.
+function objects.viewMirror(refKey)
+    local s = { full = viewStats.full, deltas = viewStats.deltas, cells = viewStats.cells, off = viewStats.off,
+        on = viewStats.on, queued = #viewQueue }
+    if refKey ~= nil then s.held = viewOff[refKey] ~= nil end
+    return s
+end
+
 -- Inbound side of the chargen sanctuary: any server-pushed object state addressed to a
 -- tutorial cell is dropped before it can clobber the chargen script's props (the persisted
 -- "papers were taken" delta being the poster child). Ops without a cellKey pass through.
@@ -2328,6 +2430,13 @@ function objects.onScriptNote(n)
         -- OT3-278 diagnostic: a script's Enable/Disable on this engine, forwarded or muted, and
         -- why (sendAddressed logs its own OUTBOUND DROPPED). Rare: one line per toggle.
         local muted = enableWatch[obj.id] == on
+        -- OT3-723: the phase view's own apply in a far cell: muted, and not a log line each.
+        if muted and viewMuting[obj.id] then
+            viewMuting[obj.id] = nil
+            local pend0 = enablePending[obj.id]
+            if pend0 and pend0.want == on then enablePending[obj.id] = nil end
+            return
+        end
         -- OT3-278: the ref usually does NOT resolve here (unloaded cell): obj.recordId needs the
         -- live object and throws "Object is not available"; obj.id does not. Read it guarded.
         local okR, rid = pcall(function() return obj.recordId end)
@@ -2520,6 +2629,7 @@ function objects.tick(now)
             end
         end
     end)
+    guard.step('objects.viewTick', objects.viewTick) -- OT3-723
     guard.step('objects.enablePoll', function()
         -- Phase 4: watch the player's cell for scripted enable/disable. Cheap (a boolean read
         -- per object at 1 Hz) and only for the cell we are standing in. The fallback behind
@@ -2887,6 +2997,9 @@ end
 
 function objects.reset()
     relocated = {} -- OT3-271
+    -- OT3-723: a queued view is the old link's; viewOff is this ENGINE's state and is kept (the
+    -- next full view turns back on what it no longer lists).
+    viewQueue = {}
     -- OT3-611: kept, not forgotten (readopt). Merged: reset runs on every state short of Joined.
     for netId, obj in pairs(netToObj) do
         pcall(function()

@@ -441,11 +441,19 @@ export class ContentTable {
     this.phaseRefIds = new Map();
     this.phaseRefStages = new Map();
     this.phaseRefsById = new Map();
+    this.phaseEnableRefs = new Map();
     for (const [cell, refs] of Object.entries(table)) {
       if (!refs || typeof refs !== 'object') continue;
       const lc = cell.toLowerCase();
       this.phaseRefs.set(lc, new Set(Object.keys(refs)));
       for (const [r, row] of Object.entries(refs)) {
+        // OT3-723: a ref some script Enables (the client's engine must hold the character's view of it).
+        const ops = (row as { ops?: unknown })?.ops;
+        if (Array.isArray(ops) && ops.includes('enable')) {
+          let set = this.phaseEnableRefs.get(cell);
+          if (!set) this.phaseEnableRefs.set(cell, (set = new Set()));
+          set.add(r);
+        }
         if (typeof row?.id === 'string') this.phaseRefIds.set(`${lc}|${r}`, row.id.toLowerCase());
         // OT3-277: the stages that can change the ref ("quest:idx"), for the staff fact tools.
         if (Array.isArray(row?.stages)) {
@@ -463,6 +471,10 @@ export class ContentTable {
     }
   }
   private phaseRefIds = new Map<string, string>();
+  /** OT3-723: cellKey (as written) -> the phase refs some script Enables (phase-refs.json ops). */
+  private phaseEnableRefs = new Map<string, Set<string>>();
+  /** OT3-723: the phase refs some script Enables, per cell (phase/viewmirror.ts). */
+  enableTargets(): ReadonlyMap<string, ReadonlySet<string>> { return this.phaseEnableRefs; }
   private phaseRefStages = new Map<string, string[]>();
   private phaseRefsById = new Map<string, { cellKey: string; refKey: string; stages: readonly string[] }[]>();
   /** OT3-295: the phase-refs.json rows of one record id (lowercase), as written. */

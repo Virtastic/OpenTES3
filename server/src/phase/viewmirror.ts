@@ -1,0 +1,80 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// OT3-723: THE CLIENT'S ENGINE HOLDS THE CHARACTER'S VIEW OF EVERY REF A SCRIPT CAN ENABLE.
+//
+// World::enable records a script note (and so the client's ObjectEnabled) only when the ref WAS
+// disabled on that engine. A returning character's engine never ran Startup (every session is a
+// fresh --skip-menu engine), so a cell it has not loaded holds every ref at the content default,
+// enabled, whatever the world's base or the character's own facts say. An Enable there changed
+// nothing and was never reported. OT3-676/681/717 write the enables the server can judge from the
+// tables (a stage's own result, a journal-only gate); a gate on a global, a day counter or a
+// distance (ShrineBoethiah, the stronghold builds) cannot be judged here.
+//
+// So the engine is told the character's view instead (option (a) of OT3-681), for the phase refs
+// some script Enables (phase-refs.json ops) in the cells the player does not see:
+//   at join      PhaseView { full: true, cells: { cellKey: [refKey, ...] } }: the refs that are
+//                OFF in their view (their own `disabled` fact, or no fact of theirs and a base
+//                row that holds it disabled). The client loads each cell's store and disables
+//                them (objects.lua MP_PhaseView), muted like every network apply.
+//   on a change  PhaseView { cells: { cellKey: { refKey: bool } } }: a fact of theirs on such a
+//                ref changed what they see, and their screen does not show that cell (one that it
+//                shows gets the live delta: worldstate.pushFactDelta).
+// Every engine-side Enable of such a ref is then a real change, and is reported as before.
+// The cell state still governs a cell when it loads: it is built from the same view.
+//
+// Only the character's OWN facts (never a party anchor's or a stronghold host's: those views are
+// per cell and follow the cell state), only human players (never the sim peer), never a chargen
+// cell. A `moved` fact (the ref stands elsewhere: relocate.ts) and a `dead` one are left to the
+// cell state; their refs are not listed.
+import type { CellFacts, Fact } from './facts';
+
+export interface ViewMirrorDeps {
+  /** cellKey -> the phase refs some script Enables (ContentTable.enableTargets). */
+  targets(): ReadonlyMap<string, ReadonlySet<string>>;
+  /** The world's base `enabled` rows of a cell (CellStore.peekEnabled). */
+  baseOf(cellKey: string): Readonly<Record<string, boolean>> | undefined;
+}
+
+/** What one ref is in a character's view: false = off, true = on, undefined = not mirrored
+ *  (a moved or dead ref: the cell state's business). */
+export function viewOf(fact: Fact | undefined, baseOn: boolean | undefined): boolean | undefined {
+  if (fact?.t === 'disabled') return false;
+  if (fact?.t === 'enabled') return true;
+  if (fact?.t === 'moved' || fact?.t === 'dead') return undefined;
+  return baseOn !== false; // no fact on its enabled state: the world's base, else the content default
+}
+
+/** The full mirror: per cell, the refs OFF in this character's view. `skip(cellKey)`: a cell
+ *  their screen shows now (its cell state covers it) or one never mirrored (chargen). */
+export function mirrorFor(deps: ViewMirrorDeps, facts: Readonly<Record<string, CellFacts>> | undefined,
+  skip: (cellKey: string) => boolean): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const [cellKey, refs] of deps.targets()) {
+    if (skip(cellKey)) continue;
+    const own = facts?.[cellKey];
+    let base: Readonly<Record<string, boolean>> | undefined;
+    let baseRead = false;
+    const off: string[] = [];
+    for (const refKey of refs) {
+      const fact = own?.[refKey];
+      // Read the base only when some ref needs it, and only once per cell.
+      if (fact === undefined && !baseRead) { base = deps.baseOf(cellKey); baseRead = true; }
+      if (viewOf(fact, base?.[refKey]) === false) off.push(refKey);
+    }
+    if (off.length > 0) out[cellKey] = off.sort();
+  }
+  return out;
+}
+
+/** A fact of the character on (cellKey, refKey) went from `before` to `after`: the new view when
+ *  the ref is mirrored and its view changed, else undefined (nothing to send). */
+export function mirrorDelta(deps: ViewMirrorDeps, cellKey: string, refKey: string,
+  before: Fact | undefined, after: Fact | undefined): boolean | undefined {
+  if (deps.targets().get(cellKey)?.has(refKey) !== true) return undefined;
+  const needsBase = (f: Fact | undefined): boolean => f === undefined || (f.t !== 'disabled' && f.t !== 'enabled'
+    && f.t !== 'moved' && f.t !== 'dead');
+  const baseOn = needsBase(before) || needsBase(after) ? deps.baseOf(cellKey)?.[refKey] : undefined;
+  const was = viewOf(before, baseOn), now = viewOf(after, baseOn);
+  if (now === undefined || now === was) return undefined;
+  return now;
+}

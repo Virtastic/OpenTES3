@@ -136,6 +136,7 @@ import { FactAdmin } from './phase/factadmin';
 import { PhaseCapture } from './phase/capture';
 import { EffectCheck } from './phase/effectcheck';
 import { gatedEnableRefs, lowerJournal, missedGatedEnables, missedStageEnables, stageEnableRefs, startedGatedEnables } from './phase/stageenable';
+import { mirrorDelta, mirrorFor, type ViewMirrorDeps } from './phase/viewmirror';
 import { objRefToJs, parseRefKey } from './proto/ref';
 import { PhaseBudget } from './phase/budget';
 import { PhaseForks, defaultForkSharers, type ForkPlayer } from './phase/fork';
@@ -1350,6 +1351,18 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const running = new Set((doc?.scripts ?? []).map((x) => x.toLowerCase()));
     return (script) => contentTable.isLocalScript(script) || running.has(script);
   };
+  // OT3-723: the character's view of the refs a script can Enable, mirrored into their client's
+  // engine for the cells their screen does not show (phase/viewmirror.ts), so an Enable under a
+  // gate the server cannot judge (a global, a timer, a distance) is a real change there and is
+  // reported. Their OWN facts only; never the sim peer; never a chargen cell.
+  const viewMirror: ViewMirrorDeps = { targets: () => contentTable.enableTargets(), baseOf: (ck) => cellStore.peekEnabled(ck) };
+  const sendPhaseView = (p: Player): void => {
+    if (p.system === true || !p.charId || contentTable.enableTargets().size === 0) return; // no tables: nothing a script enables
+    const cells = mirrorFor(viewMirror, playerStore.getCached(p.charId)?.facts, (ck) => isChargenCell(ck) || cellsVisible(p.cellKey, ck));
+    const n = Object.values(cells).reduce((a, l) => a + l.length, 0);
+    log('info', 'phase.view_mirror', { charId: p.charId, cells: Object.keys(cells).length, off: n });
+    p.peer.sendEvent('PhaseView', { full: true, cells } as unknown as JsLike);
+  };
   const quests = new Quests({
     // OT3-267; OT3-268: a viewer in a variant's phase may talk to / activate the NPC (the variant).
     phaseRefused: (p, name, cellKey, refKey) => world.variantRouteFor(p, cellKey, refKey) === undefined && world.phaseRefused(p, name, cellKey, refKey),
@@ -1388,6 +1401,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     },
     journalJoined: (p) => {
       if (!config.sharing.stageEnables) return;
+      sendPhaseView(p); // OT3-723: first, so the derived enables below arrive as its deltas
       const refsOf = (id: string) => contentTable.phaseRefsOf(id);
       const doc = playerStore.getCached(p.charId);
       for (const r of missedStageEnables(contentTable.effectTables, refsOf, doc)) {
@@ -2761,6 +2775,16 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     if (dests.length) { movedIndex.invalidate(charId); for (const d of dests) phases.invalidate(charId, d); }
     // quiet: an escort's own bookkeeping (escort.ts): the screens already follow the variant.
     if (r.ok && !quiet && canonical(was ?? null) !== canonical(now ?? null)) void world.pushFactDelta(charId, cellKey, refKey, was, now, skipPlayerId);
+    // OT3-723: their engine's mirror of a cell their screen does not show (one it shows got the delta above).
+    if (r.ok && config.sharing.stageEnables && !isChargenCell(cellKey)) {
+      const on = mirrorDelta(viewMirror, cellKey, refKey, was, now);
+      if (on !== undefined) {
+        for (const p of roster.inWorld()) {
+          if (p.system === true || p.charId !== charId || cellsVisible(p.cellKey, cellKey)) continue;
+          p.peer.sendEvent('PhaseView', { cells: { [cellKey]: { [refKey]: on } } } as unknown as JsLike);
+        }
+      }
+    }
     if (!r.ok) return false;
     const changed = phases.reconcile();
     for (const d of dests) changed.add(d); // its arrival variants follow the fact (withPeerView)

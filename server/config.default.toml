@@ -415,8 +415,12 @@ peerUnattributedPhase = "drop"
 # running scripts: on the gate's journal write, when the script starts, at join); and a stage two
 # writers share is enabled only for a writer that makes the enable (a write while talking is a
 # dialogue result's, any other a script's; HH_GuardMerchant 50). Gates that read anything but the
-# journal (a global, a day counter, a distance) are left out.
-# false: only the client's own report, as before.
+# journal (a global, a day counter, a distance) are left out of that; OT3-723 covers them from the
+# client's side: at join the server tells the character's engine which refs some script Enables
+# are OFF in their view (their own facts over the world's base) in the cells their screen does not
+# show, and each later change of their own fact on one; the engine loads those cells' stores and
+# switches them off, so a script's Enable there is a real change and is reported as before.
+# false: only the client's own report, as before (and no view is sent).
 stageEnables = true
 # OT3-278: an actor a character's client-run script places (PlaceAtPC on sleep: the Dark
 # Brotherhood assassin, a sleeper, a werewolf or Hircine spawn) is PRIVATE to that character's

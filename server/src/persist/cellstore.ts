@@ -595,6 +595,7 @@ export class CellStore {
       result = { changed, dropped };
       log('warn', 'world.content_remapped', { changed, dropped, from: this.content.join(','), to: names.join(',') });
     }
+    this.enabledPeek.clear(); // OT3-723: the rows were re-keyed
     this.content = [...names];
     this.writeGlobal();
     return result;
@@ -696,6 +697,7 @@ export class CellStore {
   async get(cellKey: string): Promise<CellDoc> {
     const cached = this.cache.get(cellKey);
     if (cached) return cached;
+    this.enabledPeek.delete(cellKey); // OT3-723: from here the cached doc answers peekEnabled
     const own = this.db.prepare('SELECT doc FROM cells WHERE cellKey = ?').get(cellKey) as
       { doc: string } | undefined;
     const json = this.gate ? this.gate.load(cellKey, own?.doc) : own?.doc;
@@ -758,6 +760,30 @@ export class CellStore {
     return this.cache.get(cellKey);
   }
 
+  /** OT3-723: a cell's `enabled` rows (the world's base: Startup, a world script) WITHOUT loading
+   *  the cell into the cache: the cached doc's when it is loaded, else read from its row and kept
+   *  (only the rows, never the doc) until the cell is next loaded or written. undefined = none.
+   *  A character's join reads a few hundred of these (phase/viewmirror.ts). */
+  private enabledPeek = new Map<string, Record<string, boolean> | null>();
+  peekEnabled(cellKey: string): Readonly<Record<string, boolean>> | undefined {
+    const cached = this.cache.get(cellKey);
+    if (cached) return cached.enabled;
+    const memo = this.enabledPeek.get(cellKey);
+    if (memo !== undefined) return memo ?? undefined;
+    let rows: Record<string, boolean> | null = null;
+    try {
+      const own = this.db.prepare('SELECT doc FROM cells WHERE cellKey = ?').get(cellKey) as { doc: string } | undefined;
+      const json = this.gate ? this.gate.load(cellKey, own?.doc) : own?.doc;
+      const en = json !== undefined ? (JSON.parse(json) as CellDoc).enabled : undefined;
+      if (en && typeof en === 'object') rows = { ...en };
+    } catch (err) {
+      log('error', 'world.cell_peek_failed', { cellKey, error: String(err) });
+      return undefined; // not kept: the next peek tries again
+    }
+    this.enabledPeek.set(cellKey, rows);
+    return rows ?? undefined;
+  }
+
   /** Does this cell already have a document (loaded, or stored)? Answers without creating
    *  one, which get() would: the far-enable budget charges only cells that would be NEW. */
   has(cellKey: string): boolean {
@@ -812,6 +838,7 @@ export class CellStore {
    *  op, out of the cache (it reloads from disk, which the op never reached). */
   restoreCell(cellKey: string, snap: { json: string; dirty: boolean } | undefined): void {
     this.touch(cellKey);
+    this.enabledPeek.delete(cellKey); // OT3-723
     if (!snap) { this.cache.delete(cellKey); this.dirty.delete(cellKey); this.savedTaken.delete(cellKey); return; }
     this.cache.set(cellKey, JSON.parse(snap.json) as CellDoc);
     if (snap.dirty) this.dirty.add(cellKey); else this.dirty.delete(cellKey);
@@ -823,6 +850,7 @@ export class CellStore {
 
   private writeKey(cellKey: string, rethrow = false): void {
     if (!this.dirty.delete(cellKey)) return;
+    this.enabledPeek.delete(cellKey); // OT3-723
     const doc = this.cache.get(cellKey);
     if (!doc) return;
     // OT3-503 slice 7: a hub cell this layer serves as a COPY is never written (not the shared
