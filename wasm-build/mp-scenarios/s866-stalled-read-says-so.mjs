@@ -77,7 +77,11 @@ async function stall(ctx) {
   const t0 = view.origin + longest[0], t1 = t0 + longest[1];
   ctx.log(`longest read: ${Math.round(longest[1])} ms (${String(longest[2]).split('/').pop()} @${longest[3]}); ${shots.length} screencast frame(s)`);
   const early = shots.filter((s) => s.t > t0 + 200 && s.t < t0 + STALL_MS - 500).at(-1);
-  const late = shots.filter((s) => s.t > t0 + STALL_MS + 800 && s.t < t1 - 100).at(-1);
+  // The notice fades in over 250 ms after STALL_MS and then nothing on the page changes, so the
+  // compositor sends no more frames: the last frame inside the read comes at about STALL_MS + 250
+  // (d28601ee, diag/s866.md). Take the last one after STALL_MS + 100; the pixel check is the proof.
+  ctx.log(`frame offsets in the read (ms from t0): ${shots.filter((s) => s.t > t0 && s.t < t1).map((s) => Math.round(s.t - t0)).join(' ')}`);
+  const late = shots.filter((s) => s.t > t0 + STALL_MS + 100 && s.t < t1 - 100).at(-1);
   assert.ok(late, `the compositor must have drawn a frame late in the blocked read (the notice fading in); frames in the read: ${shots.filter((s) => s.t > t0 && s.t < t1).length}`);
   assert.ok(early, 'a frame early in the blocked read, before the notice, to compare against');
 
