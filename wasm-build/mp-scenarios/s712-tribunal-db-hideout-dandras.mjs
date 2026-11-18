@@ -39,7 +39,7 @@
 //   - the forced greeting is driven by the copy whose health fell: on A's screen it opens.
 // RETAIL DATA (Morrowind + Tribunal) + managed peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
-import { hitUntil, killUntil, srvEvents, standingExpr } from './_phase.mjs';
+import { hitUntil, srvEvents, standingExpr } from './_phase.mjs';
 import { LONG, barsOf, countOf, countUntil, toughen } from './_journey.mjs';
 import { goodbye } from './_dialogue.mjs';
 import { snapTo } from './_dayone.mjs';
@@ -66,21 +66,47 @@ const noDeath = (ctx, name, when) => {
   const d = srvEvents(ctx, 'player.death').filter((e) => e.name === name);
   assert.equal(d.length, 0, `${name} died ${when} (${d.length}x, last ${JSON.stringify(d.slice(-1)[0] ?? null)})`);
 };
-/** Kills every standing db_assassin* on c's screen, each by its own record. */
+const maxHp = {}; // client name -> its toughened maximum
+const refill = async (c) => { if (maxHp[c.name]) await c.cmd(`sethp:${maxHp[c.name]}`); };
+const kills = (ctx, rec) => srvEvents(ctx, 'world.kill').filter((e) => String(e.refId ?? '').toLowerCase() === rec).length;
+/** Kills every db_assassin* standing on c's screen. cd895b59 rerun (diag/s712.md): at level 1 the
+ *  list spawns five copies of ONE record (db_assassin1c x5); the probe keeps one row per record,
+ *  and after the first kill that row could be the corpse, so the old loop stopped at one and four
+ *  assassins plus Dandras killed A, then B. Kills are now counted by the server (world.kill refId),
+ *  one body at a time (mpTestHit strikes the nearest LIVE body), the striker refilled before each,
+ *  and a death or a cell change fails by name after each. "no victim" from mpTestHit ends a record. */
 async function killAssassins(ctx, c) {
   const probe = JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'));
-  const recs = Object.keys(probe).filter((k) => ASSASSIN_RE.test(k) && probe[k] && probe[k].dead !== true);
-  ctx.log(`  ${c.name}: assassins standing: ${JSON.stringify(recs.map((r) => `${r}x${probe[r].n ?? 1}`))}`);
+  const recs = Object.keys(probe).filter((k) => ASSASSIN_RE.test(k) && probe[k]);
+  ctx.log(`  ${c.name}: assassin rows: ${JSON.stringify(recs.map((r) => `${r}x${probe[r].n ?? 1}${probe[r].dead ? ' (row dead)' : ''}`))}`);
   let killed = 0;
   for (const rec of recs) {
-    for (let i = 0; i < Number(probe[rec].n ?? 1); i++) {
-      const r = await killUntil(ctx, c, rec, { dmg: 200, budgetMs: 90_000 });
-      assert.ok(r.n >= 0, `${c.name}: ${rec} still standing after 90 s of blows (bars ${JSON.stringify(await barsOf(c))})`);
+    const want = Number(probe[rec].n ?? 1);
+    const k0 = kills(ctx, rec);
+    for (let i = 0; i < want; i++) {
+      await refill(c);
+      const none0 = c.logMatches(new RegExp(`mpTestHit: no victim for .*"${rec}"`)).length;
+      let done = false, empty = false;
+      for (const until = Date.now() + 90_000; !done && !empty && Date.now() < until; await ctx.sleep(1_500)) {
+        await c.cmd(`hitn:${rec}:200`);
+        await ctx.sleep(300);
+        done = kills(ctx, rec) >= k0 + i + 1;
+        empty = c.logMatches(new RegExp(`mpTestHit: no victim for .*"${rec}"`)).length > none0;
+      }
+      noDeath(ctx, c.name, `fighting ${rec} #${i + 1}`);
+      assert.equal(String(await c.eval('window.omw.state.cell||""')).toLowerCase(), NORTH.toLowerCase(), `${c.name} left the North Building fighting ${rec} #${i + 1}`);
+      if (empty && !done) { ctx.log(`  ${c.name}: no live ${rec} left after ${i} kill(s)`); break; }
+      assert.ok(done, `${c.name}: ${rec} #${i + 1} still standing after 90 s of blows (server kills ${kills(ctx, rec) - k0}; bars ${JSON.stringify(await barsOf(c))})`);
       killed++;
-      if (!(await c.eval(standingExpr(rec)))) break;
     }
   }
   return killed;
+}
+/** sethp to the toughened maximum every 2 s until the returned stop() resolves. */
+function keepFull(ctx, c) {
+  let on = true;
+  const run = (async () => { while (on) { await refill(c).catch(() => {}); await ctx.sleep(2_000); } })();
+  return async () => { on = false; await run; };
 }
 const CONTRACT = 'bk_dbcontract';
 const ATTACK = 'tr_dbattack', HUNT = 'tr_dbhunt';
@@ -95,7 +121,9 @@ async function walkUpToHideout(ctx, c, dx) {
 async function deathbed(ctx, c) {
   await snapTo(ctx, c, { x: DANDRAS.at.x + 200, y: DANDRAS.at.y, z: DANDRAS.at.z }, { cell: NORTH, within: 500, what: 'beside Dandras Vules' });
   const done = `(function(){var j=JSON.parse(window.omw.state.journalEngine||"{}");for(var k in j)if(k.toLowerCase()==="${HUNT}"&&Number(j[k])>=100)return true;return window.omw.state.uiMode==="Dialogue";})()`;
-  const n = await hitUntil(ctx, c, DANDRAS.rec, done, { dmg: 40, every: 1_500, budgetMs: 240_000 });
+  const stopFull = keepFull(ctx, c); // Dandras is level 55: the striker is refilled through the fight
+  const n = await hitUntil(ctx, c, DANDRAS.rec, done, { dmg: 40, every: 1_500, budgetMs: 240_000 }).finally(stopFull);
+  noDeath(ctx, c.name, 'fighting Dandras');
   assert.ok(n >= 0, `${c.name} never brought Dandras to his deathbed (bars ${JSON.stringify(await barsOf(c))}, journal ${await stageNow(c, HUNT)})`);
   await reaches(c, HUNT, 100, 'his forced greeting (INFO 2736297202775214789)', LONG);
   if (await inDialogue(c)) await goodbye(c).catch(() => {});
@@ -120,7 +148,7 @@ export default async function run(ctx) {
   if (skipped(ctx)) return;
   const f = findings(ctx);
   let { a, b, boot } = await pair(ctx, 'dbh', START);
-  await Promise.all([toughen(ctx, a, 5), toughen(ctx, b, 5)]);
+  [maxHp[a.name], maxHp[b.name]] = await Promise.all([toughen(ctx, a, 5), toughen(ctx, b, 5)]);
 
   // --- 1. the hideout activator, once per character.
   await stageByHook(ctx, a, ATTACK, 100, 'the Mournhold trip and the guard who names the sewers');
@@ -138,6 +166,7 @@ export default async function run(ctx) {
   await a.waitFor(standingExpr(DANDRAS.rec), 120_000, `${a.name} does not see Dandras Vules standing`);
   const killedA = await killAssassins(ctx, a);
   ctx.log(`  ${a.name} killed ${killedA} db_assassins`);
+  noDeath(ctx, a.name, 'killing the assassins');
 
   // --- 3. A's deathbed scene, B BESIDE A (the OT3-715 proof: a bystander's copy of dandrasScript
   // sees Dandras beaten, and its ForceGreeting would open the greeting whose result writes
@@ -145,6 +174,8 @@ export default async function run(ctx) {
   noDeath(ctx, b.name, 'before the deathbed scene');
   await jump(ctx, b, HIDEOUT.rec, NORTH, { x: DANDRAS.at.x + 300, y: DANDRAS.at.y + 150, z: DANDRAS.at.z + 20 }, 'B comes in to stand beside A at the deathbed');
   await snapTo(ctx, b, { x: DANDRAS.at.x + 260, y: DANDRAS.at.y + 180, z: DANDRAS.at.z }, { cell: NORTH, within: 500, what: 'beside A and Dandras' });
+  await refill(b);
+  noDeath(ctx, a.name, 'before the deathbed scene');
   const bMid = await snapshotOf(b, WATCH);
   await deathbed(ctx, a);
   await ctx.sleep(8_000);
