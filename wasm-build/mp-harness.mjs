@@ -372,7 +372,9 @@ async function ensurePlayServer() {
     const r = await fetch(`http://127.0.0.1:${PLAY_PORT}/index.html`);
     if (r.ok) { console.log(`[harness] reusing play server on :${PLAY_PORT}`); return { stop: () => {} }; }
   } catch {}
-  const proc = spawn('python3', ['server.py'], { cwd: join(ROOT, 'play'), stdio: 'ignore' });
+  // OPENMW_TEST_SHAPING: /__test/shape (ctx.shapeStreamedData), the streamed reads' link.
+  const proc = spawn('python3', ['server.py'], { cwd: join(ROOT, 'play'), stdio: 'ignore',
+    env: { ...process.env, OPENMW_TEST_SHAPING: '1', OPENMW_OPEN: '0' } });
   await waitHttp(`http://127.0.0.1:${PLAY_PORT}/index.html`, 10_000, 'play/server.py');
   return { stop: () => { try { proc.kill('SIGTERM'); } catch {} } };
 }
@@ -759,14 +761,9 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
       const kbps = (v) => (v > 0 ? Math.round(v * 1000 / 8) : -1); // bytes per second; -1 = unlimited
       const cond = { offline: false, latency: opts.network.latencyMs ?? 0,
         downloadThroughput: kbps(opts.network.downKbps), uploadThroughput: kbps(opts.network.upKbps) };
-      const shaped = handle.netShaped = { page: false, workers: 0, errors: [], cond, sessions: [] };
-      // OT3-482: re-shape the WORKERS' link mid-run (the streaming worker's reads), leaving the
-      // page's own (its WebSocket) alone: a stalled game read without a dropped session.
-      handle.setWorkerNetwork = async (c) => {
-        const full = { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1, ...c };
-        for (const s of shaped.sessions) await bsend('Network.emulateNetworkConditions', full, s);
-        return shaped.sessions.length;
-      };
+      // NB: Chrome answers a WORKER target "Not supported" (sweep 468af73c), so the streaming
+      // worker's reads are NOT shaped here: ctx.shapeStreamedData shapes them at play/server.py.
+      const shaped = handle.netShaped = { page: false, workers: 0, errors: [], cond };
       browser.addEventListener('message', (ev) => {
         const m = JSON.parse(ev.data);
         if (m.method !== 'Target.attachedToTarget' || m.sessionId !== sessionId) return;
@@ -777,7 +774,6 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
               await bsend('Network.enable', {}, child);
               await bsend('Network.emulateNetworkConditions', cond, child);
               shaped.workers++;
-              shaped.sessions.push(child);
             } catch (e) { shaped.errors.push(`${type}: ${e.message}`); }
           }
           await bsend('Runtime.runIfWaitingForDebugger', {}, child).catch(() => {});
@@ -1348,6 +1344,15 @@ for (const file of files) {
       // scenario can skip cleanly instead of failing.
       // Under `managedPeer` the SERVER spawns and anchors it (simPeerPass); the call is
       // answered so the scenario's skip-guard sees a peer, and nothing is spawned twice.
+      // OT3-482 / OT3-648: shape the STREAMED GAME DATA (every Range read under /mwdata/, which is
+      // what the streaming worker reads) at play/server.py: latencyMs before each answer, the body
+      // at kbps (0 = unlimited), for forMs (0 = until changed). {} = off. Returns the shape now in
+      // force; throws when the play server is one the harness did not start (no shaping there).
+      shapeStreamedData: async ({ latencyMs = 0, kbps = 0, forMs = 0 } = {}) => {
+        const r = await fetch(`http://127.0.0.1:${PLAY_PORT}/__test/shape?latencyMs=${latencyMs}&kbps=${kbps}&forMs=${forMs}`);
+        if (!r.ok) throw new Error(`play server has no /__test/shape (HTTP ${r.status}): reused a server the harness did not start with OPENMW_TEST_SHAPING=1`);
+        return r.json();
+      },
       startSimPeer: (cellKey, gameDataDir) => (managedPeer && process.env.OMW_SIM_PEER_BIN && existsSync(process.env.OMW_SIM_PEER_BIN))
         ? { managed: true, stop: () => {} }
         : startSimPeer(

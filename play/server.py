@@ -147,6 +147,24 @@ def _is_gateway_path(path):
             or p in ('/worlds', '/ws', '/saves', '/clientlog', '/play'))
 
 
+# OT3-482 / OT3-648: STREAMED-DATA SHAPING FOR THE HARNESS. CDP cannot shape a dedicated worker's
+# link (Network.emulateNetworkConditions on a worker target: "Not supported"), and the game's
+# streamed reads are the streaming worker's. So the test server shapes them itself: with
+# OPENMW_TEST_SHAPING=1 (the harness sets it; never on otherwise), GET /__test/shape?latencyMs=
+# &kbps=&forMs= makes every Range read under /mwdata/ wait latencyMs before its answer and send
+# its body at kbps (0 = unlimited), for forMs (0 = until changed). No parameters = off. Answers
+# the current shape as JSON. 404 without the env var.
+TEST_SHAPING = os.environ.get('OPENMW_TEST_SHAPING', '').strip() == '1'
+_shape = {'latencyMs': 0, 'kbps': 0, 'until': 0}
+_shape_lock = threading.Lock()
+
+def _shape_now():
+    import time
+    with _shape_lock:
+        if _shape['until'] and time.time() * 1000 >= _shape['until']:
+            _shape.update(latencyMs=0, kbps=0, until=0)
+        return dict(_shape)
+
 class H(http.server.SimpleHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, '.mjs': 'text/javascript'}
@@ -230,7 +248,23 @@ class H(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         if _is_gateway_path(self.path):
             return self._relay_to_gateway()
+        if TEST_SHAPING and self.path.split('?', 1)[0] == '/__test/shape':
+            return self._test_shape()
         return super().do_GET()
+
+    def _test_shape(self):
+        import time
+        q = urllib.parse.parse_qs(self.path.split('?', 1)[1] if '?' in self.path else '')
+        num = lambda k: max(0, int(float((q.get(k) or ['0'])[0] or 0)))
+        lat, kbps, for_ms = num('latencyMs'), num('kbps'), num('forMs')
+        with _shape_lock:
+            _shape.update(latencyMs=lat, kbps=kbps, until=(time.time() * 1000 + for_ms) if for_ms and (lat or kbps) else 0)
+        body = json.dumps(_shape_now()).encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def do_HEAD(self):
         if _is_gateway_path(self.path):
@@ -345,6 +379,10 @@ class H(http.server.SimpleHTTPRequestHandler):
         # ?stream lazy-BSA mode (emscripten FS.createLazyFile reads the archives in chunks).
         rng = self.headers.get('Range')
         path = self.translate_path(self.path.split('?', 1)[0])
+        shape = _shape_now() if TEST_SHAPING and rng and self.path.startswith('/mwdata/') else None
+        if shape and shape['latencyMs']:
+            import time
+            time.sleep(shape['latencyMs'] / 1000.0)
         if rng and os.path.isfile(path):
             m = re.match(r'bytes=(\d*)-(\d*)$', rng.strip())
             if m and (m.group(1) or m.group(2)):
@@ -362,12 +400,18 @@ class H(http.server.SimpleHTTPRequestHandler):
                     self.send_header('Accept-Ranges', 'bytes')
                     self.end_headers()
                     # SimpleHTTPRequestHandler.copyfile would send to EOF; wrap to the range length
+                    rate = (shape['kbps'] * 1000 / 8) if shape and shape['kbps'] else 0  # bytes/s
                     class _Ranged:
                         def __init__(self, fp, n): self.fp, self.n = fp, n
                         def read(self, sz=-1):
                             if self.n <= 0: return b''
                             sz = self.n if sz < 0 else min(sz, self.n)
-                            d = self.fp.read(sz); self.n -= len(d); return d
+                            if rate: sz = min(sz, 16384)
+                            d = self.fp.read(sz); self.n -= len(d)
+                            if rate and d:
+                                import time
+                                time.sleep(len(d) / rate)
+                            return d
                         def close(self): self.fp.close()
                     return _Ranged(f, end - start + 1)
                 self.send_response(416)
