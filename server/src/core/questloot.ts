@@ -64,7 +64,8 @@ export class QuestLoot<P> {
   }
 
   /** These characters now hold `dead` for this actor (phase/fork.ts onDead). */
-  onDead(charIds: string[], cellKey: string, refKey: string, recordId: string | undefined, how: 'fork' | 'shared'): void {
+  onDead(charIds: string[], cellKey: string, refKey: string, recordId: string | undefined, how: 'fork' | 'shared',
+    opts: { hide?: boolean } = {}): void {
     if (!this.d.enabled() || !recordId) return;
     const items = this.d.items(recordId);
     if (items.length === 0) return;
@@ -90,7 +91,10 @@ export class QuestLoot<P> {
     // a take the server refused with "That is not here in the story you are in"; gone at once (a
     // take in the first seconds after the kill met the refusal too: OT3-758's acceptance), it
     // reads as vanilla's looted body cleared away.
-    if (how === 'fork') this.d.hideBody?.([...new Set(charIds)].filter(Boolean), cellKey, refKey);
+    // OT3-807: not for a script kill paid at its capture (hide: false): the body is still the scene
+    // (Dandras's deathbed: the hide reached A before his ForceGreeting, which returns early on a
+    // disabled actor, so TR_DBHunt 100 was never written).
+    if (how === 'fork' && opts.hide !== false) this.d.hideBody?.([...new Set(charIds)].filter(Boolean), cellKey, refKey);
   }
 
   /** Pay what is due to this character, if they are in the world. Called when a grace runs out

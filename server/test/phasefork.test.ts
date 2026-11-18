@@ -836,6 +836,10 @@ test('OT3-799 wired: the captured script kill alone (no peer death report) pays 
   await settle(300);
   assert.ok(server.phases.wantedKeyOf(a.charId, CELL), 'the kill is A\'s dead fact');
   assert.equal(evs(a.c, 'AdminGive').filter((v) => v['recordId'] === 'bk_dbcontract').length, 1, 'once');
+  // OT3-807: the body is NOT taken off A's screen at the kill: Dandras's deathbed greeting still runs
+  // on him (ForceGreeting returns early on a disabled actor).
+  assert.equal(evs(a.c, 'ObjectEnabled').filter((v) => v['enabled'] === false && v['cellKey'] === CELL).length, 0,
+    'the payment at the kill hid the body before its scene');
   assert.equal(evs(b.c, 'AdminGive').filter((v) => v['recordId'] === 'bk_dbcontract').length, 0, 'not the bystander');
   // The same kill reported again (a second client tick) pays nothing more.
   a.c.sendEvent('ScriptEffect', { ref: R(63), cellKey: CELL, kind: 'kill', args: {}, script: 'dandrasgreet' });

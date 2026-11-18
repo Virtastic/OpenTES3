@@ -1114,7 +1114,7 @@ export class WorldState {
   /** OT3-803: a phase copy's death became its witnesses' private fact (quests.greetOwners.forget). */
   onPhaseCopyDeath?: (cellKey: string, refKey: string) => void;
   /** OT3-799: a captured script kill of a quest carrier: these characters hold its `dead` fact. */
-  onCapturedDeath?: (charIds: string[], cellKey: string, refKey: string, recordId: string) => void;
+  onCapturedDeath?: (charIds: string[], cellKey: string, refKey: string, recordId: string, hide: boolean) => void;
 
   /** OT3-799: pay a captured kill of a quest carrier to the in-world characters whose fact on the
    *  ref is `dead` (plus `causer`, whose fact the capture just wrote). Called at the capture of the
@@ -1129,7 +1129,9 @@ export class WorldState {
     }
     if (chars.size === 0) return;
     log('info', 'quest.captured_death_loot', { cellKey, refKey, recordId: recordId.toLowerCase(), chars: chars.size, via });
-    this.onCapturedDeath([...chars], cellKey, refKey, recordId.toLowerCase());
+    // OT3-807: paid at the script kill's capture, the body is NOT hidden: the kill is the start of its
+    // scene (Dandras's deathbed greeting runs on the dying actor); the peer-death path still hides.
+    this.onCapturedDeath([...chars], cellKey, refKey, recordId.toLowerCase(), via !== 'kill');
   }
   /** OT3-792 (s719): with script classes off, a script whose outcome is one character's (client-class,
    *  reads a story global): the [sharing] peerClientLocals mode for the peer's toggles it makes;

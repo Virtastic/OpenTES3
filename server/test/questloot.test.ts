@@ -112,3 +112,17 @@ test('OT3-758: a shared body stays lootable, and a body with no quest loot keeps
   h.ql.onDead(['A'], 'c', 'rat1', 'rat', 'fork');
   assert.equal(h.hidden.length, 0);
 });
+
+// OT3-807 (s712 on 846a5381): paid at a script kill's capture, the body must stay: the hide reached A
+// before Dandras's ForceGreeting, which returns early on a disabled actor, so TR_DBHunt 100 was never
+// written. hide: false pays at once without hiding; the default (a fork, a peer death) still hides.
+test('OT3-807: onDead with hide false pays at once and does not hide the body; the default still hides', () => {
+  const h = harness();
+  h.online.add('A');
+  h.ql.onDead(['A'], 'c', 'r1', 'brallion', 'fork', { hide: false });
+  assert.deepEqual(h.given, [['A', 'exquisite_ring_brallion']], 'paid at once');
+  assert.deepEqual(h.hidden, [], 'the body is not hidden');
+  h.ql.onDead(['A'], 'c', 'r1', 'brallion', 'fork');
+  assert.equal(h.given.length, 1, 'the later peer death pays nothing more');
+  assert.deepEqual(h.hidden, [[['A'], 'c', 'r1']], 'and hides the body then');
+});
