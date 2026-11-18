@@ -201,9 +201,25 @@ export const killMarks = (ctx) => ({ hidden: srvEvents(ctx, 'phase.private_corps
  *  the server marks taken before the first blow, for privateKillProof. */
 export async function killUntil(ctx, c, rec, opts = {}) {
   const marks = killMarks(ctx);
+  // cd895b59 (diag/s713.md, s718.md): THE STRIKER'S OWN DEATH IS NOT A KILL. A striker killed and
+  // respawned elsewhere stops seeing the actor, and "seen alive, then gone" read as a kill
+  // (s713: B died to warchief 2; s718: A died to Almalexia). 'gone' counts only when the striker
+  // is still in the cell it started in and no player.death names it since; otherwise n = -1,
+  // how 'striker left', and `why` says what happened.
+  const cellOfC = async () => String(await c.eval('window.omw.state.cell||""')).toLowerCase();
+  const deathsOfC = () => srvEvents(ctx, 'player.death').filter((e) => e.name === c.name).length;
+  const cell0 = await cellOfC(), deaths0 = deathsOfC();
   await c.eval(`(function(){var s=(window.__omwSeenAlive=window.__omwSeenAlive||{});delete s[${JSON.stringify(rec)}];return 1;})()`);
   const n = await hitUntil(ctx, c, rec, killedExpr(rec), opts);
-  const how = n < 0 ? 'missed' : (await c.eval(deadExpr(rec))) ? 'corpse' : 'gone';
+  let how = n < 0 ? 'missed' : (await c.eval(deadExpr(rec))) ? 'corpse' : 'gone';
+  if (how === 'gone') {
+    const [cell1, died] = [await cellOfC(), deathsOfC() - deaths0];
+    if (cell1 !== cell0 || died > 0) {
+      const why = `${c.name} ${died > 0 ? `died ${died}x` : 'did not die'} and is in "${cell1}" (started in "${cell0}"): ${rec} went from its screen with it, not by a kill`;
+      ctx.log(`  killUntil ${rec}: ${why}`);
+      return { n: -1, how: 'striker left', why, marks };
+    }
+  }
   return { n, how, marks };
 }
 /** A "gone" is a kill only with a witness: the server hid the private corpse from `c`
