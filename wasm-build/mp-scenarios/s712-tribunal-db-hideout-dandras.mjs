@@ -17,13 +17,16 @@
 //   1. A (TR_DBAttack 100 by hook) walks up to the hideout activator: A's journal reads
 //      TR_DBHunt 1; B beside A (no TR_DBAttack) gets nothing. Then B gets TR_DBAttack 100 too
 //      and walks up: B reads TR_DBHunt 1 as well (A did not spend the activator's doOnce for B).
-//   2. Both are moved into the North Building. The shared hostiles: A kills the four db_assassins
-//      there with real blows; B sees each of them dead (a shared death, no fork).
+//   2. A is moved into the North Building (B waits outside until step 5: the five Fight 100
+//      assassins killed a lone B there, d28601ee). A kills every db_assassin* (the levelled list
+//      db_assassins spawns db_assassin1c/1a/2a/3a/4a) with real blows.
 //   3. A beats Dandras down: his forced greeting opens on A's screen and A's journal reads
 //      TR_DBHunt 100; B's journal does not (FINDING if B's copy greeted B and wrote it).
 //   4. A loots the contract from his body: TR_DBHunt 110 for A; B unchanged.
-//   5. B then plays the same: Dandras stands for B (FINDING if A's kill took him from B's world),
-//      B beats him down to 100 and loots its own contract to 110.
+//   5. B then plays the same, entering 2 game hours after Dandras' shared death (the storied
+//      reset): Dandras stands for B (FINDING otherwise), B kills the assassins standing for it,
+//      beats Dandras down to 100 and gets its own contract to 110. A death of A or B before the
+//      relog fails the run by name.
 //   6. Both relog; the engine journals and the stored records (players.db) agree.
 // THE HOOKS, plainly: quest: (TR_DBAttack 100, the trip to Mournhold that s455 plays), jump()
 // (PositionCell into the North Building: the sewer walk is not played), toughen (sethpbase), hitn:
@@ -36,20 +39,49 @@
 //   - the forced greeting is driven by the copy whose health fell: on A's screen it opens.
 // RETAIL DATA (Morrowind + Tribunal) + managed peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
-import { deadExpr, hitUntil, standingExpr } from './_phase.mjs';
-import { LONG, barsOf, countOf, toughen } from './_journey.mjs';
+import { hitUntil, killUntil, srvEvents, standingExpr } from './_phase.mjs';
+import { LONG, barsOf, countOf, countUntil, toughen } from './_journey.mjs';
 import { goodbye } from './_dialogue.mjs';
 import { snapTo } from './_dayone.mjs';
 import { MARKS, findings, inDialogue, jump, pair, reaches, relogBoth, sameAs, skipped, snapshotOf, stageByHook, stageNow, stageWithin, stored, storedStage } from './_trib.mjs';
 
 export const managedPeer = true;
+// d28601ee (diag/s712.md): Dandras' death is a SHARED storied death, and a shared corpse's quest
+// loot (bk_dbcontract) is paid after questCorpseLootSeconds (default 180): 15 here, so the
+// contract arrives within the scenario's wait.
+export const serverRules = '\n[sharing]\nquestCorpseLootSeconds = 15\n';
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 40 * 60_000;
 const START = 'Old Mournhold: Manor District';
 const HIDEOUT = { rec: 'active_dbhideout', at: { x: 1536, y: -281, z: 763 } };
 const NORTH = 'Old Mournhold: Moril Manor, North Building';
 const DANDRAS = { rec: 'dandras vules', at: { x: 3, y: 3203, z: -19 } };
-const ASSASSIN = 'db_assassins';
+// The cell places the LEVELLED list db_assassins; the engine spawns db_assassin1c/1a/2a/3a/4a
+// and the probe keys rows by the spawned record, so 'db_assassins' never had a row: the old
+// lookup found 0, nobody fought the five Fight 100 assassins, and they killed B (d28601ee).
+const ASSASSIN_RE = /^db_assassin/;
+const RESET_HOURS = 2;
+const gameHours = async (c) => { try { return Number(JSON.parse(await c.eval('window.omw.state.gameTime||"{}"')).abs); } catch { return NaN; } };
+const noDeath = (ctx, name, when) => {
+  const d = srvEvents(ctx, 'player.death').filter((e) => e.name === name);
+  assert.equal(d.length, 0, `${name} died ${when} (${d.length}x, last ${JSON.stringify(d.slice(-1)[0] ?? null)})`);
+};
+/** Kills every standing db_assassin* on c's screen, each by its own record. */
+async function killAssassins(ctx, c) {
+  const probe = JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'));
+  const recs = Object.keys(probe).filter((k) => ASSASSIN_RE.test(k) && probe[k] && probe[k].dead !== true);
+  ctx.log(`  ${c.name}: assassins standing: ${JSON.stringify(recs.map((r) => `${r}x${probe[r].n ?? 1}`))}`);
+  let killed = 0;
+  for (const rec of recs) {
+    for (let i = 0; i < Number(probe[rec].n ?? 1); i++) {
+      const r = await killUntil(ctx, c, rec, { dmg: 200, budgetMs: 90_000 });
+      assert.ok(r.n >= 0, `${c.name}: ${rec} still standing after 90 s of blows (bars ${JSON.stringify(await barsOf(c))})`);
+      killed++;
+      if (!(await c.eval(standingExpr(rec)))) break;
+    }
+  }
+  return killed;
+}
 const CONTRACT = 'bk_dbcontract';
 const ATTACK = 'tr_dbattack', HUNT = 'tr_dbhunt';
 const WATCH = { quests: [HUNT, ATTACK], globals: [], actors: [] };
@@ -69,11 +101,18 @@ async function deathbed(ctx, c) {
   if (await inDialogue(c)) await goodbye(c).catch(() => {});
 }
 
+/** The contract reaches the pack by the take or by the quest-loot payment (s716's pattern,
+ *  141e256d): the credited killer's `dead` fact refuses a take from the shared body
+ *  (absent_in_phase, d28601ee), and the payment comes questCorpseLootSeconds after the death. */
 async function lootContract(ctx, c) {
-  await c.eval('window.omw.state.lootTest = ""; 1');
-  await c.cmd(`loot:${DANDRAS.rec}:${CONTRACT}`);
-  await c.waitFor('String(window.omw.state.lootTest||"").length > 0', 30_000, `${c.name}: the loot: hook answered for ${DANDRAS.rec}`);
-  assert.ok((await countOf(c, CONTRACT)) >= 1, `${c.name} took no ${CONTRACT} from Dandras' body (loot: said ${await c.eval('window.omw.state.lootTest')})`);
+  if (await countOf(c, CONTRACT) === 0) {
+    await c.eval('window.omw.state.lootTest = ""; 1');
+    await c.cmd(`loot:${DANDRAS.rec}:${CONTRACT}`);
+    await c.waitFor('String(window.omw.state.lootTest||"").length > 0', 30_000, 'x').catch(() => {});
+  }
+  const seen = await countUntil(ctx, c, CONTRACT, (x) => x >= 1, 60_000);
+  await ctx.sleep(3_000); // a refused take's undo and the payment can cross: settle, then count
+  assert.equal(await countOf(c, CONTRACT), 1, `${c.name} holds ${await countOf(c, CONTRACT)} ${CONTRACT} after Dandras' death (seen ${seen}; loot: said ${await c.eval('window.omw.state.lootTest')}; neither the take nor the quest-loot payment gave exactly one)`);
   await reaches(c, HUNT, 110, 'holding the contract (dbcontractScript)');
 }
 
@@ -81,7 +120,7 @@ export default async function run(ctx) {
   if (skipped(ctx)) return;
   const f = findings(ctx);
   let { a, b, boot } = await pair(ctx, 'dbh', START);
-  await Promise.all([toughen(ctx, a, 5), toughen(ctx, b, 3)]);
+  await Promise.all([toughen(ctx, a, 5), toughen(ctx, b, 5)]);
 
   // --- 1. the hideout activator, once per character.
   await stageByHook(ctx, a, ATTACK, 100, 'the Mournhold trip and the guard who names the sewers');
@@ -94,21 +133,13 @@ export default async function run(ctx) {
   await walkUpToHideout(ctx, b, 150);
   if (!(await stageWithin(b, HUNT, 1, LONG))) f.add(`B walked up to the hideout with TR_DBAttack 100 and its journal reads TR_DBHunt ${await stageNow(b, HUNT)}: A's pass spent the activator's doOnce for B`);
 
-  // --- 2. the shared hostiles of the North Building.
-  for (const [c, dx] of [[a, 0], [b, 150]]) await jump(ctx, c, HIDEOUT.rec, NORTH, { x: DANDRAS.at.x + 300 + dx, y: DANDRAS.at.y - 900, z: DANDRAS.at.z + 20 }, 'the sewer walk to Moril Manor');
-  for (const c of [a, b]) await c.waitFor(standingExpr(DANDRAS.rec), 120_000, `${c.name} does not see Dandras Vules standing`);
-  const probe = JSON.parse(await a.eval('window.omw.state.actorProbe||"{}"'));
-  const assassins = Number(probe[ASSASSIN]?.n ?? (probe[ASSASSIN] ? 1 : 0));
-  for (let i = 0; i < assassins; i++) {
-    const n = await hitUntil(ctx, a, ASSASSIN, `(function(){var r=JSON.parse(window.omw.state.actorProbe||"{}")["${ASSASSIN}"];return !r||r.dead===true;})()`, { dmg: 60, budgetMs: 90_000 });
-    if (n < 0) { ctx.log(`  assassin ${i + 1}: still standing after 90 s of blows (bars ${JSON.stringify(await barsOf(a))}); moving on`); break; }
-  }
-  if (assassins > 0) {
-    const seen = await b.waitFor(deadExpr(ASSASSIN), LONG, 'B sees an assassin dead').then(() => true, () => false);
-    if (!seen) f.add(`B never saw a db_assassin A killed dead (B's probe: ${JSON.stringify(JSON.parse(await b.eval('window.omw.state.actorProbe||"{}"'))[ASSASSIN] ?? null)})`);
-  }
+  // --- 2. the shared hostiles of the North Building: A alone (B waits outside until step 5).
+  await jump(ctx, a, HIDEOUT.rec, NORTH, { x: DANDRAS.at.x + 300, y: DANDRAS.at.y - 900, z: DANDRAS.at.z + 20 }, 'the sewer walk to Moril Manor');
+  await a.waitFor(standingExpr(DANDRAS.rec), 120_000, `${a.name} does not see Dandras Vules standing`);
+  const killedA = await killAssassins(ctx, a);
+  ctx.log(`  ${a.name} killed ${killedA} db_assassins`);
 
-  // --- 3. A's deathbed scene; B's journal must not take it.
+  // --- 3. A's deathbed scene; B's journal must not take it (B is outside, in the Manor District).
   const bMid = await snapshotOf(b, WATCH);
   await deathbed(ctx, a);
   await ctx.sleep(8_000);
@@ -119,12 +150,27 @@ export default async function run(ctx) {
   await lootContract(ctx, a);
   ctx.log('A: TR_DBHunt 1 -> 100 -> 110 by the hideout, the deathbed greeting and the contract');
 
-  // --- 5. B plays the same beat.
+  const deathAtH = await gameHours(a);
+  noDeath(ctx, a.name, 'before the end of its beat');
+
+  // --- 5. B plays the same beat, once the shared deaths have reset (2 game hours after A's).
+  const due = deathAtH + RESET_HOURS + 0.25;
+  for (const until = Date.now() + 10 * 60_000; Date.now() < until;) {
+    const now = await gameHours(b);
+    if (Number.isFinite(now) && now >= due) break;
+    await ctx.sleep(5_000);
+  }
+  ctx.log(`  ${b.name}: game hour ${await gameHours(b)} (Dandras died at ${deathAtH}; the shared deaths reset after ${RESET_HOURS} h)`);
+  noDeath(ctx, b.name, "before B's own turn");
+  await jump(ctx, b, HIDEOUT.rec, NORTH, { x: DANDRAS.at.x + 450, y: DANDRAS.at.y - 900, z: DANDRAS.at.z + 20 }, 'B takes the sewer walk to Moril Manor');
+  await killAssassins(ctx, b);
   const standsForB = await b.waitFor(standingExpr(DANDRAS.rec), 20_000, 'x').then(() => true, () => false);
   if (standsForB) await deathbed(ctx, b);
   else f.add(`Dandras is not standing for B after A's deathbed scene (${await b.eval(`JSON.stringify(JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(DANDRAS.rec)}]||null)`)}): A's kill left B no way to TR_DBHunt 100`);
   await lootContract(ctx, b).catch((e) => f.add(`B's own contract: ${e.message}`));
 
+  noDeath(ctx, a.name, 'before the relog');
+  noDeath(ctx, b.name, 'before the relog');
   // --- 6. relog and the stored records.
   await ctx.sleep(6_000);
   [a, b] = await relogBoth(ctx, a, b, 'dbh', boot);
