@@ -58,6 +58,12 @@ const beside = (p, dx = 0) => ({ x: p.at.x + 150 + dx, y: p.at.y, z: p.at.z + 20
 // its band (counted by the server's world.kill, since the probe row of 7 same-record liches is
 // first-wins), and a death fails by name after band() and at handIn's start.
 const maxHp = {}; // client name -> its toughened maximum
+// 846a5381 rerun (diag/s716.md): with OT3-802 Barilzar is fought on the SHARED path, a storied
+// death, so B sees his corpse until the OT3-270 reset (2 game hours, applied at a cell entry).
+// "Barilzar is not standing for B (dead:true)" right after A's beat was the design, not a leak.
+// B goes down to the crypt only once the game hour passes A's kill + 2.25, as s713 does.
+const RESET_HOURS = 2;
+const gameHours = async (c) => { try { return Number(JSON.parse(await c.eval('window.omw.state.gameTime||"{}"')).abs); } catch { return NaN; } };
 const refill = async (c) => { if (maxHp[c.name]) await c.cmd(`sethp:${maxHp[c.name]}`); };
 // a8e57a07 rerun (diag/s716.md, try 2): A (275 health, never refilled, 60-point blows) died in the
 // Barilzar fight to his melee and the lich 0x20030eb. The s726 pattern: toughen 8, refill every
@@ -155,6 +161,7 @@ export default async function run(ctx) {
   const b0 = await snapshotOf(b, WATCH);
   await snapTo(ctx, b, { x: LICH.at.x + 200, y: LICH.at.y - 300, z: LICH.at.z }, { cell: CRYPT, within: 500, what: "on the far side of Barilzar from the crypt's lich" });
   await band(ctx, a, f);
+  const killedAtH = await gameHours(a);
   await ctx.sleep(6_000);
   if (await inDialogue(b)) { f.add("Barilzar's greeting opened on B's screen (B has no TR_MazedBand)"); await goodbye(b).catch(() => {}); }
   f.add(sameAs(b0, await snapshotOf(b, WATCH), 'B', 'A met Barilzar and took the band'));
@@ -163,7 +170,15 @@ export default async function run(ctx) {
   // --- 3. A's hand-in; B looks into the chapel with A.
   await handIn(ctx, a, 0, b, f);
 
-  // --- 4. B, the same beat.
+  // --- 4. B, the same beat, once the shared corpse has reset (2 game hours after A's kill).
+  const due = killedAtH + RESET_HOURS + 0.25;
+  for (const until = Date.now() + 10 * 60_000; Date.now() < until;) {
+    const now = await gameHours(b);
+    if (Number.isFinite(now) && now >= due) break;
+    await ctx.sleep(5_000);
+  }
+  ctx.log(`  ${b.name}: game hour ${await gameHours(b)} (A killed Barilzar at ${killedAtH}; the shared corpse resets after ${RESET_HOURS} h)`);
+  noDeath(ctx, b.name, "before B's own turn");
   await stageByHook(ctx, b, QUEST, 20, 'B takes the same errand');
   await jumpFrom(ctx, b, CRYPT, { x: LICH.at.x + 900, y: LICH.at.y, z: LICH.at.z + 20 }, 'down to the crypt');
   await band(ctx, b, f);
