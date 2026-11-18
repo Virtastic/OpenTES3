@@ -259,6 +259,8 @@ export interface RunningServer {
   forks: PhaseForks;
   /** OT3-271: escorts of phase-relevant NPCs forked into the escort's phase. */
   escorts: EscortForks;
+  /** Quests and dialogue locks (tests: OT3-780 sets contentGuard). */
+  quests: Quests;
   flush(): Promise<void>;
   close(): Promise<void>;
 }
@@ -1484,6 +1486,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.talkingTo = (refKey, playerId) => quests.isDialogueHolder(refKey, playerId);
   world.talkedToByOther = (refKey, playerId) => quests.heldByOther(refKey, playerId); // OT3-357
   quests.setFineGuardCheck(config.rules.fineGuardCheck);
+  quests.contentGuard = (refKey) => contentTable.isGuardRef(refKey); // OT3-780
   quests.setThiefShout(config.rules.thiefShout !== false); // OT3-510
   world.talkedBeforeDrop = (refKey, player) => quests.takeDroppedTalk(refKey, player.charId); // OT3-278 outbox
   // OT3-292: OnDeath is the killer's and the party's sharing it, not every witness's.
@@ -4312,6 +4315,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     partyPhase: partyPhaseRef!,
     forks,
     escorts,
+    quests,
     flush: async () => {
       // Drain background writes first: they WRITE, so they must finish before the flush that
       // is supposed to persist everything, let alone before the stores close.

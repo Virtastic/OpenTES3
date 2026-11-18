@@ -587,6 +587,22 @@ export class ContentTable {
   }
   get evidenceChestCount(): number { return this.evidenceChests?.size ?? 0; }
 
+  /** OT3-780: guard-refs.json -- cellKey -> refKey -> 1 for every placed NPC of class Guard
+   *  (tools/scan-quests.mjs guardRefs), in the world's key space. Unset = no table. */
+  private rawGuardRefs: Record<string, Record<string, unknown>> | undefined = undefined;
+  private guardRefKeys: Set<string> | undefined = undefined;
+  setGuardRefs(table: Record<string, Record<string, unknown>>): void {
+    this.rawGuardRefs = table;
+    const out = new Set<string>();
+    for (const refs of Object.values(remapTableKeys(table, this.scanIdxMap) ?? {})) {
+      if (!refs || typeof refs !== 'object') continue;
+      for (const r of Object.keys(refs)) out.add(r);
+    }
+    this.guardRefKeys = out;
+  }
+  isGuardRef(refKey: string): boolean { return this.guardRefKeys?.has(refKey) ?? false; }
+  get guardRefCount(): number { return this.guardRefKeys?.size ?? 0; }
+
   /** OT3-179: stash-chests.json -- cellKey -> refKey -> record id of each rented room's stash
    *  (tools/scan-quests.mjs stashChests), in the world's key space. The operator's `stashes`
    *  ("<cellKey>|<refKey>" in the world's keys, as the wire names them) are added to it. */
@@ -657,6 +673,7 @@ export class ContentTable {
     this.setPhaseLocks(this.rawPhaseLocks);
     this.setRefPositions(this.rawRefPositions);
     if (this.rawEvidenceChests) this.setEvidenceChests(this.rawEvidenceChests); // OT3-574
+    if (this.rawGuardRefs) this.setGuardRefs(this.rawGuardRefs); // OT3-780
     if (this.rawStashChests) this.setStashChests(this.rawStashChests); // OT3-179
     if (this.phaseRefCount > 0 || this.phaseLockCount > 0) {
       log('info', 'content_table.phase_rekeyed', { map: Object.fromEntries(map), byName: this.scanOrder !== undefined, refs: this.phaseRefCount });
@@ -937,6 +954,13 @@ export class ContentTable {
         log('info', 'content_table.evidence_chests', { refs: table.evidenceChestCount });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_evidence_chests', { error: String(err) });
+      }
+      // OT3-780: every placed guard. Missing = none: only arresting guards count, as before.
+      try {
+        table.setGuardRefs(JSON.parse(await readFile(join(phaseDir, 'guard-refs.json'), 'utf8')) as Record<string, Record<string, unknown>>);
+        log('info', 'content_table.guard_refs', { refs: table.guardRefCount });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_guard_refs', { error: String(err) });
       }
       // OT3-616: the content's value of every global. Missing = none: a refused write of a global
       // the character never stored is not corrected on the client, as before.

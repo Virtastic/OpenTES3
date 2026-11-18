@@ -526,6 +526,40 @@ test('economy fix 8: fineGuardCheck = enforce refuses a drop from talking to a n
   assert.equal(((await peer.waitEvent('CrimeUpdate', (v) => (v as { bounty: number }).bounty === 0)).value as { bounty: number }).bounty, 0);
 });
 
+// OT3-780 (s654): a guard of the content files is a guard before it has arrested anyone. The
+// learned set alone flagged a sentence served with the Seyda Neen imperial guard
+// (quest.crime_drop_nonguard), and under enforce the drop was refused.
+test('OT3-780 fineGuardCheck = enforce accepts a drop from talking to a content-file guard that arrested nobody', async (t) => {
+  const { server } = await boot(t, {}, { rules: { fineGuardCheck: 'enforce' } });
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  const { c: a } = await join(t, server, 'Thief');
+  const GUARD = { __refnum: { index: 128965, contentFile: 0 } };
+  server.quests.contentGuard = (k) => k === 'c:128965:0';
+  a.sendEvent('CrimeUpdate', { bounty: 40 });
+  await peer.waitEvent('CrimeUpdate', (v) => (v as { bounty: number }).bounty === 40);
+  a.sendEvent('DialogueLock', { ref: GUARD, cellKey: '0,0', want: true });
+  await a.waitEvent('DialogueLockResult');
+  peer.inbox.events.length = 0;
+  a.sendEvent('CrimeUpdate', { bounty: 0 });
+  assert.equal(((await peer.waitEvent('CrimeUpdate', (v) => (v as { bounty: number }).bounty === 0)).value as { bounty: number }).bounty, 0,
+    'a fine paid to a content-file guard stands');
+});
+
+test('OT3-780 the scanner lists every placed guard; the content table answers per ref', async () => {
+  const { guardRefs } = await import('../tools/scan-quests.mjs' as string) as { guardRefs: (p: Map<string, { id: string; cell?: string }>, g: Set<string>) => Record<string, Record<string, number>> };
+  const placed = new Map([['c:128965:0', { id: 'imperial guard', cell: '-2,-9' }], ['c:5:0', { id: 'arrille', cell: "seyda neen, arrille's tradehouse" }],
+    ['c:6:0', { id: 'imperial guard', cell: undefined }]]);
+  const t = guardRefs(placed, new Set(['imperial guard']));
+  assert.deepEqual(t, { '-2,-9': { 'c:128965:0': 1 } });
+  const { ContentTable } = await import('../src/core/content-table');
+  const ct = ContentTable.defaults();
+  assert.equal(ct.isGuardRef('c:128965:0'), false, 'no table: nobody');
+  ct.setGuardRefs(t);
+  assert.equal(ct.isGuardRef('c:128965:0'), true);
+  assert.equal(ct.isGuardRef('c:5:0'), false);
+});
+
 test('#403 a REFUSED DialogueLock buys neither the same-cell jump nor the bounty drop', async (t) => {
   const { server } = await boot(t);
   const { c: a } = await join(t, server, 'Faker');

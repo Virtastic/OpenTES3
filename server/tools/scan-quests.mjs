@@ -403,6 +403,7 @@ export function load(files) {
   const kinds = new Map();        // OT3-278 (wire F3): obj id -> its record type, for the interactable ones
   const organic = new Set();      // OT3-585: CONT ids flagged Organic or Respawns
   const emptyConts = new Set();   // OT3-179: CONT ids whose record holds no items (no NPCO)
+  const guardNpcs = new Set();    // OT3-780: NPC_ ids of class Guard
   const names = files.map((f) => f.replace(/^.*[\\/]/, '').toLowerCase());
   for (const [fi, f] of files.entries()) {
     let dial = null;
@@ -508,6 +509,10 @@ export function load(files) {
         if (id && INTERACTABLE.has(t)) kinds.set(id, t);
         // OT3-585: a container that refills (CONT FLAG: 1 Organic, 2 Respawns), so the server never
         // has to take a client's word for it. A later record replaces an earlier one's flags.
+        // OT3-780: an NPC of class Guard (CNAM), the last record's class winning.
+        if (id && t === 'NPC_') {
+          if (zstr(sub(rec, 'CNAM') ?? Buffer.alloc(0)).toLowerCase() === 'guard') guardNpcs.add(id); else guardNpcs.delete(id);
+        }
         if (id && t === 'CONT') {
           const fl = sub(rec, 'FLAG');
           if (fl && fl.length >= 4 && (fl.readUInt32LE(0) & 3) !== 0) organic.add(id); else organic.delete(id);
@@ -528,7 +533,7 @@ export function load(files) {
     if (!refsById.has(id)) refsById.set(id, []);
     refsById.get(id).push({ refKey, cell });
   }
-  return { scripts, startup, globals, attached, actorAttached, dials, cells, refCells, refsById, interiors, placed, kinds, organic, emptyConts };
+  return { scripts, startup, globals, attached, actorAttached, dials, cells, refCells, refsById, interiors, placed, kinds, organic, emptyConts, guardNpcs };
 }
 
 // OT3-278 (wire F3): what a player can reach for -- containers, doors, activators, the carryable
@@ -556,6 +561,15 @@ export function refPositions(placed, kinds, organic = new Set()) {
 export function evidenceChests(placed) {
   const out = {};
   for (const [refKey, p] of placed) if (p.id === 'stolen_goods' && p.cell) (out[p.cell] ??= {})[refKey] = 1;
+  return out;
+}
+
+/** OT3-780: guard-refs.json -- cellKey -> refKey -> 1 for every placed NPC of class Guard, so a
+ *  fine paid or a sentence served in dialogue with any guard is a guard's (core/quests.ts
+ *  fineGuardCheck), not only one that arrested someone since the server started. */
+export function guardRefs(placed, guardNpcs) {
+  const out = {};
+  for (const [refKey, p] of placed) if (p.cell && guardNpcs?.has(p.id)) (out[p.cell] ??= {})[refKey] = 1;
   return out;
 }
 
@@ -1033,6 +1047,8 @@ export function scan(files, opts = {}) {
   report.refPositions = { cells: Object.keys(positions).length, refs: Object.values(positions).reduce((n, c) => n + Object.keys(c).length, 0) };
   const evidence = evidenceChests(db.placed); // OT3-574
   report.evidenceChests = Object.values(evidence).reduce((n, c) => n + Object.keys(c).length, 0);
+  const guards = guardRefs(db.placed, db.guardNpcs); // OT3-780
+  report.guardRefs = Object.values(guards).reduce((n, c) => n + Object.keys(c).length, 0);
   const stashes = stashChests(db.placed, db.kinds, db.organic, db.emptyConts); // OT3-179
   report.stashChests = Object.values(stashes).reduce((n, c) => n + Object.keys(c).length, 0);
   // OT3-716: the guild member stashes ride the same table, as {id, faction, rank}; a rented room's
@@ -1045,7 +1061,7 @@ export function scan(files, opts = {}) {
   // when it refuses a write of a global the character has no stored value for (core/quests.ts).
   const globalDefaults = Object.fromEntries([...db.globals].filter(([, v]) => Number.isFinite(v)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   report.globalDefaults = Object.keys(globalDefaults).length;
-  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, evidence, stashes, globalDefaults, report };
+  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, evidence, guards, stashes, globalDefaults, report };
 }
 
 /*
@@ -1338,6 +1354,7 @@ export function writeTables(outDir, t) {
   // OT3-278 (wire F3): compact (one line), it is the largest table and only read by the server.
   if (t.positions) writeFileSync(join(outDir, 'ref-positions.json'), JSON.stringify(t.positions) + '\n');
   if (t.evidence) w('evidence-chests.json', t.evidence); // OT3-574
+  if (t.guards) w('guard-refs.json', t.guards); // OT3-780 (optional for the server)
   if (t.stashes) w('stash-chests.json', t.stashes); // OT3-179
   if (t.globalDefaults) w('global-defaults.json', t.globalDefaults); // OT3-616 (optional for the server)
   // OT3-278: the files behind every "c:<refnum>:<i>" key's i, so the server can re-key the

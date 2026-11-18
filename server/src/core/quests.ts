@@ -1964,7 +1964,7 @@ export class Quests {
       || (player.lastDialogueAt !== undefined && now - player.lastDialogueAt <= Quests.GUEST_WRITE_GRACE_MS);
     let nonGuard = false;
     if (player.system !== true && !arrested && talked && bounty < (player.bounty ?? 0)
-        && !(player.lastTalkKey !== undefined && this.knownGuards.has(player.lastTalkKey))) {
+        && !(player.lastTalkKey !== undefined && this.isGuard(player.lastTalkKey))) {
       nonGuard = true;
       log('warn', 'quest.crime_drop_nonguard', { from: player.name, have: player.bounty ?? 0, got: bounty, npc: player.lastTalkKey ?? null, mode: this.fineGuardCheck });
       this.ctx.noteAnomaly?.(player.accountKey, 'crime_drop_nonguard');
@@ -2384,6 +2384,11 @@ export class Quests {
     this.knownGuards.add(guardKey);
   }
   private readonly knownGuards = new Set<string>();
+  /** OT3-780: a placed NPC of class Guard in the content files (ContentTable.isGuardRef, wired in
+   *  server.ts). The learned set alone missed every guard that had arrested nobody yet (s654: the
+   *  Seyda Neen imperial guard a sentence was served with was flagged crime_drop_nonguard). */
+  contentGuard: ((refKey: string) => boolean) | undefined = undefined;
+  private isGuard(refKey: string): boolean { return this.knownGuards.has(refKey) || this.contentGuard?.(refKey) === true; }
   private fineGuardCheck: 'enforce' | 'observe' = 'observe';
   setFineGuardCheck(mode: 'enforce' | 'observe', guards?: Iterable<string>): void {
     this.fineGuardCheck = mode;
