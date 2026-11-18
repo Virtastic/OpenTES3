@@ -13,38 +13,62 @@
 //   localsOf: the local script variables of the nearest content ref of `rec` on this engine
 //     (lscript:, OT3-619), the nonce echoed so the answer is this call's.
 //
-// The scratch is FreedSlavesCounter (Morrowind.esm, a short), the global the journey scenarios
-// already use as a marker (s446); nothing in the cells these scenarios use reads it. A scenario
-// that also needs a marker uses another global for it.
+// THE SCRATCH is Rent_Vos_Varo (Morrowind.esm, a short): with script classes on it is a STORY
+// global (pub_vos_varo, the Vos inn's local script on Burcanius Varo, reads and writes it), so the
+// server keeps a client's write on that character and never relays it to the sim peer. The first
+// choice, FreedSlavesCounter, is not one (no script names it): its writes went to the peer and
+// came back (below). Every scenario that uses this file runs with the class table on.
 import { hasExpr, pick, mirror } from './_journey.mjs';
 
-export const SCRATCH = 'FreedSlavesCounter';
+export const SCRATCH = 'Rent_Vos_Varo';
 const SENTINEL = -7;
+
+// THE PEER ECHO (sweep of 468af73c, s863), why the scratch moved: FreedSlavesCounter is not a story
+// global, so a client's write is relayed to the sim peer, whose engine reports it back; for INPUT_DRIVING_MS (5 s,
+// server/src/core/players.ts) the server then treats the global as the peer's and answers any
+// other client write with the peer's value (quests.ts quest.global_peer_owned). Two writes
+// closer than that lost the second: the line's write snapped back to the sentinel ("never
+// wrote"), and the sentinel snapped back to the previous read (GetHealth "read" 1 and 0: the
+// last GetTarget / GetAttacked values). So every client write here is QUIET_MS after the last
+// one, and a value counts only once it has held for QUIET_MS (a refusal lands within one RTT):
+// kept with the story scratch too, so a table that does not list it fails slowly, not falsely.
+const QUIET_MS = 8_000; // the window plus the echo's own trip back
+const valueOf = async (c) => pick(await mirror(c, 'globalVars'), SCRATCH);
 
 /** One opcode read on `c`: `Set SCRATCH to <expr>` run on `onRec`. Returns the number, or throws
  *  naming whether the hook ran at all. */
-export async function mwRead(ctx, c, onRec, expr, { timeoutMs = 45_000 } = {}) {
+export async function mwRead(ctx, c, onRec, expr, { timeoutMs = 60_000 } = {}) {
+  await ctx.sleep(QUIET_MS); // clear of the previous read's write
   await c.cmd(`gvar:${SCRATCH}:${SENTINEL}`);
   await c.waitFor(hasExpr('globalVars', SCRATCH, SENTINEL), 30_000, `${c.name}: the scratch global ${SCRATCH} took the sentinel ${SENTINEL}`);
+  await ctx.sleep(QUIET_MS); // clear of the sentinel's write, and it must still hold
+  const settled = await valueOf(c);
+  if (settled !== SENTINEL) throw new Error(`${c.name}: the sentinel ${SENTINEL} of ${SCRATCH} did not hold (now ${settled}): something else writes the scratch global`);
   const said = () => c.logMatches(/\[mp\] (mpTestRunScript|nearestContentRef)/);
   const n0 = said().length;
   const line = `Set ${SCRATCH} to ${expr}`;
   await c.cmd(`mwscript:${onRec}:${line}`);
   const until = Date.now() + timeoutMs;
-  let resent = false;
+  let sentAt = Date.now();
   for (;;) {
-    const v = pick(await mirror(c, 'globalVars'), SCRATCH);
-    if (typeof v === 'number' && v !== SENTINEL) return v;
+    const v = await valueOf(c);
+    if (typeof v === 'number' && v !== SENTINEL) {
+      await ctx.sleep(QUIET_MS);
+      const held = await valueOf(c);
+      if (held === v) return v;
+      ctx.log(`  ${c.name}: "${line}" wrote ${v}, then the global went to ${held}: read again`);
+      return mwRead(ctx, c, onRec, expr, { timeoutMs: Math.max(10_000, until - Date.now()) });
+    }
     const fresh = said().slice(n0);
     if (fresh.some((l) => /engine built without OMW_TEST_HOOKS/.test(l))) throw new Error('the engine has no mp.testRunResult: bake it with TEST_HOOKS=1');
-    // No ref of onRec near the player yet: ask once more (a read is harmless to repeat).
-    if (!resent && fresh.some((l) => /mpTestRunScript: no ref of/.test(l))) {
-      resent = true;
-      await ctx.sleep(3_000);
-      await c.cmd(`mwscript:${onRec}:${line}`);
-    }
     if (Date.now() > until) {
       throw new Error(`${c.name}: "${line}" on ${onRec} never wrote ${SCRATCH} in ${timeoutMs / 1000} s (still ${v}); the hook said: ${fresh.join(' | ') || 'nothing'}`);
+    }
+    // No ref of onRec near the player yet, or nothing changed: ask again (a read is harmless to
+    // repeat), never sooner than QUIET_MS after the last line.
+    if (Date.now() - sentAt > 2 * QUIET_MS) {
+      sentAt = Date.now();
+      await c.cmd(`mwscript:${onRec}:${line}`);
     }
     await ctx.sleep(1_000);
   }

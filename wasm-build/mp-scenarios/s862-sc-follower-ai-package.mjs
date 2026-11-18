@@ -10,7 +10,7 @@
 // THE TARGET: S'Vandra, "Hlormaren, Dome" (s213's setup). slaveScript (run=client) is the game's
 // own bought-slave follower: slaveStatus 2 -> AIFollow Player, through the mvar: hook as the "buy"
 // result does it. The read is the opcode itself, on each client's engine: the mwscript: hook runs
-// `Set FreedSlavesCounter to GetCurrentAIPackage` with S'Vandra as the implicit ref (_mwread.mjs).
+// `Set Rent_Vos_Varo to GetCurrentAIPackage` with S'Vandra as the implicit ref (_mwread.mjs).
 //   1. before: both clients read her package (logged; the holder's wander, not asserted);
 //   2. A recruits her (slaveScript's AIFollow -> ScriptOrder -> the peer's follow claim);
 //   3. B -- who stacked no AI on its copy and whose puppet runs none -- reads 3 (Follow), and so
