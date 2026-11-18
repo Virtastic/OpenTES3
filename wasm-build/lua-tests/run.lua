@@ -5705,6 +5705,16 @@ do
   check('one Confiscated for the stack, at the chest in its cell; a nameless one is dropped',
     #sent == 1 and sent[1].ref == chest and sent[1].cellKey == 'vivec, hlaalu prison cells'
     and sent[1].itemId == 'misc_dwrv_goblet00' and sent[1].n == 2)
+  -- OT3-779 (s654): Seyda Neen's evidence chest is in the Census and Excise Office, a chargen cell.
+  local census = 'seyda neen, census and excise office'
+  check('the Census office is a chargen cell (the guard this passes)', require('scripts.mp.shared').isChargenCell(census) == true)
+  local ev = { id = 'ev2', contentFile = 'morrowind.esm', isValid = function() return true end }
+  objects.onScriptNote({ kind = 'confiscate', ref = ev, recordId = 'misc_com_bottle_14', count = 1, cellKey = census })
+  local inCensus = 0
+  for _, c in ipairs(env.calls.events) do if c.name == 'Confiscated' and c.body.cellKey == census then inCensus = inCensus + 1 end end
+  check('a confiscation into the Census office evidence chest is sent, not dropped as chargen play', inCensus == 1, inCensus .. ' sent')
+  check('only Confiscated may leave a chargen cell', objects.CHARGEN_OK ~= nil and objects.CHARGEN_OK.Confiscated == true
+    and (function() local n = 0; for _ in pairs(objects.CHARGEN_OK) do n = n + 1 end; return n end)() == 1)
   local cpp = io.open('./openmw/apps/openmw/mwmechanics/mechanicsmanagerimp.cpp'):read('*a')
   check('the engine notes each moved stack on a multiplayer client',
     cpp:find('MWMP::effectNote("confiscate", targetContainer)', 1, true) ~= nil and cpp:find('note.mCount = toMove;', 1, true) ~= nil)

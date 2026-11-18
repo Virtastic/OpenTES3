@@ -291,6 +291,12 @@ end
 -- same world ("the papers never appear"). Nothing in these cells is reported out either: a
 -- tutorial prop has no business in shared world state.
 local isChargenCell = shared.isChargenCell
+-- OT3-779: what may leave a chargen cell anyway. Seyda Neen's evidence chest (stolen_goods,
+-- c:414037:0) stands in the Census and Excise Office, so every arrest there filed its goods into a
+-- chargen cell and the report was dropped: the goods vanished (s654). A confiscation is not
+-- tutorial play, and the server takes it only into a content-file evidence chest (OT3-574).
+local CHARGEN_OK = { Confiscated = true }
+objects.CHARGEN_OK = CHARGEN_OK
 
 local function sendAddressed(eventName, obj, extra)
     local addr = addrOf(obj)
@@ -301,7 +307,7 @@ local function sendAddressed(eventName, obj, extra)
     extra = extra or {}
     for k, v in pairs(addr) do extra[k] = v end
     extra.cellKey = extra.cellKey or cellKeyOfObj(obj)
-    if isChargenCell(extra.cellKey) then
+    if isChargenCell(extra.cellKey) and not CHARGEN_OK[eventName] then
         dropOut(eventName, 'chargen-cell', tostring(extra.cellKey))
         return false
     end

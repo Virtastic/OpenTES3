@@ -110,3 +110,16 @@ test('the scan lists every placed stolen_goods chest, and the table answers per 
   assert.equal(ct.isEvidenceChest('Vivec, Hlaalu Prison Cells', 'c:5150:0'), true);
   assert.equal(ct.isEvidenceChest(TOWN, 'c:7777:0'), false);
 });
+
+// OT3-779 (s654): Seyda Neen's evidence chest (stolen_goods, c:414037:0) stands in the Census and
+// Excise Office, a chargen cell. The server files into it like any other evidence chest.
+test('Confiscated into the Census and Excise Office evidence chest is filed (OT3-779)', async (t) => {
+  const { dataDir, server, a, charId } = await setup(t, true);
+  const CENSUS = 'seyda neen, census and excise office';
+  server.world.evidenceChest = (c, k) => c.toLowerCase() === CENSUS && k === 'c:414037:0';
+  a.sendEvent('Confiscated', { ref: { __refnum: { index: 414037, contentFile: 0 } }, cellKey: CENSUS, itemId: 'misc_dwrv_goblet00', n: 3 });
+  await wait(150);
+  await server.flush();
+  const cont = (await new CellStore(dataDir).get(CENSUS)).containers['c:414037:0'];
+  assert.deepEqual(cont?.views?.[charId]?.items, [{ id: 'misc_dwrv_goblet00', n: 3 }], 'the goods are in the Census office chest');
+});
