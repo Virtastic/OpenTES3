@@ -29,8 +29,12 @@ export default async function run(ctx) {
   const a = await ctx.launchClient('fel-a', '');
   const b = await ctx.launchClient('fel-b', '');
   for (const c of [a, b]) await c.waitFor("window.omw.state.state === 'Joined'", LONG, `${c.name}: joined`);
-  const nameB = String(await b.eval("window.omw.state.profileUsername || window.omw.state.selfName || ''"));
-  assert.ok(nameB !== '', 'B has a username to be invited by');
+  // OT3-650: the invite resolves the player's NAME (social.ts targetAcct -> roster.findByName), which
+  // the page keeps as window.__omwSelfName (s845, s650, s370, s654 invite or mail by it). The old
+  // read, profileUsername || selfName, is the onboarding handle a harness account never sets and a
+  // mirror no script writes: both tries of d28601ee stopped here (opentes3-work/diag/s840.md).
+  const nameB = String(await b.eval("window.omw.state.profileUsername || window.__omwSelfName || ''"));
+  assert.ok(nameB !== '', 'B has a name to be invited by (profileUsername or __omwSelfName)');
   const title = `Tea ${String(ctx.runId).replace(/[^A-Za-z0-9]/g, '').slice(-8) || 'Drinkers'}`;
 
   // 1. Found it.
