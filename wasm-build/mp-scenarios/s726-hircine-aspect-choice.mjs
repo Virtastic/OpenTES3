@@ -34,7 +34,7 @@
 //   - the aspect's corpse can be looted with loot: for both items.
 // SKIPS without Bloodmoon.esm. RETAIL DATA + managed peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
-import { BOOT, deadOrGoneExpr, hitUntil, ownerToken, standingExpr } from './_phase.mjs';
+import { BOOT, deadOrGoneExpr, hitUntil, killUntil, ownerToken, srvEvents, standingExpr } from './_phase.mjs';
 import { LONG, countOf, countUntil, relogFresh, toughen } from './_journey.mjs';
 import { stageOf } from './_dialogue.mjs';
 import { snapTo } from './_dayone.mjs';
@@ -57,6 +57,24 @@ const CHOICES = [ // button -> stage, aspect, prize
 const MARKS = [732, 733];
 let bHunt0; // B's BM_WildHunt once Karstaag is down (see run())
 const cellOf = async (c) => String(await c.eval('window.omw.state.cell||""'));
+// cd895b59 rerun (diag/s726.md): Hircine's box works (A chose Strength, B got its own box), but
+// the aspect (level 100, 1850-2000 health, blows of 80-140) killed the 215-health fighter striking
+// 60 a blow, and hitUntil(deadOrGoneExpr) read the respawn as "gone". Now fighters are toughened
+// 8 steps and refilled every 1.5 s through the fight, strike 900 every 1 s (as for Karstaag), the
+// kill is killUntil's (a striker's own death or departure is not a kill), and a death or leaving
+// the hall fails by name.
+const maxHp = {}; // client name -> its toughened maximum
+const noDeath = (ctx, name, when) => {
+  const d = srvEvents(ctx, 'player.death').filter((e) => e.name === name);
+  if (d.length === 0) return;
+  const hits = String(ctx.serverLogTail(1e9)).split('\n').filter((l) => /hit on peer: Generated:/.test(l)).slice(-4).map((l) => l.slice(0, 240));
+  assert.fail(`${name} died ${when} (${d.length}x, last ${JSON.stringify(d.slice(-1)[0])}); the peer's last blows on avatars: ${hits.join(' | ') || '(none in the tail)'}`);
+};
+function keepFull(ctx, c) {
+  let on = true;
+  const run = (async () => { while (on) { if (maxHp[c.name]) await c.cmd(`sethp:${maxHp[c.name]}`).catch(() => {}); await ctx.sleep(1_500); } })();
+  return async () => { on = false; await run; };
+}
 /** hircine2Script as this engine runs it (lscript:, OT3-619): where it stands (speech 6: waiting
  *  for the player within 512 u at 82; 7-9: enable and the first line; 10: the box) and how far
  *  the player is. Sweep of 1d545cd5 ended with 82 and no box twice and could not say which. */
@@ -90,8 +108,11 @@ async function face(ctx, c, ch, other) {
   await stageIs(c, HUNT, ch.stage, `the answer (button ${ch.button})`);
   await c.waitFor(standingExpr(ch.aspect), 120_000, `${c.name}: ${ch.aspect} never stood (hircine2Script's Enable after the speech)`);
   if (other) assert.equal(await other.eval(standingExpr(ch.aspect)), false, `${other.name} sees ${c.name}'s ${ch.aspect}`);
-  const n = await hitUntil(ctx, c, ch.aspect, deadOrGoneExpr(ch.aspect), { dmg: 60, budgetMs: 240_000 });
-  assert.ok(n >= 0, `${c.name}: ${ch.aspect} never died from ${c.name}'s blows`);
+  const stopFull = keepFull(ctx, c);
+  const k = await killUntil(ctx, c, ch.aspect, { dmg: 900, every: 1_000, budgetMs: 120_000 }).finally(stopFull);
+  noDeath(ctx, c.name, `fighting ${ch.aspect}`);
+  assert.ok(k.n >= 0, `${c.name}: ${ch.aspect} never died from ${c.name}'s blows (${k.why ?? k.how})`);
+  assert.equal((await cellOf(c)).toLowerCase(), HALL.toLowerCase(), `${c.name} is not in the hall after killing ${ch.aspect}`);
   await stageIs(c, HUNT, ch.done, 'the aspect\'s death');
   for (const it of [ch.prize, KEY]) await c.cmd(`loot:${ch.aspect}:${it}`);
   assert.ok(await countUntil(ctx, c, ch.prize, (x) => x > g0) > g0, `${c.name}: ${ch.prize} did not come off the aspect`);
@@ -125,7 +146,7 @@ export default async function run(ctx) {
   bHunt0 = await stageOf(b, HUNT);
   ctx.log(`  Karstaag down in ${giantBlows} blows; journals now A ${await stageOf(a, HUNT)}, B ${bHunt0}`);
   assert.ok(!(Number(bHunt0 ?? 0) >= 82), `A's kill of Karstaag wrote B's ${HUNT} ${bHunt0} (his OnDeath ran as B's on B's engine)`);
-  await Promise.all([toughen(ctx, a, 3), toughen(ctx, b, 3)]);
+  [maxHp[a.name], maxHp[b.name]] = await Promise.all([toughen(ctx, a, 8), toughen(ctx, b, 8)]);
   await snapTo(ctx, b, { ...HIRCINE_AT, y: HIRCINE_AT.y - 250 }, { cell: HALL, within: 300, what: 'beside Hircine\'s place' });
 
   // --- 1-4. A's hunt, B beside.
