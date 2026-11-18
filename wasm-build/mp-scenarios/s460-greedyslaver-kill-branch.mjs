@@ -62,8 +62,16 @@ export default async function run(ctx) {
   await toughen(ctx, a, 3);
 
   // --- 2. the kill, in the Great Market.
+  // OT3-756 follow-up (sweep of 468af73c, both tries): every hitn answered "mpTestHit: no victim
+  // for brallion" for 180 s, and the server's relay stats had A in -2,-9 by then: the run never
+  // said where A stood or what A's engine held of Brallion. Said now, before and after.
+  const where = async () => `A in "${await cellOf(a)}", bars ${await a.eval('String(window.omw.state.selfStats||"")')}, `
+    + `${BRALLION} on A's screen ${JSON.stringify(JSON.parse(await a.eval('window.omw.state.actorProbe||"{}"'))[BRALLION] ?? null)}, `
+    + `hidden ${JSON.stringify(JSON.parse(await a.eval('window.omw.state.actorProbeOff||"{}"'))[BRALLION] ?? null)}`;
+  ctx.log(`  before the kill: ${await where()}`);
+  assert.equal(String(await cellOf(a)), START, `A left ${START} before the kill (respawned or moved?): ${await where()}`);
   const n = await hitUntil(ctx, a, BRALLION, deadExpr(BRALLION), { dmg: 40, budgetMs: 180_000 });
-  assert.ok(n >= 0, `${BRALLION} never died on A's screen from A's blows (hitn: hook)`);
+  assert.ok(n >= 0, `${BRALLION} never died on A's screen from A's blows (hitn: hook): ${await where()}`);
   ctx.log(`A killed ${BRALLION} in ${n} blow(s)`);
   // OT3-758 acceptance: a take from the body within 2 s of the kill meets no phase refusal (the
   // private corpse leaves A's screen as the loot is paid; the loot: hook finds no body).
