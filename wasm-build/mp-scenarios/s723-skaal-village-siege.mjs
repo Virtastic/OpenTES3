@@ -34,7 +34,7 @@
 //     "SkaalAttack == 3" greeting; ex_s_window is an enabled ref of the village for the move inside.
 // SKIPS without Bloodmoon.esm. RETAIL DATA + managed peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
-import { BOOT, deadOrGoneExpr, disabledExpr, goneExpr, hitUntil, standingExpr } from './_phase.mjs';
+import { BOOT, deadOrGoneExpr, disabledExpr, goneExpr, hitUntil, srvEvents, standingExpr } from './_phase.mjs';
 import { LONG, relogFresh, toughen } from './_journey.mjs';
 import { goodbye, stageExpr, stageOf, talkTo } from './_dialogue.mjs';
 import {
@@ -96,6 +96,18 @@ async function greathall(ctx, c, dx) {
   assert.ok(n >= 0, `${c.name}: the two Greathall werewolves did not both die (${QUEST} ${await stageOf(c, QUEST)})`);
 }
 
+/** d28601ee (diag/s723.md): B, never toughened, died 16-17 s after landing in the village (both
+ *  tries) and the run reported it 3 minutes later as "no ref of ex_s_window" from Seyda Neen. A
+ *  death now fails where it happens, naming who died and the peer's last hits on avatars (the
+ *  likely killers: the peer's armed bm_werewolf_skaal1*, OT3-794). */
+function noDeaths(ctx, players, when) {
+  const names = players.map((c) => c.name);
+  const d = srvEvents(ctx, 'player.death').filter((e) => names.includes(e.name));
+  if (d.length === 0) return;
+  const hits = String(ctx.serverLogTail(1e9)).split('\n').filter((l) => /hit on peer: Generated:/.test(l)).slice(-4).map((l) => l.slice(0, 220));
+  assert.fail(`${d.map((e) => e.name).join(', ')} died ${when} (${JSON.stringify(d.slice(-1)[0])}); the peer's last hits on avatars: ${hits.join(' | ') || '(none in the tail)'}`);
+}
+
 export default async function run(ctx) {
   if (skipWithoutBloodmoon(ctx)) return;
   if (!ctx.startSimPeer(VILLAGE)) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
@@ -103,16 +115,20 @@ export default async function run(ctx) {
   for (const c of [a, b]) assert.equal(await stageOf(c, QUEST), undefined, `${c.name} already has ${QUEST}`);
   const gB0 = await globalsOf(b, WATCHED);
 
-  // --- 1-2. A's alarm and the fight outside, B beside A.
+  // --- 1-2. A's alarm and the fight outside, B beside A (B toughened first: it stands among them).
+  await toughen(ctx, b, 3);
   const outB = goOut(ctx, b, HALL_VIA, { ...IN_VILLAGE, x: IN_VILLAGE.x + 250 }, VILLAGE);
   await siege(ctx, a, 0);
   await outB;
+  noDeaths(ctx, [a, b], "during A's siege");
+  assert.equal(String(await b.eval('window.omw.state.cell||""')), VILLAGE, `B is not in ${VILLAGE} after A's siege (the checks below would read another place)`);
   for (const w of WOLVES) assert.ok(await b.eval(`(${disabledExpr(w)}) || (${goneExpr(w)})`), `B (no quest) sees ${w}: A's werewolves leaked into B's village`);
   assert.equal(await stageOf(b, QUEST), undefined, `A's siege wrote B's ${QUEST}`);
   assert.deepEqual(await globalsOf(b, WATCHED), gB0, "A's siege moved B's SkaalAttack / werewolfdead");
   ctx.log('ok: A fought off seven werewolves only A could see (BM_SkaalAttack 20)');
 
   // --- 3. the hall after the fight, for each.
+  noDeaths(ctx, [a, b], 'before the hall');
   await goInto(ctx, b, VILLAGE_VIA, HALL, { ...HALL_AT, x: HALL_AT.x + 250 });
   await b.waitFor(standingExpr(THARSTEN), LONG, "B lost Tharsten to A's siege");
   await b.waitFor(standingExpr(GUARD), LONG, "skaal_guard2 is dead on B's screen (A's SetHealth 0 reached B)");
@@ -136,6 +152,7 @@ export default async function run(ctx) {
   await greathall(ctx, b, 250);
   assert.ok(storedSpells(await storedUntil(ctx, MARKS[1], (d) => storedSpells(d).includes(BLOOD))).includes(BLOOD), "B's own siege did not give B the werewolf blood");
   assert.equal(await stageOf(a, QUEST), 30, "B's siege moved A's journal");
+  noDeaths(ctx, [a, b], 'during the run');
   noLuaErrors(a, b);
   ctx.log('PASS: the siege of the Skaal village was each defender\'s own: wolves, deaths, Tharsten and the blood');
 }
