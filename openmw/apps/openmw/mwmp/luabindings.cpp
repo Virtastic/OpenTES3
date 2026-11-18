@@ -1522,7 +1522,7 @@ namespace MWMP
                         // creates it and logs a warning: the same lock, the same thread, a deadlock
                         // of the main loop. Ask the type first (it creates nothing) and read the
                         // value into a local before logging.
-                        auto* world = MWBase::Environment::get().getWorld();
+                        const auto world = MWBase::Environment::get().getWorld(); // Misc::NotNullPtr
                         if (name.find('.') == std::string::npos && world->getGlobalVariableType(name) != ' ')
                         {
                             const float value = world->getGlobalFloat(name);
