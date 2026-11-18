@@ -17,6 +17,7 @@
 // be untouchable).
 import { spawn, execSync, spawnSync } from 'node:child_process';
 import { moveLines } from './harness-loglines.mjs';
+import { errorPageOf, httpProblem, playPort } from './harness-health.mjs';
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import net from 'node:net';
@@ -33,7 +34,7 @@ const SCENARIO_DIR = join(ROOT, 'wasm-build', 'mp-scenarios');
 // on the developer's own machine — where six concurrent engine boots fight the daily driver,
 // which is why it stopped being run at all. The build server has 32 cores and no one using it.
 const CHROME = process.env.CHROME_BIN || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const PLAY_PORT = 8910; // fixed in play/server.py (no port flag); we reuse a live one if present
+const PLAY_PORT = playPort(); // OT3-774: OMW_PLAY_PORT, else 8910; handed to play/server.py as PORT; a live one there is reused
 // Full engine boot to world + MP join; ~30-60s on a real GPU. SwiftShader (a CI box with no
 // GPU) is several times slower and the engine is genuinely making progress the whole time, so
 // a fixed 120s reported a stall that was really just software rasterisation.
@@ -365,18 +366,39 @@ async function startGameServer(extraRules = '', extraEnv = {}, opts = {}) {
 }
 
 // --- play/server.py (one instance reused across scenarios) -----------------------------------
-async function ensurePlayServer() {
-  // The port is a constant in server.py; if something already serves /index.html there
-  // (e.g. a dev instance the user left running) just reuse it instead of failing the bind.
-  try {
-    const r = await fetch(`http://127.0.0.1:${PLAY_PORT}/index.html`);
-    if (r.ok) { console.log(`[harness] reusing play server on :${PLAY_PORT}`); return { stop: () => {} }; }
-  } catch {}
+// OT3-774: HEALTH-CHECKED, NOT ASSUMED. It was spawned once and never looked at again; when a host
+// `pkill -f "python3 server.py"` killed it mid-sweep (2026-11-18 00:15:53, both lanes), every later
+// boot loaded Chrome's error page and timed out. check() asks for /index.html (3 s) before every
+// scenario and every client boot, and starts a new one when it does not answer. Only a process
+// THIS harness started is ever killed (stop), by its own handle.
+function spawnPlay() {
   // OPENMW_TEST_SHAPING: /__test/shape (ctx.shapeStreamedData), the streamed reads' link.
-  const proc = spawn('python3', ['server.py'], { cwd: join(ROOT, 'play'), stdio: 'ignore',
-    env: { ...process.env, OPENMW_TEST_SHAPING: '1', OPENMW_OPEN: '0' } });
-  await waitHttp(`http://127.0.0.1:${PLAY_PORT}/index.html`, 10_000, 'play/server.py');
-  return { stop: () => { try { proc.kill('SIGTERM'); } catch {} } };
+  return spawn('python3', ['server.py'], { cwd: join(ROOT, 'play'), stdio: 'ignore',
+    env: { ...process.env, PORT: String(PLAY_PORT), OPENMW_TEST_SHAPING: '1', OPENMW_OPEN: '0' } });
+}
+async function ensurePlayServer() {
+  const url = `http://127.0.0.1:${PLAY_PORT}/index.html`;
+  let proc = null;
+  // If something already serves /index.html there (a dev instance the user left running), reuse it.
+  if (!(await httpProblem(url, 3_000))) console.log(`[harness] reusing play server on :${PLAY_PORT}`);
+  else {
+    proc = spawnPlay();
+    await waitHttp(url, 10_000, 'play/server.py');
+  }
+  return {
+    stop: () => { if (proc) try { proc.kill('SIGTERM'); } catch {} },
+    /** true when it answers (now or after a restart); `why` names the moment for the log. */
+    check: async (why) => {
+      const bad = await httpProblem(url, 3_000);
+      if (!bad) return true;
+      if (proc) try { proc.kill('SIGTERM'); } catch {}
+      proc = spawnPlay();
+      try { await waitHttp(url, 10_000, 'play/server.py'); }
+      catch (e) { console.log(`[harness] play server on :${PLAY_PORT} was down (${bad}) and did not come back (${why}): ${e.message}`); return false; }
+      console.log(`[harness] play server was down, restarted (:${PLAY_PORT}, ${bad}; ${why}; pid ${proc.pid})`);
+      return true;
+    },
+  };
 }
 
 // --- headless-Chrome game client over raw CDP (transport per smoke.mjs) ----------------------
@@ -512,6 +534,7 @@ function startSimPeer(port, password, cellKey, gameDataDir, watch) {
 }
 let currentWindowSize = null; // a scenario's `export const windowSize = '1280,720'` (s162)
 async function launchClient(name, mpPort, extraParams = '', opts = {}) {
+  await play.check(`before booting ${name}`); // OT3-774
   const profile = mkdtempSync(join(tmpdir(), 'omw-mpharness-'));
   // THREE BACKENDS, and the difference matters on a box with no GPU. `swiftshader` is RAW
   // SwiftShader GL, which does not implement every entry point the engine probes; the engine
@@ -1085,16 +1108,26 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
       // context goes away (a reload, a navigation) every poll throws, and the timeout then
       // blamed the condition — s30's bot-c looked hung on "state === Joined" while its own
       // log showed it had reached Joined a minute earlier. Keep the last error and say so.
-      let lastErr = null, evalOk = false;
+      let lastErr = null, evalOk = false, hrefAt = 0, href = '';
       while (Date.now() < deadline) {
         try { if (await handle.eval(expr)) return; evalOk = true; lastErr = null; }
-        catch (e) { lastErr = e; }
+        catch (e) {
+          lastErr = e;
+          // OT3-774: Chrome's own error page (the play server did not answer) never recovers by
+          // itself: say so now instead of waiting out a 420 s join timeout.
+          if (Date.now() - hrefAt >= 2_000) {
+            hrefAt = Date.now();
+            href = String(await handle.eval('location.href').catch(() => ''));
+            const bad = errorPageOf(href);
+            if (bad) throw new Error(`[${name}] the page never loaded: ${bad} (play server :${PLAY_PORT} unreachable? ${await httpProblem(`http://127.0.0.1:${PLAY_PORT}/index.html`, 3_000) ?? 'it answers now'}) while waiting for: ${what}`);
+          }
+        }
         await sleep(250);
       }
       const lua = handle.luaErrors();
       throw new Error(`[${name}] timeout (${timeoutMs}ms) waiting for: ${what}`
         + (lastErr ? `\n--- EVAL NEVER SUCCEEDED (${evalOk ? 'context died mid-wait' : 'never once evaluated'})`
-            + ` — the condition may well have been TRUE; the page could not be read ---\n${lastErr}` : '')
+            + ` — the condition may well have been TRUE; the page could not be read (location ${href || '?'}) ---\n${lastErr}` : '')
         + (lua.length ? `\n--- LUA ERRORS (${lua.length}) — a throwing handler disables its whole subsystem ---\n`
             + [...new Set(lua)].slice(0, 5).join('\n') : '')
         + `\n--- last logs ---\n${handle.logTail()}`);
@@ -1262,6 +1295,7 @@ const retried = new Set();
 let fileIdx = -1;
 for (const file of files) {
   fileIdx++;
+  await play.check(`before ${file}`); // OT3-774
   process.env.HARNESS_ATTEMPT = retried.has(file) ? '2' : '1'; // a scenario with state on disk can start clean on its retry
   const t0 = Date.now();
   const clients = []; // everything launched by this scenario, closed no matter what

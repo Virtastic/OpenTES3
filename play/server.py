@@ -23,7 +23,16 @@ def _load_dotenv(path):
 
 _load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.env'))
 
-PORT = 8910
+# OT3-774: PORT (default 8910) so a hand test runs beside the harness lanes instead of on their
+# port (2026-11-18: a hand test's cleanup killed both lanes' servers). The harness sets it.
+def _port():
+    try:
+        n = int(os.environ.get('PORT', '') or 8910)
+    except ValueError:
+        return 8910
+    return n if 0 < n < 65536 else 8910
+
+PORT = _port()
 # Bind localhost by default. This is a LOCAL dev/harness server (never shipped: v2 serves play/ from Node or Caddy): it serves the current directory
 # with directory listing and no auth, so it should not be exposed on a network. Set OPENMW_HOST=0.0.0.0
 # (and firewall the port) only if you deliberately want it reachable from other machines.
