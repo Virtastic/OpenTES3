@@ -8224,7 +8224,13 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     // Written as "state -> desired hold", not as transitions: the state machine passes through
     // Authing on the way back to Joined, and a transition-matcher missed that and leaked the
     // hold, leaving the canvas permanently click-through.
-    var wantHold = (m.state || '') === 'Reconnecting';
+    // OT3-804 (s178): after a SHUTDOWN or a recovery the redials pass through 'Connecting' and
+    // 'HelloSent' for a few ms each; counting those as "back in" cleared the restart flag at once,
+    // so the screen flipped to "Reconnected." and then "Connection lost" for the rest of the outage.
+    // While a restart/recovery is flagged, anything short of 'Joined' still holds the screen.
+    var mpSt = (m.state || '');
+    var restartFlagged = String(window.omw.state.serverRestarting || '') === '1' || String(window.omw.state.serverRecovering || '') === '1';
+    var wantHold = mpSt === 'Reconnecting' || (restartFlagged && mpSt !== 'Joined' && mpSt !== '');
     if (wantHold !== netHold) {
       netHold = wantHold;
       uiHold(wantHold);
@@ -8265,7 +8271,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
         setStatus('Reconnected.');
         // Back in. Consume the restart flag so an ordinary drop later is not still blamed on a
         // restart that finished minutes ago.
-        try { window.omw.state.serverRestarting = ''; window.omw.state.serverRecovering = ''; } catch (e) {}
+        if (mpSt === 'Joined') { try { window.omw.state.serverRestarting = ''; window.omw.state.serverRecovering = ''; } catch (e) {} }
       }
     }
     // A request or invite that arrived through the 10 s snapshot (the sender is in another
