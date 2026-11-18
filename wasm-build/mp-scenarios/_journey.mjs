@@ -249,6 +249,10 @@ export const enterCave = (ctx, c) => enterDoor(ctx, c, CAVE);
  *  log); the caller asserts what it needs. No peer report at all (the client's own bars rule):
  *  the old blind ladder. The fill is waited for too, and said once more if it did not land. */
 export async function toughen(ctx, c, steps = 2, { onStep } = {}) {
+  // OT3-620 (s446 on 468af73c): booted into a cell the peer was only about to take, the first
+  // read found no peer report yet and the whole ladder ran blind (no step checked, the fill not
+  // awaited). A peer-ruled world reports within seconds: wait for it before choosing.
+  await c.waitFor('/^-?[0-9.]+\\/-?[0-9.]+$/.test(String(window.omw.state.selfStats||""))', 60_000, 'the peer reports the bars').catch(() => {});
   const bars = await barsOf(c);
   const watched = !!(bars && bars.b > 0);
   let base = watched ? bars.b : 40;
