@@ -30,7 +30,7 @@
 import assert from 'node:assert/strict';
 import { hitUntil, rowOf, scriptClassesEnv } from './_phase.mjs';
 import { STEP, countOf, toughen } from './_journey.mjs';
-import { tallyAtLeastExpr, tallyOf } from './_dayone.mjs';
+import { tallyAtLeastExpr, tallyExpr, tallyOf } from './_dayone.mjs';
 import { stageExpr } from './_dialogue.mjs';
 import { converse, run as contract, scriptMove } from './_contract.mjs';
 
@@ -82,8 +82,10 @@ async function nest(ctx, c, h) {
     assert.ok(n >= 0, `${c.name}: mudcrab ${i + 1} of the nest never counted on ${c.name}'s kill tally (killCountOf "${await c.eval('String(window.omw.state.killCountOf||"")')}"; `
       + `probe ${JSON.stringify(await rowOf(c, CRAB))}: none standing = still the other player's dead body, see OT3-511)`);
   }
-  await c.waitFor(`(function(){var m=String(window.omw.state.killCountOf||"").match(/=(\\d+)$/);return !!m;})()`, 10_000, `${c.name}: a kill tally is shown`);
-  assert.equal(await tallyOf(c, CRAB), CRABS.length, `${c.name}: the nest tally is ${await tallyOf(c, CRAB)}, want exactly ${CRABS.length}`);
+  // The engine's live dead count can run one above the server's for 0.5 s (A's own copy of the
+  // last crab dying after the server's count landed; the mirror writes it back): wait for exactly
+  // the nest's two rather than reading once (31b30b2e, diag/s486.md).
+  await c.waitFor(tallyExpr(CRAB, CRABS.length), 10_000, `${c.name}: the nest tally settles at exactly ${CRABS.length} (reads ${await tallyOf(c, CRAB)})`);
   if (h?.who === 'a') nestClearedAtH = await gameHours(c);
   const leaves = await countOf(c, 'ingred_hackle-lo_leaf_01');
   await scriptMove(ctx, c, CRAB, 'Player->Position -51800 51150 1500 0', /^-7,6$/, 'back beside Drulene Falen');
