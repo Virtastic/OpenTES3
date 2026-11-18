@@ -38,8 +38,8 @@
 // commit time.
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL, STEP } from './_phase.mjs';
-import { buy, countOf, goldOf, goodbye, offer, openService, talkTo } from './_dialogue.mjs';
-import { docByGlobal, hasExpr, pick } from './_journey.mjs';
+import { buy, closeAll, countOf, goldOf, goodbye, offer, openService, talkTo } from './_dialogue.mjs';
+import { countUntil, docByGlobal, hasExpr, pick } from './_journey.mjs';
 import { MARK } from './_contract.mjs';
 
 export const managedPeer = true;
@@ -70,6 +70,10 @@ async function enter(ctx, label, mark) {
   await c.waitFor(hasExpr('globalVars', MARK, mark), STEP, `${c.name}: marker global set`);
   await c.cmd(`give:${PURSE}`);
   await c.cmd(`give:${PURSE}`);
+  // OT3-640: give: is asynchronous (player.lua sends mpGrantItem; the gold lands frames later),
+  // so wait for the PACK first: on d28601ee try 2 the outbox read 0 before the acquisition was even
+  // queued and the count ran before the gold (the server logged it 2 s later). Then the acks.
+  await countUntil(ctx, c, 'gold_001', (n) => n >= 200, 20_000);
   // The server must have seen the gold arrive before it pays for anything (OT3-522, s442).
   await c.waitFor('window.omw.state.outboxDepth === undefined || window.omw.state.outboxDepth === "0"', STEP, `the server acknowledged ${c.name}'s granted gold`);
   assert.ok((await goldOf(c)) >= 200, `${c.name}: the starting gold did not arrive`);
@@ -88,7 +92,9 @@ async function buyAll(ctx, c, ids) {
     const r = await buy(c, id, 1, { allowFail: true });
     if (r.ok) { listed.push(id); price += r.price; } else missing.push(`${id} (${r.result})`);
   }
-  if (listed.length === 0) { await goodbye(c); return { listed, missing, paid: 0 }; }
+  // Nothing on offer: the Barter window is still up, and goodbye needs the Dialogue window
+  // (questbot steps.bye: no-dialogue, d28601ee try 1). Close every window instead.
+  if (listed.length === 0) { await closeAll(c); return { listed, missing, paid: 0 }; }
   const g0 = await goldOf(c);
   const done = await offer(c);
   assert.equal(done.goldDelta, price, `${c.name} paid ${done.goldDelta}, the window showed ${price}`);
