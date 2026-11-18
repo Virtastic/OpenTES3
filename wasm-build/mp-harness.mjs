@@ -16,6 +16,7 @@
 // server/dist and its own throwaway --user-data-dir (repo hard rule: the user's real Chrome must
 // be untouchable).
 import { spawn, execSync, spawnSync } from 'node:child_process';
+import { moveLines } from './harness-loglines.mjs';
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import net from 'node:net';
@@ -1584,6 +1585,13 @@ for (const file of files) {
     console.error(`FAIL ${file} (${secs}s):\n${err.stack || err}`);
     const srv = server?.logTail?.();
     if (srv) console.error(`--- SERVER LOG (the other half of the conversation) ---\n${srv}`);
+    // OT3-773: deaths, respawns, downs, refused moves and private-corpse hides from the WHOLE run:
+    // a death minutes before the FAIL that moved a player to the respawn point is always shown.
+    try {
+      const moves = moveLines(server?.logTail?.(400_000) ?? '', 40);
+      console.error(`--- SERVER: deaths, respawns, downs, refused moves, private corpses (whole run, last ${moves.length}) ---`
+        + (moves.length ? `\n${moves.join('\n')}` : '\n(none)'));
+    } catch { /* a diagnostic, never a verdict */ }
     for (const c of childLogs) {
       const t = c.tail();
       if (t.trim()) console.error(`--- ${c.label.toUpperCase()} LOG ---\n${t}`);

@@ -1,0 +1,27 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// OT3-773: THE LINES THAT SAY WHERE A PLAYER WENT, FROM THE WHOLE RUN. After a FAIL the harness
+// prints the server log's last ~30 lines; a death a minute earlier that sent a player to the
+// respawn point (player.death -> respawn.sent) had long scrolled out, and "A ends in -2,-9" had
+// to be inferred from relay stats (opentes3-work/diag/respawn-2-9.md). These events, from the
+// FULL log, are printed after the tail, the newest `cap`.
+export const MOVE_EVENTS = [
+  'player.death', 'respawn.sent', 'stuck.moved', 'conn.move_refused', 'conn.cell_change_refused',
+  'phase.private_corpse_hidden', 'quest.corpse_loot',
+];
+const PREFIXES = ['downed.'];
+
+/** The server log lines (JSON, one per line) whose event is one of MOVE_EVENTS or starts with a
+ *  PREFIXES entry, in order, the last `cap`. Non-JSON lines and torn lines are skipped. */
+export function moveLines(log, cap = 40) {
+  const out = [];
+  for (const line of String(log ?? '').split('\n')) {
+    const at = line.indexOf('"event":"');
+    if (at < 0) continue;
+    const end = line.indexOf('"', at + 9);
+    if (end < 0) continue;
+    const ev = line.slice(at + 9, end);
+    if (MOVE_EVENTS.includes(ev) || PREFIXES.some((p) => ev.startsWith(p))) out.push(line);
+  }
+  return cap > 0 && out.length > cap ? out.slice(-cap) : out;
+}
