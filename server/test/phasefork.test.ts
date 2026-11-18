@@ -823,6 +823,26 @@ test('OT3-799 wired: a captured script kill of a quest carrier pays its quest it
   assert.equal(evs(a.c, 'AdminGive').filter((v) => v['recordId'] === 'bk_dbcontract').length, 1, 'a duplicate pays nothing');
 });
 
+// OT3-799 (s712 on 31b30b2e): in the live game the peer never reports this death. A's `dead` fact
+// hides the peer's Dandras in A's phase (facts.ts), it does not kill him, so no ActorDeath comes.
+// The script kill alone, captured as A's fact, pays the quest item.
+test('OT3-799 wired: the captured script kill alone (no peer death report) pays the quest item to the killer', async (t) => {
+  const { server, join } = await world(t, tmpDataDir(), 'simpeer-world', { [CELL]: { 'c:63:0': { id: 'quest_bandit' } } }, undefined, false,
+    { questItems: ['bk_dbcontract'], questCarriers: { quest_bandit: ['bk_dbcontract'] } });
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  a.c.sendEvent('ScriptEffect', { ref: R(63), cellKey: CELL, kind: 'kill', args: {}, script: 'dandrasgreet' });
+  await a.c.waitUntil(() => evs(a.c, 'AdminGive').some((v) => v['recordId'] === 'bk_dbcontract'), 'A is paid the contract with no peer death');
+  await settle(300);
+  assert.ok(server.phases.wantedKeyOf(a.charId, CELL), 'the kill is A\'s dead fact');
+  assert.equal(evs(a.c, 'AdminGive').filter((v) => v['recordId'] === 'bk_dbcontract').length, 1, 'once');
+  assert.equal(evs(b.c, 'AdminGive').filter((v) => v['recordId'] === 'bk_dbcontract').length, 0, 'not the bystander');
+  // The same kill reported again (a second client tick) pays nothing more.
+  a.c.sendEvent('ScriptEffect', { ref: R(63), cellKey: CELL, kind: 'kill', args: {}, script: 'dandrasgreet' });
+  await settle(400);
+  assert.equal(evs(a.c, 'AdminGive').filter((v) => v['recordId'] === 'bk_dbcontract').length, 1, 'a repeat pays nothing');
+});
+
 // OT3-511 (s486): HR_MudcrabNest's crabs are no script's ref (not in phase-refs.json), but the hand-in
 // INFO needs them dead (story-kills.json). As open-world mobs, the first Redoran's kill left a corpse
 // for 72 h and every other Redoran's contract was stranded behind it.

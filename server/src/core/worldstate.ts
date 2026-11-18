@@ -1112,6 +1112,22 @@ export class WorldState {
   baseSelfDisable?: (script: string) => boolean;
   /** OT3-799: a captured script kill of a quest carrier: these characters hold its `dead` fact. */
   onCapturedDeath?: (charIds: string[], cellKey: string, refKey: string, recordId: string) => void;
+
+  /** OT3-799: pay a captured kill of a quest carrier to the in-world characters whose fact on the
+   *  ref is `dead` (plus `causer`, whose fact the capture just wrote). Called at the capture of the
+   *  script kill itself (the live game: the peer only hides a ref a `dead` fact covers, so it never
+   *  reports that death) and on a peer death report of it; the questLoot ledger pays once. */
+  private payCapturedDeath(cellKey: string, refKey: string, recordId: string, via: 'kill' | 'death', causer?: string): void {
+    if (!this.onCapturedDeath || (this.questItemsCarriedBy?.(recordId.toLowerCase()) ?? []).length === 0) return;
+    const chars = new Set<string>();
+    for (const p of this.roster.inWorld()) {
+      if (p.system === true || p.bot === true || !p.charId) continue;
+      if (p.charId === causer || this.factsFor(p, cellKey)?.[refKey]?.t === 'dead') chars.add(p.charId);
+    }
+    if (chars.size === 0) return;
+    log('info', 'quest.captured_death_loot', { cellKey, refKey, recordId: recordId.toLowerCase(), chars: chars.size, via });
+    this.onCapturedDeath([...chars], cellKey, refKey, recordId.toLowerCase());
+  }
   /** OT3-792 (s719): with script classes off, a script whose outcome is one character's (client-class,
    *  reads a story global): the [sharing] peerClientLocals mode for the peer's toggles it makes;
    *  undefined = not such a script (or classes on). */
@@ -3214,17 +3230,7 @@ export class WorldState {
     // out of A's phase, refused A's take of the contract (absent_in_phase). The characters whose fact
     // on the ref is now `dead` are owed its quest items at once and the body leaves their screens,
     // as for a private kill (OT3-758); a second report pays nothing (questLoot keeps the ledger).
-    if (phased && deadRecord !== undefined && this.onCapturedDeath && (this.questItemsCarriedBy?.(deadRecord) ?? []).length > 0) {
-      const chars: string[] = [];
-      for (const p of this.roster.inWorld()) {
-        if (p.system === true || p.bot === true || !p.charId) continue;
-        if (this.factsFor(p, cellKey)?.[ref.key]?.t === 'dead') chars.push(p.charId);
-      }
-      if (chars.length > 0) {
-        log('info', 'quest.captured_death_loot', { cellKey, refKey: ref.key, recordId: deadRecord, chars: chars.length });
-        this.onCapturedDeath(chars, cellKey, ref.key, deadRecord);
-      }
-    }
+    if (phased && deadRecord !== undefined) this.payCapturedDeath(cellKey, ref.key, deadRecord, 'death');
     // OT3-269: a licensed fight with a story actor forks into the killer's phase (phase/fork.ts)
     // and an unlicensed blow is vetoed on the peer, so a story actor no longer dies here at the
     // hands of a player; any other death of it is an ordinary content death.
@@ -4561,6 +4567,14 @@ export class WorldState {
         this.cells.markDirty(cellKey);
         log('info', 'world.container_seed_corrected', { cellKey, key: ref.key, item: args.item, n: -late });
       }
+    }
+    // OT3-799 (s712 on 31b30b2e): A SCRIPT KILL OF A QUEST CARRIER PAYS AT ITS CAPTURE. Dandras dies by
+    // his greeting's SetHealth 0 on A's client only; captured as A's `dead` fact, the peer's copy is
+    // HIDDEN in A's phase (facts.ts), not killed, so the peer never reports the death and the
+    // actorDeath path never runs. Paid here, to the characters the kill is a fact of.
+    if (kind === 'kill' && verdict === 'captured' && causerCharId !== undefined) {
+      const rec = this.contentRefId?.(cellKey, ref.key);
+      if (rec !== undefined) this.payCapturedDeath(cellKey, ref.key, rec, 'kill', causerCharId);
     }
     this.onScriptEffect?.(effect);
     // OT3-291: the client withheld it from its puppet; the holder must carry it out.
