@@ -1507,6 +1507,28 @@ namespace MWMP
                     auto* dm = static_cast<MWDialogue::DialogueManager*>(
                         &*MWBase::Environment::get().getDialogueManager());
                     dm->testRunResult(script, object.ptr());
+                    // OT3-356 (s862): `Set <global> to <expr>` read lines (_mwread.mjs) left the scratch
+                    // global at its sentinel with no error anywhere, and nothing said whether this
+                    // queued action ran or what it wrote. Say both: the line ran, and the global's
+                    // value in the engine right after it (the page's mirror is a Lua cache).
+                    const std::string_view line(script);
+                    if (line.size() > 4 && Misc::StringUtils::ciStartsWith(line, "set "))
+                    {
+                        const std::string_view rest = line.substr(4);
+                        const std::string name(rest.substr(0, rest.find(' ')));
+                        try
+                        {
+                            Log(Debug::Info) << "[mp] mpTestRunResult: ran; " << name << " = "
+                                             << MWBase::Environment::get().getWorld()->getGlobalFloat(name)
+                                             << " in the engine after the line";
+                        }
+                        catch (const std::exception& e)
+                        {
+                            Log(Debug::Info) << "[mp] mpTestRunResult: ran; " << name << " is no global here (" << e.what() << ")";
+                        }
+                    }
+                    else
+                        Log(Debug::Info) << "[mp] mpTestRunResult: ran";
                 },
                 "mpTestRunResult");
         };

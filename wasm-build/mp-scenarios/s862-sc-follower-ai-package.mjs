@@ -46,7 +46,13 @@ export default async function run(ctx) {
   }
 
   // --- 1. before the recruit.
-  for (const c of [a, b]) ctx.log(`${c.name}: ${NPC} GetCurrentAIPackage before = ${await mwRead(ctx, c, NPC, 'GetCurrentAIPackage')}`);
+  // Logged, not asserted (the header's step 1): on cd895b59 this read never left the sentinel on A,
+  // both tries, and failed the run before the recruit (opentes3-work/diag/s862.md rerun). A read
+  // that fails here is said and the run goes on to the owner's read, which is the check.
+  for (const c of [a, b]) {
+    const before = await mwRead(ctx, c, NPC, 'GetCurrentAIPackage').catch((e) => `unread (${String(e.message).slice(0, 300)})`);
+    ctx.log(`${c.name}: ${NPC} GetCurrentAIPackage before = ${before}`);
+  }
 
   // --- 2. A's script recruits her.
   const idA = Number(await a.eval('window.omw.state.playerId'));

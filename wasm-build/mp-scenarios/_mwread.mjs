@@ -44,7 +44,7 @@ export async function mwRead(ctx, c, onRec, expr, { timeoutMs = 60_000 } = {}) {
   await ctx.sleep(QUIET_MS); // clear of the sentinel's write, and it must still hold
   const settled = await valueOf(c);
   if (settled !== SENTINEL) throw new Error(`${c.name}: the sentinel ${SENTINEL} of ${SCRATCH} did not hold (now ${settled}): something else writes the scratch global`);
-  const said = () => c.logMatches(/\[mp\] (mpTestRunScript|nearestContentRef)/);
+  const said = () => c.logMatches(/\[mp\] (mpTestRunScript|mpTestRunResult|nearestContentRef)/); // OT3-356: mpTestRunResult = the engine ran it, and what it wrote
   const n0 = said().length;
   const line = `Set ${SCRATCH} to ${expr}`;
   await c.cmd(`mwscript:${onRec}:${line}`);
