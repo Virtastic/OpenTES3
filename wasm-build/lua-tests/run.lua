@@ -13020,6 +13020,50 @@ do
   package.loaded['scripts.mp.avatars'] = nil
 end
 
+print('avatars.lua -- OT3-789: the engine lists spells as records (userdata): an add that landed is seen as landed')
+do
+  local ok, av, T = loadAvatarsForDocTests()
+  check('avatars.lua loads under the stubs', ok, tostring(av))
+  if ok then
+    local C = package.loaded['openmw.core']
+    local now = 100
+    C.getRealTime = function() return now end
+    -- What magicbindings.cpp hands pairs(): ESM::Spell userdata whose `id` is the record id.
+    local function rec(sid)
+      local u = newproxy(true)
+      getmetatable(u).__index = function(_, k) if k == 'id' then return sid end end
+      return u
+    end
+    local book, adds, removes = { ['template spell'] = true }, {}, {}
+    T.Actor.spells = function()
+      local t = {}
+      for sid in pairs(book) do t[#t + 1] = rec(sid) end
+      return setmetatable(t, { __index = {
+        add = function(_, sid) adds[sid] = (adds[sid] or 0) + 1; book[sid] = true end,
+        remove = function(_, sid) local id = type(sid) == 'string' and sid or sid.id; removes[id] = true; book[id] = nil end } })
+    end
+    T.Actor.inventory = function() return { getAll = function() return {} end, countOf = function() return 0 end } end
+    local said = {}
+    local savedPrint = print
+    print = function(...) local t = {}; for i = 1, select('#', ...) do t[#t + 1] = tostring((select(i, ...))) end; said[#said + 1] = table.concat(t, ' ') end
+    local body = { id = 'sp9', isValid = function() return true end, sendEvent = function() end }
+    av.init({ puppets = { [9] = { obj = body } }, remoteIdentity = {}, pushEquipmentToPuppet = function() end,
+      kit = { idKey = tostring }, applyItemStates = function() end })
+    av.avatarDocs[9] = { spells = { 'resist fire_75', 'ancestor guardian' } }
+    av.applyAvatarDoc(9)
+    for _ = 1, 12 do now = now + 1; av.avatarDocTick() end
+    print = savedPrint
+    local noTake = false
+    for _, l in ipairs(said) do if l:find('did not take', 1, true) then noTake = true end end
+    check('a landed add is not retried nor logged as "did not take"', not noTake and adds['resist fire_75'] == 1 and adds['ancestor guardian'] == 1,
+      tostring(adds['resist fire_75']) .. ' ' .. tostring(noTake))
+    check('...nothing is left pending', next(av.spellAddPending) == nil)
+    check("the first doc sheds the template's own spell, by its id", removes['template spell'] == true and not removes['resist fire_75'])
+    check('spellIdOf reads a record, a table and a string', av.spellIdOf(rec('x')) == 'x' and av.spellIdOf({ id = 'y' }) == 'y' and av.spellIdOf('z') == 'z')
+  end
+  package.loaded['scripts.mp.avatars'] = nil
+end
+
 print('avatars.lua -- a spell add that did not take is retried, a bounded number of times (OT3-300)')
 do
   local ok, av, T = loadAvatarsForDocTests()

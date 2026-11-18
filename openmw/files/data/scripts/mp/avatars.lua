@@ -143,6 +143,18 @@ local shedProbeAt = {}
 -- flags (input), death/downed/respawn (AvatarResurrect, mpAvatarDowned), werewolf/vampire look
 -- (the appearance relay rebuilds the body), level progress / reputation / werewolf kills (stored
 -- for the owner, never applied here), encumbrance (derived).
+-- OT3-789 (s728 on d28601ee): THE ENGINE HANDS OUT RECORDS, NOT TABLES. pairs() over
+-- types.Actor.spells(o) yields ESM::Spell USERDATA (magicbindings.cpp ipairsForArray); the
+-- `type(sp) == 'table' and sp.id or sp` read kept the userdata itself as the key, so no listed
+-- spell ever read as present: every add was "retried" five times and logged "did not take after 5
+-- adds" for every spell of every avatar (racial abilities on every join, all the vampire
+-- spells after a respawn) though the add had landed, and the first doc's shed compared userdata
+-- with id strings. The id is the record's `id`, whatever the value is.
+function M.spellIdOf(sp)
+    if type(sp) == 'string' then return sp end
+    local ok, id = pcall(function() return sp.id end)
+    return (ok and type(id) == 'string') and id or nil
+end
 local function applyAvatarDoc(id)
     local doc = avatarDocs[id]
     local p = puppets and puppets[id]
@@ -281,7 +293,7 @@ local function applyAvatarDoc(id)
         local spells = types.Actor.spells(obj)
         local present = {}
         for _, sp in pairs(spells) do
-            local sid = type(sp) == 'table' and sp.id or sp
+            local sid = M.spellIdOf(sp)
             if sid then present[sid] = true end
         end
         -- Racial/birthsign abilities ride the doc's spell list (identity.lua snapshots them as
@@ -431,7 +443,7 @@ local function spellAddRetryTick(now)
             local present = {}
             pcall(function()
                 for _, sp in pairs(types.Actor.spells(obj)) do
-                    local sid = type(sp) == 'table' and sp.id or sp
+                    local sid = M.spellIdOf(sp)
                     if sid then present[sid] = true end
                 end
             end)
