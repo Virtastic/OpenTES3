@@ -83,7 +83,11 @@ export interface EffectTables {
 
 export type JournalCmp = 'ge' | 'gt' | 'eq' | 'lt' | 'le' | 'ne';
 export interface JournalCond { quest: string; cmp: JournalCmp; value: number }
-export interface GatedEnable { target: string; stage: string; script: string; when: JournalCond[] }
+export interface GatedEnable { target: string; stage: string; script: string; when: JournalCond[];
+  /** OT3-794: derived from a base self-disable (baseSelfDisablers): the script's own Enable of its
+   *  object under the complement of the Disable's gate. The phase-refs row lists no stage for it
+   *  (the scan gave the Enable none), so the one placed ref of the target is taken. */
+  selfBase?: true }
 const CMPS = new Set<JournalCmp>(['ge', 'gt', 'eq', 'lt', 'le', 'ne']);
 /** OT3-794: a non-empty `when` of GetJournalIndex `lt` comparisons with positive values only: it
  *  holds on a fresh journal (every quest at 0). */
@@ -121,6 +125,10 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
   const selfToggles = new Set<string>();
   const refToggles = new Set<string>();
   const baseSelfDisablers = new Set<string>();
+  // OT3-794: per "script|target", the fresh-journal gate of a base self-disable, and the script's
+  // own ungated Enable of the same target (it follows the gate's early return: skaalwere1Script).
+  const selfDisableGate = new Map<string, JournalCond[]>();
+  const selfEnable = new Set<string>();
   const stageEnables = new Map<string, string[]>();
   const stageEnableSources = new Map<string, Map<string, Set<string>>>();
   const stageWriters = new Map<string, string[]>();
@@ -175,7 +183,15 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
     if (e.implicit === true && e.unresolved === undefined && op === 'disable' && none(e.via) && typeof e.site === 'string'
       && freshJournalGate(e.when)) {
       const m = SITE_SCRIPT.exec(e.site);
-      if (m) baseSelfDisablers.add(m[1]!.toLowerCase());
+      if (m) {
+        baseSelfDisablers.add(m[1]!.toLowerCase());
+        const k = `${m[1]!.toLowerCase()}|${e.target.toLowerCase()}`;
+        if (!selfDisableGate.has(k)) selfDisableGate.set(k, (e.when as JournalCond[]).map((c) => ({ quest: c.quest.toLowerCase(), cmp: c.cmp, value: c.value })));
+      }
+    }
+    if (e.implicit === true && e.unresolved === undefined && op === 'enable' && none(e.when) && none(e.via) && typeof e.site === 'string') {
+      const m = SITE_SCRIPT.exec(e.site);
+      if (m) selfEnable.add(`${m[1]!.toLowerCase()}|${e.target.toLowerCase()}`);
     }
     // OT3-665: the same for a script's explicit toggle of ANOTHER ref by name (a controller script
     // enabling its quest's NPC): keyed by the pair, so only that script's toggle of that record.
@@ -200,6 +216,24 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
     for (const e of Array.isArray(list) ? list : []) add(e, { quest, index });
   }
   for (const e of Array.isArray(effects.unattributed) ? effects.unattributed : []) add(e, {});
+  // OT3-794: THE OTHER HALF OF A BASE SELF-DISABLE. skaalwere1Script hides its wolf below
+  // BM_SkaalAttack 10 and, past that, Enables it once (doOnce). A character who first loads the
+  // village at stage 10 runs that Enable on a wolf its engine still shows (the content default),
+  // so nothing is reported, and the base the server holds (disabled) hid the wolf from them for
+  // good (s723 on cd895b59: "sv-a does not see bm_werewolf_skaal1a3"). The Enable is filed as a
+  // gated enable under the complement of the Disable's gate (one `lt v` condition: `ge v`), so the
+  // stage write (and a join past it) derives the character's `enabled` fact.
+  for (const [k, gate] of selfDisableGate) {
+    if (!selfEnable.has(k) || gate.length !== 1) continue;
+    const [script, target] = [k.slice(0, k.indexOf('|')), k.slice(k.indexOf('|') + 1)];
+    const c = gate[0]!;
+    const g: GatedEnable = { target, stage: `${c.quest}:${c.value}`, script, when: [{ quest: c.quest, cmp: 'ge', value: c.value }], selfBase: true };
+    const key = `${g.script}|${g.target}|${g.stage}|${JSON.stringify(g.when)}`;
+    if (gatedSeen.has(key)) continue;
+    gatedSeen.add(key);
+    const a = gatedEnables.get(c.quest);
+    if (!a) gatedEnables.set(c.quest, [g]); else a.push(g);
+  }
   for (const [q, row] of Object.entries(quests ?? {})) {
     if (Array.isArray(row?.unlisted)) {
       const u = new Set(row.unlisted.filter((i): i is number => typeof i === 'number' && Number.isFinite(i)));

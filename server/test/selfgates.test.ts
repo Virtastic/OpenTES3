@@ -20,6 +20,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildEffectTables } from '../src/phase/effectcheck';
+import { gatedEnableRefs, missedGatedEnables } from '../src/phase/stageenable';
 import { peerOnlyScriptClasses } from '../src/core/content-table';
 import { PhaseCapture, type CaptureEvent } from '../src/phase/capture';
 import { peerPhaseView, BASE_PHASE, type PhaseOverlay } from '../src/phase/peertags';
@@ -299,4 +300,49 @@ test('OT3-794 retail tables: skaalwere1-6Script are base self-disables and not s
   }
   assert.ok(gates.has('eb_pestscript'), 'the Underworks rats keep OT3-607\'s gate');
   assert.ok(gates.size >= 100, `the other self-gating scripts are still gates (${gates.size})`);
+});
+
+// OT3-794 follow-up (s723 on cd895b59: "sv-a does not see bm_werewolf_skaal1a3"): a character who
+// first loads the village at BM_SkaalAttack 10 runs skaalwere1Script's doOnce Enable on a wolf its
+// engine still shows, so nothing is reported, and the base (disabled since OT3-794) hid the wolf.
+// The Enable is filed as a gated enable under the complement of the Disable's gate (ge 10), on the
+// target's one placed ref (its phase-refs row lists no stage), so the stage write derives the fact.
+test('OT3-794: a base self-disable\'s own Enable is a gated enable under the complement gate, on its one placed ref', () => {
+  const t = buildEffectTables({ stages: {}, unattributed: [
+    { op: 'disable', source: 'script:skaalwere1script', site: 'script:skaalwere1script:12', when: [{ quest: 'bm_skaalattack', cmp: 'lt', value: 10 }], implicit: true, target: 'bm_werewolf_skaal1a3' },
+    { op: 'enable', source: 'script:skaalwere1script', site: 'script:skaalwere1script:18', implicit: true, target: 'bm_werewolf_skaal1a3' },
+    // A self-disable with no Enable of its own, and a two-condition gate: nothing derived.
+    { op: 'disable', source: 'script:hideonly', site: 'script:hideonly:3', when: [{ quest: 'q', cmp: 'lt', value: 10 }], implicit: true, target: 'x1' },
+    { op: 'disable', source: 'script:twogates', site: 'script:twogates:3', when: [{ quest: 'q', cmp: 'lt', value: 10 }, { quest: 'r', cmp: 'lt', value: 5 }], implicit: true, target: 'x2' },
+    { op: 'enable', source: 'script:twogates', site: 'script:twogates:9', implicit: true, target: 'x2' },
+  ] });
+  const g = t.gatedEnables.get('bm_skaalattack') ?? [];
+  assert.equal(g.length, 1);
+  assert.deepEqual(g[0], { target: 'bm_werewolf_skaal1a3', stage: 'bm_skaalattack:10', script: 'skaalwere1script', when: [{ quest: 'bm_skaalattack', cmp: 'ge', value: 10 }], selfBase: true });
+  assert.equal(t.gatedEnables.get('q'), undefined, 'no Enable of its own / two conditions: nothing derived');
+  const refs = (id: string) => (id === 'bm_werewolf_skaal1a3' ? [{ cellKey: '-20,25', refKey: 'c:14628:1', stages: [] as string[] }] : []);
+  assert.deepEqual(gatedEnableRefs(t, refs, () => true, 'bm_skaalattack', { bm_skaalattack: 10 }).map((r) => r.refKey), ['c:14628:1'], 'stage 10: the wolf is the character\'s');
+  assert.deepEqual(gatedEnableRefs(t, refs, () => true, 'bm_skaalattack', { bm_skaalattack: 5 }), [], 'below 10: not');
+  assert.deepEqual(missedGatedEnables(t, refs, () => true, { journal: { BM_SkaalAttack: 20 } }).map((r) => r.refKey), ['c:14628:1'],
+    'a join past 10 derives it (the script\'s own gated Disable is not a later take-away)');
+  assert.deepEqual(missedGatedEnables(t, refs, () => true, { journal: { BM_SkaalAttack: 20 }, facts: { '-20,25': { 'c:14628:1': { t: 'dead' } } } }), [],
+    'a fact on it (it died) is kept');
+});
+
+test('OT3-794 retail tables: BM_SkaalAttack 10 derives the seven Skaal werewolves, stage 0 none', { skip: haveTables ? false : 'no retail table set in OMW_PHASE_TABLES' }, () => {
+  const effects = JSON.parse(readFileSync(join(TABLES!, 'phase-ref-effects.json'), 'utf8')) as Parameters<typeof buildEffectTables>[0];
+  const prefs = JSON.parse(readFileSync(join(TABLES!, 'phase-refs.json'), 'utf8')) as Record<string, Record<string, { id: string; stages?: string[] }>>;
+  const byId = new Map<string, { cellKey: string; refKey: string; stages: string[] }[]>();
+  for (const [cellKey, rows] of Object.entries(prefs)) for (const [refKey, r] of Object.entries(rows)) {
+    const a = byId.get(r.id.toLowerCase()) ?? [];
+    a.push({ cellKey, refKey, stages: r.stages ?? [] });
+    byId.set(r.id.toLowerCase(), a);
+  }
+  const t = buildEffectTables(effects);
+  const refs = (id: string) => byId.get(id) ?? [];
+  if (!byId.has('bm_werewolf_skaal1a3')) return; // a table without Bloodmoon
+  const got = gatedEnableRefs(t, refs, () => true, 'bm_skaalattack', { bm_skaalattack: 10 }).filter((r) => r.target.startsWith('bm_werewolf_skaal1'));
+  assert.equal(got.length, 7, `the seven wolves: ${JSON.stringify(got.map((r) => r.target))}`);
+  assert.ok(got.every((r) => r.cellKey === '-20,25' && r.stage === 'bm_skaalattack:10'));
+  assert.equal(gatedEnableRefs(t, refs, () => true, 'bm_skaalattack', { bm_skaalattack: 0 }).filter((r) => r.target.startsWith('bm_werewolf_skaal1')).length, 0);
 });

@@ -69,7 +69,7 @@
 import type { CellFacts } from './facts';
 import type { EffectTables, JournalCond } from './effectcheck';
 
-export interface StageRef { cellKey: string; refKey: string; target: string; stage: string }
+export interface StageRef { cellKey: string; refKey: string; target: string; stage: string; selfBase?: true }
 type RefsById = (id: string) => readonly { cellKey: string; refKey: string; stages: readonly string[] }[];
 
 /** OT3-717: how the server knows a journal write came: from a dialogue result or a script. */
@@ -122,10 +122,10 @@ export function gatedEnableRefs(tables: EffectTables | undefined, refsById: Refs
   const seen = new Set<string>();
   for (const g of tables?.gatedEnables.get(questId.toLowerCase()) ?? []) {
     if (!isLocal(g.script) || !journalHolds(g.when, journal)) continue;
-    const refs = refsById(g.target).filter((r) => r.stages.includes(g.stage));
+    const refs = refsById(g.target).filter((r) => g.selfBase === true || r.stages.includes(g.stage)); // OT3-794
     if (refs.length !== 1 || seen.has(refs[0]!.refKey)) continue;
     seen.add(refs[0]!.refKey);
-    out.push({ cellKey: refs[0]!.cellKey, refKey: refs[0]!.refKey, target: g.target, stage: g.stage });
+    out.push({ cellKey: refs[0]!.cellKey, refKey: refs[0]!.refKey, target: g.target, stage: g.stage, ...(g.selfBase ? { selfBase: true as const } : {}) });
   }
   return out;
 }
@@ -144,7 +144,9 @@ export function missedGatedEnables(tables: EffectTables | undefined, refsById: R
       seen.add(r.refKey);
       if (doc.facts?.[r.cellKey]?.[r.refKey] !== undefined) continue;
       const at = r.stage.lastIndexOf(':');
-      if (takenAwaySince(tables, r.target, r.stage.slice(0, at), Number(r.stage.slice(at + 1)), journal)) continue;
+      // OT3-794: a base self-disable's Enable: the only Disable listed for it is the script's own,
+      // under the gate this one is the complement of; a death or a later disable is a fact (above).
+      if (r.selfBase !== true && takenAwaySince(tables, r.target, r.stage.slice(0, at), Number(r.stage.slice(at + 1)), journal)) continue;
       out.push(r);
     }
   }
@@ -162,7 +164,7 @@ export function startedGatedEnables(tables: EffectTables | undefined, refsById: 
   for (const list of tables.gatedEnables.values()) {
     for (const g of list) {
       if (!want.has(g.script) || !journalHolds(g.when, journal)) continue;
-      const refs = refsById(g.target).filter((r) => r.stages.includes(g.stage));
+      const refs = refsById(g.target).filter((r) => g.selfBase === true || r.stages.includes(g.stage)); // OT3-794
       if (refs.length !== 1 || seen.has(refs[0]!.refKey)) continue;
       seen.add(refs[0]!.refKey);
       out.push({ cellKey: refs[0]!.cellKey, refKey: refs[0]!.refKey, target: g.target, stage: g.stage });
