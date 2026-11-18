@@ -1055,6 +1055,19 @@ test('a lycanthrope\'s transformation doubles and halves the health maximum with
   await peer.waitEvent('AvatarRestore', (v) => (v as { hp?: { b?: number } })?.hp?.b === 100, 3000);
   assert.equal(a.inbox.events.filter((e) => e.name === 'Refused').length, 0, 'an honest transformation was refused');
 });
+// OT3-797: WereChangeScript removes "werewolf blood" at the first change; from then on the
+// character's PCWerewolf = 1 is what names a lycanthrope. The second night must not be refused.
+test('a lycanthrope\'s second night (the disease gone, PCWerewolf 1) still doubles and halves without a refusal', async (t) => {
+  const { peer, a } = await werewolfWorld(t, false);
+  a.sendEvent('GlobalVarUpdate', { name: 'PCWerewolf', value: 1 });
+  await new Promise((r) => setTimeout(r, 300));
+  peer.inbox.events.length = 0; a.inbox.events.length = 0;
+  a.sendEvent('PlayerStatsDynamic', { hp: { c: 100, b: 200, d: 0 } });
+  await peer.waitEvent('AvatarRestore', (v) => (v as { hp?: { b?: number } })?.hp?.b === 200, 3000);
+  a.sendEvent('PlayerStatsDynamic', { hp: { c: 100, b: 100, d: 0 } });
+  await peer.waitEvent('AvatarRestore', (v) => (v as { hp?: { b?: number } })?.hp?.b === 100, 3000);
+  assert.equal(a.inbox.events.filter((e) => e.name === 'Refused').length, 0, 'the second night was refused');
+});
 test('the same doubling without lycanthropy is still refused', async (t) => {
   const { peer, a } = await werewolfWorld(t, false);
   peer.inbox.events.length = 0; a.inbox.events.length = 0;

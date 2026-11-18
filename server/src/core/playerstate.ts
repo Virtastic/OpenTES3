@@ -437,7 +437,13 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
     const attrs = ctx.store.getCached(player.charId)?.stats?.attributes;
     const fatigueCeiling = ['strength', 'willpower', 'agility', 'endurance']
       .reduce((sum, a) => sum + (typeof attrs?.[a] === 'number' ? attrs[a] : 0), 0);
-    const lycanthrope = (ctx.store.getCached(player.charId)?.spells ?? []).some((sp) => String(sp).toLowerCase() === LYCANTHROPY);
+    // OT3-797 (s724 rerun: "base_step hp 1030 -> 515" on the second change): WereChangeScript takes
+    // "werewolf blood" OUT of the spellbook on the first transformation, so the disease alone named
+    // a lycanthrope for one night only. The character's own werewolf global (PCWerewolf = 1, kept on
+    // the character: quests.ts CHARACTER_GLOBALS) says it from then on.
+    const lycanDoc = ctx.store.getCached(player.charId);
+    const lycanthrope = (lycanDoc?.spells ?? []).some((sp) => String(sp).toLowerCase() === LYCANTHROPY)
+      || Object.entries(lycanDoc?.globals ?? {}).some(([g, v]) => g.toLowerCase() === 'pcwerewolf' && v === 1);
     const newBase = (k: 'hp' | 'mp' | 'ft', v: DynamicStatDoc): number | undefined => {
       const have = cur?.[k]; if (have === undefined) return undefined;
       if (Math.abs(v.b - have.b) < 0.5) return undefined;
