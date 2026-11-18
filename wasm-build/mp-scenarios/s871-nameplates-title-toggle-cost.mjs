@@ -62,8 +62,16 @@ async function openSettings(c) {
 }
 async function clickToggle(c) {
   await openSettings(c);
-  const label = String(await c.eval(`(function(){ var b = document.querySelector('#omw-social [data-t="plates-toggle"]'); b.click(); return b.textContent; })()`));
-  await c.key({ key: 'Escape', code: 'Escape', keyCode: 27, text: '' }).catch(() => null);
+  // The label the button OFFERED before the click (what the player read), then what it says after.
+  // s871 on 468af73c read only the label after the click ("Hide nameplates" once turned back on)
+  // and failed a persistence that had held: platesOn was false after the reload.
+  const label = JSON.parse(String(await c.eval(`(function(){ var b = document.querySelector('#omw-social [data-t="plates-toggle"]'); var before = b.textContent; b.click(); return JSON.stringify({ before: before, after: b.textContent }); })()`)));
+  // Close the panel the way it was opened (openui:social toggles it, index.html openSocial/closeSocial).
+  // An open panel holds the engine in an interface mode, which the server counts as BUSY, and a busy
+  // player cannot be challenged to a duel: s873 on 468af73c never got pvp.duel_start because the
+  // Escape this used to press did not close the panel.
+  await c.eval("window.omw.send('openui:social')");
+  await c.waitFor("!document.getElementById('omw-social').classList.contains('show') && String(window.omw.state.uiMode||'none') === 'none'", STEP, `${c.name}: the social panel closed and the engine left its window`);
   return label;
 }
 /** A faces `p` from where it stands. */
@@ -93,7 +101,8 @@ export default async function run(ctx) {
 
   // 2. Toggle off from the page.
   const pressed = await clickToggle(a);
-  ctx.log(`clicked "${pressed}"`);
+  ctx.log(`clicked "${pressed.before}" -> "${pressed.after}"`);
+  assert.match(pressed.before, /hide/i, `with plates on the button should offer to hide them, said "${pressed.before}"`);
   await a.waitFor("window.omw.state.platesOn === 'false' && window.omw.state.platesShown === '0'", 15_000, 'the engine hid every plate');
   assert.equal(await a.eval("localStorage.getItem('opentes3.plates')"), '0', 'the choice was not stored');
 
@@ -106,7 +115,8 @@ export default async function run(ctx) {
   assert.equal(String(await a.eval('window.omw.state.platesShown')), '0', 'plates are drawn after the reload although the player hid them');
   await face(a, await poseOf(b));
   const back = await clickToggle(a);
-  assert.match(back, /show/i, `after the reload the button should offer to show the plates, said "${back}"`);
+  assert.match(back.before, /show/i, `after the reload the button should offer to show the plates, said "${back.before}"`);
+  assert.match(back.after, /hide/i, `after turning them back on the button should offer to hide them, said "${back.after}"`);
   await a.waitFor(`window.omw.state.platesOn === 'true' && !!${plateOfB}`, 30_000, "B's plate is back after turning them on");
 
   // 4. Frame cost with 20 players in view.
