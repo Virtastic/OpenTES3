@@ -13,8 +13,12 @@
 // `Set Rent_Vos_Varo to GetCurrentAIPackage` with S'Vandra as the implicit ref (_mwread.mjs).
 //   1. before: both clients read her package (logged; the holder's wander, not asserted);
 //   2. A recruits her (slaveScript's AIFollow -> ScriptOrder -> the peer's follow claim);
-//   3. B -- who stacked no AI on its copy and whose puppet runs none -- reads 3 (Follow), and so
-//      does A: the holder's package, mirrored.
+//   3. A, her owner, reads 3 (Follow): the holder's package, mirrored onto the puppet. B, a
+//      bystander, reads -1: OT3-530 (08a9c0f5, decided) hides a shared follower's follow/escort
+//      package from everyone but its owner (worldstate.ts bystanderView), because a bystander's
+//      copy of a client-class escort script took the owner's journal stage, rep and disposition.
+//      (The first version asserted B reads 3, OT3-356's pre-530 expectation: d28601ee try 2,
+//      opentes3-work/diag/s862.md.)
 // SERVER CONFIG: [sharing] scriptClasses = true with the scanner's real tables (_phase.mjs).
 // RETAIL DATA + the managed sim peer + an engine baked with TEST_HOOKS=1 (mwscript:, gvar:, mvar:).
 // WRITTEN WITHOUT A RUN.
@@ -53,13 +57,15 @@ export default async function run(ctx) {
   }
   assert.ok(claim.length > 0, `no follow claim for ${NPC} by A on the server (actor.follow_claim): the recruit never reached the holder, so this run says nothing about the mirror`);
 
-  // --- 3. both engines read the holder's Follow.
-  for (const c of [b, a]) {
-    const r = await mwReadUntil(ctx, c, NPC, 'GetCurrentAIPackage', (v) => v === FOLLOW, 60_000);
-    ctx.log(`${c.name}: ${NPC} GetCurrentAIPackage after the recruit: ${r.reads.join(' ')}`);
-    assert.ok(r.ok, `${c.name}'s engine reads GetCurrentAIPackage ${r.value} on ${NPC}'s puppet, not ${FOLLOW} (Follow), 60 s after the holder took the follow: the holder's package is not mirrored onto the puppet (OT3-356)`);
-  }
+  // --- 3. the owner reads the holder's Follow; a bystander reads -1 (OT3-530).
+  const ra = await mwReadUntil(ctx, a, NPC, 'GetCurrentAIPackage', (v) => v === FOLLOW, 60_000);
+  ctx.log(`${a.name} (owner): ${NPC} GetCurrentAIPackage after the recruit: ${ra.reads.join(' ')}`);
+  assert.ok(ra.ok, `A, her owner, reads GetCurrentAIPackage ${ra.value} on ${NPC}'s puppet, not ${FOLLOW} (Follow), 60 s after the holder took the follow: `
+    + 'the peer is not running her Follow (out of AI range or no line of sight in the dome), or the holder\'s package is not mirrored onto the owner\'s puppet (OT3-356)');
+  const vb = await mwRead(ctx, b, NPC, 'GetCurrentAIPackage');
+  ctx.log(`${b.name} (bystander): ${NPC} GetCurrentAIPackage after the recruit: ${vb}`);
+  assert.equal(vb, -1, `B, a bystander, reads GetCurrentAIPackage ${vb} on ${NPC}: a bystander must not see the owner's follow (OT3-530)`);
   const errs = a.luaErrors().concat(b.luaErrors());
   assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));
-  ctx.log("PASS: a client-class follower script's GetCurrentAIPackage reads the holder's Follow on every client");
+  ctx.log("PASS: a client-class follower script's GetCurrentAIPackage reads the holder's Follow for her owner, and -1 for a bystander (OT3-530)");
 }
