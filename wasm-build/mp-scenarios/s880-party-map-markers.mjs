@@ -6,11 +6,13 @@
 // notes what each view drew. player.lua mirrors that once a second as omw.state.partymapDrawn:
 // { minimap|map|global: { cellPx, markers: [{name, dx, dy}] } }, dx/dy = the marker's centre
 // minus the player arrow's, in pixels. Exterior local maps are 8192 u per cellPx pixels, y down.
+// The world map has no cell scale (cellPx 0): only its markers' presence is judged.
 //   1. A, B and C form a party; B stands 700 u east of A: A's minimap marks B there (+-4 px).
 //   2. B walks 1500 u north: within one PartyUpdate (plus the 1 s mirror) the marker follows.
 //   3. A opens the map window (uimode:map, a test hook): its local map marks B at the same
 //      offset in its own scale, and the world map marks B too.
-//   4. C leaves the party: C's marker goes from every view; B's stays.
+//   4. C leaves the party: C's minimap marker goes, B's stays; reopened, the map window and the
+//      world map have dropped C too (a closed window draws nothing, so its mirror waits for it).
 //   5. B logs out (the browser closes): B's marker goes; A's names list is empty.
 // RETAIL DATA + an engine baked with TEST_HOOKS=1 (snapto:, uimode:map). WRITTEN WITHOUT A HARNESS RUN.
 // Not covered here: a member in the same interior (partyMarkerInCell; the Lua runner checks the wiring).
@@ -85,9 +87,16 @@ export default async function run(ctx) {
   // 4. C leaves the party: C goes from every view that draws, B stays.
   await c.cmd('social:PartyLeave:');
   await c.waitFor(partySizeExpr(0), STEP, 'C is still in the party after PartyLeave');
-  d = await untilDrawn(ctx, a, (x) => !markerIn(x, 'minimap', 's880c') && !markerIn(x, 'map', 's880c')
-    && markerIn(x, 'minimap', 's880b'), "C's marker went and B's stayed");
+  // The minimap is drawn every frame. The map window is CLOSED here (uimode:off above), and a
+  // closed window runs no frame, so its last mirror is stale by design (the 468af73c run read it as
+  // "C still marked"); it redraws on opening (MapWindow::onOpen), which is what a player sees.
+  d = await untilDrawn(ctx, a, (x) => !markerIn(x, 'minimap', 's880c') && markerIn(x, 'minimap', 's880b'),
+    "C's minimap marker went and B's stayed");
   assert.deepEqual((await namesOf(a)).map((n) => String(n).toLowerCase().slice(0, 5)), ['s880b']);
+  await a.cmd('uimode:map');
+  d = await untilDrawn(ctx, a, (x) => !markerIn(x, 'map', 's880c') && !markerIn(x, 'global', 's880c')
+    && markerIn(x, 'map', 's880b') && markerIn(x, 'global', 's880b'), 'the reopened map window and world map dropped C and kept B');
+  await a.cmd('uimode:off');
 
   // 5. B logs out: B's marker goes.
   b.close();
