@@ -998,6 +998,41 @@ test('a heal claimed while the body is being reseeded lands in the record and in
     'the old current never reached the owner');
 });
 
+// OT3-772 (s724): Bloodmoon's transformation doubles the health maximum and turning back halves
+// it; for a lycanthrope ("werewolf blood" in the spellbook) both are explained, for anyone else
+// the same jump is still an implausible step.
+async function werewolfWorld(t: { after(fn: () => unknown): void }, lycan: boolean) {
+  const { peer, a } = await world(t);
+  let seq = 0;
+  a.sendInput({ move: 1 }, ++seq);
+  const timer = setInterval(() => a.sendInput({ move: 1 }, ++seq), 100);
+  t.after(() => clearInterval(timer));
+  const reporter = setInterval(() => peer.sendEvent('AvatarStatsBatch', { entries: [{ id: a.playerId, ...bars(100) }] }), 150);
+  t.after(() => clearInterval(reporter));
+  await a.waitEvent('SelfStats', (v) => (v as { hp?: { c?: number } })?.hp?.c === 100);
+  if (lycan) { a.sendEvent('PlayerSpellbook', { add: ['werewolf blood'] }); await new Promise((r) => setTimeout(r, 300)); }
+  return { peer, a };
+}
+const hpBase = (peer: TestClient, b: number) => peer.inbox.events.some((e) => e.name === 'AvatarRestore'
+  && (e.value as { hp?: { b?: number } }).hp?.b === b);
+test('a lycanthrope\'s transformation doubles and halves the health maximum without a refusal', async (t) => {
+  const { peer, a } = await werewolfWorld(t, true);
+  peer.inbox.events.length = 0; a.inbox.events.length = 0;
+  a.sendEvent('PlayerStatsDynamic', { hp: { c: 100, b: 200, d: 0 } }); // the night: x2
+  await peer.waitEvent('AvatarRestore', (v) => (v as { hp?: { b?: number } })?.hp?.b === 200, 3000);
+  a.sendEvent('PlayerStatsDynamic', { hp: { c: 100, b: 100, d: 0 } }); // the morning: /2, inside the step window
+  await peer.waitEvent('AvatarRestore', (v) => (v as { hp?: { b?: number } })?.hp?.b === 100, 3000);
+  assert.equal(a.inbox.events.filter((e) => e.name === 'Refused').length, 0, 'an honest transformation was refused');
+});
+test('the same doubling without lycanthropy is still refused', async (t) => {
+  const { peer, a } = await werewolfWorld(t, false);
+  peer.inbox.events.length = 0; a.inbox.events.length = 0;
+  a.sendEvent('PlayerStatsDynamic', { hp: { c: 100, b: 200, d: 0 } });
+  await new Promise((r) => setTimeout(r, 500));
+  assert.ok(!hpBase(peer, 200), 'a forged doubling reached the avatar');
+  assert.ok(a.inbox.events.some((e) => e.name === 'Refused' && (e.value as { what?: string }).what === 'base_step'), 'the forged doubling was not refused');
+});
+
 // OT3-300: a cure the owner's engine did WITHOUT a relayed effect (a shrine, a temple's cure or
 // restore bought in dialogue, a quest script) reaches the avatar as an explicit AvatarRestore.
 test('a fall of <attr>_damage reaches the peer as an explicit reduction; a rise does not', async (t) => {

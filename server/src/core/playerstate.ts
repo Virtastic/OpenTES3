@@ -437,6 +437,7 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
     const attrs = ctx.store.getCached(player.charId)?.stats?.attributes;
     const fatigueCeiling = ['strength', 'willpower', 'agility', 'endurance']
       .reduce((sum, a) => sum + (typeof attrs?.[a] === 'number' ? attrs[a] : 0), 0);
+    const lycanthrope = (ctx.store.getCached(player.charId)?.spells ?? []).some((sp) => String(sp).toLowerCase() === LYCANTHROPY);
     const newBase = (k: 'hp' | 'mp' | 'ft', v: DynamicStatDoc): number | undefined => {
       const have = cur?.[k]; if (have === undefined) return undefined;
       if (Math.abs(v.b - have.b) < 0.5) return undefined;
@@ -459,6 +460,16 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
       // quietly: the avatar's report keeps the doc, the claim's `c`/`d` still apply, and nothing
       // a client says can raise its fatigue maximum past its attributes.
       if (k === 'ft') return undefined;
+      // OT3-772 (s724 on 468af73c): THE WEREWOLF'S HEALTH. Bloodmoon's transformation multiplies the
+      // maximum by fWereWolfHealth (2.0) and turning back divides it (actorutil.cpp
+      // applyWerewolfStats / restoreWerewolfStats): a lycanthrope's honest night change was refused
+      // as an implausible step both ways ("refused base_step"). Explained only by the disease that
+      // causes it in the stored spellbook ("werewolf blood"), and only the exact doubling or
+      // halving: a forged jump of the same size by anyone else is still the step rule's.
+      if (k === 'hp' && lycanthrope && (Math.abs(v.b - have.b * WEREWOLF_HEALTH) <= 1 || Math.abs(v.b * WEREWOLF_HEALTH - have.b) <= 1)) {
+        log('info', 'state.werewolf_health', { from: player.name, before: Math.round(have.b), after: Math.round(v.b) });
+        return v.b;
+      }
       if (v.b < 1 || v.b > MAX_BASE || Math.abs(v.b - have.b) > MAX_BASE_STEP
         || (steps[k] !== undefined && nowMs - steps[k] < BASE_STEP_WINDOW_MS)) {
         noteGain(ctx, player, 'base_step', { stat: k, from: have.b, to: v.b });
@@ -1829,6 +1840,9 @@ function handleItemAcquired(ctx: StateCtx, player: Player, body: LTable): boolea
 // client PlayerStatsDynamic (doc + relay + death flush) and additionally hands the OWNER
 // their own bars as MP_SelfStats -- the client renders what the peer simulated.
 const PEER_STATS_FRESH_MS = INPUT_DRIVING_MS; // one predicate everywhere (players.ts)
+// OT3-772: Bloodmoon's lycanthropy (the disease spell) and its GMST fWereWolfHealth.
+const LYCANTHROPY = 'werewolf blood';
+const WEREWOLF_HEALTH = 2;
 // ...and one place the harness widens it. A headless bot's frame IS its input cadence.
 const HARNESS_DRIVING_MS = 60_000;
 const drivingWindowMs = (ctx: StateCtx): number => (ctx.harness ? HARNESS_DRIVING_MS : INPUT_DRIVING_MS);
