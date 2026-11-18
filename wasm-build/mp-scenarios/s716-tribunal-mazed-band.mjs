@@ -31,7 +31,7 @@
 // with +240 health survive the lich long enough; the topics are taught by teachTopic when needed.
 // RETAIL DATA (Morrowind + Tribunal) + managed peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
-import { disabledExpr, killUntil, realTables, standingExpr } from './_phase.mjs';
+import { disabledExpr, killUntil, realTables, srvEvents, standingExpr } from './_phase.mjs';
 import { LONG, barsOf, countOf, countUntil, toughen } from './_journey.mjs';
 import { goodbye } from './_dialogue.mjs';
 import { snapTo } from './_dayone.mjs';
@@ -50,6 +50,36 @@ const CHAPEL = { cell: 'Mournhold Temple: High Chapel', npc: 'almalexia', at: { 
 const INFO = { greet: '1842725074327928094', fedris: '200419903282923223', gavas: '94403376266721707', enable: '640775832622819308', offer: '429323921202362942', give: '100447372526118390' };
 const WATCH = { quests: [QUEST], globals: [], actors: [] };
 const beside = (p, dx = 0) => ({ x: p.at.x + 150 + dx, y: p.at.y, z: p.at.z + 20 });
+// cd895b59 rerun (diag/s716.md, both tries): OT3-785 held (one band by A's own take, stage 70),
+// then a hostile `lich` (Tribunal.esm ref 0x30eb at (-4739,2015), 170-310 u from where A and B
+// stood; the crypt holds 7) kept casting at the two 275-health avatars after Barilzar fell: both
+// died, respawned in Seyda Neen, and handIn failed on "no anchor record known for -2,-9". Now B
+// stands on the far side of Barilzar, the striker is refilled and kills the nearest lich after
+// its band (counted by the server's world.kill, since the probe row of 7 same-record liches is
+// first-wins), and a death fails by name after band() and at handIn's start.
+const maxHp = {}; // client name -> its toughened maximum
+const refill = async (c) => { if (maxHp[c.name]) await c.cmd(`sethp:${maxHp[c.name]}`); };
+const noDeath = (ctx, name, when) => {
+  const d = srvEvents(ctx, 'player.death').filter((e) => e.name === name);
+  assert.equal(d.length, 0, `${name} died ${when} (${d.length}x, last ${JSON.stringify(d.slice(-1)[0] ?? null)})`);
+};
+const lichKills = (ctx) => srvEvents(ctx, 'world.kill').filter((e) => String(e.refId ?? '').toLowerCase() === 'lich').length;
+async function killNearLich(ctx, c) {
+  await refill(c);
+  const k0 = lichKills(ctx);
+  const none0 = c.logMatches(/mpTestHit: no victim for .*"lich"/).length;
+  let done = false, empty = false;
+  for (const until = Date.now() + 90_000; !done && !empty && Date.now() < until; await ctx.sleep(1_500)) {
+    await c.cmd('hitn:lich:100');
+    await ctx.sleep(300);
+    done = lichKills(ctx) > k0;
+    empty = c.logMatches(/mpTestHit: no victim for .*"lich"/).length > none0;
+  }
+  noDeath(ctx, c.name, 'fighting the crypt lich');
+  if (empty && !done) ctx.log(`  ${c.name}: no live lich near (mpTestHit: no victim)`);
+  else assert.ok(done, `${c.name}: the crypt lich still stands after 90 s of blows (bars ${JSON.stringify(await barsOf(c))})`);
+  await refill(c);
+}
 
 async function band(ctx, c, f) {
   await snapTo(ctx, c, { x: LICH.at.x + 300, y: LICH.at.y, z: LICH.at.z }, { cell: CRYPT, within: 500, what: 'before Barilzar' });
@@ -78,9 +108,13 @@ async function band(ctx, c, f) {
   await ctx.sleep(3_000); // a refused take's undo and a payment can cross: settle, then count
   assert.equal(await countOf(c, BAND), 1, `${c.name} holds ${await countOf(c, BAND)} Mazed Bands after Barilzar's death (seen ${bands}; loot: said ${await c.eval('window.omw.state.lootTest')}; neither the body nor the quest-loot payment gave exactly one)`);
   await reaches(c, QUEST, 70, 'holding the band (mazedbandScript)');
+  noDeath(ctx, c.name, "taking Barilzar's band");
+  await killNearLich(ctx, c);
 }
 
 async function handIn(ctx, c, side, bystander, f) {
+  noDeath(ctx, c.name, 'before the hand-in');
+  if (bystander) noDeath(ctx, bystander.name, 'before the hand-in');
   await jumpFrom(ctx, c, RECEPTION.cell, beside(RECEPTION), 'the walk up to the Temple');
   await converse(ctx, c, RECEPTION.npc, [{ topic: TOPIC, expectInfo: INFO.fedris }], { side });
   await reaches(c, QUEST, 80, `Fedris Hler (INFO ${INFO.fedris})`);
@@ -103,12 +137,12 @@ export default async function run(ctx) {
   if (skipped(ctx)) return;
   const f = findings(ctx);
   let { a, b, boot } = await pair(ctx, 'mzb', CRYPT);
-  await Promise.all([toughen(ctx, a, 4), toughen(ctx, b, 4)]);
+  [maxHp[a.name], maxHp[b.name]] = await Promise.all([toughen(ctx, a, 4), toughen(ctx, b, 4)]);
 
   // --- 1-2. A's greeting, kill and band; B beside A.
   await stageByHook(ctx, a, QUEST, 20, "Fedris's errand and the questions about the band");
   const b0 = await snapshotOf(b, WATCH);
-  await snapTo(ctx, b, { x: LICH.at.x + 350, y: LICH.at.y + 150, z: LICH.at.z }, { cell: CRYPT, within: 500, what: 'beside A' });
+  await snapTo(ctx, b, { x: LICH.at.x + 200, y: LICH.at.y - 300, z: LICH.at.z }, { cell: CRYPT, within: 500, what: "on the far side of Barilzar from the crypt's lich" });
   await band(ctx, a, f);
   await ctx.sleep(6_000);
   if (await inDialogue(b)) { f.add("Barilzar's greeting opened on B's screen (B has no TR_MazedBand)"); await goodbye(b).catch(() => {}); }
