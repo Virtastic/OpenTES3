@@ -1211,7 +1211,7 @@ do
   -- fell between frames of a slow client read off the render-delayed target).
   check('puppet.lua reads pose bit 3 as the swing, on both edges, latched per received pose',
     pp:find('local u = bit(e.flags, 3)', 1, true) ~= nil
-    and pp:find('if u and not rxUse then pressLatch = true end', 1, true) ~= nil
+    and pp:find('if u and not rxUse then pressLatch = true; aliveOnHolder() end', 1, true) ~= nil -- OT3-781: and a swing on a body dead here stands it up
     and pp:find('if rxUse and not u then releaseLatch = true end', 1, true) ~= nil
     and pp:find('showSwing(releaseLatch, pressLatch and releaseLatch)', 1, true) ~= nil
     and pp:find('prevUse', 1, true) == nil)
@@ -13360,6 +13360,22 @@ do
       check('...but not one the world recorded dead for this character', #resurrected == 2)
       pcall(actorsD.handlers.MP_ActorStatsDynamic, { ref = p3, hp = { c = 0, b = 50 } })
       check('...and a dead bar never resurrects anything', #resurrected == 2)
+      -- s595 on cd895b59: the record later FORGOT that death (a state send for the cell no
+      -- longer lists it): the mark goes, and the holder's living bars stand the body up.
+      actorsD.noteCellDeaths('addamasartus', {})
+      pcall(actorsD.handlers.MP_ActorStatsDynamic, { ref = p3, hp = { c = 50, b = 50 } })
+      check('...a recorded death the record no longer lists stops guarding: the living bars stand it up',
+        #resurrected == 3 and resurrected[3] == p3)
+      -- A holder swing on a body dead here: alive on the holder, so stood up -- not inside the kill guard.
+      local p4 = pbody('0x1045153')
+      pcall(actorsD.handlers.MP_ActorHandoff, { ref = p4, cellKey = 'addamasartus' })
+      pcall(actorsD.handlers.MP_ActorDeath, { ref = p4, cellKey = 'addamasartus' }); deadHere[p4] = true
+      now = now + 0.5
+      check('...a holder swing within 1.5 s of the kill raises nothing', actorsD.puppetAliveOnHolder({ obj = p4 }) == false and #resurrected == 3)
+      now = now + 5
+      check('...after it, a body that swings on its holder while dead here is stood up',
+        actorsD.puppetAliveOnHolder({ obj = p4 }) == true and #resurrected == 4 and resurrected[4] == p4)
+      check('...and a living one is left alone', actorsD.puppetAliveOnHolder({ obj = p4 }) == false and #resurrected == 4)
     end
     local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
     local ncd = ac:match('function actors%.noteCellDeaths%(cellKey, keys%)(.-)\nend') or ''

@@ -517,6 +517,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
             -- everywhere, and the server forgets the death so a cell entry stops re-killing it.
             if tracked.dead then
                 mp.sendEvent('ActorRevive', withAddr({ cellKey = cellKey, epoch = epoch }, obj))
+                print(string.format('[mp] revive edge sent: %s in %s', tostring(obj.recordId), tostring(cellKey))) -- OT3-781
             end
             tracked.dead = false
         end
@@ -839,6 +840,7 @@ end
 -- and hit intercept so outage swings cancel (backlog 328, puppet.lua MP_Detach).
 local function detachActorPuppetsInCell(cellKey, degraded)
     for key, p in pairs(puppetActors) do
+        if p.cellKey == cellKey then recordedDead[key], killedAt[key] = nil, nil end -- OT3-781: the next visit's record decides
         if p.cellKey == cellKey and p.obj:isValid() then
             -- Only signal: the puppet re-enables AI and removes ITSELF (see puppet.lua's
             -- MP_Detach). Removing the script from here raced the queued event and left
@@ -2149,8 +2151,10 @@ actors.handlers.MP_ActorRevive = function(data)
     if not obj then
         -- OT3-781: not loaded here yet (a cell still streaming in): kept until it resolves.
         pendingRevives[#pendingRevives + 1] = { data = data, untilT = core.getRealTime() + REVIVE_RETRY_S }
+        print('[mp] revive queued (not loaded here yet) in ' .. tostring(data.cellKey))
         return
     end
+    print('[mp] revive applied: ' .. tostring(obj.recordId))
     actors.reviveLocal(obj)
 end
 function actors.reviveRetryTick()
@@ -2158,8 +2162,13 @@ function actors.reviveRetryTick()
     for i = #pendingRevives, 1, -1 do
         local p = pendingRevives[i]
         local obj = actorOf(p.data)
-        if obj then actors.reviveLocal(obj); table.remove(pendingRevives, i)
-        elseif now > p.untilT then table.remove(pendingRevives, i) end
+        if obj then
+            print('[mp] revive applied (queued): ' .. tostring(obj.recordId))
+            actors.reviveLocal(obj); table.remove(pendingRevives, i)
+        elseif now > p.untilT then
+            print('[mp] revive expired (never loaded here) in ' .. tostring(p.data.cellKey))
+            table.remove(pendingRevives, i)
+        end
     end
 end
 actors._pendingRevives = function() return #pendingRevives end -- test handle
@@ -2242,7 +2251,38 @@ local function killRecorded(cell, now)
     if #left > 0 and not cell.deathKeys then print('[mp] recorded deaths never applied in ' .. tostring(cell.cellKey) .. ': ' .. table.concat(left, ',')) end
 end
 
+-- OT3-781 (s595 on cd895b59): a holder swing on a body dead here (puppet.lua aliveOnHolder).
+function actors.puppetAliveOnHolder(data)
+    local obj = type(data) == 'table' and data.obj or nil
+    if not (obj and obj:isValid()) then return false end
+    local key = refKeyOf(obj)
+    if not puppetActors[key] then return false end
+    if core.getRealTime() - (killedAt[key] or -1e9) <= STATS_REVIVE_GUARD_S then return false end
+    local okd, dead = pcall(types.Actor.isDead, obj)
+    if not (okd and dead) then return false end
+    print(string.format('[mp] actor %s swings on its holder, dead here: stood up', tostring(obj.recordId)))
+    actors.reviveLocal(obj)
+    return true
+end
 function actors.noteCellDeaths(cellKey, keys)
+    -- OT3-781: A RECORD THAT NO LONGER LISTS A DEATH HAS FORGOTTEN IT (respawnpace.ts). The mark
+    -- that guards a recorded death against the holder's bars is the server's word; once a state
+    -- send for its cell leaves the actor out, it is no longer that word (s595: B kept the first
+    -- visit's mark after the server forgot Melar Baram's death, and the bar repair was refused).
+    if not held[cellKey] then
+        local listed = {}
+        for _, wireKey in ipairs(keys or {}) do
+            local o = objOfWireKey(wireKey)
+            local okv, valid = pcall(function() return o and o:isValid() end)
+            if okv and valid then listed[refKeyOf(o)] = true end
+        end
+        for key, p in pairs(puppetActors) do
+            if p.cellKey == cellKey and recordedDead[key] and not listed[key] then
+                recordedDead[key], killedAt[key] = nil, nil
+                print('[mp] recorded death forgotten by the record: ' .. tostring(key) .. ' in ' .. tostring(cellKey))
+            end
+        end
+    end
     -- The record answered the request broadcastCell sent once the cell had actors (#431):
     -- from here the holder's bars can go out. The grant's own request may be answered before
     -- the cell is loaded, when no key below resolves; that answer does not count.

@@ -3531,6 +3531,7 @@ local eventHandlers = {
     -- Two MP_Detach senders (handoff and despawn) can queue two of these for one actor,
     -- and a creature that had already shed the script threw on the second removeScript
     -- (s125 in #90/#91): a detach on a body without the script is a no-op.
+    mpPuppetAliveOnHolder = function(data) pcall(actors.puppetAliveOnHolder, data) end, -- OT3-781
     mpPuppetDetached = function(data)
         local obj = data.obj
         -- RE-ATTACHED IN THE MEANTIME. A creature crossing a cell border is detached, and its new

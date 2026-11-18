@@ -2978,6 +2978,9 @@ export class WorldState {
       return;
     }
     if (name === 'ActorRevive') {
+      // OT3-781 (s595 on cd895b59): the hop the client side cannot see. Said, so a run tells a revive
+      // the peer never sent from one it sent that never stood the viewer's copy up.
+      log('info', 'world.revive_done', { cellKey, refKey: ref.key, from: player.name });
       this.reviveDone(cellKey, ref.key); // OT3-634
       const doc = await this.cells.get(cellKey);
       if (doc.actorDeaths?.[ref.key] !== undefined) {

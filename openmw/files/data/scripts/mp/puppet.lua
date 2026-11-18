@@ -289,6 +289,19 @@ local function showSwing(release, full)
 end
 local tier = TIER_NEAR -- last tier stamped on a pose; near until told otherwise
 local dead = false
+-- OT3-781 (s595 on cd895b59): A BODY THAT SWINGS ON ITS HOLDER IS ALIVE. B's copy of Melar Baram
+-- played death5 while the peer's live one struck B twice: the revive never reached B and the bar
+-- repair was refused. A holder press on a body the engine holds dead here asks global.lua to
+-- stand it up (actors.puppetAliveOnHolder: the same post-kill guard as the bars), at most every 2 s.
+local aliveAskedAt = -1e9
+local function aliveOnHolder()
+    local now = core.getRealTime()
+    if now - aliveAskedAt < 2 then return end
+    local okd, isDead = pcall(types.Actor.isDead, self)
+    if not (okd and isDead) then return end
+    aliveAskedAt = now
+    pcall(core.sendGlobalEvent, 'mpPuppetAliveOnHolder', { obj = self.object })
+end
 local pendingEquip = nil -- M2: slot map waiting for granted items to land in the inventory
 local equipRetryUntil = 0
 
@@ -869,7 +882,7 @@ return guard.script({
                 if s and s.t < nowP - interp:delay() then Drift.noteLate(drift) end
             end
             local u = bit(e.flags, 3)
-            if u and not rxUse then pressLatch = true end
+            if u and not rxUse then pressLatch = true; aliveOnHolder() end
             if rxUse and not u then releaseLatch = true end
             rxUse = u
             -- The LAST pose this puppet was handed, and the tier it came at. With global.lua's
