@@ -17,10 +17,10 @@
 //   1. A (TR_DBAttack 100 by hook) walks up to the hideout activator: A's journal reads
 //      TR_DBHunt 1; B beside A (no TR_DBAttack) gets nothing. Then B gets TR_DBAttack 100 too
 //      and walks up: B reads TR_DBHunt 1 as well (A did not spend the activator's doOnce for B).
-//   2. A is moved into the North Building (B waits outside until step 5: the five Fight 100
+//   2. A is moved into the North Building (B waits outside until step 3: the five Fight 100
 //      assassins killed a lone B there, d28601ee). A kills every db_assassin* (the levelled list
 //      db_assassins spawns db_assassin1c/1a/2a/3a/4a) with real blows.
-//   3. A beats Dandras down: his forced greeting opens on A's screen and A's journal reads
+//   3. B (toughened) comes in and stands beside A; A beats Dandras down: his forced greeting opens on A's screen and A's journal reads
 //      TR_DBHunt 100; B's journal does not (FINDING if B's copy greeted B and wrote it).
 //   4. A loots the contract from his body: TR_DBHunt 110 for A; B unchanged.
 //   5. B then plays the same, entering 2 game hours after Dandras' shared death (the storied
@@ -133,18 +133,27 @@ export default async function run(ctx) {
   await walkUpToHideout(ctx, b, 150);
   if (!(await stageWithin(b, HUNT, 1, LONG))) f.add(`B walked up to the hideout with TR_DBAttack 100 and its journal reads TR_DBHunt ${await stageNow(b, HUNT)}: A's pass spent the activator's doOnce for B`);
 
-  // --- 2. the shared hostiles of the North Building: A alone (B waits outside until step 5).
+  // --- 2. the shared hostiles of the North Building: A alone (B waits outside until the deathbed, step 3).
   await jump(ctx, a, HIDEOUT.rec, NORTH, { x: DANDRAS.at.x + 300, y: DANDRAS.at.y - 900, z: DANDRAS.at.z + 20 }, 'the sewer walk to Moril Manor');
   await a.waitFor(standingExpr(DANDRAS.rec), 120_000, `${a.name} does not see Dandras Vules standing`);
   const killedA = await killAssassins(ctx, a);
   ctx.log(`  ${a.name} killed ${killedA} db_assassins`);
 
-  // --- 3. A's deathbed scene; B's journal must not take it (B is outside, in the Manor District).
+  // --- 3. A's deathbed scene, B BESIDE A (the OT3-715 proof: a bystander's copy of dandrasScript
+  // sees Dandras beaten, and its ForceGreeting would open the greeting whose result writes
+  // TR_DBHunt 100 on B). B, toughened, comes in only now that the assassins are down.
+  noDeath(ctx, b.name, 'before the deathbed scene');
+  await jump(ctx, b, HIDEOUT.rec, NORTH, { x: DANDRAS.at.x + 300, y: DANDRAS.at.y + 150, z: DANDRAS.at.z + 20 }, 'B comes in to stand beside A at the deathbed');
+  await snapTo(ctx, b, { x: DANDRAS.at.x + 260, y: DANDRAS.at.y + 180, z: DANDRAS.at.z }, { cell: NORTH, within: 500, what: 'beside A and Dandras' });
   const bMid = await snapshotOf(b, WATCH);
   await deathbed(ctx, a);
   await ctx.sleep(8_000);
   if (await inDialogue(b)) { f.add("Dandras' forced greeting opened on B's screen too (B's copy ran dandrasScript)"); await goodbye(b).catch(() => {}); }
   f.add(sameAs(bMid, await snapshotOf(b, WATCH), 'B', "A brought Dandras to his deathbed"));
+  if (Number(await stageNow(b, HUNT) ?? 0) >= 100) f.add(`B's ${HUNT} reads ${await stageNow(b, HUNT)} after A's deathbed scene: the bystander's greeting ran`);
+  noDeath(ctx, b.name, 'at the deathbed scene');
+  // B leaves again until its own turn (the room's hostiles and the shared reset, step 5).
+  await jump(ctx, b, 'in_om_mezzanine', START, { x: HIDEOUT.at.x + 300, y: HIDEOUT.at.y - 200, z: HIDEOUT.at.z + 20 }, 'B walks back out to the Manor District');
 
   // --- 4. A's contract.
   await lootContract(ctx, a);
