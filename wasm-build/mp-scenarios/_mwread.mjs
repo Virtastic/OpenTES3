@@ -50,12 +50,25 @@ export async function mwRead(ctx, c, onRec, expr, { timeoutMs = 60_000 } = {}) {
   await c.cmd(`mwscript:${onRec}:${line}`);
   const until = Date.now() + timeoutMs;
   let sentAt = Date.now();
+  // OT3-356: THE ENGINE'S OWN ANSWER FIRST. The test-hooks binding logs, inside the queued run,
+  // "[mp] mpTestRunResult: ran; <global> = <v> in the engine after the line" (e3dbf1f4): that
+  // value IS the opcode's answer on this engine. On a8e57a07 s862 and s863 every run wrote the
+  // right value there (0, then 3 after the recruit) while the page's mirror stayed at the sentinel,
+  // put back by an inbound update (a separate ticket). So a fresh non-sentinel engine line is the
+  // read; the mirror stays the fallback (an engine without the line), and both are logged.
+  const engineRe = new RegExp(`\\[mp\\] mpTestRunResult: ran; ${SCRATCH} = (-?[\\d.]+)`, 'i');
   for (;;) {
+    const fromEngine = said().slice(n0).map((l) => engineRe.exec(l)?.[1]).filter((x) => x !== undefined).map(Number)
+      .find((x) => Number.isFinite(x) && x !== SENTINEL);
+    if (fromEngine !== undefined) {
+      ctx.log(`  ${c.name}: "${line}" on ${onRec}: ${fromEngine} (engine); the page's mirror reads ${await valueOf(c)}`);
+      return fromEngine;
+    }
     const v = await valueOf(c);
     if (typeof v === 'number' && v !== SENTINEL) {
       await ctx.sleep(QUIET_MS);
       const held = await valueOf(c);
-      if (held === v) return v;
+      if (held === v) { ctx.log(`  ${c.name}: "${line}" on ${onRec}: ${v} (mirror; no engine line)`); return v; }
       ctx.log(`  ${c.name}: "${line}" wrote ${v}, then the global went to ${held}: read again`);
       return mwRead(ctx, c, onRec, expr, { timeoutMs: Math.max(10_000, until - Date.now()) });
     }
