@@ -770,6 +770,77 @@ function combat.forkGate(victim, attackerId)
     return true
 end
 
+-- OT3-787: A STORY SCRIPT'S SETFIGHT ON THE SHARED ORIGINAL IS THE TRIGGERING PLAYER'S FIGHT. With
+-- script classes off the peer runs a story actor's own script too, on its one shared copy: Sotha_Alma
+-- (Tribunal, Almalexia in the Dome of Sotha Sil) ends her speech with `setfight 100`, and the shared
+-- Almalexia then fought every avatar in reach. s718 on cd895b59: she killed A, then B (a bystander
+-- with no quest) 23 s later, and the peer's copy turned hostile before A's own client reached 70. A
+-- story actor (the server's StoryLicense list) that was peaceful (Fight below HOSTILE_FIGHT) when
+-- first seen and is now hostile, on its shared original (a content ref no phase holds apart: an
+-- untagged ref), is put back to its Fight and out of combat, and the fight is asked as a fork for
+-- the player whose avatar stands nearest it (the one the script's "Player" means on the peer,
+-- MWMechanics::nearestAvatarTo): a script-ordered fork (no blow, OT3-358), in that player's world
+-- only. A copy their phase already holds apart (tagged), the variant itself (no content file) and a
+-- hostile-by-default story actor are left alone (the last forks on a blow, OT3-269).
+local STORY_FIGHT_POLL_S = 0.5
+local STORY_FIGHT_RANGE = 8192
+local storyFightAt = -1
+local storyCalm, storyCalmN = {}, 0 -- obj.id -> the Fight it was first seen with (peaceful)
+local function nearestAvatarPid(actor, actors)
+    local best, bestD = nil, STORY_FIGHT_RANGE
+    for _, o in ipairs(actors) do
+        local pid = combat.avatarPlayerOf(o)
+        if pid then
+            local ok, d = pcall(function()
+                if o.cell ~= actor.cell and not (o.cell.isExterior and actor.cell.isExterior) then return nil end
+                return (o.position - actor.position):length()
+            end)
+            if ok and d and d < bestD then best, bestD = pid, d end
+        end
+    end
+    return best
+end
+function combat.tickStoryFights(now, actors)
+    if not mp.isSystem() or now - storyFightAt < STORY_FIGHT_POLL_S then return 0 end
+    storyFightAt = now
+    if actors == nil then
+        local okW, w = pcall(require, 'openmw.world')
+        actors = okW and w.activeActors or {}
+    end
+    local n = 0
+    for _, a in ipairs(actors) do
+        local okI, rid, cf = pcall(function() return a.recordId, a.contentFile end)
+        rid = okI and type(rid) == 'string' and string.lower(rid) or nil
+        if rid and story.actors[rid] and cf ~= nil and cf ~= '' and combat.avatarPlayerOf(a) == nil then
+            local okd, dead = pcall(types.Actor.isDead, a)
+            local okf, fight = pcall(function() return types.Actor.stats.ai.fight(a).modified end)
+            if okf and type(fight) == 'number' and not (okd and dead) then
+                local calm = storyCalm[a.id]
+                if calm == nil then
+                    if fight < forkrule.HOSTILE_FIGHT then
+                        if storyCalmN >= 512 then storyCalm, storyCalmN = {}, 0 end
+                        storyCalm[a.id], storyCalmN = fight, storyCalmN + 1
+                    end
+                elseif fight >= forkrule.HOSTILE_FIGHT then
+                    local okT, tags = pcall(mp.refPhases, a)
+                    if not (okT and type(tags) == 'table' and #tags > 0) then
+                        -- The AI setting is written by the actor's own local script (companion.lua
+                        -- MP_ScriptOrderSelf, as an ordered SetFight): a stat setter is Self-gated.
+                        pcall(function() a:sendEvent('MP_ScriptOrderSelf', { kind = 'aisetting', args = { op = 'set', setting = 'fight', value = calm } }) end)
+                        pcall(function() a:sendEvent('RemoveAIPackages', 'Combat') end)
+                        local pid = nearestAvatarPid(a, actors)
+                        local asked = pid ~= nil and combat.requestFork(a, pid) or false
+                        print(string.format('[mp] story fight: %s turned hostile on the shared copy (Fight %s): calmed, fork %s for player %s',
+                            rid, tostring(fight), asked and 'asked' or 'not asked', tostring(pid)))
+                        n = n + 1
+                    end
+                end
+            end
+        end
+    end
+    return n
+end
+
 function combat.init(d)
     deps = d
 end

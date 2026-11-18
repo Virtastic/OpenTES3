@@ -9506,6 +9506,76 @@ do
   check('a peer that does not hold the cell never asks', combat.requestFork({ id = 'z', recordId = 'x', isValid = function() return true end }, 3) == false)
 end
 
+print('OT3-787 a story script\'s SetFight on the shared original calms it and asks a fork for the nearest player')
+do
+  local env = stubs.install({ system = true })
+  package.loaded['scripts.mp.world'] = nil
+  package.loaded['scripts.mp.variants'] = nil
+  local combat = dofile('./openmw/files/data/scripts/mp/combat.lua')
+  combat.init({ puppetObjOf = function() return nil end, ownIdFn = function() return nil end,
+    cellKeyOfObj = function() return 'sotha sil, dome of sotha sil' end, isHolderOf = function() return true end, epochOf = function() return 3 end })
+  combat.handlers.MP_StoryLicense({ actors = { 'almalexia_warrior' }, players = { ['5'] = { 'almalexia_warrior' }, ['6'] = {} } })
+  local vmt = {}
+  vmt.__sub = function(p, q) return setmetatable({ x = p.x - q.x, y = p.y - q.y, z = p.z - q.z }, vmt) end
+  vmt.__index = { length = function(v) return math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z) end }
+  local function at(x) return setmetatable({ x = x, y = 0, z = 0 }, vmt) end
+  local dome = { isExterior = false, name = 'dome' }
+  local fights, events, tags = {}, {}, {}
+  local function actor(id, rec, x, extra)
+    local o = { id = id, recordId = rec, contentFile = 'tribunal.esm', cell = dome, position = at(x), isValid = function() return true end,
+      sendEvent = function(self, name, body)
+        events[#events + 1] = self.id .. ':' .. name .. ':' .. tostring(body)
+        -- companion.lua's MP_ScriptOrderSelf, the actor's own script, sets the AI setting.
+        if name == 'MP_ScriptOrderSelf' and body.kind == 'aisetting' and body.args.setting == 'fight' and body.args.op == 'set' then fights[self.id] = body.args.value end
+      end }
+    for k, v in pairs(extra or {}) do o[k] = v end
+    return o
+  end
+  env.types.Actor.isDead = function() return false end
+  env.types.Actor.stats.ai = { fight = function(o) return { modified = fights[o.id], base = fights[o.id] } end }
+  env.mp.refPhases = function(o) return tags[o.id] or {} end
+  local alma = actor('alma', 'almalexia_warrior', 0)
+  local avA, avB = actor('avA', 'player', 120), actor('avB', 'player', 540)
+  avA.contentFile, avB.contentFile = nil, nil
+  combat.noteAvatarBody(avA, true, 5)
+  combat.noteAvatarBody(avB, true, 6)
+  local actors = { alma, avA, avB }
+  local function forks() local n = {} for _, e in ipairs(env.calls.events) do if e.name == 'ActorForkRequest' then n[#n + 1] = e.body end end return n end
+  fights.alma = 0
+  check('first seen peaceful: nothing to do', combat.tickStoryFights(10, actors) == 0 and #forks() == 0)
+  fights.alma = 100 -- Sotha_Alma: setfight 100 at the end of her speech
+  check('turned hostile on the shared copy: handled once', combat.tickStoryFights(11, actors) == 1)
+  local selfOrder = false
+  for _, e in ipairs(events) do if e:find('^alma:MP_ScriptOrderSelf:') then selfOrder = true end end
+  check('her Fight is back to the peaceful value, through her own script (a stat setter is Self-gated)', fights.alma == 0 and selfOrder)
+  check('her combat is stopped', events[#events] == 'alma:RemoveAIPackages:Combat', tostring(events[#events]))
+  local f = forks()
+  check('the fight is asked as a fork for the nearest avatar\'s player (A, not the bystander B), with no blow',
+    #f == 1 and f[1].playerId == 5 and f[1].ref == alma and f[1].hp == nil and f[1].recordId == 'almalexia_warrior', tostring(#f))
+  check('the poll is throttled', combat.tickStoryFights(11.2, actors) == 0)
+  -- A copy a character's phase already holds apart (an `enabled` fact: tagged) fights only there: left alone.
+  fights.alma = 100
+  tags.alma = { 'kA' }
+  check('a tagged copy is left alone', combat.tickStoryFights(12, actors) == 0 and fights.alma == 100)
+  -- A hostile-by-default story actor (first seen hostile) and the variant (no content file) are not touched.
+  local brute = actor('brute', 'almalexia_warrior', 50)
+  fights.brute = 90
+  local copy = actor('copy', 'almalexia_warrior', 60)
+  copy.contentFile = nil
+  fights.copy = 0
+  combat.tickStoryFights(13, { brute, copy, avA })
+  fights.copy = 100
+  check('hostile by default / the variant: never calmed', combat.tickStoryFights(14, { brute, copy, avA }) == 0 and fights.brute == 90 and fights.copy == 100)
+  -- Not a story actor: an ordinary NPC's script fight is the shared world's, as before.
+  local rat = actor('rat', 'rat', 70)
+  fights.rat = 10
+  combat.tickStoryFights(15, { rat, avA })
+  fights.rat = 100
+  check('a non-story actor is not touched', combat.tickStoryFights(16, { rat, avA }) == 0 and fights.rat == 100)
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('global.lua ticks combat.tickStoryFights', gl:find("tickStep('combat.tickStoryFights', function() combat.tickStoryFights(now) end)", 1, true) ~= nil)
+end
+
 print('OT3-289 the attacker\'s own landed hit on an NPC puppet plays its feel at swing time, once')
 do
   local names = { 'openmw.core', 'openmw.self', 'openmw.types', 'openmw.interfaces', 'openmw.mp', 'openmw.animation',
