@@ -19,6 +19,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { scriptMove } from './_contract.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 export const windowSize = '1280,720'; // the race window alone is 640x433
@@ -193,8 +194,10 @@ export default async function run(ctx) {
   // it was seeded at join and stood frozen through the client-ruled chargen rooms, and its first
   // report (the join-time current under chargen's maximum) became the player's. Seyda Neen is
   // where a new character steps out: health must still be full there, by the peer's own report.
-  await a2.cmd('snapto:-11000,-71000,400');
-  await a2.waitFor('String(window.omw.state.cell||"") === "-2,-9"', 60_000, 'the new character stands in Seyda Neen');
+  // snapto: moves only within the current cell, and after the relog A is on the prison ship (an
+  // interior), so it stood A in the void (d28601ee, diag/s183.md). A script Position from the ship
+  // takes A out to the census office's exit arrival, as s630 does.
+  await scriptMove(ctx, a2, 'chargen boat guard 2', 'Player->Position -10199 -71534 232 0', /^-2,-9$/, 'the new character stands in Seyda Neen');
   await a2.waitFor('/^[0-9.]+\\/[0-9.]+$/.test(String(window.omw.state.selfStats||""))', 60_000, "the peer reports the new character's bars");
   await ctx.sleep(3_000); // past the reseed of the body (playerstate.ts barsReseed) and a report or two
   const [hpC, hpB] = String(await a2.eval('window.omw.state.selfStats')).split('/').map(Number);
