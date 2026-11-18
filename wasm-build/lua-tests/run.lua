@@ -8226,8 +8226,8 @@ do
   local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   local cx = io.open('./openmw/apps/openmw/mwscript/containerextensions.cpp'):read('*a')
   local cs = io.open('./openmw/apps/openmw/mwworld/containerstore.cpp'):read('*a')
-  check('AddItem and RemoveItem set the script-op scope the transaction hook reads',
-    select(2, cx:gsub('ScriptItemOpScope scriptOp', '')) == 2 and cs:find('count, true, gScriptItemOp)', 1, true) ~= nil
+  check('AddItem (resolved and, OT3-778, unresolved containers) and RemoveItem set the script-op scope the transaction hook reads',
+    select(2, cx:gsub('ScriptItemOpScope scriptOp', '')) == 3 and cs:find('count, true, gScriptItemOp)', 1, true) ~= nil
     and cs:find('count - toRemove, false, gScriptItemOp)', 1, true) ~= nil)
   check('global.lua routes _onItemTransferred (script=true only) to objects',
     gl:find('_onItemTransferred = function(container, recordId, count, added, script, scriptId)', 1, true) ~= nil
@@ -17226,6 +17226,78 @@ do
   end
 end
 
+-- OT3-778 (s626, sweep of d28601ee): a script's AddItem on a chest this client opened within 15 s
+-- was skipped by flushScriptItemOps (watched) and the watch's poll dropped the store's +1 as
+-- "not ours": never reported. Now the script's delta goes into the watch's baseline and the flush
+-- reports it, marked as the script's (one put, no "not ours", nothing twice); a RemoveItem the same.
+print('objects.lua -- OT3-778 a script item op on a watched chest is reported once, as the script\'s')
+do
+  local OB = './openmw/files/data/scripts/mp/objects.lua'
+  local store, pack, sent, logged, t = {}, {}, {}, {}, 300
+  local function copy(c) local o = {}; for id, n in pairs(c) do o[id] = n end; return o end
+  local cw, ops, pend = {}, {}, {}
+  local chest = { id = 'chest', isValid = function() return true end }
+  local names = {
+    frameNo = 0, guard = freshGuard(), dropOut = function() end, containerWatch = cw, scriptItemOps = ops,
+    containerOpenPending = pend, containerData = { ['c:1:0'] = { items = {}, seq = 1 } }, SCRIPT_OP_DELAY = 0.5, MATCH_WINDOW_S = 1.5,
+    print = function(...) logged[#logged + 1] = table.concat({ ... }, ' ') end,
+    deps = { playerFn = function() return { id = 'me' } end },
+    types = { Player = { objectIsInstance = function() return false end },
+      Actor = { inventory = function() return { getAll = function()
+        local out = {}
+        for id, n in pairs(pack) do out[#out + 1] = { recordId = id, count = n } end
+        return out
+      end } end } },
+    mp = { isSystem = function() return false end },
+    core = { getRealTime = function() return t end },
+    snapshotContainer = function() return copy(store) end,
+    packSnapshot = function() return copy(pack) end,
+    lootStore = function() return 'store' end,
+    refKeyOfObj = function() return 'c:1:0' end,
+    objects = { sendContainerOp = function(_, op, id, n, _, script) sent[#sent + 1] = op .. ':' .. id .. ':' .. n .. (script and ':script' or '') end,
+      flushPackGains = function() end },
+  }
+  local dfn, derr = excerpt(OB, 'local function sameCounts(a, b)', 'local function trackContainerData(', nil, 'return diffContainer', names)
+  local tfn, terr = excerpt(OB, 'function objects.onItemTransferred(', 'function objects.flushScriptItemOps(', 'local objects = names_objects', 'return objects.onItemTransferred', names)
+  local ffn, ferr = excerpt(OB, 'function objects.flushScriptItemOps(', '\nend\n', 'local objects = names_objects', '\nend\nreturn objects.flushScriptItemOps', names)
+  names.names_objects = names.objects
+  check('diffContainer / onItemTransferred / flushScriptItemOps are where this test expects them', dfn ~= nil and tfn ~= nil and ffn ~= nil,
+    tostring(derr) .. ' ' .. tostring(terr) .. ' ' .. tostring(ferr))
+  if dfn and tfn and ffn then
+    local diff, transferred, flush = dfn(), tfn(), ffn()
+    local function poll(dt) t = t + (dt or 0.25); names.frameNo = names.frameNo + 1; diff(chest, cw.chest) end
+    store, pack = { misc_com_bottle_01 = 1 }, {}
+    cw.chest = { obj = chest, last = copy(store), pack = copy(pack), until_ = t + 15, nextPoll = 0 }
+    poll()
+    -- The script's AddItem: the engine's hook, then the store shows it.
+    transferred(chest, 'ingred_moon_sugar_01', 1, true, true)
+    store.ingred_moon_sugar_01 = 1
+    for _ = 1, 3 do poll() end
+    flush(t + 1)
+    for _ = 1, 10 do poll() end
+    check('a script AddItem on a watched chest is reported once, as the script\'s put',
+      #sent == 1 and sent[1] == 'put:ingred_moon_sugar_01:1:script', table.concat(sent, ','))
+    local notOurs = 0
+    for _, l in ipairs(logged) do if l:find('not ours', 1, true) then notOurs = notOurs + 1 end end
+    check('...and the watch does not call it "not ours"', notOurs == 0, table.concat(logged, ' | '))
+    -- A RemoveItem the same way.
+    sent = {}
+    transferred(chest, 'misc_com_bottle_01', 1, false, true)
+    store.misc_com_bottle_01 = nil
+    for _ = 1, 3 do poll() end
+    flush(t + 1)
+    for _ = 1, 10 do poll() end
+    check('a script RemoveItem on a watched chest is reported once, as the script\'s take',
+      #sent == 1 and sent[1] == 'take:misc_com_bottle_01:1:script', table.concat(sent, ','))
+    -- The player's own take still goes out as before.
+    sent = {}
+    store.ingred_moon_sugar_01 = nil; pack.ingred_moon_sugar_01 = 1
+    for _ = 1, 3 do poll() end
+    check('the player\'s own take from the same watched chest is still reported', #sent == 1 and sent[1] == 'take:ingred_moon_sugar_01:1',
+      table.concat(sent, ',') .. ' | ' .. table.concat(logged, ' | '))
+  end
+end
+
 -- ============================== OT3-647: /stuck is a page command that only asks the server
 print('OT3-647 -- /stuck: the page command survives a release bake and sends StuckRequest')
 do
@@ -18130,7 +18202,7 @@ do
   package.loaded['scripts.mp.l10n'] = nil
 end
 
--- ============================================================ OT3-776: skill-ups advance level progress in MP
+-- ============================================================ OT3-778: skill-ups advance level progress in MP
 -- Reported on v1: "levelling Long Blade by fighting doesn't advance the level bar in
 -- multiplayer; in solo it does." This runs the REAL progression chain a multiplayer client has:
 -- the builtin SkillProgression (omw/skillhandlers.lua), the vanilla handlers that count a major
@@ -18140,7 +18212,7 @@ end
 -- OT3-91 party gain. The hits arrive through player.lua's own MP_SelfSkillUse handler, the way
 -- the peer's avatar hits reach the owner (AvatarSkillUse -> SelfSkillUse). Then identity.lua
 -- declares the counters, and a relog restores them from what was declared.
-print('OT3-776 — Long Blade trained by the avatar\'s blows advances level progress, in a party, across a relog')
+print('OT3-778 — Long Blade trained by the avatar\'s blows advances level progress, in a party, across a relog')
 do
   local function cut(src, from, to)
     local a = src:find(from, 1, true)

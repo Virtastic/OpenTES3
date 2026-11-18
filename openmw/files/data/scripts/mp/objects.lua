@@ -1141,6 +1141,23 @@ function objects.onItemTransferred(container, recordId, count, added, script, sc
         if not added and not mp.isSystem() then notePlantTaken(container, recordId, count) end -- OT3-314
         return
     end
+    -- OT3-778: A SCRIPT'S CHANGE TO A WATCHED CONTAINER IS NOT THE PLAYER'S. A chest watch lives
+    -- 15 s after any open (a barter watch while its window is open), and its poll saw the store
+    -- move with no pack change: "not ours, not reported", while the flush below skipped every
+    -- watched container -- so a quest script that stocked or emptied a chest the player had just
+    -- opened was never reported (s626: AddItem on the barrel 5.8 s after the loot). The script's
+    -- delta goes into the watch's baseline now (or comes off what its poll already counted), and
+    -- the flush reports it as the script's own op.
+    local watch = containerWatch[container.id]
+    if watch and watch.last then
+        local a = watch.acc and watch.acc[recordId]
+        if a and added and a.cu >= count then a.cu = a.cu - count
+        elseif a and not added and a.cd >= count then a.cd = a.cd - count
+        else
+            local n = (watch.last[recordId] or 0) + (added and count or -count)
+            watch.last[recordId] = n ~= 0 and n or nil
+        end
+    end
     local q = scriptItemOps[container.id]
     if not q then
         q = { obj = container, d = {} }
@@ -1158,7 +1175,7 @@ function objects.flushScriptItemOps(now)
             local obj = q.obj
             local okl, store = pcall(lootStore, obj, true)
             if obj and obj:isValid() and okl and store ~= nil
-                and not containerWatch[id] and not containerOpenPending[id] then
+                and not containerOpenPending[id] then -- OT3-778: a watched one too (its baseline took the delta)
                 local avatar = false
                 if deps.allAvatarsFn then
                     for _, av in ipairs(deps.allAvatarsFn()) do

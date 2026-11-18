@@ -161,6 +161,9 @@ namespace MWScript
                         = MWBase::Environment::get().getESMStore()->get<ESM::Container>().find(
                             ptr.getCellRef().getRefId());
                     const auto& ptrs = MWBase::Environment::get().getWorld()->getAll(ptr.getCellRef().getRefId());
+                    // OT3-778: the adds into the stores that exist are the script's too (objects.lua
+                    // reports them); outside the scope they arrived as the engine's own change.
+                    MWWorld::ScriptItemOpScope scriptOp;
                     for (const auto& container : ptrs)
                     {
                         // use the new base record
