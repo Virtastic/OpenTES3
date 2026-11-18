@@ -39,6 +39,7 @@ import assert from 'node:assert/strict';
 import { BOOT, RETAIL, goneExpr, killUntil, privateKillProof, waitSrv } from './_phase.mjs';
 import { STEP, LONG, cellOf, countOf, countUntil, docByGlobal, hasExpr, pick, srv, toughen, waitInCell } from './_journey.mjs';
 import { goodbye, pickTopic, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
+import { scriptMove } from './_contract.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
@@ -46,6 +47,9 @@ export const timeoutMs = 30 * 60_000;
 const START = '17,4', BRALLION = 'brallion', RING = 'exquisite_ring_brallion', STACEY = 'stacey';
 const QUEST = 'tg_ss_greedyslaver', TOPIC = "brallion's ring", KILL_INFO = '139727119662819232';
 const ROOM = 'Vivec, Simine Fralinie: Bookseller', MARK = 'FreedSlavesCounter', MARK_A = 61;
+// OT3-756: the move's anchor, a Great Market static no phase or kill disables (Morrowind.esm 17,4,
+// at 146624,39616, beside Brallion's spot), as _heart.mjs anchors on in_c_door_arched.
+const ANCHOR = 'furn_bannerd_goods_01';
 
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
@@ -108,14 +112,24 @@ export default async function run(ctx) {
     `the server never took the private corpse off A's screen (no phase.private_corpse_hidden)`);
   await a.waitFor(goneExpr(BRALLION), 15_000, `${BRALLION}'s private corpse still lies on A's screen after the loot was paid`);
   assert.equal(await countUntil(ctx, a, RING, (c) => c === 1, 15_000), 1, 'the ring is not in A\'s pack');
+
+  // --- 4. Stacey, AT ONCE: the Great Market's guards are after A for the murder (bounty:0 clears
+  // the bounty, not a pursuit already started: d28601ee lane3 killed A ~59 s after the kill), so
+  // A leaves 17,4 now and the ring's 12 s re-check runs in Stacey's room. The move's MWScript line
+  // is anchored on a Great Market static (OT3-756): the first version used Brallion himself, and
+  // his private corpse is already off A's screen (OT3-758), so the hook found "no ref of
+  // brallion" and never moved A (opentes3-work/diag/s460.md). scriptMove waits out the restore
+  // hold, retries an undone move and names the console line on a failure.
+  await a.cmd('bounty:0');
+  await scriptMove(ctx, a, ANCHOR, `Player->PositionCell 6300 -800 -200 0 ${JSON.stringify(ROOM)}`,
+    new RegExp(`^${ROOM.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'), `placed in ${ROOM}`);
+  await waitInCell(a, ROOM, LONG, `A never reached ${ROOM}`);
   await ctx.sleep(12_000);
   assert.equal(await countOf(a, RING), 1, 'the paid ring was taken back or doubled');
   const unexplained = srv(ctx, 'item.unexplained_increase').filter((e) => e.item === RING);
   assert.equal(unexplained.length, 0, `the server could not explain the ring: ${JSON.stringify(unexplained.slice(-1))}`);
-
-  // --- 4. Stacey.
-  await a.cmd(`mwscript:${BRALLION}:Player->PositionCell 6300 -800 -200 0 ${JSON.stringify(ROOM)}`);
-  await waitInCell(a, ROOM, LONG, `A never reached ${ROOM}`);
+  const died = srv(ctx, 'respawn.sent'); // A is the run's only player (respawn.sent names the id only)
+  assert.equal(died.length, 0, `A was killed and respawned before reaching Stacey: ${JSON.stringify(died.slice(-1))}`);
   await a.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(STACEY)}]`, LONG, 'A sees Stacey');
   // Taught to the engine BEFORE the window opens (teachTopic): learntopic: only feeds the topic
   // sync, and the window reads its topic list when it opens, so it was never offered.
