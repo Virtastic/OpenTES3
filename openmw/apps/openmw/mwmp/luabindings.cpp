@@ -1516,16 +1516,21 @@ namespace MWMP
                     {
                         const std::string_view rest = line.substr(4);
                         const std::string name(rest.substr(0, rest.find(' ')));
-                        try
+                        // OT3-810: never read the value while a Log is open. Log holds debuglog's
+                        // non-recursive lock for its whole lifetime, and getGlobalFloat on a name
+                        // that is no global (a script local, "Strong_Build1_H.daysPassed" in s427)
+                        // creates it and logs a warning: the same lock, the same thread, a deadlock
+                        // of the main loop. Ask the type first (it creates nothing) and read the
+                        // value into a local before logging.
+                        auto* world = MWBase::Environment::get().getWorld();
+                        if (name.find('.') == std::string::npos && world->getGlobalVariableType(name) != ' ')
                         {
-                            Log(Debug::Info) << "[mp] mpTestRunResult: ran; " << name << " = "
-                                             << MWBase::Environment::get().getWorld()->getGlobalFloat(name)
+                            const float value = world->getGlobalFloat(name);
+                            Log(Debug::Info) << "[mp] mpTestRunResult: ran; " << name << " = " << value
                                              << " in the engine after the line";
                         }
-                        catch (const std::exception& e)
-                        {
-                            Log(Debug::Info) << "[mp] mpTestRunResult: ran; " << name << " is no global here (" << e.what() << ")";
-                        }
+                        else
+                            Log(Debug::Info) << "[mp] mpTestRunResult: ran; " << name << " is no global here";
                     }
                     else
                         Log(Debug::Info) << "[mp] mpTestRunResult: ran";
