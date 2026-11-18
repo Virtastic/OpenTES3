@@ -32,7 +32,7 @@
 // RETAIL DATA (Morrowind + Tribunal) + managed peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
 import { deadExpr, disabledExpr, hitUntil, realTables, standingExpr } from './_phase.mjs';
-import { LONG, barsOf, countOf, toughen } from './_journey.mjs';
+import { LONG, barsOf, countOf, countUntil, toughen } from './_journey.mjs';
 import { goodbye } from './_dialogue.mjs';
 import { snapTo } from './_dayone.mjs';
 import { MARKS, converse, findings, inDialogue, jumpFrom, pair, reaches, relogBoth, sameAs, skipped, snapshotOf, stageByHook, stageNow, stored, storedHas, storedStage } from './_trib.mjs';
@@ -60,10 +60,20 @@ async function band(ctx, c, f) {
     const n = await hitUntil(ctx, c, LICH.rec, deadExpr(LICH.rec), { dmg: 60, budgetMs: 180_000 });
     assert.ok(n >= 0, `Barilzar never died from ${c.name}'s blows (bars ${JSON.stringify(await barsOf(c))})`);
   } else f.add(`Barilzar is not standing for ${c.name} (${await c.eval(`JSON.stringify(JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(LICH.rec)}]||null)`)}): another character's kill took him`);
-  await c.eval('window.omw.state.lootTest = ""; 1');
-  await c.cmd(`loot:${LICH.rec}:${BAND}`);
-  await c.waitFor('String(window.omw.state.lootTest||"").length > 0', 30_000, `${c.name}: the loot: hook answered for ${LICH.rec}`);
-  assert.equal(await countOf(c, BAND), 1, `${c.name} took no Mazed Band from Barilzar's body (loot: said ${await c.eval('window.omw.state.lootTest')})`);
+  // THE BAND REACHES THE PACK ONE WAY OR THE OTHER. Barilzar is a story actor: A's fight with him
+  // is A's fork (OT3-358), and a fork's corpse is not in A's phase, so a take from it is refused
+  // (sweep of 468af73c: "phase.refused ContainerOpRequest ... absent_in_phase", the local move
+  // undone); the server pays a private kill's quest items straight to the pack instead (OT3-337,
+  // OT3-758: questCarriers lists mazed_band on lich_barilzar). The loot: hook is still tried (a
+  // shared corpse is looted from the body); what the beat needs is exactly one band in the pack.
+  if (await countOf(c, BAND) === 0) {
+    await c.eval('window.omw.state.lootTest = ""; 1');
+    await c.cmd(`loot:${LICH.rec}:${BAND}`);
+    await c.waitFor('String(window.omw.state.lootTest||"").length > 0', 30_000, `${c.name}: the loot: hook answered for ${LICH.rec}`).catch(() => {});
+  }
+  const bands = await countUntil(ctx, c, BAND, (x) => x >= 1, 30_000);
+  await ctx.sleep(3_000); // a refused take's undo and a payment can cross: settle, then count
+  assert.equal(await countOf(c, BAND), 1, `${c.name} holds ${await countOf(c, BAND)} Mazed Bands after Barilzar's death (seen ${bands}; loot: said ${await c.eval('window.omw.state.lootTest')}; neither the body nor the quest-loot payment gave exactly one)`);
   await reaches(c, QUEST, 70, 'holding the band (mazedbandScript)');
 }
 
