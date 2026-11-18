@@ -65,7 +65,7 @@ test('pre-flight refusal: logs one line naming the check, shows the panel once',
 test('pre-flight: every branch is routed, specific and says what to do', opts, () => {
   const want: [string, RegExp][] = [
     ['insecure-context', /https:\/\//],
-    ['unsupported-browser', /Firefox 134 or later/],
+    ['unsupported-browser', /Chrome or Edge 133 or later, or Firefox 134 or later/],
     ['not-isolated', /tell '\s*\+ 'whoever runs this server|tell whoever runs this server/],
     ['no-memory64', /Chrome and Edge 133 or later and Firefox '\s*\+ '134 or later/],
     ['touch-only', /keyboard and mouse/],
@@ -100,6 +100,16 @@ test('front door: says which check failed, announces it, logs it', () => {
   assert.match(js, /phone: T\('page\.door\.unsupported_phone'\)/);
   assert.match(STRINGS.en['page.door.unsupported_memory64'] ?? '', /^This browser is too old[^]*Firefox<\/b> 134\+/);
   assert.match(STRINGS.en['page.door.unsupported_phone'] ?? '', /^This game needs a <b>keyboard and mouse<\/b>/);
+  // OT3-326: the supported browsers as AGENTS.md says, with Chromium's version too.
+  assert.match(STRINGS.en['page.door.unsupported_browser'] ?? '', /<b>Chrome<\/b> or <b>Edge<\/b> 133\+, or <b>Firefox<\/b> 134\+/);
   assert.match(js, /class="note err" role="alert"/);
   assert.match(js, /'\[preflight\] door refused: ' \+ unsupported/);
+});
+
+test('OT3-326: the game page\'s unsupported-browser panel is a message code naming Chrome/Edge 133+ and Firefox 134+', opts, () => {
+  assert.match(STRINGS.en['page.preflight.browser_body'] ?? '', /Chrome or Edge 133 or later, or Firefox 134 or later/);
+  assert.equal(STRINGS.en['page.preflight.browser_title'], 'Open this in Chrome, Edge or Firefox');
+  const i = html.indexOf("omwPreflightFail('unsupported-browser'");
+  assert.match(html.slice(i, i + 400), /omwPfT\('page\.preflight\.browser_title'[^]*omwPfT\('page\.preflight\.browser_body'/, 'both lines come from the string table');
+  assert.ok(html.indexOf('<script src="l10n.js">') < i, 'and the table is loaded before the check runs');
 });

@@ -1413,9 +1413,12 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
    // CHROMIUM OR FIREFOX 134+, by brand (the engine was measured at parity with Chromium on
    // Firefox 159, Seyda Neen, 60 fps / ~13 ms). The front door (server/web/play.js) and the launcher say this before sign-in; this
    // is for whoever arrives by a pasted link.
-   omwPreflightFail('unsupported-browser', 'Open this in Chrome, Edge or Firefox',
-     'This game runs in Chrome or Edge, or Firefox 134 or later, on a desktop or laptop. Open '
-     + 'this page there (Safari is not supported yet).',
+   // OT3-326: the supported browsers as AGENTS.md says (Chrome or Edge 133+, Firefox 134+): the old
+   // line gave Chromium no version. l10n.js is the first script, so the codes resolve here.
+   var omwPfT = function(c, f){ try { var t = window.OMW_L10N && window.OMW_L10N.t(c); return t && t !== c ? t : f; } catch (e) { return f; } };
+   omwPreflightFail('unsupported-browser', omwPfT('page.preflight.browser_title', 'Open this in Chrome, Edge or Firefox'),
+     omwPfT('page.preflight.browser_body', 'This game runs in Chrome or Edge 133 or later, or Firefox 134 or later, on a desktop or laptop. '
+       + 'Open this page there (Safari is not supported yet).'),
      { actionLabel: 'Back', actionHref: '/' });
  } else if (!self.crossOriginIsolated || typeof SharedArrayBuffer === 'undefined'){
    // Chromium on a secure page without isolation is the server's headers, not the player.
