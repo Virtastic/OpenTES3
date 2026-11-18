@@ -164,6 +164,9 @@ export default async function run(ctx) {
   a = await relogFresh(ctx, a, 'ly-a', { ...BOOT, startCell: HUT });
   await a.waitFor(hasExpr('globalVars', 'PCWerewolf', 1), STEP, 'A came back without PCWerewolf 1');
   await stageIs(a, DREAM, 10, 'after the relog');
+  // OT3-772: the night change and the change back are explained causes, never an implausible step.
+  const steps = String(ctx.serverLogTail(1e9)).split('\n').filter((l) => /state\.implausible_gain/.test(l) && /base_step/.test(l));
+  assert.equal(steps.length, 0, `an honest lycanthrope was refused base_step ${steps.length}x: ${steps.slice(-3).map((l) => l.slice(0, 300)).join(' | ')}`);
   noLuaErrors(a, b);
   ctx.log('PASS: one character took the cure, the other kept the wolf and dreamt; neither choice reached the other');
 }
