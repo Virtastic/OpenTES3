@@ -43,7 +43,12 @@ async function switchOn(c, what) {
     await c.eval(`document.querySelector('${sel}').click()`);
   }
   await c.waitFor(`document.body.classList.contains('omw-hud-${what}') && window.omw.state.hud_${what} === 'on'`, 15_000, `${c.name}: the page and the engine switched ${what} to the game`);
-  await c.key({ key: 'Escape', code: 'Escape', keyCode: 27, text: '' }).catch(() => null);
+  // Close the panel the way it was opened (openui:social toggles it, index.html openSocial/closeSocial).
+  // An open panel holds the engine in an interface mode, which the server counts as BUSY, and a busy
+  // player cannot be challenged to a duel: s873 on 468af73c never got pvp.duel_start because the
+  // Escape this used to press did not close the panel.
+  await c.eval("window.omw.send('openui:social')");
+  await c.waitFor("!document.getElementById('omw-social').classList.contains('show') && String(window.omw.state.uiMode||'none') === 'none'", STEP, `${c.name}: the social panel closed and the engine left its window`);
 }
 
 export default async function run(ctx) {
