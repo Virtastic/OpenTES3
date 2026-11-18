@@ -48,7 +48,7 @@ return {
       local s = storage.globalSection('S781')
       local n = tonumber(s:get('boots')) or 0
       local prev = s:get('token')
-      print('${TAG} boots=' .. tostring(n) .. ' prev=' .. tostring(prev))
+      print('${TAG} boots=' .. string.format('%d', math.floor(n)) .. ' prev=' .. tostring(prev))
       s:set('boots', n + 1)
       s:set('token', ${JSON.stringify(token)})
     end,
@@ -67,7 +67,7 @@ async function goTo(c, ctx, path) {
 }
 
 const parse = (line) => {
-  const m = new RegExp(`${TAG} boots=(\\d+) prev=(\\S+)`).exec(line);
+  const m = new RegExp(`${TAG} boots=(\\d+)(?:\\.0+)? prev=(\\S+)`).exec(line);
   return m ? { boots: Number(m[1]), prev: m[2] } : null;
 };
 
