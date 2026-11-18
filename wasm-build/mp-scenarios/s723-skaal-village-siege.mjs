@@ -119,8 +119,18 @@ async function greathall(ctx, c, dx) {
   await stageIs(c, QUEST, 25, 'the villager\'s "into the Greathall" greeting');
   await goodbye(c).catch(() => {});
   await goInto(ctx, c, VILLAGE_VIA, HALL, { ...HALL_AT, x: HALL_AT.x + dx });
-  const n = await hitUntil(ctx, c, HALL_WOLF, stageExpr(QUEST, 30), { dmg: 60, budgetMs: 240_000 });
-  assert.ok(n >= 0, `${c.name}: the two Greathall werewolves did not both die (${QUEST} ${await stageOf(c, QUEST)})`);
+  // The s726 pattern here too: the fighter refilled every 1.5 s, 900-point blows every 1 s, a death
+  // or leaving the hall failing by name. Both Greathall wolves are the same record
+  // (BM_werewolf_skaal2a x2, Bloodmoon.esm), so the probe's one row per record cannot count them
+  // (killUntil would stop at the first corpse); the end is wereskaalScript's stage 30, which a
+  // respawn can never fake, and mpTestHit strikes the nearest LIVE body.
+  const wk = () => srvEvents(ctx, 'world.kill').filter((e) => String(e.refId ?? '').toLowerCase() === HALL_WOLF).length;
+  const k0 = wk();
+  const stopFull = keepFull(ctx, c);
+  const n = await hitUntil(ctx, c, HALL_WOLF, stageExpr(QUEST, 30), { dmg: 900, every: 1_000, budgetMs: 120_000 }).finally(stopFull);
+  noDeaths(ctx, [c], 'fighting the Greathall werewolves');
+  assert.equal(String(await c.eval('window.omw.state.cell||""')).toLowerCase(), HALL.toLowerCase(), `${c.name} is not in the Greathall after its werewolves`);
+  assert.ok(n >= 0, `${c.name}: the two Greathall werewolves did not both die (${QUEST} ${await stageOf(c, QUEST)}; server kills ${wk() - k0})`);
 }
 
 /** d28601ee (diag/s723.md): B, never toughened, died 16-17 s after landing in the village (both
