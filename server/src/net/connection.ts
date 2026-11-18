@@ -4,6 +4,7 @@
 // CONNECTED -> (Hello <= timeout) -> HELLO_OK -> (auth) -> AUTHED -> (Ready) -> IN_WORLD.
 // Text frames = JSON session tier; binary frames = enveloped event tier.
 
+import { peerFrameCapture } from './framecapture';
 import { msg } from '../l10n';
 import { inbound, type PeerQuarantine } from '../core/peerquarantine';
 import type { PeerGuard } from '../core/peerguard';
@@ -553,6 +554,7 @@ export class Connection implements Peer {
   // Every outbound frame leaves through here: the harness delay FIFO sits in front of the
   // socket, and the socket may have closed while a frame waited.
   private wsSend(frame: string | Buffer, opts?: { compress: boolean }): void {
+    if (peerFrameCapture && this.player?.system === true) peerFrameCapture.record(frame); // OT3-745: harness only
     const go = () => { if (this.ws.readyState === this.ws.OPEN) { metrics.bytesOut.inc({}, typeof frame === 'string' ? Buffer.byteLength(frame) : frame.length); this.corkTurn(); this.ws.send(frame, opts ?? {}); } };
     if (this.outQ) this.outQ.push(go);
     else go();
@@ -705,6 +707,7 @@ export class Connection implements Peer {
   }
 
   private sendLossy(frame: Buffer): void {
+    if (peerFrameCapture && this.player?.system === true) peerFrameCapture.record(frame); // OT3-745: harness only
     const go = () => {
       if (this.ws.readyState !== this.ws.OPEN) return;
       // In flight only if it did NOT go straight to the kernel: on a draining socket the write

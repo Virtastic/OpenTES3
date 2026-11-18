@@ -279,7 +279,9 @@ Files changed from upstream OpenMW base `bc1d9c97a3881bb961a0b74e6e49bbba772b86a
 New (non-upstream) additions, not listed below: `openmw/apps/openmw/mwmp/` (omw-mp/1
 multiplayer client transport — WebSocket wrapper, NetManager, `openmw.mp` Lua package) and
 `openmw/files/data/mp.omwscripts` + `openmw/files/data/scripts/mp/` (the multiplayer Lua
-scripts; mirrored into `fsroot/resources/vfs/` for the web preload).
+scripts; mirrored into `fsroot/resources/vfs/` for the web preload), and
+`openmw/apps/mwmp_fuzz/` (OT3-745: a fuzz target for the mwmp inbound decode, built only with
+`-DBUILD_MWMP_FUZZ=ON`).
 
 `mwmp/luabindings.cpp` calls into unmodified upstream engine interfaces where multiplayer
 needs a surface vanilla Lua does not expose; no upstream file is patched for these:

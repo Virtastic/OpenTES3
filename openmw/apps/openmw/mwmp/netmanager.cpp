@@ -6,35 +6,17 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 #include <components/debug/debuglog.hpp>
 
 #include "../mwlua/luaevents.hpp"
+#include "inbounddecode.hpp"
 
 namespace MWMP
 {
     namespace
     {
-        // Minimal LSER encoder for a bare string (components/lua/serialization.cpp FORMAT_VERSION 0):
-        // version byte, then 0b001SSSSS short form (<32 bytes) or LONG_STRING 0x1 + u32 LE length.
-        // Lets the transport hand session JSON to Lua without touching the Lua state.
-        std::string lserString(std::string_view str)
-        {
-            std::string out;
-            out.push_back('\0'); // FORMAT_VERSION 0
-            if (str.size() < 32)
-                out.push_back(static_cast<char>(0x20 | str.size()));
-            else
-            {
-                out.push_back(0x1); // LONG_STRING
-                uint32_t size = static_cast<uint32_t>(str.size());
-                for (int i = 0; i < 4; ++i)
-                    out.push_back(static_cast<char>((size >> (8 * i)) & 0xff));
-            }
-            out.append(str);
-            return out;
-        }
-
         template <typename T>
         T readLE(const uint8_t* p)
         {
@@ -51,57 +33,11 @@ namespace MWMP
                 out.push_back(static_cast<char>((v >> (8 * i)) & 0xff));
         }
 
-        float readF32(const uint8_t* p)
-        {
-            uint32_t bits = readLE<uint32_t>(p);
-            float v;
-            std::memcpy(&v, &bits, sizeof(v));
-            return v;
-        }
-
         void appendF32(std::string& out, float v)
         {
             uint32_t bits;
             std::memcpy(&bits, &v, sizeof(bits));
             appendLE<uint32_t>(out, bits);
-        }
-
-        // LSER fragments for the MP_MoveBatch body (serialization.cpp FORMAT_VERSION 0).
-        void lserNumber(std::string& out, double v)
-        {
-            out.push_back(0x0); // NUMBER
-            uint64_t bits;
-            std::memcpy(&bits, &v, sizeof(bits));
-            appendLE<uint64_t>(out, bits);
-        }
-
-        void lserShortString(std::string& out, std::string_view s)
-        {
-            out.push_back(static_cast<char>(0x20 | s.size())); // SHORT_STRING, size < 32
-            out.append(s);
-        }
-
-        void lserKV(std::string& out, std::string_view key, double v)
-        {
-            lserShortString(out, key);
-            lserNumber(out, v);
-        }
-
-        // Emit a RefNum userdata (LSER custom compact form 0b1SSSSTTT: typeName "o", 8-byte
-        // payload = u32 index LE + i32 contentFile LE) so Lua resolves it to a GObject. This
-        // is what the engine's BasicSerializer writes for object references.
-        void lserRefNum(std::string& out, uint32_t index, int32_t contentFile)
-        {
-            out.push_back(static_cast<char>(0x80 | (8 << 3) | (1 - 1))); // dataSize 8, typeName len 1
-            out.push_back('o');
-            appendLE<uint32_t>(out, index);
-            appendLE<int32_t>(out, contentFile);
-        }
-
-        void lserRefKV(std::string& out, std::string_view key, uint32_t index, int32_t contentFile)
-        {
-            lserShortString(out, key);
-            lserRefNum(out, index, contentFile);
         }
 
         constexpr double sPi = 3.14159265358979323846;
@@ -464,221 +400,20 @@ namespace MWMP
             Inbound msg = std::move(mInbound.front());
             mInbound.pop_front();
             mInboundBytes -= std::min(mInboundBytes, msg.mData.size());
-            if (msg.mIsText)
+            // OT3-745: the decode lives in inbounddecode.cpp (no engine dependencies, fuzzed by
+            // apps/mwmp_fuzz); this loop only queues what it returns.
+            InboundEvent ev;
+            switch (decodeInbound(msg.mIsText, msg.mData, mLastMoveSeqIn, ev))
             {
-                // Session tier: hand the raw JSON to Lua as a plain LSER string; scripts/mp/json.lua parses it.
-                events.addGlobalEvent({ "MP_SessionJson", lserString(msg.mData) });
-                continue;
-            }
-            // Binary envelope: [u16 type][u32 seq] LE (PROTOCOL.md).
-            if (msg.mData.size() < 6)
-            {
-                ++mStats.mMalformed;
-                continue;
-            }
-            const uint8_t* p = reinterpret_cast<const uint8_t*>(msg.mData.data());
-            uint16_t type = readLE<uint16_t>(p);
-            if (type == sTypePlayerMoveBatch)
-            {
-                // 0x0101: [u8 count] then count x (u16 playerId + 20-byte PlayerMove).
-                // Decoded here and delivered as ONE global event MP_MoveBatch whose body is an
-                // LSER array of flat number-tables (PROTOCOL.md); yaw/pitch dequantized back to
-                // radians, animVel to 0..2. Envelope-seq stale-drop for the movement family.
-                const uint32_t seq = readLE<uint32_t>(p + 2);
-                if (seq <= mLastMoveSeqIn)
-                    continue;
-                mLastMoveSeqIn = seq;
-                if (msg.mData.size() < 7)
-                {
+                case InboundResult::Event:
+                    events.addGlobalEvent({ std::move(ev.mName), std::move(ev.mBody) });
+                    break;
+                case InboundResult::Malformed:
                     ++mStats.mMalformed;
-                    continue;
-                }
-                const size_t count = p[6];
-                if (msg.mData.size() != 7 + count * (2 + sMovePayload))
-                {
-                    ++mStats.mMalformed;
-                    continue;
-                }
-                std::string body;
-                body.reserve(2 + count * 96);
-                body.push_back('\0'); // FORMAT_VERSION
-                body.push_back(0x3); // TABLE_START (outer array)
-                for (size_t i = 0; i < count; ++i)
-                {
-                    const uint8_t* e = p + 7 + i * (2 + sMovePayload);
-                    lserNumber(body, static_cast<double>(i + 1)); // 1-based array key
-                    body.push_back(0x3); // TABLE_START (entry)
-                    lserKV(body, "id", readLE<uint16_t>(e));
-                    lserKV(body, "x", readF32(e + 2));
-                    lserKV(body, "y", readF32(e + 6));
-                    lserKV(body, "z", readF32(e + 10));
-                    lserKV(body, "yaw", readLE<uint16_t>(e + 14) * (2.0 * sPi / 65536.0));
-                    lserKV(body, "pitch", e[16] / 255.0 * sPi - sPi / 2.0);
-                    lserKV(body, "flags", e[17]);
-                    lserKV(body, "animVel", e[18] / 127.5);
-                    body.push_back(0x4); // TABLE_END (entry)
-                }
-                body.push_back(0x4); // TABLE_END (outer)
-                events.addGlobalEvent({ "MP_MoveBatch", std::move(body) });
-                continue;
+                    break;
+                case InboundResult::Stale:
+                    break;
             }
-            if (type == sTypeActorMoveBatch)
-            {
-                // 0x0200: [u32 epoch][u8 count] + count x (8-byte ref + 20-byte pose).
-                // Relayed raw by the server (holder + epoch already validated). Delivered as
-                // ONE MP_ActorMoveBatch: an LSER array of {ref=<RefNum>, x,y,z,yaw,pitch,
-                // flags,animVel}. The ref travels as userdata so Lua gets a resolvable object.
-                const uint32_t seq = readLE<uint32_t>(p + 2);
-                if (seq <= mLastMoveSeqIn)
-                    continue;
-                mLastMoveSeqIn = seq;
-                if (msg.mData.size() < 11)
-                {
-                    ++mStats.mMalformed;
-                    continue;
-                }
-                const size_t count = p[10]; // p[6..9] = epoch (client ignores; server-checked)
-                constexpr size_t entrySize = 8 + sMovePayload;
-                if (msg.mData.size() != 11 + count * entrySize)
-                {
-                    ++mStats.mMalformed;
-                    continue;
-                }
-                std::string body;
-                body.reserve(2 + count * 110);
-                body.push_back('\0'); // FORMAT_VERSION
-                body.push_back(0x3); // TABLE_START (outer array)
-                for (size_t i = 0; i < count; ++i)
-                {
-                    const uint8_t* e = p + 11 + i * entrySize;
-                    const uint8_t* pose = e + 8; // after the 8-byte ref
-                    lserNumber(body, static_cast<double>(i + 1));
-                    body.push_back(0x3); // TABLE_START (entry)
-                    {
-                        const uint32_t index = readLE<uint32_t>(e);
-                        const int32_t contentFile = static_cast<int32_t>(readLE<uint32_t>(e + 4));
-                        if (contentFile == -2)
-                            lserKV(body, "net", static_cast<double>(index)); // net-addressed actor
-                        else
-                            lserRefKV(body, "ref", index, contentFile);
-                    }
-                    lserKV(body, "x", readF32(pose));
-                    lserKV(body, "y", readF32(pose + 4));
-                    lserKV(body, "z", readF32(pose + 8));
-                    lserKV(body, "yaw", readLE<uint16_t>(pose + 12) * (2.0 * sPi / 65536.0));
-                    lserKV(body, "pitch", pose[14] / 255.0 * sPi - sPi / 2.0);
-                    lserKV(body, "flags", pose[15]);
-                    lserKV(body, "animVel", pose[16] / 127.5);
-                    if (pose[17] & sPoseStamped)
-                        lserKV(body, "st", readLE<uint16_t>(pose + 18)); // sample time, ms mod 65536
-                    body.push_back(0x4); // TABLE_END (entry)
-                }
-                body.push_back(0x4); // TABLE_END (outer)
-                events.addGlobalEvent({ "MP_ActorMoveBatch", std::move(body) });
-                continue;
-            }
-            if (type == sTypePlayerStateBatch)
-            {
-                // 0x0103: [u8 count] + count x (u16 id + u32 lastInputSeq + 20-byte pose).
-                // The client's own authoritative pose; reconciliation hangs off lastInputSeq.
-                // Stale-drop shares the movement-family cursor like every lossy type.
-                const uint32_t seq = readLE<uint32_t>(p + 2);
-                if (seq <= mLastMoveSeqIn)
-                    continue;
-                mLastMoveSeqIn = seq;
-                if (msg.mData.size() < 7)
-                {
-                    ++mStats.mMalformed;
-                    continue;
-                }
-                const size_t count = p[6];
-                constexpr size_t entrySize = 6 + sMovePayload;
-                if (msg.mData.size() != 7 + count * entrySize)
-                {
-                    ++mStats.mMalformed;
-                    continue;
-                }
-                std::string body;
-                body.reserve(2 + count * 110);
-                body.push_back('\0'); // FORMAT_VERSION
-                body.push_back(0x3); // TABLE_START (outer array)
-                for (size_t i = 0; i < count; ++i)
-                {
-                    const uint8_t* e = p + 7 + i * entrySize;
-                    const uint8_t* pose = e + 6;
-                    lserNumber(body, static_cast<double>(i + 1));
-                    body.push_back(0x3); // TABLE_START (entry)
-                    lserKV(body, "id", readLE<uint16_t>(e));
-                    lserKV(body, "lastInputSeq", readLE<uint32_t>(e + 2));
-                    lserKV(body, "x", readF32(pose));
-                    lserKV(body, "y", readF32(pose + 4));
-                    lserKV(body, "z", readF32(pose + 8));
-                    lserKV(body, "yaw", readLE<uint16_t>(pose + 12) * (2.0 * sPi / 65536.0));
-                    lserKV(body, "pitch", pose[14] / 255.0 * sPi - sPi / 2.0);
-                    lserKV(body, "flags", pose[15]);
-                    lserKV(body, "animVel", pose[16] / 127.5);
-                    body.push_back(0x4); // TABLE_END (entry)
-                }
-                body.push_back(0x4); // TABLE_END (outer)
-                events.addGlobalEvent({ "MP_PlayerStateBatch", std::move(body) });
-                continue;
-            }
-            if (type == sTypePlayerInput)
-            {
-                // 0x0102 arriving here means we are the PEER: [u16 id][12-byte input].
-                // A normal client never receives this type (the server routes it only to
-                // the world peer), so no gate is needed beyond the size check.
-                if (msg.mData.size() != 6 + 2 + sInputPayload)
-                {
-                    ++mStats.mMalformed;
-                    continue;
-                }
-                const uint8_t* e = p + 6;
-                std::string body;
-                body.reserve(96);
-                body.push_back('\0'); // FORMAT_VERSION
-                body.push_back(0x3); // TABLE_START
-                lserKV(body, "id", readLE<uint16_t>(e));
-                lserKV(body, "seq", readLE<uint32_t>(e + 2));
-                lserKV(body, "move", static_cast<int8_t>(e[6]) / 127.0);
-                lserKV(body, "side", static_cast<int8_t>(e[7]) / 127.0);
-                lserKV(body, "yaw", readLE<uint16_t>(e + 8) * (2.0 * sPi / 65536.0));
-                lserKV(body, "pitch", e[10] / 255.0 * sPi - sPi / 2.0);
-                lserKV(body, "flags", e[11]);
-                lserKV(body, "simMs", readLE<uint16_t>(e + 12));
-                body.push_back(0x4); // TABLE_END
-                events.addGlobalEvent({ "MP_PlayerInput", std::move(body) });
-                continue;
-            }
-            if (type != sTypeEvent)
-            {
-                ++mStats.mMalformed; // 0x0100 is C->S only; other types are reserved
-                continue;
-            }
-            // Event payload: [u8 nameLen][name ASCII][body LSER].
-            if (msg.mData.size() < 7)
-            {
-                ++mStats.mMalformed;
-                continue;
-            }
-            size_t nameLen = p[6];
-            if (nameLen == 0 || msg.mData.size() < 7 + nameLen)
-            {
-                ++mStats.mMalformed;
-                continue;
-            }
-            std::string_view name(msg.mData.data() + 7, nameLen);
-            bool ascii = true;
-            for (char c : name)
-                if (c < 0x21 || c > 0x7e)
-                    ascii = false;
-            if (!ascii)
-            {
-                ++mStats.mMalformed;
-                continue;
-            }
-            // The body bytes are exactly LuaUtil::serialize format — deliver untouched.
-            events.addGlobalEvent({ "MP_" + std::string(name), msg.mData.substr(7 + nameLen) });
         }
         if (mClosePending)
         {
