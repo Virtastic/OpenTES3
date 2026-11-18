@@ -67,3 +67,44 @@ test('say expiry rule: a line ends at its length (+0.25 s) only while the output
   assert.equal(expired(true, -1, 7), false, 'unknown length, under 8 s');
   assert.equal(expired(true, -1, 8.3), true, 'unknown length, past 8 s');
 });
+
+// OT3-786 (s718): THE NATIVE SIM PEER HAS NO OUTPUT (--no-sound), so say() returned at once and
+// SayDone was true on the next frame: Sotha_Alma ran her four lines and SetFight 100 in ~4 s and
+// killed both players while their own clients were still on the first line. Without an output a
+// line now lasts its nominal length (8 s unknown), on the wall clock (update() never runs there).
+test('OT3-786: with no audio output a voice line still lasts its length, so SayDone waits (the sim peer)', { skip }, () => {
+  const cpp = readFileSync(CPP, 'utf8');
+  const hpp = readFileSync(CPP.replace(/\.cpp$/, '.hpp'), 'utf8');
+  for (const sig of ['void SoundManager::say(const MWWorld::ConstPtr& ptr, VFS::Path::NormalizedView filename)',
+    'void SoundManager::say(VFS::Path::NormalizedView filename)']) {
+    assert.match(body(cpp, sig), /^\{\s*if \(!mOutput->isInitialized\(\)\)\s*\{\s*saySilently\((ptr\.mRef|nullptr), filename\);[^}]*return;\s*\}/,
+      `${sig}: no output -> the line is recorded, not dropped`);
+  }
+  const silent = body(cpp, 'void SoundManager::saySilently(');
+  assert.match(silent, /DecoderPtr decoder = loadVoice\(filename\);\s*if \(!decoder\)\s*return;/, 'an unloadable line is done at once, as with sound');
+  assert.match(silent, /line\.mLength = voiceLength\(decoder\);[\s\S]*steady_clock::now\(\)/, 'its length and start are kept');
+  const running = body(cpp, 'bool SoundManager::silentSayRunning(');
+  assert.match(running, /mLength > 0\.0 \? it->second\.mLength : 8\.0/, 'unknown length: 8 s, as OT3-682');
+  assert.match(running, /return age < length \+ 0\.25;/);
+  assert.match(body(cpp, 'bool SoundManager::sayDone('), /^\{\s*if \(!mOutput->isInitialized\(\)\)\s*return !silentSayRunning\(ptr\.mRef\);/, 'SayDone reads it first');
+  assert.match(body(cpp, 'bool SoundManager::sayActive('), /^\{\s*if \(!mOutput->isInitialized\(\)\)\s*return silentSayRunning\(ptr\.mRef\);/);
+  assert.match(body(cpp, 'void SoundManager::stopSay('), /mSilentSays\.erase\(ptr\.mRef\);/, 'StopSay ends it');
+  assert.match(body(cpp, 'void SoundManager::clear()'), /mSilentSays\.clear\(\);/);
+  // voiceLength is now built everywhere, not only for the web.
+  const vl = cpp.indexOf('double SoundManager::voiceLength(const DecoderPtr& decoder)');
+  const before = cpp.slice(0, vl);
+  assert.ok(before.lastIndexOf('#ifdef __EMSCRIPTEN__') < before.lastIndexOf('#endif'), 'voiceLength is outside any web-only block');
+  assert.match(hpp, /static double voiceLength\(const DecoderPtr& decoder\);\s*bool sayExpired/, 'declared outside the web-only block');
+  assert.match(hpp, /#include <chrono>/);
+  // The web path is unchanged: with an output, the OT3-682 rule still decides.
+  assert.match(body(cpp, 'bool SoundManager::sayDone('), /if \(sayExpired\(snditer->second\)\)\s*return true;/);
+});
+
+test('OT3-786 rule: without an output a line runs for its length (+0.25 s), 8 s when unknown', () => {
+  // Mirror of SoundManager::silentSayRunning.
+  const running = (length: number, age: number) => age < (length > 0 ? length : 8.0) + 0.25;
+  assert.equal(running(6.5, 0.1), true, 'just said: SayDone 0');
+  assert.equal(running(6.5, 6.9), false, 'past its length: SayDone 1, the next line');
+  assert.equal(running(-1, 7.9), true);
+  assert.equal(running(-1, 8.3), false);
+});

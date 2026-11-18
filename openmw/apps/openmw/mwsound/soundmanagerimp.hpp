@@ -3,6 +3,7 @@
 #ifndef GAME_SOUND_SOUNDMANAGER_H
 #define GAME_SOUND_SOUNDMANAGER_H
 
+#include <chrono>
 #include <map>
 #include <memory>
 #include <string>
@@ -89,9 +90,22 @@ namespace MWSound
         // OT3-682: the browser's audio output is suspended (no user gesture yet): nothing it
         // queues is played, so a voice line never ends by itself. Read once per update.
         bool mOutputSuspended = false;
-        static double voiceLength(const DecoderPtr& decoder);
 #endif
+        // The voice file's nominal length in seconds (< 0 when the container does not say).
+        static double voiceLength(const DecoderPtr& decoder);
         bool sayExpired(const SaySound& say) const;
+
+        // OT3-786: NO AUDIO OUTPUT (the native sim peer runs --no-sound: the output is never
+        // initialised and update() never runs). A voice line still lasts its nominal length, so
+        // SayDone waits as it does with sound; aged by the wall clock, since nothing ticks here.
+        struct SilentSay
+        {
+            double mLength = -1.0;
+            std::chrono::steady_clock::time_point mStart;
+        };
+        std::map<const MWWorld::LiveCellRefBase*, SilentSay> mSilentSays;
+        void saySilently(const MWWorld::LiveCellRefBase* ref, VFS::Path::NormalizedView filename);
+        bool silentSayRunning(const MWWorld::LiveCellRefBase* ref) const;
 
         typedef std::map<const MWWorld::LiveCellRefBase*, SaySound> SaySoundMap;
         SaySoundMap mSaySoundsQueue;

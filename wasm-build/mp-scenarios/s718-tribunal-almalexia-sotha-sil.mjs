@@ -35,8 +35,8 @@
 // SERVER CONFIG: killEffectCheck = "enforce", the scanner's real tables (story-kills).
 // RETAIL DATA (Morrowind + Tribunal) + managed peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
-import { disabledExpr, killUntil, realTables, standingExpr } from './_phase.mjs';
-import { LONG, STEP, barsOf, cellOf, toughen } from './_journey.mjs';
+import { disabledExpr, killUntil, realTables, srvEvents, standingExpr } from './_phase.mjs';
+import { LONG, STEP, barsOf, cellOf, srvMatching, toughen } from './_journey.mjs';
 import { bot } from './_dialogue.mjs';
 import { prepareCast } from './_spell.mjs';
 import { snapTo } from './_dayone.mjs';
@@ -80,7 +80,22 @@ async function endgame(ctx, c, side, f) {
   if (!(await stageWithin(c, QUEST, 50, STEP))) { f.add(`${c.name}: activating Sotha Sil's body did not write 50 (box ${box ? 'shown' : 'never shown'}): its local state already 1 from another character?`); return false; }
   await snapTo(ctx, c, { x: ALMA.at.x + 120, y: ALMA.at.y + 100, z: ALMA.at.z }, { cell: DOME, within: 300, what: 'where Almalexia appears' });
   if (!(await c.waitFor(standingExpr(ALMA.rec), LONG, 'x').then(() => true, () => false))) { f.add(`Almalexia never appeared for ${c.name} (${await c.eval(`JSON.stringify(JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(ALMA.rec)}]||null)`)})`); return false; }
-  await reaches(c, QUEST, 70, "Almalexia's speech (Sotha_Alma)", 240_000);
+  // OT3-786 (sweeps of 468af73c and d28601ee): the peer's Sotha_Alma ran through her speech in ~4 s
+  // (SayDone true at once on a --no-sound engine), went SetFight 100 in the shared world and killed
+  // A, then B, while A's client was still on the first line; A respawned in -2,-9, left the dome and
+  // never wrote 70. A death of either player during the speech now fails at once, by name, with the
+  // peer's last blows on them, instead of waiting out 240 s.
+  const deathsBefore = srvEvents(ctx, 'player.death').length;
+  const speech = reaches(c, QUEST, 70, "Almalexia's speech (Sotha_Alma)", 240_000);
+  for (let done = false; !done;) {
+    done = await Promise.race([speech.then(() => true), ctx.sleep(2_000).then(() => false)]);
+    const died = srvEvents(ctx, 'player.death').slice(deathsBefore).filter((e) => /^sts-[ab]-/.test(String(e.name)));
+    if (!done && died.length) {
+      speech.catch(() => {});
+      const blows = srvMatching(ctx, /hit|combat/).filter((e) => /almalexia/i.test(JSON.stringify(e))).slice(-4);
+      throw new Error(`${died.map((e) => `${e.name} died${e.killedBy ? ` (killed by ${JSON.stringify(e.killedBy)})` : ''}`).join(', ')} during Almalexia's speech, before ${c.name}'s ${QUEST} 70: the peer's Sotha_Alma did not wait on her lines (OT3-786) or fought in the shared world; last blows naming her: ${JSON.stringify(blows).slice(0, 800)}`);
+    }
+  }
   const n = (await killUntil(ctx, c, ALMA.rec, { dmg: 60, every: 1_200, budgetMs: 420_000 })).n /* OT3-756: seen alive then gone counts (the private corpse is hidden fast) */;
   assert.ok(n >= 0, `Almalexia never died from ${c.name}'s blows (bars ${JSON.stringify(await barsOf(c))})`);
   await reaches(c, QUEST, 100, 'her death (Sotha_Alma OnDeath)', LONG);

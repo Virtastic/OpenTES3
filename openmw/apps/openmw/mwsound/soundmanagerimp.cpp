@@ -322,7 +322,10 @@ namespace MWSound
     void SoundManager::say(const MWWorld::ConstPtr& ptr, VFS::Path::NormalizedView filename)
     {
         if (!mOutput->isInitialized())
+        {
+            saySilently(ptr.mRef, filename); // OT3-786
             return;
+        }
 
         DecoderPtr decoder = loadVoice(filename);
         if (!decoder)
@@ -361,7 +364,10 @@ namespace MWSound
     void SoundManager::say(VFS::Path::NormalizedView filename)
     {
         if (!mOutput->isInitialized())
+        {
+            saySilently(nullptr, filename); // OT3-786
             return;
+        }
 
         DecoderPtr decoder = loadVoice(filename);
         if (!decoder)
@@ -402,9 +408,9 @@ namespace MWSound
 #endif
     }
 
-#ifdef __EMSCRIPTEN__
     // The voice file's nominal length in seconds (< 0 when the container does not say). Read
     // through SoundManager's friend access to the decoder, so the decoder interface is untouched.
+    // OT3-786: every build (the browser's suspended output and the peer's missing one).
     double SoundManager::voiceLength(const DecoderPtr& decoder)
     {
         const FFmpegDecoder* ff = dynamic_cast<const FFmpegDecoder*>(decoder.get());
@@ -417,10 +423,42 @@ namespace MWSound
             return static_cast<double>(ff->mFormatCtx->duration) / AV_TIME_BASE;
         return -1.0;
     }
-#endif
+
+    // OT3-786: THE SIM PEER'S STORY SCRIPTS RAN THROUGH EVERY SPEECH. The native peer runs with
+    // --no-sound: the output is never initialised, say() returned at once and sayDone found no
+    // line, so `if ( SayDone == 1 )` was true on the frame after each Say. Sotha_Alma (Tribunal,
+    // the Dome of Sotha Sil) went through her four lines and SetFight 100 about 4 s after she
+    // appeared, while the player's own client was still on the first line, and killed both
+    // players (s718). Without an output a line now lasts its nominal length (8 s when the file
+    // does not say, or cannot be read: OT3-682's rule for a suspended browser output), measured
+    // on the wall clock because update() does not run without sound. A line that cannot be
+    // loaded at all is done at once, as it is with sound.
+    void SoundManager::saySilently(const MWWorld::LiveCellRefBase* ref, VFS::Path::NormalizedView filename)
+    {
+        mSilentSays.erase(ref);
+        DecoderPtr decoder = loadVoice(filename);
+        if (!decoder)
+            return;
+        SilentSay line;
+        line.mLength = voiceLength(decoder);
+        line.mStart = std::chrono::steady_clock::now();
+        mSilentSays[ref] = line;
+    }
+
+    bool SoundManager::silentSayRunning(const MWWorld::LiveCellRefBase* ref) const
+    {
+        const auto it = mSilentSays.find(ref);
+        if (it == mSilentSays.end())
+            return false;
+        const double length = it->second.mLength > 0.0 ? it->second.mLength : 8.0;
+        const double age = std::chrono::duration<double>(std::chrono::steady_clock::now() - it->second.mStart).count();
+        return age < length + 0.25;
+    }
 
     bool SoundManager::sayDone(const MWWorld::ConstPtr& ptr) const
     {
+        if (!mOutput->isInitialized())
+            return !silentSayRunning(ptr.mRef); // OT3-786
         SaySoundMap::const_iterator snditer = mActiveSaySounds.find(ptr.mRef);
         if (snditer != mActiveSaySounds.end())
         {
@@ -435,6 +473,8 @@ namespace MWSound
 
     bool SoundManager::sayActive(const MWWorld::ConstPtr& ptr) const
     {
+        if (!mOutput->isInitialized())
+            return silentSayRunning(ptr.mRef); // OT3-786
         SaySoundMap::const_iterator snditer = mSaySoundsQueue.find(ptr.mRef);
         if (snditer != mSaySoundsQueue.end())
         {
@@ -458,6 +498,7 @@ namespace MWSound
 
     void SoundManager::stopSay(const MWWorld::ConstPtr& ptr)
     {
+        mSilentSays.erase(ptr.mRef); // OT3-786
         SaySoundMap::iterator snditer = mSaySoundsQueue.find(ptr.mRef);
         if (snditer != mSaySoundsQueue.end())
         {
@@ -1378,6 +1419,7 @@ namespace MWSound
         for (SaySoundMap::value_type& snd : mActiveSaySounds)
             mOutput->finishStream(snd.second.mStream.get());
         mActiveSaySounds.clear();
+        mSilentSays.clear(); // OT3-786
 
         for (StreamPtr& sound : mActiveTracks)
             mOutput->finishStream(sound.get());
