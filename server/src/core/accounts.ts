@@ -123,7 +123,12 @@ export const DEFAULT_CHARACTER_NAME = 'Adventurer';
 // Every label a slot can carry before chargen names it. Two paths create slots (auth
 // auto-create and the launcher's "+ New character" tile) and they used different words, so a
 // rename that knew only one left half the characters showing a placeholder forever.
-const PLACEHOLDER_NAMES = new Set([DEFAULT_CHARACTER_NAME.toLowerCase(), 'new character']);
+// OT3-798: and the name the engine itself gives a character nobody named: the player NPC record's
+// "player" (Morrowind.esm and Tribunal.esm FNAM), which a skipped chargen sends as the appearance
+// name. Accepted, it was first come first served: the first such character was named "player" for
+// good, every later one refused as "taken" (s845, cd895b59). As a placeholder it is refused like
+// "Adventurer" (the session name stands in) and never written onto a slot.
+const PLACEHOLDER_NAMES = new Set([DEFAULT_CHARACTER_NAME.toLowerCase(), 'new character', 'player']);
 
 // Public handle rules: tighter than account names (no spaces — it is a handle, not a
 // paragraph), case-insensitively unique, and never something that reads as staff.

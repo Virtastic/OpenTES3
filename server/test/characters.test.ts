@@ -147,6 +147,9 @@ test('character-name rules (OT3-32)', () => {
   bad('Vivec', /someone in the game/);
   bad('dagoth ur', /someone in the game/);
   bad('Adventurer', /someone in the game/);
+  bad('player', /someone in the game/); // OT3-798: the engine's default name for an unnamed character
+  bad('Player', /someone in the game/);
+  ok('Players Bane');
   bad('Mehrunes Dagon', /someone in the game/);
   bad("Sul-Matuul", /someone in the game/);
   bad('Dagoth Gares', /someone in the game/);
@@ -277,4 +280,20 @@ test('finished chargen without the completion flag survives a relog — never er
   assert.equal(rec?.position?.cellKey, 'Imperial Prison Ship');
   assert.equal(rec?.position?.x, 5);
   c2.close();
+});
+
+test('OT3-798: "player", the engine\'s default name, is a placeholder: never written onto a slot, and a slot named it can still be named', async () => {
+  const { AccountStore } = await import('../src/core/accounts');
+  const store = new AccountStore(tmpDataDir());
+  const acct = await store.createSso('defaultname');
+  assert.ok(typeof acct !== 'string');
+  const fresh = store.createCharacter(acct, 'Adventurer');
+  assert.ok(typeof fresh !== 'string');
+  store.nameCharacter(acct, fresh.id, 'player');
+  assert.equal((await store.get('defaultname'))?.characters?.find((c) => c.id === fresh.id)?.name, 'Adventurer', 'a skipped chargen\'s "player" does not name the slot');
+  // A slot an older server already named "player" counts as unnamed: the real name replaces it.
+  const old = store.createCharacter(acct, 'player');
+  assert.ok(typeof old !== 'string');
+  store.nameCharacter(acct, old.id, 'Drevis Neloren');
+  assert.equal((await store.get('defaultname'))?.characters?.find((c) => c.id === old.id)?.name, 'Drevis Neloren');
 });
