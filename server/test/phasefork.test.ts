@@ -739,6 +739,37 @@ test('OT3-270 wired: a hostile unique actor a quest references: dead for the cre
   assert.equal((await viewOf(a)).disabled.includes(QB), true, 'but stays gone for the witness');
 });
 
+// OT3-783 (s713, s712): a storied shared death is `dead` only for the witnesses it credited. B stood
+// in the cell, the tally refused B (killEffectCheck enforce: a bystander), yet sharedDeath wrote
+// B's `dead` too: B kept the warchiefs dead for good with no count, and B's quest was stranded.
+test('OT3-783 wired: a storied shared death is dead only for the credited witness, not the refused bystander', async (t) => {
+  const { server, peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world', { [CELL]: { 'c:63:0': { id: 'quest_bandit' } } });
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  server.world.tallyCredit = (p) => p.id === a.id; // enforce: A fought it, B is a bystander
+  peer.sendEvent('ActorDeath', { ref: R(63), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'quest_bandit', killerPlayerId: a.id, hitters: [a.id] });
+  await b.c.waitUntil(() => evs(b.c, 'ActorDeath').length >= 1, 'B sees the shared death');
+  await settle(300);
+  assert.equal((await deathDoc(server))['c:63:1']!.reset, true, 'a storied (resetting) shared death');
+  assert.ok(server.phases.wantedKeyOf(a.charId, CELL), 'the credited killer holds dead:quest_bandit');
+  assert.equal(server.phases.wantedKeyOf(b.charId, CELL), undefined, 'the refused bystander holds no fact on it');
+  server.api.world.advanceTime(2.5);
+  const vb = await viewOf(b);
+  assert.equal(vb.deaths.includes('c:63:1') || vb.disabled.includes('c:63:1'), false, 'past 2 h it stands again for the bystander');
+});
+
+test('OT3-783 wired: with no per-character credit rule every witness of a storied death holds it', async (t) => {
+  const { server, peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world', { [CELL]: { 'c:63:0': { id: 'quest_bandit' } } });
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  server.world.tallyCredit = undefined;
+  peer.sendEvent('ActorDeath', { ref: R(63), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'quest_bandit', killerPlayerId: a.id, hitters: [a.id] });
+  await b.c.waitUntil(() => evs(b.c, 'ActorDeath').length >= 1, 'B sees the shared death');
+  await settle(300);
+  assert.ok(server.phases.wantedKeyOf(a.charId, CELL), 'A holds it');
+  assert.ok(server.phases.wantedKeyOf(b.charId, CELL), 'and so does B: every witness is credited');
+});
+
 // OT3-511 (s486): HR_MudcrabNest's crabs are no script's ref (not in phase-refs.json), but the hand-in
 // INFO needs them dead (story-kills.json). As open-world mobs, the first Redoran's kill left a corpse
 // for 72 h and every other Redoran's contract was stranded behind it.

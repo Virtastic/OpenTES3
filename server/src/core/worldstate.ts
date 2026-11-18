@@ -3188,10 +3188,18 @@ export class WorldState {
       // whoever fought it (tallyCredit); a bystander is counted / refused per killEffectCheck.
       const count = this.cells.bumpKill(killedRecordId);
       const witnesses: number[] = [];
+      // OT3-783: the witnesses whose kill this is (the set whose GetDeadCount was bumped). Only they
+      // hold the storied death as a `dead` fact (fork.ts sharedDeath): a bystander the tally
+      // refused kept the actor dead for good with no count, and their own quest was stranded
+      // (s713: B held both goblin warchiefs dead, stage 40 for ever). Every witness when
+      // per-character tallies are off.
+      const credited: number[] = [];
       for (const p of this.roster.inWorld()) {
         // OT3-267: a human whose phase lacks the actor neither saw it die nor gets credit for it.
         const inPhase = this.refPresentFor(p, cellKey, ref.key);
-        if (!p.system && !p.bot && inPhase && (p.id === killer || cellsVisible(p.cellKey, cellKey))) witnesses.push(p.id);
+        const witness = !p.system && !p.bot && inPhase && (p.id === killer || cellsVisible(p.cellKey, cellKey));
+        if (witness) witnesses.push(p.id);
+        if (witness && !this.charKills) credited.push(p.id);
         if (p.system || !this.charKills) {
           if (p.system || inPhase) p.peer.sendEvent('WorldKillCount', { refId: killedRecordId, count });
           continue;
@@ -3201,6 +3209,7 @@ export class WorldState {
         // and their party's, not every stranger's in sight -- unless nobody human killed it.
         if (this.tallyCredit && !this.tallyCredit(p, { recordId: killedRecordId.toLowerCase(), cellKey, refKey: ref.key,
           ...(killer !== undefined ? { killerId: killer } : {}), ...(foe !== undefined ? { foe } : {}), ...(hitters ? { hitters } : {}) })) continue;
+        credited.push(p.id);
         p.peer.sendEvent('WorldKillCount', { refId: killedRecordId, count: this.charKills.bump(p.charId, killedRecordId) });
       }
       const kill = { recordId: killedRecordId.toLowerCase(), cellKey, ...(killer !== undefined ? { killerId: killer } : {}),
@@ -3208,7 +3217,7 @@ export class WorldState {
       // OT3-292: before onKill, which forgets the actor's recent fights (the OnDeath credit reads them).
       this.onDeathCredit?.(cellKey, objRefToJs(ref), witnesses, kill);
       this.onKill?.({ ...kill, witnesses });
-      if (storied) this.onSharedUniqueDeath?.(cellKey, ref.key, witnesses, killedRecordId); // OT3-270: phase-relevant / story only
+      if (storied) this.onSharedUniqueDeath?.(cellKey, ref.key, credited, killedRecordId); // OT3-270: phase-relevant / story only; OT3-783: credited only
       log('info', 'world.kill', { refId: killedRecordId, count, by: killer !== undefined ? player.name : 'unattributed' });
     }
   }
