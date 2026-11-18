@@ -18,11 +18,11 @@
 import { spawn, execSync, spawnSync } from 'node:child_process';
 import { moveLines } from './harness-loglines.mjs';
 import { errorPageOf, httpProblem, playPort } from './harness-health.mjs';
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import net from 'node:net';
 import os, { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { writeFileSync } from 'node:fs';
 import { webgpuMode, withRenderer, RENDERER_EXPR, rendererVerdict } from './gpu-modes.mjs'; // OT3-256
@@ -1630,6 +1630,17 @@ for (const file of files) {
       const moves = moveLines(server?.logTail?.(400_000) ?? '', 40);
       console.error(`--- SERVER: deaths, respawns, downs, refused moves, private corpses (whole run, last ${moves.length}) ---`
         + (moves.length ? `\n${moves.join('\n')}` : '\n(none)'));
+    } catch { /* a diagnostic, never a verdict */ }
+    // The whole server log of a failed run, to a file: the tail above loses an early refusal that
+    // explains a late failure (s723 on 846a5381: A's blows dropped between server and peer).
+    try {
+      const all = server?.logTail?.(2_000_000) ?? '';
+      if (all) {
+        const out = join(ROOT, 'wasm-build', 'harness-out', `${basename(file, '.mjs')}-a${process.env.HARNESS_ATTEMPT || '1'}-server.log`);
+        mkdirSync(dirname(out), { recursive: true });
+        writeFileSync(out, all);
+        console.error(`--- full server log: ${out} ---`);
+      }
     } catch { /* a diagnostic, never a verdict */ }
     for (const c of childLogs) {
       const t = c.tail();
