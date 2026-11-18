@@ -321,6 +321,9 @@ test('dialogue lock', async (t) => {
   // TAUNT / RESIST ARREST: the one who was talking may say the NPC now fights THEM, even a
   // moment after the window closed; never someone else, never about a third player.
   await t.test('the lock holder may say the NPC now fights them, for a few seconds after release', async () => {
+    // OT3-795: a talker's claim on an NPC that is not hostile by default is their own fork; this
+    // subtest is about the claim's admission and relay, so the NPC is hostile by default here.
+    (server.world as unknown as { sharedAi: Map<string, Record<string, number>> }).sharedAi.set('c:300:0', { fight: 90 });
     b.inbox.events.length = 0;
     a.sendEvent('ActorAI', { ref: NPC_REF, cellKey: '0,0', epoch: 0, combat: aId });
     const fight = await b.waitEvent('ActorAI');

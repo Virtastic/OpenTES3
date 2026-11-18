@@ -2917,17 +2917,25 @@ export class WorldState {
         // re-acquire after the respawn grace. A crime or arrest claim, a claim with no such raise, a
         // hostile-by-default NPC, and a fork the rules refuse (capped, their own quest's enabled
         // copy: not_forkable) keep the old path: the holder starts the fight on the shared NPC.
-        const raisedAt = this.talkerFightRaise.get(`${ref.key}|${player.id}`);
-        if (!crime && raisedAt !== undefined && Date.now() - raisedAt <= TALK_RAISE_MS && ref.kind === 'ref'
-          && body.has(VARIANT_FIELD) === false && this.onCombatOrderFork) {
-          this.talkerFightRaise.delete(`${ref.key}|${player.id}`);
-          const fight = this.sharedAi.get(ref.key)?.fight;
-          if (fight === undefined || fight < TALK_HOSTILE_FIGHT) {
-            const home = this.refHome(player, cellKey, ref.key) ?? cellKey;
-            const forked = this.onCombatOrderFork(player, home, ref.key);
-            log('info', 'actor.talker_fight_fork', { from: player.name, cellKey, key: ref.key, fight: fight ?? null, fork: forked });
-            if (forked === 'forked' || forked === 'already') return;
+        // OT3-795 follow-up (s728 on a8e57a07): the fork did not take. The Fight raise (ActorDisposition)
+        // and the combat claim come in no fixed order, and the claim arrived first, so it went to the
+        // shared Arrille (B saw him swing, and his summon killed A). A talker's non-crime claim on a
+        // content NPC not hostile by default (shared Fight unknown or below 80) is ALWAYS the
+        // speaker's fork now, raise or not; a refused fork drops the claim (logged), it never reaches
+        // the shared NPC. A hostile-by-default NPC, a crime claim and the arresting guard's fight
+        // (resisting arrest: a guard's fight is the world's) keep the old path.
+        this.talkerFightRaise.delete(`${ref.key}|${player.id}`);
+        const fight = this.sharedAi.get(ref.key)?.fight;
+        const arrest = player.arrestBy !== undefined && player.arrestBy.key === ref.key; // the arresting guard's fight: shared
+        if (!crime && !arrest && ref.kind === 'ref' && body.has(VARIANT_FIELD) === false && this.onCombatOrderFork
+          && (fight === undefined || fight < TALK_HOSTILE_FIGHT)) {
+          const home = this.refHome(player, cellKey, ref.key) ?? cellKey;
+          const forked = this.onCombatOrderFork(player, home, ref.key);
+          log('info', 'actor.talker_fight_fork', { from: player.name, cellKey, key: ref.key, fight: fight ?? null, fork: forked });
+          if (forked !== 'forked' && forked !== 'already' && forked !== 'not_forkable') {
+            log('warn', 'actor.dropped', { from: player.name, name, cellKey, why: 'talker fight fork refused', fork: forked });
           }
+          if (forked !== 'not_forkable') return;
         }
         this.relayActor(cellKey, player.id, name, aiClaimBody(body, ['combat', 'crime', 'pursue']), ref.key); // OT3-577
         return;

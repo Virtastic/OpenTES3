@@ -1389,3 +1389,34 @@ test('OT3-795: a talker\'s combat claim on a hostile-by-default NPC still reache
   assert.equal(server.phases.wantedKeyOf(aliceChar, '0,0'), undefined, 'no fork');
 });
 const settleMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// OT3-795 follow-up (s728 on a8e57a07): the claim may arrive BEFORE the Fight raise (no fixed order);
+// it still forks. A refused fork (no phase slot) drops the claim: never a combat order to the shared NPC.
+test('OT3-795: a talker\'s combat claim before the Fight raise still forks; a refused fork sends no combat order', async (t) => {
+  const { server, bob, peer, epoch, human } = await heldCell(t);
+  const { c: alice, playerId: alicePid } = await human('Alice');
+  alice.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: true });
+  assert.equal(((await alice.waitEvent('DialogueLockResult')).value as { granted: boolean }).granted, true);
+  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 50, ai: { fight: 30, flee: 0, alarm: 0 } });
+  await bob.waitEvent('ActorDisposition');
+  peer.inbox.events.length = 0;
+  alice.sendEvent('ActorAI', { ref: NPC, cellKey: '0,0', epoch: 0, combat: alicePid }); // the claim first
+  alice.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch: 0, disposition: 10, ai: { fight: 80 } }); // then the raise
+  const aliceChar = server.roster.inWorld().find((p) => p.name === 'Alice')!.charId!;
+  await alice.waitUntil(() => server.phases.wantedKeyOf(aliceChar, '0,0') !== undefined, 'Alice\'s fight forked');
+  alice.sendEvent('ChatSend', { text: 'orderfence' });
+  await bob.waitEvent('ChatMessage', (v) => (v as { text?: string }).text === 'orderfence');
+  assert.equal(peer.inbox.events.filter((e) => e.name === 'ActorAI' && (e.value as { combat?: number }).combat !== undefined).length, 0,
+    'the shared NPC was told to fight');
+  // Bob talks to the same NPC; the fork is refused (simulated: no phase slot): his claim is dropped, not handed to the shared NPC.
+  const { c: carl, playerId: carlPid } = await human('Carl');
+  carl.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: true });
+  assert.equal(((await carl.waitEvent('DialogueLockResult')).value as { granted: boolean }).granted, true);
+  server.world.onCombatOrderFork = () => 'capped';
+  peer.inbox.events.length = 0;
+  carl.sendEvent('ActorAI', { ref: NPC, cellKey: '0,0', epoch: 0, combat: carlPid });
+  carl.sendEvent('ChatSend', { text: 'cappedfence' });
+  await bob.waitEvent('ChatMessage', (v) => (v as { text?: string }).text === 'cappedfence');
+  assert.equal(peer.inbox.events.filter((e) => e.name === 'ActorAI' && (e.value as { combat?: number }).combat !== undefined).length, 0,
+    'a refused fork handed the fight to the shared NPC');
+});
