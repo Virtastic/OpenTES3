@@ -16,6 +16,7 @@ import { cellsVisible } from './movement';
 import { parseObjRef } from '../proto/ref';
 import { log } from '../log';
 import { serverWhisper } from './chat';
+import { isPlaceholderCharacterName } from './accounts';
 import { fanOut } from '../proto/fanout';
 import { metrics } from '../metrics';
 import { countInventory } from './economy';
@@ -284,7 +285,12 @@ function handleAppearance(ctx: StateCtx, player: Player, body: LTable): boolean 
   const storedName = ctx.store.getCached(player.charId)?.appearance?.name;
   const refused = player.system || player.bot || (player.inChargen !== true && appearance.name === storedName) ? null // OT3-570: vetted once
     : ctx.characterNameRefusal?.(player, appearance.name) ?? null;
-  if (refused !== null) {
+  if (refused !== null && isPlaceholderCharacterName(appearance.name)) {
+    // OT3-809: the chargen template carries the engine's own "player" before the player types a
+    // name. It is not a name they chose, so it is swapped quietly: no refusal, no whisper.
+    log('debug', 'state.character_name_placeholder', { from: player.name, name: appearance.name });
+    appearance.name = player.name;
+  } else if (refused !== null) {
     log('info', 'state.character_name_refused', { from: player.name, name: appearance.name });
     appearance.name = player.name;
     serverWhisper(player, msg('srv.name.refused_in_world', { why: refused, name: player.name }));

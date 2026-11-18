@@ -129,6 +129,11 @@ export const DEFAULT_CHARACTER_NAME = 'Adventurer';
 // good, every later one refused as "taken" (s845, cd895b59). As a placeholder it is refused like
 // "Adventurer" (the session name stands in) and never written onto a slot.
 const PLACEHOLDER_NAMES = new Set([DEFAULT_CHARACTER_NAME.toLowerCase(), 'new character', 'player']);
+/** OT3-809: a name nobody chose (the engine's "player", the slot label). Refused as a name, but
+ *  never reported to the player as a refusal: they did not type it. */
+export function isPlaceholderCharacterName(name: string): boolean {
+  return PLACEHOLDER_NAMES.has(name.trim().toLowerCase());
+}
 
 // Public handle rules: tighter than account names (no spaces — it is a handle, not a
 // paragraph), case-insensitively unique, and never something that reads as staff.

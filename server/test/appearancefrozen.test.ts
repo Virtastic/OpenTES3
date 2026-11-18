@@ -111,3 +111,29 @@ test('a head/hair claimed after creation never reaches a viewer', async (t) => {
     assert.equal(v['hair'], LOOK.hair, 'the viewer was told a hair the server put back');
   }
 });
+
+// OT3-809: the chargen template carries the engine's own name "player" before the player types one.
+// OT3-798 refuses it as a name, but it is not a name the player chose: it is swapped for the
+// session name without telling them it was refused. A name they type that is refused still is.
+test('the engine\'s placeholder "player" is swapped quietly; a refused typed name is still explained', async (t) => {
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { limits: { maxConnsPerIp: 16, loginPerMinPerIp: 60 } } });
+  t.after(() => server.close());
+  const a = await TestClient.connect(server.port); t.after(() => a.close());
+  a.hello();
+  await a.waitJson('SessionHelloOk');
+  a.register('Newcomer', 'hunter22', { characterId: 'c' + 'ef'.repeat(12) }); // provisional = in creation
+  await a.waitJson('SessionWelcome');
+  a.sendJson({ t: 'SessionReady' });
+  await fence(a);
+  const refusals = () => a.inbox.events.filter((e) => e.name === 'ChatMessage'
+    && (e.value as { code?: string }).code === 'srv.name.refused_in_world');
+  const looks = () => a.inbox.events.filter((e) => e.name === 'PlayerAppearance').map((e) => e.value as Record<string, unknown>);
+  a.sendEvent('PlayerAppearance', { ...LOOK, name: 'player', class: 'acrobat', birthsign: '' });
+  await fence(a);
+  assert.equal(refusals().length, 0, 'no refusal whisper for a name the player never typed');
+  assert.notEqual(String(looks().at(-1)?.['name'] ?? '').toLowerCase(), 'player', 'the placeholder is not kept as the name');
+  a.sendEvent('PlayerAppearance', { ...LOOK, name: 'Admin Vel', class: 'acrobat', birthsign: '' });
+  await fence(a);
+  assert.equal(refusals().length, 1, 'a typed name that is refused is still explained');
+});
