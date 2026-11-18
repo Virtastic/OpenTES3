@@ -476,6 +476,15 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
         log('info', 'state.werewolf_health', { from: player.name, before: Math.round(have.b), after: Math.round(v.b) });
         return v.b;
       }
+      // OT3-797 (s724 on a8e57a07): AND ITS MAGICKA. A werewolf's Intelligence is 0, so the engine
+      // recomputes the magicka maximum to 0 on the change (actorutil.cpp applyWerewolfStats ->
+      // recalculateMagicka): "base_step mp 50 -> 0" was refused on every night. A lycanthrope's
+      // maximum of 0 is accepted; turning back is the racial-magicka rule above (up to 5x the
+      // stored Intelligence).
+      if (k === 'mp' && lycanthrope && Math.abs(v.b) < 0.5) {
+        log('info', 'state.werewolf_magicka', { from: player.name, before: Math.round(have.b) });
+        return 0;
+      }
       if (v.b < 1 || v.b > MAX_BASE || Math.abs(v.b - have.b) > MAX_BASE_STEP
         || (steps[k] !== undefined && nowMs - steps[k] < BASE_STEP_WINDOW_MS)) {
         noteGain(ctx, player, 'base_step', { stat: k, from: have.b, to: v.b });

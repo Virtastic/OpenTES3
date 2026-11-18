@@ -1068,6 +1068,27 @@ test('a lycanthrope\'s second night (the disease gone, PCWerewolf 1) still doubl
   await peer.waitEvent('AvatarRestore', (v) => (v as { hp?: { b?: number } })?.hp?.b === 100, 3000);
   assert.equal(a.inbox.events.filter((e) => e.name === 'Refused').length, 0, 'the second night was refused');
 });
+// OT3-797 (a8e57a07): a werewolf's Intelligence is 0, so its magicka maximum goes to 0 on the change
+// and back to the racial maximum on turning back; neither is an implausible step for a lycanthrope.
+test('a lycanthrope\'s magicka maximum goes to 0 and back without a refusal; anyone else\'s 0 is refused', async (t) => {
+  const { peer, a } = await werewolfWorld(t, false);
+  a.sendEvent('PlayerAttributes', { intelligence: 40 });
+  a.sendEvent('GlobalVarUpdate', { name: 'PCWerewolf', value: 1 });
+  await new Promise((r) => setTimeout(r, 300));
+  peer.inbox.events.length = 0; a.inbox.events.length = 0;
+  a.sendEvent('PlayerStatsDynamic', { mp: { c: 0, b: 0, d: 0 } }); // into the wolf
+  await peer.waitEvent('AvatarRestore', (v) => (v as { mp?: { b?: number } })?.mp?.b === 0, 3000);
+  a.sendEvent('PlayerStatsDynamic', { mp: { c: 0, b: 50, d: 0 } }); // back: 50 <= 5 x 40
+  await peer.waitEvent('AvatarRestore', (v) => (v as { mp?: { b?: number } })?.mp?.b === 50, 3000);
+  assert.equal(a.inbox.events.filter((e) => e.name === 'Refused').length, 0, 'a lycanthrope\'s magicka change was refused');
+});
+test('a magicka maximum of 0 without lycanthropy is still refused', async (t) => {
+  const { a } = await werewolfWorld(t, false);
+  a.inbox.events.length = 0;
+  a.sendEvent('PlayerStatsDynamic', { mp: { c: 0, b: 0, d: 0 } });
+  await new Promise((r) => setTimeout(r, 500));
+  assert.ok(a.inbox.events.some((e) => e.name === 'Refused' && (e.value as { what?: string }).what === 'base_step'), 'a forged magicka maximum of 0 was not refused');
+});
 test('the same doubling without lycanthropy is still refused', async (t) => {
   const { peer, a } = await werewolfWorld(t, false);
   peer.inbox.events.length = 0; a.inbox.events.length = 0;
