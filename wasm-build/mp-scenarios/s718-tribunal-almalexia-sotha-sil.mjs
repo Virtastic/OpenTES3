@@ -36,7 +36,7 @@
 // RETAIL DATA (Morrowind + Tribunal) + managed peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
 import { disabledExpr, killUntil, realTables, srvEvents, standingExpr } from './_phase.mjs';
-import { LONG, STEP, barsOf, cellOf, srvMatching, toughen } from './_journey.mjs';
+import { LONG, STEP, barsOf, cellOf, toughen } from './_journey.mjs';
 import { bot } from './_dialogue.mjs';
 import { prepareCast } from './_spell.mjs';
 import { snapTo } from './_dayone.mjs';
@@ -52,6 +52,22 @@ const BODY = { rec: 'in_sotha_sil00', at: { x: 4032, y: 4096, z: 12288 } };
 const ALMA = { rec: 'almalexia_warrior', at: { x: 4048, y: 3358, z: 12287 } };
 const QUEST = 'tr_sothasil', RESET = 'w:mournhold region=1';
 const WATCH = { quests: [QUEST], globals: [], actors: [ALMA.rec] };
+// cd895b59 rerun (diag/s718.md, try 1): OT3-786 let the speech finish (70), then almalexia_warrior
+// (level 100, 3000 health, 100-point attacks) killed A (335 health, 60-point blows) and killUntil
+// read A's respawn as a kill. Now A's health is refilled every 2 s through the speech and the fight,
+// blows are at the 1000 cap, and a death of either player or the striker leaving the dome fails by
+// name. (Her fight being the shared copy, which also attacks B, is OT3-787.)
+const ALMA_BLOW = 1000;
+const maxHp = {}; // client name -> its toughened maximum
+const lastBlows = (ctx) => String(ctx.serverLogTail(1e9)).split('\n')
+  .filter((l) => /hit on peer/.test(l) && /almalexia/i.test(l)).slice(-4).map((l) => l.slice(0, 240));
+const deathsOf = (ctx, re = /^sts-[ab]-/) => srvEvents(ctx, 'player.death').filter((e) => re.test(String(e.name)));
+/** sethp to the toughened maximum every 2 s until `stop()` (a refill no fight outpaces). */
+function keepFull(ctx, c) {
+  let on = true;
+  const run = (async () => { while (on) { if (maxHp[c.name]) await c.cmd(`sethp:${maxHp[c.name]}`).catch(() => {}); await ctx.sleep(2_000); } })();
+  return async () => { on = false; await run; };
+}
 
 async function noTeleport(ctx, c) {
   await prepareCast(c, ctx, 'almsivi intervention', 'mysticism');
@@ -86,18 +102,24 @@ async function endgame(ctx, c, side, f) {
   // never wrote 70. A death of either player during the speech now fails at once, by name, with the
   // peer's last blows on them, instead of waiting out 240 s.
   const deathsBefore = srvEvents(ctx, 'player.death').length;
+  const stopFull = keepFull(ctx, c);
   const speech = reaches(c, QUEST, 70, "Almalexia's speech (Sotha_Alma)", 240_000);
   for (let done = false; !done;) {
     done = await Promise.race([speech.then(() => true), ctx.sleep(2_000).then(() => false)]);
     const died = srvEvents(ctx, 'player.death').slice(deathsBefore).filter((e) => /^sts-[ab]-/.test(String(e.name)));
     if (!done && died.length) {
       speech.catch(() => {});
-      const blows = srvMatching(ctx, /hit|combat/).filter((e) => /almalexia/i.test(JSON.stringify(e))).slice(-4);
+      await stopFull();
+      const blows = lastBlows(ctx); // the peer's "hit on peer" lines are simpeer.output text, not event names
       throw new Error(`${died.map((e) => `${e.name} died${e.killedBy ? ` (killed by ${JSON.stringify(e.killedBy)})` : ''}`).join(', ')} during Almalexia's speech, before ${c.name}'s ${QUEST} 70: the peer's Sotha_Alma did not wait on her lines (OT3-786) or fought in the shared world; last blows naming her: ${JSON.stringify(blows).slice(0, 800)}`);
     }
   }
-  const n = (await killUntil(ctx, c, ALMA.rec, { dmg: 60, every: 1_200, budgetMs: 420_000 })).n /* OT3-756: seen alive then gone counts (the private corpse is hidden fast) */;
-  assert.ok(n >= 0, `Almalexia never died from ${c.name}'s blows (bars ${JSON.stringify(await barsOf(c))})`);
+  const k = await killUntil(ctx, c, ALMA.rec, { dmg: ALMA_BLOW, every: 800, budgetMs: 120_000 }); /* OT3-756: gone counts unless the striker left */
+  await stopFull();
+  const died = srvEvents(ctx, 'player.death').slice(deathsBefore).filter((e) => /^sts-[ab]-/.test(String(e.name)));
+  assert.equal(died.length, 0, `${died.map((e) => e.name).join(', ')} died in Almalexia's fight; the peer's last blows naming her: ${lastBlows(ctx).join(' | ') || '(none in the tail)'}`);
+  assert.ok(k.n >= 0, `Almalexia never died from ${c.name}'s blows (${k.why ?? k.how}; bars ${JSON.stringify(await barsOf(c))})`);
+  assert.equal((await cellOf(c)).toLowerCase(), DOME.toLowerCase(), `${c.name} is not in the dome after killing Almalexia`);
   await reaches(c, QUEST, 100, 'her death (Sotha_Alma OnDeath)', LONG);
   await c.waitFor(`String(window.omw.state.weatherOverrides||"").split(",").indexOf(${JSON.stringify(RESET)}) >= 0`, LONG, 'x')
     .catch(async () => f.add(`${c.name}: Sotha_SothaSil's Mournhold weather reset is not in the overrides ("${await c.eval('window.omw.state.weatherOverrides||""')}")`));
@@ -108,7 +130,7 @@ export default async function run(ctx) {
   if (skipped(ctx)) return;
   const f = findings(ctx);
   let { a, b, boot } = await pair(ctx, 'sts', DOME);
-  await Promise.all([toughen(ctx, a, 5), toughen(ctx, b, 5)]);
+  [maxHp[a.name], maxHp[b.name]] = await Promise.all([toughen(ctx, a, 5), toughen(ctx, b, 5)]);
   await stageByHook(ctx, a, QUEST, 20, "Almalexia's 'must be stopped', the transport and the Clockwork City's machines");
 
   // --- 1. no teleporting in the city.
@@ -118,9 +140,14 @@ export default async function run(ctx) {
   for (const c of [a, b]) await c.waitFor(disabledExpr(ALMA.rec), LONG, `${c.name}: Almalexia is not disabled before the body is found`);
   await snapTo(ctx, b, { x: BODY.at.x + 250, y: BODY.at.y - 250, z: BODY.at.z }, { cell: DOME, within: 400, what: 'beside A' });
   const b0 = await snapshotOf(b, WATCH);
+  const bBars0 = await barsOf(b);
   assert.ok(await endgame(ctx, a, 0, f), "A's end of the story stopped (see the findings)");
   await ctx.sleep(10_000);
   f.add(sameAs(b0, await snapshotOf(b, WATCH), 'B', 'A found the body and killed Almalexia'));
+  // B IS NOT ATTACKED: A's Almalexia is A's (OT3-787 makes her fight A's private fork).
+  assert.equal(deathsOf(ctx, new RegExp(`^${b.name}$`)).length, 0, `B (no quest) was killed during A's fight with Almalexia; the peer's last blows naming her: ${lastBlows(ctx).join(' | ') || '(none in the tail)'}`);
+  const bBars1 = await barsOf(b);
+  if (bBars0 && bBars1 && bBars1.c < bBars0.c) f.add(`B (no quest) lost health during A's fight with Almalexia (${bBars0.c} -> ${bBars1.c}): her shared copy attacked B (OT3-787)`);
   if (String(await b.eval('window.omw.state.weatherOverrides||""')).split(',').includes(RESET)) f.add("B's weather overrides hold A's Mournhold reset");
 
   // --- 5. B, the same beat.
