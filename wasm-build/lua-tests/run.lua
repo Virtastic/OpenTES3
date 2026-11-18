@@ -17311,6 +17311,25 @@ do
   check('and mirrors what was asked and the outcome (selfSnapAsked)', body:find("mp.set('selfSnapAsked'", 1, true) ~= nil)
 end
 
+-- ====================================== OT3-769: the web saves write where the engine reads (s781)
+print('engine -- settings.cfg and the Lua storage are written to the config dir the page gave the engine')
+do
+  local function rd(p) local f = io.open(p); if not f then return nil end; local t = f:read('*a'); f:close(); return t end
+  local eng, sw = rd('./openmw/apps/openmw/engine.cpp'), rd('./openmw/apps/openmw/mwgui/settingswindow.cpp')
+  local hdr, page = rd('./openmw/apps/openmw/webuserconfig.hpp'), rd('./play/index.html')
+  if eng and sw and page then
+    check('no save path hard-codes /userdata/config (single player mounts its own store since OT3-293)',
+      not eng:find('"/userdata/config', 1, true) and not sw:find('"/userdata/config', 1, true))
+    check('webUserConfigDir reads XDG_CONFIG_HOME, the dir the engine loads settings and storage from',
+      hdr ~= nil and hdr:find('std::getenv("XDG_CONFIG_HOME")', 1, true) ~= nil and hdr:find('/ "openmw"', 1, true) ~= nil)
+    check('the page flush, the storage write and the Options save all use it',
+      eng:find('saveUser(OMW::webUserConfigDir() / "settings.cfg")', 1, true) ~= nil
+        and eng:find('savePermanentStorage(OMW::webUserConfigDir())', 1, true) ~= nil
+        and sw:find('const std::filesystem::path dir = OMW::webUserConfigDir();', 1, true) ~= nil)
+    check('...and single player points XDG_CONFIG_HOME at its own store', page:find("ENV.XDG_CONFIG_HOME = __userRoot + '/config';", 1, true) ~= nil)
+  end
+end
+
 -- ====================================== OT3-511: the restore hold is mirrored (s484)
 print('global.lua -- the restore position hold says when it is on and off')
 do

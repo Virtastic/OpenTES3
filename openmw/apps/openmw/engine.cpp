@@ -1,6 +1,7 @@
 // Modified by Virtastic (https://virtastic.app) for OpenTES3, 2025-2026.
 // See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "engine.hpp"
+#include "webuserconfig.hpp"
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -1312,7 +1313,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void omw_save_settings()
 {
     try
     {
-        Settings::Manager::saveUser("/userdata/config/openmw/settings.cfg");
+        Settings::Manager::saveUser(OMW::webUserConfigDir() / "settings.cfg"); // OT3-769
     }
     catch (const std::exception& e)
     {
@@ -1758,10 +1759,11 @@ void OMW::Engine::go()
                 return;
             try
             {
-                // The fixed web config dir, as omw_save_settings and the Options window's deferred
-                // save use (settingswindow.cpp: the ConfigurationManager read outside a frame was
-                // seen returning garbage).
-                engine->mLuaManager->savePermanentStorage("/userdata/config/openmw");
+                // The web config dir the engine loaded it from (OT3-769: the single player game's
+                // own store offline), as omw_save_settings and the Options window's deferred save
+                // use (settingswindow.cpp: the ConfigurationManager read outside a frame was seen
+                // returning garbage).
+                engine->mLuaManager->savePermanentStorage(OMW::webUserConfigDir());
                 saved = now;
             }
             catch (const std::exception& e)

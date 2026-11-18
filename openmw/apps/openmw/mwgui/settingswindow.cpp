@@ -2,6 +2,10 @@
 // See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "settingswindow.hpp"
 
+#ifdef __EMSCRIPTEN__
+#include "../webuserconfig.hpp"
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -1188,13 +1192,13 @@ namespace MWGui
     {
         // Deferred settings save. Runs from a clean top-of-event-loop stack (emscripten_async_call),
         // NOT inside the settings-window close-event dispatch: doing the writes synchronously in
-        // onClose deadlocked the main thread. The user config dir is FIXED on the web
-        // (index.html: XDG_CONFIG_HOME=/userdata/config; boot logs userConfig=/userdata/config/openmw)
-        // and is hardcoded here on purpose — re-reading it from the ConfigurationManager in this
-        // async context returned garbage/empty and intermittently trapped (UB).
+        // onClose deadlocked the main thread. The user config dir comes from the environment the
+        // page set (OT3-769, webuserconfig.hpp: /userdata/config online, the single player game's
+        // own store offline), never from the ConfigurationManager — re-reading it in this async
+        // context returned garbage/empty and intermittently trapped (UB).
         void doDeferredSettingsSave(void*)
         {
-            const std::filesystem::path dir("/userdata/config/openmw");
+            const std::filesystem::path dir = OMW::webUserConfigDir();
             Settings::Manager::saveUser(dir / "settings.cfg");
             MWBase::Environment::get().getLuaManager()->savePermanentStorage(dir);
             MWBase::Environment::get().getInputManager()->saveBindings();
