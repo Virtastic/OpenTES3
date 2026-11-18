@@ -195,3 +195,46 @@ test('a human\'s run of a world new-game script is neither the character\'s fact
   assert.equal(JSON.stringify(server.world.viewerFacts?.(charId, CELL)?.[KEY]), fact, 'Ann\'s fact is unchanged');
   assert.equal((await server.world.staffRefState(CELL, KEY)).enabled, undefined, 'and the shared doc holds no row from it');
 });
+
+// OT3-794 (s723): the peer's implicit Disable from a script that hides its object on a fresh journal
+// (skaalwere1Script, listed by the scan as a base self-disable) is the object's base state: filed
+// as the row when the world has none, nobody's fact, the peer not corrected back; a later toggle
+// of the same ref takes the ordinary path.
+test('OT3-794: the peer\'s fresh-journal self-Disable of a phase ref is filed as the base row', async (t) => {
+  const tables = join(tmpDataDir(), 'phase-tables');
+  mkdirSync(tables, { recursive: true });
+  writeFileSync(join(tables, 'phase-refs.json'), JSON.stringify({ '-20,25': {
+    'c:14628:0': { id: 'bm_werewolf_skaal1a3' }, 'c:14629:0': { id: 'some_quest_ref' } } }));
+  writeFileSync(join(tables, 'phase-ref-effects.json'), JSON.stringify({ stages: {}, unattributed: [
+    { op: 'disable', source: 'script:skaalwere1script', site: 'script:skaalwere1script:12', when: [{ quest: 'bm_skaalattack', cmp: 'lt', value: 10 }], implicit: true, target: 'bm_werewolf_skaal1a3' },
+  ] }));
+  const prev = process.env.OMW_PHASE_TABLES;
+  process.env.OMW_PHASE_TABLES = tables;
+  const server = await startServer({
+    requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PEER_PASS } } as never,
+  });
+  if (prev === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = prev;
+  t.after(() => server.close());
+  const WOLF = { __refnum: { index: 14628, contentFile: 1 } };
+  const OTHER = { __refnum: { index: 14629, contentFile: 1 } };
+  const ann = await TestClient.connect(server.port);
+  t.after(() => ann.close());
+  await ann.joinAsNew('Ann');
+  ann.sendCellChange('-20,25', 0, 0, 0);
+  await ann.waitEvent('PlayerCellChange');
+  const charId = server.roster.inWorld().find((p) => p.name === 'Ann')!.charId!;
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  peer.sendCellChange('-20,25', 0, 0, 0);
+  await settle();
+  assert.equal(server.phaseCapture.relevant('-20,25', 'c:14628:1'), true, 'the table lists the wolf');
+  peer.sendEvent('ObjectEnabled', { ref: WOLF, cellKey: '-20,25', enabled: false, script: 'skaalwere1Script' });
+  await ann.waitEvent('ObjectEnabled', (v) => (v as { enabled: boolean; ref: unknown }).enabled === false);
+  assert.equal((await server.world.staffRefState('-20,25', 'c:14628:1')).enabled, false, 'the base row holds the disable');
+  assert.equal(server.world.viewerFacts?.(charId, '-20,25')?.['c:14628:1'], undefined, 'and it is nobody\'s fact');
+  // A script not listed (an ordinary quest toggle by the peer's dummy): no base row (OT3-607 / capture as before).
+  peer.sendEvent('ObjectEnabled', { ref: OTHER, cellKey: '-20,25', enabled: false, script: 'otherscript' });
+  await settle();
+  assert.equal((await server.world.staffRefState('-20,25', 'c:14629:1')).enabled, undefined, 'an unlisted peer disable is not the base');
+});

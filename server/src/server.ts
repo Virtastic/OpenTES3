@@ -889,6 +889,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     hooks.actorKilled({ recordId: kill.recordId, cellKey: kill.cellKey, ...(kill.killerId !== undefined ? { killerId: kill.killerId } : {}), witnesses: kill.witnesses });
   };
   world.tallyCredit = (p, kill) => killEffects.tallyCredit(p, kill); // OT3-319
+  world.baseSelfDisable = (script) => contentTable.effectTables?.baseSelfDisablers.has(script) === true; // OT3-794
   world.onFight = (refKey, playerId) => killEffects.noteTarget(refKey, playerId); // OT3-616: it targeted them (weak; killeffects fightersOf)
   KillEffects.ASSIST_MS = config.sharing.killAssistSeconds * 1000;
   // OT3-198: a stronghold guest sees the owner's copy of the cell and takes nothing from it.
@@ -1354,7 +1355,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const self = drop ? contentTable.effectTables?.selfToggles : undefined;
     const refs = drop ? contentTable.effectTables?.refToggles : undefined;
     if (!peerClassesOf || peerClassesOf.table !== table || peerClassesOf.self !== self || peerClassesOf.refs !== refs) {
-      peerClassesOf = { table, self, refs, out: peerOnlyScriptClasses(table, config.sharing.peerClientScripts, self, refs) };
+      peerClassesOf = { table, self, refs, out: peerOnlyScriptClasses(table, config.sharing.peerClientScripts, self, refs, contentTable.effectTables?.baseSelfDisablers) };
       if (peerClassesOf.out) log('info', 'content_table.peer_script_classes', { client: peerClassesOf.out.client.length,
         selfGates: peerClassesOf.out.selfGates?.length ?? 0, refGates: peerClassesOf.out.refGates?.length ?? 0 });
     }

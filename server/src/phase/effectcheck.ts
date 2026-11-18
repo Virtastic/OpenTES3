@@ -53,6 +53,13 @@ export interface EffectTables {
    *  ref, whose presence is each character's. A dialogue result is not listed (the peer talks to
    *  nobody), nor a target the scan could not resolve (its toggle stays the shared world's). */
   refToggles: Set<string>;
+  /** OT3-794: the scripts (lowercased) whose IMPLICIT Disable runs on a fresh journal: every
+   *  condition of its gate a GetJournalIndex `lt` (true at stage 0), resolved, not reached through a
+   *  StartScript. Their object is hidden in a new game (skaalwere1Script: "if GetJournalIndex
+   *  BM_SkaalAttack < 10: Disable"), so that is the world's base state of the object, not a
+   *  character's fact: the peer keeps making that Disable (they are not selfGates) and the server
+   *  files the peer's report as the base row (worldstate.ts), like the world's new-game scripts. */
+  baseSelfDisablers: Set<string>;
   /** OT3-676: "quest:index" -> the record ids a result script enables IN THE SAME BLOCK as the
    *  `Journal quest index` that writes the stage (Caius's "Orders": Journal "A2_2_6thHouse" 5 ;
    *  "dagoth gares"->enable). Explicit target, no journal gate (`when`), not reached through a
@@ -78,6 +85,14 @@ export type JournalCmp = 'ge' | 'gt' | 'eq' | 'lt' | 'le' | 'ne';
 export interface JournalCond { quest: string; cmp: JournalCmp; value: number }
 export interface GatedEnable { target: string; stage: string; script: string; when: JournalCond[] }
 const CMPS = new Set<JournalCmp>(['ge', 'gt', 'eq', 'lt', 'le', 'ne']);
+/** OT3-794: a non-empty `when` of GetJournalIndex `lt` comparisons with positive values only: it
+ *  holds on a fresh journal (every quest at 0). */
+function freshJournalGate(when: unknown): boolean {
+  if (!Array.isArray(when) || when.length === 0) return false;
+  return (when as { quest?: unknown; cmp?: unknown; value?: unknown }[]).every((c) =>
+    typeof c?.quest === 'string' && c.cmp === 'lt' && typeof c.value === 'number' && Number.isFinite(c.value) && c.value > 0);
+}
+
 /** A `when` list of GetJournalIndex comparisons only (lowercased quests), else undefined. */
 function journalGate(when: unknown): JournalCond[] | undefined {
   if (!Array.isArray(when) || when.length === 0) return undefined;
@@ -105,6 +120,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
   const stagesSeen = new Map<string, Set<number>>();
   const selfToggles = new Set<string>();
   const refToggles = new Set<string>();
+  const baseSelfDisablers = new Set<string>();
   const stageEnables = new Map<string, string[]>();
   const stageEnableSources = new Map<string, Map<string, Set<string>>>();
   const stageWriters = new Map<string, string[]>();
@@ -155,6 +171,12 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
       const m = SITE_SCRIPT.exec(e.site);
       if (m) selfToggles.add(m[1]!.toLowerCase());
     }
+    // OT3-794: an implicit Disable whose gate holds on a fresh journal (every condition a journal `lt`).
+    if (e.implicit === true && e.unresolved === undefined && op === 'disable' && none(e.via) && typeof e.site === 'string'
+      && freshJournalGate(e.when)) {
+      const m = SITE_SCRIPT.exec(e.site);
+      if (m) baseSelfDisablers.add(m[1]!.toLowerCase());
+    }
     // OT3-665: the same for a script's explicit toggle of ANOTHER ref by name (a controller script
     // enabling its quest's NPC): keyed by the pair, so only that script's toggle of that record.
     if (e.implicit !== true && e.character !== true && e.unresolved === undefined && (op === 'enable' || op === 'disable')
@@ -189,7 +211,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
     for (const i of row.stages) if (typeof i === 'number' && Number.isFinite(i)) s.add(i);
   }
   const questStages = new Map([...stagesSeen].map(([q, s]) => [q, [...s].sort((a, b) => a - b)]));
-  return { byOpTarget, questStages, unlistedStages, selfToggles, refToggles, stageEnables, gatedEnables, stageWriters, stageEnableSources };
+  return { byOpTarget, questStages, unlistedStages, selfToggles, refToggles, baseSelfDisablers, stageEnables, gatedEnables, stageWriters, stageEnableSources };
 }
 
 export type EffectVerdict = 'staged' | 'near' | 'ungated' | 'unexpected';

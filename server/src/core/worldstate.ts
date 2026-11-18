@@ -1101,6 +1101,9 @@ export class WorldState {
   /** OT3-314: a content ref's record id where the server knows it (phase-refs.json: the refs a
    *  quest touches). Unset/undefined = unknown. */
   contentRefId?: (cellKey: string, refKey: string) => string | undefined;
+  /** OT3-794: is this (lowercased) script one whose implicit Disable runs on a fresh journal
+   *  (EffectTables.baseSelfDisablers)? Unset = none. */
+  baseSelfDisable?: (script: string) => boolean;
   /** OT3-278 (wire F3): where the content files put a ref (ContentTable.refPosition). */
   contentRefPos?: (cellKey: string, refKey: string) => { x: number; y: number; z: number } | undefined;
   /** OT3-574: is this ref a `stolen_goods` evidence chest (evidence-chests.json)? undefined = no
@@ -4263,6 +4266,20 @@ export class WorldState {
     // unattributed copy (BMStartUpScript is client-class: [sharing] peerUnattributedPhase dropped
     // all of it, and the base kept the Caenlorn wolves, the Gandrung smugglers ... enabled).
     if (player.system === true && isStartupWrite(body.get('script'))) bypassCapture = true;
+    // OT3-794: and the peer's implicit Disable from a script that hides its own object on a fresh
+    // journal (skaalwere1Script: "if GetJournalIndex BM_SkaalAttack < 10: Disable") is the object's
+    // base state, filed once as the row when the world has none. A character whose script enables
+    // it (stage 10) then holds an `enabled` fact over that base and has their own copy (a phase
+    // tag, which the peer's copy of the script leaves alone); everyone else meets it hidden, as in
+    // a new game, instead of the peer's armed copy (s723: B killed in Skaal Village 16 s after
+    // arriving, twice).
+    if (player.system === true && on === false && doc.enabled?.[ref.key] === undefined) {
+      const script = body.get('script');
+      if (typeof script === 'string' && this.baseSelfDisable?.(script.toLowerCase()) === true) {
+        bypassCapture = true;
+        log('info', 'world.base_self_disable', { cellKey, key: ref.key, script });
+      }
+    }
     // s720 (sweep of 1d545cd5): and a HUMAN's run of one is nothing. A fresh browser runs the
     // expansions' start scripts at its new game, before the character's journal is restored
     // (BMStartUpScript then reads BM_Smugglers 0), so A's relog sent "Saenus Lusius"->Disable and

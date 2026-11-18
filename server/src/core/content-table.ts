@@ -216,7 +216,7 @@ export interface ScriptClassLists { world: string[]; client: string[]; both: str
  *  Undefined when there is no table or neither list has an entry -- the peer then gets no table
  *  at all, exactly as before. */
 export function peerOnlyScriptClasses(table: ScriptClassLists | undefined, patterns: readonly string[],
-  selfToggles?: ReadonlySet<string>, refToggles?: ReadonlySet<string>): ScriptClassLists | undefined {
+  selfToggles?: ReadonlySet<string>, refToggles?: ReadonlySet<string>, baseSelfDisablers?: ReadonlySet<string>): ScriptClassLists | undefined {
   if (!table || (patterns.length === 0 && !selfToggles?.size && !refToggles?.size)) return undefined;
   const pats = patterns.map((p) => p.toLowerCase());
   const hit = (id: string) => pats.some((p) => (p.endsWith('*') ? id.startsWith(p.slice(0, -1)) : id === p));
@@ -228,7 +228,11 @@ export function peerOnlyScriptClasses(table: ScriptClassLists | undefined, patte
     if (hit(lc)) client.push(id);
     else {
       both.push(id);
-      if (selfToggles?.has(lc)) selfGates.push(id);
+      // OT3-794: a script whose implicit Disable runs on a fresh journal is not a gate: that Disable
+      // is the world's base state of its object (skaalwere1-6Script: the seven Skaal werewolves,
+      // six of them Fight 90, stood armed on the peer from boot and killed players who held no
+      // fact on them, s723). A copy a character's phase keeps (a phase tag) is still left alone.
+      if (selfToggles?.has(lc) && !baseSelfDisablers?.has(lc)) selfGates.push(id);
     }
   }
   // OT3-665: a pair's script by the same rule as selfGates: never world-class (a world script's

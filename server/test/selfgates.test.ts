@@ -258,3 +258,45 @@ test('OT3-741 retail tables: BMStartUpScript disables Hircine and his aspects on
   for (const k of gates) assert.ok(!/^(startup|marktrstartscript|bmstartupscript)\|/.test(k), `${k}: a world new-game script is gated`);
   if (t.refToggles.has('hircine2script|bm_hircine_straspect')) assert.ok(gates.has('hircine2script|bm_hircine_straspect'), 'the choice\'s Enable stays per character');
 });
+
+// OT3-794 (s723): a script whose implicit Disable runs on a fresh journal (skaalwere1Script: "if
+// GetJournalIndex BM_SkaalAttack < 10: Disable") hides its object in a new game. As a selfGate the
+// peer skipped that Disable, so its one copy of each Skaal werewolf (six of seven Fight 90) stood
+// armed in the village for everyone without a fact. Such a script is listed (baseSelfDisablers)
+// and is no selfGate: the peer makes the Disable, the server files it as the base (worldstate.ts).
+test('OT3-794: an implicit Disable gated only on journal `lt` is a base self-disable, and not a selfGate', () => {
+  const t = buildEffectTables({ stages: {}, unattributed: [
+    { op: 'disable', source: 'script:skaalwere1script', site: 'script:skaalwere1script:12', when: [{ quest: 'bm_skaalattack', cmp: 'lt', value: 10 }], implicit: true, target: 'bm_werewolf_skaal1a3' },
+    { op: 'enable', source: 'script:skaalwere1script', site: 'script:skaalwere1script:18', implicit: true, target: 'bm_werewolf_skaal1a3' },
+    // eb_pestScript's Disable carries no gate in the scan: unchanged (OT3-607's case).
+    { op: 'disable', source: 'script:eb_pestscript', site: 'script:eb_pestscript:19', implicit: true, target: 'rat_telvanni_unique' },
+    // A gate a fresh journal does not meet, a mixed gate, an `lt 0`, a started script, an explicit target: not listed.
+    { op: 'disable', source: 'script:late', site: 'script:late:3', when: [{ quest: 'q', cmp: 'ge', value: 50 }], implicit: true, target: 'x1' },
+    { op: 'disable', source: 'script:mixed', site: 'script:mixed:3', when: [{ quest: 'q', cmp: 'lt', value: 10 }, { quest: 'r', cmp: 'eq', value: 5 }], implicit: true, target: 'x2' },
+    { op: 'disable', source: 'script:never', site: 'script:never:3', when: [{ quest: 'q', cmp: 'lt', value: 0 }], implicit: true, target: 'x3' },
+    { op: 'disable', source: 'script:starter', via: ['started'], site: 'script:started:3', when: [{ quest: 'q', cmp: 'lt', value: 10 }], implicit: true, target: 'x4' },
+    { op: 'disable', source: 'script:named', site: 'script:named:3', when: [{ quest: 'q', cmp: 'lt', value: 10 }], target: 'x5' },
+  ] });
+  assert.deepEqual([...t.baseSelfDisablers], ['skaalwere1script']);
+  const table = { world: [], client: ['skaalwere1script', 'eb_pestscript', 'late', 'mixed'], both: [] };
+  const out = peerOnlyScriptClasses(table, [], t.selfToggles, undefined, t.baseSelfDisablers)!;
+  assert.deepEqual(out.selfGates, ['eb_pestscript', 'late', 'mixed'], 'skaalwere1Script is not a gate; the others are as before');
+  assert.ok(peerOnlyScriptClasses(table, [], t.selfToggles)!.selfGates!.includes('skaalwere1script'), 'without the list: the old table');
+});
+
+test('OT3-794 retail tables: skaalwere1-6Script are base self-disables and not selfGates; eb_pestScript stays a gate', { skip: haveTables ? false : 'no retail table set in OMW_PHASE_TABLES' }, () => {
+  const effects = JSON.parse(readFileSync(join(TABLES!, 'phase-ref-effects.json'), 'utf8')) as Parameters<typeof buildEffectTables>[0];
+  const classes = JSON.parse(readFileSync(join(TABLES!, 'script-classes.json'), 'utf8')) as Record<string, { run?: string }>;
+  const table = { world: [] as string[], client: [] as string[], both: [] as string[] };
+  for (const [id, row] of Object.entries(classes)) if (row.run === 'world' || row.run === 'client' || row.run === 'both') table[row.run].push(id.toLowerCase());
+  const t = buildEffectTables(effects);
+  const gates = new Set(peerOnlyScriptClasses(table, ['strong*'], t.selfToggles, t.refToggles, t.baseSelfDisablers)?.selfGates ?? []);
+  if (classes['skaalwere1script']) {
+    for (let i = 1; i <= 6; i++) {
+      assert.ok(t.baseSelfDisablers.has(`skaalwere${i}script`), `skaalwere${i}Script hides its wolf on a fresh journal`);
+      assert.ok(!gates.has(`skaalwere${i}script`), `skaalwere${i}Script is not a gate`);
+    }
+  }
+  assert.ok(gates.has('eb_pestscript'), 'the Underworks rats keep OT3-607\'s gate');
+  assert.ok(gates.size >= 100, `the other self-gating scripts are still gates (${gates.size})`);
+});
