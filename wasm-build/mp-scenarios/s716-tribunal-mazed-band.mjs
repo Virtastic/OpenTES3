@@ -59,6 +59,14 @@ const beside = (p, dx = 0) => ({ x: p.at.x + 150 + dx, y: p.at.y, z: p.at.z + 20
 // first-wins), and a death fails by name after band() and at handIn's start.
 const maxHp = {}; // client name -> its toughened maximum
 const refill = async (c) => { if (maxHp[c.name]) await c.cmd(`sethp:${maxHp[c.name]}`); };
+// a8e57a07 rerun (diag/s716.md, try 2): A (275 health, never refilled, 60-point blows) died in the
+// Barilzar fight to his melee and the lich 0x20030eb. The s726 pattern: toughen 8, refill every
+// 1.5 s through the fight, 900-point blows every 1 s, killUntil (a striker's death is no kill).
+function keepFull(ctx, c) {
+  let on = true;
+  const run = (async () => { while (on) { await refill(c).catch(() => {}); await ctx.sleep(1_500); } })();
+  return async () => { on = false; await run; };
+}
 const noDeath = (ctx, name, when) => {
   const d = srvEvents(ctx, 'player.death').filter((e) => e.name === name);
   assert.equal(d.length, 0, `${name} died ${when} (${d.length}x, last ${JSON.stringify(d.slice(-1)[0] ?? null)})`);
@@ -87,8 +95,11 @@ async function band(ctx, c, f) {
     await c.waitFor('window.omw.state.uiMode==="Dialogue"', LONG, `${c.name}: Barilzar's forced greeting (barilzarScript, within 512 u at TR_MazedBand >= 20)`);
     await reaches(c, QUEST, 60, `Barilzar's greeting (INFO ${INFO.greet})`);
     await goodbye(c).catch(() => {});
-    const n = (await killUntil(ctx, c, LICH.rec, { dmg: 60, budgetMs: 180_000 })).n /* OT3-756: seen alive then gone counts (the private corpse is hidden fast) */;
-    assert.ok(n >= 0, `Barilzar never died from ${c.name}'s blows (bars ${JSON.stringify(await barsOf(c))})`);
+    const stopFull = keepFull(ctx, c);
+    const k = await killUntil(ctx, c, LICH.rec, { dmg: 900, every: 1_000, budgetMs: 120_000 }).finally(stopFull);
+    noDeath(ctx, c.name, 'fighting Barilzar');
+    assert.ok(k.n >= 0, `Barilzar never died from ${c.name}'s blows (${k.why ?? k.how}; bars ${JSON.stringify(await barsOf(c))})`);
+    assert.equal(String(await c.eval('window.omw.state.cell||""')).toLowerCase(), CRYPT.toLowerCase(), `${c.name} is not in the crypt after killing Barilzar`);
   } else f.add(`Barilzar is not standing for ${c.name} (${await c.eval(`JSON.stringify(JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(LICH.rec)}]||null)`)}): another character's kill took him`);
   // THE BAND REACHES THE PACK ONE WAY OR THE OTHER. Barilzar dies in the SHARED world (sweeps of
   // 468af73c and d28601ee: the blows land on the peer's base copy, world.kill by simpeer-world, no
@@ -137,7 +148,7 @@ export default async function run(ctx) {
   if (skipped(ctx)) return;
   const f = findings(ctx);
   let { a, b, boot } = await pair(ctx, 'mzb', CRYPT);
-  [maxHp[a.name], maxHp[b.name]] = await Promise.all([toughen(ctx, a, 4), toughen(ctx, b, 4)]);
+  [maxHp[a.name], maxHp[b.name]] = await Promise.all([toughen(ctx, a, 8), toughen(ctx, b, 8)]);
 
   // --- 1-2. A's greeting, kill and band; B beside A.
   await stageByHook(ctx, a, QUEST, 20, "Fedris's errand and the questions about the band");
