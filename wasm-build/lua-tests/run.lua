@@ -14574,6 +14574,57 @@ do
   end
 end
 
+print('OT3-784 a take from a store that goes unreadable is still reported (s712: contents-unreadable)')
+do
+  local OB = './openmw/files/data/scripts/mp/objects.lua'
+  local store, pack, sent, dropped, t = {}, {}, {}, {}, 100
+  local function items(counts)
+    local out = {}
+    for id, n in pairs(counts) do out[#out + 1] = { recordId = id, count = n } end
+    return out
+  end
+  local names = {
+    frameNo = 0, guard = freshGuard(), dropOut = function(name, why) dropped[#dropped + 1] = name .. ':' .. why end,
+    print = function() end,
+    deps = { playerFn = function() return { id = 'me' } end },
+    types = { Actor = { inventory = function() return { getAll = function() return items(pack) end } end } },
+    core = { getRealTime = function() return t end },
+    snapshotContainer = function() if store == nil then return nil end local c = {}; for id, n in pairs(store) do c[id] = n end; return c end,
+    objects = { sendContainerOp = function(_, op, id, n) sent[#sent + 1] = op .. ':' .. id .. ':' .. n end },
+  }
+  local fn, err = excerpt(OB, 'local function sameCounts(a, b)', 'local function trackContainerData(',
+    nil, 'return diffContainer', names)
+  check('diffContainer is where this test expects it', fn ~= nil, tostring(err))
+  if fn then
+    local diff = fn()
+    local obj = { id = 'dandras' }
+    local w = { obj = obj, last = { bk_dbcontract = 1, gold_001 = 30 }, pack = { gold_001 = 5 } }
+    local function poll(dt) t = t + (dt or 0.25); names.frameNo = names.frameNo + 1; diff(obj, w) end
+    store = { bk_dbcontract = 1, gold_001 = 30 }
+    pack = { gold_001 = 5 }
+    poll()
+    -- the take lands in the pack in the same frame the corpse's store goes away
+    pack = { gold_001 = 5, bk_dbcontract = 1, ingred_moon_sugar_01 = 2 }
+    store = nil
+    poll()
+    check('the take is sent though the store was unreadable', #sent == 1 and sent[1] == 'take:bk_dbcontract:1', table.concat(sent, ','))
+    check('a rise of a record the store never held is not reported as a take', not table.concat(sent, ','):find('moon_sugar', 1, true))
+    check('the unreadable diff is still said', dropped[#dropped] == 'ContainerOpRequest:contents-unreadable')
+    poll(); poll()
+    check('and only once', #sent == 1, table.concat(sent, ','))
+    -- a pack rise already seen (store fall still to come) when the store goes unreadable
+    sent = {}
+    store = { gold_001 = 30 }
+    w.last, w.pack, w.acc = { gold_001 = 30 }, { gold_001 = 5, bk_dbcontract = 1 }, nil
+    poll()
+    pack = { gold_001 = 35, bk_dbcontract = 1 }
+    poll() -- pack +30 seen, store not yet down
+    store = nil
+    poll()
+    check('a pack rise waiting for its store fall is reported when the store goes unreadable', #sent == 1 and sent[1] == 'take:gold_001:30', table.concat(sent, ','))
+  end
+end
+
 -- OT3-529 (review): a REFUSED TAKE takes its +n back out of the pack's baseline. The rebase keeps the
 -- pack's, so without it the undo booked p=-n, a retake inside MATCH_WINDOW_S netted against it, no
 -- take was sent, and the item sat in our pack while the server's container still held it.

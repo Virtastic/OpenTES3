@@ -538,6 +538,34 @@ local function diffContainer(obj, watch, final)
     local pack = packSnapshot()
     local current = snapshotContainer(obj, watch.live)
     if not current then
+        -- OT3-784: AN UNREADABLE STORE DOES NOT SWALLOW A TAKE. The container can go unreadable
+        -- under an open window (a corpse hidden or replaced, its store gone: s712, "OUTBOUND
+        -- DROPPED: ContainerOpRequest why=contents-unreadable" on A's takes from Dandras). Our
+        -- pack is still readable: a rise of a record the last reading of this store held is that
+        -- take, so it is reported and the server judges it (a refusal undoes it here, as any
+        -- refused take). Before, it was never sent: never refused, never undone, never recorded,
+        -- and the item could sit in our pack while the server's container still held it. A put
+        -- cannot be told from a drop or a drink without the store, so it is still only said.
+        local base = watch.last or watch.expect
+        if base then
+            local prevPack = watch.pack or pack
+            local acc = watch.acc or {}
+            local nextBase = {}
+            for id, n in pairs(base) do nextBase[id] = n end
+            for recId, had in pairs(base) do
+                local a = acc[recId]
+                local rise = math.max(0, (pack[recId] or 0) - (prevPack[recId] or 0)) + (a and (a.pu - math.min(a.pu, a.cd)) or 0)
+                local took = math.min(rise, had)
+                if took > 0 then
+                    objects.sendContainerOp(obj, 'take', recId, took, watch)
+                    nextBase[recId] = had - took > 0 and had - took or nil
+                end
+                acc[recId] = nil
+            end
+            watch.acc = acc
+            watch.last, watch.rebase, watch.expect, watch.expectFrame = nextBase, nil, nil, nil
+            watch.pack = pack
+        end
         dropOut('ContainerOpRequest', 'contents-unreadable', guard.rid(obj))
         return
     end
