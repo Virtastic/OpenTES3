@@ -13146,6 +13146,54 @@ do
     local n0 = #kills
     local okO = pcall(actorsD._killRecorded1, body('0x1043123'), 'o:0x1043123')
     check('an engine without mp.muteOnDeath still kills the recorded body', okO and #kills == n0 + 1)
+    -- OT3-781 (s595): a revive that comes before the cell is loaded, and a puppet dead here whose
+    -- holder says it lives.
+    do
+      local resurrected, revEvents = {}, {}
+      envD.mp.resurrect = function(o) resurrected[#resurrected + 1] = o; deadHere[o] = false end
+      envD.mp.muteOnDeath = function() end
+      local function pbody(id)
+        local b
+        b = { id = id, recordId = 'melar baram', isValid = function() return b.loaded ~= false end,
+          addScript = function() end, sendEvent = function(_, name) revEvents[#revEvents + 1] = { o = b, name = name } end }
+        return b
+      end
+      local now = 1000
+      package.loaded['openmw.core'].getRealTime = function() return now end
+      -- The revive while the cave still loads: the ref does not resolve.
+      local melar = pbody('0x1045149'); melar.loaded = false
+      pcall(actorsD.handlers.MP_ActorRevive, { ref = melar, cellKey = 'addamasartus' })
+      check('OT3-781: a revive for a ref not loaded yet is kept, not dropped', actorsD._pendingRevives() == 1 and #resurrected == 0)
+      melar.loaded = true; deadHere[melar] = true; now = now + 2
+      actorsD.reviveRetryTick()
+      check('...and applied once the ref resolves (the corpse stands up)', #resurrected == 1 and resurrected[1] == melar and actorsD._pendingRevives() == 0)
+      local gone = pbody('0x1045150'); gone.loaded = false
+      pcall(actorsD.handlers.MP_ActorRevive, { ref = gone, cellKey = 'addamasartus' })
+      now = now + 31; actorsD.reviveRetryTick()
+      check('...and dropped after 30 s if it never resolves', actorsD._pendingRevives() == 0 and #resurrected == 1)
+      -- A puppet dead here, its holder streaming hp > 0: stood up (a revive this engine never got).
+      local p2 = pbody('0x1045151')
+      pcall(actorsD.handlers.MP_ActorHandoff, { ref = p2, cellKey = 'addamasartus' })
+      pcall(actorsD.handlers.MP_ActorDeath, { ref = p2, cellKey = 'addamasartus' }); deadHere[p2] = true
+      now = now + 0.5
+      pcall(actorsD.handlers.MP_ActorStatsDynamic, { ref = p2, hp = { c = 50, b = 50 } })
+      check('...a bar report within the kill guard (in flight from before the death) raises nothing', #resurrected == 1)
+      now = now + 5
+      pcall(actorsD.handlers.MP_ActorStatsDynamic, { ref = p2, hp = { c = 50, b = 50 } })
+      local revived = false
+      for _, e in ipairs(revEvents) do if e.o == p2 and e.name == 'MP_Revive' then revived = true end end
+      check('...past it, a puppet dead here whose holder reports it alive is resurrected and its latch dropped',
+        #resurrected == 2 and resurrected[2] == p2 and revived)
+      -- A death the world RECORDED for us is undone only by its revive, never by a bar.
+      local p3 = pbody('0x1045152')
+      pcall(actorsD.handlers.MP_ActorHandoff, { ref = p3, cellKey = 'addamasartus' })
+      actorsD._killRecorded1(p3, 'o:0x1045152'); deadHere[p3] = true
+      now = now + 10
+      pcall(actorsD.handlers.MP_ActorStatsDynamic, { ref = p3, hp = { c = 50, b = 50 } })
+      check('...but not one the world recorded dead for this character', #resurrected == 2)
+      pcall(actorsD.handlers.MP_ActorStatsDynamic, { ref = p3, hp = { c = 0, b = 50 } })
+      check('...and a dead bar never resurrects anything', #resurrected == 2)
+    end
     local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
     local ncd = ac:match('function actors%.noteCellDeaths%(cellKey, keys%)(.-)\nend') or ''
     check('noteCellDeaths kills a puppet through the muted path', ncd:find('killRecorded1(obj, key)', 1, true) ~= nil

@@ -202,7 +202,22 @@ local pendingDeaths = {} -- refKey -> true: recorded dead by the world, not yet 
 -- so a list that repeats a death in the frames before its animation ends takes nothing from
 -- the witnesses.
 local sawDie = {} -- refKey -> true: its death was shown live here this session
+-- OT3-781 (s595 on d28601ee): THE REVIVE THAT CAME TOO EARLY. A viewer's copy is only ever stood
+-- up by the relayed ActorRevive, and one that arrived while the cell was still loading (the
+-- server asks the holder from the viewer's own cell-entry state send) named a ref that did not
+-- resolve yet and was dropped: B's engine kept Melar Baram's corpse while the peer's living body
+-- fought B from it (swing probes "active=death2", two deaths). Two repairs: an unresolved revive
+-- waits up to REVIVE_RETRY_S for its ref (as recorded deaths do), and a puppet dead HERE whose
+-- holder reports it alive is stood up -- except right after a death was applied here (a bar
+-- report from before the kill still in flight) or when the world RECORDED it dead for us (a
+-- death the server listed is undone only by its revive).
+local REVIVE_RETRY_S, STATS_REVIVE_GUARD_S = 30, 1.5
+local pendingRevives = {} -- { data = the ActorRevive body, untilT = realtime }
+local killedAt = {} -- refKey -> realtime a death was applied here
+local recordedDead = {} -- refKey -> true: killed here by the world's record (not a live death)
 local function killRecorded1(obj, key)
+    killedAt[key] = core.getRealTime()
+    recordedDead[key] = true
     local okD, dead = pcall(types.Actor.isDead, obj)
     if okD and not dead and not sawDie[key] and mp.muteOnDeath then pcall(mp.muteOnDeath, obj, true) end
     pcall(function() obj:sendEvent('MP_Kill', {}) end)
@@ -1066,6 +1081,17 @@ end
 actors.handlers.MP_ActorStatsDynamic = function(data)
     local obj = actorOf(data)
     if obj and puppetActors[refKeyOf(obj)] then
+        -- OT3-781: alive on the holder, dead here: a revive this engine never got. The bar alone
+        -- does not clear the engine's dead state (puppet.lua MP_Stats); only a resurrect does.
+        local key = refKeyOf(obj)
+        if type(data.hp) == 'table' and type(data.hp.c) == 'number' and data.hp.c > 0 and not recordedDead[key]
+            and core.getRealTime() - (killedAt[key] or -1e9) > STATS_REVIVE_GUARD_S then
+            local okd, dead = pcall(types.Actor.isDead, obj)
+            if okd and dead then
+                print(string.format('[mp] actor %s alive on its holder (hp %.1f), dead here: stood up', tostring(obj.recordId), data.hp.c))
+                actors.reviveLocal(obj)
+            end
+        end
         pcall(function() obj:sendEvent('MP_Stats', { hp = data.hp, mp = data.mp, ft = data.ft }) end)
     end
 end
@@ -1995,6 +2021,7 @@ actors.handlers.MP_ActorDeath = function(data)
     -- bystander's engine. The mute goes on BEFORE the puppet is killed below (the peer sends the
     -- death edge before the bars that would kill it too).
     if obj then
+        killedAt[refKeyOf(obj)] = core.getRealTime() -- OT3-781: a bar report from before it is stale
         if data.mute == true then
             sawDie[refKeyOf(obj)] = nil
             if mp.muteOnDeath then pcall(mp.muteOnDeath, obj, true) end
@@ -2108,14 +2135,34 @@ end
 
 -- The inverse of ActorDeath (#293): the holder's copy came back to life (scripted
 -- Resurrect). mp.resurrect(obj) is the engine's own revive; the puppet drops its dead latch.
+function actors.reviveLocal(obj)
+    local key = refKeyOf(obj)
+    pcall(mp.resurrect, obj)
+    sawDie[key] = nil -- OT3-616: alive again: its next death is a new one
+    recordedDead[key] = nil
+    pendingDeaths[key] = nil
+    if mp.muteOnDeath then pcall(mp.muteOnDeath, obj, false) end
+    if puppetActors[key] then pcall(function() obj:sendEvent('MP_Revive', {}) end) end
+end
 actors.handlers.MP_ActorRevive = function(data)
     local obj = actorOf(data)
-    if not obj then return end
-    pcall(mp.resurrect, obj)
-    sawDie[refKeyOf(obj)] = nil -- OT3-616: alive again: its next death is a new one
-    if mp.muteOnDeath then pcall(mp.muteOnDeath, obj, false) end
-    if puppetActors[refKeyOf(obj)] then pcall(function() obj:sendEvent('MP_Revive', {}) end) end
+    if not obj then
+        -- OT3-781: not loaded here yet (a cell still streaming in): kept until it resolves.
+        pendingRevives[#pendingRevives + 1] = { data = data, untilT = core.getRealTime() + REVIVE_RETRY_S }
+        return
+    end
+    actors.reviveLocal(obj)
 end
+function actors.reviveRetryTick()
+    local now = core.getRealTime()
+    for i = #pendingRevives, 1, -1 do
+        local p = pendingRevives[i]
+        local obj = actorOf(p.data)
+        if obj then actors.reviveLocal(obj); table.remove(pendingRevives, i)
+        elseif now > p.untilT then table.remove(pendingRevives, i) end
+    end
+end
+actors._pendingRevives = function() return #pendingRevives end -- test handle
 
 -- OT3-664: the server forgot a levelled list spawn's death (its respawn pace, respawnpace.ts):
 -- the list deletes the corpse and rolls a fresh creature now (mp.rerollLevelled), which is named
@@ -2347,6 +2394,7 @@ function actors.tick(now)
     if onDeathWatch[1] then guard.step('actors.onDeathWatchTick', onDeathWatchTick, now) end
     guard.step('actors.variants.tick', variants.tick, now) -- OT3-268
     guard.step('actors.ghosts.tick', ghosts.tick, now) -- OT3-274: ghost fades
+    if pendingRevives[1] then guard.step('actors.reviveRetryTick', actors.reviveRetryTick) end -- OT3-781
     frameNo = frameNo + 1
     -- Non-holder: keep trying to puppet our cell's actors. Attaching ONLY on
     -- MP_ActorAuthorityInfo loses the race — that event lands on our PlayerCellChange,
@@ -2555,6 +2603,7 @@ function actors.reset()
     movedTo = {}
     pendingDeaths = {}
     sawDie = {}
+    pendingRevives, killedAt, recordedDead = {}, {}, {} -- OT3-781
 end
 
 function actors.init(d)
