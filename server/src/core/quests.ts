@@ -1688,7 +1688,11 @@ export class Quests {
     if (player.system === true && this.ctx.scriptClasses?.() === undefined) {
       const script = str(body.get('script'), 64)?.toLowerCase();
       if (script !== undefined && this.ctx.scriptCensusClass?.(script) === 'client') {
-        const drop = this.ctx.peerClientLocals?.() === 'drop';
+        // OT3-792: 'drop' is the default (unset = drop). s726: the peer's copy of hircine2Script ran
+        // ahead of A's on its dummy (SayDone at once) and its relayed speech=11 / messageOn=1
+        // overwrote A's own copy mid-line: A's engine skipped Journal 85 and the MessageBox and
+        // polled GetButtonPressed for ever. 'observe' (measure only) is the operator's opt-out.
+        const drop = this.ctx.peerClientLocals?.() !== 'observe';
         metrics.memberVarIsolation.inc({ result: drop ? 'peer_client_class_dropped' : 'peer_client_class_observed' });
         log('debug', 'quest.member_peer_client_class', { name, ref: ref.key, script, value, dropped: drop });
         if (drop) return;

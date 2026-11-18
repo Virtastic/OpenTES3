@@ -1189,7 +1189,7 @@ function validate(t: Tree): Config {
       questCorpseLootSeconds: optNum(t, 'sharing', 'questCorpseLootSeconds', 180),
       peerJournalFallback: optEnum(t, 'sharing', 'peerJournalFallback', ['drop', 'holders'] as const, 'drop'),
       memberVarIsolation: optBool(t, 'sharing', 'memberVarIsolation', true),
-      peerClientLocals: optEnum(t, 'sharing', 'peerClientLocals', ['observe', 'drop'] as const, 'observe'),
+      peerClientLocals: optEnum(t, 'sharing', 'peerClientLocals', ['observe', 'drop'] as const, 'drop'), // OT3-792: drop by default
       talkerAiRaise: optEnum(t, 'sharing', 'talkerAiRaise', ['private', 'shared'] as const, 'private'),
       dialogueParkSeconds: optNonNeg(t, 'sharing', 'dialogueParkSeconds', 120),
       killAssistSeconds: optNonNeg(t, 'sharing', 'killAssistSeconds', 30),

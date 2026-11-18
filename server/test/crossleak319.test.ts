@@ -412,7 +412,7 @@ test('2: classes off: the peer rewriting the var A just wrote (its own clock) is
 // dummy (journal 0, SayDone at once, GetButtonPressed -1, its own Random), and its copy of such a
 // script's locals went to the shared cell record and every client in the cell. The peer names the
 // script; [sharing] peerClientLocals 'drop' keeps those writes off the record, the causer and the
-// cell, 'observe' (default) only counts them. A world-class script's locals are untouched.
+// cell (the default since OT3-792), 'observe' only counts them. A world-class script's locals are untouched.
 function mvClassHarness(mode: 'observe' | 'drop' | undefined, classesOn = false) {
   const classOf: Record<string, string> = { thirskrubble: 'client', guardscript: 'world', ambientscript: 'both' };
   const h = mvHarness(true, classesOn);
@@ -457,8 +457,8 @@ test('2: OT3-340 drop: world-class, both, unnamed and classes-on writes take the
   assert.equal(sentOf(b, 'MemberVarUpdate').length, 1, 'classes on: the peer\'s copy is not judged here');
 });
 
-test('2: OT3-340 observe (the default): counted, handled as before', async () => {
-  for (const mode of ['observe', undefined] as const) {
+test('2: OT3-340 observe (the opt-out since OT3-792): counted, handled as before', async () => {
+  for (const mode of ['observe'] as const) {
     const h = mvClassHarness(mode);
     const b = h.add(2);
     const before = await counted('peer_client_class_observed');
@@ -468,4 +468,25 @@ test('2: OT3-340 observe (the default): counted, handled as before', async () =>
     assert.ok(h.cellDocs.get('0,0')?.memberVars);
     assert.equal(await counted('peer_client_class_observed'), before + 1);
   }
+});
+
+// OT3-792 (s726): unset is 'drop'. The peer's copy of hircine2Script (client-class, scriptClasses
+// off) relayed speech=11 / messageOn=1 to A, who had never touched Hircine (no causer), and A's
+// own run skipped its journal line and box. A world-class script's locals still reach the cell.
+test('2: OT3-792 the default (unset) drops a peer write of a client-class script\'s local; a world-class one is still relayed', async () => {
+  const h = mvClassHarness(undefined);
+  const a = h.add(1);
+  h.quests.handleEvent(h.peer, 'MemberVarUpdate', mv('speech', 11, { script: 'ThirskRubble' }));
+  h.quests.handleEvent(h.peer, 'MemberVarUpdate', mv('messageon', 1, { script: 'ThirskRubble' }));
+  await tick();
+  assert.equal(sentOf(a, 'MemberVarUpdate').length, 0, 'A heard the peer\'s copy of a client-class script');
+  assert.equal(Object.keys(h.cellDocs.get('0,0')?.memberVars ?? {}).length, 0, 'filed for the next entrant');
+  // A's own write of the same local is not refused as the peer's (nothing was recorded as peer-driven).
+  h.quests.handleEvent(a, 'MemberVarUpdate', mv('speech', 9, { script: 'ThirskRubble' }));
+  await tick();
+  assert.equal(sentOf(a, 'MemberVarUpdate').length, 0, 'A was told to take the peer\'s value');
+  assert.equal(ownVar(h, 'c1', 'speech'), 9, 'A\'s own value is A\'s');
+  h.quests.handleEvent(h.peer, 'MemberVarUpdate', mv('timer', 5, { script: 'guardscript' }));
+  await tick();
+  assert.equal(sentOf(a, 'MemberVarUpdate').length, 1, 'a world-class script\'s local still reaches the cell');
 });
