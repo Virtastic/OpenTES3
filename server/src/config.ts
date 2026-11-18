@@ -262,6 +262,9 @@ export interface Config {
     peerJournalFallback: 'drop' | 'holders';
     /** OT3-319: NPC locals follow the character whose action set them (default on). */
     memberVarIsolation: boolean;
+    /** OT3-340: with scriptClasses off, a sim-peer write of a client-class script's local
+     *  ('observe', default: counted, handled as before; 'drop': never filed or relayed). */
+    peerClientLocals: 'observe' | 'drop';
     /** OT3-278: a talker's raise of an NPC's Fight/Alarm (a taunt) stays off the shared NPC
      *  (default private; shared = the pre-OT3-278 relay). */
     talkerAiRaise: 'private' | 'shared';
@@ -1186,6 +1189,7 @@ function validate(t: Tree): Config {
       questCorpseLootSeconds: optNum(t, 'sharing', 'questCorpseLootSeconds', 180),
       peerJournalFallback: optEnum(t, 'sharing', 'peerJournalFallback', ['drop', 'holders'] as const, 'drop'),
       memberVarIsolation: optBool(t, 'sharing', 'memberVarIsolation', true),
+      peerClientLocals: optEnum(t, 'sharing', 'peerClientLocals', ['observe', 'drop'] as const, 'observe'),
       talkerAiRaise: optEnum(t, 'sharing', 'talkerAiRaise', ['private', 'shared'] as const, 'private'),
       dialogueParkSeconds: optNonNeg(t, 'sharing', 'dialogueParkSeconds', 120),
       killAssistSeconds: optNonNeg(t, 'sharing', 'killAssistSeconds', 30),

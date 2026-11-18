@@ -3101,7 +3101,7 @@ do
     and q:find('local function armHeldWatches(now)', 1, true) ~= nil
     and q:find('armCellWatches(cell, now, HELD_WATCH_POLL)', 1, true) ~= nil
     and q:find('poll = poll, until_ = math.huge, dialogue = dialogue,', 1, true) ~= nil
-    and q:find('cellKey = (okk and key) or watch.cellKey }', 1, true) ~= nil
+    and q:find('cellKey = (okk and key) or watch.cellKey, script = sid }', 1, true) ~= nil
     and qs:find("const cellKey = named;", 1, true) ~= nil)
   check('OpSay on the peer becomes ActorSay and puppets core.sound.say the line',
     snd:find('MWMP::recordScriptNote({ "say"', 1, true) ~= nil
@@ -6773,6 +6773,35 @@ do
   for _, c in ipairs(e.calls.events) do if c.name == 'MemberVarUpdate' and c.body.name == 'state' then upd = c.body end end
   check("a dialogue result's write to another object in the cell travels", upd ~= nil and upd.value == 1)
   check("the update names the object's own cell", upd ~= nil and upd.cellKey == '0,1', upd and tostring(upd.cellKey))
+  check("OT3-340: a client's update names no script", upd ~= nil and upd.script == nil, upd and tostring(upd.script))
+end
+
+print("OT3-340 quests.lua -- the sim peer's member-var update names the script that keeps the local")
+do
+  local e, q = questEnv()
+  local function obj(id) return { id = id, recordId = id, contentFile = 'morrowind.esm', isValid = function() return true end,
+    activateBy = function() end, cell = nil } end
+  local npc, lever = obj('npc'), obj('lever')
+  local cell = { isExterior = true, gridX = 0, gridY = 1, getAll = function() return { npc, lever } end }
+  npc.cell, lever.cell = cell, cell
+  local scripts = { npc = { recordId = 'NpcScript', variables = { talked = 0 } }, lever = { recordId = 'thirskrubble', variables = { state = 0 } } }
+  e.world.mwscript.getLocalScript = function(o) return scripts[o.id] end
+  q.onNpcActivate(npc, { id = 'player' })
+  q.handlers.MP_DialogueLockResult({ ref = npc, granted = true })
+  e.mp.isSystem = function() return true end
+  scripts.lever.variables.state = 1
+  e.advance(2)
+  local ok, err = pcall(q.tick, 2)
+  check('the peer tick runs', ok, tostring(err))
+  local upd
+  for _, c in ipairs(e.calls.events) do if c.name == 'MemberVarUpdate' and c.body.name == 'state' then upd = c.body end end
+  check("the peer's update carries the script id", upd ~= nil and upd.script == 'thirskrubble', upd and tostring(upd.script))
+  scripts.lever.recordId = nil
+  scripts.lever.variables.state = 2
+  e.advance(2)
+  pcall(q.tick, 4)
+  for _, c in ipairs(e.calls.events) do if c.name == 'MemberVarUpdate' and c.body.name == 'state' then upd = c.body end end
+  check('a script without a record id still sends the update, unnamed', upd ~= nil and upd.value == 2 and upd.script == nil)
 end
 
 print('OT3-765 quests.lua -- a talking creature takes the dialogue lock like an NPC; a creature with nothing to say never does')

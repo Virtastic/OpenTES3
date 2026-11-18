@@ -799,7 +799,14 @@ local function flushMemberVars(watch)
             -- from ours, an NPC's locals were filed under whatever cell the player stood in.
             local okk, key = pcall(function() return cellKeyOf(watch.obj.cell) end)
             local a = npcAddr(watch.obj)
-            if a then outbox.send('MemberVarUpdate', { ref = a.ref, net = a.net, name = name, value = value, cellKey = (okk and key) or watch.cellKey }) end
+            -- OT3-340: the peer names the script, so the server can tell its copy of a client-class
+            -- (quest) script's locals, run against the dummy, from a world script's.
+            local sid = nil
+            if mp.isSystem() then
+                local oks, rid = pcall(function() return watch.script.recordId end)
+                if oks and type(rid) == 'string' then sid = rid end
+            end
+            if a then outbox.send('MemberVarUpdate', { ref = a.ref, net = a.net, name = name, value = value, cellKey = (okk and key) or watch.cellKey, script = sid }) end
         end
     end
 end

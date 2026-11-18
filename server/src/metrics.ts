@@ -515,7 +515,8 @@ export const metrics = {
   // own_not_overwritten (an unattributed peer value not pushed over a character's own) |
   // own_kept (a character's own var written while the peer drove it: kept, not refused) |
   // peer_echo_dropped (OT3-278: the peer's copy rewrote, on its own clock, a var the causer had
-  // just written; classes off only).
+  // just written; classes off only) | peer_client_class_observed / peer_client_class_dropped
+  // (OT3-340: a peer write of a client-class script's local, [sharing] peerClientLocals).
   memberVarIsolation: reg(
     new Counter('opentes3_member_var_isolation_total', 'NPC local-variable writes kept per character instead of shared.', ['result'])),
   // OT3-292: a client's kill-reached journal stage / OnDeath global reported by a bystander

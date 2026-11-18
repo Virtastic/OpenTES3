@@ -273,6 +273,10 @@ export interface QuestCtx {
   // with no causer never overwrites a character's own value; a character's own var is never
   // refused for the peer having driven it.
   memberVarIsolation?(): boolean;
+  // OT3-340: with script classes off, a sim-peer write of a local that a CLIENT-class script
+  // keeps (the peer names the script: quests.lua flushMemberVars) -- 'observe' (default): counted
+  // and logged, handled as before; 'drop': not filed, attributed or relayed. See memberVar.
+  peerClientLocals?(): 'observe' | 'drop';
 }
 
 // OT3-282: ids per ScriptClasses frame. Each id is 2 LSER nodes, so 8000 is ~16k of the 65,536
@@ -1670,6 +1674,25 @@ export class Quests {
     }
     const memberKey = `${cellKey}|${ref.key}|${name}`;
     const nowMs = Date.now();
+    // OT3-340: THE PEER'S COPY OF A CLIENT-CLASS SCRIPT. With script classes off every engine runs
+    // every script, the peer's copy against its dummy: GetJournalIndex 0, GetPCCell wherever the
+    // dummy is parked, SayDone at once true, GetButtonPressed -1, its own Random rolls. The
+    // character's client runs the same script with the real answers, so the peer's locals of a
+    // script the scanner classes `client` are a guess, and relayed per cell they pushed the
+    // dummy's branch onto every client there (and filed it in the shared cell record). The peer
+    // names the script (quests.lua); 'drop' keeps such a write off the record, the causer and the
+    // cell; 'observe' (the default, until the effect census measures which scripts misfire) only
+    // counts it. A world-class or 'both' script's locals, an unnamed script and classes on are
+    // untouched.
+    if (player.system === true && this.ctx.scriptClasses?.() === undefined) {
+      const script = str(body.get('script'), 64)?.toLowerCase();
+      if (script !== undefined && this.ctx.scriptCensusClass?.(script) === 'client') {
+        const drop = this.ctx.peerClientLocals?.() === 'drop';
+        metrics.memberVarIsolation.inc({ result: drop ? 'peer_client_class_dropped' : 'peer_client_class_observed' });
+        log('debug', 'quest.member_peer_client_class', { name, ref: ref.key, script, value, dropped: drop });
+        if (drop) return;
+      }
+    }
     const isolate = this.ctx.memberVarIsolation?.() === true;
     if (isolate && player.system === true) {
       // OT3-319: the peer's copy of this NPC's script reacting to one character's touch (their

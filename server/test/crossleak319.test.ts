@@ -407,3 +407,65 @@ test('2: classes off: the peer rewriting the var A just wrote (its own clock) is
   await tick();
   assert.equal(ownVar(on, 'c1', 'currentday'), 19);
 });
+
+// OT3-340: with classes off the peer also runs every client-class (quest) script against its
+// dummy (journal 0, SayDone at once, GetButtonPressed -1, its own Random), and its copy of such a
+// script's locals went to the shared cell record and every client in the cell. The peer names the
+// script; [sharing] peerClientLocals 'drop' keeps those writes off the record, the causer and the
+// cell, 'observe' (default) only counts them. A world-class script's locals are untouched.
+function mvClassHarness(mode: 'observe' | 'drop' | undefined, classesOn = false) {
+  const classOf: Record<string, string> = { thirskrubble: 'client', guardscript: 'world', ambientscript: 'both' };
+  const h = mvHarness(true, classesOn);
+  const ctx = (h.quests as unknown as { ctx: Record<string, unknown> }).ctx;
+  ctx.scriptCensusClass = (id: string) => classOf[id.toLowerCase()];
+  if (mode) ctx.peerClientLocals = () => mode;
+  return h;
+}
+const counted = async (result: string) => metrics.memberVarIsolation.get({ result }) ?? 0;
+
+test('2: OT3-340 drop: the peer\'s copy of a client-class script\'s local is not filed or relayed', async () => {
+  const h = mvClassHarness('drop');
+  const b = h.add(2);
+  const before = await counted('peer_client_class_dropped');
+  h.quests.handleEvent(h.peer, 'MemberVarUpdate', mv('state', 3, { script: 'ThirskRubble' }));
+  await tick();
+  assert.equal(sentOf(b, 'MemberVarUpdate').length, 0, 'the cell heard the dummy\'s branch');
+  assert.equal(Object.keys(h.cellDocs.get('0,0')?.memberVars ?? {}).length, 0, 'filed in the shared record');
+  assert.equal(await counted('peer_client_class_dropped'), before + 1);
+  // Attributed (A just touched the NPC): A's client runs the script itself; not pushed to A either.
+  const a = h.add(1);
+  h.quests.handleEvent(a, 'ObjectActivated', ev({ net: NPC, cellKey: '0,0' }));
+  h.quests.handleEvent(h.peer, 'MemberVarUpdate', mv('state', 4, { script: 'thirskrubble' }));
+  await tick();
+  assert.equal(sentOf(a, 'MemberVarUpdate').length, 0);
+  assert.equal(ownVar(h, 'c1', 'state'), undefined);
+});
+
+test('2: OT3-340 drop: world-class, both, unnamed and classes-on writes take the old path', async () => {
+  for (const [script, extra] of [['guardscript', {}], ['ambientscript', {}], [undefined, {}]] as const) {
+    const h = mvClassHarness('drop');
+    const b = h.add(2);
+    h.quests.handleEvent(h.peer, 'MemberVarUpdate', mv('timer', 5, { ...(script ? { script } : {}), ...extra }));
+    await tick();
+    assert.equal(sentOf(b, 'MemberVarUpdate').length, 1, `${script ?? 'unnamed'}: the cell hears it`);
+    assert.ok(h.cellDocs.get('0,0')?.memberVars, `${script ?? 'unnamed'}: in the shared record`);
+  }
+  const on = mvClassHarness('drop', true);
+  const b = on.add(2);
+  on.quests.handleEvent(on.peer, 'MemberVarUpdate', mv('state', 3, { script: 'thirskrubble' }));
+  await tick();
+  assert.equal(sentOf(b, 'MemberVarUpdate').length, 1, 'classes on: the peer\'s copy is not judged here');
+});
+
+test('2: OT3-340 observe (the default): counted, handled as before', async () => {
+  for (const mode of ['observe', undefined] as const) {
+    const h = mvClassHarness(mode);
+    const b = h.add(2);
+    const before = await counted('peer_client_class_observed');
+    h.quests.handleEvent(h.peer, 'MemberVarUpdate', mv('state', 3, { script: 'thirskrubble' }));
+    await tick();
+    assert.equal(sentOf(b, 'MemberVarUpdate').length, 1);
+    assert.ok(h.cellDocs.get('0,0')?.memberVars);
+    assert.equal(await counted('peer_client_class_observed'), before + 1);
+  }
+});

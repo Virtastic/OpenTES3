@@ -1475,6 +1475,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     globalDefault: (name) => contentTable.globalDefaults?.get(name), // OT3-616
     peerJournalFallback: () => config.sharing.peerJournalFallback, // OT3-319
     memberVarIsolation: () => config.sharing.memberVarIsolation, // OT3-319
+    peerClientLocals: () => config.sharing.peerClientLocals, // OT3-340
   });
   // OT3-557: the talks the previous process's shutdown cut (their replayed ActorDisposition is
   // admitted once, quests.takeDroppedTalk), read once.
