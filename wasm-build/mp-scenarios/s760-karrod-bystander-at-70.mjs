@@ -47,8 +47,12 @@ export default async function run(ctx) {
 
   // --- 3. B fights the beaten Karrod: B is now a fighter, the hold lifts, the yield is B's.
   await snapTo(ctx, b, { x: KARROD_AT.x + 160, y: KARROD_AT.y + 120, z: KARROD_AT.z }, { cell: THRONE, within: 700, what: 'facing Karrod' });
-  const n = await hitUntil(ctx, b, KARROD, `(${beatenExpr(1)}||window.omw.state.uiMode==="Dialogue")`, { dmg: 20, every: 1_500, budgetMs: 180_000 });
-  if (n < 0) f.add(`Karrod never yielded to B once B fought him (KarrodBeaten ${await globalOf(b, 'karrodbeaten')}): the hold did not lift`);
+  // B's blows as A's (s714 duel: 60 every 1.5 s, 300 s). Karrod has 634 health and "regenerate
+  // [ability]"; karrodScript yields at <= 100. In B's world he was never beaten (A's duel was A's
+  // fork, the copy @0x4c), so B starts against a full Karrod, and 20 a blow (sweep of 468af73c,
+  // both tries) never outran his regeneration in 180 s: the finding blamed the hold.
+  const n = await hitUntil(ctx, b, KARROD, `(${beatenExpr(1)}||window.omw.state.uiMode==="Dialogue")`, { dmg: 60, every: 1_500, budgetMs: 300_000 });
+  if (n < 0) f.add(`Karrod never yielded to B once B fought him (KarrodBeaten ${await globalOf(b, 'karrodbeaten')}; Karrod on B's screen ${await b.eval(`JSON.stringify(JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(KARROD)}]||null)`)}): his health never fell to 100, or the hold did not lift`);
   else {
     await b.waitFor('window.omw.state.uiMode==="Dialogue"', LONG, 'x').catch(() => f.add("Karrod's yield greeting never opened on B's screen after B fought him"));
     if (await inDialogue(b)) await goodbye(b).catch(() => {});
