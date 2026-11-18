@@ -684,3 +684,11 @@ client-run global scripts: bonescript, scrollsales, colonyassassin, colonyguards
 
 **Not done here** (OT3-723): gates that read globals, timers or distances, and option (a), which
 mirrors the character's phase view into the client's engine.
+
+## OT3-801: players in different phases do not meet on the sim peer (2026-11-18)
+
+A base-phase player's avatar is now tagged `base` on the peer (it used to go untagged, and an untagged
+body meets every phase, so another character's phased NPCs could attack it, s723). Consequence, accepted:
+two players in different phases no longer reach each other on the peer, which includes PvP across phases.
+Two players in the same phase (both base, or the same fact set) still meet as before. Phase isolation wins
+over cross-phase PvP (coordinator decision; product calls delegated by the maintainer).
