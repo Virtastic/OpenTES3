@@ -450,6 +450,17 @@ namespace MWMP
             return NetManager::instance().sendEvent(name, LuaUtil::serialize(data, serializer));
         };
         api["sendJson"] = [](std::string_view json) { return NetManager::instance().sendJson(std::string(json)); };
+        // OT3-764: mp.takePongArrival() -> { arrivalMs, waitMs } (steady-clock ms, the clock of
+        // core.getRealTime() * 1000) for the oldest SessionPong not yet taken, or nil.
+        api["takePongArrival"] = [](sol::this_state state) -> sol::object {
+            double arrivalMs = 0, waitMs = 0;
+            if (!NetManager::instance().takePongArrival(arrivalMs, waitMs))
+                return sol::nil;
+            sol::table res(state, sol::create);
+            res["arrivalMs"] = arrivalMs;
+            res["waitMs"] = waitMs;
+            return res;
+        };
         // Phase 3 input tier: mp.sendInput{seq=,move=,side=,yaw=,pitch=,flags=} -> 0x0102.
         // The player's raw intent; the peer steers the avatar from it (avatar.lua).
         api["sendInput"] = [](const sol::table& t) {

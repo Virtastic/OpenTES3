@@ -17248,6 +17248,64 @@ do
   net.onJson(json.encode({ t = 'SessionPong', clientTime = 0 }))
   e.advance(0.5); net.tick()
   check('net.lua: an answer resets it and counts a new sample', fed[#fed].silence < 1 and net.rttSeq == seq0 + 1)
+
+  -- OT3-764: the round trip ends at the pong's arrival, not at the frame that handles it.
+  local function lastPingAt() for i = #wire, 1, -1 do if wire[i].t == 'SessionPing' then return wire[i].clientTime end end end
+  local function pongNow(sent) net.onJson(json.encode({ t = 'SessionPong', clientTime = sent, serverTime = 1 })) end
+  -- No engine stamp (the stub): a pong handled after a 300 ms frame is dropped, the shown value stays.
+  e.advance(3); net.tick()
+  local sent, rtt0, seqA = lastPingAt(), net.rttMs, net.rttSeq
+  e.advance(0.3) -- one slow frame between the send and the handler
+  pongNow(sent)
+  check('OT3-764: a slow frame between send and pong (no stamp) drops the sample, the shown value does not rise',
+    net.rttSeq == seqA and net.rttMs == rtt0, tostring(net.rttMs))
+  -- With the engine's stamp: the pong arrived 42 ms after the send, the handler ran 300 ms later.
+  local stamps = {}
+  e.mp.takePongArrival = function() return table.remove(stamps, 1) end
+  e.advance(3); net.tick()
+  sent = lastPingAt()
+  stamps[1] = { arrivalMs = sent + 42, waitMs = 8 }
+  e.advance(0.3)
+  pongNow(sent)
+  check('OT3-764: with the arrival stamp the sample is the network time (42 ms), not 342', net.rttMs == 42 and net.rttSeq == seqA + 1, tostring(net.rttMs))
+  local hud2 = ns.new({ render = function() end, hide = function() end })
+  hud2.push({ state = 'Joined', rttMs = net.rttMs, rttSeq = net.rttSeq, silence = 0, everJoined = true })
+  check('OT3-764: ...which the indicator shows green', ns.band(hud2.ms()) == 'good' and hud2.ms() == 42)
+  -- A pong stamped after a long frame (its callback waited up to 200 ms) is dropped...
+  e.advance(3); net.tick(); sent = lastPingAt()
+  stamps[1] = { arrivalMs = sent + 260, waitMs = 200 }
+  pongNow(sent)
+  check('OT3-764: a pong held behind a 200 ms frame is dropped', net.rttMs == 42 and net.rttSeq == seqA + 1)
+  -- ...unless every frame is that long: the third late one in a row is used (a number beats none).
+  e.advance(3); net.tick(); sent = lastPingAt()
+  stamps[1] = { arrivalMs = sent + 120, waitMs = 80 }
+  pongNow(sent)
+  check('OT3-764: the second late pong in a row is still dropped', net.rttSeq == seqA + 1)
+  e.advance(3); net.tick(); sent = lastPingAt()
+  stamps[1] = { arrivalMs = sent + 110, waitMs = 70 }
+  pongNow(sent)
+  check('OT3-764: the third in a row is used', net.rttMs == 110 and net.rttSeq == seqA + 2, tostring(net.rttMs))
+  -- A hidden tab (no frames for seconds): never used, however many in a row.
+  for i = 1, 4 do
+    e.advance(3); net.tick(); sent = lastPingAt()
+    stamps[1] = { arrivalMs = sent + 3000, waitMs = 2900 }
+    pongNow(sent)
+  end
+  check('OT3-764: pongs that waited out a hidden tab are never used', net.rttMs == 110 and net.rttSeq == seqA + 2)
+  -- A quick frame again resets the run.
+  e.advance(3); net.tick(); sent = lastPingAt()
+  stamps[1] = { arrivalMs = sent + 55, waitMs = 12 }
+  pongNow(sent)
+  check('OT3-764: a pong on a quick frame is used at once', net.rttMs == 55 and net.rttSeq == seqA + 3)
+  e.mp.takePongArrival = nil
+  do
+    local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+    local nm = io.open('./openmw/apps/openmw/mwmp/netmanager.cpp'):read('*a')
+    local onMsg = nm:match('void NetManager::onMessage%(.-\n    }\n') or ''
+    check('OT3-764: the engine binds mp.takePongArrival and stamps SessionPong in the socket callback',
+      lb:find('api%["takePongArrival"%]') ~= nil and onMsg:find('isSessionPong', 1, true) ~= nil
+        and nm:find('mLastPumpMs = steadyNowMs()', 1, true) ~= nil)
+  end
   net.onClose()
   check('net.lua: a drop pushes Reconnecting at once', fed[#fed].state == 'Reconnecting')
   package.loaded['scripts.mp.net'] = nil

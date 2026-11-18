@@ -106,6 +106,14 @@ namespace MWMP
         // Drains the outbound queue into WS sends (1:1 frame:message for M0).
         void flushOutbound();
 
+        // OT3-764: the arrival of each SessionPong, stamped in the socket's message callback
+        // (in the browser a main-thread task between frames, so it never waits for the Lua
+        // frame that handles the pong) on the steady clock core.getRealTime reads. `waitMs` is
+        // the most the callback can have been held behind a busy main thread: the time since
+        // the frame's inbound pump began (a long frame, or a hidden tab with no frames, makes
+        // it large). net.lua takes one per SessionPong it handles, in order; false when none.
+        bool takePongArrival(double& arrivalMs, double& waitMs);
+
         const Stats& stats() const { return mStats; }
         size_t bufferedAmount() const { return mSocket.bufferedAmount(); }
         uint16_t lastCloseCode() const { return mCloseCode; }
@@ -143,6 +151,13 @@ namespace MWMP
         uint16_t mCloseCode = 0;
         std::string mCloseReason;
         Stats mStats;
+        struct PongArrival
+        {
+            double mArrivalMs;
+            double mWaitMs;
+        };
+        std::deque<PongArrival> mPongArrivals; // OT3-764, capped (a few pongs at most)
+        double mLastPumpMs = 0; // steady-clock ms at the start of the last inbound pump
     };
 }
 

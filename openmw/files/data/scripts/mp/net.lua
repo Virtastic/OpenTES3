@@ -831,8 +831,42 @@ dispatch.Ack = function(msg)
     outbox.ack(msg.seq)
 end
 
+-- OT3-764: THE ROUND TRIP ENDS WHEN THE PONG ARRIVES, NOT WHEN A FRAME GETS TO IT. This handler
+-- runs on the frame after the pong landed, so timing it here added a frame or two (40-105 ms on
+-- a loaded machine, seconds in a hitch) to every sample. The engine stamps each SessionPong in
+-- the socket's own message callback (mp.takePongArrival, the core.getRealTime clock) with
+-- waitMs, the most that callback can have been held behind a busy main thread. A sample whose
+-- wait is over PONG_LONG_WAIT_MS (a long frame, a hidden tab with no frames) says more about the
+-- frame than the link and is dropped -- unless frames are that long every time (PONG_LATE_RUN in
+-- a row), where a slightly high number beats none; a wait of PONG_HIDDEN_WAIT_MS or more (the
+-- tab was hidden, a multi-second hitch) is never used. Without the stamp (a stubbed engine) the
+-- frame gap since the last tick stands in for waitMs and the handler's own clock for arrival.
+local PONG_LONG_WAIT_MS = 50
+local PONG_HIDDEN_WAIT_MS = 1000
+local PONG_LATE_RUN = 3
+local pongLateRun = 0
 dispatch.SessionPong = function(msg)
-    net.rttMs = nowMs() - msg.clientTime
+    local arrival = mp.takePongArrival() -- taken for every pong, so the queue stays in step
+    local sentMs = tonumber(msg.clientTime)
+    if not sentMs then return end
+    local endMs, waitMs
+    if type(arrival) == 'table' and tonumber(arrival.arrivalMs) then
+        endMs, waitMs = tonumber(arrival.arrivalMs), tonumber(arrival.waitMs) or 0
+    else
+        local now = core.getRealTime()
+        endMs = now * 1000
+        waitMs = lastTickAt and math.max(0, now - lastTickAt) * 1000 or 0
+    end
+    if waitMs > PONG_LONG_WAIT_MS then
+        pongLateRun = pongLateRun + 1
+        if waitMs >= PONG_HIDDEN_WAIT_MS or pongLateRun < PONG_LATE_RUN then
+            net.pongsDropped = (net.pongsDropped or 0) + 1
+            return
+        end
+    else
+        pongLateRun = 0
+    end
+    net.rttMs = math.max(0, math.floor(endMs - sentMs + 0.5))
     net.rttSeq = (net.rttSeq or 0) + 1 -- OT3-652: a new sample for the indicator's median
     mp.set('rttMs', tostring(net.rttMs))
 end

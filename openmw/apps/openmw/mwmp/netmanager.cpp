@@ -151,6 +151,23 @@ namespace MWMP
             appendLE<uint16_t>(frame, static_cast<uint16_t>(stamp & 0xffff));
         }
 
+        // OT3-764: the same clock (and unit base) as core.getRealTime() * 1000.
+        double steadyNowMs()
+        {
+            return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch())
+                .count();
+        }
+
+        // A session JSON frame that is a SessionPong (a short object, "t" first or not).
+        bool isSessionPong(const uint8_t* data, size_t size)
+        {
+            static constexpr std::string_view sTag = "\"SessionPong\"";
+            if (size > 512)
+                return false;
+            const std::string_view text(reinterpret_cast<const char*>(data), size);
+            return text.find(sTag) != std::string_view::npos;
+        }
+
         // The sample time for a pose built this frame: a monotonic ms clock, mod 65536 on the wire.
         int32_t poseStampNow()
         {
@@ -192,6 +209,7 @@ namespace MWMP
         // The server's broadcast counter restarts with the world process; a stale-drop
         // watermark carried across a reconnect refused every pose as old for hours.
         mLastMoveSeqIn = 0;
+        mPongArrivals.clear(); // OT3-764: an old socket's pongs time nothing on this one
         mCloseCode = 0;
         mCloseReason.clear();
         return true;
@@ -385,6 +403,14 @@ namespace MWMP
 
     void NetManager::onMessage(const uint8_t* data, size_t size, bool isText)
     {
+        if (isText && isSessionPong(data, size))
+        {
+            // OT3-764: stamp the round trip's end here, not on the Lua frame that handles it.
+            const double now = steadyNowMs();
+            if (mPongArrivals.size() >= 8)
+                mPongArrivals.pop_front();
+            mPongArrivals.push_back({ now, mLastPumpMs > 0 ? std::max(0.0, now - mLastPumpMs) : 0.0 });
+        }
         if (mInboundBytes + size > sInboundCap)
         {
             // Over the cap (a throttled background tab that stopped pumping): shed only the
@@ -426,6 +452,7 @@ namespace MWMP
         // reproducing the emscripten contract that callbacks never interleave with a
         // frame. No-op in the browser.
         mSocket.poll();
+        mLastPumpMs = steadyNowMs(); // OT3-764: a callback after this waited at most (now - this)
 
         if (mOpenPending)
         {
@@ -658,6 +685,16 @@ namespace MWMP
             mClosePending = false;
             events.addGlobalEvent({ "MP_TransportClose", {} });
         }
+    }
+
+    bool NetManager::takePongArrival(double& arrivalMs, double& waitMs)
+    {
+        if (mPongArrivals.empty())
+            return false;
+        arrivalMs = mPongArrivals.front().mArrivalMs;
+        waitMs = mPongArrivals.front().mWaitMs;
+        mPongArrivals.pop_front();
+        return true;
     }
 
     void NetManager::flushOutbound()
