@@ -2295,6 +2295,10 @@ local script = {
             -- tracker does not claim the resurrect's refill as a heal (identity.notePeerBars).
             local hp = data and data.standUp and tonumber(data.hp)
             if hp then identity.notePeerBars(hp) end
+            -- OT3-175 follow-up (s631): the resurrect, the refill and the weakened half are not
+            -- heals or spends of ours; they land at the end of this frame, so the tracker skips two
+            -- measurements before it takes a new baseline (identity.rebaseBars).
+            identity.rebaseBars(2)
             mp.resurrect()
             if hp then types.Actor.stats.dynamic.health(self).current = hp end
             -- OT3-294: a hold revive stands us up tired (fatigueFraction of base) and protected.

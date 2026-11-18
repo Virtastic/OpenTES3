@@ -360,8 +360,17 @@ end
 -- OT3-532: a stand-up this engine did on the peer's word (resurrect, then the peer's bar): the
 -- resurrect's refill to the base is not a heal of ours. The measurement restarts from whatever
 -- the bar reads next (prev forgotten, nothing banked) instead of counting the refill.
-function identity.rebaseBars()
-    for _, t in pairs(tracked) do t.prev = nil end
+-- OT3-175 follow-up (s631): `skip` = measurements to pass before a new baseline. A resurrect and
+-- the stat writes after it are delayed actions applied at the end of the frame
+-- (luabindings.cpp mp.resurrect, localscripts cacheStat), so a measurement in the same frame
+-- re-read the corpse's 0 as the baseline and the next one banked the respawn's refill (0 -> 17)
+-- as a +17 heal (d), which the server added to the body's half (34 of 35). A respawn also
+-- forgets any gain banked before the death: it belonged to a body that is gone.
+function identity.rebaseBars(skip)
+    for _, t in pairs(tracked) do
+        t.prev = nil
+        if skip then t.skip = skip; t.skipUntil = core.getRealTime() + 0.3; t.delta = 0 end -- two reads AND past this frame
+    end
 end
 -- A gain this engine PRODUCED and reported itself (mp.restHours returns what the rest
 -- healed): banked into the next claim without a read, because the read is what the peer
@@ -385,6 +394,10 @@ trackLocalChange = function()
             local s = Actor.stats.dynamic[t.stat](self)
             return s.current, s.modifier or 0
         end)
+        if t.skip and (t.skip > 0 or core.getRealTime() < (t.skipUntil or 0)) then -- OT3-175: the resurrect's frame(s)
+            t.skip = math.max(0, t.skip - 1); ok = false; t.prev = nil
+            if t.skip == 0 and core.getRealTime() >= (t.skipUntil or 0) then t.skip = nil end
+        end
         if ok and cur and t.prev and (resting or not t.restOnly) then
             local d = (cur - t.prev) - (mod - (t.prevMod or mod))
             if t.restoreId and t.at then

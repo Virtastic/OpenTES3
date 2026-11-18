@@ -603,6 +603,33 @@ test('a heal claimed onto a dead avatar neither lifts the doc nor blocks the res
   await a.waitEvent('PlayerResurrect', () => true, 3000);
 });
 
+// OT3-175 follow-up (s631): right after a respawn the client's tracker measured the refill
+// (the corpse's 0 -> the respawn's half) as a heal and claimed it; raise() added it to the body's
+// half (17 + 17 = 34). Inside the grace a claim's gain is not taken; after it, a heal is.
+test("a respawn's own refill claimed as a gain does not reach the avatar; a heal after the grace does", async (t) => {
+  const { peer, a } = await world(t);
+  let seq = 0;
+  const timer = setInterval(() => a.sendInput({ move: 1 }, ++seq), 100);
+  t.after(() => clearInterval(timer));
+  let body = { hp: { c: 0, b: 35 }, mp: { c: 50, b: 50 }, ft: { c: 80, b: 100 } };
+  const reporter = setInterval(() => peer.sendEvent('AvatarStatsBatch', { entries: [{ id: a.playerId, ...body }] }), 100);
+  t.after(() => clearInterval(reporter));
+  await a.waitEvent('SelfStats', (v) => (v as { hp?: { c?: number } })?.hp?.c === 0);
+  a.sendEvent('PlayerDeath', {});
+  await a.waitEvent('PlayerResurrect', () => true, 3000);
+  body = { hp: { c: 17, b: 35 }, mp: { c: 25, b: 50 }, ft: { c: 50, b: 100 } }; // the weakened half, on the body
+  await a.waitEvent('SelfStats', (v) => (v as { hp?: { c?: number } })?.hp?.c === 17, 3000);
+  peer.inbox.events.length = 0;
+  a.sendEvent('PlayerStatsDynamic', { hp: { c: 34, b: 35, d: 17 }, mp: { c: 0, b: 50, d: -25 } }); // the refill as a gain; the half as a spend
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(peer.inbox.events.filter((e) => e.name === 'AvatarRestore').length, 0,
+    "the respawn's refill (or its halved magicka) was claimed onto the avatar");
+  await new Promise((r) => setTimeout(r, 2_000)); // past the grace
+  a.sendEvent('PlayerStatsDynamic', { hp: { c: 22, b: 35, d: 5 } }); // a real potion
+  const heal = await peer.waitEvent('AvatarRestore', (v) => (v as { hp?: { g?: number } })?.hp?.g === 5, 3000);
+  assert.ok(heal, 'a heal after the grace still reaches the avatar');
+});
+
 // A REST THAT WAS REFUSED HEALED NOBODY. A guest's wait dialog restores their local body for
 // the hours it asked for; the server refuses the hours (timeSkip=owner) and the clock never
 // moves -- but the raise that followed was claimed like a potion: a full heal in zero world

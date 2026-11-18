@@ -494,7 +494,21 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
     // that predates `d`. Same trust boundary: gains only for hp/ft, capped at the base, and
     // the restore budget below still bounds the rate.
     const gainOf = (k: 'hp' | 'mp' | 'ft'): number | undefined => finite(tbl(body.get(k))?.get('d'));
+    // OT3-175 follow-up (s631 on d28601ee, both tries): THE RESPAWN'S BARS ARE THE SERVER'S. A
+    // weakened respawn put the body at 17/35 (AvatarResurrect), and 0.45 s later it read 34: the
+    // client's per-frame tracker still held the corpse's 0, measured the respawn's own refill as a
+    // +17 heal and claimed it (`d`), and raise() added it to the half and sent AvatarRestore g=+17.
+    // (A first death hid it: 35 + 35 is capped at the base.) For RESPAWN_CLAIM_GRACE_MS after a
+    // respawn a claim's gains and spends are not taken -- the bars travel on AvatarResurrect,
+    // never as a client heal; a base change still lands.
+    const respawnGrace = player.respawnAt !== undefined && Date.now() - player.respawnAt < RESPAWN_CLAIM_GRACE_MS;
+    const baseOnly = (k: 'hp' | 'mp' | 'ft', v: DynamicStatDoc) => {
+      const have = cur?.[k]; if (have === undefined) return undefined;
+      const b = newBase(k, v) ?? have.b;
+      return b !== have.b ? { c: Math.min(have.c, b), b } : undefined;
+    };
     const raise = (k: 'hp' | 'mp' | 'ft', v: DynamicStatDoc) => {
+      if (respawnGrace) return baseOnly(k, v);
       // `have.b` (or a plausibly stepped new base), NEVER `v.b` outright: `v` is the client's
       // own untrusted body, so capping against its claimed base let a modified client assert
       // `{c: 99999, b: 99999}` and be stored at ten times its real maximum -- then forwarded
@@ -533,6 +547,7 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
     // change as `d` lands on top of that (avatarstats.test.ts). Only a client too old to send
     // `d` re-raises it with an absolute `c`.
     const spend = (v: DynamicStatDoc) => {
+      if (respawnGrace) return baseOnly('mp', v); // the halved magicka is no cast
       const have = cur?.mp; if (have === undefined) return undefined;
       const b = newBase('mp', v) ?? have.b;
       const d = gainOf('mp'); // the net local change: a cast's cost and a restore alike
@@ -1848,6 +1863,7 @@ const HARNESS_DRIVING_MS = 60_000;
 const drivingWindowMs = (ctx: StateCtx): number => (ctx.harness ? HARNESS_DRIVING_MS : INPUT_DRIVING_MS);
 const REST_REFUSED_MS = 4_000; // the raise claim behind a refused rest lands within the 2 s diff + a slow box
 const RESURRECT_GRACE_MS = 6_000;
+const RESPAWN_CLAIM_GRACE_MS = 2_000; // OT3-175: a claim's gains right after a respawn are its refill
 // Restoration budget: how much a client may heal ITSELF per window while the peer owns its
 // bars. Generous for real play -- a Restore Health potion is ~20-100, resting is a full bar --
 // and useless as a cheat, which needs sustained restoration at the incoming damage rate.

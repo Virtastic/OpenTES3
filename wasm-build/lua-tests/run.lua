@@ -638,6 +638,34 @@ said = 0
 for _, b in ipairs(dynEvents(env.calls)) do if b.hp and b.hp.b == 160 then said = said + 1 end end
 check('a base claim the avatar took is not said again', said == 0, 'said=' .. said)
 
+-- OT3-175 follow-up (s631): a weakened respawn's refill (the corpse's 0 -> 17) was banked as a
+-- +17 heal and claimed (d); the body ended at 34 of 35. After MP_DoResurrect's rebase the refill
+-- and the halved magicka are no gain and no spend.
+fresh()
+env = stubs.install({})
+identity = require('scripts.mp.identity')
+identity.markBaselineReady()
+env.dyn.health.base = 35; env.dyn.health.current = 0
+env.dyn.magicka.base = 50; env.dyn.magicka.current = 50
+identity.notePeerBars(0, 50, 100)
+identity.tick(0)
+env.calls.events = {}
+identity.rebaseBars(2) -- MP_DoResurrect
+identity.tick(0.3) -- the resurrect's own frame: the delayed writes have not landed
+env.dyn.health.current = 17; env.dyn.magicka.current = 25 -- landed at the end of the frame (weakened half)
+env.advance(0.4)
+for i = 1, 6 do env.advance(0.3); identity.tick(0.3 + i * 0.3) end
+local claimedGain = false
+for _, b in ipairs(dynEvents(env.calls)) do
+  if (b.hp and (b.hp.d or 0) > 0.5) or (b.mp and (b.mp.d or 0) < -0.5) then claimedGain = true end
+end
+check("a respawn's refill and its halved magicka are neither a heal nor a spend (s631: 17 + 17 = 34)", not claimedGain)
+env.dyn.health.current = 22 -- a potion after it
+for i = 1, 3 do env.advance(0.3); identity.tick(3 + i * 0.3) end
+local healed = false
+for _, b in ipairs(dynEvents(env.calls)) do if b.hp and b.hp.d == 5 then healed = true end end
+check('...while a heal after it is still claimed', healed)
+
 -- ==================================================== social.lua: refusal text for the player
 -- SocialResult carries a WIRE CODE. It was rendered straight into the UI, so a refused op
 -- said things like "InviteSend: blocked" and a successful one said "InviteSend: ok".
@@ -11515,7 +11543,7 @@ do
   check('wired: standUpTick runs every frame and rebases the bar tracker',
     pl:find("step('standUpTick', standUpTick)", 1, true) ~= nil and pl:find('identity.rebaseBars()', 1, true) ~= nil)
   local id = io.open('./openmw/files/data/scripts/mp/identity.lua'):read('*a')
-  check('identity.rebaseBars forgets prev and banks nothing', id:find('function identity.rebaseBars()\n    for _, t in pairs(tracked) do t.prev = nil end\nend', 1, true) ~= nil)
+  check('identity.rebaseBars forgets prev and banks nothing', id:find('function identity.rebaseBars(skip)\n    for _, t in pairs(tracked) do\n        t.prev = nil', 1, true) ~= nil)
   package.loaded['scripts.mp.downed'] = nil
 end
 
