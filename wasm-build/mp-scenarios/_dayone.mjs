@@ -46,6 +46,11 @@ export const tallyOf = async (c, rec) => {
 export const tallyExpr = (rec, n) => `(function(){var m=String(window.omw.state.killCountOf||"").match(/^(.*)=(\\d+)$/);`
   + `return !!m&&m[1].toLowerCase()===${JSON.stringify(rec.toLowerCase())}&&Number(m[2])===${Number(n)};})()`;
 
+/** The tally has reached at least n (a blow can kill the next one before killCountOf, refreshed
+ *  every 0.5 s, ever shows n; s486 on a8e57a07). */
+export const tallyAtLeastExpr = (rec, n) => `(function(){var m=String(window.omw.state.killCountOf||"").match(/^(.*)=(\\d+)$/);`
+  + `return !!m&&m[1].toLowerCase()===${JSON.stringify(rec.toLowerCase())}&&Number(m[2])>=${Number(n)};})()`;
+
 /** A bigger health pool by one legal base step (+60), filled (s118, s149): a level-1 character
  *  does not outlast a cave. */
 export async function raisePool(c, by = 60) {

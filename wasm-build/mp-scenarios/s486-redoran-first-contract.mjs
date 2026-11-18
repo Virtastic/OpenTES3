@@ -30,7 +30,7 @@
 import assert from 'node:assert/strict';
 import { hitUntil, rowOf, scriptClassesEnv } from './_phase.mjs';
 import { STEP, countOf, toughen } from './_journey.mjs';
-import { tallyExpr } from './_dayone.mjs';
+import { tallyAtLeastExpr, tallyOf } from './_dayone.mjs';
 import { stageExpr } from './_dialogue.mjs';
 import { converse, run as contract, scriptMove } from './_contract.mjs';
 
@@ -70,13 +70,20 @@ async function nest(ctx, c, h) {
   await converse(ctx, c, DRULENE, [{ topic: 'hostile mudcrabs', expectInfo: '12139205032757013447' }]);
   await c.waitFor(stageExpr(QUEST, 30), STEP, `${c.name}: ${QUEST} 30`);
   for (const [i, p] of CRABS.entries()) {
+    // hitn: strikes the nearest live mudcrab with no reach limit, so the blow after crab 1 dies can
+    // kill crab 2 before the tally (refreshed every 0.5 s) shows 1: wait for AT LEAST i+1, and skip
+    // a crab that is already counted (a8e57a07, diag/s486.md).
+    if (await tallyOf(c, CRAB) >= i + 1) { ctx.log(`${c.name}: mudcrab ${i + 1} already counted (tally ${await tallyOf(c, CRAB)})`); continue; }
     await c.cmd(`snapto:${p.x + 150},${p.y},${p.z + 50}`);
     await c.waitFor('String(window.omw.state.cell||"") === "-8,4"', 60_000, `${c.name} beside mudcrab ${i + 1} in -8,4`);
     await ctx.sleep(3_000);
-    const n = await hitUntil(ctx, c, CRAB, tallyExpr(CRAB, i + 1), { dmg: 40, budgetMs: 120_000 });
+    const n = await hitUntil(ctx, c, CRAB, tallyAtLeastExpr(CRAB, i + 1), { dmg: 40, budgetMs: 120_000 });
+    ctx.log(`${c.name}: tally after mudcrab ${i + 1}: ${await tallyOf(c, CRAB)}`);
     assert.ok(n >= 0, `${c.name}: mudcrab ${i + 1} of the nest never counted on ${c.name}'s kill tally (killCountOf "${await c.eval('String(window.omw.state.killCountOf||"")')}"; `
       + `probe ${JSON.stringify(await rowOf(c, CRAB))}: none standing = still the other player's dead body, see OT3-511)`);
   }
+  await c.waitFor(`(function(){var m=String(window.omw.state.killCountOf||"").match(/=(\\d+)$/);return !!m;})()`, 10_000, `${c.name}: a kill tally is shown`);
+  assert.equal(await tallyOf(c, CRAB), CRABS.length, `${c.name}: the nest tally is ${await tallyOf(c, CRAB)}, want exactly ${CRABS.length}`);
   if (h?.who === 'a') nestClearedAtH = await gameHours(c);
   const leaves = await countOf(c, 'ingred_hackle-lo_leaf_01');
   await scriptMove(ctx, c, CRAB, 'Player->Position -51800 51150 1500 0', /^-7,6$/, 'back beside Drulene Falen');
