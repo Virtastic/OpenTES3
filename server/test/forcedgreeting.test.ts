@@ -152,3 +152,23 @@ test('on the wire: the peer\'s ActorFought reaches the clients in the room, and 
   assert.deepEqual((await late.waitEvent('ForcedGreeting')).value, { ref: DANDRAS, cellKey: '0,0', mine: false });
   assert.equal(peer.inbox.events.filter((e) => e.name === 'ForcedGreeting').length, 0);
 });
+
+// OT3-715 (s718 on a8e57a07): A's Almalexia is an `enabled`-fact ref in A's phase (no fork, so the
+// peer's report names no vphase); B's world does not hold her. B was told {mine:false} 77 ms after
+// A's first blow and B's own Sotha_Alma was held as a bystander's for 6 h. A viewer whose world
+// does not hold the actor is no bystander: neither the live send nor the replay reaches them. A
+// shared copy (present for everyone) is unchanged.
+test('OT3-715: a viewer whose world does not hold the fought actor is not told; a shared copy still is', () => {
+  const ALMA = { __refnum: { index: 14405, contentFile: 2 } };
+  const { q, peerP, a, b } = rig();
+  (q as unknown as { ctx: Record<string, unknown> }).ctx.refPresentFor = (p: Player, _ck: string, refKey: string) =>
+    !(refKey === 'c:14405:2' && p.id === 2); // A's enabled-fact copy: absent from B's world
+  q.handleEvent(peerP, 'ActorFought', ev({ ref: ALMA, cellKey: '0,0', by: 1 }));
+  assert.deepEqual(sentOf(a, 'ForcedGreeting'), [{ ref: ALMA, cellKey: '0,0', mine: true }], 'the fighter is told');
+  assert.deepEqual(sentOf(b, 'ForcedGreeting'), [], 'B, whose world does not hold her, is not held as a bystander');
+  q.replayForcedGreetings(b, '0,0');
+  assert.deepEqual(sentOf(b, 'ForcedGreeting'), [], 'nor on arrival');
+  // Dandras, a shared copy, stands in B's world: B is still a bystander of A's fight.
+  q.handleEvent(peerP, 'ActorFought', ev({ ref: DANDRAS, cellKey: '0,0', by: 1 }));
+  assert.deepEqual(sentOf(b, 'ForcedGreeting'), [{ ref: DANDRAS, cellKey: '0,0', mine: false }]);
+});

@@ -240,6 +240,8 @@ export interface QuestCtx {
   /** OT3-451 (#13, the OT3-440 census): the scanner's class of a script id (content-table
    *  censusClassOf), whatever [sharing] scriptClasses says; undefined = not in the table. */
   scriptCensusClass?(id: string): string | undefined;
+  /** OT3-715 (s718): is the ref in the phase `p` sees the cell in (worldstate.refPresentFor)? */
+  refPresentFor?(p: Player, cellKey: string, refKey: string): boolean;
   /** OT3-350: with the class table off, the table only the sim peer gets (peerOnlyScriptClasses). */
   peerScriptClasses?(): ScriptClassLists | undefined;
   /** OT3-153: with the class table off, the client-class ids a human's client keeps filed outside
@@ -651,8 +653,20 @@ export class Quests {
     for (const p of this.ctx.roster.inWorld()) {
       if (p.system === true || !cellsVisible(p.cellKey, cellKey)) continue;
       if ((this.ctx.variantRoute?.(p, cellKey, ref.key) ?? undefined) !== row.vphase) continue;
+      if (!this.seesFight(p, row)) continue;
       this.sendForcedGreeting(p, row);
     }
+  }
+
+  /** OT3-715 (s718 on a8e57a07): is `p` a viewer of this fight? A's Almalexia is an `enabled`-fact
+   *  ref in A's phase (fork.ts refuses to fork it), so the peer's report names no vphase, and B,
+   *  whose world does not hold her, was told {mine:false}: B's own Sotha_Alma was held as a
+   *  bystander's for 6 h. Not a viewer: a player whose world (phase) does not hold the actor (the
+   *  peer tags it to the fighter's phase only). A shared copy (Dandras) stands for everyone, so
+   *  its bystanders are still told: unchanged. A fork's variant is matched by vphase above. */
+  private seesFight(p: Player, row: { cellKey: string; ref: ObjRef; vphase?: string; owners: Map<string, number> }): boolean {
+    if (row.vphase !== undefined || GreetOwners.mine(row, p.charId)) return true;
+    return this.ctx.refPresentFor?.(p, row.cellKey, row.ref.key) !== false;
   }
 
   /** OT3-715: a player now sees `cellKey` (its cell state was just sent): the fought actors there. */
@@ -660,6 +674,7 @@ export class Quests {
     if (player.system === true) return;
     for (const row of this.greetOwners.rowsIn(cellKey, now)) {
       if ((this.ctx.variantRoute?.(player, cellKey, row.ref.key) ?? undefined) !== row.vphase) continue;
+      if (!this.seesFight(player, row)) continue; // OT3-715 (s718)
       this.sendForcedGreeting(player, row);
     }
   }

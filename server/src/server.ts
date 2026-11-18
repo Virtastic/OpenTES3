@@ -1467,6 +1467,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     scriptClasses: () => (config.sharing.scriptClasses ? contentTable.scriptClasses : undefined), // OT3-282
     peerScriptClasses: () => peerScriptClasses(), // OT3-350
     scriptCensusClass: (id) => contentTable.censusClassOf(id), // OT3-451 (#13)
+    refPresentFor: (p, cellKey, refKey) => world.refPresentFor(p, cellKey, refKey), // OT3-715 (s718)
     ownLocalScripts: () => ownLocalScripts(), // OT3-153
     // OT3-284: peerWorldSeedOnly applies the full split with the class table off too.
     factionRanks: (id) => contentTable.factionRanks(id), // OT3-278
