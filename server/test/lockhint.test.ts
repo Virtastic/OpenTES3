@@ -39,7 +39,9 @@ test('lock hint: announced, says what to do, and Esc is left to the engine', opt
   // The world key handler acts on Esc only for a page overlay, and returns otherwise.
   const m = /if \(e\.key === 'Escape'\)\{\n([\s\S]*?)\n\s*return;\n\s*\}/.exec(html);
   assert.ok(m, 'Esc branch found');
-  for (const line of m[1]!.split('\n')) assert.match(line, /tourEl|keysEl|chatOpen|socialOpen/, 'only for a page overlay: ' + line.trim());
+  // OT3-775: the overlay is picked by omwEscTop (the one opened last); each branch names one.
+  for (const line of m[1]!.split('\n')) assert.match(line, /tourEl|keysEl|chatOpen|socialOpen|escTop === '(tour|keys|chat|social)'/, 'only for a page overlay: ' + line.trim());
+  assert.match(html, /function omwEscTop\(stack, open\)\{[\s\S]*?return null;\n\s*\}/, 'no overlay open: Esc is not handled');
 });
 
 // OT3-594: the OT3-326 Escape forwarder pressed Escape for every lock the ENGINE gave back (SDL

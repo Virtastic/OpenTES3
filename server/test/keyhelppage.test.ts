@@ -102,7 +102,9 @@ test('the Controls window: a named modal dialog, reachable from Social, closed b
   assert.match(html, /skBtn\.addEventListener\('click', openKeys\);/);
   assert.match(html, /var ids = \['omw-ask', 'omw-keys', 'omw-tour', 'omw-social'\];/, 'Tab is trapped in it');
   assert.match(html, /var OVERLAYS = '[^']*#omw-keys';/, 'clicks in it never reach the game');
-  assert.match(html, /else if \(keysEl\.classList\.contains\('show'\)\)\{ e\.preventDefault\(\); e\.stopPropagation\(\); closeKeys\(\); \}/);
+  // OT3-775: Escape closes the overlay opened last (omwEscTop over escStack), the keys window among them.
+  assert.match(html, /keys: keysEl\.classList\.contains\('show'\),/);
+  assert.match(html, /else if \(escTop === 'keys'\)\{ e\.preventDefault\(\); e\.stopPropagation\(\); closeKeys\(\); \}/);
   assert.match(html, /closeKeys\(\); tourShown\.unlocked = false; openTour\('unlocked'\);/, 'Show the tour again');
   assert.match(html, /keyHintUsed = omwKeyHintReset\(keyStore\(\)\); keyHintLast = null;/, 'and the reminder comes back');
   assert.match(html, /if \(ready\) keyHintMark\(act\);/, 'a key the page routes counts as used');
