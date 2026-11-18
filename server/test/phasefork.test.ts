@@ -13,6 +13,7 @@ import { join as pathJoin } from 'node:path';
 import { overlayOf, peerKeyOf, phaseKeyOf, factDelta, applyViewerFacts, validFact, type CellFacts, type Fact } from '../src/phase/facts';
 import { PhaseForks, defaultForkSharers, FORK_REFUSED_TEXT, FORK_ENDED_TEXT, FORK_ENDED_WOUNDED_TEXT, FORK_FELL_TEXT, WOUND_KEEP_MS, type ForkDeps, type ForkPlayer } from '../src/phase/fork';
 import { PhaseBudget } from '../src/phase/budget';
+import { BASE_PHASE } from '../src/phase/peertags';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
 
@@ -768,6 +769,36 @@ test('OT3-783 wired: with no per-character credit rule every witness of a storie
   await settle(300);
   assert.ok(server.phases.wantedKeyOf(a.charId, CELL), 'A holds it');
   assert.ok(server.phases.wantedKeyOf(b.charId, CELL), 'and so does B: every witness is credited');
+});
+
+// OT3-785 (s712 try 2): questloot.ts says a shared corpse is looted from each character's own view
+// while it lies there, and their view shows it (the base's death stays in `deaths`), but the
+// credited killer's own `dead` fact made the ref absent from their phase: the open and the take were
+// refused absent_in_phase. The killer may loot the shared corpse while the base's death row stands.
+test('OT3-785 wired: the credited killer opens and loots the shared corpse of a storied death', async (t) => {
+  const { server, peer, epoch, join, lastPeerState } = await world(t, tmpDataDir(), 'simpeer-world', { [CELL]: { 'c:63:0': { id: 'quest_bandit' } } });
+  const a = await join('Avis');
+  const b = await join('Brannoc'); // in the base phase beside A: the peer runs both phases, so the ref is tagged
+  server.world.tallyCredit = (p) => p.id === a.id;
+  peer.sendEvent('ActorDeath', { ref: R(63), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'quest_bandit', killerPlayerId: a.id, hitters: [a.id] });
+  await a.c.waitUntil(() => evs(a.c, 'ActorDeath').length >= 1, 'A sees the death');
+  await settle(500);
+  assert.ok(server.phases.wantedKeyOf(a.charId, CELL), 'A holds dead:quest_bandit');
+  assert.equal(server.phases.wantedKeyOf(b.charId, CELL), undefined, 'B, in the base, holds no fact');
+  const st = await lastPeerState(() => peer.sendEvent('ResyncRequest', { cellKey: CELL })); // the peer is sent both phases
+  assert.deepEqual((st['phaseRefs'] as Record<string, string[]> | undefined)?.['c:63:1'], [BASE_PHASE], 'the corpse is tagged with the base only');
+  assert.equal(server.world.refPresentFor(server.roster.get(a.id)!, CELL, 'c:63:1'), false, 'so it is absent from A\'s phase (the case this test is about)');
+  const ITEM = 'iron dagger';
+  a.c.sendEvent('ContainerOpen', { ref: R(63), cellKey: CELL, contents: [{ id: ITEM, n: 1 }] });
+  const ask = await peer.waitEvent('ContainerSeedAsk', undefined, 3_000).catch(() => null);
+  if (ask) peer.sendEvent('ContainerOpen', { ref: R(63), cellKey: CELL, contents: [{ id: ITEM, n: 1 }] });
+  await a.c.waitUntil(() => evs(a.c, 'ContainerState').some((v) => (v['items'] as { id: string }[] | undefined)?.some((i) => i.id === ITEM)),
+    'A is sent the corpse\'s contents (not refused absent_in_phase)');
+  a.c.sendEvent('ContainerOpRequest', { ref: R(63), cellKey: CELL, opId: 7, op: 'take', itemId: ITEM, n: 1 });
+  await a.c.waitUntil(() => evs(a.c, 'ContainerOpResult').some((v) => v['opId'] === 7), 'the take is answered');
+  const r = evs(a.c, 'ContainerOpResult').find((v) => v['opId'] === 7)!;
+  assert.equal(r['reason'], undefined, `the killer's take of the shared corpse was refused: ${String(r['reason'])}`);
+  assert.equal(r['ok'], true);
 });
 
 // OT3-511 (s486): HR_MudcrabNest's crabs are no script's ref (not in phase-refs.json), but the hand-in

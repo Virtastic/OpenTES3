@@ -60,12 +60,15 @@ async function band(ctx, c, f) {
     const n = (await killUntil(ctx, c, LICH.rec, { dmg: 60, budgetMs: 180_000 })).n /* OT3-756: seen alive then gone counts (the private corpse is hidden fast) */;
     assert.ok(n >= 0, `Barilzar never died from ${c.name}'s blows (bars ${JSON.stringify(await barsOf(c))})`);
   } else f.add(`Barilzar is not standing for ${c.name} (${await c.eval(`JSON.stringify(JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(LICH.rec)}]||null)`)}): another character's kill took him`);
-  // THE BAND REACHES THE PACK ONE WAY OR THE OTHER. Barilzar is a story actor: A's fight with him
-  // is A's fork (OT3-358), and a fork's corpse is not in A's phase, so a take from it is refused
-  // (sweep of 468af73c: "phase.refused ContainerOpRequest ... absent_in_phase", the local move
-  // undone); the server pays a private kill's quest items straight to the pack instead (OT3-337,
-  // OT3-758: questCarriers lists mazed_band on lich_barilzar). The loot: hook is still tried (a
-  // shared corpse is looted from the body); what the beat needs is exactly one band in the pack.
+  // THE BAND REACHES THE PACK ONE WAY OR THE OTHER. Barilzar dies in the SHARED world (sweeps of
+  // 468af73c and d28601ee: the blows land on the peer's base copy, world.kill by simpeer-world, no
+  // fork), a storied death: the credited killer holds `dead` at once (fork.ts sharedDeath), and
+  // with another phase in the crypt that put the corpse out of A's phase, so the take was refused
+  // absent_in_phase and the local move undone. OT3-785: the credited killer loots the shared
+  // corpse while it lies there, so the loot: hook's take lands (questCarriers keeps mazed_band on
+  // the unique's corpse) and the grace payment (questCorpseLootSeconds) then finds it taken. A
+  // private kill (a fork) is paid straight to the pack instead (OT3-337, OT3-758). What the beat
+  // needs is exactly one band in the pack.
   if (await countOf(c, BAND) === 0) {
     await c.eval('window.omw.state.lootTest = ""; 1');
     await c.cmd(`loot:${LICH.rec}:${BAND}`);

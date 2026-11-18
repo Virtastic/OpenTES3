@@ -1586,6 +1586,19 @@ export class WorldState {
     log('warn', 'phase.refused', { from: p.name, name, refKey, reason: 'ghost' });
   }
 
+  /** OT3-785: THE KILLER LOOTS THE SHARED CORPSE WHILE IT LIES THERE. A storied shared death is a
+   *  `dead` fact for its credited witnesses (fork.ts sharedDeath), which makes the ref absent from
+   *  their phase, yet their view shows the base's corpse (facts.ts applyViewerFacts keeps a ref
+   *  that is dead in the base in `deaths`) and questloot.ts says that corpse is looted from each
+   *  character's own view until the grace pays what is still owed. Their open and take of it were
+   *  refused absent_in_phase (s712: A's take of Dandras' contract). True while the base still
+   *  has the death row and the character's fact is `dead`; once the row resets the fact hides
+   *  the body and this is false again. */
+  sharedCorpseOf(p: Player, doc: CellDoc, cellKey: string, refKey: string): boolean {
+    if (p.system === true || doc.actorDeaths?.[refKey] === undefined) return false;
+    return this.factsFor(p, cellKey)?.[refKey]?.t === 'dead';
+  }
+
   /** A request on a ref absent from the requester's phase: refused, logged and counted. True =
    *  refused (the caller answers with its own refusal shape). */
   phaseRefused(p: Player, name: string, cellKey: string, refKey: string): boolean {
@@ -4648,7 +4661,7 @@ export class WorldState {
         log('info', 'world.unique_no_drop', { refId: asked?.recordId ?? null, cellKey, phase: vphase });
       }
     }
-    if (this.phaseRefused(player, 'ContainerOpen', cellKey, ref.key)) return; // OT3-267: no state for a ref not in their phase
+    if (!this.sharedCorpseOf(player, doc, cellKey, ref.key) && this.phaseRefused(player, 'ContainerOpen', cellKey, ref.key)) return; // OT3-267: no state for a ref not in their phase; OT3-785: but the shared corpse they killed
     this.engageGhost(player, 'loot', cellKey, ref.key, { pulse: true, linger: LOOT_LINGER_MS }); // OT3-274
     // OT3-272: locked in their world (their quest's lock, or a content lock only someone else's
     // quest opened): no contents for them. A hand unlock clears / overrides both first.
@@ -5119,7 +5132,7 @@ export class WorldState {
     const { doc, ref, cellKey } = got;
     if (this.parkOnSeed(player, body, cellKey, ref.key)) return; // its first seed is on its way
     const opId = finite(body.get('opId'));
-    if (opId !== undefined && this.phaseRefused(player, 'ContainerOpRequest', cellKey, ref.key)) { // OT3-267
+    if (opId !== undefined && !this.sharedCorpseOf(player, doc, cellKey, ref.key) && this.phaseRefused(player, 'ContainerOpRequest', cellKey, ref.key)) { // OT3-267; OT3-785
       player.peer.sendEvent('ContainerOpResult', { opId, ok: false, reason: PHASE_REFUSED, stateSeq: doc.containers[ref.key]?.stateSeq ?? 0 });
       return;
     }

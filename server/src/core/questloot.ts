@@ -2,7 +2,9 @@
 // questItems, derived from the data) carried by an actor (questCarriers: Sunder on Dagoth Vemyn,
 // the Morag Tong writ items) is every credited character's. A private fight's corpse cannot be
 // looted (the variant is gone, the original stands for others), so its members are owed the item
-// at once; a shared corpse is looted from each character's own view while it lies there, and
+// at once; a shared corpse is looted from each character's own view while it lies there (the
+// credited killer too, though their `dead` fact puts the ref out of their phase: worldstate.ts
+// sharedCorpseOf, OT3-785), and
 // whoever has not taken it by the grace is owed it then (their `dead` fact hides the body once
 // the shared row resets). Once: the take and the grant both file "cell|ref|item" on the
 // character (questLoot).
