@@ -120,3 +120,10 @@ runs ahead of world.db. What is still memory only, and why that is accepted:
 | social lastSummonAt, PvP flag cooldown, helper/inspect/report rate windows | any restart | the window starts over | a player cannot cause a restart, so it is no exploit |
 | itemsource credits (observe only) | any restart | a gain straddling the restart counts as unexplained | metric noise; observe mode decides nothing |
 | trade ids | any restart | ids restart at 1 per process, so trades.db `doc.id` repeats across restarts | live trades are found by player, never by id; the ledger's rowid is unique |
+
+## OT3-130: a roll the sim peer never answers is credited from the first player (accepted 2026-11-18)
+
+Levelled lists and Random rolls run per engine, so the item ledger takes counts from the holder or the
+sim peer, never from a client. One exception remains: when the peer never answers a roll (it is down or
+does not hold the cell), the first player's own roll is credited. It is bounded to that one roll, logged,
+and rare; accepted for the beta (coordinator decision, product calls delegated by the maintainer).
