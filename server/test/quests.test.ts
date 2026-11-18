@@ -303,7 +303,9 @@ test('dialogue lock', async (t) => {
     assert.equal(b.inbox.events.filter((e) => e.name === 'ActorDisposition').length, 0, "alice's bribe is not bob's");
     // OT3-278: a taunt's RAISED Fight stays between the NPC and the taunter (no holder value is
     // known here, so any Fight is a raise); Flee still relays, without the disposition.
-    a.sendEvent('ActorDisposition', { ref: NPC_REF, cellKey: '0,0', epoch: 0, disposition: 10, ai: { fight: 90, flee: 20 } });
+    // (Fight 70: a raise that stays below hostile. A raise to hostile makes Alice's next combat claim
+    // her own fork, OT3-795, covered in worldstate.test.ts; the claims below test the relay.)
+    a.sendEvent('ActorDisposition', { ref: NPC_REF, cellKey: '0,0', epoch: 0, disposition: 10, ai: { fight: 70, flee: 20 } });
     const shared = (await b.waitEvent('ActorDisposition')).value as { disposition?: number; ai?: { fight?: number; flee?: number } };
     assert.equal(shared.ai?.fight, undefined, "alice's taunt does not turn the NPC on bob");
     assert.equal(shared.ai?.flee, 20);

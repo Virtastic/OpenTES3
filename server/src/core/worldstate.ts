@@ -81,6 +81,10 @@ const MAX_CELL_KEY = 128;
 /** OT3-267: the reason every phase-gated request is refused with (an actor or object that is not
  *  in the requester's phase of the cell). */
 export const PHASE_REFUSED = 'absent_in_phase';
+/** OT3-795: forkrule.lua HOSTILE_FIGHT: at or above this Fight an NPC is hostile by default. */
+const TALK_HOSTILE_FIGHT = 80;
+/** OT3-795: how long after a talker's Fight raise their combat claim is taken as its consequence. */
+const TALK_RAISE_MS = 15_000;
 const MAX_CONTAINER_ENTRIES = 512;
 // A human's FIRST open of a container (the roll that becomes canonical): the richest purse
 // (Creeper, Mudcrab) is 5,000-10,000. Stacks are bounded by MAX_CONTAINER_ENTRIES only
@@ -1061,6 +1065,8 @@ export class WorldState {
   }
   /** OT3-278 (dialogue F7): refKey -> the Fight/Flee/Alarm the holder last broadcast. */
   private readonly sharedAi = new Map<string, Record<string, number>>();
+  /** OT3-795: "refKey|playerId" -> when that talker's dialogue raised the NPC's Fight to hostile. */
+  private readonly talkerFightRaise = new Map<string, number>();
   /** [sharing] talkerAiRaise: 'private' (default) keeps a talker's RAISE of Fight or Alarm off
    *  the shared NPC (the taunt reaches the holder as a combat claim naming the talker only);
    *  'shared' relays it to everyone, as before OT3-278. Set by server.ts. */
@@ -2897,6 +2903,30 @@ export class WorldState {
         // A lock-less claim is rate-bounded like a position claim (#363's bucket): one crime
         // aggroes one witness; a loop aggroing every guard in town onto itself does not.
         if (crime && !this.claimWithinRate(player, name, cellKey, 'crime_claim')) return;
+        // OT3-795 (s728): A DIALOGUE THAT TURNS A PEACEFUL NPC HOSTILE IS THE SPEAKER'S OWN FIGHT. The
+        // INFO "Begone, fiend" (Morrowind.esm, to a vampire) runs ModFight 50: Arrille went from 30
+        // to 80 and the fight with A ran on the shared copy, in everyone's world, and he killed A
+        // again just past the respawn grace (OT3-788). Like a story script's SetFight (OT3-787) and
+        // a quest's StartCombat (OT3-358), the talker's claim on a content NPC that is not hostile
+        // by default, made right after that talker's dialogue raised its Fight to hostile (the
+        // ActorDisposition `ai` raise above, talkerFightRaise), asks the fork first: the copy in the
+        // speaker's own world fights them (fork.ts: licence, budget, a death as their fact) and the
+        // shared NPC never turns; when A dies the fork ends, so the shared NPC has nobody to
+        // re-acquire after the respawn grace. A crime or arrest claim, a claim with no such raise, a
+        // hostile-by-default NPC, and a fork the rules refuse (capped, their own quest's enabled
+        // copy: not_forkable) keep the old path: the holder starts the fight on the shared NPC.
+        const raisedAt = this.talkerFightRaise.get(`${ref.key}|${player.id}`);
+        if (!crime && raisedAt !== undefined && Date.now() - raisedAt <= TALK_RAISE_MS && ref.kind === 'ref'
+          && body.has(VARIANT_FIELD) === false && this.onCombatOrderFork) {
+          this.talkerFightRaise.delete(`${ref.key}|${player.id}`);
+          const fight = this.sharedAi.get(ref.key)?.fight;
+          if (fight === undefined || fight < TALK_HOSTILE_FIGHT) {
+            const home = this.refHome(player, cellKey, ref.key) ?? cellKey;
+            const forked = this.onCombatOrderFork(player, home, ref.key);
+            log('info', 'actor.talker_fight_fork', { from: player.name, cellKey, key: ref.key, fight: fight ?? null, fork: forked });
+            if (forked === 'forked' || forked === 'already') return;
+          }
+        }
         this.relayActor(cellKey, player.id, name, aiClaimBody(body, ['combat', 'crime', 'pursue']), ref.key); // OT3-577
         return;
       }
@@ -2973,6 +3003,12 @@ export class WorldState {
           const kept: Record<string, JsLike> = {};
           for (const [k, v] of Object.entries(shared['ai'] as Record<string, JsLike>)) {
             const raise = (k === 'fight' || k === 'alarm') && (known?.[k] === undefined || (v as number) > known[k]!);
+            // OT3-795: a dialogue result raised the NPC's Fight to hostile for this talker: their
+            // combat claim that follows is their own fight (a fork), not the shared NPC's.
+            if (raise && k === 'fight' && (v as number) >= TALK_HOSTILE_FIGHT) {
+              if (this.talkerFightRaise.size > 1024) this.talkerFightRaise.clear();
+              this.talkerFightRaise.set(`${ref.key}|${player.id}`, Date.now());
+            }
             if (raise) log('info', 'actor.talker_ai_private', { from: player.name, cellKey, key: ref.key, setting: k, value: v as number, shared: known?.[k] ?? null });
             else kept[k] = v;
           }

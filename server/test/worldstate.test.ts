@@ -818,7 +818,7 @@ test('bystanderView masks only follow / escort packages and done (OT3-530)', () 
 // dialogue-lock holder) each value is bounded to [0,100] -- out of bounds is refused whole
 // (worldstate.ts `aiOk` beside the disposition bound); from the cell holder it relays verbatim.
 test('ActorDisposition ai: bounded from a talker, relayed without their disposition (OT3-155)', async (t) => {
-  const { bob, peer, epoch, human } = await heldCell(t);
+  const { server, bob, peer, epoch, human } = await heldCell(t);
   const { c: alice, playerId: alicePid } = await human('Alice');
   alice.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: true });
   assert.equal(((await alice.waitEvent('DialogueLockResult')).value as { granted: boolean }).granted, true);
@@ -838,10 +838,16 @@ test('ActorDisposition ai: bounded from a talker, relayed without their disposit
   peer.inbox.events.length = 0;
   alice.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch: 0, disposition: 10, ai: { fight: 100 } });
   alice.sendEvent('ActorAI', { ref: NPC, cellKey: '0,0', epoch: 0, combat: alicePid });
-  const claim = (await peer.waitEvent('ActorAI', (v) => (v as { combat?: number }).combat !== undefined)).value as { combat?: number };
-  assert.equal(claim.combat, alicePid, 'the holder starts the fight with the taunter only');
+  // OT3-795: the NPC is peaceful (the holder's Fight 50): the fight is Alice's own, a fork in her
+  // world (the copy fights her), and the shared NPC is never told to fight anyone.
+  const aliceChar = server.roster.inWorld().find((p) => p.name === 'Alice')!.charId!;
+  await alice.waitUntil(() => server.phases.wantedKeyOf(aliceChar, '0,0') !== undefined, 'Alice\'s fight forked');
   alice.sendEvent('ChatSend', { text: 'tauntfence' });
   await bob.waitEvent('ChatMessage', (v) => (v as { text?: string }).text === 'tauntfence');
+  assert.equal(peer.inbox.events.filter((e) => e.name === 'ActorAI' && (e.value as { combat?: number }).combat !== undefined).length, 0,
+    'the shared NPC was told to fight (OT3-795: the talker\'s fight is her fork)');
+  const bobChar = server.roster.inWorld().find((p) => p.name === 'Bob')!.charId!;
+  assert.equal(server.phases.wantedKeyOf(bobChar, '0,0'), undefined, 'Bob is not in Alice\'s fight');
   assert.equal(peer.inbox.events.filter((e) => e.name === 'ActorDisposition' && (e.value as { ai?: unknown }).ai !== undefined).length, 0, 'the raised Fight reached the shared NPC');
   assert.equal(bob.inbox.events.filter((e) => e.name === 'ActorDisposition').length, 0, "the raised Fight reached bob's screen");
 
@@ -1366,3 +1372,20 @@ test('containerSeedFallback = false: no answer leaves the container unseeded', a
   assert.equal(res.reason, 'nostate');
   assert.equal(bob.inbox.events.filter((e) => e.name === 'ContainerState').length, 0);
 });
+
+// OT3-795 (s728): a talker's fight with a hostile-by-default NPC (Fight >= 80) stays the shared NPC's
+// combat claim, as before; only a peaceful NPC's turns into the speaker's fork.
+test('OT3-795: a talker\'s combat claim on a hostile-by-default NPC still reaches the holder (no fork)', async (t) => {
+  const { server, peer, epoch, human } = await heldCell(t);
+  const { c: alice, playerId: alicePid } = await human('Alice');
+  alice.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: true });
+  assert.equal(((await alice.waitEvent('DialogueLockResult')).value as { granted: boolean }).granted, true);
+  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 50, ai: { fight: 90, flee: 0, alarm: 100 } });
+  await settleMs(200);
+  alice.sendEvent('ActorAI', { ref: NPC, cellKey: '0,0', epoch: 0, combat: alicePid });
+  const claim = (await peer.waitEvent('ActorAI', (v) => (v as { combat?: number }).combat !== undefined)).value as { combat?: number };
+  assert.equal(claim.combat, alicePid, 'the holder starts the fight with the taunter only');
+  const aliceChar = server.roster.inWorld().find((p) => p.name === 'Alice')!.charId!;
+  assert.equal(server.phases.wantedKeyOf(aliceChar, '0,0'), undefined, 'no fork');
+});
+const settleMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
