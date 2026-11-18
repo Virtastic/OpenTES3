@@ -940,6 +940,19 @@ test('pure: a fork copy\'s death and a shared death report who holds dead now (q
   assert.deepEqual(dead[1], [['A', 'C'], 'c:77:0', 'dagoth vemyn', 'shared']);
 });
 
+// OT3-802 (s716): a server-ordered fork (a talker's fight) is requested WITHOUT a record id; its
+// death names the record, and the quest loot must be paid with it (questloot returns on no record).
+test('pure: a fork requested without a record id reports its death with the record the death names', () => {
+  const h = harness();
+  const dead: [string[], string, string | undefined, string][] = [];
+  (h.forks as unknown as { deps: ForkDeps }).deps.onDead = (cs, _cell, ref, rid, how) => { dead.push([cs, ref, rid, how]); };
+  assert.equal(h.forks.request({ cellKey: CELL, refKey: X, playerId: 1 }), 'forked');
+  const K = h.keyOf('B')!;
+  h.variants.set(`${CELL}|${X}|${K}`, { state: 'dead' });
+  assert.equal(h.forks.onDeath({ cellKey: CELL, refKey: X, phase: K, recordId: 'Lich_Barilzar', witnesses: [1], deathNo: 1 }), true);
+  assert.deepEqual(dead, [[['B'], X, 'lich_barilzar', 'fork']]);
+});
+
 // OT3-363: a dropped fight keeps the opponent's wounds for 5 minutes if the attacker returns.
 test('pure: a dropped fight keeps the wounds for 5 minutes for the returning attacker; later, or for a stranger, the opponent is whole', () => {
   const clock = { t: 1000 };

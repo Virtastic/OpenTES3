@@ -388,6 +388,11 @@ export class PhaseForks {
     const a = f?.actors.get(d.refKey);
     if (!f || !a || a.state !== 'live') return false;
     a.state = 'dead';
+    // OT3-802 (s716 on 31b30b2e): a server-ordered fork (a talker's fight, server.ts onCombatOrderFork)
+    // is requested without a record id, and release() handed onDead that missing id, so the fork's
+    // death paid no quest loot (questloot.ts returns without a record): Barilzar's Mazed Band never
+    // came, and his corpse refused the take as absent_in_phase. The death names the record.
+    if (!a.recordId && d.recordId) a.recordId = d.recordId.toLowerCase();
     metrics.phaseForks.inc({ result: 'killed' });
     log('info', 'phase.fork_killed', { id: f.id, cellKey: f.cellKey, refKey: d.refKey, refId: a.recordId ?? d.recordId ?? null,
       held: [...f.actors.values()].some((x) => x.state === 'live') });

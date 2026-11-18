@@ -83,6 +83,7 @@ const MAX_CELL_KEY = 128;
 export const PHASE_REFUSED = 'absent_in_phase';
 /** OT3-795: forkrule.lua HOSTILE_FIGHT: at or above this Fight an NPC is hostile by default. */
 const TALK_HOSTILE_FIGHT = 80;
+const TALK_FIGHT_WAIT_MS = 2_000, TALK_FIGHT_POLL_MS = 200; // OT3-802: an unknown Fight waits this long for the holder's report
 /** OT3-795: how long after a talker's Fight raise their combat claim is taken as its consequence. */
 const TALK_RAISE_MS = 15_000;
 const MAX_CONTAINER_ENTRIES = 512;
@@ -2941,19 +2942,36 @@ export class WorldState {
         // the shared NPC. A hostile-by-default NPC, a crime claim and the arresting guard's fight
         // (resisting arrest: a guard's fight is the world's) keep the old path.
         this.talkerFightRaise.delete(`${ref.key}|${player.id}`);
-        const fight = this.sharedAi.get(ref.key)?.fight;
         const arrest = player.arrestBy !== undefined && player.arrestBy.key === ref.key; // the arresting guard's fight: shared
-        if (!crime && !arrest && ref.kind === 'ref' && body.has(VARIANT_FIELD) === false && this.onCombatOrderFork
-          && (fight === undefined || fight < TALK_HOSTILE_FIGHT)) {
-          const home = this.refHome(player, cellKey, ref.key) ?? cellKey;
-          const forked = this.onCombatOrderFork(player, home, ref.key);
-          log('info', 'actor.talker_fight_fork', { from: player.name, cellKey, key: ref.key, fight: fight ?? null, fork: forked });
-          if (forked !== 'forked' && forked !== 'already' && forked !== 'not_forkable') {
-            log('warn', 'actor.dropped', { from: player.name, name, cellKey, why: 'talker fight fork refused', fork: forked });
+        const eligible = !crime && !arrest && ref.kind === 'ref' && body.has(VARIANT_FIELD) === false && this.onCombatOrderFork !== undefined;
+        // OT3-802 (s716 on 31b30b2e): AN UNKNOWN FIGHT IS NOT "NOT HOSTILE". Lich Barilzar is Fight 90,
+        // but the holder's `ai` report had not arrived when A's claim did, so "unknown" forked him:
+        // A's private fight, whose death paid nothing and whose corpse refused the take. The holder
+        // reports an actor's AI within moments of holding it (try 1 of the same run took the shared
+        // path), so an unknown Fight waits for it, up to TALK_FIGHT_WAIT_MS: then below 80 is the
+        // speaker's fork (OT3-795), 80 or more is the shared NPC's fight, and still unknown keeps the
+        // old path (the shared NPC's fight), never a fork by default.
+        const decide = (waitedMs: number): void => {
+          const fight = this.sharedAi.get(ref.key)?.fight;
+          if (eligible && fight === undefined && waitedMs < TALK_FIGHT_WAIT_MS) {
+            setTimeout(() => decide(waitedMs + TALK_FIGHT_POLL_MS), TALK_FIGHT_POLL_MS).unref?.();
+            return;
           }
-          if (forked !== 'not_forkable') return;
-        }
-        this.relayActor(cellKey, player.id, name, aiClaimBody(body, ['combat', 'crime', 'pursue']), ref.key); // OT3-577
+          if (eligible && fight !== undefined && fight < TALK_HOSTILE_FIGHT) {
+            const home = this.refHome(player, cellKey, ref.key) ?? cellKey;
+            const forked = this.onCombatOrderFork!(player, home, ref.key);
+            log('info', 'actor.talker_fight_fork', { from: player.name, cellKey, key: ref.key, fight, waitedMs, fork: forked });
+            if (forked !== 'forked' && forked !== 'already' && forked !== 'not_forkable') {
+              log('warn', 'actor.dropped', { from: player.name, name, cellKey, why: 'talker fight fork refused', fork: forked });
+            }
+            if (forked !== 'not_forkable') return;
+          } else if (eligible) {
+            log('info', 'actor.talker_fight_shared', { from: player.name, cellKey, key: ref.key, fight: fight ?? null, waitedMs });
+          }
+          if (!player.inWorld) return; // left while the holder's report was awaited
+          this.relayActor(cellKey, player.id, name, aiClaimBody(body, ['combat', 'crime', 'pursue']), ref.key); // OT3-577
+        };
+        decide(0);
         return;
       }
       if (body.has(VARIANT_FIELD)) { // TODO(P9): a variant that follows or escorts someone

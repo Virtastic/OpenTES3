@@ -1390,6 +1390,27 @@ test('OT3-795: a talker\'s combat claim on a hostile-by-default NPC still reache
 });
 const settleMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+// OT3-802 (s716 on 31b30b2e): the talker's claim came before the holder's `ai` report, and an
+// unknown Fight forked Lich Barilzar (Fight 90): A's private fight, no loot. It waits for the report.
+test('OT3-802: a talker\'s claim on an NPC whose Fight is not yet reported waits for it: 90 stays the shared fight, 30 forks', async (t) => {
+  const { server, peer, epoch, human } = await heldCell(t);
+  const { c: alice, playerId: alicePid } = await human('Alice');
+  alice.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: true });
+  assert.equal(((await alice.waitEvent('DialogueLockResult')).value as { granted: boolean }).granted, true);
+  let forks = 0;
+  const realFork = server.world.onCombatOrderFork;
+  server.world.onCombatOrderFork = (p, h, r) => { forks++; return realFork!(p, h, r); };
+  peer.inbox.events.length = 0;
+  alice.sendEvent('ActorAI', { ref: NPC, cellKey: '0,0', epoch: 0, combat: alicePid }); // the claim, Fight unknown
+  await settleMs(300);
+  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 50, ai: { fight: 90, flee: 0, alarm: 100 } });
+  const claim = (await peer.waitEvent('ActorAI', (v) => (v as { combat?: number }).combat !== undefined, 4000)).value as { combat?: number };
+  assert.equal(claim.combat, alicePid, 'a hostile-by-default NPC: the holder starts the fight');
+  assert.equal(forks, 0, 'no fork for an NPC whose Fight was only unknown');
+});
+
+
+
 // OT3-795 follow-up (s728 on a8e57a07): the claim may arrive BEFORE the Fight raise (no fixed order);
 // it still forks. A refused fork (no phase slot) drops the claim: never a combat order to the shared NPC.
 test('OT3-795: a talker\'s combat claim before the Fight raise still forks; a refused fork sends no combat order', async (t) => {
