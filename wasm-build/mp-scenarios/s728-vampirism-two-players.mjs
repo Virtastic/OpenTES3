@@ -87,7 +87,11 @@ const BLOOD = 'vampire blood quarra';
 /** OT3-791: a death of either character fails the run by name (it moves them to the respawn point). */
 function noDeaths(ctx, where) {
   const deaths = srv(ctx, 'player.death').filter((e) => /^vamp-[ab]-/.test(String(e.name)));
-  assert.equal(deaths.length, 0, `${deaths.map((e) => `${e.name} died${e.killedBy ? ` (killed by ${JSON.stringify(e.killedBy)})` : ''}`).join('; ')} before ${where}`);
+  if (deaths.length === 0) return;
+  // The killer: the peer's "hit on peer: <avatar> by <who>" lines are simpeer.output TEXT (srv and
+  // srvMatching match event names), so the raw tail is grepped for blows on avatars.
+  const hits = String(ctx.serverLogTail(1e9)).split('\n').filter((l) => /hit on peer: Generated:/.test(l)).slice(-4).map((l) => l.slice(0, 240));
+  assert.fail(`${deaths.map((e) => `${e.name} died${e.killedBy ? ` (killed by ${JSON.stringify(e.killedBy)})` : ''}`).join('; ')} before ${where}; the peer's last blows on avatars: ${hits.join(' | ') || '(none in the tail)'}`);
 }
 const SHOP = "Seyda Neen, Arrille's Tradehouse", SHOP_RE = /^seyda neen, arrille's tradehouse$/i, SHOP_VIA = 'arrille';
 const SHOP_SPOT = '-200 40 140'; // between Arrille's counter and the street door (in_nord_doorf_02 at -256,126)
@@ -301,7 +305,24 @@ export default async function run(ctx) {
   noDeaths(ctx, 'the greetings');
   // --- 4. townspeople.
   const b1 = await greet(ctx, b, 0);
+  // cd895b59 rerun (diag/s728.md): A's PcVampire greeting (INFO 22154188692129820500) is vanilla's
+  // "Begone, fiend": ModFight 50 + Goodbye. Arrille went 30 -> 80 and killed the level-1 A (then
+  // A died again after the respawn), so 'the relog' failed on A's deaths. A is kept at full health
+  // around the greeting, then Arrille is stood down (A's mwscript: ModFight -50, StopCombat) and
+  // the scenario waits for his Fight back at 30 before B's second greeting and the relog. (That
+  // hostility being shared, and the second death, are the game's: a ticket with the phase agent.)
+  let fullA = true;
+  const refillA = (async () => { while (fullA) { await a.cmd(`sethp:${Math.round(baseA)}`).catch(() => {}); await ctx.sleep(1_500); } })();
   const a1 = await greet(ctx, a, Math.PI);
+  seam(ctx, a, "Arrille stood down after his 'Begone, fiend' (ModFight 50) with mwscript: ModFight -50 and StopCombat");
+  await a.cmd(`mwscript:${MERCHANT}:ModFight -50`);
+  await a.cmd(`mwscript:${MERCHANT}:StopCombat`);
+  const calm = `(function(){var r=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(MERCHANT)}];return !!r&&typeof r.fight==="number"&&r.fight<=30;})()`;
+  const stoodDown = await a.waitFor(calm, 30_000, 'x').then(() => true, () => false);
+  fullA = false; await refillA;
+  if (!stoodDown) findings.push(`Arrille's Fight did not come back to 30 after A's stand-down (probe ${await a.eval(`JSON.stringify(JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(MERCHANT)}]||null)`)})`);
+  await ctx.sleep(6_000); // time for a renewed attack on A to show before the death check
+  noDeaths(ctx, "A's greeting and Arrille's stand-down");
   const b2 = await greet(ctx, b, 0);
   ctx.log(`Arrille: B before ${JSON.stringify(b1)}; A ${JSON.stringify(a1)}; B after ${JSON.stringify(b2)}`);
   if (!a1.vampGreeting) findings.push(`Arrille greeted the vampire A with INFO ${a1.info}, not a PcVampire greeting (topics ${JSON.stringify(a1.topics)})`);
