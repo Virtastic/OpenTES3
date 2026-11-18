@@ -2215,6 +2215,15 @@ namespace MWMechanics
             {
                 if (neighbor == actor || !neighbor.getClass().isNpc())
                     continue;
+                // OT3-796 (s724): another player's body is no witness of the transformation (the
+                // crime and sneak witnesses skip it the same way, above). B's puppet beside A
+                // counted, PCKnownWerewolf went to 1, the server relayed it to A's avatar
+                // (AvatarKnownWerewolf) and Korst turned on A in human form.
+                {
+                    const ESM::RefNum neighborRef = neighbor.getCellRef().getRefNum();
+                    if (MWMP::isAvatar(neighborRef) || MWMP::isPlayerPuppet(neighborRef))
+                        continue;
+                }
 
                 if (MWBase::Environment::get().getWorld()->getLOS(neighbor, actor) && awarenessCheck(actor, neighbor))
                 {
