@@ -931,21 +931,34 @@ test('personal disposition: a modifier over the shared base, never overwritten b
   assert.equal(relog['personal'], 40, 'the bribe survives a relog');
 });
 
-// OT3-278 (dialogue F6): the server's own view of "fighting another player" refuses a talk.
-test('a talk to an NPC fighting another player is refused as busy (OT3-278)', async (t) => {
+// OT3-278 (dialogue F6) / OT3-790: as vanilla, an NPC refuses a talk with the one it is fighting;
+// another player talks to it walking (granted, never parked), so a third party cannot freeze a fight.
+test('a talk to an NPC in a fight: its opponent is refused busy_combat, another player talks to it unparked (OT3-790)', async (t) => {
   const { peer, epoch, human } = await heldCell(t);
   const { c: alice } = await human('Alice');
-  const { playerId: carolId } = await human('Carol');
+  const { c: carol, playerId: carolId } = await human('Carol');
   peer.sendEvent('ActorAI', { ref: NPC, cellKey: '0,0', epoch, combat: carolId });
   await alice.waitEvent('ActorAI', (v) => (v as { combat?: number }).combat === carolId);
+  // Carol, its opponent: refused.
+  carol.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: true });
+  const refused = (await carol.waitEvent('DialogueLockResult')).value as { granted: boolean; reason?: string };
+  assert.equal(refused.granted, false);
+  assert.equal(refused.reason, 'busy_combat', 'the guard fighting carol does not chat with carol');
+  // Alice, a third party: granted, and the holder is NOT told to hold the guard (no park).
+  peer.inbox.events.length = 0;
   alice.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: true });
-  const res = (await alice.waitEvent('DialogueLockResult')).value as { granted: boolean; reason?: string };
-  assert.equal(res.granted, false);
-  assert.equal(res.reason, 'busy_combat', "the guard fighting carol does not stop to chat with alice");
+  const granted = (await alice.waitEvent('DialogueLockResult')).value as { granted: boolean; reason?: string };
+  assert.equal(granted.granted, true, 'a bystander greets the guard as vanilla allows (Arrille in s728)');
+  alice.sendEvent('ChatSend', { text: 'fence790' });
+  await alice.waitEvent('ChatMessage', (v) => (v as { text?: string }).text === 'fence790');
+  assert.equal(peer.inbox.events.filter((e) => e.name === 'ActorAI' && (e.value as { hold?: boolean }).hold === true).length, 0,
+    'the fight is not frozen: the talk does not park the guard');
+  alice.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: false });
+  // The fight over: carol talks too.
   peer.sendEvent('ActorAI', { ref: NPC, cellKey: '0,0', epoch, combat: false });
-  await alice.waitEvent('ActorAI', (v) => (v as { combat?: unknown }).combat === false);
-  alice.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: true });
-  assert.equal(((await alice.waitEvent('DialogueLockResult', (v) => (v as { granted: boolean }).granted)).value as { granted: boolean }).granted, true, '...and talks once the fight is over');
+  await carol.waitEvent('ActorAI', (v) => (v as { combat?: unknown }).combat === false);
+  carol.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: true });
+  assert.equal(((await carol.waitEvent('DialogueLockResult', (v) => (v as { granted: boolean }).granted)).value as { granted: boolean }).granted, true, '...and talks once the fight is over');
 });
 
 // OT3-278 (dialogue F5): A SECOND PLAYER ON THE SAME ESCORT is never refused in silence. A

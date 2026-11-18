@@ -556,7 +556,7 @@ test('dialogue park: never over another player\'s fight or escort, capped, and a
     peer: { sendEvent: (name: string, body: Record<string, unknown>) => sent.push({ to: id, name, body }) } });
   const alice = mk(1, 'ca'), holder = mk(9, 'peer');
   const players = new Map<number, unknown>([[1, alice], [9, holder]]);
-  let busy: 'combat' | 'follow' | undefined;
+  let busy: 'combat' | 'fighting' | 'follow' | undefined;
   const CAP = 120_000;
   const q = new Quests({
     roster: { get: (id: number) => players.get(id), inWorld: () => [...players.values()] },
@@ -572,8 +572,14 @@ test('dialogue park: never over another player\'s fight or escort, capped, and a
   busy = 'combat';
   lock(true);
   assert.equal(result()?.['granted'], false);
-  assert.equal(result()?.['reason'], 'busy_combat', 'an NPC fighting another player refuses the talk, with a reason');
+  assert.equal(result()?.['reason'], 'busy_combat', 'an NPC fighting the talker refuses the talk, with a reason (vanilla sActorInCombat)');
   assert.deepEqual(holds(), [], 'and is not stopped');
+
+  busy = 'fighting'; // OT3-790: fighting ANOTHER player
+  lock(true);
+  assert.equal(result()?.['granted'], true, "an NPC fighting another player talks to a bystander, as vanilla");
+  assert.deepEqual(holds(), [], '...walking: the fight is never frozen by a park');
+  lock(false);
 
   busy = 'follow';
   lock(true);

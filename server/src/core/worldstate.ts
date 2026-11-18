@@ -1043,11 +1043,18 @@ export class WorldState {
   /** OT3-278: refKey -> the shared base disposition the cell's holder last broadcast. */
   private readonly sharedDisp = new Map<string, number>();
   sharedDispositionOf(refKey: string): number | undefined { return this.sharedDisp.get(refKey); }
-  /** OT3-278 (dialogue F6): is this actor fighting, following or escorting a player OTHER than
-   *  `player` (another character)? Read by quests.ts before it parks the actor for a talk. */
-  npcBusyFor(refKey: string, player: Player): 'combat' | 'follow' | undefined {
+  /** OT3-278 (dialogue F6): is this actor busy for a talk by `player`? Read by quests.ts before it
+   *  parks the actor for a talk.
+   *  - 'combat': it is fighting `player` (vanilla Npc::activate: no talk with the one it is in
+   *    combat with, "#{sActorInCombat}");
+   *  - 'fighting': it is fighting ANOTHER player. OT3-790: talked to as vanilla allows (an NPC in
+   *    combat with someone else still talks to you), but WALKING, never parked, so a third party's
+   *    greeting cannot freeze a fight. It used to refuse with busy_combat: in s728 Arrille joined
+   *    an assassin's fight against A and B could not greet him for as long as A was in the world;
+   *  - 'follow': it follows or escorts another character (talked to walking, as before). */
+  npcBusyFor(refKey: string, player: Player): 'combat' | 'fighting' | 'follow' | undefined {
     const foe = this.combatOf.get(refKey);
-    if (foe !== undefined && foe !== player.id && this.roster.get(foe)?.inWorld) return 'combat';
+    if (foe !== undefined && this.roster.get(foe)?.inWorld) return foe === player.id ? 'combat' : 'fighting';
     const f = this.followedBy.get(refKey);
     if (f && f.charId !== player.charId) return 'follow';
     return undefined;

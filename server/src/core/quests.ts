@@ -184,9 +184,10 @@ export interface QuestCtx {
   allPeers?(): Player[];
   // Who simulates a cell (worldstate.ts): the holder hears its cells wherever it stands.
   holderOf?(cellKey: string): number | undefined;
-  /** OT3-278 (dialogue F6): is this NPC busy with ANOTHER player -- fighting them ('combat')
-   *  or following/escorting them ('follow')? worldstate.ts npcBusyFor. */
-  npcBusyFor?(refKey: string, player: Player): 'combat' | 'follow' | undefined;
+  /** OT3-278 (dialogue F6) / OT3-790: is this NPC fighting the talker ('combat': refused), fighting
+   *  another player ('fighting') or following/escorting one ('follow': both talked to walking,
+   *  never parked)? worldstate.ts npcBusyFor. */
+  npcBusyFor?(refKey: string, player: Player): 'combat' | 'fighting' | 'follow' | undefined;
   /** OT3-278: how long one talker may park an NPC for everyone ([sharing] dialogueParkSeconds,
    *  in ms; 0 = no cap). Not renewed by quest traffic or by asking again. */
   dialogueParkMs?(): number;
@@ -2158,9 +2159,9 @@ export class Quests {
       }
     }
     const vphase = player.system ? undefined : this.ctx.variantRoute?.(player, cellKey, ref.key);
-    // OT3-278 (dialogue F6): an NPC fighting ANOTHER player is not talked to (vanilla refuses
-    // the one it fights; here nobody else stops it either). One following or escorting another
-    // player is talked to WALKING: never parked, so their quest does not stall.
+    // OT3-278 (dialogue F6) / OT3-790: as vanilla, an NPC refuses a talk with the one it is
+    // fighting; one fighting ANOTHER player, or following or escorting one, is talked to WALKING:
+    // never parked, so their fight or their quest does not stall.
     const busy = player.system || vphase !== undefined ? undefined : this.ctx.npcBusyFor?.(ref.key, player);
     if (busy === 'combat') {
       this.drop(player, 'DialogueLock', 'busy_combat');
