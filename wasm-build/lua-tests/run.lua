@@ -2072,7 +2072,57 @@ do
   check('neither NPC nor creature: not activated', quests.testActivateNpc('crate_01') == false and #hits == 4)
   env.types.Actor.isDead = prevDead
   env.types.Creature = nil
+  -- s717 (d28601ee, diag/s717.md): the bot's pick was a runtime copy of Almalexia (no content
+  -- file, no net id); activated, its window carried no lock. Only an addressable pick is used;
+  -- otherwise the content ref of the player's cell (cell:getAll), named in the log.
+  local copy = npc('@0x77', 'almalexia', nil)
+  local content = npc('0x2003845', 'almalexia', 'tribunal.esm'); content.enabled = true
+  content.position = { x = 0 }; player.position = { x = 0 }
+  local vec = function(o) return setmetatable({ x = o.x }, { __sub = function(a, b) return setmetatable({ x = a.x - b.x }, { __index = { length = function(v) return math.abs(v.x) end } }) end }) end
+  content.position = vec({ x = 10 }); player.position = vec({ x = 0 })
+  player.cell = { getAll = function() return { copy, content } end }
+  env.world.activeActors = { copy }
+  local h0 = #hits
+  check('an unaddressable pick is not activated; the content ref of the cell is',
+    quests.testActivateNpc('almalexia', copy) == true and #hits == h0 + 1 and hits[#hits] == '0x2003845<player', hits[#hits])
+  local named = false
+  for _, line in ipairs(env.calls.prints) do if line:find('testActivateNpc: almalexia id=0x2003845 content=tribunal.esm via cell:getAll', 1, true) then named = true end end
+  check('the activated object is named with its content file', named)
+  player.cell = nil
 end
+
+-- s717 (d28601ee): onNpcActivate arbitrates a variant body as its original, and says once when an
+-- NPC with no address at all is let through without a lock.
+print('quests.lua -- a fork/variant body asks for the dialogue lock as its original; a lockless pass is said')
+fresh()
+package.loaded['scripts.mp.quests'] = nil
+package.loaded['scripts.mp.variants'] = nil
+env = stubs.install({})
+do
+  local player = { id = 'player' }
+  local variants = require('scripts.mp.variants')
+  local orig = { id = '0x2003845', recordId = 'almalexia', contentFile = 'tribunal.esm', isValid = function() return true end }
+  local body = { id = '@0x88', recordId = 'almalexia', isValid = function() return true end }
+  local loner = { id = '@0x99', recordId = 'almalexia', isValid = function() return true end }
+  variants.originalOf = function(o) if o == body then return orig, 'mournhold temple: high chapel' end return nil end
+  quests = require('scripts.mp.quests')
+  quests.init({ playerFn = function() return player end, ownCellKeyFn = function() return 'mournhold temple: high chapel' end })
+  env.types.Actor.isDead = function() return false end
+  local function locks()
+    local out = {}
+    for _, c in ipairs(env.calls.events) do if c.name == 'DialogueLock' then out[#out + 1] = c.body end end
+    return out
+  end
+  check('a variant body is not let through unarbitrated', quests.onNpcActivate(body, player) == false)
+  local l = locks()
+  check('its lock request names the original', #l == 1 and l[1].ref == orig, tostring(l[1] and l[1].ref and l[1].ref.id))
+  check('an NPC with no address at all still passes (nothing to arbitrate)', quests.onNpcActivate(loner, player) == nil and #locks() == 1)
+  quests.onNpcActivate(loner, player)
+  local n = 0
+  for _, line in ipairs(env.calls.prints) do if line:find('dialogue lock: @0x99 (almalexia) has no address', 1, true) then n = n + 1 end end
+  check('the lockless pass is said once per object', n == 1, tostring(n))
+end
+package.loaded['scripts.mp.variants'] = nil
 
 -- ============================================================ quests.lua: global script locals survive a relog (OT3-278)
 print('quests.lua -- a running global script\'s locals are sent on change and restored once it runs again')

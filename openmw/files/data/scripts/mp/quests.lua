@@ -113,6 +113,20 @@ local function noteAddr(obj)
 end
 quests._noteAddr = noteAddr -- test handle
 
+-- s717 (d28601ee, diag/s717.md): THE ADDRESS A CONVERSATION LOCK NAMES. npcAddr, or a fork's /
+-- variant's body as its original (noteAddr's rule): a runtime copy of an NPC with neither a net id
+-- nor a content file used to pass onNpcActivate unarbitrated, so its dialogue window opened with no
+-- lock and every result of that conversation was dropped as "without the conversation".
+local function lockAddr(obj)
+    local ok, a = pcall(npcAddr, obj)
+    if ok and a then return a end
+    local okO, orig = pcall(variants.originalOf, obj)
+    if okO and orig then return { ref = orig } end
+    return nil
+end
+quests._lockAddr = lockAddr -- test handle
+local locklessSaid = {} -- obj.id -> true: said once that it was let through without a lock
+
 
 local DIFF_INTERVAL = 1.0 -- globals / factions / crime poll (PROTOCOL.md §M6: 1 s diff)
 local MEMBER_WATCH_SECONDS = 6 -- MemberVarUpdate piggybacks on an interaction window
@@ -953,7 +967,7 @@ end
 local function requestLock(obj, forced)
     lockPending = obj
     lockForced = forced == true
-    local a = npcAddr(obj)
+    local a = lockAddr(obj)
     if not a then return end
     mp.sendEvent('DialogueLock', {
         ref = a.ref, net = a.net, cellKey = deps.ownCellKeyFn(), want = true,
@@ -1045,7 +1059,15 @@ function quests.onNpcActivate(obj, actor)
         if deps.puppetActivatedFn then pcall(deps.puppetActivatedFn, obj) end
         return false
     end
-    if not npcAddr(obj) then return end -- no portable ref: cannot be arbitrated
+    if not lockAddr(obj) then -- no portable ref (nor an original): cannot be arbitrated
+        local okI, id = pcall(function() return obj.id end)
+        if okI and not locklessSaid[id] then
+            locklessSaid[id] = true
+            print(string.format('[mp] dialogue lock: %s (%s) has no address; activated without a lock',
+                tostring(id), tostring(obj.recordId)))
+        end
+        return
+    end
     -- A CORPSE IS LOOTED, NOT TALKED TO. Locked like a conversation, the loot window held the
     -- lock until the looter left the cell, and everyone else was told "talking to <them>".
     local okDead, dead = pcall(types.Actor.isDead, obj)
@@ -2183,10 +2205,17 @@ function quests.testActivateNpc(recordId, picked)
     -- findNpc) found Almalexia within reach, and this scan then answered "no NPC among the
     -- active actors": the conversation was never asked for. The bot now hands over the object
     -- it measured; it is activated when it is still a valid NPC here.
+    -- d28601ee (diag/s717.md): ONLY AN ADDRESSABLE PICK. The bot's pick was a runtime copy of
+    -- Almalexia (no content file, no net id): activated, it opened a window with no lock. A pick
+    -- with no address (lockAddr) is passed over for the content ref of the record.
     local okp, usable = pcall(function()
-        return picked ~= nil and picked:isValid() and picked.recordId == recordId and talker(picked)
+        return picked ~= nil and picked:isValid() and picked.recordId == recordId and talker(picked) and lockAddr(picked) ~= nil
     end)
+    local function said(obj, via)
+        print(string.format('[mp] testActivateNpc: %s id=%s content=%s via %s', tostring(recordId), tostring(obj.id), tostring(obj.contentFile), via))
+    end
     if okp and usable then
+        said(picked, 'the bot\'s pick')
         picked:activateBy(player)
         return true
     end
@@ -2197,12 +2226,33 @@ function quests.testActivateNpc(recordId, picked)
     for _, obj in ipairs(world.activeActors) do
         if obj:isValid() and obj.recordId == recordId then
             if obj.contentFile and talker(obj) then
+                said(obj, 'activeActors')
                 obj:activateBy(player)
                 return true
             end
             seen[#seen + 1] = string.format('%s content=%s npc=%s', tostring(obj.id), tostring(obj.contentFile),
                 tostring(types.NPC.objectIsInstance(obj)))
         end
+    end
+    -- The content ref of the player's cell(s), as nearestContentRef finds it (cell:getAll): the
+    -- enabled one nearest the player. s717's Almalexia, enabled by a test hook, was found here
+    -- while the activeActors scan missed her.
+    local best, bestD = nil, math.huge
+    pcall(function()
+        for _, obj in ipairs(player.cell:getAll()) do
+            local okc, c = pcall(function()
+                return obj:isValid() and obj.recordId == recordId and obj.contentFile ~= nil and obj.enabled ~= false and talker(obj)
+            end)
+            if okc and c then
+                local d = (obj.position - player.position):length()
+                if d < bestD then best, bestD = obj, d end
+            end
+        end
+    end)
+    if best then
+        said(best, 'cell:getAll')
+        best:activateBy(player)
+        return true
     end
     -- What the scan did see of that record, and what the bot handed over: the next run says why.
     print('[mp] testActivateNpc: no NPC "' .. tostring(recordId) .. '" among the active actors'

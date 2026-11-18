@@ -49,7 +49,13 @@ export const seam = (ctx, c, what) => ctx.log(`SEAM (${c.name}): ${what}`);
 export async function converse(ctx, c, npc, steps, { side = 0, keepOpen = false } = {}) {
   const open = async () => {
     const r = await talkTo(ctx, c, npc, { side });
-    await c.waitFor('JSON.parse(window.omw.state.dialogueLock||"{}").granted === true', STEP, `${c.name} was not granted a conversation with ${npc}`);
+    // s717 (d28601ee): an open window with no grant was an unarbitrated activation; say which.
+    await c.waitFor('JSON.parse(window.omw.state.dialogueLock||"{}").granted === true', STEP, `${c.name} was not granted a conversation with ${npc}`)
+      .catch(async (e) => {
+        throw new Error(`${e.message.split('\n')[0]} | dialogueLock=${await c.eval('window.omw.state.dialogueLock||""')} uiMode=${await c.eval('window.omw.state.uiMode||""')}`
+          + ` target=${JSON.parse(String(await c.eval('window.omw.state.botDialogue||"null"')) || 'null')?.npc ?? '?'}`
+          + ` | ${c.logMatches(/testActivateNpc|dialogue lock: .* no address/).slice(-2).join(' | ')}`);
+      });
     return r;
   };
   let r = await open();
