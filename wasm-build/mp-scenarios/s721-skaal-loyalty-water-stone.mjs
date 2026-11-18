@@ -8,7 +8,8 @@
 // Wind-Eye answers the same topic (INFO 100445432127576055: 40) and "ritual of the gifts" (INFO
 // 393426861271606581: 50, bk_bm_aevar + bk_bm_stonemap). The six Standing Stones are activators
 // whose local script (stoneWaterScript on act_bm_stone_water_01, -26,23) reads the player's
-// BM_Stones: the first activation shows a MessageBox and writes BM_Water 10; with BM_Water 70 and
+// BM_Stones: the first activation shows a button-less MessageBox (in OpenMW a fading notification,
+// not a dialog: interpretercontext.cpp messageBox with no buttons) and writes BM_Water 10; with BM_Water 70 and
 // the Waters of Life in the pack, the next one writes BM_Water 100 and BM_Stones 60, takes
 // bm_waterlife_unique1 and enables Act_BM_Water_parts (which BMStartUpScript disabled). The
 // stone's doOnce is a LOCAL of a shared ref: if one character's activation reached another's copy,
@@ -17,22 +18,23 @@
 // What it proves:
 //   1. A (BM_CariusGone 30 and the skull: SEAMS for s720) plays Tharsten's and Korst's topics by
 //      real clicks: 100, then BM_Stones 10, 20, 30, 40, 50 with the skull taken and both books given.
-//   2. At the Water Stone A's first activation brings up its one-button box (pressed by its click)
-//      and BM_Water 10; B, beside A without the quest, activates the same stone: no box, no journal.
+//   2. At the Water Stone A's first activation writes BM_Water 10 (its message is a notification,
+//      nothing to press); B, beside A without the quest, activates the same stone: B's BM_Water
+//      stays unset (the activation did not run against A's journal) and no modal box is open.
 //   3. A, at BM_Water 70 with the Waters of Life (SEAMS: the Swimmer and the underwater cave are not
 //      played), activates again: BM_Water 100, BM_Stones 60, the Waters gone; the server holds A's
 //      `enabled` fact on the stone's glowing parts and B holds none; B's journal and globals did not
 //      move (the `stones` counter included).
 //   4. The stored records agree; A relogs and keeps the stages.
-//   5. B plays the whole beat to the same result (its own box: the stone's doOnce was not A's).
+//   5. B plays the whole beat to the same result (its own BM_Water 10: the stone's doOnce was not A's).
 // THE HOOKS, plainly: quest:/give: for the seams above, mwscript: PositionCell/Position between the
 // Greathall, the Shaman's Hut and the stone (scriptMove), activate: for the hand's Activate on the
-// stone (s211), bot:msgbox (s450) for its box, topic: when a topic is not offered (converse).
+// stone (s211), bot:msgbox (s450) to check no modal box is left open, topic: when a topic is not offered (converse).
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
 //   - Tharsten's greeting at BM_CariusGone 30 leaves the conversation open (INFO 24638205231777111247);
 //   - Player->Position -207890 192528 1900 0 lands beside the Water Stone in -26,23;
-//   - the stone's box has one button (the engine's OK) and activate: reaches the stone without a
-//     reach check (nearestContentRef);
+//   - activate: reaches the stone without a reach check (nearestContentRef). (The first run,
+//     d28601ee, showed its box is a button-less notification: bot:msgbox never sees it.)
 //   - Act_BM_Water_parts has a phase-relevant ref in -26,23 (phase-refs.json), else step 3's fact
 //     check is logged and skipped.
 // SKIPS without Bloodmoon.esm. RETAIL DATA + managed peer + TEST_HOOKS. Unrun at commit time.
@@ -42,8 +44,8 @@ import { LONG, countOf, give, relogFresh } from './_journey.mjs';
 import { stageOf } from './_dialogue.mjs';
 import { converse } from './_contract.mjs';
 import {
-  boxOf, factSet, globalsOf, goInto, goOut, noLuaErrors, pairIn, pressBox, refsOf, seam, seamStage, skipWithoutBloodmoon,
-  stageIs, storedOf, storedStage, tablesEnv, waitBox,
+  boxOf, factSet, globalsOf, goInto, goOut, noLuaErrors, pairIn, refsOf, seam, seamStage, skipWithoutBloodmoon,
+  stageIs, storedOf, storedStage, tablesEnv,
 } from './_solstheim.mjs';
 
 export const managedPeer = true;
@@ -82,14 +84,12 @@ async function loyalty(ctx, c, side) {
   await stageIs(c, STONES, 50, "Korst's two topics");
   for (const bk of BOOKS) assert.equal(await countOf(c, bk), 1, `${c.name}: Korst did not hand over ${bk}`);
 }
-/** At the stone: the first activation (box + BM_Water 10), the seams, the second (100 / 60). */
+/** At the stone: the first activation (BM_Water 10; its MessageBox has no buttons, a fading
+ *  notification the bot cannot see), the seams, the second (100 / 60). */
 async function waterStone(ctx, c) {
   await c.cmd(`activate:${STONE}`);
-  const box = await waitBox(ctx, c, { ms: 30_000 });
-  assert.ok(box, `${c.name}: the Water Stone showed no box (BM_Water ${await stageOf(c, WATER)}; console: ${c.logMatches(/mpTestActivate/).slice(-2).join(' | ')})`);
-  assert.equal((box.msgboxButtons ?? []).length, 1, `the stone's first box has ${JSON.stringify(box.msgboxButtons)} buttons`);
-  await pressBox(c, 0);
-  await stageIs(c, WATER, 10, 'the first activation of the Water Stone');
+  await stageIs(c, WATER, 10, `the first activation of the Water Stone (console: ${c.logMatches(/mpTestActivate/).slice(-2).join(' | ')})`, 30_000);
+  assert.ok(!(await boxOf(c)).msgbox, `${c.name}: a modal box is left open after the stone's notification`);
   await seamStage(ctx, c, WATER, 70, 'the Swimmer and the underwater cave are not played');
   seam(ctx, c, `${WATERS} given with give: (fetched from Stahlman's Gorge)`);
   await give(ctx, c, WATERS, 1);
@@ -120,9 +120,8 @@ export default async function run(ctx) {
   await waterStone(ctx, a);
   await b.cmd(`activate:${STONE}`);
   await ctx.sleep(4_000);
-  const bBox = await boxOf(b);
-  assert.ok(!bBox.msgbox, `B (no quest) got the stone's box: the activation ran against A's journal (${JSON.stringify(bBox.msgboxText)})`);
-  assert.equal(await stageOf(b, WATER), undefined, `B's ${WATER} was written`);
+  assert.equal(await stageOf(b, WATER), undefined, `B (no quest) activated the stone and B's ${WATER} was written: the activation ran against A's journal`);
+  assert.ok(!(await boxOf(b)).msgbox, `B has a modal box open after activating the stone`);
 
   // --- 3. the glowing parts are A's.
   if (parts.length) {
@@ -151,5 +150,5 @@ export default async function run(ctx) {
   await waterStone(ctx, b);
   assert.equal(await stageOf(a, STONES), 60, "B's ritual moved A's journal");
   noLuaErrors(a, b);
-  ctx.log('PASS: the Test of Loyalty and the Water Stone were each character\'s own, box and all');
+  ctx.log('PASS: the Test of Loyalty and the Water Stone were each character\'s own');
 }
