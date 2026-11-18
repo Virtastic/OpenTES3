@@ -71,14 +71,20 @@ namespace MWScript
                 std::string_view text = runtime.getStringLiteral(runtime[0].mInteger);
                 runtime.pop();
 
-                MWBase::Environment::get().getSoundManager()->say(ptr, Misc::ResourceHelpers::correctSoundPath(file));
+                const VFS::Path::Normalized soundPath = Misc::ResourceHelpers::correctSoundPath(file);
+                MWBase::Environment::get().getSoundManager()->say(ptr, soundPath);
 
                 // Multiplayer sim peer (backlog 217): a Say from a script only the peer runs
                 // (Dagoth Ur's lines, a scripted NPC's bark) played to a headless engine.
                 // Noted with the file as mRecordId and the subtitle as mCellName; scripts/mp
                 // relays it as ActorSay and every client core.sound.say()s the same line.
+                // OT3-793: THE PATH THE LINE PLAYED FROM, not the script's literal. The literal has
+                // no "sound/" prefix (correctSoundPath adds it, above), and core.sound.say takes its
+                // path as is (soundbindings.cpp), so every client logged "vo/misc/bm_wildhunt3.mp3
+                // not found" and every relayed scripted line was silent. Dialogue voice lines (the
+                // other ActorSay source, an INFO's `sound`) already carry the full path.
                 if (!MWMP::isClient() && ptr.getClass().isActor() && ptr.isInCell())
-                    MWMP::recordScriptNote({ "say", ptr.getCellRef().getRefNum(), false, std::string(file.value()), 1,
+                    MWMP::recordScriptNote({ "say", ptr.getCellRef().getRefNum(), false, std::string(soundPath.value()), 1,
                         MWMP::cellKeyOf(*ptr.getCell()), std::string(text), {} });
 
                 if (Settings::gui().mSubtitles)
