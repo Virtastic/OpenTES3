@@ -54,6 +54,21 @@ test('mirrorDelta: only a mirrored ref whose view changed', () => {
   assert.equal(mirrorDelta(e, 'hall', 'x', { t: 'disabled' }, undefined), true);
 });
 
+// OT3-794 (s716 on a8e57a07): Gavas's almalexia->enable runs while A is in the office; A's engine
+// never loaded the chapel, so she stood there at the content default and the enable changed nothing.
+// The mirror must read her base as the world does (no row, a self-hidden record: off), so A's engine
+// hides her there first and the dialogue's Enable is a reported change.
+test('OT3-794: a row-less ref whose own script hides it on a fresh journal is OFF in the mirror; an enabled fact wins', () => {
+  const CH = 'mournhold temple: high chapel';
+  const d = { ...deps({ [CH]: ['c:14405:1', 'c:900:1'] }, {}), baseOffByDefault: (_ck: string, rk: string) => rk === 'c:14405:1' };
+  assert.deepEqual(mirrorFor(d, undefined, () => false), { [CH]: ['c:14405:1'] }, 'Almalexia is off; an ordinary target keeps the content default');
+  assert.deepEqual(mirrorFor(d, { [CH]: { 'c:14405:1': { t: 'enabled' } } }, () => false), {}, 'their own enabled fact: on');
+  const rowOn = { ...deps({ [CH]: ['c:14405:1'] }, { [CH]: { 'c:14405:1': true } }), baseOffByDefault: () => true };
+  assert.deepEqual(mirrorFor(rowOn, undefined, () => false), {}, 'a base row wins over the default');
+  assert.equal(mirrorDelta(d, CH, 'c:14405:1', undefined, { t: 'enabled' }), true, 'the enable turns her on (it was off)');
+  assert.equal(mirrorDelta(deps({ [CH]: ['c:14405:1'] }, {}), CH, 'c:14405:1', undefined, { t: 'enabled' }), undefined, 'without the default it was already on: nothing sent');
+});
+
 test('CellStore.peekEnabled: the base rows without loading the cell; a load or a write is seen next time', async () => {
   const cells = new CellStore(tmpDataDir());
   try {

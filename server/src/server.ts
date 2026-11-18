@@ -1383,7 +1383,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // engine for the cells their screen does not show (phase/viewmirror.ts), so an Enable under a
   // gate the server cannot judge (a global, a timer, a distance) is a real change there and is
   // reported. Their OWN facts only; never the sim peer; never a chargen cell.
-  const viewMirror: ViewMirrorDeps = { targets: () => contentTable.enableTargets(), baseOf: (ck) => cellStore.peekEnabled(ck) };
+  const viewMirror: ViewMirrorDeps = { targets: () => contentTable.enableTargets(), baseOf: (ck) => cellStore.peekEnabled(ck),
+    // OT3-794 (s716): the same base the world reads (worldstate.ts baseOnOf): a row-less ref whose own
+    // script hides it on a fresh journal is off, so a dialogue Enable in a cell not loaded is a change.
+    baseOffByDefault: (ck, rk) => {
+      const rec = contentTable.phaseRefId(ck, rk);
+      return rec !== undefined && contentTable.effectTables?.baseSelfDisabled.has(rec.toLowerCase()) === true;
+    } };
   const sendPhaseView = (p: Player): void => {
     if (p.system === true || !p.charId || contentTable.enableTargets().size === 0) return; // no tables: nothing a script enables
     const cells = mirrorFor(viewMirror, playerStore.getCached(p.charId)?.facts, (ck) => isChargenCell(ck) || cellsVisible(p.cellKey, ck));

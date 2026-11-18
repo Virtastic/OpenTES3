@@ -33,6 +33,18 @@ export interface ViewMirrorDeps {
   targets(): ReadonlyMap<string, ReadonlySet<string>>;
   /** The world's base `enabled` rows of a cell (CellStore.peekEnabled). */
   baseOf(cellKey: string): Readonly<Record<string, boolean>> | undefined;
+  /** OT3-794 (s716 on a8e57a07): a ref with no base row whose own script hides it on a fresh
+   *  journal (EffectTables.baseSelfDisabled) is OFF in the base, as worldstate.ts baseOnOf reads
+   *  it. Unset = none. */
+  baseOffByDefault?(cellKey: string, refKey: string): boolean;
+}
+
+/** The base of one ref as the world reads it: its row, else OFF for a self-hidden record (OT3-794),
+ *  else undefined (the content default). */
+function baseOn(deps: ViewMirrorDeps, cellKey: string, refKey: string, rows: Readonly<Record<string, boolean>> | undefined): boolean | undefined {
+  const row = rows?.[refKey];
+  if (row !== undefined) return row;
+  return deps.baseOffByDefault?.(cellKey, refKey) === true ? false : undefined;
 }
 
 /** What one ref is in a character's view: false = off, true = on, undefined = not mirrored
@@ -59,7 +71,7 @@ export function mirrorFor(deps: ViewMirrorDeps, facts: Readonly<Record<string, C
       const fact = own?.[refKey];
       // Read the base only when some ref needs it, and only once per cell.
       if (fact === undefined && !baseRead) { base = deps.baseOf(cellKey); baseRead = true; }
-      if (viewOf(fact, base?.[refKey]) === false) off.push(refKey);
+      if (viewOf(fact, fact === undefined ? baseOn(deps, cellKey, refKey, base) : undefined) === false) off.push(refKey);
     }
     if (off.length > 0) out[cellKey] = off.sort();
   }
@@ -73,8 +85,8 @@ export function mirrorDelta(deps: ViewMirrorDeps, cellKey: string, refKey: strin
   if (deps.targets().get(cellKey)?.has(refKey) !== true) return undefined;
   const needsBase = (f: Fact | undefined): boolean => f === undefined || (f.t !== 'disabled' && f.t !== 'enabled'
     && f.t !== 'moved' && f.t !== 'dead');
-  const baseOn = needsBase(before) || needsBase(after) ? deps.baseOf(cellKey)?.[refKey] : undefined;
-  const was = viewOf(before, baseOn), now = viewOf(after, baseOn);
+  const base = needsBase(before) || needsBase(after) ? baseOn(deps, cellKey, refKey, deps.baseOf(cellKey)) : undefined;
+  const was = viewOf(before, base), now = viewOf(after, base);
   if (now === undefined || now === was) return undefined;
   return now;
 }
