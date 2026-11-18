@@ -9,7 +9,7 @@
 --              starting health. Only ever on the ORIGINAL content actor: a variant (a runtime
 --              copy, no content file) is the fight itself and takes the blow normally.
 --   nil     -- an ordinary hit.
--- info = { story, licensed, open, content, dead, respawning, follower (booleans), fight, friendlyHits (numbers) }.
+-- info = { story, licensed, open, content, dead, respawning, follower, phaseOnly (booleans), fight, friendlyHits (numbers) }.
 --
 -- OT3-270: every unique content actor dies per character, not only story actors. Unique = placed
 -- by a content file (a levelled spawn or a summon is a runtime object: no content file) and not
@@ -30,6 +30,12 @@ function forkrule.decide(i)
     if type(i) ~= 'table' then return nil end
     if i.story and not i.licensed and not i.open then return 'spare' end
     if i.dead or not i.content then return nil end
+    -- OT3-806 (s723 on 846a5381): A COPY ONLY SOME PHASES HOLD IS ALREADY THEIRS. Bloodmoon's
+    -- BM_werewolf_skaal1A3 (Fight 30) stands in A's world only (A's quest enabled it: phase tags,
+    -- no 'base'). A's every blow was withheld for a fork that the server refuses there (A's fact is
+    -- `enabled`: not_forkable), and the refused blow was simply lost: the wolf could not die. Such a
+    -- copy is the fight already, as combat.lua's OT3-787 rule says: the blow lands.
+    if i.phaseOnly then return nil end
     -- OT3-551: a stray swing at one's own companion is the engine's friendly hit, not a fight.
     if i.follower and (tonumber(i.friendlyHits) or 0) < forkrule.FRIENDLY_HITS then return nil end
     if i.story then return 'fork' end
@@ -62,6 +68,16 @@ function forkrule.actorInfo(obj, types)
     info.respawning = okr and resp == true
     local okf, fight = pcall(function() return types.Actor.stats.ai.fight(obj).modified end)
     info.fight = (okf and tonumber(fight)) or 0
+    -- OT3-806: tagged for some phases and not for the shared one ('base', peertags.ts BASE_PHASE).
+    local okm, mpapi = pcall(require, 'openmw.mp')
+    if okm and mpapi and mpapi.refPhases then
+        local okt, tags = pcall(mpapi.refPhases, obj)
+        if okt and type(tags) == 'table' and #tags > 0 then
+            local base = false
+            for _, k in ipairs(tags) do if k == 'base' then base = true end end
+            info.phaseOnly = not base
+        end
+    end
     return info
 end
 

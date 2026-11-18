@@ -9425,6 +9425,22 @@ do
   local inf2 = fr.actorInfo({}, {})
   check('actorInfo on a bare object: a runtime, peaceful, non-respawning actor (never throws)',
     inf2.content == false and inf2.respawning == false and inf2.fight == 0)
+  -- OT3-806 (s723): a copy only some phases hold (a quest-enabled wolf, Fight 30) is the fight already.
+  check('OT3-806: a phase-only copy (tags, no base) takes the blow (no fork)', fr.decide({ content = true, fight = 30, phaseOnly = true }) == nil)
+  check('OT3-806: ...the shared original still forks as before', fr.decide({ content = true, fight = 30 }) == 'fork')
+  check('OT3-806: ...an unlicensed story copy is still spared', fr.decide({ story = true, licensed = false, content = true, phaseOnly = true }) == 'spare')
+  check('OT3-806: ...and a phase-only ally does not join a fork', fr.siderJoins({ content = true, fight = 30, phaseOnly = true }) == false)
+  do
+    local savedMp = package.loaded['openmw.mp']
+    local tagsOf = { a3 = { 'kA' }, both = { 'base', 'kA' }, none = {} }
+    package.loaded['openmw.mp'] = { refPhases = function(o) return tagsOf[o.tag] end }
+    local t1 = fr.actorInfo(obj({ contentFile = 'bloodmoon.esm', fight = 30, tag = 'a3' }), fakeTypes)
+    local t2 = fr.actorInfo(obj({ contentFile = 'bloodmoon.esm', fight = 30, tag = 'both' }), fakeTypes)
+    local t3 = fr.actorInfo(obj({ contentFile = 'bloodmoon.esm', fight = 30, tag = 'none' }), fakeTypes)
+    check('OT3-806: actorInfo marks a ref tagged for some phases and not base as phase-only; base or untagged is not',
+      t1.phaseOnly == true and not t2.phaseOnly and not t3.phaseOnly)
+    package.loaded['openmw.mp'] = savedMp
+  end
   check('garbage in: nil', fr.decide(nil) == nil)
   -- OT3-551: the attacker's own follower forgives the first hits (the engine's friendlyHit), then forks.
   check('OT3-551: a follower struck by its leader is a friendly hit, not a fork (hits 1-3)',
