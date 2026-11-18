@@ -5,8 +5,9 @@
 // MEASURE_ON=1 (docs/MEASUREMENTS.md), like s850.
 //
 // Each PASS is a fresh new character (newGame: the Imperial Prison Ship, a fresh browser profile,
-// so the chunk store is cold, as for a first visit) on a link shaped from before the boot (CDP,
-// page and streamfs worker: MEASURE_NET_KBPS down, default 20000; MEASURE_NET_RTT_MS, default 60;
+// so the chunk store is cold, as for a first visit) on a link shaped from before the boot (the page
+// by CDP; the streamed game data, which the streamfs worker reads and CDP cannot shape on a worker
+// target, at the play server: ctx.shapeStreamedData, per request; MEASURE_NET_KBPS down, default 20000; MEASURE_NET_RTT_MS, default 60;
 // MEASURE_NET=off for the bare loopback). It stays on the ship MEASURE_SHIP_S (default 60: Jiub,
 // the name, the walk to the hatch; nothing on screen is answered, so no creation window opens)
 // while the page streams what it was told to, then goes out by the hatch (door:enter: the
@@ -110,7 +111,12 @@ export default async function run(ctx) {
   assert.ok(PASSES.length, 'MEASURE_PASSES names no pass (area, noarea)');
   const netLabel = NET_OFF ? 'loopback' : `${NET_KBPS}kbps-${NET_RTT}ms`;
   const passes = [];
-  for (const [i, pass] of PASSES.entries()) passes.push(await onePass(ctx, pass, `boat${i}`));
+  // The streamed data's link (the play server outlives the scenario: always put back).
+  const streamShape = NET_OFF ? null : await ctx.shapeStreamedData({ latencyMs: NET_RTT, kbps: NET_KBPS });
+  if (!NET_OFF) assert.ok(streamShape && streamShape.kbps === NET_KBPS && streamShape.latencyMs === NET_RTT, `the streamed data was not shaped: ${JSON.stringify(streamShape)}`);
+  try {
+    for (const [i, pass] of PASSES.entries()) passes.push(await onePass(ctx, pass, `boat${i}`));
+  } finally { if (!NET_OFF) await ctx.shapeStreamedData({}).catch(() => {}); }
   const file = writeResult(`measure-boatload-${TIER ?? 'default'}-${netLabel}`, { measure: 'boat-to-seyda-neen', ticket: 'OT3-762',
     tier: TIER ?? 'default', shipSeconds: SHIP_S, gl: process.env.SMOKE_GL ?? 'default', passes });
   for (const p of passes) {
