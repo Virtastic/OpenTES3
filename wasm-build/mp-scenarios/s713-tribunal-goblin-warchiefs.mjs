@@ -31,7 +31,7 @@
 // SERVER CONFIG: killEffectCheck = "enforce" (as s445) so a bystander's OnDeath report is refused.
 // RETAIL DATA (Morrowind + Tribunal) + managed peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
-import { killUntil, realTables, standingExpr } from './_phase.mjs';
+import { killUntil, realTables, srvEvents, standingExpr } from './_phase.mjs';
 import { LONG, barsOf, countOf, toughen } from './_journey.mjs';
 import { snapTo } from './_dayone.mjs';
 import { ANCHOR, MARKS, converse, findings, jump, pair, reaches, relogBoth, sameAs, skipped, snapshotOf, stageByHook, stageNow, stageWithin, stored, storedGlobal, storedStage } from './_trib.mjs';
@@ -53,7 +53,19 @@ const REWARD = '499418722108683701';
 // snapshot watched no actors. The warchiefs are story actors (their OnDeath licence): A's kills
 // are A's fork and B's originals must stand. Watched now, and the server's word on each kill
 // (fork, private corpse, shared kill) goes into the finding.
-const WATCH = { quests: [QUEST], globals: [GLOBAL], actors: ['goblin_warchief1', 'goblin_warchief2'] };
+// d28601ee (diag/s713.md): the warchiefs are Fight 90 kill targets, fought in the SHARED world
+// (forkrule: hostile, not story), so a bystander SEES their corpses until the storied reset
+// (2 game hours, applied at a cell entry): "standing -> dead" on B's screen is the design
+// (OT3-270), not a finding. B's quest and story global must not move; B's own kills come after
+// the reset. (B holding them `dead` for good without a credited kill is the server bug OT3-783.)
+const WATCH = { quests: [QUEST], globals: [GLOBAL], actors: [] };
+const RESET_HOURS = 2;
+const gameHours = async (c) => { try { return Number(JSON.parse(await c.eval('window.omw.state.gameTime||"{}"')).abs); } catch { return NaN; } };
+/** Fails by name on a death of `name` before its own turn (B was killed idling in the cave). */
+const noRespawn = (ctx, name, when) => {
+  const d = srvEvents(ctx, 'player.death').filter((e) => e.name === name);
+  assert.equal(d.length, 0, `${name} died ${when} (${d.length}x, last ${JSON.stringify(d.slice(-1)[0] ?? null)})`);
+};
 const killWords = (ctx) => String(ctx.serverLogTail(1e9)).split('\n')
   .filter((l) => /goblin_warchief/.test(l) && /phase\.(fork|private_corpse_hidden)|world\.kill|quest\.(corpse_loot|kill_effect)|withheld|fight forks/.test(l))
   .slice(-8).map((l) => l.slice(0, 240)).join(' | ');
@@ -108,12 +120,23 @@ export default async function run(ctx) {
   const moved = sameAs(b0, await snapshotOf(b, WATCH), 'B', 'A killed the warchiefs');
   if (moved) f.add(`${moved}; the server on the kills: ${killWords(ctx) || '(nothing)'}`);
   if (storedStage(await stored(ctx, MARKS.b), QUEST) !== undefined) f.add(`B's stored ${QUEST} is ${storedStage(await stored(ctx, MARKS.b), QUEST)} after A's kills`);
+  const killedAtH = await gameHours(a);
 
-  // --- 2. A's reward.
+  // --- 2. A's reward; B leaves the cave with A (alone among the bruisers B died in ~10 s, d28601ee).
+  await jump(ctx, b, CAVE_ANCHOR, RECEPTION, { x: FEDRIS.at.x - 150, y: FEDRIS.at.y, z: FEDRIS.at.z + 20 }, 'B walks back up with A');
   await paid(ctx, a, 0);
 
-  // --- 3. B, the same beat (B never left the cave).
+  // --- 3. B, the same beat, once the shared corpses have reset (2 game hours after A's kills).
+  const due = killedAtH + RESET_HOURS + 0.25;
+  for (const until = Date.now() + 10 * 60_000; Date.now() < until;) {
+    const now = await gameHours(b);
+    if (Number.isFinite(now) && now >= due) break;
+    await ctx.sleep(5_000);
+  }
+  ctx.log(`  ${b.name}: game hour ${await gameHours(b)} (A killed the warchiefs at ${killedAtH}; the shared corpses reset after ${RESET_HOURS} h)`);
+  noRespawn(ctx, b.name, "before B's own turn");
   await stageByHook(ctx, b, QUEST, 40, 'B takes the same errand');
+  await intoCave(ctx, b, 330);
   if (await killChiefs(ctx, b, f)) await paid(ctx, b, Math.PI);
   else f.add(`B could not play the warchiefs: A's kills took them from B's world (B now: ${JSON.stringify((await snapshotOf(b, WATCH)).actors)}; the server on the kills: ${killWords(ctx) || '(nothing)'})`);
   if (!(await stageWithin(b, QUEST, 100, 5_000))) f.add(`B's ${QUEST} ends at ${await stageNow(b, QUEST)}, not 100`);
