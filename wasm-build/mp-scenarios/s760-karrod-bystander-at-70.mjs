@@ -20,7 +20,7 @@ import { hitUntil } from './_phase.mjs';
 import { LONG, globalOf, toughen } from './_journey.mjs';
 import { goodbye } from './_dialogue.mjs';
 import { snapTo } from './_dayone.mjs';
-import { MARKS, findings, inDialogue, pair, relogBoth, skipped, stageByHook, stored, storedGlobal } from './_trib.mjs';
+import { MARKS, findings, globalByHook, inDialogue, pair, relogBoth, skipped, stageByHook, stored, storedGlobal } from './_trib.mjs';
 import { KARROD, KARROD_AT, THRONE, duel } from './s714-tribunal-karrod-duel.mjs';
 
 export { managedPeer, serverEnv, bootTimeoutMs } from './s714-tribunal-karrod-duel.mjs';
@@ -36,6 +36,9 @@ export default async function run(ctx) {
 
   // --- 2 (set up). B is in the duel stage, so karrodScript's gate is open on B's engine.
   await stageByHook(ctx, b, 'tr_champion', 70, "karrodScript's gate is open on B's engine");
+  // Retail cannot reach stage 70 without KarrodFightStart 2 (A gets it from duel()'s hook). Without it
+  // karrodScript resets Karrod to 634 health on every blow B lands, and he kills B (d28601ee, diag/s760.md).
+  await globalByHook(ctx, b, 'KarrodFightStart', 2, "B's KarrodFightStart is 2, as retail sets it before stage 70");
   if (Number(await globalOf(b, 'karrodbeaten')) !== 0) f.add(`B's KarrodBeaten is ${await globalOf(b, 'karrodbeaten')} before anyone fought`);
 
   // --- 1. A's duel, B beside it.
