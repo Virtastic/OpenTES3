@@ -44,11 +44,19 @@ const refusedLines = (ctx) => String(ctx.serverLogTail(1e9)).split('\n').filter(
 const cellChangeLines = (ctx) => String(ctx.serverLogTail(1e9)).split('\n').filter((l) => l.includes('"event":"player.cell_change"') && l.includes('"cellKey":"-2,-9"'));
 const poseOf = async (c) => JSON.parse(await c.eval('window.omw.state.pose||"null"'));
 const dist2 = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
-/** A point HOP u from p, toward the middle of the cell (so it stays in -2,-9). */
+/** A point HOP u from p that stays in -2,-9: toward the middle when p is farther than HOP from it,
+ *  else +y (OT3-768: `start=Seyda Neen` puts A EXACTLY on the middle, and the old "away from
+ *  the middle" hop was then p itself, a 0 u snap that declared nothing: both 58613fc9 and
+ *  d28601ee failed on that, opentes3-work/diag/s637.md). The cell spans y -73728..-65536, so
+ *  the middle + 1500 is inside it, on the town's land north of the docks. */
 function hopFrom(p) {
-  const dx = CELL_MID.x - p.x, dy = CELL_MID.y - p.y, d = Math.hypot(dx, dy) || 1;
-  const s = d > HOP ? HOP / d : -HOP / d; // near the middle: hop away from it instead
-  return { x: Math.round(p.x + dx * s), y: Math.round(p.y + dy * s), z: Math.round(p.z + 200) };
+  const dx = CELL_MID.x - p.x, dy = CELL_MID.y - p.y, d = Math.hypot(dx, dy);
+  const t = d > HOP ? { x: p.x + dx * HOP / d, y: p.y + dy * HOP / d } : { x: p.x, y: p.y + HOP };
+  return { x: Math.round(t.x), y: Math.round(t.y), z: Math.round(p.z + 200) };
+}
+/** Never a degenerate hop: what is judged must be a real jump of about HOP. */
+function assertHop(p, t, what) {
+  assert.ok(dist2(p, t) > 1400, `${what}: the scenario asked for a ${Math.round(dist2(p, t))} u hop from ${JSON.stringify(p)} to ${JSON.stringify(t)} (want > 1400): nothing would be judged`);
 }
 
 export default async function run(ctx) {
@@ -66,6 +74,7 @@ export default async function run(ctx) {
   assert.equal(String(await a.eval('window.omw.state.cell||""')), SEYDA, 'A is not in Seyda Neen');
   const r0 = refusedLines(ctx).length;
   const t1 = hopFrom(p0);
+  assertHop(p0, t1, 'the control hop');
   const changes0 = cellChangeLines(ctx).length;
   await a.eval('window.omw.state.selfSnapAsked = ""; 1');
   await a.cmd(`snapto:${t1.x},${t1.y},${t1.z}`);
@@ -94,6 +103,10 @@ export default async function run(ctx) {
   // --- 2. the same hop by a script line.
   const p1 = await poseOf(a);
   const t2 = hopFrom(p1);
+  assertHop(p1, t2, 'the scripted hop');
+  // Position has no onGround: when the target is where the control snap stood A, start from the
+  // ground it found there (+50) rather than A's own height +200 (under the terrain if it rises).
+  if (landed && dist2(landed, t2) < 100) t2.z = Math.round(landed.z + 50);
   const r1 = refusedLines(ctx).length;
   const s0 = (await metric(ctx, 'omwmp_refused_total', /check="same_cell_jump_script"/)) ?? 0;
   await a.cmd(`mwscript:${FARGOTH.id}:Player->Position ${t2.x}, ${t2.y}, ${t2.z}, 0`);
