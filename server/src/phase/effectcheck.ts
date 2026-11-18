@@ -60,6 +60,9 @@ export interface EffectTables {
    *  character's fact: the peer keeps making that Disable (they are not selfGates) and the server
    *  files the peer's report as the base row (worldstate.ts), like the world's new-game scripts. */
   baseSelfDisablers: Set<string>;
+  /** OT3-794: the record ids those Disables hide (lowercased): their base state is disabled even
+   *  before the peer has reported it (worldstate.ts baseOnOf). */
+  baseSelfDisabled: Set<string>;
   /** OT3-676: "quest:index" -> the record ids a result script enables IN THE SAME BLOCK as the
    *  `Journal quest index` that writes the stage (Caius's "Orders": Journal "A2_2_6thHouse" 5 ;
    *  "dagoth gares"->enable). Explicit target, no journal gate (`when`), not reached through a
@@ -125,6 +128,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
   const selfToggles = new Set<string>();
   const refToggles = new Set<string>();
   const baseSelfDisablers = new Set<string>();
+  const baseSelfDisabled = new Set<string>();
   // OT3-794: per "script|target", the fresh-journal gate of a base self-disable, and the script's
   // own ungated Enable of the same target (it follows the gate's early return: skaalwere1Script).
   const selfDisableGate = new Map<string, JournalCond[]>();
@@ -185,6 +189,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
       const m = SITE_SCRIPT.exec(e.site);
       if (m) {
         baseSelfDisablers.add(m[1]!.toLowerCase());
+        baseSelfDisabled.add(e.target.toLowerCase());
         const k = `${m[1]!.toLowerCase()}|${e.target.toLowerCase()}`;
         if (!selfDisableGate.has(k)) selfDisableGate.set(k, (e.when as JournalCond[]).map((c) => ({ quest: c.quest.toLowerCase(), cmp: c.cmp, value: c.value })));
       }
@@ -245,7 +250,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
     for (const i of row.stages) if (typeof i === 'number' && Number.isFinite(i)) s.add(i);
   }
   const questStages = new Map([...stagesSeen].map(([q, s]) => [q, [...s].sort((a, b) => a - b)]));
-  return { byOpTarget, questStages, unlistedStages, selfToggles, refToggles, baseSelfDisablers, stageEnables, gatedEnables, stageWriters, stageEnableSources };
+  return { byOpTarget, questStages, unlistedStages, selfToggles, refToggles, baseSelfDisablers, baseSelfDisabled, stageEnables, gatedEnables, stageWriters, stageEnableSources };
 }
 
 export type EffectVerdict = 'staged' | 'near' | 'ungated' | 'unexpected';

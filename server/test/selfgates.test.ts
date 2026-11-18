@@ -299,6 +299,9 @@ test('OT3-794 retail tables: skaalwere1-6Script are base self-disables and not s
     }
   }
   assert.ok(gates.has('eb_pestscript'), 'the Underworks rats keep OT3-607\'s gate');
+  // s717: their objects are hidden in the base even before the peer reports it (worldstate.ts baseOnOf).
+  if (classes['almascript']) assert.ok(t.baseSelfDisabled.has('almalexia'), 'almaScript hides Almalexia below TR_MazedBand 90');
+  if (classes['skaalwere1script']) assert.ok(t.baseSelfDisabled.has('bm_werewolf_skaal1a3'));
   assert.ok(gates.size >= 100, `the other self-gating scripts are still gates (${gates.size})`);
 });
 

@@ -1104,6 +1104,22 @@ export class WorldState {
   /** OT3-794: is this (lowercased) script one whose implicit Disable runs on a fresh journal
    *  (EffectTables.baseSelfDisablers)? Unset = none. */
   baseSelfDisable?: (script: string) => boolean;
+  /** OT3-794 (s717): is this record hidden by such a Disable (EffectTables.baseSelfDisabled)? */
+  baseSelfDisabledRecord?: (recordId: string) => boolean;
+
+  /** OT3-794 (s717 on cd895b59): THE BASE OF A REF ITS OWN SCRIPT HIDES ON A FRESH JOURNAL IS
+   *  DISABLED, whether or not the peer has reported that Disable yet. Before the peer's report filed
+   *  the row, a character's enable (Gavas's result: almalexia->enable) was judged against the content
+   *  default (standing), so it was no fact (their own engine's earlier Disable, then the enable,
+   *  cleared each other), and the peer's later Disable, filed as the base row, hid Almalexia from
+   *  A and B alike, 140 ms after B's enable. Read as disabled, the enable is their `enabled` fact,
+   *  which the base row never overrides. Undefined = the content default, as before. */
+  private baseOnOf(doc: CellDoc, cellKey: string, refKey: string): boolean | undefined {
+    const row = doc.enabled?.[refKey];
+    if (row !== undefined || !this.baseSelfDisabledRecord) return row;
+    const rec = this.contentRefId?.(cellKey, refKey);
+    return rec !== undefined && this.baseSelfDisabledRecord(rec.toLowerCase()) ? false : undefined;
+  }
   /** OT3-278 (wire F3): where the content files put a ref (ContentTable.refPosition). */
   contentRefPos?: (cellKey: string, refKey: string) => { x: number; y: number; z: number } | undefined;
   /** OT3-574: is this ref a `stolen_goods` evidence chest (evidence-chests.json)? undefined = no
@@ -1187,7 +1203,7 @@ export class WorldState {
       if (cur?.t === 'enabled') return; // the client's report came first
       // No doc = nobody ever changed the cell: the ref is at the content default (cells.get
       // would create one).
-      const baseOn = this.cells.has(cellKey) ? (await this.cells.get(cellKey)).enabled?.[refKey] : undefined;
+      const baseOn = this.cells.has(cellKey) ? this.baseOnOf(await this.cells.get(cellKey), cellKey, refKey) : undefined; // OT3-794
       // Only where it changes what this character sees: a base that holds the ref disabled
       // (Startup), or their own `disabled` fact. A ref that stands anyway gets no fact.
       if (baseOn !== false && cur?.t !== 'disabled') return;
@@ -4295,7 +4311,7 @@ export class WorldState {
     // OT3-265: a quest toggle of a phase-relevant ref is the causer's fact; the peer's unattributed
     // copy is held and dropped when an attributed one matches (phase/capture.ts).
     if (!bypassCapture && this.captured(player, body, {
-      kind: on ? 'enable' : 'disable', origin: 'object', cellKey, refKey: ref.key, args: {}, baseOn: doc.enabled?.[ref.key],
+      kind: on ? 'enable' : 'disable', origin: 'object', cellKey, refKey: ref.key, args: {}, baseOn: this.baseOnOf(doc, cellKey, ref.key),
       ...(typeof body.get('script') === 'string' ? { script: body.get('script') as string } : {}),
     }, player.system ? () => this.enqueue(() => this.enabled(player, body, true), cellKey) : undefined)) return;
     const nowMs = Date.now();

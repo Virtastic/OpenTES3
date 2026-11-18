@@ -238,3 +238,65 @@ test('OT3-794: the peer\'s fresh-journal self-Disable of a phase ref is filed as
   await settle();
   assert.equal((await server.world.staffRefState('-20,25', 'c:14629:1')).enabled, undefined, 'an unlisted peer disable is not the base');
 });
+
+// s717 on cd895b59 (OT3-794 follow-up): almaScript hides Almalexia on a fresh journal ("if
+// GetJournalIndex TR_MazedBand < 90: Disable"), so since OT3-794 the peer runs that Disable, on its
+// dummy journal, also AFTER characters brought her in (an `enabled` fact each). It may only ever set
+// the shared base: it never touches a character's fact, and nobody who holds `enabled` is told to
+// hide her.
+for (const firstPeer of [true, false]) test(`OT3-794: the peer's fresh-journal self-Disable never clears or overrides a character's enabled fact (${firstPeer ? 'base row first' : 'characters first, the s717 order'})`, async (t) => {
+  const tables = join(tmpDataDir(), 'phase-tables');
+  mkdirSync(tables, { recursive: true });
+  const CELL = 'mournhold temple: high chapel';
+  writeFileSync(join(tables, 'phase-refs.json'), JSON.stringify({ [CELL]: { 'c:14405:0': { id: 'almalexia', stages: ['tr_sothasil:70'] } } }));
+  writeFileSync(join(tables, 'phase-ref-effects.json'), JSON.stringify({ stages: {}, unattributed: [
+    { op: 'disable', source: 'script:almascript', site: 'script:almascript:9', when: [{ quest: 'tr_mazedband', cmp: 'lt', value: 90 }], implicit: true, target: 'almalexia' },
+  ] }));
+  const prev = process.env.OMW_PHASE_TABLES;
+  process.env.OMW_PHASE_TABLES = tables;
+  const server = await startServer({
+    requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 8 } } as never,
+  });
+  if (prev === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = prev;
+  t.after(() => server.close());
+  const ALMA = { __refnum: { index: 14405, contentFile: 1 } };
+  const KEY = 'c:14405:1';
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  peer.sendCellChange(CELL, 0, 0, 0);
+  await settle();
+  if (firstPeer) {
+    // The peer's first run on its fresh journal: the base.
+    peer.sendEvent('ObjectEnabled', { ref: ALMA, cellKey: CELL, enabled: false, script: 'almaScript' });
+    await settle();
+    assert.equal((await server.world.staffRefState(CELL, KEY)).enabled, false, 'the base hides her');
+  }
+  const join2 = async (name: string) => {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    await c.joinAsNew(name);
+    c.sendCellChange(CELL, 0, 0, 0);
+    await c.waitEvent('PlayerCellChange');
+    return { c, charId: server.roster.inWorld().find((p) => p.name === name)!.charId! };
+  };
+  const a = await join2('Ann'), b = await join2('Bea');
+  // Each character's own quest brings her in (Gavas's result: almalexia->enable). Without a base row
+  // yet, their own engine hid her first (their almaScript below 90), then the enable.
+  for (const x of [a, b]) {
+    if (!firstPeer) x.c.sendEvent('ObjectEnabled', { ref: ALMA, cellKey: CELL, enabled: false, script: 'almascript' });
+    x.c.sendEvent('ObjectEnabled', { ref: ALMA, cellKey: CELL, enabled: true, script: 'almascript' });
+  }
+  await settle();
+  for (const x of [a, b]) assert.equal(server.world.viewerFacts?.(x.charId, CELL)?.[KEY]?.t, 'enabled', 'each holds her as enabled');
+  const offsBefore = [a, b].map((x) => x.c.inbox.events.filter((e) => e.name === 'ObjectEnabled' && (e.value as { enabled: boolean }).enabled === false).length);
+  // The peer's dummy runs almaScript again (TR_MazedBand 0 there): Disable.
+  peer.sendEvent('ObjectEnabled', { ref: ALMA, cellKey: CELL, enabled: false, script: 'almaScript' });
+  await settle();
+  for (const [i, x] of [a, b].entries()) {
+    assert.equal(server.world.viewerFacts?.(x.charId, CELL)?.[KEY]?.t, 'enabled', 'the fact is kept');
+    const offs = x.c.inbox.events.filter((e) => e.name === 'ObjectEnabled' && (e.value as { enabled: boolean }).enabled === false).length;
+    assert.equal(offs, offsBefore[i], 'nobody holding her is told to hide her');
+  }
+  assert.equal((await server.world.staffRefState(CELL, KEY)).enabled, false, 'the base still hides her for everyone else');
+});
