@@ -73,6 +73,14 @@ export class GreetOwners {
     return { row, changed: !had };
   }
 
+  /** OT3-803: the fight with this actor is over (its death became its fighters' private fact and the
+   *  peer stands the copy up again): forget its rows, so a later phase is no bystander of it. */
+  forget(cellKey: string, refKey: string): number {
+    let n = 0;
+    for (const [key, row] of this.rows) if (row.cellKey === cellKey && row.ref.key === refKey) { this.rows.delete(key); n++; }
+    return n;
+  }
+
   /** The rows of `cellKey` with a fighter still remembered. */
   rowsIn(cellKey: string, now = Date.now()): FoughtRow[] {
     const out: FoughtRow[] = [];

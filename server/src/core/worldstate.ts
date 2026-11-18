@@ -1111,6 +1111,8 @@ export class WorldState {
   /** OT3-794: is this (lowercased) script one whose implicit Disable runs on a fresh journal
    *  (EffectTables.baseSelfDisablers)? Unset = none. */
   baseSelfDisable?: (script: string) => boolean;
+  /** OT3-803: a phase copy's death became its witnesses' private fact (quests.greetOwners.forget). */
+  onPhaseCopyDeath?: (cellKey: string, refKey: string) => void;
   /** OT3-799: a captured script kill of a quest carrier: these characters hold its `dead` fact. */
   onCapturedDeath?: (charIds: string[], cellKey: string, refKey: string, recordId: string) => void;
 
@@ -3270,6 +3272,16 @@ export class WorldState {
       if (n > 0) {
         phased = true;
         log('info', 'phase.phase_copy_death', { cellKey, refKey: ref.key, recordId: deadRecord ?? null, chars: n });
+        // s718 on 846a5381: the peer holds ONE object for the ref, and it was still the corpse of A's
+        // fight: when B's own quest enabled her, that dead object was tagged into B's phase (OnDeath
+        // muted, forced greeting blocked, local script held). The death is A's fact now (it hides her
+        // from A), so the peer stands its copy up again (the OT3-634 resurrect, re-sent until it
+        // answers), and the ended fight's greeting record is forgotten.
+        if (ref.kind === 'ref') {
+          this.noteReviveDue(cellKey, ref.key);
+          this.flushRevives(cellKey);
+        }
+        this.onPhaseCopyDeath?.(cellKey, ref.key);
       }
     }
     // OT3-799 (s712 on a8e57a07): A SCRIPT KILL OF A QUEST CARRIER PAYS ITS KILLER. Dandras dies by his
