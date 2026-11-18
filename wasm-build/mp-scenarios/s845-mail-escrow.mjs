@@ -43,14 +43,35 @@ async function letterRow(ctx, toName) {
   finally { db.close(); }
 }
 
+const PLACEHOLDERS = new Set(['adventurer', 'new character']); // the slot labels before a name (accounts.ts PLACEHOLDER_NAMES)
+async function characterNameOf(ctx, account) {
+  assert.ok(account, 'B has no account name (__omwSelfName)');
+  const { DatabaseSync } = await import('node:sqlite');
+  const { join } = await import('node:path');
+  let names = [];
+  for (const until = Date.now() + STEP; Date.now() < until; await ctx.sleep(1_000)) {
+    const db = new DatabaseSync(join(ctx.serverDataDir, 'accounts.db'), { readOnly: true });
+    try {
+      names = db.prepare("SELECT json_extract(c.value, '$.name') AS n FROM accounts, json_each(accounts.doc, '$.characters') c WHERE accounts.key = lower(?)")
+        .all(account).map((r) => String(r.n ?? ''));
+    } finally { db.close(); }
+    const real = names.find((n) => n && !PLACEHOLDERS.has(n.toLowerCase()));
+    if (real) return real;
+  }
+  throw new Error(`B's character (account ${account}) still has no real name in accounts.db after ${STEP / 1000} s: ${JSON.stringify(names)}`);
+}
+
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
 
   // --- 1. B exists, then leaves.
   let b = await ctx.launchClient('mail-b', '', BOOT);
   await b.waitFor('window.omw.state.journalSynced === "true"', STEP, 'B: JournalSync consumed');
-  const bName = await nameOf(b);
-  assert.ok(bName, 'B has no character name (__omwSelfName)');
+  // OT3-650: a letter is addressed to a CHARACTER (mail.ts -> accounts.characterByName), not to the
+  // account the page knows (window.__omwSelfName is the mpuser): cd895b59 refused it no_such_player
+  // both tries. B's character name is read from the server's accounts.db by B's account, once the
+  // slot no longer carries a placeholder (chargen, or the session name a refused one is swapped for).
+  const bName = await characterNameOf(ctx, await nameOf(b));
   await b.waitFor('!!window.omw.state.mail', STEP, 'B: the mailbox arrived at join ([mail] enabled: the Mail tab mirror)');
   b.close();
   await ctx.sleep(3_000);
