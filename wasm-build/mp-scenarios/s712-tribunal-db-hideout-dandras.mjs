@@ -137,10 +137,17 @@ async function lootContract(ctx, c) {
     await c.eval('window.omw.state.lootTest = ""; 1');
     await c.cmd(`loot:${DANDRAS.rec}:${CONTRACT}`);
     await c.waitFor('String(window.omw.state.lootTest||"").length > 0', 30_000, 'x').catch(() => {});
+    // OT3-799 (a8e57a07): the local move is optimistic; a refused take is undone ~0.3 s later. Count
+    // only after the server's answer had time to land, or the move reads as "seen" and the wait
+    // for the payment is skipped.
+    await ctx.sleep(3_000);
   }
   const seen = await countUntil(ctx, c, CONTRACT, (x) => x >= 1, 60_000);
   await ctx.sleep(3_000); // a refused take's undo and the payment can cross: settle, then count
-  assert.equal(await countOf(c, CONTRACT), 1, `${c.name} holds ${await countOf(c, CONTRACT)} ${CONTRACT} after Dandras' death (seen ${seen}; loot: said ${await c.eval('window.omw.state.lootTest')}; neither the take nor the quest-loot payment gave exactly one)`);
+  const held = await countOf(c, CONTRACT);
+  const refused = srvEvents(ctx, 'phase.refused').filter((e) => e.from === c.name && e.reason === 'absent_in_phase').map((e) => `${e.name} ${e.refKey}`);
+  assert.equal(held, 1, `${c.name} holds ${held} ${CONTRACT} after Dandras' death (seen ${seen}; loot: said ${await c.eval('window.omw.state.lootTest')}; `
+    + `absent_in_phase refusals: ${refused.length ? refused.join(', ') : 'none'}; neither the take nor the quest-loot payment gave exactly one)`);
   await reaches(c, HUNT, 110, 'holding the contract (dbcontractScript)');
 }
 

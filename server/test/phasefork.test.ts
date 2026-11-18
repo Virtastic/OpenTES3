@@ -355,8 +355,8 @@ type Body = Record<string, unknown>;
 const evs = (c: TestClient, name: string) => c.inbox.events.filter((e) => e.name === name).map((e) => e.value as Body);
 
 async function world(t: test.TestContext, dataDir = tmpDataDir(), peerName = 'simpeer-world', phaseRefs?: Record<string, Record<string, { id: string }>>,
-  storyKills?: Record<string, { quest: string; index: number }[]>, storyUnlicensedFork = false) {
-  writeFileSync(pathJoin(dataDir, 'content-table.json'), JSON.stringify({ storyActors: { fargoth: ['fq'] } }));
+  storyKills?: Record<string, { quest: string; index: number }[]>, storyUnlicensedFork = false, content: Record<string, unknown> = {}) {
+  writeFileSync(pathJoin(dataDir, 'content-table.json'), JSON.stringify({ storyActors: { fargoth: ['fq'] }, ...content }));
   const savedTables = process.env.OMW_PHASE_TABLES;
   if (phaseRefs || storyKills) {
     writeFileSync(pathJoin(dataDir, 'phase-refs.json'), JSON.stringify(phaseRefs ?? {}));
@@ -799,6 +799,28 @@ test('OT3-785 wired: the credited killer opens and loots the shared corpse of a 
   const r = evs(a.c, 'ContainerOpResult').find((v) => v['opId'] === 7)!;
   assert.equal(r['reason'], undefined, `the killer's take of the shared corpse was refused: ${String(r['reason'])}`);
   assert.equal(r['ok'], true);
+});
+
+// OT3-799 (s712 on a8e57a07): Dandras dies by his greeting's SetHealth 0 on A's client: a captured
+// script kill, A's `dead` fact and no shared death. questLoot.onDead never ran and his body (out of
+// A's phase) refused A's take of the contract. The captured kill of a quest carrier now pays its
+// item to the characters holding `dead`, at once, as for a private kill (OT3-758).
+test('OT3-799 wired: a captured script kill of a quest carrier pays its quest item to the killer', async (t) => {
+  const { server, peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world', { [CELL]: { 'c:63:0': { id: 'quest_bandit' } } }, undefined, false,
+    { questItems: ['bk_dbcontract'], questCarriers: { quest_bandit: ['bk_dbcontract'] } });
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  a.c.sendEvent('ScriptEffect', { ref: R(63), cellKey: CELL, kind: 'kill', args: {}, script: 'dandrasgreet' });
+  await a.c.waitUntil(() => server.phases.wantedKeyOf(a.charId, CELL) !== undefined, 'A\'s script kill is A\'s dead fact');
+  peer.sendEvent('ActorDeath', { ref: R(63), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'quest_bandit' });
+  await a.c.waitUntil(() => evs(a.c, 'AdminGive').some((v) => v['recordId'] === 'bk_dbcontract'), 'A is paid the contract');
+  await settle(300);
+  assert.equal(evs(a.c, 'AdminGive').filter((v) => v['recordId'] === 'bk_dbcontract').length, 1, 'once');
+  assert.equal(evs(b.c, 'AdminGive').filter((v) => v['recordId'] === 'bk_dbcontract').length, 0, 'not the bystander');
+  // A second report (the holder's re-sent death) pays nothing more.
+  peer.sendEvent('ActorDeath', { ref: R(63), cellKey: CELL, epoch, deathNo: 2, killedRecordId: 'quest_bandit' });
+  await settle(400);
+  assert.equal(evs(a.c, 'AdminGive').filter((v) => v['recordId'] === 'bk_dbcontract').length, 1, 'a duplicate pays nothing');
 });
 
 // OT3-511 (s486): HR_MudcrabNest's crabs are no script's ref (not in phase-refs.json), but the hand-in

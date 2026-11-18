@@ -1110,6 +1110,8 @@ export class WorldState {
   /** OT3-794: is this (lowercased) script one whose implicit Disable runs on a fresh journal
    *  (EffectTables.baseSelfDisablers)? Unset = none. */
   baseSelfDisable?: (script: string) => boolean;
+  /** OT3-799: a captured script kill of a quest carrier: these characters hold its `dead` fact. */
+  onCapturedDeath?: (charIds: string[], cellKey: string, refKey: string, recordId: string) => void;
   /** OT3-792 (s719): with script classes off, a script whose outcome is one character's (client-class,
    *  reads a story global): the [sharing] peerClientLocals mode for the peer's toggles it makes;
    *  undefined = not such a script (or classes on). */
@@ -3198,6 +3200,23 @@ export class WorldState {
     // world's: not recorded in the shared doc and not relayed (the tally below still counts it).
     const phased = this.captured(player, body, { kind: 'death', origin: 'object', cellKey, refKey: ref.key, args: {} });
     const deadRecord = str(body.get('killedRecordId'), MAX_RECORD_ID)?.toLowerCase();
+    // OT3-799 (s712 on a8e57a07): A SCRIPT KILL OF A QUEST CARRIER PAYS ITS KILLER. Dandras dies by his
+    // greeting's SetHealth 0 on A's client: a captured script kill, so the death is A's `dead` fact
+    // and nothing else (no death row, no shared death), so questLoot.onDead never ran and his body,
+    // out of A's phase, refused A's take of the contract (absent_in_phase). The characters whose fact
+    // on the ref is now `dead` are owed its quest items at once and the body leaves their screens,
+    // as for a private kill (OT3-758); a second report pays nothing (questLoot keeps the ledger).
+    if (phased && deadRecord !== undefined && this.onCapturedDeath && (this.questItemsCarriedBy?.(deadRecord) ?? []).length > 0) {
+      const chars: string[] = [];
+      for (const p of this.roster.inWorld()) {
+        if (p.system === true || p.bot === true || !p.charId) continue;
+        if (this.factsFor(p, cellKey)?.[ref.key]?.t === 'dead') chars.push(p.charId);
+      }
+      if (chars.length > 0) {
+        log('info', 'quest.captured_death_loot', { cellKey, refKey: ref.key, recordId: deadRecord, chars: chars.length });
+        this.onCapturedDeath(chars, cellKey, ref.key, deadRecord);
+      }
+    }
     // OT3-269: a licensed fight with a story actor forks into the killer's phase (phase/fork.ts)
     // and an unlicensed blow is vetoed on the peer, so a story actor no longer dies here at the
     // hands of a player; any other death of it is an ordinary content death.
