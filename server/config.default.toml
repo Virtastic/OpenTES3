@@ -473,6 +473,9 @@ memberVarIsolation = true
 # client runs the same script itself; s726: the peer's copy of hircine2Script, relayed, overwrote
 # the player's own run mid-line and Hircine never asked). "observe": counted as
 # peer_client_class_observed and handled as before (filed and relayed to the cell).
+# OT3-792 (s719): the same switch covers the peer's ObjectEnabled from a client-class script that
+# reads a story global (treeliveScript: MournWeather), causer-less, on a ref that is no phase ref:
+# "drop" keeps it off the shared row and the cell (each client's own copy decides).
 peerClientLocals = "drop"
 # OT3-278: a taunt (or any dialogue result) that RAISES an NPC's Fight or Alarm on the talking
 # player's client. "private" (default): the raise is not relayed to the shared NPC; the fight

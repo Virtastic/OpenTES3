@@ -891,6 +891,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.tallyCredit = (p, kill) => killEffects.tallyCredit(p, kill); // OT3-319
   world.baseSelfDisable = (script) => contentTable.effectTables?.baseSelfDisablers.has(script) === true; // OT3-794
   world.baseSelfDisabledRecord = (recordId) => contentTable.effectTables?.baseSelfDisabled.has(recordId) === true; // OT3-794 (s717)
+  world.peerPlayerScoped = (script) => (!config.sharing.scriptClasses && contentTable.censusClassOf(script) === 'client'
+    && contentTable.storyGlobalScript(script) ? config.sharing.peerClientLocals : undefined); // OT3-792 (s719)
   world.onFight = (refKey, playerId) => killEffects.noteTarget(refKey, playerId); // OT3-616: it targeted them (weak; killeffects fightersOf)
   KillEffects.ASSIST_MS = config.sharing.killAssistSeconds * 1000;
   // OT3-198: a stronghold guest sees the owner's copy of the cell and takes nothing from it.

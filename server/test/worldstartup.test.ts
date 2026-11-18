@@ -300,3 +300,46 @@ for (const firstPeer of [true, false]) test(`OT3-794: the peer's fresh-journal s
   }
   assert.equal((await server.world.staffRefState(CELL, KEY)).enabled, false, 'the base still hides her for everyone else');
 });
+
+// OT3-792 (s719 on cd895b59): the peer runs client-class treeliveScript (reads MournWeather) on the
+// story globals it was last handed (A's storm, 7) and disabled Mournhold's living trees; the trees
+// are no phase ref, so the Disable became the shared row and reached B (MournWeather 0). A
+// causer-less peer toggle from such a script is neither stored nor relayed; a world-class script's
+// still is.
+test('OT3-792: the peer\'s causer-less toggle from a client-class story-global script is not shared; a world-class one is', async (t) => {
+  const tables = join(tmpDataDir(), 'phase-tables');
+  mkdirSync(tables, { recursive: true });
+  const CELL = 'mournhold, godsreach';
+  writeFileSync(join(tables, 'phase-refs.json'), JSON.stringify({}));
+  writeFileSync(join(tables, 'script-classes.json'), JSON.stringify({
+    treelivescript: { run: 'client', why: ['story-global'], attachedTo: ['act_flora_tree_mh_01'], analysis: { globalsRead: ['mournweather'] } },
+    gatescript: { run: 'world', why: ['world-only'], attachedTo: ['ex_gate'] },
+  }));
+  const prev = process.env.OMW_PHASE_TABLES;
+  process.env.OMW_PHASE_TABLES = tables;
+  const server = await startServer({
+    requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PEER_PASS } } as never,
+  });
+  if (prev === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = prev;
+  t.after(() => server.close());
+  const TREE = { __refnum: { index: 501, contentFile: 1 } };
+  const GATE = { __refnum: { index: 502, contentFile: 1 } };
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  peer.sendCellChange(CELL, 0, 0, 0);
+  const bea = await TestClient.connect(server.port);
+  t.after(() => bea.close());
+  await bea.joinAsNew('Bea');
+  bea.sendCellChange(CELL, 0, 0, 0);
+  await bea.waitEvent('PlayerCellChange');
+  await settle();
+  peer.sendEvent('ObjectEnabled', { ref: TREE, cellKey: CELL, enabled: false, script: 'treeliveScript' });
+  peer.sendEvent('ObjectEnabled', { ref: GATE, cellKey: CELL, enabled: false, script: 'gateScript' });
+  await bea.waitEvent('ObjectEnabled', (v) => JSON.stringify((v as { ref: unknown }).ref) === JSON.stringify(GATE));
+  await settle();
+  assert.equal(bea.inbox.events.filter((e) => e.name === 'ObjectEnabled' && JSON.stringify((e.value as { ref: unknown }).ref) === JSON.stringify(TREE)).length, 0,
+    'B was told to hide the tree on the peer\'s copy of A\'s weather');
+  assert.equal((await server.world.staffRefState(CELL, 'c:501:1')).enabled, undefined, 'the shared row holds the peer\'s guess');
+  assert.equal((await server.world.staffRefState(CELL, 'c:502:1')).enabled, false, 'a world-class script\'s toggle is still the world\'s');
+});

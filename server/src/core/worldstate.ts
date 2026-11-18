@@ -1104,6 +1104,10 @@ export class WorldState {
   /** OT3-794: is this (lowercased) script one whose implicit Disable runs on a fresh journal
    *  (EffectTables.baseSelfDisablers)? Unset = none. */
   baseSelfDisable?: (script: string) => boolean;
+  /** OT3-792 (s719): with script classes off, a script whose outcome is one character's (client-class,
+   *  reads a story global): the [sharing] peerClientLocals mode for the peer's toggles it makes;
+   *  undefined = not such a script (or classes on). */
+  peerPlayerScoped?: (script: string) => 'drop' | 'observe' | undefined;
   /** OT3-794 (s717): is this record hidden by such a Disable (EffectTables.baseSelfDisabled)? */
   baseSelfDisabledRecord?: (recordId: string) => boolean;
 
@@ -4307,6 +4311,26 @@ export class WorldState {
     if (player.system !== true && isStartupWrite(body.get('script'))) {
       log('debug', 'world.startup_client_dropped', { cellKey, key: ref.key, enabled: on, from: player.name });
       return;
+    }
+    // OT3-792 (s719 on cd895b59): THE PEER'S COPY OF A PLAYER-SCOPED SCRIPT DECIDES NOTHING SHARED.
+    // With script classes off the peer also runs client-class scripts that read a story global, on
+    // the story globals it was handed (OT3-278: the last character's): treeliveScript withered
+    // Mournhold's living trees with A's MournWeather 7, and, the trees being in no quest table
+    // (capture: 'world'), the peer's Disable became the shared row and reached B, whose own
+    // MournWeather is 0. A causer-less peer toggle from such a script of a ref that is no phase
+    // ref is dropped ([sharing] peerClientLocals, the same switch as the peer's copy of their
+    // locals: "observe" counts and keeps the old path); each client's own copy decides on its own
+    // globals. A phase ref takes the capture below (a fact or the peer-unattributed rule), so a
+    // peer toggle of a player-scoped script never reaches shared state or another character's facts.
+    if (player.system === true && !bypassCapture && this.peerPlayerScoped) {
+      const script = body.get('script');
+      const mode = typeof script === 'string' ? this.peerPlayerScoped(script.toLowerCase()) : undefined;
+      if (mode !== undefined && causerOf(player, body, this.roster).causerCharId === undefined
+        && this.phaseCapture?.relevant(cellKey, ref.key) !== true) {
+        metrics.memberVarIsolation.inc({ result: mode === 'drop' ? 'peer_client_toggle_dropped' : 'peer_client_toggle_observed' });
+        log('info', 'world.enabled_peer_client_class', { cellKey, key: ref.key, script, enabled: on, dropped: mode === 'drop' });
+        if (mode === 'drop') return;
+      }
     }
     // OT3-265: a quest toggle of a phase-relevant ref is the causer's fact; the peer's unattributed
     // copy is held and dropped when an attributed one matches (phase/capture.ts).

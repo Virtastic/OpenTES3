@@ -347,6 +347,10 @@ export class ContentTable {
     return this.censusClasses.get(id.toLowerCase());
   }
   private censusClasses = new Map<string, CensusClass>();
+  /** OT3-797 (s719): client-class scripts the scanner classes for reading or writing a story global
+   *  (`why` names story-global): their outcome is one character's (MournWeather, ...). */
+  storyGlobalScript(id: string): boolean { return this.storyGlobalScripts.has(id.toLowerCase()); }
+  private storyGlobalScripts = new Set<string>();
 
   /** OT3-282: reduce the scanner's script-classes.json (id -> {run, ...}) to the three id lists. */
   setScriptClasses(table: Record<string, { run?: unknown; why?: unknown; attachedTo?: unknown; analysis?: { onActivate?: unknown; onDeath?: unknown; globalsRead?: unknown; globalsWritten?: unknown; readsPlayer?: unknown; refWrites?: unknown; addsTopic?: unknown; playerSpells?: unknown } }>): void {
@@ -361,7 +365,9 @@ export class ContentTable {
     const census = new Map<string, CensusClass>();
     const actorGlobals = new Map<string, Set<string>>();
     const local = new Set<string>();
+    const storyScripts = new Set<string>();
     for (const [id, row] of Object.entries(table)) {
+      if (row?.run === 'client' && Array.isArray(row?.why) && row.why.includes('story-global')) storyScripts.add(id.toLowerCase());
       // OT3-681: a LOCAL script (attached to an object): it runs wherever that object's cell is loaded.
       if (Array.isArray(row?.attachedTo) && row.attachedTo.some((a) => typeof a === 'string')) local.add(id.toLowerCase());
       const run = row?.run;
@@ -423,6 +429,7 @@ export class ContentTable {
     }
     if (onActivate.length > 0) out.worldOnActivate = onActivate;
     this.censusClasses = census;
+    this.storyGlobalScripts = storyScripts;
     this.scriptClasses = out.world.length + out.client.length + out.both.length > 0 ? out : undefined;
     this.moveScripts = this.scriptClasses ? moves : undefined;
     this.localScripts = local;
