@@ -1892,6 +1892,39 @@ check('...and a stored or relayed Random100 is never applied over the local roll
   gv.Random100 == 15 and gv.random100 == nil and gv.quest_control == 2,
   tostring(gv.Random100) .. ' ' .. tostring(gv.random100) .. ' ' .. tostring(gv.quest_control))
 
+-- ============================================================ OT3-356: the scratch global's inbound values are said
+print('quests.lua -- test builds say every inbound value of _mwread\'s scratch global (s862, s863)')
+do
+  fresh()
+  package.loaded['scripts.mp.quests'] = nil
+  local envW = stubs.install({})
+  local q = require('scripts.mp.quests')
+  q.init({ playerFn = function() return nil end })
+  envW.setGlobal('Rent_Vos_Varo', 3)
+  envW.setGlobal('quest_control', 0)
+  q.tick(0)
+  local said = {}
+  local savedP = _G.print
+  _G.print = function(...) said[#said + 1] = table.concat({ ... }, ' ') end
+  local ok, err = pcall(function()
+    q.handlers.MP_GlobalVarUpdate({ name = 'Rent_Vos_Varo', value = -7, seq = 4 })
+    q.handlers.MP_GlobalVarUpdate({ name = 'quest_control', value = 1 })
+    q.handlers.MP_GlobalVarSync({ globals = { Rent_Vos_Varo = -7, quest_control = 2 } })
+  end)
+  _G.print = savedP
+  local mine = {}
+  for _, l in ipairs(said) do if l:find('[mp] global Rent_Vos_Varo inbound', 1, true) then mine[#mine + 1] = l end end
+  check('an inbound update and a sync of the scratch are said, with the engine\'s value before the update',
+    ok and #mine == 2 and mine[1]:find('GlobalVarUpdate = -7 (seq 4; the engine had 3)', 1, true) ~= nil and mine[2]:find('GlobalVarSync = -7', 1, true) ~= nil,
+    tostring(err) .. ' | ' .. table.concat(said, ' | '))
+  check('...and no other global is', not table.concat(said, ' '):find('quest_control inbound', 1, true))
+  local q2 = io.open('./openmw/files/data/scripts/mp/quests.lua'):read('*a')
+  local upd = q2:find('handlers.MP_GlobalVarUpdate = function(data)', 1, true)
+  local tb = upd and q2:find('-- @testhook begin', upd, true)
+  check('the inbound lines sit inside test-hook markers (a release bake blanks them)',
+    tb ~= nil and q2:find('if WATCHED_GLOBALS[string.lower(data.name)] then', tb, true) ~= nil)
+end
+
 -- ============================================================ quests.lua: a rejoin keeps the journal (OT3-454)
 -- A JournalEntry sent on a half-open socket is lost; the rejoin's JournalSync used to apply the
 -- server's older stage as authoritative and walk the engine back. Same epoch: the engine's stage

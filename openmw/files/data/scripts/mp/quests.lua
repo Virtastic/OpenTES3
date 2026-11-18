@@ -1291,9 +1291,25 @@ function quests.dropBorrowedCurse(player)
     end)
 end
 
+-- OT3-356 (s862, s863): the scratch global _mwread.mjs reads opcodes through (wasm-build/mp-scenarios).
+-- Its "line ran, scratch stuck at the sentinel, nothing logged" failures could be an inbound
+-- update putting the sentinel back; test builds say every inbound value for it.
+local WATCHED_GLOBALS = { rent_vos_varo = true }
+local function sayWatched(how, name, value, extra) -- called only from test-hook lines (blank in a release bake)
+    if type(name) == 'string' and WATCHED_GLOBALS[string.lower(name)] then
+        print(string.format('[mp] global %s inbound %s = %s%s', name, how, tostring(value), extra or ''))
+    end
+end
+
 handlers.MP_GlobalVarUpdate = function(data)
     if type(data.name) ~= 'string' or type(data.value) ~= 'number' then return end
     if notShared(data.name) then return end
+    -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+    if WATCHED_GLOBALS[string.lower(data.name)] then
+        local okE, had = pcall(function() return globalStore()[data.name] end)
+        sayWatched('GlobalVarUpdate', data.name, data.value, string.format(' (seq %s; the engine had %s)', tostring(data.seq), okE and tostring(had) or '?'))
+    end
+    -- @testhook end
     -- Cache first (echo guard), then write through to the engine.
     globals[data.name] = data.value
     if type(data.seq) == 'number' then globalSeq[data.name] = data.seq end
@@ -1320,6 +1336,9 @@ handlers.MP_GlobalVarSync = function(data)
     -- OT3-278: a global this client wrote that the sync does not include yet stays ours.
     local mine = outbox.pendingBy('GlobalVarUpdate', 'name', data.oseq)
     for name, value in pairs(data.globals or {}) do
+        -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+        sayWatched('GlobalVarSync', name, value, mine[name] ~= nil and ' (kept ours: pending)' or '')
+        -- @testhook end
         if mine[name] ~= nil then
             globals[name] = mine[name].value
             -- ...and its next write is stamped above the replay's, or the server refuses it.
