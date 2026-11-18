@@ -17927,6 +17927,145 @@ do
   package.loaded['scripts.mp.l10n'] = nil
 end
 
+-- ============================================================ OT3-776: skill-ups advance level progress in MP
+-- Reported on v1: "levelling Long Blade by fighting doesn't advance the level bar in
+-- multiplayer; in solo it does." This runs the REAL progression chain a multiplayer client has:
+-- the builtin SkillProgression (omw/skillhandlers.lua), the vanilla handlers that count a major
+-- skill's rise toward the level (data-mw/omw/playerskillhandlers.lua), and the two mp handlers
+-- that sit in front of them, cut out of their scripts verbatim: player.lua's OT3-447 weapon gate
+-- (the local swing on a puppet is dropped, the avatar's forwarded hit counts) and social.lua's
+-- OT3-91 party gain. The hits arrive through player.lua's own MP_SelfSkillUse handler, the way
+-- the peer's avatar hits reach the owner (AvatarSkillUse -> SelfSkillUse). Then identity.lua
+-- declares the counters, and a relog restores them from what was declared.
+print('OT3-776 — Long Blade trained by the avatar\'s blows advances level progress, in a party, across a relog')
+do
+  local function cut(src, from, to)
+    local a = src:find(from, 1, true)
+    local b = a and src:find(to, a, true)
+    return a and b and src:sub(a, b - 1) or nil
+  end
+  local plSrc = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local soSrc = io.open('./openmw/files/data/scripts/mp/social.lua'):read('*a')
+  local gateSrc = cut(plSrc, 'local WEAPON_SKILL_HIT = {', '\nlocal script = {')
+  local partySrc = cut(soSrc, 'local PARTY_SKILL_GAIN = 1.15', '\n-- OT3-278: every engine and event handler runs guarded')
+  local useSrc = plSrc:match('MP_SelfSkillUse = (function%(data%).-\n        end),')
+  check('the weapon gate, the party gain and MP_SelfSkillUse are where this test cuts them',
+    gateSrc ~= nil and partySrc ~= nil and useSrc ~= nil)
+
+  -- One character session: a Warrior (Long Blade major, combat specialization) at Long Blade 30.
+  local function session()
+    fresh()
+    local e = stubs.install({})
+    local GMST = { fMiscSkillBonus = 1.25, fMajorSkillBonus = 0.75, fMinorSkillBonus = 1.0, fSpecialSkillBonus = 0.8,
+      iLevelUpMajorMult = 1, iLevelUpMinorMult = 1, iLevelupMiscMultAttriubte = 0, iLevelUpMajorMultAttribute = 1,
+      iLevelUpMinorMultAttribute = 1, iLevelupSpecialization = 1, iLevelUpTotal = 10 }
+    local SKILLS = { longblade = { attribute = 'strength', specialization = 'combat', name = 'Long Blade' },
+      destruction = { attribute = 'willpower', specialization = 'magic', name = 'Destruction' } }
+    e.core.getGMST = function(k) return GMST[k] end
+    e.core.l10n = function() return function(k) return k end end
+    e.core.getSimulationTime = function() return 0 end
+    e.core.stats.Skill.record = function(id)
+      local s = SKILLS[id]; return s and { id = id, name = s.name, attribute = s.attribute, specialization = s.specialization,
+        skillGain = { 1, 1, 1, 1 } }
+    end
+    -- The engine reads every counter as a number (0 when none counted).
+    for _, a in ipairs({ 'strength', 'intelligence', 'willpower', 'agility', 'speed', 'endurance', 'personality', 'luck' }) do
+      e.level.skillIncreasesForAttribute[a] = 0
+    end
+    for _, sp in ipairs({ 'combat', 'magic', 'stealth' }) do e.level.skillIncreasesForSpecialization[sp] = 0 end
+    e.skills.longblade = { base = 30, progress = 0, damage = 0 }
+    e.skills.destruction = { base = 10, progress = 0, damage = 0 }
+    e.types.NPC.record = function() return { race = 'dark elf', head = 'h', hair = 'x', isMale = true, class = 'warrior', name = 'tester' } end
+    e.types.NPC.classes.record = function() return { specialization = 'combat',
+      majorSkills = { 'longblade', 'axe', 'bluntweapon', 'heavyarmor', 'armorer' },
+      minorSkills = { 'athletics', 'block', 'mediumarmor', 'spear', 'marksman' } } end
+    e.types.NPC.isWerewolf = function() return false end
+    package.loaded['openmw.ambient'] = { playSound = function() end }
+    package.loaded['openmw.ui'] = { showMessage = function() end }
+    package.loaded['openmw_aux.util'] = nil
+    local I = package.loaded['openmw.interfaces']
+    I.UI = { showInteractiveMessage = function() end }
+    -- Load order as the engine has it: builtin, then the game's (vfs-mw), then mp.omwscripts.
+    I.SkillProgression = assert(loadfile('./openmw/files/data/scripts/omw/skillhandlers.lua'))().interface
+    I.SkillProgression = assert(loadfile('./openmw/files/data-mw/scripts/omw/playerskillhandlers.lua'))().interface
+    local guard = require('scripts.mp.guard')
+    local party = { id = 0, members = {} }
+    local function run(src, env)
+      local fn = assert(loadstring(src))
+      setfenv(fn, setmetatable(env, { __index = SANDBOX_G }))
+      return fn()
+    end
+    run(gateSrc, { mp = e.mp, I = I, guard = guard })
+    run(partySrc, { I = I, guard = guard, party = party })
+    local selfSkillUse = run('return ' .. useSrc, { I = I })
+    local id = require('scripts.mp.identity')
+    return e, I, party, selfSkillUse, id
+  end
+  local function last(calls, name)
+    for i = #calls.events, 1, -1 do if calls.events[i].name == name then return calls.events[i].body end end
+  end
+  local function hitsUntil(e, selfSkillUse, base)
+    local n = 0
+    while e.skills.longblade.base < base and n < 500 do selfSkillUse({ skill = 'longblade', useType = 0 }); n = n + 1 end
+    return n
+  end
+
+  local e, I, party, selfSkillUse, id = session()
+  id.markBaselineReady()
+  id.tick(0)
+  -- The local swing hit a puppet and was cancelled: it must count for nothing.
+  for _ = 1, 50 do I.SkillProgression.skillUsed('longblade', { useType = 0 }) end
+  check('the local swing on a puppet counts nothing (OT3-447 gate)', e.skills.longblade.progress == 0 and e.level.progress == 0)
+  -- Solo: the avatar's blows raise Long Blade to 31.
+  local soloHits = hitsUntil(e, selfSkillUse, 31)
+  check('the avatar\'s forwarded blows raise Long Blade', e.skills.longblade.base == 31, 'base=' .. e.skills.longblade.base)
+  check('...and the rise is counted toward the level', e.level.progress == 1, 'progress=' .. tostring(e.level.progress))
+  -- A friend joins the party (Social, O): the gain is multiplied, the counting unchanged.
+  party.id = 7; party.members = { { acct = 'a' }, { acct = 'b' } }
+  local partyHits = hitsUntil(e, selfSkillUse, 32)
+  check('in a party the same rise takes fewer blows (OT3-91 gain)', partyHits > 0 and partyHits < math.ceil(32 * 0.75 * 0.8), -- solo, 31 -> 32 takes 20
+    'solo=' .. soloHits .. ' party=' .. partyHits)
+  hitsUntil(e, selfSkillUse, 33)
+  check('in a party every Long Blade rise still advances level progress', e.level.progress == 3,
+    'progress=' .. tostring(e.level.progress))
+  check('...and the Strength skill-up counter', e.level.skillIncreasesForAttribute.strength == 3,
+    'strength=' .. tostring(e.level.skillIncreasesForAttribute.strength))
+  check('...and the combat specialization counter', e.level.skillIncreasesForSpecialization.combat == 3,
+    'combat=' .. tostring(e.level.skillIncreasesForSpecialization.combat))
+  -- A misc skill rises without counting (vanilla): Destruction is not a Warrior major or minor.
+  for _ = 1, 500 do if e.skills.destruction.base > 10 then break end; I.SkillProgression.skillUsed('destruction', { useType = 0 }) end
+  check('a misc skill rise does not count toward the level (vanilla)', e.skills.destruction.base == 11 and e.level.progress == 3)
+  id.tick(2.0)
+  local lv, sk = last(e.calls, 'PlayerLevel'), last(e.calls, 'PlayerSkills')
+  check('PlayerLevel declares the advanced progress and counters',
+    lv and lv.progress == 3 and lv.attributeIncreases.strength == 3 and lv.specializationIncreases.combat == 3,
+    'progress=' .. tostring(lv and lv.progress))
+  check('PlayerSkills declares Long Blade 33', sk and sk.longblade == 33, 'longblade=' .. tostring(sk and sk.longblade))
+  -- Nothing that arrives mid-session puts an older counter back: only MP_ApplyRecord (the
+  -- SessionWelcome's record) writes it, and the server sends that once per join.
+  check('only the rejoin restore writes the level counters on the client',
+    select(2, plSrc:gsub('lv%.progress%s*=', '')) == 0 and select(2, soSrc:gsub('lv%.progress%s*=', '')) == 0)
+
+  -- RELOG: the server stores the declaration as stats.levelProgress (playerstate.ts handleLevel)
+  -- and hands it back in the SessionWelcome record.
+  local record = { stats = { level = lv.level, skills = { longblade = sk.longblade, destruction = sk.destruction },
+    levelProgress = { progress = lv.progress, attributes = lv.attributeIncreases, specializations = lv.specializationIncreases } } }
+  e, I, party, selfSkillUse, id = session()
+  id.applyRecord(record)
+  e.advance(1.0)
+  id.equipRetryTick(e.now())
+  check('after a relog Long Blade is 33', e.skills.longblade.base == 33, 'base=' .. e.skills.longblade.base)
+  check('...level progress is 3', e.level.progress == 3, 'progress=' .. tostring(e.level.progress))
+  check('...and the counters came back', e.level.skillIncreasesForAttribute.strength == 3
+    and e.level.skillIncreasesForSpecialization.combat == 3)
+  hitsUntil(e, selfSkillUse, 34)
+  check('the next rise after the relog counts on top (4, not 1)', e.level.progress == 4, 'progress=' .. tostring(e.level.progress))
+  id.tick(5.0)
+  lv = last(e.calls, 'PlayerLevel')
+  check('...and is declared', lv and lv.progress == 4, 'progress=' .. tostring(lv and lv.progress))
+  for _, k in ipairs({ 'openmw.ambient', 'openmw.ui' }) do package.loaded[k] = nil end
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

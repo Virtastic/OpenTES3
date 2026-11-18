@@ -1514,6 +1514,29 @@ local function dispatch(cmd)
             local ok, v = pcall(function() return types.Actor.stats.level(self).current end)
             mp.set('levelOf', tostring(ok and v or -1))
         end
+        -- OT3-776 (s936): the level bar. levelprog: 'p=<progress>;strength=<n>;combat=<n>;counts=<1|0>'
+        -- (counts: Long Blade is a major or minor skill of the class, so its rise is counted).
+        -- skillprog:<id>:<0..1>: a skill's progress toward its next point, so one real blow
+        -- raises it. setclass:<id>: a stock class, the way character creation applies one.
+        if cmd == 'levelprog' then
+            local ok, s = pcall(function()
+                local lv = types.Actor.stats.level(self)
+                local cls = types.NPC.classes.record(types.NPC.record(self).class)
+                local counts = 0
+                for _, l in ipairs({ cls.majorSkills, cls.minorSkills }) do
+                    for _, id in ipairs(l) do if id == 'longblade' then counts = 1 end end
+                end
+                return 'p=' .. tostring(lv.progress) .. ';strength=' .. tostring(lv.skillIncreasesForAttribute.strength)
+                    .. ';combat=' .. tostring(lv.skillIncreasesForSpecialization.combat) .. ';counts=' .. counts
+            end)
+            mp.set('levelProg', ok and s or ('error=' .. tostring(s)))
+        end
+        local spId, spVal = cmd:match('^skillprog:([%w_]+):([%d.]+)$')
+        if spId then
+            pcall(function() types.NPC.stats.skills[spId](self).progress = math.min(tonumber(spVal), 0.999) end)
+        end
+        local clsId = cmd:match('^setclass:([%w_ ]+)$')
+        if clsId then pcall(mp.applyChargen, { class = clsId }) end
         -- worldflags: this engine's teleporting and levitation switches, 'tele=1;lev=0' ('?' =
         -- unreadable), for s700 (OT3-651: Mournhold's rule is the player's in Mournhold only).
         if cmd == 'worldflags' then
