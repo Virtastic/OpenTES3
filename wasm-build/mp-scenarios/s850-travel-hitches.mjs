@@ -5,8 +5,10 @@
 // s470/s471/s742. Every other frame measurement stands still (s90, s177, s470); what a player
 // feels online is the stall at a cell edge, behind a load door, and on first sight of a crowd.
 //
-// One retail client, its link shaped from before the boot (CDP, the page AND the streamfs worker:
-// MEASURE_NET_KBPS down, default 20000 = 20 Mbit/s, MEASURE_NET_RTT_MS, default 60; MEASURE_NET=off
+// One retail client, its link shaped from before the boot (the page by CDP; the streamed game data,
+// which the streamfs WORKER reads and CDP cannot shape on a worker target (sweep 468af73c: "Not
+// supported"), at the play server: ctx.shapeStreamedData, each /mwdata/ range read RTT late and
+// its body at the rate, per request, not shared between parallel requests; MEASURE_NET_KBPS down, default 20000 = 20 Mbit/s, MEASURE_NET_RTT_MS, default 60; MEASURE_NET=off
 // for the bare loopback), at MEASURE_TIER (default: the page's own pick). Each PASS (MEASURE_PASSES,
 // default cold,warm: a fresh browser profile, then the same profile after a reload, so the chunk
 // store is warm and the in-memory LRU empty, as for a returning player) runs three segments:
@@ -76,6 +78,13 @@ const INDOORS = `(String(window.omw.state.cell||"") !== "" && !${OUTDOORS})`;
 
 export default async function run(ctx) {
   if (!measuring()) { ctx.log('SKIP: a measurement scenario (set MEASURE_ON=1; docs/MEASUREMENTS.md)'); return; }
+  // OT3-648: the streamed data's link, shaped at the play server for this scenario only (the play
+  // server outlives it: always put back).
+  const streamShape = NET_OFF ? null : await ctx.shapeStreamedData({ latencyMs: NET_RTT, kbps: NET_KBPS });
+  try { return await measure(ctx, streamShape); } finally { if (!NET_OFF) await ctx.shapeStreamedData({}).catch(() => {}); }
+}
+
+async function measure(ctx, streamShape) {
   const simPeer = ctx.startSimPeer('-2,-9');
   if (!simPeer) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   if (!existsSync(join(ROOT, 'play', 'mwdata', 'Morrowind.esm'))) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent'); return; }
@@ -84,9 +93,10 @@ export default async function run(ctx) {
 
   const netLabel = NET_OFF ? 'loopback' : `${NET_KBPS}kbps-${NET_RTT}ms`;
   const c = await ctx.launchClient('hitch', TIER ? `&tier=${TIER}` : '', BOOT);
-  const shaped = c.netShaped ?? null;
+  const shaped = NET_OFF ? null : { page: c.netShaped ?? null, streamed: streamShape };
   ctx.log(`link: ${NET_OFF ? 'not shaped (MEASURE_NET=off)' : JSON.stringify(shaped)}`);
-  if (!NET_OFF) assert.ok(shaped && shaped.page, `the link was not shaped: ${JSON.stringify(shaped)}`);
+  if (!NET_OFF) assert.ok(shaped.page && shaped.page.page, `the page's link was not shaped: ${JSON.stringify(shaped)}`);
+  if (!NET_OFF) assert.ok(streamShape && streamShape.kbps === NET_KBPS && streamShape.latencyMs === NET_RTT, `the streamed data was not shaped: ${JSON.stringify(streamShape)}`);
 
   const mark = (kind, what) => c.eval(markExpr(kind, what));
   const take = async () => JSON.parse(await c.eval(TAKE));
