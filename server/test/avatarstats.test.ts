@@ -966,6 +966,38 @@ test('back in a held cell after a client-ruled stretch, the frozen body is resee
   assert.ok(full, 'once the body says the seeded bars, the peer rules again');
 });
 
+// OT3-766 follow-up (s446 on 468af73c: peer bars 35/640 after toughen's fill): a heal claimed
+// while the body is being reseeded (the client's clock still says the peer rules, so the claim is
+// partial) was dropped as a partial client claim; the body then confirmed the OLD record.
+test('a heal claimed while the body is being reseeded lands in the record and in the reseed', async (t) => {
+  const { peer, a } = await world(t);
+  let seq = 0;
+  a.sendInput({ move: 1 }, ++seq);
+  const timer = setInterval(() => a.sendInput({ move: 1 }, ++seq), 100);
+  t.after(() => clearInterval(timer));
+  let body = { hp: { c: 35, b: 100 }, mp: { c: 50, b: 50 }, ft: { c: 80, b: 100 } };
+  const reporter = setInterval(() => peer.sendEvent('AvatarStatsBatch', { entries: [{ id: a.playerId, ...body }] }), 100);
+  t.after(() => clearInterval(reporter));
+  a.sendCellChange('seyda neen, census and excise office', 0, 0, 0);
+  await new Promise((r) => setTimeout(r, 400));
+  a.sendEvent('PlayerStatsDynamic', { hp: { c: 35, b: 100 }, mp: { c: 50, b: 50 }, ft: { c: 100, b: 100 } }); // a raised maximum, not yet filled
+  await new Promise((r) => setTimeout(r, 300));
+  a.sendCellChange('0,0', 0, 0, 0);
+  await peer.waitEvent('AvatarState', (v) => (v as { id?: number; handover?: boolean })?.id === a.playerId
+    && (v as { handover?: boolean }).handover === true, 3000);
+  peer.inbox.events.length = 0;
+  a.inbox.events.length = 0;
+  a.sendEvent('PlayerStatsDynamic', { hp: { c: 100, b: 100, d: 65 } }); // the fill, in the hold, partial
+  const again = await peer.waitEvent('AvatarState', (v) => (v as { id?: number; handover?: boolean })?.id === a.playerId
+    && (v as { handover?: boolean }).handover === true
+    && (v as { stats?: { dynamic?: { hp?: { c?: number } } } }).stats?.dynamic?.hp?.c === 100, 3000);
+  assert.ok(again, 'the body is reseeded with the healed record');
+  body = { hp: { c: 100, b: 100 }, mp: { c: 50, b: 50 }, ft: { c: 100, b: 100 } };
+  await a.waitEvent('SelfStats', (v) => (v as { hp?: { c?: number } })?.hp?.c === 100, 3000);
+  assert.equal(a.inbox.events.filter((e) => e.name === 'SelfStats' && (e.value as { hp?: { c?: number } }).hp?.c === 35).length, 0,
+    'the old current never reached the owner');
+});
+
 // OT3-300: a cure the owner's engine did WITHOUT a relayed effect (a shrine, a temple's cure or
 // restore bought in dialogue, a quest script) reaches the avatar as an explicit AvatarRestore.
 test('a fall of <attr>_damage reaches the peer as an explicit reduction; a rise does not', async (t) => {

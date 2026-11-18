@@ -394,7 +394,16 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
   // assertion is ignored -- one writer, same shape as the movement freshness gate. The
   // client's claim resumes ruling the moment peer reports stop (peer down, input tier
   // inactive for this player), so degraded mode needs no switchover signal here either.
-  if (player.peerStatsAt !== undefined && Date.now() - player.peerStatsAt <= PEER_STATS_FRESH_MS) {
+  // OT3-766 follow-up (s446 on 468af73c, peer bars 35/640 after a full fill): WHILE THE BODY IS
+  // BEING RESEEDED the peer rules nothing (its reports are held until the body says the record),
+  // yet the client's own clock still says the peer rules, so its claims are partial -- and the
+  // client-authoritative path below drops a partial claim quietly. The heal that filled the bar
+  // in that window was lost, the body confirmed the record's OLD current, and the player stood at
+  // 35 of 640. A claim in the hold is judged as one under the peer (same bounds), lands in the
+  // record, and the body is reseeded with the record it changed (handleAvatarStatsBatch waits
+  // for that one).
+  const reseeding = player.barsReseed !== undefined;
+  if (reseeding || (player.peerStatsAt !== undefined && Date.now() - player.peerStatsAt <= PEER_STATS_FRESH_MS)) {
     // A CLAIM NAMES ONLY WHAT THE CLIENT CHANGED. identity.lua sends just the bars it has a
     // local heal or spend for while the peer rules; a bar it merely echoes from the peer's
     // last report is omitted. Echoed, a report already overtaken by damage on the peer
@@ -591,6 +600,15 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
       const v = r[k]; if (!v) return {};
       return { [k]: { ...v, g: gains[k] } };
     };
+    if (reseeding) {
+      const doc = ctx.store.getCached(player.charId);
+      const seeded = doc?.stats?.dynamic?.hp;
+      if (worldPeer && doc && seeded) {
+        worldPeer.peer.sendEvent('AvatarState', { ...(avatarStateBody(player.id, doc, player.bounty, JOIN_SEED, player) as Record<string, JsLike>), handover: true });
+        player.barsReseed = { at: Date.now(), hp: seeded.c, b: seeded.b };
+      }
+      return true;
+    }
     if (worldPeer) worldPeer.peer.sendEvent('AvatarRestore', { id: player.id, ...withG('hp'), ...withG('mp'), ...withG('ft') });
     return true;
   }
