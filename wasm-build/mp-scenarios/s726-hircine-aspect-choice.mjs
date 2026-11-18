@@ -34,7 +34,7 @@
 //   - the aspect's corpse can be looted with loot: for both items.
 // SKIPS without Bloodmoon.esm. RETAIL DATA + managed peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
-import { BOOT, deadOrGoneExpr, goneExpr, hitUntil, ownerToken, standingExpr } from './_phase.mjs';
+import { BOOT, deadOrGoneExpr, hitUntil, ownerToken, standingExpr } from './_phase.mjs';
 import { LONG, countOf, countUntil, relogFresh, toughen } from './_journey.mjs';
 import { stageOf } from './_dialogue.mjs';
 import { snapTo } from './_dayone.mjs';
@@ -55,6 +55,7 @@ const CHOICES = [ // button -> stage, aspect, prize
   { button: 1, stage: 88, done: 93, aspect: 'bm_hircine_spdaspect', prize: 'bm_amulspd1' },
 ];
 const MARKS = [732, 733];
+let bHunt0; // B's BM_WildHunt once Karstaag is down (see run())
 const cellOf = async (c) => String(await c.eval('window.omw.state.cell||""'));
 /** hircine2Script as this engine runs it (lscript:, OT3-619): where it stands (speech 6: waiting
  *  for the player within 512 u at 82; 7-9: enable and the first line; 10: the box) and how far
@@ -71,7 +72,11 @@ async function hircineScript(ctx, c) {
 
 async function face(ctx, c, ch, other) {
   const g0 = await countOf(c, ch.prize);
-  await seamStage(ctx, c, HUNT, 82, 'the maze, Carius, Heart-Fang and Karstaag are not played');
+  if (await c.eval(standingExpr(GIANT))) { // B's turn: Karstaag stands again in B's world (a respawn or a per-character death)
+    ctx.log(`  (${c.name} sees ${GIANT} standing: killed first)`);
+    assert.ok(await hitUntil(ctx, c, GIANT, deadOrGoneExpr(GIANT), { dmg: 900, every: 1_000, budgetMs: 60_000 }) >= 0, `${c.name}: ${GIANT} never died`);
+  }
+  if (Number(await stageOf(c, HUNT) ?? 0) !== 82) await seamStage(ctx, c, HUNT, 82, 'the maze, Carius and Heart-Fang are not played');
   await snapTo(ctx, c, HIRCINE_AT, { cell: HALL, within: 300, what: "Hircine's place" });
   const box = await waitBox(ctx, c, { buttons: 3, ms: 120_000 });
   assert.ok(box, `${c.name}: Hircine's three-button box never came (BM_WildHunt ${await stageOf(c, HUNT)}; on screen ${JSON.stringify((await boxOf(c)).msgboxButtons)}; hircine2Script ${JSON.stringify(await hircineScript(ctx, c))})`);
@@ -79,7 +84,7 @@ async function face(ctx, c, ch, other) {
   if (other) {
     const ob = await boxOf(other);
     assert.ok(!ob.msgbox, `${other.name} (not on the hunt) got a box beside Hircine: ${JSON.stringify(ob.msgboxButtons)}`);
-    assert.equal(await stageOf(other, HUNT), undefined, `${c.name}'s Hircine wrote ${other.name}'s ${HUNT}`);
+    assert.equal(await stageOf(other, HUNT), bHunt0, `${c.name}'s Hircine wrote ${other.name}'s ${HUNT}`);
   }
   await pressBox(c, ch.button);
   await stageIs(c, HUNT, ch.stage, `the answer (button ${ch.button})`);
@@ -102,12 +107,24 @@ export default async function run(ctx) {
   let [a, b] = await pairIn(ctx, HALL, 'hh', MARKS);
   const token = await ownerToken(ctx);
   const iceberg = refsOf(ICEBERG_CELL, 'bm_ex_iceberg_collapsed');
-  for (const c of [a, b]) {
-    assert.equal(await stageOf(c, HUNT), undefined, `${c.name} already has ${HUNT}`);
-    seam(ctx, c, `${GIANT} disabled with setenabled: (Karstaag's fight is the beat before; alive he rewrites 82 to 80 within 1028 u)`);
-    await c.cmd(`setenabled:${GIANT}:0`);
-    await c.waitFor(`(${goneExpr(GIANT)})`, LONG, `${c.name} still sees ${GIANT}`);
-  }
+  for (const c of [a, b]) assert.equal(await stageOf(c, HUNT), undefined, `${c.name} already has ${HUNT}`);
+  // KARSTAAG FIRST, ON THE PEER. Sweeps of 1d545cd5 and 468af73c: setenabled: hid him on each
+  // client only (a client's toggle of a content actor in a peer-held cell is refused, OT3-166;
+  // bm_frost_giant is not phase-relevant), the peer's Karstaag (1500 health, blows of 80-125,
+  // Fight 90) killed both 215-health avatars in the hall, and both respawned in Seyda Neen
+  // ("hircine2Script {scripted:false, cell:-2,-9}"). A kills him with real blows instead
+  // (900 a blow, under [limits] maxHitDamage 1000), before anyone is toughened or snapped.
+  seam(ctx, a, `${GIANT} killed by A's blows before the hunt (Karstaag's fight is the beat before; alive he kills a fresh character and rewrites 82 to 80 within 1028 u)`);
+  await a.waitFor(standingExpr(GIANT), LONG, `${a.name} does not see ${GIANT} in the hall`);
+  const giantBlows = await hitUntil(ctx, a, GIANT, deadOrGoneExpr(GIANT), { dmg: 900, every: 1_000, budgetMs: 60_000 });
+  assert.ok(giantBlows >= 0, `${a.name}: ${GIANT} never died from A's blows`);
+  await b.waitFor(deadOrGoneExpr(GIANT), LONG, `${b.name} still sees ${GIANT} standing after A killed him`);
+  // B's own engine runs giantScript too (client class): within 1028 u of a living Karstaag B's
+  // journal reads 80 by B's own proximity, as in vanilla. B's journal from here on is the baseline
+  // A's hunt must not move.
+  bHunt0 = await stageOf(b, HUNT);
+  ctx.log(`  Karstaag down in ${giantBlows} blows; journals now A ${await stageOf(a, HUNT)}, B ${bHunt0}`);
+  assert.ok(!(Number(bHunt0 ?? 0) >= 82), `A's kill of Karstaag wrote B's ${HUNT} ${bHunt0} (his OnDeath ran as B's on B's engine)`);
   await Promise.all([toughen(ctx, a, 3), toughen(ctx, b, 3)]);
   await snapTo(ctx, b, { ...HIRCINE_AT, y: HIRCINE_AT.y - 250 }, { cell: HALL, within: 300, what: 'beside Hircine\'s place' });
 
@@ -115,7 +132,7 @@ export default async function run(ctx) {
   const bPrize = await countOf(b, CHOICES[0].prize);
   await face(ctx, a, CHOICES[0], b);
   await ctx.sleep(5_000);
-  assert.equal(await stageOf(b, HUNT), undefined, `A's hunt wrote B's ${HUNT}`);
+  assert.equal(await stageOf(b, HUNT), bHunt0, `A's hunt wrote B's ${HUNT}`);
   assert.equal(await countOf(b, CHOICES[0].prize), bPrize, "B received A's prize");
   assert.equal(await countOf(b, KEY), 0, "B received A's key");
   if (iceberg.length) {
@@ -132,7 +149,7 @@ export default async function run(ctx) {
   // --- 5. records and a relog.
   await ctx.sleep(5_000);
   assert.equal(storedStage(await storedOf(ctx, MARKS[0]), HUNT), 100, "A's stored BM_WildHunt is not 100");
-  assert.equal(storedStage(await storedOf(ctx, MARKS[1]), HUNT), undefined, "B's stored record holds A's hunt");
+  assert.equal(storedStage(await storedOf(ctx, MARKS[1]), HUNT), bHunt0, "B's stored record holds A's hunt");
   a = await relogFresh(ctx, a, 'hh-a', { ...BOOT, startCell: HALL });
   await stageIs(a, HUNT, 100, 'after the relog');
   assert.ok((await countOf(a, CHOICES[0].prize)) >= 1, "A lost Hircine's prize across the relog");
