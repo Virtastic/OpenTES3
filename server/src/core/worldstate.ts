@@ -445,13 +445,29 @@ export function actorStreamed(p: Pick<Player, 'system' | 'inChargen'>): boolean 
 
 /** OT3-278: a cell body for one human viewer: another character's private spawns left out
  *  (`viewChar` = the character whose world they see). The same object when the cell has none. */
-export function withoutPrivateSpawns(body: Record<string, JsLike>, doc: CellDoc, viewChar: string | undefined): Record<string, JsLike> {
-  const hidden = Object.values(doc.placed).filter((p) => p.owner !== undefined && p.owner.charId !== viewChar);
+export function withoutPrivateSpawns(body: Record<string, JsLike>, doc: CellDoc, viewChar: string | undefined,
+  viewPhase?: string): Record<string, JsLike> {
+  const hidden = Object.values(doc.placed).filter((p) => (p.owner !== undefined && p.owner.charId !== viewChar)
+    || (p.phases !== undefined && viewPhase !== undefined && !p.phases.includes(viewPhase))); // OT3-805
   if (hidden.length === 0) return body;
   const gone = new Set(hidden.map((p) => p.netId));
   return { ...body, placed: (body['placed'] as { netId: number }[]).filter((p) => !gone.has(p.netId)) as unknown as JsLike };
 }
 
+/** OT3-805: the phase keys a sim peer's summon inherited from its summoner (ObjectSpawnRequest
+ *  `phases`), bounded; undefined = none (it is in every phase, as before). */
+const MAX_SPAWN_PHASES = 32;
+export function spawnPhasesOf(body: LTable): string[] | undefined {
+  const v = body.get('phases');
+  if (!(v instanceof Map)) return undefined;
+  const out: string[] = [];
+  for (const x of v.values()) {
+    if (out.length >= MAX_SPAWN_PHASES) return undefined; // not a list we trust: every phase
+    const k = str(x, 128);
+    if (k && !out.includes(k)) out.push(k);
+  }
+  return out.length > 0 ? out.sort() : undefined;
+}
 /** OT3-452: shared cell-state bases kept (worldstate.ts sharedCellBase), oldest dropped first. */
 const CELL_BASE_MAX = 256;
 
@@ -478,7 +494,7 @@ export function cellStateBody(cellKey: string, doc: CellDoc, deaths: string[], w
   for (const key of unlockedBy(doc, charId)) locks[key] = {}; // OT3-381: what this character opened by hand
   const body: Record<string, JsLike> = {
     cellKey,
-    placed: Object.values(doc.placed).map(({ byAccount: _owner, owner: _private, ...p }) => p), // the owner stays server-side
+    placed: Object.values(doc.placed).map(({ byAccount: _owner, owner: _private, phases: _phases, ...p }) => p), // the owner (and OT3-805 phases) stay server-side
     deleted: [...doc.deleted, ...takenBy(doc, charId)],
     moved: { ...doc.moved },
     locks,
@@ -1345,7 +1361,7 @@ export class WorldState {
       const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey)) ?? emptyCellDoc();
       if (refs.length > cap) {
         const body = cellStateBody(cellKey, doc, this.liveDeaths(doc, cellKey), false, undefined, undefined, after);
-        p.peer.sendEvent('CellSnapshotReplace', p.system ? body : withoutPrivateSpawns(body, doc, this.viewerOf(p, cellKey)));
+        p.peer.sendEvent('CellSnapshotReplace', p.system ? body : withoutPrivateSpawns(body, doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey)));
         sent = 'snapshot';
         return;
       }
@@ -1621,6 +1637,10 @@ export class WorldState {
     if (refKey.charCodeAt(0) === 110 /* n */ && this.privateSpawns.size > 0) { // OT3-278: another character's private spawn
       const own = this.privateSpawns.get(refKey);
       if (own && this.viewerOf(p, cellKey) !== own.charId) return false;
+    }
+    if (refKey.charCodeAt(0) === 110 /* n */) { // OT3-805: a phase spawn is in its phases only
+      const phases = this.cells.getCached(cellKey)?.placed[refKey]?.phases;
+      if (phases && !phases.includes(this.avatarPhaseKey(p, cellKey) ?? BASE_PHASE)) return false;
     }
     if (!this.phaseStream.phased(cellKey)) return true;
     return this.phaseStream.present(cellKey, refKey, this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE);
@@ -3783,8 +3803,10 @@ export class WorldState {
     }
     // OT3-278: the holder naming a private spawn it made for `forId` (one we forwarded).
     const owner = actor ? this.takePrivateAsk(finite(body.get('forId')), cellKey, recordId) : undefined;
+    // OT3-805: a summon of a phase-tagged actor stands in its summoner's phases (actors.lua).
+    const phases = actor && !owner ? spawnPhasesOf(body) : undefined;
     const placed = { netId, recordId, cellKey, x, y, z, rotZ, count, byId: player.id, ...(player.system ? {} : { byAccount: player.accountKey }), ...(actor ? { actor: true } : {}), ...(Object.keys(state).length ? { state } : {}),
-      ...(owner ? { owner: { charId: owner.charId, at: Date.now() } } : {}) };
+      ...(owner ? { owner: { charId: owner.charId, at: Date.now() } } : {}), ...(phases ? { phases } : {}) };
     doc.placed[netRefKey(netId)] = placed;
     this.cells.markDirty(cellKey);
     if (owner) {
@@ -3795,10 +3817,12 @@ export class WorldState {
     // Ack first: the requester is in the cell-scoped broadcast set, and per-connection
     // WS FIFO guarantees it maps tempId->netId before its own ObjectPlace arrives.
     player.peer.sendEvent('ObjectSpawnAck', { tempId, netId });
-    const { byAccount: _owner, owner: _private, ...wire } = placed;
-    // A private spawn is shown to its owner's world only (them, party members following them).
-    this.relayCell(cellKey, 'ObjectPlace', wire, owner ? (p) => p.system !== true && this.viewerOf(p, cellKey) !== owner.charId : undefined);
-    log('info', 'world.spawn', { netId, recordId, cellKey, by: player.name });
+    const { byAccount: _owner, owner: _private, phases: _phases, ...wire } = placed;
+    // A private spawn is shown to its owner's world only (them, party members following them);
+    // OT3-805: a phase spawn to the viewers of its phases only.
+    this.relayCell(cellKey, 'ObjectPlace', wire, owner ? (p) => p.system !== true && this.viewerOf(p, cellKey) !== owner.charId
+      : phases ? (p) => p.system !== true && !phases.includes(this.avatarPhaseKey(p, cellKey) ?? BASE_PHASE) : undefined);
+    log('info', 'world.spawn', { netId, recordId, cellKey, by: player.name, ...(phases ? { phases } : {}) });
   }
 
   static readonly LITTER_EXPIRED_TEXT = msg('srv.litter.expired');
@@ -5668,7 +5692,7 @@ export class WorldState {
         ? this.sharedCellBase(cellKey, doc, deaths, withMv)
         : cellStateBody(cellKey, doc, deaths, withMv, viewer, ownMv, facts, arrivals);
       if (player.system) this.withPeerView(cellKey, body); // OT3-206 phases, OT3-268 variants
-      player.peer.sendEvent('WorldCellState', player.system ? body : withoutPrivateSpawns(body, doc, viewer));
+      player.peer.sendEvent('WorldCellState', player.system ? body : withoutPrivateSpawns(body, doc, viewer, this.avatarPhaseKey(player, cellKey)));
       if (player.system) this.notePeerPhases(player, cellKey, body); // OT3-267
       else {
         this.scriptFx.replay(player, cellKey); // OT3-307: the gate as it stands on the peer
@@ -5906,7 +5930,7 @@ export class WorldState {
     };
     // hears, not cellsVisible: the far holder keeps stale litter otherwise (346)
     this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
-      const f = p.system ? frameFor(p) : withoutPrivateSpawns(frameFor(p), doc, this.viewerOf(p, cellKey)); // OT3-278
+      const f = p.system ? frameFor(p) : withoutPrivateSpawns(frameFor(p), doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey)); // OT3-278
       p.peer.sendEvent('CellSnapshotReplace', f);
       if (p.system) this.notePeerPhases(p, cellKey, f); // OT3-267
     });

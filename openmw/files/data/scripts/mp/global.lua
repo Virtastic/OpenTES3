@@ -1428,7 +1428,7 @@ local function start()
         -- by net id on the actor stream (actors.lua actorAddr / actorOf).
         netIdOf = objects.netIdOf,
         objOfNet = objects.objOfNet,
-        requestNetActor = function(obj, cellKey) objects.requestSpawn(obj, nil, cellKey, false, true) end,
+        requestNetActor = function(obj, cellKey, phases) objects.requestSpawn(obj, nil, cellKey, false, true, phases) end, -- OT3-805
         ownCellKeyFn = function() return ownCellKeyCache end,
         ownIdFn = function() return net.state == 'Joined' and net.playerId or nil end,
         actorDeathFn = function(obj)

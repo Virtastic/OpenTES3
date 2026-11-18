@@ -406,6 +406,57 @@ local function actorTagId(ps, tracked, obj, now)
     return id
 end
 
+-- OT3-805: A SUMMON STANDS IN ITS SUMMONER'S PHASES. A runtime actor the engine summoned for a
+-- phase-tagged actor (Almalexia [kA] casting Summon Fabricant in Sotha Sil's dome, s718) was
+-- created untagged, and an untagged ref meets every phase (mwmp/phases.hpp phaseMasksMeet): the
+-- fabricants fought B, a base-phase player who could not even see Almalexia. The summon takes
+-- the summoner's tags (mp.summonerOf, the engine's noteSummon) and follows them when they change
+-- (re-read every PHASE_RECHECK). The summoner must be a world actor -- a content ref or a
+-- variant, whose tag set the server names (stream.ts) -- never an avatar body: an avatar is
+-- tagged with its player's key, a set the stream may not name, and a summon held back for an
+-- unnamed set would vanish from its own master's screen. An untagged summoner (every unphased
+-- cell) leaves the summon untagged and untouched, exactly as before. Peer only.
+local spawnTags = {} -- obj.id -> { at = real time, str = 'k1+k2' ('' = untagged), keys = {...} }
+local spawnTagsN = 0
+local function spawnerPhases(obj)
+    local okm, master = pcall(mp.summonerOf, obj)
+    if not (okm and master) then return true, nil end
+    if deps and deps.isMpPuppetFn then
+        local okp, isAvatar = pcall(deps.isMpPuppetFn, master)
+        if okp and isAvatar then return true, nil end
+    end
+    local ok, keys = pcall(mp.refPhases, master)
+    if not ok then return false end -- a summoner no longer resolvable: keep what the summon has
+    if type(keys) ~= 'table' or #keys == 0 then return true, nil end
+    local sorted = {}
+    for i, k in ipairs(keys) do sorted[i] = k end
+    table.sort(sorted)
+    return true, sorted
+end
+-- The tags `obj` inherited from its summoner (sorted), or nil. Applies them on the engine.
+function actors.inheritSpawnerPhases(obj, now)
+    if not (mp.isSystem() and mp.summonerOf and mp.refPhases and mp.setRefPhases) then return nil end
+    local okid, oid = pcall(function() return obj.id end)
+    if not okid or oid == nil then return nil end
+    local c = spawnTags[oid]
+    if c and now - c.at < PHASE_RECHECK then return c.keys end
+    local ok, keys = spawnerPhases(obj)
+    if not ok then return c and c.keys or nil end
+    local want = keys and table.concat(keys, '+') or ''
+    local had = c and c.str or ''
+    if want ~= had then
+        pcall(mp.setRefPhases, obj, keys or {})
+        print(string.format('[mp] summon phases: %s %s -> %s', tostring(obj.recordId), had == '' and '-' or had,
+            want == '' and '-' or want))
+    end
+    if not c then
+        if spawnTagsN >= 2048 then spawnTags, spawnTagsN = {}, 0 end
+        spawnTagsN = spawnTagsN + 1
+    end
+    spawnTags[oid] = { at = now, str = want, keys = keys }
+    return keys
+end
+
 local function broadcastCell(cellKey, epoch, cell, now, live)
     local batch = {}
     -- OT3-267: only a cell the server named phases for splits; an epoch past 2^24 cannot carry
@@ -426,6 +477,9 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
     -- named nothing about it travels -- nobody could resolve it -- so it is left out below.
     local addressable = {}
     for _, obj in ipairs(live) do
+        -- OT3-805: before it is named or streamed, a summon takes its summoner's phases.
+        local inherited = nil
+        if obj.count ~= 0 and not obj.contentFile then inherited = actors.inheritSpawnerPhases(obj, now) end
         -- COUNT 0 IS GONE. An expired summon is deleted with count 0 and stays valid; listed as
         -- live it was never "gone" below, so no ObjectDelete went out and every client's copy of
         -- the skeleton stood there for good, with no pose stream (npcNoPose, prod 2026-10-23).
@@ -453,7 +507,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
             -- try to build an actor from a record only this process knows.
             and not tostring(obj.recordId):lower():match('^generated:') then
             netPending[obj.id] = obj -- OT3-278: the body, so the row can be let go once it is gone
-            deps.requestNetActor(obj, cellKey)
+            deps.requestNetActor(obj, cellKey, inherited) -- OT3-805: the server shows it to those phases only
         end
     end
     live = addressable

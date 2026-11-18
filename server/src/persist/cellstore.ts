@@ -168,6 +168,9 @@ interface PlacedObject {
    *  script placed it. Named, listed and relayed only to viewers of that character's world
    *  (them and party members following them); never on the wire. */
   owner?: { charId: string; at: number };
+  /** OT3-805: a sim peer's summon of a phase-tagged actor: the summoner's phase keys. Listed and
+   *  relayed only to viewers in one of them; never on the wire. Absent = every phase. */
+  phases?: string[];
 }
 
 export type ContainerItems = { id: string; n: number }[];

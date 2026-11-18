@@ -3385,6 +3385,65 @@ do
   package.loaded['scripts.mp.actors'] = nil
 end
 
+print('OT3-805: a summon takes its phase-tagged summoner\'s phases on the peer; an avatar\'s or an untagged one\'s is left alone')
+do
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  stubs.install({ system = true })
+  local mp = package.loaded['openmw.mp']
+  local tags = { alma = { 'kA' }, base1 = { 'base' }, plain = {}, body = { 'kB' }, both = { 'kB', 'base' } }
+  local set = {} -- obj.id -> keys the engine was given
+  local calls = 0
+  mp.summonerOf = function(o)
+    local m = ({ fab1 = 'alma', fab2 = 'plain', fab3 = 'body', fab4 = 'both', fab5 = 'base1' })[o.id]
+    return m and { id = m } or nil
+  end
+  mp.refPhases = function(o) return tags[o.id] or set[o.id] or {} end
+  mp.setRefPhases = function(o, keys) calls = calls + 1; set[o.id] = keys end
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 1 end, isMpPuppetFn = function(o) return o.id == 'body' end })
+  local function k(t) return t and table.concat(t, '+') or 'nil' end
+  local fab1 = { id = 'fab1', recordId = 'fabricant_summon' }
+  check('Almalexia\'s [kA] summon is tagged kA and the tags come back for the naming',
+    k(actors.inheritSpawnerPhases(fab1, 10)) == 'kA' and k(set.fab1) == 'kA', k(set.fab1))
+  check('an untagged summoner leaves the summon untouched (no engine call)',
+    actors.inheritSpawnerPhases({ id = 'fab2' }, 10) == nil and set.fab2 == nil and calls == 1, tostring(calls))
+  check('an avatar body\'s summon is not tagged from the avatar\'s key',
+    actors.inheritSpawnerPhases({ id = 'fab3' }, 10) == nil and set.fab3 == nil)
+  check('a base-tagged summoner\'s summon is base, a multi-phase one\'s takes the sorted set',
+    k(actors.inheritSpawnerPhases({ id = 'fab5' }, 10)) == 'base' and k(actors.inheritSpawnerPhases({ id = 'fab4' }, 10)) == 'base+kB')
+  check('a summon with no summoner (a levelled roll) is left alone', actors.inheritSpawnerPhases({ id = 'lev' }, 10) == nil and set.lev == nil)
+  local before = calls
+  actors.inheritSpawnerPhases(fab1, 10.5)
+  check('re-read at most once a second, and no engine call while nothing changed', calls == before)
+  tags.alma = {} -- her fight ended: she is a base ref again
+  check('the summoner going untagged clears the summon\'s tags',
+    actors.inheritSpawnerPhases(fab1, 12) == nil and k(set.fab1) == '' and calls == before + 1, k(set.fab1))
+  -- Not the peer: nothing at all.
+  package.loaded['scripts.mp.actors'] = nil
+  stubs.install({ system = false })
+  local mpc = package.loaded['openmw.mp']
+  local cset = 0
+  mpc.summonerOf = function() return { id = 'alma' } end
+  mpc.refPhases = function() return { 'kA' } end
+  mpc.setRefPhases = function() cset = cset + 1 end
+  local cl = require('scripts.mp.actors')
+  cl.init({ ownIdFn = function() return 1 end })
+  check('a player client never retags a summon', cl.inheritSpawnerPhases({ id = 'fab1' }, 10) == nil and cset == 0)
+  -- Wiring: inherited before naming, and the naming request carries them.
+  local a = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+  local o = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local bc = a:match('local function broadcastCell%(.-\nend\n') or ''
+  check('broadcastCell inherits before it names the actor, and passes the tags on',
+    (bc:find('actors.inheritSpawnerPhases(obj, now)', 1, true) or math.huge) < (bc:find('deps.requestNetActor(obj, cellKey, inherited)', 1, true) or 0))
+  check('requestNetActor hands the phases to requestSpawn',
+    g:find('requestNetActor = function(obj, cellKey, phases) objects.requestSpawn(obj, nil, cellKey, false, true, phases) end', 1, true) ~= nil)
+  local rs = o:match('function objects%.requestSpawn(.-)\nend') or ''
+  check('ObjectSpawnRequest carries `phases` for an actor only', rs:find("phases = (actor == true and type(phases) == 'table' and #phases > 0) and phases or nil", 1, true) ~= nil)
+  package.loaded['scripts.mp.actors'] = nil
+end
+
 print('combat fix: the peer names who landed blows on an actor (avatar, summon, follower) for kill credit')
 do
   fresh()
@@ -8718,7 +8777,7 @@ do
   local rs = o:match('function objects%.requestSpawn(.-)\nend') or ''
   check('the naming request carries forId once', rs:find('forId = forId', 1, true) ~= nil and rs:find('objects.privateSpawnFor[obj.id] = nil', 1, true) ~= nil)
   check('the peer removes its own script-placed actor before naming it',
-    (a:find('mp.takeScriptPlaced, obj', 1, true) or math.huge) < (a:find('deps.requestNetActor(obj, cellKey)', 1, true) or 0)
+    (a:find('mp.takeScriptPlaced, obj', 1, true) or math.huge) < (a:find('deps.requestNetActor(obj, cellKey', 1, true) or 0)
     and a:find('obj:remove()', 1, true) ~= nil)
 end
 -- OT3-542: the peer's QuestSpawn relay (quests.lua -> mpQuestSpawn) keeps `private` and `phase`.

@@ -1461,7 +1461,7 @@ end
 -- character's world). Read once, when the actor is named.
 objects.privateSpawnFor = {}
 
-function objects.requestSpawn(obj, posOverride, cellKeyOverride, fromInventory, actor)
+function objects.requestSpawn(obj, posOverride, cellKeyOverride, fromInventory, actor, phases)
     tempCounter = tempCounter + 1
     local forId = actor == true and objects.privateSpawnFor[obj.id] or nil
     if forId ~= nil then objects.privateSpawnFor[obj.id] = nil end
@@ -1487,6 +1487,9 @@ function objects.requestSpawn(obj, posOverride, cellKeyOverride, fromInventory, 
         -- it from the record and puppets it; the actor stream then addresses it by net id.
         actor = actor == true or nil,
         forId = forId, -- OT3-278: whose private spawn this is (the server checks it named one)
+        -- OT3-805: the phases a summon inherited from its phase-tagged summoner (actors.lua): the
+        -- server shows it to the viewers of those phases only. Absent = every phase, as before.
+        phases = (actor == true and type(phases) == 'table' and #phases > 0) and phases or nil,
     })
 end
 
