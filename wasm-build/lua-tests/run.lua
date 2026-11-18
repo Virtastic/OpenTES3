@@ -12391,6 +12391,41 @@ local function loadAvatarsForDocTests()
   return ok, av, T
 end
 
+print('avatars.lua -- OT3-771: a body still dead after the server\'s resurrect, with a living bar, is stood up again')
+do
+  local ok, av = loadAvatarsForDocTests()
+  check('avatars.lua loads under the stubs', ok, tostring(av))
+  if ok then
+    local mpapi = package.loaded['openmw.mp']
+    local resurrects = 0
+    local savedR = mpapi.resurrect
+    mpapi.resurrect = function() resurrects = resurrects + 1 end
+    local events = {}
+    local body = { id = 'dl1', isValid = function() return true end, sendEvent = function(_, n, d) events[#events + 1] = { n = n, d = d } end }
+    av.init({ puppets = { [7] = { obj = body } }, remoteIdentity = {}, pushEquipmentToPuppet = function() end, kit = { idKey = tostring }, applyItemStates = function() end })
+    check('control: no resurrect asked, a dead body with a bar is left alone (a heal racing a death)',
+      av.clearDeadLatch(7, body, true, 17.5, 100) == false and av.clearDeadLatch(7, body, true, 17.5, 102) == false and resurrects == 0)
+    resurrects, events = 0, {}
+    local av2ok, av2 = loadAvatarsForDocTests()
+    av2.init({ puppets = { [7] = { obj = body } }, remoteIdentity = {}, pushEquipmentToPuppet = function() end, kit = { idKey = tostring }, applyItemStates = function() end })
+    package.loaded['openmw.mp'].resurrect = function() resurrects = resurrects + 1 end
+    av2.resurrectAt[7] = 200
+    check('a fresh mismatch is not acted on at once', av2.clearDeadLatch(7, body, true, 17.5, 201) == false and resurrects == 0)
+    check('after 1.5 s, with the server\'s resurrect a moment ago: resurrected again', av2.clearDeadLatch(7, body, true, 17.5, 202.6) == true and resurrects == 1)
+    check('...and its bar put back through the body\'s revive', events[#events] and events[#events].n == 'mpAvatarDowned'
+      and events[#events].d.kind == 'revive' and events[#events].d.hp == 17.5)
+    check('...at most once per 3 s', av2.clearDeadLatch(7, body, true, 17.5, 203.5) == false and resurrects == 1)
+    check('a living body clears the watch', av2.clearDeadLatch(7, body, false, 17.5, 204) == false)
+    local src = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+    check('the stats tick asks it of every body it reports, and the server\'s resurrect arms it',
+      src:find('M.clearDeadLatch(id, p.obj, okd and isDead == true, hp.current, now)', 1, true) ~= nil
+      and src:find('M.resurrectAt[id] = core.getRealTime()', 1, true) ~= nil)
+    mpapi.resurrect = savedR
+    package.loaded['openmw.mp'].resurrect = savedR
+  end
+  package.loaded['scripts.mp.avatars'] = nil
+end
+
 print('avatars.lua -- item states: seeded on a body\'s first doc, then only newer client stamps (OT3-278)')
 do
   local R = require('scripts.mp.reconcile')

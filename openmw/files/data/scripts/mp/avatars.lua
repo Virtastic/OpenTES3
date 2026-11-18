@@ -633,6 +633,7 @@ local function avatarStatsTick(now)
                     deadMismatchAt[id] = now
                     print(string.format('[mp] avatar #%s dead-latch mismatch: isDead=%s hp=%.1f/%.1f', tostring(id), tostring(isDead), hp.current, hp.base))
                 end
+                M.clearDeadLatch(id, p.obj, okd and isDead == true, hp.current, now)
                 return { id = id,
                     hp = { c = hp.current, b = hp.base },
                     mp = { c = m.current, b = m.base },
@@ -1285,7 +1286,31 @@ function M.downedClear(id, why)
 end
 -- AvatarResurrect (global.lua MP_AvatarResurrect, after the body is stood up): the server's
 -- bars, and the protection window when the revive carries one.
+-- OT3-771 (s724 on 468af73c): A RESURRECT THAT DID NOT TAKE. After a respawn the server said
+-- the player lives (AvatarResurrect: revivePuppet's mp.resurrect, then this revive), the body's
+-- bar came back (17.5/35, a weakened respawn's half) -- yet the engine still held it dead for
+-- 20+ s ("dead-latch mismatch"): the resurrect met a body in flight (the respawn's teleport) and
+-- did nothing, and a body the engine holds dead is no target, no foe, nothing. So: a body dead
+-- with a living bar for 1.5 s, the player not downed, a resurrect asked for in the last minute
+-- -> resurrect it again, and put the bar back (the engine's resurrect refills to base) through
+-- the body's own revive (avatar.lua: stat setters are Self-gated). At most once per 3 s.
+M.resurrectAt = {} -- id -> realtime of the server's last AvatarResurrect for that player
+local latchSince, latchFixAt = {}, {}
+function M.clearDeadLatch(id, obj, dead, hpNow, now)
+    if not (dead and hpNow >= 1) then latchSince[id] = nil; return false end
+    latchSince[id] = latchSince[id] or now
+    if now - latchSince[id] < 1.5 or downedSet[id] then return false end
+    local asked = M.resurrectAt[id]
+    if not asked or now - asked > 60 or now - (latchFixAt[id] or -10) < 3 then return false end
+    latchFixAt[id] = now
+    pcall(mp.resurrect, obj)
+    M.statsHoldUntil[id] = now + 0.3 -- not the resurrect's full bar before the revive lands
+    pcall(function() obj:sendEvent('mpAvatarDowned', { kind = 'revive', hp = hpNow }) end)
+    print(string.format('[mp] avatar #%s dead-latch cleared: resurrected again at hp=%.1f', tostring(id), hpNow))
+    return true
+end
 function M.downedRevive(id, data)
+    M.resurrectAt[id] = core.getRealTime()
     M.downedClear(id, 'resurrect')
     local ms = tonumber(data.protectMs) or 0
     -- OT3-175: a repeat death's respawn comes back at half. The resurrect above refilled the
