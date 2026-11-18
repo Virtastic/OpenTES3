@@ -5,6 +5,15 @@
 // item's record id is minted per-client ("Generated:0x<n>"), so a peer resolving the raw
 // id landed on an unrelated local record — once on a puppet's NPC record.
 //
+// OT3-81 (bd0ae97c): LAZY DELIVERY. A custom record is no longer pushed to every client at
+// creation, and a joiner is sent only the records it authored: the server sends a record to a
+// client right before the first event that names it (connection.ts sendEvent -> m7.ts
+// deliverRecords / recordRefsIn), the enchantment ahead of the item that carries it. So B resolves
+// A's cuirass when A drops it, the spell when A names its id in chat, the helm (and its
+// enchantment) when it is dropped; a late joiner C resolves what its cell's objects carry and is
+// never sent the spell nobody showed it. (This scenario still asserted the old push and had not
+// run since OT3-81: opentes3-work/diag/s71.md, OT3-782.)
+//
 // The trap this scenario is built to avoid: a placeholder stand-in still produces an
 // object with a netId, so "B sees an object" proves nothing. Every assertion here is on
 // the CONTENT of the record the peer resolved — name, kind, cost, effect, enchantment
@@ -50,21 +59,23 @@ export default async function run(ctx) {
   assert.ok(itemNetId.length > 0 && itemNetId !== itemLocalA,
     'the server id must be its own string, not the local dynamic id');
 
-  // The single-record RecordsSync push (§M7: peers must resolve the id BEFORE anything
-  // referencing it arrives, not only at their next join).
+  // OT3-81: nothing is pushed at creation; B has not been shown anything bearing this id.
+  await ctx.sleep(3_000);
+  assert.equal((await netRecords(b))[itemNetId], undefined,
+    `B was sent ${itemNetId} at creation, before anything named it (OT3-81: records travel lazily)`);
+
+  // A drops it: the wire carries the SERVER id, and the record reaches B ahead of the object.
+  await a.eval(`window.omw.send('drop:${itemLocalA}')`);
+  await a.waitFor('Object.keys(JSON.parse(window.omw.state.netObjects||"{}")).length === 1',
+    STEP_TIMEOUT, 'A tracks its drop');
   await b.waitFor(`JSON.parse(window.omw.state.netRecords||"{}")[${JSON.stringify(itemNetId)}] !== undefined`,
-    STEP_TIMEOUT, 'B received the record via RecordsSync');
+    STEP_TIMEOUT, 'B was sent the record with the dropped object (deliverRecords)');
   const itemLocalB = (await netRecords(b))[itemNetId];
   ctx.log(`B built local record ${itemLocalB} for ${itemNetId} (A's local id was ${itemLocalA})`);
   assert.notEqual(itemLocalB, itemLocalA,
     `both clients minted "${itemLocalB}" for this record — the id spaces did not diverge, so this run would not prove resolution`);
   const itemB = (await recordInfo(b))[itemNetId];
   assert.equal(itemB && itemB.name, ITEM_NAME, `B resolved the wrong record (${JSON.stringify(itemB)})`);
-
-  // A drops it: the wire carries the SERVER id, so B rebuilds the real item.
-  await a.eval(`window.omw.send('drop:${itemLocalA}')`);
-  await a.waitFor('Object.keys(JSON.parse(window.omw.state.netObjects||"{}")).length === 1',
-    STEP_TIMEOUT, 'A tracks its drop');
   await b.waitFor('Object.keys(JSON.parse(window.omw.state.netObjects||"{}")).length === 1',
     STEP_TIMEOUT, 'B placed the dropped object');
   const [na, nb] = await Promise.all([objNames(a), objNames(b)]);
@@ -80,8 +91,12 @@ export default async function run(ctx) {
   await a.waitFor(hasName(SPELL_NAME), STEP_TIMEOUT, 'A registered the custom spell');
   const spellEntryA = entryByName(await recordInfo(a), SPELL_NAME);
   const spellNetId = spellEntryA[0];
+  await ctx.sleep(2_000);
+  assert.equal((await netRecords(b))[spellNetId], undefined, `B was sent the spell ${spellNetId} before anything named it (OT3-81)`);
+  // A names the spell's id in chat: the line's relay to B carries the id, so the record goes first.
+  await a.eval(`window.omw.send('chatx:say::' + ${JSON.stringify('my spell ')} + ${JSON.stringify(spellNetId)})`);
   await b.waitFor(`(JSON.parse(window.omw.state.netRecordInfo||"{}")[${JSON.stringify(spellNetId)}]||{}).name === ${JSON.stringify(SPELL_NAME)}`,
-    STEP_TIMEOUT, 'B rebuilt the custom spell');
+    STEP_TIMEOUT, 'B rebuilt the custom spell once the chat line named it');
   const spellB = (await recordInfo(b))[spellNetId];
   ctx.log(`spell on A=${JSON.stringify(spellEntryA[1])} on B=${JSON.stringify(spellB)}`);
   assert.equal(spellB.kind, 'spell', 'B built the wrong record kind for a spell');
@@ -98,8 +113,14 @@ export default async function run(ctx) {
   const enchNetId = enchEntryA[0];
   assert.ok(enchEntryA[1].enchant, 'the enchanted item must carry an enchantment id on A');
 
+  // Dropped first: the helm's drop is the first event that names it, so B is sent the
+  // enchantment and then the helm ahead of the object (OT3-81: dependency first).
+  await ctx.sleep(2_000);
+  assert.equal((await netRecords(b))[enchNetId], undefined, `B was sent the helm ${enchNetId} before it was shown (OT3-81)`);
+  const enchLocalA = (await netRecords(a))[enchNetId];
+  await a.eval(`window.omw.send('drop:${enchLocalA}')`);
   await b.waitFor(`(JSON.parse(window.omw.state.netRecordInfo||"{}")[${JSON.stringify(enchNetId)}]||{}).name === ${JSON.stringify(ENCH_NAME)}`,
-    STEP_TIMEOUT, 'B rebuilt the enchanted item');
+    STEP_TIMEOUT, 'B rebuilt the enchanted item when it was dropped');
   const enchB = (await recordInfo(b))[enchNetId];
   ctx.log(`enchanted item on A=${JSON.stringify(enchEntryA[1])} on B=${JSON.stringify(enchB)}`);
   assert.ok(enchB.enchant, 'B rebuilt the item WITHOUT its enchantment');
@@ -109,22 +130,22 @@ export default async function run(ctx) {
     'the enchantment effect did not survive the round trip');
   assert.equal(enchB.enchantCharge, enchEntryA[1].enchantCharge,
     'the enchantment charge did not survive the round trip');
-
-  // Trade it through the world: A drops the helm, B must place the REAL one.
-  const enchLocalA = (await netRecords(a))[enchNetId];
-  await a.eval(`window.omw.send('drop:${enchLocalA}')`);
   await b.waitFor(`Object.values(JSON.parse(window.omw.state.netObjectNames||"{}")).indexOf(${JSON.stringify(ENCH_NAME)}) >= 0`,
     STEP_TIMEOUT, 'B placed the dropped enchanted item as the real record');
   ctx.log('ok: enchanted item traded A -> B with its enchantment intact');
 
   // --- a late joiner ---------------------------------------------------------------------
   const c = await ctx.launchClient('bot-c');
-  await c.waitFor('Object.keys(JSON.parse(window.omw.state.netRecords||"{}")).length >= 4',
-    STEP_TIMEOUT, 'C received the full RecordsSync at join (item, spell, enchantment, helm)');
-  await c.waitFor(`Object.values(JSON.parse(window.omw.state.netObjectNames||"{}")).indexOf(${JSON.stringify(ITEM_NAME)}) >= 0`,
-    STEP_TIMEOUT, 'C rebuilt the dropped custom item from the replayed records');
+  // OT3-81: C is sent what its cell's objects carry, with the cell state: the dropped cuirass and
+  // the helm (with its enchantment), never the spell nobody showed it.
+  for (const name of [ITEM_NAME, ENCH_NAME]) {
+    await c.waitFor(`Object.values(JSON.parse(window.omw.state.netObjectNames||"{}")).indexOf(${JSON.stringify(name)}) >= 0`,
+      STEP_TIMEOUT, `C rebuilt the dropped "${name}" from the records sent with the cell`);
+  }
   const infoC = await recordInfo(c);
-  assert.ok(entryByName(infoC, SPELL_NAME), 'C did not receive the custom spell');
-  assert.ok(entryByName(infoC, ENCH_NAME), 'C did not receive the enchanted item');
-  ctx.log('ok: custom records resolve for a live peer AND a late joiner');
+  const helmC = infoC[enchNetId];
+  assert.ok(helmC && helmC.enchant && helmC.enchantCharge === enchEntryA[1].enchantCharge,
+    `C rebuilt the helm without its enchantment (${JSON.stringify(helmC)})`);
+  assert.equal(entryByName(infoC, SPELL_NAME), undefined, 'C was sent the custom spell, which nothing named to C (OT3-81)');
+  ctx.log('ok: custom records reach a live peer when shown, and a late joiner with the objects that carry them');
 }
