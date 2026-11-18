@@ -48,6 +48,11 @@ const SEYDA_SPOT = { x: -11000, y: -70000, z: 400 }; // the Seyda Neen docks roa
 const BUSY_DELAY_MS = 120_000; // one game hour at [time] scale 30
 
 const said = (e) => String(e.text ?? '').replace(/^.*\[mp\] /, '');
+// OT3-664 (first run, d28601ee): the peer prints a RefId through operator<<(StringRefId), which
+// quotes it (stringrefid.cpp toDebugString): the roll line ends `-> "Rat"`, and a two-word record
+// `-> "kwama forager"`. `-> (\S+)` read `"rat"` and `forager"`, which no probe row is keyed by
+// (actors.lua keys rows by the bare recordId), so the first step never found its creature.
+const recOf = (line) => (String(line).match(/-> "?([^"]+?)"?\s*$/) || [])[1]?.toLowerCase();
 const probeRow = async (c, rec) => (await c.eval(`JSON.stringify(JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(rec)}]||null)`)) ?? 'null';
 
 export default async function run(ctx) {
@@ -69,16 +74,20 @@ export default async function run(ctx) {
   assert.ok(rolls.length > 0, 'the peer rolled no levelled list after A and B arrived in -2,-7 (nothing to kill)');
   await ctx.sleep(8_000); // the rest of the ring loads a few cells per frame
   // The first rolled creature A's screen shows standing (the rolls of the ring cells are farther).
+  // A record that stands ONCE on A's screen first (_markpick.mjs's rule, OT3-750): the probe row is
+  // one body per record (first wins), and -2,-7 rolled two rats on d28601ee, so with a duplicated
+  // record the swings and the dead check could read different bodies. A duplicated one is the
+  // fallback; the server's levelled-death count below proves the kill either way.
   let rec = null;
   for (const until = Date.now() + 60_000; Date.now() < until && rec === null; await ctx.sleep(2_000)) {
-    for (const line of peerSaid(/\[mp\] levelled spawn \S+ rolled at level \d+.* -> \S+/, since).map(said)) {
-      const r = (line.match(/-> (\S+)\s*$/) || [])[1]?.toLowerCase();
-      if (r && await a.eval(standingExpr(r))) { rec = r; break; }
-    }
+    const probe = JSON.parse(await a.eval('window.omw.state.actorProbe||"{}"'));
+    const rolled = [...new Set(peerSaid(/\[mp\] levelled spawn \S+ rolled at level \d+.* -> \S+/, since).map(said).map(recOf).filter(Boolean))];
+    const standing = rolled.filter((r) => probe[r] && probe[r].dead !== true);
+    rec = standing.find((r) => (probe[r].n ?? 1) === 1) ?? standing[0] ?? null;
   }
   assert.ok(rec !== null, `none of the rolled creatures stands on A's screen:${NL}  ${rolls.join(NL + '  ')}`);
   const before = JSON.parse(await probeRow(a, rec));
-  ctx.log(`rolled in and around -2,-7 (${rolls.length}); A hunts "${rec}" (net ${before?.net ?? '?'}, ${Math.round(Math.hypot((before?.x ?? 0) - SPOT_A.x, (before?.y ?? 0) - SPOT_A.y))} u away)`);
+  ctx.log(`rolled in and around -2,-7 (${rolls.length}); A hunts "${rec}" (n=${before?.n ?? '?'}, net ${before?.net ?? '?'}, ${Math.round(Math.hypot((before?.x ?? 0) - SPOT_A.x, (before?.y ?? 0) - SPOT_A.y))} u away)`);
 
   // --- 2. A kills it: a LEVELLED shared death.
   const lev0 = (await metric(ctx, 'omwmp_actor_deaths_shared_total', /kind="levelled"/)) ?? 0;
@@ -113,7 +122,7 @@ export default async function run(ctx) {
     assert.ok(rerolls > rerolls0, `omwmp_levelled_rerolls_total did not move (${rerolls0} -> ${rerolls})`);
   });
   const fresh = peerSaid(/\[mp\] levelled spawn \S+ rolled at (level \d+|the dummy's level).* -> \S+/, killedAt).map(said);
-  const rec2 = (fresh.at(-1)?.match(/-> (\S+)\s*$/) || [])[1]?.toLowerCase();
+  const rec2 = recOf(fresh.at(-1) ?? '');
   assert.ok(rec2, `the re-roll logged no new roll line: ${fresh.join(' | ') || 'none'}`);
   for (const c of pair) await c.waitFor(standingExpr(rec2), 60_000, `${c.name} sees the re-rolled "${rec2}" standing in -2,-7`);
   ctx.log(`ok: the list rolled again (${fresh.at(-1)}); both see "${rec2}" standing; corpse was net ${before?.net ?? '?'}, now ${JSON.parse(await probeRow(a, rec2))?.net ?? '?'}`);
