@@ -17,8 +17,9 @@
 //   3. A's GaminScript holds OnPCHitMe 1; B's (B cast nothing) still 0.
 // SERVER CONFIG: [sharing] scriptClasses = true with the scanner's real tables (_phase.mjs).
 // RETAIL DATA (Morrowind + Bloodmoon) + the managed sim peer + an engine baked with TEST_HOOKS=1
-// (lscript:, learnspell:, face:, press:). WRITTEN WITHOUT A RUN: "Fort Frostmoth" as a ?start=
-// cell (the exterior's name, as s214's "Erabenimsun Camp") is the first thing a run confirms.
+// (lscript:, learnspell:, face:, press:). FIRST RUN (sweep of 468af73c): ?start=Fort Frostmoth
+// worked (exterior -22,17), but Gamin is in -22,16 and the probe lists only the player's own cell;
+// the clients now step into his cell first.
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL, SCRIPT_CLASSES_RULES, scriptClassesEnv, waitClasses } from './_phase.mjs';
 import { probeOf, snapBeside } from './_realfight.mjs';
@@ -31,6 +32,9 @@ export const serverEnv = scriptClassesEnv;
 export const bootTimeoutMs = 420_000;
 const CELL = 'Fort Frostmoth';
 const NPC = 'gamin girith';
+// Bloodmoon.esm: his reference in exterior -22,16 (the cell key the mirror uses).
+const HOME = { x: -174391, y: 138690, z: 401 };
+const HOME_CELL = '-22,16';
 
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
@@ -38,9 +42,18 @@ export default async function run(ctx) {
   const boot = { ...BOOT, startCell: CELL };
   const a = await ctx.launchClient('sps-a', '', boot);
   const b = await ctx.launchClient('sps-b', '', boot);
+  // INTO HIS CELL. The actorProbe lists the actors of the player's OWN cell (actors.lua
+  // cellActors(ownCell)); ?start=Fort Frostmoth lands in -22,17 and Gamin stands in -22,16, so
+  // the first run (sweep of 468af73c) waited 300 s for a row that could never come. Each client
+  // steps beside his placed spot first.
   for (const c of [a, b]) {
     ctx.log(`${c.name}: ${await waitClasses(c)}`);
-    await c.waitFor(`(JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(NPC)}]||{}).puppet === true`, 300_000, `${c.name} sees ${NPC} as a puppet (the peer holds the fort)`);
+    await c.cmd(`snapto:${HOME.x + 60},${HOME.y - 120},${HOME.z + 8}`);
+    await c.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(HOME_CELL)}`, 60_000, `${c.name} stepped into ${HOME_CELL}, ${NPC}'s cell`);
+  }
+  for (const c of [a, b]) {
+    await c.waitFor(`(JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(NPC)}]||{}).puppet === true`, 180_000, `${c.name} sees ${NPC} as a puppet (the peer holds the fort)`)
+      .catch(async (e) => { throw new Error(`${e.message}; ${c.name}'s probe: ${JSON.stringify(await probeOf(c, NPC))}, cell ${await c.eval('String(window.omw.state.cell||"")')}, rows ${await c.eval('Object.keys(JSON.parse(window.omw.state.actorProbe||"{}")).join(",")')}`); });
   }
 
   // --- 1. the flag is down on both engines.
