@@ -70,7 +70,7 @@
 // Lua: a rebake), retail Morrowind.esm, the managed sim peer. Unrun at commit time.
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL } from './_phase.mjs';
-import { STEP, LONG, barsOf, cellOf, docByGlobal, hasExpr, pick, relogFresh, toughen } from './_journey.mjs';
+import { STEP, LONG, barsOf, cellOf, docByGlobal, hasExpr, pick, relogFresh, srv, toughen } from './_journey.mjs';
 import { bot, goodbye, stageExpr, talkTo, moveNear } from './_dialogue.mjs';
 import { scriptMove, seam } from './_contract.mjs';
 import { heldByPeer, snapTo, throughDoor } from './_dayone.mjs';
@@ -84,6 +84,11 @@ const MARK = 'FreedSlavesCounter', MA = 81, MB = 82;
 const TOMB = 'Hleran Ancestral Tomb', TOMB_RE = /^hleran ancestral tomb$/i, TOMB_VIA = 'in_velothismall_ndoor_01';
 const VAMPS = ['quarra vampire 1', 'quarra vampire 3', 'quarra vampire 2', 'quarra vampire 4'];
 const BLOOD = 'vampire blood quarra';
+/** OT3-791: a death of either character fails the run by name (it moves them to the respawn point). */
+function noDeaths(ctx, where) {
+  const deaths = srv(ctx, 'player.death').filter((e) => /^vamp-[ab]-/.test(String(e.name)));
+  assert.equal(deaths.length, 0, `${deaths.map((e) => `${e.name} died${e.killedBy ? ` (killed by ${JSON.stringify(e.killedBy)})` : ''}`).join('; ')} before ${where}`);
+}
 const SHOP = "Seyda Neen, Arrille's Tradehouse", SHOP_RE = /^seyda neen, arrille's tradehouse$/i, SHOP_VIA = 'arrille';
 const SHOP_SPOT = '-200 40 140'; // between Arrille's counter and the street door (in_nord_doorf_02 at -256,126)
 const LAIR = 'Druscashti, Upper Level', LAIR_RE = /^druscashti, upper level$/i, LAIR_VIA = 'door_dwrv_load00';
@@ -234,6 +239,15 @@ export default async function run(ctx) {
   assert.equal(await b.eval(`${rowExpr(idA0)}.vamp`), false, "B's row of A says vampire before A turned (or the page has no `vamp` field: an engine baked before OT3-649's mirror)");
   let check = await vampireCheck(ctx, a);
   ctx.log(`VampireCheck after the infection: ${JSON.stringify(check?.vars)}`);
+  // OT3-791: Tribunal's dbattackScript rolls a Dark Brotherhood ambush on every rest (GetPCSleep,
+  // Random 100: 20% at level 1, PlaceAtPC db_assassin1b) until TR_dbAttack >= 50. A rests five
+  // days here: on d28601ee an assassin killed A in the shop on both tries, kept killing A at the
+  // respawn point, and pulled Arrille into the fight (B's greeting then refused busy_combat;
+  // opentes3-work/diag/s728.md). The script's own exit, as s453 does (OT3-757); this scenario is
+  // about vampirism.
+  await a.cmd('quest:tr_dbattack:50');
+  await a.waitFor(`Object.entries(JSON.parse(window.omw.state.journalEngine||"{}")).some(([k,v])=>k.toLowerCase()==="tr_dbattack"&&v>=50)`,
+    STEP, 'TR_DBAttack reads 50 (the ambush script stands down)');
   await sleepFor(ctx, a, 24);
   check = await vampireCheck(ctx, a);
   const count1 = Number(check?.vars?.daycount ?? -1);
@@ -278,11 +292,13 @@ export default async function run(ctx) {
   assert.equal(rec.blood, false, 'the blood is still in the stored spellbook after the change');
   assert.ok(rec.face, 'the stored appearance names no vampireSpell (the face would not reach other players)');
 
+  noDeaths(ctx, 'B saw the face');
   // --- 3. B sees the face.
   let idA = String(await a.eval('window.omw.state.playerId'));
   await b.waitFor(`${rowExpr(idA)}.vamp === true`, LONG, "B's puppet of A never carried the Vampirism effect (puppets[].vamp)");
   ctx.log('ok: B sees A as a vampire');
 
+  noDeaths(ctx, 'the greetings');
   // --- 4. townspeople.
   const b1 = await greet(ctx, b, 0);
   const a1 = await greet(ctx, a, Math.PI);
@@ -293,6 +309,7 @@ export default async function run(ctx) {
     if (g.vampGreeting || g.goodbye || g.topics.length === 0) findings.push(`Arrille did not answer B normally ${w} (INFO ${g.info}, goodbye ${g.goodbye}, topics ${g.topics.length})`);
   }
 
+  noDeaths(ctx, 'the relog');
   // --- 5. a relog as a vampire.
   a = await relogFresh(ctx, a, 'vamp-a', BOOT);
   await a.waitFor(`${SHOP_RE}.test(String(window.omw.state.cell||""))`, LONG, 'A came back in the tradehouse');
