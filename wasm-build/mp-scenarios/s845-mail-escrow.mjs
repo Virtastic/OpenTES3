@@ -22,7 +22,10 @@ import { GOLD, STEP, countOf, countUntil, give, joinFresh, relogFresh } from './
 
 export const bootTimeoutMs = 420_000;
 export const serverRules = '\n[mail]\nenabled = true\n';
-const ITEM = 'iron_dagger';
+// The WEAP record id (Morrowind.esm), with its space: 'iron_dagger' is only the mesh's name
+// (w\W_iron_dagger.nif), and give: refused it as an unknown ID on the first run (d28601ee,
+// opentes3-work/diag/s845.md). Every other scenario says 'iron dagger'.
+const ITEM = 'iron dagger';
 const nameOf = async (c) => String(await c.eval('window.__omwSelfName || ""'));
 const mailOf = async (c) => JSON.parse(await c.eval('window.omw.state.mail || "{}"'));
 const resultOf = async (c) => JSON.parse(await c.eval('window.omw.state.mailResult || "{}"'));
@@ -93,7 +96,7 @@ export default async function run(ctx) {
   const seqB = Number((await resultOf(b)).seq || 0);
   const clicked = await b.eval(`(function(){ var c = document.querySelector('#omw-social [data-mail="${mailId}"]'); if (!c) return 'no card';
     var bs = c.querySelectorAll('button'); for (var i = 0; i < bs.length; i++) if (bs[i].textContent === 'collect') { bs[i].click(); return 'clicked'; } return 'no button'; })()`);
-  assert.equal(clicked, 'clicked', 'the letter card has no collect button');
+  assert.equal(clicked, 'clicked', `the letter card has no collect button (${clicked}; buttons: ${await b.eval(`JSON.stringify(Array.from(document.querySelectorAll('#omw-social [data-mail="${mailId}"] button')).map(function(x){ return x.textContent; }))`)})`);
   const got = await resultAfter(b, 'Collect', seqB, 'B: the server answered the collect');
   assert.equal(got.ok, true, `the collect was refused: ${JSON.stringify(got)}`);
   assert.equal(await countUntil(ctx, b, ITEM, (n) => n === dagB + 1), dagB + 1, 'B did not gain exactly one dagger');
