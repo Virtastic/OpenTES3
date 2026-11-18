@@ -35,7 +35,7 @@
 // RETAIL DATA (Morrowind + Tribunal) + managed peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
 import { realTables, standingExpr } from './_phase.mjs';
-import { LONG, STEP, countOf, globalOf } from './_journey.mjs';
+import { LONG, STEP, countOf, globalOf, srvMatching } from './_journey.mjs';
 import { bot } from './_dialogue.mjs';
 import { snapTo } from './_dayone.mjs';
 import { MARKS, converse, findings, jumpFrom, pair, reaches, relogBoth, sameAs, seam, skipped, snapshotOf, stageByHook, stageNow, stageWithin, stored, storedGlobal, storedStage } from './_trib.mjs';
@@ -58,7 +58,19 @@ async function machine(ctx, c, side, f) {
   await stageByHook(ctx, c, 'tr_mazedband', 100, 'the Mazed Band given to Almalexia (s716)');
   seam(ctx, c, "almalexia enabled by setenabled: (Gavas's \"speak with her directly\" result, played in s716)");
   await c.cmd(`setenabled:${ALMA.rec}:1`);
-  await c.waitFor(standingExpr(ALMA.rec), LONG, `${c.name} does not see Almalexia after her enable`);
+  // cd895b59 rerun (diag/s717.md): in B's turn a server ObjectEnabled false reached A and B ~140 ms
+  // after B's enable, and the server tail of that run did not reach back to it. A timeout now
+  // prints the server's phase / enable events and the peer's lines about Almalexia, so the next
+  // run names the path (a peer report of almaScript's Disable written to the shared phase, or a
+  // variant relay).
+  await c.waitFor(standingExpr(ALMA.rec), LONG, `${c.name} does not see Almalexia after her enable`)
+    .catch((e) => {
+      const ev = srvMatching(ctx, /^(phase\.|world\.(base_self|enabled|startup))/).filter((x) => /almalexia|c:14405:/i.test(JSON.stringify(x)))
+        .slice(-8).map((x) => JSON.stringify(x).slice(0, 260));
+      const peer = String(ctx.serverLogTail(1e9)).split('\n').filter((l) => /simpeer\.output/.test(l) && /almalexia/i.test(l) && !/Follow on peer/.test(l))
+        .slice(-8).map((l) => l.slice(0, 260));
+      throw new Error(`${e.message.split('\n')[0]} | server phase/enable events on her: ${ev.join(' || ') || '(none)'} | peer lines about her: ${peer.join(' || ') || '(none)'} | ${c.logMatches(/almalexia.*(DISABLED|ENABLED)|mpTestSetEnabled: almalexia/).slice(-3).join(' | ')}`);
+    });
   await stageByHook(ctx, c, QUEST, 70, 'the End of Times investigation');
   await converse(ctx, c, ALMA.rec, [{ topic: 'ashstorms in mournhold', expectInfo: INFO.coherer }], { side });
   await reaches(c, QUEST, 80, `Almalexia's request (INFO ${INFO.coherer})`);
