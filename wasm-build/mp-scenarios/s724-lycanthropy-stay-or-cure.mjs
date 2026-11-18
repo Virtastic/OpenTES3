@@ -21,10 +21,10 @@
 //   3. A CHOOSES THE WOLF: sleeps 24 h at a time (sleep:, the engine's rest, under restSky "personal"
 //      so A's own calendar moves) until A's PCWerewolf reads 1 (at most 6 sleeps; three in vanilla);
 //      B's PCWerewolf stays 0.
-//   4. Night on A's clock (rest: to 22:00): A becomes the wolf (identity; B's puppet row of A reads
+//   4. Both move to the empty Blodskaal's House (out of Korst's sight). Night on A's clock (rest: to 22:00): A becomes the wolf (identity; B's puppet row of A reads
 //      were=true, s459's mirror). Day again (rest: to 08:00): human. Night again, by sleeping: the
 //      second change writes BM_Ceremony2 10 on A only; B's journal has none.
-//   5. By day Korst greets A with the werewolf's goodbye; the stored records agree (A: PCWerewolf 1,
+//   5. By day A carries no bounty (nobody saw the changes) and goes back to the hut, where Korst greets A with the werewolf's goodbye; the stored records agree (A: PCWerewolf 1,
 //      BM_Ceremony2 10; B: 100, no blood) and survive A's relog.
 // THE HOOKS, plainly: quest: and mwscript:Player->AddSpell "werewolf blood" (wereskaalScript's own
 // line) for the siege (SEAMS), give:/use: for the potion, sleep:/rest: for the nights.
@@ -36,12 +36,12 @@
 //   - PlayBink is a no-op on the harness page (?novid) and does not hold the script.
 // SKIPS without Bloodmoon.esm. RETAIL DATA + managed peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
-import { BOOT } from './_phase.mjs';
+import { BOOT, srvEvents } from './_phase.mjs';
 import { LONG, STEP, give, hasExpr, relogFresh, toughen } from './_journey.mjs';
 import { stageOf, talkTo, goodbye } from './_dialogue.mjs';
 import { converse } from './_contract.mjs';
 import {
-  globalsOf, noLuaErrors, pairIn, seam, seamStage, skipWithoutBloodmoon, stageIs, storedGlobal, storedOf, storedSpells, storedStage,
+  globalsOf, goInto, noLuaErrors, pairIn, seam, seamStage, skipWithoutBloodmoon, stageIs, storedGlobal, storedOf, storedSpells, storedStage,
   storedUntil, tablesEnv,
 } from './_solstheim.mjs';
 
@@ -51,6 +51,19 @@ export const serverRules = 'restSky = "personal"';
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 50 * 60_000;
 const HUT = "Skaal Village, Shaman's Hut", KORST = 'korst wind-eye';
+// d28601ee (diag/s724.md): KORST KILLS THE WOLF. He is the hut's one actor (level 60, a silver
+// mace, summons), he saw both changes (two werewolf crimes, 2000 bounty) and fought the wolf on
+// the peer: A died in the second night or the morning, and the untoughened B, caught in the
+// fight, before it. The nights are played in an empty Skaal interior instead (The Blodskaal's
+// House has no actors in Bloodmoon.esm), with nobody to see the change; A goes back to Korst
+// by day for the werewolf's goodbye.
+const HOUSE = "Skaal Village, The Blodskaal's House", VIA = 'furn_com_cauldron_02'; // one in each room
+const IN_HOUSE = { x: 0, y: 200, z: 40 }, IN_HUT = { x: 0, y: 60, z: -200 };
+const bountyOf = async (c) => Number(await c.eval('window.omw.state.bounty||"0"') || 0);
+const noDeath = (ctx, name, when) => {
+  const d = srvEvents(ctx, 'player.death').filter((e) => e.name === name);
+  assert.equal(d.length, 0, `${name} died ${when} (${d.length}x, last ${JSON.stringify(d.slice(-1)[0] ?? null)})`);
+};
 const QUEST = 'bm_skaalattack', DREAM = 'bm_ceremony2', BLOOD = 'werewolf blood', CURE = 'p_cure_common_s';
 const MARKS = [728, 729];
 const hourOf = async (c) => Number(JSON.parse(await c.eval('window.omw.state.gameTime||"{}"')).gameHour);
@@ -113,7 +126,7 @@ export default async function run(ctx) {
   // 35 health, died as the wolf in the hut and respawned away from it ("avatar #2 dead-latch
   // mismatch: isDead=true hp=17.5/35", a weakened respawn), so "A sees korst wind-eye" timed out
   // in the morning. A is toughened first so the wolf outlives its two nights beside Korst.
-  await toughen(ctx, a, 8);
+  await Promise.all([toughen(ctx, a, 8), toughen(ctx, b, 5)]); // B stands beside a wolf all night
   let sleeps = 0;
   for (; sleeps < 6 && !(await a.eval(hasExpr('globalVars', 'PCWerewolf', 1))); sleeps++) {
     await a.eval("window.omw.state.slept = ''; 1");
@@ -125,7 +138,11 @@ export default async function run(ctx) {
   ctx.log(`ok: A became a werewolf after ${sleeps} day-long sleeps (vanilla: 3)`);
   assert.equal((await globalsOf(b, ['PCWerewolf'])).pcwerewolf, 0, "A's lycanthropy set B's PCWerewolf");
 
-  // --- 4. the first night, the day, the second night and its dream.
+  // --- 4. the first night, the day, the second night and its dream, out of Korst's sight.
+  for (const [c, dx] of [[a, 0], [b, 150]]) {
+    seam(ctx, c, `into "${HOUSE}" by PositionCell on ${VIA} (out of Korst's sight for the wolf nights)`);
+    await goInto(ctx, c, VIA, HOUSE, { ...IN_HOUSE, x: IN_HOUSE.x + dx });
+  }
   const idA = String(await a.eval('window.omw.state.playerId'));
   await b.waitFor(`${wolfRow(idA)}.x !== undefined`, LONG, 'B draws A');
   if (!isNight(await hourOf(a))) await restTo(ctx, a, 22);
@@ -151,8 +168,15 @@ export default async function run(ctx) {
 
   // --- 5. Korst turns the wolf away; the records; the relog.
   await b.waitFor(`${wolfRow(idA)}.were === false`, 90_000, 'A is still a wolf in the morning');
-  assert.equal((await a.eval('String(window.omw.state.cell||"")')).toLowerCase(), HUT.toLowerCase(),
-    `A is not in the Shaman's Hut in the morning (died as the wolf and respawned elsewhere?)`);
+  noDeath(ctx, a.name, 'during the wolf nights');
+  noDeath(ctx, b.name, 'during the wolf nights');
+  assert.equal((await a.eval('String(window.omw.state.cell||"")')).toLowerCase(), HOUSE.toLowerCase(),
+    `A is not in ${HOUSE} in the morning`);
+  wc = await wereChange(ctx, a);
+  for (const until = Date.now() + 60_000; Date.now() < until && !(wc?.vars?.makewolf === 0 && wc?.vars?.fadecontrol === 0); await ctx.sleep(2_000)) wc = await wereChange(ctx, a);
+  assert.equal(await bountyOf(a), 0, `A carries a bounty of ${await bountyOf(a)} after two unwitnessed changes in the empty house`);
+  seam(ctx, a, `into "${HUT}" by PositionCell on ${VIA} (back to Korst by day)`);
+  await goInto(ctx, a, VIA, HUT, IN_HUT);
   const hello = await talkTo(ctx, a, KORST, { side: 0 });
   assert.equal(String(hello.info), '14886229411303327677', `Korst greeted the werewolf A with INFO ${hello.info}, not the werewolf's goodbye`);
   await goodbye(a).catch(() => {});
@@ -167,6 +191,8 @@ export default async function run(ctx) {
   // OT3-772: the night change and the change back are explained causes, never an implausible step.
   const steps = String(ctx.serverLogTail(1e9)).split('\n').filter((l) => /state\.implausible_gain/.test(l) && /base_step/.test(l));
   assert.equal(steps.length, 0, `an honest lycanthrope was refused base_step ${steps.length}x: ${steps.slice(-3).map((l) => l.slice(0, 300)).join(' | ')}`);
+  noDeath(ctx, a.name, 'during the run');
+  noDeath(ctx, b.name, 'during the run');
   noLuaErrors(a, b);
   ctx.log('PASS: one character took the cure, the other kept the wolf and dreamt; neither choice reached the other');
 }
