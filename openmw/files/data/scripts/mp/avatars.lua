@@ -1241,6 +1241,8 @@ local downedSet = {} -- id -> { deadline = realtime, body = id of the body last 
 local protectSet = {} -- id -> { untilT = realtime, sweptAt = realtime }
 local DOWNED_SLACK_S = 10
 local PROTECT_MAX_S = 10 -- a protectMs beyond this is a bad message, not a rule
+local RESPAWN_GRACE_S = 5 -- OT3-788: a respawned body is out of new fights this long
+local respawnGrace = {} -- id -> realtime the respawn grace ends
 local downedTickAt = 0
 local function downedSafetyS(bleedMs)
     local f = (net.flags and net.flags.downed) or {}
@@ -1334,7 +1336,25 @@ function M.downedRevive(id, data)
         toBody(id, { kind = 'revive', hp = tonumber(data.hp), fatigueFraction = tonumber(data.fatigueFraction), weakened = weak,
             protectMs = math.min(ms, PROTECT_MAX_S * 1000) })
     end
-    if ms <= 0 then return end
+    if ms <= 0 then
+        -- OT3-788 (s728 on d28601ee): A RESPAWN IS NOT A RETURN TO THE FIGHT. A Dark Brotherhood
+        -- assassin killed A in Arrille's tradehouse; A respawned at -2,-9 and died there three more
+        -- times, 6-11 s apart, the assassin still landing blows on the same body. The engine drops
+        -- a dead target, but the resurrect stands the SAME object up with its foes' combat
+        -- packages still pointing at it, and the body follows its owner out only once the
+        -- teleport lands: every foe went straight back at it. So every respawn sweeps the body's
+        -- foes (their fights on it end, the killer's included) and keeps it out of new fights for
+        -- RESPAWN_GRACE_S -- no hit veto (a respawn is no revive protection), just the busy flag
+        -- the protection uses, ended by the same tick.
+        local o = bodyOf(id)
+        if o then
+            respawnGrace[id] = core.getRealTime() + RESPAWN_GRACE_S -- not protectSet: hits still land
+            pcall(mp.setAvatarBusy, o, true)
+            sweepFoes(o)
+            print(string.format('[mp] respawn: #%s foes stood down, %.0f s out of new fights', tostring(id), RESPAWN_GRACE_S))
+        end
+        return
+    end
     local now = core.getRealTime()
     protectSet[id] = { untilT = now + math.min(ms / 1000, PROTECT_MAX_S), sweptAt = now }
     local o = bodyOf(id)
@@ -1359,6 +1379,7 @@ end
 -- The body is gone (left, rebuilt): nothing of it may outlive it.
 function M.downedForget(id)
     M.statsHoldUntil[id] = nil
+    respawnGrace[id] = nil
     downedSet[id] = nil
     protectSet[id] = nil
 end
@@ -1382,6 +1403,13 @@ local function downedTick(now)
                 setUnharmed(id, true)
             end
             followersPassive(id)
+        end
+    end
+    for id, untilT in pairs(respawnGrace) do -- OT3-788
+        if now >= untilT then
+            respawnGrace[id] = nil
+            local o = bodyOf(id)
+            if o and not protectSet[id] then pcall(mp.setAvatarBusy, o, false) end
         end
     end
     for id, pr in pairs(protectSet) do

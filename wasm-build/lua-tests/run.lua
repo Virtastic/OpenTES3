@@ -11104,7 +11104,11 @@ do
     local nBody = #bodyEv
     avs.downedRevive(1, { cellKey = 'x', x = 1, y = 2, z = 3, restoreHp = true })
     check('a respawn resurrect clears the down and protects nothing', not avs.isDowned(1) and not avs.isProtected(1))
-    check('...and sends the body no bars (the resurrect\'s full refill stands)', #bodyEv == nBody + 1 and bodyEv[#bodyEv].d.kind == 'off')
+    -- (OT3-788: the respawn also tells every OTHER actor to stop fighting the body -- here the old
+    -- body still in activeActors gets a stopcombat; only the body's own downed events count.)
+    local downedEv = {}
+    for i = nBody + 1, #bodyEv do if bodyEv[i].name == 'mpAvatarDowned' then downedEv[#downedEv + 1] = bodyEv[i] end end
+    check('...and sends the body no bars (the resurrect\'s full refill stands)', #downedEv == 1 and downedEv[1].d.kind == 'off')
     -- OT3-175: a weakened respawn (a second death inside 5 minutes) tells the body to halve.
     avs.statsHoldUntil[1] = nil
     avs.downedRevive(1, { cellKey = 'x', x = 1, y = 2, z = 3, restoreHp = true, weakened = true })
@@ -13016,6 +13020,37 @@ do
     av.applyRestore(5, { ad = { speed = { to = 1, by = 2 } } })
     check('an attribute cure goes to the body as damageCure', events[1] and events[1].name == 'mpAvatarStats'
       and events[1].data.damageCure.speed.by == 2 and events[1].data.doc == nil)
+  end
+  package.loaded['scripts.mp.avatars'] = nil
+end
+
+print('avatars.lua -- OT3-788: a respawn stands the body\'s foes down and keeps it out of new fights for a few seconds')
+do
+  local ok, av, T = loadAvatarsForDocTests()
+  check('avatars.lua loads under the stubs', ok, tostring(av))
+  if ok then
+    local C = package.loaded['openmw.core']
+    local now = 500
+    C.getRealTime = function() return now end
+    local mpapi = package.loaded['openmw.mp']
+    local busy = {}
+    mpapi.setAvatarBusy = function(o, on) busy[#busy + 1] = { o = o, on = on } end
+    mpapi.setAvatarUnharmed = function() end
+    local orders = {}
+    local assassin = { id = 'db1', isValid = function() return true end, sendEvent = function(_, n, d) orders[#orders + 1] = { n = n, d = d } end }
+    local body = { id = 'av4', isValid = function() return true end, sendEvent = function() end }
+    package.loaded['openmw.world'].activeActors = { assassin, body }
+    T.Player = T.Player or {}
+    T.Player.objectIsInstance = function() return false end
+    av.init({ puppets = { [4] = { obj = body } }, remoteIdentity = {}, pushEquipmentToPuppet = function() end,
+      kit = { idKey = tostring }, applyItemStates = function() end })
+    av.downedRevive(4, { id = 4 }) -- a plain respawn (no protectMs): AvatarResurrect
+    local stood = false
+    for _, o in ipairs(orders) do if o.n == 'MP_ScriptOrderSelf' and o.d.kind == 'stopcombat' and o.d.target == body then stood = true end end
+    check('the killer (every actor fighting the body) is told to stop its fight on the respawned body', stood)
+    check('...and the body is kept out of new fights', busy[#busy] and busy[#busy].o == body and busy[#busy].on == true)
+    now = now + 6; av.downedTick(now)
+    check('...for a few seconds only', busy[#busy] and busy[#busy].on == false)
   end
   package.loaded['scripts.mp.avatars'] = nil
 end
