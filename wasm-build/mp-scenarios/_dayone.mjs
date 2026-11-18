@@ -46,6 +46,19 @@ export const tallyOf = async (c, rec) => {
 export const tallyExpr = (rec, n) => `(function(){var m=String(window.omw.state.killCountOf||"").match(/^(.*)=(\\d+)$/);`
   + `return !!m&&m[1].toLowerCase()===${JSON.stringify(rec.toLowerCase())}&&Number(m[2])===${Number(n)};})()`;
 
+/** The tally once it has settled: the engine's live dead count can run one above the server's for
+ *  a 0.5 s tick before the mirror writes it back (s486 on 31b30b2e and 846a5381), so re-read until
+ *  three reads 0.6 s apart agree. */
+export const settledTallyOf = async (c, rec, timeoutMs = 10_000) => {
+  const end = Date.now() + timeoutMs; let last = await tallyOf(c, rec), same = 1;
+  while (Date.now() < end && same < 3) {
+    await new Promise((r) => setTimeout(r, 600));
+    const v = await tallyOf(c, rec);
+    if (v === last) same++; else { last = v; same = 1; }
+  }
+  return last;
+};
+
 /** The tally has reached at least n (a blow can kill the next one before killCountOf, refreshed
  *  every 0.5 s, ever shows n; s486 on a8e57a07). */
 export const tallyAtLeastExpr = (rec, n) => `(function(){var m=String(window.omw.state.killCountOf||"").match(/^(.*)=(\\d+)$/);`
