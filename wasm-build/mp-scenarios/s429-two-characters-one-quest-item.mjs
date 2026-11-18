@@ -52,7 +52,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BOOT, RETAIL, ROOT, deadExpr, hitUntil } from './_phase.mjs';
+import { BOOT, RETAIL, ROOT, deadExpr, killUntil } from './_phase.mjs';
 import { CAVE, STEP, LONG, cellOf, countOf, countUntil, enterCave, srv, toughen } from './_journey.mjs';
 
 export const managedPeer = true;
@@ -125,7 +125,7 @@ export default async function run(ctx) {
     await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, `${c.name}: ${CAVE.cell} is simulated (the managed peer holds the room)`);
     await c.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(BODY.id)}]`, LONG, `${c.name} does not see ${BODY.id} in ${CAVE.cell}`);
   }
-  const n = await hitUntil(ctx, a, BODY.id, deadExpr(BODY.id), { dmg: 40, budgetMs: 120_000 });
+  const n = (await killUntil(ctx, a, BODY.id, { dmg: 40, budgetMs: 120_000 })).n /* OT3-756: seen alive then gone counts (the private corpse is hidden fast) */;
   assert.ok(n >= 0, `${BODY.id} never died on A's screen from A's blows (hitn: hook)`);
   await b.waitFor(deadExpr(BODY.id), STEP, `B does not see ${BODY.id} dead: the death was not shared (a private fight?), so there is no common body`);
   ctx.log(`A killed ${BODY.id} in ${n} blow(s); B sees the body`);

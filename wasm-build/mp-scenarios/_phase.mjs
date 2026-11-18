@@ -183,6 +183,56 @@ export async function hitUntil(ctx, c, rec, doneExpr, { dmg = 60, every = 1_500,
   return (await c.eval(doneExpr)) ? n : -1;
 }
 
+// OT3-756: A KILL THE STRIKER MAY NEVER SEE AS A CORPSE. A private kill of a story actor with quest
+// loot leaves the striker's screen about 1 s after the death (OT3-758: the server pays the loot and
+// hides the copy's body); the probe lists only enabled actors, every 0.5 s, and hitUntil looks
+// every 1.5 s, so the row usually goes straight from alive to absent and deadExpr never holds
+// (s460 on 468af73c: the kill missed, 180 s of "no victim" blows, a murder bounty left standing).
+/** Killed on this screen as its STRIKER saw it: a corpse, or absent after this page saw it alive
+ *  (the page remembers, window.__omwSeenAlive). Absent before it was ever seen is NOT a kill. A
+ *  bystander's "does not see the death" checks keep deadExpr / standingExpr. */
+export const killedExpr = (rec) => `(function(){var k=${JSON.stringify(rec)};`
+  + 'var r=JSON.parse(window.omw.state.actorProbe||"{}")[k];var s=(window.__omwSeenAlive=window.__omwSeenAlive||{});'
+  + 'if(r&&r.dead===true)return true;if(r){s[k]=true;return false;}return s[k]===true;})()';
+/** The server-side marks a private kill's proof is read after (privateKillProof). */
+export const killMarks = (ctx) => ({ hidden: srvEvents(ctx, 'phase.private_corpse_hidden').length, paid: srvEvents(ctx, 'quest.corpse_loot').length });
+/** hitUntil to killedExpr, the page's memory of `rec` reset first. Returns { n, how, marks }: n the
+ *  blows (-1 = never killed), how 'corpse' (seen dead) or 'gone' (seen alive, then absent), and
+ *  the server marks taken before the first blow, for privateKillProof. */
+export async function killUntil(ctx, c, rec, opts = {}) {
+  const marks = killMarks(ctx);
+  await c.eval(`(function(){var s=(window.__omwSeenAlive=window.__omwSeenAlive||{});delete s[${JSON.stringify(rec)}];return 1;})()`);
+  const n = await hitUntil(ctx, c, rec, killedExpr(rec), opts);
+  const how = n < 0 ? 'missed' : (await c.eval(deadExpr(rec))) ? 'corpse' : 'gone';
+  return { n, how, marks };
+}
+/** A "gone" is a kill only with a witness: the server hid the private corpse from `c`
+ *  (phase.private_corpse_hidden naming c), paid `c` the body's quest loot (quest.corpse_loot
+ *  naming c, `item` when given), or `item` is in c's pack. Resolves with what it found; throws
+ *  naming everything it looked at. */
+export async function privateKillProof(ctx, c, rec, marks, { item = null, timeoutMs = 30_000 } = {}) {
+  const until = Date.now() + timeoutMs;
+  let held = 0;
+  for (;;) {
+    const hidden = srvEvents(ctx, 'phase.private_corpse_hidden').slice(marks.hidden).find((e) => (e.viewers ?? []).includes(c.name));
+    const paid = srvEvents(ctx, 'quest.corpse_loot').slice(marks.paid)
+      .find((e) => e.name === c.name && (!item || String(e.item).toLowerCase() === item.toLowerCase()));
+    if (hidden || paid) return { hidden: hidden ?? null, paid: paid ?? null };
+    if (item) {
+      await c.eval('window.omw.state.count = null; 1');
+      await c.cmd(`count:${item}`);
+      await c.waitFor("typeof window.omw.state.count === 'string'", 15_000, `${c.name} reported its count of ${item}`).catch(() => {});
+      held = Number(await c.eval('window.omw.state.count')) || 0;
+      if (held > 0) return { held };
+    }
+    if (Date.now() > until) {
+      throw new Error(`${rec} left ${c.name}'s screen but nothing says ${c.name} killed it: no phase.private_corpse_hidden naming ${c.name}, `
+        + `no quest.corpse_loot naming ${c.name}${item ? ` for ${item}` : ''}${item ? `, ${held} ${item} in the pack` : ''} (it may have walked out of range or been hidden by something else)`);
+    }
+    await ctx.sleep(1_000);
+  }
+}
+
 /** Relog the way s203 does: the tab closed, the same account back in. */
 export async function relog(ctx, c, label, boot = BOOT) {
   c.close();

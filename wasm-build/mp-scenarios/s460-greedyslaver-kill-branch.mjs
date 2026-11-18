@@ -36,7 +36,7 @@
 //     after the kill so a guard's arrest does not take the conversation).
 // RETAIL DATA + managed sim peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
-import { BOOT, RETAIL, deadExpr, goneExpr, hitUntil, waitSrv } from './_phase.mjs';
+import { BOOT, RETAIL, goneExpr, killUntil, privateKillProof, waitSrv } from './_phase.mjs';
 import { STEP, LONG, cellOf, countOf, countUntil, docByGlobal, hasExpr, pick, srv, toughen, waitInCell } from './_journey.mjs';
 import { goodbye, pickTopic, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 
@@ -70,9 +70,14 @@ export default async function run(ctx) {
     + `hidden ${JSON.stringify(JSON.parse(await a.eval('window.omw.state.actorProbeOff||"{}"'))[BRALLION] ?? null)}`;
   ctx.log(`  before the kill: ${await where()}`);
   assert.equal(String(await cellOf(a)), START, `A left ${START} before the kill (respawned or moved?): ${await where()}`);
-  const n = await hitUntil(ctx, a, BRALLION, deadExpr(BRALLION), { dmg: 40, budgetMs: 180_000 });
-  assert.ok(n >= 0, `${BRALLION} never died on A's screen from A's blows (hitn: hook): ${await where()}`);
-  ctx.log(`A killed ${BRALLION} in ${n} blow(s)`);
+  // OT3-756: the private corpse leaves A's screen ~1 s after the death (OT3-758), usually before
+  // a probe poll sees it dead: killUntil counts "seen alive, then gone", and a gone is proven by
+  // the server (the corpse hidden from A, or the ring paid to A) or the ring in the pack.
+  const kill = await killUntil(ctx, a, BRALLION, { dmg: 40, budgetMs: 180_000 });
+  assert.ok(kill.n >= 0, `${BRALLION} never died on A's screen from A's blows (hitn: hook): ${await where()}`);
+  await a.cmd('bounty:0'); // at once: the murder's bounty sends the Great Market's guards after A
+  const proof = kill.how === 'corpse' ? { corpse: true } : await privateKillProof(ctx, a, BRALLION, kill.marks, { item: RING });
+  ctx.log(`A killed ${BRALLION} in ${kill.n} blow(s) (${kill.how}; ${JSON.stringify(proof)})`);
   // OT3-758 acceptance: a take from the body within 2 s of the kill meets no phase refusal (the
   // private corpse leaves A's screen as the loot is paid; the loot: hook finds no body).
   const refused = () => a.logMatches(/\[mp\] container op rejected/);
@@ -83,7 +88,7 @@ export default async function run(ctx) {
   await a.waitFor('String(window.omw.state.lootTest||"").length > 0', STEP, 'the loot: hook never answered');
   const early = String(await a.eval('window.omw.state.lootTest'));
   ctx.log(`a take 1 s after the kill: loot: answered "${early}"`);
-  await a.cmd('bounty:0'); // the murder's bounty: a guard's arrest would take the conversation
+  await a.cmd('bounty:0'); // again: a witness's report may have landed since
   await ctx.sleep(3_000);
   assert.equal(refused().length, refused0, `a take right after the kill was refused: ${refused().slice(-2).join(' | ')}`);
 

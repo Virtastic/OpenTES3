@@ -31,7 +31,7 @@
 // with +240 health survive the lich long enough; the topics are taught by teachTopic when needed.
 // RETAIL DATA (Morrowind + Tribunal) + managed peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
-import { deadExpr, disabledExpr, hitUntil, realTables, standingExpr } from './_phase.mjs';
+import { disabledExpr, killUntil, realTables, standingExpr } from './_phase.mjs';
 import { LONG, barsOf, countOf, countUntil, toughen } from './_journey.mjs';
 import { goodbye } from './_dialogue.mjs';
 import { snapTo } from './_dayone.mjs';
@@ -57,7 +57,7 @@ async function band(ctx, c, f) {
     await c.waitFor('window.omw.state.uiMode==="Dialogue"', LONG, `${c.name}: Barilzar's forced greeting (barilzarScript, within 512 u at TR_MazedBand >= 20)`);
     await reaches(c, QUEST, 60, `Barilzar's greeting (INFO ${INFO.greet})`);
     await goodbye(c).catch(() => {});
-    const n = await hitUntil(ctx, c, LICH.rec, deadExpr(LICH.rec), { dmg: 60, budgetMs: 180_000 });
+    const n = (await killUntil(ctx, c, LICH.rec, { dmg: 60, budgetMs: 180_000 })).n /* OT3-756: seen alive then gone counts (the private corpse is hidden fast) */;
     assert.ok(n >= 0, `Barilzar never died from ${c.name}'s blows (bars ${JSON.stringify(await barsOf(c))})`);
   } else f.add(`Barilzar is not standing for ${c.name} (${await c.eval(`JSON.stringify(JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(LICH.rec)}]||null)`)}): another character's kill took him`);
   // THE BAND REACHES THE PACK ONE WAY OR THE OTHER. Barilzar is a story actor: A's fight with him

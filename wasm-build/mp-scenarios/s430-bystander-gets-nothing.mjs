@@ -47,7 +47,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BOOT, RETAIL, deadExpr, hitUntil, realTables, srvEvents, waitSrv } from './_phase.mjs';
+import { BOOT, RETAIL, deadExpr, killUntil, realTables, srvEvents, waitSrv } from './_phase.mjs';
 import { STEP, LONG, YURT, barsOf, docByGlobal, enterDoor, hasExpr, pick, relogFresh, stageOf, toughen } from './_journey.mjs';
 
 export const managedPeer = true;
@@ -103,7 +103,7 @@ export default async function run(ctx) {
   const kill0 = srvEvents(ctx, 'world.kill').filter((k) => String(k.refId).toLowerCase() === NPC).length;
 
   // --- 3. A kills her.
-  const n = await hitUntil(ctx, a, NPC, deadExpr(NPC), { dmg: 60, budgetMs: 150_000 });
+  const n = (await killUntil(ctx, a, NPC, { dmg: 60, budgetMs: 150_000 })).n /* OT3-756: seen alive then gone counts (the private corpse is hidden fast) */;
   assert.ok(n >= 0, `${NPC} never died on A's screen from A's blows (A's health: ${JSON.stringify(await barsOf(a))})`);
   const kill = await waitSrv(ctx, 'world.kill', (ev) => { const mine = ev.filter((k) => String(k.refId).toLowerCase() === NPC); return mine.length > kill0 && mine.at(-1); }, STEP,
     `the server logged no shared death of ${NPC} (world.kill): forks: ${JSON.stringify(srvEvents(ctx, 'phase.fork').filter((e) => e.refId === NPC))}`);

@@ -43,7 +43,7 @@
 // scanner's real tables, [rules] respawnCellKey = "".
 // RETAIL DATA + the managed sim peer + an engine baked with TEST_HOOKS=1. Unrun at commit time.
 import assert from 'node:assert/strict';
-import { BOOT, RETAIL, deadExpr, disabledExpr, hitUntil, realTables, srvEvents, standingExpr, waitSrv } from './_phase.mjs';
+import { BOOT, RETAIL, disabledExpr, killUntil, realTables, srvEvents, standingExpr, waitSrv } from './_phase.mjs';
 import { STEP, LONG, barsOf, docByGlobal, hasExpr, pick, stageOf, toughen } from './_journey.mjs';
 import { closeWindows, snapTo } from './_dayone.mjs';
 
@@ -108,7 +108,7 @@ export default async function run(ctx) {
   const kills0 = srvEvents(ctx, 'world.kill').filter((k) => String(k.refId).toLowerCase() === GARES).length;
 
   // --- 1. A kills him.
-  const n = await hitUntil(ctx, a, GARES, deadExpr(GARES), { dmg: 60, budgetMs: 180_000 });
+  const n = (await killUntil(ctx, a, GARES, { dmg: 60, budgetMs: 180_000 })).n /* OT3-756: seen alive then gone counts (the private corpse is hidden fast) */;
   assert.ok(n >= 0, `${GARES} never died on A's screen from A's blows (A's bars: ${JSON.stringify(await barsOf(a))})`);
   const kill = await waitSrv(ctx, 'world.kill', (ev) => { const mine = ev.filter((k) => String(k.refId).toLowerCase() === GARES); return mine.length > kills0 && mine.at(-1); }, STEP,
     `the server logged no shared death of ${GARES} (world.kill): forks: ${JSON.stringify(srvEvents(ctx, 'phase.fork').filter((e) => e.refId === GARES))}`);

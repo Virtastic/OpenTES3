@@ -31,7 +31,7 @@
 // SERVER CONFIG: killEffectCheck = "enforce" (as s445) so a bystander's OnDeath report is refused.
 // RETAIL DATA (Morrowind + Tribunal) + managed peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
-import { deadExpr, hitUntil, realTables, standingExpr } from './_phase.mjs';
+import { killUntil, realTables, standingExpr } from './_phase.mjs';
 import { LONG, barsOf, countOf, toughen } from './_journey.mjs';
 import { snapTo } from './_dayone.mjs';
 import { ANCHOR, MARKS, converse, findings, jump, pair, reaches, relogBoth, sameAs, skipped, snapshotOf, stageByHook, stageNow, stageWithin, stored, storedGlobal, storedStage } from './_trib.mjs';
@@ -75,7 +75,7 @@ async function killChiefs(ctx, c, f) {
     await snapTo(ctx, c, { x: ch.at.x + 180, y: ch.at.y, z: ch.at.z }, { cell: CAVE, within: 600, what: `beside ${ch.rec}` });
     const seen = await c.waitFor(standingExpr(ch.rec), LONG, 'x').then(() => true, () => false);
     if (!seen) { f.add(`${c.name} does not see ${ch.rec} standing (${await c.eval(`JSON.stringify(JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(ch.rec)}]||null)`)})`); return false; }
-    const n = await hitUntil(ctx, c, ch.rec, deadExpr(ch.rec), { dmg: CHIEF_BLOW, budgetMs: 150_000 });
+    const n = (await killUntil(ctx, c, ch.rec, { dmg: CHIEF_BLOW, budgetMs: 150_000 })).n /* OT3-756: seen alive then gone counts (the private corpse is hidden fast) */;
     assert.ok(n >= 0, `${ch.rec} never died from ${c.name}'s blows (${c.name}'s own bars ${JSON.stringify(await barsOf(c))}, in "${await c.eval('window.omw.state.cell||""')}")`);
   }
   await reaches(c, QUEST, 50, "the second warchief's death (goblinchiefScript)", LONG);

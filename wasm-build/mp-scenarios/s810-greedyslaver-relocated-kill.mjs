@@ -28,7 +28,7 @@
 // RETAIL DATA + managed sim peer + TEST_HOOKS. Unrun at commit time (the steps are s460's as
 // they passed on ee5bc661 up to the loot).
 import assert from 'node:assert/strict';
-import { BOOT, RETAIL, deadExpr, goneExpr, hitUntil, rowOf, waitSrv } from './_phase.mjs';
+import { BOOT, RETAIL, goneExpr, killUntil, rowOf, waitSrv } from './_phase.mjs';
 import { STEP, LONG, cellOf, countOf, countUntil, docByGlobal, enterDoor, hasExpr, pick, srv, toughen } from './_journey.mjs';
 
 export const managedPeer = true;
@@ -68,7 +68,7 @@ export default async function run(ctx) {
   await toughen(ctx, a, 2);
 
   // --- 2. the kill.
-  const n = await hitUntil(ctx, a, BRALLION, deadExpr(BRALLION), { dmg: 40, budgetMs: 180_000 });
+  const n = (await killUntil(ctx, a, BRALLION, { dmg: 40, budgetMs: 180_000 })).n /* OT3-756: seen alive then gone counts (the private corpse is hidden fast) */;
   assert.ok(n >= 0, `${BRALLION} never died on A's screen from A's blows (hitn: hook)`);
   ctx.log(`A killed ${BRALLION} in ${n} blow(s)`);
   // OT3-678: the copy that died in Fara's is A's kill: `dead` for A under his home cell, and the

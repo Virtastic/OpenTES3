@@ -35,7 +35,7 @@
 // SERVER CONFIG: killEffectCheck = "enforce", the scanner's real tables (story-kills).
 // RETAIL DATA (Morrowind + Tribunal) + managed peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
-import { deadExpr, disabledExpr, hitUntil, realTables, standingExpr } from './_phase.mjs';
+import { disabledExpr, killUntil, realTables, standingExpr } from './_phase.mjs';
 import { LONG, STEP, barsOf, cellOf, toughen } from './_journey.mjs';
 import { bot } from './_dialogue.mjs';
 import { prepareCast } from './_spell.mjs';
@@ -81,7 +81,7 @@ async function endgame(ctx, c, side, f) {
   await snapTo(ctx, c, { x: ALMA.at.x + 120, y: ALMA.at.y + 100, z: ALMA.at.z }, { cell: DOME, within: 300, what: 'where Almalexia appears' });
   if (!(await c.waitFor(standingExpr(ALMA.rec), LONG, 'x').then(() => true, () => false))) { f.add(`Almalexia never appeared for ${c.name} (${await c.eval(`JSON.stringify(JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(ALMA.rec)}]||null)`)})`); return false; }
   await reaches(c, QUEST, 70, "Almalexia's speech (Sotha_Alma)", 240_000);
-  const n = await hitUntil(ctx, c, ALMA.rec, deadExpr(ALMA.rec), { dmg: 60, every: 1_200, budgetMs: 420_000 });
+  const n = (await killUntil(ctx, c, ALMA.rec, { dmg: 60, every: 1_200, budgetMs: 420_000 })).n /* OT3-756: seen alive then gone counts (the private corpse is hidden fast) */;
   assert.ok(n >= 0, `Almalexia never died from ${c.name}'s blows (bars ${JSON.stringify(await barsOf(c))})`);
   await reaches(c, QUEST, 100, 'her death (Sotha_Alma OnDeath)', LONG);
   await c.waitFor(`String(window.omw.state.weatherOverrides||"").split(",").indexOf(${JSON.stringify(RESET)}) >= 0`, LONG, 'x')
