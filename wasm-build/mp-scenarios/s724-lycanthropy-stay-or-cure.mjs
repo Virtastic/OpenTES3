@@ -37,7 +37,7 @@
 // SKIPS without Bloodmoon.esm. RETAIL DATA + managed peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
 import { BOOT } from './_phase.mjs';
-import { LONG, STEP, give, hasExpr, relogFresh } from './_journey.mjs';
+import { LONG, STEP, give, hasExpr, relogFresh, toughen } from './_journey.mjs';
 import { stageOf, talkTo, goodbye } from './_dialogue.mjs';
 import { converse } from './_contract.mjs';
 import {
@@ -108,6 +108,12 @@ export default async function run(ctx) {
   ctx.log('ok: B was cured and named Blodskaal (BM_SkaalAttack 100); A still carries the blood');
 
   // --- 3. A keeps it: three days by sleeping.
+  // A WEREWOLF IN THE SHAMAN'S HUT IS ATTACKED (Korst and the Skaal fight the beast, as in
+  // vanilla). Sweep of 468af73c: the dream came (bm_ceremony1.bik), but A, a fresh character with
+  // 35 health, died as the wolf in the hut and respawned away from it ("avatar #2 dead-latch
+  // mismatch: isDead=true hp=17.5/35", a weakened respawn), so "A sees korst wind-eye" timed out
+  // in the morning. A is toughened first so the wolf outlives its two nights beside Korst.
+  await toughen(ctx, a, 8);
   let sleeps = 0;
   for (; sleeps < 6 && !(await a.eval(hasExpr('globalVars', 'PCWerewolf', 1))); sleeps++) {
     await a.eval("window.omw.state.slept = ''; 1");
@@ -145,6 +151,8 @@ export default async function run(ctx) {
 
   // --- 5. Korst turns the wolf away; the records; the relog.
   await b.waitFor(`${wolfRow(idA)}.were === false`, 90_000, 'A is still a wolf in the morning');
+  assert.equal((await a.eval('String(window.omw.state.cell||"")')).toLowerCase(), HUT.toLowerCase(),
+    `A is not in the Shaman's Hut in the morning (died as the wolf and respawned elsewhere?)`);
   const hello = await talkTo(ctx, a, KORST, { side: 0 });
   assert.equal(String(hello.info), '14886229411303327677', `Korst greeted the werewolf A with INFO ${hello.info}, not the werewolf's goodbye`);
   await goodbye(a).catch(() => {});
