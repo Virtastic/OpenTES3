@@ -1606,7 +1606,8 @@ export class WorldState {
 
   /** OT3-273: the peer key `p`'s avatar is tagged with in `cellKey` (AvatarPhase,
    *  PlayerCellChange): the key of the world they see there. Undefined = base / system. */
-  avatarPhaseKey(p: Player, cellKey: string): string | undefined { return this.viewerPhaseKey(p, cellKey); }
+  // OT3-801: a human in the base phase is tagged BASE_PHASE (untagged meets every phase on the peer).
+  avatarPhaseKey(p: Player, cellKey: string): string | undefined { return this.viewerPhaseKey(p, cellKey) ?? (p.system === true ? undefined : BASE_PHASE); }
 
   /** Is `refKey` present in the phase `p` sees `cellKey` in? Untagged refs, unphased cells and
    *  the system peer: always. One map lookup per call; no scan. */

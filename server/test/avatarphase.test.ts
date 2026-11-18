@@ -36,10 +36,32 @@ test('PlayerCellChange to the peer carries the mover\'s phase; players never see
   assert.equal((atWatcher.value as { phase?: string }).phase, undefined);
   mover.sendCellChange('0,0', 10, 10, 0);
   const plain = await peer.waitEvent('PlayerCellChange', (v) => (v as { cellKey: string }).cellKey === '0,0');
-  assert.equal('phase' in (plain.value as object), false);
+  // OT3-801: a player in the base phase is tagged 'base', never left untagged (untagged meets every phase).
+  assert.equal((plain.value as { phase?: string }).phase, 'base');
 });
 
-test('avatarPhaseEvent clears with an empty key', () => {
+test('OT3-801: avatarPhaseEvent tags a base-phase player \'base\', never clears the tag', () => {
   assert.deepEqual(avatarPhaseEvent(7, 'colony2'), ['AvatarPhase', { id: 7, phase: 'colony2' }]);
-  assert.deepEqual(avatarPhaseEvent(7, undefined), ['AvatarPhase', { id: 7, phase: '' }]);
+  assert.deepEqual(avatarPhaseEvent(7, undefined), ['AvatarPhase', { id: 7, phase: 'base' }]);
+});
+
+test('OT3-801: avatarPhaseKey is BASE_PHASE for a human with no phase key, undefined for the peer', async (t) => {
+  const server = await startServer({
+    requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PEER_PASS } },
+  });
+  t.after(() => server.close());
+  server.world.playerPhaseKey = (_charId, cellKey) => (cellKey === 'Raven Rock' ? 'colony2' : undefined);
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  const c = await TestClient.connect(server.port);
+  t.after(() => c.close());
+  await c.joinAsNew('Bea');
+  c.sendCellChange('0,0', 0, 0, 0);
+  await c.waitEvent('PlayerCellChange');
+  const bea = server.roster.inWorld().find((p) => p.name === 'Bea')!;
+  const sys = server.roster.inWorld().find((p) => p.system === true)!;
+  assert.equal(server.world.avatarPhaseKey(bea, '0,0'), 'base');
+  assert.equal(server.world.avatarPhaseKey(bea, 'Raven Rock'), 'colony2');
+  assert.equal(server.world.avatarPhaseKey(sys, '0,0'), undefined);
 });

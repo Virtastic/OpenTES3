@@ -79,8 +79,10 @@ export function peerPhaseView(base: { enabled: string[]; disabled: string[] },
 }
 
 /** OT3-207: a player's phase for the cell their avatar stands in changed (a stage moved them to
- *  another overlay). Sent to the peer that holds the cell; '' clears the tag. A cell change
- *  carries the same key on PlayerCellChange (WorldState.playerPhaseKey). */
+ *  another overlay). Sent to the peer that holds the cell. A cell change carries the same key on
+ *  PlayerCellChange (WorldState.avatarPhaseKey).
+ *  OT3-801 (s723 on 31b30b2e): a player in the base phase is tagged BASE_PHASE, never sent '' (which
+ *  CLEARED the tag: an untagged avatar meets every phase, so A's phase-tagged wolves fought B). */
 export function avatarPhaseEvent(playerId: number, phase: string | undefined): [string, { id: number; phase: string }] {
-  return ['AvatarPhase', { id: playerId, phase: phase ?? '' }];
+  return ['AvatarPhase', { id: playerId, phase: phase ?? BASE_PHASE }];
 }

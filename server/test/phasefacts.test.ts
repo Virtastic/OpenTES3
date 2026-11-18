@@ -217,6 +217,6 @@ test('wired: no facts = byte-identical peer body; a fact tags the cell, the avat
   peer.inbox.events.length = 0;
   assert.equal(server.phaseFacts.clear(me.charId, 'Raven Rock', 'c:10:0'), true);
   const cleared = await peer.waitEvent('AvatarPhase');
-  assert.deepEqual(cleared.value, { id: me.id, phase: '' });
+  assert.deepEqual(cleared.value, { id: me.id, phase: 'base' }); // OT3-801: back to the base phase, tagged 'base'
   assert.equal(JSON.stringify(await peerCellBody(peer, 'Raven Rock')), wired);
 });

@@ -353,7 +353,7 @@ test('wired: avatar tag, stream groups and refusals follow the effective world',
   await settle();
   const ka = server.phases.keyOf(A.charId, CELL);
   assert.ok(ka);
-  assert.equal(server.world.avatarPhaseKey(B.me, CELL), undefined, 'alone: base');
+  assert.equal(server.world.avatarPhaseKey(B.me, CELL), 'base', 'alone: base (OT3-801: tagged base, never untagged)');
   // The peer holds X only in A's phase.
   server.world.phaseStream.peerState(CELL, { [X]: [ka!] });
   assert.equal(server.world.refPresentFor(B.me, CELL, X), false, 'alone: X is not in B\'s phase');

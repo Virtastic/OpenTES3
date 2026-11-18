@@ -9357,6 +9357,15 @@ do
   -- OT3-541: and only an avatar the actor can see (phases meet).
   check('untagged meets everything', sh.phasesMeet({}, { 'fork1' }) and sh.phasesMeet({ 'base' }, {}) and sh.phasesMeet(nil, { 'x' }))
   check('a shared key meets', sh.phasesMeet({ 'base', 'fork1' }, { 'fork1' }))
+  -- OT3-801: a base-phase avatar is tagged 'base' (no longer untagged): it does not meet a ref only
+  -- another character's phase holds (A's phased wolves), meets a base ref, an untagged ref, and
+  -- another base player (PvP between two base players still works).
+  check('OT3-801: {base} vs {fX} do not meet', sh.phasesMeet({ 'base' }, { 'fX' }) == false)
+  check('OT3-801: {base} vs {base} meet', sh.phasesMeet({ 'base' }, { 'base' }) == true)
+  check('OT3-801: {base} vs {} (untagged) meet', sh.phasesMeet({ 'base' }, {}) == true)
+  local gls = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('OT3-801: the peer applies a named phase key as the avatar tag (base is a key like any other)',
+    gls:find("avatarPhase[id] = (type(key) == 'string' and key ~= '') and key or nil", 1, true) ~= nil)
   check('a fork\'s actor does not see an avatar of another phase', not sh.phasesMeet({ 'fork1' }, { 'base' }))
   check('companion.lua picks the nearest avatar only among those whose phases meet',
     cs:find('shared.phasesMeet(okMine and mine or nil, okTheirs and theirs or nil)', 1, true) ~= nil)
