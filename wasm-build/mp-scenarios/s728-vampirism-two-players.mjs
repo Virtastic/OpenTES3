@@ -189,7 +189,12 @@ export default async function run(ctx) {
 
   // --- 1. infection by the vampires' own blows.
   seam(ctx, a, 'toughened with sethpbase:/sethp: (6 steps) so a level-1 character lives through the tomb');
-  const [baseA] = await Promise.all([toughen(ctx, a, 6), toughen(ctx, b, 3)]);
+  let [baseA] = await Promise.all([toughen(ctx, a, 6), toughen(ctx, b, 3)]);
+  // cd895b59/a8e57a07 reruns (diag/s728.md): toughening does not survive a relog (the fresh
+  // browser comes back at the character's own base health), and A's second death came 6.5-7 s
+  // after a respawn with no peer blow (likely the sun on an untoughened vampire). A is toughened
+  // again after every relog (B never relogs; its toughening stands).
+  const retoughenA = async (why) => { baseA = await toughen(ctx, a, 6); ctx.log(`  A re-toughened after ${why}: max ${baseA}`); };
   ctx.log(`A's base health ${baseA}`);
   seam(ctx, a, `moved into ${TOMB} beside its vampires with mwscript: PositionCell`);
   await scriptMove(ctx, a, SHOP_VIA, `Player->PositionCell -338 450 -190 0 "${TOMB}"`, TOMB_RE, 'A reached the tomb');
@@ -262,6 +267,7 @@ export default async function run(ctx) {
   a = await relogFresh(ctx, a, 'vamp-a', BOOT);
   await a.waitFor(`${SHOP_RE}.test(String(window.omw.state.cell||""))`, LONG, 'A came back in the tradehouse');
   await heldByPeer(a, SHOP);
+  await retoughenA('the relog mid-incubation');
   assert.ok(vampView(await recordOf(ctx, MA)).blood, 'the relog shed the blood from the stored record');
   check = await vampireCheck(ctx, a);
   ctx.log(`after the relog: VampireCheck ${JSON.stringify(check)}`);
@@ -335,6 +341,7 @@ export default async function run(ctx) {
   a = await relogFresh(ctx, a, 'vamp-a', BOOT);
   await a.waitFor(`${SHOP_RE}.test(String(window.omw.state.cell||""))`, LONG, 'A came back in the tradehouse');
   await heldByPeer(a, SHOP);
+  await retoughenA('the relog as a vampire');
   await a.waitFor(vampireNow, LONG, 'A came back from the relog not a vampire (PCVampire)');
   idA = String(await a.eval('window.omw.state.playerId'));
   await b.waitFor(`${rowExpr(idA)}.vamp === true`, LONG, "after A's relog B's puppet of A has no vampire face");
@@ -418,6 +425,7 @@ export default async function run(ctx) {
   // --- 9. the cure survives a relog; B never held any of it.
   a = await relogFresh(ctx, a, 'vamp-a', BOOT);
   await a.waitFor(hasExpr('globalVars', 'pcvampire', -1), LONG, 'A came back from the relog with PCVampire not -1');
+  await retoughenA('the last relog');
   idA = String(await a.eval('window.omw.state.playerId'));
   await b.waitFor(`${rowExpr(idA)}.x !== undefined`, LONG, 'B draws A after the last relog');
   await ctx.sleep(5_000);
