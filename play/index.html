@@ -5921,6 +5921,21 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // So while an overlay is open we make the canvas non-interactive: it stops being a hit-test
   // target, SDL never gets a mousedown, never re-requests the lock, and every click goes to
   // the overlay. Cheap, reversible, and it removes the focus/lock fight at the source.
+  // OT3-775: ESCAPE CLOSES THE OVERLAY OPENED LAST. The handler tried tour, keys, chat, Social in
+  // a fixed order, so Social opened over the first-join tour (s871, s873: fresh characters, the
+  // tour up, Social opened by openui:social) took an Escape that closed the TOUR underneath and
+  // left Social up, the page in uimode:on and the player busy (both duel requests refused).
+  var escStack = [];
+  function escPush(n){ escStack = escStack.filter(function(x){ return x !== n; }); escStack.push(n); }
+  function escDrop(n){ escStack = escStack.filter(function(x){ return x !== n; }); }
+  /*ESCTOP*/
+  function omwEscTop(stack, open){
+    for (var i = stack.length - 1; i >= 0; i--) if (open[stack[i]]) return stack[i];
+    var order = ['tour', 'keys', 'chat', 'social']; // nothing recorded: the old order
+    for (var j = 0; j < order.length; j++) if (open[order[j]]) return order[j];
+    return null;
+  }
+  /*END ESCTOP*/
   var uiRefs = 0;
   var canvasEl = document.getElementById('canvas');
   function uiHold(on){ var was = uiRefs; uiRefs += on ? 1 : -1; if (uiRefs < 0) uiRefs = 0;
@@ -6232,14 +6247,14 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   wto.addEventListener('input', function(){ chWhisper = wto.value.trim(); });
   // Called by the key shield too (it runs a field's onkeydown). Enter moves on to the line.
   wto.onkeydown = function(e){ e.stopPropagation(); if (e.key === 'Enter'){ e.preventDefault(); tx.focus(); } };
-  function openChat(){ if (chatOpen) return; chatOpen = true;
+  function openChat(){ if (chatOpen) return; chatOpen = true; escPush('chat');
     if (!chatReady){ chatEl.style.display = ''; chChan = 'whisper'; } // OT3-370: whisper-only during creation
     chatEl.classList.add('active'); renderChans(); renderFeed(); uiHold(true);
     // Focus now AND after the pointer-lock exit settles (it is async; the engine may pull
     // focus back to the canvas in between — the guard interval then keeps it here).
     setTimeout(function(){ tx.focus(); }, 0);
     setTimeout(function(){ if (chatOpen) tx.focus(); }, 250); }
-  function closeChat(){ if (!chatOpen) return; chatOpen = false; chatEl.classList.remove('active');
+  function closeChat(){ if (!chatOpen) return; chatOpen = false; escDrop('chat'); chatEl.classList.remove('active');
     if (!chatReady) chatEl.style.display = 'none'; renderFeed(); tx.blur(); uiHold(false); }
   /*REPLY*/
   // OT3-450: "/r <text>" (or "/reply") answers the last player who whispered you. The server has
@@ -6448,7 +6463,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     if (b && document.contains(b)) try { b.focus(); } catch(e){}
   }
   /*END A11YDIALOG*/
-  function openSocial(){ if (socialOpen) return; socialOpen = true; sEl.classList.add('show'); uiHold(true); renderSocial(true); premintTicket(); focusDialog(sEl); }
+  function openSocial(){ if (socialOpen) return; socialOpen = true; escPush('social'); sEl.classList.add('show'); uiHold(true); renderSocial(true); premintTicket(); focusDialog(sEl); }
   // Every world switch starts here, so the ticket it will need is fetched now, off the click's
   // critical path. One spare at a time; a failure costs nothing (rebootIntoWorld mints as before).
   function premintTicket(){
@@ -6466,7 +6481,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // so OT3-370's Friends button is gone and the friend list opens once creation is done. A whisper
   // a friend sends during creation still shows in the feed, and Enter (in the world, no engine
   // window open) opens the whisper-only chat to answer it (omwKeyRoute 'chat' before ready).
-  function closeSocial(){ if (!socialOpen) return; socialOpen = false; sEl.classList.remove('show'); uiHold(false); releaseDialogFocus(); }
+  function closeSocial(){ if (!socialOpen) return; socialOpen = false; escDrop('social'); sEl.classList.remove('show'); uiHold(false); releaseDialogFocus(); }
   document.getElementById('omw-social-close').addEventListener('click', closeSocial);
   sEl.addEventListener('mousedown', function(e){ if (e.target === sEl) closeSocial(); });
   function seg(opts, cur, fn){ var s = el('span','seg'); opts.forEach(function(o){
@@ -7102,7 +7117,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     tourDeck = TOURS[which];
     tourKey = tourKeyFor(which);
     tourIdx = 0; renderTour();
-    tourEl.classList.add('show'); focusDialog(tourEl);
+    tourEl.classList.add('show'); focusDialog(tourEl); escPush('tour');
     // The intro appears BEFORE character creation, where you are alone in your own private
     // world, so stopping the world is safe and a modal you cannot dismiss while something
     // walks up to you is not. The unlock tour does not pause: by then you are in a live world
@@ -7112,7 +7127,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     if (tourPaused) cmd('pause:on');
   }
   function closeTour(){ if (!tourEl.classList.contains('show')) return;
-    tourEl.classList.remove('show'); releaseDialogFocus();
+    tourEl.classList.remove('show'); releaseDialogFocus(); escDrop('tour');
     if (tourPaused) { tourPaused = false; cmd('pause:off'); }
     tourHold(false);
     // A notice has no key: it reports something that just happened, so "seen" is meaningless
@@ -7186,7 +7201,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     tourIdx = 0; renderTour();
     document.getElementById('omw-tour-dots').innerHTML = '';
     document.getElementById('omw-tour-next').innerHTML = 'Got it';
-    tourEl.classList.add('show'); focusDialog(tourEl);
+    tourEl.classList.add('show'); focusDialog(tourEl); escPush('tour');
     tourHold(true);
     tourPaused = false;
   }
@@ -7284,12 +7299,12 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   }
   function openKeys(){
     if (keysEl.classList.contains('show')) return;
-    renderKeys(); keysEl.classList.add('show'); uiHold(true); focusDialog(keysEl);
+    renderKeys(); keysEl.classList.add('show'); uiHold(true); focusDialog(keysEl); escPush('keys');
     keyHintUsed = omwKeyHintReset(keyStore()); keyHintLast = null;
   }
   function closeKeys(){
     if (!keysEl.classList.contains('show')) return;
-    keysEl.classList.remove('show'); uiHold(false);
+    keysEl.classList.remove('show'); uiHold(false); escDrop('keys');
     // Opened from Social, which is still up: focus goes back into it, not past it.
     if (socialOpen) try { skBtn.focus(); } catch (e){} else releaseDialogFocus();
   }
@@ -8491,10 +8506,12 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       if (dlg){ trapTab(e, dlg); e.stopImmediatePropagation(); return; } // OT3-145
     }
     if (e.key === 'Escape'){
-      if (tourEl.classList.contains('show')){ e.preventDefault(); e.stopPropagation(); closeTour(); }
-      else if (keysEl.classList.contains('show')){ e.preventDefault(); e.stopPropagation(); closeKeys(); }
-      else if (chatOpen){ e.preventDefault(); e.stopPropagation(); suppressSignals(); closeChat(); }
-      else if (socialOpen){ e.preventDefault(); e.stopPropagation(); suppressSignals(); closeSocial(); }
+      var escTop = omwEscTop(escStack, { tour: tourEl.classList.contains('show'), keys: keysEl.classList.contains('show'),
+        chat: chatOpen, social: socialOpen }); // OT3-775: the one opened last
+      if (escTop === 'tour'){ e.preventDefault(); e.stopPropagation(); closeTour(); }
+      else if (escTop === 'keys'){ e.preventDefault(); e.stopPropagation(); closeKeys(); }
+      else if (escTop === 'chat'){ e.preventDefault(); e.stopPropagation(); suppressSignals(); closeChat(); }
+      else if (escTop === 'social'){ e.preventDefault(); e.stopPropagation(); suppressSignals(); closeSocial(); }
       return;
     }
     if (typing(e)){

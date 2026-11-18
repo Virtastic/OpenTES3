@@ -128,22 +128,33 @@ export class PvpConsent {
     return r;
   }
 
+  /** OT3-775: a refused challenge is a notice on the challenger's screen only; the server said
+   *  nothing, so a harness FAIL could not tell a busy target (s873: both players in an open
+   *  Social panel) from a lost request. Logged with why. */
+  private refuse(p: Player, reason: string, line: Msg, target?: Player): void {
+    log('info', 'pvp.duel_refused', { from: p.name, target: target?.name ?? null, reason });
+    this.d.tell(p, line);
+  }
+
   private duel(p: Player, name: string): void {
     const t = this.d.findByName(name);
-    if (!t || t.id === p.id || !t.inWorld) return this.d.tell(p, msg('srv.pvp.nobody'));
-    if (t.cellKey !== p.cellKey) return this.d.tell(p, msg('srv.pvp.too_far', { name: t.name }));
-    if (this.d.busy?.(t.id)) return this.d.tell(p, msg('srv.pvp.busy', { name: t.name }));
+    if (!t || t.id === p.id || !t.inWorld) return this.refuse(p, !t ? 'nobody' : t.id === p.id ? 'self' : 'offline', msg('srv.pvp.nobody'), t);
+    if (t.cellKey !== p.cellKey) return this.refuse(p, 'too_far', msg('srv.pvp.too_far', { name: t.name }), t);
+    if (this.d.busy?.(t.id)) return this.refuse(p, 'busy', msg('srv.pvp.busy', { name: t.name }), t);
     const now = this.d.now();
     for (const x of [p, t]) {
       const busy = this.duels.get(x.id);
-      if (busy && now < busy.until) return this.d.tell(p, x.id === p.id ? msg('srv.pvp.you_in_duel') : msg('srv.pvp.they_in_duel', { name: t.name }));
+      if (busy && now < busy.until) {
+        return x.id === p.id ? this.refuse(p, 'you_in_duel', msg('srv.pvp.you_in_duel'), t)
+          : this.refuse(p, 'they_in_duel', msg('srv.pvp.they_in_duel', { name: t.name }), t);
+      }
     }
     // OT3-571: a blocked pair, and a repeat challenge while one is pending, deliver nothing: each
     // ask was a "challenges you" line on the target's screen at the message rate. Same answer as
-    // nobody-here, so a block is not announced.
-    if (this.d.blocked?.(p, t)) return this.d.tell(p, msg('srv.pvp.nobody'));
+    // nobody-here, so a block is not announced (the log says blocked; it is the server's own).
+    if (this.d.blocked?.(p, t)) return this.refuse(p, 'blocked', msg('srv.pvp.nobody'), t);
     const mine = this.asks.get(`${p.id}>${t.id}`);
-    if (mine !== undefined && now - mine < DUEL_ASK_MS) return this.d.tell(p, msg('srv.pvp.already_asked', { name: t.name }));
+    if (mine !== undefined && now - mine < DUEL_ASK_MS) return this.refuse(p, 'already_asked', msg('srv.pvp.already_asked', { name: t.name }), t);
     const theirs = this.asks.get(`${t.id}>${p.id}`);
     if (theirs !== undefined && now - theirs < DUEL_ASK_MS) {
       this.asks.delete(`${t.id}>${p.id}`);

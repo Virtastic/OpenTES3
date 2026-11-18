@@ -5,8 +5,9 @@ import { PvpConsent, FLAG_COOLDOWN_MS } from '../src/core/pvp-consent';
 import { pvp } from '../src/plugins/builtin/pvp';
 import type { Player } from '../src/core/players';
 import type { PluginApi } from '../src/plugins/api';
+import { onLog, type LogEntry } from '../src/log';
 
-function world(blocked = false) {
+function world(blocked = false, busy = false) {
   let now = 1_000_000;
   const told: string[] = [];
   const mk = (id: number, name: string, cellKey: string) => ({ id, name, cellKey, inWorld: true }) as unknown as Player;
@@ -17,6 +18,7 @@ function world(blocked = false) {
     tell: (p, t) => told.push(`${p.name}: ${t.text}`),
     now: () => now,
     blocked: () => blocked,
+    busy: () => busy,
   });
   const ev = (p: Player, name: string, k: string, v: string) => c.handleEvent(p, name, new Map([[k, v]]) as never);
   return { c, ps, told, ev, tick: (ms: number) => { now += ms; } };
@@ -71,4 +73,24 @@ test('OT3-571: a repeat challenge while one is pending, or one across a block, r
   w.ev(w.ps[0]!, 'DuelRequest', 'name', 'Bob');
   assert.equal(w.told.filter((t) => t.startsWith('Bob: ')).length, 0, 'a blocked pair delivers nothing');
   assert.match(w.told.at(-1)!, /nobody by that name/, 'and the block is not announced');
+});
+
+test('OT3-775: a refused challenge is logged with why (busy, too far, nobody, blocked, already asked)', () => {
+  const got: LogEntry[] = [];
+  const off = onLog((e) => { if (e.event === 'pvp.duel_refused') got.push(e); });
+  try {
+    const busyW = world(false, true);
+    busyW.ev(busyW.ps[0]!, 'DuelRequest', 'name', 'Bob');
+    const w = world();
+    w.ev(w.ps[0]!, 'DuelRequest', 'name', 'Carl'); // another cell
+    w.ev(w.ps[0]!, 'DuelRequest', 'name', 'Nobody');
+    w.ev(w.ps[0]!, 'DuelRequest', 'name', 'Bob');
+    w.ev(w.ps[0]!, 'DuelRequest', 'name', 'Bob'); // again while pending
+    const bl = world(true);
+    bl.ev(bl.ps[0]!, 'DuelRequest', 'name', 'Bob');
+    const reasons = got.map((e) => String(e.reason));
+    assert.deepEqual(reasons, ['busy', 'too_far', 'nobody', 'already_asked', 'blocked']);
+    assert.equal(busyW.told.length, 1, 'the challenger is still told');
+    assert.equal(w.c.consent(1, 2), undefined, 'nothing was started');
+  } finally { off(); }
 });
