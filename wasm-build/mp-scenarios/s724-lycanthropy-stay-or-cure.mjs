@@ -95,6 +95,9 @@ export default async function run(ctx) {
   if (!ctx.startSimPeer('-20,25')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   let [a, b] = await pairIn(ctx, HUT, 'ly', MARKS);
   for (const [c, side] of [[a, 0], [b, Math.PI]]) {
+    // Rerun (diag/s724.md, try 1): Tribunal's dbattackScript ambush woke A at once from the 14 h
+    // sleep ("hour 8.5 -> 8.5"). Past its first stage, as s453 and s728 do, it rolls no more.
+    await seamStage(ctx, c, 'tr_dbattack', 50, "the Dark Brotherhood's first ambush, past (Tribunal's sleep attack)");
     await seamStage(ctx, c, QUEST, 30, 'the siege of the village, s723');
     seam(ctx, c, `"${BLOOD}" added with mwscript: (wereskaalScript's AddSpell on the second hall werewolf's death)`);
     await c.cmd(`mwscript:${KORST}:Player->AddSpell "${BLOOD}"`);
