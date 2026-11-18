@@ -116,6 +116,10 @@ export default async function run(ctx) {
 
   // --- 4. the shared sky: logged for the decision.
   for (const c of [a, b]) ctx.log(`${c.name}: weather mirror "${await c.eval('String(window.omw.state.weather||window.omw.state.weatherNow||"(none mirrored)")')}"`);
+  // OT3-737: Wraithguard / Sunder / Keening fortify the owner's attributes, so its fatigue maximum
+  // rises past the record: ignored quietly, never refused as an implausible base step.
+  const ftSteps = srv(ctx, 'state.implausible_gain', 1e9).filter((e) => e.kind === 'base_step' && e.stat === 'ft');
+  assert.equal(ftSteps.length, 0, `fatigue maximum refused as base_step ${ftSteps.length}x: ${JSON.stringify(ftSteps.slice(-3))}`);
   const errs = a.luaErrors().concat(b.luaErrors());
   assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));
   ctx.log('PASS: A and then B destroyed the Heart of Lorkhan with their own swings; both reached C3_DestroyDagoth 20, each in their own world');
