@@ -172,3 +172,22 @@ test('OT3-715: a viewer whose world does not hold the fought actor is not told; 
   q.handleEvent(peerP, 'ActorFought', ev({ ref: DANDRAS, cellKey: '0,0', by: 1 }));
   assert.deepEqual(sentOf(b, 'ForcedGreeting'), [{ ref: DANDRAS, cellKey: '0,0', mine: false }]);
 });
+
+// OT3-803 (s718 on 31b30b2e): A fought Almalexia's quest-enabled copy in A's phase. B's own quest later
+// enabled her too (B's world now holds her), and the 6 h fight record told B {mine:false}: held. A
+// non-fighter in another phase is no bystander of a copy no base holds; a base copy is unchanged.
+test('OT3-803: a fight on a copy no base holds is told only to its phase; a base copy still to everyone in sight', () => {
+  const ALMA = { __refnum: { index: 14405, contentFile: 2 } };
+  const { q, peerP, a, b } = rig();
+  const ctx = (q as unknown as { ctx: Record<string, unknown> }).ctx;
+  ctx.refPresentFor = () => true; // B's own enabled fact: her world holds Almalexia too
+  ctx.viewerPhaseKey = (p: Player) => (p.id === 1 ? 'kA' : 'kB');
+  ctx.refInBase = (_ck: string, refKey: string) => refKey !== 'c:14405:2';
+  q.handleEvent(peerP, 'ActorFought', ev({ ref: ALMA, cellKey: '0,0', by: 1 }));
+  assert.deepEqual(sentOf(a, 'ForcedGreeting'), [{ ref: ALMA, cellKey: '0,0', mine: true }]);
+  assert.deepEqual(sentOf(b, 'ForcedGreeting'), [], 'B in another phase is not held');
+  q.replayForcedGreetings(b, '0,0');
+  assert.deepEqual(sentOf(b, 'ForcedGreeting'), [], 'nor on arrival');
+  q.handleEvent(peerP, 'ActorFought', ev({ ref: DANDRAS, cellKey: '0,0', by: 1 }));
+  assert.deepEqual(sentOf(b, 'ForcedGreeting'), [{ ref: DANDRAS, cellKey: '0,0', mine: false }], 'a base copy: B is a bystander');
+});

@@ -32,6 +32,8 @@ export interface FoughtRow {
   vphase?: string;
   /** charId -> when they last landed a blow (ms). */
   owners: Map<string, number>;
+  /** OT3-803: the phase key the first fighter saw the actor in (undefined = unknown). */
+  phaseKey?: string;
 }
 
 export class GreetOwners {

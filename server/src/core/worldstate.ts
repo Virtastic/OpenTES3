@@ -1655,6 +1655,13 @@ export class WorldState {
     return this.factsFor(p, cellKey)?.[refKey]?.t === 'dead';
   }
 
+  /** OT3-803: is `refKey` in the BASE phase of `cellKey` (an unphased cell or an untagged ref: yes)?
+   *  False = the peer holds it only in some characters' phases (a quest-enabled copy). */
+  refInBase(cellKey: string, refKey: string): boolean {
+    if (!this.phaseStream.phased(cellKey)) return true;
+    return this.phaseStream.present(cellKey, refKey, BASE_PHASE);
+  }
+
   /** A request on a ref absent from the requester's phase: refused, logged and counted. True =
    *  refused (the caller answers with its own refusal shape). */
   phaseRefused(p: Player, name: string, cellKey: string, refKey: string): boolean {
@@ -3241,8 +3248,30 @@ export class WorldState {
     this.reviveDone(cellKey, ref.key); // OT3-634: it died again; nothing to stand up
     // OT3-265: the death of a script kill just captured as a character's fact is theirs, not the
     // world's: not recorded in the shared doc and not relayed (the tally below still counts it).
-    const phased = this.captured(player, body, { kind: 'death', origin: 'object', cellKey, refKey: ref.key, args: {} });
+    let phased = this.captured(player, body, { kind: 'death', origin: 'object', cellKey, refKey: ref.key, args: {} });
     const deadRecord = str(body.get('killedRecordId'), MAX_RECORD_ID)?.toLowerCase();
+    // OT3-803 (s718 on 31b30b2e): A COPY NO BASE HOLDS DIES IN THE PHASE THAT HOLDS IT. A's fight ran
+    // on Almalexia's quest-enabled copy (an `enabled` fact: fork.ts does not fork it), so her death
+    // came here as an ordinary shared death: a world death row and no `dead` fact for A. B's own
+    // Sotha_Alma then wrote the same `enabled` fact, B's phase became A's, and B found her dead.
+    // A ref the peer holds outside the base phase dies as the `dead` fact of the characters whose
+    // world holds it and who were there (in sight, or its killer); no shared death row.
+    if (!phased && player.system === true && this.phaseCapture && !this.refInBase(cellKey, ref.key)) {
+      const killerId = finite(body.get('killerPlayerId'));
+      const hit = hittersOf(player, body) ?? [];
+      let n = 0;
+      for (const p of this.roster.inWorld()) {
+        if (p.system === true || p.bot === true || !p.charId || !this.refPresentFor(p, cellKey, ref.key)) continue;
+        if (!(p.id === killerId || hit.includes(p.id) || cellsVisible(p.cellKey, cellKey))) continue;
+        const v = this.phaseCapture.capture({ kind: 'death', origin: 'effect', cellKey, refKey: ref.key, args: {}, fromId: player.id,
+          system: false, causerCharId: p.charId, derived: true });
+        if (v === 'captured') n++;
+      }
+      if (n > 0) {
+        phased = true;
+        log('info', 'phase.phase_copy_death', { cellKey, refKey: ref.key, recordId: deadRecord ?? null, chars: n });
+      }
+    }
     // OT3-799 (s712 on a8e57a07): A SCRIPT KILL OF A QUEST CARRIER PAYS ITS KILLER. Dandras dies by his
     // greeting's SetHealth 0 on A's client: a captured script kill, so the death is A's `dead` fact
     // and nothing else (no death row, no shared death), so questLoot.onDead never ran and his body,

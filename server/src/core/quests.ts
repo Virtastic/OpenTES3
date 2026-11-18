@@ -242,6 +242,10 @@ export interface QuestCtx {
   scriptCensusClass?(id: string): string | undefined;
   /** OT3-715 (s718): is the ref in the phase `p` sees the cell in (worldstate.refPresentFor)? */
   refPresentFor?(p: Player, cellKey: string, refKey: string): boolean;
+  /** OT3-803: the phase key `p`'s avatar stands in there (worldstate.avatarPhaseKey). */
+  viewerPhaseKey?(p: Player, cellKey: string): string | undefined;
+  /** OT3-803: is the ref in the base phase of the cell (worldstate.refInBase)? */
+  refInBase?(cellKey: string, refKey: string): boolean;
   /** OT3-350: with the class table off, the table only the sim peer gets (peerOnlyScriptClasses). */
   peerScriptClasses?(): ScriptClassLists | undefined;
   /** OT3-153: with the class table off, the client-class ids a human's client keeps filed outside
@@ -647,6 +651,8 @@ export class Quests {
   noteFought(fighter: Player, cellKey: string, ref: ObjRef, vphase?: string, now = Date.now()): void {
     if (fighter.system === true || fighter.bot === true || !fighter.charId) return;
     const { row, changed } = this.greetOwners.note(cellKey, ref, vphase, fighter.charId, now);
+    // OT3-803: the phase the fight is in (the first fighter's key; later fighters share the row).
+    if (row.phaseKey === undefined) { const k = this.ctx.viewerPhaseKey?.(fighter, cellKey); if (k !== undefined) row.phaseKey = k; }
     if (!changed) return;
     log('info', 'quest.forced_greeting_owners', { cellKey, ref: ref.key, ...(vphase !== undefined ? { vphase } : {}),
       owners: row.owners.size, by: fighter.name });
@@ -664,9 +670,15 @@ export class Quests {
    *  bystander's for 6 h. Not a viewer: a player whose world (phase) does not hold the actor (the
    *  peer tags it to the fighter's phase only). A shared copy (Dandras) stands for everyone, so
    *  its bystanders are still told: unchanged. A fork's variant is matched by vphase above. */
-  private seesFight(p: Player, row: { cellKey: string; ref: ObjRef; vphase?: string; owners: Map<string, number> }): boolean {
+  private seesFight(p: Player, row: { cellKey: string; ref: ObjRef; vphase?: string; phaseKey?: string; owners: Map<string, number> }): boolean {
     if (row.vphase !== undefined || GreetOwners.mine(row, p.charId)) return true;
-    return this.ctx.refPresentFor?.(p, row.cellKey, row.ref.key) !== false;
+    if (this.ctx.refPresentFor?.(p, row.cellKey, row.ref.key) === false) return false;
+    // OT3-803 (s718 on 31b30b2e): a copy no base holds (A's quest-enabled Almalexia) is the fight of
+    // the phase it was fought in. B, whose own quest later enabled her too (B's phase now holds her),
+    // was told {mine:false} by the 6 h record and held. A non-fighter in another phase is no bystander.
+    if (row.phaseKey !== undefined && this.ctx.refInBase?.(row.cellKey, row.ref.key) === false
+      && this.ctx.viewerPhaseKey?.(p, row.cellKey) !== row.phaseKey) return false;
+    return true;
   }
 
   /** OT3-715: a player now sees `cellKey` (its cell state was just sent): the fought actors there. */

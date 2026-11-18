@@ -843,6 +843,30 @@ test('OT3-799 wired: the captured script kill alone (no peer death report) pays 
   assert.equal(evs(a.c, 'AdminGive').filter((v) => v['recordId'] === 'bk_dbcontract').length, 1, 'a repeat pays nothing');
 });
 
+// OT3-803 (s718 on 31b30b2e): A's fight ran on Almalexia's quest-enabled copy (an `enabled` fact, not
+// forked), the peer holds her only in A's phase, and her death came as an ordinary shared death: a
+// world death row and no `dead` fact for A, so B, whose own quest later enabled her, found her dead.
+// A copy no base holds dies as the `dead` fact of the characters whose world holds it.
+test('OT3-803 wired: the death of a copy only A\'s phase holds is A\'s dead fact, not a shared death', async (t) => {
+  const { server, peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world', { [CELL]: { 'c:63:0': { id: 'quest_bandit' } } });
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  const QB = 'c:63:1';
+  assert.equal(server.phaseFacts.set(a.charId, CELL, QB, { t: 'enabled' }), true);
+  await settle(300);
+  const ka = server.phases.keyOf(a.charId, CELL);
+  assert.ok(ka, 'A has a phase of their own');
+  server.world.phaseStream.peerState(CELL, { [QB]: [ka!] }); // the peer holds her in A's phase only
+  assert.equal(server.world.refInBase(CELL, QB), false);
+  peer.sendEvent('ActorDeath', { ref: R(63), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'quest_bandit', killerPlayerId: a.id, hitters: [a.id] });
+  await settle(500);
+  const fa = (server.world as unknown as { viewerFacts?: (c: string, k: string) => Record<string, { t: string }> | undefined }).viewerFacts?.(a.charId, CELL);
+  assert.equal(fa?.[QB]?.t, 'dead', 'A holds her death as a fact');
+  assert.equal((await deathDoc(server))[QB], undefined, 'no shared death row');
+  const fb = (server.world as unknown as { viewerFacts?: (c: string, k: string) => Record<string, { t: string }> | undefined }).viewerFacts?.(b.charId, CELL);
+  assert.equal(fb?.[QB], undefined, 'B (not in A\'s phase) holds nothing');
+});
+
 // OT3-511 (s486): HR_MudcrabNest's crabs are no script's ref (not in phase-refs.json), but the hand-in
 // INFO needs them dead (story-kills.json). As open-world mobs, the first Redoran's kill left a corpse
 // for 72 h and every other Redoran's contract was stranded behind it.

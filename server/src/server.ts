@@ -1468,6 +1468,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     peerScriptClasses: () => peerScriptClasses(), // OT3-350
     scriptCensusClass: (id) => contentTable.censusClassOf(id), // OT3-451 (#13)
     refPresentFor: (p, cellKey, refKey) => world.refPresentFor(p, cellKey, refKey), // OT3-715 (s718)
+    viewerPhaseKey: (p, cellKey) => world.avatarPhaseKey(p, cellKey), // OT3-803
+    refInBase: (cellKey, refKey) => world.refInBase(cellKey, refKey), // OT3-803
     ownLocalScripts: () => ownLocalScripts(), // OT3-153
     // OT3-284: peerWorldSeedOnly applies the full split with the class table off too.
     factionRanks: (id) => contentTable.factionRanks(id), // OT3-278
