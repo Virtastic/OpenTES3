@@ -75,7 +75,12 @@ const killWords = (ctx) => String(ctx.serverLogTail(1e9)).split('\n')
 // health, standing by) died first, A 2 s later, both respawned in the reception area, and every
 // later blow found "no victim" ("bars {c:215,b:215}" was A's own respawned health). Blows of 250
 // (under [limits] maxHitDamage 1000) kill a warchief in two, and both are toughened to ~515.
-const CHIEF_BLOW = 250, TOUGHEN_STEPS = 8;
+// cd895b59 rerun (diag/s713.md, try 1): B, alone at warchief 2 with the bruisers and its 515 health
+// never refilled after warchief 1, died; killUntil read the respawn as a kill. Now each warchief is
+// fought at full health (sethp: the toughened maximum) and falls to one 500-point blow (under
+// maxHitDamage 1000), and after each kill the striker must still be in the cave with no death.
+const CHIEF_BLOW = 500, TOUGHEN_STEPS = 8;
+const maxHp = {}; // client name -> its toughened maximum
 /** A static of the cave (Tribunal.esm), for jump()'s `via` out of it: the warchiefs are dead by then. */
 const CAVE_ANCHOR = 'in_moldcave2_s_05';
 /** Into the cave from the reception area, beside the first warchief (`dx` apart for A and B). */
@@ -86,9 +91,12 @@ async function killChiefs(ctx, c, f) {
   for (const ch of CHIEFS) {
     await snapTo(ctx, c, { x: ch.at.x + 180, y: ch.at.y, z: ch.at.z }, { cell: CAVE, within: 600, what: `beside ${ch.rec}` });
     const seen = await c.waitFor(standingExpr(ch.rec), LONG, 'x').then(() => true, () => false);
+    if (maxHp[c.name]) await c.cmd(`sethp:${maxHp[c.name]}`);
     if (!seen) { f.add(`${c.name} does not see ${ch.rec} standing (${await c.eval(`JSON.stringify(JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(ch.rec)}]||null)`)})`); return false; }
-    const n = (await killUntil(ctx, c, ch.rec, { dmg: CHIEF_BLOW, budgetMs: 150_000 })).n /* OT3-756: seen alive then gone counts (the private corpse is hidden fast) */;
-    assert.ok(n >= 0, `${ch.rec} never died from ${c.name}'s blows (${c.name}'s own bars ${JSON.stringify(await barsOf(c))}, in "${await c.eval('window.omw.state.cell||""')}")`);
+    const k = await killUntil(ctx, c, ch.rec, { dmg: CHIEF_BLOW, budgetMs: 150_000 }); /* OT3-756: seen alive then gone counts, unless the striker left */
+    assert.ok(k.n >= 0, `${ch.rec} never died from ${c.name}'s blows (${k.why ?? k.how}; ${c.name}'s own bars ${JSON.stringify(await barsOf(c))}, in "${await c.eval('window.omw.state.cell||""')}")`);
+    noRespawn(ctx, c.name, `fighting ${ch.rec}`);
+    assert.equal(String(await c.eval('window.omw.state.cell||""')).toLowerCase(), CAVE.toLowerCase(), `${c.name} is not in the cave after killing ${ch.rec}`);
   }
   await reaches(c, QUEST, 50, "the second warchief's death (goblinchiefScript)", LONG);
   return true;
@@ -107,7 +115,7 @@ export default async function run(ctx) {
   if (skipped(ctx)) return;
   const f = findings(ctx);
   let { a, b, boot } = await pair(ctx, 'gob', RECEPTION);
-  await Promise.all([toughen(ctx, a, TOUGHEN_STEPS), toughen(ctx, b, TOUGHEN_STEPS)]);
+  [maxHp[a.name], maxHp[b.name]] = await Promise.all([toughen(ctx, a, TOUGHEN_STEPS), toughen(ctx, b, TOUGHEN_STEPS)]);
   await intoCave(ctx, a, 180);
   await intoCave(ctx, b, 330);
 
