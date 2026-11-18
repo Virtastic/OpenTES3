@@ -47,7 +47,16 @@ const RECEPTION = 'Mournhold Temple: Reception Area';
 const FEDRIS = { rec: 'fedris hler', at: { x: -116, y: 383, z: -684 } };
 const QUEST = 'tr_killgoblins', GLOBAL = 'gobchiefdead';
 const REWARD = '499418722108683701';
-const WATCH = { quests: [QUEST], globals: [GLOBAL], actors: [] };
+// OT3-646 follow-up (sweep of 468af73c, both tries): B, who stood in the cave through A's kills,
+// later found goblin_warchief1 absent from its screen (probe row null: neither standing, dead nor
+// disabled), so B could not play the beat -- and nothing said WHEN it went, because the bystander
+// snapshot watched no actors. The warchiefs are story actors (their OnDeath licence): A's kills
+// are A's fork and B's originals must stand. Watched now, and the server's word on each kill
+// (fork, private corpse, shared kill) goes into the finding.
+const WATCH = { quests: [QUEST], globals: [GLOBAL], actors: ['goblin_warchief1', 'goblin_warchief2'] };
+const killWords = (ctx) => String(ctx.serverLogTail(1e9)).split('\n')
+  .filter((l) => /goblin_warchief/.test(l) && /phase\.(fork|private_corpse_hidden)|world\.kill|quest\.(corpse_loot|kill_effect)|withheld|fight forks/.test(l))
+  .slice(-8).map((l) => l.slice(0, 240)).join(' | ');
 // SURVIVING THE CAVE. Sweep of 58613fc9 (both tries): A's blows landed (peer "hit on peer:
 // goblin_warchief1 by Generated:0x10 ok=true"), but a warchief has 500 health (Tribunal.esm) and
 // hits for 25-75, his bruisers and officers join in, and at 60 a blow A needed nine blows: B (215
@@ -96,7 +105,8 @@ export default async function run(ctx) {
   await snapTo(ctx, b, { x: CHIEFS[0].at.x + 330, y: CHIEFS[0].at.y, z: CHIEFS[0].at.z }, { cell: CAVE, within: 600, what: 'near the first warchief' });
   assert.ok(await killChiefs(ctx, a, f), 'A could not fight the warchiefs');
   await ctx.sleep(10_000); // both engines' OnDeath reports, the judgement, the progress flush
-  f.add(sameAs(b0, await snapshotOf(b, WATCH), 'B', 'A killed the warchiefs'));
+  const moved = sameAs(b0, await snapshotOf(b, WATCH), 'B', 'A killed the warchiefs');
+  if (moved) f.add(`${moved}; the server on the kills: ${killWords(ctx) || '(nothing)'}`);
   if (storedStage(await stored(ctx, MARKS.b), QUEST) !== undefined) f.add(`B's stored ${QUEST} is ${storedStage(await stored(ctx, MARKS.b), QUEST)} after A's kills`);
 
   // --- 2. A's reward.
@@ -105,7 +115,7 @@ export default async function run(ctx) {
   // --- 3. B, the same beat (B never left the cave).
   await stageByHook(ctx, b, QUEST, 40, 'B takes the same errand');
   if (await killChiefs(ctx, b, f)) await paid(ctx, b, Math.PI);
-  else f.add("B could not play the warchiefs: A's kills took them from B's world");
+  else f.add(`B could not play the warchiefs: A's kills took them from B's world (B now: ${JSON.stringify((await snapshotOf(b, WATCH)).actors)}; the server on the kills: ${killWords(ctx) || '(nothing)'})`);
   if (!(await stageWithin(b, QUEST, 100, 5_000))) f.add(`B's ${QUEST} ends at ${await stageNow(b, QUEST)}, not 100`);
 
   // --- 4. relog and the stored records.
