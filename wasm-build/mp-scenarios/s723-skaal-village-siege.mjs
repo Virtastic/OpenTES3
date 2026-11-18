@@ -34,7 +34,7 @@
 //     "SkaalAttack == 3" greeting; ex_s_window is an enabled ref of the village for the move inside.
 // SKIPS without Bloodmoon.esm. RETAIL DATA + managed peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
-import { BOOT, deadOrGoneExpr, disabledExpr, goneExpr, hitUntil, srvEvents, standingExpr } from './_phase.mjs';
+import { BOOT, deadOrGoneExpr, disabledExpr, goneExpr, hitUntil, killUntil, srvEvents, standingExpr } from './_phase.mjs';
 import { LONG, relogFresh, toughen } from './_journey.mjs';
 import { goodbye, stageExpr, stageOf, talkTo } from './_dialogue.mjs';
 import {
@@ -58,7 +58,28 @@ const QUEST = 'bm_skaalattack', BLOOD = 'werewolf blood';
 const WATCHED = ['skaalattack', 'werewolfdead', 'pcwerewolf'];
 const MARKS = [726, 727];
 
-async function siege(ctx, c, dx) {
+// a8e57a07 rerun (diag/s723.md): OT3-794 works (A sees the wolves at stage 10), but both players
+// died during A's seven-wolf fight (215 health, 60-point blows) and hitUntil(deadOrGoneExpr) read
+// the respawns as wolves gone (BM_SkaalAttack stayed 10). The s726 pattern now: both toughened 8
+// steps and refilled every 1.5 s through the fight, 900-point blows every 1 s, killUntil per wolf
+// (a striker's death is not a kill), noDeaths after each wolf naming the peer's last blows, and a
+// wolf's blow on any avatar but the fighter's (B, who cannot see A's wolves) fails as a game bug.
+const maxHp = {}; // client name -> its toughened maximum
+function keepFull(ctx, c) {
+  let on = true;
+  const run = (async () => { while (on) { if (maxHp[c.name]) await c.cmd(`sethp:${maxHp[c.name]}`).catch(() => {}); await ctx.sleep(1_500); } })();
+  return async () => { on = false; await run; };
+}
+const peerLines = (ctx) => String(ctx.serverLogTail(1e9)).split('\n').filter((l) => /hit on peer: /.test(l));
+/** The peer's wolf blows on avatars other than the fighter's own (the fighter is whoever strikes the wolves). */
+function wolfBlowsOnOthers(ctx) {
+  const lines = peerLines(ctx);
+  const fighters = new Set(lines.map((l) => /hit on peer: bm_werewolf_skaal\w* by (Generated:\w+)/.exec(l)?.[1]).filter(Boolean));
+  return lines.filter((l) => { const m = /hit on peer: (Generated:\w+) by bm_werewolf_skaal/.exec(l); return m && fighters.size > 0 && !fighters.has(m[1]); })
+    .slice(-4).map((l) => l.slice(0, 220));
+}
+
+async function siege(ctx, c, dx, others = []) {
   await seamStage(ctx, c, 'bm_draugr', 100, 'the draugr beat before the siege is not played');
   const hello = await talkTo(ctx, c, THARSTEN, { side: dx ? Math.PI : 0 });
   assert.equal(String(hello.info), '283812497113506022', `${c.name}: Tharsten's greeting was INFO ${hello.info}, not the SkaalAttack one`);
@@ -70,14 +91,20 @@ async function siege(ctx, c, dx) {
   }
   await stageIs(c, QUEST, 10, "the guard's alarm");
   await goodbye(c).catch(() => {});
-  await toughen(ctx, c, 3);
+  if (!maxHp[c.name]) maxHp[c.name] = await toughen(ctx, c, 8);
   await goOut(ctx, c, HALL_VIA, { ...IN_VILLAGE, x: IN_VILLAGE.x + dx }, VILLAGE);
   for (const w of WOLVES) await c.waitFor(standingExpr(w), LONG, `${c.name} does not see ${w} (skaalwere*Script's Enable at stage 10)`);
-  for (const w of WOLVES) {
-    const n = await hitUntil(ctx, c, w, deadOrGoneExpr(w), { dmg: 60, budgetMs: 150_000 });
-    assert.ok(n >= 0, `${c.name}: ${w} never died from ${c.name}'s blows`);
-    await c.cmd(`sethp:${(await toughenedBase(c))}`);
-  }
+  const stops = [c, ...others].map((x) => keepFull(ctx, x));
+  try {
+    for (const w of WOLVES) {
+      const k = await killUntil(ctx, c, w, { dmg: 900, every: 1_000, budgetMs: 60_000 });
+      noDeaths(ctx, [c, ...others], `fighting ${w}`);
+      const onOthers = others.length ? wolfBlowsOnOthers(ctx) : [];
+      assert.equal(onOthers.length, 0, `GAME BUG: ${c.name}'s phased werewolves struck another avatar on the peer (${others.map((o) => o.name).join(', ')}, no quest, cannot see them): ${onOthers.join(' | ')}`);
+      assert.ok(k.n >= 0, `${c.name}: ${w} never died from ${c.name}'s blows (${k.why ?? k.how})`);
+      assert.equal(String(await c.eval('window.omw.state.cell||""')), VILLAGE, `${c.name} is not in ${VILLAGE} after killing ${w}`);
+    }
+  } finally { for (const st of stops) await st(); }
   await stageIs(c, QUEST, 20, 'the seventh werewolf', LONG);
 }
 async function toughenedBase(c) {
@@ -104,8 +131,9 @@ function noDeaths(ctx, players, when) {
   const names = players.map((c) => c.name);
   const d = srvEvents(ctx, 'player.death').filter((e) => names.includes(e.name));
   if (d.length === 0) return;
-  const hits = String(ctx.serverLogTail(1e9)).split('\n').filter((l) => /hit on peer: Generated:/.test(l)).slice(-4).map((l) => l.slice(0, 220));
-  assert.fail(`${d.map((e) => e.name).join(', ')} died ${when} (${JSON.stringify(d.slice(-1)[0])}); the peer's last hits on avatars: ${hits.join(' | ') || '(none in the tail)'}`);
+  const hits = peerLines(ctx).filter((l) => /hit on peer: Generated:/.test(l)).slice(-4).map((l) => l.slice(0, 220));
+  const onOthers = wolfBlowsOnOthers(ctx);
+  assert.fail(`${d.map((e) => e.name).join(', ')} died ${when} (${JSON.stringify(d.slice(-1)[0])}); the peer's last hits on avatars: ${hits.join(' | ') || '(none in the tail)'}${onOthers.length ? `; GAME BUG candidates, wolf blows on an avatar that is not the wolves' fighter: ${onOthers.join(' | ')}` : ''}`);
 }
 
 export default async function run(ctx) {
@@ -116,10 +144,9 @@ export default async function run(ctx) {
   const gB0 = await globalsOf(b, WATCHED);
 
   // --- 1-2. A's alarm and the fight outside, B beside A (B toughened first: it stands among them).
-  await toughen(ctx, b, 3);
-  const outB = goOut(ctx, b, HALL_VIA, { ...IN_VILLAGE, x: IN_VILLAGE.x + 250 }, VILLAGE);
-  await siege(ctx, a, 0);
-  await outB;
+  maxHp[b.name] = await toughen(ctx, b, 8);
+  await goOut(ctx, b, HALL_VIA, { ...IN_VILLAGE, x: IN_VILLAGE.x + 250 }, VILLAGE);
+  await siege(ctx, a, 0, [b]);
   noDeaths(ctx, [a, b], "during A's siege");
   assert.equal(String(await b.eval('window.omw.state.cell||""')), VILLAGE, `B is not in ${VILLAGE} after A's siege (the checks below would read another place)`);
   for (const w of WOLVES) assert.ok(await b.eval(`(${disabledExpr(w)}) || (${goneExpr(w)})`), `B (no quest) sees ${w}: A's werewolves leaked into B's village`);
