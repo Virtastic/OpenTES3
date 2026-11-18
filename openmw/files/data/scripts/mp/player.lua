@@ -2409,7 +2409,12 @@ local script = {
             if data.newMode == 'Dialogue' and not talking(data.oldMode) and data.arg then
                 local arrest = arrestDialoguePending ~= false and core.getRealTime() - arrestDialoguePending < 5
                 arrestDialoguePending = false
-                local okNpc, isNpc = pcall(function() return types.NPC.objectIsInstance(data.arg) end)
+                -- OT3-765: a talking creature's ForceGreeting (Dagoth Ur, Vivec) too: its window
+                -- is proof it has dialogue.
+                local okNpc, isNpc = pcall(function()
+                    return types.NPC.objectIsInstance(data.arg)
+                        or (types.Creature ~= nil and types.Creature.objectIsInstance(data.arg))
+                end)
                 if okNpc and isNpc and not arrest then core.sendGlobalEvent('mpDialogueForced', { target = data.arg }) end
             end
             -- The window a granted lock asked for has opened (1.7.1): a Dialogue, or the

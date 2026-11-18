@@ -934,6 +934,7 @@ end
 local function refName(obj)
     if not (obj and obj:isValid()) then return '?' end
     local rec = types.NPC.records[obj.recordId]
+    if not rec and types.Creature then rec = types.Creature.records[obj.recordId] end -- OT3-765
     return (rec and rec.name and rec.name ~= '' and rec.name) or obj.recordId
 end
 
@@ -1049,6 +1050,55 @@ function quests.onNpcActivate(obj, actor)
     if lockHeld and lockHeld:isValid() and lockHeld.id == obj.id then return end
     requestLock(obj)
     return false
+end
+
+-- OT3-765: TALKING CREATURES. Vivec, Almalexia, Yagrum Bagarn, Dagoth Ur, Creeper and some
+-- forty more speakers are CREA records; the engine's activation of a living creature is a talk
+-- (Creature::activate -> ActionTalk), so without a creature handler two players could talk to
+-- one at once with nothing arbitrated. But most creatures say nothing: the engine opens no
+-- window for them, and a lock taken for a mudcrab would only park it until the 'noopen'
+-- release. The dialogue filter gives a creature only the infos written for its own id
+-- (mwdialogue/filter.cpp testActor: "Creatures must not have topics aside of those specific to
+-- their id"), and no window opens without a greeting, so a creature talks exactly when some
+-- Greeting info names it as the actor. That set is read once from core.dialogue (lowercase
+-- record ids). A speaker whose greeting conditions all fail on the day still opens no window:
+-- the grant's 'noopen' release (quests.tick) lets go as it does for an NPC.
+local creatureSpeakers = nil
+local function speakerSet()
+    if creatureSpeakers then return creatureSpeakers end
+    local set = {}
+    local ok, err = pcall(function()
+        local records = core.dialogue.greeting.records
+        for i = 1, #records do
+            local infos = records[i].infos
+            for j = 1, #infos do
+                local actorId = infos[j].filterActorId
+                if actorId then set[string.lower(actorId)] = true end
+            end
+        end
+    end)
+    if not ok then print('[mp] dialogue lock: greeting speakers unreadable: ' .. tostring(err)) end
+    creatureSpeakers = set
+    return set
+end
+quests._resetSpeakers = function() creatureSpeakers = nil end -- test handle
+
+-- Does this creature have anything to say (a Greeting written for its record)?
+function quests.creatureTalks(obj)
+    local okR, rid = pcall(function() return obj.recordId end)
+    if not (okR and type(rid) == 'string') then return false end
+    return speakerSet()[string.lower(rid)] == true
+end
+
+-- I.Activation handler for creatures: a talking creature is locked exactly like an NPC; any
+-- other creature (and a corpse, which is looted) passes through untouched.
+function quests.onCreatureActivate(obj, actor)
+    local player = playerObj()
+    if not player or not actor or actor.id ~= player.id then return end
+    local okDead, dead = pcall(types.Actor.isDead, obj)
+    if not okDead or dead then return end
+    if not quests.creatureTalks(obj) then return end
+    return quests.onNpcActivate(obj, actor)
 end
 
 -- The dialogue window opened WITHOUT an activation: ForceGreeting from a script (Fargoth's
@@ -2184,6 +2234,12 @@ function quests.init(d)
     I.Activation.addHandlerForType(types.NPC, function(obj, actor)
         return quests.onNpcActivate(obj, actor)
     end)
+    -- OT3-765: talking creatures take the same lock (quests.onCreatureActivate).
+    if types.Creature then
+        I.Activation.addHandlerForType(types.Creature, function(obj, actor)
+            return quests.onCreatureActivate(obj, actor)
+        end)
+    end
 end
 
 return quests

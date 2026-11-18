@@ -6775,6 +6775,74 @@ do
   check("the update names the object's own cell", upd ~= nil and upd.cellKey == '0,1', upd and tostring(upd.cellKey))
 end
 
+print('OT3-765 quests.lua -- a talking creature takes the dialogue lock like an NPC; a creature with nothing to say never does')
+do
+  local e, q = questEnv()
+  local handlers = {}
+  package.loaded['openmw.interfaces'].Activation = { addHandlerForType = function(t, fn) handlers[#handlers + 1] = { t = t, fn = fn } end }
+  e.types.Creature = { objectIsInstance = function(o) return type(o) == 'table' and o.crea == true end,
+    records = { ['yagrum bagarn'] = { name = 'Yagrum Bagarn' } } }
+  -- Greeting 0..: one info written for Yagrum (mixed case, as the ESM has it), one generic.
+  e.core.dialogue = { greeting = { records = {
+    { infos = { { filterActorId = 'Yagrum Bagarn' }, { filterActorId = nil } } },
+    { infos = { { filterActorId = 'vivec_god' } } },
+  } } }
+  q._resetSpeakers()
+  local player = { id = 'player' }
+  q.init({ playerFn = function() return player end, ownCellKeyFn = function() return 'Corprusarium' end })
+  local creaH
+  for _, h in ipairs(handlers) do if h.t == e.types.Creature then creaH = h.fn end end
+  check('quests.init registers an activation handler for creatures', creaH ~= nil and #handlers == 2)
+  local dead, reran = {}, 0
+  local prevDead = e.types.Actor.isDead
+  e.types.Actor.isDead = function(o) return dead[o.id] == true end
+  local function crea(id, rid)
+    return { id = id, recordId = rid, contentFile = 'tribunal.esm', crea = true, isValid = function() return true end,
+      activateBy = function() reran = reran + 1 end }
+  end
+  local function locks()
+    local out = {}
+    for _, c in ipairs(e.calls.events) do if c.name == 'DialogueLock' then out[#out + 1] = c.body end end
+    return out
+  end
+  local yagrum, crab = crea('0xya', 'yagrum bagarn'), crea('0xcr', 'mudcrab')
+  check('Yagrum has dialogue (a Greeting names him), the mudcrab has none',
+    q.creatureTalks(yagrum) == true and q.creatureTalks(crab) == false)
+  check('a creature with nothing to say passes through, no lock asked', creaH(crab, player) == nil and #locks() == 0)
+  check('another player\'s activation is not ours to lock', creaH(yagrum, { id = 'someone' }) == nil and #locks() == 0)
+  check('talking to Yagrum is held until the server grants it', creaH(yagrum, player) == false
+    and #locks() == 1 and locks()[1].want == true and locks()[1].rid == 'yagrum bagarn')
+  q.handlers.MP_DialogueLockResult({ ref = yagrum, granted = true })
+  check('the grant re-runs the activation, which now passes', reran == 1 and creaH(yagrum, player) == nil)
+  check('while held, isTalkingTo(Yagrum)', q.isTalkingTo(yagrum) == true)
+  q.onLockWindowOpened(yagrum)
+  q.releaseLock('windowclosed') -- player.lua: the Dialogue window closed -> mpDialogueClosed
+  local l = locks()
+  check('closing the window releases the lock (want=false)', #l == 2 and l[2].want == false and q.isTalkingTo(yagrum) == true) -- grace
+  -- A grant whose window never opens (the greeting's conditions all failed): released as noopen.
+  e.advance(10); q.tick(e.now())
+  creaH(yagrum, player)
+  q.handlers.MP_DialogueLockResult({ ref = yagrum, granted = true })
+  for _ = 1, 6 do e.advance(1); q.tick(e.now()) end
+  l = locks()
+  check('a granted creature that opens no window is let go (noopen)', l[#l].want == false and #l == 4, tostring(#l))
+  dead['0xya'] = true
+  check('a dead talking creature is looted, not locked', creaH(yagrum, player) == nil and #locks() == 4)
+  e.types.Actor.isDead = prevDead
+  -- A forced greeting from a creature (Dagoth Ur) takes the lock after the fact.
+  dead['0xya'] = nil
+  local dagoth = crea('0xdu', 'dagoth_ur_1')
+  q.onDialogueForced(dagoth)
+  l = locks()
+  check('a creature ForceGreeting asks for the lock (forced)', #l == 5 and l[5].want == true and l[5].rid == 'dagoth_ur_1')
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  check('player.lua reports a forced Dialogue window on a creature too',
+    pl:find('types.Creature.objectIsInstance(data.arg)', 1, true) ~= nil)
+  e.types.Creature = nil
+  e.core.dialogue = nil
+  package.loaded['openmw.interfaces'].Activation = { addHandlerForType = function() end }
+end
+
 print("OT3-153 quests.lua -- a client-class script's own locals are filed outside a conversation; a replay never undoes them")
 do
   local e, q = questEnv()
@@ -15290,8 +15358,8 @@ do
   local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   check('the teleport-door overlay hook runs through guard.hook (a throw there kept the door shut)',
     gl:find("I.Activation.addHandlerForType(types.Door, guard.hook('global.doorCellLoad', function(door, actor)", 1, true) ~= nil)
-  check('interface hooks in mp/*.lua: 11 reviewed sites (5 guarded: skillUsed, weapon-use gate (OT3-447), companion onHit, door overlay, chargen tutorial doors (OT3-742); 6 veto by design: pickup, NPC dialogue lock, ghost x2, PvP veto, puppet hit)',
-    n == 11, n .. ': ' .. table.concat(sites, ' '))
+  check('interface hooks in mp/*.lua: 12 reviewed sites (5 guarded: skillUsed, weapon-use gate (OT3-447), companion onHit, door overlay, chargen tutorial doors (OT3-742); 7 veto by design: pickup, NPC dialogue lock, talking-creature dialogue lock (OT3-765), ghost x2, PvP veto, puppet hit)',
+    n == 12, n .. ': ' .. table.concat(sites, ' '))
   hookLine = string.format('\nhooks:    %d handed to builtin interfaces: 5 guarded (guard.hook / pcall body), %d bare on purpose (a throw vetoes: fail closed)', n, n - 5)
   package.loaded['scripts.mp.guard'] = nil
 end

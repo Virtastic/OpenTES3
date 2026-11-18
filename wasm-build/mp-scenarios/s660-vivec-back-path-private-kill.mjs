@@ -101,10 +101,10 @@ export default async function run(ctx) {
   ctx.log(`Vivec on B after A's kill: hp=${vb && vb.hp} (before ${hpB0}) dead=${vb && vb.dead}`);
   assert.ok(vb && vb.dead === false, 'Vivec died on the bystander\'s screen: the kill was not private');
   assert.ok(vb.hp >= hpB0, `Vivec lost health on B's screen (${hpB0} -> ${vb.hp})`);
-  // vivec_god is a CREA record (OT3-765): the dialogue lock's handler is NPC-only, so no lock is
-  // granted for him; the proof that B still talks to the living original is B's own Dialogue
-  // window on him (the engine's talk activation of a living creature). The sweep of 58613fc9 failed
-  // here only because the dlg: hook took NPC records alone.
+  // vivec_god is a CREA record (OT3-765): since the creature handler a talk to him takes the
+  // dialogue lock like an NPC's (s933 asserts the grant); the proof here stays B's own Dialogue
+  // window on the living original. The sweep of 58613fc9 failed here only because the dlg: hook
+  // took NPC records alone.
   await b.cmd(`dlg:${NPC}`);
   await b.waitFor('String(window.omw.state.uiMode||"") === "Dialogue"', STEP, 'B still talks to Vivec (a Dialogue window opened on B)')
     .catch(async (e) => { throw new Error(`${e.message}\n  B's dialogueLock ${await b.eval('window.omw.state.dialogueLock||""')}; Vivec on B ${JSON.stringify(await probeOf(b))}`); });
