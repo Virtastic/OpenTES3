@@ -1037,6 +1037,10 @@ async function werewolfWorld(t: { after(fn: () => unknown): void }, lycan: boole
   const reporter = setInterval(() => peer.sendEvent('AvatarStatsBatch', { entries: [{ id: a.playerId, ...bars(100) }] }), 150);
   t.after(() => clearInterval(reporter));
   await a.waitEvent('SelfStats', (v) => (v as { hp?: { c?: number } })?.hp?.c === 100);
+  // The fake peer stops reporting a 100 base before the transformation: under load a report landing
+  // after the night's x2 set the body back to 100, so the morning's /2 changed nothing and sent no
+  // AvatarRestore (the peer image's build, 2026-11-18).
+  clearInterval(reporter);
   if (lycan) { a.sendEvent('PlayerSpellbook', { add: ['werewolf blood'] }); await new Promise((r) => setTimeout(r, 300)); }
   return { peer, a };
 }
