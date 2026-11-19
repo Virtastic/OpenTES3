@@ -50,9 +50,10 @@
 //     sleeps after day 3 still do not wake A, StartScript Vampire_Quarra_PC (what state 10
 //     starts) through mwscript: so the rest runs, and a FINDING fails the scenario at the end;
 //   - moves between cells: mwscript: Player->PositionCell (_contract.mjs scriptMove, s460);
-//   - MS_VampireCure 20 (Derar Hlervu's line: she is Fight 115) and 40 (Molag Grunda and Nomeg
-//     Gwai killed in Dubdilla) by the quest: hook; if Derar attacks A on arrival she is disabled
-//     on A's copy with setenabled: so the statue's lines can play out.
+//   - MS_VampireCure 20 (Derar Hlervu's line) and 40 (Molag Grunda and Nomeg Gwai killed in
+//     Dubdilla) by the quest: hook; A is kept full with sethp: from the arrival in Bal Ur to
+//     Journal 50 (OT3-824: the cell's golden saint, Fight 90, bonelord, Fight 100, and levelled
+//     dremora are vanilla hostiles, and VampireMolag's three voiced lines outlast A's health).
 // THE CLOCK: [time] scale = 0 freezes the shared clock at a new world's 09:00 (cellstore
 // default), full sun (getSunPercentage is 1 from 08:00), so step 6 does not depend on how long
 // the run took; only rests move a character's own calendar.
@@ -99,7 +100,7 @@ const SHOP = "Seyda Neen, Arrille's Tradehouse", SHOP_RE = /^seyda neen, arrille
 const SHOP_SPOT = '-200 40 140'; // between Arrille's counter and the street door (in_nord_doorf_02 at -256,126)
 const LAIR = 'Druscashti, Upper Level', LAIR_RE = /^druscashti, upper level$/i, LAIR_VIA = 'door_dwrv_load00';
 const BALUR = 'Bal Ur, Underground', BALUR_RE = /^bal ur, underground$/i;
-const STATUE = 'active_dae_molagbal2', DERAR = 'derar hlervu', CURE = 'ms_vampirecure';
+const STATUE = 'active_dae_molagbal2', CURE = 'ms_vampirecure';
 const MERCHANT = 'arrille';
 const ABILITIES = ['vampire attributes', 'vampire skills', 'vampire immunities', 'vampire sun damage', 'vampire touch', 'vampire quarra specials'];
 // The generic PcVampire greetings (Morrowind.esm Greeting 0/1/2, no speaker or faction filter).
@@ -165,6 +166,22 @@ async function greet(ctx, c, side) {
   return out;
 }
 const hurtSince = (b0, b1) => !!(b0 && b1 && b1.c < b0.c - 0.5);
+/** OT3-824: refill `c` every 1.5 s until the returned stop() (Bal Ur's daedra outlast the statue). */
+function keepFull(ctx, c) {
+  let on = true;
+  const run = (async () => { while (on) { await refill(ctx, c, 0.95).catch(() => {}); await ctx.sleep(1_500); } })();
+  return async () => { on = false; await run; };
+}
+/** OT3-824: wait for MS_VampireCure `stage` on `c`; a death fails at once with the killer's blows. */
+async function untilStage(ctx, c, stage, ms, what) {
+  for (const until = Date.now() + ms; Date.now() < until;) {
+    if (await c.eval(stageExpr(CURE, stage))) return;
+    noDeaths(ctx, `${CURE} ${stage}`);
+    await ctx.sleep(2_000);
+  }
+  noDeaths(ctx, `${CURE} ${stage}`);
+  assert.fail(`timeout (${ms}ms) waiting for: ${what}`);
+}
 
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
@@ -394,27 +411,28 @@ export default async function run(ctx) {
   // --- 8. the cure.
   seam(ctx, a, `moved to ${BALUR} with mwscript: PositionCell`);
   await scriptMove(ctx, a, LAIR_VIA, `Player->PositionCell 3380 -3720 -235 0 "${BALUR}"`, BALUR_RE, 'A reached the shrine of Molag Bal');
-  await refill(ctx, a);
-  const s0 = await barsOf(a);
-  await ctx.sleep(8_000);
-  if (hurtSince(s0, await barsOf(a))) {
-    seam(ctx, a, `${DERAR} (Fight 115) attacks: disabled on A's copy with setenabled: so the statue's lines can play`);
-    await a.cmd(`setenabled:${DERAR}:0`);
-    await ctx.sleep(3_000);
-    await refill(ctx, a);
-  }
-  seam(ctx, a, `quest: ${CURE} 20 (Derar Hlervu's "lifeless one" line)`);
-  await a.cmd(`quest:${CURE}:20`);
-  await a.waitFor(stageExpr(CURE, 20), STEP, `A's journal never read ${CURE} 20 (quest: hook)`);
-  await a.cmd(`activate:${STATUE}`);
-  await a.waitFor(stageExpr(CURE, 30), 120_000, `the statue never gave the task: ${CURE} 30 (VampireMolag OnActivate, three Player->Say lines)`);
-  ctx.log('ok: Molag Bal set the task (30) on the real activation');
-  seam(ctx, a, `quest: ${CURE} 40 (Molag Grunda and Nomeg Gwai killed in Dubdilla)`);
-  await a.cmd(`quest:${CURE}:40`);
-  await a.waitFor(stageExpr(CURE, 40), STEP, `A's journal never read ${CURE} 40 (quest: hook)`);
-  await refill(ctx, a);
-  await a.cmd(`activate:${STATUE}`);
-  await a.waitFor(stageExpr(CURE, 50), 120_000, `the statue never cured A: ${CURE} 50 (VampireMolag at 40)`);
+  // OT3-824 (780a3d98 try 1, diag/s728-780a3d98.md): Bal Ur, Underground holds a golden saint
+  // (Fight 90), a bonelord (Fight 100) and in_dae_dremora_lev-2 (Morrowind.esm); Derar Hlervu is
+  // Fight 30 and never fought. The saint reached A 22 s after arrival and hit 13-32 a blow;
+  // VampireMolag's chain (three Player->Say lines, each waiting on SayDone) outlasted A's 410
+  // health, A died before Journal 30, respawned at -2,-9, and the statue's local script stopped
+  // with its cell. Try 2 shows a blow does not break SayDone (the chain finished under the
+  // saint's blows), so A is just kept full until the cure, and a death fails at once by name.
+  seam(ctx, a, `kept full with sethp: in ${BALUR} until ${CURE} 50 (golden saint Fight 90, bonelord Fight 100, levelled dremora: vanilla hostiles) so VampireMolag's lines can play out`);
+  const stopFull = keepFull(ctx, a);
+  try {
+    seam(ctx, a, `quest: ${CURE} 20 (Derar Hlervu's "lifeless one" line)`);
+    await a.cmd(`quest:${CURE}:20`);
+    await a.waitFor(stageExpr(CURE, 20), STEP, `A's journal never read ${CURE} 20 (quest: hook)`);
+    await a.cmd(`activate:${STATUE}`);
+    await untilStage(ctx, a, 30, 120_000, `the statue never gave the task: ${CURE} 30 (VampireMolag OnActivate, three Player->Say lines)`);
+    ctx.log('ok: Molag Bal set the task (30) on the real activation');
+    seam(ctx, a, `quest: ${CURE} 40 (Molag Grunda and Nomeg Gwai killed in Dubdilla)`);
+    await a.cmd(`quest:${CURE}:40`);
+    await a.waitFor(stageExpr(CURE, 40), STEP, `A's journal never read ${CURE} 40 (quest: hook)`);
+    await a.cmd(`activate:${STATUE}`);
+    await untilStage(ctx, a, 50, 120_000, `the statue never cured A: ${CURE} 50 (VampireMolag at 40)`);
+  } finally { await stopFull(); }
   await a.waitFor(hasExpr('globalVars', 'pcvampire', -1), STEP, "A's PCVampire never became -1 (Vampire_Cure_PC)");
   rec = await recordUntil(ctx, MA, (x) => x.pcvampire === -1 && x.abilities.length === 0 && !x.face);
   ctx.log(`A cured: stored ${JSON.stringify(rec)}`);
