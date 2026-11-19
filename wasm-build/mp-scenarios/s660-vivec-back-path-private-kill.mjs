@@ -280,11 +280,13 @@ export default async function run(ctx) {
   const deaths0 = srvEvents(ctx, 'player.death').filter((e) => e.name === a.name).length;
   // OT3-836: the equip: hook GRANTS its own copy (mpGrantItem) before it equips, so with Yagrum's
   // copy still in the pack there are two script-carrying jury rigs and ouch_wraithguard of the
-  // unworn one writes wraithguardEquipped 0 every frame (s660 on cac7cf57 try 1). A player holds
-  // one; put Yagrum's down, then the hook's grant is the only instance.
-  await a.cmd(`drop:${FIXED}`);
-  assert.equal(await countUntil(ctx, a, FIXED, (n) => n === 0, STEP), 0, `A still holds Yagrum's ${FIXED} after dropping it`);
-  await a.cmd(`equip:${FIXED}:6`);
+  // unworn one writes wraithguardEquipped 0 every frame (s660 on cac7cf57 try 1). Dropping
+  // Yagrum's copy first does not work either: the jury rig is BOUND (a quest item, OT3-178), the
+  // server refuses the drop (world.bound_drop_refused) and the client puts it back, so the pack
+  // reads 1, 0, 1 and the grant made two again (75690b46). Equip Yagrum's own copy, as a player
+  // does from the inventory: use: sends UseItem for the item in the pack, and nothing is granted.
+  assert.equal(await countOf(a, FIXED), 1, `A holds ${await countOf(a, FIXED)} ${FIXED} before the equip, not exactly Yagrum's one`);
+  await a.cmd(`use:${FIXED}`);
   await a.waitFor(`(window.omw.state.equippedIds||"").toLowerCase().indexOf(${JSON.stringify(FIXED)}) >= 0`, STEP, `A wears ${FIXED}`);
   assert.equal(await countUntil(ctx, a, FIXED, (n) => n === 1, STEP), 1, `A holds ${await countOf(a, FIXED)} ${FIXED} after the equip, not exactly one`);
   await a.waitFor(hasExpr('globalVars', 'wraithguardEquipped', 1), STEP, 'wraithguardEquipped never became 1 (ouch_wraithguard did not see the equip)');
