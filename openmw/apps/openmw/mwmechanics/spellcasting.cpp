@@ -18,6 +18,8 @@
 #include "../mwworld/containerstore.hpp"
 #include "../mwworld/esmstore.hpp"
 
+#include "../mwmp/phases.hpp"
+
 #include "../mwrender/animation.hpp"
 
 #include "actorutil.hpp"
@@ -99,6 +101,16 @@ namespace MWMechanics
                 // Ignore actors without collisions here, otherwise it will be possible to hit actors outside processing
                 // range.
                 if (affected.getClass().isActor() && !world->isActorCollisionEnabled(affected))
+                    continue;
+                // OT3-825: A BLAST REACHES ONLY THE CASTER'S PHASES. On the sim peer a phase-tagged
+                // caster's area spell (s718: Almalexia's Wrath, target, 40 ft) landed on every body
+                // in the radius, avatars of other phases included, although that body cannot see,
+                // touch or be struck in melee by the caster (combat.cpp, aicombat.cpp). The bystander's
+                // avatar took the damage and the peer reported it to its owner (avatarEffectsTick).
+                // Untagged objects meet everyone (mwmp/phases.hpp), so an unphased world and every
+                // browser client, which carries no tags, are unchanged.
+                if (!mCaster.isEmpty()
+                    && !MWMP::phasesMeet(mCaster.getCellRef().getRefNum(), affected.getCellRef().getRefNum()))
                     continue;
 
                 auto& list = toApply[affected];

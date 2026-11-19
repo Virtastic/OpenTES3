@@ -2622,6 +2622,9 @@ export function handleAvatarEffectsBatch(ctx: StateCtx, sender: Player, value: L
     const add = ops(e.get('effectsAdd'), true);
     const remove = ops(e.get('effectsRemove'), false);
     if (add.length > 0 || spellsAdd.length > 0) cureCheck.noteHit(p); // OT3-322: the world did something to the avatar
+    // OT3-825: what the world put on whom, by name. An area blast from another phase's caster (s718:
+    // Almalexia's Wrath on B) left no line in the log, so the cause could only be inferred.
+    if (add.length > 0 || spellsAdd.length > 0) log('info', 'state.peer_effects', { player: p.name, add: add.map((o) => o.id).slice(0, 8), spells: spellsAdd.slice(0, 8), remove: remove.length });
     // OT3-300: a report taken before the owner's cure reached the body (spellCuredAt) is stale.
     const nowMs = Date.now();
     for (let i = spellsAdd.length - 1; i >= 0; i--) {
