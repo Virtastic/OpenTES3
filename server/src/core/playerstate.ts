@@ -491,6 +491,22 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
         log('info', 'state.werewolf_magicka', { from: player.name, before: Math.round(have.b) });
         return 0;
       }
+      // OT3-835 (s660 on cac7cf57): THE WRAITHGUARD'S SHOCK. ouch_wraithguard, the item script of
+      // wraithguard_jury_rig, runs `player->ModHealth -200 - Random 25` on the first equip, and
+      // that lands on the BASE (client 330 -> 128): refused as an implausible step on every claim,
+      // for as long as the client lived, while the avatar kept 330. One DROP of 195..230 is accepted
+      // while the character wears the jury rig (its equipped set, or the item's own global), once per
+      // session; any other drop, a raise, or a second one is still the step rule's.
+      if (k === 'hp' && player.wraithShockAt === undefined) {
+        const drop = have.b - v.b;
+        const worn = Object.values(player.equipRelayed ?? lycanDoc?.equipment ?? {}).some((id) => String(id).toLowerCase() === 'wraithguard_jury_rig')
+          || Object.entries(lycanDoc?.globals ?? {}).some(([g, gv]) => g.toLowerCase() === 'wraithguardequipped' && gv === 1);
+        if (worn && v.b >= 1 && drop >= WRAITH_SHOCK_MIN && drop <= WRAITH_SHOCK_MAX) {
+          player.wraithShockAt = nowMs;
+          log('info', 'state.wraithguard_shock', { from: player.name, before: Math.round(have.b), after: Math.round(v.b) });
+          return v.b;
+        }
+      }
       if (v.b < 1 || v.b > MAX_BASE || Math.abs(v.b - have.b) > MAX_BASE_STEP
         || (steps[k] !== undefined && nowMs - steps[k] < BASE_STEP_WINDOW_MS)) {
         noteGain(ctx, player, 'base_step', { stat: k, from: have.b, to: v.b });
@@ -1879,6 +1895,8 @@ const PEER_STATS_FRESH_MS = INPUT_DRIVING_MS; // one predicate everywhere (playe
 // OT3-772: Bloodmoon's lycanthropy (the disease spell) and its GMST fWereWolfHealth.
 const LYCANTHROPY = 'werewolf blood';
 const WEREWOLF_HEALTH = 2;
+// OT3-835: ouch_wraithguard's ModHealth is -200 - Random 25 (200..224); a little slack either side.
+const WRAITH_SHOCK_MIN = 195, WRAITH_SHOCK_MAX = 230;
 // ...and one place the harness widens it. A headless bot's frame IS its input cadence.
 const HARNESS_DRIVING_MS = 60_000;
 const drivingWindowMs = (ctx: StateCtx): number => (ctx.harness ? HARNESS_DRIVING_MS : INPUT_DRIVING_MS);

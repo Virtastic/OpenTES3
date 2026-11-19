@@ -1098,6 +1098,35 @@ test('the same doubling without lycanthropy is still refused', async (t) => {
   assert.ok(a.inbox.events.some((e) => e.name === 'Refused' && (e.value as { what?: string }).what === 'base_step'), 'the forged doubling was not refused');
 });
 
+// OT3-835 (s660 on cac7cf57): the Wraithguard's first-equip ModHealth (-200..-224) lands on the base.
+// With wraithguard_jury_rig's own global up it is accepted once; the same drop without it, or a
+// second one, is still an implausible step.
+test('the Wraithguard shock (one health drop of ~200 while it is worn) is accepted once; the same drop without it is refused', async (t) => {
+  const { peer, a } = await world(t);
+  let seq = 0;
+  a.sendInput({ move: 1 }, ++seq);
+  const timer = setInterval(() => a.sendInput({ move: 1 }, ++seq), 100);
+  t.after(() => clearInterval(timer));
+  const reporter = setInterval(() => peer.sendEvent('AvatarStatsBatch', { entries: [{ id: a.playerId, hp: { c: 330, b: 330 }, mp: { c: 50, b: 50 }, ft: { c: 80, b: 100 } }] }), 150);
+  t.after(() => clearInterval(reporter));
+  await a.waitEvent('SelfStats', (v) => (v as { hp?: { c?: number } })?.hp?.c === 330);
+  clearInterval(reporter); // the avatar keeps 330 for good, as in s660
+  peer.inbox.events.length = 0; a.inbox.events.length = 0;
+  a.sendEvent('PlayerStatsDynamic', { hp: { c: 128, b: 128, d: 0 } }); // unarmed by the global: refused
+  await new Promise((r) => setTimeout(r, 500));
+  assert.ok(!hpBase(peer, 128), 'a forged 200-point drop reached the avatar');
+  assert.ok(a.inbox.events.some((e) => e.name === 'Refused' && (e.value as { what?: string }).what === 'base_step'), 'the drop without the Wraithguard was not refused');
+  a.sendEvent('GlobalVarUpdate', { name: 'wraithguardEquipped', value: 1 });
+  await new Promise((r) => setTimeout(r, 300));
+  peer.inbox.events.length = 0; a.inbox.events.length = 0;
+  a.sendEvent('PlayerStatsDynamic', { hp: { c: 128, b: 128, d: 0 } });
+  await peer.waitEvent('AvatarRestore', (v) => (v as { hp?: { b?: number } })?.hp?.b === 128, 3000);
+  assert.equal(a.inbox.events.filter((e) => e.name === 'Refused').length, 0, 'the shock was refused');
+  a.sendEvent('PlayerStatsDynamic', { hp: { c: 40, b: 40, d: 0 } }); // a second big drop: not the shock
+  await new Promise((r) => setTimeout(r, 500));
+  assert.ok(!hpBase(peer, 40), 'a second drop was accepted');
+});
+
 // OT3-300: a cure the owner's engine did WITHOUT a relayed effect (a shrine, a temple's cure or
 // restore bought in dialogue, a quest script) reaches the avatar as an explicit AvatarRestore.
 test('a fall of <attr>_damage reaches the peer as an explicit reduction; a rise does not', async (t) => {

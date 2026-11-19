@@ -223,6 +223,8 @@ export interface Player {
   levelStepAt?: number;
   // When each bar's MAXIMUM last stepped (a level-up); one step per window per stat.
   baseStepAt?: Partial<Record<'hp' | 'mp' | 'ft', number>>;
+  // OT3-835: when the Wraithguard's first-equip health shock was accepted as a base drop (once per session).
+  wraithShockAt?: number;
   // #369: per-key raise budget for attributes/skills/reputation (playerstate.ts raiseWithin).
   raiseBudget?: Record<string, { at: number; sum: number }>;
   // OT3-278: per-key refilling bucket for attribute/skill raises, the values a raise beyond it
