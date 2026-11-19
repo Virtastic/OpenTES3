@@ -73,6 +73,8 @@ namespace ESM
         uint32_t getSubSize() const { return mCtx.leftSub; }
         const std::filesystem::path& getName() const { return mCtx.filename; }
         bool isOpen() const { return mEsm != nullptr; }
+        // OT3-811: true once a read, seek or open on the stream has failed (a streamed file's EIO).
+        bool streamFailed() const { return mEsm != nullptr && mEsm->fail(); }
 
         /*************************************************************************
          *

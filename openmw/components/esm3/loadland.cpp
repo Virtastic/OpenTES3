@@ -259,6 +259,12 @@ namespace ESM
         reader.restoreContext(mContext);
 
         loadLandRecordData(dataTypes, reader, data);
+
+        // OT3-811: getExact never checks the stream, so a read that failed part way left the rest of
+        // the record unread while its layers were marked loaded (heights from an uninitialised VHGT).
+        // Say so, so LandManager does not draw or cache that land.
+        if (reader.streamFailed())
+            reader.fail("LAND stream read failed");
     }
 
     void Land::unloadData()

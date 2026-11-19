@@ -70,3 +70,12 @@ test('the terrain world logs each on/off change', engine, () => {
   assert.ok(src.includes('#include <components/debug/debuglog.hpp>'));
   assert.ok(src.includes('#include <components/terrain/quadtreeworld.hpp>'));
 });
+
+test('a LAND stream that failed part way throws instead of marking its layers loaded', engine, () => {
+  const loadLand = join(root, 'openmw', 'components', 'esm3', 'loadland.cpp');
+  const reader = join(root, 'openmw', 'components', 'esm3', 'esmreader.hpp');
+  const src = readFileSync(loadLand, 'utf8');
+  const body = src.slice(src.indexOf('void Land::loadData(int dataTypes, LandData& data) const'), src.indexOf('void Land::unloadData'));
+  assert.match(body, /loadLandRecordData\(dataTypes, reader, data\);\s*[\s\S]*?if \(reader\.streamFailed\(\)\)\s*reader\.fail\(/);
+  assert.match(readFileSync(reader, 'utf8'), /bool streamFailed\(\) const \{ return mEsm != nullptr && mEsm->fail\(\); \}/);
+});
