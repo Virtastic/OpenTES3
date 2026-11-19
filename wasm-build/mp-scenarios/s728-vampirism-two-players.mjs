@@ -460,6 +460,12 @@ export default async function run(ctx) {
   const errs = a.luaErrors().concat(b.luaErrors());
   assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));
 
+  // OT3-789: the peer reads an avatar's spells by the record id; a spell add that landed must not
+  // be retried five times and logged as lost. A's three relogs, the blood and the clan abilities
+  // all go through that add, so any such line is a failure (the respawn case is the Lua test's).
+  const lost = String(ctx.serverLogTail(1e9)).split('\n').filter((l) => /did not take after \d+ adds/.test(l));
+  assert.equal(lost.length, 0, `the peer's avatar lost spells (OT3-789): ${lost.slice(0, 3).map((l) => l.slice(0, 240)).join(' | ')}`);
+
   // --- the findings, last.
   assert.deepEqual(findings, [], `vampirism in a shared world:\n  ${findings.join('\n  ')}`);
   ctx.log(`PASS: A caught the blood ${natural ? 'from the vampires\' blows' : '(hook)'}, turned ${woke ? 'in their sleep' : '(hook)'}, burned outdoors only, was cured at Molag Bal's statue, and B saw the face come and go; B's record never changed`);
