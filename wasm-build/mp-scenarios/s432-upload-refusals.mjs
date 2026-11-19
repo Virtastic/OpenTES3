@@ -115,6 +115,12 @@ export default async function run(ctx) {
     })()`);
     const stillWizard = async (what) => assert.equal(await page.eval(`document.getElementById('lkwiz').classList.contains('show')`), true, `${what}: the wizard closed`);
 
+    // OT3-837: #log keeps only its last 400 lines, and the ?nomw engine booting behind the wizard
+    // prints through the same append(); a boot landing during step b trimmed the refusal line away
+    // before it was read (gate g40c-rc1). Record every wizard line as it is appended instead.
+    await page.eval(`(function(){ window.__s432wiz = []; var el = document.getElementById('log'); if (!el) return 'no #log';
+      new MutationObserver(function(ms){ ms.forEach(function(m){ m.addedNodes.forEach(function(n){ var t = String(n.textContent || '');
+        if (t.indexOf('[locker] wizard:') >= 0) window.__s432wiz.push(t); }); }); }).observe(el, { childList: true }); return 'observing'; })()`);
     // a. a folder without Bloodmoon.
     await pick([{ name: 'Morrowind.esm', body: GENUINE['Morrowind.esm'] }, { name: 'Tribunal.esm', body: GENUINE['Tribunal.esm'] }]);
     await page.waitFor(`/Bloodmoon\\.esm/.test(document.getElementById('lkwiz-note').textContent)`, STEP, `a folder with no Bloodmoon.esm drew no message naming it (note: "${(await note()).text}")`);
@@ -143,7 +149,10 @@ export default async function run(ctx) {
     for (const n of ['Tribunal.esm', 'Bloodmoon.esm']) assert.match(row(n).cls || '', /\bdone\b/, `the genuine ${n} was not accepted in the same pick: ${JSON.stringify(row(n))}`);
     await stillWizard('b');
     assert.equal(await page.eval(`document.getElementById('lkwiz-pick').textContent`), 'Try again', 'after a refusal the button does not offer to try again');
-    assert.ok(page.logMatches(/\[locker\] wizard: Could not add/).length > 0 || /Could not add/.test(await page.eval(`(document.getElementById('log')||{}).textContent||''`)), 'the refusal was not written to the page log (the operator would never see it)');
+    const wizLines = JSON.parse(await page.eval(`JSON.stringify(window.__s432wiz || [])`));
+    assert.ok(page.logMatches(/\[locker\] wizard: Could not add/).length > 0 || wizLines.some((t) => /Could not add/.test(t))
+      || /Could not add/.test(await page.eval(`(document.getElementById('log')||{}).textContent||''`)),
+      `the refusal was not written to the page log (the operator would never see it); wizard lines appended: ${JSON.stringify(wizLines)}`);
 
     // c. the folder dialog dismissed.
     const before = await note();
