@@ -9,7 +9,10 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { migrate, formatReport, LiveStoreError, type Change } from '../tools/migrate-quest-facts';
-import { MAX_FACTS_PER_CELL } from '../src/phase/facts';
+import { MAX_FACTS_PER_CELL, type CellFacts } from '../src/phase/facts';
+import { repairFactKeys } from '../tools/repair-fact-keys';
+import { cellStateBody } from '../src/core/worldstate';
+import type { CellDoc } from '../src/persist/cellstore';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
 
@@ -378,4 +381,77 @@ test('OT3-305: a character doc stamped with another content list is reported and
   assert.match(formatReport(r), /NOT READ .*eve/);
   assert.throws(() => migrate({ data: dir, tables: TABLES, apply: true, backupDir: join(dir, 'bk') }), /stamped with another content list/);
   assert.deepEqual(readAll(dir), before, 'nothing migrated');
+});
+
+// OT3-276 acceptance point 2, per character, on a pre-phases data dir with characters (the live
+// copy the tools were rehearsed on had none). The runbook's order: repair-fact-keys, then
+// migrate-quest-facts, each dry, then --apply, then both again. The viewer bodies come from
+// worldstate.cellStateBody, the function the server builds each human's WorldCellState with.
+test('OT3-276: per character after repair + migrate: the doer keeps the effect, the others see the NPC again, a re-run changes nothing', () => {
+  const dir = tmpDataDir();
+  const OTHER_CELL = 'Balmora';
+  const otherFacts = { [OTHER_CELL]: { 'c:50:1': { t: 'disabled' } }, [CELL]: { 'c:95:1': { t: 'enabled' } } };
+  makeStores(dir, {
+    // Did both quests. Before a1d0e331 `/quest set` wrote the npc_b kill fact in the scanner's
+    // key space (c:11:0): repair-fact-keys must bring it to c:11:1 so the migration meets it.
+    doer: char('Doer', { q1: 10, q2: 20 }, { facts: { [CELL]: { 'c:11:0': { t: 'dead' } } } }),
+    // Started both quests but never reached the stages that disable / kill; has facts of their own.
+    mid: char('Mid', { q1: 5, q2: 10 }, { facts: otherFacts }),
+    // Never touched either quest.
+    other: char('Other'),
+  }, {
+    // The old shared world: the Doer's quests disabled npc_a and killed npc_b for EVERYONE; a
+    // non-phase ref (c:99:1) is disabled too and is nobody's quest.
+    [CELL]: base({ enabled: { 'c:10:1': false, 'c:99:1': false }, actorDeaths: { 'c:11:1': { deathNo: 1, atH: 3 } } }),
+  });
+  const pristine = readAll(dir);
+  const bk = join(tmpDataDir(), 'bk');
+
+  // repair-fact-keys: dry, then apply. Only the Doer's legacy key moves.
+  const rDry = repairFactKeys({ data: dir, tables: TABLES });
+  assert.deepEqual(rDry.findings.map((f) => `${f.charId} ${f.refKey} ${f.outcome} ${f.to ?? ''}`), ['doer c:11:0 rewrite c:11:1']);
+  assert.deepEqual(readAll(dir), pristine, 'repair dry run wrote nothing');
+  assert.deepEqual(repairFactKeys({ data: dir, tables: TABLES, apply: true, backupDir: bk }).applied, { keysRewritten: 1, duplicatesDropped: 0, charactersWritten: 1 });
+
+  // migrate-quest-facts: dry, then apply. Both effects are the Doer's alone.
+  const mDry = migrate({ data: dir, tables: TABLES });
+  const who = (ref: string) => find(mDry.changes, ref)!.attributed.map((a) => a.charId).sort();
+  assert.deepEqual(mDry.changes.map((c) => `${c.refKey}:${c.kind}:${c.outcome}`).sort(), ['c:10:1:disabled:migrate', 'c:11:1:dead:migrate']);
+  assert.deepEqual(who('c:10:1'), ['doer'], 'Mid (q1:5) and Other did not reach q1:10');
+  assert.deepEqual(who('c:11:1'), ['doer'], 'Mid (q2:10) and Other did not reach q2:20');
+  assert.equal(find(mDry.changes, 'c:11:1')!.attributed[0]!.result, 'noop', 'the repaired kill fact is already there');
+  const m = migrate({ data: dir, tables: TABLES, apply: true, backupDir: bk });
+  assert.equal(m.drill?.ok, true);
+
+  const after = readAll(dir);
+  type F = Record<string, CellFacts>;
+  const factsOf = (k: string) => (after.players[k] as { facts?: F }).facts;
+  assert.deepEqual(factsOf('doer')?.[CELL], { 'c:10:1': { t: 'disabled' }, 'c:11:1': { t: 'dead' } }, 'the Doer keeps both effects as facts');
+  assert.deepEqual(factsOf('mid'), otherFacts, 'Mid: own facts unchanged, nothing added');
+  assert.equal(Object.keys(factsOf('other') ?? {}).length, 0, 'Other: no fact');
+  for (const k of ['mid', 'other']) assert.deepEqual(after.players[k], pristine.players[k], `${k}: doc untouched`);
+  const cell = after.cells[CELL] as unknown as CellDoc;
+  assert.deepEqual(cell.enabled, { 'c:99:1': false }, 'base restored for npc_a; the non-phase change stays shared');
+  assert.deepEqual(cell.actorDeaths, {}, 'base restored for npc_b');
+
+  // What each character's client is sent for the cell.
+  const view = (k: string) => {
+    const b = cellStateBody(CELL, cell, Object.keys(cell.actorDeaths ?? {}), false, k, undefined, factsOf(k)?.[CELL]) as
+      { disabled: string[]; deaths: string[]; deleted: string[] };
+    return (ref: string) => b.disabled.includes(ref) || b.deaths.includes(ref) || b.deleted.includes(ref);
+  };
+  const doerGone = view('doer'), midGone = view('mid'), otherGone = view('other');
+  for (const ref of ['c:10:1', 'c:11:1']) {
+    assert.equal(doerGone(ref), true, `the Doer: ${ref} stays gone`);
+    assert.equal(midGone(ref), false, `Mid sees ${ref} again`);
+    assert.equal(otherGone(ref), false, `Other sees ${ref} again`);
+  }
+  for (const g of [doerGone, midGone, otherGone]) assert.equal(g('c:99:1'), true, 'the shared non-phase change is everyone\'s');
+
+  // Both tools again, dry and applied: nothing to do, the stores are unchanged.
+  assert.equal(repairFactKeys({ data: dir, tables: TABLES }).findings.length, 0);
+  assert.equal(repairFactKeys({ data: dir, tables: TABLES, apply: true, backupDir: bk }).applied, undefined);
+  assert.equal(migrate({ data: dir, tables: TABLES }).changes.length, 0);
+  migrate({ data: dir, tables: TABLES, apply: true, backupDir: bk });
+  assert.deepEqual(readAll(dir), after, 'a second repair + migrate changes nothing');
 });
