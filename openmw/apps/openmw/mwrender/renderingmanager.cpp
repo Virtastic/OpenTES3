@@ -661,6 +661,21 @@ namespace MWRender
             }
         }
         mTerrain->enable(enable);
+        // OT3-811: WHETHER THE LAND IS ON, each time it changes. A terrain world left off in an
+        // exterior hides the land and every paged object at once (only the active grid's objects
+        // draw), which is what a live report of "no land, objects floating over a white void" looks
+        // like. One line per change (a door, a cell grid move); "[terrain]" ships to /clientlog.
+        static int sLastEnabled = -1;
+        static ESM::RefId sLastWorldspace;
+        if (sLastEnabled != static_cast<int>(enable) || (enable && sLastWorldspace != worldspace))
+        {
+            sLastEnabled = static_cast<int>(enable);
+            if (enable)
+                sLastWorldspace = worldspace;
+            Log(Debug::Info) << "[terrain] " << (enable ? "on" : "off") << " worldspace "
+                             << worldspace.toDebugString()
+                             << (dynamic_cast<Terrain::QuadTreeWorld*>(mTerrain) ? " (quadtree)" : " (grid)");
+        }
     }
 
     void RenderingManager::setSkyEnabled(bool enabled)

@@ -630,6 +630,10 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
      // One line per page: where this boot's seconds went (__omwLoading, the boot timeline).
      // And each read the player waited on (streamfs, capped below).
      if (/^\[(boot|sfs|renderer|gpu)\] /.test(text)) return true; // [renderer]/[gpu]: only an opted-in WebGPU boot prints them (OT3-255)
+     // OT3-811: which GPU this client draws with ([gl] renderer:, once per boot), and the engine's
+     // land lines ("[terrain] on/off", "[terrain] land X,Y ... not read"): a live report of no land
+     // at all came with nothing on the server to tell a driver, a stream or a state apart.
+     if (/^\[gl\] renderer: |\[terrain\] /.test(text)) return true;
      // HOW FAR THE JOIN GOT. Sessions that sat on the loading screen until the 5-minute settle
      // ceiling with no error shipped at all (prod 2026-10-18: 4 of 6) -- the game was running and
      // never joined, and nothing said where the session stopped. A handful of lines per boot.

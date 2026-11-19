@@ -1,5 +1,11 @@
 #include "landmanager.hpp"
 
+#include <atomic>
+#include <exception>
+#include <string>
+#include <string_view>
+
+#include <components/debug/debuglog.hpp>
 #include <components/esm4/loadwrld.hpp>
 #include <components/resource/objectcache.hpp>
 #include <components/settings/values.hpp>
@@ -42,7 +48,40 @@ namespace MWRender
         {
             const ESM::Land* land = world.getStore().get<ESM::Land>().search(cellIndex.mX, cellIndex.mY);
             if (land != nullptr)
-                landObj = new ESMTerrain::LandObject(*land, mLoadFlags);
+            {
+                // OT3-811: A LAND READ THAT FAILS IS NAMED AND NOT KEPT. Land::loadData re-reads the
+                // record from its content file (a streamed Morrowind.esm on the web, StreamFS
+                // readSync), so a read that does not arrive throws out of the reader (a size
+                // mismatch on an empty stream) or loads fewer layers than the record has. Both were
+                // silent: the throw unwound whoever asked (a terrain chunk, the physics heightfield),
+                // and a short load was cached here, so the cell drew no land until the cache let it
+                // go. Now the cell gets no land object this time (flat default, like a cell without
+                // LAND), the next request reads it again, and the log says which cell and why. The
+                // "[terrain]" prefix ships to /clientlog (index.html want()).
+                static std::atomic<int> sReported{ 0 };
+                const auto report = [&](std::string_view what) {
+                    if (sReported.fetch_add(1) < 32)
+                        Log(Debug::Error) << "[terrain] land " << land->mX << "," << land->mY << " from \""
+                                          << land->mContext.filename << "\"@" << land->mContext.filePos
+                                          << " not read: " << what;
+                };
+                try
+                {
+                    landObj = new ESMTerrain::LandObject(*land, mLoadFlags);
+                }
+                catch (const std::exception& e)
+                {
+                    report(e.what());
+                    return nullptr;
+                }
+                const int want = land->mDataTypes & mLoadFlags;
+                if (want != 0 && landObj->getData(want) == nullptr)
+                {
+                    report("loaded data types " + std::to_string(landObj->getData(0)->getLoadFlags()) + " of "
+                        + std::to_string(want));
+                    return landObj; // not cached: the next request reads it again
+                }
+            }
         }
 
         mCache->addEntryToObjectCache(cellIndex, landObj.get());
