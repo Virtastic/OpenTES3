@@ -56,6 +56,9 @@ export class TestClient {
   // The sim peer's shared secret. Rides every auth message when set, exactly as the real peer
   // does — `system` is client-declared, so this is the only thing that makes it believable.
   serverPassword = '';
+  // A sim peer acknowledges each ActorPhaseSets the way actors.lua does (ActorPhaseSetsApplied
+  // echoing gen). False holds the echo back: a peer that has not applied the new phases yet.
+  ackPhaseSets = true;
 
   readonly inbox: Inbox = { json: [], events: [], batches: [], actorBatches: [], stateBatches: [], inputForwards: [] };
   readonly closed: Promise<{ code: number; reason: string }>;
@@ -70,7 +73,12 @@ export class TestClient {
         const env = unpackEnvelope(data);
         if (env.type === MSG_EVENT) {
           const { name, body } = unpackEvent(env.payload);
-          this.inbox.events.push({ name, seq: env.seq, value: lToJs(lserDecode(body)) });
+          const value = lToJs(lserDecode(body));
+          this.inbox.events.push({ name, seq: env.seq, value });
+          const ps = value as { cellKey?: string; gen?: number } | null;
+          if (name === 'ActorPhaseSets' && this.system && this.ackPhaseSets && typeof ps?.gen === 'number') {
+            this.sendEvent('ActorPhaseSetsApplied', { cellKey: ps.cellKey, gen: ps.gen });
+          }
         } else if (env.type === MSG_PLAYER_MOVE_BATCH) {
           this.inbox.batches.push({ seq: env.seq, entries: unpackMoveBatch(env.payload) });
         } else if (env.type === MSG_ACTOR_MOVE_BATCH) {

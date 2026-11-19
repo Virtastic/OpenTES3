@@ -738,17 +738,18 @@ export class WorldState {
   // accepted per cell, rejected by reason, and relayed per recipient. A client whose NPCs
   // stand still can then be told apart from a peer that is not streaming, a holder/epoch
   // mismatch, and a relay that skips the player -- without enabling /metrics.
-  private relayStats = { accepted: new Map<string, number>(), rejected: new Map<string, number>(), sent: new Map<string, number>(), shed: new Map<string, number>() };
+  private relayStats = { accepted: new Map<string, number>(), rejected: new Map<string, number>(), sent: new Map<string, number>(), shed: new Map<string, number>(), phaseWait: new Map<string, number>() };
   private relayStatsAt = Date.now();
-  private noteRelay(kind: 'accepted' | 'rejected' | 'sent' | 'shed', key: string): void {
+  private noteRelay(kind: 'accepted' | 'rejected' | 'sent' | 'shed' | 'phaseWait', key: string): void {
     const m = this.relayStats[kind];
     m.set(key, (m.get(key) ?? 0) + 1);
     const now = Date.now();
     if (now - this.relayStatsAt < 30_000) return;
     const obj = (x: Map<string, number>) => Object.fromEntries([...x].sort());
     log('info', 'actor.relay_stats', { secs: Math.round((now - this.relayStatsAt) / 1000),
-      accepted: obj(this.relayStats.accepted), rejected: obj(this.relayStats.rejected), sent: obj(this.relayStats.sent), shed: obj(this.relayStats.shed) });
-    this.relayStats = { accepted: new Map(), rejected: new Map(), sent: new Map(), shed: new Map() };
+      accepted: obj(this.relayStats.accepted), rejected: obj(this.relayStats.rejected), sent: obj(this.relayStats.sent), shed: obj(this.relayStats.shed),
+      ...(this.relayStats.phaseWait.size ? { phaseWait: obj(this.relayStats.phaseWait) } : {}) });
+    this.relayStats = { accepted: new Map(), rejected: new Map(), sent: new Map(), shed: new Map(), phaseWait: new Map() };
     this.relayStatsAt = now;
   }
   // #364: cellKey -> refKey -> last time the holder streamed it as an actor.
@@ -1738,14 +1739,71 @@ export class WorldState {
     return true;
   }
 
+  // OT3-829: WHICH PHASES THE PEER HAS ACTUALLY APPLIED, per cell. A viewer's peer key for a
+  // cell is admitted by the budget (and their stream group set) the moment they arrive or a fact
+  // changes, but the peer only learns the new phase with the cell state that follows, on the cell's
+  // lane, and keeps streaming what it simulated before until it has processed it: untagged (a cell
+  // it held unphased) or under the old tag sets. Relayed to that viewer, those frames carry actors
+  // their phase lacks -- s660 on 780a3d98: A relogged after killing Vivec privately, A's key had
+  // been released while A was away, and A's new client got one batch of the living Vivec. So a
+  // viewer whose non-base key the holder has not acknowledged (ActorPhaseSetsApplied, the peer's
+  // echo of ActorPhaseSets.gen) gets none of the cell's actor batches until it has. A peer that
+  // never acknowledges (an older build) is trusted after PHASE_ACK_FALLBACK_MS, logged.
+  static PHASE_ACK_FALLBACK_MS = 2_000;
+  private phaseSetsGen = 0;
+  private readonly peerAck = new Map<string, { peerId: number; held: Set<string>; pending?: { gen: number; keys: Set<string> }; waiting: Map<string, number> }>();
+  private peerAckOf(peer: Player, cellKey: string): { peerId: number; held: Set<string>; pending?: { gen: number; keys: Set<string> }; waiting: Map<string, number> } {
+    let a = this.peerAck.get(cellKey);
+    // Another peer (a restart, a region handoff) has applied nothing of what the last one held.
+    if (!a || a.peerId !== peer.id) this.peerAck.set(cellKey, (a = { peerId: peer.id, held: new Set(), waiting: new Map() }));
+    return a;
+  }
+  /** The holder's answer to ActorPhaseSets: it now simulates (and tags) the phases of state `gen`. */
+  private phaseSetsApplied(peer: Player, value: LValue | undefined): void {
+    const body = value instanceof Map ? value : undefined;
+    const cellKey = body ? str(body.get('cellKey'), MAX_CELL_KEY) : undefined;
+    const gen = body ? finite(body.get('gen')) : undefined;
+    if (!peer.system || !cellKey || gen === undefined) { this.invalid(peer, 'ActorPhaseSetsApplied'); return; }
+    const a = this.peerAck.get(cellKey);
+    if (!a || a.peerId !== peer.id || !a.pending || gen < a.pending.gen) return; // an older state's echo
+    for (const k of a.pending.keys) { a.held.add(k); a.waiting.delete(k); }
+    a.pending = undefined;
+  }
+  /** Must `p` wait for `holder` to apply their phase of `cellKey` before getting its actor batches? */
+  private awaitsPeerPhase(holder: Player, p: Player, cellKey: string): boolean {
+    if (p.system === true) return false;
+    const key = this.viewerPhaseKey(p, cellKey);
+    if (key === undefined || key === BASE_PHASE) return false;
+    const a = this.peerAckOf(holder, cellKey);
+    if (a.held.has(key)) return false;
+    const now = Date.now();
+    const since = a.waiting.get(key);
+    if (since === undefined) { a.waiting.set(key, now); return true; }
+    if (now - since < WorldState.PHASE_ACK_FALLBACK_MS) return true;
+    a.waiting.delete(key);
+    a.held.add(key);
+    log('warn', 'phase.peer_ack_timeout', { cellKey, key, waitedMs: now - since, pending: a.pending?.keys.has(key) === true });
+    return false;
+  }
+
   /** The peer was just sent this cell's state; `body.phaseRefs` is what it now holds tagged.
    *  Records it, tells the peer the tag-set ids its batches must carry (ActorPhaseSets, only when
    *  the cell is or was phased), and keeps the interest index's phase groups in step. */
   private notePeerPhases(peer: Player, cellKey: string, body: Record<string, JsLike>): void {
     const sets = this.phaseStream.peerState(cellKey, body['phaseRefs'] as Record<string, string[]> | undefined,
       variantTagSets(this.variants.inCell(cellKey))); // OT3-268: each variant streams under its own [K]
+    // OT3-829: the peer keys this state holds; the ones the peer has not acknowledged yet wait for
+    // its ActorPhaseSetsApplied (echoing `gen`). A key dropped from the state stops counting at once.
+    const keys = new Set(Object.keys(this.phaseOverlays?.(cellKey) ?? {}));
+    const ack = this.peerAckOf(peer, cellKey);
+    for (const k of [...ack.held]) if (!keys.has(k)) ack.held.delete(k);
+    const fresh = [...keys].some((k) => !ack.held.has(k));
+    const gen = ++this.phaseSetsGen;
+    if (fresh) ack.pending = { gen, keys };
+    else ack.pending = undefined;
+    if (!sets && !fresh) return;
+    peer.peer.sendEvent('ActorPhaseSets', { ...(sets ?? { cellKey, sets: {} }), gen } as unknown as JsLike);
     if (!sets) return;
-    peer.peer.sendEvent('ActorPhaseSets', sets as unknown as JsLike);
     if (this.phaseStream.phased(cellKey)) this.roster.interest.trackPhases(cellKey);
     else this.roster.interest.untrackPhases(cellKey);
   }
@@ -2099,6 +2157,7 @@ export class WorldState {
   // Sync router called from the connection; returns true when `name` is ours.
   handleEvent(player: Player, name: string, value: LValue | undefined): boolean {
     if (name === 'ActorForkRequest') { this.forkRequest(player, value); return true; } // OT3-269
+    if (name === 'ActorPhaseSetsApplied') { this.phaseSetsApplied(player, value); return true; } // OT3-829
     if (name === 'PickpocketVerdict') { // OT3-386: the holder's answer to a PickpocketRoll
       if (value instanceof Map) this.pickpocket.onVerdict(player, value);
       else this.invalid(player, name);
@@ -3629,6 +3688,7 @@ export class WorldState {
     const out = payload;
     const deliver = (p: Player): void => {
       if (p.id === player.id || !actorStreamed(p)) return; // OT3-278: chargen is a private view
+      if (this.awaitsPeerPhase(player, p, cellKey)) { this.noteRelay('phaseWait', `${p.name}@${cellKey}`); return; } // OT3-829
       // LOD: a player across the cell does not need 15 Hz NPC updates. The recipient's own
       // cell is never strided or culled: those are the NPCs standing next to them.
       // OT3-280: beyond actorCullRadius nothing is sent. Actors have no leave-view signal, so

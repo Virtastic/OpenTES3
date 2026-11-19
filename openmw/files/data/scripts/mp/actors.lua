@@ -962,6 +962,12 @@ actors.handlers.MP_ActorPhaseSets = function(data)
     else
         phaseSets[data.cellKey] = nil
     end
+    -- OT3-829: tell the server this cell's phases are in force here (the WorldCellState came just
+    -- before on the same socket, so it is applied too): it holds a newly phased viewer's actor
+    -- frames until this echo, since what we streamed before was simulated without their phase.
+    if type(data.gen) == 'number' then
+        mp.sendEvent('ActorPhaseSetsApplied', { cellKey = data.cellKey, gen = data.gen })
+    end
 end
 
 actors.handlers.MP_ActorAuthorityGrant = function(data)

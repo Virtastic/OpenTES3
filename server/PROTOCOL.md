@@ -801,6 +801,14 @@ streams the actors that differ between phases only to the viewers whose phase co
   stops being phased. Never sent for a cell that was never phased. Ids are stable while the
   cell stays phased (a set keeps its id; a new set takes the next; ids are not reused until
   all 255 are spent, then the cell restarts at 1).
+- **`ActorPhaseSetsApplied` (peer→S, event, OT3-829).** `{cellKey, gen}`: the peer's echo of
+  `ActorPhaseSets.gen` (a server-wide counter on every `ActorPhaseSets`), sent once it has
+  handled that event and the cell state before it. A viewer whose non-base phase key for the
+  cell the holder has not acknowledged yet gets none of the cell's actor batches (counted as
+  `phaseWait` in `actor.relay_stats`): what the peer streamed before was simulated without that
+  phase. A peer that never echoes is trusted after 2 s (`phase.peer_ack_timeout`). A new
+  holder for the cell starts with nothing acknowledged. `ActorPhaseSets` may now also be sent
+  with `sets={}` for a never-phased cell when only the gen needs echoing.
 - **Tagged `0x0200` (peer→S).** Same layout; the tag-set id rides in the HIGH BYTE of the
   epoch: `epoch' = epoch + id × 2^24`. The peer (actors.lua) sends its untagged actors in the
   ordinary batch and each tagged actor in the batch of its set. A tagged actor whose set has
