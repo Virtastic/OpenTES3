@@ -2232,7 +2232,15 @@ function actors.reviveLocal(obj)
     recordedDead[key] = nil
     pendingDeaths[key] = nil
     if mp.muteOnDeath then pcall(mp.muteOnDeath, obj, false) end
-    if puppetActors[key] then pcall(function() obj:sendEvent('MP_Revive', {}) end) end
+    if puppetActors[key] then pcall(function() obj:sendEvent('MP_Revive', {}) end)
+    else
+        -- OT3-828 (s716 on 780a3d98): A REVIVED ACTOR STANDS UP FRESH. The engine's resurrect
+        -- keeps the AI stack, so the holder's Barilzar, stood up when his storied death was
+        -- forgotten, still held the Combat package of A's old fight. He swung 0.2 s after the
+        -- revive and fought B (a stale target on the peer dummy goes to the nearest avatar,
+        -- companion.lua) before B's own forced greeting could open. His fight ended with his death.
+        pcall(function() obj:sendEvent('RemoveAIPackages', 'Combat') end)
+    end
 end
 actors.handlers.MP_ActorRevive = function(data)
     local obj = actorOf(data)

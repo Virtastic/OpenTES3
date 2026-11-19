@@ -13717,6 +13717,14 @@ do
       pcall(actorsD.handlers.MP_ActorRevive, { ref = gone, cellKey = 'addamasartus' })
       now = now + 31; actorsD.reviveRetryTick()
       check('...and dropped after 30 s if it never resolves', actorsD._pendingRevives() == 0 and #resurrected == 1)
+      -- OT3-828 (s716): the holder's own actor (no puppet) drops the Combat of the fight it died in.
+      local function evs(o, name)
+        local n = 0
+        for _, ev in ipairs(revEvents) do if ev.o == o and ev.name == name then n = n + 1 end end
+        return n
+      end
+      check('OT3-828: a revived holder actor (not a puppet) drops its old Combat packages',
+        evs(melar, 'RemoveAIPackages') == 1 and evs(melar, 'MP_Revive') == 0, tostring(evs(melar, 'RemoveAIPackages')))
       -- A puppet dead here, its holder streaming hp > 0: stood up (a revive this engine never got).
       local p2 = pbody('0x1045151')
       pcall(actorsD.handlers.MP_ActorHandoff, { ref = p2, cellKey = 'addamasartus' })
@@ -13730,6 +13738,9 @@ do
       for _, e in ipairs(revEvents) do if e.o == p2 and e.name == 'MP_Revive' then revived = true end end
       check('...past it, a puppet dead here whose holder reports it alive is resurrected and its latch dropped',
         #resurrected == 2 and resurrected[2] == p2 and revived)
+      local rm = 0
+      for _, ev in ipairs(revEvents) do if ev.o == p2 and ev.name == 'RemoveAIPackages' then rm = rm + 1 end end
+      check('OT3-828: ...and a puppet (AI off, the holder decides) is sent no AI change', rm == 0)
       -- A death the world RECORDED for us is undone only by its revive, never by a bar.
       local p3 = pbody('0x1045152')
       pcall(actorsD.handlers.MP_ActorHandoff, { ref = p3, cellKey = 'addamasartus' })
