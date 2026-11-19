@@ -2877,7 +2877,7 @@ do
   check('the holder sends ActorRevive on the revive edge and clients apply it with mp.resurrect(obj)',
     ac:find("mp.sendEvent('ActorRevive', withAddr({ cellKey = cellKey, epoch = epoch }, obj))", 1, true) ~= nil
     and ac:find('actors.handlers.MP_ActorRevive = function(data)', 1, true) ~= nil
-    and ac:find('pcall(mp.resurrect, obj)', 1, true) ~= nil
+    and ac:find('pcall(mp.resurrect, obj, { locals = true })', 1, true) ~= nil -- OT3-833: a puppet's locals reset
     and ws:find("'ActorDeath', 'ActorRevive'", 1, true) ~= nil
     and ws:find("if (name === 'ActorRevive') {", 1, true) ~= nil
     and lb:find('api["resurrect"] = [luaManager = context.mLuaManager](\n                               sol::optional<sol::object> who, sol::optional<sol::table> opts)', 1, true) ~= nil)
@@ -13696,10 +13696,11 @@ do
     -- holder says it lives.
     do
       local resurrected, revEvents = {}, {}
-      local freshOf = {}
+      local freshOf, localsOf = {}, {}
       envD.mp.resurrect = function(o, opts)
         resurrected[#resurrected + 1] = o; deadHere[o] = false
         freshOf[o] = type(opts) == 'table' and opts.fresh == true
+        localsOf[o] = type(opts) == 'table' and opts.locals == true
       end
       envD.mp.muteOnDeath = function() end
       local function pbody(id)
@@ -13748,7 +13749,11 @@ do
       local rm = 0
       for _, ev in ipairs(revEvents) do if ev.o == p2 and ev.name == 'RemoveAIPackages' then rm = rm + 1 end end
       check('OT3-828: ...and a puppet (AI off, the holder decides) is sent no AI change', rm == 0)
-      check('OT3-826: ...and a puppet is resurrected plain (its holder owns its AI and script)', freshOf[p2] == false)
+      check('OT3-826: ...and a puppet keeps its AI (no fresh: its holder owns its AI)', freshOf[p2] == false)
+      -- OT3-833 (s716 on 6700e570): its client-run script's locals are this engine's: zeroed.
+      check('OT3-833: ...but a puppet stood up gets its local script variables reset (mp.resurrect(obj, { locals = true }))',
+        localsOf[p2] == true)
+      check('OT3-833: ...and the holder actor is not asked for the locals-only reset (fresh covers it)', localsOf[melar] == false)
       -- The binding: fresh resets only a body that was dead when the action ran (a re-sent revive
       -- never wipes a living actor's next fight), from the record's mAiData, and zeroes the locals.
       local lb826 = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
@@ -13759,9 +13764,16 @@ do
         and rt:find('resetAiToRecord<ESM::NPC>(ptr, stats);', 1, true) ~= nil
         and rt:find('resetAiToRecord<ESM::Creature>(ptr, stats);', 1, true) ~= nil
         and rt:find('stats.getAiSequence().stopCombat();', 1, true) ~= nil
-        and rt:find('std::fill(locals.mShorts.begin(), locals.mShorts.end(), 0);', 1, true) ~= nil
-        and rt:find('std::fill(locals.mLongs.begin(), locals.mLongs.end(), 0);', 1, true) ~= nil
-        and rt:find('std::fill(locals.mFloats.begin(), locals.mFloats.end(), 0.f);', 1, true) ~= nil)
+        and rt:find('resetLocals(ptr);', 1, true) ~= nil
+        and lb826:find('std::fill(locals.mShorts.begin(), locals.mShorts.end(), 0);', 1, true) ~= nil
+        and lb826:find('std::fill(locals.mLongs.begin(), locals.mLongs.end(), 0);', 1, true) ~= nil
+        and lb826:find('std::fill(locals.mFloats.begin(), locals.mFloats.end(), 0.f);', 1, true) ~= nil)
+      check('OT3-833: the binding reads { locals = true } and zeroes only the locals of a body dead before the resurrect',
+        lb826:find('const bool locals = opts && opts->get_or("locals", false);', 1, true) ~= nil
+        and lb826:find('else if (locals && wasDead)', 1, true) ~= nil
+        and lb826:find('<< " locals=" << resetLocals(target);', 1, true) ~= nil
+        and rt:find('resetLocals(ptr);', 1, true) ~= nil
+        and (lb826:match('std::size_t resetLocals%(const MWWorld::Ptr& ptr%)(.-)\n        }\n') or ''):find('std::fill(locals.mShorts.begin(), locals.mShorts.end(), 0);', 1, true) ~= nil)
       check('OT3-826: ...applied only when the body was dead before the resurrect',
         lb826:find('const bool wasDead = target.getClass().getCreatureStats(target).isDead();\n                        MWBase::Environment::get().getMechanicsManager()->resurrect(target);\n                        if (fresh && wasDead)\n                            resetToRecord(target);', 1, true) ~= nil)
       -- A death the world RECORDED for us is undone only by its revive, never by a bar.

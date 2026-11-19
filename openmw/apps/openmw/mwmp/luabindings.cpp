@@ -404,6 +404,16 @@ namespace MWMP
             stats.setAiSetting(MWMechanics::AiSetting::Alarm, ai.mAlarm);
         }
 
+        // Returns how many locals were zeroed.
+        std::size_t resetLocals(const MWWorld::Ptr& ptr)
+        {
+            MWScript::Locals& locals = ptr.getRefData().getLocals();
+            std::fill(locals.mShorts.begin(), locals.mShorts.end(), 0);
+            std::fill(locals.mLongs.begin(), locals.mLongs.end(), 0);
+            std::fill(locals.mFloats.begin(), locals.mFloats.end(), 0.f);
+            return locals.mShorts.size() + locals.mLongs.size() + locals.mFloats.size();
+        }
+
         void resetToRecord(const MWWorld::Ptr& ptr)
         {
             MWMechanics::CreatureStats& stats = ptr.getClass().getCreatureStats(ptr);
@@ -415,13 +425,9 @@ namespace MWMP
             stats.setAttacked(false);
             stats.setAlarmed(false);
             stats.resetFriendlyHits();
-            MWScript::Locals& locals = ptr.getRefData().getLocals();
-            std::fill(locals.mShorts.begin(), locals.mShorts.end(), 0);
-            std::fill(locals.mLongs.begin(), locals.mLongs.end(), 0);
-            std::fill(locals.mFloats.begin(), locals.mFloats.end(), 0.f);
+            const std::size_t n = resetLocals(ptr);
             Log(Debug::Info) << "[mp] revive fresh: " << ptr.getCellRef().getRefId().serializeText() << " fight="
-                             << stats.getAiSetting(MWMechanics::AiSetting::Fight).getModified() << " locals="
-                             << (locals.mShorts.size() + locals.mLongs.size() + locals.mFloats.size());
+                             << stats.getAiSetting(MWMechanics::AiSetting::Fight).getModified() << " locals=" << n;
         }
 
         std::string base64Encode(std::string_view data)
@@ -2023,6 +2029,10 @@ namespace MWMP
         // state -1, whose else branch re-sets Fight 100 every second (s718 on 780a3d98). Applied
         // only to a body that is dead when the action runs: a re-sent revive (flushRevives resends
         // until answered) must never wipe a living actor's next fight.
+        // OT3-833: { locals = true } (actors.lua reviveLocal, a PUPPET a client stands up): only the
+        // local script's variables back to 0. The holder owns a puppet's AI, but a client-class
+        // script (barilzarScript) runs on the client alone, so its locals live on this engine and
+        // the holder's fresh reset never reaches them. Same dead-before guard.
         api["resurrect"] = [luaManager = context.mLuaManager](
                                sol::optional<sol::object> who, sol::optional<sol::table> opts) {
             MWWorld::Ptr target;
@@ -2033,14 +2043,19 @@ namespace MWMP
                     return;
             }
             const bool fresh = opts && opts->get_or("fresh", false);
+            const bool locals = opts && opts->get_or("locals", false);
             luaManager->addAction(
-                [target, fresh] {
+                [target, fresh, locals] {
                     if (!target.isEmpty())
                     {
                         const bool wasDead = target.getClass().getCreatureStats(target).isDead();
                         MWBase::Environment::get().getMechanicsManager()->resurrect(target);
                         if (fresh && wasDead)
                             resetToRecord(target);
+                        else if (locals && wasDead)
+                            Log(Debug::Info) << "[mp] revive locals reset: "
+                                             << target.getCellRef().getRefId().serializeText()
+                                             << " locals=" << resetLocals(target);
                         // OT3-831: the death it stands up from is over. CreatureStats::resurrect
                         // keeps the died flag, so a script that had not read OnDeath yet (held on
                         // a fight bystander's client, OT3-718) read it after the revive and ran

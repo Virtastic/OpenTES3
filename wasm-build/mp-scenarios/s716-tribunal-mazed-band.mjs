@@ -106,7 +106,7 @@ async function band(ctx, c, f) {
     try {
       await c.waitFor('window.omw.state.uiMode==="Dialogue"', LONG, `${c.name}: Barilzar's forced greeting (barilzarScript, within 512 u at TR_MazedBand >= 20)`);
     } catch (e) {
-      const why = c.logMatches(/forced greeting|ForceGreeting refused|local script held|busy_combat|is fighting|0x200546d barilzar|lich_barilzar (?:alive|swings)/i).slice(-12);
+      const why = c.logMatches(/forced greeting|ForceGreeting refused|local script held|busy_combat|is fighting|0x200546d barilzar|lich_barilzar (?:alive|swings)|revive (?:applied|locals reset)[^\n]*lich_barilzar/i).slice(-12);
       throw new Error(`${e.message}\n  ${c.name}'s greeting lines:\n    ${why.join('\n    ') || '(none)'}`);
     } finally { await stopGreetFull(); }
     await reaches(c, QUEST, 60, `Barilzar's greeting (INFO ${INFO.greet})`);

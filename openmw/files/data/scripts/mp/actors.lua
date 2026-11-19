@@ -2252,7 +2252,16 @@ end
 -- Resurrect). mp.resurrect(obj) is the engine's own revive; the puppet drops its dead latch.
 function actors.reviveLocal(obj)
     local key = refKeyOf(obj)
-    if puppetActors[key] then pcall(mp.resurrect, obj)
+    if puppetActors[key] then
+        -- OT3-833 (s716 on 6700e570): A PUPPET'S CLIENT-RUN SCRIPT STANDS UP FRESH TOO. Its AI is
+        -- the holder's, but a client-class local script (barilzarScript) runs on this engine
+        -- alone, so its locals live here and OT3-826's reset on the holder never reaches them.
+        -- A puppet only dies here by the network's word (ActorDeath, the record), so standing it
+        -- up undoes that death. Kept, a once-only latch spent while it could not act stayed spent:
+        -- B's greetOnce went to -1 while Barilzar lay dead on B's engine (startDialogue refuses a
+        -- dead speaker, but the script still sets the latch), and after the reset he fought B and
+        -- never greeted. Only the locals are reset, and only on a body dead when the action runs.
+        pcall(mp.resurrect, obj, { locals = true })
     else
         -- OT3-826 (s718 on 780a3d98): the holder's own actor is only ever stood up here when the
         -- server forgot its death (flushRevives: a respawn, a reset unique, a phase copy's death),
