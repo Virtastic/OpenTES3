@@ -846,6 +846,10 @@ local AVATAR_EFFECTS_EVERY = 1.0
 local avatarSpellsReported = {} -- id -> { localSpellId -> true }
 local avatarEffectsReported = {} -- id -> { activeSpellId -> localRecordId }
 local avatarOwnerEffectsSeen = {} -- id -> { activeSpellId -> localRecordId } owner records seen on the avatar
+-- OT3-820: the body the owner-seen set was read from. A rebuilt or respawned avatar (new look,
+-- rejoin) is a fresh body: the old body's instances are not on it, and reading them as gone
+-- told the owner to remove its own restored effect (s428: the relog's brandy vanished).
+local avatarOwnerEffectsBody = {} -- id -> object id the owner-seen set belongs to
 
 local function avatarEffectsTick(now)
     if not (mp.isSystem()) then return end
@@ -891,6 +895,8 @@ local function avatarEffectsTick(now)
             -- owner put them there.
             local ownerSeen = {}
             local ownerReported = avatarOwnerEffectsSeen[id] or {}
+            if avatarOwnerEffectsBody[id] ~= p.obj.id then ownerReported = {} end -- OT3-820
+            avatarOwnerEffectsBody[id] = p.obj.id
             local okE = pcall(function()
                 for _, sp in pairs(types.Actor.activeSpells(p.obj)) do
                     if sp.temporary and not sp.fromEquipment and sp.activeSpellId ~= nil and known[sp.id] then

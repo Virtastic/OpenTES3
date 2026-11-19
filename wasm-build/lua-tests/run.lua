@@ -9272,6 +9272,71 @@ do
 end
 
 do
+  -- OT3-820: a peer `remove` names only a record id. It used to take the first instance of that
+  -- record, whoever put it there, so the peer's echo of an effect gone from a fresh avatar
+  -- stripped the player's own restored brandy after a relog (s428).
+  fresh()
+  local e = stubs.install({})
+  local id = require('scripts.mp.identity')
+  local added, removed = {}, {}
+  local ops = { __index = {
+    add = function(_, o) added[#added + 1] = o end,
+    remove = function(_, aid) removed[#removed + 1] = aid end,
+  } }
+  local function body(list) e.setActive(setmetatable(list, ops)) end
+  local brandy = { id = 'p_brandy', activeSpellId = '1', temporary = true, effects = { { index = 0, magnitudeThisFrame = 10 } } }
+  body({ brandy })
+  id.applyPeerEffect({ id = 'p_brandy', on = false, remove = true })
+  check('OT3-820: a peer remove does not strip the player\'s own (restored) instance of the record', #removed == 0,
+    'removed ' .. tostring(removed[1]))
+  -- A peer add of the same record: its instance is the one a peer remove takes.
+  id.applyPeerEffect({ id = 'p_brandy', on = true, effects = { 0 }, magnitudes = { [0] = 5 } })
+  body({ brandy, { id = 'p_brandy', activeSpellId = '2', temporary = true, effects = { { index = 0, magnitudeThisFrame = 5 } } } })
+  id.applyPeerEffect({ id = 'p_brandy', on = false, remove = true })
+  check('OT3-820: ...a peer-added instance is still removed by a peer remove, and only that one',
+    #removed == 1 and removed[1] == '2', table.concat(removed, ','))
+  -- A remove that beats its add to the body: taken off when it lands, never the own instance.
+  removed = {}
+  body({ brandy })
+  id.applyPeerEffect({ id = 'p_brandy', on = true, effects = { 0 } })
+  id.applyPeerEffect({ id = 'p_brandy', on = false, remove = true })
+  check('OT3-820: ...a remove before its add lands takes nothing yet', #removed == 0, table.concat(removed, ','))
+  body({ brandy, { id = 'p_brandy', activeSpellId = '3', temporary = true, effects = { { index = 0 } } } })
+  id._claimInstances()
+  check('OT3-820: ...and takes the peer instance once it lands', #removed == 1 and removed[1] == '3', table.concat(removed, ','))
+end
+
+do
+  -- OT3-820 safety net: a restored effect that vanishes within 5 s is re-added once.
+  fresh()
+  local e = stubs.install({})
+  local id = require('scripts.mp.identity')
+  local added = {}
+  local live = {}
+  local ops = { __index = { add = function(_, o) added[#added + 1] = o end, remove = function() end } }
+  e.setActive(setmetatable(live, ops))
+  id.applyRecord({ stats = { level = 1 }, actives = {
+    { id = 'p_brandy', effects = { 0 }, mags = { 10 }, elapsed = 12 },
+    { id = 'fire_bite', effects = { 0 }, mags = { 7 }, elapsed = 2 },
+  } })
+  e.advance(1.0); id.equipRetryTick(e.now())
+  e.advance(0.016); id.equipRetryTick(e.now())
+  check('OT3-820: the restore adds both saved effects', #added == 2, #added .. ' added')
+  -- The engine shows fire_bite; the brandy was taken off before the recheck.
+  live[1] = { id = 'fire_bite', activeSpellId = '5', temporary = true, effects = { { index = 0 } } }
+  e.advance(0.6); id.equipRetryTick(e.now())
+  local re = added[3]
+  check('OT3-820: ...a restored effect missing on the recheck is re-added', #added == 3 and re and re.id == 'p_brandy'
+    and re.magnitudes[0] == 10, #added .. ' added')
+  check('OT3-820: ...with its elapsed time plus the seconds since the restore (never longer)',
+    re and math.abs(re.elapsed - 12.6) < 0.01, re and tostring(re.elapsed))
+  e.advance(0.6); id.equipRetryTick(e.now())
+  check('OT3-820: ...once only', #added == 3, #added .. ' added')
+  e.advance(5); id.equipRetryTick(e.now())
+  check('OT3-820: ...and the recheck stops after 5 s', not id._restoreCheckActive())
+end
+
+do
   -- OT3-651: the teleporting / levitation switches are each player's engine's. The sim peer's one
   -- World never takes them from a script (its player is a dummy beside whichever real player
   -- anchors a cell: TribunalMain there turned levitation off for every avatar).

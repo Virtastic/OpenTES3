@@ -542,6 +542,49 @@ end
 -- and poisoned until the timer runs out, pinning the owner in place through reconciliation.
 local peerLocal = {} -- activeSpellId -> record id
 
+-- OT3-820: WHO PUT EACH INSTANCE ON THIS BODY. A peer `remove` names only a record id, and it
+-- used to take off the first instance of that record, whoever applied it: the peer's echo of
+-- an effect gone from a fresh avatar stripped the player's own restored brandy after a relog
+-- (s428). Each instance is claimed once, the first time a scan sees it: by the peer while an
+-- add of that record from applyPeerEffect is still unseen (peerPending), else by the player
+-- (a cast, a potion, restoreActives). A peer remove only ever takes a peer-claimed instance.
+local peerInst = {}    -- activeSpellId -> record id, put on by applyPeerEffect's add
+local ownInst = {}     -- activeSpellId -> record id, the player's own (cast, drunk, restored)
+local peerPending = {} -- record id -> peer adds not yet seen as an instance
+local peerCancel = {}  -- record id -> peer removes that arrived before their add landed
+local function claimInstances(spells)
+    local present = {}
+    pcall(function()
+        for _, active in pairs(spells) do
+            local aid = active.activeSpellId
+            if active.temporary and aid ~= nil and type(active.id) == 'string' then
+                aid = tostring(aid)
+                present[aid] = true
+                if not peerInst[aid] and not ownInst[aid] then
+                    local rid = active.id
+                    if (peerPending[rid] or 0) > 0 then
+                        peerPending[rid] = peerPending[rid] - 1
+                        if peerPending[rid] <= 0 then peerPending[rid] = nil end
+                        if (peerCancel[rid] or 0) > 0 then
+                            peerCancel[rid] = peerCancel[rid] - 1
+                            if peerCancel[rid] <= 0 then peerCancel[rid] = nil end
+                            spells:remove(active.activeSpellId)
+                            print('[mp] peer effect removed: ' .. rid .. ' (its remove came before it landed)')
+                        else
+                            peerInst[aid] = rid
+                        end
+                    else
+                        ownInst[aid] = rid
+                    end
+                end
+            end
+        end
+    end)
+    for aid in pairs(peerInst) do if not present[aid] then peerInst[aid] = nil end end
+    for aid in pairs(ownInst) do if not present[aid] then ownInst[aid] = nil end end
+end
+identity._claimInstances = function() claimInstances(Actor.activeSpells(self)) end -- test handle
+
 -- OT3-712: MP_PeerEffect from global.lua (MP_SelfActiveSpells): mark the record AND put the
 -- effect on (or take one instance off) our own body in this one handler. The mark has to be in
 -- place before the instance can be seen, or the 0.5 s active diff below declares the peer's
@@ -552,6 +595,10 @@ function identity.applyPeerEffect(data)
     local spells = Actor.activeSpells(self)
     if data.on == true then
         identity.notePeerEffect(data.id, true)
+        -- OT3-820: every instance already here is claimed BEFORE this add counts as pending,
+        -- so the player's own instance of the record can never be taken for the peer's.
+        claimInstances(spells)
+        peerPending[data.id] = (peerPending[data.id] or 0) + 1
         if type(data.effects) == 'table' and #data.effects > 0 then
             local ok, err = pcall(function()
                 spells:add({ id = data.id, effects = data.effects, caster = self.object, stackable = true,
@@ -565,16 +612,29 @@ function identity.applyPeerEffect(data)
     if data.remove == true then
         -- The instance goes first (a deferred engine action, gone by the next update); the
         -- count after it, so no diff sees it here and uncounted, nor gone and still counted.
+        -- OT3-820: only an instance the PEER put here. The player's own (a cast, a potion,
+        -- the relog restore) is never the peer's to take, whatever record id it shares.
+        claimInstances(spells)
         local gone
         pcall(function()
             for _, active in pairs(spells) do
-                if active.temporary and active.id == data.id and active.activeSpellId then
-                    gone = tostring(active.activeSpellId)
+                local aid = active.activeSpellId and tostring(active.activeSpellId)
+                if active.temporary and active.id == data.id and aid and peerInst[aid] then
+                    gone = aid
                     spells:remove(active.activeSpellId)
                     break
                 end
             end
         end)
+        if gone then
+            peerInst[gone] = nil
+            print('[mp] peer effect removed: ' .. data.id)
+        elseif (peerPending[data.id] or 0) > (peerCancel[data.id] or 0) then
+            -- Its add is still on its way to the body: take it off when it lands.
+            peerCancel[data.id] = (peerCancel[data.id] or 0) + 1
+        else
+            print('[mp] peer effect remove refused: ' .. data.id .. ' (no peer-applied instance; the player\'s own stays)')
+        end
         -- The removed instance is not one the player cured: forget it, or the next diff finds it
         -- missing while another instance of the record still counts, and reports a cure.
         if gone then peerLocal[gone] = nil end
@@ -583,6 +643,7 @@ function identity.applyPeerEffect(data)
 end
 
 local function snapActive()
+    claimInstances(Actor.activeSpells(self)) -- OT3-820
     local set = {}
     local peerNow = {}
     local ok = pcall(function()
@@ -660,9 +721,12 @@ identity._snapActivesForSave = snapActivesForSave -- test handle
 
 -- ...and back at join, after the spellbook restore purged every active effect. Each entry is
 -- re-added with its rolled magnitudes and the time it had already run.
-local function restoreActives(list)
+local restoreCheck = nil -- OT3-820: { at, untilT, nextAt, entries = { {a=, magnitudes=, readded=} } }
+local RESTORE_CHECK_FOR, RESTORE_CHECK_EVERY = 5, 0.5
+local function restoreActives(list, now)
     if type(list) ~= 'table' then return 0 end
     local n = 0
+    local entries = {}
     for i, a in ipairs(list) do
         if i > MAX_SAVED_ACTIVES then break end
         if type(a) == 'table' and type(a.id) == 'string' and type(a.effects) == 'table' and #a.effects > 0 then
@@ -675,11 +739,49 @@ local function restoreActives(list)
                 Actor.activeSpells(self):add({ id = a.id, effects = a.effects, magnitudes = magnitudes,
                     elapsed = type(a.elapsed) == 'number' and math.max(0, a.elapsed) or 0, quiet = true })
             end)
-            if okAdd then n = n + 1 end
+            if okAdd then
+                n = n + 1
+                entries[#entries + 1] = { a = a, magnitudes = magnitudes }
+            end
         end
+    end
+    if type(now) == 'number' and #entries > 0 then
+        restoreCheck = { at = now, untilT = now + RESTORE_CHECK_FOR, nextAt = now + RESTORE_CHECK_EVERY, entries = entries }
     end
     return n
 end
+
+-- OT3-820 safety net: for 5 s after the restore, a resumed effect that went missing from the
+-- body is re-added once, with the time it had run plus the seconds since the restore (so a
+-- re-add can never lengthen it). Whatever took it off, the relog must not cure the character.
+local function recheckRestored(now)
+    local rc = restoreCheck
+    if not rc or now < rc.nextAt then return end
+    if now > rc.untilT then restoreCheck = nil; return end
+    rc.nextAt = now + RESTORE_CHECK_EVERY
+    local have = {}
+    local ok = pcall(function()
+        for _, active in pairs(Actor.activeSpells(self)) do
+            if active.temporary and type(active.id) == 'string' then have[active.id] = (have[active.id] or 0) + 1 end
+        end
+    end)
+    if not ok then return end
+    for _, en in ipairs(rc.entries) do
+        local rid = en.a.id
+        if (have[rid] or 0) > 0 then
+            have[rid] = have[rid] - 1
+        elseif not en.readded then
+            en.readded = true
+            local elapsed = (type(en.a.elapsed) == 'number' and math.max(0, en.a.elapsed) or 0) + math.max(0, now - rc.at)
+            local okAdd = pcall(function()
+                Actor.activeSpells(self):add({ id = rid, effects = en.a.effects, magnitudes = en.magnitudes,
+                    elapsed = elapsed, quiet = true })
+            end)
+            print('[mp] restore: ' .. rid .. ' missing after resume, re-added' .. (okAdd and '' or ' (add failed)'))
+        end
+    end
+end
+identity._restoreCheckActive = function() return restoreCheck ~= nil end -- test handle
 
 -- Per-item state the record id cannot express: wear, remaining enchantment charge, and which
 -- soul is in a gem. Read through types.Item.itemData(item) (mwlua/itemdata.cpp exposes condition,
@@ -1325,6 +1427,8 @@ function identity.reset()
     restoring = false
     pendingPhase2 = nil
     pendingActives = nil -- OT3-613
+    restoreCheck = nil -- OT3-820
+    peerPending, peerCancel = {}, {} -- OT3-820: a new session's peer adds start from none
     talkedTo = {}
     -- SHUT THE GATE AGAIN. reset() runs every tick while we are not Joined -- a disconnect, a
     -- reconnect, a world hop -- and leaving baselineReady true across that reopens the exact
@@ -1718,8 +1822,10 @@ function identity.equipRetryTick(now)
     if pendingActives then
         local list = pendingActives
         pendingActives = nil
-        local okA, n = pcall(restoreActives, list)
+        local okA, n = pcall(restoreActives, list, now)
         print('[mp] restore: ' .. tostring(okA and n or 0) .. '/' .. #list .. ' active effect(s) resumed')
+    elseif restoreCheck then
+        pcall(recheckRestored, now) -- OT3-820: never in the restore's own update (its adds are deferred)
     end
     if pendingPhase2 and now >= phase2At then
         local record = pendingPhase2
