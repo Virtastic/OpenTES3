@@ -249,13 +249,15 @@ export async function privateKillProof(ctx, c, rec, marks, { item = null, timeou
   }
 }
 
-/** Relog the way s203 does: the tab closed, the same account back in. */
-export async function relog(ctx, c, label, boot = BOOT) {
+/** Relog the way s203 does: the tab closed, the same account back in. `puppets: false` when the
+ *  cell may hold no actor this character can see (s660: the palace's only NPC is the one this
+ *  character killed, so the peer streams nothing to it and puppetedActors stays 0, correctly). */
+export async function relog(ctx, c, label, boot = BOOT, { puppets = true } = {}) {
   c.close();
   await ctx.sleep(3_000);
   const c2 = await ctx.launchClient(label, '', boot);
   await c2.waitFor('window.omw.state.restored === "1"', 120_000, `${label} rejoin restore applied`);
-  await c2.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, `${label} puppets the cell actors again`);
+  if (puppets) await c2.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, `${label} puppets the cell actors again`);
   return c2;
 }
 

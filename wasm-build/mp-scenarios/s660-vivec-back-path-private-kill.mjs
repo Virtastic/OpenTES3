@@ -184,15 +184,27 @@ export default async function run(ctx) {
     await b.waitFor(standingExpr(NPC), 60_000, `${when}: Vivec stands on B's screen (not B's fact)`);
     ctx.log(`ok (${when}): Vivec dead/gone for A, standing for B`);
   };
-  a = await relog(ctx, a, 'vb-a', boot);
+  // Vivec is the palace's ONLY peer actor (actor.relay_stats on 780a3d98: one actor's 20 Hz, 600
+  // frames per 30 s). Dead for A, his phase-tagged stream goes to B alone, so A puppets nothing
+  // here and puppetedActors > 0 is never true for A (s242's wait assumes a populated cell). "The
+  // peer is back" is proved for A on the server instead: the new peer holds the palace again and
+  // spawned A's avatar; B's puppet count proves the stream itself.
+  a = await relog(ctx, a, 'vb-a', boot, { puppets: false });
   await screens(a, 'after A relogged');
   const before = { a: Number(await a.eval('window.omw.state.reconnectTotal||0')), b: Number(await b.eval('window.omw.state.reconnectTotal||0')) };
+  const restartAt = new Date().toISOString();
   await ctx.serverRestart({ downMs: 4_000 });
   for (const [c, k] of [[a, 'a'], [b, 'b']]) {
     await c.waitFor(`Number(window.omw.state.reconnectTotal || 0) > ${before[k]}`, 60_000, `${c.name} noticed the restart and redialled`);
     await c.waitFor('window.omw.state.state === "Joined"', 180_000, `${c.name} rejoined by itself`);
-    await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, `${c.name} puppets the Palace of Vivec again (the server's peer is back)`);
   }
+  await b.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, `${b.name} puppets the Palace of Vivec again (the server's peer is back)`);
+  const peerSince = (re) => (es) => es.find((e) => String(e.ts) > restartAt && re.test(String(e.text ?? '')));
+  await waitSrv(ctx, 'simpeer.output', peerSince(/actor authority GRANTED for vivec, palace of vivec/i), 120_000,
+    'the restarted peer holds the Palace of Vivec again');
+  const nameA = acctName(ctx, 'vb-a');
+  await waitSrv(ctx, 'simpeer.output', peerSince(new RegExp(`puppet spawned for ${nameA}\\b`)), 120_000,
+    `the restarted peer spawned A's avatar (${nameA})`);
   await screens(a, 'after the server restart');
   const token2 = await ownerLogin(ctx);
   const fa2 = await factsOf(ctx, token2, acctName(ctx, 'vb-a'));
