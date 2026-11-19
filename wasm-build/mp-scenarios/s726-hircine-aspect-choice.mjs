@@ -56,6 +56,15 @@ const CHOICES = [ // button -> stage, aspect, prize
 ];
 const MARKS = [732, 733];
 let bHunt0; // B's BM_WildHunt once Karstaag is down (see run())
+// OT3-822 (RC 780a3d98): Karstaag is a story actor, so A's kill is a `reset` death (worldstate.ts
+// UNIQUE_RESET_HOURS, OT3-270): A keeps him dead through A's own fact, and for everyone else he
+// stands again 2 game hours later (240 s at scale 30). A's turn plus the relog took 3m40s, B's
+// turn began 22 s before the reset, face()'s one standing check found him dead, and he stood up
+// in the middle of Hircine's speech (DisablePlayerControls) and killed B (5 blows). B now waits
+// out the reset, then kills its own Karstaag (its own dead fact; giantScript OnDeath writes 82).
+const RESET_HOURS = 2;
+let giantDeadH; // game hour of A's kill (gameTime.abs)
+const gameHours = async (c) => { try { return Number(JSON.parse(await c.eval('window.omw.state.gameTime||"{}"')).abs); } catch { return NaN; } };
 const cellOf = async (c) => String(await c.eval('window.omw.state.cell||""'));
 // cd895b59 rerun (diag/s726.md): Hircine's box works (A chose Strength, B got its own box), but
 // the aspect (level 100, 1850-2000 health, blows of 80-140) killed the 215-health fighter striking
@@ -90,13 +99,27 @@ async function hircineScript(ctx, c) {
 
 async function face(ctx, c, ch, other) {
   const g0 = await countOf(c, ch.prize);
+  if (giantDeadH !== undefined && !other) { // B's turn (OT3-822): never start Hircine's scene inside Karstaag's reset window
+    const due = giantDeadH + RESET_HOURS + 0.25;
+    for (const until = Date.now() + 10 * 60_000; Date.now() < until; await ctx.sleep(5_000)) {
+      const now = await gameHours(c);
+      if (!Number.isFinite(now) || now >= due) break;
+    }
+    const stands = await c.waitFor(standingExpr(GIANT), 60_000, 'x').then(() => true, () => false);
+    ctx.log(`  ${c.name}: game hour ${await gameHours(c)} (Karstaag died at ${giantDeadH}, reset after ${RESET_HOURS} h): he ${stands ? 'stands again' : 'is still down'} for ${c.name}`);
+    noDeath(ctx, c.name, 'waiting out Karstaag\'s reset');
+  }
   if (await c.eval(standingExpr(GIANT))) { // B's turn: Karstaag stands again in B's world (a respawn or a per-character death)
     ctx.log(`  (${c.name} sees ${GIANT} standing: killed first)`);
-    assert.ok(await hitUntil(ctx, c, GIANT, deadOrGoneExpr(GIANT), { dmg: 900, every: 1_000, budgetMs: 60_000 }) >= 0, `${c.name}: ${GIANT} never died`);
+    const stopFull = keepFull(ctx, c);
+    const k = await killUntil(ctx, c, GIANT, { dmg: 900, every: 1_000, budgetMs: 60_000 }).finally(stopFull);
+    noDeath(ctx, c.name, `fighting ${GIANT}`);
+    assert.ok(k.n >= 0, `${c.name}: ${GIANT} never died from ${c.name}'s blows (${k.why ?? k.how})`);
   }
   if (Number(await stageOf(c, HUNT) ?? 0) !== 82) await seamStage(ctx, c, HUNT, 82, 'the maze, Carius and Heart-Fang are not played');
   await snapTo(ctx, c, HIRCINE_AT, { cell: HALL, within: 300, what: "Hircine's place" });
   const box = await waitBox(ctx, c, { buttons: 3, ms: 120_000 });
+  if (!box) noDeath(ctx, c.name, "waiting for Hircine's box"); // OT3-822: a death names itself, not a missing box
   assert.ok(box, `${c.name}: Hircine's three-button box never came (BM_WildHunt ${await stageOf(c, HUNT)}; on screen ${JSON.stringify((await boxOf(c)).msgboxButtons)}; hircine2Script ${JSON.stringify(await hircineScript(ctx, c))})`);
   await stageIs(c, HUNT, 85, "Hircine's question");
   if (other) {
@@ -139,6 +162,7 @@ export default async function run(ctx) {
   await a.waitFor(standingExpr(GIANT), LONG, `${a.name} does not see ${GIANT} in the hall`);
   const giantBlows = await hitUntil(ctx, a, GIANT, deadOrGoneExpr(GIANT), { dmg: 900, every: 1_000, budgetMs: 60_000 });
   assert.ok(giantBlows >= 0, `${a.name}: ${GIANT} never died from A's blows`);
+  giantDeadH = await gameHours(a);
   await b.waitFor(deadOrGoneExpr(GIANT), LONG, `${b.name} still sees ${GIANT} standing after A killed him`);
   // B's own engine runs giantScript too (client class): within 1028 u of a living Karstaag B's
   // journal reads 80 by B's own proximity, as in vanilla. B's journal from here on is the baseline
