@@ -1,6 +1,6 @@
 # OpenTES3 (v2): module gate evidence
 
-Status as of commit `7539ea3d` on `OpenTES3` (nothing pushed); see "Evidence update 2026-11-16" below for the newer evidence. Gates are the pass/fail tests written
+Status as of commit `7539ea3d` on `OpenTES3` (nothing pushed); the newest evidence is "OT3-407 gate: PASSED twice in a row on `780a3d98` (2026-11-19)" below. Gates are the pass/fail tests written
 in each Plane module description (project OT3). **No module gate is signed off yet**: the full harness
 sweep on the final head has not run (see "How to close a gate"). This file separates what has been
 measured from what is still open, so nobody reads a green unit suite as a passed gate.
@@ -35,6 +35,62 @@ Legend: **local** = measured by `bash wasm-build/lua-tests/run.sh` (817 checks) 
 | 20 opentes3.com launch | new Google/Discord accounts sign in, upload three ESMs, reach chargen; zero-downtime deploy; stopped world pages someone | front door built | DNS/TLS/OAuth, R2/Worker, alerting, legal sign-off: all **owner** |
 | 21 Open | full sweep, human playtest, capped beta | `docs/QA-PLAYTEST-V2.md` | sweep (**sweep**), playtest (**human**), beta (**owner**) |
 | 22-25 | cleanup, built-in performance, WebGPU | not in scope for 2.0 | unscheduled |
+
+## OT3-407 gate: PASSED twice in a row on `780a3d98` (2026-11-19)
+
+The full decided 40-list plus s170 and s241, twice on one head, `HARNESS_RETRY=0 HARNESS_LANES=1`, phase tables on
+(built from the retail ESMs), clients on the Arc GPU, an otherwise idle machine (no bakes, sweeps or agents).
+
+| Run | Head | 40-list | s170 | s241 | Window (UTC) | Log |
+|---|---|---|---|---|---|---|
+| g40b-rc1 | 780a3d98 | 40 passed, 0 failed | PASS 300.3 s | PASS 71.4 s | 06:08:37-08:01:36, load 3.37 at start | ~/opentes3-work/logs/gate-g40b-rc1/ (`GATE g40b-rc1 END ... journey=0 s170=0 s241=0`) |
+| g40b-rc2 | 780a3d98 | 40 passed, 0 failed | PASS 305.3 s | PASS | 08:01:36-09:12:13, load 2.80 at start | ~/opentes3-work/logs/gate-g40b-rc2/ (`GATE g40b-rc2 END ... journey=0 s170=0 s241=0`) |
+
+The 40: s01 s03 s45 s53 s55 s100 s109 s118 s120 s121 s131 s134 s150 s155 s161 s178 s181 s183 s197 s198 s202 s203
+s208 s209 s913 s200 s206 s207 s242 s340 s400 s401 s405 s406 s407 s425 s426 s427 s428 s432.
+
+This supersedes the 2026-11-18 note that only 25 of the 40 had passed twice on `846a5381`: on `780a3d98` all 40 did.
+
+### What `780a3d98` carries over `846a5381` (26 commits)
+OT3-799/807 contract pay-at-capture, OT3-801/803/805/806/808 phase isolation follow-ups (phased script spawns, held
+blows for refused forks), OT3-809/798 the chargen placeholder name, OT3-811 terrain stream failures, OT3-812 to
+OT3-820 (s428 relog brandy: a peer remove takes only a peer-applied effect instance), OT3-714/715/758/787 forced
+greetings and Tribunal paths, OT3-276 fact repair.
+
+### Proof sweep on the same images (2 lanes, triage)
+17 PASS (s150 s428 s460 s712 s713 s714 s715 s717 s719 s721 s722 s723 s724 s725 s760 s845 s977), s710 SKIP,
+5 FAIL, all diagnosed (~/opentes3-work/diag/s7xx-780a3d98.md), fixes on OpenTES3 after 780a3d98, none in a gate path:
+- s720, s726, s728: scenario only (00b71cc8, eaab1732, 448a490a/4fd3b834).
+- s718: an area spell ignored phases, OT3-825 (b760ecc0).
+- s716: a busy actor refused its forced greeting (29de2ad4) and a revived actor kept its combat package, OT3-826 (2346e502/22b4a4e2).
+- s660: scenario waited on a puppet in a cell whose only actor is dead for A (7870f482); it exposed a one-frame
+  actor leak to a relogged killer, OT3-829 (185f4313).
+These ride the next bake (Tribunal/Bloodmoon two-player paths); they are known issues of `780a3d98`, not gate failures.
+
+### Unit evidence
+- Peer image build of `780a3d98` (deploy/build-prod.sh, the suite runs inside it): 3647 tests, 3181 pass, 0 fail, 466 skipped.
+- OpenTES3 head `185f4313` (pinned snapshot, ci/capped.sh): 3651 tests, 3203 pass, 0 fail, 448 skipped; Lua runner 3142 passed, 0 failed.
+
+### Production images (`780a3d98`, verified 2026-11-19)
+`deploy/build-prod.sh` from the pinned worktree at exactly `780a3d98` (gitignored inputs fsroot/gamedata, icudt68l.dat,
+deps/wasm64 hard-linked from the main checkout; the first attempt stopped on the missing demo data, by design).
+- Engine `opentes3:prod` abcbc338dcb7 (09:22 UTC): ok no omw_debug_* exports, no testHooks flag in the baked Lua.
+- Peer `opentes3-mp:prod` db2b9592e845 (09:37 UTC): ok tables stamp schema 3, Morrowind/Tribunal/Bloodmoon (win1252);
+  ok all 16 phase tables non-empty; door-links 1768 cells, cell-water 237, weather-regions 16 regions / 1549 cells.
+  The stamp reads `780a3d985307-dirty`: the worktree held one edited scenario (s660), which .dockerignore keeps out of
+  both build contexts. "build-prod: done". Log ~/opentes3-work/logs/build-prod-780a3d98.log.
+- The gated test images are kept as `morrowind:rc-780a3d98` and `openmw-mp:rc-780a3d98`.
+
+### Other gate conditions
+- Migration dry run OT3-305 on a copy of the live data: PASS (2026-11-17/18, see the 2026-11-18 update); restore drill OT3-657 PASS.
+- Capacity soak OT3-308: closed by the maintainer 2026-11-17 (not a beta blocker).
+- Isolation soak OT3-306: no run on an RC head.
+- Audit Phase 1: main quest kill gates OT3-438 (s445, s446) and all nine faction first contracts PASS (s480-s488, last on one head a8e57a07/31b30b2e); s486's scenario race is fixed.
+
+### Go/no-go
+**Recommendation: GO for the UAT beta on play.opentes3.com with `780a3d98`** (invite code required, hosted files for
+invited accounts). The gate passed twice on one head and the production images are verified. Open: OT3-306 has not run,
+and the Tribunal/Bloodmoon two-player fixes listed above wait for the next build. The maintainer decides; nothing is deployed.
 
 ## Evidence update 2026-11-16 (head `1e15ed9f`)
 
