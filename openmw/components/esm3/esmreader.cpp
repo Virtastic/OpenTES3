@@ -42,7 +42,10 @@ namespace ESM
         // Copy the data
         mCtx = rc;
 
-        // Make sure we seek to the right place
+        // Make sure we seek to the right place. OT3-811: clear a failed state first, so one failed
+        // streamed read (EIO) does not leave the stream failed for every later record of this file
+        // (seekg is a no-op on a failed stream); Land::loadData then retries cleanly.
+        mEsm->clear();
         mEsm->seekg(mCtx.filePos);
     }
 
