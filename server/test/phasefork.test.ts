@@ -1019,6 +1019,41 @@ test('OT3-813 wired: a copy the killer holds by an enabled fact dies in their ph
   assert.equal(facts(b.charId)?.[QB], undefined, 'B, in the base beside A, takes no fact on A\'s copy');
 });
 
+// OT3-817 (s718 on 991aa2e6): the real order leaves A no `enabled` fact. Each character's Sotha_Alma
+// first Disables Almalexia (ESM-enabled), then A's speech Enables her again: capture.ts takes that as
+// "back to the world's state" and clears the fact, so OT3-813's test (A's `enabled` fact) never held
+// and her death went shared. A ref some script of the cell Enables, which A's world shows at the kill,
+// is A's copy all the same; B, whose own `disabled` fact still hides her, takes nothing.
+test('OT3-817 wired: disable then enable (no fact left) still makes the killer\'s kill a phase copy\'s death', async (t) => {
+  const { server, peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world',
+    { [CELL]: { 'c:63:0': { id: 'quest_bandit', ops: ['disable', 'enable'] } as { id: string } } });
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  const QB = 'c:63:1';
+  const cap = (server.world as unknown as { phaseCapture: { capture(ev: Record<string, unknown>): string } }).phaseCapture;
+  const ev = (kind: string, who: { id: number; charId: string }) => cap.capture({ kind, origin: 'effect', cellKey: CELL, refKey: QB,
+    args: {}, causerCharId: who.charId, fromId: who.id, system: false });
+  const facts = (c: string) => (server.world as unknown as { viewerFacts?: (c: string, k: string) => Record<string, { t: string }> | undefined }).viewerFacts?.(c, CELL);
+  ev('disable', a);
+  ev('disable', b);
+  await settle(200);
+  assert.equal(facts(a.charId)?.[QB]?.t, 'disabled');
+  ev('enable', a); // A's speech: back to the base, no fact
+  await settle(300);
+  assert.equal(facts(a.charId)?.[QB], undefined, 'the real order leaves A no fact on her');
+  assert.equal(facts(b.charId)?.[QB]?.t, 'disabled');
+  const ka = server.phases.keyOf(a.charId, CELL);
+  server.world.phaseStream.peerState(CELL, { [QB]: [BASE_PHASE, ...(ka ? [ka] : [])] }); // the base holds her
+  assert.equal(server.world.refInBase(CELL, QB), true, 'the OT3-813 case');
+  peer.inbox.events.length = 0;
+  peer.sendEvent('ActorDeath', { ref: R(63), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'quest_bandit', killerPlayerId: a.id, hitters: [a.id] });
+  await peer.waitEvent('ActorRevive', (v) => (v as { cellKey: string }).cellKey === CELL, 3_000);
+  await settle(300);
+  assert.equal(facts(a.charId)?.[QB]?.t, 'dead', 'A holds her death as a fact');
+  assert.equal((await deathDoc(server))[QB], undefined, 'no shared death row');
+  assert.equal(facts(b.charId)?.[QB]?.t, 'disabled', 'B, whose world does not show her, takes nothing');
+});
+
 // OT3-814 (s723 on c3e811ae): A's kills of the Skaal werewolves are phase copy deaths (OT3-803/813):
 // A's `dead` fact, no shared row, and the relay skipped (phased), so A's client got only the fact's
 // hide and never a death: the wolves' client-class OnDeath (WerewolfDead) never ran. A is now shown

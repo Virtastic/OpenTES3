@@ -1137,6 +1137,9 @@ export class WorldState {
   /** OT3-815 (s716): a shared death row was forgotten (liveDeaths: its reset, a respawn): the actor
    *  stands again for everyone, so the fight that killed it is over (quests.fightOver). */
   onDeathForgotten?: (cellKey: string, refKey: string) => void;
+  /** OT3-817 (s718): is `refKey` a ref some script of the cell Enables (ContentTable.enableTargets)?
+   *  Unset = none. */
+  scriptEnableTarget?: (cellKey: string, refKey: string) => boolean;
   /** OT3-799: a captured script kill of a quest carrier: these characters hold its `dead` fact. */
   onCapturedDeath?: (charIds: string[], cellKey: string, refKey: string, recordId: string, hide: boolean) => void;
 
@@ -3330,7 +3333,18 @@ export class WorldState {
     // fact dies in their phase as well; then only the characters holding that fact take the death
     // (a base-phase witness's world holds the ESM ref, not this copy).
     const copyDeathSeen = new Set<number>(); // OT3-814: the humans shown this phase copy's death
-    const copyHeld = (p: Player | undefined): boolean => p !== undefined && this.factsFor(p, cellKey)?.[ref.key]?.t === 'enabled';
+    // OT3-817 (s718 on 991aa2e6): the real order leaves no `enabled` fact. Each character's Sotha_Alma
+    // first writes `disable`, then A's speech writes `enable`, and capture.ts takes enable-after-disable
+    // as "back to the world's state" and CLEARS the fact. So at the kill A held nothing and this branch
+    // never ran. A character also holds the copy when the ref is one a script of the cell Enables and
+    // their world shows it now; B, whose own `disabled` fact still hides her, does not.
+    const enableTarget = this.scriptEnableTarget?.(cellKey, ref.key) === true;
+    const copyHeld = (p: Player | undefined): boolean => {
+      if (p === undefined) return false;
+      const t = this.factsFor(p, cellKey)?.[ref.key]?.t;
+      if (t === 'enabled') return true;
+      return enableTarget && this.refPresentFor(p, cellKey, ref.key);
+    };
     const inBase = !phased && player.system === true && this.phaseCapture !== undefined && this.refInBase(cellKey, ref.key);
     const copyKill = inBase && [finite(body.get('killerPlayerId')), ...(hittersOf(player, body) ?? [])]
       .some((id) => id !== undefined && copyHeld(this.roster.get(id)));
