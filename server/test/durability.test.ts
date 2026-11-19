@@ -232,11 +232,20 @@ test('write-path costs at realistic sizes (generous bounds; numbers logged)', as
   }
   // 100 dirty docs in one sweep: sliced, so no single loop turn is long.
   for (let i = 0; i < 100; i++) p.update(`m${i}`, (d) => Object.assign(d, base, { facts: factsOf(50e3) }), 'sweep');
-  let worst = 0; let last = performance.now();
-  const probe = setInterval(() => { const n = performance.now(); worst = Math.max(worst, n - last); last = n; }, 1);
-  const t = performance.now(); await p.flushAll(); const total = performance.now() - t;
-  clearInterval(probe);
-  console.log(`durability: 100 dirty docs: sweep ${total.toFixed(0)} ms, longest loop stall ${worst.toFixed(0)} ms`);
-  assert.ok(worst < 250, `the sweep held the loop ${worst} ms`);
+  // The probe's worst gap also counts the machine's own stalls (preemption by a parallel engine compile
+  // in the same image build, GC). Measure that over an idle window as long as the sweep and allow it on
+  // top: the sweep's own slicing is what is bounded.
+  const probeFor = async (work: () => Promise<void>): Promise<number> => {
+    let worst = 0; let last = performance.now();
+    const probe = setInterval(() => { const n = performance.now(); worst = Math.max(worst, n - last); last = n; }, 1);
+    await work();
+    clearInterval(probe);
+    return Math.max(worst, performance.now() - last);
+  };
+  let total = 0;
+  const worst = await probeFor(async () => { const t = performance.now(); await p.flushAll(); total = performance.now() - t; });
+  const idle = await probeFor(() => new Promise((r) => setTimeout(r, Math.max(50, total))));
+  console.log(`durability: 100 dirty docs: sweep ${total.toFixed(0)} ms, longest loop stall ${worst.toFixed(0)} ms (idle window ${idle.toFixed(0)} ms)`);
+  assert.ok(worst < 250 + idle, `the sweep held the loop ${worst} ms (an idle window of the same length stalled ${idle} ms)`);
   await p.close();
 });
