@@ -1925,6 +1925,55 @@ do
     tb ~= nil and q2:find('if WATCHED_GLOBALS[string.lower(data.name)] then', tb, true) ~= nil)
 end
 
+-- ============================================================ OT3-800: one global, one cache entry, whatever its case
+print('quests.lua -- a scripted write is never hidden behind another spelling of the same global (OT3-800)')
+do
+  fresh()
+  package.loaded['scripts.mp.quests'] = nil
+  local envC = stubs.install({})
+  local q = require('scripts.mp.quests')
+  q.init({ playerFn = function() return nil end })
+  -- The engine's store reports lowercase names (serializeText); the stub is a plain table, so
+  -- the store holds the lowercase key and the hooks below carry the spelling the engine would.
+  envC.setGlobal('rent_vos_varo', 5)
+  q.tick(0)
+  -- _mwread's sentinel: a Lua write by the record's spelling; its hook says "Rent_Vos_Varo".
+  envC.setGlobal('rent_vos_varo', -7)
+  q.onGlobalWritten('Rent_Vos_Varo', -7)
+  q.tick(2)
+  -- The queued `Set Rent_Vos_Varo to 0`: the mwscript compiler lowercased the name.
+  envC.setGlobal('rent_vos_varo', 0)
+  q.onGlobalWritten('rent_vos_varo', 0)
+  q.tick(4)
+  local json = require('scripts.mp.json')
+  local mirrored = json.decode(envC.calls.testSet.globalVars or '{}')
+  local spellings, val = {}, nil
+  for k, v in pairs(mirrored) do if string.lower(k) == 'rent_vos_varo' then spellings[#spellings + 1] = k .. '=' .. tostring(v); val = v end end
+  check('the mirror holds the global once, at the engine\'s value (0), not the sentinel under another spelling',
+    #spellings == 1 and val == 0, table.concat(spellings, ','))
+  local sent = {}
+  for _, c in ipairs(envC.calls.events) do
+    if c.name == 'GlobalVarUpdate' and string.lower(c.body.name) == 'rent_vos_varo' then sent[#sent + 1] = c.body.name .. '=' .. tostring(c.body.value) end
+  end
+  check('...and the server hears it under one name, last value 0', #sent >= 1 and sent[#sent] == 'rent_vos_varo=0', table.concat(sent, ','))
+  -- An inbound value by another spelling is the same global: the engine's report of it is its echo.
+  local before = #envC.calls.events
+  q.handlers.MP_GlobalVarUpdate({ name = 'RENT_VOS_VARO', value = 4 })
+  envC.setGlobal('rent_vos_varo', 4)
+  q.onGlobalWritten('RENT_VOS_VARO', 4)
+  q.tick(6)
+  local echoed = false
+  for i = before + 1, #envC.calls.events do
+    local c = envC.calls.events[i]
+    if c.name == 'GlobalVarUpdate' and string.lower(c.body.name) == 'rent_vos_varo' then echoed = true end
+  end
+  mirrored = json.decode(envC.calls.testSet.globalVars or '{}')
+  local n4 = 0
+  for k, v in pairs(mirrored) do if string.lower(k) == 'rent_vos_varo' then n4 = n4 + 1; val = v end end
+  check('an applied inbound value is not sent back, and the mirror still holds one entry at it', not echoed and n4 == 1 and val == 4,
+    tostring(echoed) .. ' ' .. n4 .. ' ' .. tostring(val))
+end
+
 -- ============================================================ quests.lua: a rejoin keeps the journal (OT3-454)
 -- A JournalEntry sent on a half-open socket is lost; the rejoin's JournalSync used to apply the
 -- server's older stage as authoritative and walk the engine back. Same epoch: the engine's stage

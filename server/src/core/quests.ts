@@ -322,6 +322,31 @@ export const DIALOGUE_IDLE_MS = 5 * 60_000;
 // forwarded is remembered this long, so the peer's GlobalScriptsUpdate that reports it running
 // is credited to the starter even though that diff carries no `by`.
 const CAUSED_QUEST_EVENTS = new Set(['JournalEntry', 'GlobalVarUpdate', 'GlobalScriptsUpdate']);
+
+// OT3-800: AN MWSCRIPT GLOBAL IS ONE VARIABLE, WHATEVER ITS CASE. The engine looks names up
+// case-insensitively, but a doc keyed by the name as sent kept "Rent_Vos_Varo" (a Lua-side write)
+// and "rent_vos_varo" (the engine's own spelling: mwscript and the store's pairs lowercase it)
+// as two values. Only one of them moved after that, and GlobalVarSync replayed both at the next
+// join in key order, so the stale spelling could win. A write replaces every spelling; the
+// sync sends one value per global.
+export function putDocGlobal(globals: Record<string, number>, name: string, value: number): void {
+  const lower = name.toLowerCase();
+  for (const k of Object.keys(globals)) if (k !== name && k.toLowerCase() === lower) delete globals[k];
+  globals[name] = value;
+}
+/** One key per global (in place). A doc written before OT3-800 may hold several spellings;
+ *  the lowercase one is the engine's own (every mwscript and peer write) and wins. */
+export function oneKeyPerGlobal(globals: Record<string, number>): void {
+  const seen = new Map<string, string>();
+  for (const k of Object.keys(globals)) {
+    const lower = k.toLowerCase();
+    const had = seen.get(lower);
+    if (had === undefined) { seen.set(lower, k); continue; }
+    const keep = had === lower ? had : k === lower ? k : had;
+    delete globals[keep === had ? k : had];
+    seen.set(lower, keep);
+  }
+}
 const SCRIPT_START_CREDIT_MS = 60_000;
 
 export class Quests {
@@ -1372,7 +1397,7 @@ export class Quests {
       // dummy and a bot have no character to keep it for.
       if (player.system !== true && player.bot !== true) {
         const before = this.ctx.players.getCached(player.charId)?.globals?.[name];
-        this.ctx.players.update(player.charId, (doc) => { (doc.globals ??= {})[name] = value; });
+        this.ctx.players.update(player.charId, (doc) => { putDocGlobal((doc.globals ??= {}), name, value); });
         // OT3-348: found out (or forgiven): the peer's NPCs judge this body by it. Join seeds it
         // through AvatarState.kw; a change mid-session reaches the holder of their cell.
         if (lower === 'pcknownwerewolf' && (before !== 0 && before !== undefined) !== (value !== 0)) {
@@ -1452,7 +1477,7 @@ export class Quests {
         }
         let first: Player | undefined;
         for (const h of this.peerCredit(body, () => false)) {
-          this.ctx.players.update(h.charId, (doc) => { (doc.globals ??= {})[name] = value; });
+          this.ctx.players.update(h.charId, (doc) => { putDocGlobal((doc.globals ??= {}), name, value); });
           h.peer.sendEvent('GlobalVarUpdate', { name, value });
           first ??= h;
         }
@@ -1463,7 +1488,7 @@ export class Quests {
         return;
       }
       this.ctx.players.update(player.charId, (doc) => {
-        (doc.globals ??= {})[name] = value;
+        putDocGlobal((doc.globals ??= {}), name, value); // OT3-800: one key per global, whatever its case
       });
       if (story) return;
       for (const pr of this.ctx.allPeers?.() ?? [this.ctx.worldPeer?.()].filter((x): x is Player => x !== undefined)) pr.peer.sendEvent('GlobalVarUpdate', { name, value });
@@ -1584,7 +1609,7 @@ export class Quests {
       metrics.protocolErrors.inc({ kind: 'campaign_globals_full' });
       return;
     }
-    seed[name] = value;
+    putDocGlobal(seed, name, value); // OT3-800
     this.ctx.cells.saveShared();
   }
 
@@ -1641,6 +1666,7 @@ export class Quests {
         if (CHARACTER_GLOBALS.has(k.toLowerCase())) globals[k] = own[k]!;
       }
     }
+    oneKeyPerGlobal(globals); // OT3-800: a pre-fix doc may hold one global under two spellings
     // WORLD-SHARED globals too, with their seqs (1.7.1). They live on the shared state, never
     // on a doc, so a joiner was never given them -- and its per-name seq restarts at 1, so
     // every write it made after a relog was refused as stale. `seqs` seeds the client's.

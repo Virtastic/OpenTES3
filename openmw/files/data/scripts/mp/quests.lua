@@ -178,8 +178,15 @@ local carry = nil -- { journal = questId -> stage, topics = set, epoch = string 
 local syncEpoch = nil -- the epoch of the JournalSync this session applied
 local baselineTopics = nil -- the engine's topics at its first snapshot: never reported, never resent
 
-local globals = {} -- name -> last seen value
-local globalSeq = {} -- name -> last sequence WE stamped
+-- OT3-800: every table below is keyed by the LOWERCASED name. The engine's names are
+-- case-insensitive and it reports them in two spellings: the store's pairs and every mwscript
+-- write (the compiler lowercases) say "rent_vos_varo", a Lua-side write by name or a network
+-- apply says the name as given ("Rent_Vos_Varo"). Keyed as reported, one global was two cache
+-- entries: a scripted write moved only the lowercase one, the mirror published both, and the
+-- stale spelling read as the value (s862/s863: the engine at 0 and 3, the page still at -7).
+local globals = {} -- lowercased name -> last seen value
+local globalSeq = {} -- lowercased name -> last sequence WE stamped
+local globalName = {} -- lowercased name -> a spelling the engine accepted (store lookups)
 local globalsSeeded = false
 -- FIFO queue of globals waiting to be sent, plus a membership set so a variable that changes
 -- again while queued keeps its ORIGINAL place rather than going to the back forever.
@@ -398,8 +405,10 @@ local function diffGlobals()
     local store = globalStore()
     -- 1. Notice every change and ENQUEUE it. Detection is not rate limited; only sending is,
     --    so a change can never be missed just because the tick's budget was already spent.
-    for name, value in pairs(store) do
-        if not notShared(name) then
+    for engineName, value in pairs(store) do
+        if not notShared(engineName) then
+            local name = string.lower(engineName)
+            globalName[name] = globalName[name] or engineName
             if globals[name] ~= value then
                 globals[name] = value
                 if globalsSeeded and not globalQueued[name] then
@@ -418,7 +427,7 @@ local function diffGlobals()
     while sent < MAX_GLOBALS_PER_TICK and #globalQueue > 0 do
         local name = table.remove(globalQueue, 1)
         globalQueued[name] = nil
-        local value = store[name]
+        local value = store[globalName[name] or name]
         if value ~= nil then
             local seq = (globalSeq[name] or 0) + 1
             globalSeq[name] = seq
@@ -436,7 +445,10 @@ end
 -- it also covers anything the hook's exclusions skip — and the queue/echo machinery is
 -- shared, so a pushed change cannot double-send.
 function quests.onGlobalWritten(name, value)
-    if notShared(name) then return end
+    if type(name) ~= 'string' or notShared(name) then return end
+    local engineName = name
+    name = string.lower(name) -- OT3-800
+    globalName[name] = globalName[name] or engineName
     if globals[name] == value then return end -- echo of our own apply, or no real change
     globals[name] = value
     -- OT3-283: the hook fires INSIDE the writing script's run, so its causer is current now.
@@ -1310,9 +1322,11 @@ handlers.MP_GlobalVarUpdate = function(data)
         sayWatched('GlobalVarUpdate', data.name, data.value, string.format(' (seq %s; the engine had %s)', tostring(data.seq), okE and tostring(had) or '?'))
     end
     -- @testhook end
-    -- Cache first (echo guard), then write through to the engine.
-    globals[data.name] = data.value
-    if type(data.seq) == 'number' then globalSeq[data.name] = data.seq end
+    -- Cache first (echo guard), then write through to the engine. OT3-800: cached under the
+    -- lowercased name, the one every later engine report of it is matched by.
+    local key = string.lower(data.name)
+    globals[key] = data.value
+    if type(data.seq) == 'number' then globalSeq[key] = data.seq end
     applying = true
     -- new_index throws when the global does not exist here (mwscriptbindings.cpp:246):
     -- a content mismatch, which must be visible rather than swallowed.
@@ -1331,20 +1345,28 @@ handlers.MP_GlobalVarSync = function(data)
     -- World-shared globals arrive with the server's stored seq (1.7.1): ours restarts at 1
     -- every session, and a write stamped below the stored one is refused as stale.
     for name, seq in pairs(data.seqs or {}) do
-        if type(name) == 'string' and type(seq) == 'number' then globalSeq[name] = math.max(globalSeq[name] or 0, seq) end
+        if type(name) == 'string' and type(seq) == 'number' then
+            local key = string.lower(name)
+            globalSeq[key] = math.max(globalSeq[key] or 0, seq)
+        end
     end
     -- OT3-278: a global this client wrote that the sync does not include yet stays ours.
-    local mine = outbox.pendingBy('GlobalVarUpdate', 'name', data.oseq)
+    -- OT3-800: matched whatever the spelling it was sent under.
+    local mine = {}
+    for name, pending in pairs(outbox.pendingBy('GlobalVarUpdate', 'name', data.oseq)) do
+        if type(name) == 'string' then mine[string.lower(name)] = pending end
+    end
     for name, value in pairs(data.globals or {}) do
+        local key = type(name) == 'string' and string.lower(name) or name
         -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
-        sayWatched('GlobalVarSync', name, value, mine[name] ~= nil and ' (kept ours: pending)' or '')
+        sayWatched('GlobalVarSync', name, value, mine[key] ~= nil and ' (kept ours: pending)' or '')
         -- @testhook end
-        if mine[name] ~= nil then
-            globals[name] = mine[name].value
+        if mine[key] ~= nil then
+            globals[key] = mine[key].value
             -- ...and its next write is stamped above the replay's, or the server refuses it.
-            if type(mine[name].seq) == 'number' then globalSeq[name] = math.max(globalSeq[name] or 0, mine[name].seq) end
+            if type(mine[key].seq) == 'number' then globalSeq[key] = math.max(globalSeq[key] or 0, mine[key].seq) end
         elseif type(name) == 'string' and type(value) == 'number' and not notShared(name) then
-            globals[name] = value
+            globals[key] = value
             applying = true
             local ok, err = pcall(function() globalStore()[name] = value end)
             applying = false
