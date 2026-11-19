@@ -14,6 +14,7 @@ import { overlayOf, peerKeyOf, phaseKeyOf, factDelta, applyViewerFacts, validFac
 import { PhaseForks, defaultForkSharers, forkLandsBlow, FORK_REFUSED_TEXT, FORK_ENDED_TEXT, FORK_ENDED_WOUNDED_TEXT, FORK_FELL_TEXT, WOUND_KEEP_MS, type ForkDeps, type ForkPlayer } from '../src/phase/fork';
 import { PhaseBudget } from '../src/phase/budget';
 import { BASE_PHASE } from '../src/phase/peertags';
+import { WorldState } from '../src/core/worldstate';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
 
@@ -1081,7 +1082,14 @@ for (const withBase of [false, true]) {
     const hidden = () => a.c.inbox.events.findIndex((e) => e.name === 'ObjectEnabled' && (e.value as Body)['enabled'] === false);
     const died = a.c.inbox.events.findIndex((e) => e.name === 'ActorDeath');
     assert.equal(hidden(), -1, 'the hide waits until the death has been on A\'s screen');
-    await a.c.waitUntil(() => hidden() >= 0, 'then the dead fact hides the body', 6_000);
+    // OT3-818 (s723 on 991aa2e6): the engine's OnDeath waits for the death ANIMATION to end, and a
+    // creature's runs 2-4 s: a 2 s hide disabled each werewolf first. Still standing past 2.5 s.
+    assert.ok(WorldState.DEATH_SHOW_MS >= 8000, 'the hold outlasts a death animation');
+    const sentAt = Date.now();
+    await settle(2_500);
+    assert.equal(hidden(), -1, 'not hidden before its death animation can end');
+    await a.c.waitUntil(() => hidden() >= 0, 'then the dead fact hides the body', 10_000);
+    assert.ok(Date.now() - sentAt >= WorldState.DEATH_SHOW_MS - 1_000, 'held about DEATH_SHOW_MS');
     assert.ok(died < hidden(), 'the death comes before the hide');
     await settle(200);
     assert.equal(evs(a.c, 'ActorDeath').length, 1, 'once');

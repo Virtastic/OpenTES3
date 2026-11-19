@@ -1233,8 +1233,15 @@ export class WorldState {
   /** OT3-272: the double-report guard for script item ops (phase/inventory.ts). */
   readonly invEcho = new InvEcho(() => this.phaseCapture?.windowMs ?? 3000);
   /** OT3-814: how long a phase copy's death is shown before its `dead` fact hides the body from the
-   *  characters who took it (their engine runs the body's OnDeath only while it stands enabled). */
-  static DEATH_SHOW_MS = 2000;
+   *  characters who took it (their engine runs the body's OnDeath only while it stands enabled).
+   *  OT3-818 (s723 on 991aa2e6): 8 s, not 2. The engine sets the died flag OnDeath reads only when the
+   *  death ANIMATION ends (mwmechanics/actors.cpp Result_DeathAnimJustFinished -> notifyDied;
+   *  statsextensions.cpp OpOnDeath reads hasDied), and a disabled ref never finishes it. Creature
+   *  death animations run 2-4 s, longer on a loaded client, so the 2 s hide took each Skaal werewolf
+   *  off A's screen first and skaalwereNScript never counted it (BM_SkaalAttack stuck at 10). The
+   *  body's alive copy on the peer (stood up at once) is not streamed to them meanwhile: their
+   *  `dead` fact already makes the ref absent from their phase. */
+  static DEATH_SHOW_MS = 8000;
   /** OT3-814: `${charId}|${cellKey}|${refKey}` -> Date.now() until which the `dead`-fact hide waits. */
   private readonly deathShown = new Map<string, number>();
   /** OT3-814: send `p` the events that hide `refKey` for `charId`'s new `dead` fact; held until the
