@@ -125,7 +125,11 @@ async function deathbed(ctx, c) {
   const n = await hitUntil(ctx, c, DANDRAS.rec, done, { dmg: 40, every: 1_500, budgetMs: 240_000 }).finally(stopFull);
   noDeath(ctx, c.name, 'fighting Dandras');
   assert.ok(n >= 0, `${c.name} never brought Dandras to his deathbed (bars ${JSON.stringify(await barsOf(c))}, journal ${await stageNow(c, HUNT)})`);
-  await reaches(c, HUNT, 100, 'his forced greeting (INFO 2736297202775214789)', LONG);
+  // OT3-807 pays the contract at the kill's capture, so dbcontractScript moves the journal to 110
+  // a frame after the greeting writes 100: wait for AT LEAST 100 (the exact 100 lasts ~6 ms).
+  const atLeast100 = `(function(){var j=JSON.parse(window.omw.state.journalEngine||"{}");for(var k in j)if(k.toLowerCase()==="${HUNT}"&&Number(j[k])>=100)return true;return false;})()`;
+  await c.waitFor(atLeast100, LONG, `${c.name}: his forced greeting (INFO 2736297202775214789) did not write ${HUNT} 100`)
+    .catch(async (e) => { throw new Error(`${e.message} (engine journal: ${JSON.stringify(await stageNow(c, HUNT))})`); });
   if (await inDialogue(c)) await goodbye(c).catch(() => {});
 }
 
