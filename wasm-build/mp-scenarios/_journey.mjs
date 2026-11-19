@@ -249,6 +249,13 @@ export const enterCave = (ctx, c) => enterDoor(ctx, c, CAVE);
  *  log); the caller asserts what it needs. No peer report at all (the client's own bars rule):
  *  the old blind ladder. The fill is waited for too, and said once more if it did not land. */
 export async function toughen(ctx, c, steps = 2, { onStep } = {}) {
+  // OT3-832 (s660 on 6700e570, try 1): THE REJOIN RESTORE WRITES THE BASES. Called half a second
+  // after a server restart's redial, the ladder's first sethpbase landed before the record did;
+  // identity.lua sends no bar claim until baselineReady, and applyPhase2 then wrote the record's
+  // base (30) over the 90, so the step never left the client and the ladder stopped at 30. The
+  // selfStats read below cannot tell: the mirror keeps the last session's value. Wait for the
+  // character to be settled first (soft: a client without the mirror keeps the old behaviour).
+  await c.waitFor('String(window.omw.state.baselineReady||"") === "1"', 60_000, 'the character is settled before the ladder').catch(() => {});
   // OT3-620 (s446 on 468af73c): booted into a cell the peer was only about to take, the first
   // read found no peer report yet and the whole ladder ran blind (no step checked, the fill not
   // awaited). A peer-ruled world reports within seconds: wait for it before choosing.
