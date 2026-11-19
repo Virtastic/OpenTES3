@@ -98,7 +98,17 @@ async function killNearLich(ctx, c) {
 async function band(ctx, c, f) {
   await snapTo(ctx, c, { x: LICH.at.x + 300, y: LICH.at.y, z: LICH.at.z }, { cell: CRYPT, within: 500, what: 'before Barilzar' });
   if (await c.waitFor(standingExpr(LICH.rec), 20_000, 'x').then(() => true, () => false)) {
-    await c.waitFor('window.omw.state.uiMode==="Dialogue"', LONG, `${c.name}: Barilzar's forced greeting (barilzarScript, within 512 u at TR_MazedBand >= 20)`);
+    // 780a3d98 (diag/s716-780a3d98.md): try 1's greeting opened and was shut by the lock's
+    // busy_combat refusal (OT3-827) while the revived Barilzar still fought (OT3-828). Try 2
+    // left no trace on the server, and the client tail was too short to show whether B's
+    // engine still held the greeting. A timeout now names the client's own lines for this actor.
+    const stopGreetFull = keepFull(ctx, c);
+    try {
+      await c.waitFor('window.omw.state.uiMode==="Dialogue"', LONG, `${c.name}: Barilzar's forced greeting (barilzarScript, within 512 u at TR_MazedBand >= 20)`);
+    } catch (e) {
+      const why = c.logMatches(/forced greeting|ForceGreeting refused|local script held|busy_combat|is fighting|0x200546d barilzar|lich_barilzar (?:alive|swings)/i).slice(-12);
+      throw new Error(`${e.message}\n  ${c.name}'s greeting lines:\n    ${why.join('\n    ') || '(none)'}`);
+    } finally { await stopGreetFull(); }
     await reaches(c, QUEST, 60, `Barilzar's greeting (INFO ${INFO.greet})`);
     await goodbye(c).catch(() => {});
     const stopFull = keepFull(ctx, c);
