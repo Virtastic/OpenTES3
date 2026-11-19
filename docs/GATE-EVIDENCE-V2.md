@@ -36,6 +36,49 @@ Legend: **local** = measured by `bash wasm-build/lua-tests/run.sh` (817 checks) 
 | 21 Open | full sweep, human playtest, capped beta | `docs/QA-PLAYTEST-V2.md` | sweep (**sweep**), playtest (**human**), beta (**owner**) |
 | 22-25 | cleanup, built-in performance, WebGPU | not in scope for 2.0 | unscheduled |
 
+## OT3-407 gate: PASSED twice in a row on `75690b46` (2026-11-19), LIVE
+
+The full decided 40-list plus s170 and s241, twice on one head, `HARNESS_RETRY=0 HARNESS_LANES=1`, phase tables on,
+clients on the Arc GPU, an otherwise idle machine.
+
+| Run | Head | 40-list | s170 | s241 | Window (UTC) | Log |
+|---|---|---|---|---|---|---|
+| g40d-rc1 | 75690b46 | 40 passed, 0 failed | PASS 255.0 s | PASS 70.7 s | 15:38:17-16:46:31, load 4.73 at start | ~/opentes3-work/logs/gate-g40d-rc1/ (`GATE g40d-rc1 END ... journey=0 s170=0 s241=0`) |
+| g40d-rc2 | 75690b46 | 40 passed, 0 failed | PASS 335.5 s | PASS 71.2 s | 16:46:31-17:56:01, load 3.70 at start | ~/opentes3-work/logs/gate-g40d-rc2/ (`GATE g40d-rc2 END ... journey=0 s170=0 s241=0`) |
+
+An earlier pair on `cac7cf57` (g40c) stopped at 39/40: s432 lost its refusal line from the 400-line page log, a scenario
+race fixed by OT3-837 (75690b46), which is why the head moved.
+
+### What `75690b46` carries over `780a3d98` (27 commits)
+OT3-821 to OT3-837: phase-aware area spells (OT3-825), revived actors stand up fresh (OT3-826/828/833), forced greetings
+from a fighting NPC (OT3-827), a phase-ack gate on actor frames at relog (OT3-829), a fight bystander's held script
+(OT3-831), the relog brandy credit (OT3-834), the Wraithguard's first-equip health shock (OT3-835), the main-quest back
+path scenario (OT3-644, s660), the respawned avatar's spells (OT3-789), LAND stream failures (OT3-811), and scenario fixes
+for s432, s660, s716, s720, s726, s728.
+
+### Proof on the same code
+- 2-lane triage sweep of `cac7cf57` (the same game code but OT3-835/837): s716 s718 s720 s726 s728 PASS clean, plus the
+  gate scenarios; log ~/opentes3-work/logs/sweep-cac7cf57-results.txt.
+- s660 alone on the `75690b46` images with the 0169386c scenario (scenario only), `HARNESS_RETRY=0`: PASS 170.9 s.
+
+### Production images (`75690b46`, verified 2026-11-19)
+`deploy/build-prod.sh` from the pinned worktree (gitignored inputs hard-linked). Peer suite inside the build: 3652 tests,
+3184 pass, 0 fail, 468 skipped.
+- Engine `opentes3:prod` 11c0b6e3493d: ok no omw_debug_* exports, no testHooks flag in the baked Lua (engine 35f9f483822b).
+- Peer `opentes3-mp:prod` 538a849fd2f4: ok tables stamp schema 3, Morrowind/Tribunal/Bloodmoon (win1252); all 16 phase
+  tables non-empty. Log ~/opentes3-work/logs/build-prod-75690b46.log.
+- The gated test images are kept as `morrowind:rc-75690b46` and `openmw-mp:rc-75690b46`.
+
+### Deployed
+2026-11-19 18:24 UTC, `deploy/deploy-compose.sh ... --config-profile playtest`: the smoke beside the live site passed, the
+data dir was backed up (`/opt/opentes3-mp/backups/*-20261119T182355Z`), and the host gate and single-player gate passed.
+CDN purged (18 URLs). Live engine `35f9f483822b` (was `7d1fc11a918e`), both containers fresh, 0 restarts, `/worlds`
+lists vvardenfell. OT3-811 waits for a look at a live coast; everything else in the range is Shipped.
+
+### Other gate conditions
+Unchanged from the `780a3d98` entry below: OT3-305 migration dry run PASS, OT3-308 closed by the maintainer, OT3-306
+isolation soak PASS (2026-11-17, iso24), audit Phase 1 (OT3-438 and the nine faction first contracts) PASS.
+
 ## OT3-407 gate: PASSED twice in a row on `780a3d98` (2026-11-19)
 
 The full decided 40-list plus s170 and s241, twice on one head, `HARNESS_RETRY=0 HARNESS_LANES=1`, phase tables on
