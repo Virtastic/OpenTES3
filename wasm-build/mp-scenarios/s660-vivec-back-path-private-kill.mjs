@@ -192,17 +192,22 @@ export default async function run(ctx) {
   a = await relog(ctx, a, 'vb-a', boot, { puppets: false });
   await screens(a, 'after A relogged');
   const before = { a: Number(await a.eval('window.omw.state.reconnectTotal||0')), b: Number(await b.eval('window.omw.state.reconnectTotal||0')) };
+  // OT3-832: THE REDIALLED PAGE'S RESTORE IS ITS OWN SIGNAL. The same page redials after the
+  // restart, so `restored` (identity.lua applyPhase2's last line, never cleared) still says the
+  // last session's "1", and `baselineReady` is no better: global.lua chargenTick sends
+  // MP_ChargenDone on the first Joined tick, as soon as restoreTick has forwarded the record,
+  // which sets it to "1" while the record's stats pass is still 0.5 s (a few frames at 1 fps)
+  // away. On 0eac52f8 both tries passed the old baselineReady wait 0.1 s after A's join_world;
+  // toughen's sethpbase:90 went out next, applyPhase2 then wrote the record's base 30 over it
+  // (and seeded the diff cache from it), the claim never left the client, and Yagrum met A at 30
+  // health. Cleared here and waited for below: only this session's applyPhase2 writes it again.
+  for (const c of [a, b]) await c.eval('window.omw.state.restored = ""; 1');
   const restartAt = new Date().toISOString();
   await ctx.serverRestart({ downMs: 4_000 });
   for (const [c, k] of [[a, 'a'], [b, 'b']]) {
     await c.waitFor(`Number(window.omw.state.reconnectTotal || 0) > ${before[k]}`, 60_000, `${c.name} noticed the restart and redialled`);
     await c.waitFor('window.omw.state.state === "Joined"', 180_000, `${c.name} rejoined by itself`);
-    // OT3-832: Joined is not restored. The same page redials, so its `restored` mirror still says
-    // the last session's "1"; baselineReady is reset while not Joined and set again only when the
-    // rejoin record is applied (identity.lua applyPhase2), which writes the record's bars. On
-    // 6700e570 try 1 the toughen below said sethpbase 0.5 s after A's join_world, the restore
-    // wrote base 30 over it, and Yagrum met A at 30 health.
-    await c.waitFor('String(window.omw.state.baselineReady||"") === "1"', 120_000, `${c.name}'s rejoin record applied after the restart`);
+    await c.waitFor('String(window.omw.state.restored||"") === "1"', 120_000, `${c.name}'s rejoin record applied after the restart (applyPhase2)`);
   }
   await b.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, `${b.name} puppets the Palace of Vivec again (the server's peer is back)`);
   const peerSince = (re) => (es) => es.find((e) => String(e.ts) > restartAt && re.test(String(e.text ?? '')));
