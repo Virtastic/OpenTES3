@@ -3295,12 +3295,23 @@ export class WorldState {
     // Sotha_Alma then wrote the same `enabled` fact, B's phase became A's, and B found her dead.
     // A ref the peer holds outside the base phase dies as the `dead` fact of the characters whose
     // world holds it and who were there (in sight, or its killer); no shared death row.
-    if (!phased && player.system === true && this.phaseCapture && !this.refInBase(cellKey, ref.key)) {
+    // OT3-813 (s718 on c3e811ae): the base may hold the ref too. Almalexia's ESM ref is enabled and
+    // Sotha_Alma's start-up Disable is each character's own fact, so the peer tagged her base+<A's
+    // key>: refInBase was true, her death went shared, nothing stood the peer's copy up, and B's own
+    // enable later showed B that corpse. A copy the killer (or a hitter) holds by their own `enabled`
+    // fact dies in their phase as well; then only the characters holding that fact take the death
+    // (a base-phase witness's world holds the ESM ref, not this copy).
+    const copyHeld = (p: Player | undefined): boolean => p !== undefined && this.factsFor(p, cellKey)?.[ref.key]?.t === 'enabled';
+    const inBase = !phased && player.system === true && this.phaseCapture !== undefined && this.refInBase(cellKey, ref.key);
+    const copyKill = inBase && [finite(body.get('killerPlayerId')), ...(hittersOf(player, body) ?? [])]
+      .some((id) => id !== undefined && copyHeld(this.roster.get(id)));
+    if (!phased && player.system === true && this.phaseCapture && (!inBase || copyKill)) {
       const killerId = finite(body.get('killerPlayerId'));
       const hit = hittersOf(player, body) ?? [];
       let n = 0;
       for (const p of this.roster.inWorld()) {
         if (p.system === true || p.bot === true || !p.charId || !this.refPresentFor(p, cellKey, ref.key)) continue;
+        if (inBase && !copyHeld(p)) continue;
         if (!(p.id === killerId || hit.includes(p.id) || cellsVisible(p.cellKey, cellKey))) continue;
         const v = this.phaseCapture.capture({ kind: 'death', origin: 'effect', cellKey, refKey: ref.key, args: {}, fromId: player.id,
           system: false, causerCharId: p.charId, derived: true });
