@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s728: VAMPIRISM END TO END, FOR TWO PLAYERS (OT3-649). Vanilla: a vampire's blow may pass on
 // Porphyric Hemophilia ("Vampire Blood Quarra/Aundae/Berne", SPEL type 3, fDiseaseXferChance 2.5);
-// VampireCheck (a global script Main starts with Startup) notes the Day it was caught, counts
+// VampireCheck (a global script Main starts with Startup at CharGenState 1, OT3-823) notes the Day it was caught, counts
 // three changes of the Day global, and on the next frame the player sleeps (GetPCSleep) wakes
 // them (state 10) and starts Vampire_<Clan>_PC: the blood is replaced by the clan's abilities,
 // PCVampire = 1, VampClan set. Most people then answer a PcVampire greeting, the sun burns
@@ -62,8 +62,10 @@
 //   - the managed peer holds Hleran Ancestral Tomb once A is in it, and PositionCell to
 //     (-338,450,-190) lands on its floor beside quarra vampire 1; the four
 //     vampires attack a non-vampire avatar on sight (Fight 90 from their script on the peer).
-//   - VampireCheck runs on a ?start= character (Main starts it at CharGenState 1); if it is not
-//     running the scenario says so and starts it (SEAM).
+//   - VampireCheck on a ?start= character (OT3-823): Main starts it ONLY at CharGenState 1 (a real
+//     new character, #mpnew=1 -> --new-game). ?start= is --skip-menu --start, the engine's bypass
+//     new game (CharGenState -1), so Main's block never runs, as in vanilla OpenMW. If it is not
+//     running the scenario starts it (SEAM, not a finding); the relog step then proves it is kept.
 //   - the tradehouse's nearest load door from (-220,40) is the street door (in_nord_doorf_02).
 //   - VampireMolag's Player->Say lines finish (SayDone) in a headless browser.
 // NEEDS: an engine baked with TEST_HOOKS=1 AND this ticket's global.lua mirror field (client
@@ -181,8 +183,10 @@ export default async function run(ctx) {
   const check0 = await vampireCheck(ctx, a);
   ctx.log(`VampireCheck on A at the start: ${JSON.stringify(check0)}`);
   if (!check0?.running) {
-    seam(ctx, a, `VampireCheck is not running on a ?start= character (${JSON.stringify(check0)}): started with mwscript: StartScript VampireCheck`);
-    findings.push(`VampireCheck was not running on a new character (${JSON.stringify(check0)})`);
+    // OT3-823: expected on a ?start= boot (bypass new game, CharGenState -1: Main's
+    // `if ( CharGenState == 1 ) StartScript VampireCheck` never runs, vanilla OpenMW too). A real
+    // new character goes through --new-game and CharGenState 1. Not a finding (780a3d98 try 2).
+    seam(ctx, a, `VampireCheck is not running on a ?start= character (${JSON.stringify(check0)}; the bypass boot skips Main's CharGenState 1 block): started with mwscript: StartScript VampireCheck`);
     await a.cmd(`mwscript:${SHOP_VIA}:StartScript VampireCheck`);
     await ctx.sleep(2_000);
   }
