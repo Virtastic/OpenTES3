@@ -1429,6 +1429,7 @@ local function start()
         netIdOf = objects.netIdOf,
         objOfNet = objects.objOfNet,
         requestNetActor = function(obj, cellKey, phases) objects.requestSpawn(obj, nil, cellKey, false, true, phases) end, -- OT3-805
+        avatarPhaseFn = function(id) return avatarPhase[id] end, -- OT3-819: the phase of an avatar a summoner fights
         ownCellKeyFn = function() return ownCellKeyCache end,
         ownIdFn = function() return net.state == 'Joined' and net.playerId or nil end,
         actorDeathFn = function(obj)

@@ -416,7 +416,15 @@ end
 -- tagged with its player's key, a set the stream may not name, and a summon held back for an
 -- unnamed set would vanish from its own master's screen. An untagged summoner (every unphased
 -- cell) leaves the summon untagged and untouched, exactly as before. Peer only.
-local spawnTags = {} -- obj.id -> { at = real time, str = 'k1+k2' ('' = untagged), keys = {...} }
+-- OT3-819: A SUMMON FROM A PHASE'S FIGHT IS NOT IN THE BASE. A summoner can be tagged 'base' and
+-- a phase at once only because the ESM ref is enabled and some other character's world disables
+-- it (s718: Almalexia is `base+<kA>`, each character's Sotha_Alma disable being their own fact).
+-- Her fabricants took `base+<kA>` and fought B, a 'base' player. So while the summoner fights an
+-- avatar whose phase is one of its non-base tags, the summon drops 'base' (and keeps it dropped
+-- once that fight has no target any more, until the summoner's own tags change). A summoner that
+-- fights a 'base' avatar, an NPC, or nobody keeps every tag: a shared fight stays shared, and a
+-- summoner tagged 'base' alone always keeps 'base'.
+local spawnTags = {} -- obj.id -> { at, str = 'k1+k2' ('' = untagged), keys, src = summoner's tags, noBase }
 local spawnTagsN = 0
 local function spawnerPhases(obj)
     local okm, master = pcall(mp.summonerOf, obj)
@@ -431,7 +439,30 @@ local function spawnerPhases(obj)
     local sorted = {}
     for i, k in ipairs(keys) do sorted[i] = k end
     table.sort(sorted)
-    return true, sorted
+    return true, sorted, master
+end
+-- OT3-819: the phase key of the avatar `master` is fighting, or nil (no fight, or not an avatar).
+local function fightPhase(master)
+    if not (mp.aiState and deps and deps.avatarPhaseFn) then return nil end
+    local ok, st = pcall(mp.aiState, master)
+    if not (ok and type(st) == 'table' and type(st.targetPlayer) == 'number') then return nil end
+    local okk, key = pcall(deps.avatarPhaseFn, st.targetPlayer)
+    return (okk and type(key) == 'string' and key ~= '') and key or nil
+end
+-- Without 'base' when the summoner is in the base AND a phase, and its fight is that phase's.
+local function fightTags(keys, master, c, src)
+    if not keys or #keys < 2 then return keys, false end
+    local hasBase, hasFight = false, false
+    local fight = fightPhase(master)
+    for _, k in ipairs(keys) do
+        if k == 'base' then hasBase = true elseif k == fight then hasFight = true end
+    end
+    if not hasBase then return keys, false end
+    local drop = (fight ~= nil and hasFight) or (fight == nil and c ~= nil and c.noBase and c.src == src)
+    if not drop then return keys, false end
+    local out = {}
+    for _, k in ipairs(keys) do if k ~= 'base' then out[#out + 1] = k end end
+    return out, true
 end
 -- The tags `obj` inherited from its summoner (sorted), or nil. Applies them on the engine.
 function actors.inheritSpawnerPhases(obj, now)
@@ -440,8 +471,11 @@ function actors.inheritSpawnerPhases(obj, now)
     if not okid or oid == nil then return nil end
     local c = spawnTags[oid]
     if c and now - c.at < PHASE_RECHECK then return c.keys end
-    local ok, keys = spawnerPhases(obj)
+    local ok, keys, master = spawnerPhases(obj)
     if not ok then return c and c.keys or nil end
+    local src = keys and table.concat(keys, '+') or ''
+    local noBase
+    keys, noBase = fightTags(keys, master, c, src)
     local want = keys and table.concat(keys, '+') or ''
     local had = c and c.str or ''
     if want ~= had then
@@ -453,7 +487,7 @@ function actors.inheritSpawnerPhases(obj, now)
         if spawnTagsN >= 2048 then spawnTags, spawnTagsN = {}, 0 end
         spawnTagsN = spawnTagsN + 1
     end
-    spawnTags[oid] = { at = now, str = want, keys = keys }
+    spawnTags[oid] = { at = now, str = want, keys = keys, src = src, noBase = noBase }
     return keys
 end
 

@@ -3493,6 +3493,50 @@ do
   package.loaded['scripts.mp.actors'] = nil
 end
 
+print('OT3-819: a summon from a phase\'s fight drops the base tag; a shared fight or a base-only summoner keeps it')
+do
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  stubs.install({ system = true })
+  local mp = package.loaded['openmw.mp']
+  local tags = { alma = { 'base', 'kA' }, shared = { 'base', 'kA' }, solo = { 'base' }, npcfight = { 'base', 'kA' } }
+  local target = { alma = 1, shared = 2, solo = 2, npcfight = nil }
+  local set = {}
+  mp.summonerOf = function(o)
+    local m = ({ fab1 = 'alma', fab2 = 'shared', fab3 = 'solo', fab4 = 'npcfight' })[o.id]
+    return m and { id = m } or nil
+  end
+  mp.refPhases = function(o) return tags[o.id] or set[o.id] or {} end
+  mp.setRefPhases = function(o, keys) set[o.id] = keys end
+  mp.aiState = function(o) return { pkg = 3, targetPlayer = target[o.id] } end
+  local avatarKey = { [1] = 'kA', [2] = 'base' } -- A is in kA, B in the base phase
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 1 end, isMpPuppetFn = function() return false end,
+    avatarPhaseFn = function(id) return avatarKey[id] end })
+  local function k(t) return t and table.concat(t, '+') or 'nil' end
+  local fab1 = { id = 'fab1', recordId = 'fabricant_summon' }
+  check('Almalexia [base+kA] fighting A (kA): her summon is kA only, so B (base) never meets it',
+    k(actors.inheritSpawnerPhases(fab1, 10)) == 'kA' and k(set.fab1) == 'kA', k(set.fab1))
+  check('a base+kA summoner fighting a base avatar keeps base (a shared fight stays shared)',
+    k(actors.inheritSpawnerPhases({ id = 'fab2' }, 10)) == 'base+kA')
+  check('a base-only summoner always keeps base', k(actors.inheritSpawnerPhases({ id = 'fab3' }, 10)) == 'base')
+  check('a base+kA summoner fighting an NPC (no avatar target) keeps every tag',
+    k(actors.inheritSpawnerPhases({ id = 'fab4' }, 10)) == 'base+kA')
+  target.alma = nil -- A died or fled: the fight has no target, her tags are unchanged
+  check('the drop holds while that fight has no target', k(actors.inheritSpawnerPhases(fab1, 12)) == 'kA')
+  target.alma = 2 -- she turns on B (base): the fight is the base's now
+  check('a summoner that turns on a base avatar gives its summon base back',
+    k(actors.inheritSpawnerPhases(fab1, 14)) == 'base+kA')
+  target.alma = 1
+  actors.inheritSpawnerPhases(fab1, 16)
+  tags.alma = { 'base', 'kA', 'kC' }; target.alma = nil -- her tags changed: the old fight no longer counts
+  check('a change of the summoner\'s tags ends the sticky drop', k(actors.inheritSpawnerPhases(fab1, 18)) == 'base+kA+kC')
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('global.lua hands actors the avatar phase map',
+    g:find('avatarPhaseFn = function(id) return avatarPhase[id] end', 1, true) ~= nil)
+  package.loaded['scripts.mp.actors'] = nil
+end
+
 print('combat fix: the peer names who landed blows on an actor (avatar, summon, follower) for kill credit')
 do
   fresh()
