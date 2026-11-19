@@ -797,16 +797,38 @@ test('OT3-783 wired: a storied shared death is dead only for the credited witnes
   assert.equal(vb.deaths.includes('c:63:1') || vb.disabled.includes('c:63:1'), false, 'past 2 h it stands again for the bystander');
 });
 
-test('OT3-783 wired: with no per-character credit rule every witness of a storied death holds it', async (t) => {
+// OT3-812: with no per-character credit rule every witness is credited, but the storied fact is the
+// kill's owners': a death no human fought (a guard, a fall) is every witness's; a player's kill is theirs.
+test('OT3-783 wired: with no per-character credit rule every witness of an unfought storied death holds it', async (t) => {
   const { server, peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world', { [CELL]: { 'c:63:0': { id: 'quest_bandit' } } });
   const a = await join('Avis');
   const b = await join('Brannoc');
   server.world.tallyCredit = undefined;
-  peer.sendEvent('ActorDeath', { ref: R(63), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'quest_bandit', killerPlayerId: a.id, hitters: [a.id] });
+  peer.sendEvent('ActorDeath', { ref: R(63), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'quest_bandit' });
   await b.c.waitUntil(() => evs(b.c, 'ActorDeath').length >= 1, 'B sees the shared death');
   await settle(300);
   assert.ok(server.phases.wantedKeyOf(a.charId, CELL), 'A holds it');
-  assert.ok(server.phases.wantedKeyOf(b.charId, CELL), 'and so does B: every witness is credited');
+  assert.ok(server.phases.wantedKeyOf(b.charId, CELL), 'and so does B: nobody human fought it');
+});
+
+// OT3-812 (s716 on c3e811ae): under killEffectCheck "observe" (the default) the tally counts a
+// bystander, so `credited` held B, and sharedDeath wrote B the `dead` fact and owed B Barilzar's band
+// for A's kill: B never met a standing Barilzar. The storied fact and its loot are the owners' only.
+test('OT3-812 wired: in observe mode a storied death is dead and owed quest loot for the killer only, not the counted witness', async (t) => {
+  const { server, peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world', { [CELL]: { 'c:63:0': { id: 'quest_bandit' } } }, undefined, false,
+    { questItems: ['mazed_band'], questCarriers: { quest_bandit: ['mazed_band'] } });
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  peer.sendEvent('ActorDeath', { ref: R(63), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'quest_bandit', killerPlayerId: a.id, hitters: [a.id] });
+  await b.c.waitUntil(() => evs(b.c, 'ActorDeath').length >= 1, 'B sees the shared death');
+  await b.c.waitUntil(() => evs(b.c, 'WorldKillCount').some((v) => v['refId'] === 'quest_bandit'), 'observe: B\'s tally still counts it');
+  await settle(300);
+  assert.equal((await deathDoc(server))['c:63:1']!.reset, true, 'a storied (resetting) shared death');
+  assert.ok(server.phases.wantedKeyOf(a.charId, CELL), 'the killer holds dead:quest_bandit');
+  assert.equal(server.phases.wantedKeyOf(b.charId, CELL), undefined, 'the observed bystander holds no fact on it');
+  const owed = (c: string) => (server.playerStore.getCached(c) as { questLootOwed?: { ref: string }[] } | undefined)?.questLootOwed?.length ?? 0;
+  assert.equal(owed(a.charId), 1, 'the killer is owed the band');
+  assert.equal(owed(b.charId), 0, 'the bystander is owed nothing');
 });
 
 // OT3-785 (s712 try 2): questloot.ts says a shared corpse is looted from each character's own view

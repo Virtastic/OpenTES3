@@ -1518,6 +1518,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     if (config.sharing.killEffectCheck !== 'enforce') return undefined;
     return new Set(killEffects.deathOwners(kill, viewers).bystanders.map((p) => p.id));
   };
+  // OT3-812: a storied death's `dead` fact and quest loot are its owners', in every mode.
+  world.killOwnerIds = (kill, viewers) => new Set(killEffects.deathOwners(kill, viewers).owners.map((p) => p.id));
   world.personalDisposition = (player, ref, cellKey, d, m) => quests.notePersonalDisposition(player, ref, cellKey, d, m);
   world.conversationStart = (refKey, playerId) => quests.conversationStart(refKey, playerId); // OT3-446
   world.cellStateSent = (p, cellKey) => quests.replayForcedGreetings(p, cellKey); // OT3-715

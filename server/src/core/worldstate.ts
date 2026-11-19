@@ -1110,6 +1110,11 @@ export class WorldState {
    *  engines only. Undefined (unset, observe, off) = nobody is muted. */
   deathBystanders?: (kill: { recordId: string; cellKey: string; killerId?: number; refKey?: string; foe?: number; hitters?: number[] },
     viewers: Player[]) => Set<number> | undefined;
+  /** OT3-812: the player ids among `viewers` that own this death (killeffects.deathOwners: a
+   *  fighter, a party member sharing it, or everyone when no human fought it), in every
+   *  killEffectCheck mode. A storied death's `dead` fact and quest loot go to these only. */
+  killOwnerIds?: (kill: { recordId: string; cellKey: string; killerId?: number; refKey?: string; foe?: number; hitters?: number[] },
+    viewers: Player[]) => Set<number>;
   /** OT3-270: a unique content actor died in the shared world; `witnesses` = the credited humans. */
   onSharedUniqueDeath?: (cellKey: string, refKey: string, witnesses: number[], recordId?: string) => void;
   /** OT3-278: a character took a quest item from a container or corpse (it never depletes). */
@@ -3421,10 +3426,20 @@ export class WorldState {
       }
       const kill = { recordId: killedRecordId.toLowerCase(), cellKey, ...(killer !== undefined ? { killerId: killer } : {}),
         refKey: ref.key, ...(foe !== undefined ? { foe } : {}), ...(hitters ? { hitters } : {}) };
+      // OT3-812 (s716 on c3e811ae): THE STORIED DEATH IS ITS OWNERS'. Under killEffectCheck "observe"
+      // the tally counts a bystander (that count is the trust check's observation), so `credited`
+      // held every witness, and sharedDeath wrote B the `dead` fact and owed B Barilzar's band for
+      // A's kill: B never met a standing Barilzar. The fact and its quest loot go to the kill's
+      // owners only (killeffects.deathOwners: fighters, party, hitters; every witness when no human
+      // fought it), in every mode. Read before onKill, which forgets the actor's recent fights.
+      const owners = storied && this.killOwnerIds
+        ? this.killOwnerIds(kill, credited.map((id) => this.roster.get(id)).filter((p): p is Player => p !== undefined))
+        : undefined;
+      const storiedCredit = owners ? credited.filter((id) => owners.has(id)) : credited;
       // OT3-292: before onKill, which forgets the actor's recent fights (the OnDeath credit reads them).
       this.onDeathCredit?.(cellKey, objRefToJs(ref), witnesses, kill);
       this.onKill?.({ ...kill, witnesses });
-      if (storied) this.onSharedUniqueDeath?.(cellKey, ref.key, credited, killedRecordId); // OT3-270: phase-relevant / story only; OT3-783: credited only
+      if (storied) this.onSharedUniqueDeath?.(cellKey, ref.key, storiedCredit, killedRecordId); // OT3-270: phase-relevant / story only; OT3-783: credited only; OT3-812: owners only
       log('info', 'world.kill', { refId: killedRecordId, count, by: killer !== undefined ? player.name : 'unattributed' });
     }
   }
