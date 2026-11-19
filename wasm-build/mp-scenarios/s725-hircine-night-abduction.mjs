@@ -55,6 +55,13 @@ async function takePlan(ctx, c, side) {
 /** Sleeps `sleeper` (and `beside`, if given, in step) an hour at a time until the hunt takes the
  *  sleeper: the wolves on its screen or the move into the glacier. Returns the number of sleeps. */
 async function sleepUntilTaken(ctx, sleeper, beside) {
+  for (const c of [sleeper, beside].filter(Boolean)) {
+    // OT3-757: Tribunal's dbattackScript rolls a Dark Brotherhood ambush on every rest (GetPCSleep,
+    // Random 100): WakeUpPC and an assassin. Its own exit is TR_dbAttack >= 50 (as s453).
+    await c.cmd('quest:tr_dbattack:50');
+    await c.waitFor(`Object.entries(JSON.parse(window.omw.state.journalEngine||"{}")).some(([k,v])=>k.toLowerCase()==="tr_dbattack"&&v>=50)`,
+      STEP, 'TR_DBAttack reads 50 (the ambush script stands down)');
+  }
   for (let n = 1; n <= NIGHTS; n++) {
     for (const c of [sleeper, beside].filter(Boolean)) {
       await c.eval("window.omw.state.slept = ''; 1");

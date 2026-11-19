@@ -36,6 +36,11 @@ export default async function run(ctx) {
   // actor frames tick this on every frame the host's engine takes.
   const batchesIn = () => host.eval('Number(window.omw.state.actorBatchesIn||0)');
   const in0 = await batchesIn();
+  // OT3-757: Tribunal's dbattackScript rolls a Dark Brotherhood ambush on every rest (GetPCSleep,
+  // Random 100): WakeUpPC and an assassin. Its own exit is TR_dbAttack >= 50 (as s453).
+  await host.cmd('quest:tr_dbattack:50');
+  await host.waitFor(`Object.entries(JSON.parse(window.omw.state.journalEngine||"{}")).some(([k,v])=>k.toLowerCase()==="tr_dbattack"&&v>=50)`,
+    STEP, 'TR_DBAttack reads 50 (the ambush script stands down)');
   await host.cmd(`sleep:${HOURS}`);
   await host.waitFor('String(window.omw.state.slept||"") !== ""', STEP, 'the engine answered the sleep');
   assert.notEqual(await host.eval('window.omw.state.slept'), '-1', 'mp.restHours is not bound on this engine');
