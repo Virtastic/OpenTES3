@@ -1226,6 +1226,28 @@ export class WorldState {
   writeFact?: (charId: string, cellKey: string, refKey: string, fact: Fact | undefined) => boolean;
   /** OT3-272: the double-report guard for script item ops (phase/inventory.ts). */
   readonly invEcho = new InvEcho(() => this.phaseCapture?.windowMs ?? 3000);
+  /** OT3-814: how long a phase copy's death is shown before its `dead` fact hides the body from the
+   *  characters who took it (their engine runs the body's OnDeath only while it stands enabled). */
+  static DEATH_SHOW_MS = 2000;
+  /** OT3-814: `${charId}|${cellKey}|${refKey}` -> Date.now() until which the `dead`-fact hide waits. */
+  private readonly deathShown = new Map<string, number>();
+  /** OT3-814: send `p` the events that hide `refKey` for `charId`'s new `dead` fact; held until the
+   *  copy's death was on their screen for DEATH_SHOW_MS, and then only if the fact is still `dead`. */
+  private sendDeadHide(p: Player, charId: string, cellKey: string, refKey: string, out: [string, JsLike][]): void {
+    const k = `${charId}|${cellKey}|${refKey}`;
+    const until = this.deathShown.get(k);
+    const wait = until === undefined ? 0 : until - Date.now();
+    if (wait <= 0) {
+      if (until !== undefined) this.deathShown.delete(k);
+      for (const [name, body] of out) p.peer.sendEvent(name, body);
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (!p.inWorld || this.viewerFacts?.(charId, cellKey)?.[refKey]?.t !== 'dead') return;
+      for (const [name, body] of out) p.peer.sendEvent(name, body);
+    }, wait);
+    timer.unref?.();
+  }
 
   /** OT3-265: run one object event or ScriptEffect through the capture. 'world' = go on as before. */
   private captured(player: Player, body: LTable, ev: Omit<CaptureEvent, 'fromId' | 'system' | 'causerCharId'>,
@@ -1311,7 +1333,10 @@ export class WorldState {
       if (viewers.length === 0) return;
       const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey)) ?? emptyCellDoc();
       const out = this.refDeltaEvents(doc, cellKey, refKey, before, after);
-      for (const p of viewers) for (const [name, body] of out) p.peer.sendEvent(name, body);
+      for (const p of viewers) {
+        if (after?.t === 'dead') this.sendDeadHide(p, charId, cellKey, refKey, out); // OT3-814
+        else for (const [name, body] of out) p.peer.sendEvent(name, body);
+      }
     });
   }
 
@@ -1328,7 +1353,7 @@ export class WorldState {
       if (viewers.length === 0) return;
       const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey)) ?? emptyCellDoc();
       const out = this.refDeltaEvents(doc, cellKey, refKey, undefined, { t: 'dead' });
-      for (const p of viewers) for (const [name, body] of out) p.peer.sendEvent(name, body);
+      for (const p of viewers) this.sendDeadHide(p, this.viewerOf(p, cellKey) ?? '', cellKey, refKey, out); // OT3-814
       log('info', 'phase.private_corpse_hidden', { cellKey, refKey, viewers: viewers.map((p) => p.name) });
     });
   }
@@ -3301,6 +3326,7 @@ export class WorldState {
     // enable later showed B that corpse. A copy the killer (or a hitter) holds by their own `enabled`
     // fact dies in their phase as well; then only the characters holding that fact take the death
     // (a base-phase witness's world holds the ESM ref, not this copy).
+    const copyDeathSeen = new Set<number>(); // OT3-814: the humans shown this phase copy's death
     const copyHeld = (p: Player | undefined): boolean => p !== undefined && this.factsFor(p, cellKey)?.[ref.key]?.t === 'enabled';
     const inBase = !phased && player.system === true && this.phaseCapture !== undefined && this.refInBase(cellKey, ref.key);
     const copyKill = inBase && [finite(body.get('killerPlayerId')), ...(hittersOf(player, body) ?? [])]
@@ -3309,17 +3335,35 @@ export class WorldState {
       const killerId = finite(body.get('killerPlayerId'));
       const hit = hittersOf(player, body) ?? [];
       let n = 0;
+      const took: Player[] = [];
       for (const p of this.roster.inWorld()) {
         if (p.system === true || p.bot === true || !p.charId || !this.refPresentFor(p, cellKey, ref.key)) continue;
         if (inBase && !copyHeld(p)) continue;
         if (!(p.id === killerId || hit.includes(p.id) || cellsVisible(p.cellKey, cellKey))) continue;
+        // OT3-814: the hide the write queues waits for the death to be shown (set before the write).
+        const shown = `${p.charId}|${cellKey}|${ref.key}`;
+        if (this.deathShown.size > 256) for (const [k, t] of this.deathShown) if (t <= Date.now()) this.deathShown.delete(k);
+        this.deathShown.set(shown, Date.now() + WorldState.DEATH_SHOW_MS);
         const v = this.phaseCapture.capture({ kind: 'death', origin: 'effect', cellKey, refKey: ref.key, args: {}, fromId: player.id,
           system: false, causerCharId: p.charId, derived: true });
-        if (v === 'captured') n++;
+        if (v === 'captured') { n++; took.push(p); } else this.deathShown.delete(shown);
       }
       if (n > 0) {
         phased = true;
         log('info', 'phase.phase_copy_death', { cellKey, refKey: ref.key, recordId: deadRecord ?? null, chars: n });
+        // OT3-814 (s723 on c3e811ae): THE CHARACTERS WHO TAKE A PHASE COPY'S DEATH SEE IT DIE. Their new
+        // `dead` fact makes the ref absent from their phase, so the relay below (skipped: phased) and
+        // refPresentFor gave them nothing but the fact's hide: no death on their engine, so the body's
+        // client-class OnDeath (skaalwere1-6Script: WerewolfDead, BM_SkaalAttack 20) never ran. Each is
+        // sent the peer's ActorDeath directly (a bystander's under enforce with `mute`, OT3-672), and the
+        // hide waits DEATH_SHOW_MS (sendDeadHide): a disabled ref's local script does not run. They are
+        // this death's witnesses in the tally below (kill count, OnDeath credit), as a variant's phase is.
+        const out = lToJs(body) as Record<string, JsLike>;
+        const alt = this.deathMuteAlt(cellKey, ref.key, body, out, this.combatOf.get(ref.key), hittersOf(player, body));
+        for (const p of took) {
+          copyDeathSeen.add(p.id);
+          p.peer.sendEvent('ActorDeath', alt && alt.to(p) ? alt.body : out);
+        }
         // s718 on 846a5381: the peer holds ONE object for the ref, and it was still the corpse of A's
         // fight: when B's own quest enabled her, that dead object was tagged into B's phase (OnDeath
         // muted, forced greeting blocked, local script held). The death is A's fact now (it hides her
@@ -3419,7 +3463,7 @@ export class WorldState {
       const credited: number[] = [];
       for (const p of this.roster.inWorld()) {
         // OT3-267: a human whose phase lacks the actor neither saw it die nor gets credit for it.
-        const inPhase = this.refPresentFor(p, cellKey, ref.key);
+        const inPhase = copyDeathSeen.has(p.id) || this.refPresentFor(p, cellKey, ref.key); // OT3-814: they saw it die
         const witness = !p.system && !p.bot && inPhase && (p.id === killer || cellsVisible(p.cellKey, cellKey));
         if (witness) witnesses.push(p.id);
         if (witness && !this.charKills) credited.push(p.id);

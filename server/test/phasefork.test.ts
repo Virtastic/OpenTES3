@@ -355,7 +355,8 @@ type Body = Record<string, unknown>;
 const evs = (c: TestClient, name: string) => c.inbox.events.filter((e) => e.name === name).map((e) => e.value as Body);
 
 async function world(t: test.TestContext, dataDir = tmpDataDir(), peerName = 'simpeer-world', phaseRefs?: Record<string, Record<string, { id: string }>>,
-  storyKills?: Record<string, { quest: string; index: number }[]>, storyUnlicensedFork = false, content: Record<string, unknown> = {}) {
+  storyKills?: Record<string, { quest: string; index: number }[]>, storyUnlicensedFork = false, content: Record<string, unknown> = {},
+  sharing?: Record<string, unknown>) {
   writeFileSync(pathJoin(dataDir, 'content-table.json'), JSON.stringify({ storyActors: { fargoth: ['fq'] }, ...content }));
   const savedTables = process.env.OMW_PHASE_TABLES;
   if (phaseRefs || storyKills) {
@@ -367,7 +368,7 @@ async function world(t: test.TestContext, dataDir = tmpDataDir(), peerName = 'si
     requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
     // OT3-644: these tests pin the licence (OT3-164: an unlicensed blow is refused); the default
     // (on) has its own test below.
-    configOverride: { server: { password: PEER_PASS }, limits: { harness: true }, time: { scale: 0 }, phases: { storyUnlicensedFork } },
+    configOverride: { server: { password: PEER_PASS }, limits: { harness: true }, time: { scale: 0 }, phases: { storyUnlicensedFork }, ...(sharing ? { sharing } : {}) },
   });
   if (savedTables === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = savedTables;
   let closed = false;
@@ -981,6 +982,43 @@ test('OT3-813 wired: a copy the killer holds by an enabled fact dies in their ph
   assert.equal((await deathDoc(server))[QB], undefined, 'no shared death row');
   assert.equal(facts(b.charId)?.[QB], undefined, 'B, in the base beside A, takes no fact on A\'s copy');
 });
+
+// OT3-814 (s723 on c3e811ae): A's kills of the Skaal werewolves are phase copy deaths (OT3-803/813):
+// A's `dead` fact, no shared row, and the relay skipped (phased), so A's client got only the fact's
+// hide and never a death: the wolves' client-class OnDeath (WerewolfDead) never ran. A is now shown
+// the peer's ActorDeath directly, before the hide (held DEATH_SHOW_MS), and credited OnDeath; B gets
+// nothing.
+for (const withBase of [false, true]) {
+  test(`OT3-814 wired: the character who takes a phase copy's death sees it die and is credited OnDeath (${withBase ? 'base + A\'s key, OT3-813' : 'A\'s phase only'})`, async (t) => {
+    const dir = tmpDataDir();
+    writeFileSync(pathJoin(dir, 'script-classes.json'), JSON.stringify({ skaalwere1script: { run: 'client' } })); // classes on needs a table
+    const { server, peer, epoch, join } = await world(t, dir, 'simpeer-world', { [CELL]: { 'c:63:0': { id: 'quest_bandit' } } },
+      undefined, false, {}, { scriptClasses: true });
+    const a = await join('Avis');
+    const b = await join('Brannoc');
+    const QB = 'c:63:1';
+    assert.equal(server.phaseFacts.set(a.charId, CELL, QB, { t: 'enabled' }), true);
+    await settle(300);
+    const ka = server.phases.keyOf(a.charId, CELL);
+    assert.ok(ka, 'A has a phase of their own');
+    server.world.phaseStream.peerState(CELL, { [QB]: withBase ? [BASE_PHASE, ka!] : [ka!] });
+    a.c.inbox.events.length = 0;
+    b.c.inbox.events.length = 0;
+    peer.sendEvent('ActorDeath', { ref: R(63), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'quest_bandit', killerPlayerId: a.id, hitters: [a.id] });
+    await a.c.waitUntil(() => evs(a.c, 'ActorDeath').length >= 1, 'A is shown the death');
+    await a.c.waitUntil(() => evs(a.c, 'ActorOnDeath').length >= 1, 'A is credited OnDeath');
+    const hidden = () => a.c.inbox.events.findIndex((e) => e.name === 'ObjectEnabled' && (e.value as Body)['enabled'] === false);
+    const died = a.c.inbox.events.findIndex((e) => e.name === 'ActorDeath');
+    assert.equal(hidden(), -1, 'the hide waits until the death has been on A\'s screen');
+    await a.c.waitUntil(() => hidden() >= 0, 'then the dead fact hides the body', 6_000);
+    assert.ok(died < hidden(), 'the death comes before the hide');
+    await settle(200);
+    assert.equal(evs(a.c, 'ActorDeath').length, 1, 'once');
+    assert.equal(evs(b.c, 'ActorDeath').length, 0, 'B, in the base, is shown no death of A\'s copy');
+    assert.equal(evs(b.c, 'ActorOnDeath').length, 0, 'nor credited');
+    assert.equal((await deathDoc(server))[QB], undefined, 'no shared death row');
+  });
+}
 
 // OT3-511 (s486): HR_MudcrabNest's crabs are no script's ref (not in phase-refs.json), but the hand-in
 // INFO needs them dead (story-kills.json). As open-world mobs, the first Redoran's kill left a corpse
