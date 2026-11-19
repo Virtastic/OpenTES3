@@ -81,6 +81,13 @@ export class GreetOwners {
     return n;
   }
 
+  /** OT3-815: every row (each phase's variant) on this actor, remembered or lapsed. */
+  rowsOf(cellKey: string, refKey: string): FoughtRow[] {
+    const out: FoughtRow[] = [];
+    for (const row of this.rows.values()) if (row.cellKey === cellKey && row.ref.key === refKey) out.push(row);
+    return out;
+  }
+
   /** The rows of `cellKey` with a fighter still remembered. */
   rowsIn(cellKey: string, now = Date.now()): FoughtRow[] {
     const out: FoughtRow[] = [];

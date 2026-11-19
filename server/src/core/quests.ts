@@ -706,6 +706,27 @@ export class Quests {
     return true;
   }
 
+  /** OT3-815 (s716): the fight with actor `refKey` in `cellKey` is over (its shared death was forgotten:
+   *  it stands again for everyone). The record is dropped, and every human who sees the cell and was
+   *  routed to a fought row's copy is told the greeting is theirs again ({mine:true}): a client
+   *  block (puppets.cpp blockForcedGreeting) never expires on its own, so a bystander of the old
+   *  fight would otherwise be refused the actor's next forced greeting until they relogged. */
+  fightOver(cellKey: string, refKey: string): number {
+    const rows = this.greetOwners.rowsOf(cellKey, refKey);
+    if (rows.length === 0) return 0;
+    this.greetOwners.forget(cellKey, refKey);
+    for (const row of rows) {
+      for (const p of this.ctx.roster.inWorld()) {
+        if (p.system === true || !cellsVisible(p.cellKey, cellKey)) continue;
+        if ((this.ctx.variantRoute?.(p, cellKey, refKey) ?? undefined) !== row.vphase) continue;
+        p.peer.sendEvent('ForcedGreeting', { ...objRefToJs(row.ref), cellKey,
+          ...(row.vphase !== undefined ? { vphase: row.vphase } : {}), mine: true });
+      }
+    }
+    log('info', 'quest.forced_greeting_over', { cellKey, ref: refKey, rows: rows.length });
+    return rows.length;
+  }
+
   /** OT3-715: a player now sees `cellKey` (its cell state was just sent): the fought actors there. */
   replayForcedGreetings(player: Player, cellKey: string, now = Date.now()): void {
     if (player.system === true) return;

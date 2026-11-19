@@ -1080,6 +1080,36 @@ test('OT3-511 wired: a hostile actor a quest stage needs dead (story-kills, no p
   assert.equal((await viewOf(a)).disabled.includes(NEST), true, 'but stays gone for its killer');
 });
 
+// OT3-815 (s716 on 991aa2e6): A fought Barilzar (a resetting shared death) with B in the room, so B's
+// client was told {mine:false} and blocks his ForceGreeting until told otherwise. When his death is
+// forgotten (he stands again for everyone) the 6 h fight record went on telling every entry B was a
+// bystander. Now it is dropped with the death, and B is told the greeting is B's again.
+test('OT3-815 wired: a forgotten shared death ends its fight record and unblocks the bystander', async (t) => {
+  const { server, peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world', undefined,
+    { mudcrab_hrmudcrabnest: [{ quest: 'hr_mudcrabnest', index: 100 }] });
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  const NEST = 'c:65:1';
+  peer.sendEvent('ActorFought', { ref: R(65), cellKey: CELL, by: a.id });
+  await b.c.waitUntil(() => evs(b.c, 'ForcedGreeting').some((v) => v['mine'] === false), 'B is told it is a bystander');
+  peer.sendEvent('ActorDeath', { ref: R(65), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'mudcrab_hrmudcrabnest', hitters: [a.id] });
+  await a.c.waitUntil(() => evs(a.c, 'ActorDeath').length >= 1, 'death relayed');
+  await settle(300);
+  assert.equal((await deathDoc(server))[NEST]!.reset, true, 'a resetting shared death');
+  const rows = () => server.quests.greetOwners.rowsIn(CELL).filter((r) => r.ref.key === NEST).length;
+  assert.equal(rows(), 1, 'A\'s fight is on record');
+  b.c.inbox.events.length = 0;
+  server.api.world.advanceTime(2.5);
+  const c = await join('Cassia'); // an arrival reads the cell: the death is forgotten
+  await b.c.waitUntil(() => evs(b.c, 'ForcedGreeting').some((v) => v['mine'] === true), 'B is unblocked');
+  assert.equal(rows(), 0, 'the ended fight is forgotten');
+  await settle(200);
+  assert.equal(evs(c.c, 'ForcedGreeting').filter((v) => v['mine'] === false).length, 0, 'the arrival is told no bystander');
+  b.c.inbox.events.length = 0;
+  server.quests.replayForcedGreetings(server.roster.get(b.id)!, CELL);
+  assert.equal(evs(b.c, 'ForcedGreeting').length, 0, 'a later entry replays nothing');
+});
+
 // OT3-634 (s486, sweep 4): forgetting the death is not enough. The engine re-stands only a
 // Respawn-flagged record, and the peer keeps every cell's state, so the nest crab stayed a corpse
 // on the peer and every puppet after its death was forgotten: B's hitn: found no live crab and B's

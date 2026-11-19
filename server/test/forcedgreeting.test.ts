@@ -191,3 +191,25 @@ test('OT3-803: a fight on a copy no base holds is told only to its phase; a base
   q.handleEvent(peerP, 'ActorFought', ev({ ref: DANDRAS, cellKey: '0,0', by: 1 }));
   assert.deepEqual(sentOf(b, 'ForcedGreeting'), [{ ref: DANDRAS, cellKey: '0,0', mine: false }], 'a base copy: B is a bystander');
 });
+
+// OT3-815 (s716 on 991aa2e6): A fought Barilzar while B stood in the crypt, so B was told {mine:false}
+// and B's engine blocked his ForceGreeting; the block never expires on the client. His shared death
+// was later forgotten (the reset: he stands again for everyone) but the 6 h record stayed and was
+// replayed on every entry, so B's own greeting was refused for good. The fight is over: the record
+// goes, the viewers are told the greeting is theirs again, and an arrival is told nothing.
+test('OT3-815: when the fight is over the record goes and every viewer is unblocked', () => {
+  const { q, peerP, a, b, far } = rig();
+  q.handleEvent(peerP, 'ActorFought', ev({ ref: DANDRAS, cellKey: '0,0', by: 1 }));
+  assert.deepEqual(sentOf(b, 'ForcedGreeting'), [{ ref: DANDRAS, cellKey: '0,0', mine: false }]);
+  assert.equal(q.fightOver('0,0', 'c:4242:2'), 1);
+  assert.equal(q.greetOwners.size, 0, 'the record is gone');
+  assert.deepEqual(sentOf(b, 'ForcedGreeting').at(-1), { ref: DANDRAS, cellKey: '0,0', mine: true }, 'B is unblocked');
+  assert.deepEqual(sentOf(a, 'ForcedGreeting').at(-1), { ref: DANDRAS, cellKey: '0,0', mine: true });
+  assert.deepEqual(sentOf(far, 'ForcedGreeting'), [], 'nobody afar');
+  assert.deepEqual(sentOf(peerP, 'ForcedGreeting'), [], 'never the peer');
+  const nb = sentOf(b, 'ForcedGreeting').length;
+  q.replayForcedGreetings(b, '0,0');
+  assert.equal(sentOf(b, 'ForcedGreeting').length, nb, 'a later entry replays nothing');
+  assert.equal(q.fightOver('0,0', 'c:4242:2'), 0, 'an actor nobody fought: nothing sent');
+  assert.equal(sentOf(b, 'ForcedGreeting').length, nb);
+});

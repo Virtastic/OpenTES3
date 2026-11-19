@@ -891,6 +891,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.tallyCredit = (p, kill) => killEffects.tallyCredit(p, kill); // OT3-319
   world.baseSelfDisable = (script) => contentTable.effectTables?.baseSelfDisablers.has(script) === true; // OT3-794
   world.onPhaseCopyDeath = (cellKey, refKey) => { quests.greetOwners.forget(cellKey, refKey); }; // OT3-803
+  world.onDeathForgotten = (cellKey, refKey) => { quests.fightOver(cellKey, refKey); }; // OT3-815 (s716)
   world.onCapturedDeath = (chars, cellKey, refKey, recordId, hide) => questLoot.onDead(chars, cellKey, refKey, recordId, 'fork', { hide }); // OT3-799, OT3-807
   world.baseSelfDisabledRecord = (recordId) => contentTable.effectTables?.baseSelfDisabled.has(recordId) === true; // OT3-794 (s717)
   world.peerPlayerScoped = (script) => (!config.sharing.scriptClasses && contentTable.censusClassOf(script) === 'client'

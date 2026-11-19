@@ -1134,6 +1134,9 @@ export class WorldState {
   baseSelfDisable?: (script: string) => boolean;
   /** OT3-803: a phase copy's death became its witnesses' private fact (quests.greetOwners.forget). */
   onPhaseCopyDeath?: (cellKey: string, refKey: string) => void;
+  /** OT3-815 (s716): a shared death row was forgotten (liveDeaths: its reset, a respawn): the actor
+   *  stands again for everyone, so the fight that killed it is over (quests.fightOver). */
+  onDeathForgotten?: (cellKey: string, refKey: string) => void;
   /** OT3-799: a captured script kill of a quest carrier: these characters hold its `dead` fact. */
   onCapturedDeath?: (charIds: string[], cellKey: string, refKey: string, recordId: string, hide: boolean) => void;
 
@@ -5856,6 +5859,10 @@ export class WorldState {
       if (!legacyStory && d.reset !== true && nowH - d.atH < after + rules.killerHoldHours && this.killerHere(cellKey, key)) continue;
       delete deaths[key];
       this.dropKillers(`${cellKey}|${key}`);
+      // OT3-815 (s716): and the record of who fought it (OT3-715 greetOwners, kept 6 h and replayed
+      // on every entry): kept, it told B's client B was a bystander of A's old fight with the actor
+      // that now stands again, and B's own forced greeting from it (Barilzar) was refused for good.
+      this.onDeathForgotten?.(cellKey, key);
       metrics.actorRespawns.inc({ kind: deathKind(key, d), pace: after < CORPSE_RESPAWN_HOURS && d.reset !== true ? 'busy' : 'vanilla' });
       // OT3-634: the holder stands up a content actor the engine will not. OT3-641: a
       // Respawn-flagged one too when it is forgotten before 72 h: the engine's own respawn
