@@ -84,13 +84,13 @@ deps/wasm64 hard-linked from the main checkout; the first attempt stopped on the
 ### Other gate conditions
 - Migration dry run OT3-305 on a copy of the live data: PASS (2026-11-17/18, see the 2026-11-18 update); restore drill OT3-657 PASS.
 - Capacity soak OT3-308: closed by the maintainer 2026-11-17 (not a beta blocker).
-- Isolation soak OT3-306: no run on an RC head.
+- Isolation soak OT3-306: PASS 2026-11-17 08:35 UTC, iso24 (24 bots at mixed quest stages sharing cells, production phase tables) on images from 1d545cd5: 0 isolation violations, 0 crossovers, 0 persistence leaks, soak.ts exit 0 (the separate move-drop margin 2.21 % is tracked on its own ticket). Not re-run on 780a3d98.
 - Audit Phase 1: main quest kill gates OT3-438 (s445, s446) and all nine faction first contracts PASS (s480-s488, last on one head a8e57a07/31b30b2e); s486's scenario race is fixed.
 
 ### Go/no-go
 **Recommendation: GO for the UAT beta on play.opentes3.com with `780a3d98`** (invite code required, hosted files for
-invited accounts). The gate passed twice on one head and the production images are verified. Open: OT3-306 has not run,
-and the Tribunal/Bloodmoon two-player fixes listed above wait for the next build. The maintainer decides; nothing is deployed.
+invited accounts). The gate passed twice on one head and the production images are verified. Open: OT3-306 passed on 1d545cd5
+but was not re-run on this head, and the Tribunal/Bloodmoon two-player fixes listed above wait for the next build. The maintainer decides; nothing is deployed.
 
 ## Evidence update 2026-11-16 (head `1e15ed9f`)
 
