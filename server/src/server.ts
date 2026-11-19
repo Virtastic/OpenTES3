@@ -3107,7 +3107,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.onEscortOrder = (p, home, cellKey, refKey, escort) => escorts.start(p.id, home, cellKey, refKey, escort);
   world.onEscortOrderEnd = (p, refKey) => escorts.orderOnEscorted(p.charId, refKey);
   world.onVariantCellChange = (from, cellKey, refKey, phase, toCellKey, pose) => escorts.onCellChange(from.id, cellKey, refKey, phase, toCellKey, pose);
-  world.onForkRequest = (req) => { forks.request(req); };
+  world.onForkRequest = (req) => forks.request(req); // OT3-808: the outcome answers the peer
   world.onCombatOrderFork = (p, home, refKey) => forks.request({ cellKey: home, refKey, playerId: p.id }); // OT3-358
   // OT3-678: A RELOCATED NPC DIED WHERE A QUEST PUT IT. A copy at rest in another cell (a `moved`
   // fact, phase/relocate.ts) is no fork and no escort, so its death used to be nobody's: the

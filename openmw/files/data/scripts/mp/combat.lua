@@ -639,8 +639,17 @@ end
 -- free, by telling the player; a swing in between is withheld like the first.
 local FORK_RESEND_S = 1.5
 local forkSent, forkSentN = {}, 0
+-- OT3-808: A REFUSED FORK LANDS THE BLOW. A request for a withheld melee blow carries a `token`;
+-- the server answers it (ActorForkResult {token, land}). `land` = the server will not fork this
+-- actor for this player (fork.ts forkLandsBlow: no per-character copy to make, e.g. their own quest
+-- brought it in, an `enabled` fact), so the blow belongs on the actor the peer holds: the victim's
+-- companion.lua is told (mpForkLand) and replays the blows it held back, natively, and lets the
+-- player's next blows through. Any other answer (forked, or capped: the player is told and the
+-- shared original stays untouched) drops the token. No answer (a lost connection) lands nothing.
+local forkTokens, forkTokenN, forkTokenCount = {}, 0, 0
 -- OT3-553: `allyOf` = the victim this actor sides with: it joins that fork (never starts one).
-function combat.requestFork(actor, playerId, hp, allyOf)
+-- OT3-808: `attacker` (a withheld melee blow's avatar body) asks for an answer (the token).
+function combat.requestFork(actor, playerId, hp, allyOf, attacker)
     if not mp.isSystem() or not (actor and playerId) then return false end
     local okv, valid = pcall(function() return actor:isValid() end)
     if not (okv and valid) then return false end
@@ -652,9 +661,30 @@ function combat.requestFork(actor, playerId, hp, allyOf)
     forkSent[k] = now
     local cellKey = deps and deps.cellKeyOfObj(actor)
     if not cellKey or not deps.isHolderOf(cellKey) then return false end
+    local token = nil
+    if attacker ~= nil and allyOf == nil then
+        if forkTokenCount > 256 then forkTokens, forkTokenCount = {}, 0 end
+        forkTokenN, forkTokenCount = forkTokenN + 1, forkTokenCount + 1
+        token = forkTokenN
+        forkTokens[token] = { actor = actor, attacker = attacker }
+    end
     mp.sendEvent('ActorForkRequest', { cellKey = cellKey, epoch = deps.epochOf and deps.epochOf(cellKey) or 0,
-        ref = actor, recordId = actor.recordId, playerId = playerId, hp = hp, allyOf = allyOf })
+        ref = actor, recordId = actor.recordId, playerId = playerId, hp = hp, allyOf = allyOf, token = token })
     return true
+end
+
+-- OT3-808: the server's answer to a withheld blow's fork request (see requestFork).
+combat.handlers.MP_ActorForkResult = function(data)
+    if not mp.isSystem() or type(data) ~= 'table' then return end
+    local t = forkTokens[tonumber(data.token) or -1]
+    if not t then return end
+    forkTokens[tonumber(data.token)] = nil
+    forkTokenCount = math.max(0, forkTokenCount - 1)
+    if data.land ~= true then return end
+    local okv, valid = pcall(function() return t.actor:isValid() end)
+    if not (okv and valid) then return end
+    print(string.format('[mp] fork refused for %s: the held blow lands (%s)', tostring(t.actor.recordId), tostring(data.why)))
+    pcall(function() t.actor:sendEvent('mpForkLand', { attacker = t.attacker }) end)
 end
 
 -- OT3-553: THE VICTIM'S FRIENDS COME TO ITS AID. Vanilla actorAttacked pulls every actor siding
@@ -728,7 +758,7 @@ function combat.onForkHit(data)
         if data.successful and type(data.damage) == 'number' and data.damage > 0 then c = c - data.damage end
         hp = { c = math.max(1, math.floor(c + 0.5)), b = math.max(1, math.floor(h.base + 0.5)) }
     end)
-    if combat.requestFork(data.actor, pid, hp) then combat.askSiders(data.actor, pid, data.leaders) end -- OT3-553
+    if combat.requestFork(data.actor, pid, hp, nil, data.attacker) then combat.askSiders(data.actor, pid, data.leaders) end -- OT3-553, OT3-808
 end
 
 -- OT3-550: does this cast carry a harmful effect that would land (the record decides, as the

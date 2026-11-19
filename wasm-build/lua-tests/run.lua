@@ -9547,6 +9547,37 @@ do
     and cp:find('fr.actorInfo(self.object, types)', 1, true) ~= nil)
   local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   check('global.lua routes mpForkHit to combat.onForkHit', gl:find('combat.onForkHit(data)', 1, true) ~= nil)
+  -- OT3-808: a refused fork lands the withheld blow (the server answers the request's token).
+  do
+    local landed = {}
+    local wolf = { id = 'wf', recordId = 'BM_werewolf_skaal1A3', contentFile = 'bloodmoon.esm', isValid = function() return true end,
+      sendEvent = function(_, name, data) landed[#landed + 1] = { name = name, data = data } end }
+    local nf = #forks()
+    combat.onForkHit({ actor = wolf, attacker = avatar, damage = 12, successful = true })
+    local req = forks()[nf + 1]
+    check('OT3-808: a withheld melee blow\'s fork request carries a token', req ~= nil and type(req.token) == 'number', req and tostring(req.token))
+    combat.handlers.MP_ActorForkResult({ token = req and req.token, land = false, why = 'forked' })
+    check('OT3-808: a granted fork lands nothing on the original', #landed == 0)
+    combat.handlers.MP_ActorForkResult({ token = req and req.token, land = true, why = 'not_forkable' })
+    check('OT3-808: ...and the token is spent (a late duplicate answer does nothing)', #landed == 0)
+    local wolf2 = { id = 'wf2', recordId = 'BM_werewolf_skaal1B3', contentFile = 'bloodmoon.esm', isValid = function() return true end,
+      sendEvent = wolf.sendEvent }
+    combat.onForkHit({ actor = wolf2, attacker = avatar, damage = 12, successful = true })
+    local req2 = forks()[nf + 2]
+    combat.handlers.MP_ActorForkResult({ token = 99999, land = true })
+    check('OT3-808: an unknown token lands nothing', #landed == 0)
+    combat.handlers.MP_ActorForkResult({ token = req2 and req2.token, land = true, why = 'not_forkable' })
+    check('OT3-808: a refused fork tells the victim to land the held blow (mpForkLand, the attacker named)',
+      #landed == 1 and landed[1].name == 'mpForkLand' and landed[1].data.attacker == avatar)
+    local nb = #forks()
+    combat.requestFork({ id = 'sd', recordId = 'guar', isValid = function() return true end }, 3, nil, wolf2)
+    check('OT3-808: a sider\'s request asks no answer (no token)', #forks() == nb + 1 and forks()[nb + 1].token == nil)
+    check('OT3-808: companion.lua holds the withheld blow, replays it through Hit on mpForkLand, and lets the attacker through',
+      cp:find('holdBlow(aid, attack, nowR)', 1, true) ~= nil and cp:find('mpForkLand = function(data)', 1, true) ~= nil
+      and cp:find("self.object:sendEvent('Hit', h.attack)", 1, true) ~= nil
+      and cp:find("if verdict == 'fork' and landFor[aid] and landFor[aid] > nowR then", 1, true) ~= nil
+      and cp:find("if verdict == 'fork' and landFor[aid]", 1, true) < cp:find("if verdict == 'spare' then", 1, true))
+  end
   local cb = io.open('./openmw/files/data/scripts/mp/combat.lua'):read('*a')
   check('MP_CombatSpellHit asks forkGate after the licence check, for a harmful cast only (OT3-550)',
     cb:find('if combat.castHarms(data) and combat.forkGate(victim, data.attackerId) then', 1, true) ~= nil)

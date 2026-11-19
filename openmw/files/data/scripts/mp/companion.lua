@@ -75,6 +75,26 @@ end
 -- OT3-551: does this actor follow or escort `actor` (an avatar on the peer)? Further down the
 -- stack counts too (a follower that is momentarily fighting is still a companion).
 local friendlyHits = {} -- attacker object id -> its blows on us while we follow it
+-- OT3-808: blows withheld for a fork the server then refused land after all. heldBlows keeps the
+-- withheld attacks per attacker (a few, a few seconds); the server's refusal (combat.lua
+-- MP_ActorForkResult -> mpForkLand) replays them through the engine's own Hit pipeline and opens
+-- landFor: that attacker's blows land natively for FORK_LAND_S instead of asking again.
+local heldBlows, landFor = {}, {}
+local HELD_BLOW_S, HELD_BLOW_MAX, FORK_LAND_S = 10, 4, 60
+local function holdBlow(aid, attack, now)
+    local list = {}
+    for _, h in ipairs(heldBlows[aid] or {}) do if now - h.at <= HELD_BLOW_S then list[#list + 1] = h end end
+    if #list < HELD_BLOW_MAX then
+        local copy = {}
+        for k, v in pairs(attack) do copy[k] = v end
+        if type(attack.damage) == 'table' then
+            copy.damage = {}
+            for k, v in pairs(attack.damage) do copy.damage[k] = v end
+        end
+        list[#list + 1] = { at = now, attack = copy }
+    end
+    heldBlows[aid] = list
+end
 local function followsActor(actor)
     local okA, aid = pcall(function() return actor and actor.id end)
     if not (okA and aid) then return false end
@@ -280,11 +300,16 @@ return guard.script({
                             info.follower, info.friendlyHits = true, friendlyHits[aid]
                         end
                         local verdict = fr.decide(info)
+                        local nowR = core.getRealTime()
+                        if verdict == 'fork' and landFor[aid] and landFor[aid] > nowR then
+                            verdict = nil -- OT3-808: the server refused this fork: the blow lands here
+                        end
                         if verdict == 'spare' then
                             print(string.format('[mp] story actor %s spared a hit from %s', rid, tostring(who)))
                             return false
                         elseif verdict == 'fork' then
                             print(string.format('[mp] %s: blow from %s withheld, fight forks', rid, tostring(who)))
+                            holdBlow(aid, attack, nowR) -- OT3-808: replayed if the fork is refused
                             core.sendGlobalEvent('mpForkHit', { actor = self.object, attacker = attack.attacker,
                                 damage = d.health, successful = attack.successful == true, leaders = npcLeaders(avatars) })
                             return false
@@ -421,6 +446,21 @@ return guard.script({
             if not isPeer or type(data) ~= 'table' or not data.victim then return end
             if followsActor(data.victim) then
                 core.sendGlobalEvent('mpForkSiderYes', { actor = self.object, victim = data.victim, playerId = data.playerId })
+            end
+        end,
+        -- OT3-808: the server refused the fork our withheld blows asked for (combat.lua
+        -- MP_ActorForkResult): replay them through the engine's Hit pipeline (the onHit handler
+        -- above now lets them through) and let this attacker's next blows land for FORK_LAND_S.
+        mpForkLand = function(data)
+            if not isPeer or type(data) ~= 'table' or not data.attacker then return end
+            local okA, aid = pcall(function() return data.attacker.id end)
+            if not (okA and aid) then return end
+            local now = core.getRealTime()
+            landFor[aid] = now + FORK_LAND_S
+            local held = heldBlows[aid] or {}
+            heldBlows[aid] = nil
+            for _, h in ipairs(held) do
+                if now - h.at <= HELD_BLOW_S then pcall(function() self.object:sendEvent('Hit', h.attack) end) end
             end
         end,
         MP_DialogueHold = function(data)

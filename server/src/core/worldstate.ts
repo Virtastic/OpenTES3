@@ -32,7 +32,7 @@ import { peerPhaseView, BASE_PHASE, type PhaseOverlay } from '../phase/peertags'
 import { PhaseStreamState } from '../phase/stream';
 import { Ghosts, ghostBatch, isGhostNetRef, LOOT_LINGER_MS, type EngageKind } from '../phase/ghosts';
 import { VariantRegistry, type BlowOpts, type ForeignOpts, withPeerVariants, variantTagSets, variantPhaseOf, withoutVariantField, VARIANT_FIELD, type VariantDeath, type VariantStats } from '../phase/variants';
-import type { ForkRequest } from '../phase/fork';
+import { forkLandsBlow, type ForkOutcome, type ForkRequest } from '../phase/fork';
 import { applyViewerFacts, factDelta, factGoverns, phaseKeyOf, canonical, type CellFacts, type Fact } from '../phase/facts';
 import { crossCell, type ArrivalRow } from '../phase/relocate';
 import { causerOf, countedCauserOf } from './causer';
@@ -2014,8 +2014,9 @@ export class WorldState {
   }
 
   /** OT3-269: the peer withheld a player's blow on an original and asks for the fork
-   *  (phase/fork.ts). Only the cell's holding peer may ask; everything else is dropped. */
-  onForkRequest?: (req: ForkRequest) => void;
+   *  (phase/fork.ts). Only the cell's holding peer may ask; everything else is dropped.
+   *  OT3-808: the outcome answers a withheld blow's `token` (ActorForkResult). */
+  onForkRequest?: (req: ForkRequest) => ForkOutcome | void;
   private forkRequest(player: Player, value: LValue | undefined): void {
     const body = value instanceof Map ? value : undefined;
     const cellKey = body ? str(body.get('cellKey'), MAX_CELL_KEY) : undefined;
@@ -2035,8 +2036,17 @@ export class WorldState {
     const rawAlly = body.get('allyOf');
     const ally = rawAlly === undefined ? undefined : parseObjRef(new Map<LValue, LValue>([['ref', rawAlly]]));
     if (ally === null) { this.invalid(player, 'ActorForkRequest'); return; }
-    this.onForkRequest?.({ cellKey, refKey: ref.key, playerId, ...(ally ? { allyOf: ally.key } : { blow: true }), ...(recordId ? { recordId } : {}),
+    const outcome = this.onForkRequest?.({ cellKey, refKey: ref.key, playerId, ...(ally ? { allyOf: ally.key } : { blow: true }), ...(recordId ? { recordId } : {}),
       ...(c !== undefined && b !== undefined && b > 0 ? { hp: { c: Math.max(1, Math.min(c, b)), b } } : {}) });
+    // OT3-808: the peer held the blow back for this fork; answer it, so a refusal that leaves
+    // nothing to fork lands the blow on the peer's actor (combat.lua MP_ActorForkResult) instead
+    // of losing it. Any other outcome only frees the peer's token.
+    const token = finite(body.get('token'));
+    if (token !== undefined && !ally) {
+      const land = outcome !== undefined && forkLandsBlow(outcome);
+      if (land) log('info', 'phase.fork_refused_blow_lands', { cellKey, refKey: ref.key, playerId, why: outcome });
+      player.peer.sendEvent('ActorForkResult', { token, land, why: outcome ?? 'none' });
+    }
   }
 
   private invalid(player: Player, name: string): void {

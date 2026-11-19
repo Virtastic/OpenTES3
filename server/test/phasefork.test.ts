@@ -10,8 +10,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join as pathJoin } from 'node:path';
-import { overlayOf, peerKeyOf, phaseKeyOf, factDelta, applyViewerFacts, validFact, type CellFacts, type Fact } from '../src/phase/facts';
-import { PhaseForks, defaultForkSharers, FORK_REFUSED_TEXT, FORK_ENDED_TEXT, FORK_ENDED_WOUNDED_TEXT, FORK_FELL_TEXT, WOUND_KEEP_MS, type ForkDeps, type ForkPlayer } from '../src/phase/fork';
+import { overlayOf, peerKeyOf, phaseKeyOf, factDelta, applyViewerFacts, validFact, setFact, type CellFacts, type Fact } from '../src/phase/facts';
+import { PhaseForks, defaultForkSharers, forkLandsBlow, FORK_REFUSED_TEXT, FORK_ENDED_TEXT, FORK_ENDED_WOUNDED_TEXT, FORK_FELL_TEXT, WOUND_KEEP_MS, type ForkDeps, type ForkPlayer } from '../src/phase/fork';
 import { PhaseBudget } from '../src/phase/budget';
 import { BASE_PHASE } from '../src/phase/peertags';
 import { startServer } from '../src/server';
@@ -627,6 +627,44 @@ test('OT3-553 wired: the victim\'s follower joins B\'s fork (its copy fights B, 
   peer.sendEvent('ActorForkRequest', { cellKey: CELL, epoch, ref: R(53), recordId: 'rat', playerId: b.id, allyOf: 'c:50:1' });
   await settle();
   assert.equal(server.forks.all()[0]!.actors.has('c:53:1'), false);
+});
+
+// OT3-808: a refused fork must not eat the withheld blow. Only a refusal that leaves nothing to fork
+// (not_forkable: their own quest's `enabled` X, s723's werewolf) lands it on the peer's actor.
+test('OT3-808 pure: only a not_forkable answer lands the withheld blow', () => {
+  assert.equal(forkLandsBlow('not_forkable'), true);
+  for (const o of ['forked', 'already', 'capped', 'unlicensed', 'no_player', 'refused'] as const) assert.equal(forkLandsBlow(o), false, o);
+});
+
+test('OT3-808 wired: the peer\'s withheld blow gets an answer; a fork refused as not_forkable tells it to land the blow', async (t) => {
+  const { server, peer, epoch, join, license } = await world(t);
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  await license(b);
+  const ask = (playerId: number, token?: number, extra: Body = {}) => peer.sendEvent('ActorForkRequest',
+    { cellKey: CELL, epoch, ref: R(50), recordId: 'Fargoth', playerId, hp: { c: 70, b: 100 }, ...(token !== undefined ? { token } : {}), ...extra });
+  const answers = () => evs(peer, 'ActorForkResult');
+  // A's quest brought a (non-story) rat in: nothing to fork, so the blow lands on the peer's actor.
+  assert.ok(setFact(server.playerStore, a.charId, CELL, 'c:53:1', { t: 'enabled' }));
+  peer.inbox.events.length = 0;
+  ask(a.id, 7, { ref: R(53), recordId: 'rat' });
+  await peer.waitUntil(() => answers().length === 1, 'the answer');
+  assert.equal(answers()[0]!['token'], 7);
+  assert.equal(answers()[0]!['land'], true, `refused (not_forkable): the held blow lands (${String(answers()[0]!['why'])})`);
+  assert.equal(server.forks.size, 0);
+  // B's licensed blow forks: the variant replays it, the peer only frees its token.
+  peer.inbox.events.length = 0;
+  ask(b.id, 8);
+  await peer.waitUntil(() => answers().length === 1, 'the answer');
+  assert.equal(answers()[0]!['token'], 8);
+  assert.equal(answers()[0]!['land'], false, 'forked: nothing lands on the original');
+  assert.equal(server.forks.size, 1);
+  // No token (a spell's request, an older peer) and a sider get no answer.
+  peer.inbox.events.length = 0;
+  ask(a.id);
+  ask(b.id, 9, { allyOf: R(51) });
+  await settle();
+  assert.equal(answers().length, 0);
 });
 
 test('OT3-563 wired: a companion forked by its leader stops following it (claim dropped, holder told); another\'s companion is not touched', async (t) => {

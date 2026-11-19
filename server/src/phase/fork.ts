@@ -143,6 +143,16 @@ export interface Fork {
 
 export type ForkOutcome = 'forked' | 'already' | 'capped' | 'unlicensed' | 'not_forkable' | 'no_player' | 'refused';
 
+/** OT3-808: does a player's withheld blow land on the peer's actor after this answer? Only when
+ *  there is nothing to fork for them (`not_forkable`: their own quest brought the actor in, an
+ *  `enabled` fact, or not a content ref): no shared original to protect, so withholding would just
+ *  eat the blow. Never on a grant (the variant replays it), `capped` (the shared original stays
+ *  untouched and the player is told, see THE BUDGET), `unlicensed` (the OT3-164 story veto), or
+ *  `refused` (a stale hit on an actor not in their world, an escort, a failed write). */
+export function forkLandsBlow(outcome: ForkOutcome): boolean {
+  return outcome === 'not_forkable';
+}
+
 export interface ForkDeps {
   player(id: number): ForkPlayer | undefined;
   /** Online humans (the stale-fact sweep reads their facts). */
