@@ -17,7 +17,11 @@
 //   2. Both are placed outside in -22,17 by the walls: A's engine fires cariusgoneScript (A's
 //      journal BM_Smugglers 100); B's journal does not move.
 //   3. THE FORT IS TWO FORTS (server facts, s462's reading): every intact-wall ref is disabled for
-//      A and not for B; every ruin/rubble ref is disabled for B and not for A.
+//      A and not for B; every ruin/rubble ref is hidden for B and not for A. Since OT3-794 the
+//      peer's fortEnableScript Disable is the ruins' BASE row (world.base_self_disable), so B
+//      holds no fact on them and A holds `enabled`. Hidden for B is therefore B's own `disabled`
+//      fact, or no fact of B's over a base that is off. capture.ts nextFact writes an `enabled`
+//      fact only over a disabled base, so A's `enabled` proves the base is off (OT3-821).
 //   4. Back in the General Quarters A sees Saenus Lusius standing, B sees him disabled (his
 //      enable is A's fact). A asks him "find the captain" and "nord village" by real clicks:
 //      BM_CariusGone 10, then 25 and one misc_skull_skaal. B: no journal, no skull.
@@ -92,14 +96,20 @@ export default async function run(ctx) {
   ctx.log('ok: A came back to an attacked fort (BM_Smugglers 100); B did not');
 
   // --- 3. two forts.
-  let fa, fb;
+  let fa, fb, faOn, fbOn;
+  // OT3-821: B's view of a ruin is B's `disabled` fact, or no fact of B's over a base that is off,
+  // shown by A's `enabled` fact (written only over a disabled base: capture.ts nextFact).
+  const hiddenForB = (k) => fb.has(k) || (!fbOn.has(k) && faOn.has(k));
   for (const until = Date.now() + 90_000; Date.now() < until; await ctx.sleep(2_000)) {
     [fa, fb] = [await factSet(ctx, token, 'fm-a', FORT, 'disabled'), await factSet(ctx, token, 'fm-b', FORT, 'disabled')];
-    if (intact.every((k) => fa.has(k)) && ruins.every((k) => fb.has(k))) break;
+    [faOn, fbOn] = [await factSet(ctx, token, 'fm-a', FORT, 'enabled'), await factSet(ctx, token, 'fm-b', FORT, 'enabled')];
+    if (intact.every((k) => fa.has(k)) && ruins.every(hiddenForB)) break;
   }
   const missA = intact.filter((k) => !fa.has(k)), leakB = intact.filter((k) => fb.has(k));
-  const missB = ruins.filter((k) => !fb.has(k)), leakA = ruins.filter((k) => fa.has(k));
-  ctx.log(`fort facts: A disabled ${fa.size}, B disabled ${fb.size}; intact ${intact.length}, ruins ${ruins.length}`);
+  const missB = ruins.filter((k) => !hiddenForB(k)), leakA = ruins.filter((k) => fa.has(k));
+  const onB = ruins.filter((k) => fbOn.has(k));
+  ctx.log(`fort facts: A disabled ${fa.size} enabled ${faOn.size}, B disabled ${fb.size} enabled ${fbOn.size}; intact ${intact.length}, ruins ${ruins.length}`);
+  assert.deepEqual(onB, [], `A's ruined fort reached B: ruin refs enabled for B ${JSON.stringify(onB.slice(0, 8))}`);
   assert.deepEqual(missA, [], `intact-wall refs still standing for A (BM_Smugglers >= 93): ${JSON.stringify(missA.slice(0, 8))}`);
   assert.deepEqual(leakB, [], `A's ruined fort reached B: intact walls disabled for B ${JSON.stringify(leakB.slice(0, 8))}`);
   assert.deepEqual(missB, [], `ruin refs shown to B (no quest): ${JSON.stringify(missB.slice(0, 8))}`);
@@ -129,12 +139,17 @@ export default async function run(ctx) {
   await playBeat(ctx, b, 200);
   await goInto(ctx, b, FORT_VIA, QUARTERS, { ...SAENUS_AT, x: SAENUS_AT.x + 200 });
   await askSaenus(ctx, b, Math.PI);
-  let fb2 = new Set();
+  let fb2 = new Set(), fb2On = new Set();
+  // OT3-821: a ruin is shown for B when B holds no `disabled` fact and, over a base that is off
+  // (A's `enabled`), B holds `enabled` too.
+  const shownForB = (k) => !fb2.has(k) && (fb2On.has(k) || !faOn.has(k));
   for (const until = Date.now() + 60_000; Date.now() < until; await ctx.sleep(2_000)) {
     fb2 = await factSet(ctx, token, 'fm-b', FORT, 'disabled');
-    if (intact.every((k) => fb2.has(k)) && !ruins.some((k) => fb2.has(k))) break;
+    fb2On = await factSet(ctx, token, 'fm-b', FORT, 'enabled');
+    if (intact.every((k) => fb2.has(k)) && ruins.every(shownForB)) break;
   }
-  assert.ok(intact.every((k) => fb2.has(k)) && !ruins.some((k) => fb2.has(k)), "B's fort did not turn into the ruined one after B's return");
+  assert.ok(intact.every((k) => fb2.has(k)) && ruins.every(shownForB),
+    `B's fort did not turn into the ruined one after B's return (ruins still hidden for B: ${JSON.stringify(ruins.filter((k) => !shownForB(k)).slice(0, 8))})`);
   assert.equal(await stageOf(a, GONE), 25, "B's beat moved A's journal");
   noLuaErrors(a, b);
   ctx.log(`PASS: the attack on Fort Frostmoth was ${acct(ctx, 'fm-a')}'s ruined fort and Saenus alone, then the same for B`);
