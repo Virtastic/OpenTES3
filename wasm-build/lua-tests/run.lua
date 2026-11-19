@@ -405,6 +405,96 @@ do
   check('...once: an unchanged pack is silent again', #decls() == d0 + 4, #decls() .. ' declarations')
 end
 
+-- OT3-834 (s428 on 0eac52f8): a potion handed over and drunk between two acquisition passes
+-- (0.25 s) left the pack as the last pass saw it: no credit, no declaration. Its effect reached
+-- the server with no source (active_spell_unknown: consumed, never saved) and the relog lost it.
+-- A new effect instance from a used-up item record the baseline does not hold is now credited
+-- before its add, then declared at once; a held potion, a spell, a restored effect, the gate's
+-- first pass and a body rebuild's re-adds are not.
+print('identity.lua — a potion gained and drunk inside one pass is credited before its effect goes out (OT3-834)')
+do
+  fresh()
+  env = stubs.install({})
+  local T = package.loaded['openmw.types']
+  T.Potion.record = function(id) if type(id) == 'string' and id:match('^p_') then return { id = id } end end
+  local id834 = require('scripts.mp.identity')
+  local BRANDY, HELD = 'p_vintagecomberrybrandy1', 'p_restore_health_s'
+  local GOLD = { recordId = 'gold_001', count = 30 }
+  local function evs(name, rec)
+    local out = {}
+    for i, c in ipairs(env.calls.events) do
+      if c.name == name and (rec == nil or c.body.id == rec) then out[#out + 1] = { at = i, body = c.body } end
+    end
+    return out
+  end
+  local function addsOf(rec)
+    local out = {}
+    for i, c in ipairs(env.calls.events) do
+      if c.name == 'mpActiveSpellsOut' then
+        for _, a in ipairs(c.body.add or {}) do if a.id == rec then out[#out + 1] = { at = i } end end
+      end
+    end
+    return out
+  end
+  local function inst(key, rec)
+    return { id = rec, activeSpellId = key, temporary = true, effects = { { index = 0, magnitudeThisFrame = 30, minMagnitude = 30 } } }
+  end
+  local restoredAdds = {}
+  local active = setmetatable({}, { __index = { add = function(_, o) restoredAdds[#restoredAdds + 1] = o end, remove = function() end } })
+  env.setActive(active)
+  env.setInventory({ GOLD, { recordId = HELD, count = 2, kind = 'Potion' } })
+  -- The join restore: the record carries a running brandy-like effect. applyPhase2 opens the
+  -- gate; the restore re-adds it the update after (OT3-613), and its instance lands later still.
+  id834.applyRecord({ stats = { level = 1 }, actives = { { id = 'p_restored_late', effects = { 0 }, mags = { 10 }, elapsed = 5 } } })
+  env.advance(1.0); id834.equipRetryTick(env.now())
+  env.advance(0.016); id834.equipRetryTick(env.now())
+  check('(setup) the restore re-added the saved effect', #restoredAdds == 1, #restoredAdds .. ' added')
+  active[#active + 1] = inst(1, 'p_old_restored') -- on the body before the gate's first active pass
+  id834.markBaselineReady()
+  id834.tick(400.0) -- seeds the acquire baseline and the active set
+  check('the gate\'s first pass credits nothing (what was on the body before is not a use now)',
+    #evs('mpItemAcquiredOut') == 0, #evs('mpItemAcquiredOut') .. ' credits')
+  -- The gained-and-drunk brandy: the pack never showed it; its effect appears.
+  active[#active + 1] = inst(2, BRANDY)
+  id834.tick(400.3)
+  local cr, ad = evs('mpItemAcquiredOut', BRANDY), addsOf(BRANDY)
+  check('a potion used before any pass saw it is credited once', #cr == 1 and cr[1].body.n == 1, #cr .. ' credits')
+  check('...before its effect goes out', #ad == 1 and cr[1] and cr[1].at < ad[1].at,
+    tostring(cr[1] and cr[1].at) .. ' vs ' .. tostring(ad[1] and ad[1].at))
+  local d0 = #evs('mpInventoryOut')
+  id834.tick(400.4)
+  local ds = evs('mpInventoryOut')
+  local holds = false
+  for _, e in ipairs(ds[#ds] and ds[#ds].body.items or {}) do if e.id == BRANDY then holds = true end end
+  check('...and declared at once without it (the credit is answered: no bottle at logout)',
+    #ds == d0 + 1 and not holds and ds[#ds].at > cr[1].at, (#ds - d0) .. ' declarations')
+  id834.tick(400.6)
+  id834.tick(401.0)
+  check('...once', #evs('mpItemAcquiredOut', BRANDY) == 1, #evs('mpItemAcquiredOut', BRANDY) .. ' credits')
+
+  -- A potion the pack held, drunk: the baseline holds it, no credit (OT3-669 declares it).
+  env.setInventory({ GOLD, { recordId = HELD, count = 1, kind = 'Potion' } })
+  active[#active + 1] = inst(3, HELD)
+  id834.tick(401.3)
+  check('a held potion drunk is not credited', #evs('mpItemAcquiredOut', HELD) == 0, #evs('mpItemAcquiredOut', HELD) .. ' credits')
+  -- A spell cast (not an item record): never credited.
+  active[#active + 1] = inst(4, 'shield')
+  id834.tick(401.6)
+  check('a spell\'s effect is not credited', #evs('mpItemAcquiredOut', 'shield') == 0)
+  -- The restore's instance lands after the gate's first pass (and the OT3-820 re-add makes a new
+  -- one): a new instance of a restored id, not a use.
+  active[#active + 1] = inst(5, 'p_restored_late')
+  id834.tick(401.9)
+  check('a restored effect is not credited as a use', #evs('mpItemAcquiredOut', 'p_restored_late') == 0,
+    #evs('mpItemAcquiredOut', 'p_restored_late') .. ' credits')
+  -- A body rebuild (resyncActive) re-sends every running effect: re-adds, not new uses.
+  local c0 = #evs('mpItemAcquiredOut')
+  id834.resyncActive()
+  id834.tick(402.2)
+  check('a body rebuild re-adds every effect', #addsOf(BRANDY) == 2, #addsOf(BRANDY) .. ' brandy adds')
+  check('...and credits nothing', #evs('mpItemAcquiredOut') == c0, (#evs('mpItemAcquiredOut') - c0) .. ' credits')
+end
+
 -- OT3-726 (s461: 10 iron longswords stored, 8 held after 1000 trades): an item-state restore
 -- (reconcile.applyItemStates) splits a stack; split() lowers the count at once and the piece's
 -- moveInto lands after the acquisition pass (onFrame runs before the delayed actions). The

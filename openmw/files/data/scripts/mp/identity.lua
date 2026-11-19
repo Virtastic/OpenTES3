@@ -84,6 +84,29 @@ local function isUsedKind(item)
     end
     return false
 end
+-- OT3-834: A USE NO PASS EVER SAW. The acquisition pass runs every 0.25 s; an item that arrives
+-- and is used up between two passes (a potion handed over and drunk at once) leaves the pack as
+-- the last pass saw it: no credit, no declaration, nothing. Its effect then reached the server
+-- with no source (#359 active_spell_unknown: consumed, never forwarded, never saved), so the
+-- relog dropped it (s428 on 0eac52f8). A NEW effect instance from a used-up item record that the
+-- acquisition baseline does not hold is credited (one, like the pass would have) just before the
+-- add goes out, and declared at once (OT3-666), so the server sees it come and go.
+-- activeSeen: instance keys the active pass has seen (survives resyncActive, so a body rebuild's
+-- re-adds are not new); activeSeeded: the first pass after the gate only seeds it (what was on
+-- the body before the gate, a restore included, is not a use now); restoredIds: record ids the
+-- join restore put back (the OT3-820 re-add makes a new instance of one).
+local activeSeen, activeSeeded, restoredIds = {}, false, {}
+local USED_RECORD_TYPES = { 'Potion', 'Ingredient', 'Book' }
+local function isUsedUpRecord(id)
+    for _, k in ipairs(USED_RECORD_TYPES) do
+        local T = types[k]
+        if T and T.record then
+            local ok, rec = pcall(T.record, id)
+            if ok and rec ~= nil then return true end
+        end
+    end
+    return false
+end
 local wasDead = false
 local deathSentAt = nil -- the last PlayerDeath sent (resent while still dead)
 -- OT3-707: this client's death count, sent with every PlayerDeath (the edge and its 5 s resends
@@ -742,6 +765,7 @@ local function restoreActives(list, now)
             if okAdd then
                 n = n + 1
                 entries[#entries + 1] = { a = a, magnitudes = magnitudes }
+                restoredIds[a.id] = true -- OT3-834
             end
         end
     end
@@ -1350,6 +1374,22 @@ function identity.tick(now)
                 for key, sp in pairs(last.active or {}) do
                     if not active[key] then remove[#remove + 1] = { key = key, id = sp.id } end
                 end
+                -- OT3-834: credit a use no acquisition pass saw, BEFORE the add (same tick, same
+                -- order through global: the server's source check then finds the credit).
+                if activeSeeded and last.acquired ~= nil then
+                    for key, sp in pairs(active) do
+                        local id = sp.id
+                        if not activeSeen[key] and type(id) == 'string' and not restoredIds[id]
+                            and (last.acquired[id] or 0) == 0 and not creditedUndeclared[id] and isUsedUpRecord(id) then
+                            core.sendGlobalEvent('mpItemAcquiredOut', { id = id, n = 1 })
+                            creditedUndeclared[id], declareNow = true, true
+                            print('[mp] active: ' .. id .. ' used before any acquisition pass saw it; credited and declared')
+                        end
+                    end
+                end
+                local seen = {}
+                for key in pairs(active) do seen[key] = true end
+                activeSeen, activeSeeded = seen, true
                 if #add > 0 or #remove > 0 then
                     -- Through global for the record registry (toNet), like the spellbook.
                     core.sendGlobalEvent('mpActiveSpellsOut', { add = add, remove = remove })
@@ -1422,6 +1462,7 @@ function identity.reset()
     last.acquired = nil
     creditedUndeclared, declareNow = {}, false -- OT3-666
     usedNow, usedAt = false, nil -- OT3-669 (usedKind is content, kept)
+    activeSeen, activeSeeded, restoredIds = {}, false, {} -- OT3-834
     nextAt = { appearance = 0, equipment = 0, dynamic = 0, progression = 0, inventory = 0, acquire = 0, active = 0, activesSave = 0 }
     wasDead = false
     restoring = false
