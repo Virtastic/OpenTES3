@@ -2041,6 +2041,12 @@ namespace MWMP
                         MWBase::Environment::get().getMechanicsManager()->resurrect(target);
                         if (fresh && wasDead)
                             resetToRecord(target);
+                        // OT3-831: the death it stands up from is over. CreatureStats::resurrect
+                        // keeps the died flag, so a script that had not read OnDeath yet (held on
+                        // a fight bystander's client, OT3-718) read it after the revive and ran
+                        // the old kill's OnDeath on this engine (Karstaag's reset gave B 82).
+                        if (wasDead)
+                            target.getClass().getCreatureStats(target).clearHasDied();
                         return;
                     }
                     MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();

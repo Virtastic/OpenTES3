@@ -13860,7 +13860,41 @@ do
       check('...a content actor not loaded yet is blocked by its id; an unknown runtime actor is skipped',
         ok3 and ok4 and #blocks == 3 and blocks[3].o == unloaded and blocks[3].on == true)
       check('...and a client never reports a fight', reported == 0)
+      -- OT3-831: a block lifted on a DEAD actor (the fight is over: its reset) mutes OnDeath on it,
+      -- so the held script's first run does not read the watched kill; a never-blocked or living
+      -- actor is not muted.
+      local muted = {}
+      envF.mp.muteOnDeath = function(o, on) muted[#muted + 1] = { o = o, on = on } end
+      local giant = { id = '0x2001', recordId = 'bm_frost_giant', contentFile = 'bloodmoon.esm',
+        cell = { isExterior = false, name = "Solstheim, Mortrag Glacier: Huntsman's Hall" }, isValid = function() return true end }
+      local other = { id = '0x2002', recordId = 'bm_hircine', contentFile = 'bloodmoon.esm',
+        cell = giant.cell, isValid = function() return true end }
+      local deadIds = { ['0x2001'] = true, ['0x2002'] = true }
+      local prevDead = envF.types.Actor.isDead
+      envF.types.Actor.isDead = function(o) return deadIds[o.id] == true end
+      local hall = "solstheim, mortrag glacier: huntsman's hall"
+      local m1 = pcall(actorsF.handlers.MP_ForcedGreeting, { ref = giant, cellKey = hall, mine = false })
+      local nBlocked = #muted
+      local m2 = pcall(actorsF.handlers.MP_ForcedGreeting, { ref = giant, cellKey = hall, mine = true })
+      local liftDead = #muted
+      local m3 = pcall(actorsF.handlers.MP_ForcedGreeting, { ref = giant, cellKey = hall, mine = true })
+      local m4 = pcall(actorsF.handlers.MP_ForcedGreeting, { ref = other, cellKey = hall, mine = true })
+      local nNever = #muted
+      deadIds['0x2001'] = nil
+      pcall(actorsF.handlers.MP_ForcedGreeting, { ref = giant, cellKey = hall, mine = false })
+      local m5 = pcall(actorsF.handlers.MP_ForcedGreeting, { ref = giant, cellKey = hall, mine = true })
+      envF.types.Actor.isDead = prevDead
+      check('OT3-831: a fight bystander\'s block lifted on a dead actor mutes its OnDeath',
+        m1 and m2 and nBlocked == 0 and liftDead == 1 and muted[1].o == giant and muted[1].on == true)
+      check('...once only; never on an actor this client never blocked, nor on a living one',
+        m3 and m4 and m5 and nNever == 1 and #muted == 1)
     end
+  end
+  do
+    local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+    local rs = lb:match('api%["resurrect"%](.-)"MPResurrect"') or ''
+    check('OT3-831: mp.resurrect clears the died flag of the actor it stands up',
+      rs:find('if (wasDead)\n                            target.getClass().getCreatureStats(target).clearHasDied();', 1, true) ~= nil)
   end
   do
     local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')

@@ -2166,11 +2166,30 @@ end
 -- a yield script (dandrasScript, karrodScript) saw someone else beat the actor, and the greeting
 -- would run that beat's results -- a journal stage -- on this character. A fighter unblocks.
 -- A content actor not loaded yet is blocked by its id (the cell state comes before the cell).
+-- OT3-831 (s726 on 6700e570): THE HELD SCRIPT'S DEATH IS NOT THIS CHARACTER'S. While blocked, the
+-- actor's local script does not run here (OT3-718), so the died flag its death set on this
+-- engine is never read. The fight ends when the server forgets the death (quests.ts fightOver,
+-- {mine:true} to every viewer, just before the revive): the script ran again on the still-dead
+-- body and read OnDeath == 1 for a kill this character only watched. B, beside A's kill of
+-- Karstaag, wrote BM_WildHunt 82 at his 2 h reset, Hircine's scene started (DisablePlayerControls)
+-- and the revived giant beat B to death. A block lifted on a dead actor now mutes OnDeath on it
+-- (the muted read drops the flag); a live death after this is a new one (MP_ActorDeath).
+local greetHeld = {} -- refKey -> true: blocked here ({mine:false}) and not lifted since
 actors.handlers.MP_ForcedGreeting = function(data)
     if mp.isSystem() or not mp.blockForcedGreeting then return end
     local obj = actorOf(data)
     if not obj and data.vphase == nil and data.net == nil and data.ref ~= nil then obj = data.ref end
-    if obj then pcall(mp.blockForcedGreeting, obj, data.mine ~= true) end
+    if not obj then return end
+    local okK, key = pcall(refKeyOf, obj)
+    if not okK then key = nil end
+    if data.mine ~= true then
+        if key then greetHeld[key] = true end
+    elseif key and greetHeld[key] then
+        greetHeld[key] = nil
+        local okD, dead = pcall(types.Actor.isDead, obj)
+        if okD and dead and mp.muteOnDeath then pcall(mp.muteOnDeath, obj, true) end
+    end
+    pcall(mp.blockForcedGreeting, obj, data.mine ~= true)
 end
 
 -- OT3-451: this character murdered that actor (server: quests.ts peerMurder). The murder

@@ -100,13 +100,22 @@ async function hircineScript(ctx, c) {
 async function face(ctx, c, ch, other) {
   const g0 = await countOf(c, ch.prize);
   if (giantDeadH !== undefined && !other) { // B's turn (OT3-822): never start Hircine's scene inside Karstaag's reset window
+    // OT3-831 (6700e570, both tries): the reset stands him up at giantDeadH + 2 h, before `due`, and
+    // he (Fight 90, blows of 80-125) beat the idle, unrefilled B (515) to death in 10 s. B is kept
+    // full through the whole wait and the wait ends the moment he stands for B.
     const due = giantDeadH + RESET_HOURS + 0.25;
-    for (const until = Date.now() + 10 * 60_000; Date.now() < until; await ctx.sleep(5_000)) {
-      const now = await gameHours(c);
-      if (!Number.isFinite(now) || now >= due) break;
-    }
-    const stands = await c.waitFor(standingExpr(GIANT), 60_000, 'x').then(() => true, () => false);
-    ctx.log(`  ${c.name}: game hour ${await gameHours(c)} (Karstaag died at ${giantDeadH}, reset after ${RESET_HOURS} h): he ${stands ? 'stands again' : 'is still down'} for ${c.name}`);
+    const stopFull = keepFull(ctx, c);
+    let stands = false;
+    try {
+      for (const until = Date.now() + 10 * 60_000; Date.now() < until; await ctx.sleep(2_000)) {
+        if (await c.eval(standingExpr(GIANT))) { stands = true; break; }
+        noDeath(ctx, c.name, 'waiting out Karstaag\'s reset');
+        const now = await gameHours(c);
+        if (!Number.isFinite(now) || now >= due) break;
+      }
+      if (!stands) stands = await c.waitFor(standingExpr(GIANT), 60_000, 'x').then(() => true, () => false);
+    } finally { await stopFull(); }
+    ctx.log(`  ${c.name}: game hour ${await gameHours(c)} (Karstaag died at ${giantDeadH}, reset after ${RESET_HOURS} h): he ${stands ? 'stands again' : 'is still down'} for ${c.name}; BM_WildHunt ${await stageOf(c, HUNT)}`);
     noDeath(ctx, c.name, 'waiting out Karstaag\'s reset');
   }
   if (await c.eval(standingExpr(GIANT))) { // B's turn: Karstaag stands again in B's world (a respawn or a per-character death)
@@ -116,7 +125,8 @@ async function face(ctx, c, ch, other) {
     noDeath(ctx, c.name, `fighting ${GIANT}`);
     assert.ok(k.n >= 0, `${c.name}: ${GIANT} never died from ${c.name}'s blows (${k.why ?? k.how})`);
   }
-  if (Number(await stageOf(c, HUNT) ?? 0) !== 82) await seamStage(ctx, c, HUNT, 82, 'the maze, Carius and Heart-Fang are not played');
+  // OT3-831: >= 82 already (B's own kill of Karstaag, or an engine without OT3-831 that replays A's) is not regressed.
+  if (Number(await stageOf(c, HUNT) ?? 0) < 82) await seamStage(ctx, c, HUNT, 82, 'the maze, Carius and Heart-Fang are not played');
   await snapTo(ctx, c, HIRCINE_AT, { cell: HALL, within: 300, what: "Hircine's place" });
   const box = await waitBox(ctx, c, { buttons: 3, ms: 120_000 });
   if (!box) noDeath(ctx, c.name, "waiting for Hircine's box"); // OT3-822: a death names itself, not a missing box
