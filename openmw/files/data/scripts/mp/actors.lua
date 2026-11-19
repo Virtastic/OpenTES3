@@ -2227,7 +2227,15 @@ end
 -- Resurrect). mp.resurrect(obj) is the engine's own revive; the puppet drops its dead latch.
 function actors.reviveLocal(obj)
     local key = refKeyOf(obj)
-    pcall(mp.resurrect, obj)
+    if puppetActors[key] then pcall(mp.resurrect, obj)
+    else
+        -- OT3-826 (s718 on 780a3d98): the holder's own actor is only ever stood up here when the
+        -- server forgot its death (flushRevives: a respawn, a reset unique, a phase copy's death),
+        -- so it comes back as the content copy: the record's Fight/Hello/Alarm/Flee and its
+        -- script's locals at 0 (luabindings.cpp resetToRecord). Without it the peer's one
+        -- Almalexia stood up for B's phase with Fight 100 and Sotha_Alma at -1 from A's fight.
+        pcall(mp.resurrect, obj, { fresh = true })
+    end
     sawDie[key] = nil -- OT3-616: alive again: its next death is a new one
     recordedDead[key] = nil
     pendingDeaths[key] = nil

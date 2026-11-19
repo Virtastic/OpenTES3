@@ -2880,7 +2880,7 @@ do
     and ac:find('pcall(mp.resurrect, obj)', 1, true) ~= nil
     and ws:find("'ActorDeath', 'ActorRevive'", 1, true) ~= nil
     and ws:find("if (name === 'ActorRevive') {", 1, true) ~= nil
-    and lb:find('api["resurrect"] = [luaManager = context.mLuaManager](sol::optional<sol::object> who)', 1, true) ~= nil)
+    and lb:find('api["resurrect"] = [luaManager = context.mLuaManager](\n                               sol::optional<sol::object> who, sol::optional<sol::table> opts)', 1, true) ~= nil)
   -- #296: visible NPC magic travels by instance.
   check('the holder diffs visible actives into ActorEffects and puppets add/remove them',
     ac:find("mp.sendEvent('ActorEffects', withAddr({ cellKey = cellKey, epoch = epoch, add = add, remove = remove }, obj))", 1, true) ~= nil
@@ -13696,7 +13696,11 @@ do
     -- holder says it lives.
     do
       local resurrected, revEvents = {}, {}
-      envD.mp.resurrect = function(o) resurrected[#resurrected + 1] = o; deadHere[o] = false end
+      local freshOf = {}
+      envD.mp.resurrect = function(o, opts)
+        resurrected[#resurrected + 1] = o; deadHere[o] = false
+        freshOf[o] = type(opts) == 'table' and opts.fresh == true
+      end
       envD.mp.muteOnDeath = function() end
       local function pbody(id)
         local b
@@ -13725,6 +13729,9 @@ do
       end
       check('OT3-828: a revived holder actor (not a puppet) drops its old Combat packages',
         evs(melar, 'RemoveAIPackages') == 1 and evs(melar, 'MP_Revive') == 0, tostring(evs(melar, 'RemoveAIPackages')))
+      -- OT3-826 (s718): and it stands up as the content copy (record AI settings, locals at 0).
+      check('OT3-826: a revived holder actor is resurrected fresh (mp.resurrect(obj, { fresh = true }))',
+        freshOf[melar] == true)
       -- A puppet dead here, its holder streaming hp > 0: stood up (a revive this engine never got).
       local p2 = pbody('0x1045151')
       pcall(actorsD.handlers.MP_ActorHandoff, { ref = p2, cellKey = 'addamasartus' })
@@ -13741,6 +13748,22 @@ do
       local rm = 0
       for _, ev in ipairs(revEvents) do if ev.o == p2 and ev.name == 'RemoveAIPackages' then rm = rm + 1 end end
       check('OT3-828: ...and a puppet (AI off, the holder decides) is sent no AI change', rm == 0)
+      check('OT3-826: ...and a puppet is resurrected plain (its holder owns its AI and script)', freshOf[p2] == false)
+      -- The binding: fresh resets only a body that was dead when the action ran (a re-sent revive
+      -- never wipes a living actor's next fight), from the record's mAiData, and zeroes the locals.
+      local lb826 = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+      local rt = lb826:match('void resetToRecord%(const MWWorld::Ptr& ptr%)(.-)\n        }\n') or ''
+      check('OT3-826: resetToRecord restores the record AI settings, drops the fight and zeroes the locals',
+        lb826:find('stats.setAiSetting(MWMechanics::AiSetting::Fight, ai.mFight);', 1, true) ~= nil
+        and lb826:find('const auto& ai = ptr.get<T>()->mBase->mAiData;', 1, true) ~= nil
+        and rt:find('resetAiToRecord<ESM::NPC>(ptr, stats);', 1, true) ~= nil
+        and rt:find('resetAiToRecord<ESM::Creature>(ptr, stats);', 1, true) ~= nil
+        and rt:find('stats.getAiSequence().stopCombat();', 1, true) ~= nil
+        and rt:find('std::fill(locals.mShorts.begin(), locals.mShorts.end(), 0);', 1, true) ~= nil
+        and rt:find('std::fill(locals.mLongs.begin(), locals.mLongs.end(), 0);', 1, true) ~= nil
+        and rt:find('std::fill(locals.mFloats.begin(), locals.mFloats.end(), 0.f);', 1, true) ~= nil)
+      check('OT3-826: ...applied only when the body was dead before the resurrect',
+        lb826:find('const bool wasDead = target.getClass().getCreatureStats(target).isDead();\n                        MWBase::Environment::get().getMechanicsManager()->resurrect(target);\n                        if (fresh && wasDead)\n                            resetToRecord(target);', 1, true) ~= nil)
       -- A death the world RECORDED for us is undone only by its revive, never by a bar.
       local p3 = pbody('0x1045152')
       pcall(actorsD.handlers.MP_ActorHandoff, { ref = p3, cellKey = 'addamasartus' })

@@ -24,7 +24,9 @@
 #include <components/esm/refid.hpp>
 #include <components/esm3/loadbsgn.hpp>
 #include <components/esm3/loadclas.hpp>
+#include <components/esm3/loadcrea.hpp> // OT3-826: resetToRecord (mAiData)
 #include <components/esm3/loadfact.hpp>
+#include <components/esm3/loadnpc.hpp> // OT3-826: resetToRecord (mAiData)
 #include <components/esm3/loadrace.hpp>
 #include <components/lua/luastate.hpp>
 #include <components/lua/serialization.hpp>
@@ -387,6 +389,39 @@ namespace MWMP
         {
             const char* value = std::getenv(name);
             return value ? value : "";
+        }
+
+        // OT3-826: mp.resurrect(obj, { fresh = true }). The revived actor's AI settings back to its
+        // record (as Npc/Creature::ensureCustomData set them), its fight state dropped, and its
+        // local script's variables zeroed (what Locals::configure gives a new instance).
+        template <class T>
+        void resetAiToRecord(const MWWorld::Ptr& ptr, MWMechanics::CreatureStats& stats)
+        {
+            const auto& ai = ptr.get<T>()->mBase->mAiData;
+            stats.setAiSetting(MWMechanics::AiSetting::Hello, ai.mHello);
+            stats.setAiSetting(MWMechanics::AiSetting::Fight, ai.mFight);
+            stats.setAiSetting(MWMechanics::AiSetting::Flee, ai.mFlee);
+            stats.setAiSetting(MWMechanics::AiSetting::Alarm, ai.mAlarm);
+        }
+
+        void resetToRecord(const MWWorld::Ptr& ptr)
+        {
+            MWMechanics::CreatureStats& stats = ptr.getClass().getCreatureStats(ptr);
+            if (ptr.getType() == ESM::NPC::sRecordId)
+                resetAiToRecord<ESM::NPC>(ptr, stats);
+            else if (ptr.getType() == ESM::Creature::sRecordId)
+                resetAiToRecord<ESM::Creature>(ptr, stats);
+            stats.getAiSequence().stopCombat();
+            stats.setAttacked(false);
+            stats.setAlarmed(false);
+            stats.resetFriendlyHits();
+            MWScript::Locals& locals = ptr.getRefData().getLocals();
+            std::fill(locals.mShorts.begin(), locals.mShorts.end(), 0);
+            std::fill(locals.mLongs.begin(), locals.mLongs.end(), 0);
+            std::fill(locals.mFloats.begin(), locals.mFloats.end(), 0.f);
+            Log(Debug::Info) << "[mp] revive fresh: " << ptr.getCellRef().getRefId().serializeText() << " fight="
+                             << stats.getAiSetting(MWMechanics::AiSetting::Fight).getModified() << " locals="
+                             << (locals.mShorts.size() + locals.mLongs.size() + locals.mFloats.size());
         }
 
         std::string base64Encode(std::string_view data)
@@ -1978,7 +2013,18 @@ namespace MWMP
         // there is no vanilla Lua API to revive the player.
         // With an object (#293): revive THAT actor instead -- the peer's scripted Resurrect
         // reaches every other engine as ActorRevive, and there is no Lua API to stand an NPC up.
-        api["resurrect"] = [luaManager = context.mLuaManager](sol::optional<sol::object> who) {
+        // OT3-826: { fresh = true } (actors.lua reviveLocal, the holder's own actor that the server
+        // stood up after forgetting its death) stands it up AS THE CONTENT COPY, the way
+        // CellStore::respawn would hand back a new reference: the AI settings from its record
+        // (ActorData's mAiData: the same four values Npc/Creature::ensureCustomData set), no fight,
+        // and its local script's variables back to 0 (Locals::configure zeroes a new instance).
+        // MechanicsManager::resurrect restores only health and the dead flag, so the peer's one
+        // Almalexia came back to B's phase with Fight 100 from A's speech and her Sotha_Alma at
+        // state -1, whose else branch re-sets Fight 100 every second (s718 on 780a3d98). Applied
+        // only to a body that is dead when the action runs: a re-sent revive (flushRevives resends
+        // until answered) must never wipe a living actor's next fight.
+        api["resurrect"] = [luaManager = context.mLuaManager](
+                               sol::optional<sol::object> who, sol::optional<sol::table> opts) {
             MWWorld::Ptr target;
             if (who && who->is<MWLua::Object>())
             {
@@ -1986,11 +2032,15 @@ namespace MWMP
                 if (target.isEmpty() || !target.getClass().isActor())
                     return;
             }
+            const bool fresh = opts && opts->get_or("fresh", false);
             luaManager->addAction(
-                [target] {
+                [target, fresh] {
                     if (!target.isEmpty())
                     {
+                        const bool wasDead = target.getClass().getCreatureStats(target).isDead();
                         MWBase::Environment::get().getMechanicsManager()->resurrect(target);
+                        if (fresh && wasDead)
+                            resetToRecord(target);
                         return;
                     }
                     MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
