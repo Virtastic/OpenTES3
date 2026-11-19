@@ -984,6 +984,9 @@ local function requestLock(obj, forced)
     mp.sendEvent('DialogueLock', {
         ref = a.ref, net = a.net, cellKey = deps.ownCellKeyFn(), want = true,
         rid = obj.recordId, -- OT3-322: the speaker, whose dialogue results may cure us (curecheck)
+        -- OT3-827: the window is already open (mwscript ForceGreeting): the server grants it even
+        -- from an NPC fighting us, as vanilla's OpForceGreeting does (only activation refuses).
+        forced = lockForced or nil,
     })
 end
 

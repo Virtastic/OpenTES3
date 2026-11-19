@@ -7137,6 +7137,9 @@ do
   q.onDialogueForced(dagoth)
   l = locks()
   check('a creature ForceGreeting asks for the lock (forced)', #l == 5 and l[5].want == true and l[5].rid == 'dagoth_ur_1')
+  -- OT3-827 (s716): the request says so, and the server then grants it even from an NPC fighting us.
+  check('OT3-827: a ForceGreeting lock request carries forced=true; an activation\'s carries none',
+    l[5].forced == true and l[1].forced == nil, tostring(l[5].forced) .. '/' .. tostring(l[1].forced))
   local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
   check('player.lua reports a forced Dialogue window on a creature too',
     pl:find('types.Creature.objectIsInstance(data.arg)', 1, true) ~= nil)

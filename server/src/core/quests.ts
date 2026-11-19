@@ -2240,7 +2240,14 @@ export class Quests {
     // OT3-278 (dialogue F6) / OT3-790: as vanilla, an NPC refuses a talk with the one it is
     // fighting; one fighting ANOTHER player, or following or escorting one, is talked to WALKING:
     // never parked, so their fight or their quest does not stall.
-    const busy = player.system || vphase !== undefined ? undefined : this.ctx.npcBusyFor?.(ref.key, player);
+    let busy = player.system || vphase !== undefined ? undefined : this.ctx.npcBusyFor?.(ref.key, player);
+    // OT3-827 (s716 on 780a3d98): A FORCED GREETING IS NOT AN ACTIVATION. Vanilla refuses a talk
+    // with the one an NPC fights in Npc::activate only; mwscript ForceGreeting (OpForceGreeting)
+    // opens the window whatever the fight. The client says `forced` when the window is already open
+    // (quests.lua onDialogueForced). Refused, it shut the window: B's barilzarScript greeting (whose
+    // own result is StartCombat Player) never showed, because the peer's Barilzar already fought B.
+    // Granted walking, as 'fighting': the fight is never frozen by a park.
+    if (busy === 'combat' && body.get('forced') === true) busy = 'fighting';
     if (busy === 'combat') {
       this.drop(player, 'DialogueLock', 'busy_combat');
       player.peer.sendEvent('DialogueLockResult', { ref: refBody(ref), granted: false, reason: 'busy_combat' });

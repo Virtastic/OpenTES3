@@ -580,6 +580,14 @@ test('dialogue park: never over another player\'s fight or escort, capped, and a
   assert.equal(result()?.['reason'], 'busy_combat', 'an NPC fighting the talker refuses the talk, with a reason (vanilla sActorInCombat)');
   assert.deepEqual(holds(), [], 'and is not stopped');
 
+  // OT3-827 (s716): the same NPC's ForceGreeting window (the client says `forced`) is granted,
+  // walking: vanilla OpForceGreeting has no combat check, only Npc::activate does.
+  q.handleEvent(alice as never, 'DialogueLock', new Map<string, unknown>([['ref', { __refnum: { index: 1, contentFile: 0 } }],
+    ['cellKey', '0,0'], ['want', true], ['forced', true]]) as never);
+  assert.equal(result()?.['granted'], true, 'OT3-827: a forced greeting from an NPC fighting the talker is granted');
+  assert.deepEqual(holds(), [], '...and the NPC is not parked (its fight goes on)');
+  lock(false);
+
   busy = 'fighting'; // OT3-790: fighting ANOTHER player
   lock(true);
   assert.equal(result()?.['granted'], true, "an NPC fighting another player talks to a bystander, as vanilla");
