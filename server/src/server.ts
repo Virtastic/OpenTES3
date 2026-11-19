@@ -3088,6 +3088,22 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     tell: (id, text) => { const p = roster.get(id); if (p) serverWhisper(p, text); },
     ownsId: (id) => escorts.owns(id), // OT3-271
     onDead: (charIds, cellKey, refKey, recordId, how) => questLoot.onDead(charIds, cellKey, refKey, recordId, how),
+    // OT3-816: a member who left while the fight ran: load, clear the fork's fact, write, release
+    // (as factAdmin.persist; a character who came back in the meantime keeps their cached doc).
+    clearStored: (charId, cellKey, refKey, id) => {
+      if (playerStore.getCached(charId)) return; // loaded: facts() already answered for them
+      void (async () => {
+        const doc = await playerStore.get(charId);
+        const f = doc?.facts?.[cellKey]?.[refKey];
+        if (f?.t === 'forked' && f.id === id) {
+          changeFact(charId, cellKey, refKey, () => clearFact(playerStore, charId, cellKey, refKey));
+          log('info', 'phase.fork_release_stored', { charId, cellKey, refKey, id });
+        }
+        if (roster.activeForChar(charId)) return;
+        await playerStore.flushKey(charId);
+        if (!roster.activeForChar(charId)) await playerStore.releaseCached(charId);
+      })().catch((e) => log('warn', 'phase.fork_release_stored_failed', { charId, cellKey, refKey, err: String(e) }));
+    },
   });
   // OT3-271: a quest script's follow / escort of a phase-relevant NPC forks it (phase/escort.ts).
   const escorts = new EscortForks({

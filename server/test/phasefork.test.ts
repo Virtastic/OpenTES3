@@ -40,7 +40,10 @@ test('pure: `forked` makes a peer key of its own per fork id, changes nothing on
   assert.deepEqual(factDelta(CELL, { dead: false }, undefined, { t: 'forked', id: 'one' }).events, [], 'forking changes nothing on screen');
   assert.deepEqual(factDelta(CELL, { dead: false }, { t: 'forked', id: 'one' }, { t: 'dead' }).events, [],
     'the copy\'s corpse stays where it fell until the next load (no ObjectEnabled false)');
-  assert.deepEqual(factDelta(CELL, { dead: false }, { t: 'forked', id: 'one' }, undefined).events, [], 'a dropped fork: still standing');
+  assert.deepEqual(factDelta(CELL, { dead: false }, { t: 'forked', id: 'one' }, undefined).events, [{ name: 'ObjectEnabled', enabled: true, revive: true }],
+    'OT3-816: a dropped fork stands the base actor back up on the viewer (a no-op on a body already standing)');
+  assert.deepEqual(factDelta(CELL, { dead: true }, { t: 'forked', id: 'one' }, undefined).events, [], 'OT3-816: never revives a shared corpse');
+  assert.deepEqual(factDelta(CELL, { dead: false, enabled: false }, { t: 'forked', id: 'one' }, undefined).events, [], 'OT3-816: nor an actor the world has off');
   const deadB: CellFacts = { [X]: { t: 'dead' } };
   const deadA: CellFacts = { [X]: { t: 'dead' } };
   assert.equal(peerKeyOf(deadA), peerKeyOf(deadB), 'two characters who each killed their own X share the dead:X phase');
@@ -601,6 +604,39 @@ test('wired: walking away abandons the fork (B back in the base, X whole); a non
   await settle();
   assert.equal(server.forks.size, 0);
   void peer;
+});
+
+// OT3-816 (s728 on 991aa2e6): a member who left mid-fight is no longer loaded when the fork ends;
+// release() must still clear their stored `forked`, or they come back into the retired copy's phase.
+test('OT3-816 wired: a member who logs out mid-fight comes back with no `forked` fact, in the base phase', async (t) => {
+  const { server, join, license, lastPeerState, forkHit } = await world(t);
+  const b = await join('Brannoc');
+  await license(b);
+  await lastPeerState(() => forkHit(b.id));
+  assert.equal(server.playerStore.getCached(b.charId)?.facts?.[CELL]?.[X]?.t, 'forked');
+  b.c.close();
+  await b.c.waitUntil(() => !server.roster.inWorld().some((p) => p.name === 'Brannoc'), 'left');
+  await b.c.waitUntil(() => server.playerStore.getCached(b.charId) === undefined, 'doc released');
+  assert.equal(server.world.sweepVariants(), 1, 'nobody of the fork near: the copy is retired');
+  server.forks.sweep();
+  assert.equal(server.forks.size, 0, 'the fork ended');
+  await settle(300);
+  const back = await join('Brannoc', true);
+  assert.equal(back.charId, b.charId);
+  assert.equal(server.playerStore.getCached(b.charId)?.facts?.[CELL]?.[X], undefined, 'the fork\'s fact did not outlive it');
+  assert.equal(server.phases.wantedKeyOf(b.charId, CELL), undefined, 'back in the base phase: the base actor stands');
+  assert.equal(server.phases.keyOf(b.charId, CELL), undefined);
+});
+
+test('OT3-816 wired: a stale `forked` the sweep clears stands the base actor back up on the holder\'s screen', async (t) => {
+  const { server, join } = await world(t);
+  const b = await join('Brannoc');
+  assert.ok(server.phaseFacts.set(b.charId, CELL, X, { t: 'forked', id: 'lost' }));
+  await settle();
+  b.c.inbox.events.length = 0;
+  assert.equal(server.forks.sweep(), 1, 'no live fork owns it: stale');
+  await b.c.waitUntil(() => evs(b.c, 'ObjectEnabled').some((e) => e['enabled'] === true && e['revive'] === true), 'the restoring delta');
+  assert.equal(server.playerStore.getCached(b.charId)?.facts?.[CELL]?.[X], undefined);
 });
 
 test('OT3-553 wired: the victim\'s follower joins B\'s fork (its copy fights B, no blow replayed); with no fork of the victim it is refused', async (t) => {

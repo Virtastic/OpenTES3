@@ -552,6 +552,13 @@ export function factDelta(cellKey: string, base: RefBase, before: Fact | undefin
   if (a.on !== b.on) {
     const on = b.on ?? !a.on;
     events.push(revive && on ? { name: 'ObjectEnabled', enabled: true, revive: true } : { name: 'ObjectEnabled', enabled: on });
+  } else if (before?.t === 'forked' && after === undefined && !base.dead && b.on !== false) {
+    // OT3-816 (s728 on 991aa2e6): a fork dropped (its end, or the stale sweep clearing a `forked`
+    // a relog carried past the fork's end). The viewer's body puppeted a copy that is gone, and a
+    // cell entered while they held the fact routed it to that copy's phase: their engine may
+    // show it disabled, dead or not at all. Restore the base: switched on and stood up (both are
+    // no-ops on a body already standing, objects.lua MP_ObjectEnabled / reviveBody).
+    events.push({ name: 'ObjectEnabled', enabled: true, revive: true });
   }
   return { events, unrestorable };
 }

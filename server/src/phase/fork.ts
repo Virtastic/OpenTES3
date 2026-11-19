@@ -195,6 +195,11 @@ export interface ForkDeps {
   fell?(playerId: number): boolean;
   /** OT3-363: how long wounds are kept (ms; default WOUND_KEEP_MS, 0 = never). */
   woundMs?: number;
+  /** OT3-816: clears the `forked` fact `id` on (cellKey, refKey) of a member whose character is
+   *  not loaded (they left the world while the fight ran: facts() cannot see them). Through the
+   *  store, so they come back to the base actor, not to a fork that ended. Absent = not cleared
+   *  (the stale sweep clears it once they are back). */
+  clearStored?(charId: string, cellKey: string, refKey: string, id: string): void;
   /** OT3-271: a `forked` id another owner keeps alive (an escort, escort.ts): not stale. */
   ownsId?(id: string): boolean;
   /** OT3-553: do a victim's siders join its fork ([phases] forkAllies)? Absent = true, vanilla. */
@@ -419,11 +424,21 @@ export class PhaseForks {
       dead: [...f.actors.values()].filter((a) => a.state === 'dead').length, members: f.members.length });
   }
 
-  /** Writes what the fork leaves of one actor: `dead` when it died in it, else no fact. */
+  /** Writes what the fork leaves of one actor: `dead` when it died in it, else no fact.
+   *  OT3-816 (s728 on 991aa2e6): a member who left the world while the fight ran is no longer
+   *  loaded, so facts() saw no `forked` and their stored fact outlived the fork: they came back
+   *  holding it, their cell state routed the actor to the retired copy's phase, and the actor was
+   *  gone from their world until the stale sweep. Every member who is not loaded has the fork's
+   *  fact cleared through the store (never `dead`: they were not there when it fell, and the
+   *  quest loot goes to who holds the fact). */
   private release(f: Fork, a: ForkActor): void {
     const holding = f.members.filter((c) => { const x = this.deps.facts(c, f.cellKey)?.[a.refKey]; return x?.t === 'forked' && x.id === f.id; });
     if (holding.length) this.deps.writeFacts(holding, f.cellKey, a.refKey, a.state === 'dead' ? { t: 'dead' } : undefined);
     if (holding.length && a.state === 'dead') this.deps.onDead?.(holding, f.cellKey, a.refKey, a.recordId, 'fork');
+    for (const c of f.members) {
+      if (holding.includes(c) || this.deps.allFacts(c) !== undefined) continue; // loaded: facts() answered for them
+      this.deps.clearStored?.(c, f.cellKey, a.refKey, f.id);
+    }
   }
 
   /** The 2 s pass, after world.sweepVariants: a fight whose variant is gone is abandoned (that
