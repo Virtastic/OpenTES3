@@ -486,6 +486,7 @@ export function productKeys(cfg: Config): { key: string; value: unknown; ships: 
     { key: '[respawn] killerHoldHours', value: cfg.respawn?.killerHoldHours ?? 24, ships: 24, why: 'a due respawn waits this long at most while its killer is still in the cell (OT3-641); 0 = respawns on top of them' },
     { key: '[economy] handUnlocksShared', value: e.handUnlocksShared ?? false, ships: false, why: 'a lock one player opened stays locked for others (OT3-381); true is the old shared rule' },
     { key: '[sharing] ownLocalScripts', value: (cfg.sharing.ownLocalScripts ?? ['pub_*']).join(','), ships: 'pub_*', why: 'NPC locals filed per character outside conversations (the publicans\' rent scripts)' },
+    { key: '[sharing] personalDayCounters', value: cfg.sharing.personalDayCounters ?? false, ships: false, why: 'the day counters (WaitOneDay ...) run on the peer\'s shared clock; true runs them per character, so a personal rest advances "come back tomorrow" (OT3-777)' },
     { key: '[setup] singlePlayer', value: cfg.setup.singlePlayer, ships: true, why: 'the front page offers single player' },
     { key: '[phases] forkAssaultCrime', value: cfg.phases.forkAssaultCrime ?? true, ships: true, why: 'assaulting a peaceful NPC in a forked fight raises vanilla\'s assault bounty (OT3-540)' },
     { key: '[phases] forkAllies', value: cfg.phases.forkAllies ?? true, ships: true, why: 'a forked victim\'s followers and escorts join its fight, as vanilla\'s ally aid (OT3-553)' },

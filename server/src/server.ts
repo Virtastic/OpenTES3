@@ -395,7 +395,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const phaseTablesDir = resolveTablesDir(sharedDir);
   let tablesStatus: () => Record<string, unknown> = () => ({ dir: phaseTablesDir });
   let tablesListNow: () => { name: string; path: string }[] = () => [];
-  const contentTable = await ContentTable.load(sharedDir, phaseTablesDir);
+  const contentTable = await ContentTable.load(sharedDir, phaseTablesDir, { personalDayCounters: config.sharing.personalDayCounters }); // OT3-777
   // OT3-304: the deploy profile check (src/configcheck.ts) as one summary line; changes nothing.
   // OT3-638: with how many dashboard owners still sign in to /admin on a password alone.
   logProfileCheck(config, log, phaseTablesDir, ownersWithoutTotp(accounts, sharedDir));
@@ -1371,7 +1371,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const ownLocalScripts = (): string[] | undefined => {
     if (config.sharing.scriptClasses) return undefined;
     const table = contentTable.scriptClasses;
-    if (!ownLocalOf || ownLocalOf.table !== table) ownLocalOf = { table, out: ownLocalScriptIds(table, config.sharing.ownLocalScripts) };
+    // OT3-777: and, with personalDayCounters, the day counters (client class then), so a
+    // character's own count and its currentDay survive a cell reload.
+    const patterns = config.sharing.personalDayCounters ? [...config.sharing.ownLocalScripts, ...contentTable.dayCounterScripts] : config.sharing.ownLocalScripts;
+    if (!ownLocalOf || ownLocalOf.table !== table) ownLocalOf = { table, out: ownLocalScriptIds(table, patterns) };
     return ownLocalOf.out;
   };
   // OT3-681 / OT3-717: the scripts that run in a character's world: every local script, and the

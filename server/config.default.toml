@@ -396,6 +396,15 @@ peerClientScripts = ["strong*"]
 # and the inn could never be rented again. Needs the tables (script-classes.json); [] = off.
 # With scriptClasses on every client-class script is watched this way and this is not used.
 ownLocalScripts = ["pub_*"]
+# OT3-777: the world-only DAY COUNTERS (the scanner's why `day-counter`: WaitOneDay on Yagrum
+# Bagarn, Synnolian Tunifus, Iulus Truptor and Kaye; NarisaAdus; BolsIndalen; BrynjolfrScript)
+# bump a local once per game day, and their "come back tomorrow" dialogue reads it. A character's
+# rest moves only that character's calendar, so on the peer's shared clock a personal rest never
+# advances them. true: they are taken as client class, so each character's client runs them on its
+# own calendar and their locals are filed on the character (with scriptClasses off they join
+# ownLocalScripts, and the peer's copy's writes are dropped by peerClientLocals). false (default):
+# the peer runs them on the shared clock, as before. Needs the tables (script-classes.json).
+personalDayCounters = false
 # OT3-278: whose sky a quest script's ModRegion / ChangeWeather changes (endgame blight cleared,
 # the Mournhold weather machine). "character" (default): the running character's own, kept on
 # their doc, applied on their engine and their party followers' over the shared weather; the

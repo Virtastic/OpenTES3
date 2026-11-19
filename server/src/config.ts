@@ -257,6 +257,11 @@ export interface Config {
      *  not only inside a conversation. Default the inn publicans' rent scripts. With scriptClasses
      *  on every client-class script is watched this way and the list is not used. */
     ownLocalScripts: string[];
+    /** OT3-777: the world-only day counters (script-classes.json why `day-counter`: WaitOneDay,
+     *  NarisaAdus, BolsIndalen, BrynjolfrScript) run on each character's client against that
+     *  character's calendar, their locals filed on the character, so a personal rest advances
+     *  "come back tomorrow" (default off: the peer runs them on the shared clock, as before). */
+    personalDayCounters: boolean;
     /** OT3-319: a sim-peer journal entry with no causer and no recent death behind it
      *  (default drop: counted; holders = every online holder of the quest, the old fallback). */
     peerJournalFallback: 'drop' | 'holders';
@@ -1181,6 +1186,7 @@ function validate(t: Tree): Config {
       peerWorldSeedOnly: optBool(t, 'sharing', 'peerWorldSeedOnly', false),
       peerClientScripts: optStrArray(t, 'sharing', 'peerClientScripts', ['strong*']),
       ownLocalScripts: optStrArray(t, 'sharing', 'ownLocalScripts', ['pub_*']),
+      personalDayCounters: optBool(t, 'sharing', 'personalDayCounters', false), // OT3-777
       weatherOverrides: optEnum(t, 'sharing', 'weatherOverrides', ['character', 'shared'] as const, 'character'),
       peerUnattributedPhase: optEnum(t, 'sharing', 'peerUnattributedPhase', ['drop', 'hold'] as const, 'drop'),
       stageEnables: optBool(t, 'sharing', 'stageEnables', true),

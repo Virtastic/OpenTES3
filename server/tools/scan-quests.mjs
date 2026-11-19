@@ -137,6 +137,7 @@ export function analyzeScript(text, globalNames) {
   const playerSpells = new Set(); // OT3-616: CorprusOnPC's `player->AddSpell "Corprus"` on OnDeath
   const cosmetic = new Set();
   let onActivate = false, onDeath = false, addsTopic = false, other = false; // other: a word no ambient script uses
+  let otherRef = false; // OT3-777: a command on, or a write to, another object (`x->Cmd`, `Set x.var`)
   const lines = text.split(/\r?\n/).map((l) => stripComment(l).trim()).filter(Boolean);
   for (const line of lines) {
     const m = line.match(/^(short|long|float)\s+([^\s,;]+)/i);
@@ -164,7 +165,8 @@ export function analyzeScript(text, globalNames) {
     if (cmd && REF_WRITES.has(cmd)) writes.add(cmd);
     // OT3-307: a command on another ref (`x->Cmd`): the peer's copy of that ref is the one
     // that counts, so the script is not one each engine can run alone.
-    if (line.includes('->')) other = true;
+    if (line.includes('->')) { other = true; otherRef = true; }
+    if (/^set\s+("[^"]*"|[^\s"]+)\.[^\s]/i.test(body)) otherRef = true; // `Set x.var` / `Set "x y".var`
     if (cmd && COSMETIC_OPS.has(cmd)) cosmetic.add(cmd);
     for (const x of toks) {
       if (x.w === undefined || locals.has(x.w) || /^[0-9.]+$/.test(x.w) || AMBIENT_WORDS.has(x.w)) continue;
@@ -194,7 +196,7 @@ export function analyzeScript(text, globalNames) {
   }
   const sorted = (s) => [...s].sort();
   return { readsPlayer: sorted(player), globalsRead: sorted(gRead), globalsWritten: sorted(gWrite), refWrites: sorted(writes), onActivate, onDeath, addsTopic, starts: sorted(starts),
-    cosmetic: sorted(cosmetic), selfOnly: !other, playerSpells: sorted(playerSpells) };
+    cosmetic: sorted(cosmetic), selfOnly: !other, playerSpells: sorted(playerSpells), ...(otherRef ? { otherRef: true } : {}) };
 }
 
 /** OT3-307: a world-only script that each engine may run for itself: it uses a sound or an
@@ -205,6 +207,25 @@ export function analyzeScript(text, globalNames) {
 export function isAmbient(a, onActor) {
   return a.cosmetic.length > 0 && a.selfOnly && !onActor && !a.onActivate && !a.onDeath
     && a.refWrites.length === 0 && a.globalsWritten.length === 0 && a.starts.length === 0;
+}
+
+/** OT3-777: a world-only script that is a DAY COUNTER: it reads the calendar (Day, Month, Year,
+ *  DaysPassed; never GameHour) and does nothing but write its own locals -- no player read, no
+ *  global write, no ref write, no StartScript, no command on another ref, no OnActivate /
+ *  OnDeath, no sound. Vanilla's WaitOneDay (Yagrum Bagarn, Synnolian Tunifus, Iulus Truptor,
+ *  Kaye), NarisaAdus, BolsIndalen and BrynjolfrScript: `if currentDay != Day` bump
+ *  localdaysPassed, which their "come back tomorrow" dialogue reads. The count is one
+ *  character's wait, and a character's rest moves only that character's calendar (the rest
+ *  clock is per character), so on the peer's shared clock a personal rest never advances it.
+ *  The class stays `world` (why gets `day-counter`); [sharing] personalDayCounters moves these
+ *  to the character's client at load (content-table.ts). GameHour readers (HolamayanCover, the
+ *  werewolf scripts) are not counters: they make shared, visible world effects, and with
+ *  [rules] restSky = shared a rest offset is whole days, so the rester's hour is the world's. */
+const CALENDAR_GLOBALS = new Set(['day', 'month', 'year', 'dayspassed']);
+export function isDayCounter(a) {
+  return a.globalsRead.length > 0 && a.globalsRead.every((g) => CALENDAR_GLOBALS.has(g)) && a.otherRef !== true
+    && a.readsPlayer.length === 0 && a.globalsWritten.length === 0 && a.refWrites.length === 0 && a.starts.length === 0
+    && !a.onActivate && !a.onDeath && a.cosmetic.length === 0;
 }
 
 /** OT3-616: a GLOB's value as the engine loads it (components/esm3/variantimp.cpp, Format_Global):
@@ -710,6 +731,7 @@ function classifyScripts(db, classes, overrides, analysis) {
         run = 'world'; why = ['world-only'];
         if (a.onActivate) why.push('on-activate');
         if (a.onDeath) why.push('on-death');
+        if (isDayCounter(a)) why.push('day-counter'); // OT3-777
       }
     }
     // OT3-278 (tables): a hash of the script's text (never the text), so a patch mod that

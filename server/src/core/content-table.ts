@@ -352,7 +352,17 @@ export class ContentTable {
   storyGlobalScript(id: string): boolean { return this.storyGlobalScripts.has(id.toLowerCase()); }
   private storyGlobalScripts = new Set<string>();
 
-  /** OT3-282: reduce the scanner's script-classes.json (id -> {run, ...}) to the three id lists. */
+  /** OT3-777: the world-only day counters the scanner marks `day-counter` (WaitOneDay, NarisaAdus,
+   *  BolsIndalen, BrynjolfrScript), lowercased, whatever personalDayCounters says. */
+  dayCounterScripts: ReadonlySet<string> = new Set();
+  /** OT3-777: [sharing] personalDayCounters, read at the next setScriptClasses (load sets it first). */
+  personalDayCounters = false;
+
+  /** OT3-282: reduce the scanner's script-classes.json (id -> {run, ...}) to the three id lists.
+   *  OT3-777: with personalDayCounters a `day-counter` world script is taken as client class
+   *  (lists and census): each character's client runs it on that character's own calendar, so a
+   *  personal rest advances that character's "come back tomorrow" count, and its locals are filed
+   *  on the character (the client-class watch; with the class table off, ownLocalScripts). */
   setScriptClasses(table: Record<string, { run?: unknown; why?: unknown; attachedTo?: unknown; analysis?: { onActivate?: unknown; onDeath?: unknown; globalsRead?: unknown; globalsWritten?: unknown; readsPlayer?: unknown; refWrites?: unknown; addsTopic?: unknown; playerSpells?: unknown } }>): void {
     const out: ScriptClassLists = { world: [], client: [], both: [] };
     this.onDeathGlobals = new Map();
@@ -366,11 +376,14 @@ export class ContentTable {
     const actorGlobals = new Map<string, Set<string>>();
     const local = new Set<string>();
     const storyScripts = new Set<string>();
+    const dayCounters = new Set<string>();
     for (const [id, row] of Object.entries(table)) {
+      const dayCounter = row?.run === 'world' && Array.isArray(row?.why) && row.why.includes('day-counter');
+      if (dayCounter) dayCounters.add(id.toLowerCase());
       if (row?.run === 'client' && Array.isArray(row?.why) && row.why.includes('story-global')) storyScripts.add(id.toLowerCase());
       // OT3-681: a LOCAL script (attached to an object): it runs wherever that object's cell is loaded.
       if (Array.isArray(row?.attachedTo) && row.attachedTo.some((a) => typeof a === 'string')) local.add(id.toLowerCase());
-      const run = row?.run;
+      const run = dayCounter && this.personalDayCounters ? 'client' : row?.run;
       // OT3-451 (#13): the census class of a peer run; `why` leads with the classifier's reason.
       const why0 = Array.isArray(row?.why) ? row.why[0] : undefined;
       if (run === 'world' || run === 'client') census.set(id.toLowerCase(), run);
@@ -429,6 +442,7 @@ export class ContentTable {
     }
     if (onActivate.length > 0) out.worldOnActivate = onActivate;
     this.censusClasses = census;
+    this.dayCounterScripts = dayCounters;
     this.storyGlobalScripts = storyScripts;
     this.scriptClasses = out.world.length + out.client.length + out.both.length > 0 ? out : undefined;
     this.moveScripts = this.scriptClasses ? moves : undefined;
@@ -880,8 +894,9 @@ export class ContentTable {
   // <dataDir>/content-table.json, else the vanilla defaults. A malformed file is loud and
   // falls back rather than taking the world down: the rules it feeds are gameplay, not
   // safety, and a world that refuses to boot over a mod list is worse than a permissive one.
-  static async load(dataDir: string, phaseDir?: string): Promise<ContentTable> {
+  static async load(dataDir: string, phaseDir?: string, opts: { personalDayCounters?: boolean } = {}): Promise<ContentTable> {
     const table = await ContentTable.loadDoc(dataDir, phaseDir);
+    table.personalDayCounters = opts.personalDayCounters === true; // OT3-777
     if (phaseDir) {
       // OT3-278 (tables): the set's stamp. Unstamped = built before stamps existed: loud, but run.
       const { stamp, error } = readStamp(phaseDir);
