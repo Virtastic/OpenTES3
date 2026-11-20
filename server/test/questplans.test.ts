@@ -362,3 +362,19 @@ test('OT3-871: s710\'s dead seam waits for the victim and holds only on this cli
   const talk = src.slice(src.indexOf('const ordered = seamOrder(step.seams);'));
   assert.ok(talk.indexOf('bringNpc(') < talk.indexOf('ordered.slice(trips.length)'), 'the speaker is brought before the seams on it');
 });
+
+test('OT3-871: a played line or a journal-gated script that PositionCells an NPC sends the later steps there (Mehra Milo, Bolvyn Venim)', () => {
+  const t = run([...quest('q_move', [10, 20, 30], 30),
+    dial('orders', 0),
+    info({ id: 'send', actor: 'caius', conds: [['04JX0q_move', 0]], result: 'Journal q_move 10\n"Mehra"->PositionCell, -680, -363, 88, 270, "Holding Cells"' }),
+    dial('cult', 0), info({ id: 'jail', actor: 'mehra', conds: [['04JX0q_move', 10]], result: 'Journal q_move 20' }),
+    dial('duel', 0), info({ id: 'arena', actor: 'bolvyn', conds: [['04JX0q_move', 20]], result: 'Journal q_move 30' }),
+    scpt('arenascript', 'Begin arenaScript\nif ( CellChanged == 0 )\n  return\nendif\nif ( GetJournalIndex q_move == 20 )\n  if ( GetDeadCount "bolvyn" == 0 )\n    "bolvyn"->PositionCell 1 1 -325 270 "Arena Pit"\n  endif\nelse\n  "caius"->PositionCell 9 9 9 0 "Arena Pit"\nendif\nEnd'),
+    record('MISC', [['NAME', z('arena_ring')], ['SCRI', z('arenaScript')]]),
+    npc('caius'), npc('mehra'), npc('bolvyn'), ...hall('caius', 'mehra', 'bolvyn'), cell('Holding Cells', []), cell('Arena Pit', [['arena_ring', 0, 0, 0]])]);
+  const p = t.byId.q_move;
+  assert.deepEqual(p.steps.map((x: Step & { cell: string }) => [x.stage, x.npc, x.cell]), [[10, 'caius', 'hall'], [20, 'mehra', 'holding cells'], [30, 'bolvyn', 'arena pit']]);
+  assert.deepEqual(p.steps[1].pos, [-680, -363, 88]);
+  assert.deepEqual(p.steps[2].pos, [1, 1, -325]);
+  assert.equal(t.cells['holding cells'].interior, true);
+});

@@ -101,6 +101,36 @@ export function recomputedByClock(script, name) {
   const text = String(script ?? '').replace(/;.*$/gm, '');
   return /\bgamehour\b/i.test(text) && new RegExp(`^\\s*set\\s+${name.replace(/[^\w]/g, '\\$&')}\\s+to\\b`, 'im').test(text);
 }
+/** The `"npc"->PositionCell x y z rot "cell"` (or `->Position x y z rot`) lines of a script body,
+ *  each with the GetJournalIndex tests of the if-frames around it: [{ npc, cell, pos, conds:
+ *  [{ quest, cmp, value }] }]. `cellKey(name)` turns a cell name into the plans' key (interiors:
+ *  lower-cased name; else the exterior grid square of x,y). A move under any other test (an
+ *  else, OnActivate, a local) is left out: the plan cannot tell when it runs. "GetDeadCount <x>
+ *  == 0" frames pass (vivecArenaScript's "while Bolvyn lives"). */
+export function movesIn(text, cellKey) {
+  const out = [];
+  const stack = [];
+  const OPS = { '==': 'eq', '!=': 'ne', '>': 'gt', '>=': 'ge', '<': 'lt', '<=': 'le' };
+  for (const raw of String(text ?? '').split(/\r?\n/)) {
+    const line = raw.replace(/;.*$/, '').trim();
+    const head = /^(if|elseif)\b(.*)$/i.exec(line);
+    if (head) {
+      let frame = { bad: true };
+      const j = /getjournalindex\s*,?\s*"?([\w-]+)"?\s*(==|!=|>=|<=|>|<)\s*(-?\d+)/i.exec(head[2]);
+      if (j && !/\b(and|or)\b/i.test(head[2])) frame = { quest: j[1].toLowerCase(), cmp: OPS[j[2]], value: Number(j[3]) };
+      else if (/getdeadcount\s*,?\s*"[^"]+"\s*==\s*0\s*\)/i.test(head[2])) frame = {};
+      if (head[1].toLowerCase() === 'if') stack.push(frame); else stack[stack.length - 1] = { bad: true }; // elseif: after a failed test
+      continue;
+    }
+    if (/^else\b/i.test(line)) { if (stack.length) stack[stack.length - 1] = { bad: true }; continue; }
+    if (/^endif\b/i.test(line)) { stack.pop(); continue; }
+    const m = /^"?([^"]+?)"?\s*->\s*position(cell)?\s*,?\s*(-?[\d.]+)\s*,?\s*(-?[\d.]+)\s*,?\s*(-?[\d.]+)\s*,?\s*(-?[\d.]+)\s*,?\s*(?:"([^"]+)")?/i.exec(line);
+    if (!m || stack.some((f) => f.bad) || (m[2] && !m[7])) continue;
+    const pos = [m[3], m[4], m[5]].map((n) => Math.round(Number(n)));
+    out.push({ npc: m[1].toLowerCase(), cell: cellKey(m[2] ? m[7] : null, pos), pos, conds: stack.filter((f) => f.quest) });
+  }
+  return out;
+}
 /** True when `script` declares local `name` (short, long or float). */
 export function declaresLocal(script, name) {
   return new RegExp(`^\\s*(short|long|float)\\s+${String(name).replace(/[^\w]/g, '\\$&')}\\b`, 'im').test(String(script ?? ''));
@@ -182,9 +212,10 @@ export function loadExtras(files) {
 // ---------------------------------------------------------------- the simulated character
 // locals: "<npc>:<name>" -> the value a seam wrote (OT3-871: a choice line testing the same local
 // the step's seam set must read the seam's value, not a fresh 0). disp: npc -> the disposition a
-// seam raised it to (raised once, it stays: the next step needs no seam of its own).
-const newState = (db) => ({ journal: new Map(), globals: new Map([...db.globals]), items: new Map(), dead: new Set(), faction: new Map(), expelled: new Set(), locals: new Map(), disp: new Map() });
-const cloneState = (s) => ({ journal: new Map(s.journal), globals: new Map(s.globals), items: new Map(s.items), dead: new Set(s.dead), faction: new Map(s.faction), expelled: new Set(s.expelled), locals: new Map(s.locals), disp: new Map(s.disp) });
+// seam raised it to (raised once, it stays: the next step needs no seam of its own). moved: npc ->
+// { cell, pos } where a played line or a journal-gated script moved it (OT3-871).
+const newState = (db) => ({ journal: new Map(), globals: new Map([...db.globals]), items: new Map(), dead: new Set(), faction: new Map(), expelled: new Set(), locals: new Map(), disp: new Map(), moved: new Map() });
+const cloneState = (s) => ({ journal: new Map(s.journal), globals: new Map(s.globals), items: new Map(s.items), dead: new Set(s.dead), faction: new Map(s.faction), expelled: new Set(s.expelled), locals: new Map(s.locals), disp: new Map(s.disp), moved: new Map(s.moved) });
 
 /** Apply what a result script does to the simulated character (journal, story globals, the
  *  player's items, faction membership). */
@@ -238,6 +269,30 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
   // Each actor's own script (OT3-871: a local seam the script recomputes every frame cannot hold).
   const scriptOf = new Map();
   for (const [sid, objs] of db.attached) for (const o of objs) scriptOf.set(o, sid);
+  // MOVES (OT3-871): a line or a script that PositionCells an NPC sends the later steps to the new
+  // spot. Caius's "orders" (A1_10) puts Mehra Milo in the Ministry of Truth's holding cells;
+  // vivecArenaScript puts Bolvyn Venim in the Arena Pit once B5_VenimHort is 30.
+  const cellKey = (name, pos) => {
+    const k = String(name ?? '').toLowerCase();
+    if (k && db.interiors.has(k)) return k;
+    return `${Math.floor(pos[0] / 8192)},${Math.floor(pos[1] / 8192)}`;
+  };
+  const scriptMoves = [];
+  for (const text of db.scripts.values()) for (const mv of movesIn(text, cellKey)) if (placedAt.has(mv.npc)) scriptMoves.push(mv);
+  /** A result's journal, globals, items and factions, then its moves and the script moves its journal now gates. */
+  const applyLine = (state, text) => {
+    applyResult(state, text);
+    for (const mv of movesIn(text, cellKey)) if (placedAt.has(mv.npc) && !mv.conds.length) state.moved.set(mv.npc, { cell: mv.cell, pos: mv.pos });
+    settleMoves(state);
+  };
+  function settleMoves(state) {
+    for (const mv of scriptMoves) {
+      if (state.dead.has(mv.npc) || !mv.conds.length) continue;
+      if (mv.conds.every((c) => compare(state.journal.get(c.quest) ?? 0, c.cmp, c.value))) state.moved.set(mv.npc, { cell: mv.cell, pos: mv.pos });
+    }
+  }
+  /** Where an actor stands for this character now: moved, else placed. */
+  const whereIs = (id, state) => state?.moved.get(id) ?? victimAt.get(id);
   const cells = {};
   const cellRow = (key) => {
     if (cells[key]) return cells[key];
@@ -331,7 +386,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
         const cur = state.dead.has(c.name) ? 1 : 0;
         if (compare(cur, c.cmp, c.value)) continue;
         const n = satisfying(c.cmp, c.value);
-        if (n >= 1) seams.push({ k: 'dead', npc: c.name, ...(n > 1 ? { n } : {}), ...(victimAt.get(c.name) ?? {}) }); // n: "dead rat_cave_fgrh >= 3"
+        if (n >= 1) seams.push({ k: 'dead', npc: c.name, ...(n > 1 ? { n } : {}), ...(victimAt.get(c.name) ?? {}), ...(state.moved.get(c.name) ?? {}) }); // n: "dead rat_cave_fgrh >= 3"
         else seams.push({ k: 'unsupported', what: `${c.name} must be alive` });
       } else if (c.kind === 'local' || c.kind === 'notLocal') {
         if (c.kind === 'notLocal') continue; // "the speaker has no such local": a speaker filter
@@ -498,7 +553,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
           const sh = shadows(dial, link.info, npc, sim, link.n);
           if (sh.length) { ok = false; choiceShadow ??= { info: sh[0], n: link.n }; break; }
         }
-        if (li !== chain.length - 1) applyResult(sim, link.info.result);
+        if (li !== chain.length - 1) applyLine(sim, link.info.result);
       }
       if (!ok) continue;
       // A chain that needs THIS quest elsewhere than the path put it is another branch.
@@ -513,7 +568,8 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
         : choiceShadow ? `INFO ${choiceShadow.info} answers choice ${choiceShadow.n} first (INFO ${info.id})` : `INFO ${info.id}: a condition no value meets` };
     }
     const { chain, seams, sim, npc, first } = best;
-    const at = placedAt.get(npc.id);
+    settleMoves(sim); // a journal seam of another quest can gate a script move too
+    const at = whereIs(npc.id, sim);
     const requires = [...new Set(seams.filter((x) => x.k === 'requires').map((x) => x.what))];
     const step = {
       act: 'talk', stage, npc: npc.id, cell: at.cell, pos: at.pos, topic: kind === 'topic' ? dial.id : null,
@@ -583,7 +639,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
       }
       const kill = killSet.get(`${q.id}:${st.index}`);
       if ((!best || !best.step || best.cost > 5) && kill && placedAt.has(kill.actor)) {
-        const at = placedAt.get(kill.actor);
+        const at = whereIs(kill.actor, state);
         best = { cost: 5, step: { act: 'kill', stage: st.index, npc: kill.actor, cell: at.cell, pos: at.pos, script: kill.script, seams: [] }, sim: cloneState(state) };
         best.sim.dead.add(kill.actor);
       }
@@ -601,8 +657,9 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
         skipped.delete(st.index);
         plan.steps.push(best.step);
         state = best.sim;
-        if (best.result) applyResult(state, best.result);
+        if (best.result) applyLine(state, best.result);
         state.journal.set(q.id, st.index);
+        settleMoves(state);
         cur = st.index;
         if (best.step.cell) nearCell = best.step.cell;
         if (st.finished) { done = true; break; }
@@ -615,6 +672,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
       plan.steps.push({ act: 'hook', stage: next.index, why: skipped.get(next.index) ?? 'no setter the runner can play' });
       skipped.delete(next.index);
       state.journal.set(q.id, next.index);
+      settleMoves(state);
       cur = next.index;
       if (next.finished) done = true;
     }
