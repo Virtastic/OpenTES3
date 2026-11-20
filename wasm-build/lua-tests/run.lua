@@ -17277,6 +17277,29 @@ do
   actors.noteVoice({ actor = near, file = 'vo/thief.mp3', text = 'Thief!', rec = 'thief' })
   local s2 = says()
   check('an asked-for shout is not held back by the combat voice gap', #s2 == 3 and s2[3].about == 9, tostring(#s2))
+  -- OT3-842: the peer's engine skips say() for an actor still speaking, and since OT3-786 its
+  -- silent 'attack' line from the claimed crime fight lasts seconds: the shout cuts it.
+  local speaking, stopped = {}, 0
+  env.core.sound = {
+    isSayActive = function(o) return speaking[o] == true end,
+    stopSay = function(o) if speaking[o] then stopped = stopped + 1 end speaking[o] = nil end,
+  }
+  env.mp.say = function(obj, topic)
+    if speaking[obj] then return end -- DialogueManager::say: "Actor is already saying something."
+    speaking[obj] = true
+    said[#said + 1] = { obj, topic }
+  end
+  speaking[near] = true -- startCombat's 'attack', still running on the peer's silent clock
+  env.advance(5)
+  local before = #said
+  actors.handlers.MP_CrimeShout({ byId = 9, cellKey = '3,4', kind = 'theft' })
+  check('OT3-842: a witness mid-line has it cut and says thief', stopped == 1 and #said == before + 1
+    and said[#said][1] == near and said[#said][2] == 'thief', tostring(stopped) .. ' ' .. tostring(#said - before))
+  speaking[near] = nil
+  before = #said
+  actors.handlers.MP_CrimeShout({ byId = 9, cellKey = '3,4', kind = 'theft' })
+  check('OT3-842: a silent witness is not stopped, just says thief', stopped == 1 and #said == before + 1)
+  env.core.sound = nil
   local nSaid = #said
   actors.handlers.MP_CrimeShout({ byId = 4, cellKey = '3,4', kind = 'theft' })
   check('no avatar here for that player: nobody shouts', #said == nSaid)

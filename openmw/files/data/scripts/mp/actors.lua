@@ -1728,6 +1728,17 @@ actors.handlers.MP_CrimeShout = function(data)
     end
     print(string.format('[mp] thief shout for #%s: %s at %.0f u', tostring(data.byId), tostring(best.recordId), bestD))
     pendingThief[refKeyOf(best)] = { about = data.byId, at = now }
+    -- OT3-842: the shout cuts the witness's current line. DialogueManager::say skips an actor
+    -- already speaking, and since OT3-786 the peer's silent line lasts its length (8 s when the
+    -- file does not say): the witness whose crime fight the thief's client just claimed has said
+    -- 'attack' (MechanicsManager::startCombat), so the 'thief' asked for here was skipped and
+    -- no bystander heard it. Only the peer runs this, and its lines are silent.
+    local snd = core.sound
+    local busy = snd and snd.isSayActive and select(2, pcall(snd.isSayActive, best)) == true
+    if busy and snd.stopSay then
+        pcall(snd.stopSay, best)
+        print(string.format('[mp] thief shout: %s was mid-line, cut for the shout', tostring(best.recordId)))
+    end
     pcall(mp.say, best, 'thief')
 end
 
