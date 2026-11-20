@@ -408,17 +408,53 @@ export default async function run(ctx) {
   const dir = { x: (me.x - c0.x) / (d2(me, c0) || 1), y: (me.y - c0.y) / (d2(me, c0) || 1) };
   await a.cmd(`snapto:${Math.round(c0.x + dir.x * 400)},${Math.round(c0.y + dir.y * 400)},${Math.round(c0.z + 8)}`);
   await ctx.sleep(1500);
-  await a.cmd(`snapto:${Math.round(c0.x + dir.x * 80)},${Math.round(c0.y + dir.y * 80)},${Math.round(c0.z + 8)}`);
-  await a.eval("window.omw.state.selfDivergence = null; 'x'");
-  if (!wow) await a.waitFor('typeof window.omw.state.selfDivergence === "string" && Number(window.omw.state.selfDivergence) < 96', STEP, 'A\'s avatar is beside the creature').catch((e) => ctx.log('d settle: ' + e.message.split('\n')[0]));
-  await b.cmd(`snapto:${Math.round(c0.x + dir.y * 300)},${Math.round(c0.y - dir.x * 300)},${Math.round(c0.z + 8)}`);
-  await ctx.sleep(1500);
-  // Provoked with ONE REAL SWING, weak (longblade 40) so it starts the fight without ending it;
+  // OT3-857: THE PROVOKING SWING MUST REACH THE CREATURE, or A is not its target. Full sweep on
+  // 349d6da7, try 1: A was snapped 80 u from where the probe had put the forager seconds before
+  // (equip, stance, the 400 u step, B's snap), but the avatar's swing found nothing: '6 in range,
+  // "kwama forager"@174:reach'. Two foragers stood in -2,-7 (netIds 29 and 31; the probe keeps
+  // one row per record) and they wander. No swing, no onHit, no noteAvatarHit (OT3-478), so the
+  // forager took B (300 u away) instead: nine 'hit on peer: Generated:0x12 by kwama forager'
+  // (B's avatar, three landed) in the d1 window, none on A's (0x10), its nearest pass 220 u from
+  // A -- 9 use-bit edges and A's hp 35 throughout. It turned on A only once A's first d2 swing
+  // reached it (hit roll 03:54:30.98, then 0x10 attacked from 03:54:33). The retry passed only
+  // because its forager stood 71 u off.
+  // So: re-read the creature where it stands NOW, snap beside it, swing, and read the peer's
+  // verdict on that swing ('avatar hit roll' = it reached the creature, hit or miss: Creature::
+  // onHit provokes on either; 'avatar swing found nothing' = out of reach, go again). A swing
+  // that reached it is never repeated, so the provocation cannot kill the mark.
+  const peerLines = (re) => Math.max(...[ctx.peerLogTail?.(20000) ?? '', ctx.serverLogTail?.(20000) ?? '']
+    .map((t) => String(t).split(String.fromCharCode(10)).filter((l) => re.test(l)).length));
+  // victim=\"kwama forager\" in the server log's JSON, victim="kwama forager" in a bare peer log.
+  const reachedRe = new RegExp(`avatar hit roll:.*victim=\\\\?"${victim.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\\\?"`);
+  const missedRe = /avatar swing found nothing/;
+  // Provoked with REAL SWINGS, weak (longblade 40) so it starts the fight without ending it;
   // the skill goes back up for A's own swings below.
   await a.cmd('setskill:longblade:40');
-  try { await a.mouseHold(60); } catch {}
-  await a.cmd(`face:${Math.round(c0.x)},${Math.round(c0.y)},${Math.round(c0.z + 30)}`);
-  await a.mouseHold(700);
+  let cNow = c0, provoked = false;
+  for (let attempt = 0; attempt < 4 && !provoked; attempt++) {
+    const pNow = JSON.parse(await a.eval('window.omw.state.actorProbe||"{}"'))[victim];
+    if (pNow && !pNow.dead) cNow = pNow;
+    await a.cmd(`snapto:${Math.round(cNow.x + dir.x * 80)},${Math.round(cNow.y + dir.y * 80)},${Math.round(cNow.z + 8)}`);
+    await a.eval("window.omw.state.selfDivergence = null; 'x'");
+    if (!wow) await a.waitFor('typeof window.omw.state.selfDivergence === "string" && Number(window.omw.state.selfDivergence) < 96', STEP, 'A\'s avatar is beside the creature').catch((e) => ctx.log('d settle: ' + e.message.split('\n')[0]));
+    else await ctx.sleep(800); // the jump reaches the avatar (follow-teleport)
+    const [reached0, missed0] = [peerLines(reachedRe), peerLines(missedRe)];
+    if (attempt === 0) { try { await a.mouseHold(60); } catch {} }
+    await a.cmd(`face:${Math.round(cNow.x)},${Math.round(cNow.y)},${Math.round(cNow.z + 30)}`);
+    await a.mouseHold(700);
+    // The verdict comes on the release's hit frame; give the log a moment to carry it.
+    let reached = 0, missed = 0;
+    for (let k = 0; k < 10 && !reached && !missed; k++) {
+      await ctx.sleep(300);
+      reached = peerLines(reachedRe) - reached0; missed = peerLines(missedRe) - missed0;
+    }
+    ctx.log(`d: provoke ${attempt}: creature ${d2(cNow, c0).toFixed(0)} u from where it first stood (net ${cNow.net ?? '?'}, n ${cNow.n ?? '?'}); swing ${reached ? 'reached it' : missed ? 'found nothing (out of reach): again' : 'no verdict in the log'}`);
+    // No verdict at all (no peer log here) is the old one-swing behaviour, not a reason to swing on.
+    provoked = reached > 0 || !missed;
+  }
+  if (!provoked) ctx.log('d: the provoking swing never reached the creature; the attack bars below will show it');
+  await b.cmd(`snapto:${Math.round(cNow.x + dir.y * 500)},${Math.round(cNow.y - dir.x * 500)},${Math.round(cNow.z + 8)}`);
+  await ctx.sleep(1500);
   await a.cmd('setskill:longblade:100');
   ctx.log(`d: puppets on B: ${await b.eval('window.omw.state.puppets')}`);
   await Promise.all([drain(a), drain(b)]);
@@ -426,7 +462,8 @@ export default async function run(ctx) {
   const tD0 = Date.now();
   // 20 s of the creature attacking a standing A; both keep looking at it.
   for (let i = 0; i < 4; i++) {
-    const cp = JSON.parse(await b.eval('window.omw.state.actorProbe||"{}"'))[victim] || c0;
+    // A's row: the forager A provoked (B's probe may hold the other one of the record, n > 1).
+    const cp = JSON.parse(await a.eval('window.omw.state.actorProbe||"{}"'))[victim] || cNow;
     await Promise.all([a.cmd(`face:${Math.round(cp.x)},${Math.round(cp.y)},${Math.round(cp.z + 30)}`), b.cmd(`face:${Math.round(cp.x)},${Math.round(cp.y)},${Math.round(cp.z + 30)}`)]);
     await ctx.sleep(2500);
     await shot(a, `d1-${i}-a-creature-attacks.png`); await shot(b, `d1-${i}-b-creature-attacks.png`);
