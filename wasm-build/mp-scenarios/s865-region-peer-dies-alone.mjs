@@ -24,7 +24,17 @@ export const timeoutMs = 35 * 60_000;
 // a spare would be promoted into the dead region at once and the outage would not be observable
 // (and a third retail engine on the lane costs ~1 GB for nothing here). The outage timers keep A
 // in and the world up for the whole scenario.
+// peerCrashQuarantine off (OT3-861): the kills here are the scenario's own, not a crash an input
+// caused, and A is the only human in the south region, so A is in flight at every kill that lands
+// after the restarted peer said hello. The supervisor's restart is ~2 s on a warm lane, the killer
+// polls every 2 s, and on 2026-11-20 (sweep of 58414dd9) the second kill landed 170 ms after the
+// restarted peer's hello, with A's frames already forwarded: peer.crash_implicated strikes 2 ->
+// peer.quarantine -> A KICKED ('Failed' !== 'Joined'), i.e. OT3-278 doing its job against a
+// scripted outage. Whether a kill hits before or after hello is a race, so the check is off here;
+// peerquarantine.test.ts covers the quarantine itself.
 export const serverRules = `
+[limits]
+peerCrashQuarantine = false
 [simPeer]
 maxPeers = 0
 warmSpare = false
