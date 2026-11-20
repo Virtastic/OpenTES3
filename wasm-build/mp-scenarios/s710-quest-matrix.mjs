@@ -271,6 +271,16 @@ async function playStep(ctx, c, cells, plan, step, side) {
   if (step.act === 'kill') {
     await goTo(ctx, c, cells, step.cell, step.pos, side);
     seams.push(...await bringNpc(ctx, c, cells, step));
+    // OT3-871: what the stage's script tests besides the death. A GetPCCell: the player must stand
+    // there (bolvynScript writes B5_VenimHort 50 only in the Arena Pit, RedoranMurdered elsewhere).
+    if (step.pcCell && !(await cellNow(c)).startsWith(step.pcCell)) fail(`the stage needs the player in "${step.pcCell}" at ${step.npc}'s death (${step.script}); we stand in "${await cellNow(c)}"`);
+    // A follower (ulyneFollow writes FG_Vas 70 only while Ulyne Henim follows): our travel is a
+    // teleport she cannot follow, so she is fetched beside us before the kill (a seam).
+    if (step.follower) {
+      await c.cmd(`mwscript:${await viaHere(c, cells)}:${fetchLine(step.follower, cells[step.cell] ?? { name: step.cell, interior: !OUTDOOR.test(step.cell) }, step.pos)}`);
+      seams.push(`FETCH follower ${step.follower} to ${step.cell} by mwscript: (the stage needs it following)`);
+      await c.waitFor(standing(step.follower), 30_000, `${c.name}: follower ${step.follower} here`).catch(() => fail(`follower ${step.follower} not seen in ${step.cell} after the fetch`));
+    }
     seams.push(`KILL ${step.npc} by killnpc:`);
     await c.cmd(`killnpc:${step.npc}`);
     await c.waitFor(deadOrGoneExpr(step.npc), 30_000, `${c.name}: ${step.npc} dead`).catch(() => fail(`${step.npc} did not die`));

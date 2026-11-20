@@ -378,3 +378,18 @@ test('OT3-871: a played line or a journal-gated script that PositionCells an NPC
   assert.deepEqual(p.steps[2].pos, [1, 1, -325]);
   assert.equal(t.cells['holding cells'].interior, true);
 });
+
+test('OT3-871: a kill step names the follower and the player\'s cell its stage script also tests (FG_Vas 70, B5_VenimHort 50)', () => {
+  const t = run([...quest('q_vas', [70], 70), ...quest('q_duel', [50], 50),
+    scpt('ulynefollow', 'Begin ulyneFollow\nif ( GetCurrentAiPackage == 3 )\n  if ( GetDeadCount "daris" > 0 )\n    Journal q_vas 70\n  endif\nendif\nEnd'),
+    scpt('bolvynscript', 'Begin bolvynScript\nif ( GetPCCell "Vivec, Arena" == 0 )\n  if ( OnDeath == 1 )\n    Set murdered to 1\n  endif\n  return\nendif\nif ( OnDeath == 1 )\n  Journal q_duel 50\nendif\nEnd'),
+    npc('ulyne', { script: 'ulyneFollow' }), npc('daris'), npc('bolvyn', { script: 'bolvynScript' }),
+    ...hall('ulyne', 'daris', 'bolvyn')]);
+  const vas = t.byId.q_vas.steps[0];
+  assert.deepEqual([vas.act, vas.npc, vas.follower, vas.pcCell], ['kill', 'daris', 'ulyne', undefined]);
+  const duel = t.byId.q_duel.steps[0];
+  assert.deepEqual([duel.act, duel.npc, duel.follower, duel.pcCell], ['kill', 'bolvyn', undefined, 'vivec, arena']);
+  const src = existsSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'wasm-build', 'mp-scenarios', 's710-quest-matrix.mjs'))
+    ? readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'wasm-build', 'mp-scenarios', 's710-quest-matrix.mjs'), 'utf8') : null;
+  if (src) { assert.match(src, /step\.pcCell && !\(await cellNow\(c\)\)\.startsWith\(step\.pcCell\)/); assert.match(src, /fetchLine\(step\.follower/); }
+});

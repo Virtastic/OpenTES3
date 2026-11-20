@@ -291,6 +291,22 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
       if (mv.conds.every((c) => compare(state.journal.get(c.quest) ?? 0, c.cmp, c.value))) state.moved.set(mv.npc, { cell: mv.cell, pos: mv.pos });
     }
   }
+  /** What the script that turns a death into the stage also tests (OT3-871): `follower`, the NPC
+   *  it runs on when it acts only while that NPC follows (GetCurrentAiPackage == 3: ulyneFollow
+   *  writes FG_Vas 70 when Daris Adram is dead AND Ulyne Henim follows the player), and `pcCell`,
+   *  a GetPCCell the player must stand in (bolvynScript: B5_VenimHort 50 only in the Arena Pit,
+   *  RedoranMurdered anywhere else). */
+  function killNeeds(kill) {
+    const text = String(db.scripts.get(kill.script) ?? '').replace(/;.*$/gm, '');
+    const out = {};
+    const owner = (db.attached.get(kill.script) ?? []).find((o) => ex.npcs.has(o));
+    if (owner && owner !== kill.actor && /getcurrentaipackage\s*==\s*3\b/i.test(text)) out.follower = owner;
+    // bolvynScript's shape: `if ( GetPCCell "X" == 0 )` around an OnDeath that writes something
+    // else (a prefix of the cell name, as GetPCCell matches: "Vivec, Arena").
+    const pc = /getpccell\s*,?\s*"([^"]+)"\s*==\s*0/i.exec(text);
+    if (pc && /\bondeath\b/i.test(text)) out.pcCell = pc[1].toLowerCase();
+    return out;
+  }
   /** Where an actor stands for this character now: moved, else placed. */
   const whereIs = (id, state) => state?.moved.get(id) ?? victimAt.get(id);
   const cells = {};
@@ -640,7 +656,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
       const kill = killSet.get(`${q.id}:${st.index}`);
       if ((!best || !best.step || best.cost > 5) && kill && placedAt.has(kill.actor)) {
         const at = whereIs(kill.actor, state);
-        best = { cost: 5, step: { act: 'kill', stage: st.index, npc: kill.actor, cell: at.cell, pos: at.pos, script: kill.script, seams: [] }, sim: cloneState(state) };
+        best = { cost: 5, step: { act: 'kill', stage: st.index, npc: kill.actor, cell: at.cell, pos: at.pos, script: kill.script, seams: [], ...killNeeds(kill) }, sim: cloneState(state) };
         best.sim.dead.add(kill.actor);
       }
       const script = cands.find((x) => x.src === 'script');

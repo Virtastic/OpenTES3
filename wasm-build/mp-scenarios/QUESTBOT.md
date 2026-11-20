@@ -257,8 +257,12 @@ GetDeadCount (`killCountOf`). The planner's share, fixed in quest-plans.mjs:
 No block was a product bug on this evidence; the next run with the waiting seam tells a Dead filter
 that still reads 0 after `killCountOf` reached the count apart (that would be one).
 
-Still a plan limit: a kill whose stage the victim's script sets only under a `GetPCCell` test
-(bolvynScript: B5_VenimHort 50 only in the Arena Pit) is played where the victim stands.
+Also (OT3-871): a played line's `"npc"->PositionCell` and a script move gated by GetJournalIndex
+send the later steps to the new spot (Mehra Milo to the holding cells; vivecArenaScript puts Bolvyn
+in the Arena Pit at B5_VenimHort 30). A kill step carries `pcCell` when its script writes the stage
+only in a cell (bolvynScript's `GetPCCell "Vivec, Arena" == 0` branch writes RedoranMurdered) and
+`follower` when only a following NPC's script writes it (ulyneFollow, FG_Vas 70): the runner checks
+the cell and fetches the follower beside it before the kill.
 
 **Still to do**: the first run on a baked image, script classes off and on; every `blocked`
 row becomes a ticket; the totals go into docs/GATE-EVIDENCE-V2.md. Then persuasion and message
