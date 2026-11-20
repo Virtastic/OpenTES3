@@ -6461,9 +6461,15 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     else if (e.shiftKey && a === first){ e.preventDefault(); last.focus(); }
     else if (!e.shiftKey && a === last){ e.preventDefault(); first.focus(); }
   }
+  // OT3-860: preventScroll. The focus is DEFERRED, and on a client running at 1 fps the timer
+  // fires seconds late: focusing the first button (Controls' x, at the top of a panel that
+  // scrolls at 640x360) then scrolled the panel back to the top after it had been scrolled down
+  // to "Show the tour again", under the pointer of the click that was already on its way, and
+  // the click landed on the key list (s910: the tour never replayed). A panel opens at the top,
+  // so its first button is in view without scrolling anything.
   function focusDialog(d){
     if (!focusBack && document.activeElement && document.activeElement !== document.body) focusBack = document.activeElement;
-    setTimeout(function(){ var f = dialogFocusables(d); if (f.length && !d.contains(document.activeElement)) f[0].focus(); }, 0);
+    setTimeout(function(){ var f = dialogFocusables(d); if (f.length && !d.contains(document.activeElement)) f[0].focus({ preventScroll: true }); }, 0);
   }
   function releaseDialogFocus(){
     var b = focusBack; focusBack = null;
@@ -8093,7 +8099,9 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // The SAME physical key can arrive twice: once here in JS (below) and once as a Lua signal
   // (the engine's A_Social action also fires on O). The Lua one lands a frame later, so
   // without this window it would immediately re-toggle what the keypress just did. After a
-  // JS-handled key we absorb pending signals instead of acting on them.
+  // JS-handled key we absorb pending signals instead of acting on them. OT3-860: Enter and O
+  // handled here no longer reach SDL at all (stopImmediatePropagation in the key handler): a
+  // wall-clock window cannot cover an engine that runs the key seconds later.
   var suppressUntil = 0;
   var settleStarted = false;
   function suppressSignals(){ suppressUntil = Date.now() + 800; }
@@ -8560,7 +8568,13 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     if (act === 'locked'){ showCgNote(); return; } // OT3-763: told, and the key still reaches the game
     if (act === 'accept' || act === 'decline'){ e.preventDefault(); e.stopPropagation(); try { window.__omwPromptAnswer(act === 'accept'); } catch (err) {} return; }
     if (act !== 'chat' && act !== 'social') return;
-    e.preventDefault(); e.stopPropagation(); suppressSignals();
+    // OT3-860: stopImmediatePropagation, so SDL (same node, registered after us) never sees a key
+    // the page has handled. With stopPropagation alone the engine also took the O, its A_Social
+    // raised openSocial, and that echo was absorbed only if it landed within suppressSignals'
+    // 800 ms. A client running at 1 fps processes the key seconds later: the echo then toggled
+    // Social a second time and counted as a fresh O press (s910: the reminder, just reset by
+    // Controls, read "Enter chat" with no O pressed since). The window stays for the other paths.
+    e.preventDefault(); e.stopImmediatePropagation(); suppressSignals();
     // An impatient first-timer pressing the keys the tour is describing has understood it.
     if (tourEl.classList.contains('show')) closeTour();
     if (ready) keyHintMark(act); // OT3-763: the reminder fades once each key has been used

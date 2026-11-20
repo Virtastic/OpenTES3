@@ -126,3 +126,30 @@ test('the top-right corner is the connection indicator\'s alone (maintainer, OT3
   // A whisper a friend sends in creation still comes on screen.
   assert.match(html, /var show = \(chatReady \|\| chatOpen \|\| whisperIn\(\)\) && !chatHidden\(\);/);
 });
+
+// OT3-860 (s910 failed both tries in a sweep on a client at about 1 fps).
+test('a key the page handles never reaches the engine: no late openSocial echo counts as a second O', opts, () => {
+  // The chat/social branch of the keydown shield: the engine (SDL, the same node, registered
+  // later) must not see the O the page just acted on, or its A_Social echo, landing after the
+  // 800 ms window, toggles Social again and marks O used after Controls reset the reminder.
+  const m = /if \(act !== 'chat' && act !== 'social'\) return;([\s\S]*?)if \(act === 'chat'\)\{/.exec(html);
+  assert.ok(m, 'the chat/social branch of the key handler');
+  assert.match(m[1] ?? '', /e\.preventDefault\(\); e\.stopImmediatePropagation\(\); suppressSignals\(\);/);
+  assert.doesNotMatch(m[1] ?? '', /e\.stopPropagation\(\)/, 'stopPropagation alone lets SDL on the same node see the key');
+});
+
+test('a dialog\'s deferred first focus does not scroll it (a late timer moved "Show the tour again" from under the click)', opts, () => {
+  const m = /\/\*A11YDIALOG\*\/([\s\S]*?)\/\*END A11YDIALOG\*\//.exec(html);
+  assert.ok(m);
+  const calls: unknown[] = [];
+  const x = { offsetParent: {}, getAttribute: () => null, focus(o?: unknown) { calls.push(o); } };
+  const keys = { classList: { contains: () => true }, querySelectorAll: () => [x], contains: () => false };
+  const timers: (() => void)[] = [];
+  const fakeDoc = { getElementById: () => null, activeElement: undefined, body: {}, contains: () => true };
+  const { focusDialog } = new Function('document', 'setTimeout', `${m[1]}; return { focusDialog };`)(
+    fakeDoc, (f: () => void) => { timers.push(f); return 0; }) as { focusDialog(d: object): void };
+  focusDialog(keys);
+  assert.equal(calls.length, 0, 'deferred');
+  timers.forEach((f) => f());
+  assert.deepEqual(calls, [{ preventScroll: true }]);
+});
