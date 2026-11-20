@@ -13891,6 +13891,47 @@ do
       check('...after it, a body that swings on its holder while dead here is stood up',
         actorsD.puppetAliveOnHolder({ obj = p4 }) == true and #resurrected == 4 and resurrected[4] == p4)
       check('...and a living one is left alone', actorsD.puppetAliveOnHolder({ obj = p4 }) == false and #resurrected == 4)
+      -- OT3-839 (s595 on 75690b46): the killer walked back into the cave a second after the
+      -- holder stood Melar Baram up; the edge and the bars had gone to B alone, and a standing
+      -- actor's bars never change again. The record of the cell (a state send that no longer
+      -- lists a death this engine took from the network, composed after it) stands it up.
+      local p5 = pbody('0x1045155')
+      pcall(actorsD.handlers.MP_ActorHandoff, { ref = p5, cellKey = 'addamasartus' })
+      actorsD.noteCellDeaths('addamasartus', {}) -- the entry's record, from before the kill
+      now = now + 1
+      pcall(actorsD.handlers.MP_ActorDeath, { ref = p5, cellKey = 'addamasartus' }); deadHere[p5] = true
+      now = now + 60
+      check('OT3-839: a record composed before the death stands nothing up (it is stale about it)',
+        actorsD._standIfForgotten('addamasartus', 'o:0x1045155', p5) == false and #resurrected == 4)
+      actorsD.noteCellDeaths('addamasartus', {'c:999999:0'}) -- back in after the death was forgotten
+      check('OT3-839: a later record that no longer lists a death taken from the network stands the corpse up',
+        #resurrected == 5 and resurrected[5] == p5 and localsOf[p5] == true)
+      local p6 = pbody('0x1045156')
+      pcall(actorsD.handlers.MP_ActorHandoff, { ref = p6, cellKey = 'addamasartus' })
+      pcall(actorsD.handlers.MP_ActorDeath, { ref = p6, cellKey = 'addamasartus' }); deadHere[p6] = true
+      now = now + 0.5
+      actorsD.noteCellDeaths('addamasartus', {})
+      check('OT3-839: ...but not inside the kill guard (a record crossing the death)', #resurrected == 5)
+      local p7 = pbody('0x1045157')
+      pcall(actorsD.handlers.MP_ActorHandoff, { ref = p7, cellKey = 'addamasartus' }); deadHere[p7] = true
+      now = now + 10
+      actorsD.noteCellDeaths('addamasartus', {})
+      check('OT3-839: ...and never a corpse no network death made (an NPC the content placed dead)',
+        deadHere[p7] == true and resurrected[#resurrected] ~= p7)
+      check('OT3-839: ...while the guarded one stands up on the next record past the guard',
+        resurrected[#resurrected] == p6 and #resurrected == 6)
+      local ac839 = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+      local att839 = ac839:match('local function attachActorPuppets%(cellKey%)(.-)\nend') or ''
+      check('OT3-839: a puppet attached after the record (a cached cell walked back into) is checked too',
+        att839:find('standIfForgotten(puppetActors[key].cellKey, key, obj)', 1, true) ~= nil)
+      local sif = ac839:match('local function standIfForgotten%(cellKey, key, obj%)(.-)\nend') or ''
+      check('OT3-839: the holder never stands up from a record, nor a phase copy',
+        sif:find('held[cellKey]', 1, true) ~= nil and sif:find('variants.isVariant', 1, true) ~= nil)
+      local rv = ac839:match('actors%.handlers%.MP_ActorRevive = function%(data%)(.-)\nend') or ''
+      local tre = ac839:match('local function trackReviveEdge%(data, obj%)(.-)\nend') or ''
+      check('OT3-839: the holder tracks a corpse it revives so its revive edge answers the server',
+        rv:find('trackReviveEdge(data, obj)', 1, true) ~= nil and tre:find('cell.actors[key].dead = true', 1, true) ~= nil
+        and ac839:find('trackReviveEdge(p.data, obj)', 1, true) ~= nil)
     end
     local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
     local ncd = ac:match('function actors%.noteCellDeaths%(cellKey, keys%)(.-)\nend') or ''

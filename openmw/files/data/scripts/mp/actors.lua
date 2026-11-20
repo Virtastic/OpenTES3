@@ -215,8 +215,21 @@ local REVIVE_RETRY_S, STATS_REVIVE_GUARD_S = 30, 1.5
 local pendingRevives = {} -- { data = the ActorRevive body, untilT = realtime }
 local killedAt = {} -- refKey -> realtime a death was applied here
 local recordedDead = {} -- refKey -> true: killed here by the world's record (not a live death)
+-- OT3-839 (s595 on 75690b46): A CORPSE THIS ENGINE KEPT WHILE ITS DEATH WAS FORGOTTEN. A viewer's
+-- engine keeps a cell it left in memory, corpse and all. The death's undoing reached it by three
+-- roads, all live: the relayed ActorRevive (the holder's revive edge), the holder's bars after the
+-- resurrect, and a holder swing. A killer who walked back in a second after the holder stood the
+-- actor up missed all three: the edge and the bars went out to whoever was in the cell then (B),
+-- and a standing actor's bars do not change again. A never saw Melar Baram stand although the
+-- server asked the holder four times. THE RECORD DECIDES: a state send for the cell that no
+-- longer lists a death this engine took from the network AFTER it applied it (past the kill
+-- guard) has forgotten that death, so the puppet stands up. Only network deaths: a content
+-- corpse (an NPC placed dead) is no one's death to forget.
+local netDeadAt = {} -- refKey -> realtime this engine's copy was killed by the network
+local lastRecord = {} -- cellKey -> { listed = refKey set, at = realtime }: the last state send (viewer cells)
 local function killRecorded1(obj, key)
     killedAt[key] = core.getRealTime()
+    netDeadAt[key] = killedAt[key]
     recordedDead[key] = true
     local okD, dead = pcall(types.Actor.isDead, obj)
     if okD and not dead and not sawDie[key] and mp.muteOnDeath then pcall(mp.muteOnDeath, obj, true) end
@@ -898,6 +911,23 @@ end
 
 -- --------------------------------------------------------------- non-holder puppets
 
+-- OT3-839: a puppet dead here by the network's word whose cell's last record (state send),
+-- composed after that death, leaves it out: the world forgot it, so it stands up here.
+local function standIfForgotten(cellKey, key, obj)
+    local rec = lastRecord[cellKey]
+    local d = netDeadAt[key]
+    if not rec or not d or held[cellKey] or rec.listed[key] or not puppetActors[key] then return false end
+    if rec.at - d <= STATS_REVIVE_GUARD_S then return false end -- the death came after (or with) the record
+    local okv, isVar = pcall(variants.isVariant, obj)
+    if okv and isVar then return false end -- OT3-268: a phase copy's death is no row in the record
+    local okd, dead = pcall(types.Actor.isDead, obj)
+    if not (okd and dead) then netDeadAt[key] = nil; return false end
+    print(string.format('[mp] actor %s dead here, death forgotten by the record of %s: stood up', tostring(obj.recordId), tostring(cellKey)))
+    actors.reviveLocal(obj)
+    return true
+end
+actors._standIfForgotten = standIfForgotten -- test handle
+
 local function attachActorPuppets(cellKey)
     for _, obj in ipairs(cellActors(cellKey)) do
         local key = refKeyOf(obj)
@@ -918,6 +948,9 @@ local function attachActorPuppets(cellKey)
                 if pendingDeaths[key] then
                     pendingDeaths[key] = nil
                     killRecorded1(obj, key) -- OT3-616: no OnDeath for a death we were not shown
+                else
+                    -- OT3-839: the record came before the puppet (a cached cell walked back into).
+                    standIfForgotten(puppetActors[key].cellKey, key, obj)
                 end
             end
         end
@@ -2129,6 +2162,7 @@ actors.handlers.MP_ActorDeath = function(data)
     -- death edge before the bars that would kill it too).
     if obj then
         killedAt[refKeyOf(obj)] = core.getRealTime() -- OT3-781: a bar report from before it is stale
+        netDeadAt[refKeyOf(obj)] = killedAt[refKeyOf(obj)] -- OT3-839
         if data.mute == true then
             sawDie[refKeyOf(obj)] = nil
             if mp.muteOnDeath then pcall(mp.muteOnDeath, obj, true) end
@@ -2283,6 +2317,7 @@ function actors.reviveLocal(obj)
     end
     sawDie[key] = nil -- OT3-616: alive again: its next death is a new one
     recordedDead[key] = nil
+    netDeadAt[key] = nil -- OT3-839
     pendingDeaths[key] = nil
     if mp.muteOnDeath then pcall(mp.muteOnDeath, obj, false) end
     if puppetActors[key] then pcall(function() obj:sendEvent('MP_Revive', {}) end)
@@ -2295,6 +2330,21 @@ function actors.reviveLocal(obj)
         pcall(function() obj:sendEvent('RemoveAIPackages', 'Combat') end)
     end
 end
+-- OT3-839: THE HOLDER ANSWERS A REVIVE IT APPLIED. Its revive edge (broadcastCell) is what tells
+-- the server the revive is done and relays it to the viewers, and it fires on a tracked death. A
+-- revive applied on the grant's own tick (s595: B's entry granted the cave and asked for Melar
+-- Baram in the same breath) stood up a corpse not tracked yet, so no edge went out: the server
+-- re-asked on every entry and no viewer was ever sent the ActorRevive.
+local function trackReviveEdge(data, obj)
+    local cell = type(data) == 'table' and type(data.cellKey) == 'string' and held[data.cellKey] or nil
+    if not cell or puppetActors[refKeyOf(obj)] then return end
+    local okd, dead = pcall(types.Actor.isDead, obj)
+    if not (okd and dead) then return end
+    local key = refKeyOf(obj)
+    cell.actors[key] = cell.actors[key] or { deathNo = 0 }
+    cell.actors[key].dead = true
+end
+actors._trackReviveEdge = trackReviveEdge -- test handle
 actors.handlers.MP_ActorRevive = function(data)
     local obj = actorOf(data)
     if not obj then
@@ -2304,6 +2354,7 @@ actors.handlers.MP_ActorRevive = function(data)
         return
     end
     print('[mp] revive applied: ' .. tostring(obj.recordId))
+    trackReviveEdge(data, obj)
     actors.reviveLocal(obj)
 end
 function actors.reviveRetryTick()
@@ -2313,6 +2364,7 @@ function actors.reviveRetryTick()
         local obj = actorOf(p.data)
         if obj then
             print('[mp] revive applied (queued): ' .. tostring(obj.recordId))
+            trackReviveEdge(p.data, obj)
             actors.reviveLocal(obj); table.remove(pendingRevives, i)
         elseif now > p.untilT then
             print('[mp] revive expired (never loaded here) in ' .. tostring(p.data.cellKey))
@@ -2425,11 +2477,14 @@ function actors.noteCellDeaths(cellKey, keys)
             local okv, valid = pcall(function() return o and o:isValid() end)
             if okv and valid then listed[refKeyOf(o)] = true end
         end
+        lastRecord[cellKey] = { listed = listed, at = core.getRealTime() } -- OT3-839
         for key, p in pairs(puppetActors) do
             if p.cellKey == cellKey and recordedDead[key] and not listed[key] then
                 recordedDead[key], killedAt[key] = nil, nil
                 print('[mp] recorded death forgotten by the record: ' .. tostring(key) .. ' in ' .. tostring(cellKey))
             end
+            -- OT3-839: and a body still dead here stands up now, not on bars that may never change.
+            if p.cellKey == cellKey and not listed[key] and p.obj and p.obj:isValid() then standIfForgotten(cellKey, key, p.obj) end
         end
     end
     -- The record answered the request broadcastCell sent once the cell had actors (#431):
@@ -2793,6 +2848,7 @@ function actors.reset()
     pendingDeaths = {}
     sawDie = {}
     pendingRevives, killedAt, recordedDead = {}, {}, {} -- OT3-781
+    netDeadAt, lastRecord = {}, {} -- OT3-839
 end
 
 function actors.init(d)
