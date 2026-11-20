@@ -1567,6 +1567,9 @@ export class Connection implements Peer {
       if ((e.pose.flags & POSE_OBSERVER_BIT) !== 0) continue;
       const p = this.ctx.roster.get(e.id);
       if (!p || p.system === true || !p.inWorld) continue;
+      // OT3-859: a downed body is pinned where it went down (see handleMove): not even the
+      // peer's copy of it moves the pose everyone renders the body at.
+      if (this.ctx.downed?.isDowned(p.id)) continue;
       // OT3-204: ONE AUTHOR PER AVATAR. Every peer near a border drives an avatar of the player
       // (peersNear); only the region peer that owns the player's cell is canonical. The other's
       // pose is a few frames apart and would make the player jitter between two bodies.
@@ -1682,6 +1685,17 @@ export class Connection implements Peer {
   private handleMove(seq: number, payload: Buffer): void {
     const player = this.player!;
     if (seq <= player.moveSeq) return; // stale or replayed frame
+    // OT3-859: A DOWNED BODY STAYS WHERE IT WENT DOWN. core/downed.ts keeps the revive spot (the
+    // marker, the prompt's and the range check's origin) at the pose accepted at the down; the
+    // poses a dead client sends after it (its death animation's root motion slid A ~95 u in 4 s
+    // in s221, 349d6da7) moved the body everyone else is shown -- a late viewer's puppet, the
+    // peer's placed avatar -- away from that spot, and nothing bounds what a modified client
+    // sends while it lies there. So nothing moves it: the frame is consumed and dropped until
+    // the down ends (revive stands the player up AT the spot; a respawn teleports).
+    if (!this.isSystem && this.ctx.downed?.isDowned(player.id)) {
+      player.moveSeq = seq;
+      return;
+    }
     // Phase 3: while the PEER's pose stream is fresh, the peer's answer is the canonical
     // pose and the client's claim must not interleave with it — two writers at different
     // rates is visible jitter for every observer. The frame is still consumed (seq

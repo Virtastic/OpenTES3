@@ -2522,6 +2522,27 @@ namespace MWMechanics
                 movement = osg::Vec3f();
             }
 
+            // OT3-859: A PLAYER'S BODY DIES IN PLACE IN MP. Death is animation-controlled
+            // (isMovementAnimationControlled), so the death animation's root motion slides the
+            // corpse: A's own body moved ~95 u in 4 s (s221, 349d6da7), and every client's puppet
+            // of A slides its own way, since each plays its own random death group. A downed
+            // player is revived from where the server accepted the down (core/downed.ts: the
+            // marker, the prompt's and the range check's origin), so a body that slid away from
+            // it is a body a reviver walks to and gets no prompt at. The local player (while the
+            // peer rules the body: singleplayer keeps vanilla), a client's puppet of another
+            // player and the peer's avatar keep no horizontal death motion; gravity and
+            // floating to the surface (z) still apply.
+            if (mDeathState != CharState_None)
+            {
+                const ESM::RefNum ref = mPtr.getCellRef().getRefNum();
+                if ((mPtr == getPlayer() && MWMP::peerRulesBody()) || MWMP::isPlayerPuppet(ref)
+                    || MWMP::isAvatar(ref))
+                {
+                    movement.x() = 0.f;
+                    movement.y() = 0.f;
+                }
+            }
+
             if (mFloatToSurface && world->isSwimming(mPtr))
             {
                 if (cls.getCreatureStats(mPtr).isDead()
