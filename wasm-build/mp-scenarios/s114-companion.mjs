@@ -10,9 +10,18 @@
 //
 // Live proof: A talks to an NPC, recruits it, walks off; B -- who did nothing -- sees the NPC
 // arrive next to A.
+//
+// OT3-866: THE NPC MUST NOT BE A QUEST NPC. A phase-relevant NPC (one the phase tables list:
+// in Seyda Neen fargoth and vodunius nuccius) is not claimed at all: the recruit FORKS it into
+// the recruiter's phase (s722, worldstate followClaim -> escort.ts), so A's copy follows A and
+// the original stays at its post for everyone else -- B included, by design. The old pick took
+// any living non-guard NPC both clients saw; on the 80f43aa0 sweep it drew fargoth (server:
+// actor.follow_claim by:"fork"), A's copy arrived (0 u) and B's stayed where it was (2469 u),
+// which read as a dropped relay. The pick is now the quest-free townsfolk s561/s622 use, and the
+// server's verdict on the claim is checked so a fork can never again pass for a relay fault.
 import assert from 'node:assert/strict';
 import { goToCompanion } from './_companion.mjs';
-import { pickUntil } from './_probe.mjs';
+import { PEACEFUL, pickShared, srvEvents } from './_phase.mjs';
 
 const STEP = 30_000;
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
@@ -26,12 +35,11 @@ export default async function run(ctx) {
   for (const c of [a, b]) {
     await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, `${c.name} puppeted the cell actors (the peer holds it)`);
   }
-  // A living NPC both see, that is not a guard (guards have their own ideas).
-
-  let pa, pb, rec;
-  ({ found: rec, probes: [pa, pb] } = await pickUntil(ctx, () => Promise.all([probeOf(a), probeOf(b)]), (pa, pb) => Object.keys(pa).find((r) => r !== 'player' && pb[r] && !pa[r].dead && !pa[r].guard && !/mudcrab|scrib|rat|slaughterfish|kwama|cliff/.test(r)))); // an NPC, not wildlife: #139 tried to talk a slaughterfish into following
-  assert.ok(rec, 'need a living NPC visible to both clients');
-  const start = pa[rec];
+  // A living NPC both see: quest-free townsfolk (not a guard, not wildlife -- #139 tried to talk
+  // a slaughterfish into following -- and not phase-relevant, OT3-866 above).
+  const rec = await pickShared(ctx, [a, b], PEACEFUL);
+  const start = (await probeOf(a))[rec];
+  assert.ok(start, `need "${rec}" on A's probe`);
   ctx.log(`A recruits "${rec}" at (${Math.round(start.x)},${Math.round(start.y)})`);
 
   // Stand beside them first, as you do to talk. The probe is STALE on an in-suite client
@@ -62,9 +70,22 @@ export default async function run(ctx) {
     await ctx.sleep(3_000);
   }
   await ctx.sleep(500);
+  const claimsAt = srvEvents(ctx, 'actor.follow_claim').length;
   await a.cmd(`follow:${rec}`);
   await a.cmd('dlg:release');
   await ctx.sleep(2_500); // companion.lua polls at 1 Hz
+  // OT3-866: the server must have taken this as a SHARED claim. by:"fork" means a per-phase copy
+  // follows A and B rightly keeps seeing the original: nothing below would test the relay.
+  const claim = await (async () => {
+    for (const until = Date.now() + 20_000; Date.now() < until; await ctx.sleep(500)) {
+      const c = srvEvents(ctx, 'actor.follow_claim').slice(claimsAt).find((e) => e.follow !== null && e.follow !== undefined);
+      if (c) return c;
+    }
+    return null;
+  })();
+  assert.ok(claim, `the server logged no actor.follow_claim for A's recruit of "${rec}" (the claim never arrived)`);
+  ctx.log(`server took the claim: ${JSON.stringify(claim)}`);
+  assert.ok(claim.by !== 'fork', `"${rec}" forked for A (phase-relevant): B sees the original by design, so this run cannot test the relay -- pick a quest-free NPC`);
   // The claim is on the holder now; AiFollow activates only with A in range and in sight
   // (backlog 453), so go and stand where the peer really has them before walking off.
   await goToCompanion(ctx, a, rec, start);
