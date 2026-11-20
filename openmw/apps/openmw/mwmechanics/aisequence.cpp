@@ -10,6 +10,7 @@
 #include "../mwbase/environment.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
 #include "../mwmp/puppets.hpp"
+#include "../mwmp/threatrule.hpp"
 #include "../mwworld/class.hpp"
 #include "actorutil.hpp"
 #include "aiactivate.hpp"
@@ -306,23 +307,18 @@ namespace MWMechanics
 
                     // OT3-478 (sim peer, threat-lite): between players' bodies the nearest no
                     // longer simply wins. The avatar that hit this actor in the last
-                    // sThreatMemorySec counts sThreatAttackerBonus units closer, and the body it
-                    // already fights sThreatStickyBonus closer, so a tank who keeps hitting holds
+                    // kThreatMemorySec counts kThreatAttackerBonus units closer, and the body it
+                    // already fights kThreatStickyBonus closer, so a tank who keeps hitting holds
                     // it off a healer standing nearer, and it does not flip between two players
                     // at almost the same distance. Non-avatar targets keep the vanilla rule.
+                    // OT3-843: a signed rank (threatrule.hpp), never clamped at 0: the clamp tied the
+                    // tank with the body it was biting in melee and the tie kept the bitten one.
                     if (MWMP::threatRuleOn() && MWMP::isAvatar(target.getCellRef().getRefNum()))
                     {
-                        constexpr float sThreatMemorySec = 6.f;
-                        constexpr float sThreatAttackerBonus = 768.f;
-                        constexpr float sThreatStickyBonus = 256.f;
-                        float d = (targetPos.asVec3() - vActorPos).length();
-                        if (it == mPackages.begin())
-                            d -= sThreatStickyBonus;
                         const ESM::RefNum last
-                            = MWMP::lastAvatarAttacker(actor.getCellRef().getRefNum(), sThreatMemorySec);
-                        if (last.isSet() && last == target.getCellRef().getRefNum())
-                            d -= sThreatAttackerBonus;
-                        distTo = d > 0.f ? d * d : 0.f;
+                            = MWMP::lastAvatarAttacker(actor.getCellRef().getRefNum(), MWMP::kThreatMemorySec);
+                        distTo = MWMP::threatRank((targetPos.asVec3() - vActorPos).length(), it == mPackages.begin(),
+                            last.isSet() && last == target.getCellRef().getRefNum());
                     }
 
                     // Pick the closest fightable target
