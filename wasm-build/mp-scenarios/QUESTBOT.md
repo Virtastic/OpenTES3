@@ -162,7 +162,7 @@ Needs an engine bake with `TEST_HOOKS=1` (C++ and Lua changed) and retail data. 
 
 ## The matrix: every quest's dialogue path (OT3-645)
 
-**Status: built, not yet run.** The generator is `server/tools/quest-plans.mjs` (unit test
+**Status: built; first solo run 349d6da7 (OT3-865, below).** The generator is `server/tools/quest-plans.mjs` (unit test
 `server/test/questplans.test.ts`, synthetic records only); the runner is the scenario
 `s710-quest-matrix.mjs`. A measurement, not a gate: s710 SKIPs unless `QUEST_MATRIX=1`.
 
@@ -213,6 +213,29 @@ stage behind and beside A; A's step must not move B's journal or gold, nor B's s
 right after it (`_isolation.mjs`, OT3-864): B arrives at a plan with its quest often already
 moved by earlier plans (journal seams, a greeting or topic line whose result journals another
 quest), logged as "carried in", which is not a leak. The JSON goes to `quest-matrix/<run id>-<mode>[-classes].json` (gitignored).
+
+**What the first solo run taught (OT3-865, 349d6da7: 2 played, 37 seams, 89 blocked of 128).**
+Nearly every block came from the runner or the plans rather than the game, so:
+- **Each plan gets a fresh character** (a new account and browser; `QUEST_FRESH=0` keeps one
+  character for the whole run). With one character, the 2nd plan's script hooks
+  (c3_destroydagoth 50) put it at the endgame. A seam of a2_4_milogone made SpyMasterScript
+  disable Caius (9 plans). Setting fg_killcronies 10 made Eydis and Lorbumol start combat, so the
+  window was refused (16 plans, "noopen"). Seams killed Lorbumol and Nibani, and journal seams
+  carried later quests to their after-the-quest lines. `_qmrun.mjs`.
+- **Travelling seams go first**: a `dead` seam walks to its victim, and the talk used to run
+  there ("not seen", 13 plans).
+- **A side branch that shadows the path is passed over** by the generator. In B5_*Hort 5/10, the
+  RedoranMurdered seams make the murder lines answer the Hortator step first. In
+  FG_DissaplaMine 55, Teres's death makes "You're still here?" answer the reward. A step whose
+  `mayAnswerFirst` INFO tests what an earlier step's seam or kill set has that earlier stage
+  re-planned as another branch.
+- **An NPC some line Enables** (the cavern ghosts, which only the Moon-and-Star enables) is
+  `enableable` in the plan, and enabled as a logged seam when it is not seen.
+- **A stage already passed** (one line set a later stage too) is a pass, not a block.
+- **`QUEST_OUT` outside the checkout** is mounted into the harness container (the container
+  sees only `/repo`), and a failed write falls back to `quest-matrix/`.
+Still a plan limit: a kill whose stage the victim's script sets only under a `GetPCCell` test
+(bolvynScript: B5_VenimHort 50 only in the Arena Pit) is played where the victim stands.
 
 **Still to do**: the first run on a baked image, script classes off and on; every `blocked`
 row becomes a ticket; the totals go into docs/GATE-EVIDENCE-V2.md. Then persuasion and message

@@ -191,3 +191,43 @@ test('a stage nothing playable sets becomes a hook step; --quests narrows the pl
   assert.equal(t.summary.total, 1);
   assert.ok(!JSON.stringify(t).includes('"text"'), 'dialogue text leaked into the plans');
 });
+
+// OT3-865: B5_ArobarHort's shape. Stages 5 and 10 are the "you murdered a councilor" branch (a
+// global seam each: 1, then 2); 20 is the Hortator line, which the murder lines (earlier in the
+// topic) answer first once that global is set; 50 finishes. The greedy ascending path took 5 and
+// 10 and its stage-20 step could never be answered (349d6da7: 4 councilors blocked@20).
+const hortator = (): Buffer[] => [
+  dial('q_hort', 4),
+  info({ id: 'hn', name: true }),
+  info({ id: 'h5', index: 5 }), info({ id: 'h10', index: 10 }), info({ id: 'h20', index: 20 }), info({ id: 'h50', index: 50, finished: true }),
+  dial('hortator', 0),
+  info({ id: 'murder1', actor: 'councilor', conds: [['02sX0gmurder', 1]], result: 'Journal q_hort 5' }),
+  info({ id: 'murder2', actor: 'councilor', conds: [['02sX0gmurder', 2]], result: 'Journal q_hort 10' }),
+  info({ id: 'vote', actor: 'councilor', conds: [['04JX3q_hort', 20]], result: 'Journal q_hort 50' }), // journal >= 20
+  info({ id: 'ask', actor: 'councilor', result: 'Journal q_hort 20' }),
+  scpt('cavescript', 'Begin CaveScript\nif ( OnActivate == 1 )\n  "ghost_one"->Enable\nendif\nEnd'),
+  npc('councilor'), npc('ghost_one'),
+  dial('q_ghost', 4), info({ id: 'gn', name: true }), info({ id: 'g10', index: 10, finished: true }),
+  dial('my story', 0), info({ id: 'story', actor: 'ghost_one', result: 'Journal q_ghost 10' }),
+  record('DOOR', [['NAME', z('hall_door')]]),
+  cell('Council Hall', [['hall_door', 0, 0, 0], ['councilor', 10, 20, 30]]),
+  cell('Cavern', [['ghost_one', 5, 5, 5]]),
+];
+
+test('OT3-865: a side branch whose seam makes an earlier INFO answer a later step is passed over', () => {
+  const p = run(hortator()).byId.q_hort;
+  assert.deepEqual(p.steps.map((x: { act: string; stage: number }) => [x.act, x.stage]), [['talk', 20], ['talk', 50]]);
+  assert.equal(p.steps[0].expectInfo, 'ask');
+  assert.equal(p.steps[0].mayAnswerFirst, undefined);
+  assert.equal(p.complete, true);
+  const why = Object.fromEntries(p.skipped.map((x: { stage: number; why: string }) => [x.stage, x.why]));
+  assert.match(why[10], /another branch \(its global gmurder makes INFO murder2 answer stage 20 first\)/);
+  assert.match(why[5], /another branch \(its global gmurder makes INFO murder1 answer stage 20 first\)/);
+});
+
+test('OT3-865: a speaker some script Enables is marked enableable; others are not', () => {
+  const t = run(hortator());
+  assert.equal(t.byId.q_ghost.steps[0].npc, 'ghost_one');
+  assert.equal(t.byId.q_ghost.steps[0].enableable, true);
+  assert.equal(t.byId.q_hort.steps[0].enableable, undefined);
+});

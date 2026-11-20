@@ -19,6 +19,7 @@
 //   QUEST_MATRIX=1 SCENARIOS=s710 [QUEST_MODE=solo|pair] [QUEST_FILTER=<regex on the plan id>]
 //     [QUEST_KINDS=quest,rank,readmit] [QUEST_LIMIT=n] [QUEST_BUDGET_MIN=720]
 //     [QUEST_PLANS=<plans.json or its dir>] [QUEST_OUT=<file>] (relative paths: to the checkout) [HARNESS_SCRIPT_CLASSES=1] \
+//     [QUEST_FRESH=0] (default: a fresh character per plan; 0 = one character plays every plan) \
 //     ... bash ci/jenkins/run-harness.sh      (the full command: CLAUDE.md "Build and sweep commands")
 // The plans are generated at the start from play/mwdata into a temp dir (nothing from retail
 // data goes into git); the matrix is written as JSON to QUEST_OUT, by default
@@ -42,19 +43,23 @@
 //     preferred; the plan names one per cell), and Player->Position from an interior lands in
 //     the exterior (MWScript OpPosition does); the cell mirror then reads the plan's cell key.
 //   - the speaker stands near the placed spot the ESM gives it (townsfolk wander: moveNear
-//     follows the probe); an NPC disabled at the start is reported blocked ("not seen").
-//   - one character can play hundreds of quests in a row: what one quest does to the character
-//     (factions joined, NPCs killed, disposition) may block a later one; such rows say so.
+//     follows the probe); an NPC disabled at the start that some line Enables (the plan's
+//     `enableable`) is enabled as a seam when it is not seen; any other is reported blocked.
+//   - EACH PLAN ON A FRESH CHARACTER (OT3-865): the 349d6da7 solo run played 128 plans on one
+//     character and most of its 89 blocks were earlier plans' doing (the endgame reached by the
+//     2nd plan's script hooks, Caius disabled by a2_4_milogone, Eydis and Lorbumol fighting after
+//     fg_killcronies 10, Nibani killed): _qmrun.mjs. QUEST_FRESH=0 is the old one-character run.
 // RETAIL DATA (+ Tribunal/Bloodmoon for their rows) + the managed peer + TEST_HOOKS. Unrun at
 // commit time.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { basename, isAbsolute, join } from 'node:path';
 import { BOOT, RETAIL, ROOT, deadOrGoneExpr } from './_phase.mjs';
 import { countOf, factionOf } from './_journey.mjs';
 import { snap, stepLeaks } from './_isolation.mjs';
+import { alreadyPast, fallbackPath, freshPerPlan, matrixPath, seamOrder } from './_qmrun.mjs';
 import { bot, changeCellAndBack, choose, closeAll, goodbye, pickTopic, stageExpr, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 
 export const managedPeer = true;
@@ -66,6 +71,7 @@ const MODE = process.env.QUEST_MODE === 'pair' ? 'pair' : 'solo';
 const FILTER = process.env.QUEST_FILTER ? new RegExp(process.env.QUEST_FILTER, 'i') : null;
 const KINDS = new Set((process.env.QUEST_KINDS ?? 'quest,rank,readmit').split(',').map((s) => s.trim()));
 const LIMIT = Number(process.env.QUEST_LIMIT ?? 0) || Infinity;
+const FRESH = freshPerPlan(process.env);
 const STAGE_MS = 15_000;
 const ATTR_CMD = { strength: 'SetStrength', intelligence: 'SetIntelligence', willpower: 'SetWillpower', agility: 'SetAgility', speed: 'SetSpeed', endurance: 'SetEndurance', personality: 'SetPersonality', luck: 'SetLuck' };
 const OUTDOOR = /^-?\d+,-?\d+$/;
@@ -167,7 +173,19 @@ const answered = (r, want) => [String(r.info), ...((r.responses ?? []).filter((x
 function doneExpr(plan, step) {
   if (step.expectRank) return `(function(){var f=JSON.parse(window.omw.state.factions||"{}");for(var k in f){if(k.toLowerCase()===${JSON.stringify(plan.faction)})return Number(String(f[k]).split("|")[0])>=${Number(step.expectRank)};}return false;})()`;
   if (step.expectReadmit) return `(function(){var f=JSON.parse(window.omw.state.factions||"{}");for(var k in f){if(k.toLowerCase()===${JSON.stringify(plan.faction)})return String(f[k]).split("|")[2]==="false";}return false;})()`;
-  return stageExpr(plan.id, step.stage);
+  return `(${stageExpr(plan.id, step.stage)}||(function(){var j=JSON.parse(window.omw.state.journalEngine||"{}");for(var k in j){if(k.toLowerCase()===${JSON.stringify(String(plan.id).toLowerCase())})return Number(j[k])>${Number(step.stage)};}return false;})())`;
+}
+
+/** A speaker or victim the plan says some line Enables (`enableable`), not in the probe after a
+ *  short wait: enable it with that line (a seam; the Cavern of the Incarnate's ghosts, which only
+ *  the Moon-and-Star's pickup enables). Returns the seam label, or null. */
+async function enableIfUnseen(ctx, c, cells, step) {
+  if (!step.enableable) return null;
+  const seen = `!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(step.npc)}]`;
+  if (await c.waitFor(seen, 15_000, `${c.name} sees ${step.npc}`).then(() => true, () => false)) return null;
+  await c.cmd(`mwscript:${await viaHere(c, cells)}:${JSON.stringify(step.npc)}->Enable`);
+  await ctx.sleep(2_000);
+  return `ENABLE ${step.npc} by mwscript: (not seen; a script or line enables it)`;
 }
 
 /** One step for one character. Resolves { seams: [...] } or throws Blocked. */
@@ -175,6 +193,10 @@ class Blocked extends Error {}
 async function playStep(ctx, c, cells, plan, step, side) {
   const seams = [];
   const fail = (why) => { throw new Blocked(why); };
+  // An earlier step's line set a later stage as well (OT3-865: b5_sarethihort 5 read 10): this
+  // stage was passed through, not missed.
+  const at = await stageOf(c, plan.id);
+  if (alreadyPast(at, step.stage)) { ctx.log(`  (${c.name}: ${plan.id} already at ${at}: step ${step.act} ${step.stage} passed)`); return { seams }; }
   if (step.act === 'hook') {
     seams.push(`HOOK stage ${step.stage} (${step.why})`);
     await c.cmd(`quest:${plan.id}:${step.stage}`);
@@ -197,6 +219,8 @@ async function playStep(ctx, c, cells, plan, step, side) {
   }
   if (step.act === 'kill') {
     await goTo(ctx, c, cells, step.cell, step.pos, side);
+    const en = await enableIfUnseen(ctx, c, cells, step);
+    if (en) seams.push(en);
     await c.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(step.npc)}]`, 60_000, `${c.name} sees ${step.npc}`).catch(() => fail(`${step.npc} not seen in ${step.cell}`));
     seams.push(`KILL ${step.npc} by killnpc:`);
     await c.cmd(`killnpc:${step.npc}`);
@@ -204,9 +228,15 @@ async function playStep(ctx, c, cells, plan, step, side) {
     await c.waitFor(stageExpr(plan.id, step.stage), STAGE_MS, 'stage').catch(async () => fail(`the death of ${step.npc} did not set ${step.stage} (${step.script}; journal ${await stageOf(c, plan.id)})`));
     return { seams };
   }
-  // talk
+  // talk. The seams that travel (a `dead` seam walks to its victim) first, then the speaker's
+  // cell, then the rest: the 349d6da7 run talked in the victim's cell ("not seen", OT3-865).
+  const ordered = seamOrder(step.seams);
+  const trips = ordered.filter((s) => s.k === 'dead' && s.cell && s.pos);
+  for (const s of trips) seams.push(await applySeam(ctx, c, cells, s, step));
   await goTo(ctx, c, cells, step.cell, step.pos, side);
-  for (const s of step.seams ?? []) seams.push(await applySeam(ctx, c, cells, s, step));
+  for (const s of ordered.slice(trips.length)) seams.push(await applySeam(ctx, c, cells, s, step));
+  const en = await enableIfUnseen(ctx, c, cells, step);
+  if (en) seams.push(en);
   let r;
   try { r = await talkTo(ctx, c, step.npc, { side }); } catch (e) { fail(`talk to ${step.npc}: ${e.message.slice(0, 200)}`); }
   if (step.topic) {
@@ -245,12 +275,17 @@ export default async function run(ctx) {
     .sort((x, y) => order[x.kind] - order[y.kind] || String(x.steps[0]?.cell ?? '').localeCompare(String(y.steps[0]?.cell ?? '')) || x.id.localeCompare(y.id))
     .slice(0, LIMIT);
   ctx.log(`${plans.length} plans to play (${MODE}), of ${all.length}; budget ${BUDGET_MIN} min`);
-  const a = await ctx.launchClient('qm-a', '', BOOT);
-  const b = MODE === 'pair' ? await ctx.launchClient('qm-b', '', BOOT) : null;
-  for (const c of [a, b].filter(Boolean)) {
+  // A fresh character per plan by default (OT3-865, _qmrun.mjs): a new account, a new browser.
+  const join1 = async (label) => {
+    const c = await ctx.launchClient(label, '', BOOT);
     await c.waitFor('window.omw.state.journalSynced === "true"', 60_000, `${c.name}: journal synced`);
     await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, `${c.name}: the peer holds the start cell`);
-  }
+    return c;
+  };
+  let a = await join1('qm-a');
+  let b = MODE === 'pair' ? await join1('qm-b') : null;
+  let fresh = true; // the characters above have played nothing yet
+  ctx.log(FRESH ? 'a fresh character per plan (QUEST_FRESH=0: one for the whole run)' : 'one character plays every plan (QUEST_FRESH=0)');
   const rows = [];
   const leaks = [];
   // A plan with no step: nothing in the data sets any of its stages the runner could reach.
@@ -260,6 +295,14 @@ export default async function run(ctx) {
   }
   for (const plan of plans) {
     if (Date.now() - t0 > (BUDGET_MIN - 10) * 60_000) { rows.push({ id: plan.id, kind: plan.kind, exp: plan.exp, line: plan.line, planned: plan.class, verdict: 'not-run', seams: [] }); continue; }
+    if (FRESH && !fresh) {
+      const n = rows.length;
+      a.close(); if (b) b.close();
+      await ctx.sleep(2_000);
+      a = await join1(`qm-a${n}`);
+      if (b) b = await join1(`qm-b${n}`);
+    }
+    fresh = false;
     const row = { id: plan.id, kind: plan.kind, exp: plan.exp, line: plan.line, planned: plan.class, seams: [], stage: null };
     const rowB = b ? { seams: [], stage: null } : null;
     if (b) {
@@ -306,12 +349,15 @@ export default async function run(ctx) {
   }
   const totals = {};
   for (const r of rows) { const k = r.verdict.replace(/@.*/, ''); totals[k] = (totals[k] ?? 0) + 1; }
-  const out = process.env.QUEST_OUT ? (isAbsolute(process.env.QUEST_OUT) ? process.env.QUEST_OUT : join(ROOT, process.env.QUEST_OUT)) : join(ROOT, 'quest-matrix', `${ctx.runId}-${MODE}${/^(1|true|on|yes)$/i.test(process.env.HARNESS_SCRIPT_CLASSES ?? '') ? '-classes' : ''}.json`);
-  try {
-    mkdirSync(join(out, '..'), { recursive: true });
-    writeFileSync(out, JSON.stringify({ mode: MODE, scriptClasses: process.env.HARNESS_SCRIPT_CLASSES ?? '', filter: process.env.QUEST_FILTER ?? '', totals, leaks, rows }, null, 1) + '\n');
-    ctx.log(`matrix written to ${out}`);
-  } catch (e) { ctx.log(`(the matrix could not be written to ${out}: ${e.message})`); }
+  const out = matrixPath(process.env, ROOT, ctx.runId, MODE, { join, isAbsolute });
+  const body = JSON.stringify({ mode: MODE, fresh: FRESH, scriptClasses: process.env.HARNESS_SCRIPT_CLASSES ?? '', filter: process.env.QUEST_FILTER ?? '', totals, leaks, rows }, null, 1) + '\n';
+  const write = (f) => { mkdirSync(join(f, '..'), { recursive: true }); writeFileSync(f, body); ctx.log(`matrix written to ${f}`); };
+  try { write(out); } catch (e) {
+    // OT3-865: a host path the harness container cannot see (349d6da7: EACCES on mkdir).
+    const alt = fallbackPath(ROOT, out, { join, basename });
+    ctx.log(`(the matrix could not be written to ${out}: ${e.message}; writing ${alt} instead)`);
+    try { write(alt); } catch (e2) { ctx.log(`(nor to ${alt}: ${e2.message})`); }
+  }
   ctx.log(`MATRIX TOTALS ${JSON.stringify(totals)}; leaks ${leaks.length}`);
   for (const l of leaks) ctx.log(`LEAK ${l}`);
   const playedAny = rows.some((r) => r.verdict === 'played' || r.verdict === 'seams');

@@ -19,6 +19,7 @@
 //   { act: 'script', stage, script, seams }                  -- a script sets it; the runner waits,
 //                                                              then sets the stage by hook (a seam)
 //   { act: 'hook', stage, why }                               -- nothing in the data sets it
+// A talk or kill step whose NPC some script or dialogue line Enables carries `enableable: true`.
 // A SEAM is { k, ... } with k one of: journal (quest, value), global (name, value), item (id, n),
 // faction (id, rank: 1-based), skill (id, value), attribute (id, value), reputation (faction, value),
 // disposition (npc, value), local (npc, name, value), dead (npc), expel (faction), level (value),
@@ -71,6 +72,17 @@ export function satisfying(cmp, v) {
   if (cmp === 'lt') return v > 0 ? 0 : null;
   if (cmp === 'ne') return v === 0 ? 1 : 0;
   return null;
+}
+/** The refs a script or result line enables (`"Ulyne Henim"->Enable`, `ghost_npc_peakstar->Enable`),
+ *  lower case. */
+export function enabledRefs(text) {
+  const out = new Set();
+  for (const raw of String(text ?? '').split(/\r?\n/)) {
+    const line = raw.replace(/;.*$/, '');
+    const m = /(?:"([^"]+)"|([\w'-]+))\s*->\s*enable\b/i.exec(line);
+    if (m) out.add((m[1] ?? m[2]).toLowerCase());
+  }
+  return out;
 }
 /** The values a `Choice "a" 1 "b" 2` result offers. */
 export function choicesOffered(result) {
@@ -238,13 +250,21 @@ export function buildPlans(files, { quests: questRe = null } = {}) {
   const setters = new Map(); // "q:i" -> [{ src:'info', dial, info } | { src:'script', script }]
   const addSetter = (q, i, s) => { const k = `${q}:${i}`; if (!setters.has(k)) setters.set(k, []); setters.get(k).push(s); };
   const infoDial = new Map();
+  const infoById = new Map();
   for (const d of db.dials.values()) {
     for (const inf of d.infos.values()) {
       infoDial.set(inf.id, d);
+      infoById.set(inf.id, inf);
       if (d.type === 4 || !inf.result) continue;
       for (const s of parseScript(inf.result).stagesSet) addSetter(s.quest, s.index, { src: 'info', dial: d, info: inf });
     }
   }
+  // Who some script or dialogue line Enables (OT3-865): such an NPC may be disabled until that
+  // line runs (the Cavern of the Incarnate's ghosts: the Moon-and-Star's MoonAndStar script), so a
+  // step that stands beside it says so and the runner may enable it as a seam when it is not seen.
+  const enabled = new Set();
+  for (const text of db.scripts.values()) for (const id of enabledRefs(text)) enabled.add(id);
+  for (const d of db.dials.values()) for (const inf of d.infos.values()) for (const id of enabledRefs(inf.result)) enabled.add(id);
   const killSet = new Map(); // "q:i" -> { actor, script }
   for (const [id, text] of db.scripts) {
     for (const s of parseScript(text).stagesSet) addSetter(s.quest, s.index, { src: 'script', script: id });
@@ -415,9 +435,34 @@ export function buildPlans(files, { quests: questRe = null } = {}) {
     else if (x.k === 'expel') s.expelled.add(x.faction);
   }
 
+  /** The earlier step whose seam or kill makes a later step's mayAnswerFirst INFO answer first:
+   *  { stage, at, info, what }, or null. The latest such step is the one to pass over. */
+  function shadowingBranch(steps) {
+    for (const [k, step] of steps.entries()) {
+      for (const sid of step.mayAnswerFirst ?? []) {
+        const x = infoById.get(sid);
+        if (!x) continue;
+        for (let e = k - 1; e >= 0; e--) {
+          const prev = steps[e];
+          if (prev.stage === undefined) continue;
+          const sets = (prev.seams ?? []).map((m) => (m.k === 'dead' ? ['dead', m.npc, 1] : m.k === 'global' ? ['global', m.name, m.value] : m.k === 'journal' ? ['journal', m.quest, m.value] : null)).filter(Boolean);
+          if (prev.act === 'kill') sets.push(['dead', prev.npc, 1]);
+          for (const c of x.conds.map(decodeCond)) {
+            if (!['dead', 'global', 'journal'].includes(c.kind)) continue;
+            if (sets.some(([kind, name, val]) => kind === c.kind && name === c.name && compare(Number(val), c.cmp, c.value))) {
+              return { stage: prev.stage, at: step.stage, info: sid, what: c.kind === 'dead' ? `${c.name}'s death` : `${c.kind} ${c.name}` };
+            }
+          }
+        }
+      }
+    }
+    return null;
+  }
+
   const plans = [];
   const quests = [...db.dials.values()].filter((d) => d.type === 4 && (!questRe || questRe.test(d.id)));
-  for (const q of quests) {
+  /** One greedy path through quest `q`, passing over the stages in `exclude` (stage -> why). */
+  function planQuest(q, exclude) {
     const stages = [...q.infos.values()].filter((i) => !i.isName).sort((a, b) => a.index - b.index);
     const plan = { kind: 'quest', id: q.id, exp: expOf(ex.journalFile.get(q.id)), line: factionOfQuest(q.id) ?? (MAIN_QUEST.test(q.id) || EXPANSION_MAIN.has(q.id) ? 'main' : 'side'),
       stages: stages.map((s) => s.index), finished: stages.filter((s) => s.finished).map((s) => s.index), steps: [], skipped: [] };
@@ -425,6 +470,7 @@ export function buildPlans(files, { quests: questRe = null } = {}) {
     let cur = 0, nearCell = null, done = false;
     const skipped = new Map(); // stage -> why (a branch not taken, or nothing playable sets it)
     const bestFor = (st) => {
+      if (exclude.has(st.index)) return { why: exclude.get(st.index) };
       const cands = setters.get(`${q.id}:${st.index}`) ?? [];
       let best = null;
       for (const s of cands.filter((x) => x.src === 'info')) {
@@ -461,7 +507,7 @@ export function buildPlans(files, { quests: questRe = null } = {}) {
       if (done) break;
       // The path stopped short of a finished stage: the first stage past it that some record
       // sets is set by hook (a seam the matrix counts as unplayable), and the path goes on.
-      const next = stages.find((st) => st.index > cur && (setters.get(`${q.id}:${st.index}`) ?? []).length > 0);
+      const next = stages.find((st) => st.index > cur && !exclude.has(st.index) && (setters.get(`${q.id}:${st.index}`) ?? []).length > 0);
       if (!next) break;
       plan.steps.push({ act: 'hook', stage: next.index, why: skipped.get(next.index) ?? 'no setter the runner can play' });
       skipped.delete(next.index);
@@ -471,6 +517,27 @@ export function buildPlans(files, { quests: questRe = null } = {}) {
     }
     plan.skipped = [...skipped].map(([stage, why]) => ({ stage, why }));
     plan.complete = done;
+    return plan;
+  }
+  for (const q of quests) {
+    // A BRANCH THAT SHADOWS THE PATH (OT3-865): the greedy path takes the stages in ascending
+    // order, so it can take a side branch (B5_ArobarHort 5/10: "you murdered a councilor", the
+    // seams RedoranMurdered 1 then 2; FG_DissaplaMine 55: Teres Arothan dead) whose seam then
+    // makes an earlier INFO answer a later step first (Arobar's "murdered" line before the
+    // Hortator choice; Novor Drethan's "You're still here?" before the reward). When a step's
+    // mayAnswerFirst INFO tests what an earlier step's seam or kill set, that earlier stage is
+    // another branch: the path is planned again without it.
+    const exclude = new Map();
+    let plan = planQuest(q, exclude);
+    for (let k = 0; k < plan.stages.length; k++) {
+      const culprit = shadowingBranch(plan.steps);
+      if (culprit === null || exclude.has(culprit.stage)) break;
+      exclude.set(culprit.stage, `another branch (its ${culprit.what} makes INFO ${culprit.info} answer stage ${culprit.at} first)`);
+      const again = planQuest(q, exclude);
+      // Kept only when it lifts that shadow (the later step may need the same state itself).
+      if (again.steps.some((x) => x.stage === culprit.at && (x.mayAnswerFirst ?? []).includes(culprit.info))) { exclude.delete(culprit.stage); break; }
+      plan = again;
+    }
     plan.class = classify(plan);
     plans.push(plan);
   }
@@ -516,6 +583,7 @@ export function buildPlans(files, { quests: questRe = null } = {}) {
     }
   }
 
+  for (const p of plans) for (const s of p.steps) if ((s.act === 'talk' || s.act === 'kill') && enabled.has(s.npc)) s.enableable = true;
   for (const p of plans) for (const s of p.steps) if (s.cell) {
     const row = cellRow(s.cell);
     const v = viaBest.get(s.cell);

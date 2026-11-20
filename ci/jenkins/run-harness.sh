@@ -83,12 +83,24 @@ fi
 case "${HARNESS_PHASE_TABLES:-}" in off|0|none|false) HARNESS_PHASE_TABLES="" ;; esac
 export HARNESS_PHASE_TABLES
 echo "==> phase tables: ${HARNESS_PHASE_TABLES:-OFF}"
+# QUEST_OUT (OT3-865): the matrix is written inside the harness container, which sees the checkout
+# as /repo and nothing else, so the 349d6da7 run's QUEST_OUT=/home/.../logs/x.json failed with
+# EACCES. A path inside the checkout is handed over as its /repo twin; any other absolute path has
+# its directory mounted at the same path.
+QUEST_OUT_MOUNT=""
+if [ -n "${QUEST_OUT:-}" ] && [ "${QUEST_OUT#/}" != "$QUEST_OUT" ]; then
+  case "$QUEST_OUT" in
+    "$SRC"/*) QUEST_OUT="/repo/${QUEST_OUT#"$SRC"/}" ;;
+    *) mkdir -p "$(dirname "$QUEST_OUT")" && QUEST_OUT_MOUNT="-v $(dirname "$QUEST_OUT"):$(dirname "$QUEST_OUT")" ;;
+  esac
+  export QUEST_OUT
+fi
 PASS_ENV=""
 # HARNESS_RETRY=0 (OT3-407): the playtest gate runs without the one retry, so a first failure counts.
 # MEASURE_* (docs/MEASUREMENTS.md): the measurement scenarios s470 / s471 skip unless MEASURE_ON=1.
 # QUEST_* (OT3-645): the quest matrix s710 skips unless QUEST_MATRIX=1 (QUESTBOT.md "The matrix").
 for v in HARNESS_SCRIPT_CLASSES HARNESS_PHASE_TABLES HARNESS_EXTRA_CONFIG HARNESS_RETRY MEASURE_ON MEASURE_THROTTLE MEASURE_RTT_MS MEASURE_LOSS_PCT MEASURE_STEPS MEASURE_STEP_MIN MEASURE_MIN_FPS \
-    QUEST_MATRIX QUEST_MODE QUEST_FILTER QUEST_KINDS QUEST_LIMIT QUEST_BUDGET_MIN QUEST_PLANS QUEST_OUT; do
+    QUEST_MATRIX QUEST_MODE QUEST_FILTER QUEST_KINDS QUEST_LIMIT QUEST_BUDGET_MIN QUEST_PLANS QUEST_OUT QUEST_FRESH; do
   eval "[ -n \"\${$v:-}\" ]" && PASS_ENV="$PASS_ENV -e $v"
 done
 PEER_RES=/usr/local/share/openmw/resources/vfs
@@ -196,7 +208,7 @@ run_lane() { # the scenario names; output on stdout
   # becomes a zombie under the container's `sh`, and a full sweep ended with 2422 of them and a
   # load average of 39 on a 32-core box (#107) -- every timing assertion in the back half of the
   # run failed for reasons that had nothing to do with the code under test.
-  docker run --rm --init --cpus="$HARNESS_CPUS" --entrypoint sh --user "$(id -u):$(id -g)" -e HOME=/tmp   -e OMW_SIM_PEER_BIN=/usr/local/bin/openmw ${GPU_ARGS} ${PASS_ENV} ${HARNESS_DOCKER_ARGS:-}   -v "$HOST_SRC:/repo" ${SCRIPT_MOUNTS}   openmw-harness-peer:local   -c '[ -x server/node_modules/.bin/tsc ] || (cd server && npm ci); exec node wasm-build/mp-harness.mjs "$@"' \
+  docker run --rm --init --cpus="$HARNESS_CPUS" --entrypoint sh --user "$(id -u):$(id -g)" -e HOME=/tmp   -e OMW_SIM_PEER_BIN=/usr/local/bin/openmw ${GPU_ARGS} ${PASS_ENV} ${HARNESS_DOCKER_ARGS:-}   -v "$HOST_SRC:/repo" ${SCRIPT_MOUNTS} ${QUEST_OUT_MOUNT}   openmw-harness-peer:local   -c '[ -x server/node_modules/.bin/tsc ] || (cd server && npm ci); exec node wasm-build/mp-harness.mjs "$@"' \
     -- "$@" 2>&1
 }
 
