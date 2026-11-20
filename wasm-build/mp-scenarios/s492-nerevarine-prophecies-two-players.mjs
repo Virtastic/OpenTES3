@@ -26,6 +26,17 @@
 //      A is at 40 holding "dwemer_boots of flying" (SEAM: the Corprusarium and Yagrum's boots,
 //      s660 plays Yagrum), B at 25 with no boots. Both go to "Tower of Tel Fyr, Hall of Fyr"
 //      (SEAM: PositionCell).
+//      - DIVAYTH TALKS ONLY TO A FRIEND. Every line he has for A2_3 (his greetings at >= 25 and
+//        46, and all nine "potion" INFOs) filters disposition >= 50. His base is 50, and corprus
+//        is a BLIGHT disease (SPEL type 2), so fDispDiseaseMod (-10) is on both players, on top
+//        of the personality term (0.5 x (Personality - 50)). The first run (images a1f3d200)
+//        met exactly that: A got his "Not interesting" greeting (24782174232583331520, TalkedToPc
+//        = 0 at disposition 0, the one after his disposition-50 lines), and "potion" fell back to
+//        Info Refusal 2132520845246826172 ("When we are better friends, ask again"). A player
+//        persuades or bribes him; the bot does not drive persuasion (QUESTBOT.md), so each
+//        character below 50 gets ModDisposition on Divayth by mwscript: (SEAM, s710's
+//        disposition seam). A's raise is A's own modifier (OT3-451 ScriptDisposition): B's
+//        disposition toward Divayth must read the same before and after it.
 //      - A asks Divayth Fyr "potion": INFO 15308224362369325059 (>= 25, carries the boots)
 //        takes the boots and opens choice 1/2/3. Choice 1 (15529239743264811941) opens choice
 //        4, and choice 4 (636330165231253963) opens choice 5. Choice 5 (15488233542752612417)
@@ -72,6 +83,8 @@
 //     rite?". Nibani at 45: "...pass the test?". Divayth at >= 25: "No boots, no potion". A
 //     topic a greeting does not offer is taught with topic: and logged as a SEAM. B's absent
 //     "pass the test" is NEVER taught, because its absence is the proof.
+//   - mwscript:divayth fyr:ModDisposition reaches A's engine as A's own modifier (s710's
+//     disposition seam) and survives the holder's next shared base.
 //   - learnspell:corprus reaches the stored spellbook (as learnspell:ataxia does in s450).
 //   - rest: (worldmp.testRest, a local clock write) holds long enough under restSky "personal"
 //     for the door script's OnActivate to read the new GameHour. The hour is read again just
@@ -86,9 +99,9 @@
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL, realTables, standingExpr } from './_phase.mjs';
 import { STEP, LONG, cellOf, countOf, countUntil, enterDoor, give, hasExpr, srvMatching, toughen } from './_journey.mjs';
-import { choose, goodbye, pickTopic, stageExpr, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
+import { choose, dispositionOf, goodbye, pickTopic, stageExpr, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 import { escapeWindows } from './_dayone.mjs';
-import { jump, sameAs, seam, snapshotOf, stageByHook, stored, storedHas, storedStage } from './_trib.mjs';
+import { jump, runLine, sameAs, seam, snapshotOf, stageByHook, stored, storedHas, storedStage } from './_trib.mjs';
 
 export const managedPeer = true;
 export const serverRules = '\n[rules]\nrespawnCellKey = ""\nrestSky = "personal"\n';
@@ -121,6 +134,7 @@ const Q3 = 'a2_3_corpruscure';
 const BOOTS = 'dwemer_boots of flying';
 const CORPRUS = 'corprus', IMMUNE = 'corprus immunity';
 const POTION = 'potion';
+const FRIEND = 50; // every Divayth INFO of A2_3 (greetings and "potion") filters disposition >= 50
 // --- 3. the Cavern of the Incarnate
 const CAVERN = 'Cavern of the Incarnate';
 const CAVERN_IN = { x: 29, y: -1376, z: -102 }; // in_ci_door_01's DODT (the arrival inside)
@@ -149,6 +163,20 @@ async function talkOffering(ctx, c, npc, topic, opts = {}) {
     assert.ok(hello.topics.includes(topic), `${c.name}: ${npc} does not offer "${topic}" even once it is known (offered ${JSON.stringify(hello.topics)}, greeting INFO ${hello.info})`);
   }
   return hello;
+}
+
+/** Raise `npc`'s disposition toward `c` to FRIEND or more when it is below (SEAM: the persuasion
+ *  or bribe a player would use is not driven by the bot). Returns [before, after]. */
+async function befriend(ctx, c, npc, why) {
+  const d0 = Number(await dispositionOf(c, npc));
+  if (d0 >= FRIEND) { ctx.log(`  ${c.name}: ${npc}'s disposition ${d0} already >= ${FRIEND}`); return [d0, d0]; }
+  const by = FRIEND + 10 - d0;
+  seam(ctx, c, `${npc}'s disposition ${d0} < ${FRIEND} (${why}): ModDisposition ${by} by mwscript: (persuasion is not driven, QUESTBOT.md)`);
+  await runLine(ctx, c, npc, `ModDisposition ${by}`);
+  let d = d0;
+  for (const until = Date.now() + 20_000; Date.now() < until && (d = Number(await dispositionOf(c, npc))) < FRIEND;) await ctx.sleep(1_000);
+  assert.ok(d >= FRIEND, `${c.name}: ${npc}'s disposition reads ${d} after ModDisposition ${by} (was ${d0}); his A2_3 lines need ${FRIEND}`);
+  return [d0, d];
 }
 
 /** Polls the stored record of `mark` until `pred(doc)`; returns the last doc either way. */
@@ -262,6 +290,22 @@ export default async function run(ctx) {
   await stageByHook(ctx, b, Q3, 25, 'Divayth\'s offer is not played; B has not been to Yagrum');
   for (const c of [a, b]) await jump(ctx, c, 'in_ashl_door_01', HALL, BESIDE_DIVAYTH, 'the trip to Tel Fyr is not played');
   for (const c of [a, b]) await c.waitFor(standingExpr(DIVAYTH), 300_000, `${c.name} sees Divayth Fyr in "${HALL}"`);
+
+  // Divayth talks only to a friend (disposition >= 50); corprus costs both of them 10.
+  const dispB0 = Number(await dispositionOf(b, DIVAYTH));
+  const [dispA0, dispA] = await befriend(ctx, a, DIVAYTH, 'corprus is a blight disease: fDispDiseaseMod -10 off his base 50');
+  ctx.log(`A: Divayth's disposition ${dispA0} -> ${dispA}; B's before A's raise: ${dispB0}`);
+  if (dispA !== dispA0) {
+    await ctx.sleep(3_000);
+    const dispB1 = Number(await dispositionOf(b, DIVAYTH));
+    assert.equal(dispB1, dispB0, `Divayth's disposition toward B moved ${dispB0} -> ${dispB1} when A raised A's own: a per-character disposition reached B`);
+  }
+  const [dispBb, dispB] = await befriend(ctx, b, DIVAYTH, 'the same corprus penalty, for B');
+  if (dispB !== dispBb) {
+    await ctx.sleep(3_000);
+    const dispA1 = Number(await dispositionOf(a, DIVAYTH));
+    assert.equal(dispA1, dispA, `Divayth's disposition toward A moved ${dispA} -> ${dispA1} when B raised B's own`);
+  }
 
   // A takes the potion.
   const cureMark = srvMatching(ctx, /^state\.cure_refused$/).length;
