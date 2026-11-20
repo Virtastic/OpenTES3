@@ -17010,6 +17010,8 @@ do
     local r = w.cmd('talk:fargoth')
     check('talk: refuses an NPC out of the hand\'s reach and says how far', r.ok == false and r.result == 'too-far:900' and r.distance == 900 and #w.events == 0,
       r.result)
+    check('talk: a too-far says where the measured body and we stand, and how many bodies of it are here (OT3-870)',
+      r.npcAt and r.npcAt.x == 900 and r.npcAt.z == 0 and r.meAt and r.meAt.x == 0 and r.bodies == 1 and r.deadNearer == nil, w.set.bot)
     local r2 = w.cmd('talk:nobody')
     check('talk: an NPC that is not here is no-npc', r2.ok == false and r2.result == 'no-npc' and r2.seq == 2)
   end

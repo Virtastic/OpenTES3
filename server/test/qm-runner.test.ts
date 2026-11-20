@@ -22,7 +22,13 @@ interface Lib {
   alreadyPast: (journal: unknown, stage: number | undefined) => boolean;
   matrixPath: (env: Record<string, string | undefined>, root: string, runId: string, mode: string, p: object) => string;
   fallbackPath: (root: string, out: string, p: object) => string;
+  approachSides: (side?: number, tries?: number) => number[];
+  standing: (npc: P | null, me: P | null, reach: number) => { d: number; flat: number; dz: number; ok: boolean; fell: boolean } | null;
+  describeStanding: (npc: (P & { puppet?: boolean; dead?: boolean; n?: number }) | null, me: P | null) => string;
+  FELL_DZ: number;
+  afterTalk: (r: { result?: string } | null) => string;
 }
+type P = { x: number; y: number; z: number };
 const load = async () => await import(pathToFileURL(LIB).href) as Lib;
 
 test('OT3-865: a fresh character per plan unless QUEST_FRESH turns it off', { skip }, async () => {
@@ -73,4 +79,62 @@ test('OT3-865: s710 uses the helpers, and the harness hands QUEST_OUT to the con
   assert.match(sh, /QUEST_OUT_MOUNT/);
   assert.match(sh, /\$\{SCRIPT_MOUNTS\} \$\{QUEST_OUT_MOUNT\}/);
   assert.match(sh, /QUEST_OUT QUEST_FRESH; do/);
+});
+
+test('OT3-870: the approach measures what the Activate measures (3D), and a body out of the world is not followed', { skip }, async () => {
+  const { standing, FELL_DZ } = await load();
+  const me = { x: 0, y: 0, z: 0 };
+  // 80f43aa0 pair, Eydis Fire-Eye: near on the flat, ~300 u at the Activate -> not there yet.
+  const eydis = standing({ x: 100, y: 0, z: -284 }, me, 160)!;
+  assert.equal(Math.round(eydis.flat), 100);
+  assert.equal(Math.round(eydis.d), 301);
+  assert.equal(eydis.ok, false);
+  assert.equal(eydis.fell, false);
+  assert.equal(eydis.dz, -284);
+  // Lorbumol: 848955 u at the Activate, the same flat spot: a body falling out of the world.
+  const lorbumol = standing({ x: 40, y: 30, z: -848955 }, me, 160)!;
+  assert.equal(lorbumol.fell, true);
+  assert.ok(FELL_DZ > 300 && FELL_DZ < 5_000);
+  assert.equal(standing({ x: 60, y: 0, z: 8 }, me, 160)!.ok, true);
+  assert.equal(standing(null, me, 160), null);
+  assert.equal(standing({ x: 1, y: 1, z: 1 }, null, 160), null);
+});
+
+test('OT3-870: each try stands on another side, never the other player\'s', { skip }, async () => {
+  const { approachSides } = await load();
+  const a = approachSides(0, 3);
+  assert.equal(a.length, 3);
+  assert.equal(a[0], 0);
+  assert.equal(new Set(a.map((x) => x.toFixed(3))).size, 3);
+  // B takes side PI: none of A's sides comes within a quarter turn of it, and the reverse.
+  for (const x of a) assert.ok(Math.abs(Math.cos(x) - Math.cos(Math.PI)) > 0.5, `A side ${x}`);
+  for (const x of approachSides(Math.PI, 5)) assert.ok(Math.cos(x) < -0.4, `B side ${x}`);
+  assert.equal(approachSides(1, 0).length, 1);
+});
+
+test('OT3-870: a failed approach says where the NPC and we stand, and which body', { skip }, async () => {
+  const { describeStanding } = await load();
+  const line = describeStanding({ x: 10.4, y: -20, z: -290, puppet: true, n: 2 }, { x: 0, y: 0, z: 0 });
+  assert.match(line, /npc \(10,-20,-290\) \[puppet 2 bodies\]/);
+  assert.match(line, /us \(0,0,0\)/);
+  assert.match(line, /dz -290/);
+  assert.match(describeStanding(null, { x: 0, y: 0, z: 0 }), /not in the probe/);
+  assert.match(describeStanding({ x: 0, y: 0, z: 0, dead: true }, null), /\[local dead\], us \(\?\)$/);
+});
+
+test('OT3-870: after a too-far, approach again; anything unknown fails', { skip }, async () => {
+  const { afterTalk } = await load();
+  assert.equal(afterTalk({ result: 'too-far:303' }), 'approach');
+  assert.equal(afterTalk({ result: 'no-npc' }), 'fail');
+  assert.equal(afterTalk(null), 'fail');
+});
+
+test('OT3-870: moveNear measures with standing(), turns with approachSides(), warps last', { skip }, async () => {
+  const src = readFileSync(join(DIR, '_dialogue.mjs'), 'utf8');
+  assert.match(src, /from '\.\/_qmrun\.mjs'/);
+  assert.match(src, /approachSides\(side, tries\)/);
+  assert.match(src, /standing\(t, me, reach\)/);
+  assert.match(src, /WARP beside/);
+  assert.match(src, /afterTalk\(r\)/);
+  assert.doesNotMatch(src, /const flat = /); // the flat-only measure is gone
 });

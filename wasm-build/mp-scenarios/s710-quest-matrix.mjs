@@ -45,6 +45,8 @@
 //   - the speaker stands near the placed spot the ESM gives it (townsfolk wander: moveNear
 //     follows the probe); an NPC disabled at the start that some line Enables (the plan's
 //     `enableable`) is enabled as a seam when it is not seen; any other is reported blocked.
+//   - the approach measures 3D like the Activate, tries other sides, then WARPs beside the NPC,
+//     and refuses to follow a body out of the world (_dialogue.mjs moveNear, OT3-870).
 //   - EACH PLAN ON A FRESH CHARACTER (OT3-865): the 349d6da7 solo run played 128 plans on one
 //     character and most of its 89 blocks were earlier plans' doing (the endgame reached by the
 //     2nd plan's script hooks, Caius disabled by a2_4_milogone, Eydis and Lorbumol fighting after

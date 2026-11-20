@@ -51,3 +51,55 @@ export function matrixPath(env, root, runId, mode, { join, isAbsolute }) {
 /** The place a matrix goes when its own path cannot be written: quest-matrix/ in the checkout,
  *  under the same file name. */
 export const fallbackPath = (root, out, { join, basename }) => join(root, 'quest-matrix', basename(out));
+
+// ---- THE APPROACH (OT3-870): moveNear/talkTo in _dialogue.mjs use these.
+// The 80f43aa0 runs: moveNear measured FLAT (x, y) to the page's probe and stopped there, while the
+// quest bot's Activate measures 3D to the nearest living body (questbot.lua findNpc, TALK_RANGE
+// 220). Eydis Fire-Eye in pair mode read near on the flat and 293-303 u at the Activate on every
+// try, every plan after the 45th (a body ~300 u below the floor we stood on); Lorbumol read
+// 847k-900k u (growing plan by plan: a body falling out of the world); Berwen 2.9-3.0k and 10k.
+// The flat check never snapped, so the three re-approaches were the same no-op. And a snap 60 u
+// to one side lands short when that side is a wall, a bed or the other player (s722: Risi
+// Ice-Mane, 249 u after 3 tries, B standing in the hut beside her).
+
+export const flatDist = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
+export const dist3 = (p, q) => Math.hypot(p.x - q.x, p.y - q.y, (Number(p.z) || 0) - (Number(q.z) || 0));
+
+/** A body this far above or below us is not "on another floor": it fell out of the world (or
+ *  stands where nothing stands). The runner does not follow it there; it says so. */
+export const FELL_DZ = 1_000;
+
+/** Where around the NPC each try stands: the caller's side first, then a third of a turn either
+ *  way (never the opposite side: in a pair the other player takes side + PI). */
+export function approachSides(side = 0, tries = 3) {
+  const turns = [0, Math.PI / 3, -Math.PI / 3, Math.PI / 6, -Math.PI / 6];
+  return Array.from({ length: Math.max(1, tries) }, (_, i) => side + turns[i % turns.length]);
+}
+
+/** How we stand to the NPC: the 3D distance the Activate uses, the flat one, and the height gap
+ *  (positive: the NPC is above us). `ok` once within `reach`; `fell` when the gap says the body is
+ *  out of the world. Null when either position is unknown. */
+export function standing(npc, me, reach) {
+  if (!npc || !me) return null;
+  const d = dist3(npc, me);
+  const dz = (Number(npc.z) || 0) - (Number(me.z) || 0);
+  return { d, flat: flatDist(npc, me), dz, ok: d <= reach, fell: Math.abs(dz) > FELL_DZ };
+}
+
+const r0 = (v) => Math.round(Number(v) || 0);
+/** One line for a log or an error: where the probe draws the NPC (and which body), where we are. */
+export function describeStanding(npc, me) {
+  const at = (p) => (p ? `(${r0(p.x)},${r0(p.y)},${r0(p.z)})` : '(?)');
+  const body = npc ? [npc.puppet ? 'puppet' : 'local', npc.dead ? 'dead' : null, Number(npc.n) > 1 ? `${npc.n} bodies` : null].filter(Boolean).join(' ') : 'not in the probe';
+  const s = standing(npc, me, Infinity);
+  return `npc ${at(npc)} [${body}], us ${at(me)}${s ? `, 3D ${r0(s.d)} u, flat ${r0(s.flat)} u, dz ${r0(s.dz)}` : ''}`;
+}
+
+/** What talkTo does after a failed `bot:talk:` (`r`: its report):
+ *    'approach'  too-far: the NPC moved, or we stood beside the wrong body; approach again
+ *    'fail'      anything else */
+export function afterTalk(r) {
+  const res = String(r?.result ?? '');
+  if (/^too-far/.test(res)) return 'approach';
+  return 'fail';
+}

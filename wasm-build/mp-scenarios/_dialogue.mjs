@@ -9,9 +9,9 @@
 // How to script a quest line with it, and what it cannot do yet: QUESTBOT.md.
 // Library, not a scenario (leading underscore).
 import { poseOf, probeOf, snapBeside } from './_realfight.mjs';
+import { afterTalk, approachSides, describeStanding, standing } from './_qmrun.mjs';
 
 export const STEP = 30_000;
-const flat = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
 const lastReport = async (c) => JSON.parse(String(await c.eval('window.omw.state.bot||"null"')));
 
 /** What the windows offer right now (topics, choices, mode, balance, destinations, trainings). */
@@ -36,41 +36,63 @@ export async function bot(c, text, { timeoutMs = STEP, allowFail = false, what =
 }
 
 /** Stand within the hand's reach of the NPC (a snap beside where this client draws it, with the
- *  hops the peer's avatar follows: _realfight.mjs snapBeside). Retries: townsfolk wander.
- *  `side` (radians) picks where around the NPC; two players should take different sides. */
+ *  hops the peer's avatar follows: _realfight.mjs snapBeside). Measured in 3D, as the quest bot's
+ *  Activate measures it (questbot.lua findNpc). Each try re-aims at the NPC's live position and
+ *  stands on another side of it (townsfolk wander; a wall, a bed or the other player can fill one
+ *  side: _qmrun.mjs approachSides); after the last, a logged WARP right beside it. A body more
+ *  than FELL_DZ above or below us is not followed: that is the world's fault, said as such.
+ *  `side` (radians) picks where around the NPC; two players should take different sides. OT3-870. */
 export async function moveNear(ctx, c, npc, { reach = 160, side = 0, tries = 3 } = {}) {
-  let d = Infinity;
-  for (let i = 0; i < tries; i++) {
-    const t = await probeOf(c, npc);
-    if (!t) {
-      await c.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(npc)}]`, 60_000, `${c.name} sees "${npc}"`);
-      continue;
-    }
-    const me = await poseOf(c);
-    d = me ? flat(t, me) : Infinity;
-    if (d <= reach) break;
-    await snapBeside(ctx, c, t, side);
-    await ctx.sleep(1_000);
-    const [t2, me2] = [await probeOf(c, npc), await poseOf(c)];
-    d = t2 && me2 ? flat(t2, me2) : Infinity;
-    if (d <= reach) break;
+  const seen = `!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(npc)}]`;
+  let t = await probeOf(c, npc);
+  if (!t) {
+    await c.waitFor(seen, 60_000, `${c.name} sees "${npc}"`);
+    t = await probeOf(c, npc);
   }
-  if (!(d <= reach)) throw new Error(`[${c.name}] could not get within ${reach} u of "${npc}" (${Math.round(d)} u after ${tries} tries)`);
-  const t = await probeOf(c, npc);
+  let me = await poseOf(c);
+  let s = standing(t, me, reach);
+  let said = false;
+  const look = async () => { t = (await probeOf(c, npc)) ?? t; me = await poseOf(c); s = standing(t, me, reach); };
+  const fell = () => new Error(`[${c.name}] "${npc}" stands ${Math.round(Math.abs(s.dz))} u ${s.dz < 0 ? 'below' : 'above'} us, out of the world (${describeStanding(t, me)}): not followed`);
+  for (const sd of approachSides(side, tries)) {
+    if (s?.ok) break;
+    if (s?.fell) throw fell();
+    if (s && !said && Math.abs(s.dz) > 150) { // a body on another floor than its own spot: said once, it is the clue
+      said = true;
+      ctx.log(`  (${c.name}: "${npc}" stands ${Math.round(Math.abs(s.dz))} u ${s.dz < 0 ? 'below' : 'above'} us: ${describeStanding(t, me)})`);
+    }
+    await snapBeside(ctx, c, t, sd);
+    await ctx.sleep(500);
+    await look();
+  }
+  if (!s?.ok && t && !s?.fell) {
+    await look();
+    ctx.log(`  (${c.name}: WARP beside "${npc}" after ${tries} approaches: ${describeStanding(t, me)})`);
+    const spot = { x: Math.round(t.x + 35 * Math.cos(side)), y: Math.round(t.y + 35 * Math.sin(side)), z: Math.round(t.z + 8) };
+    await c.cmd(`snapto:${spot.x},${spot.y},${spot.z}`);
+    await c.waitFor(`(function(){var p=JSON.parse(window.omw.state.pose||"null");return !!p&&Math.hypot(p.x-(${spot.x}),p.y-(${spot.y}),p.z-(${spot.z}))<80;})()`, 10_000, 'the warp landed').catch(() => {});
+    await ctx.sleep(500);
+    await look();
+  }
+  if (s?.fell) throw fell();
+  if (!s?.ok) throw new Error(`[${c.name}] could not get within ${reach} u of "${npc}" (${s ? Math.round(s.d) : '?'} u after ${tries} tries and a warp: ${describeStanding(t, me)})`);
   if (t) await c.cmd(`face:${Math.round(t.x)},${Math.round(t.y)},${Math.round(t.z + 100)}`); // look at who we talk to
-  return d;
+  return s.d;
 }
 
 /** Walk up (moveNear) and Activate the NPC; resolves once the Dialogue window is up, with the
  *  greeting's INFO id in `info` and the offered topic ids in `topics`. An NPC that stepped away
- *  between the approach and the Activate ("too-far") is approached again. */
+ *  between the approach and the Activate ("too-far") is approached again, and the too-far says
+ *  which body the Activate measured. _qmrun.mjs afterTalk decides. OT3-870. */
 export async function talkTo(ctx, c, npc, opts = {}) {
   let r = null;
   for (let i = 0; i < 3; i++) {
     await moveNear(ctx, c, npc, opts);
     r = await bot(c, `talk:${npc}`, { timeoutMs: 45_000, allowFail: true });
-    if (r.ok || !/^too-far/.test(r.result)) break;
-    ctx.log(`  (${c.name}: "${npc}" was ${r.distance} u away at the Activate: approaching again)`);
+    if (r.ok) break;
+    if (afterTalk(r) !== 'approach') break;
+    const where = r.npcAt ? ` (the Activate measured the body at ${JSON.stringify(r.npcAt)} from ${JSON.stringify(r.meAt)}, ${r.bodies} of it here${r.deadNearer ? ', a dead one nearer' : ''}; the probe: ${describeStanding(await probeOf(c, npc), await poseOf(c))})` : '';
+    ctx.log(`  (${c.name}: "${npc}" was ${r.distance} u away at the Activate: approaching again${where})`);
   }
   if (!r.ok) {
     throw new Error(`[${c.name}] talking to "${npc}" failed: ${r.result}`

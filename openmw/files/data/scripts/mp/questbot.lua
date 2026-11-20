@@ -123,18 +123,28 @@ function M.new(env)
         end
         return out
     end
+    -- The nearest living body of the record, by the 3D distance the Activate is measured with.
+    -- `seen`: how many bodies of it stand here, and the nearest dead one's distance (OT3-870: a
+    -- "too-far" whose page-side approach read near says which body this side measured).
     local function findNpc(recordId)
         local best, bestD = nil, nil
+        local seen = { bodies = 0, deadD = nil }
         for _, obj in ipairs(nearby.actors) do
             if obj.recordId == recordId and obj ~= self then
+                seen.bodies = seen.bodies + 1
                 local okd, dead = pcall(function() return types.Actor.isDead(obj) end)
+                local d = (obj.position - self.position):length()
                 if okd and not dead then
-                    local d = (obj.position - self.position):length()
                     if not bestD or d < bestD then best, bestD = obj, d end
+                elseif not seen.deadD or d < seen.deadD then
+                    seen.deadD = d
                 end
             end
         end
-        return best, bestD
+        return best, bestD, seen
+    end
+    local function at(v)
+        return { x = math.floor(v.x + 0.5), y = math.floor(v.y + 0.5), z = math.floor(v.z + 0.5) }
     end
 
     -- What the windows offer now, for the page (only when it changed).
@@ -197,9 +207,13 @@ function M.new(env)
 
     function steps.talk(p, now)
         if p.phase == nil then
-            local npc, d = findNpc(p.npc)
+            local npc, d, seen = findNpc(p.npc)
             if not npc then return finish(p, false, 'no-npc') end
-            if d > M.TALK_RANGE then return finish(p, false, 'too-far:' .. tostring(math.floor(d)), { distance = math.floor(d) }) end
+            if d > M.TALK_RANGE then
+                return finish(p, false, 'too-far:' .. tostring(math.floor(d)), { distance = math.floor(d),
+                    npcAt = at(npc.position), meAt = at(self.position), bodies = seen.bodies,
+                    deadNearer = seen.deadD ~= nil and seen.deadD < d or nil })
+            end
             if uiMode() ~= nil then return finish(p, false, 'window-open:' .. tostring(uiMode())) end
             bot.target = npc
             if env.face then pcall(env.face, npc.position) end
