@@ -9,7 +9,7 @@
 // do -- in one scenario.
 import assert from 'node:assert/strict';
 import { goToCompanion } from './_companion.mjs';
-import { pickUntil } from './_probe.mjs';
+import { PEACEFUL, pickShared, srvEvents } from './_phase.mjs';
 
 // THE SERVER'S OWN PEER: only the production lifecycle anchors an INTERIOR (s118). With a
 // hand-started peer the tradehouse had no holder and door:enter teleported by hook
@@ -26,12 +26,15 @@ export default async function run(ctx) {
   const [a, b] = await Promise.all([ctx.launchClient('bot-a', '', BOOT), ctx.launchClient('bot-b', '', BOOT)]);
   for (const c of [a, b]) await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, `${c.name} puppeted the cell actors`);
 
-  // An NPC, not a creature: the probe does not say which is which, so exclude the Seyda Neen
-  // wildlife by name; a mudcrab at the water's edge is not a companion anybody recruits.
-  let pa, pb, rec;
-  ({ found: rec, probes: [pa, pb] } = await pickUntil(ctx, () => Promise.all([probeOf(a), probeOf(b)]), (pa, pb) => Object.keys(pa).find((r) => r !== 'player' && pb[r] && !pa[r].dead && !pa[r].guard && !/mudcrab|scrib|rat|slaughterfish|kwama|cliff/.test(r))));
-  assert.ok(rec, 'need a living NPC visible to both clients');
-  const start = pa[rec];
+  // OT3-873 (as s114, OT3-866): THE COMPANION MUST NOT BE A QUEST NPC. The recruit happens out
+  // here in Seyda Neen, before the door, and a phase-relevant NPC (fargoth, vodunius nuccius) is
+  // not claimed: the recruit forks a copy into A's phase (s722, worldstate followClaim ->
+  // escort.ts), so B -- in the shared phase -- would rightly never find it indoors. The old
+  // open pick (any living non-guard, non-wildlife NPC) could draw one; the pick is now the
+  // quest-free townsfolk s114/s561/s622 use, and the server's verdict on the claim is checked.
+  const rec = await pickShared(ctx, [a, b], PEACEFUL);
+  const start = (await probeOf(a))[rec];
+  assert.ok(start, `need "${rec}" on A's probe`);
 
   // Recruit beside them, in a conversation (s114: #363 admits the claim only under the lock).
   await a.cmd(`snapto:${Math.round(start.x + 80)},${Math.round(start.y)},${Math.round(start.z + 8)}`);
@@ -50,10 +53,20 @@ export default async function run(ctx) {
     await ctx.sleep(3_000);
   }
   await ctx.sleep(500);
+  const claimsAt = srvEvents(ctx, 'actor.follow_claim').length;
   await a.cmd(`follow:${rec}`);
   await a.cmd('dlg:release');
   await ctx.sleep(3_000);
   ctx.log(`A recruited "${rec}" (claim=${await a.eval('window.omw.state.followClaim')})`);
+  // OT3-873: a SHARED claim, or nothing below tests the relay (by:"fork" = a per-phase copy B never sees).
+  let claim = null;
+  for (const until = Date.now() + 20_000; !claim && Date.now() < until;) {
+    claim = srvEvents(ctx, 'actor.follow_claim').slice(claimsAt).find((e) => e.follow !== null && e.follow !== undefined) ?? null;
+    if (!claim) await ctx.sleep(500);
+  }
+  assert.ok(claim, `the server logged no actor.follow_claim for A's recruit of "${rec}" (the claim never arrived)`);
+  ctx.log(`server took the claim: ${JSON.stringify(claim)}`);
+  assert.ok(claim.by !== 'fork', `"${rec}" forked for A (phase-relevant): B sees the original by design, so this run cannot test the companion indoors -- pick a quest-free NPC`);
   // The pre-dialogue probe was stale on a slow client (s114, #113: the peer had the NPC 1081 u
   // from the avatar, outside AiFollow's activation and global.lua's FOLLOW_RANGE at the door).
   // Now that the claim holds the NPC still, go and stand beside them for real. B follows
