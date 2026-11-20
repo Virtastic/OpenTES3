@@ -84,8 +84,43 @@ const maxHp = {}; // client name -> its toughened maximum
 /** A static of the cave (Tribunal.esm), for jump()'s `via` out of it: the warchiefs are dead by then. */
 const CAVE_ANCHOR = 'in_moldcave2_s_05';
 /** Into the cave from the reception area, beside the first warchief (`dx` apart for A and B). */
-const intoCave = (ctx, c, dx) => jump(ctx, c, ANCHOR[RECEPTION.toLowerCase()], CAVE,
-  { x: CHIEFS[0].at.x + dx, y: CHIEFS[0].at.y, z: CHIEFS[0].at.z + 20 }, 'the walk down through the sewers to the goblin cave');
+// OT3-846 (sc307 on 75690b46, try 1): B went into the cave for its own turn at 30 health, not
+// 515, and the first durzog_war bite (36) killed it 2.2 s after the PositionCell (server:
+// player.death, respawn.sent to the reception area; the peer's avatar "landed ... hp=30" twice).
+// Both clients had been through a session resume minutes before (player.leave_world +
+// player.resume at 02:11:12, "rejoin restore applied"), and B's toughened maximum did not come
+// back with it. The snapto that followed ran in the reception area, fell into the void and timed
+// out "stands at beside goblin_warchief1", naming neither the death nor the health. Now every
+// entry first checks the peer-reported bars: a maximum under the toughened one is logged and
+// toughened again, the pool is filled, and a death or a cell other than the cave right after the
+// entry fails by name.
+async function fitForCave(ctx, c) {
+  await c.waitFor('/^-?[0-9.]+\\/-?[0-9.]+$/.test(String(window.omw.state.selfStats||""))', LONG, `${c.name}: the peer reports the bars`).catch(() => {});
+  const want = maxHp[c.name];
+  let bars = await barsOf(c);
+  if (want && bars && bars.b < want - 2) {
+    ctx.log(`  ${c.name}: health maximum ${bars.b} before the cave, not the toughened ${want}: toughened again`);
+    maxHp[c.name] = await toughen(ctx, c, Math.ceil((want - bars.b) / 60));
+    bars = await barsOf(c);
+  }
+  const max = maxHp[c.name] ?? bars?.b;
+  if (max) {
+    await c.cmd(`sethp:${max}`);
+    await c.waitFor(`Number(String(window.omw.state.selfStats||"0/0").split("/")[0]) >= ${Math.floor(max * 0.9)}`, LONG, `${c.name}: the peer reports the filled pool (${max})`).catch(() => {});
+  }
+  ctx.log(`  ${c.name}: into the cave with peer bars ${JSON.stringify(await barsOf(c))} (toughened to ${maxHp[c.name]})`);
+}
+const intoCave = async (ctx, c, dx) => {
+  await fitForCave(ctx, c);
+  const deaths0 = srvEvents(ctx, 'player.death').filter((e) => e.name === c.name).length;
+  await jump(ctx, c, ANCHOR[RECEPTION.toLowerCase()], CAVE,
+    { x: CHIEFS[0].at.x + dx, y: CHIEFS[0].at.y, z: CHIEFS[0].at.z + 20 }, 'the walk down through the sewers to the goblin cave');
+  await ctx.sleep(3_000); // the cave's foes have their first go
+  const died = srvEvents(ctx, 'player.death').filter((e) => e.name === c.name).length - deaths0;
+  const cell = String(await c.eval('window.omw.state.cell||""'));
+  assert.ok(died === 0 && cell.toLowerCase() === CAVE.toLowerCase(),
+    `${c.name} did not stay in the cave after the entry: ${died} death(s), now in "${cell}", peer bars ${JSON.stringify(await barsOf(c))} (toughened to ${maxHp[c.name]})`);
+};
 
 async function killChiefs(ctx, c, f) {
   for (const ch of CHIEFS) {
