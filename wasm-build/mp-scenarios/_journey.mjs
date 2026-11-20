@@ -266,7 +266,18 @@ export async function toughen(ctx, c, steps = 2, { onStep } = {}) {
       // applyPhase2 writes the record's bases over the live engine and seeds the diff cache from
       // them, so the raised maximum never became a claim. Said once more (the server's 10 s step
       // window is long past); a step refused or lost for another reason fails the same way again.
-      ctx.log(`  toughen: step ${i + 1} (max ${base + 60}) not on the avatar after 40 s (peer bars ${JSON.stringify(await barsOf(c))}); said once more`);
+      // OT3-844 (s660, full sweep on 75690b46): A LADDER BASED ON A STALE MIRROR ASKS FOR A STEP
+      // THE SERVER REFUSES. The bars read at the start were the previous session's (95) while the
+      // record and the avatar held 30, so 95 -> 155 was "base_step hp 30 -> 155", over the 60-point
+      // step, on every try. The avatar's own maximum is the truth: re-based on it, the step is
+      // one the server takes.
+      const now = await barsOf(c);
+      if (now && now.b > 0 && Math.abs(now.b - base) > 1) {
+        ctx.log(`  toughen: step ${i + 1} (max ${base + 60}) not on the avatar after 40 s, which holds max ${now.b}, not ${base}; the ladder re-bases on it`);
+        base = now.b;
+      } else {
+        ctx.log(`  toughen: step ${i + 1} (max ${base + 60}) not on the avatar after 40 s (peer bars ${JSON.stringify(now)}); said once more`);
+      }
       await c.cmd(`sethpbase:${base + 60}`);
       seen = await c.waitFor(maxIs(base + 60), 30_000, `toughen step ${i + 1} (again)`).then(() => true, () => false);
     }

@@ -201,7 +201,14 @@ export default async function run(ctx) {
   // toughen's sethpbase:90 went out next, applyPhase2 then wrote the record's base 30 over it
   // (and seeded the diff cache from it), the claim never left the client, and Yagrum met A at 30
   // health. Cleared here and waited for below: only this session's applyPhase2 writes it again.
-  for (const c of [a, b]) await c.eval('window.omw.state.restored = ""; 1');
+  // OT3-844 (full sweep on 75690b46, both tries): THE PEER BARS MIRROR IS THE LAST SESSION'S TOO.
+  // selfStats is written only by MP_SelfStats, so after the redial it still said the old peer's
+  // 95/95 (raisePool's raise) until the restarted peer's first report: 2-3 s at one lane, longer
+  // under two. barsOf read it, toughen stepped 95 -> 155, and the server, whose record and new
+  // avatar hold 30 (simpeer.avatar_bars_reseeded 30/30), refused "base_step hp 30 -> 155" (a
+  // step > MAX_BASE_STEP 60) on every try; the ladder stopped at 95 and Yagrum met A at 30.
+  // Cleared with `restored` and waited for below: only this session's peer writes it again.
+  for (const c of [a, b]) await c.eval('window.omw.state.restored = ""; window.omw.state.selfStats = ""; 1');
   const restartAt = new Date().toISOString();
   await ctx.serverRestart({ downMs: 4_000 });
   for (const [c, k] of [[a, 'a'], [b, 'b']]) {
@@ -225,6 +232,8 @@ export default async function run(ctx) {
   assert.ok(await countUntil(ctx, a, ARTIFACT, (n) => n >= 1, STEP) >= 1, `A lost ${ARTIFACT} across the relog and the restart`);
 
   // --- 6. Yagrum Bagarn.
+  await a.waitFor('/^-?[0-9.]+\\/-?[0-9.]+$/.test(String(window.omw.state.selfStats||""))', 120_000,
+    "the restarted peer reports A's bars (selfStats of this session)");
   const bars0 = await barsOf(a);
   const steps = Math.max(0, Math.ceil((HP_GOAL - (bars0?.b ?? 95)) / 60));
   seam(ctx, a, `health ${JSON.stringify(bars0)} raised by ${steps} toughen step(s) toward ${HP_GOAL} (Yagrum's >= 230 line; the first equip costs 200-225)`);
