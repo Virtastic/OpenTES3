@@ -26,7 +26,9 @@ interface Lib {
   standing: (npc: P | null, me: P | null, reach: number) => { d: number; flat: number; dz: number; ok: boolean; fell: boolean } | null;
   describeStanding: (npc: (P & { puppet?: boolean; dead?: boolean; n?: number }) | null, me: P | null) => string;
   FELL_DZ: number;
-  afterTalk: (r: { result?: string } | null) => string;
+  afterTalk: (r: { result?: string } | null, lock: { ref?: string; granted?: boolean } | null, npc: string, tries?: number) => string;
+  unseenAction: (o: { seen: boolean; disabled: boolean; enableable: boolean; tried?: string[] }) => string;
+  fetchLine: (npc: string, target: { name: string; interior: boolean }, pos: number[]) => string;
 }
 type P = { x: number; y: number; z: number };
 const load = async () => await import(pathToFileURL(LIB).href) as Lib;
@@ -124,9 +126,9 @@ test('OT3-870: a failed approach says where the NPC and we stand, and which body
 
 test('OT3-870: after a too-far, approach again; anything unknown fails', { skip }, async () => {
   const { afterTalk } = await load();
-  assert.equal(afterTalk({ result: 'too-far:303' }), 'approach');
-  assert.equal(afterTalk({ result: 'no-npc' }), 'fail');
-  assert.equal(afterTalk(null), 'fail');
+  assert.equal(afterTalk({ result: 'too-far:303' }, null, 'eydis fire-eye'), 'approach');
+  assert.equal(afterTalk({ result: 'no-npc' }, null, 'x'), 'fail');
+  assert.equal(afterTalk(null, null, 'x'), 'fail');
 });
 
 test('OT3-870: moveNear measures with standing(), turns with approachSides(), warps last', { skip }, async () => {
@@ -135,6 +137,54 @@ test('OT3-870: moveNear measures with standing(), turns with approachSides(), wa
   assert.match(src, /approachSides\(side, tries\)/);
   assert.match(src, /standing\(t, me, reach\)/);
   assert.match(src, /WARP beside/);
-  assert.match(src, /afterTalk\(r\)/);
+  assert.match(src, /afterTalk\(r, lock, npc, opened\)/);
   assert.doesNotMatch(src, /const flat = /); // the flat-only measure is gone
+});
+
+test('OT3-872: a window left open is closed and the NPC Activated again; a ForceGreeting that keeps opening is the talk', { skip }, async () => {
+  const { afterTalk } = await load();
+  // 80f43aa0: Hlireni Indavel's and Duldrar Saren's own conversations were up at the Activate.
+  const hlireni = { ref: 'hlireni indavel', granted: true };
+  assert.equal(afterTalk({ result: 'window-open:Dialogue' }, hlireni, 'hlireni indavel', 1), 'clear');
+  assert.equal(afterTalk({ result: 'window-open:Dialogue' }, hlireni, 'Hlireni Indavel', 2), 'adopt');
+  // Persius Mercius: Lorbumol's dialogue left open across the dead seam's trip (lock released).
+  const lorbumol = { ref: 'lorbumol gro-aglakh', granted: false };
+  assert.equal(afterTalk({ result: 'window-open:Dialogue' }, lorbumol, 'persius mercius', 1), 'clear');
+  assert.equal(afterTalk({ result: 'window-open:Dialogue' }, lorbumol, 'persius mercius', 3), 'clear');
+  // Another kind of window is closed, never adopted.
+  assert.equal(afterTalk({ result: 'window-open:Barter' }, hlireni, 'hlireni indavel', 2), 'clear');
+  assert.equal(afterTalk({ result: 'window-open:Dialogue' }, null, 'x', 2), 'clear');
+});
+
+test('OT3-872: a speaker not at its spot is enabled, fetched, or reported disabled for the character', { skip }, async () => {
+  const { unseenAction } = await load();
+  assert.equal(unseenAction({ seen: true, disabled: false, enableable: true }), 'ok');
+  // Sondaale of Shimmerene: Startup disables her, a line enables her.
+  assert.equal(unseenAction({ seen: false, disabled: true, enableable: true }), 'enable');
+  assert.equal(unseenAction({ seen: false, disabled: false, enableable: true, tried: ['enable'] }), 'fetch');
+  // Mehra Milo: enabled, moved to the holding cells by Caius's line -> fetched once.
+  assert.equal(unseenAction({ seen: false, disabled: false, enableable: false }), 'fetch');
+  assert.equal(unseenAction({ seen: false, disabled: false, enableable: false, tried: ['fetch'] }), 'gone');
+  // Disabled here for this character and nothing enables it: blocked, not fetched.
+  assert.equal(unseenAction({ seen: false, disabled: true, enableable: false }), 'disabled');
+  assert.equal(unseenAction({ seen: false, disabled: true, enableable: true, tried: ['enable'] }), 'disabled');
+});
+
+test('OT3-872: the fetch line: PositionCell into an interior, Position outdoors', { skip }, async () => {
+  const { fetchLine } = await load();
+  assert.equal(fetchLine('mehra milo', { name: 'Vivec, Library of Vivec', interior: true }, [-1.4, 2.6, -300]),
+    '"mehra milo"->PositionCell -1 3 -290 0 "Vivec, Library of Vivec"');
+  assert.equal(fetchLine('alvela saram', { name: '3,-13', interior: false }, [30000, -105000, 600]),
+    '"alvela saram"->Position 30000 -105000 610 0');
+});
+
+test('OT3-872: s710 closes leftover windows, brings an unseen NPC, and says which greeting gave no topics', { skip }, async () => {
+  const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
+  assert.match(src, /await clearWindows\(ctx, c, 'from the last step'\)/);
+  assert.equal((src.match(/seams\.push\(\.\.\.await bringNpc\(ctx, c, cells, step\)\)/g) ?? []).length, 2); // talk and kill
+  assert.match(src, /unseenAction\(\{ seen, disabled: !!off\[step\.npc\]/);
+  assert.match(src, /greeting INFO \$\{r\.info/);
+  assert.doesNotMatch(src, /enableIfUnseen/);
+  const dlg = readFileSync(join(DIR, '_dialogue.mjs'), 'utf8');
+  assert.match(dlg, /await clearWindows\(ctx, c, `before talking to/);
 });

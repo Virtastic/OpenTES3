@@ -44,7 +44,9 @@
 //     the exterior (MWScript OpPosition does); the cell mirror then reads the plan's cell key.
 //   - the speaker stands near the placed spot the ESM gives it (townsfolk wander: moveNear
 //     follows the probe); an NPC disabled at the start that some line Enables (the plan's
-//     `enableable`) is enabled as a seam when it is not seen; any other is reported blocked.
+//     `enableable`) is enabled as a seam when it is not seen; one disabled here for the
+//     character that nothing enables is reported blocked; one enabled but elsewhere (a line moved
+//     it, a follower left behind) is FETCHed to the plan's spot with PositionCell, a seam (OT3-872).
 //   - the approach measures 3D like the Activate, tries other sides, then WARPs beside the NPC,
 //     and refuses to follow a body out of the world (_dialogue.mjs moveNear, OT3-870).
 //   - EACH PLAN ON A FRESH CHARACTER (OT3-865): the 349d6da7 solo run played 128 plans on one
@@ -61,8 +63,8 @@ import { basename, isAbsolute, join } from 'node:path';
 import { BOOT, RETAIL, ROOT, deadOrGoneExpr } from './_phase.mjs';
 import { countOf, factionOf } from './_journey.mjs';
 import { snap, stepLeaks } from './_isolation.mjs';
-import { alreadyPast, fallbackPath, freshPerPlan, matrixPath, seamOrder } from './_qmrun.mjs';
-import { bot, changeCellAndBack, choose, closeAll, goodbye, pickTopic, stageExpr, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
+import { alreadyPast, fallbackPath, fetchLine, freshPerPlan, matrixPath, seamOrder, unseenAction } from './_qmrun.mjs';
+import { bot, changeCellAndBack, choose, clearWindows, closeAll, goodbye, pickTopic, stageExpr, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
@@ -178,16 +180,38 @@ function doneExpr(plan, step) {
   return `(${stageExpr(plan.id, step.stage)}||(function(){var j=JSON.parse(window.omw.state.journalEngine||"{}");for(var k in j){if(k.toLowerCase()===${JSON.stringify(String(plan.id).toLowerCase())})return Number(j[k])>${Number(step.stage)};}return false;})())`;
 }
 
-/** A speaker or victim the plan says some line Enables (`enableable`), not in the probe after a
- *  short wait: enable it with that line (a seam; the Cavern of the Incarnate's ghosts, which only
- *  the Moon-and-Star's pickup enables). Returns the seam label, or null. */
-async function enableIfUnseen(ctx, c, cells, step) {
-  if (!step.enableable) return null;
-  const seen = `!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(step.npc)}]`;
-  if (await c.waitFor(seen, 15_000, `${c.name} sees ${step.npc}`).then(() => true, () => false)) return null;
-  await c.cmd(`mwscript:${await viaHere(c, cells)}:${JSON.stringify(step.npc)}->Enable`);
-  await ctx.sleep(2_000);
-  return `ENABLE ${step.npc} by mwscript: (not seen; a script or line enables it)`;
+/** A speaker or victim the probe does not list once we stand at its spot (OT3-872,
+ *  _qmrun.mjs unseenAction): enable it when a line of the data Enables it (the plan's
+ *  `enableable`; the Cavern of the Incarnate's ghosts, which only the Moon-and-Star's pickup
+ *  enables), say so when it is disabled here for this character, and fetch it to the plan's spot
+ *  when it is enabled but elsewhere (a line moved it: Caius's "orders" sends Mehra Milo to the
+ *  holding cells; a follower the cell round trip left behind). Each is a seam on the row.
+ *  Returns the seam labels; throws Blocked when nothing brought it. */
+async function bringNpc(ctx, c, cells, step) {
+  const seams = [];
+  const tried = [];
+  const seenExpr = `!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(step.npc)}]`;
+  for (;;) {
+    const seen = await c.waitFor(seenExpr, tried.length ? 10_000 : 30_000, `${c.name} sees ${step.npc}`).then(() => true, () => false);
+    const off = JSON.parse(String(await c.eval('window.omw.state.actorProbeOff||"{}"')) || '{}');
+    const act = unseenAction({ seen, disabled: !!off[step.npc], enableable: !!step.enableable, tried });
+    if (act === 'ok') return seams;
+    tried.push(act);
+    if (act === 'enable') {
+      await c.cmd(`mwscript:${await viaHere(c, cells)}:${JSON.stringify(step.npc)}->Enable`);
+      seams.push(`ENABLE ${step.npc} by mwscript: (not seen; a script or line enables it)`);
+    } else if (act === 'fetch') {
+      const target = cells[step.cell] ?? { name: step.cell, interior: !OUTDOOR.test(step.cell) };
+      const line = fetchLine(step.npc, target, step.pos);
+      await c.cmd(`mwscript:${await viaHere(c, cells)}:${line}`);
+      seams.push(`FETCH ${step.npc} to ${step.cell} by mwscript: (enabled but not here: moved by a line or a script, or a follower left elsewhere)`);
+    } else if (act === 'disabled') {
+      throw new Blocked(`${step.npc} is disabled in ${step.cell} for this character (actorProbeOff) and no line of the data enables it`);
+    } else {
+      throw new Blocked(`${step.npc} not seen in ${step.cell} (${tried.join(', ')} tried; console: ${c.logMatches(/mpTestRunScript/).slice(-2).join(' | ')})`);
+    }
+    await ctx.sleep(2_000);
+  }
 }
 
 /** One step for one character. Resolves { seams: [...] } or throws Blocked. */
@@ -195,6 +219,9 @@ class Blocked extends Error {}
 async function playStep(ctx, c, cells, plan, step, side) {
   const seams = [];
   const fail = (why) => { throw new Blocked(why); };
+  // A window the last step left up (a ForceGreeting on arrival, a conversation open across the
+  // dead seam's trip: 80f43aa0's "window-open:Dialogue") goes before anything moves (OT3-872).
+  await clearWindows(ctx, c, 'from the last step');
   // An earlier step's line set a later stage as well (OT3-865: b5_sarethihort 5 read 10): this
   // stage was passed through, not missed.
   const at = await stageOf(c, plan.id);
@@ -221,9 +248,7 @@ async function playStep(ctx, c, cells, plan, step, side) {
   }
   if (step.act === 'kill') {
     await goTo(ctx, c, cells, step.cell, step.pos, side);
-    const en = await enableIfUnseen(ctx, c, cells, step);
-    if (en) seams.push(en);
-    await c.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(step.npc)}]`, 60_000, `${c.name} sees ${step.npc}`).catch(() => fail(`${step.npc} not seen in ${step.cell}`));
+    seams.push(...await bringNpc(ctx, c, cells, step));
     seams.push(`KILL ${step.npc} by killnpc:`);
     await c.cmd(`killnpc:${step.npc}`);
     await c.waitFor(deadOrGoneExpr(step.npc), 30_000, `${c.name}: ${step.npc} dead`).catch(() => fail(`${step.npc} did not die`));
@@ -237,8 +262,7 @@ async function playStep(ctx, c, cells, plan, step, side) {
   for (const s of trips) seams.push(await applySeam(ctx, c, cells, s, step));
   await goTo(ctx, c, cells, step.cell, step.pos, side);
   for (const s of ordered.slice(trips.length)) seams.push(await applySeam(ctx, c, cells, s, step));
-  const en = await enableIfUnseen(ctx, c, cells, step);
-  if (en) seams.push(en);
+  seams.push(...await bringNpc(ctx, c, cells, step));
   let r;
   try { r = await talkTo(ctx, c, step.npc, { side }); } catch (e) { fail(`talk to ${step.npc}: ${e.message.slice(0, 200)}`); }
   if (step.topic) {
@@ -247,7 +271,11 @@ async function playStep(ctx, c, cells, plan, step, side) {
       await teachTopic(c, step.topic);
       seams.push(`TOPIC "${step.topic}" taught with topic:`);
       try { r = await talkTo(ctx, c, step.npc, { side }); } catch (e) { fail(`talk to ${step.npc} again: ${e.message.slice(0, 200)}`); }
-      if (!(r.topics ?? []).includes(step.topic)) fail(`${step.npc} does not offer "${step.topic}" even once taught (offered ${JSON.stringify(r.topics)})`);
+      if (!(r.topics ?? []).includes(step.topic)) {
+        // Which greeting answered says why (an empty list: a greeting that ends the talk, a
+        // refusal; 80f43aa0: Berwen, "offered []").
+        fail(`${step.npc} does not offer "${step.topic}" even once taught (offered ${JSON.stringify(r.topics)}; greeting INFO ${r.info || '?'}${r.goodbye ? ', Goodbye only' : ''}${r.adopted ? ', a conversation it opened itself' : ''}; disposition ${r.disposition ?? '?'})`);
+      }
     }
     r = await pickTopic(c, step.topic, { allowFail: true });
     if (!r.ok) fail(`topic "${step.topic}": ${r.result}`);

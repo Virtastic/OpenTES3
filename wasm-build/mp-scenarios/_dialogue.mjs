@@ -80,19 +80,48 @@ export async function moveNear(ctx, c, npc, { reach = 160, side = 0, tries = 3 }
   return s.d;
 }
 
+const lockOf = async (c) => { try { return JSON.parse(String(await c.eval('window.omw.state.dialogueLock||"null"'))); } catch { return null; } };
+
+/** Close whatever window is up before a conversation (a ForceGreeting that opened as we arrived,
+ *  a dialogue the last step left open across a cell change: the 80f43aa0 matrix's
+ *  "window-open:Dialogue" for Hlireni Indavel, Persius Mercius and Duldrar Saren). Logged. */
+export async function clearWindows(ctx, c, why = '') {
+  const mode = String(await c.eval('window.omw.state.uiMode||"none"'));
+  if (!mode || mode === 'none') return false;
+  ctx.log(`  (${c.name}: a ${mode} window was open${why ? ` ${why}` : ''} (dialogueLock ${JSON.stringify(await lockOf(c))}): closing it)`);
+  await closeAll(c);
+  await c.waitFor('!window.omw.state.uiMode || window.omw.state.uiMode === "none"', 5_000, `${c.name}: the windows closed`).catch(() => {});
+  return true;
+}
+
 /** Walk up (moveNear) and Activate the NPC; resolves once the Dialogue window is up, with the
- *  greeting's INFO id in `info` and the offered topic ids in `topics`. An NPC that stepped away
- *  between the approach and the Activate ("too-far") is approached again, and the too-far says
- *  which body the Activate measured. _qmrun.mjs afterTalk decides. OT3-870. */
+ *  greeting's INFO id in `info` and the offered topic ids in `topics`. Any window left open is
+ *  closed first; an NPC that stepped away between the approach and the Activate ("too-far") is
+ *  approached again; a conversation with this NPC that keeps opening on its own (a script
+ *  ForceGreeting) is taken as the talk (`adopted`, its greeting INFO is not in the report).
+ *  _qmrun.mjs afterTalk decides. OT3-870, OT3-872. */
 export async function talkTo(ctx, c, npc, opts = {}) {
   let r = null;
-  for (let i = 0; i < 3; i++) {
+  let opened = 0;
+  for (let i = 0; i < 4; i++) {
+    await clearWindows(ctx, c, `before talking to "${npc}"`);
     await moveNear(ctx, c, npc, opts);
     r = await bot(c, `talk:${npc}`, { timeoutMs: 45_000, allowFail: true });
     if (r.ok) break;
-    if (afterTalk(r) !== 'approach') break;
-    const where = r.npcAt ? ` (the Activate measured the body at ${JSON.stringify(r.npcAt)} from ${JSON.stringify(r.meAt)}, ${r.bodies} of it here${r.deadNearer ? ', a dead one nearer' : ''}; the probe: ${describeStanding(await probeOf(c, npc), await poseOf(c))})` : '';
-    ctx.log(`  (${c.name}: "${npc}" was ${r.distance} u away at the Activate: approaching again${where})`);
+    const lock = await lockOf(c);
+    if (/^window-open/.test(r.result)) opened++;
+    const next = afterTalk(r, lock, npc, opened);
+    if (next === 'approach') {
+      const where = r.npcAt ? ` (the Activate measured the body at ${JSON.stringify(r.npcAt)} from ${JSON.stringify(r.meAt)}, ${r.bodies} of it here${r.deadNearer ? ', a dead one nearer' : ''}; the probe: ${describeStanding(await probeOf(c, npc), await poseOf(c))})` : '';
+      ctx.log(`  (${c.name}: "${npc}" was ${r.distance} u away at the Activate: approaching again${where})`);
+      continue;
+    }
+    if (next === 'clear') { ctx.log(`  (${c.name}: ${r.result} at the Activate of "${npc}" (dialogueLock ${JSON.stringify(lock)}): closing it, Activating again)`); continue; }
+    if (next === 'adopt') {
+      ctx.log(`  (${c.name}: a conversation with "${npc}" opened on its own again (a ForceGreeting): taking it as the talk)`);
+      r = { ...(await bot(c, 'topics', { what: `the conversation "${npc}" opened` })), adopted: true };
+    }
+    break;
   }
   if (!r.ok) {
     throw new Error(`[${c.name}] talking to "${npc}" failed: ${r.result}`

@@ -95,11 +95,50 @@ export function describeStanding(npc, me) {
   return `npc ${at(npc)} [${body}], us ${at(me)}${s ? `, 3D ${r0(s.d)} u, flat ${r0(s.flat)} u, dz ${r0(s.dz)}` : ''}`;
 }
 
-/** What talkTo does after a failed `bot:talk:` (`r`: its report):
+/** What talkTo does after a failed `bot:talk:` (`r`: its report; `lock`: the page's dialogueLock;
+ *  `tries`: the window-open answers seen so far for this NPC, this one included):
  *    'approach'  too-far: the NPC moved, or we stood beside the wrong body; approach again
+ *    'clear'     a window was open (a ForceGreeting, or a conversation the last step left up):
+ *                close it and Activate again
+ *    'adopt'     the window is a conversation with THIS NPC that opened again on its own (a script
+ *                ForceGreeting, every time we come near): take it as the talk
  *    'fail'      anything else */
-export function afterTalk(r) {
+export function afterTalk(r, lock, npc, tries = 1) {
   const res = String(r?.result ?? '');
   if (/^too-far/.test(res)) return 'approach';
+  if (/^window-open/.test(res)) {
+    const mine = !!lock && String(lock.ref ?? '').toLowerCase() === String(npc).toLowerCase() && lock.granted === true;
+    return mine && /Dialogue/.test(res) && tries >= 2 ? 'adopt' : 'clear';
+  }
   return 'fail';
+}
+
+// ---- A SPEAKER THAT IS NOT THERE (OT3-872). The 80f43aa0 matrix waited 60 s to "see" Mehra Milo
+// (Caius's "orders" line, the plan's own stage-1 step, PositionCells her to the Ministry of Truth's
+// holding cells; the plan still looks in the library), Huleeya and Sondaale of Shimmerene (both
+// following the character after "travel together": the follow scripts' stages were set by quest:,
+// and the cell round trip left the follower in another cell), and said only "timeout".
+
+/** The next thing to try for a step's NPC that the probe does not list in the step's cell:
+ *    'ok'        seen
+ *    'enable'    a line of the data Enables it (the plan's `enableable`): enable it (a seam)
+ *    'disabled'  disabled here for this character (the page's actorProbeOff) and nothing playable
+ *                enables it: blocked, and the row says so
+ *    'fetch'     enabled but somewhere else (a line or a script moved it, a follower left behind):
+ *                PositionCell it to the plan's spot (a seam: the row says what was fetched)
+ *    'gone'      none of that brought it */
+export function unseenAction({ seen, disabled, enableable, tried = [] }) {
+  if (seen) return 'ok';
+  if (enableable && !tried.includes('enable')) return 'enable';
+  if (disabled) return 'disabled';
+  if (!tried.includes('fetch')) return 'fetch';
+  return 'gone';
+}
+
+/** The script line that brings `npc` to `pos` in the cell `target` ({ name, interior }). */
+export function fetchLine(npc, target, pos) {
+  const [x, y, z] = pos.map((v) => Math.round(Number(v) || 0));
+  return target.interior
+    ? `${JSON.stringify(npc)}->PositionCell ${x} ${y} ${z + 10} 0 ${JSON.stringify(target.name)}`
+    : `${JSON.stringify(npc)}->Position ${x} ${y} ${z + 10} 0`;
 }
