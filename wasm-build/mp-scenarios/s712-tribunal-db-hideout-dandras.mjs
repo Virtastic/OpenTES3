@@ -22,7 +22,8 @@
 //      db_assassins spawns db_assassin1c/1a/2a/3a/4a) with real blows.
 //   3. B (toughened) comes in and stands beside A; A beats Dandras down: his forced greeting opens on A's screen and A's journal reads
 //      TR_DBHunt 100; B's journal does not (FINDING if B's copy greeted B and wrote it).
-//   4. A loots the contract from his body: TR_DBHunt 110 for A; B unchanged.
+//   4. A loots the contract from his body: TR_DBHunt 110 for A; B unchanged. A then walks back out
+//      to the Manor District (a rat_diseased in the North Building kills an idle A, OT3-868).
 //   5. B then plays the same, entering 2 game hours after Dandras' shared death (the storied
 //      reset): Dandras stands for B (FINDING otherwise), B kills the assassins standing for it,
 //      beats Dandras down to 100 and gets its own contract to 110. A death of A or B before the
@@ -200,6 +201,14 @@ export default async function run(ctx) {
   // --- 4. A's contract.
   await lootContract(ctx, a);
   ctx.log('A: TR_DBHunt 1 -> 100 -> 110 by the hideout, the deathbed greeting and the contract');
+  // OT3-868 (80f43aa0): A walks back out too. The North Building also holds a rat_diseased that
+  // killAssassins never strikes; it bit A from the assassin fight on (113 hits, ~4 each), and
+  // keepFull covers only the deathbed. Left standing there through B's 2 game hour wait (~5 min
+  // real), A died at 17:30:07, just before the relog. The Manor District is where B waited
+  // unharmed.
+  noDeath(ctx, a.name, 'looting the contract');
+  await jump(ctx, a, 'in_om_mezzanine', START, { x: HIDEOUT.at.x + 150, y: HIDEOUT.at.y - 200, z: HIDEOUT.at.z + 20 }, 'A walks back out to the Manor District');
+  await refill(a);
 
   const deathAtH = await gameHours(a);
   noDeath(ctx, a.name, 'before the end of its beat');
