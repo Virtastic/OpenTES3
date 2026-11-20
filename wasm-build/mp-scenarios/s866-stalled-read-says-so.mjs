@@ -25,6 +25,9 @@ export const timeoutMs = 25 * 60_000;
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 const FAR = '102400,-61440,2500'; // the middle of 12,-8 (Molag Mar), far from anything A loaded
 const STALL_MS = 3000;
+// Two misses closer than this are one block: the CPU work of a cell load between two reads of the
+// same task, which draws no frame (OT3-841).
+const CHAIN_GAP_MS = 500;
 const LATENCY_MS = 9_000;
 const st = async (c, key) => String(await c.eval(`String((window.omw && window.omw.state && window.omw.state.${key}) || "")`));
 
@@ -69,20 +72,38 @@ async function stall(ctx) {
   await a.cdp('Page.stopScreencast').catch(() => {});
   off();
 
-  // When did the game block, and for how long? The longest read since the snap.
-  const misses = JSON.parse(await a.eval(`JSON.stringify(StreamFS.missLog(${since}))`));
-  const longest = misses.reduce((m, r) => (r[1] > (m ? m[1] : 0) ? r : m), null);
-  assert.ok(longest && longest[1] >= STALL_MS + 2000,
-    `the snap must have blocked the game on a streamed read for over ${STALL_MS + 2000} ms (longest ${longest ? longest[1] : 0} ms of ${misses.length} misses)`);
-  const t0 = view.origin + longest[0], t1 = t0 + longest[1];
-  ctx.log(`longest read: ${Math.round(longest[1])} ms (${String(longest[2]).split('/').pop()} @${longest[3]}); ${shots.length} screencast frame(s)`);
+  // When did the game block, and for how long? Every miss is a synchronous wait on the page's main
+  // thread (streamfs.js fetchChunkSync), and a cell load chains several inside ONE task: the game
+  // draws nothing between them, so the notice's animation is not started over and the block runs
+  // from the first read of the chain, not from the longest read's start.
+  // OT3-841 (full sweep on 75690b46, try 1): the longest read (19974 ms, a retried Morrowind.bsa
+  // chunk) came second in its chain, so the notice had faded in before that read began and the
+  // page then sent no frame at all inside it: "frames in the read: 0" with 29 frames captured. The
+  // retry's longest read (31971 ms) opened its chain, and passed. Reads less than CHAIN_GAP_MS apart
+  // are now one block, and the frames are judged against the block.
+  const misses = JSON.parse(await a.eval(`JSON.stringify(StreamFS.missLog(${since}))`)).sort((x, y) => x[0] - y[0]);
+  const blocks = [];
+  for (const m of misses) {
+    const cur = blocks.at(-1);
+    if (cur && m[0] <= cur.end + CHAIN_GAP_MS) { cur.end = Math.max(cur.end, m[0] + m[1]); cur.reads.push(m); if (m[1] > cur.longest[1]) cur.longest = m; }
+    else blocks.push({ start: m[0], end: m[0] + m[1], reads: [m], longest: m });
+  }
+  const block = blocks.reduce((b, x) => (x.end - x.start > (b ? b.end - b.start : 0) ? x : b), null);
+  const blockMs = block ? block.end - block.start : 0;
+  assert.ok(block && blockMs >= STALL_MS + 2000,
+    `the snap must have blocked the game on streamed reads for over ${STALL_MS + 2000} ms (longest block ${Math.round(blockMs)} ms over ${misses.length} misses)`);
+  const t0 = view.origin + block.start, t1 = view.origin + block.end;
+  const longest = block.longest;
+  ctx.log(`longest block: ${Math.round(blockMs)} ms over ${block.reads.length} read(s) (${block.reads.map((r) => `+${Math.round(r[0] - block.start)}:${Math.round(r[1])}`).join(' ')}); `
+    + `longest read ${Math.round(longest[1])} ms (${String(longest[2]).split('/').pop()} @${longest[3]}); ${shots.length} screencast frame(s)`);
+  ctx.log(`all frame offsets (ms from the block's start): ${shots.map((s) => Math.round(s.t - t0)).join(' ')}`);
   const early = shots.filter((s) => s.t > t0 + 200 && s.t < t0 + STALL_MS - 500).at(-1);
   // The notice fades in over 250 ms after STALL_MS and then nothing on the page changes, so the
-  // compositor sends no more frames: the last frame inside the read comes at about STALL_MS + 250
+  // compositor sends no more frames: the last frame inside the block comes at about STALL_MS + 250
   // (d28601ee, diag/s866.md). Take the last one after STALL_MS + 100; the pixel check is the proof.
-  ctx.log(`frame offsets in the read (ms from t0): ${shots.filter((s) => s.t > t0 && s.t < t1).map((s) => Math.round(s.t - t0)).join(' ')}`);
+  ctx.log(`frame offsets in the block (ms from t0): ${shots.filter((s) => s.t > t0 && s.t < t1).map((s) => Math.round(s.t - t0)).join(' ')}`);
   const late = shots.filter((s) => s.t > t0 + STALL_MS + 100 && s.t < t1 - 100).at(-1);
-  assert.ok(late, `the compositor must have drawn a frame late in the blocked read (the notice fading in); frames in the read: ${shots.filter((s) => s.t > t0 && s.t < t1).length}`);
+  assert.ok(late, `the compositor must have drawn a frame late in the blocked read (the notice fading in); frames in the block: ${shots.filter((s) => s.t > t0 && s.t < t1).length}`);
   assert.ok(early, 'a frame early in the blocked read, before the notice, to compare against');
 
   // Top centre, where #omw-stall sits (top 28 px). Decoded in the page now that it runs again.
@@ -110,5 +131,5 @@ async function stall(ctx) {
   assert.ok(Number(await a.eval('getComputedStyle(document.getElementById("omw-stall")).opacity')) < 0.1, 'the notice is gone once frames come again');
   const pfUrgent1 = Number(await a.eval('(StreamFS.stats().pfUrgent||0)'));
   assert.ok(pfUrgent1 > pfUrgent0, `the loading screen named its cells to the page first (pfUrgent ${pfUrgent0} -> ${pfUrgent1})`);
-  ctx.log(`ok: blocked ${Math.round(longest[1])} ms with the notice painted; reconnects ${reconnects0} -> ${await st(a, 'reconnectTotal')}; pfUrgent ${pfUrgent0} -> ${pfUrgent1}`);
+  ctx.log(`ok: blocked ${Math.round(blockMs)} ms (longest read ${Math.round(longest[1])} ms) with the notice painted; reconnects ${reconnects0} -> ${await st(a, 'reconnectTotal')}; pfUrgent ${pfUrgent0} -> ${pfUrgent1}`);
 }
