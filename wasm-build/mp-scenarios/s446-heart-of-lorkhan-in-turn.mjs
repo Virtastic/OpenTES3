@@ -35,6 +35,8 @@
 //     sees HitOnMe, and it read the peer's one HeartDestroyed, which was A's 1 until A logged
 //     out. The server now gives the peer the fighter's own value when their fork of the Heart
 //     starts (quests.ts peerStoryForFight; the log line is quest.peer_story_handed, asserted).
+//     With script classes on (OT3-847) each client runs its own LorkhanHeart and the peer holds
+//     no story value, so the scenario asserts the opposite: no handover of HeartDestroyed.
 //   - HEALTH. Dagoth Ur's blows are 75-100 and A lost 171 of 215 in the run that passed: ten
 //     base steps (+600) instead of three. No refill between the weapons: the peer rules the
 //     bars, and a client's own raise of its current health is not a legal move.
@@ -106,8 +108,20 @@ export default async function run(ctx) {
   await destroyHeart(ctx, b, 'B', Math.PI);
   const handed = srv(ctx, 'quest.peer_story_handed').slice(handed0);
   ctx.log(`  the peer's story values handed over during B's fight: ${JSON.stringify(handed.map((e) => [e.name, e.value, e.why]))}`);
-  assert.ok(handed.some((e) => String(e.name).toLowerCase() === FLAG.toLowerCase() && e.value === 0),
-    `the peer was never given B's own ${FLAG} (0) for B's fight: it kept A's 1 (OT3-670)`);
+  // OT3-847: THE HANDOVER IS A CLASSES-OFF RULE. With [sharing] scriptClasses on (the OT3-307
+  // pass) LorkhanHeart is run=client: each player's own engine runs it against their own
+  // HeartDestroyed, a story global never reaches the peer (OT3-284), and the peer has nobody's
+  // value to hand over. That pass failed 2/2 here on 75690b46 with B's Heart destroyed and an
+  // empty handover list. There the proof is B's own destruction (destroyHeart above) and that
+  // the peer was never handed the flag at all.
+  const classesOn = b.logMatches(/\[mp\] script classes: \d+ world/).length > 0;
+  const heartHanded = handed.filter((e) => String(e.name).toLowerCase() === FLAG.toLowerCase());
+  if (classesOn) {
+    assert.equal(heartHanded.length, 0, `script classes on, yet the peer was handed ${FLAG}: ${JSON.stringify(heartHanded)} (OT3-284: a story global is never the peer's)`);
+  } else {
+    assert.ok(heartHanded.some((e) => e.value === 0),
+      `the peer was never given B's own ${FLAG} (0) for B's fight: it kept A's 1 (OT3-670)`);
+  }
   assert.equal(await stageOf(a, QUEST), 20, "B's destruction moved A's journal");
   await ctx.sleep(8_000);
   const [dA, dB] = [await docByGlobal(ctx, MARK, 61), await docByGlobal(ctx, MARK, 62)];

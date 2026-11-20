@@ -329,6 +329,34 @@ test('OT3-670: only a value the peer holds for someone else is replaced; other a
   assert.equal(sentOf(off.peer, 'GlobalVarUpdate').length, n);
 });
 
+// OT3-847 (s446 under the OT3-307 classes-on pass): with script classes on, LorkhanHeart is
+// run=client, so each player's OWN engine writes their HeartDestroyed. The peer is never told
+// it, so at B's fork there is nothing of A's to hand over: B fights on B's own engine's value.
+test('OT3-847: script classes on: a client\'s HeartDestroyed never reaches the peer, so B\'s fork hands nothing', () => {
+  const HEART = 'HeartDestroyed';
+  const fighters: Player[] = [];
+  const h = harness(new Set(['heartdestroyed']), undefined, { actors: { heart_akulakhan: ['heartdestroyed'] }, fighters: () => fighters });
+  const a = h.add(1);
+  const b = h.add(2);
+  const toPeer = () => sentOf(h.peer, 'GlobalVarUpdate');
+  fighters.push(a);
+  h.quests.peerStoryForFight(a, 'heart_akulakhan');
+  h.quests.handleEvent(a, 'GlobalVarUpdate', ev({ name: HEART, value: 1 })); // A's own copy of LorkhanHeart
+  assert.equal(h.docs.get('c1')?.globals?.[HEART], 1, 'A\'s destruction is A\'s');
+  assert.deepEqual(toPeer(), [], 'the peer is never told a story global');
+  assert.deepEqual(sentOf(b, 'GlobalVarUpdate'), [], 'nor is B');
+  fighters.push(b);
+  h.quests.peerStoryForFight(b, 'heart_akulakhan');
+  assert.deepEqual(toPeer(), [], 'nothing of A\'s on the peer: nothing to hand over at B\'s fork');
+  h.quests.handleEvent(b, 'GlobalVarUpdate', ev({ name: HEART, value: 1 }));
+  assert.equal(h.docs.get('c2')?.globals?.[HEART], 1, 'B destroyed their own Heart');
+  assert.equal(sentOf(a, 'GlobalVarUpdate').length, 0, 'A hears nothing of B\'s');
+  assert.deepEqual(toPeer(), []);
+  h.quests.onCharacterLeft(a);
+  h.quests.onCharacterLeft(b);
+  assert.deepEqual(toPeer(), [], 'no reset either: the peer held nobody\'s value');
+});
+
 // OT3-278: a running global script's locals are kept per character and handed back at join.
 test('global script locals are stored on the character, bounded, dropped on stop, and sent with GlobalScriptsSync', () => {
   const h = harness(undefined);
