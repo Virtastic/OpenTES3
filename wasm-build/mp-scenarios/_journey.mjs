@@ -36,6 +36,30 @@ export const waitInCell = async (c, cell, timeoutMs, what) => {
 };
 export const poseOf = async (c) => JSON.parse(await c.eval('window.omw.state.pose||"null"'));
 export const dist = (p, q) => Math.hypot(p.x - q.x, p.y - q.y, (p.z ?? 0) - (q.z ?? 0));
+/** OT3-867: TWO STAND POINTS BESIDE AN ACTOR, IN ITS OWN EXTERIOR CELL. The actor probe lists the
+ *  actors of the client's OWN cell only (actors.lua cellActors(ownCell)), so a player stood across
+ *  a cell line from the actor stops seeing it: s651 on 80f43aa0 had the shore mudcrab 30 u inside
+ *  -2,-9 and put A 400 u west of it, in -3,-9 -- every sample read "no crab" and the verdict said
+ *  it died while the peer had it at hp 3. Returns {near, far} ({x, y} each): `near` u to one side
+ *  of `at` and `far` u to the opposite side, both at least `margin` u inside at's cell. Tried in
+ *  order: near east / far west (the old layout), mirrored, then the same along y; null when none
+ *  fits (an actor within near+margin of two crossing lines). */
+export const CELL_SIZE = 8192;
+export function flankInCell(at, near, far, margin = 64) {
+  const inside = (v, of) => {
+    const lo = Math.floor(of / CELL_SIZE) * CELL_SIZE;
+    return v >= lo + margin && v <= lo + CELL_SIZE - margin;
+  };
+  for (const axis of ['x', 'y']) {
+    for (const side of [1, -1]) {
+      const n = at[axis] + side * near, f = at[axis] - side * far;
+      if (inside(n, at[axis]) && inside(f, at[axis])) {
+        return { near: { x: at.x, y: at.y, [axis]: n }, far: { x: at.x, y: at.y, [axis]: f } };
+      }
+    }
+  }
+  return null;
+}
 /** The peer-reported health bar "cur/base" (selfStats, player.lua MP_SelfStats); null before it flows. */
 export const barsOf = async (c) => {
   const m = String(await c.eval('window.omw.state.selfStats||""')).match(/^(-?[\d.]+)\/(-?[\d.]+)$/);
