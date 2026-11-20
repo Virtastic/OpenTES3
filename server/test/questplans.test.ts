@@ -5,7 +5,7 @@
 import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, readFileSync } from 'node:fs';
+import { writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -44,9 +44,9 @@ function info(o: { id: string; index?: number; disposition?: number; result?: st
   if (o.finished) subs.push(['QSTF', u8(1)]);
   return record('INFO', subs);
 }
-function npc(id: string, o: { faction?: string; rank?: number; script?: string } = {}): Buffer {
+function npc(id: string, o: { faction?: string; rank?: number; script?: string; female?: boolean; race?: string } = {}): Buffer {
   const npdt = Buffer.alloc(12); npdt.writeInt16LE(5, 0); npdt.writeUInt8(50, 2); npdt.writeUInt8(o.rank ?? 0, 4);
-  const subs: Sub[] = [['NAME', z(id)], ['RNAM', z('Dark Elf')], ['CNAM', z('Guard')], ['NPDT', npdt], ['FLAG', i32(0)]];
+  const subs: Sub[] = [['NAME', z(id)], ['RNAM', z(o.race ?? 'Dark Elf')], ['CNAM', z('Guard')], ['NPDT', npdt], ['FLAG', i32(o.female ? 1 : 0)]];
   if (o.faction) subs.push(['ANAM', z(o.faction)]);
   if (o.script) subs.push(['SCRI', z(o.script)]);
   return record('NPC_', subs);
@@ -230,4 +230,135 @@ test('OT3-865: a speaker some script Enables is marked enableable; others are no
   assert.equal(t.byId.q_ghost.steps[0].npc, 'ghost_one');
   assert.equal(t.byId.q_ghost.steps[0].enableable, true);
   assert.equal(t.byId.q_hort.steps[0].enableable, undefined);
+});
+
+// ---------------------------------------------------------------- OT3-871
+// The 80f43aa0 matrix had 40 steps "answered by INFO N, the plan wants M". The planner's share of
+// them, each in a synthetic shape of its retail case. The character the runner plays is the
+// masters' `player`: a male Dark Elf with Personality 30 (DEFAULT_PC).
+type Step = { act: string; stage: number; npc?: string; expectInfo?: string; choices?: { n: number; expectInfo: string }[]; seams?: Record<string, unknown>[]; mayAnswerFirst?: string[] };
+const stagesOf = (p: { steps: Step[] }) => p.steps.map((x) => [x.act, x.stage]);
+const whyOf = (p: { skipped: { stage: number; why: string }[] }): Record<number, string> => Object.fromEntries(p.skipped.map((x) => [x.stage, x.why]));
+const quest = (id: string, stages: number[], fin: number) => [dial(id, 4), info({ id: `${id}-n`, name: true }),
+  ...stages.map((i) => info({ id: `${id}-${i}`, index: i, finished: i === fin }))];
+const hall = (...ids: string[]) => [record('DOOR', [['NAME', z('hall_door')]]), cell('Hall', [['hall_door', 0, 0, 0], ...ids.map((id, k) => [id, 10 * k, 20, 30] as [string, number, number, number])])];
+
+test('OT3-871: a stage whose own journal makes an earlier line answer a later step is another branch (B6_YnglingHort 10/20)', () => {
+  const p = run([...quest('q_yng', [10, 20], 20),
+    dial('hortator', 0),
+    info({ id: 'still', actor: 'yngling', conds: [['04JX3q_yng', 10]] }), // journal >= 10: "you have my answer"
+    info({ id: 'member', actor: 'yngling', conds: [['01500', 1]], result: 'Journal q_yng 10' }),
+    info({ id: 'outsider', actor: 'yngling', conds: [['01500', 2]], result: 'Journal q_yng 20' }),
+    info({ id: 'open', actor: 'yngling', result: 'Choice "a" 1 "b" 2' }),
+    npc('yngling'), ...hall('yngling')]).byId.q_yng;
+  assert.deepEqual(stagesOf(p), [['talk', 20]]);
+  assert.equal(p.steps[0].mayAnswerFirst, undefined);
+  assert.deepEqual(p.steps[0].choices, [{ n: 2, expectInfo: 'outsider' }]);
+  assert.match(whyOf(p)[10] ?? '', /another branch \(its journal q_yng makes INFO still answer stage 20 first\)/);
+});
+
+test('OT3-871: the character\'s sex decides SameSex; a choice line that answers first passes the stage over (B7_DrathaHort 5/10, B7_AryonHort 50/55)', () => {
+  const recs = (female: boolean) => [...quest('q_sex', [5, 10], 10),
+    dial('telvanni hortator', 0),
+    info({ id: 'other-sex', actor: 'raven', conds: [['01500', 2], ['01440', 0]], result: 'Journal q_sex 10' }), // Choice 2, SameSex == 0
+    info({ id: 'same-sex', actor: 'raven', conds: [['01500', 2]], result: 'Journal q_sex 5' }),
+    info({ id: 'ask', actor: 'raven', result: 'Choice "a" 2' }),
+    npc('raven', { female }), ...hall('raven')];
+  const toWoman = run(recs(true)).byId.q_sex; // a man asks a woman: the other-sex line answers choice 2
+  assert.deepEqual(stagesOf(toWoman), [['talk', 10]]);
+  assert.deepEqual(toWoman.steps[0].choices, [{ n: 2, expectInfo: 'other-sex' }]);
+  assert.match(whyOf(toWoman)[5] ?? '', /INFO other-sex answers choice 2 first/);
+  const toMan = run(recs(false)).byId.q_sex; // same sex: stage 5, and 10 is not this character's to hear
+  assert.deepEqual(stagesOf(toMan)[0], ['talk', 5]);
+  assert.deepEqual(toMan.steps[0].choices, [{ n: 2, expectInfo: 'same-sex' }]);
+  assert.ok(!toMan.steps.some((x: Step) => x.act === 'talk' && x.stage === 10), JSON.stringify(toMan.steps));
+});
+
+test('OT3-871: a disposition filter at the NPC\'s base is above what a fresh character gets (Uupse Fyr, Miner Arobar: 45 of 50)', () => {
+  const p = run([...quest('q_disp', [10, 20], 20),
+    dial('corprus victims', 0),
+    info({ id: 'warm', actor: 'uupse', disposition: 50, conds: [['04JX0q_disp', 0]], result: 'Journal q_disp 10' }),
+    info({ id: 'cool', actor: 'uupse', disposition: 30, conds: [['04JX0q_disp', 0]] }),
+    dial('drum', 0),
+    info({ id: 'fine', actor: 'uupse', disposition: 40, conds: [['04JX0q_disp', 10]], result: 'Journal q_disp 20' }),
+    npc('uupse', { female: true }), ...hall('uupse')]).byId.q_disp;
+  assert.deepEqual(stagesOf(p), [['talk', 10], ['talk', 20]]);
+  assert.deepEqual(p.steps[0].seams, [{ k: 'disposition', npc: 'uupse', value: 50 }]); // same race +5, Personality 30 -10
+  assert.deepEqual(p.steps[1].seams, []); // 40 <= 45, and the seam above raised it anyway
+  const foreign = run([...quest('q_disp2', [10], 10), dial('t2', 0),
+    info({ id: 'ok45', actor: 'orc', disposition: 45, result: 'Journal q_disp2 10' }),
+    npc('orc', { race: 'Orc' }), ...hall('orc')]).byId.q_disp2;
+  assert.deepEqual(foreign.steps[0].seams, [{ k: 'disposition', npc: 'orc', value: 45 }]); // another race: 40
+});
+
+test('OT3-871: the speaker fits every line of the choice chain (A2_1_MeetSulMatuul 20: the opener was Zabamund\'s)', () => {
+  const p = run([...quest('q_tribe', [20], 20),
+    dial('prophecies', 0),
+    info({ id: 'agree', faction: 'tribe', conds: [['01500', 1]], result: 'Journal q_tribe 20' }),
+    info({ id: 'z-open', actor: 'zab', result: 'Choice "duel" 1' }),
+    npc('aha', { faction: 'tribe' }), npc('zab', { faction: 'tribe' }), ...hall('aha', 'zab')]).byId.q_tribe;
+  assert.equal(p.steps[0].npc, 'zab');
+  assert.equal(p.steps[0].expectInfo, 'z-open');
+  assert.deepEqual(p.steps[0].choices, [{ n: 1, expectInfo: 'agree' }]);
+});
+
+test('OT3-871: an earlier line wanting none of an item is stopped by giving one (A1_V_VivecInformants 50: no Progress of Truth)', () => {
+  const p = run([...quest('q_book', [10], 10),
+    dial('orders', 0),
+    info({ id: 'nobook', actor: 'caius', conds: [['05IX0bk_truth', 0]] }), // item bk_truth == 0
+    info({ id: 'reward', actor: 'caius', result: 'Journal q_book 10' }),
+    npc('caius'), ...hall('caius')]).byId.q_book;
+  assert.equal(p.steps[0].expectInfo, 'reward');
+  assert.deepEqual(p.steps[0].seams, [{ k: 'item', id: 'bk_truth', n: 1 }]);
+  assert.equal(p.steps[0].mayAnswerFirst, undefined);
+});
+
+test('OT3-871: of two openers, the one no earlier line answers first wins (A2_6_Incarnate 15: the relics, not "journal >= 5")', () => {
+  const p = run([...quest('q_trial', [10, 15], 15),
+    dial('begin', 0), info({ id: 'go', actor: 'sul', result: 'Journal q_trial 10' }),
+    dial('third trial', 0),
+    info({ id: 'relics', actor: 'sul', conds: [['05IX3relic', 1]], result: 'Choice "c" 1' }),
+    info({ id: 'held', actor: 'sul', conds: [['04JX3q_trial', 10]] }),
+    info({ id: 'c1', actor: 'sul', conds: [['01500', 1]], result: 'Journal q_trial 15' }),
+    info({ id: 'plain', actor: 'sul', result: 'Choice "c" 1' }),
+    npc('sul'), ...hall('sul')]).byId.q_trial;
+  assert.deepEqual(stagesOf(p), [['talk', 10], ['talk', 15]]);
+  assert.equal(p.steps[1].expectInfo, 'relics');
+  assert.deepEqual(p.steps[1].seams, [{ k: 'item', id: 'relic', n: 1 }]);
+  assert.equal(p.steps[1].mayAnswerFirst, undefined);
+});
+
+test('OT3-871: a dead seam names where a creature victim stands and how many must die (FG_RatHunt: three cave rats)', () => {
+  const p = run([...quest('q_rats', [100], 100),
+    dial('cave rat', 0), info({ id: 'paid', actor: 'drarayne', conds: [['06DX3rat_x', 3]], result: 'Journal q_rats 100' }), // dead rat_x >= 3
+    npc('drarayne'), record('CREA', [['NAME', z('rat_x')]]), ...hall('drarayne'),
+    cell('Cellar', [['rat_x', 1, 2, 3], ['rat_x', 4, 5, 6], ['rat_x', 7, 8, 9]])]).byId.q_rats;
+  const dead = p.steps[0].seams.find((x: { k: string }) => x.k === 'dead');
+  assert.equal(dead.npc, 'rat_x');
+  assert.equal(dead.n, 3);
+  assert.equal(dead.cell, 'cellar');
+  assert.deepEqual(dead.pos, [1, 2, 3]);
+});
+
+test('OT3-871: a local the speaker\'s script recomputes from GameHour is unsupported; a speaker with no such local never answers', () => {
+  const p = run([...quest('q_sleep', [1], 1),
+    dial('greeting 1', 2),
+    info({ id: 'noscript', actor: 'drarayne', conds: [['03sX0sleeperon', 1]], result: 'Journal q_sleep 1' }),
+    info({ id: 'night', actor: 'dralas', conds: [['03sX0sleeperon', 1]], result: 'Journal q_sleep 1' }),
+    scpt('sleeperscript', 'Begin sleeperScript\nshort sleeperOn\nSet sleeperOn to 1\nif ( GameHour > 6 )\n  Set sleeperOn to 0\nendif\nEnd'),
+    npc('drarayne'), npc('dralas', { script: 'sleeperScript' }), ...hall('drarayne', 'dralas')]).byId.q_sleep;
+  assert.equal(p.steps[0].npc, 'dralas');
+  assert.equal(p.steps[0].expectInfo, 'night');
+  assert.deepEqual(p.steps[0].seams, [{ k: 'unsupported', what: 'local sleeperon eq 1: sleeperscript recomputes it from GameHour' }]);
+  assert.equal(p.class, 'unplayable');
+});
+
+test('OT3-871: s710\'s dead seam waits for the victim and holds only on this client\'s GetDeadCount; speaker seams wait for the speaker', { skip: existsSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'wasm-build', 'mp-scenarios', 's710-quest-matrix.mjs')) ? false : 'wasm-build/ is not in this build context' }, () => {
+  const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'wasm-build', 'mp-scenarios', 's710-quest-matrix.mjs'), 'utf8');
+  const dead = src.slice(src.indexOf("case 'dead': {"), src.indexOf("default: break; // unsupported"));
+  assert.match(dead, /waitFor\(standing\(s\.npc\)/);
+  assert.match(dead, /tallyAtLeast\(s\.npc, k \+ 1\)/);
+  assert.doesNotMatch(dead, /deadOrGoneExpr/, 'a victim merely out of the probe is not a kill');
+  const talk = src.slice(src.indexOf('const ordered = seamOrder(step.seams);'));
+  assert.ok(talk.indexOf('bringNpc(') < talk.indexOf('ordered.slice(trips.length)'), 'the speaker is brought before the seams on it');
 });

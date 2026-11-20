@@ -54,6 +54,17 @@ const EXPANSION_MAIN = new Set(['tr_dbattack', 'tr_dbhunt', 'tr_mhattack', 'tr_c
   'tr_blade', 'tr_showpower', 'tr_sothasil', 'tr_assassins', 'tr_killgoblins', 'bm_rumors', 'bm_morale', 'bm_ceremony1', 'bm_ceremony2',
   'bm_trial', 'bm_skaalattack', 'bm_wildhunt', 'bm_stones', 'bm_cariusgone', 'bm_smugglers', 'bm_frostgiant1', 'bm_frostgiant2']);
 const DIAL_KIND = { 0: 'topic', 1: 'voice', 2: 'greeting', 3: 'persuasion', 4: 'journal' };
+/** The runner's character (OT3-871): a fresh `?start=` character skips chargen, so it is the
+ *  masters' `player` record, a male Dark Elf Acrobat (Personality 30). Its sex and race decide
+ *  PcGender, SameSex and SameRace, and with its Personality, how an NPC feels about it. */
+export const DEFAULT_PC = { female: false, race: 'dark elf', personality: 30 };
+/** The disposition an NPC of base `base` has toward the character before any seam: the engine's
+ *  getDerivedDisposition with the retail GMSTs (fDispRaceMod 5, fDispPersonalityMult 0.5,
+ *  fDispPersonalityBase 50), no faction, crime or disease terms. The 80f43aa0 run: Uupse Fyr and
+ *  Miner Arobar (base 50) were at 45 and answered the disp >= 30 line, not the >= 50 one. */
+export function estimatedDisposition(npc, pc = DEFAULT_PC) {
+  return (npc?.disposition ?? 50) + (npc && npc.race === pc.race ? 5 : 0) + 0.5 * (pc.personality - 50);
+}
 const CMP = ['eq', 'ne', 'gt', 'ge', 'lt', 'le'];
 
 /** A dialogue condition (load()'s { type, fn, cmp, name, value }) in plain terms. */
@@ -83,6 +94,16 @@ export function enabledRefs(text) {
     if (m) out.add((m[1] ?? m[2]).toLowerCase());
   }
   return out;
+}
+/** True when `script` sets local `name` itself and reads GameHour: a value written from outside
+ *  lasts one frame (sleeperScript's sleeperOn). */
+export function recomputedByClock(script, name) {
+  const text = String(script ?? '').replace(/;.*$/gm, '');
+  return /\bgamehour\b/i.test(text) && new RegExp(`^\\s*set\\s+${name.replace(/[^\w]/g, '\\$&')}\\s+to\\b`, 'im').test(text);
+}
+/** True when `script` declares local `name` (short, long or float). */
+export function declaresLocal(script, name) {
+  return new RegExp(`^\\s*(short|long|float)\\s+${String(name).replace(/[^\w]/g, '\\$&')}\\b`, 'im').test(String(script ?? ''));
 }
 /** The values a `Choice "a" 1 "b" 2` result offers. */
 export function choicesOffered(result) {
@@ -159,8 +180,11 @@ export function loadExtras(files) {
 }
 
 // ---------------------------------------------------------------- the simulated character
-const newState = (db) => ({ journal: new Map(), globals: new Map([...db.globals]), items: new Map(), dead: new Set(), faction: new Map(), expelled: new Set() });
-const cloneState = (s) => ({ journal: new Map(s.journal), globals: new Map(s.globals), items: new Map(s.items), dead: new Set(s.dead), faction: new Map(s.faction), expelled: new Set(s.expelled) });
+// locals: "<npc>:<name>" -> the value a seam wrote (OT3-871: a choice line testing the same local
+// the step's seam set must read the seam's value, not a fresh 0). disp: npc -> the disposition a
+// seam raised it to (raised once, it stays: the next step needs no seam of its own).
+const newState = (db) => ({ journal: new Map(), globals: new Map([...db.globals]), items: new Map(), dead: new Set(), faction: new Map(), expelled: new Set(), locals: new Map(), disp: new Map() });
+const cloneState = (s) => ({ journal: new Map(s.journal), globals: new Map(s.globals), items: new Map(s.items), dead: new Set(s.dead), faction: new Map(s.faction), expelled: new Set(s.expelled), locals: new Map(s.locals), disp: new Map(s.disp) });
 
 /** Apply what a result script does to the simulated character (journal, story globals, the
  *  player's items, faction membership). */
@@ -197,7 +221,7 @@ const speakerFits = (npc, info, extra) => {
   return true;
 };
 
-export function buildPlans(files, { quests: questRe = null } = {}) {
+export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = {}) {
   const db = load(files);
   const ex = loadExtras(files);
   const loadOrder = files.map((f) => f.replace(/^.*[\\/]/, ''));
@@ -206,6 +230,14 @@ export function buildPlans(files, { quests: questRe = null } = {}) {
   // Where every placed NPC stands (first ref), and a door/object to run a script line on per cell.
   const placedAt = new Map();
   for (const [refKey, p] of db.placed) if (ex.npcs.has(p.id) && !placedAt.has(p.id)) placedAt.set(p.id, { cell: p.cell, pos: (p.pos ?? [0, 0, 0]).map((n) => Math.round(n)), refKey });
+  // Where a creature a `dead` seam names stands (OT3-871): with NPCs only, the seam for Hunger
+  // (fg_hungerloose), the cave rats (fg_rathunt), Dagoth Hlevul and Fyr's corprus stalkers had no
+  // cell, so the runner killed nothing in the speaker's cell and the Dead filter read 0.
+  const victimAt = new Map(placedAt);
+  for (const [refKey, p] of db.placed) if (ex.creatures.has(p.id) && !victimAt.has(p.id)) victimAt.set(p.id, { cell: p.cell, pos: (p.pos ?? [0, 0, 0]).map((n) => Math.round(n)), refKey });
+  // Each actor's own script (OT3-871: a local seam the script recomputes every frame cannot hold).
+  const scriptOf = new Map();
+  for (const [sid, objs] of db.attached) for (const o of objs) scriptOf.set(o, sid);
   const cells = {};
   const cellRow = (key) => {
     if (cells[key]) return cells[key];
@@ -298,13 +330,24 @@ export function buildPlans(files, { quests: questRe = null } = {}) {
       } else if (c.kind === 'dead') {
         const cur = state.dead.has(c.name) ? 1 : 0;
         if (compare(cur, c.cmp, c.value)) continue;
-        if (satisfying(c.cmp, c.value) >= 1) seams.push({ k: 'dead', npc: c.name, ...(placedAt.get(c.name) ?? {}) });
+        const n = satisfying(c.cmp, c.value);
+        if (n >= 1) seams.push({ k: 'dead', npc: c.name, ...(n > 1 ? { n } : {}), ...(victimAt.get(c.name) ?? {}) }); // n: "dead rat_cave_fgrh >= 3"
         else seams.push({ k: 'unsupported', what: `${c.name} must be alive` });
       } else if (c.kind === 'local' || c.kind === 'notLocal') {
         if (c.kind === 'notLocal') continue; // "the speaker has no such local": a speaker filter
-        if (compare(0, c.cmp, c.value)) continue; // a fresh local reads 0
+        const own = npc && scriptOf.get(npc.id);
+        // A speaker whose script has no such local never passes the filter (the engine's Local
+        // select fails without one): Drarayne Girith carries no script, so her sleeper greeting
+        // is not hers to give (OT3-871).
+        if (npc && !declaresLocal(own && db.scripts.get(own), c.name)) return null;
+        if (compare(state.locals.get(`${npc?.id}:${c.name}`) ?? 0, c.cmp, c.value)) continue; // a fresh local reads 0
         const v = satisfying(c.cmp, c.value);
-        seams.push(v === null ? { k: 'unsupported', what: `local ${c.name} ${c.cmp} ${c.value}` } : { k: 'local', npc: npc?.id, name: c.name, value: v });
+        if (v !== null && own && recomputedByClock(db.scripts.get(own), c.name)) {
+          // OT3-871 (A1_SleepersAwake): sleeperScript sets sleeperOn every frame from GameHour (1 only
+          // at night), so a seam that writes the local is undone on the next frame; the world clock
+          // is the server's and the runner has no hook for it.
+          seams.push({ k: 'unsupported', what: `local ${c.name} ${c.cmp} ${c.value}: ${own} recomputes it from GameHour` });
+        } else seams.push(v === null ? { k: 'unsupported', what: `local ${c.name} ${c.cmp} ${c.value}` } : { k: 'local', npc: npc?.id, name: c.name, value: v });
       } else if (c.kind === 'func') {
         const v = satisfying(c.cmp, c.value);
         if (c.fn === 50) continue; // Choice: the path
@@ -332,9 +375,14 @@ export function buildPlans(files, { quests: questRe = null } = {}) {
           const id = ATTRIBUTES[c.fn - 50];
           if (compare(40, c.cmp, c.value)) continue;
           seams.push(v === null ? { k: 'unsupported', what: `PC ${id} ${c.cmp} ${c.value}` } : { k: 'attribute', id, value: v });
+        } else if ((c.fn === 38 || c.fn === 44 || c.fn === 45) && (c.fn === 38 || npc)) {
+          // PcGender (1 = female), SameSex, SameRace: what the runner's character IS (OT3-871). No
+          // seam changes them, so a line that wants another character is one this one never hears
+          // (B7_DrathaHort 5 is the same-sex line of Raven Omayn, B7_AryonHort 50 the other-sex one).
+          const lhs = c.fn === 38 ? (pc.female ? 1 : 0) : c.fn === 44 ? (npc.female === pc.female ? 1 : 0) : (npc.race === pc.race ? 1 : 0);
+          if (!compare(lhs, c.cmp, c.value)) return null;
         } else if (c.fn === 38 || c.fn === 44 || c.fn === 45 || c.fn === 63) {
-          // PcGender, SameSex, SameRace, TalkedToPc: what the character IS (or the greeting just
-          // did); the runner's character decides, so they are noted, not seamed.
+          // TalkedToPc (or a speaker-less sex/race test): what the greeting just did; the run decides.
           seams.push({ k: 'requires', what: `function #${c.fn} ${c.cmp} ${c.value}` });
         } else if (c.fn === 5) { // PcReputation
           if (compare(0, c.cmp, c.value)) continue;
@@ -354,7 +402,7 @@ export function buildPlans(files, { quests: questRe = null } = {}) {
       const want = Math.max(1, (extra?.pcRank ?? -1) + 1);
       if ((state.faction.get(info.pcFaction) ?? 0) < want) seams.push({ k: 'faction', id: info.pcFaction, rank: want });
     }
-    if (npc && extra && extra.disposition > npc.disposition) seams.push({ k: 'disposition', npc: npc.id, value: extra.disposition });
+    if (npc && extra && extra.disposition > Math.max(estimatedDisposition(npc, pc), state.disp.get(npc.id) ?? 0)) seams.push({ k: 'disposition', npc: npc.id, value: extra.disposition });
     return seams;
   }
   // The opener chains of a choice INFO: [[{ info, n }...]], each ending at `info` (at most 12).
@@ -372,49 +420,99 @@ export function buildPlans(files, { quests: questRe = null } = {}) {
     }
     return out;
   }
-  // INFOs of the same dialogue that would answer first for this speaker and state (a hint).
-  function shadows(dial, info, npc, state) {
+  // INFOs of the same dialogue, before `info`, that would answer first for this speaker and state.
+  // `choice` null: the topic pick, where a line with a Choice filter never answers. A number: the
+  // answer to a choice menu, where an earlier line filtering on that same Choice value answers
+  // first (OT3-871: Raven Omayn's "Choice 2, not the same sex" line before the plain "Choice 2").
+  function shadows(dial, info, npc, state, choice = null) {
     const out = [];
     for (const x of dial.infos.values()) {
       if (x === info) break;
       if (!speakerFits(npc, x, ex.infos.get(x.id))) continue;
       if (x.cell && !(placedAt.get(npc.id)?.cell ?? '').startsWith(x.cell)) continue;
       if (x.pcFaction && !state.faction.has(x.pcFaction)) continue;
+      const ch = x.conds.map(decodeCond).filter((c) => c.kind === 'func' && c.fn === 50);
+      if (choice === null ? ch.length > 0 : ch.length === 0 || !ch.every((c) => compare(choice, c.cmp, c.value))) continue;
       const s = seamsFor(x, state, npc);
-      if (s && s.length === 0 && !x.conds.map(decodeCond).some((c) => c.kind === 'func' && c.fn === 50)) out.push(x.id);
+      if (s && s.length === 0) out.push(x.id);
     }
     return out;
+  }
+  /** An item seam that stops shadow INFO `x` from answering (OT3-871: Caius's "orders" line for a
+   *  player without the Progress of Truth, `item bk_progressoftruth == 0`, came before the stage
+   *  50 line; Angaredhel's "gold < 25" line before the one that sells the papers): give enough of
+   *  an item `x` wants few of to fail its test, unless a line of `chain` then fails its own. */
+  function itemNegation(x, chain, state) {
+    for (const c of x.conds.map(decodeCond)) {
+      if (c.kind !== 'item') continue;
+      const have = state.items.get(c.name) ?? 0;
+      const want = c.cmp === 'lt' ? Math.ceil(c.value) : c.cmp === 'le' || c.cmp === 'eq' ? Math.floor(c.value) + 1 : null;
+      if (want === null || want <= have || compare(want, c.cmp, c.value)) continue;
+      const clash = chain.some((l) => l.info.conds.map(decodeCond).some((d) => d.kind === 'item' && d.name === c.name && !compare(want, d.cmp, d.value)));
+      if (!clash) return { k: 'item', id: c.name, n: want - have };
+    }
+    return null;
+  }
+  /** The NPC who can speak every line of `chain` (OT3-871: Ahasour stood for "nerevarine
+   *  prophecies" stage 20, whose answer has no actor, but the chain's opener was Zabamund's own
+   *  line): `base` when it fits all, else the speaker of one of the chain's lines that does. */
+  function chainSpeaker(chain, base, nearCell) {
+    const fits = (n) => !!n && !n.creature && chain.every((l) => speakerFits(n, l.info, ex.infos.get(l.info.id))
+      && (!l.info.cell || (placedAt.get(n.id)?.cell ?? '').startsWith(l.info.cell)));
+    if (fits(base)) return base;
+    for (const l of chain) { const n = speakerFor(l.info, nearCell); if (fits(n)) return n; }
+    return null;
   }
 
   function talkStep(setter, state, stage, nearCell, questId) {
     const { dial, info } = setter;
     const kind = DIAL_KIND[dial.type];
     if (kind !== 'topic' && kind !== 'greeting') return { cost: 1000, why: `${kind} INFO ${info.id}` };
-    const npc = speakerFor(info, nearCell);
-    if (!npc) return { cost: 1000, why: `no placed NPC can speak INFO ${info.id} (${dial.id})` };
-    if (npc.creature) return { cost: 1000, why: `a creature (${info.actor}) speaks INFO ${info.id}` };
+    const base = speakerFor(info, nearCell);
+    if (!base) return { cost: 1000, why: `no placed NPC can speak INFO ${info.id} (${dial.id})` };
+    if (base.creature) return { cost: 1000, why: `a creature (${info.actor}) speaks INFO ${info.id}` };
     const chains = choicePaths(dial, info);
     if (!chains.length) return { cost: 1000, why: `no INFO of "${dial.id}" offers the choice INFO ${info.id} answers` };
-    let best = null, branch = false;
+    let best = null, branch = false, choiceShadow = null;
     for (const chain of chains) {
+      const npc = chainSpeaker(chain, base, nearCell);
+      if (!npc) continue;
       const seams = [];
       const sim = cloneState(state);
-      let ok = true;
-      for (const link of chain) {
+      let ok = true, first = [];
+      for (const [li, link] of chain.entries()) {
         const s = seamsFor(link.info, sim, npc);
         if (!s) { ok = false; break; }
         for (const x of s) { seams.push(x); applySeam(sim, x); }
-        if (link !== chain[chain.length - 1]) applyResult(sim, link.info.result);
+        if (li === 0) {
+          // The topic pick: an earlier line that answers first is a hint (mayAnswerFirst), unless an
+          // item seam stops it; a chain without one is preferred (OT3-871: A2_6_Incarnate 15 took
+          // the opener "journal >= 5", which "journal >= 10" answers first once stage 10 is set,
+          // over the one wanting the three relics, which comes before it).
+          for (const xid of shadows(dial, link.info, npc, sim)) {
+            const neg = itemNegation(infoById.get(xid), chain, sim);
+            if (neg) { seams.push(neg); applySeam(sim, neg); }
+          }
+          first = shadows(dial, link.info, npc, sim);
+        } else {
+          const sh = shadows(dial, link.info, npc, sim, link.n);
+          if (sh.length) { ok = false; choiceShadow ??= { info: sh[0], n: link.n }; break; }
+        }
+        if (li !== chain.length - 1) applyResult(sim, link.info.result);
       }
       if (!ok) continue;
       // A chain that needs THIS quest elsewhere than the path put it is another branch.
       if (seams.some((x) => x.k === 'journal' && x.quest === questId)) { branch = true; continue; }
       const plain = seams.filter((x) => x.k !== 'requires');
       const cost = plain.length + plain.filter((x) => x.k === 'unsupported').length * 100 + (kind === 'greeting' ? 0.5 : 0) + chain.length * 0.01;
-      if (!best || cost < best.cost) best = { chain, seams, sim, cost };
+      const rank = cost + (first.length ? 50 : 0); // among chains only: the step's cost stays its seams'
+      if (!best || rank < best.rank) best = { chain, seams, sim, cost, rank, npc, first };
     }
-    if (!best) return { cost: 1000, why: branch ? `another branch (INFO ${info.id})` : `INFO ${info.id}: a condition no value meets` };
-    const { chain, seams, sim } = best;
+    if (!best) {
+      return { cost: 1000, why: branch ? `another branch (INFO ${info.id})`
+        : choiceShadow ? `INFO ${choiceShadow.info} answers choice ${choiceShadow.n} first (INFO ${info.id})` : `INFO ${info.id}: a condition no value meets` };
+    }
+    const { chain, seams, sim, npc, first } = best;
     const at = placedAt.get(npc.id);
     const requires = [...new Set(seams.filter((x) => x.k === 'requires').map((x) => x.what))];
     const step = {
@@ -422,8 +520,7 @@ export function buildPlans(files, { quests: questRe = null } = {}) {
       expectInfo: chain[0].info.id, choices: chain.slice(1).map((l) => ({ n: l.n, expectInfo: l.info.id })), seams: seams.filter((x) => x.k !== 'requires'),
     };
     if (requires.length) step.requires = requires;
-    const sh = shadows(dial, chain[0].info, npc, sim);
-    if (sh.length) step.mayAnswerFirst = sh.slice(0, 5);
+    if (first.length) step.mayAnswerFirst = first.slice(0, 5);
     return { step, sim, cost: best.cost, result: info.result };
   }
   function applySeam(s, x) {
@@ -433,11 +530,16 @@ export function buildPlans(files, { quests: questRe = null } = {}) {
     else if (x.k === 'dead') s.dead.add(x.npc);
     else if (x.k === 'faction') s.faction.set(x.id, Math.max(s.faction.get(x.id) ?? 0, x.rank));
     else if (x.k === 'expel') s.expelled.add(x.faction);
+    else if (x.k === 'local') s.locals.set(`${x.npc}:${x.name}`, x.value);
+    else if (x.k === 'disposition') s.disp.set(x.npc, Math.max(s.disp.get(x.npc) ?? 0, x.value));
   }
 
-  /** The earlier step whose seam or kill makes a later step's mayAnswerFirst INFO answer first:
-   *  { stage, at, info, what }, or null. The latest such step is the one to pass over. */
-  function shadowingBranch(steps) {
+  /** The earlier step whose seam, kill or own stage makes a later step's mayAnswerFirst INFO
+   *  answer first: { stage, at, info, what }, or null. The latest such step is the one to pass
+   *  over. Its own stage counts too (OT3-871): Yngling's "journal B6_YnglingHort >= 10" line comes
+   *  before the line that sets 20, so 10 (the Hlaalu member's offer) and 20 (the outsider's) are
+   *  two branches, as are A1_11 31..34 (each book, or the disposition) and B6_CurioHort 50/60/65. */
+  function shadowingBranch(steps, questId) {
     for (const [k, step] of steps.entries()) {
       for (const sid of step.mayAnswerFirst ?? []) {
         const x = infoById.get(sid);
@@ -447,6 +549,7 @@ export function buildPlans(files, { quests: questRe = null } = {}) {
           if (prev.stage === undefined) continue;
           const sets = (prev.seams ?? []).map((m) => (m.k === 'dead' ? ['dead', m.npc, 1] : m.k === 'global' ? ['global', m.name, m.value] : m.k === 'journal' ? ['journal', m.quest, m.value] : null)).filter(Boolean);
           if (prev.act === 'kill') sets.push(['dead', prev.npc, 1]);
+          sets.push(['journal', questId, prev.stage]);
           for (const c of x.conds.map(decodeCond)) {
             if (!['dead', 'global', 'journal'].includes(c.kind)) continue;
             if (sets.some(([kind, name, val]) => kind === c.kind && name === c.name && compare(Number(val), c.cmp, c.value))) {
@@ -530,12 +633,13 @@ export function buildPlans(files, { quests: questRe = null } = {}) {
     const exclude = new Map();
     let plan = planQuest(q, exclude);
     for (let k = 0; k < plan.stages.length; k++) {
-      const culprit = shadowingBranch(plan.steps);
+      const culprit = shadowingBranch(plan.steps, q.id);
       if (culprit === null || exclude.has(culprit.stage)) break;
       exclude.set(culprit.stage, `another branch (its ${culprit.what} makes INFO ${culprit.info} answer stage ${culprit.at} first)`);
       const again = planQuest(q, exclude);
-      // Kept only when it lifts that shadow (the later step may need the same state itself).
-      if (again.steps.some((x) => x.stage === culprit.at && (x.mayAnswerFirst ?? []).includes(culprit.info))) { exclude.delete(culprit.stage); break; }
+      // Kept only when it lifts that shadow (the later step may need the same state itself) and
+      // still plays the shadowed stage (without the culprit it may have no way there at all).
+      if (!again.steps.some((x) => x.stage === culprit.at && x.act !== 'hook' && !(x.mayAnswerFirst ?? []).includes(culprit.info))) { exclude.delete(culprit.stage); break; }
       plan = again;
     }
     plan.class = classify(plan);

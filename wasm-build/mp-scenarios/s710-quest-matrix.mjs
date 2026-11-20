@@ -160,15 +160,37 @@ async function applySeam(ctx, c, cells, s, step) {
     case 'disposition': await c.cmd(`mwscript:${s.npc ?? step.npc}:ModDisposition ${s.value}`); break;
     case 'local': await c.cmd(`mvar:${s.npc ?? step.npc}:${s.name}:${s.value}`); break;
     case 'level': await c.cmd(`setlevel:${s.value}`); break;
-    case 'dead':
+    case 'dead': {
+      // OT3-871: the 80f43aa0 runs killed nobody. killnpc ran 3 s after the cell change, before
+      // the peer's actors were puppeted here ("no actor with record"), and deadOrGone passed on
+      // "gone" (not in the probe): every Dead filter after it read 0 (25 of the 40 "answered by
+      // INFO" blocks). Now the victim must be seen, and the seam holds only when this client's
+      // own GetDeadCount (the killCountOf mirror) reaches the count the filter wants.
+      const n = Math.max(1, Number(s.n ?? 1));
       if (s.cell && s.pos) await goTo(ctx, c, cells, s.cell, s.pos);
-      await c.cmd(`killnpc:${s.npc}`);
-      await c.waitFor(deadOrGoneExpr(s.npc), 30_000, `${c.name}: seam ${label}`);
+      // The probe keeps one row per record (the first), so only the first kill waits for a standing
+      // one; killActorByRecord itself picks a living actor of the record each time.
+      for (let k = await deadCount(c, s.npc); k < n; k++) {
+        if (k === 0) await c.waitFor(standing(s.npc), 60_000, `${c.name}: seam ${label}: ${s.npc} seen standing`);
+        await c.cmd(`killnpc:${s.npc}`);
+        await c.waitFor(tallyAtLeast(s.npc, k + 1), 30_000, `${c.name}: seam ${label}: GetDeadCount ${s.npc} reached ${k + 1}`)
+          .catch(async (e) => { throw new Error(`${e.message} (killCountOf ${await c.eval('window.omw.state.killCountOf||"(unset)"')}; probe row ${JSON.stringify(JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'))[s.npc] ?? null)})`); });
+      }
       break;
+    }
     default: break; // unsupported: logged, the step decides
   }
   await ctx.sleep(500);
   return s.k === 'unsupported' ? `UNSUPPORTED ${s.what}` : label;
+}
+
+/** A living actor of that record in this client's probe. */
+const standing = (rec) => `(function(){var r=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(rec)}];return !!r&&r.dead!==true;})()`;
+/** This client's GetDeadCount for the record, as actors.lua mirrors it (killCountOf "<rec>=<n>"). */
+const tallyAtLeast = (rec, n) => `(function(){var m=/^(.*)=(\\d+)$/.exec(String(window.omw.state.killCountOf||""));return !!m&&m[1].toLowerCase()===${JSON.stringify(lc(rec))}&&Number(m[2])>=${Number(n)};})()`;
+async function deadCount(c, rec) {
+  const m = /^(.*)=(\d+)$/.exec(String(await c.eval('window.omw.state.killCountOf||""')));
+  return m && lc(m[1]) === lc(rec) ? Number(m[2]) : 0;
 }
 
 const answered = (r, want) => [String(r.info), ...((r.responses ?? []).filter((x) => x && x.type !== 'voice').map((x) => String(x.info)))].includes(String(want));
@@ -261,8 +283,11 @@ async function playStep(ctx, c, cells, plan, step, side) {
   const trips = ordered.filter((s) => s.k === 'dead' && s.cell && s.pos);
   for (const s of trips) seams.push(await applySeam(ctx, c, cells, s, step));
   await goTo(ctx, c, cells, step.cell, step.pos, side);
-  for (const s of ordered.slice(trips.length)) seams.push(await applySeam(ctx, c, cells, s, step));
+  // OT3-871: a seam ON the speaker (ModDisposition, a local) runs on the nearest ref of its record,
+  // so the speaker is brought here first (bringNpc: seen, enabled or fetched): 3 s after the cell
+  // change it was not yet puppeted, and Enar Releth's +80 and Nar gro-Shagramph's +60 went nowhere.
   seams.push(...await bringNpc(ctx, c, cells, step));
+  for (const s of ordered.slice(trips.length)) seams.push(await applySeam(ctx, c, cells, s, step));
   let r;
   try { r = await talkTo(ctx, c, step.npc, { side }); } catch (e) { fail(`talk to ${step.npc}: ${e.message.slice(0, 200)}`); }
   if (step.topic) {

@@ -187,8 +187,10 @@ NPC_, FACT and CELL records, per journal:
 3. Every condition talking cannot meet is a SEAM: `journal`, `global`, `item`, `faction` (the
    PC-faction filter with its rank), `skill`, `attribute`, `pcreputation`, `disposition` (the
    INFO's above the NPC's own), `local`, `dead`, `expel`, `level`, or `unsupported` (a
-   persuasion INFO, a creature speaker, a stat with no hook). PcGender, SameSex, SameRace and
-   TalkedToPc are listed as `requires`: the character decides them at run time.
+   persuasion INFO, a creature speaker, a stat with no hook). PcGender, SameSex and SameRace are
+   judged for the runner's character, the masters' `player` (a male Dark Elf, Personality 30:
+   `DEFAULT_PC`); TalkedToPc is listed as `requires`. A disposition filter is a seam when it is
+   above the NPC's base adjusted for that character (same race +5, Personality 30 -10).
 4. A stage reached through an actor's death (scan-quests `killStages`: OnDeath, GetDeadCount)
    is a `kill` step; one only a script sets is a `script` step.
 5. Two more kinds: per faction that ranks by skill, a **rank-up** (rank 1 to 2 through the
@@ -234,6 +236,27 @@ Nearly every block came from the runner or the plans rather than the game, so:
 - **A stage already passed** (one line set a later stage too) is a pass, not a block.
 - **`QUEST_OUT` outside the checkout** is mounted into the harness container (the container
   sees only `/repo`), and a failed write falls back to `quest-matrix/`.
+**The second solo run (OT3-871, 80f43aa0: 78 seams, 50 blocked of 129)** had 40 steps answered
+by another INFO than the plan's. 25 were Dead filters (4 of them also a creature victim the plan
+gave no cell): the runner's `dead` seam ran killnpc 3 s after the cell
+change, before the victim was puppeted, and "gone from the probe" passed as a kill, so every Dead
+filter after it read 0; 2 more were speaker seams (ModDisposition) run before the speaker was
+there. The seam now waits for the victim (or the speaker) and holds only on the client's own
+GetDeadCount (`killCountOf`). The planner's share, fixed in quest-plans.mjs:
+- a stage whose OWN journal makes an earlier line answer a later step is another branch (Yngling
+  10/20, Zainsubani 31-34, Curio 50/60/65, Dunirai 10/110), like a seam's;
+- of two choice openers, the one no earlier line answers first wins (A2_6_Incarnate 15); an earlier
+  line wanting none of an item is stopped by giving it (Caius and the Progress of Truth);
+- a choice line filtering on the same value earlier in the topic answers first (B7 Dratha 5,
+  Aryon 50: the character's sex), so that stage is passed over;
+- the speaker must fit every line of the choice chain (A2_1 20: the opener was Zabamund's);
+- disposition is judged against the character's real start (Uupse Fyr, Arobar, Addammus: 45);
+- a `dead` seam names where a creature victim stands and how many must die (Hunger, three cave
+  rats, Dagoth Hlevul, Fyr's stalkers); a speaker with no such local never answers a Local filter,
+  and a local its script recomputes from GameHour (sleeperOn) is `unsupported`.
+No block was a product bug on this evidence; the next run with the waiting seam tells a Dead filter
+that still reads 0 after `killCountOf` reached the count apart (that would be one).
+
 Still a plan limit: a kill whose stage the victim's script sets only under a `GetPCCell` test
 (bolvynScript: B5_VenimHort 50 only in the Arena Pit) is played where the victim stands.
 
