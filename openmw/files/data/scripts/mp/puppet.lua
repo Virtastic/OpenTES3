@@ -118,6 +118,21 @@ local degradedKey = nil
 local lastSwingAt, lastSwingPos, lastPunchSoundAt = 0, nil, 0
 local SWING_FEEL_WINDOW_S = 1.0
 local interp = Interp.new()
+-- OT3-840: POSES ARE FOR THE CELL THE BODY STANDS IN NOW. The engine hands a local event to an
+-- INACTIVE object's script all the same (LuaEvents::callEventHandlers), but no onUpdate runs
+-- there, so the poses piled up in the buffer and the first frame after the body came into view
+-- snapped it to the newest of them, in whatever cell it stood. A quest that moved this content
+-- NPC for our character (brallionScript's PositionCell at TG_SS_GreedySlaver 10, OT3-271) put
+-- our object in Fara's, inactive, while the Great Market's stream still posed it: walking into
+-- Fara's stood Brallion inside the tavern at his market x/y, 151002 u off (s810). A pose taken
+-- while inactive is dropped, the buffer starts over at onActive and onInactive, and a pose sent
+-- before the activation (e.t, the global script's receive time) is dropped too: the first fresh
+-- pose places the body (placed = false).
+local activeSince = -math.huge
+local function inactiveNow()
+    local ok, on = pcall(function() return self:isActive() end)
+    return ok and on == false
+end
 local lastSnapReq = 0
 -- Steering hysteresis. STEER_START must stay comfortably above the distance a puppet can
 -- cover in one frame at run speed, or stopping and starting chatter across the boundary and
@@ -831,6 +846,15 @@ return guard.script({
             return { playerId = playerId, actorKey = actorKey, degradedKey = degraded and degradedKey or nil }
         end,
         onUpdate = onUpdate,
+        -- OT3-840: see activeSince.
+        onActive = function()
+            activeSince = core.getRealTime()
+            interp:clear()
+            placed = false
+        end,
+        onInactive = function()
+            interp:clear()
+        end,
     },
     eventHandlers = {
         -- OT3-103: an emote from the owner's chat line; playFresh over the idle, if the body
@@ -848,6 +872,8 @@ return guard.script({
             -- every later push), and one without y/z threw in onUpdate every frame. Dropped here.
             if type(e) ~= 'table' or type(e.t) ~= 'number' or type(e.x) ~= 'number'
                 or type(e.y) ~= 'number' or type(e.z) ~= 'number' then return end
+            -- OT3-840: not for a body out of view, nor one sent before it came into view.
+            if e.t < activeSince or inactiveNow() then return end
             -- The peer is back and driving this actor again: re-arm. addScript on a script
             -- that is still attached is a silent no-op (no onInit), so this is the only
             -- place a degraded puppet learns the outage is over.

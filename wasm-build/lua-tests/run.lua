@@ -4194,6 +4194,78 @@ do
   for _, m in ipairs(names) do package.loaded[m] = saved[m] end
 end
 
+print('OT3-840 a puppet out of view takes no poses: walking in never snaps it to another cell\'s stream (s810)')
+do
+  -- brallionScript's PositionCell moved our Brallion to Fara's (inactive) while the Great Market's
+  -- stream still posed him. The engine delivers those events to the inactive script; with no
+  -- onUpdate there they piled up, and the first frame in Fara's snapped him to x 145990 inside the
+  -- tavern (151002 u off). Now: dropped while inactive, and a pose sent before onActive is dropped.
+  local names = { 'openmw.core', 'openmw.self', 'openmw.types', 'openmw.interfaces', 'openmw.mp', 'openmw.animation', 'scripts.mp.interp' }
+  local saved = {}
+  for _, m in ipairs(names) do saved[m] = package.loaded[m] end
+  local a1 = math.atan
+  math.atan = function(y, x) if x then return math.atan2(y, x) end return a1(y) end
+  local now = 10
+  local function v3(x, y, z) return setmetatable({ x = x, y = y, z = z }, { __sub = function(p, q) return v3(p.x - q.x, p.y - q.y, p.z - q.z) end,
+    __index = { length = function(p) return math.sqrt(p.x * p.x + p.y * p.y + p.z * p.z) end } }) end
+  local active = true
+  local me = { controls = {}, position = v3(0, 0, 0), yaw = 0, object = {}, enableAI = function() end,
+    isActive = function() return active end }
+  me.rotation = { getYaw = function() return me.yaw end, getPitch = function() return 0 end }
+  local snaps = {}
+  package.loaded['openmw.core'] = { getRealTime = function() return now end, sound = { playSound3d = function() end },
+    sendGlobalEvent = function(name, d) if name == 'mpSnapRequest' then snaps[#snaps + 1] = d end end }
+  package.loaded['openmw.self'] = me
+  package.loaded['openmw.types'] = { Actor = { STANCE = { Nothing = 0, Weapon = 1, Spell = 2 }, getStance = function() return 0 end,
+    setStance = function() end, getRunSpeed = function() return 250 end, getWalkSpeed = function() return 150 end,
+    EQUIPMENT_SLOT = { CarriedRight = 16 }, getEquipment = function() return nil end, isDead = function() return false end },
+    Creature = { objectIsInstance = function() return false end }, Weapon = { objectIsInstance = function() return false end, TYPE = {} } }
+  package.loaded['openmw.interfaces'] = {}
+  package.loaded['openmw.mp'] = mpStub({ set = function() end })
+  package.loaded['openmw.animation'] = { PRIORITY = { Weapon = 5, WeaponLowerBody = 1 }, BONE_GROUP = { LowerBody = 0, Torso = 1, LeftArm = 2, RightArm = 3 },
+    hasGroup = function() return true end, playBlended = function() end }
+  package.loaded['scripts.mp.interp'] = nil
+  local pup = dofile('./openmw/files/data/scripts/mp/puppet.lua')
+  local dt = 1 / 30
+  local function frames(n) for _ = 1, n do pup.engineHandlers.onUpdate(dt); now = now + dt end end
+  local MARKET = { x = 145990, y = 38979, z = 910 }
+  local function pose(p, t) return { x = p.x, y = p.y, z = p.z, yaw = 0, pitch = 0, flags = 16, t = t or now } end
+  local ok, err = pcall(function()
+    pup.engineHandlers.onInit({ actorKey = 'o:0x1057e0a' })
+    -- In the Great Market: streamed and placed there.
+    me.position = v3(MARKET.x, MARKET.y, MARKET.z)
+    for _ = 1, 6 do pup.eventHandlers.MP_Pose(pose(MARKET)); frames(1) end
+    -- PositionCell: our object stands in Fara's at 80,100,140, out of view; the market stream goes on.
+    me.position = v3(80, 100, 140)
+    active = false; pup.engineHandlers.onInactive()
+    for _ = 1, 20 do pup.eventHandlers.MP_Pose(pose(MARKET)); now = now + 0.05 end
+    local tSent = now
+    pup.eventHandlers.MP_Pose(pose(MARKET, tSent)) -- in flight across the activation
+    now = now + 0.01
+    -- We walk into Fara's.
+    active = true; pup.engineHandlers.onActive()
+    pup.eventHandlers.MP_Pose(pose(MARKET, tSent))
+    snaps = {}
+    frames(30)
+  end)
+  check('no throw across onInactive / onActive', ok, tostring(err))
+  local toMarket = 0
+  for _, d in ipairs(snaps) do if math.abs((d.x or 0) - MARKET.x) < 1000 then toMarket = toMarket + 1 end end
+  check('walking into the cell never snaps the body to the poses it was sent out of view (s810: 151002 u off)', toMarket == 0,
+    'snaps to the market: ' .. toMarket)
+  -- The holder's first pose after the activation places the body (placed reset), wherever it is.
+  snaps = {}
+  for _ = 1, 4 do pup.eventHandlers.MP_Pose(pose({ x = 300, y = 120, z = 140 })); frames(1) end
+  local placedAt = snaps[1]
+  check('the first fresh pose after onActive places the body (attach snap)', placedAt ~= nil and placedAt.why == 'attach' and placedAt.x == 300,
+    placedAt and (tostring(placedAt.why) .. ' x=' .. tostring(placedAt.x)) or 'no snap')
+  local pp = io.open('./openmw/files/data/scripts/mp/puppet.lua'):read('*a')
+  check('puppet.lua drops a pose sent before the activation or taken while inactive (OT3-840)',
+    pp:find('if e.t < activeSince or inactiveNow() then return end', 1, true) ~= nil)
+  math.atan = a1
+  for _, m in ipairs(names) do package.loaded[m] = saved[m] end
+end
+
 print('s177 a near-tier puppet reads interp:speed once a frame, not twice (#175: 20 puppets missed the frame budget)')
 do
   local pp = io.open('./openmw/files/data/scripts/mp/puppet.lua'):read('*a')
