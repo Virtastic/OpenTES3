@@ -17,7 +17,12 @@ export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
 // Timers in seconds, not minutes. outageGraceSec well past the scenario: the insider must NOT be
 // evicted. exitAfterUnsimulatedSec 0: no last-resort exit (that would be a server restart).
+// peerCrashQuarantine off (OT3-863, as s865 for OT3-861): the killer re-kills every respawn within
+// 2 s, a warm peer says hello in ~1.7 s, and A (in the world, frames in flight) takes a strike at
+// the first kill and at any kill after a hello: two = KICKED by OT3-278, for the scenario's own kills.
 export const serverRules = `
+[limits]
+peerCrashQuarantine = false
 [simPeer]
 refuseJoinsAfterSec = 5
 outageGraceSec = 1800
