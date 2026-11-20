@@ -20,6 +20,11 @@
 //      Ur (10), then Urshilaku Nerevarine, and must get the not-yet line (1973532583132638276, the
 //      B1 >= 1 INFO with no result). B has no Teeth and stays at 10; B's journal and globals did
 //      not move while A was named.
+//      The topics open in turn, as in the game: at B1 0 Sul-Matuul answers only need (filter
+//      A2_6_Incarnate >= 1) and urshilaku nerevarine (17854953246811355, A2_6_Incarnate >= 50);
+//      curse of Dagoth Ur, False Gods, Moon-and-Star and duty each filter on B1_UnifyUrshilaku
+//      >= 1, so they are offered only once need wrote 5 (OT3-854: the first run asked for curse
+//      of Dagoth Ur at the opening greeting, before need, and Sul-Matuul rightly did not offer it).
 //   2. GREAT HOUSE EXCLUSIVITY, Balmora, Hlaalu Council Manor (Nileno Dorvayn, ref 67633).
 //      SEAM: B joins Redoran with the faction: hook. The real join is closed to B: Neminda
 //      answers anyone at A2_6_Incarnate >= 50 with B5_SarethiHort < 50 "You are a fraud ..."
@@ -158,6 +163,23 @@ async function openWith(ctx, c, npc, topics, side = 0) {
   for (const t of topics) assert.ok((r.topics ?? []).includes(t), `${c.name}: ${npc} does not offer "${t}" even after it was taught (offered ${JSON.stringify(r.topics)}; greeting INFO ${r.info})`);
   return r;
 }
+/** Asks each [topic, stage, INFO] of `steps` of `npc` in turn and waits for its stage. A topic
+ *  whose INFO filters on a stage an earlier answer writes is offered only after that answer
+ *  (the window rebuilds its list after each one), so only the first topic is required when the
+ *  conversation opens; a later one the list still lacks is taught (a SEAM) and the conversation
+ *  reopened (openWith), never asked out of turn. */
+async function askInTurn(ctx, c, npc, quest, steps, side) {
+  let r = await openWith(ctx, c, npc, [steps[0][0]], side);
+  for (const [topic, stage, info] of steps) {
+    if (!(r.topics ?? []).includes(topic)) {
+      await goodbye(c);
+      r = await openWith(ctx, c, npc, [topic], side);
+    }
+    r = await hop(c, `${npc}'s "${topic}"`, { topic, expect: info });
+    await reaches(c, quest, stage, `${npc}'s "${topic}" did not write ${quest} ${stage}`);
+  }
+  await goodbye(c);
+}
 /** Asks `topic` (or answers `choice`) and checks the INFO that answered; the failure names the hop. */
 async function hop(c, what, step) {
   const r = 'topic' in step ? await pickTopic(c, step.topic, { allowFail: true }) : await choose(c, step.choice, { allowFail: true });
@@ -197,22 +219,11 @@ export default async function run(ctx) {
   for (const c of [a, b]) await stageByHook(ctx, c, INCARNATE, 50, 'the Cavern of the Incarnate is not played; every B-chain INFO filters on it');
 
   // --- 1. Sul-Matuul: B to 10 first, then A all the way.
-  const names = NAMING.map(([t]) => t);
-  await openWith(ctx, b, SUL, names.slice(0, 2), Math.PI);
-  for (const [topic, stage, info] of NAMING.slice(0, 2)) {
-    await hop(b, `Sul-Matuul's "${topic}"`, { topic, expect: info });
-    await reaches(b, B1, stage, `Sul-Matuul's "${topic}" did not write ${B1} ${stage}`);
-  }
-  await goodbye(b);
+  await askInTurn(ctx, b, SUL, B1, NAMING.slice(0, 2), Math.PI);
   ctx.log(`ok: B is at ${B1} 10 (need, curse of Dagoth Ur)`);
   const jB0 = await journalOf(b), gB0 = await globalsOf(b);
 
-  await openWith(ctx, a, SUL, names, 0);
-  for (const [topic, stage, info] of NAMING) {
-    await hop(a, `Sul-Matuul's "${topic}"`, { topic, expect: info });
-    await reaches(a, B1, stage, `Sul-Matuul's "${topic}" did not write ${B1} ${stage}`);
-  }
-  await goodbye(a);
+  await askInTurn(ctx, a, SUL, B1, NAMING, 0);
   const teethA = await countOf(a, TEETH);
   assert.equal(teethA, 1, `A was named Urshilaku Nerevarine (${B1} 50) but holds ${teethA} Teeth, not one`);
   ctx.log('ok: A was named Urshilaku Nerevarine (B1_UnifyUrshilaku 50, the Teeth)');
