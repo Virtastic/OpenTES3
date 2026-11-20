@@ -115,6 +115,34 @@ local function applyEnabled(obj, want)
     enablePending[obj.id] = { want = want, polls = 0 }
     pcall(function() obj.enabled = want end)
 end
+-- OT3-855 (s492): A SCRIPT'S TOGGLE OVERTAKES A NETWORK APPLY STILL IN FLIGHT. A cell state
+-- resent on a re-entry (takeref:'s hop to the ring) queued "ghosts disabled" -- the server's
+-- view, older than what was about to happen -- and in the same frame MoonAndStar Enabled the six
+-- ghosts. The Lua handler runs after the frame's scripts, so the engine order was: script
+-- Enable (reported, captured as A's fact), then the queued disable landing a frame later. Its
+-- note read as a NEW change (the watch already said "on") and went out as A's own 'disable', 20
+-- ms after the enables, and the server overwrote A's ghosts with it: A never saw Peakstar.
+-- A client script's note against a pending apply now marks the script's value as the one to
+-- keep; the stale apply landing within KEEP_FRAMES is not reported, and the script's value is
+-- put back (a network apply, muted). Clients only: the peer's copies are the server's to drop.
+local KEEP_FRAMES = 3
+local function keepScriptValue(obj, on)
+    local pend = enablePending[obj.id]
+    if pend and pend.want ~= on and not mp.isSystem() then
+        pend.keep, pend.keptAt = on, frameNo
+    end
+end
+-- The stale apply has landed (`on` is its value) over a kept script value: undo it. true = handled.
+local function staleApplyLanded(obj, on)
+    local pend = enablePending[obj.id]
+    if not (pend and pend.keep ~= nil and on == pend.want and on ~= pend.keep) then return false end
+    enablePending[obj.id] = nil
+    if frameNo - (pend.keptAt or frameNo) > KEEP_FRAMES then return false end
+    print(string.format('[mp] stale network %s of %s landed after its script set it %s: kept the script\'s',
+        on and 'enable' or 'disable', tostring(obj.id), pend.keep and 'on' or 'off'))
+    applyEnabled(obj, pend.keep)
+    return true
+end
 -- OT3-723: THE CHARACTER'S VIEW OF THE REFS A SCRIPT CAN ENABLE (server/src/phase/viewmirror.ts).
 -- refKey -> cellKey: refs this session's engine holds OFF because the server's PhaseView said so.
 local viewOff = {}
@@ -2554,6 +2582,9 @@ function objects.claimEnableNote(n)
     local obj = n.ref
     if not obj or type(n.cellKey) ~= 'string' or n.cellKey == '' then n._claimed = false; return false end
     local on = n.on == true
+    -- OT3-855: a stale network apply landing over the script toggle that overtook it. Decided
+    -- here, as the note is taken (OT3-869), so a note the meter holds cannot outlive the window.
+    if staleApplyLanded(obj, on) then n._claimed = false; return false end
     -- enableWatch is the echo mute: a network apply (MP_ObjectEnabled) writes the value
     -- before touching the object, so its own World::enable note reads as already known.
     -- OT3-278 diagnostic: a script's Enable/Disable on this engine, forwarded or muted, and
@@ -2576,6 +2607,7 @@ function objects.claimEnableNote(n)
     local pend = enablePending[obj.id]
     if pend and pend.want == on then enablePending[obj.id] = nil end -- OT3-612: it landed
     if muted then n._claimed = false; return false end
+    keepScriptValue(obj, on) -- OT3-855: this script's value outlives the apply still in flight
     -- The watch takes the script's value now, so the poll reads no change of its own while the
     -- note waits for the meter (OT3-869).
     enableWatch[obj.id] = on
@@ -2785,6 +2817,10 @@ function objects.tick(now)
                         local was = enableWatch[obj.id]
                         -- OT3-612: a network apply still in flight is not this player's change.
                         local pend = enablePending[obj.id]
+                        -- OT3-855: the stale apply landed before its note was read: undo it here.
+                        if pend and staleApplyLanded(obj, on) then
+                            on, pend = was, nil
+                        end
                         if pend then
                             pend.polls = pend.polls + 1
                             if on == pend.want or pend.polls >= ENABLE_PENDING_POLLS then

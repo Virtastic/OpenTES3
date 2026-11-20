@@ -13081,6 +13081,96 @@ do
   package.loaded['scripts.mp.objects'] = nil
 end
 
+-- OT3-855 (s492): a cell state resent on a re-entry queued "ghost disabled" (the server's older
+-- view), and in the same frame MoonAndStar Enabled the ghost. The queued disable landed a frame
+-- later and its note went out as the player's own 'disable', 20 ms after the script's 'enable':
+-- the server overwrote A's fact and A never saw Peakstar.
+print('objects.lua -- a script toggle that overtakes a network apply in flight is kept (OT3-855)')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  local env = stubs.install({ system = false })
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  ty.Player.objectIsInstance = function() return false end
+  ty.Actor.objectIsInstance = function() return true end
+  local C = package.loaded['openmw.core']
+  local W = package.loaded['openmw.world']
+  local queued = {}
+  local function deferred(id, en)
+    local o = { id = id, recordId = 'ghost_npc_peakstar', contentFile = 'morrowind.esm', _en = en }
+    setmetatable(o, {
+      __index = function(t, k) if k == 'enabled' then return rawget(t, '_en') end end,
+      __newindex = function(t, k, v)
+        if k == 'enabled' then queued[#queued + 1] = function() rawset(t, '_en', v) end else rawset(t, k, v) end
+      end,
+    })
+    function o:isValid() return true end
+    function o:sendEvent() end
+    return o
+  end
+  -- The engine: a landed apply that CHANGES the ref leaves a note (World::enable's choke point).
+  local notes = {}
+  local ghost
+  local function land()
+    local q = queued; queued = {}
+    for _, f in ipairs(q) do
+      local before = ghost._en
+      f()
+      if ghost._en ~= before then notes[#notes + 1] = { kind = 'enable', ref = ghost, cellKey = 'cavern of the incarnate', on = ghost._en } end
+    end
+  end
+  ghost = deferred('g1', false)
+  local hadList, hadForm, hadGet = C.contentFiles, C.getFormId, W.getObjectByFormId
+  C.contentFiles = { list = { 'morrowind.esm' } }
+  C.getFormId = function(_, i) return i end
+  W.getObjectByFormId = function(i) return i == 251173 and ghost or nil end
+  local cell = { isExterior = false, name = 'cavern of the incarnate', getAll = function() return { ghost } end }
+  W.getExteriorCell = function() return nil end
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return { cell = cell, isValid = function() return true end } end,
+    ownCellKeyFn = function() return 'cavern of the incarnate' end, noticeFn = function() end, ownIdFn = function() return 7 end })
+  local function enabledSent()
+    local n = {}
+    for _, e in ipairs(env.calls.events) do if e.name == 'ObjectEnabled' then n[#n + 1] = tostring(e.body.enabled) end end
+    return n
+  end
+  -- The Lua update order of global.lua: net (handlers), then the script notes, then objects.tick.
+  -- OT3-869: avatars.lua claims each enable note as it takes it, and the meter may hold the
+  -- send past the poll: here every send waits for the next update, the worst case.
+  local held = {}
+  local function update(now, inbound)
+    if inbound then inbound() end
+    local ns, taken = notes, {}
+    notes = {}
+    for _, n in ipairs(ns) do if objects.claimEnableNote(n) then taken[#taken + 1] = n end end
+    objects.tick(now)
+    for _, n in ipairs(held) do objects.onScriptNote(n) end -- last update's notes, past this poll
+    held = taken
+  end
+  update(1) -- first sighting: the ghost is off (the cell state of the arrival), baseline
+  -- Frame N: the script Enables the ghost (directly, as World::enable does) before the Lua update,
+  -- whose handler then queues the resent cell state's disable.
+  rawset(ghost, '_en', true)
+  notes[#notes + 1] = { kind = 'enable', ref = ghost, cellKey = 'cavern of the incarnate', on = true, script = 'MoonAndStar' }
+  update(2.5, function() objects.handlers.MP_WorldCellState({ cellKey = 'cavern of the incarnate', disabled = { 'c:251173:0' } }) end)
+  for i = 1, 4 do land(); update(3 + i * 1.5) end
+  update(10)
+  local sent = enabledSent()
+  check('the script\'s Enable is reported once and the stale cell state disable landing after it is not',
+    #sent == 1 and sent[1] == 'true', table.concat(sent, ','))
+  check('...and the ghost stands again on this screen (the script\'s value is kept)', ghost._en == true)
+  -- A later genuine Disable by a script is still reported.
+  rawset(ghost, '_en', false)
+  notes[#notes + 1] = { kind = 'enable', ref = ghost, cellKey = 'cavern of the incarnate', on = false, script = 'x' }
+  update(12); land(); update(13.5); update(15)
+  sent = enabledSent()
+  check('a later script Disable is still reported', #sent == 2 and sent[2] == 'false' and ghost._en == false, table.concat(sent, ','))
+  C.contentFiles, C.getFormId, W.getObjectByFormId = hadList, hadForm, hadGet
+  package.loaded['scripts.mp.objects'] = nil
+end
+
 -- OT3-278: the headless sim peer builds no UI (its LuaUi elements outlived the Lua state at exit).
 print('nameplates.lua -- no engine UI on the sim peer (OT3-278)')
 do

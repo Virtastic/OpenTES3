@@ -119,11 +119,18 @@ export async function snapshotOf(c, { quests = [], globals = [], actors = [] } =
     actors: Object.fromEntries(actors.map((r) => [r, view(r)])),
   };
 }
-/** Field by field, so a failure names what moved (never one big deepEqual). */
-export function sameAs(before, after, who, what) {
+/** Field by field, so a failure names what moved (never one big deepEqual).
+ *  OT3-855: `absentAs` { record: state } reads an actor 'absent' in `before` as its default
+ *  state (e.g. 'disabled' for a ref Startup disables): a snapshot taken before the probe saw a
+ *  freshly entered cell then settling into that default is no move. Any other change (toward
+ *  'standing' or 'dead') still is. */
+export function sameAs(before, after, who, what, { absentAs = {} } = {}) {
   const moved = [];
   for (const k of ['journal', 'globals', 'actors']) {
-    for (const [n, v] of Object.entries(before[k])) if (after[k][n] !== v) moved.push(`${k}.${n}: ${JSON.stringify(v)} -> ${JSON.stringify(after[k][n])}`);
+    for (const [n, v0] of Object.entries(before[k])) {
+      const v = k === 'actors' && v0 === 'absent' && absentAs[n] ? absentAs[n] : v0;
+      if (after[k][n] !== v) moved.push(`${k}.${n}: ${JSON.stringify(v0)} -> ${JSON.stringify(after[k][n])}`);
+    }
   }
   if (before.weather !== after.weather) moved.push(`weatherOverrides: "${before.weather}" -> "${after.weather}"`);
   return moved.length ? `${who}'s world moved when ${what}: ${moved.join('; ')}` : null;

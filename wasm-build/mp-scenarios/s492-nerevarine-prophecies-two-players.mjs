@@ -90,14 +90,13 @@
 //     for the door script's OnActivate to read the new GameHour. The hour is read again just
 //     before each activation.
 //   - PlayBink in the browser either ends by itself or gives way to Escape.
-//   - Peakstar's ghost stands on A's screen after the ring. This is only logged: the enable
-//     comes from a script, not an INFO, and OT3-676 notes such enables may not reach the
-//     server.
+//   - Peakstar's ghost stands on A's screen after the ring (asserted since OT3-855: the script's
+//     Enable is captured as A's fact; a stale cell state landing after it no longer undoes it).
 // SERVER CONFIG: the scanner's real tables, [rules] respawnCellKey = "", restSky = "personal".
 // RETAIL DATA + the managed sim peer + an engine baked with TEST_HOOKS=1. WRITTEN WITHOUT A RUN
 // (node --check only).
 import assert from 'node:assert/strict';
-import { BOOT, RETAIL, realTables, standingExpr } from './_phase.mjs';
+import { BOOT, RETAIL, disabledExpr, realTables, standingExpr } from './_phase.mjs';
 import { STEP, LONG, cellOf, countOf, countUntil, enterDoor, give, hasExpr, srvMatching, toughen } from './_journey.mjs';
 import { choose, dispositionOf, goodbye, pickTopic, stageExpr, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 import { escapeWindows } from './_dayone.mjs';
@@ -405,7 +404,17 @@ export default async function run(ctx) {
     assert.equal(await countOf(c, RING), 0, `${c.name} already holds ${RING}`);
     assert.ok(!(await c.eval(standingExpr(GHOST))), `${c.name} sees ${GHOST} standing before anyone took the ring (Startup disables the ghosts)`);
   }
+  // OT3-855: B came through the door a moment ago. The first a7c4a005 run took this snapshot
+  // ~0.2 s after B's cell change, before B's probe covered the cavern: the ghost read 'absent',
+  // then 'disabled' (B's correct default: Startup disables the ghosts, and B's cell state at
+  // B's entry listed them) after A's take, and that read as B's world moving. Settle B's view
+  // first; the diff also reads an 'absent' ghost as 'disabled', never as 'standing'.
+  for (const c of [a, b]) {
+    const off = await c.waitFor(disabledExpr(GHOST), STEP, 'ghost disabled').then(() => true, () => false);
+    if (!off) ctx.log(`  ${c.name}: ${GHOST} not read as disabled before the ring (probe: ${await c.eval('String(window.omw.state.actorProbeOff||"")')})`);
+  }
   const snapB = await snapshotOf(b, { quests: [Q6, Q3, Q1], actors: [GHOST] });
+  const captureMark = srvMatching(ctx, /^phase\.capture$/).length;
   await a.eval("window.omw.state.takeRef = ''; 1");
   await a.cmd(`takeref:${RING}`);
   await a.waitFor('(window.omw.state.takeRef||"") !== ""', STEP, 'A found the ring to take (takeref:)');
@@ -421,10 +430,20 @@ export default async function run(ctx) {
   assert.ok(took, `taking Moon-and-Star did not write ${Q6} 50 on A (reads ${await stageOf(a, Q6)})`);
   assert.equal(await countUntil(ctx, a, RING, (n) => n >= 1, STEP), 1, `A does not hold exactly one ${RING} after taking it`);
   await a.waitFor(factionExpr('nerevarine'), STEP, 'A did not join the Nerevarine faction (MoonAndStar: PCJoinFaction)');
+  // OT3-855: MoonAndStar's Enable is A's fact, and A sees Peakstar. The a7c4a005 run's A did not:
+  // takeref:'s hop to the ring resent the cavern's cell state ("ghosts disabled", the server's
+  // view before the take) in the frame the script Enabled them; the stale disable landed a frame
+  // later and went out as A's own 'disable' (phase.effect_unexpected, script null), overwriting
+  // A's six enable facts. The client now keeps a script's value over an apply still in flight.
   const ghostA = await a.waitFor(standingExpr(GHOST), LONG, 'ghost').then(() => true, () => false);
-  ctx.log(`A sees ${GHOST} ${ghostA ? 'standing' : 'NOT standing'} after the ring (the script's Enable; logged only, see ASSUMPTIONS)`);
+  ctx.log(`A sees ${GHOST} ${ghostA ? 'standing' : 'NOT standing'} after the ring (the script's Enable)`);
+  const undone = srvMatching(ctx, /^phase\.capture$/).slice(captureMark)
+    .filter((e) => e.kind === 'disable' && !e.script && String(e.cellKey ?? '').toLowerCase() === 'cavern of the incarnate').length;
+  assert.equal(undone, 0, `A's client reported ${undone} script-less 'disable'(s) in the cavern after the ring: a stale cell state undid MoonAndStar's Enable (OT3-855)`);
+  assert.ok(ghostA, `A does not see ${GHOST} standing after taking Moon-and-Star (MoonAndStar: "ghost_npc_peakstar"->Enable)`);
   await ctx.sleep(6_000);
-  const moved = sameAs(snapB, await snapshotOf(b, { quests: [Q6, Q3, Q1], actors: [GHOST] }), 'B', 'A took Moon-and-Star');
+  const moved = sameAs(snapB, await snapshotOf(b, { quests: [Q6, Q3, Q1], actors: [GHOST] }), 'B', 'A took Moon-and-Star',
+    { absentAs: { [GHOST]: 'disabled' } });
   assert.equal(moved, null, moved);
   assert.equal(await countOf(b, RING), 0, "B holds a Moon-and-Star: A's ring reached B");
   assert.equal(await inFaction(b, 'nerevarine'), false, "B is Nerevarine: A's ring reached B's factions");
