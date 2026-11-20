@@ -65,6 +65,15 @@ namespace MWPhysics
 
         bool isAvatarBody() const { return mAvatarBody.load(std::memory_order_relaxed); }
 
+        /// OT3-874: the ROOM this object stands in (physicssystem.cpp roomOfCell): 0 for the
+        /// exterior and on every engine but the sim peer, else one id per interior cell. The peer
+        /// holds many interiors at once in ONE collision world, and interiors share coordinates
+        /// (most sit within a few thousand units of the origin), so without it an NPC collided with
+        /// another held room's floors and walls. Atomic like the mask.
+        void setRoom(std::uint32_t room) { mRoom.store(room, std::memory_order_relaxed); }
+
+        std::uint32_t getRoom() const { return mRoom.load(std::memory_order_relaxed); }
+
     protected:
         MWWorld::Ptr mPtr;
         std::unique_ptr<btCollisionObject> mCollisionObject;
@@ -74,6 +83,7 @@ namespace MWPhysics
         osg::Vec3d mPreviousPosition;
         std::atomic<std::uint64_t> mPhaseMask{ 0 };
         std::atomic<bool> mAvatarBody{ false };
+        std::atomic<std::uint32_t> mRoom{ 0 };
     };
 }
 

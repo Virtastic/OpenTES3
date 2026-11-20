@@ -92,6 +92,26 @@ namespace MWPhysics
             const btCollisionObject* mMe;
             btVector3 mVelocity;
         };
+
+        // OT3-874: a ray that only meets the geometry of `me`'s own room (phasefilter.hpp sameRoom).
+        class RoomRayResultCallback : public btCollisionWorld::ClosestRayResultCallback
+        {
+        public:
+            RoomRayResultCallback(const btCollisionObject* me, const btVector3& from, const btVector3& to)
+                : btCollisionWorld::ClosestRayResultCallback(from, to)
+                , mMe(me)
+            {
+            }
+
+            bool needsCollision(btBroadphaseProxy* proxy) const override
+            {
+                return btCollisionWorld::ClosestRayResultCallback::needsCollision(proxy)
+                    && sameRoom(mMe, static_cast<const btCollisionObject*>(proxy->m_clientObject));
+            }
+
+        private:
+            const btCollisionObject* mMe;
+        };
     }
 
     osg::Vec3f MovementSolver::traceDown(const MWWorld::Ptr& ptr, const osg::Vec3f& position, Actor* actor,
@@ -115,7 +135,9 @@ namespace MWPhysics
         btVector3 from = Misc::Convert::toBullet(position);
         btVector3 to = from - btVector3(0, 0, maxHeight);
 
-        btCollisionWorld::ClosestRayResultCallback resultCallback1(from, to);
+        // OT3-874: and only through this actor's own room -- another held interior's floor in the
+        // way put a placed-on-ground body (a talked-to NPC's face-turn, onGround) on it.
+        RoomRayResultCallback resultCallback1(actor->getCollisionObject(), from, to);
         resultCallback1.m_collisionFilterGroup = CollisionType_AnyPhysical;
         resultCallback1.m_collisionFilterMask = CollisionType_World | CollisionType_HeightMap;
 

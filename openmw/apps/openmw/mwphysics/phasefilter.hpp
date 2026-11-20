@@ -14,15 +14,36 @@ namespace MWPhysics
     // (mwmp/phases.hpp), so an actor must only touch what is present in its own phase. Each
     // PtrHolder caches its phase mask; two objects collide when either is untagged (mask 0, every
     // ref in an unphased world) or they share a phase. The moving object is tested first, so an
-    // untagged mover pays one atomic load and nothing else.
+    // untagged mover pays the room check (two atomic loads) and nothing else.
     inline std::uint64_t phaseMaskOf(const btCollisionObject* object)
     {
         const auto* holder = static_cast<const PtrHolder*>(object->getUserPointer());
         return holder != nullptr ? holder->getPhaseMask() : 0;
     }
 
+    // OT3-874: ONE ROOM, ONE WORLD. The sim peer holds every occupied interior at once in a single
+    // collision world, and interiors share coordinates (Balmora's, Vivec's and Ald-ruhn's Guilds of
+    // Fighters all sit within ~1500 u of the origin). Nothing kept them apart: an NPC in one held
+    // room was pushed by another held room's floors and walls, out through its own floor -- Eydis
+    // Fire-Eye onto the storey below, Lorbumol gro-Aglakh out of the world (the 80f43aa0 pair
+    // matrix, where A and B stand in two different interiors at once; solo holds one). Two objects
+    // meet only in the same room: 0 is the exterior (and every object on a client or in single
+    // player, where the rule is inert), a null user pointer (heightfield, water) counts as 0.
+    inline std::uint32_t roomOf(const btCollisionObject* object)
+    {
+        const auto* holder = static_cast<const PtrHolder*>(object->getUserPointer());
+        return holder != nullptr ? holder->getRoom() : 0;
+    }
+
+    inline bool sameRoom(const btCollisionObject* me, const btCollisionObject* other)
+    {
+        return roomOf(me) == roomOf(other);
+    }
+
     inline bool phasesCollide(const btCollisionObject* me, const btCollisionObject* other)
     {
+        if (!sameRoom(me, other))
+            return false;
         const std::uint64_t mine = phaseMaskOf(me);
         if (mine == 0)
             return true;

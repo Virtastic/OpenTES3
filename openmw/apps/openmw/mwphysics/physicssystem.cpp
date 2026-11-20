@@ -91,6 +91,19 @@ namespace
         ptr.getClass().getMovementSettings(ptr).mPosition[2] = 0;
     }
 
+    // OT3-874: the room a body in `cell` stands in (phasefilter.hpp sameRoom). 0 for the exterior,
+    // for no cell, and always 0 off the sim peer: a client or single player has one interior (or
+    // the exterior grid) loaded at a time, so the rule stays out of their way. On the peer each
+    // interior gets its own id, interned by cell id (main thread only: add and updatePtr).
+    std::uint32_t roomOfCell(const MWWorld::CellStore* cell)
+    {
+        if (cell == nullptr || cell->isExterior() || !MWMP::isSimPeer())
+            return 0;
+        static std::unordered_map<ESM::RefId, std::uint32_t> rooms;
+        const auto next = static_cast<std::uint32_t>(rooms.size() + 1);
+        return rooms.try_emplace(cell->getCell()->getId(), next).first->second;
+    }
+
 }
 
 namespace MWPhysics
@@ -437,6 +450,7 @@ namespace MWPhysics
 
         auto obj = std::make_shared<Object>(ptr, shapeInstance, rotation, collisionType, mTaskScheduler.get());
         obj->setPhaseMask(MWMP::phaseMaskOf(ptr.getCellRef().getRefNum())); // OT3-207
+        obj->setRoom(roomOfCell(ptr.getCell())); // OT3-874
         mObjects.emplace(ptr.mRef, obj);
 
         if (obj->isAnimated())
@@ -466,10 +480,18 @@ namespace MWPhysics
 
     void PhysicsSystem::updatePtr(const MWWorld::Ptr& old, const MWWorld::Ptr& updated)
     {
+        // OT3-874: a body carried into another cell with both cells active (World::moveObject, the
+        // player's changePlayerCell) keeps its collision object: it takes the new cell's room.
         if (auto foundObject = mObjects.find(old.mRef); foundObject != mObjects.end())
+        {
             foundObject->second->updatePtr(updated);
+            foundObject->second->setRoom(roomOfCell(updated.getCell()));
+        }
         else if (auto foundActor = mActors.find(old.mRef); foundActor != mActors.end())
+        {
             foundActor->second->updatePtr(updated);
+            foundActor->second->setRoom(roomOfCell(updated.getCell()));
+        }
 
         for (auto& [_, actor] : mActors)
         {
@@ -604,6 +626,7 @@ namespace MWPhysics
 
         actor->setPhaseMask(MWMP::phaseMaskOf(ptr.getCellRef().getRefNum())); // OT3-207
         actor->setAvatarBody(MWMP::isAvatar(ptr.getCellRef().getRefNum())); // OT3-505
+        actor->setRoom(roomOfCell(ptr.getCell())); // OT3-874
         mActors.emplace(ptr.mRef, std::move(actor));
     }
 
