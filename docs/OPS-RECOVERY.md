@@ -48,3 +48,28 @@ in-box Prometheus alerts (they cover degradation; this covers the box being gone
 The shared cores are the limit, not RAM. In the compose override, give the sim peers their own
 cores, e.g. `cpuset: "2-5"` on the peer service and `cpuset: "0-1"` on the gateway, and leave
 the rest to co-tenants. Verify with `docker inspect --format '{{.HostConfig.CpusetCpus}}'`.
+
+## 6. NPCs pushed out of their rooms (OT3-876, after OT3-874)
+Before 757a1bc9 the sim peer held every occupied interior in one collision world, so another
+held room's geometry could push an NPC through its own floor. The cell's saved actor snapshot
+(`world.db`, table `cells`, `doc.actorOverrides.actors`: one `{ref|net, x, y, z, rotZ, hp, ...}`
+per actor, written when the cell goes dormant) keeps that position, and the peer puts the NPC
+back there on the next visit. `server/tools/displaced-npcs.mjs` finds them:
+
+    node server/tools/displaced-npcs.mjs <copy of the data dir | world.db> --data-files <dir with the ESMs>
+
+It reads the retail placements from the ESMs (the world's content list, `world_global` `content`)
+and lists every interior snapshot entry more than `--threshold` (200) units below its ESM placement
+or outside the cell's ref bounds grown by `--margin` (512): JSON on stdout, a summary on stderr.
+The default is a read-only dry run. `--apply` (optionally `--refs c:<index>:<file>,<cellKey>,...`)
+writes `<world.db>.pre-displaced-<time>` first, then sets each flagged content ref placed in that
+cell back to its ESM x/y/z, keeping health, disposition, AI and death. Entries with no placement
+in the cell (net actors, NPCs a quest moved there) are listed as `manual` and never changed.
+Read the list before applying: an NPC that legitimately walked downstairs can show as `below`.
+`--apply` needs the server stopped (a running world keeps the last snapshot in memory and writes
+it back); it refuses a `world.db` whose `-wal` is not empty. Undo: stop the server, put the
+`.pre-displaced-*` file back as `world.db`.
+
+**Production needs the maintainer's explicit go-ahead,** for the dry run on a copy and again for
+any `--apply`. Run the dry run on a copy (a `tools/backup-sqlite.mjs` archive), never on the live
+data dir, and apply only during a stop the maintainer has approved.
