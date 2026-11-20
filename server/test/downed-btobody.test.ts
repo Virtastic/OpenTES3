@@ -163,6 +163,34 @@ test('bToBody at 0.25 fps and at full speed, from either side', opts, async () =
   }
 });
 
+// OT3-858 (full sweep on 349d6da7, s221 try 1): by the time C came, A's own pose had moved
+// away from where A went down (the dead body moving on A's client): the server's spot
+// (-12288,-69632,87), A's pose (-12202,-69677,105). The prompt and the server's range check
+// measure from the server's spot, so a snap 70 u past A's pose landed 164 u out: never prompted.
+const SLID = { x: BODY.x + 86, y: BODY.y - 45, z: BODY.z + 18 };
+
+test('the pre-OT3-858 snap: 70 u past a slid body pose is out of range of the server spot (s221, 349d6da7)', opts, () => {
+  const spot = { x: SLID.x + 70, y: SLID.y, z: SLID.z + 8 };
+  assert.ok(Math.hypot(spot.x - BODY.x, spot.y - BODY.y, spot.z - BODY.z) > RANGE);
+});
+
+test('bToBody stands beside the server spot (the marker), not A\'s slid pose: prompted', opts, async () => {
+  const { bToBody } = await import(pathToFileURL(LIB).href);
+  for (const frameMs of [2_500, 16]) {
+    for (const from of [WEST, { x: BODY.x + 600, y: BODY.y, z: 100 }]) {
+      const clk = clock();
+      const body = { id: 2, ...BODY };
+      const a = { async eval() { return JSON.stringify(SLID); } }; // A's own pose: slid away
+      const b = slowClient(clk, frameMs, from, body);
+      await bToBody({ sleep: async (ms: number) => clk.advance(ms) }, { a, b, idA: 2 } as Any);
+      assert.equal(JSON.parse(String(b.state.downed)).prompt?.id, 2, `frame ${frameMs} ms from ${JSON.stringify(from)}`);
+      const pose = JSON.parse(String(b.state.pose));
+      assert.ok(Math.hypot(pose.x - BODY.x, pose.y - BODY.y, pose.z - BODY.z) <= RANGE, 'in range of the server spot');
+      assertEvaluates(b);
+    }
+  }
+});
+
 test('bToBody with the body at positive, zero and mixed-sign coordinates: every expression evaluates', opts, async () => {
   const { bToBody } = await import(pathToFileURL(LIB).href);
   for (const at of [{ x: 1000, y: 2000, z: 100 }, { x: -70, y: 0, z: -8 }, { x: 5000, y: -3000, z: -120 }, { x: -0.4, y: 12.5, z: 0 }]) {

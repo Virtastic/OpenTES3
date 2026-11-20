@@ -91,9 +91,22 @@ export async function downA(ctx, { a, b, idA }, opts = {}) {
 // behind them, and the prompt's facing test could never pass (sweep 4, both attempts). So: wait
 // until the reviver's own pose says it is there, aim at the body where the SERVER put it (what
 // the prompt measures from), and aim again if the prompt is slow (a turn is two frames too).
+// OT3-858 (full sweep on 349d6da7, s221 try 1): C stood 164 u from the body and was never
+// prompted, though the snap landed and the face ran. The snap aimed at A's OWN pose, read ~4 s
+// after the down, and A's dead body had moved on A's client (its own death motion, not a server move:
+// (-12291,-69635,-41) right after the down, (-12202,-69677,105) at C's turn), while the server
+// keeps the body where A went down ((-12288,-69632,87), downed.ts: "the marker stays put") and
+// both the prompt (downed.lua pickPrompt) and the server's range check measure from there. A
+// spot 70 u past the moved pose was 164 u out, past reviveRange 150. How far the body moves
+// varies run to run, so it failed once and passed on the retry. The reviver now
+// stands beside the server's spot (the marker), and A's pose is only the fallback.
 export async function bToBody(ctx, { a, b, idA }) {
   const pa = JSON.parse(await a.eval('window.omw.state.pose||"null"'));
-  const tx = Math.round(pa.x + 70), ty = Math.round(pa.y), tz = Math.round(pa.z + 8);
+  const markOf = async () => ((await downedOf(b).catch(() => ({}))).others || []).find((o) => o.id === idA && (o.x || o.y));
+  let mark = await markOf();
+  for (const until = Date.now() + 10_000; !mark && Date.now() < until;) { await ctx.sleep(250); mark = await markOf(); }
+  const at = mark || pa;
+  const tx = Math.round(at.x + 70), ty = Math.round(at.y), tz = Math.round(at.z + 8);
   // The coordinates in brackets: Seyda Neen is at negative x and y, and "p.x--12211" is a
   // decrement, a SyntaxError on every poll (bake-9 sweep: "EVAL NEVER SUCCEEDED").
   const there = `(function(){var p=JSON.parse(window.omw.state.pose||"null");return !!p&&Math.hypot(p.x-(${tx}),p.y-(${ty}))<40;})()`;
@@ -102,9 +115,6 @@ export async function bToBody(ctx, { a, b, idA }) {
     await b.cmd(`snapto:${tx},${ty},${tz}`); // a snap lost to a teleport in flight: once more
     await b.waitFor(there, 30_000, 'the reviver stands at the body (snap landed)');
   });
-  // The body where the server said it went down (B's marker), else A's own pose.
-  const mark = ((await downedOf(b)).others || []).find((o) => o.id === idA);
-  const at = mark && (mark.x || mark.y) ? mark : pa;
   const face = () => b.cmd(`face:${Math.round(at.x)},${Math.round(at.y)},${Math.round(at.z)}`);
   const prompted = `(function(){var d=JSON.parse(window.omw.state.downed||"{}");return !!(d.prompt&&d.prompt.id===${idA});})()`;
   const fail = async (e) => {
