@@ -208,8 +208,11 @@ when it is not offered (a logged seam), `pickTopic`, `choose`, check every answe
 wait for the stage (or the rank, or the readmission), `goodbye`. Per plan one `MATRIX` line:
 `played`, `seams` (with the list), `blocked@<stage>` (with what answered instead), `no-path` or
 `not-run` (past `QUEST_BUDGET_MIN`). `QUEST_MODE=pair`: B plays each step right after A, one
-stage behind and beside A; A's step must not move B's journal or gold (a `LEAK` line, and the
-run fails). The JSON goes to `quest-matrix/<run id>-<mode>[-classes].json` (gitignored).
+stage behind and beside A; A's step must not move B's journal or gold, nor B's step A's (a
+`LEAK` line, and the run fails). The check is a delta across the step, read right before and
+right after it (`_isolation.mjs`, OT3-864): B arrives at a plan with its quest often already
+moved by earlier plans (journal seams, a greeting or topic line whose result journals another
+quest), logged as "carried in", which is not a leak. The JSON goes to `quest-matrix/<run id>-<mode>[-classes].json` (gitignored).
 
 **Still to do**: the first run on a baked image, script classes off and on; every `blocked`
 row becomes a ticket; the totals go into docs/GATE-EVIDENCE-V2.md. Then persuasion and message

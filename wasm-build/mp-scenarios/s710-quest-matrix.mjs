@@ -14,7 +14,8 @@
 //
 // A MEASUREMENT, NOT A GATE: it SKIPs unless QUEST_MATRIX=1 (like s470's MEASURE_ON), because a
 // full matrix is hours of play. It fails only when the runner itself is broken (nothing could be
-// played) or, with QUEST_MODE=pair, when one character's step moved the other's journal or purse.
+// played) or, with QUEST_MODE=pair, when one character's step moved the other's journal or purse
+// (a delta across that step: _isolation.mjs, OT3-864).
 //   QUEST_MATRIX=1 SCENARIOS=s710 [QUEST_MODE=solo|pair] [QUEST_FILTER=<regex on the plan id>]
 //     [QUEST_KINDS=quest,rank,readmit] [QUEST_LIMIT=n] [QUEST_BUDGET_MIN=720]
 //     [QUEST_PLANS=<plans.json or its dir>] [QUEST_OUT=<file>] (relative paths: to the checkout) [HARNESS_SCRIPT_CLASSES=1] \
@@ -53,6 +54,7 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { BOOT, RETAIL, ROOT, deadOrGoneExpr } from './_phase.mjs';
 import { countOf, factionOf } from './_journey.mjs';
+import { snap, stepLeaks } from './_isolation.mjs';
 import { bot, changeCellAndBack, choose, closeAll, goodbye, pickTopic, stageExpr, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 
 export const managedPeer = true;
@@ -260,9 +262,16 @@ export default async function run(ctx) {
     if (Date.now() - t0 > (BUDGET_MIN - 10) * 60_000) { rows.push({ id: plan.id, kind: plan.kind, exp: plan.exp, line: plan.line, planned: plan.class, verdict: 'not-run', seams: [] }); continue; }
     const row = { id: plan.id, kind: plan.kind, exp: plan.exp, line: plan.line, planned: plan.class, seams: [], stage: null };
     const rowB = b ? { seams: [], stage: null } : null;
+    if (b) {
+      // Carried in, not a leak: both characters play every plan in the same order, so earlier
+      // plans' seams, greetings and topic lines may already have moved this quest for B (OT3-864).
+      const carried = await stageOf(b, plan.id);
+      if (carried !== undefined && carried !== null) ctx.log(`  (${plan.id}: B starts at stage ${carried}, carried in from earlier plans)`);
+    }
     for (const step of plan.steps) {
       const watchB = !!b && !rowB.blocked;
-      const goldB0 = watchB ? await countOf(b, 'gold_001') : null;
+      // A's step must leave B alone: B's journal and purse across A's step only (_isolation.mjs).
+      const bBefore = watchB ? snap(await stageOf(b, plan.id), await countOf(b, 'gold_001')) : null;
       if (!row.blocked) try {
         const got = await playStep(ctx, a, cells, plan, step, 0);
         row.seams.push(...got.seams);
@@ -273,12 +282,9 @@ export default async function run(ctx) {
         await closeAll(a).catch(() => {});
       }
       if (watchB) {
-        // B, one stage behind and beside A: A's step left B's journal and purse alone ...
-        const bStage = await stageOf(b, plan.id);
-        if ((bStage ?? null) !== rowB.stage) leaks.push(`${plan.id}: A's step ${step.act} ${step.stage ?? ''} moved B's journal ${rowB.stage} -> ${bStage}`);
-        const goldB1 = await countOf(b, 'gold_001');
-        if (goldB1 !== goldB0) leaks.push(`${plan.id}: A's step ${step.act} ${step.stage ?? ''} moved B's gold ${goldB0} -> ${goldB1}`);
-        // ... and B plays the same step.
+        leaks.push(...stepLeaks(plan.id, step, 'A', 'B', bBefore, snap(await stageOf(b, plan.id), await countOf(b, 'gold_001'))));
+        // ... and B, one stage behind and beside A, plays the same step, which must leave A alone.
+        const aBefore = snap(await stageOf(a, plan.id), await countOf(a, 'gold_001'));
         try {
           const got = await playStep(ctx, b, cells, plan, step, Math.PI);
           rowB.seams.push(...got.seams);
@@ -288,6 +294,7 @@ export default async function run(ctx) {
           if (!(e instanceof Blocked)) rowB.why = `runner: ${rowB.why}`;
           await closeAll(b).catch(() => {});
         }
+        leaks.push(...stepLeaks(plan.id, step, 'B', 'A', aBefore, snap(await stageOf(a, plan.id), await countOf(a, 'gold_001'))));
       }
       if (row.blocked && (!b || rowB.blocked)) break;
       if (row.blocked && b) continue; // B goes on alone: how far a second character gets
