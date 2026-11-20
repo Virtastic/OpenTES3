@@ -6,14 +6,37 @@
 // copy has its AI off, so companion.lua reports Escort with its destination, the claim
 // carries the destination, the holder starts Escort on ITS NPC, and the poses reach the
 // other player. s114 proved Follow; this is the other package the same chain carries.
+//
+// OT3-856: THE SHARED ESCORT NEEDS AN NPC NO QUEST NAMES. A phase-relevant NPC (phase-refs.json:
+// in Seyda Neen, vodunius nuccius and fargoth) does not take the shared claim: the escort FORKS
+// for the recruiter (OT3-271, s722, worldstate.ts claimFollow), the copy walks in A's phase and
+// the original stays at its post for B -- correct, and s340 proves it. The pick took the first
+// probe key that passed the filter, so whenever the probe listed vodunius first (sweep of
+// 349d6da7, s123 try 1: phase.escort + actor.follow_claim by:"fork", the peer's copy arrived 118 u
+// from the spawn and A read 59 u, B read 1258 u) the scenario asserted the shared behaviour on a
+// forked NPC. Phase-relevant records are now left out of the pick (the tables the server loaded),
+// and a claim that still forks fails at once, by name, instead of after the 150 s walk.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { pickUntil } from './_probe.mjs';
+import { srvEvents } from './_phase.mjs';
 
 const STEP = 30_000;
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 const probeOf = async (c) => JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'));
 const dist2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const DEST = { x: -12288, y: -69632, z: 87 }; // the spawn point: known dry land
+// Every record id the server's phase tables list (any cell): an escort of one of them forks.
+// Empty without tables: then nothing is phase-relevant and every escort is the shared claim.
+function phaseRecords(ctx) {
+  const ids = new Set();
+  const dir = ctx.phaseTablesEnv?.OMW_PHASE_TABLES;
+  if (!dir) return ids;
+  const all = JSON.parse(readFileSync(join(dir, 'phase-refs.json'), 'utf8'));
+  for (const cell of Object.values(all)) for (const row of Object.values(cell ?? {})) if (row?.id) ids.add(String(row.id).toLowerCase());
+  return ids;
+}
 
 export default async function run(ctx) {
   const simPeer = ctx.startSimPeer('-2,-9');
@@ -21,11 +44,13 @@ export default async function run(ctx) {
   const [a, b] = await Promise.all([ctx.launchClient('bot-a', '', BOOT), ctx.launchClient('bot-b', '', BOOT)]);
   for (const c of [a, b]) await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, `${c.name} puppeted the cell actors`);
 
-  // Somebody standing well away from the destination, so the walk is measurable.
+  // Somebody standing well away from the destination, so the walk is measurable, and no quest's
+  // NPC: B must see the SHARED escort, which a phase-relevant NPC never gives (it forks, OT3-856).
+  const forks = phaseRecords(ctx);
   let pa, pb, rec;
   ({ found: rec, probes: [pa, pb] } = await pickUntil(ctx, () => Promise.all([probeOf(a), probeOf(b)]), (pa, pb) => Object.keys(pa).find((r) => r !== 'player' && pb[r] && !pa[r].dead && !pa[r].guard
-    && !/mudcrab|scrib|rat|slaughterfish|kwama|cliff/.test(r) && dist2(pa[r], DEST) > 800)));
-  assert.ok(rec, 'need a living NPC visible to both, standing away from the spawn');
+    && !forks.has(r.toLowerCase()) && !/mudcrab|scrib|rat|slaughterfish|kwama|cliff/.test(r) && dist2(pa[r], DEST) > 800)));
+  assert.ok(rec, `need a living NPC visible to both, standing away from the spawn, that no quest names (${forks.size} phase-relevant records left out)`);
   const start = pa[rec];
   await a.cmd(`snapto:${Math.round(start.x + 80)},${Math.round(start.y)},${Math.round(start.z + 8)}`);
   await ctx.sleep(4_000);
@@ -44,6 +69,9 @@ export default async function run(ctx) {
   await a.cmd('dlg:release');
   await ctx.sleep(3_000);
   ctx.log(`A asked "${rec}" to escort them to the spawn (claim=${await a.eval('window.omw.state.followClaim')}, report=${await a.eval('window.omw.state.companionReport')}); ${Math.round(dist2(start, DEST))} units to go`);
+  // The claim must be the shared one: a fork walks a copy only A's phase sees (s340's case).
+  const forked = srvEvents(ctx, 'actor.follow_claim', 1e9).find((e) => e.from === a.name && e.by === 'fork');
+  assert.ok(!forked, `the escort of "${rec}" forked for A (${JSON.stringify(forked)}): a phase-relevant NPC, B keeps seeing the original at its post by design -- the pick must leave it out`);
 
   // A tags along: an escort walks only while its charge is within ~450 units (aiescort.cpp),
   // and the avatar follows the client only on a JUMP of 512+ units (the pose stream is the
