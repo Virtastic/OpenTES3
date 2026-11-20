@@ -2539,33 +2539,54 @@ end
 -- THE OBJECT's cell -- the object itself may not even resolve here (no cell loaded), and the
 -- relay needs only its id and that key. And a PlaceAtPC actor the client declined to build
 -- (localSpawns off) is asked of the server, which has the holder spawn it (mpQuestSpawn).
+-- OT3-869: THE ECHO MUTE IS DECIDED WHEN THE NOTE LEAVES THE ENGINE, not when the meter sends it.
+-- avatars.lua meters notes at NOTE_SENDS_PER_SEC, so a cell that activates with a busy second
+-- (Fort Frostmoth: 8 intact walls and 11 ruins toggled in one frame) holds most of its enable
+-- notes for a second or more. The 1 Hz enable poll ran meanwhile: its first sighting of a wall
+-- the script had just disabled took `false` as the baseline, and of a ruin the view had held off
+-- it reported the enable itself (no script). When the held notes were sent, enableWatch already
+-- matched them, so they read as a network apply's echo and were dropped: A's journal hid 6 of 8
+-- walls on A's engine and the server never got A's `disabled` facts. avatars.lua claims each
+-- enable note here as it is taken (claimEnableNote) and the send later trusts that verdict.
+-- Returns true when the note is a real change to forward, false when it is muted or unusable.
+function objects.claimEnableNote(n)
+    if n._claimed ~= nil then return n._claimed end
+    local obj = n.ref
+    if not obj or type(n.cellKey) ~= 'string' or n.cellKey == '' then n._claimed = false; return false end
+    local on = n.on == true
+    -- enableWatch is the echo mute: a network apply (MP_ObjectEnabled) writes the value
+    -- before touching the object, so its own World::enable note reads as already known.
+    -- OT3-278 diagnostic: a script's Enable/Disable on this engine, forwarded or muted, and
+    -- why (sendAddressed logs its own OUTBOUND DROPPED). Rare: one line per toggle.
+    local muted = enableWatch[obj.id] == on
+    -- OT3-723: the phase view's own apply in a far cell: muted, and not a log line each.
+    if muted and viewMuting[obj.id] then
+        viewMuting[obj.id] = nil
+        local pend0 = enablePending[obj.id]
+        if pend0 and pend0.want == on then enablePending[obj.id] = nil end
+        n._claimed = false
+        return false
+    end
+    -- OT3-278: the ref usually does NOT resolve here (unloaded cell): obj.recordId needs the
+    -- live object and throws "Object is not available"; obj.id does not. Read it guarded.
+    local okR, rid = pcall(function() return obj.recordId end)
+    print(string.format('[mp] script enable note: %s id=%s on=%s script=%s cell=%s -> %s',
+        okR and tostring(rid) or '(not loaded)', tostring(obj.id), tostring(on), tostring(n.script), n.cellKey,
+        muted and 'muted (network apply echo)' or 'ObjectEnabled'))
+    local pend = enablePending[obj.id]
+    if pend and pend.want == on then enablePending[obj.id] = nil end -- OT3-612: it landed
+    if muted then n._claimed = false; return false end
+    -- The watch takes the script's value now, so the poll reads no change of its own while the
+    -- note waits for the meter (OT3-869).
+    enableWatch[obj.id] = on
+    n._claimed = true
+    return true
+end
+
 function objects.onScriptNote(n)
     if n.kind == 'enable' then
-        local obj = n.ref
-        if not obj or type(n.cellKey) ~= 'string' or n.cellKey == '' then return end
-        local on = n.on == true
-        -- enableWatch is the echo mute: a network apply (MP_ObjectEnabled) writes the value
-        -- before touching the object, so its own World::enable note reads as already known.
-        -- OT3-278 diagnostic: a script's Enable/Disable on this engine, forwarded or muted, and
-        -- why (sendAddressed logs its own OUTBOUND DROPPED). Rare: one line per toggle.
-        local muted = enableWatch[obj.id] == on
-        -- OT3-723: the phase view's own apply in a far cell: muted, and not a log line each.
-        if muted and viewMuting[obj.id] then
-            viewMuting[obj.id] = nil
-            local pend0 = enablePending[obj.id]
-            if pend0 and pend0.want == on then enablePending[obj.id] = nil end
-            return
-        end
-        -- OT3-278: the ref usually does NOT resolve here (unloaded cell): obj.recordId needs the
-        -- live object and throws "Object is not available"; obj.id does not. Read it guarded.
-        local okR, rid = pcall(function() return obj.recordId end)
-        print(string.format('[mp] script enable note: %s id=%s on=%s script=%s cell=%s -> %s',
-            okR and tostring(rid) or '(not loaded)', tostring(obj.id), tostring(on), tostring(n.script), n.cellKey,
-            muted and 'muted (network apply echo)' or 'ObjectEnabled'))
-        local pend = enablePending[obj.id]
-        if pend and pend.want == on then enablePending[obj.id] = nil end -- OT3-612: it landed
-        if muted then return end
-        enableWatch[obj.id] = on
+        if not objects.claimEnableNote(n) then return end
+        local obj, on = n.ref, n.on == true
         -- OT3-286: which script did it ("@dialogue:<speaker>" for a dialogue result).
         sendAddressed('ObjectEnabled', obj, { enabled = on, cellKey = n.cellKey, script = n.script, by = causerArg(n.by) })
     elseif n.kind == 'spawn' then

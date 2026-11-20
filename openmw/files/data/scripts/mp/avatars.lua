@@ -1052,7 +1052,14 @@ local function scriptNotesTick()
                 -- OT3-510: our theft had a witness (mechanicsmanagerimp commitCrime). Never
                 -- queued behind the meter: it tags the bounty raise within quests.lua's window.
                 if not mp.isSystem() then pcall(quests.noteThiefShout, now, n.recordId) end
-            elseif not (fx and fx.take(n, now)) then queueNote(n) end
+            elseif fx and fx.take(n, now) then -- taken by scriptfx
+            elseif n.kind == 'enable' and objects.claimEnableNote then
+                -- OT3-869: muted or not is decided now, against the watch as it stands when the
+                -- engine wrote the note; the meter may hold it past the next enable poll.
+                local cok, keep = pcall(objects.claimEnableNote, n)
+                if not cok then print('[mp] script note enable claim failed: ' .. tostring(keep)); queueNote(n)
+                elseif keep then queueNote(n) end
+            else queueNote(n) end
         end
     end
     -- OT3-451 (#13): after the notes are queued, and guarded: the frame's notes are already taken

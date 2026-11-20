@@ -3411,7 +3411,8 @@ do
   local g = globalSrc()
   check('scriptNotesTick queues notes and sends at most NOTE_SENDS_PER_SEC a second',
     g:find('local NOTE_SENDS_PER_SEC = 20', 1, true) ~= nil
-    and g:find('if not (fx and fx.take(n, now)) then queueNote(n) end', 1, true) ~= nil -- OT3-307: poses settle first
+    and g:find('elseif fx and fx.take(n, now) then -- taken by scriptfx', 1, true) ~= nil -- OT3-307: poses settle first
+    and g:find('else queueNote(n) end', 1, true) ~= nil
     and g:find('pendingNotes[#pendingNotes + 1] = n', 1, true) ~= nil
     and g:find('while #pendingNotes > 0 and noteSendCount < NOTE_SENDS_PER_SEC do', 1, true) ~= nil)
   local c = io.open('./openmw/apps/openmw/mwmp/puppets.cpp'):read('*a')
@@ -13015,6 +13016,71 @@ do
   package.loaded['scripts.mp.objects'] = nil
 end
 
+-- OT3-869 (s720 on 80f43aa0): an enable note the meter holds past the 1 Hz poll. The fort's
+-- cell toggled 19 refs in one frame; the notes waited for NOTE_SENDS_PER_SEC while the poll took
+-- a just-disabled wall as its first-sighting baseline and reported a ruin's enable itself. The
+-- held notes then matched the watch and were muted as network echoes: 6 of 8 wall disables
+-- never reached the server. The mute is now decided when the note is taken (claimEnableNote).
+print('objects.lua -- a metered enable note is not swallowed by the poll (OT3-869)')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  local env = stubs.install({ system = false })
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  ty.Player.objectIsInstance = function() return false end
+  ty.Actor.objectIsInstance = function() return false end
+  local C = package.loaded['openmw.core']
+  local W = package.loaded['openmw.world']
+  local function ref(id, en)
+    local o = { id = id, recordId = id, contentFile = 'bloodmoon.esm', enabled = en }
+    function o:isValid() return true end
+    function o:sendEvent() end
+    return o
+  end
+  local ruin, wall = ref('ruin1', false), ref('wall1', true)
+  local hadList, hadForm = C.contentFiles, C.getFormId
+  C.contentFiles = { list = { 'morrowind.esm', 'tribunal.esm', 'bloodmoon.esm' } }
+  C.getFormId = function(_, i) return i end
+  local inCell = { ruin }
+  local cell = { isExterior = false, name = 'fort', getAll = function() return inCell end }
+  W.getExteriorCell = function() return nil end
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return { cell = cell, isValid = function() return true end } end,
+    ownCellKeyFn = function() return '-22,17' end, noticeFn = function() end, ownIdFn = function() return 7 end })
+  local function enabledSent()
+    local out = {}
+    for _, e in ipairs(env.calls.events) do if e.name == 'ObjectEnabled' then out[#out + 1] = e end end
+    return out
+  end
+  objects.tick(1) -- the ruin is sighted off (the view held it): baseline false
+  -- The cell activates: the wall joins the scene, both scripts run in the same frame.
+  inCell[#inCell + 1] = wall
+  wall.enabled, ruin.enabled = false, true
+  local nWall = { kind = 'enable', ref = wall, cellKey = '-22,17', on = false, script = 'fortDisableScript' }
+  local nRuin = { kind = 'enable', ref = ruin, cellKey = '-22,17', on = true, script = 'fortEnableScript' }
+  -- avatars.lua scriptNotesTick claims each as it is taken, then the meter holds them.
+  local keepWall, keepRuin = objects.claimEnableNote(nWall), objects.claimEnableNote(nRuin)
+  objects.tick(2.5) -- the poll runs while the notes wait
+  objects.onScriptNote(nWall)
+  objects.onScriptNote(nRuin)
+  local sent = enabledSent()
+  local scripts = {}
+  for _, e in ipairs(sent) do scripts[#scripts + 1] = tostring(e.body.enabled) .. ':' .. tostring(e.body.script) end
+  check('both held notes are claimed as real changes', keepWall == true and keepRuin == true)
+  check('the wall disable and the ruin enable each go out once, with their scripts (no poll report)',
+    #sent == 2 and scripts[1] == 'false:fortDisableScript' and scripts[2] == 'true:fortEnableScript', table.concat(scripts, ','))
+  -- A network apply's echo is still muted at claim time.
+  objects.handlers.MP_ObjectEnabled({ ref = wall, cellKey = '-22,17', byId = 0, enabled = true })
+  check('avatars.lua claims each enable note as it is taken, before the meter',
+    io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a'):find("elseif n.kind == 'enable' and objects.claimEnableNote then%s+.-pcall%(objects.claimEnableNote, n%)") ~= nil)
+  check('a network apply echo is still muted when claimed',
+    objects.claimEnableNote({ kind = 'enable', ref = wall, cellKey = '-22,17', on = true, script = 'x' }) == false)
+  C.contentFiles, C.getFormId = hadList, hadForm
+  package.loaded['scripts.mp.objects'] = nil
+end
+
 -- OT3-278: the headless sim peer builds no UI (its LuaUi elements outlived the Lua state at exit).
 print('nameplates.lua -- no engine UI on the sim peer (OT3-278)')
 do
@@ -14631,7 +14697,7 @@ do
   check('scriptfx.lua is packaged', io.open('./openmw/files/data/CMakeLists.txt'):read('*a'):find('scripts/mp/scriptfx.lua', 1, true) ~= nil)
   local av = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
   check('the note poller settles poses before the meter and routes the fx kinds',
-    av:find('if not (fx and fx.take(n, now)) then queueNote(n) end', 1, true) ~= nil
+    av:find('elseif fx and fx.take(n, now) then -- taken by scriptfx', 1, true) ~= nil
     and av:find('objects.scriptfx.onNote(n) -- OT3-307', 1, true) ~= nil and av:find('if fx then fx.flushPoses(now) end', 1, true) ~= nil)
   local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
   check('the player script shows a script message', pl:find('MP_ScriptMessage = function(data)', 1, true) ~= nil)
