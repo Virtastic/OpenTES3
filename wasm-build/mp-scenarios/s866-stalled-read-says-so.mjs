@@ -20,6 +20,7 @@
 //   4. The data link is restored: the load finishes, A is still Joined (or rejoined by itself,
 //      never Failed), simulated, and the urgent prefetch (StreamFS stats pfUrgent) named the cells.
 import assert from 'node:assert/strict';
+import { pickStallFrames } from './_stallframes.mjs';
 
 export const managedPeer = true;
 export const timeoutMs = 25 * 60_000;
@@ -125,14 +126,22 @@ async function stall(ctx) {
   ctx.log(`last drawn frame ${Math.round(gap[0] - block.start)} ms from the block's start; no drawn frame for ${Math.round(stillMs)} ms of the block`);
   assert.ok(stillMs >= STALL_MS + 500, `the game must have drawn nothing for over ${STALL_MS + 500} ms inside the block (${Math.round(stillMs)} ms)`);
   const tEnd = view.origin + Math.min(gap[1], block.end);
-  const early = shots.filter((s) => s.t > tr + 200 && s.t < tr + STALL_MS - 300).at(-1);
   // The notice fades in over 250 ms from STALL_MS after the last drawn frame and then nothing on the
   // page changes, so the compositor sends no more frames: the last frame of the stall comes at about
   // STALL_MS + 250 after it. Take the last one after STALL_MS + 100; the pixel check is the proof.
+  // OT3-841 (a7c4a005 re-check): the early frame is the LATEST frame after the last drawn frame (+50
+  // ms, past the frame that still presents it) and before STALL_MS - 300, not one from a fixed
+  // 200..2700 window. The compositor sends a frame only when the screen changes, and nothing changes
+  // between the last drawn frame and the fade: that run had frames at +17..183 and then none until
+  // +2983, so the fixed window was empty although +183 is the stall's frozen screen without the
+  // notice. The latest one keeps the proof honest: a notice fading in early sends its own fade frames
+  // before the cutoff, the early frame then shows it, and the pixel difference below fails
+  // (_stallframes.mjs, server/test/stallframes.test.ts).
   ctx.log(`frame offsets in the stall (ms from the last drawn frame): ${shots.filter((s) => s.t > tr && s.t < tEnd).map((s) => Math.round(s.t - tr)).join(' ')}`);
-  const late = shots.filter((s) => s.t > tr + STALL_MS + 100 && s.t < tEnd - 100).at(-1);
+  const { early, late } = pickStallFrames(shots, { tr, tEnd, stallMs: STALL_MS });
   assert.ok(late, `the compositor must have drawn a frame late in the stall (the notice fading in); frames in the stall: ${shots.filter((s) => s.t > tr && s.t < tEnd).length}`);
-  assert.ok(early, 'a frame early in the stall, before the notice, to compare against');
+  assert.ok(early, `a frame from the stall's frozen screen, after the last drawn frame and before the notice, to compare against (frames in the stall: ${shots.filter((s) => s.t > tr && s.t < tEnd).length})`);
+  ctx.log(`comparing the frame at +${Math.round(early.t - tr)} ms (before the notice) with +${Math.round(late.t - tr)} ms (after STALL_MS)`);
 
   // Top centre, where #omw-stall sits (top 28 px). Decoded in the page now that it runs again.
   const box = { x: 0.3, y: 20 / view.h, w: 0.4, h: 50 / view.h };
