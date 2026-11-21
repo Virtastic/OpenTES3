@@ -51,12 +51,13 @@ function npc(id: string, o: { faction?: string; rank?: number; script?: string; 
   if (o.script) subs.push(['SCRI', z(o.script)]);
   return record('NPC_', subs);
 }
-function fact(id: string, skills: number[]): Buffer {
+function fact(id: string, skills: number[], reactions: [string, number][] = []): Buffer {
   const d = Buffer.alloc(240);
   d.writeInt32LE(0, 0); d.writeInt32LE(5, 4); // Strength, Endurance
   for (let r = 0; r < 10; r++) { const o = 8 + r * 20; d.writeInt32LE(30 + r * 5, o); d.writeInt32LE(30 + r * 5, o + 4); d.writeInt32LE(10 + r * 10, o + 8); d.writeInt32LE(r * 5, o + 12); d.writeInt32LE(r * 5, o + 16); }
   for (let s = 0; s < 7; s++) d.writeInt32LE(skills[s] ?? -1, 208 + s * 4);
-  return record('FACT', [['NAME', z(id)], ['FNAM', z(id)], ['RNAM', z('Associate')], ['RNAM', z('Apprentice')], ['FADT', d]]);
+  return record('FACT', [['NAME', z(id)], ['FNAM', z(id)], ['RNAM', z('Associate')], ['RNAM', z('Apprentice')], ['FADT', d],
+    ...reactions.flatMap(([f, n]): Sub[] => [['ANAM', z(f)], ['INTV', i32(n)]])]);
 }
 // A cell whose refs stand at given positions (refnums unique across the file, as in a real one).
 let refNum = 0;
@@ -405,4 +406,27 @@ test('OT3-882: Journal only raises the index -- a line writing 50 then 49 leaves
   // ">= 50" line answers instead.
   assert.deepEqual(stagesOf(p), [['talk', 10], ['talk', 49]]);
   assert.equal(p.complete, true);
+});
+
+test('OT3-882: disposition counts the faction term and what played lines did to it (A2_6_Incarnate 20: PCRaiseRank, Sakiran +9; MS_EstateSale: ModDisposition -50)', () => {
+  const p = run([...quest('q_needle', [10, 20, 30], 30), fact('tribe', [5, 6, 7], [['tribe', 3]]),
+    dial('third trial', 0), info({ id: 'belt', actor: 'sul', conds: [['04JX0q_needle', 0]], result: 'PCRaiseRank\nJournal q_needle 10' }),
+    dial('eye of the needle', 0),
+    info({ id: 'warm', faction: 'tribe', disposition: 50, conds: [['04JX3q_needle', 10]], result: 'Journal q_needle 20\nModDisposition -50' }),
+    info({ id: 'cool', faction: 'tribe', disposition: 30, conds: [['04JX3q_needle', 10]], result: 'Journal q_needle 20' }),
+    dial('teeth of the wind', 0),
+    info({ id: 'teeth', actor: 'sak', disposition: 60, conds: [['04JX3q_needle', 20]], result: 'Journal q_needle 30' }),
+    npc('sul', { faction: 'tribe', rank: 5 }), npc('sak', { faction: 'tribe' }), ...hall('sul', 'sak')]).byId.q_needle;
+  // Joined at the first rank by the speaker's PCRaiseRank: 45 + (0.5 * 0 + 1) * 3 * 3 = 54 >= 50,
+  // so the disposition-50 line answers (the old planner wanted the 30 one: 45 < 50).
+  assert.equal(p.steps[1].npc, 'sak');
+  assert.equal(p.steps[1].expectInfo, 'warm');
+  assert.deepEqual(p.steps[1].seams, []);
+  // Its ModDisposition -50 leaves her at 4: the next line needs its seam again (+60).
+  assert.deepEqual(p.steps[2].seams, [{ k: 'disposition', npc: 'sak', value: 60 }]);
+  const low = run([...quest('q_low', [10, 20], 20),
+    dial('husband', 0), info({ id: 'rude', actor: 'arnsa', result: 'ModDisposition -50\nJournal q_low 10' }),
+    dial('item', 0), info({ id: 'sell', actor: 'arnsa', disposition: 70, conds: [['04JX3q_low', 10]], result: 'Journal q_low 20' }),
+    npc('arnsa', { female: true }), ...hall('arnsa')]).byId.q_low;
+  assert.deepEqual(low.steps[1].seams, [{ k: 'disposition', npc: 'arnsa', value: 75 }]); // 45 - 50 = -5: +75 reaches 70
 });

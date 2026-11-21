@@ -62,8 +62,36 @@ export const DEFAULT_PC = { female: false, race: 'dark elf', personality: 30 };
  *  getDerivedDisposition with the retail GMSTs (fDispRaceMod 5, fDispPersonalityMult 0.5,
  *  fDispPersonalityBase 50), no faction, crime or disease terms. The 80f43aa0 run: Uupse Fyr and
  *  Miner Arobar (base 50) were at 45 and answered the disp >= 30 line, not the >= 50 one. */
-export function estimatedDisposition(npc, pc = DEFAULT_PC) {
-  return (npc?.disposition ?? 50) + (npc && npc.race === pc.race ? 5 : 0) + 0.5 * (pc.personality - 50);
+export function estimatedDisposition(npc, pc = DEFAULT_PC, fac = null) {
+  return (npc?.disposition ?? 50) + (npc && npc.race === pc.race ? 5 : 0) + 0.5 * (pc.personality - 50) + factionDisposition(npc, fac);
+}
+/** The retail disposition GMSTs a FACTION term uses (loadExtras reads the load order's own). */
+export const DISP_GMST = { fDispFactionMod: 3, fDispFactionRankBase: 1, fDispFactionRankMult: 0.5 };
+/** The faction term of getDerivedDisposition (OT3-882): `fac` = { ranks: Map(faction -> 1-based
+ *  rank the character holds), expelled: Set, reactions: Map(faction -> Map(other -> reaction)),
+ *  gmst }. A member of the NPC's own faction gets that faction's reaction to itself, by rank; an
+ *  outsider the LOWEST reaction of the NPC's faction toward any faction it is in. Sul-Matuul's
+ *  third-trial line runs PCRaiseRank (Ashlanders, rank 0) and the Ashlanders like themselves by 3:
+ *  (0.5 * 0 + 1) * 3 * 3 = +9, so Sakiran was at 54 and her disposition-50 line about the Needle
+ *  answered, not the disposition-30 one the plan wanted (a2_6_incarnate 20, 8f7a1778). */
+export function factionDisposition(npc, fac) {
+  if (!npc?.faction || !fac?.ranks?.size) return 0;
+  const g = { ...DISP_GMST, ...(fac.gmst ?? {}) };
+  const react = (a, b) => fac.reactions?.get(a)?.get(b) ?? 0;
+  let reaction = 0, rank = 0;
+  if (fac.ranks.has(npc.faction) && !fac.expelled?.has(npc.faction)) {
+    reaction = react(npc.faction, npc.faction);
+    rank = fac.ranks.get(npc.faction) - 1;
+  } else {
+    let first = true;
+    for (const [f, r] of fac.ranks) {
+      if (fac.expelled?.has(f)) continue;
+      const x = react(npc.faction, f);
+      if (first || x < reaction) { reaction = x; rank = r - 1; }
+      first = false;
+    }
+  }
+  return (g.fDispFactionRankMult * rank + g.fDispFactionRankBase) * g.fDispFactionMod * reaction;
 }
 const CMP = ['eq', 'ne', 'gt', 'ge', 'lt', 'le'];
 
@@ -153,6 +181,7 @@ export function choicesOffered(result) {
  *  and the file that first defined each journal. */
 export function loadExtras(files) {
   const npcs = new Map(), factions = new Map(), infos = new Map(), journalFile = new Map(), creatures = new Set();
+  const reactions = new Map(), gmst = {};
   for (const [fi, f] of files.entries()) {
     let dialType = null, dialId = null;
     for (const rec of readRecords(f)) {
@@ -188,10 +217,18 @@ export function loadExtras(files) {
           female: flag && flag.length >= 4 ? (flag.readUInt32LE(0) & 1) === 1 : false,
           disposition: d ? (d.length >= 52 ? d.readUInt8(44) : d.length >= 12 ? d.readUInt8(2) : 50) : 50,
         });
+      } else if (t === 'GMST') {
+        const id = zstr(sub(rec, 'NAME'));
+        const v = sub(rec, 'FLTV');
+        if (id in DISP_GMST && v && v.length >= 4) gmst[id] = v.readFloatLE(0);
       } else if (t === 'CREA') {
         creatures.add(zstr(sub(rec, 'NAME')).toLowerCase());
       } else if (t === 'FACT') {
         const id = zstr(sub(rec, 'NAME')).toLowerCase();
+        // ANAM (another faction) + INTV (how this one feels about it), the FACTION term's input.
+        const re = new Map();
+        for (let k = 0; k + 1 < rec.subs.length; k++) if (rec.subs[k][0] === 'ANAM' && rec.subs[k + 1][0] === 'INTV') re.set(zstr(rec.subs[k][1]).toLowerCase(), rec.subs[k + 1][1].readInt32LE(0));
+        reactions.set(id, re);
         const d = sub(rec, 'FADT');
         if (!d || d.length < 236) continue;
         const ranks = [];
@@ -206,20 +243,21 @@ export function loadExtras(files) {
       }
     }
   }
-  return { npcs, factions, infos, journalFile, creatures };
+  return { npcs, factions, infos, journalFile, creatures, reactions, gmst };
 }
 
 // ---------------------------------------------------------------- the simulated character
 // locals: "<npc>:<name>" -> the value a seam wrote (OT3-871: a choice line testing the same local
-// the step's seam set must read the seam's value, not a fresh 0). disp: npc -> the disposition a
-// seam raised it to (raised once, it stays: the next step needs no seam of its own). moved: npc ->
-// { cell, pos } where a played line or a journal-gated script moved it (OT3-871).
+// the step's seam set must read the seam's value, not a fresh 0). disp: npc -> what seams and
+// played lines added to its base disposition (OT3-882: a seam is the runner's ModDisposition by
+// its value, a line's ModDisposition/SetDisposition counts too; raised once, it stays). moved:
+// npc -> { cell, pos } where a played line or a journal-gated script moved it (OT3-871).
 const newState = (db) => ({ journal: new Map(), globals: new Map([...db.globals]), items: new Map(), dead: new Set(), faction: new Map(), expelled: new Set(), locals: new Map(), disp: new Map(), moved: new Map() });
 const cloneState = (s) => ({ journal: new Map(s.journal), globals: new Map(s.globals), items: new Map(s.items), dead: new Set(s.dead), faction: new Map(s.faction), expelled: new Set(s.expelled), locals: new Map(s.locals), disp: new Map(s.disp), moved: new Map(s.moved) });
 
 /** Apply what a result script does to the simulated character (journal, story globals, the
  *  player's items, faction membership). */
-function applyResult(state, text) {
+function applyResult(state, text, npc = null, npcs = null) {
   // OT3-882: `Journal q n` only RAISES the index (the engine's Quest::addEntry keeps the higher
   // one); SetJournalIndex sets it. Gilvas Barelo's "lost prophecies" choice writes Journal 50 then
   // Journal 49: the character is at 50, not 49, so the plan's later step for stage 50 asked the
@@ -236,8 +274,22 @@ function applyResult(state, text) {
     else if ((m = /^(?:"?player"?\s*->\s*)?(additem|removeitem)\s*,?\s*"?([^",]+?)"?\s*,?\s*(\d+)\s*$/i.exec(line)) && /player/i.test(raw)) {
       const id = m[2].toLowerCase(), n = Number(m[3]) * (m[1].toLowerCase() === 'additem' ? 1 : -1);
       state.items.set(id, Math.max(0, (state.items.get(id) ?? 0) + n));
-    } else if ((m = /^pcjoinfaction\s*,?\s*"?([^"]+?)"?\s*$/i.exec(line))) state.faction.set(m[1].toLowerCase(), 1);
+    } else if ((m = /^pcjoinfaction\s*,?\s*"?([^"]+?)"?\s*$/i.exec(line))) state.faction.set(m[1].toLowerCase(), Math.max(1, state.faction.get(m[1].toLowerCase()) ?? 0));
     else if ((m = /^pcclearexpelled/i.exec(line))) state.expelled.clear();
+    else if ((m = /^(?:"?player"?\s*->\s*)?pcraiserank\s*,?\s*(?:"([^"]+)"|([\w' -]+?))?\s*$/i.exec(line))) {
+      // OT3-882: PCRaiseRank (the speaker's faction without an argument) joins at the first rank
+      // when the character is not a member yet, as the engine's OpPCRaiseRank does.
+      const f = (m[1] ?? m[2] ?? npc?.faction ?? '').toLowerCase();
+      if (f) state.faction.set(f, state.faction.has(f) ? state.faction.get(f) + 1 : 1);
+    } else if ((m = /^(?:(?:"([^"]+)"|([\w'-]+))\s*->\s*)?(moddisposition|setdisposition)\s*,?\s*(-?\d+)\s*$/i.exec(line))) {
+      // OT3-882: a line's disposition change sticks to its target (the speaker by default).
+      const who = (m[1] ?? m[2] ?? npc?.id ?? '').toLowerCase();
+      const n = Number(m[4]);
+      if (who && who !== 'player') {
+        const base = (npcs?.get(who) ?? (npc?.id === who ? npc : null))?.disposition ?? 50;
+        state.disp.set(who, m[3].toLowerCase() === 'moddisposition' ? (state.disp.get(who) ?? 0) + n : n - base);
+      }
+    }
   }
 }
 
@@ -288,8 +340,8 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
   const scriptMoves = [];
   for (const text of db.scripts.values()) for (const mv of movesIn(text, cellKey)) if (placedAt.has(mv.npc)) scriptMoves.push(mv);
   /** A result's journal, globals, items and factions, then its moves and the script moves its journal now gates. */
-  const applyLine = (state, text) => {
-    applyResult(state, text);
+  const applyLine = (state, text, npc = null) => {
+    applyResult(state, text, npc, ex.npcs);
     for (const mv of movesIn(text, cellKey)) if (placedAt.has(mv.npc) && !mv.conds.length) state.moved.set(mv.npc, { cell: mv.cell, pos: mv.pos });
     settleMoves(state);
   };
@@ -383,6 +435,13 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
     for (const k of killStages(text, own)) if (!killSet.has(`${k.quest}:${k.index}`)) killSet.set(`${k.quest}:${k.index}`, { actor: k.actor, script: id });
   }
 
+  /** How an NPC feels about the character now (OT3-882): the engine's derived disposition with
+   *  the faction term for the factions this character is in, plus what seams and played lines
+   *  added to the base; clamped to 0..100 as the dialogue filter reads it. */
+  function dispositionOf(npc, state, clamp = true) {
+    const x = estimatedDisposition(npc, pc, { ranks: state.faction, expelled: state.expelled, reactions: ex.reactions, gmst: ex.gmst }) + (state.disp.get(npc.id) ?? 0);
+    return clamp ? Math.max(0, Math.min(100, Math.trunc(x))) : x;
+  }
   // Conditions the simulated character fails, as seams; null when one can never be met.
   function seamsFor(info, state, npc) {
     const seams = [];
@@ -481,7 +540,10 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
       const want = Math.max(1, (extra?.pcRank ?? -1) + 1);
       if ((state.faction.get(info.pcFaction) ?? 0) < want) seams.push({ k: 'faction', id: info.pcFaction, rank: want });
     }
-    if (npc && extra && extra.disposition > Math.max(estimatedDisposition(npc, pc), state.disp.get(npc.id) ?? 0)) seams.push({ k: 'disposition', npc: npc.id, value: extra.disposition });
+    if (npc && extra && extra.disposition > dispositionOf(npc, state)) {
+      // The runner's seam is ModDisposition by `value`: enough to lift even a base below 0.
+      seams.push({ k: 'disposition', npc: npc.id, value: Math.max(extra.disposition, Math.ceil(extra.disposition - dispositionOf(npc, state, false))) });
+    }
     return seams;
   }
   // The opener chains of a choice INFO: [[{ info, n }...]], each ending at `info` (at most 12).
@@ -577,7 +639,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
           const sh = shadows(dial, link.info, npc, sim, link.n);
           if (sh.length) { ok = false; choiceShadow ??= { info: sh[0], n: link.n }; break; }
         }
-        if (li !== chain.length - 1) applyLine(sim, link.info.result);
+        if (li !== chain.length - 1) applyLine(sim, link.info.result, npc);
       }
       if (!ok) continue;
       // A chain that needs THIS quest elsewhere than the path put it is another branch.
@@ -611,7 +673,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
     else if (x.k === 'faction') s.faction.set(x.id, Math.max(s.faction.get(x.id) ?? 0, x.rank));
     else if (x.k === 'expel') s.expelled.add(x.faction);
     else if (x.k === 'local') s.locals.set(`${x.npc}:${x.name}`, x.value);
-    else if (x.k === 'disposition') s.disp.set(x.npc, Math.max(s.disp.get(x.npc) ?? 0, x.value));
+    else if (x.k === 'disposition') s.disp.set(x.npc, (s.disp.get(x.npc) ?? 0) + x.value);
   }
 
   /** The earlier step whose seam, kill or own stage makes a later step's mayAnswerFirst INFO
@@ -681,7 +743,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
         skipped.delete(st.index);
         plan.steps.push(best.step);
         state = best.sim;
-        if (best.result) applyLine(state, best.result);
+        if (best.result) applyLine(state, best.result, ex.npcs.get(best.step.npc));
         state.journal.set(q.id, Math.max(state.journal.get(q.id) ?? 0, st.index));
         settleMoves(state);
         // A line that also wrote a later stage (Journal 50 then 49) has passed the stages up to it.
@@ -763,7 +825,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
       sim.faction.set(info.faction, 1);
       sim.expelled.add(info.faction);
       const seams = [{ k: 'faction', id: info.faction, rank: 1 }, { k: 'expel', faction: info.faction }];
-      for (const link of chain) { const s = seamsFor(link.info, sim, npc) ?? [{ k: 'unsupported', what: `INFO ${link.info.id}` }]; for (const x of s) { seams.push(x); applySeam(sim, x); } applyResult(sim, link.info.result); }
+      for (const link of chain) { const s = seamsFor(link.info, sim, npc) ?? [{ k: 'unsupported', what: `INFO ${link.info.id}` }]; for (const x of s) { seams.push(x); applySeam(sim, x); } applyResult(sim, link.info.result, npc, ex.npcs); }
       const at = placedAt.get(npc.id);
       plans.push({ kind: 'readmit', id: `readmit:${info.faction}`, faction: info.faction, exp: 'any', line: info.faction, class: 'seams',
         steps: [{ act: 'talk', expectReadmit: true, npc: npc.id, cell: at.cell, pos: at.pos, topic: d.id, expectInfo: chain[0].info.id, choices: chain.slice(1).map((l) => ({ n: l.n, expectInfo: l.info.id })), seams }] });
