@@ -94,6 +94,12 @@ export function factionDisposition(npc, fac) {
   return (g.fDispFactionRankMult * rank + g.fDispFactionRankBase) * g.fDispFactionMod * reaction;
 }
 const CMP = ['eq', 'ne', 'gt', 'ge', 'lt', 'le'];
+/** What a fresh, healthy, unwanted character reads for the functions seamsFor judges as "easy". */
+/** Functions about the NPC's own state (Reputation, FactionRankDiff, Detected, Alarmed, Level,
+ *  Attacked, Health, CreatureTarget, FriendHit, Fight, Hello, Alarm, Flee, ShouldAttack): seamsFor
+ *  judges them leniently, so a greeting filtering on one is not predicted to answer. */
+const NPC_STATE_FN = new Set([3, 47, 48, 49, 61, 62, 64, 65, 66, 67, 68, 69, 70, 71]);
+const EASY_FN = { 4: 100, 7: 100, 8: 50, 9: 100, 43: 0, 40: 0, 41: 0, 58: 0, 60: 0, 72: 0, 73: 0, 3: 0, 47: 0, 48: 0, 49: 0, 65: 0, 66: 0, 67: 0, 68: 0, 69: 0, 70: 0, 71: 0, 62: 0, 63: 0, 64: 0 };
 
 /** A dialogue condition (load()'s { type, fn, cmp, name, value }) in plain terms. */
 export function decodeCond(c) {
@@ -252,8 +258,8 @@ export function loadExtras(files) {
 // played lines added to its base disposition (OT3-882: a seam is the runner's ModDisposition by
 // its value, a line's ModDisposition/SetDisposition counts too; raised once, it stays). moved:
 // npc -> { cell, pos } where a played line or a journal-gated script moved it (OT3-871).
-const newState = (db) => ({ journal: new Map(), globals: new Map([...db.globals]), items: new Map(), dead: new Set(), faction: new Map(), expelled: new Set(), locals: new Map(), disp: new Map(), moved: new Map() });
-const cloneState = (s) => ({ journal: new Map(s.journal), globals: new Map(s.globals), items: new Map(s.items), dead: new Set(s.dead), faction: new Map(s.faction), expelled: new Set(s.expelled), locals: new Map(s.locals), disp: new Map(s.disp), moved: new Map(s.moved) });
+const newState = (db) => ({ journal: new Map(), globals: new Map([...db.globals]), items: new Map(), dead: new Set(), faction: new Map(), expelled: new Set(), locals: new Map(), disp: new Map(), moved: new Map(), talked: new Set() });
+const cloneState = (s) => ({ journal: new Map(s.journal), globals: new Map(s.globals), items: new Map(s.items), dead: new Set(s.dead), faction: new Map(s.faction), expelled: new Set(s.expelled), locals: new Map(s.locals), disp: new Map(s.disp), moved: new Map(s.moved), talked: new Set(s.talked) });
 
 /** Apply what a result script does to the simulated character (journal, story globals, the
  *  player's items, faction membership). */
@@ -519,6 +525,10 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
           // (B7_DrathaHort 5 is the same-sex line of Raven Omayn, B7_AryonHort 50 the other-sex one).
           const lhs = c.fn === 38 ? (pc.female ? 1 : 0) : c.fn === 44 ? (npc.female === pc.female ? 1 : 0) : (npc.race === pc.race ? 1 : 0);
           if (!compare(lhs, c.cmp, c.value)) return null;
+        } else if (c.fn === 63 && npc) {
+          // TalkedToPC (OT3-882): the engine reads it once, when the conversation starts, so it is
+          // 0 for every line of the first conversation with this NPC and 1 after.
+          if (!compare(state.talked.has(npc.id) ? 1 : 0, c.cmp, c.value)) return null;
         } else if (c.fn === 38 || c.fn === 44 || c.fn === 45 || c.fn === 63) {
           // TalkedToPc (or a speaker-less sex/race test): what the greeting just did; the run decides.
           seams.push({ k: 'requires', what: `function #${c.fn} ${c.cmp} ${c.value}` });
@@ -530,7 +540,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
         } else if ([0, 1, 3, 4, 5, 7, 8, 9, 38, 40, 41, 42, 43, 44, 45, 47, 48, 49, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73].includes(c.fn)) {
           // State a fresh, healthy, unwanted character of either sex usually meets (health, crime,
           // disease, weather, the speaker's own state): judged at run time, listed for the reader.
-          const easy = { 4: 100, 7: 100, 8: 50, 9: 100, 43: 0, 40: 0, 41: 0, 58: 0, 60: 0, 72: 0, 73: 0, 3: 0, 47: 0, 48: 0, 49: 0, 65: 0, 66: 0, 67: 0, 68: 0, 69: 0, 70: 0, 71: 0, 62: 0, 63: 0, 64: 0 };
+          const easy = EASY_FN;
           if (easy[c.fn] !== undefined && compare(easy[c.fn], c.cmp, c.value)) continue;
           seams.push({ k: 'unsupported', what: `function #${c.fn} ${c.cmp} ${c.value}` });
         } else seams.push({ k: 'unsupported', what: `function #${c.fn} ${c.cmp} ${c.value}` });
@@ -571,13 +581,100 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
       if (x === info) break;
       if (!speakerFits(npc, x, ex.infos.get(x.id))) continue;
       if (x.cell && !(placedAt.get(npc.id)?.cell ?? '').startsWith(x.cell)) continue;
-      if (x.pcFaction && !state.faction.has(x.pcFaction)) continue;
+      if (!pcFits(x, state, npc)) continue;
       const ch = x.conds.map(decodeCond).filter((c) => c.kind === 'func' && c.fn === 50);
       if (choice === null ? ch.length > 0 : ch.length === 0 || !ch.every((c) => compare(choice, c.cmp, c.value))) continue;
       const s = seamsFor(x, state, npc);
       if (s && s.length === 0) out.push(x.id);
     }
     return out;
+  }
+  /** True when the character's factions pass INFO `x`'s PC faction and rank filter (the engine's
+   *  testPlayer: rank index >= the INFO's; no PC faction but a rank: the speaker's faction). */
+  function pcFits(x, state, npc) {
+    const r = ex.infos.get(x.id)?.pcRank ?? -1;
+    if (x.pcFaction) return (state.faction.get(x.pcFaction) ?? 0) >= Math.max(1, r + 1);
+    if (r >= 0) return !!npc?.faction && (state.faction.get(npc.faction) ?? 0) >= r + 1;
+    return true;
+  }
+  const greetingDials = [...db.dials.values()].filter((d) => d.type === 2).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  /** The greeting `npc` answers with for this state (OT3-882): the engine tries "Greeting 0".."9"
+   *  in order and the first line whose filters all hold answers -- before any topic can be asked,
+   *  and its result runs. { info } (certain), { uncertain: true } (a line before it depends on
+   *  something the plan cannot judge: random100, an unknown function), or null (none, or `stopAt`
+   *  reached first). */
+  /** The greeting lines `npc` could say to this character, in the engine's order: speaker, cell
+   *  and PC faction filters passed, no Choice filter (no choice is pending when a talk starts). */
+  function* greetingLines(npc, state) {
+    const here = whereIs(npc.id, state)?.cell ?? placedAt.get(npc.id)?.cell ?? '';
+    for (const d of greetingDials) {
+      for (const x of d.infos.values()) {
+        if (!speakerFits(npc, x, ex.infos.get(x.id))) continue;
+        if (x.cell && !here.startsWith(x.cell)) continue;
+        if (!pcFits(x, state, npc)) continue;
+        if (x.conds.some((c) => { const k = decodeCond(c); return k.kind === 'func' && k.fn === 50; })) continue;
+        yield { x, d };
+      }
+    }
+  }
+  const endsTalk = (res) => choicesOffered(res).length > 0 || /^\s*goodbye\b/im.test(String(res ?? '').replace(/;.*$/gm, ''));
+  /** Seams that make an earlier greeting line answer instead of `blocker` (OT3-882): Tienius
+   *  Delitian says "Excuse me" and Goodbye to everyone until TR_DBHunt is 100, when his plain line
+   *  answers first. The line needing the fewest seams, all journal stages of other quests, items or
+   *  globals, whose own result neither ends the talk nor opens a choice. */
+  function promotion(blocker, npc, state, chain, questId) {
+    let best = null;
+    for (const { x } of greetingLines(npc, state)) {
+      if (x === blocker) break;
+      if (endsTalk(x.result)) continue;
+      const s = seamsFor(x, state, npc);
+      if (!s || !s.length || s.some((m) => !['journal', 'item', 'global'].includes(m.k) || (m.k === 'journal' && m.quest === questId))) continue;
+      const clash = s.some((m) => m.k === 'journal' && chain.some((l) => l.info.conds.map(decodeCond).some((d) => d.kind === 'journal' && d.name === m.quest && !compare(m.value, d.cmp, d.value))));
+      if (!clash && (!best || s.length < best.length)) best = s;
+    }
+    return best;
+  }
+  function greetingFor(npc, state, stopAt = null) {
+    for (const { x, d } of greetingLines(npc, state)) {
+      {
+        if (x === stopAt) return null;
+        const cs = x.conds.map(decodeCond);
+        const s = seamsFor(x, state, npc);
+        if (s === null) continue;
+        const unknown = (m) => m.k === 'requires' || (m.k === 'unsupported' && /^function #(\d+)/.test(m.what) && EASY_FN[Number(/^function #(\d+)/.exec(m.what)[1])] === undefined);
+        if (s.some((m) => !unknown(m))) continue; // a filter that does not hold now: the next line
+        // A filter on the NPC's own state (its rank against ours, whether it detects us, its fight
+        // or hello, its level) or on a random number: the plan cannot say this line answers.
+        if (s.length || cs.some((c) => (c.kind === 'global' && /^random/.test(c.name)) || (c.kind === 'func' && NPC_STATE_FN.has(c.fn)))) return { uncertain: true, info: x };
+        return { info: x, dial: d };
+      }
+    }
+    return null;
+  }
+  const stagesOfQuest = (q) => [...(db.dials.get(q)?.infos.values() ?? [])].filter((i) => !i.isName).map((i) => i.index).sort((a, b) => a - b);
+  /** A journal seam that fails one of INFO `x`'s journal filters (OT3-882): the first stage of
+   *  that quest past where the character is that the filter rejects, for a quest other than
+   *  `questId`, unless a line of `chain` then fails its own test of it. Journals only go up. Else
+   *  a local of the speaker's own script it wants at (or under) a value: Rolf Long-Tooth's
+   *  "rolftime == 0" Goodbye. */
+  function journalNegation(x, chain, state, questId, npc = null) {
+    const own = npc && scriptOf.get(npc.id);
+    for (const c of x.conds.map(decodeCond)) {
+      if (c.kind === 'local' && own && declaresLocal(db.scripts.get(own), c.name) && !recomputedByClock(db.scripts.get(own), c.name)) {
+        const have = state.locals.get(`${npc.id}:${c.name}`) ?? 0;
+        const v = c.cmp === 'eq' ? (c.value === have + 1 ? have + 2 : have + 1) : c.cmp === 'lt' ? Math.max(have, Math.ceil(c.value)) : c.cmp === 'le' ? Math.max(have, Math.floor(c.value) + 1) : null;
+        const clash = v === null || chain.some((l) => l.info.conds.map(decodeCond).some((d) => d.kind === 'local' && d.name === c.name && !compare(v, d.cmp, d.value)));
+        if (!clash && !compare(v, c.cmp, c.value)) return { k: 'local', npc: npc.id, name: c.name, value: v };
+        continue;
+      }
+      if (c.kind !== 'journal' || c.name === questId) continue;
+      const have = state.journal.get(c.name) ?? 0;
+      const v = stagesOfQuest(c.name).find((i) => i > have && !compare(i, c.cmp, c.value));
+      if (v === undefined) continue;
+      const clash = chain.some((l) => l.info.conds.map(decodeCond).some((d) => d.kind === 'journal' && d.name === c.name && !compare(v, d.cmp, d.value)));
+      if (!clash) return { k: 'journal', quest: c.name, value: v };
+    }
+    return null;
   }
   /** An item seam that stops shadow INFO `x` from answering (OT3-871: Caius's "orders" line for a
    *  player without the Progress of Truth, `item bk_progressoftruth == 0`, came before the stage
@@ -614,7 +711,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
     if (base.creature) return { cost: 1000, why: `a creature (${info.actor}) speaks INFO ${info.id}` };
     const chains = choicePaths(dial, info);
     if (!chains.length) return { cost: 1000, why: `no INFO of "${dial.id}" offers the choice INFO ${info.id} answers` };
-    let best = null, branch = false, choiceShadow = null;
+    let best = null, branch = false, choiceShadow = null, greetBlock = null;
     for (const chain of chains) {
       const npc = chainSpeaker(chain, base, nearCell);
       if (!npc) continue;
@@ -635,6 +732,40 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
             if (neg) { seams.push(neg); applySeam(sim, neg); }
           }
           first = shadows(dial, link.info, npc, sim);
+          if (kind === 'topic') {
+            // GREETING FIRST (OT3-882): talking starts with the greeting, whose result runs before
+            // the topic is asked. Dratha's first greeting to a man is "ModDisposition -25", so her
+            // disposition-40 Hortator line needs a seam (b7_drathahort 30); Divayth Fyr's greeting
+            // to a character holding the Dwemer piece opens a choice, so "dwemer piece" cannot be
+            // asked at all and stage 15 is that greeting's choice 1 (a2_3_corpruscure, in-choice).
+            let g = greetingFor(npc, sim);
+            for (let tries = 0; g?.info && !g.uncertain && tries < 4; tries++) {
+              // A greeting that ends the talk or opens a choice is stopped, when it can be, by a seam
+              // that fails one of its filters: a later stage of ANOTHER quest (Felvan Ienith's
+              // "journal MS_Warlords < 50" Goodbye), or an item it wants none of.
+              if (!endsTalk(g.info.result)) break;
+              const neg = journalNegation(g.info, chain, sim, questId, npc) ?? itemNegation(g.info, chain, sim);
+              const more = neg ? [neg] : promotion(g.info, npc, sim, chain, questId);
+              if (!more) break;
+              for (const m of more) { if (!seams.some((o) => JSON.stringify(o) === JSON.stringify(m))) seams.push(m); applySeam(sim, m); }
+              g = greetingFor(npc, sim);
+            }
+            if (g?.info && !g.uncertain && g.info !== link.info) {
+              const res = String(g.info.result ?? '');
+              if (endsTalk(res)) {
+                ok = false; greetBlock ??= { info: g.info.id, what: choicesOffered(res).length ? 'opens a choice' : 'ends the conversation' }; break;
+              }
+              applyLine(sim, res, npc);
+              const again = seamsFor(link.info, sim, npc);
+              if (!again) { ok = false; greetBlock ??= { info: g.info.id, what: 'changes what the line tests' }; break; }
+              for (const x of again) if (x.k === 'disposition') { seams.push(x); applySeam(sim, x); }
+              first = shadows(dial, link.info, npc, sim); // as the topic is asked: after the greeting
+            }
+          } else {
+            // A greeting step: a line of an earlier greeting dialogue may answer first.
+            const g = greetingFor(npc, sim, link.info);
+            if (g?.info && !g.uncertain && !first.includes(g.info.id)) first.unshift(g.info.id);
+          }
         } else {
           const sh = shadows(dial, link.info, npc, sim, link.n);
           if (sh.length) { ok = false; choiceShadow ??= { info: sh[0], n: link.n }; break; }
@@ -651,9 +782,11 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
     }
     if (!best) {
       return { cost: 1000, why: branch ? `another branch (INFO ${info.id})`
-        : choiceShadow ? `INFO ${choiceShadow.info} answers choice ${choiceShadow.n} first (INFO ${info.id})` : `INFO ${info.id}: a condition no value meets` };
+        : choiceShadow ? `INFO ${choiceShadow.info} answers choice ${choiceShadow.n} first (INFO ${info.id})`
+          : greetBlock ? `the greeting INFO ${greetBlock.info} ${greetBlock.what} before "${dial.id}" can be asked (INFO ${info.id})` : `INFO ${info.id}: a condition no value meets` };
     }
     const { chain, seams, sim, npc, first } = best;
+    sim.talked.add(npc.id);
     settleMoves(sim); // a journal seam of another quest can gate a script move too
     const at = whereIs(npc.id, sim);
     const requires = [...new Set(seams.filter((x) => x.k === 'requires').map((x) => x.what))];

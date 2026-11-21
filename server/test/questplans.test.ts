@@ -430,3 +430,53 @@ test('OT3-882: disposition counts the faction term and what played lines did to 
     npc('arnsa', { female: true }), ...hall('arnsa')]).byId.q_low;
   assert.deepEqual(low.steps[1].seams, [{ k: 'disposition', npc: 'arnsa', value: 75 }]); // 45 - 50 = -5: +75 reaches 70
 });
+
+test('OT3-882: the greeting answers before a topic is asked, and its result runs (B7_DrathaHort 30: ModDisposition -25; A2_3_CorprusCure 15: it opens a choice)', () => {
+  // Dratha's first greeting to a man lowers her by 25: 45 - 25 = 20, so of her two Hortator lines
+  // the disposition-0 one answers (the old planner wanted the disposition-40 one: 45 >= 40).
+  const dra = run([...quest('q_dra', [30], 30),
+    dial('greeting 5', 2),
+    info({ id: 'g-first', actor: 'dratha', conds: [['01440', 0], ['01630', 0]], result: 'ModDisposition -25' }), // SameSex == 0, TalkedToPC == 0
+    info({ id: 'g-again', actor: 'dratha', conds: [['01440', 0]], result: 'ModDisposition -10' }),
+    dial('telvanni hortator', 0),
+    info({ id: 'warm', actor: 'dratha', disposition: 40, conds: [['01440', 0]], result: 'Journal q_dra 30\nGoodbye' }),
+    info({ id: 'cold', actor: 'dratha', conds: [['01440', 0]], result: 'Journal q_dra 30\nGoodbye' }),
+    npc('dratha', { female: true }), ...hall('dratha')]).byId.q_dra;
+  assert.equal(dra.steps[0].expectInfo, 'cold');
+  assert.equal(dra.steps[0].mayAnswerFirst, undefined);
+  // Divayth Fyr: holding the piece, his greeting opens a choice, so the topic cannot be asked;
+  // stage 15 is that greeting's choice 1.
+  const fyr = run([...quest('q_piece', [15], 15),
+    dial('greeting 1', 2),
+    info({ id: 'g-gift', actor: 'fyr', conds: [['01500', 1], ['05IX3piece', 1]], result: 'Journal q_piece 15' }),
+    info({ id: 'g-open', actor: 'fyr', conds: [['04JX1q_piece', 10], ['05IX3piece', 1]], result: 'Choice "Gift" 1 "Show" 2' }), // journal != 10, item >= 1
+    info({ id: 'g-plain', actor: 'fyr' }),
+    dial('dwemer piece', 0),
+    info({ id: 't-gift', actor: 'fyr', conds: [['01500', 1]], result: 'Journal q_piece 15' }),
+    info({ id: 't-open', actor: 'fyr', conds: [['05IX0piece', 1]], result: 'Choice "Gift" 1 "Show" 2' }),
+    npc('fyr'), ...hall('fyr')]).byId.q_piece;
+  assert.equal(fyr.steps[0].topic, null);
+  assert.equal(fyr.steps[0].expectInfo, 'g-open');
+  assert.deepEqual(fyr.steps[0].choices, [{ n: 1, expectInfo: 'g-gift' }]);
+  assert.deepEqual(fyr.steps[0].seams, [{ k: 'item', id: 'piece', n: 1 }]);
+});
+
+test('OT3-882: a greeting that ends the talk is stopped by a seam -- another quest\'s later stage fails its filter, or an earlier line is made to answer (MS_Warlords, Tienius Delitian)', () => {
+  const p = run([...quest('q_ask', [10], 10), ...quest('q_war', [10, 50], 50), ...quest('q_hunt', [50, 100], 100),
+    dial('greeting 1', 2),
+    info({ id: 'g-busy', actor: 'felvan', conds: [['04JX4q_war', 50]], result: 'Goodbye' }), // journal q_war < 50
+    info({ id: 'g-known', actor: 'tien', conds: [['04JX3q_hunt', 100]] }), // journal q_hunt >= 100: he talks
+    info({ id: 'g-excuse', actor: 'tien', result: 'Goodbye' }),
+    dial('scared', 0), info({ id: 'f-ask', actor: 'felvan', conds: [['04JX0q_ask', 0]], result: 'Journal q_ask 10' }),
+    npc('felvan'), npc('tien'), ...hall('felvan', 'tien'),
+  ]).byId.q_ask;
+  assert.deepEqual(p.steps[0].seams, [{ k: 'journal', quest: 'q_war', value: 50 }]);
+  const t = run([...quest('q_tien', [1], 1), ...quest('q_hunt', [50, 100], 100),
+    dial('greeting 1', 2),
+    info({ id: 'g-known', actor: 'tien', conds: [['04JX3q_hunt', 100]] }),
+    info({ id: 'g-excuse', actor: 'tien', result: 'Goodbye' }),
+    dial('official matter', 0), info({ id: 'm', actor: 'tien', result: 'Journal q_tien 1' }),
+    npc('tien'), ...hall('tien')]).byId.q_tien;
+  assert.deepEqual(stagesOf(t), [['talk', 1]]);
+  assert.deepEqual(t.steps[0].seams, [{ k: 'journal', quest: 'q_hunt', value: 100 }]);
+});
