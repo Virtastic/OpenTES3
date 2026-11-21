@@ -93,7 +93,41 @@ function retry.remove(obj)
     return false
 end
 
+-- OT3-878: A LOOKUP THAT MEETS A BODY MID-TELEPORT. While a non-player teleport is in flight the
+-- object's count is 0, and cell:getAll() leaves out every ref at count 0 (cellbindings.cpp:
+-- ptr.mRef->isDeleted()), so a search run in that frame does not see the object at all. A
+-- puppet's snap onto its authoritative pose lands that way right after a cell load (s728 at
+-- 8f7a1778: the mwscript: hook ran on Arrille 0.4 s after the tradehouse loaded and saw []).
+-- `fn(last)` runs now and then once a frame until it returns true; its last call (last = true)
+-- is the one past `seconds` and may say what it did not find. Returns whether it was done now.
+local agains = {} -- { fn, seconds, until_ }
+local AGAIN_MAX = 64 -- queued lookups at once: a flood of misses must not grow without bound
+function retry.again(fn, seconds)
+    local ok, done = pcall(fn, false)
+    if ok and done then return true end
+    if not ok then print('[mp] retry.again: ' .. tostring(done)) end
+    if #agains >= AGAIN_MAX then pcall(fn, true); return false end
+    agains[#agains + 1] = { fn = fn, seconds = tonumber(seconds) or 3 }
+    return false
+end
+
+function retry.pendingAgain() return #agains end
+
 function retry.tick(now)
+    if #agains > 0 then
+        local keep = {}
+        local run = agains
+        agains = {}
+        for _, a in ipairs(run) do
+            a.until_ = a.until_ or now + a.seconds
+            local last = now >= a.until_
+            local ok, done = pcall(a.fn, last)
+            if not ok then print('[mp] retry.again: ' .. tostring(done)) end
+            if not (ok and done) and not last then keep[#keep + 1] = a end
+        end
+        for _, a in ipairs(agains) do keep[#keep + 1] = a end -- queued by a callback this tick
+        agains = keep
+    end
     local landed = {}
     for id, t in pairs(teleports) do
         t.until_ = t.until_ or now + TELEPORT_SECONDS

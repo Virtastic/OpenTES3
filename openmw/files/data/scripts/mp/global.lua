@@ -921,7 +921,7 @@ end
 -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
 -- OT3-278: the nearest content ref of `recordId` around the player (the 3x3 outdoors, the room
 -- indoors) for which ok(obj) holds. Used by the setenabled: / activate: harness hooks.
-local function nearestContentRef(recordId, ok)
+local function nearestContentRef(recordId, ok, quiet)
     local player = playerScript()
     local best, bestD = nil, math.huge
     -- What the scan met of this record, said on a miss: s206 #3 had A's probe show the NPC
@@ -964,7 +964,7 @@ local function nearestContentRef(recordId, ok)
             if not okO then why = 'object threw: ' .. tostring(err) end
         end
     end
-    if not best then
+    if not best and not quiet then
         print(string.format('[mp] nearestContentRef %s: none of %d cells; saw [%s]%s', rec, #cells,
             table.concat(seen, '; '), why and (' ' .. why) or ''))
     end
@@ -3159,12 +3159,20 @@ local eventHandlers = {
     -- OT3-278: activate:<recordId> -- the hand's Activate on the nearest enabled content object of
     -- that record, through the engine's own activation (activateBy): a world-class OnActivate
     -- script then takes the ScriptActivate route exactly as a click does (s211).
+    -- OT3-878: a ref mid-teleport (count 0) is invisible to the search for that frame: looked for
+    -- again each frame for HOOK_REF_WAIT seconds before the miss is said (retry.again).
     mpTestActivate = function(data)
-        local player = playerScript()
-        local best = nearestContentRef(data.id, function(obj) return obj.enabled end)
-        if not (best and player) then print('[mp] mpTestActivate: no ref of ' .. tostring(data.id)); return end
-        print(string.format('[mp] mpTestActivate: %s id=%s', tostring(best.recordId), tostring(best.id)))
-        best:activateBy(player)
+        retry.again(function(last)
+            local player = playerScript()
+            local best = nearestContentRef(data.id, function(obj) return obj.enabled end, not last)
+            if not (best and player) then
+                if last then print('[mp] mpTestActivate: no ref of ' .. tostring(data.id)) end
+                return false
+            end
+            print(string.format('[mp] mpTestActivate: %s id=%s', tostring(best.recordId), tostring(best.id)))
+            best:activateBy(player)
+            return true
+        end, 3)
     end,
     -- OT3-307: objpose:<recordId> -- the pose of the nearest content ref of that record on THIS
     -- engine, published as objPose = "<recordId>|<rotX>|<rotY>|<rotZ>|<x>|<y>|<z>" (radians, the
@@ -3185,11 +3193,20 @@ local eventHandlers = {
     -- server captures as this player's fact like any of their quest effects (s209).
     mpTestRunScript = function(data)
         if not mp.testRunResult then print('[mp] mpTestRunScript: engine built without OMW_TEST_HOOKS'); return end
-        local best = nearestContentRef(data.id, function(obj) return obj.enabled end)
-        if not best then print('[mp] mpTestRunScript: no ref of ' .. tostring(data.id)); return end
-        print(string.format('[mp] mpTestRunScript: %s id=%s line=%s', tostring(best.recordId), tostring(best.id), tostring(data.line)))
-        local ok, err = pcall(mp.testRunResult, best, tostring(data.line))
-        if not ok then print('[mp] mpTestRunScript failed: ' .. tostring(err)) end
+        -- OT3-878 (s728 at 8f7a1778): run 0.4 s after the tradehouse loaded, the search met
+        -- Arrille in the frame his puppet snap was in flight (count 0: left out of getAll) and
+        -- saw []; the line was lost and the scenario waited 60 s for a move never made.
+        retry.again(function(last)
+            local best = nearestContentRef(data.id, function(obj) return obj.enabled end, not last)
+            if not best then
+                if last then print('[mp] mpTestRunScript: no ref of ' .. tostring(data.id)) end
+                return false
+            end
+            print(string.format('[mp] mpTestRunScript: %s id=%s line=%s', tostring(best.recordId), tostring(best.id), tostring(data.line)))
+            local ok, err = pcall(mp.testRunResult, best, tostring(data.line))
+            if not ok then print('[mp] mpTestRunScript failed: ' .. tostring(err)) end
+            return true
+        end, 3)
     end,
     -- OT3-614: gscript:<id>[:<nonce>] -- a GLOBAL script's state as the engine holds it, read in this
     -- handler (no MWScript compile, no dialogue result, no delayed action): mirror globalScript =

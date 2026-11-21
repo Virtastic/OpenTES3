@@ -7577,6 +7577,63 @@ do
 end
 
 
+print('OT3-878 retry.again: a hook lookup that met its ref mid-teleport (count 0, left out of getAll) looks again')
+do
+  package.loaded['scripts.mp.retry'] = nil
+  local retry = require('scripts.mp.retry')
+  -- s728 at 8f7a1778: Arrille's puppet snap was in flight for the first frames after the cell
+  -- load; the ref is back the frame after.
+  local visibleFrom, frame, calls, lasts, ran = 2, 0, 0, {}, 0
+  local function lookup(last)
+    calls = calls + 1; lasts[#lasts + 1] = last
+    if frame < visibleFrom then return false end
+    ran = ran + 1
+    return true
+  end
+  check('a miss now reports false and queues the lookup', retry.again(lookup, 3) == false and retry.pendingAgain() == 1 and lasts[1] == false)
+  frame = 1; retry.tick(10)
+  check('still missing on the next frame: kept, not the last try', retry.pendingAgain() == 1 and lasts[2] == false and ran == 0)
+  frame = 2; retry.tick(10.02)
+  check('the ref back: the action runs once and the lookup is done', ran == 1 and retry.pendingAgain() == 0 and lasts[3] == false)
+  retry.tick(10.04)
+  check('a done lookup is not run again', calls == 3 and ran == 1)
+
+  local hits = 0
+  check('a hit now runs once and queues nothing', retry.again(function() hits = hits + 1; return true end, 3) == true and hits == 1 and retry.pendingAgain() == 0)
+
+  local tries, lastSeen = 0, nil
+  retry.again(function(last) tries = tries + 1; lastSeen = last; return false end, 3)
+  retry.tick(50); retry.tick(51); retry.tick(52.9)
+  check('a ref that never comes back is tried until the deadline', retry.pendingAgain() == 1 and lastSeen == false)
+  retry.tick(53)
+  check('the try past the deadline is the last (last = true, so it may say the miss) and drops it', lastSeen == true and retry.pendingAgain() == 0 and tries == 5)
+
+  local threw = 0
+  local rawPrint = print
+  print = function() end
+  retry.again(function() threw = threw + 1; error('stale object') end, 1)
+  retry.tick(60); retry.tick(61)
+  print = rawPrint
+  check('a lookup that throws is retried to its deadline and then dropped, never kills the tick', threw == 3 and retry.pendingAgain() == 0)
+
+  local inner = 0
+  retry.again(function(last)
+    if not last then retry.again(function() inner = inner + 1; return true end, 1) end
+    return true
+  end, 1)
+  check('a lookup queued from inside another runs (no table walk loses it)', inner == 1)
+
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local runS = gl:match('mpTestRunScript = function%(data%)(.-)\n    end,')
+  local actS = gl:match('mpTestActivate = function%(data%)(.-)\n    end,')
+  check('mpTestRunScript looks again through retry.again and says the miss only on its last try',
+    runS and runS:find('retry.again(function(last)', 1, true) and runS:find("if last then print('[mp] mpTestRunScript: no ref of '", 1, true) and runS:find('not last)', 1, true))
+  check('mpTestActivate looks again through retry.again',
+    actS and actS:find('retry.again(function(last)', 1, true) and actS:find('not last)', 1, true))
+  check('nearestContentRef takes a quiet flag for the tries before the last',
+    gl:find('local function nearestContentRef(recordId, ok, quiet)', 1, true) and gl:find('if not best and not quiet then', 1, true))
+end
+
 print('1.7.1 actor and object moves go through retry.teleport: a refusal mid-teleport lands next frame')
 do
   local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
