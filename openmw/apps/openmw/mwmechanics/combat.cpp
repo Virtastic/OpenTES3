@@ -787,6 +787,12 @@ namespace MWMechanics
                 reject(target, "phase", 0.f);
                 continue;
             }
+            // OT3-875: nor is a body in another held interior standing at the same coordinates.
+            if (!MWMP::roomsMeet(actor, target))
+            {
+                reject(target, "room", 0.f);
+                continue;
+            }
 
             const float dist = getDistanceToBounds(actor, target);
             if (dist >= minDist || !isInMeleeReach(actor, target, reach))

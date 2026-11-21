@@ -49,6 +49,10 @@ namespace MWMechanics
         if (target.getClass().getCreatureStats(target).isDead())
             return true;
 
+        // OT3-875: a target in another held interior is gone for this chase (sim peer).
+        if (!MWMP::roomsMeet(actor, target))
+            return true;
+
         // AN AVATAR'S BOUNTY LIVES IN THE MP REGISTRY, not on its NpcStats (which is 0 for
         // every NPC). Reading NpcStats here ended the pursuit on its first frame, and
         // updateCrimePursuit stacked it again on the next -- the guard stood there restarting

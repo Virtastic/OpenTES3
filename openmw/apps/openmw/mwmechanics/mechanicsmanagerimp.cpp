@@ -1237,6 +1237,8 @@ namespace MWMechanics
         float radius = esmStore.get<ESM::GameSetting>().find("fAlarmRadius")->mValue.getFloat();
 
         mActors.getObjectsInRange(from, radius, neighbors);
+        // OT3-875: witnesses stand in the criminal's room; another held interior heard nothing.
+        std::erase_if(neighbors, [&](const MWWorld::Ptr& n) { return !MWMP::roomsMeet(player, n); });
 
         // victim should be considered even beyond alarm radius
         if (!victim.isEmpty() && (from - victim.getRefData().getPosition().asVec3()).length2() > radius * radius)
@@ -1419,6 +1421,8 @@ namespace MWMechanics
         float radius = esmStore.get<ESM::GameSetting>().find("fAlarmRadius")->mValue.getFloat();
 
         mActors.getObjectsInRange(from, radius, neighbors);
+        // OT3-875: witnesses stand in the criminal's room; another held interior heard nothing.
+        std::erase_if(neighbors, [&](const MWWorld::Ptr& n) { return !MWMP::roomsMeet(player, n); });
 
         // victim should be considered even beyond alarm radius
         if (!victim.isEmpty() && (from - victim.getRefData().getPosition().asVec3()).length2() > radius * radius)
@@ -1852,6 +1856,10 @@ namespace MWMechanics
     bool MechanicsManager::awarenessCheck(const MWWorld::Ptr& ptr, const MWWorld::Ptr& observer, bool useCache)
     {
         if (observer.getClass().getCreatureStats(observer).isDead() || !observer.getRefData().isEnabled())
+            return false;
+        // OT3-875: an observer in another held interior neither sees nor hears `ptr`, however near
+        // its coordinates (sim peer; mwmp/puppets.hpp roomsMeet).
+        if (!MWMP::roomsMeet(ptr, observer))
             return false;
 
         const MWWorld::Store<ESM::GameSetting>& store

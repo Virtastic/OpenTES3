@@ -4,10 +4,17 @@
 
 #include "components/misc/convert.hpp"
 
+#include "phasefilter.hpp"
 #include "ptrholder.hpp"
 
 namespace MWPhysics
 {
+    bool ContactTestResultCallback::needsCollision(btBroadphaseProxy* proxy) const
+    {
+        return btCollisionWorld::ContactResultCallback::needsCollision(proxy)
+            && sameRoom(mTestedAgainst, static_cast<const btCollisionObject*>(proxy->m_clientObject));
+    }
+
     btScalar ContactTestResultCallback::addSingleResult(btManifoldPoint& cp, const btCollisionObjectWrapper* col0Wrap,
         int /*partId0*/, int /*index0*/, const btCollisionObjectWrapper* col1Wrap, int /*partId1*/, int /*index1*/)
     {

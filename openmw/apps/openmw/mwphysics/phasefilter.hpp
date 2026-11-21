@@ -3,6 +3,7 @@
 
 #include <BulletCollision/BroadphaseCollision/btBroadphaseProxy.h>
 #include <BulletCollision/CollisionDispatch/btCollisionObject.h>
+#include <BulletCollision/CollisionDispatch/btCollisionWorld.h>
 
 #include "ptrholder.hpp"
 
@@ -39,6 +40,28 @@ namespace MWPhysics
     {
         return roomOf(me) == roomOf(other);
     }
+
+    // OT3-874: a ray that only meets the geometry of `me`'s own room (traceDown's ground ray).
+    // OT3-875: and the line of sight between two actors (mtphysics.cpp hasLineOfSight), so a wall
+    // of another held room neither hides an NPC's foe in its own room nor lets it see through.
+    class RoomRayResultCallback : public btCollisionWorld::ClosestRayResultCallback
+    {
+    public:
+        RoomRayResultCallback(const btCollisionObject* me, const btVector3& from, const btVector3& to)
+            : btCollisionWorld::ClosestRayResultCallback(from, to)
+            , mMe(me)
+        {
+        }
+
+        bool needsCollision(btBroadphaseProxy* proxy) const override
+        {
+            return btCollisionWorld::ClosestRayResultCallback::needsCollision(proxy)
+                && sameRoom(mMe, static_cast<const btCollisionObject*>(proxy->m_clientObject));
+        }
+
+    private:
+        const btCollisionObject* mMe;
+    };
 
     inline bool phasesCollide(const btCollisionObject* me, const btCollisionObject* other)
     {

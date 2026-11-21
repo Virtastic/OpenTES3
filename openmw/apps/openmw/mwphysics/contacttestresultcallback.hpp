@@ -20,6 +20,10 @@ namespace MWPhysics
         {
         }
 
+        /// OT3-875: only bodies of the tested object's own room (phasefilter.hpp sameRoom): a door
+        /// swinging in one held interior is not blocked by, and does not push, an actor in another.
+        bool needsCollision(btBroadphaseProxy* proxy) const override;
+
         btScalar addSingleResult(btManifoldPoint& cp, const btCollisionObjectWrapper* col0Wrap, int partId0, int index0,
             const btCollisionObjectWrapper* col1Wrap, int partId1, int index1) override;
 

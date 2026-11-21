@@ -997,6 +997,26 @@ namespace MWMP
 
     namespace
     {
+        // OT3-875: the interior a ptr stands in, nullptr for the exterior's one room (and a ptr in
+        // no cell), as physicssystem.cpp roomOfCell gives the exterior room 0.
+        const MWWorld::CellStore* roomCellOf(const MWWorld::Ptr& ptr)
+        {
+            if (ptr.isEmpty() || !ptr.isInCell())
+                return nullptr;
+            const MWWorld::CellStore* cell = ptr.getCell();
+            return cell->isExterior() ? nullptr : cell;
+        }
+    }
+
+    bool roomsMeet(const MWWorld::Ptr& a, const MWWorld::Ptr& b)
+    {
+        if (!isSimPeer())
+            return true;
+        return roomCellOf(a) == roomCellOf(b);
+    }
+
+    namespace
+    {
         int sHookSleep = 0; // OT3-714: 0 off, 1 sleeping, 2 woken by WakeUpPC
     }
 

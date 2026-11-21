@@ -35,6 +35,7 @@
 #include "contacttestwrapper.h"
 #include "movementsolver.hpp"
 #include "object.hpp"
+#include "phasefilter.hpp"
 #include "physicssystem.hpp"
 #include "projectile.hpp"
 
@@ -776,12 +777,18 @@ namespace MWPhysics
 
     bool PhysicsTaskScheduler::hasLineOfSight(const Actor* actor1, const Actor* actor2)
     {
+        // OT3-875: two held interiors on the sim peer share coordinates, so an actor in one room
+        // never sees one in another (phasefilter.hpp sameRoom; room 0 everywhere off the peer).
+        if (!sameRoom(actor1->getCollisionObject(), actor2->getCollisionObject()))
+            return false;
+
         btVector3 pos1 = Misc::Convert::toBullet(
             actor1->getCollisionObjectPosition() + osg::Vec3f(0, 0, actor1->getHalfExtents().z() * 0.9f)); // eye level
         btVector3 pos2 = Misc::Convert::toBullet(
             actor2->getCollisionObjectPosition() + osg::Vec3f(0, 0, actor2->getHalfExtents().z() * 0.9f));
 
-        btCollisionWorld::ClosestRayResultCallback resultCallback(pos1, pos2);
+        // OT3-875: and the ray meets only that room's walls, floors and doors.
+        RoomRayResultCallback resultCallback(actor1->getCollisionObject(), pos1, pos2);
         resultCallback.m_collisionFilterGroup = CollisionType_AnyPhysical;
         resultCallback.m_collisionFilterMask = CollisionType_World | CollisionType_HeightMap | CollisionType_Door;
 

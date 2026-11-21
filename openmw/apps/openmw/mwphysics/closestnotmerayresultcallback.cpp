@@ -5,9 +5,16 @@
 #include <BulletCollision/CollisionDispatch/btCollisionObject.h>
 
 #include "collisiontype.hpp"
+#include "phasefilter.hpp"
 
 namespace MWPhysics
 {
+    bool ClosestNotMeRayResultCallback::needsCollision(btBroadphaseProxy* proxy) const
+    {
+        return btCollisionWorld::ClosestRayResultCallback::needsCollision(proxy)
+            && (mRoomOf == nullptr || sameRoom(mRoomOf, static_cast<const btCollisionObject*>(proxy->m_clientObject)));
+    }
+
     btScalar ClosestNotMeRayResultCallback::addSingleResult(
         btCollisionWorld::LocalRayResult& rayResult, bool normalInWorldSpace)
     {

@@ -62,7 +62,8 @@ test('two physics bodies meet only in the same room, before any phase rule', { s
   const td = block(ms, 'osg::Vec3f MovementSolver::traceDown(');
   assert.match(td, /RoomRayResultCallback resultCallback1\(actor->getCollisionObject\(\), from, to\)/, 'traceDown\'s ground ray stays in the actor\'s room');
   assert.ok(!/btCollisionWorld::ClosestRayResultCallback resultCallback1/.test(td), 'no unfiltered ground ray left');
-  assert.match(block(ms, 'class RoomRayResultCallback'), /sameRoom\(mMe, static_cast<const btCollisionObject\*>\(proxy->m_clientObject\)\)/);
+  // OT3-875 moved the room ray to phasefilter.hpp, shared with the line of sight.
+  assert.match(block(f, 'class RoomRayResultCallback'), /sameRoom\(mMe, static_cast<const btCollisionObject\*>\(proxy->m_clientObject\)\)/);
 });
 
 test('the room is cached on the body: its cell at add time, its new cell on a cross-cell move, 0 off the peer', { skip: skipEngine }, () => {
@@ -136,4 +137,57 @@ test('Morrowind.esm: each NPC the pair matrix lost stands inside the room the ot
     assert.ok(inside, `${c.npc} at ${at.pos.map(Math.round)} in ${c.home} lies inside ${c.other}'s refs ` +
       `(${box.min.map(Math.round)} .. ${box.max.map(Math.round)}): the two rooms overlap in one collision world`);
   }
+});
+
+// ---- OT3-875: the room rule reaches the mechanics: AI target picking, sight and hearing, the
+// rays an AI casts for itself, and the door push test. Without it an NPC in one held interior
+// saw, heard, targeted and chased an actor standing in another held interior at the same
+// coordinates (the peer holds them all in one world), and a door swinging in one room was
+// blocked by, and pushed, an actor in another.
+const APP = fileURLToPath(new URL('../../openmw/apps/openmw', import.meta.url));
+const app = (rel: string): string => readFileSync(join(APP, rel), 'utf8');
+
+test('OT3-875: roomsMeet compares the two interiors (exterior = one room), always true off the peer', { skip: skipEngine }, () => {
+  assert.match(app('mwmp/puppets.hpp'), /bool roomsMeet\(const MWWorld::Ptr& a, const MWWorld::Ptr& b\);/);
+  const c = app('mwmp/puppets.cpp');
+  const rm = block(c, 'bool roomsMeet(const MWWorld::Ptr& a, const MWWorld::Ptr& b)');
+  assert.match(rm, /if \(!isSimPeer\(\)\)\s*return true;/, 'inert on clients and single player');
+  assert.match(rm, /roomCellOf\(a\) == roomCellOf\(b\)/);
+  const rc = block(c, 'const MWWorld::CellStore* roomCellOf(const MWWorld::Ptr& ptr)');
+  assert.match(rc, /cell->isExterior\(\) \? nullptr : cell/, 'every exterior cell is the one room 0, as physicssystem.cpp roomOfCell');
+});
+
+test('OT3-875: AI target picking, detection, hearing and crime witnesses stay in the actor\'s room', { skip: skipEngine }, () => {
+  const actors = app('mwmechanics/actors.cpp');
+  assert.ok((actors.match(/MWMP::roomsMeet\(/g) ?? []).length >= 4, 'actors.cpp: ally combat, guard pursuit, engageCombat, getEnemiesNearby');
+  assert.match(actors, /if \(!MWMP::roomsMeet\(actor\.getPtr\(\), other\)\)\s*continue;\s*engageCombat\(/, 'no engageCombat across rooms');
+  const mm = app('mwmechanics/mechanicsmanagerimp.cpp');
+  const aw = block(mm, 'bool MechanicsManager::awarenessCheck(');
+  assert.match(aw, /if \(!MWMP::roomsMeet\(ptr, observer\)\)\s*return false;/, 'sight and hearing (sneak) never cross rooms');
+  assert.equal((mm.match(/std::erase_if\(neighbors, \[&\]\(const MWWorld::Ptr& n\) \{ return !MWMP::roomsMeet\(player, n\); \}\);/g) ?? []).length, 2,
+    'commitCrime and reportCrime: witnesses only in the criminal\'s room');
+  assert.match(block(app('mwmechanics/aicombat.cpp'), 'bool AiCombat::execute('), /if \(!MWMP::roomsMeet\(actor, target\)\)\s*return true;/, 'a combat target in another room ends the fight');
+  assert.match(block(app('mwmechanics/aipursue.cpp'), 'bool AiPursue::execute('), /if \(!MWMP::roomsMeet\(actor, target\)\)\s*return true;/, 'and the pursuit');
+  assert.match(app('mwmechanics/combat.cpp'), /if \(!MWMP::roomsMeet\(actor, target\)\)\s*\{\s*reject\(target, "room", 0\.f\);/, 'a melee swing hits nobody in another room');
+  assert.match(app('mwmechanics/spellcasting.cpp'), /!MWMP::roomsMeet\(mCaster, affected\)/, 'area spells');
+});
+
+test('OT3-875: line of sight, the AI\'s rays and the door push test meet only the caster\'s room', { skip: skipEngine }, () => {
+  const los = block(src('mtphysics.cpp'), 'bool PhysicsTaskScheduler::hasLineOfSight(');
+  assert.match(los, /if \(!sameRoom\(actor1->getCollisionObject\(\), actor2->getCollisionObject\(\)\)\)\s*return false;/);
+  assert.match(los, /RoomRayResultCallback resultCallback\(actor1->getCollisionObject\(\), pos1, pos2\);/);
+  assert.ok(!/btCollisionWorld::ClosestRayResultCallback resultCallback/.test(los), 'no unfiltered sight ray left');
+  // PhysicsSystem::castRay keeps a ray in the room of the first body it ignores (the caster).
+  const cr = block(src('physicssystem.cpp'), 'RayCastingResult PhysicsSystem::castRay(');
+  assert.match(cr, /roomOf = ignoreList\.empty\(\) \? nullptr : ignoreList\.front\(\);/);
+  assert.match(cr, /ClosestNotMeRayResultCallback resultCallback\(ignoreList, targetCollisionObjects, btFrom, btTo, roomOf\);/);
+  assert.match(block(src('closestnotmerayresultcallback.cpp'), 'bool ClosestNotMeRayResultCallback::needsCollision('),
+    /mRoomOf == nullptr \|\| sameRoom\(mRoomOf, /);
+  // The AI rays that passed no caster now pass the actor, so the filter applies.
+  assert.match(app('mwmechanics/aipackage.cpp'), /castRay\(startPoint, endPoint, \{ actor \}, \{\},/, 'shortcutPath');
+  assert.match(app('mwmechanics/pathfinding.cpp'), /castRay\(from, to, \{ actor \}, \{\}, mask\)/, 'the pathgrid shortcut');
+  assert.equal((app('mwmechanics/aicombat.cpp').match(/castRay\(source, destination, \{ actor \}, \{\}, mask\)/g) ?? []).length, 2, 'the fallback-step obstacle and cliff rays');
+  // Door push: World::processDoor asks getCollisionsPoints, whose contact test is room-filtered.
+  assert.match(block(src('contacttestresultcallback.cpp'), 'bool ContactTestResultCallback::needsCollision('),
+    /sameRoom\(mTestedAgainst, /);
 });

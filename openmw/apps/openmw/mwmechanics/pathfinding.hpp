@@ -160,8 +160,9 @@ namespace MWMechanics
         std::deque<osg::Vec3f> mPath;
         const MWWorld::CellStore* mCell = nullptr;
 
-        void buildPathByPathgridImpl(const osg::Vec3f& startPoint, const osg::Vec3f& endPoint,
-            const PathgridGraph& pathgridGraph, std::back_insert_iterator<std::deque<osg::Vec3f>> out);
+        void buildPathByPathgridImpl(const MWWorld::ConstPtr& actor, const osg::Vec3f& startPoint,
+            const osg::Vec3f& endPoint, const PathgridGraph& pathgridGraph,
+            std::back_insert_iterator<std::deque<osg::Vec3f>> out);
 
         [[nodiscard]] DetourNavigator::Status buildPathByNavigatorImpl(const MWWorld::ConstPtr& actor,
             const osg::Vec3f& startPoint, const osg::Vec3f& endPoint, const DetourNavigator::AgentBounds& agentBounds,

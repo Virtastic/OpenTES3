@@ -18,6 +18,7 @@
 #include "../mwbase/mechanicsmanager.hpp"
 #include "../mwbase/world.hpp"
 #include "../mwmp/phases.hpp"
+#include "../mwmp/puppets.hpp"
 
 #include "actorutil.hpp"
 #include "aicombataction.hpp"
@@ -129,6 +130,10 @@ namespace MWMechanics
         // OT3-208: a target that is (now) in another phase is gone for this actor -- a stage
         // moved the player on, or the fight was picked up by retaliation across phases.
         if (!MWMP::phasesMeet(actor.getCellRef().getRefNum(), target.getCellRef().getRefNum()))
+            return true;
+        // OT3-875: so is a target in another held interior (it left through a door): on the sim
+        // peer the rooms share coordinates, and the actor would chase a spot in its own room.
+        if (!MWMP::roomsMeet(actor, target))
             return true;
 
         // No actions for totally static creatures
@@ -613,7 +618,8 @@ namespace MWMechanics
             osg::Vec3f destination = source + fallbackDirection * (halfExtents.y() + 16);
 
             const auto* rayCasting = MWBase::Environment::get().getWorld()->getRayCasting();
-            bool isObstacleDetected = rayCasting->castRay(source, destination, mask).mHit;
+            // OT3-875: rays cast for the actor stay in its room (PhysicsSystem::castRay).
+            bool isObstacleDetected = rayCasting->castRay(source, destination, { actor }, {}, mask).mHit;
             if (isObstacleDetected)
                 return;
 
@@ -622,7 +628,7 @@ namespace MWMechanics
             // If we did not hit anything, there is a cliff behind actor.
             source = pos + osg::Vec3f(0, 0, 0.75f * halfExtents.z()) + fallbackDirection * (halfExtents.y() + 96);
             destination = source - osg::Vec3f(0, 0, 0.75f * halfExtents.z() + 96);
-            bool isCliffDetected = !rayCasting->castRay(source, destination, mask).mHit;
+            bool isCliffDetected = !rayCasting->castRay(source, destination, { actor }, {}, mask).mHit;
             if (isCliffDetected)
                 return;
 

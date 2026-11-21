@@ -797,9 +797,9 @@ namespace MWMechanics
                     if (ally2 != actor2 && ally2.getClass().getCreatureStats(ally2).getAiSequence().isInCombat(actor1))
                     {
                         mechanicsManager->startCombat(actor1, actor2, &allies2);
-                        // Also have actor1's allies start combat
+                        // Also have actor1's allies start combat (OT3-875: those in actor2's room)
                         for (const MWWorld::Ptr& ally1 : allies1)
-                            if (ally1 != player)
+                            if (ally1 != player && MWMP::roomsMeet(ally1, actor2))
                                 mechanicsManager->startCombat(ally1, actor2, &allies2);
                         return;
                     }
@@ -1376,6 +1376,9 @@ namespace MWMechanics
                         continue;
                     // OT3-208: a guard in another phase does not see this player.
                     if (!MWMP::phasesMeet(ptr.getCellRef().getRefNum(), ref))
+                        continue;
+                    // OT3-875: nor one in another held interior (mwmp/puppets.hpp roomsMeet).
+                    if (!MWMP::roomsMeet(ptr, body))
                         continue;
                     // A werewolf avatar is not pursued for its bounty (as the player is not, above).
                     if (body.getClass().isNpc() && body.getClass().getNpcStats(body).isWerewolf())
@@ -2135,6 +2138,10 @@ namespace MWMechanics
                                 // own phase (mwmp/phases.hpp); untagged actors see everyone.
                                 if (!MWMP::phasesMeet(
                                         actor.getPtr().getCellRef().getRefNum(), other.getCellRef().getRefNum()))
+                                    continue;
+                                // OT3-875: nor actors in another held interior, which share its
+                                // coordinates on the sim peer (mwmp/puppets.hpp roomsMeet).
+                                if (!MWMP::roomsMeet(actor.getPtr(), other))
                                     continue;
                                 engageCombat(actor.getPtr(), other, cachedAllies,
                                     other == player || MWMP::isAvatar(other.getCellRef().getRefNum()));
@@ -2960,6 +2967,9 @@ namespace MWMechanics
         {
             const CreatureStats& stats = neighbor.getClass().getCreatureStats(neighbor);
             if (stats.isDead() || neighbor == actor || neighbor.getClass().isPureWaterCreature(neighbor))
+                continue;
+            // OT3-875: an actor in another held interior is not nearby, whatever its coordinates.
+            if (!MWMP::roomsMeet(actor, neighbor))
                 continue;
 
             const bool isFollower = followers.find(neighbor) != followers.end();

@@ -1403,8 +1403,9 @@ namespace MWWorld
             // check if spawn point is safe, fall back to another direction if not
             spawnPoint.z() += 30; // move up a little to account for slopes, will snap down later
 
+            // OT3-875: tested in the reference object's room (PhysicsSystem::castRay).
             if (!mPhysics
-                     ->castRay(spawnPoint, osg::Vec3f(pos.x(), pos.y(), pos.z() + 20),
+                     ->castRay(spawnPoint, osg::Vec3f(pos.x(), pos.y(), pos.z() + 20), { referenceObject }, {},
                          MWPhysics::CollisionType_World | MWPhysics::CollisionType_Door)
                      .mHit)
             {

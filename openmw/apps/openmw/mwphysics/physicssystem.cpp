@@ -249,7 +249,11 @@ namespace MWPhysics
             }
         }
 
-        ClosestNotMeRayResultCallback resultCallback(ignoreList, targetCollisionObjects, btFrom, btTo);
+        // OT3-875: a ray cast for a body (the first one it ignores: the caster, the AI actor) stays
+        // in that body's room -- on the sim peer another held interior's walls neither block an
+        // AI's path or sight nor take its projectile. Room 0 everywhere off the peer: inert.
+        const btCollisionObject* roomOf = ignoreList.empty() ? nullptr : ignoreList.front();
+        ClosestNotMeRayResultCallback resultCallback(ignoreList, targetCollisionObjects, btFrom, btTo, roomOf);
         resultCallback.m_collisionFilterGroup = group;
         resultCallback.m_collisionFilterMask = mask;
 

@@ -19,6 +19,7 @@
 #include "../mwworld/esmstore.hpp"
 
 #include "../mwmp/phases.hpp"
+#include "../mwmp/puppets.hpp"
 
 #include "../mwrender/animation.hpp"
 
@@ -111,6 +112,9 @@ namespace MWMechanics
                 // browser client, which carries no tags, are unchanged.
                 if (!mCaster.isEmpty()
                     && !MWMP::phasesMeet(mCaster.getCellRef().getRefNum(), affected.getCellRef().getRefNum()))
+                    continue;
+                // OT3-875: nor another held interior's bodies at the same coordinates (sim peer).
+                if (!mCaster.isEmpty() && !MWMP::roomsMeet(mCaster, affected))
                     continue;
 
                 auto& list = toApply[affected];

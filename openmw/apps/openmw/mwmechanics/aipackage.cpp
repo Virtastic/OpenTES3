@@ -361,7 +361,8 @@ bool MWMechanics::AiPackage::shortcutPath(const osg::Vec3f& startPoint, const os
             = !MWBase::Environment::get()
                    .getWorld()
                    ->getRayCasting()
-                   ->castRay(startPoint, endPoint, MWPhysics::CollisionType_World | MWPhysics::CollisionType_Door)
+                   ->castRay(startPoint, endPoint, { actor }, {},
+                       MWPhysics::CollisionType_World | MWPhysics::CollisionType_Door) // OT3-875: its room
                    .mHit;
 
         if (destInLOS != nullptr)

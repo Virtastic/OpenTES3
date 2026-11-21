@@ -359,6 +359,14 @@ namespace MWMP
     /** The headless sim peer: a session URL and OPENMW_MP_SYSTEM. Read once. */
     bool isSimPeer();
 
+    /** OT3-875: ONE ROOM, ONE WORLD, for the mechanics too (OT3-874 did physics: mwphysics/
+     *  phasefilter.hpp sameRoom). The sim peer holds every occupied interior at once and interiors
+     *  share coordinates, so a distance test alone let an NPC in one held room pick, detect or hear
+     *  an actor in another. True when the two stand in the same room: both in the exterior (or not
+     *  in a cell), or both in the same interior cell. Always true off the sim peer (clients and
+     *  single player hold one interior at a time). */
+    bool roomsMeet(const MWWorld::Ptr& a, const MWWorld::Ptr& b);
+
     /** OT3-714: THE SLEEP: HOOK SLEEPS ACROSS FRAMES. GetPCSleep is the rest window's
      *  "sleeping and the time advancer is running", true for every frame of a real rest, and
      *  what VampireCheck (the day-3 wake), dbattackScript, wildhuntStartScript, the dream and

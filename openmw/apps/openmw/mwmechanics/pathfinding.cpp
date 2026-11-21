@@ -180,8 +180,9 @@ namespace MWMechanics
      *    j = @.x in local coordinates (i.e. within the cell)
      *    k = @.x in world coordinates
      */
-    void PathFinder::buildPathByPathgridImpl(const osg::Vec3f& startPoint, const osg::Vec3f& endPoint,
-        const PathgridGraph& pathgridGraph, std::back_insert_iterator<std::deque<osg::Vec3f>> out)
+    void PathFinder::buildPathByPathgridImpl(const MWWorld::ConstPtr& actor, const osg::Vec3f& startPoint,
+        const osg::Vec3f& endPoint, const PathgridGraph& pathgridGraph,
+        std::back_insert_iterator<std::deque<osg::Vec3f>> out)
     {
         const auto pathgrid = pathgridGraph.getPathgrid();
 
@@ -251,8 +252,12 @@ namespace MWMechanics
                     const osg::Vec3f zOffset(0.f, 0.f, 16.f);
                     const osg::Vec3f from = startPoint + zOffset;
                     const osg::Vec3f to = Misc::Convert::makeOsgVec3f(temp) + zOffset;
-                    bool isPathClear
-                        = !MWBase::Environment::get().getWorld()->getRayCasting()->castRay(from, to, mask).mHit;
+                    // OT3-875: the ray stays in the actor's room (PhysicsSystem::castRay).
+                    bool isPathClear = !MWBase::Environment::get()
+                                            .getWorld()
+                                            ->getRayCasting()
+                                            ->castRay(from, to, { actor }, {}, mask)
+                                            .mHit;
                     if (isPathClear)
                         path.pop_front();
                 }
@@ -367,7 +372,7 @@ namespace MWMechanics
     {
         mPath.clear();
         mCell = actor.getCell();
-        buildPathByPathgridImpl(startPoint, endPoint, pathgridGraph, std::back_inserter(mPath));
+        buildPathByPathgridImpl(actor, startPoint, endPoint, pathgridGraph, std::back_inserter(mPath));
         mConstructed = !mPath.empty();
         mProvisional = mConstructed;
         return mConstructed;
@@ -438,7 +443,7 @@ namespace MWMechanics
         }
 
         if (mPath.empty())
-            buildPathByPathgridImpl(startPoint, endPoint, pathgridGraph, std::back_inserter(mPath));
+            buildPathByPathgridImpl(actor, startPoint, endPoint, pathgridGraph, std::back_inserter(mPath));
 
         if (status == DetourNavigator::Status::NavMeshNotFound && mPath.empty())
             mPath.push_back(endPoint);
