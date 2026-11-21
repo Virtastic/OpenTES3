@@ -142,3 +142,48 @@ export function fetchLine(npc, target, pos) {
     ? `${JSON.stringify(npc)}->PositionCell ${x} ${y} ${z + 10} 0 ${JSON.stringify(target.name)}`
     : `${JSON.stringify(npc)}->Position ${x} ${y} ${z + 10} 0`;
 }
+
+// ---- THE KILL GOES THROUGH THE HOLDER (OT3-881). killnpc: attaches selfkill.lua to THIS client's
+// copy. Since the sim peer owns every NPC that copy is a puppet, and a client kill of a puppet is
+// exactly the unilateral authorship the model refuses (s40 asserts it never reaches anyone): no
+// ActorDeath, no kill credit, no WorldKillCount. On 8f7a1778 it "held" only where the local
+// corpse stayed down long enough for this engine's own death counter to read 1 (a calm NPC: the
+// peer sends no bars while they do not change); every hostile victim fought back, its bars
+// streamed, and the client stood it up ("alive on its holder (hp 104.0), dead here: stood up",
+// dovres verethi): the 12 dead-seam blocks. And the peer never saw any of those deaths, so a
+// script that runs THERE (ulyneFollow's GetDeadCount "daris adram", bolvynScript's OnDeath) never
+// ran: fg_vas@70 and b5_venimhort@50. hitn: strikes the copy, combat.lua relays the blow to the
+// peer (limits.harness lets a test hit ride the relay), the peer kills its own body, and the
+// death comes back as ActorDeath with this character as the hitter: the server credits the kill
+// (charKills) and sends WorldKillCount, which is what GetDeadCount and killCountOf read.
+
+/** One blow: the default [limits] maxHitDamage (1000; a larger one is dropped as over cap). */
+export const KILL_DAMAGE = 1000;
+
+/** The harness command for one blow at the nearest living body of `rec`, through the holder. */
+export function killHit(rec, damage = KILL_DAMAGE) {
+  const r = String(rec ?? '').trim();
+  if (!r) throw new Error('killHit: no record');
+  return `hitn:${r}:${Math.max(1, Math.round(Number(damage) || KILL_DAMAGE))}`;
+}
+
+/** How long a blow's round trip (client -> server -> peer -> death -> server -> WorldKillCount)
+ *  may take before the runner strikes again. */
+export const KILL_REHIT_MS = 2_500;
+
+/** After a blow: 'done' once this character's GetDeadCount reached `want`; 'wait' while the last
+ *  blow may still be on its way; 'hit' to strike again (the blow missed a body that walked off,
+ *  or armour took it). */
+export function afterHit({ tally, want, sinceHitMs }) {
+  if (Number(tally) >= Number(want)) return 'done';
+  return Number(sinceHitMs) < KILL_REHIT_MS ? 'wait' : 'hit';
+}
+
+/** A blocked row's `why` and the log tail that rode its error. The harness's waitFor appends
+ *  "--- last logs ---" and the client's last lines; sliced to 400 characters together, the tail
+ *  ate everything a runner error said after it (every 8f7a1778 dead-seam row lost its killCountOf
+ *  and probe row). The why keeps the head (900 characters); the tail goes to the scenario log. */
+export function splitWhy(message, max = 900) {
+  const [head, ...rest] = String(message ?? '').split('\n--- last logs ---\n');
+  return { why: head.slice(0, max), tail: rest.join('\n').slice(-1_500) };
+}

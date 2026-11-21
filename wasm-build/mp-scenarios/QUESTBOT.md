@@ -264,6 +264,22 @@ only in a cell (bolvynScript's `GetPCCell "Vivec, Arena" == 0` branch writes Red
 `follower` when only a following NPC's script writes it (ulyneFollow, FG_Vas 70): the runner checks
 the cell and fetches the follower beside it before the kill.
 
+**The 8f7a1778 runs (OT3-881)** blocked 12 kill plans in solo and pair alike on the dead seam
+("GetDeadCount <npc> reached n", 30 s), plus fg_vas 70 and b5_venimhort 50 on their kill steps.
+None was the product's: the runner killed with `killnpc:`, which kills THIS client's copy of the
+victim. Every NPC is the sim peer's and that copy is a puppet, so the death never reached the peer
+(s40 pins that a client kill of a peer-owned NPC reaches nobody): no ActorDeath, no kill credit,
+no WorldKillCount. The seam "held" only where the local corpse stayed down long enough for the
+client engine's own death counter to read 1 (a calm victim: the peer sends no bars while they do
+not change). A hostile victim fought back, its bars streamed, and the client stood it up ("actor
+dovres verethi alive on its holder (hp 104.0), dead here: stood up"). And the scripts that run on
+the peer (ulyneFollow's GetDeadCount, bolvynScript's OnDeath) never saw a death. The seam and the
+kill step now kill the way a player does: `hitn:` blows at the nearest living body, which
+combat.lua relays to the peer (a test hit rides the relay under `[limits] harness`). The peer kills
+its own body and credits this character as the hitter, and the seam holds on the WorldKillCount
+that comes back (`_qmrun.mjs` killHit/afterHit). The kills the earlier runs passed were not real
+either; the next run says which kill plans still block when the peer really kills.
+
 **Still to do**: the first run on a baked image, script classes off and on; every `blocked`
 row becomes a ticket; the totals go into docs/GATE-EVIDENCE-V2.md. Then persuasion and message
 boxes in the bot, which turn some `unsupported` seams into steps.
@@ -297,7 +313,7 @@ quests against verdicts. Built as "The matrix" above.
    - `choices`: when the INFO has a Choice condition, walk back to the INFO of the same topic
      whose result opens that choice, and emit pick + choose; chains repeat;
    - `seams`: every condition the bot cannot satisfy by talking becomes an explicit, logged
-     seam (an item -> `give:`, a kill -> `killnpc:`, a global or a rank -> its hook). A plan
+     seam (an item -> `give:`, a kill -> `hitn:` blows through the holder (OT3-881; `killnpc:` kills only the client's puppet), a global or a rank -> its hook). A plan
      says how much of a quest was really played.
 3. Compute topic unlocks: a topic is offered only once known. The tool may scan response text
    and `AddTopic` results while generating to order the teaching responses first; it writes ids

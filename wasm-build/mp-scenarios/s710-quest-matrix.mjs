@@ -35,7 +35,7 @@
 //   journal    quest:   global gvar:   item mwscript Player->AddItem (or give:)   faction faction:
 //   skill      setskill:   attribute / PC reputation / faction reputation / expulsion / disposition:
 //              an mwscript: line (Player->SetStrength, SetReputation, ModPCFacRep, PCExpell,
-//              ModDisposition on the speaker)   local mvar:   level setlevel:   dead killnpc:
+//              ModDisposition on the speaker)   local mvar:   level setlevel:   dead + kill: hitn: blows through the peer (OT3-881)
 //   script     a stage a script sets: waited for, then a cell change and back, then quest:
 //   hook       a stage nothing playable sets: quest:
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
@@ -60,10 +60,10 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
-import { BOOT, RETAIL, ROOT, deadOrGoneExpr } from './_phase.mjs';
+import { BOOT, RETAIL, ROOT } from './_phase.mjs';
 import { countOf, factionOf } from './_journey.mjs';
 import { snap, stepLeaks } from './_isolation.mjs';
-import { alreadyPast, fallbackPath, fetchLine, freshPerPlan, matrixPath, seamOrder, unseenAction } from './_qmrun.mjs';
+import { afterHit, alreadyPast, fallbackPath, fetchLine, freshPerPlan, killHit, matrixPath, seamOrder, splitWhy, unseenAction } from './_qmrun.mjs';
 import { bot, changeCellAndBack, choose, clearWindows, closeAll, goodbye, pickTopic, stageExpr, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 
 export const managedPeer = true;
@@ -166,15 +166,15 @@ async function applySeam(ctx, c, cells, s, step) {
       // "gone" (not in the probe): every Dead filter after it read 0 (25 of the 40 "answered by
       // INFO" blocks). Now the victim must be seen, and the seam holds only when this client's
       // own GetDeadCount (the killCountOf mirror) reaches the count the filter wants.
+      // OT3-881: and the kill goes through the peer (killThroughHolder): killnpc killed only
+      // this client's puppet, which the peer stood back up (12 blocks on 8f7a1778).
       const n = Math.max(1, Number(s.n ?? 1));
       if (s.cell && s.pos) await goTo(ctx, c, cells, s.cell, s.pos);
       // The probe keeps one row per record (the first), so only the first kill waits for a standing
-      // one; killActorByRecord itself picks a living actor of the record each time.
+      // one; mpTestHit itself picks the nearest living body of the record each time.
       for (let k = await deadCount(c, s.npc); k < n; k++) {
         if (k === 0) await c.waitFor(standing(s.npc), 60_000, `${c.name}: seam ${label}: ${s.npc} seen standing`);
-        await c.cmd(`killnpc:${s.npc}`);
-        await c.waitFor(tallyAtLeast(s.npc, k + 1), 30_000, `${c.name}: seam ${label}: GetDeadCount ${s.npc} reached ${k + 1}`)
-          .catch(async (e) => { throw new Error(`${e.message} (killCountOf ${await c.eval('window.omw.state.killCountOf||"(unset)"')}; probe row ${JSON.stringify(JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'))[s.npc] ?? null)})`); });
+        await killThroughHolder(ctx, c, s.npc, k + 1, `seam ${label}`);
       }
       break;
     }
@@ -184,10 +184,29 @@ async function applySeam(ctx, c, cells, s, step) {
   return s.k === 'unsupported' ? `UNSUPPORTED ${s.what}` : label;
 }
 
+/** OT3-881: kill one more body of `rec` the way a player does, through the sim peer that owns it
+ *  (hitn: blows relayed to the holder, _qmrun.mjs killHit), until this character's GetDeadCount
+ *  (the killCountOf mirror of the server's WorldKillCount) reaches `want`. Throws with what the
+ *  client and the server said when it does not within 30 s. */
+async function killThroughHolder(ctx, c, rec, want, label) {
+  const until = Date.now() + 30_000;
+  let hitAt = 0, hits = 0;
+  for (;;) {
+    const act = afterHit({ tally: await deadCount(c, rec), want, sinceHitMs: Date.now() - hitAt });
+    if (act === 'done') return hits;
+    if (Date.now() > until) {
+      const said = c.logMatches(/mpTestHit|combat:/).slice(-3).join(' | ');
+      const srv = (ctx.serverLogTail ? ctx.serverLogTail(4000) : '').split('\n').filter((l) => /combat\.(drop|held)|CombatHit|world\.kill|ActorDeath/.test(l)).slice(-3).join(' | ');
+      throw new Error(`timeout: ${c.name}: ${label}: GetDeadCount ${rec} reached ${want} after ${hits} blow(s) through the holder (killCountOf ${await c.eval('window.omw.state.killCountOf||"(unset)"')}; probe row ${JSON.stringify(JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'))[rec] ?? null)}; client: ${said || '-'}; server: ${srv || '-'})`);
+    }
+    if (act === 'hit') { await c.cmd(killHit(rec)); hitAt = Date.now(); hits++; }
+    await ctx.sleep(500);
+  }
+}
+
 /** A living actor of that record in this client's probe. */
 const standing = (rec) => `(function(){var r=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(rec)}];return !!r&&r.dead!==true;})()`;
 /** This client's GetDeadCount for the record, as actors.lua mirrors it (killCountOf "<rec>=<n>"). */
-const tallyAtLeast = (rec, n) => `(function(){var m=/^(.*)=(\\d+)$/.exec(String(window.omw.state.killCountOf||""));return !!m&&m[1].toLowerCase()===${JSON.stringify(lc(rec))}&&Number(m[2])>=${Number(n)};})()`;
 async function deadCount(c, rec) {
   const m = /^(.*)=(\d+)$/.exec(String(await c.eval('window.omw.state.killCountOf||""')));
   return m && lc(m[1]) === lc(rec) ? Number(m[2]) : 0;
@@ -281,9 +300,10 @@ async function playStep(ctx, c, cells, plan, step, side) {
       seams.push(`FETCH follower ${step.follower} to ${step.cell} by mwscript: (the stage needs it following)`);
       await c.waitFor(standing(step.follower), 30_000, `${c.name}: follower ${step.follower} here`).catch(() => fail(`follower ${step.follower} not seen in ${step.cell} after the fetch`));
     }
-    seams.push(`KILL ${step.npc} by killnpc:`);
-    await c.cmd(`killnpc:${step.npc}`);
-    await c.waitFor(deadOrGoneExpr(step.npc), 30_000, `${c.name}: ${step.npc} dead`).catch(() => fail(`${step.npc} did not die`));
+    // OT3-881: through the peer that owns the body (killnpc killed only our puppet: the peer never
+    // saw the death, so bolvynScript's OnDeath and ulyneFollow's GetDeadCount never ran there).
+    seams.push(`KILL ${step.npc} by hitn: through the holder`);
+    await killThroughHolder(ctx, c, step.npc, (await deadCount(c, step.npc)) + 1, `kill ${step.npc}`).catch((e) => fail(`${step.npc} did not die: ${e.message}`));
     await c.waitFor(stageExpr(plan.id, step.stage), STAGE_MS, 'stage').catch(async () => fail(`the death of ${step.npc} did not set ${step.stage} (${step.script}; journal ${await stageOf(c, plan.id)})`));
     return { seams };
   }
@@ -385,7 +405,8 @@ export default async function run(ctx) {
         row.seams.push(...got.seams);
         row.stage = step.stage ?? row.stage;
       } catch (e) {
-        row.blocked = true; row.blockedAt = step.stage ?? step.act; row.why = String(e.message).slice(0, 400);
+        const w = splitWhy(e.message); if (w.tail) ctx.log(`  (${a.name} last logs: ${w.tail})`);
+        row.blocked = true; row.blockedAt = step.stage ?? step.act; row.why = w.why;
         if (!(e instanceof Blocked)) row.why = `runner: ${row.why}`;
         await closeAll(a).catch(() => {});
       }
@@ -398,7 +419,8 @@ export default async function run(ctx) {
           rowB.seams.push(...got.seams);
           rowB.stage = step.stage ?? rowB.stage;
         } catch (e) {
-          rowB.blocked = true; rowB.blockedAt = step.stage ?? step.act; rowB.why = String(e.message).slice(0, 400);
+          const w = splitWhy(e.message); if (w.tail) ctx.log(`  (${b.name} last logs: ${w.tail})`);
+          rowB.blocked = true; rowB.blockedAt = step.stage ?? step.act; rowB.why = w.why;
           if (!(e instanceof Blocked)) rowB.why = `runner: ${rowB.why}`;
           await closeAll(b).catch(() => {});
         }

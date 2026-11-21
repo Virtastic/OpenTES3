@@ -29,6 +29,11 @@ interface Lib {
   afterTalk: (r: { result?: string } | null, lock: { ref?: string; granted?: boolean } | null, npc: string, tries?: number) => string;
   unseenAction: (o: { seen: boolean; disabled: boolean; enableable: boolean; tried?: string[] }) => string;
   fetchLine: (npc: string, target: { name: string; interior: boolean }, pos: number[]) => string;
+  KILL_DAMAGE: number;
+  KILL_REHIT_MS: number;
+  killHit: (rec: string, damage?: number) => string;
+  afterHit: (o: { tally: number; want: number; sinceHitMs: number }) => string;
+  splitWhy: (message: unknown, max?: number) => { why: string; tail: string };
 }
 type P = { x: number; y: number; z: number };
 const load = async () => await import(pathToFileURL(LIB).href) as Lib;
@@ -187,4 +192,46 @@ test('OT3-872: s710 closes leftover windows, brings an unseen NPC, and says whic
   assert.doesNotMatch(src, /enableIfUnseen/);
   const dlg = readFileSync(join(DIR, '_dialogue.mjs'), 'utf8');
   assert.match(dlg, /await clearWindows\(ctx, c, `before talking to/);
+});
+
+test('OT3-881: a kill is blows through the holder (hitn:), never a client-side killnpc: of our puppet', { skip }, async () => {
+  const { killHit, afterHit, KILL_DAMAGE, KILL_REHIT_MS } = await load();
+  // One blow under the server's cap: [limits] maxHitDamage in config.default.toml (a blow over it is
+  // dropped as "damage.health over cap" and the victim never dies).
+  const cfg = readFileSync(join(process.cwd(), 'config.default.toml'), 'utf8');
+  const cap = Number(/^maxHitDamage\s*=\s*(\d+)/m.exec(cfg)?.[1]);
+  assert.ok(cap > 0 && KILL_DAMAGE <= cap, `KILL_DAMAGE ${KILL_DAMAGE} over maxHitDamage ${cap}`);
+  assert.equal(killHit('dovres verethi'), `hitn:dovres verethi:${KILL_DAMAGE}`);
+  assert.equal(killHit(' rat_cave_fgrh ', 40.4), 'hitn:rat_cave_fgrh:40');
+  assert.throws(() => killHit(''), /no record/);
+  // The tally is the character's GetDeadCount (WorldKillCount): done at `want`, a blow in flight is
+  // waited for, a lost one is struck again.
+  assert.equal(afterHit({ tally: 1, want: 1, sinceHitMs: 0 }), 'done');
+  assert.equal(afterHit({ tally: 3, want: 2, sinceHitMs: 99_999 }), 'done');
+  assert.equal(afterHit({ tally: 0, want: 1, sinceHitMs: KILL_REHIT_MS - 1 }), 'wait');
+  assert.equal(afterHit({ tally: 0, want: 1, sinceHitMs: KILL_REHIT_MS }), 'hit');
+  assert.equal(afterHit({ tally: 0, want: 1, sinceHitMs: Date.now() }), 'hit'); // the first blow (hitAt 0)
+  // s710: both the dead seam and the kill step kill through the holder; killnpc: is gone (s40 pins
+  // that a client kill of a peer-owned NPC reaches no one, so it can never move a quest).
+  const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
+  assert.doesNotMatch(src, /c\.cmd\(`killnpc:/);
+  assert.equal((src.match(/await killThroughHolder\(ctx, c, /g) ?? []).length, 2);
+  assert.match(src, /await c\.cmd\(killHit\(rec\)\)/);
+  assert.match(src, /afterHit\(\{ tally: await deadCount\(c, rec\), want/);
+});
+
+test('OT3-881: a blocked row keeps what the runner said; the client log tail goes to the scenario log', { skip }, async () => {
+  const { splitWhy } = await load();
+  const head = 'timeout (30000ms) waiting for: qm-a: seam {"k":"dead"}: GetDeadCount dovres verethi reached 1';
+  const diag = ' (killCountOf dovres verethi=0; probe row {"dead":false,"hp":104})';
+  const tail = '[log] [09:48:19.536 I] [mp] actor dovres verethi alive on its holder (hp 104.0), dead here: stood up\n' + 'x'.repeat(3_000);
+  const r = splitWhy(`${head}\n--- last logs ---\n${tail}${diag}`);
+  assert.equal(r.why, head); // the 400-character slice of head + tail lost everything after the tail
+  assert.equal(r.tail.length, 1_500);
+  assert.ok(r.tail.endsWith(diag));
+  assert.deepEqual(splitWhy(head + diag), { why: head + diag, tail: '' });
+  assert.equal(splitWhy('y'.repeat(2_000)).why.length, 900);
+  const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
+  assert.equal((src.match(/const w = splitWhy\(e\.message\)/g) ?? []).length, 2); // A and B
+  assert.doesNotMatch(src, /why = String\(e\.message\)\.slice\(0, 400\)/);
 });

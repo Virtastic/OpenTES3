@@ -357,7 +357,7 @@ test('OT3-871: s710\'s dead seam waits for the victim and holds only on this cli
   const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'wasm-build', 'mp-scenarios', 's710-quest-matrix.mjs'), 'utf8');
   const dead = src.slice(src.indexOf("case 'dead': {"), src.indexOf("default: break; // unsupported"));
   assert.match(dead, /waitFor\(standing\(s\.npc\)/);
-  assert.match(dead, /tallyAtLeast\(s\.npc, k \+ 1\)/);
+  assert.match(dead, /killThroughHolder\(ctx, c, s\.npc, k \+ 1,/); // OT3-881: through the peer, held on GetDeadCount (qm-runner.test.ts)
   assert.doesNotMatch(dead, /deadOrGoneExpr/, 'a victim merely out of the probe is not a kill');
   const talk = src.slice(src.indexOf('const ordered = seamOrder(step.seams);'));
   assert.ok(talk.indexOf('bringNpc(') < talk.indexOf('ordered.slice(trips.length)'), 'the speaker is brought before the seams on it');
