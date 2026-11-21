@@ -815,6 +815,54 @@ do
   check('an all-harmful cast at a player is vetoed under PvP off', #env.calls.events == n0)
   pvp = true
 
+  -- THE MESSAGE BUDGET (live 2026-11-19): puppets re-reported their own constant-effect gear
+  -- every frame, ~350 CombatSpellHit a second, and limits.msgsPerSec disconnected the player
+  -- with terminal RATE on every login. A repeat faster than any cast is shed in the browser.
+  local function spellsSince(from)
+    local n = 0
+    for i = from + 1, #env.calls.events do
+      if env.calls.events[i].name == 'CombatSpellHit' then n = n + 1 end
+    end
+    return n
+  end
+  n0 = #env.calls.events
+  for _ = 1, 400 do
+    combat.onPuppetSpellHit({ playerId = 2, effects = mixed, spellId = 'slave_bracer_right', beneficial = false })
+  end
+  local flood = spellsSince(n0)
+  check('400 spell hits in one instant send no more than the burst (40)', flood > 0 and flood <= 40, tostring(flood))
+  n0 = #env.calls.events
+  env.advance(1)
+  for _ = 1, 400 do
+    combat.onPuppetSpellHit({ playerId = 2, effects = mixed, spellId = 'slave_bracer_right', beneficial = false })
+  end
+  flood = spellsSince(n0)
+  check('and a sustained repeat sends 10 a second, far under the 60 that disconnects', flood == 10, tostring(flood))
+  n0 = #env.calls.events
+  env.advance(60)
+  combat.onPuppetSpellHit({ playerId = 2, effects = mixed, spellId = 'fire_bite', beneficial = false })
+  check('a real cast after the repeat stops still travels', spellsSince(n0) == 1)
+  local cs = io.open('./openmw/files/data/scripts/mp/combat.lua'):read('*a')
+  check('the sim peer is exempt from the spell-hit shed (it has no message budget)',
+    cs:find('local function spellFwdAllowed()\n    if mp.isSystem() then return true end', 1, true) ~= nil)
+  local sfx = io.open('./openmw/apps/openmw/mwmechanics/spelleffects.cpp')
+  if sfx then
+    local s = sfx:read('*a'); sfx:close()
+    check("the puppet seam does not park the wearer's own constant-effect gear as a hit",
+      s:find('const bool ownGear = spellParams.hasFlag(ESM::ActiveSpells::Flag_Equipment);', 1, true) ~= nil
+      and s:find('if (!ownGear)\n                    MWMP::recordMagicHit(hit);', 1, true) ~= nil)
+    -- The per-tick Damage and Restore branches park hits too, every frame, for an effect that was
+    -- applied before the actor became a puppet (Patch for Purists' slave bracer is a constant
+    -- Damage Magicka: live 2026-11-20, the seam fix alone left 10 a second under the shed).
+    local parks, guarded = 0, 0
+    for _ in s:gmatch('MWMP::recordMagicHit%(') do parks = parks + 1 end
+    for _ in s:gmatch('if %(!spellParams%.hasFlag%(ESM::ActiveSpells::Flag_Equipment%)%)\n%s+MWMP::recordMagicHit%(') do
+      guarded = guarded + 1
+    end
+    check("the per-tick Damage and Restore branches leave the wearer's own gear out too",
+      parks == 3 and guarded == 2)
+  end
+
   -- Receive: only the named indexes, the record found through the item's enchantment.
   local me = { isValid = function() return true end }
   combat.init({

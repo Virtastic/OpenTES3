@@ -188,10 +188,44 @@ function combat.localCharm(victim, magnitude, duration)
     return undo
 end
 
+-- A FORWARDED SPELL HIT IS ONE MESSAGE, AND THE SERVER COUNTS MESSAGES. Its own spell-hit bucket
+-- is 8 a second with a burst of 20 (combat.ts HITS_PER_SEC / HITS_BURST, plus the other targets of
+-- one cast), so anything past that is dropped there anyway -- but it has already been counted
+-- against limits.msgsPerSec, and a sustained overrun of that is a terminal RATE disconnect. Live
+-- 2026-11-19: puppets re-reported their own constant-effect gear every frame, about 350 messages a
+-- second, and the player was kicked within seconds of entering the cell, on every login. The
+-- engine no longer parks those (spelleffects.cpp); this keeps any other repeat below the kick.
+-- A browser's own bucket only: the sim peer is exempt from the message budget.
+local SPELL_FWD_PER_SEC, SPELL_FWD_BURST = 10, 40
+local spellFwd = { tokens = SPELL_FWD_BURST, at = nil, shed = 0 }
+local function spellFwdAllowed()
+    if mp.isSystem() then return true end
+    local ok, now = pcall(core.getRealTime)
+    if not ok or type(now) ~= 'number' then return true end
+    local b = spellFwd
+    if b.at then b.tokens = math.min(SPELL_FWD_BURST, b.tokens + math.max(0, now - b.at) * SPELL_FWD_PER_SEC) end
+    b.at = now
+    if b.tokens < 1 then
+        b.shed = b.shed + 1
+        return false
+    end
+    b.tokens = b.tokens - 1
+    return true
+end
+
 function combat.onPuppetSpellHit(data)
     local function note(why) pcall(function() mp.set('spellFwd', why) end) end
     local effects = data.effects or {}
     if #effects == 0 then note('no-effects') return end
+    if not spellFwdAllowed() then
+        note('shed')
+        -- Say so once per hundred, with the spell: a repeat like this is a bug upstream of here.
+        if spellFwd.shed % 100 == 1 then
+            print(string.format('[mp] spell hits forwarded faster than any cast: %s shed so far (last spell=%s)',
+                tostring(spellFwd.shed), tostring(data.spellId or (effects[1] and effects[1].id))))
+        end
+        return
+    end
     local beneficial = data.beneficial == true
     local target
     if data.playerId then
