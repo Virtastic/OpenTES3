@@ -242,12 +242,50 @@ ghosts.handlers.MP_GhostActorEnd = function(data)
     g.ending = true -- fades out in tick, then goes
 end
 
+-- OT3-877 (s490): A GHOST COPY RUNS NO SCRIPT. world.createObject(record) of the NPC's own record
+-- gave the copy the record's local MWScript, and it ran on the VIEWER's engine with the viewer as
+-- the player. When A killed a phase-only Yngling Half-Troll, B (base phase) got the corpse ghost
+-- (MP_GhostActor dead -> MP_Kill); the copy died on B's engine, its ynglingScript read OnDeath
+-- and wrote B6_YnglingHort 70 into B's own journal, which B's client then reported as its own
+-- (the server refused it as a bystander's, quest.kill_effect_bystander, but B's engine kept it).
+-- With script classes off nothing gates OnDeath on a client; with them on any other line of the
+-- script still ran. The copy is now made from a script-less copy of the record (one per source
+-- record, made once: world.createRecord), so no local script ever runs on a ghost. If that copy
+-- cannot be made, the original record is used and its OnDeath is muted (mp.muteOnDeath).
+local inertRecords = {} -- source recordId -> script-less record id, or false (use the source)
+function ghosts.inertRecordOf(recordId)
+    local have = inertRecords[recordId]
+    if have ~= nil then return have or recordId, have ~= false end
+    local id = false
+    for _, T in ipairs({ types.NPC, types.Creature }) do
+        local okR, rec = pcall(function() return T and T.record and T.record(recordId) end)
+        if okR and rec then
+            local okS, script = pcall(function() return rec.mwscript end)
+            if okS and (script == nil or script == '') then
+                id = recordId -- nothing to strip
+            else
+                local okC, made = pcall(function()
+                    return world.createRecord(T.createRecordDraft({ template = rec, mwscript = '' }))
+                end)
+                if okC and made and made.id then id = made.id
+                else print('[mp] ghost: no script-less copy of ' .. tostring(recordId) .. ': ' .. tostring(made)) end
+            end
+            break
+        end
+    end
+    inertRecords[recordId] = id
+    return id or recordId, id ~= false
+end
+
 -- Create the local copy (no net id, tagged before it enters the cell, so its physics actor is
 -- built with the mask).
 function ghosts.spawn(g, cell, pos, rot)
     if g.obj or not g.recordId or not cell then return nil end
-    local ok, obj = pcall(function() return world.createObject(g.recordId, 1) end)
+    local rid, inert = ghosts.inertRecordOf(g.recordId)
+    local ok, obj = pcall(function() return world.createObject(rid, 1) end)
     if not (ok and obj) then return nil end
+    -- OT3-877: a copy that kept its script never reads OnDeath here.
+    if not inert and mp.muteOnDeath then pcall(mp.muteOnDeath, obj, true) end
     pcall(mp.setRefPhases, obj, { ghosts.GHOST_PHASE })
     g.obj = obj
     byObj[obj.id] = g.gid

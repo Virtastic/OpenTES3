@@ -12714,6 +12714,77 @@ do
   package.loaded['scripts.mp.ghosts'] = nil
 end
 
+-- OT3-877 (s490): a ghost copy is made from a SCRIPT-LESS copy of the NPC's record. The copy of
+-- Yngling Half-Troll that B saw die for A's private kill ran ynglingScript on B's engine, whose
+-- OnDeath wrote B6_YnglingHort 70 into B's journal.
+print('OT3-877 ghosts.lua -- a ghost copy runs no MWScript')
+do
+  package.loaded['scripts.mp.ghosts'] = nil
+  local env = stubs.install({})
+  local W = package.loaded['openmw.world']
+  local created, sent, drafts, muted = {}, {}, {}, {}
+  env.mp.setRefPhases = function() end
+  env.mp.muteOnDeath = function(obj, on) muted[obj.id] = on end
+  local function mkObj(id, rid)
+    local o = { id = id, recordId = rid, count = 1, cell = { isExterior = false, name = 'Vivec, St. Olms Yngling Manor' },
+      position = { x = 1, y = 2, z = 3 }, rotation = nil }
+    function o:isValid() return true end
+    function o:remove() end
+    function o:teleport() end
+    function o:addScript() end
+    function o:sendEvent(name, data) sent[#sent + 1] = { id = self.id, name = name, data = data } end
+    return o
+  end
+  local records = {
+    ['yngling half-troll'] = { id = 'yngling half-troll', name = 'Yngling Half-Troll', mwscript = 'ynglingscript' },
+    ['plain guard'] = { id = 'plain guard', name = 'Guard' }, -- no script: nothing to strip
+  }
+  local crea = { ['scripted crab'] = { id = 'scripted crab', mwscript = 'crabscript' } }
+  env.types.NPC.record = function(rid) return records[rid] end
+  env.types.NPC.createRecordDraft = function(t) drafts[#drafts + 1] = t; return t end
+  env.types.Creature = env.types.Creature or {}
+  env.types.Creature.record = function(rid) return crea[rid] end
+  env.types.Creature.createRecordDraft = function(t) drafts[#drafts + 1] = t; return t end
+  local made = 0
+  W.createRecord = function(d) made = made + 1; return { id = 'generated:0x' .. made, name = d.template.name, mwscript = (d.mwscript ~= '' and d.mwscript) or nil } end
+  local n = 0
+  W.createObject = function(rid) n = n + 1; local o = mkObj('ghost' .. n, rid); created[#created + 1] = o; return o end
+  package.loaded['openmw.interfaces'].Activation = { addHandlerForType = function() end }
+  local ghosts = require('scripts.mp.ghosts')
+  local puppetA = mkObj('puppetA', 'generated:a')
+  ghosts.init({ playerObjOf = function(id) return id == 7 and puppetA or nil end })
+  local yng = mkObj('origY', 'yngling half-troll')
+  local gid = ghosts.GHOST_ID_BASE + 11
+  -- A kills its phase-only copy: B gets the corpse ghost at once (no pose stream yet).
+  ghosts.handlers.MP_GhostActor({ gid = gid, of = 7, cellKey = 'vivec, st. olms yngling manor', ref = yng, dead = true })
+  local g = created[1]
+  check('the corpse ghost is built from a script-less copy of the record, not the record itself',
+    g ~= nil and g.recordId == 'generated:0x1' and #drafts == 1 and drafts[1].template == records['yngling half-troll'] and drafts[1].mwscript == '',
+    g and g.recordId)
+  check('...and still killed locally', sent[#sent] and sent[#sent].name == 'MP_Kill' and sent[#sent].id == g.id)
+  check('a script-less copy needs no OnDeath mute', muted[g.id] == nil)
+  ghosts.handlers.MP_GhostActorEnd({ gid = gid })
+  -- The same NPC again: the copy record is reused, not made twice.
+  ghosts.handlers.MP_GhostActor({ gid = gid + 1, of = 7, cellKey = 'vivec, st. olms yngling manor', ref = yng, dead = true })
+  check('one script-less record per source record', created[2] and created[2].recordId == 'generated:0x1' and made == 1)
+  -- A record with no script is used as it is; a creature's is stripped too.
+  local guard = mkObj('origG', 'plain guard')
+  ghosts.handlers.MP_GhostActor({ gid = gid + 2, of = 7, cellKey = '3,4', ref = guard, dead = true })
+  check('a record with no script: the record itself, no copy made', created[3] and created[3].recordId == 'plain guard' and made == 1)
+  local crab = mkObj('origC', 'scripted crab')
+  ghosts.handlers.MP_GhostActor({ gid = gid + 3, of = 7, cellKey = '3,4', ref = crab, dead = true })
+  check('a scripted creature: its script-less copy', created[4] and created[4].recordId == 'generated:0x2' and drafts[2].mwscript == '')
+  -- No copy can be made (createRecord throws): the source record, with its OnDeath muted.
+  records['odd npc'] = { id = 'odd npc', mwscript = 'oddscript' }
+  W.createRecord = function() error('no dynamic store') end
+  local odd = mkObj('origO', 'odd npc')
+  ghosts.handlers.MP_GhostActor({ gid = gid + 4, of = 7, cellKey = '3,4', ref = odd, dead = true })
+  check('no script-less copy: the record itself, OnDeath muted before the kill',
+    created[5] and created[5].recordId == 'odd npc' and muted[created[5].id] == true)
+  ghosts.reset()
+  package.loaded['scripts.mp.ghosts'] = nil
+end
+
 -- ============================================ OT3-273 client pass: partyWorld for the page
 print('partyworld.lua -- whose story we are in, from PhaseShift and PartyState')
 do

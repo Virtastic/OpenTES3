@@ -1086,7 +1086,17 @@ export class Quests {
     const actorRefId = body.get('actorRefId');
     // OT3-292: a bystander's kill-reached stage (its engine ran the dead NPC's OnDeath too) is
     // not theirs: observed, or refused before any reward hint under enforce.
-    if (questId && idx !== undefined && this.ctx.killEffects && !this.ctx.killEffects.allowJournal(player, questId, idx)) return;
+    if (questId && idx !== undefined && this.ctx.killEffects && !this.ctx.killEffects.allowJournal(player, questId, idx)) {
+      // OT3-877 enforce: refused on the server, but the bystander's engine still held the stage
+      // (s490: B's B6_YnglingHort 70 for A's kill of Yngling stayed in B's journal, gated B's
+      // dialogue and rode B's next report). Their engine goes back to their character's stage,
+      // as a refused global does (globalVar below): an authorised move down (regress), 0 when the
+      // character never had the quest (GetJournalIndex reads 0 for a quest never started).
+      const mine = this.storedStage(player.charId, questId);
+      if (mine !== idx) player.peer.sendEvent('JournalEntry', { questId, index: mine ?? 0, regress: true });
+      log('info', 'quest.kill_journal_corrected', { questId, refused: idx, to: mine ?? 0, from: player.name });
+      return;
+    }
     hintGold(player, 'quest'); // OT3-189: a reward lands in the next declaration
     cureCheck.noteCause(player, 'quest'); // OT3-322: a quest/dialogue script ran (it may cure)
     // OT3-278: player->AddItem is never reported -- by an older client. OT3-314: a client that
@@ -1384,6 +1394,16 @@ export class Quests {
   }
 
   /** The character's stored value of a global, whatever case it was first written in. */
+  /** OT3-877: the character's stored stage of `questId` (keys compared case-blind). */
+  private storedStage(charId: string, questId: string): number | undefined {
+    const j = this.ctx.players.getCached(charId)?.journal;
+    if (!j) return undefined;
+    if (j[questId] !== undefined) return j[questId];
+    const lower = questId.toLowerCase();
+    for (const k of Object.keys(j)) if (k.toLowerCase() === lower) return j[k];
+    return undefined;
+  }
+
   private storedGlobal(charId: string, name: string): number | undefined {
     const g = this.ctx.players.getCached(charId)?.globals;
     if (!g) return undefined;

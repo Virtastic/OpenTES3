@@ -116,6 +116,33 @@ test('enforce: A kills, B (same quest, same cell) is a bystander: B\'s journal a
   assert.deepEqual(sentOf(b, 'GlobalVarUpdate'), [{ name: GLOBAL, value: 0 }], 'B\'s engine is told its own value back');
 });
 
+// OT3-877 (s490): the server refused B's stage, but B's engine kept B6_YnglingHort 70 for A's kill
+// (the refusal never reached B's client, unlike a refused global). It now goes back to B's own
+// stage (an authorised move down), or 0 when B's character never had the quest.
+test('enforce: the bystander\'s engine is told its own stage back (regress); the killer, observe and an unchanged stage are not', () => {
+  const h = harness('enforce');
+  const a = h.add(1), b = h.add(2), c = h.add(3);
+  h.docs.set('c3', { globals: { [GLOBAL]: 0 } }); // C never had the quest
+  h.kills.noteKill({ recordId: ACTOR, cellKey: '0,0', killerId: a.id });
+  bothReport(h, a, b, c);
+  assert.deepEqual(sentOf(b, 'JournalEntry'), [{ questId: QUEST, index: 10, regress: true }], 'B goes back to 10');
+  assert.deepEqual(sentOf(c, 'JournalEntry'), [{ questId: QUEST, index: 0, regress: true }], 'C goes back to "never started"');
+  assert.equal(h.docs.get('c3')?.journal?.[QUEST], undefined, 'and C stores nothing');
+  assert.equal(sentOf(a, 'JournalEntry').length, 0, 'the killer is never corrected');
+  // B's stored stage in another case is still B's.
+  const k = harness('enforce');
+  const ka = k.add(1), kb = k.add(2);
+  k.docs.set('c2', { journal: { [QUEST.toUpperCase()]: 15 }, globals: { [GLOBAL]: 0 } });
+  k.kills.noteKill({ recordId: ACTOR, cellKey: '0,0', killerId: ka.id });
+  bothReport(k, kb);
+  assert.deepEqual(sentOf(kb, 'JournalEntry'), [{ questId: QUEST, index: 15, regress: true }]);
+  const o = harness('observe');
+  const oa = o.add(1), ob = o.add(2);
+  o.kills.noteKill({ recordId: ACTOR, cellKey: '0,0', killerId: oa.id });
+  bothReport(o, ob);
+  assert.equal(sentOf(ob, 'JournalEntry').length, 0, 'observe applies the report: nothing to correct');
+});
+
 test('observe (the default): the bystander is counted, nothing is refused', () => {
   const h = harness('observe');
   const a = h.add(1), b = h.add(2);
