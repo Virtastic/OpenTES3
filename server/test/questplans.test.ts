@@ -393,3 +393,16 @@ test('OT3-871: a kill step names the follower and the player\'s cell its stage s
     ? readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'wasm-build', 'mp-scenarios', 's710-quest-matrix.mjs'), 'utf8') : null;
   if (src) { assert.match(src, /step\.pcCell && !\(await cellNow\(c\)\)\.startsWith\(step\.pcCell\)/); assert.match(src, /fetchLine\(step\.follower/); }
 });
+
+test('OT3-882: Journal only raises the index -- a line writing 50 then 49 leaves the character at 50 (A2_4_MiloGone)', () => {
+  const p = run([...quest('q_milo', [10, 49, 50], 50),
+    dial('lost prophecies', 0),
+    info({ id: 'done', actor: 'gilvas', conds: [['04JX3q_milo', 50]] }), // journal >= 50: the after-the-quest line
+    info({ id: 'start', actor: 'gilvas', conds: [['04JX0q_milo', 0]], result: 'Journal q_milo 10' }),
+    info({ id: 'copies', actor: 'gilvas', conds: [['04JX3q_milo', 10]], result: 'Journal q_milo 50\nJournal q_milo 49' }),
+    npc('gilvas'), ...hall('gilvas')]).byId.q_milo;
+  // The old planner kept the LAST write (49) and planned stage 50 as a step of its own, where the
+  // ">= 50" line answers instead.
+  assert.deepEqual(stagesOf(p), [['talk', 10], ['talk', 49]]);
+  assert.equal(p.complete, true);
+});

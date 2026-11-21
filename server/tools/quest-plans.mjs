@@ -220,7 +220,15 @@ const cloneState = (s) => ({ journal: new Map(s.journal), globals: new Map(s.glo
 /** Apply what a result script does to the simulated character (journal, story globals, the
  *  player's items, faction membership). */
 function applyResult(state, text) {
-  for (const s of parseScript(String(text ?? '')).stagesSet) state.journal.set(s.quest, s.index);
+  // OT3-882: `Journal q n` only RAISES the index (the engine's Quest::addEntry keeps the higher
+  // one); SetJournalIndex sets it. Gilvas Barelo's "lost prophecies" choice writes Journal 50 then
+  // Journal 49: the character is at 50, not 49, so the plan's later step for stage 50 asked the
+  // topic again and the ">= 50" line answered (a2_4_milogone, 8f7a1778).
+  for (const e of parseScript(String(text ?? '')).effects) {
+    if ((e.op !== 'journal' && e.op !== 'setjournalindex') || !e.args[0] || !/^-?\d+$/.test(e.args[1] ?? '')) continue;
+    const n = Number(e.args[1]);
+    state.journal.set(e.args[0], e.op === 'journal' ? Math.max(state.journal.get(e.args[0]) ?? 0, n) : n);
+  }
   for (const raw of String(text ?? '').split(/\r?\n/)) {
     const line = raw.replace(/;.*$/, '').trim();
     let m;
@@ -674,11 +682,12 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
         plan.steps.push(best.step);
         state = best.sim;
         if (best.result) applyLine(state, best.result);
-        state.journal.set(q.id, st.index);
+        state.journal.set(q.id, Math.max(state.journal.get(q.id) ?? 0, st.index));
         settleMoves(state);
-        cur = st.index;
+        // A line that also wrote a later stage (Journal 50 then 49) has passed the stages up to it.
+        cur = Math.max(st.index, state.journal.get(q.id));
         if (best.step.cell) nearCell = best.step.cell;
-        if (st.finished) { done = true; break; }
+        if (st.finished || stages.some((x) => x.index === cur && x.finished)) { done = true; break; }
       }
       if (done) break;
       // The path stopped short of a finished stage: the first stage past it that some record
