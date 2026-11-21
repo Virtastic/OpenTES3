@@ -128,6 +128,37 @@ test('an honest pickup right after a trade is still stored at logout; the traded
   assert.equal(stored(dataDir, B.charId, DAGGER), 1);
 });
 
+// OT3-879 (s461 at 8f7a1778: 9 iron daggers stored, 8 in the packs): trades that give the SAME
+// record both ways (trade 964: A gave 2 daggers, B gave 1) net per id on the server -- the swap
+// takes the offer off the giver's doc and adds the other side's, and the receiver's report of
+// what landed is absorbed by the trade's own credit. Back to back, with the credits and the held
+// declarations as a client sends them, and a logout at the end (which folds what is left in the
+// credit ledger into the doc), the stored total is the stock. The phantom was the client's: its
+// acquisition pass reported 3 for B's +2 (identity.lua, Lua runner OT3-879).
+test('trades giving the same record both ways keep the stored total, through a logout', async (t) => {
+  const dataDir = tmpDataDir();
+  const server = await boot(dataDir);
+  t.after(() => server.close());
+  const A = await enter(server, 'Ana', true, [{ id: DAGGER, n: 4 }, { id: SWORD, n: 4 }]);
+  const B = await enter(server, 'Ben', true, [{ id: DAGGER, n: 4 }, { id: SWORD, n: 4 }]);
+  t.after(() => { A.c.close(); B.c.close(); });
+  await settle();
+  const packs = new Map([[A.c, new Map([[DAGGER, 4], [SWORD, 4]])], [B.c, new Map([[DAGGER, 4], [SWORD, 4]])]]);
+  await tradeAsClientsDo(A.c, B.c, [{ id: DAGGER, n: 2 }, { id: SWORD, n: 2 }], [{ id: DAGGER, n: 1 }, { id: SWORD, n: 2 }], packs);
+  await settle();
+  await tradeAsClientsDo(A.c, B.c, [{ id: DAGGER, n: 1 }], [{ id: DAGGER, n: 2 }, { id: SWORD, n: 1 }], packs);
+  await settle();
+  A.c.close(); B.c.close();
+  await settle();
+  await server.flush();
+  const pack = (c: TestClient, id: string) => packs.get(c)!.get(id) ?? 0;
+  for (const id of [DAGGER, SWORD]) {
+    assert.equal(stored(dataDir, A.charId, id), pack(A.c, id), `A's ${id}: stored ${stored(dataDir, A.charId, id)}, held ${pack(A.c, id)}`);
+    assert.equal(stored(dataDir, B.charId, id), pack(B.c, id), `B's ${id}: stored ${stored(dataDir, B.charId, id)}, held ${pack(B.c, id)}`);
+    assert.equal(stored(dataDir, A.charId, id) + stored(dataDir, B.charId, id), 8, `${id}: 8 in the world`);
+  }
+});
+
 // --- THE CRASH. A kill -9 leaves the data dir as it is at that instant: it is copied while the
 // first server still runs (no flush, no close), and a second server boots on the copy. The
 // process-wide departures ledger is reset in between, as a new process starts with none.

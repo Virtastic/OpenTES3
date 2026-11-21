@@ -1297,12 +1297,24 @@ function identity.tick(now)
                 -- fall that is still there on the next pass is real and lowers the baseline then.
                 -- Cost: a real fall and a real gain of one record inside one pass (0.25 s) credit
                 -- only the net gain; the 2 s declaration still carries the count.
+                -- OT3-879: A FALL THAT DEEPENS IS REAL ONLY DOWN TO THE SHALLOWER PASS. Two
+                -- transients can follow each other on consecutive passes (a loaded client runs a
+                -- pass every frame): a trade that gives and receives one record removes at once
+                -- (remove() is immediate, the adds land in the delayed actions), and the next
+                -- frame its `states` split the grown stack (selfStatesTick). s461 at 8f7a1778:
+                -- B holds 4 daggers, gives 1 and gets 2 -- passes see 3, then 2 (the split piece
+                -- of 3 in flight), then 5. Taking the deeper 2 as the baseline credited 3 for a
+                -- trade the server had credited 2: one phantom dagger, folded into the record at
+                -- the next trade (9 stored, 8 held). Now the baseline drops to the shallower of
+                -- the two passes (3) and the deeper count is held one more pass, so a real fall
+                -- still reaches the baseline once it stops moving.
                 local dipped = {} -- recordId -> the count this pass saw, under the held baseline
                 for id, before in pairs(last.acquired) do
                     local n = counts[id] or 0
-                    if n < before and seen[id] == nil then
+                    local s = seen[id]
+                    if n < before and (s == nil or n < s) then
                         dipped[id] = n
-                        counts[id] = before
+                        counts[id] = s or before
                     end
                 end
                 last.dipped = dipped

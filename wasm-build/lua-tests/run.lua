@@ -547,15 +547,17 @@ do
   local cr = credits('iron longsword')
   check('a fall seen on two passes is real: the next gain is credited for itself', #cr == 1 and cr[1].n == 1,
     #cr .. ' credits, n=' .. tostring(cr[1] and cr[1].n))
-  -- A fall that goes on falling on the second pass is real too.
+  -- A fall that goes on falling is real once it stops (OT3-879: down to the shallower pass
+  -- first, the deeper count held one more pass).
   env.setInventory(pack(2, 3))
   id726.tick(302.1)
   env.setInventory(pack(1, 3))
   id726.tick(302.4)
+  id726.tick(302.7) -- still 1: real
   env.setInventory(pack(2, 3))
-  id726.tick(302.7)
+  id726.tick(303.0)
   cr = credits('iron longsword')
-  check('a fall that deepens on the second pass lowers the baseline: a gain from there is credited',
+  check('a fall that deepens and then holds lowers the baseline: a gain from there is credited',
     #cr == 2 and cr[2].n == 1, #cr .. ' credits, n=' .. tostring(cr[2] and cr[2].n))
 
   -- OT3-669 still declares a drink at once, once, though the fall is held one pass.
@@ -578,6 +580,45 @@ do
   id726.tick(306.3)
   check('a credited item used up before any declaration is declared at once (OT3-666)', decls() == d1 + 1,
     (decls() - d1) .. ' declarations')
+end
+
+-- OT3-879 (s461 at 8f7a1778: 9 iron daggers stored, 8 held after 1000 trades): on a loaded
+-- client a pass runs every frame, and two transients follow each other. A trade that gives and
+-- receives the same record removes at once (remove() is immediate, the adds land in the delayed
+-- actions); the next frame its `states` split the grown stack (selfStatesTick), the piece in
+-- flight. B holds 4 daggers, gives 1 and receives 2: the passes see 3, 2, then 5. The server
+-- credited the trade's 2 (serverCredited); a report of 3 is one phantom dagger, which the next
+-- trade folds into the record.
+print('identity.lua — a remove dip then a split dip on consecutive passes credit only the trade (OT3-879)')
+do
+  fresh()
+  env = stubs.install({})
+  local id879 = require('scripts.mp.identity')
+  local function credited(rec)
+    local n = 0
+    for _, c in ipairs(env.calls.events) do
+      if c.name == 'mpItemAcquiredOut' and c.body.id == rec then n = n + c.body.n end
+    end
+    return n
+  end
+  local GOLD = { recordId = 'gold_001', count = 30 }
+  local function pack(daggers) return { GOLD, { recordId = 'iron dagger', count = daggers, kind = 'Weapon' } } end
+  env.setInventory(pack(4))
+  id879.markBaselineReady()
+  id879.tick(500.0) -- seeds the baseline
+  env.setInventory(pack(3)); id879.tick(500.3) -- TradeApply: the given dagger removed at once
+  env.setInventory(pack(2)); id879.tick(500.6) -- the adds landed (5), the state split took 3 off
+  env.setInventory(pack(5)); id879.tick(500.9) -- the piece is back
+  id879.tick(501.2)
+  check('a trade that gives 1 and receives 2 credits 2, not 3', credited('iron dagger') == 2,
+    credited('iron dagger') .. ' credited (the server credited 2: the rest is a phantom dagger in the record)')
+  -- The same shape for a pure receive: 4 daggers, +2, split 4 off: 4, 2, 6.
+  env.setInventory(pack(4)); id879.tick(501.5); id879.tick(501.8) -- a real fall to 4, seen twice
+  local c0 = credited('iron dagger')
+  env.setInventory(pack(2)); id879.tick(502.1) -- the adds landed (6), the split took 4 off
+  env.setInventory(pack(6)); id879.tick(502.4)
+  check('a receive of 2 whose split dips under the old count credits 2', credited('iron dagger') - c0 == 2,
+    (credited('iron dagger') - c0) .. ' credited')
 end
 
 -- An active effect is judged against the book and the inventory (#359), so it waits behind the
