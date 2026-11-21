@@ -202,8 +202,9 @@ NPC_, FACT and CELL records, per journal:
 
 The plans hold ids, cell names and positions only. On the retail masters (2026-11-17): 772
 plans (758 quests, 7 rank-ups, 7 readmissions); planned classes talk 50, seams 506, script 159,
-unplayable 57 (17 with no step at all). INFO order across expansions is the file order
-(PNAM/NNAM are not resolved), so `mayAnswerFirst` is a hint; the run's `expectInfo` decides.
+unplayable 57 (17 with no step at all). INFOs are in the engine's order (PNAM, as ESM::InfoOrder:
+OT3-882); `mayAnswerFirst` is still a hint (a filter the plan judges leniently), and the run's
+`expectInfo` decides.
 
 **Running** (s710): per step, travel, meet the seams (each logged), `talkTo`, teach the topic
 when it is not offered (a logged seam), `pickTopic`, `choose`, check every answering INFO,
@@ -279,6 +280,25 @@ combat.lua relays to the peer (a test hit rides the relay under `[limits] harnes
 its own body and credits this character as the hitter, and the seam holds on the WorldKillCount
 that comes back (`_qmrun.mjs` killHit/afterHit). The kills the earlier runs passed were not real
 either; the next run says which kill plans still block when the peer really kills.
+
+**The 8f7a1778 runs (OT3-882)** blocked 8 plans on "answered by INFO a, the plan wants b". The
+planner's share, fixed in quest-plans.mjs:
+- `Journal` only raises the index (Gilvas Barelo writes A2_4_MiloGone 50 then 49: the character is
+  at 50); a line that wrote a later stage passes the stages up to it;
+- disposition is the engine's derived one: the faction term (FACT reactions, fDispFaction* GMSTs),
+  PCRaiseRank/PCJoinFaction, and a played line's ModDisposition/SetDisposition (Sul-Matuul's
+  PCRaiseRank makes Sakiran 54: her disposition-50 Needle line answers; A2_6_Incarnate 20);
+- the greeting runs before a topic: its result (Dratha's -25 to a man: her disposition-0 line, not
+  the 40 one; B7_DrathaHort 30), and a greeting that opens a choice or says Goodbye makes the topic
+  unaskable unless a seam stops it (Divayth Fyr's Dwemer-piece greeting: stage 15 is its choice 1,
+  A2_3_CorprusCure); TalkedToPC is judged (0 through the first conversation with that NPC);
+- an INFO an earlier one with the same filters or fewer always answers before is never planned
+  for that speaker (Duldrar Saren's low-rank Temple greetings before the high-rank one:
+  A2_4_MiloPrisonSafe 100 now goes through the Grand Inquisitor's "proper authorization").
+Not the planner: A1_SleepersAwake needs night (sleeperScript recomputes sleeperOn from GameHour;
+planned unplayable); A2_3_CorprusSafe, FG_DebtOrc (solo) and B6_UlesHort (solo) had their planned
+disposition seam (ModDisposition on Uupse Fyr, Nar gro-Shagramph, Nevena Ules) not hold at the
+pick, while the same plans played for A in the pair run (OT3-883).
 
 **Still to do**: the first run on a baked image, script classes off and on; every `blocked`
 row becomes a ticket; the totals go into docs/GATE-EVIDENCE-V2.md. Then persuasion and message

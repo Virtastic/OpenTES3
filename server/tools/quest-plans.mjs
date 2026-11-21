@@ -188,6 +188,10 @@ export function choicesOffered(result) {
 export function loadExtras(files) {
   const npcs = new Map(), factions = new Map(), infos = new Map(), journalFile = new Map(), creatures = new Set();
   const reactions = new Map(), gmst = {};
+  // OT3-882: each dialogue's INFOs in the ENGINE's order (ESM::InfoOrder): a record goes right
+  // after its PNAM (an empty PNAM: first; a PNAM not loaded: last), and a later file's copy of a
+  // record moves only when its PNAM changed. A record with no PNAM subrecord at all is appended.
+  const order = new Map(); // dial id -> { list: [infoId], prev: Map(infoId -> pnam) }
   for (const [fi, f] of files.entries()) {
     let dialType = null, dialId = null;
     for (const rec of readRecords(f)) {
@@ -201,6 +205,17 @@ export function loadExtras(files) {
       }
       if (t === 'INFO' && dialId !== null) {
         const iid = zstr(sub(rec, 'INAM'));
+        if (!order.has(dialId)) order.set(dialId, { list: [], prev: new Map() });
+        const o = order.get(dialId);
+        const pn = sub(rec, 'PNAM');
+        const prev = pn ? zstr(pn) : null;
+        const at = o.list.indexOf(iid);
+        if (!(at >= 0 && o.prev.get(iid) === prev)) {
+          if (at >= 0) o.list.splice(at, 1);
+          const p = prev === null ? -2 : prev === '' ? -1 : o.list.indexOf(prev);
+          o.list.splice(prev === null || (prev !== '' && p < 0) ? o.list.length : p + 1, 0, iid);
+          o.prev.set(iid, prev);
+        }
         const d = sub(rec, 'DATA');
         infos.set(iid, {
           race: zstr(sub(rec, 'RNAM')).toLowerCase() || undefined,
@@ -249,7 +264,7 @@ export function loadExtras(files) {
       }
     }
   }
-  return { npcs, factions, infos, journalFile, creatures, reactions, gmst };
+  return { npcs, factions, infos, journalFile, creatures, reactions, gmst, order };
 }
 
 // ---------------------------------------------------------------- the simulated character
@@ -321,6 +336,16 @@ const speakerFits = (npc, info, extra) => {
 export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = {}) {
   const db = load(files);
   const ex = loadExtras(files);
+  // The engine's INFO order (OT3-882; load() keeps the file order: a later file's new INFO went to
+  // the end of its dialogue, wherever its PNAM puts it).
+  for (const [id, d] of db.dials) {
+    const o = ex.order.get(id);
+    if (!o) continue;
+    const sorted = new Map();
+    for (const iid of o.list) if (d.infos.has(iid)) sorted.set(iid, d.infos.get(iid));
+    for (const [iid, inf] of d.infos) if (!sorted.has(iid)) sorted.set(iid, inf);
+    d.infos = sorted;
+  }
   const loadOrder = files.map((f) => f.replace(/^.*[\\/]/, ''));
   const expOf = (fi) => (fi === undefined ? 'unknown' : String(loadOrder[fi] ?? '').replace(/\.(esm|esp|omwaddon)$/i, '').toLowerCase());
 
@@ -549,6 +574,11 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
     if (info.pcFaction) {
       const want = Math.max(1, (extra?.pcRank ?? -1) + 1);
       if ((state.faction.get(info.pcFaction) ?? 0) < want) seams.push({ k: 'faction', id: info.pcFaction, rank: want });
+    } else if ((extra?.pcRank ?? -1) >= 0) {
+      // A PC rank with no PC faction: the speaker's faction (the engine's testPlayer).
+      const fac = npc?.faction ?? info.faction;
+      if (!fac) return null;
+      if ((state.faction.get(fac) ?? 0) < extra.pcRank + 1) seams.push({ k: 'faction', id: fac, rank: extra.pcRank + 1 });
     }
     if (npc && extra && extra.disposition > dispositionOf(npc, state)) {
       // The runner's seam is ModDisposition by `value`: enough to lift even a base below 0.
@@ -676,6 +706,23 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
     }
     return null;
   }
+  /** True when INFO `x`, before `info` in its dialogue, answers whenever `info` could (OT3-882):
+   *  it fits `npc`, asks no choice, wants no higher PC rank in the same faction nor a higher
+   *  disposition, and each of its conditions is one of `info`'s own. Duldrar Saren's "low rank"
+   *  Temple greetings (PC rank >= 4) come before the "high rank" ones (>= 9) with the same
+   *  TalkedToPC filter, so the high-rank line that writes A2_4_MiloPrisonSafe 100 never answers
+   *  in this engine. */
+  function dominates(x, info, npc) {
+    const ex1 = ex.infos.get(x.id), ex2 = ex.infos.get(info.id);
+    if (!speakerFits(npc, x, ex1)) return false;
+    if (x.cell && !(placedAt.get(npc.id)?.cell ?? '').startsWith(x.cell)) return false;
+    const r1 = ex1?.pcRank ?? -1, r2 = ex2?.pcRank ?? -1;
+    if (x.pcFaction ? x.pcFaction !== info.pcFaction || r1 > r2 : r1 >= 0 && (info.pcFaction || r1 > r2)) return false;
+    if ((ex1?.disposition ?? 0) > (ex2?.disposition ?? 0)) return false;
+    const key = (c) => `${c.type}|${c.fn}|${c.cmp}|${c.name}|${c.value}`;
+    const mine = new Set(info.conds.map(key));
+    return x.conds.every((c) => mine.has(key(c)) && !(decodeCond(c).kind === 'func' && decodeCond(c).fn === 50) && !(decodeCond(c).kind === 'global' && /^random/.test(c.name)));
+  }
   /** An item seam that stops shadow INFO `x` from answering (OT3-871: Caius's "orders" line for a
    *  player without the Progress of Truth, `item bk_progressoftruth == 0`, came before the stage
    *  50 line; Angaredhel's "gold < 25" line before the one that sells the papers): give enough of
@@ -694,6 +741,15 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
   /** The NPC who can speak every line of `chain` (OT3-871: Ahasour stood for "nerevarine
    *  prophecies" stage 20, whose answer has no actor, but the chain's opener was Zabamund's own
    *  line): `base` when it fits all, else the speaker of one of the chain's lines that does. */
+  /** Every placed NPC who can speak each line of `chain`, nearest first (as speakerFor sorts). */
+  function chainSpeakers(chain, nearCell) {
+    const fac = chain.map((l) => l.info.faction).find(Boolean);
+    const pool = fac ? (npcsByFaction.get(fac) ?? []) : allPlaced;
+    const out = pool.filter((n) => chain.every((l) => speakerFits(n, l.info, ex.infos.get(l.info.id)) && (!l.info.cell || placedAt.get(n.id).cell.startsWith(l.info.cell))));
+    out.sort((x, y) => (placedAt.get(x.id).cell === nearCell ? 0 : 1) - (placedAt.get(y.id).cell === nearCell ? 0 : 1)
+      || (db.interiors.has(placedAt.get(x.id).cell) ? 0 : 1) - (db.interiors.has(placedAt.get(y.id).cell) ? 0 : 1) || x.id.localeCompare(y.id));
+    return out;
+  }
   function chainSpeaker(chain, base, nearCell) {
     const fits = (n) => !!n && !n.creature && chain.every((l) => speakerFits(n, l.info, ex.infos.get(l.info.id))
       && (!l.info.cell || (placedAt.get(n.id)?.cell ?? '').startsWith(l.info.cell)));
@@ -711,10 +767,15 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
     if (base.creature) return { cost: 1000, why: `a creature (${info.actor}) speaks INFO ${info.id}` };
     const chains = choicePaths(dial, info);
     if (!chains.length) return { cost: 1000, why: `no INFO of "${dial.id}" offers the choice INFO ${info.id} answers` };
-    let best = null, branch = false, choiceShadow = null, greetBlock = null;
+    let best = null, branch = false, choiceShadow = null, greetBlock = null, dominated = null;
     for (const chain of chains) {
-      const npc = chainSpeaker(chain, base, nearCell);
+      let npc = chainSpeaker(chain, base, nearCell);
       if (!npc) continue;
+      // A speaker for whom an earlier line always answers first (OT3-882: Falx Carius's own
+      // blanket "booze" line before the guards' one) hands the step to another who fits the chain.
+      const lead = [...dial.infos.values()];
+      const domFor = (n) => lead.slice(0, lead.indexOf(chain[0].info)).some((x) => dominates(x, chain[0].info, n));
+      if (domFor(npc)) npc = chainSpeakers(chain, nearCell).find((n) => !domFor(n)) ?? npc;
       const seams = [];
       const sim = cloneState(state);
       let ok = true, first = [];
@@ -723,6 +784,8 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
         if (!s) { ok = false; break; }
         for (const x of s) { seams.push(x); applySeam(sim, x); }
         if (li === 0) {
+          const dom = [...dial.infos.values()].slice(0, [...dial.infos.values()].indexOf(link.info)).find((x) => dominates(x, link.info, npc));
+          if (dom) { ok = false; dominated ??= { info: dom.id, of: link.info.id }; break; }
           // The topic pick: an earlier line that answers first is a hint (mayAnswerFirst), unless an
           // item seam stops it; a chain without one is preferred (OT3-871: A2_6_Incarnate 15 took
           // the opener "journal >= 5", which "journal >= 10" answers first once stage 10 is set,
@@ -783,6 +846,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
     if (!best) {
       return { cost: 1000, why: branch ? `another branch (INFO ${info.id})`
         : choiceShadow ? `INFO ${choiceShadow.info} answers choice ${choiceShadow.n} first (INFO ${info.id})`
+          : dominated ? `INFO ${dominated.info} always answers before INFO ${dominated.of} (the same filters or fewer, earlier in "${dial.id}")`
           : greetBlock ? `the greeting INFO ${greetBlock.info} ${greetBlock.what} before "${dial.id}" can be asked (INFO ${info.id})` : `INFO ${info.id}: a condition no value meets` };
     }
     const { chain, seams, sim, npc, first } = best;

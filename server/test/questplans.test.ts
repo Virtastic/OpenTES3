@@ -30,10 +30,14 @@ function scpt(id: string, text: string): Buffer {
   const schd = Buffer.alloc(52); schd.write(id, 0, 'latin1');
   return record('SCPT', [['SCHD', schd], ['SCTX', raw(text)]]);
 }
-const dial = (id: string, type: number) => record('DIAL', [['NAME', z(id)], ['DATA', u8(type)]]);
-function info(o: { id: string; index?: number; disposition?: number; result?: string; actor?: string; faction?: string; pcFaction?: string; pcRank?: number; name?: boolean; finished?: boolean; conds?: [string, number][] }): Buffer {
+// Each INFO names the one before it in its dialogue (PNAM), as a real file does: the planner puts
+// INFOs in the engine's order by it (OT3-882).
+let lastInfo = '';
+const dial = (id: string, type: number) => { lastInfo = ''; return record('DIAL', [['NAME', z(id)], ['DATA', u8(type)]]); };
+function info(o: { id: string; prev?: string; index?: number; disposition?: number; result?: string; actor?: string; faction?: string; pcFaction?: string; pcRank?: number; name?: boolean; finished?: boolean; conds?: [string, number][] }): Buffer {
   const data = Buffer.alloc(12); data.writeInt32LE(o.index ?? o.disposition ?? 0, 4); data.writeInt8(-1, 8); data.writeInt8(-1, 9); data.writeInt8(o.pcRank ?? -1, 10);
-  const subs: Sub[] = [['INAM', z(o.id)], ['PNAM', z('')], ['NNAM', z('')], ['DATA', data]];
+  const subs: Sub[] = [['INAM', z(o.id)], ['PNAM', z(o.prev ?? lastInfo)], ['NNAM', z('')], ['DATA', data]];
+  lastInfo = o.id;
   if (o.actor) subs.push(['ONAM', z(o.actor)]);
   if (o.faction) subs.push(['FNAM', z(o.faction)]);
   if (o.pcFaction) subs.push(['DNAM', z(o.pcFaction)]);
@@ -479,4 +483,41 @@ test('OT3-882: a greeting that ends the talk is stopped by a seam -- another que
     npc('tien'), ...hall('tien')]).byId.q_tien;
   assert.deepEqual(stagesOf(t), [['talk', 1]]);
   assert.deepEqual(t.steps[0].seams, [{ k: 'journal', quest: 'q_hunt', value: 100 }]);
+});
+
+test('OT3-882: a line an earlier one always answers before is never planned (A2_4_MiloPrisonSafe: Duldrar Saren\'s low-rank Temple greetings come first)', () => {
+  const p = run([...quest('q_prison', [100], 100),
+    dial('greeting 1', 2),
+    info({ id: 'low-first', actor: 'duldrar', pcFaction: 'temple', pcRank: 4, conds: [['01630', 0]], result: 'ModDisposition -10' }),
+    info({ id: 'low', actor: 'duldrar', pcFaction: 'temple', pcRank: 4, result: 'ModDisposition -10' }),
+    info({ id: 'high-first', actor: 'duldrar', pcFaction: 'temple', pcRank: 9, conds: [['01630', 0]], result: 'Journal q_prison 100' }),
+    info({ id: 'high', actor: 'duldrar', pcFaction: 'temple', pcRank: 9 }),
+    npc('duldrar'), ...hall('duldrar')]).byId.q_prison;
+  // The old planner asked for Temple rank 10 and the high-rank line; any rank that passes it passes
+  // the low-rank line (PC rank >= 4, the same TalkedToPC filter) before it.
+  assert.equal(p.class, 'unplayable');
+  assert.ok(!p.steps.some((x: Step) => x.act === 'talk'), JSON.stringify(p.steps));
+  assert.match(p.steps.find((x: Step) => x.act === 'hook')?.why ?? '', /INFO low-first always answers before INFO high-first/);
+  // ... unless another speaker fits the line and has no such earlier line of its own.
+  const guards = run([...quest('q_booze', [30], 30),
+    dial('booze', 0),
+    info({ id: 'falx-any', actor: 'falx' }),
+    info({ id: 'guard-ask', faction: 'legion', result: 'Journal q_booze 30' }),
+    npc('falx', { faction: 'legion' }), npc('gaea', { faction: 'legion' }), ...hall('falx', 'gaea')]).byId.q_booze;
+  assert.equal(guards.steps[0].npc, 'gaea');
+});
+
+test('OT3-882: INFOs follow the engine order across files -- a plugin\'s INFO goes where its PNAM puts it, not at the end', () => {
+  const dir = tmpDir('questplans-order-');
+  const master = [...quest('q_order', [10], 10), dial('topic', 0), info({ id: 'plain', actor: 'npc1' }), npc('npc1'), ...hall('npc1')];
+  const plugin = [dial('topic', 0), info({ id: 'first', actor: 'npc1', prev: '', result: 'Journal q_order 10' })]; // PNAM '': first
+  writeFileSync(join(dir, 'Master.esm'), Buffer.concat([header(), ...master]));
+  writeFileSync(join(dir, 'Plugin.esp'), Buffer.concat([header(), ...plugin]));
+  const out = join(dir, 'out');
+  const r = spawnSync(process.execPath, [TOOL, '--out-dir', out, join(dir, 'Master.esm'), join(dir, 'Plugin.esp')], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const p = JSON.parse(readFileSync(join(out, 'plans.json'), 'utf8')).plans.find((x: { id: string }) => x.id === 'q_order');
+  // In file order 'plain' (no filter) came first and would answer instead.
+  assert.equal(p.steps[0].expectInfo, 'first');
+  assert.equal(p.steps[0].mayAnswerFirst, undefined);
 });
