@@ -34,6 +34,8 @@ interface Lib {
   killHit: (rec: string, damage?: number) => string;
   afterHit: (o: { tally: number; want: number; sinceHitMs: number }) => string;
   splitWhy: (message: unknown, max?: number) => { why: string; tail: string };
+  stepPassed: (journal: unknown, step: { stage?: number; forced?: boolean } | undefined) => boolean;
+  killSpots: (seam: Record<string, unknown>) => { cell: string | null; pos: number[] | null; count: number }[];
 }
 type P = { x: number; y: number; z: number };
 const load = async () => await import(pathToFileURL(LIB).href) as Lib;
@@ -234,4 +236,35 @@ test('OT3-881: a blocked row keeps what the runner said; the client log tail goe
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
   assert.equal((src.match(/const w = splitWhy\(e\.message\)/g) ?? []).length, 2); // A and B
   assert.doesNotMatch(src, /why = String\(e\.message\)\.slice\(0, 400\)/);
+});
+
+test('OT3-884: a greeting the last kill step\'s script forced is passed once the journal reads its stage; the kill waits for its stage or later', { skip }, async () => {
+  const { stepPassed } = await load();
+  // FG_Vas: ulyneFollow writes 70 and ForceGreetings; Ulyne's greeting writes 80 before we look.
+  assert.equal(stepPassed(80, { stage: 80, forced: true }), true);
+  assert.equal(stepPassed(85, { stage: 80, forced: true }), true);
+  assert.equal(stepPassed(70, { stage: 80, forced: true }), false);
+  assert.equal(stepPassed(80, { stage: 80 }), false); // not forced: our talk plays it
+  assert.equal(stepPassed(null, { stage: 0, forced: true }), false);
+  assert.equal(stepPassed(undefined, { stage: 80, forced: true }), false);
+  assert.equal(stepPassed(10, { stage: 5 }), true); // alreadyPast still holds
+  const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
+  assert.match(src, /if \(stepPassed\(at, step\)\)/);
+  const kill = src.slice(src.indexOf("if (step.act === 'kill') {"), src.indexOf('// talk. The seams that travel'));
+  assert.match(kill, /await c\.waitFor\(doneExpr\(plan, step\), STAGE_MS, 'stage'\)/);
+  assert.doesNotMatch(kill, /waitFor\(stageExpr\(plan\.id, step\.stage\), STAGE_MS/);
+});
+
+test('OT3-884: a dead seam over several cells kills cell by cell, as many as stand in each (FG_RatHunt: 1 in the house, 2 in the storage)', { skip }, async () => {
+  const { killSpots } = await load();
+  const seam = { k: 'dead', npc: 'rat_cave_fgrh', n: 3, cell: 'house', pos: [755, 3, 27],
+    spots: [{ cell: 'storage', pos: [122, -169, 72] }, { cell: 'house', pos: [755, 3, 27] }, { cell: 'storage', pos: [245, -119, 72] }] };
+  assert.deepEqual(killSpots(seam), [{ cell: 'house', pos: [755, 3, 27], count: 1 }, { cell: 'storage', pos: [122, -169, 72], count: 2 }]);
+  assert.deepEqual(killSpots({ k: 'dead', npc: 'x', cell: 'c', pos: [1, 2, 3] }), [{ cell: 'c', pos: [1, 2, 3], count: 1 }]);
+  assert.deepEqual(killSpots({ k: 'dead', npc: 'x', n: 2 }), [{ cell: null, pos: null, count: 2 }]);
+  const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
+  const dead = src.slice(src.indexOf("case 'dead': {"), src.indexOf('default: break; // unsupported'));
+  assert.match(dead, /const spots = killSpots\(s\)/);
+  assert.match(dead, /for \(const spot of spots\)/);
+  assert.match(dead, /goTo\(ctx, c, cells, spot\.cell, spot\.pos\)/);
 });

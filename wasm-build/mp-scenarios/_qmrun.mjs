@@ -40,6 +40,14 @@ export function alreadyPast(journal, stage) {
   return Number.isFinite(j) && j > Number(stage);
 }
 
+/** True when a step needs no playing: its stage is already past, or it is the greeting the previous
+ *  step's script forced (`forced`, OT3-884: ulyneFollow writes FG_Vas 70 and ForceGreetings, and
+ *  Ulyne's greeting writes 80 on the spot) and the journal already reads its stage. */
+export function stepPassed(journal, step) {
+  if (alreadyPast(journal, step?.stage)) return true;
+  return !!step?.forced && Number.isFinite(Number(journal)) && journal !== null && Number(journal) >= Number(step.stage);
+}
+
 /** Where the matrix JSON goes: QUEST_OUT (relative to the checkout), else
  *  quest-matrix/<run id>-<mode>[-classes].json under it. `join`/`isAbsolute` from node:path. */
 export function matrixPath(env, root, runId, mode, { join, isAbsolute }) {
@@ -186,4 +194,24 @@ export function afterHit({ tally, want, sinceHitMs }) {
 export function splitWhy(message, max = 900) {
   const [head, ...rest] = String(message ?? '').split('\n--- last logs ---\n');
   return { why: head.slice(0, max), tail: rest.join('\n').slice(-1_500) };
+}
+
+/** The spots a `dead` seam kills at, in order (OT3-884), as { cell, pos, count }: its `spots` (every
+ *  placed body, when n > 1: FG_RatHunt's cave rats, one in Drarayne Thelas' house and two in her
+ *  storage) grouped by cell, the seam's own cell first; `count` is how many bodies stand there.
+ *  Without spots, the seam's own spot (count n); without a cell, one spot with none (kill where we
+ *  stand). */
+export function killSpots(seam) {
+  const n = Math.max(1, Number(seam?.n ?? 1));
+  const spots = (Array.isArray(seam?.spots) ? seam.spots : []).filter((x) => x && x.cell && Array.isArray(x.pos));
+  if (!spots.length) return [seam?.cell && Array.isArray(seam.pos) ? { cell: seam.cell, pos: seam.pos, count: n } : { cell: null, pos: null, count: n }];
+  const by = new Map();
+  for (const x of spots) {
+    const row = by.get(x.cell);
+    if (row) row.count++;
+    else by.set(x.cell, { cell: x.cell, pos: x.pos, count: 1 });
+  }
+  const own = seam?.cell && by.get(seam.cell);
+  if (own && Array.isArray(seam.pos)) own.pos = seam.pos;
+  return [...(own ? [own] : []), ...[...by.values()].filter((x) => x !== own)];
 }

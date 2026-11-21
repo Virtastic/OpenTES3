@@ -63,7 +63,7 @@ import { basename, isAbsolute, join } from 'node:path';
 import { BOOT, RETAIL, ROOT } from './_phase.mjs';
 import { countOf, factionOf } from './_journey.mjs';
 import { snap, stepLeaks } from './_isolation.mjs';
-import { afterHit, alreadyPast, fallbackPath, fetchLine, freshPerPlan, killHit, matrixPath, seamOrder, splitWhy, unseenAction } from './_qmrun.mjs';
+import { afterHit, fallbackPath, fetchLine, freshPerPlan, killHit, killSpots, matrixPath, seamOrder, splitWhy, stepPassed, unseenAction } from './_qmrun.mjs';
 import { bot, changeCellAndBack, choose, clearWindows, closeAll, goodbye, pickTopic, stageExpr, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 
 export const managedPeer = true;
@@ -169,13 +169,22 @@ async function applySeam(ctx, c, cells, s, step) {
       // OT3-881: and the kill goes through the peer (killThroughHolder): killnpc killed only
       // this client's puppet, which the peer stood back up (12 blocks on 8f7a1778).
       const n = Math.max(1, Number(s.n ?? 1));
-      if (s.cell && s.pos) await goTo(ctx, c, cells, s.cell, s.pos);
-      // The probe keeps one row per record (the first), so only the first kill waits for a standing
-      // one; mpTestHit itself picks the nearest living body of the record each time.
-      for (let k = await deadCount(c, s.npc); k < n; k++) {
-        if (k === 0) await c.waitFor(standing(s.npc), 60_000, `${c.name}: seam ${label}: ${s.npc} seen standing`);
-        await killThroughHolder(ctx, c, s.npc, k + 1, `seam ${label}`);
+      // OT3-884: n bodies may stand in several cells (FG_RatHunt: one cave rat in Drarayne Thelas'
+      // house, two in her storage); the 8f7a1778+2d2a7e16 runs killed the one and struck at nothing
+      // ("mpTestHit: no victim"). Each cell is visited in turn and as many bodies as stand there
+      // are killed, until the count is reached.
+      let k = await deadCount(c, s.npc);
+      const spots = killSpots(s);
+      for (const spot of spots) {
+        if (k >= n) break;
+        if (spot.cell && spot.pos) await goTo(ctx, c, cells, spot.cell, spot.pos);
+        // The probe keeps one row per record (the holder's first body), so only a cell's first kill
+        // waits for a standing one; mpTestHit itself picks the nearest living body each time.
+        await c.waitFor(standing(s.npc), 60_000, `${c.name}: seam ${label}: ${s.npc} seen standing in ${spot.cell ?? 'this cell'}`);
+        for (let here = 0; here < spot.count && k < n; here++, k++) await killThroughHolder(ctx, c, s.npc, k + 1, `seam ${label}`);
+        k = await deadCount(c, s.npc);
       }
+      if (k < n) throw new Error(`timeout: ${c.name}: seam ${label}: GetDeadCount ${s.npc} reached ${k} of ${n} after ${spots.length} spot(s)`);
       break;
     }
     default: break; // unsupported: logged, the step decides
@@ -266,7 +275,7 @@ async function playStep(ctx, c, cells, plan, step, side) {
   // An earlier step's line set a later stage as well (OT3-865: b5_sarethihort 5 read 10): this
   // stage was passed through, not missed.
   const at = await stageOf(c, plan.id);
-  if (alreadyPast(at, step.stage)) { ctx.log(`  (${c.name}: ${plan.id} already at ${at}: step ${step.act} ${step.stage} passed)`); return { seams }; }
+  if (stepPassed(at, step)) { ctx.log(`  (${c.name}: ${plan.id} already at ${at}: step ${step.act} ${step.stage} passed)`); return { seams }; }
   if (step.act === 'hook') {
     seams.push(`HOOK stage ${step.stage} (${step.why})`);
     await c.cmd(`quest:${plan.id}:${step.stage}`);
@@ -304,7 +313,9 @@ async function playStep(ctx, c, cells, plan, step, side) {
     // saw the death, so bolvynScript's OnDeath and ulyneFollow's GetDeadCount never ran there).
     seams.push(`KILL ${step.npc} by hitn: through the holder`);
     await killThroughHolder(ctx, c, step.npc, (await deadCount(c, step.npc)) + 1, `kill ${step.npc}`).catch((e) => fail(`${step.npc} did not die: ${e.message}`));
-    await c.waitFor(stageExpr(plan.id, step.stage), STAGE_MS, 'stage').catch(async () => fail(`the death of ${step.npc} did not set ${step.stage} (${step.script}; journal ${await stageOf(c, plan.id)})`));
+    // The stage or a later one (OT3-884): ulyneFollow's ForceGreeting plays Ulyne's greeting at once
+    // and its line writes FG_Vas 80 over the 70 before we look (the 8f7a1778+2d2a7e16 runs read 80).
+    await c.waitFor(doneExpr(plan, step), STAGE_MS, 'stage').catch(async () => fail(`the death of ${step.npc} did not set ${step.stage} (${step.script}; journal ${await stageOf(c, plan.id)})`));
     return { seams };
   }
   // talk. The seams that travel (a `dead` seam walks to its victim) first, then the speaker's

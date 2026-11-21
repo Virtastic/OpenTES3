@@ -20,9 +20,12 @@
 //                                                              then sets the stage by hook (a seam)
 //   { act: 'hook', stage, why }                               -- nothing in the data sets it
 // A talk or kill step whose NPC some script or dialogue line Enables carries `enableable: true`.
+// A kill step whose script ForceGreetings carries `forceGreets: <npc>`, and the greeting step of
+// that NPC right after it `forced: true` (the ForceGreeting plays it; OT3-884).
 // A SEAM is { k, ... } with k one of: journal (quest, value), global (name, value), item (id, n),
 // faction (id, rank: 1-based), skill (id, value), attribute (id, value), reputation (faction, value),
-// disposition (npc, value), local (npc, name, value), dead (npc), expel (faction), level (value),
+// disposition (npc, value), local (npc, name, value), dead (npc, n?, cell, pos, spots?: every placed
+// body when n > 1, OT3-884), expel (faction), level (value),
 // unsupported (what): the runner cannot meet it and says so (persuasion, a PC stat it has no hook
 // for, a disposition below the NPC's own).
 //
@@ -357,6 +360,14 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
   // cell, so the runner killed nothing in the speaker's cell and the Dead filter read 0.
   const victimAt = new Map(placedAt);
   for (const [refKey, p] of db.placed) if (ex.creatures.has(p.id) && !victimAt.has(p.id)) victimAt.set(p.id, { cell: p.cell, pos: (p.pos ?? [0, 0, 0]).map((n) => Math.round(n)), refKey });
+  // Every placed body of an actor (OT3-884): FG_RatHunt's three cave rats stand one in Drarayne
+  // Thelas' house and two in her storage, so a seam that must kill n of them names each spot.
+  const victimSpots = new Map();
+  for (const [refKey, p] of db.placed) {
+    if (!ex.npcs.has(p.id) && !ex.creatures.has(p.id)) continue;
+    if (!victimSpots.has(p.id)) victimSpots.set(p.id, []);
+    victimSpots.get(p.id).push({ cell: p.cell, pos: (p.pos ?? [0, 0, 0]).map((n) => Math.round(n)), refKey });
+  }
   // Each actor's own script (OT3-871: a local seam the script recomputes every frame cannot hold).
   const scriptOf = new Map();
   for (const [sid, objs] of db.attached) for (const o of objs) scriptOf.set(o, sid);
@@ -392,6 +403,10 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
     const out = {};
     const owner = (db.attached.get(kill.script) ?? []).find((o) => ex.npcs.has(o));
     if (owner && owner !== kill.actor && /getcurrentaipackage\s*==\s*3\b/i.test(text)) out.follower = owner;
+    // OT3-884: a script that ForceGreetings once it wrote the stage (ulyneFollow: Journal FG_Vas 70,
+    // then ForceGreeting) plays its owner's greeting on the spot, and that greeting's line moves the
+    // journal on (Ulyne's "We have done what we came to do": FG_Vas 80) before the runner looks.
+    if (owner && owner !== kill.actor && /\bforcegreeting\b/i.test(text)) out.forceGreets = owner;
     // bolvynScript's shape: `if ( GetPCCell "X" == 0 )` around an OnDeath that writes something
     // else (a prefix of the cell name, as GetPCCell matches: "Vivec, Arena").
     const pc = /getpccell\s*,?\s*"([^"]+)"\s*==\s*0/i.exec(text);
@@ -500,7 +515,8 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
         const cur = state.dead.has(c.name) ? 1 : 0;
         if (compare(cur, c.cmp, c.value)) continue;
         const n = satisfying(c.cmp, c.value);
-        if (n >= 1) seams.push({ k: 'dead', npc: c.name, ...(n > 1 ? { n } : {}), ...(victimAt.get(c.name) ?? {}), ...(state.moved.get(c.name) ?? {}) }); // n: "dead rat_cave_fgrh >= 3"
+        const spots = n > 1 && !state.moved.has(c.name) ? victimSpots.get(c.name) ?? [] : [];
+        if (n >= 1) seams.push({ k: 'dead', npc: c.name, ...(n > 1 ? { n } : {}), ...(victimAt.get(c.name) ?? {}), ...(state.moved.get(c.name) ?? {}), ...(spots.length > 1 ? { spots } : {}) }); // n: "dead rat_cave_fgrh >= 3"
         else seams.push({ k: 'unsupported', what: `${c.name} must be alive` });
       } else if (c.kind === 'local' || c.kind === 'notLocal') {
         if (c.kind === 'notLocal') continue; // "the speaker has no such local": a speaker filter
@@ -767,7 +783,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
     if (base.creature) return { cost: 1000, why: `a creature (${info.actor}) speaks INFO ${info.id}` };
     const chains = choicePaths(dial, info);
     if (!chains.length) return { cost: 1000, why: `no INFO of "${dial.id}" offers the choice INFO ${info.id} answers` };
-    let best = null, branch = false, choiceShadow = null, greetBlock = null, dominated = null;
+    let best = null, branch = false, choiceShadow = null, greetBlock = null, dominated = null, deadSpeaker = null;
     for (const chain of chains) {
       let npc = chainSpeaker(chain, base, nearCell);
       if (!npc) continue;
@@ -836,6 +852,10 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
         if (li !== chain.length - 1) applyLine(sim, link.info.result, npc);
       }
       if (!ok) continue;
+      // A speaker this path killed (an earlier step's dead seam or kill, OT3-884: FG_AlofsFarm 15's
+      // "Alof is dead" seam, then Alof's own stage-30 line) answers nothing: the per-character view
+      // holds the body disabled (actorProbeOff), as the dead are.
+      if (sim.dead.has(npc.id)) { deadSpeaker ??= npc.id; continue; }
       // A chain that needs THIS quest elsewhere than the path put it is another branch.
       if (seams.some((x) => x.k === 'journal' && x.quest === questId)) { branch = true; continue; }
       const plain = seams.filter((x) => x.k !== 'requires');
@@ -845,6 +865,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
     }
     if (!best) {
       return { cost: 1000, why: branch ? `another branch (INFO ${info.id})`
+        : deadSpeaker ? `the speaker ${deadSpeaker} is dead on this path (INFO ${info.id})`
         : choiceShadow ? `INFO ${choiceShadow.info} answers choice ${choiceShadow.n} first (INFO ${info.id})`
           : dominated ? `INFO ${dominated.info} always answers before INFO ${dominated.of} (the same filters or fewer, earlier in "${dial.id}")`
           : greetBlock ? `the greeting INFO ${greetBlock.info} ${greetBlock.what} before "${dial.id}" can be asked (INFO ${info.id})` : `INFO ${info.id}: a condition no value meets` };
@@ -938,6 +959,10 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
         const best = bestFor(st);
         if (!best.step) { skipped.set(st.index, best.why); continue; }
         skipped.delete(st.index);
+        // OT3-884: the greeting the previous step's script forces (forceGreets) is played by that
+        // ForceGreeting, not by our talk: the runner passes it once the journal reads its stage.
+        const prev = plan.steps[plan.steps.length - 1];
+        if (prev?.forceGreets && best.step.act === 'talk' && best.step.topic === null && best.step.npc === prev.forceGreets) best.step.forced = true;
         plan.steps.push(best.step);
         state = best.sim;
         if (best.result) applyLine(state, best.result, ex.npcs.get(best.step.npc));
@@ -982,6 +1007,19 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
       // Kept only when it lifts that shadow (the later step may need the same state itself) and
       // still plays the shadowed stage (without the culprit it may have no way there at all).
       if (!again.steps.some((x) => x.stage === culprit.at && x.act !== 'hook' && !(x.mayAnswerFirst ?? []).includes(culprit.info))) { exclude.delete(culprit.stage); break; }
+      plan = again;
+    }
+    // A STAGE WHOSE SPEAKER THE PATH KILLED (OT3-884): FG_AlofsFarm 15 is Eydis's "Alof is dead"
+    // branch, its seam kills Alof, and 30 and 50 are Alof's own lines. The stage that killed the
+    // speaker is another branch when the path without it plays the stage the death skipped.
+    for (let k = 0; k < plan.stages.length; k++) {
+      const lost = plan.skipped.map((x) => ({ stage: x.stage, npc: /^the speaker (.+) is dead on this path/.exec(x.why)?.[1] })).find((x) => x.npc);
+      if (!lost) break;
+      const killer = plan.steps.find((x) => x.stage !== undefined && x.stage < lost.stage && ((x.act === 'kill' && x.npc === lost.npc) || (x.seams ?? []).some((m) => m.k === 'dead' && m.npc === lost.npc)));
+      if (!killer || exclude.has(killer.stage)) break;
+      exclude.set(killer.stage, `another branch (its ${lost.npc}'s death leaves stage ${lost.stage} no speaker)`);
+      const again = planQuest(q, exclude);
+      if (!again.steps.some((x) => x.stage === lost.stage && x.act !== 'hook')) { exclude.delete(killer.stage); break; }
       plan = again;
     }
     plan.class = classify(plan);
@@ -1034,7 +1072,8 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
     const row = cellRow(s.cell);
     const v = viaBest.get(s.cell);
     if (v && !row.via) { row.via = v.id; row.viaPos = (v.pos ?? [0, 0, 0]).map((n) => Math.round(n)); }
-    for (const x of s.seams ?? []) if (x.k === 'dead' && x.cell) { const r2 = cellRow(x.cell); const v2 = viaBest.get(x.cell); if (v2 && !r2.via) { r2.via = v2.id; r2.viaPos = (v2.pos ?? [0, 0, 0]).map((n) => Math.round(n)); } }
+    const seamCells = (s.seams ?? []).filter((x) => x.k === 'dead').flatMap((x) => [x.cell, ...(x.spots ?? []).map((o) => o.cell)]).filter(Boolean);
+    for (const key of new Set(seamCells)) { const r2 = cellRow(key); const v2 = viaBest.get(key); if (v2 && !r2.via) { r2.via = v2.id; r2.viaPos = (v2.pos ?? [0, 0, 0]).map((n) => Math.round(n)); } }
   }
   return { generated: new Date().toISOString(), loadOrder, cells, plans, summary: summarize(plans) };
 }

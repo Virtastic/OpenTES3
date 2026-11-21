@@ -307,6 +307,23 @@ conversation still open. Now a change this client made since its last write is f
 character's modifier before a new base is applied (actors.lua unrecordedDrift), and an "answered
 by" block carries the disposition the filter read.
 
+**The 8f7a1778+2d2a7e16 runs (OT3-884)**, the kill plans through the peer (14 plans, 5 blocked in
+solo and pair alike). None was a product bug:
+- fg_vas 70 read 80: ulyneFollow writes 70 and ForceGreetings, and Ulyne's greeting ("journal < 80,
+  Daris dead") writes 80 on the spot, as in the game. A kill step whose script ForceGreetings now
+  carries `forceGreets`, the greeting step after it `forced` (passed once the journal reads its
+  stage: `stepPassed`), and the kill step waits for its stage or a later one.
+- fg_alofsfarm 30: Alof was "disabled for this character" because the plan's own stage-15 seam
+  had killed him (Eydis's "Alof is dead" branch), then asked him for 30. A talk step's speaker the
+  path killed answers nothing; the stage that killed it is another branch when the path without
+  it plays the stage the death skipped (also tt_diseasecarrier 40, mt_db_contact 60, bm_wildhunt 49;
+  hr_honorchallenge drops its 80, Ondres's greeting after a kill: that stage wants him beaten, not dead).
+- fg_rathunt 100: one cave rat stands in Drarayne Thelas' house and two in her storage. A `dead`
+  seam over n > 1 bodies carries `spots` (every placed body), and the runner kills cell by cell
+  (`killSpots`; also mv_strayedpilgrim, hr_mudcrabnest, eb_pest).
+- b3_zainabbride 22: the plan of that head played stage 22 again after the line that writes 22 and
+  20; OT3-882's "Journal only raises" planner has no such step.
+
 **Still to do**: the first run on a baked image, script classes off and on; every `blocked`
 row becomes a ticket; the totals go into docs/GATE-EVIDENCE-V2.md. Then persuasion and message
 boxes in the bot, which turn some `unsupported` seams into steps.

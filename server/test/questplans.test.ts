@@ -521,3 +521,45 @@ test('OT3-882: INFOs follow the engine order across files -- a plugin\'s INFO go
   assert.equal(p.steps[0].expectInfo, 'first');
   assert.equal(p.steps[0].mayAnswerFirst, undefined);
 });
+
+test('OT3-884: a kill step whose script ForceGreetings marks the greeting it plays as forced (FG_Vas 70, then Ulyne\'s 80)', () => {
+  const p = run([...quest('q_vas', [50, 70, 80], 80),
+    dial('fight together', 0), info({ id: 'follow', actor: 'ulyne', conds: [['04JX0q_vas', 0]], result: 'Journal q_vas 50\nAiFollow Player 0 0 0 0 0 0 0 0 0' }),
+    dial('greeting 5', 2), info({ id: 'done', actor: 'ulyne', conds: [['04JX4q_vas', 80], ['06DX3daris', 1]], result: 'Journal q_vas 80' }), // journal < 80, dead daris >= 1
+    scpt('ulynefollow', 'Begin ulyneFollow\nif ( GetJournalIndex q_vas >= 80 )\n  return\nendif\nif ( GetCurrentAiPackage == 3 )\n  if ( GetDeadCount "daris" > 0 )\n    Journal q_vas 70\n    AiWander 256 0 0 40 20 20 0 0 0 0 0 0\n    ForceGreeting\n  endif\nendif\nEnd'),
+    npc('ulyne', { script: 'ulyneFollow' }), npc('daris'), ...hall('ulyne', 'daris')]).byId.q_vas;
+  assert.deepEqual(stagesOf(p), [['talk', 50], ['kill', 70], ['talk', 80]]);
+  assert.equal(p.steps[1].forceGreets, 'ulyne');
+  assert.equal(p.steps[2].forced, true);
+  assert.equal(p.steps[0].forced, undefined);
+});
+
+test('OT3-884: a stage whose seam kills a later step\'s speaker is another branch (FG_AlofsFarm 15: "Alof is dead", then Alof\'s 30)', () => {
+  const p = run([...quest('q_alof', [10, 15, 30, 100], 100),
+    dial('orcs', 0),
+    info({ id: 'dead', actor: 'eydis', conds: [['06DX2alof', 0]], result: 'Journal q_alof 15' }), // dead alof > 0
+    info({ id: 'go', actor: 'eydis', conds: [['04JX0q_alof', 0]], result: 'Journal q_alof 10' }),
+    info({ id: 'where', actor: 'alof', conds: [['04JX3q_alof', 10]], result: 'Journal q_alof 30' }),
+    dial('reward', 0), info({ id: 'paid', actor: 'eydis', conds: [['04JX3q_alof', 15]], result: 'Journal q_alof 100' }),
+    npc('eydis'), npc('alof'), ...hall('eydis', 'alof')]).byId.q_alof;
+  assert.deepEqual(stagesOf(p), [['talk', 10], ['talk', 30], ['talk', 100]]);
+  assert.match(whyOf(p)[15] ?? '', /alof's death leaves stage 30 no speaker/);
+  for (const s of p.steps as Step[]) assert.ok(!(s.seams ?? []).some((x) => x.k === 'dead' && x.npc === 'alof'), 'no step kills the speaker of a later one');
+});
+
+test('OT3-884: a dead seam that must kill n bodies names every spot they stand at, across cells (FG_RatHunt: house and storage)', () => {
+  const t = run([...quest('q_rats', [100], 100),
+    dial('cave rat', 0), info({ id: 'paid', actor: 'drarayne', conds: [['06DX3rat_x', 3]], result: 'Journal q_rats 100' }),
+    npc('drarayne'), record('CREA', [['NAME', z('rat_x')]]), ...hall('drarayne'),
+    cell('House', [['rat_x', 1, 2, 3]]), cell('Storage', [['rat_x', 4, 5, 6], ['rat_x', 7, 8, 9]]), record('DOOR', [['NAME', z('st_door')]])]);
+  const dead = t.byId.q_rats.steps[0].seams.find((x: { k: string }) => x.k === 'dead');
+  assert.equal(dead.n, 3);
+  assert.equal(dead.cell, 'house');
+  assert.deepEqual(dead.spots.map((x: { cell: string; pos: number[] }) => [x.cell, x.pos]), [['house', [1, 2, 3]], ['storage', [4, 5, 6]], ['storage', [7, 8, 9]]]);
+  assert.ok(t.cells.storage, 'the other spot\'s cell is in the cell table (the runner travels there)');
+  // One body needs no spots.
+  const one = run([...quest('q_one', [100], 100),
+    dial('cave rat', 0), info({ id: 'paid', actor: 'drarayne', conds: [['06DX3rat_y', 1]], result: 'Journal q_one 100' }),
+    npc('drarayne'), record('CREA', [['NAME', z('rat_y')]]), ...hall('drarayne'), cell('House', [['rat_y', 1, 2, 3]]), cell('Storage', [['rat_y', 4, 5, 6]])]);
+  assert.equal(one.byId.q_one.steps[0].seams.find((x: { k: string }) => x.k === 'dead').spots, undefined);
+});
