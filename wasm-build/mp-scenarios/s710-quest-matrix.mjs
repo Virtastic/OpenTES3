@@ -63,7 +63,7 @@ import { basename, isAbsolute, join } from 'node:path';
 import { BOOT, RETAIL, ROOT } from './_phase.mjs';
 import { countOf, factionOf } from './_journey.mjs';
 import { snap, stepLeaks } from './_isolation.mjs';
-import { afterHit, fallbackPath, fetchLine, freshPerPlan, killHit, killSpots, matrixPath, seamOrder, splitWhy, stepPassed, unseenAction } from './_qmrun.mjs';
+import { afterHit, deathsOf, fallbackPath, fetchLine, freshPerPlan, killHit, killSpots, matrixPath, seamOrder, splitWhy, stepPassed, unseenAction } from './_qmrun.mjs';
 import { bot, changeCellAndBack, choose, clearWindows, closeAll, goodbye, pickTopic, stageExpr, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 
 export const managedPeer = true;
@@ -322,12 +322,32 @@ async function playStep(ctx, c, cells, plan, step, side) {
   // cell, then the rest: the 349d6da7 run talked in the victim's cell ("not seen", OT3-865).
   const ordered = seamOrder(step.seams);
   const trips = ordered.filter((s) => s.k === 'dead' && s.cell && s.pos);
+  const deaths = () => deathsOf(ctx.serverLogTail ? ctx.serverLogTail(1e9) : '', c.name);
+  let died = deaths();
   for (const s of trips) seams.push(await applySeam(ctx, c, cells, s, step));
-  await goTo(ctx, c, cells, step.cell, step.pos, side);
   // OT3-871: a seam ON the speaker (ModDisposition, a local) runs on the nearest ref of its record,
   // so the speaker is brought here first (bringNpc: seen, enabled or fetched): 3 s after the cell
   // change it was not yet puppeted, and Enar Releth's +80 and Nar gro-Shagramph's +60 went nowhere.
-  seams.push(...await bringNpc(ctx, c, cells, step));
+  // OT3-884: a seam's victim can kill the character (Dagoth Hlevul, a1_sleepers_neldris): the
+  // server respawns it elsewhere, and the trip on from a cell it no longer stands in goes nowhere.
+  // A death since the seams is logged and the trip made again, from where the respawn put it.
+  for (let tries = 0; ; tries++) {
+    let brought = null, err = null;
+    try {
+      await goTo(ctx, c, cells, step.cell, step.pos, side);
+      brought = await bringNpc(ctx, c, cells, step);
+    } catch (e) { err = e; }
+    const now = deaths();
+    if (now > died && tries < 2) {
+      seams.push(`DIED (player.death x${now - died} since the seams: respawned; travelled to ${step.cell} again)`);
+      died = now;
+      await ctx.sleep(8_000); // the respawn teleport lands first
+      continue;
+    }
+    if (err) throw err;
+    seams.push(...brought);
+    break;
+  }
   for (const s of ordered.slice(trips.length)) seams.push(await applySeam(ctx, c, cells, s, step));
   let r;
   try { r = await talkTo(ctx, c, step.npc, { side }); } catch (e) { fail(`talk to ${step.npc}: ${e.message.slice(0, 200)}`); }

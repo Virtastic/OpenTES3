@@ -321,6 +321,11 @@ solo and pair alike). None was a product bug:
 - fg_rathunt 100: one cave rat stands in Drarayne Thelas' house and two in her storage. A `dead`
   seam over n > 1 bodies carries `spots` (every placed body), and the runner kills cell by cell
   (`killSpots`; also mv_strayedpilgrim, hr_mudcrabnest, eb_pest).
+- a1_sleepers_neldris 1: the dead seam killed Dagoth Hlevul, and Hlevul killed the fresh level-1
+  character too; the server respawned it in Seyda Neen (player.death, respawn.sent -2,-9), so solo
+  ran its next line on a shrine door it no longer stood near ("no ref of door_cavern_doors10") and
+  pair waited for Neldris at 6,-7 standing in Seyda Neen (adhoc pair run, 15:03:49). A death since
+  the seams (`deathsOf` in the server log) is logged as a seam and the trip made again.
 - b3_zainabbride 22: the plan of that head played stage 22 again after the line that writes 22 and
   20; OT3-882's "Journal only raises" planner has no such step.
 

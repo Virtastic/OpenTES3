@@ -35,6 +35,7 @@ interface Lib {
   afterHit: (o: { tally: number; want: number; sinceHitMs: number }) => string;
   splitWhy: (message: unknown, max?: number) => { why: string; tail: string };
   stepPassed: (journal: unknown, step: { stage?: number; forced?: boolean } | undefined) => boolean;
+  deathsOf: (log: unknown, name: string) => number;
   killSpots: (seam: Record<string, unknown>) => { cell: string | null; pos: number[] | null; count: number }[];
 }
 type P = { x: number; y: number; z: number };
@@ -188,7 +189,8 @@ test('OT3-872: the fetch line: PositionCell into an interior, Position outdoors'
 test('OT3-872: s710 closes leftover windows, brings an unseen NPC, and says which greeting gave no topics', { skip }, async () => {
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
   assert.match(src, /await clearWindows\(ctx, c, 'from the last step'\)/);
-  assert.equal((src.match(/seams\.push\(\.\.\.await bringNpc\(ctx, c, cells, step\)\)/g) ?? []).length, 2); // talk and kill
+  assert.equal((src.match(/seams\.push\(\.\.\.await bringNpc\(ctx, c, cells, step\)\)/g) ?? []).length, 1); // the kill step
+  assert.match(src, /brought = await bringNpc\(ctx, c, cells, step\);/); // the talk step, retried after a death (OT3-884)
   assert.match(src, /unseenAction\(\{ seen, disabled: !!off\[step\.npc\]/);
   assert.match(src, /greeting INFO \$\{r\.info/);
   assert.doesNotMatch(src, /enableIfUnseen/);
@@ -267,4 +269,23 @@ test('OT3-884: a dead seam over several cells kills cell by cell, as many as sta
   assert.match(dead, /const spots = killSpots\(s\)/);
   assert.match(dead, /for \(const spot of spots\)/);
   assert.match(dead, /goTo\(ctx, c, cells, spot\.cell, spot\.pos\)/);
+});
+
+test('OT3-884: a character a seam\'s victim killed is seen dying in the server log and travels again (a1_sleepers_neldris: Dagoth Hlevul)', { skip }, async () => {
+  const { deathsOf } = await load();
+  const log = [
+    '{"ts":"2026-11-21T15:03:49.098Z","level":"info","event":"player.death","id":2,"name":"qm-a-mwqjeo8w"}',
+    '{"ts":"2026-11-21T15:03:49.099Z","level":"info","event":"respawn.sent","id":2,"cellKey":"-2,-9","via":"configured","weakened":false}',
+    '{"ts":"2026-11-21T15:05:00.000Z","level":"info","event":"player.death","id":3,"name":"qm-b-mwqjeo8w"}',
+  ].join('\n');
+  assert.equal(deathsOf(log, 'qm-a-mwqjeo8w'), 1);
+  assert.equal(deathsOf(log, 'qm-b-mwqjeo8w'), 1);
+  assert.equal(deathsOf(log, 'qm-a'), 0); // a prefix of another name is not that character
+  assert.equal(deathsOf('', 'x'), 0);
+  assert.equal(deathsOf(undefined, 'x'), 0);
+  const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
+  const talk = src.slice(src.indexOf('const ordered = seamOrder(step.seams);'));
+  assert.ok(talk.indexOf('let died = deaths();') < talk.indexOf('for (const s of trips)'), 'the count is taken before the seams travel');
+  assert.match(talk, /if \(now > died && tries < 2\)/);
+  assert.match(talk, /DIED \(player\.death/);
 });

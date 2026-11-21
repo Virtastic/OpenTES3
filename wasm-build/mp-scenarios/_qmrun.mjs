@@ -215,3 +215,19 @@ export function killSpots(seam) {
   if (own && Array.isArray(seam.pos)) own.pos = seam.pos;
   return [...(own ? [own] : []), ...[...by.values()].filter((x) => x !== own)];
 }
+
+// ---- A CHARACTER THE SEAM'S VICTIM KILLED (OT3-884). a1_sleepers_neldris on 8f7a1778+2d2a7e16:
+// the dead seam's trip killed Dagoth Hlevul, but the fresh level-1 character died too (seconds
+// after the kill, already on the way out) and the server respawned it in Seyda Neen (player.death,
+// respawn.sent -2,-9). The page still read the cell it had left, so solo ran its next script line
+// on a door of the shrine it no longer stood in ("no ref of door_cavern_doors10"), and pair waited
+// 60 s at 6,-7 for Neldris Llervu while standing in Seyda Neen, then "fetched" her there.
+
+/** How many times the server logged this character's death (`"event":"player.death"` with its
+ *  name) in a server log tail. */
+export function deathsOf(log, name) {
+  const want = JSON.stringify(String(name ?? ''));
+  let n = 0;
+  for (const line of String(log ?? '').split('\n')) if (line.includes('"event":"player.death"') && line.includes(`"name":${want}`)) n++;
+  return n;
+}
