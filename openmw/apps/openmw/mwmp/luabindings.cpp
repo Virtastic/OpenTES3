@@ -32,6 +32,7 @@
 #include <components/lua/serialization.hpp>
 
 #include "../mwbase/dialoguemanager.hpp"
+#include "../mwbase/soundmanager.hpp" // OT3-880: mp.say cut
 #ifdef OMW_TEST_HOOKS
 #include "../mwdialogue/dialoguemanagerimp.hpp" // OT3-278: mp.testRunResult
 // OT3-404: mp.testDialogue
@@ -898,15 +899,39 @@ namespace MWMP
         // NPC voice lines (#227): DialogueManager::say(actor, topic) -- the "attack"/"flee"/
         // "hit" barks the engine plays from AiCombat and the death path, which a puppet with
         // its AI off never reaches. Queued like every other state-changing MP call.
-        api["say"] = [luaManager = context.mLuaManager](const sol::object& obj, std::string_view topic) {
+        // OT3-880: `cut` stops the actor's current line INSIDE the queued action, right before the
+        // say. Cutting from Lua when the call is made (OT3-842) was too early: a crime fight
+        // claimed a frame before reaches the witness's local script after the global handlers
+        // of the same update (LuaEvents::callEventHandlers: global batch, then local), and
+        // _startAiCombat on an avatar -> startCombat says 'attack' at once, so the line started
+        // between the check and this action and DialogueManager::say skipped 'thief'.
+        api["say"] = [luaManager = context.mLuaManager](
+                         const sol::object& obj, std::string_view topic, sol::optional<bool> cut) {
             if (!obj.is<MWLua::Object>())
                 return;
             MWWorld::Ptr ptr = obj.as<MWLua::Object>().ptrOrEmpty();
             if (ptr.isEmpty() || !ptr.getClass().isActor())
                 return;
             ESM::RefId id = ESM::RefId::stringRefId(topic);
+            const bool cutFirst = cut.value_or(false);
             luaManager->addAction(
-                [ptr, id] { MWBase::Environment::get().getDialogueManager()->say(ptr, id); }, "MPSay");
+                [ptr, id, cutFirst] {
+                    if (cutFirst)
+                    {
+                        MWBase::SoundManager* snd = MWBase::Environment::get().getSoundManager();
+                        if (snd->sayActive(ptr))
+                        {
+                            snd->stopSay(ptr);
+                            Log(Debug::Info) << "[mp] say " << id.toDebugString() << ": "
+                                             << ptr.getCellRef().getRefId().toDebugString()
+                                             << " was mid-line, cut for it";
+                        }
+                    }
+                    if (!MWBase::Environment::get().getDialogueManager()->say(ptr, id) && cutFirst)
+                        Log(Debug::Info) << "[mp] say " << id.toDebugString() << ": "
+                                         << ptr.getCellRef().getRefId().toDebugString() << " said nothing";
+                },
+                "MPSay");
         };
         // The fall damage this engine measured but, the peer ruling the body, did not apply
         // (character.cpp). Taken once: the next call returns 0.

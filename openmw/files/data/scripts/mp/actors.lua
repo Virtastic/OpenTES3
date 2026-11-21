@@ -1763,16 +1763,14 @@ actors.handlers.MP_CrimeShout = function(data)
     pendingThief[refKeyOf(best)] = { about = data.byId, at = now }
     -- OT3-842: the shout cuts the witness's current line. DialogueManager::say skips an actor
     -- already speaking, and since OT3-786 the peer's silent line lasts its length (8 s when the
-    -- file does not say): the witness whose crime fight the thief's client just claimed has said
+    -- file does not say): the witness whose crime fight the thief's client just claimed says
     -- 'attack' (MechanicsManager::startCombat), so the 'thief' asked for here was skipped and
-    -- no bystander heard it. Only the peer runs this, and its lines are silent.
-    local snd = core.sound
-    local busy = snd and snd.isSayActive and select(2, pcall(snd.isSayActive, best)) == true
-    if busy and snd.stopSay then
-        pcall(snd.stopSay, best)
-        print(string.format('[mp] thief shout: %s was mid-line, cut for the shout', tostring(best.recordId)))
-    end
-    pcall(mp.say, best, 'thief')
+    -- no bystander heard it. OT3-880: the cut happens in mp.say's queued action, right before
+    -- the say, not here: the claimed fight (ActorAI, a frame before this) is a LOCAL event
+    -- (StartAIPackage), and an update hands out the global events first and the local ones
+    -- after, so its 'attack' started after a check made here and before the say (s525 at 8f7a1778 and 75690b46: 'arrille at 117 u', no 'mid-line', never 'says it
+    -- about'). Only the peer runs this, and its lines are silent.
+    pcall(mp.say, best, 'thief', true)
 end
 
 -- Viewer side of the gate above: relayed combat voices seen (session) and per NPC (last time).

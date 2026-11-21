@@ -17619,28 +17619,55 @@ do
   actors.noteVoice({ actor = near, file = 'vo/thief.mp3', text = 'Thief!', rec = 'thief' })
   local s2 = says()
   check('an asked-for shout is not held back by the combat voice gap', #s2 == 3 and s2[3].about == 9, tostring(#s2))
-  -- OT3-842: the peer's engine skips say() for an actor still speaking, and since OT3-786 its
-  -- silent 'attack' line from the claimed crime fight lasts seconds: the shout cuts it.
-  local speaking, stopped = {}, 0
+  -- OT3-842 / OT3-880: the peer's engine skips say() for an actor still speaking, and since
+  -- OT3-786 its silent 'attack' line from the claimed crime fight lasts seconds: the shout cuts
+  -- it. mp.say is a QUEUED action (applied in the next frame's synchronizedUpdate); the cut must
+  -- happen there, right before the say, because the claimed fight's StartAIPackage is a local
+  -- event handed out after this global handler in the same update and says 'attack' at once.
+  local speaking, stopped, queue = {}, 0, {}
   env.core.sound = {
     isSayActive = function(o) return speaking[o] == true end,
     stopSay = function(o) if speaking[o] then stopped = stopped + 1 end speaking[o] = nil end,
   }
-  env.mp.say = function(obj, topic)
-    if speaking[obj] then return end -- DialogueManager::say: "Actor is already saying something."
-    speaking[obj] = true
-    said[#said + 1] = { obj, topic }
+  env.mp.say = function(obj, topic, cut) queue[#queue + 1] = { obj, topic, cut } end
+  local function applyActions() -- luabindings.cpp api["say"]: the action (cut, then say)
+    for _, q in ipairs(queue) do
+      if q[3] == true and speaking[q[1]] then stopped = stopped + 1; speaking[q[1]] = nil end
+      if not speaking[q[1]] then -- DialogueManager::say: "Actor is already saying something."
+        speaking[q[1]] = true
+        said[#said + 1] = { q[1], q[2] }
+      end
+    end
+    queue = {}
   end
   speaking[near] = true -- startCombat's 'attack', still running on the peer's silent clock
   env.advance(5)
   local before = #said
   actors.handlers.MP_CrimeShout({ byId = 9, cellKey = '3,4', kind = 'theft' })
+  applyActions()
   check('OT3-842: a witness mid-line has it cut and says thief', stopped == 1 and #said == before + 1
     and said[#said][1] == near and said[#said][2] == 'thief', tostring(stopped) .. ' ' .. tostring(#said - before))
   speaking[near] = nil
   before = #said
   actors.handlers.MP_CrimeShout({ byId = 9, cellKey = '3,4', kind = 'theft' })
+  applyActions()
   check('OT3-842: a silent witness is not stopped, just says thief', stopped == 1 and #said == before + 1)
+  -- OT3-880 (s525 at 8f7a1778): silent when the handler runs, 'attack' starts before the action
+  speaking[near] = nil
+  before = #said
+  actors.handlers.MP_CrimeShout({ byId = 9, cellKey = '3,4', kind = 'theft' })
+  speaking[near] = true -- the local StartAIPackage -> _startAiCombat -> startCombat -> 'attack'
+  applyActions()
+  check('OT3-880: a line started between the handler and the say is cut, and thief is said',
+    stopped == 2 and #said == before + 1 and said[#said][1] == near and said[#said][2] == 'thief',
+    tostring(stopped) .. ' ' .. tostring(#said - before))
+  speaking[near] = nil
+  local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+  local a0 = lb:find('[ptr, id, cutFirst] {', 1, true) or 0
+  local act = a0 > 0 and lb:sub(a0, lb:find('"MPSay"', a0, true) or a0) or ''
+  check('OT3-880: the engine\'s mp.say cuts inside its queued action, before DialogueManager::say',
+    act:find('snd->stopSay(ptr);', 1, true) ~= nil
+    and act:find('snd->stopSay(ptr);', 1, true) < (act:find('getDialogueManager()->say(ptr, id)', 1, true) or 0))
   env.core.sound = nil
   local nSaid = #said
   actors.handlers.MP_CrimeShout({ byId = 4, cellKey = '3,4', kind = 'theft' })
