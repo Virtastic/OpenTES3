@@ -1267,6 +1267,9 @@ local dispBase = {}    -- refKey -> the shared base the holder last said
 local dispMod = {}     -- refKey -> this character's modifier
 local dispApplied = {} -- refKey -> the modifier currently written into the engine value
 local personalFor = {} -- holder only: refKey -> { [playerId] = modifier } (for its AI)
+-- OT3-883: refKey -> the engine value as this client last left it on purpose (applyPersonal's
+-- write, a conversation's end). Kept across reset like dispApplied: the engine still holds it.
+local dispWritten = {}
 local function clampDisp(v) return math.max(0, math.min(100, math.floor(v + 0.5))) end
 
 function actors.appliedModOf(obj)
@@ -1296,9 +1299,35 @@ local function applyPersonal(obj)
     if base == nil or not (ownPlayer and ownPlayer:isValid()) then return end
     dispBase[key] = base
     local mod = dispMod[key] or 0
-    local ok = pcall(function() types.NPC.setBaseDisposition(obj, ownPlayer, clampDisp(base + mod)) end)
-    if ok then dispApplied[key] = mod end
+    local v = clampDisp(base + mod)
+    local ok = pcall(function() types.NPC.setBaseDisposition(obj, ownPlayer, v) end)
+    if ok then dispApplied[key], dispWritten[key] = mod, v end
 end
+
+-- OT3-883: WHAT THIS CLIENT CHANGED THAT NOTHING RECORDED YET. The engine keeps one value per
+-- NPC; on a client only this character moves it (a world script runs on the peer, a client-class
+-- script's change is noted), so a value that differs from the one we last wrote is ours: a line's
+-- ModDisposition in a conversation still open (quests.lua reads the change at its end), a
+-- dialogue result run outside one. The holder's next shared base wrote over it (applyPersonal is
+-- base + our modifier): the line the result was meant to unlock never answered (FG_DebtOrc's
+-- "juicedaw feather ring", A2_3_CorprusSafe, B6_UlesHort in the 8f7a1778 quest matrix), and a
+-- conversation that ended at its start value sent nothing. Nothing written yet: the record's own.
+-- A sim peer's own world scripts move its values: never its drift.
+local function unrecordedDrift(obj, key)
+    if mp.isSystem() then return 0 end
+    local ownPlayer = world.players[1]
+    if not (ownPlayer and ownPlayer:isValid()) then return 0 end
+    local okN, now = pcall(function() return types.NPC.getBaseDisposition(obj, ownPlayer) end)
+    if not (okN and type(now) == 'number') then return 0 end
+    local ref = dispWritten[key]
+    if ref == nil then
+        local okR, r = pcall(function() return types.NPC.record(obj).baseDisposition end)
+        ref = (okR and type(r) == 'number') and r or nil
+    end
+    if ref == nil then return 0 end
+    return now - ref
+end
+actors._unrecordedDrift = unrecordedDrift -- test handle
 
 -- Holder side: a character's modifier with this NPC, from the server.
 function actors.notePersonalFor(obj, playerId, mod)
@@ -1353,6 +1382,9 @@ actors.handlers.MP_ActorDisposition = function(data)
             applyPersonal(obj)
         end
     elseif type(data.disposition) == 'number' then
+        -- OT3-883: what we changed since our last write stays ours, under the new base.
+        local drift = unrecordedDrift(obj, key)
+        if drift ~= 0 then dispMod[key] = math.max(-100, math.min(100, (dispMod[key] or 0) + drift)) end
         dispBase[key] = data.disposition
         applyPersonal(obj)
     end
@@ -1444,6 +1476,7 @@ function actors.noteDisposition(obj, disposition, ai, before)
         mod = math.max(-100, math.min(100, math.floor(disposition - base + 0.5)))
         dispBase[key], dispMod[key], dispApplied[key] = base, mod, mod
     end
+    dispWritten[key] = clampDisp(disposition) -- OT3-883: recorded now (the engine holds it)
     local body = withAddr({
         cellKey = cellKey, epoch = actors.epochOf(cellKey) or 0,
         disposition = clampDisp(disposition), -- absolute: what an older server stores

@@ -298,7 +298,14 @@ planner's share, fixed in quest-plans.mjs:
 Not the planner: A1_SleepersAwake needs night (sleeperScript recomputes sleeperOn from GameHour;
 planned unplayable); A2_3_CorprusSafe, FG_DebtOrc (solo) and B6_UlesHort (solo) had their planned
 disposition seam (ModDisposition on Uupse Fyr, Nar gro-Shagramph, Nevena Ules) not hold at the
-pick, while the same plans played for A in the pair run (OT3-883).
+pick, while the same plans played for A in the pair run (OT3-883). The seam runs as a dialogue
+result with no conversation open, which nothing records (no ScriptNote: "@dialogue" scope; no
+conversation end to diff), so the holder's next shared base (actors.lua MP_ActorDisposition:
+base + our modifier) wrote over it whenever one landed between the seam and the pick -- a race,
+hence solo/pair differences. The same overwrite hit a real line's ModDisposition inside a
+conversation still open. Now a change this client made since its last write is folded into the
+character's modifier before a new base is applied (actors.lua unrecordedDrift), and an "answered
+by" block carries the disposition the filter read.
 
 **Still to do**: the first run on a baked image, script classes off and on; every `blocked`
 row becomes a ticket; the totals go into docs/GATE-EVIDENCE-V2.md. Then persuasion and message

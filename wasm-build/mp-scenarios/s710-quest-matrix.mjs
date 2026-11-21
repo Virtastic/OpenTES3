@@ -335,11 +335,14 @@ async function playStep(ctx, c, cells, plan, step, side) {
     r = await pickTopic(c, step.topic, { allowFail: true });
     if (!r.ok) fail(`topic "${step.topic}": ${r.result}`);
   }
-  if (!answered(r, step.expectInfo)) fail(`${step.topic ? `"${step.topic}"` : 'the greeting'} was answered by INFO ${r.info}, the plan wants ${step.expectInfo}`);
+  // OT3-883: the disposition the filter read goes with the reason (a disposition seam that did
+  // not hold was told apart from a planner miss only by rerunning).
+  const disp = (x) => (x?.disposition === undefined ? '' : ` (disposition ${x.disposition})`);
+  if (!answered(r, step.expectInfo)) fail(`${step.topic ? `"${step.topic}"` : 'the greeting'} was answered by INFO ${r.info}, the plan wants ${step.expectInfo}${disp(r)}`);
   for (const ch of step.choices ?? []) {
     r = await choose(c, ch.n, { allowFail: true });
     if (!r.ok) fail(`choice ${ch.n}: ${r.result} (choices ${JSON.stringify(r.choices)})`);
-    if (!answered(r, ch.expectInfo)) fail(`choice ${ch.n} was answered by INFO ${r.info}, the plan wants ${ch.expectInfo}`);
+    if (!answered(r, ch.expectInfo)) fail(`choice ${ch.n} was answered by INFO ${r.info}, the plan wants ${ch.expectInfo}${disp(r)}`);
   }
   const ok = await c.waitFor(doneExpr(plan, step), STAGE_MS, 'done').then(() => true, () => false);
   await goodbye(c).catch(() => closeAll(c));

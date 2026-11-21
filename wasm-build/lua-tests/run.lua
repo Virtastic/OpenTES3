@@ -15152,6 +15152,60 @@ do
   check('the peer never sends one', #sent() == 2)
 end
 
+print('OT3-883 unrecorded disposition: a change this client made that nothing noted survives the holder\'s next shared base')
+do
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+  local env = stubs.install({})
+  local me = { id = 'player', isValid = function() return true end }
+  env.world.players = { me }
+  local engine = {}
+  local records = { ['nar gro-shagramph'] = 40, uupse = 45 }
+  env.types.NPC.getBaseDisposition = function(o) return engine[o.id] end
+  env.types.NPC.setBaseDisposition = function(o, _, v) engine[o.id] = v end
+  env.types.NPC.record = function(o) return { baseDisposition = records[o.id] } end
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end, playerIdOf = function() return nil end })
+  local cell = { isExterior = false, name = 'Balmora, Fighters Guild' }
+  local nar = { id = 'nar gro-shagramph', contentFile = 'morrowind.esm', isValid = function() return true end, cell = cell }
+  -- The holder's base arrives, then a dialogue result (no conversation open: the quest matrix's
+  -- ModDisposition seam, "@dialogue" scope, no ScriptNote) moves the engine value by +60.
+  engine[nar.id] = 40
+  actors.handlers.MP_ActorDisposition({ ref = nar, cellKey = 'balmora, fighters guild', disposition = 40 })
+  engine[nar.id] = 100
+  -- The holder's next beat (its AI package changed), still 40.
+  actors.handlers.MP_ActorDisposition({ ref = nar, cellKey = 'balmora, fighters guild', disposition = 40 })
+  check('a dialogue result\'s ModDisposition survives the holder\'s next shared base', engine[nar.id] == 100,
+    'engine=' .. tostring(engine[nar.id]))
+  actors.handlers.MP_ActorDisposition({ ref = nar, cellKey = 'balmora, fighters guild', disposition = 30 })
+  check('... and stays ours under a moved base (30 + 60)', engine[nar.id] == 90 and actors.personalModOf(nar) == 60,
+    'engine=' .. tostring(engine[nar.id]) .. ' mod=' .. tostring(actors.personalModOf(nar)))
+  actors.handlers.MP_ActorDisposition({ ref = nar, cellKey = 'balmora, fighters guild', disposition = 30 })
+  check('a base with no change of ours since is not drift', engine[nar.id] == 90 and actors.personalModOf(nar) == 60)
+  -- Changed before any base was heard: measured against the record's own disposition.
+  local uupse = { id = 'uupse', contentFile = 'morrowind.esm', isValid = function() return true end, cell = cell }
+  engine[uupse.id] = 50 -- record 45, ModDisposition 5
+  actors.handlers.MP_ActorDisposition({ ref = uupse, cellKey = 'balmora, fighters guild', disposition = 45 })
+  check('a change before the first base heard is kept against the record value', engine[uupse.id] == 50, 'engine=' .. tostring(engine[uupse.id]))
+  -- A line's ModDisposition inside a conversation, a base mid-talk, then the end: the change is sent.
+  engine[nar.id] = 100 -- the line adds 10 (90 -> 100)
+  actors.handlers.MP_ActorDisposition({ ref = nar, cellKey = 'balmora, fighters guild', disposition = 30 })
+  check('a conversation\'s change is not overwritten mid-talk', engine[nar.id] == 100, 'engine=' .. tostring(engine[nar.id]))
+  actors.noteDisposition(nar, 100, nil, 90)
+  local last
+  for _, c in ipairs(env.calls.events) do if c.name == 'ActorDisposition' then last = c.body end end
+  check('the conversation\'s end sends the modifier with it (100 - 30)', last and last.mod == 70, last and tostring(last.mod) or 'nothing sent')
+  actors.handlers.MP_ActorDisposition({ ref = nar, cellKey = 'balmora, fighters guild', disposition = 30 })
+  check('a recorded change is not counted twice', engine[nar.id] == 100 and actors.personalModOf(nar) == 70,
+    'engine=' .. tostring(engine[nar.id]) .. ' mod=' .. tostring(actors.personalModOf(nar)))
+  -- The sim peer never takes its own values as a character's drift.
+  stubs.install({ system = true })
+  package.loaded['scripts.mp.actors'] = nil
+  local peerActors = require('scripts.mp.actors')
+  check('the peer has no drift', peerActors._unrecordedDrift(nar, 'c:1:morrowind.esm') == 0)
+end
+
 print('OT3-278 personal disposition: the holder broadcasts the shared base, each client keeps its own modifier')
 do
   fresh()
