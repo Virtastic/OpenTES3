@@ -564,9 +564,48 @@ local function shedProbeTick(now)
     end
 end
 
+-- OT3-895: A PLACED AVATAR THAT FELL THROUGH THE WORLD GOES BACK ON ITS OWNER (fallheal.lua).
+-- s712 on 2771453d: dbh-a's avatar fell through Old Mournhold: Manor District after a
+-- follow-teleport and drowned in its water at z -800 under an owner who stood still on the floor
+-- (no pose, so no placement put it back), and the peer's hp is the player's. Only under the WoW
+-- model: there the owner's pose is where the body belongs; otherwise the body is the authority.
+local fallheal = require('scripts.mp.fallheal')
+local fallHealAt = 0
+local function fallHealTick(now)
+    if not (net.flags and net.flags.clientAuthority == true) then return end
+    if now - fallHealAt < fallheal.EVERY then return end
+    fallHealAt = now
+    for id, p in pairs(puppets) do
+        local obj = p.obj
+        if obj and obj:isValid() then
+            local owner, key, inCell = kit.ownerSpot(id, obj)
+            local okb, body = pcall(function() return obj.cell and obj.position or nil end)
+            local okd, dead = pcall(types.Actor.isDead, obj)
+            local verdict = fallheal.judge(id, now, okb and body or nil, owner,
+                inCell == true and okd and dead == false)
+            if verdict then
+                local okw, where = pcall(function() return tostring(obj.cell.name) end)
+                local line = string.format('avatar #%s fell through %s: body at (%.0f,%.0f,%.0f), owner at (%.0f,%.0f,%.0f), %.0f below',
+                    guard.int(id), okw and where or tostring(key), body.x, body.y, body.z, owner.x, owner.y, owner.z, owner.z - body.z)
+                if verdict == 'heal' then
+                    local moved = kit.putBackOnOwner(obj, id)
+                    print(string.format('[mp] %s -> put back on its owner (%s in %ss, landed now=%s)', line,
+                        fallheal.heals(id), fallheal.HEAL_WINDOW, tostring(moved)))
+                else
+                    print(string.format('[mp] %s -> put back %s times in %ss already: left where it is', line,
+                        fallheal.MAX_HEALS, fallheal.HEAL_WINDOW))
+                end
+            end
+        else
+            fallheal.forget(id)
+        end
+    end
+end
+
 local function avatarStreamTick(now)
     if not (mp.isSystem()) then return end
     avatarDrownProbe(now)
+    guard.step('av.fallHealTick', fallHealTick, now)
     shedProbeTick(now)
     if now - avatarStreamAt < AVATAR_STREAM_EVERY then return end
     avatarStreamAt = now
@@ -1396,6 +1435,7 @@ function M.forgetPlayer(id)
     shedProbeAt[id] = nil
     deadMismatchAt[id] = nil
     avatarBoundLast[id] = nil
+    fallheal.forget(id) -- OT3-895
 end
 -- The body is gone (left, rebuilt): nothing of it may outlive it.
 function M.downedForget(id)

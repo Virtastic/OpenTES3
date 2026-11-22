@@ -417,6 +417,28 @@ function kit.placeAvatar(obj, id, e)
     end)
 end
 
+-- OT3-895 (avatars.lua fallHealTick, fallheal.lua): the owner's last declared pose and cell, and
+-- whether the body stands in that cell (an interior by name, an exterior as any exterior: a
+-- border walk is the body's own). Nil while the body is mid-teleport: obj.position lags it.
+function kit.ownerSpot(id, obj)
+    local key, pose = remoteCell[id], lastPose[id]
+    if not (key and pose) or isChargenCell(key) or retry.pendingTeleport(obj) then return nil end
+    local okc, inCell = pcall(function()
+        local c = obj.cell
+        if not c then return false end
+        if parseExteriorKey(key) then return c.isExterior == true end
+        return not c.isExterior and string.lower(c.name or '') == key
+    end)
+    return pose, key, okc and inCell == true
+end
+
+-- OT3-895: put a fallen avatar back on its owner's pose (retried like any move: retry.lua).
+function kit.putBackOnOwner(obj, id)
+    local key, pose = remoteCell[id], lastPose[id]
+    if not (key and pose) then return false end
+    return tryTeleport(obj, inviteCellArg(key), util.vector3(pose.x, pose.y, pose.z), nil, { onGround = false })
+end
+
 -- Vanilla's follower rules for a cell change (mwworld/actionteleport.cpp getFollowers): a
 -- follower comes along unless it is in combat, is more than 800 units from where the leader
 -- stood, or has `stayoutside == 1` in an exterior and the destination is an interior. Combat

@@ -163,6 +163,7 @@ set(BUILTIN_DATA_FILES
     scripts/mp/sleephook.lua
     scripts/mp/scriptfx.lua
     scripts/mp/retry.lua
+    scripts/mp/fallheal.lua
     scripts/mp/guard.lua
     scripts/mp/outbox.lua
     scripts/mp/social.lua

@@ -19738,6 +19738,57 @@ do
   for _, k in ipairs({ 'openmw.ambient', 'openmw.ui' }) do package.loaded[k] = nil end
 end
 
+print('OT3-895 fallheal.lua: a placed avatar that fell through the world is put back on its still owner')
+do
+  package.loaded['scripts.mp.fallheal'] = nil
+  local fh = require('scripts.mp.fallheal')
+  -- s712 on 2771453d: the owner stands on Old Mournhold: Manor District's floor at z 803; the
+  -- peer's avatar lies in the cell's water at z -900.
+  local owner = { x = 1686, y = -481, z = 803 }
+  local sunk = { x = 1686, y = -481, z = -900 }
+  check('one check below the owner is not yet a fall (a placement may be in flight)', fh.judge(1, 10, sunk, owner, true) == nil)
+  check('the second check in a row, the owner still, puts it back', fh.judge(1, 11, sunk, owner, true) == 'heal')
+  check('...and counts the heal', fh.heals(1) == 1)
+  check('a body on its owner is never judged a fall', fh.judge(2, 10, { x = 1686, y = -481, z = 763 }, owner, true) == nil
+    and fh.judge(2, 11, { x = 1686, y = -481, z = 763 }, owner, true) == nil
+    and fh.judge(2, 12, { x = 1686, y = -481, z = 763 }, owner, true) == nil)
+  check('a short drop (a jump, a stair, a lagging placement) is no fall',
+    fh.judge(3, 10, { x = 0, y = 0, z = 600 }, owner, true) == nil and fh.judge(3, 11, { x = 0, y = 0, z = 600 }, owner, true) == nil)
+  -- A MOVING OWNER places the body again with its next pose: the run restarts.
+  fh.judge(4, 10, sunk, owner, true)
+  check('an owner who moved between the checks restarts the run', fh.judge(4, 11, sunk, { x = 1700, y = -481, z = 803 }, true) == nil)
+  check('...which a second still check then completes', fh.judge(4, 12, sunk, { x = 1700, y = -481, z = 803 }, true) == 'heal')
+  -- NOT IN THE OWNER'S CELL, DEAD, OR MID-TELEPORT (ok false / no body): nothing judged.
+  fh.judge(5, 10, sunk, owner, false)
+  check('a body outside its owner\'s cell (or dead) is not judged', fh.judge(5, 11, sunk, owner, false) == nil)
+  fh.judge(6, 10, sunk, owner, true)
+  check('a body mid-teleport breaks the run', fh.judge(6, 11, nil, owner, true) == nil and fh.judge(6, 12, sunk, owner, true) == nil)
+  check('...and two checks after it heal', fh.judge(6, 13, sunk, owner, true) == 'heal')
+  -- THE CAP: a floor that is not there for this body is said once and left alone, not a
+  -- teleport loop.
+  local verdicts = {}
+  for t = 100, 120 do verdicts[#verdicts + 1] = fh.judge(7, t, sunk, owner, true) or '-' end
+  local heals, gaveups = 0, 0
+  for _, v in ipairs(verdicts) do
+    if v == 'heal' then heals = heals + 1 elseif v == 'gaveup' then gaveups = gaveups + 1 end
+  end
+  check('a body that keeps falling is put back MAX_HEALS times in the window', heals == fh.MAX_HEALS, table.concat(verdicts, ' '))
+  check('...then said once and left where it is', gaveups == 1, table.concat(verdicts, ' '))
+  check('...and put back again once the window has passed (still sunk, still confirmed)',
+    fh.judge(7, 100 + fh.HEAL_WINDOW + 6, sunk, owner, true) == 'heal')
+  fh.forget(7)
+  check('forget drops the avatar\'s row', fh.heals(7) == 0)
+  -- WIRED ON THE PEER, under the WoW model only, with the owner's spot from global.lua.
+  local avSrc = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+  local gSrc = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('avatars.lua runs the heal each peer frame', avSrc:find("guard.step('av.fallHealTick', fallHealTick, now)", 1, true) ~= nil
+    and avSrc:find('if not (net.flags and net.flags.clientAuthority == true) then return end', 1, true) ~= nil)
+  check('...and forgets a player who left', avSrc:find('fallheal.forget(id) -- OT3-895', 1, true) ~= nil)
+  check('global.lua hands it the owner\'s pose and puts the body back through retry.lua',
+    gSrc:find('function kit.ownerSpot(id, obj)', 1, true) ~= nil and gSrc:find('function kit.putBackOnOwner(obj, id)', 1, true) ~= nil
+    and gSrc:find('retry.pendingTeleport(obj) then return nil end', 1, true) ~= nil)
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)
