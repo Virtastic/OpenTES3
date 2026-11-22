@@ -35,6 +35,7 @@ import { BOOT } from './_phase.mjs';
 import { LONG, countOf, relogFresh } from './_journey.mjs';
 import { bot, stageOf } from './_dialogue.mjs';
 import { converse } from './_contract.mjs';
+import { activateAnswer } from './_hookanswer.mjs';
 import {
   globalsOf, goInto, noLuaErrors, pairIn, seamStage, skipWithoutBloodmoon, stageIs, storedOf, storedStage, tablesEnv,
 } from './_solstheim.mjs';
@@ -74,10 +75,10 @@ async function playCase(ctx, c, other, dx, side) {
   await moveTo(ctx, c, ICEMANE, dx);
   if (other) { // the bystander stands in the hut too, before the letter is touched
     if ((await cellNow(other)) !== ICEMANE.toLowerCase()) await moveTo(ctx, other, ICEMANE, -dx || 120);
-    await other.cmd(`activate:${NOTE}`);
-    await ctx.sleep(3_000);
-    assert.ok(other.logMatches(new RegExp(`mpTestActivate: no ref of ${NOTE}`)).length > 0,
-      `${other.name} (not on the case) found an enabled ${NOTE}: rignoteScript's hide is not per character (console: ${other.logMatches(/mpTestActivate/).slice(-2).join(' | ')})`);
+    // OT3-885: the hook's own answer, not a 3 s sleep (it says the miss only after its 3 s retry).
+    const seen = await activateAnswer(ctx, other, NOTE);
+    assert.ok(seen.missed,
+      `${other.name} (not on the case) found an enabled ${NOTE}: rignoteScript's hide is not per character (console: ${seen.ran})`);
     await bot(other, 'close', { allowFail: true });
     assert.equal(await countOf(other, NOTE), 0, `${other.name} picked up the letter`);
   }
