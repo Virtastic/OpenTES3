@@ -329,6 +329,31 @@ solo and pair alike). None was a product bug:
 - b3_zainabbride 22: the plan of that head played stage 22 again after the line that writes 22 and
   20; OT3-882's "Journal only raises" planner has no such step.
 
+**The fb598a53 runs (OT3-889)**: four new blocks, each in one mode only. Three were a fresh
+level-1 character killed by a cell's hostiles (vanilla Fight 90-100) where OT3-884 did not look,
+since it counted deaths only around the talk step's own trip. The respawn put the character in
+Seyda Neen (`-2,-9`, whose plan via is `chargen_ship_trapdoor`, the door every failing line ran
+through):
+- fg_telasero 75 (pair): Telasero's dreamers killed A after step 70, so the Enable and fetch of
+  Sondaale ran in Seyda Neen and she was "not seen". B's Sondaale lay dead ("no-npc").
+- b2_ahemmusasafe 25 (pair): the antechamber's witches and golden saint. A died as Hlireni's
+  window opened ("closed-again": a dead player's client tears the window down). B died after
+  step 20 and again on its way back. The solo row logged two DIED seams.
+- b6_omanihort 50 (pair A): Navil Ienith (Fight 100) in Dren's villa. A struck 12 blows from
+  Seyda Neen ("no victim", killCountOf unset, probe row gone, not one CombatHit on the peer). B
+  killed Orvas Dren normally after it.
+Now a death since the last step is a seam (`DIED ... since the last step`), and the step travels
+from where the respawn put the character. A block in a step the character died in starts with
+`_qmrun.mjs diedNote`. The kill stops striking once the character died and visits the spot again,
+once. The talk travels again after a death at it, twice at most. A speaker whose only body lies
+dead is blocked as such. The fourth block, a2_4_milo_hola_go 1 (solo), had the sim peer's Blatta
+Hateria about 240 u below the deck the ESM places her on (z -154 for 86, in the harbour under her
+ship). The first snap landed on the deck, and the warp beside her body fell to the seabed. A
+speaker drawn on another floor than its placed spot (`offSpot`, more than 150 u) is now fetched
+back to that spot as a seam. Why she was there is OT3-890. None of the four was the
+OT3-875 rooms change: `mpTestHit` and the probe are client-side, Ebonheart is exterior (room 0),
+and the other three were in one shared room.
+
 **Still to do**: the first run on a baked image, script classes off and on; every `blocked`
 row becomes a ticket; the totals go into docs/GATE-EVIDENCE-V2.md. Then persuasion and message
 boxes in the bot, which turn some `unsupported` seams into steps.

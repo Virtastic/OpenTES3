@@ -63,7 +63,7 @@ import { basename, isAbsolute, join } from 'node:path';
 import { BOOT, RETAIL, ROOT } from './_phase.mjs';
 import { countOf, factionOf } from './_journey.mjs';
 import { snap, stepLeaks } from './_isolation.mjs';
-import { afterHit, deathsOf, fallbackPath, fetchLine, freshPerPlan, killHit, killSpots, matrixPath, seamOrder, splitWhy, stepPassed, unseenAction } from './_qmrun.mjs';
+import { afterHit, deathsOf, diedNote, fallbackPath, fetchLine, freshPerPlan, killHit, killSpots, matrixPath, offSpot, seamOrder, splitWhy, stepPassed, unseenAction } from './_qmrun.mjs';
 import { bot, changeCellAndBack, choose, clearWindows, closeAll, goodbye, pickTopic, stageExpr, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 
 export const managedPeer = true;
@@ -82,6 +82,10 @@ const OUTDOOR = /^-?\d+,-?\d+$/;
 
 const lc = (s) => String(s ?? '').toLowerCase();
 const cellNow = async (c) => lc(await c.eval('window.omw.state.cell||""'));
+/** How many times the server logged this character's death (OT3-884, _qmrun.mjs deathsOf). */
+const deathCount = (ctx, c) => deathsOf(ctx.serverLogTail ? ctx.serverLogTail(1e9) : '', c.name);
+/** This client's probe row for a record (null when it lists none). */
+const probeRow = async (c, rec) => JSON.parse(String(await c.eval('window.omw.state.actorProbe||"{}"')) || '{}')[rec] ?? null;
 
 function loadPlans(ctx) {
   let file = process.env.QUEST_PLANS; // inside the checkout when the harness runs in its container
@@ -131,6 +135,7 @@ async function goTo(ctx, c, cells, key, pos, side = 0) {
 /** Meet one seam with its hook; returns its label for the row. */
 async function applySeam(ctx, c, cells, s, step) {
   const label = JSON.stringify(s);
+  let extra = ''; // what happened on the way (a death during the kill: OT3-889)
   const runLine = async (line, onRec) => c.cmd(`mwscript:${onRec ?? await viaHere(c, cells)}:${line}`);
   switch (s.k) {
     case 'journal':
@@ -177,11 +182,23 @@ async function applySeam(ctx, c, cells, s, step) {
       const spots = killSpots(s);
       for (const spot of spots) {
         if (k >= n) break;
-        if (spot.cell && spot.pos) await goTo(ctx, c, cells, spot.cell, spot.pos);
-        // The probe keeps one row per record (the holder's first body), so only a cell's first kill
-        // waits for a standing one; mpTestHit itself picks the nearest living body each time.
-        await c.waitFor(standing(s.npc), 60_000, `${c.name}: seam ${label}: ${s.npc} seen standing in ${spot.cell ?? 'this cell'}`);
-        for (let here = 0; here < spot.count && k < n; here++, k++) await killThroughHolder(ctx, c, s.npc, k + 1, `seam ${label}`);
+        // OT3-889: the cell's hostiles can kill the character mid-kill (Navil Ienith in Dren's villa,
+        // b6_omanihort pair A: 12 blows from Seyda Neen, "no victim"): the spot is visited again, once.
+        for (let again = 0; ; again++) {
+          if (spot.cell && spot.pos) await goTo(ctx, c, cells, spot.cell, spot.pos);
+          // The probe keeps one row per record (the holder's first body), so only a cell's first kill
+          // waits for a standing one; mpTestHit itself picks the nearest living body each time.
+          await c.waitFor(standing(s.npc), 60_000, `${c.name}: seam ${label}: ${s.npc} seen standing in ${spot.cell ?? 'this cell'}`);
+          try {
+            for (let here = 0; here < spot.count && k < n; here++, k++) await killThroughHolder(ctx, c, s.npc, k + 1, `seam ${label}`);
+            break;
+          } catch (e) {
+            if (!e.died || again >= 1) throw e;
+            extra += `; DIED during the kill (respawned in "${await cellNow(c)}"): travelled again`;
+            await ctx.sleep(8_000); // the respawn teleport lands first
+            k = await deadCount(c, s.npc);
+          }
+        }
         k = await deadCount(c, s.npc);
       }
       if (k < n) throw new Error(`timeout: ${c.name}: seam ${label}: GetDeadCount ${s.npc} reached ${k} of ${n} after ${spots.length} spot(s)`);
@@ -190,7 +207,7 @@ async function applySeam(ctx, c, cells, s, step) {
     default: break; // unsupported: logged, the step decides
   }
   await ctx.sleep(500);
-  return s.k === 'unsupported' ? `UNSUPPORTED ${s.what}` : label;
+  return s.k === 'unsupported' ? `UNSUPPORTED ${s.what}` : label + extra;
 }
 
 /** OT3-881: kill one more body of `rec` the way a player does, through the sim peer that owns it
@@ -199,10 +216,16 @@ async function applySeam(ctx, c, cells, s, step) {
  *  client and the server said when it does not within 30 s. */
 async function killThroughHolder(ctx, c, rec, want, label) {
   const until = Date.now() + 30_000;
+  const died0 = deathCount(ctx, c);
   let hitAt = 0, hits = 0;
   for (;;) {
     const act = afterHit({ tally: await deadCount(c, rec), want, sinceHitMs: Date.now() - hitAt });
     if (act === 'done') return hits;
+    // OT3-889: a character the cell's hostiles killed strikes from where the respawn put it ("no
+    // victim" for 30 s): said at once, and the caller travels again.
+    if (act === 'hit' && hits > 0 && deathCount(ctx, c) > died0) {
+      throw Object.assign(new Error(`${c.name}: ${label}: the character died after ${hits} blow(s) at ${rec} (player.death; respawned in "${await cellNow(c)}")`), { died: true });
+    }
     if (Date.now() > until) {
       const said = c.logMatches(/mpTestHit|combat:/).slice(-3).join(' | ');
       const srv = (ctx.serverLogTail ? ctx.serverLogTail(4000) : '').split('\n').filter((l) => /combat\.(drop|held)|CombatHit|world\.kill|ActorDeath/.test(l)).slice(-3).join(' | ');
@@ -244,8 +267,12 @@ async function bringNpc(ctx, c, cells, step) {
   for (;;) {
     const seen = await c.waitFor(seenExpr, tried.length ? 10_000 : 30_000, `${c.name} sees ${step.npc}`).then(() => true, () => false);
     const off = JSON.parse(String(await c.eval('window.omw.state.actorProbeOff||"{}"')) || '{}');
-    const act = unseenAction({ seen, disabled: !!off[step.npc], enableable: !!step.enableable, tried });
+    const row = seen ? await probeRow(c, step.npc) : null;
+    const dead = !!row && row.dead === true && !(Number(row.n) > 1);
+    const act = unseenAction({ seen, dead, disabled: !!off[step.npc], enableable: !!step.enableable, tried });
     if (act === 'ok') return seams;
+    // OT3-889: Sondaale of Shimmerene, the escort, killed by Telasero's dreamers (pair B: "no-npc").
+    if (act === 'dead') throw new Blocked(`${step.npc} lies dead in ${await cellNow(c)} (hp ${row.hp}): killed there before this step, by no seam of the plan`);
     tried.push(act);
     if (act === 'enable') {
       await c.cmd(`mwscript:${await viaHere(c, cells)}:${JSON.stringify(step.npc)}->Enable`);
@@ -264,9 +291,33 @@ async function bringNpc(ctx, c, cells, step) {
   }
 }
 
-/** One step for one character. Resolves { seams: [...] } or throws Blocked. */
+/** One step for one character. Resolves { seams: [...] } or throws Blocked.
+ *  OT3-889: a death since the last step (a cell's hostiles: Telasero's dreamers after fg_telasero
+ *  70, the antechamber's witches after b2_ahemmusasafe 20) is a seam, and the step waits for the
+ *  respawn to land before it travels, from where it put the character; a block in a step the
+ *  character died in says so first (_qmrun.mjs diedNote). The count is per character (c.qmDeaths). */
 class Blocked extends Error {}
 async function playStep(ctx, c, cells, plan, step, side) {
+  const now = deathCount(ctx, c);
+  const before = c.qmDeaths ?? now;
+  const pre = [];
+  if (now > before) {
+    await ctx.sleep(8_000); // the respawn teleport lands first
+    pre.push(`DIED (player.death x${now - before} since the last step: respawned in "${await cellNow(c)}"; this step travels from there)`);
+  }
+  c.qmDeaths = now;
+  try {
+    const got = await playStepHere(ctx, c, cells, plan, step, side);
+    return { seams: [...pre, ...got.seams] };
+  } catch (e) {
+    const note = diedNote(deathCount(ctx, c) - before, await cellNow(c).catch(() => '?'));
+    if (note) e.message = note + e.message;
+    throw e;
+  } finally {
+    c.qmDeaths = deathCount(ctx, c);
+  }
+}
+async function playStepHere(ctx, c, cells, plan, step, side) {
   const seams = [];
   const fail = (why) => { throw new Blocked(why); };
   // A window the last step left up (a ForceGreeting on arrival, a conversation open across the
@@ -350,7 +401,32 @@ async function playStep(ctx, c, cells, plan, step, side) {
   }
   for (const s of ordered.slice(trips.length)) seams.push(await applySeam(ctx, c, cells, s, step));
   let r;
-  try { r = await talkTo(ctx, c, step.npc, { side }); } catch (e) { fail(`talk to ${step.npc}: ${e.message.slice(0, 200)}`); }
+  // OT3-889: a death at the talk (A in Ald Daedroth's antechamber: the window opened and a dead
+  // player's client tore it down, "closed-again") travels again, twice at most; a speaker drawn on
+  // another floor than its placed spot (the peer's Blatta Hateria in the harbour under her deck:
+  // the warp beside her fell to the seabed) is fetched back to that spot, once.
+  for (let again = 0, fetched = false; ; again++) {
+    const d0 = deathCount(ctx, c);
+    try { r = await talkTo(ctx, c, step.npc, { side }); break; } catch (e) {
+      if (again < 2 && deathCount(ctx, c) > d0) {
+        await ctx.sleep(8_000); // the respawn teleport lands first
+        seams.push(`DIED (player.death at the talk to ${step.npc}: respawned in "${await cellNow(c)}"; travelled to ${step.cell} again)`);
+        await goTo(ctx, c, cells, step.cell, step.pos, side);
+        seams.push(...await bringNpc(ctx, c, cells, step));
+        continue;
+      }
+      const row = await probeRow(c, step.npc);
+      if (!fetched && /could not get within/.test(e.message) && offSpot(row, step.pos)) {
+        fetched = true;
+        const target = cells[step.cell] ?? { name: step.cell, interior: !OUTDOOR.test(step.cell) };
+        await c.cmd(`mwscript:${await viaHere(c, cells)}:${fetchLine(step.npc, target, step.pos)}`);
+        seams.push(`FETCH ${step.npc} back to its spot by mwscript: (drawn at z ${Math.round(row.z)}, placed at ${Math.round(step.pos[2])}: another floor)`);
+        await ctx.sleep(3_000);
+        continue;
+      }
+      fail(`talk to ${step.npc}: ${e.message.slice(0, 200)}`);
+    }
+  }
   if (step.topic) {
     if (!(r.topics ?? []).includes(step.topic)) {
       await goodbye(c).catch(() => closeAll(c));

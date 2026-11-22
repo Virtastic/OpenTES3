@@ -27,7 +27,7 @@ interface Lib {
   describeStanding: (npc: (P & { puppet?: boolean; dead?: boolean; n?: number }) | null, me: P | null) => string;
   FELL_DZ: number;
   afterTalk: (r: { result?: string } | null, lock: { ref?: string; granted?: boolean } | null, npc: string, tries?: number) => string;
-  unseenAction: (o: { seen: boolean; disabled: boolean; enableable: boolean; tried?: string[] }) => string;
+  unseenAction: (o: { seen: boolean; dead?: boolean; disabled: boolean; enableable: boolean; tried?: string[] }) => string;
   fetchLine: (npc: string, target: { name: string; interior: boolean }, pos: number[]) => string;
   KILL_DAMAGE: number;
   KILL_REHIT_MS: number;
@@ -37,6 +37,9 @@ interface Lib {
   stepPassed: (journal: unknown, step: { stage?: number; forced?: boolean } | undefined) => boolean;
   deathsOf: (log: unknown, name: string) => number;
   killSpots: (seam: Record<string, unknown>) => { cell: string | null; pos: number[] | null; count: number }[];
+  OFF_SPOT_DZ: number;
+  offSpot: (npc: { z: number } | null, pos: number[] | undefined, dz?: number) => boolean;
+  diedNote: (died: number, cell: string) => string;
 }
 type P = { x: number; y: number; z: number };
 const load = async () => await import(pathToFileURL(LIB).href) as Lib;
@@ -189,9 +192,9 @@ test('OT3-872: the fetch line: PositionCell into an interior, Position outdoors'
 test('OT3-872: s710 closes leftover windows, brings an unseen NPC, and says which greeting gave no topics', { skip }, async () => {
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
   assert.match(src, /await clearWindows\(ctx, c, 'from the last step'\)/);
-  assert.equal((src.match(/seams\.push\(\.\.\.await bringNpc\(ctx, c, cells, step\)\)/g) ?? []).length, 1); // the kill step
+  assert.equal((src.match(/seams\.push\(\.\.\.await bringNpc\(ctx, c, cells, step\)\)/g) ?? []).length, 2); // the kill step; the talk's trip again after a death (OT3-889)
   assert.match(src, /brought = await bringNpc\(ctx, c, cells, step\);/); // the talk step, retried after a death (OT3-884)
-  assert.match(src, /unseenAction\(\{ seen, disabled: !!off\[step\.npc\]/);
+  assert.match(src, /unseenAction\(\{ seen, dead, disabled: !!off\[step\.npc\]/);
   assert.match(src, /greeting INFO \$\{r\.info/);
   assert.doesNotMatch(src, /enableIfUnseen/);
   const dlg = readFileSync(join(DIR, '_dialogue.mjs'), 'utf8');
@@ -288,4 +291,60 @@ test('OT3-884: a character a seam\'s victim killed is seen dying in the server l
   assert.ok(talk.indexOf('let died = deaths();') < talk.indexOf('for (const s of trips)'), 'the count is taken before the seams travel');
   assert.match(talk, /if \(now > died && tries < 2\)/);
   assert.match(talk, /DIED \(player\.death/);
+});
+
+test('OT3-889: a death since the last step is a seam, a death in a step heads its block, and the kill and the talk travel again', { skip }, async () => {
+  const { diedNote, unseenAction } = await load();
+  // fb598a53 pair: fg_telasero A died to Telasero's dreamers after step 70 and "fetched" Sondaale
+  // through Seyda Neen's door; b2_ahemmusasafe A died as Hlireni's window opened ("closed-again").
+  assert.equal(diedNote(0, '-2,-9'), '');
+  assert.equal(diedNote(-1, '-2,-9'), '');
+  assert.match(diedNote(1, '-2,-9'), /^\[the character died once since the last step \(player\.death\); it stands in "-2,-9" now\] $/);
+  assert.match(diedNote(2, 'x'), /died 2 times/);
+  // ...and the note goes FIRST: the why keeps 900 characters of the head.
+  const why = diedNote(1, '-2,-9') + 'talk to hlireni indavel: ' + 'x'.repeat(2000);
+  assert.ok(why.slice(0, 900).includes('died once'));
+  // B's escort lay dead (Sondaale of Shimmerene, "no-npc"): blocked as dead, never talked to.
+  assert.equal(unseenAction({ seen: true, dead: true, disabled: false, enableable: true }), 'dead');
+  assert.equal(unseenAction({ seen: true, dead: false, disabled: false, enableable: true }), 'ok');
+  const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
+  const step = src.slice(src.indexOf('async function playStep('), src.indexOf('async function playStepHere('));
+  assert.match(step, /const before = c\.qmDeaths \?\? now;/);
+  assert.match(step, /DIED \(player\.death x\$\{now - before\} since the last step/);
+  assert.match(step, /const note = diedNote\(deathCount\(ctx, c\) - before/);
+  assert.match(step, /if \(note\) e\.message = note \+ e\.message;/);
+  assert.match(step, /finally \{\s*c\.qmDeaths = deathCount\(ctx, c\);/);
+  // The kill stops striking once the character died (b6_omanihort A: 12 blows from Seyda Neen) ...
+  const kill = src.slice(src.indexOf('async function killThroughHolder('), src.indexOf('/** A living actor of that record'));
+  assert.match(kill, /const died0 = deathCount\(ctx, c\);/);
+  assert.match(kill, /deathCount\(ctx, c\) > died0/);
+  assert.match(kill, /\{ died: true \}/);
+  // ... and the dead seam visits the spot again, once.
+  const dead = src.slice(src.indexOf("case 'dead': {"), src.indexOf('default: break; // unsupported'));
+  assert.match(dead, /if \(!e\.died \|\| again >= 1\) throw e;/);
+  assert.match(dead, /DIED during the kill/);
+  // The talk travels again after a death at it, twice at most.
+  const talk = src.slice(src.indexOf('for (let again = 0, fetched = false; ; again++)'));
+  assert.match(talk, /if \(again < 2 && deathCount\(ctx, c\) > d0\)/);
+  assert.match(talk, /await goTo\(ctx, c, cells, step\.cell, step\.pos, side\);/);
+  // bringNpc: a dead body is "dead", not seen.
+  assert.match(src, /if \(act === 'dead'\) throw new Blocked\(/);
+});
+
+test('OT3-889: a speaker drawn on another floor than its placed spot is fetched back to it (Blatta Hateria under her deck)', { skip }, async () => {
+  const { offSpot, OFF_SPOT_DZ } = await load();
+  assert.equal(OFF_SPOT_DZ, 150);
+  // a2_4_milo_hola_go solo, fb598a53: placed on the deck at z 86, drawn at -154 (in the harbour).
+  assert.equal(offSpot({ z: -154 }, [20570, -101315, 86]), true);
+  assert.equal(offSpot({ z: 80 }, [20570, -101315, 86]), false); // on her deck
+  assert.equal(offSpot({ z: 86 - 150 }, [0, 0, 86]), false); // the limit itself is the same floor
+  assert.equal(offSpot(null, [0, 0, 0]), false);
+  assert.equal(offSpot({ z: 0 }, undefined), false);
+  assert.equal(offSpot({ z: 0 }, [1, 2]), false);
+  assert.equal(offSpot({ z: Number.NaN }, [0, 0, 0]), false);
+  const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
+  const talk = src.slice(src.indexOf('for (let again = 0, fetched = false; ; again++)'));
+  assert.match(talk, /if \(!fetched && \/could not get within\/\.test\(e\.message\) && offSpot\(row, step\.pos\)\)/);
+  assert.match(talk, /fetchLine\(step\.npc, target, step\.pos\)/);
+  assert.match(talk, /FETCH \$\{step\.npc\} back to its spot/);
 });

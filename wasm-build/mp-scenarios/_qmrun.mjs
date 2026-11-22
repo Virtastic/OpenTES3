@@ -134,9 +134,11 @@ export function afterTalk(r, lock, npc, tries = 1) {
  *                enables it: blocked, and the row says so
  *    'fetch'     enabled but somewhere else (a line or a script moved it, a follower left behind):
  *                PositionCell it to the plan's spot (a seam: the row says what was fetched)
- *    'gone'      none of that brought it */
-export function unseenAction({ seen, disabled, enableable, tried = [] }) {
-  if (seen) return 'ok';
+ *    'gone'      none of that brought it
+ *    'dead'      seen, but its only body lies dead (OT3-889: Telasero's dreamers killed Sondaale of
+ *                Shimmerene, the escort, and the talk then answered "no-npc"): blocked, said so */
+export function unseenAction({ seen, dead = false, disabled, enableable, tried = [] }) {
+  if (seen) return dead ? 'dead' : 'ok';
   if (enableable && !tried.includes('enable')) return 'enable';
   if (disabled) return 'disabled';
   if (!tried.includes('fetch')) return 'fetch';
@@ -230,4 +232,45 @@ export function deathsOf(log, name) {
   let n = 0;
   for (const line of String(log ?? '').split('\n')) if (line.includes('"event":"player.death"') && line.includes(`"name":${want}`)) n++;
   return n;
+}
+
+// ---- A CHARACTER THAT DIES BETWEEN THE CHECKS, A SPEAKER OFF ITS FLOOR (OT3-889). The fb598a53
+// matrix had four new blocks, three of them a fresh level-1 character killed by a cell's hostiles
+// where OT3-884 did not look (it counts deaths only around the talk step's own trip):
+//   - fg_telasero@75 (pair A): Telasero's dreamers (Fight 90) killed it after step 70; the respawn
+//     put it in Seyda Neen, so the "enable" and "fetch" of Sondaale ran through Seyda Neen's door
+//     (chargen_ship_trapdoor, the plans' via for -2,-9) and she was "not seen" there. B's escort lay
+//     dead: "no-npc".
+//   - b2_ahemmusasafe@25 (pair): Kardryn, Je Tee, Kar Alber, Brelda Quintella and a golden saint
+//     (Fight 90) in Ald Daedroth's antechamber. A died as Hlireni's window opened ("closed-again":
+//     a dead player's client tears the window down); B died after step 20, travelled back from
+//     Seyda Neen, died again there and fetched Hlireni through Seyda Neen's door. The solo run of
+//     the same plan logged two DIED seams.
+//   - b6_omanihort@50 (pair A): Navil Ienith (Fight 100) in Dren's villa: 12 blows "no victim",
+//     killCountOf unset, the probe row gone, and not one CombatHit on the peer -- the character
+//     struck from Seyda Neen. B, after it, killed Orvas Dren normally.
+// None is the product's: those NPCs are hostile in the game. What was missing is the runner
+// seeing it: a death since the last step is a seam, a death inside a step is named in its block,
+// and the talk and the kill travel again after one (twice and once at most).
+// And a2_4_milo_hola_go@1 (solo): the sim peer's Blatta Hateria stood 240 u below the deck the
+// ESM places her on (z -154 for 86, in the harbour under her ship); our first snap landed on the
+// deck, the warp beside her body fell to the seabed. A speaker drawn on another floor than its
+// placed spot is fetched back to it (a seam) and approached again; why she was there: OT3-890.
+
+/** A body this far above or below the spot the plan places it on stands on another floor. */
+export const OFF_SPOT_DZ = 150;
+
+/** True when the probe draws `npc` on another floor than the plan's spot `pos` ([x, y, z]). */
+export function offSpot(npc, pos, dz = OFF_SPOT_DZ) {
+  if (!npc || !Array.isArray(pos) || pos.length < 3) return false;
+  const z = Number(npc.z), pz = Number(pos[2]);
+  if (!Number.isFinite(z) || !Number.isFinite(pz)) return false;
+  return Math.abs(z - pz) > dz;
+}
+
+/** The note a step's block carries when the character died in it (`died` deaths since the last
+ *  step ended), put FIRST so the 900-character why keeps it; '' when it did not. */
+export function diedNote(died, cell) {
+  const n = Number(died) || 0;
+  return n > 0 ? `[the character died ${n === 1 ? 'once' : `${n} times`} since the last step (player.death); it stands in "${cell}" now] ` : '';
 }
