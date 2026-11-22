@@ -40,6 +40,10 @@ interface Lib {
   OFF_SPOT_DZ: number;
   offSpot: (npc: { z: number } | null, pos: number[] | undefined, dz?: number) => boolean;
   diedNote: (died: number, cell: string) => string;
+  restHoursTo: (h0: number, target: number) => number;
+  hourNear: (h: unknown, target: number, slack?: number) => boolean;
+  emptyVerdict: (plan: { orphan?: boolean } | null) => string;
+  unofferedTopic: (step: { firstTalk?: boolean } | null, taughtBefore: boolean) => string;
 }
 type P = { x: number; y: number; z: number };
 const load = async () => await import(pathToFileURL(LIB).href) as Lib;
@@ -347,4 +351,28 @@ test('OT3-889: a speaker drawn on another floor than its placed spot is fetched 
   assert.match(talk, /if \(!fetched && \/could not get within\/\.test\(e\.message\) && offSpot\(row, step\.pos\)\)/);
   assert.match(talk, /fetchLine\(step\.npc, target, step\.pos\)/);
   assert.match(talk, /FETCH \$\{step\.npc\} back to its spot/);
+});
+
+test('OT3-888: an hour seam rests to the hour across midnight; the step is met within an hour of it (A1_SleepersAwake: sleeperOn at 22:00)', { skip }, async () => {
+  const { restHoursTo, hourNear } = await load();
+  assert.equal(restHoursTo(9, 22), 13);
+  assert.equal(restHoursTo(23, 22), 23);
+  assert.equal(restHoursTo(22.2, 22), 0);
+  assert.equal(restHoursTo(21.8, 22), 0);
+  assert.equal(restHoursTo(9.1, 0), 15); // 14.9 h, rounded up to the quarter
+  assert.equal(hourNear(23.5, 22), false);
+  assert.equal(hourNear(22.9, 22), true);
+  assert.equal(hourNear(0.5, 23.8), true); // across midnight
+  assert.equal(hourNear(NaN, 22), false);
+  assert.equal(hourNear(undefined, 22), false);
+});
+
+test('OT3-888: a plan nothing writes is orphan, not no-path; a firstTalk topic is never asked in a second conversation', { skip }, async () => {
+  const { emptyVerdict, unofferedTopic } = await load();
+  assert.equal(emptyVerdict({ orphan: true }), 'orphan');
+  assert.equal(emptyVerdict({}), 'no-path');
+  assert.equal(emptyVerdict(null), 'no-path');
+  assert.equal(unofferedTopic({ firstTalk: true }, true), 'fail');
+  assert.equal(unofferedTopic({ firstTalk: true }, false), 'teach-and-retalk'); // known before: the old way
+  assert.equal(unofferedTopic({}, false), 'teach-and-retalk');
 });

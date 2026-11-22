@@ -354,6 +354,36 @@ back to that spot as a seam. Why she was there is OT3-890. None of the four was 
 OT3-875 rooms change: `mpTestHit` and the probe are client-side, Ebonheart is exterior (room 0),
 and the other three were in one shared room.
 
+**The fb598a53 runs (OT3-888)**: four plans failed in solo and pair alike. None was a product bug:
+- a1_sleepersawake 1: Dralas Gilu's sleeper greeting wants sleeperOn 1, which sleeperScript writes
+  from GameHour (0 between 6 and 18), and the run talked at the morning start, so "Greeting 9"'s
+  NoLore line answered. The plan was already marked unplayable. A local that the speaker's script
+  sets from the hour alone is now an `hour` seam (quest-plans `clockValueAt`/`clockHourFor`: the
+  script's GameHour tests run for each hour, its other tests read false). The runner rests this
+  character's clock to that hour (`rest:`). s710 runs with `[rules] restSky = "personal"`, because
+  the shared sky lets only whole days of a rest offset reach the client. A local that follows its
+  own last value (rolfScript's rolftime) is still judged as a plain local. At night sleeperScript
+  ForceGreetings within 150 u, so a greeting step whose speaker's script ForceGreetings is
+  `forced`: its result can run before our Activate, and the step passes once the journal reads the
+  stage.
+- b4_killwarlovers 41: the plan showed the robe (35), and then Han-Ammu's "journal >= 35" line
+  answered the give-the-robe line (41). Without 35, the planner's retry took 40 (give it, below
+  disposition 90). That stage is >= 35 too, so the retry still had the shadow and the planner gave
+  up. Now the stage the retry takes instead, when it casts the same shadow, is another branch too.
+  The retry is dropped if the extra exclusions add a hook. The plan is now 5, 10, 41 (disposition
+  90), 50, as it was on 8f7a1778.
+- a2_4_miloprisonsafe 100: "proper authorization": goodbye-only, in solo and pair. The Grand
+  Inquisitor gives one greeting while TalkedToPC is 0, and that greeting names the topic. Every
+  later greeting is SetFight 100 and Goodbye. So the topic can be asked only in the first
+  conversation, and the run's talk was not the first. The logs do not say what spent it: in
+  solo, a Dialogue window with him was already open before our Activate. The step is now
+  `firstTalk`: the runner teaches the topic before the talk when it is not known, and never asks
+  again in a second conversation. A goodbye-only answer names the greeting INFO that opened the
+  conversation, so the next run tells "the first conversation was spent" apart from "a filter".
+- fg_sanit: nothing in the three masters writes FG_Sanit (Hrundi's Dagoth Velos errand: two
+  stages, no line, script or death sets either). This is cut content. Such a plan is `orphan`, and
+  the runner reports `orphan`, not `no-path` (17 journals on the retail masters).
+
 **Still to do**: the first run on a baked image, script classes off and on; every `blocked`
 row becomes a ticket; the totals go into docs/GATE-EVIDENCE-V2.md. Then persuasion and message
 boxes in the bot, which turn some `unsupported` seams into steps.

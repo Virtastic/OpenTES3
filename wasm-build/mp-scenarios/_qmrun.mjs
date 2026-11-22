@@ -274,3 +274,35 @@ export function diedNote(died, cell) {
   const n = Number(died) || 0;
   return n > 0 ? `[the character died ${n === 1 ? 'once' : `${n} times`} since the last step (player.death); it stands in "${cell}" now] ` : '';
 }
+// ---- THE fb598a53 PLANNER BLOCKS (OT3-888).
+// A1_SleepersAwake 1: Dralas Gilu's sleeper greeting wants sleeperOn 1, which sleeperScript writes
+// from GameHour (1 only outside 6..18), and the run talked at the morning start: "Greeting 9"'s
+// NoLore line answered. The plan now carries an `hour` seam, met by resting (rest:, a clock-only
+// jump of this character's own clock; s710 runs with [rules] restSky = "personal" so the whole
+// offset reaches it), and sleeperScript itself writes the local. At night that script also
+// ForceGreetings within 150 u, so the greeting step is `forced`: its result may have run before
+// our Activate, which then hears the next greeting.
+
+/** The hours to rest from GameHour `h0` to reach `target` (0..24), or 0 when already within half
+ *  an hour of it. */
+export function restHoursTo(h0, target) {
+  const d = ((Number(target) - Number(h0)) % 24 + 24) % 24;
+  return d < 0.5 || d > 23.5 ? 0 : Math.ceil(d * 4) / 4;
+}
+
+/** True when GameHour `h` is within `slack` hours of `target`, across midnight. */
+export function hourNear(h, target, slack = 1) {
+  if (!Number.isFinite(Number(h))) return false;
+  const d = Math.abs(((Number(h) - Number(target)) % 24 + 24) % 24);
+  return Math.min(d, 24 - d) <= slack;
+}
+
+/** The verdict of a plan with no step (OT3-888): `orphan` when nothing in the load order writes its
+ *  journal at all (FG_Sanit: cut content, two stages and no setter), else `no-path`. */
+export const emptyVerdict = (plan) => (plan?.orphan ? 'orphan' : 'no-path');
+
+/** What a talk step does when the plan's topic is not offered (OT3-888): `teach-and-retalk` (the
+ *  old way: Goodbye, topic:, Activate again), or `fail` for a `firstTalk` step whose topic was
+ *  taught before the conversation already: a second conversation hears a greeting that ends it
+ *  (the Grand Inquisitor's SetFight 100 and Goodbye after his TalkedToPC 0 line). */
+export const unofferedTopic = (step, taughtBefore) => (step?.firstTalk && taughtBefore ? 'fail' : 'teach-and-retalk');

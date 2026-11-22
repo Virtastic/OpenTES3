@@ -36,6 +36,8 @@
 //   skill      setskill:   attribute / PC reputation / faction reputation / expulsion / disposition:
 //              an mwscript: line (Player->SetStrength, SetReputation, ModPCFacRep, PCExpell,
 //              ModDisposition on the speaker)   local mvar:   level setlevel:   dead + kill: hitn: blows through the peer (OT3-881)
+//   hour       rest: to the hour a speaker's script needs (a local it sets from GameHour), under
+//              [rules] restSky = "personal" (OT3-888)
 //   script     a stage a script sets: waited for, then a cell change and back, then quest:
 //   hook       a stage nothing playable sets: quest:
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
@@ -63,10 +65,13 @@ import { basename, isAbsolute, join } from 'node:path';
 import { BOOT, RETAIL, ROOT } from './_phase.mjs';
 import { countOf, factionOf } from './_journey.mjs';
 import { snap, stepLeaks } from './_isolation.mjs';
-import { afterHit, deathsOf, diedNote, fallbackPath, fetchLine, freshPerPlan, killHit, killSpots, matrixPath, offSpot, seamOrder, splitWhy, stepPassed, unseenAction } from './_qmrun.mjs';
+import { afterHit, deathsOf, diedNote, emptyVerdict, fallbackPath, fetchLine, freshPerPlan, hourNear, killHit, killSpots, matrixPath, offSpot, restHoursTo, seamOrder, splitWhy, stepPassed, unofferedTopic, unseenAction } from './_qmrun.mjs';
 import { bot, changeCellAndBack, choose, clearWindows, closeAll, goodbye, pickTopic, stageExpr, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 
 export const managedPeer = true;
+// OT3-888: an `hour` seam rests this character's own clock (rest:). Under the shipped "shared" sky
+// only whole days of a rest offset reach the client, so the hour would slew back before the talk.
+export const serverRules = '\n[rules]\nrestSky = "personal"\n';
 export const bootTimeoutMs = 420_000;
 const BUDGET_MIN = Number(process.env.QUEST_BUDGET_MIN ?? 720);
 export const timeoutMs = BUDGET_MIN * 60_000;
@@ -165,6 +170,19 @@ async function applySeam(ctx, c, cells, s, step) {
     case 'disposition': await c.cmd(`mwscript:${s.npc ?? step.npc}:ModDisposition ${s.value}`); break;
     case 'local': await c.cmd(`mvar:${s.npc ?? step.npc}:${s.name}:${s.value}`); break;
     case 'level': await c.cmd(`setlevel:${s.value}`); break;
+    case 'hour': {
+      // OT3-888: a local the speaker's script sets from GameHour (sleeperScript's sleeperOn): rest
+      // this character's clock there, and the script writes the local the line wants.
+      const hourOf = async () => Number(JSON.parse(String(await c.eval('window.omw.state.gameTime||"{}"')) || '{}').gameHour);
+      const h0 = await hourOf();
+      const n = restHoursTo(h0, s.value);
+      if (n > 0) await c.cmd(`rest:${n}`);
+      for (const until = Date.now() + 30_000; Date.now() < until && !hourNear(await hourOf(), s.value);) await ctx.sleep(1_000);
+      const h1 = await hourOf();
+      if (!hourNear(h1, s.value)) throw new Error(`timeout: ${c.name}: seam ${label}: GameHour ${h0} -> ${h1} after rest:${n}, not ${s.value}`);
+      await ctx.sleep(1_500); // a frame of the speaker's script at the new hour
+      break;
+    }
     case 'dead': {
       // OT3-871: the 80f43aa0 runs killed nobody. killnpc ran 3 s after the cell change, before
       // the peer's actors were puppeted here ("no actor with record"), and deadOrGone passed on
@@ -400,6 +418,18 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
     break;
   }
   for (const s of ordered.slice(trips.length)) seams.push(await applySeam(ctx, c, cells, s, step));
+  // OT3-888: a topic only the first conversation can ask (`firstTalk`: the Grand Inquisitor's later
+  // greetings are SetFight 100 and Goodbye) is taught BEFORE it when not known, never after.
+  let taughtBefore = false;
+  if (step.topic && step.firstTalk) {
+    await c.cmd('topics');
+    await ctx.sleep(500);
+    if (!String(await c.eval('window.omw.state.topics||""')).toLowerCase().split(',').includes(step.topic)) {
+      await teachTopic(c, step.topic);
+      taughtBefore = true;
+      seams.push(`TOPIC "${step.topic}" taught with topic: before the first conversation (firstTalk)`);
+    }
+  }
   let r;
   // OT3-889: a death at the talk (A in Ald Daedroth's antechamber: the window opened and a dead
   // player's client tore it down, "closed-again") travels again, twice at most; a speaker drawn on
@@ -427,8 +457,11 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
       fail(`talk to ${step.npc}: ${e.message.slice(0, 200)}`);
     }
   }
+  const greet = r; // what the conversation opened with (its greeting INFO, or adopted)
+  const greetSaid = () => ` (greeting INFO ${greet?.info || '?'}${greet?.adopted ? ', a conversation it opened itself' : ''}${greet?.goodbye ? ', Goodbye only' : ''}${taughtBefore ? '; topic taught before the talk' : ''})`;
   if (step.topic) {
     if (!(r.topics ?? []).includes(step.topic)) {
+      if (unofferedTopic(step, taughtBefore) === 'fail') fail(`${step.npc} does not offer "${step.topic}" in the first conversation even taught before it (offered ${JSON.stringify(r.topics)})${greetSaid()}`);
       await goodbye(c).catch(() => closeAll(c));
       await teachTopic(c, step.topic);
       seams.push(`TOPIC "${step.topic}" taught with topic:`);
@@ -440,11 +473,18 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
       }
     }
     r = await pickTopic(c, step.topic, { allowFail: true });
-    if (!r.ok) fail(`topic "${step.topic}": ${r.result}`);
+    if (!r.ok) fail(`topic "${step.topic}": ${r.result}${greetSaid()}`);
   }
   // OT3-883: the disposition the filter read goes with the reason (a disposition seam that did
   // not hold was told apart from a planner miss only by rerunning).
   const disp = (x) => (x?.disposition === undefined ? '' : ` (disposition ${x.disposition})`);
+  if (!answered(r, step.expectInfo) && step.forced && stepPassed(await stageOf(c, plan.id), step)) {
+    // OT3-888: the speaker's own ForceGreeting played the step before our Activate (sleeperScript
+    // at night): its result has run, and our talk heard the next greeting.
+    await goodbye(c).catch(() => closeAll(c));
+    seams.push(`FORCED greeting: ${plan.id} read ${step.stage} before our Activate (INFO ${r.info} answered it)`);
+    return { seams };
+  }
   if (!answered(r, step.expectInfo)) fail(`${step.topic ? `"${step.topic}"` : 'the greeting'} was answered by INFO ${r.info}, the plan wants ${step.expectInfo}${disp(r)}`);
   for (const ch of step.choices ?? []) {
     r = await choose(c, ch.n, { allowFail: true });
@@ -485,8 +525,8 @@ export default async function run(ctx) {
   const leaks = [];
   // A plan with no step: nothing in the data sets any of its stages the runner could reach.
   for (const p of all.filter((x) => KINDS.has(x.kind) && (!FILTER || FILTER.test(x.id)) && x.steps.length === 0)) {
-    rows.push({ id: p.id, kind: p.kind, exp: p.exp, line: p.line, planned: p.class, verdict: 'no-path', seams: [], why: JSON.stringify(p.skipped ?? []).slice(0, 300) });
-    ctx.log(`MATRIX no-path ${p.id} [${p.kind} ${p.exp} ${p.line}] skipped: ${JSON.stringify(p.skipped ?? []).slice(0, 300)}`);
+    rows.push({ id: p.id, kind: p.kind, exp: p.exp, line: p.line, planned: p.class, verdict: emptyVerdict(p), seams: [], why: JSON.stringify(p.skipped ?? []).slice(0, 300) });
+    ctx.log(`MATRIX ${emptyVerdict(p)} ${p.id} [${p.kind} ${p.exp} ${p.line}] skipped: ${JSON.stringify(p.skipped ?? []).slice(0, 300)}`);
   }
   for (const plan of plans) {
     if (Date.now() - t0 > (BUDGET_MIN - 10) * 60_000) { rows.push({ id: plan.id, kind: plan.kind, exp: plan.exp, line: plan.line, planned: plan.class, verdict: 'not-run', seams: [] }); continue; }

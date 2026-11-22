@@ -21,11 +21,15 @@
 //   { act: 'hook', stage, why }                               -- nothing in the data sets it
 // A talk or kill step whose NPC some script or dialogue line Enables carries `enableable: true`.
 // A kill step whose script ForceGreetings carries `forceGreets: <npc>`, and the greeting step of
-// that NPC right after it `forced: true` (the ForceGreeting plays it; OT3-884).
+// that NPC right after it `forced: true` (the ForceGreeting plays it; OT3-884); so does a greeting
+// step whose speaker's own script ForceGreetings (OT3-888). A topic step only the first
+// conversation with its speaker can ask (every later greeting ends the talk) is `firstTalk: true`.
+// A quest plan whose journal no record of the load order writes is `orphan: true` (OT3-888).
 // A SEAM is { k, ... } with k one of: journal (quest, value), global (name, value), item (id, n),
 // faction (id, rank: 1-based), skill (id, value), attribute (id, value), reputation (faction, value),
 // disposition (npc, value), local (npc, name, value), dead (npc, n?, cell, pos, spots?: every placed
-// body when n > 1, OT3-884), expel (faction), level (value),
+// body when n > 1, OT3-884), expel (faction), level (value), hour (value, why: the character's
+// clock, for a local the speaker's script sets from GameHour; OT3-888),
 // unsupported (what): the runner cannot meet it and says so (persuasion, a PC stat it has no hook
 // for, a disposition below the NPC's own).
 //
@@ -137,6 +141,57 @@ export function enabledRefs(text) {
 export function recomputedByClock(script, name) {
   const text = String(script ?? '').replace(/;.*$/gm, '');
   return /\bgamehour\b/i.test(text) && new RegExp(`^\\s*set\\s+${name.replace(/[^\w]/g, '\\$&')}\\s+to\\b`, 'im').test(text);
+}
+/** What `script` leaves in local `name` at the end of a frame at GameHour `h` (OT3-888): its
+ *  `set <name> to <n>` lines run in order, `if ( GameHour <op> n )` frames are judged for `h`,
+ *  every other test reads false (its body and its else are skipped: the plan's seams answer
+ *  them), and a Return ends the frame. sleeperScript: 1 at 22:00, 0 at noon. */
+export function clockValueAt(script, name, h) {
+  const esc = String(name).replace(/[^\w]/g, '\\$&');
+  const setRe = new RegExp(`^set\\s+${esc}\\s+to\\s+(-?[\\d.]+)\\s*$`, 'i');
+  const OPS = { '==': 'eq', '!=': 'ne', '>': 'gt', '>=': 'ge', '<': 'lt', '<=': 'le' };
+  const test = (cond) => {
+    const m = /^\s*\(?\s*gamehour\s*(==|!=|>=|<=|>|<)\s*(-?[\d.]+)\s*\)?\s*$/i.exec(cond);
+    return m ? compare(h, OPS[m[1]], Number(m[2])) : null;
+  };
+  let v = 0;
+  const stack = []; // { live, taken, known, parent }
+  for (const raw of String(script ?? '').split(/\r?\n/)) {
+    const line = raw.replace(/;.*$/, '').trim();
+    if (!line) continue;
+    const live = stack.every((f) => f.live);
+    let m;
+    if ((m = /^if\b(.*)$/i.exec(line))) { const t = test(m[1]); stack.push({ live: live && t === true, taken: t === true, known: t !== null, parent: live }); continue; }
+    if ((m = /^elseif\b(.*)$/i.exec(line)) && stack.length) {
+      const f = stack[stack.length - 1], t = test(m[1]);
+      f.live = f.parent && f.known && !f.taken && t === true;
+      if (t === true) f.taken = true;
+      if (t === null) f.known = false;
+      continue;
+    }
+    if (/^else\b/i.test(line) && stack.length) { const f = stack[stack.length - 1]; f.live = f.parent && f.known && !f.taken; continue; }
+    if (/^endif\b/i.test(line)) { stack.pop(); continue; }
+    if (!live) continue;
+    if (/^return\b/i.test(line)) return v;
+    if ((m = setRe.exec(line))) v = Number(m[1]);
+  }
+  return v;
+}
+/** True when `script`'s frame leaves local `name` at different values at different hours. */
+export function hourlyLocal(script, name) {
+  const seen = new Set();
+  for (let h = 0; h < 24; h++) seen.add(clockValueAt(script, name, h));
+  return seen.size > 1;
+}
+/** The hour (night first: 22, 23, 0 ... 21) at which `script` leaves local `name` meeting `cmp
+ *  value`, or null when no hour does (OT3-888: A1_SleepersAwake's greeting wants sleeperOn 1,
+ *  which sleeperScript writes only outside 6..18). */
+export function clockHourFor(script, name, cmp, value) {
+  for (let k = 0; k < 24; k++) {
+    const h = (22 + k) % 24;
+    if (compare(clockValueAt(script, name, h), cmp, value)) return h;
+  }
+  return null;
 }
 /** The `"npc"->PositionCell x y z rot "cell"` (or `->Position x y z rot`) lines of a script body,
  *  each with the GetJournalIndex tests of the if-frames around it: [{ npc, cell, pos, conds:
@@ -277,7 +332,7 @@ export function loadExtras(files) {
 // its value, a line's ModDisposition/SetDisposition counts too; raised once, it stays). moved:
 // npc -> { cell, pos } where a played line or a journal-gated script moved it (OT3-871).
 const newState = (db) => ({ journal: new Map(), globals: new Map([...db.globals]), items: new Map(), dead: new Set(), faction: new Map(), expelled: new Set(), locals: new Map(), disp: new Map(), moved: new Map(), talked: new Set() });
-const cloneState = (s) => ({ journal: new Map(s.journal), globals: new Map(s.globals), items: new Map(s.items), dead: new Set(s.dead), faction: new Map(s.faction), expelled: new Set(s.expelled), locals: new Map(s.locals), disp: new Map(s.disp), moved: new Map(s.moved), talked: new Set(s.talked) });
+const cloneState = (s) => ({ journal: new Map(s.journal), globals: new Map(s.globals), items: new Map(s.items), dead: new Set(s.dead), faction: new Map(s.faction), expelled: new Set(s.expelled), locals: new Map(s.locals), disp: new Map(s.disp), moved: new Map(s.moved), talked: new Set(s.talked), hour: s.hour });
 
 /** Apply what a result script does to the simulated character (journal, story globals, the
  *  player's items, faction membership). */
@@ -525,12 +580,21 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
         // select fails without one): Drarayne Girith carries no script, so her sleeper greeting
         // is not hers to give (OT3-871).
         if (npc && !declaresLocal(own && db.scripts.get(own), c.name)) return null;
-        if (compare(state.locals.get(`${npc?.id}:${c.name}`) ?? 0, c.cmp, c.value)) continue; // a fresh local reads 0
+        const clocked = own && recomputedByClock(db.scripts.get(own), c.name);
+        // Hourly: the frame's value follows the hour alone (rolfScript's rolftime follows its own
+        // last value, which the simulation cannot see: judged as a plain local, as before).
+        const hourly = clocked && hourlyLocal(db.scripts.get(own), c.name);
+        if (hourly && state.hour !== undefined && compare(clockValueAt(db.scripts.get(own), c.name, state.hour), c.cmp, c.value)) continue;
+        if (!hourly && compare(state.locals.get(`${npc?.id}:${c.name}`) ?? 0, c.cmp, c.value)) continue; // a fresh local reads 0
         const v = satisfying(c.cmp, c.value);
-        if (v !== null && own && recomputedByClock(db.scripts.get(own), c.name)) {
-          // OT3-871 (A1_SleepersAwake): sleeperScript sets sleeperOn every frame from GameHour (1 only
-          // at night), so a seam that writes the local is undone on the next frame; the world clock
-          // is the server's and the runner has no hook for it.
+        const hour = hourly ? clockHourFor(db.scripts.get(own), c.name, c.cmp, c.value) : null;
+        if (hour !== null) {
+          // OT3-888 (A1_SleepersAwake): sleeperScript sets sleeperOn every frame from GameHour (1
+          // only outside 6..18), so a seam that writes the local is undone on the next frame. The
+          // character's own clock is moved there instead (an `hour` seam: the runner rests to it),
+          // and the script itself writes the local the line wants.
+          seams.push({ k: 'hour', value: hour, why: `local ${c.name} ${c.cmp} ${c.value}: ${own} sets it from GameHour` });
+        } else if (clocked) {
           seams.push({ k: 'unsupported', what: `local ${c.name} ${c.cmp} ${c.value}: ${own} recomputes it from GameHour` });
         } else seams.push(v === null ? { k: 'unsupported', what: `local ${c.name} ${c.cmp} ${c.value}` } : { k: 'local', npc: npc?.id, name: c.name, value: v });
       } else if (c.kind === 'func') {
@@ -881,6 +945,18 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
     };
     if (requires.length) step.requires = requires;
     if (first.length) step.mayAnswerFirst = first.slice(0, 5);
+    // OT3-888: a greeting the speaker's own script forces (sleeperScript ForceGreetings within 150 u
+    // at night) can play before our Activate does: its result has run, and our talk then hears the
+    // next greeting. The runner passes the step once the journal reads its stage (`forced`).
+    if (kind === 'greeting' && /\bforcegreeting\b/i.test(String(db.scripts.get(scriptOf.get(npc.id)) ?? '').replace(/;.*$/gm, ''))) step.forced = true;
+    // OT3-888: a topic only the FIRST conversation offers (the Grand Inquisitor: TalkedToPC 0
+    // greets and names "proper authorization", every later greeting is SetFight 100 and Goodbye).
+    // The runner must not spend that conversation: it teaches the topic before it, never after.
+    if (kind === 'topic' && !state.talked.has(npc.id)) {
+      const later = cloneState(sim);
+      const g2 = greetingFor(npc, later);
+      if (g2?.info && !g2.uncertain && endsTalk(g2.info.result)) step.firstTalk = true;
+    }
     return { step, sim, cost: best.cost, result: info.result };
   }
   function applySeam(s, x) {
@@ -892,6 +968,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
     else if (x.k === 'expel') s.expelled.add(x.faction);
     else if (x.k === 'local') s.locals.set(`${x.npc}:${x.name}`, x.value);
     else if (x.k === 'disposition') s.disp.set(x.npc, (s.disp.get(x.npc) ?? 0) + x.value);
+    else if (x.k === 'hour') s.hour = x.value;
   }
 
   /** The earlier step whose seam, kill or own stage makes a later step's mayAnswerFirst INFO
@@ -1002,11 +1079,29 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
     for (let k = 0; k < plan.stages.length; k++) {
       const culprit = shadowingBranch(plan.steps, q.id);
       if (culprit === null || exclude.has(culprit.stage)) break;
-      exclude.set(culprit.stage, `another branch (its ${culprit.what} makes INFO ${culprit.info} answer stage ${culprit.at} first)`);
-      const again = planQuest(q, exclude);
+      const lifts = (p) => p.steps.some((x) => x.stage === culprit.at && x.act !== 'hook' && !(x.mayAnswerFirst ?? []).includes(culprit.info));
+      const trial = new Map(exclude);
+      trial.set(culprit.stage, `another branch (its ${culprit.what} makes INFO ${culprit.info} answer stage ${culprit.at} first)`);
+      let again = planQuest(q, trial);
+      // OT3-888: the stage the path takes instead may cast the SAME shadow (B4_KillWarLovers:
+      // without 35, "show the robe", the path takes 40, "give the robe" below disposition 90, and
+      // Han-Ammu's "journal >= 35" line answers 41 first all the same), so that one is another
+      // branch too, until the shadow lifts or no new stage casts it. Only a stage the path took
+      // INSTEAD (not one of the plan it replaces) goes this way.
+      const had = new Set(plan.steps.map((x) => x.stage));
+      for (let t = 0; t < plan.stages.length && !lifts(again); t++) {
+        const next = shadowingBranch(again.steps, q.id);
+        if (!next || next.at !== culprit.at || next.info !== culprit.info || trial.has(next.stage) || had.has(next.stage)) break;
+        trial.set(next.stage, `another branch (its ${next.what} makes INFO ${next.info} answer stage ${next.at} first)`);
+        again = planQuest(q, trial);
+      }
       // Kept only when it lifts that shadow (the later step may need the same state itself) and
       // still plays the shadowed stage (without the culprit it may have no way there at all).
-      if (!again.steps.some((x) => x.stage === culprit.at && x.act !== 'hook' && !(x.mayAnswerFirst ?? []).includes(culprit.info))) { exclude.delete(culprit.stage); break; }
+      // A path the extra exclusions cut short (a hook where the plan it replaces had none) is no
+      // better than the shadow: EB_Pest's 30 and 35 both shadow 40, and without both 25 is hooked.
+      const hooks = (p) => p.steps.filter((x) => x.act === 'hook').length;
+      if (!lifts(again) || (trial.size > exclude.size + 1 && hooks(again) > hooks(plan))) break;
+      for (const [k2, v2] of trial) exclude.set(k2, v2);
       plan = again;
     }
     // A STAGE WHOSE SPEAKER THE PATH KILLED (OT3-884): FG_AlofsFarm 15 is Eydis's "Alof is dead"
@@ -1022,6 +1117,10 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
       if (!again.steps.some((x) => x.stage === lost.stage && x.act !== 'hook')) { exclude.delete(killer.stage); break; }
       plan = again;
     }
+    // OT3-888: a journal NOTHING in the load order writes (FG_Sanit: Hrundi's Dagoth Velos errand
+    // has two stages and no dialogue line, script or death sets either) is cut content, not a
+    // path the game lost: `orphan`, which the runner reports apart from a no-path.
+    if (plan.stages.every((i) => !(setters.get(`${q.id}:${i}`) ?? []).length && !killSet.has(`${q.id}:${i}`))) plan.orphan = true;
     plan.class = classify(plan);
     plans.push(plan);
   }

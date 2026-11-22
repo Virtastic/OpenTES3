@@ -345,17 +345,43 @@ test('OT3-871: a dead seam names where a creature victim stands and how many mus
   assert.deepEqual(dead.pos, [1, 2, 3]);
 });
 
-test('OT3-871: a local the speaker\'s script recomputes from GameHour is unsupported; a speaker with no such local never answers', () => {
-  const p = run([...quest('q_sleep', [1], 1),
+test('OT3-888: a local the speaker\'s script sets from GameHour is an hour seam (A1_SleepersAwake: sleeperOn at night); a speaker with no such local never answers', () => {
+  const sleeper = 'Begin sleeperScript\nshort sleeperOn\nshort doOnce\nif ( GetJournalIndex q_pre < 10 )\n  Set sleeperOn to 0\n  Return\nendif\nSet sleeperOn to 1\n'
+    + 'if ( GameHour > 6 )\n  if ( GameHour < 18 )\n    Set sleeperOn to 0\n    Return\n  endif\nendif\nif ( GetDistance Player < 150 )\n  ForceGreeting\n  set doOnce to 1\nendif\nEnd';
+  const p = run([...quest('q_sleep', [1], 1), ...quest('q_pre', [10], 10),
     dial('greeting 1', 2),
     info({ id: 'noscript', actor: 'drarayne', conds: [['03sX0sleeperon', 1]], result: 'Journal q_sleep 1' }),
-    info({ id: 'night', actor: 'dralas', conds: [['03sX0sleeperon', 1]], result: 'Journal q_sleep 1' }),
-    scpt('sleeperscript', 'Begin sleeperScript\nshort sleeperOn\nSet sleeperOn to 1\nif ( GameHour > 6 )\n  Set sleeperOn to 0\nendif\nEnd'),
+    info({ id: 'night', actor: 'dralas', conds: [['04JX3q_pre', 10], ['03sX0sleeperon', 1], ['01630', 0]], result: 'Journal q_sleep 1' }),
+    scpt('sleeperscript', sleeper),
     npc('drarayne'), npc('dralas', { script: 'sleeperScript' }), ...hall('drarayne', 'dralas')]).byId.q_sleep;
   assert.equal(p.steps[0].npc, 'dralas');
   assert.equal(p.steps[0].expectInfo, 'night');
-  assert.deepEqual(p.steps[0].seams, [{ k: 'unsupported', what: 'local sleeperon eq 1: sleeperscript recomputes it from GameHour' }]);
-  assert.equal(p.class, 'unplayable');
+  // The planner before OT3-888 wrote { k: 'unsupported', what: '... recomputes it from GameHour' }.
+  assert.deepEqual(p.steps[0].seams, [{ k: 'journal', quest: 'q_pre', value: 10 }, { k: 'hour', value: 22, why: 'local sleeperon eq 1: sleeperscript sets it from GameHour' }]);
+  assert.equal(p.steps[0].forced, true, 'sleeperScript ForceGreetings: its greeting may play before our Activate');
+  assert.notEqual(p.class, 'unplayable');
+});
+
+test('OT3-888: the hour a script leaves a local at, and a local that follows its own last value stays a plain local (rolfScript\'s rolftime)', async () => {
+  const { clockValueAt, clockHourFor, hourlyLocal } = await import(TOOL);
+  const s = 'short on\nif ( GetJournalIndex x < 10 )\n  Set on to 0\n  Return\nendif\nSet on to 1\nif ( GameHour > 6 )\n  if ( GameHour < 18 )\n    Set on to 0\n    Return\n  endif\nendif\n';
+  assert.equal(clockValueAt(s, 'on', 22), 1);
+  assert.equal(clockValueAt(s, 'on', 3), 1);
+  assert.equal(clockValueAt(s, 'on', 12), 0);
+  assert.equal(clockHourFor(s, 'on', 'eq', 1), 22);
+  assert.equal(clockHourFor(s, 'on', 'eq', 0), 7);
+  assert.equal(clockHourFor(s, 'on', 'eq', 5), null);
+  const els = 'if ( GameHour >= 21 )\n  set t to 1\nelseif ( GameHour <= 6 )\n  set t to 1\nelse\n  set t to 2\nendif\n';
+  assert.deepEqual([22, 3, 12].map((h) => clockValueAt(els, 't', h)), [1, 1, 2]);
+  const rolf = 'if ( rolftime == 0 )\n  if ( GameHour >= 21 )\n    set rolftime to 1\n  endif\nelseif ( rolftime == 1 )\n  if ( GameHour < 21 )\n    set rolftime to 0\n  endif\nendif\n';
+  assert.equal(hourlyLocal(s, 'on'), true);
+  assert.equal(hourlyLocal(rolf, 'rolftime'), false);
+  // As a plain local: Rolf's "rolftime == 0" Goodbye greeting still answers a fresh character.
+  const p = run([...quest('q_bear', [20], 20),
+    dial('greeting 1', 2), info({ id: 'busy', actor: 'rolf', conds: [['03sX0rolftime', 0]], result: 'Goodbye' }),
+    dial('ristaag', 0), info({ id: 'ask', actor: 'rolf', result: 'Journal q_bear 20' }),
+    scpt('rolfscript', `Begin rolfScript\nshort rolftime\n${rolf}End`), npc('rolf', { script: 'rolfScript' }), ...hall('rolf')]).byId.q_bear;
+  assert.ok(!(p.steps as Step[]).some((x) => (x.seams ?? []).some((m) => m.k === 'hour')), JSON.stringify(p.steps));
 });
 
 test('OT3-871: s710\'s dead seam waits for the victim and holds only on this client\'s GetDeadCount; speaker seams wait for the speaker', { skip: existsSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'wasm-build', 'mp-scenarios', 's710-quest-matrix.mjs')) ? false : 'wasm-build/ is not in this build context' }, () => {
@@ -562,4 +588,53 @@ test('OT3-884: a dead seam that must kill n bodies names every spot they stand a
     dial('cave rat', 0), info({ id: 'paid', actor: 'drarayne', conds: [['06DX3rat_y', 1]], result: 'Journal q_one 100' }),
     npc('drarayne'), record('CREA', [['NAME', z('rat_y')]]), ...hall('drarayne'), cell('House', [['rat_y', 1, 2, 3]]), cell('Storage', [['rat_y', 4, 5, 6]])]);
   assert.equal(one.byId.q_one.steps[0].seams.find((x: { k: string }) => x.k === 'dead').spots, undefined);
+});
+
+test('OT3-888: a stage the path takes instead that casts the same shadow is another branch too (B4_KillWarLovers: 35, then 40, before Han-Ammu\'s 41)', () => {
+  // Han-Ammu's "want to be ashkhan": "journal >= 35" answers first; then the choice lines. Without
+  // 35 (show the robe) the path took 40 (give it, below disposition 90), which is >= 35 as well.
+  const p = run([...quest('q_war', [5, 35, 40, 41, 50], 50), ...quest('q_robe', [1], 1),
+    dial('war', 0), info({ id: 'start', actor: 'han', conds: [['04JX0q_war', 0]], result: 'Journal q_war 5' }),
+    dial('ashkhan', 0),
+    info({ id: 'done', actor: 'han', conds: [['04JX3q_war', 35]] }),
+    // Showing it (disposition 50) pleases him by 40: at 90, his "give" line at disposition 90 answers
+    // choice 1 first, so the first path skips 40; without 35 he stays at 45 and 40 is the path.
+    info({ id: 'show', actor: 'han', disposition: 50, conds: [['04JX3q_war', 5], ['01500', 2]], result: 'Journal q_war 35\nModDisposition 40' }),
+    info({ id: 'give90', actor: 'han', disposition: 90, conds: [['04JX3q_war', 5], ['01500', 1], ['04JX3q_robe', 1]], result: 'Journal q_war 41' }),
+    info({ id: 'give', actor: 'han', conds: [['04JX3q_war', 5], ['01500', 1], ['04JX3q_robe', 1]], result: 'Journal q_war 40' }),
+    info({ id: 'open', actor: 'han', conds: [['04JX3q_war', 5]], result: 'Choice "Give" 1 "Show" 2' }),
+    dial('nerevarine', 0), info({ id: 'name', actor: 'han', conds: [['04JX3q_war', 41]], result: 'Journal q_war 50' }),
+    npc('han'), ...hall('han')]).byId.q_war;
+  // The planner before OT3-888 kept 35 and asked 41 with "done" as mayAnswerFirst (its retry
+  // without 35 took 40, still shadowed, and gave up).
+  assert.deepEqual(stagesOf(p), [['talk', 5], ['talk', 41], ['talk', 50]]);
+  assert.equal(p.steps[1].expectInfo, 'open');
+  assert.deepEqual(p.steps[1].choices, [{ n: 1, expectInfo: 'give90' }]);
+  assert.equal(p.steps[1].mayAnswerFirst, undefined);
+  assert.match(whyOf(p)[35] ?? '', /another branch .* INFO done answer stage 41 first/);
+  assert.match(whyOf(p)[40] ?? '', /another branch .* INFO done answer stage 41 first/);
+});
+
+test('OT3-888: a topic only the first conversation can ask is firstTalk (A2_4_MiloPrisonSafe: the Grand Inquisitor\'s later greetings are SetFight and Goodbye)', () => {
+  const p = run([...quest('q_auth', [100], 100),
+    dial('greeting 1', 2),
+    info({ id: 'first', actor: 'inq', conds: [['01630', 0]] }), // TalkedToPC == 0
+    info({ id: 'later', actor: 'inq', result: 'SetFight 100\nGoodbye' }),
+    dial('authorization', 0), info({ id: 'ok', actor: 'inq', result: 'Journal q_auth 100' }),
+    npc('inq'), ...hall('inq')]).byId.q_auth;
+  assert.deepEqual(stagesOf(p), [['talk', 100]]);
+  assert.equal(p.steps[0].firstTalk, true);
+  // A speaker whose later greetings let the talk go on is not.
+  const q = run([...quest('q_auth', [100], 100),
+    dial('greeting 1', 2), info({ id: 'first', actor: 'inq', conds: [['01630', 0]] }), info({ id: 'later', actor: 'inq' }),
+    dial('authorization', 0), info({ id: 'ok', actor: 'inq', result: 'Journal q_auth 100' }),
+    npc('inq'), ...hall('inq')]).byId.q_auth;
+  assert.equal(q.steps[0].firstTalk, undefined);
+});
+
+test('OT3-888: a journal nothing in the load order writes is orphan, not a lost path (FG_Sanit)', () => {
+  const t = run([...quest('q_cut', [10, 100], 100), ...world()]);
+  assert.equal(t.byId.q_cut.orphan, true);
+  assert.deepEqual(t.byId.q_cut.steps, []);
+  assert.equal(t.byId.q_debt.orphan, undefined);
 });
