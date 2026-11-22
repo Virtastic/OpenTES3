@@ -10,6 +10,16 @@
 // Logged per second, so the size and length of any crossing pop is data. Asserted: after the
 // crossing settles (5 s), NPCs in the new cell are on their streamed paths (p95 < 64 u).
 //
+// OT3-893: NOT AN ACTOR PRESSED AGAINST THE PLAYER. The walk ends on the -3,-9 shore, where a
+// slaughterfish_small comes in to bite. Its puppet cannot stand inside the local player's body,
+// so while it swings the drawn fish sits a body width (60-75 u) off the pose the peer streams for
+// it: that, not the crossing, was the settled tail of every sweep (p95 45-71 u over 8 sweeps,
+// spikes spread over the whole 12 s; 2771453d failed at 71 u with the fish's swing probes and the
+// peer's "hit on peer ... by slaughterfish_small" filling the window). An actor drawn within
+// CONTACT_U of the player is counted apart and named, never in the path sample; a crossing pop
+// draws an NPC hundreds of units off (prod: p50 752 u), nowhere near the player's body. As on the
+// page (npcPath), an actor beyond the engine's processing range (far) is left out too.
+//
 // RETAIL DATA REQUIRED.
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -21,15 +31,18 @@ const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 export const bootTimeoutMs = 420_000;
 const EDGE_X = -16384; // the -2 / -3 cell line
+const CONTACT_U = 150; // drawn this close to the player (2D): touching it, or about to
 
 // The page's npcPath for the current frame: per drawn (probe) actor, the distance to the nearest
 // segment of any actor's received-pose history within 2 s. Returns the distances.
 const PATH_EXPR = `(function(){
   var tap = window.__omwActorTap || {}, hist = tap.hist || {}, now = Date.now(), out = [];
   var probe = JSON.parse(window.omw.state.actorProbe || '{}');
+  var me = JSON.parse(window.omw.state.pose || 'null'), contact = [], big = [];
   for (var rec in probe) {
     var p = probe[rec];
-    if (rec === 'player' || !p || p.dead || (p.n || 1) !== 1) continue;
+    if (rec === 'player' || !p || p.dead || p.far || (p.n || 1) !== 1) continue;
+    if (me && Math.hypot(p.x - me.x, p.y - me.y) < ${CONTACT_U}) { contact.push(rec); continue; }
     var best = Infinity;
     for (var k in hist) { var h = hist[k];
       for (var j = 0; j < h.length; j++) { if (now - h[j].t > 2000) continue;
@@ -37,9 +50,9 @@ const PATH_EXPR = `(function(){
         var ex = b.x - a.x, ey = b.y - a.y, len = ex * ex + ey * ey;
         var u = len > 0 ? Math.max(0, Math.min(1, ((p.x - a.x) * ex + (p.y - a.y) * ey) / len)) : 0;
         var qx = a.x + u * ex - p.x, qy = a.y + u * ey - p.y, d = qx * qx + qy * qy; if (d < best) best = d; } }
-    if (best < 1024 * 1024) out.push(Math.round(Math.sqrt(best)));
+    if (best < 1024 * 1024) { var g = Math.round(Math.sqrt(best)); out.push(g); if (g >= 40) big.push(rec + ':' + g); }
   }
-  return JSON.stringify({ cell: window.omw.state.cell, holder: window.omw.state.authorityHolder, pup: window.omw.state.puppetedActors, gaps: out });
+  return JSON.stringify({ cell: window.omw.state.cell, holder: window.omw.state.authorityHolder, pup: window.omw.state.puppetedActors, gaps: out, contact: contact, big: big });
 })()`;
 const q = (a, p) => { if (!a.length) return NaN; const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
 
@@ -60,6 +73,7 @@ export default async function run(ctx) {
   ctx.log(`start: (${Math.round(me.x)},${Math.round(me.y)}) cell=${await a.eval('window.omw.state.cell')}`);
 
   const before = [], after = [], perSec = [];
+  const contactSeen = new Map(), bigAfter = new Map(); // record -> samples (named in the verdict line)
   let crossedAt = null;
   // Walk west for ~6 s (crosses at ~1-2 s), then stand 12 s in the new cell.
   // The walk hook can be swallowed on the first frames after a snap (the first builder run never
@@ -77,15 +91,23 @@ export default async function run(ctx) {
     const x = JSON.parse(await a.eval('window.omw.state.pose||"{}"')).x;
     if (crossedAt === null && x < EDGE_X) crossedAt = Date.now();
     const sec = Math.floor((Date.now() - t0) / 1000);
-    (perSec[sec] ??= { cell: s.cell, holder: s.holder, pup: s.pup, g: [] }).g.push(...s.gaps);
+    const row = (perSec[sec] ??= { cell: s.cell, holder: s.holder, pup: s.pup, g: [], contact: 0 });
+    row.g.push(...s.gaps);
+    row.contact += s.contact.length;
+    for (const r of s.contact) contactSeen.set(r, (contactSeen.get(r) || 0) + 1);
     if (crossedAt === null) before.push(...s.gaps);
-    else if (Date.now() - crossedAt > 5_000) after.push(...s.gaps);
+    else if (Date.now() - crossedAt > 5_000) {
+      after.push(...s.gaps);
+      for (const b of s.big) { const r = b.slice(0, b.lastIndexOf(':')); bigAfter.set(r, Math.max(bigAfter.get(r) || 0, Number(b.slice(b.lastIndexOf(':') + 1)))); }
+    }
     await ctx.sleep(500);
   }
-  perSec.forEach((r, i) => r && ctx.log(`  t=${i}s cell=${r.cell} holder=${r.holder} pup=${r.pup} npcs=${r.g.length} p50=${q(r.g, 0.5)} max=${q(r.g, 1)}`));
+  perSec.forEach((r, i) => r && ctx.log(`  t=${i}s cell=${r.cell} holder=${r.holder} pup=${r.pup} npcs=${r.g.length} p50=${q(r.g, 0.5)} max=${q(r.g, 1)}${r.contact ? ` contact=${r.contact}` : ''}`));
   ctx.log(`crossed: ${crossedAt ? `${((crossedAt - t0) / 1000).toFixed(1)} s in` : 'NEVER'}; before p95=${q(before, 0.95)} (n=${before.length}); settled after p95=${q(after, 0.95)} max=${q(after, 1)} (n=${after.length})`);
+  const named = (m) => [...m].map(([r, v]) => `${r} ${v}`).join(', ') || 'none';
+  ctx.log(`left out, drawn within ${CONTACT_U} u of the player (samples): ${named(contactSeen)}; settled samples >= 40 u (max u): ${named(bigAfter)}`);
   assert.ok(crossedAt, 'the walk never crossed into -3,-9');
   assert.ok(after.length > 0, 'no NPC sampled in the new cell after the crossing');
-  assert.ok(q(after, 0.95) < 64, `NPCs in the new cell are off their streamed paths 5 s after the crossing (p95 ${q(after, 0.95)} u)`);
+  assert.ok(q(after, 0.95) < 64, `NPCs in the new cell are off their streamed paths 5 s after the crossing (p95 ${q(after, 0.95)} u; >= 40 u: ${named(bigAfter)})`);
   assert.deepEqual(a.luaErrors(), [], 'no Lua error');
 }

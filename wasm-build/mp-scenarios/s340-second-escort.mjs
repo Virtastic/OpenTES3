@@ -20,6 +20,20 @@ const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 const probeOf = async (c) => JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'));
 const dist2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const DEST = { x: -12288, y: -69632, z: 87 }; // the spawn point: known dry land (s123)
+// OT3-893: A POINT BEHIND THE GUIDE, never on its way: `k` u from `q` on the side away from
+// DEST (2D). B was put 80 u WEST of the guide, which is toward DEST (west-north-west of the
+// town), and A's stride was a fixed 540 u from where A stood, so from under 580 u away it landed
+// PAST the guide: behind A's line of approach, which is in front of a guide walking away from A.
+// On 2771453d teleri helvi walked 130 u once A caught up and then stood 45 s with A 81 u off (in
+// escort range), B 133 u off almost dead on her straight line to DEST, peer "dest 1948 away"
+// unchanged and no hold anywhere (the no-park checks passed). Where B and A stand is the
+// scenario's choice, not what it tests (B's talk does not park A's escort), so neither is put
+// between the guide and its destination. Why she stood is not proven by the logs; if a guide
+// still stands with A beside it and nobody ahead, that is the engine's escort, not the scenario.
+const behind = (q, k) => {
+  const dx = q.x - DEST.x, dy = q.y - DEST.y, l = Math.hypot(dx, dy) || 1;
+  return { x: q.x + dx * k / l, y: q.y + dy * k / l };
+};
 
 export default async function run(ctx) {
   const simPeer = ctx.startSimPeer('-2,-9');
@@ -53,7 +67,8 @@ export default async function run(ctx) {
 
   // B walks up and asks the same NPC.
   const now = (await probeOf(b))[rec] || start;
-  await b.cmd(`snapto:${Math.round(now.x - 80)},${Math.round(now.y)},${Math.round(now.z + 8)}`);
+  const bAt = behind(now, 80);
+  await b.cmd(`snapto:${Math.round(bAt.x)},${Math.round(bAt.y)},${Math.round(now.z + 8)}`);
   await ctx.sleep(4_000);
   await b.eval('window.omw.state.scriptOrderRefused = ""');
   // Evidence of a park, counted from here: the server's hold for a talk (quests.dialogue_hold
@@ -62,6 +77,9 @@ export default async function run(ctx) {
   const holdsOn = () => String(ctx.serverLogTail(1e9)).split('\n').filter((l) => l.includes('"quests.dialogue_hold"') && l.includes('"hold":true'));
   const peerHoldsOn = () => (String(ctx.peerLogFull?.() ?? '').match(new RegExp(`\\[mp\\] dialogue hold ON on ${recRe}:`, 'g')) || []).length;
   const escortDests = () => [...String(ctx.peerLogFull?.() ?? '').matchAll(new RegExp(`\\[mp\\] Escort on peer: ${recRe} leader=\\S+ at \\S+; dest (\\d+) away`, 'g'))].map((m) => Number(m[1]));
+  // OT3-893: the leader distance on the peer's last escort lines, so a failed walk says whether
+  // the guide waited for A (out of range) or stood with A beside it.
+  const escortLeaders = () => [...String(ctx.peerLogFull?.() ?? '').matchAll(new RegExp(`\\[mp\\] Escort on peer: ${recRe} leader=\\S+ at (\\S+); dest`, 'g'))].map((m) => m[1]);
   const holds0 = holdsOn().length, peerHolds0 = peerHoldsOn();
   await startEscort(b, 'B');
   // Not parked for A: while B talks, A's guide still walks. The server decides at the grant
@@ -73,6 +91,9 @@ export default async function run(ctx) {
   // the guide waited for A on both sweep-4 attempts (the peer logged leader 526/376/2383 u
   // away, active=Escort, no hold). So A strides after it as in s123, for as long as it takes
   // at the harness's 1-2 fps, landing just short of it (strides of 512+ so the avatar follows).
+  // OT3-893: the stride lands BEHIND the guide (away from DEST), 100-220 u off it, never past
+  // it: a fixed 540 u stride from under 580 u away put A in front of the guide, on its way. Past
+  // 256 u the peer teleports the avatar there; within it the pose stream walks it (global.lua).
   let before;
   for (const until = Date.now() + 20_000; !before && Date.now() < until;) {
     before = (await probeOf(a))[rec];
@@ -90,8 +111,12 @@ export default async function run(ctx) {
       screenGain = dist2(before, DEST) - dist2(q, DEST);
       const gap = Math.hypot(q.x - stood.x, q.y - stood.y, q.z - stood.z);
       if (gap >= 330) {
-        const step = Math.max(540, gap - 40);
-        stood = { x: stood.x + (q.x - stood.x) * step / gap, y: stood.y + (q.y - stood.y) * step / gap, z: q.z + 8 };
+        let land = behind(q, 100);
+        for (let k = 100; k <= 220; k += 30) {
+          land = behind(q, k);
+          if (Math.hypot(land.x - stood.x, land.y - stood.y) >= 300) break;
+        }
+        stood = { x: land.x, y: land.y, z: q.z + 8 };
         await a.cmd(`snapto:${Math.round(stood.x)},${Math.round(stood.y)},${Math.round(stood.z)}`);
         strides++;
       }
@@ -132,6 +157,6 @@ export default async function run(ctx) {
     assert.equal(newHolds.length, 0, `B's talk parked "${rec}" on the server while it escorted A: ${newHolds.join(' | ')}`);
     assert.equal(peerParks, 0, `the peer parked "${rec}" (dialogue hold ON) while it escorted A and B talked to it`);
   }
-  assert.ok(peerGain > 40 || screenGain > 40, `"${rec}" did not walk toward A's destination while B talked to it (peer ${Math.round(peerGain)} u, A's screen ${Math.round(screenGain)} u) although A kept up with it`);
+  assert.ok(peerGain > 40 || screenGain > 40, `"${rec}" did not walk toward A's destination while B talked to it (peer ${Math.round(peerGain)} u, A's screen ${Math.round(screenGain)} u) although A kept up with it (peer leader distance on its last escort lines: ${escortLeaders().slice(-4).join(', ') || 'n/a'})`);
   ctx.log(`ok: B's escort of "${rec}" was ${refused ? 'refused out loud' : 'given a private copy'}, and A's ${aForked ? 'private copy' : 'escort'} kept walking`);
 }
