@@ -155,3 +155,41 @@ test('OT3-736: a withdrawal whose take is still on its way is deferred, not coun
   f.declare([{ id: 'gold_001', n: 30_000 }]);
   assert.equal(gains() - g0, 1, 'the unexplained 30,000 is counted once the take is decided');
 });
+
+// OT3-886 (s431 step 2 on fb598a53): the other order. The declaration with the 1,000 bought arrows
+// (gold fell: a client-side barter) arrived BEFORE the merchant-stock take that moves them was
+// received, so nothing was in flight to defer and the declaration stored them; the take then
+// landed and valueMoved (server.ts) credited the doc again: 2,000 on record, 1,000 in the pack.
+test('OT3-886: a take that lands after the declaration that already stored its gain does not credit the doc twice', async () => {
+  const { spendDeclaredAhead, takeSent } = await import('../src/core/takesinflight');
+  // valueMoved's credit, as server.ts applies it.
+  const land = (r: ReturnType<typeof rig>, id: string, n: number) => {
+    itemSources.credit(r.player as never, 'container', id, n, '0,0');
+    const add = n - spendDeclaredAhead(r.player as never, id, n);
+    if (add <= 0) return;
+    const at = r.doc.inventory!.find((i) => i.id.toLowerCase() === id.toLowerCase());
+    if (at) at.n += add; else r.doc.inventory!.push({ id, n: add });
+  };
+  const r = rig([{ id: 'gold_001', n: 25_000 }]);
+  assert.equal(r.declare([{ id: 'gold_001', n: 24_000 }, { id: 'iron arrow', n: 1000 }]), true);
+  assert.equal(r.count('iron arrow'), 1000, 'the declaration stored the purchase');
+  land(r, 'iron arrow', 1000);
+  assert.equal(r.count('iron arrow'), 1000, 'the late take is the same 1,000 arrows, not 1,000 more');
+  land(r, 'iron arrow', 5); // a real take of the same id later: credited (the ahead is spent)
+  assert.equal(r.count('iron arrow'), 1005);
+
+  // The usual order is unchanged: the take lands first, the declaration agrees, nothing is ahead.
+  const u = rig([{ id: 'gold_001', n: 25_000 }]);
+  land(u, 'iron arrow', 1000);
+  u.declare([{ id: 'gold_001', n: 24_000 }, { id: 'iron arrow', n: 1000 }]);
+  land(u, 'iron arrow', 3);
+  assert.equal(u.count('iron arrow'), 1003, 'a take after an explained declaration credits in full');
+
+  // ...and a take received before the declaration (OT3-736: deferred) stores it once, by the take.
+  const d = rig([{ id: 'gold_001', n: 25_000 }]);
+  takeSent(d.player as never, 'iron arrow', 1000);
+  d.declare([{ id: 'gold_001', n: 24_000 }, { id: 'iron arrow', n: 1000 }]);
+  assert.equal(d.count('iron arrow'), 0);
+  land(d, 'iron arrow', 1000);
+  assert.equal(d.count('iron arrow'), 1000);
+});

@@ -74,6 +74,7 @@ import { refusals } from './core/refusals';
 import { EconStats, sqliteEconSource, TICK_MS as ECON_TICK_MS } from './core/econstats';
 import { itemSources } from './core/itemsource';
 import { departures, DEPARTURE_MS } from './core/departures';
+import { spendDeclaredAhead } from './core/takesinflight';
 import { cureCheck, customEffects } from './core/curecheck';
 import { progressCheck } from './core/progresscheck';
 import { castCheck } from './core/castcheck';
@@ -1081,11 +1082,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // (n = 0: a put already debited at request time: only the journal commit below)
     else if (credit && credit.n > 0) {
       departures.arrive(player, credit.id, credit.n); // OT3-513: a server-seen way back
-      playerStore.update(player.charId, (doc) => {
+      // OT3-886: a declaration that overtook this take already stored it (takesinflight.ts).
+      const add = credit.n - spendDeclaredAhead(player, credit.id, credit.n);
+      if (add > 0) playerStore.update(player.charId, (doc) => {
         const inv = (doc.inventory ??= []);
         const lc = credit.id.toLowerCase();
         const at = inv.find((i) => i.id.toLowerCase() === lc);
-        if (at) at.n += credit.n; else inv.push({ id: credit.id, n: credit.n });
+        if (at) at.n += add; else inv.push({ id: credit.id, n: add });
         markServerInv(doc, [credit.id]); // OT3-278
       }, 'sweep');
       // The client's own report of this take may already be in the ledger (it takes

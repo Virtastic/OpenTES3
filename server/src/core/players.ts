@@ -333,6 +333,9 @@ export interface Player {
   serverCredited?: Map<string, number>;
   /** OT3-736: container takes received and not yet decided, by lowercase record id (takesinflight.ts). */
   takesInFlight?: Map<string, { n: number; at: number }>;
+  /** OT3-886: gains a declaration stored with no server-seen source yet, by lowercase record id
+   *  (takesinflight.ts noteDeclaredAhead): a container take landing after it is that same gain. */
+  declaredAhead?: Map<string, { n: number; at: number }>;
   /** OT3-673: this session has had an inventory declaration accepted (playerstate.ts
    *  handleItemAcquired: before it, a credit for an id in doc.invSrv is a replay, not a gain). */
   invDeclared?: true;

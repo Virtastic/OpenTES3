@@ -21,7 +21,7 @@ import { fanOut } from '../proto/fanout';
 import { metrics } from '../metrics';
 import { countInventory } from './economy';
 import { itemSources, CREDIT_BACK_MS, isConjuredBound } from './itemsource';
-import { takesInFlight } from './takesinflight';
+import { takesInFlight, noteDeclaredAhead } from './takesinflight';
 import { departures, type RedeclareBasis } from './departures';
 import { cureCheck, EFFECT, type Eff } from './curecheck';
 import { castCheck } from './castcheck';
@@ -1755,6 +1755,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   const usedUp = [...held].filter(([id, n]) => (nowN.get(id) ?? 0) < n).map(([id]) => id);
   if (usedUp.length > 0) cureCheck.noteCause(player, 'item', cureCheck.effectsOfIds(usedUp.slice(0, 16)));
   out = budgetInventory(ctx, player, before, out); // OT3-278 (false-positives F3) replaces the whole-snapshot caps
+  { const at = Date.now(); noteDeclaredAhead(player, before, out, (id) => itemSources.serverCredit(player, id, at), at); } // OT3-886: a take landing after this is this gain
   // OT3-539: a server-seen fall of the pack's gold keeps what it held before (merchantGold:
   // a purchase's paid-in claim is bounded by gold the pack really had, even once the snapshot
   // showing the payment has landed ahead of the purse op).
