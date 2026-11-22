@@ -671,6 +671,15 @@ local function diffContainer(obj, watch, final)
             objects.sendContainerOp(obj, 'put', recId, put, watch)
             a.cu, a.pd = a.cu - put, a.pd - put
         end
+        -- OT3-886: A CHEST IN USE STAYS WATCHED. The window was 15 s from the open, however busy:
+        -- s782 put 20 kinds in one by one, and on a loaded machine the 18th went in at 16 s, after
+        -- the watch had let go. Those puts were never sent; the server's chest never held them,
+        -- the declaration took them off the record, and the Take All's take of them was refused
+        -- ('gone') and undone: three honest stacks gone from pack, chest and record. Each move
+        -- this watch reports now keeps it another CONTAINER_WATCH_SECONDS.
+        if (took > 0 or put > 0) and watch.until_ and watch.until_ < now + CONTAINER_WATCH_SECONDS then
+            watch.until_ = now + CONTAINER_WATCH_SECONDS
+        end
         if a.cu == 0 and a.cd == 0 and a.pu == 0 and a.pd == 0 then acc[recId] = nil
         elseif now - a.since > MATCH_WINDOW_S then
             if a.cu ~= 0 or a.cd ~= 0 then
@@ -1104,6 +1113,12 @@ local uiState = { mode = nil, arg = nil } -- the player's window (player.lua UiM
 function objects.setUiMode(mode, arg)
     uiState.mode = mode
     uiState.arg = arg
+end
+-- OT3-886: this container's own Container window is the one open now.
+local function containerWindowOn(obj)
+    if uiState.mode ~= 'Container' or uiState.arg == nil then return false end
+    local ok, same = pcall(function() return uiState.arg.id == obj.id end)
+    return ok and same == true
 end
 -- Which script, as OT3-286's causer notes name it: the engine's id when it passes one, else a
 -- dialogue result's speaker ("@dialogue:<npc record>") while the Dialogue window is open.
@@ -3007,6 +3022,11 @@ function objects.tick(now)
                 -- that disables itself lands here.
                 dropOut('ContainerOpRequest', 'object-gone-while-watched', tostring(id))
                 containerWatch[id] = nil
+            elseif now > watch.until_ and containerWindowOn(obj) then
+                -- OT3-886: and while its Container window is still open (the UI mode mirror,
+                -- setUiMode), the window has not "expired": a player who looks for a while, then
+                -- puts, is still reported.
+                watch.until_ = now + CONTAINER_WATCH_SECONDS
             elseif now > watch.until_ then
                 -- FINAL DIFF BEFORE LETTING GO. The window expiring is not evidence that nothing was
                 -- taken in it: the object is still valid here, so read it one last time. Dropping the

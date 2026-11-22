@@ -15879,6 +15879,7 @@ do
   local OB = './openmw/files/data/scripts/mp/objects.lua'
   local cw, diffs = {}, 0
   local names = { containerWatch = cw, guard = freshGuard(), CONTAINER_POLL = 0.25, dropOut = function() end,
+    containerWindowOn = function() return false end, CONTAINER_WATCH_SECONDS = 15,
     diffContainer = function(obj) diffs = diffs + 1; if obj.bad then error("bad argument #3 to 'format' (number has no integer representation)") end end }
   local fn, err = excerpt(OB, '        for id, watch in pairs(containerWatch) do\n            local obj = watch.obj\n',
     '\n    end)\n\n    for id, t in pairs(recentPickups) do', 'local now = ...', nil, names)
@@ -18412,6 +18413,75 @@ do
   check('a ContainerState says our unreported moves before it rewrites the store',
     cs:find("'containerState.flush', diffContainer", 1, true) ~= nil
       and cs:find('containerState.flush', 1, true) < cs:find('setContainerContents(obj', 1, true))
+end
+
+-- OT3-886 (s782 on fb598a53): a chest watch let go 15 s after the open, however busy. Twenty puts
+-- one by one on a loaded machine: the 18th went in at 16 s and was never sent, so the server's chest
+-- never held it and the Take All's take of it was refused and undone (pillow, mortar, sc_healing
+-- gone from pack, chest and record). Each reported move keeps the watch, and so does its open window.
+print('objects.lua -- OT3-886 a chest in use stays watched (each reported move, and its open Container window)')
+do
+  local OB = './openmw/files/data/scripts/mp/objects.lua'
+  local store, pack, sent, t = {}, {}, {}, 100
+  local function items(counts)
+    local out = {}
+    for id, n in pairs(counts) do out[#out + 1] = { recordId = id, count = n } end
+    return out
+  end
+  local names = {
+    frameNo = 0, guard = freshGuard(), dropOut = function() end, containerWatch = {}, pendingOps = {},
+    CONTAINER_WATCH_SECONDS = 15, print = function() end,
+    deps = { playerFn = function() return { id = 'me' } end },
+    worldmp = { toLocal = function(x) return x end },
+    types = { Actor = { inventory = function() return { getAll = function() return items(pack) end } end } },
+    core = { getRealTime = function() return t end },
+    snapshotContainer = function() local c = {}; for id, n in pairs(store) do c[id] = n end; return c end,
+    objects = { sendContainerOp = function(_, op, id, n) sent[#sent + 1] = op .. ':' .. id .. ':' .. n end },
+  }
+  local fn, err = excerpt(OB, 'local function sameCounts(a, b)', 'local function trackContainerData(', nil, 'return diffContainer', names)
+  check('diffContainer is where this test expects it', fn ~= nil, tostring(err))
+  if fn then
+    local diff, obj = fn(), { id = 'chest' }
+    local w = { obj = obj, last = {}, pack = { misc_uni_pillow_01 = 3, sc_healing = 3 }, until_ = 115 }
+    store, pack = {}, { misc_uni_pillow_01 = 3, sc_healing = 3 }
+    t = 113; diff(obj, w)
+    check('a poll with nothing moved keeps the window as it was', w.until_ == 115, tostring(w.until_))
+    store, pack = { misc_uni_pillow_01 = 3 }, { sc_healing = 3 } -- a put at 14 s
+    t = 114; diff(obj, w)
+    check('a reported put keeps the chest watched another CONTAINER_WATCH_SECONDS',
+      #sent == 1 and sent[1] == 'put:misc_uni_pillow_01:3' and w.until_ == 129, table.concat(sent, ',') .. ' until ' .. tostring(w.until_))
+    local lw = { obj = obj, last = {}, pack = {}, until_ = math.huge }
+    store, pack = {}, {}
+    diff(obj, lw)
+    store, pack = { sc_healing = 1 }, {}
+    pack = {}
+    lw.pack = { sc_healing = 1 }
+    diff(obj, lw)
+    check('a live (barter) watch keeps no expiry', lw.until_ == math.huge, tostring(lw.until_))
+  end
+  -- The loop: a watch past its window whose Container window is still open is kept, not let go.
+  local cw, diffs, windowOn = {}, 0, true
+  local lnames = { containerWatch = cw, guard = freshGuard(), CONTAINER_POLL = 0.25, dropOut = function() end,
+    CONTAINER_WATCH_SECONDS = 15, containerWindowOn = function(o) return windowOn and o.name == 'open' end,
+    diffContainer = function() diffs = diffs + 1 end }
+  local lfn, lerr = excerpt(OB, '        for id, watch in pairs(containerWatch) do\n            local obj = watch.obj\n',
+    '\n    end)\n\n    for id, t in pairs(recentPickups) do', 'local now = ...', nil, lnames)
+  check('the container watch loop is where this test expects it', lfn ~= nil, tostring(lerr))
+  if lfn then
+    local function obj(name) return { name = name, isValid = function() return true end } end
+    cw.open = { obj = obj('open'), until_ = 5, nextPoll = 1e9 }
+    cw.closed = { obj = obj('closed'), until_ = 5, nextPoll = 1e9 }
+    lfn(10)
+    check('the open chest is kept (window extended), the closed one gets its final diff and goes',
+      cw.open ~= nil and cw.open.until_ == 25 and cw.closed == nil and diffs == 1, tostring(cw.open and cw.open.until_) .. ' diffs ' .. diffs)
+    windowOn = false
+    lfn(26)
+    check('...until its window closes', cw.open == nil and diffs == 2)
+  end
+  local o = io.open(OB):read('*a')
+  local wo = o:match('local function containerWindowOn%(obj%)(.-)\nend') or ''
+  check('containerWindowOn reads the UI mode mirror (Container, this object)',
+    wo:find("uiState.mode ~= 'Container'", 1, true) ~= nil and wo:find('uiState.arg.id == obj.id', 1, true) ~= nil)
 end
 
 -- OT3-611 (s426, sweep 5 on fa334381): "A's chest never held the ingred_moon_sugar_01 of the second
