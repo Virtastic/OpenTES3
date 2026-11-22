@@ -15,7 +15,7 @@ const skip = existsSync(LIB) ? false : 'wasm-build/ is not in this build context
 
 type Shot = { t: number };
 interface Lib {
-  pickStallFrames: (shots: Shot[], o: { tr: number; tEnd: number; stallMs: number; settleMs?: number; marginMs?: number }) => { early?: Shot; late?: Shot };
+  pickStallFrames: (shots: Shot[], o: { tr: number; tEnd: number; stallMs: number; settleMs?: number; marginMs?: number }) => { early?: Shot; late?: Shot; settled: boolean; fadeFirst?: Shot };
 }
 const load = async () => await import(pathToFileURL(LIB).href) as Lib;
 const TR = 1_000_000;
@@ -60,4 +60,33 @@ test('OT3-841: the stall ending before the cutoff bounds the early frame by its 
   const { early, late } = pickStallFrames(at([100, 1500, 2000]), { tr: TR, tEnd: TR + 1800, stallMs: 3000 });
   assert.equal(off(early), 1500, 'the frame at 2000 is after the stall ended');
   assert.equal(late, undefined);
+});
+
+test('OT3-887: the fb598a53 frames (one frame at +17, then the fade) fall back to +17, checked against the fade\'s first frame', { skip }, async () => {
+  const { pickStallFrames } = await load();
+  const shots = at([-313, -280, -146, 17, 2900, 2917, 2933, 2950, 2967, 2983, 3017, 3033, 3050, 3067, 3083, 3100, 3117, 3133, 3150, 3167]);
+  const r = pickStallFrames(shots, { tr: TR, tEnd: TR + 32734, stallMs: 3000 });
+  assert.equal(off(r.early), 17);
+  assert.equal(r.settled, false, 'within settleMs: s866 must check it against the fade\'s first frame');
+  assert.equal(off(r.fadeFirst), 2900);
+  assert.equal(off(r.late), 3167);
+});
+
+test('OT3-887: a settled reference needs no check, and the fallback never hides an early notice', { skip }, async () => {
+  const { pickStallFrames } = await load();
+  const a7 = pickStallFrames(at([17, 33, 183, 2983, 3250]), { tr: TR, tEnd: TR + 30_000, stallMs: 3000 });
+  assert.equal(off(a7.early), 183);
+  assert.equal(a7.settled, true);
+  assert.equal(a7.fadeFirst, undefined);
+  // An early fade sends frames past settleMs before the cutoff: the settled pick takes them.
+  const bug = pickStallFrames(at([17, 600, 650, 850, 3200]), { tr: TR, tEnd: TR + 30_000, stallMs: 3000 });
+  assert.equal(off(bug.early), 850);
+  assert.equal(bug.settled, true);
+});
+
+test('OT3-887: no fallback without a fade frame between the cutoff and the late frame', { skip }, async () => {
+  const { pickStallFrames } = await load();
+  const r = pickStallFrames(at([17, 3200]), { tr: TR, tEnd: TR + 30_000, stallMs: 3000 });
+  assert.equal(off(r.late), 3200);
+  assert.equal(r.early, undefined, 'the late frame alone: nothing to prove the reference is the frozen screen');
 });

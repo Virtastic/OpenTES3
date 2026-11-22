@@ -138,16 +138,17 @@ async function stall(ctx) {
   // before the cutoff, the early frame then shows it, and the pixel difference below fails
   // (_stallframes.mjs, server/test/stallframes.test.ts).
   ctx.log(`frame offsets in the stall (ms from the last drawn frame): ${shots.filter((s) => s.t > tr && s.t < tEnd).map((s) => Math.round(s.t - tr)).join(' ')}`);
-  const { early, late } = pickStallFrames(shots, { tr, tEnd, stallMs: STALL_MS });
-  assert.ok(late, `the compositor must have drawn a frame late in the stall (the notice fading in); frames in the stall: ${shots.filter((s) => s.t > tr && s.t < tEnd).length}`);
-  assert.ok(early, `a frame from the stall's frozen screen, after the last drawn frame and before the notice, to compare against (frames in the stall: ${shots.filter((s) => s.t > tr && s.t < tEnd).length})`);
-  ctx.log(`comparing the frame at +${Math.round(early.t - tr)} ms (before the notice) with +${Math.round(late.t - tr)} ms (after STALL_MS)`);
+  const { early, late, settled, fadeFirst } = pickStallFrames(shots, { tr, tEnd, stallMs: STALL_MS });
+  const inStall = shots.filter((s) => s.t > tr && s.t < tEnd).length;
+  assert.ok(late, `the compositor must have drawn a frame late in the stall (the notice fading in); frames in the stall: ${inStall}`);
+  assert.ok(early, `a frame from the stall's frozen screen, after the last drawn frame and before the notice, to compare against (frames in the stall: ${inStall})`);
+  ctx.log(`comparing the frame at +${Math.round(early.t - tr)} ms (before the notice${settled ? '' : `, within the settle time: checked against the fade's first frame at +${Math.round(fadeFirst.t - tr)} ms`}) with +${Math.round(late.t - tr)} ms (after STALL_MS)`);
 
   // Top centre, where #omw-stall sits (top 28 px). Decoded in the page now that it runs again.
   const box = { x: 0.3, y: 20 / view.h, w: 0.4, h: 50 / view.h };
-  const diff = await a.evalAsync(`(async () => {
+  const meanDiff = (f1, f2) => a.evalAsync(`(async () => {
     const load = async (d) => { const i = new Image(); i.src = 'data:image/jpeg;base64,' + d; await i.decode(); return i; };
-    const [A, B] = [await load(${JSON.stringify(early.data)}), await load(${JSON.stringify(late.data)})];
+    const [A, B] = [await load(${JSON.stringify(f1.data)}), await load(${JSON.stringify(f2.data)})];
     const r = ${JSON.stringify(box)};
     const px = (img) => { const x = Math.floor(img.width * r.x), y = Math.floor(img.height * r.y);
       const w = Math.max(1, Math.floor(img.width * r.w)), h = Math.max(1, Math.floor(img.height * r.h));
@@ -157,6 +158,15 @@ async function stall(ctx) {
     let sum = 0; for (let i = 0; i < pa.length; i += 4) sum += Math.abs(pa[i] - pb[i]) + Math.abs(pa[i + 1] - pb[i + 1]) + Math.abs(pa[i + 2] - pb[i + 2]);
     return sum / (pa.length / 4) / 3;
   })()`);
+  // OT3-887: a reference within settleMs of the last drawn frame may still present the canvas
+  // before it. It counts only if it matches the fade's first frame (the frozen screen, the notice
+  // barely in) in the notice's box: then the late frame's difference is the notice alone.
+  if (!settled) {
+    const still = await meanDiff(early, fadeFirst);
+    ctx.log(`top-centre mean difference reference vs the fade's first frame: ${still.toFixed(1)} (0-255)`);
+    assert.ok(still < 4, `the reference frame at +${Math.round(early.t - tr)} ms must be the stall's frozen screen (mean difference ${still.toFixed(1)} from the fade's first frame)`);
+  }
+  const diff = await meanDiff(early, late);
   ctx.log(`top-centre mean difference early vs late in the block: ${diff.toFixed(1)} (0-255)`);
   assert.ok(diff >= 8, `the notice must have painted while the game was blocked (mean difference ${diff.toFixed(1)}, frozen canvas otherwise)`);
 
