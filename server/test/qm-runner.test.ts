@@ -48,6 +48,10 @@ interface Lib {
   hourNear: (h: unknown, target: number, slack?: number) => boolean;
   emptyVerdict: (plan: { orphan?: boolean } | null) => string;
   unofferedTopic: (step: { firstTalk?: boolean } | null, taughtBefore: boolean) => string;
+  HIDDEN_MARKERS: Set<string>;
+  viaFor: (here: string, cells: Record<string, { via?: string | null }>, probe: Record<string, { id?: string; dead?: boolean } | null>) => string | null;
+  greetingInfo: (r: { info?: string; responses?: { type: string; info: string }[] } | null) => string;
+  adoptOpenTalk: (o: { mode: unknown; lock: { ref?: string; granted?: boolean } | null; npc: string; firstTalk?: boolean }) => boolean;
 }
 type P = { x: number; y: number; z: number };
 const load = async () => await import(pathToFileURL(LIB).href) as Lib;
@@ -424,4 +428,49 @@ test('OT3-892: a death before the first blow or before the victim is seen travel
   assert.match(play, /return \{ seams: \[\.\.\.pre, \.\.\.got\.seams, \.\.\.\(kept \? \[kept\] : \[\]\)\] \};/);
   assert.match(play, /const hp = keepAliveHp\(stats\);\s*if \(hp !== null\) \{ await c\.cmd\(`sethp:\$\{hp\}`, 10_000\); st\.refills\+\+; \}/);
   assert.match(src, /const KEEPALIVE = keepAliveOn\(process\.env\);/);
+});
+
+test('OT3-891: a script line runs on a ref the hook can find: never a hidden marker or a leveled spawn; outdoors a neighbour\'s via', { skip }, async () => {
+  const { viaFor, HIDDEN_MARKERS } = await load();
+  // pair on 2771453d: 0,-7's via was prisonmarker ("nearestContentRef prisonmarker: none of 9 cells; saw []").
+  const cells = { '0,-7': { via: 'prisonmarker' }, "balmora, caius cosades' house": { via: 'in_hlaalu_loaddoor_01' } };
+  assert.equal(viaFor('0,-7', cells, {}), null);
+  assert.equal(viaFor('0,-7', cells, { 'dralas gilu': { id: '0x1031f86' } }), 'dralas gilu');
+  // solo: 0,-8 has no via; the probe's mudcrab is a leveled spawn ("saw [@0xb7@0,-8 ... content=nil]").
+  assert.equal(viaFor('0,-8', cells, { mudcrab: { id: '@0xb7' } }), null);
+  assert.equal(viaFor('0,-8', cells, { mudcrab: { id: '@0xb7' }, 'dead one': { id: '0x10', dead: true }, 'ra:x': { id: '0x11' }, 'fargoth': { id: '0x12' } }), 'fargoth');
+  // A neighbouring exterior cell's via is in the 3x3 the hook searches; two cells away is not.
+  const fixed = { '0,-7': { via: 'ex_nord_door_01' } };
+  assert.equal(viaFor('0,-8', fixed, { mudcrab: { id: '@0xb7' } }), 'ex_nord_door_01');
+  assert.equal(viaFor('0,-9', fixed, {}), null);
+  assert.equal(viaFor("balmora, caius cosades' house", cells, {}), 'in_hlaalu_loaddoor_01');
+  assert.equal(viaFor('somewhere', {}, {}), null);
+  for (const m of ['prisonmarker', 'divinemarker', 'templemarker', 'northmarker']) assert.ok(HIDDEN_MARKERS.has(m));
+  // the move's console is read after the wait, not before the line was sent
+  const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
+  const go = src.slice(src.indexOf('async function goTo('), src.indexOf('/** Meet one seam'));
+  assert.match(go, /\.catch\(\(e\) => \{ e\.message \+= ` \(mwscript:\$\{via\}:\$\{line\}; console: \$\{c\.logMatches/);
+  assert.match(src, /const pick = viaFor\(here, cells,/);
+});
+
+test('OT3-891: the greeting is the first response that is no voice bark; a first conversation already open is the talk', { skip }, async () => {
+  const { greetingInfo, adoptOpenTalk } = await load();
+  // solo on 2771453d: the "greeting" named was 1282210422208319210, an Attack voice said after it.
+  const r = { info: '1282210422208319210', responses: [{ type: 'greeting', info: '1357629128158639483' }, { type: 'voice', info: '1282210422208319210' }] };
+  assert.equal(greetingInfo(r), '1357629128158639483');
+  assert.equal(greetingInfo({ info: '5', responses: [] }), '5');
+  assert.equal(greetingInfo({ info: '5', responses: [{ type: 'voice', info: '6' }] }), '5');
+  assert.equal(greetingInfo(null), '');
+  const lock = { ref: 'grand inquisitor', granted: true };
+  assert.equal(adoptOpenTalk({ mode: 'Dialogue', lock, npc: 'Grand Inquisitor', firstTalk: true }), true);
+  assert.equal(adoptOpenTalk({ mode: 'Dialogue', lock, npc: 'grand inquisitor', firstTalk: false }), false);
+  assert.equal(adoptOpenTalk({ mode: 'Dialogue', lock: { ref: 'brelo athelvis', granted: true }, npc: 'grand inquisitor', firstTalk: true }), false);
+  assert.equal(adoptOpenTalk({ mode: 'Dialogue', lock: { ref: 'grand inquisitor', granted: false }, npc: 'grand inquisitor', firstTalk: true }), false);
+  assert.equal(adoptOpenTalk({ mode: 'Inventory', lock, npc: 'grand inquisitor', firstTalk: true }), false);
+  assert.equal(adoptOpenTalk({ mode: 'none', lock: null, npc: 'grand inquisitor', firstTalk: true }), false);
+  const dlg = readFileSync(join(DIR, '_dialogue.mjs'), 'utf8');
+  assert.match(dlg, /if \(opts\.firstTalk && adoptOpenTalk\(/);
+  const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
+  assert.match(src, /talkTo\(ctx, c, step\.npc, \{ side, firstTalk: !!step\.firstTalk \}\)/);
+  assert.match(src, /greeting INFO \$\{greetingInfo\(greet\)/);
 });

@@ -161,6 +161,17 @@ test('every cell a step stands in has a ref to run a script line on (a door firs
   assert.equal(t.cells['1,-1'].via, 'debtor'); // the only ref there
 });
 
+test('OT3-891: a cell\'s via is never a hidden marker (Pelagiad: prisonmarker, a DOOR record no Lua object list holds)', () => {
+  // The marker comes first in the cell and is a DOOR record like the real one, so it used to win.
+  const recs = [...world(), record('DOOR', [['NAME', z('prisonmarker')]]), record('DOOR', [['NAME', z('pel_door')]]),
+    cell('', [['prisonmarker', 9100, -8100, 400], ['pel_door', 9200, -8200, 400]], false, 1, -1)];
+  const t = run(recs);
+  assert.equal(t.cells['1,-1'].via, 'pel_door');
+  // A cell holding nothing but a marker and an actor runs the line on the actor.
+  const only = run([...world(), record('DOOR', [['NAME', z('divinemarker')]]), cell('', [['divinemarker', 9100, -8100, 400]], false, 1, -1)]);
+  assert.equal(only.cells['1,-1'].via, 'debtor');
+});
+
 test('a rank-up: the faction table says what the next rank needs; readmission after an expulsion', () => {
   const t = run(world());
   const r = t.byId['rank:test guild'];

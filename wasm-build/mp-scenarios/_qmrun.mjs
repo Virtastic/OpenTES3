@@ -351,3 +351,57 @@ export function keptAliveNote({ refills, low, max } = {}) {
 /** True when the character died since `d0` deaths were counted (OT3-892: counted BEFORE the trip,
  *  so a death between the arrival and the first blow is one too). */
 export const diedSince = (d0, now) => Number(now) > Number(d0);
+
+// ---- WHERE A SCRIPT LINE RUNS (OT3-891). The 2771453d runs blocked A1_SleepersAwake 5 in solo and
+// pair alike: the move to Caius's house was sent on a ref the mwscript: hook could not find, so it
+// never ran ("mpTestRunScript: no ref of ..."), and the 90 s wait said "console: " because the
+// console was read before the line was even sent. Solo stood in 0,-8 (the door back from Dralas
+// Gilu's house opens there), a cell the plans name no via for, and took the probe's "mudcrab": a
+// leveled spawn (@0xb7, no content file), which the hook skips. Pair stood in 0,-7, whose via was
+// prisonmarker: a hidden marker no Lua object list holds (the planner skips them now).
+
+/** The statics the engine leaves out of Lua's object lists (Misc::ResourceHelpers::isHiddenMarker). */
+export const HIDDEN_MARKERS = new Set(['prisonmarker', 'divinemarker', 'templemarker', 'northmarker']);
+const usable = (id) => typeof id === 'string' && id !== '' && !HIDDEN_MARKERS.has(id.toLowerCase());
+const GRID = /^(-?\d+),(-?\d+)$/;
+
+/** The record to run a script line on from cell `here`: the plan's via for it; outdoors, a via of a
+ *  neighbouring cell (the hook searches the 3x3 around the player); else an actor the probe lists
+ *  that is a content ref (its id is not a generated "@0x..."), alive. null when there is none. */
+export function viaFor(here, cells, probe) {
+  const own = cells?.[here]?.via;
+  if (usable(own)) return own;
+  const g = GRID.exec(String(here ?? ''));
+  if (g) {
+    const [x, y] = [Number(g[1]), Number(g[2])];
+    for (const [key, row] of Object.entries(cells ?? {})) {
+      const h = GRID.exec(key);
+      if (h && Math.abs(Number(h[1]) - x) <= 1 && Math.abs(Number(h[2]) - y) <= 1 && usable(row?.via)) return row.via;
+    }
+  }
+  for (const [rec, row] of Object.entries(probe ?? {})) {
+    if (rec.includes(':') || !row || row.dead === true || !usable(rec)) continue;
+    if (typeof row.id === 'string' && row.id.startsWith('@')) continue; // a leveled spawn or a copy: no content ref
+    return rec;
+  }
+  return null;
+}
+
+/** The INFO a conversation opened with: the first response of the report that is not a voice bark.
+ *  The report's `info` is the LAST INFO heard, and a combat bark said during the talk (the "attack"
+ *  voice of an NPC whose greeting set Fight 100) came last: the 2771453d rows named an Attack
+ *  voice line as the Grand Inquisitor's "greeting" (OT3-891). */
+export function greetingInfo(r) {
+  const said = Array.isArray(r?.responses) ? r.responses.find((x) => x && x.type !== 'voice' && x.info) : null;
+  return said ? String(said.info) : r?.info ? String(r.info) : '';
+}
+
+/** Whether a Dialogue window already up before the Activate is this step's own first conversation,
+ *  to be taken as the talk rather than closed (OT3-891). Only for a `firstTalk` step: closing it
+ *  spends TalkedToPC, and the Grand Inquisitor's second greeting is SetFight 100 and Goodbye (pair
+ *  A on 2771453d heard exactly that, 1357629128158639483, after a window with him had opened before
+ *  the talk and been closed). The window must be a conversation this client holds with that NPC. */
+export function adoptOpenTalk({ mode, lock, npc, firstTalk }) {
+  if (!firstTalk || !/^Dialogue$/i.test(String(mode ?? ''))) return false;
+  return !!lock && lock.granted === true && String(lock.ref ?? '').toLowerCase() === String(npc ?? '').toLowerCase();
+}

@@ -64,6 +64,9 @@ const DIAL_KIND = { 0: 'topic', 1: 'voice', 2: 'greeting', 3: 'persuasion', 4: '
 /** The runner's character (OT3-871): a fresh `?start=` character skips chargen, so it is the
  *  masters' `player` record, a male Dark Elf Acrobat (Personality 30). Its sex and race decide
  *  PcGender, SameSex and SameRace, and with its Personality, how an NPC feels about it. */
+/** The statics the engine hides and leaves out of Lua's object lists (isHiddenMarker): no
+ *  script line can run on one (OT3-891). */
+export const HIDDEN_MARKERS = new Set(['prisonmarker', 'divinemarker', 'templemarker', 'northmarker']);
 export const DEFAULT_PC = { female: false, race: 'dark elf', personality: 30 };
 /** The disposition an NPC of base `base` has toward the character before any seam: the engine's
  *  getDerivedDisposition with the retail GMSTs (fDispRaceMod 5, fDispPersonalityMult 0.5,
@@ -480,7 +483,11 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
   const viaRank = (id) => (ex.npcs.has(id) || ex.creatures.has(id) ? 3 : db.kinds.get(id) === 'DOOR' ? 0 : db.kinds.has(id) ? 1 : 2);
   const viaBest = new Map();
   for (const p of db.placed.values()) {
-    if (!p.cell || p.id.includes(':')) continue;
+    // OT3-891: never a hidden marker. The engine leaves them out of every Lua object list
+    // (mwlua/objectlists.cpp, Misc::ResourceHelpers::isHiddenMarker), so the runner's mwscript:
+    // hook finds no ref of one: Pelagiad's via was prisonmarker ("nearestContentRef prisonmarker:
+    // none of 9 cells; saw []"), and A1_SleepersAwake 5 never left 0,-7 for Caius's house.
+    if (!p.cell || p.id.includes(':') || HIDDEN_MARKERS.has(p.id)) continue;
     const r = viaRank(p.id), cur = viaBest.get(p.cell);
     if (!cur || r < cur.r) viaBest.set(p.cell, { r, id: p.id, pos: p.pos });
   }

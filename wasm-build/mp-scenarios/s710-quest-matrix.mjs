@@ -66,7 +66,7 @@ import { basename, isAbsolute, join } from 'node:path';
 import { BOOT, RETAIL, ROOT } from './_phase.mjs';
 import { countOf, factionOf } from './_journey.mjs';
 import { snap, stepLeaks } from './_isolation.mjs';
-import { afterHit, deathsOf, diedNote, diedSince, emptyVerdict, fallbackPath, fetchLine, freshPerPlan, hourNear, keepAliveHp, keepAliveOn, keptAliveNote, killHit, killSpots, matrixPath, offSpot, restHoursTo, seamOrder, splitWhy, stepPassed, unofferedTopic, unseenAction } from './_qmrun.mjs';
+import { adoptOpenTalk, afterHit, deathsOf, diedNote, diedSince, emptyVerdict, fallbackPath, fetchLine, freshPerPlan, greetingInfo, hourNear, keepAliveHp, keepAliveOn, keptAliveNote, killHit, killSpots, matrixPath, offSpot, restHoursTo, seamOrder, splitWhy, stepPassed, unofferedTopic, unseenAction, viaFor } from './_qmrun.mjs';
 import { bot, changeCellAndBack, choose, clearWindows, closeAll, goodbye, pickTopic, stageExpr, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 
 export const managedPeer = true;
@@ -108,14 +108,13 @@ function loadPlans(ctx) {
 }
 
 /** A content ref of the cell the client stands in, to run a script line on: the plan's door or
- *  object for that cell, else any actor the probe lists there. */
+ *  object for that cell, outdoors a neighbouring cell's, else a content actor the probe lists there
+ *  (OT3-891, _qmrun.mjs viaFor: never a hidden marker, never a leveled spawn). */
 async function viaHere(c, cells) {
   const here = await cellNow(c);
-  if (cells[here]?.via) return cells[here].via;
-  const probe = JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'));
-  const pick = Object.keys(probe).find((k) => !k.includes(':') && probe[k] && probe[k].dead !== true);
+  const pick = viaFor(here, cells, JSON.parse(String(await c.eval('window.omw.state.actorProbe||"{}"')) || '{}'));
   if (pick) return pick;
-  throw new Error(`no ref to run a script line on in "${here}" (no via in the plans, no actor in the probe)`);
+  throw new Error(`no ref to run a script line on in "${here}" (no via in the plans, no content actor in the probe)`);
 }
 
 /** Stand at `pos` in cell `key`: a snap inside the same worldspace, else a script move. */
@@ -133,8 +132,10 @@ async function goTo(ctx, c, cells, key, pos, side = 0) {
   const via = await viaHere(c, cells);
   const line = target.interior ? `Player->PositionCell ${x} ${y} ${z + 10} 0 ${JSON.stringify(target.name)}` : `Player->Position ${x} ${y} ${z + 10} 0`;
   await c.cmd(`mwscript:${via}:${line}`);
-  await c.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(key)}`, 90_000,
-    `${c.name} moved from "${here}" to "${key}" (mwscript:${via}:${line}; console: ${c.logMatches(/mpTestRunScript/).slice(-2).join(' | ')})`);
+  // OT3-891: the console is read after the wait, not before the line was sent (2771453d: "console: "
+  // while the client had said "mpTestRunScript: no ref of prisonmarker").
+  await c.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(key)}`, 90_000, `${c.name} moved from "${here}" to "${key}"`)
+    .catch((e) => { e.message += ` (mwscript:${via}:${line}; console: ${c.logMatches(/mpTestRunScript|nearestContentRef/).slice(-2).join(' | ')})`; throw e; });
   await ctx.sleep(3_000); // the cell's actors arrive in the probe
   return 'move';
 }
@@ -500,7 +501,7 @@ async function playTalk(ctx, c, cells, plan, step, side, seams) {
   // the warp beside her fell to the seabed) is fetched back to that spot, once.
   for (let again = 0, fetched = false; ; again++) {
     const d0 = deathCount(ctx, c);
-    try { r = await talkTo(ctx, c, step.npc, { side }); break; } catch (e) {
+    try { r = await talkTo(ctx, c, step.npc, { side, firstTalk: !!step.firstTalk }); break; } catch (e) {
       if (again < 2 && deathCount(ctx, c) > d0) {
         await ctx.sleep(8_000); // the respawn teleport lands first
         seams.push(`DIED (player.death at the talk to ${step.npc}: respawned in "${await cellNow(c)}"; travelled to ${step.cell} again)`);
@@ -521,10 +522,12 @@ async function playTalk(ctx, c, cells, plan, step, side, seams) {
     }
   }
   const greet = r; // what the conversation opened with (its greeting INFO, or adopted)
-  const greetSaid = () => ` (greeting INFO ${greet?.info || '?'}${greet?.adopted ? ', a conversation it opened itself' : ''}${greet?.goodbye ? ', Goodbye only' : ''}${taughtBefore ? '; topic taught before the talk' : ''})`;
+  // OT3-891: the greeting is the first response that is not a voice bark (2771453d named an Attack
+  // voice line, said after the greeting, as the Grand Inquisitor's greeting).
+  const greetSaid = () => ` (greeting INFO ${greetingInfo(greet) || '?'}${greet?.adopted ? ', a conversation it opened itself' : ''}${greet?.goodbye ? ', Goodbye only' : ''}${taughtBefore ? '; topic taught before the talk' : ''})`;
   if (step.topic) {
     if (!(r.topics ?? []).includes(step.topic)) {
-      if (unofferedTopic(step, taughtBefore) === 'fail') fail(`${step.npc} does not offer "${step.topic}" in the first conversation even taught before it (offered ${JSON.stringify(r.topics)})${greetSaid()}`);
+      if (unofferedTopic(step, taughtBefore || !!greet?.adopted) === 'fail') fail(`${step.npc} does not offer "${step.topic}" in the first conversation even taught before it (offered ${JSON.stringify(r.topics)})${greetSaid()}`);
       await goodbye(c).catch(() => closeAll(c));
       await teachTopic(c, step.topic);
       seams.push(`TOPIC "${step.topic}" taught with topic:`);

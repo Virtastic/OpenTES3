@@ -9,7 +9,7 @@
 // How to script a quest line with it, and what it cannot do yet: QUESTBOT.md.
 // Library, not a scenario (leading underscore).
 import { poseOf, probeOf, snapBeside } from './_realfight.mjs';
-import { afterTalk, approachSides, describeStanding, standing } from './_qmrun.mjs';
+import { adoptOpenTalk, afterTalk, approachSides, describeStanding, standing } from './_qmrun.mjs';
 
 export const STEP = 30_000;
 const lastReport = async (c) => JSON.parse(String(await c.eval('window.omw.state.bot||"null"')));
@@ -99,10 +99,17 @@ export async function clearWindows(ctx, c, why = '') {
  *  closed first; an NPC that stepped away between the approach and the Activate ("too-far") is
  *  approached again; a conversation with this NPC that keeps opening on its own (a script
  *  ForceGreeting) is taken as the talk (`adopted`, its greeting INFO is not in the report).
- *  _qmrun.mjs afterTalk decides. OT3-870, OT3-872. */
+ *  _qmrun.mjs afterTalk decides. OT3-870, OT3-872.
+ *  `firstTalk` (OT3-891): a conversation with this NPC already open before the Activate is taken as
+ *  the talk, not closed: closing it spends TalkedToPC (_qmrun.mjs adoptOpenTalk). */
 export async function talkTo(ctx, c, npc, opts = {}) {
   let r = null;
   let opened = 0;
+  if (opts.firstTalk && adoptOpenTalk({ mode: await c.eval('window.omw.state.uiMode||"none"'), lock: await lockOf(c), npc, firstTalk: true })) {
+    ctx.log(`  (${c.name}: a conversation with "${npc}" was open before our Activate (dialogueLock ${JSON.stringify(await lockOf(c))}): taking it as the first talk, not closing it)`);
+    r = await bot(c, 'topics', { what: `the conversation with "${npc}" already open`, allowFail: true });
+    if (r.ok) return { ...r, adopted: true };
+  }
   for (let i = 0; i < 4; i++) {
     await clearWindows(ctx, c, `before talking to "${npc}"`);
     await moveNear(ctx, c, npc, opts);

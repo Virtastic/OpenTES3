@@ -384,6 +384,30 @@ and the other three were in one shared room.
   stages, no line, script or death sets either). This is cut content. Such a plan is `orphan`, and
   the runner reports `orphan`, not `no-path` (17 journals on the retail masters).
 
+**The 2771453d runs (OT3-891)**: two main-quest plans blocked in solo and pair alike. Neither was
+a product bug:
+- a1_sleepersawake 5: the move to Caius's house never ran. The line went to a ref the mwscript:
+  hook cannot find ("mpTestRunScript: no ref of ..."). Pair stood in 0,-7, whose via was
+  `prisonmarker`: a DOOR record the engine hides and leaves out of every Lua object list
+  (`isHiddenMarker`: prisonmarker, divinemarker, templemarker, northmarker). The planner skips them
+  now (3 cells changed: 0,-7, 1,-13 and the Royal Palace courtyard). Solo stood in 0,-8 (the door
+  back from Dralas Gilu's house opens there), which has no via, and took the probe's `mudcrab`: a
+  leveled spawn (`@0xb7`, no content file). The runner now takes the via of a neighbouring exterior
+  cell (the hook searches the 3x3), else only a content actor (`_qmrun.mjs viaFor`). The block said
+  "console: " because the console was read before the line was sent; it is read after the wait now.
+- a2_4_miloprisonsafe 100: the "greeting INFO" of the solo row (1282210422208319210) and of pair B
+  (25898138414280219) are Attack voice lines (topic `attack`, no speaker), said after the greeting:
+  the report's `info` is the last INFO heard. Pair A's, 1357629128158639483, is the Grand
+  Inquisitor's TalkedToPC 1 greeting (Goodbye, SetFight 100), so his first conversation was spent
+  before ours. In solo and pair A a Dialogue window with him, the lock granted, was already up
+  before our Activate, and the runner closed it, spending that first conversation. He has no script
+  and no script names him, so what opened it is unknown (OT3-896). Not a filter: his TalkedToPC 0
+  lines come first in Greeting 1, and Greeting 0's Temple line for an Ordinator's uniform wants
+  WearingOrdinatorUni, which only OnPCEquip sets (the item seams `give:` the armour, unworn).
+  Now a `firstTalk` step takes a conversation with its speaker already open as the talk
+  (`adoptOpenTalk`), and a block names the first response that is not a voice bark
+  (`greetingInfo`).
+
 **Still to do**: the first run on a baked image, script classes off and on; every `blocked`
 row becomes a ticket; the totals go into docs/GATE-EVIDENCE-V2.md. Then persuasion and message
 boxes in the bot, which turn some `unsupported` seams into steps.
