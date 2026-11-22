@@ -40,6 +40,10 @@ interface Lib {
   OFF_SPOT_DZ: number;
   offSpot: (npc: { z: number } | null, pos: number[] | undefined, dz?: number) => boolean;
   diedNote: (died: number, cell: string) => string;
+  keepAliveOn: (env: Record<string, string | undefined>) => boolean;
+  keepAliveHp: (selfStats: unknown) => number | null;
+  keptAliveNote: (o: { refills?: number; low?: number; max?: number }) => string;
+  diedSince: (d0: number, now: number) => boolean;
   restHoursTo: (h0: number, target: number) => number;
   hourNear: (h: unknown, target: number, slack?: number) => boolean;
   emptyVerdict: (plan: { orphan?: boolean } | null) => string;
@@ -316,16 +320,16 @@ test('OT3-889: a death since the last step is a seam, a death in a step heads it
   assert.match(step, /const before = c\.qmDeaths \?\? now;/);
   assert.match(step, /DIED \(player\.death x\$\{now - before\} since the last step/);
   assert.match(step, /const note = diedNote\(deathCount\(ctx, c\) - before/);
-  assert.match(step, /if \(note\) e\.message = note \+ e\.message;/);
+  assert.match(step, /if \(note \|\| kept\) e\.message = note \+ \(kept \? `\[\$\{kept\}\] ` : ''\) \+ e\.message;/); // OT3-892: the death note stays first
   assert.match(step, /finally \{\s*c\.qmDeaths = deathCount\(ctx, c\);/);
   // The kill stops striking once the character died (b6_omanihort A: 12 blows from Seyda Neen) ...
   const kill = src.slice(src.indexOf('async function killThroughHolder('), src.indexOf('/** A living actor of that record'));
-  assert.match(kill, /const died0 = deathCount\(ctx, c\);/);
-  assert.match(kill, /deathCount\(ctx, c\) > died0/);
+  assert.match(kill, /died0 = deathCount\(ctx, c\)\) \{/); // OT3-892: the caller's count, else its own
+  assert.match(kill, /diedSince\(died0, deathCount\(ctx, c\)\)/);
   assert.match(kill, /\{ died: true \}/);
   // ... and the dead seam visits the spot again, once.
   const dead = src.slice(src.indexOf("case 'dead': {"), src.indexOf('default: break; // unsupported'));
-  assert.match(dead, /if \(!e\.died \|\| again >= 1\) throw e;/);
+  assert.match(dead, /if \(!\(e\.died \|\| diedSince\(died0, deathCount\(ctx, c\)\)\) \|\| again >= 1\) throw e;/);
   assert.match(dead, /DIED during the kill/);
   // The talk travels again after a death at it, twice at most.
   const talk = src.slice(src.indexOf('for (let again = 0, fetched = false; ; again++)'));
@@ -375,4 +379,49 @@ test('OT3-888: a plan nothing writes is orphan, not no-path; a firstTalk topic i
   assert.equal(unofferedTopic({ firstTalk: true }, true), 'fail');
   assert.equal(unofferedTopic({ firstTalk: true }, false), 'teach-and-retalk'); // known before: the old way
   assert.equal(unofferedTopic({}, false), 'teach-and-retalk');
+});
+
+test('OT3-892: a death before the first blow or before the victim is seen travels again; the character is kept alive, and the row says so', { skip }, async () => {
+  const { keepAliveOn, keepAliveHp, keptAliveNote, diedSince } = await load();
+  // On by default; QUEST_KEEPALIVE=0 lets the level-1 character die as it would.
+  assert.equal(keepAliveOn({}), true);
+  assert.equal(keepAliveOn({ QUEST_KEEPALIVE: '0' }), false);
+  assert.equal(keepAliveOn({ QUEST_KEEPALIVE: 'off' }), false);
+  // The refill: a living character below its maximum goes back to it; full, dead or unreported: nothing.
+  assert.equal(keepAliveHp('12.5/40'), 40);
+  assert.equal(keepAliveHp('39.9/40'), 40);
+  assert.equal(keepAliveHp('40/40'), null);
+  assert.equal(keepAliveHp('0/40'), null); // a corpse is stood up by the respawn, never "healed" (OT3-322)
+  assert.equal(keepAliveHp('-3/40'), null);
+  assert.equal(keepAliveHp(''), null);
+  assert.equal(keepAliveHp('x/y'), null);
+  // The seam names how often and how low, or is absent.
+  assert.equal(keptAliveNote({ refills: 0, low: 40, max: 40 }), '');
+  assert.match(keptAliveNote({ refills: 3, low: 7.6, max: 40 }), /^KEPT ALIVE: 3 sethp refill\(s\), lowest health 8\/40 /);
+  // 2771453d pair A, fg_tenimbounty: Rels Tenim killed the character before the first blow, which
+  // OT3-889's "hits > 0" and its own start count missed: counted from before the trip, it is a death.
+  assert.equal(diedSince(3, 4), true);
+  assert.equal(diedSince(3, 3), false);
+  const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
+  const kill = src.slice(src.indexOf('async function killThroughHolder('), src.indexOf('/** A living actor of that record'));
+  assert.doesNotMatch(kill, /hits > 0 &&/);
+  assert.match(kill, /if \(act === 'hit' && diedSince\(died0, deathCount\(ctx, c\)\)\)/);
+  // The dead seam: the count is taken before goTo, and the standing wait sits inside the retry
+  // (a2_1_kurapli_zallay A: Zallay killed it before "seen standing", which then timed out in Seyda Neen).
+  const dead = src.slice(src.indexOf("case 'dead': {"), src.indexOf('default: break; // unsupported'));
+  const d0 = dead.indexOf('const died0 = deathCount(ctx, c);');
+  assert.ok(d0 > 0 && d0 < dead.indexOf('await goTo(ctx, c, cells, spot.cell, spot.pos)'), 'died0 before the trip');
+  assert.ok(dead.indexOf('try {') < dead.indexOf('await c.waitFor(standing(s.npc)'), 'the standing wait inside the retry');
+  assert.match(dead, /killThroughHolder\(ctx, c, s\.npc, k \+ 1, `seam \$\{label\}`, died0\)/);
+  // A kill step travels again after a death too, once.
+  const step = src.slice(src.indexOf("if (step.act === 'kill') {"), src.indexOf('async function killStep('));
+  assert.match(step, /const died0 = deathCount\(ctx, c\);\s*try \{\s*await killStep\(ctx, c, cells, step, side, seams, died0\);/);
+  assert.match(step, /if \(again >= 1 \|\| !\(e\.died \|\| diedSince\(died0, deathCount\(ctx, c\)\)\)\)/);
+  assert.match(step, /DIED at the kill of/);
+  // keepAlive runs around every step and its seam rides the row (or the block).
+  const play = src.slice(src.indexOf('async function playStep('), src.indexOf('async function playStepHere('));
+  assert.match(play, /const stopKeepAlive = KEEPALIVE \? keepAlive\(ctx, c\) : async \(\) => '';/);
+  assert.match(play, /return \{ seams: \[\.\.\.pre, \.\.\.got\.seams, \.\.\.\(kept \? \[kept\] : \[\]\)\] \};/);
+  assert.match(play, /const hp = keepAliveHp\(stats\);\s*if \(hp !== null\) \{ await c\.cmd\(`sethp:\$\{hp\}`, 10_000\); st\.refills\+\+; \}/);
+  assert.match(src, /const KEEPALIVE = keepAliveOn\(process\.env\);/);
 });

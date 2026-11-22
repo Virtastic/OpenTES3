@@ -306,3 +306,48 @@ export const emptyVerdict = (plan) => (plan?.orphan ? 'orphan' : 'no-path');
  *  taught before the conversation already: a second conversation hears a greeting that ends it
  *  (the Grand Inquisitor's SetFight 100 and Goodbye after his TalkedToPC 0 line). */
 export const unofferedTopic = (step, taughtBefore) => (step?.firstTalk && taughtBefore ? 'fail' : 'teach-and-retalk');
+
+// ---- THE DEATHS THE 2771453d PAIR STILL MISSED, AND A CHARACTER KEPT ALIVE (OT3-892).
+// Three blocks of the 2771453d pair matrix were a fresh level-1 character killed in a lair the plan
+// sends it to, by NPCs that are hostile in the game (the ESM's Fight, met at close range):
+//   - fg_tenimbounty@100 (A): Rels Tenim (Fight 90, level 19) in Shallit killed it after the probe
+//     saw him standing and before the first blow; killThroughHolder counted deaths from its own
+//     start and only after a blow (OT3-889), so it struck 12 times from Seyda Neen: "no victim".
+//   - a2_1_kurapli_zallay@50 (A): Zallay Subaddamael (Fight 80, Ashlanders) in his yurt swung his
+//     two-hander as it arrived; it died before the standing wait passed and waited 60 s in Seyda
+//     Neen for him: "zallay subaddamael seen standing" timed out, and no retry looked at deaths.
+//   - fg_telasero@75 (A): Sondaale of Shimmerene (Fight 30, the escort) lay dead in Telasero's
+//     lower level; the dreamers there are Fight 90. Blocked as dead, correctly (OT3-889).
+// None is the product's or OT3-875's: these deaths were not new in fb598a53, they were first SEEN
+// there. Before it the kill seam killed only the client's puppet (OT3-881) and nothing counted a
+// death (OT3-884/889 landed in the same range): the 8f7a1778 and 80f43aa0 pair logs carry no
+// player.death at all. So the kill seam now counts deaths from before its trip and retries after
+// one wherever it happened, and the runner keeps its character alive (keepAliveHp: sethp: back to
+// the maximum when a blow took health), saying so on the row as a KEPT ALIVE seam with the lowest
+// health seen, so a hostile that should not have fought is still visible. QUEST_KEEPALIVE=0 turns
+// it off (the character then dies as a level-1 character does).
+
+/** The runner refills its character's health while it plays (OT3-892), unless QUEST_KEEPALIVE says not. */
+export const keepAliveOn = (env) => !OFF.test(String(env.QUEST_KEEPALIVE ?? '1'));
+
+/** The health to set from the client's selfStats mirror ("cur/max"): the maximum when a living
+ *  character is below it, else null (full, dead, or no report yet). A dead character is never
+ *  "healed": the respawn stands it up (and the server refuses a raise off 0, OT3-322). */
+export function keepAliveHp(selfStats) {
+  const m = /^(-?[\d.]+)\/(-?[\d.]+)$/.exec(String(selfStats ?? ''));
+  if (!m) return null;
+  const cur = Number(m[1]), max = Number(m[2]);
+  if (!(max > 0) || !(cur > 0) || cur >= max) return null;
+  return Math.round(max);
+}
+
+/** The KEPT ALIVE seam for a step (OT3-892): '' when no refill was needed. */
+export function keptAliveNote({ refills, low, max } = {}) {
+  const n = Number(refills) || 0;
+  if (n <= 0) return '';
+  return `KEPT ALIVE: ${n} sethp refill(s), lowest health ${Math.round(Number(low))}/${Math.round(Number(max))} (health fell during the step: a hostile's blows, or a fall)`;
+}
+
+/** True when the character died since `d0` deaths were counted (OT3-892: counted BEFORE the trip,
+ *  so a death between the arrival and the first blow is one too). */
+export const diedSince = (d0, now) => Number(now) > Number(d0);

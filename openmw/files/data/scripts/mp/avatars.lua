@@ -508,8 +508,16 @@ local function avatarDrownProbe(now)
             local ok, d = pcall(mp.drownState, p.obj)
             if ok and d and d.submerged then
                 local okh, hp = pcall(function() return types.Actor.stats.dynamic.health(p.obj).current end)
-                print(string.format('[mp] avatar #%s submerged: breath=%s hp=%s god=%s wb=%s inRange=%s ai=%s dead=%s', guard.int(id),
-                    tostring(d.breath), tostring(okh and hp or '?'), tostring(d.godmode), tostring(d.waterBreathing), tostring(d.inRange), tostring(d.aiActive), tostring(d.dead)))
+                -- OT3-892: WHERE. s712 on 2771453d: dbh-a's avatar drowned in Old Mournhold: Manor
+                -- District (water at z -800) 11 s after a follow-teleport to z 803, with no landing
+                -- said: it fell through the floor, and nothing told where it lay.
+                local okp, where = pcall(function()
+                    local pos = p.obj.position
+                    return string.format('(%.0f,%.0f,%.0f) in %s', pos.x, pos.y, pos.z, tostring(p.obj.cell and p.obj.cell.name or '?'))
+                end)
+                print(string.format('[mp] avatar #%s submerged: breath=%s hp=%s god=%s wb=%s inRange=%s ai=%s dead=%s at %s', guard.int(id),
+                    tostring(d.breath), tostring(okh and hp or '?'), tostring(d.godmode), tostring(d.waterBreathing), tostring(d.inRange), tostring(d.aiActive), tostring(d.dead),
+                    okp and where or '?'))
             end
         end
     end

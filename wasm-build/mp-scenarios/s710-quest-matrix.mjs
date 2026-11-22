@@ -20,6 +20,7 @@
 //     [QUEST_KINDS=quest,rank,readmit] [QUEST_LIMIT=n] [QUEST_BUDGET_MIN=720]
 //     [QUEST_PLANS=<plans.json or its dir>] [QUEST_OUT=<file>] (relative paths: to the checkout) [HARNESS_SCRIPT_CLASSES=1] \
 //     [QUEST_FRESH=0] (default: a fresh character per plan; 0 = one character plays every plan) \
+//     [QUEST_KEEPALIVE=0] (default: sethp: refills keep the character alive, a KEPT ALIVE seam; OT3-892) \
 //     ... bash ci/jenkins/run-harness.sh      (the full command: CLAUDE.md "Build and sweep commands")
 // The plans are generated at the start from play/mwdata into a temp dir (nothing from retail
 // data goes into git); the matrix is written as JSON to QUEST_OUT, by default
@@ -65,7 +66,7 @@ import { basename, isAbsolute, join } from 'node:path';
 import { BOOT, RETAIL, ROOT } from './_phase.mjs';
 import { countOf, factionOf } from './_journey.mjs';
 import { snap, stepLeaks } from './_isolation.mjs';
-import { afterHit, deathsOf, diedNote, emptyVerdict, fallbackPath, fetchLine, freshPerPlan, hourNear, killHit, killSpots, matrixPath, offSpot, restHoursTo, seamOrder, splitWhy, stepPassed, unofferedTopic, unseenAction } from './_qmrun.mjs';
+import { afterHit, deathsOf, diedNote, diedSince, emptyVerdict, fallbackPath, fetchLine, freshPerPlan, hourNear, keepAliveHp, keepAliveOn, keptAliveNote, killHit, killSpots, matrixPath, offSpot, restHoursTo, seamOrder, splitWhy, stepPassed, unofferedTopic, unseenAction } from './_qmrun.mjs';
 import { bot, changeCellAndBack, choose, clearWindows, closeAll, goodbye, pickTopic, stageExpr, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 
 export const managedPeer = true;
@@ -81,6 +82,7 @@ const FILTER = process.env.QUEST_FILTER ? new RegExp(process.env.QUEST_FILTER, '
 const KINDS = new Set((process.env.QUEST_KINDS ?? 'quest,rank,readmit').split(',').map((s) => s.trim()));
 const LIMIT = Number(process.env.QUEST_LIMIT ?? 0) || Infinity;
 const FRESH = freshPerPlan(process.env);
+const KEEPALIVE = keepAliveOn(process.env); // OT3-892: QUEST_KEEPALIVE=0 lets the character die
 const STAGE_MS = 15_000;
 const ATTR_CMD = { strength: 'SetStrength', intelligence: 'SetIntelligence', willpower: 'SetWillpower', agility: 'SetAgility', speed: 'SetSpeed', endurance: 'SetEndurance', personality: 'SetPersonality', luck: 'SetLuck' };
 const OUTDOOR = /^-?\d+,-?\d+$/;
@@ -203,15 +205,20 @@ async function applySeam(ctx, c, cells, s, step) {
         // OT3-889: the cell's hostiles can kill the character mid-kill (Navil Ienith in Dren's villa,
         // b6_omanihort pair A: 12 blows from Seyda Neen, "no victim"): the spot is visited again, once.
         for (let again = 0; ; again++) {
-          if (spot.cell && spot.pos) await goTo(ctx, c, cells, spot.cell, spot.pos);
-          // The probe keeps one row per record (the holder's first body), so only a cell's first kill
-          // waits for a standing one; mpTestHit itself picks the nearest living body each time.
-          await c.waitFor(standing(s.npc), 60_000, `${c.name}: seam ${label}: ${s.npc} seen standing in ${spot.cell ?? 'this cell'}`);
+          // OT3-892: deaths are counted BEFORE the trip. Rels Tenim (Shallit, fg_tenimbounty A) killed
+          // the character between the standing wait and the first blow, and Zallay Subaddamael (his
+          // yurt, a2_1_kurapli_zallay A) before the standing wait passed: the first struck 12 times
+          // from Seyda Neen, the second waited 60 s there for him, and neither travelled again.
+          const died0 = deathCount(ctx, c);
           try {
-            for (let here = 0; here < spot.count && k < n; here++, k++) await killThroughHolder(ctx, c, s.npc, k + 1, `seam ${label}`);
+            if (spot.cell && spot.pos) await goTo(ctx, c, cells, spot.cell, spot.pos);
+            // The probe keeps one row per record (the holder's first body), so only a cell's first kill
+            // waits for a standing one; mpTestHit itself picks the nearest living body each time.
+            await c.waitFor(standing(s.npc), 60_000, `${c.name}: seam ${label}: ${s.npc} seen standing in ${spot.cell ?? 'this cell'}`);
+            for (let here = 0; here < spot.count && k < n; here++, k++) await killThroughHolder(ctx, c, s.npc, k + 1, `seam ${label}`, died0);
             break;
           } catch (e) {
-            if (!e.died || again >= 1) throw e;
+            if (!(e.died || diedSince(died0, deathCount(ctx, c))) || again >= 1) throw e;
             extra += `; DIED during the kill (respawned in "${await cellNow(c)}"): travelled again`;
             await ctx.sleep(8_000); // the respawn teleport lands first
             k = await deadCount(c, s.npc);
@@ -232,16 +239,16 @@ async function applySeam(ctx, c, cells, s, step) {
  *  (hitn: blows relayed to the holder, _qmrun.mjs killHit), until this character's GetDeadCount
  *  (the killCountOf mirror of the server's WorldKillCount) reaches `want`. Throws with what the
  *  client and the server said when it does not within 30 s. */
-async function killThroughHolder(ctx, c, rec, want, label) {
+async function killThroughHolder(ctx, c, rec, want, label, died0 = deathCount(ctx, c)) {
   const until = Date.now() + 30_000;
-  const died0 = deathCount(ctx, c);
   let hitAt = 0, hits = 0;
   for (;;) {
     const act = afterHit({ tally: await deadCount(c, rec), want, sinceHitMs: Date.now() - hitAt });
     if (act === 'done') return hits;
     // OT3-889: a character the cell's hostiles killed strikes from where the respawn put it ("no
-    // victim" for 30 s): said at once, and the caller travels again.
-    if (act === 'hit' && hits > 0 && deathCount(ctx, c) > died0) {
+    // victim" for 30 s): said at once, and the caller travels again. OT3-892: before the first blow
+    // too, from the caller's count taken before its trip (fg_tenimbounty A: 12 blows from Seyda Neen).
+    if (act === 'hit' && diedSince(died0, deathCount(ctx, c))) {
       throw Object.assign(new Error(`${c.name}: ${label}: the character died after ${hits} blow(s) at ${rec} (player.death; respawned in "${await cellNow(c)}")`), { died: true });
     }
     if (Date.now() > until) {
@@ -324,16 +331,43 @@ async function playStep(ctx, c, cells, plan, step, side) {
     pre.push(`DIED (player.death x${now - before} since the last step: respawned in "${await cellNow(c)}"; this step travels from there)`);
   }
   c.qmDeaths = now;
+  const stopKeepAlive = KEEPALIVE ? keepAlive(ctx, c) : async () => '';
   try {
     const got = await playStepHere(ctx, c, cells, plan, step, side);
-    return { seams: [...pre, ...got.seams] };
+    const kept = await stopKeepAlive();
+    return { seams: [...pre, ...got.seams, ...(kept ? [kept] : [])] };
   } catch (e) {
+    const kept = await stopKeepAlive();
     const note = diedNote(deathCount(ctx, c) - before, await cellNow(c).catch(() => '?'));
-    if (note) e.message = note + e.message;
+    if (note || kept) e.message = note + (kept ? `[${kept}] ` : '') + e.message;
     throw e;
   } finally {
     c.qmDeaths = deathCount(ctx, c);
   }
+}
+
+/** OT3-892: keep the character alive while a step plays. A fresh level-1 character (about 40
+ *  health) dies in the lairs the plans send it to (Rels Tenim, Fight 90, level 19; Zallay
+ *  Subaddamael's two-hander; Telasero's dreamers), which is the game, not the product. Every
+ *  second the client's own mirror (selfStats "cur/max") is read, and a living character below its
+ *  maximum is set back to it with sethp: (the restoration the server budgets, 4x the maximum per
+ *  10 s). The returned stop() resolves the step's KEPT ALIVE seam ('' when nothing fell), with the
+ *  lowest health seen, so a blow that should not have come stays on the row. */
+function keepAlive(ctx, c) {
+  const st = { on: true, refills: 0, low: Infinity, max: 0 };
+  const run = (async () => {
+    while (st.on) {
+      try {
+        const stats = String(await c.eval('window.omw.state.selfStats||""'));
+        const m = /^(-?[\d.]+)\/(-?[\d.]+)$/.exec(stats);
+        if (m) { st.low = Math.min(st.low, Number(m[1])); st.max = Math.max(st.max, Number(m[2])); }
+        const hp = keepAliveHp(stats);
+        if (hp !== null) { await c.cmd(`sethp:${hp}`, 10_000); st.refills++; }
+      } catch { /* a closed page or a loading screen: the next second tries again */ }
+      if (st.on) await ctx.sleep(1_000);
+    }
+  })();
+  return async () => { st.on = false; await run; return keptAliveNote(st); };
 }
 async function playStepHere(ctx, c, cells, plan, step, side) {
   const seams = [];
@@ -366,27 +400,56 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
     return { seams };
   }
   if (step.act === 'kill') {
-    await goTo(ctx, c, cells, step.cell, step.pos, side);
-    seams.push(...await bringNpc(ctx, c, cells, step));
-    // OT3-871: what the stage's script tests besides the death. A GetPCCell: the player must stand
-    // there (bolvynScript writes B5_VenimHort 50 only in the Arena Pit, RedoranMurdered elsewhere).
-    if (step.pcCell && !(await cellNow(c)).startsWith(step.pcCell)) fail(`the stage needs the player in "${step.pcCell}" at ${step.npc}'s death (${step.script}); we stand in "${await cellNow(c)}"`);
-    // A follower (ulyneFollow writes FG_Vas 70 only while Ulyne Henim follows): our travel is a
-    // teleport she cannot follow, so she is fetched beside us before the kill (a seam).
-    if (step.follower) {
-      await c.cmd(`mwscript:${await viaHere(c, cells)}:${fetchLine(step.follower, cells[step.cell] ?? { name: step.cell, interior: !OUTDOOR.test(step.cell) }, step.pos)}`);
-      seams.push(`FETCH follower ${step.follower} to ${step.cell} by mwscript: (the stage needs it following)`);
-      await c.waitFor(standing(step.follower), 30_000, `${c.name}: follower ${step.follower} here`).catch(() => fail(`follower ${step.follower} not seen in ${step.cell} after the fetch`));
+    // OT3-892: the victim or its cell's hostiles can kill the character on the way in or before the
+    // first blow (the dead seam's Rels Tenim and Zallay, 2771453d pair A): deaths are counted before
+    // the trip, and after one the kill step travels again from the respawn, once.
+    for (let again = 0; ; again++) {
+      const died0 = deathCount(ctx, c);
+      try {
+        await killStep(ctx, c, cells, step, side, seams, died0);
+        break;
+      } catch (e) {
+        if (again >= 1 || !(e.died || diedSince(died0, deathCount(ctx, c)))) {
+          if (e instanceof Blocked) throw e;
+          fail(`${step.npc} did not die: ${e.message}`);
+        }
+        await ctx.sleep(8_000); // the respawn teleport lands first
+        seams.push(`DIED at the kill of ${step.npc} (player.death; respawned in "${await cellNow(c)}"): travelled again`);
+      }
     }
-    // OT3-881: through the peer that owns the body (killnpc killed only our puppet: the peer never
-    // saw the death, so bolvynScript's OnDeath and ulyneFollow's GetDeadCount never ran there).
-    seams.push(`KILL ${step.npc} by hitn: through the holder`);
-    await killThroughHolder(ctx, c, step.npc, (await deadCount(c, step.npc)) + 1, `kill ${step.npc}`).catch((e) => fail(`${step.npc} did not die: ${e.message}`));
     // The stage or a later one (OT3-884): ulyneFollow's ForceGreeting plays Ulyne's greeting at once
     // and its line writes FG_Vas 80 over the 70 before we look (the 8f7a1778+2d2a7e16 runs read 80).
     await c.waitFor(doneExpr(plan, step), STAGE_MS, 'stage').catch(async () => fail(`the death of ${step.npc} did not set ${step.stage} (${step.script}; journal ${await stageOf(c, plan.id)})`));
     return { seams };
   }
+  return playTalk(ctx, c, cells, plan, step, side, seams);
+}
+
+/** A kill step's trip and blows (OT3-892: split out so a death travels again). Throws Blocked, or
+ *  killThroughHolder's error ({ died: true } when the character died). */
+async function killStep(ctx, c, cells, step, side, seams, died0) {
+  const fail = (why) => { throw new Blocked(why); };
+  await goTo(ctx, c, cells, step.cell, step.pos, side);
+  seams.push(...await bringNpc(ctx, c, cells, step));
+  // OT3-871: what the stage's script tests besides the death. A GetPCCell: the player must stand
+  // there (bolvynScript writes B5_VenimHort 50 only in the Arena Pit, RedoranMurdered elsewhere).
+  if (step.pcCell && !(await cellNow(c)).startsWith(step.pcCell)) fail(`the stage needs the player in "${step.pcCell}" at ${step.npc}'s death (${step.script}); we stand in "${await cellNow(c)}"`);
+  // A follower (ulyneFollow writes FG_Vas 70 only while Ulyne Henim follows): our travel is a
+  // teleport she cannot follow, so she is fetched beside us before the kill (a seam).
+  if (step.follower) {
+    await c.cmd(`mwscript:${await viaHere(c, cells)}:${fetchLine(step.follower, cells[step.cell] ?? { name: step.cell, interior: !OUTDOOR.test(step.cell) }, step.pos)}`);
+    seams.push(`FETCH follower ${step.follower} to ${step.cell} by mwscript: (the stage needs it following)`);
+    await c.waitFor(standing(step.follower), 30_000, `${c.name}: follower ${step.follower} here`).catch(() => fail(`follower ${step.follower} not seen in ${step.cell} after the fetch`));
+  }
+  // OT3-881: through the peer that owns the body (killnpc killed only our puppet: the peer never
+  // saw the death, so bolvynScript's OnDeath and ulyneFollow's GetDeadCount never ran there).
+  if (!seams.includes(`KILL ${step.npc} by hitn: through the holder`)) seams.push(`KILL ${step.npc} by hitn: through the holder`);
+  await killThroughHolder(ctx, c, step.npc, (await deadCount(c, step.npc)) + 1, `kill ${step.npc}`, died0);
+}
+
+/** A talk step (OT3-892: split out of playStepHere with the kill step). */
+async function playTalk(ctx, c, cells, plan, step, side, seams) {
+  const fail = (why) => { throw new Blocked(why); };
   // talk. The seams that travel (a `dead` seam walks to its victim) first, then the speaker's
   // cell, then the rest: the 349d6da7 run talked in the victim's cell ("not seen", OT3-865).
   const ordered = seamOrder(step.seams);
