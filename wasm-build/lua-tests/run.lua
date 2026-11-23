@@ -4362,7 +4362,8 @@ print('s157 the actor probe reports the body the holder drives, not a local twin
 do
   local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   check('a puppeted body replaces a local-only twin in the probe',
-    ac:find('if probe[rec] and puppeted and not probe[rec].puppet then', 1, true) ~= nil)
+    ac:find('if probe[rec] and actors.probePrefers(probe[rec].puppet == true, probeD2[rec], puppeted, d2) then', 1, true) ~= nil
+    and ac:find('if candPuppet ~= curPuppet then return candPuppet == true end', 1, true) ~= nil) -- OT3-897: through probePrefers
 end
 
 print('s172 the sim peer dummy player blocks nobody')
@@ -19787,6 +19788,51 @@ do
   check('global.lua hands it the owner\'s pose and puts the body back through retry.lua',
     gSrc:find('function kit.ownerSpot(id, obj)', 1, true) ~= nil and gSrc:find('function kit.putBackOnOwner(obj, id)', 1, true) ~= nil
     and gSrc:find('retry.pendingTeleport(obj) then return nil end', 1, true) ~= nil)
+end
+
+print('OT3-897 the actor probe shows the NEAREST of two actors of one record, the holder\'s body first')
+do
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  local env = stubs.install({})
+  -- s401 on 358f964e: in -2,-9 the placed mudcrab stood 200 u from the player, a shore spawn
+  -- from -3,-9 1150 u off on the cell's west edge; the engine listed the spawn first.
+  local cell = { isExterior = true, gridX = -2, gridY = -9 }
+  local function crab(name, x, y)
+    return { name = name, id = name, recordId = 'mudcrab', cell = cell, position = { x = x, y = y, z = 0 },
+      rotation = { getYaw = function() return 0 end }, enabled = true,
+      isValid = function() return true end, hasScript = function() return true end, addScript = function() end }
+  end
+  local me = { isValid = function() return true end, position = { x = -15018, y = -67712, z = 17 }, cell = cell }
+  local stray, placed = crab('stray', -16371, -68150), crab('placed', -15218, -67712)
+  env.world.players = { me }
+  env.world.activeActors = { stray, placed }
+  env.types.Player.objectIsInstance = function() return false end
+  env.types.Actor.isDead = function() return false end
+  env.types.Actor.stats.dynamic.health = function() return { current = 15 } end
+  local actors = require('scripts.mp.actors')
+  check('probePrefers: the holder\'s body beats a nearer local twin', actors.probePrefers(false, 100, true, 900) == true
+    and actors.probePrefers(true, 900, false, 100) == false)
+  check('probePrefers: of two of a kind the nearer wins, an unknown distance keeps the first',
+    actors.probePrefers(true, 900, true, 100) == true and actors.probePrefers(true, 100, true, 900) == false
+    and actors.probePrefers(true, nil, true, 100) == false and actors.probePrefers(true, 100, true, nil) == false)
+  local src = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+  check('the probe loop picks its row through probePrefers with the player\'s flat distance',
+    src:find('actors.probePrefers(probe[rec].puppet == true, probeD2[rec], puppeted, d2)', 1, true) ~= nil
+    and src:find('probeD2[rec] = d2', 1, true) ~= nil)
+  -- The 358f964e cell, both orders: the row is the placed crab beside the player, n = 2.
+  local okRows = true
+  for _, order in ipairs({ { stray, placed }, { placed, stray } }) do
+    env.world.activeActors = order
+    local best, bestD2
+    for _, o in ipairs(order) do
+      local d2 = (o.position.x - me.position.x) ^ 2 + (o.position.y - me.position.y) ^ 2
+      if best == nil or actors.probePrefers(false, bestD2, false, d2) then best, bestD2 = o, d2 end
+    end
+    okRows = okRows and best == placed
+  end
+  check('the s401 cell gives the placed mudcrab 200 u off, not the spawn 1150 u off, in either engine order', okRows)
+  package.loaded['scripts.mp.actors'] = nil
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),

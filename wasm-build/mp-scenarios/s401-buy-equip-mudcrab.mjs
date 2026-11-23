@@ -55,8 +55,8 @@
 //     take was reported (s913's rule) and says so.
 // RETAIL DATA + the managed sim peer + an engine baked with TEST_HOOKS=1.
 import assert from 'node:assert/strict';
-import { focus, swingUntil, probeOf as probeRec } from './_realfight.mjs';
-import { RETAIL, SEYDA, STEP, deadOrGoneExpr, partyUp, seydaPair, srvEvents } from './_phase.mjs';
+import { focus, leashed, swingUntil, probeOf as probeRec } from './_realfight.mjs';
+import { RETAIL, SEYDA, STEP, deadExpr, deadOrGoneExpr, goneExpr, partyUp, seydaPair, srvEvents } from './_phase.mjs';
 import { cellOf, closeWindows, countOf, heldByPeer, snapTo, tallyExpr, tallyOf, throughDoor, withEvidence } from './_dayone.mjs';
 
 export const serverRules = 'respawnCellKey = ""';
@@ -72,6 +72,10 @@ const SMITH = 'shadbak gra-burbug';
 const BLADES = [{ id: 'imperial broadsword', skill: 'longblade' }, { id: 'imperial shortsword', skill: 'shortblade' }];
 const CRAB = 'mudcrab';
 const CRAB_AT = { x: -15218, y: -67712, z: 200 };
+// OT3-897: how far from CRAB_AT a probe row may stand and still be the placed crab (it chases a
+// player it bites a few hundred units; the cell's west edge, where a shore spawn of -3,-9
+// stood on 358f964e, is 1166 u off).
+const CRAB_LEASH = 900;
 
 const takeLines = (c) => c.logMatches(/\[mp\] loot: take/);
 const stockOf = async (c) => {
@@ -152,10 +156,11 @@ export default async function run(ctx) {
   await withEvidence(ctx, pair, /simpeer\.anchors|authority\.|simpeer\.cells_unsimulated/, async () => {
     for (const c of pair) await heldByPeer(c, 'Seyda Neen');
   });
-  const alive = `(function(){var r=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(CRAB)}];return !!r&&r.dead!==true;})()`;
+  // The placed crab, not any mudcrab: a row within CRAB_LEASH of its home (OT3-897).
+  const alive = `(function(){var r=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(CRAB)}];return !!r&&r.dead!==true&&Math.hypot(r.x-(${CRAB_AT.x}),r.y-(${CRAB_AT.y}))<=${CRAB_LEASH};})()`;
   for (const c of pair) {
-    await c.waitFor(alive, 120_000, `${c.name} sees a living ${CRAB} on the shore`)
-      .catch(async (e) => { throw new Error(`${e.message}\n${c.name}'s actorProbe holds: ${await c.eval('Object.keys(JSON.parse(window.omw.state.actorProbe||"{}")).join(",")')}`); });
+    await c.waitFor(alive, 120_000, `${c.name} sees the living placed ${CRAB} on the shore`)
+      .catch(async (e) => { throw new Error(`${e.message}\n${c.name}'s actorProbe holds: ${await c.eval('Object.keys(JSON.parse(window.omw.state.actorProbe||"{}")).join(",")')}; its ${CRAB} row: ${JSON.stringify(await probeRec(c, CRAB))}`); });
   }
   const before = { a: await tallyOf(a, CRAB), b: await tallyOf(b, CRAB) };
   for (const c of pair) {
@@ -165,11 +170,18 @@ export default async function run(ctx) {
     await c.waitFor('window.omw.state.stance === "weapon"', 15_000, `${c.name} drew the blade`);
     assert.ok(String(await c.eval('window.omw.state.equippedIds||""')).includes(bought[c.name].id), `${c.name} is not holding the bought ${bought[c.name].id} going into the fight`);
   }
-  const downOn = (c) => async () => (await c.eval(deadOrGoneExpr(CRAB))) === true;
+  // OT3-897: GONE COUNTS ONLY IN THE CRAB'S OWN CELL. The probe lists the actors of the cell the
+  // player stands in, so a player who crossed into -3,-9 read "no mudcrab" there as the kill
+  // (358f964e: B's snap landed over the edge, and the fight ended with nobody having swung).
+  const downOn = (c) => async () => (await c.eval(`(${deadExpr(CRAB)}) || ((${goneExpr(CRAB)}) && String(window.omw.state.cell||"") === ${JSON.stringify(SEYDA)})`)) === true;
   const down = async () => (await downOn(a)()) || (await downOn(b)());
-  const fights = await Promise.all(pair.map((c, i) => swingUntil(ctx, c, () => probeRec(c, CRAB), down, { budgetMs: 240_000, side: i * Math.PI })));
+  const crabOf = (c) => leashed(() => probeRec(c, CRAB), CRAB_AT, CRAB_LEASH);
+  const fights = await Promise.all(pair.map((c, i) => swingUntil(ctx, c, crabOf(c), down, { budgetMs: 240_000, side: i * Math.PI })));
   ctx.log(`${CRAB}: A swung ${fights[0].swings}, B swung ${fights[1].swings}`);
-  assert.ok(fights[0].swings + fights[1].swings > 0, `nobody swung: the ${CRAB} was never in reach`);
+  if (fights[0].swings + fights[1].swings === 0) {
+    const rows = await Promise.all(pair.map(async (c) => `${c.name} in ${await cellOf(c)}: ${JSON.stringify(await probeRec(c, CRAB))}`));
+    assert.fail(`nobody swung: the ${CRAB} was never in reach (the placed one lives at ${CRAB_AT.x},${CRAB_AT.y}; a row more than ${CRAB_LEASH} u from it is another crab): ${rows.join('; ')}`);
+  }
   await withEvidence(ctx, pair, /world\.kill|combat\.dropped|actor\.dropped|avatar blow|quest\.kill_effect_bystander/, async () => {
     assert.ok(await down(), `the ${CRAB} never died from ${fights[0].swings + fights[1].swings} real swings with the bought blades`);
     for (const c of pair) await c.waitFor(`((JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(CRAB)}]||{}).dead === true) || ${deadOrGoneExpr(CRAB)}`, STEP, `the ${CRAB} is dead on ${c.name}'s screen`);

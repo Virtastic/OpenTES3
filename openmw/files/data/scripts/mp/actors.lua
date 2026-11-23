@@ -284,6 +284,14 @@ local function cellActors(cellKey)
     return actorsByCell()[cellKey] or {}
 end
 
+-- OT3-897: which of two actors of one record the probe row shows. The body the holder drives
+-- beats a local-only twin (s157 #166); between two of the same kind, the one nearer the player
+-- (squared flat distances; with either unknown the first one seen stays, as before).
+function actors.probePrefers(curPuppet, curD2, candPuppet, candD2)
+    if candPuppet ~= curPuppet then return candPuppet == true end
+    return curD2 ~= nil and candD2 ~= nil and candD2 < curD2
+end
+
 -- --------------------------------------------------------------- holder mode
 
 -- pcall targets, module-level: a closure per actor per tick was garbage at 20 Hz x N (#267).
@@ -2770,7 +2778,7 @@ function actors.tick(now)
         -- Deterministic cross-client actor probe: world.activeActors is in engine-internal
         -- order, which differs per client, so key by recordId and sort. Scenarios compare
         -- the SAME record on both clients.
-        local probe, probeN = {}, {}
+        local probe, probeN, probeD2 = {}, {}, {}
         -- far: past the engine's actor processing range (7168 u, the default) from us, where a
         -- puppet is hidden and frozen by the engine itself (actors.cpp) -- nothing anyone sees,
         -- so the page's NPC path/facing/no-pose telemetry leaves it out.
@@ -2786,7 +2794,14 @@ function actors.tick(now)
             -- stands still where the content placed it, and a scenario swung at it 150 u from
             -- the real NPC for a hundred swings (s157 #166: client 60 u, peer 153-213 u).
             local puppeted = actors.isPuppetedActor(obj) == true
-            if probe[rec] and puppeted and not probe[rec].puppet then
+            -- OT3-897: THE NEAREST OF TWO, not the engine's first. s401 on 358f964e: Seyda
+            -- Neen's placed mudcrab stood 200 u from both players and bit B, while the row was a
+            -- shore spawn from -3,-9 that had wandered onto the cell's west edge 1150 u off (n = 2);
+            -- both players walked and snapped to that one, crossed into -3,-9 after it, and the
+            -- fight ended with no swing. The one beside the player is the one a player fights.
+            local d2
+            if mePos then local q = obj.position; d2 = (q.x - mePos.x) ^ 2 + (q.y - mePos.y) ^ 2 end
+            if probe[rec] and actors.probePrefers(probe[rec].puppet == true, probeD2[rec], puppeted, d2) then
                 local n = probe[rec].n
                 probe[rec] = nil
                 probeN[rec] = n
@@ -2811,6 +2826,7 @@ function actors.tick(now)
                     guard = isGuard, hp = hp, n = probeN[rec] or 1, puppet = puppeted,
                     id = obj.id, net = deps.netIdOf and deps.netIdOf(obj) or nil,
                     far = mePos and ((p.x - mePos.x) ^ 2 + (p.y - mePos.y) ^ 2) > 7168 * 7168 or nil }
+                probeD2[rec] = d2
                 -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
                 -- OT3-278: enabled (true for every row: a disabled actor leaves activeActors, see
                 -- actorProbeOff below) and fight (the AI Fight setting, modified value).

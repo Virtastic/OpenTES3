@@ -17,6 +17,18 @@ export const poseOf = async (c) => JSON.parse(await c.eval('window.omw.state.pos
 export const probeOf = async (c, rec) => JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'))[rec] || null;
 const flat = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
 
+// A MARK ON A LEASH (OT3-897): a probe row is one actor per record, and a second of the same
+// record can wander into the cell (s401 on 358f964e: a shore spawn 1150 u off, while the placed
+// mudcrab bit B 200 u away). A fight about one placed actor reads only a row within `leash` of
+// where that actor lives; any other row reads as no target (swingUntil waits for it, never
+// walking after the stray).
+export function leashed(getTarget, home, leash) {
+  return async () => {
+    const t = await getTarget();
+    return t && flat(t, home) <= leash ? t : null;
+  };
+}
+
 // FOCUS LIKE A PLAYER (s64, s171): click into the canvas, close the first-join tour, take the
 // pointer lock, keep the keyboard on the canvas.
 export async function focus(c) {
