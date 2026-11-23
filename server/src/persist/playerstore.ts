@@ -508,25 +508,40 @@ function mostRecentPosition(
 //   fatigue = Str + Wil + Agi + End (creaturestats.cpp setAttribute)
 //   health  = floor((Str + End) / 2) at level 1 (npcstats.cpp updateHealth; levels add to it)
 //   magicka = Int x (1 + race/birthsign Fortify Maximum Magicka), in 0.5 steps up to 5x
+// OT3-848: a LEVEL-1 health maximum above floor((Str + End) / 2) is reset too, and that is right:
+// nothing a real level-1 character does raises its BASE health. Fortify Health and abilities are
+// modifiers (Lua `base` leaves them out), base attributes move only at a level-up (which makes it
+// level 2 and this rule stops), and the retail scripts that write the player's base health are
+// testPlayerStats (a debug object), ouch_wraithguard (a drop, end of the main quest) and
+// Tribunal's sethealth 0. Only a harness hook (sethpbase:) raises it, and the resume that re-reads
+// the doc then gives the derived maximum back (s713: B's 515 came back 30). Returned and logged
+// (players.bases_repaired) so a run's server log says when it happened.
+export type BaseRepair = { stat: 'hp' | 'mp' | 'ft'; from: number; to: number };
 const MAGICKA_BONUS: Record<string, number> = { breton: 0.5, 'high elf': 1.5, fay: 0.5, elfborn: 1.5, wombburned: 2 };
-export function repairBases(doc: PlayerDoc): void {
+export function repairBases(doc: PlayerDoc): BaseRepair[] {
+  const out: BaseRepair[] = [];
   const dyn = doc.stats?.dynamic, a = doc.stats?.attributes;
-  if (!dyn || !a) return;
+  if (!dyn || !a) return out;
+  const set = (stat: BaseRepair['stat'], d: { b: number }, to: number) => {
+    if (d.b !== to) out.push({ stat, from: d.b, to });
+    d.b = to;
+  };
   const at = (id: string) => typeof a[id] === 'number' ? Math.max(0, a[id] - (a[`${id}_damage`] ?? 0)) : undefined;
   const str = at('strength'), end = at('endurance'), wil = at('willpower'), agi = at('agility');
-  if (dyn.ft && str !== undefined && end !== undefined && wil !== undefined && agi !== undefined) dyn.ft.b = str + wil + agi + end;
+  if (dyn.ft && str !== undefined && end !== undefined && wil !== undefined && agi !== undefined) set('ft', dyn.ft, str + wil + agi + end);
   // ponytail: health is only exact at level 1; past it the gains depend on Endurance at each level-up.
   const sb = a.strength, eb = a.endurance;
-  if (dyn.hp && doc.stats?.level === 1 && typeof sb === 'number' && typeof eb === 'number') dyn.hp.b = Math.floor((sb + eb) / 2);
+  if (dyn.hp && doc.stats?.level === 1 && typeof sb === 'number' && typeof eb === 'number') set('hp', dyn.hp, Math.floor((sb + eb) / 2));
   const int = at('intelligence');
   if (dyn.mp && int !== undefined && int > 0) {
     const m = dyn.mp.b / int;
     const onStep = m >= 1 - 1 / int && m <= 5 + 1 / int && Math.abs(m * 2 - Math.round(m * 2)) * int <= 2;
     if (!onStep) {
       const bonus = (MAGICKA_BONUS[doc.appearance?.race?.toLowerCase() ?? ''] ?? 0) + (MAGICKA_BONUS[doc.appearance?.birthsign?.toLowerCase() ?? ''] ?? 0);
-      dyn.mp.b = Math.floor(int * (1 + bonus));
+      set('mp', dyn.mp, Math.floor(int * (1 + bonus)));
     }
   }
+  return out;
 }
 
 export function readCharacterCards(dataDir: string, keys: string[]):
@@ -849,7 +864,10 @@ export class PlayerStore {
     // was: prod "Control" saved magicka 50/30). Active spells are not saved, so no Fortify
     // survives a relog to explain it; cap it here, the one door every reader comes through.
     const dyn = loaded.stats?.dynamic;
-    if (dyn) repairBases(loaded);
+    if (dyn) {
+      const fixed = repairBases(loaded);
+      if (fixed.length) log('info', 'players.bases_repaired', { player: key, level: loaded.stats?.level, repairs: fixed });
+    }
     if (dyn) for (const d of [dyn.hp, dyn.mp, dyn.ft]) if (d && d.c > d.b) d.c = d.b;
     this.materializePosition(loaded);
     // OT3-265: a row written under another list (an older snapshot restored, another process

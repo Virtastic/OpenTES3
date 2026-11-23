@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { PlayerStore, repairBases } from '../src/persist/playerstore';
+import { onLog } from '../src/log';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir, readPlayerDoc } from './helpers';
 
@@ -103,6 +104,36 @@ test('playerstore repairs saved maximums the attributes contradict', async () =>
   const d = { stats: { level: 3, attributes: { intelligence: 50 }, dynamic: { hp: { c: 80, b: 80 }, mp: { c: 175, b: 175 }, ft: { c: 1, b: 1 } } } };
   repairBases(d as never);
   assert.deepEqual(d.stats.dynamic, { hp: { c: 80, b: 80 }, mp: { c: 175, b: 175 }, ft: { c: 1, b: 1 } });
+});
+
+// OT3-848 (s713 on 75690b46: B toughened to 515 came back 30 after a resume). The resume re-reads
+// the doc (releaseCached at leave, get at join) and repairBases runs on that read. A raised maximum
+// a real character earned -- a level-up's health gain -- survives it; a level-1 maximum above
+// floor((Str + End) / 2), which only the sethpbase: hook makes, is the derived one again, and the
+// server log says so.
+test('OT3-848: a resume keeps a levelled maximum and says when it repairs a level-1 one', async (t) => {
+  const repaired: Record<string, unknown>[] = [];
+  t.after(onLog((e) => { if (e.event === 'players.bases_repaired') repaired.push(e as never); }));
+  const dataDir = tmpDataDir();
+  const store = new PlayerStore(dataDir);
+  const attributes = { strength: 40, endurance: 20, willpower: 40, intelligence: 40, agility: 40, speed: 40, personality: 40, luck: 40 };
+  store.update('levelled', (doc) => {
+    doc.stats = { level: 4, attributes, dynamic: { hp: { c: 61, b: 61 }, mp: { c: 40, b: 40 }, ft: { c: 140, b: 140 } } };
+  });
+  store.update('toughened', (doc) => {
+    doc.stats = { level: 1, attributes, dynamic: { hp: { c: 515, b: 515 }, mp: { c: 40, b: 40 }, ft: { c: 140, b: 140 } } };
+  });
+  // The session ends (player.leave_world): written, dropped from the cache; the resume reads disk.
+  await store.releaseCached('levelled');
+  await store.releaseCached('toughened');
+  const lv = await store.get('levelled');
+  assert.deepEqual(lv?.stats?.dynamic?.hp, { c: 61, b: 61 }, 'a level-4 maximum above the level-1 formula is kept');
+  const tg = await store.get('toughened');
+  assert.deepEqual(tg?.stats?.dynamic?.hp, { c: 30, b: 30 }, 'a level-1 maximum is floor((Str + End) / 2), the current capped under it');
+  await store.close();
+  assert.equal(repaired.length, 1, `one repair logged, for the level-1 doc only: ${JSON.stringify(repaired)}`);
+  assert.equal(repaired[0]?.player, 'toughened');
+  assert.deepEqual(repaired[0]?.repairs, [{ stat: 'hp', from: 515, to: 30 }]);
 });
 
 // Backlog 186 / commit 0833ff36: playerstore.ts flushAll() ends in sqlite.ts checkpoint()
