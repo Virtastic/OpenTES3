@@ -205,4 +205,124 @@ namespace omw::wg::readback
         std::uint64_t mFrame = 0;
         bool mValid = false;
     };
+
+    // ---- glReadPixels on WebGPU: the synchronous readers (wg_readpixels.cpp) ---------------------
+    // Every engine reader goes through glReadPixels (osg::Image::readPixels): the F12 screenshot
+    // (osgViewer::ScreenCaptureHandler, READ_PIXELS at END_FRAME, GL_RGB) and the save thumbnail
+    // (screenshotmanager.cpp ReadImageFromFramebufferCallback, GL_RGBA at the HUD camera's bin 100).
+    // The WebGPU bake defines glReadPixels itself (emscripten keeps the real one as
+    // emscripten_glReadPixels for exactly this) and answers a canvas read from the newest whole-canvas
+    // grab, which the frame hook keeps at most kWarmEveryFrames old. So openmw/ is untouched and a
+    // WebGL2 run (no WebGPU device) calls emscripten_glReadPixels with the same arguments.
+
+    // GL enums the router needs, without a GL header (the host test has none).
+    constexpr unsigned kGlRgb = 0x1907;
+    constexpr unsigned kGlRgba = 0x1908;
+    constexpr unsigned kGlUnsignedByte = 0x1401;
+
+    // A whole-canvas grab is requested when the last one was asked for this many frames ago (about
+    // 2 s at 60 fps): one canvas copy + map every 2 s while WebGPU runs, so a sync reader is served a
+    // frame at most that old. A read also asks for a fresh one at once.
+    constexpr std::uint64_t kWarmEveryFrames = 120;
+    // A grab older than this (no frames presented for a while, or the first frames) is not served.
+    constexpr std::uint64_t kServeMaxAgeFrames = 600;
+
+    inline bool warmGrabDue(std::uint64_t now, bool everRequested, std::uint64_t lastRequestFrame, bool inFlight)
+    {
+        if (inFlight)
+            return false;
+        return !everRequested || now < lastRequestFrame || now - lastRequestFrame >= kWarmEveryFrames;
+    }
+
+    enum class ReadRoute
+    {
+        Gl,          // emscripten_glReadPixels, unchanged (WebGL2, or a read WebGPU cannot answer)
+        Grab,        // the canvas, from the newest grab
+    };
+
+    struct ReadContext
+    {
+        bool webgpuRunning = false; // omw::wg::device() != null
+        bool mainThread = true;     // WebGPU objects and the grab live on the main browser thread
+        unsigned format = 0, type = 0;
+        int packBuffer = 0;         // GL_PIXEL_PACK_BUFFER_BINDING: pixels is an offset then
+        int readFramebuffer = 0;    // GL_READ_FRAMEBUFFER_BINDING: 0 = the canvas
+        int skipPixels = 0, skipRows = 0;
+    };
+
+    // Why a read goes where it goes; `why` names the reason a WebGPU read is left to GL (logged once).
+    inline ReadRoute routeRead(const ReadContext& c, const char** why = nullptr)
+    {
+        const char* reason = nullptr;
+        if (!c.webgpuRunning)
+            reason = nullptr; // WebGL2: the plain GL call, not worth a log line
+        else if (!c.mainThread)
+            reason = "not the main thread";
+        else if (c.readFramebuffer != 0)
+            reason = "an FBO read (an RTT: needs a WG6 request on that texture)";
+        else if (c.packBuffer != 0)
+            reason = "a pixel pack buffer is bound";
+        else if (c.type != kGlUnsignedByte || (c.format != kGlRgb && c.format != kGlRgba))
+            reason = "a format other than RGB/RGBA unsigned byte";
+        else if (c.skipPixels != 0 || c.skipRows != 0)
+            reason = "GL_PACK_SKIP_* set";
+        else
+            return ReadRoute::Grab;
+        if (why)
+            *why = reason;
+        return ReadRoute::Gl;
+    }
+
+    // Bytes glReadPixels writes per row for w pixels of `channels` bytes under GL_PACK_ROW_LENGTH
+    // (0 = w) and GL_PACK_ALIGNMENT (1, 2, 4 or 8).
+    inline std::size_t packedRowBytes(int w, int channels, int rowLength, int alignment)
+    {
+        const std::size_t tight = std::size_t(rowLength > 0 ? rowLength : w) * std::size_t(channels);
+        const std::size_t a = alignment > 0 ? std::size_t(alignment) : 1;
+        return (tight + a - 1) / a * a;
+    }
+
+    // Answer glReadPixels(x, y, w, h, outChannels == 4 ? RGBA : RGB) of the canvas from a grab (gw x gh,
+    // gch = 3 or 4 bytes a pixel, rows in GL order). dst gets h rows of `dstRowBytes`, row 0 = GL row y,
+    // exactly as glReadPixels lays them out. RGBA alpha is 255 (the canvas is opaque, like the WebGL2
+    // alpha:false drawing buffer). A pixel outside the grab (the GL canvas and the WebGPU canvas
+    // differ in size for a frame after a resize) is written as 0 rather than left uninitialised.
+    // Row padding bytes are not touched, as in GL.
+    inline void serveFromGrab(const std::uint8_t* grab, int gw, int gh, int gch, int x, int y, int w, int h,
+        int outChannels, std::size_t dstRowBytes, std::uint8_t* dst)
+    {
+        for (int row = 0; row < h; ++row)
+        {
+            std::uint8_t* d = dst + std::size_t(row) * dstRowBytes;
+            const int gy = y + row;
+            for (int col = 0; col < w; ++col, d += outChannels)
+            {
+                const int gx = x + col;
+                if (gx < 0 || gy < 0 || gx >= gw || gy >= gh)
+                {
+                    for (int k = 0; k < outChannels; ++k)
+                        d[k] = 0;
+                    continue;
+                }
+                const std::uint8_t* s = grab + (std::size_t(gy) * std::size_t(gw) + std::size_t(gx)) * std::size_t(gch);
+                d[0] = s[0];
+                d[1] = s[1];
+                d[2] = s[2];
+                if (outChannels == 4)
+                    d[3] = 255;
+            }
+        }
+    }
+
+    // No grab recent enough: the rows are written black (OSG hands glReadPixels an uninitialised
+    // allocation; a black thumbnail beats heap garbage) and the caller asks for a grab.
+    inline void fillBlack(int w, int h, int outChannels, std::size_t dstRowBytes, std::uint8_t* dst)
+    {
+        for (int row = 0; row < h; ++row)
+        {
+            std::uint8_t* d = dst + std::size_t(row) * dstRowBytes;
+            for (int i = 0; i < w * outChannels; ++i)
+                d[i] = (outChannels == 4 && i % 4 == 3) ? 255 : 0;
+        }
+    }
 }

@@ -33,7 +33,7 @@ The rules this work keeps:
 | OT3-251 | WG9 shadows | **helpers written, unbaked; call sites wait for WG6** | `wasm-build/webgpu/wg_shadows.{hpp,cpp}`, host test `webgpu/test/wg_shadows_test.cpp` |
 | OT3-252 | WG10 post-processing | **targets/plan/MSAA written, unbaked; omwfx needs WG5, recording WG6** | `wasm-build/webgpu/wg_post.{hpp,cpp}`, host test `webgpu/test/wg_post_test.cpp` |
 | OT3-253 | WG11 GUI and maps | **ring/pipeline/fog/rects written, unbaked; render manager + map RTTs need WG6** | `wasm-build/webgpu/wg_gui.{hpp,cpp}`, host test `webgpu/test/wg_gui_test.cpp` |
-| OT3-254 | WG12 readback | **async helper written, unbaked; engine call sites need WG6** | `wasm-build/webgpu/wg_readback.{hpp,cpp}`, host test `webgpu/test/wg_readback_test.cpp` |
+| OT3-254 | WG12 readback | **F12 + thumbnails wired (glReadPixels interposer + warm grabs), unbaked; globalmap cpuCopy waits for WG6/WG11** | `wasm-build/webgpu/wg_readback.{hpp,cpp}`, `wg_readpixels.cpp`, bridge `isReadbackCallback`; host test `webgpu/test/wg_readback_test.cpp` |
 | OT3-255 | WG13 selection/fallback/device loss | **done** (unit-tested; needs a browser run) | `play/index.html` `/*RENDERER*/`, `/*RENDERER_BOOT*/`; `server/test/renderer-select.test.ts` |
 | OT3-256 | WG14 harness modes | **flags verified on the Arc (probe), no scenario yet** | `wasm-build/gpu-modes.mjs`, mp-harness/smoke, run-harness `HARNESS_RENDERER`, Dockerfile.harness-peer `WEBGPU` |
 | OT3-257 | WG15 measure | **plumbing done**, no numbers | perf-ab.mjs fields, `wasm-build/perf-table.mjs` |
@@ -582,24 +582,56 @@ creation in the log.
    the writers (glReadPixels RGBA bottom-up, alpha dropped into GL_RGB). The host test builds a
    random BGRA canvas, simulates the padded copy for odd-sized rects and compares byte for byte
    with a model of the WebGL2 path.
-3. **Synchronous callers**: `ScreenshotManager::screenshot` renders a frame and waits; on WebGPU it
-   must not wait for `mapAsync` (the callback runs in a later browser task, so a wait deadlocks).
-   Plan: `requestGrab()` when the game menu opens and before quick/autosave, and the thumbnail
-   takes `latestGrab(maxAge)`; with none recent enough the save has no thumbnail rather than block.
-   F12 takes the async callback directly.
+3. **Synchronous callers, wired (2026-11-23)**: every engine reader is a `glReadPixels` call
+   (`osg::Image::readPixels`): F12 is `osgViewer::ScreenCaptureHandler` (READ_PIXELS at END_FRAME,
+   GL_RGB since `engine.cpp` sets `traits->alpha = 0`), the save thumbnail is
+   `screenshotmanager.cpp`'s `ReadImageFromFramebufferCallback` (GL_RGBA at the HUD camera's bin
+   100). Both are synchronous and cannot wait for `mapAsync` (the callback runs in a later browser
+   task: a wait deadlocks). So the WebGPU bake **defines `glReadPixels`**
+   (`wasm-build/webgpu/wg_readpixels.cpp`): emscripten renames its GL entry points to
+   `emscripten_glX` and aliases `glX` only when native code does not define it (libwebgl.js
+   `recordGLProcAddressGet`), so every caller, OSG's static GL table included, reaches it.
+   - No WebGPU device (the page chose WebGL2, or the device is not up): the same call goes to
+     `emscripten_glReadPixels`. The WebGL2 path of the dual engine reads exactly what it did.
+   - WebGPU running, a canvas read (read FBO 0, no pack buffer, RGB/RGBA unsigned byte, no
+     `GL_PACK_SKIP_*`): answered from `latestGrab()` with `serveFromGrab` (GL row order, honours
+     `GL_PACK_ALIGNMENT`/`GL_PACK_ROW_LENGTH`, alpha 255, padding untouched; the host test compares
+     it byte for byte with the WebGL2 model for odd rects in both formats), then a fresh grab is
+     asked for. Anything else (an FBO read, a worker thread) goes to GL and logs once
+     `[gpu] readback: glReadPixels left to GL: <why>`.
+   - **Warm grabs**: `omw_webgpu_start()` calls `readback::armWarmGrabs()`; the frame hook asks for a
+     whole-canvas RGB grab every `kWarmEveryFrames` (120, about 2 s at 60 fps), so a sync read is
+     served a picture at most that old (**a frame or more late, never a stall**). Cost: one canvas
+     copy + map + unpack every 2 s on WebGPU only; WG15 should measure it. With no grab yet
+     (`kServeMaxAgeFrames` 600) the read is answered black and logs
+     `[gpu] readback: no canvas grab yet ...`.
+   - The thumbnail's reader is a draw callback on an empty drawable, which the WG6 bridge would
+     record instead of calling: `RecorderCallback` now runs a `ReadImageFromFramebufferCallback`
+     (matched by type name; the class lives in screenshotmanager.cpp) so its `readPixels` happens.
+   - `screencapture.cpp:136` (the browser download) reads the PNG file F12 wrote, not the GPU: it
+     needs nothing. **openmw/ is not edited** (a test pins that screenshotmanager.cpp and
+     screencapture.cpp carry no WebGPU branch), so the default engine stays byte-identical.
+   - Known difference until WG11 draws the GUI and WG6 offers a pre-GUI target: the grab is the
+     whole presented canvas, so once the GUI is on the WebGPU canvas a thumbnail will include it
+     (WebGL2 reads at bin 100, before the GUI). The `encodeAt` hook at the HUD camera's bin 100 is
+     the fix then.
+   - Linked check (2026-11-23, toolchain image): a tiny program linked with `wg_readpixels.o` has no
+     `_glReadPixels` JS import left, only `_emscripten_glReadPixels`.
 4. **Not reintroduced**: the local-map GPU readback diagnostic (removed by OT3-521). Nothing reads
    back per cell; a test checks the readback code never mentions the local map.
-5. **Harness**: `selftest.mjs` and `f10-gate.html` no longer exist and no harness/page JS uses
-   `GLctx` (now pinned by `server/test/webgpu-logic.test.ts`), so no probe export is needed; harness
-   screenshots are CDP `Page.captureScreenshot` (compositor-level) in mp-harness, smoke and
-   verify-browser.
+5. **Harness**: `selftest.mjs` and `f10-gate.html` no longer exist (DC9/DC10, OT3-240/241) and no
+   harness/page JS uses `GLctx` (pinned by `server/test/webgpu-logic.test.ts`), so **no pixel probe
+   export is needed**: the one probe that reads pixels, `frameStats` in mp-harness.mjs, decodes a
+   CDP `Page.captureScreenshot` PNG in the page. That capture is compositor-level (it reads the
+   composited page, so a WebGPU canvas layer is in it), as in smoke.mjs and verify-browser.mjs:
+   no change. The surface is configured `RenderAttachment | CopySrc`, opaque
+   (`omw_webgpu.cpp configure()`).
 
-**Left:** the engine call sites (they need WG6's runtime renderer switch inside openmw/):
-`screenshotmanager.cpp` (F12 via `request`, thumbnails via `requestGrab` + `latestGrab`, both taken
-before the GUI with `encodeAt` at the HUD camera's bin 100: the frame-hook grab includes the GUI),
-`screencapture.cpp:136` (browser download), `globalmap.cpp` cpuCopy (an RTT request); then on a
-bake: F12 and a save thumbnail on WebGPU, and s11/s46/s171/s172/s174/s181 CDP screenshots
-non-black in `HARNESS_RENDERER=webgpu` (until WG6 draws the scene they show the clear colour).
+**Left:** `globalmap.cpp` cpuCopy (an FBO read, left to GL: an RTT request at the overlay camera
+once WG6/WG11 have that target); the pre-GUI `encodeAt` for thumbnails once WG11 draws the GUI; then
+on a bake: F12 and a save thumbnail on WebGPU (the log shows `answered from a canvas grab`), and
+s11/s46/s171/s172/s174/s181 CDP screenshots non-black in `HARNESS_RENDERER=webgpu` (until WG6 draws
+the scene they show the clear colour).
 
 ## Spike and decision (2026-11-02)
 

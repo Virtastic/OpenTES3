@@ -137,6 +137,128 @@ static void latest()
     CHECK(g.get(106, 5, w, h, c) == nullptr); // too old
 }
 
+// glReadPixels on WebGPU (wg_readpixels.cpp): which reads the grab answers, and that the answer is
+// byte-for-byte what WebGL2's glReadPixels gives for the same rect.
+static void readPixelsRoute()
+{
+    ReadContext c;
+    c.format = kGlRgba;
+    c.type = kGlUnsignedByte;
+    const char* why = "unset";
+    CHECK(routeRead(c, &why) == ReadRoute::Gl); // WebGL2: the plain GL call
+    CHECK(why == nullptr);
+    c.webgpuRunning = true;
+    CHECK(routeRead(c) == ReadRoute::Grab); // the thumbnail's RGBA canvas read
+    c.format = kGlRgb;
+    CHECK(routeRead(c) == ReadRoute::Grab); // F12's RGB read (ScreenCaptureHandler, alpha = 0)
+    ReadContext fbo = c;
+    fbo.readFramebuffer = 7; // an RTT (globalmap cpuCopy): not the canvas
+    CHECK(routeRead(fbo, &why) == ReadRoute::Gl && why != nullptr);
+    ReadContext pbo = c;
+    pbo.packBuffer = 3;
+    CHECK(routeRead(pbo) == ReadRoute::Gl);
+    ReadContext fl = c;
+    fl.type = 0x1406; // GL_FLOAT
+    CHECK(routeRead(fl) == ReadRoute::Gl);
+    ReadContext lum = c;
+    lum.format = 0x1909; // GL_LUMINANCE
+    CHECK(routeRead(lum) == ReadRoute::Gl);
+    ReadContext skip = c;
+    skip.skipRows = 1;
+    CHECK(routeRead(skip) == ReadRoute::Gl);
+    ReadContext worker = c;
+    worker.mainThread = false;
+    CHECK(routeRead(worker) == ReadRoute::Gl);
+}
+
+static void packing()
+{
+    CHECK(packedRowBytes(173, 4, 0, 4) == 692);
+    CHECK(packedRowBytes(173, 3, 0, 4) == 520); // 519 -> 520
+    CHECK(packedRowBytes(173, 3, 0, 1) == 519);
+    CHECK(packedRowBytes(173, 3, 0, 8) == 520);
+    CHECK(packedRowBytes(10, 3, 200, 4) == 600); // GL_PACK_ROW_LENGTH wins over the width
+}
+
+static void serveMatchesWebGL2()
+{
+    const int W = 173, H = 61;
+    std::vector<std::uint8_t> screen(std::size_t(W) * H * 4);
+    for (std::size_t i = 0; i < screen.size(); ++i)
+        screen[i] = std::uint8_t((i * 2246822519u) >> 11);
+    // The grab exactly as wg_readback.cpp stores it: the whole canvas, BGRA copy unpacked to RGB.
+    const std::uint32_t pitch = alignedBytesPerRow(W, 4);
+    std::vector<std::uint8_t> copy(std::size_t(pitch) * H, 0xEE);
+    for (int row = 0; row < H; ++row)
+        for (int col = 0; col < W; ++col)
+        {
+            const std::uint8_t* p = &screen[(std::size_t(row) * W + col) * 4];
+            std::uint8_t* d = &copy[std::size_t(row) * pitch + std::size_t(col) * 4];
+            d[0] = p[2], d[1] = p[1], d[2] = p[0], d[3] = 9;
+        }
+    std::vector<std::uint8_t> grab(std::size_t(W) * H * 3);
+    unpack(copy.data(), pitch, W, H, SrcFormat::BGRA8, Surface::Canvas, 3, grab.data());
+
+    const int rects[][4] = { { 0, 0, W, H }, { 7, 3, 100, 40 }, { 50, 20, 1, 1 }, { 0, 30, W, 31 } };
+    for (const auto& rc : rects)
+    {
+        const int x = rc[0], y = rc[1], w = rc[2], h = rc[3];
+        const std::vector<std::uint8_t> want = webgl2Reference(screen, W, H, x, y, w, h); // RGB, GL rows
+        // The thumbnail: GL_RGBA, alignment 4 (tight), alpha 255, then screenshotmanager drops alpha.
+        const std::size_t rb4 = packedRowBytes(w, 4, 0, 4);
+        std::vector<std::uint8_t> rgba(rb4 * std::size_t(h), 0x55);
+        serveFromGrab(grab.data(), W, H, 3, x, y, w, h, 4, rb4, rgba.data());
+        bool same = true, opaque = true;
+        for (int i = 0; i < w * h; ++i)
+        {
+            same = same && rgba[std::size_t(i) * 4] == want[std::size_t(i) * 3]
+                && rgba[std::size_t(i) * 4 + 1] == want[std::size_t(i) * 3 + 1]
+                && rgba[std::size_t(i) * 4 + 2] == want[std::size_t(i) * 3 + 2];
+            opaque = opaque && rgba[std::size_t(i) * 4 + 3] == 255;
+        }
+        CHECK(same);
+        CHECK(opaque);
+        // F12: GL_RGB, OSG's default packing 4: padded rows, padding bytes untouched.
+        const std::size_t rb3 = packedRowBytes(w, 3, 0, 4);
+        std::vector<std::uint8_t> rgb(rb3 * std::size_t(h), 0x55);
+        serveFromGrab(grab.data(), W, H, 3, x, y, w, h, 3, rb3, rgb.data());
+        bool same3 = true, padKept = true;
+        for (int row = 0; row < h; ++row)
+        {
+            for (int i = 0; i < w * 3; ++i)
+                same3 = same3 && rgb[std::size_t(row) * rb3 + std::size_t(i)] == want[std::size_t(row) * w * 3 + std::size_t(i)];
+            for (std::size_t i = std::size_t(w) * 3; i < rb3; ++i)
+                padKept = padKept && rgb[std::size_t(row) * rb3 + i] == 0x55;
+        }
+        CHECK(same3);
+        CHECK(padKept);
+    }
+
+    // A read past the grab (the GL canvas is a resize ahead of the WebGPU one): zeros, not garbage.
+    std::vector<std::uint8_t> out(4 * 2, 0x55);
+    serveFromGrab(grab.data(), W, H, 3, W - 1, 0, 2, 1, 4, 8, out.data());
+    CHECK(out[3] == 255);
+    CHECK(out[4] == 0 && out[5] == 0 && out[6] == 0 && out[7] == 0);
+
+    // No grab yet: black, opaque, padding untouched.
+    std::vector<std::uint8_t> blk(8 * 2, 0x55);
+    fillBlack(2, 2, 3, 8, blk.data());
+    CHECK(blk[0] == 0 && blk[5] == 0 && blk[6] == 0x55 && blk[8] == 0 && blk[15] == 0x55);
+    std::vector<std::uint8_t> blk4(8, 0x55);
+    fillBlack(2, 1, 4, 8, blk4.data());
+    CHECK(blk4[0] == 0 && blk4[3] == 255 && blk4[7] == 255);
+}
+
+static void warmGrabs()
+{
+    CHECK(warmGrabDue(1, false, 0, false));                       // first frame: grab
+    CHECK(!warmGrabDue(1, false, 0, true));                       // one in flight: wait
+    CHECK(!warmGrabDue(100, true, 1, false));                     // 99 frames: still fresh
+    CHECK(warmGrabDue(1 + kWarmEveryFrames, true, 1, false));    // due
+    CHECK(!warmGrabDue(1 + kWarmEveryFrames, true, 1, true));
+    CHECK(kServeMaxAgeFrames > kWarmEveryFrames);                 // a warm grab is always servable
+}
+
 int main()
 {
     rowPitch();
@@ -144,5 +266,9 @@ int main()
     unpackMatchesWebGL2();
     slots();
     latest();
+    readPixelsRoute();
+    packing();
+    serveMatchesWebGL2();
+    warmGrabs();
     return CHECK_DONE();
 }

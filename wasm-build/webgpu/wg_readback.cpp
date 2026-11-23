@@ -14,11 +14,12 @@
 // must never block the main thread waiting for the result (the callback could never run): the
 // synchronous ScreenshotManager::screenshot path takes latestGrab() instead (wg_readback.hpp).
 //
-// Not here (engine call sites; they need WG6's runtime renderer switch in openmw/, which does not
-// exist yet): screenshotmanager.cpp ReadImageFromFramebufferCallback -> encodeAt + latestGrab for
-// thumbnails and a request with a callback for F12; screencapture.cpp:136 (browser download) ->
-// request with a callback; globalmap.cpp cpuCopy -> request on the overlay RTT. The local-map
-// GPU readback diagnostic was removed from OpenTES3 (OT3-521) and is deliberately NOT
+// The engine's synchronous readers (F12 through osgViewer::ScreenCaptureHandler, the save thumbnail
+// through screenshotmanager.cpp) reach this through glReadPixels, which the WebGPU bake defines
+// (wg_readpixels.cpp): a canvas read is answered from latestGrab(), kept fresh by the warm grabs
+// below (armWarmGrabs, from omw_webgpu_start). openmw/ is not edited. Not here yet: globalmap.cpp
+// cpuCopy (an FBO read: an RTT request at the overlay camera, needs WG6/WG11's targets). The
+// local-map GPU readback diagnostic was removed from OpenTES3 (OT3-521) and is deliberately NOT
 // reintroduced: nothing here reads back per cell.
 //
 // UNBUILT when written: the first OMW_WEBGPU=1 bake is its compile check.
@@ -60,6 +61,12 @@ namespace omw::wg::readback
         std::uint64_t gFrame = 0;
         bool gHooked = false;
         int gGrabsInFlight = 0;
+        // Warm grabs (armWarmGrabs): the frame hook keeps latestGrab() at most kWarmEveryFrames old so
+        // glReadPixels (wg_readpixels.cpp) can answer a synchronous reader at once.
+        bool gWarm = false;
+        bool gEverRequestedGrab = false;
+        std::uint64_t gLastGrabRequest = 0;
+        constexpr int kWholeCanvas = 1 << 15; // encodeAt clamps the rect to the texture
 
         bool srcFormat(WGPUTextureFormat f, SrcFormat& out)
         {
@@ -124,6 +131,8 @@ namespace omw::wg::readback
         void beforeSubmit(WGPUCommandEncoder enc, WGPUTexture surface, int w, int h)
         {
             ++gFrame;
+            if (gWarm && warmGrabDue(gFrame, gEverRequestedGrab, gLastGrabRequest, gGrabsInFlight > 0))
+                requestGrab(kWholeCanvas, kWholeCanvas);
             // Whole-canvas requests are served here, after every pass of the frame.
             encodeAt(enc, surface, w, h, surfaceFormat(), Surface::Canvas);
         }
@@ -232,7 +241,23 @@ namespace omw::wg::readback
             return;
         hook();
         ++gGrabsInFlight;
+        gEverRequestedGrab = true;
+        gLastGrabRequest = gFrame;
         gSlots.request(Request{ 0, 0, w, h, Surface::Canvas, 3, kGrabCookie });
+    }
+
+    // A whole-canvas grab now (unless one is in flight), for glReadPixels after it served a read.
+    void requestCanvasGrab()
+    {
+        requestGrab(kWholeCanvas, kWholeCanvas);
+    }
+
+    // Start the warm grabs. omw_webgpu_start() calls it (the page chose WebGPU); a WebGL2 boot never
+    // does, and the hooks run only once the device draws frames.
+    void armWarmGrabs()
+    {
+        gWarm = true;
+        hook();
     }
 
     // The newest grab if at most maxAgeFrames old (null otherwise: the caller writes no thumbnail

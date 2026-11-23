@@ -156,4 +156,6 @@ namespace omw::wg::readback
     bool request(int x, int y, int w, int h, Surface surface, int outChannels, Callback cb, void* user);
     void requestGrab(int w, int h);
     const std::vector<std::uint8_t>* latestGrab(std::uint64_t maxAgeFrames, int& w, int& h, int& channels);
+    void requestCanvasGrab();
+    void armWarmGrabs();
 }

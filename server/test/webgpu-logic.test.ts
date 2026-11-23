@@ -120,3 +120,37 @@ test('WG12: one async readback path, no per-cell map readback, no GLctx in harne
   }
   assert.match(readFileSync(join(wb, 'mp-harness.mjs'), 'utf8'), /Page\.captureScreenshot/);
 });
+
+test('WG12: the synchronous readers (F12, save thumbnails) reach WebGPU through glReadPixels, WebGL2 unchanged, openmw/ untouched', opts, () => {
+  const rp = join(DIR, 'wg_readpixels.cpp');
+  assert.ok(existsSync(rp), 'wasm-build/webgpu/wg_readpixels.cpp defines glReadPixels for the WebGPU bake');
+  const src = readFileSync(rp, 'utf8');
+  // It defines glReadPixels and, with no WebGPU device, forwards the very same call to emscripten's
+  // GL (the first thing the function does): a WebGL2 run of the dual engine reads what it did.
+  const body = src.slice(src.indexOf('extern "C" void glReadPixels('));
+  assert.ok(body.length > 0, 'glReadPixels is defined');
+  assert.match(body, /^extern "C" void glReadPixels\([^)]*\)\s*\{\s*if \(omw::wg::device\(\) == nullptr\)\s*\{[^}]*emscripten_glReadPixels\(x, y, width, height, format, type, pixels\);\s*return;/);
+  // A canvas read is answered from the newest grab, never by waiting for mapAsync.
+  assert.match(body, /latestGrab\(kServeMaxAgeFrames/);
+  assert.match(body, /serveFromGrab\(/);
+  assert.match(body, /requestCanvasGrab\(\)/);
+  assert.doesNotMatch(src, /wgpuInstanceWaitAny\(|emscripten_sleep\(|ASYNCIFY/);
+  // The grabs are kept warm from the moment the page starts WebGPU, and only then.
+  assert.match(readFileSync(join(DIR, 'omw_webgpu.cpp'), 'utf8'), /omw_webgpu_start\(\)[\s\S]*readback::armWarmGrabs\(\)/);
+  assert.match(readFileSync(join(DIR, 'wg_readback.cpp'), 'utf8'), /if \(gWarm && warmGrabDue\(/);
+  // The thumbnail's reader is an empty drawable's draw callback: on WebGPU the bridge runs it
+  // instead of recording the drawable, or the save gets no pixels.
+  const bridge = readFileSync(join(DIR, 'osg', 'osg_wgpu_bridge.cpp'), 'utf8');
+  assert.match(bridge, /ReadImageFromFramebufferCallback/);
+  assert.match(bridge, /isReadbackCallback\(\*mOriginal\)\)\s*\{\s*mOriginal->drawImplementation\(info, drawable\);/);
+  // The readers in openmw/ stay as they were (the default engine is byte-identical): no WebGPU
+  // branch in screenshotmanager.cpp or screencapture.cpp.
+  for (const f of ['apps/openmw/mwrender/screenshotmanager.cpp', 'components/sceneutil/screencapture.cpp']) {
+    const p = join(ROOT, 'openmw', f);
+    if (existsSync(p)) assert.doesNotMatch(readFileSync(p, 'utf8'), /OMW_WEBGPU|webgpu|wg_readback/i, `${f} must not branch on WebGPU`);
+  }
+  // Only the OMW_WEBGPU=1 bake compiles it: link-openmw.sh's loop over wasm-build/webgpu/*.cpp
+  // sits inside the OMW_WEBGPU branch (webgpu-build.test.ts runs the default expansion).
+  const link = readFileSync(join(ROOT, 'wasm-build', 'link-openmw.sh'), 'utf8');
+  assert.match(link, /if \[ "\$\{OMW_WEBGPU:-0\}" = 1 \]; then[\s\S]*for src in "\$ROOT"\/wasm-build\/webgpu\/\*\.cpp; do[\s\S]*?\nfi\n/);
+});

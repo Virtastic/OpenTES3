@@ -32,6 +32,7 @@
 
 #include <webgpu/webgpu.h>
 
+#include "wg_api.hpp"
 #include "wg_device.hpp"
 
 #include <emscripten/emscripten.h>
@@ -336,6 +337,9 @@ extern "C"
         g.state = State::Requesting;
         // WG6: record OSG's draws for WebGPU (the viewer does not exist yet; see the bridge).
         omw::wg::installSceneBridge();
+        // WG12: keep a whole-canvas grab fresh so glReadPixels (F12, save thumbnails) can answer at
+        // once (wg_readpixels.cpp). The frame hooks run only once the device draws.
+        omw::wg::readback::armWarmGrabs();
 
         g.instance = wgpuCreateInstance(nullptr);
         if (g.instance == nullptr)

@@ -972,6 +972,13 @@ namespace
     }
 
     // ---- hooks into OSG --------------------------------------------------------------------------
+    // A draw callback that reads the framebuffer instead of drawing. The class is defined inside
+    // screenshotmanager.cpp, so it is matched by its type name (openmw/ is not edited).
+    bool isReadbackCallback(const osg::Drawable::DrawCallback& cb)
+    {
+        return std::strstr(typeid(cb).name(), "ReadImageFromFramebufferCallback") != nullptr;
+    }
+
     class RecorderCallback : public osg::Drawable::DrawCallback
     {
     public:
@@ -984,6 +991,15 @@ namespace
         {
             if (Scene::instance().ready())
             {
+                // WG12 (OT3-254): the save thumbnail's reader (screenshotmanager.cpp
+                // ReadImageFromFramebufferCallback, on an empty drawable at the HUD camera's bin 100)
+                // draws nothing: it calls glReadPixels, which on WebGPU answers from the canvas grab
+                // (wg_readpixels.cpp). Run it, or ScreenshotManager::screenshot gets no pixels.
+                if (mOriginal.valid() && isReadbackCallback(*mOriginal))
+                {
+                    mOriginal->drawImplementation(info, drawable);
+                    return;
+                }
                 gRecorder.record(info, drawable);
                 return;
             }
