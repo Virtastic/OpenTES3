@@ -42,6 +42,8 @@ interface Lib {
   diedNote: (died: number, cell: string) => string;
   keepAliveOn: (env: Record<string, string | undefined>) => boolean;
   keepAliveHp: (selfStats: unknown) => number | null;
+  toughenSteps?: (selfStats: unknown, o?: { keepAlive?: boolean; target?: number }) => number;
+  TOUGH_HP?: number;
   keptAliveNote: (o: { refills?: number; low?: number; max?: number }) => string;
   diedSince: (d0: number, now: number) => boolean;
   restHoursTo: (h0: number, target: number) => number;
@@ -513,4 +515,52 @@ test('OT3-896: a conversation a Hello ForceGreeting opened before the Activate i
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
   // 358f964e pair: "B=blocked@100" for a2_4_miloprisonsafe with no reason anywhere in the log.
   assert.match(src, /\$\{rowB\?\.blocked \? ` B why: \$\{rowB\.why\}` : ''\}/);
+});
+
+test('OT3-909: a dead seam that killed the character travels again toughened (Dren\'s villa: Galos Farethi\'s katana outhits 35 health)', { skip }, async () => {
+  const { toughenSteps, TOUGH_HP } = await load();
+  assert.equal(typeof toughenSteps, 'function', '_qmrun.mjs exports toughenSteps');
+  assert.ok(TOUGH_HP! >= 155, 'the toughened maximum holds two full katana chops (~60 each) between refills');
+  assert.equal(toughenSteps!('0/35'), 3, 'a level-1 corpse: 35 -> 215 in three 60-point steps');
+  assert.equal(toughenSteps!('35/35'), 3, 'stood up by the respawn');
+  assert.equal(toughenSteps!(''), 3, 'no report yet: a level-1 maximum is assumed');
+  assert.equal(toughenSteps!('100/215'), 0, 'already toughened (a second seam of the plan)');
+  assert.equal(toughenSteps!('50/180'), 1);
+  assert.equal(toughenSteps!('0/35', { keepAlive: false }), 0, 'QUEST_KEEPALIVE=0 lets it die as a level-1 character');
+  const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
+  // The retry of the dead seam (OT3-889/892) toughens before it travels again, from where the
+  // respawn stands; before OT3-909 it went back at 35 health and died at the same blow.
+  const retry = src.slice(src.indexOf('DIED during the kill'), src.indexOf("if (k < n) throw new Error(`timeout: ${c.name}: seam ${label}: GetDeadCount"));
+  assert.match(retry, /toughenSteps\(String\(await c\.eval\('window\.omw\.state\.selfStats\|\|""'\)\), \{ keepAlive: KEEPALIVE \}\)/);
+  assert.match(retry, /await toughen\(ctx, c, tough\)/);
+  assert.match(src, /^import \{ toughen \} from '\.\/_journey\.mjs';$/m);
+});
+
+const MW909 = [process.env.OMW_MWDATA, join(process.cwd(), '..', 'play', 'mwdata')].find((d) => !!d && existsSync(join(d, 'Morrowind.esm')));
+test('OT3-909: Morrowind.esm arms Dren\'s villa with a blow a level-1 character cannot take', { skip: skip || (MW909 ? false : 'no play/mwdata') }, async () => {
+  // @ts-expect-error plain ESM tool, no types
+  const { readRecords, zstr } = await import('../tools/esm-reader.mjs');
+  const esm = join(MW909!, 'Morrowind.esm');
+  const placed = new Set<string>();
+  const carries: Record<string, string[]> = {};
+  let katanaChop = 0;
+  for (const r of readRecords(esm) as Iterable<{ type: string; subs: [string, Buffer][] }>) {
+    const sub = (k: string) => r.subs.find(([n]) => n === k)?.[1];
+    const name = sub('NAME') ? (zstr(sub('NAME')) as string).toLowerCase() : '';
+    if (r.type === 'CELL' && name === "dren plantation, dren's villa") {
+      let fresh = false;
+      for (const [k, v] of r.subs) {
+        if (k === 'FRMR') fresh = true;
+        else if (k === 'NAME' && fresh) { placed.add((zstr(v) as string).toLowerCase()); fresh = false; }
+      }
+    } else if (r.type === 'NPC_' && (name === 'galos farethi' || name === 'orvas dren druglord')) {
+      carries[name] = r.subs.filter(([k]) => k === 'NPCO').map(([, v]) => (zstr(v.subarray(4)) as string).toLowerCase());
+    } else if (r.type === 'WEAP' && name === 'daedric katana') {
+      katanaChop = sub('WPDT')![23]!; // chop max (WPDT: weight, value, type, health, speed, reach, enchant, chop min/max)
+    }
+  }
+  assert.ok(placed.has('orvas dren druglord') && placed.has('galos farethi'), 'the druglord and Galos Farethi stand in the villa');
+  assert.ok(carries['galos farethi']?.includes('daedric katana'), 'Galos Farethi carries a daedric katana');
+  assert.ok(katanaChop > 35, `one katana chop (max ${katanaChop}, before strength) outhits a level-1 maximum of 35`);
+  assert.ok(katanaChop * 1.5 < 215 / 2, 'and TOUGH_HP holds two of them at a strength of 100');
 });

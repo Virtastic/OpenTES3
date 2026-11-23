@@ -352,6 +352,33 @@ export function keptAliveNote({ refills, low, max } = {}) {
  *  so a death between the arrival and the first blow is one too). */
 export const diedSince = (d0, now) => Number(now) > Number(d0);
 
+// ---- A DEAD SEAM'S SECOND TRY IS TOUGHENED (OT3-909). f8a771dc solo b6_uleshort@50 and pair
+// b6_omanihort@50 died twice at "orvas dren druglord" in Dren's villa ("died after 1 blow(s)": the
+// character's OWN blows: the count of the hits it made before it died). The game's, not the peer's.
+// Morrowind.esm arms the villa past a level-1 character's 35 health: Navil Ienith (Fight 100, so on
+// sight; wild viperblade, chop 7-12 at Str 71 plus a 1-20 poison on strike) takes up to ~35 in one
+// strike, and once the druglord is struck Galos Farethi (level 28 Warrior, Alarm 90, 430 u from him)
+// swings a daedric katana whose full chop (44 x (0.5 + Str/100)) is up to ~60. The 1 s keep-alive
+// never sees such a blow hurt, only dead (b6_omanihort solo survived on luck, lowest health
+// 8/35; 358f964e's rows too). So after a death in a dead seam, before it travels again, the
+// character's maximum is raised from where the respawn put it (a safe cell) with the toughen ladder
+// (_journey.mjs, s849's: sethpbase: +60 per 10 s step) to TOUGH_HP, which holds three such blows
+// between two refills. Only on the retry: a seam no hostile defends costs nothing.
+
+/** The maximum health a dead seam's second try fights with (OT3-909). */
+export const TOUGH_HP = 215;
+
+/** Toughen steps (60 points each) that bring the maximum in the client's selfStats ("cur/max") to
+ *  TOUGH_HP before a dead seam travels again (OT3-909): 0 when keep-alive is off (QUEST_KEEPALIVE=0
+ *  lets the character die as a level-1 one does) or the maximum already holds it; with no report,
+ *  a level-1 character's 35 is assumed. */
+export function toughenSteps(selfStats, { keepAlive = true, target = TOUGH_HP } = {}) {
+  if (!keepAlive) return 0;
+  const m = /^(-?[\d.]+)\/(-?[\d.]+)$/.exec(String(selfStats ?? ''));
+  const max = m && Number(m[2]) > 0 ? Number(m[2]) : 35;
+  return Math.max(0, Math.ceil((target - max) / 60));
+}
+
 // ---- WHERE A SCRIPT LINE RUNS (OT3-891). The 2771453d runs blocked A1_SleepersAwake 5 in solo and
 // pair alike: the move to Caius's house was sent on a ref the mwscript: hook could not find, so it
 // never ran ("mpTestRunScript: no ref of ..."), and the 90 s wait said "console: " because the

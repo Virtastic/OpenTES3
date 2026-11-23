@@ -354,6 +354,14 @@ back to that spot as a seam. Why she was there is OT3-890. None of the four was 
 OT3-875 rooms change: `mpTestHit` and the probe are client-side, Ebonheart is exterior (room 0),
 and the other three were in one shared room.
 
+**The f8a771dc runs (OT3-909)**: solo b6_uleshort 50 and pair b6_omanihort 50 died twice at the
+`dead` seam on "orvas dren druglord" in Dren's villa ("died after 1 blow(s)" counts the character's
+own blows). Not a peer fault: Navil Ienith (Fight 100, wild viperblade with a 1-20 poison) and
+Galos Farethi (level 28, daedric katana, chop up to 44 before strength) each hit about as hard as or
+harder than a level-1 maximum of 35, faster than the 1 s keep-alive. After a death in a dead seam
+the runner now raises the maximum to `TOUGH_HP` (215) with the toughen ladder from where the
+respawn stands, before it travels again (`_qmrun.mjs toughenSteps`, a `TOUGHENED` seam on the row).
+
 **The fb598a53 runs (OT3-888)**: four plans failed in solo and pair alike. None was a product bug:
 - a1_sleepersawake 1: Dralas Gilu's sleeper greeting wants sleeperOn 1, which sleeperScript writes
   from GameHour (0 between 6 and 18), and the run talked at the morning start, so "Greeting 9"'s

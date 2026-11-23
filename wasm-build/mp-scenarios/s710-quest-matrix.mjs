@@ -68,6 +68,8 @@ import { countOf, factionOf } from './_journey.mjs';
 import { snap, stepLeaks } from './_isolation.mjs';
 import { adoptOpenTalk, afterHit, deathsOf, diedNote, diedSince, emptyVerdict, fallbackPath, fetchLine, freshPerPlan, greetingInfo, hourNear, keepAliveHp, keepAliveOn, keptAliveNote, killHit, killSpots, leaveAhead, matrixPath, offSpot, restHoursTo, seamOrder, splitWhy, stepPassed, talkAgainAfterDeath, unofferedTopic, unseenAction, viaFor } from './_qmrun.mjs';
 import { bot, changeCellAndBack, choose, clearWindows, closeAll, goodbye, pickTopic, stageExpr, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
+import { toughen } from './_journey.mjs';
+import { toughenSteps } from './_qmrun.mjs'; // OT3-909
 
 export const managedPeer = true;
 // OT3-888: an `hour` seam rests this character's own clock (rest:). Under the shipped "shared" sky
@@ -222,6 +224,10 @@ async function applySeam(ctx, c, cells, s, step) {
             if (!(e.died || diedSince(died0, deathCount(ctx, c))) || again >= 1) throw e;
             extra += `; DIED during the kill (respawned in "${await cellNow(c)}"): travelled again`;
             await ctx.sleep(8_000); // the respawn teleport lands first
+            // OT3-909: the cell's defenders strike harder than a level-1 maximum (Galos Farethi's
+            // katana in Dren's villa): the second try fights toughened, raised where the respawn stands.
+            const tough = toughenSteps(String(await c.eval('window.omw.state.selfStats||""')), { keepAlive: KEEPALIVE });
+            if (tough > 0) extra += `; TOUGHENED to max ${await toughen(ctx, c, tough)} before the second try`;
             k = await deadCount(c, s.npc);
           }
         }
