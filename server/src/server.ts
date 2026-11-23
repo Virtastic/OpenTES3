@@ -157,6 +157,10 @@ export interface PhaseFacts {
 import { avatarPhaseEvent } from './phase/peertags';
 import { PartyPhase, SHIFT_DIFF_CAP, type Shift } from './phase/partyphase';
 import { worldMapFor } from './core/worldmap';
+import { storyConflictOf } from './core/scriptorders';
+/** OT3-902: a blow this recent makes a character a fighter of the shared actor (the peer reports
+ *  ActorFought at most once a minute per player and actor). */
+const ORDER_FIGHT_MS = 90_000;
 import { detectGameData, findPeerBinary, gameDataDir, buildPeerCfg, buildPeerSettings, hashContentFiles, type GameData } from './core/gamedata';
 
 // [rules] timeSkip="owner": the one world has no owning player, so moving the shared clock is a
@@ -1509,6 +1513,25 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   { const n = quests.loadDroppedTalks(droppedTalksFile); if (n > 0) log('info', 'quests.dropped_talks_restored', { talks: n }); }
   world.talkingTo = (refKey, playerId) => quests.isDialogueHolder(refKey, playerId);
   world.talkedToByOther = (refKey, playerId) => quests.heldByOther(refKey, playerId); // OT3-357
+  // OT3-902: a client-class script's order on the shared actor's own condition is taken only from a
+  // character whose story globals (the script's) agree with a fighter's (scriptorders.ts).
+  world.orderStoryConflict = (p, cellKey, refKey, script) => {
+    const globals = contentTable.scriptStoryGlobals.get(script.toLowerCase());
+    if (!globals) return undefined;
+    const online = roster.humansInWorld().filter((h) => h.charId && h.system !== true && h.bot !== true);
+    const blows = new Set(quests.greetOwners.recentFighters(cellKey, refKey, ORDER_FIGHT_MS));
+    let fighters = online.filter((h) => blows.has(h.charId));
+    if (fighters.length === 0) {
+      const foe = world.combatTargetOf(refKey);
+      fighters = online.filter((h) => h.id === foe);
+    }
+    const valueOf = (charId: string, lower: string): number => {
+      const g = playerStore.getCached(charId)?.globals;
+      if (g) for (const k of Object.keys(g)) if (k.toLowerCase() === lower) return g[k]!;
+      return contentTable.globalDefaults?.get(lower) ?? 0;
+    };
+    return storyConflictOf(p.charId, globals, fighters.map((f) => ({ charId: f.charId, name: f.name })), valueOf);
+  };
   quests.setFineGuardCheck(config.rules.fineGuardCheck);
   quests.contentGuard = (refKey) => contentTable.isGuardRef(refKey); // OT3-780
   quests.setThiefShout(config.rules.thiefShout !== false); // OT3-510

@@ -307,6 +307,9 @@ export class ContentTable {
    *  or writes (heart_akulakhan -> heartdestroyed), lowercased. The peer's copy of that script
    *  runs for whoever fights the actor, so its copy of these globals is then theirs (quests.ts). */
   actorStoryGlobals = new Map<string, Set<string>>();
+  /** OT3-902: client-run script id -> the story globals it reads or writes (as actorStoryGlobals,
+   *  by script), lowercased; empty with no table. */
+  scriptStoryGlobals = new Map<string, Set<string>>();
   /** OT3-292: actor record id -> the globals an OnDeath-reading local script attached to it
    *  writes (script-classes.json analysis.onDeath / globalsWritten / attachedTo). */
   onDeathGlobals = new Map<string, Set<string>>();
@@ -374,6 +377,7 @@ export class ContentTable {
     const moves = new Set<string>();
     const census = new Map<string, CensusClass>();
     const actorGlobals = new Map<string, Set<string>>();
+    const scriptGlobals = new Map<string, Set<string>>();
     const local = new Set<string>();
     const storyScripts = new Set<string>();
     const dayCounters = new Set<string>();
@@ -396,6 +400,7 @@ export class ContentTable {
         for (const list of [row?.analysis?.globalsRead, row?.analysis?.globalsWritten]) {
           if (Array.isArray(list)) for (const g of list) if (typeof g === 'string') { story.add(g.toLowerCase()); mine.push(g.toLowerCase()); }
         }
+        if (mine.length > 0) scriptGlobals.set(id.toLowerCase(), new Set(mine)); // OT3-902
         // OT3-670: by the object the script is attached to.
         if (mine.length > 0 && Array.isArray(row?.attachedTo)) for (const a of row.attachedTo) {
           if (typeof a !== 'string') continue;
@@ -453,6 +458,11 @@ export class ContentTable {
     if (this.scriptClasses) for (const [a, set] of actorGlobals) {
       for (const g of worldWritten) set.delete(g);
       if (set.size > 0) this.actorStoryGlobals.set(a, set);
+    }
+    this.scriptStoryGlobals = new Map();
+    if (this.scriptClasses) for (const [id, set] of scriptGlobals) {
+      for (const g of worldWritten) set.delete(g);
+      if (set.size > 0) this.scriptStoryGlobals.set(id, set);
     }
   }
 

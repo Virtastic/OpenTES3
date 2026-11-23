@@ -1650,7 +1650,12 @@ export class WorldState {
       return v === 'captured';
     },
     talkedToByOther: (p, refKey) => this.talkedToByOther?.(refKey, p.id) === true,
+    storyConflict: (p, cellKey, refKey, script) => this.orderStoryConflict?.(p, cellKey, refKey, script),
   });
+  /** OT3-902 (server.ts): `p`'s story disagrees with a fighter of the shared actor (scriptorders.ts). */
+  orderStoryConflict?: (p: Player, cellKey: string, refKey: string, script: string) => { global: string; fighter: string } | undefined;
+  /** OT3-902: the human the holder last said the actor fights (ActorAI combat); undefined = none. */
+  combatTargetOf(refKey: string): number | undefined { return this.combatOf.get(refKey); }
   /** OT3-357: is a player other than `playerId` in conversation with the ref? (quests.ts) */
   talkedToByOther?: (refKey: string, playerId: number) => boolean;
   /** OT3-358 (phase/fork.ts): fork `refKey` (home `home`) for `p` ahead of a scripted StartCombat. */

@@ -47,6 +47,18 @@
 //         and goes out when that conversation ends, or after ORDER_DEFER_MAX_MS (the ~2 min park
 //         cap of DECISIONS-V2 OT3-413). The latest waiting order per NPC wins.
 //     A full per-character walking copy (a new variant kind) is the larger follow-up.
+//   - OT3-902: an order on the actor's OWN condition (SetHealth / SetMagicka, AddSpell /
+//     RemoveSpell, SetFight ..., Resurrect) that reaches the SHARED actor while humans fight it is
+//     taken only from a character whose story agrees with the fight's. Each client runs its own
+//     copy of the actor's script against its own character's story globals: B, whose
+//     HeartDestroyed is 0, ran DagothUrCreature2's "keep alive" (SetHealth 1000, SetMagicka 1000,
+//     the shields) on the one shared Dagoth Ur while A, whose Heart fell, fought him capped at
+//     200. So when the order's script reads a story global (content-table scriptStoryGlobals) on
+//     which the reporter differs from a fighter of the actor (who landed a blow on it lately; when
+//     nobody has, the human it targets), and the reporter is not a fighter, the order is dropped
+//     ('story_mismatch'). The same rule as the class table off (quests.ts OT3-670: the peer's copy
+//     of the script runs on the fighter's value). A fighter's own copy is always taken, and with
+//     nobody fighting it, nothing changes.
 
 import { msg } from '../l10n';
 import { serverLine } from './chat';
@@ -104,7 +116,25 @@ export type OrderResult =
   | 'forwarded' | 'peer' | 'unknown' | 'out_of_reach' | 'no_holder' | 'own_holder' | 'absent_in_phase'
   | 'target' | 'bounds' | 'duplicate' | 'idempotent' | 'rate' | 'follower_owned' | 'follower_cap'
   | 'escort_forked' | 'escort_already' | 'escort_capped' | 'escort_refused' | 'escort_ended' | 'fork_refused'
-  | 'relocated' | 'deferred';
+  | 'relocated' | 'deferred' | 'story_mismatch';
+
+/** OT3-902: the order kinds that change the ordered actor's own condition. */
+export const SELF_KINDS = new Set(['stat', 'spell', 'aisetting', 'resurrect']);
+
+/** OT3-902: the first story global (of the order's script) on which `reporter` disagrees with a
+ *  fighter of the actor, and that fighter; undefined = the reporter fights it, nobody does, or
+ *  they agree. `valueOf` is a character's value of a lowercased global. */
+export function storyConflictOf(reporter: string, globals: ReadonlySet<string> | undefined,
+  fighters: readonly { charId: string; name: string }[], valueOf: (charId: string, lowerGlobal: string) => number,
+): { global: string; fighter: string } | undefined {
+  if (!globals || globals.size === 0 || fighters.length === 0) return undefined;
+  if (fighters.some((f) => f.charId === reporter)) return undefined;
+  for (const g of globals) {
+    const mine = valueOf(reporter, g);
+    for (const f of fighters) if (valueOf(f.charId, g) !== mine) return { global: g, fighter: f.name };
+  }
+  return undefined;
+}
 
 export interface OrderInput {
   kind: string;
@@ -140,6 +170,9 @@ export interface ScriptOrderDeps {
   relocateForOrder?(p: Player, ref: ObjRef, cellKey: string, dest: { cellKey: string; x: number; y: number; z: number }, script?: string): boolean;
   /** OT3-357: is a character other than `p` in conversation with the ref? */
   talkedToByOther?(p: Player, refKey: string): boolean;
+  /** OT3-902: does `p`'s story disagree with a fighter of the shared actor on a story global that
+   *  `script` reads (storyConflictOf)? Unset / undefined = no conflict. */
+  storyConflict?(p: Player, cellKey: string, refKey: string, script: string): { global: string; fighter: string } | undefined;
 }
 
 /** The exterior cell a world position falls in. */
@@ -225,6 +258,11 @@ export class ScriptOrders {
       // A scripted cast hits the player or the caster (retail: 111 of 113 client-class Cast lines
       // target the player). Aimed at another NPC it would be a remote kill of anything nearby.
       return drop('target', { target });
+    }
+    // OT3-902: the shared actor's own condition follows the story of the character fighting it.
+    if (SELF_KINDS.has(kind) && vphase === undefined && o.script !== undefined) {
+      const c = this.deps.storyConflict?.(player, cellKey, ref.key, o.script);
+      if (c) return drop('story_mismatch', { global: c.global, fighter: c.fighter });
     }
     if (kind === 'ai') {
       const pkg = args.package;

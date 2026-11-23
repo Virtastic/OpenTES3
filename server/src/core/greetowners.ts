@@ -88,6 +88,18 @@ export class GreetOwners {
     return out;
   }
 
+  /** OT3-902: the characters who landed a blow on the SHARED actor (no fork's copy) in the last
+   *  `withinMs`, cell keys compared without case. */
+  recentFighters(cellKey: string, refKey: string, withinMs: number, now = Date.now()): string[] {
+    const out = new Set<string>();
+    const ck = cellKey.toLowerCase();
+    for (const row of this.rows.values()) {
+      if (row.vphase !== undefined || row.ref.key !== refKey || row.cellKey.toLowerCase() !== ck) continue;
+      for (const [c, at] of row.owners) if (now - at <= withinMs) out.add(c);
+    }
+    return [...out];
+  }
+
   /** The rows of `cellKey` with a fighter still remembered. */
   rowsIn(cellKey: string, now = Date.now()): FoughtRow[] {
     const out: FoughtRow[] = [];
