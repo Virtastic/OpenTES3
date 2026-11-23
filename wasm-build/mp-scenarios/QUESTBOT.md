@@ -437,6 +437,26 @@ a product bug:
   (Ra'Gruzgob). A pair row now prints B's reason too (`B why:`). On 358f964e,
   a2_4_miloprisonsafe's `B=blocked@100` had no reason anywhere in the log.
 
+**The f8a771dc runs (OT3-911)**: two talks failed because the character no longer stood where it
+had arrived:
+- a1_sleepers_neldris 1 (solo): the dead seam's trip killed Dagoth Hlevul in Assemanu's shrine,
+  and the character fell there too (no KEPT ALIVE refill on the row: one blow from full). Its
+  `player.death` reached the server log only after the trip on to Neldris Llervu (6,-7) and
+  `bringNpc` had seen her. The server takes a client's PlayerDeath only once the peer's bars read 0
+  (`state.death_unconfirmed`, then the 5 s resend), so the log lags the death by seconds. The
+  respawn put the character in Seyda Neen during the journal seam, and the talk waited 60 s there
+  for "sees neldris llervu". No death retry fired: OT3-889 counts from before the travel, OT3-898
+  from the conversation's start, and the death was logged between the two.
+- fg_telasero 75 (pair A): Telasero's dreamers (Fight 90) killed the character once in the step
+  (the travel loop went back) and killed Sondaale, the escort, around it. The talk said "no-npc"
+  (questbot `findNpc`: no living body of hers nearby), not why. The game's hostiles, as in OT3-898.
+Now a talk that fails with the character away from the step's cell (`awayFrom`), after a death
+since it arrived, or with its speaker lost ("no-npc", never seen) travels back to the speaker and
+talks once more (`backToSpeaker`), logged as a `BACK to <npc>` seam. It waits up to
+`DEATH_LOG_MS` for a death the server has not logged yet. `bringNpc` there sees the speaker,
+enables or fetches it, or blocks with "lies dead", headed by the cause. A character already away
+before the talk goes back before it instead of waiting 60 s.
+
 **Still to do**: the first run on a baked image, script classes off and on; every `blocked`
 row becomes a ticket; the totals go into docs/GATE-EVIDENCE-V2.md. Then persuasion and message
 boxes in the bot, which turn some `unsupported` seams into steps.

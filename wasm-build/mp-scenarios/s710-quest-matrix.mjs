@@ -66,7 +66,7 @@ import { basename, isAbsolute, join } from 'node:path';
 import { BOOT, RETAIL, ROOT } from './_phase.mjs';
 import { countOf, factionOf } from './_journey.mjs';
 import { snap, stepLeaks } from './_isolation.mjs';
-import { adoptOpenTalk, afterHit, deathsOf, diedNote, diedSince, emptyVerdict, fallbackPath, fetchLine, freshPerPlan, greetingInfo, hourNear, keepAliveHp, keepAliveOn, keptAliveNote, killHit, killSpots, leaveAhead, matrixPath, offSpot, restHoursTo, seamOrder, splitWhy, stepPassed, talkAgainAfterDeath, unofferedTopic, unseenAction, viaFor } from './_qmrun.mjs';
+import { adoptOpenTalk, afterHit, awayFrom, backToSpeaker, DEATH_LOG_MS, deathsOf, diedNote, diedSince, emptyVerdict, fallbackPath, fetchLine, freshPerPlan, greetingInfo, hourNear, keepAliveHp, keepAliveOn, keptAliveNote, killHit, killSpots, leaveAhead, matrixPath, offSpot, restHoursTo, seamOrder, splitWhy, stepPassed, talkAgainAfterDeath, unofferedTopic, unseenAction, viaFor } from './_qmrun.mjs';
 import { bot, changeCellAndBack, choose, clearWindows, closeAll, goodbye, pickTopic, stageExpr, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 import { toughen } from './_journey.mjs';
 import { toughenSteps } from './_qmrun.mjs'; // OT3-909
@@ -463,6 +463,7 @@ async function playTalk(ctx, c, cells, plan, step, side, seams) {
   const trips = ordered.filter((s) => s.k === 'dead' && s.cell && s.pos);
   const deaths = () => deathsOf(ctx.serverLogTail ? ctx.serverLogTail(1e9) : '', c.name);
   let died = deaths();
+  let arrived = died; // OT3-911: the deaths counted when the character last stood by the speaker
   for (const s of trips) seams.push(await applySeam(ctx, c, cells, s, step));
   // OT3-871: a seam ON the speaker (ModDisposition, a local) runs on the nearest ref of its record,
   // so the speaker is brought here first (bringNpc: seen, enabled or fetched): 3 s after the cell
@@ -485,9 +486,35 @@ async function playTalk(ctx, c, cells, plan, step, side, seams) {
     }
     if (err) throw err;
     seams.push(...brought);
+    arrived = now;
     break;
   }
   for (const s of ordered.slice(trips.length)) seams.push(await applySeam(ctx, c, cells, s, step));
+  // OT3-911: back to the speaker after a death or a move since the arrival (solo a1_sleepers_neldris
+  // on f8a771dc: Hlevul's kill logged its player.death only after the trip on to Neldris, and the
+  // respawn put the character in Seyda Neen during the journal seam), once per talk.
+  let backed = false;
+  const travelBack = async (reason, what) => {
+    backed = true;
+    await closeAll(c).catch(() => {});
+    // The death log lags the death (state.death_unconfirmed, the 5 s resend): wait for it, so the
+    // seam names a death rather than a move, and for the respawn teleport to land after it.
+    for (const until = Date.now() + DEATH_LOG_MS; reason !== 'lost' && Date.now() < until && !(deathCount(ctx, c) > arrived);) await ctx.sleep(1_000);
+    const n = deathCount(ctx, c) - arrived;
+    if (n > 0) await ctx.sleep(8_000);
+    const cause = n > 0 ? `player.death x${n} since the arrival` : reason === 'lost' ? `no living ${step.npc} found` : 'no death logged';
+    seams.push(`BACK to ${step.npc} (${what}; ${cause}; stood in "${await cellNow(c)}"): travelled to ${step.cell} again`);
+    try {
+      await goTo(ctx, c, cells, step.cell, step.pos, side);
+      seams.push(...await bringNpc(ctx, c, cells, step));
+    } catch (e) {
+      // pair fg_telasero 75: Sondaale lies dead after the dreamers' fight; say it with the cause.
+      e.message = `back to ${step.npc} (${what}; ${cause}): ${e.message}`;
+      throw e;
+    }
+    arrived = deathCount(ctx, c);
+  };
+  if (awayFrom(await cellNow(c), step.cell)) await travelBack('away', 'away from the speaker before the talk');
   // OT3-898: a death DURING the conversation (solo b2_ahemmusasafe 30 on 358f964e: Ald Daedroth's
   // antechamber took the character from 1/35 to 0 between the greeting and choice 2, the respawn
   // closed the window, and the step blocked as "choice 2: no-dialogue") is the lair, not the plan:
@@ -500,7 +527,14 @@ async function playTalk(ctx, c, cells, plan, step, side, seams) {
       if (r === null) return { seams }; // the speaker's own ForceGreeting played the step
       break;
     } catch (e) {
-      if (!(e instanceof Blocked) || !talkAgainAfterDeath(life, dLife, deathCount(ctx, c))) throw e;
+      if (!(e instanceof Blocked)) throw e;
+      if (!talkAgainAfterDeath(life, dLife, deathCount(ctx, c))) {
+        const why = backToSpeaker({ retried: backed, arrived, now: deathCount(ctx, c), cell: await cellNow(c), stepCell: step.cell, why: e.message });
+        if (!why) throw e;
+        if (stepPassed(await stageOf(c, plan.id), step)) { await closeAll(c).catch(() => {}); return { seams }; }
+        await travelBack(why, `the talk failed, "${e.message.slice(0, 120)}"`);
+        continue;
+      }
       await closeAll(c).catch(() => {});
       await ctx.sleep(8_000); // the respawn teleport lands first
       if (stepPassed(await stageOf(c, plan.id), step)) {
@@ -510,6 +544,7 @@ async function playTalk(ctx, c, cells, plan, step, side, seams) {
       seams.push(`DIED (player.death in the conversation with ${step.npc}, "${e.message.slice(0, 120)}": respawned in "${await cellNow(c)}"; travelled to ${step.cell} and talked again)`);
       await goTo(ctx, c, cells, step.cell, step.pos, side);
       seams.push(...await bringNpc(ctx, c, cells, step));
+      arrived = deathCount(ctx, c);
     }
   }
   const ok = await c.waitFor(doneExpr(plan, step), STAGE_MS, 'done').then(() => true, () => false);

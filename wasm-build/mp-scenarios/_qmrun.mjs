@@ -463,3 +463,47 @@ export function leaveAhead(step, next) {
   if (step?.cell && String(step.cell).toLowerCase() === String(next.cell).toLowerCase()) return null;
   return { cell: next.cell, pos: next.pos };
 }
+
+// ---- A DEATH BETWEEN THE ARRIVAL AND THE TALK (OT3-911). The f8a771dc matrix blocked two talks the
+// character could not hold because it no longer stood where it had arrived:
+//   - solo a1_sleepers_neldris@1: the dead seam's trip to Assemanu's shrine killed Dagoth Hlevul and
+//     the fresh character fell too, but its player.death reached the server log only after the trip
+//     on to Neldris Llervu (6,-7) and bringNpc had already seen her: the server takes a client's
+//     PlayerDeath only once the peer's bars read 0 (state.death_unconfirmed, the 5 s resend), so the
+//     log lags the death by seconds. The respawn then put it in Seyda Neen during the journal seam,
+//     the talk waited 60 s there "sees neldris llervu", and no death retry fired: OT3-889 counts
+//     from before the travel, OT3-898 from the conversation's start, and the death was logged
+//     between the two.
+//   - pair fg_telasero@75 (A): Telasero's dreamers (Fight 90) killed the character once in the step
+//     (the travel loop went back), and killed Sondaale, the escort, around it: the talk said
+//     "no-npc" (questbot findNpc: no LIVING body of hers nearby), not why.
+// So a talk that fails with the character away from the step's cell, or after a death since it
+// arrived, or with its speaker lost (no-npc, never seen), travels back to the speaker (bringNpc:
+// seen, enabled, fetched, or "lies dead" said as such) and talks once more, a seam on the row; and
+// a character already away before the talk goes back before it rather than waiting 60 s.
+
+/** How long a failed talk waits for a death the server has not logged yet (the resend, 5 s, and a
+ *  refused first report, up to 15 s: core/playerstate.ts deathRefusedAt). */
+export const DEATH_LOG_MS = 15_000;
+
+/** True when cell `here` is not the step's cell `want`: another interior, or an exterior more than
+ *  one grid square away (the hook and the speaker's wander span the 3x3). */
+export function awayFrom(here, want) {
+  const a = String(here ?? '').toLowerCase(), b = String(want ?? '').toLowerCase();
+  if (!a || !b || a === b) return false;
+  const g = GRID.exec(a), h = GRID.exec(b);
+  if (g && h) return Math.max(Math.abs(Number(g[1]) - Number(h[1])), Math.abs(Number(g[2]) - Number(h[2]))) > 1;
+  return true;
+}
+
+/** Why a failed talk goes back to its speaker and talks once more (OT3-911), or null: `died` (a
+ *  death since the character arrived: `arrived` deaths then, `now` after the failure), `away` (it
+ *  stands elsewhere: a respawn whose death is not logged yet), `lost` (the talk found no living
+ *  speaker: questbot "no-npc", or the probe never listed it). Once per talk (`retried`). */
+export function backToSpeaker({ retried, arrived, now, cell, stepCell, why }) {
+  if (retried) return null;
+  if (Number(now) > Number(arrived)) return 'died';
+  if (awayFrom(cell, stepCell)) return 'away';
+  if (/\bno-npc\b|\bsees "/.test(String(why ?? ''))) return 'lost';
+  return null;
+}

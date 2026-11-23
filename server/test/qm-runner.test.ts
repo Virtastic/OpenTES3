@@ -56,6 +56,9 @@ interface Lib {
   adoptOpenTalk: (o: { mode: unknown; lock: { ref?: string; granted?: boolean } | null; npc: string; firstTalk?: boolean; helloGreets?: string }) => boolean;
   talkAgainAfterDeath: (life: number, d0: number, now: number, max?: number) => boolean;
   leaveAhead: (step: { cell?: string } | null, next: { act: string; cell?: string; pos?: number[] } | undefined) => { cell: string; pos: number[] } | null;
+  awayFrom: (here: string, want: string) => boolean;
+  backToSpeaker: (o: { retried: boolean; arrived: number; now: number; cell: string; stepCell: string; why: string }) => string | null;
+  DEATH_LOG_MS: number;
 }
 type P = { x: number; y: number; z: number };
 const load = async () => await import(pathToFileURL(LIB).href) as Lib;
@@ -208,7 +211,7 @@ test('OT3-872: the fetch line: PositionCell into an interior, Position outdoors'
 test('OT3-872: s710 closes leftover windows, brings an unseen NPC, and says which greeting gave no topics', { skip }, async () => {
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
   assert.match(src, /await clearWindows\(ctx, c, 'from the last step'\)/);
-  assert.equal((src.match(/seams\.push\(\.\.\.await bringNpc\(ctx, c, cells, step\)\)/g) ?? []).length, 3); // the kill step; the talk's trip again after a death at the Activate (OT3-889) and in the conversation (OT3-898)
+  assert.equal((src.match(/seams\.push\(\.\.\.await bringNpc\(ctx, c, cells, step\)\)/g) ?? []).length, 4); // the kill step; the talk's trip again after a death at the Activate (OT3-889), in the conversation (OT3-898), and back to the speaker after the arrival (OT3-911)
   assert.match(src, /brought = await bringNpc\(ctx, c, cells, step\);/); // the talk step, retried after a death (OT3-884)
   assert.match(src, /unseenAction\(\{ seen, dead, disabled: !!off\[step\.npc\]/);
   assert.match(src, /greeting INFO \$\{r\.info/);
@@ -563,4 +566,28 @@ test('OT3-909: Morrowind.esm arms Dren\'s villa with a blow a level-1 character 
   assert.ok(carries['galos farethi']?.includes('daedric katana'), 'Galos Farethi carries a daedric katana');
   assert.ok(katanaChop > 35, `one katana chop (max ${katanaChop}, before strength) outhits a level-1 maximum of 35`);
   assert.ok(katanaChop * 1.5 < 215 / 2, 'and TOUGH_HP holds two of them at a strength of 100');
+});
+
+test('OT3-911: a talk goes back to its speaker after a death or a move since the arrival, once', { skip }, async () => {
+  const { awayFrom, backToSpeaker, DEATH_LOG_MS } = await load();
+  // solo a1_sleepers_neldris 1 on f8a771dc: respawned in Seyda Neen after arriving at Neldris (6,-7),
+  // its player.death not logged yet when the talk failed.
+  assert.equal(awayFrom('-2,-9', '6,-7'), true);
+  assert.equal(awayFrom('6,-6', '6,-7'), false, 'a neighbouring exterior: the speaker wanders, the hook spans the 3x3');
+  assert.equal(awayFrom('Telasero, Lower Level', 'telasero, lower level'), false);
+  assert.equal(awayFrom('-2,-9', 'telasero, lower level'), true);
+  assert.equal(awayFrom('', '6,-7'), false, 'no cell read: no claim');
+  const neldris = { retried: false, arrived: 0, now: 0, cell: '-2,-9', stepCell: '6,-7', why: 'talk to neldris llervu: [qm-a13] timeout (60000ms) waiting for: qm-a13 sees "neldris llervu"' };
+  assert.equal(backToSpeaker(neldris), 'away');
+  assert.equal(backToSpeaker({ ...neldris, now: 1 }), 'died', 'the death logged by the failure');
+  assert.equal(backToSpeaker({ ...neldris, retried: true, now: 1 }), null, 'once per talk');
+  // pair fg_telasero 75: in the speaker's cell, no new death since the arrival, no living Sondaale.
+  const sondaale = { retried: false, arrived: 1, now: 1, cell: 'telasero, lower level', stepCell: 'telasero, lower level', why: 'talk to sondaale of shimmerene: [qm-a87] talking to "sondaale of shimmerene" failed: no-npc | dialogueLock={"why":"windowclosed"}' };
+  assert.equal(backToSpeaker(sondaale), 'lost');
+  assert.equal(backToSpeaker({ ...sondaale, why: '"the greeting" was answered by INFO 1, the plan wants 2' }), null, 'a wrong answer is the plan\'s, not a lost speaker');
+  assert.ok(DEATH_LOG_MS >= 15_000, 'covers the refused first report and its resend (core/playerstate.ts deathRefusedAt)');
+  const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
+  assert.match(src, /backToSpeaker\(\{ retried: backed, arrived, now: deathCount\(ctx, c\), cell: await cellNow\(c\), stepCell: step\.cell, why: e\.message \}\)/);
+  assert.match(src, /if \(awayFrom\(await cellNow\(c\), step\.cell\)\) await travelBack\('away'/);
+  assert.match(src, /arrived = now;\n    break;/, 'the arrival count is the travel loop\'s, after its own death check');
 });
