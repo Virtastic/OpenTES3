@@ -122,13 +122,37 @@ namespace Terrain
 
             compositeMap.mDrawables[i] = nullptr;
         }
-        if (compositeMap.mCompiled == compositeMap.mDrawables.size())
+        const bool complete = compositeMap.mCompiled == compositeMap.mDrawables.size();
+        if (complete)
             compositeMap.mDrawables = std::vector<osg::ref_ptr<osg::Drawable>>();
 
         state.haveAppliedAttribute(osg::StateAttribute::VIEWPORT);
 
         GLuint fboId = state.getGraphicsContext() ? state.getGraphicsContext()->getDefaultFboId() : 0;
         ext->glBindFramebuffer(GL_FRAMEBUFFER_EXT, fboId);
+
+#ifdef __EMSCRIPTEN__
+        // OT3-917: THE DISTANT LAND WENT DARK IN SQUARE CHUNKS. The composite map's min filter is
+        // mipmapped (applyFilterSettings: "texture mipmap = linear"), and WebGL2 has no texture
+        // storage in OSG's eyes (GLES 3.0, no GL_ARB_texture_storage), so the RTT is a MUTABLE
+        // texture. FrameBufferObject::apply then runs createRequiredTexturesAndApplyGenerateMipMap
+        // when the attachment is set above, i.e. BEFORE the passes draw: it builds levels 1..N
+        // from the empty (zero-initialised) level 0. The passes only ever write level 0, so every
+        // minified sample of a composite-mapped chunk (chunk size >= 1 cell: the distant ring, and
+        // any chunk seen at a grazing angle) blended toward black, and the land darkened at the
+        // composite chunks' square edges. On desktop the RTT is immutable with one level (texture
+        // storage), so it never sampled a mip and upstream never saw this. Rebuild the mip chain
+        // from the finished level 0, outside the FBO.
+        if (complete && compositeMap.mTexture->getFilter(osg::Texture::MIN_FILTER) != osg::Texture::LINEAR
+            && compositeMap.mTexture->getFilter(osg::Texture::MIN_FILTER) != osg::Texture::NEAREST
+            && ext->glGenerateMipmap)
+        {
+            // As osgUtil::RenderStage does for a camera attachment with mipmap generation.
+            state.setActiveTextureUnit(0);
+            state.applyTextureAttribute(0, compositeMap.mTexture.get());
+            ext->glGenerateMipmap(GL_TEXTURE_2D);
+        }
+#endif
     }
 
     void CompositeMapRenderer::setMinimumTimeAvailableForCompile(double time)
