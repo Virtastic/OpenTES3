@@ -230,6 +230,7 @@ namespace MWWorld
         /// OT3-912 (sim peer only): set the one physics water plane from the held cells
         /// (waterplane.hpp): the exterior level while any exterior is held, else `deciding`'s own
         /// water (nullptr: the current cell). Vanilla sets it from each cell it loads.
+        /// OT3-913: and one plane per held interior with water, in that interior's own room.
         void syncSimPeerWater(const CellStore* deciding = nullptr);
 
         /// True when `cell` is within the active grid of the player or any simulation anchor.

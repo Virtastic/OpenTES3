@@ -12,7 +12,8 @@ namespace MWPhysics
     bool ClosestNotMeRayResultCallback::needsCollision(btBroadphaseProxy* proxy) const
     {
         return btCollisionWorld::ClosestRayResultCallback::needsCollision(proxy)
-            && (mRoomOf == nullptr || sameRoom(mRoomOf, static_cast<const btCollisionObject*>(proxy->m_clientObject)));
+            && (mRoomOf == nullptr ? unroomedQueryMeets(static_cast<const btCollisionObject*>(proxy->m_clientObject))
+                                   : sameRoom(mRoomOf, static_cast<const btCollisionObject*>(proxy->m_clientObject)));
     }
 
     btScalar ClosestNotMeRayResultCallback::addSingleResult(

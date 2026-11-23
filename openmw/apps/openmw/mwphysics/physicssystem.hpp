@@ -10,7 +10,9 @@
 #include <optional>
 #include <span>
 #include <unordered_map>
+#include <utility>
 #include <variant>
+#include <vector>
 
 #include <osg/BoundingBox>
 #include <osg/Quat>
@@ -161,6 +163,12 @@ namespace MWPhysics
         void enableWater(float height);
         void setWaterHeight(float height);
         void disableWater();
+
+        /// OT3-913 (sim peer): the water planes of the held interiors' own rooms, one per entry
+        /// (the cell and its water level); a room left out loses its plane. The shared plane above
+        /// stays room 0, the exterior. Each room plane is a btStaticPlaneShape whose object has a
+        /// null user pointer and its room in user index 3 (phasefilter.hpp isRoomWater).
+        void setRoomWater(const std::vector<std::pair<const MWWorld::CellStore*, float>>& wetRooms);
 
         void addObject(const MWWorld::Ptr& ptr, VFS::Path::NormalizedView mesh, osg::Quat rotation,
             int collisionType = CollisionType_World);
@@ -332,6 +340,14 @@ namespace MWPhysics
 
         std::unique_ptr<btCollisionObject> mWaterCollisionObject;
         std::unique_ptr<btCollisionShape> mWaterCollisionShape;
+
+        struct RoomWater
+        {
+            float mHeight = 0.f;
+            std::unique_ptr<btCollisionShape> mShape;
+            std::unique_ptr<btCollisionObject> mObject;
+        };
+        std::map<std::uint32_t, RoomWater> mRoomWater; // OT3-913: room -> its plane
 
         std::unique_ptr<MWRender::DebugDrawer> mDebugDrawer;
 

@@ -39,6 +39,7 @@
 #include "../mwworld/cellstore.hpp"
 #include "../mwworld/esmstore.hpp"
 #include "../mwworld/player.hpp"
+#include "../mwworld/waterplane.hpp"
 
 #include "../mwrender/bulletdebugdraw.hpp"
 
@@ -54,6 +55,7 @@
 #include "movementsolver.hpp"
 #include "mtphysics.hpp"
 #include "object.hpp"
+#include "phasefilter.hpp"
 #include "projectile.hpp"
 
 #include "../mwmp/phases.hpp"
@@ -156,6 +158,9 @@ namespace MWPhysics
 
         if (mWaterCollisionObject)
             mTaskScheduler->removeCollisionObject(mWaterCollisionObject.get());
+        for (auto& [room, water] : mRoomWater)
+            mTaskScheduler->removeCollisionObject(water.mObject.get());
+        mRoomWater.clear();
 
         mTaskScheduler->releaseSharedStates();
         mHeightFields.clear();
@@ -274,8 +279,18 @@ namespace MWPhysics
     RayCastingResult PhysicsSystem::castSphere(
         const osg::Vec3f& from, const osg::Vec3f& to, float radius, int mask, int group) const
     {
-        btCollisionWorld::ClosestConvexResultCallback callback(
-            Misc::Convert::toBullet(from), Misc::Convert::toBullet(to));
+        // OT3-913: a sphere cast for no body never meets a held interior's own water plane.
+        struct Callback : btCollisionWorld::ClosestConvexResultCallback
+        {
+            using btCollisionWorld::ClosestConvexResultCallback::ClosestConvexResultCallback;
+
+            bool needsCollision(btBroadphaseProxy* proxy) const override
+            {
+                return btCollisionWorld::ClosestConvexResultCallback::needsCollision(proxy)
+                    && unroomedQueryMeets(static_cast<const btCollisionObject*>(proxy->m_clientObject));
+            }
+        };
+        Callback callback(Misc::Convert::toBullet(from), Misc::Convert::toBullet(to));
         callback.m_collisionFilterGroup = group;
         callback.m_collisionFilterMask = mask;
 
@@ -893,6 +908,41 @@ namespace MWPhysics
         mWaterCollisionObject->setCollisionShape(mWaterCollisionShape.get());
         mTaskScheduler->addCollisionObject(
             mWaterCollisionObject.get(), CollisionType_Water, CollisionType_Actor | CollisionType_Projectile);
+    }
+
+    void PhysicsSystem::setRoomWater(const std::vector<std::pair<const MWWorld::CellStore*, float>>& wetRooms)
+    {
+        std::map<std::uint32_t, float> wanted;
+        for (const auto& [cell, level] : wetRooms)
+        {
+            const std::uint32_t room = roomOfCell(cell);
+            if (room != 0)
+                wanted[room] = level;
+        }
+        std::map<std::uint32_t, float> current;
+        for (const auto& [room, water] : mRoomWater)
+            current[room] = water.mHeight;
+
+        const MWWorld::RoomWaterChanges changes = MWWorld::diffRoomWater(current, wanted);
+        for (const std::uint32_t room : changes.mRemove)
+        {
+            const auto it = mRoomWater.find(room);
+            mTaskScheduler->removeCollisionObject(it->second.mObject.get());
+            mRoomWater.erase(it);
+        }
+        for (const auto& [room, level] : changes.mSet)
+        {
+            RoomWater& water = mRoomWater[room];
+            if (water.mObject)
+                mTaskScheduler->removeCollisionObject(water.mObject.get());
+            water.mHeight = level;
+            water.mObject = std::make_unique<btCollisionObject>();
+            water.mShape = std::make_unique<btStaticPlaneShape>(btVector3(0, 0, 1), level);
+            water.mObject->setCollisionShape(water.mShape.get());
+            water.mObject->setUserIndex3(static_cast<int>(room)); // phasefilter.hpp isRoomWater
+            mTaskScheduler->addCollisionObject(
+                water.mObject.get(), CollisionType_Water, CollisionType_Actor | CollisionType_Projectile);
+        }
     }
 
     bool PhysicsSystem::isAreaOccupiedByOtherActor(

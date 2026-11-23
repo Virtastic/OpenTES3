@@ -1,7 +1,11 @@
 #ifndef GAME_MWWORLD_WATERPLANE_H
 #define GAME_MWWORLD_WATERPLANE_H
 
+#include <cstdint>
+#include <map>
 #include <optional>
+#include <utility>
+#include <vector>
 
 namespace MWWorld
 {
@@ -57,6 +61,56 @@ namespace MWWorld
         if (deciding != nullptr)
             return cellWaterPlane(*deciding);
         return std::nullopt;
+    }
+
+    // MP: ONE WATER PLANE PER HELD INTERIOR ROOM ON THE SIM PEER (OT3-913).
+    //
+    // The plane above is room 0, the exterior (it has no PtrHolder). Every held interior is its
+    // own room (mwphysics/phasefilter.hpp roomOf, OT3-874), and the room-filtered sweeps and rays
+    // (actor movement, traceDown, projectiles, door rays) never meet another room's objects, so a
+    // held interior with water had no plane at all: water walking and projectiles hitting water
+    // failed there. Now each held interior with water gets its own plane, tagged with its room
+    // (PhysicsSystem::setRoomWater: btCollisionObject user index 3, a null user pointer), at that
+    // interior's own level; SetWaterLevel in it moves only its plane (Scene::syncSimPeerWater).
+
+    /// The level of the plane a held cell's own room gets on the peer; nullopt: none (an
+    /// exterior's water is the shared room-0 plane, a dry interior has none).
+    inline std::optional<float> simPeerRoomWaterLevel(const WaterCellInfo& cell)
+    {
+        if (cell.mExterior || !cell.mHasWater)
+            return std::nullopt;
+        return cell.mLevel;
+    }
+
+    struct RoomWaterChanges
+    {
+        /// Rooms whose plane goes away.
+        std::vector<std::uint32_t> mRemove;
+        /// Rooms whose plane is added or moved to a new level.
+        std::vector<std::pair<std::uint32_t, float>> mSet;
+    };
+
+    /// From the room planes that exist (`current`, room -> level) to the ones the held cells want
+    /// (`wanted`). Room 0 is the exterior's shared plane and is never a room plane.
+    inline RoomWaterChanges diffRoomWater(
+        const std::map<std::uint32_t, float>& current, const std::map<std::uint32_t, float>& wanted)
+    {
+        RoomWaterChanges changes;
+        for (const auto& [room, level] : current)
+        {
+            const auto it = wanted.find(room);
+            if (room == 0 || it == wanted.end())
+                changes.mRemove.push_back(room);
+        }
+        for (const auto& [room, level] : wanted)
+        {
+            if (room == 0)
+                continue;
+            const auto it = current.find(room);
+            if (it == current.end() || it->second != level)
+                changes.mSet.emplace_back(room, level);
+        }
+        return changes;
     }
 }
 

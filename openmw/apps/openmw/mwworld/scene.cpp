@@ -585,6 +585,19 @@ namespace MWWorld
                 break;
             }
         }
+        // OT3-913: every held interior with water gets a plane in its own room, at its own level
+        // (waterplane.hpp simPeerRoomWaterLevel). Re-read on every load, unload and SetWaterLevel,
+        // so SetWaterLevel in one interior moves only that room's plane.
+        std::vector<std::pair<const CellStore*, float>> wetRooms;
+        for (const CellStore* held : mActiveCells)
+        {
+            const std::optional<float> level = simPeerRoomWaterLevel(WaterCellInfo{
+                held->getCell()->isExterior(), held->getCell()->hasWater(), held->getWaterLevel() });
+            if (level.has_value())
+                wetRooms.emplace_back(held, *level);
+        }
+        mPhysics->setRoomWater(wetRooms);
+
         WaterCellInfo info;
         if (deciding != nullptr)
             info = WaterCellInfo{ deciding->getCell()->isExterior(), deciding->getCell()->hasWater(),
@@ -609,7 +622,8 @@ namespace MWWorld
 
         // OT3-912: on the sim peer the one physics water plane belongs to the held exteriors
         // (waterplane.hpp), and it is set before insertCell so the door rays in addObject
-        // (CollisionType_Water) already see it. A client and single player set it from this cell
+        // (CollisionType_Water) already see it. OT3-913: so is this cell's own room plane when it
+        // is an interior with water. A client and single player set it from this cell
         // further down, as vanilla does.
         const bool simPeerWater = MWMP::isSimPeer();
         if (simPeerWater)

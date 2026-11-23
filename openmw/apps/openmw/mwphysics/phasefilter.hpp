@@ -29,11 +29,28 @@ namespace MWPhysics
     // Fire-Eye onto the storey below, Lorbumol gro-Aglakh out of the world (the 80f43aa0 pair
     // matrix, where A and B stand in two different interiors at once; solo holds one). Two objects
     // meet only in the same room: 0 is the exterior (and every object on a client or in single
-    // player, where the rule is inert), a null user pointer (heightfield, water) counts as 0.
+    // player, where the rule is inert), a null user pointer (heightfield, the shared water plane)
+    // counts as 0 -- unless it is a held interior's own water plane (OT3-913, isRoomWater), which
+    // carries its room in user index 3.
+    inline bool isRoomWater(const btCollisionObject* object)
+    {
+        return object->getUserPointer() == nullptr && object->getUserIndex3() > 0;
+    }
+
     inline std::uint32_t roomOf(const btCollisionObject* object)
     {
         const auto* holder = static_cast<const PtrHolder*>(object->getUserPointer());
-        return holder != nullptr ? holder->getRoom() : 0;
+        if (holder != nullptr)
+            return holder->getRoom();
+        return isRoomWater(object) ? static_cast<std::uint32_t>(object->getUserIndex3()) : 0;
+    }
+
+    // OT3-913: a query that is cast for no body (no room to keep it in) never meets a held
+    // interior's water plane: the planes are infinite, so another room's would stop it anywhere,
+    // the exterior included. It still meets everything else, as before.
+    inline bool unroomedQueryMeets(const btCollisionObject* other)
+    {
+        return !isRoomWater(other);
     }
 
     inline bool sameRoom(const btCollisionObject* me, const btCollisionObject* other)

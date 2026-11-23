@@ -30,7 +30,9 @@ namespace MWPhysics
         bool needsCollision(btBroadphaseProxy* proxy) const override
         {
             return btCollisionWorld::ClosestConvexResultCallback::needsCollision(proxy)
-                && (mCaster == nullptr || phasesCollide(mCaster, proxy));
+                && (mCaster == nullptr
+                        ? unroomedQueryMeets(static_cast<const btCollisionObject*>(proxy->m_clientObject))
+                        : phasesCollide(mCaster, proxy));
         }
 
     private:
