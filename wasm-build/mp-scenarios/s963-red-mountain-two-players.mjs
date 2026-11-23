@@ -219,32 +219,47 @@ export default async function run(ctx) {
   const heartB = await probeOf(b, HEART);
   assert.ok(heartB && heartB.dead !== true, `the Heart is dead on B's screen on arrival (${JSON.stringify(heartB)})`);
   const bBars0 = await barsOf(b), deathsB0 = deathsOf(ctx, b);
+  // Taken before the Heart: Dagoth Ur can die before A's blows (the chasm, below), and the
+  // per-character answers about his death are read against these.
+  const docA0 = await storedOf(ctx, MARKS.a), docB0 = await storedOf(ctx, MARKS.b);
+  const kills0 = srvEvents(ctx, 'world.kill').filter((k) => lower(k.refId) === UR2).length;
   const start = await destroyHeart(ctx, a, 'A', 0, { stay: true });
   assert.notEqual(await b.eval(hasExpr('globalVars', FLAG, 1)), true, `B's ${FLAG} became 1 when A destroyed the Heart`);
   // OT3-901: B stands within 1,200 u of a door bucket (the landing is 250 u from one). Before the
   // fix the peer's own DagothDoorDetector read A's HeartDestroyed 1 and B's avatar as "Player" and
   // started EndGame on the peer, whose SetHealth 0 killed the shared Dagoth Ur here, before A
-  // walked out. Nobody's EndGame may have run yet.
+  // walked out. Nobody's EndGame may have run yet: no EndGame / DagothDoorDetector effect from
+  // anyone, and A's journal still at 5.
+  // f8a771dc try 1 (OT3-901 in the image): he WAS dead here, at z -3263, ~3,000 u under the
+  // Heart's platform, killed by the fall ("world.kill by simpeer-world", no EndGame or detector
+  // effect anywhere in the log): chasing A he went off the bridge into Akulakhan's chasm on the
+  // peer. That is not an ending, so it is told apart: a death far below the floor with no
+  // EndGame is a FINDING (the fight to his death was not played) and the run goes on to the
+  // per-character answers about his death; any EndGame effect fails at once.
   await ctx.sleep(10_000);
-  const urStill = await probeOf(a, UR2);
-  assert.ok(urStill && urStill.dead !== true, `${UR2} is dead or gone on A's screen right after the Heart fell, with A still by it (${JSON.stringify(urStill)}): `
-    + `an EndGame ran before anyone walked out (the peer's DagothDoorDetector with B by a bucket: OT3-901, [sharing] peerClientScripts)`);
+  const endgameFx = srvEvents(ctx, 'world.script_effect').filter((e) => /^(endgame|dagothdoordetector)$/i.test(String(e.script ?? '')));
+  assert.equal(endgameFx.length, 0, `an EndGame / DagothDoorDetector effect before anyone walked out (OT3-901, [sharing] peerClientScripts): ${JSON.stringify(endgameFx.slice(0, 3))}`);
   assert.equal(await stageOf(a, QUEST), 5, `A's ${QUEST} moved before A walked out to a door detector`);
+  const urStill = await probeOf(a, UR2);
+  const fell = !!urStill && urStill.dead === true && Number(urStill.z) < -1500;
+  if (fell) f.add(`${UR2} died before A's blows by falling into Akulakhan's chasm (${JSON.stringify(urStill)}), with no EndGame: the fight to his death was not played (the peer's Dagoth Ur left the bridge chasing A)`);
+  else assert.ok(urStill && urStill.dead !== true, `${UR2} is dead or gone on A's screen right after the Heart fell, with A still by it, and not by a fall (${JSON.stringify(urStill)})`);
   const b0 = await snapshotOf(b, WATCH);
   ctx.log(`B before Dagoth Ur's death and EndGame: ${JSON.stringify(b0)}`);
-  const docA0 = await storedOf(ctx, MARKS.a), docB0 = await storedOf(ctx, MARKS.b);
 
   // --- 3. A kills dagoth_ur_2, with B in the chamber.
   const handed = srvEvents(ctx, 'quest.peer_story_handed').filter((e) => lower(e.name) === lower(FLAG));
   ctx.log(`the peer's ${FLAG} handovers so far: ${JSON.stringify(handed.map((e) => [e.value, e.why]))}`);
   const ur2Before = await probeOf(a, UR2);
   ctx.log(`dagoth_ur_2 before A's blows: ${JSON.stringify(ur2Before)}`);
-  const kills0 = srvEvents(ctx, 'world.kill').filter((k) => lower(k.refId) === UR2).length;
   const forksBefore = srvEvents(ctx, 'phase.fork').length;
   const deathsA0 = deathsOf(ctx, a);
-  const stopAlive = keepAlive(ctx, a, maxA, "Dagoth Ur's blows and wrath while A strikes him");
-  const k2 = await killUntil(ctx, a, UR2, { dmg: UR2_BLOW, every: 1_500, budgetMs: 180_000 });
-  await stopAlive();
+  let k2 = { n: 0, how: 'fell' };
+  if (!fell) {
+    const stopAlive = keepAlive(ctx, a, maxA, "Dagoth Ur's blows and wrath while A strikes him");
+    k2 = await killUntil(ctx, a, UR2, { dmg: UR2_BLOW, every: 1_500, budgetMs: 180_000 });
+    await stopAlive();
+  }
   assert.equal(deathsOf(ctx, a) - deathsA0, 0, "A died in Dagoth Ur's fight despite the refills");
   assert.ok(k2.n >= 0, `${UR2} never died from A's ${UR2_BLOW}-point blows (${k2.why ?? k2.how}; his row on A's screen ${JSON.stringify(await probeOf(a, UR2))}): `
     + `if his health keeps returning to 1000 the peer's DagothUrCreature2 did not see A's ${FLAG} = 1 (handovers: ${JSON.stringify(srvEvents(ctx, 'quest.peer_story_handed').filter((e) => lower(e.name) === lower(FLAG)).map((e) => [e.value, e.why]))})`);
@@ -255,7 +270,7 @@ export default async function run(ctx) {
   await ctx.sleep(8_000); // the dead fact, the tally, the progress flush
   const fa2 = await factsOf(ctx, token, whoA), fb2 = await factsOf(ctx, token, whoB);
   const ur2Key = fork2?.refKey ?? ur2Ref.key;
-  assert.equal(factOn(fa2, CELL, ur2Key)?.t, 'dead', `A, who killed ${UR2}, holds no dead fact on him (${ur2Key}): ${JSON.stringify(fa2).slice(0, 600)}`);
+  assert.equal(factOn(fa2, CELL, ur2Key)?.t, 'dead', `A, who killed ${UR2}, holds no dead fact on him (${ur2Key}; f8a771dc try 2: A's same-cell moved fact from LorkhanHeart's PositionCell blocked it, fork.ts sharedDeath, OT3-901): ${JSON.stringify(fa2).slice(0, 600)}`);
   const bBars1 = await barsOf(b);
   assert.equal(factOn(fb2, CELL, ur2Key), undefined,
     `B, present but not fighting, holds a fact on ${UR2} (${JSON.stringify(factOn(fb2, CELL, ur2Key))}): A's kill was credited to a bystander (B's health ${bBars0?.c} -> ${bBars1?.c}: if it fell, he turned on B and B was one of the kill's fighters)`);
