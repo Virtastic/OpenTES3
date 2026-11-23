@@ -69,6 +69,10 @@ namespace OmwWgpu
         constexpr std::uint32_t BYTE = 0x1400, UNSIGNED_BYTE = 0x1401, SHORT = 0x1402, UNSIGNED_SHORT = 0x1403,
                                 INT = 0x1404, UNSIGNED_INT = 0x1405, FLOAT = 0x1406, HALF_FLOAT = 0x140B,
                                 DOUBLE = 0x140A;
+        // packed 16-bit pixel types (OSG's DDS reader: R5G6B5, A1R5G5B5, X1R5G5B5, A4R4G4B4, X4R4G4B4)
+        constexpr std::uint32_t UNSIGNED_SHORT_4_4_4_4 = 0x8033, UNSIGNED_SHORT_5_5_5_1 = 0x8034,
+                                UNSIGNED_SHORT_5_6_5 = 0x8363, UNSIGNED_SHORT_5_6_5_REV = 0x8364,
+                                UNSIGNED_SHORT_4_4_4_4_REV = 0x8365, UNSIGNED_SHORT_1_5_5_5_REV = 0x8366;
         // pixel formats
         constexpr std::uint32_t DEPTH_COMPONENT = 0x1902, RED = 0x1903, ALPHA = 0x1906, RGB = 0x1907, RGBA = 0x1908,
                                 LUMINANCE = 0x1909, LUMINANCE_ALPHA = 0x190A, BGR = 0x80E0, BGRA = 0x80E1,
@@ -351,6 +355,18 @@ namespace OmwWgpu
         LuminanceToRgba,
         LuminanceAlphaToRgba,
         AlphaToRgba,
+        // An RGB internal format fed 4-channel bytes (OSG's DDS X8R8G8B8, which imagemanager.cpp
+        // swizzles to RGBA on the web): GL ignores the 4th byte, so alpha is forced to 255.
+        RgbxToRgba,
+        BgrxToRgba,
+        // Packed 16-bit texels (little-endian u16) expanded to RGBA8 by bit replication.
+        Rgb565ToRgba, // RGB + UNSIGNED_SHORT_5_6_5: R in bits 15-11, B in 4-0 (DDS R5G6B5)
+        Argb1555ToRgba, // DDS A1R5G5B5: A bit 15, R 14-10, G 9-5, B 4-0 (BGRA + _1_5_5_5_REV)
+        Xrgb1555ToRgba, // the same with alpha forced to 255 (X1R5G5B5, or an RGB internal format)
+        Argb4444ToRgba, // DDS A4R4G4B4: A 15-12, R 11-8, G 7-4, B 3-0 (BGRA + _4_4_4_4_REV)
+        Xrgb4444ToRgba,
+        Rgba5551ToRgba, // RGBA + UNSIGNED_SHORT_5_5_5_1 (GLES): R 15-11, G 10-6, B 5-1, A bit 0
+        Rgba4444ToRgba, // RGBA + UNSIGNED_SHORT_4_4_4_4 (GLES): R 15-12, G 11-8, B 7-4, A 3-0
         DecodeBC1,
         DecodeBC1NoAlpha, // COMPRESSED_RGB_S3TC_DXT1: the "transparent" index is opaque black
         DecodeBC2,
@@ -368,8 +384,25 @@ namespace OmwWgpu
     // `internalFormat`, `pixelFormat`, `dataType` as osg::Image reports them. `bcAvailable`:
     // the device has texture-compression-bc. BC needs the base level to be a multiple of 4 in
     // both dimensions; otherwise, or without the feature, it decodes to RGBA8 on the CPU.
+    // A BC image without stored mips uploads one level, natively (GPU mip generation is not
+    // possible on compressed data; the WebGL2 path's OSG patch drops such a texture's min filter
+    // to LINEAR, which a one-level texture samples identically); only the CPU decode adds a
+    // box-filter chain, because it has the RGBA8 in hand.
+    // `bc1Opaque`: the caller scanned a COMPRESSED_RGB_S3TC_DXT1 image (bc1PunchThroughPixels)
+    // and no texel selects the 3-colour mode's index 3, so bc1-rgba-unorm samples it exactly as
+    // GL does. Without it an RGB DXT1 image decodes: there that index is opaque black in GL and
+    // transparent black in bc1-rgba-unorm. OSG's DDS reader reports every DXT1 file without
+    // DDPF_ALPHAPIXELS as RGB DXT1, which is most of Morrowind's DXT1 textures.
     UploadPlan planUpload(std::uint32_t internalFormat, std::uint32_t pixelFormat, std::uint32_t dataType,
-        std::uint32_t width, std::uint32_t height, bool imageHasMips, bool wantsMips, bool bcAvailable);
+        std::uint32_t width, std::uint32_t height, bool imageHasMips, bool wantsMips, bool bcAvailable,
+        bool bc1Opaque = false);
+    // Texels (inside width x height; the padding of a partial block is never sampled) of one BC1
+    // level that select index 3 of a 3-colour block (c0 <= c1). Short data counts its whole
+    // blocks only.
+    std::size_t bc1PunchThroughPixels(const std::uint8_t* data, std::size_t size, std::uint32_t width,
+        std::uint32_t height);
+    // True for the S3TC enums whose blocks are BC1 without alpha (RGB DXT1, sRGB DXT1).
+    bool isRgbDxt1(std::uint32_t glFormat);
     // Format for a render target (RTT attachment) from the GL internal format; Undefined if none.
     TexFormat renderTargetFormat(std::uint32_t glInternalFormat);
 
@@ -617,13 +650,28 @@ namespace OmwWgpu
         std::uint64_t createdAfterWarmup = 0;
         bool warm = false;
         std::uint64_t lastLoggedAfterWarmup = 0;
+        // Per frame (beginFrame/endFrame): creations in the open frame, frames since warm-up
+        // that created one, the newest such frame and its count, the most in one frame.
+        std::uint64_t createdThisFrame = 0;
+        std::uint64_t framesWithCreationAfterWarmup = 0;
+        std::uint64_t lastCreationFrame = 0, lastCreationFrameCount = 0, worstFrameCount = 0;
+        std::uint64_t frame = 0;
+        void beginFrame(std::uint64_t frameNumber)
+        {
+            frame = frameNumber;
+            createdThisFrame = 0;
+        }
         void onCreate()
         {
             ++created;
+            ++createdThisFrame;
             if (warm)
                 ++createdAfterWarmup;
         }
-        // The [gpu] line to print at most once per second, or empty when nothing changed.
+        // Closes the frame; returns how many pipelines it created after warm-up.
+        std::uint64_t endFrame();
+        // The [gpu] line to print at most once per second, or empty when nothing changed:
+        // "[gpu] pipelines created after warm-up: n (total t; in f frames, last frame F: k, worst w)".
         std::string takeLogLine();
     };
 

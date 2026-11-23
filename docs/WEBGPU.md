@@ -27,7 +27,7 @@ The rules this work keeps:
 | OT3-245 | WG3 build | **done, baked 2026-11-23** (`morrowind:webgpu` at 8530ee0d: compiles and links with emdawnwebgpu v20260423.175430 on emsdk 6.0.1, MEMORY64 + pthreads + wasm exceptions) | `OMW_WEBGPU=1`: link-openmw.sh, Dockerfile `ARG OMW_WEBGPU=0` (local bake command below) |
 | OT3-246 | WG4 device bring-up | **compiled and linked 2026-11-23, boot not yet run** | `wasm-build/webgpu/omw_webgpu.cpp` (syntax-checked against webgpu-headers only) |
 | OT3-247 | WG5 shaders | **pipeline done, not yet run** | `wasm-build/webgpu/wgsl-bake.mjs`, `fetch-shader-tools.sh`, `?shaderlog=1` capture (below) |
-| OT3-248 | WG6 core scene | **recording path written, unbaked; needs WG5 `.reflect` sidecars** | `wasm-build/webgpu/{scene_logic,wgpu_scene}.{hpp,cpp}`, `webgpu/osg/osg_wgpu_bridge.cpp`; host test `webgpu/test/scene_logic_test.cpp` |
+| OT3-248 | WG6 core scene | **recording path written, unbaked; needs WG5 `.reflect` sidecars.** Textures (2026-11-23): RGB DXT1 native when scanned opaque, BC without mips native, RGBX alpha, 16-bit DDS, per-frame pipeline count; host-tested, em++ syntax-checked | `wasm-build/webgpu/{scene_logic,wgpu_scene}.{hpp,cpp}`, `webgpu/osg/osg_wgpu_bridge.cpp`; host test `webgpu/test/scene_logic_test.cpp` |
 | OT3-249 | WG7 sky/weather | **written on the WG6 path, unbaked** | particles in `webgpu/osg/osg_wgpu_bridge.cpp` (`recordParticles`), quads in `scene_logic` (host-tested) |
 | OT3-250 | WG8 water | **written on the WG6 path, unbaked** | RTT passes + clip mode in `webgpu/wgpu_scene.cpp`, ripples in `webgpu/osg/osg_wgpu_bridge.cpp`, hand WGSL `webgpu/wgsl/templates/core/ripples_*.comp.wgsl` |
 | OT3-251 | WG9 shadows | **helpers written, unbaked; call sites wait for WG6** | `wasm-build/webgpu/wg_shadows.{hpp,cpp}`, host test `webgpu/test/wg_shadows_test.cpp` |
@@ -324,6 +324,36 @@ OSG fork. This is the bulk of the 27-42 week estimate.
 | `webgpu/wgpu_scene.{hpp,cpp}` | webgpu.h, not OSG | Caches of WGSL modules, bind group / pipeline layouts, pipelines (`PipelineKey`), bind groups, textures, samplers, interleaved vertex buffers (<= 3 bound per draw: per-vertex, BIND_OVERALL, a (0,0,0,1) constant for missing inputs), index buffers; uniform and streamed-vertex rings (one `writeBuffer` each per frame); one render pass per camera; one submit per frame, with the WG9-WG12 frame hooks run around it (`wg_device.hpp`, the bring-up clear loop stops once the scene presents). |
 | `webgpu/scene_logic.{hpp,cpp}` | nothing (C++17) | All decisions: GL modes -> topologies (fans/quads/loops/polygons indexed), vertex formats (widening), GL blend/depth/cull/offset -> pipeline state, pass conventions, pipeline key, texture upload plans (BC native, CPU BC1/2/3 decode without the feature or for non-multiple-of-4 bases, BGRA as `bgra8unorm`, RGB/L/LA/A expanded, CPU box-filter mips), samplers, WGSL uniform layout and packing by reflection, the reflection parser, module naming, sha256, ring allocator. 200+ host checks. |
 
+**Textures (2026-11-23, OT3-248 texture slice)**, decided in `planUpload` (host-tested) and run by
+`wgpu_scene.cpp` `textureFor`/`uploadLayer` (em++ syntax-checked, never run):
+
+| source (as osg::Image reports it) | with `texture-compression-bc` | without (or base not a multiple of 4) |
+|---|---|---|
+| DXT1 RGBA / DXT3 / DXT5, with a DDS chain | `bc1/2/3-rgba-unorm(-srgb)`, every stored level written as is | CPU decode of each stored level to `rgba8unorm` |
+| the same without stored mips | native, **one level** (no GPU mip generation on compressed data; the WebGL2 path's OSG patch drops these to LINEAR, which one level matches; counted by `__omwTexStats.compressedNoMips`); log `[gpu] bc without stored mips: one level` | CPU decode + CPU box-filter chain |
+| DXT1 **RGB** (OSG: every DXT1 DDS without `DDPF_ALPHAPIXELS`, most of Morrowind's) | native when `bc1PunchThroughPixels` finds no texel of any level selecting the 3-colour index 3; otherwise CPU decode (GL reads that index opaque black, `bc1-rgba-unorm` transparent) | CPU decode, index 3 opaque black |
+| RGBA / BGRA bytes | `rgba8unorm` / `bgra8unorm` (no CPU swizzle; the web imagemanager already swaps BGRA bytes) | same |
+| RGB internal format fed 4 bytes (DDS X8R8G8B8) | CPU copy with alpha forced to 255 (was: alpha from the X byte) | same |
+| 16-bit DDS: R5G6B5, A1R5G5B5/X1R5G5B5, A4R4G4B4/X4R4G4B4 (BGRA + `_REV`, or RGBA + `_REV` after imagemanager's relabel, same bytes), GLES 5551/4444 | CPU expansion to `rgba8unorm` (was: skipped, sampled white) | same |
+| RGB, BGR, L, LA, A bytes | expanded to `rgba8unorm`; CPU box-filter mips when the sampler wants mips | same |
+
+Samplers: `samplerFor(osg::Texture min/mag filter, wrap S/T/R, max anisotropy)`; CLAMP and
+CLAMP_TO_BORDER become clamp-to-edge; non-mip min filters set `lodMaxClamp` 0; anisotropy only
+when all three filters are linear (WebGPU rule), clamped to 1..16.
+
+**The page keeps refusing WebGPU without `texture-compression-bc`** (WG13 `OMW_GPU_FEATURES`
+required list, `kFeatures` in omw_webgpu.cpp). The CPU decode is host-tested against known
+blocks but has never run on an adapter without the feature, and it costs 4x (BC3) to 8x (BC1)
+GPU memory for every texture. To lift the refusal: run the decode path in a browser (a
+`?renderer=webgpu` boot with the feature masked), measure GPU memory on the Seyda Neen walk, then
+move `texture-compression-bc` to the optional list in both places (renderer-select.test.ts keeps
+them equal). Until then the decode only serves non-multiple-of-4 BC images and RGB DXT1 images
+that use the punch-through index.
+
+Pipeline cache counter: `PipelineStats` counts per frame (`beginFrame`/`endFrame`); after warm-up the
+line reads `[gpu] pipelines created after warm-up: n (total t; in f frames, last frame F: k, worst w)`,
+at most once a second (acceptance: never printed).
+
 **Conventions** (agreed with WG9-WG12, `wg_conventions.hpp`): the canvas pass is reversed-Z
 (depth32float, clear 0, compares mirrored, depth bias negated); render-texture passes keep
 standard Z and **flip clip y** (rows stay in GL order, winding swaps), as the helpers assume.
@@ -353,7 +383,8 @@ offset. A miss logs `[gpu] wgsl miss: <template> <hash>` once and appends
 log lines `[gpu] scene bridge installed`, `[gpu] scene presents the surface`, `[gpu] frame N:
 draws= skipped= passes= missingModules= missingUniforms= missingTextures=` (first frame and frames
 with skips, at most 1/s), `[gpu] warm: N pipelines before warm-up` (after `mark_warm` or 600
-frames without a new pipeline), `[gpu] pipelines created after warm-up: n` (acceptance: never).
+frames without a new pipeline), `[gpu] pipelines created after warm-up: n (total t; in f frames, last
+frame F: k, worst w)` (acceptance: never).
 
 **Remaining for WG6** (in order): the WG5 `.reflect` sidecars; compile fixes from the first
 `OMW_WEBGPU=1` bake (nothing here has met emdawnwebgpu's header or OSG under em++); terrain

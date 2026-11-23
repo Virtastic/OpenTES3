@@ -260,6 +260,32 @@ int main()
         CHECK(st.takeLogLine().empty()); // logged once
     });
 
+    run("pipeline creation is counted per frame after warm-up (OT3-248 acceptance)", [] {
+        PipelineStats st;
+        st.beginFrame(1);
+        st.onCreate();
+        st.onCreate();
+        CHECK_EQ(st.endFrame(), 0u); // warm-up frames are not counted
+        st.warm = true;
+        st.beginFrame(2);
+        CHECK_EQ(st.endFrame(), 0u);
+        CHECK(st.takeLogLine().empty());
+        st.beginFrame(700);
+        st.onCreate();
+        st.onCreate();
+        st.onCreate();
+        CHECK_EQ(st.endFrame(), 3u);
+        st.beginFrame(701);
+        CHECK_EQ(st.endFrame(), 0u);
+        st.beginFrame(905);
+        st.onCreate();
+        CHECK_EQ(st.endFrame(), 1u);
+        CHECK_EQ(st.framesWithCreationAfterWarmup, 2u);
+        CHECK_EQ(st.takeLogLine(),
+            std::string("[gpu] pipelines created after warm-up: 4 (total 6; in 2 frames, last frame 905: 1, worst 3)"));
+        CHECK(st.takeLogLine().empty());
+    });
+
     run("texture upload plans: BC where possible, decode otherwise, no CPU swizzle for BGRA", [] {
         UploadPlan p = planUpload(Gl::COMPRESSED_RGBA_S3TC_DXT5, Gl::COMPRESSED_RGBA_S3TC_DXT5, Gl::UNSIGNED_BYTE,
             256, 256, true, true, true);
@@ -270,10 +296,29 @@ int main()
         p = planUpload(Gl::COMPRESSED_RGBA_S3TC_DXT3, 0, 0, 6, 8, true, true, true);
         CHECK(p.conversion == Conversion::DecodeBC2);
         CHECK_EQ(p.reason, std::string("bc base level not a multiple of 4"));
+        // BC without a DDS chain: native, one level (no GPU mip generation on compressed data;
+        // the WebGL2 path samples such a texture with LINEAR, which one level matches).
         p = planUpload(Gl::COMPRESSED_RGBA_S3TC_DXT1, 0, 0, 64, 64, false, true, true);
-        CHECK(p.conversion == Conversion::DecodeBC1 && p.generateMips); // no GPU mip gen on BC
+        CHECK(p.format == TexFormat::BC1RGBAUnorm && p.conversion == Conversion::None && !p.generateMips);
+        CHECK_EQ(p.reason, std::string("bc without stored mips: one level"));
+        // ...and without the feature the decode builds the chain from the RGBA8 it has.
+        p = planUpload(Gl::COMPRESSED_RGBA_S3TC_DXT1, 0, 0, 64, 64, false, true, false);
+        CHECK(p.conversion == Conversion::DecodeBC1 && p.generateMips);
+        // RGB DXT1 (OSG: any DXT1 DDS without DDPF_ALPHAPIXELS): decoded unless scanned opaque.
         p = planUpload(Gl::COMPRESSED_RGB_S3TC_DXT1, 0, 0, 64, 64, true, true, true);
         CHECK(p.conversion == Conversion::DecodeBC1NoAlpha);
+        CHECK_EQ(p.reason, std::string("rgb dxt1 uses the punch-through index"));
+        p = planUpload(Gl::COMPRESSED_RGB_S3TC_DXT1, Gl::COMPRESSED_RGB_S3TC_DXT1, Gl::UNSIGNED_BYTE, 64, 64, true,
+            true, true, true);
+        CHECK(p.format == TexFormat::BC1RGBAUnorm && p.conversion == Conversion::None && p.reason.empty());
+        p = planUpload(Gl::COMPRESSED_SRGB_S3TC_DXT1, 0, 0, 64, 64, true, true, true, true);
+        CHECK(p.format == TexFormat::BC1RGBAUnormSrgb && p.conversion == Conversion::None);
+        // bc1Opaque does not lift the other reasons to decode.
+        p = planUpload(Gl::COMPRESSED_RGB_S3TC_DXT1, 0, 0, 64, 64, true, true, false, true);
+        CHECK(p.conversion == Conversion::DecodeBC1NoAlpha);
+        p = planUpload(Gl::COMPRESSED_RGB_S3TC_DXT1, 0, 0, 6, 64, true, true, true, true);
+        CHECK(p.conversion == Conversion::DecodeBC1NoAlpha);
+        CHECK(isRgbDxt1(Gl::COMPRESSED_RGB_S3TC_DXT1) && !isRgbDxt1(Gl::COMPRESSED_RGBA_S3TC_DXT1));
         p = planUpload(Gl::COMPRESSED_SRGB_ALPHA_S3TC_DXT5, 0, 0, 64, 64, true, true, true);
         CHECK(p.format == TexFormat::BC3RGBAUnormSrgb);
 
@@ -288,6 +333,34 @@ int main()
         p = planUpload(Gl::RGBA16F, Gl::RGBA, Gl::HALF_FLOAT, 4, 4, false, true, true);
         CHECK(p.format == TexFormat::RGBA16Float && !p.generateMips);
         p = planUpload(Gl::RGB32F, Gl::RGB, Gl::FLOAT, 4, 4, false, false, true);
+        CHECK(p.conversion == Conversion::Unsupported);
+
+        // An RGB internal format with 4-channel bytes (DDS X8R8G8B8): alpha forced to 1.
+        p = planUpload(Gl::RGB, Gl::RGBA, Gl::UNSIGNED_BYTE, 4, 4, false, false, true);
+        CHECK(p.format == TexFormat::RGBA8Unorm && p.conversion == Conversion::RgbxToRgba);
+        p = planUpload(Gl::RGB, Gl::BGRA, Gl::UNSIGNED_BYTE, 4, 4, false, true, true);
+        CHECK(p.format == TexFormat::RGBA8Unorm && p.conversion == Conversion::BgrxToRgba && p.generateMips);
+        p = planUpload(Gl::RGBA, Gl::RGBA, Gl::UNSIGNED_BYTE, 4, 4, false, false, true);
+        CHECK(p.conversion == Conversion::None);
+        // 16-bit DDS texels (were "unsupported" and sampled white).
+        p = planUpload(Gl::RGB, Gl::RGB, Gl::UNSIGNED_SHORT_5_6_5, 8, 8, false, true, true);
+        CHECK(p.format == TexFormat::RGBA8Unorm && p.conversion == Conversion::Rgb565ToRgba && p.generateMips);
+        p = planUpload(Gl::RGBA, Gl::BGRA, Gl::UNSIGNED_SHORT_1_5_5_5_REV, 8, 8, true, true, true);
+        CHECK(p.conversion == Conversion::Argb1555ToRgba && !p.generateMips);
+        // imagemanager.cpp relabels BGRA + _REV as RGBA without moving bytes: same decode.
+        p = planUpload(Gl::RGBA, Gl::RGBA, Gl::UNSIGNED_SHORT_1_5_5_5_REV, 8, 8, true, true, true);
+        CHECK(p.conversion == Conversion::Argb1555ToRgba);
+        p = planUpload(Gl::RGB, Gl::BGRA, Gl::UNSIGNED_SHORT_1_5_5_5_REV, 8, 8, true, true, true);
+        CHECK(p.conversion == Conversion::Xrgb1555ToRgba);
+        p = planUpload(Gl::RGBA, Gl::BGRA, Gl::UNSIGNED_SHORT_4_4_4_4_REV, 8, 8, true, true, true);
+        CHECK(p.conversion == Conversion::Argb4444ToRgba);
+        p = planUpload(Gl::RGB, Gl::RGBA, Gl::UNSIGNED_SHORT_4_4_4_4_REV, 8, 8, true, true, true);
+        CHECK(p.conversion == Conversion::Xrgb4444ToRgba);
+        p = planUpload(Gl::RGBA, Gl::RGBA, Gl::UNSIGNED_SHORT_5_5_5_1, 8, 8, true, true, true);
+        CHECK(p.conversion == Conversion::Rgba5551ToRgba);
+        p = planUpload(Gl::RGBA, Gl::RGBA, Gl::UNSIGNED_SHORT_4_4_4_4, 8, 8, true, true, true);
+        CHECK(p.conversion == Conversion::Rgba4444ToRgba);
+        p = planUpload(Gl::RGB, Gl::BGR, Gl::UNSIGNED_SHORT_5_6_5, 8, 8, true, true, true);
         CHECK(p.conversion == Conversion::Unsupported);
 
         CHECK(renderTargetFormat(Gl::RGBA16F) == TexFormat::RGBA16Float);
@@ -345,6 +418,86 @@ int main()
         CHECK(small[0] == 255 && small[4] == 0 && small[6] == 255);
         CHECK(!convertToRgba8(Conversion::DecodeBC1, bc1, 7, 4, 4, out.data()));
         CHECK(!convertToRgba8(Conversion::DecodeBC1, bc1, 8, 8, 4, out.data()));
+    });
+
+    run("BC known blocks: 3-colour midpoint, BC3 6-alpha mode, BC2/BC3 colour ignores c0 <= c1", [] {
+        std::vector<std::uint8_t> out(4 * 4 * 4);
+        // BC1 c0 = blue (0x001F) <= c1 = red (0xF800): index 2 is the midpoint (127, 0, 127).
+        const std::uint8_t mid[8] = { 0x1F, 0x00, 0x00, 0xF8, 0b00100100, 0, 0, 0 };
+        CHECK(convertToRgba8(Conversion::DecodeBC1, mid, 8, 4, 4, out.data()));
+        CHECK(out[0] == 0 && out[2] == 255 && out[3] == 255); // index 0: blue
+        CHECK(out[4] == 255 && out[6] == 0); // index 1: red
+        CHECK(out[8] == 127 && out[9] == 0 && out[10] == 127 && out[11] == 255); // index 2: midpoint
+        // BC3 a0 = 0 <= a1 = 200: 6-alpha mode; index 6 = 0, index 7 = 255, index 2 = (4*0+1*200)/5 = 40.
+        // pixel0 = 6 (110), pixel1 = 7 (111), pixel2 = 2 (010): bits 010'111'110 = 0xBE, 0x00.
+        std::uint8_t bc3[16] = { 0, 200, 0xBE, 0x00, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0 };
+        CHECK(convertToRgba8(Conversion::DecodeBC3, bc3, 16, 4, 4, out.data()));
+        CHECK(out[3] == 0 && out[7] == 255 && out[11] == 40 && out[15] == 0); // pixel3 index 0 = a0 = 0
+        // BC2/BC3 colour halves are always 4-colour, even with c0 <= c1: index 3 is 2/3 c1.
+        std::uint8_t bc2[16] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x1F, 0x00, 0x00, 0xF8, 0x03, 0, 0, 0 };
+        CHECK(convertToRgba8(Conversion::DecodeBC2, bc2, 16, 4, 4, out.data()));
+        CHECK(out[0] == 170 && out[2] == 85 && out[3] == 255); // (blue + 2*red) / 3
+    });
+
+    run("RGB DXT1 punch-through scan: only texels inside the level count", [] {
+        // 4-colour block (c0 > c1) with every index 3: never punch-through.
+        const std::uint8_t four[8] = { 0x00, 0xF8, 0x1F, 0x00, 0xFF, 0xFF, 0xFF, 0xFF };
+        CHECK_EQ(bc1PunchThroughPixels(four, 8, 4, 4), std::size_t(0));
+        // 3-colour block with all indices 3: 16 texels in a 4x4 level, 4 in a 2x2 mip, 2 in 1x2.
+        const std::uint8_t three[8] = { 0x1F, 0x00, 0x00, 0xF8, 0xFF, 0xFF, 0xFF, 0xFF };
+        CHECK_EQ(bc1PunchThroughPixels(three, 8, 4, 4), std::size_t(16));
+        CHECK_EQ(bc1PunchThroughPixels(three, 8, 2, 2), std::size_t(4));
+        CHECK_EQ(bc1PunchThroughPixels(three, 8, 1, 2), std::size_t(2));
+        // 3-colour block whose index 3 sits only in the padding of a 2x2 mip (pixels 2,3 and rows 2-3).
+        const std::uint8_t padOnly[8] = { 0x1F, 0x00, 0x00, 0xF8, 0b11110000, 0b11110000, 0xFF, 0xFF };
+        CHECK_EQ(bc1PunchThroughPixels(padOnly, 8, 2, 2), std::size_t(0));
+        CHECK_EQ(bc1PunchThroughPixels(padOnly, 8, 4, 4), std::size_t(12));
+        // c0 == c1 is 3-colour too; indices 0..2 only: clean.
+        const std::uint8_t eq[8] = { 0x10, 0x00, 0x10, 0x00, 0b10100100, 0, 0, 0 };
+        CHECK_EQ(bc1PunchThroughPixels(eq, 8, 4, 4), std::size_t(0));
+        // Two blocks in an 8x4 level; short data counts whole blocks only; null is 0.
+        std::uint8_t two[16];
+        std::memcpy(two, four, 8);
+        std::memcpy(two + 8, three, 8);
+        CHECK_EQ(bc1PunchThroughPixels(two, 16, 8, 4), std::size_t(16));
+        CHECK_EQ(bc1PunchThroughPixels(two, 15, 8, 4), std::size_t(0));
+        CHECK_EQ(bc1PunchThroughPixels(nullptr, 0, 4, 4), std::size_t(0));
+    });
+
+    run("16-bit and RGBX texel expansion", [] {
+        std::uint8_t out[8];
+        // R5G6B5 0xF800 = red, 0x07E0 = green (little-endian bytes).
+        const std::uint8_t c565[4] = { 0x00, 0xF8, 0xE0, 0x07 };
+        CHECK(convertToRgba8(Conversion::Rgb565ToRgba, c565, 4, 2, 1, out));
+        CHECK(out[0] == 255 && out[1] == 0 && out[2] == 0 && out[3] == 255);
+        CHECK(out[4] == 0 && out[5] == 255 && out[6] == 0);
+        // A1R5G5B5: 0x801F = opaque blue, 0x7C00 = transparent red.
+        const std::uint8_t c1555[4] = { 0x1F, 0x80, 0x00, 0x7C };
+        CHECK(convertToRgba8(Conversion::Argb1555ToRgba, c1555, 4, 2, 1, out));
+        CHECK(out[0] == 0 && out[2] == 255 && out[3] == 255);
+        CHECK(out[4] == 255 && out[6] == 0 && out[7] == 0);
+        CHECK(convertToRgba8(Conversion::Xrgb1555ToRgba, c1555, 4, 2, 1, out));
+        CHECK(out[7] == 255);
+        // A4R4G4B4: 0x8F00 = red at alpha 0x8 (136), 0x00F0 = green, alpha 0.
+        const std::uint8_t c4444[4] = { 0x00, 0x8F, 0xF0, 0x00 };
+        CHECK(convertToRgba8(Conversion::Argb4444ToRgba, c4444, 4, 2, 1, out));
+        CHECK(out[0] == 255 && out[1] == 0 && out[3] == 136);
+        CHECK(out[5] == 255 && out[7] == 0);
+        CHECK(convertToRgba8(Conversion::Xrgb4444ToRgba, c4444, 4, 2, 1, out));
+        CHECK(out[3] == 255 && out[7] == 255);
+        // GLES RGBA5551 0xF801 = opaque red; RGBA4444 0x0F0F = green, alpha 255.
+        const std::uint8_t c5551[4] = { 0x01, 0xF8, 0x0F, 0x0F };
+        CHECK(convertToRgba8(Conversion::Rgba5551ToRgba, c5551, 2, 1, 1, out));
+        CHECK(out[0] == 255 && out[1] == 0 && out[3] == 255);
+        CHECK(convertToRgba8(Conversion::Rgba4444ToRgba, c5551 + 2, 2, 1, 1, out));
+        CHECK(out[0] == 0 && out[1] == 255 && out[2] == 0 && out[3] == 255);
+        CHECK(!convertToRgba8(Conversion::Rgb565ToRgba, c565, 3, 2, 1, out));
+        // RGBX / BGRX: the 4th byte is dropped for alpha 255.
+        const std::uint8_t x[8] = { 1, 2, 3, 0, 4, 5, 6, 7 };
+        CHECK(convertToRgba8(Conversion::RgbxToRgba, x, 8, 2, 1, out));
+        CHECK(out[0] == 1 && out[2] == 3 && out[3] == 255 && out[7] == 255);
+        CHECK(convertToRgba8(Conversion::BgrxToRgba, x, 8, 2, 1, out));
+        CHECK(out[0] == 3 && out[2] == 1 && out[3] == 255 && out[4] == 6);
     });
 
     run("pixel conversions and box-filter mips", [] {

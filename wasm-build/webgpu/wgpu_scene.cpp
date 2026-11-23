@@ -897,8 +897,23 @@ namespace OmwWgpu
             else
             {
                 const bool hasMips = !src->layers.empty() && src->layers[0].levels.size() > 1;
+                const bool bcAvailable = omw::wg::hasFeature(WGPUFeatureName_TextureCompressionBC);
+                // RGB DXT1 (every DXT1 DDS without DDPF_ALPHAPIXELS) goes native unless a texel of
+                // some level selects the punch-through index (opaque black in GL, transparent in
+                // bc1-rgba-unorm).
+                bool bc1Opaque = false;
+                if (bcAvailable && (isRgbDxt1(src->internalFormat) || isRgbDxt1(src->pixelFormat)))
+                {
+                    bc1Opaque = true;
+                    for (const TextureLayerData& L : src->layers)
+                        for (std::size_t level = 0; bc1Opaque && level < L.levels.size(); ++level)
+                            if (bc1PunchThroughPixels(L.levels[level].data, L.levels[level].size,
+                                    mipExtent(src->width, static_cast<std::uint32_t>(level)),
+                                    mipExtent(src->height, static_cast<std::uint32_t>(level))))
+                                bc1Opaque = false;
+                }
                 const UploadPlan plan = planUpload(src->internalFormat, src->pixelFormat, src->dataType, src->width,
-                    src->height, hasMips, src->wantsMips && src->sampler.mipmapped, omw::wg::hasFeature(WGPUFeatureName_TextureCompressionBC));
+                    src->height, hasMips, src->wantsMips && src->sampler.mipmapped, bcAvailable, bc1Opaque);
                 if (plan.conversion == Conversion::Unsupported)
                 {
                     logOnce("fmt:" + plan.reason, "[gpu] texture skipped: " + plan.reason);
@@ -906,6 +921,8 @@ namespace OmwWgpu
                 }
                 if (plan.conversion >= Conversion::DecodeBC1 && plan.conversion <= Conversion::DecodeBC3)
                     logOnce("decode:" + plan.reason, "[gpu] BC decoded on the CPU (" + plan.reason + ")");
+                else if (isCompressed(plan.format) && !plan.reason.empty())
+                    logOnce("bc:" + plan.reason, "[gpu] " + plan.reason);
                 std::uint32_t mips = 1;
                 if (hasMips)
                     mips = std::min<std::uint32_t>(static_cast<std::uint32_t>(src->layers[0].levels.size()),
@@ -1380,6 +1397,7 @@ namespace OmwWgpu
         I.encoder = wgpuDeviceCreateCommandEncoder(omw::wg::device(), nullptr);
         I.stats = FrameStats();
         I.createdAtFrameStart = I.pipelineStats.created;
+        I.pipelineStats.beginFrame(frameNumber);
         I.frameOpen = true;
         return true;
     }
@@ -1413,6 +1431,7 @@ namespace OmwWgpu
 
         // Warm-up: the harness can call omw_wgpu_mark_warm(); otherwise 600 frames (about 10 s)
         // in a row with no new pipeline count as warm.
+        I.pipelineStats.endFrame();
         if (I.pipelineStats.created == I.createdAtFrameStart)
             ++I.framesWithoutCreation;
         else

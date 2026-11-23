@@ -549,8 +549,14 @@ namespace OmwWgpu
         }
     }
 
+    bool isRgbDxt1(std::uint32_t f)
+    {
+        return f == Gl::COMPRESSED_RGB_S3TC_DXT1 || f == Gl::COMPRESSED_SRGB_S3TC_DXT1;
+    }
+
     UploadPlan planUpload(std::uint32_t internalFormat, std::uint32_t pixelFormat, std::uint32_t dataType,
-        std::uint32_t width, std::uint32_t height, bool imageHasMips, bool wantsMips, bool bcAvailable)
+        std::uint32_t width, std::uint32_t height, bool imageHasMips, bool wantsMips, bool bcAvailable,
+        bool bc1Opaque)
     {
         UploadPlan p;
         const bool srgbInternal = internalFormat == Gl::SRGB8 || internalFormat == Gl::SRGB8_ALPHA8;
@@ -577,14 +583,18 @@ namespace OmwWgpu
         {
             if (internalFormat != bc.gl && pixelFormat != bc.gl)
                 continue;
-            // COMPRESSED_RGB_S3TC_DXT1 on bc1-rgba-unorm: the "transparent" index would read
-            // alpha 0 where GL reads opaque black, so that one always decodes. It is rare: NIF
-            // textures are RGBA DXT1/3/5.
+            // COMPRESSED_RGB_S3TC_DXT1 on bc1-rgba-unorm: the 3-colour "transparent" index
+            // would read alpha 0 where GL reads opaque black, so it goes native only when the
+            // caller's scan found no texel using it (bc1Opaque), and decodes otherwise.
             const bool aligned = width % 4 == 0 && height % 4 == 0;
-            if (bcAvailable && aligned && bc.decode != Conversion::DecodeBC1NoAlpha && (imageHasMips || !wantsMips))
+            const bool punchThrough = bc.decode == Conversion::DecodeBC1NoAlpha && !bc1Opaque;
+            if (bcAvailable && aligned && !punchThrough)
             {
                 p.format = bc.native;
                 p.conversion = Conversion::None;
+                p.generateMips = false; // never on compressed data: one level without a DDS chain
+                if (wantsMips && !imageHasMips)
+                    p.reason = "bc without stored mips: one level";
                 return p;
             }
             p.format = bc.srgb ? TexFormat::RGBA8UnormSrgb : TexFormat::RGBA8Unorm;
@@ -592,8 +602,7 @@ namespace OmwWgpu
             p.generateMips = wantsMips && !imageHasMips;
             p.reason = !bcAvailable ? "no texture-compression-bc"
                 : !aligned          ? "bc base level not a multiple of 4"
-                : bc.decode == Conversion::DecodeBC1NoAlpha ? "dxt1 without alpha"
-                                                            : "bc without mips";
+                                    : "rgb dxt1 uses the punch-through index";
             return p;
         }
 
@@ -613,6 +622,10 @@ namespace OmwWgpu
             }
         }();
         p.generateMips = mippable8 && wantsMips && !imageHasMips;
+        // GL drops the source's 4th channel for an RGB internal format (DDS X8R8G8B8 / X1R5G5B5 /
+        // X4R4G4B4 all load with internal GL_RGB): alpha must read 1, not the X bits.
+        const bool rgbInternal
+            = internalFormat == Gl::RGB || internalFormat == Gl::RGB8 || internalFormat == Gl::SRGB8;
 
         if (dataType == Gl::UNSIGNED_BYTE)
         {
@@ -621,9 +634,15 @@ namespace OmwWgpu
             {
                 case Gl::RGBA:
                     p.format = rgba;
-                    p.conversion = Conversion::None;
+                    p.conversion = rgbInternal ? Conversion::RgbxToRgba : Conversion::None;
                     return p;
                 case Gl::BGRA:
+                    if (rgbInternal)
+                    {
+                        p.format = rgba;
+                        p.conversion = Conversion::BgrxToRgba;
+                        return p;
+                    }
                     // A sampled bgra8unorm texture reads as RGBA in the shader: no CPU swizzle.
                     p.format = srgbInternal ? TexFormat::BGRA8UnormSrgb : TexFormat::BGRA8Unorm;
                     p.conversion = Conversion::None;
@@ -658,6 +677,34 @@ namespace OmwWgpu
                     return p;
                 default:
                     break;
+            }
+        }
+        else if (dataType == Gl::UNSIGNED_SHORT_5_6_5 || dataType == Gl::UNSIGNED_SHORT_1_5_5_5_REV
+            || dataType == Gl::UNSIGNED_SHORT_4_4_4_4_REV || dataType == Gl::UNSIGNED_SHORT_5_5_5_1
+            || dataType == Gl::UNSIGNED_SHORT_4_4_4_4)
+        {
+            // 16-bit DDS texels, expanded to RGBA8 (WebGPU has no 16-bit packed colour format).
+            // The _REV types: OSG's DDS reader loads A1R5G5B5/A4R4G4B4 as BGRA + _REV, and
+            // imagemanager.cpp (web) relabels them RGBA without touching the bytes, so both
+            // labels carry the DDS layout (A/X in the top bits, B in the bottom ones).
+            Conversion c = Conversion::Unsupported;
+            const bool rgbaLike = pixelFormat == Gl::RGBA || pixelFormat == Gl::BGRA;
+            if (dataType == Gl::UNSIGNED_SHORT_5_6_5 && pixelFormat == Gl::RGB)
+                c = Conversion::Rgb565ToRgba;
+            else if (dataType == Gl::UNSIGNED_SHORT_1_5_5_5_REV && rgbaLike)
+                c = rgbInternal ? Conversion::Xrgb1555ToRgba : Conversion::Argb1555ToRgba;
+            else if (dataType == Gl::UNSIGNED_SHORT_4_4_4_4_REV && rgbaLike)
+                c = rgbInternal ? Conversion::Xrgb4444ToRgba : Conversion::Argb4444ToRgba;
+            else if (dataType == Gl::UNSIGNED_SHORT_5_5_5_1 && pixelFormat == Gl::RGBA)
+                c = Conversion::Rgba5551ToRgba;
+            else if (dataType == Gl::UNSIGNED_SHORT_4_4_4_4 && pixelFormat == Gl::RGBA)
+                c = Conversion::Rgba4444ToRgba;
+            if (c != Conversion::Unsupported)
+            {
+                p.format = srgbInternal ? TexFormat::RGBA8UnormSrgb : TexFormat::RGBA8Unorm;
+                p.conversion = c;
+                p.generateMips = wantsMips && !imageHasMips;
+                return p;
             }
         }
         else if (dataType == Gl::FLOAT)
@@ -773,6 +820,29 @@ namespace OmwWgpu
     std::size_t levelByteSize(TexFormat f, std::uint32_t width, std::uint32_t height)
     {
         return static_cast<std::size_t>(bytesPerRow(f, width)) * rowsPerImage(f, height);
+    }
+
+    std::size_t bc1PunchThroughPixels(const std::uint8_t* data, std::size_t size, std::uint32_t w, std::uint32_t h)
+    {
+        if (!data)
+            return 0;
+        const std::uint32_t bw = (w + 3) / 4, bh = (h + 3) / 4;
+        const std::size_t blocks = std::min<std::size_t>(static_cast<std::size_t>(bw) * bh, size / 8);
+        std::size_t n = 0;
+        for (std::size_t b = 0; b < blocks; ++b)
+        {
+            const std::uint8_t* blk = data + b * 8;
+            const std::uint32_t c0 = blk[0] | (blk[1] << 8), c1 = blk[2] | (blk[3] << 8);
+            if (c0 > c1)
+                continue; // 4-colour block: no punch-through index
+            const std::uint32_t idx = static_cast<std::uint32_t>(blk[4]) | (static_cast<std::uint32_t>(blk[5]) << 8)
+                | (static_cast<std::uint32_t>(blk[6]) << 16) | (static_cast<std::uint32_t>(blk[7]) << 24);
+            const std::uint32_t bx = static_cast<std::uint32_t>(b % bw), by = static_cast<std::uint32_t>(b / bw);
+            for (std::uint32_t i = 0; i < 16; ++i)
+                if (((idx >> (2 * i)) & 3) == 3 && bx * 4 + i % 4 < w && by * 4 + i / 4 < h)
+                    ++n;
+        }
+        return n;
     }
 
     namespace
@@ -941,6 +1011,65 @@ namespace OmwWgpu
                     dst[i * 4 + 1] = src[i * 3 + 1];
                     dst[i * 4 + 2] = src[i * 3 + (swap ? 0 : 2)];
                     dst[i * 4 + 3] = 255;
+                }
+                return true;
+            }
+            case Conversion::RgbxToRgba:
+            case Conversion::BgrxToRgba:
+            {
+                if (!need(4))
+                    return false;
+                const bool swap = c == Conversion::BgrxToRgba;
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    dst[i * 4 + 0] = src[i * 4 + (swap ? 2 : 0)];
+                    dst[i * 4 + 1] = src[i * 4 + 1];
+                    dst[i * 4 + 2] = src[i * 4 + (swap ? 0 : 2)];
+                    dst[i * 4 + 3] = 255;
+                }
+                return true;
+            }
+            case Conversion::Rgb565ToRgba:
+            case Conversion::Argb1555ToRgba:
+            case Conversion::Xrgb1555ToRgba:
+            case Conversion::Argb4444ToRgba:
+            case Conversion::Xrgb4444ToRgba:
+            case Conversion::Rgba5551ToRgba:
+            case Conversion::Rgba4444ToRgba:
+            {
+                if (!need(2))
+                    return false;
+                // Expands an n-bit field to 8 bits by bit replication (0 -> 0, max -> 255).
+                auto x5 = [](std::uint32_t v) { return static_cast<std::uint8_t>((v << 3) | (v >> 2)); };
+                auto x6 = [](std::uint32_t v) { return static_cast<std::uint8_t>((v << 2) | (v >> 4)); };
+                auto x4 = [](std::uint32_t v) { return static_cast<std::uint8_t>(v * 17); };
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    const std::uint32_t v = le16(src + i * 2);
+                    std::uint8_t* o = dst + i * 4;
+                    switch (c)
+                    {
+                        case Conversion::Rgb565ToRgba:
+                            o[0] = x5((v >> 11) & 31), o[1] = x6((v >> 5) & 63), o[2] = x5(v & 31), o[3] = 255;
+                            break;
+                        case Conversion::Argb1555ToRgba:
+                        case Conversion::Xrgb1555ToRgba:
+                            o[0] = x5((v >> 10) & 31), o[1] = x5((v >> 5) & 31), o[2] = x5(v & 31);
+                            o[3] = c == Conversion::Xrgb1555ToRgba || (v & 0x8000) ? 255 : 0;
+                            break;
+                        case Conversion::Argb4444ToRgba:
+                        case Conversion::Xrgb4444ToRgba:
+                            o[0] = x4((v >> 8) & 15), o[1] = x4((v >> 4) & 15), o[2] = x4(v & 15);
+                            o[3] = c == Conversion::Xrgb4444ToRgba ? 255 : x4(v >> 12);
+                            break;
+                        case Conversion::Rgba5551ToRgba:
+                            o[0] = x5((v >> 11) & 31), o[1] = x5((v >> 6) & 31), o[2] = x5((v >> 1) & 31);
+                            o[3] = (v & 1) ? 255 : 0;
+                            break;
+                        default: // Rgba4444ToRgba
+                            o[0] = x4(v >> 12), o[1] = x4((v >> 8) & 15), o[2] = x4((v >> 4) & 15), o[3] = x4(v & 15);
+                            break;
+                    }
                 }
                 return true;
             }
@@ -1547,13 +1676,32 @@ namespace OmwWgpu
         return fnv1a64(b.data(), b.size());
     }
 
+    std::uint64_t PipelineStats::endFrame()
+    {
+        const std::uint64_t n = warm ? createdThisFrame : 0;
+        if (n)
+        {
+            ++framesWithCreationAfterWarmup;
+            lastCreationFrame = frame;
+            lastCreationFrameCount = n;
+            worstFrameCount = std::max(worstFrameCount, n);
+        }
+        createdThisFrame = 0;
+        return n;
+    }
+
     std::string PipelineStats::takeLogLine()
     {
         if (!warm || createdAfterWarmup == lastLoggedAfterWarmup)
             return std::string();
         lastLoggedAfterWarmup = createdAfterWarmup;
-        return "[gpu] pipelines created after warm-up: " + std::to_string(createdAfterWarmup) + " (total "
-            + std::to_string(created) + ")";
+        std::string line = "[gpu] pipelines created after warm-up: " + std::to_string(createdAfterWarmup) + " (total "
+            + std::to_string(created);
+        if (framesWithCreationAfterWarmup)
+            line += "; in " + std::to_string(framesWithCreationAfterWarmup) + " frames, last frame "
+                + std::to_string(lastCreationFrame) + ": " + std::to_string(lastCreationFrameCount) + ", worst "
+                + std::to_string(worstFrameCount);
+        return line + ")";
     }
 
     // ---- particles ----------------------------------------------------------------------------
