@@ -24,8 +24,8 @@ The rules this work keeps:
 
 | ticket | | status | where |
 |---|---|---|---|
-| OT3-245 | WG3 build | **done, unbaked** | `OMW_WEBGPU=1`: link-openmw.sh, Dockerfile `ARG OMW_WEBGPU=0` (local bake command below) |
-| OT3-246 | WG4 device bring-up | **done, unbaked** | `wasm-build/webgpu/omw_webgpu.cpp` (syntax-checked against webgpu-headers only) |
+| OT3-245 | WG3 build | **done, baked 2026-11-23** (`morrowind:webgpu` at 8530ee0d: compiles and links with emdawnwebgpu v20260423.175430 on emsdk 6.0.1, MEMORY64 + pthreads + wasm exceptions) | `OMW_WEBGPU=1`: link-openmw.sh, Dockerfile `ARG OMW_WEBGPU=0` (local bake command below) |
+| OT3-246 | WG4 device bring-up | **compiled and linked 2026-11-23, boot not yet run** | `wasm-build/webgpu/omw_webgpu.cpp` (syntax-checked against webgpu-headers only) |
 | OT3-247 | WG5 shaders | **pipeline done, not yet run** | `wasm-build/webgpu/wgsl-bake.mjs`, `fetch-shader-tools.sh`, `?shaderlog=1` capture (below) |
 | OT3-248 | WG6 core scene | **recording path written, unbaked; needs WG5 `.reflect` sidecars** | `wasm-build/webgpu/{scene_logic,wgpu_scene}.{hpp,cpp}`, `webgpu/osg/osg_wgpu_bridge.cpp`; host test `webgpu/test/scene_logic_test.cpp` |
 | OT3-249 | WG7 sky/weather | **written on the WG6 path, unbaked** | particles in `webgpu/osg/osg_wgpu_bridge.cpp` (`recordParticles`), quads in `scene_logic` (host-tested) |
@@ -46,8 +46,9 @@ starts WebGPU. Why: the page can only learn whether an engine has WebGPU after i
 (`Module._omw_webgpu_start` exists), and `onRuntimeInitialized` is the one hook that runs after
 that and before `main()` creates the GL context, so no stamp, marker file or second download path
 is needed; harness and deploy copy one set of files as today. Cost: the emdawnwebgpu JS glue and
-the WebGPU code ride in that engine's download. **Size delta: not measured** (first bake: compare
-`openmw.wasm`/`openmw.js` with and without the flag, raw and `.br`, and record here). The playtest
+the WebGPU code ride in that engine's download. **Size delta (2026-11-23, 8530ee0d vs the default 871d1e5d engine):** `openmw.wasm` 34,235,420 -> 34,405,748 bytes
+(+170 KB raw, +37 KB brotli: 5,706,366 -> 5,743,660), `openmw.js` 380,961 -> 437,996 (+57 KB raw, +9 KB brotli).
+About +46 KB on the wire for the dual-renderer engine. The playtest
 and prod images are never baked with the flag, so players pay nothing.
 
 ### WG4 bring-up: how the first WebGPU engine runs
