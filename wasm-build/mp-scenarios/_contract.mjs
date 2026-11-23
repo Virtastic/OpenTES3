@@ -14,7 +14,11 @@
 //     hand:  { npc, steps, stage, takes?: [[item, n]], gets?: [[item, n]] }
 //     dress?: async (ctx, c) => ...      -- after the join and after the relog: what a member
 //                                           must wear to be spoken to (the Legion's uniform)
-//     peerless?: true }                  -- no sim peer needed
+//     peerless?: true                    -- no sim peer needed
+//     afterA?, afterRelog?, afterB?: async (ctx, { a, b }) => ...   (OT3-851) extra checks after
+//                                           step 3 (A handed in), step 5 (fresh logins) and step 6
+//                                           (B handed in): a contract whose hand-in moves a story
+//                                           global (Bloodmoon's ColonyState) asserts it there }
 // and run() does, for the two characters A and B standing in `cell`:
 //   1. both talk to the joiner AT ONCE (a conversation is not a lock, OT3-155) and join by the
 //      real choice; if the INFO that answers is the requirements refusal (a ?start= character
@@ -194,6 +198,7 @@ export async function run(ctx, spec) {
   assert.equal(await stageOf(b, t.quest), t.stage, `A's hand-in moved B's journal to ${await stageOf(b, t.quest)} (they are not in a party)`);
   for (const [item] of f.gets ?? []) assert.equal(await countOf(b, item), bGets.get(item), `B received A's reward (${item})`);
   assert.ok(await joined(b, spec.faction), `B is no longer a member of ${spec.faction} after A's hand-in`);
+  if (spec.afterA) await spec.afterA(ctx, { a, b });
 
   // --- 4. the server's record.
   const [sa, sb] = [await storedOf(ctx, spec, MA), await storedOf(ctx, spec, MB)];
@@ -209,12 +214,14 @@ export async function run(ctx, spec) {
   assert.equal(await stageOf(b, t.quest), t.stage, "B came back with A's progress, or lost its own");
   for (const c of [a, b]) assert.ok(await joined(c, spec.faction), `${c.name} came back outside ${spec.faction}`);
   ctx.log('ok: both came back with their own contract');
+  if (spec.afterRelog) await spec.afterRelog(ctx, { a, b });
 
   // --- 6. B's contract was still B's to finish.
   await finishContract(ctx, b, spec, Math.PI, { who: 'b', other: a });
   await ctx.sleep(5_000);
   assert.equal((await storedOf(ctx, spec, MB)).stage, f.stage, "B finished its own contract and the server did not keep it");
   assert.equal(await stageOf(a, t.quest), f.stage, "B's finish changed A's journal");
+  if (spec.afterB) await spec.afterB(ctx, { a, b });
   const errs = a.luaErrors().concat(b.luaErrors());
   assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));
   ctx.log(`PASS: two players joined ${spec.faction} and took ${t.quest} by real dialogue; each finished on their own, and the record and a relog kept each one's own stage`);
