@@ -15,6 +15,7 @@
 // resources), textures and static vertex/index buffers (cached by the OSG object and its version).
 
 #include "wgpu_scene.hpp"
+#include "wg_gui.hpp"
 
 #include <emscripten/emscripten.h>
 
@@ -380,6 +381,8 @@ namespace OmwWgpu
             WGPUTextureView attachView = nullptr; // a 2D view of layer 0, mip 0 for render passes
             TexFormat format = TexFormat::Undefined;
             std::uint32_t width = 0, height = 0;
+            // WG11: what textureUpdate compares to rewrite contents in place (wg_gui.hpp).
+            omw::wg::gui::TextureShape shape;
         };
 
         struct VertexBuf
@@ -869,6 +872,62 @@ namespace OmwWgpu
             if (it != textures.end() && it->second.version == src->version && it->second.width == src->width
                 && it->second.height == src->height)
                 return &it->second;
+
+            omw::wg::gui::TextureShape want;
+            want.dim = static_cast<std::uint32_t>(src->dim);
+            want.width = src->width;
+            want.height = src->height;
+            want.layers = src->dim == TextureDim::Cube ? 6u : std::max(1u, src->depthOrLayers);
+            want.renderTarget = src->renderTarget;
+            want.storage = src->storage;
+            UploadPlan plan{};
+            if (!src->renderTarget)
+            {
+                const bool hasMips = !src->layers.empty() && src->layers[0].levels.size() > 1;
+                const bool bcAvailable = omw::wg::hasFeature(WGPUFeatureName_TextureCompressionBC);
+                // RGB DXT1 (every DXT1 DDS without DDPF_ALPHAPIXELS) goes native unless a texel of
+                // some level selects the punch-through index (opaque black in GL, transparent in
+                // bc1-rgba-unorm).
+                bool bc1Opaque = false;
+                if (bcAvailable && (isRgbDxt1(src->internalFormat) || isRgbDxt1(src->pixelFormat)))
+                {
+                    bc1Opaque = true;
+                    for (const TextureLayerData& L : src->layers)
+                        for (std::size_t level = 0; bc1Opaque && level < L.levels.size(); ++level)
+                            if (bc1PunchThroughPixels(L.levels[level].data, L.levels[level].size,
+                                    mipExtent(src->width, static_cast<std::uint32_t>(level)),
+                                    mipExtent(src->height, static_cast<std::uint32_t>(level))))
+                                bc1Opaque = false;
+                }
+                plan = planUpload(src->internalFormat, src->pixelFormat, src->dataType, src->width, src->height,
+                    hasMips, src->wantsMips && src->sampler.mipmapped, bcAvailable, bc1Opaque);
+                if (plan.conversion != Conversion::Unsupported)
+                {
+                    if (hasMips)
+                        want.mips = std::min<std::uint32_t>(static_cast<std::uint32_t>(src->layers[0].levels.size()),
+                            mipLevelCount(src->width, src->height));
+                    else if (plan.generateMips)
+                        want.mips = mipLevelCount(src->width, src->height);
+                    want.format = static_cast<std::uint32_t>(plan.format);
+                }
+            }
+
+            // WG11 (OT3-253): a dirtied image (the fog of war while exploring, any CPU-updated
+            // texture) keeps its texture, views and bind groups and is rewritten in place: no
+            // texture creation and no bind group flush per frame after warm-up.
+            if (it != textures.end() && plan.conversion != Conversion::Unsupported
+                && omw::wg::gui::textureUpdate(true, it->second.version, it->second.shape, src->version, want)
+                    == omw::wg::gui::TextureUpdate::Rewrite)
+            {
+                for (std::uint32_t layer = 0; layer < src->layers.size(); ++layer)
+                    if (!uploadLayer(it->second, *src, plan, layer, want.mips))
+                    {
+                        logOnce("upload", "[gpu] texture upload failed (size or format mismatch)");
+                        break;
+                    }
+                it->second.version = src->version;
+                return &it->second;
+            }
             if (it != textures.end())
             {
                 releaseTex(it->second);
@@ -893,27 +952,10 @@ namespace OmwWgpu
                 if (e.width != src->width || e.height != src->height)
                     logOnce("rtsize", "[gpu] render target clamped to the device limit");
                 t = createTexture(src->dim, f, e.width, e.height, src->depthOrLayers, 1, usage, "omw-rtt");
+                want.format = static_cast<std::uint32_t>(f);
             }
             else
             {
-                const bool hasMips = !src->layers.empty() && src->layers[0].levels.size() > 1;
-                const bool bcAvailable = omw::wg::hasFeature(WGPUFeatureName_TextureCompressionBC);
-                // RGB DXT1 (every DXT1 DDS without DDPF_ALPHAPIXELS) goes native unless a texel of
-                // some level selects the punch-through index (opaque black in GL, transparent in
-                // bc1-rgba-unorm).
-                bool bc1Opaque = false;
-                if (bcAvailable && (isRgbDxt1(src->internalFormat) || isRgbDxt1(src->pixelFormat)))
-                {
-                    bc1Opaque = true;
-                    for (const TextureLayerData& L : src->layers)
-                        for (std::size_t level = 0; bc1Opaque && level < L.levels.size(); ++level)
-                            if (bc1PunchThroughPixels(L.levels[level].data, L.levels[level].size,
-                                    mipExtent(src->width, static_cast<std::uint32_t>(level)),
-                                    mipExtent(src->height, static_cast<std::uint32_t>(level))))
-                                bc1Opaque = false;
-                }
-                const UploadPlan plan = planUpload(src->internalFormat, src->pixelFormat, src->dataType, src->width,
-                    src->height, hasMips, src->wantsMips && src->sampler.mipmapped, bcAvailable, bc1Opaque);
                 if (plan.conversion == Conversion::Unsupported)
                 {
                     logOnce("fmt:" + plan.reason, "[gpu] texture skipped: " + plan.reason);
@@ -923,22 +965,17 @@ namespace OmwWgpu
                     logOnce("decode:" + plan.reason, "[gpu] BC decoded on the CPU (" + plan.reason + ")");
                 else if (isCompressed(plan.format) && !plan.reason.empty())
                     logOnce("bc:" + plan.reason, "[gpu] " + plan.reason);
-                std::uint32_t mips = 1;
-                if (hasMips)
-                    mips = std::min<std::uint32_t>(static_cast<std::uint32_t>(src->layers[0].levels.size()),
-                        mipLevelCount(src->width, src->height));
-                else if (plan.generateMips)
-                    mips = mipLevelCount(src->width, src->height);
-                t = createTexture(src->dim, plan.format, src->width, src->height, src->depthOrLayers, mips,
+                t = createTexture(src->dim, plan.format, src->width, src->height, src->depthOrLayers, want.mips,
                     WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst, "omw-image");
                 for (std::uint32_t layer = 0; layer < src->layers.size(); ++layer)
-                    if (!uploadLayer(t, *src, plan, layer, mips))
+                    if (!uploadLayer(t, *src, plan, layer, want.mips))
                     {
                         logOnce("upload", "[gpu] texture upload failed (size or format mismatch)");
                         break;
                     }
             }
             t.version = src->version;
+            t.shape = want;
             Tex& slot = textures[src->id];
             slot = t;
             return &slot;
@@ -1550,14 +1587,15 @@ namespace OmwWgpu
         {
             // GL's viewport origin is bottom-left, WebGPU's top-left. In a texture pass clip y
             // is flipped (rows keep GL order), so GL's y is already the texture's row: no flip.
-            const float vx = static_cast<float>(std::max(0, t.viewport[0]));
-            const float vw = std::min(static_cast<float>(t.viewport[2]), static_cast<float>(w) - vx);
-            const float vh = std::min(static_cast<float>(t.viewport[3]), static_cast<float>(h));
-            const float vy = I.passConv.flipY
-                ? static_cast<float>(std::max(0, t.viewport[1]))
-                : std::max(0.f, static_cast<float>(h) - static_cast<float>(t.viewport[1]) - vh);
-            if (vw > 0 && vh > 0)
-                wgpuRenderPassEncoderSetViewport(I.pass, vx, vy, vw, vh, 0.f, 1.f);
+            // WG11: glRectToWebGpu also keeps the rect inside the attachment (WebGPU rejects a
+            // viewport past it), e.g. a global-map overlay cell (globalmap.cpp: one camera per
+            // explored cell, viewport = the cell's rect in the overlay texture).
+            const omw::wg::gui::Rect r = omw::wg::gui::glRectToWebGpu(t.viewport[0], t.viewport[1], t.viewport[2],
+                t.viewport[3], static_cast<int>(w), static_cast<int>(h),
+                t.surface ? omw::wg::Surface::Canvas : omw::wg::Surface::RenderTexture);
+            if (r.w > 0 && r.h > 0)
+                wgpuRenderPassEncoderSetViewport(I.pass, static_cast<float>(r.x), static_cast<float>(r.y),
+                    static_cast<float>(r.w), static_cast<float>(r.h), 0.f, 1.f);
         }
     }
 

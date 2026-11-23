@@ -1,0 +1,7 @@
+omw-wgsl-reflect 1
+# compatibility/gui.vert, hand-written (OT3-253). MyGUI::Vertex: position float32x3, colour unorm8x4, uv float32x2.
+stage vertex
+entry main
+input 0 position osg_Vertex
+input 1 color osg_Color
+input 2 texcoord0 osg_MultiTexCoord0

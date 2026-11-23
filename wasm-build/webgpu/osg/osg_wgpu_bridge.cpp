@@ -22,11 +22,22 @@
 //     camera closes one render pass and opens the next (one pass per camera).
 //
 // Not handled yet (each logged once, by class, as "[gpu] not recorded: <class>"): the post
-// canvas (WG10), MyGUI (WG11), terrain composite maps (CompositeMapRenderer: the textures stay
-// empty, distant terrain draws untextured), and any other drawable that overrides
-// drawImplementation with raw GL. See docs/WEBGPU.md WG6 "remaining".
+// canvas (WG10), terrain composite maps (CompositeMapRenderer: the textures stay empty, distant
+// terrain draws untextured), and any other drawable that overrides drawImplementation with raw
+// GL. See docs/WEBGPU.md WG6 "remaining".
+//
+// MyGUI (WG11, OT3-253) is the one openmw/ hook: the engine is compiled with -DOMW_WEBGPU in the
+// opt-in bake (configure-openmw.sh), which adds MyGUIPlatform::WebGpu::draw() at the end of
+// myguirendermanager.cpp. record() calls it for the GUI drawable instead of its GL draw; it
+// applies each batch's OSG state exactly as the GL path does and hands the batch's vertices to
+// drawBatch() (below). The default engine has neither.
+//
+// OpenMW's own `projectionMatrix` uniform (lib/core/vertex.glsl: the clip-space projection of
+// every scene shader, the local-map top-down camera, the character preview, sky, precipitation
+// occlusion) is remapped per pass like osg_ProjectionMatrix (WG11: the local map RTT).
 
 #include "../wg_device.hpp"
+#include "../wg_gui.hpp"
 #include "../wg_shadows.hpp"
 #include "../wgpu_scene.hpp"
 
@@ -51,6 +62,7 @@
 
 #include <apps/openmw/mwrender/ripples.hpp>
 #include <components/sceneutil/morphgeometry.hpp>
+#include <components/myguiplatform/myguiwebgpu.hpp>
 #include <components/sceneutil/riggeometry.hpp>
 
 #include <cstdio>
@@ -351,6 +363,7 @@ namespace
     public:
         StateInputs(osg::State& state, const PassConvention& conv)
             : mState(state)
+            , mConv(conv)
         {
             // The builtins OSG would feed (State::updateModelViewAndProjectionMatrixUniforms),
             // with the projection remapped to WebGPU clip space for this pass.
@@ -397,6 +410,21 @@ namespace
             const osg::Uniform* u = it->second.uniformVec.back().first;
             if (!u)
                 return false;
+            if (name == "projectionMatrix")
+            {
+                // OpenMW's GL projection (vertex.glsl's clip transform) -> this pass's WebGPU clip
+                // space, as for osg_ProjectionMatrix. Without it an RTT camera that sets its own
+                // (the local map, localmap.cpp) draws upside down with GL depth.
+                const osg::FloatArray* f = u->getFloatArray();
+                if (!f || f->size() < 16)
+                    return false;
+                osg::Matrixd p;
+                for (int i = 0; i < 16; ++i)
+                    p.ptr()[i] = (*f)[i];
+                remap(p, mConv);
+                toFloats(p, mProjectionUniform);
+                return set(out, mProjectionUniform, 16);
+            }
             if (const osg::FloatArray* f = u->getFloatArray())
                 return set(out, f->empty() ? nullptr : &(*f)[0], f->size());
             if (const osg::IntArray* i = u->getIntArray())
@@ -443,7 +471,9 @@ namespace
         }
 
         osg::State& mState;
+        PassConvention mConv;
         float mModelView[16], mProjection[16], mMvp[16], mNormal[9];
+        mutable float mProjectionUniform[16];
         mutable std::vector<float> mScratch;
     };
 
@@ -609,6 +639,7 @@ namespace
         void record(osg::RenderInfo& info, const osg::Drawable* drawable);
         bool recordGeometry(osg::State& state, const osg::Geometry& g, bool dynamic);
         bool recordParticles(osg::State& state, const osgParticle::ParticleSystem& ps);
+        bool recordGuiBatch(osg::RenderInfo& info, const void* vertices, std::size_t count, std::size_t bytes);
     };
 
     Recorder gRecorder;
@@ -824,6 +855,72 @@ namespace
         return Scene::instance().draw(d);
     }
 
+    // WG11 (OT3-253): one MyGUI batch (myguirendermanager.cpp under OMW_WEBGPU). The render
+    // manager has applied the GUI program, its blend state and the batch's texture on unit 0, as
+    // for its GL draw; the interleaved MyGUI::Vertex bytes are split into the scene's streams and
+    // drawn as GL_TRIANGLES through the per-frame vertex ring (no buffer per batch or per frame).
+    // The GUI camera has no attachments, so its pass is the canvas, loaded (clear mask NONE).
+    struct GuiScratch
+    {
+        std::vector<float> position, uv;
+        std::vector<std::uint8_t> colour;
+    };
+    GuiScratch gGuiScratch;
+    const char gGuiGeometryId = 0; // one dynamic-geometry slot for every GUI batch
+
+    bool Recorder::recordGuiBatch(osg::RenderInfo& info, const void* vertices, std::size_t count, std::size_t bytes)
+    {
+        namespace gui = omw::wg::gui;
+        const std::size_t n = gui::batchVertexCount(count, bytes);
+        if (!vertices || n == 0 || !ensureFrameAndPass(info))
+            return false;
+        osg::State& state = *info.getState();
+        DrawSource d;
+        if (!programSources(state, d))
+            return false;
+        GuiScratch& g = gGuiScratch;
+        g.position.resize(n * 3);
+        g.colour.resize(n * 4);
+        g.uv.resize(n * 2);
+        gui::splitVertices(static_cast<const std::uint8_t*>(vertices), n, g.position.data(), g.colour.data(), g.uv.data());
+
+        VertexStream pos;
+        pos.slot = VertexSlot::Position;
+        pos.data = g.position.data();
+        pos.count = n;
+        pos.glType = Gl::FLOAT;
+        pos.components = 3;
+        VertexStream col;
+        col.slot = VertexSlot::Color;
+        col.data = g.colour.data();
+        col.count = n;
+        col.glType = Gl::UNSIGNED_BYTE;
+        col.components = 4;
+        col.normalized = true;
+        VertexStream uv;
+        uv.slot = VertexSlot::TexCoord;
+        uv.index = 0;
+        uv.data = g.uv.data();
+        uv.count = n;
+        uv.glType = Gl::FLOAT;
+        uv.components = 2;
+        d.streams = { pos, col, uv };
+        d.geometryId = &gGuiGeometryId;
+        d.geometryVersion = 0;
+        d.dynamic = true;
+        PrimitiveSource p;
+        p.id = &gGuiGeometryId;
+        p.glMode = Gl::TRIANGLES;
+        p.first = 0;
+        p.count = static_cast<std::uint32_t>(n);
+        d.primitives.push_back(p);
+        d.gl = glStateOf(state);
+        StateInputs inputs(state, conv);
+        d.inputs = &inputs;
+        logOnce("mygui", "[gpu] MyGUI batches recorded through the scene");
+        return Scene::instance().draw(d);
+    }
+
     // WG8 (OT3-250): RipplesSurface::drawImplementation's two passes (blot the spawners into
     // texture 1 from texture 0, then simulate into texture 0 from texture 1) as compute
     // dispatches of core/ripples_{blobber,simulate}.comp (wgsl/templates, hand-written; WebGL2
@@ -956,9 +1053,11 @@ namespace
             recordParticles(state, *ps);
             return;
         }
+        // WG11: the GUI drawable's batches, state applied per batch as on GL (myguiwebgpu.hpp).
+        if (nameHas(drawable, "MyGUIPlatform") && MyGUIPlatform::WebGpu::draw(info, drawable))
+            return;
         // Raw-GL drawables this path cannot reproduce yet (see the file comment).
-        if (nameHas(drawable, "PingPongCanvas") || nameHas(drawable, "CompositeMapRenderer")
-            || nameHas(drawable, "MyGUI"))
+        if (nameHas(drawable, "PingPongCanvas") || nameHas(drawable, "CompositeMapRenderer"))
         {
             logOnce(typeid(*drawable).name(), std::string("[gpu] not recorded: ") + typeid(*drawable).name());
             return;
@@ -1048,5 +1147,14 @@ namespace omw::wg
             gTextures.erase(static_cast<const osg::Texture*>(object));
         };
         std::printf("[gpu] scene bridge installed\n");
+    }
+}
+
+// WG11 (OT3-253): the bridge half of the MyGUI hook (components/myguiplatform/myguiwebgpu.hpp).
+namespace MyGUIPlatform::WebGpu
+{
+    void drawBatch(osg::RenderInfo& renderInfo, const void* vertices, std::size_t vertexCount, std::size_t arrayBytes)
+    {
+        gRecorder.recordGuiBatch(renderInfo, vertices, vertexCount, arrayBytes);
     }
 }

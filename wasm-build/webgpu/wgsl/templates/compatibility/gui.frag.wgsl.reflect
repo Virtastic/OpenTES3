@@ -1,0 +1,6 @@
+omw-wgsl-reflect 1
+# compatibility/gui.frag, hand-written (OT3-253). Unit 0 = diffuseMap (the MyGUI batch texture).
+stage fragment
+entry main
+texture 0 0 0 2d float diffuseMap
+sampler 0 1 0 filtering diffuseMapSampler

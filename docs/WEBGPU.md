@@ -32,7 +32,7 @@ The rules this work keeps:
 | OT3-250 | WG8 water | **written on the WG6 path, unbaked** | RTT passes + clip mode in `webgpu/wgpu_scene.cpp`, ripples in `webgpu/osg/osg_wgpu_bridge.cpp`, hand WGSL `webgpu/wgsl/templates/core/ripples_*.comp.wgsl` |
 | OT3-251 | WG9 shadows | **helpers written, unbaked; call sites wait for WG6** | `wasm-build/webgpu/wg_shadows.{hpp,cpp}`, host test `webgpu/test/wg_shadows_test.cpp` |
 | OT3-252 | WG10 post-processing | **targets/plan/MSAA written, unbaked; omwfx needs WG5, recording WG6** | `wasm-build/webgpu/wg_post.{hpp,cpp}`, host test `webgpu/test/wg_post_test.cpp` |
-| OT3-253 | WG11 GUI and maps | **ring/pipeline/fog/rects written, unbaked; render manager + map RTTs need WG6** | `wasm-build/webgpu/wg_gui.{hpp,cpp}`, host test `webgpu/test/wg_gui_test.cpp` |
+| OT3-253 | WG11 GUI and maps | **wired on the WG6 path, unbaked** (MyGUI batches, in-place fog upload, overlay viewports, `projectionMatrix` remap; global-map cpuCopy readback left for WG12) | `wasm-build/webgpu/wg_gui.{hpp,cpp}`, `openmw/components/myguiplatform/myguiwebgpu.hpp` + the `OMW_WEBGPU` tail of `myguirendermanager.cpp`, bridge `recordGuiBatch`, hand WGSL `webgpu/wgsl/templates/compatibility/gui.*.wgsl`; host tests `webgpu/test/{wg_gui,scene_logic}_test.cpp`, `server/test/webgpu-build.test.ts` |
 | OT3-254 | WG12 readback | **F12 + thumbnails wired (glReadPixels interposer + warm grabs), unbaked; globalmap cpuCopy waits for WG6/WG11** | `wasm-build/webgpu/wg_readback.{hpp,cpp}`, `wg_readpixels.cpp`, bridge `isReadbackCallback`; host test `webgpu/test/wg_readback_test.cpp` |
 | OT3-255 | WG13 selection/fallback/device loss | **done** (unit-tested; needs a browser run) | `play/index.html` `/*RENDERER*/`, `/*RENDERER_BOOT*/`; `server/test/renderer-select.test.ts` |
 | OT3-256 | WG14 harness modes | **flags verified on the Arc (probe), no scenario yet** | `wasm-build/gpu-modes.mjs`, mp-harness/smoke, run-harness `HARNESS_RENDERER`, Dockerfile.harness-peer `WEBGPU` |
@@ -389,8 +389,8 @@ frame F: k, worst w)` (acceptance: never).
 **Remaining for WG6** (in order): the WG5 `.reflect` sidecars; compile fixes from the first
 `OMW_WEBGPU=1` bake (nothing here has met emdawnwebgpu's header or OSG under em++); terrain
 composite maps (`CompositeMapRenderer` draws raw GL into its textures: logged `not recorded`,
-distant terrain untextured); the post canvas and MyGUI (WG10/WG11, logged `not recorded`; the
-scene draws straight to the canvas, without post effects); a cleared pass for RTT cameras that
+distant terrain untextured); the post canvas (WG10, logged `not recorded`; the scene draws
+straight to the canvas, without post effects; MyGUI is recorded since WG11, below); a cleared pass for RTT cameras that
 record nothing in a frame; `osg::Observer` covers deletion, but an address reused within one frame
 is not; then the acceptance walk (Seyda Neen, Balmora night, one interior, side by side with
 WebGL2; MP movement scenario with `HARNESS_RENDERER=webgpu`).
@@ -560,11 +560,53 @@ MSAA + post together, HUD toggle without reload.
    (`wg_conventions.hpp`), so the cell lands on the same texels as on GL. Its `cpuCopy` (an
    osg::Image attached to the overlay camera) is a readback and must use WG12's async path.
 
-**Left (needs WG6):** the render manager's `doRender` calling the ring/pipeline on the WebGPU
-path, each batch's texture as a bind group (WG6's texture map), the local-map top-down RTT and the
-overlay camera as WebGPU targets, input on the WebGPU canvas (WG4 limit), then on a bake: menus,
-chargen, inventory, dialogue, journal, spellmaking and both maps match WebGL2, and no late ring
-creation in the log.
+**Wired on the WG6 path (2026-11-23, unbaked and never run).**
+
+- **One `openmw/` hook, compiled only with `-DOMW_WEBGPU`.** `configure-openmw.sh` adds the define
+  to `CMAKE_CXX_FLAGS` only when `OMW_WEBGPU=1` (the Dockerfile's ARG reaches it); unset, the
+  flags string is exactly what it was (`server/test/webgpu-build.test.ts` expands it). The hook is
+  one `#ifdef OMW_WEBGPU` block at the **end** of `myguirendermanager.cpp`, so nothing above it
+  moves: MyGUI's log/exception macros embed `__LINE__`, and the default file preprocesses
+  byte-identical to before (checked with `em++ -E` against HEAD). `Drawable::drawImplementation`,
+  the WebGL2 draw, is untouched. Cost: the opt-in bake compiles components/openmw-lib with a
+  different flag set (no ccache reuse with the default bake).
+- **MyGUI**: the bridge calls `MyGUIPlatform::WebGpu::draw()` (the hook, which reaches the private
+  batch vectors by explicit instantiation, as the bridge does for RigGeometry) for the GUI drawable
+  instead of its GL draw. It applies the same OSG state batch for batch (GUI state set, injected
+  state set, the batch texture or the dummy on unit 0) and hands each batch's `MyGUI::Vertex` bytes
+  to the bridge's `recordGuiBatch`, which splits them (`gui::splitVertices`, bounded by
+  `gui::batchVertexCount`) into position/colour/texcoord0 streams and records one **dynamic** scene
+  draw: the scene's per-frame vertex ring (no buffer per batch or frame), its pipeline cache, the
+  blend state OSG applied, the texture bound by reflection. The GUI camera has no attachments, so
+  its pass is the canvas, loaded (clear mask NONE). The `wg_gui.cpp` standalone ring/pipeline
+  (`GuiRing`, `createGuiPipeline`, `drawBatch`) is superseded by the scene path and unused.
+- **gui.vert/gui.frag WGSL**: the WG5 module of the captured source wins (`<hash>.vert.wgsl`);
+  until the corpus has it, the hand templates `wgsl/templates/compatibility/gui.{vert,frag}.wgsl`
+  (+ `.reflect`) are the fallback (validated with naga 30.0.1; the sidecars are host-tested
+  against the WGSL). GL clip z maps to `[0, 1]`; the texture matrix is identity (the GLES rewrite).
+- **Fog of war / any CPU-updated image**: `textureFor` rewrites a dirtied image in place
+  (`gui::textureUpdate`: same dim/format/size/layers/mips, not a render target) with
+  `writeTexture` into the existing texture: no texture creation and no bind-group flush per frame
+  while exploring (before, every `dirty()` released the texture and dropped **all** bind groups).
+- **Global map overlay**: each cell camera's viewport goes through `gui::glRectToWebGpu` in
+  `Scene::beginPass` (clamped inside the attachment). The overlay texture is an RTT target of the
+  scene; the quads sample the local-map RTTs.
+- **Local map**: OpenMW's own `projectionMatrix` uniform (vertex.glsl's clip transform, set by the
+  local-map camera, character preview, sky, precipitation occlusion) is remapped per pass like
+  `osg_ProjectionMatrix`; before, an RTT camera that sets it drew upside down with GL depth.
+
+**Left:** the global map's `cpuCopy` (the image attached to an overlay camera, copied into
+`mOverlayImage` two frames later by `copyResult`, used for saving the explored overlay): on WebGPU
+the image stays empty, so `copySubImage` copies nothing (no crash, `gluScaleImage` on 0x0) and a
+saved game keeps the overlay from before this session's exploration. It needs WG12's async
+readback plus a `copyResult` that waits for it (WG12 engine call sites). The 1x1 dummy texture of a
+texture-less batch is an image-less GL_RGB texture, which the scene allocates as a zeroed rgba8
+target: it samples (0,0,0,0) where WebGL2's zeroed RGB texture samples (0,0,0,1), so such a batch
+is transparent instead of black; rare ("would be extremely rare", the render manager says). Input on the WebGPU canvas (WG4 limit). Then on the first
+`OMW_WEBGPU=1` bake: the five files above compile in the bake (they were only syntax-checked);
+`[gpu] MyGUI batches recorded through the scene` appears; menus, chargen, inventory, dialogue,
+journal, spellmaking and both maps match WebGL2; no `vertex ring grown` and no
+`pipelines created after warm-up` after the menus.
 
 ### WG12 (OT3-254) readback
 

@@ -9,6 +9,11 @@
 // the WG5 module of gui.vert/gui.frag, the per-batch draw, the fog-of-war upload (writeTexture),
 // and the viewport for a global-map overlay RTT cell (GL bottom-left rect -> WebGPU top-left).
 //
+// 2026-11-23: MyGUI is wired through the WG6 scene instead (osg_wgpu_bridge.cpp recordGuiBatch:
+// the scene's vertex ring, pipeline cache and bind groups), so the ring/pipeline/drawBatch below
+// are unused; uploadFog's layout is what the scene's in-place rewrite does (wgpu_scene.cpp
+// textureFor). The paragraph below is the original plan, kept for the record.
+//
 // What is NOT here (needs WG6): the MyGUI render manager calling this instead of its GL path
 // (components/myguiplatform/myguirendermanager.cpp doRender), the texture behind each batch
 // (WG6's osg::Texture -> WGPUTexture map), the local-map top-down RTT and the global-map overlay

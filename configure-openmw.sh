@@ -74,7 +74,10 @@ emcmake cmake -S "$ROOT/openmw" -B "$ROOT/$BUILD_DIR" -G Ninja \
   `# -msimd128: every hand-built dep (build-deps.sh, build-osg.sh) already compiles with it; the` \
   `# engine's own TUs did not, so skinning/NIF/terrain/mechanics got no autovectorisation at all.` \
   `# OT3-13 (OMW_TEST_HOOKS=1): compile the omw_debug_* QA exports in. Release bakes leave it unset.` \
-  -DCMAKE_CXX_FLAGS="$([ "${OMW_TEST_HOOKS:-0}" = 1 ] && echo -DOMW_TEST_HOOKS) -D_LIBCPP_ENABLE_CXX17_REMOVED_FEATURES -DBT_USE_DOUBLE_PRECISION $ARCH_FLAG -fwasm-exceptions -msimd128 -include $OMW_FORCE_INC/mygui_char_traits_fix.h -include $OMW_FORCE_INC/gl_compat.h -Wno-missing-template-arg-list-after-template-kw -Wno-error=missing-template-arg-list-after-template-kw -pthread -I$BOOST/../bullet3/src -I$DW/include -I$BOOST" \
+  `# OT3-253 (OMW_WEBGPU=1, the opt-in WebGPU bake only): -DOMW_WEBGPU compiles the engine's WebGPU` \
+  `# hooks (MyGUI batches -> wasm-build/webgpu/osg/osg_wgpu_bridge.cpp). Unset: the flags string is` \
+  `# exactly what it was, so the default engine is unchanged (server/test/webgpu-build.test.ts).` \
+  -DCMAKE_CXX_FLAGS="$([ "${OMW_TEST_HOOKS:-0}" = 1 ] && echo -DOMW_TEST_HOOKS)$([ "${OMW_WEBGPU:-0}" = 1 ] && echo ' -DOMW_WEBGPU') -D_LIBCPP_ENABLE_CXX17_REMOVED_FEATURES -DBT_USE_DOUBLE_PRECISION $ARCH_FLAG -fwasm-exceptions -msimd128 -include $OMW_FORCE_INC/mygui_char_traits_fix.h -include $OMW_FORCE_INC/gl_compat.h -Wno-missing-template-arg-list-after-template-kw -Wno-error=missing-template-arg-list-after-template-kw -pthread -I$BOOST/../bullet3/src -I$DW/include -I$BOOST" \
   -DCMAKE_C_FLAGS="-pthread -msimd128 $ARCH_FLAG" \
   -DBoost_INCLUDE_DIR="$BOOST" -DBoost_NO_BOOST_CMAKE=OFF \
   -DBoost_USE_STATIC_RUNTIME=ON -DBoost_USE_STATIC_LIBS=ON \

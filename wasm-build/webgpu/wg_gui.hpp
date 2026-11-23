@@ -18,11 +18,20 @@
 //    only the viewport.
 // 4. The fog-of-war upload layout: writeTexture has no 256-byte row rule (only buffer<->texture
 //    copies do), so the 32x32 RGBA fog image (localmap.cpp, sFogOfWarResolution) uploads tightly.
+// 5. (2026-11-23) MyGUI batches on the WG6 scene path: the render manager hands each batch's
+//    interleaved MyGUI::Vertex bytes to osg_wgpu_bridge.cpp (MyGUIPlatform::WebGpu, built only
+//    with OMW_WEBGPU), which splits them into the tight arrays the scene's VertexStream takes
+//    (splitVertices) and draws them as one dynamic draw through the scene's per-frame vertex ring,
+//    pipeline cache and bind groups, with the state OSG applied (program, blend, texture unit 0).
+// 6. Texture content updates in place (textureUpdate): an image-backed texture whose image was
+//    dirtied (the fog of war, every frame while exploring) keeps its GPU texture, views and bind
+//    groups and is rewritten with writeTexture; only a change of shape recreates it.
 
 #pragma once
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 #include "wg_conventions.hpp"
 
@@ -155,5 +164,66 @@ namespace omw::wg::gui
     inline UploadLayout writeTextureLayout(std::uint32_t width, std::uint32_t height, std::uint32_t bytesPerTexel)
     {
         return UploadLayout{ width * bytesPerTexel, height, std::uint64_t(width) * height * bytesPerTexel };
+    }
+
+    // ---- MyGUI batch -> scene vertex streams ---------------------------------------------------
+
+    // The vertices of a batch that its array really holds: MyGUI sets the count, the array is the
+    // OSGVertexBuffer's bytes (it may have been resized since the batch was queued).
+    inline std::size_t batchVertexCount(std::size_t batchVertices, std::size_t arrayBytes)
+    {
+        const std::size_t held = arrayBytes / kVertexStride;
+        return batchVertices < held ? batchVertices : held;
+    }
+
+    // Interleaved MyGUI::Vertex -> three tight arrays: position (3 floats), colour (4 bytes, R G B A
+    // in memory, as GL reads the ABGR word with GL_UNSIGNED_BYTE x4 normalized), uv (2 floats).
+    inline void splitVertices(
+        const std::uint8_t* src, std::size_t count, float* position, std::uint8_t* colour, float* uv)
+    {
+        for (std::size_t i = 0; i < count; ++i, src += kVertexStride)
+        {
+            std::memcpy(position + i * 3, src + kPositionOffset, 12);
+            std::memcpy(colour + i * 4, src + kColourOffset, 4);
+            std::memcpy(uv + i * 2, src + kUvOffset, 8);
+        }
+    }
+
+    // ---- texture content updates ---------------------------------------------------------------
+
+    struct TextureShape
+    {
+        std::uint32_t dim = 0, format = 0; // the scene's TextureDim / TexFormat, as integers
+        std::uint32_t width = 0, height = 0, layers = 1, mips = 1;
+        bool renderTarget = false;
+        bool storage = false;
+    };
+
+    enum class TextureUpdate
+    {
+        Keep,     // same version: bind what is there
+        Rewrite,  // new contents, same shape: writeTexture into the existing texture
+        Recreate, // new shape (or a render target / storage change): release and create
+    };
+
+    inline bool sameShape(const TextureShape& a, const TextureShape& b)
+    {
+        return a.dim == b.dim && a.format == b.format && a.width == b.width && a.height == b.height
+            && a.layers == b.layers && a.mips == b.mips && a.renderTarget == b.renderTarget && a.storage == b.storage;
+    }
+
+    // `have` is what the scene holds for the OSG texture (if anything), `want` what the source asks
+    // for now. A render target is never rewritten (it has no image; its version changes only with
+    // its size or usage).
+    inline TextureUpdate textureUpdate(bool exists, std::uint32_t haveVersion, const TextureShape& have,
+        std::uint32_t wantVersion, const TextureShape& want)
+    {
+        if (!exists)
+            return TextureUpdate::Recreate;
+        if (haveVersion == wantVersion && have.width == want.width && have.height == want.height)
+            return TextureUpdate::Keep;
+        if (have.renderTarget || want.renderTarget)
+            return TextureUpdate::Recreate;
+        return sameShape(have, want) ? TextureUpdate::Rewrite : TextureUpdate::Recreate;
     }
 }

@@ -607,3 +607,94 @@ namespace MyGUIPlatform
     }
 
 }
+
+#ifdef OMW_WEBGPU
+// OT3-253 (WG11): MyGUI on the opt-in WebGPU renderer (myguiwebgpu.hpp). Compiled only with
+// -DOMW_WEBGPU (configure-openmw.sh, OMW_WEBGPU=1). This block is the last thing in the file on
+// purpose: nothing above it moves, so an engine built without the define compiles to the same
+// bytes (MyGUI's log and exception macros embed __LINE__), and Drawable::drawImplementation, the
+// WebGL2 draw, is not touched at all.
+#include "myguiwebgpu.hpp"
+
+namespace MyGUIPlatform
+{
+    namespace
+    {
+        // Drawable's private batch state, without adding an accessor above: an explicit template
+        // instantiation may name a private member (access is not checked there), and the friend
+        // defined in it hands the member pointer out (the same pattern as osg_wgpu_bridge.cpp).
+        template <typename Tag, auto M>
+        struct ExposeAuto
+        {
+            friend auto get(Tag) { return M; }
+        };
+        struct BatchesTag
+        {
+            friend auto get(BatchesTag);
+        };
+        struct ReadFromTag
+        {
+            friend auto get(ReadFromTag);
+        };
+        struct StateSetTag
+        {
+            friend auto get(StateSetTag);
+        };
+        struct DummyTextureTag
+        {
+            friend auto get(DummyTextureTag);
+        };
+        template struct ExposeAuto<BatchesTag, &Drawable::mBatchVector>;
+        template struct ExposeAuto<ReadFromTag, &Drawable::mReadFrom>;
+        template struct ExposeAuto<StateSetTag, &Drawable::mStateSet>;
+        template struct ExposeAuto<DummyTextureTag, &Drawable::mDummyTexture>;
+    }
+
+    // The WebGPU counterpart of Drawable::drawImplementation: the same state, batch for batch
+    // (the GUI state set, each batch's injected state set, its texture or the dummy on unit 0),
+    // and each batch's vertices to the WebGPU scene instead of a GL buffer object and a GL draw.
+    bool WebGpu::draw(osg::RenderInfo& renderInfo, const osg::Drawable* drawable)
+    {
+        const auto* constDrawable = dynamic_cast<const Drawable*>(drawable);
+        if (!constDrawable)
+            return false;
+        // Not a const object: drawImplementation is const and advances the mutable mReadFrom.
+        auto* d = const_cast<Drawable*>(constDrawable);
+        auto& batches = d->*get(BatchesTag{});
+        int& readFrom = d->*get(ReadFromTag{});
+        const osg::ref_ptr<osg::StateSet>& stateSet = d->*get(StateSetTag{});
+        const osg::ref_ptr<osg::Texture2D>& dummyTexture = d->*get(DummyTextureTag{});
+        constexpr int numBuffers = static_cast<int>(sizeof(batches) / sizeof(batches[0]));
+
+        osg::State* state = renderInfo.getState();
+        state->pushStateSet(stateSet);
+        state->apply();
+
+        readFrom = (readFrom + 1) % numBuffers;
+        for (const Drawable::Batch& batch : batches[readFrom])
+        {
+            if (batch.mStateSet)
+            {
+                state->pushStateSet(batch.mStateSet);
+                state->apply();
+            }
+            if (batch.mTexture)
+                state->applyTextureAttribute(0, batch.mTexture);
+            else
+                state->applyTextureAttribute(0, dummyTexture);
+
+            if (batch.mArray)
+                WebGpu::drawBatch(renderInfo, batch.mArray->getDataPointer(), batch.mVertexCount,
+                    batch.mArray->getTotalDataSize());
+
+            if (batch.mStateSet)
+            {
+                state->popStateSet();
+                state->apply();
+            }
+        }
+        state->popStateSet();
+        return true;
+    }
+}
+#endif

@@ -748,6 +748,56 @@ int main()
             CHECK_EQ(r.uniforms[i].offset, off[i]);
     });
 
+    run("GUI modules (WG11): .reflect sidecars parse and match the hand WGSL and the MyGUI layout", [] {
+        std::string here = __FILE__;
+        here = here.substr(0, here.find_last_of('/'));
+        auto read = [&](const std::string& rel) {
+            std::ifstream f(here + "/../wgsl/templates/" + rel);
+            std::stringstream ss;
+            ss << f.rdbuf();
+            return ss.str();
+        };
+        // The scene finds them as the fallback of compatibility/gui.{vert,frag} (shadermanager.cpp
+        // names the shaders "<n> compatibility/gui.vert").
+        CHECK_EQ(wgslModuleCandidates(templateNameFromShaderName("3 compatibility/gui.vert"), "", false).back(),
+            std::string("templates/compatibility/gui.vert.wgsl"));
+        const std::string vs = read("compatibility/gui.vert.wgsl");
+        const std::string fs = read("compatibility/gui.frag.wgsl");
+        Reflection v, f;
+        std::string err;
+        CHECK(!vs.empty() && !fs.empty());
+        CHECK(parseReflection(read("compatibility/gui.vert.wgsl.reflect"), v, err));
+        CHECK(parseReflection(read("compatibility/gui.frag.wgsl.reflect"), f, err));
+        CHECK_EQ(v.stage, std::string("vertex"));
+        CHECK_EQ(f.stage, std::string("fragment"));
+        CHECK(vs.find("@vertex\nfn " + v.entry + "(") != std::string::npos);
+        CHECK(fs.find("@fragment\nfn " + f.entry + "(") != std::string::npos);
+        // Position, colour, texcoord0: the three streams recordGuiBatch feeds, each at the
+        // location the WGSL declares.
+        CHECK_EQ(v.inputs.size(), 3u);
+        const VertexSlot slots[3] = { VertexSlot::Position, VertexSlot::Color, VertexSlot::TexCoord };
+        for (std::size_t i = 0; i < v.inputs.size() && i < 3; ++i)
+        {
+            CHECK(v.inputs[i].slot == slots[i]);
+            CHECK(vs.find("@location(" + std::to_string(v.inputs[i].location) + ") " + v.inputs[i].name + ":")
+                != std::string::npos);
+        }
+        CHECK(v.inputs.size() == 3 && v.inputs[2].index == 0);
+        // No uniform block: the GUI needs no matrices (gui.vert uses gl_Vertex as clip space).
+        CHECK(v.blocks.empty() && f.blocks.empty());
+        // diffuseMap on unit 0 (myguirendermanager.cpp: diffuseMap = 0), with a filtering sampler.
+        CHECK(f.textures.size() == 1 && f.textures[0].unit == 0 && f.textures[0].name == "diffuseMap");
+        CHECK(f.samplers.size() == 1 && f.samplers[0].unit == 0 && !f.samplers[0].comparison);
+        for (const auto& t : f.textures)
+            CHECK(fs.find("@group(" + std::to_string(t.group) + ") @binding(" + std::to_string(t.binding) + ") var "
+                      + t.name + ": texture_2d<f32>")
+                != std::string::npos);
+        for (const auto& s : f.samplers)
+            CHECK(fs.find("@group(" + std::to_string(s.group) + ") @binding(" + std::to_string(s.binding) + ") var "
+                      + s.name + ": sampler")
+                != std::string::npos);
+    });
+
     run("ring allocator: aligned, fails instead of growing mid-frame, grows next frame", [] {
         RingAllocator r(1024, 256);
         r.beginFrame();

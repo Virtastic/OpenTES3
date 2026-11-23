@@ -64,3 +64,53 @@ test('engine and page require and offer the same adapter features', opts, () => 
   assert.match(html, /M\._omw_webgpu_start\(\)/);
   assert.match(cpp, /EMSCRIPTEN_KEEPALIVE int omw_webgpu_start\(\)/);
 });
+
+// OT3-253 (WG11): the opt-in bake compiles the engine with -DOMW_WEBGPU (the MyGUI hook at the end
+// of myguirendermanager.cpp); every other configure produces exactly the flags it did before.
+const CONFIGURE = join(ROOT, 'configure-openmw.sh');
+test('configure-openmw.sh: -DOMW_WEBGPU only when OMW_WEBGPU=1, the default CMAKE_CXX_FLAGS unchanged', existsSync(CONFIGURE) ? opts : { skip: 'configure-openmw.sh is absent' }, () => {
+  const s = read('configure-openmw.sh');
+  const m = /-DCMAKE_CXX_FLAGS="(\$\(\[ "\$\{OMW_TEST_HOOKS:-0\}" = 1 \] && echo -DOMW_TEST_HOOKS\)[^\n]*?) -D_LIBCPP_ENABLE_CXX17_REMOVED_FEATURES /.exec(s);
+  assert.ok(m, 'the CMAKE_CXX_FLAGS prefix is where this test expects it');
+  const prefix = m![1]!;
+  const expand = (env: Record<string, string>) => {
+    const r = spawnSync('bash', ['-c', `set -euo pipefail; printf '[%s]' "${prefix}"`], { encoding: 'utf8', env: { PATH: process.env.PATH ?? '/usr/bin:/bin', ...env } });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout;
+  };
+  // Before OT3-253 the prefix was the OMW_TEST_HOOKS substitution alone: these are its outputs.
+  assert.equal(expand({}), '[]');
+  assert.equal(expand({ OMW_WEBGPU: '0' }), '[]');
+  assert.equal(expand({ OMW_TEST_HOOKS: '1' }), '[-DOMW_TEST_HOOKS]');
+  assert.equal(expand({ OMW_WEBGPU: '1' }), '[ -DOMW_WEBGPU]');
+  assert.equal(expand({ OMW_WEBGPU: '1', OMW_TEST_HOOKS: '1' }), '[-DOMW_TEST_HOOKS -DOMW_WEBGPU]');
+  // The Dockerfile's ARG reaches configure-openmw.sh (it is declared before the RUN that calls it).
+  assert.match(read('Dockerfile'), /\nARG OMW_WEBGPU=0\nRUN [\s\S]*?bash configure-openmw\.sh/);
+});
+
+const MYGUI_RM = join(ROOT, 'openmw', 'components', 'myguiplatform', 'myguirendermanager.cpp');
+test('WG11: the MyGUI WebGPU hook is one OMW_WEBGPU block at the end of myguirendermanager.cpp; the GL draw is untouched', existsSync(MYGUI_RM) ? opts : { skip: 'openmw/ is not present' }, () => {
+  const src = readFileSync(MYGUI_RM, 'utf8');
+  // One block, the file's tail: nothing above it moves, so __LINE__ in MyGUI's macros (and so the
+  // default engine's bytes) stays as it was.
+  assert.equal(src.match(/^#if(def)? .*OMW_WEBGPU/gm)?.length, 1, 'one #ifdef OMW_WEBGPU');
+  const at = src.indexOf('\n#ifdef OMW_WEBGPU\n');
+  assert.ok(at > 0);
+  assert.match(src.slice(at), /^\n#ifdef OMW_WEBGPU\n[\s\S]*\n#endif\n$/, 'the block runs to the end of the file');
+  const before = src.slice(0, at);
+  assert.doesNotMatch(before, /OMW_WEBGPU|myguiwebgpu|WebGpu/);
+  // A single, unnested block.
+  assert.equal(src.slice(at).match(/^#(if|ifdef|ifndef)\b/gm)?.length, 1);
+  assert.match(src.slice(at), /#include "myguiwebgpu\.hpp"/);
+  assert.match(src.slice(at), /bool WebGpu::draw\(osg::RenderInfo& renderInfo, const osg::Drawable\* drawable\)/);
+  // The bridge implements the other half and calls draw() for the GUI drawable.
+  const bridge = read('wasm-build', 'webgpu', 'osg', 'osg_wgpu_bridge.cpp');
+  assert.match(bridge, /#include <components\/myguiplatform\/myguiwebgpu\.hpp>/);
+  assert.match(bridge, /void drawBatch\(osg::RenderInfo& renderInfo, const void\* vertices, std::size_t vertexCount, std::size_t arrayBytes\)/);
+  assert.match(bridge, /MyGUIPlatform::WebGpu::draw\(info, drawable\)/);
+  // Nothing else in the platform includes the header.
+  for (const f of ['myguiplatform.cpp', 'myguitexture.cpp', 'myguirendermanager.hpp', 'myguidatamanager.cpp']) {
+    const p = join(ROOT, 'openmw', 'components', 'myguiplatform', f);
+    if (existsSync(p)) assert.doesNotMatch(readFileSync(p, 'utf8'), /myguiwebgpu|OMW_WEBGPU/, f);
+  }
+});
