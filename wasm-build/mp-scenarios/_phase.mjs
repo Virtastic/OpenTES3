@@ -143,6 +143,26 @@ export function witnessScene(guard, victim, me, { sight = 2_000, near = 150 } = 
   const [ux, uy] = flat > 1 ? [(victim.x - guard.x) / flat, (victim.y - guard.y) / flat] : [1, 0];
   return { ok, toVictim, toMe, fetchTo: { x: Math.round(guard.x + ux * near), y: Math.round(guard.y + uy * near), z: Math.round(guard.z ?? 0) } };
 }
+/** OT3-908: DID THE CHARACTER REALLY LEAVE `from`? `samples` are [{t, cell}] readings of
+ *  omw.state.cell, oldest first. True only when the trailing run of readings that are not `from`
+ *  (and not empty) has lasted `settleMs`, and, with `exterior`, the last one is an exterior key
+ *  ("x,y"). A single reading off `from` is not a walk out: on f8a771dc A died in the shop at the
+ *  very moment of door:enter, the client read "-2,-9" for a moment, and the respawn "where they
+ *  fell" put A back in the shop, where s654 then waited 120 s for a guard. */
+export function walkedOut(samples, from, { settleMs = 5_000, exterior = true } = {}) {
+  const want = String(from ?? '').toLowerCase();
+  const list = Array.isArray(samples) ? samples : [];
+  let start = null;
+  for (const s of list) {
+    const cell = String(s?.cell ?? '').toLowerCase();
+    if (!cell || cell === want) start = null;
+    else if (start === null) start = Number(s.t);
+  }
+  const last = list.length ? String(list[list.length - 1]?.cell ?? '').toLowerCase() : '';
+  if (start === null || !last) return false;
+  if (exterior && !/^-?\d+,-?\d+$/.test(last)) return false;
+  return Number(list[list.length - 1].t) - start >= settleMs;
+}
 // Hostile unique (Fight 83, not Respawn, no quest): a SHARED death that stands again after 72 h.
 export const SHARED_MARK = 'mudcrab';
 
