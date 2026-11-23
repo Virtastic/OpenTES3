@@ -5170,6 +5170,7 @@ do
   package.loaded['openmw.interfaces'] = {}
   package.loaded['openmw.mp'] = mpStub({})
   package.loaded['openmw.util'] = { vector3 = v3 }
+  package.loaded['openmw.nearby'] = package.loaded['openmw.nearby'] or {} -- OT3-916: avatar.lua's floor search
   -- One replay: the owner runs 0.2-2.5 s at 60 fps (a 1 s hitch at t=1 simulating 200 ms);
   -- `jitter` holds every input sent in the first 200 ms of each half second back to its end,
   -- the late bursts a loaded link delivers. Returns the avatar's lag behind the owner at 2.4 s.
@@ -19871,16 +19872,16 @@ do
   fh.judge(6, 10, sunk, owner, true)
   check('a body mid-teleport breaks the run', fh.judge(6, 11, nil, owner, true) == nil and fh.judge(6, 12, sunk, owner, true) == nil)
   check('...and two checks after it heal', fh.judge(6, 13, sunk, owner, true) == 'heal')
-  -- THE CAP: a floor that is not there for this body is said once and left alone, not a
-  -- teleport loop.
+  -- THE CAP: a floor that is not there for this body is said once and held (OT3-916: never
+  -- "left where it is"), not a teleport loop.
   local verdicts = {}
   for t = 100, 120 do verdicts[#verdicts + 1] = fh.judge(7, t, sunk, owner, true) or '-' end
-  local heals, gaveups = 0, 0
+  local heals, holds = 0, 0
   for _, v in ipairs(verdicts) do
-    if v == 'heal' then heals = heals + 1 elseif v == 'gaveup' then gaveups = gaveups + 1 end
+    if v == 'heal' then heals = heals + 1 elseif v == 'hold' then holds = holds + 1 end
   end
   check('a body that keeps falling is put back MAX_HEALS times in the window', heals == fh.MAX_HEALS, table.concat(verdicts, ' '))
-  check('...then said once and left where it is', gaveups == 1, table.concat(verdicts, ' '))
+  check('...then said once and held', holds == 1, table.concat(verdicts, ' '))
   check('...and put back again once the window has passed (still sunk, still confirmed)',
     fh.judge(7, 100 + fh.HEAL_WINDOW + 6, sunk, owner, true) == 'heal')
   fh.forget(7)
@@ -19889,11 +19890,86 @@ do
   local avSrc = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
   local gSrc = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   check('avatars.lua runs the heal each peer frame', avSrc:find("guard.step('av.fallHealTick', fallHealTick, now)", 1, true) ~= nil
-    and avSrc:find('if not (net.flags and net.flags.clientAuthority == true) then return end', 1, true) ~= nil)
+    and avSrc:find('if not (net.flags and net.flags.clientAuthority == true) then', 1, true) ~= nil)
   check('...and forgets a player who left', avSrc:find('fallheal.forget(id) -- OT3-895', 1, true) ~= nil)
   check('global.lua hands it the owner\'s pose and puts the body back through retry.lua',
     gSrc:find('function kit.ownerSpot(id, obj)', 1, true) ~= nil and gSrc:find('function kit.putBackOnOwner(obj, id)', 1, true) ~= nil
     and gSrc:find('retry.pendingTeleport(obj) then return nil end', 1, true) ~= nil)
+end
+
+print('OT3-916 a placed avatar the peer lost under a floor goes back on a floor, and never drowns an owner who stands dry')
+do
+  package.loaded['scripts.mp.fallheal'] = nil
+  local fh = require('scripts.mp.fallheal')
+  -- s712 on 871d1e5d: A's client stood at (1686,-483,780) in Old Mournhold: Manor District,
+  -- inside the rock under in_moldcave2_s_05's floor (z ~885 there); the peer's body fell to
+  -- z -965 under the cell's water at -800 and drowned (peer hp 335 -> 16): the player died dry.
+  local owner = { x = 1686, y = -483, z = 780 }
+  local sunk = { x = 1686, y = -491, z = -965 }
+  -- 1. NEVER DROWNED WHILE THE OWNER STANDS DRY.
+  check('an owner whose feet are above the cell\'s water is dry', fh.ownerDry(owner, -800) == true)
+  check('...and in a cell with no water', fh.ownerDry(owner, nil) == true)
+  check('an owner wading (feet a little under the surface) is still dry', fh.ownerDry({ x = 0, y = 0, z = -40 }, 0) == true)
+  check('an owner swimming deep is not: the engine\'s drowning stands', fh.ownerDry({ x = 0, y = 0, z = -300 }, 0) == false)
+  check('no owner pose: not held', fh.ownerDry(nil, -800) == false)
+  -- 2. NEVER "LEFT WHERE IT IS": the cap holds, then the heals come back.
+  local v = {}
+  for t = 0, 30 do v[#v + 1] = fh.judge(11, t, sunk, owner, true, 'old mournhold: manor district') or '-' end
+  local s = table.concat(v, ' ')
+  check('the capped body is held, not given up', s:find('hold', 1, true) ~= nil and s:find('gaveup', 1, true) == nil, s)
+  check('...and is put back again after the window', fh.judge(11, 30 + fh.HEAL_WINDOW + 2, sunk, owner, true, 'old mournhold: manor district') == 'heal')
+  -- 3. THE FLOOR SEARCH: the owner's spot first, then rings outward.
+  local cands = fh.candidates(owner)
+  check('candidates start at the owner\'s spot', cands[1].ring == 0 and cands[1].x == owner.x and cands[1].y == owner.y)
+  check('...then ring by ring outward', #cands == 1 + (#fh.RINGS - 1) * fh.DIRS and cands[2].ring == fh.RINGS[2]
+    and cands[#cands].ring == fh.RINGS[#fh.RINGS])
+  check('...each ray from above the owner\'s feet (a floor the owner is under) to below them',
+    cands[1].top == owner.z + fh.RAY_TOP and cands[1].bottom == owner.z - fh.RAY_BOTTOM)
+  -- (1686,-483): the floor at 885 has the ceiling at 990 over it (105 u: no headroom); one ring
+  -- out a clear floor at 806.
+  local casts = {}
+  casts[1] = { floor = 885, clear = false }
+  casts[2] = { floor = 830, clear = true }
+  casts[3] = { floor = 806, clear = true }
+  casts[12] = { floor = 781, clear = true } -- ring 2: farther, though closer in height
+  local f = fh.pickFloor(owner, cands, casts)
+  check('a floor with no headroom is not taken; the nearest ring\'s clear floor closest in height is',
+    f ~= nil and f.z == 806 and f.x == cands[3].x and f.y == cands[3].y, f and string.format('%s,%s,%s', f.x, f.y, f.z) or 'nil')
+  check('no floor near: nil (the caller falls back)', fh.pickFloor(owner, cands, {}) == nil)
+  -- 4. THE LAST SPOT IT STOOD ON, as the fallback: one still check after another within reach.
+  local key = 'old mournhold: manor district'
+  fh.judge(12, 0, { x = 1536, y = -281, z = 770 }, { x = 1536, y = -281, z = 770 }, true, key)
+  fh.judge(12, 1, { x = 1536, y = -281, z = 771 }, { x = 1536, y = -281, z = 770 }, true, key)
+  local safe = fh.safeSpot(12, key, owner)
+  check('a body that stood still marks a safe spot', safe ~= nil and safe.x == 1536 and safe.z == 771)
+  check('...for its own cell only', fh.safeSpot(12, 'mournhold, plaza brindisi dorom', owner) == nil)
+  check('...within reach of the owner', fh.safeSpot(12, key, { x = 1536 + fh.SAFE_RANGE + 10, y = -281, z = 770 }) == nil)
+  fh.judge(12, 2, sunk, owner, true, key)
+  check('a fall after the body was put on it forgets it', fh.safeSpot(12, key, owner) == nil)
+  fh.judge(13, 0, { x = 0, y = 0, z = 900 }, owner, true, key)
+  fh.judge(13, 1, { x = 0, y = 0, z = 700 }, owner, true, key)
+  check('a body still falling marks no safe spot', fh.safeSpot(13, key, owner) == nil)
+  for _, i in ipairs({ 11, 12, 13 }) do fh.forget(i) end
+  -- WIRED: the engine holds the breath of a marked avatar; the peer marks it and asks the body
+  -- for a floor before a put-back; avatar.lua casts the rays.
+  local cpp = io.open('./openmw/apps/openmw/mwmechanics/actors.cpp'):read('*a')
+  local pup = io.open('./openmw/apps/openmw/mwmp/puppets.cpp'):read('*a')
+  local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+  local avSrc = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+  local avOne = io.open('./openmw/files/data/scripts/mp/avatar.lua'):read('*a')
+  local gSrc = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('actors.cpp updateDrowning keeps a dry avatar\'s breath full', cpp:find('if (!isPlayer && MWMP::isAvatarDry(ptr.getCellRef().getRefNum()))', 1, true) ~= nil)
+  check('...the registry clears it with the avatar, and Lua sets it',
+    pup:find('dryAvatars().erase(ref); // OT3-916', 1, true) ~= nil and lb:find('api["setAvatarDry"]', 1, true) ~= nil)
+  check('avatars.lua marks it from the owner\'s pose and the cell\'s water',
+    avSrc:find('setDry(id, obj, fallheal.ownerDry(owner, okw and water or nil))', 1, true) ~= nil)
+  check('...asks the body for a floor before a put-back, and falls back on no answer',
+    avSrc:find("obj:sendEvent('mpFindFloor'", 1, true) ~= nil and avSrc:find('fallheal.safeSpot(id, ask.key, ask.pose)', 1, true) ~= nil)
+  check('...and no longer leaves a capped body where it is', avSrc:find('left where it is', 1, true) == nil)
+  check('avatar.lua casts the rays in its own room and answers', avOne:find('mpFindFloor = function(d)', 1, true) ~= nil
+    and avOne:find("core.sendGlobalEvent('mpAvatarFloor'", 1, true) ~= nil)
+  check('global.lua routes the answer and puts the body on the spot',
+    gSrc:find('mpAvatarFloor = av.avatarFloor', 1, true) ~= nil and gSrc:find('function kit.putBackAt(obj, id, spot)', 1, true) ~= nil)
 end
 
 print('OT3-897 the actor probe shows the NEAREST of two actors of one record, the holder\'s body first')

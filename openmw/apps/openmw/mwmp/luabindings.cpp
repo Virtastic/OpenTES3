@@ -714,6 +714,12 @@ namespace MWMP
                 return;
             setAvatarUnharmed(obj.as<MWLua::Object>().id(), on);
         };
+        // OT3-916: the owner stands out of the water -- this avatar does not drown (fallheal.lua).
+        api["setAvatarDry"] = [](const sol::object& obj, bool on) {
+            if (!obj.is<MWLua::Object>())
+                return;
+            setAvatarDry(obj.as<MWLua::Object>().id(), on);
+        };
         // The owning player's bounty, mirrored onto their avatar so a guard has something real
         // to react to. Bounty is player-only in the engine's own API, which is why it lives in
         // the MP registry rather than on the avatar's NpcStats.

@@ -1126,6 +1126,17 @@ namespace MWMechanics
         if (stats.getTimeToStartDrowning() == -1.f)
             stats.setTimeToStartDrowning(fHoldBreathTime);
 
+        // OT3-916: A PLACED AVATAR WHOSE OWNER STANDS DRY DOES NOT DROWN. Its owner's game says where
+        // the player is (the WoW model), and the peer's hp is the player's: s712 on 871d1e5d, A's
+        // body fell out from under a cave floor its owner's pose was inside and drowned under the
+        // cell's water for 3.5 min while A's client stood dry at z 780 -- and the player died.
+        // avatars.lua marks the body (mp.setAvatarDry) while the owner's feet are above the water.
+        if (!isPlayer && MWMP::isAvatarDry(ptr.getCellRef().getRefNum()))
+        {
+            stats.setTimeToStartDrowning(fHoldBreathTime);
+            return;
+        }
+
         if (!isPlayer && stats.getTimeToStartDrowning() < fHoldBreathTime / 2)
         {
             AiSequence& seq = actorClass.getCreatureStats(ptr).getAiSequence();

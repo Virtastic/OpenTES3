@@ -240,6 +240,28 @@ namespace MWMP
 
     namespace
     {
+        std::unordered_set<ESM::RefNum, RefNumHash, RefNumEq>& dryAvatars()
+        {
+            static std::unordered_set<ESM::RefNum, RefNumHash, RefNumEq> s;
+            return s;
+        }
+    }
+
+    void setAvatarDry(ESM::RefNum ref, bool on)
+    {
+        if (on && avatars().find(ref) != avatars().end())
+            dryAvatars().insert(ref);
+        else
+            dryAvatars().erase(ref);
+    }
+
+    bool isAvatarDry(ESM::RefNum ref)
+    {
+        return !dryAvatars().empty() && dryAvatars().find(ref) != dryAvatars().end();
+    }
+
+    namespace
+    {
         std::unordered_set<ESM::RefNum, RefNumHash, RefNumEq>& knownWerewolfAvatars()
         {
             static std::unordered_set<ESM::RefNum, RefNumHash, RefNumEq> s;
@@ -269,6 +291,7 @@ namespace MWMP
             avatars().erase(ref);
             busyAvatars().erase(ref);
             unharmedAvatars().erase(ref);
+            dryAvatars().erase(ref); // OT3-916
             knownWerewolfAvatars().erase(ref);
         }
         Log(Debug::Info) << "[mp] avatar registry " << ref.mIndex << (on ? " +" : " -")

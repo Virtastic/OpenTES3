@@ -22,6 +22,8 @@ local mp = require('openmw.mp')
 local util = require('openmw.util')
 local shared = require('scripts.mp.shared')
 local guard = require('scripts.mp.guard') -- OT3-278
+local nearby = require('openmw.nearby')
+local fallheal = require('scripts.mp.fallheal') -- OT3-916: the floor search's candidates and choice (pure)
 
 -- PvP POLICY, pushed by avatars.lua (mpAvatarPolicy) on spawn, on every server PvpPairs and on
 -- a cadence. The peer resolves avatar-vs-avatar melee NATIVELY, so the server's pvp plugin
@@ -697,6 +699,33 @@ return guard.script({
         end,
     },
     eventHandlers = {
+        -- OT3-916: WHERE CAN THIS BODY STAND near its owner's pose? avatars.lua asks before a
+        -- put-back (fallheal.lua), since a global script has no rays. A ray down from above the
+        -- owner's feet at each candidate (fallheal.candidates: the pose, then rings outward), and
+        -- one up from the floor it met for headroom; only this body's room (ignore = self:
+        -- physicssystem.cpp castRay, OT3-874). The answer goes back as mpAvatarFloor.
+        mpFindFloor = function(d)
+            if type(d) ~= 'table' or type(d.x) ~= 'number' or type(d.y) ~= 'number' or type(d.z) ~= 'number' then return end
+            local owner = { x = d.x, y = d.y, z = d.z }
+            local cands = fallheal.candidates(owner)
+            local casts = {}
+            local ok = pcall(function()
+                local mask = nearby.COLLISION_TYPE.World + nearby.COLLISION_TYPE.HeightMap + nearby.COLLISION_TYPE.Door
+                for i, c in ipairs(cands) do
+                    local down = nearby.castRay(util.vector3(c.x, c.y, c.top), util.vector3(c.x, c.y, c.bottom),
+                        { collisionType = mask, ignore = self })
+                    if down and down.hit and down.hitPos then
+                        local f = down.hitPos.z
+                        local up = nearby.castRay(util.vector3(c.x, c.y, f + 8), util.vector3(c.x, c.y, f + fallheal.HEADROOM),
+                            { collisionType = mask, ignore = self })
+                        casts[i] = { floor = f, clear = not (up and up.hit) }
+                    end
+                end
+            end)
+            local spot = ok and fallheal.pickFloor(owner, cands, casts) or nil
+            core.sendGlobalEvent('mpAvatarFloor', { obj = self.object, found = spot ~= nil, tried = #cands,
+                x = spot and spot.x, y = spot and spot.y, z = spot and spot.z })
+        end,
         -- The owner's character, applied to this body: the doc on spawn (global.lua
         -- applyAvatarDoc), a client heal or spend later (MP_AvatarRestore). Stat setters
         -- are Self-gated in mwlua/stats.cpp, so this is the only place they can land.

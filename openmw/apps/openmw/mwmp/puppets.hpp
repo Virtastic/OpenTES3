@@ -114,6 +114,13 @@ namespace MWMP
     void setAvatarUnharmed(ESM::RefNum ref, bool on);
     bool isAvatarUnharmed(ESM::RefNum ref);
 
+    /** OT3-916: the avatar's owner declares feet above its cell's water (fallheal.lua ownerDry), so
+     *  the body does not drown (actors.cpp updateDrowning keeps its breath full): a placed body the
+     *  peer's physics lost under a floor must not drown a player who stands dry. Set every second
+     *  from `mp.setAvatarDry` (avatars.lua fallHealTick, WoW model only); cleared with the avatar. */
+    void setAvatarDry(ESM::RefNum ref, bool on);
+    bool isAvatarDry(ESM::RefNum ref);
+
     /** OT3-348: the avatar's owner is a KNOWN werewolf (their PCKnownWerewolf global). That global
      *  is per character and never reaches the peer, whose own copy stays 0, so NPCs there never
      *  added iWerewolfFightMod against a found-out werewolf in human form (combat.cpp

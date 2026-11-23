@@ -439,6 +439,14 @@ function kit.putBackOnOwner(obj, id)
     return tryTeleport(obj, inviteCellArg(key), util.vector3(pose.x, pose.y, pose.z), nil, { onGround = false })
 end
 
+-- OT3-916: ...or on a spot near it where the body can stand (a floor avatar.lua found, or the
+-- last spot it stood still on: fallheal.lua). A few units up, so it lands rather than sticks.
+function kit.putBackAt(obj, id, spot)
+    local key = remoteCell[id]
+    if not (key and spot and type(spot.z) == 'number') then return false end
+    return tryTeleport(obj, inviteCellArg(key), util.vector3(spot.x, spot.y, spot.z + 4), nil, { onGround = false })
+end
+
 -- Vanilla's follower rules for a cell change (mwworld/actionteleport.cpp getFollowers): a
 -- follower comes along unless it is in combat, is more than 800 units from where the leader
 -- stood, or has `stayoutside == 1` in an exterior and the destination is an interior. Combat
@@ -3607,6 +3615,7 @@ local eventHandlers = {
     end,
 
     mpAvatarLanded = av.avatarLanded,
+    mpAvatarFloor = av.avatarFloor, -- OT3-916: the floor search's answer (avatar.lua mpFindFloor)
 
     -- Backlog 307 (peer): an armour/block skill use on an avatar, to its owner's progression.
     -- An avatar has put input `seq` into its controls. Checked against the body we know for

@@ -571,8 +571,54 @@ end
 -- model: there the owner's pose is where the body belongs; otherwise the body is the authority.
 local fallheal = require('scripts.mp.fallheal')
 local fallHealAt = 0
+-- OT3-916: a put-back first asks the body's own script for a floor (avatar.lua mpFindFloor casts
+-- the rays: a global script has no physics); the answer (avatarFloor) moves it. No answer within
+-- FLOOR_ASK_S (an old script, a body unloaded) puts it on the owner's pose as before.
+local FLOOR_ASK_S = 2
+local floorAsk = {} -- id -> { at, pose = {x,y,z}, key, line }
+local avatarDry = {} -- id -> the last mp.setAvatarDry sent: true/false
+local avatarDryObj = {} -- id -> the body it was sent to (a rebuilt body starts unmarked)
+local function setDry(id, obj, on)
+    if avatarDry[id] == on and avatarDryObj[id] == obj.id then return end
+    avatarDry[id], avatarDryObj[id] = on, obj.id
+    if mp.setAvatarDry then pcall(mp.setAvatarDry, obj, on) end
+end
+local function putBackOnSpot(obj, id, ask, spot, how)
+    local moved
+    if how == 'its owner' then moved = kit.putBackOnOwner(obj, id) else moved = kit.putBackAt(obj, id, spot) end
+    print(string.format('[mp] %s -> put back on %s at (%.0f,%.0f,%.0f) (%s in %ss, landed now=%s)', ask.line, how,
+        spot.x, spot.y, spot.z, fallheal.heals(id), fallheal.HEAL_WINDOW, tostring(moved)))
+end
+local function samePose(a, b)
+    return a and b and a.x == b.x and a.y == b.y and a.z == b.z
+end
+-- The floor search answered: { obj, found, x, y, z, tried }.
+local function avatarFloor(data)
+    if not (data and data.obj) then return end
+    for id, p in pairs(puppets) do
+        if p.obj and p.obj:isValid() and p.obj.id == data.obj.id then
+            local ask = floorAsk[id]
+            if not ask then return end
+            floorAsk[id] = nil
+            local owner = kit.ownerSpot(id, p.obj)
+            if not samePose(owner, ask.pose) then return end -- the owner moved: its pose places the body
+            if data.found and type(data.z) == 'number' then
+                putBackOnSpot(p.obj, id, ask, { x = data.x, y = data.y, z = data.z },
+                    string.format('a floor %.0f from its owner (of %s rays)', math.sqrt((data.x - ask.pose.x) ^ 2 + (data.y - ask.pose.y) ^ 2), tostring(data.tried)))
+                return
+            end
+            local safe = fallheal.safeSpot(id, ask.key, ask.pose)
+            if safe then putBackOnSpot(p.obj, id, ask, safe, 'the last spot it stood on (no floor near its owner)')
+            else putBackOnSpot(p.obj, id, ask, ask.pose, 'its owner') end
+            return
+        end
+    end
+end
 local function fallHealTick(now)
-    if not (net.flags and net.flags.clientAuthority == true) then return end
+    if not (net.flags and net.flags.clientAuthority == true) then
+        for id, p in pairs(puppets) do if avatarDry[id] and p.obj and p.obj:isValid() then setDry(id, p.obj, false) end end
+        return
+    end
     if now - fallHealAt < fallheal.EVERY then return end
     fallHealAt = now
     for id, p in pairs(puppets) do
@@ -581,23 +627,40 @@ local function fallHealTick(now)
             local owner, key, inCell = kit.ownerSpot(id, obj)
             local okb, body = pcall(function() return obj.cell and obj.position or nil end)
             local okd, dead = pcall(types.Actor.isDead, obj)
+            -- OT3-916: an owner out of the water by its own game's word: the body does not drown.
+            if owner and inCell == true then
+                local okw, water = pcall(function()
+                    local c = obj.cell
+                    if c.hasWater == false then return nil end
+                    return c.waterLevel
+                end)
+                setDry(id, obj, fallheal.ownerDry(owner, okw and water or nil))
+            elseif owner then
+                setDry(id, obj, false)
+            end -- mid-teleport (no owner spot): the last word stands
             local verdict = fallheal.judge(id, now, okb and body or nil, owner,
-                inCell == true and okd and dead == false)
+                inCell == true and okd and dead == false, key)
+            local ask = floorAsk[id]
+            if ask and now - ask.at >= FLOOR_ASK_S then -- no answer: the owner's pose, as before
+                floorAsk[id] = nil
+                if samePose(owner, ask.pose) then putBackOnSpot(obj, id, ask, ask.pose, 'its owner') end
+            end
             if verdict then
                 local okw, where = pcall(function() return tostring(obj.cell.name) end)
                 local line = string.format('avatar #%s fell through %s: body at (%.0f,%.0f,%.0f), owner at (%.0f,%.0f,%.0f), %.0f below',
                     guard.int(id), okw and where or tostring(key), body.x, body.y, body.z, owner.x, owner.y, owner.z, owner.z - body.z)
                 if verdict == 'heal' then
-                    local moved = kit.putBackOnOwner(obj, id)
-                    print(string.format('[mp] %s -> put back on its owner (%s in %ss, landed now=%s)', line,
-                        fallheal.heals(id), fallheal.HEAL_WINDOW, tostring(moved)))
+                    floorAsk[id] = { at = now, pose = { x = owner.x, y = owner.y, z = owner.z }, key = key, line = line }
+                    local oks = pcall(function() obj:sendEvent('mpFindFloor', { x = owner.x, y = owner.y, z = owner.z }) end)
+                    if not oks then floorAsk[id].at = now - FLOOR_ASK_S end -- no script to ask: the next check falls back
                 else
-                    print(string.format('[mp] %s -> put back %s times in %ss already: left where it is', line,
-                        fallheal.MAX_HEALS, fallheal.HEAL_WINDOW))
+                    print(string.format('[mp] %s -> put back %s times in %ss already: held where it is (dry=%s) until the window lets it go back',
+                        line, fallheal.MAX_HEALS, fallheal.HEAL_WINDOW, tostring(avatarDry[id] == true)))
                 end
             end
         else
             fallheal.forget(id)
+            floorAsk[id], avatarDry[id], avatarDryObj[id] = nil, nil, nil
         end
     end
 end
@@ -1439,6 +1502,7 @@ function M.forgetPlayer(id)
     deadMismatchAt[id] = nil
     avatarBoundLast[id] = nil
     fallheal.forget(id) -- OT3-895
+    floorAsk[id], avatarDry[id], avatarDryObj[id] = nil, nil, nil -- OT3-916
 end
 -- The body is gone (left, rebuilt): nothing of it may outlive it.
 function M.downedForget(id)
@@ -1563,6 +1627,7 @@ M.avatarDocCounts = avatarDocCounts
 M.applyAvatarDoc = applyAvatarDoc
 M.avatarDocTick = avatarDocTick
 M.avatarLanded = avatarLanded
+M.avatarFloor = avatarFloor -- OT3-916
 M.avatarStreamTick = avatarStreamTick
 M.avatarStatsLast = avatarStatsLast
 M.avatarStatsSentAt = avatarStatsSentAt
