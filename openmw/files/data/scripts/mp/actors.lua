@@ -1022,7 +1022,7 @@ actors.handlers.MP_ActorAuthorityGrant = function(data)
     -- the engine's own AI resumes (mDisableAI cleared by MP_Detach).
     detachActorPuppetsInCell(cellKey)
     holderOfCell[cellKey] = deps.ownIdFn()
-    held[cellKey] = { epoch = data.epoch or 0, actors = {} }
+    held[cellKey] = { epoch = data.epoch or 0, actors = {}, at = core.getRealTime() } -- at: OT3-890's hold age
     mp.sendEvent('ResyncRequest', { cellKey = cellKey }) -- doors, locks, the dead (see broadcastCell)
     -- Apply the handoff snapshot: teleport actors to their last authoritative pose + stats.
     local snap = data.snapshot and data.snapshot.actors or {}
@@ -2645,6 +2645,60 @@ function actors.cellKeyOfObj(obj)
     return cellKeyOf(obj.cell)
 end
 
+-- OT3-890: A PLACED NPC THAT FELL OFF ITS OWN SPOT GOES BACK ON IT (placeheal.lua). The peer's
+-- Blatta Hateria lay in Ebonheart's harbour at z -154, straight under the longboat deck the ESM
+-- places her on (86), in two quest matrix solo runs (fb598a53, 2771453d); nothing in the game
+-- moves her, AI cannot climb her back, and the 5 s snapshot folded the fall into the cell doc, so
+-- every later grant put her back in the sea. Holder only, content NPCs of the cells we hold,
+-- checked before the snapshot reads them. Module fields, not locals: this chunk's local count is
+-- near the 5.4 compiler's limit.
+actors.placeheal = require('scripts.mp.placeheal')
+actors.placeHealAt = 0
+function actors.placeHealOne(obj, cellKey, now)
+    local ph = actors.placeheal
+    local okN, npc = pcall(function() return obj.contentFile ~= nil and types.NPC.objectIsInstance(obj) end)
+    if not (okN and npc) then return end
+    local key = refKeyOf(obj)
+    if not key then return end
+    local okA, still = pcall(function()
+        -- In the cell it was placed in: the placement means nothing in another (interiors share
+        -- coordinates, and a scripted PositionCell moves a quest NPC for good).
+        return obj.count ~= 0 and obj.startingCell == obj.cell and not retry.pendingTeleport(obj)
+            and not types.Actor.isDead(obj) and not actors.inCombat(obj)
+    end)
+    local okP, placed, body = pcall(function() return obj.startingPosition, obj.position end)
+    if not (okA and still and okP and placed and body) then
+        ph.judge(key, now, nil) -- mid-teleport, dead or fighting: nothing judged, the run restarts
+        return
+    end
+    local okS, swimming = pcall(types.Actor.isSwimming, obj)
+    local okW, water = pcall(function() return obj.cell.waterLevel end)
+    local verdict, drop = ph.judge(key, now, { x = body.x, y = body.y, z = body.z },
+        { x = placed.x, y = placed.y, z = placed.z }, okS and swimming == true, okW and water or nil)
+    if not verdict then return end
+    local cell = held[cellKey]
+    local line = string.format('npc %s (%s) fell off its spot in %s: body at (%.0f,%.0f,%.0f)%s, placed at (%.0f,%.0f,%.0f), %.0f below; cell held %.0fs',
+        tostring(obj.recordId), tostring(key), tostring(cellKey), body.x, body.y, body.z,
+        (okS and swimming == true) and ' swimming' or '', placed.x, placed.y, placed.z, drop,
+        cell and cell.at and (now - cell.at) or -1)
+    if verdict == 'heal' then
+        local cellArg = obj.cell.isExterior and '' or obj.cell.name
+        retry.teleport(obj, cellArg, placed, nil, { rotation = obj.startingRotation })
+        print(string.format('[mp] %s -> put back on its spot (%s in %ss)', line, guard.int(ph.heals(key)), guard.int(ph.HEAL_WINDOW)))
+    else
+        print(string.format('[mp] %s -> put back %s times in %ss already: left where it is', line, guard.int(ph.MAX_HEALS), guard.int(ph.HEAL_WINDOW)))
+    end
+end
+function actors.placeHealTick(now, byCell)
+    if not mp.isSystem() or now - actors.placeHealAt < actors.placeheal.EVERY then return end
+    actors.placeHealAt = now
+    for cellKey in pairs(held) do
+        for _, obj in ipairs(byCell[cellKey] or {}) do
+            guard.entry('actors.placeHealOne', actors.placeHealOne, obj, cellKey, now)
+        end
+    end
+end
+
 -- The cells this process holds, resolved (objects.lua polls their doors, #289).
 function actors.heldCells()
     local out = {}
@@ -2710,6 +2764,7 @@ function actors.tick(now)
         if cell.deathKeys then guard.entry('actors.killRecorded', killRecorded, cell, now) end
         guard.entry('actors.broadcastCell', broadcastCell, cellKey, cell.epoch, cell, now, byCell[cellKey] or {})
     end
+    guard.step('actors.placeHealTick', actors.placeHealTick, now, byCell) -- OT3-890: before the snapshot folds a fall
     if now - lastSnapshot >= SNAPSHOT_SECONDS then
         lastSnapshot = now
         for cellKey, cell in pairs(held) do

@@ -7681,7 +7681,7 @@ do
   local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   local ob = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
   check('actors.lua has no bare teleport left (cell change, scripted position, snap, handoff, facing)',
-    ac:find('obj:teleport(', 1, true) == nil and select(2, ac:gsub('retry%.teleport%(obj, ', '')) == 5)
+    ac:find('obj:teleport(', 1, true) == nil and select(2, ac:gsub('retry%.teleport%(obj, ', '')) == 6) -- 6: OT3-890's put-back
   check('MP_ActorCellChange retries its teleport',
     ac:find("retry.teleport(obj, cellArg, util.vector3(data.x or 0, data.y or 0, data.z or 0))", 1, true) ~= nil)
   check('the speaker-facing turn keeps rotation and onGround through the retry',
@@ -19901,6 +19901,69 @@ do
   end
   check('the s401 cell gives the placed mudcrab 200 u off, not the spawn 1150 u off, in either engine order', okRows)
   package.loaded['scripts.mp.actors'] = nil
+end
+
+print('OT3-890 placeheal.lua: a placed NPC that fell off its own spot is put back on it (sim peer)')
+do
+  package.loaded['scripts.mp.placeheal'] = nil
+  local ph = require('scripts.mp.placeheal')
+  -- fb598a53 / 2771453d solo: Blatta Hateria placed on the longboat deck at (20570,-101315,86),
+  -- drawn in Ebonheart's harbour at z -154 (water at 0), swimming.
+  local placed = { x = 20570, y = -101315, z = 86 }
+  local sea = { x = 20576, y = -101309, z = -154 }
+  check('a dry placement with its NPC swimming 240 u under it is a fall', (ph.fallen(sea, placed, true, 0)))
+  check('one check is not yet a fall (a teleport may be landing)', ph.judge('blatta', 10, sea, placed, true, 0) == nil)
+  local v, drop = ph.judge('blatta', 12, sea, placed, true, 0)
+  check('the second check in a row puts her back, and says how far', v == 'heal' and drop == 240, tostring(v) .. ' ' .. tostring(drop))
+  check('...and counts the heal', ph.heals('blatta') == 1)
+  check('...after which she stands on her deck and nothing more is judged',
+    ph.judge('blatta', 14, { x = 20570, y = -101315, z = 74 }, placed, false, 0) == nil
+    and ph.judge('blatta', 16, { x = 20570, y = -101315, z = 74 }, placed, false, 0) == nil)
+  -- NOT A FALL: what the game does with NPCs.
+  check('an NPC standing on its spot (the 12 u settle onto the deck) is no fall', not ph.fallen({ x = 20570, y = -101315, z = 74 }, placed, false, 0))
+  check('a slaughterfish-style placement under water, swimming there, is no fall',
+    not ph.fallen({ x = 0, y = 0, z = -400 }, { x = 0, y = 0, z = -300 }, true, 0))
+  check('a body that walked away (beyond FLAT) and down a slope into the sea is no fall',
+    not ph.fallen({ x = 20570 + 200, y = -101315, z = -154 }, placed, true, 0))
+  check('a short drop (a stair, a ledge) under the spot is no fall', not ph.fallen({ x = 20570, y = -101315, z = -40 }, placed, true, 0))
+  check('a dry body one storey under its spot is no fall (it may have taken the stairs)',
+    not ph.fallen({ x = 20570, y = -101315, z = -200 }, placed, false, nil))
+  check('...but a dry body DEEP under its spot (through a floor) is', (ph.fallen({ x = 20570, y = -101315, z = -400 }, placed, false, nil)))
+  check('swimming in a cell with no water level reading still counts (exterior water is 0 there anyway)',
+    (ph.fallen(sea, placed, true, nil)))
+  check('nonsense input is no fall', not ph.fallen(nil, placed, true, 0) and not ph.fallen({ x = 1 }, placed, true, 0))
+  -- A RUN BROKEN by a reading the caller would not judge (mid-teleport, dead, in combat: nil).
+  ph.judge('k2', 10, sea, placed, true, 0)
+  check('a nil reading breaks the run', ph.judge('k2', 12, nil) == nil and ph.judge('k2', 14, sea, placed, true, 0) == nil)
+  check('...and two fallen checks after it heal', ph.judge('k2', 16, sea, placed, true, 0) == 'heal')
+  -- THE CAP: a deck that is not there for her is said once and left, not a teleport loop.
+  local verdicts = {}
+  for t = 100, 130 do verdicts[#verdicts + 1] = ph.judge('k3', t, sea, placed, true, 0) or '-' end
+  local heals, gaveups = 0, 0
+  for _, x in ipairs(verdicts) do
+    if x == 'heal' then heals = heals + 1 elseif x == 'gaveup' then gaveups = gaveups + 1 end
+  end
+  check('an NPC that keeps falling is put back MAX_HEALS times in the window', heals == ph.MAX_HEALS, table.concat(verdicts, ' '))
+  check('...then said once and left where it is', gaveups == 1, table.concat(verdicts, ' '))
+  check('...and put back again once the window has passed', ph.judge('k3', 100 + ph.HEAL_WINDOW + 10, sea, placed, true, 0) == 'heal')
+  -- Rows only for NPCs that fell: the table does not grow with every NPC checked.
+  local before = ph.size()
+  for i = 1, 50 do ph.judge('ok' .. i, 10, { x = 0, y = 0, z = 0 }, { x = 0, y = 0, z = 0 }, false, 0) end
+  check('an NPC on its spot leaves no row', ph.size() == before, tostring(ph.size()) .. ' vs ' .. tostring(before))
+  ph.forget('k3')
+  check('forget drops the row', ph.heals('k3') == 0)
+  -- WIRED ON THE PEER: actors.lua runs it for the cells it holds, before the snapshot folds a fall.
+  local aSrc = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+  local tickAt = aSrc:find("guard.step('actors.placeHealTick', actors.placeHealTick, now, byCell)", 1, true)
+  local snapAt = aSrc:find('if now - lastSnapshot >= SNAPSHOT_SECONDS then', 1, true)
+  check('actors.tick runs the heal before the snapshot', tickAt ~= nil and snapAt ~= nil and tickAt < snapAt)
+  check('...on the sim peer only, content NPCs only, put back on the placement through retry.lua',
+    aSrc:find('if not mp.isSystem() or now - actors.placeHealAt < actors.placeheal.EVERY then return end', 1, true) ~= nil
+    and aSrc:find('obj.contentFile ~= nil and types.NPC.objectIsInstance(obj)', 1, true) ~= nil
+    and aSrc:find('obj.startingCell == obj.cell', 1, true) ~= nil
+    and aSrc:find('retry.teleport(obj, cellArg, placed, nil, { rotation = obj.startingRotation })', 1, true) ~= nil)
+  local cm = io.open('./openmw/files/data/CMakeLists.txt'):read('*a')
+  check('placeheal.lua is installed with the other mp scripts', cm:find('scripts/mp/placeheal.lua', 1, true) ~= nil)
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
