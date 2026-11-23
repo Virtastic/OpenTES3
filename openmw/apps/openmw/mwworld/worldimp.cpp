@@ -1954,7 +1954,12 @@ namespace MWWorld
 
     void World::setWaterHeight(const float height)
     {
-        mPhysics->setWaterHeight(height);
+        // OT3-912: on the sim peer SetWaterLevel in the peer's interior must not move the plane
+        // the held exteriors use; the scene decides it from the held cells (waterplane.hpp).
+        if (MWMP::isSimPeer())
+            mWorldScene->syncSimPeerWater();
+        else
+            mPhysics->setWaterHeight(height);
         mRendering->setWaterHeight(height);
     }
 

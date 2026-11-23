@@ -46,6 +46,7 @@
 #include "../mwrender/renderingmanager.hpp"
 
 #include "../mwmp/phases.hpp"
+#include "../mwmp/puppets.hpp"
 #include "../mwphysics/actor.hpp"
 #include "../mwphysics/heightfield.hpp"
 #include "../mwphysics/object.hpp"
@@ -60,6 +61,7 @@
 #include "esmstore.hpp"
 #include "localscripts.hpp"
 #include "player.hpp"
+#include "waterplane.hpp"
 #include "worldimp.hpp"
 
 namespace
@@ -562,6 +564,39 @@ namespace MWWorld
         // Clean up any effects that may have been spawned while unloading all cells
         if (mActiveCells.empty())
             mRendering.notifyWorldSpaceChanged();
+        // OT3-912: the last held exterior gone hands the plane to the peer's current cell.
+        // Vanilla leaves it to the next load.
+        if (MWMP::isSimPeer())
+            syncSimPeerWater(nullptr);
+    }
+
+    void Scene::syncSimPeerWater(const CellStore* deciding)
+    {
+        if (deciding == nullptr)
+            deciding = mCurrentCell;
+        if (deciding != nullptr && mActiveCells.find(const_cast<CellStore*>(deciding)) == mActiveCells.end())
+            deciding = nullptr;
+        std::optional<float> heldExteriorLevel;
+        for (const CellStore* held : mActiveCells)
+        {
+            if (held->getCell()->isExterior())
+            {
+                heldExteriorLevel = held->getWaterLevel();
+                break;
+            }
+        }
+        WaterCellInfo info;
+        if (deciding != nullptr)
+            info = WaterCellInfo{ deciding->getCell()->isExterior(), deciding->getCell()->hasWater(),
+                deciding->getWaterLevel() };
+        const std::optional<WaterPlane> plane
+            = simPeerWaterPlane(heldExteriorLevel, deciding != nullptr ? &info : nullptr);
+        if (!plane.has_value())
+            return;
+        if (plane->mEnabled)
+            mPhysics->enableWater(plane->mHeight);
+        else
+            mPhysics->disableWater();
     }
 
     void Scene::loadCell(CellStore& cell, Loading::Listener* loadingListener, bool respawn, const osg::Vec3f& position,
@@ -571,6 +606,14 @@ namespace MWWorld
 
         assert(mActiveCells.find(&cell) == mActiveCells.end());
         mActiveCells.insert(&cell);
+
+        // OT3-912: on the sim peer the one physics water plane belongs to the held exteriors
+        // (waterplane.hpp), and it is set before insertCell so the door rays in addObject
+        // (CollisionType_Water) already see it. A client and single player set it from this cell
+        // further down, as vanilla does.
+        const bool simPeerWater = MWMP::isSimPeer();
+        if (simPeerWater)
+            syncSimPeerWater(&cell);
 
         Log(Debug::Info) << "Loading cell " << cell.getCell()->getDescription();
 
@@ -646,7 +689,8 @@ namespace MWWorld
         mRendering.setWaterEnabled(waterEnabled);
         if (waterEnabled)
         {
-            mPhysics->enableWater(waterLevel);
+            if (!simPeerWater)
+                mPhysics->enableWater(waterLevel);
             mRendering.setWaterHeight(waterLevel);
 
             if (cellVariant.isExterior())
@@ -661,7 +705,7 @@ namespace MWWorld
                     osg::Vec2i(cellX, cellY), std::numeric_limits<int>::max(), waterLevel, navigatorUpdateGuard);
             }
         }
-        else
+        else if (!simPeerWater)
             mPhysics->disableWater();
 
         if (!cell.isExterior() && !cellVariant.isQuasiExterior())

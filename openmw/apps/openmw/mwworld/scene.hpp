@@ -227,6 +227,11 @@ namespace MWWorld
         /// meaningless across a door.
         bool isAnchoredInterior(const MWWorld::CellStore* cell) const;
 
+        /// OT3-912 (sim peer only): set the one physics water plane from the held cells
+        /// (waterplane.hpp): the exterior level while any exterior is held, else `deciding`'s own
+        /// water (nullptr: the current cell). Vanilla sets it from each cell it loads.
+        void syncSimPeerWater(const CellStore* deciding = nullptr);
+
         /// True when `cell` is within the active grid of the player or any simulation anchor.
         bool isWithinActiveGrids(int x, int y) const;
 

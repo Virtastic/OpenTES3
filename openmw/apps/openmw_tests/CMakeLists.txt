@@ -13,6 +13,7 @@ file(GLOB UNITTEST_SRC_FILES
     mwworld/testweather.cpp
     mwworld/testsimanchorqueue.cpp
     mwworld/testsimanchorgrid.cpp
+    mwworld/testwaterplane.cpp
 
     mwmechanics/testfarai.cpp
 
