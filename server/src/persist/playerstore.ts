@@ -517,6 +517,8 @@ function mostRecentPosition(
 // the doc then gives the derived maximum back (s713: B's 515 came back 30). Returned and logged
 // (players.bases_repaired) so a run's server log says when it happened.
 export type BaseRepair = { stat: 'hp' | 'mp' | 'ft'; from: number; to: number };
+/** Bloodmoon's GMST fWereWolfHealth (playerstate.ts WEREWOLF_HEALTH is the same number). */
+export const WEREWOLF_HEALTH_MULT = 2;
 const MAGICKA_BONUS: Record<string, number> = { breton: 0.5, 'high elf': 1.5, fay: 0.5, elfborn: 1.5, wombburned: 2 };
 export function repairBases(doc: PlayerDoc): BaseRepair[] {
   const out: BaseRepair[] = [];
@@ -531,7 +533,12 @@ export function repairBases(doc: PlayerDoc): BaseRepair[] {
   if (dyn.ft && str !== undefined && end !== undefined && wil !== undefined && agi !== undefined) set('ft', dyn.ft, str + wil + agi + end);
   // ponytail: health is only exact at level 1; past it the gains depend on Endurance at each level-up.
   const sb = a.strength, eb = a.endurance;
-  if (dyn.hp && doc.stats?.level === 1 && typeof sb === 'number' && typeof eb === 'number') set('hp', dyn.hp, Math.floor((sb + eb) / 2));
+  // OT3-899: hp.b is the maximum of the FORM the character was saved in, and a werewolf's is the
+  // man's x fWereWolfHealth (actorutil.cpp applyWerewolfStats; playerstate.ts takes the exact
+  // doubling, the avatar stands on it). Resetting a wolf's to the man's made the restore's
+  // un-transform (identity.lua, shared.wolfRestoreBase) halve a man's maximum.
+  const form = doc.appearance?.isWerewolf === true ? WEREWOLF_HEALTH_MULT : 1;
+  if (dyn.hp && doc.stats?.level === 1 && typeof sb === 'number' && typeof eb === 'number') set('hp', dyn.hp, Math.floor((sb + eb) / 2) * form);
   const int = at('intelligence');
   if (dyn.mp && int !== undefined && int > 0) {
     const m = dyn.mp.b / int;

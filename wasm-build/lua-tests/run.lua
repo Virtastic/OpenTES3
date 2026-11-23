@@ -9718,6 +9718,74 @@ do
   check('a record with no werewolfKills leaves the live count alone', e.wk.n == 2, 'n=' .. tostring(e.wk.n))
 end
 
+print('OT3-899 a werewolf who relogs transformed comes back with the wolf\'s health once, and the man\'s at dawn')
+do
+  -- The engine, as it is: NPC.setWerewolf is a deferred action (mwlua/types/npc.cpp addAction),
+  -- queued behind the restore's stat writes; the transformation multiplies the base it finds by
+  -- fWereWolfHealth and refills the bar (actorutil.cpp applyWerewolfStats, setHealth(float)), and
+  -- dawn divides it (restoreWerewolfStats). Nothing happens when the form does not change.
+  local function wolfEngine(e, startWolf)
+    local st = { wolf = startWolf == true, queued = {} }
+    e.types.NPC.isWerewolf = function() return st.wolf end
+    e.types.NPC.setWerewolf = function(_, on) st.queued[#st.queued + 1] = on end
+    st.endFrame = function()
+      for _, on in ipairs(st.queued) do
+        if st.wolf ~= on then
+          st.wolf = on
+          local hp = e.dyn.health
+          hp.base = on and hp.base * 2 or hp.base / 2
+          hp.current = hp.base
+        end
+      end
+      st.queued = {}
+    end
+    return st
+  end
+  local function relog(level, hp, startWolf)
+    fresh()
+    local e = stubs.install({})
+    local eng = wolfEngine(e, startWolf)
+    local id = require('scripts.mp.identity')
+    id.applyRecord({ appearance = { race = 'nord', head = 'h', hair = 'x', isMale = true, class = 'nightblade', name = 'w', isWerewolf = true },
+      stats = { level = level, dynamic = { hp = hp } } })
+    e.advance(1.0)
+    id.equipRetryTick(e.now()) -- phase 2: the stat writes, then the transformation, queued
+    eng.endFrame()
+    e.advance(0.05)
+    id.tick(e.now()) -- the next update
+    return e, eng, id
+  end
+  -- Level 4: the doc's 122 is the wolf's (the man's 61 x 2).
+  local e, eng = relog(4, { c = 100, b = 122 })
+  check('a level-4 wolf relogs with the doc\'s wolf maximum, not twice it', e.dyn.health.base == 122, 'base=' .. tostring(e.dyn.health.base))
+  check('...and its saved bar, not the refill of the transformation', e.dyn.health.current == 100, 'current=' .. tostring(e.dyn.health.current))
+  check('...as a wolf', eng.wolf == true)
+  e.types.NPC.setWerewolf(nil, false); eng.endFrame() -- dawn
+  check('...and is a man with the man\'s 61 at dawn', e.dyn.health.base == 61, 'base=' .. tostring(e.dyn.health.base))
+  -- Level 1: the server keeps the wolf's 2 x floor((Str + End) / 2) (playerstore.ts repairBases).
+  e, eng = relog(1, { c = 60, b = 60 })
+  check('a level-1 wolf relogs with 60, the man\'s 30 x 2', e.dyn.health.base == 60, 'base=' .. tostring(e.dyn.health.base))
+  e.types.NPC.setWerewolf(nil, false); eng.endFrame()
+  check('...and 30 at dawn', e.dyn.health.base == 30, 'base=' .. tostring(e.dyn.health.base))
+  -- A body already a wolf (the transformation will not run): the doc as it is.
+  e, eng = relog(4, { c = 100, b = 122 }, true)
+  check('a body already transformed takes the doc\'s maximum as it is', e.dyn.health.base == 122 and e.dyn.health.current == 100,
+    'base=' .. tostring(e.dyn.health.base) .. ' current=' .. tostring(e.dyn.health.current))
+  -- A man's record is untouched by any of it.
+  fresh()
+  local e2 = stubs.install({})
+  wolfEngine(e2, false)
+  local id2 = require('scripts.mp.identity')
+  id2.applyRecord({ stats = { level = 4, dynamic = { hp = { c = 50, b = 61 } } } })
+  e2.advance(1.0)
+  id2.equipRetryTick(e2.now())
+  check('a man\'s record restores its maximum as it is', e2.dyn.health.base == 61 and e2.dyn.health.current == 50)
+  local sh = require('scripts.mp.shared')
+  check('shared.wolfRestoreBase: the man\'s for a wolf record on a man, the doc\'s otherwise',
+    sh.wolfRestoreBase(122, true, false, 2) == 61 and sh.wolfRestoreBase(122, true, true, 2) == 122
+    and sh.wolfRestoreBase(61, false, false, 2) == 61 and sh.wolfRestoreBase(122, true, false, nil) == 61)
+end
+
 print('#351 an actor fighting another actor is mirrored on the puppet so the battle music plays')
 do
   fresh()

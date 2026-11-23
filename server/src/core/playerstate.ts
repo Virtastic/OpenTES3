@@ -12,6 +12,7 @@ import type { Player, Roster } from './players';
 import { GOLD_PEAK_MS, INPUT_DRIVING_MS } from './players';
 import { noteUnpaidFee, packGoldFell, unpaidFee } from './feepair';
 import type { PlayerStore, PlayerAppearanceDoc, PlayerDoc, DynamicStatDoc, ItemStateDoc } from '../persist/playerstore';
+import { WEREWOLF_HEALTH_MULT } from '../persist/playerstore';
 import { cellsVisible } from './movement';
 import { parseObjRef } from '../proto/ref';
 import { log } from '../log';
@@ -1895,7 +1896,7 @@ function handleItemAcquired(ctx: StateCtx, player: Player, body: LTable): boolea
 const PEER_STATS_FRESH_MS = INPUT_DRIVING_MS; // one predicate everywhere (players.ts)
 // OT3-772: Bloodmoon's lycanthropy (the disease spell) and its GMST fWereWolfHealth.
 const LYCANTHROPY = 'werewolf blood';
-const WEREWOLF_HEALTH = 2;
+const WEREWOLF_HEALTH = WEREWOLF_HEALTH_MULT; // OT3-899: one number with repairBases
 // OT3-835: ouch_wraithguard's ModHealth is -200 - Random 25 (200..224); a little slack either side.
 const WRAITH_SHOCK_MIN = 195, WRAITH_SHOCK_MAX = 230;
 // ...and one place the harness widens it. A headless bot's frame IS its input cadence.

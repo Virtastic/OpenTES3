@@ -136,6 +136,44 @@ test('OT3-848: a resume keeps a levelled maximum and says when it repairs a leve
   assert.deepEqual(repaired[0]?.repairs, [{ stat: 'hp', from: 515, to: 30 }]);
 });
 
+// OT3-899: a werewolf saved transformed carries the WOLF's maximum (the man's x fWereWolfHealth),
+// and the restore takes it back to the man's before the engine transforms the body again
+// (identity.lua, shared.wolfRestoreBase). The load must keep a level-1 wolf's doubled maximum:
+// resetting it to floor((Str + End) / 2) made that restore halve a man's maximum.
+test('OT3-899: a resume keeps a transformed werewolf\'s maximum, at level 1 and past it', async (t) => {
+  const repaired: Record<string, unknown>[] = [];
+  t.after(onLog((e) => { if (e.event === 'players.bases_repaired') repaired.push(e as never); }));
+  const dataDir = tmpDataDir();
+  const store = new PlayerStore(dataDir);
+  const attributes = { strength: 40, endurance: 20, willpower: 40, intelligence: 40, agility: 40, speed: 40, personality: 40, luck: 40 };
+  const wolf = { ...APPEARANCE, isWerewolf: true };
+  store.update('wolf1', (doc) => {
+    doc.appearance = wolf;
+    doc.stats = { level: 1, attributes, dynamic: { hp: { c: 44, b: 60 }, mp: { c: 0, b: 0 }, ft: { c: 160, b: 160 } } };
+  });
+  store.update('wolf4', (doc) => {
+    doc.appearance = wolf;
+    doc.stats = { level: 4, attributes, dynamic: { hp: { c: 100, b: 122 }, mp: { c: 0, b: 0 }, ft: { c: 160, b: 160 } } };
+  });
+  store.update('wolf1bad', (doc) => { // a level-1 wolf whose maximum no transformation gives
+    doc.appearance = wolf;
+    doc.stats = { level: 1, attributes, dynamic: { hp: { c: 120, b: 120 }, mp: { c: 40, b: 40 }, ft: { c: 160, b: 160 } } };
+  });
+  await store.releaseCached('wolf1');
+  await store.releaseCached('wolf4');
+  await store.releaseCached('wolf1bad');
+  assert.deepEqual((await store.get('wolf1'))?.stats?.dynamic?.hp, { c: 44, b: 60 }, 'a level-1 wolf keeps 2 x floor((Str + End) / 2)');
+  assert.deepEqual((await store.get('wolf4'))?.stats?.dynamic?.hp, { c: 100, b: 122 }, 'a level-4 wolf keeps its maximum');
+  assert.deepEqual((await store.get('wolf1bad'))?.stats?.dynamic?.hp, { c: 60, b: 60 }, 'a wrong level-1 wolf maximum becomes the wolf\'s derived one');
+  await store.close();
+  const hpRepairs = repaired.filter((r) => (r.repairs as { stat: string }[]).some((x) => x.stat === 'hp'));
+  assert.deepEqual(hpRepairs.map((r) => r.player), ['wolf1bad'], `only the wrong maximum is repaired: ${JSON.stringify(repaired)}`);
+  // And the man, untransformed, still derives the man's (the rule is the form's, not the disease's).
+  const man = { appearance: { ...APPEARANCE }, stats: { level: 1, attributes, dynamic: { hp: { c: 60, b: 60 } } } };
+  repairBases(man as never);
+  assert.deepEqual(man.stats.dynamic.hp, { c: 60, b: 30 });
+});
+
 // Backlog 186 / commit 0833ff36: playerstore.ts flushAll() ends in sqlite.ts checkpoint()
 // (PRAGMA wal_checkpoint(TRUNCATE)), so a backup tarred right after a flush copies one
 // consistent players.db rather than a db/-wal/-shm trio. Pins the checkpoint call.

@@ -135,6 +135,12 @@ local pendingPhase2 = nil -- rejoin record awaiting the post-chargen stats pass
 -- OT3-613: the saved active effects, re-added on the tick AFTER the stats pass (see applyPhase2).
 local pendingActives = nil
 local phase2At = 0
+-- OT3-899: a restored werewolf's health bar, put back on the update AFTER its transformation.
+-- NPC.setWerewolf is a deferred action queued behind the restore's own stat writes, and the
+-- transformation refills the bar (setHealth(float): current = the new base), so a bar written
+-- with the restore was lost and every relog was a free heal. identity.tick writes it before the
+-- dynamic diff reads the bars, so the full one is never declared.
+local pendingWolfBar = nil
 
 local ATTRIBUTES = { 'strength', 'intelligence', 'willpower', 'agility', 'speed', 'endurance', 'personality', 'luck' }
 
@@ -1002,6 +1008,17 @@ end
 function identity.tick(now)
     local step = guard.step
     if restoring then return end
+    if pendingWolfBar then
+        -- OT3-899: the transformation queued by applyPhase2 has run (a frame has passed): the
+        -- saved bar goes back on the wolf's maximum, before the diff below can declare the
+        -- refill.
+        local bar = pendingWolfBar
+        pendingWolfBar = nil
+        pcall(function()
+            local hp = Actor.stats.dynamic.health(self)
+            hp.current = math.max(1, math.min(bar.c, hp.base + (hp.modifier or 0)))
+        end)
+    end
 
     step('identity.appearance', function()
         local app = diffSend('appearance', 'PlayerAppearance', snapAppearance, now)
@@ -1480,6 +1497,7 @@ function identity.reset()
     restoring = false
     pendingPhase2 = nil
     pendingActives = nil -- OT3-613
+    pendingWolfBar = nil -- OT3-899
     restoreCheck = nil -- OT3-820
     peerPending, peerCancel = {}, {} -- OT3-820: a new session's peer adds start from none
     talkedTo = {}
@@ -1670,6 +1688,14 @@ function identity.applyRecord(record)
 end
 
 local function applyPhase2(record)
+    -- OT3-899: is the record a werewolf's, and is this body one already (then setWerewolf(true)
+    -- below changes nothing, health included)?
+    local wolfRecord = record.appearance ~= nil and record.appearance.isWerewolf == true
+    local alreadyWolf = false
+    if wolfRecord then
+        local okW, v = pcall(function() return NPC.isWerewolf(self) end)
+        alreadyWolf = okW and v == true
+    end
     local ok, err = pcall(function()
         local stats = record.stats or {}
         if stats.level then Actor.stats.level(self).current = stats.level end
@@ -1712,7 +1738,19 @@ local function applyPhase2(record)
         local dyn = stats.dynamic
         if dyn then
             local d = Actor.stats.dynamic
-            if dyn.hp then
+            if dyn.hp and wolfRecord then
+                -- OT3-899: the doc's hp.b is the WOLF's maximum, and the transformation at the end
+                -- of this pass multiplies whatever base it finds: the man's goes on first
+                -- (shared.wolfRestoreBase), the engine doubles it back to the doc's, and the bar
+                -- itself lands on the next update (pendingWolfBar). A body already a wolf takes
+                -- the doc as it is: nothing will transform it again.
+                local mult = 2
+                pcall(function() mult = tonumber(core.getGMST('fWereWolfHealth')) or 2 end)
+                d.health(self).base = shared.wolfRestoreBase(dyn.hp.b, true, alreadyWolf, mult)
+                local cur = (dyn.hp.c > 0) and dyn.hp.c or math.max(1, math.floor(dyn.hp.b * 0.1))
+                d.health(self).current = math.min(cur, d.health(self).base)
+                if not alreadyWolf then pendingWolfBar = { c = cur } end
+            elseif dyn.hp then
                 -- NEVER RESTORE A CORPSE. Death is a flush point, so a player who died and
                 -- closed the tab has hp 0 on record. Writing 0 onto the live player kills
                 -- them on arrival, the death edge fires again (wasDead was reset), the world

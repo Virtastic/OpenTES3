@@ -200,4 +200,20 @@ function shared.scriptJumpCause(move, cellKey, x, y, z, now)
     return script
 end
 
+-- OT3-899: THE HEALTH MAXIMUM TO WRITE BEFORE A RESTORED WEREWOLF TRANSFORMS. The doc's hp.b is
+-- the maximum of the form the character was in (a wolf's is the man's x fWereWolfHealth: the
+-- client reports it, playerstate.ts takes the exact doubling, the avatar stands on it). The
+-- engine's transformation multiplies the CURRENT base again (actorutil.cpp applyWerewolfStats:
+-- setHealth(base * fWereWolfHealth)), so writing the wolf's maximum and then transforming gave a
+-- wolf with four times the man's health, and dawn (restoreWerewolfStats, base / 2) a man with
+-- twice his for good. A body that is still a man gets the man's maximum; one already a wolf (the
+-- transformation will not run again) gets the doc's as it is. `mult` is fWereWolfHealth.
+function shared.wolfRestoreBase(b, wolfRecord, alreadyWolf, mult)
+    if type(b) ~= 'number' then return b end
+    if wolfRecord ~= true or alreadyWolf == true then return b end
+    mult = tonumber(mult)
+    if not mult or mult <= 0 then mult = 2 end
+    return b / mult
+end
+
 return shared
