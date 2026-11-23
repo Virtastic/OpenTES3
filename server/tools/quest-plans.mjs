@@ -24,6 +24,8 @@
 // that NPC right after it `forced: true` (the ForceGreeting plays it; OT3-884); so does a greeting
 // step whose speaker's own script ForceGreetings (OT3-888). A topic step only the first
 // conversation with its speaker can ask (every later greeting ends the talk) is `firstTalk: true`.
+// The first talk with a speaker whose "Hello" voice line ForceGreets until it has talked to us
+// carries `helloGreets: <INFO id>` (the window opens on its own as the player comes near; OT3-896).
 // A quest plan whose journal no record of the load order writes is `orphan: true` (OT3-888).
 // A SEAM is { k, ... } with k one of: journal (quest, value), global (name, value), item (id, n),
 // faction (id, rank: 1-based), skill (id, value), attribute (id, value), reputation (faction, value),
@@ -734,7 +736,25 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
       }
     }
   }
-  const endsTalk = (res) => choicesOffered(res).length > 0 || /^\s*goodbye\b/im.test(String(res ?? '').replace(/;.*$/gm, ''));
+  /** OT3-896: the "Hello" voice INFO `npc` says first in `cell` when that line forces the
+   *  conversation (result ForceGreeting, filtered on TalkedToPC == 0), else null. Lines another
+   *  speaker or cell owns are passed over; a fitting line with no filter at all always answers, so
+   *  the search ends there. Lenient on the rest (the NPC's own state, a random roll): a window that
+   *  does not open costs the runner nothing, one that opens unexpected spends the first talk. */
+  const helloDial = [...db.dials.values()].find((d) => d.type === 1 && d.id === 'hello');
+  function helloForceGreet(npc, cell) {
+    if (!helloDial) return null;
+    for (const x of helloDial.infos.values()) {
+      if (!speakerFits(npc, x, ex.infos.get(x.id))) continue;
+      if (x.cell && !String(cell ?? '').startsWith(x.cell)) continue;
+      const cs = x.conds.map(decodeCond);
+      const firstOnly = cs.some((c) => c.kind === 'func' && c.fn === 63 && c.cmp === 'eq' && c.value === 0);
+      if (firstOnly && /\bforcegreeting\b/i.test(String(x.result ?? '').replace(/;.*$/gm, ''))) return x.id;
+      if (!cs.length) return null;
+    }
+    return null;
+  }
+  const endsTalk = (res) =>choicesOffered(res).length > 0 || /^\s*goodbye\b/im.test(String(res ?? '').replace(/;.*$/gm, ''));
   /** Seams that make an earlier greeting line answer instead of `blocker` (OT3-882): Tienius
    *  Delitian says "Excuse me" and Goodbye to everyone until TR_DBHunt is 100, when his plain line
    *  answers first. The line needing the fewest seams, all journal stages of other quests, items or
@@ -963,6 +983,20 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
       const later = cloneState(sim);
       const g2 = greetingFor(npc, later);
       if (g2?.info && !g2.uncertain && endsTalk(g2.info.result)) step.firstTalk = true;
+    }
+    // OT3-896: the speaker's "Hello" voice line greets with ForceGreeting until it has talked to us
+    // (vanilla data: every Dunmer in the Hall of Processing, the Grand Inquisitor among them; Hlireni
+    // Indavel and the Ald Daedroth witches; Duldrar Saren; the Kogoruhn ash creatures). The engine
+    // plays it when we come within its Hello distance (mwmechanics/actors.cpp updateGreetingState ->
+    // DialogueManager::say, which runs the line's result), so the conversation opens on its own
+    // before our Activate. `helloGreets` names the line: the runner takes that window as the talk.
+    // A greeting step it plays is `forced`, as a script's ForceGreeting (OT3-888).
+    if (!state.talked.has(npc.id)) {
+      const hello = helloForceGreet(npc, at.cell);
+      if (hello) {
+        step.helloGreets = hello;
+        if (kind === 'greeting') step.forced = true;
+      }
     }
     return { step, sim, cost: best.cost, result: info.result };
   }

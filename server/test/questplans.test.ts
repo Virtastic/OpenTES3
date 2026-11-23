@@ -649,3 +649,30 @@ test('OT3-888: a journal nothing in the load order writes is orphan, not a lost 
   assert.deepEqual(t.byId.q_cut.steps, []);
   assert.equal(t.byId.q_debt.orphan, undefined);
 });
+
+test('OT3-896: a speaker whose Hello voice line ForceGreets on the first meeting is helloGreets (the Grand Inquisitor, Hlireni Indavel)', () => {
+  const recs = (helloActor: string, extra: Buffer[] = []) => [...quest('q_auth', [50, 100], 100),
+    dial('hello', 1),
+    info({ id: 'hl_force', actor: helloActor, conds: [['01630', 0]], result: ';first meeting\nForceGreeting' }), // TalkedToPC == 0
+    info({ id: 'hl_plain', actor: helloActor }),
+    dial('greeting 1', 2), info({ id: 'gr', actor: 'inq', conds: [['04JX0q_auth', 0]], result: 'Journal q_auth 50' }),
+    dial('authorization', 0), info({ id: 'ok', actor: 'inq', conds: [['04JX3q_auth', 50]], result: 'Journal q_auth 100' }),
+    npc('inq'), npc('other'), ...extra, ...hall('inq', 'other')];
+  const p = run(recs('inq')).byId.q_auth;
+  assert.deepEqual(stagesOf(p), [['talk', 50], ['talk', 100]]);
+  // The first talk with him: the greeting step is the one his Hello plays (forced, as a script's
+  // ForceGreeting); the second talk is after TalkedToPC, when the line no longer answers.
+  assert.equal(p.steps[0].helloGreets, 'hl_force');
+  assert.equal(p.steps[0].forced, true);
+  assert.equal(p.steps[1].helloGreets, undefined);
+  // Another speaker's line, or a commented-out ForceGreeting (Je Tee's), is not his.
+  const q = run(recs('other')).byId.q_auth;
+  assert.equal(q.steps[0].helloGreets, undefined);
+  assert.equal(q.steps[0].forced, undefined);
+  const r = run([...quest('q_auth', [50, 100], 100),
+    dial('hello', 1), info({ id: 'hl_off', actor: 'inq', conds: [['01630', 0]], result: ';ForceGreeting' }),
+    dial('greeting 1', 2), info({ id: 'gr', actor: 'inq', conds: [['04JX0q_auth', 0]], result: 'Journal q_auth 50' }),
+    dial('authorization', 0), info({ id: 'ok', actor: 'inq', conds: [['04JX3q_auth', 50]], result: 'Journal q_auth 100' }),
+    npc('inq'), ...hall('inq')]).byId.q_auth;
+  assert.equal(r.steps[0].helloGreets, undefined);
+});

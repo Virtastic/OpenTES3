@@ -400,9 +400,12 @@ export function greetingInfo(r) {
  *  to be taken as the talk rather than closed (OT3-891). Only for a `firstTalk` step: closing it
  *  spends TalkedToPC, and the Grand Inquisitor's second greeting is SetFight 100 and Goodbye (pair
  *  A on 2771453d heard exactly that, 1357629128158639483, after a window with him had opened before
- *  the talk and been closed). The window must be a conversation this client holds with that NPC. */
-export function adoptOpenTalk({ mode, lock, npc, firstTalk }) {
-  if (!firstTalk || !/^Dialogue$/i.test(String(mode ?? ''))) return false;
+ *  the talk and been closed). Or for a step whose speaker's Hello voice line ForceGreets
+ *  (`helloGreets`, OT3-896): that window is vanilla's own first conversation, opened when we came
+ *  near (the Grand Inquisitor's is the Hall of Processing Dunmer line 247923152300814562), and a
+ *  player would have it. The window must be a conversation this client holds with that NPC. */
+export function adoptOpenTalk({ mode, lock, npc, firstTalk, helloGreets }) {
+  if (!(firstTalk || helloGreets) || !/^Dialogue$/i.test(String(mode ?? ''))) return false;
   return !!lock && lock.granted === true && String(lock.ref ?? '').toLowerCase() === String(npc ?? '').toLowerCase();
 }
 

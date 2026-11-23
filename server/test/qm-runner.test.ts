@@ -51,7 +51,7 @@ interface Lib {
   HIDDEN_MARKERS: Set<string>;
   viaFor: (here: string, cells: Record<string, { via?: string | null }>, probe: Record<string, { id?: string; dead?: boolean } | null>) => string | null;
   greetingInfo: (r: { info?: string; responses?: { type: string; info: string }[] } | null) => string;
-  adoptOpenTalk: (o: { mode: unknown; lock: { ref?: string; granted?: boolean } | null; npc: string; firstTalk?: boolean }) => boolean;
+  adoptOpenTalk: (o: { mode: unknown; lock: { ref?: string; granted?: boolean } | null; npc: string; firstTalk?: boolean; helloGreets?: string }) => boolean;
   talkAgainAfterDeath: (life: number, d0: number, now: number, max?: number) => boolean;
   leaveAhead: (step: { cell?: string } | null, next: { act: string; cell?: string; pos?: number[] } | undefined) => { cell: string; pos: number[] } | null;
 }
@@ -471,9 +471,9 @@ test('OT3-891: the greeting is the first response that is no voice bark; a first
   assert.equal(adoptOpenTalk({ mode: 'Inventory', lock, npc: 'grand inquisitor', firstTalk: true }), false);
   assert.equal(adoptOpenTalk({ mode: 'none', lock: null, npc: 'grand inquisitor', firstTalk: true }), false);
   const dlg = readFileSync(join(DIR, '_dialogue.mjs'), 'utf8');
-  assert.match(dlg, /if \(opts\.firstTalk && adoptOpenTalk\(/);
+  assert.match(dlg, /if \(adoptOpenTalk\(\{ mode: [^\n]*firstTalk: !!opts\.firstTalk, helloGreets: opts\.helloGreets \}\)\)/);
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
-  assert.match(src, /talkTo\(ctx, c, step\.npc, \{ side, firstTalk: !!step\.firstTalk \}\)/);
+  assert.match(src, /talkTo\(ctx, c, step\.npc, \{ side, firstTalk: !!step\.firstTalk, helloGreets: step\.helloGreets \}\)/);
   assert.match(src, /greeting INFO \$\{greetingInfo\(greet\)/);
 });
 
@@ -496,4 +496,21 @@ test('OT3-898: a death inside the conversation talks again; in pair A leaves for
   assert.match(src, /talkAgainAfterDeath\(life, dLife, deathCount\(ctx, c\)\)/);
   assert.match(src, /r = await converse\(ctx, c, cells, plan, step, side, seams\)/);
   assert.match(src, /const ahead = b \? leaveAhead\(step, plan\.steps\[plan\.steps\.indexOf\(step\) \+ 1\]\) : null;/);
+});
+
+test('OT3-896: a conversation a Hello ForceGreeting opened before the Activate is the talk; a pair row says why B blocked', { skip }, async () => {
+  const { adoptOpenTalk } = await load();
+  // The Grand Inquisitor's window on 2771453d/358f964e: vanilla's Hall of Processing Hello line
+  // (247923152300814562: Dunmer, that cell, TalkedToPC 0, result ForceGreeting), no script of his.
+  const lock = { ref: 'grand inquisitor', granted: true };
+  assert.equal(adoptOpenTalk({ mode: 'Dialogue', lock, npc: 'grand inquisitor', helloGreets: '247923152300814562' }), true);
+  // Hlireni Indavel's stage-20 step is no firstTalk; before OT3-896 her forced window was closed.
+  const hl = { ref: 'hlireni indavel', granted: true };
+  assert.equal(adoptOpenTalk({ mode: 'Dialogue', lock: hl, npc: 'hlireni indavel', firstTalk: false, helloGreets: '25270130051054127635' }), true);
+  assert.equal(adoptOpenTalk({ mode: 'Dialogue', lock: hl, npc: 'hlireni indavel', firstTalk: false }), false);
+  assert.equal(adoptOpenTalk({ mode: 'Dialogue', lock: { ref: 'fieryra', granted: true }, npc: 'hlireni indavel', helloGreets: '25270130051054127635' }), false);
+  assert.equal(adoptOpenTalk({ mode: 'Dialogue', lock: { ref: 'hlireni indavel', granted: false }, npc: 'hlireni indavel', helloGreets: '25270130051054127635' }), false);
+  const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
+  // 358f964e pair: "B=blocked@100" for a2_4_miloprisonsafe with no reason anywhere in the log.
+  assert.match(src, /\$\{rowB\?\.blocked \? ` B why: \$\{rowB\.why\}` : ''\}/);
 });

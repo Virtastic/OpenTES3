@@ -536,7 +536,7 @@ async function converse(ctx, c, cells, plan, step, side, seams) {
   // the warp beside her fell to the seabed) is fetched back to that spot, once.
   for (let again = 0, fetched = false; ; again++) {
     const d0 = deathCount(ctx, c);
-    try { r = await talkTo(ctx, c, step.npc, { side, firstTalk: !!step.firstTalk }); break; } catch (e) {
+    try { r = await talkTo(ctx, c, step.npc, { side, firstTalk: !!step.firstTalk, helloGreets: step.helloGreets }); break; } catch (e) {
       if (again < 2 && deathCount(ctx, c) > d0) {
         await ctx.sleep(8_000); // the respawn teleport lands first
         seams.push(`DIED (player.death at the talk to ${step.npc}: respawned in "${await cellNow(c)}"; travelled to ${step.cell} again)`);
@@ -685,7 +685,7 @@ export default async function run(ctx) {
     row.verdict = verdictOf(row);
     if (rowB) { rowB.verdict = verdictOf(rowB); row.b = rowB; }
     rows.push(row);
-    ctx.log(`MATRIX ${row.verdict} ${plan.id} [${plan.kind} ${plan.exp} ${plan.line} planned=${plan.class}]${rowB ? ` B=${rowB.verdict}` : ''}${row.blocked ? ` why: ${row.why}` : ''}${row.seams.length ? ` seams: ${row.seams.join('; ')}` : ''}`);
+    ctx.log(`MATRIX ${row.verdict} ${plan.id} [${plan.kind} ${plan.exp} ${plan.line} planned=${plan.class}]${rowB ? ` B=${rowB.verdict}` : ''}${row.blocked ? ` why: ${row.why}` : ''}${rowB?.blocked ? ` B why: ${rowB.why}` : ''}${row.seams.length ? ` seams: ${row.seams.join('; ')}` : ''}`);
   }
   const totals = {};
   for (const r of rows) { const k = r.verdict.replace(/@.*/, ''); totals[k] = (totals[k] ?? 0) + 1; }

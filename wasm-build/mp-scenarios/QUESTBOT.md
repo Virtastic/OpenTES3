@@ -407,6 +407,27 @@ a product bug:
   Now a `firstTalk` step takes a conversation with its speaker already open as the talk
   (`adoptOpenTalk`), and a block names the first response that is not a voice bark
   (`greetingInfo`).
+- OT3-896, what opened it: vanilla data, not the product. The engine's greeting
+  (`mwmechanics/actors.cpp updateGreetingState`, run on the player's own client, never on the sim
+  peer) says the NPC's "Hello" voice line when the player comes within Hello x
+  iGreetDistanceMultiplier of it, and `DialogueManager::say` runs that line's result. Several Hello
+  lines are `ForceGreeting` with a `TalkedToPC == 0` filter, so the conversation opens by itself on
+  the first approach: 247923152300814562 (male Dunmer) and 48066753191184303 (female Dunmer) in
+  Ministry of Truth, Hall of Processing, the Grand Inquisitor among them; Hlireni Indavel's own
+  (25270130051054127635) and the other Ald Daedroth witches'; Duldrar Saren; the Kogoruhn ash
+  creatures; the Ordinators and one Dunmer line in Ald Daedroth. Morrowind does the same. The
+  client then takes the dialogue lock as forced (`player.lua` UiModeChanged -> `mpDialogueForced`
+  -> `quests.onDialogueForced`), which is the granted lock the runner saw. The window opened while
+  the runner stood beside him for its item and disposition seams. It happens on most runs: both
+  358f964e rows adopted it. The sleepers' windows before the Activate (Dralas Gilu, Neldris Llervu)
+  are sleeperScript's own ForceGreeting within 150 u at night (OT3-888).
+  The planner now marks such a step `helloGreets: <INFO id>`: the first talk with a speaker whose
+  first fitting Hello line is a TalkedToPC 0 ForceGreeting (in its cell). A greeting step it plays
+  is also `forced`. talkTo takes that window as the talk, whatever the step (before, only a
+  `firstTalk` step did, and Hlireni Indavel's stage-20 window was closed). The 3 plans that have one
+  are a2_4_miloprisonsafe (Grand Inquisitor), b2_ahemmusasafe 20 (Hlireni Indavel) and ms_ragruzgob
+  (Ra'Gruzgob). A pair row now prints B's reason too (`B why:`). On 358f964e,
+  a2_4_miloprisonsafe's `B=blocked@100` had no reason anywhere in the log.
 
 **Still to do**: the first run on a baked image, script classes off and on; every `blocked`
 row becomes a ticket; the totals go into docs/GATE-EVIDENCE-V2.md. Then persuasion and message

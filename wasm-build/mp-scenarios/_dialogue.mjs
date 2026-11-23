@@ -101,12 +101,15 @@ export async function clearWindows(ctx, c, why = '') {
  *  ForceGreeting) is taken as the talk (`adopted`, its greeting INFO is not in the report).
  *  _qmrun.mjs afterTalk decides. OT3-870, OT3-872.
  *  `firstTalk` (OT3-891): a conversation with this NPC already open before the Activate is taken as
- *  the talk, not closed: closing it spends TalkedToPC (_qmrun.mjs adoptOpenTalk). */
+ *  the talk, not closed: closing it spends TalkedToPC (_qmrun.mjs adoptOpenTalk). So is one a
+ *  `helloGreets` speaker opened (OT3-896: its Hello voice line's ForceGreeting, played as we came
+ *  near; the INFO id names that line). */
 export async function talkTo(ctx, c, npc, opts = {}) {
   let r = null;
   let opened = 0;
-  if (opts.firstTalk && adoptOpenTalk({ mode: await c.eval('window.omw.state.uiMode||"none"'), lock: await lockOf(c), npc, firstTalk: true })) {
-    ctx.log(`  (${c.name}: a conversation with "${npc}" was open before our Activate (dialogueLock ${JSON.stringify(await lockOf(c))}): taking it as the first talk, not closing it)`);
+  if (adoptOpenTalk({ mode: await c.eval('window.omw.state.uiMode||"none"'), lock: await lockOf(c), npc, firstTalk: !!opts.firstTalk, helloGreets: opts.helloGreets })) {
+    const why = opts.helloGreets ? `: its Hello voice line ${opts.helloGreets} ForceGreets as we come near (vanilla)` : '';
+    ctx.log(`  (${c.name}: a conversation with "${npc}" was open before our Activate${why} (dialogueLock ${JSON.stringify(await lockOf(c))}): taking it as the first talk, not closing it)`);
     r = await bot(c, 'topics', { what: `the conversation with "${npc}" already open`, allowFail: true });
     if (r.ok) return { ...r, adopted: true };
   }
