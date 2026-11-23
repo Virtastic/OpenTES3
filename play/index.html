@@ -2699,6 +2699,9 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
          // streamfs.js is parsed before this runs, so it resolves LRU_MAX lazily from this global.
          try { window.__omwLruDefault = TIER.lru; } catch(e){}
          try { window.__omwTier = { tier: __tier, deviceMemory: __devMem || null }; } catch(e){}
+         // The view distance this boot draws to (?vd=N overrides, QA). The land fog below is
+         // a fraction of it, so every tier's vista edge sits behind fog, not just high's.
+         var __vd = Number((/[?&]vd=(\d+)/.exec(location.search)||[])[1] || TIER.vd);
          append('[tier] '+__tier+' (navigator.deviceMemory='+(__devMem||'unknown')+', cores='+(__cores||'unknown')+', lru='+TIER.lru+')');
          // IMPORTANT: OpenMW loads user settings from <last active config dir>/settings.cfg.
          // In this build the only config dir is '/' (where openmw.cfg lives), NOT the XDG
@@ -2721,7 +2724,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
            // resolution tiers write; a user's saved value overrides this defaults layer.
            (/[?&]rs=(0?\.\d+|1(?:\.0+)?)/.test(location.search) ? 'internal render scale = ' + RegExp.$1 + '\n' : '') +
            '[Camera]\n' +
-           'viewing distance = ' + ((/[?&]vd=(\d+)/.exec(location.search)||[])[1] || TIER.vd) + '.0\n' +  // 2 cells: radial distant-terrain vista (paired with 'distant terrain=true' below). ?vd=N overrides (QA)
+           'viewing distance = ' + __vd + '.0\n' +  // 2 cells: radial distant-terrain vista (paired with 'distant terrain=true' below). ?vd=N overrides (QA)
            'small feature culling pixel size = 3.0\n' +
            '[Terrain]\n' +
            'distant terrain = ' + (/[?&]dt=0/.test(location.search) ? 'false' : 'true') + '\n' +  // QuadTree LOD: radial terrain+statics to the view distance (else only the 3x3 active cells render = square boundary). ?dt=0 disables (QA)
@@ -2764,17 +2767,21 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
            'radial fog = true\n' +
            // Distant fog fades the QuadTree LOD terrain (distant terrain=true above, out to the
            // 16384 view distance) into fog so far chunks stop hard-popping at the vista edge.
-           // Land fog is tuned to the web view distance: fully fogged by ~16384 so the LOD
-           // boundary is hidden; interior/underwater keep engine defaults.
-           // NOTE: fog start pushed OUT (8192->12288, ~0.75 of the vista) so the near/mid scene
-           // stays clear and only the far LOD edge fades -- the old 0.5 start hazed too much of the
+           // Land fog is tuned to the web view distance: fully fogged AT the view distance so the
+           // LOD boundary is hidden; interior/underwater keep engine defaults.
+           // NOTE: fog start pushed OUT (0.5 -> 0.75 of the vista) so the near/mid scene stays
+           // clear and only the far LOD edge fades -- the old 0.5 start hazed too much of the
            // frame (read as "washed out"). ?modernfog=0 turns the distant-fog + sky-blend haze off
            // entirely for A/B.
+           // OT3-917: start/end FOLLOW the tier's view distance. They were fixed at 12288/16384,
+           // tuned for high's 16384 vista, so mid (12288) fogged nothing at all and low (8192)
+           // neither: their land ran crisp to the far plane and cut off there. (In clear weather the
+           // engine uses these as they are; foggy weathers scale them down by their own factor.)
            (/[?&]modernfog=0\b/.test(location.search)
              ? 'use distant fog = false\n'
              : ('use distant fog = true\n' +
-                'distant land fog start = 12288\n' +
-                'distant land fog end = 16384\n' +
+                'distant land fog start = ' + Math.round(__vd * 0.75) + '\n' +
+                'distant land fog end = ' + __vd + '\n' +
            // Sky blending: blend the far clip plane into the sky dome (via a small sky RTT) for a
            // smooth horizon instead of a hard land/sky seam where distant terrain meets the sky.
            // start pushed 0.8->0.9 so only the last sliver of the vista melts into the sky (0.8
