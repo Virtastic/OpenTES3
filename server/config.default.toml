@@ -388,7 +388,12 @@ peerWorldSeedOnly = false
 # table, so it never runs them; every client still runs every script, and a script the tables
 # class as world-class is never moved. Needs the tables (script-classes.json); [] = off. Ignored
 # when scriptClasses is on (the full table already says where each script runs).
-peerClientScripts = ["strong*"]
+# OT3-901: DagothDoorDetector and EndGame (the Heart chamber's ending). On the peer HeartDestroyed
+# is the destroying character's value and "GetDistance Player" is the NEAREST avatar, so the peer
+# started EndGame as soon as anyone stood by a door bucket after one character's Heart fell, and
+# its SetHealth 0 killed the shared Dagoth Ur and the ash vampires for everyone. Each character's
+# own client runs EndGame (its kill is captured as that character's fact).
+peerClientScripts = ["strong*", "dagothdoordetector", "endgame"]
 # OT3-153: with scriptClasses off, client-class script ids (a trailing * matches a prefix) whose
 # NPC locals a client files on its character whenever it stands in the object's cell, not only
 # inside a conversation. An inn's publican script (Pub_*) ends a rental by itself on the first

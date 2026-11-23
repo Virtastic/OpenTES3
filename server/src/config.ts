@@ -1184,7 +1184,7 @@ function validate(t: Tree): Config {
       killEffectCheck: optEnum(t, 'sharing', 'killEffectCheck', ['off', 'observe', 'enforce'] as const, 'observe'),
       peerStoryIsolation: optBool(t, 'sharing', 'peerStoryIsolation', true),
       peerWorldSeedOnly: optBool(t, 'sharing', 'peerWorldSeedOnly', false),
-      peerClientScripts: optStrArray(t, 'sharing', 'peerClientScripts', ['strong*']),
+      peerClientScripts: optStrArray(t, 'sharing', 'peerClientScripts', ['strong*', 'dagothdoordetector', 'endgame']), // OT3-901: the Heart chamber's ending
       ownLocalScripts: optStrArray(t, 'sharing', 'ownLocalScripts', ['pub_*']),
       personalDayCounters: optBool(t, 'sharing', 'personalDayCounters', false), // OT3-777
       weatherOverrides: optEnum(t, 'sharing', 'weatherOverrides', ['character', 'shared'] as const, 'character'),
