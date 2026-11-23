@@ -392,6 +392,8 @@ namespace MWMechanics
 
         if (status != DetourNavigator::Status::Success)
             mPath.clear();
+        mLastStatus = status;
+        mLastSource = mPath.empty() ? "none" : "navmesh";
 
         // Fall back to a straight-line path when detour cannot produce one. In addition to a missing navmesh, this
         // also covers the case where the navmesh for a freshly loaded exterior cell is not yet fully built, so
@@ -405,6 +407,7 @@ namespace MWMechanics
             case DetourNavigator::Status::EndPolygonNotFound:
             case DetourNavigator::Status::FindPathOverPolygonsFailed:
                 mPath.push_back(endPoint);
+                mLastSource = "straight";
                 break;
             default:
                 break;
@@ -431,6 +434,8 @@ namespace MWMechanics
             if (status != DetourNavigator::Status::Success)
                 mPath.clear();
         }
+        mLastStatus = status;
+        mLastSource = "navmesh";
 
         if (status != DetourNavigator::Status::NavMeshNotFound && mPath.empty()
             && (flags & DetourNavigator::Flag_usePathgrid) == 0)
@@ -440,13 +445,22 @@ namespace MWMechanics
                 std::back_inserter(mPath));
             if (status != DetourNavigator::Status::Success)
                 mPath.clear();
+            mLastSource = "navmesh+pathgrid";
         }
 
         if (mPath.empty())
+        {
             buildPathByPathgridImpl(actor, startPoint, endPoint, pathgridGraph, std::back_inserter(mPath));
+            mLastSource = "pathgrid";
+        }
 
         if (status == DetourNavigator::Status::NavMeshNotFound && mPath.empty())
+        {
             mPath.push_back(endPoint);
+            mLastSource = "straight";
+        }
+        if (mPath.empty())
+            mLastSource = "none";
 
         mConstructed = !mPath.empty();
     }

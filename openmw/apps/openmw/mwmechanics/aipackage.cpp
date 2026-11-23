@@ -19,6 +19,8 @@
 #include "../mwworld/esmstore.hpp"
 #include "../mwworld/worldmodel.hpp"
 
+#include "../mwmp/puppets.hpp"
+
 #include "../mwphysics/raycasting.hpp"
 
 #include "actorutil.hpp"
@@ -28,6 +30,10 @@
 #include "steering.hpp"
 
 #include <osg/Quat>
+
+#include <cmath>
+#include <cstdio>
+#include <vector>
 
 namespace
 {
@@ -435,6 +441,65 @@ bool MWMechanics::AiPackage::doesPathNeedRecalc(const osg::Vec3f& newDest, const
             world->getPathfindingAgentBounds(actor), actor.getRefData().getPosition().asVec3(), newDest);
     }
     return false;
+}
+
+std::string MWMechanics::AiPackage::describePathState(const MWWorld::Ptr& actor, const osg::Vec3f& dest)
+{
+    const osg::Vec3f pos = actor.getRefData().getPosition().asVec3();
+    const float rotZ = actor.getRefData().getPosition().rot[2];
+    const auto& path = mPathFinder.getPath();
+    char buf[640];
+    std::string out;
+    std::snprintf(buf, sizeof buf, "path n=%zu built=%s nav=%s", path.size(), mPathFinder.getLastPathSource(),
+        DetourNavigator::getMessage(mPathFinder.getLastNavigatorStatus()));
+    out += buf;
+    if (!path.empty())
+    {
+        const osg::Vec3f& next = path.front();
+        const float turn = osg::RadiansToDegrees(
+            std::remainder(getZAngleToPoint(pos, next) - rotZ, static_cast<float>(2 * osg::PI)));
+        std::snprintf(buf, sizeof buf, " next=(%.0f,%.0f,%.0f) %.0f u, turn %.0f deg; last=(%.0f,%.0f,%.0f) %.0f u off dest",
+            next.x(), next.y(), next.z(), (next - pos).length(), turn, path.back().x(), path.back().y(),
+            path.back().z(), (path.back() - dest).length());
+        out += buf;
+    }
+    const auto& movement = actor.getClass().getMovementSettings(actor);
+    std::snprintf(buf, sizeof buf,
+        "; completed=%d provisional=%d shortcut=%d nearInactive=%d scriptedAnim=%d evading=%d move=(%.2f,%.2f)"
+        " speed=%.0f",
+        mPathFinder.checkPathCompleted() ? 1 : 0, mPathFinder.isProvisional() ? 1 : 0, mIsShortcutting ? 1 : 0,
+        isNearInactiveCell(actor, pos) ? 1 : 0,
+        MWBase::Environment::get().getMechanicsManager()->checkScriptedAnimationPlaying(actor) ? 1 : 0,
+        mObstacleCheck.isEvading() ? 1 : 0, movement.mPosition[0], movement.mPosition[1],
+        actor.getClass().getCurrentSpeed(actor));
+    out += buf;
+    // The nearest actor ahead (within 90 degrees of its facing) and within 200 u.
+    std::vector<MWWorld::Ptr> near;
+    MWBase::Environment::get().getMechanicsManager()->getActorsInRange(pos, 200.f, near);
+    const osg::Vec3f facing(std::sin(rotZ), std::cos(rotZ), 0.f);
+    MWWorld::Ptr ahead;
+    float aheadDist = 0.f;
+    for (const MWWorld::Ptr& other : near)
+    {
+        if (other == actor)
+            continue;
+        osg::Vec3f d = other.getRefData().getPosition().asVec3() - pos;
+        d.z() = 0;
+        const float len = d.length();
+        if (d * facing <= 0.f || (!ahead.isEmpty() && len >= aheadDist))
+            continue;
+        ahead = other;
+        aheadDist = len;
+    }
+    if (ahead.isEmpty())
+        out += "; nobody ahead";
+    else
+    {
+        std::snprintf(buf, sizeof buf, "; ahead: %s at %.0f u%s", ahead.getCellRef().getRefId().toDebugString().c_str(),
+            aheadDist, MWMP::isAvatar(ahead.getCellRef().getRefNum()) ? " (avatar)" : "");
+        out += buf;
+    }
+    return out;
 }
 
 bool MWMechanics::AiPackage::isNearInactiveCell(const MWWorld::Ptr& actor, const osg::Vec3f& position)

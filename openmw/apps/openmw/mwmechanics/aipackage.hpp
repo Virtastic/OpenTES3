@@ -2,6 +2,7 @@
 #define GAME_MWMECHANICS_AIPACKAGE_H
 
 #include <memory>
+#include <string>
 
 #include <components/detournavigator/areatype.hpp>
 
@@ -155,6 +156,13 @@ namespace MWMechanics
         void evadeObstacles(const MWWorld::Ptr& actor);
 
         void openDoors(const MWWorld::Ptr& actor);
+
+        /// OT3-894: one line on why a walking package is not walking, for the sim peer's stall
+        /// diagnostics: the path (size, next point, how it was built), the stops pathTo checks
+        /// first (an inactive cell near, a scripted animation), shortcutting, obstacle evasion,
+        /// the movement pathTo asked for, the actor's actual speed and facing, and the nearest
+        /// actor in front of it within 200 u (what Actors::predictAndAvoidCollisions steers round).
+        std::string describePathState(const MWWorld::Ptr& actor, const osg::Vec3f& dest);
 
         const PathgridGraph& getPathGridGraph(const ESM::Pathgrid* pathgrid) const;
 

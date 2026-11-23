@@ -13,6 +13,10 @@
 #include "../mwworld/class.hpp"
 #include "../mwworld/datetimemanager.hpp"
 
+#include "../mwmp/puppets.hpp"
+
+#include <components/debug/debuglog.hpp>
+
 #include "character.hpp"
 #include "creaturestats.hpp"
 #include "movement.hpp"
@@ -121,9 +125,12 @@ namespace MWMechanics
                 return true;
             }
             mMaxDist = maxHalfExtent + 450.0f;
+            if (MWMP::isSimPeer())
+                noteStall(actor, dest, duration);
         }
         else
         {
+            mStallTracking = false; // waiting for the charge is the package working
             // Stop moving if the player is too far away
             MWBase::Environment::get().getMechanicsManager()->playAnimationGroup(actor, "idle3", 0, 1);
             actor.getClass().getMovementSettings(actor).mPosition[1] = 0;
@@ -131,6 +138,46 @@ namespace MWMechanics
         }
 
         return false;
+    }
+
+    // OT3-894: THE GUIDE THAT STANDS WITH ITS CHARGE BESIDE IT. On 2771453d (s340) teleri helvi
+    // escorted A's avatar on the peer, walked 130 u once A was in range, then stood 45 s with A 81 u
+    // off, the destination 1948 u away, no hold and no fight, and nothing said why: pathTo stops an
+    // actor without a word for an empty path, an inactive cell near, a scripted animation, a turn
+    // towards a path point behind it, or a steer round an actor dead ahead. On the sim peer only,
+    // an escort that has not left a 32 u circle for 5 s while its charge is in range says, every
+    // 5 s (12 times, then every 30 s), what its path and its stops are (AiPackage::describePathState).
+    void AiEscort::noteStall(const MWWorld::Ptr& actor, const osg::Vec3f& dest, float duration)
+    {
+        const osg::Vec3f pos = actor.getRefData().getPosition().asVec3();
+        if (!mStallTracking || (pos - mStallFrom).length() > 32.f)
+        {
+            mStallTracking = true;
+            mStallFrom = pos;
+            mStallSecs = 0;
+            mStallSaidAt = 0;
+            mStallLines = 0;
+            return;
+        }
+        mStallSecs += duration;
+        if (mStallSecs < 5.f)
+            return;
+        const float every = mStallLines < 12 ? 5.f : 30.f;
+        if (mStallLines > 0 && mStallSecs - mStallSaidAt < every)
+            return;
+        mStallSaidAt = mStallSecs;
+        ++mStallLines;
+        const MWWorld::Ptr leader = getTarget();
+        float leaderDist = -1.f;
+        if (!leader.isEmpty())
+            leaderDist = (leader.getRefData().getPosition().asVec3() - pos).length();
+        Log(Debug::Info) << "[mp] escort stall on peer: " << actor.getCellRef().getRefId().toDebugString()
+                         << " stood " << static_cast<int>(mStallSecs) << " s at (" << static_cast<int>(pos.x()) << ","
+                         << static_cast<int>(pos.y()) << "," << static_cast<int>(pos.z()) << "), leader "
+                         << (leader.isEmpty() ? std::string("none") : leader.getCellRef().getRefId().toDebugString())
+                         << " at " << static_cast<int>(leaderDist) << " u (range " << static_cast<int>(mMaxDist)
+                         << "), dest " << static_cast<int>((dest - pos).length()) << " u; "
+                         << describePathState(actor, dest);
     }
 
     void AiEscort::writeState(ESM::AiSequence::AiSequence& sequence) const

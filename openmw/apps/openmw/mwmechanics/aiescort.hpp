@@ -6,6 +6,8 @@
 #include <string>
 #include <string_view>
 
+#include <osg/Vec3f>
+
 namespace ESM
 {
     namespace AiSequence
@@ -58,6 +60,14 @@ namespace MWMechanics
         float mMaxDist = 450;
         const float mDuration; // In hours
         float mRemainingDuration; // In hours
+
+        // OT3-894, SIM PEER ONLY: an escort that stands with its charge in range says why (not saved).
+        void noteStall(const MWWorld::Ptr& actor, const osg::Vec3f& dest, float duration);
+        bool mStallTracking = false;
+        osg::Vec3f mStallFrom;
+        float mStallSecs = 0;
+        float mStallSaidAt = 0;
+        int mStallLines = 0;
     };
 }
 #endif

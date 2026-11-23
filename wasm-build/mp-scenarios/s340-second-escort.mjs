@@ -80,6 +80,9 @@ export default async function run(ctx) {
   // OT3-893: the leader distance on the peer's last escort lines, so a failed walk says whether
   // the guide waited for A (out of range) or stood with A beside it.
   const escortLeaders = () => [...String(ctx.peerLogFull?.() ?? '').matchAll(new RegExp(`\\[mp\\] Escort on peer: ${recRe} leader=\\S+ at (\\S+); dest`, 'g'))].map((m) => m[1]);
+  // OT3-894: the engine's own word on a guide that stands with its charge in range (aiescort.cpp,
+  // sim peer only): its path, how it was built, and every stop pathTo makes without a word.
+  const escortStalls = () => String(ctx.peerLogFull?.() ?? '').split('\n').filter((l) => l.includes('[mp] escort stall on peer: ') && l.toLowerCase().includes(rec.toLowerCase()));
   const holds0 = holdsOn().length, peerHolds0 = peerHoldsOn();
   await startEscort(b, 'B');
   // Not parked for A: while B talks, A's guide still walks. The server decides at the grant
@@ -157,6 +160,6 @@ export default async function run(ctx) {
     assert.equal(newHolds.length, 0, `B's talk parked "${rec}" on the server while it escorted A: ${newHolds.join(' | ')}`);
     assert.equal(peerParks, 0, `the peer parked "${rec}" (dialogue hold ON) while it escorted A and B talked to it`);
   }
-  assert.ok(peerGain > 40 || screenGain > 40, `"${rec}" did not walk toward A's destination while B talked to it (peer ${Math.round(peerGain)} u, A's screen ${Math.round(screenGain)} u) although A kept up with it (peer leader distance on its last escort lines: ${escortLeaders().slice(-4).join(', ') || 'n/a'})`);
+  assert.ok(peerGain > 40 || screenGain > 40, `"${rec}" did not walk toward A's destination while B talked to it (peer ${Math.round(peerGain)} u, A's screen ${Math.round(screenGain)} u) although A kept up with it (peer leader distance on its last escort lines: ${escortLeaders().slice(-4).join(', ') || 'n/a'}; engine: ${escortStalls().slice(-1)[0]?.replace(/^.*\[mp\] escort stall on peer: /, '') || 'no stall line'})`);
   ctx.log(`ok: B's escort of "${rec}" was ${refused ? 'refused out loud' : 'given a private copy'}, and A's ${aForked ? 'private copy' : 'escort'} kept walking`);
 }

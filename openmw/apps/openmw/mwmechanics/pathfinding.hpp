@@ -129,6 +129,12 @@ namespace MWMechanics
         /// OT3-761: the path was made by buildProvisionalPath.
         bool isProvisional() const { return mProvisional; }
 
+        /// OT3-894: how the last buildPath/buildPathByNavMesh went, for the sim peer's stall line:
+        /// the navigator's status on the first query, and what the path was made of in the end
+        /// ("navmesh", "navmesh+pathgrid", "pathgrid", "straight" or "none").
+        DetourNavigator::Status getLastNavigatorStatus() const { return mLastStatus; }
+        const char* getLastPathSource() const { return mLastSource; }
+
         /// Remove front point if exist and within tolerance
         void update(const osg::Vec3f& position, float pointTolerance, float destinationTolerance,
             UpdateFlags updateFlags, const DetourNavigator::AgentBounds& agentBounds, DetourNavigator::Flags pathFlags);
@@ -157,6 +163,8 @@ namespace MWMechanics
     private:
         bool mConstructed = false;
         bool mProvisional = false;
+        DetourNavigator::Status mLastStatus = DetourNavigator::Status::Success;
+        const char* mLastSource = "none";
         std::deque<osg::Vec3f> mPath;
         const MWWorld::CellStore* mCell = nullptr;
 
