@@ -29,6 +29,40 @@ export function leashed(getTarget, home, leash) {
   };
 }
 
+// A UNIQUE CREATURE ELSEWHERE (OT3-905): the actor probe is the player's own cell, one row per
+// record with n the count, and a fight that needs THE creature takes only n === 1. The cell's
+// levelled lists roll per load, and f8a771dc's s171 first try rolled -2,-7's three
+// ex_bittercoast_lev spawns as three scribs (net 29-31): no unique row for 120 s, while -1,-6 held
+// one rat and one kwama forager. The relay streams the neighbour cells too, so the page knows
+// every named spawn's record (netObjects, net id -> record) and its received pose (the actor
+// tap's last, 'n<net>'): this lists the ones alone of their record in their cell, outside the
+// player's, freshly posed, of a kind that fights on land (no slaughterfish), scribs last
+// (a scrib does not come at you), nearest first. `cell` is the exterior cell key "x,y".
+const CELL = 8192;
+const cellOf = (p) => `${Math.floor(p.x / CELL)},${Math.floor(p.y / CELL)}`;
+export function uniqueElsewhere(nets, last, me, { now = Date.now(), freshMs = 5000, skip = ['slaughterfish', 'slaughterfish_small'] } = {}) {
+  const groups = new Map();
+  for (const [id, rec] of Object.entries(nets || {})) {
+    const t = last && last['n' + id];
+    if (!t || !(now - t.t <= freshMs)) continue;
+    const k = rec + '@' + cellOf(t);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push({ id, rec, cell: cellOf(t), x: t.x, y: t.y, z: t.z, d: Math.hypot(t.x - me.x, t.y - me.y) });
+  }
+  const mine = cellOf(me);
+  return [...groups.values()].filter((g) => g.length === 1).map((g) => g[0])
+    .filter((c) => c.cell !== mine && !skip.includes(c.rec))
+    .sort((a, b) => (a.rec === 'scrib') - (b.rec === 'scrib') || a.d - b.d);
+}
+// Where to stand beside such a creature without leaving its cell: `off` u from it, toward the
+// middle of its cell (a creature near the edge would otherwise put the player next door).
+export function besideInCell(c, off = 200) {
+  const [cx, cy] = c.cell.split(',').map(Number);
+  const mx = (cx + 0.5) * CELL, my = (cy + 0.5) * CELL;
+  const dx = mx - c.x, dy = my - c.y, d = Math.hypot(dx, dy) || 1;
+  return { x: Math.round(c.x + (dx / d) * off), y: Math.round(c.y + (dy / d) * off), z: Math.round(c.z + 16) };
+}
+
 // FOCUS LIKE A PLAYER (s64, s171): click into the canvas, close the first-join tour, take the
 // pointer lock, keep the keyboard on the canvas.
 export async function focus(c) {

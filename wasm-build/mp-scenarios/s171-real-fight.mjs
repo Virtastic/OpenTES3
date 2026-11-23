@@ -34,6 +34,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { besideInCell, uniqueElsewhere } from './_realfight.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 export const managedPeer = true; // the dev box shape: the server spawns and anchors the peer
@@ -63,8 +64,25 @@ export default async function run(ctx) {
   await a.waitFor('window.omw.state.state === "Joined"', 60_000, 'joined');
   await a.cmd('snapto:' + SPOT);
   await a.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 180_000, 'the peer holds the cell (actors puppeted)');
-  await a.waitFor(`(function(){var pr=JSON.parse(window.omw.state.actorProbe||"{}");return Object.values(JSON.parse(window.omw.state.netObjects||"{}")).some(function(r){var p=pr[r];return p&&!p.dead&&p.n===1;});})()`,
-    120_000, 'a living, unique, named creature in the probe');
+  // OT3-905: THE LEVELLED ROLL CAN LEAVE NO UNIQUE CREATURE HERE. f8a771dc's first try rolled
+  // -2,-7's three spawns as three scribs (n = 3) and waited 120 s for nothing; the retry rolled
+  // otherwise and passed in 44 s. When the cell has none, walk over (an announced snap) to one
+  // that stands alone of its record in a neighbour cell the relay already streams.
+  const UNIQUE = `(function(){var pr=JSON.parse(window.omw.state.actorProbe||"{}");return Object.values(JSON.parse(window.omw.state.netObjects||"{}")).some(function(r){var p=pr[r];return p&&!p.dead&&p.n===1;});})()`;
+  const settle = (ms, what) => a.waitFor(UNIQUE, ms, what).then(() => true, () => false);
+  let unique = await settle(45_000, 'a living, unique, named creature in the probe');
+  for (let tries = 0, tried = new Set(); !unique && tries < 4; tries++) {
+    const v = JSON.parse(await a.eval(`JSON.stringify({ nets: JSON.parse(window.omw.state.netObjects||"{}"), probe: JSON.parse(window.omw.state.actorProbe||"{}"),
+      last: (window.__omwActorTap||{}).last||{}, me: JSON.parse(window.omw.state.pose||"{}"), now: Date.now() })`));
+    const c = uniqueElsewhere(v.nets, v.last, v.me, { now: v.now }).find((x) => !tried.has(x.cell));
+    ctx.log(`  (no unique living creature in the player's cell: probe ${Object.entries(v.probe).map(([r, p]) => r + 'x' + p.n + (p.dead ? '(dead)' : '')).join(' ')}; ${c ? `moving beside ${c.rec} net ${c.id} in ${c.cell}, ${f0(c.d)} u off` : 'none alone in a neighbour cell yet'})`);
+    if (!c) { unique = await settle(15_000, 'a unique creature'); continue; }
+    tried.add(c.cell);
+    const at = besideInCell(c);
+    await a.cmd(`snapto:${at.x},${at.y},${at.z}`);
+    unique = await settle(60_000, 'a living, unique, named creature in the probe');
+  }
+  assert.ok(unique, 'no living, unique, named creature in the probe, here or beside one in a neighbour cell');
 
   // FOCUS LIKE A PLAYER (s64): click into the canvas, close the tour, take the pointer lock.
   await a.mouseHold(60);
