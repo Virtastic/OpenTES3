@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { Downed, type DownedRules } from '../src/core/downed';
 import type { Player, Roster } from '../src/core/players';
 import { Combat } from '../src/core/combat';
+import { PvpPairsTable, pvpRule, type PvpPairsBody } from '../src/core/pvp-pairs';
 
 const RULES: DownedRules = {
   whenAlone: false, reviveBy: 'anyone', holdMs: 5000, range: 150,
@@ -29,6 +30,8 @@ function rig(withPeers: boolean) {
   const players = new Map<number, Player>();
   const peers: Player[] = [mk(100, undefined as unknown as string, true), mk(101, undefined as unknown as string, true)];
   const sent: { to: number; name: string; body: Record<string, unknown> }[] = [];
+  const ended: { id: number; at: number }[] = []; // OT3-904: protectionEnded calls
+  const onEnded: ((id: number) => void)[] = [];
   const d = new Downed(RULES, {
     now: () => now,
     setTimer: (fn, ms) => { const id = ++seq; timers.set(id, { at: now + ms, fn }); return id; },
@@ -42,6 +45,7 @@ function rig(withPeers: boolean) {
     respawn: () => {},
     maxHealth: () => 80,
     ...(withPeers ? { peers: () => peers } : {}),
+    protectionEnded: (id) => { ended.push({ id, at: now }); for (const f of onEnded) f(id); },
   });
   const advance = (ms: number) => {
     const until = now + ms;
@@ -57,7 +61,7 @@ function rig(withPeers: boolean) {
   };
   const toPeers = () => sent.filter((e) => e.to >= 100);
   for (const p of [mk(1), mk(2)]) players.set(p.id, p);
-  return { d, players, peers, sent, toPeers, advance };
+  return { d, players, peers, sent, toPeers, advance, ended, onEnded, now: () => now };
 }
 
 test('peers hear PlayerDowned, PlayerRevived and PlayerDownedEnd (never ReviveState), every peer', () => {
@@ -151,4 +155,70 @@ test('combat: a protected (just revived) player deals no harm through the server
   prot.clear();
   hit(1, 2);
   assert.equal(got(2), 1, 'control: after the window the hit lands');
+});
+
+// OT3-904 (s204 on f8a771dc, both tries): the second down's blow landed 1.1 s after the revive
+// protection ran out; the server let it through (untouchable() false) but the peer refused it,
+// "pvp pair not listed ... mayHitMe=[]": the peers' PvpPairs table was pushed only by the 2 s pass,
+// edges (a duel, a flag, busy) and hellos -- never when the window ran out -- and the pass ran a few
+// ms before the window's end whenever the hold had started just after a pass (the hold and the
+// window are whole seconds: 12 + 20). The window's end is now an edge of its own.
+test('the end of the protection window pushes the peers a PvpPairs table that lists the duel partner again, at once', () => {
+  const r = rig(true);
+  const duel = (a: number, v: number) => (a === 1 && v === 2) || (a === 2 && v === 1);
+  const rule = pvpRule({
+    hit: duel, untouchable: (id) => r.d.untouchable(id), shielded: () => false,
+    cellOf: () => '0,0', levelOf: () => 1, partyOf: () => undefined, consentKey: () => 'd', rules: () => [],
+  });
+  const table = new PvpPairsTable();
+  const pushes: { at: number; body: PvpPairsBody }[] = [];
+  const push = () => pushes.push({ at: r.now(), body: table.sync([1, 2], rule.allow, () => [1, 2], rule.sigOf, rule.global()) });
+  r.onEnded.push(() => push());
+  push();
+  assert.deepEqual(pushes.at(-1)!.body.v, { 1: [2], 2: [1] }, 'a duel: each may hurt the other');
+  r.d.onDeath(r.players.get(2)!);
+  push();
+  assert.deepEqual(pushes.at(-1)!.body.v, {}, 'downed: nobody may hurt them, and they hurt nobody');
+  r.d.start(r.players.get(1)!, 2);
+  r.advance(RULES.holdMs);
+  assert.equal(r.d.isProtected(2), true, 'revived, protected');
+  const revivedAt = r.now();
+  push(); // a pass inside the window
+  assert.deepEqual(pushes.at(-1)!.body.v, {});
+  const before = pushes.length;
+  r.advance(RULES.protectMs - 1);
+  assert.equal(pushes.length, before, 'nothing while the window runs');
+  assert.equal(r.ended.length, 0);
+  r.advance(1);
+  assert.deepEqual(r.ended, [{ id: 2, at: revivedAt + RULES.protectMs }], 'protectionEnded at the window\'s end, once');
+  assert.equal(pushes.length, before + 1, 'the end pushed the table');
+  assert.deepEqual(pushes.at(-1)!.body.v, { 1: [2], 2: [1] }, 'the duel partner may hurt them again from the end of the window');
+  r.advance(60_000);
+  assert.equal(r.ended.length, 1, 'no second call');
+});
+
+test('protectionEnded: a window lifted early by staff says so once; a disconnect or a new window cancels the old timer', () => {
+  const r = rig(true);
+  r.d.onDeath(r.players.get(2)!);
+  r.d.start(r.players.get(1)!, 2);
+  r.advance(RULES.holdMs);
+  assert.equal(r.d.staffUnprotect(2), true);
+  assert.deepEqual(r.ended.map((e) => e.id), [2], 'lifted: the peers are told now');
+  r.advance(RULES.protectMs * 2);
+  assert.equal(r.ended.length, 1, 'the lifted window\'s timer does not fire again');
+  assert.equal(r.d.staffUnprotect(2), false);
+  assert.equal(r.ended.length, 1, 'nothing running: nothing said');
+  // Revived again, then gone: no call for a player who left.
+  r.d.onDeath(r.players.get(2)!);
+  r.d.start(r.players.get(1)!, 2);
+  r.advance(RULES.holdMs);
+  r.players.delete(2);
+  r.d.onDisconnect(2);
+  r.advance(RULES.protectMs * 2);
+  assert.equal(r.ended.length, 1, 'a disconnect drops the window without a push (the pass drops their pairs)');
+});
+
+test('OT3-904 wiring: server.ts pushes the PvpPairs table when a protection window ends', () => {
+  const src = readFileSync(join(process.cwd(), 'src', 'server.ts'), 'utf8');
+  assert.match(src, /protectionEnded: \(\) => pushPvpPairs\(\)/);
 });

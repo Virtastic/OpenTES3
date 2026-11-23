@@ -117,6 +117,10 @@ export interface DownedDeps {
   /** OT3-322 (L3): do these two see `cellKey` in the same phase (the per-character world)?
    *  Absent = one view for everyone. */
   sameView?(a: Player, b: Player, cellKey: string): boolean;
+  /** OT3-904: `id`'s revive protection ended (its window ran out, or staff lifted it): untouchable()
+   *  turned false with no event, so the peers' PvpPairs table (pvp-pairs.ts) must be pushed now.
+   *  The 2 s pass alone left a blow the server accepts refused on the peer for up to 2 s. */
+  protectionEnded?(id: number): void;
 }
 
 interface Hold { byId: number; timer: Timer; at: number; paused: boolean }
@@ -146,6 +150,7 @@ export class Downed {
   private readonly reviving = new Map<number, number>(); // reviverId -> downedId
   private readonly history = new Map<string, number[]>(); // charId -> down times (in memory only)
   private readonly protectUntil = new Map<number, number>();
+  private readonly protectTimer = new Map<number, Timer>(); // OT3-904: fires protectionEnded at the window's end
   private readonly ended = new Map<number, number>(); // id -> when they last respawned out of downed
   private readonly takenSeq = new Map<number, number>(); // id -> the client's number of the last death taken (OT3-707)
   private readonly away = new Map<string, Down>(); // charId -> a down whose owner is offline (clock running)
@@ -164,6 +169,37 @@ export class Downed {
   }
   /** No harmful hit lands: downed, or inside the post-revive protection window. */
   untouchable(id: number): boolean { return this.isDowned(id) || this.isProtected(id); }
+
+  /** The post-revive protection window starts now. OT3-904: a timer says when it ends, because
+   *  nothing else does: the peers' PvpPairs table keeps refusing every blow on this player until it
+   *  is pushed again, and the 2 s pass (the only push before) runs just before the end whenever the
+   *  revive landed just after a pass (s204 on f8a771dc: the blow 1.1 s past the window refused). */
+  private protect(id: number): void {
+    const until = this.d.now() + this.rules.protectMs;
+    this.protectUntil.set(id, until);
+    this.armProtectEnd(id, until);
+  }
+  private armProtectEnd(id: number, until: number): void {
+    const old = this.protectTimer.get(id);
+    if (old !== undefined) this.d.clearTimer(old);
+    this.protectTimer.set(id, this.d.setTimer(() => {
+      this.protectTimer.delete(id);
+      if (this.protectUntil.get(id) !== until) return; // replaced or lifted meanwhile
+      // A timer may fire a hair before the clock reaches the end: wait out the rest.
+      if (this.isProtected(id)) { this.armProtectEnd(id, until); return; }
+      this.protectUntil.delete(id);
+      this.d.protectionEnded?.(id);
+    }, Math.max(1, until - this.d.now())));
+  }
+  /** Protection lifted early (staff, a respawn, a disconnect). True = a window was running. */
+  private unprotect(id: number, tell: boolean): boolean {
+    const had = this.isProtected(id);
+    this.protectUntil.delete(id);
+    const t = this.protectTimer.get(id);
+    if (t !== undefined) { this.d.clearTimer(t); this.protectTimer.delete(id); }
+    if (had && tell) this.d.protectionEnded?.(id);
+    return had;
+  }
   reviverOf(id: number): number | undefined { return this.downed.get(id)?.hold?.byId; }
   /** A PlayerDeath that is not a new death: the client re-sends it every 5 s while its engine
    *  holds the body dead (identity.lua), and a downed player's engine does for the whole down;
@@ -358,8 +394,7 @@ export class Downed {
     const p = this.d.byId(s.id);
     this.clearDown(s);
     if (!p) return;
-    const now = this.d.now();
-    this.protectUntil.set(p.id, now + this.rules.protectMs);
+    this.protect(p.id);
     const max = this.d.maxHealth(p.id);
     const hp = Math.max(1, Math.round((max ?? 40) * this.rules.hpFraction));
     // Up where they lie: standUp skips the client's teleport.
@@ -409,7 +444,7 @@ export class Downed {
     if (!s) return false;
     if (s.hold) this.cancelHoldBy(s.hold.byId, 'replaced');
     this.clearDown(s);
-    this.protectUntil.set(p.id, this.d.now() + this.rules.protectMs);
+    this.protect(p.id);
     const hp = Math.max(1, Math.round((this.d.maxHealth(p.id) ?? 40) * this.rules.hpFraction));
     this.d.send(p, 'PlayerResurrect', {
       cellKey: s.cellKey, x: s.x, y: s.y, z: s.z, standUp: true, hp,
@@ -435,7 +470,7 @@ export class Downed {
     const owed = this.owed.delete(charId);
     if (p) {
       this.dropArrived(p.id);
-      this.protectUntil.delete(p.id);
+      this.unprotect(p.id, true);
       const s = this.downed.get(p.id);
       if (s) { this.end(s, 'giveup'); return 'down'; }
       this.ended.set(p.id, this.d.now());
@@ -471,9 +506,7 @@ export class Downed {
 
   /** Staff lift the post-revive protection window early. False = none was running. */
   staffUnprotect(id: number): boolean {
-    const had = this.isProtected(id);
-    this.protectUntil.delete(id);
-    return had;
+    return this.unprotect(id, true);
   }
 
   private helpPing(p: Player): void {
@@ -520,7 +553,7 @@ export class Downed {
     this.cancelHoldBy(id, 'reviver_left');
     const s = this.downed.get(id);
     if (s) this.park(s);
-    this.protectUntil.delete(id);
+    this.unprotect(id, false); // gone: the next pass drops their pairs
     this.help.delete(id);
     this.ended.delete(id);
     this.takenSeq.delete(id);
