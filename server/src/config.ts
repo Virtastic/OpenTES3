@@ -698,6 +698,11 @@ export const DASHBOARD_FILE = 'config.dashboard.toml';
 /** How many previous versions to keep for the boot-time fallback ladder. */
 export const DASHBOARD_SNAPSHOTS = 5;
 
+/** OT3-906: the longest revive protection window [rules].reviveProtectSec may set. The sim peer
+ *  (avatars.lua / avatar.lua PROTECT_MAX_S) caps a revive's protectMs at this same value, only to
+ *  refuse a malformed message: the window it keeps is the one the server sends. Raise both together. */
+export const REVIVE_PROTECT_MAX_SEC = 60;
+
 export function snapshotNames(): string[] {
   return Array.from({ length: DASHBOARD_SNAPSHOTS }, (_, i) => `${DASHBOARD_FILE}.${i + 1}`);
 }
@@ -843,7 +848,7 @@ function parseDowned(t: Tree) {
     bleedOutSec,
     downsWindowMin: ranged('downsWindowMin', 5, 0, 1440),
     reviveHpFraction: ranged('reviveHpFraction', 0.25, 0, 1, true),
-    reviveProtectSec: ranged('reviveProtectSec', 3, 0, 60),
+    reviveProtectSec: ranged('reviveProtectSec', 3, 0, REVIVE_PROTECT_MAX_SEC),
     reviveFacingDeg: ranged('reviveFacingDeg', 75, 0, 180),
   };
 }

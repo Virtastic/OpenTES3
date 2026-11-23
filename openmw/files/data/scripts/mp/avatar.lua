@@ -128,7 +128,7 @@ local barsSeeded = false
 -- OT3-278: the same for attribute damage (`<attr>_damage` in a doc's attributes).
 local damageSeeded = false
 local dn = { on = false, deadline = 0, protectUntil = 0, floorHp = nil, killSaid = false }
-dn.PROTECT_MAX_S, dn.SAFETY_DEFAULT_S = 10, 70
+dn.PROTECT_MAX_S, dn.SAFETY_DEFAULT_S = 60, 70 -- OT3-906: = avatars.lua PROTECT_MAX_S (config.ts REVIVE_PROTECT_MAX_SEC)
 function dn.protectedNow() return core.getRealTime() < dn.protectUntil end
 -- A down this engine did not cause (the owner's client died where this peer does not hold the
 -- cell; a body rebuilt alive at 10% after a restart or handoff): make it the corpse it is.

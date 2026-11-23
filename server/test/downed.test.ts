@@ -12,8 +12,8 @@ import { deathPenalty } from '../src/plugins/builtin/death-penalty';
 import type { PluginApi, PluginPlayer } from '../src/plugins/api';
 import type { Config } from '../src/config';
 import { HelperRewards, REVIVE_GOLD } from '../src/core/helperrewards';
-import { loadConfig } from '../src/config';
-import { writeFileSync } from 'node:fs';
+import { loadConfig, REVIVE_PROTECT_MAX_SEC } from '../src/config';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpDataDir } from './helpers';
 import { onLog, type LogEntry } from '../src/log';
@@ -541,6 +541,23 @@ test('config: downed is off by default; tunables parse and bad values refuse to 
   assert.throws(() => loadConfig(write('bleedOutSec = []')));
   assert.throws(() => loadConfig(write('reviveHoldSec = 0')));
   assert.throws(() => loadConfig(write('reviveHpFraction = 1.5')));
+});
+
+// OT3-906: the server's revive window is the one the sim peer keeps. The peer caps a revive's
+// protectMs only against a malformed message, at the most [rules].reviveProtectSec may be; at a
+// 10 s cap it said "protection over" 10 s into s204's 20 s window.
+test('OT3-906: reviveProtectSec is bounded by REVIVE_PROTECT_MAX_SEC, and the sim peer caps at that same value', (t) => {
+  const dir = tmpDataDir();
+  const write = (rules: string) => { writeFileSync(join(dir, 'config.toml'), `[rules]\n${rules}\n`); return dir; };
+  assert.equal(loadConfig(write('reviveProtectSec = 20')).rules.reviveProtectSec, 20);
+  assert.equal(loadConfig(write(`reviveProtectSec = ${REVIVE_PROTECT_MAX_SEC}`)).rules.reviveProtectSec, REVIVE_PROTECT_MAX_SEC);
+  assert.throws(() => loadConfig(write(`reviveProtectSec = ${REVIVE_PROTECT_MAX_SEC + 0.5}`)));
+  const mp = join(import.meta.dirname, '../../openmw/files/data/scripts/mp');
+  if (!existsSync(join(mp, 'avatars.lua')) || !existsSync(join(mp, 'avatar.lua'))) { t.skip('peer Lua not in this tree'); return; }
+  const avs = /\nlocal PROTECT_MAX_S = (\d+)/.exec(readFileSync(join(mp, 'avatars.lua'), 'utf8'));
+  const av = /dn\.PROTECT_MAX_S, dn\.SAFETY_DEFAULT_S = (\d+),/.exec(readFileSync(join(mp, 'avatar.lua'), 'utf8'));
+  assert.equal(Number(avs?.[1]), REVIVE_PROTECT_MAX_SEC, 'avatars.lua PROTECT_MAX_S');
+  assert.equal(Number(av?.[1]), REVIVE_PROTECT_MAX_SEC, 'avatar.lua dn.PROTECT_MAX_S');
 });
 
 test('helper credit for a hold revive: once per rescued player per 10 minutes, in the ledger', () => {

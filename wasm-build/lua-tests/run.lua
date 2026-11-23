@@ -11705,9 +11705,18 @@ do
     av.eventHandlers.mpAvatarInput({ seq = 3, id = 1, move = 0, side = 0, yaw = 0, pitch = 0, flags = 8 + 16 })
     av.engineHandlers.onUpdate(0.05)
     check('after the window: hits land and the swing flows again', onHit(npcHit) == nil and me.controls.use == 1)
-    av.eventHandlers.mpAvatarDowned({ kind = 'revive', hp = 20, protectMs = 600000 })
+    -- OT3-906: the server's window is the window (s204 runs reviveProtectSec = 20); at a 10 s cap
+    -- the body said "protection over" halfway through it.
+    av.eventHandlers.mpAvatarDowned({ kind = 'revive', hp = 20, protectMs = 20000 })
     now = now + 10.5
-    check('a protectMs beyond 10 s is capped (no permanent invulnerability)', onHit(npcHit) == nil)
+    check('OT3-906: a 20 s window from the server is still on 10.5 s in', onHit(npcHit) == false)
+    now = now + 9.6
+    check('OT3-906: ...and over at 20.1 s', onHit(npcHit) == nil)
+    av.eventHandlers.mpAvatarDowned({ kind = 'revive', hp = 20, protectMs = 600000 })
+    now = now + 59.9
+    check('a protectMs beyond the config maximum is capped at 60 s: on at 59.9 s', onHit(npcHit) == false)
+    now = now + 0.2
+    check('...and off at 60.1 s (no permanent invulnerability)', onHit(npcHit) == nil)
     dead = true; hp.current = 0
     av.eventHandlers.mpAvatarDowned({ kind = 'revive', hp = 20, protectMs = 3000 })
     check('a revive that reaches a body still dead does not write bars onto the corpse', hp.current == 0)
@@ -11794,6 +11803,23 @@ do
     env.advance(3.2)
     avs.downedTick(env.now())
     check('the window ends on its own clock; the switch goes off', not avs.isProtected(1) and busy[#busy].b == false)
+    -- OT3-906: the server's protectMs is the window, whole (s204: 20 s; the peer said
+    -- "protection over" at 10 s while core/downed.ts still held the player untouchable).
+    avs.downedRevive(1, { hp = 20, protectMs = 20000 })
+    check('OT3-906: a 20 s window reaches the body whole', last('mpAvatarDowned').d.protectMs == 20000,
+      tostring(last('mpAvatarDowned').d.protectMs))
+    env.advance(10.5)
+    avs.downedTick(env.now())
+    check('OT3-906: ...and the peer keeps it 10.5 s in', avs.isProtected(1))
+    env.advance(9.7)
+    avs.downedTick(env.now())
+    check('OT3-906: ...and ends it at 20.2 s', not avs.isProtected(1) and busy[#busy].b == false)
+    avs.downedRevive(1, { hp = 20, protectMs = 600000 })
+    check('a protectMs beyond the config maximum is sent on capped at 60 s', last('mpAvatarDowned').d.protectMs == 60000,
+      tostring(last('mpAvatarDowned').d.protectMs))
+    env.advance(60.2)
+    avs.downedTick(env.now())
+    check('...and the peer ends it at 60 s', not avs.isProtected(1))
     -- OT3-535 decision 4: busy is social only, so the switch goes off even for a player in a menu.
     avs.busyOf = function() return true end
     avs.downedRevive(1, { hp = 20, protectMs = 3000 })
@@ -11840,6 +11866,18 @@ do
   check('global.lua: the tick runs; no busy flag reaches the avatars (OT3-535 decision 4)', gl:find('av.downedTick(now)', 1, true) ~= nil
     and gl:find('av.busyOf', 1, true) == nil)
   local avsrc = io.open('./openmw/files/data/scripts/mp/avatar.lua'):read('*a')
+  -- OT3-906: both peer caps are the server's own maximum for [rules].reviveProtectSec.
+  local cfgf = io.open('./server/src/config.ts')
+  if cfgf then
+    local cfg = cfgf:read('*a'); cfgf:close()
+    local srvMax = tonumber(cfg:match('export const REVIVE_PROTECT_MAX_SEC = (%d+)'))
+    local avsCap = tonumber(io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a'):match('\nlocal PROTECT_MAX_S = (%d+)'))
+    local avCap = tonumber(avsrc:match('dn%.PROTECT_MAX_S, dn%.SAFETY_DEFAULT_S = (%d+),'))
+    check('OT3-906: avatars.lua and avatar.lua cap protectMs at config.ts REVIVE_PROTECT_MAX_SEC, which bounds reviveProtectSec',
+      srvMax ~= nil and avsCap == srvMax and avCap == srvMax
+      and cfg:find("reviveProtectSec: ranged('reviveProtectSec', 3, 0, REVIVE_PROTECT_MAX_SEC)", 1, true) ~= nil,
+      tostring(srvMax) .. '/' .. tostring(avsCap) .. '/' .. tostring(avCap))
+  end
   check('avatar.lua: the hit veto checks downed/protected before the pvp policy',
     avsrc:find("if dn.on or dn.protectedNow() then sayVeto(dn.on and 'downed' or 'protected', attack); return false end\n        if not pvp.allows(attack.attacker) then sayVeto('pvp pair not listed', attack); return false end", 1, true) ~= nil)
 end

@@ -1300,7 +1300,10 @@ end
 local downedSet = {} -- id -> { deadline = realtime, body = id of the body last told 'on' }
 local protectSet = {} -- id -> { untilT = realtime, sweptAt = realtime }
 local DOWNED_SLACK_S = 10
-local PROTECT_MAX_S = 10 -- a protectMs beyond this is a bad message, not a rule
+-- OT3-906: the server's protectMs IS the window (core/downed.ts protectUntil, [rules].reviveProtectSec,
+-- s204 runs 20 s); this cap only refuses a malformed message, so it is config.ts REVIVE_PROTECT_MAX_SEC
+-- (the most reviveProtectSec may be). At 10 the peer said "protection over" 10 s into a 20 s window.
+local PROTECT_MAX_S = 60
 local RESPAWN_GRACE_S = 5 -- OT3-788: a respawned body is out of new fights this long
 local respawnGrace = {} -- id -> realtime the respawn grace ends
 local downedTickAt = 0
