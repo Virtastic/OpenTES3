@@ -26,6 +26,14 @@ test('gpu-modes: WebGL2 modes untouched, WebGPU modes flagged and fail fast on a
   assert.ok(sw.chromeArgs.includes('--enable-unsafe-webgpu'));
   assert.ok(sw.chromeArgs.includes('--use-webgpu-adapter=swiftshader'));
   assert.ok(m.webgpuMode('webgpu-gpu').chromeArgs.includes('--enable-features=Vulkan'));
+  // OT3-256, measured on the Arc (gpu-modes.mjs): WebGL2 stays on the angle-gpu path (gl-egl), never
+  // ANGLE-Vulkan; --disable-vulkan-surface leaves the canvas unpresented; SwiftShader presents only
+  // with a Vulkan compositor (--use-vulkan=swiftshader).
+  const gpu = m.webgpuMode('webgpu-gpu').chromeArgs;
+  assert.ok(gpu.includes('--use-angle=gl-egl') && gpu.includes('--use-gl=angle') && gpu.includes('--enable-unsafe-webgpu'));
+  for (const a of [...gpu, ...sw.chromeArgs]) assert.ok(!['--use-angle=vulkan', '--disable-vulkan-surface'].includes(a), a);
+  assert.ok(sw.chromeArgs.includes('--use-vulkan=swiftshader') && sw.chromeArgs.includes('--enable-features=Vulkan'));
+  assert.ok(sw.chromeArgs.includes('--use-angle=swiftshader'));
   sw.chromeArgs.push('x');
   assert.ok(!m.webgpuMode('webgpu-swiftshader').chromeArgs.includes('x'), 'a copy, not the shared list');
 
@@ -38,6 +46,11 @@ test('gpu-modes: WebGL2 modes untouched, WebGPU modes flagged and fail fast on a
   assert.equal(m.rendererVerdict(sw, { chosen: 'webgpu', adapter: 'google/swiftshader' }), null);
   assert.match(m.rendererVerdict(sw, null), /no renderer decision/);
   assert.match(m.rendererVerdict(sw, { chosen: 'webgl2', reason: 'no-navigator-gpu' }), /fell back to webgl2 \(no-navigator-gpu\).*Vulkan/);
+  // OT3-256: the page takes a software adapter when the URL asks for WebGPU, so webgpu-gpu checks it.
+  const g = m.webgpuMode('webgpu-gpu');
+  assert.equal(m.rendererVerdict(g, { chosen: 'webgpu', adapter: 'intel/gen-12hp' }), null);
+  assert.match(m.rendererVerdict(g, { chosen: 'webgpu', adapter: 'google/swiftshader' }), /webgpu-gpu: the client is on a software adapter \(google\/swiftshader\)/);
+  assert.match(m.rendererVerdict(g, { chosen: 'webgpu', adapter: 'mesa/llvmpipe' }), /software adapter/);
 });
 
 test('the harness, smoke and perf runners use the shared modes; run-harness maps HARNESS_RENDERER', opts, () => {
@@ -53,6 +66,9 @@ test('the harness, smoke and perf runners use the shared modes; run-harness maps
   assert.match(r, /HARNESS_RENDERER/);
   const d = readFileSync(join(ROOT, 'wasm-build', 'Dockerfile.harness-peer'), 'utf8');
   assert.match(d, /ARG WEBGPU=0/);
+  assert.match(d, /mesa-vulkan-drivers/);
+  const probe = readFileSync(join(ROOT, 'wasm-build', 'webgpu-probe.mjs'), 'utf8');
+  assert.match(probe, /from '\.\/gpu-modes\.mjs'/, 'the probe launches the modes the harness uses');
 });
 
 test('perf-table: medians per cell, fallbacks flagged, verdict lists where WebGPU is worse', opts, async () => {

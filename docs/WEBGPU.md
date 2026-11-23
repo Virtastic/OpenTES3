@@ -35,7 +35,7 @@ The rules this work keeps:
 | OT3-253 | WG11 GUI and maps | **ring/pipeline/fog/rects written, unbaked; render manager + map RTTs need WG6** | `wasm-build/webgpu/wg_gui.{hpp,cpp}`, host test `webgpu/test/wg_gui_test.cpp` |
 | OT3-254 | WG12 readback | **async helper written, unbaked; engine call sites need WG6** | `wasm-build/webgpu/wg_readback.{hpp,cpp}`, host test `webgpu/test/wg_readback_test.cpp` |
 | OT3-255 | WG13 selection/fallback/device loss | **done** (unit-tested; needs a browser run) | `play/index.html` `/*RENDERER*/`, `/*RENDERER_BOOT*/`; `server/test/renderer-select.test.ts` |
-| OT3-256 | WG14 harness modes | **done, unswept** | `wasm-build/gpu-modes.mjs`, mp-harness/smoke, run-harness `HARNESS_RENDERER`, Dockerfile.harness-peer `WEBGPU` |
+| OT3-256 | WG14 harness modes | **flags verified on the Arc (probe), no scenario yet** | `wasm-build/gpu-modes.mjs`, mp-harness/smoke, run-harness `HARNESS_RENDERER`, Dockerfile.harness-peer `WEBGPU` |
 | OT3-257 | WG15 measure | **plumbing done**, no numbers | perf-ab.mjs fields, `wasm-build/perf-table.mjs` |
 | OT3-258 | WG16 rollout | **plumbing done**, plan below | policy/setting/telemetry in index.html, `deploy/mp-health.py` section |
 
@@ -119,17 +119,57 @@ now also matches "device lost"). The second loss in a tab reloads onto WebGL2.
 Render scale and tiers: unchanged code paths. The tier logic only writes engine settings, and the
 render scale resizes `#canvas`, which the WebGPU surface follows each frame.
 
-### WG14: harness modes (done, unswept)
+### WG14: harness modes (flags verified on the Arc, no scenario run yet)
 
-`SMOKE_GL=webgpu-gpu` (Vulkan on the box GPU) and `webgpu-swiftshader` (Chrome's SwiftShader
-Vulkan, CPU) in `wasm-build/gpu-modes.mjs`, used by mp-harness.mjs, smoke.mjs and perf-ab.mjs.
-Every other `SMOKE_GL` value returns null there and keeps its flags. A WebGPU mode appends
-`renderer=webgpu` to the game URL and mp-harness checks `window.__omwRenderer` twice (before the
-engine loads and once joined): a client that fell back stops the scenario with the reason and
-the adapter. `HARNESS_RENDERER=webgpu bash ci/jenkins/run-harness.sh` builds the harness image
-with `WEBGPU=1` (libvulkan1, mesa-vulkan-drivers, vulkan-tools) and picks the mode (gpu when the
-NVIDIA runtime is in use; without one, as on the laptop, it is SwiftShader). Left for the sweep: one screenshot scenario green in each mode (acceptance), and
-confirming the Chrome flags (taken from Chromium/Dawn CI, unverified here).
+`SMOKE_GL=webgpu-gpu` (Dawn on the box's Vulkan driver) and `webgpu-swiftshader` (Chrome's bundled
+SwiftShader Vulkan, CPU) in `wasm-build/gpu-modes.mjs`, used by mp-harness.mjs, smoke.mjs and
+perf-ab.mjs. Every other `SMOKE_GL` value returns null there and keeps its flags. A WebGPU mode
+appends `renderer=webgpu` to the game URL and mp-harness checks `window.__omwRenderer` twice
+(before the engine loads and once joined): a client that fell back, or a webgpu-gpu client that
+landed on a software adapter (the page accepts one when the URL asks for WebGPU), stops the
+scenario with the reason and the adapter.
+
+`HARNESS_RENDERER=webgpu bash ci/jenkins/run-harness.sh` builds the harness image with `WEBGPU=1`
+(libvulkan1, mesa-vulkan-drivers, vulkan-tools) and picks the mode from the same GPU decision as
+WebGL2 sweeps (`HARNESS_GPU`): **any GPU, nvidia or the DRI render node, gets webgpu-gpu**, so the
+laptop's Arc A750 runs it through Mesa's ANV with `/dev/dri` and the render/video groups passed
+exactly as for `angle-gpu`; only a box with no GPU (or `HARNESS_GPU=0`) gets webgpu-swiftshader.
+One `SMOKE_GL` per container (`server/test/harness-gpu.test.ts`).
+
+**Flags, measured 2026-11-23** with `wasm-build/webgpu-probe.mjs` (adapter + device, a WebGPU
+canvas cleared green and read back through a 2D canvas, a WebGL2 clear read back) in the harness
+image's google-chrome 158 plus Ubuntu 24.04's mesa-vulkan-drivers 25.2.8:
+
+| mode, device | WebGPU adapter | WebGPU canvas | WebGL2 |
+|---|---|---|---|
+| webgpu-gpu, /dev/dri (Arc) | intel/gen-12hp, not fallback, 27 features (bc, timestamp-query, shader-f16) | presents | ANGLE (Intel, Mesa ... A750 (DG2), OpenGL ES 3.2) = the angle-gpu path |
+| webgpu-gpu, no device | google/swiftshader (fallback) | does not present | llvmpipe: probe fails, harness verdict fails |
+| webgpu-swiftshader, either | google/swiftshader | presents | ANGLE (Google, Vulkan 1.3.0 (SwiftShader ...)) |
+| angle-gpu (WebGL2 baseline), /dev/dri | none | - | ANGLE (Intel, Mesa ... OpenGL ES 3.2) |
+
+What the measurement changed against the first cut (copied from Dawn CI / Chrome's headless
+WebGPU guidance):
+- webgpu-gpu: `--enable-features=Vulkan` is what gives Dawn the real GPU (without it: SwiftShader).
+  `--use-angle=vulkan` is dropped: it does work once the image has a Vulkan ICD (the CLAUDE.md
+  note "no GL context" is about the WebGL2 image, which has none), but it moves WebGL2 to
+  ANGLE-Vulkan, off the gl-egl path every WebGL2 sweep measured. WebGL2 now stays on gl-egl.
+  `--disable-vulkan-surface` leaves the WebGPU canvas unpresented (reads back 0,0,0,0): not used.
+- webgpu-swiftshader: `--use-webgpu-adapter=swiftshader` alone gets an adapter whose canvas never
+  presents ("Could not find SharedImageBackingFactory ... WebgpuSwapChainTexture"); adding
+  `--enable-features=Vulkan --use-vulkan=swiftshader` fixes it.
+
+Probe before a WebGPU sweep (seconds, no scenario), in the WEBGPU=1 harness image:
+
+```
+docker run --rm --device /dev/dri --group-add $(getent group render | cut -d: -f3) \
+  --group-add $(getent group video | cut -d: -f3) --user $(id -u):$(id -g) -e HOME=/tmp \
+  -v $PWD:/repo --entrypoint sh openmw-harness-peer:local \
+  -c 'SMOKE_GL=webgpu-gpu node wasm-build/webgpu-probe.mjs'
+```
+
+Exit 0 and one JSON line = adapter, presentation and WebGL2 all good. Left for the sweep: one
+screenshot scenario green in each mode with an `OMW_WEBGPU=1` engine (acceptance). NVIDIA is
+unmeasured (the retired build server); its Vulkan ICD comes from the nvidia runtime.
 
 ### WG15: measurement (plumbing done, no numbers)
 

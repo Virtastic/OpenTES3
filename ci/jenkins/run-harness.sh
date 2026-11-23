@@ -45,7 +45,8 @@ ls -la play/openmw.wasm play/openmw.data
 echo "==> harness image on top of $PEER"
 docker tag "$PEER" openmw-simpeer:local
 # OT3-256: HARNESS_RENDERER=webgpu adds the Vulkan loader + Mesa ICDs to the image (WEBGPU=1) and
-# runs the clients on WebGPU (SMOKE_GL=webgpu-gpu with the GPU, webgpu-swiftshader without). It
+# runs the clients on WebGPU (SMOKE_GL=webgpu-gpu with any GPU, nvidia or the DRI node such as the
+# laptop's Arc; webgpu-swiftshader without one: see THE CHROME MODE below). It
 # needs an engine baked with OMW_WEBGPU=1; the harness stops a client that fell back to WebGL2.
 # Unset or webgl2 (the default): the image and every flag are exactly as before.
 HARNESS_RENDERER="${HARNESS_RENDERER:-webgl2}"
@@ -136,7 +137,7 @@ esac
 GPU_ARGS=""
 if [ "$GPU_KIND" = nvidia ]; then
   [ "$HAS_NVIDIA" = 1 ] || { echo "HARNESS_GPU=nvidia but Docker has no nvidia runtime" >&2; exit 1; }
-  GPU_ARGS="--gpus all -e NVIDIA_DRIVER_CAPABILITIES=all -v $HOST_SRC/ci/jenkins/nvidia:/nvjson:ro -e __EGL_VENDOR_LIBRARY_FILENAMES=/nvjson/10_nvidia.json -e SMOKE_GL=angle-gpu"
+  GPU_ARGS="--gpus all -e NVIDIA_DRIVER_CAPABILITIES=all -v $HOST_SRC/ci/jenkins/nvidia:/nvjson:ro -e __EGL_VENDOR_LIBRARY_FILENAMES=/nvjson/10_nvidia.json"
   echo "==> GPU: the harness renders on the box's NVIDIA GPU (HARNESS_GPU=0 to turn off)"
 elif [ "$GPU_KIND" = dri ]; then
   [ -e "$DRI_NODE" ] || { echo "HARNESS_GPU=$HARNESS_GPU but there is no render node at $DRI_NODE" >&2; exit 1; }
@@ -145,19 +146,28 @@ elif [ "$GPU_KIND" = dri ]; then
     gid="$(getent group "$g" | cut -d: -f3 || true)"
     if [ -n "$gid" ]; then GPU_ARGS="$GPU_ARGS --group-add $gid"; fi
   done
-  GPU_ARGS="$GPU_ARGS -e SMOKE_GL=angle-gpu"
   echo "==> GPU: the harness renders on the box's DRI GPU through Mesa ($DRI_NODE; HARNESS_GPU=0 to turn off)"
 else
   echo "==> GPU: none, the harness renders in software (SwiftShader)"
 fi
-# OT3-256: the WebGPU mode, after the GPU decision (a later -e SMOKE_GL wins over the one in GPU_ARGS).
+# THE CHROME MODE (SMOKE_GL, wasm-build/gpu-modes.mjs and mp-harness.mjs), one value from the GPU
+# decision and HARNESS_RENDERER. Any GPU (nvidia or DRI) gets the GPU mode: WebGL2 angle-gpu, or
+# OT3-256's webgpu-gpu (Dawn on the box's Vulkan driver: Mesa ANV for the laptop's Arc A750, from
+# the WEBGPU=1 image's mesa-vulkan-drivers; NVIDIA's ICD from the nvidia runtime). No GPU: the
+# image's default (angle-swiftshader) or webgpu-swiftshader. Checked on the Arc with
+# wasm-build/webgpu-probe.mjs: webgpu-gpu gives adapter intel/gen-12hp, presents a WebGPU canvas
+# and keeps WebGL2 on "ANGLE (Intel, Mesa ... A750 ..., OpenGL ES 3.2)", the angle-gpu path.
+HARNESS_SMOKE_GL=""
 if [ "$HARNESS_RENDERER" = webgpu ]; then
-  if [ -n "$GPU_ARGS" ]; then
-    GPU_ARGS="$GPU_ARGS -e SMOKE_GL=webgpu-gpu"; echo "==> renderer: WebGPU on the box's GPU through Vulkan"
+  if [ -n "$GPU_KIND" ]; then
+    HARNESS_SMOKE_GL=webgpu-gpu; echo "==> renderer: WebGPU on the box's GPU through Vulkan ($GPU_KIND)"
   else
-    GPU_ARGS="-e SMOKE_GL=webgpu-swiftshader"; echo "==> renderer: WebGPU on SwiftShader Vulkan (CPU)"
+    HARNESS_SMOKE_GL=webgpu-swiftshader; echo "==> renderer: WebGPU on SwiftShader Vulkan (CPU)"
   fi
+elif [ -n "$GPU_KIND" ]; then
+  HARNESS_SMOKE_GL=angle-gpu
 fi
+if [ -n "$HARNESS_SMOKE_GL" ]; then GPU_ARGS="${GPU_ARGS:+$GPU_ARGS }-e SMOKE_GL=$HARNESS_SMOKE_GL"; fi
 # PARALLEL LANES (HARNESS_LANES, default 1). Each lane is its own container -- its own network
 # namespace, play server, game servers and ports -- running every Nth scenario of the list.
 # DEFAULT 1: the engine, the sim peer and the browsers all simulate on the CPU, and two lanes

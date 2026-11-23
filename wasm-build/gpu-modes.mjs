@@ -5,18 +5,34 @@
 // existing mode (angle-gpu, swiftshader, angle-swiftshader, metal, unset) returns null and the
 // caller keeps its own flags, so a WebGL2 run launches exactly the Chrome it always did.
 //
-// Headless Linux Chrome has no WebGPU adapter by default. It needs --enable-unsafe-webgpu and a
-// Vulkan backend: the box's GPU through the Vulkan loader + ICD (webgpu-gpu), or Chrome's
-// bundled SwiftShader Vulkan (webgpu-swiftshader, CPU only, slow but always there). The GL
-// flags stay, because the WG4 engine still draws its scene with OSG on WebGL2 (docs/WEBGPU.md).
+// Headless Linux Chrome has no WebGPU adapter by default. Measured 2026-11-23 with
+// wasm-build/webgpu-probe.mjs (adapter + device, a WebGPU canvas cleared and read back through a
+// 2D canvas, a WebGL2 clear read back), google-chrome 158 in the harness image plus Ubuntu 24.04's
+// mesa-vulkan-drivers 25.2.8 (what Dockerfile.harness-peer WEBGPU=1 installs):
+//
+//  webgpu-gpu, /dev/dri of the laptop's Arc A750 (HARNESS_GPU=auto/intel):
+//    adapter intel/gen-12hp (Mesa ANV), not a fallback, 27 features incl. texture-compression-bc,
+//    timestamp-query; the canvas presents; WebGL2 stays "ANGLE (Intel, Mesa Intel(R) Arc(tm) A750
+//    Graphics (DG2), OpenGL ES 3.2)" -- the angle-gpu path of every WebGL2 sweep, because the WG4
+//    engine still draws its scene with OSG on WebGL2 (docs/WEBGPU.md) and the two renderers must
+//    be compared on the same GL. --enable-features=Vulkan is what gives Dawn the real GPU: without
+//    it the adapter is SwiftShader (fallback). The first cut copied --use-angle=vulkan from Dawn CI:
+//    it also works once the image has a Vulkan ICD (WebGL2 then runs on ANGLE-Vulkan instead), but
+//    it moves WebGL2 off the measured gl-egl path for no gain, so it is gone. --disable-vulkan-surface
+//    (in Chrome's headless WebGPU guidance) breaks presentation here: the canvas reads back 0,0,0,0.
+//    Without a GPU this mode gets SwiftShader and the probe fails it, as it should.
+//  webgpu-swiftshader, no GPU device:
+//    --use-webgpu-adapter=swiftshader alone gets an adapter but the canvas never presents ("Could not
+//    find SharedImageBackingFactory ... WebgpuSwapChainTexture"); --enable-features=Vulkan plus
+//    --use-vulkan=swiftshader gives the compositor a Vulkan to share images with, and it presents.
 // --enable-dawn-features=allow_unsafe_apis exposes timestamp-query for WG15's GPU timing.
-// Flags are from Chromium's and Dawn's own headless CI; unverified here until the first bake.
 
 const COMMON = ['--enable-unsafe-webgpu', '--enable-dawn-features=allow_unsafe_apis'];
 
 export const WEBGPU_MODES = {
-  'webgpu-gpu': [...COMMON, '--enable-features=Vulkan', '--use-angle=vulkan', '--use-gl=angle', '--ignore-gpu-blocklist'],
-  'webgpu-swiftshader': [...COMMON, '--use-webgpu-adapter=swiftshader', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+  'webgpu-gpu': [...COMMON, '--enable-features=Vulkan', '--use-gl=angle', '--use-angle=gl-egl', '--ignore-gpu-blocklist'],
+  'webgpu-swiftshader': [...COMMON, '--use-webgpu-adapter=swiftshader', '--enable-features=Vulkan', '--use-vulkan=swiftshader',
+    '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
 };
 
 /** null for every WebGL2 mode; otherwise { name, chromeArgs } for a WebGPU one. */
@@ -49,5 +65,14 @@ export function rendererVerdict(mode, decision) {
       + (decision.adapter ? ` adapter=${decision.adapter}` : '')
       + ' -- no WebGPU adapter in this Chrome (check the Vulkan loader/ICD in the harness image) or an engine baked without OMW_WEBGPU=1';
   }
+  // The page allows a software adapter when the URL asks for WebGPU (index.html omwWebGpuProbe), so
+  // a webgpu-gpu client whose Chrome found no Vulkan GPU still says chosen=webgpu, on SwiftShader --
+  // and a "GPU" sweep would quietly measure the CPU. Same names the page counts as software.
+  if (mode.name === 'webgpu-gpu' && SOFTWARE_ADAPTER.test(decision.adapter || '')) {
+    return `webgpu-gpu: the client is on a software adapter (${decision.adapter}), not the box's GPU`
+      + ' -- no Vulkan ICD for the GPU in the harness image (WEBGPU=1: mesa-vulkan-drivers) or no /dev/dri in the container';
+  }
   return null;
 }
+
+export const SOFTWARE_ADAPTER = /swiftshader|llvmpipe|lavapipe|softpipe|basic render driver/i;

@@ -48,8 +48,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends wget gnupg ca-c
 # -- the translator the engine targets in a real browser -- over SwiftShader's Vulkan, which is
 # what mp-harness.mjs already recommends for a GPU-less Linux box.
 # OT3-256: WEBGPU=1 (ci/jenkins/run-harness.sh HARNESS_RENDERER=webgpu) adds the Vulkan loader and
-# Mesa's Vulkan ICDs, which headless Chrome needs for a WebGPU adapter on a real GPU (the NVIDIA
-# ICD comes from the nvidia runtime). Chrome bundles SwiftShader Vulkan for webgpu-swiftshader.
+# Mesa's Vulkan ICDs, which headless Chrome needs for a WebGPU adapter on a real GPU: ANV
+# (intel_icd.json) for the laptop's Arc A750, measured with wasm-build/webgpu-probe.mjs (adapter
+# intel/gen-12hp). The NVIDIA ICD comes from the nvidia runtime. Chrome bundles libvulkan and
+# SwiftShader Vulkan (/opt/google/chrome) for webgpu-swiftshader, so that mode needs none of this.
 # Default 0: the image is what it always was.
 ARG WEBGPU=0
 RUN if [ "$WEBGPU" = 1 ]; then apt-get update && apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers vulkan-tools \

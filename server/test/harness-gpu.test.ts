@@ -19,12 +19,12 @@ const opts = existsSync(SCRIPT) ? {} : { skip: 'ci/ is not part of the server im
 function block(): string {
   const text = readFileSync(SCRIPT, 'utf8');
   const start = text.indexOf('HARNESS_GPU="${HARNESS_GPU:-auto}"');
-  const end = text.indexOf('# OT3-256: the WebGPU mode', start);
+  const end = text.indexOf('# PARALLEL LANES', start);
   assert.ok(start >= 0 && end > start, 'run-harness.sh has the GPU decision block');
   return `${text.slice(start, end)}\nprintf 'ARGS=%s' "$GPU_ARGS"\n`;
 }
 
-function run(o: { gpu?: string; nvidia?: boolean; node?: boolean }): { ok: boolean; out: string } {
+function run(o: { gpu?: string; nvidia?: boolean; node?: boolean; renderer?: 'webgl2' | 'webgpu' }): { ok: boolean; out: string } {
   const dir = tmpDir('omw-harness-gpu-');
   try {
     const bin = join(dir, 'bin');
@@ -38,6 +38,7 @@ function run(o: { gpu?: string; nvidia?: boolean; node?: boolean }): { ok: boole
       PATH: `${bin}:${process.env.PATH ?? '/usr/bin:/bin'}`,
       HOST_SRC: '/src',
       HARNESS_DRI_NODE: join(dir, 'dri', 'renderD128'),
+      HARNESS_RENDERER: o.renderer ?? 'webgl2',
     };
     if (o.gpu !== undefined) env.HARNESS_GPU = o.gpu;
     try {
@@ -87,4 +88,34 @@ test('software GL with no GPU, or when turned off', opts, () => {
 test('an explicit GPU the box cannot honour stops the run', opts, () => {
   assert.equal(run({ gpu: 'intel' }).ok, false);
   assert.equal(run({ gpu: 'nvidia', node: true }).ok, false);
+});
+
+const smokeGl = (out: string) => [...out.matchAll(/-e SMOKE_GL=(\S+)/g)].map((m) => m[1]);
+
+test('OT3-256: HARNESS_RENDERER=webgpu runs webgpu-gpu on the DRI node (the Arc), the GPU device still passed', opts, () => {
+  const want = `--device <dir>/dri${gids()} -e SMOKE_GL=webgpu-gpu`;
+  assert.deepEqual(run({ node: true, renderer: 'webgpu' }), { ok: true, out: want });
+  assert.deepEqual(run({ gpu: 'intel', node: true, renderer: 'webgpu' }), { ok: true, out: want });
+  assert.deepEqual(run({ gpu: 'intel', node: true, nvidia: true, renderer: 'webgpu' }), { ok: true, out: want });
+});
+
+test('OT3-256: webgpu-gpu with the nvidia runtime, webgpu-swiftshader only without any GPU', opts, () => {
+  const nv = run({ node: true, nvidia: true, renderer: 'webgpu' });
+  assert.ok(nv.ok);
+  assert.match(nv.out, /^--gpus all .* -e SMOKE_GL=webgpu-gpu$/);
+  assert.deepEqual(run({ renderer: 'webgpu' }), { ok: true, out: '-e SMOKE_GL=webgpu-swiftshader' });
+  assert.deepEqual(run({ gpu: '0', node: true, nvidia: true, renderer: 'webgpu' }), { ok: true, out: '-e SMOKE_GL=webgpu-swiftshader' });
+  assert.equal(run({ gpu: 'intel', renderer: 'webgpu' }).ok, false, 'an explicit GPU it cannot honour still stops the run');
+});
+
+test('OT3-256: exactly one SMOKE_GL per container, whatever the GPU and renderer', opts, () => {
+  for (const renderer of ['webgl2', 'webgpu'] as const) {
+    for (const c of [{ node: true }, { node: true, nvidia: true }, {}, { gpu: 'off', node: true }]) {
+      const r = run({ ...c, renderer });
+      assert.ok(r.ok);
+      const n = smokeGl(r.out);
+      assert.ok(n.length <= 1, `${renderer} ${JSON.stringify(c)}: ${r.out}`);
+      if (renderer === 'webgpu') assert.equal(n.length, 1, `${JSON.stringify(c)}: a WebGPU run always names its mode`);
+    }
+  }
 });
