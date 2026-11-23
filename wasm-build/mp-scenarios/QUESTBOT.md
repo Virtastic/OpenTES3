@@ -354,6 +354,14 @@ back to that spot as a seam. Why she was there is OT3-890. None of the four was 
 OT3-875 rooms change: `mpTestHit` and the probe are client-side, Ebonheart is exterior (room 0),
 and the other three were in one shared room.
 
+**Blatta Hateria again on f8a771dc (OT3-903)**: the peer had OT3-890's placeheal, and she was still
+drawn at z -147/-154 on every approach. The probe's z is the client's copy, and an NPC copy 228 u
+straight under its holder's pose was never snapped back: puppet.lua's far-gap snap measured the
+flat distance (4 u), and the 3D distance snap starts at 256 u. Now the far gap is 3D
+(`interp.lua farGap`), and a puppet's probe row carries its holder's z (`hz`). A failed approach
+says `[puppet holder z N]`, and the FETCH seam says `its holder's at z N`. When the two z values
+differ, only the client's copy left the floor. When they match, the peer's body is down there too.
+
 **The f8a771dc runs (OT3-909)**: solo b6_uleshort 50 and pair b6_omanihort 50 died twice at the
 `dead` seam on "orvas dren druglord" in Dren's villa ("died after 1 blow(s)" counts the character's
 own blows). Not a peer fault: Navil Ienith (Fight 100, wild viperblade with a 1-20 poison) and

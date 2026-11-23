@@ -20004,6 +20004,33 @@ do
   check('placeheal.lua is installed with the other mp scripts', cm:find('scripts/mp/placeheal.lua', 1, true) ~= nil)
 end
 
+print('OT3-903 puppet.lua: an NPC copy under its holder\'s floor is snapped back (the far gap is 3D)')
+do
+  local It = require('scripts.mp.interp')
+  -- f8a771dc solo a2_4_milo_hola_go: the client drew Blatta Hateria at (20566,-101316,-147), its
+  -- holder's pose on the deck (20570,-101315,~74): 4 u flat, 221 u down, under the 256 u snap.
+  local gap, floor = It.farGap(20570 - 20566, -101315 - -101316, 74 - -147, 128)
+  check('a copy 221 u under its holder, 4 u flat, is beyond the far gap', gap > 128 and floor == true,
+    string.format('gap %.0f floor %s', gap, tostring(floor)))
+  local g2, f2 = It.farGap(200, 0, 0, 128)
+  check('a flat gap is still a far gap (not a floor gap)', g2 > 128 and f2 == false)
+  local g3, f3 = It.farGap(30, 0, 40, 128)
+  check('a stair\'s worth (50 u in 3D) is no far gap', g3 <= 128 and f3 == false)
+  check('dz nil reads as level', (It.farGap(3, 4, nil, 128)) == 5)
+  local pp = io.open('./openmw/files/data/scripts/mp/puppet.lua'):read('*a')
+  check('puppet.lua judges the NPC far gap with Interp.farGap (3D), not the flat distance',
+    pp:find('local farGapD, floorGap = Interp.farGap(dx, dy, dz, FAR_GAP)', 1, true) ~= nil
+    and pp:find('local farOff = actorKey ~= nil and farGapD > FAR_GAP', 1, true) ~= nil
+    and pp:find('if farOff then', 1, true) ~= nil
+    and pp:find('if actorKey ~= nil and dist2d > FAR_GAP then', 1, true) == nil)
+  check('...and a copy off its holder\'s floor does not park on an idle stream',
+    pp:find('if idle and dist2d <= STEER_STOP and not farOff then', 1, true) ~= nil)
+  local aSrc = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+  check('the probe row of a puppet carries its holder\'s z (hz)',
+    aSrc:find('puppetActors[key].hz = e.z', 1, true) ~= nil
+    and aSrc:find('if puppeted then row.hz = (puppetActors[refKeyOf(obj)] or {}).hz end', 1, true) ~= nil)
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

@@ -622,7 +622,7 @@ async function converse(ctx, c, cells, plan, step, side, seams) {
         fetched = true;
         const target = cells[step.cell] ?? { name: step.cell, interior: !OUTDOOR.test(step.cell) };
         await c.cmd(`mwscript:${await viaHere(c, cells)}:${fetchLine(step.npc, target, step.pos)}`);
-        seams.push(`FETCH ${step.npc} back to its spot by mwscript: (drawn at z ${Math.round(row.z)}, placed at ${Math.round(step.pos[2])}: another floor)`);
+        seams.push(`FETCH ${step.npc} back to its spot by mwscript: (drawn at z ${Math.round(row.z)}${Number.isFinite(row.hz) ? `, its holder's at z ${Math.round(row.hz)}` : ''}, placed at ${Math.round(step.pos[2])}: another floor)`);
         await ctx.sleep(3_000);
         continue;
       }

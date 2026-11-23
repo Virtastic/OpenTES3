@@ -24,7 +24,7 @@ interface Lib {
   fallbackPath: (root: string, out: string, p: object) => string;
   approachSides: (side?: number, tries?: number) => number[];
   standing: (npc: P | null, me: P | null, reach: number) => { d: number; flat: number; dz: number; ok: boolean; fell: boolean } | null;
-  describeStanding: (npc: (P & { puppet?: boolean; dead?: boolean; n?: number }) | null, me: P | null) => string;
+  describeStanding: (npc: (P & { puppet?: boolean; dead?: boolean; n?: number; hz?: number }) | null, me: P | null) => string;
   FELL_DZ: number;
   afterTalk: (r: { result?: string } | null, lock: { ref?: string; granted?: boolean } | null, npc: string, tries?: number) => string;
   unseenAction: (o: { seen: boolean; dead?: boolean; disabled: boolean; enableable: boolean; tried?: string[] }) => string;
@@ -155,6 +155,18 @@ test('OT3-870: a failed approach says where the NPC and we stand, and which body
   assert.match(line, /dz -290/);
   assert.match(describeStanding(null, { x: 0, y: 0, z: 0 }), /not in the probe/);
   assert.match(describeStanding({ x: 0, y: 0, z: 0, dead: true }, null), /\[local dead\], us \(\?\)$/);
+});
+
+test('OT3-903: a puppet drawn off its spot says where its holder has it (hz)', { skip }, async () => {
+  const { describeStanding } = await load();
+  // f8a771dc solo a2_4_milo_hola_go: Blatta Hateria drawn at -147 under her deck; the row could
+  // not say whether the peer's body was there too.
+  const line = describeStanding({ x: 20566, y: -101316, z: -147, puppet: true, hz: 74.4 }, { x: 20630, y: -101315, z: 74 });
+  assert.match(line, /npc \(20566,-101316,-147\) \[puppet holder z 74\]/);
+  assert.match(describeStanding({ x: 0, y: 0, z: 0, puppet: true }, null), /\[puppet\]/, 'no hz (an older engine): nothing said');
+  assert.match(describeStanding({ x: 0, y: 0, z: 0, hz: 5 }, null), /\[local\]/, 'a local body has no holder');
+  const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
+  assert.match(src, /drawn at z \$\{Math\.round\(row\.z\)\}\$\{Number\.isFinite\(row\.hz\) \? `, its holder's at z/);
 });
 
 test('OT3-870: after a too-far, approach again; anything unknown fails', { skip }, async () => {

@@ -664,9 +664,14 @@ local function onUpdate(dt)
         return
     end
 
+    -- OT3-903: an NPC/creature copy is judged in 3D (Interp.farGap): one under its holder's
+    -- floor is as far off as one across the room, and must not park there.
+    local farGapD, floorGap = Interp.farGap(dx, dy, dz, FAR_GAP)
+    local farOff = actorKey ~= nil and farGapD > FAR_GAP
+
     -- Arrived, and nothing new is coming: park. (Still approaching on an idle stream falls
     -- through to the steering below -- see the IDLE note above.)
-    if idle and dist2d <= STEER_STOP then
+    if idle and dist2d <= STEER_STOP and not farOff then
         zeroControls()
         stuckSince = nil
         farSince = nil
@@ -690,10 +695,11 @@ local function onUpdate(dt)
     if steering and dist2d <= STEER_STOP and tgtV < 20 then steering = false end
     if not steering and (dist2d >= STEER_START or (tgtV >= 20 and dist2d > STEER_STOP)) then steering = true end
 
-    if actorKey ~= nil and dist2d > FAR_GAP then -- NPC/creature puppets only: a friend on a slow link legitimately trails farther, and a pop there is worse than the lag (s172 #180: 5 snaps)
+    if farOff then -- NPC/creature puppets only: a friend on a slow link legitimately trails farther, and a pop there is worse than the lag (s172 #180: 5 snaps)
         farSince = farSince or now
         if now - farSince > FAR_SNAP_S then
-            print(string.format('[mp] puppet far-gap snap: %.0f u off for %.1f s (%s)', dist2d, now - farSince, tostring(actorKey or playerId)))
+            print(string.format('[mp] puppet far-gap snap: %.0f u off (flat %.0f, dz %.0f%s) for %.1f s (%s)', farGapD, dist2d, dz,
+                floorGap and ': off its holder\'s floor' or '', now - farSince, tostring(actorKey or playerId)))
             requestSnap(target, 'far')
             farSince = nil
         end

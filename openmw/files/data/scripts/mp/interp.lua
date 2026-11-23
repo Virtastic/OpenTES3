@@ -184,6 +184,18 @@ function Interp.bodyControls(cx, cy, yaw, top, cap)
     return frac * (cx * fx + cy * fy) / want, frac * (cx * fy - cy * fx) / want
 end
 
+-- OT3-903: THE GAP AN NPC PUPPET'S FAR-GAP SNAP MEASURES, IN 3D. It was the flat distance, and
+-- the 3D distance snap is 256 u: a copy that dropped through a floor or a deck straight under
+-- where its holder stands (a flat gap of a few units, 150-255 u down) was never put back. The
+-- quest matrix drew Blatta Hateria in Ebonheart's harbour at z -154, 240 u under the longboat
+-- deck she stands on (86), on every approach of two runs (fb598a53, f8a771dc). Returns the gap
+-- and whether it is a FLOOR gap (the flat part alone would not have counted), for the line.
+function Interp.farGap(dx, dy, dz, farGap)
+    local flat = math.sqrt(dx * dx + dy * dy)
+    local gap = math.sqrt(dx * dx + dy * dy + (dz or 0) * (dz or 0))
+    return gap, flat <= farGap and gap > farGap
+end
+
 function Interp:clear()
     self.buf = {}
     self.mean = nil

@@ -1166,6 +1166,9 @@ actors.handlers.MP_ActorMoveBatch = function(batch)
             end
             e.t = now
             e.actorKey = key -- re-arms a puppet detached a moment ago (puppet.lua MP_Pose)
+            -- OT3-903: the holder's z beside the drawn one, for the probe (row.hz): a copy drawn
+            -- under its floor says whether the holder's body is there too.
+            if puppetActors[key] and type(e.z) == 'number' then puppetActors[key].hz = e.z end
             pcall(function() obj:sendEvent('MP_Pose', e) end)
         end
     end) end
@@ -2887,6 +2890,8 @@ function actors.tick(now)
                 -- actorProbeOff below) and fight (the AI Fight setting, modified value).
                 local row = probe[rec]
                 row.enabled = obj.enabled
+                -- OT3-903: where the HOLDER has this body (z of the newest pose), for a puppet.
+                if puppeted then row.hz = (puppetActors[refKeyOf(obj)] or {}).hz end
                 pcall(function() row.fight = types.Actor.stats.ai.fight(obj).modified end)
                 -- @testhook end
             end

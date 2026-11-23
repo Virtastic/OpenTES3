@@ -98,7 +98,10 @@ const r0 = (v) => Math.round(Number(v) || 0);
 /** One line for a log or an error: where the probe draws the NPC (and which body), where we are. */
 export function describeStanding(npc, me) {
   const at = (p) => (p ? `(${r0(p.x)},${r0(p.y)},${r0(p.z)})` : '(?)');
-  const body = npc ? [npc.puppet ? 'puppet' : 'local', npc.dead ? 'dead' : null, Number(npc.n) > 1 ? `${npc.n} bodies` : null].filter(Boolean).join(' ') : 'not in the probe';
+  // OT3-903: a puppet's row carries the holder's z (hz, the newest pose): drawn and held apart
+  // says the copy left its holder's floor on this client; together, the peer's body is there.
+  const held = npc && npc.puppet && Number.isFinite(npc.hz) ? `holder z ${r0(npc.hz)}` : null;
+  const body = npc ? [npc.puppet ? 'puppet' : 'local', held, npc.dead ? 'dead' : null, Number(npc.n) > 1 ? `${npc.n} bodies` : null].filter(Boolean).join(' ') : 'not in the probe';
   const s = standing(npc, me, Infinity);
   return `npc ${at(npc)} [${body}], us ${at(me)}${s ? `, 3D ${r0(s.d)} u, flat ${r0(s.flat)} u, dz ${r0(s.dz)}` : ''}`;
 }
