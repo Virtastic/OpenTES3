@@ -125,6 +125,24 @@ export const FARGOTH = { id: 'fargoth', ref: 'c:128964:0', key: 'c:128964:1' };
 // Peaceful unique townsfolk no quest names (Fight 30-40, not Respawn-flagged): a player's blow
 // FORKS (forkrule.lua). In order of preference; none is a guard or behind a counter.
 export const PEACEFUL = ['darvame hleran', 'eldafire', 'erene llenim', 'teleri helvi', 'indrele rathryon'];
+/** OT3-907: IS A SHARED GUARD A WITNESS OF A BLOW STRUCK HERE? The engine looks for witnesses
+ *  within fAlarmRadius (2000) of the CRIMINAL (mechanicsmanagerimp.cpp commitCrime), in 3D; a
+ *  scene that means to show "the shared guard did not report it" needs a guard that close to the
+ *  victim and to the striker. `guard`, `victim`, `me` are probe rows / a pose ({x, y, z}).
+ *  Returns the two distances, `ok`, and, when not ok, `fetchTo`: a spot `near` u from the guard
+ *  on the victim's side, at the guard's height, to bring the victim to (Seyda Neen's guards and
+ *  peaceful townsfolk all Wander 2000 u, so no placement keeps a guard near anyone). */
+export function witnessScene(guard, victim, me, { sight = 2_000, near = 150 } = {}) {
+  const d3 = (p, q) => Math.hypot(p.x - q.x, p.y - q.y, (p.z ?? 0) - (q.z ?? 0));
+  if (!guard || guard.dead || !victim) return { ok: false, toVictim: Infinity, toMe: Infinity, fetchTo: null };
+  const toVictim = d3(guard, victim);
+  const toMe = me ? d3(guard, me) : toVictim;
+  const ok = toVictim < sight && toMe < sight;
+  if (ok) return { ok, toVictim, toMe, fetchTo: null };
+  const flat = Math.hypot(victim.x - guard.x, victim.y - guard.y);
+  const [ux, uy] = flat > 1 ? [(victim.x - guard.x) / flat, (victim.y - guard.y) / flat] : [1, 0];
+  return { ok, toVictim, toMe, fetchTo: { x: Math.round(guard.x + ux * near), y: Math.round(guard.y + uy * near), z: Math.round(guard.z ?? 0) } };
+}
 // Hostile unique (Fight 83, not Respawn, no quest): a SHARED death that stands again after 72 h.
 export const SHARED_MARK = 'mudcrab';
 
