@@ -66,7 +66,7 @@ import { basename, isAbsolute, join } from 'node:path';
 import { BOOT, RETAIL, ROOT } from './_phase.mjs';
 import { countOf, factionOf } from './_journey.mjs';
 import { snap, stepLeaks } from './_isolation.mjs';
-import { adoptOpenTalk, afterHit, deathsOf, diedNote, diedSince, emptyVerdict, fallbackPath, fetchLine, freshPerPlan, greetingInfo, hourNear, keepAliveHp, keepAliveOn, keptAliveNote, killHit, killSpots, matrixPath, offSpot, restHoursTo, seamOrder, splitWhy, stepPassed, unofferedTopic, unseenAction, viaFor } from './_qmrun.mjs';
+import { adoptOpenTalk, afterHit, deathsOf, diedNote, diedSince, emptyVerdict, fallbackPath, fetchLine, freshPerPlan, greetingInfo, hourNear, keepAliveHp, keepAliveOn, keptAliveNote, killHit, killSpots, leaveAhead, matrixPath, offSpot, restHoursTo, seamOrder, splitWhy, stepPassed, talkAgainAfterDeath, unofferedTopic, unseenAction, viaFor } from './_qmrun.mjs';
 import { bot, changeCellAndBack, choose, clearWindows, closeAll, goodbye, pickTopic, stageExpr, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 
 export const managedPeer = true;
@@ -482,6 +482,41 @@ async function playTalk(ctx, c, cells, plan, step, side, seams) {
     break;
   }
   for (const s of ordered.slice(trips.length)) seams.push(await applySeam(ctx, c, cells, s, step));
+  // OT3-898: a death DURING the conversation (solo b2_ahemmusasafe 30 on 358f964e: Ald Daedroth's
+  // antechamber took the character from 1/35 to 0 between the greeting and choice 2, the respawn
+  // closed the window, and the step blocked as "choice 2: no-dialogue") is the lair, not the plan:
+  // the talk is made again from the respawn, twice at most, unless the stage was set before it died.
+  let r;
+  for (let life = 0; ; life++) {
+    const dLife = deathCount(ctx, c);
+    try {
+      r = await converse(ctx, c, cells, plan, step, side, seams);
+      if (r === null) return { seams }; // the speaker's own ForceGreeting played the step
+      break;
+    } catch (e) {
+      if (!(e instanceof Blocked) || !talkAgainAfterDeath(life, dLife, deathCount(ctx, c))) throw e;
+      await closeAll(c).catch(() => {});
+      await ctx.sleep(8_000); // the respawn teleport lands first
+      if (stepPassed(await stageOf(c, plan.id), step)) {
+        seams.push(`DIED (player.death after ${plan.id} read ${step.stage}, in the conversation with ${step.npc}: respawned in "${await cellNow(c)}")`);
+        return { seams };
+      }
+      seams.push(`DIED (player.death in the conversation with ${step.npc}, "${e.message.slice(0, 120)}": respawned in "${await cellNow(c)}"; travelled to ${step.cell} and talked again)`);
+      await goTo(ctx, c, cells, step.cell, step.pos, side);
+      seams.push(...await bringNpc(ctx, c, cells, step));
+    }
+  }
+  const ok = await c.waitFor(doneExpr(plan, step), STAGE_MS, 'done').then(() => true, () => false);
+  await goodbye(c).catch(() => closeAll(c));
+  if (!ok) fail(step.stage !== undefined ? `INFO ${r.info} answered but the journal reads ${await stageOf(c, plan.id)}, not ${step.stage}` : `the ${plan.kind} did not take: factions ${JSON.stringify(await factionOf(c, plan.faction))}`);
+  return { seams };
+}
+
+/** One conversation of a talk step (OT3-898: split out so a death in it talks again): the talk,
+ *  the topic and the choices. Resolves the last report, or null when the speaker's own
+ *  ForceGreeting already played the step (OT3-888). Throws Blocked. */
+async function converse(ctx, c, cells, plan, step, side, seams) {
+  const fail = (why) => { throw new Blocked(why); };
   // OT3-888: a topic only the first conversation can ask (`firstTalk`: the Grand Inquisitor's later
   // greetings are SetFight 100 and Goodbye) is taught BEFORE it when not known, never after.
   let taughtBefore = false;
@@ -549,7 +584,7 @@ async function playTalk(ctx, c, cells, plan, step, side, seams) {
     // at night): its result has run, and our talk heard the next greeting.
     await goodbye(c).catch(() => closeAll(c));
     seams.push(`FORCED greeting: ${plan.id} read ${step.stage} before our Activate (INFO ${r.info} answered it)`);
-    return { seams };
+    return null;
   }
   if (!answered(r, step.expectInfo)) fail(`${step.topic ? `"${step.topic}"` : 'the greeting'} was answered by INFO ${r.info}, the plan wants ${step.expectInfo}${disp(r)}`);
   for (const ch of step.choices ?? []) {
@@ -557,12 +592,8 @@ async function playTalk(ctx, c, cells, plan, step, side, seams) {
     if (!r.ok) fail(`choice ${ch.n}: ${r.result} (choices ${JSON.stringify(r.choices)})`);
     if (!answered(r, ch.expectInfo)) fail(`choice ${ch.n} was answered by INFO ${r.info}, the plan wants ${ch.expectInfo}${disp(r)}`);
   }
-  const ok = await c.waitFor(doneExpr(plan, step), STAGE_MS, 'done').then(() => true, () => false);
-  await goodbye(c).catch(() => closeAll(c));
-  if (!ok) fail(step.stage !== undefined ? `INFO ${r.info} answered but the journal reads ${await stageOf(c, plan.id)}, not ${step.stage}` : `the ${plan.kind} did not take: factions ${JSON.stringify(await factionOf(c, plan.faction))}`);
-  return { seams };
+  return r;
 }
-
 const verdictOf = (row) => (row.blocked ? `blocked@${row.blockedAt}` : row.seams.length ? 'seams' : 'played');
 
 export default async function run(ctx) {
@@ -620,6 +651,12 @@ export default async function run(ctx) {
         const got = await playStep(ctx, a, cells, plan, step, 0);
         row.seams.push(...got.seams);
         row.stage = step.stage ?? row.stage;
+        // OT3-898: A leaves for its next step's cell before B plays this one, as a solo character
+        // does at once. Left standing through B's step, A held Telasero's lower level open around
+        // Sondaale (pair fg_telasero on 358f964e): the dreamers killed her in A's sight after the
+        // escort ended, and Hrundi's "dead" line (GetDeadCount, no journal filter) took stage 100.
+        const ahead = b ? leaveAhead(step, plan.steps[plan.steps.indexOf(step) + 1]) : null;
+        if (ahead) await goTo(ctx, a, cells, ahead.cell, ahead.pos, 0).catch((e) => ctx.log(`  (${a.name}: no trip ahead to ${ahead.cell}: ${e.message.slice(0, 160)})`));
       } catch (e) {
         const w = splitWhy(e.message); if (w.tail) ctx.log(`  (${a.name} last logs: ${w.tail})`);
         row.blocked = true; row.blockedAt = step.stage ?? step.act; row.why = w.why;

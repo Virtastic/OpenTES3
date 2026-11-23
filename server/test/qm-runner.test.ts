@@ -52,6 +52,8 @@ interface Lib {
   viaFor: (here: string, cells: Record<string, { via?: string | null }>, probe: Record<string, { id?: string; dead?: boolean } | null>) => string | null;
   greetingInfo: (r: { info?: string; responses?: { type: string; info: string }[] } | null) => string;
   adoptOpenTalk: (o: { mode: unknown; lock: { ref?: string; granted?: boolean } | null; npc: string; firstTalk?: boolean }) => boolean;
+  talkAgainAfterDeath: (life: number, d0: number, now: number, max?: number) => boolean;
+  leaveAhead: (step: { cell?: string } | null, next: { act: string; cell?: string; pos?: number[] } | undefined) => { cell: string; pos: number[] } | null;
 }
 type P = { x: number; y: number; z: number };
 const load = async () => await import(pathToFileURL(LIB).href) as Lib;
@@ -204,7 +206,7 @@ test('OT3-872: the fetch line: PositionCell into an interior, Position outdoors'
 test('OT3-872: s710 closes leftover windows, brings an unseen NPC, and says which greeting gave no topics', { skip }, async () => {
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
   assert.match(src, /await clearWindows\(ctx, c, 'from the last step'\)/);
-  assert.equal((src.match(/seams\.push\(\.\.\.await bringNpc\(ctx, c, cells, step\)\)/g) ?? []).length, 2); // the kill step; the talk's trip again after a death (OT3-889)
+  assert.equal((src.match(/seams\.push\(\.\.\.await bringNpc\(ctx, c, cells, step\)\)/g) ?? []).length, 3); // the kill step; the talk's trip again after a death at the Activate (OT3-889) and in the conversation (OT3-898)
   assert.match(src, /brought = await bringNpc\(ctx, c, cells, step\);/); // the talk step, retried after a death (OT3-884)
   assert.match(src, /unseenAction\(\{ seen, dead, disabled: !!off\[step\.npc\]/);
   assert.match(src, /greeting INFO \$\{r\.info/);
@@ -473,4 +475,25 @@ test('OT3-891: the greeting is the first response that is no voice bark; a first
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
   assert.match(src, /talkTo\(ctx, c, step\.npc, \{ side, firstTalk: !!step\.firstTalk \}\)/);
   assert.match(src, /greeting INFO \$\{greetingInfo\(greet\)/);
+});
+
+test('OT3-898: a death inside the conversation talks again; in pair A leaves for its next cell before B plays', { skip }, async () => {
+  const { talkAgainAfterDeath, leaveAhead } = await load();
+  // solo b2_ahemmusasafe 30 on 358f964e: died between the answer and choice 2 ("no-dialogue").
+  assert.equal(talkAgainAfterDeath(0, 3, 4), true);
+  assert.equal(talkAgainAfterDeath(1, 4, 5), true);
+  assert.equal(talkAgainAfterDeath(2, 5, 6), false, 'twice at most');
+  assert.equal(talkAgainAfterDeath(0, 3, 3), false, 'no death: the block stands');
+  // pair fg_telasero on 358f964e: A stood in Telasero through B's 75 and saw Sondaale die.
+  const s75 = { act: 'talk', cell: 'telasero, lower level', pos: [7831, 7545, -824] };
+  const s100 = { act: 'talk', cell: 'sadrith mora, wolverine hall: fighter\'s guild', pos: [55, 61, 10] };
+  assert.deepEqual(leaveAhead(s75, s100), { cell: s100.cell, pos: s100.pos });
+  assert.equal(leaveAhead(s75, { act: 'talk', cell: 'Telasero, Lower Level', pos: [1, 2, 3] }), null, 'the same cell');
+  assert.equal(leaveAhead(s75, { act: 'script' }), null, 'a script step may need A where it stands');
+  assert.equal(leaveAhead(s75, undefined), null, 'the last step');
+  assert.deepEqual(leaveAhead(s75, { act: 'kill', cell: '1,2', pos: [0, 0, 0] }), { cell: '1,2', pos: [0, 0, 0] });
+  const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
+  assert.match(src, /talkAgainAfterDeath\(life, dLife, deathCount\(ctx, c\)\)/);
+  assert.match(src, /r = await converse\(ctx, c, cells, plan, step, side, seams\)/);
+  assert.match(src, /const ahead = b \? leaveAhead\(step, plan\.steps\[plan\.steps\.indexOf\(step\) \+ 1\]\) : null;/);
 });

@@ -405,3 +405,31 @@ export function adoptOpenTalk({ mode, lock, npc, firstTalk }) {
   if (!firstTalk || !/^Dialogue$/i.test(String(mode ?? ''))) return false;
   return !!lock && lock.granted === true && String(lock.ref ?? '').toLowerCase() === String(npc ?? '').toLowerCase();
 }
+
+// ---- THE TWO BLOCKS 358f964e LEFT, ONE PER MODE (OT3-898). Both were the runner's, not the game's:
+//   - solo b2_ahemmusasafe@30: Ald Daedroth's antechamber (the witches the 2771453d pair already died
+//     to) took the character from 1/35 to 0 between Hlireni Indavel's answer and choice 2, faster
+//     than the 1 s keep-alive; the respawn tore the window down ("choice 2: no-dialogue"). OT3-889
+//     travelled again after a death at the Activate only, not after one inside the conversation.
+//   - pair fg_telasero@100: Hrundi answered INFO 1928280813149921891 ("I heard Sondaale of
+//     Shimmerene was dead. You idiot!", filter Dead "sondaale of shimmerene" >= 1, no journal
+//     filter, result FG_Telasero 110) over 19680231976348865 (Journal fg_telasero >= 70, the
+//     reward). Sondaale died after A's stage 75: A stood in Telasero's lower level through B's
+//     steps (13 refills against the dreamers), and the dreamers (Fight 90) killed her in A's sight;
+//     an unattributed death counts for every witness (worldstate ActorDeath, OT3-51), as vanilla
+//     counts it for its one player. B then found her dead at 75. In solo A leaves for Sadrith Mora
+//     at once and the cell unloads with her alive. The game's own rule, met by the runner's pace.
+
+/** True when a conversation that failed should be made again (OT3-898): the character died since it
+ *  began (`d0` deaths counted before the talk, `now` after the failure), twice at most. */
+export const talkAgainAfterDeath = (life, d0, now, max = 2) => Number(life) < max && Number(now) > Number(d0);
+
+/** Where A goes after a step in pair mode, before B plays the same step (OT3-898): the next step's
+ *  cell and spot when it is a talk or a kill in ANOTHER cell, the trip a solo character makes at
+ *  once; else null (the same cell, the last step, or a script or hook step, which may need A where
+ *  it stands: sondaaleFollow wants the escort beside it). */
+export function leaveAhead(step, next) {
+  if (!next || (next.act !== 'talk' && next.act !== 'kill') || !next.cell || !Array.isArray(next.pos)) return null;
+  if (step?.cell && String(step.cell).toLowerCase() === String(next.cell).toLowerCase()) return null;
+  return { cell: next.cell, pos: next.pos };
+}
