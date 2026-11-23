@@ -79,3 +79,14 @@ test('a LAND stream that failed part way throws instead of marking its layers lo
   assert.match(body, /loadLandRecordData\(dataTypes, reader, data\);\s*[\s\S]*?if \(reader\.streamFailed\(\)\)\s*reader\.fail\(/);
   assert.match(readFileSync(reader, 'utf8'), /bool streamFailed\(\) const \{ return mEsm != nullptr && mEsm->fail\(\); \}/);
 });
+
+test('a terrain chunk built while a LAND read failed is not cached either', engine, () => {
+  const src = readFileSync(landPath, 'utf8');
+  const body = src.slice(src.indexOf('LandManager::getLand'), src.indexOf('LandManager::reportStats'));
+  // Every failed read moves the transient-failure count before it is reported...
+  assert.match(body, /const auto report = \[&\]\(std::string_view what\) \{[\s\S]*?Resource::noteTransientLoadFailure\(\);[\s\S]*?\};/);
+  assert.ok(src.includes('#include <components/resource/imagemanager.hpp>'), 'landmanager.cpp declares it');
+  // ...and the chunk manager does not cache a chunk whose build saw that count move.
+  const cm = readFileSync(join(root, 'openmw', 'components', 'terrain', 'chunkmanager.cpp'), 'utf8');
+  assert.match(cm, /const unsigned failures = Resource::transientLoadFailures\(\);\s*osg::ref_ptr<osg::Node> node = createChunk\([^;]*\);\s*if \(Resource::transientLoadFailures\(\) == failures\)[^\n]*\n\s*mCache->addEntryToObjectCache\(key, node\.get\(\)\);/);
+});

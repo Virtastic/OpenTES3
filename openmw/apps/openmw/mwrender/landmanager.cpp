@@ -7,6 +7,7 @@
 
 #include <components/debug/debuglog.hpp>
 #include <components/esm4/loadwrld.hpp>
+#include <components/resource/imagemanager.hpp>
 #include <components/resource/objectcache.hpp>
 #include <components/settings/values.hpp>
 
@@ -60,6 +61,13 @@ namespace MWRender
                 // "[terrain]" prefix ships to /clientlog (index.html want()).
                 static std::atomic<int> sReported{ 0 };
                 const auto report = [&](std::string_view what) {
+                    // OT3-917: and the TERRAIN CHUNK built from this missing land is not kept either.
+                    // Not caching the land object alone was not enough: ChunkManager::getChunk built
+                    // the chunk (and its composite map) from the flat default heights, under the sea,
+                    // and cached it, so the cell stayed without land while it was in view. getChunk
+                    // already skips the cache when this count moved during the build (a texture cut
+                    // off mid-read, 68cc076f); a land read cut off mid-read is the same event.
+                    Resource::noteTransientLoadFailure();
                     if (sReported.fetch_add(1) < 32)
                         Log(Debug::Error) << "[terrain] land " << land->mX << "," << land->mY << " from \""
                                           << land->mContext.filename << "\"@" << land->mContext.filePos
