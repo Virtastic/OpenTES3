@@ -108,7 +108,10 @@ export async function toughened(ctx, c, who) {
   ctx.log(`  ${who}: endgame: attributes ${JSON.stringify(attrs)}, peer bars ${JSON.stringify(b)}, fatigue ${await c.eval('String(window.omw.state.selfFt||"")')}, ${RESIST} worn`);
 }
 
-export async function destroyHeart(ctx, c, who, side, { afterWeapon } = {}) {
+// OT3-850: `stay` stops at HeartDestroyed = 1, by the Heart: no walk back to a door detector, so
+// EndGame has not started yet (s963 fights Dagoth Ur to his death first). Returns the arrival pose
+// for leaveHeart.
+export async function destroyHeart(ctx, c, who, side, { afterWeapon, stay = false } = {}) {
   const start = await poseOf(c);
   await c.cmd('give:sunder');
   await c.cmd('give:keening');
@@ -133,8 +136,10 @@ export async function destroyHeart(ctx, c, who, side, { afterWeapon } = {}) {
     if (r.done) break;
   }
   await c.waitFor(hasExpr('globalVars', FLAG, 1), LONG, `${who}: HeartDestroyed never became 1 on ${who}'s screen after Sunder and Keening`);
+  if (stay) { ctx.log(`ok: ${who} destroyed the Heart (HeartDestroyed 1) and stays by it`); return start; }
   await leaveHeart(ctx, c, who, start);
   await c.waitFor(hasExpr('journalEngine', QUEST, 20), 120_000, `${who}: C3_DestroyDagoth never reached 20 within ${DETECT_RANGE} u of a door detector (EndGame did not start)`);
   ctx.log(`  ${who}: ${GUARD} ${await globalOf(c, GUARD)} at the end`);
   ctx.log(`ok: ${who} destroyed the Heart and is at ${QUEST} 20`);
+  return start;
 }
