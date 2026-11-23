@@ -84,8 +84,22 @@ const CO_BLOW = 40; // B's one blow on Vemyn: enough to be a fighter, far from a
 const RESET_HOURS = 2; // OT3-270: a storied shared corpse stands again 2 game hours later
 const besideOf = (t, dx, dy = 0) => ({ x: t.at.x + dx, y: t.at.y + dy, z: t.at.z + 20 });
 
+// f8a771dc full sweep (both tries): BOTH CHARACTERS DIED BEFORE ANY FIGHT OF OURS. Dagoth Felmis
+// (Fight 90) stands at (-16,-522), 600 u from the hall's entry where ?start= puts them, and hit
+// both level-1 avatars (35 health) every ~2 s for 10-30 points through the two-minute toughen
+// ladder: A died 3x, B 3x (09:11:57-09:13:17), all before keepFull started; the Vemyn beat itself
+// then passed (one blow, both dead facts) and noDeath counted the earlier deaths. The scenario's
+// fault, not the product's. Now the keep-alive runs from the first second (refilling to the live
+// maximum until toughen sets the target), A clears the hostiles nearest the entry (Felmis, the
+// skeleton) before the ladder, the Academy's flame atronach (standing over Odros) before Odros,
+// and a death counts from the moment the fights begin (earlier ones are logged).
+const HALL_FOES = ['dagoth felmis', 'skeleton_vemynal']; // the entry's hostiles (Morrowind.esm)
+const ACADEMY_FOES = ['atronach_flame']; // at (-2,-3161,200), over Odros
 const maxHp = {}; // client name -> its toughened maximum
-const refill = async (c) => { if (maxHp[c.name]) await c.cmd(`sethp:${maxHp[c.name]}`); };
+const refill = async (c) => {
+  const m = maxHp[c.name] ?? (await barsOf(c))?.b;
+  if (m > 0) await c.cmd(`sethp:${m}`);
+};
 /** s716's pattern: refill every 1.5 s through a fight; returns the stop function. */
 function keepFull(ctx, c) {
   let on = true;
@@ -93,8 +107,9 @@ function keepFull(ctx, c) {
   return async () => { on = false; await run; };
 }
 const deathsOf = (ctx, name) => srvEvents(ctx, 'player.death').filter((e) => e.name === name);
+const deathBase = {}; // client name -> deaths before the fights began (logged, not failed)
 const noDeath = (ctx, c, when) => {
-  const d = deathsOf(ctx, c.name);
+  const d = deathsOf(ctx, c.name).slice(deathBase[c.name] ?? 0);
   assert.equal(d.length, 0, `${c.name} died ${when} (${d.length}x, last ${JSON.stringify(d.slice(-1)[0] ?? null)}): the scenario's fight, not the product, unless the log says otherwise`);
 };
 const gameHours = async (c) => { try { return Number(JSON.parse(await c.eval('window.omw.state.gameTime||"{}"')).abs); } catch { return NaN; } };
@@ -126,6 +141,16 @@ async function takeAndKeep(ctx, c, rec, item) {
   ctx.log(`ok: ${c.name} took ${item} from ${rec}'s corpse and kept it`);
 }
 
+/** `c` kills each of `foes` still standing on its screen (hitn: 900), tolerant: a foe it cannot
+ *  kill in 30 s is logged, not failed (they are the room, not the story). */
+async function clearFoes(ctx, c, foes) {
+  for (const rec of foes) {
+    if (!(await c.eval(standingExpr(rec)))) { ctx.log(`  (${rec} is not standing on ${c.name}'s screen: nothing to clear)`); continue; }
+    const r = await killUntil(ctx, c, rec, { dmg: DMG, every: 1_000, budgetMs: 30_000 });
+    ctx.log(`  cleared ${rec}: ${r.n >= 0 ? `${r.n} blow(s), ${r.how}` : `NOT killed (${r.why ?? r.how})`}`);
+  }
+}
+
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   const boot = { ...BOOT, startCell: HALL };
@@ -141,10 +166,16 @@ export default async function run(ctx) {
   const token = await ownerToken(ctx);
   const [nameA, nameB] = [acctName(ctx, 'cv-a'), acctName(ctx, 'cv-b')];
 
-  seam(ctx, a, 'health raised by 8 toughen steps for both, refilled by sethp: through each fight');
-  [maxHp[a.name], maxHp[b.name]] = await Promise.all([toughen(ctx, a, 8), toughen(ctx, b, 8)]);
   const stops = [keepFull(ctx, a), keepFull(ctx, b)];
   try {
+    seam(ctx, a, `A clears the hostiles by the hall's entry first (${HALL_FOES.join(', ')}): they are no part of the beat`);
+    await clearFoes(ctx, a, HALL_FOES);
+    seam(ctx, a, 'health raised by 8 toughen steps for both, refilled by sethp: through each fight');
+    [maxHp[a.name], maxHp[b.name]] = await Promise.all([toughen(ctx, a, 8), toughen(ctx, b, 8)]);
+    for (const c of [a, b]) {
+      deathBase[c.name] = deathsOf(ctx, c.name).length;
+      if (deathBase[c.name]) ctx.log(`  (${c.name} died ${deathBase[c.name]}x before the fights began: ${JSON.stringify(deathsOf(ctx, c.name).slice(-1)[0])})`);
+    }
     // --- 1. Vemynal: B's blow, A's kill, both own the death.
     await snapTo(ctx, a, besideOf(VEMYN, 180), { cell: HALL, within: 700, what: `beside ${VEMYN.rec}` });
     await snapTo(ctx, b, besideOf(VEMYN, 180, 160), { cell: HALL, within: 700, what: `beside ${VEMYN.rec}` });
@@ -191,6 +222,8 @@ export default async function run(ctx) {
       await c.waitFor(standingExpr(ODROS.rec), LONG, `${c.name} sees ${ODROS.rec} standing in "${await cellOf(c)}"`);
       await closeWindows(ctx, c).catch((e) => ctx.log(`  (${c.name}: ${e.message})`));
     }
+    seam(ctx, a, `A clears ${ACADEMY_FOES.join(', ')} before ${ODROS.rec} (no part of the beat)`);
+    await clearFoes(ctx, a, ACADEMY_FOES);
     const odrosForks0 = srvEvents(ctx, 'phase.fork').length;
     const ko = await killUntil(ctx, a, ODROS.rec, { dmg: DMG, every: 1_000, budgetMs: 60_000 });
     assert.ok(ko.n >= 0, `${ODROS.rec} never died on A's screen from A's blows (${ko.why ?? ko.how}; A's bars ${JSON.stringify(await barsOf(a))})`);
