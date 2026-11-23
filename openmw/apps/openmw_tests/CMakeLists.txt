@@ -16,6 +16,7 @@ file(GLOB UNITTEST_SRC_FILES
     mwworld/testwaterplane.cpp
 
     mwmechanics/testfarai.cpp
+    mwmechanics/testhitattempt.cpp
 
     mwmp/testphases.cpp
 

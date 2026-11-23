@@ -68,6 +68,7 @@
 #include "combat.hpp"
 #include "creaturestats.hpp"
 #include "greetingstate.hpp"
+#include "hitattempt.hpp"
 #include "movement.hpp"
 #include "npcstats.hpp"
 #include "steering.hpp"
@@ -2029,15 +2030,39 @@ namespace MWMechanics
 
                 // If dead or no longer in combat, no longer store any actors who attempted to hit us. Also remove for
                 // the player.
-                if (!isPlayer
-                    && (actor.getPtr().getClass().getCreatureStats(actor.getPtr()).isDead()
-                        || !actor.getPtr().getClass().getCreatureStats(actor.getPtr()).getAiSequence().isInCombat()
-                        || !inProcessingRange))
+                // OT3-914: an AVATAR is a player body here too (mwmechanics/hitattempt.hpp). Its AI is
+                // off, so it is never "in combat", and the old !isPlayer test wiped its memory of the
+                // actor it struck the next frame: its follower's 1 s engage check missed it and never
+                // joined the fight. It keeps the memory while that actor fights, as the player does.
+                CreatureStats& ownStats = actor.getPtr().getClass().getCreatureStats(actor.getPtr());
+                const bool playerBody = isPlayer || MWMP::isAvatar(actor.getPtr().getCellRef().getRefNum());
+                if (dropsOwnHitAttempt(
+                        playerBody, ownStats.isDead(), ownStats.getAiSequence().isInCombat(), inProcessingRange))
                 {
-                    actor.getPtr().getClass().getCreatureStats(actor.getPtr()).setHitAttemptActor({});
+                    ownStats.setHitAttemptActor({});
                     ESM::RefNum playerHitNum = player.getClass().getCreatureStats(player).getHitAttemptActor();
                     if (playerHitNum.isSet() && playerHitNum == actor.getPtr().getCellRef().getRefNum())
                         player.getClass().getCreatureStats(player).setHitAttemptActor({});
+                }
+                else if (!isPlayer && playerBody)
+                {
+                    // The avatar's side of the player's two clears: the foe-side one above (the foe
+                    // dropped its own memory) and the not-in-cell one before this loop. Looked up from
+                    // here, once per avatar per frame, so no avatar list is walked per actor.
+                    const ESM::RefNum foeNum = ownStats.getHitAttemptActor();
+                    if (ownStats.isDead())
+                        ownStats.setHitAttemptActor({});
+                    else if (foeNum.isSet())
+                    {
+                        const MWWorld::Ptr foe = MWBase::Environment::get().getWorldModel()->getPtr(foeNum);
+                        const bool found = !foe.isEmpty() && foe.getClass().isActor();
+                        const bool inCell = found && foe.isInCell();
+                        const CreatureStats* foeStats = found ? &foe.getClass().getCreatureStats(foe) : nullptr;
+                        if (playerBodyHitAttemptStale(found, inCell, foeStats != nullptr && foeStats->isDead(),
+                                foeStats != nullptr && foeStats->getAiSequence().isInCombat(),
+                                inCell && inSimProcessingRange(foe)))
+                            ownStats.setHitAttemptActor({});
+                    }
                 }
 
                 // OT3-698: an actor far from every player body (and only doing ambient AI) runs its
