@@ -66,7 +66,8 @@ import { basename, isAbsolute, join } from 'node:path';
 import { BOOT, RETAIL, ROOT } from './_phase.mjs';
 import { countOf, factionOf } from './_journey.mjs';
 import { snap, stepLeaks } from './_isolation.mjs';
-import { adoptOpenTalk, afterHit, awayFrom, backToSpeaker, DEATH_LOG_MS, deathsOf, diedNote, diedSince, emptyVerdict, fallbackPath, fetchLine, freshPerPlan, greetingInfo, hourNear, keepAliveHp, keepAliveOn, keptAliveNote, killHit, killSpots, leaveAhead, matrixPath, offSpot, restHoursTo, seamOrder, splitWhy, stepPassed, talkAgainAfterDeath, unofferedTopic, unseenAction, viaFor } from './_qmrun.mjs';
+import { adoptOpenTalk, afterHit, awayFrom, backToSpeaker, DEATH_LOG_MS, deathsOf, diedNote, diedSince, emptyVerdict, fallbackPath, fetchLine, followerNote, followerReady, freshPerPlan, greetingInfo, hourNear, keepAliveHp, keepAliveOn, keptAliveNote, killHit, killSpots, leaveAhead, matrixPath, offSpot, restHoursTo, seamOrder, splitWhy, stepPassed, talkAgainAfterDeath, unofferedTopic, unseenAction, viaFor } from './_qmrun.mjs';
+import { localsOf } from './_mwread.mjs';
 import { bot, changeCellAndBack, choose, clearWindows, closeAll, goodbye, pickTopic, stageExpr, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 import { toughen } from './_journey.mjs';
 import { toughenSteps } from './_qmrun.mjs'; // OT3-909
@@ -426,7 +427,8 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
     }
     // The stage or a later one (OT3-884): ulyneFollow's ForceGreeting plays Ulyne's greeting at once
     // and its line writes FG_Vas 80 over the 70 before we look (the 8f7a1778+2d2a7e16 runs read 80).
-    await c.waitFor(doneExpr(plan, step), STAGE_MS, 'stage').catch(async () => fail(`the death of ${step.npc} did not set ${step.stage} (${step.script}; journal ${await stageOf(c, plan.id)})`));
+    // OT3-910: a block says what the follower's script saw (followNow), not only the journal.
+    await c.waitFor(doneExpr(plan, step), STAGE_MS, 'stage').catch(async () => fail(`the death of ${step.npc} did not set ${step.stage} (${step.script}; journal ${await stageOf(c, plan.id)}${step.follower ? `; follower ${step.follower}: ${followerNote(await followerLocals(c, step.follower))}` : ''})`));
     return { seams };
   }
   return playTalk(ctx, c, cells, plan, step, side, seams);
@@ -436,6 +438,13 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
  *  killThroughHolder's error ({ died: true } when the character died). */
 async function killStep(ctx, c, cells, step, side, seams, died0) {
   const fail = (why) => { throw new Blocked(why); };
+  // OT3-910: a follower still beside us (solo: the recruit's cell) is left only once it follows:
+  // a hostile there pulls it into a fight, and the package our puppet holds when we leave is the
+  // one the stage's script reads in the victim's cell. The keep-alive runs through the wait.
+  if (step.follower && await c.eval(standing(step.follower))) {
+    const l = await followerWait(ctx, c, step.follower, 30_000);
+    if (!followerReady(l)) seams.push(`FOLLOWER ${step.follower} not following before the trip (${followerNote(l)} after 30 s)`);
+  }
   await goTo(ctx, c, cells, step.cell, step.pos, side);
   seams.push(...await bringNpc(ctx, c, cells, step));
   // OT3-871: what the stage's script tests besides the death. A GetPCCell: the player must stand
@@ -447,11 +456,34 @@ async function killStep(ctx, c, cells, step, side, seams, died0) {
     await c.cmd(`mwscript:${await viaHere(c, cells)}:${fetchLine(step.follower, cells[step.cell] ?? { name: step.cell, interior: !OUTDOOR.test(step.cell) }, step.pos)}`);
     seams.push(`FETCH follower ${step.follower} to ${step.cell} by mwscript: (the stage needs it following)`);
     await c.waitFor(standing(step.follower), 30_000, `${c.name}: follower ${step.follower} here`).catch(() => fail(`follower ${step.follower} not seen in ${step.cell} after the fetch`));
+    // OT3-910: and it must FOLLOW on this client, or the death is spent on a script that takes its
+    // else branch. Not following: the follow is ordered again the way Ulyne's line ordered it (her
+    // INFO's AiFollow Player, run as a dialogue result: the client's follow claim to the holder).
+    let l = await followerWait(ctx, c, step.follower, 10_000);
+    if (!followerReady(l)) {
+      await c.cmd(`mwscript:${step.follower}:AiFollow Player 0 0 0 0 0 0 0 0 0`);
+      seams.push(`FOLLOW ${step.follower} ordered again by mwscript: (${followerNote(l)} after the fetch; ${step.script} needs it following)`);
+      l = await followerWait(ctx, c, step.follower, 20_000);
+      if (!followerReady(l)) fail(`follower ${step.follower} does not follow on this client after the fetch and a new AiFollow (${followerNote(l)}): ${step.script} would not see ${step.npc}'s death`);
+    }
   }
   // OT3-881: through the peer that owns the body (killnpc killed only our puppet: the peer never
   // saw the death, so bolvynScript's OnDeath and ulyneFollow's GetDeadCount never ran there).
   if (!seams.includes(`KILL ${step.npc} by hitn: through the holder`)) seams.push(`KILL ${step.npc} by hitn: through the holder`);
   await killThroughHolder(ctx, c, step.npc, (await deadCount(c, step.npc)) + 1, `kill ${step.npc}`, died0);
+}
+
+/** OT3-910: the follower's local script on this client (lscript:), or null when the hook did not
+ *  answer. */
+const followerLocals = (c, rec) => localsOf(c, rec, 10_000).catch(() => null);
+/** OT3-910: wait up to `ms` for the follower's script to see a Follow package; the last answer. */
+async function followerWait(ctx, c, rec, ms) {
+  let l = null;
+  for (const until = Date.now() + ms; ;) {
+    l = await followerLocals(c, rec);
+    if (followerReady(l) || Date.now() >= until) return l;
+    await ctx.sleep(2_000);
+  }
 }
 
 /** A talk step (OT3-892: split out of playStepHere with the kill step). */

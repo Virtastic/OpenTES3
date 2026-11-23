@@ -59,7 +59,10 @@ interface Lib {
   awayFrom: (here: string, want: string) => boolean;
   backToSpeaker: (o: { retried: boolean; arrived: number; now: number; cell: string; stepCell: string; why: string }) => string | null;
   DEATH_LOG_MS: number;
+  followerReady: (locals: Locals | null) => boolean;
+  followerNote: (locals: Locals | null) => string;
 }
+type Locals = { present?: boolean; scripted?: boolean; d?: number; vars?: Record<string, number> };
 type P = { x: number; y: number; z: number };
 const load = async () => await import(pathToFileURL(LIB).href) as Lib;
 
@@ -590,4 +593,31 @@ test('OT3-911: a talk goes back to its speaker after a death or a move since the
   assert.match(src, /backToSpeaker\(\{ retried: backed, arrived, now: deathCount\(ctx, c\), cell: await cellNow\(c\), stepCell: step\.cell, why: e\.message \}\)/);
   assert.match(src, /if \(awayFrom\(await cellNow\(c\), step\.cell\)\) await travelBack\('away'/);
   assert.match(src, /arrived = now;\n    break;/, 'the arrival count is the travel loop\'s, after its own death check');
+});
+
+test('OT3-910: a kill whose stage needs a follower checks, on this client, that the follower\'s script sees Follow', { skip }, async () => {
+  const { followerReady, followerNote } = await load();
+  // ulyneFollow sets followNow 1 while GetCurrentAiPackage == 3 (the holder's package on our puppet)
+  // and 0 in its else branch: solo f8a771dc fg_vas@70 killed Daris Adram with the puppet not following.
+  const following = { present: true, scripted: true, d: 120, vars: { follownow: 1, nolore: 0, distancecheck: 0, timer: 0.5 } };
+  const fighting = { present: true, scripted: true, d: 300, vars: { follownow: 0, nolore: 0, distancecheck: 0, timer: 0 } };
+  assert.equal(followerReady(following), true);
+  assert.equal(followerReady(fighting), false);
+  assert.equal(followerReady(null), false, 'no lscript: answer');
+  assert.equal(followerReady({ present: false, vars: {} }), false);
+  assert.equal(followerReady({ present: true, scripted: true, vars: {} }), false, 'followNow never set: the script never saw Follow');
+  assert.equal(followerNote(fighting), 'followNow 0, 300 u from us');
+  assert.equal(followerNote({ present: true, scripted: true, vars: {} }), 'followNow unset');
+  assert.equal(followerNote(null), 'no lscript: answer');
+  assert.equal(followerNote({ present: false }), 'no ref of it on this engine');
+  assert.equal(followerNote({ present: true, scripted: false }), 'its local script is not running on this engine');
+  const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
+  const kill = src.slice(src.indexOf('async function killStep('), src.indexOf('/** A talk step'));
+  // Before the trip (the recruit's cell), after the fetch (the victim's), then the follow ordered again.
+  assert.ok(kill.indexOf('followerWait(ctx, c, step.follower, 30_000)') < kill.indexOf('await goTo('), 'the follower is waited for before the trip');
+  assert.ok(kill.indexOf('followerWait(ctx, c, step.follower, 10_000)') > kill.indexOf('FETCH follower'), 'and checked after the fetch');
+  assert.match(kill, /mwscript:\$\{step\.follower\}:AiFollow Player 0 0 0 0 0 0 0 0 0/);
+  assert.ok(kill.indexOf('AiFollow Player') < kill.indexOf('killThroughHolder('), 'before the death is spent');
+  // A block names what the follower's script saw.
+  assert.match(src, /follower \$\{step\.follower\}: \$\{followerNote\(await followerLocals\(c, step\.follower\)\)\}/);
 });

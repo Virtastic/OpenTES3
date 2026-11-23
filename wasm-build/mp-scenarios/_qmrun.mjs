@@ -507,3 +507,28 @@ export function backToSpeaker({ retried, arrived, now, cell, stepCell, why }) {
   if (/\bno-npc\b|\bsees "/.test(String(why ?? ''))) return 'lost';
   return null;
 }
+
+// ---- A FOLLOWER THAT NO LONGER FOLLOWS ON THIS CLIENT (OT3-910). fg_vas@70 (solo f8a771dc, and
+// 80f43aa0 / 8f7a1778): Daris Adram died through the holder (killStep returned: the client's
+// GetDeadCount read the kill) and ulyneFollow never wrote FG_Vas 70. ulyneFollow is a CLIENT-class
+// script (script-classes.json: reads-player, story-global) on our puppet of Ulyne Henim, and it
+// writes the stage only while GetCurrentAiPackage == 3, which on a puppet is the HOLDER's package
+// as it last said (OT3-356 `ap`, change-only, the client's puppets.cpp map). The f8a771dc row's
+// KEPT ALIVE came from step 50 (Ulyne's spot, 0,22): a hostile struck the character there, and a
+// follower that sides with it is in Combat (0), not Follow. The runner then teleported away and
+// PositionCell'd our puppet into the tower; nothing told it the fight was over, so the puppet's
+// package stayed what it was when we left, and the script took its else branch (followNow 0).
+// The script's own followNow says what it saw: 1 = the package read Follow in its last frame.
+
+/** True when the follower's stage script (ulyneFollow) saw a Follow package in its last frame on
+ *  this engine: the lscript: answer (_mwread.mjs localsOf) has the ref and followNow 1. */
+export const followerReady = (locals) => !!locals && locals.present === true && Number(locals.vars?.follownow) === 1;
+
+/** What a follower's lscript: answer says, for a seam or a block (OT3-910). */
+export function followerNote(locals) {
+  if (!locals) return 'no lscript: answer';
+  if (locals.present !== true) return 'no ref of it on this engine';
+  if (locals.scripted !== true) return 'its local script is not running on this engine';
+  const v = locals.vars?.follownow;
+  return `followNow ${v === undefined ? 'unset' : v}${typeof locals.d === 'number' ? `, ${locals.d} u from us` : ''}`;
+}
