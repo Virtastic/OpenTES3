@@ -498,13 +498,18 @@ export class PhaseForks {
 
   /** OT3-270: a unique actor (content, not Respawn-flagged) died in the SHARED world (a hostile-
    *  by-default fight, or any death no fork held). Every credited character who does not yet hold
-   *  a fact on it gets `dead`: it stays gone for them when the shared body stands again. */
+   *  a fact on it gets `dead`: it stays gone for them when the shared body stands again.
+   *  OT3-901 (s963 on f8a771dc): a `moved` fact inside this same cell is no exception. It is only
+   *  where that character's screen stands the body (LorkhanHeart's PositionCell of Dagoth Ur to
+   *  the Heart, captured as A's fact), so it gives way to `dead`; kept, A killed Dagoth Ur and held
+   *  no dead fact, and he would have stood again for A at the 2 h reset. */
   sharedDeath(cellKey: string, refKey: string, credited: number[], recordId?: string): string[] {
     const chars: string[] = [];
     for (const id of new Set(credited)) {
       const p = this.deps.player(id);
       if (!p || p.system === true || p.bot === true) continue;
-      if (this.deps.facts(p.charId, cellKey)?.[refKey] !== undefined) continue;
+      const had = this.deps.facts(p.charId, cellKey)?.[refKey];
+      if (had !== undefined && !(had.t === 'moved' && had.cell === cellKey)) continue;
       chars.push(p.charId);
     }
     if (chars.length) this.deps.writeFacts(chars, cellKey, refKey, { t: 'dead' });

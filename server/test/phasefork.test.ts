@@ -348,6 +348,21 @@ test('OT3-270 pure: a shared unique death is `dead` for every credited character
   assert.deepEqual(h.facts.get('C')![CELL]!['c:70:0'], { t: 'disabled' });
 });
 
+// OT3-901 (s963 on f8a771dc): LorkhanHeart's PositionCell of Dagoth Ur to the Heart is A's `moved`
+// fact inside the chamber. A then killed him in the shared world and was left with `moved`, no
+// `dead`: he would stand again for A at the reset. A same-cell move gives way; a move to another
+// cell (the body is not here for them) and any other fact still do not.
+test('OT3-901 pure: a shared death replaces the killer\'s same-cell moved fact with dead', () => {
+  const h = harness();
+  h.facts.set('A', { [CELL]: { 'c:70:0': { t: 'moved', cell: CELL, pos: [-40, 2590, -229], rot: [0, 0, 0.1] } } });
+  h.facts.set('B', { [CELL]: { 'c:70:0': { t: 'moved', cell: 'elsewhere', pos: [1, 2, 3], rot: [0, 0, 0] } } });
+  h.facts.set('C', { [CELL]: { 'c:70:0': { t: 'disabled' } } });
+  assert.deepEqual(h.forks.sharedDeath(CELL, 'c:70:0', [1, 2, 3]), ['A']);
+  assert.deepEqual(h.facts.get('A')![CELL]!['c:70:0'], { t: 'dead' });
+  assert.equal(h.facts.get('B')![CELL]!['c:70:0']!.t, 'moved', 'moved to another cell: not this body for B');
+  assert.deepEqual(h.facts.get('C')![CELL]!['c:70:0'], { t: 'disabled' });
+});
+
 // ---------------------------------------------------------------------------- wired
 
 const PEER_PASS = 'peer-secret-1';
