@@ -1138,6 +1138,18 @@ namespace OmwWgpu
             | (static_cast<std::uint32_t>(mipmapped) << 9) | (static_cast<std::uint32_t>(maxAnisotropy) << 16);
     }
 
+    SamplerDesc nonFilteringSampler(SamplerDesc s)
+    {
+        s.mag = s.min = s.mip = FilterMode::Nearest;
+        s.maxAnisotropy = 1;
+        return s;
+    }
+
+    std::uint32_t textureUnitFor(std::uint32_t reflectedUnit, bool haveUniform, std::int32_t uniformValue)
+    {
+        return haveUniform && uniformValue >= 0 ? static_cast<std::uint32_t>(uniformValue) : reflectedUnit;
+    }
+
     SamplerDesc samplerFor(std::uint32_t minFilter, std::uint32_t magFilter, std::uint32_t wrapS,
         std::uint32_t wrapT, std::uint32_t wrapR, float maxAnisotropy)
     {
@@ -1503,9 +1515,10 @@ namespace OmwWgpu
                 std::string kind;
                 if (!(ls >> s.group >> s.binding >> s.unit >> kind >> s.name))
                     return bad("sampler needs group binding unit kind name");
-                if (kind != "filtering" && kind != "comparison")
+                if (kind != "filtering" && kind != "comparison" && kind != "nonfiltering")
                     return bad("unknown sampler kind " + kind);
                 s.comparison = kind == "comparison";
+                s.nonFiltering = kind == "nonfiltering";
                 out.samplers.push_back(s);
             }
             else if (word == "storage")

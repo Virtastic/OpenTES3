@@ -26,8 +26,8 @@ The rules this work keeps:
 |---|---|---|---|
 | OT3-245 | WG3 build | **done, baked 2026-11-23** (`morrowind:webgpu` at 8530ee0d: compiles and links with emdawnwebgpu v20260423.175430 on emsdk 6.0.1, MEMORY64 + pthreads + wasm exceptions) | `OMW_WEBGPU=1`: link-openmw.sh, Dockerfile `ARG OMW_WEBGPU=0` (local bake command below) |
 | OT3-246 | WG4 device bring-up | **compiled and linked 2026-11-23, boot not yet run** | `wasm-build/webgpu/omw_webgpu.cpp` (syntax-checked against webgpu-headers only) |
-| OT3-247 | WG5 shaders | **pipeline done, not yet run** | `wasm-build/webgpu/wgsl-bake.mjs`, `fetch-shader-tools.sh`, `?shaderlog=1` capture (below) |
-| OT3-248 | WG6 core scene | **recording path written, unbaked; needs WG5 `.reflect` sidecars.** Textures (2026-11-23): RGB DXT1 native when scanned opaque, BC without mips native, RGBX alpha, 16-bit DDS, per-frame pipeline count; host-tested, em++ syntax-checked | `wasm-build/webgpu/{scene_logic,wgpu_scene}.{hpp,cpp}`, `webgpu/osg/osg_wgpu_bridge.cpp`; host test `webgpu/test/scene_logic_test.cpp` |
+| OT3-247 | WG5 shaders | **run: 105/105 sources translate + validate, 68 programs match, sidecars written** (host permutations; no browser capture yet) | `wasm-build/webgpu/{wgsl-bake,wgsl-prep,permutations}.mjs`, `tools/shader_expand.cpp`, `fetch-shader-tools.sh` (below) |
+| OT3-248 | WG6 core scene | **recording path written, unbaked; WG5 sidecars exist (run wgsl-bake before the image bake).** Textures (2026-11-23): RGB DXT1 native when scanned opaque, BC without mips native, RGBX alpha, 16-bit DDS, per-frame pipeline count; host-tested, em++ syntax-checked | `wasm-build/webgpu/{scene_logic,wgpu_scene}.{hpp,cpp}`, `webgpu/osg/osg_wgpu_bridge.cpp`; host test `webgpu/test/scene_logic_test.cpp` |
 | OT3-249 | WG7 sky/weather | **written on the WG6 path, unbaked** | particles in `webgpu/osg/osg_wgpu_bridge.cpp` (`recordParticles`), quads in `scene_logic` (host-tested) |
 | OT3-250 | WG8 water | **written on the WG6 path, unbaked** | RTT passes + clip mode in `webgpu/wgpu_scene.cpp`, ripples in `webgpu/osg/osg_wgpu_bridge.cpp`, hand WGSL `webgpu/wgsl/templates/core/ripples_*.comp.wgsl` |
 | OT3-251 | WG9 shadows | **helpers written, unbaked; call sites wait for WG6** | `wasm-build/webgpu/wg_shadows.{hpp,cpp}`, host test `webgpu/test/wg_shadows_test.cpp` |
@@ -248,50 +248,93 @@ Plan:
    falls back to WebGL2 at the next boot (a sessionStorage flag `omw.wgslMiss`, read by WG13
    beside the device-loss count).
 
-**Implemented (2026-11-16), not yet run** (no tools and no capture on the machine it was written on):
+**Run and validated (2026-11-24, OT3-247)** on the laptop, without a browser: every permutation
+the web engine builds translates to WGSL that naga validates, with sidecars WG6's parser reads.
 
-- **Capture**, step 1 without an engine change: `?shaderlog=1` on the WebGL2 page wraps
-  `WebGL2RenderingContext.prototype.shaderSource` and keeps every distinct source with its stage;
-  `omwShaderDump()` saves `omw-shaderlog.json` (`format: omw-shaderlog/1`, the sources plus the
-  engine's own permutation keys `globalThis.__omwShaderKeys`). This is the exact GLSL the browser
-  compiles: after ShaderManager's `@define`/`$link`/GLES rewrite AND OSG's builtin conversion
-  (`osg_Vertex`, `osg_*Matrix`), and every omwfx pass as `fx/pass.cpp` assembled it, so the bake
-  re-implements none of the engine's template expansion. Without the flag the block never runs.
-  Save the walk's dump as `wasm-build/webgpu/wgsl/corpus.json` (checked in; it is OpenMW GLSL only).
-- **Tools**: `flock /tmp/omw-build.lock bash wasm-build/webgpu/fetch-shader-tools.sh` builds pinned
-  glslang (`15.1.0`, from source) and naga-cli (`25.0.1`, `cargo install --locked`) in
-  `rust:1.86-bookworm` into `wasm-build/webgpu/.tools/bin` (gitignored); or set `GLSLANG=`/`NAGA=`.
-  **naga instead of Tint** (a change from the plan above): Tint ships no pinnable binary and needs
-  a Dawn checkout to build; naga-cli is one `cargo install`. The browser's own WGSL compiler (Tint
-  in Chrome) still gets the last word at pipeline creation in WG6, and a miss there takes the
-  fallback in step 5. Versions not yet confirmed against the registries; bump them in the script.
-- **Bake**: `node wasm-build/webgpu/wgsl-bake.mjs [--corpus F] [--out D] [--coverage-only]`. Per
-  source: `#version 300 es` -> `310 es` (Vulkan GLSL needs ES 310+, a superset here), `glslang -V
-  --vulkan-relaxed --auto-map-bindings --auto-map-locations` (loose uniforms packed into one
-  default block: the interim binding layout until step 3 replaces it), `naga x.spv x.wgsl`, then
-  `naga x.wgsl` re-validates the output. Writes `<sha256-16 of the captured source>.<stage>.wgsl`
-  and `manifest.json` to `wasm-build/webgpu/wgsl/out/` (gitignored; never in fsroot, so the
-  default `openmw.data` is unchanged; WG6 decides how an `OMW_WEBGPU=1` bake packs it). Exit 1
-  lists every untranslatable source (step + first tool lines) and every **uncovered** scene
-  template (not in the walk's keys, and not in `NOT_ON_WEB` with a reason: multiview, outline
-  (CS only), `bs/*` (Oblivion+ NIFs), `core/*` and the `.comp` shaders) or omwfx pass (no captured
-  fragment source contains its body).
-- **Test**: `server/test/webgpu-wgsl.test.ts`: corpus format, prep, coverage against the real tree
-  and the four techniques, default build untouched (always); a fixture vert/frag shaped like the
-  engine output through the tools (when built); the whole corpus, failing with the list (when a
-  corpus and the tools exist; skipped with the reason otherwise).
-- **Open for WG6**: the runtime key. The manifest is keyed by the captured (post-OSG) source; the
-  WebGPU path has no OSG GL conversion, so WG6 either keys by the permutation key (template +
-  define map, which `getShader` already builds) and the capture learns to record it per source,
-  or applies the same conversion before hashing.
+- **Tools**: `bash wasm-build/webgpu/fetch-shader-tools.sh` (host only, no docker, ~3 min) puts
+  glslang **16.6.0** (the Khronos Linux release binary) and naga-cli **30.0.1** (built with its own
+  Cargo.lock by a standalone Rust **1.99.0**) in `wasm-build/webgpu/.tools/bin`, plus the Khronos
+  GLES headers the host expander compiles against. Every download (release tarball, crate, the
+  three Rust components, six headers) is checked against a sha256 pinned in the script before it
+  is unpacked. `.tools/` is gitignored and in `.dockerignore` (it holds the Rust toolchain).
+  naga over Tint stays (Tint ships no pinnable binary); Chrome's Tint still has the last word at
+  pipeline creation.
+- **Permutations without a capture**: `node wasm-build/webgpu/permutations.mjs` writes
+  `wgsl/corpus.host.json` (gitignored; not in `wgsl/out`, which the link packs). It compiles the
+  engine's OWN `components/shader/shadermanager.cpp` for the host with `__EMSCRIPTEN__`
+  (`tools/shader_expand.cpp`: the web `$link` merge, dedupe and GLES rewrite run as in the
+  browser), then OSG's builtin conversion (copied from deps/src/osg), over the define maps each
+  call site builds (cited in the file) with the settings `play/index.html` writes: 27 object
+  materials (diffuse, normal/specular/parallax/RG normals, dark, detail, decal, glow, env+bump,
+  gloss, alpha test with and without A2C, blending, additive, particles incl. soft and weather),
+  4 groundcover, 11 terrain layers, terrain composite, sky, water with and without refraction,
+  shadow casting (8 alpha funcs), gui, debug draw, depthclipped (precipitation occlusion and the
+  transparent pass), the fullscreen triangle with the post fallback, luminance and ripple
+  fragments, and the 7 omwfx passes of the 4 shipped techniques (re-assembled from fx/pass.cpp's
+  own header template and default vertex shader, the engine's flat `omw_*` uniforms and each
+  technique's uniforms; structure exact, `#line` numbers may differ from a capture). 117 scene
+  permutations + 7 passes = **105 distinct sources, 68 programs**; every template outside
+  `NOT_ON_WEB` and every omwfx pass is covered; all scene sources are valid GLSL ES 3.00 by
+  glslang (the bloomlinear passes are not: OT3-918). A browser capture can still replace or add to
+  it (`--corpus`); the bake takes `wgsl/corpus.json` first when present.
+- **Bake**: `node wasm-build/webgpu/wgsl-bake.mjs` (28 s): per source `glslang -E`, then
+  `wgsl-prep.mjs` (below), `glslang -V`, naga to WGSL, naga again on the WGSL; then each program's
+  stage interface is compared (every fragment input is a vertex output at the same location with
+  the same type). Writes `wgsl/out/<hash>.<stage>.wgsl` + `.wgsl.reflect` + `manifest.json`.
+  Result: **105/105 translate and validate, 68/68 programs match, 105/105 sidecars parse with
+  `scene_logic.cpp parseReflection`** within WebGPU's default limits (`test/reflect_check.cpp`),
+  and the block offsets equal glslang's std140 offsets for all 1163 members glslang reports.
 
-To run it: fetch the tools, boot the default WebGL2 page with `?shaderlog=1` (PP on, HDR on, water
-reflections on, rain), walk Seyda Neen, Balmora, an interior, then `omwShaderDump()`; copy the file
-to `wasm-build/webgpu/wgsl/corpus.json`; `node wasm-build/webgpu/wgsl-bake.mjs`.
+What WebGL GLSL needs before naga takes it, all done in `wgsl-prep.mjs` (WebGPU-only; the GLSL
+the default build compiles is untouched):
 
-Risks: permutations missed by the walk (mitigation: the miss path + harness scenarios as the
-walk); `#extension`/`gl_FragData` and texture-array use the GLES merge already normalises;
-download size of the WGSL set (measure; brotli compresses WGSL well).
+| problem | fix |
+|---|---|
+| loose uniforms (WGSL has none) | one std140 block per stage, in declaration order; types whose std140 and WGSL layouts differ are widened (mat2 -> vec4 read as `mat2(v.xy, v.zw)`; float/int/vec2/vec3 arrays -> vec4 arrays read through `.x/.xy/.xyz`), so the WGSL offsets (`layoutBlock`, = scene_logic's) are the std140 ones |
+| combined `sampler2D` (naga's SPIR-V reader: "invalid id") | each becomes texture + sampler, uses become `sampler2D(t, s)` |
+| a function taking a sampler (naga cannot type a depth texture / comparison sampler arriving as a parameter) | specialised per call with the global sampler substituted (`omw_shadow2DProj__shadowTexture0`) |
+| `textureProj` on `sampler2DShadow` (naga mistypes the projective compare) | `texture(s, c.xyz / c.w)` |
+| `out mat3` varyings (WGSL inter-stage values are vectors) | three column varyings copied around the original `main` |
+| varying locations (WGSL matches by location, the two stages are baked apart) | one table per program group: the sorted union of its fragments' inputs; a vertex output no fragment reads becomes a private (max 16, checked) |
+| ES 3.10 reserved words (`sample`) | renamed `omw_es310_*` |
+| depth textures read as `sampler2D` (opaqueDepthTex, refractionDepthMap, orthoDepthMap, omw_SamplerDepth) | `unfilterable` texture + `nonfiltering` sampler |
+
+**Bind group layout** (WG5 bake v1; maxBindGroups 4, 3 used):
+
+| group | binding | what |
+|---|---|---|
+| 0 | 0 | vertex stage uniform block (all its loose uniforms), dynamic offset |
+| 0 | 1 | fragment stage uniform block, dynamic offset |
+| 1 | 2i, 2i+1 | fragment stage texture i and its sampler, in declaration order |
+| 2 | 2i, 2i+1 | vertex stage texture i and its sampler |
+
+Vertex inputs: `osg_Vertex` 0, `osg_Normal` 1, `osg_Color` 2, `osg_SecondaryColor` 3,
+`osg_FogCoord` 4, generic attributes at the index the engine binds (`aOffset` 6, `aRotation` 7,
+`_omw_Vertex` 0), `osg_MultiTexCoordN` 8+N (the sidecar names the slot). The planned split into
+per-frame / per-material / per-draw groups is NOT done: WG6 refills every block per draw from the
+uniform map anyway; splitting (to bind the per-frame group once) is a WG6 optimisation, and the
+bake can move uniforms by name once WG6 says which are per-frame. Largest blocks: ~1.7 KB
+(objects/groundcover, `LightBuffer` mat4[16]).
+
+**Download cost** (the shipping strategy: baked WGSL in the `OMW_WEBGPU=1` openmw.data, no
+translator in the wasm): 105 modules = **1,478,967 B of WGSL, 276,637 B brotli**; sidecars
+128,731 B, 41,368 B brotli; **~318 KB brotli in all** (naga's output is verbose: inlined
+`let _eN` temporaries). A runtime translator (glslang + naga/Tint as wasm) would be several MB.
+
+Known gaps: `centroid` is dropped by naga's SPIR-V reader on both stages (consistent, so pipelines
+are valid; it only matters with MSAA); the omwfx sources are re-assembled, not captured;
+permutations a real walk adds (mods' materials, settings other than the page defaults) need a
+capture or a new entry in `permutations.mjs`; the miss path covers the rest at runtime.
+
+**To run it before an `OMW_WEBGPU=1` bake** (the link packs whatever `wgsl/out` holds):
+`bash wasm-build/webgpu/fetch-shader-tools.sh && node wasm-build/webgpu/permutations.mjs && node wasm-build/webgpu/wgsl-bake.mjs`
+in the checkout the image is built from. Tests: `server/test/webgpu-wgsl.test.ts` (the host
+corpus end to end when the tools are there, ~35 s).
+
+Capture (unchanged, still useful): `?shaderlog=1` on the WebGL2 page wraps `shaderSource` and
+`omwShaderDump()` saves `omw-shaderlog.json`; save it as `wasm-build/webgpu/wgsl/corpus.json` to
+bake exactly what a walk compiled (it has no program list, so its modules number their varyings on
+their own: pair them, or prefer the host corpus).
 
 ### WG6 (OT3-248) core scene
 
@@ -366,16 +409,20 @@ remapped: check each where it reaches `gl_Position`.
 `wasm-build/webgpu/wgsl/out` there and `wgsl/templates` at `.../templates`, opt-in bake only):
 `<sha256-16>.<vert|frag|comp>[.clip].wgsl` where the hash is over the source as WebGL compiles it
 (the bridge reproduces it: `osg::Shader::getShaderSource()` plus OSG's
-`convertVertexShaderSourceToOsgBuiltIns` for vertex shaders; VERIFY at the first bake that it
-equals the corpus hash), then `templates/<template>[.clip].wgsl` for templates WebGL never sees.
-Each module needs a **`<module>.wgsl.reflect` sidecar** (`omw-wgsl-reflect 1`; lines `stage`,
-`entry`, `workgroup x y z`, `block g b size`, `uniform g b offset type arrayCount name`,
+`convertVertexShaderSourceToOsgBuiltIns`, on EVERY stage as OSG's Shader.cpp runs it, whose stage
+check is commented out; the host corpus is hashed the same way; VERIFY at the first bake that the
+bridge's hashes equal the bake's), then `templates/<template>[.clip].wgsl` for templates WebGL
+never sees. Each module has a **`<module>.wgsl.reflect` sidecar** (`omw-wgsl-reflect 1`; lines
+`stage`, `entry`, `workgroup x y z`, `block g b size`, `uniform g b offset type arrayCount name`,
 `texture g b unit 2d|2darray|cube|3d float|unfilterable|depth|uint|sint name`,
-`sampler g b unit filtering|comparison name`, `storage g b unit format write|read|readwrite name`,
+`sampler g b unit filtering|nonfiltering|comparison name`, `storage g b unit format write|read|readwrite name`,
 `input location position|normal|color|secondarycolor|fogcoord|texcoordN|attribN name`,
-`clipdistances`). **wgsl-bake.mjs does not write it yet**: that is the open WG5 item (glslang's
-reflection, `-q`, has the block offsets and bindings; the texture unit is the GLSL sampler
-uniform's value, which a capture has to record). Every uniform block is bound with a dynamic
+`clipdistances`); wgsl-bake.mjs writes it (2026-11-24, layout in WG5 above). A texture's or
+sampler's `unit` is only the bake's declaration index: OpenMW sets each map's unit per material
+through the GLSL sampler uniform, so wgpu_scene reads the int uniform of that name and falls back
+to `unit` (`textureUnitFor`). `nonfiltering` (with an `unfilterable` texture) is a depth texture
+read through a GLSL `sampler2D`: a NonFiltering layout entry and a nearest sampler
+(`nonFilteringSampler`). Every uniform block is bound with a dynamic
 offset. A miss logs `[gpu] wgsl miss: <template> <hash>` once and appends
 `{template, hash, source}` to `globalThis.__omwWgslMisses` (corpus input); the draw is skipped.
 
@@ -386,7 +433,7 @@ with skips, at most 1/s), `[gpu] warm: N pipelines before warm-up` (after `mark_
 frames without a new pipeline), `[gpu] pipelines created after warm-up: n (total t; in f frames, last
 frame F: k, worst w)` (acceptance: never).
 
-**Remaining for WG6** (in order): the WG5 `.reflect` sidecars; compile fixes from the first
+**Remaining for WG6** (in order): bake `wgsl/out` into the `OMW_WEBGPU=1` image (WG5 "To run it"); compile fixes from the first
 `OMW_WEBGPU=1` bake (nothing here has met emdawnwebgpu's header or OSG under em++); terrain
 composite maps (`CompositeMapRenderer` draws raw GL into its textures: logged `not recorded`,
 distant terrain untextured); the post canvas (WG10, logged `not recorded`; the scene draws

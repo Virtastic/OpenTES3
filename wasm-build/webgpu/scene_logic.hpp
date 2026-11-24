@@ -450,6 +450,13 @@ namespace OmwWgpu
         std::uint16_t maxAnisotropy = 1;
         std::uint32_t key() const;
     };
+    // The sampler a `nonfiltering` binding needs: WebGPU rejects a linear filter on it.
+    SamplerDesc nonFilteringSampler(SamplerDesc s);
+    // The texture unit a reflected texture or sampler reads: the value of the GLSL sampler
+    // uniform of that name when the draw has one (OpenMW sets each map's unit per material, so
+    // the WG5 bake cannot know it), else the bake's `unit` (wgsl-bake.mjs numbers them in
+    // declaration order).
+    std::uint32_t textureUnitFor(std::uint32_t reflectedUnit, bool haveUniform, std::int32_t uniformValue);
     // CLAMP_TO_BORDER has no WebGPU equivalent: edge clamp (what the WebGL2 path already does).
     // WebGPU requires all three filters linear for anisotropy > 1; it is dropped otherwise.
     SamplerDesc samplerFor(std::uint32_t minFilter, std::uint32_t magFilter, std::uint32_t wrapS,
@@ -521,6 +528,9 @@ namespace OmwWgpu
         std::string name;
         std::uint32_t group = 0, binding = 0, unit = 0;
         bool comparison = false;
+        // `nonfiltering`: pairs with an `unfilterable` texture (a depth texture read through a
+        // GLSL sampler2D); the layout entry is NonFiltering and the sampler must filter nearest.
+        bool nonFiltering = false;
     };
     enum class StorageAccess : std::uint8_t
     {

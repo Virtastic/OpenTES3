@@ -637,6 +637,26 @@ int main()
         CHECK(!parseReflection("omw-wgsl-reflect 1\nstage vertex\nblock 0 0 16\nuniform 0 0 4 vec4 0 x\n", r, err));
         CHECK(err.find("overruns") != std::string::npos);
         CHECK(!parseReflection("omw-wgsl-reflect 1\n", r, err));
+
+        // WG5 bake (OT3-247): a depth texture read through a GLSL sampler2D is `unfilterable`
+        // with a `nonfiltering` sampler; the sampler's unit comes from the uniform of its name.
+        CHECK(parseReflection("omw-wgsl-reflect 1\nstage fragment\n"
+                              "texture 1 10 5 2d unfilterable opaqueDepthTex\n"
+                              "sampler 1 11 5 nonfiltering opaqueDepthTex\n"
+                              "sampler 1 3 1 comparison shadowTexture0\n",
+            r, err));
+        CHECK(r.textures.size() == 1 && r.textures[0].sample == TextureSample::UnfilterableFloat);
+        CHECK(r.samplers.size() == 2 && r.samplers[0].nonFiltering && !r.samplers[0].comparison);
+        CHECK(r.samplers[1].comparison && !r.samplers[1].nonFiltering);
+        CHECK(!parseReflection("omw-wgsl-reflect 1\nstage fragment\nsampler 1 1 0 bilinear x\n", r, err));
+        SamplerDesc lin;
+        lin.maxAnisotropy = 16;
+        const SamplerDesc nf = nonFilteringSampler(lin);
+        CHECK(nf.mag == FilterMode::Nearest && nf.min == FilterMode::Nearest && nf.mip == FilterMode::Nearest);
+        CHECK(nf.maxAnisotropy == 1 && nf.u == lin.u && nf.mipmapped == lin.mipmapped);
+        CHECK_EQ(textureUnitFor(3, true, 7), 7u);
+        CHECK_EQ(textureUnitFor(3, false, 7), 3u);
+        CHECK_EQ(textureUnitFor(3, true, -1), 3u);
     });
 
     run("WGSL module naming", [] {

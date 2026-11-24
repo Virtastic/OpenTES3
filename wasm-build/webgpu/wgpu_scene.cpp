@@ -693,7 +693,9 @@ namespace OmwWgpu
                     WGPUBindGroupLayoutEntry e = {};
                     e.binding = s.binding;
                     e.visibility = vis[{ g, s.binding }].stages;
-                    e.sampler.type = s.comparison ? WGPUSamplerBindingType_Comparison : WGPUSamplerBindingType_Filtering;
+                    e.sampler.type = s.comparison ? WGPUSamplerBindingType_Comparison
+                        : s.nonFiltering           ? WGPUSamplerBindingType_NonFiltering
+                                                   : WGPUSamplerBindingType_Filtering;
                     entries.push_back(e);
                 }
                 for (const ReflectedStorageTexture& s : info.storage)
@@ -1243,9 +1245,16 @@ namespace OmwWgpu
                     entries.push_back(e);
                     key.push_back(reinterpret_cast<std::uintptr_t>(uniformBuffer));
                 }
+                // OpenMW sets each map's unit per material through the GLSL sampler uniform
+                // (diffuseMap = 0, normalMap = 1, ...): read it by name (WG5 contract).
+                auto unitOf = [&](const std::string& name, std::uint32_t reflected) {
+                    UniformValue v;
+                    const bool have = inputs.uniform(name, v) && v.ints && v.count >= 1;
+                    return textureUnitFor(reflected, have, have ? v.ints[0] : -1);
+                };
                 for (const ReflectedTexture& t : info.textures)
                 {
-                    const Tex* tex = textureFor(inputs.texture(t.unit));
+                    const Tex* tex = textureFor(inputs.texture(unitOf(t.name, t.unit)));
                     if (!tex)
                     {
                         ++stats.missingTextures;
@@ -1259,8 +1268,9 @@ namespace OmwWgpu
                 }
                 for (const ReflectedSampler& s : info.samplers)
                 {
-                    const TextureSource* src = inputs.texture(s.unit);
-                    WGPUSampler smp = samplerFor(src ? src->sampler : SamplerDesc(), s.comparison);
+                    const TextureSource* src = inputs.texture(unitOf(s.name, s.unit));
+                    const SamplerDesc desc = src ? src->sampler : SamplerDesc();
+                    WGPUSampler smp = samplerFor(s.nonFiltering ? nonFilteringSampler(desc) : desc, s.comparison);
                     WGPUBindGroupEntry e = {};
                     e.binding = s.binding;
                     e.sampler = smp;

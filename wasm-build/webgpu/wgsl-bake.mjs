@@ -4,22 +4,31 @@
 //
 // OT3-247 (WG5): the offline GLSL ES 3.00 -> WGSL bake for the opt-in WebGPU renderer.
 //
-// Input: a shader corpus captured from a real WebGL2 run with ?shaderlog=1 (play/index.html
-// records every source the engine hands to WebGL, i.e. the scene shaders AFTER ShaderManager's
-// @define/$link/GLES rewrite AND OSG's builtin conversion, plus every omwfx pass as fx/pass.cpp
-// assembled it). That is the exact GLSL the browser compiles today, so translating it is
-// translating what the game draws with; nothing here re-implements the engine's template
-// expansion (which would drift from it).
+// Input: a shader corpus in the omw-shaderlog/1 format, either
+//   - captured from a real WebGL2 run with ?shaderlog=1 (play/index.html records every source the
+//     engine hands to WebGL: scene shaders after ShaderManager's @define/$link/GLES rewrite and
+//     OSG's builtin conversion, plus every omwfx pass), saved as wgsl/corpus.json; or
+//   - generated on the host by permutations.mjs (the engine's own ShaderManager compiled for the
+//     host over the define maps its call sites build with the web settings), wgsl/corpus.host.json,
+//     which also lists the programs (vertex + fragment pairs).
+// Either way it is the GLSL the browser compiles, so nothing here re-implements the engine's
+// template expansion.
 //
-// Per source: glslang (GLSL ES -> SPIR-V, --vulkan-relaxed packs loose uniforms into one
-// block and auto-maps bindings/locations), then naga (SPIR-V -> WGSL, validating the module),
-// then naga again on the WGSL it wrote (the WGSL front end + validator, the same rules the
-// browser's WGSL compiler enforces). Tools: wasm-build/webgpu/fetch-shader-tools.sh builds
-// pinned versions into wasm-build/webgpu/.tools (or set GLSLANG= / NAGA= to your own).
+// Per source: `glslang -E` (resolve #if) -> wgsl-prep.mjs (the WG5 binding layout: loose uniforms
+// into one block per stage, combined samplers split, functions taking samplers specialised,
+// matrix varyings split, varying locations shared by a program's two stages, vertex input
+// locations) -> glslang -V (Vulkan SPIR-V) -> naga (SPIR-V -> WGSL, validating) -> naga again on
+// the WGSL (the WGSL front end and validator, the rules the browser's compiler enforces). Then
+// every program's stage interface is checked (each fragment input is a vertex output with the
+// same location, type and interpolation). Tools: fetch-shader-tools.sh (pinned, sha256-checked)
+// into .tools, or GLSLANG= / NAGA=.
 //
-// Output: <out>/<hash>.<stage>.wgsl and <out>/manifest.json. The run fails (exit 1) and lists
+// Output: <out>/<hash>.<stage>.wgsl, its <hash>.<stage>.wgsl.reflect sidecar (the WG5 <-> WG6
+// contract, scene_logic parseReflection) and manifest.json (modules, programs, download cost).
+// The run fails (exit 1) and lists
 //   - every source that did not translate, with the failing step and the tool's first lines;
-//   - every scene shader template the walk never requested and every omwfx pass it never
+//   - every program whose stages do not match;
+//   - every scene shader template the corpus never requested and every omwfx pass it never
 //     compiled (coverage), unless the template is in NOT_ON_WEB with its reason.
 //
 // Usage: node wasm-build/webgpu/wgsl-bake.mjs [--corpus F] [--out D] [--coverage-only]
@@ -29,6 +38,8 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { brotliCompressSync, constants as zlibConstants } from 'node:zlib';
+import { declaredVaryings, pairLocations, prepareForWgsl, reflectText } from './wgsl-prep.mjs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -37,6 +48,7 @@ export const ROOT = join(HERE, '..', '..');
 export const SHADER_DIR = join(ROOT, 'openmw', 'files', 'shaders');
 export const OMWFX_DIR = join(ROOT, 'openmw', 'files', 'data', 'shaders');
 export const DEFAULT_CORPUS = join(HERE, 'wgsl', 'corpus.json');
+export const DEFAULT_HOST_CORPUS = join(HERE, 'wgsl', 'corpus.host.json'); // permutations.mjs
 export const DEFAULT_OUT = join(HERE, 'wgsl', 'out');
 export const TOOLS_DIR = join(HERE, '.tools');
 
@@ -78,9 +90,12 @@ export function loadCorpus(text) {
     if (typeof s.source !== 'string') throw new Error('source without text');
     const hash = hashSource(s.source);
     if (s.hash && s.hash !== hash) throw new Error(`hash mismatch for ${s.hash} (capture edited?)`);
-    if (!seen.has(hash)) seen.set(hash, { hash, stage, source: s.source });
+    if (!seen.has(hash)) seen.set(hash, { hash, stage, source: s.source, ...(s.template ? { template: s.template } : {}) });
   }
-  return { keys: [...new Set(j.keys || [])], sources: [...seen.values()] };
+  // programs: [[vertHash, fragHash]] (host corpora from permutations.mjs; a browser capture has
+  // none, and its modules then number their varyings on their own: see translate).
+  const programs = (j.programs || []).filter(([v, f]) => seen.has(v) && seen.has(f));
+  return { keys: [...new Set(j.keys || [])], sources: [...seen.values()], programs };
 }
 
 // GLSL ES 3.00 as WebGL compiles it -> what glslang accepts for a Vulkan (SPIR-V) target.
@@ -164,46 +179,137 @@ export function findTools(env = process.env) {
   return { glslang: pick('glslang', 'GLSLANG'), naga: pick('naga', 'NAGA') };
 }
 
-const firstLines = (r) => `${r.stderr || ''}${r.stdout || ''}`.trim().split('\n').slice(0, 6).join('\n');
+const firstLines = (r) => `${r.stderr || ''}${r.stdout || ''}`.trim().split('\n').filter((l) => l.trim() && !/^\S+\.(glsl|vert|frag|comp)$/.test(l.trim())).slice(0, 6).join('\n');
 
-// One source through glslang -> naga -> naga (re-validate). Returns { wgsl } or { step, error }.
-export function translate(entry, tools, work) {
+// glslang -E: the source as the GLSL preprocessor leaves it (#if branches resolved), which the
+// WGSL prep (wgsl-prep.mjs) works on. Returns { pre } or { step, error }.
+export function preprocess(entry, tools, work) {
   const base = join(work, entry.hash + '.' + entry.stage);
   let src;
   try { src = prepForGlslang(entry.source); } catch (e) { return { step: 'prep', error: e.message }; }
-  writeFileSync(base + '.glsl', src);
-  const g = spawnSync(tools.glslang, ['-V', '--vulkan-relaxed', '--auto-map-bindings', '--auto-map-locations',
-    '-S', entry.stage, '-o', base + '.spv', base + '.glsl'], { encoding: 'utf8' });
+  writeFileSync(base + '.in.glsl', src);
+  const g = spawnSync(tools.glslang, ['-E', '-S', entry.stage, base + '.in.glsl'], { encoding: 'utf8', maxBuffer: 64 << 20 });
+  if (g.status !== 0) return { step: 'glslang -E', error: firstLines(g) };
+  return { pre: g.stdout };
+}
+
+// One source: preprocess -> WGSL prep (bindings, samplers, varyings) -> glslang (Vulkan SPIR-V)
+// -> naga (SPIR-V -> WGSL) -> naga again (the WGSL front end and validator). `locations` is the
+// varying table of the source's program group (pairLocations) or null. Returns
+// { wgsl, reflect, meta } or { step, error }.
+export function translate(entry, tools, work, { pre = null, locations = null } = {}) {
+  const base = join(work, entry.hash + '.' + entry.stage);
+  if (pre === null) {
+    const p = preprocess(entry, tools, work);
+    if (p.pre === undefined) return p;
+    pre = p.pre;
+  }
+  let prepared;
+  try { prepared = prepareForWgsl(pre, entry.stage, locations); } catch (e) { return { step: 'wgsl prep', error: e.message }; }
+  writeFileSync(base + '.glsl', prepared.glsl);
+  const g = spawnSync(tools.glslang, ['-V', '--aml', '-S', entry.stage, '-o', base + '.spv', base + '.glsl'], { encoding: 'utf8' });
   if (g.status !== 0) return { step: 'glslang', error: firstLines(g) };
   const n = spawnSync(tools.naga, [base + '.spv', base + '.wgsl'], { encoding: 'utf8' });
   if (n.status !== 0) return { step: 'naga spv->wgsl', error: firstLines(n) };
   const v = spawnSync(tools.naga, [base + '.wgsl'], { encoding: 'utf8' });
   if (v.status !== 0) return { step: 'naga wgsl validate', error: firstLines(v) };
-  return { wgsl: readFileSync(base + '.wgsl', 'utf8') };
+  const wgsl = readFileSync(base + '.wgsl', 'utf8');
+  return { wgsl, reflect: reflectText(prepared.meta, wgsl, entry.template || ''), meta: prepared.meta };
+}
+
+// The inter-stage interface of a WGSL module as naga writes it: vertex -> the @location members
+// of the entry point's output struct, fragment -> the entry point's @location parameters.
+// Returns Map(location -> type, with any @interpolate).
+export function stageInterface(wgsl, stage) {
+  const out = new Map();
+  const field = /@location\((\d+)\)\s*((?:@interpolate\([^)]*\)\s*)?)[A-Za-z_]\w*\s*:\s*([^,)\n]+)/g;
+  if (stage === 'vert') {
+    const ret = /@vertex\s*fn\s+main\s*\([\s\S]*?\)\s*->\s*([A-Za-z_]\w*)/.exec(wgsl);
+    if (!ret) return out;
+    const st = new RegExp(`struct\\s+${ret[1]}\\s*\\{([\\s\\S]*?)\\n\\}`).exec(wgsl);
+    for (const m of (st ? st[1] : '').matchAll(field)) out.set(Number(m[1]), (m[2] + m[3]).trim());
+  } else {
+    const fn = /@fragment\s*fn\s+main\s*\(([\s\S]*?)\)\s*(->|\{)/.exec(wgsl);
+    for (const m of (fn ? fn[1] : '').matchAll(field)) out.set(Number(m[1]), (m[2] + m[3]).trim());
+  }
+  return out;
+}
+
+// Every program's fragment inputs must be vertex outputs at the same location with the same type
+// and interpolation (WebGPU pipeline creation fails otherwise). Returns the problems.
+export function checkPrograms(programs, wgslOf) {
+  const problems = [];
+  for (const [v, f] of programs) {
+    const vw = wgslOf(v), fw = wgslOf(f);
+    if (vw === undefined || fw === undefined) continue;
+    const vo = stageInterface(vw, 'vert'), fi = stageInterface(fw, 'frag');
+    for (const [loc, type] of fi) {
+      if (!vo.has(loc)) problems.push(`${v}.vert/${f}.frag: fragment reads @location(${loc}) the vertex stage does not write`);
+      else if (vo.get(loc) !== type) problems.push(`${v}.vert/${f}.frag: @location(${loc}) is ${vo.get(loc)} in the vertex stage, ${type} in the fragment stage`);
+    }
+  }
+  return problems;
 }
 
 export function bake(corpus, tools, outDir) {
   const work = mkdtempSync(join(tmpdir(), 'omw-wgsl-'));
   const ok = [], failed = [];
   try {
+    const pre = new Map();
     for (const e of corpus.sources) {
-      const r = translate(e, tools, work);
-      if (r.wgsl === undefined) { failed.push({ hash: e.hash, stage: e.stage, step: r.step, error: r.error }); continue; }
-      if (outDir) writeFileSync(join(outDir, `${e.hash}.${e.stage}.wgsl`), r.wgsl);
-      ok.push({ hash: e.hash, stage: e.stage, bytes: Buffer.byteLength(r.wgsl) });
+      const p = preprocess(e, tools, work);
+      if (p.pre === undefined) failed.push({ hash: e.hash, stage: e.stage, step: p.step, error: p.error });
+      else pre.set(e.hash, p.pre);
     }
+    const byHash = new Map(corpus.sources.map((e) => [e.hash, e]));
+    const wgslByHash = new Map();
+    let tables = new Map();
+    try {
+      tables = pairLocations((corpus.programs || []).filter(([v, f]) => pre.has(v) && pre.has(f)),
+        (f) => declaredVaryings(pre.get(f), byHash.get(f).stage));
+    } catch (err) {
+      for (const [v, f] of corpus.programs || []) failed.push({ hash: f, stage: 'frag', step: 'varying locations', error: err.message });
+    }
+    for (const e of corpus.sources) {
+      if (!pre.has(e.hash)) continue;
+      const r = translate(e, tools, work, { pre: pre.get(e.hash), locations: tables.get(e.hash) || null });
+      if (r.wgsl === undefined) { failed.push({ hash: e.hash, stage: e.stage, step: r.step, error: r.error }); continue; }
+      if (outDir) {
+        writeFileSync(join(outDir, `${e.hash}.${e.stage}.wgsl`), r.wgsl);
+        writeFileSync(join(outDir, `${e.hash}.${e.stage}.wgsl.reflect`), r.reflect);
+      }
+      ok.push({ hash: e.hash, stage: e.stage, template: e.template, bytes: Buffer.byteLength(r.wgsl), paired: tables.has(e.hash) });
+      wgslByHash.set(e.hash, r.wgsl);
+    }
+    for (const p of checkPrograms(corpus.programs || [], (h) => wgslByHash.get(h))) failed.push({ hash: '-', stage: 'program', step: 'interface', error: p });
   } finally { rmSync(work, { recursive: true, force: true }); }
   return { ok, failed };
 }
 
+// The download cost of a bake: raw and brotli (quality 11, as wasm-build/make_br.sh) of every
+// module and sidecar, each compressed on its own (each is fetched as its own file).
+export function downloadCost(outDir, ok) {
+  const sum = { wgsl: 0, wgslBrotli: 0, reflect: 0, reflectBrotli: 0 };
+  const br = (b) => brotliCompressSync(b, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 11 } }).length;
+  for (const e of ok) {
+    const w = readFileSync(join(outDir, `${e.hash}.${e.stage}.wgsl`));
+    const x = readFileSync(join(outDir, `${e.hash}.${e.stage}.wgsl.reflect`));
+    sum.wgsl += w.length; sum.wgslBrotli += br(w); sum.reflect += x.length; sum.reflectBrotli += br(x);
+  }
+  return sum;
+}
+
 function main(argv) {
   const arg = (name, dflt) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : dflt; };
-  const corpusPath = arg('--corpus', DEFAULT_CORPUS);
+  // A browser capture (corpus.json) when there is one, else the host permutations
+  // (permutations.mjs writes corpus.host.json).
+  const corpusPath = arg('--corpus', existsSync(DEFAULT_CORPUS) || !existsSync(DEFAULT_HOST_CORPUS) ? DEFAULT_CORPUS : DEFAULT_HOST_CORPUS);
   const outDir = arg('--out', DEFAULT_OUT);
   if (!existsSync(corpusPath)) {
-    console.error(`no corpus at ${corpusPath}: boot the WebGL2 page with ?shaderlog=1, walk (docs/WEBGPU.md WG5), then save omwShaderDump()`);
+    console.error(`no corpus at ${corpusPath}: run node wasm-build/webgpu/permutations.mjs (host), or boot the WebGL2 page with ?shaderlog=1, walk (docs/WEBGPU.md WG5) and save omwShaderDump()`);
     return 2;
   }
+  console.log(`corpus file: ${relative(ROOT, corpusPath)}`);
   const corpus = loadCorpus(readFileSync(corpusPath, 'utf8'));
   const cov = coverage(corpus);
   console.log(`corpus: ${corpus.sources.length} sources, ${corpus.keys.length} permutation keys`);
@@ -217,15 +323,21 @@ function main(argv) {
       return 2;
     }
     mkdirSync(outDir, { recursive: true });
+    mkdirSync(outDir, { recursive: true });
+    for (const f of readdirSync(outDir)) { // no module of an older bake survives
+      if (/\.wgsl(\.reflect)?$|^manifest\.json$/.test(f)) rmSync(join(outDir, f));
+    }
     const r = bake(corpus, tools, outDir);
     failed = r.failed;
     for (const f of failed) console.log(`UNTRANSLATABLE ${f.hash}.${f.stage} at ${f.step}:\n  ${f.error.replaceAll('\n', '\n  ')}`);
+    const size = downloadCost(outDir, r.ok);
     const manifest = {
       format: 'omw-wgsl/1', tools: { glslang: tools.glslang && relative(ROOT, tools.glslang), naga: tools.naga && relative(ROOT, tools.naga) },
-      shaders: r.ok, failed: failed.map(({ hash, stage, step }) => ({ hash, stage, step })),
+      shaders: r.ok, programs: corpus.programs || [], failed: failed.map(({ hash, stage, step }) => ({ hash, stage, step })), size,
     };
     writeFileSync(join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 1) + '\n');
-    console.log(`translated ${r.ok.length}/${corpus.sources.length} (${r.ok.reduce((a, b) => a + b.bytes, 0)} bytes of WGSL) -> ${outDir}`);
+    console.log(`translated ${r.ok.length}/${corpus.sources.length}: ${size.wgsl} bytes of WGSL (${size.wgslBrotli} brotli), ` +
+      `${size.reflect} bytes of .reflect (${size.reflectBrotli} brotli), ${(corpus.programs || []).length} programs checked -> ${outDir}`);
   }
   return failed.length || cov.missingTemplates.length || cov.missingPasses.length ? 1 : 0;
 }

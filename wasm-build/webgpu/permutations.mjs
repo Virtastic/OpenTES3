@@ -1,0 +1,412 @@
+#!/usr/bin/env node
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+//
+// OT3-247 (WG5): the shader permutation set of the web engine, WITHOUT a browser capture.
+//
+// A ?shaderlog=1 walk (docs/WEBGPU.md WG5) records the exact sources a WebGL2 run compiles. This
+// file produces the same kind of corpus on the host: the define maps the engine's call sites build
+// (each entry cites its site) with the settings the web page writes (play/index.html settingsCfg),
+// expanded by the engine's OWN ShaderManager code compiled for the host (tools/shader_expand.cpp:
+// shadermanager.cpp with __EMSCRIPTEN__, then OSG's builtin conversion). The output has the
+// capture's format (omw-shaderlog/1: keys + sources), so wgsl-bake.mjs takes either.
+//
+// The set is the realistic one, not the full cross product: every template the web build
+// requests, with the material/texture combinations retail Morrowind meshes and the web settings
+// produce. A real walk can only add to it (wgsl-bake --corpus <capture> on the union).
+//
+// Usage: node wasm-build/webgpu/permutations.mjs [--out F]   (default wgsl/corpus.host.json)
+// Needs g++ and the GLES headers fetch-shader-tools.sh puts in .tools/gles. Never part of a build.
+
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DEFAULT_HOST_CORPUS, SHADER_DIR, ROOT, TOOLS_DIR, hashSource } from './wgsl-bake.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+export const EXPAND_SRC = join(HERE, 'tools', 'shader_expand.cpp');
+export const EXPAND_BIN = join(TOOLS_DIR, 'build', 'shader_expand');
+export const GLES_INCLUDE = join(TOOLS_DIR, 'gles', 'include');
+export { DEFAULT_HOST_CORPUS } from './wgsl-bake.mjs';
+const GL = { NEVER: 512, LESS: 513, EQUAL: 514, LEQUAL: 515, GREATER: 516, NOTEQUAL: 517, GEQUAL: 518, ALWAYS: 519 };
+const f = (x) => x.toFixed(6); // std::to_string(float)
+
+// ShaderManager's global defines as the web engine sets them (renderingmanager.cpp:237-270):
+// getDefaultDefines, then the shadow, lighting and settings overrides, with the values
+// play/index.html writes into settings.cfg (and settings-default.cfg for the rest).
+export const GLOBAL_DEFINES = {
+  // Shader::getDefaultDefines (shadermanager.cpp)
+  forcePPL: '0', clamp: '1', preLightEnv: '0', radialFog: '0', exponentialFog: '0', reverseZ: '0',
+  waterRefraction: '0', classicFalloff: '1', skyBlending: '0', disableNormals: '1', useGPUShader4: '0',
+  useOVR_multiview: '0', distorionRTRatio: '0', numViews: '1', particle: '0', particlePointLighting: '1', useGLES: '0',
+  // ShadowManager::getShadowDefines (shadow.cpp): enable shadows = true, number of shadow maps = 1,
+  // orthographic hint, normal offset distance 1.0, maximum shadow map distance > 0
+  shadows_enabled: '1', shadow_texture_unit_list: '0', useShadowDebugOverlay: '0', perspectiveShadowMaps: '0',
+  disableNormalOffsetShadows: '0', shadowNormalOffset: f(1.0), limitShadowMapDistance: '1',
+  // [Shaders] force per pixel lighting = true, clamp lighting = false, apply lighting to environment
+  // maps = true, classic falloff = false (default); [Fog] radial fog = true, exponential fog = false,
+  // sky blending = true; particle point lighting = true
+  // (renderingmanager.cpp:244-252)
+  // LightManager::getLightDefines (lightmanager.cpp): per-object lighting, max lights = 16
+  maxLights: '16', lightingMethodClustered: '0', simpleLighting: '0',
+  // groundcover rendering distance 6144, stomp mode 2, stomp intensity 1 (settings-default.cfg)
+  groundcoverFadeStart: f(6144 * 0.9), groundcoverFadeEnd: f(6144), groundcoverStompMode: '2', groundcoverStompIntensity: '1',
+};
+Object.assign(GLOBAL_DEFINES, {
+  forcePPL: '1', clamp: '0', preLightEnv: '1', classicFalloff: '0', radialFog: '1', exponentialFog: '0',
+  skyBlending: '1', particlePointLighting: '1', useGPUShader4: '0' /* std::to_string(clustered) */, useGLES: '1',
+});
+
+const STEREO = { useOVR_multiview: '0', numViews: '1' }; // Stereo::shaderStereoDefines, no multiview on the web
+const TEXTURES = ['diffuseMap', 'normalMap', 'emissiveMap', 'darkMap', 'detailMap', 'envMap', 'specularMap', 'decalMap', 'bumpMap', 'glossMap'];
+
+// ShaderVisitor::createProgram (shadervisitor.cpp:608-803) for one material. `maps` is
+// { name: uvSet }. GL_EXT_gpu_shader4 counts as supported on WebGL2 (OSG reports GL 3.0 for
+// "OpenGL ES 3.0"), so alpha-tested materials get useGPUShader4=1; [Shaders] antialias alpha
+// test = true only converts with MSAA (antialiasing > 1), so both alphaToCoverage values occur;
+// adjust coverage for alpha test = true (settings-default.cfg).
+export function materialDefines({ maps = { diffuseMap: 0 }, alphaFunc = GL.ALWAYS, additive = false, alphaBlend = false,
+  particle = false, simpleLighting = false, soft = false, a2c = false, diffuseParallax = false, parallax = false,
+  reconstructNormalZ = false, particleOcclusion = false } = {}) {
+  const d = {};
+  for (const t of TEXTURES) { d[t] = '0'; d[t + 'UV'] = '0'; }
+  for (const [t, uv] of Object.entries(maps)) { d[t] = '1'; d[t + 'UV'] = String(uv); }
+  d.diffuseParallax = diffuseParallax ? '1' : '0';
+  d.parallax = parallax ? '1' : '0';
+  d.reconstructNormalZ = reconstructNormalZ ? '1' : '0';
+  d.alphaFunc = String(alphaFunc);
+  d.additiveBlending = additive ? '1' : '0';
+  d.alphaToCoverage = '0';
+  d.adjustCoverage = '0';
+  if (alphaFunc !== GL.ALWAYS) {
+    if (a2c && !alphaBlend) d.alphaToCoverage = '1';
+    if (!alphaBlend) d.adjustCoverage = '1';
+    d.useGPUShader4 = '1';
+  }
+  d.particle = particle ? '1' : '0';
+  if (simpleLighting) d.simpleLighting = '1';
+  if (simpleLighting || particle) d.forcePPL = '0';
+  d.particleOcclusion = particleOcclusion ? '1' : '0'; // weather particle occlusion = false (default)
+  if (alphaBlend && soft) d.disableNormals = '1'; // mSupportsNormalsRT: post processing on
+  d.softParticles = soft ? '1' : '0';
+  Object.assign(d, STEREO);
+  return d;
+}
+
+// The materials retail Morrowind meshes produce (NIF texture slots -> ShaderVisitor names; auto
+// use object normal/specular maps = true adds normalMap/specularMap where a _n/_spec file exists).
+export const OBJECT_MATERIALS = {
+  'diffuse': {},
+  'untextured': { maps: {} },
+  'diffuse+normal': { maps: { diffuseMap: 0, normalMap: 0 } },
+  'diffuse+normal+specular': { maps: { diffuseMap: 0, normalMap: 0, specularMap: 0 } },
+  'diffuse+normal(parallax)': { maps: { diffuseMap: 0, normalMap: 0 }, parallax: true },
+  'diffuse+normal(rg)': { maps: { diffuseMap: 0, normalMap: 0 }, reconstructNormalZ: true },
+  'diffuse+specular': { maps: { diffuseMap: 0, specularMap: 0 } },
+  'diffuse+dark': { maps: { diffuseMap: 0, darkMap: 1 } },
+  'diffuse+detail': { maps: { diffuseMap: 0, detailMap: 1 } },
+  'diffuse+decal': { maps: { diffuseMap: 0, decalMap: 0 } },
+  'diffuse+glow': { maps: { diffuseMap: 0, emissiveMap: 0 } },
+  'diffuse+env': { maps: { diffuseMap: 0, envMap: 0 } },
+  'diffuse+env+bump': { maps: { diffuseMap: 0, envMap: 0, bumpMap: 0 } },
+  'diffuse+gloss': { maps: { diffuseMap: 0, glossMap: 0 } },
+  'diffuse+dark+detail+decal': { maps: { diffuseMap: 0, darkMap: 1, detailMap: 2, decalMap: 0 } },
+  'alpha-tested': { alphaFunc: GL.GEQUAL },
+  'alpha-tested+a2c': { alphaFunc: GL.GEQUAL, a2c: true },
+  'alpha-tested greater': { alphaFunc: GL.GREATER },
+  'alpha-tested+normal': { maps: { diffuseMap: 0, normalMap: 0 }, alphaFunc: GL.GEQUAL },
+  'alpha-blended': { alphaBlend: true },
+  'alpha-blended+tested': { alphaBlend: true, alphaFunc: GL.GREATER },
+  'additive': { alphaBlend: true, additive: true },
+  'particle': { particle: true, alphaBlend: true, soft: true },
+  'particle additive': { particle: true, alphaBlend: true, additive: true, soft: true },
+  'particle alpha-tested': { particle: true, alphaBlend: true, alphaFunc: GL.GREATER, soft: true },
+  'weather particle': { particle: true, alphaBlend: true, soft: true, particleOcclusion: true },
+  'simple lighting': { simpleLighting: true },
+};
+
+// Terrain (terrain/material.cpp:259-268): per layer, writeNormals only on the last layer.
+export function terrainDefines({ normalMap = false, blendMap = false, specularMap = false, parallax = false, writeNormals = true, reconstructNormalZ = false }) {
+  const b = (x) => (x ? '1' : '0');
+  return { normalMap: b(normalMap), blendMap: b(blendMap), specularMap: b(specularMap), parallax: b(parallax),
+    writeNormals: b(writeNormals), reconstructNormalZ: b(reconstructNormalZ), ...STEREO };
+}
+
+const WATER = (refraction) => ({ // water.cpp:710-742, [Water] refraction = true, rain ripple detail = 2
+  waterRefraction: refraction ? '1' : '0', rainRippleDetail: '2', rippleMapWorldScale: f(2.5), rippleMapSize: '1024.0',
+  sunlightScattering: '1', wobblyShores: '1', reflectionBlurEnabled: '1', reflectionBlur: '0.006', ...STEREO,
+});
+
+// Every permutation: [template, defines, label, programIds]. A program pairs one vertex and one
+// fragment permutation (the bake gives a program's two modules matching varying locations); a
+// shader several programs share (fullscreen_tri.vert, shadowcasting.vert) lists them all.
+export function permutations() {
+  const out = [];
+  let nextId = 0;
+  const program = (name, defines, label) => { const id = nextId++; out.push([`${name}.vert`, defines, label, [id]], [`${name}.frag`, defines, label, [id]]); };
+  for (const [label, m] of Object.entries(OBJECT_MATERIALS)) program('objects', materialDefines(m), `objects ${label}`);
+  // groundcover: ShaderVisitor with the "groundcover" prefix (mwrender/groundcover.cpp), alpha-tested grass
+  for (const [label, m] of Object.entries({ 'grass': { alphaFunc: GL.GEQUAL }, 'grass+a2c': { alphaFunc: GL.GEQUAL, a2c: true },
+    'grass+normal': { maps: { diffuseMap: 0, normalMap: 0 }, alphaFunc: GL.GEQUAL }, 'grass opaque': {} })) {
+    program('groundcover', materialDefines(m), `groundcover ${label}`);
+  }
+  for (const [label, t] of Object.entries({
+    'base layer': { writeNormals: false }, 'last layer': {}, 'blended layer': { blendMap: true },
+    'blended last layer': { blendMap: true }, 'normal': { normalMap: true }, 'normal+blend': { normalMap: true, blendMap: true },
+    'normal+specular+blend': { normalMap: true, specularMap: true, blendMap: true },
+    'normal(parallax)+blend': { normalMap: true, parallax: true, blendMap: true },
+    'normal(rg)+blend': { normalMap: true, reconstructNormalZ: true, blendMap: true },
+    'base layer normal': { normalMap: true, writeNormals: false }, 'base layer specular': { normalMap: true, specularMap: true, writeNormals: false },
+  })) program('terrain', terrainDefines(t), `terrain ${label}`);
+  for (const blend of ['0', '1']) program('terrain_composite', { blendMap: blend }, `terrain composite blendMap=${blend}`); // material.cpp:232
+  program('sky', { ...STEREO }, 'sky'); // sky.cpp:358
+  program('water', WATER(true), 'water refraction'); // water.cpp:744
+  program('water', WATER(false), 'water no refraction');
+  // shadow casting (mwshadowtechnique.cpp:937-947): one vertex shader, a fragment per alpha func
+  const casting = [];
+  for (let a = GL.NEVER; a <= GL.ALWAYS; ++a) {
+    const id = nextId++;
+    casting.push(id);
+    out.push(['shadowcasting.frag', { alphaFunc: String(a), alphaToCoverage: '0', adjustCoverage: '1', useGPUShader4: '1' }, `shadow casting alphaFunc=${a}`, [id]]);
+  }
+  out.push(['shadowcasting.vert', {}, 'shadow casting', casting]);
+  program('gui', {}, 'gui'); // myguirendermanager.cpp:464
+  program('debug', {}, 'debug draw'); // debugdraw.cpp:375
+  program('depthclipped', {}, 'precipitation occlusion'); // precipitationocclusion.cpp:60
+  program('depthclipped', { ...STEREO }, 'transparent pass depth'); // transparentpass.cpp:43
+  // fullscreen_tri.vert with every fragment drawn over a fullscreen triangle
+  const fullscreen = [];
+  const fsFrag = (t, d, label) => { const id = nextId++; fullscreen.push(id); out.push([t, d, label, [id]]); };
+  fsFrag('fullscreen_tri.frag', {}, 'post fallback'); // pingpongcanvas.cpp:40
+  const lum = { hdrExposureTime: f(0.9) }; // luminancecalculator.cpp:14, auto exposure speed = 0.9
+  fsFrag('luminance/luminance.frag', lum, 'luminance');
+  fsFrag('luminance/resolve.frag', lum, 'luminance resolve');
+  const ripple = { rippleMapSize: '1024.0' }; // ripples.cpp:123 (the WebGL2 fragment path)
+  fsFrag('ripples_blobber.frag', ripple, 'ripples blobber');
+  fsFrag('ripples_simulate.frag', ripple, 'ripples simulate');
+  out.push(['fullscreen_tri.vert', {}, 'fullscreen triangle', fullscreen]);
+  return out;
+}
+
+// ---- omwfx post-processing passes ----------------------------------------------------------------
+// fx/pass.cpp getPassHeader + Pass::compile, re-assembled for the web build (its __EMSCRIPTEN__
+// branches): the header template and the default vertex shader are read from pass.cpp itself, the
+// flat omw_* uniforms come from the engine's StateUpdater (shader_expand --fx-flat), each
+// technique's uniforms follow Types::UniformBase::getGLSL (default values, static unless
+// `static = false`). The structure is the engine's; the bytes may differ from a WebGL capture
+// (#line numbers), so a capture's omwfx sources win when both exist. FX_DEFINES lists every
+// placeholder; a template placeholder it lacks fails the run (the template changed).
+export const OMWFX_DIR = join(ROOT, 'openmw', 'files', 'data', 'shaders');
+const PASS_CPP = join(ROOT, 'openmw', 'components', 'fx', 'pass.cpp');
+const rawString = (cpp, start) => {
+  const i = cpp.indexOf(start);
+  if (i < 0) throw new Error(`fx/pass.cpp: no ${start}`);
+  const b = i + start.length, e = cpp.indexOf(')GLSL"', b);
+  return cpp.slice(b, e);
+};
+
+export function fxDefines({ fragOut, hdr, normals, flat }) {
+  return [ // fx/pass.cpp getPassHeader, in its order (each replaced everywhere, in turn)
+    ['@pointLightCount', String(40 * 3)], // SceneUtil::PPLightBuffer::sMaxPPLightsArraySize
+    ['@apiVersion', '5'], // OPENMW_POSTPROCESSING_API_REVISION (CMakeLists.txt)
+    ['@version', '300'], ['@multiview', '0'], ['@fragmentStage', fragOut ? '1' : '0'], ['@builtinSampler', 'sampler2D'],
+    ['@profile', 'es'], ['@extensions', ''], ['@uboStruct', flat], ['@structUniform', ''], ['@ubo', '0'],
+    ['@normals', normals ? '1' : '0'], ['@reverseZ', '0'], ['@radialFog', '1'], ['@exponentialFog', '0'], ['@hdr', hdr ? '1' : '0'],
+    ['@in', 'in'], ['@out', 'out'], ['@position', 'gl_Position'], ['@texture1D', 'texture'], ['@texture2DArray', 'texture'],
+    ['@texture2D', 'texture'], ['@texture3D', 'texture'], ['@vertex', '_omw_Vertex'], ['@fragColor', '_omw_FragColor'],
+    ['@useBindings', '1'], ['@fragBinding', 'out vec4 omw_FragColor;'],
+  ];
+}
+
+function braceBody(text, open) {
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === '{') depth++;
+    else if (text[i] === '}' && --depth === 0) return { body: text.slice(open + 1, i), end: i };
+  }
+  throw new Error('unbalanced omwfx block');
+}
+const lineOf = (text, i) => text.slice(0, i).split('\n').length - 1;
+const fmtF = (x) => Number(x).toFixed(6);
+
+// One technique file -> { name, passes: [{ name, vert, frag }] } (fragment passes; the shipped
+// techniques have no compute pass).
+export function assembleTechnique(file, flat) {
+  const text = readFileSync(join(OMWFX_DIR, file), 'utf8');
+  const cpp = readFileSync(PASS_CPP, 'utf8');
+  const header = rawString(cpp, 'std::string header = R"GLSL(');
+  const defaultVertex = rawString(cpp, 'constexpr char s_DefaultVertex[] = R"GLSL(');
+  const uniforms = [];
+  for (const m of text.matchAll(/(^|\n)\s*uniform_(float|int|bool|vec2|vec3|vec4|sampler_1d|sampler_2d|sampler_3d)\s+([A-Za-z_]\w*)\s*\{/g)) {
+    const { body } = braceBody(text, m.index + m[0].length - 1);
+    const dflt = /\bdefault\s*=\s*([^;]+);/.exec(body);
+    if (/\bsize\s*=/.test(body)) throw new Error(`${file}: array uniform ${m[3]} is not handled`);
+    const type = m[2], name = m[3], isStatic = !/\bstatic\s*=\s*false/.test(body);
+    if (type.startsWith('sampler_')) { uniforms.push(`uniform sampler${type.slice(8).toUpperCase()} ${name};`); continue; }
+    const v = dflt ? dflt[1].trim() : '';
+    if (!isStatic) { uniforms.push(`uniform ${type} ${name};`); continue; }
+    if (type === 'float') uniforms.push(`const float ${name}=${fmtF(v || 0)};`);
+    else if (type === 'int') uniforms.push(`const int ${name}=${parseInt(v || '0', 10)};`);
+    else if (type === 'bool') uniforms.push(`const bool ${name}=${v === 'true' ? 'true' : 'false'};`);
+    else {
+      const n = Number(type.slice(3));
+      const parts = (/\(([^)]*)\)/.exec(v) || [, ''])[1].split(',').map((x) => x.trim()).filter(Boolean);
+      uniforms.push(`const ${type} ${name}=${type}(${Array.from({ length: n }, (_, k) => fmtF(parts[k] ?? 0)).join(',')});`);
+    }
+  }
+  let preamble = '';
+  const sh = /(^|\n)\s*shared\s*\{/.exec(text);
+  if (sh) { const open = sh.index + sh[0].length - 1; preamble = `\n#line ${lineOf(text, open) + 1}\n${braceBody(text, open).body}\n`; }
+  const tech = /(^|\n)\s*technique\s*\{/.exec(text);
+  const techBody = tech ? braceBody(text, tech.index + tech[0].length - 1).body : '';
+  const flag = (k) => new RegExp(`\\b${k}\\s*=\\s*true`).test(techBody);
+  const hdr = flag('hdr'), normals = flag('pass_normals');
+  const passes = [];
+  for (const m of text.matchAll(/(^|\n)\s*(fragment|vertex|compute)\s+([A-Za-z_]\w*)\s*(\(([^)]*)\))?\s*\{/g)) {
+    if (m[2] !== 'fragment') throw new Error(`${file}: ${m[2]} passes are not handled`);
+    const open = m.index + m[0].length - 1;
+    const block = `\n#line ${lineOf(text, open) + 1}\n${braceBody(text, open).body}\n`;
+    const rts = [];
+    for (const kv of (m[5] || '').split(',')) { const r = /^\s*rt[123]\s*=\s*([A-Za-z_]\w*)\s*$/.exec(kv); if (r) rts.push(r[1]); }
+    const build = (fragOut, body) => {
+      let h = header;
+      for (const [d, val] of fxDefines({ fragOut, hdr, normals, flat })) for (let p = h.indexOf(d); p >= 0; p = h.indexOf(d)) h = h.slice(0, p) + val + h.slice(p + d.length);
+      const left = /@[A-Za-z_]\w*/.exec(h);
+      if (left) throw new Error(`fx/pass.cpp header placeholder ${left[0]} is not in FX_DEFINES`);
+      if (fragOut) for (const t of rts) h += `uniform sampler2D ${t};`;
+      for (const u of uniforms) h += u;
+      h += preamble;
+      const v = h.indexOf('#version'); // __EMSCRIPTEN__: #version first, then the precision lines
+      if (v > 0) h = h.slice(v);
+      const eol = h.indexOf('\n');
+      let prec = 'precision highp float;\nprecision highp int;\n';
+      if (fragOut) prec += 'precision highp sampler2D;\nprecision highp sampler2DShadow;\nprecision highp sampler2DArray;\n';
+      h = h.slice(0, eol + 1) + prec + h.slice(eol + 1);
+      return (h + body).replaceAll('omw.', 'omw_'); // Pass::compile finalizeSource
+    };
+    passes.push({ name: m[3], vert: build(false, defaultVertex), frag: build(true, block) });
+  }
+  return { name: file, passes };
+}
+
+export function omwfxSources(flat) {
+  return readdirSync(OMWFX_DIR).filter((f) => f.endsWith('.omwfx')).sort().map((f) => assembleTechnique(f, flat));
+}
+
+// The permutation key ShaderManager::getShader publishes: 'compatibility/<t>|k=v|...' over the
+// per-shader defines in std::map (byte) order.
+export function permutationKey(template, defines) {
+  const t = template.includes('/') && /^(compatibility|core)\//.test(template) ? template : `compatibility/${template}`;
+  return [t, ...Object.keys(defines).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).map((k) => `${k}=${defines[k]}`)].join('|');
+}
+
+export function specText(globals, perms) {
+  const lines = Object.entries(globals).map(([k, v]) => `@${k}=${v}`);
+  for (const [t, d] of perms) {
+    lines.push(`>${t}`);
+    for (const [k, v] of Object.entries(d)) lines.push(`${k}=${v}`);
+    lines.push('.');
+  }
+  return lines.join('\n') + '\n';
+}
+
+// Parses shader_expand's output: '=== <index> <ok|fail> <bytes>\n<source>\n' per block.
+export function parseExpandOutput(buf) {
+  const out = [];
+  let i = 0;
+  while (i < buf.length) {
+    const nl = buf.indexOf(10, i);
+    const head = /^=== (\d+) (ok|fail) (\d+)$/.exec(buf.subarray(i, nl).toString('utf8'));
+    if (!head) throw new Error(`bad shader_expand output at byte ${i}`);
+    const len = Number(head[3]);
+    out.push({ index: Number(head[1]), ok: head[2] === 'ok', source: buf.subarray(nl + 1, nl + 1 + len).toString('utf8') });
+    i = nl + 1 + len + 1;
+  }
+  return out;
+}
+
+export function buildExpander({ force = false } = {}) {
+  const deps = [EXPAND_SRC, join(ROOT, 'openmw', 'components', 'shader', 'shadermanager.cpp'),
+    join(ROOT, 'openmw', 'components', 'shader', 'glesrewrite.hpp')];
+  if (!force && existsSync(EXPAND_BIN) && deps.every((d) => statSync(d).mtimeMs <= statSync(EXPAND_BIN).mtimeMs)) return EXPAND_BIN;
+  const osgInclude = [join(ROOT, 'deps', 'wasm64', 'include'), join(ROOT, '..', '..', '..', 'deps', 'wasm64', 'include')]
+    .find((p) => existsSync(join(p, 'osg', 'Program')));
+  if (!osgInclude) throw new Error('no OSG headers (deps/wasm64/include): see CLAUDE.md "Gitignored build inputs"');
+  if (!existsSync(join(GLES_INCLUDE, 'GLES2', 'gl2.h'))) throw new Error('no GLES headers: run wasm-build/webgpu/fetch-shader-tools.sh');
+  mkdirSync(dirname(EXPAND_BIN), { recursive: true });
+  const r = spawnSync('g++', ['-std=c++20', '-O1', '-w', '-I', join(HERE, 'tools', 'stub'), '-I', GLES_INCLUDE,
+    '-I', join(ROOT, 'openmw'), '-I', join(ROOT, 'openmw', 'components'), '-I', osgInclude, EXPAND_SRC, '-o', EXPAND_BIN,
+    '-no-pie', '-Wl,--unresolved-symbols=ignore-all'], { encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`shader_expand build failed:\n${(r.stderr || '').slice(0, 4000)}`);
+  return EXPAND_BIN;
+}
+
+// Expands every permutation; returns { keys, sources: [{hash, stage, source, template, key, label}], failed }.
+export function expandAll(perms = permutations(), globals = GLOBAL_DEFINES, work = join(TOOLS_DIR, 'build')) {
+  const bin = buildExpander();
+  const spec = join(work, 'permutations.spec'), out = join(work, 'permutations.out');
+  writeFileSync(spec, specText(globals, perms));
+  const r = spawnSync(bin, [SHADER_DIR + '/', spec, out], { encoding: 'utf8' });
+  if (r.status !== 0 && r.status !== 1) throw new Error(`shader_expand: ${r.stderr}`);
+  const blocks = parseExpandOutput(readFileSync(out));
+  const failed = [], sources = [], seen = new Map(), keys = [], ends = new Map();
+  for (const b of blocks) {
+    const [t, d, label, ids] = perms[b.index];
+    const key = permutationKey(t, d);
+    if (!b.ok) { failed.push({ key, label }); continue; }
+    keys.push(key);
+    const stage = t.endsWith('.vert') ? 'vert' : t.endsWith('.frag') ? 'frag' : 'comp';
+    const hash = hashSource(b.source);
+    for (const id of ids || []) {
+      if (!ends.has(id)) ends.set(id, {});
+      ends.get(id)[stage] = hash;
+    }
+    if (seen.has(hash)) { seen.get(hash).labels.push(label); continue; }
+    const e = { hash, stage, source: b.source, template: key.split('|', 1)[0], key, labels: [label] };
+    seen.set(hash, e);
+    sources.push(e);
+  }
+  // omwfx passes (a technique's passes share one vertex source)
+  const flat = spawnSync(bin, ['--fx-flat'], { encoding: 'utf8' }).stdout;
+  let fxId = -1;
+  for (const t of omwfxSources(flat)) {
+    for (const p of t.passes) {
+      const ends1 = {};
+      for (const [stage, source] of [['vert', p.vert], ['frag', p.frag]]) {
+        const hash = hashSource(source);
+        ends1[stage] = hash;
+        const label = `omwfx ${t.name}:${p.name}`;
+        if (seen.has(hash)) { seen.get(hash).labels.push(label); continue; }
+        const e = { hash, stage, source, template: `omwfx/${t.name}:${p.name}.${stage}`, key: `omwfx/${t.name}:${p.name}.${stage}`, labels: [label] };
+        seen.set(hash, e);
+        sources.push(e);
+      }
+      ends.set(fxId--, ends1);
+    }
+  }
+  const programs = [...new Set([...ends.values()].filter((p) => p.vert && p.frag).map((p) => `${p.vert}:${p.frag}`))].map((s) => s.split(':'));
+  return { keys, sources, programs, failed, log: r.stderr };
+}
+
+// The corpus in the capture's format (wgsl-bake.mjs loadCorpus), plus where each source came from.
+export function toCorpus(x) {
+  return {
+    format: 'omw-shaderlog/1', origin: 'host permutations (wasm-build/webgpu/permutations.mjs)', keys: x.keys, programs: x.programs,
+    sources: x.sources.map((s) => ({ hash: s.hash, stage: s.stage === 'vert' ? 35633 : 35632, template: s.template, key: s.key, labels: s.labels, source: s.source })),
+  };
+}
+
+function main(argv) {
+  const i = argv.indexOf('--out');
+  const outPath = i >= 0 ? argv[i + 1] : DEFAULT_HOST_CORPUS;
+  const x = expandAll();
+  for (const fl of x.failed) console.log(`EXPAND FAILED ${fl.label}: ${fl.key}`);
+  if (x.log.trim()) console.log(x.log.trim());
+  mkdirSync(dirname(outPath), { recursive: true });
+  writeFileSync(outPath, JSON.stringify(toCorpus(x), null, 1) + '\n');
+  console.log(`${x.keys.length} permutations, ${x.sources.length} distinct sources -> ${outPath}`);
+  return x.failed.length ? 1 : 0;
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) process.exitCode = main(process.argv.slice(2));

@@ -181,9 +181,10 @@ namespace
         ShaderInfo info;
         info.templateName = templateNameFromShaderName(sh->getName());
         info.source = sh->getShaderSource();
-        if (sh->getType() == osg::Shader::VERTEX
-            && (state.getUseVertexAttributeAliasing() || state.getUseModelViewAndProjectionUniforms()))
-            state.convertVertexShaderSourceToOsgBuiltIns(info.source);
+        // As OSG compiles it (deps/src/osg Shader.cpp compileShader): the conversion runs on EVERY
+        // stage, its stage/aliasing check is commented out there. wgsl-bake hashes that string
+        // (tools/shader_expand.cpp applies it to every stage too).
+        state.convertVertexShaderSourceToOsgBuiltIns(info.source);
         if (!info.source.empty())
             info.hash16 = sha256Hex(info.source).substr(0, 16);
         observer().watch(sh);

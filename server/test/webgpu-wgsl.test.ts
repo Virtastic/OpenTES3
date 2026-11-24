@@ -1,17 +1,21 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
-// OT3-247 (WG5): the offline GLSL ES 3.00 -> WGSL bake (wasm-build/webgpu/wgsl-bake.mjs).
-// Always: the corpus format, the GLSL prep, the coverage check against the real shader tree and
-// omwfx techniques, and that the default build never sees any of it. With the pinned tools
-// (fetch-shader-tools.sh) present: a fixture shaped like the engine's output translates and
-// validates. With a captured corpus (wasm-build/webgpu/wgsl/corpus.json) present too: EVERY
-// captured scene shader and omwfx pass translates, and the failure lists each one that did not.
+// OT3-247 (WG5): the offline GLSL ES 3.00 -> WGSL bake (wasm-build/webgpu/wgsl-bake.mjs, the
+// binding-layout prep wgsl-prep.mjs, the host permutations permutations.mjs).
+// Always: the corpus format, the GLSL prep and the WG5 layout (uniform blocks with WGSL offsets,
+// split samplers, specialised sampler functions, matrix varyings, shared varying locations, the
+// .reflect sidecar), the omwfx re-assembly, the coverage check against the real shader tree and
+// techniques, the pinned tool fetch, and that the default build never sees any of it. With the
+// pinned tools (fetch-shader-tools.sh) present: a fixture translates, and the HOST corpus (every
+// permutation the web engine builds, expanded by its own ShaderManager compiled for the host) is
+// all valid GLSL ES 3.00 and translates, validates and passes WG6's own sidecar parser. With a
+// captured corpus (wasm-build/webgpu/wgsl/corpus.json) present too: every captured shader does.
 
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 
 const ROOT = join(import.meta.dirname, '..', '..');
@@ -23,6 +27,10 @@ const read = (...p: string[]) => readFileSync(join(ROOT, ...p), 'utf8');
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Any = any;
 const load = async (): Promise<Any> => import(BAKE);
+const PREP = join(ROOT, 'wasm-build', 'webgpu', 'wgsl-prep.mjs');
+const PERMS = join(ROOT, 'wasm-build', 'webgpu', 'permutations.mjs');
+const loadPrep = async (): Promise<Any> => import(PREP);
+const loadPerms = async (): Promise<Any> => import(PERMS);
 
 const VERT = `#version 300 es
 precision highp float;
@@ -133,8 +141,15 @@ test('coverage: names every scene template the walk never requested and every om
 
 test('default build untouched: no build script runs the bake, no WGSL in fsroot, the capture is ?shaderlog=1 only', opts, () => {
   for (const f of [['Dockerfile'], ['wasm-build', 'link-openmw.sh'], ['deploy', 'build-prod.sh']]) {
-    assert.doesNotMatch(read(...f), /wgsl-bake|fetch-shader-tools|shaderlog/, f.join('/'));
+    assert.doesNotMatch(read(...f), /wgsl-bake|fetch-shader-tools|shaderlog|permutations\.mjs|wgsl-prep|shader_expand|corpus\.host/, f.join('/'));
   }
+  // The host tooling (and the >1 GB .tools/ with the Rust toolchain) never reaches the docker
+  // build context; the WGSL the OMW_WEBGPU=1 link packs (wgsl/out, wgsl/templates) does.
+  const di = read('.dockerignore').split('\n').map((l) => l.trim());
+  for (const p of ['wasm-build/webgpu/.tools', 'wasm-build/webgpu/tools', 'wasm-build/webgpu/permutations.mjs',
+    'wasm-build/webgpu/wgsl-prep.mjs', 'wasm-build/webgpu/wgsl/corpus.host.json']) assert.ok(di.includes(p), `.dockerignore lacks ${p}`);
+  assert.ok(!di.some((l) => /^wasm-build\/webgpu\/wgsl\/?(out|templates)?\/?$/.test(l)), 'wgsl/out and wgsl/templates must stay in the context');
+  assert.match(read('.gitignore'), /\nwasm-build\/webgpu\/wgsl\/corpus\.host\.json\n/);
   const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true })
     .flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [e.name]));
   if (existsSync(join(ROOT, 'fsroot'))) assert.equal(walk(join(ROOT, 'fsroot')).filter((n) => n.endsWith('.wgsl')).length, 0);
@@ -174,4 +189,279 @@ test('the captured corpus: every scene shader and omwfx pass translates (lists e
     ...r.failed.map((f: Any) => `untranslatable ${f.hash}.${f.stage} at ${f.step}: ${f.error.split('\n')[0]}`),
   ];
   assert.equal(lines.length, 0, `${lines.length} problem(s):\n${lines.join('\n')}`);
+});
+
+// ---- the WG5 binding layout (wgsl-prep.mjs) -----------------------------------------------------
+// Preprocessed (glslang -E) GLSL shaped like the engine's: loose uniforms incl. a mat2 and a vec3
+// array, a shadow sampler read through a helper taking a sampler2DShadow (textureProj), a depth
+// texture read as a float, a mat3 varying, a reserved ES 3.10 word, OSG vertex inputs.
+const PRE_VERT = `#version 310 es
+precision highp float;
+precision highp int;
+in vec4 osg_Vertex;
+in vec3 osg_Normal;
+in vec4 osg_MultiTexCoord0;
+in vec4 aOffset;
+uniform mat4 osg_ModelViewProjectionMatrix;
+uniform mat3 osg_NormalMatrix;
+uniform float alphaRef;
+uniform vec3 positions[4];
+out vec2 diffuseMapUV;
+centroid out vec3 passLighting;
+out mat3 normalToViewMatrix;
+out float unusedByFragment;
+void main()
+{
+    gl_Position = osg_ModelViewProjectionMatrix * (osg_Vertex + aOffset);
+    diffuseMapUV = osg_MultiTexCoord0.xy;
+    passLighting = positions[1] * alphaRef;
+    normalToViewMatrix = osg_NormalMatrix;
+    unusedByFragment = 1.0;
+}
+`;
+const PRE_FRAG = `#version 310 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+precision highp sampler2DShadow;
+layout(location = 0) out vec4 _fragData0;
+uniform sampler2D diffuseMap;
+uniform sampler2DShadow shadowTexture0;
+uniform sampler2D opaqueDepthTex;
+uniform mat2 bumpMapMatrix;
+uniform float alphaRef;
+uniform bool particleFade;
+in vec2 diffuseMapUV;
+centroid in vec3 passLighting;
+in mat3 normalToViewMatrix;
+vec4 omw_shadow2DProj(sampler2DShadow s, vec4 c) { return vec4(textureProj(s, c)); }
+float depthAt(sampler2D d, vec2 uv) { return texture(d, uv).r; }
+void main()
+{
+    vec4 sample = texture(diffuseMap, diffuseMapUV);
+    vec2 b = bumpMapMatrix * diffuseMapUV;
+    float s = omw_shadow2DProj(shadowTexture0, vec4(b, 0.5, 1.0)).r;
+    float d = depthAt(opaqueDepthTex, diffuseMapUV);
+    if (sample.a < alphaRef) discard;
+    _fragData0 = vec4(normalToViewMatrix * passLighting * s * d, particleFade ? sample.a : 1.0);
+}
+`;
+
+test('wgsl-prep layoutBlock: WGSL uniform layout, the one scene_logic.cpp computes (ripples blobber block)', opts, async () => {
+  const p = await loadPrep();
+  // scene_logic_test.cpp checks the hand-written blobber sidecar against its layoutBlock for
+  // { vec3[100], int, float, vec2 }: the JS layout must give the same offsets and size.
+  const reflect = read('wasm-build', 'webgpu', 'wgsl', 'templates', 'core', 'ripples_blobber.comp.wgsl.reflect');
+  const want = [...reflect.matchAll(/^uniform \d+ \d+ (\d+) /gm)].map((m) => Number(m[1]));
+  const size = Number(/^block \d+ \d+ (\d+)/m.exec(reflect)![1]);
+  const l = p.layoutBlock([{ type: 'vec3', arrayCount: 100 }, { type: 'int', arrayCount: 0 }, { type: 'float', arrayCount: 0 }, { type: 'vec2', arrayCount: 0 }]);
+  assert.deepEqual(l.offsets, want);
+  assert.equal(l.size, size);
+  // vec3 then float packs into the vec3's last 4 bytes; mat3 is three 16-byte columns.
+  assert.deepEqual(p.layoutBlock([{ type: 'vec3', arrayCount: 0 }, { type: 'float', arrayCount: 0 }, { type: 'mat3', arrayCount: 0 }, { type: 'bool', arrayCount: 0 }]),
+    { offsets: [0, 12, 16, 64], size: 80 });
+  assert.throws(() => p.layoutBlock([{ type: 'mat2', arrayCount: 0 }]), /mat2/);
+});
+
+test('wgsl-prep: the fragment stage gets one uniform block, split samplers, specialised sampler functions', opts, async () => {
+  const p = await loadPrep();
+  const { glsl, meta } = p.prepareForWgsl(PRE_FRAG, 'frag', new Map([['diffuseMapUV', 0], ['normalToViewMatrix_c0', 1],
+    ['normalToViewMatrix_c1', 2], ['normalToViewMatrix_c2', 3], ['passLighting', 4]]));
+  // one std140 block at group 0 binding 1, mat2 widened to a vec4 read back as mat2(v.xy, v.zw)
+  assert.match(glsl, /layout\(std140, set = 0, binding = 1\) uniform OmwFragmentUniforms \{\n\s+vec4 omw_m2_bumpMapMatrix;\n\s+float alphaRef;\n\s+bool particleFade;\n\};/);
+  assert.match(glsl, /mat2\(omw_m2_bumpMapMatrix\.xy, omw_m2_bumpMapMatrix\.zw\) \* diffuseMapUV/);
+  assert.doesNotMatch(glsl, /^\s*uniform (float|bool|mat2) /m);
+  assert.deepEqual(meta.block, { group: 0, binding: 1, size: 32, members: [
+    { name: 'bumpMapMatrix', type: 'vec4', arrayCount: 0, offset: 0 }, { name: 'alphaRef', type: 'float', arrayCount: 0, offset: 16 },
+    { name: 'particleFade', type: 'bool', arrayCount: 0, offset: 20 }] });
+  // samplers: texture + sampler pairs at group 1, bindings 2i / 2i+1; uses construct the pair
+  assert.match(glsl, /layout\(set = 1, binding = 0\) uniform highp texture2D diffuseMap;\nlayout\(set = 1, binding = 1\) uniform highp sampler diffuseMap_smp;/);
+  assert.match(glsl, /layout\(set = 1, binding = 3\) uniform highp samplerShadow shadowTexture0_smp;/);
+  assert.match(glsl, /texture\(sampler2D\(diffuseMap, diffuseMap_smp\), diffuseMapUV\)/);
+  // a helper taking a sampler is copied per global sampler (naga cannot type a depth texture or
+  // comparison sampler that arrives as a parameter); textureProj on a shadow sampler divides by w
+  assert.match(glsl, /omw_shadow2DProj__shadowTexture0\(\s*vec4 c\)\{ return vec4\(texture\(sampler2DShadow\(shadowTexture0, shadowTexture0_smp\), omw_projShadow\( c\)\)\); \}/);
+  assert.match(glsl, /omw_shadow2DProj__shadowTexture0\(vec4\(b, 0\.5, 1\.0\)\)/);
+  assert.match(glsl, /vec3 omw_projShadow\(highp vec4 c\) \{ return c\.xyz \/ c\.w; \}/);
+  assert.match(glsl, /depthAt__opaqueDepthTex\(diffuseMapUV\)/);
+  assert.doesNotMatch(glsl, /\bomw_shadow2DProj\(|sampler2DShadow s\b|\bdepthAt\(/);
+  assert.deepEqual(meta.textures.map((t: Any) => `${t.binding} ${t.unit} ${t.dim} ${t.sample} ${t.name}`),
+    ['0 0 2d float diffuseMap', '2 1 2d depth shadowTexture0', '4 2 2d unfilterable opaqueDepthTex']);
+  assert.deepEqual(meta.samplers.map((s: Any) => `${s.binding} ${s.kind} ${s.name}`),
+    ['1 filtering diffuseMap', '3 comparison shadowTexture0', '5 nonfiltering opaqueDepthTex']);
+  // the mat3 varying arrives as three columns at the caller's locations, rebuilt before main
+  assert.match(glsl, /layout\(location = 1\) in vec3 normalToViewMatrix_c0;/);
+  assert.match(glsl, /layout\(location = 4\) centroid in vec3 passLighting;/);
+  assert.match(glsl, /void main\(\)\n\{\n    normalToViewMatrix = mat3\(normalToViewMatrix_c0, normalToViewMatrix_c1, normalToViewMatrix_c2\);\n    omw_wgsl_main\(\);\n\}/);
+  // `sample` is reserved in GLSL ES 3.10 (the Vulkan GLSL glslang compiles)
+  assert.match(glsl, /vec4 omw_es310_sample = /);
+  assert.doesNotMatch(glsl, /\bsample\b/);
+});
+
+test('wgsl-prep: the vertex stage gets fixed input locations, widened arrays, and only the varyings a fragment reads', opts, async () => {
+  const p = await loadPrep();
+  const locs = new Map([['diffuseMapUV', 0], ['normalToViewMatrix_c0', 1], ['normalToViewMatrix_c1', 2], ['normalToViewMatrix_c2', 3], ['passLighting', 4]]);
+  const { glsl, meta } = p.prepareForWgsl(PRE_VERT, 'vert', locs);
+  assert.match(glsl, /layout\(location = 0\) in vec4 osg_Vertex;/);
+  assert.match(glsl, /layout\(location = 1\) in vec3 osg_Normal;/);
+  assert.match(glsl, /layout\(location = 8\) in vec4 osg_MultiTexCoord0;/);
+  assert.match(glsl, /layout\(location = 6\) in vec4 aOffset;/); // groundcover.cpp addBindAttribLocation
+  assert.deepEqual(meta.inputs.map((i: Any) => `${i.location} ${i.slot} ${i.name}`),
+    ['0 position osg_Vertex', '1 normal osg_Normal', '6 attrib6 aOffset', '8 texcoord0 osg_MultiTexCoord0']);
+  // vec3 array -> vec4 array read through .xyz; reflected as vec3 (16-byte stride either way)
+  assert.match(glsl, /vec4 positions\[4\];/);
+  assert.match(glsl, /positions\[1\]\.xyz \* alphaRef/);
+  const pos = meta.block.members.find((m: Any) => m.name === 'positions');
+  assert.deepEqual(pos, { name: 'positions', type: 'vec3', arrayCount: 4, offset: 128 } /* mat4 64 + mat3 48 + float 4, array aligned to 16 */);
+  assert.equal(meta.block.binding, 0);
+  // a vertex output no paired fragment reads keeps no location: a private, not an interface value
+  assert.match(glsl, /^float unusedByFragment;$/m);
+  assert.match(glsl, /layout\(location = 4\) centroid out vec3 passLighting;/);
+  assert.match(glsl, /void main\(\)\n\{\n    omw_wgsl_main\(\);\n    normalToViewMatrix_c0 = normalToViewMatrix\[0\];\n    normalToViewMatrix_c1 = normalToViewMatrix\[1\];\n    normalToViewMatrix_c2 = normalToViewMatrix\[2\];\n\}/);
+  assert.throws(() => p.prepareForWgsl('#version 310 es\nin vec4 mystery;\nvoid main(){ gl_Position = mystery; }\n', 'vert'), /mystery has no location/);
+});
+
+test('wgsl-prep pairLocations: one table per program group, from the fragment inputs, at most 16', opts, async () => {
+  const p = await loadPrep();
+  const inputs: Record<string, string[]> = { f1: ['uv', 'color'], f2: ['uv', 'depth'], f3: ['n'] };
+  const t = p.pairLocations([['v1', 'f1'], ['v1', 'f2'], ['v2', 'f3']], (f: string) => new Set(inputs[f]));
+  assert.deepEqual([...t.get('v1')], [['color', 0], ['depth', 1], ['uv', 2]]);
+  assert.equal(t.get('f2'), t.get('v1')); // the shared vertex shader agrees with both fragments
+  assert.deepEqual([...t.get('f3')], [['n', 0]]);
+  assert.throws(() => p.pairLocations([['v', 'f']], () => new Set(Array.from({ length: 17 }, (_, i) => `x${i}`))), /17 inter-stage locations/);
+  assert.deepEqual([...p.declaredVaryings(PRE_FRAG, 'frag')].sort(),
+    ['diffuseMapUV', 'normalToViewMatrix_c0', 'normalToViewMatrix_c1', 'normalToViewMatrix_c2', 'passLighting']);
+});
+
+test('wgsl-prep reflectText: the sidecar lists what the WGSL declares (naga drops unused globals) and the entry point inputs', opts, async () => {
+  const p = await loadPrep();
+  const { meta } = p.prepareForWgsl(PRE_FRAG, 'frag');
+  const wgsl = '@group(0) @binding(1) var<uniform> u: U;\n@group(1) @binding(0) var diffuseMap: texture_2d<f32>;\n@group(1) @binding(1) var diffuseMap_smp: sampler;\n';
+  const text = p.reflectText(meta, wgsl, 'compatibility/objects.frag');
+  assert.equal(text, ['omw-wgsl-reflect 1', '# compatibility/objects.frag', 'stage fragment', 'entry main', 'block 0 1 32',
+    'uniform 0 1 0 vec4 0 bumpMapMatrix', 'uniform 0 1 16 float 0 alphaRef', 'uniform 0 1 20 bool 0 particleFade',
+    'texture 1 0 0 2d float diffuseMap', 'sampler 1 1 0 filtering diffuseMap', ''].join('\n'));
+  const v = p.prepareForWgsl(PRE_VERT, 'vert').meta;
+  const vt = p.reflectText(v, '@vertex \nfn main(@location(0) osg_Vertex: vec4<f32>, @location(8) t: vec4<f32>) -> VertexOutput {', '');
+  assert.deepEqual(vt.split('\n').filter((l: string) => l.startsWith('input')), ['input 0 position osg_Vertex', 'input 8 texcoord0 osg_MultiTexCoord0']);
+});
+
+test('wgsl-bake checkPrograms: a fragment input the vertex stage lacks, or types differently, is a problem', opts, async () => {
+  const b = await load();
+  const vert = 'struct VertexOutput {\n    @builtin(position) gl_Position: vec4<f32>,\n    @location(0) member: vec2<f32>,\n    @location(1) member_1: vec3<f32>,\n}\n@vertex \nfn main(@location(0) osg_Vertex: vec4<f32>) -> VertexOutput {\n}';
+  const frag = (params: string) => `@fragment \nfn main(@builtin(position) gl_FragCoord: vec4<f32>, ${params}) -> FragmentOutput {\n}`;
+  assert.deepEqual([...b.stageInterface(vert, 'vert')], [[0, 'vec2<f32>'], [1, 'vec3<f32>']]);
+  const w: Record<string, string> = { v: vert, ok: frag('@location(1) a: vec3<f32>'), lost: frag('@location(2) a: vec3<f32>'), type: frag('@location(0) a: vec4<f32>') };
+  assert.deepEqual(b.checkPrograms([['v', 'ok']], (h: string) => w[h]), []);
+  assert.match(b.checkPrograms([['v', 'lost']], (h: string) => w[h])[0], /@location\(2\) the vertex stage does not write/);
+  assert.match(b.checkPrograms([['v', 'type']], (h: string) => w[h])[0], /vec2<f32> in the vertex stage, vec4<f32> in the fragment stage/);
+});
+
+test('permutations: key, spec and shader_expand framing; every web template is requested with its define map', opts, async () => {
+  const m = await loadPerms();
+  assert.equal(m.permutationKey('water.frag', { b: '1', a: '0' }), 'compatibility/water.frag|a=0|b=1');
+  assert.equal(m.permutationKey('compatibility/gui.vert', {}), 'compatibility/gui.vert');
+  assert.equal(m.specText({ useGLES: '1' }, [['gui.vert', {}, 'gui'], ['sky.frag', { numViews: '1' }, 'sky']]), '@useGLES=1\n>gui.vert\n.\n>sky.frag\nnumViews=1\n.\n');
+  const out = Buffer.from('=== 0 ok 3\nabc\n=== 1 fail 0\n\n=== 2 ok 5\nx\ny\nz\n');
+  assert.deepEqual(m.parseExpandOutput(out).map((x: Any) => [x.index, x.ok, x.source]), [[0, true, 'abc'], [1, false, ''], [2, true, 'x\ny\nz']]);
+  const b = await load();
+  const perms = m.permutations();
+  const requested = new Set(perms.map(([t, d]: [string, Record<string, string>]) => b.templateOfKey(m.permutationKey(t, d))));
+  const missing = b.sceneTemplates().filter((t: string) => !(t in b.NOT_ON_WEB) && !requested.has(t));
+  assert.deepEqual(missing, []);
+  // the web settings (play/index.html settingsCfg): shadows on, per-pixel lighting, radial fog, GLES
+  assert.equal(m.GLOBAL_DEFINES.useGLES, '1');
+  assert.equal(m.GLOBAL_DEFINES.shadows_enabled, '1');
+  assert.equal(m.GLOBAL_DEFINES.forcePPL, '1');
+  // every program pairs one vertex and one fragment permutation
+  const ends = new Map<number, string[]>();
+  for (const [t, , , ids] of perms) for (const id of ids) ends.set(id, [...(ends.get(id) || []), t.slice(t.lastIndexOf('.') + 1)]);
+  for (const [id, st] of ends) assert.deepEqual(st.sort(), ['frag', 'vert'], `program ${id}`);
+});
+
+test('permutations: the omwfx passes re-assembled from fx/pass.cpp cover every shipped pass', opts, async () => {
+  const m = await loadPerms();
+  const b = await load();
+  const flat = 'uniform mat4 omw_projectionMatrix;\nuniform float omw_near;\n';
+  const techs = m.omwfxSources(flat);
+  assert.deepEqual(techs.map((t: Any) => t.name), ['adjustments.omwfx', 'bloomlinear.omwfx', 'debug.omwfx', 'internal_distortion.omwfx']);
+  const sources: Any[] = [];
+  for (const t of techs) {
+    for (const ps of t.passes) {
+      for (const src of [ps.vert, ps.frag]) {
+        assert.ok(src.startsWith('#version 300 es\nprecision highp float;\nprecision highp int;\n'), `${t.name}:${ps.name}`);
+        assert.doesNotMatch(src, /@[a-zA-Z]+\b(?![^\n]*")/, 'no placeholder left');
+        assert.doesNotMatch(src, /\bomw\./, 'omw. -> omw_ (fx/pass.cpp finalizeSource)');
+      }
+      assert.match(ps.frag, /#define OMW_FRAGMENT_STAGE 1/);
+      assert.match(ps.vert, /#define OMW_FRAGMENT_STAGE 0/);
+      assert.match(ps.frag, /uniform mat4 omw_projectionMatrix;/);
+      sources.push({ hash: b.hashSource(ps.frag), stage: 'frag', source: ps.frag });
+    }
+  }
+  const adj = techs[0].passes[0].frag;
+  assert.match(adj, /uniform float uGamma;/); // static = false
+  assert.match(adj, /const float uContrast=1\.000000;/); // static by default: a const
+  assert.match(techs[1].passes[1].frag, /uniform sampler2D RT_NoMipmap;/); // rt1 of bloomlinear:horizontal
+  assert.match(techs[2].passes[0].frag, /#define OMW_NORMALS 1/); // debug.omwfx pass_normals = true
+  assert.deepEqual(b.coverage({ keys: [], sources }, { shaderDir: SHADERS, notOnWeb: Object.fromEntries(b.sceneTemplates().map((t: string) => [t, 'x'])) }).missingPasses, []);
+});
+
+test('fetch-shader-tools.sh: every download is pinned by sha256 and checked before use; no docker', opts, () => {
+  const sh = read('wasm-build', 'webgpu', 'fetch-shader-tools.sh');
+  assert.doesNotMatch(sh, /^\s*docker /m);
+  const fetches = [...sh.matchAll(/^\s*fetch (.+)$/gm)].map((m) => m[1]!);
+  assert.equal(fetches.length, 4, 'glslang, the rust components, the naga crate and the GLES headers go through fetch()');
+  for (const f of fetches) assert.match(f, / "\$\{?[A-Z0-9_]+(\[[^\]]+\])?\}?"$/, `the expected hash is a pinned variable: ${f}`);
+  assert.doesNotMatch(sh.replace(/^fetch\(\) \{[\s\S]*?\n\}/m, ''), /curl /, 'no download outside fetch()');
+  for (const m of sh.matchAll(/^(GLSLANG_SHA256|NAGA_SHA256)=(\S+)$/gm)) assert.match(m[2]!, /^[0-9a-f]{64}$/);
+  for (const m of sh.matchAll(/^\s+\[[^\]]+\]=(\S+)$/gm)) assert.match(m[1]!, /^[0-9a-f]{64}$/);
+  assert.match(sh, /got="\$\(sha256sum "\$file" \| cut -d' ' -f1\)"\n\s+if \[ "\$got" != "\$want" \]; then\n\s+rm -f "\$file"/);
+  assert.match(sh, /cargo" install --locked --path/);
+  assert.doesNotMatch(sh, /curl[^\n]*\| *(ba)?sh/);
+});
+
+// ---- with the pinned tools: the host corpus end to end -------------------------------------------
+// Known: bloomlinear.omwfx names a variable `sample`, a word GLSL ES 3.00 reserves, so WebGL2
+// should reject those three passes today (OT3-918); the bake renames it and translates them.
+const NOT_ES300 = new Set(['omwfx/bloomlinear.omwfx:nomipmap.frag', 'omwfx/bloomlinear.omwfx:horizontal.frag', 'omwfx/bloomlinear.omwfx:vertical.frag']);
+
+test('the host corpus: every web permutation expands (engine ShaderManager), is GLSL ES 3.00, translates, validates and parses as WG6 reads it', { ...opts, timeout: 600_000 }, async (t) => {
+  if (Object.keys(opts).length) return;
+  const b = await load();
+  const m = await loadPerms();
+  const tl = b.findTools();
+  if (!tl.glslang || !tl.naga) { t.skip('glslang/naga not built: bash wasm-build/webgpu/fetch-shader-tools.sh'); return; }
+  let x: Any;
+  try { m.buildExpander(); } catch (e) { t.skip(`no host expander: ${(e as Error).message.split('\n')[0]}`); return; }
+  x = m.expandAll();
+  assert.deepEqual(x.failed, [], 'every permutation expands without an undefined @define');
+  const corpus = b.loadCorpus(JSON.stringify(m.toCorpus(x)));
+  assert.ok(corpus.sources.length >= 100 && corpus.programs.length >= 60, `${corpus.sources.length} sources, ${corpus.programs.length} programs`);
+  const work = tmpDir('wgsl-host-');
+  const notEs: string[] = [];
+  for (const e of corpus.sources) {
+    const f = join(work, `es.${e.stage}`);
+    writeFileSync(f, e.source);
+    if (spawnSync(tl.glslang, [f], { encoding: 'utf8' }).status !== 0 && !NOT_ES300.has(e.template)) notEs.push(e.template);
+  }
+  assert.deepEqual(notEs, [], 'the host expansion is valid GLSL ES 3.00 (what WebGL2 compiles)');
+  const cov = b.coverage(corpus);
+  assert.deepEqual([cov.missingTemplates, cov.missingPasses], [[], []]);
+  const out = join(work, 'out');
+  mkdirSync(out);
+  const r = b.bake(corpus, tl, out);
+  assert.deepEqual(r.failed.map((f: Any) => `${f.hash}.${f.stage} ${f.step}: ${f.error.split('\n')[0]}`), []);
+  assert.equal(r.ok.length, corpus.sources.length);
+  assert.ok(r.ok.filter((o: Any) => !o.paired).length === 0, 'every module belongs to a program');
+  // WG6's own parser (scene_logic.cpp parseReflection) reads every sidecar, within WebGPU's limits
+  const exe = join(work, 'reflect_check');
+  const cc = spawnSync(process.env['CXX'] || 'c++', ['-std=c++17', '-O1', '-o', exe, join(ROOT, 'wasm-build', 'webgpu', 'test', 'reflect_check.cpp')], { encoding: 'utf8' });
+  assert.equal(cc.status, 0, cc.stderr);
+  const sidecars = readdirSync(out).filter((f) => f.endsWith('.reflect')).map((f) => join(out, f));
+  assert.equal(sidecars.length, corpus.sources.length);
+  const rc = spawnSync(exe, sidecars, { encoding: 'utf8' });
+  assert.equal(rc.status, 0, rc.stdout.slice(-4000));
+  const cost = b.downloadCost(out, r.ok);
+  assert.ok(cost.wgslBrotli > 0 && cost.wgslBrotli < cost.wgsl / 3, JSON.stringify(cost));
 });

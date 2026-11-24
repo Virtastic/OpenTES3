@@ -45,6 +45,16 @@ wasm-build/refresh-harness-engine.sh
 wasm-build/test-loadorder.mjs
 wasm-build/verify-browser.mjs
 wasm-build/verify-wasm64.mjs
+# OT3-247 (WG5): the host-only WGSL bake tooling. .tools/ holds the pinned glslang, naga and the
+# Rust toolchain naga is built with (over 1 GB): never send it to the daemon. The OMW_WEBGPU=1
+# link reads only wasm-build/webgpu/wgsl/{out,templates} (link-openmw.sh), which stay.
+wasm-build/webgpu/.tools
+wasm-build/webgpu/tools
+wasm-build/webgpu/permutations.mjs
+wasm-build/webgpu/wgsl-prep.mjs
+wasm-build/webgpu/wgsl-bake.mjs
+wasm-build/webgpu/fetch-shader-tools.sh
+wasm-build/webgpu/wgsl/corpus.host.json
 
 # agent worktrees and local tool state
 .claude
