@@ -486,6 +486,7 @@ namespace OmwWgpu
         FrameStats stats, last;
         PipelineStats pipelineStats;
         double lastLogTime = 0;
+        std::uint64_t lastCountersFrame = 0; // the frame of the last '[gpu] frame N:' line
         std::uint64_t framesWithoutCreation = 0;
         std::uint64_t createdAtFrameStart = 0;
 
@@ -966,8 +967,12 @@ namespace OmwWgpu
                 const TexFormat f = renderTargetFormat(src->internalFormat);
                 if (f == TexFormat::Undefined || src->width == 0 || src->height == 0)
                 {
-                    logOnce("rtfmt:" + std::to_string(src->internalFormat),
-                        "[gpu] render target format 0x" + hex16(src->internalFormat).substr(12) + " unsupported");
+                    // internalFormat 0: an imageless texture nobody gave a format (OSG's
+                    // Texture2D::apply allocates nothing for it either: GL samples it as an
+                    // incomplete texture), counted as missing.
+                    logOnce("rtfmt:" + std::to_string(src->internalFormat) + src->name,
+                        "[gpu] render target format 0x" + hex16(src->internalFormat).substr(12) + " unsupported: '" + src->name
+                            + "' " + std::to_string(src->width) + "x" + std::to_string(src->height));
                     return nullptr;
                 }
                 // Depth formats cannot be copied (depth24plus); colour targets keep CopySrc for WG12.
@@ -1504,8 +1509,9 @@ namespace OmwWgpu
                                 if (prog.everSet.find(u.name) == prog.everSet.end())
                                 {
                                     ++stats.missingUniforms;
-                                    logOnce("uniform:" + u.name,
-                                        "[gpu] uniform not found: " + u.name + " (never set on this program: 0, the GL default)");
+                                    logOnce("uniform:" + u.name + m->path,
+                                        "[gpu] uniform not found: " + u.name + " in " + m->path
+                                            + " (never set on this program: 0, the GL default)");
                                 }
                                 continue;
                             }
@@ -1536,13 +1542,21 @@ namespace OmwWgpu
                 };
                 for (const ReflectedTexture& t : info.textures)
                 {
-                    const TextureSource* src = inputs.texture(unitOf(t.name, t.unit));
+                    const std::uint32_t unit = unitOf(t.name, t.unit);
+                    const TextureSource* src = inputs.texture(unit);
                     // WG9: shadow maps (cascade layers, the fake/fallback maps) by planShadowBinding.
                     const Tex* tex
                         = usesShadowPath(src, t.sample) ? shadowTexture(src, t.dim, t.sample, t.name) : textureFor(src);
                     if (!tex)
                     {
                         ++stats.missingTextures;
+                        // OT3-248: which sampler, on which unit, and why (the counter alone said 270).
+                        UniformValue uv;
+                        const bool unitSet = inputs.uniform(t.name, uv) && uv.ints && uv.count >= 1;
+                        logOnce("missingtex:" + t.name + ":" + std::to_string(unit) + (src ? src->name : std::string()),
+                            "[gpu] texture missing: sampler '" + t.name + "' unit " + std::to_string(unit)
+                                + (unitSet ? " (sampler uniform set)" : " (sampler uniform unset: declaration index)")
+                                + (src ? ", bound '" + src->name + "' not uploadable" : ", nothing bound on the unit"));
                         tex = &defaultTexture(t.dim, t.sample);
                     }
                     WGPUBindGroupEntry e = {};
@@ -1787,7 +1801,10 @@ namespace OmwWgpu
             const std::string line = I.pipelineStats.takeLogLine();
             if (!line.empty())
                 std::printf("%s\n", line.c_str());
-            if (I.frameNumber == I.firstFrame || I.last.skipped)
+            // OT3-248: also every 600 frames, so a capture shows steady-state counters.
+            if (I.frameNumber == I.firstFrame || I.last.skipped || I.frameNumber >= I.lastCountersFrame + 600)
+            {
+                I.lastCountersFrame = I.frameNumber;
                 std::printf("[gpu] frame %llu: draws=%llu skipped=%llu passes=%llu missingModules=%llu "
                             "missingUniforms=%llu missingTextures=%llu\n",
                     static_cast<unsigned long long>(I.frameNumber), static_cast<unsigned long long>(I.last.draws),
@@ -1795,6 +1812,7 @@ namespace OmwWgpu
                     static_cast<unsigned long long>(I.last.missingModules),
                     static_cast<unsigned long long>(I.last.missingUniforms),
                     static_cast<unsigned long long>(I.last.missingTextures));
+            }
         }
     }
 

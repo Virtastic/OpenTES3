@@ -517,6 +517,10 @@ test('OT3-248: the bridge hashes define variants and never reads a released imag
   assert.match(read('openmw', 'apps', 'openmw', 'mwgui', 'savegamedialog.cpp'), /#ifndef OMW_WEBGPU[^\n]*\n\s*texture->setUnRefImageDataAfterApply\(true\);\n#endif/);
   const sc = read('wasm-build', 'webgpu', 'wgpu_scene.cpp');
   assert.match(sc, /std::memcpy\(block, last\.data\(\), b\.size\);/, 'a block starts from the program\'s last values (GL keeps uniforms per program)');
+  // the counters line also every 600 frames; missing textures and render targets are named
+  assert.match(sc, /I\.frameNumber == I\.firstFrame \|\| I\.last\.skipped \|\| I\.frameNumber >= I\.lastCountersFrame \+ 600/);
+  assert.match(sc, /"\[gpu\] texture missing: sampler '"/);
+  assert.match(sc, /" unsupported: '" \+ src->name/);
   const smoke = read('wasm-build', 'smoke.mjs');
   assert.match(smoke, /globalThis\.__omwWgslMisses/);
   assert.match(smoke, /A\.click = function \(\) \{\};/, 'the dump\'s download click must not navigate the page away');

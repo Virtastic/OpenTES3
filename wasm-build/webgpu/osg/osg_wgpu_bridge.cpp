@@ -311,6 +311,9 @@ namespace
         observer().watch(tex);
 
         const osg::Image* first = tex->getNumImages() ? tex->getImage(0) : nullptr;
+        s.name = !tex->getName().empty() ? tex->getName() : first ? first->getFileName() : std::string();
+        if (s.name.empty())
+            s.name = tex->className();
         if (dynamic_cast<const osg::TextureCubeMap*>(tex))
         {
             s.dim = TextureDim::Cube;

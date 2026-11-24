@@ -60,6 +60,8 @@ namespace OmwWgpu
     {
         const void* id = nullptr;
         std::uint32_t version = 0;
+        // For log lines only: the osg::Texture's name, else its first image's file name.
+        std::string name;
         TextureDim dim = TextureDim::D2;
         std::uint32_t width = 0, height = 0, depthOrLayers = 1;
         // Image-backed: GL formats as osg::Image reports them, one layer per array slice / cube face.
