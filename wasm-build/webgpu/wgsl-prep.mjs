@@ -25,6 +25,13 @@
 //   - depth textures read through sampler2D (soft particles, refraction depth, precipitation
 //     occlusion): WebGPU binds a depth format to a float texture only as unfilterable-float with a
 //     non-filtering sampler (DEPTH_AS_FLOAT).
+//   - clip space written straight from a vertex input (the omwfx passes: gl_Position =
+//     vec4(_omw_Vertex.xy, 0, 1), no projection matrix): the WG6 bridge flips clip y for a
+//     render-texture pass through the projection uniforms (wg_conventions.hpp), which these never
+//     read. With `clipFlip` the stage gets one more uniform, CLIP_FLIP_UNIFORM, LAST in its block
+//     (no other offset moves), and main() is wrapped: `if (omw_wgFlipY != 0.0) gl_Position.y =
+//     -gl_Position.y;` after the original. The bridge sets 1 for a texture pass and 0 (also what
+//     a missing value packs) for the canvas (OT3-252, WG10).
 
 export const UNIFORM_GROUP = 0;
 export const UNIFORM_BINDING = { vert: 0, frag: 1, comp: 0 };
@@ -41,6 +48,9 @@ export const VERTEX_INPUTS = {
 // Generic attributes bound by name (osg::Program::addBindAttribLocation): location = the index.
 export const GENERIC_ATTRIBUTES = { aOffset: 6, aRotation: 7, _omw_Vertex: 0 }; // groundcover.cpp:367, fx/pass.cpp:395
 export const DEPTH_AS_FLOAT = new Set(['opaqueDepthTex', 'refractionDepthMap', 'orthoDepthMap', 'omw_SamplerDepth']);
+export const CLIP_FLIP_UNIFORM = 'omw_wgFlipY';
+// The modules that write clip space without a projection matrix: every omwfx vertex stage.
+export const needsClipFlip = (entry) => entry.stage === 'vert' && /^omwfx\//.test(entry.template || '');
 
 const SAMPLER_TYPES = {
   sampler2D: ['texture2D', 'sampler', '2d', 'float'],
@@ -309,7 +319,7 @@ export function renameEs310Reserved(src) {
   return edits.length ? applyEdits(src, edits) : src;
 }
 
-export function prepareForWgsl(pre, stage, locations = null) {
+export function prepareForWgsl(pre, stage, locations = null, { clipFlip = false } = {}) {
   const items = specializeSamplerFunctions(splitTopLevel(renameEs310Reserved(pre)));
   const uniforms = []; // { name, type, arrayCount, glslType, precision, access }
   const samplers = []; // { name, type }
@@ -363,6 +373,12 @@ export function prepareForWgsl(pre, stage, locations = null) {
     }
   }
 
+  if (clipFlip) {
+    if (stage !== 'vert') throw new Error('clipFlip is a vertex stage option');
+    if (uniforms.some((u) => u.name === CLIP_FLIP_UNIFORM)) throw new Error(`${CLIP_FLIP_UNIFORM} is already declared`);
+    uniforms.push({ name: CLIP_FLIP_UNIFORM, glslType: 'float', arrayCount: 0, precision: 'highp' });
+  }
+
   // Uniform block members, widened where std140 and WGSL disagree.
   const members = uniforms.map((u) => {
     if (u.glslType === 'mat2') {
@@ -404,6 +420,10 @@ export function prepareForWgsl(pre, stage, locations = null) {
   for (let idx = 0; idx < out.length; idx++) {
     const it = out[idx];
     if (it.uniformSlot && !samplersPlaced) { it.emit = block + textureDecl; samplersPlaced = true; }
+  }
+  if (!samplersPlaced && (block || textureDecl)) { // only the clip-flip uniform: declare it before the first function
+    const first = out.findIndex((it) => it.kind === 'func');
+    out.splice(first < 0 ? out.length : first, 0, { kind: 'decl', emit: block + textureDecl, uniformSlot: true });
   }
   for (const v of varyings) {
     const it = out[v.idx];
@@ -503,6 +523,14 @@ export function prepareForWgsl(pre, stage, locations = null) {
       : mats.map((v) => `    ${v.name} = mat${v.cols}(${Array.from({ length: v.cols }, (_, c) => `${v.name}_c${c}`).join(', ')});\n`).join('');
     const wrapper = stage === 'vert' ? `void main()\n{\n    omw_wgsl_main();\n${copy}}\n` : `void main()\n{\n${copy}    omw_wgsl_main();\n}\n`;
     out.push({ kind: 'func', emit: wrapper });
+  }
+
+  // Clip flip (see the file comment): after everything else, so it wraps the matrix wrapper too.
+  if (clipFlip) {
+    const mainAt = out.map((it) => it.kind === 'func' && /\bvoid\s+main\s*\(/.test(it.emit)).lastIndexOf(true);
+    if (mainAt < 0) throw new Error('clipFlip without a main()');
+    out[mainAt].emit = out[mainAt].emit.replace(/\bvoid\s+main\s*\(/, 'void omw_wgsl_flip_main(');
+    out.push({ kind: 'func', emit: `void main()\n{\n    omw_wgsl_flip_main();\n    if (${CLIP_FLIP_UNIFORM} != 0.0)\n        gl_Position.y = -gl_Position.y;\n}\n` });
   }
 
   if (usesProjShadow) {

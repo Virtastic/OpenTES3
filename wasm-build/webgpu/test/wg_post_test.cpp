@@ -124,6 +124,59 @@ static void msaa()
     }
 }
 
+// OT3-252: the WebGPU frame around the chain (the bridge's recordPostCanvas).
+static void frameAroundChain()
+{
+    // WebGPU rejects alpha-to-coverage at one sample; GL ignored it there.
+    CHECK(!alphaToCoverageAllowed(true, 1));
+    CHECK(alphaToCoverageAllowed(true, 4));
+    CHECK(!alphaToCoverageAllowed(false, 4));
+
+    // PingPongCanvas's filter: techniques whose flags the mask excludes are skipped.
+    const unsigned interiorsOff = 1u << 0, underwaterOff = 1u << 2;
+    auto f = filterTechniques({ 0u, interiorsOff, underwaterOff, interiorsOff | underwaterOff }, interiorsOff);
+    CHECK(f.size() == 2 && f[0] == 0 && f[1] == 2);
+    CHECK(copyOnly(false, 3));
+    CHECK(copyOnly(true, 0));
+    CHECK(!copyOnly(true, 1));
+
+    // omw_wgFlipY: 1 into any texture, 0 into the canvas.
+    CHECK(clipFlipFor(Canvas) == 0.f);
+    CHECK(clipFlipFor(PingPong0) == 1.f && clipFlipFor(PingPong2) == 1.f && clipFlipFor(OwnRenderTarget) == 1.f);
+
+    // Units: last shader / last pass follow the plan; depth is the scene depth; normals and
+    // distortion read the neutral target when there is none; eye adaptation the white default;
+    // technique units (>= 6) whatever the pass's state applied.
+    auto p = planPingPong({ tech(1), tech(2) });
+    CHECK(sourceForUnit(kUnitLastShader, p[0], false) == UnitSource::SceneColour);
+    CHECK(sourceForUnit(kUnitLastShader, p[1], false) == UnitSource::PingPong1);
+    CHECK(sourceForUnit(kUnitLastPass, p[1], false) == UnitSource::PingPong1);
+    CHECK(sourceForUnit(kUnitLastPass, p[2], false) == UnitSource::PingPong0);
+    CHECK(sourceForUnit(kUnitDepth, p[0], false) == UnitSource::Depth);
+    CHECK(sourceForUnit(kUnitEyeAdaptation, p[0], false) == UnitSource::White);
+    CHECK(sourceForUnit(kUnitNormals, p[0], false) == UnitSource::Neutral);
+    CHECK(sourceForUnit(kUnitNormals, p[0], true) == UnitSource::Normals);
+    CHECK(sourceForUnit(kUnitDistortion, p[0], false) == UnitSource::Neutral);
+    CHECK(sourceForUnit(6, p[0], false) == UnitSource::State);
+    CHECK(sourceForTarget(PingPong2) == UnitSource::PingPong2 && sourceForTarget(Scene) == UnitSource::SceneColour);
+    // No pass ever reads the target it writes, through any unit (WebGPU usage rule).
+    for (const PassIO& io : planPingPong({ tech(2), tech(3, 0b011), tech(1) }))
+        for (unsigned u = 0; u < 6; ++u)
+            if (io.dst >= 0)
+                CHECK(sourceForUnit(u, io, true) != sourceForTarget(io.dst));
+
+    // Scene pass ops: MSAA stores the multisampled colour (a reopened segment continues it),
+    // resolves colour every segment and depth once; without MSAA nothing is resolved.
+    const ScenePassOps ms = scenePassOps(planMsaa(Renderer::WebGPU, 4, true, false, false), true, true);
+    CHECK(ms.multisampled && ms.resolveColour && ms.storeMsColour && ms.resolveDepth && ms.colourClear && ms.depthClear);
+    const ScenePassOps reopen = scenePassOps(planMsaa(Renderer::WebGPU, 4, true, false, false), false, false);
+    CHECK(!reopen.colourClear && !reopen.depthClear && reopen.storeMsColour);
+    const ScenePassOps one = scenePassOps(planMsaa(Renderer::WebGPU, 0, true, false, false), true, false);
+    CHECK(!one.multisampled && !one.resolveColour && !one.resolveDepth && one.colourClear && !one.depthClear);
+    // The post scene pass is a texture pass: standard Z, so the depth resolve keeps the minimum.
+    CHECK(planMsaa(Renderer::WebGPU, 4, true, false, false).depth == DepthResolve::NearestMin);
+}
+
 int main()
 {
     singleTechnique();
@@ -131,5 +184,6 @@ int main()
     resolveRules();
     noFeedbackAnyChain();
     msaa();
+    frameAroundChain();
     return CHECK_DONE();
 }

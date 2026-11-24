@@ -62,11 +62,12 @@ namespace omw::wg::post
 
     void destroyPostTargets(PostTargets& t);
     bool createPostTargets(PostTargets& t, int w, int h, const MsaaPlan& plan, WGPUTextureFormat colourFormat);
-    std::size_t sceneAttachments(const PostTargets& t, WGPURenderPassColorAttachment colour[2],
-        WGPURenderPassDepthStencilAttachment& depth, WGPUTextureView views[5], float depthClear);
+    std::size_t sceneAttachments(const PostTargets& t, const ScenePassOps& ops, const float clearRGBA[4], float depthClear,
+        WGPURenderPassColorAttachment colour[2], WGPURenderPassDepthStencilAttachment& depth, WGPUTextureView views[5]);
     void releaseViews(WGPUTextureView views[5]);
     void encodeDepthResolve(WGPUCommandEncoder enc, const PostTargets& t);
     WGPUTexture textureFor(const PostTargets& t, int target);
+    bool encodeBlit(WGPUCommandEncoder enc, WGPUTexture srcTexture, WGPUTextureView dst, WGPUTextureFormat dstFormat);
 }
 
 namespace omw::wg::gui

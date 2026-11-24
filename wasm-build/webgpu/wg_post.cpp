@@ -9,13 +9,16 @@
 // (texture_depth_multisampled_2d -> depth32float through frag_depth, nearest sample under the
 // scene's depth convention), and the per-pass input/output lookup that follows planPingPong.
 //
-// What is NOT here (needs WG5 + WG6): compiling the omwfx techniques (components/fx/pass.cpp emits
-// GLSL ES 3.00; the WG5 bake turns each shipped technique into WGSL, looked up by name) and the
-// pipeline cache that makes HUD toggles live (a toggle changes `filtered`, so it changes the plan
-// and the bind groups, never the targets: no reload). Gamma: the [Video] gamma slider stays the
-// `adjustments` pass's uGamma on both renderers; the WebGPU surface is NOT given an -srgb view,
-// because the GL path writes non-linear values to a non-sRGB framebuffer and an -srgb view would
-// change the look.
+// Also the copy of the scene to the canvas (encodeBlit): PingPongCanvas's fallback when
+// post-processing is off or every technique is masked, and the safety net when an omwfx module is
+// missing. It is hand-written WGSL (no WG5 module), so the frame always shows the scene.
+//
+// The omwfx passes themselves are recorded by the bridge (osg/osg_wgpu_bridge.cpp
+// recordPostCanvas) as ordinary scene draws with the WG5-baked modules into the targets created
+// here (Scene::postTexture), so the pipeline cache keeps HUD toggles live: a toggle changes the
+// plan, never the targets. Gamma: the [Video] gamma slider stays the `adjustments` pass's uGamma
+// on both renderers; the WebGPU surface is NOT given an -srgb view, because the GL path writes
+// non-linear values to a non-sRGB framebuffer and an -srgb view would change the look.
 //
 // UNBUILT when written: the first OMW_WEBGPU=1 bake is its compile check.
 
@@ -135,29 +138,30 @@ override NEAREST_IS_MAX: bool = false;
         return true;
     }
 
-    // Attachments of the scene pass. With MSAA the pass draws into the multisampled textures and
-    // resolves colour/normals at the end of the pass (resolveTarget, storeOp Discard on the MS
-    // texture); depth is stored and resolved by encodeDepthResolve afterwards.
-    // Fills `views` (5 slots; release with releaseViews after the pass) and returns how many colour
-    // attachments are used.
-    std::size_t sceneAttachments(const PostTargets& t, WGPURenderPassColorAttachment colour[2],
-        WGPURenderPassDepthStencilAttachment& depth, WGPUTextureView views[5], float depthClear)
+    // Attachments of the scene pass (scenePassOps decides load/store). With MSAA the pass draws
+    // into the multisampled textures and resolves colour/normals at the end of every segment
+    // (resolveTarget; the multisampled colour is stored so a segment reopened after a compute
+    // dispatch continues it); depth is stored and resolved by encodeDepthResolve afterwards.
+    // Fills `views` (5 slots; release with releaseViews once the pass has begun) and returns how
+    // many colour attachments are used.
+    std::size_t sceneAttachments(const PostTargets& t, const ScenePassOps& ops, const float clearRGBA[4], float depthClear,
+        WGPURenderPassColorAttachment colour[2], WGPURenderPassDepthStencilAttachment& depth, WGPUTextureView views[5])
     {
-        const bool ms = t.plan.sceneSamples > 1;
+        const bool ms = ops.multisampled && t.sceneColourMs && t.depthMs;
         views[0] = wgpuTextureCreateView(ms ? t.sceneColourMs : t.sceneColour, nullptr);
-        views[1] = ms ? wgpuTextureCreateView(t.sceneColour, nullptr) : nullptr;
+        views[1] = ms && ops.resolveColour ? wgpuTextureCreateView(t.sceneColour, nullptr) : nullptr;
         views[2] = wgpuTextureCreateView(ms ? t.depthMs : t.depth, nullptr);
-        views[3] = t.normals ? wgpuTextureCreateView(ms ? t.normalsMs : t.normals, nullptr) : nullptr;
-        views[4] = (t.normals && ms) ? wgpuTextureCreateView(t.normals, nullptr) : nullptr;
+        views[3] = t.normals ? wgpuTextureCreateView(ms && t.normalsMs ? t.normalsMs : t.normals, nullptr) : nullptr;
+        views[4] = (t.normals && ms && t.normalsMs) ? wgpuTextureCreateView(t.normals, nullptr) : nullptr;
 
         std::size_t n = 0;
         colour[n] = WGPURenderPassColorAttachment{};
         colour[n].view = views[0];
         colour[n].resolveTarget = views[1];
         colour[n].depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
-        colour[n].loadOp = WGPULoadOp_Clear;
-        colour[n].storeOp = ms ? WGPUStoreOp_Discard : WGPUStoreOp_Store;
-        colour[n].clearValue = WGPUColor{ 0.0, 0.0, 0.0, 1.0 };
+        colour[n].loadOp = ops.colourClear ? WGPULoadOp_Clear : WGPULoadOp_Load;
+        colour[n].storeOp = (!ms || ops.storeMsColour) ? WGPUStoreOp_Store : WGPUStoreOp_Discard;
+        colour[n].clearValue = WGPUColor{ clearRGBA[0], clearRGBA[1], clearRGBA[2], clearRGBA[3] };
         ++n;
         if (views[3])
         {
@@ -170,7 +174,7 @@ override NEAREST_IS_MAX: bool = false;
 
         depth = WGPURenderPassDepthStencilAttachment{};
         depth.view = views[2];
-        depth.depthLoadOp = WGPULoadOp_Clear;
+        depth.depthLoadOp = ops.depthClear ? WGPULoadOp_Clear : WGPULoadOp_Load;
         depth.depthStoreOp = WGPUStoreOp_Store; // read by the resolve or by post directly
         depth.depthClearValue = depthClear;
         depth.depthReadOnly = false;
@@ -309,6 +313,154 @@ override NEAREST_IS_MAX: bool = false;
         wgpuBindGroupRelease(bg);
         wgpuTextureViewRelease(src);
         wgpuTextureViewRelease(dst);
+    }
+
+    namespace
+    {
+        const char* kBlitWgsl = R"wgsl(
+@group(0) @binding(0) var src: texture_2d<f32>;
+@group(0) @binding(1) var smp: sampler;
+
+struct VsOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
+
+@vertex fn vs(@builtin(vertex_index) i: u32) -> VsOut {
+    let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
+    var o: VsOut;
+    o.pos = vec4f(p, 0.0, 1.0);
+    // The scene texture is in GL row order (row 0 = the bottom, wg_conventions.hpp) and the canvas
+    // is native (row 0 = the top): clip y -1, the bottom of the canvas, reads v = 0, row 0.
+    o.uv = p * 0.5 + 0.5;
+    return o;
+}
+
+@fragment fn fs(v: VsOut) -> @location(0) vec4f {
+    return textureSample(src, smp, v.uv);
+}
+)wgsl";
+
+        struct BlitPipeline
+        {
+            WGPUTextureFormat format = WGPUTextureFormat_Undefined;
+            WGPURenderPipeline pipeline = nullptr;
+        };
+        BlitPipeline gBlit[2];
+        WGPUBindGroupLayout gBlitLayout = nullptr;
+        WGPUSampler gBlitSampler = nullptr;
+
+        WGPURenderPipeline blitPipeline(WGPUTextureFormat format)
+        {
+            for (const BlitPipeline& b : gBlit)
+                if (b.pipeline && b.format == format)
+                    return b.pipeline;
+            WGPUDevice dev = device();
+            if (dev == nullptr)
+                return nullptr;
+            if (!gBlitLayout)
+            {
+                WGPUBindGroupLayoutEntry e[2] = {};
+                e[0].binding = 0;
+                e[0].visibility = WGPUShaderStage_Fragment;
+                e[0].texture.sampleType = WGPUTextureSampleType_Float;
+                e[0].texture.viewDimension = WGPUTextureViewDimension_2D;
+                e[1].binding = 1;
+                e[1].visibility = WGPUShaderStage_Fragment;
+                e[1].sampler.type = WGPUSamplerBindingType_Filtering;
+                WGPUBindGroupLayoutDescriptor bld = {};
+                bld.entryCount = 2;
+                bld.entries = e;
+                gBlitLayout = wgpuDeviceCreateBindGroupLayout(dev, &bld);
+                WGPUSamplerDescriptor sd = {};
+                sd.addressModeU = sd.addressModeV = sd.addressModeW = WGPUAddressMode_ClampToEdge;
+                sd.magFilter = sd.minFilter = WGPUFilterMode_Linear;
+                sd.mipmapFilter = WGPUMipmapFilterMode_Nearest;
+                sd.lodMinClamp = 0.f;
+                sd.lodMaxClamp = 0.f;
+                sd.maxAnisotropy = 1;
+                gBlitSampler = wgpuDeviceCreateSampler(dev, &sd);
+            }
+            WGPUShaderSourceWGSL src = {};
+            src.chain.sType = WGPUSType_ShaderSourceWGSL;
+            src.code = WGPUStringView{ kBlitWgsl, WGPU_STRLEN };
+            WGPUShaderModuleDescriptor smd = {};
+            smd.nextInChain = &src.chain;
+            smd.label = WGPUStringView{ "omw-post-blit", WGPU_STRLEN };
+            WGPUShaderModule mod = wgpuDeviceCreateShaderModule(dev, &smd);
+            WGPUPipelineLayoutDescriptor pld = {};
+            pld.bindGroupLayoutCount = 1;
+            pld.bindGroupLayouts = &gBlitLayout;
+            WGPUPipelineLayout layout = wgpuDeviceCreatePipelineLayout(dev, &pld);
+
+            WGPUColorTargetState target = {};
+            target.format = format;
+            target.writeMask = WGPUColorWriteMask_All;
+            WGPUFragmentState fs = {};
+            fs.module = mod;
+            fs.entryPoint = WGPUStringView{ "fs", WGPU_STRLEN };
+            fs.targetCount = 1;
+            fs.targets = &target;
+            WGPURenderPipelineDescriptor rpd = {};
+            rpd.label = WGPUStringView{ "omw-post-blit", WGPU_STRLEN };
+            rpd.layout = layout;
+            rpd.vertex.module = mod;
+            rpd.vertex.entryPoint = WGPUStringView{ "vs", WGPU_STRLEN };
+            rpd.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+            rpd.primitive.cullMode = WGPUCullMode_None;
+            rpd.multisample.count = 1;
+            rpd.multisample.mask = 0xFFFFFFFFu;
+            rpd.fragment = &fs;
+            WGPURenderPipeline p = wgpuDeviceCreateRenderPipeline(dev, &rpd);
+            wgpuPipelineLayoutRelease(layout);
+            wgpuShaderModuleRelease(mod);
+            // Two formats at most (the surface, and an rgba8 readback target); the older is replaced.
+            BlitPipeline& slot = gBlit[0].pipeline ? gBlit[1] : gBlit[0];
+            if (slot.pipeline)
+                wgpuRenderPipelineRelease(slot.pipeline);
+            slot.format = format;
+            slot.pipeline = p;
+            return p;
+        }
+    }
+
+    // The scene colour, stretched over `dst` (linear filter: a render-scaled scene is upscaled as
+    // the GL fallback's fullscreen_tri does), in a render pass of its own that clears first.
+    bool encodeBlit(WGPUCommandEncoder enc, WGPUTexture srcTexture, WGPUTextureView dst, WGPUTextureFormat dstFormat)
+    {
+        if (!enc || !srcTexture || !dst)
+            return false;
+        WGPURenderPipeline pipe = blitPipeline(dstFormat);
+        if (!pipe)
+            return false;
+        WGPUTextureView srcView = wgpuTextureCreateView(srcTexture, nullptr);
+        WGPUBindGroupEntry be[2] = {};
+        be[0].binding = 0;
+        be[0].textureView = srcView;
+        be[1].binding = 1;
+        be[1].sampler = gBlitSampler;
+        WGPUBindGroupDescriptor bgd = {};
+        bgd.layout = gBlitLayout;
+        bgd.entryCount = 2;
+        bgd.entries = be;
+        WGPUBindGroup bg = wgpuDeviceCreateBindGroup(device(), &bgd);
+
+        WGPURenderPassColorAttachment ca = {};
+        ca.view = dst;
+        ca.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+        ca.loadOp = WGPULoadOp_Clear;
+        ca.storeOp = WGPUStoreOp_Store;
+        ca.clearValue = WGPUColor{ 0.0, 0.0, 0.0, 1.0 };
+        WGPURenderPassDescriptor rp = {};
+        rp.label = WGPUStringView{ "omw-post-blit", WGPU_STRLEN };
+        rp.colorAttachmentCount = 1;
+        rp.colorAttachments = &ca;
+        WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(enc, &rp);
+        wgpuRenderPassEncoderSetPipeline(pass, pipe);
+        wgpuRenderPassEncoderSetBindGroup(pass, 0, bg, 0, nullptr);
+        wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
+        wgpuRenderPassEncoderEnd(pass);
+        wgpuRenderPassEncoderRelease(pass);
+        wgpuBindGroupRelease(bg);
+        wgpuTextureViewRelease(srcView);
+        return true;
     }
 
     // The texture behind a planPingPong slot (Scene / PingPong0-2). Canvas is the surface texture

@@ -154,4 +154,108 @@ namespace omw::wg::post
         p.normalsTarget = postProcessing && normalsRequested;
         return p;
     }
+
+    // WebGPU rejects a pipeline with alphaToCoverageEnabled at sample count 1; GL ignores the mode
+    // without a multisampled target. So the pipeline gets it only when the pass is multisampled.
+    inline bool alphaToCoverageAllowed(bool requested, int samples)
+    {
+        return requested && samples > 1;
+    }
+
+    // ---- the WebGPU frame around the chain (OT3-252, the bridge's recordPostCanvas) --------------
+
+    // PingPongCanvas::drawImplementation: the techniques whose flags the mask does not exclude, in
+    // order; with post-processing off or none left, the scene is only copied to the canvas.
+    inline std::vector<std::size_t> filterTechniques(const std::vector<unsigned>& flags, unsigned mask)
+    {
+        std::vector<std::size_t> out;
+        for (std::size_t i = 0; i < flags.size(); ++i)
+            if (!(mask & flags[i]))
+                out.push_back(i);
+        return out;
+    }
+
+    inline bool copyOnly(bool postProcessing, std::size_t filteredTechniques)
+    {
+        return !postProcessing || filteredTechniques == 0;
+    }
+
+    // omw_wgFlipY for a pass (wgsl-prep.mjs clipFlip): the omwfx vertex stages write clip space
+    // with no projection matrix, so the render-texture y flip of wg_conventions.hpp reaches them
+    // only through this flag: 1 into a texture (ping-pong, own render target), 0 into the canvas.
+    inline float clipFlipFor(int dst)
+    {
+        return dst == Canvas ? 0.f : 1.f;
+    }
+
+    // Where an omwfx sampler unit reads from on WebGPU. The units are PostProcessor::TextureUnits
+    // (the bridge static_asserts them).
+    enum class UnitSource
+    {
+        State,       // the pass's own state (technique textures, render targets): as OSG applied it
+        White,       // the scene's default texture (no eye adaptation on WebGPU: luminance 1)
+        SceneColour, // the post targets (Scene::postTexture)
+        Depth,
+        Normals,
+        PingPong0,
+        PingPong1,
+        PingPong2,
+        Neutral, // 1x1 (0, 0, 0, 1): what DistortionCallback clears its target to (no offset)
+    };
+    constexpr unsigned kUnitLastShader = 0, kUnitLastPass = 1, kUnitDepth = 2, kUnitEyeAdaptation = 3,
+                       kUnitNormals = 4, kUnitDistortion = 5;
+
+    inline UnitSource sourceForTarget(int target)
+    {
+        if (target == Scene)
+            return UnitSource::SceneColour;
+        if (target >= PingPong0 && target <= PingPong2)
+            return static_cast<UnitSource>(static_cast<int>(UnitSource::PingPong0) + target);
+        return UnitSource::White; // the canvas or an own target is never an input (noFeedback test)
+    }
+
+    inline UnitSource sourceForUnit(unsigned unit, const PassIO& io, bool normals)
+    {
+        switch (unit)
+        {
+            case kUnitLastShader:
+                return sourceForTarget(io.lastShader);
+            case kUnitLastPass:
+                return sourceForTarget(io.lastPass);
+            case kUnitDepth:
+                // GL binds the opaque depth (Tex_OpaqueDepth, copied before the transparent bin);
+                // WebGPU binds the scene pass's depth after the whole scene (transparents rarely
+                // write depth).
+                return UnitSource::Depth;
+            case kUnitEyeAdaptation:
+                return UnitSource::White;
+            case kUnitNormals:
+                return normals ? UnitSource::Normals : UnitSource::Neutral;
+            case kUnitDistortion:
+                // The distortion bin's own target (DistortionCallback: raw GL FBO switches) is not
+                // recorded on WebGPU: a cleared one (no offset) keeps internal_distortion an identity.
+                return UnitSource::Neutral;
+            default:
+                return UnitSource::State;
+        }
+    }
+
+    // Load/store of the scene pass that renders into the post targets. The pass can be split
+    // (a compute dispatch inside the camera, Scene::dispatch reopens it with load ops), so the
+    // multisampled colour is stored, not discarded, and every segment resolves again.
+    struct ScenePassOps
+    {
+        bool colourClear;
+        bool depthClear;
+        bool multisampled;   // draw into sceneColourMs / depthMs
+        bool resolveColour;  // resolveTarget = the single-sample texture post samples
+        bool storeMsColour;  // keep the multisampled colour for a reopened segment
+        bool resolveDepth;   // encodeDepthResolve before the first post pass
+    };
+
+    inline ScenePassOps scenePassOps(const MsaaPlan& p, bool clearColour, bool clearDepth)
+    {
+        const bool ms = p.sceneSamples > 1;
+        return ScenePassOps{ clearColour, clearDepth, ms, ms && p.colourResolve, ms, ms && p.depth != DepthResolve::None };
+    }
 }

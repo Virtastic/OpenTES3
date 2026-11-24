@@ -31,7 +31,7 @@ The rules this work keeps:
 | OT3-249 | WG7 sky/weather | **written on the WG6 path, unbaked** | particles in `webgpu/osg/osg_wgpu_bridge.cpp` (`recordParticles`), quads in `scene_logic` (host-tested) |
 | OT3-250 | WG8 water | **written on the WG6 path, unbaked** | RTT passes + clip mode in `webgpu/wgpu_scene.cpp`, ripples in `webgpu/osg/osg_wgpu_bridge.cpp`, hand WGSL `webgpu/wgsl/templates/core/ripples_*.comp.wgsl` |
 | OT3-251 | WG9 shadows | **wired on the WG6 path, unbaked** (2026-11-24: cascades as layers of one depth32float 2D array per view, sidecar-driven depth + comparison binding, fake/fallback maps lit; reversed-Z NOT adopted, canvas back to standard Z); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_shadows.{hpp,cpp}`, "shadows" block of `webgpu/wgpu_scene.cpp`, `shadowCompare` in the bridge; host test `webgpu/test/wg_shadows_test.cpp` |
-| OT3-252 | WG10 post-processing | **targets/plan/MSAA written, unbaked; omwfx needs WG5, recording WG6** | `wasm-build/webgpu/wg_post.{hpp,cpp}`, host test `webgpu/test/wg_post_test.cpp` |
+| OT3-252 | WG10 post-processing | **wired on the WG6 path, unbaked (2026-11-24)**: the scene renders into the post targets, the omwfx chain records as WebGPU passes with the WG5 modules, copy fallback, MSAA + post, live HUD toggles; normals not available (reason below) | `wasm-build/webgpu/wg_post.{hpp,cpp}`, bridge `recordPostCanvas`/`recordPostPass`/`beginPostScene`, `wgpu_scene.cpp` `beginPostScenePass`/`postTexture`, `wgsl-prep.mjs` clipFlip; host tests `webgpu/test/wg_post_test.cpp`, `server/test/webgpu-wgsl.test.ts` |
 | OT3-253 | WG11 GUI and maps | **wired on the WG6 path, unbaked** (MyGUI batches, in-place fog upload, overlay viewports, `projectionMatrix` remap; global-map cpuCopy readback left for WG12) | `wasm-build/webgpu/wg_gui.{hpp,cpp}`, `openmw/components/myguiplatform/myguiwebgpu.hpp` + the `OMW_WEBGPU` tail of `myguirendermanager.cpp`, bridge `recordGuiBatch`, hand WGSL `webgpu/wgsl/templates/compatibility/gui.*.wgsl`; host tests `webgpu/test/{wg_gui,scene_logic}_test.cpp`, `server/test/webgpu-build.test.ts` |
 | OT3-254 | WG12 readback | **F12 + thumbnails wired (glReadPixels interposer + warm grabs), unbaked; globalmap cpuCopy waits for WG6/WG11** | `wasm-build/webgpu/wg_readback.{hpp,cpp}`, `wg_readpixels.cpp`, bridge `isReadbackCallback`; host test `webgpu/test/wg_readback_test.cpp` |
 | OT3-255 | WG13 selection/fallback/device loss | **done** (unit-tested; needs a browser run) | `play/index.html` `/*RENDERER*/`, `/*RENDERER_BOOT*/`; `server/test/renderer-select.test.ts` |
@@ -298,6 +298,7 @@ the default build compiles is untouched):
 | varying locations (WGSL matches by location, the two stages are baked apart) | one table per program group: the sorted union of its fragments' inputs; a vertex output no fragment reads becomes a private (max 16, checked) |
 | ES 3.10 reserved words (`sample`) | renamed `omw_es310_*` |
 | depth textures read as `sampler2D` (opaqueDepthTex, refractionDepthMap, orthoDepthMap, omw_SamplerDepth) | `unfilterable` texture + `nonfiltering` sampler |
+| omwfx vertex stages write clip space from `_omw_Vertex` with no projection matrix, so the bridge's render-texture y flip (done in the projection uniforms) never reaches them (OT3-252) | `clipFlip`: one more uniform `omw_wgFlipY`, LAST in the vertex block (no offset moves), and `main()` negates `gl_Position.y` when it is non-zero; the bridge sets 1 into a texture, 0 into the canvas |
 
 **Bind group layout** (WG5 bake v1; maxBindGroups 4, 3 used):
 
@@ -436,8 +437,7 @@ frame F: k, worst w)` (acceptance: never).
 **Remaining for WG6** (in order): bake `wgsl/out` into the `OMW_WEBGPU=1` image (WG5 "To run it"); compile fixes from the first
 `OMW_WEBGPU=1` bake (nothing here has met emdawnwebgpu's header or OSG under em++); terrain
 composite maps (`CompositeMapRenderer` draws raw GL into its textures: logged `not recorded`,
-distant terrain untextured); the post canvas (WG10, logged `not recorded`; the scene draws
-straight to the canvas, without post effects; MyGUI is recorded since WG11, below); a cleared pass for RTT cameras that
+distant terrain untextured); (the post canvas is recorded since WG10, MyGUI since WG11, below); a cleared pass for RTT cameras that
 record nothing in a frame; `osg::Observer` covers deletion, but an address reused within one frame
 is not; then the acceptance walk (Seyda Neen, Balmora night, one interior, side by side with
 WebGL2; MP movement scenario with `HARNESS_RENDERER=webgpu`).
@@ -617,21 +617,70 @@ to the light's near plane get a smaller bias; VERIFY for acne); and the hidden-G
    it; the test pins the `effectiveSamples = 1` line). WebGPU: any `antialiasing` > 1 becomes 4x
    (WebGPU core has 1 and 4 only); colour and normals resolve in the scene pass through
    `resolveTarget`; depth resolves in `encodeDepthResolve` (a fullscreen pass reading
-   `texture_depth_multisampled_2d`, writing `frag_depth`, keeping the nearest sample: max under
-   the reversed-Z scene of WG9). `renderingmanager.cpp:1462` (the dropdown drives SSAA on web)
-   is engine code and still to change for WebGPU, with the WG6 runtime switch.
-3. **Normals**: available on WebGPU (`MsaaPlan::normalsTarget` when post is on and a technique
-   asks): the WebGL2 reason it is off (indexed blend on an unattached draw buffer) does not exist
-   with per-target pipeline blend state.
+   `texture_depth_multisampled_2d`, writing `frag_depth`, keeping the nearest sample: min, the
+   post scene being standard Z; max only for a reversed-Z scene).
+3. **Normals**: the plan can attach one (`MsaaPlan::normalsTarget`; the WebGL2 indexed-blend
+   reason does not exist with per-target pipeline blend state), but nothing writes it yet: see
+   "Normals: not available, and why" below.
 4. **Gamma** (`postprocessor.cpp:512`): decided to keep the `adjustments` uGamma pass on WebGPU
    and NOT use an `-srgb` surface view: the GL path writes non-linear values to a non-sRGB
    framebuffer, so an sRGB view would change the look.
 
-**Left:** omwfx compile to WGSL (`fx/pass.cpp` output through the WG5 bake, the four shipped
-techniques), the pipeline cache that keeps HUD toggles live (WG6; a toggle only changes the plan),
-calling `createPostTargets` / `sceneAttachments` / `encodeDepthResolve` from PostProcessor and
-PingPongCanvas on the WebGPU path (WG6), and on a bake: the four techniques match WebGL2,
-MSAA + post together, HUD toggle without reload.
+**Wired (2026-11-24, OT3-252), unbaked and never run.** Files: bridge
+`osg/osg_wgpu_bridge.cpp` (`beginPostScene`, `recordPostCanvas`, `recordPostPass`, `PostInputs`),
+`wgpu_scene.cpp` (`beginPostScenePass`, `resolvePostDepth`, `presentPostScene`, `postTexture`,
+`modulesAvailable`), `wg_post.{hpp,cpp}` (`scenePassOps`, `sourceForUnit`, `clipFlipFor`,
+`encodeBlit`), `wgsl-prep.mjs` (`clipFlip`). em++ `-fsyntax-only` against emdawnwebgpu (and OSG,
+OpenMW, yaml-cpp, MyGUI headers for the bridge): `wgpu_scene.cpp`, `wg_post.cpp`, `osg_wgpu_bridge.cpp`.
+
+- **Scene into the post targets.** The viewer's camera carries the PostProcessor as user data;
+  its pass now opens on the scene's post targets (`createPostTargets` at
+  `PostProcessor::renderWidth/Height`, Tex_Scene's format: rgba8 or rgba16f) instead of the
+  canvas, as GL renders into FBO_Primary whether post is on or off. It is a texture pass: rows in
+  GL order and **standard Z** (WG9's `sceneDepthConvention` is the canvas's; the post scene never
+  uses reversed-Z, so the depth post reads is GL's [0,1] and the MSAA depth resolve keeps the
+  minimum). A compute dispatch inside the camera reopens it with loads (the multisampled colour is
+  stored, not discarded, so the segment continues; colour resolves at the end of every segment).
+- **The chain** (`recordPostCanvas`, in place of `PingPongCanvas::drawImplementation`): the
+  masked filter (`filterTechniques`), the dirty render targets sized from the scene size and
+  cleared to their clear colour, then `planPingPong`; each pass applies its technique's root
+  stateset and its own stateset as GL does, and draws the canvas triangle (as `osg_Vertex` and as
+  attribute 0, `_omw_Vertex`) with the WG5 module of its program into a ping-pong target, its own
+  render target, or the canvas. Inputs (`sourceForUnit`): last shader / last pass from the plan,
+  depth = the scene depth (GL binds the opaque depth copied before the transparent bin: the one
+  difference, transparents rarely write depth), normals and distortion = a neutral (0, 0, 0, 1)
+  1x1 (no offset: `internal_distortion` stays an identity), eye adaptation = white, technique
+  units = what OSG applied. `omw_wgFlipY` = 1 into a texture, 0 into the canvas (WG5 table).
+- **Copy only** (`encodeBlit`, hand-written WGSL, linear upscale like `fullscreen_tri`): post off,
+  every technique masked, or **any pass's module missing** (checked for the whole chain first, so
+  a hash mismatch between the re-assembled omwfx corpus and the engine's real source shows the
+  plain scene and logs `[gpu] post: an omwfx pass has no WGSL module` instead of a black frame).
+- **MSAA + post** on WebGPU: the bridge reads `[Video] antialiasing` every frame (`planMsaa`: 0/1 ->
+  1, else 4); a change recreates the targets, pipelines are keyed on the sample count, and
+  `alphaToCoverage` is dropped at one sample (`alphaToCoverageAllowed`: WebGPU rejects it there).
+  WebGL2 keeps its rule. On the web the same dropdown still drives SSAA through the page
+  (`renderingmanager.cpp`, `__omwSetSSAA`), so on WebGPU both apply; dropping SSAA under WebGPU
+  is a page/engine follow-up.
+- **Live HUD toggles**: the chain is re-read from `PingPongCanvas::getPasses()` every frame and
+  modules are looked up per `osg::Shader` (cached, forgotten on deletion), so a toggled technique
+  draws on the next frame without a reload; its first use creates its pipelines (counted by
+  `PipelineStats` as after warm-up, once).
+- **Normals: not available, and why.** The scene side can attach a normals target
+  (`MsaaPlan::normalsTarget`, `sceneAttachments`), but nothing would write it: on the web
+  `PostProcessor` nulls `glDisablei`, so `mNormalsSupported`/`mNormals` stay false, every scene
+  shader is compiled (and baked by WG5) with `disableNormals=1`, and a WebGPU colour target with
+  no shader output must have writeMask 0. Enabling it needs an `OMW_WEBGPU` runtime branch in
+  postprocessor.cpp, a second WG5 corpus of the scene permutations with `disableNormals=0`, and
+  2-target pipelines for every scene draw. `debug.omwfx`'s normals view reads the neutral texture.
+- **Not on WebGPU yet**: mipmapped omwfx render targets keep one level (no shipped technique asks);
+  the HDR luminance (`LuminanceCalculator`, eye adaptation) is not recorded; the distortion bin
+  (`DistortionCallback`, raw GL FBO switches) draws into the scene pass instead of its target.
+
+**Left (needs a bake):** rerun `permutations.mjs` + `wgsl-bake.mjs` (the omwfx vertex modules
+change: `omw_wgFlipY`; OT3-921 changes every module), then verify that the engine's omwfx sources
+hash to the baked ones (else the copy fallback runs: `__omwWgslMisses` has the sources to bake),
+the four techniques match WebGL2 side by side, MSAA + post together, and a HUD toggle without
+reload.
 
 ### WG11 (OT3-253) GUI and maps
 

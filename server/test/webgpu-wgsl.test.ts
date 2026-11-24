@@ -326,6 +326,45 @@ test('wgsl-prep: the vertex stage gets fixed input locations, widened arrays, an
   assert.throws(() => p.prepareForWgsl('#version 310 es\nin vec4 mystery;\nvoid main(){ gl_Position = mystery; }\n', 'vert'), /mystery has no location/);
 });
 
+// OT3-252 (WG10): the omwfx vertex stages write clip space from _omw_Vertex with no projection
+// matrix, so the bridge's render-texture y flip (done through the projection uniforms) cannot
+// reach them: they get omw_wgFlipY, last in the block, and main() negates y when it is non-zero.
+const PRE_FX_VERT = `#version 310 es
+precision highp float;
+precision highp int;
+uniform mat4 omw_projectionMatrix;
+uniform float uGamma;
+layout(location = 0) in vec2 _omw_Vertex;
+out vec2 omw_TexCoord;
+void main()
+{
+    gl_Position = vec4(_omw_Vertex.xy, 0.0, 1.0);
+    omw_TexCoord = gl_Position.xy * 0.5 + 0.5;
+}
+`;
+
+test('wgsl-prep clipFlip: omwfx vertex stages get omw_wgFlipY last in their block and a main() that flips clip y by it', opts, async () => {
+  const p = await loadPrep();
+  assert.equal(p.CLIP_FLIP_UNIFORM, 'omw_wgFlipY');
+  assert.equal(p.needsClipFlip({ stage: 'vert', template: 'omwfx/adjustments.omwfx:main.vert' }), true);
+  assert.equal(p.needsClipFlip({ stage: 'frag', template: 'omwfx/adjustments.omwfx:main.frag' }), false);
+  assert.equal(p.needsClipFlip({ stage: 'vert', template: 'compatibility/objects.vert' }), false); // projection-driven: flipped by the bridge
+  const plain = p.prepareForWgsl(PRE_FX_VERT.replace('layout(location = 0) ', ''), 'vert');
+  const { glsl, meta } = p.prepareForWgsl(PRE_FX_VERT.replace('layout(location = 0) ', ''), 'vert', null, { clipFlip: true });
+  // every other member keeps its offset; the flag comes last
+  const names = meta.block.members.map((m: Any) => `${m.offset} ${m.type} ${m.name}`);
+  assert.deepEqual(names, [...plain.meta.block.members.map((m: Any) => `${m.offset} ${m.type} ${m.name}`), '68 float omw_wgFlipY']);
+  assert.match(glsl, /void omw_wgsl_flip_main\(\)/);
+  assert.match(glsl, /void main\(\)\n\{\n    omw_wgsl_flip_main\(\);\n    if \(omw_wgFlipY != 0\.0\)\n        gl_Position\.y = -gl_Position\.y;\n\}/);
+  // the texcoord is computed from the unflipped position inside the original main
+  assert.ok(glsl.indexOf('omw_TexCoord = gl_Position.xy') < glsl.indexOf('omw_wgsl_flip_main();'));
+  // a stage without any uniform still gets a block for the flag
+  const bare = p.prepareForWgsl('#version 310 es\nin vec2 _omw_Vertex;\nvoid main(){ gl_Position = vec4(_omw_Vertex, 0.0, 1.0); }\n', 'vert', null, { clipFlip: true });
+  assert.deepEqual(bare.meta.block.members.map((m: Any) => m.name), ['omw_wgFlipY']);
+  assert.match(bare.glsl, /uniform OmwVertexUniforms \{\n    highp float omw_wgFlipY;\n\};[\s\S]*void omw_wgsl_flip_main/);
+  assert.throws(() => p.prepareForWgsl(PRE_FX_VERT, 'frag', null, { clipFlip: true }), /vertex stage option/);
+});
+
 test('wgsl-prep pairLocations: one table per program group, from the fragment inputs, at most 16', opts, async () => {
   const p = await loadPrep();
   const inputs: Record<string, string[]> = { f1: ['uv', 'color'], f2: ['uv', 'depth'], f3: ['n'] };
@@ -467,6 +506,14 @@ test('the host corpus: every web permutation expands (engine ShaderManager), is 
   assert.equal(sidecars.length, corpus.sources.length);
   const rc = spawnSync(exe, sidecars, { encoding: 'utf8' });
   assert.equal(rc.status, 0, rc.stdout.slice(-4000));
+  // OT3-921: no module negates clip y; OT3-252: exactly the omwfx vertex modules carry the flip flag
+  for (const o of r.ok) {
+    const w = readFileSync(join(out, `${o.hash}.${o.stage}.wgsl`), 'utf8');
+    const x = readFileSync(join(out, `${o.hash}.${o.stage}.wgsl.reflect`), 'utf8');
+    const flips = /^uniform 0 0 \d+ float 0 omw_wgFlipY$/m.test(x);
+    assert.equal(flips, o.stage === 'vert' && /^omwfx\//.test(o.template), `${o.template}: omw_wgFlipY ${flips}`);
+    if (!flips) assert.doesNotMatch(w, /gl_Position(\.y|\[1u?\])\s*=\s*-/, `${o.template} negates clip y`);
+  }
   const cost = b.downloadCost(out, r.ok);
   assert.ok(cost.wgslBrotli > 0 && cost.wgslBrotli < cost.wgsl / 3, JSON.stringify(cost));
 });

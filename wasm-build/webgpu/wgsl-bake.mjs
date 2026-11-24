@@ -43,7 +43,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { brotliCompressSync, constants as zlibConstants } from 'node:zlib';
-import { declaredVaryings, pairLocations, prepareForWgsl, reflectText } from './wgsl-prep.mjs';
+import { declaredVaryings, needsClipFlip, pairLocations, prepareForWgsl, reflectText } from './wgsl-prep.mjs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -212,7 +212,7 @@ export function translate(entry, tools, work, { pre = null, locations = null } =
     pre = p.pre;
   }
   let prepared;
-  try { prepared = prepareForWgsl(pre, entry.stage, locations); } catch (e) { return { step: 'wgsl prep', error: e.message }; }
+  try { prepared = prepareForWgsl(pre, entry.stage, locations, { clipFlip: needsClipFlip(entry) }); } catch (e) { return { step: 'wgsl prep', error: e.message }; }
   writeFileSync(base + '.glsl', prepared.glsl);
   const g = spawnSync(tools.glslang, ['-V', '--aml', '-S', entry.stage, '-o', base + '.spv', base + '.glsl'], { encoding: 'utf8' });
   if (g.status !== 0) return { step: 'glslang', error: firstLines(g) };

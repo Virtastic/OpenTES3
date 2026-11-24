@@ -22,6 +22,7 @@
 
 #include "scene_logic.hpp"
 #include "wg_device.hpp"
+#include "wg_post.hpp"
 #include "wg_shadows.hpp"
 
 #include <webgpu/webgpu.h>
@@ -167,6 +168,21 @@ namespace OmwWgpu
         std::array<std::uint32_t, 3> invocations{ 1, 1, 1 }; // threads; divided by the workgroup
     };
 
+    // WG10 (OT3-252): the post-processing targets the scene camera renders into when the engine
+    // has a PostProcessor (the GL path renders into its FBO_Primary the same way, post on or off).
+    struct PostSceneConfig
+    {
+        std::uint32_t width = 0, height = 0; // PostProcessor::renderWidth/Height (render scale applied)
+        std::uint32_t colourInternalFormat = 0; // Tex_Scene's GL internal format (RGBA8, or RGBA16F with HDR)
+        int requestedSamples = 0; // [Video] antialiasing; WebGPU uses 1 or 4 (wg_post planMsaa)
+        bool normals = false;     // a normals attachment for omw_SamplerNormals (see docs/WEBGPU.md WG10)
+        bool operator==(const PostSceneConfig& o) const
+        {
+            return width == o.width && height == o.height && colourInternalFormat == o.colourInternalFormat
+                && requestedSamples == o.requestedSamples && normals == o.normals;
+        }
+    };
+
     struct FrameStats
     {
         std::uint64_t draws = 0, skipped = 0, passes = 0;
@@ -191,6 +207,24 @@ namespace OmwWgpu
         // Ends the open render pass (if any), runs the dispatch in a compute pass, and reopens
         // the same target with load ops so the camera's drawing continues where it was.
         bool dispatch(const ComputeSource& compute);
+
+        // ---- WG10 post-processing (OT3-252) ----
+        // Opens the scene camera's pass on the post targets (created or resized for `cfg`): standard
+        // Z, rows in GL order (a texture pass), multisampled when cfg asks, colour resolved at the
+        // end of each segment. `camera` gives the clears; Scene::dispatch reopens it with loads.
+        void beginPostScenePass(const PassTarget& camera, const PostSceneConfig& cfg);
+        // True once the scene camera rendered into the post targets this frame.
+        bool postSceneRendered() const;
+        // Ends the open pass and resolves the multisampled depth into the sampled one (once a frame).
+        void resolvePostDepth();
+        // Ends the open pass and copies the scene colour to the canvas (encodeBlit): post off, every
+        // technique masked, or an omwfx module missing. False without post targets.
+        bool presentPostScene();
+        // A post target (or the neutral 1x1) as a bindable source / colour attachment; null for
+        // UnitSource::State and ::White (and Normals when there is no normals target).
+        const TextureSource* postTexture(omw::wg::post::UnitSource source);
+        // Both modules of a program exist (a miss is logged and recorded as for draws).
+        bool modulesAvailable(const ShaderSource& vertex, const ShaderSource& fragment);
 
         // The OSG object at `id` is going away: drop what is cached for it.
         void forgetObject(const void* id);

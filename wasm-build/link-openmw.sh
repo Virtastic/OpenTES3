@@ -238,10 +238,14 @@ if [ "${OMW_WEBGPU:-0}" = 1 ]; then
   done
   # WG6 (OT3-248): the OSG recording bridge needs the OSG and OpenMW headers and C++20 (the
   # engine's standard), so it is compiled with the main.cpp flags, apart from the loop above.
+  # WG10 (OT3-252) reads the PostProcessor/PingPongCanvas headers: components/fx pulls in
+  # settings/shadermanager.hpp (yaml-cpp, fetched by openmw/extern into the build tree) and
+  # settings.hpp (MyGUI_Colour.h).
   "$EMSDK_BIN/em++" $ARCH_FLAG -O2 -pthread -fwasm-exceptions -msimd128 --use-port=emdawnwebgpu -std=c++20 \
     -D_LIBCPP_ENABLE_CXX17_REMOVED_FEATURES -DBT_USE_DOUBLE_PRECISION \
     -include "$OMW_FORCE_INC/mygui_char_traits_fix.h" -include "$OMW_FORCE_INC/gl_compat.h" \
     -I"$ROOT/openmw" -I"$INC" -I"$ROOT/deps/src/bullet3/src" -I"$ROOT/deps/src/boost_1_85_0" \
+    -I"$INC/MYGUI" -I"$BUILD/extern/fetched/yaml-cpp/include" -I"$BUILD/_deps/yaml-cpp-src/include" \
     -c "$ROOT/wasm-build/webgpu/osg/osg_wgpu_bridge.cpp" -o "$BUILD/osg_wgpu_bridge.o"
   WEBGPU_OBJS+=("$BUILD/osg_wgpu_bridge.o")
   # WGSL modules (the WG5 bake output in wgsl/out + hand-written templates/), with their .reflect

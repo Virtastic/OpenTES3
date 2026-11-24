@@ -21,10 +21,17 @@
 //     (a SwapCallback, chained) closes and submits it. A change of osg::RenderInfo's current
 //     camera closes one render pass and opens the next (one pass per camera).
 //
-// Not handled yet (each logged once, by class, as "[gpu] not recorded: <class>"): the post
-// canvas (WG10), terrain composite maps (CompositeMapRenderer: the textures stay empty, distant
-// terrain draws untextured), and any other drawable that overrides drawImplementation with raw
-// GL. See docs/WEBGPU.md WG6 "remaining".
+// Not handled yet (each logged once, by class, as "[gpu] not recorded: <class>"): terrain
+// composite maps (CompositeMapRenderer: the textures stay empty, distant terrain draws
+// untextured), and any other drawable that overrides drawImplementation with raw GL. See
+// docs/WEBGPU.md WG6 "remaining".
+//
+// Post-processing (WG10, OT3-252): when the viewer's camera carries the PostProcessor (its user
+// data), its pass renders into the scene's post targets instead of the canvas (as GL renders into
+// FBO_Primary), and the PingPongCanvas drawable is recorded by recordPostCanvas: the omwfx passes
+// PingPongCanvas::drawImplementation would draw, as scene draws with the WG5-baked modules, into
+// the ping-pong / render-target textures and the canvas (wg_post planPingPong), or a plain copy of
+// the scene (post off, every technique masked, a module missing).
 //
 // MyGUI (WG11, OT3-253) is the one openmw/ hook: the engine is compiled with -DOMW_WEBGPU in the
 // opt-in bake (configure-openmw.sh), which adds MyGUIPlatform::WebGpu::draw() at the end of
@@ -38,6 +45,7 @@
 
 #include "../wg_device.hpp"
 #include "../wg_gui.hpp"
+#include "../wg_post.hpp"
 #include "../wg_shadows.hpp"
 #include "../wgpu_scene.hpp"
 
@@ -59,12 +67,18 @@
 #include <osg/TextureCubeMap>
 #include <osgParticle/ParticleSystem>
 #include <osgUtil/CullVisitor>
+#include <osg/View>
 
+#include <apps/openmw/mwrender/pingpongcanvas.hpp>
+#include <apps/openmw/mwrender/postprocessor.hpp>
 #include <apps/openmw/mwrender/ripples.hpp>
+#include <components/fx/technique.hpp>
+#include <components/settings/settings.hpp>
 #include <components/sceneutil/morphgeometry.hpp>
 #include <components/myguiplatform/myguiwebgpu.hpp>
 #include <components/sceneutil/riggeometry.hpp>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <set>
@@ -120,6 +134,23 @@ namespace
     template struct ExposeAuto<RipplesTexturesTag, &MWRender::RipplesSurface::mTextures>;
     template struct Expose<RigGeometryTag, &SceneUtil::RigGeometry::getGeometry>;
     template struct Expose<MorphGeometryTag, &SceneUtil::MorphGeometry::getGeometry>;
+    // WG10: PingPongCanvas's per-frame switches and the render targets PostProcessor marked dirty
+    // (drawImplementation, which WebGPU replaces, consumes them on GL).
+    struct CanvasPostprocessingTag
+    {
+        friend auto get(CanvasPostprocessingTag);
+    };
+    struct CanvasMaskTag
+    {
+        friend auto get(CanvasMaskTag);
+    };
+    struct CanvasDirtyAttachmentsTag
+    {
+        friend auto get(CanvasDirtyAttachmentsTag);
+    };
+    template struct ExposeAuto<CanvasPostprocessingTag, &MWRender::PingPongCanvas::mPostprocessing>;
+    template struct ExposeAuto<CanvasMaskTag, &MWRender::PingPongCanvas::mMask>;
+    template struct ExposeAuto<CanvasDirtyAttachmentsTag, &MWRender::PingPongCanvas::mDirtyAttachments>;
 
     // ---- object lifetime: drop GPU copies when OSG deletes the object ----------------------------
     class ForgetObserver : public osg::Observer
@@ -645,6 +676,9 @@ namespace
         bool recordGeometry(osg::State& state, const osg::Geometry& g, bool dynamic);
         bool recordParticles(osg::State& state, const osgParticle::ParticleSystem& ps);
         bool recordGuiBatch(osg::RenderInfo& info, const void* vertices, std::size_t count, std::size_t bytes);
+        bool beginPostScene(osg::Camera* cam, osg::State& state, const PassTarget& t);
+        void recordPostCanvas(osg::RenderInfo& info, const MWRender::PingPongCanvas& canvas);
+        void recordPostPass(osg::State& state, const Fx::DispatchNode::SubPass& pass, const omw::wg::post::PassIO& io);
     };
 
     Recorder gRecorder;
@@ -702,8 +736,11 @@ namespace
         if (cam != camera || !passOpen)
         {
             const PassTarget t = targetFor(cam, state);
-            scene.beginPass(t);
-            conv = passConvention(t);
+            if (!beginPostScene(cam, state, t)) // WG10: the scene camera renders into the post targets
+            {
+                scene.beginPass(t);
+                conv = passConvention(t);
+            }
             camera = cam;
             passOpen = true;
         }
@@ -1034,6 +1071,12 @@ namespace
                 recordRipples(*info.getState(), *ripples);
             return;
         }
+        // WG10: the post chain opens its own passes (the HUD camera's pass is not needed).
+        if (const auto* canvas = dynamic_cast<const MWRender::PingPongCanvas*>(drawable))
+        {
+            recordPostCanvas(info, *canvas);
+            return;
+        }
         if (!ensureFrameAndPass(info))
             return;
         osg::State& state = *info.getState();
@@ -1062,7 +1105,7 @@ namespace
         if (nameHas(drawable, "MyGUIPlatform") && MyGUIPlatform::WebGpu::draw(info, drawable))
             return;
         // Raw-GL drawables this path cannot reproduce yet (see the file comment).
-        if (nameHas(drawable, "PingPongCanvas") || nameHas(drawable, "CompositeMapRenderer"))
+        if (nameHas(drawable, "CompositeMapRenderer"))
         {
             logOnce(typeid(*drawable).name(), std::string("[gpu] not recorded: ") + typeid(*drawable).name());
             return;
@@ -1073,6 +1116,289 @@ namespace
             return;
         }
         logOnce(typeid(*drawable).name(), std::string("[gpu] not recorded: ") + typeid(*drawable).name());
+    }
+
+    // ---- WG10 post-processing (OT3-252) ---------------------------------------------------------
+    static_assert(MWRender::PostProcessor::Unit_LastShader == omw::wg::post::kUnitLastShader
+            && MWRender::PostProcessor::Unit_LastPass == omw::wg::post::kUnitLastPass
+            && MWRender::PostProcessor::Unit_Depth == omw::wg::post::kUnitDepth
+            && MWRender::PostProcessor::Unit_EyeAdaptation == omw::wg::post::kUnitEyeAdaptation
+            && MWRender::PostProcessor::Unit_Normals == omw::wg::post::kUnitNormals
+            && MWRender::PostProcessor::Unit_Distortion == omw::wg::post::kUnitDistortion,
+        "wg_post.hpp's sampler units are PostProcessor::TextureUnits");
+
+    // The viewer's camera carries the PostProcessor as user data (postprocessor.cpp ctor).
+    MWRender::PostProcessor* postProcessorOf(const osg::Camera* cam)
+    {
+        return cam ? dynamic_cast<MWRender::PostProcessor*>(const_cast<osg::Referenced*>(cam->getUserData())) : nullptr;
+    }
+
+    PostSceneConfig postSceneConfig(MWRender::PostProcessor& pp, unsigned frameNumber)
+    {
+        PostSceneConfig c;
+        c.width = static_cast<std::uint32_t>(std::max(1, pp.renderWidth()));
+        c.height = static_cast<std::uint32_t>(std::max(1, pp.renderHeight()));
+        const osg::ref_ptr<osg::Texture> scene = pp.getTexture(MWRender::PostProcessor::Tex_Scene, frameNumber % 2);
+        c.colourInternalFormat = scene ? static_cast<std::uint32_t>(scene->getInternalFormat()) : Gl::RGBA8;
+        // On WebGL2 this setting drives SSAA (renderingmanager.cpp); on WebGPU it is also real MSAA,
+        // under post-processing too (wg_post planMsaa: 0/1 -> 1 sample, anything else -> 4).
+        c.requestedSamples = Settings::Manager::getInt("antialiasing", "Video"); // = Settings::video().mAntialiasing
+        // No normals target: the engine never asks for one on the web (PostProcessor nulls
+        // glDisablei, so mNormalsSupported and mNormals stay false and the scene shaders are
+        // compiled, and baked by WG5, with disableNormals=1: nothing writes a second output).
+        c.normals = false;
+        return c;
+    }
+
+    bool Recorder::beginPostScene(osg::Camera* cam, osg::State& state, const PassTarget& t)
+    {
+        MWRender::PostProcessor* pp = t.surface ? postProcessorOf(cam) : nullptr;
+        if (!pp)
+            return false;
+        Scene::instance().beginPostScenePass(t, postSceneConfig(*pp, frame));
+        conv = PassConvention();
+        conv.reversedZ = false;
+        conv.flipY = true; // a texture pass: rows in GL order, as post reads them
+        logOnce("post:scene", "[gpu] post: the scene renders into the post targets");
+        (void)state;
+        return true;
+    }
+
+    // One omwfx pass's inputs: the state's (uniforms, technique textures) with the post targets on
+    // the PostProcessor units (wg_post sourceForUnit) and omw_wgFlipY for the target.
+    class PostInputs : public StateInputs
+    {
+    public:
+        PostInputs(osg::State& state, const PassConvention& conv, const omw::wg::post::PassIO& io)
+            : StateInputs(state, conv)
+            , mIo(io)
+            , mFlip(omw::wg::post::clipFlipFor(io.dst))
+        {
+        }
+
+        bool uniform(std::string_view name, UniformValue& out) const override
+        {
+            if (name == "omw_wgFlipY")
+            {
+                out.floats = &mFlip;
+                out.ints = nullptr;
+                out.count = 1;
+                return true;
+            }
+            return StateInputs::uniform(name, out);
+        }
+
+        const TextureSource* texture(std::uint32_t unit) const override
+        {
+            using omw::wg::post::UnitSource;
+            const UnitSource src = omw::wg::post::sourceForUnit(unit, mIo, false);
+            if (src == UnitSource::State)
+                return StateInputs::texture(unit);
+            if (src == UnitSource::White)
+                return nullptr;
+            return Scene::instance().postTexture(src);
+        }
+
+    private:
+        omw::wg::post::PassIO mIo;
+        float mFlip;
+    };
+
+    // The canvas's fullscreen triangle (pingpongcanvas.cpp), fed as osg_Vertex and as the omwfx
+    // passes' generic attribute 0 (_omw_Vertex: OSG's aliasing binds both to location 0 on GL).
+    const float kPostTriangle[6] = { -1.f, -1.f, -1.f, 3.f, 3.f, -1.f };
+    const char kPostCanvasId = 0;
+
+    const osg::Program* stateSetProgram(const osg::StateSet* ss)
+    {
+        return ss ? dynamic_cast<const osg::Program*>(ss->getAttribute(osg::StateAttribute::PROGRAM)) : nullptr;
+    }
+
+    void Recorder::recordPostPass(osg::State& state, const Fx::DispatchNode::SubPass& pass, const omw::wg::post::PassIO& io)
+    {
+        namespace post = omw::wg::post;
+        Scene& scene = Scene::instance();
+        state.pushStateSet(pass.mStateSet);
+        state.apply();
+        DrawSource d;
+        PassTarget t;
+        bool ok = programSources(state, d);
+        if (io.dst == post::Canvas)
+        {
+            t.id = &kPostCanvasId;
+            t.surface = true;
+            t.clearColor = true; // the fullscreen triangle covers it
+        }
+        else
+        {
+            t.surface = false;
+            const TextureSource* dst = nullptr;
+            if (io.dst == post::OwnRenderTarget)
+            {
+                const osg::Texture* rt = pass.mRenderTexture.get();
+                if (!rt && pass.mRenderTarget)
+                    rt = pass.mRenderTarget->getAttachment(osg::Camera::COLOR_BUFFER0).getTexture();
+                dst = textureSource(rt);
+            }
+            else
+                dst = scene.postTexture(post::sourceForTarget(io.dst));
+            if (dst)
+            {
+                t.id = dst->id;
+                t.color = { dst };
+                t.width = dst->width;
+                t.height = dst->height;
+            }
+            else
+                ok = false;
+        }
+        if (ok)
+        {
+            scene.beginPass(t);
+            VertexStream pos;
+            pos.slot = VertexSlot::Position;
+            pos.data = kPostTriangle;
+            pos.count = 3;
+            pos.glType = Gl::FLOAT;
+            pos.components = 2;
+            VertexStream attrib0 = pos;
+            attrib0.slot = VertexSlot::Attrib;
+            attrib0.index = 0;
+            d.streams = { pos, attrib0 };
+            d.geometryId = kPostTriangle;
+            d.geometryVersion = 1;
+            PrimitiveSource prim;
+            prim.id = kPostTriangle;
+            prim.glMode = Gl::TRIANGLES;
+            prim.count = 3;
+            d.primitives.push_back(prim);
+            d.gl = glStateOf(state);
+            PostInputs inputs(state, passConvention(t), io);
+            d.inputs = &inputs;
+            scene.draw(d);
+            scene.endPass();
+            // A mipmapped render target (omwfx `mipmaps = true`) gets glGenerateMipmap on GL; here it
+            // keeps one level (none of the four shipped techniques asks for mips).
+        }
+        state.popStateSet();
+        state.apply();
+    }
+
+    void Recorder::recordPostCanvas(osg::RenderInfo& info, const MWRender::PingPongCanvas& canvasConst)
+    {
+        namespace post = omw::wg::post;
+        if (!ensureFrame(info))
+            return;
+        Scene& scene = Scene::instance();
+        osg::State& state = *info.getState();
+        // The chain opens its own passes; the HUD camera's next drawable (if any) reopens its pass
+        // on the canvas with load ops.
+        scene.endPass();
+        camera = info.getCurrentCamera();
+        passOpen = false;
+
+        auto& canvas = const_cast<MWRender::PingPongCanvas&>(canvasConst); // its GL draw mutates the same members
+        osg::Camera* master = info.getView() ? info.getView()->getCamera() : nullptr;
+        MWRender::PostProcessor* pp = postProcessorOf(master);
+        if (!pp)
+        {
+            logOnce("post:nopp", "[gpu] post: a PingPongCanvas without the viewer's PostProcessor: not recorded");
+            return;
+        }
+        const PostSceneConfig cfg = postSceneConfig(*pp, frame);
+        if (!scene.postSceneRendered())
+        {
+            // The scene camera drew nothing this frame: its GL FBO would still be cleared.
+            scene.beginPostScenePass(targetFor(master, state), cfg);
+            scene.endPass();
+        }
+        scene.resolvePostDepth();
+
+        const Fx::DispatchArray& nodes = canvas.getPasses();
+        std::vector<unsigned> flags;
+        for (const Fx::DispatchNode& n : nodes)
+            flags.push_back(static_cast<unsigned>(n.mFlags));
+        const std::vector<std::size_t> filtered
+            = post::filterTechniques(flags, static_cast<unsigned>(canvas.*get(CanvasMaskTag{})));
+        if (post::copyOnly(canvas.*get(CanvasPostprocessingTag{}), filtered.size()))
+        {
+            scene.presentPostScene();
+            return;
+        }
+
+        // What drawImplementation does first: size (and clear) the render targets PostProcessor
+        // created or resized, relative to the scene size.
+        auto& dirty = canvas.*get(CanvasDirtyAttachmentsTag{});
+        for (const Fx::Types::RenderTarget& a : dirty)
+        {
+            const auto [w, h] = a.mSize.get(static_cast<int>(cfg.width), static_cast<int>(cfg.height));
+            a.mTarget->setTextureSize(w, h);
+            if (a.mMipMap)
+                a.mTarget->setNumMipmapLevels(osg::Image::computeNumberOfMipmapLevels(w, h));
+            a.mTarget->dirtyTextureObject();
+            if (const TextureSource* src = textureSource(a.mTarget.get()))
+            {
+                PassTarget t;
+                t.id = src->id;
+                t.surface = false;
+                t.color = { src };
+                t.width = src->width;
+                t.height = src->height;
+                t.clearColor = true;
+                for (int k = 0; k < 4; ++k)
+                    t.clearRGBA[k] = a.mClearColor[k];
+                scene.beginPass(t);
+                scene.endPass();
+            }
+        }
+        dirty.clear();
+
+        // Every pass's modules first: a miss shows the plain scene this frame rather than a chain
+        // with holes (logged once per module, recorded in __omwWgslMisses).
+        std::vector<std::vector<post::PassDesc>> techniques;
+        bool modules = true;
+        for (std::size_t index : filtered)
+        {
+            std::vector<post::PassDesc> passes;
+            for (const Fx::DispatchNode::SubPass& p : nodes[index].mPasses)
+            {
+                passes.push_back(post::PassDesc{ p.mRenderTarget.valid() });
+                const osg::Program* program = stateSetProgram(p.mStateSet.get());
+                const osg::Shader* vs = nullptr;
+                const osg::Shader* fs = nullptr;
+                for (unsigned i = 0; program && i < program->getNumShaders(); ++i)
+                {
+                    const osg::Shader* sh = program->getShader(i);
+                    if (sh && sh->getType() == osg::Shader::VERTEX)
+                        vs = sh;
+                    else if (sh && sh->getType() == osg::Shader::FRAGMENT)
+                        fs = sh;
+                }
+                if (!vs || !fs
+                    || !scene.modulesAvailable(shaderSource(shaderInfo(vs, state), vs), shaderSource(shaderInfo(fs, state), fs)))
+                    modules = false;
+            }
+            techniques.push_back(std::move(passes));
+        }
+        if (!modules)
+        {
+            logOnce("post:miss", "[gpu] post: an omwfx pass has no WGSL module: the scene is shown without post-processing");
+            scene.presentPostScene();
+            return;
+        }
+
+        const std::vector<post::PassIO> plan = post::planPingPong(techniques);
+        std::size_t k = 0;
+        for (std::size_t index : filtered)
+        {
+            const Fx::DispatchNode& node = nodes[index];
+            state.pushStateSet(node.mRootStateSet);
+            state.apply();
+            for (const Fx::DispatchNode::SubPass& p : node.mPasses)
+                recordPostPass(state, p, plan[k++]);
+            state.popStateSet();
+        }
+        logOnce("post:chain", "[gpu] post: omwfx chain recorded (" + std::to_string(filtered.size()) + " techniques)");
     }
 
     // ---- hooks into OSG --------------------------------------------------------------------------

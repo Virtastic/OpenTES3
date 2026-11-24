@@ -459,6 +459,17 @@ namespace OmwWgpu
         PassConvention passConv;
         PassTarget lastTarget; // to reopen a pass after a compute dispatch
         bool passClip = false;
+        std::uint8_t passSamples = 1; // pipelines' multisample count (the post scene pass may be 4)
+
+        // WG10 (OT3-252): post-processing targets (wg_post.cpp) and their bindable stand-ins.
+        static constexpr int kPostSlots = 7; // UnitSource::SceneColour .. ::Neutral
+        omw::wg::post::PostTargets post;
+        PostSceneConfig postCfg;
+        bool postScenePass = false;      // the open pass is the scene camera's, on the post targets
+        bool postSceneThisFrame = false;
+        bool postDepthResolved = false;
+        TextureSource postSrc[kPostSlots];
+        Tex postTex[kPostSlots]; // views onto post's textures (not owned), or the neutral (owned)
         std::map<const Module*, WGPUComputePipeline> computePipelines;
         std::uint64_t frameNumber = 0;
         std::uint64_t firstFrame = 0;
@@ -871,6 +882,11 @@ namespace OmwWgpu
         {
             if (!src)
                 return nullptr;
+            if (src >= postSrc && src < postSrc + kPostSlots) // WG10: a post target
+            {
+                const Tex& t = postTex[src - postSrc];
+                return t.view ? &t : nullptr;
+            }
             auto it = textures.find(src->id);
             if (it != textures.end() && it->second.version == src->version && it->second.width == src->width
                 && it->second.height == src->height)
@@ -1170,6 +1186,88 @@ namespace OmwWgpu
             WGPUSampler smp = omw::wg::shadows::createShadowSampler(toWgpu(compareFor(glCompare)));
             shadowSamplers[glCompare] = smp;
             return smp;
+        }
+
+        // ---- WG10 post targets (OT3-252) -----------------------------------------------------
+        static int postSlot(omw::wg::post::UnitSource s)
+        {
+            const int i = static_cast<int>(s) - static_cast<int>(omw::wg::post::UnitSource::SceneColour);
+            return i >= 0 && i < kPostSlots ? i : -1;
+        }
+
+        void wrapPostTexture(omw::wg::post::UnitSource s, WGPUTexture texture, TexFormat format, bool depth)
+        {
+            const int i = postSlot(s);
+            Tex& t = postTex[i];
+            if (t.view)
+                wgpuTextureViewRelease(t.view);
+            t = Tex();
+            TextureSource& src = postSrc[i];
+            const std::uint32_t version = src.version + 1;
+            src = TextureSource();
+            src.id = &src;
+            src.version = version;
+            src.renderTarget = true;
+            src.sampler.u = src.sampler.v = src.sampler.w = AddressMode::ClampToEdge;
+            src.sampler.mipmapped = false;
+            src.sampler.min = src.sampler.mag = depth ? FilterMode::Nearest : FilterMode::Linear;
+            src.wantsMips = false;
+            if (!texture)
+                return;
+            t.texture = texture;
+            t.view = wgpuTextureCreateView(texture, nullptr);
+            t.attachView = t.view;
+            t.format = format;
+            t.width = src.width = post.width;
+            t.height = src.height = post.height;
+        }
+
+        // (Re)creates the post targets when the size, sample plan, format or normals change; the
+        // plan is decided by wg_post planMsaa (WebGPU: MSAA under post allowed, 1 or 4 samples).
+        bool ensurePostTargets(const PostSceneConfig& cfg)
+        {
+            namespace post_ = omw::wg::post;
+            // The scene pass is a texture pass: standard Z whatever the canvas uses (passConvention).
+            const post_::MsaaPlan plan = post_::planMsaa(post_::Renderer::WebGPU, cfg.requestedSamples, true, cfg.normals,
+                /*reversedZ*/ false);
+            TexFormat f = renderTargetFormat(cfg.colourInternalFormat);
+            if (f != TexFormat::RGBA16Float && f != TexFormat::RGBA8Unorm)
+                f = TexFormat::RGBA8Unorm;
+            if (post.sceneColour && postCfg == cfg)
+                return true;
+            for (int i = 0; i < kPostSlots - 1; ++i) // the neutral texture stays
+                wrapPostTexture(static_cast<post_::UnitSource>(static_cast<int>(post_::UnitSource::SceneColour) + i),
+                    nullptr, TexFormat::Undefined, false);
+            dropBindGroups();
+            postCfg = cfg;
+            if (!post_::createPostTargets(post, static_cast<int>(cfg.width), static_cast<int>(cfg.height), plan, toWgpu(f)))
+                return false;
+            wrapPostTexture(post_::UnitSource::SceneColour, post.sceneColour, f, false);
+            wrapPostTexture(post_::UnitSource::Depth, post.depth, TexFormat::Depth32Float, true);
+            wrapPostTexture(post_::UnitSource::Normals, post.normals, TexFormat::RGBA8Unorm, false);
+            for (int k = 0; k < 3; ++k)
+                wrapPostTexture(static_cast<post_::UnitSource>(static_cast<int>(post_::UnitSource::PingPong0) + k),
+                    post.pingPong[k], f, false);
+            return true;
+        }
+
+        const TextureSource* neutralSource()
+        {
+            const int i = postSlot(omw::wg::post::UnitSource::Neutral);
+            if (!postTex[i].view)
+            {
+                postTex[i] = createTexture(TextureDim::D2, TexFormat::RGBA8Unorm, 1, 1, 1, 1,
+                    WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst, "omw-post-neutral");
+                const std::uint8_t black[4] = { 0, 0, 0, 255 };
+                writeLevel(postTex[i].texture, TexFormat::RGBA8Unorm, 0, 0, 1, 1, black, 4);
+                TextureSource& src = postSrc[i];
+                src.id = &src;
+                src.version = 1;
+                src.width = src.height = 1;
+                src.sampler.u = src.sampler.v = src.sampler.w = AddressMode::ClampToEdge;
+                src.sampler.mipmapped = false;
+            }
+            return &postSrc[i];
         }
 
         // ---- render targets -----------------------------------------------------------------
@@ -1619,6 +1717,7 @@ namespace OmwWgpu
         I.ensureRings();
         I.encoder = wgpuDeviceCreateCommandEncoder(omw::wg::device(), nullptr);
         I.cascades.beginFrame();
+        I.postSceneThisFrame = I.postDepthResolved = false;
         I.stats = FrameStats();
         I.createdAtFrameStart = I.pipelineStats.created;
         I.pipelineStats.beginFrame(frameNumber);
@@ -1690,6 +1789,8 @@ namespace OmwWgpu
 
         WGPURenderPassColorAttachment colors[4] = {};
         I.passColorCount = 0;
+        I.postScenePass = false; // WG10: beginPostScenePass sets it
+        I.passSamples = 1;
         I.passConv = passConvention(t);
         I.lastTarget = t;
         I.passClip = t.clipPlane;
@@ -1923,6 +2024,7 @@ namespace OmwWgpu
             key.colorFormats[i] = I.passColor[i];
         key.colorCount = I.passColorCount;
         key.depthFormat = I.passDepth;
+        key.sampleCount = I.passSamples;
 
         if (!I.bindResources(*prog, *draw.inputs, I.pass, nullptr))
             return skip();
@@ -1939,6 +2041,7 @@ namespace OmwWgpu
             if (key.topology == Topology::Unsupported || p.count == 0)
                 continue;
             key.state = derivePipelineState(draw.gl, key.topology, I.passDepth != TexFormat::Undefined, I.passConv);
+            key.state.alphaToCoverage = omw::wg::post::alphaToCoverageAllowed(key.state.alphaToCoverage, key.sampleCount);
             if (key.state.drawsNothing)
                 continue;
             const Impl::IndexBuf* ib = I.indicesFor(p);
@@ -1990,6 +2093,7 @@ namespace OmwWgpu
             I.pipelineStats.onCreate();
         }
         const bool resume = I.pass != nullptr;
+        const bool resumePost = resume && I.postScenePass;
         endPass();
         WGPUComputePassEncoder cp = wgpuCommandEncoderBeginComputePass(I.encoder, nullptr);
         wgpuComputePassEncoderSetPipeline(cp, pipe);
@@ -2005,9 +2109,103 @@ namespace OmwWgpu
         {
             PassTarget again = I.lastTarget;
             again.clearColor = again.clearDepth = false;
-            beginPass(again);
+            if (resumePost)
+                beginPostScenePass(again, I.postCfg); // WG10: the scene continues on the post targets
+            else
+                beginPass(again);
         }
         return bound;
+    }
+
+    // ---- WG10 post-processing (OT3-252) -----------------------------------------------------------
+    void Scene::beginPostScenePass(const PassTarget& camera, const PostSceneConfig& cfg)
+    {
+        Impl& I = *mImpl;
+        if (!I.frameOpen)
+            return;
+        endPass();
+        if (!I.ensurePostTargets(cfg))
+        {
+            I.logOnce("post:targets", "[gpu] post targets could not be created: the scene draws nothing this frame");
+            return;
+        }
+        const omw::wg::post::ScenePassOps ops
+            = omw::wg::post::scenePassOps(I.post.plan, camera.clearColor, camera.clearDepth);
+        WGPURenderPassColorAttachment colour[2] = {};
+        WGPURenderPassDepthStencilAttachment depth = {};
+        WGPUTextureView views[5] = {};
+        // Standard Z: GL's clear depth (1) as the camera sets it.
+        const std::size_t n
+            = omw::wg::post::sceneAttachments(I.post, ops, camera.clearRGBA, camera.clearDepthValue, colour, depth, views);
+        WGPURenderPassDescriptor d = {};
+        d.label = sv("omw-post-scene");
+        d.colorAttachmentCount = n;
+        d.colorAttachments = colour;
+        d.depthStencilAttachment = &depth;
+        I.pass = wgpuCommandEncoderBeginRenderPass(I.encoder, &d);
+        omw::wg::post::releaseViews(views); // the pass holds its own references
+        ++I.stats.passes;
+
+        I.passColorCount = static_cast<std::uint8_t>(n);
+        I.passColor[0] = fromWgpu(I.post.colourFormat);
+        if (n > 1)
+            I.passColor[1] = TexFormat::RGBA8Unorm;
+        I.passDepth = TexFormat::Depth32Float;
+        I.passSamples = static_cast<std::uint8_t>(ops.multisampled ? I.post.plan.sceneSamples : 1);
+        I.passConv = PassConvention();
+        I.passConv.reversedZ = false;
+        I.passConv.flipY = true; // rows in GL order: post samples them as GL does
+        I.passClip = false;
+        I.lastTarget = camera;
+        I.postScenePass = true;
+        I.postSceneThisFrame = true;
+        I.postDepthResolved = false;
+    }
+
+    bool Scene::postSceneRendered() const
+    {
+        return mImpl->postSceneThisFrame;
+    }
+
+    void Scene::resolvePostDepth()
+    {
+        Impl& I = *mImpl;
+        endPass();
+        I.postScenePass = false;
+        if (!I.frameOpen || !I.postSceneThisFrame || I.postDepthResolved)
+            return;
+        omw::wg::post::encodeDepthResolve(I.encoder, I.post); // no-op without MSAA
+        I.postDepthResolved = true;
+    }
+
+    bool Scene::presentPostScene()
+    {
+        Impl& I = *mImpl;
+        endPass();
+        I.postScenePass = false;
+        if (!I.frameOpen || !I.post.sceneColour || !I.surfaceView)
+            return false;
+        const bool ok = omw::wg::post::encodeBlit(I.encoder, I.post.sceneColour, I.surfaceView, omw::wg::surfaceFormat());
+        if (ok)
+            ++I.stats.passes;
+        return ok;
+    }
+
+    const TextureSource* Scene::postTexture(omw::wg::post::UnitSource source)
+    {
+        Impl& I = *mImpl;
+        if (source == omw::wg::post::UnitSource::Neutral)
+            return I.neutralSource();
+        const int i = Impl::postSlot(source);
+        if (i < 0 || !I.postTex[i].view)
+            return nullptr;
+        return &I.postSrc[i];
+    }
+
+    bool Scene::modulesAvailable(const ShaderSource& vertex, const ShaderSource& fragment)
+    {
+        Impl& I = *mImpl;
+        return I.moduleFor(vertex, false) && I.moduleFor(fragment, false);
     }
 
     void Scene::forgetObject(const void* id)
