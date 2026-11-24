@@ -22,8 +22,11 @@
 //
 // Emscripten renames its GL entry points to emscripten_glX and aliases glX to them unless native
 // code defines glX (libwebgl.js recordGLProcAddressGet: "allow name collisions with user-implemented
-// things"), so defining glReadPixels here takes every caller, OSG's static GL table included
-// (GLStaticLibrary ADD_FUNCTION), and emscripten_glReadPixels is still the real one.
+// things"), so defining glReadPixels here takes every DIRECT caller (osg::Image::readPixels calls
+// glReadPixels by name), and emscripten_glReadPixels is still the real one. It would NOT take a
+// call through osg::getGLExtensionFuncPtr: this build has no OSG_GL_LIBRARY_STATIC, so that
+// resolves through eglGetProcAddress to emscripten_glX itself (OT3-920 found this; wg_glquiet.cpp
+// wraps the WebGL2 context object instead for that reason).
 //
 // Without a running WebGPU device (the page chose WebGL2, or the device is still coming up or lost)
 // this forwards the call unchanged: the WebGL2 path of this engine reads exactly what it did.

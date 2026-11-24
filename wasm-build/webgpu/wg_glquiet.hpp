@@ -1,0 +1,427 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+//
+// OT3-920: the hidden WebGL2 context of the dual engine stops allocating and drawing once WebGPU
+// owns the scene. This header is the decision part: pure C++17, no GL or webgpu.h headers, so it
+// compiles on the host (wasm-build/webgpu/test/wg_glquiet_test.cpp, run by
+// server/test/webgpu-logic.test.ts). wg_glquiet.cpp applies it to the GL context.
+//
+// Why it is needed. In an OMW_WEBGPU=1 engine running WebGPU, OSG still runs its whole GL
+// pipeline on the hidden canvas (docs/WEBGPU.md WG4): the WG6 bridge only replaces each recorded
+// drawable's draw call. Everything around it still reaches GL: RenderStage::runCameraSetUp
+// allocates every RTT attachment (shadow cascades, water reflection/refraction, local map, the
+// scene and post targets), Texture::apply uploads every game texture (the WebGPU copy is made
+// from the same osg::Image), the incremental compile uploads every VBO/IBO, and the drawables
+// the bridge does not record (composite maps, the post canvas) draw for real. None of it is ever
+// seen: the player looks at the WebGPU surface. At the high tier the shadow cascade alone is
+// 256 MiB per shadowed view on each side.
+//
+// What changes, only while WebGPU runs (planCall; every call is forwarded unchanged otherwise):
+//   - storage-allocating texture calls are SHRUNK, never skipped, so every texture keeps a valid
+//     GL object of the same internal format and target, FBOs stay complete and OSG's
+//     RenderStage never takes its FRAME_BUFFER fallback (which would rewrite the osg::Camera the
+//     bridge reads). texImage2D/3D and copyTexImage2D at level 0 become 1x1 (a 2D array keeps
+//     its layer count, so glFramebufferTextureLayer stays valid); texStorage2D/3D keep their
+//     level count and shrink only as far as that count allows (an FBO may attach level L-1:
+//     luminancecalculator.cpp). TEXTURE_3D is left alone (rare, small, its levels depend on
+//     depth too);
+//   - content uploads are SKIPPED: texSubImage*, compressed uploads (a texture with no storage is
+//     never attached to an FBO, and nothing draws from it), mip levels > 0 of a mutable texture,
+//     copyTexSubImage*, generateMipmap;
+//   - renderbuffers become 1x1 (same format and samples);
+//   - ARRAY_BUFFER / ELEMENT_ARRAY_BUFFER data becomes an empty store and their sub-uploads are
+//     skipped (nothing draws from them; other targets: UBOs, pixel pack/unpack, are forwarded);
+//   - draws, clears and blits are skipped.
+// The default framebuffer of the hidden canvas is NOT shrunk: SDL and OSG take the window size
+// and the viewport from that canvas, so it keeps the page's size (see docs/WEBGPU.md OT3-920).
+
+#pragma once
+
+#include <cstdint>
+
+namespace omw::wg::glquiet
+{
+    // ---- GL enums (GLES 3.0 / WebGL2 values; no GL header on the host) ------------------------
+    enum : int
+    {
+        kTexture2D = 0x0DE1,
+        kTexture3D = 0x806F,
+        kTexture2DArray = 0x8C1A,
+        kTextureCubeMap = 0x8513,
+        kArrayBuffer = 0x8892,
+        kElementArrayBuffer = 0x8893,
+        kUniformBuffer = 0x8A11,
+        kPixelPackBuffer = 0x88EB,
+        kPixelUnpackBuffer = 0x88EC,
+    };
+
+    // The intercepted WebGL2 entry points (wg_glquiet.cpp passes these to planCall; the numbers
+    // are shared with its JS, keep them in step).
+    enum class Call : int
+    {
+        TexImage2D = 1, // level-indexed, mutable
+        TexImage3D = 2,
+        TexStorage2D = 3, // `level` carries the level count
+        TexStorage3D = 4,
+        CompressedTexImage = 5, // 2D or 3D, `bytes` = imageSize
+        TexSubImage = 6, // texSubImage2D/3D
+        CompressedTexSubImage = 7,
+        CopyTexImage2D = 8,
+        CopyTexSubImage = 9,
+        GenerateMipmap = 10,
+        RenderbufferStorage = 11, // `level` carries the sample count (0 = single)
+        BufferData = 12, // `bytes` = size
+        BufferSubData = 13,
+        Draw = 14,
+        Clear = 15,
+        Blit = 16,
+    };
+
+    enum class Action : int
+    {
+        Forward = 0, // the call as it was
+        Skip = 1,
+        Shrink = 2, // width/height >> shift (at least 1); buffers: an empty store
+    };
+
+    // planCall's answer, and the code wg_glquiet.cpp's JS reads: action | shift << 4.
+    struct Plan
+    {
+        Action action = Action::Forward;
+        int shift = 0;
+        double askedBytes = 0; // what the call would have allocated or uploaded
+        double keptBytes = 0; // what it allocates now
+        int code() const { return static_cast<int>(action) | (shift << 4); }
+    };
+
+    inline int floorLog2(std::uint32_t v)
+    {
+        int r = -1;
+        while (v != 0)
+        {
+            v >>= 1;
+            ++r;
+        }
+        return r;
+    }
+
+    inline int shrunk(int size, int shift)
+    {
+        if (size <= 0)
+            return size;
+        const int s = shift >= 31 ? 0 : (size >> shift);
+        return s < 1 ? 1 : s;
+    }
+
+    // Bytes per texel of a sized internal format, or of an unsized one from format + type.
+    // An estimate for the log: RGB formats count as their padded 4-channel storage, which is what
+    // ANGLE allocates on every backend. Unknown formats count 4.
+    inline int bytesPerTexel(int internalFormat, int format, int type)
+    {
+        switch (internalFormat)
+        {
+            case 0x8229: // R8
+            case 0x8231: // R8I
+            case 0x8232: // R8UI
+            case 0x8F94: // R8_SNORM
+            case 0x8D48: // STENCIL_INDEX8
+                return 1;
+            case 0x822B: // RG8
+            case 0x822D: // R16F
+            case 0x8D62: // RGB565
+            case 0x8056: // RGBA4
+            case 0x8057: // RGB5_A1
+            case 0x81A5: // DEPTH_COMPONENT16
+            case 0x8233: // R16I
+            case 0x8234: // R16UI
+            case 0x8F95: // RG8_SNORM
+                return 2;
+            case 0x8051: // RGB8 (padded)
+            case 0x8C41: // SRGB8 (padded)
+            case 0x8058: // RGBA8
+            case 0x8C43: // SRGB8_ALPHA8
+            case 0x8059: // RGB10_A2
+            case 0x822F: // RG16F
+            case 0x822E: // R32F
+            case 0x8C3A: // R11F_G11F_B10F
+            case 0x8C3D: // RGB9_E5
+            case 0x81A6: // DEPTH_COMPONENT24 (padded)
+            case 0x8CAC: // DEPTH_COMPONENT32F
+            case 0x88F0: // DEPTH24_STENCIL8
+            case 0x8235: // R32I
+            case 0x8236: // R32UI
+            case 0x8D7C: // RGBA8UI
+            case 0x8D8E: // RGBA8I
+                return 4;
+            case 0x881B: // RGB16F (padded)
+            case 0x881A: // RGBA16F
+            case 0x8230: // RG32F
+            case 0x8CAD: // DEPTH32F_STENCIL8
+            case 0x8D76: // RGBA16UI
+            case 0x8D88: // RGBA16I
+                return 8;
+            case 0x8815: // RGB32F (padded)
+            case 0x8814: // RGBA32F
+            case 0x8D70: // RGBA32UI
+            case 0x8D82: // RGBA32I
+                return 16;
+            default:
+                break;
+        }
+        // Unsized (GLES2-style): channels x bytes per channel.
+        switch (type)
+        {
+            case 0x8363: // UNSIGNED_SHORT_5_6_5
+            case 0x8033: // UNSIGNED_SHORT_4_4_4_4
+            case 0x8034: // UNSIGNED_SHORT_5_5_5_1
+                return 2;
+            case 0x84FA: // UNSIGNED_INT_24_8
+            case 0x8368: // UNSIGNED_INT_2_10_10_10_REV
+            case 0x8C3B: // UNSIGNED_INT_10F_11F_11F_REV
+            case 0x8C3E: // UNSIGNED_INT_5_9_9_9_REV
+                return 4;
+            case 0x8DAD: // FLOAT_32_UNSIGNED_INT_24_8_REV
+                return 8;
+            default:
+                break;
+        }
+        int channels = 4;
+        switch (format)
+        {
+            case 0x1906: // ALPHA
+            case 0x1909: // LUMINANCE
+            case 0x1903: // RED
+            case 0x1902: // DEPTH_COMPONENT
+            case 0x8D94: // RED_INTEGER
+                channels = 1;
+                break;
+            case 0x190A: // LUMINANCE_ALPHA
+            case 0x8227: // RG
+            case 0x8228: // RG_INTEGER
+                channels = 2;
+                break;
+            case 0x1907: // RGB (padded)
+            case 0x1908: // RGBA
+            default:
+                channels = 4;
+                break;
+        }
+        int perChannel = 1;
+        switch (type)
+        {
+            case 0x1402: // SHORT
+            case 0x1403: // UNSIGNED_SHORT
+            case 0x140B: // HALF_FLOAT
+            case 0x8D61: // HALF_FLOAT_OES
+                perChannel = 2;
+                break;
+            case 0x1404: // INT
+            case 0x1405: // UNSIGNED_INT
+            case 0x1406: // FLOAT
+                perChannel = 4;
+                break;
+            default:
+                perChannel = 1;
+                break;
+        }
+        return channels * perChannel;
+    }
+
+    // Bytes of `levels` mip levels from base w x h (x depth layers, not mipped: a 2D array).
+    inline double chainBytes(int w, int h, int depth, int levels, int texel)
+    {
+        double total = 0;
+        for (int i = 0; i < levels; ++i)
+            total += double(shrunk(w, i)) * double(shrunk(h, i)) * double(depth < 1 ? 1 : depth) * texel;
+        return total;
+    }
+
+    // How far a texStorage of `levels` levels can shrink and still hold them all: the base keeps
+    // at least 2^(levels-1) texels along its longer side.
+    inline int storageShift(int w, int h, int levels)
+    {
+        const int longest = w > h ? w : h;
+        if (longest <= 0)
+            return 0;
+        const int full = floorLog2(static_cast<std::uint32_t>(longest)) + 1;
+        const int shift = full - (levels < 1 ? 1 : levels);
+        return shift < 0 ? 0 : shift;
+    }
+
+    // The decision for one GL call while WebGPU owns the scene. `level` is the mip level for the
+    // level-indexed calls, the level count for TexStorage*, the sample count for renderbuffers.
+    // `bytes` is the byte size the call names itself (compressed imageSize, buffer size).
+    inline Plan planCall(Call call, int target, int level, int internalFormat, int format, int type, int w, int h,
+        int depth, double bytes)
+    {
+        Plan p;
+        const bool is3d = target == kTexture3D;
+        const int layers = (call == Call::TexImage3D || call == Call::TexStorage3D) ? depth : 1;
+        switch (call)
+        {
+            case Call::TexImage2D:
+            case Call::TexImage3D:
+            {
+                const int texel = bytesPerTexel(internalFormat, format, type);
+                p.askedBytes = chainBytes(w, h, layers, 1, texel);
+                if (is3d)
+                {
+                    p.keptBytes = p.askedBytes;
+                    return p; // Forward
+                }
+                if (level > 0)
+                {
+                    p.action = Action::Skip; // the mip chain of a 1x1 base is the base
+                    return p;
+                }
+                p.action = Action::Shrink;
+                p.shift = 31; // 1x1
+                p.keptBytes = chainBytes(1, 1, layers, 1, texel);
+                return p;
+            }
+            case Call::TexStorage2D:
+            case Call::TexStorage3D:
+            {
+                const int texel = bytesPerTexel(internalFormat, format, type);
+                const int levels = level < 1 ? 1 : level;
+                p.askedBytes = chainBytes(w, h, layers, levels, texel);
+                if (is3d)
+                {
+                    p.keptBytes = p.askedBytes;
+                    return p;
+                }
+                p.shift = storageShift(w, h, levels);
+                p.action = p.shift > 0 ? Action::Shrink : Action::Forward;
+                p.keptBytes = chainBytes(shrunk(w, p.shift), shrunk(h, p.shift), layers, levels, texel);
+                return p;
+            }
+            case Call::CopyTexImage2D:
+            {
+                const int texel = bytesPerTexel(internalFormat, format, type);
+                p.askedBytes = chainBytes(w, h, 1, 1, texel);
+                if (level > 0)
+                {
+                    p.action = Action::Skip;
+                    return p;
+                }
+                p.action = Action::Shrink;
+                p.shift = 31;
+                p.keptBytes = texel;
+                return p;
+            }
+            case Call::CompressedTexImage:
+            case Call::CompressedTexSubImage:
+                p.action = Action::Skip;
+                p.askedBytes = bytes;
+                return p;
+            case Call::TexSubImage:
+                p.action = Action::Skip;
+                p.askedBytes = chainBytes(w, h, depth, 1, bytesPerTexel(internalFormat, format, type));
+                return p;
+            case Call::CopyTexSubImage:
+            case Call::GenerateMipmap:
+            case Call::Draw:
+            case Call::Clear:
+            case Call::Blit:
+                p.action = Action::Skip;
+                return p;
+            case Call::RenderbufferStorage:
+            {
+                const int texel = bytesPerTexel(internalFormat, format, type);
+                const int samples = level < 1 ? 1 : level;
+                p.askedBytes = double(w > 0 ? w : 0) * double(h > 0 ? h : 0) * texel * samples;
+                p.action = Action::Shrink;
+                p.shift = 31;
+                p.keptBytes = double(texel) * samples;
+                return p;
+            }
+            case Call::BufferData:
+                p.askedBytes = bytes;
+                if (target == kArrayBuffer || target == kElementArrayBuffer)
+                {
+                    p.action = Action::Shrink; // an empty store
+                    return p;
+                }
+                p.keptBytes = bytes;
+                return p;
+            case Call::BufferSubData:
+                if (target == kArrayBuffer || target == kElementArrayBuffer)
+                {
+                    p.action = Action::Skip;
+                    p.askedBytes = bytes;
+                }
+                return p;
+        }
+        return p;
+    }
+
+    // Running totals for the log line and the harness probe.
+    struct Stats
+    {
+        double texAsked = 0, texKept = 0;
+        double rbAsked = 0, rbKept = 0;
+        double bufAsked = 0, bufKept = 0;
+        double uploadsSkippedBytes = 0;
+        std::uint64_t uploadsSkipped = 0, draws = 0, clears = 0, blits = 0;
+
+        double asked() const { return texAsked + rbAsked + bufAsked; }
+        double kept() const { return texKept + rbKept + bufKept; }
+
+        void add(Call call, const Plan& p)
+        {
+            switch (call)
+            {
+                case Call::TexImage2D:
+                case Call::TexImage3D:
+                case Call::TexStorage2D:
+                case Call::TexStorage3D:
+                case Call::CopyTexImage2D:
+                    if (p.action == Action::Skip)
+                    {
+                        ++uploadsSkipped; // a mip level > 0 of a mutable texture
+                        uploadsSkippedBytes += p.askedBytes;
+                    }
+                    else
+                    {
+                        texAsked += p.askedBytes;
+                        texKept += p.keptBytes;
+                    }
+                    break;
+                case Call::CompressedTexImage:
+                    texAsked += p.askedBytes; // storage that never gets allocated
+                    break;
+                case Call::TexSubImage:
+                case Call::CompressedTexSubImage:
+                case Call::CopyTexSubImage:
+                case Call::GenerateMipmap:
+                    ++uploadsSkipped;
+                    uploadsSkippedBytes += p.askedBytes;
+                    break;
+                case Call::RenderbufferStorage:
+                    rbAsked += p.askedBytes;
+                    rbKept += p.keptBytes;
+                    break;
+                case Call::BufferData:
+                    bufAsked += p.askedBytes;
+                    bufKept += p.keptBytes;
+                    break;
+                case Call::BufferSubData:
+                    if (p.action == Action::Skip)
+                    {
+                        ++uploadsSkipped;
+                        uploadsSkippedBytes += p.askedBytes;
+                    }
+                    break;
+                case Call::Draw:
+                    ++draws;
+                    break;
+                case Call::Clear:
+                    ++clears;
+                    break;
+                case Call::Blit:
+                    ++blits;
+                    break;
+            }
+        }
+    };
+}

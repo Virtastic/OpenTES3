@@ -1,0 +1,207 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// OT3-920: what the hidden WebGL2 context still allocates while WebGPU owns the scene. Storage
+// shrinks without breaking FBO completeness (format, target, layer count and the level count of
+// immutable storage are kept), content uploads/draws/clears are skipped, and the byte estimates
+// behind the docs/WEBGPU.md table (shadow cascades per tier, water RTTs, the scene targets).
+
+#include "../wg_glquiet.hpp"
+#include "check.hpp"
+
+#include <initializer_list>
+
+using namespace omw::wg::glquiet;
+
+namespace
+{
+    const int kDepth24 = 0x81A6, kDepth32f = 0x8CAC, kDepth24Stencil8 = 0x88F0, kRgba8 = 0x8058, kRgba16f = 0x881A,
+              kR16f = 0x822D, kRgba = 0x1908, kRgb = 0x1907, kUnsignedByte = 0x1401, kFloat = 0x1406,
+              kHalfFloat = 0x140B, kDepthComponent = 0x1902, kUnsignedInt = 0x1405, kBc3 = 0x83F3;
+    const double MiB = 1024.0 * 1024.0;
+
+    int widthAfter(const Plan& p, int w)
+    {
+        return p.action == Action::Shrink ? shrunk(w, p.shift) : w;
+    }
+}
+
+static void texelSizes()
+{
+    CHECK(bytesPerTexel(kDepth24, kDepthComponent, kUnsignedInt) == 4); // padded on every ANGLE backend
+    CHECK(bytesPerTexel(kDepth32f, kDepthComponent, kFloat) == 4);
+    CHECK(bytesPerTexel(kDepth24Stencil8, 0, 0) == 4);
+    CHECK(bytesPerTexel(kRgba8, kRgba, kUnsignedByte) == 4);
+    CHECK(bytesPerTexel(kRgba16f, kRgba, kHalfFloat) == 8);
+    CHECK(bytesPerTexel(kR16f, 0x1903, kHalfFloat) == 2);
+    // Unsized, GLES2 style: from format and type.
+    CHECK(bytesPerTexel(kRgba, kRgba, kUnsignedByte) == 4);
+    CHECK(bytesPerTexel(kRgb, kRgb, kUnsignedByte) == 4); // padded
+    CHECK(bytesPerTexel(kRgba, kRgba, kFloat) == 16);
+    CHECK(bytesPerTexel(kDepthComponent, kDepthComponent, kUnsignedInt) == 4);
+    CHECK(bytesPerTexel(0x1909, 0x1909, kUnsignedByte) == 1); // LUMINANCE
+    CHECK(bytesPerTexel(kRgb, kRgb, 0x8363) == 2); // 565
+    CHECK(floorLog2(1) == 0 && floorLog2(2) == 1 && floorLog2(8192) == 13 && floorLog2(1023) == 9);
+    CHECK(shrunk(2048, 31) == 1 && shrunk(2048, 3) == 256 && shrunk(3, 5) == 1 && shrunk(0, 31) == 0);
+}
+
+// The OT3-920 finding: a shadow cascade (Texture2D, GL_DEPTH_COMPONENT24, set up by OSG's
+// RenderStage through texImage2D(level 0, null) or texStorage2D(1 level)) costs 16/64/256 MiB per
+// shadowed view on the GL side at the low/mid/high tier. Quiet: 4 bytes.
+static void shadowCascade()
+{
+    const int res[3] = { 2048, 4096, 8192 };
+    const double asked[3] = { 16, 64, 256 };
+    for (int i = 0; i < 3; ++i)
+    {
+        Plan a = planCall(Call::TexImage2D, kTexture2D, 0, kDepth24, kDepthComponent, kUnsignedInt, res[i], res[i], 1, 0);
+        CHECK(a.action == Action::Shrink);
+        CHECK(widthAfter(a, res[i]) == 1);
+        CHECK_NEAR(a.askedBytes / MiB, asked[i], 0.0);
+        CHECK_NEAR(a.keptBytes, 4.0, 0.0);
+
+        Plan s = planCall(Call::TexStorage2D, kTexture2D, 1, kDepth24, 0, 0, res[i], res[i], 1, 0);
+        CHECK(s.action == Action::Shrink);
+        CHECK(widthAfter(s, res[i]) == 1);
+        CHECK_NEAR(s.askedBytes / MiB, asked[i], 0.0);
+        CHECK_NEAR(s.keptBytes, 4.0, 0.0);
+    }
+    // The code the JS reads: action in the low nibble, shift above.
+    Plan a = planCall(Call::TexImage2D, kTexture2D, 0, kDepth24, kDepthComponent, kUnsignedInt, 8192, 8192, 1, 0);
+    CHECK((a.code() & 15) == 2);
+    CHECK((a.code() >> 4) == 31);
+}
+
+// FBO completeness: what an attachment needs is kept.
+static void completenessKept()
+{
+    // Immutable storage keeps its level count and shrinks only as far as that allows: an FBO may
+    // attach the last level (luminancecalculator.cpp attaches mipmapLevels - 1).
+    Plan full = planCall(Call::TexStorage2D, kTexture2D, 12, kR16f, 0, 0, 2048, 2048, 1, 0);
+    CHECK(full.action == Action::Forward); // a full chain cannot shrink
+    CHECK_NEAR(full.keptBytes, full.askedBytes, 0.0);
+    Plan part = planCall(Call::TexStorage2D, kTexture2D, 3, kRgba16f, 0, 0, 1920, 1080, 1, 0);
+    CHECK(part.action == Action::Shrink);
+    // 1920 -> floorLog2 = 10, 11 levels possible, 3 kept -> shift 8: 7x4, which still holds 3 levels.
+    CHECK(part.shift == 8);
+    CHECK(widthAfter(part, 1920) == 7 && widthAfter(part, 1080) == 4);
+    CHECK(floorLog2(static_cast<std::uint32_t>(widthAfter(part, 1920))) + 1 >= 3);
+    for (int levels = 1; levels <= 14; ++levels)
+        for (int w : { 1, 3, 512, 1000, 1920, 4096, 8192 })
+            for (int h : { 1, 7, 512, 1080, 8192 })
+            {
+                const int longest = w > h ? w : h;
+                if (levels > floorLog2(static_cast<std::uint32_t>(longest)) + 1)
+                    continue; // GL would reject the original call
+                Plan p = planCall(Call::TexStorage2D, kTexture2D, levels, kRgba8, 0, 0, w, h, 1, 0);
+                const int nw = widthAfter(p, w), nh = p.action == Action::Shrink ? shrunk(h, p.shift) : h;
+                const int nl = nw > nh ? nw : nh;
+                CHECK(floorLog2(static_cast<std::uint32_t>(nl)) + 1 >= levels); // every level still exists
+                CHECK(p.keptBytes <= p.askedBytes);
+            }
+    // A 2D array keeps its layers (glFramebufferTextureLayer stays valid); TEXTURE_3D is left alone.
+    Plan arr = planCall(Call::TexImage3D, kTexture2DArray, 0, kDepth32f, kDepthComponent, kFloat, 4096, 4096, 3, 0);
+    CHECK(arr.action == Action::Shrink && arr.shift == 31);
+    CHECK_NEAR(arr.askedBytes / MiB, 192.0, 0.0);
+    CHECK_NEAR(arr.keptBytes, 12.0, 0.0);
+    Plan arrS = planCall(Call::TexStorage3D, kTexture2DArray, 1, kRgba8, 0, 0, 1024, 1024, 2, 0);
+    CHECK(arrS.action == Action::Shrink && widthAfter(arrS, 1024) == 1);
+    CHECK_NEAR(arrS.keptBytes, 8.0, 0.0);
+    Plan vol = planCall(Call::TexImage3D, kTexture3D, 0, kRgba8, kRgba, kUnsignedByte, 64, 64, 64, 0);
+    CHECK(vol.action == Action::Forward);
+    Plan volS = planCall(Call::TexStorage3D, kTexture3D, 1, kRgba8, 0, 0, 64, 64, 64, 0);
+    CHECK(volS.action == Action::Forward);
+    // Cube faces stay square (both sides shrink the same).
+    Plan face = planCall(Call::TexImage2D, 0x8515, 0, kRgba8, kRgba, kUnsignedByte, 512, 512, 1, 0);
+    CHECK(face.action == Action::Shrink && widthAfter(face, 512) == 1);
+    // Renderbuffers keep format and samples, 1x1.
+    Plan rb = planCall(Call::RenderbufferStorage, 0x8D41, 4, kDepth24Stencil8, 0, 0, 1920, 1080, 1, 0);
+    CHECK(rb.action == Action::Shrink && rb.shift == 31);
+    CHECK_NEAR(rb.askedBytes, 1920.0 * 1080 * 4 * 4, 0.0);
+    CHECK_NEAR(rb.keptBytes, 16.0, 0.0);
+    // copyTexImage2D allocates like texImage2D.
+    Plan cp = planCall(Call::CopyTexImage2D, kTexture2D, 0, kRgba, 0, 0, 1024, 1024, 1, 0);
+    CHECK(cp.action == Action::Shrink && cp.shift == 31);
+}
+
+static void uploadsSkipped()
+{
+    // Mip levels > 0 of a mutable texture: the chain of a 1x1 base is the base.
+    CHECK(planCall(Call::TexImage2D, kTexture2D, 1, kRgba, kRgba, kUnsignedByte, 512, 512, 1, 0).action == Action::Skip);
+    CHECK(planCall(Call::CopyTexImage2D, kTexture2D, 2, kRgba, 0, 0, 256, 256, 1, 0).action == Action::Skip);
+    // Compressed game textures (Morrowind's DXT): never stored in GL.
+    Plan bc = planCall(Call::CompressedTexImage, kTexture2D, 0, kBc3, 0, 0, 512, 512, 1, 262144);
+    CHECK(bc.action == Action::Skip);
+    CHECK_NEAR(bc.askedBytes, 262144.0, 0.0);
+    CHECK(planCall(Call::CompressedTexSubImage, kTexture2D, 0, 0, 0, 0, 64, 64, 1, 4096).action == Action::Skip);
+    CHECK(planCall(Call::TexSubImage, kTexture2D, 0, 0, kRgba, kUnsignedByte, 64, 64, 1, 0).action == Action::Skip);
+    CHECK(planCall(Call::CopyTexSubImage, kTexture2D, 0, 0, 0, 0, 0, 0, 0, 0).action == Action::Skip);
+    CHECK(planCall(Call::GenerateMipmap, kTexture2D, 0, 0, 0, 0, 0, 0, 0, 0).action == Action::Skip);
+    // Vertex and index data: an empty store, sub-uploads skipped. Other targets forward.
+    Plan vbo = planCall(Call::BufferData, kArrayBuffer, 0, 0, 0, 0, 0, 0, 0, 65536);
+    CHECK(vbo.action == Action::Shrink);
+    CHECK_NEAR(vbo.keptBytes, 0.0, 0.0);
+    CHECK(planCall(Call::BufferData, kElementArrayBuffer, 0, 0, 0, 0, 0, 0, 0, 1024).action == Action::Shrink);
+    CHECK(planCall(Call::BufferSubData, kArrayBuffer, 0, 0, 0, 0, 0, 0, 0, 512).action == Action::Skip);
+    for (int t : { int(kUniformBuffer), int(kPixelPackBuffer), int(kPixelUnpackBuffer) })
+    {
+        Plan p = planCall(Call::BufferData, t, 0, 0, 0, 0, 0, 0, 0, 4096);
+        CHECK(p.action == Action::Forward);
+        CHECK_NEAR(p.keptBytes, 4096.0, 0.0);
+        CHECK(planCall(Call::BufferSubData, t, 0, 0, 0, 0, 0, 0, 0, 64).action == Action::Forward);
+    }
+    // Draws, clears, blits.
+    CHECK(planCall(Call::Draw, 0, 0, 0, 0, 0, 0, 0, 0, 0).action == Action::Skip);
+    CHECK(planCall(Call::Clear, 0, 0, 0, 0, 0, 0, 0, 0, 0).action == Action::Skip);
+    CHECK(planCall(Call::Blit, 0, 0, 0, 0, 0, 0, 0, 0, 0).action == Action::Skip);
+}
+
+// The docs/WEBGPU.md OT3-920 table, from the same functions: one shadowed view + water RTTs at
+// each tier's rtt size + the 1080p scene target pair. Quiet keeps a few bytes.
+static void tierTotals()
+{
+    struct Tier
+    {
+        int shadow, rtt;
+        double expectMiB;
+    } tiers[3] = { { 2048, 512, 16 + 4 + 24 }, { 4096, 1024, 64 + 16 + 24 }, { 8192, 1024, 256 + 16 + 24 } };
+    for (const Tier& t : tiers)
+    {
+        Stats s;
+        auto run = [&s](Call c, int target, int level, int ifmt, int fmt, int type, int w, int h) {
+            s.add(c, planCall(c, target, level, ifmt, fmt, type, w, h, 1, 0));
+        };
+        run(Call::TexImage2D, kTexture2D, 0, kDepth24, kDepthComponent, kUnsignedInt, t.shadow, t.shadow);
+        // water reflection + refraction: colour RGBA8 + depth24 each
+        for (int i = 0; i < 2; ++i)
+        {
+            run(Call::TexImage2D, kTexture2D, 0, kRgba8, kRgba, kUnsignedByte, t.rtt, t.rtt);
+            run(Call::TexImage2D, kTexture2D, 0, kDepth24, kDepthComponent, kUnsignedInt, t.rtt, t.rtt);
+        }
+        // scene target at 1920x1080: RGBA16F colour + depth24 stencil8 (sizes rounded in the table)
+        run(Call::TexStorage2D, kTexture2D, 1, kRgba16f, 0, 0, 1920, 1080);
+        run(Call::RenderbufferStorage, 0x8D41, 0, kDepth24Stencil8, 0, 0, 1920, 1080);
+        CHECK(s.asked() / MiB > t.expectMiB - 1.0 && s.asked() / MiB < t.expectMiB + 1.0);
+        CHECK(s.kept() < 64.0);
+        CHECK(s.texAsked > 0 && s.rbAsked > 0);
+    }
+    // Skips are counted apart from storage.
+    Stats s;
+    s.add(Call::Draw, planCall(Call::Draw, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+    s.add(Call::Clear, planCall(Call::Clear, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+    s.add(Call::TexSubImage, planCall(Call::TexSubImage, kTexture2D, 0, 0, kRgba, kUnsignedByte, 16, 16, 1, 0));
+    s.add(Call::CompressedTexImage, planCall(Call::CompressedTexImage, kTexture2D, 0, kBc3, 0, 0, 16, 16, 1, 256));
+    CHECK(s.draws == 1 && s.clears == 1 && s.uploadsSkipped == 1);
+    CHECK_NEAR(s.uploadsSkippedBytes, 1024.0, 0.0);
+    CHECK_NEAR(s.texAsked, 256.0, 0.0);
+    CHECK_NEAR(s.kept(), 0.0, 0.0);
+}
+
+int main()
+{
+    texelSizes();
+    shadowCascade();
+    completenessKept();
+    uploadsSkipped();
+    tierTotals();
+    return CHECK_DONE();
+}

@@ -47,4 +47,12 @@ namespace omw::wg
     // Installs the OSG recording hooks (osg/osg_wgpu_bridge.cpp). omw_webgpu_start() calls it,
     // before main() creates the viewer; nothing does on a boot that did not choose WebGPU.
     void installSceneBridge();
+
+    // ---- OT3-920: the hidden WebGL2 context goes quiet (wg_glquiet.cpp) -------------------------
+    // Called every frame of the WebGPU loop (drawFrame): once the device runs and the GL context
+    // exists it installs wrappers on that context that shrink RTT/texture/renderbuffer storage to
+    // 1x1, empty vertex/index stores and skip uploads, draws and clears; after that it only logs.
+    void quietHiddenGl();
+    // A device loss: the GL calls forward unchanged again until the page reloads.
+    void hiddenGlLoud();
 }

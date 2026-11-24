@@ -31,6 +31,7 @@ The rules this work keeps:
 | OT3-249 | WG7 sky/weather | **written on the WG6 path, unbaked** | particles in `webgpu/osg/osg_wgpu_bridge.cpp` (`recordParticles`), quads in `scene_logic` (host-tested) |
 | OT3-250 | WG8 water | **written on the WG6 path, unbaked** | RTT passes + clip mode in `webgpu/wgpu_scene.cpp`, ripples in `webgpu/osg/osg_wgpu_bridge.cpp`, hand WGSL `webgpu/wgsl/templates/core/ripples_*.comp.wgsl` |
 | OT3-251 | WG9 shadows | **wired on the WG6 path, unbaked** (2026-11-24: cascades as layers of one depth32float 2D array per view, sidecar-driven depth + comparison binding, fake/fallback maps lit; reversed-Z NOT adopted, canvas back to standard Z); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_shadows.{hpp,cpp}`, "shadows" block of `webgpu/wgpu_scene.cpp`, `shadowCompare` in the bridge; host test `webgpu/test/wg_shadows_test.cpp` |
+| OT3-920 | hidden GL goes quiet | **written, unbaked** (2026-11-24: while WebGPU runs, the hidden WebGL2 context shrinks every RTT/texture/renderbuffer to 1x1 and skips uploads, VBO data, draws and clears; section below); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_glquiet.{hpp,cpp}`, two calls in `omw_webgpu.cpp`; tests `webgpu/test/wg_glquiet_test.cpp`, `server/test/webgpu-glquiet.test.ts` |
 | OT3-252 | WG10 post-processing | **wired on the WG6 path, unbaked (2026-11-24)**: the scene renders into the post targets, the omwfx chain records as WebGPU passes with the WG5 modules, copy fallback, MSAA + post, live HUD toggles; normals not available (reason below) | `wasm-build/webgpu/wg_post.{hpp,cpp}`, bridge `recordPostCanvas`/`recordPostPass`/`beginPostScene`, `wgpu_scene.cpp` `beginPostScenePass`/`postTexture`, `wgsl-prep.mjs` clipFlip; host tests `webgpu/test/wg_post_test.cpp`, `server/test/webgpu-wgsl.test.ts` |
 | OT3-253 | WG11 GUI and maps | **wired on the WG6 path, unbaked** (MyGUI batches, in-place fog upload, overlay viewports, `projectionMatrix` remap; global-map cpuCopy readback left for WG12) | `wasm-build/webgpu/wg_gui.{hpp,cpp}`, `openmw/components/myguiplatform/myguiwebgpu.hpp` + the `OMW_WEBGPU` tail of `myguirendermanager.cpp`, bridge `recordGuiBatch`, hand WGSL `webgpu/wgsl/templates/compatibility/gui.*.wgsl`; host tests `webgpu/test/{wg_gui,scene_logic}_test.cpp`, `server/test/webgpu-build.test.ts` |
 | OT3-254 | WG12 readback | **F12 + thumbnails wired (glReadPixels interposer + warm grabs), unbaked; globalmap cpuCopy waits for WG6/WG11** | `wasm-build/webgpu/wg_readback.{hpp,cpp}`, `wg_readpixels.cpp`, bridge `isReadbackCallback`; host test `webgpu/test/wg_readback_test.cpp` |
@@ -69,7 +70,8 @@ and prod images are never baked with the flag, so players pay nothing.
    the WebGPU clear colour. WG6 replaces the clear with the scene.
 
 Known limits of the bring-up: input that SDL binds to `#canvas` may land on the hidden GL canvas
-(display-only bring-up); the GL drawing buffer is off-screen work wasted until WG6.
+(display-only bring-up). The GL work on the hidden canvas (every RTT, texture and draw) is cut by
+OT3-920 below once the device runs; the hidden canvas's own drawing buffer stays.
 
 **The opt-in bake, locally** (Jenkins is retired; this is the CLAUDE.md engine command plus one
 build-arg, under the same build lock and memory guard, and tagged apart so it never replaces the
@@ -98,6 +100,80 @@ SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:webgpu PEER_TAG=openmw-mp:tier2 HARN
   `[gpu] first frame presented`, main menu loop running (`window.__fps > 0`).
 - `?renderer=webgpu` on the DEFAULT engine: `[renderer] webgl2 (fallback ...: engine-without-webgpu)`
   and an otherwise normal WebGL2 boot.
+
+### OT3-920: the hidden WebGL2 context goes quiet while WebGPU runs
+
+**Written 2026-11-24, unbaked** (`wasm-build/webgpu/wg_glquiet.{hpp,cpp}`, OMW_WEBGPU=1 only; the
+default engine compiles none of it, `webgpu-build.test.ts`).
+
+The problem. The WG6 bridge replaces only the draw call of each recorded drawable. Everything
+else OSG does still reached the hidden WebGL2 context: `RenderStage::runCameraSetUp` allocated
+every RTT attachment (shadow cascades, water, local map, the post-processing scene and ping-pong
+targets), `Texture::apply` uploaded every game texture (WebGPU makes its own copy from the same
+`osg::Image`), the incremental compile uploaded every VBO/IBO, and the drawables the bridge does
+not record (composite maps, the post canvas) drew for real, plus a clear per camera. Nobody sees
+any of it; the player looks at the WebGPU surface.
+
+Where it cuts in: **the WebGL2 context object**. A native `glX` definition (the
+`wg_readpixels.cpp` trick) catches only direct calls: OSG resolves `glCompressedTexImage2D`,
+`glGenerateMipmap`, `glBufferData`, `glRenderbufferStorage(Multisample)`, `glBlitFramebuffer`, ...
+through `osg::getGLExtensionFuncPtr` -> `eglGetProcAddress`, which in this build (no
+`OSG_GL_LIBRARY_STATIC`, no `OFFSCREEN_FRAMEBUFFER`) returns `emscripten_glX` itself, past any
+native override. Every path ends in `GLctx.method(...)` in library_webgl.js, so `wg_glquiet.cpp`
+puts own-property wrappers on that object (an `EM_JS` body), and each wrapper asks the C++
+planner (`planCall` in `wg_glquiet.hpp`, host-tested) what to do:
+
+| GL call | while WebGPU runs | why it stays correct |
+|---|---|---|
+| `texImage2D/3D`, `copyTexImage2D` at level 0 | same target and internal format, **1x1** (a 2D array keeps its layer count), no data | FBOs stay complete, so OSG never takes RenderStage's FRAME_BUFFER fallback (it would rewrite the `osg::Camera` the bridge reads); `glFramebufferTextureLayer` stays valid |
+| the same at level > 0 | skipped | the chain of a 1x1 base is the base |
+| `texStorage2D/3D` | keeps its level count, shrinks only as far as that allows | an FBO may attach the last level (luminancecalculator.cpp). OSG does not use texture storage on WebGL2 (`isTextureStorageEnabled` needs GL 4.2 or `GL_ARB_texture_storage`) |
+| `TEXTURE_3D` | unchanged | rare and small; its levels depend on depth too |
+| `compressedTexImage*` (Morrowind's DXT textures) | skipped (no GL storage) | never attached, never drawn from |
+| `texSubImage*`, `compressedTexSubImage*`, `copyTexSubImage*`, `generateMipmap` | skipped | nothing reads the GL copy |
+| `renderbufferStorage(Multisample)` | 1x1, same format and samples | FBO completeness |
+| `bufferData` on `ARRAY_BUFFER` / `ELEMENT_ARRAY_BUFFER` | empty store; `bufferSubData` on them skipped | nothing draws; UBOs and pixel pack/unpack buffers are forwarded |
+| draws, `clear*`, `blitFramebuffer` | skipped | |
+
+What is **not** cut: GL state calls (`useProgram`, uniforms, binds: the bridge reads OSG's state
+after it is applied), shader compile/link (OSG needs the linked program; a follow-up could stub
+it), and the hidden canvas's default framebuffer: SDL and OSG take the window size and viewport from
+that canvas, so it keeps the page's size (1920x1080 with `antialias` off, the web default: about
+8 MiB colour + 8 MiB depth/stencil).
+
+When: `omw::wg::quietHiddenGl()` runs at the top of the WebGPU loop's `drawFrame` (every frame,
+before the scene-owns-surface early return), so it installs on the first frame at which the
+device runs and the GL context exists. Textures created before that (the first menu frames) keep
+their GL storage. A device loss (`onDeviceLost`) forwards every call again (`hiddenGlLoud`) until
+the page's recovery reloads. A boot that did not choose WebGPU never installs anything.
+
+**GL memory no longer allocated** (computed by `wg_glquiet_test.cpp` `tierTotals` with the same
+byte rules; the engine reports the real figures in the log line below):
+
+| | low | mid | high |
+|---|---|---|---|
+| shadow cascade, per shadowed view (1 cascade, `DEPTH_COMPONENT24` padded to 4 B) | 16 MiB | 64 MiB | 256 MiB |
+| the same for water refraction (shadowed when `refraction scale` is 1, the default) | 16 MiB | 64 MiB | 256 MiB |
+| water reflection + refraction RTTs (`rtt size` 512/1024/1024; RGBA8 + depth24 each) | 4 MiB | 16 MiB | 16 MiB |
+| post-processing scene target at 1920x1080 (RGBA16F colour + depth24/stencil8; PP is on by default on web), ping-pong targets on top | ~24 MiB | ~24 MiB | ~24 MiB |
+| game textures (compressed uploads), VBO/IBO data, composite maps (512x512 RGBA8 + mips = 1.3 MiB each), local map RTTs | not estimated: scene-dependent | | |
+| **known part, per WebGPU run** | **~60 MiB** | **~170 MiB** | **~550 MiB** |
+
+After: a few bytes per texture/renderbuffer, 0 for vertex data. Before this change a high-tier
+WebGPU run held the shadow maps twice (GL + WebGPU), as WG9 measured.
+
+Log lines: `[gpu] hidden GL quiet: on (frame N): ...` once, then at most every 600 frames when it
+changed: `[gpu] hidden GL: kept K of A MiB (textures k/a, renderbuffers k/a, buffers k/a); skipped:
+uploads U (B MiB), draws D, clears C, blits L`. Probes: `_omw_wg_glq_asked_bytes()`,
+`_omw_wg_glq_kept_bytes()`, `_omw_wg_glq_draws()`.
+
+**Verify at the first `OMW_WEBGPU=1` bake:** the quiet line appears within a few frames of
+`[gpu] device ready`; on the Seyda Neen walk the `kept` figure stays under 1 MiB while `asked`
+grows (high tier: at least the 256 MiB cascade per shadowed view); no `FBO setup failed` /
+`RenderStage::runCameraSetUp` warnings and no WebGL errors in the console; the WebGPU picture
+unchanged against a run with the wrappers off; GPU process memory (WG15 / `chrome://gpu`, task
+manager) drops by about the table's figure against the previous WebGPU bake; the EM_JS calls
+into `_omw_wg_glq_plan` resolve (it is `EMSCRIPTEN_KEEPALIVE`; with `OMW_CLOSURE` too).
 
 ### WG13: selection, fallback, device loss (done)
 
@@ -591,16 +667,17 @@ em++ syntax-checked):** the "shadows" block of `wgpu_scene.cpp`, one field set b
    layout adds nothing (`shadowMemory` counts a hole only after a resolution change). The scene logs
    `[gpu] shadow map omw-shadow-array-N: RxR xL depth32float (B bytes)` per array and
    `[gpu] shadow maps: A arrays, C cascades, B bytes (WebGL2, same cascades: W bytes)` on change.
-   **Found while measuring (not fixed here, OT3-920):** in the dual engine the GL calls
-   still run on the hidden WebGL2 canvas, and OSG's RTT setup allocates every cascade there too
-   (`RenderStage` FBO + `Texture2D::apply`), so a WebGPU run holds the shadow maps twice (high
-   tier: 512 MiB) until the GL side stops allocating RTT storage.
+   **Found while measuring (OT3-920, fixed 2026-11-24, unbaked):** in the dual engine the GL
+   calls still ran on the hidden WebGL2 canvas, and OSG's RTT setup allocated every cascade there
+   too (`RenderStage` FBO + `Texture2D::apply`), so a WebGPU run held the shadow maps twice (high
+   tier: 512 MiB). The hidden context now keeps a 1x1 cascade (section "OT3-920" above).
 
 **Left (needs a bake):** the first `OMW_WEBGPU=1` compile and run; shadows match WebGL2 and do not
 shimmer on camera turn (s11/s172 screenshots side by side); the two log lines read the numbers
 above; polygon offset parity (WebGPU's `depthBias` on depth32float scales with the depth's
 exponent like GL on a float buffer, where WebGL2's 24-bit buffer uses a fixed 2^-24: casters close
-to the light's near plane get a smaller bias; VERIFY for acne); and the hidden-GL double allocation.
+to the light's near plane get a smaller bias; VERIFY for acne); and that the hidden GL context keeps a 1x1
+cascade (OT3-920's log line).
 
 ### WG10 (OT3-252) post-processing
 

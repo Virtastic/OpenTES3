@@ -168,6 +168,8 @@ namespace
 
     void drawFrame()
     {
+        // OT3-920: no GL storage, uploads or draws on the hidden canvas while WebGPU runs.
+        omw::wg::quietHiddenGl();
         if (g.sceneOwnsSurface)
             return; // wgpu_scene.cpp presents from the engine's frame
         int w = 0, h = 0;
@@ -245,6 +247,7 @@ namespace
         if (g.destroying || reason == WGPUDeviceLostReason_Destroyed || reason == WGPUDeviceLostReason_CallbackCancelled)
             return;
         g.state = State::Lost;
+        omw::wg::hiddenGlLoud();
         const std::string msg = str(message);
         std::printf("[gpu] device lost reason=%d: %s\n", static_cast<int>(reason), msg.c_str());
         notifyPageLost(static_cast<int>(reason), msg);
