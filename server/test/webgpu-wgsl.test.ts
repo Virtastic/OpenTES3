@@ -631,3 +631,58 @@ test('the host corpus: every web permutation expands (engine ShaderManager), is 
   const cost = b.downloadCost(out, r.ok);
   assert.ok(cost.wgslBrotli > 0 && cost.wgslBrotli < cost.wgsl / 3, JSON.stringify(cost));
 });
+
+// ---- OT3-923: the web terrain tiles its layers -----------------------------------------------------
+// The GLES rewrite turned every gl_TextureMatrix[n] into mat4(1.0), but the terrain tiles each layer
+// texture by its unit 0 TexMat (LayerTexMat) and nudges the blendmap by unit 1's (BlendmapTexMat),
+// and the clouds scroll by unit 0's: on WebGL2 and WebGPU every layer was stretched once over a chunk.
+test('OT3-923: terrain and sky list their texture matrix units, and the call sites always set the uniforms', opts, async () => {
+  const m = await loadPerms();
+  const perms = m.permutations();
+  const keysOf = (tpl: string) => perms.filter(([t]: [string]) => t.startsWith(tpl + '.')).map(([, d]: [string, Record<string, string>]) => d.textureMatrixUniforms);
+  for (const v of [...keysOf('terrain'), ...keysOf('terrain_composite')]) assert.equal(v, '0,1');
+  for (const v of keysOf('sky')) assert.equal(v, '0');
+  for (const v of keysOf('objects')) assert.equal(v, undefined, 'objects keep identity (their UV controllers: OT3-924)');
+  const mat = read('openmw', 'components', 'terrain', 'material.cpp');
+  assert.match(mat, /constexpr const char\* sTextureMatrixUnits = "0,1";/);
+  assert.equal(mat.match(/\["textureMatrixUniforms"\] = sTextureMatrixUnits;/g)?.length, 2, 'terrain and terrain_composite');
+  assert.match(mat, /stateset->addUniform\(TexMatUniform::value\(0, layerTexMat\)\);\n\s+stateset->addUniform\(TexMatUniform::value\(1, blendmapTexMat\)\);/);
+  const sky = read('openmw', 'apps', 'openmw', 'mwrender', 'sky.cpp');
+  assert.match(sky, /defines\["textureMatrixUniforms"\] = "0";\n\s+mEarlyRenderBinRoot->getOrCreateStateSet\(\)->addUniform\(new osg::Uniform\("osg_TextureMatrix0", osg::Matrixf\(\)\)\);/);
+  const su = read('openmw', 'apps', 'openmw', 'mwrender', 'skyutil.cpp');
+  assert.match(su, /stateset->addUniform\(new osg::Uniform\("osg_TextureMatrix0", mTexMat\)\);/);
+  assert.match(su, /stateset->getUniform\("osg_TextureMatrix0"\)->set\(mTexMat\);/);
+  assert.match(read('openmw', 'components', 'shader', 'shadermanager.cpp'), /defines\.find\("textureMatrixUniforms"\)/);
+});
+
+test('OT3-923: the expansion reads osg_TextureMatrixN for the listed units and identity for the rest', { ...opts, timeout: 300_000 }, async (t) => {
+  if (Object.keys(opts).length) return;
+  const m = await loadPerms();
+  try { m.buildExpander(); } catch (e) { t.skip(`no host expander: ${(e as Error).message.split('\n')[0]}`); return; }
+  const terrain = m.terrainDefines({ blendMap: true });
+  const x = m.expandAll([
+    ['terrain.frag', terrain, 'terrain', []],
+    ['terrain_composite.frag', { blendMap: '1', textureMatrixUniforms: '0,1' }, 'composite', []],
+    ['sky.vert', { numViews: '1', useOVR_multiview: '0', textureMatrixUniforms: '0' }, 'sky', []],
+    ['terrain.frag', { ...terrain, textureMatrixUniforms: '1' }, 'unit 1 only', []],
+  ]);
+  assert.deepEqual(x.failed, []);
+  const src = (label: string) => x.sources.find((s: Any) => s.labels.includes(label))!.source as string;
+  for (const label of ['terrain', 'composite']) {
+    const s = src(label);
+    assert.match(s, /^uniform mat4 osg_TextureMatrix0;\nuniform mat4 osg_TextureMatrix1;$/m, label);
+    assert.match(s, /vec2 adjustedUV = \(osg_TextureMatrix0 \* vec4\(uv, 0\.0, 1\.0\)\)\.xy;/, label);
+    assert.match(s, /vec2 blendMapUV = \(osg_TextureMatrix1 \* vec4\(uv, 0\.0, 1\.0\)\)\.xy;/, label);
+    assert.doesNotMatch(s, /mat4\(1\.0\)|gl_TextureMatrix/, label);
+  }
+  assert.match(src('sky'), /diffuseMapUV = \(osg_TextureMatrix0 \* osg_MultiTexCoord0\)\.xy;/);
+  const one = src('unit 1 only');
+  assert.match(one, /vec2 adjustedUV = \(mat4\(1\.0\) \* vec4/);
+  assert.match(one, /blendMapUV = \(osg_TextureMatrix1 \*/);
+  assert.doesNotMatch(one, /uniform mat4 osg_TextureMatrix0;/);
+  // a template that lists no unit keeps the old identity rewrite byte for byte (its hash is unchanged)
+  const obj = m.expandAll([['objects.vert', m.materialDefines({}), 'objects', []]]);
+  const o = obj.sources.find((s: Any) => s.labels.includes('objects'))!.source as string;
+  assert.match(o, /diffuseMapUV = \(mat4\(1\.0\) \* osg_MultiTexCoord0\)\.xy;/);
+  assert.doesNotMatch(o, /osg_TextureMatrix/);
+});

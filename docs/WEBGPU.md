@@ -579,11 +579,19 @@ written, so the far ring sampled zeros (black). Now:
 - The passes `compile()` releases stay referenced until the frame's submit
   (`Recorder::keepUntilSubmit`): their blendmap textures would otherwise be destroyed
   (`forgetObject`) while this frame's commands still use them.
-- WGSL: `terrain_composite` blendMap 0 and 1 are in permutations.mjs (material.cpp:232), so a normal
-  `wgsl-bake.mjs` run covers them; nothing to add to captured-keys.txt.
-- Known parity note, not a WebGPU difference: the web shader rewrite turns `gl_TextureMatrix[n]` into
-  `mat4(1.0)` (shadermanager.cpp), so on both renderers the composite passes ignore the layer tiling
-  (`LayerTexMat`) and blendmap nudge (`BlendmapTexMat`) that desktop OpenMW applies.
+- WGSL: `terrain_composite` blendMap 0 and 1 are in permutations.mjs (material.cpp createPasses), so a
+  normal `wgsl-bake.mjs` run covers them; nothing to add to captured-keys.txt.
+- Texture matrices (OT3-923, both renderers): GLES has no texture matrix and OSG's `TexMat::apply`
+  does nothing there, so the web shader rewrite turns `gl_TextureMatrix[n]` into `mat4(1.0)`, except
+  for the units a permutation lists in its `textureMatrixUniforms` define: those read the flat
+  uniform `osg_TextureMatrixN` (glesrewrite.hpp `replaceTextureMatrixUnits`). The terrain lists
+  "0,1" (terrain and terrain_composite) and sets both uniforms on every pass, identity where desktop
+  sets no TexMat (material.cpp `TexMatUniform`, shared per matrix): the layer tiling (`LayerTexMat`)
+  and the blendmap nudge (`BlendmapTexMat`). Before it every layer texture was stretched once over a
+  whole chunk. The sky lists "0" for the clouds' scrolling (identity on the sky root, CloudUpdater
+  sets its own). Objects still read identity (NIF UV controllers and texture transforms: OT3-924).
+  The WebGPU path needs nothing of its own: the uniform is an ordinary loose mat4 the bridge reads
+  from the state; a regenerated `wgsl/out` carries the new terrain and sky modules.
 
 `Debug::DebugCustomDraw` is skipped on purpose (no log): it draws only what
 `DebugDrawer::drawCube/drawSphere/addLine` queued, and nothing in this tree calls them (no caller of

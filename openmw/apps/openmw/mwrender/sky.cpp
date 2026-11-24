@@ -357,6 +357,13 @@ namespace MWRender
 
         Shader::ShaderManager::DefineMap defines = {};
         Stereo::shaderStereoDefines(defines);
+#ifdef __EMSCRIPTEN__
+        // OT3-923: the clouds scroll by their unit 0 TexMat (CloudUpdater), which GLES cannot apply;
+        // sky.vert reads it from osg_TextureMatrix0 instead. Identity here for every other pass,
+        // the cloud statesets set their own.
+        defines["textureMatrixUniforms"] = "0";
+        mEarlyRenderBinRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("osg_TextureMatrix0", osg::Matrixf()));
+#endif
         auto program = mSceneManager->getShaderManager().getProgram("sky", defines);
         mEarlyRenderBinRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("pass", -1));
         mEarlyRenderBinRoot->getOrCreateStateSet()->setAttributeAndModes(

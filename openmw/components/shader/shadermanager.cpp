@@ -155,7 +155,9 @@ namespace
     // Remaining fixed-function vertex built-ins (gl_Vertex, gl_*Matrix) are rewritten by
     // OSG's convertVertexShaderSourceToOsgBuiltIns (vertex-attribute aliasing), which uses
     // the `in` qualifier for #version >= 130.
-    void adjustSourceForGLES(std::string& source, osg::Shader::Type type)
+    // textureMatrixUnits: the `textureMatrixUniforms` define of the permutation (OT3-923), the
+    // texture units whose gl_TextureMatrix[n] reads a real matrix (uniform osg_TextureMatrixN).
+    void adjustSourceForGLES(std::string& source, osg::Shader::Type type, std::string_view textureMatrixUnits)
     {
         constexpr const char* marker = "//__GLES_PRELUDE__\n";
         std::string header = "#version 300 es\nprecision highp float;\nprecision highp int;\n";
@@ -210,8 +212,19 @@ namespace
         convert("gl_ProjectionMatrix", "osg_ProjectionMatrix", "uniform mat4 osg_ProjectionMatrix;");
         convert("gl_NormalMatrix", "osg_NormalMatrix", "uniform mat3 osg_NormalMatrix;");
 
-        // Fixed-function texture matrix: OpenMW only uses it as identity here.
-        source = replaceTextureMatrix(source, "mat4(1.0)"); // (gl_TextureMatrix\[[0-9]+\])
+        // Fixed-function texture matrix (gl_TextureMatrix\[[0-9]+\]): GLES has no texture matrix
+        // stack and OSG's TexMat::apply is a no-op there (osg-emscripten.patch), so a unit reads
+        // identity unless the permutation lists it in `textureMatrixUniforms` (OT3-923): then it
+        // reads the flat uniform osg_TextureMatrixN its call site keeps equal to the unit's TexMat.
+        // The terrain uses that for the layer tiling (LayerTexMat) and the blendmap nudge
+        // (BlendmapTexMat): with identity every layer texture was stretched once over a whole
+        // chunk. A listed unit without the uniform set would read a zero matrix, so only call
+        // sites that always set it list units.
+        {
+            std::string declarations;
+            source = replaceTextureMatrixUnits(source, textureMatrixUnits, declarations);
+            prelude += declarations;
+        }
 
         // Legacy texture lookup functions -> ES 3.00 overloads.
         source = replaceWord(source, "texture2DLod", "textureLod");
@@ -875,7 +888,8 @@ namespace Shader
         linkedShaderNames.clear();
         // The merged units share #includes; drop the resulting duplicate definitions.
         dedupeTopLevelDefinitions(shaderSource);
-        adjustSourceForGLES(shaderSource, type);
+        const auto texMatUnits = defines.find("textureMatrixUniforms");
+        adjustSourceForGLES(shaderSource, type, texMatUnits == defines.end() ? std::string_view() : texMatUnits->second);
     }
 #endif
 

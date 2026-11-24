@@ -525,6 +525,10 @@ namespace MWRender
 
         stateset->addUniform(new osg::Uniform("opacity", 1.f));
         stateset->addUniform(new osg::Uniform("pass", static_cast<int>(Pass::Clouds)));
+#ifdef __EMSCRIPTEN__
+        // OT3-923: GLES applies no TexMat; sky.vert reads the scroll from this uniform (sky.cpp).
+        stateset->addUniform(new osg::Uniform("osg_TextureMatrix0", mTexMat));
+#endif
     }
 
     void CloudUpdater::apply(osg::StateSet* stateset, osg::NodeVisitor* nv)
@@ -539,6 +543,9 @@ namespace MWRender
 
         osg::TexMat* texMat = static_cast<osg::TexMat*>(stateset->getTextureAttribute(0, osg::StateAttribute::TEXMAT));
         texMat->setMatrix(mTexMat);
+#ifdef __EMSCRIPTEN__
+        stateset->getUniform("osg_TextureMatrix0")->set(mTexMat);
+#endif
 
         stateset->getUniform("opacity")->set(mOpacity);
     }

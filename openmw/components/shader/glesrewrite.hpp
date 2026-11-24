@@ -104,20 +104,75 @@ namespace Shader::GlesRewrite
             replacement);
     }
 
-    /// `gl_TextureMatrix\[[0-9]+\]` (no boundary before)
-    inline std::string replaceTextureMatrix(const std::string& source, std::string_view replacement)
+    /// Whether the unit `digits` is listed in `units`, a comma separated list of unit numbers ("0,1").
+    inline bool listsUnit(std::string_view units, std::string_view digits)
     {
-        return replaceAll(
-            source, "gl_TextureMatrix[", false,
-            [](std::string_view s, std::size_t i) {
-                const std::size_t digits = i;
-                while (i < s.size() && s[i] >= '0' && s[i] <= '9')
-                    ++i;
-                if (i == digits || i == s.size() || s[i] != ']')
-                    return std::string::npos;
-                return i + 1;
-            },
-            replacement);
+        std::size_t i = 0;
+        while (i <= units.size())
+        {
+            std::size_t comma = units.find(',', i);
+            if (comma == std::string_view::npos)
+                comma = units.size();
+            std::string_view item = units.substr(i, comma - i);
+            while (!item.empty() && isSpace(item.front()))
+                item.remove_prefix(1);
+            while (!item.empty() && isSpace(item.back()))
+                item.remove_suffix(1);
+            if (!item.empty() && item == digits)
+                return true;
+            i = comma + 1;
+        }
+        return false;
+    }
+
+    /// OT3-923: `gl_TextureMatrix\[[0-9]+\]` with a real texture matrix for the units listed in
+    /// `uniformUnits` (the `textureMatrixUniforms` define, "0,1"): unit N reads the flat uniform
+    /// `osg_TextureMatrixN`, which the call site keeps equal to its osg::TexMat (GLES has no texture
+    /// matrix stack and OSG's TexMat::apply does nothing there). Every other unit stays identity, as
+    /// the plain rewrite gave. `declarations` gets one
+    /// `uniform mat4 osg_TextureMatrixN;` line per unit the source reads, in first-use order.
+    inline std::string replaceTextureMatrixUnits(
+        const std::string& source, std::string_view uniformUnits, std::string& declarations)
+    {
+        static constexpr std::string_view first = "gl_TextureMatrix[";
+        std::string out;
+        std::size_t copied = 0, from = 0;
+        bool any = false;
+        while (true)
+        {
+            const std::size_t at = source.find(first, from);
+            if (at == std::string::npos)
+                break;
+            std::size_t i = at + first.size();
+            const std::size_t digits = i;
+            while (i < source.size() && source[i] >= '0' && source[i] <= '9')
+                ++i;
+            if (i == digits || i == source.size() || source[i] != ']')
+            {
+                from = at + 1;
+                continue;
+            }
+            const std::string_view unit(source.data() + digits, i - digits);
+            if (!any)
+                out.reserve(source.size() + source.size() / 8);
+            any = true;
+            out.append(source, copied, at - copied);
+            if (listsUnit(uniformUnits, unit))
+            {
+                const std::string name = "osg_TextureMatrix" + std::string(unit);
+                out.append(name);
+                const std::string decl = "uniform mat4 " + name + ";\n";
+                if (declarations.find(decl) == std::string::npos)
+                    declarations += decl;
+            }
+            else
+                out.append("mat4(1.0)");
+            copied = from = i + 1;
+        }
+        if (!any)
+            return source;
+        out.append(source, copied, std::string::npos);
+        return out;
     }
 
     /// `\bstruct\s*\.\s*member\b` (gl_FrontMaterial.diffuse, gl_Fog . color)

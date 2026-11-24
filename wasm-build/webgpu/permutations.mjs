@@ -132,11 +132,16 @@ export const OBJECT_MATERIALS = {
   'simple lighting': { simpleLighting: true },
 };
 
-// Terrain (terrain/material.cpp:259-268): per layer, writeNormals only on the last layer.
+// OT3-923: the web terrain reads the layer tiling (unit 0) and the blendmap nudge (unit 1) from
+// osg_TextureMatrix0/1 (material.cpp sTextureMatrixUnits), the sky's clouds unit 0 (sky.cpp).
+export const TERRAIN_TEXMAT = { textureMatrixUniforms: '0,1' };
+export const SKY_TEXMAT = { textureMatrixUniforms: '0' };
+
+// Terrain (terrain/material.cpp createPasses): per layer, writeNormals only on the last layer.
 export function terrainDefines({ normalMap = false, blendMap = false, specularMap = false, parallax = false, writeNormals = true, reconstructNormalZ = false }) {
   const b = (x) => (x ? '1' : '0');
   return { normalMap: b(normalMap), blendMap: b(blendMap), specularMap: b(specularMap), parallax: b(parallax),
-    writeNormals: b(writeNormals), reconstructNormalZ: b(reconstructNormalZ), ...STEREO };
+    writeNormals: b(writeNormals), reconstructNormalZ: b(reconstructNormalZ), ...STEREO, ...TERRAIN_TEXMAT };
 }
 
 const WATER = (refraction) => ({ // water.cpp:710-742, [Water] refraction = true, rain ripple detail = 2
@@ -176,8 +181,8 @@ export function permutations() {
     'normal(rg)+blend': { normalMap: true, reconstructNormalZ: true, blendMap: true },
     'base layer normal': { normalMap: true, writeNormals: false }, 'base layer specular': { normalMap: true, specularMap: true, writeNormals: false },
   })) program('terrain', terrainDefines(t), `terrain ${label}`);
-  for (const blend of ['0', '1']) program('terrain_composite', { blendMap: blend }, `terrain composite blendMap=${blend}`); // material.cpp:232
-  program('sky', { ...STEREO }, 'sky'); // sky.cpp:358
+  for (const blend of ['0', '1']) program('terrain_composite', { blendMap: blend, ...TERRAIN_TEXMAT }, `terrain composite blendMap=${blend}`); // material.cpp createPasses
+  program('sky', { ...STEREO, ...SKY_TEXMAT }, 'sky'); // sky.cpp
   program('water', WATER(true), 'water refraction'); // water.cpp:744
   program('water', WATER(false), 'water no refraction');
   // shadow casting (mwshadowtechnique.cpp:937-947): one vertex shader, a fragment per alpha func

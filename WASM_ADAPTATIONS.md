@@ -27,6 +27,10 @@ that rewrites each shader to `#version 300 es`: fixed-function attributes/unifor
 (`setUseVertexAttributeAliasing`/`setUseModelViewAndProjectionUniforms`, enabled in
 `apps/openmw/engine.cpp`), `texture2D`→`texture`, `varying`→`in`/`out`, `gl_FragData[n]`→declared
 `layout(location=n) out`, and precision qualifiers injected.
+`gl_TextureMatrix[n]` becomes identity, except for the units a permutation lists in its
+`textureMatrixUniforms` define, which read a flat `uniform mat4 osg_TextureMatrixN` the call site
+keeps equal to the unit's `osg::TexMat` (GLES has no texture matrix; OT3-923): the terrain's layer
+tiling and blendmap offset (`components/terrain/material.cpp`) and the sky's cloud scrolling.
 The rewrites are plain scans (`components/shader/glesrewrite.hpp`), not `std::regex`: about 40
 regex constructions and passes per merged source cost ~11 ms each time a shader variant was first
 needed (a 213 ms frame for the rain's); the scans give the same bytes in ~0.07 ms. On the web the

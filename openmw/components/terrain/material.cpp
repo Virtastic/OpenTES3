@@ -6,6 +6,7 @@
 #include <osg/Fog>
 #include <osg/TexMat>
 #include <osg/Texture2D>
+#include <osg/Uniform>
 
 #include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/depth.hpp>
@@ -14,6 +15,8 @@
 #include <components/stereo/stereomanager.hpp>
 
 #include <mutex>
+#include <string>
+#include <vector>
 
 namespace
 {
@@ -51,6 +54,42 @@ namespace
         std::mutex mMutex;
         std::map<float, osg::ref_ptr<osg::TexMat>> mTexMatMap;
     };
+
+#ifdef __EMSCRIPTEN__
+    // OT3-923: GLES has no texture matrix (OSG's TexMat::apply does nothing there), so the web
+    // shader rewrite reads the units listed in the textureMatrixUniforms define from the flat
+    // uniforms osg_TextureMatrix<unit>. One shared uniform per unit and matrix, like the TexMats:
+    // passes with the same matrix share the object, so OSG uploads it once per program.
+    constexpr const char* sTextureMatrixUnits = "0,1";
+
+    class TexMatUniform
+    {
+    public:
+        static const osg::ref_ptr<osg::Uniform>& value(unsigned int unit, const osg::TexMat* texMat)
+        {
+            static TexMatUniform instance;
+            return instance.get(unit, texMat ? osg::Matrixf(texMat->getMatrix()) : osg::Matrixf());
+        }
+
+    private:
+        const osg::ref_ptr<osg::Uniform>& get(unsigned int unit, const osg::Matrixf& matrix)
+        {
+            const std::lock_guard<std::mutex> lock(mMutex);
+            std::vector<float> key(matrix.ptr(), matrix.ptr() + 16);
+            key.push_back(static_cast<float>(unit));
+            auto it = mUniforms.find(key);
+            if (it == mUniforms.end())
+                it = mUniforms
+                         .emplace(std::move(key),
+                             new osg::Uniform(("osg_TextureMatrix" + std::to_string(unit)).c_str(), matrix))
+                         .first;
+            return it->second;
+        }
+
+        std::mutex mMutex;
+        std::map<std::vector<float>, osg::ref_ptr<osg::Uniform>> mUniforms;
+    };
+#endif
 
     class LayerTexMat
     {
@@ -214,8 +253,13 @@ namespace Terrain
             stateset->setTextureAttributeAndModes(0, it->mDiffuseMap);
             stateset->addUniform(UniformCollection::value().mDiffuseMap);
 
+            const osg::TexMat* layerTexMat = nullptr;
+            const osg::TexMat* blendmapTexMat = nullptr;
             if (layerTileSize != 1.f)
+            {
+                layerTexMat = LayerTexMat::value(layerTileSize).get();
                 stateset->setTextureAttributeAndModes(0, LayerTexMat::value(layerTileSize), osg::StateAttribute::ON);
+            }
 
             if (!blendmaps.empty())
             {
@@ -223,13 +267,28 @@ namespace Terrain
 
                 stateset->setTextureAttributeAndModes(1, blendmap.get());
                 if (!esm4terrain)
+                {
+                    blendmapTexMat = BlendmapTexMat::value(blendmapScale).get();
                     stateset->setTextureAttributeAndModes(1, BlendmapTexMat::value(blendmapScale));
+                }
                 stateset->addUniform(UniformCollection::value().mBlendMap);
             }
+#ifdef __EMSCRIPTEN__
+            // Both units, always (identity where desktop sets no TexMat): a unit the program lists
+            // in textureMatrixUniforms with no uniform set would read a zero matrix (OT3-923).
+            stateset->addUniform(TexMatUniform::value(0, layerTexMat));
+            stateset->addUniform(TexMatUniform::value(1, blendmapTexMat));
+#else
+            (void)layerTexMat;
+            (void)blendmapTexMat;
+#endif
             if (isComposite)
             {
-                stateset->setAttributeAndModes(
-                    shaderManager.getProgram("terrain_composite", { { "blendMap", !blendmaps.empty() ? "1" : "0" } }));
+                Shader::ShaderManager::DefineMap compositeDefines{ { "blendMap", !blendmaps.empty() ? "1" : "0" } };
+#ifdef __EMSCRIPTEN__
+                compositeDefines["textureMatrixUniforms"] = sTextureMatrixUnits;
+#endif
+                stateset->setAttributeAndModes(shaderManager.getProgram("terrain_composite", compositeDefines));
             }
             else
             {
@@ -265,6 +324,9 @@ namespace Terrain
                 defineMap["writeNormals"] = (it == layers.end() - 1) ? "1" : "0";
                 defineMap["reconstructNormalZ"] = reconstructNormalZ ? "1" : "0";
                 Stereo::shaderStereoDefines(defineMap);
+#ifdef __EMSCRIPTEN__
+                defineMap["textureMatrixUniforms"] = sTextureMatrixUnits;
+#endif
 
                 stateset->setAttributeAndModes(shaderManager.getProgram("terrain", defineMap));
                 stateset->addUniform(UniformCollection::value().mColorMode);
