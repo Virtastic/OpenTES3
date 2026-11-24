@@ -227,6 +227,37 @@ let contextLost = false;
     stats = pngStats(buf);
   } catch (e) { errors.push('screenshot: ' + e.message); }
 
+  // OT3-248: shader capture for the WGSL bake. With ?shaderlog=1 the page records every GLSL
+  // source WebGL2 compiled (omwShaderDump() would save it as a download, which headless Chrome
+  // drops: the Blob is caught here instead), and a WebGPU run lists the modules it missed in
+  // globalThis.__omwWgslMisses ({template, hash, source}). Both go to
+  // /tmp/omw-<label>-shaders.json: `shaderlog` is a wgsl-bake corpus (omw-shaderlog/1).
+  try {
+    const r = await sessionSend('Runtime.evaluate', {
+      expression: `(async () => {
+        const out = { misses: globalThis.__omwWgslMisses || null, shaderlog: null };
+        if (typeof window.omwShaderDump === 'function') {
+          // the dump clicks a download link: keep the Blob and the page (no navigation)
+          const keep = URL.createObjectURL, A = HTMLAnchorElement.prototype, click = A.click; let blob = null;
+          URL.createObjectURL = (b) => { blob = b; return '#'; };
+          A.click = function () {};
+          try { window.omwShaderDump(); } finally { URL.createObjectURL = keep; A.click = click; }
+          if (blob) out.shaderlog = JSON.parse(await blob.text());
+        }
+        return (out.misses || out.shaderlog) ? JSON.stringify(out) : '';
+      })()`,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    const v = r && r.result && r.result.value;
+    if (v) {
+      writeFileSync('/tmp/omw-' + LABEL + '-shaders.json', v);
+      const o = JSON.parse(v);
+      logs.push('[smoke] shaders: ' + (o.shaderlog ? o.shaderlog.sources.length : 0) + ' logged, '
+        + (o.misses ? o.misses.length : 0) + ' wgsl misses -> omw-' + LABEL + '-shaders.json');
+    }
+  } catch (e) { errors.push('shader capture: ' + e.message); }
+
   // verdict
   const bootOk = logs.some((l) => /pump|frame|OpenMW|Engine|main menu|MWGui|initialised|Loading/i.test(l));
   const abort = errors.concat(logs).some((l) => /unreachable|RuntimeError|abort\(|Aborted|out of memory/i.test(l));

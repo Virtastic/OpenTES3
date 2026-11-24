@@ -296,6 +296,7 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/apps/openmw/mwgui/charactercreation.cpp`
 - `openmw/apps/openmw/mwgui/mainmenu.cpp`
 - `openmw/apps/openmw/mwgui/mainmenu.hpp`
+- `openmw/apps/openmw/mwgui/savegamedialog.cpp` — OT3-248: the OMW_WEBGPU engine keeps the save screenshot after the GL upload
 - `openmw/apps/openmw/mwgui/settingswindow.cpp`
 - `openmw/apps/openmw/mwgui/settingswindow.hpp`
 - `openmw/apps/openmw/mwgui/videowidget.cpp`
@@ -357,6 +358,7 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/components/misc/thread.cpp`
 - `openmw/components/myguiplatform/myguirendermanager.cpp`
 - `openmw/components/myguiplatform/myguirendermanager.hpp`
+- `openmw/components/myguiplatform/myguitexture.cpp` — OT3-248: the OMW_WEBGPU engine keeps GUI images after the GL upload
 - `openmw/components/nifosg/controller.cpp`
 - `openmw/components/nifosg/nifloader.cpp`
 - `openmw/components/resource/imagemanager.cpp`

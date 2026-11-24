@@ -606,6 +606,16 @@ namespace OmwWgpu
     std::string templateNameFromShaderName(std::string_view shaderName);
     // "vert", "frag" or "comp" from the template's extension (wgsl-bake.mjs STAGES), else "".
     std::string stageOfTemplate(std::string_view templateName);
+    // OT3-248: the source OSG hands to glShaderSource when the shader imports StateSet defines
+    // (`#pragma import_defines`, e.g. objects.frag's FORCE_OPAQUE for the character preview and
+    // DISTORTION for the distortion bin): `defineStr` is osg::State::getDefineString() for the
+    // shader ("#define FORCE_OPAQUE 1\n", empty when none is set), inserted as
+    // deps/src/osg Shader.cpp PerContextShader::compileShader does: CRLF -> " \n", the first
+    // "#version" line (after leading blanks) moved in front of the defines and commented out in
+    // place; without a #version line the defines go first. Empty `defineStr`: unchanged. The
+    // concatenation is what WebGL compiles, so the module hash (and permutations.mjs
+    // withOsgDefines) is taken over it.
+    std::string withShaderDefines(std::string source, std::string_view defineStr);
     // Candidate module paths, best first, relative to the WGSL root (/resources/shaders/wgsl):
     //   1. <hash16>.<stage>.clip.wgsl    (only when `clipDistances`; writes clip_distances, WG8)
     //   2. <hash16>.<stage>.wgsl          wgsl-bake.mjs output for this exact WebGL source

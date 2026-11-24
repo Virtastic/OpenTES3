@@ -1586,6 +1586,34 @@ namespace OmwWgpu
         return std::string(name.substr(sp + 1));
     }
 
+    std::string withShaderDefines(std::string source, std::string_view defineStr)
+    {
+        if (defineStr.empty())
+            return source;
+        // replaceAll(source, "\r\n", " \n")
+        for (std::size_t p = source.find("\r\n"); p != std::string::npos; p = source.find("\r\n", p + 2))
+            source.replace(p, 2, " \n");
+        std::string versionLine;
+        std::size_t previous = 0;
+        while (previous != std::string::npos)
+        {
+            const std::size_t start = source.find_first_not_of(" \t", previous);
+            const std::size_t end = start != std::string::npos ? source.find_first_of("\n\r", start) : std::string::npos;
+            if (end == std::string::npos)
+                break;
+            if (end - start >= 8 && source.compare(start, 8, "#version") == 0)
+            {
+                versionLine = source.substr(start, end - start + 1);
+                if (versionLine.back() != '\n')
+                    versionLine.push_back('\n');
+                source.insert(start, "// following version spec has been automatically reassigned to start of source list: ");
+                break;
+            }
+            previous = end + 1 < source.size() ? end + 1 : std::string::npos;
+        }
+        return versionLine + std::string(defineStr) + source;
+    }
+
     std::string stageOfTemplate(std::string_view t)
     {
         auto ends = [&](std::string_view suffix) {

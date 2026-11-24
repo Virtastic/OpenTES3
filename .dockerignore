@@ -55,6 +55,7 @@ wasm-build/webgpu/wgsl-prep.mjs
 wasm-build/webgpu/wgsl-bake.mjs
 wasm-build/webgpu/fetch-shader-tools.sh
 wasm-build/webgpu/wgsl/corpus.host.json
+wasm-build/webgpu/wgsl/captured-keys.txt
 
 # agent worktrees and local tool state
 .claude

@@ -1,3 +1,5 @@
+// Modified by Virtastic (https://virtastic.app) for OpenTES3, 2025-2026.
+// See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "myguitexture.hpp"
 
 #include <stdexcept>
@@ -146,7 +148,14 @@ namespace MyGUIPlatform
         newTexture->setImage(mLockedImage.get());
         // Tell the texture it can get rid of the image for static textures (since
         // they aren't expected to update much at all).
+#ifdef OMW_WEBGPU
+        // OT3-248: the opt-in WebGPU engine keeps the CPU copy. OSG drops the image at the GL
+        // upload, which in this engine happens on the hidden GL context just before the WebGPU
+        // recorder reads the texture, so fonts and static GUI atlases had nothing to upload.
+        newTexture->setUnRefImageDataAfterApply(false);
+#else
         newTexture->setUnRefImageDataAfterApply(mUsage.isValue(MyGUI::TextureUsage::Static) ? true : false);
+#endif
 
         mTexture = newTexture;
 

@@ -147,7 +147,7 @@ test('default build untouched: no build script runs the bake, no WGSL in fsroot,
   // build context; the WGSL the OMW_WEBGPU=1 link packs (wgsl/out, wgsl/templates) does.
   const di = read('.dockerignore').split('\n').map((l) => l.trim());
   for (const p of ['wasm-build/webgpu/.tools', 'wasm-build/webgpu/tools', 'wasm-build/webgpu/permutations.mjs',
-    'wasm-build/webgpu/wgsl-prep.mjs', 'wasm-build/webgpu/wgsl/corpus.host.json']) assert.ok(di.includes(p), `.dockerignore lacks ${p}`);
+    'wasm-build/webgpu/wgsl-prep.mjs', 'wasm-build/webgpu/wgsl/corpus.host.json', 'wasm-build/webgpu/wgsl/captured-keys.txt']) assert.ok(di.includes(p), `.dockerignore lacks ${p}`);
   assert.ok(!di.some((l) => /^wasm-build\/webgpu\/wgsl\/?(out|templates)?\/?$/.test(l)), 'wgsl/out and wgsl/templates must stay in the context');
   assert.match(read('.gitignore'), /\nwasm-build\/webgpu\/wgsl\/corpus\.host\.json\n/);
   const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true })
@@ -449,6 +449,94 @@ test('permutations: the omwfx passes re-assembled from fx/pass.cpp cover every s
   assert.match(techs[1].passes[1].frag, /uniform sampler2D RT_NoMipmap;/); // rt1 of bloomlinear:horizontal
   assert.match(techs[2].passes[0].frag, /#define OMW_NORMALS 1/); // debug.omwfx pass_normals = true
   assert.deepEqual(b.coverage({ keys: [], sources }, { shaderDir: SHADERS, notOnWeb: Object.fromEntries(b.sceneTemplates().map((t: string) => [t, 'x'])) }).missingPasses, []);
+});
+
+// ---- OT3-248: the bake hashes what the browser compiles -------------------------------------------
+// The first OMW_WEBGPU=1 boot in the world (2026-11-24) missed every scene module: the bake read
+// openmw/files/shaders, but the engine loads the fsroot/resources copies (two header lines fewer,
+// so every '#line' differs), and the browser runs with reverse-z (Chrome's EXT_clip_control) and
+// the post-processor's distorionRTRatio global.
+const stripHeader = (t: string) => t.replace(/^\/\/ Modified by Virtastic \(https:\/\/virtastic\.app\) for OpenTES3, 2025-2026\.\n\/\/ See WASM_ADAPTATIONS\.md at the repository root for details of the changes\.\n/, '');
+
+test('OT3-248: the bake reads the shader trees link-openmw.sh packs, which match openmw/files but for the header', opts, async () => {
+  const b = await load();
+  assert.equal(b.SHADER_DIR, join(ROOT, 'fsroot', 'resources', 'shaders'));
+  assert.equal(b.OMWFX_DIR, join(ROOT, 'fsroot', 'resources', 'vfs', 'shaders'));
+  assert.match(read('wasm-build', 'link-openmw.sh'), /--preload-file "\$ROOT\/fsroot@\/"/);
+  const walk = (d: string, rel = ''): string[] => readdirSync(join(d, rel), { withFileTypes: true })
+    .flatMap((e) => (e.isDirectory() ? walk(d, join(rel, e.name)) : [join(rel, e.name)]));
+  for (const [copy, up] of [[b.SHADER_DIR, b.UPSTREAM_SHADER_DIR], [b.OMWFX_DIR, b.UPSTREAM_OMWFX_DIR]]) {
+    const files = walk(up).filter((f) => !f.endsWith('CMakeLists.txt'));
+    assert.deepEqual(walk(copy).sort(), files.sort(), copy);
+    const differ = files.filter((f) => stripHeader(readFileSync(join(up, f), 'utf8')) !== stripHeader(readFileSync(join(copy, f), 'utf8')));
+    assert.deepEqual(differ, [], `fsroot copy out of step with ${up} (copy the file over, keep the copy header-free)`);
+  }
+  const m = await loadPerms();
+  assert.equal(m.GLOBAL_DEFINES.reverseZ, '1', 'Chrome exposes EXT_clip_control: depth.cpp turns reverse-z on');
+  assert.equal(m.GLOBAL_DEFINES.distorionRTRatio, '0.250000');
+  assert.ok(m.fxDefines({ fragOut: true, hdr: false, normals: false, flat: '' }).some(([k, v]: [string, string]) => k === '@reverseZ' && v === '1'));
+});
+
+test('OT3-248: OSG import_defines insertion (withOsgDefines) as the bridge does it (scene_logic withShaderDefines)', opts, async () => {
+  const m = await loadPerms();
+  assert.equal(m.withOsgDefines('#version 300 es\nprecision highp float;\n', ''), '#version 300 es\nprecision highp float;\n');
+  assert.equal(m.withOsgDefines('#version 300 es\nprecision highp float;\n', '#define FORCE_OPAQUE 1\n'),
+    '#version 300 es\n#define FORCE_OPAQUE 1\n// following version spec has been automatically reassigned to start of source list: #version 300 es\nprecision highp float;\n');
+  assert.equal(m.withOsgDefines('\n  #version 300 es\r\nvoid main(){}', '#define A\n'),
+    '#version 300 es \n#define A\n\n  // following version spec has been automatically reassigned to start of source list: #version 300 es \nvoid main(){}');
+  assert.equal(m.withOsgDefines('void main(){}\n', '#define A 1\n'), '#define A 1\nvoid main(){}\n');
+  // the character preview's objects.frag variants are programs of their own
+  const fo = m.permutations().filter((p: Any) => p[4]);
+  assert.ok(fo.length >= 10 && fo.every((p: Any) => p[0] === 'objects.frag' && /^#define FORCE_OPAQUE [01]\n$/.test(p[4])));
+});
+
+test('OT3-248: captured permutation keys pair into programs; lone stages, stereo-only and known keys are left out', opts, async () => {
+  const m = await loadPerms();
+  const base = 'additiveBlending=0|alphaFunc=519|diffuseMap=1|normalMapUV=1';
+  assert.deepEqual(m.parseKey(`compatibility/objects.vert|${base}`), ['objects.vert', { additiveBlending: '0', alphaFunc: '519', diffuseMap: '1', normalMapUV: '1' }]);
+  const warned: string[] = [];
+  const got = m.capturedPermutations([
+    `compatibility/objects.vert|${base}`, `compatibility/objects.frag|${base}`, `compatibility/objects.frag|${base}`,
+    'compatibility/terrain.frag|blendMap=7', 'compatibility/multiview_resolve.vert', 'compatibility/multiview_resolve.frag', 'compatibility/gui.vert',
+  ], [['gui.vert', {}, 'gui', [0]]], 40, { warn: (w: string) => warned.push(w) });
+  assert.deepEqual(got.map((p: Any) => [p[0], p[3]]), [['objects.vert', [40]], ['objects.frag', [40]]]);
+  assert.deepEqual(warned, ['captured key without its other stage, left out: compatibility/terrain.frag|blendMap=7']);
+  assert.throws(() => m.capturedPermutations(['compatibility/objects.vert|b=1|a=0'], []), /not in ShaderManager's order/);
+  // the committed file only holds keys the built-in list lacks, every one paired
+  const file = m.readCapturedKeys();
+  const all = new Set(m.permutations().map(([t, d]: [string, Record<string, string>]) => m.permutationKey(t, d)));
+  for (const k of file) assert.ok(all.has(k), k);
+});
+
+test('OT3-248: the bridge hashes define variants and never reads a released image as a render target; the smoke saves the capture', opts, () => {
+  const br = read('wasm-build', 'webgpu', 'osg', 'osg_wgpu_bridge.cpp');
+  assert.match(br, /getDefineString\(sh->getShaderDefines\(\)\)/);
+  assert.match(br, /info\.source = withShaderDefines\(std::move\(info\.source\), defineStr\);\n\s+if \(!info\.source\.empty\(\)\)\n\s+info\.hash16 = sha256Hex/);
+  const unref = br.indexOf('if (!first && tex->getUnRefImageDataAfterApply())');
+  assert.ok(unref > 0 && unref < br.indexOf('s.renderTarget = true;'), 'released images are refused before the RTT branch');
+  assert.match(read('openmw', 'apps', 'openmw', 'mwgui', 'savegamedialog.cpp'), /#ifndef OMW_WEBGPU[^\n]*\n\s*texture->setUnRefImageDataAfterApply\(true\);\n#endif/);
+  const sc = read('wasm-build', 'webgpu', 'wgpu_scene.cpp');
+  assert.match(sc, /std::memcpy\(block, last\.data\(\), b\.size\);/, 'a block starts from the program\'s last values (GL keeps uniforms per program)');
+  const smoke = read('wasm-build', 'smoke.mjs');
+  assert.match(smoke, /globalThis\.__omwWgslMisses/);
+  assert.match(smoke, /A\.click = function \(\) \{\};/, 'the dump\'s download click must not navigate the page away');
+  assert.match(smoke, /'-shaders\.json'/);
+});
+
+test('OT3-248: every ShaderManager source of a WebGPU world capture has the hash permutations.mjs gives it', { ...opts, timeout: 300_000 }, async (t) => {
+  if (Object.keys(opts).length) return;
+  const m = await loadPerms();
+  try { m.buildExpander(); } catch (e) { t.skip(`no host expander: ${(e as Error).message.split('\n')[0]}`); return; }
+  const fx = JSON.parse(read('wasm-build', 'webgpu', 'test', 'fixtures', 'capture-hashes-2026-11-24.json'));
+  assert.equal(fx.format, 'omw-capture-hashes/1');
+  const perms = fx.entries.filter((e: Any) => e.key).map((e: Any) => [...m.parseKey(e.key), e.key, [], e.osgDefines]);
+  const x = m.expandAll(perms);
+  assert.deepEqual(x.failed, []);
+  const have = new Set(x.sources.map((s: Any) => s.hash));
+  assert.deepEqual(fx.entries.filter((e: Any) => !have.has(e.hash)).map((e: Any) => e.key || e.omwfx), [], 'captured sources the host expansion does not reproduce');
+  // and the full host list (what the bake translates) holds all of them
+  const all = new Set(m.expandAll().sources.map((s: Any) => s.hash));
+  assert.deepEqual(fx.entries.filter((e: Any) => !all.has(e.hash)).map((e: Any) => e.key || e.omwfx), [], 'captured sources the host corpus lacks');
 });
 
 test('fetch-shader-tools.sh: every download is pinned by sha256 and checked before use; no docker', opts, () => {

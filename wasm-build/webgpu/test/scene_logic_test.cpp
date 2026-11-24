@@ -664,6 +664,17 @@ int main()
         CHECK_EQ(templateNameFromShaderName("core/ripples_blobber.comp"), std::string("core/ripples_blobber.comp"));
         CHECK_EQ(templateNameFromShaderName("x1 y"), std::string("x1 y"));
         CHECK_EQ(stageOfTemplate("compatibility/water.frag"), std::string("frag"));
+        // OT3-248: OSG's import_defines insertion, byte for byte as a ?shaderlog=1 capture of
+        // objects.frag under the character preview's FORCE_OPAQUE (2026-11-24)
+        CHECK_EQ(withShaderDefines("#version 300 es\nprecision highp float;\n", ""),
+            std::string("#version 300 es\nprecision highp float;\n"));
+        CHECK_EQ(withShaderDefines("#version 300 es\nprecision highp float;\n", "#define FORCE_OPAQUE 1\n"),
+            std::string("#version 300 es\n#define FORCE_OPAQUE 1\n// following version spec has been automatically "
+                        "reassigned to start of source list: #version 300 es\nprecision highp float;\n"));
+        CHECK_EQ(withShaderDefines("\n  #version 300 es\r\nvoid main(){}", "#define A\n"),
+            std::string("#version 300 es \n#define A\n\n  // following version spec has been automatically "
+                        "reassigned to start of source list: #version 300 es \nvoid main(){}"));
+        CHECK_EQ(withShaderDefines("void main(){}\n", "#define A 1\n"), std::string("#define A 1\nvoid main(){}\n"));
         CHECK_EQ(stageOfTemplate("lib/x.glsl"), std::string());
         const std::vector<std::string> c = wgslModuleCandidates("compatibility/objects.vert", "0123456789abcdef", false);
         CHECK((c == std::vector<std::string>{ "0123456789abcdef.vert.wgsl", "templates/compatibility/objects.vert.wgsl" }));

@@ -109,8 +109,14 @@ test('WG11: the MyGUI WebGPU hook is one OMW_WEBGPU block at the end of myguiren
   assert.match(bridge, /void drawBatch\(osg::RenderInfo& renderInfo, const void\* vertices, std::size_t vertexCount, std::size_t arrayBytes\)/);
   assert.match(bridge, /MyGUIPlatform::WebGpu::draw\(info, drawable\)/);
   // Nothing else in the platform includes the header.
-  for (const f of ['myguiplatform.cpp', 'myguitexture.cpp', 'myguirendermanager.hpp', 'myguidatamanager.cpp']) {
+  for (const f of ['myguiplatform.cpp', 'myguirendermanager.hpp', 'myguidatamanager.cpp']) {
     const p = join(ROOT, 'openmw', 'components', 'myguiplatform', f);
     if (existsSync(p)) assert.doesNotMatch(readFileSync(p, 'utf8'), /myguiwebgpu|OMW_WEBGPU/, f);
   }
+  // OT3-248: myguitexture.cpp's one OMW_WEBGPU block keeps the GUI images (the WebGPU recorder
+  // reads them after the hidden GL upload); every other engine keeps the upstream line.
+  const tex = readFileSync(join(ROOT, 'openmw', 'components', 'myguiplatform', 'myguitexture.cpp'), 'utf8');
+  assert.doesNotMatch(tex, /myguiwebgpu/);
+  assert.equal(tex.match(/OMW_WEBGPU/g)?.length, 1);
+  assert.match(tex, /#ifdef OMW_WEBGPU\n(\s*\/\/[^\n]*\n)*\s*newTexture->setUnRefImageDataAfterApply\(false\);\n#else\n\s*newTexture->setUnRefImageDataAfterApply\(mUsage\.isValue\(MyGUI::TextureUsage::Static\) \? true : false\);\n#endif\n/);
 });

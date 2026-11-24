@@ -49,8 +49,17 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const ROOT = join(HERE, '..', '..');
-export const SHADER_DIR = join(ROOT, 'openmw', 'files', 'shaders');
-export const OMWFX_DIR = join(ROOT, 'openmw', 'files', 'data', 'shaders');
+// The shader trees the ENGINE loads: link-openmw.sh preloads fsroot/, so the browser reads
+// /resources/shaders and the omwfx techniques from /resources/vfs/shaders, the tracked copies
+// under fsroot/resources (OT3-248). openmw/files/shaders is the upstream tree they are copied from;
+// the two differ at least by the 'Modified by Virtastic' header lines, and every line a source
+// gains or loses moves the '#line' numbers of the expansion, so its hash, so the module lookup:
+// a bake from openmw/files missed every scene shader in the world (2026-11-24).
+export const SHADER_DIR = join(ROOT, 'fsroot', 'resources', 'shaders');
+export const OMWFX_DIR = join(ROOT, 'fsroot', 'resources', 'vfs', 'shaders');
+// Where the copies come from (fsroot-shaders.test.ts keeps the two in step, header aside).
+export const UPSTREAM_SHADER_DIR = join(ROOT, 'openmw', 'files', 'shaders');
+export const UPSTREAM_OMWFX_DIR = join(ROOT, 'openmw', 'files', 'data', 'shaders');
 export const DEFAULT_CORPUS = join(HERE, 'wgsl', 'corpus.json');
 export const DEFAULT_HOST_CORPUS = join(HERE, 'wgsl', 'corpus.host.json'); // permutations.mjs
 export const DEFAULT_OUT = join(HERE, 'wgsl', 'out');
@@ -59,8 +68,8 @@ export const TOOLS_DIR = join(HERE, '.tools');
 // Scene shader templates the web build never requests, so a walk cannot cover them. Anything
 // not listed here must show up in the corpus' permutation keys, or the coverage check fails.
 export const NOT_ON_WEB = {
-  'compatibility/multiview_resolve.vert': 'stereo/VR only (Stereo::getMultiview() is false in the browser)',
-  'compatibility/multiview_resolve.frag': 'stereo/VR only (Stereo::getMultiview() is false in the browser)',
+  'compatibility/multiview_resolve.vert': 'stereo/VR only: requested at startup (a capture lists its key) but never compiled or drawn, Stereo::getMultiview() is false in the browser',
+  'compatibility/multiview_resolve.frag': 'stereo/VR only: requested at startup (a capture lists its key) but never compiled or drawn, Stereo::getMultiview() is false in the browser',
   'compatibility/outline.vert': 'OpenMW-CS selection outline only (apps/opencs)',
   'compatibility/outline.frag': 'OpenMW-CS selection outline only (apps/opencs)',
   'compatibility/bs/default.vert': 'Bethesda Shader properties (Oblivion+ NIFs); retail Morrowind meshes carry none',

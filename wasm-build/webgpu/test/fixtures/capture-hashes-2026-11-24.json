@@ -1,0 +1,120 @@
+{
+ "format": "omw-capture-hashes/1",
+ "origin": "?nomw&skipintro=1&start=Village&renderer=webgpu&shaderlog=1 on morrowind:webgpu (06d58973), Chrome on the Arc A750, 2026-11-24",
+ "note": "sha256[0:16] of sources the browser compiled (WebGL2 shaderSource), each reproduced by permutations.mjs from its ShaderManager key; the OSG gl3 default shaders the capture also holds are not ShaderManager sources",
+ "entries": [
+  {
+   "key": "compatibility/gui.vert",
+   "hash": "b5a743fc1f7a2141"
+  },
+  {
+   "key": "compatibility/gui.frag",
+   "hash": "a31e5f02da27b136"
+  },
+  {
+   "key": "compatibility/shadowcasting.vert",
+   "hash": "0d46eafc967b077b"
+  },
+  {
+   "key": "compatibility/shadowcasting.frag|adjustCoverage=1|alphaFunc=519|alphaToCoverage=0|useGPUShader4=1",
+   "hash": "8f98abf3e4e5bc66"
+  },
+  {
+   "key": "compatibility/debug.vert",
+   "hash": "958acd794d9ca7ef"
+  },
+  {
+   "key": "compatibility/debug.frag",
+   "hash": "71ab72c10c42a4eb"
+  },
+  {
+   "key": "compatibility/fullscreen_tri.vert",
+   "hash": "b2618defcd2e0657"
+  },
+  {
+   "key": "compatibility/objects.vert|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|forcePPL=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=1|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
+   "hash": "55ba5b5e70a5bd5f"
+  },
+  {
+   "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|forcePPL=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=1|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
+   "hash": "47cfec9fc941cd9e"
+  },
+  {
+   "key": "compatibility/objects.vert|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
+   "hash": "791d2e3bb31adea8"
+  },
+  {
+   "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
+   "hash": "399ee81c500b6b0a"
+  },
+  {
+   "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
+   "osgDefines": "#define FORCE_OPAQUE 1\n",
+   "hash": "d24ea4f89dec1f06"
+  },
+  {
+   "key": "compatibility/ripples_blobber.frag|rippleMapSize=1024.0",
+   "hash": "d3b791b881fac10e"
+  },
+  {
+   "key": "compatibility/ripples_simulate.frag|rippleMapSize=1024.0",
+   "hash": "895a38d981dbc6ff"
+  },
+  {
+   "key": "compatibility/objects.vert|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=0|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
+   "hash": "7708b59b3793f4cc"
+  },
+  {
+   "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=0|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
+   "hash": "a9018a00e367c00d"
+  },
+  {
+   "key": "compatibility/terrain_composite.vert|blendMap=0",
+   "hash": "58720d71e0da4c60"
+  },
+  {
+   "key": "compatibility/terrain_composite.frag|blendMap=0",
+   "hash": "b2c8bea41393d126"
+  },
+  {
+   "key": "compatibility/terrain.vert|blendMap=0|normalMap=0|numViews=1|parallax=0|reconstructNormalZ=0|specularMap=0|useOVR_multiview=0|writeNormals=1",
+   "hash": "b0025b8f55619016"
+  },
+  {
+   "key": "compatibility/terrain.frag|blendMap=0|normalMap=0|numViews=1|parallax=0|reconstructNormalZ=0|specularMap=0|useOVR_multiview=0|writeNormals=1",
+   "hash": "ec99c5e06ebf1a51"
+  },
+  {
+   "key": "compatibility/objects.vert|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=1|normalMapUV=1|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
+   "hash": "bd4052c7596c3da3"
+  },
+  {
+   "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=1|normalMapUV=1|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
+   "hash": "e6cdc3b7aa8a9e23"
+  },
+  {
+   "key": "compatibility/sky.vert|numViews=1|useOVR_multiview=0",
+   "hash": "13a62c76775b55d9"
+  },
+  {
+   "key": "compatibility/sky.frag|numViews=1|useOVR_multiview=0",
+   "hash": "603976653ca058c8"
+  },
+  {
+   "omwfx": "omwfx/adjustments.omwfx:main.vert",
+   "hash": "3ceada40164bd01e"
+  },
+  {
+   "omwfx": "omwfx/adjustments.omwfx:main.frag",
+   "hash": "eb2099ab2281c033"
+  },
+  {
+   "omwfx": "omwfx/internal_distortion.omwfx:main.vert",
+   "hash": "8040cb2a79c9bfcd"
+  },
+  {
+   "omwfx": "omwfx/internal_distortion.omwfx:main.frag",
+   "hash": "5ecbe29aa1ff9aa3"
+  }
+ ]
+}

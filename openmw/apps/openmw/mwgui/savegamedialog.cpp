@@ -1,3 +1,5 @@
+// Modified by Virtastic (https://virtastic.app) for OpenTES3, 2025-2026.
+// See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "savegamedialog.hpp"
 
 #include <iomanip>
@@ -521,7 +523,9 @@ namespace MWGui
         texture->setFilter(osg::Texture::MIN_FILTER, osg::Texture::LINEAR);
         texture->setFilter(osg::Texture::MAG_FILTER, osg::Texture::LINEAR);
         texture->setResizeNonPowerOfTwoHint(false);
+#ifndef OMW_WEBGPU // OT3-248: the WebGPU recorder reads the image after the GL upload (myguitexture.cpp)
         texture->setUnRefImageDataAfterApply(true);
+#endif
 
         mScreenshotTexture = std::make_unique<MyGUIPlatform::OSGTexture>(texture);
         mScreenshot->setRenderItemTexture(mScreenshotTexture.get());

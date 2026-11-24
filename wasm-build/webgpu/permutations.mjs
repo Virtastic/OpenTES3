@@ -22,7 +22,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_HOST_CORPUS, SHADER_DIR, ROOT, TOOLS_DIR, hashSource } from './wgsl-bake.mjs';
+import { DEFAULT_HOST_CORPUS, NOT_ON_WEB, OMWFX_DIR, SHADER_DIR, ROOT, TOOLS_DIR, hashSource, templateOfKey } from './wgsl-bake.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const EXPAND_SRC = join(HERE, 'tools', 'shader_expand.cpp');
@@ -56,6 +56,12 @@ export const GLOBAL_DEFINES = {
 Object.assign(GLOBAL_DEFINES, {
   forcePPL: '1', clamp: '0', preLightEnv: '1', classicFalloff: '0', radialFog: '1', exponentialFog: '0',
   skyBlending: '1', particlePointLighting: '1', useGPUShader4: '0' /* std::to_string(clustered) */, useGLES: '1',
+  // OT3-248, from a ?shaderlog=1 capture on Chrome (Arc, 2026-11-24): [Camera] reverse z = true
+  // and Chrome's WebGL2 exposes EXT_clip_control, so depth.cpp logs "Using reverse-z depth buffer"
+  // and AutoDepth::isReversed() is true in the browser (renderingmanager.cpp:264; the omwfx
+  // header's @reverseZ reads the same flag). PostProcessor's constructor adds distorionRTRatio =
+  // std::to_string(DistortionRatio 0.25) to the globals (postprocessor.cpp:181).
+  reverseZ: '1', distorionRTRatio: f(0.25),
 });
 
 const STEREO = { useOVR_multiview: '0', numViews: '1' }; // Stereo::shaderStereoDefines, no multiview on the web
@@ -146,6 +152,17 @@ export function permutations() {
   let nextId = 0;
   const program = (name, defines, label) => { const id = nextId++; out.push([`${name}.vert`, defines, label, [id]], [`${name}.frag`, defines, label, [id]]); };
   for (const [label, m] of Object.entries(OBJECT_MATERIALS)) program('objects', materialDefines(m), `objects ${label}`);
+  // objects.frag imports two StateSet defines (#pragma import_defines(FORCE_OPAQUE, DISTORTION)),
+  // which OSG inserts after the expansion (withOsgDefines): the character preview sets
+  // FORCE_OPAQUE 1 on its root and 0 on blended parts (characterpreview.cpp:141, :252). The
+  // vertex shader imports nothing, so these programs share the material's vertex source.
+  // DISTORTION (postprocessor.cpp:170) needs a NIF distortion property retail meshes lack.
+  for (const [label, force] of [['diffuse', '1'], ['untextured', '1'], ['diffuse+normal', '1'], ['diffuse+normal+specular', '1'],
+    ['diffuse+env', '1'], ['diffuse+glow', '1'], ['alpha-tested', '1'], ['alpha-tested+a2c', '1'], ['alpha-tested+normal', '1'],
+    ['alpha-blended', '0'], ['alpha-blended+tested', '0'], ['additive', '0']]) {
+    const d = materialDefines(OBJECT_MATERIALS[label]), id = nextId++, l = `objects ${label} (character preview FORCE_OPAQUE ${force})`;
+    out.push(['objects.vert', d, l, [id]], ['objects.frag', d, l, [id], `#define FORCE_OPAQUE ${force}\n`]);
+  }
   // groundcover: ShaderVisitor with the "groundcover" prefix (mwrender/groundcover.cpp), alpha-tested grass
   for (const [label, m] of Object.entries({ 'grass': { alphaFunc: GL.GEQUAL }, 'grass+a2c': { alphaFunc: GL.GEQUAL, a2c: true },
     'grass+normal': { maps: { diffuseMap: 0, normalMap: 0 }, alphaFunc: GL.GEQUAL }, 'grass opaque': {} })) {
@@ -186,8 +203,85 @@ export function permutations() {
   fsFrag('ripples_blobber.frag', ripple, 'ripples blobber');
   fsFrag('ripples_simulate.frag', ripple, 'ripples simulate');
   out.push(['fullscreen_tri.vert', {}, 'fullscreen triangle', fullscreen]);
+  // what browser captures added (wgsl/captured-keys.txt): the define maps above cannot predict
+  // every material a mesh produces (a normal map on UV set 1, a particle system without the soft
+  // effect, ...), a ?shaderlog=1 run lists exactly what the engine asked for.
+  out.push(...capturedPermutations(readCapturedKeys(), out, nextId));
   return out;
 }
+
+// ---- captured permutation keys (OT3-248) ----------------------------------------------------------
+// wgsl/captured-keys.txt holds ShaderManager permutation keys (globalThis.__omwShaderKeys, which a
+// ?shaderlog=1 capture saves as `keys`), one per line, '#' comments. They are expanded on the host
+// like every entry above, with GLOBAL_DEFINES, so the corpus stays reproducible from the tree and
+// a vertex and a fragment key with the same template and defines pair into one program (the bake
+// needs programs to give both modules the same varying locations). Add a capture with
+//   node wasm-build/webgpu/permutations.mjs --add-capture <omw-<label>-shaders.json | omw-shaderlog.json>
+export const CAPTURED_KEYS = join(HERE, 'wgsl', 'captured-keys.txt');
+
+export function readCapturedKeys(path = CAPTURED_KEYS) {
+  if (!existsSync(path)) return [];
+  return readFileSync(path, 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+}
+
+// 'compatibility/objects.vert|a=1|b=0' -> ['objects.vert', { a: '1', b: '0' }] (permutationKey's inverse)
+export function parseKey(key) {
+  const [t, ...kv] = key.split('|');
+  const d = {};
+  for (const x of kv) {
+    const i = x.indexOf('=');
+    if (i <= 0) throw new Error(`bad permutation key part '${x}' in ${key}`);
+    d[x.slice(0, i)] = x.slice(i + 1);
+  }
+  return [t.startsWith('compatibility/') ? t.slice('compatibility/'.length) : t, d];
+}
+
+// The captured keys the built-in list lacks, as permutations: vertex + fragment pairs with equal
+// defines become programs; a lone stage whose template has no other source in the list is
+// reported and left out (a module without a program cannot share varying locations).
+export function capturedPermutations(keys, existing = [], firstId = 0, { notOnWeb = NOT_ON_WEB, warn = (m) => console.error(m) } = {}) {
+  const have = new Set(existing.map(([t, d]) => permutationKey(t, d)));
+  const groups = new Map();
+  for (const key of new Set(keys)) {
+    if (have.has(key)) continue;
+    const [t, d] = parseKey(key);
+    const full = permutationKey(t, d);
+    if (full !== key) throw new Error(`permutation key not in ShaderManager's order: ${key}`);
+    if (templateOfKey(key) in notOnWeb) continue;
+    const dot = t.lastIndexOf('.');
+    const g = `${t.slice(0, dot)}|${key.slice(key.indexOf('|') + 1 || key.length)}`;
+    if (!groups.has(g)) groups.set(g, {});
+    groups.get(g)[t.slice(dot + 1)] = [t, d];
+  }
+  const out = [];
+  let id = firstId;
+  for (const [g, st] of groups) {
+    if (st.vert && st.frag) {
+      const label = `captured ${g.split('|', 1)[0]} #${id}`;
+      out.push([st.vert[0], st.vert[1], label, [id]], [st.frag[0], st.frag[1], label, [id]]);
+      ++id;
+    } else warn(`captured key without its other stage, left out: ${permutationKey(...(st.vert || st.frag || st.comp))}`);
+  }
+  return out;
+}
+
+// Appends the keys of a capture the corpus does not have yet; returns them.
+export function addCapture(capture, path = CAPTURED_KEYS, label = '') {
+  const keys = (capture.shaderlog ? capture.shaderlog.keys : capture.keys) || [];
+  const before = readCapturedKeys(path);
+  const known = new Set([...permutations().map(([t, d]) => permutationKey(t, d)), ...before]);
+  const fresh = [...new Set(keys)].filter((k) => !known.has(k) && !(templateOfKey(k) in NOT_ON_WEB));
+  if (fresh.length) {
+    const head = existsSync(path) ? readFileSync(path, 'utf8') : CAPTURED_HEADER;
+    writeFileSync(path, head.replace(/\n*$/, '\n') + `# ${new Date().toISOString().slice(0, 10)} ${label}\n` + fresh.join('\n') + '\n');
+  }
+  return fresh;
+}
+
+const CAPTURED_HEADER = `# ShaderManager permutation keys seen in browser captures that permutations.mjs's own list lacks.
+# Written by: node wasm-build/webgpu/permutations.mjs --add-capture <capture.json>  (docs/WEBGPU.md WG5)
+# Expanded on the host with GLOBAL_DEFINES like every other permutation; vert+frag pairs = programs.
+`;
 
 // ---- omwfx post-processing passes ----------------------------------------------------------------
 // fx/pass.cpp getPassHeader + Pass::compile, re-assembled for the web build (its __EMSCRIPTEN__
@@ -197,7 +291,7 @@ export function permutations() {
 // `static = false`). The structure is the engine's; the bytes may differ from a WebGL capture
 // (#line numbers), so a capture's omwfx sources win when both exist. FX_DEFINES lists every
 // placeholder; a template placeholder it lacks fails the run (the template changed).
-export const OMWFX_DIR = join(ROOT, 'openmw', 'files', 'data', 'shaders');
+export { OMWFX_DIR } from './wgsl-bake.mjs'; // fsroot/resources/vfs/shaders, as the engine loads them
 const PASS_CPP = join(ROOT, 'openmw', 'components', 'fx', 'pass.cpp');
 const rawString = (cpp, start) => {
   const i = cpp.indexOf(start);
@@ -206,13 +300,13 @@ const rawString = (cpp, start) => {
   return cpp.slice(b, e);
 };
 
-export function fxDefines({ fragOut, hdr, normals, flat }) {
+export function fxDefines({ fragOut, hdr, normals, flat, reverseZ = GLOBAL_DEFINES.reverseZ }) {
   return [ // fx/pass.cpp getPassHeader, in its order (each replaced everywhere, in turn)
     ['@pointLightCount', String(40 * 3)], // SceneUtil::PPLightBuffer::sMaxPPLightsArraySize
     ['@apiVersion', '5'], // OPENMW_POSTPROCESSING_API_REVISION (CMakeLists.txt)
     ['@version', '300'], ['@multiview', '0'], ['@fragmentStage', fragOut ? '1' : '0'], ['@builtinSampler', 'sampler2D'],
     ['@profile', 'es'], ['@extensions', ''], ['@uboStruct', flat], ['@structUniform', ''], ['@ubo', '0'],
-    ['@normals', normals ? '1' : '0'], ['@reverseZ', '0'], ['@radialFog', '1'], ['@exponentialFog', '0'], ['@hdr', hdr ? '1' : '0'],
+    ['@normals', normals ? '1' : '0'], ['@reverseZ', reverseZ], ['@radialFog', '1'], ['@exponentialFog', '0'], ['@hdr', hdr ? '1' : '0'],
     ['@in', 'in'], ['@out', 'out'], ['@position', 'gl_Position'], ['@texture1D', 'texture'], ['@texture2DArray', 'texture'],
     ['@texture2D', 'texture'], ['@texture3D', 'texture'], ['@vertex', '_omw_Vertex'], ['@fragColor', '_omw_FragColor'],
     ['@useBindings', '1'], ['@fragBinding', 'out vec4 omw_FragColor;'],
@@ -342,6 +436,30 @@ export function buildExpander({ force = false } = {}) {
   return EXPAND_BIN;
 }
 
+// OSG's StateSet define insertion (deps/src/osg Shader.cpp PerContextShader::compileShader), as
+// scene_logic.cpp withShaderDefines does it for the bridge's hash: CRLF -> ' \n', the first
+// '#version' line moved in front of the defines and commented out in place.
+export function withOsgDefines(source, defineStr) {
+  if (!defineStr) return source;
+  let src = source.replaceAll('\r\n', ' \n'), version = '', prev = 0;
+  while (prev !== -1) {
+    const m = /[^ \t]/.exec(src.slice(prev));
+    if (!m) break;
+    const start = prev + m.index;
+    const nl = src.slice(start).search(/[\n\r]/);
+    if (nl < 0) break;
+    const end = start + nl;
+    if (end - start >= 8 && src.startsWith('#version', start)) {
+      version = src.slice(start, end + 1);
+      if (!version.endsWith('\n')) version += '\n';
+      src = src.slice(0, start) + '// following version spec has been automatically reassigned to start of source list: ' + src.slice(start);
+      break;
+    }
+    prev = end + 1 < src.length ? end + 1 : -1;
+  }
+  return version + defineStr + src;
+}
+
 // Expands every permutation; returns { keys, sources: [{hash, stage, source, template, key, label}], failed }.
 export function expandAll(perms = permutations(), globals = GLOBAL_DEFINES, work = join(TOOLS_DIR, 'build')) {
   const bin = buildExpander();
@@ -352,11 +470,12 @@ export function expandAll(perms = permutations(), globals = GLOBAL_DEFINES, work
   const blocks = parseExpandOutput(readFileSync(out));
   const failed = [], sources = [], seen = new Map(), keys = [], ends = new Map();
   for (const b of blocks) {
-    const [t, d, label, ids] = perms[b.index];
+    const [t, d, label, ids, osgDefines] = perms[b.index];
     const key = permutationKey(t, d);
     if (!b.ok) { failed.push({ key, label }); continue; }
     keys.push(key);
     const stage = t.endsWith('.vert') ? 'vert' : t.endsWith('.frag') ? 'frag' : 'comp';
+    b.source = withOsgDefines(b.source, osgDefines);
     const hash = hashSource(b.source);
     for (const id of ids || []) {
       if (!ends.has(id)) ends.set(id, {});
@@ -398,6 +517,14 @@ export function toCorpus(x) {
 }
 
 function main(argv) {
+  const a = argv.indexOf('--add-capture');
+  if (a >= 0) {
+    const f = argv[a + 1];
+    const fresh = addCapture(JSON.parse(readFileSync(f, 'utf8')), CAPTURED_KEYS, f.split('/').pop());
+    console.log(`${fresh.length} new permutation keys -> ${CAPTURED_KEYS}`);
+    for (const k of fresh) console.log(`  ${k}`);
+    return 0;
+  }
   const i = argv.indexOf('--out');
   const outPath = i >= 0 ? argv[i + 1] : DEFAULT_HOST_CORPUS;
   const x = expandAll();

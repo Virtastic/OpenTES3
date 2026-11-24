@@ -81,6 +81,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <set>
 #include <string>
 #include <typeinfo>
@@ -195,40 +196,52 @@ namespace
         std::string templateName;
         std::string hash16;
         std::string source; // as WebGL compiles it (for the miss record)
+        const void* id = nullptr; // the module cache key: the osg::Shader, or this entry for a define variant
     };
-    std::unordered_map<const osg::Shader*, ShaderInfo> gShaders;
+    // Per osg::Shader, one entry per StateSet define string it was drawn with ("" for none; OSG
+    // compiles one PerContextShader per define string, Shader.cpp getPCS).
+    std::unordered_map<const osg::Shader*, std::map<std::string, ShaderInfo>> gShaders;
 
     // The key wgsl-bake.mjs uses is the sha256 of the source the browser's shaderSource() saw:
     // osg::Shader's source after OSG's own builtin conversion (gl_Vertex -> osg_Vertex, ...),
-    // which PerContextShader applies to vertex shaders when aliasing or the matrix uniforms are
-    // on (both are, engine.cpp:198). Fragment shaders reach GL unchanged.
-    // VERIFY at the first bake: the hash of a captured corpus entry equals this one for the same
-    // shader (OSG 3.6 may also insert its own #define lines; OpenMW sets none on the web).
+    // then, for a shader that imports StateSet defines (#pragma import_defines: objects.frag's
+    // FORCE_OPAQUE in the character preview, DISTORTION in the distortion bin), OSG's define
+    // insertion with the define string of the current state (withShaderDefines, OT3-248).
+    // Verified against a ?shaderlog=1 capture (2026-11-24): every recorded hash equals the
+    // sha256 of a captured source.
     const ShaderInfo& shaderInfo(const osg::Shader* sh, const osg::State& state)
     {
-        auto it = gShaders.find(sh);
-        if (it != gShaders.end())
+        const std::string defineStr = sh->getShaderDefines().empty()
+            ? std::string()
+            : const_cast<osg::State&>(state).getDefineString(sh->getShaderDefines());
+        auto& variants = gShaders[sh];
+        auto it = variants.find(defineStr);
+        if (it != variants.end())
             return it->second;
-        ShaderInfo info;
+        ShaderInfo& info = variants[defineStr];
         info.templateName = templateNameFromShaderName(sh->getName());
         info.source = sh->getShaderSource();
         // As OSG compiles it (deps/src/osg Shader.cpp compileShader): the conversion runs on EVERY
         // stage, its stage/aliasing check is commented out there. wgsl-bake hashes that string
         // (tools/shader_expand.cpp applies it to every stage too).
         state.convertVertexShaderSourceToOsgBuiltIns(info.source);
+        info.source = withShaderDefines(std::move(info.source), defineStr);
         if (!info.source.empty())
             info.hash16 = sha256Hex(info.source).substr(0, 16);
+        // std::map nodes do not move, so a variant's address is a stable cache key; forgotten in
+        // installSceneBridge's onDeleted with the shader.
+        info.id = defineStr.empty() ? static_cast<const void*>(sh) : static_cast<const void*>(&info);
         observer().watch(sh);
-        return gShaders.emplace(sh, std::move(info)).first->second;
+        return info;
     }
 
-    ShaderSource shaderSource(const ShaderInfo& info, const osg::Shader* sh)
+    ShaderSource shaderSource(const ShaderInfo& info, const osg::Shader*)
     {
         ShaderSource s;
         s.templateName = info.templateName;
         s.hash16 = info.hash16;
         s.glsl = &info.source;
-        s.id = sh;
+        s.id = info.id;
         return s;
     }
 
@@ -306,6 +319,19 @@ namespace
             return nullptr;
         }
 
+        if (!first && tex->getUnRefImageDataAfterApply())
+        {
+            // OT3-248: not a render target. OSG dropped the image when it uploaded it to the
+            // (hidden) GL context, before this draw recorded it, so no bytes are left to upload;
+            // it was read as an RTT with the image's format (MyGUI fonts: GL_LUMINANCE_ALPHA,
+            // "[gpu] render target format 0x190a unsupported", missingTextures 1 per frame with
+            // text on screen). The OMW_WEBGPU engine keeps the images it can (myguitexture.cpp,
+            // savegamedialog.cpp); anything else lands here and is counted as missing.
+            logOnce(std::string("unref:") + tex->getName(),
+                "[gpu] texture image released after its GL upload (unRefImageDataAfterApply): '" + tex->getName() + "' "
+                    + std::to_string(tex->getTextureWidth()) + "x" + std::to_string(tex->getTextureHeight()));
+            return nullptr;
+        }
         if (!first || !first->data())
         {
             // An RTT target (water, shadow, local map, ripples), allocated by size and format.
@@ -1474,7 +1500,13 @@ namespace omw::wg
         // every SceneView's CullVisitor::create() clones this one.
         osgUtil::CullVisitor::prototype() = new RecordingCullVisitor;
         observer().onDeleted = [](void* object) {
-            gShaders.erase(static_cast<const osg::Shader*>(object));
+            if (auto it = gShaders.find(static_cast<const osg::Shader*>(object)); it != gShaders.end())
+            {
+                for (const auto& [defines, info] : it->second)
+                    if (info.id != object)
+                        Scene::instance().forgetObject(info.id); // a define variant's module cache entry
+                gShaders.erase(it);
+            }
             gTextures.erase(static_cast<const osg::Texture*>(object));
         };
         std::printf("[gpu] scene bridge installed\n");

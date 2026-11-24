@@ -408,10 +408,38 @@ capture or a new entry in `permutations.mjs`; the miss path covers the rest at r
 in the checkout the image is built from. Tests: `server/test/webgpu-wgsl.test.ts` (the host
 corpus end to end when the tools are there, ~35 s).
 
-Capture (unchanged, still useful): `?shaderlog=1` on the WebGL2 page wraps `shaderSource` and
-`omwShaderDump()` saves `omw-shaderlog.json`; save it as `wasm-build/webgpu/wgsl/corpus.json` to
-bake exactly what a walk compiled (it has no program list, so its modules number their varyings on
-their own: pair them, or prefer the host corpus).
+Capture: `?shaderlog=1` on the page wraps `shaderSource` and `omwShaderDump()` saves
+`omw-shaderlog.json`. `wasm-build/smoke.mjs` saves it without the download, with a WebGPU run's
+`globalThis.__omwWgslMisses`, as `/tmp/omw-<label>-shaders.json` (the one-browser capture,
+`~/opentes3-work/wg-capture.sh`, puts it next to the PNG).
+
+**The first world boot (2026-11-24, OT3-248): every scene module missed, and why.** The menu drew
+(gui, fullscreen) but in `?nomw&start=Village` sky and objects (and two omwfx passes) logged
+`[gpu] wgsl miss`. A capture of the same run showed the bridge's hashes equal the browser's
+(sha256 of what `shaderSource` got), so the bake had baked other sources:
+1. **Wrong shader tree.** The engine loads `fsroot/resources/shaders` and
+   `fsroot/resources/vfs/shaders` (tracked copies; link-openmw.sh preloads `fsroot@/`), not
+   `openmw/files/shaders`. The copies lack the two "Modified by Virtastic" header lines, which moves
+   every `#line` of the expansion. `wgsl-bake.mjs` `SHADER_DIR`/`OMWFX_DIR` now name the fsroot
+   copies; a test keeps the two trees equal but for that header.
+2. **Reverse-Z is on in the browser.** Chrome's WebGL2 exposes `EXT_clip_control`, so depth.cpp
+   logs "Using reverse-z depth buffer": `@reverseZ` is 1 (scene and omwfx header). WG9's premise
+   ("the baked modules are the @reverseZ 0 sources") was wrong, see OT3-922.
+3. **`distorionRTRatio`** = `0.250000`, a global the PostProcessor adds (postprocessor.cpp:181).
+4. **OSG define variants.** objects.frag imports `FORCE_OPAQUE` and `DISTORTION`; OSG compiles one
+   source per StateSet define string (the character preview: FORCE_OPAQUE 1, blended parts 0). The
+   bridge hashes per (shader, define string) and the host list carries the preview variants
+   (`withOsgDefines`, the same insertion as scene_logic `withShaderDefines`).
+5. **Materials the list did not predict**: a normal map on UV set 1, a particle system without the
+   soft effect. `wgsl/captured-keys.txt` (committed) holds ShaderManager keys captures saw that
+   the built-in list lacks; they are expanded on the host like the rest (so vertex and fragment
+   still pair into programs). Add a capture with
+   `node wasm-build/webgpu/permutations.mjs --add-capture <omw-<label>-shaders.json>`.
+
+Evidence: `wasm-build/webgpu/test/fixtures/capture-hashes-2026-11-24.json`, the 28 ShaderManager
+sources of that capture by hash; webgpu-wgsl.test.ts reproduces every one from its key and checks
+the host corpus holds it (4 tests fail on the previous tree). Not ShaderManager sources and not
+recorded: OSG's own `gl3_VertexShader`/`gl3_FragmentShader` defaults (no draw used them).
 
 ### WG6 (OT3-248) core scene
 
@@ -487,8 +515,9 @@ remapped: check each where it reaches `gl_Position`.
 `<sha256-16>.<vert|frag|comp>[.clip].wgsl` where the hash is over the source as WebGL compiles it
 (the bridge reproduces it: `osg::Shader::getShaderSource()` plus OSG's
 `convertVertexShaderSourceToOsgBuiltIns`, on EVERY stage as OSG's Shader.cpp runs it, whose stage
-check is commented out; the host corpus is hashed the same way; VERIFY at the first bake that the
-bridge's hashes equal the bake's), then `templates/<template>[.clip].wgsl` for templates WebGL
+check is commented out, then OSG's StateSet define insertion for a shader that imports defines
+(`withShaderDefines`, below); the host corpus is hashed the same way; verified 2026-11-24 against a
+capture, OT3-248), then `templates/<template>[.clip].wgsl` for templates WebGL
 never sees. Each module has a **`<module>.wgsl.reflect` sidecar** (`omw-wgsl-reflect 1`; lines
 `stage`, `entry`, `workgroup x y z`, `block g b size`, `uniform g b offset type arrayCount name`,
 `texture g b unit 2d|2darray|cube|3d float|unfilterable|depth|uint|sint name`,

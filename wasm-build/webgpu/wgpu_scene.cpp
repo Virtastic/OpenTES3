@@ -372,6 +372,14 @@ namespace OmwWgpu
             std::shared_ptr<Module> vs, fs;
             std::vector<BindGroupLayoutInfo> groups; // index = group number
             WGPUPipelineLayout layout = nullptr;
+            // OT3-248: GL keeps a uniform's value in the program object, and OSG only applies the
+            // uniforms the current state has, so a draw without one (terrain in the shadow casting
+            // pass: no osg_FrontMaterial_*, colorMode, alphaRef) reads what the previous draw with
+            // this program set, or 0 when nothing ever did. Each block starts from this mirror of
+            // the last values written, keyed by (group << 16 | binding), and `everSet` names the
+            // uniforms some draw supplied (missingUniforms counts only the others).
+            mutable std::map<std::uint32_t, std::vector<std::uint8_t>> lastBlocks;
+            mutable std::set<std::string, std::less<>> everSet;
         };
 
         struct Tex
@@ -1478,7 +1486,9 @@ namespace OmwWgpu
                     if (!off)
                         return false; // ring full this frame; it grows next frame
                     std::uint8_t* block = uniformMirror.data() + *off;
-                    std::memset(block, 0, b.size);
+                    std::vector<std::uint8_t>& last = prog.lastBlocks[(g << 16) | b.binding];
+                    last.resize(b.size, 0);
+                    std::memcpy(block, last.data(), b.size);
                     for (const Module* m : { prog.vs.get(), prog.fs.get() })
                     {
                         if (!m)
@@ -1490,16 +1500,24 @@ namespace OmwWgpu
                             UniformValue v;
                             if (!inputs.uniform(u.name, v))
                             {
-                                ++stats.missingUniforms;
-                                logOnce("uniform:" + u.name, "[gpu] uniform not found: " + u.name);
+                                // keeps the program's last value (the mirror), as GL does
+                                if (prog.everSet.find(u.name) == prog.everSet.end())
+                                {
+                                    ++stats.missingUniforms;
+                                    logOnce("uniform:" + u.name,
+                                        "[gpu] uniform not found: " + u.name + " (never set on this program: 0, the GL default)");
+                                }
                                 continue;
                             }
                             if (v.floats)
                                 packUniformFloats(u, v.floats, v.count, block, b.size);
                             else if (v.ints)
                                 packUniformInts(u, v.ints, v.count, block, b.size);
+                            if (prog.everSet.find(u.name) == prog.everSet.end())
+                                prog.everSet.insert(u.name);
                         }
                     }
+                    std::memcpy(last.data(), block, b.size);
                     dynamicOffsets.push_back(static_cast<std::uint32_t>(*off));
                     WGPUBindGroupEntry e = {};
                     e.binding = b.binding;
