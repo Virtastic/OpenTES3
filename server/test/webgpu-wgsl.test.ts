@@ -510,7 +510,7 @@ test('OT3-248: captured permutation keys pair into programs; lone stages, stereo
 
 test('OT3-248: the bridge hashes define variants and never reads a released image as a render target; the smoke saves the capture', opts, () => {
   const br = read('wasm-build', 'webgpu', 'osg', 'osg_wgpu_bridge.cpp');
-  assert.match(br, /getDefineString\(sh->getShaderDefines\(\)\)/);
+  assert.match(br, /DefineAccess::defineString\(const_cast<osg::State&>\(state\), sh->getShaderDefines\(\)\)/);
   assert.match(br, /info\.source = withShaderDefines\(std::move\(info\.source\), defineStr\);\n\s+if \(!info\.source\.empty\(\)\)\n\s+info\.hash16 = sha256Hex/);
   const unref = br.indexOf('if (!first && tex->getUnRefImageDataAfterApply())');
   assert.ok(unref > 0 && unref < br.indexOf('s.renderTarget = true;'), 'released images are refused before the RTT branch');
@@ -521,6 +521,16 @@ test('OT3-248: the bridge hashes define variants and never reads a released imag
   assert.match(sc, /I\.frameNumber == I\.firstFrame \|\| I\.last\.skipped \|\| I\.frameNumber >= I\.lastCountersFrame \+ 600/);
   assert.match(sc, /"\[gpu\] texture missing: sampler '"/);
   assert.match(sc, /" unsupported: '" \+ src->name/);
+  // uniforms as GL holds them: the program's last applied value, then the leaf StateSet RenderLeaf
+  // applies without keeping (wgw5: osg_FrontMaterial_*, colorMode and every sampler unit unset)
+  assert.match(br, /const osg::Uniform\* u = programUniform\(mState, std::string\(name\)\);\n\s+if \(!u\)\n\s+u = leafUniform\(mState, std::string\(name\), fromLeaf\);/);
+  assert.match(br, /template struct ExposeAuto<LastAppliedUniformsTag, &osg::Program::PerContextProgram::_lastAppliedUniformList>;/);
+  assert.match(br, /gLeaf = mLeaf\.get\(\);\n\s+gRecorder\.record\(info, drawable\);\n\s+gLeaf = nullptr;/);
+  // self-culling terrain reaches the recorder (OMW_WEBGPU only in the engine)
+  assert.match(br, /namespace Terrain::WebGpu\n\{\n\s+void onCull\(osg::Drawable& drawable\)/);
+  const td = read('openmw', 'components', 'terrain', 'terraindrawable.cpp');
+  assert.match(td, /#ifdef OMW_WEBGPU\n\s+WebGpu::onCull\(\*this\);\n#endif\n\s+cull\(static_cast<osgUtil::CullVisitor\*>\(&nv\)\);/);
+  assert.equal(td.match(/OMW_WEBGPU/g)?.length, 2);
   assert.match(sc, /\/\[\?&\]wgdump=1\(&\|\$\)\/\.test\(location\.search\)/, '?wgdump=1 only');
   const smoke = read('wasm-build', 'smoke.mjs');
   assert.match(smoke, /globalThis\.__omwWgslMisses/);

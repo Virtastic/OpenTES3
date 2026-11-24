@@ -382,6 +382,7 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/components/shader/shadervisitor.hpp`
 - `openmw/components/std140/ubo.hpp`
 - `openmw/components/terrain/chunkmanager.cpp`
+- `openmw/components/terrain/terraindrawable.cpp` — OT3-248: the OMW_WEBGPU engine hands self-culling terrain drawables to the WebGPU recorder
 - `openmw/extern/osg-ffmpeg-videoplayer/audiodecoder.cpp`
 - `openmw/extern/osg-ffmpeg-videoplayer/include/osg-ffmpeg-videoplayer/videostate.hpp`
 - `openmw/extern/osg-ffmpeg-videoplayer/videoplayer.cpp`

@@ -1,3 +1,5 @@
+// Modified by Virtastic (https://virtastic.app) for OpenTES3, 2025-2026.
+// See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "terraindrawable.hpp"
 
 #include <osg/ClusterCullingCallback>
@@ -6,6 +8,17 @@
 #include <components/sceneutil/lightmanager.hpp>
 
 #include "compositemaprenderer.hpp"
+
+#ifdef OMW_WEBGPU
+// OT3-248: the opt-in WebGPU engine records draws through a draw callback its CullVisitor gives
+// every drawable it visits (wasm-build/webgpu/osg/osg_wgpu_bridge.cpp, which defines this). A
+// TerrainDrawable culls itself and never reaches CullVisitor::apply(osg::Drawable&), so without
+// this hook the terrain was drawn only on the hidden GL context and the WebGPU world had none.
+namespace Terrain::WebGpu
+{
+    void onCull(osg::Drawable& drawable);
+}
+#endif
 
 namespace Terrain
 {
@@ -30,6 +43,9 @@ namespace Terrain
         else if (nv.validNodeMask(*this))
         {
             nv.pushOntoNodePath(this);
+#ifdef OMW_WEBGPU
+            WebGpu::onCull(*this);
+#endif
             cull(static_cast<osgUtil::CullVisitor*>(&nv));
             nv.popFromNodePath();
         }

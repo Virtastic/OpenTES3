@@ -133,6 +133,13 @@ namespace
     {
         friend auto get(RipplesTexturesTag);
     };
+    // OT3-248: what the GL program last received per uniform location (Program.cpp
+    // PerContextProgram::apply(const Uniform&)), i.e. GL's own per-program uniform state.
+    struct LastAppliedUniformsTag
+    {
+        friend auto get(LastAppliedUniformsTag);
+    };
+    template struct ExposeAuto<LastAppliedUniformsTag, &osg::Program::PerContextProgram::_lastAppliedUniformList>;
     template struct ExposeAuto<RipplesStateTag, &MWRender::RipplesSurface::mState>;
     template struct ExposeAuto<RipplesTexturesTag, &MWRender::RipplesSurface::mTextures>;
     template struct Expose<RigGeometryTag, &SceneUtil::RigGeometry::getGeometry>;
@@ -192,6 +199,77 @@ namespace
             std::printf("%s\n", line.c_str());
     }
 
+    // ---- the draw's leaf StateSet (OT3-248) ------------------------------------------------------
+    // osgUtil::RenderLeaf::render moves osg::State to the leaf's PARENT StateGraph (pushed: its
+    // uniforms and defines are in State::getUniformMap() and the define map) and then applies the
+    // leaf StateSet with State::apply(const StateSet*), which uploads its uniforms and defines to
+    // GL WITHOUT keeping them (deps/src/osg State.cpp: applyUniformList on a temporary merge,
+    // popDefineList at the end). Read after that, the uniform map lacks exactly the uniforms
+    // ShaderVisitor puts on the drawable's own StateSet (osg_FrontMaterial_*, colorMode, the
+    // sampler units diffuseMap/normalMap/...): the first world capture drew every object black
+    // with diffuseMap read at its declaration index. RecordingCullVisitor stores each drawable's
+    // leaf StateSet on its RecorderCallback; record() publishes it here for the draw.
+    const osg::StateSet* gLeaf = nullptr;
+
+    // osg::State::applyUniformList's choice for one name: the leaf's uniform unless the stacked
+    // one is OVERRIDE and the leaf's is not PROTECTED.
+    const osg::Uniform* leafUniform(const osg::State& state, const std::string& name, bool& fromLeaf)
+    {
+        fromLeaf = false;
+        const auto& map = state.getUniformMap();
+        const auto it = map.find(name);
+        const bool stacked = it != map.end() && !it->second.uniformVec.empty();
+        if (gLeaf)
+        {
+            const auto& list = gLeaf->getUniformList();
+            const auto l = list.find(name);
+            if (l != list.end() && l->second.first.valid())
+            {
+                const bool overridden = stacked && (it->second.uniformVec.back().second & osg::StateAttribute::OVERRIDE)
+                    && !(l->second.second & osg::StateAttribute::PROTECTED);
+                if (!overridden)
+                {
+                    fromLeaf = true;
+                    return l->second.first.get();
+                }
+            }
+        }
+        return stacked ? it->second.uniformVec.back().first : nullptr;
+    }
+
+    // The value the current GL program holds for `name`: the osg::Uniform OSG last applied to
+    // that program's location (from this draw's leaf StateSet, a parent, or an earlier draw: GL
+    // keeps uniform values per program). Null when the program has no such active uniform or never
+    // received one.
+    const osg::Uniform* programUniform(const osg::State& state, const std::string& name)
+    {
+        const osg::Program::PerContextProgram* pcp = state.getLastAppliedProgramObject();
+        if (!pcp)
+            return nullptr;
+        const GLint location = pcp->getUniformLocation(name);
+        if (location < 0)
+            return nullptr;
+        const auto& applied = pcp->*get(LastAppliedUniformsTag{});
+        const auto it = applied.find(static_cast<unsigned int>(location));
+        return it != applied.end() ? it->second.first.get() : nullptr;
+    }
+
+    // State's define list push/pop are protected; the define string the GL compile used includes
+    // the leaf's defines (State::apply pushes them around the program apply).
+    struct DefineAccess : osg::State
+    {
+        static std::string defineString(osg::State& s, const osg::ShaderDefines& defines)
+        {
+            DefineAccess& a = static_cast<DefineAccess&>(s);
+            if (!gLeaf || gLeaf->getDefineList().empty())
+                return s.getDefineString(defines);
+            a.pushDefineList(a._defineMap, gLeaf->getDefineList());
+            std::string out = s.getDefineString(defines);
+            a.popDefineList(a._defineMap, gLeaf->getDefineList());
+            return out;
+        }
+    };
+
     // ---- shaders ---------------------------------------------------------------------------------
     struct ShaderInfo
     {
@@ -216,7 +294,7 @@ namespace
     {
         const std::string defineStr = sh->getShaderDefines().empty()
             ? std::string()
-            : const_cast<osg::State&>(state).getDefineString(sh->getShaderDefines());
+            : DefineAccess::defineString(const_cast<osg::State&>(state), sh->getShaderDefines());
         auto& variants = gShaders[sh];
         auto it = variants.find(defineStr);
         if (it != variants.end())
@@ -483,11 +561,12 @@ namespace
                 return set(out, mMvp, 16);
             if (name == "osg_NormalMatrix")
                 return set(out, mNormal, 9);
-            const auto& map = mState.getUniformMap();
-            const auto it = map.find(std::string(name));
-            if (it == map.end() || it->second.uniformVec.empty())
-                return false;
-            const osg::Uniform* u = it->second.uniformVec.back().first;
+            // GL's truth first (the program's last applied value), then what the state holds
+            // (a uniform the GL compiler dropped as inactive has no location).
+            bool fromLeaf = false;
+            const osg::Uniform* u = programUniform(mState, std::string(name));
+            if (!u)
+                u = leafUniform(mState, std::string(name), fromLeaf);
             if (!u)
                 return false;
             if (name == "projectionMatrix")
@@ -1477,7 +1556,9 @@ namespace
                     mOriginal->drawImplementation(info, drawable);
                     return;
                 }
+                gLeaf = mLeaf.get();
                 gRecorder.record(info, drawable);
+                gLeaf = nullptr;
                 return;
             }
             // The page did not start WebGPU (or the device is gone): exactly the GL draw.
@@ -1487,8 +1568,12 @@ namespace
                 drawable->drawImplementation(info);
         }
 
+        // The StateSet RenderLeaf::render applies last (see gLeaf), from the latest cull.
+        void setLeaf(const osg::StateSet* leaf) { mLeaf = leaf; }
+
     private:
         osg::ref_ptr<osg::Drawable::DrawCallback> mOriginal;
+        osg::ref_ptr<const osg::StateSet> mLeaf;
     };
 
     class RecordingCullVisitor : public osgUtil::CullVisitor
@@ -1509,6 +1594,15 @@ namespace
                 && !dynamic_cast<RecorderCallback*>(drawable.getDrawCallback()))
                 drawable.setDrawCallback(new RecorderCallback(drawable.getDrawCallback()));
             osgUtil::CullVisitor::apply(drawable);
+            // The leaf StateGraph's StateSet: the drawable's own, else the deepest one pushed on
+            // the way down (the current StateGraph, back after the drawable's push/pop).
+            if (auto* cb = dynamic_cast<RecorderCallback*>(drawable.getDrawCallback()))
+            {
+                const osg::StateSet* leaf = drawable.getStateSet();
+                if (!leaf && getCurrentStateGraph())
+                    leaf = getCurrentStateGraph()->getStateSet();
+                cb->setLeaf(leaf);
+            }
         }
     };
 }
@@ -1531,6 +1625,17 @@ namespace omw::wg
             gTextures.erase(static_cast<const osg::Texture*>(object));
         };
         std::printf("[gpu] scene bridge installed\n");
+    }
+}
+
+// OT3-248: the bridge half of the terrain hook (components/terrain/terraindrawable.cpp, OMW_WEBGPU
+// only): a TerrainDrawable culls itself, so it gets the recorder's draw callback here.
+namespace Terrain::WebGpu
+{
+    void onCull(osg::Drawable& drawable)
+    {
+        if (Scene::instance().ready() && !dynamic_cast<RecorderCallback*>(drawable.getDrawCallback()))
+            drawable.setDrawCallback(new RecorderCallback(drawable.getDrawCallback()));
     }
 }
 
