@@ -199,6 +199,7 @@ namespace
         std::string hash16;
         std::string source; // as WebGL compiles it (for the miss record)
         const void* id = nullptr; // the module cache key: the osg::Shader, or this entry for a define variant
+        std::string stage; // from the shader type: omwfx passes are named "main", no extension
     };
     // Per osg::Shader, one entry per StateSet define string it was drawn with ("" for none; OSG
     // compiles one PerContextShader per define string, Shader.cpp getPCS).
@@ -222,6 +223,10 @@ namespace
             return it->second;
         ShaderInfo& info = variants[defineStr];
         info.templateName = templateNameFromShaderName(sh->getName());
+        info.stage = sh->getType() == osg::Shader::VERTEX ? "vert"
+            : sh->getType() == osg::Shader::FRAGMENT     ? "frag"
+            : sh->getType() == osg::Shader::COMPUTE      ? "comp"
+                                                         : "";
         info.source = sh->getShaderSource();
         // As OSG compiles it (deps/src/osg Shader.cpp compileShader): the conversion runs on EVERY
         // stage, its stage/aliasing check is commented out there. wgsl-bake hashes that string
@@ -244,6 +249,7 @@ namespace
         s.hash16 = info.hash16;
         s.glsl = &info.source;
         s.id = info.id;
+        s.stage = info.stage;
         return s;
     }
 

@@ -1648,10 +1648,12 @@ namespace OmwWgpu
     }
 
     std::vector<std::string> wgslModuleCandidates(
-        std::string_view templateName, std::string_view hash16, bool clipDistances)
+        std::string_view templateName, std::string_view hash16, bool clipDistances, std::string_view stageHint)
     {
         std::vector<std::string> out;
-        const std::string stage = stageOfTemplate(templateName);
+        std::string stage = stageOfTemplate(templateName);
+        if (stage.empty())
+            stage = std::string(stageHint);
         if (!hash16.empty() && !stage.empty())
         {
             const std::string base = std::string(hash16) + "." + stage;

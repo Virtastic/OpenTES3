@@ -692,6 +692,13 @@ int main()
         CHECK_EQ(stageOfTemplate("lib/x.glsl"), std::string());
         const std::vector<std::string> c = wgslModuleCandidates("compatibility/objects.vert", "0123456789abcdef", false);
         CHECK((c == std::vector<std::string>{ "0123456789abcdef.vert.wgsl", "templates/compatibility/objects.vert.wgsl" }));
+        // an omwfx pass ("main"): the stage comes from the shader type
+        CHECK((wgslModuleCandidates("main", "0123456789abcdef", false, "vert")
+            == std::vector<std::string>{ "0123456789abcdef.vert.wgsl", "templates/main.wgsl" }));
+        CHECK((wgslModuleCandidates("main", "0123456789abcdef", false)
+            == std::vector<std::string>{ "templates/main.wgsl" }));
+        CHECK((wgslModuleCandidates("compatibility/objects.vert", "0123456789abcdef", false, "frag")
+            == std::vector<std::string>{ "0123456789abcdef.vert.wgsl", "templates/compatibility/objects.vert.wgsl" }));
         const std::vector<std::string> cc = wgslModuleCandidates("compatibility/objects.vert", "0123456789abcdef", true);
         CHECK(cc.size() == 4 && cc[0] == "0123456789abcdef.vert.clip.wgsl"
             && cc[2] == "templates/compatibility/objects.vert.clip.wgsl");

@@ -523,6 +523,15 @@ test('OT3-248: the bridge hashes define variants and never reads a released imag
   assert.match(smoke, /'-shaders\.json'/);
 });
 
+test('OT3-248: fragment modules turn WGSL derivative uniformity off (Tint rejected the shadow compare under a distance test)', opts, async () => {
+  const b = await load();
+  const w = 'fn main() {}\n';
+  assert.equal(b.withDerivativeUniformityOff(w, 'frag'), 'diagnostic(off, derivative_uniformity);\n' + w);
+  assert.equal(b.withDerivativeUniformityOff(b.withDerivativeUniformityOff(w, 'frag'), 'frag'), 'diagnostic(off, derivative_uniformity);\n' + w);
+  assert.equal(b.withDerivativeUniformityOff(w, 'vert'), w);
+  assert.match(read('wasm-build', 'webgpu', 'wgsl-bake.mjs'), /writeFileSync\(base \+ '\.wgsl', withDerivativeUniformityOff\(readFileSync\(base \+ '\.wgsl', 'utf8'\), entry\.stage\)\);\n\s+const v = spawnSync\(tools\.naga, \[base \+ '\.wgsl'\]/);
+});
+
 test('OT3-248: every ShaderManager source of a WebGPU world capture has the hash permutations.mjs gives it', { ...opts, timeout: 300_000 }, async (t) => {
   if (Object.keys(opts).length) return;
   const m = await loadPerms();
@@ -598,6 +607,8 @@ test('the host corpus: every web permutation expands (engine ShaderManager), is 
   for (const o of r.ok) {
     const w = readFileSync(join(out, `${o.hash}.${o.stage}.wgsl`), 'utf8');
     const x = readFileSync(join(out, `${o.hash}.${o.stage}.wgsl.reflect`), 'utf8');
+    // OT3-248: Tint (Chrome) enforces derivative uniformity where naga does not
+    assert.equal(w.startsWith('diagnostic(off, derivative_uniformity);\n'), o.stage === 'frag', `${o.template}: derivative_uniformity directive`);
     const flips = /^uniform 0 0 \d+ float 0 omw_wgFlipY$/m.test(x);
     assert.equal(flips, o.stage === 'vert' && /^omwfx\//.test(o.template), `${o.template}: omw_wgFlipY ${flips}`);
     if (!flips) assert.doesNotMatch(w, /gl_Position(\.y|\[1u?\])\s*=\s*-/, `${o.template} negates clip y`);

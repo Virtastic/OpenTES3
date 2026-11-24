@@ -628,8 +628,11 @@ namespace OmwWgpu
     //   3. templates/<template>[.clip].wgsl  a template with no WebGL source (compute ripples)
     // `hash16` is the first 16 hex digits of sha256(source as WebGL compiles it); empty skips 1-2.
     // Each module has a `<path>.reflect` sidecar (parseReflection).
+    // `stage` ("vert"/"frag"/"comp", from the osg::Shader type) names the stage when the template
+    // name has no extension: omwfx passes are named after the pass ("main"), and without it their
+    // hashed modules were never looked up (OT3-248: "wgsl miss: main <hash>" with the module baked).
     std::vector<std::string> wgslModuleCandidates(
-        std::string_view templateName, std::string_view hash16, bool clipDistances);
+        std::string_view templateName, std::string_view hash16, bool clipDistances, std::string_view stage = {});
 
     // ---- pipeline cache key -------------------------------------------------------------------
     // Vertex buffers a draw binds (WebGPU's default maxVertexBuffers is 8, fewer than OpenMW's

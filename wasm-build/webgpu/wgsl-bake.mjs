@@ -209,6 +209,18 @@ export function preprocess(entry, tools, work) {
   return { pre: g.stdout };
 }
 
+// OT3-248: GLSL lets a fragment shader sample (implicit derivatives, and the shadow compare)
+// inside control flow that depends on varyings; WGSL's uniformity analysis rejects it, and
+// Chrome's Tint enforces it where naga does not: the first world boot failed every objects
+// fragment module with "'textureSampleCompare' must only be called from uniform control flow"
+// (shadow lookups under a distance test), which invalidated the frame's command buffer. The
+// WGSL standard switch for exactly this, a module-level `diagnostic(off, derivative_uniformity)`,
+// gives GL's behaviour (derivatives in divergent quads are undefined there too).
+export const DERIVATIVE_UNIFORMITY_OFF = 'diagnostic(off, derivative_uniformity);\n';
+export function withDerivativeUniformityOff(wgsl, stage) {
+  return stage === 'frag' && !wgsl.startsWith(DERIVATIVE_UNIFORMITY_OFF) ? DERIVATIVE_UNIFORMITY_OFF + wgsl : wgsl;
+}
+
 // One source: preprocess -> WGSL prep (bindings, samplers, varyings) -> glslang (Vulkan SPIR-V)
 // -> naga (SPIR-V -> WGSL) -> naga again (the WGSL front end and validator). `locations` is the
 // varying table of the source's program group (pairLocations) or null. Returns
@@ -227,6 +239,7 @@ export function translate(entry, tools, work, { pre = null, locations = null } =
   if (g.status !== 0) return { step: 'glslang', error: firstLines(g) };
   const n = spawnSync(tools.naga, [...NAGA_SPV_ARGS, base + '.spv', base + '.wgsl'], { encoding: 'utf8' });
   if (n.status !== 0) return { step: 'naga spv->wgsl', error: firstLines(n) };
+  writeFileSync(base + '.wgsl', withDerivativeUniformityOff(readFileSync(base + '.wgsl', 'utf8'), entry.stage));
   const v = spawnSync(tools.naga, [base + '.wgsl'], { encoding: 'utf8' });
   if (v.status !== 0) return { step: 'naga wgsl validate', error: firstLines(v) };
   const wgsl = readFileSync(base + '.wgsl', 'utf8');

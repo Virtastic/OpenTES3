@@ -599,7 +599,7 @@ namespace OmwWgpu
             if (auto it = moduleByShader.find(cacheKey); it != moduleByShader.end())
                 return it->second;
             std::shared_ptr<Module> m;
-            for (const std::string& rel : wgslModuleCandidates(s.templateName, s.hash16, clipDistances))
+            for (const std::string& rel : wgslModuleCandidates(s.templateName, s.hash16, clipDistances, s.stage))
                 if ((m = loadModule(rel)))
                     break;
             if (!m)

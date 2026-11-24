@@ -44,6 +44,7 @@ namespace OmwWgpu
         std::string hash16;
         const std::string* glsl = nullptr; // that source, recorded on a miss for the WG5 corpus
         const void* id = nullptr; // the osg::Shader, for caching the lookup
+        std::string stage; // "vert"/"frag"/"comp" from the osg::Shader type (omwfx names carry none)
     };
 
     struct TextureLevelData
