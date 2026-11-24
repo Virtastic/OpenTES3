@@ -31,6 +31,10 @@ that rewrites each shader to `#version 300 es`: fixed-function attributes/unifor
 `textureMatrixUniforms` define, which read a flat `uniform mat4 osg_TextureMatrixN` the call site
 keeps equal to the unit's `osg::TexMat` (GLES has no texture matrix; OT3-923): the terrain's layer
 tiling and blendmap offset (`components/terrain/material.cpp`) and the sky's cloud scrolling.
+Objects (OT3-924): `ShaderVisitor` lists the units of a drawable's textures that carry an
+`osg::TexMat` (NIF `UVController` animation, NiTexturingProperty/BS UV transforms) and adds a static
+`osg_TextureMatrixN` beside any TexMat that has none; `UVController` adds and animates its own, and
+the NIF loader gives UV-animated nodes an identity TexMat at load so the visitor sees the unit.
 The rewrites are plain scans (`components/shader/glesrewrite.hpp`), not `std::regex`: about 40
 regex constructions and passes per merged source cost ~11 ms each time a shader variant was first
 needed (a 213 ms frame for the rain's); the scans give the same bytes in ~0.07 ms. On the web the

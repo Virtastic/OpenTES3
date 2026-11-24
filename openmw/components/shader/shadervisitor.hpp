@@ -115,6 +115,12 @@ namespace Shader
             // -1 == no tangents required
             int mTexStageRequiringTangents;
 
+            // OT3-924: bit N set when texture unit N carries an osg::TexMat here or upstream (a NIF
+            // UVController, a NiTexturingProperty/BS UV transform). The web shader rewrite reads
+            // gl_TextureMatrix[N] from the uniform osg_TextureMatrixN only for units listed in the
+            // textureMatrixUniforms define, which createProgram builds from these bits.
+            unsigned int mTexMatUnits = 0;
+
             bool mSoftParticles;
 
             // the Node that requested these requirements

@@ -642,7 +642,7 @@ test('OT3-923: terrain and sky list their texture matrix units, and the call sit
   const keysOf = (tpl: string) => perms.filter(([t]: [string]) => t.startsWith(tpl + '.')).map(([, d]: [string, Record<string, string>]) => d.textureMatrixUniforms);
   for (const v of [...keysOf('terrain'), ...keysOf('terrain_composite')]) assert.equal(v, '0,1');
   for (const v of keysOf('sky')) assert.equal(v, '0');
-  for (const v of keysOf('objects')) assert.equal(v, undefined, 'objects keep identity (their UV controllers: OT3-924)');
+  for (const [t, d, label] of perms) if (t.startsWith('objects.') && !/\(UV animated\)/.test(label)) assert.equal(d.textureMatrixUniforms, undefined, `${label}: only UV-animated objects list units (OT3-924)`);
   const mat = read('openmw', 'components', 'terrain', 'material.cpp');
   assert.match(mat, /constexpr const char\* sTextureMatrixUnits = "0,1";/);
   assert.equal(mat.match(/\["textureMatrixUniforms"\] = sTextureMatrixUnits;/g)?.length, 2, 'terrain and terrain_composite');
@@ -685,4 +685,54 @@ test('OT3-923: the expansion reads osg_TextureMatrixN for the listed units and i
   const o = obj.sources.find((s: Any) => s.labels.includes('objects'))!.source as string;
   assert.match(o, /diffuseMapUV = \(mat4\(1\.0\) \* osg_MultiTexCoord0\)\.xy;/);
   assert.doesNotMatch(o, /osg_TextureMatrix/);
+});
+
+// ---- OT3-924: web objects play their NIF UV animation ---------------------------------------------
+// objects.vert reads gl_TextureMatrix[@xxxMapUV], identity on the web, so a NIF UVController (lava,
+// waterfalls, magic effects) and static UV transforms were ignored on WebGL2 and WebGPU.
+test('OT3-924: ShaderVisitor lists the TexMat units of a drawable, UVController animates osg_TextureMatrixN, the loader seeds it', opts, async () => {
+  const sv = read('openmw', 'components', 'shader', 'shadervisitor.cpp');
+  assert.match(sv, /stateset->getTextureAttribute\(unit, osg::StateAttribute::TEXMAT\)\);\n\s+if \(!texMat\)\n\s+continue;\n\s+mRequirements\.back\(\)\.mTexMatUnits \|= 1u << unit;/);
+  assert.match(sv, /writableStateSet->addUniform\(new osg::Uniform\(name\.c_str\(\), osg::Matrixf\(texMat->getMatrix\(\)\)\)\);/, 'a static TexMat gets its uniform beside it');
+  assert.match(sv, /for \(const auto& \[unit, name\] : reqs\.mTextures\)\n\s+\{\n\s+if \(unit < 0 \|\| unit >= 32 \|\| !\(reqs\.mTexMatUnits & \(1u << unit\)\)\)/, 'only units of the drawable\'s own textures');
+  assert.match(sv, /if \(!units\.empty\(\)\)\n\s+defineMap\["textureMatrixUniforms"\] = units;/, 'no define without a TexMat: other objects unchanged');
+  const web = (src: string, re: RegExp) => {
+    const at = src.search(re);
+    assert.ok(at >= 0, String(re));
+    const before = src.slice(0, at);
+    assert.ok(before.lastIndexOf('#ifdef __EMSCRIPTEN__') > before.lastIndexOf('#endif'), `${re} is web only`);
+  };
+  web(sv, /defineMap\["textureMatrixUniforms"\] = units;/);
+  web(sv, /writableStateSet->addUniform\(new osg::Uniform\(name\.c_str\(\)/);
+  const c = read('openmw', 'components', 'nifosg', 'controller.cpp');
+  assert.match(c, /stateset->addUniform\(new osg::Uniform\(textureMatrixUniformName\(unit\)\.c_str\(\), osg::Matrixf\(\)\)\);/, 'setDefaults: one uniform per unit and stateset');
+  assert.match(c, /if \(osg::Uniform\* uniform = stateset->getUniform\(textureMatrixUniformName\(unit\)\)\)\n\s+uniform->set\(mat\);/, 'apply keeps it equal to the TexMat');
+  web(c, /stateset->addUniform\(new osg::Uniform\(textureMatrixUniformName/);
+  web(c, /uniform->set\(mat\);/);
+  const l = read('openmw', 'components', 'nifosg', 'nifloader.cpp');
+  assert.match(l, /setupController\(niuvctrl, uvctrl, animflags\);\n#ifdef __EMSCRIPTEN__\n(\s+\/\/.*\n)+\s+uvctrl->setDefaults\(node->getOrCreateStateSet\(\)\);\n#endif/, 'the visitor sees the unit before the first update');
+});
+
+test('OT3-924: permutations carry the UV-animated objects; their expansion reads osg_TextureMatrix0, the rest identity', { ...opts, timeout: 300_000 }, async (t) => {
+  const m = await loadPerms();
+  const perms = m.permutations();
+  const animated = perms.filter(([tp, , label]: [string, Any, string]) => tp.startsWith('objects.') && /\(UV animated\)/.test(label));
+  assert.equal(animated.length, 2 * m.OBJECT_TEXMAT_MATERIALS.length);
+  for (const [, d] of animated) assert.equal(d.textureMatrixUniforms, m.texMatUnits(d));
+  assert.equal(m.texMatUnits(m.materialDefines({})), '0');
+  assert.equal(m.texMatUnits(m.materialDefines({ maps: { diffuseMap: 0, darkMap: 1 } })), '0,1');
+  if (Object.keys(opts).length) return;
+  try { m.buildExpander(); } catch (e) { t.skip(`no host expander: ${(e as Error).message.split('\n')[0]}`); return; }
+  const d = m.materialDefines({});
+  const x = m.expandAll([
+    ['objects.vert', { ...d, textureMatrixUniforms: '0' }, 'animated', []],
+    ['objects.vert', d, 'static', []],
+  ]);
+  assert.deepEqual(x.failed, []);
+  const src = (label: string) => x.sources.find((s: Any) => s.labels.includes(label))!.source as string;
+  const a = src('animated');
+  assert.match(a, /^uniform mat4 osg_TextureMatrix0;$/m);
+  assert.match(a, /diffuseMapUV = \(osg_TextureMatrix0 \* osg_MultiTexCoord0\)\.xy;/);
+  assert.doesNotMatch(a, /gl_TextureMatrix/);
+  assert.match(src('static'), /diffuseMapUV = \(mat4\(1\.0\) \* osg_MultiTexCoord0\)\.xy;/);
 });

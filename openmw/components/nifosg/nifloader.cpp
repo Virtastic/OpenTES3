@@ -943,6 +943,14 @@ namespace NifOsg
 
                     osg::ref_ptr<UVController> uvctrl = new UVController(niuvctrl->mData.getPtr(), texUnits);
                     setupController(niuvctrl, uvctrl, animflags);
+#ifdef __EMSCRIPTEN__
+                    // OT3-924: the controller adds its TexMat (and the web's osg_TextureMatrixN
+                    // uniforms) only on its first update or cull, after the ShaderVisitor has built
+                    // the program. Give the node an identity TexMat and uniform now, so the visitor
+                    // lists these units in textureMatrixUniforms; the controller's own statesets
+                    // replace both (setDefaults) and animate them.
+                    uvctrl->setDefaults(node->getOrCreateStateSet());
+#endif
                     composite->addController(uvctrl);
                 }
             }

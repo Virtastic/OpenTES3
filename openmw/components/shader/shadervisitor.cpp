@@ -3,6 +3,7 @@
 #include "shadervisitor.hpp"
 
 #include <set>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -13,7 +14,9 @@
 #include <osg/Geometry>
 #include <osg/Material>
 #include <osg/Multisample>
+#include <osg/TexMat>
 #include <osg/Texture>
+#include <osg/Uniform>
 #include <osg/ValueObject>
 
 #include <osgParticle/ParticleSystem>
@@ -309,6 +312,29 @@ namespace Shader
 
         if (!texAttributes.empty())
         {
+            // OT3-924: units with a texture matrix (GLES applies no TexMat, see createProgram).
+            for (unsigned int unit = 0; unit < texAttributes.size() && unit < 32; ++unit)
+            {
+                const auto* texMat = static_cast<const osg::TexMat*>(
+                    stateset->getTextureAttribute(unit, osg::StateAttribute::TEXMAT));
+                if (!texMat)
+                    continue;
+                mRequirements.back().mTexMatUnits |= 1u << unit;
+#ifdef __EMSCRIPTEN__
+                // A unit the program lists must always have its uniform set (unset = a zero
+                // matrix), and it must sit beside the TexMat so a controller's stateset above it
+                // (UVController::setDefaults) overrides it as the TexMat is overridden. Owners that
+                // animate their TexMat (UVController, CloudUpdater) add and update their own.
+                const std::string name = "osg_TextureMatrix" + std::to_string(unit);
+                if (!stateset->getUniform(name))
+                {
+                    if (!writableStateSet)
+                        writableStateSet = getWritableStateSet(node);
+                    writableStateSet->addUniform(new osg::Uniform(name.c_str(), osg::Matrixf(texMat->getMatrix())));
+                }
+#endif
+            }
+
             const osg::Texture* diffuseMap = nullptr;
             const osg::Texture* normalMap = nullptr;
             const osg::Texture* specularMap = nullptr;
@@ -795,6 +821,29 @@ namespace Shader
         }
 
         defineMap["softParticles"] = reqs.mSoftParticles ? "1" : "0";
+
+#ifdef __EMSCRIPTEN__
+        // OT3-924: the web shader rewrite turns gl_TextureMatrix[N] into mat4(1.0) (GLES has no
+        // texture matrix stack and OSG's TexMat::apply does nothing there), so NIF UV animation
+        // (UVController: lava, waterfalls, magic effects) and static UV transforms were ignored.
+        // List the units of this drawable's textures that carry a TexMat: the rewrite reads those
+        // from osg_TextureMatrixN (applyStateSet / UVController keep it equal to the TexMat). Only
+        // such drawables get the define, so every other object's program and source are unchanged.
+        // objects.vert reads gl_TextureMatrix[@xxxMapUV], and xxxMapUV is the texture's unit.
+        {
+            std::string units;
+            for (const auto& [unit, name] : reqs.mTextures)
+            {
+                if (unit < 0 || unit >= 32 || !(reqs.mTexMatUnits & (1u << unit)))
+                    continue;
+                if (!units.empty())
+                    units += ',';
+                units += std::to_string(unit);
+            }
+            if (!units.empty())
+                defineMap["textureMatrixUniforms"] = units;
+        }
+#endif
 
         Stereo::shaderStereoDefines(defineMap);
 

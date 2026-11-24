@@ -589,7 +589,12 @@ written, so the far ring sampled zeros (black). Now:
   sets no TexMat (material.cpp `TexMatUniform`, shared per matrix): the layer tiling (`LayerTexMat`)
   and the blendmap nudge (`BlendmapTexMat`). Before it every layer texture was stretched once over a
   whole chunk. The sky lists "0" for the clouds' scrolling (identity on the sky root, CloudUpdater
-  sets its own). Objects still read identity (NIF UV controllers and texture transforms: OT3-924).
+  sets its own). Objects (OT3-924): ShaderVisitor lists the units of a drawable's textures that
+  carry a TexMat (NIF UVController: lava, waterfalls, magic effects; NiTexturingProperty/BS UV
+  transforms), only on those drawables, so every other object's program is unchanged; UVController
+  animates its own `osg_TextureMatrixN`, a static TexMat gets a static one beside it, and the NIF
+  loader gives a UV-animated node an identity TexMat at load so the visitor sees it.
+  permutations.mjs carries the UV-animated object materials (`OBJECT_TEXMAT_MATERIALS`).
   The WebGPU path needs nothing of its own: the uniform is an ordinary loose mat4 the bridge reads
   from the state; a regenerated `wgsl/out` carries the new terrain and sky modules.
 

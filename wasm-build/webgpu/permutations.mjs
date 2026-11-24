@@ -137,6 +137,17 @@ export const OBJECT_MATERIALS = {
 export const TERRAIN_TEXMAT = { textureMatrixUniforms: '0,1' };
 export const SKY_TEXMAT = { textureMatrixUniforms: '0' };
 
+// OT3-924: objects whose textures carry a TexMat (a NIF UVController: lava, waterfalls, flowing
+// water, magic effects, glowing runes; or a static UV transform) get textureMatrixUniforms from
+// ShaderVisitor::createProgram: the units of their textures (the xxxMapUV values) with a TexMat.
+// A UVController covers every texture on its UV set, so all the material's units are listed.
+export const OBJECT_TEXMAT_MATERIALS = ['diffuse', 'diffuse+glow', 'alpha-tested', 'alpha-blended', 'alpha-blended+tested', 'additive', 'diffuse+normal'];
+export function texMatUnits(defines) {
+  const units = new Set();
+  for (const t of TEXTURES) if (defines[t] === '1') units.add(Number(defines[t + 'UV']));
+  return [...units].sort((a, b) => a - b).join(',');
+}
+
 // Terrain (terrain/material.cpp createPasses): per layer, writeNormals only on the last layer.
 export function terrainDefines({ normalMap = false, blendMap = false, specularMap = false, parallax = false, writeNormals = true, reconstructNormalZ = false }) {
   const b = (x) => (x ? '1' : '0');
@@ -157,6 +168,10 @@ export function permutations() {
   let nextId = 0;
   const program = (name, defines, label) => { const id = nextId++; out.push([`${name}.vert`, defines, label, [id]], [`${name}.frag`, defines, label, [id]]); };
   for (const [label, m] of Object.entries(OBJECT_MATERIALS)) program('objects', materialDefines(m), `objects ${label}`);
+  for (const label of OBJECT_TEXMAT_MATERIALS) { // OT3-924
+    const d = materialDefines(OBJECT_MATERIALS[label]);
+    program('objects', { ...d, textureMatrixUniforms: texMatUnits(d) }, `objects ${label} (UV animated)`);
+  }
   // objects.frag imports two StateSet defines (#pragma import_defines(FORCE_OPAQUE, DISTORTION)),
   // which OSG inserts after the expansion (withOsgDefines): the character preview sets
   // FORCE_OPAQUE 1 on its root and 0 on blended parts (characterpreview.cpp:141, :252). The

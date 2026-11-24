@@ -2,9 +2,13 @@
 // See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "controller.hpp"
 
+#include <array>
+#include <string>
+
 #include <osg/Material>
 #include <osg/MatrixTransform>
 #include <osg/TexMat>
+#include <osg/Uniform>
 #include <osg/Texture2D>
 
 #include <osgAnimation/Bone>
@@ -308,11 +312,36 @@ namespace NifOsg
     {
     }
 
+#ifdef __EMSCRIPTEN__
+    namespace
+    {
+        // OT3-924: the uniform the web shader rewrite reads for gl_TextureMatrix[unit] when the
+        // program lists the unit in textureMatrixUniforms (ShaderVisitor::createProgram).
+        const std::string& textureMatrixUniformName(unsigned int unit)
+        {
+            static const std::array<std::string, 32> names = [] {
+                std::array<std::string, 32> n;
+                for (unsigned int i = 0; i < n.size(); ++i)
+                    n[i] = "osg_TextureMatrix" + std::to_string(i);
+                return n;
+            }();
+            return names[unit % names.size()];
+        }
+    }
+#endif
+
     void UVController::setDefaults(osg::StateSet* stateset)
     {
         osg::ref_ptr<osg::TexMat> texMat(new osg::TexMat);
         for (unsigned int unit : mTextureUnits)
+        {
             stateset->setTextureAttributeAndModes(unit, texMat, osg::StateAttribute::ON);
+#ifdef __EMSCRIPTEN__
+            // OT3-924: GLES applies no TexMat; the shader reads the animation from this uniform,
+            // one per unit and per stateset (StateSetUpdater double-buffers: never share it).
+            stateset->addUniform(new osg::Uniform(textureMatrixUniformName(unit).c_str(), osg::Matrixf()));
+#endif
+        }
     }
 
     void UVController::apply(osg::StateSet* stateset, osg::NodeVisitor* nv)
@@ -339,6 +368,11 @@ namespace NifOsg
                     stateset->getTextureAttribute(*mTextureUnits.begin(), osg::StateAttribute::TEXMAT));
                 texMat->setMatrix(mat);
             }
+#ifdef __EMSCRIPTEN__
+            for (unsigned int unit : mTextureUnits)
+                if (osg::Uniform* uniform = stateset->getUniform(textureMatrixUniformName(unit)))
+                    uniform->set(mat);
+#endif
         }
     }
 
