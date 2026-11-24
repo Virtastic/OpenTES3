@@ -30,7 +30,7 @@ The rules this work keeps:
 | OT3-248 | WG6 core scene | **recording path written, unbaked; WG5 sidecars exist (run wgsl-bake before the image bake).** Textures (2026-11-23): RGB DXT1 native when scanned opaque, BC without mips native, RGBX alpha, 16-bit DDS, per-frame pipeline count; host-tested, em++ syntax-checked | `wasm-build/webgpu/{scene_logic,wgpu_scene}.{hpp,cpp}`, `webgpu/osg/osg_wgpu_bridge.cpp`; host test `webgpu/test/scene_logic_test.cpp` |
 | OT3-249 | WG7 sky/weather | **written on the WG6 path, unbaked** | particles in `webgpu/osg/osg_wgpu_bridge.cpp` (`recordParticles`), quads in `scene_logic` (host-tested) |
 | OT3-250 | WG8 water | **written on the WG6 path, unbaked** | RTT passes + clip mode in `webgpu/wgpu_scene.cpp`, ripples in `webgpu/osg/osg_wgpu_bridge.cpp`, hand WGSL `webgpu/wgsl/templates/core/ripples_*.comp.wgsl` |
-| OT3-251 | WG9 shadows | **helpers written, unbaked; call sites wait for WG6** | `wasm-build/webgpu/wg_shadows.{hpp,cpp}`, host test `webgpu/test/wg_shadows_test.cpp` |
+| OT3-251 | WG9 shadows | **wired on the WG6 path, unbaked** (2026-11-24: cascades as layers of one depth32float 2D array per view, sidecar-driven depth + comparison binding, fake/fallback maps lit; reversed-Z NOT adopted, canvas back to standard Z); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_shadows.{hpp,cpp}`, "shadows" block of `webgpu/wgpu_scene.cpp`, `shadowCompare` in the bridge; host test `webgpu/test/wg_shadows_test.cpp` |
 | OT3-252 | WG10 post-processing | **targets/plan/MSAA written, unbaked; omwfx needs WG5, recording WG6** | `wasm-build/webgpu/wg_post.{hpp,cpp}`, host test `webgpu/test/wg_post_test.cpp` |
 | OT3-253 | WG11 GUI and maps | **wired on the WG6 path, unbaked** (MyGUI batches, in-place fog upload, overlay viewports, `projectionMatrix` remap; global-map cpuCopy readback left for WG12) | `wasm-build/webgpu/wg_gui.{hpp,cpp}`, `openmw/components/myguiplatform/myguiwebgpu.hpp` + the `OMW_WEBGPU` tail of `myguirendermanager.cpp`, bridge `recordGuiBatch`, hand WGSL `webgpu/wgsl/templates/compatibility/gui.*.wgsl`; host tests `webgpu/test/{wg_gui,scene_logic}_test.cpp`, `server/test/webgpu-build.test.ts` |
 | OT3-254 | WG12 readback | **F12 + thumbnails wired (glReadPixels interposer + warm grabs), unbaked; globalmap cpuCopy waits for WG6/WG11** | `wasm-build/webgpu/wg_readback.{hpp,cpp}`, `wg_readpixels.cpp`, bridge `isReadbackCallback`; host test `webgpu/test/wg_readback_test.cpp` |
@@ -397,9 +397,9 @@ Pipeline cache counter: `PipelineStats` counts per frame (`beginFrame`/`endFrame
 line reads `[gpu] pipelines created after warm-up: n (total t; in f frames, last frame F: k, worst w)`,
 at most once a second (acceptance: never printed).
 
-**Conventions** (agreed with WG9-WG12, `wg_conventions.hpp`): the canvas pass is reversed-Z
-(depth32float, clear 0, compares mirrored, depth bias negated); render-texture passes keep
-standard Z and **flip clip y** (rows stay in GL order, winding swaps), as the helpers assume.
+**Conventions** (agreed with WG9-WG12, `wg_conventions.hpp`): every pass is standard Z (the canvas
+gets depth32float, clear 1, GL compares unchanged; WG9 2026-11-24 did NOT adopt reversed-Z, see WG9);
+render-texture passes **flip clip y** (rows stay in GL order, winding swaps), as the helpers assume.
 The bridge remaps `osg_ProjectionMatrix` and `osg_ModelViewProjectionMatrix` per pass
 (`remapGlProjection` from `wg_shadows.hpp`, then the y flip for textures). OpenMW's own
 `projectionMatrix` uniforms (local map, character preview, precipitation occlusion) are NOT
@@ -517,42 +517,90 @@ side by side with WebGL2 once WG6 draws.
 ### WG9 (OT3-251) shadows
 
 **Written (2026-11-16, unbaked):** `wasm-build/webgpu/wg_shadows.hpp` (pure, host-tested) and
-`wg_shadows.cpp` (WebGPU objects, syntax-checked against webgpu-headers only).
+`wg_shadows.cpp` (WebGPU objects). **Wired on the WG6 path (2026-11-24, unbaked and never run;
+em++ syntax-checked):** the "shadows" block of `wgpu_scene.cpp`, one field set by the bridge.
 
 1. **The five web stabilisation changes stay in `mwshadowtechnique.cpp` and run unchanged on
    WebGPU**: the cull (splits :1425, per-view latch :1243, world-up basis :1908, fixed-size pow2
-   ortho :1999, texel-snapped crop :2762) is CPU work that does not depend on the API.
-   `wg_shadows.hpp` restates it line for line; the host test turns the camera through 360 degrees
-   with a frustum box that crosses a pow2 boundary and checks one texel size after warm-up, the
-   square always on the texel grid, and that a reflection pass cannot inflate the main view's
-   latch. `server/test/webgpu-logic.test.ts` pins the mirrored source lines on both sides.
-2. **Format** (:557): every depth-only osg format maps to `depth32float`
-   (`depthFormatFor`); `GL_DEPTH32F_STENCIL8` to `depth32float-stencil8` when the optional feature
-   is on, else `depth24plus-stencil8`. The shadow map is one 2D array per shadowed view (main,
-   reflection, local map), a layer per cascade, with a 2D view per layer (render attachment, or
-   the straight WG5 translation of N `sampler2DShadow`) and an array view
-   (`texture_depth_2d_array`). Sampler: linear, clamp-to-edge, compare `less-equal`, as the GL setup.
-   WGSL helpers `omw/shadows/sample` use `textureSampleCompareLevel`. **Y convention assumed for
-   WG6** (`wasm-build/webgpu/wg_conventions.hpp`): RTTs are rendered with clip-space y flipped
-   (ANGLE's approach), so texel rows are in GL order and GL texcoords sample them unchanged; only
-   the canvas surface is native (row 0 at the top). WG10-WG12 assume the same.
-3. **Reversed-Z: ADOPTED on WebGPU for the scene camera only** (depth32float, clear 0, compare
-   `greater-equal`; `sceneDepthConvention()`); shadow maps keep standard Z (orthographic, linear
-   depth, nothing to gain). Every GL projection is remapped once on the CPU in double
-   (`remapGlProjection`, z to [0,1] or [1,0]). Precision checked by the host test with near 1 and
-   far 131072 (a long distant-terrain view): at 0.9 x far the smallest distance step a float32
-   depth can separate is **~710 units standard vs ~0.12 units reversed**. (Computed in double then
-   rounded, so it is the storage limit, not the per-vertex float maths.) WebGL2 is unchanged.
-4. **Memory**: `shadowMapBytes` equals the WebGL2 figure (4 bytes per texel both ways) at every
-   resolution/cascade/view count tested; the default web setting (2048, 3 cascades, 3 views) is
-   144 MiB on both. To confirm on a bake: the `[gpu] shadow map` log line per view.
+   ortho :1999, texel-snapped crop :2762) is CPU work that does not depend on the API, and the
+   WG6 path records whatever the shadow cameras cull. `wg_shadows.hpp` restates it line for line;
+   the host test turns the camera through 360 degrees with a frustum box that crosses a pow2
+   boundary and checks one texel size after warm-up, the square always on the texel grid, and that
+   a reflection pass cannot inflate the main view's latch. `server/test/webgpu-logic.test.ts` pins
+   the mirrored source lines on both sides. Nothing in it was touched by the wiring.
+2. **Cascade passes** (`isCascadePass`): an RTT camera whose only attachment is a square,
+   shadow-compared depth texture (`GL_DEPTH_COMPONENT24`, :561-567, :629) and no larger than 8192
+   (the default `maxTextureDimension2D`; `?shadowres=16384` stays on the generic clamped RTT path).
+   The bridge sets `TextureSource::shadowCompare` from `osg::Texture::getShadowComparison()` /
+   `getShadowCompareFunc()`. Such a pass renders depth-only into `ShadowMap::layerViews[layer]` of
+   a **depth32float 2D array** (`createShadowMap`); the cascade's `osg::Texture2D` never gets a
+   texture of its own. Projection: standard Z and y flipped like every RTT, so the stored depth is
+   GL's window depth and the rows are in GL order: `shadowSpaceMatrix` (GL texgen, built from the
+   unremapped matrices) samples it unchanged. The caster pipeline is the generic one
+   (`shadowcasting.*` through the WG5 bake, depth state and polygon offset from the caster state
+   set; `casterDepthState` states the same). GL_DEPTH_CLAMP is not valid on WebGL2 (the OSG
+   patch's `setModeValidity`), so WebGPU does not use `unclippedDepth` either.
+3. **Which array, which layer** (`CascadeArrays`, host-tested): OSG draws a view's cascade cameras
+   as consecutive pre-render stages before the view's pass, so consecutive cascade passes of one
+   size share an array (up to 8 layers) and any other pass ends the run. Assignments stick across
+   frames, so steady state creates nothing; a resolution change moves the cascade to a new array;
+   the array goes with its last cascade (`forgetObject`). Grouping only decides layout: every
+   texture gets a unique (array, layer) whatever the order. An array that must grow (first frames
+   with more than one cascade) is recreated and the old one destroyed after that frame's submit
+   (its commands still reference it); that frame's earlier cascades read zero (shadowed) once.
+   The web default is ONE cascade (`play/index.html`), so in practice each view has a 1-layer array.
+4. **Binding** (`planShadowBinding`, host-tested): what the WG5 sidecar declares decides. The bake
+   turns each `sampler2DShadow shadowTextureN` into `texture g b unit 2d depth shadowTextureN` +
+   `sampler g b unit comparison shadowTextureN` (wgsl-prep.mjs `SAMPLER_TYPES`, its
+   `omw_shadow2DProj__shadowTexture0` specialisation and `textureProj` -> `texture(s, c.xyz / c.w)`
+   rewrite). The unit is read from the `shadowTextureN` int uniform (`textureUnitFor`), which gives
+   cascade N's `osg::Texture2D`; the bridge binds:
 
-**Left (needs WG6's OSG draw recording):** create the maps from the shadow RTT cameras
-(`createShadowMap`, one per ViewDependentData), bind them where the WG5 output of
-`shadows_fragment.glsl` expects them, build the caster pipeline (`casterDepthState`,
-`shadowcasting.*` through the WG5 bake), apply `remapGlProjection` + `sceneDepthCompare()` /
-`sceneDepthClear()` in the scene passes; then on a bake: shadows match WebGL2 and do not shimmer
-on camera turn (s11/s172 screenshots), and the memory line.
+   | bound at the unit | `2d depth` | `2darray depth` | comparison sampler |
+   |---|---|---|---|
+   | a cascade with a slot | `layerViews[layer]` | `arrayView` | its compare (LEQUAL), linear, clamp (`createShadowSampler`) |
+   | a cascade no pass drew yet, or nothing | 1x1 depth default | same | ALWAYS (lit) |
+   | ShadowManager's fake map (1x1 `GL_DEPTH_COMPONENT32F`, ALWAYS: reflection, refraction at scale != 1, local map, character preview, sky) or MWShadowTechnique's RGBA fallback (ALWAYS) | 1x1 depth default | same | ALWAYS (lit) |
+
+   Before this, the fake map's image fell through the colour upload (unsupported format) to the
+   depth default read through a LEQUAL sampler: **every view with shadows disabled would have
+   rendered fully shadowed**. A cascade under an `unfilterable` declaration gets its layer view;
+   under a filterable-float one it is refused (default bound, `[gpu] shadow map ... not bindable`),
+   never a validation error.
+5. **Reversed-Z: NOT ADOPTED (decided 2026-11-24, reverses the 2026-11-16 paper decision).** Every
+   WebGPU pass is standard Z, the canvas included (`sceneDepthConvention()`; `passConvention` follows
+   it, so one line flips it). Reason: the WG5 modules are the WebGL sources with `@reverseZ 0`
+   (their key is that source's hash), and those read clip depth as GL depth. `getLinearDepth`
+   returns `gl_Position.z` itself (`lib/view/depth.glsl`): the `linearDepth` varying of terrain,
+   groundcover, water and objects drives the fog (`applyFogAtDist`) and the **shadow fade**
+   (`unshadowedLightRatio` against `maximumShadowMapDistance`). Remapped standard that z is
+   `f(d - n)/(f - n)`, within one near distance of GL's; remapped reversed it is `n(f - d)/(f - n)`,
+   about the near plane at every distance (the host test checks both): no fog and no shadow fade.
+   `water.frag`'s `linearizeDepth(gl_FragCoord.z)` and the distortion compare against
+   `opaqueDepthTex` assume GL window depth too. Adopting it needs a second, `@reverseZ 1` corpus
+   with its own keys. The precision case for that day stays in the host test (near 1, far 2^17, at
+   0.9 far: float32 separates ~710 units standard, ~0.12 reversed); standard Z on depth32float has
+   the same 2^-24 step near 1 as WebGL2's 24-bit depth, so nothing is lost against WebGL2. WG10:
+   `planMsaa(..., reversedZ)` must be called with `sceneDepthConvention().reversed` (now false:
+   depth resolve keeps the minimum).
+6. **Memory**, per shadowed view, WebGPU = WebGL2 by construction (4 bytes per texel both ways;
+   WebGL2 `GL_DEPTH_COMPONENT24` is padded to 4 on every ANGLE backend): at the web's one cascade,
+   **16 MiB at 2048 (low tier), 64 MiB at 4096 (mid), 256 MiB at 8192 (high)**; each extra cascade
+   adds the same again. Shadowed views at run time: the main camera, plus water refraction when
+   `refraction scale` is 1 (reflection, local map, preview and sky use the fake map). The array
+   layout adds nothing (`shadowMemory` counts a hole only after a resolution change). The scene logs
+   `[gpu] shadow map omw-shadow-array-N: RxR xL depth32float (B bytes)` per array and
+   `[gpu] shadow maps: A arrays, C cascades, B bytes (WebGL2, same cascades: W bytes)` on change.
+   **Found while measuring (not fixed here, OT3-920):** in the dual engine the GL calls
+   still run on the hidden WebGL2 canvas, and OSG's RTT setup allocates every cascade there too
+   (`RenderStage` FBO + `Texture2D::apply`), so a WebGPU run holds the shadow maps twice (high
+   tier: 512 MiB) until the GL side stops allocating RTT storage.
+
+**Left (needs a bake):** the first `OMW_WEBGPU=1` compile and run; shadows match WebGL2 and do not
+shimmer on camera turn (s11/s172 screenshots side by side); the two log lines read the numbers
+above; polygon offset parity (WebGPU's `depthBias` on depth32float scales with the depth's
+exponent like GL on a float buffer, where WebGL2's 24-bit buffer uses a fixed 2^-24: casters close
+to the light's near plane get a smaller bias; VERIFY for acne); and the hidden-GL double allocation.
 
 ### WG10 (OT3-252) post-processing
 

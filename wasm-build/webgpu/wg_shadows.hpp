@@ -13,14 +13,18 @@
 // does not move under camera yaw) that the bake cannot. server/test/webgpu-logic.test.ts pins the
 // mwshadowtechnique.cpp lines these mirror, so a change on either side fails the suite.
 //
-// What changes on WebGPU is only the format line (:557), the clip-space depth range, and the
-// sampling (texture_depth_2d / _2d_array + sampler_comparison); see wg_shadows.cpp.
+// What changes on WebGPU is only the format line (:557), the clip-space depth range, the storage
+// (a view's cascades are the layers of one depth32float 2D array: CascadeArrays) and the sampling
+// (texture_depth_2d per layer or texture_depth_2d_array + sampler_comparison: planShadowBinding);
+// see wg_shadows.cpp and wgpu_scene.cpp.
 
 #pragma once
 
 #include <cmath>
 #include <cstdint>
+#include <cstddef>
 #include <map>
+#include <vector>
 
 namespace omw::wg::shadows
 {
@@ -228,16 +232,27 @@ namespace omw::wg::shadows
     // ---- depth convention, and the reversed-Z decision ------------------------------------------
 
     // WebGPU clip space has z in [0, w] where GL has [-w, w]. Every projection OSG builds is a GL
-    // one, so the backend (WG6) remaps it once, in double, on the CPU. Reversed-Z additionally
-    // maps near to 1 and far to 0.
+    // one, so the backend (WG6) remaps it once, in double, on the CPU (remapGlProjection below).
+    // Reversed-Z would additionally map near to 1 and far to 0.
     //
-    // DECISION (WG9, recorded in docs/WEBGPU.md): reversed-Z is ADOPTED for the main scene camera
-    // on WebGPU (depth32float, clear 0, compare greater-equal); shadow maps keep standard Z
-    // (orthographic, so depth is linear and gains nothing) with the less-equal comparison sampler
-    // the GL path uses. WebGL2 is unchanged (no clip_control). Precision evidence: the host test
-    // computes the smallest distance step depth can resolve at the far plane for both (with near
-    // 1 and far 2^17 standard-Z float32 cannot separate surfaces hundreds of units apart; reversed
-    // separates them at under one unit).
+    // DECISION (WG9, 2026-11-24, recorded in docs/WEBGPU.md): reversed-Z is NOT ADOPTED. Every
+    // WebGPU pass, the canvas included, uses standard Z (depth32float, clear 1, the GL compares
+    // unchanged); shadow maps likewise. It was adopted on paper (2026-11-16) and is not safe with
+    // the shaders the WG5 bake translates: they are the WebGL sources with @reverseZ 0 (the module
+    // key is the hash of that source), and those read clip depth as GL depth:
+    //   - getLinearDepth(gl_Position.z, viewPos.z) returns gl_Position.z itself (lib/view/depth.glsl),
+    //     the `linearDepth` varying of terrain, groundcover, water and objects that drives fog
+    //     (applyFogAtDist) and the shadow fade (unshadowedLightRatio vs maximumShadowMapDistance).
+    //     Remapped standard, that z is f(d - n)/(f - n), within one near-plane distance of GL's;
+    //     remapped reversed it is n(f - d)/(f - n), about the near plane everywhere: no fog, and
+    //     shadows past their fade distance.
+    //   - water.frag linearizeDepth(gl_FragCoord.z) and the distortion compare of gl_FragCoord.z
+    //     with opaqueDepthTex assume GL window depth.
+    // Adopting it needs a second, @reverseZ 1 corpus with its own module keys; the precision
+    // evidence for that day stays in the host test (with near 1 and far 2^17, at 0.9 far float32
+    // standard Z separates ~710 units, reversed ~0.12). Standard Z on depth32float is what WebGL2
+    // has today (24-bit unorm: the same 2^-24 step near 1), so not adopting it loses nothing
+    // against the WebGL2 path.
     struct DepthConvention
     {
         bool reversed;
@@ -247,7 +262,7 @@ namespace omw::wg::shadows
 
     inline DepthConvention sceneDepthConvention()
     {
-        return DepthConvention{ true, 0.0, true };
+        return DepthConvention{ false, 1.0, false };
     }
 
     inline DepthConvention shadowDepthConvention()
@@ -299,5 +314,241 @@ namespace omw::wg::shadows
         while (storedDepth(m, d + step) == base && step < d)
             step *= 1.25;
         return step;
+    }
+
+    // ---- cascades in one 2D array per shadowed view (WG9 on the WG6 path) ---------------------
+
+    // OSG gives each cascade its own depth Texture2D (ShadowData::_texture, :546) and its own RTT
+    // camera; the WebGPU path stores the cascades of one view as the layers of ONE depth32float
+    // 2D array (ShadowMap, wg_shadows.cpp). A pass is a cascade pass when it renders only into a
+    // square, shadow-compared depth render target (:561-567, :629).
+    inline bool isCascadePass(bool depthIsRenderTarget, std::uint32_t depthInternalFormat,
+        std::uint32_t shadowCompareFunc, std::size_t colourAttachments, std::uint32_t w, std::uint32_t h,
+        std::uint32_t maxDimension = 8192)
+    {
+        // Larger than the device's maxTextureDimension2D (?shadowres=16384): left to the generic
+        // render-target path, which clamps and logs.
+        return depthIsRenderTarget && shadowCompareFunc != 0 && colourAttachments == 0 && w > 0 && w == h
+            && w <= maxDimension && depthFormatFor(depthInternalFormat, false) == DepthFormat::Depth32Float;
+    }
+
+    constexpr int kMaxCascadeLayers = 8; // ShadowMap::layerViews
+
+    struct CascadeSlot
+    {
+        int group = -1;
+        int layer = -1;
+    };
+
+    // Which array (group) and layer each cascade texture lives in. Grouping is by pass order:
+    // OSG draws a view's cascade cameras as consecutive pre-render stages (cascade order) before
+    // that view's own pass, so consecutive cascade passes of one size form one array, and any
+    // other pass ends the run. Grouping only decides memory layout: correctness needs a unique
+    // (group, layer) per texture, which assign() guarantees whatever the order. An assignment
+    // sticks across frames (the pass order repeats), so steady-state frames create nothing.
+    class CascadeArrays
+    {
+    public:
+        struct Group
+        {
+            int resolution = 0;
+            std::uint32_t usedLayers = 0; // bit i: layer i holds a cascade
+            bool live = false;
+        };
+
+        void beginFrame() { mRun = -1; }
+        void otherPass() { mRun = -1; }
+
+        // A cascade pass into `key` (square, `resolution` texels). The caller (re)creates the
+        // group's texture when layersNeeded(group) exceeds what it has.
+        CascadeSlot assign(const void* key, int resolution)
+        {
+            auto it = mSlots.find(key);
+            if (it != mSlots.end())
+            {
+                if (mGroups[it->second.group].resolution == resolution)
+                {
+                    mRun = it->second.group;
+                    return it->second;
+                }
+                forget(key); // the resolution setting changed: a new slot of the new size
+            }
+            int g = -1;
+            if (mRun >= 0 && mGroups[mRun].resolution == resolution && freeLayer(mRun) >= 0)
+                g = mRun;
+            else
+                g = newGroup(resolution);
+            CascadeSlot s{ g, freeLayer(g) };
+            mGroups[g].usedLayers |= 1u << s.layer;
+            mSlots[key] = s;
+            mRun = g;
+            return s;
+        }
+
+        bool find(const void* key, CascadeSlot& out) const
+        {
+            auto it = mSlots.find(key);
+            if (it == mSlots.end())
+                return false;
+            out = it->second;
+            return true;
+        }
+
+        // The texture at `key` is gone. Returns the group it emptied (its array can be
+        // destroyed), or -1.
+        int forget(const void* key)
+        {
+            auto it = mSlots.find(key);
+            if (it == mSlots.end())
+                return -1;
+            const CascadeSlot s = it->second;
+            mSlots.erase(it);
+            Group& g = mGroups[s.group];
+            g.usedLayers &= ~(1u << s.layer);
+            if (g.usedLayers != 0)
+                return -1;
+            g = Group{};
+            if (mRun == s.group)
+                mRun = -1;
+            return s.group;
+        }
+
+        // Layers the group's array must have: one past its highest used layer.
+        int layersNeeded(int group) const
+        {
+            int n = 0;
+            for (int i = 0; i < kMaxCascadeLayers; ++i)
+                if (mGroups[group].usedLayers & (1u << i))
+                    n = i + 1;
+            return n;
+        }
+
+        int cascadeCount(int group) const
+        {
+            int n = 0;
+            for (int i = 0; i < kMaxCascadeLayers; ++i)
+                n += (mGroups[group].usedLayers >> i) & 1u;
+            return n;
+        }
+
+        int resolution(int group) const { return mGroups[group].resolution; }
+        int groupCount() const { return static_cast<int>(mGroups.size()); }
+        bool live(int group) const { return mGroups[group].live; }
+
+    private:
+        int freeLayer(int group) const
+        {
+            for (int i = 0; i < kMaxCascadeLayers; ++i)
+                if (!(mGroups[group].usedLayers & (1u << i)))
+                    return i;
+            return -1;
+        }
+
+        int newGroup(int resolution)
+        {
+            for (std::size_t i = 0; i < mGroups.size(); ++i)
+                if (!mGroups[i].live)
+                {
+                    mGroups[i] = Group{ resolution, 0u, true };
+                    return static_cast<int>(i);
+                }
+            mGroups.push_back(Group{ resolution, 0u, true });
+            return static_cast<int>(mGroups.size()) - 1;
+        }
+
+        std::map<const void*, CascadeSlot> mSlots;
+        std::vector<Group> mGroups;
+        int mRun = -1;
+    };
+
+    // ---- what a shadow sampler binding gets ---------------------------------------------------
+
+    // What the draw's texture unit holds, as far as shadows care.
+    enum class ShadowSource
+    {
+        Missing,    // nothing bound at the unit
+        Unrendered, // a cascade texture no pass has drawn into yet
+        Cascade,    // a cascade texture with a slot in a CascadeArrays group
+        Image,      // an image-backed texture: ShadowManager's fake map (1x1 DEPTH_COMPONENT32F,
+                    // compare ALWAYS, shadow.cpp:100) or MWShadowTechnique's fallback (RGBA, ALWAYS)
+    };
+    // The declaration the WG5 sidecar gives the binding (`texture g b unit 2d|2darray depth|...`).
+    enum class ShadowDecl
+    {
+        Depth2D,          // texture_depth_2d: the straight translation of sampler2DShadow
+        Depth2DArray,     // texture_depth_2d_array
+        Unfilterable2D,   // texture_2d<f32> read through a non-filtering sampler (depth as float)
+        Other,            // anything else (a filterable float texture, a cube...)
+    };
+    enum class ShadowView
+    {
+        Layer,        // ShadowMap::layerViews[slot.layer]
+        Array,        // ShadowMap::arrayView
+        DefaultDepth, // the scene's 1x1 depth default of the declared dimension
+        Reject,       // not bindable as declared: the scene's default for the declaration, counted
+    };
+    struct ShadowBinding
+    {
+        ShadowView view = ShadowView::Reject;
+        // The comparison sampler's GL compare function (0: the binding has no comparison sampler).
+        std::uint32_t compare = 0;
+    };
+
+    constexpr std::uint32_t kGlLequal = 0x0203;
+    constexpr std::uint32_t kGlAlways = 0x0207;
+
+    // GL samples an unrendered/missing shadow unit as undefined (in practice 0: shadowed); on
+    // WebGPU these read "lit" (compare ALWAYS) so a frame before the first cascade pass, or a
+    // view without shadows, never goes black. An image source keeps its own compare: both fakes
+    // say ALWAYS, which the WebGL2 path also obeys (the fake map's +inf texel passes anyway).
+    inline ShadowBinding planShadowBinding(ShadowSource src, ShadowDecl decl, std::uint32_t srcCompare)
+    {
+        const std::uint32_t compare = srcCompare ? srcCompare : kGlLequal;
+        switch (decl)
+        {
+            case ShadowDecl::Depth2D:
+            case ShadowDecl::Depth2DArray:
+                if (src == ShadowSource::Cascade)
+                    return { decl == ShadowDecl::Depth2D ? ShadowView::Layer : ShadowView::Array, compare };
+                if (src == ShadowSource::Image)
+                    return { ShadowView::DefaultDepth, srcCompare ? srcCompare : kGlAlways };
+                return { ShadowView::DefaultDepth, kGlAlways };
+            case ShadowDecl::Unfilterable2D:
+                // depth32float binds as unfilterable-float (a 2D view of one layer).
+                return { src == ShadowSource::Cascade ? ShadowView::Layer : ShadowView::Reject, 0 };
+            default:
+                return { ShadowView::Reject, 0 };
+        }
+    }
+
+    // ---- memory -------------------------------------------------------------------------------
+
+    // Bytes of the cascade arrays as created (sum over groups of res^2 x layers x 4) next to the
+    // WebGL2 figure for the same cascades (one GL_DEPTH_COMPONENT24 Texture2D each, 4 bytes per
+    // texel). Equal unless a group carries a hole (a forgotten middle cascade).
+    struct ShadowMemory
+    {
+        std::uint64_t webgpuBytes = 0;
+        std::uint64_t webgl2Bytes = 0;
+        int arrays = 0;
+        int cascades = 0;
+    };
+
+    inline ShadowMemory shadowMemory(const CascadeArrays& a)
+    {
+        ShadowMemory m;
+        for (int g = 0; g < a.groupCount(); ++g)
+        {
+            if (!a.live(g))
+                continue;
+            const int layers = a.layersNeeded(g);
+            const int cascades = a.cascadeCount(g);
+            const std::uint64_t res = static_cast<std::uint64_t>(a.resolution(g));
+            m.webgpuBytes += shadowMapBytes(a.resolution(g), layers, 1, DepthFormat::Depth32Float);
+            m.webgl2Bytes += res * res * 4u * static_cast<std::uint64_t>(cascades);
+            ++m.arrays;
+            m.cascades += cascades;
+        }
+        return m;
     }
 }

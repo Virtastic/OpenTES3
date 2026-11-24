@@ -22,6 +22,7 @@
 
 #include "scene_logic.hpp"
 #include "wg_device.hpp"
+#include "wg_shadows.hpp"
 
 #include <webgpu/webgpu.h>
 
@@ -67,6 +68,10 @@ namespace OmwWgpu
         // uploaded, from `internalFormat`.
         bool renderTarget = false;
         bool storage = false; // also bound as a storage texture (ripples, WG8)
+        // WG9: osg::Texture::getShadowComparison() on: its GL compare function (GL_LEQUAL for the
+        // cascade maps, GL_ALWAYS for the fake/fallback maps); 0 off. A square depth render
+        // target with it is a shadow cascade: stored as a layer of a 2D array (wg_shadows.hpp).
+        std::uint32_t shadowCompare = 0;
         SamplerDesc sampler;
     };
 
@@ -140,14 +145,15 @@ namespace OmwWgpu
         // The camera publishes a water clip plane (`clipPlane`, water.cpp RTT cameras, WG8):
         // vertex modules get their .clip variant when the adapter has clip-distances.
         bool clipPlane = false;
-        // Conventions (wg_conventions.hpp): a canvas pass is reversed-Z (depth32float, clear 0,
-        // mirrored compares) and native rows; a texture pass is standard Z with y flipped. The
-        // bridge remaps the projection matrices the same way (passConvention()).
+        // Conventions (wg_conventions.hpp): a canvas pass has native rows, a texture pass has y
+        // flipped; both are standard Z (WG9: reversed-Z not adopted, wg_shadows.hpp
+        // sceneDepthConvention). The bridge remaps the projection matrices the same way
+        // (passConvention()).
     };
     inline PassConvention passConvention(const PassTarget& t)
     {
         PassConvention c;
-        c.reversedZ = t.surface;
+        c.reversedZ = t.surface && omw::wg::shadows::sceneDepthConvention().reversed;
         c.flipY = !t.surface;
         return c;
     }

@@ -1,8 +1,9 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-251 (WG9): cascade split math, the web stabilisation (pow2 + per-key grow-only latch +
-// texel snap + world-up basis), the shadow depth format and its memory, and the reversed-Z
-// decision's precision evidence.
+// texel snap + world-up basis), the shadow depth format and its memory, the cascade arrays and
+// shadow bindings of the WG6 path, and the reversed-Z decision (not adopted) with the precision
+// evidence a future @reverseZ 1 corpus would rest on.
 
 #include "../wg_shadows.hpp"
 #include "check.hpp"
@@ -117,8 +118,12 @@ static void formats()
             for (int views = 1; views <= 3; ++views)
                 CHECK(shadowMapBytes(res, cascades, views, DepthFormat::Depth32Float)
                     <= shadowMapBytesWebGL2(res, cascades, views));
-    // The default web setting (2048, 3 cascades, main + reflection + local map): 144 MiB.
-    CHECK(shadowMapBytes(2048, 3, 3, DepthFormat::Depth32Float) == 3ull * 3ull * 2048ull * 2048ull * 4ull);
+    // The web settings (play/index.html: ONE cascade, 2048 / 4096 / 8192 by quality tier): 16, 64
+    // and 256 MiB per shadowed view, on both renderers.
+    CHECK(shadowMapBytes(2048, 1, 1, DepthFormat::Depth32Float) == 16ull << 20);
+    CHECK(shadowMapBytes(4096, 1, 1, DepthFormat::Depth32Float) == 64ull << 20);
+    CHECK(shadowMapBytes(8192, 1, 1, DepthFormat::Depth32Float) == 256ull << 20);
+    CHECK(shadowMapBytesWebGL2(8192, 1, 1) == 256ull << 20);
 }
 
 static void reversedZ()
@@ -143,11 +148,116 @@ static void reversedZ()
     CHECK(revStep < 1.0);   // reversed Z separates them below one unit
     // And at a mid distance (a town across the bay) reversed is still far better.
     CHECK(resolvableStep(rev, 8192.0) * 100.0 < resolvableStep(std_, 8192.0));
-    // The decision as the code states it.
-    CHECK(sceneDepthConvention().reversed && sceneDepthConvention().clearDepth == 0.0
-        && sceneDepthConvention().greaterPasses);
+    // The decision as the code states it: NOT adopted (the baked shaders read gl_Position.z as
+    // linear depth, getLinearDepth with @reverseZ 0). The canvas is standard Z like everything.
+    CHECK(!sceneDepthConvention().reversed && sceneDepthConvention().clearDepth == 1.0
+        && !sceneDepthConvention().greaterPasses);
+    // Why: what getLinearDepth(gl_Position.z) gives the fog / shadow fade at view distance d.
+    // Standard remap: f(d - n)/(f - n), within one near distance of GL; reversed: ~n everywhere.
+    double glp[16];
+    glPerspective(glp, 60.0, 16.0 / 9.0, n, f);
+    for (double dist : { 100.0, 1024.0, 8192.0 })
+    {
+        const double glZ = -dist * glp[10] + glp[14];   // GL clip z (what WebGL2 shaders see)
+        const double stdZ = -dist * std_[10] + std_[14]; // remapped standard
+        const double revZ = -dist * rev[10] + rev[14];   // remapped reversed
+        CHECK(std::abs(stdZ - glZ) <= n + 1e-6);
+        CHECK(revZ < 2.0 * n); // fog and the shadow fade would see the near plane
+    }
     CHECK(!shadowDepthConvention().reversed && shadowDepthConvention().clearDepth == 1.0
         && !shadowDepthConvention().greaterPasses);
+}
+
+// Cascades of one view share a 2D array, a layer each, stable across frames.
+static void cascadeArrays()
+{
+    int c0 = 0, c1 = 0, c2 = 0, refl0 = 0;
+    CascadeArrays a;
+    // Frame 1: the main view's 3 cascades (consecutive passes), its own pass, then a second
+    // view's cascade.
+    a.beginFrame();
+    CascadeSlot s0 = a.assign(&c0, 2048), s1 = a.assign(&c1, 2048), s2 = a.assign(&c2, 2048);
+    CHECK(s0.group == s1.group && s1.group == s2.group);
+    CHECK(s0.layer == 0 && s1.layer == 1 && s2.layer == 2);
+    CHECK(a.layersNeeded(s0.group) == 3);
+    a.otherPass(); // the view's own pass ends the run
+    CascadeSlot r0 = a.assign(&refl0, 2048);
+    CHECK(r0.group != s0.group && r0.layer == 0);
+    // Frame 2: the same order assigns nothing new.
+    a.beginFrame();
+    CHECK(a.assign(&c0, 2048).layer == 0 && a.assign(&c1, 2048).layer == 1 && a.assign(&c2, 2048).layer == 2);
+    a.otherPass();
+    CHECK(a.assign(&refl0, 2048).group == r0.group);
+    // Order does not matter for correctness: a known texture keeps its slot even mid-run of
+    // another group, and every (group, layer) is unique.
+    a.beginFrame();
+    CHECK(a.assign(&refl0, 2048).group == r0.group);
+    CHECK(a.assign(&c1, 2048).group == s0.group);
+    std::set<std::pair<int, int>> seen;
+    for (const void* k : { (const void*)&c0, (const void*)&c1, (const void*)&c2, (const void*)&refl0 })
+    {
+        CascadeSlot s;
+        CHECK(a.find(k, s));
+        CHECK(seen.insert({ s.group, s.layer }).second);
+    }
+    // Memory: 4 cascades of 2048 in 2 arrays, the same bytes as 4 WebGL2 Texture2Ds.
+    ShadowMemory m = shadowMemory(a);
+    CHECK(m.arrays == 2 && m.cascades == 4);
+    CHECK(m.webgpuBytes == 4ull * 2048 * 2048 * 4 && m.webgpuBytes == m.webgl2Bytes);
+    // A resolution change (shadow map resolution setting) moves the cascade to a new array.
+    a.beginFrame();
+    CascadeSlot big = a.assign(&c0, 4096);
+    CHECK(big.group != s0.group && a.resolution(big.group) == 4096);
+    CHECK(a.layersNeeded(s0.group) == 3); // a hole at layer 0 keeps the array size
+    CHECK(shadowMemory(a).webgpuBytes > shadowMemory(a).webgl2Bytes);
+    // Forgetting: the group empties only with its last cascade, then its id is reused.
+    CHECK(a.forget(&c1) == -1);
+    CHECK(a.forget(&c2) == s0.group);
+    CHECK(!a.live(s0.group));
+    CHECK(a.forget(&c2) == -1); // twice is harmless
+    a.otherPass();
+    int fresh = 0;
+    CHECK(a.assign(&fresh, 1024).group == s0.group);
+    // A full array (8 layers) starts the next one.
+    CascadeArrays b;
+    int keys[9] = {};
+    b.beginFrame();
+    for (int i = 0; i < 9; ++i)
+        b.assign(&keys[i], 512);
+    CascadeSlot last;
+    CHECK(b.find(&keys[8], last) && last.layer == 0 && b.groupCount() == 2);
+    CHECK(b.layersNeeded(0) == kMaxCascadeLayers);
+}
+
+static void passesAndBindings()
+{
+    // MWShadowTechnique's cascade camera: depth-only FBO, GL_DEPTH_COMPONENT24, comparison on.
+    CHECK(isCascadePass(true, GL_DEPTH_COMPONENT24, kGlLequal, 0, 2048, 2048));
+    CHECK(isCascadePass(true, GL_DEPTH_COMPONENT, kGlLequal, 0, 8192, 8192));
+    CHECK(!isCascadePass(true, GL_DEPTH_COMPONENT24, 0, 0, 2048, 2048));          // a plain depth target
+    CHECK(!isCascadePass(true, GL_DEPTH_COMPONENT24, kGlLequal, 1, 2048, 2048));  // has a colour target
+    CHECK(!isCascadePass(true, GL_DEPTH_COMPONENT24, kGlLequal, 0, 2048, 1024));  // not square
+    CHECK(!isCascadePass(false, GL_DEPTH_COMPONENT32F, kGlAlways, 0, 1, 1));      // the fake map: an image
+    CHECK(!isCascadePass(true, GL_DEPTH24_STENCIL8, kGlLequal, 0, 2048, 2048));
+    CHECK(!isCascadePass(true, GL_DEPTH_COMPONENT24, kGlLequal, 0, 16384, 16384)); // past the device limit
+
+    // The WG5 sidecar's straight translation: texture_depth_2d per shadowTextureN -> the layer.
+    ShadowBinding b = planShadowBinding(ShadowSource::Cascade, ShadowDecl::Depth2D, kGlLequal);
+    CHECK(b.view == ShadowView::Layer && b.compare == kGlLequal);
+    b = planShadowBinding(ShadowSource::Cascade, ShadowDecl::Depth2DArray, kGlLequal);
+    CHECK(b.view == ShadowView::Array && b.compare == kGlLequal);
+    // ShadowManager's fake map (reflection, local map, sky...) keeps its ALWAYS: lit, never black.
+    b = planShadowBinding(ShadowSource::Image, ShadowDecl::Depth2D, kGlAlways);
+    CHECK(b.view == ShadowView::DefaultDepth && b.compare == kGlAlways);
+    // Nothing drawn yet / nothing bound: lit.
+    CHECK(planShadowBinding(ShadowSource::Unrendered, ShadowDecl::Depth2D, kGlLequal).compare == kGlAlways);
+    CHECK(planShadowBinding(ShadowSource::Missing, ShadowDecl::Depth2D, 0).view == ShadowView::DefaultDepth);
+    CHECK(planShadowBinding(ShadowSource::Missing, ShadowDecl::Depth2D, 0).compare == kGlAlways);
+    // A cascade read as float (depth through sampler2D): a layer view, no comparison.
+    b = planShadowBinding(ShadowSource::Cascade, ShadowDecl::Unfilterable2D, kGlLequal);
+    CHECK(b.view == ShadowView::Layer && b.compare == 0);
+    // depth32float is not filterable-float: refused, never a validation error.
+    CHECK(planShadowBinding(ShadowSource::Cascade, ShadowDecl::Other, kGlLequal).view == ShadowView::Reject);
 }
 
 int main()
@@ -157,5 +267,7 @@ int main()
     stabilisationUnderYaw();
     formats();
     reversedZ();
+    cascadeArrays();
+    passesAndBindings();
     return CHECK_DONE();
 }

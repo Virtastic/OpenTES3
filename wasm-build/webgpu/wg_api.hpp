@@ -34,7 +34,7 @@ namespace omw::wg::shadows
     WGPUTextureFormat depthFormatForGl(std::uint32_t glInternalFormat);
     bool createShadowMap(ShadowMap& out, int resolution, int cascades, const char* label);
     void destroyShadowMap(ShadowMap& m);
-    WGPUSampler createShadowSampler();
+    WGPUSampler createShadowSampler(WGPUCompareFunction compare = WGPUCompareFunction_LessEqual);
     WGPUCompareFunction compareFor(const DepthConvention& c);
     WGPUDepthStencilState casterDepthState(float polygonOffsetFactor, float polygonOffsetUnits);
     WGPUCompareFunction sceneDepthCompare();

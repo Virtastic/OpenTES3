@@ -9,14 +9,16 @@
 // shadow comparison on, less-equal), the depth-stencil state of the caster pass, the mapping of
 // an osg depth format to a WebGPU one, and the WGSL sampling helpers.
 //
-// What is NOT here, because it needs the WG6 backend (the OSG draw recording): calling these
-// from the shadow RTT cameras, binding the result where the WG5 translation of
-// shadows_fragment.glsl expects it, and the caster pipeline (shadowcasting.vert/frag through
-// the WG5 bake, keyed by shader name). The cull-side stabilisation needs nothing: it is CPU code
-// in mwshadowtechnique.cpp that runs unchanged for either renderer (wg_shadows.hpp restates it
-// for tests).
+// The WG6 backend calls these (2026-11-24, wgpu_scene.cpp "shadows"): a cascade RTT pass renders
+// into ShadowMap::layerViews[layer] (CascadeArrays picks the array and layer), and a draw whose
+// WG5 sidecar declares `texture ... 2d depth shadowTextureN` gets that layer view (`2darray`: the
+// array view) with the comparison sampler below (planShadowBinding). The caster pipeline is the
+// generic one: shadowcasting.vert/frag through the WG5 bake, its depth state from the caster
+// state set as for any draw (casterDepthState states the same result for reference). The
+// cull-side stabilisation needs nothing: it is CPU code in mwshadowtechnique.cpp that runs
+// unchanged for either renderer (wg_shadows.hpp restates it for tests).
 //
-// UNBUILT when written: the first OMW_WEBGPU=1 bake is its compile check.
+// Syntax-checked with em++ against emdawnwebgpu; never run (no OMW_WEBGPU=1 bake has drawn yet).
 
 #include "wg_api.hpp"
 #include "wg_conventions.hpp"
@@ -117,7 +119,8 @@ namespace omw::wg::shadows
 
     // GL: MIN/MAG LINEAR, CLAMP_TO_EDGE, setShadowComparison(true) with OSG's default LEQUAL.
     // Shadow maps keep standard Z (shadowDepthConvention), so the compare stays less-equal.
-    WGPUSampler createShadowSampler()
+    // `compare` is the texture's own (ALWAYS for ShadowManager's fake map: always lit).
+    WGPUSampler createShadowSampler(WGPUCompareFunction compare)
     {
         WGPUDevice dev = device();
         if (dev == nullptr)
@@ -132,7 +135,7 @@ namespace omw::wg::shadows
         sd.mipmapFilter = WGPUMipmapFilterMode_Nearest;
         sd.lodMinClamp = 0.0f;
         sd.lodMaxClamp = 32.0f;
-        sd.compare = WGPUCompareFunction_LessEqual;
+        sd.compare = compare;
         sd.maxAnisotropy = 1;
         return wgpuDeviceCreateSampler(dev, &sd);
     }
@@ -160,7 +163,7 @@ namespace omw::wg::shadows
         return ds;
     }
 
-    // The scene's depth state on WebGPU under the reversed-Z decision (wg_shadows.hpp).
+    // The scene's depth state on WebGPU (standard Z: reversed-Z not adopted, wg_shadows.hpp).
     WGPUCompareFunction sceneDepthCompare()
     {
         return compareFor(sceneDepthConvention());

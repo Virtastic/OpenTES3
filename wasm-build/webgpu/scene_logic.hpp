@@ -24,8 +24,9 @@
 //   - The WGSL module naming contract with WG5 (OT3-247, wgsl-bake.mjs): a module is found by
 //     the sha256 of the GLSL source WebGL compiles (<hash16>.<stage>.wgsl), and a template that
 //     has no WebGL source (the compute ripples) by its template name.
-//   - Clip-space conventions (wg_conventions.hpp, wg_shadows.hpp): reversed-Z on the scene camera,
-//     y flipped into render textures so their rows keep GL order.
+//   - Clip-space conventions (wg_conventions.hpp, wg_shadows.hpp): standard Z everywhere (WG9 did
+//     not adopt reversed-Z; the support below stays for a @reverseZ 1 corpus), y flipped into
+//     render textures so their rows keep GL order.
 //   - Sky and weather (WG7): the sun/moon/flash quads are 4-vertex fans on WebGL2 (indexed by the
 //     primitive conversion above); osgParticle systems (rain, snow, ash, NIF emitters) become
 //     camera-facing or fixed-axis quads streamed through the vertex ring.
@@ -289,8 +290,9 @@ namespace OmwWgpu
     // How a pass maps GL clip space (wg_conventions.hpp, wg_shadows.hpp DepthConvention).
     struct PassConvention
     {
-        // Reversed-Z (the scene camera on the canvas, WG9's decision): the projection maps near to
-        // 1, the depth clear is 0, and every depth comparison is mirrored (LESS -> GREATER).
+        // Reversed-Z (off: WG9 did not adopt it, wg_shadows.hpp sceneDepthConvention): the
+        // projection maps near to 1, the depth clear is 0, and every depth comparison is mirrored
+        // (LESS -> GREATER).
         bool reversedZ = false;
         // Rendering into a texture: clip y is negated so texel rows keep GL order; that mirrors
         // the screen-space winding, so the front face swaps (CCW <-> CW).

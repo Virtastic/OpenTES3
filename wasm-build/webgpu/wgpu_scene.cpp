@@ -15,6 +15,7 @@
 // resources), textures and static vertex/index buffers (cached by the OSG object and its version).
 
 #include "wgpu_scene.hpp"
+#include "wg_api.hpp"
 #include "wg_gui.hpp"
 
 #include <emscripten/emscripten.h>
@@ -1006,6 +1007,171 @@ namespace OmwWgpu
             return defaults[key] = t;
         }
 
+        // ---- shadows (WG9, OT3-251) ----------------------------------------------------------
+        // A view's cascades live in one depth32float 2D array (wg_shadows.cpp ShadowMap), a layer
+        // each; CascadeArrays (wg_shadows.hpp, host-tested) says which array and layer. The cascade
+        // osg::Texture2Ds never get a texture of their own in `textures`.
+        struct ShadowArray
+        {
+            omw::wg::shadows::ShadowMap map;
+            // Borrowed views of `map` (never releaseTex'd): what passes and bind groups use.
+            Tex layer[omw::wg::shadows::kMaxCascadeLayers];
+            Tex array;
+        };
+        omw::wg::shadows::CascadeArrays cascades;
+        std::map<int, ShadowArray> shadowArrays;
+        // Arrays replaced or emptied mid-frame: this frame's commands may still use them, so they
+        // are destroyed after the submit (endFrame), not at once.
+        std::vector<omw::wg::shadows::ShadowMap> shadowGraveyard;
+        std::map<std::uint32_t, WGPUSampler> shadowSamplers; // by GL compare function
+        omw::wg::shadows::ShadowMemory shadowLogged;
+
+        static bool cascadeEligible(const TextureSource& s)
+        {
+            return omw::wg::shadows::isCascadePass(s.renderTarget, s.internalFormat, s.shadowCompare, 0, s.width, s.height);
+        }
+
+        bool isCascadePassTarget(const PassTarget& t) const
+        {
+            return t.depth && !t.surface
+                && omw::wg::shadows::isCascadePass(t.depth->renderTarget, t.depth->internalFormat, t.depth->shadowCompare,
+                    t.color.size(), t.depth->width, t.depth->height);
+        }
+
+        void logShadowMemory()
+        {
+            const omw::wg::shadows::ShadowMemory m = omw::wg::shadows::shadowMemory(cascades);
+            if (m.webgpuBytes == shadowLogged.webgpuBytes && m.arrays == shadowLogged.arrays
+                && m.cascades == shadowLogged.cascades)
+                return;
+            shadowLogged = m;
+            std::printf("[gpu] shadow maps: %d arrays, %d cascades, %llu bytes (WebGL2, same cascades: %llu bytes)\n",
+                m.arrays, m.cascades, static_cast<unsigned long long>(m.webgpuBytes),
+                static_cast<unsigned long long>(m.webgl2Bytes));
+        }
+
+        void retireShadowArray(int group)
+        {
+            auto it = shadowArrays.find(group);
+            if (it == shadowArrays.end())
+                return;
+            if (it->second.map.texture)
+                shadowGraveyard.push_back(it->second.map);
+            shadowArrays.erase(it);
+            dropBindGroups();
+        }
+
+        void destroyShadowGraveyard()
+        {
+            for (omw::wg::shadows::ShadowMap& m : shadowGraveyard)
+                omw::wg::shadows::destroyShadowMap(m);
+            shadowGraveyard.clear();
+        }
+
+        // The layer a cascade pass renders into. The group's array is (re)created when it needs
+        // more layers or another size than it has (first frames, a settings change).
+        const Tex* cascadeTarget(const TextureSource& src)
+        {
+            using namespace omw::wg::shadows;
+            const int res = static_cast<int>(src.width);
+            const CascadeSlot slot = cascades.assign(src.id, res);
+            // Arrays of groups that emptied (a resolution change moves every cascade) go too.
+            for (auto it = shadowArrays.begin(); it != shadowArrays.end();)
+            {
+                const int g = it->first;
+                ++it;
+                if (g >= cascades.groupCount() || !cascades.live(g))
+                    retireShadowArray(g);
+            }
+            ShadowArray& a = shadowArrays[slot.group];
+            const int need = cascades.layersNeeded(slot.group);
+            if (!a.map.texture || a.map.layers < need || a.map.resolution != res)
+            {
+                if (a.map.texture)
+                    shadowGraveyard.push_back(a.map);
+                a = ShadowArray();
+                const std::string label = "omw-shadow-array-" + std::to_string(slot.group);
+                if (!createShadowMap(a.map, res, need, label.c_str()))
+                {
+                    logOnce("shadowmap", "[gpu] shadow map array not created (" + std::to_string(res) + "x"
+                            + std::to_string(res) + " x" + std::to_string(need) + ")");
+                    shadowArrays.erase(slot.group);
+                    return nullptr;
+                }
+                for (int i = 0; i < a.map.layers; ++i)
+                {
+                    Tex& t = a.layer[i];
+                    t.texture = a.map.texture;
+                    t.view = t.attachView = a.map.layerViews[i];
+                    t.format = TexFormat::Depth32Float;
+                    t.width = t.height = static_cast<std::uint32_t>(res);
+                }
+                a.array = a.layer[0];
+                a.array.view = a.array.attachView = a.map.arrayView;
+                dropBindGroups(); // they may hold the replaced array's views
+                logShadowMemory();
+            }
+            return &a.layer[slot.layer];
+        }
+
+        // Whether a texture binding goes through the shadow path: a cascade texture under any
+        // declaration, or a depth declaration (sampler2DShadow) unless what is bound is a
+        // non-cascade render target (an oversized map left to the generic path).
+        bool usesShadowPath(const TextureSource* src, TextureSample sample) const
+        {
+            if (src && cascadeEligible(*src))
+                return true;
+            return sample == TextureSample::Depth && !(src && src->renderTarget);
+        }
+
+        omw::wg::shadows::ShadowBinding shadowBinding(const TextureSource* src, TextureDim dim, TextureSample sample,
+            omw::wg::shadows::CascadeSlot& slot) const
+        {
+            using namespace omw::wg::shadows;
+            ShadowSource kind = ShadowSource::Missing;
+            if (src && cascadeEligible(*src))
+                kind = cascades.find(src->id, slot) ? ShadowSource::Cascade : ShadowSource::Unrendered;
+            else if (src && !src->renderTarget)
+                kind = ShadowSource::Image;
+            ShadowDecl decl = ShadowDecl::Other;
+            if (sample == TextureSample::Depth && dim == TextureDim::D2)
+                decl = ShadowDecl::Depth2D;
+            else if (sample == TextureSample::Depth && dim == TextureDim::D2Array)
+                decl = ShadowDecl::Depth2DArray;
+            else if (sample == TextureSample::UnfilterableFloat && dim == TextureDim::D2)
+                decl = ShadowDecl::Unfilterable2D;
+            return planShadowBinding(kind, decl, src ? src->shadowCompare : 0);
+        }
+
+        // The view a shadow binding gets (never null: a default when nothing fits).
+        const Tex* shadowTexture(const TextureSource* src, TextureDim dim, TextureSample sample, const std::string& name)
+        {
+            using namespace omw::wg::shadows;
+            CascadeSlot slot;
+            const ShadowBinding b = shadowBinding(src, dim, sample, slot);
+            if (b.view == ShadowView::Layer || b.view == ShadowView::Array)
+            {
+                auto it = shadowArrays.find(slot.group);
+                if (it != shadowArrays.end() && slot.layer < it->second.map.layers)
+                    return b.view == ShadowView::Layer ? &it->second.layer[slot.layer] : &it->second.array;
+                return &defaultTexture(dim, sample); // the slot's array failed to create
+            }
+            if (b.view == ShadowView::DefaultDepth)
+                return &defaultTexture(dim, TextureSample::Depth);
+            ++stats.missingTextures;
+            logOnce("shadowdecl:" + name, "[gpu] shadow map " + name + " not bindable as declared: default bound");
+            return &defaultTexture(dim, sample);
+        }
+
+        WGPUSampler shadowSampler(std::uint32_t glCompare)
+        {
+            if (auto it = shadowSamplers.find(glCompare); it != shadowSamplers.end())
+                return it->second;
+            WGPUSampler smp = omw::wg::shadows::createShadowSampler(toWgpu(compareFor(glCompare)));
+            shadowSamplers[glCompare] = smp;
+            return smp;
+        }
+
         // ---- render targets -----------------------------------------------------------------
         const OwnedDepth* depthFor(const void* id, TexFormat format, std::uint32_t w, std::uint32_t h)
         {
@@ -1254,7 +1420,10 @@ namespace OmwWgpu
                 };
                 for (const ReflectedTexture& t : info.textures)
                 {
-                    const Tex* tex = textureFor(inputs.texture(unitOf(t.name, t.unit)));
+                    const TextureSource* src = inputs.texture(unitOf(t.name, t.unit));
+                    // WG9: shadow maps (cascade layers, the fake/fallback maps) by planShadowBinding.
+                    const Tex* tex
+                        = usesShadowPath(src, t.sample) ? shadowTexture(src, t.dim, t.sample, t.name) : textureFor(src);
                     if (!tex)
                     {
                         ++stats.missingTextures;
@@ -1270,7 +1439,14 @@ namespace OmwWgpu
                 {
                     const TextureSource* src = inputs.texture(unitOf(s.name, s.unit));
                     const SamplerDesc desc = src ? src->sampler : SamplerDesc();
-                    WGPUSampler smp = samplerFor(s.nonFiltering ? nonFilteringSampler(desc) : desc, s.comparison);
+                    WGPUSampler smp = nullptr;
+                    if (s.comparison && usesShadowPath(src, TextureSample::Depth))
+                    {
+                        omw::wg::shadows::CascadeSlot slot;
+                        smp = shadowSampler(shadowBinding(src, TextureDim::D2, TextureSample::Depth, slot).compare);
+                    }
+                    else
+                        smp = samplerFor(s.nonFiltering ? nonFilteringSampler(desc) : desc, s.comparison);
                     WGPUBindGroupEntry e = {};
                     e.binding = s.binding;
                     e.sampler = smp;
@@ -1442,6 +1618,7 @@ namespace OmwWgpu
         I.vertexRing.beginFrame();
         I.ensureRings();
         I.encoder = wgpuDeviceCreateCommandEncoder(omw::wg::device(), nullptr);
+        I.cascades.beginFrame();
         I.stats = FrameStats();
         I.createdAtFrameStart = I.pipelineStats.created;
         I.pipelineStats.beginFrame(frameNumber);
@@ -1466,6 +1643,7 @@ namespace OmwWgpu
         WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(I.encoder, nullptr);
         wgpuQueueSubmit(omw::wg::queue(), 1, &cmd);
         omw::wg::runAfterSubmitHooks();
+        I.destroyShadowGraveyard(); // WG9: arrays replaced this frame, now that its commands are queued
         wgpuCommandBufferRelease(cmd);
         wgpuCommandEncoderRelease(I.encoder);
         I.encoder = nullptr;
@@ -1551,9 +1729,14 @@ namespace OmwWgpu
         WGPURenderPassDepthStencilAttachment depth = {};
         I.passDepth = TexFormat::Undefined;
         WGPUTextureView depthView = nullptr;
+        // WG9: a shadow cascade renders into its layer of the view's array; any other pass ends
+        // the run of cascades that share an array.
+        const bool cascade = I.isCascadePassTarget(t);
+        if (!cascade)
+            I.cascades.otherPass();
         if (t.depth)
         {
-            if (const Impl::Tex* tex = I.textureFor(t.depth))
+            if (const Impl::Tex* tex = cascade ? I.cascadeTarget(*t.depth) : I.textureFor(t.depth))
             {
                 depthView = tex->attachView;
                 I.passDepth = tex->format;
@@ -1561,8 +1744,8 @@ namespace OmwWgpu
         }
         else
         {
-            // The canvas and renderbuffer-depth cameras: a depth buffer the scene owns.
-            // The canvas pass is reversed-Z, which wants depth32float (WG9 decision).
+            // The canvas and renderbuffer-depth cameras: a depth buffer the scene owns. The canvas
+            // gets depth32float (standard Z: WG9 did not adopt reversed-Z, wg_shadows.hpp).
             TexFormat f = t.surface ? TexFormat::Depth32Float : renderTargetFormat(t.depthInternalFormat);
             if (f == TexFormat::Depth32FloatStencil8 && !omw::wg::hasFeature(WGPUFeatureName_Depth32FloatStencil8))
                 f = TexFormat::Depth24PlusStencil8;
@@ -1850,6 +2033,12 @@ namespace OmwWgpu
         }
         I.moduleByShader.erase({ id, false });
         I.moduleByShader.erase({ id, true });
+        // WG9: a cascade texture; its array goes when it held the last cascade.
+        if (const int g = I.cascades.forget(id); g >= 0)
+        {
+            I.retireShadowArray(g);
+            I.logShadowMemory();
+        }
     }
 }
 

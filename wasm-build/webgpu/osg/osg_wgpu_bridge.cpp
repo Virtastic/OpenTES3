@@ -252,6 +252,10 @@ namespace
         s.version = static_cast<std::uint32_t>(stamp ^ (stamp >> 32));
         s.sampler = samplerOf(*tex);
         s.wantsMips = s.sampler.mipmapped;
+        // WG9: shadow cascades (and the fake/fallback shadow maps) say so here; the scene stores
+        // cascades as layers of one depth array and binds by planShadowBinding (wg_shadows.hpp).
+        if (tex->getShadowComparison())
+            s.shadowCompare = static_cast<std::uint32_t>(tex->getShadowCompareFunc());
         observer().watch(tex);
 
         const osg::Image* first = tex->getNumImages() ? tex->getImage(0) : nullptr;
