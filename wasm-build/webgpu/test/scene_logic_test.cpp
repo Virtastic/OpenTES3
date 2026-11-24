@@ -659,6 +659,20 @@ int main()
         CHECK_EQ(textureUnitFor(3, true, -1), 3u);
     });
 
+    run("OT3-922: AutoDepth's applied function under reverse-Z", [] {
+        CHECK_EQ(appliedDepthFunction(Gl::LEQUAL, true), static_cast<std::uint32_t>(Gl::GEQUAL));
+        CHECK_EQ(appliedDepthFunction(Gl::LESS, true), static_cast<std::uint32_t>(Gl::GREATER));
+        CHECK_EQ(appliedDepthFunction(Gl::GREATER, true), static_cast<std::uint32_t>(Gl::LESS));
+        CHECK_EQ(appliedDepthFunction(Gl::GEQUAL, true), static_cast<std::uint32_t>(Gl::LEQUAL));
+        CHECK_EQ(appliedDepthFunction(Gl::ALWAYS, true), static_cast<std::uint32_t>(Gl::ALWAYS));
+        CHECK_EQ(appliedDepthFunction(Gl::EQUAL, true), static_cast<std::uint32_t>(Gl::EQUAL));
+        CHECK_EQ(appliedDepthFunction(Gl::LEQUAL, false), static_cast<std::uint32_t>(Gl::LEQUAL));
+        GlDrawState gl;
+        gl.depthTest = true;
+        gl.depthFunc = appliedDepthFunction(Gl::LEQUAL, true);
+        CHECK(derivePipelineState(gl, Topology::TriangleList, true, PassConvention{}).depthCompare == CompareFunc::GreaterEqual);
+    });
+
     run("WGSL module naming", [] {
         CHECK_EQ(templateNameFromShaderName("12 compatibility/objects.vert"), std::string("compatibility/objects.vert"));
         CHECK_EQ(templateNameFromShaderName("core/ripples_blobber.comp"), std::string("core/ripples_blobber.comp"));

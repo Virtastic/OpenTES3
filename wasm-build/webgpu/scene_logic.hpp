@@ -262,6 +262,12 @@ namespace OmwWgpu
         bool alphaToCoverage = false;
     };
 
+    // OT3-922: the depth function GL applied for an osg::Depth. SceneUtil::AutoDepth (which
+    // ReplaceDepthVisitor puts in place of every scene osg::Depth) applies the mirrored function
+    // when AutoDepth::isReversed() (depth.hpp getReversedDepthFunction: LESS <-> GREATER, LEQUAL
+    // <-> GEQUAL, the rest unchanged); `autoDepthReversed` is that case.
+    std::uint32_t appliedDepthFunction(std::uint32_t glFunc, bool autoDepthReversed);
+
     struct BlendComponent
     {
         BlendOp op = BlendOp::Add;

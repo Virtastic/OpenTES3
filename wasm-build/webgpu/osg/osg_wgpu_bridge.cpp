@@ -52,6 +52,7 @@
 #include <osg/BlendEquation>
 #include <osg/BlendFunc>
 #include <osg/Camera>
+#include <osg/ClipControl>
 #include <osg/ColorMask>
 #include <osg/CullFace>
 #include <osg/Depth>
@@ -74,6 +75,7 @@
 #include <apps/openmw/mwrender/ripples.hpp>
 #include <components/fx/technique.hpp>
 #include <components/settings/settings.hpp>
+#include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/morphgeometry.hpp>
 #include <components/myguiplatform/myguiwebgpu.hpp>
 #include <components/sceneutil/riggeometry.hpp>
@@ -429,9 +431,13 @@ namespace
         {
             // The builtins OSG would feed (State::updateModelViewAndProjectionMatrixUniforms),
             // with the projection remapped to WebGPU clip space for this pass.
+            // OT3-922: GL's clip control for this draw (the scene root's ZERO_TO_ONE under the
+            // engine's reverse-Z, else OSG's default NEGATIVE_ONE_TO_ONE).
+            const auto* cc = dynamic_cast<const osg::ClipControl*>(state.getLastAppliedAttribute(osg::StateAttribute::CLIPCONTROL));
+            mZeroToOne = cc && cc->getDepthMode() == osg::ClipControl::ZERO_TO_ONE;
             const osg::Matrixd& mv = state.getModelViewMatrix();
             osg::Matrixd proj = state.getProjectionMatrix();
-            remap(proj, conv);
+            remap(proj, conv, mZeroToOne);
             osg::Matrixd mvp = mv * proj; // osg row-vector order: v * MV * P
             toFloats(mv, mModelView);
             toFloats(proj, mProjection);
@@ -447,9 +453,12 @@ namespace
                     mNormal[i * 3 + j] = static_cast<float>(inv(j, i));
         }
 
-        static void remap(osg::Matrixd& p, const PassConvention& conv)
+        static void remap(osg::Matrixd& p, const PassConvention& conv, bool zeroToOne)
         {
-            omw::wg::shadows::remapGlProjection(p.ptr(), conv.reversedZ);
+            if (conv.reversedZ)
+                omw::wg::shadows::remapGlProjection(p.ptr(), true);
+            else
+                omw::wg::shadows::remapGlProjectionForClip(p.ptr(), zeroToOne);
             if (conv.flipY)
                 for (int c = 0; c < 4; ++c)
                     p.ptr()[c * 4 + 1] = -p.ptr()[c * 4 + 1];
@@ -483,7 +492,7 @@ namespace
                 osg::Matrixd p;
                 for (int i = 0; i < 16; ++i)
                     p.ptr()[i] = (*f)[i];
-                remap(p, mConv);
+                remap(p, mConv, mZeroToOne);
                 toFloats(p, mProjectionUniform);
                 return set(out, mProjectionUniform, 16);
             }
@@ -534,6 +543,7 @@ namespace
 
         osg::State& mState;
         PassConvention mConv;
+        bool mZeroToOne = false;
         float mModelView[16], mProjection[16], mMvp[16], mNormal[9];
         mutable float mProjectionUniform[16];
         mutable std::vector<float> mScratch;
@@ -560,7 +570,9 @@ namespace
         g.depthTest = state.getLastAppliedMode(GL_DEPTH_TEST);
         if (const auto* d = dynamic_cast<const osg::Depth*>(state.getLastAppliedAttribute(osg::StateAttribute::DEPTH)))
         {
-            g.depthFunc = d->getFunction();
+            // OT3-922: AutoDepth applies the mirrored function under the engine's reverse-Z.
+            g.depthFunc = appliedDepthFunction(d->getFunction(),
+                dynamic_cast<const SceneUtil::AutoDepth*>(d) != nullptr && SceneUtil::AutoDepth::isReversed());
             g.depthWrite = d->getWriteMask();
         }
         g.cull = state.getLastAppliedMode(GL_CULL_FACE);

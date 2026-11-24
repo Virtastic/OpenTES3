@@ -260,6 +260,34 @@ static void passesAndBindings()
     CHECK(planShadowBinding(ShadowSource::Cascade, ShadowDecl::Other, kGlLequal).view == ShadowView::Reject);
 }
 
+// OT3-922: the engine's reversed projection under ClipControl ZERO_TO_ONE is used as is.
+static void clipControl()
+{
+    const double n = 4.0, f = 7168.0, a = 1.0 / std::tan(55.0 * 3.14159265358979323846 / 360.0), aspect = 16.0 / 9.0;
+    // depth.cpp getReversedZProjectionMatrixAsPerspective (osg::Matrix row-major, row-vector)
+    const double rev[16] = { a / aspect, 0, 0, 0, 0, a, 0, 0, 0, 0, n / (f - n), -1, 0, 0, (f * n) / (f - n), 0 };
+    double m[16];
+    for (int i = 0; i < 16; ++i)
+        m[i] = rev[i];
+    remapGlProjectionForClip(m, true);
+    for (int i = 0; i < 16; ++i)
+        CHECK(m[i] == rev[i]);
+    CHECK_NEAR(storedDepth(m, n), 1.0, 1e-6);
+    CHECK_NEAR(storedDepth(m, f), 0.0, 1e-6);
+    // the previous behaviour (always the standard remap) squeezed it into [0.5, 1]: far read 0.5
+    remapGlProjection(m, false);
+    CHECK_NEAR(storedDepth(m, f), 0.5, 1e-6);
+    // NEGATIVE_ONE_TO_ONE: the standard GL -> WebGPU remap
+    double g[16], h[16];
+    glPerspective(g, 55.0, aspect, n, f);
+    glPerspective(h, 55.0, aspect, n, f);
+    remapGlProjectionForClip(g, false);
+    remapGlProjection(h, false);
+    for (int i = 0; i < 16; ++i)
+        CHECK(g[i] == h[i]);
+    CHECK_NEAR(storedDepth(g, n), 0.0, 1e-6);
+}
+
 int main()
 {
     splits();
@@ -267,6 +295,7 @@ int main()
     stabilisationUnderYaw();
     formats();
     reversedZ();
+    clipControl();
     cascadeArrays();
     passesAndBindings();
     return CHECK_DONE();

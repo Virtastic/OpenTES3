@@ -235,6 +235,15 @@ namespace omw::wg::shadows
     // one, so the backend (WG6) remaps it once, in double, on the CPU (remapGlProjection below).
     // Reversed-Z would additionally map near to 1 and far to 0.
     //
+    // CORRECTION (OT3-922, 2026-11-24): the premise below is wrong in the browser. The ENGINE runs
+    // reverse-Z there (Chrome's WebGL2 has EXT_clip_control), so the baked modules are the
+    // @reverseZ 1 sources (OT3-248), the scene projections are already reversed [0, w] under
+    // ClipControl ZERO_TO_ONE, AutoDepth applies mirrored compares and the camera clears to 0.
+    // The bridge mirrors GL per draw (remapGlProjectionForClip, scene_logic appliedDepthFunction,
+    // the camera's clear value) instead of imposing a convention; PassConvention::reversedZ (a
+    // bridge-imposed reverse on top of GL) stays off. Shadow casting keeps GL's standard Z
+    // (ClipControl NEGATIVE_ONE_TO_ONE, plain osg::Depth). The text below is the original record.
+    //
     // DECISION (WG9, 2026-11-24, recorded in docs/WEBGPU.md): reversed-Z is NOT ADOPTED. Every
     // WebGPU pass, the canvas included, uses standard Z (depth32float, clear 1, the GL compares
     // unchanged); shadow maps likewise. It was adopted on paper (2026-11-16) and is not safe with
@@ -280,6 +289,19 @@ namespace omw::wg::shadows
             const double w = m[i * 4 + 3];
             m[i * 4 + 2] = reversed ? 0.5 * (w - z) : 0.5 * (z + w);
         }
+    }
+
+    // OT3-922: the projection as GL used it for one draw. The engine itself chooses reverse-Z
+    // whenever the GL context offers clip control, which Chrome's WebGL2 does (EXT_clip_control):
+    // renderingmanager.cpp puts osg::ClipControl(LOWER_LEFT, ZERO_TO_ONE) on the scene root and
+    // builds reversed projections (depth.cpp getReversedZProjectionMatrixAs*), which already put z
+    // in [0, w] (near 1, far 0) as WebGPU wants: left as they are. A draw under the default
+    // NEGATIVE_ONE_TO_ONE (the shadow casting state sets it explicitly; the GUI and anything
+    // outside the scene root inherit it) gets the standard remap.
+    inline void remapGlProjectionForClip(double m[16], bool zeroToOne)
+    {
+        if (!zeroToOne)
+            remapGlProjection(m, false);
     }
 
     // osg::Matrixd::makePerspective / makeFrustum, row-vector layout, for tests and for the

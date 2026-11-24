@@ -502,6 +502,16 @@ Pipeline cache counter: `PipelineStats` counts per frame (`beginFrame`/`endFrame
 line reads `[gpu] pipelines created after warm-up: n (total t; in f frames, last frame F: k, worst w)`,
 at most once a second (acceptance: never printed).
 
+**Depth follows GL per draw (OT3-922, 2026-11-24).** The engine runs reverse-Z in the browser
+(Chrome's WebGL2 has EXT_clip_control: "Using reverse-z depth buffer"): ClipControl ZERO_TO_ONE on
+the scene root, reversed projections already in WebGPU's [0, w], AutoDepth's mirrored compares,
+depth cleared to 0. The bridge leaves a projection alone when the draw's ClipControl is ZERO_TO_ONE
+(`remapGlProjectionForClip`), takes AutoDepth's applied function (`appliedDepthFunction`) and the
+camera's clear value; shadow casting (ClipControl NEGATIVE_ONE_TO_ONE, plain osg::Depth) and the
+GUI keep the standard remap. Before this every main-scene fragment landed in [0.5, 1] and was
+tested LEQUAL against a 0 clear, so nothing in the world could pass. The line below is the
+original record (its "standard Z" premise assumed @reverseZ 0 sources).
+
 **Conventions** (agreed with WG9-WG12, `wg_conventions.hpp`): every pass is standard Z (the canvas
 gets depth32float, clear 1, GL compares unchanged; WG9 2026-11-24 did NOT adopt reversed-Z, see WG9);
 render-texture passes **flip clip y** (rows stay in GL order, winding swaps), as the helpers assume.

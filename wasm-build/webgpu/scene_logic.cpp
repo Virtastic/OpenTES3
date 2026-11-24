@@ -351,6 +351,25 @@ namespace OmwWgpu
         }
     }
 
+    std::uint32_t appliedDepthFunction(std::uint32_t f, bool autoDepthReversed)
+    {
+        if (!autoDepthReversed)
+            return f;
+        switch (f)
+        {
+            case Gl::LESS:
+                return Gl::GREATER;
+            case Gl::LEQUAL:
+                return Gl::GEQUAL;
+            case Gl::GREATER:
+                return Gl::LESS;
+            case Gl::GEQUAL:
+                return Gl::LEQUAL;
+            default:
+                return f;
+        }
+    }
+
     CompareFunc mirrorCompare(CompareFunc c)
     {
         switch (c)
