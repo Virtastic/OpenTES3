@@ -848,7 +848,9 @@ test('ActorDisposition ai: bounded from a talker, relayed without their disposit
     'the shared NPC was told to fight (OT3-795: the talker\'s fight is her fork)');
   const bobChar = server.roster.inWorld().find((p) => p.name === 'Bob')!.charId!;
   assert.equal(server.phases.wantedKeyOf(bobChar, '0,0'), undefined, 'Bob is not in Alice\'s fight');
-  assert.equal(peer.inbox.events.filter((e) => e.name === 'ActorDisposition' && (e.value as { ai?: unknown }).ai !== undefined).length, 0, 'the raised Fight reached the shared NPC');
+  // Only the RAISED value counts: the calming relay above (fight 30) can still be in flight to the
+  // holder when its inbox is cleared, which made this flaky under load (peer bake at b4d9c3c6).
+  assert.equal(peer.inbox.events.filter((e) => e.name === 'ActorDisposition' && (e.value as { ai?: { fight?: number } }).ai?.fight === 100).length, 0, 'the raised Fight reached the shared NPC');
   assert.equal(bob.inbox.events.filter((e) => e.name === 'ActorDisposition').length, 0, "the raised Fight reached bob's screen");
 
   bob.inbox.events.length = 0;
