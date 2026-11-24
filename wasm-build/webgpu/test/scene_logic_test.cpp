@@ -866,6 +866,41 @@ int main()
         CHECK(r.alloc(1000) == std::optional<std::uint64_t>(0));
     });
 
+    run("terrain composite maps: full mip chain only for a mipmapped self-filled target, one clearing pass per map", [] {
+        // createCompositeMapRTT: 512x512 RGBA8, sampler "texture mipmap = linear" (mipmapped).
+        CHECK_EQ(renderTargetMipLevels(true, true, 512, 512), 10u);
+        CHECK_EQ(renderTargetMipLevels(true, false, 512, 512), 1u); // LINEAR/NEAREST min filter: no chain
+        CHECK_EQ(renderTargetMipLevels(false, true, 512, 512), 1u); // camera RTTs (water, shadows): one level
+        CHECK_EQ(renderTargetMipLevels(true, true, 0, 512), 1u);
+        // A fresh map: clears (WebGL zero-initialises the mutable RTT), draws every pass, mips.
+        CompositePassPlan p = planCompositePass(0, 4, true);
+        CHECK(p.record && p.clear && p.complete && p.generateMips);
+        // Resumed (the budget loop re-queued it): loads what earlier passes drew.
+        p = planCompositePass(2, 4, true);
+        CHECK(p.record && !p.clear && p.complete && p.generateMips);
+        p = planCompositePass(0, 3, false);
+        CHECK(p.record && p.clear && !p.generateMips);
+        // Already finished (or its texture is gone: compile() marks it all compiled).
+        p = planCompositePass(4, 4, true);
+        CHECK(!p.record && !p.clear && !p.generateMips);
+        // terrain_composite.vert: gl_Position = gl_ModelViewMatrix * gl_Vertex. The quad corner at
+        // texcoord v = 0 sits at clip y = -1: GL row 0 (the bottom), which a GL sampler reads at
+        // v = 0. In a WebGPU texture pass the flipped model-view puts it at clip y = +1, row 0 of
+        // the texture, which WebGPU samples at v = 0 too: the map keeps GL's row order.
+        double mv[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+        flipClipYColumn(mv);
+        const double v[4] = { -1.0, -1.0, 0.0, 1.0 };
+        double clip[4] = { 0, 0, 0, 0 };
+        for (int c = 0; c < 4; ++c)
+            for (int r = 0; r < 4; ++r)
+                clip[c] += v[r] * mv[r * 4 + c];
+        CHECK(clip[0] == -1.0 && clip[1] == 1.0 && clip[2] == 0.0 && clip[3] == 1.0);
+        // A translation in the matrix (row 3) flips with it.
+        double t[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0.25, 0.5, 0, 1 };
+        flipClipYColumn(t);
+        CHECK(t[13] == -0.5 && t[12] == 0.25 && t[5] == -1.0);
+    });
+
     std::printf("%d checks, %d failed\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;
 }

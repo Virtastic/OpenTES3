@@ -72,6 +72,10 @@ namespace OmwWgpu
         // uploaded, from `internalFormat`.
         bool renderTarget = false;
         bool storage = false; // also bound as a storage texture (ripples, WG8)
+        // A render target the engine draws itself and then mips (terrain composite maps, OT3-248 /
+        // OT3-917): allocated with the full chain when its sampler minifies with mips (level 0 is
+        // the attachment); Scene::generateMips fills levels 1..n. Every other target has one level.
+        bool fillsOwnMips = false;
         // WG9: osg::Texture::getShadowComparison() on: its GL compare function (GL_LEQUAL for the
         // cascade maps, GL_ALWAYS for the fake/fallback maps); 0 off. A square depth render
         // target with it is a shadow cascade: stored as a layer of a 2D array (wg_shadows.hpp).
@@ -207,6 +211,10 @@ namespace OmwWgpu
         void beginPass(const PassTarget& target);
         void endPass();
         bool draw(const DrawSource& draw);
+        // OT3-248: ends the open render pass and rebuilds levels 1..n of a fillsOwnMips render
+        // target from its level 0 (a linear 2x2 box per level, as glGenerateMipmap). No-op for a
+        // one-level texture.
+        void generateMips(const TextureSource* target);
         // Ends the open render pass (if any), runs the dispatch in a compute pass, and reopens
         // the same target with load ops so the camera's drawing continues where it was.
         bool dispatch(const ComputeSource& compute);

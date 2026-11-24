@@ -415,6 +415,34 @@ namespace OmwWgpu
     TexFormat renderTargetFormat(std::uint32_t glInternalFormat);
 
     std::uint32_t mipLevelCount(std::uint32_t w, std::uint32_t h);
+
+    // ---- terrain composite maps (OT3-248 WG6, Terrain::CompositeMapRenderer) ----------------
+    // A composite map is an imageless RGBA8 Texture2D (chunkmanager.cpp createCompositeMapRTT)
+    // that CompositeMapRenderer::compile draws its layer passes into, a few per frame under the
+    // GL renderer's time budget, and whose mip chain the web engine rebuilds once level 0 is
+    // finished (OT3-917, compositemaprenderer.cpp). Its sampler minifies with mips
+    // (applyFilterSettings), so the WebGPU texture carries the whole chain only for such a target;
+    // every other render target keeps one level.
+    std::uint32_t renderTargetMipLevels(bool fillsOwnMips, bool samplerMipmapped, std::uint32_t w, std::uint32_t h);
+    struct CompositePassPlan
+    {
+        bool record = false;       // something left to draw
+        bool clear = false;        // the first pass over a fresh map: GL's zero-initialised level 0
+        bool complete = false;     // the last pass: compile() drops the drawables
+        bool generateMips = false; // ... and OT3-917's glGenerateMipmap runs on the finished level 0
+    };
+    // compiledBefore: CompositeMap::mCompiled when compile() starts; total: mDrawables.size().
+    // compile() records every remaining pass in one go (the budget is per map, in drawImplementation).
+    CompositePassPlan planCompositePass(std::size_t compiledBefore, std::size_t total, bool samplerMipmapped);
+    // terrain_composite.vert writes gl_ModelViewMatrix * gl_Vertex with no projection, so the
+    // texture pass's y flip (wg_conventions.hpp: rows stay in GL order) goes into the model-view
+    // matrix the draw is given. OSG row-vector order (v * M): negating column 1 negates clip y.
+    template <typename T>
+    void flipClipYColumn(T* m16)
+    {
+        for (int r = 0; r < 4; ++r)
+            m16[r * 4 + 1] = -m16[r * 4 + 1];
+    }
     std::uint32_t mipExtent(std::uint32_t base, std::uint32_t level);
     // Bytes in one row of blocks / one level, for writeTexture's layout.
     std::uint32_t bytesPerRow(TexFormat f, std::uint32_t width);

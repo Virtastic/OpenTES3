@@ -988,8 +988,14 @@ namespace OmwWgpu
                 const Extent e = rttExtent(src->width, src->height);
                 if (e.width != src->width || e.height != src->height)
                     logOnce("rtsize", "[gpu] render target clamped to the device limit");
-                t = createTexture(src->dim, f, e.width, e.height, src->depthOrLayers, 1, usage, "omw-rtt");
+                // OT3-248: a terrain composite map carries its mip chain (generateMips fills it).
+                const std::uint32_t mips = src->dim == TextureDim::D2 && !isDepth(f)
+                    ? renderTargetMipLevels(src->fillsOwnMips, src->sampler.mipmapped, e.width, e.height)
+                    : 1u;
+                t = createTexture(src->dim, f, e.width, e.height, src->depthOrLayers, mips, usage,
+                    mips > 1 ? "omw-rtt-mips" : "omw-rtt");
                 want.format = static_cast<std::uint32_t>(f);
+                want.mips = mips;
             }
             else
             {
@@ -1984,6 +1990,19 @@ namespace OmwWgpu
                 wgpuRenderPassEncoderSetViewport(I.pass, static_cast<float>(r.x), static_cast<float>(r.y),
                     static_cast<float>(r.w), static_cast<float>(r.h), 0.f, 1.f);
         }
+    }
+
+    void Scene::generateMips(const TextureSource* target)
+    {
+        Impl& I = *mImpl;
+        if (!I.frameOpen || !target || !target->renderTarget)
+            return;
+        const Impl::Tex* tex = I.textureFor(target);
+        if (!tex || tex->shape.mips <= 1)
+            return;
+        endPass();
+        if (!omw::wg::post::encodeMipmaps(I.encoder, tex->texture, toWgpu(tex->format), tex->shape.mips))
+            I.logOnce("mips", "[gpu] render target mip generation unavailable: '" + target->name + "' keeps level 0 only");
     }
 
     void Scene::endPass()

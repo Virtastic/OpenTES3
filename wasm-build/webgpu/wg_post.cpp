@@ -347,14 +347,8 @@ struct VsOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
         WGPUBindGroupLayout gBlitLayout = nullptr;
         WGPUSampler gBlitSampler = nullptr;
 
-        WGPURenderPipeline blitPipeline(WGPUTextureFormat format)
+        bool ensureBlitLayout(WGPUDevice dev)
         {
-            for (const BlitPipeline& b : gBlit)
-                if (b.pipeline && b.format == format)
-                    return b.pipeline;
-            WGPUDevice dev = device();
-            if (dev == nullptr)
-                return nullptr;
             if (!gBlitLayout)
             {
                 WGPUBindGroupLayoutEntry e[2] = {};
@@ -378,12 +372,20 @@ struct VsOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
                 sd.maxAnisotropy = 1;
                 gBlitSampler = wgpuDeviceCreateSampler(dev, &sd);
             }
+            return gBlitLayout && gBlitSampler;
+        }
+
+        // A fullscreen-triangle pipeline (vs/fs entry points, one colour target) over gBlitLayout.
+        template <typename Store>
+        WGPURenderPipeline makeFullscreenPipeline(
+            WGPUDevice dev, const char* wgsl, const char* label, WGPUTextureFormat format, Store store)
+        {
             WGPUShaderSourceWGSL src = {};
             src.chain.sType = WGPUSType_ShaderSourceWGSL;
-            src.code = WGPUStringView{ kBlitWgsl, WGPU_STRLEN };
+            src.code = WGPUStringView{ wgsl, WGPU_STRLEN };
             WGPUShaderModuleDescriptor smd = {};
             smd.nextInChain = &src.chain;
-            smd.label = WGPUStringView{ "omw-post-blit", WGPU_STRLEN };
+            smd.label = WGPUStringView{ label, WGPU_STRLEN };
             WGPUShaderModule mod = wgpuDeviceCreateShaderModule(dev, &smd);
             WGPUPipelineLayoutDescriptor pld = {};
             pld.bindGroupLayoutCount = 1;
@@ -399,7 +401,7 @@ struct VsOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
             fs.targetCount = 1;
             fs.targets = &target;
             WGPURenderPipelineDescriptor rpd = {};
-            rpd.label = WGPUStringView{ "omw-post-blit", WGPU_STRLEN };
+            rpd.label = WGPUStringView{ label, WGPU_STRLEN };
             rpd.layout = layout;
             rpd.vertex.module = mod;
             rpd.vertex.entryPoint = WGPUStringView{ "vs", WGPU_STRLEN };
@@ -411,14 +413,123 @@ struct VsOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
             WGPURenderPipeline p = wgpuDeviceCreateRenderPipeline(dev, &rpd);
             wgpuPipelineLayoutRelease(layout);
             wgpuShaderModuleRelease(mod);
-            // Two formats at most (the surface, and an rgba8 readback target); the older is replaced.
-            BlitPipeline& slot = gBlit[0].pipeline ? gBlit[1] : gBlit[0];
-            if (slot.pipeline)
-                wgpuRenderPipelineRelease(slot.pipeline);
-            slot.format = format;
-            slot.pipeline = p;
+            if (p)
+                store(p);
             return p;
         }
+
+        WGPURenderPipeline blitPipeline(WGPUTextureFormat format)
+        {
+            for (const BlitPipeline& b : gBlit)
+                if (b.pipeline && b.format == format)
+                    return b.pipeline;
+            WGPUDevice dev = device();
+            if (dev == nullptr || !ensureBlitLayout(dev))
+                return nullptr;
+            return makeFullscreenPipeline(dev, kBlitWgsl, "omw-post-blit", format, [&](WGPURenderPipeline p) {
+                // Two formats at most (the surface, and an rgba8 readback target); the older is replaced.
+                BlitPipeline& slot = gBlit[0].pipeline ? gBlit[1] : gBlit[0];
+                if (slot.pipeline)
+                    wgpuRenderPipelineRelease(slot.pipeline);
+                slot.format = format;
+                slot.pipeline = p;
+            });
+        }
+
+        // OT3-248: one mip level from the level above. Unlike the blit (GL-ordered scene -> native
+        // canvas), source and destination are both in the texture's own row order: destination
+        // row 0 (clip y = +1) reads v = 0. A destination texel centre falls between four source
+        // texels, so the linear sampler averages exactly that 2x2 block (glGenerateMipmap's box).
+        const char* kMipWgsl = R"wgsl(
+@group(0) @binding(0) var src: texture_2d<f32>;
+@group(0) @binding(1) var smp: sampler;
+
+struct VsOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
+
+@vertex fn vs(@builtin(vertex_index) i: u32) -> VsOut {
+    let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
+    var o: VsOut;
+    o.pos = vec4f(p, 0.0, 1.0);
+    o.uv = vec2f(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+    return o;
+}
+
+@fragment fn fs(v: VsOut) -> @location(0) vec4f {
+    return textureSampleLevel(src, smp, v.uv, 0.0);
+}
+)wgsl";
+
+        std::vector<std::pair<WGPUTextureFormat, WGPURenderPipeline>> gMip; // never released: a few formats
+
+        WGPURenderPipeline mipPipeline(WGPUTextureFormat format)
+        {
+            for (const auto& [f, p] : gMip)
+                if (f == format)
+                    return p;
+            WGPUDevice dev = device();
+            if (dev == nullptr || !ensureBlitLayout(dev))
+                return nullptr;
+            return makeFullscreenPipeline(
+                dev, kMipWgsl, "omw-mips", format, [&](WGPURenderPipeline p) { gMip.emplace_back(format, p); });
+        }
+
+        WGPUTextureView levelView(WGPUTexture texture, WGPUTextureFormat format, std::uint32_t level)
+        {
+            WGPUTextureViewDescriptor vd = {};
+            vd.format = format;
+            vd.dimension = WGPUTextureViewDimension_2D;
+            vd.baseMipLevel = level;
+            vd.mipLevelCount = 1;
+            vd.baseArrayLayer = 0;
+            vd.arrayLayerCount = 1;
+            vd.aspect = WGPUTextureAspect_All;
+            return wgpuTextureCreateView(texture, &vd);
+        }
+    }
+
+    bool encodeMipmaps(WGPUCommandEncoder enc, WGPUTexture texture, WGPUTextureFormat format, std::uint32_t mipCount)
+    {
+        if (!enc || !texture || mipCount < 2)
+            return mipCount < 2;
+        WGPURenderPipeline pipe = mipPipeline(format);
+        if (!pipe)
+            return false;
+        for (std::uint32_t level = 1; level < mipCount; ++level)
+        {
+            WGPUTextureView srcView = levelView(texture, format, level - 1);
+            WGPUTextureView dstView = levelView(texture, format, level);
+            WGPUBindGroupEntry be[2] = {};
+            be[0].binding = 0;
+            be[0].textureView = srcView;
+            be[1].binding = 1;
+            be[1].sampler = gBlitSampler;
+            WGPUBindGroupDescriptor bgd = {};
+            bgd.layout = gBlitLayout;
+            bgd.entryCount = 2;
+            bgd.entries = be;
+            WGPUBindGroup bg = wgpuDeviceCreateBindGroup(device(), &bgd);
+
+            WGPURenderPassColorAttachment ca = {};
+            ca.view = dstView;
+            ca.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+            ca.loadOp = WGPULoadOp_Clear; // the triangle covers every texel
+            ca.storeOp = WGPUStoreOp_Store;
+            ca.clearValue = WGPUColor{ 0.0, 0.0, 0.0, 0.0 };
+            WGPURenderPassDescriptor rp = {};
+            rp.label = WGPUStringView{ "omw-mips", WGPU_STRLEN };
+            rp.colorAttachmentCount = 1;
+            rp.colorAttachments = &ca;
+            WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(enc, &rp);
+            wgpuRenderPassEncoderSetPipeline(pass, pipe);
+            wgpuRenderPassEncoderSetBindGroup(pass, 0, bg, 0, nullptr);
+            wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
+            wgpuRenderPassEncoderEnd(pass);
+            wgpuRenderPassEncoderRelease(pass);
+            wgpuBindGroupRelease(bg);
+            wgpuTextureViewRelease(srcView);
+            wgpuTextureViewRelease(dstView);
+        }
+        return true;
     }
 
     // The scene colour, stretched over `dst` (linear filter: a render-scaled scene is upscaled as

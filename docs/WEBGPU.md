@@ -551,11 +551,44 @@ frame F: k, worst w)` (acceptance: never).
 
 **Remaining for WG6** (in order): bake `wgsl/out` into the `OMW_WEBGPU=1` image (WG5 "To run it"); compile fixes from the first
 `OMW_WEBGPU=1` bake (nothing here has met emdawnwebgpu's header or OSG under em++); terrain
-composite maps (`CompositeMapRenderer` draws raw GL into its textures: logged `not recorded`,
-distant terrain untextured); (the post canvas is recorded since WG10, MyGUI since WG11, below); a cleared pass for RTT cameras that
+composite maps (recorded since 2026-11-24, below: verify in a capture); (the post canvas is recorded since WG10, MyGUI since WG11, below); a cleared pass for RTT cameras that
 record nothing in a frame; `osg::Observer` covers deletion, but an address reused within one frame
 is not; then the acceptance walk (Seyda Neen, Balmora night, one interior, side by side with
 WebGL2; MP movement scenario with `HARNESS_RENDERER=webgpu`).
+
+**Terrain composite maps (2026-11-24, OT3-248), written, unbaked.** A distant terrain chunk (chunk
+size >= 1 cell: the far ring) samples a composite map, an imageless 512x512 RGBA8 `Texture2D`
+(chunkmanager.cpp `createCompositeMapRTT`) that `CompositeMapRenderer::compile` fills with the
+chunk's layer passes (`terrain_composite` with blendMap 0/1, one textured clip-space quad per pass).
+Bake #6 logged `[gpu] not recorded: N7Terrain20CompositeMapRendererE`: the WebGPU texture was never
+written, so the far ring sampled zeros (black). Now:
+- The bridge draws `CompositeMapRenderer` through its own `drawImplementation`, so the GL renderer's
+  time budget (target frame rate, 2.5 ms minimum) and its immediate/compile queues decide what is
+  compiled each frame on both renderers. `compile()` hands each map to
+  `Terrain::WebGpu::compileCompositeMap` (one `#ifdef OMW_WEBGPU` hook, before the FBO setup;
+  false on WebGL2), which records the remaining passes into the map's WebGPU texture in one render
+  pass (cleared on the map's first pass, as WebGL zero-initialises the RTT; loaded when resumed),
+  with no depth attachment (the GL FBO has none). The composite camera opens no canvas pass.
+- `terrain_composite.vert` has no projection (`gl_ModelViewMatrix * gl_Vertex`), so the texture
+  pass's y flip goes into the model-view matrix the draw gets (`flipClipYColumn`, host-tested): the
+  map keeps GL's row order like every other render target.
+- Once a map is finished, its mip chain is rebuilt from level 0 (`Scene::generateMips` ->
+  `post::encodeMipmaps`: one render pass per level, a linear 2x2 box), as OT3-917 does with
+  `glGenerateMipmap` on WebGL2. Only composite maps (`TextureSource::fillsOwnMips`, set by the bridge
+  for the textures it has compiled) get a mip chain; every other render target keeps one level.
+- The passes `compile()` releases stay referenced until the frame's submit
+  (`Recorder::keepUntilSubmit`): their blendmap textures would otherwise be destroyed
+  (`forgetObject`) while this frame's commands still use them.
+- WGSL: `terrain_composite` blendMap 0 and 1 are in permutations.mjs (material.cpp:232), so a normal
+  `wgsl-bake.mjs` run covers them; nothing to add to captured-keys.txt.
+- Known parity note, not a WebGPU difference: the web shader rewrite turns `gl_TextureMatrix[n]` into
+  `mat4(1.0)` (shadermanager.cpp), so on both renderers the composite passes ignore the layer tiling
+  (`LayerTexMat`) and blendmap nudge (`BlendmapTexMat`) that desktop OpenMW applies.
+
+`Debug::DebugCustomDraw` is skipped on purpose (no log): it draws only what
+`DebugDrawer::drawCube/drawSphere/addLine` queued, and nothing in this tree calls them (no caller of
+`RenderingManager::getDebugDrawer`; the collision/navmesh/pathgrid views are ordinary geometry), so
+on WebGL2 it draws nothing either. A future caller must record it in the bridge's `record()`.
 
 ### WG7 (OT3-249) sky and weather
 

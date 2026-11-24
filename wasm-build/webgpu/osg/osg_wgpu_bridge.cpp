@@ -21,10 +21,15 @@
 //     (a SwapCallback, chained) closes and submits it. A change of osg::RenderInfo's current
 //     camera closes one render pass and opens the next (one pass per camera).
 //
-// Not handled yet (each logged once, by class, as "[gpu] not recorded: <class>"): terrain
-// composite maps (CompositeMapRenderer: the textures stay empty, distant terrain draws
-// untextured), and any other drawable that overrides drawImplementation with raw GL. See
-// docs/WEBGPU.md WG6 "remaining".
+// Terrain composite maps (OT3-248): CompositeMapRenderer is drawn through its own
+// drawImplementation (the GL renderer's per-frame time budget and queues), whose compile() hands
+// each map to Terrain::WebGpu::compileCompositeMap (the OMW_WEBGPU hook in
+// components/terrain/compositemaprenderer.cpp): the layer passes are recorded into the map's WebGPU
+// texture, and its mip chain is rebuilt once the map is finished (OT3-917's glGenerateMipmap).
+//
+// Not handled yet (each logged once, by class, as "[gpu] not recorded: <class>"): any other
+// drawable that overrides drawImplementation with raw GL. Debug::DebugCustomDraw is skipped on
+// purpose (see record()). See docs/WEBGPU.md WG6 "remaining".
 //
 // Post-processing (WG10, OT3-252): when the viewer's camera carries the PostProcessor (its user
 // data), its pass renders into the scene's post targets instead of the canvas (as GL renders into
@@ -79,6 +84,7 @@
 #include <components/sceneutil/morphgeometry.hpp>
 #include <components/myguiplatform/myguiwebgpu.hpp>
 #include <components/sceneutil/riggeometry.hpp>
+#include <components/terrain/compositemaprenderer.hpp>
 
 #include <algorithm>
 #include <cstdio>
@@ -338,6 +344,9 @@ namespace
         std::uint64_t stamp = ~0ull;
     };
     std::unordered_map<const osg::Texture*, TextureEntry> gTextures;
+    // OT3-248: the textures of the terrain composite maps compileCompositeMap has seen. A
+    // composite map is an imageless render target that also needs its mip chain (fillsOwnMips).
+    std::set<const osg::Texture*> gCompositeTextures;
 
     void fillLayer(const osg::Image* img, TextureLayerData& layer)
     {
@@ -372,6 +381,11 @@ namespace
         for (unsigned i = 0; i < tex->getNumImages(); ++i)
             if (const osg::Image* img = tex->getImage(i))
                 stamp = stamp * 1000003ull + reinterpret_cast<std::uintptr_t>(img) + img->getModifiedCount();
+        // A composite map sampled by a chunk before its first compile gets its mip chain once
+        // compiled: the new stamp (version) makes the scene recreate it with the chain.
+        const bool composite = gCompositeTextures.count(tex) != 0;
+        if (composite)
+            stamp ^= 0x9e3779b97f4a7c15ull;
         TextureEntry& e = gTextures[tex];
         if (e.stamp == stamp)
             return &e.src;
@@ -382,6 +396,7 @@ namespace
         s.version = static_cast<std::uint32_t>(stamp ^ (stamp >> 32));
         s.sampler = samplerOf(*tex);
         s.wantsMips = s.sampler.mipmapped;
+        s.fillsOwnMips = composite;
         // WG9: shadow cascades (and the fake/fallback shadow maps) say so here; the scene stores
         // cascades as layers of one depth array and binds by planShadowBinding (wg_shadows.hpp).
         if (tex->getShadowComparison())
@@ -785,6 +800,10 @@ namespace
         PassConvention conv;
         bool swapHooked = false;
         bool frameFailed = false;
+        // OT3-248: composite-map passes compile() released this frame. Their geometry, statesets
+        // and blendmap textures stay alive until the frame is submitted: releasing them at once
+        // would destroy WebGPU textures this frame's commands still use (forgetObject).
+        std::vector<osg::ref_ptr<osg::Drawable>> keepUntilSubmit;
 
         void endFrame()
         {
@@ -793,6 +812,7 @@ namespace
                 scene.endFrame();
             camera = nullptr;
             passOpen = false;
+            keepUntilSubmit.clear();
         }
 
         bool ensureFrame(osg::RenderInfo& info);
@@ -805,6 +825,8 @@ namespace
         bool beginPostScene(osg::Camera* cam, osg::State& state, const PassTarget& t);
         void recordPostCanvas(osg::RenderInfo& info, const MWRender::PingPongCanvas& canvas);
         void recordPostPass(osg::State& state, const Fx::DispatchNode::SubPass& pass, const omw::wg::post::PassIO& io);
+        void recordCompositeMap(osg::RenderInfo& info, Terrain::CompositeMap& map);
+        void recordCompositeRenderer(osg::RenderInfo& info, const osg::Drawable& renderer);
     };
 
     Recorder gRecorder;
@@ -1203,6 +1225,13 @@ namespace
             recordPostCanvas(info, *canvas);
             return;
         }
+        // OT3-248: the composite camera (terrain/world.cpp: PRE_RENDER, no attachments, clear
+        // mask 0) must not open a canvas pass; its maps open passes on their own textures.
+        if (dynamic_cast<const Terrain::CompositeMapRenderer*>(drawable))
+        {
+            recordCompositeRenderer(info, *drawable);
+            return;
+        }
         if (!ensureFrameAndPass(info))
             return;
         osg::State& state = *info.getState();
@@ -1230,18 +1259,136 @@ namespace
         // WG11: the GUI drawable's batches, state applied per batch as on GL (myguiwebgpu.hpp).
         if (nameHas(drawable, "MyGUIPlatform") && MyGUIPlatform::WebGpu::draw(info, drawable))
             return;
-        // Raw-GL drawables this path cannot reproduce yet (see the file comment).
-        if (nameHas(drawable, "CompositeMapRenderer"))
-        {
-            logOnce(typeid(*drawable).name(), std::string("[gpu] not recorded: ") + typeid(*drawable).name());
+        // OT3-248: Debug::DebugDrawer's DebugCustomDraw (renderingmanager.cpp, always in the scene
+        // under Mask_Debug) draws only what DebugDrawer::drawCube/drawSphere/addLine queued, with
+        // raw glUniform3f calls. Nothing in this tree queues anything (no caller of
+        // RenderingManager::getDebugDrawer or of those methods; the bullet/navmesh/pathgrid debug
+        // views are ordinary geometry, recorded as such), so on GL it draws zero lines and no
+        // shapes: skipping it draws exactly the same. A future caller must record it here.
+        if (nameHas(drawable, "DebugCustomDraw"))
             return;
-        }
         if (const auto* g = dynamic_cast<const osg::Geometry*>(drawable))
         {
             recordGeometry(state, *g, false);
             return;
         }
         logOnce(typeid(*drawable).name(), std::string("[gpu] not recorded: ") + typeid(*drawable).name());
+    }
+
+    // ---- terrain composite maps (OT3-248) -------------------------------------------------------
+    // terrain_composite.vert has no projection (gl_ModelViewMatrix * gl_Vertex, the composite
+    // camera's identity matrices), so the texture pass's y flip goes into the model-view matrix.
+    class CompositeInputs : public StateInputs
+    {
+    public:
+        CompositeInputs(osg::State& state, const PassConvention& conv)
+            : StateInputs(state, conv)
+        {
+            osg::Matrixd mv = state.getModelViewMatrix();
+            if (conv.flipY)
+                flipClipYColumn(mv.ptr());
+            for (int i = 0; i < 16; ++i)
+                mModelViewFlipped[i] = static_cast<float>(mv.ptr()[i]);
+        }
+
+        bool uniform(std::string_view name, UniformValue& out) const override
+        {
+            if (name == "osg_ModelViewMatrix")
+            {
+                out.floats = mModelViewFlipped;
+                out.ints = nullptr;
+                out.count = 16;
+                return true;
+            }
+            return StateInputs::uniform(name, out);
+        }
+
+    private:
+        float mModelViewFlipped[16];
+    };
+
+    // What CompositeMapRenderer::compile draws into an FBO on GL: every remaining layer pass of the
+    // map (a textured quad per pass, the pass's StateSet pushed on the composite camera's state),
+    // here into the map's WebGPU texture, then its mip chain once finished. The caller
+    // (drawImplementation) keeps GL's queues and time budget.
+    void Recorder::recordCompositeMap(osg::RenderInfo& info, Terrain::CompositeMap& map)
+    {
+        Scene& scene = Scene::instance();
+        osg::State& state = *info.getState();
+        osg::Texture2D* texture = map.mTexture.get();
+        if (texture && gCompositeTextures.insert(texture).second)
+            observer().watch(texture);
+        const TextureSource* dst = textureSource(texture);
+        const CompositePassPlan plan
+            = planCompositePass(map.mCompiled, map.mDrawables.size(), dst && dst->sampler.mipmapped);
+        if (!dst || !dst->renderTarget)
+        {
+            logOnce("composite:nodst", "[gpu] terrain composite map without a render target texture: not recorded");
+            map.mCompiled = map.mDrawables.size();
+            map.mDrawables.clear();
+            return;
+        }
+        if (!plan.record)
+            return;
+
+        // The composite camera's pass (if open) ends; the next camera's draw reopens its own.
+        scene.endPass();
+        passOpen = false;
+        PassTarget t;
+        t.id = dst->id;
+        t.surface = false;
+        t.color = { dst };
+        t.width = dst->width;
+        t.height = dst->height;
+        t.clearColor = plan.clear;
+        for (float& c : t.clearRGBA)
+            c = 0.f;
+        scene.beginPass(t);
+        const PassConvention passConv = passConvention(t);
+
+        const osg::StateSet* leaf = gLeaf; // the renderer's own leaf; each pass pushes its StateSet
+        gLeaf = nullptr;
+        for (std::size_t i = map.mCompiled; i < map.mDrawables.size(); ++i)
+        {
+            osg::ref_ptr<osg::Drawable> drw = map.mDrawables[i];
+            osg::StateSet* stateset = drw ? drw->getStateSet() : nullptr;
+            if (stateset)
+                state.pushStateSet(stateset);
+            state.apply();
+            DrawSource d;
+            const auto* g = drw ? dynamic_cast<const osg::Geometry*>(drw.get()) : nullptr;
+            if (g && programSources(state, d))
+            {
+                // Streamed through the frame's ring: each quad draws once, no buffer per quad.
+                fillGeometry(d, *g, true);
+                d.gl = glStateOf(state);
+                CompositeInputs inputs(state, passConv);
+                d.inputs = &inputs;
+                scene.draw(d);
+            }
+            else
+                logOnce("composite:pass", "[gpu] terrain composite pass without geometry or program: skipped");
+            if (stateset)
+                state.popStateSet();
+            ++map.mCompiled;
+            keepUntilSubmit.push_back(std::move(map.mDrawables[i]));
+        }
+        gLeaf = leaf;
+        scene.endPass();
+        if (plan.complete)
+            map.mDrawables = std::vector<osg::ref_ptr<osg::Drawable>>();
+        if (plan.generateMips)
+            scene.generateMips(dst);
+        logOnce("composite:first", "[gpu] terrain composite maps recorded into WebGPU textures");
+    }
+
+    void Recorder::recordCompositeRenderer(osg::RenderInfo& info, const osg::Drawable& renderer)
+    {
+        if (!ensureFrame(info))
+            return; // no surface this frame: the queues stay as they are for the next one
+        // drawImplementation: GL's time budget and immediate/compile queues; compile() calls
+        // Terrain::WebGpu::compileCompositeMap -> recordCompositeMap for each map it takes.
+        renderer.drawImplementation(info);
     }
 
     // ---- WG10 post-processing (OT3-252) ---------------------------------------------------------
@@ -1623,6 +1770,7 @@ namespace omw::wg
                 gShaders.erase(it);
             }
             gTextures.erase(static_cast<const osg::Texture*>(object));
+            gCompositeTextures.erase(static_cast<const osg::Texture*>(object));
         };
         std::printf("[gpu] scene bridge installed\n");
     }
@@ -1636,6 +1784,19 @@ namespace Terrain::WebGpu
     {
         if (Scene::instance().ready() && !dynamic_cast<RecorderCallback*>(drawable.getDrawCallback()))
             drawable.setDrawCallback(new RecorderCallback(drawable.getDrawCallback()));
+    }
+}
+
+// OT3-248: the bridge half of the composite-map hook (components/terrain/compositemaprenderer.cpp,
+// OMW_WEBGPU only). False while WebGPU is not running: compile() then draws with GL as before.
+namespace Terrain::WebGpu
+{
+    bool compileCompositeMap(CompositeMap& compositeMap, osg::RenderInfo& renderInfo)
+    {
+        if (!Scene::instance().ready() || !Scene::instance().inFrame())
+            return false;
+        gRecorder.recordCompositeMap(renderInfo, compositeMap);
+        return true;
     }
 }
 

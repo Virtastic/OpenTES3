@@ -88,6 +88,27 @@ test('configure-openmw.sh: -DOMW_WEBGPU only when OMW_WEBGPU=1, the default CMAK
   assert.match(read('Dockerfile'), /\nARG OMW_WEBGPU=0\nRUN [\s\S]*?bash configure-openmw\.sh/);
 });
 
+const COMPOSITE = join(ROOT, 'openmw', 'components', 'terrain', 'compositemaprenderer.cpp');
+test('OT3-248: terrain composite maps reach the WebGPU recorder through one OMW_WEBGPU hook in compile(); the GL path (OT3-917 mips) is untouched', existsSync(COMPOSITE) ? opts : { skip: 'openmw/ is not present' }, () => {
+  const src = readFileSync(COMPOSITE, 'utf8');
+  // A declaration and one call, each its own #ifdef; the call returns before the FBO setup.
+  assert.equal(src.match(/^#ifdef OMW_WEBGPU$/gm)?.length, 2);
+  assert.match(src, /namespace Terrain::WebGpu\n\{\n {4}bool compileCompositeMap\(CompositeMap& compositeMap, osg::RenderInfo& renderInfo\);\n\}/);
+  const call = src.indexOf('if (WebGpu::compileCompositeMap(compositeMap, renderInfo))');
+  assert.ok(call > 0 && call < src.indexOf('osg::FrameBufferAttachment attach'), 'the hook runs before the GL FBO');
+  assert.ok(call > src.indexOf('referenceCount() <= 1'), 'an unreferenced map is still dropped first');
+  // drawImplementation (the time budget and the queues) has no WebGPU branch: both renderers share it.
+  const draw = src.slice(src.indexOf('void CompositeMapRenderer::drawImplementation'), src.indexOf('void CompositeMapRenderer::compile'));
+  assert.doesNotMatch(draw, /OMW_WEBGPU|WebGpu/);
+  assert.match(src, /ext->glGenerateMipmap\(GL_TEXTURE_2D\)/, 'the WebGL2 mip rebuild stays');
+  // The bridge defines the hook, keeps the passes alive until the submit and mips the finished map.
+  const bridge = read('wasm-build', 'webgpu', 'osg', 'osg_wgpu_bridge.cpp');
+  assert.match(bridge, /bool compileCompositeMap\(CompositeMap& compositeMap, osg::RenderInfo& renderInfo\)/);
+  assert.match(bridge, /keepUntilSubmit\.push_back\(std::move\(map\.mDrawables\[i\]\)\)/);
+  assert.match(bridge, /scene\.generateMips\(dst\)/);
+  assert.doesNotMatch(bridge, /nameHas\(drawable, "CompositeMapRenderer"\)/, 'no longer logged as not recorded');
+});
+
 const MYGUI_RM = join(ROOT, 'openmw', 'components', 'myguiplatform', 'myguirendermanager.cpp');
 test('WG11: the MyGUI WebGPU hook is one OMW_WEBGPU block at the end of myguirendermanager.cpp; the GL draw is untouched', existsSync(MYGUI_RM) ? opts : { skip: 'openmw/ is not present' }, () => {
   const src = readFileSync(MYGUI_RM, 'utf8');

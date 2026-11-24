@@ -68,6 +68,9 @@ namespace omw::wg::post
     void encodeDepthResolve(WGPUCommandEncoder enc, const PostTargets& t);
     WGPUTexture textureFor(const PostTargets& t, int target);
     bool encodeBlit(WGPUCommandEncoder enc, WGPUTexture srcTexture, WGPUTextureView dst, WGPUTextureFormat dstFormat);
+    // OT3-248: levels 1..mipCount-1 of a 2D texture (RenderAttachment | TextureBinding), each a
+    // linear 2x2 box of the level above, rows kept in the texture's order. One render pass per level.
+    bool encodeMipmaps(WGPUCommandEncoder enc, WGPUTexture texture, WGPUTextureFormat format, std::uint32_t mipCount);
 }
 
 namespace omw::wg::gui

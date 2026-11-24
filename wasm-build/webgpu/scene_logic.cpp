@@ -819,6 +819,23 @@ namespace OmwWgpu
         return n;
     }
 
+    std::uint32_t renderTargetMipLevels(bool fillsOwnMips, bool samplerMipmapped, std::uint32_t w, std::uint32_t h)
+    {
+        return fillsOwnMips && samplerMipmapped && w && h ? mipLevelCount(w, h) : 1u;
+    }
+
+    CompositePassPlan planCompositePass(std::size_t compiledBefore, std::size_t total, bool samplerMipmapped)
+    {
+        CompositePassPlan p;
+        if (compiledBefore >= total)
+            return p;
+        p.record = true;
+        p.clear = compiledBefore == 0;
+        p.complete = true;
+        p.generateMips = samplerMipmapped;
+        return p;
+    }
+
     std::uint32_t mipExtent(std::uint32_t base, std::uint32_t level)
     {
         return std::max<std::uint32_t>(1, base >> level);

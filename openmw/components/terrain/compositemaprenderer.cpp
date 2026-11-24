@@ -1,3 +1,5 @@
+// Modified by Virtastic (https://virtastic.app) for OpenTES3, 2025-2026.
+// See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "compositemaprenderer.hpp"
 
 #include <osg/FrameBufferObject>
@@ -5,6 +7,17 @@
 #include <osg/Texture2D>
 
 #include <algorithm>
+
+#ifdef OMW_WEBGPU
+// OT3-248: the opt-in WebGPU engine records a composite map's layer passes into the WebGPU texture
+// the distant chunks sample (wasm-build/webgpu/osg/osg_wgpu_bridge.cpp, which defines this) instead
+// of drawing them into an FBO on the hidden GL context. False when the page runs WebGL2: the GL
+// code below runs unchanged. drawImplementation's time budget applies to both.
+namespace Terrain::WebGpu
+{
+    bool compileCompositeMap(CompositeMap& compositeMap, osg::RenderInfo& renderInfo);
+}
+#endif
 
 namespace Terrain
 {
@@ -73,6 +86,11 @@ namespace Terrain
             compositeMap.mCompiled = compositeMap.mDrawables.size();
             return;
         }
+
+#ifdef OMW_WEBGPU
+        if (WebGpu::compileCompositeMap(compositeMap, renderInfo))
+            return;
+#endif
 
         osg::Timer timer;
         osg::State& state = *renderInfo.getState();
