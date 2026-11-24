@@ -521,6 +521,7 @@ test('OT3-248: the bridge hashes define variants and never reads a released imag
   assert.match(sc, /I\.frameNumber == I\.firstFrame \|\| I\.last\.skipped \|\| I\.frameNumber >= I\.lastCountersFrame \+ 600/);
   assert.match(sc, /"\[gpu\] texture missing: sampler '"/);
   assert.match(sc, /" unsupported: '" \+ src->name/);
+  assert.match(sc, /\/\[\?&\]wgdump=1\(&\|\$\)\/\.test\(location\.search\)/, '?wgdump=1 only');
   const smoke = read('wasm-build', 'smoke.mjs');
   assert.match(smoke, /globalThis\.__omwWgslMisses/);
   assert.match(smoke, /A\.click = function \(\) \{\};/, 'the dump\'s download click must not navigate the page away');

@@ -487,6 +487,11 @@ namespace OmwWgpu
         PipelineStats pipelineStats;
         double lastLogTime = 0;
         std::uint64_t lastCountersFrame = 0; // the frame of the last '[gpu] frame N:' line
+        // OT3-248 diagnosis: ?wgdump=1 logs the first draws of frame 600 (modules, constant-filled
+        // vertex inputs, every texture binding, the lighting/material/fog uniforms), once.
+        int dumpWanted = -1; // -1 unknown, 0 no, 1 yes
+        std::uint32_t dumpedDraws = 0;
+        bool dumping() const { return dumpWanted == 1 && frameNumber >= firstFrame + 600 && dumpedDraws < 64; }
         std::uint64_t framesWithoutCreation = 0;
         std::uint64_t createdAtFrameStart = 0;
 
@@ -1473,6 +1478,56 @@ namespace OmwWgpu
             return p;
         }
 
+        // ---- ?wgdump=1 (OT3-248 diagnosis) ---------------------------------------------------
+        void dumpDraw(const Program& prog, const DrawInputs& inputs, const PipelineKey& key,
+            const std::vector<ReflectedVertexInput>& vin)
+        {
+            std::string line = "[gpu] dump " + std::to_string(dumpedDraws++) + ": vs=" + (prog.vs ? prog.vs->path : "-")
+                + " fs=" + (prog.fs ? prog.fs->path : "-") + " const=";
+            for (const ReflectedVertexInput& in : vin)
+                for (const auto& a : key.attributes)
+                    if (a.location == in.location && a.buffer == ConstantBuffer)
+                        line += in.name + ",";
+            line += " tex=";
+            for (const BindGroupLayoutInfo& g : prog.groups)
+                for (const ReflectedTexture& t : g.textures)
+                {
+                    UniformValue uv;
+                    const bool set = inputs.uniform(t.name, uv) && uv.ints && uv.count >= 1;
+                    const std::uint32_t unit = textureUnitFor(t.unit, set, set ? uv.ints[0] : -1);
+                    const TextureSource* src = inputs.texture(unit);
+                    line += t.name + "@" + std::to_string(unit) + (set ? "" : "?") + "=";
+                    if (!src)
+                        line += "none";
+                    else
+                        line += src->name + "/" + hex16(src->internalFormat).substr(12) + "/" + std::to_string(src->width)
+                            + "x" + std::to_string(src->height) + (src->renderTarget ? "/rt" : "")
+                            + (src->layers.empty() || src->layers[0].levels.empty() ? "/nodata" : "");
+                    line += " ";
+                }
+            line += " u:";
+            for (const char* n : { "colorMode", "osg_FrontMaterial_diffuse", "osg_FrontMaterial_ambient",
+                     "osg_FrontMaterial_emission", "sun_diffuse", "sun_ambient", "sun_position", "PointLightCount",
+                     "osg_Fog_color", "osg_Fog_start", "osg_Fog_end", "emissiveMult", "alphaRef" })
+            {
+                UniformValue v;
+                line += std::string(" ") + n + "=";
+                if (!inputs.uniform(n, v))
+                {
+                    line += "unset";
+                    continue;
+                }
+                char buf[96];
+                if (v.floats)
+                    std::snprintf(buf, sizeof buf, "%.3g,%.3g,%.3g,%.3g", v.count > 0 ? v.floats[0] : 0.0,
+                        v.count > 1 ? v.floats[1] : 0.0, v.count > 2 ? v.floats[2] : 0.0, v.count > 3 ? v.floats[3] : 0.0);
+                else
+                    std::snprintf(buf, sizeof buf, "%d", v.ints && v.count ? v.ints[0] : 0);
+                line += buf;
+            }
+            std::printf("%s\n", line.c_str());
+        }
+
         // ---- bind groups --------------------------------------------------------------------
         // Packs every block of `prog` from `inputs` into the uniform ring and binds all groups.
         bool bindResources(const Program& prog, const DrawInputs& inputs, WGPURenderPassEncoder rp,
@@ -1744,6 +1799,8 @@ namespace OmwWgpu
             I.firstFrame = frameNumber;
         }
         I.frameNumber = frameNumber;
+        if (I.dumpWanted < 0)
+            I.dumpWanted = EM_ASM_INT({ return /[?&]wgdump=1(&|$)/.test(location.search) ? 1 : 0; });
         I.uniformRing.beginFrame();
         I.vertexRing.beginFrame();
         I.ensureRings();
@@ -2064,6 +2121,8 @@ namespace OmwWgpu
 
         if (!I.bindResources(*prog, *draw.inputs, I.pass, nullptr))
             return skip();
+        if (I.dumping())
+            I.dumpDraw(*prog, *draw.inputs, key, vs->reflection.inputs);
         wgpuRenderPassEncoderSetVertexBuffer(I.pass, PerVertexBuffer, vbuf, voff, WGPU_WHOLE_SIZE);
         wgpuRenderPassEncoderSetVertexBuffer(I.pass, PerDrawBuffer, dbuf, doff, WGPU_WHOLE_SIZE);
         if (usesConstant)
