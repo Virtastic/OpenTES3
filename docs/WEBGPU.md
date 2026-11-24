@@ -278,7 +278,7 @@ the web engine builds translates to WGSL that naga validates, with sidecars WG6'
   glslang (the bloomlinear passes are not: OT3-918). A browser capture can still replace or add to
   it (`--corpus`); the bake takes `wgsl/corpus.json` first when present.
 - **Bake**: `node wasm-build/webgpu/wgsl-bake.mjs` (28 s): per source `glslang -E`, then
-  `wgsl-prep.mjs` (below), `glslang -V`, naga to WGSL, naga again on the WGSL; then each program's
+  `wgsl-prep.mjs` (below), `glslang -V`, naga to WGSL (with `--keep-coordinate-space`: by default naga's SPIR-V reader negates `gl_Position.y` in every vertex module, assuming Vulkan's y-down clip space, which drew every canvas pass upside down and cancelled the render-texture flip; OT3-921), naga again on the WGSL; then each program's
   stage interface is compared (every fragment input is a vertex output at the same location with
   the same type). Writes `wgsl/out/<hash>.<stage>.wgsl` + `.wgsl.reflect` + `manifest.json`.
   Result: **105/105 translate and validate, 68/68 programs match, 105/105 sidecars parse with

@@ -18,7 +18,11 @@
 // into one block per stage, combined samplers split, functions taking samplers specialised,
 // matrix varyings split, varying locations shared by a program's two stages, vertex input
 // locations) -> glslang -V (Vulkan SPIR-V) -> naga (SPIR-V -> WGSL, validating) -> naga again on
-// the WGSL (the WGSL front end and validator, the rules the browser's compiler enforces). Then
+// the WGSL (the WGSL front end and validator, the rules the browser's compiler enforces). naga
+// runs with --keep-coordinate-space (NAGA_SPV_ARGS): its SPIR-V reader otherwise negates
+// gl_Position.y in every vertex entry point (it assumes Vulkan's y-down clip space), but this SPIR-V
+// comes from GL GLSL, whose clip space WebGPU shares, so the default would draw every canvas pass
+// upside down and undo the bridge's render-texture flip (OT3-921). Then
 // every program's stage interface is checked (each fragment input is a vertex output with the
 // same location, type and interpolation). Tools: fetch-shader-tools.sh (pinned, sha256-checked)
 // into .tools, or GLSLANG= / NAGA=.
@@ -179,6 +183,9 @@ export function findTools(env = process.env) {
   return { glslang: pick('glslang', 'GLSLANG'), naga: pick('naga', 'NAGA') };
 }
 
+// glslang's SPIR-V keeps GL's clip space (y up), which is WebGPU's: naga must not convert it.
+export const NAGA_SPV_ARGS = ['--keep-coordinate-space'];
+
 const firstLines = (r) => `${r.stderr || ''}${r.stdout || ''}`.trim().split('\n').filter((l) => l.trim() && !/^\S+\.(glsl|vert|frag|comp)$/.test(l.trim())).slice(0, 6).join('\n');
 
 // glslang -E: the source as the GLSL preprocessor leaves it (#if branches resolved), which the
@@ -209,7 +216,7 @@ export function translate(entry, tools, work, { pre = null, locations = null } =
   writeFileSync(base + '.glsl', prepared.glsl);
   const g = spawnSync(tools.glslang, ['-V', '--aml', '-S', entry.stage, '-o', base + '.spv', base + '.glsl'], { encoding: 'utf8' });
   if (g.status !== 0) return { step: 'glslang', error: firstLines(g) };
-  const n = spawnSync(tools.naga, [base + '.spv', base + '.wgsl'], { encoding: 'utf8' });
+  const n = spawnSync(tools.naga, [...NAGA_SPV_ARGS, base + '.spv', base + '.wgsl'], { encoding: 'utf8' });
   if (n.status !== 0) return { step: 'naga spv->wgsl', error: firstLines(n) };
   const v = spawnSync(tools.naga, [base + '.wgsl'], { encoding: 'utf8' });
   if (v.status !== 0) return { step: 'naga wgsl validate', error: firstLines(v) };

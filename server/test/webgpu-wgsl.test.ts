@@ -171,7 +171,12 @@ test('translate: a fixture shaped like the engine output goes GLSL ES -> SPIR-V 
       const r = b.translate({ hash: b.hashSource(source), stage, source }, tl, work);
       assert.equal(r.error, undefined, `${stage}: ${r.step}: ${r.error}`);
       assert.match(r.wgsl, stage === 'vert' ? /@vertex/ : /@fragment/);
+      // OT3-921: GL GLSL's clip space is WebGPU's (y up). naga's SPIR-V reader negates
+      // gl_Position.y unless told to keep the coordinate space, which would draw every canvas
+      // pass upside down and cancel the bridge's render-texture flip.
+      assert.doesNotMatch(r.wgsl, /gl_Position(\.y|\[1u?\])\s*=\s*-/, `${stage}: naga negated clip y`);
     }
+    assert.ok(b.NAGA_SPV_ARGS.includes('--keep-coordinate-space'));
   } finally { rmSync(work, { recursive: true, force: true }); }
 });
 
