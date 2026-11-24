@@ -189,8 +189,16 @@ export function permutations() {
     program('groundcover', materialDefines(m), `groundcover ${label}`);
   }
   for (const [label, t] of Object.entries({
-    'base layer': { writeNormals: false }, 'last layer': {}, 'blended layer': { blendMap: true },
+    // material.cpp: writeNormals only on the LAST layer, a blendmap on every layer but the first.
+    // 'blended layer' (a middle layer) was written without writeNormals: false, i.e. the same
+    // permutation as 'blended last layer', so every retail chunk with three or more layers drew
+    // its middle layers with a missing module (s988 Seyda Neen, OT3-248).
+    'base layer': { writeNormals: false }, 'last layer': {}, 'blended layer': { blendMap: true, writeNormals: false },
     'blended last layer': { blendMap: true }, 'normal': { normalMap: true }, 'normal+blend': { normalMap: true, blendMap: true },
+    'normal+blend middle layer': { normalMap: true, blendMap: true, writeNormals: false },
+    'normal+specular+blend middle layer': { normalMap: true, specularMap: true, blendMap: true, writeNormals: false },
+    'normal(parallax)+blend middle layer': { normalMap: true, parallax: true, blendMap: true, writeNormals: false },
+    'normal(rg)+blend middle layer': { normalMap: true, reconstructNormalZ: true, blendMap: true, writeNormals: false },
     'normal+specular+blend': { normalMap: true, specularMap: true, blendMap: true },
     'normal(parallax)+blend': { normalMap: true, parallax: true, blendMap: true },
     'normal(rg)+blend': { normalMap: true, reconstructNormalZ: true, blendMap: true },
@@ -285,9 +293,18 @@ export function capturedPermutations(keys, existing = [], firstId = 0, { notOnWe
   return out;
 }
 
+// A key captured on an engine before OT3-923 lacks the textureMatrixUniforms define that
+// terrain, terrain_composite and sky permutations carry now: the same material as the tree builds it.
+export function keyAtHead(key) {
+  const [t, d] = parseKey(key);
+  const extra = /^terrain(_composite)?\.(vert|frag)$/.test(t) ? TERRAIN_TEXMAT : /^sky\.(vert|frag)$/.test(t) ? SKY_TEXMAT : null;
+  if (!extra || d.textureMatrixUniforms !== undefined) return key;
+  return permutationKey(t, { ...d, ...extra });
+}
+
 // Appends the keys of a capture the corpus does not have yet; returns them.
 export function addCapture(capture, path = CAPTURED_KEYS, label = '') {
-  const keys = (capture.shaderlog ? capture.shaderlog.keys : capture.keys) || [];
+  const keys = ((capture.shaderlog ? capture.shaderlog.keys : capture.keys) || []).map(keyAtHead);
   const before = readCapturedKeys(path);
   const known = new Set([...permutations().map(([t, d]) => permutationKey(t, d)), ...before]);
   const fresh = [...new Set(keys)].filter((k) => !known.has(k) && !(templateOfKey(k) in NOT_ON_WEB));

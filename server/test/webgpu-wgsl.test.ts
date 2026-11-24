@@ -547,6 +547,25 @@ test('OT3-248: fragment modules turn WGSL derivative uniformity off (Tint reject
   assert.match(read('wasm-build', 'webgpu', 'wgsl-bake.mjs'), /writeFileSync\(base \+ '\.wgsl', withDerivativeUniformityOff\(readFileSync\(base \+ '\.wgsl', 'utf8'\), entry\.stage\)\);\n\s+const v = spawnSync\(tools\.naga, \[base \+ '\.wgsl'\]/);
 });
 
+test('OT3-248 retail: terrain middle layers (blendmap, no normals written), pre-OT3-923 keys at head, depth-stencil sampled by depth, harness capture', opts, async () => {
+  const m = await loadPerms();
+  const keys = new Set(m.permutations().map(([t, d]: [string, Record<string, string>]) => m.permutationKey(t, d)));
+  const terrain = (d: Record<string, string>) => m.permutationKey('terrain.frag', m.terrainDefines(d));
+  assert.ok(keys.has(terrain({ blendMap: true, writeNormals: false } as Any)), 'blended middle layer (s988 Seyda Neen miss 81bdb31ecd57db31)');
+  assert.ok(keys.has(terrain({ normalMap: true, blendMap: true, writeNormals: false } as Any)));
+  const old = 'compatibility/terrain.frag|blendMap=1|normalMap=0|numViews=1|parallax=0|reconstructNormalZ=0|specularMap=0|useOVR_multiview=0|writeNormals=0';
+  assert.equal(m.keyAtHead(old), 'compatibility/terrain.frag|blendMap=1|normalMap=0|numViews=1|parallax=0|reconstructNormalZ=0|specularMap=0|textureMatrixUniforms=0,1|useOVR_multiview=0|writeNormals=0');
+  assert.ok(keys.has(m.keyAtHead(old)));
+  assert.equal(m.keyAtHead('compatibility/sky.vert|numViews=1|useOVR_multiview=0'), 'compatibility/sky.vert|numViews=1|textureMatrixUniforms=0|useOVR_multiview=0');
+  assert.equal(m.keyAtHead('compatibility/gui.vert'), 'compatibility/gui.vert');
+  const sc = read('wasm-build', 'webgpu', 'wgpu_scene.cpp');
+  assert.match(sc, /vd\.aspect = hasStencil\(format\) \? WGPUTextureAspect_DepthOnly : WGPUTextureAspect_All;/);
+  const h = read('wasm-build', 'mp-harness.mjs');
+  assert.match(h, /process\.env\.HARNESS_SHADERLOG === '1' && opts\.rawPath === undefined && opts\.url === undefined\) extraParams \+= '&shaderlog=1&wgdump=1'/);
+  assert.match(h, /if \(process\.env\.HARNESS_SHADERLOG === '1'\) await saveShaderCapture\(handle, logs\)/);
+  assert.match(read('ci', 'jenkins', 'run-harness.sh'), /for v in HARNESS_SHADERLOG /);
+});
+
 test('OT3-248: every ShaderManager source of a WebGPU world capture has the hash permutations.mjs gives it', { ...opts, timeout: 300_000 }, async (t) => {
   if (Object.keys(opts).length) return;
   const m = await loadPerms();

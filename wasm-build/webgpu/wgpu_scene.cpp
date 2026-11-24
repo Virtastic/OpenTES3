@@ -809,12 +809,17 @@ namespace OmwWgpu
             vd.arrayLayerCount = d.size.depthOrArrayLayers;
             if (dim == TextureDim::D3)
                 vd.arrayLayerCount = 1;
-            vd.aspect = WGPUTextureAspect_All;
+            // OT3-248: a depth-stencil texture is sampled through its depth aspect only ("Multiple
+            // aspects (Depth|Stencil) selected" invalidated the bind group, and with it every
+            // command buffer: the retail Seyda Neen frame was black); the attachment view keeps
+            // both aspects.
+            vd.aspect = hasStencil(format) ? WGPUTextureAspect_DepthOnly : WGPUTextureAspect_All;
             t.view = wgpuTextureCreateView(t.texture, &vd);
             t.attachView = t.view;
-            if (dim != TextureDim::D2 || mips != 1)
+            if (dim != TextureDim::D2 || mips != 1 || hasStencil(format))
             {
                 WGPUTextureViewDescriptor av = vd;
+                av.aspect = WGPUTextureAspect_All;
                 av.dimension = WGPUTextureViewDimension_2D;
                 av.mipLevelCount = 1;
                 av.arrayLayerCount = 1;

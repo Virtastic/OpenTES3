@@ -533,6 +533,28 @@ function startSimPeer(port, password, cellKey, gameDataDir, watch) {
   };
 }
 let currentWindowSize = null; // a scenario's `export const windowSize = '1280,720'` (s162)
+// OT3-248 (HARNESS_SHADERLOG=1): what smoke.mjs saves for one browser, per harness client. The
+// page's omwShaderDump() clicks a download link; the Blob is caught and the click suppressed (a
+// navigation would end the page).
+async function saveShaderCapture(handle, logs) {
+  const dir = join(ROOT, 'wasm-build', 'harness-out');
+  mkdirSync(dir, { recursive: true });
+  try { writeFileSync(join(dir, `client-${handle.name}.log`), logs.join('\n') + '\n'); } catch {}
+  if (!handle.evalAsync) return;
+  const v = await handle.evalAsync(`(async () => {
+    const out = { misses: globalThis.__omwWgslMisses || null, shaderlog: null };
+    if (typeof window.omwShaderDump === 'function') {
+      const keep = URL.createObjectURL, A = HTMLAnchorElement.prototype, click = A.click; let blob = null;
+      URL.createObjectURL = (b) => { blob = b; return '#'; };
+      A.click = function () {};
+      try { window.omwShaderDump(); } finally { URL.createObjectURL = keep; A.click = click; }
+      if (blob) out.shaderlog = JSON.parse(await blob.text());
+    }
+    return (out.misses || out.shaderlog) ? JSON.stringify(out) : '';
+  })()`);
+  if (v) writeFileSync(join(dir, `shaders-${handle.name}.json`), v);
+}
+
 async function launchClient(name, mpPort, extraParams = '', opts = {}) {
   await play.check(`before booting ${name}`); // OT3-774
   const profile = mkdtempSync(join(tmpdir(), 'omw-mpharness-'));
@@ -600,6 +622,11 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
   // opts.rawPath (OT3-278, s300): a page path on the play server opened AS IS -- no world
   // query, no mp=/mpauto, no fragment -- e.g. '/' (the chooser). Pair with opts.noJoin, which
   // waits only for the document (single player never joins) and skips the loading-screen gate.
+  // OT3-248: HARNESS_SHADERLOG=1 asks the game page to record every GLSL source it compiles
+  // (?shaderlog=1) and the WebGPU path to dump its first draws (?wgdump=1); close() then saves
+  // the sources, the WebGPU module misses and the client's whole console log to harness-out/
+  // (shaders-<client>.json is a wgsl-bake / permutations.mjs --add-capture input).
+  if (process.env.HARNESS_SHADERLOG === '1' && opts.rawPath === undefined && opts.url === undefined) extraParams += '&shaderlog=1&wgdump=1';
   const gameUrl = opts.rawPath !== undefined ? `http://127.0.0.1:${PLAY_PORT}${opts.rawPath.startsWith('/') ? '' : '/'}${opts.rawPath}` : opts.url ?? (`http://127.0.0.1:${PLAY_PORT}/index.html${world}`
     + `&mp=${encodeURIComponent(mpUrl)}${auth}`
     + extraParams + frag);
@@ -687,7 +714,8 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     // still busy with the previous scenario's corpses. A second or two per client here removes
     // a whole class of phantom failure, and phantom failures are worse than slow ones: they
     // train you to re-run rather than to look.
-    close: () => {
+    close: async () => {
+      if (process.env.HARNESS_SHADERLOG === '1') await saveShaderCapture(handle, logs).catch(() => {});
       const dead = chrome.exitCode !== null || chrome.signalCode !== null;
       const exited = dead ? Promise.resolve() : new Promise((res) => {
         chrome.once('exit', res);
