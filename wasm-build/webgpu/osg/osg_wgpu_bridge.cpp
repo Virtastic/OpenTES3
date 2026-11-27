@@ -50,10 +50,19 @@
 // applies each batch's OSG state exactly as the GL path does and hands the batch's vertices to
 // drawBatch() (below). The default engine has neither.
 //
+// Readback (WG12, OT3-254): the save thumbnail's reader runs between readback::begin/
+// endThumbnailRead so glReadPixels serves it the pre-GUI grab, which Scene::preGuiPoint takes at
+// the first MyGUI batch of a frame (recordGuiBatch). The global map's cpuCopy (an osg::Image
+// attached to an overlay camera beside its texture, which globalmap.cpp's copyResult copies into the
+// saved overlay two update traversals after the camera drew) is filled from a WebGPU readback of
+// the overlay texture at the end of the camera's pass (watchCpuCopy); the camera's update callback
+// is held until that read lands, and glReadPixels leaves OSG's own FBO read of the image alone.
+//
 // OpenMW's own `projectionMatrix` uniform (lib/core/vertex.glsl: the clip-space projection of
 // every scene shader, the local-map top-down camera, the character preview, sky, precipitation
 // occlusion) is remapped per pass like osg_ProjectionMatrix (WG11: the local map RTT).
 
+#include "../wg_api.hpp"
 #include "../wg_device.hpp"
 #include "../wg_gui.hpp"
 #include "../wg_post.hpp"
@@ -71,7 +80,9 @@
 #include <osg/Geometry>
 #include <osg/GraphicsContext>
 #include <osg/OcclusionQueryNode>
+#include <osg/Image>
 #include <osg/Observer>
+#include <osg/observer_ptr>
 #include <osg/PolygonOffset>
 #include <osg/Program>
 #include <osg/State>
@@ -825,6 +836,9 @@ namespace
     struct Recorder
     {
         unsigned frame = ~0u;
+        // WG12: this scene frame passed its pre-GUI point (reset per scene frame, not per OSG frame
+        // number: ScreenshotManager::screenshot renders a second scene frame with the same number).
+        bool preGuiDone = false;
         const osg::Camera* camera = nullptr;
         bool passOpen = false;
         PassConvention conv;
@@ -859,6 +873,7 @@ namespace
         void recordPostPass(osg::State& state, const Fx::DispatchNode::SubPass& pass, const omw::wg::post::PassIO& io);
         void recordCompositeMap(osg::RenderInfo& info, Terrain::CompositeMap& map);
         void recordCompositeRenderer(osg::RenderInfo& info, const osg::Drawable& renderer);
+        void watchCpuCopy(osg::Camera* cam, const PassTarget& t, unsigned frameNumber);
     };
 
     Recorder gRecorder;
@@ -903,8 +918,149 @@ namespace
             frame = f;
             applyOcclusionResults(); // WG7: finished readbacks, for the next cull's getVisibleRatio
             frameFailed = !scene.beginFrame(f); // no surface this frame: skip its draws, retry next
+            preGuiDone = false;
         }
         return !frameFailed;
+    }
+
+    // ---- WG12 (OT3-254): the global map's cpuCopy ------------------------------------------------
+    // globalmap.cpp requestOverlayTextureUpdate(cpuCopy): an overlay camera with the overlay texture
+    // AND an osg::Image on COLOR_BUFFER. On GL, RenderStage renders into the texture and then
+    // glReadPixels the viewport into the image; copyResult copies the image into mOverlayImage (the
+    // overlay a save writes) two update traversals after the camera drew. On WebGPU the GL FBO holds
+    // nothing (OT3-920): the image is filled from a readback of the overlay texture at the end of
+    // the camera's pass, OSG's own read of it is skipped (claimDestination), and the camera's update
+    // callback (the one that calls copyResult) is held until the read has landed.
+    struct CpuCopyRead
+    {
+        osg::observer_ptr<osg::Camera> camera;
+        osg::ref_ptr<osg::Image> image;
+        const void* claimed = nullptr; // the image buffer glReadPixels leaves alone
+        omw::wg::readback::RttReadState state = omw::wg::readback::RttReadState::Requested;
+        std::uint64_t requestFrame = 0;
+    };
+    std::map<std::uint64_t, CpuCopyRead> gCpuCopies; // by id (the readback callback's user value)
+    std::map<const osg::Camera*, std::uint64_t> gCpuCopyByCamera;
+    std::uint64_t gNextCpuCopy = 1;
+
+    void onCpuCopyRead(void* user, const std::uint8_t* pixels, int w, int h, int channels, bool ok)
+    {
+        const auto it = gCpuCopies.find(static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(user)));
+        if (it == gCpuCopies.end())
+            return; // the camera went away meanwhile
+        CpuCopyRead& r = it->second;
+        r.state = ok ? omw::wg::readback::RttReadState::Landed : omw::wg::readback::RttReadState::Failed;
+        if (!ok || !pixels || !r.image.valid() || !r.image->data())
+        {
+            logOnce("cpucopy:failed", "[gpu] global map overlay readback failed: the saved overlay keeps what it had");
+            return;
+        }
+        osg::Image& img = *r.image;
+        omw::wg::readback::copyIntoImage(pixels, w, h, channels, img.data(), img.s(), img.t(), img.getRowStepInBytes());
+        img.dirty();
+        logOnce("cpucopy:ok", "[gpu] global map overlay read back from WebGPU (cpuCopy)");
+    }
+
+    // Holds the overlay camera's update callback (CameraUpdateGlobalCallback -> copyResult) while the
+    // readback is in flight (readback::holdForRtt), then runs it as before.
+    class HoldForCpuCopy : public osg::Callback
+    {
+    public:
+        HoldForCpuCopy(osg::Callback* original, std::uint64_t id)
+            : mOriginal(original)
+            , mId(id)
+        {
+        }
+
+        bool run(osg::Object* object, osg::Object* data) override
+        {
+            const auto it = gCpuCopies.find(mId);
+            auto* nv = dynamic_cast<osg::NodeVisitor*>(data);
+            const std::uint64_t now = nv && nv->getFrameStamp() ? nv->getFrameStamp()->getFrameNumber() : 0;
+            if (it != gCpuCopies.end() && omw::wg::readback::holdForRtt(it->second.state, it->second.requestFrame, now))
+                return true; // the camera was drawn already; copyResult waits for the pixels
+            if (it != gCpuCopies.end() && it->second.state == omw::wg::readback::RttReadState::Requested)
+                logOnce("cpucopy:timeout", "[gpu] global map overlay readback still pending after "
+                    + std::to_string(omw::wg::readback::kRttHoldMaxFrames) + " frames: copyResult released");
+            return mOriginal.valid() ? mOriginal->run(object, data) : traverse(object, data);
+        }
+
+    private:
+        osg::ref_ptr<osg::Callback> mOriginal;
+        std::uint64_t mId;
+    };
+
+    // Entries whose camera is gone (globalmap.cpp removes it after copyResult): unclaim the image.
+    void sweepCpuCopies()
+    {
+        for (auto it = gCpuCopies.begin(); it != gCpuCopies.end();)
+        {
+            if (it->second.camera.valid())
+            {
+                ++it;
+                continue;
+            }
+            omw::wg::readback::releaseDestination(it->second.claimed);
+            for (auto c = gCpuCopyByCamera.begin(); c != gCpuCopyByCamera.end();)
+                c = c->second == it->first ? gCpuCopyByCamera.erase(c) : std::next(c);
+            it = gCpuCopies.erase(it);
+        }
+    }
+
+    void Recorder::watchCpuCopy(osg::Camera* cam, const PassTarget& t, unsigned frameNumber)
+    {
+        if (!cam || t.surface || t.color.empty())
+            return;
+        const auto& atts = cam->getBufferAttachmentMap();
+        const auto att = atts.find(osg::Camera::COLOR_BUFFER);
+        if (att == atts.end() || !att->second._image.valid() || !att->second._texture.valid())
+            return;
+        const TextureSource* src = textureSource(att->second._texture.get());
+        if (!src || t.viewport[2] <= 0 || t.viewport[3] <= 0)
+            return;
+        Scene& scene = Scene::instance();
+        const auto known = gCpuCopyByCamera.find(cam);
+        const auto entry = known != gCpuCopyByCamera.end() ? gCpuCopies.find(known->second) : gCpuCopies.end();
+        if (entry != gCpuCopies.end() && entry->second.camera.get() == cam)
+        {
+            // Drawn again (held, or GL's two extra frames): the read is queued or done; if it is still
+            // queued (every readback slot was busy), this pass's end encodes it.
+            scene.readAfterPass(src);
+            return;
+        }
+        sweepCpuCopies();
+        osg::Image* image = att->second._image.get();
+        // Allocate the image as RenderStage's readPixels will (same size: it keeps the buffer), so
+        // its buffer can be claimed before OSG's FBO read and the readback lands in it.
+        const GLenum fmt = image->getPixelFormat() ? image->getPixelFormat() : GL_RGBA;
+        const GLenum type = image->getDataType() ? image->getDataType() : GL_UNSIGNED_BYTE;
+        if (fmt != GL_RGBA || type != GL_UNSIGNED_BYTE)
+        {
+            logOnce("cpucopy:fmt", "[gpu] global map cpuCopy image not RGBA8: left to GL");
+            return;
+        }
+        if (!image->data() || image->s() != t.viewport[2] || image->t() != t.viewport[3])
+        {
+            image->allocateImage(t.viewport[2], t.viewport[3], 1, fmt, type, 1);
+            std::memset(image->data(), 0, image->getTotalSizeInBytes());
+        }
+        const std::uint64_t id = gNextCpuCopy++;
+        CpuCopyRead& r = gCpuCopies[id];
+        r.camera = cam;
+        r.image = image;
+        r.claimed = image->data();
+        r.requestFrame = frameNumber;
+        gCpuCopyByCamera[cam] = id;
+        omw::wg::readback::claimDestination(r.claimed);
+        if (!omw::wg::readback::requestTexture(src->id, t.viewport[0], t.viewport[1], t.viewport[2], t.viewport[3], 4,
+                onCpuCopyRead, reinterpret_cast<void*>(static_cast<std::uintptr_t>(id))))
+        {
+            r.state = omw::wg::readback::RttReadState::Failed;
+            return;
+        }
+        if (osg::Callback* update = cam->getUpdateCallback())
+            cam->setUpdateCallback(new HoldForCpuCopy(update, id));
+        scene.readAfterPass(src);
     }
 
     bool Recorder::ensureFrameAndPass(osg::RenderInfo& info)
@@ -921,6 +1077,7 @@ namespace
             {
                 scene.beginPass(t);
                 conv = passConvention(t);
+                watchCpuCopy(cam, t, frame);
             }
             camera = cam;
             passOpen = true;
@@ -1258,6 +1415,14 @@ namespace
         const std::size_t n = gui::batchVertexCount(count, bytes);
         if (!vertices || n == 0 || !ensureFrameAndPass(info))
             return false;
+        // WG12 (OT3-254): the first GUI batch of the frame is the pre-GUI point, where WebGL2's save
+        // thumbnail reads (the HUD camera's bin 100, before the GUI camera). The scene copies the
+        // canvas there when a pre-GUI grab is queued and reopens this pass with loads.
+        if (!preGuiDone)
+        {
+            preGuiDone = true;
+            Scene::instance().preGuiPoint();
+        }
         osg::State& state = *info.getState();
         DrawSource d;
         if (!programSources(state, d))
@@ -1900,7 +2065,10 @@ namespace
                 // (wg_readpixels.cpp). Run it, or ScreenshotManager::screenshot gets no pixels.
                 if (mOriginal.valid() && isReadbackCallback(*mOriginal))
                 {
+                    // OT3-254: served the pre-GUI grab (the scene without the save menu over it).
+                    omw::wg::readback::beginThumbnailRead();
                     mOriginal->drawImplementation(info, drawable);
+                    omw::wg::readback::endThumbnailRead();
                     return;
                 }
                 gLeaf = mLeaf.get();

@@ -35,11 +35,11 @@ The rules this work keeps:
 | OT3-920 | hidden GL goes quiet | **written, unbaked** (2026-11-24: while WebGPU runs, the hidden WebGL2 context shrinks every RTT/texture/renderbuffer to 1x1 and skips uploads, VBO data, draws and clears; section below); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_glquiet.{hpp,cpp}`, two calls in `omw_webgpu.cpp`; tests `webgpu/test/wg_glquiet_test.cpp`, `server/test/webgpu-glquiet.test.ts` |
 | OT3-252 | WG10 post-processing | **wired on the WG6 path, unbaked (2026-11-24)**: the scene renders into the post targets, the omwfx chain records as WebGPU passes with the WG5 modules, copy fallback, MSAA + post, live HUD toggles; normals not available (reason below) | `wasm-build/webgpu/wg_post.{hpp,cpp}`, bridge `recordPostCanvas`/`recordPostPass`/`beginPostScene`, `wgpu_scene.cpp` `beginPostScenePass`/`postTexture`, `wgsl-prep.mjs` clipFlip; host tests `webgpu/test/wg_post_test.cpp`, `server/test/webgpu-wgsl.test.ts` |
 | OT3-253 | WG11 GUI and maps | **wired on the WG6 path, unbaked** (MyGUI batches, in-place fog upload, overlay viewports, `projectionMatrix` remap; 2026-11-27: mouse input, pointer lock and resizes on the WebGPU canvas, page `omwRouteGlContext`; global-map cpuCopy readback left for WG12) | `wasm-build/webgpu/wg_gui.{hpp,cpp}`, `play/index.html` `omwRouteGlContext`, `openmw/components/myguiplatform/myguiwebgpu.hpp` + the `OMW_WEBGPU` tail of `myguirendermanager.cpp`, bridge `recordGuiBatch`, hand WGSL `webgpu/wgsl/templates/compatibility/gui.*.wgsl`; host tests `webgpu/test/{wg_gui,scene_logic}_test.cpp`, `server/test/webgpu-build.test.ts` |
-| OT3-254 | WG12 readback | **F12 + thumbnails wired (glReadPixels interposer + warm grabs), unbaked; globalmap cpuCopy waits for WG6/WG11** | `wasm-build/webgpu/wg_readback.{hpp,cpp}`, `wg_readpixels.cpp`, bridge `isReadbackCallback`; host test `webgpu/test/wg_readback_test.cpp` |
 | OT3-255 | WG13 selection/fallback/device loss | **done** (unit-tested; needs a browser run). 2026-11-27: any failure while running (device lost, an error burst, a failed engine start) reloads the tab onto WebGL2 | `play/index.html` `/*RENDERER*/`, `/*RENDERER_BOOT*/`, `omw_webgpu.cpp` page hooks; `server/test/renderer-select.test.ts` |
 | OT3-256 | WG14 harness modes | **flags verified on the Arc (probe); `HARNESS_RENDERER=webgl2\|webgpu\|both`, per-client renderer, what ran reported; no scenario yet** | `wasm-build/gpu-modes.mjs`, mp-harness/smoke, run-harness `HARNESS_RENDERER`, Dockerfile.harness-peer `WEBGPU` |
-| OT3-258 | WG16 rollout | **built 2026-11-27** (server `[renderer]` + `webgpu-off` kill switch on GET /worlds, page cache + re-read, Settings "Renderer" row); no flip: ships opt-in, WebGL2 default | `server/src/config.ts`, `gateway/directory.ts`, `play/index.html`, `play/launcher.html`, `deploy/mp-health.py`; tests `renderer-select`, `renderer-rollout`, `chooser`, `mphealth` |
 | OT3-257 | WG15 measure | **s989 written (frame time, load, memory, visual parity, JSON report), no numbers yet** | s989-renderer-ab.mjs, `wasm-build/{image-diff,gpu-memory,renderer-ab}.mjs`, perf-ab.mjs fields, `wasm-build/perf-table.mjs` |
+| OT3-258 | WG16 rollout | **built 2026-11-27** (server `[renderer]` + `webgpu-off` kill switch on GET /worlds, page cache + re-read, Settings "Renderer" row); no flip: ships opt-in, WebGL2 default | `server/src/config.ts`, `gateway/directory.ts`, `play/index.html`, `play/launcher.html`, `deploy/mp-health.py`; tests `renderer-select`, `renderer-rollout`, `chooser`, `mphealth` |
+| OT3-254 | WG12 readback | **F12 + thumbnails wired (glReadPixels interposer + warm grabs; 2026-11-27: thumbnails from a pre-GUI grab, the global map cpuCopy read back from the overlay texture), unbaked** | `wasm-build/webgpu/wg_readback.{hpp,cpp}`, `wg_readpixels.cpp`, bridge `isReadbackCallback`/`watchCpuCopy`/`recordGuiBatch`, `wgpu_scene.cpp` `preGuiPoint`/`readAfterPass`; host test `webgpu/test/wg_readback_test.cpp`, `server/test/webgpu-logic.test.ts` |
 
 ### WG3 decision: one dual-renderer engine, not two artifacts
 
@@ -1063,11 +1063,12 @@ reload.
   local-map camera, character preview, sky, precipitation occlusion) is remapped per pass like
   `osg_ProjectionMatrix`; before, an RTT camera that sets it drew upside down with GL depth.
 
-**Left:** the global map's `cpuCopy` (the image attached to an overlay camera, copied into
-`mOverlayImage` two frames later by `copyResult`, used for saving the explored overlay): on WebGPU
-the image stays empty, so `copySubImage` copies nothing (no crash, `gluScaleImage` on 0x0) and a
-saved game keeps the overlay from before this session's exploration. It needs WG12's async
-readback plus a `copyResult` that waits for it (WG12 engine call sites). The 1x1 dummy texture of a
+The global map's `cpuCopy` (the image attached to an overlay camera, copied into `mOverlayImage`
+by `copyResult`, used for saving the explored overlay) is read back from WebGPU since OT3-254
+(2026-11-27, WG12 "Render-texture reads" below); before it, OSG's FBO read on the quiet hidden GL
+context left the image junk and a saved game's overlay lost this session's exploration.
+
+**Left:** the 1x1 dummy texture of a
 texture-less batch is an image-less GL_RGB texture, which the scene allocates as a zeroed rgba8
 target: it samples (0,0,0,0) where WebGL2's zeroed RGB texture samples (0,0,0,1), so such a batch
 is transparent instead of black; rare ("would be extremely rare", the render manager says): the
@@ -1123,10 +1124,35 @@ journal, spellmaking and both maps match WebGL2; no `vertex ring grown` and no
    - `screencapture.cpp:136` (the browser download) reads the PNG file F12 wrote, not the GPU: it
      needs nothing. **openmw/ is not edited** (a test pins that screenshotmanager.cpp and
      screencapture.cpp carry no WebGPU branch), so the default engine stays byte-identical.
-   - Known difference until WG11 draws the GUI and WG6 offers a pre-GUI target: the grab is the
-     whole presented canvas, so once the GUI is on the WebGPU canvas a thumbnail will include it
-     (WebGL2 reads at bin 100, before the GUI). The `encodeAt` hook at the HUD camera's bin 100 is
-     the fix then.
+   - **Pre-GUI grabs (OT3-254, 2026-11-27).** WG11 draws the GUI on the same canvas, so a
+     whole-canvas grab has the save menu in it, where WebGL2 reads the thumbnail at the HUD camera's
+     bin 100, before the GUI camera. A second warm grab is taken at the **pre-GUI point**: the first
+     MyGUI batch of a frame (bridge `recordGuiBatch` -> `Scene::preGuiPoint`, which ends the GUI
+     pass only when such a copy is queued, copies the canvas and reopens the pass with loads); a
+     frame that draws no GUI serves it at its end (the canvas then is the pre-GUI picture). The
+     bridge runs the thumbnail's reader between `readback::begin/endThumbnailRead`, and
+     `glReadPixels` answers it from the pre-GUI grab (`pickGrab`: F12 keeps the presented canvas,
+     GUI included, as on WebGL2; each falls back to the other kind rather than black). Cost: a
+     second canvas copy + map every `kWarmEveryFrames` on WebGPU only. Requests now carry a
+     `Stage` and a target and are taken by `servedAt` (host-tested), not strictly FIFO; the pool is
+     4 slots.
+   - **Render-texture reads: the global map's cpuCopy (OT3-254, 2026-11-27).**
+     `globalmap.cpp` attaches an osg::Image beside the overlay texture on each explored cell's
+     camera (`requestOverlayTextureUpdate(cpuCopy)`); OSG's RenderStage `glReadPixels` the viewport
+     into it after the camera's stage (the engine's only FBO read), and `copyResult` copies it into
+     `mOverlayImage` (what a save writes) two update traversals after the camera drew. On WebGPU
+     that FBO read hit the quiet hidden GL context: the image held junk and the saved overlay lost
+     the session's exploration. Now the bridge (`watchCpuCopy`, when the camera's pass begins)
+     allocates the image as RenderStage will (same size, so OSG keeps the buffer), claims the
+     buffer (`glReadPixels` then routes `ReadRoute::Rtt`: the FBO read is skipped), asks
+     `readback::requestTexture(texture, viewport)`, and wraps the camera's update callback in
+     `HoldForCpuCopy`, which holds `copyResult` while the read is in flight (`holdForRtt`, at most
+     `kRttHoldMaxFrames` = 120). The scene encodes the copy once that camera's pass is over
+     (`readAfterPass` -> `flushReads` at the next pass on another target or at the frame's end,
+     before the hooks and the submit). The readback is RGBA in GL row order with the texture's alpha
+     (`unpack` on a RenderTexture), copied row for row into the image (`copyIntoImage`). A read whose
+     texture never ends a pass again is dropped after 120 frames and reported failed. globalmap.cpp
+     is not edited.
    - Linked check (2026-11-23, toolchain image): a tiny program linked with `wg_readpixels.o` has no
      `_glReadPixels` JS import left, only `_emscripten_glReadPixels`.
 4. **Not reintroduced**: the local-map GPU readback diagnostic (removed by OT3-521). Nothing reads
@@ -1139,11 +1165,11 @@ journal, spellmaking and both maps match WebGL2; no `vertex ring grown` and no
    no change. The surface is configured `RenderAttachment | CopySrc`, opaque
    (`omw_webgpu.cpp configure()`).
 
-**Left:** `globalmap.cpp` cpuCopy (an FBO read, left to GL: an RTT request at the overlay camera
-once WG6/WG11 have that target); the pre-GUI `encodeAt` for thumbnails once WG11 draws the GUI; then
-on a bake: F12 and a save thumbnail on WebGPU (the log shows `answered from a canvas grab`), and
-s11/s46/s171/s172/s174/s181 CDP screenshots non-black in `HARNESS_RENDERER=webgpu` (until WG6 draws
-the scene they show the clear colour).
+**Left (needs an `OMW_WEBGPU=1` bake):** F12 and a save thumbnail on WebGPU (the log shows
+`answered from a canvas grab` and `answered from a pre-GUI grab`; the thumbnail has no menu in it);
+explore a cell, save, reload: the global map keeps it (`[gpu] global map overlay read back from
+WebGPU (cpuCopy)`, no `readback failed`/`still pending`); s11/s46/s171/s172/s174/s181 CDP screenshots
+non-black in `HARNESS_RENDERER=webgpu`.
 
 ## Spike and decision (2026-11-02)
 

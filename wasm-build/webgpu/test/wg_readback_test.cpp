@@ -259,6 +259,113 @@ static void warmGrabs()
     CHECK(kServeMaxAgeFrames > kWarmEveryFrames);                 // a warm grab is always servable
 }
 
+// OT3-254: where each request is encoded. The thumbnail wants the canvas BEFORE the GUI (WebGL2 reads
+// it at the HUD camera's bin 100), F12 the presented one, the global map's cpuCopy its own render
+// texture at the end of the overlay camera's pass.
+static void encodePoints()
+{
+    const char texA = 0, texB = 0;
+    Request end{ 0, 0, 4, 4, Surface::Canvas, 3, 0 };
+    Request pre{ 0, 0, 4, 4, Surface::Canvas, 3, 2, nullptr, Stage::PreGui };
+    Request rttA{ 8, 8, 2, 2, Surface::RenderTexture, 4, 1, &texA };
+    Request rttB{ 0, 0, 2, 2, Surface::RenderTexture, 4, 3, &texB };
+    const EncodePoint atEndGui{ Surface::Canvas, nullptr, Stage::EndOfFrame, true };
+    const EncodePoint atEndNoGui{ Surface::Canvas, nullptr, Stage::EndOfFrame, false };
+    const EncodePoint atPreGui{ Surface::Canvas, nullptr, Stage::PreGui, false };
+    const EncodePoint atA{ Surface::RenderTexture, &texA };
+    CHECK(servedAt(end, atEndGui) && servedAt(end, atEndNoGui) && !servedAt(end, atPreGui) && !servedAt(end, atA));
+    CHECK(servedAt(pre, atPreGui) && !servedAt(pre, atEndGui)); // never a picture with the GUI in it
+    CHECK(servedAt(pre, atEndNoGui));                            // no GUI this frame: the canvas is pre-GUI
+    CHECK(servedAt(rttA, atA) && !servedAt(rttB, atA) && !servedAt(rttA, atEndNoGui) && !servedAt(rttA, atPreGui));
+    Request untargeted = rttA;
+    untargeted.target = nullptr;
+    CHECK(!servedAt(untargeted, EncodePoint{ Surface::RenderTexture, nullptr }));
+
+    Slots s(4);
+    s.request(end);
+    s.request(rttA);
+    s.request(pre);
+    s.request(rttB);
+    CHECK(s.wanted(atPreGui) && s.wanted(atA));
+    // The overlay pass ends: only its own read, ahead of the canvas requests queued before it.
+    int i = s.takeForEncode(1, atA);
+    CHECK(i >= 0 && s.slot(i).req.cookie == 1);
+    CHECK(s.takeForEncode(1, atA) == -1);
+    CHECK(!s.wanted(atA));
+    // The GUI begins: the pre-GUI grab, not the end-of-frame one.
+    i = s.takeForEncode(1, atPreGui);
+    CHECK(i >= 0 && s.slot(i).req.cookie == 2);
+    CHECK(s.takeForEncode(1, atPreGui) == -1);
+    // End of frame: the whole-canvas grab; texture B (no pass this frame) waits.
+    i = s.takeForEncode(1, atEndGui);
+    CHECK(i >= 0 && s.slot(i).req.cookie == 0);
+    CHECK(s.takeForEncode(1, atEndGui) == -1);
+    CHECK(s.queued() == 1);
+    // Texture B never draws again (its camera is gone): dropped after kRttHoldMaxFrames, reported.
+    CHECK(s.dropStale(kRttHoldMaxFrames, kRttHoldMaxFrames).empty());
+    const std::vector<Request> stale = s.dropStale(kRttHoldMaxFrames + 1, kRttHoldMaxFrames);
+    CHECK(stale.size() == 1 && stale[0].cookie == 3 && s.queued() == 0);
+    // Canvas requests are never dropped as stale (every frame has an end).
+    Slots c(1);
+    c.request(end);
+    CHECK(c.dropStale(1000, 1).empty() && c.queued() == 1);
+    // Every slot busy: nothing is taken, the request keeps its place.
+    Slots busy(1);
+    busy.request(rttA);
+    busy.request(Request{ 0, 0, 1, 1, Surface::RenderTexture, 4, 7, &texA });
+    CHECK(busy.takeForEncode(2, atA) == 0);
+    CHECK(busy.takeForEncode(2, atA) == -1 && busy.queued() == 1);
+}
+
+static void grabChoice()
+{
+    CHECK(pickGrab(true, true, true) == 1);   // thumbnail: the scene without the save menu over it
+    CHECK(pickGrab(true, false, true) == 0);  // no pre-GUI grab yet: the canvas, not black
+    CHECK(pickGrab(false, true, true) == 0);  // F12: what is on screen, GUI included (as WebGL2)
+    CHECK(pickGrab(false, true, false) == 1);
+    CHECK(pickGrab(true, false, false) == -1 && pickGrab(false, false, false) == -1);
+}
+
+static void overlayReads()
+{
+    // The global map's cpuCopy: an FBO read of an image the WebGPU scene fills is left alone.
+    ReadContext c;
+    c.webgpuRunning = true;
+    c.format = kGlRgba;
+    c.type = kGlUnsignedByte;
+    c.readFramebuffer = 5;
+    const char* why = nullptr;
+    CHECK(routeRead(c, &why) == ReadRoute::Gl && why != nullptr); // nobody serves it: GL, logged
+    c.claimedDestination = true;
+    CHECK(routeRead(c) == ReadRoute::Rtt);
+    ReadContext webgl2 = c;
+    webgl2.webgpuRunning = false;
+    CHECK(routeRead(webgl2) == ReadRoute::Gl); // WebGL2: the plain GL read, whatever is claimed
+    ReadContext canvas = c;
+    canvas.readFramebuffer = 0;
+    CHECK(routeRead(canvas) == ReadRoute::Grab);
+
+    // copyResult waits while the read is in flight, at most kRttHoldMaxFrames.
+    CHECK(holdForRtt(RttReadState::Requested, 10, 11));
+    CHECK(holdForRtt(RttReadState::Requested, 10, 10 + kRttHoldMaxFrames));
+    CHECK(!holdForRtt(RttReadState::Requested, 10, 11 + kRttHoldMaxFrames));
+    CHECK(!holdForRtt(RttReadState::Landed, 10, 11));
+    CHECK(!holdForRtt(RttReadState::Failed, 10, 11));
+
+    // The readback (GL rows, RGBA, tight) lands in the image row for row, as glReadPixels would.
+    const std::uint8_t src[2 * 3 * 4] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24 };
+    std::vector<std::uint8_t> img(3 * 2 * 4, 0xAA);
+    copyIntoImage(src, 3, 2, 4, img.data(), 3, 2, 12);
+    bool same = true;
+    for (int i = 0; i < 24; ++i)
+        same = same && img[std::size_t(i)] == src[i];
+    CHECK(same);
+    // A clamped copy (2 x 1) into a bigger image: only the overlap, the rest untouched.
+    std::vector<std::uint8_t> big(3 * 2 * 4, 0xAA);
+    copyIntoImage(src, 2, 1, 4, big.data(), 3, 2, 12);
+    CHECK(big[0] == 1 && big[7] == 8 && big[8] == 0xAA && big[12] == 0xAA);
+}
+
 int main()
 {
     rowPitch();
@@ -270,5 +377,8 @@ int main()
     packing();
     serveMatchesWebGL2();
     warmGrabs();
+    encodePoints();
+    grabChoice();
+    overlayReads();
     return CHECK_DONE();
 }

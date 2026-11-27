@@ -12,7 +12,11 @@
 //     not the GPU, so it needs nothing on WebGPU.
 //   - save thumbnails: screenshotmanager.cpp ReadImageFromFramebufferCallback (GL_RGBA at the HUD
 //     camera's bin 100); on WebGPU the scene bridge runs that callback instead of recording it
-//     (osg/osg_wgpu_bridge.cpp RecorderCallback).
+//     (osg/osg_wgpu_bridge.cpp RecorderCallback), between begin/endThumbnailRead, so it is served
+//     the pre-GUI grab (OT3-254: the scene without the save menu, as WebGL2 reads it).
+//   - the global map's cpuCopy: OSG's RenderStage reads the overlay camera's FBO into the image
+//     attached to it; the bridge fills that image from a WebGPU readback of the overlay texture and
+//     claims its buffer, so the FBO read here (ReadRoute::Rtt) leaves it alone.
 // On WebGPU the GL context draws nothing (the bridge replaces its draw calls), so a GL read would
 // return the hidden GL canvas. A WebGPU readback is async (copyTextureToBuffer + mapAsync), and
 // these callers are synchronous and cannot wait on the main thread (the map callback could never
@@ -92,9 +96,18 @@ extern "C" void glReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GL
         c.readFramebuffer = getInt(GL_READ_FRAMEBUFFER_BINDING);
         c.skipPixels = getInt(GL_PACK_SKIP_PIXELS);
         c.skipRows = getInt(GL_PACK_SKIP_ROWS);
+        c.claimedDestination = isClaimedDestination(pixels);
     }
     const char* why = nullptr;
-    if (routeRead(c, &why) == ReadRoute::Gl)
+    const ReadRoute route = routeRead(c, &why);
+    if (route == ReadRoute::Rtt)
+    {
+        // OT3-254: the global map's cpuCopy image, which the scene fills from a WebGPU readback of
+        // the overlay texture (osg_wgpu_bridge.cpp). The hidden GL FBO holds nothing: leave it.
+        logOnce("[gpu] readback: the global map overlay is read back from WebGPU (FBO glReadPixels skipped)");
+        return;
+    }
+    if (route == ReadRoute::Gl)
     {
         logOnce(std::string("[gpu] readback: glReadPixels left to GL: ") + (why ? why : "?"));
         emscripten_glReadPixels(x, y, width, height, format, type, pixels);
@@ -109,7 +122,8 @@ extern "C" void glReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GL
     auto* dst = static_cast<std::uint8_t*>(pixels);
 
     int gw = 0, gh = 0, gch = 0;
-    const std::vector<std::uint8_t>* grab = latestGrab(kServeMaxAgeFrames, gw, gh, gch);
+    bool preGui = false;
+    const std::vector<std::uint8_t>* grab = latestGrab(kServeMaxAgeFrames, gw, gh, gch, preGui);
     if (grab == nullptr || grab->empty())
     {
         logOnce("[gpu] readback: no canvas grab yet, glReadPixels answered black (a grab is on its way)");
@@ -117,8 +131,10 @@ extern "C" void glReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GL
     }
     else
     {
-        logOnce("[gpu] readback: glReadPixels answered from a canvas grab (" + std::to_string(gw) + "x"
-            + std::to_string(gh) + ")");
+        // The save thumbnail gets the pre-GUI grab (the scene as WebGL2 reads it at the HUD camera's
+        // bin 100, without the save menu), F12 the presented canvas (pickGrab).
+        logOnce(std::string("[gpu] readback: glReadPixels answered from a ") + (preGui ? "pre-GUI" : "canvas")
+            + " grab (" + std::to_string(gw) + "x" + std::to_string(gh) + ")");
         serveFromGrab(grab->data(), gw, gh, gch, x, y, width, height, outChannels, rowBytes, dst);
     }
     requestCanvasGrab();

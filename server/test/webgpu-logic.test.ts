@@ -142,7 +142,7 @@ test('WG12: the synchronous readers (F12, save thumbnails) reach WebGPU through 
   // instead of recording the drawable, or the save gets no pixels.
   const bridge = readFileSync(join(DIR, 'osg', 'osg_wgpu_bridge.cpp'), 'utf8');
   assert.match(bridge, /ReadImageFromFramebufferCallback/);
-  assert.match(bridge, /isReadbackCallback\(\*mOriginal\)\)\s*\{\s*mOriginal->drawImplementation\(info, drawable\);/);
+  assert.match(bridge, /isReadbackCallback\(\*mOriginal\)\)\s*\{[^}]*?beginThumbnailRead\(\);\s*mOriginal->drawImplementation\(info, drawable\);\s*omw::wg::readback::endThumbnailRead\(\);/);
   // The readers in openmw/ stay as they were (the default engine is byte-identical): no WebGPU
   // branch in screenshotmanager.cpp or screencapture.cpp.
   for (const f of ['apps/openmw/mwrender/screenshotmanager.cpp', 'components/sceneutil/screencapture.cpp']) {
@@ -153,4 +153,44 @@ test('WG12: the synchronous readers (F12, save thumbnails) reach WebGPU through 
   // sits inside the OMW_WEBGPU branch (webgpu-build.test.ts runs the default expansion).
   const link = readFileSync(join(ROOT, 'wasm-build', 'link-openmw.sh'), 'utf8');
   assert.match(link, /if \[ "\$\{OMW_WEBGPU:-0\}" = 1 \]; then[\s\S]*for src in "\$ROOT"\/wasm-build\/webgpu\/\*\.cpp; do[\s\S]*?\nfi\n/);
+});
+
+test('WG12 (OT3-254): the thumbnail is the scene before the GUI, and the global map cpuCopy is read back from WebGPU', opts, () => {
+  const bridge = readFileSync(join(DIR, 'osg', 'osg_wgpu_bridge.cpp'), 'utf8');
+  const scene = readFileSync(join(DIR, 'wgpu_scene.cpp'), 'utf8');
+  const rb = readFileSync(join(DIR, 'wg_readback.cpp'), 'utf8');
+  const rp = readFileSync(join(DIR, 'wg_readpixels.cpp'), 'utf8');
+  // WebGL2 reads the thumbnail at the HUD camera's bin 100, before the GUI camera; on WebGPU the
+  // GUI is drawn on the same canvas, so the first MyGUI batch of a frame is the pre-GUI point.
+  const gui = bridge.slice(bridge.indexOf('bool Recorder::recordGuiBatch('));
+  assert.match(gui, /ensureFrameAndPass\(info\)\)\s*return false;[\s\S]*?if \(!preGuiDone\)\s*\{\s*preGuiDone = true;\s*Scene::instance\(\)\.preGuiPoint\(\);/);
+  assert.match(bridge, /frameFailed = !scene\.beginFrame\(f\);[^\n]*\n\s*preGuiDone = false;/, 'reset per scene frame (the screenshot renders a second one with the same number)');
+  assert.ok(gui.indexOf('preGuiPoint()') < gui.indexOf('Scene::instance().draw(d)'), 'before the batch is drawn');
+  const pre = scene.slice(scene.indexOf('bool Scene::preGuiPoint()'));
+  assert.match(pre, /if \(!omw::wg::readback::preGuiWanted\(\)\)[^\n]*\n\s*return false;\s*const bool resume[\s\S]*?endPass\(\);\s*omw::wg::readback::encodePreGui\(/);
+  assert.match(pre, /again\.clearColor = again\.clearDepth = false;/, 'the GUI pass reopens with loads');
+  // Both kinds of grab are kept warm; the thumbnail read is served the pre-GUI one (pickGrab).
+  assert.match(rb, /requestKind\(gWhole, kGrabCookie, Stage::EndOfFrame\)/);
+  assert.match(rb, /requestKind\(gPreGui, kPreGuiCookie, Stage::PreGui\)/);
+  assert.match(rb, /pickGrab\(gThumbnailReads > 0,/);
+  assert.match(rp, /latestGrab\(kServeMaxAgeFrames, gw, gh, gch, preGui\)/);
+  // cpuCopy: the overlay camera's image is filled from a readback of its texture at the end of the
+  // camera's pass; OSG's FBO read of it is skipped; copyResult waits for the pixels.
+  assert.match(bridge, /watchCpuCopy\(cam, t, frame\);/);
+  const watch = bridge.slice(bridge.indexOf('void Recorder::watchCpuCopy('));
+  assert.match(watch, /_image\.valid\(\) \|\| !att->second\._texture\.valid\(\)/);
+  assert.match(watch, /claimDestination\(r\.claimed\)/);
+  assert.match(watch, /requestTexture\(src->id, t\.viewport\[0\], t\.viewport\[1\], t\.viewport\[2\], t\.viewport\[3\], 4,/);
+  assert.match(watch, /cam->setUpdateCallback\(new HoldForCpuCopy\(update, id\)\)/);
+  assert.match(watch, /scene\.readAfterPass\(src\)/);
+  assert.match(bridge, /holdForRtt\(it->second\.state, it->second\.requestFrame, now\)\)\s*return true;/);
+  assert.match(rp, /c\.claimedDestination = isClaimedDestination\(pixels\);/);
+  assert.match(rp, /if \(route == ReadRoute::Rtt\)\s*\{[^}]*return;\s*\}/);
+  // The scene encodes a pass's reads once the pass is over, and before the frame's hooks and submit.
+  assert.match(scene, /endPass\(\);\s*(?:\/\/[^\n]*\n\s*)+if \(!I\.pendingReads\.empty\(\) && I\.pendingReadsPass != t\.id\)\s*I\.flushReads\(\);/);
+  const end = scene.slice(scene.indexOf('void Scene::endFrame()'));
+  assert.ok(end.indexOf('I.flushReads();') > 0 && end.indexOf('I.flushReads();') < end.indexOf('runBeforeSubmitHooks('));
+  // globalmap.cpp and the render manager are untouched: the default engine is byte-identical.
+  const gm = join(ROOT, 'openmw', 'apps', 'openmw', 'mwrender', 'globalmap.cpp');
+  if (existsSync(gm)) assert.doesNotMatch(readFileSync(gm, 'utf8'), /OMW_WEBGPU|webgpu/i);
 });

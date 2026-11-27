@@ -219,6 +219,16 @@ namespace OmwWgpu
         // target from its level 0 (a linear 2x2 box per level, as glGenerateMipmap). No-op for a
         // one-level texture.
         void generateMips(const TextureSource* target);
+        // ---- WG12 readback points (OT3-254) ----
+        // The first MyGUI batch of a frame: if a pre-GUI canvas grab is queued (the save
+        // thumbnail's, wg_readback.cpp), ends the open pass, copies the canvas as it is before any
+        // GUI, and reopens the same target with load ops. True when it did.
+        bool preGuiPoint();
+        // A reader waits for `target` (a render texture of the open pass, e.g. the global map's
+        // overlay): once that pass is over (the next pass on another target, or the frame's end),
+        // the queued reads of it are encoded (readback::requestTexture).
+        void readAfterPass(const TextureSource* target);
+
         // Ends the open render pass (if any), runs the dispatch in a compute pass, and reopens
         // the same target with load ops so the camera's drawing continues where it was.
         bool dispatch(const ComputeSource& compute);

@@ -157,9 +157,25 @@ namespace omw::wg::readback
 
     void encodeAt(WGPUCommandEncoder enc, WGPUTexture texture, int texW, int texH, WGPUTextureFormat format,
         Surface surface);
+    void encodeAt(WGPUCommandEncoder enc, WGPUTexture texture, int texW, int texH, WGPUTextureFormat format,
+        const EncodePoint& at);
     bool request(int x, int y, int w, int h, Surface surface, int outChannels, Callback cb, void* user);
     void requestGrab(int w, int h);
     const std::vector<std::uint8_t>* latestGrab(std::uint64_t maxAgeFrames, int& w, int& h, int& channels);
+    const std::vector<std::uint8_t>* latestGrab(std::uint64_t maxAgeFrames, int& w, int& h, int& channels, bool& preGui);
     void requestCanvasGrab();
+    // OT3-254 (2026-11-27): the pre-GUI grab (save thumbnails) and render-texture reads (the
+    // global map's cpuCopy), encoded by the scene (wgpu_scene.cpp) at those points.
+    bool preGuiWanted();
+    void encodePreGui(WGPUCommandEncoder enc, WGPUTexture surface, int w, int h);
+    bool textureReadWanted(const void* target);
+    void encodeTexture(WGPUCommandEncoder enc, const void* target, WGPUTexture texture, int texW, int texH,
+        WGPUTextureFormat format);
+    bool requestTexture(const void* target, int x, int y, int w, int h, int outChannels, Callback cb, void* user);
+    void claimDestination(const void* pixels);
+    void releaseDestination(const void* pixels);
+    bool isClaimedDestination(const void* pixels);
+    void beginThumbnailRead();
+    void endThumbnailRead();
     void armWarmGrabs();
 }

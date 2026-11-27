@@ -19,7 +19,10 @@
 //    queued FIFO while the pool is busy, so steady-state readback creates no buffers.
 // 5. LatestGrab: the synchronous callers (ScreenshotManager::screenshot renders one frame and
 //    waits) cannot wait for mapAsync on the main thread (the callback runs in a later browser task:
-//    waiting would deadlock). On WebGPU they take the newest completed grab if it is recent enough.
+//    waiting would deadlock). On WebGPU they take the newest completed grab if it is recent enough:
+//    the presented canvas (F12) or the canvas before the GUI (the save thumbnail; pickGrab).
+// 6. Where a copy is encoded (servedAt): the end of the frame, the pre-GUI point, or the end of a
+//    pass on a render texture (the global map's cpuCopy, held by holdForRtt until it lands).
 
 #pragma once
 
@@ -86,13 +89,52 @@ namespace omw::wg::readback
 
     // ---- slots ---------------------------------------------------------------------------------
 
+    // Where in the frame a canvas copy is encoded. EndOfFrame: after every pass (the presented
+    // picture, GUI included: F12). PreGui: just before the first MyGUI batch of a frame, i.e. what
+    // the HUD camera's bin 100 sees on WebGL2, where the save thumbnail's reader runs
+    // (screenshotmanager.cpp: "after all scene bins but before POST_RENDER gui camera").
+    enum class Stage
+    {
+        EndOfFrame,
+        PreGui,
+    };
+
     struct Request
     {
         int x, y, w, h;       // GL rect
         Surface surface;
         int outChannels;      // 3 or 4
         std::uint64_t cookie; // the caller's id for the result
+        // A RenderTexture request names the texture it reads (the scene's id, the osg::Texture):
+        // only the end of a pass on that texture encodes it.
+        const void* target = nullptr;
+        Stage stage = Stage::EndOfFrame; // canvas requests only
+        std::uint64_t queuedFrame = 0;
     };
+
+    // A point in the frame where copies can be encoded: the end of the frame (the canvas), the
+    // pre-GUI point (the canvas), or the end of a pass on a render texture (`target`).
+    struct EncodePoint
+    {
+        Surface surface = Surface::Canvas;
+        const void* target = nullptr;
+        Stage stage = Stage::EndOfFrame;
+        bool guiDrawn = false; // this frame reached the pre-GUI point (EndOfFrame only)
+    };
+
+    // Whether `r` is encoded at `at`. A pre-GUI request is also served at the end of a frame that
+    // drew no GUI (then the presented canvas IS the pre-GUI picture); an end-of-frame request never
+    // before the GUI; a render-texture request only at the end of a pass on its own texture.
+    inline bool servedAt(const Request& r, const EncodePoint& at)
+    {
+        if (r.surface != at.surface)
+            return false;
+        if (r.surface == Surface::RenderTexture)
+            return r.target != nullptr && r.target == at.target;
+        if (r.stage == Stage::PreGui)
+            return at.stage == Stage::PreGui || !at.guiDrawn;
+        return at.stage == Stage::EndOfFrame;
+    }
 
     class Slots
     {
@@ -134,6 +176,54 @@ namespace omw::wg::readback
                     return int(i);
                 }
             return -1;
+        }
+
+        // The first queued request encodable at `at` (others keep their place), or -1.
+        int takeForEncode(std::uint64_t frame, const EncodePoint& at)
+        {
+            for (auto q = mQueue.begin(); q != mQueue.end(); ++q)
+            {
+                if (!servedAt(*q, at))
+                    continue;
+                for (std::size_t i = 0; i < mSlots.size(); ++i)
+                    if (mSlots[i].state == State::Free)
+                    {
+                        mSlots[i].state = State::Encoded;
+                        mSlots[i].req = *q;
+                        mSlots[i].frame = frame;
+                        mQueue.erase(q);
+                        return int(i);
+                    }
+                return -1; // every slot busy
+            }
+            return -1;
+        }
+
+        // Is anything queued that `at` would encode (the scene ends a pass only when it is)?
+        bool wanted(const EncodePoint& at) const
+        {
+            for (const Request& q : mQueue)
+                if (servedAt(q, at))
+                    return true;
+            return false;
+        }
+
+        // Render-texture requests whose texture has not ended a pass for maxAge frames (the camera
+        // is gone): removed and returned, so their callers hear "failed" instead of waiting forever.
+        std::vector<Request> dropStale(std::uint64_t now, std::uint64_t maxAge)
+        {
+            std::vector<Request> out;
+            for (auto q = mQueue.begin(); q != mQueue.end();)
+            {
+                if (q->surface == Surface::RenderTexture && now >= q->queuedFrame && now - q->queuedFrame > maxAge)
+                {
+                    out.push_back(*q);
+                    q = mQueue.erase(q);
+                }
+                else
+                    ++q;
+            }
+            return out;
         }
 
         // A copy could not be encoded after all (no surface this frame): back to the queue front.
@@ -238,6 +328,7 @@ namespace omw::wg::readback
     {
         Gl,          // emscripten_glReadPixels, unchanged (WebGL2, or a read WebGPU cannot answer)
         Grab,        // the canvas, from the newest grab
+        Rtt,         // an FBO read the WebGPU scene serves itself: the destination is left untouched
     };
 
     struct ReadContext
@@ -248,6 +339,11 @@ namespace omw::wg::readback
         int packBuffer = 0;         // GL_PIXEL_PACK_BUFFER_BINDING: pixels is an offset then
         int readFramebuffer = 0;    // GL_READ_FRAMEBUFFER_BINDING: 0 = the canvas
         int skipPixels = 0, skipRows = 0;
+        // OT3-254: the destination is an osg::Image the WebGPU scene fills from a render-texture
+        // readback (the global map's cpuCopy image, osg_wgpu_bridge.cpp): OSG's RenderStage reads
+        // it after the overlay camera every frame the camera draws, from an FBO the quiet hidden GL
+        // context never drew into (OT3-920), which would overwrite the WebGPU pixels with junk.
+        bool claimedDestination = false;
     };
 
     // Why a read goes where it goes; `why` names the reason a WebGPU read is left to GL (logged once).
@@ -258,8 +354,10 @@ namespace omw::wg::readback
             reason = nullptr; // WebGL2: the plain GL call, not worth a log line
         else if (!c.mainThread)
             reason = "not the main thread";
+        else if (c.readFramebuffer != 0 && c.claimedDestination)
+            return ReadRoute::Rtt;
         else if (c.readFramebuffer != 0)
-            reason = "an FBO read (an RTT: needs a WG6 request on that texture)";
+            reason = "an FBO read of an image no render-texture readback serves";
         else if (c.packBuffer != 0)
             reason = "a pixel pack buffer is bound";
         else if (c.type != kGlUnsignedByte || (c.format != kGlRgb && c.format != kGlRgba))
@@ -311,6 +409,56 @@ namespace omw::wg::readback
                 if (outChannels == 4)
                     d[3] = 255;
             }
+        }
+    }
+
+    // Which grab answers a canvas read: the save thumbnail's reader (it runs at the HUD camera's
+    // bin 100, before the GUI) wants the pre-GUI grab, every other reader (F12 at END_FRAME) the
+    // presented canvas; either falls back to the other kind rather than answer black. 1 = pre-GUI,
+    // 0 = whole canvas, -1 = none.
+    inline int pickGrab(bool thumbnailRead, bool havePreGui, bool haveWhole)
+    {
+        if (thumbnailRead)
+            return havePreGui ? 1 : haveWhole ? 0 : -1;
+        return haveWhole ? 0 : havePreGui ? 1 : -1;
+    }
+
+    // ---- render-texture reads the engine waits for (the global map's cpuCopy, OT3-254) ----------
+    // globalmap.cpp attaches an osg::Image to each explored cell's overlay camera and, two update
+    // traversals after the camera first drew (CameraUpdateGlobalCallback -> copyResult), copies
+    // it into mOverlayImage, the map overlay a save writes. On WebGPU the pixels come from an async
+    // readback of the overlay texture, which may take longer than two frames, so the bridge holds
+    // the camera's update callback until the read lands (or fails, or kRttHoldMaxFrames pass).
+    constexpr std::uint64_t kRttHoldMaxFrames = 120;
+
+    enum class RttReadState
+    {
+        Requested,
+        Landed,
+        Failed,
+    };
+
+    inline bool holdForRtt(RttReadState s, std::uint64_t requestFrame, std::uint64_t now)
+    {
+        if (s != RttReadState::Requested)
+            return false;
+        return now >= requestFrame && now - requestFrame <= kRttHoldMaxFrames;
+    }
+
+    // Copy a readback (w x h, `channels` bytes a pixel, GL rows, tight) into an image of iw x ih
+    // with `rowBytes` per row (GL rows): the overlapping rows and columns (a clamped copy is
+    // smaller than the camera's viewport); the rest of the image is left as it was.
+    inline void copyIntoImage(const std::uint8_t* src, int w, int h, int channels, std::uint8_t* dst, int iw, int ih,
+        std::size_t rowBytes)
+    {
+        const int rows = h < ih ? h : ih;
+        const int cols = w < iw ? w : iw;
+        for (int row = 0; row < rows; ++row)
+        {
+            const std::uint8_t* s = src + std::size_t(row) * std::size_t(w) * std::size_t(channels);
+            std::uint8_t* d = dst + std::size_t(row) * rowBytes;
+            for (std::size_t i = 0; i < std::size_t(cols) * std::size_t(channels); ++i)
+                d[i] = s[i];
         }
     }
 

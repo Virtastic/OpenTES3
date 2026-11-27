@@ -466,6 +466,22 @@ namespace OmwWgpu
         TexFormat passDepth = TexFormat::Undefined;
         PassConvention passConv;
         PassTarget lastTarget; // to reopen a pass after a compute dispatch
+        // WG12 (OT3-254): render textures of the open pass a reader waits for (readAfterPass).
+        std::vector<const TextureSource*> pendingReads;
+        const void* pendingReadsPass = nullptr;
+        void flushReads()
+        {
+            for (const TextureSource* src : pendingReads)
+            {
+                if (!src || !omw::wg::readback::textureReadWanted(src->id))
+                    continue;
+                if (const Tex* tex = textureFor(src))
+                    omw::wg::readback::encodeTexture(encoder, src->id, tex->texture, static_cast<int>(tex->width),
+                        static_cast<int>(tex->height), toWgpu(tex->format));
+            }
+            pendingReads.clear();
+            pendingReadsPass = nullptr;
+        }
         bool passClip = false;
         float passViewport[4] = { 0, 0, 0, 0 }; // x, y, w, h as set (WG7: restored after a depth range)
 
@@ -1887,6 +1903,7 @@ namespace OmwWgpu
         if (!I.frameOpen)
             return;
         endPass();
+        I.flushReads(); // WG12: the last pass's render-texture reads
         // One upload each for the rings, queued before the submit that reads them.
         if (I.uniformRing.used())
             I.writeBuffer(I.uniformBuffer, 0, I.uniformMirror.data(), alignUp64(I.uniformRing.used(), 4));
@@ -1962,6 +1979,10 @@ namespace OmwWgpu
         if (!I.frameOpen)
             return;
         endPass();
+        // WG12: the previous camera's render-texture reads, once its pass is over (a reopen of the
+        // same target after a dispatch is the same camera: its reads wait for its real end).
+        if (!I.pendingReads.empty() && I.pendingReadsPass != t.id)
+            I.flushReads();
 
         WGPURenderPassColorAttachment colors[4] = {};
         I.passColorCount = 0;
@@ -2336,6 +2357,43 @@ namespace OmwWgpu
                 beginPass(again);
         }
         return bound;
+    }
+
+    // ---- WG12 readback points (OT3-254) -------------------------------------------------------------
+    bool Scene::preGuiPoint()
+    {
+        Impl& I = *mImpl;
+        if (!I.frameOpen || !I.surfaceTexture)
+            return false;
+        if (!omw::wg::readback::preGuiWanted()) // also marks this frame as one that drew GUI
+            return false;
+        const bool resume = I.pass != nullptr;
+        const bool resumePost = resume && I.postScenePass;
+        endPass();
+        omw::wg::readback::encodePreGui(I.encoder, I.surfaceTexture, static_cast<int>(I.surfaceWidth),
+            static_cast<int>(I.surfaceHeight));
+        if (resume)
+        {
+            PassTarget again = I.lastTarget;
+            again.clearColor = again.clearDepth = false;
+            if (resumePost)
+                beginPostScenePass(again, I.postCfg);
+            else
+                beginPass(again);
+        }
+        return true;
+    }
+
+    void Scene::readAfterPass(const TextureSource* target)
+    {
+        Impl& I = *mImpl;
+        if (!I.frameOpen || !target)
+            return;
+        if (I.pendingReadsPass != I.lastTarget.id)
+            I.pendingReads.clear(); // stale: a pass that ended without a flush (none expected)
+        I.pendingReadsPass = I.lastTarget.id;
+        if (std::find(I.pendingReads.begin(), I.pendingReads.end(), target) == I.pendingReads.end())
+            I.pendingReads.push_back(target);
     }
 
     // ---- WG10 post-processing (OT3-252) -----------------------------------------------------------
