@@ -90,7 +90,11 @@ test('OT3-278: a live trade toast answers to Y/N in the world, never inside an e
 
 test('OT3-278: server prompts never open the Social panel by themselves', opts, () => {
   const poll = html.slice(html.indexOf('OT3-278: A SERVER PROMPT'), html.indexOf('var tro = pj(m.trade);') + 600);
-  assert.doesNotMatch(poll.replace(/tro\.phase === 'open' && !socialOpen\)\{ sTab = 'friends'; openSocial\(\);/, ''), /openSocial\(\)/);
+  // The one allowed opener: a trade the player accepted (phase 'open') brings its card up. Since
+  // OT3-952 that decision is omwTradeCardStep's (act 'open' only for phase 'open' with the panel
+  // shut; tradebusy.test.ts runs it), dispatched here.
+  assert.doesNotMatch(poll.replace(/else if \(tstep\.act === 'open'\)\{ sTab = 'friends'; openSocial\(\); \}/, ''), /openSocial\(\)/);
+  assert.match(html, /if \(tro\.phase === 'open'\) return socialOpen \? \{ act: null, byTrade: byTrade \} : \{ act: 'open', byTrade: true \};/);
   assert.match(poll, /omwPromptShow\(\{ kind: 'trade'/);
 });
 
