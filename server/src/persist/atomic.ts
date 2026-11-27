@@ -24,14 +24,32 @@ import { tx } from './sqlite';
 import { log } from '../log';
 import { metrics } from '../metrics';
 
+/** OT3-953: a commitTogether at least this long is logged (persist.slow_commit). */
+export const SLOW_COMMIT_MS = 500;
+
 export class Atomic {
   /** Test seam: throws at a named step to simulate a crash there. */
   crashAt?: (step: 'afterIntent' | 'afterPlayers') => void;
 
+  /** Test seam: the clock commitTogether is timed by (OT3-953). */
+  clock: () => number = () => performance.now();
+
   constructor(private readonly players: PlayerStore, private readonly cells: CellStore) {}
 
-  /** Persists the named character and cell docs together, now. Synchronous. */
+  /** Persists the named character and cell docs together, now. Synchronous -- ON THE EVENT LOOP,
+   *  with an fsync (step 1): OT3-953 timed it, because one that takes long stalls every socket
+   *  of the world (s463: a 14 s stall at a drop, then every client and the peer reconnected). */
   commitTogether(o: { players?: readonly string[]; cells?: readonly string[]; why: string }): void {
+    const t0 = this.clock();
+    try { this.commitTogetherNow(o); } finally {
+      const ms = Math.round(this.clock() - t0);
+      if (ms >= SLOW_COMMIT_MS) {
+        log('warn', 'persist.slow_commit', { why: o.why, ms, players: (o.players ?? []).length, cells: o.cells ?? [] });
+      }
+    }
+  }
+
+  private commitTogetherNow(o: { players?: readonly string[]; cells?: readonly string[]; why: string }): void {
     const staged = this.players.stageKeys(o.players ?? []);
     let id: number | undefined;
     try {

@@ -10,6 +10,12 @@
 // Flow: TradeRequest{name} -> TradeAsk to them; TradeAccept{name} opens it; TradeOffer{payload:
 // JSON [{id,n}]} sets your side and resets BOTH confirms; TradeConfirm twice each (1 = lock,
 // 2 = accept, only once both locked); TradeCancel / leaving / a cell change ends it.
+// OT3-953: every end is logged (trade.cancelled {id, by, why}), and a connection that DROPS (the
+// session may resume: connection.ts parks a resume ticket) does not end the trade: that side is
+// away for AWAY_GRACE_MS (suspend), the table is held as it is, and the same character joining
+// again takes its side back (rejoin) -- else the trade ends 'left'. s463 lost a locked trade when
+// a 14 s stall of the world's event loop (the drop's synchronous FULL commit, persist/atomic.ts)
+// made both traders' clients and the peer presume the link lost and reconnect.
 // Economy fix 2: the doc no longer trails a put/sale/drop -- each takes its item off the doc at
 // its request, in wire order -- and an offered stack cannot leave the pack while the trade is
 // open (lockedFor). What can still slip by is a stack CONSUMED (drunk, read) in the lag: the
@@ -69,6 +75,10 @@ export interface TradeDeps {
   /** OT3-650 (mail escrow): the doc writes `fn` makes and `rows` (the letter) in ONE players.db
    *  transaction (PlayerStore.batchWith); throws when nothing landed. Absent = fn() then rows(). */
   commitWith?(fn: () => void, rows: () => void): void;
+  /** OT3-953: how long a side whose connection dropped keeps its trade. Absent = AWAY_GRACE_MS. */
+  awayGraceMs?: number;
+  /** OT3-953: a timer (test seam); returns its canceller. Absent = setTimeout, unref'd. */
+  later?(ms: number, fn: () => void): () => void;
 }
 
 /** OT3-650: what a letter carries out of a pack: the items, their per-stack states and stolen marks. */
@@ -84,7 +94,8 @@ export interface LedgerEntry {
   key?: string;
 }
 
-interface Side { p: Player; offer: Item[]; stage: 0 | 1 | 2 }
+/** `away` (OT3-953): this side's connection dropped at `at`; `cancel` disarms its expiry. */
+interface Side { p: Player; offer: Item[]; stage: 0 | 1 | 2; away?: { at: number; cancel: () => void } }
 interface Trade { id: number; a: Side; b: Side }
 
 const MAX_LINES = 12;          // distinct stacks per offer
@@ -93,12 +104,15 @@ export const ASK_COOLDOWN_MS = 10_000; // OT3-278: one ask per sender per target
 export const ASK_PER_TARGET = 3; // OT3-278: live asks a target can hold
 export const HOLD_MS = 20_000; // longest a declaration waits on an unacked apply
 const ACK_GRACE_MS = 2_500;    // the apply's adds land a frame late; one more declaration's worth
+export const AWAY_GRACE_MS = 30_000; // OT3-953: a dropped side's seat at the table
 
 export class Trades {
   private seq = 0;
   private readonly byPlayer = new Map<number, Trade>();
   private readonly asks = new Map<number, { from: number; at: number }[]>(); // to -> asks
   private readonly refusalSaid = new Map<number, { key: string; at: number }>(); // OT3-952 log throttle
+  private readonly awayByChar = new Map<string, Trade>(); // OT3-953: charId -> the trade it left
+  private readonly endedAway = new Map<string, { why: string; at: number }>(); // OT3-953: told at the rejoin
 
   constructor(private readonly d: TradeDeps) {}
 
@@ -119,6 +133,65 @@ export class Trades {
 
   /** Leaving, dying into a respawn, changing cell: a trade needs both standing there. */
   end(p: Player, why: string): void { this.cancel(p, why); this.asks.delete(p.id); this.refusalSaid.delete(p.id); }
+
+  /** OT3-953: p's CONNECTION dropped and the session may resume (connection.ts parked a resume
+   *  ticket). The trade is held as it stands for the grace; the other side cannot change or
+   *  accept it meanwhile (a TradeApply to a closed socket would be lost). The same character
+   *  joining again takes its side back (rejoin); otherwise it ends 'left' when the grace runs out. */
+  suspend(p: Player, why: string): void {
+    this.asks.delete(p.id); this.refusalSaid.delete(p.id);
+    const t = this.byPlayer.get(p.id);
+    if (!t) return;
+    const me = mine(t, p);
+    this.byPlayer.delete(p.id);
+    const grace = this.d.awayGraceMs ?? AWAY_GRACE_MS;
+    me.away = { at: this.d.now(), cancel: this.later(grace, () => this.awayExpired(t, me)) };
+    this.awayByChar.set(p.charId, t);
+    log('info', 'trade.suspended', { id: t.id, player: p.name, why, graceMs: grace, with: theirs(t, p).p.name });
+  }
+
+  /** OT3-953: p (a new session) joined the world. A trade its character left by a dropped
+   *  connection -- or one an older session of it still holds (a reconnect that superseded it
+   *  before the old socket closed) -- is p's again, and both cards are told the table. */
+  rejoin(p: Player): void {
+    if (p.system) return;
+    let t = this.awayByChar.get(p.charId);
+    let side = t && [t.a, t.b].find((s) => s.away && s.p.charId === p.charId);
+    if (!t || !side) {
+      for (const x of new Set(this.byPlayer.values())) {
+        const s = [x.a, x.b].find((y) => y.p.charId === p.charId && y.p.id !== p.id);
+        if (s) { t = x; side = s; break; }
+      }
+      if (!t || !side) {
+        const ended = this.endedAway.get(p.charId);
+        this.endedAway.delete(p.charId);
+        // The trade ended while p was away: its card still shows it open (nothing reached it).
+        if (ended && this.d.now() - ended.at <= 2 * (this.d.awayGraceMs ?? AWAY_GRACE_MS)) this.d.send(p, 'TradeEnd', { ok: false, why: ended.why });
+        return;
+      }
+      this.byPlayer.delete(side.p.id);
+    }
+    this.awayByChar.delete(p.charId);
+    const awayMs = side.away ? this.d.now() - side.away.at : 0;
+    side.away?.cancel();
+    delete side.away;
+    side.p = p;
+    this.byPlayer.set(p.id, t);
+    log('info', 'trade.resumed', { id: t.id, player: p.name, awayMs, waitingOn: [t.a, t.b].filter((s) => s.away).map((s) => s.p.name) });
+    this.push(t);
+  }
+
+  private awayExpired(t: Trade, side: Side): void {
+    if (!side.away) return; // came back
+    this.finish(t, side.p, 'left');
+  }
+
+  private later(ms: number, fn: () => void): () => void {
+    if (this.d.later) return this.d.later(ms, fn);
+    const h = setTimeout(fn, ms);
+    h.unref?.();
+    return () => clearTimeout(h);
+  }
 
   private request(p: Player, name: string): void {
     const t = this.d.findByName(name);
@@ -161,6 +234,7 @@ export class Trades {
   private offer(p: Player, payload: string): void {
     const t = this.byPlayer.get(p.id);
     if (!t) return this.fail(p, 'no_trade');
+    if (this.held(t, p, 'TradeOffer')) return;
     const items = parseOffer(payload);
     if (!items) return this.refuseOffer(p, t, 'bad_offer');
     if (items.length > 0 && this.d.contained?.(p)) {
@@ -182,12 +256,23 @@ export class Trades {
   private confirm(p: Player): void {
     const t = this.byPlayer.get(p.id);
     if (!t) return this.fail(p, 'no_trade');
+    if (this.held(t, p, 'TradeConfirm')) return;
     const me = mine(t, p), them = theirs(t, p);
     if (me.stage === 0) me.stage = 1;
     else if (me.stage === 1 && them.stage >= 1) me.stage = 2;
     else return; // a second accept before they locked, or a resend
     if (t.a.stage === 2 && t.b.stage === 2) this.execute(t);
     else this.push(t);
+  }
+
+  /** OT3-953: the other side is away (its connection dropped): the table stays as it is until it
+   *  is back. The asker's card is told the unchanged state again. */
+  private held(t: Trade, p: Player, what: string): boolean {
+    const away = theirs(t, p);
+    if (!away.away) return false;
+    log('info', 'trade.held', { id: t.id, player: p.name, what, away: away.p.name });
+    this.push(t);
+    return true;
   }
 
   /** Both sides accepted the locked deal: check, swap both docs in one step, ledger, apply. */
@@ -202,11 +287,13 @@ export class Trades {
     const caught = [t.a, t.b].find((s) => s.offer.length > 0 && this.d.contained?.(s.p));
     if (caught) {
       log('warn', 'contain.trade_refused', { player: caught.p.name, account: caught.p.accountKey });
+      log('info', 'trade.cancelled', { id: t.id, by: caught.p.name, why: 'contained', a: t.a.p.name, b: t.b.p.name });
       for (const s of [t.a, t.b]) this.d.send(s.p, 'TradeEnd', { ok: false, why: 'contained' });
       return;
     }
     const short = shortOf(t.a.offer, invA) ?? shortOf(t.b.offer, invB);
     if (short) {
+      log('warn', 'trade.cancelled', { id: t.id, by: shortOf(t.a.offer, invA) ? t.a.p.name : t.b.p.name, why: `not_held:${short}`, a: t.a.p.name, b: t.b.p.name });
       for (const s of [t.a, t.b]) this.d.send(s.p, 'TradeEnd', { ok: false, why: `not_held:${short}` });
       return;
     }
@@ -438,14 +525,42 @@ export class Trades {
   private cancel(p: Player, why: string): void {
     const t = this.byPlayer.get(p.id);
     if (!t) return;
-    this.close(t);
-    for (const s of [t.a, t.b]) if (s.p.id !== p.id || why === 'cancelled') this.d.send(s.p, 'TradeEnd', { ok: false, why });
+    this.finish(t, p, why);
   }
 
-  private close(t: Trade): void { this.byPlayer.delete(t.a.p.id); this.byPlayer.delete(t.b.p.id); }
+  /** OT3-953: THE END OF AN OPEN TRADE, said: trade.cancelled names who ended it and why (the
+   *  Cancel button 'cancelled', connection.ts 'left'/'moved', server.ts 'downed', an away side's
+   *  grace running out 'left'). s463's trade vanished with no line. Each side still connected is
+   *  told (the one who left or moved is not: it has no card to drop); one away is told at its
+   *  rejoin. */
+  private finish(t: Trade, by: Player, why: string): void {
+    const away = new Set([t.a, t.b].filter((s) => s.away));
+    this.close(t);
+    log('info', 'trade.cancelled', { id: t.id, by: by.name, why, a: t.a.p.name, b: t.b.p.name, stages: [t.a.stage, t.b.stage],
+      ...(away.size ? { away: [...away].map((s) => s.p.name) } : {}) });
+    for (const s of [t.a, t.b]) {
+      if (away.has(s)) { this.noteEndedAway(s.p.charId, why); continue; }
+      if (s.p.id !== by.id || why === 'cancelled') this.d.send(s.p, 'TradeEnd', { ok: false, why });
+    }
+  }
 
+  private noteEndedAway(charId: string, why: string): void {
+    if (this.endedAway.size > 1024) this.endedAway.clear();
+    this.endedAway.set(charId, { why, at: this.d.now() });
+  }
+
+  private close(t: Trade): void {
+    for (const s of [t.a, t.b]) {
+      if (this.byPlayer.get(s.p.id) === t) this.byPlayer.delete(s.p.id);
+      if (s.away) { s.away.cancel(); delete s.away; }
+      if (this.awayByChar.get(s.p.charId) === t) this.awayByChar.delete(s.p.charId);
+    }
+  }
+
+  /** Each side still connected is told the table (an away side has no socket to tell). */
   private push(t: Trade): void {
     for (const [me, them] of [[t.a, t.b], [t.b, t.a]] as const) {
+      if (me.away) continue;
       this.d.send(me.p, 'TradeState', {
         id: t.id, with: them.p.name,
         mine: me.offer, theirs: them.offer, myStage: me.stage, theirStage: them.stage,
@@ -493,7 +608,7 @@ export class Trades {
   }
 
   /** Test seam. */
-  activeTrades(): number { return new Set(this.byPlayer.values()).size; }
+  activeTrades(): number { return new Set([...this.byPlayer.values(), ...this.awayByChar.values()]).size; }
 }
 
 const mine = (t: Trade, p: Player): Side => (t.a.p.id === p.id ? t.a : t.b);

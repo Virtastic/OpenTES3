@@ -886,7 +886,8 @@ export class Connection implements Peer {
       // OT3-322 (M4): ...but not for a DELIBERATE exit (PlayerLeaving). Parked, the token the page
       // holds stayed a live credential for resumeWindowSec after the player had left, readable
       // by whatever ran in that tab next (a single-player mod: mp.getResumeToken).
-      if (this.player.inWorld && !this.leftDeliberately && !this.ctx.bans.isAccountBanned(this.player.accountKey)) {
+      const resumable = this.player.inWorld && !this.leftDeliberately && !this.ctx.bans.isAccountBanned(this.player.accountKey);
+      if (resumable) {
         this.ctx.resume.park(this.sessionToken, {
           accountKey: this.player.accountKey,
           accountName: this.player.name,
@@ -899,7 +900,10 @@ export class Connection implements Peer {
       // account still resolves; a reconnect inside the window then cancels it and friends
       // never see a flicker.
       this.ctx.social.onLeave(this.player);
-      this.ctx.trades?.end(this.player, 'left');
+      // OT3-953: a dropped connection that may resume keeps its trade for a grace (trade.ts
+      // suspend); a deliberate exit (PlayerLeaving) or a session that cannot resume ends it.
+      if (resumable && this.player.system !== true) this.ctx.trades?.suspend(this.player, 'connection_lost');
+      else this.ctx.trades?.end(this.player, 'left');
       this.ctx.pvpConsent?.end(this.player);
       this.ctx.busy?.forget(this.player);
       this.ctx.stuck?.forget(this.player);
@@ -3109,6 +3113,7 @@ export class Connection implements Peer {
       }
     }
     this.ctx.social.onJoin(this.player); // Phase C FriendList + presence to friends
+    if (!this.isSystem) this.ctx.trades?.rejoin(this.player); // OT3-953: a trade a dropped connection left
     // M8 resume completeness: a rejoin-in-place gets everything a fresh join gets
     // (PlayerList, M2 appearance/equipment/stats, JournalSync, WorldTime, weather,
     // RecordsSync) PLUS the cell it left off in — peers are told where the player is,

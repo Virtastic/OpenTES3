@@ -42,6 +42,13 @@
 // for a minute: the Social panel B's first trade opened (the card) was never closed, so B sat in
 // Interface claiming UiBusy. The page now closes the panel a trade opened when it ends, and
 // trade() names the target's uiMode and the server's trade.refused branch on a busy refusal.
+// RERUN AT 64a381c7 (OT3-953): round 4 ('other') lost its locked trade: B's dagger drop was the
+// run's first commit through persist/atomic.ts (synchronous FULL, an fsync, on the event loop),
+// the world's loop stood still ~14 s, both clients and the peer hit their 12 s liveness and
+// reconnected, and the close ended the trade 'left' in silence (B's accept: no_trade). Now a
+// dropped connection holds its side of the trade for the resume (trade.suspended / trade.resumed),
+// every end is logged (trade.cancelled), and a stall names itself (server.loop_stalled,
+// persist.slow_commit).
 // RETAIL DATA + managed peer + TEST_HOOKS.
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL, SEYDA, acctName } from './_phase.mjs';

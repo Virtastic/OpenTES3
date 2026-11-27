@@ -6,6 +6,7 @@
 import { coded, msg, type Msg } from './l10n';
 import { RestartCountdown } from './core/restart';
 import { Arrivals } from './core/arrivals';
+import { LoopWatch, LOOP_TICK_MS } from './core/loopwatch';
 import { VERSION } from './version';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -57,7 +58,7 @@ import { PeerQuarantine } from './core/peerquarantine';
 import { PeerGuard } from './core/peerguard';
 import { SocialStore, fellowshipScope } from './core/socialstore';
 import { FactionChannels, factionScope } from './core/factionchat';
-import { Trades, TradeLedger } from './core/trade';
+import { Trades, TradeLedger, AWAY_GRACE_MS } from './core/trade';
 import { PvpPairsTable, PVP_POLICY_EVENT, pvpRule } from './core/pvp-pairs';
 import { StoryLicenceRows } from './core/storylicence';
 import { PvpConsent } from './core/pvp-consent';
@@ -1203,6 +1204,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   }
   const cureTick = setInterval(() => cureCheck.sweep(), 500);
   (cureTick as { unref?: () => void }).unref?.();
+  // OT3-953: a blocked event loop names itself (server.loop_stalled).
+  const loopWatch = new LoopWatch(() => performance.now());
+  const loopTick = setInterval(() => loopWatch.tick(), LOOP_TICK_MS);
+  (loopTick as { unref?: () => void }).unref?.();
   castCheck.mode = config.limits.castCheck; // casting plausibility, observe only
   castCheck.isPower = (id) => contentTable.spellType(id) === 5;
   progressCheck.mode = config.limits.progressCheck; // OT3-384, observe only
@@ -1901,6 +1906,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     inCombat: (id) => busy.inCombat(id),
     busy: (id) => busy.isBusy(id),
     busyWhy: (id) => busy.why(id), // OT3-952: the trade.refused line names it
+    // OT3-953: a dropped side keeps its seat no longer than its session could resume.
+    awayGraceMs: Math.min(AWAY_GRACE_MS, Math.max(0, config.login.resumeWindowSec) * 1000),
   });
   world.tradeLock = (p, id) => trades.lockedFor(p, id);
 
@@ -4462,6 +4469,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       for (const u of econUnhooks) u();
       econStats.close();
       clearInterval(cureTick);
+      clearInterval(loopTick);
       unhookGauge();
       for (const u of unhooks) u();
       unhookBackupAge();

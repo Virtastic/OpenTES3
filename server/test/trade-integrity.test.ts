@@ -147,7 +147,7 @@ test(`${TRADES} randomized trades over the wire: no duplication, no loss, bound 
   const note = (line: string) => { trace.push(line); if (trace.length > 12) trace.shift(); };
   const fail = (msg: string) => `${msg} (TRADE_SEED=${SEED})\n  last trades:\n    ${trace.join('\n    ')}`;
 
-  const stats = { done: 0, cancelled: 0, refusedBound: 0, refusedShort: 0, dropped: 0, midEscrow: 0, relocked: 0 };
+  const stats = { done: 0, cancelled: 0, refusedBound: 0, refusedShort: 0, dropped: 0, midEscrow: 0, relocked: 0, resumed: 0 };
 
   const reconnect = async (b: Bot): Promise<void> => {
     b.c.close();
@@ -218,17 +218,28 @@ test(`${TRADES} randomized trades over the wire: no duplication, no loss, bound 
     const other = (x: Bot) => (x === a ? b : a);
     note(`${a.name}->${b.name} steps ${steps.map((x) => x.who.name.slice(-1) + x.kind[0]).join(' ')} cut ${cutAt} cancel ${cancelAt}`);
 
-    const cut = async (who: Bot): Promise<void> => {
-      // The other side hears TradeEnd(left), or (the last accept raced the close) the swap.
+    // Returns true when the trade was held for the dropped side and is open again (carry on).
+    const cut = async (who: Bot): Promise<boolean> => {
+      // After the last accept the other side hears the swap (TradeApply). Before it, OT3-953: a
+      // dropped connection holds the dropped side's seat (trade.ts suspend), and its rejoin
+      // gives it back: both sides are told the table again (TradeState) and the trade goes on.
       const o = other(who);
       const drop = reconnect(who);
-      const res = await settle(o, await nextTrade(o.c, ['TradeApply', 'TradeEnd']));
+      const first = await nextTrade(o.c, ['TradeApply', 'TradeEnd', 'TradeState']);
       await drop;
+      if (first.name === 'TradeState') {
+        assert.equal((await nextTrade(who.c, ['TradeState', 'TradeEnd'])).name, 'TradeState', fail(`${who.name}: rejoined and was not given its trade back`));
+        note(`  ${who.name} dropped and rejoined; the trade was held and goes on`);
+        stats.resumed++;
+        return true;
+      }
+      const res = await settle(o, first);
       note(`  ${who.name} dropped and rejoined; ${o.name} saw ${res}`);
       if (res === 'done') stats.done++;
+      return false;
     };
     for (let k = 0; k < steps.length; k++) {
-      if (k === cutAt) return cut(r.chance(0.5) ? a : b);
+      if (k === cutAt && !(await cut(r.chance(0.5) ? a : b))) return;
       if (k === cancelAt) {
         steps[k]!.who.c.sendEvent('TradeCancel', {});
         for (const x of [a, b]) assert.equal((await nextTrade(x.c, ['TradeEnd'])).value.ok, false);
@@ -257,7 +268,7 @@ test(`${TRADES} randomized trades over the wire: no duplication, no loss, bound 
       } else {
         s.who.c.sendEvent('TradeConfirm', {});
         const last = k === steps.length - 1;
-        if (last && cutAt === steps.length) { stats.midEscrow++; return cut(s.who); } // mid-escrow: gone right after the last accept
+        if (last && cutAt === steps.length) { stats.midEscrow++; await cut(s.who); return; } // mid-escrow: gone right after the last accept
         const e = await nextTrade(s.who.c);
         if (last) {
           const ra = await settle(s.who, e);
@@ -364,7 +375,7 @@ test(`${TRADES} randomized trades over the wire: no duplication, no loss, bound 
   t.diagnostic(`seed ${SEED}: ${attempts} trades in ${Date.now() - t0} ms ${JSON.stringify(stats)}`);
   assert.ok(stats.done > TRADES * 0.6, fail(`most trades complete (${stats.done})`));
   if (TRADES >= 1000) {
-    assert.ok(stats.dropped >= 20 && stats.midEscrow >= 1 && stats.cancelled >= 20 && stats.refusedBound >= 10 && stats.relocked >= 30,
+    assert.ok(stats.dropped >= 20 && stats.midEscrow >= 1 && stats.cancelled >= 20 && stats.refusedBound >= 10 && stats.relocked >= 30 && stats.resumed >= 10,
       fail(`every path exercised ${JSON.stringify(stats)}`));
   }
 });
