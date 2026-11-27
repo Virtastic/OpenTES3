@@ -7153,6 +7153,17 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // game. Resolves true/false like confirm(), so call sites read the same.
   // `ask` (a placeholder) adds a text field; the promise then resolves with what was typed,
   // or null. Without it the dialog resolves true/false exactly as before.
+  /*ASKKEY*/
+  // OT3-929: what a key does while the confirmation is up: Esc cancels, Enter confirms, an IME
+  // composition (a candidate being committed or cancelled) is not an answer, and nothing else
+  // answers. The page's key handler gives the dialog every key and lets none past it.
+  function omwAskKey(e){
+    if (!e || e.isComposing || e.keyCode === 229) return null;
+    if (e.key === 'Escape') return 'no';
+    if (e.key === 'Enter') return 'yes';
+    return null;
+  }
+  /*END ASKKEY*/
   function askConfirm(title, body, glyph, okLabel, ask){
     return new Promise(function(resolve){
       var bd = document.getElementById('omw-ask');
@@ -7167,7 +7178,6 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
         field.type = 'text'; field.maxLength = 200; field.placeholder = ask; field.setAttribute('aria-label', ask);
         field.className = 'mw-input';
         field.style.cssText = 'display:block;width:100%;margin-top:12px;';
-        field.onkeydown = function(e){ e.stopPropagation(); if (e.key === 'Enter') done(true); if (e.key === 'Escape') done(false); };
         bodyEl.appendChild(field);
       }
       var yes = document.getElementById('omw-ask-yes'), no = document.getElementById('omw-ask-no');
@@ -7175,21 +7185,26 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       // The overlay owns the mouse while it is up, exactly as the tour does — otherwise the
       // click that dismisses it is also a click into the world behind it.
       uiHold(true);
+      var settled = false;
       function done(v){
+        if (settled) return; // once: a second answer would release a hold that is not ours (uiHold)
+        settled = true;
         bd.classList.remove('show'); releaseDialogFocus();
         uiHold(false);
-        yes.onclick = null; no.onclick = null; document.removeEventListener('keydown', key, true);
+        yes.onclick = null; no.onclick = null; if (window.__omwAsk === key) window.__omwAsk = null;
         if (field){ var typed = field.value; field.remove(); resolve(v ? typed : null); }
         else resolve(v);
       }
+      // OT3-929: the page's key handler (window, capture) hands every key to this while the
+      // dialog is up. It listened on document, which that handler reaches first: with Social
+      // open, Esc closed Social under the dialog and Enter opened chat instead of answering.
       function key(e){
-        if (omwComposing(e)) return; // an IME candidate being committed or cancelled, not an answer
-        if (e.key === 'Escape'){ e.preventDefault(); e.stopPropagation(); done(false); }
-        else if (e.key === 'Enter'){ e.preventDefault(); e.stopPropagation(); done(true); }
+        var a = omwAskKey(e);
+        if (a){ e.preventDefault(); done(a === 'yes'); }
       }
       yes.onclick = function(){ done(true); };
       no.onclick = function(){ done(false); };
-      document.addEventListener('keydown', key, true);
+      window.__omwAsk = key;
       bd.classList.add('show'); focusDialog(bd);
       if (field) field.focus(); else no.focus();
     });
@@ -8505,6 +8520,14 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     return t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
   }
   window.addEventListener('keydown', function(e){
+    // OT3-929: a confirmation (askConfirm) is modal and on top of everything, Social included:
+    // it takes Esc and Enter, Tab stays inside it, and no key reaches Social, chat or the engine.
+    if (window.__omwAsk){
+      if (e.key === 'Tab'){ var askDlg = visibleDialog(); if (askDlg) trapTab(e, askDlg); }
+      else window.__omwAsk(e);
+      e.stopImmediatePropagation();
+      return;
+    }
     if (omwComposing(e)){
       // Mid-composition in one of our fields: keep SDL off it, run none of our key semantics.
       if ((chatOpen || socialOpen) && typing(e)) e.stopImmediatePropagation();
@@ -8573,7 +8596,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // watches keypress/keyup, and a stray preventDefault there breaks text entry too.
   ['keypress','keyup'].forEach(function(t){
     window.addEventListener(t, function(e){
-      if ((chatOpen || socialOpen) && typing(e)) e.stopPropagation();
+      if ((chatOpen || socialOpen || window.__omwAsk) && typing(e)) e.stopPropagation();
     }, true);
   });
 })();
