@@ -148,13 +148,17 @@ export default async function run(ctx) {
       assert.equal(held, 0, `${g.name}'s chest holds ${held} ${CUIRASS} after the refused put`);
       await closeAll(g); // a container window left up would make G busy for the next ask (core/busy.ts)
     } else if (action === 'other') {
+      // The drop: test hook (global.lua mpDropItem) moves the WHOLE stack, not one: the ledger
+      // drops to 0 (the rerun of 2026-11-27 read 0 daggers against a ledger of 2). Nothing left
+      // to drop on a later 'other' round: that round's between-step is a no-op.
+      if (ledger.get(g)[DAGGER] <= 0) { ctx.log(`  ${g.name} has no ${DAGGER} left to drop; nothing between lock and accept`); return; }
       const before = Object.keys(await netObjs(g));
       await g.cmd(`drop:${DAGGER}`);
       await g.waitFor(`Object.entries(JSON.parse(window.omw.state.netObjects||"{}")).some(function(e){return ${JSON.stringify(before)}.indexOf(e[0])<0 && String(e[1]).toLowerCase()===${JSON.stringify(DAGGER)};})`,
         STEP, `${g.name}: a ${DAGGER} (not on the table) was not dropped while the trade was open: the lock took more than the offer`);
       const netId = Object.entries(await netObjs(g)).find(([k, v]) => !before.includes(k) && String(v).toLowerCase() === DAGGER)[0];
       await r.waitFor(`!!JSON.parse(window.omw.state.netObjects||"{}")[${JSON.stringify(netId)}]`, STEP, `${r.name}: ${g.name}'s dropped ${DAGGER} is placed`);
-      ledger.get(g)[DAGGER] -= 1;
+      ledger.get(g)[DAGGER] = 0;
     }
   }
 
