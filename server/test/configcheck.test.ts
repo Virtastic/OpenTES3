@@ -384,3 +384,14 @@ test('a peerClientScripts override that drops the OT3-900/901 scripts is a WARN'
   assert.deepEqual(sev(run({ sharing: { peerClientScripts: '["Strong*", "DagothDoorDetector", "EndGame", "AshVampire", "mine"]' } }).findings, 'sharing.peer_client_scripts'), []);
   assert.deepEqual(sev(run({ sharing: { peerClientScripts: '["strong*"]', scriptClasses: 'true' } }).findings, 'sharing.peer_client_scripts'), [], 'ignored with scriptClasses on');
 });
+
+// OT3-96: the per-domain callback list is read as auth/oidc.ts reads it (spaces or commas).
+test('redirectUri lists are judged per callback, comma- or space-separated, and the path must be the gateway\'s', () => {
+  const two = run({ 'auth.google': { redirectUri: '"https://play.example.org/auth/google/callback,https://example.org/auth/google/callback"' } });
+  assert.deepEqual(sev(two.findings, 'auth.redirect'), ['OK', 'OK']);
+  const plain = run({ 'auth.google': { redirectUri: '"https://play.example.org/auth/google/callback, http://example.org/auth/google/callback"' } }, 'production');
+  assert.deepEqual(sev(plain.findings, 'auth.redirect'), ['OK', 'ERROR'], 'the second, plaintext one is caught after a comma');
+  const path = run({ 'auth.google': { redirectUri: '"https://play.example.org/auth/discord/callback"' } });
+  assert.deepEqual(sev(path.findings, 'auth.redirect'), ['ERROR'], 'another provider\'s path');
+  assert.deepEqual(sev(run({ 'auth.google': { redirectUri: '"https://play.example.org/callback"' } }).findings, 'auth.redirect'), ['ERROR']);
+});

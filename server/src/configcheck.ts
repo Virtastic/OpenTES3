@@ -176,10 +176,16 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
     'no SSO provider is enabled: password sign-in reaches only loopback and the harness (auth/routes.ts:325), so no tester can sign in',
     'enable [auth.google] and/or [auth.discord] with clientId, redirectUri (secret via OPENTES3_OIDC_<P>_SECRET or OMW_OIDC_<P>_SECRET)');
   for (const p of providers) {
-    const uris = cfg.auth[p].redirectUri.split(/\s+/).filter(Boolean);
+    // OT3-96: one callback per domain, separated by spaces or commas, as auth/oidc.ts reads it.
+    const uris = cfg.auth[p].redirectUri.split(/[\s,]+/).filter(Boolean);
     for (const uri of uris.length ? uris : ['']) {
+      let path = '';
+      try { path = new URL(uri).pathname; } catch { /* judged below */ }
       if (uri === '') add('auth.redirect', `[auth.${p}] redirectUri`, 'ERROR', 'empty: the provider refuses the callback', `redirectUri = "<PUBLIC_ORIGIN>/auth/${p}/callback", registered byte for byte`);
       else if (!uri.startsWith('https://')) add('auth.redirect', `[auth.${p}] redirectUri`, o.profile === 'production' ? 'ERROR' : 'WARN', `${uri} is not https: the code leaves through a plaintext redirect`, 'use the https:// public origin');
+      else if (path !== `/auth/${p}/callback`) add('auth.redirect', `[auth.${p}] redirectUri`, 'ERROR',
+        `${uri}: the gateway answers the ${p} callback only at /auth/${p}/callback (auth/routes.ts), so the sign-in comes back to a page that does not exist`,
+        `redirectUri = "<PUBLIC_ORIGIN>/auth/${p}/callback"`);
       else add('auth.redirect', `[auth.${p}] redirectUri`, 'OK', uri);
     }
   }
