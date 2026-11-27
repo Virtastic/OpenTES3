@@ -785,3 +785,13 @@ fighters' story, never on a bystander's.
   baked into openmw.data.
 - **Tests and the scenario.** server/test/deathweakens.test.ts and the Lua runner cover it. s964
   drives it (written without a run).
+
+## OT3-948 A scripted quest transport moves only the character who asked (2026-11-27, delegated)
+
+**Decision.** The party follow (OT3-79/OT3-434) stays armed by the Travel window only. A dialogue
+result that moves the asker by script (Asciene Rane's "transport to Mournhold", MHTransportScript's
+`PositionCell`) is personal: it also writes the asker's own quest state (TR_DBAttack 60), and a
+member pulled along would land in Mournhold without that state. Each member asks her themselves.
+
+**Rejected.** Offering the follow for any scripted `PositionCell` out of a conversation at fare 0:
+it would move members past quest gates the script checks for the asker alone.
