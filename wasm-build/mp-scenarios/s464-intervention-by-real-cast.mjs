@@ -4,7 +4,8 @@
 // and Divine Intervention by real cast", journey #22). s452 casts Mark and Recall; s122 only snaps.
 // The two Interventions are the other teleport every new character carries: the engine moves the
 // caster to the nearest EXTERIOR DivineMarker (Imperial cult) or TempleMarker (Tribunal temple)
-// from the caster's last exterior position (MWWorld::World::getClosestMarker), across cells and
+// from the caster's last exterior position (MWWorld::World::getClosestMarker; nearest by its cell-grid
+// square, not in units: see nearest()), across cells and
 // regions in one step. The server sees a jump of 20 000+ units with no door behind it; it must
 // take it as the spell's (like a Recall), and the peer's avatar must follow, not drag it back.
 // The markers, read from the ESMs for this file (exterior refs only; the Tribunal pair in
@@ -53,7 +54,29 @@ const TEMPLE = [
 ];
 const gridOf = (p) => `${Math.floor(p.x / CELL)},${Math.floor(p.y / CELL)}`;
 const inGrid = (key, grid) => new RegExp(`(^|:)${grid}$`).test(String(key ?? '').toLowerCase()); // the stored cellKey, prefixed or not
-const nearest = (list, p) => list.reduce((best, m) => (dist(m, p) < dist(best, p) ? m : best));
+// The engine's pick (worldimp.cpp getClosestMarkerFromExteriorPosition), NOT the straight-line
+// nearest: the markers on the smallest square of cells around the caster's cell win, and a tie on
+// that square goes to the earliest on the SW -> SE -> NE -> NW -> SW walk of its edge. From Pelagiad
+// (0,-7) that is Balmora (-3,-2, 5 cells out), not Vivec (4,-13, 6 out) although Vivec is nearer
+// in units (the sweep of c2ab0bde, 2026-11-27).
+const cellIdx = (p) => ({ x: Math.floor(p.x / CELL), y: Math.floor(p.y / CELL) });
+function nearest(list, p) {
+  const at = cellIdx(p);
+  let min = Infinity, valid = [];
+  for (const m of list) {
+    const c = cellIdx(m), dx = c.x - at.x, dy = c.y - at.y;
+    const grid = Math.max(Math.abs(dx), Math.abs(dy)) * 2;
+    if (grid === 0) return m;
+    if (grid < min) { min = grid; valid = []; }
+    if (grid === min) valid.push({ m, col: grid / 2 + dx, row: grid / 2 + dy });
+  }
+  let best = null, bestD = Infinity;
+  for (const v of valid) {
+    const d = v.row === 0 ? v.col : v.col === min ? min + v.row : v.row === min ? min * 3 - v.col : min * 4 - v.row;
+    if (d < bestD) { best = v.m; bestD = d; }
+  }
+  return best;
+}
 const NOISE = /refus|rubber|kick|implausible|anomal/i;
 
 async function refill(ctx, c) {
