@@ -1,3 +1,5 @@
+// Modified by Virtastic (https://virtastic.app) for OpenTES3, 2025-2026.
+// See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "fogmanager.hpp"
 
 #include <algorithm>
@@ -10,6 +12,10 @@
 #include <components/settings/values.hpp>
 
 #include "apps/openmw/mwworld/cell.hpp"
+
+#ifdef __EMSCRIPTEN__
+#include "webfog.hpp"
+#endif
 
 namespace MWRender
 {
@@ -49,9 +55,18 @@ namespace MWRender
     {
         if (Settings::fog().mUseDistantFog)
         {
+#ifdef __EMSCRIPTEN__
+            // OT3-917: the weather's visibility is the same on every quality tier, clipped to the
+            // distance drawn (the tier's, or the Options slider's), so the land always ends in fog.
+            const WebFog::Range land = WebFog::distantLandFog(Settings::fog().mDistantLandFogStart,
+                Settings::fog().mDistantLandFogEnd, dlFactor, dlOffset, viewDistance);
+            mLandFogStart = land.mStart;
+            mLandFogEnd = land.mEnd;
+#else
             mLandFogStart
                 = dlFactor * (Settings::fog().mDistantLandFogStart - dlOffset * Settings::fog().mDistantLandFogEnd);
             mLandFogEnd = dlFactor * (1.0f - dlOffset) * Settings::fog().mDistantLandFogEnd;
+#endif
             mUnderwaterFogStart = Settings::fog().mDistantUnderwaterFogStart;
             mUnderwaterFogEnd = Settings::fog().mDistantUnderwaterFogEnd;
         }

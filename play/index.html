@@ -2699,9 +2699,11 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
          // streamfs.js is parsed before this runs, so it resolves LRU_MAX lazily from this global.
          try { window.__omwLruDefault = TIER.lru; } catch(e){}
          try { window.__omwTier = { tier: __tier, deviceMemory: __devMem || null }; } catch(e){}
-         // The view distance this boot draws to (?vd=N overrides, QA). The land fog below is
-         // a fraction of it, so every tier's vista edge sits behind fog, not just high's.
+         // The view distance this boot draws to (?vd=N overrides, QA). The engine clips the land
+         // fog below to it, so every tier's vista edge sits behind fog, not just high's.
          var __vd = Number((/[?&]vd=(\d+)/.exec(location.search)||[])[1] || TIER.vd);
+         // The land fog's reference end, the same for every tier (see [Fog] below).
+         var __fogEnd = Number((/[?&]fogend=(\d+)/.exec(location.search)||[])[1] || 16384);
          append('[tier] '+__tier+' (navigator.deviceMemory='+(__devMem||'unknown')+', cores='+(__cores||'unknown')+', lru='+TIER.lru+')');
          // IMPORTANT: OpenMW loads user settings from <last active config dir>/settings.cfg.
          // In this build the only config dir is '/' (where openmw.cfg lives), NOT the XDG
@@ -2773,15 +2775,20 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
            // clear and only the far LOD edge fades -- the old 0.5 start hazed too much of the
            // frame (read as "washed out"). ?modernfog=0 turns the distant-fog + sky-blend haze off
            // entirely for A/B.
-           // OT3-917: start/end FOLLOW the tier's view distance. They were fixed at 12288/16384,
-           // tuned for high's 16384 vista, so mid (12288) fogged nothing at all and low (8192)
-           // neither: their land ran crisp to the far plane and cut off there. (In clear weather the
-           // engine uses these as they are; foggy weathers scale them down by their own factor.)
+           // OT3-917: ONE reference pair for every tier (high's 12288/16384), and the engine clips
+           // it to the distance drawn (mwrender/webfog.hpp): when a weather's fog would end past
+           // the view distance, both ends shrink so it ends AT it. So clear weather fogs mid's
+           // vista from 9216 to 12288 and low's from 6144 to 8192, and the Options view-distance
+           // slider keeps the land ending in fog. Each weather scales these by its own factor
+           // (Foggy 0.2, Ashstorm 0.2 - 50%, Blizzard 0.16 - 70%), so the pair must NOT follow the
+           // tier: when it did, low's ashstorm ended at 819 units (high's at 1638) -- the tier
+           // decided how far a player could see in the same storm. ?fogend=N (QA) moves the
+           // reference (start = 0.75 x N) to A/B the weather's visibility.
            (/[?&]modernfog=0\b/.test(location.search)
              ? 'use distant fog = false\n'
              : ('use distant fog = true\n' +
-                'distant land fog start = ' + Math.round(__vd * 0.75) + '\n' +
-                'distant land fog end = ' + __vd + '\n' +
+                'distant land fog start = ' + Math.round(__fogEnd * 0.75) + '\n' +
+                'distant land fog end = ' + __fogEnd + '\n' +
            // Sky blending: blend the far clip plane into the sky dome (via a small sky RTT) for a
            // smooth horizon instead of a hard land/sky seam where distant terrain meets the sky.
            // start pushed 0.8->0.9 so only the last sliver of the vista melts into the sky (0.8

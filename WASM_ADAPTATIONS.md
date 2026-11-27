@@ -107,6 +107,14 @@ The desktop shadow basis is derived from the view frustum and shimmers as the ca
 build uses a fixed world-up basis with texel snapping (`components/sceneutil/mwshadowtechnique.cpp`)
 — a small quality win that also sidesteps per-frame shadow instability.
 
+### Distant land fog clipped to the view distance
+The page writes one `[Fog] distant land fog start/end` reference for every quality tier
+(12288/16384), and each weather scales it (Foggy, Ashstorm, Blizzard, ...), so a weather's
+visibility does not depend on the tier. `apps/openmw/mwrender/fogmanager.cpp` (OT3-917, through
+`webfog.hpp`) then clips the result to the live view distance: when the fog would end beyond it,
+both ends shrink so it ends at it. No tier, and no Options-slider distance, draws land unfogged to
+the far plane.
+
 ### Capability detection & extension bridges
 WebGL2 exposes many features that OSG probes for under desktop-GL extension-string names it never
 finds. Rather than lose them, the OSG patch (`deps/src/osg/src/osg/GLExtensions.cpp`) force-enables
@@ -319,6 +327,7 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/apps/openmw/mwrender/animation.cpp`
 - `openmw/apps/openmw/mwrender/camera.cpp`
 - `openmw/apps/openmw/mwrender/characterpreview.cpp`
+- `openmw/apps/openmw/mwrender/fogmanager.cpp` — OT3-917: the weather's land fog is clipped to the view distance (`webfog.hpp`, new)
 - `openmw/apps/openmw/mwrender/globalmap.cpp`
 - `openmw/apps/openmw/mwrender/localmap.cpp`
 - `openmw/apps/openmw/mwrender/npcanimation.cpp`

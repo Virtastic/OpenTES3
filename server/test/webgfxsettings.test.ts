@@ -6,7 +6,9 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
@@ -59,30 +61,107 @@ const num = (cfg: Cfg, sec: string, key: string): number => {
   return Number(v);
 };
 
+// The engine half of the land fog (openmw/apps/openmw/mwrender/webfog.hpp), compiled for the host
+// and run with the values the page writes: the weather's dlFactor/dlOffset as weather.cpp passes
+// them (Clear 1.0/0, Foggy 0.2/30, Ashstorm 0.2/50, Blizzard 0.16/70; offset / 100).
+const webfogPath = join(root, 'openmw', 'apps', 'openmw', 'mwrender', 'webfog.hpp');
+const fogmgrPath = join(root, 'openmw', 'apps', 'openmw', 'mwrender', 'fogmanager.cpp');
+let fogExe: string | null | undefined;
+function engineFog(start: number, end: number, dlFactor: number, dlOffset: number, vd: number): { start: number; end: number } | null {
+  if (fogExe === undefined) {
+    fogExe = null;
+    const dir = mkdtempSync(join(tmpdir(), 'webfog-'));
+    const src = join(dir, 'webfog.cpp');
+    writeFileSync(src, `#include "${webfogPath}"\n#include <cstdio>\nint main(){float s,e,f,o,v;while(std::scanf("%f %f %f %f %f",&s,&e,&f,&o,&v)==5){auto r=MWRender::WebFog::distantLandFog(s,e,f,o,v);std::printf("%.3f %.3f\\n",r.mStart,r.mEnd);}}\n`);
+    const exe = join(dir, 'webfog');
+    const cc = spawnSync(process.env['CXX'] || 'c++', ['-std=c++17', '-O1', '-o', exe, src], { encoding: 'utf8' });
+    if (cc.error) return null; // no host compiler
+    assert.equal(cc.status, 0, `webfog.hpp compiles: ${cc.stderr}`);
+    fogExe = exe;
+  }
+  if (!fogExe) return null;
+  const r = spawnSync(fogExe, [], { input: `${start} ${end} ${dlFactor} ${dlOffset} ${vd}\n`, encoding: 'utf8' });
+  assert.equal(r.status, 0);
+  const [s, e] = r.stdout.trim().split(' ').map(Number);
+  return { start: s!, end: e! };
+}
+const engineSrc = existsSync(fogmgrPath) && existsSync(indexPath)
+  ? {} : { skip: 'play/ or openmw/ is not part of the server image' };
+const WEATHERS: Record<string, [number, number]> = {
+  clear: [1.0, 0], cloudy: [0.9, 0], overcast: [0.7, 0], foggy: [0.2, 0.3], ashstorm: [0.2, 0.5], blight: [0.2, 0.6], blizzard: [0.16, 0.7],
+};
+
+function tierFog(search: string): { vd: number; start: number; end: number } {
+  const cfg = pageSettings(search, { mp: true });
+  assert.equal(cfg.get('Fog')!.get('use distant fog'), 'true');
+  return { vd: num(cfg, 'Camera', 'viewing distance'), start: num(cfg, 'Fog', 'distant land fog start'), end: num(cfg, 'Fog', 'distant land fog end') };
+}
+
+test('every tier writes the same land fog reference, so the tier does not decide how far a weather lets you see', page, () => {
+  const ref = tierFog('?tier=high');
+  assert.deepEqual([ref.start, ref.end], [12288, 16384], 'high keeps the fog it was tuned with');
+  for (const tier of ['low', 'mid']) {
+    const t = tierFog(`?tier=${tier}`);
+    assert.deepEqual([t.start, t.end], [ref.start, ref.end], `${tier} writes high's reference`);
+  }
+});
+
 for (const tier of ['low', 'mid', 'high']) {
-  test(`${tier}: the land fog ends at the view distance, so the vista edge sits in fog`, page, () => {
-    const cfg = pageSettings(`?tier=${tier}`, { mp: true });
-    const vd = num(cfg, 'Camera', 'viewing distance');
-    assert.equal(cfg.get('Fog')!.get('use distant fog'), 'true');
-    const start = num(cfg, 'Fog', 'distant land fog start');
-    const end = num(cfg, 'Fog', 'distant land fog end');
-    assert.ok(end <= vd, `fog end ${end} <= view distance ${vd} (else the far plane cuts the land unfogged)`);
-    assert.ok(end >= vd * 0.9, `fog end ${end} reaches the edge of the ${vd} vista`);
-    assert.ok(start < end && start >= vd * 0.5, `fog start ${start} keeps the near scene clear`);
+  test(`${tier}: in clear weather the engine ends the land fog at the tier's view distance`, engineSrc, (t) => {
+    const p = tierFog(`?tier=${tier}`);
+    const r = engineFog(p.start, p.end, ...WEATHERS['clear']!, p.vd);
+    if (!r) return t.skip('no host C++ compiler');
+    assert.ok(Math.abs(r.end - p.vd) < 0.5, `fog end ${r.end} == view distance ${p.vd} (else the far plane cuts the land unfogged)`);
+    assert.ok(Math.abs(r.start - p.vd * 0.75) < 0.5, `fog start ${r.start} == 0.75 x ${p.vd}: the near scene stays clear`);
+    for (const w of Object.keys(WEATHERS)) {
+      const x = engineFog(p.start, p.end, ...WEATHERS[w]!, p.vd)!;
+      assert.ok(x.end <= p.vd + 0.5, `${w}: fog end ${x.end} within the ${p.vd} vista`);
+      assert.ok(x.start < x.end, `${w}: fog start ${x.start} < end ${x.end}`);
+    }
   });
 }
 
-test('high keeps the fog it was tuned with', page, () => {
-  const cfg = pageSettings('?tier=high', { mp: true });
-  assert.equal(num(cfg, 'Fog', 'distant land fog start'), 12288);
-  assert.equal(num(cfg, 'Fog', 'distant land fog end'), 16384);
+test('a thick weather is the same fog on every tier (low saw half as far as high in an ashstorm)', engineSrc, (t) => {
+  for (const w of ['foggy', 'ashstorm', 'blight', 'blizzard']) {
+    const got = ['low', 'mid', 'high'].map((tier) => {
+      const p = tierFog(`?tier=${tier}`);
+      return engineFog(p.start, p.end, ...WEATHERS[w]!, p.vd);
+    });
+    if (!got[0]) return t.skip('no host C++ compiler');
+    for (const g of got) assert.deepEqual(g, got[2], `${w}: low/mid/high ${JSON.stringify(got)}`);
+  }
+  // Ashstorm at the reference: 0.2 x (1 - 0.5) x 16384.
+  const p = tierFog('?tier=low');
+  assert.ok(Math.abs(engineFog(p.start, p.end, ...WEATHERS['ashstorm']!, p.vd)!.end - 1638.4) < 0.5);
 });
 
-test('?vd=N moves the fog with the view distance', page, () => {
-  const cfg = pageSettings('?tier=low&vd=10000', { mp: true });
-  assert.equal(num(cfg, 'Camera', 'viewing distance'), 10000);
-  assert.equal(num(cfg, 'Fog', 'distant land fog end'), 10000);
-  assert.equal(num(cfg, 'Fog', 'distant land fog start'), 7500);
+test('a view distance the player picks (Options slider, or ?vd=N) still ends the land in fog', engineSrc, (t) => {
+  const p = tierFog('?tier=high');
+  for (const vd of [6000, 10000, 16384]) {
+    const r = engineFog(p.start, p.end, ...WEATHERS['clear']!, vd);
+    if (!r) return t.skip('no host C++ compiler');
+    assert.ok(Math.abs(r.end - vd) < 0.5 && Math.abs(r.start - 0.75 * vd) < 0.5, `vd ${vd}: ${JSON.stringify(r)}`);
+  }
+  const q = tierFog('?tier=low&vd=10000');
+  assert.equal(q.vd, 10000);
+  const r = engineFog(q.start, q.end, ...WEATHERS['clear']!, q.vd)!;
+  assert.ok(Math.abs(r.end - 10000) < 0.5 && Math.abs(r.start - 7500) < 0.5);
+});
+
+test('?fogend=N moves the reference (QA A/B of a weather\'s visibility)', page, () => {
+  const p = tierFog('?tier=mid&fogend=24000');
+  assert.deepEqual([p.start, p.end], [18000, 24000]);
+});
+
+test('the web FogManager clips the weather\'s land fog through WebFog::distantLandFog with the live view distance', engineSrc, () => {
+  const src = readFileSync(fogmgrPath, 'utf8');
+  const body = src.slice(src.indexOf('void FogManager::configure(float viewDistance, float fogDepth'), src.indexOf('float FogManager::getFogStart'));
+  const web = body.slice(body.indexOf('#ifdef __EMSCRIPTEN__'), body.indexOf('#else'));
+  assert.match(web, /WebFog::distantLandFog\(Settings::fog\(\)\.mDistantLandFogStart,\s*Settings::fog\(\)\.mDistantLandFogEnd, dlFactor, dlOffset, viewDistance\)/);
+  assert.match(web, /mLandFogStart = land\.mStart;\s*mLandFogEnd = land\.mEnd;/);
+  // The weather (weather.cpp) passes RenderingManager::mViewDistance, which the Options slider moves.
+  const rm = readFileSync(join(root, 'openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp'), 'utf8');
+  assert.match(rm, /mFog->configure\(mViewDistance, fogDepth, underwaterFog, dlFactor, dlOffset, color\);/);
 });
 
 test('?modernfog=0 still turns the distant fog off', page, () => {
