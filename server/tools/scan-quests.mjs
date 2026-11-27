@@ -594,6 +594,38 @@ export function guardRefs(placed, guardNpcs) {
   return out;
 }
 
+/** OT3-945: the spells a script casts AT THE PLAYER -- `Cast "<spell>" player` and `ExplodeSpell
+ *  "<spell>"` (the caller is next to the player), as tools/gen-content-table.mjs reads them for the
+ *  cure effects. Ids may be quoted (spaces) or bare; lowercased, sorted. */
+const CAST_AT_PLAYER = /\bcast\s*,?\s*(?:"([^"]+)"|([\w']+))\s*,?\s*player\b/gi;
+const EXPLODE_SPELL = /\bexplodespell\s*,?\s*(?:"([^"]+)"|([\w']+))/gi;
+export function scriptCastsAtPlayer(text) {
+  const out = new Set();
+  for (const re of [CAST_AT_PLAYER, EXPLODE_SPELL]) for (const x of String(text ?? '').matchAll(re)) out.add((x[1] ?? x[2]).toLowerCase());
+  return [...out].sort();
+}
+
+/** OT3-945: blessing-refs.json -- cellKey -> refKey -> [spell ids] for every placed object a
+ *  player can activate (an interactable kind: no NPC or creature) whose local script casts at the
+ *  player: the temple shrines, Imperial altars, Tribunal and daedric shrines, Bloodmoon's standing
+ *  stones. The script runs on the activating client's engine and its spell lands there as an
+ *  active spell; the server relays that add only when the player activated THIS ref just before
+ *  (core/blessings.ts), so a client cannot name a shrine it never used. */
+export function blessingRefs(placed, scripts, attached, kinds) {
+  const byObj = new Map();
+  for (const [sid, objs] of attached) {
+    const casts = scriptCastsAtPlayer(scripts.get(sid));
+    if (casts.length === 0) continue;
+    for (const o of objs) if (kinds.has(o)) byObj.set(o, casts);
+  }
+  const out = {};
+  for (const [refKey, p] of placed) {
+    const casts = byObj.get(p.id);
+    if (casts && p.cell) (out[p.cell] ??= {})[refKey] = casts;
+  }
+  return out;
+}
+
 /** OT3-179: stash-chests.json -- cellKey -> refKey -> record id of every rented room's stash (and,
  *  OT3-716, {id, faction, rank} of every guild member stash, guildStashes below): for
  *  each bed a `rent_*` global lets the player use (the ACTI ref's BNAM, set when the publican rents
@@ -1071,6 +1103,8 @@ export function scan(files, opts = {}) {
   report.evidenceChests = Object.values(evidence).reduce((n, c) => n + Object.keys(c).length, 0);
   const guards = guardRefs(db.placed, db.guardNpcs); // OT3-780
   report.guardRefs = Object.values(guards).reduce((n, c) => n + Object.keys(c).length, 0);
+  const blessings = blessingRefs(db.placed, db.scripts, db.attached, db.kinds); // OT3-945
+  report.blessingRefs = Object.values(blessings).reduce((n, c) => n + Object.keys(c).length, 0);
   const stashes = stashChests(db.placed, db.kinds, db.organic, db.emptyConts); // OT3-179
   report.stashChests = Object.values(stashes).reduce((n, c) => n + Object.keys(c).length, 0);
   // OT3-716: the guild member stashes ride the same table, as {id, faction, rank}; a rented room's
@@ -1083,7 +1117,7 @@ export function scan(files, opts = {}) {
   // when it refuses a write of a global the character has no stored value for (core/quests.ts).
   const globalDefaults = Object.fromEntries([...db.globals].filter(([, v]) => Number.isFinite(v)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   report.globalDefaults = Object.keys(globalDefaults).length;
-  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, evidence, guards, stashes, globalDefaults, report };
+  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, evidence, guards, blessings, stashes, globalDefaults, report };
 }
 
 /*
@@ -1377,6 +1411,7 @@ export function writeTables(outDir, t) {
   if (t.positions) writeFileSync(join(outDir, 'ref-positions.json'), JSON.stringify(t.positions) + '\n');
   if (t.evidence) w('evidence-chests.json', t.evidence); // OT3-574
   if (t.guards) w('guard-refs.json', t.guards); // OT3-780 (optional for the server)
+  if (t.blessings) w('blessing-refs.json', t.blessings); // OT3-945 (optional for the server)
   if (t.stashes) w('stash-chests.json', t.stashes); // OT3-179
   if (t.globalDefaults) w('global-defaults.json', t.globalDefaults); // OT3-616 (optional for the server)
   // OT3-278: the files behind every "c:<refnum>:<i>" key's i, so the server can re-key the

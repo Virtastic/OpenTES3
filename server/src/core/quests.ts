@@ -25,6 +25,7 @@ import type { PlayerDoc, PlayerStore } from '../persist/playerstore';
 import { daysPassed } from './worldtime';
 import { log } from '../log';
 import { cureCheck } from './curecheck';
+import { blessings } from './blessings';
 import { hintGold } from './economy';
 import { itemSources } from './itemsource';
 import type { ScriptClassLists } from './content-table';
@@ -538,6 +539,11 @@ export class Quests {
     player.questTriggerAt = Date.now();
     this.noteMemberTouch(player, cellKey, ref.key); // OT3-319
     cureCheck.noteActivate(player, str(body.get('rid'), MAX_RID)); // OT3-322: a shrine's cast is a cure cause
+    // OT3-945: a shrine's (altar's, standing stone's) script casts its blessing on this client next:
+    // the spells THIS content ref casts may land as the player's own active spells (blessings.ts).
+    // Not the client's `rid`: the ref the table knows, in the named cell and in reach.
+    if (ref.kind === 'ref' && blessings.castsOf?.(cellKey, ref.key) !== undefined
+      && this.ctx.refClaim?.(player, 'ObjectActivated', cellKey, ref, 'touch') === undefined) blessings.noteActivated(player, cellKey, ref.key);
   }
 
   // OT3-95: a client activated an object whose local script is WORLD-class (scripts/mp/

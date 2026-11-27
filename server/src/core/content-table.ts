@@ -646,6 +646,30 @@ export class ContentTable {
   isGuardRef(refKey: string): boolean { return this.guardRefKeys?.has(refKey) ?? false; }
   get guardRefCount(): number { return this.guardRefKeys?.size ?? 0; }
 
+  /** OT3-945: blessing-refs.json -- cellKey -> refKey -> the spells the placed object's script casts
+   *  at the player (tools/scan-quests.mjs blessingRefs: shrines, altars, standing stones), in the
+   *  world's key space. Unset = no table: no blessing is relayed, as before. */
+  private rawBlessingRefs: Record<string, Record<string, unknown>> | undefined = undefined;
+  private blessingRefs = new Map<string, string[]>();
+  setBlessingRefs(table: Record<string, Record<string, unknown>>): void {
+    this.rawBlessingRefs = table;
+    const out = new Map<string, string[]>();
+    for (const [cell, refs] of Object.entries(remapTableKeys(table, this.scanIdxMap) ?? {})) {
+      if (!refs || typeof refs !== 'object') continue;
+      for (const [r, v] of Object.entries(refs)) {
+        if (!Array.isArray(v)) continue;
+        const spells = v.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 64).map((x) => x.toLowerCase()).slice(0, 32);
+        if (spells.length > 0) out.set(`${cell.toLowerCase()}|${r}`, spells);
+      }
+    }
+    this.blessingRefs = out;
+  }
+  /** OT3-945: the spells this content ref's script casts at the player; undefined = none (or no table). */
+  blessingCasts(cellKey: string, refKey: string): readonly string[] | undefined {
+    return this.blessingRefs.get(`${cellKey.toLowerCase()}|${refKey}`);
+  }
+  get blessingRefCount(): number { return this.blessingRefs.size; }
+
   /** OT3-179: stash-chests.json -- cellKey -> refKey -> record id of each rented room's stash
    *  (tools/scan-quests.mjs stashChests), in the world's key space. The operator's `stashes`
    *  ("<cellKey>|<refKey>" in the world's keys, as the wire names them) are added to it. */
@@ -717,6 +741,7 @@ export class ContentTable {
     this.setRefPositions(this.rawRefPositions);
     if (this.rawEvidenceChests) this.setEvidenceChests(this.rawEvidenceChests); // OT3-574
     if (this.rawGuardRefs) this.setGuardRefs(this.rawGuardRefs); // OT3-780
+    if (this.rawBlessingRefs) this.setBlessingRefs(this.rawBlessingRefs); // OT3-945
     if (this.rawStashChests) this.setStashChests(this.rawStashChests); // OT3-179
     if (this.phaseRefCount > 0 || this.phaseLockCount > 0) {
       log('info', 'content_table.phase_rekeyed', { map: Object.fromEntries(map), byName: this.scanOrder !== undefined, refs: this.phaseRefCount });
@@ -1005,6 +1030,14 @@ export class ContentTable {
         log('info', 'content_table.guard_refs', { refs: table.guardRefCount });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_guard_refs', { error: String(err) });
+      }
+      // OT3-945: the objects whose scripts cast at the player. Missing = none: a blessing a shrine's
+      // script casts on the client is refused as an unknown active spell, as before.
+      try {
+        table.setBlessingRefs(JSON.parse(await readFile(join(phaseDir, 'blessing-refs.json'), 'utf8')) as Record<string, Record<string, unknown>>);
+        log('info', 'content_table.blessing_refs', { refs: table.blessingRefCount });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_blessing_refs', { error: String(err) });
       }
       // OT3-616: the content's value of every global. Missing = none: a refused write of a global
       // the character never stored is not corrected on the client, as before.

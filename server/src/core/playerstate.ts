@@ -25,6 +25,7 @@ import { itemSources, CREDIT_BACK_MS, isConjuredBound } from './itemsource';
 import { takesInFlight, noteDeclaredAhead } from './takesinflight';
 import { departures, type RedeclareBasis } from './departures';
 import { cureCheck, EFFECT, type Eff } from './curecheck';
+import { blessings } from './blessings';
 import { castCheck } from './castcheck';
 import { progressCheck } from './progresscheck';
 import { refusals } from './refusals';
@@ -2595,10 +2596,25 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
     // ...or one the character record carried over from the last session (OT3-278 state F1: the
     // restore re-adds it on the client, and this diff mirrors it onto the new avatar).
     || doc?.actives?.some((a) => a.id === id) === true;
-  const unknown = add.find((op) => !known(op.id));
+  // OT3-945: ...or a blessing the shrine (altar, standing stone) the player just activated casts at
+  // them (blessings.ts: the content ref's own spells, one add per activation), or the same instance
+  // this session already relayed (a resync after an avatar rebuild re-adds every running effect).
+  const blessed = new Map<string, number>();
+  const unknown = add.find((op) => {
+    if (known(op.id) || player.actives?.get(op.key)?.id === op.id) return false;
+    const lc = op.id.toLowerCase();
+    const k = (blessed.get(lc) ?? 0) + 1;
+    if (blessings.available(player, lc) < k) return true;
+    blessed.set(lc, k);
+    return false;
+  });
   if (unknown) {
     noteGain(ctx, player, 'active_spell_unknown', { id: unknown.id });
     return true; // consumed, not forwarded
+  }
+  if (blessed.size > 0) {
+    blessings.take(player, blessed);
+    log('info', 'state.blessing', { from: player.name, spells: [...blessed.keys()].slice(0, 8) });
   }
   if (player.activeMagWindowAt === undefined || nowMs - player.activeMagWindowAt > ACTIVE_MAG_WINDOW_MS) {
     player.activeMagWindowAt = nowMs;

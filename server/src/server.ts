@@ -76,6 +76,7 @@ import { itemSources } from './core/itemsource';
 import { departures, DEPARTURE_MS } from './core/departures';
 import { spendDeclaredAhead } from './core/takesinflight';
 import { cureCheck, customEffects } from './core/curecheck';
+import { blessings } from './core/blessings';
 import { progressCheck } from './core/progresscheck';
 import { castCheck } from './core/castcheck';
 import { serverWhisper } from './core/chat';
@@ -1169,6 +1170,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     }
   }
   cureCheck.mode = config.limits.cureCheck; // OT3-322
+  blessings.castsOf = (cellKey, refKey) => contentTable.blessingCasts(cellKey, refKey); // OT3-945
   // OT3-322: what each cause's magic does. A table without effects = causes only. An id the
   // table knows as an item or spell with no effects cures nothing ([]); a custom record (brewed
   // potion, spellmaker spell, self-made enchantment) is read from its own effect list.
