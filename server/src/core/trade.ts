@@ -152,17 +152,17 @@ export class Trades {
     const t = this.byPlayer.get(p.id);
     if (!t) return this.fail(p, 'no_trade');
     const items = parseOffer(payload);
-    if (!items) return this.fail(p, 'bad_offer');
+    if (!items) return this.refuseOffer(p, t, 'bad_offer');
     if (items.length > 0 && this.d.contained?.(p)) {
       log('warn', 'contain.trade_refused', { player: p.name, account: p.accountKey });
-      return this.fail(p, 'contained');
+      return this.refuseOffer(p, t, 'contained');
     }
     this.d.foldPending?.(p);
     const short = shortOf(items, this.d.inventoryOf(p.charId));
-    if (short) return this.fail(p, `not_held:${short}`);
+    if (short) return this.refuseOffer(p, t, `not_held:${short}`);
     const to = theirs(t, p).p.charId;
     const bound = items.find((i) => this.d.binding && !this.d.binding.mayTrade(p.charId, to, i.id));
-    if (bound) return this.fail(p, `bound:${bound.id}`);
+    if (bound) return this.refuseOffer(p, t, `bound:${bound.id}`);
     mine(t, p).offer = items;
     // Any change re-opens the deal for both: what you locked is no longer what is on the table.
     t.a.stage = 0; t.b.stage = 0;
@@ -444,6 +444,15 @@ export class Trades {
   }
 
   private fail(p: Player, why: string): void { this.d.send(p, 'TradeEnd', { ok: false, why }); }
+
+  /** OT3-941: an offer refused inside an open trade. The trade stays open (byPlayer), so the
+   *  client must keep its card: the refusal says `open`, and the state the offer did not change
+   *  is sent again. A plain TradeEnd here dropped the card (Cancel included) while the server
+   *  kept the trade, and the next request was refused as busy. */
+  private refuseOffer(p: Player, t: Trade, why: string): void {
+    this.d.send(p, 'TradeEnd', { ok: false, why, open: true });
+    this.push(t);
+  }
 
   /** Economy fix 2: how many of `id` this player has on the table in an open trade. A put, a
    *  sale or a drop that would eat into it is refused for the trade's duration (worldstate). */

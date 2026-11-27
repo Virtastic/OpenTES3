@@ -277,6 +277,8 @@ return {
         ["cl.trade.end.not_held"] = "The trade ended: {item} is no longer there to give.",
         ["cl.trade.end.other"] = "The trade ended.",
         ["cl.trade.end.too_far"] = "You can only trade with someone standing in the same place as you.",
+        ["cl.trade.refused.contained"] = "Your account cannot trade for now (a new account's first day, or a moderator review). The trade is still open: cancel it or offer nothing.",
+        ["cl.trade.refused.not_held"] = "You do not have that many {item} to offer. The trade is still open.",
         ["cl.travel.cannot_afford"] = "You cannot afford the {fare} gold fare.",
         ["cl.travel.failed"] = "Could not travel to them just now.",
         ["cl.travel.follow_failed"] = "Could not follow just now.",

@@ -66,7 +66,7 @@ test('an offer beyond what the doc holds is refused; bad payloads too', () => {
   w.ev(a!, 'TradeRequest', { name: 'P2' });
   w.ev(b!, 'TradeAccept', { name: 'P1' });
   w.ev(a!, 'TradeOffer', { payload: JSON.stringify([{ id: 'sword_2', n: 1 }]) });
-  assert.match(String(w.sent.at(-1)!.body.why), /not_held/);
+  assert.match(String(w.sent.filter((x) => x.event === 'TradeEnd').at(-1)!.body.why), /not_held/);
   assert.equal(parseOffer('[{"id":"x","n":-1}]'), undefined);
   assert.equal(parseOffer('nope'), undefined);
   assert.deepEqual(parseOffer('[{"id":"A","n":1},{"id":"a","n":2}]'), [{ id: 'a', n: 3 }]);
@@ -154,4 +154,33 @@ test('charge (OT3-450): a server fare leaves the doc, the ledger and a TradeAppl
   assert.equal(w.trades.charge(a!, [{ id: 'gold_001', n: 100 }], 'party_fare'), 'short');
   assert.equal(w.trades.charge(a!, [{ id: 'gold_001', n: 80 }], 'party_fare'), 'ok');
   assert.equal(w.trades.charge(a!, [], 'party_fare'), 'ok', 'nothing to take is not a refusal');
+});
+
+test('OT3-941: an offer refused inside an open trade is told as open, the state is sent again, and the trade stays', () => {
+  const w = world(3);
+  const [a, b, c] = w.players;
+  w.ev(a!, 'TradeRequest', { name: 'P2' });
+  w.ev(b!, 'TradeAccept', { name: 'P1' });
+  for (const payload of [JSON.stringify([{ id: 'sword_2', n: 1 }]), 'nope']) {
+    const from = w.sent.length;
+    w.ev(a!, 'TradeOffer', { payload });
+    const after = w.sent.slice(from);
+    const end = after.find((x) => x.event === 'TradeEnd');
+    assert.ok(end && end.to === a!.id, 'the offerer is told');
+    assert.equal(end!.body.ok, false);
+    assert.equal(end!.body.open, true, 'as a refusal inside a trade that stays open');
+    assert.deepEqual(after.filter((x) => x.event === 'TradeState').map((x) => x.to).sort(), [a!.id, b!.id], 'the card state is sent again');
+    assert.equal(after.some((x) => x.event === 'TradeEnd' && x.to === b!.id), false, 'the other side is not told it ended');
+  }
+  // still open: the offerer can go on (a valid offer is taken) and cancel
+  w.ev(a!, 'TradeOffer', { payload: JSON.stringify([{ id: 'arrow', n: 2 }]) });
+  const st = w.sent.filter((x) => x.event === 'TradeState' && x.to === b!.id).at(-1)!;
+  assert.deepEqual(st.body.theirs, [{ id: 'arrow', n: 2 }]);
+  w.ev(c!, 'TradeRequest', { name: 'P1' });
+  assert.equal(w.sent.at(-1)!.body.why, 'busy', 'a third player still finds P1 trading');
+  w.ev(a!, 'TradeCancel');
+  const ends = w.sent.filter((x) => x.event === 'TradeEnd' && x.body.why === 'cancelled').map((x) => x.to).sort();
+  assert.deepEqual(ends, [a!.id, b!.id]);
+  assert.equal(w.sent.filter((x) => x.event === 'TradeEnd' && x.body.why === 'cancelled').every((x) => x.body.open === undefined), true,
+    'a real end carries no open flag');
 });

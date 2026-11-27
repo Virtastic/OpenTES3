@@ -324,6 +324,8 @@
   "cl.trade.end.not_held": "The trade ended: {item} is no longer there to give.",
   "cl.trade.end.bound": "{item} cannot be traded.",
   "cl.trade.end.other": "The trade ended.",
+  "cl.trade.refused.not_held": "You do not have that many {item} to offer. The trade is still open.",
+  "cl.trade.refused.contained": "Your account cannot trade for now (a new account's first day, or a moderator review). The trade is still open: cancel it or offer nothing.",
   "cl.social.changed": "Something changed: {kind}",
   "cl.social.visibility": "Visibility set to {mode}.",
   "cl.social.offline": "You are offline (hidden).",

@@ -874,6 +874,18 @@ do
     check('OT3-928: no reason reads as cancelled', say(nil) == 'The trade was cancelled.', say(nil))
   end
   check('OT3-928: MP_TradeEnd uses it', src:find('tradeEndText(data.why, nameOf)', 1, true) ~= nil)
+  -- OT3-941: an offer refused inside a trade that stays open: its own words, and the card stays.
+  if chunk then
+    local coded = assert((loadstring or load)("local l10n = require('scripts.mp.l10n')\n" .. chunk .. '\nreturn tradeEndText'))()
+    local t = coded('not_held:gold_001', function() return 'Gold' end, true).text
+    check('OT3-941: a refused offer is not told as an end', t == 'You do not have that many Gold to offer. The trade is still open.', t)
+    check('OT3-941: contained, open', coded('contained', nil, true).text:find('still open', 1, true) ~= nil)
+    check('OT3-941: bound, open, names the item', coded('bound:r', function() return 'Ring' end, true).text == 'Ring cannot be traded.')
+  end
+  local h = src:match('MP_TradeEnd = function%(data%)(.-)\n        end,')
+  check('OT3-941: MP_TradeEnd keeps the card for an open refusal (returns before the mirror is ended)',
+    h ~= nil and h:find('if data.open == true and data.ok ~= true then', 1, true) ~= nil
+      and h:find('return', h:find('data.open == true', 1, true), true) < h:find("phase = 'end'", 1, true))
 end
 
 -- ===================================================== combat.lua: a swing must not vanish

@@ -222,12 +222,15 @@ for _, code in ipairs({ 'cancelled', 'downed', 'left', 'moved', 'too_far', 'busy
     'no_such_player', 'no_request', 'no_trade', 'bad_offer', 'contained' }) do
     TRADE_END[code] = 'cl.trade.end.' .. code
 end
+-- OT3-941: open = an offer refused inside a trade that stays open (the swap did not happen, the
+-- card stays up): its own words where "ended" would be wrong.
 -- Returns a coded message (l10n.msg): .text is the English.
-local function tradeEndText(why, nameOf)
+local function tradeEndText(why, nameOf, open)
     local d = tostring(why or 'cancelled')
     local name = function(id) return (nameOf and nameOf(id)) or id end
     local held = d:match('^not_held:(.+)$')
-    if held then return l10n.msg('cl.trade.end.not_held', { item = name(held) }) end
+    if held then return l10n.msg(open and 'cl.trade.refused.not_held' or 'cl.trade.end.not_held', { item = name(held) }) end
+    if open and d == 'contained' then return l10n.msg('cl.trade.refused.contained') end
     local bound = d:match('^bound:(.+)$')
     if bound then return l10n.msg('cl.trade.end.bound', { item = name(bound) }) end
     return l10n.msg(TRADE_END[d] or 'cl.trade.end.other')
@@ -641,6 +644,11 @@ return guard.script({
                     if okr and rec and rec.name and rec.name ~= '' then return rec.name end
                 end
                 return nil
+            end
+            -- OT3-941: a refused offer in a trade that stays open is told, and the card stays.
+            if data.open == true and data.ok ~= true then
+                notice(tradeEndText(data.why, nameOf, true))
+                return
             end
             tradeSeq = tradeSeq + 1
             trade = { seq = tradeSeq, phase = 'end', ok = data.ok == true, why = data.why }
