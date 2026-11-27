@@ -168,6 +168,18 @@ function fallheal.ownerDry(owner, waterLevel)
     return owner.z >= waterLevel - fallheal.WADE
 end
 
+-- OT3-943: THE OWNER'S OWN WATER. A water lever (Tribunal's Forgotten Sewer crank, the Temple
+-- Sewers West torch lever) moves the water of the character who pulled it only: their client runs
+-- the script (DECISIONS-V2 OT3-943) and declares the level it shows (ownwater.lua, CellWater);
+-- the server hands it to the peer (AvatarWater). `declared` = { key, level } as the peer last
+-- heard it; the level counts only for the cell the owner declared it in, while the body stands
+-- there too. Nil: the cell's own water.
+function fallheal.ownerWaterLevel(declared, ownerKey, inCell)
+    if not (declared and inCell == true and type(ownerKey) == 'string' and declared.key == ownerKey) then return nil end
+    if type(declared.level) ~= 'number' or declared.level ~= declared.level then return nil end
+    return declared.level
+end
+
 -- The avatar's body is gone: its row too.
 function fallheal.forget(id)
     rows[id] = nil

@@ -1,4 +1,15 @@
 {
  "_comment": "OT3-279: hand-kept run-class overrides for scan-quests.mjs, applied after the scanner's own rule. Key: script id (any case). Value: { \"run\": \"world\" | \"client\" | \"both\", \"reason\": \"why the rule gets this one wrong\", \"textHash\": \"(OT3-278, optional) the 16-hex textHash script-classes.json shows for the script text this override was written for; a different text under the id (a patch mod) is warned at table build\" }.",
- "overrides": {}
+ "overrides": {
+  "changewater_-550_400": {
+   "run": "client",
+   "reason": "OT3-943: a water crank's level is the character's who turned it (DECISIONS-V2 OT3-943): their own client runs it and moves its own water, and declares the level for its avatar (ownwater.lua). On the peer its SetWaterLevel would move the one shared cell for everybody.",
+   "textHash": "db4d526549b1faa9"
+  },
+  "torch_lever": {
+   "run": "client",
+   "reason": "OT3-943: the Temple Sewers West flood is the character's who pulled the lever (DECISIONS-V2 OT3-943): their client raises its own water and declares it for its avatar; the Black Dart SetHealth 25 is ordered to the peer (OT3-291 dynamic-stat order).",
+   "textHash": "62363cbdb189ff98"
+  }
+ }
 }

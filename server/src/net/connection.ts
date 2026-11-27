@@ -164,6 +164,7 @@ import type { WorldState } from '../core/worldstate';
 import type { Combat } from '../core/combat';
 import type { Downed } from '../core/downed';
 import { noteArrival, type Stuck } from '../core/stuck';
+import type { OwnWater } from '../core/ownwater'; // OT3-943
 import type { Quests } from '../core/quests';
 import type { WorldM7 } from '../core/m7';
 import type { Admin } from '../core/admin';
@@ -300,6 +301,7 @@ export interface ServerCtx {
   busy?: BusyFlags; // OT3-105
   downed?: Downed; // OT3-294
   stuck?: Stuck; // OT3-647
+  ownWater?: OwnWater; // OT3-943
   combatLinger?: CombatLinger; // OT3-278
   peerQuarantine?: PeerQuarantine; // OT3-278
   peerGuard?: PeerGuard; // OT3-391
@@ -901,6 +903,7 @@ export class Connection implements Peer {
       this.ctx.pvpConsent?.end(this.player);
       this.ctx.busy?.forget(this.player);
       this.ctx.stuck?.forget(this.player);
+      this.ctx.ownWater?.forget(this.player); // OT3-943
       // OT3-278: hurt by the peer in the last few seconds = the body stays a while (combatlinger.ts).
       const linger = !superseded && (this.ctx.combatLinger?.begin(this.player) ?? false);
       this.ctx.roster.remove(this.player, linger);
@@ -1288,6 +1291,7 @@ export class Connection implements Peer {
     if (!this.isSystem && this.ctx.busy?.handleEvent(this.player, name, value)) return; // OT3-105
     if (!this.isSystem && this.ctx.downed?.handleEvent(this.player, name, value)) return; // OT3-294
     if (!this.isSystem && this.ctx.stuck?.handleEvent(this.player, name, value)) return; // OT3-647
+    if (this.ctx.ownWater?.handleEvent(this.player, name, value)) return; // OT3-943
     if (this.ctx.social.handleEvent(this.player, name, value)) return; // Phase C family
     if (this.ctx.quests.handleEvent(this.player, name, value)) return; // M6 family
     if (this.ctx.combat.handleEvent(this.player, name, value)) return; // M5 family

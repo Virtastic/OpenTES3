@@ -2054,6 +2054,22 @@ local script = {
                 local ok, err = pcall(fn)
                 if not ok then guard.log('onFrame step', name, err) end -- '[mp] onFrame step <name> failed'
             end
+            -- OT3-943: our own interior's water, as THIS game shows it (a lever we pulled moved
+            -- it), said to the server for our avatar on the peer (ownwater.lua). Only once the
+            -- server has our cell (lastCellKey), never on the peer.
+            local ownwater = require('scripts.mp.ownwater')
+            local function ownWaterTick()
+                if mp.isSystem() then return end
+                local key = cellKey()
+                if not key or key ~= lastCellKey then return end
+                local c = self.cell
+                local body = ownwater.tick(core.getRealTime(), key,
+                    { exterior = c.isExterior, hasWater = c.hasWater, level = c.waterLevel })
+                if body then
+                    pcall(mp.sendEvent, 'CellWater', body)
+                    pcall(mp.set, 'ownWater', string.format('%s|%.0f', body.cellKey, body.level)) -- the harness reads it (s943)
+                end
+            end
             return function(dt) -- runs while paused too — the harness must not stall in menus
                 if plates then -- OT3-99 (plates off: only the OT3-294 downed markers); timed for the frame-cost check
                     local t0 = core.getRealTime()
@@ -2078,6 +2094,7 @@ local script = {
                 -- @testhook end
                 step('touchTick', touchTick) -- OT3-296: after the commands, before the input is sent
                 step('movementTick', movementTick)
+                step('ownWaterTick', ownWaterTick) -- OT3-943: after the cell change is sent
                 step('downedTick', downedTick) -- OT3-294
                 step('standUpTick', standUpTick) -- OT3-532
             end

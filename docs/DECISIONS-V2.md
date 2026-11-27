@@ -795,3 +795,61 @@ member pulled along would land in Mournhold without that state. Each member asks
 
 **Rejected.** Offering the follow for any scripted `PositionCell` out of a conversation at fare 0:
 it would move members past quest gates the script checks for the asker alone.
+
+## OT3-943 A scripted water level is the character's who pulled the lever (2026-11-27, delegated)
+
+**Decision.** `SetWaterLevel` / `ModWaterLevel` from a lever is a quest effect, so it belongs to
+the character who pulled it, like every other quest effect in v2 (module 18). Tribunal's two water
+levers are `changeWater_-550_400` (the two cranks in Old Mournhold: Forgotten Sewer: 0, then 400,
+then -550) and `torch_lever` (Temple Sewers West: -1500 rising to 850, which floods the Black Dart
+gang). Both now run on the puller's own client (`server/tools/script-class-overrides.json`:
+client), and that client's water moves. Nobody else's water moves, and the sim peer's shared copy
+of the cell keeps the content's level.
+
+The owner's game and the peer's body must agree on that water, because the peer's hp is the
+player's. So:
+- The client says what its own interior's water stands at (`scripts/mp/ownwater.lua`,
+  `CellWater`). It does so on a change, on entering a wet interior, and every 10 s.
+- The server checks the claim (a human, its own current cell, an interior the cell-water table
+  lists as wet, a finite level) and hands it to the peer that holds the cell. It goes to that
+  peer only, for that player only (`core/ownwater.ts`, `AvatarWater`).
+- The peer applies the level to that one avatar (`mp.setAvatarWater`). It sets the body's
+  drowning, swimming and wading (`World::isUnderwater`), the swim level its movement uses
+  (`PhysicsSystem::prepareSimulation`), and OT3-916's "owner is dry" test. Every other actor
+  keeps the cell's level.
+
+The cell-targeting bug is fixed whatever the level's owner. The three water commands act on the
+cell of the running script's own object (`waterplane.hpp scriptWaterCell`), not on the cell of
+the peer's player. A global script still uses the player's cell, as vanilla does.
+
+**Why.** On the peer, the commands moved whichever cell the peer's own player was parked in, or
+none at all. With the class table off (the default), the lever ran on the puller's client, so
+only that client's water moved. The peer's body stayed under the content's water. A player
+standing on the floor the crank drained (s943: the door landing at z -431, the content's water at
+0) drowned on the peer. OT3-916's hold-dry compared the owner's feet with the cell's water, so it
+could not save that body. A per-character level held by the owner's own engine matches what each
+player sees. The owner's word is enough here, the same trust OT3-916 already gives declared feet
+under the WoW model. A false level changes only the liar's own body's water, never anyone else's,
+the shared cell's or an NPC's.
+
+**Rejected:**
+- **A shared level per cell, run by the peer and pushed to every client in it.** One player's
+  crank would drain or flood the sewer for strangers mid-swim. A newcomer would find the puzzle
+  already solved, or undone. That is the shared-world story phases were built to end.
+- **A phase fact (the level in the phase key, one water plane per phase).** A fact is per ref and
+  a level is per cell. A level in the key would split every phase in the cell for a puzzle state,
+  and the peer's planes are per room, not per phase (OT3-913). For each body the per-avatar level
+  gives the same result at no phase cost.
+- **Persisting the level.** It lives as long as the client's cell state. A relog starts from the
+  content's level, just as the lever's own locals do (the crank's direction, the torch lever's
+  "stuck" state), so the puzzle can be played again and never jams.
+
+**Implies.**
+- **What stays shared.** An NPC in the cell (the Black Dart gang) meets the content's water on the
+  peer. The torch lever's `SetHealth 25` on them reaches the peer as a client-class dynamic-stat
+  order (OT3-291), as before. The room's physics plane (water walking, projectiles meeting the
+  surface, OT3-913) also stays at the content's level, for everyone.
+- **Needs** an engine rebake (engine C++ and the client Lua baked into openmw.data) and a peer
+  rebuild (engine C++, the server, and the class table rebuilt with the overrides).
+- **Tests and the scenario.** Covered by `testwaterplane.cpp`, `server/test/ownwater.test.ts`
+  and the Lua runner. s943 drives it (written without a run).

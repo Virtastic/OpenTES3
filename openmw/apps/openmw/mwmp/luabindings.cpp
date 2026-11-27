@@ -720,6 +720,23 @@ namespace MWMP
                 return;
             setAvatarDry(obj.as<MWLua::Object>().id(), on);
         };
+        // OT3-943: the owner's own water level for the cell this avatar stands in (avatars.lua,
+        // from the server's AvatarWater); nil clears it. Keyed to the body's cell now: a body that
+        // moves on reads its new cell's water again.
+        api["setAvatarWater"] = [](const sol::object& obj, sol::optional<float> level) {
+            if (!obj.is<MWLua::Object>())
+                return;
+            const MWWorld::Ptr ptr = obj.as<MWLua::Object>().ptr();
+            if (ptr.isEmpty() || !ptr.isInCell())
+            {
+                setAvatarWater(obj.as<MWLua::Object>().id(), ESM::RefId(), std::nullopt);
+                return;
+            }
+            std::optional<float> v;
+            if (level)
+                v = *level;
+            setAvatarWater(obj.as<MWLua::Object>().id(), ptr.getCell()->getCell()->getId(), v);
+        };
         // The owning player's bounty, mirrored onto their avatar so a guard has something real
         // to react to. Bounty is player-only in the engine's own API, which is why it lives in
         // the MP registry rather than on the avatar's NpcStats.
@@ -1832,6 +1849,14 @@ namespace MWMP
             t["submerged"] = world->isSubmerged(player);
             t["swimming"] = world->isSwimming(player);
             t["breath"] = player.getClass().getNpcStats(player).getTimeToStartDrowning();
+            // OT3-943: the water level this actor's tests read (its owner's, for an avatar given one).
+            if (player.isInCell() && player.getCell()->getCell()->hasWater())
+            {
+                const std::optional<float> own
+                    = avatarOwnWater(player.getCellRef().getRefNum(), player.getCell()->getCell()->getId());
+                t["water"] = own.value_or(player.getCell()->getWaterLevel());
+                t["ownWater"] = own.has_value();
+            }
             t["godmode"] = world->getGodModeState();
             // Why a submerged avatar might NOT be drowning (s149): the mechanics loop only
             // runs updateDrowning for an NPC that is in processing range while AI is active.

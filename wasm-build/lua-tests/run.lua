@@ -20011,8 +20011,9 @@ do
   check('actors.cpp updateDrowning keeps a dry avatar\'s breath full', cpp:find('if (!isPlayer && MWMP::isAvatarDry(ptr.getCellRef().getRefNum()))', 1, true) ~= nil)
   check('...the registry clears it with the avatar, and Lua sets it',
     pup:find('dryAvatars().erase(ref); // OT3-916', 1, true) ~= nil and lb:find('api["setAvatarDry"]', 1, true) ~= nil)
-  check('avatars.lua marks it from the owner\'s pose and the cell\'s water',
-    avSrc:find('setDry(id, obj, fallheal.ownerDry(owner, okw and water or nil))', 1, true) ~= nil)
+  check('avatars.lua marks it from the owner\'s pose and the cell\'s water (OT3-943: or the owner\'s own)',
+    avSrc:find('setDry(id, obj, fallheal.ownerDry(owner, level))', 1, true) ~= nil
+    and avSrc:find('local level = okw and water or nil', 1, true) ~= nil)
   check('...asks the body for a floor before a put-back, and falls back on no answer',
     avSrc:find("obj:sendEvent('mpFindFloor'", 1, true) ~= nil and avSrc:find('fallheal.safeSpot(id, ask.key, ask.pose)', 1, true) ~= nil)
   check('...and no longer leaves a capped body where it is', avSrc:find('left where it is', 1, true) == nil)
@@ -20020,6 +20021,72 @@ do
     and avOne:find("core.sendGlobalEvent('mpAvatarFloor'", 1, true) ~= nil)
   check('global.lua routes the answer and puts the body on the spot',
     gSrc:find('mpAvatarFloor = av.avatarFloor', 1, true) ~= nil and gSrc:find('function kit.putBackAt(obj, id, spot)', 1, true) ~= nil)
+end
+
+print('OT3-943 a water lever\'s level is the puller\'s: the client says its own water, the peer reads it for that avatar alone')
+do
+  package.loaded['scripts.mp.ownwater'] = nil
+  local ow = require('scripts.mp.ownwater')
+  ow.reset()
+  local sewer = 'old mournhold: forgotten sewer'
+  local wet = function(level) return { exterior = false, hasWater = true, level = level } end
+  -- Entering the Forgotten Sewer (content level 0): said at once.
+  local b = ow.tick(0, sewer, wet(0))
+  check('entering a wet interior says its level', b ~= nil and b.cellKey == sewer and b.level == 0)
+  check('...not again within a second', ow.tick(0.5, sewer, wet(0)) == nil)
+  check('...nor unchanged before the keepalive', ow.tick(2, sewer, wet(0)) == nil)
+  -- The crank: 0 -> 400 at 50 u/s, read once a second.
+  local said = {}
+  for t = 3, 12 do
+    local x = ow.tick(t, sewer, wet(math.min(400, (t - 2) * 50 + 0.3)))
+    if x then said[#said + 1] = x.level end
+  end
+  check('a moving crank is said each second, rounded', #said == 8 and said[1] == 50 and said[8] == 400, table.concat(said, ','))
+  check('...a sub-unit wobble is not news', ow.tick(13, sewer, wet(400.4)) == nil)
+  check('...unchanged, it is said again after the keepalive', ow.tick(12 + ow.KEEPALIVE + 1, sewer, wet(400)) ~= nil)
+  check('an exterior says nothing', ow.tick(40, '-2,-9', { exterior = true, hasWater = true, level = 0 }) == nil)
+  check('a dry interior says nothing', ow.tick(42, "seyda neen, arrille's tradehouse", { exterior = false, hasWater = false, level = 0 }) == nil)
+  local back = ow.tick(44, sewer, wet(-550))
+  check('back in the sewer: said at once, with the lowered level', back ~= nil and back.level == -550)
+  check('a NaN level is never said', ow.tick(46, sewer, wet(0 / 0)) == nil)
+  ow.reset()
+
+  package.loaded['scripts.mp.fallheal'] = nil
+  local fh = require('scripts.mp.fallheal')
+  local d = { key = sewer, level = -550 }
+  check('the owner\'s level counts in its own cell while the body stands there', fh.ownerWaterLevel(d, sewer, true) == -550)
+  check('...not while the body is elsewhere (mid-teleport, another cell)', fh.ownerWaterLevel(d, sewer, false) == nil)
+  check('...not for another cell the owner moved on to', fh.ownerWaterLevel(d, 'old mournhold: temple sewers west', true) == nil)
+  check('...and none declared: the cell\'s own', fh.ownerWaterLevel(nil, sewer, true) == nil)
+  -- s943's spot: A at the door landing z -431, its crank lowered A's water to -550. The cell's
+  -- own level 0 would drown A's body (OT3-916 alone held it dry only against the cell's water).
+  local owner = { x = 7490, y = 3443, z = -431 }
+  check('OT3-916 against the cell\'s water: the owner is not dry there', fh.ownerDry(owner, 0) == false)
+  check('against the owner\'s own water: dry', fh.ownerDry(owner, fh.ownerWaterLevel(d, sewer, true) or 0) == true)
+
+  -- WIRED.
+  local avSrc = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+  local plSrc = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+  local wimp = io.open('./openmw/apps/openmw/mwworld/worldimp.cpp'):read('*a')
+  local phys = io.open('./openmw/apps/openmw/mwphysics/physicssystem.cpp'):read('*a')
+  local cellx = io.open('./openmw/apps/openmw/mwscript/cellextensions.cpp'):read('*a')
+  local cm = io.open('./openmw/files/data/CMakeLists.txt'):read('*a')
+  check('the client says CellWater from its own cell once the server has it, never on the peer',
+    plSrc:find("pcall(mp.sendEvent, 'CellWater', body)", 1, true) ~= nil and plSrc:find("if not key or key ~= lastCellKey then return end", 1, true) ~= nil
+    and plSrc:find("step('ownWaterTick', ownWaterTick)", 1, true) ~= nil)
+  check('the peer keeps the server\'s AvatarWater and hands the engine the owner\'s level',
+    avSrc:find('MP_AvatarWater = function(data) M.avatarWater(data) end', 1, true) ~= nil
+    and avSrc:find('pcall(mp.setAvatarWater, obj, level)', 1, true) ~= nil
+    and avSrc:find("guard.step('av.ownerWaterTick', ownerWaterTick, now)", 1, true) ~= nil
+    and avSrc:find('ownerWater[id], avatarWaterSent[id] = nil, nil -- OT3-943', 1, true) ~= nil)
+  check('the engine binds it and reads it for the avatar\'s water tests and swim level',
+    lb:find('api["setAvatarWater"]', 1, true) ~= nil and wimp:find('MWMP::avatarOwnWater(object.getCellRef().getRefNum()', 1, true) ~= nil
+    and phys:find('MWMP::avatarOwnWater(ptr.getCellRef().getRefNum(), cell.getCell()->getId())', 1, true) ~= nil)
+  check('a water script acts on its own object\'s cell (not the peer player\'s)',
+    cellx:find('MWWorld::scriptWaterCell(own, players)', 1, true) ~= nil
+    and select(2, cellx:gsub('waterScriptCell%(runtime%)', '')) == 3)
+  check('ownwater.lua is packed into openmw.data', cm:find('scripts/mp/ownwater.lua', 1, true) ~= nil)
 end
 
 print('OT3-897 the actor probe shows the NEAREST of two actors of one record, the holder\'s body first')

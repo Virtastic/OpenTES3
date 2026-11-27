@@ -692,6 +692,7 @@ export const metrics = {
   // OT3-647: the player's own /stuck (core/stuck.ts). result: started | moved |
   // refused_<why> | cancelled_<why>.
   stuck: reg(new Counter('opentes3_stuck_total', 'Player /stuck requests, by how they ended (core/stuck.ts).', ['result'])),
+  ownWater: reg(new Counter('opentes3_own_water_total', 'A client\'s own interior water level (CellWater, OT3-943), by what became of it (core/ownwater.ts).', ['result'])),
   containedActions: reg(
     new Counter('opentes3_contained_actions_total',
       'Actions refused in the shared world because the account is quarantined.', ['action']),

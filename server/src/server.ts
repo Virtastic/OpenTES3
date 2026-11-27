@@ -64,6 +64,7 @@ import { PvpConsent } from './core/pvp-consent';
 import { BusyFlags } from './core/busy';
 import { Downed, discardDownedFile } from './core/downed';
 import { Stuck } from './core/stuck';
+import { OwnWater } from './core/ownwater'; // OT3-943
 import { Mail } from './core/mail'; // OT3-650
 import { MailStore } from './persist/mailstore';
 import { respawnDowned, nearestShrine } from './plugins/builtin/respawn';
@@ -1949,6 +1950,17 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const stuckTick = setInterval(() => stuck.sweep(), 1_000);
   stuckTick.unref?.();
 
+  // OT3-943: a water lever's level is the puller's (core/ownwater.ts): their client says the water
+  // it shows, and the peer reads it for their avatar alone.
+  const ownWater = new OwnWater({
+    holderOf: (cellKey) => world.holderOf(cellKey),
+    byId: (id) => roster.get(id),
+    tableLevel: (cellKey) => contentTable.cellWater?.levelOf(cellKey),
+    hasTable: () => contentTable.cellWater !== undefined,
+    now: () => Date.now(),
+    count: (result) => metrics.ownWater.inc({ result }),
+  });
+
   const contentGate = new ContentGate(config.content.enforce);
   // Approved cosmetic mods (meshes/textures) may differ between players; record-bearing
 
@@ -1980,6 +1992,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     busy,
     downed, // OT3-294
     stuck, // OT3-647
+    ownWater, // OT3-943
     combatLinger, // OT3-278
     peerQuarantine, // OT3-278
     peerGuard, // OT3-391

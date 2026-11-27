@@ -164,6 +164,39 @@ namespace MWWorld
             out += (i == 0 ? " " : "; ") + dry[i];
         return out;
     }
+
+    // MP: A SCRIPTED WATER LEVEL IS THE CHARACTER'S (OT3-943; DECISIONS-V2 OT3-943).
+    //
+    // GetWaterLevel / SetWaterLevel / ModWaterLevel act on a cell. Vanilla takes the player's
+    // cell, which is the script's own whenever one interior is loaded at a time. The sim peer
+    // holds many interiors at once and its player stands in whichever one it last parked in, so
+    // a water script in a held interior (Tribunal's changeWater_-550_400 cranks in Old Mournhold:
+    // Forgotten Sewer, torch_lever in Temple Sewers West) read and moved another cell's water, or
+    // none. The cell is now the running script's own object's, when it has one in a cell;
+    // otherwise (a global script, an object carried in a pack) the player's, as before.
+    template <class CellT>
+    inline CellT* scriptWaterCell(CellT* scriptObjectCell, CellT* playerCell)
+    {
+        return scriptObjectCell != nullptr ? scriptObjectCell : playerCell;
+    }
+
+    // The level itself belongs to the character who pulled the lever: the script runs on that
+    // player's own client (server/tools/script-class-overrides.json: client) and moves that
+    // client's water only. The owner declares its level to the server (scripts/mp/ownwater.lua,
+    // CellWater), which hands it to the peer for that player's avatar alone (AvatarWater ->
+    // mp.setAvatarWater). The avatar's water tests (World::isUnderwater: drowning, swimming,
+    // wading; PhysicsSystem::prepareSimulation: the swim level its movement uses) read the
+    // owner's level, so the body never drowns under water its owner sees lowered, nor stays dry
+    // in water its owner sees raised; every other actor keeps the cell's. A dry cell stays dry:
+    // a level is only a surface where the cell has water.
+    /// nullopt: no water for this actor in this cell.
+    inline std::optional<float> actorWaterLevel(
+        bool cellHasWater, float cellLevel, const std::optional<float>& ownerLevel)
+    {
+        if (!cellHasWater)
+            return std::nullopt;
+        return ownerLevel.has_value() ? *ownerLevel : cellLevel;
+    }
 }
 
 #endif

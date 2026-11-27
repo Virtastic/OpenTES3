@@ -3,11 +3,13 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include <components/esm/refid.hpp>
 #include <components/esm3/refnum.hpp>
 
 namespace MWWorld
@@ -120,6 +122,17 @@ namespace MWMP
      *  from `mp.setAvatarDry` (avatars.lua fallHealTick, WoW model only); cleared with the avatar. */
     void setAvatarDry(ESM::RefNum ref, bool on);
     bool isAvatarDry(ESM::RefNum ref);
+
+    /** OT3-943: THE AVATAR'S WATER IS ITS OWNER'S. A water lever's level (Tribunal's Forgotten
+     *  Sewer crank, the Temple Sewers West torch lever) is the character's who pulled it: their
+     *  own client runs the script and moves its own water (DECISIONS-V2 OT3-943). The owner
+     *  declares that level (scripts/mp/ownwater.lua -> CellWater -> AvatarWater), and avatars.lua
+     *  sets it here for the cell (`cell`, the cell record's id) the body stands in; nullopt clears
+     *  it. avatarOwnWater answers only for that same cell, so a body that moved on never reads a
+     *  stale level. Read by World::isUnderwater and PhysicsSystem::prepareSimulation through
+     *  mwworld/waterplane.hpp actorWaterLevel; cleared with the avatar. Main thread only. */
+    void setAvatarWater(ESM::RefNum ref, const ESM::RefId& cell, std::optional<float> level);
+    std::optional<float> avatarOwnWater(ESM::RefNum ref, const ESM::RefId& cell);
 
     /** OT3-348: the avatar's owner is a KNOWN werewolf (their PCKnownWerewolf global). That global
      *  is per character and never reaches the peer, whose own copy stays 0, so NPCs there never

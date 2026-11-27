@@ -93,6 +93,7 @@
 #include "../mwclass/door.hpp"
 
 #include "../mwmp/puppets.hpp"
+#include "waterplane.hpp"
 
 #include "../mwphysics/actor.hpp"
 #include "../mwphysics/collisiontype.hpp"
@@ -2209,6 +2210,20 @@ namespace MWWorld
         const CellStore* currCell = object.isInCell()
             ? object.getCell()
             : nullptr; // currCell == nullptr should only happen for player, during initial startup
+
+        // OT3-943: on the sim peer an avatar's water is its owner's (waterplane.hpp actorWaterLevel):
+        // a lever the owner pulled moved the owner's water, not the cell's.
+        if (currCell != nullptr && MWMP::isSimPeer())
+        {
+            const std::optional<float> own
+                = MWMP::avatarOwnWater(object.getCellRef().getRefNum(), currCell->getCell()->getId());
+            if (own.has_value())
+            {
+                const std::optional<float> level
+                    = actorWaterLevel(currCell->getCell()->hasWater(), currCell->getWaterLevel(), own);
+                return level.has_value() && pos.z() < *level;
+            }
+        }
 
         return isUnderwater(currCell, pos);
     }

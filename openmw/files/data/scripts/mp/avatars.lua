@@ -614,6 +614,43 @@ local function avatarFloor(data)
         end
     end
 end
+-- OT3-943: THE OWNER'S OWN WATER (fallheal.ownerWaterLevel). A lever its owner pulled moved the
+-- owner's water only (DECISIONS-V2 OT3-943); the owner's client says the level (AvatarWater) and
+-- the engine reads it for this body's drowning, swimming and swim level (mp.setAvatarWater,
+-- mwworld/waterplane.hpp actorWaterLevel). Said on a change, as one "own water" line.
+local ownerWater = {} -- id -> { key, level }: the owner's declared water (MP_AvatarWater)
+local avatarWaterSent = {} -- id -> { obj, key, level }: the last mp.setAvatarWater
+local ownerWaterAt = 0
+local function ownerWaterTick(now)
+    if now - ownerWaterAt < 0.5 then return end
+    ownerWaterAt = now
+    for id, p in pairs(puppets) do
+        local obj = p.obj
+        if obj and obj:isValid() then
+            local _, key, inCell = kit.ownerSpot(id, obj)
+            local level = fallheal.ownerWaterLevel(ownerWater[id], key, inCell)
+            local sent = avatarWaterSent[id]
+            if not sent or sent.obj ~= obj.id or sent.level ~= level or (level ~= nil and sent.key ~= key) then
+                if mp.setAvatarWater then pcall(mp.setAvatarWater, obj, level) end
+                avatarWaterSent[id] = { obj = obj.id, key = key, level = level }
+                if level ~= nil or (sent and sent.level ~= nil) then
+                    local okc, cellLevel = pcall(function() return obj.cell.waterLevel end)
+                    print(string.format('[mp] avatar #%s own water: %s (the cell\'s own %s) in %s', guard.int(id),
+                        level ~= nil and string.format('%.0f', level) or 'cleared',
+                        okc and type(cellLevel) == 'number' and string.format('%.0f', cellLevel) or '?', tostring(key)))
+                end
+            end
+        end
+    end
+end
+M.avatarWater = function(data)
+    if not (mp.isSystem() and type(data) == 'table' and type(data.id) == 'number') then return end
+    if type(data.cellKey) == 'string' and type(data.level) == 'number' and data.level == data.level then
+        ownerWater[data.id] = { key = string.lower(data.cellKey), level = data.level }
+    else
+        ownerWater[data.id] = nil
+    end
+end
 local function fallHealTick(now)
     if not (net.flags and net.flags.clientAuthority == true) then
         for id, p in pairs(puppets) do if avatarDry[id] and p.obj and p.obj:isValid() then setDry(id, p.obj, false) end end
@@ -634,7 +671,10 @@ local function fallHealTick(now)
                     if c.hasWater == false then return nil end
                     return c.waterLevel
                 end)
-                setDry(id, obj, fallheal.ownerDry(owner, okw and water or nil))
+                -- OT3-943: against the owner's own water when it declared one for this cell.
+                local level = okw and water or nil
+                if level ~= nil then level = fallheal.ownerWaterLevel(ownerWater[id], key, inCell) or level end
+                setDry(id, obj, fallheal.ownerDry(owner, level))
             elseif owner then
                 setDry(id, obj, false)
             end -- mid-teleport (no owner spot): the last word stands
@@ -669,6 +709,7 @@ local function avatarStreamTick(now)
     if not (mp.isSystem()) then return end
     avatarDrownProbe(now)
     guard.step('av.fallHealTick', fallHealTick, now)
+    guard.step('av.ownerWaterTick', ownerWaterTick, now) -- OT3-943
     shedProbeTick(now)
     if now - avatarStreamAt < AVATAR_STREAM_EVERY then return end
     avatarStreamAt = now
@@ -1503,6 +1544,7 @@ function M.forgetPlayer(id)
     avatarBoundLast[id] = nil
     fallheal.forget(id) -- OT3-895
     floorAsk[id], avatarDry[id], avatarDryObj[id] = nil, nil, nil -- OT3-916
+    ownerWater[id], avatarWaterSent[id] = nil, nil -- OT3-943
 end
 -- The body is gone (left, rebuilt): nothing of it may outlive it.
 function M.downedForget(id)
@@ -1555,6 +1597,7 @@ end
 M.downedTick = downedTick
 M.handlers = {
     MP_PvpPairs = function(data) if mp.isSystem() then M.applyPvpPairs(data) end end,
+    MP_AvatarWater = function(data) M.avatarWater(data) end, -- OT3-943: the owner's own water for its cell
     -- OT3-500: the full list each time; pushed to every body at once (and on the policy cadence).
     MP_AvatarCanonical = function(data)
         if not mp.isSystem() or type(data) ~= 'table' then return end

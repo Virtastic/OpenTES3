@@ -164,6 +164,7 @@ set(BUILTIN_DATA_FILES
     scripts/mp/scriptfx.lua
     scripts/mp/retry.lua
     scripts/mp/fallheal.lua
+    scripts/mp/ownwater.lua
     scripts/mp/placeheal.lua
     scripts/mp/guard.lua
     scripts/mp/outbox.lua

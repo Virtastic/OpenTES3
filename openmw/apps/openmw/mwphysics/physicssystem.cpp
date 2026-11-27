@@ -727,6 +727,11 @@ namespace MWPhysics
             if (cell.getCell()->hasWater())
             {
                 waterlevel = cell.getWaterLevel();
+                // OT3-943: an avatar swims at its owner's water (waterplane.hpp actorWaterLevel).
+                if (MWMP::isSimPeer())
+                    waterlevel = MWWorld::actorWaterLevel(true, waterlevel,
+                        MWMP::avatarOwnWater(ptr.getCellRef().getRefNum(), cell.getCell()->getId()))
+                                     .value_or(waterlevel);
                 if (physicActor->getCollisionMode())
                     waterCollision = effects.getOrDefault(ESM::MagicEffect::WaterWalking).getMagnitude();
             }

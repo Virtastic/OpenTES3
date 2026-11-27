@@ -262,6 +262,38 @@ namespace MWMP
 
     namespace
     {
+        struct OwnWater
+        {
+            ESM::RefId mCell;
+            float mLevel = 0.f;
+        };
+        std::unordered_map<ESM::RefNum, OwnWater, RefNumHash, RefNumEq>& ownWaterAvatars()
+        {
+            static std::unordered_map<ESM::RefNum, OwnWater, RefNumHash, RefNumEq> m;
+            return m;
+        }
+    }
+
+    void setAvatarWater(ESM::RefNum ref, const ESM::RefId& cell, std::optional<float> level)
+    {
+        if (level.has_value() && std::isfinite(*level) && avatars().find(ref) != avatars().end())
+            ownWaterAvatars()[ref] = OwnWater{ cell, *level };
+        else
+            ownWaterAvatars().erase(ref);
+    }
+
+    std::optional<float> avatarOwnWater(ESM::RefNum ref, const ESM::RefId& cell)
+    {
+        if (ownWaterAvatars().empty())
+            return std::nullopt;
+        const auto it = ownWaterAvatars().find(ref);
+        if (it == ownWaterAvatars().end() || it->second.mCell != cell)
+            return std::nullopt;
+        return it->second.mLevel;
+    }
+
+    namespace
+    {
         std::unordered_set<ESM::RefNum, RefNumHash, RefNumEq>& knownWerewolfAvatars()
         {
             static std::unordered_set<ESM::RefNum, RefNumHash, RefNumEq> s;
@@ -292,6 +324,7 @@ namespace MWMP
             busyAvatars().erase(ref);
             unharmedAvatars().erase(ref);
             dryAvatars().erase(ref); // OT3-916
+            ownWaterAvatars().erase(ref); // OT3-943
             knownWerewolfAvatars().erase(ref);
         }
         Log(Debug::Info) << "[mp] avatar registry " << ref.mIndex << (on ? " +" : " -")

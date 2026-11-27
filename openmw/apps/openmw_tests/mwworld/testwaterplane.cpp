@@ -6,9 +6,11 @@
 // server/test/simpeerwater.test.ts.
 namespace
 {
+    using MWWorld::actorWaterLevel;
     using MWWorld::cellWaterPlane;
     using MWWorld::describeSimPeerWater;
     using MWWorld::diffRoomWater;
+    using MWWorld::scriptWaterCell;
     using MWWorld::simPeerRoomWaterLevel;
     using MWWorld::simPeerWaterPlane;
     using MWWorld::WaterCellInfo;
@@ -96,5 +98,45 @@ namespace
             "water planes: shared unchanged (nothing decides) | rooms: none | dry: none");
         EXPECT_EQ(describeSimPeerWater(WaterPlane{ false, 0.f }, false, {}, { "Fargoth's House" }, true),
             "water planes: shared off (the deciding cell) | rooms: none | dry: Fargoth's House");
+    }
+
+    // OT3-943: a water script acts on its own object's cell, not the peer player's.
+    TEST(MWWorldWaterPlaneTest, aWaterScriptMovesItsOwnCellNotThePlayers)
+    {
+        struct Cell
+        {
+            const char* mName;
+        };
+        Cell forgottenSewer{ "Old Mournhold: Forgotten Sewer" }; // the crank's cell
+        Cell peerParked{ "Seyda Neen, Census and Excise Office" }; // where the peer's player stands
+        // The bug: SetWaterLevel in the crank's script moved the peer player's cell.
+        EXPECT_EQ(scriptWaterCell(&forgottenSewer, &peerParked), &forgottenSewer);
+        // A global script (no object in a cell): the player's, as vanilla.
+        EXPECT_EQ(scriptWaterCell<Cell>(nullptr, &peerParked), &peerParked);
+        EXPECT_EQ(scriptWaterCell<Cell>(nullptr, nullptr), nullptr);
+        // With one interior loaded (a client, single player) both are the same cell.
+        EXPECT_EQ(scriptWaterCell(&forgottenSewer, &forgottenSewer), &forgottenSewer);
+    }
+
+    // OT3-943: an avatar's water is its owner's; every other actor keeps the cell's.
+    TEST(MWWorldWaterPlaneTest, anAvatarReadsItsOwnersWaterLevel)
+    {
+        // The Forgotten Sewer's record level is 0; A's crank lowered A's water to -550. A stands
+        // at a door landing at z -431: dry for A, 431 under the record's water.
+        const std::optional<float> forA = actorWaterLevel(true, 0.f, -550.f);
+        ASSERT_TRUE(forA.has_value());
+        EXPECT_EQ(*forA, -550.f);
+        EXPECT_FALSE(-431.f < *forA); // A's body is not under water
+        // B (no lever pulled) and every NPC: the cell's own level.
+        const std::optional<float> forB = actorWaterLevel(true, 0.f, std::nullopt);
+        ASSERT_TRUE(forB.has_value());
+        EXPECT_EQ(*forB, 0.f);
+        EXPECT_TRUE(-431.f < *forB);
+        // The torch lever raises A's water in Temple Sewers West (record -1500) to 850: A's body
+        // swims where A's client swims.
+        EXPECT_EQ(actorWaterLevel(true, -1500.f, 850.f), std::optional<float>(850.f));
+        // A dry cell has no water for anybody, whatever an owner declares.
+        EXPECT_EQ(actorWaterLevel(false, 0.f, 400.f), std::nullopt);
+        EXPECT_EQ(actorWaterLevel(false, 0.f, std::nullopt), std::nullopt);
     }
 }

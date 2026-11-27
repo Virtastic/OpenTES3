@@ -20,8 +20,13 @@
 #include "../mwworld/actionteleport.hpp"
 #include "../mwworld/cellstore.hpp"
 #include "../mwworld/scene.hpp"
+#include "../mwworld/waterplane.hpp"
 
 #include "../mwmechanics/actorutil.hpp"
+
+#include "../mwmp/puppets.hpp"
+
+#include "interpretercontext.hpp"
 
 namespace MWScript
 {
@@ -178,17 +183,39 @@ namespace MWScript
             }
         };
 
+        // OT3-943: the cell a water command acts on is the running script's own object's
+        // (waterplane.hpp scriptWaterCell): the sim peer holds many interiors at once, and its
+        // player's cell is not the crank's. Without an object in a cell (a global script), the
+        // player's, as vanilla.
+        static MWWorld::CellStore* waterScriptCell(Interpreter::Runtime& runtime)
+        {
+            const MWWorld::Ptr self = static_cast<InterpreterContext&>(runtime.getContext()).getReference(false);
+            MWWorld::CellStore* own = (!self.isEmpty() && self.isInCell()) ? self.getCell() : nullptr;
+            const MWWorld::Ptr player = MWMechanics::getPlayer();
+            MWWorld::CellStore* players = player.isInCell() ? player.getCell() : nullptr;
+            return MWWorld::scriptWaterCell(own, players);
+        }
+
+        // A level set in a cell: its own physics (on the peer, Scene::syncSimPeerWater re-reads
+        // every held cell) and, where it is the player's cell, the water drawn.
+        static void waterLevelChanged(MWWorld::CellStore* cell)
+        {
+            const MWWorld::Ptr player = MWMechanics::getPlayer();
+            if (MWMP::isSimPeer() || (player.isInCell() && player.getCell() == cell))
+                MWBase::Environment::get().getWorld()->setWaterHeight(cell->getWaterLevel());
+        }
+
         class OpGetWaterLevel : public Interpreter::Opcode0
         {
         public:
             void execute(Interpreter::Runtime& runtime) override
             {
-                if (!MWMechanics::getPlayer().isInCell())
+                MWWorld::CellStore* cell = waterScriptCell(runtime);
+                if (cell == nullptr)
                 {
                     runtime.push(0.f);
                     return;
                 }
-                MWWorld::CellStore* cell = MWMechanics::getPlayer().getCell();
                 if (cell->isExterior())
                     runtime.push(0.f); // vanilla oddity, return 0 even though water is actually at -1
                 else if (cell->getCell()->hasWater())
@@ -206,18 +233,15 @@ namespace MWScript
                 Interpreter::Type_Float level = runtime[0].mFloat;
                 runtime.pop();
 
-                if (!MWMechanics::getPlayer().isInCell())
-                {
+                MWWorld::CellStore* cell = waterScriptCell(runtime);
+                if (cell == nullptr)
                     return;
-                }
-
-                MWWorld::CellStore* cell = MWMechanics::getPlayer().getCell();
 
                 if (cell->getCell()->isExterior())
                     throw std::runtime_error("Can't set water level in exterior cell");
 
                 cell->setWaterLevel(level);
-                MWBase::Environment::get().getWorld()->setWaterHeight(cell->getWaterLevel());
+                waterLevelChanged(cell);
             }
         };
 
@@ -229,18 +253,15 @@ namespace MWScript
                 Interpreter::Type_Float level = runtime[0].mFloat;
                 runtime.pop();
 
-                if (!MWMechanics::getPlayer().isInCell())
-                {
+                MWWorld::CellStore* cell = waterScriptCell(runtime);
+                if (cell == nullptr)
                     return;
-                }
-
-                MWWorld::CellStore* cell = MWMechanics::getPlayer().getCell();
 
                 if (cell->getCell()->isExterior())
                     throw std::runtime_error("Can't set water level in exterior cell");
 
                 cell->setWaterLevel(cell->getWaterLevel() + level);
-                MWBase::Environment::get().getWorld()->setWaterHeight(cell->getWaterLevel());
+                waterLevelChanged(cell);
             }
         };
 
