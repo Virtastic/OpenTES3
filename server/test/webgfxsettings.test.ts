@@ -170,9 +170,21 @@ test('?modernfog=0 still turns the distant fog off', page, () => {
   assert.equal(cfg.get('Fog')!.has('distant land fog end'), false);
 });
 
+test('the composite-map A/B knobs write nothing by default and the engine key when asked', page, () => {
+  for (const tier of ['low', 'mid', 'high']) {
+    const t = pageSettings(`?tier=${tier}`, { mp: true }).get('Terrain')!;
+    assert.equal(t.has('composite map level'), false, `${tier}: engine default composite map level`);
+    assert.equal(t.has('composite map resolution'), false, `${tier}: engine default composite map resolution`);
+  }
+  const ab = pageSettings('?tier=high&complevel=1&compres=1024', { mp: true }).get('Terrain')!;
+  assert.equal(ab.get('composite map level'), '1');
+  assert.equal(ab.get('composite map resolution'), '1024');
+  assert.equal(pageSettings('?tier=low&complevel=-1', { mp: true }).get('Terrain')!.get('composite map level'), '-1');
+});
+
 test('every key the page writes is a real engine setting in its section', both, () => {
   const defaults = parseCfg(readFileSync(defaultsPath, 'utf8'));
-  for (const search of ['?tier=low', '?tier=mid', '?tier=high&aa=4&rs=0.5']) {
+  for (const search of ['?tier=low', '?tier=mid', '?tier=high&aa=4&rs=0.5', '?tier=mid&complevel=1&compres=1024&fogend=24000']) {
     for (const mp of [false, true]) {
       const cfg = pageSettings(search, { mp });
       for (const [sec, kv] of cfg) {

@@ -2747,6 +2747,14 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
            // little there to see. Negative = fewer vertices. ?vlod=N / ?lodfactor=N to sweep (QA).
            'vertex lod mod = ' + ((/[?&]vlod=(-?\d+)/.exec(location.search)||[])[1] || '-1') + '\n' +
            'lod factor = ' + ((/[?&]lodfactor=([0-9.]+)/.exec(location.search)||[])[1] || '1.0') + '\n' +
+           // OT3-917 A/B (QA only; nothing is written without the parameter, so the engine
+           // defaults stand): a terrain chunk of 2^complevel cells or more draws one composite map
+           // of compres x compres texels instead of its layer textures. At 0/512 the land from about
+           // one cell out is a 512-texel picture of a whole cell (blurry next to the 16-tiles-per-cell
+           // layers nearer). ?complevel=1 keeps the one-cell chunks layered (more draw calls);
+           // ?compres=1024 sharpens every composite map (4x its GPU memory).
+           (/[?&]complevel=(-?\d+)/.test(location.search) ? 'composite map level = ' + RegExp.$1 + '\n' : '') +
+           (/[?&]compres=(\d+)/.test(location.search) ? 'composite map resolution = ' + RegExp.$1 + '\n' : '') +
            '[Water]\n' +
            'shader = true\n' +                     // real water shader (reflections/refractions)
            // reflection detail: 0=sky only (no scene geometry re-rendered into the reflection),
