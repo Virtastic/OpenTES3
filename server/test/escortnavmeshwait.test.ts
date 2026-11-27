@@ -98,7 +98,7 @@ test('only buildProvisionalPath marks a path provisional; every other builder cl
   assert.ok(hpp.includes('bool mProvisional = false;'), 'off by default');
   const cpp = read(MECH, 'pathfinding.cpp');
   const prov = code(body(cpp, 'bool PathFinder::buildProvisionalPath('));
-  assert.match(prov, /mCell = actor\.getCell\(\);\s*buildPathByPathgridImpl\(startPoint, endPoint, pathgridGraph, std::back_inserter\(mPath\)\);/,
+  assert.match(prov, /mCell = actor\.getCell\(\);\s*buildPathByPathgridImpl\(actor, startPoint, endPoint, pathgridGraph, std::back_inserter\(mPath\)\);/,
     'the cell is set before the pathgrid walk reads it');
   assert.match(prov, /mProvisional = mConstructed;\s*return mConstructed;/, 'provisional only when it built something');
   for (const sig of ['void PathFinder::buildStraightPath(', 'void PathFinder::buildPathByNavMesh(', 'void PathFinder::buildPath(']) {

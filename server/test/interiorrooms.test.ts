@@ -47,7 +47,8 @@ function block(text: string, sig: string): string {
 test('two physics bodies meet only in the same room, before any phase rule', { skip: skipEngine }, () => {
   const f = src('phasefilter.hpp');
   const roomOf = block(f, 'inline std::uint32_t roomOf(');
-  assert.match(roomOf, /holder != nullptr \? holder->getRoom\(\) : 0/, 'a body without a holder (heightfield, water) is room 0, the exterior');
+  assert.match(roomOf, /if \(holder != nullptr\)\s*return holder->getRoom\(\);\s*return isRoomWater\(object\) \? static_cast<std::uint32_t>\(object->getUserIndex3\(\)\) : 0;/,
+    'a body without a holder (heightfield) is room 0, the exterior; an interior water plane (OT3-913) is its own room');
   const pc = block(f, 'inline bool phasesCollide(const btCollisionObject* me, const btCollisionObject* other)');
   const room = pc.indexOf('if (!sameRoom(me, other))');
   assert.ok(room > 0, 'phasesCollide refuses bodies of two rooms');
@@ -182,7 +183,7 @@ test('OT3-875: line of sight, the AI\'s rays and the door push test meet only th
   assert.match(cr, /roomOf = ignoreList\.empty\(\) \? nullptr : ignoreList\.front\(\);/);
   assert.match(cr, /ClosestNotMeRayResultCallback resultCallback\(ignoreList, targetCollisionObjects, btFrom, btTo, roomOf\);/);
   assert.match(block(src('closestnotmerayresultcallback.cpp'), 'bool ClosestNotMeRayResultCallback::needsCollision('),
-    /mRoomOf == nullptr \|\| sameRoom\(mRoomOf, /);
+    /mRoomOf == nullptr \? unroomedQueryMeets\([\s\S]*?: sameRoom\(mRoomOf, /);
   // The AI rays that passed no caster now pass the actor, so the filter applies.
   assert.match(app('mwmechanics/aipackage.cpp'), /castRay\(startPoint, endPoint, \{ actor \}, \{\},/, 'shortcutPath');
   assert.match(app('mwmechanics/pathfinding.cpp'), /castRay\(from, to, \{ actor \}, \{\}, mask\)/, 'the pathgrid shortcut');
