@@ -3,9 +3,10 @@
 # OT3-745: builds the inbound-decode fuzz target on a host with only g++ (no clang/libFuzzer, no
 # CMake configure, no OSG or LuaJIT install): Lua 5.4 from the fetched deps sources (the version
 # the browser clients run), sol3 from extern/, the OSG headers of deps/wasm64, and
-# serialization.cpp and esm/formid.cpp with the stubs in host_stubs.cpp. Two binaries, both ASan + UBSan:
-#   mwmp_fuzz_gcc        the coverage-guided driver (gccfuzz.cpp), trace-pc + trace-cmp coverage
-#   mwmp_fuzz_replay     the standalone replay driver (fuzz_inbound.cpp MWMP_FUZZ_STANDALONE)
+# serialization.cpp and esm/formid.cpp with the stubs in host_stubs.cpp. Three binaries, all ASan + UBSan:
+#   mwmp_fuzz_gcc              the coverage-guided driver (gccfuzz.cpp), trace-pc + trace-cmp coverage
+#   mwmp_fuzz_replay           the standalone replay driver (fuzz_inbound.cpp MWMP_FUZZ_STANDALONE)
+#   mwmp_serialization_check   host checks of serialize/deserialize (serialization_check.cpp)
 #
 # usage: host-gcc.sh OUT_DIR [DEPS_DIR]    (DEPS_DIR default: <repo>/deps; it needs
 #        src/lua-5.4.7 and wasm64/include, from wasm-build/fetch-deps.sh + build-deps.sh)
@@ -45,9 +46,12 @@ build "$OUT/inbounddecode_replay.o" "$OMW/apps/openmw/mwmp/inbounddecode.cpp" &
 build "$OUT/host_stubs.o" "$HERE/host_stubs.cpp" &
 build "$OUT/formid.o" "$OMW/components/esm/formid.cpp" &
 build "$OUT/gccfuzz.o" "$HERE/gccfuzz.cpp" &
+build "$OUT/serialization_check.o" "$HERE/serialization_check.cpp" &
 wait
 "$CXX" $SAN -o "$OUT/mwmp_fuzz_gcc" "$OUT/gccfuzz.o" "$OUT/fuzz_inbound.o" "$OUT/inbounddecode.o" \
   "$OUT/serialization.o" "$OUT/host_stubs.o" "$OUT/formid.o" "$OUT"/lua/*.o -ldl -lm
 "$CXX" $SAN -o "$OUT/mwmp_fuzz_replay" "$OUT/fuzz_inbound_replay.o" "$OUT/inbounddecode_replay.o" \
   "$OUT/serialization_replay.o" "$OUT/host_stubs.o" "$OUT/formid.o" "$OUT"/lua/*.o -ldl -lm
-echo "host-gcc.sh: built $OUT/mwmp_fuzz_gcc and $OUT/mwmp_fuzz_replay"
+"$CXX" $SAN -o "$OUT/mwmp_serialization_check" "$OUT/serialization_check.o" "$OUT/serialization_replay.o" \
+  "$OUT/host_stubs.o" "$OUT/formid.o" "$OUT"/lua/*.o -ldl -lm
+echo "host-gcc.sh: built $OUT/mwmp_fuzz_gcc, $OUT/mwmp_fuzz_replay and $OUT/mwmp_serialization_check"

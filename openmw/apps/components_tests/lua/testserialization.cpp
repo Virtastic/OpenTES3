@@ -193,6 +193,36 @@ namespace
         EXPECT_ERROR(lua.safe_script("ro_t.nested.x = 5"), "userdata value");
     }
 
+    // OT3-937: deserialize reads back the 32 nested tables serialize writes, refuses deeper ones
+    // with an exception, and makes room on the Lua stack per level (20 nested key/value tables used
+    // to push past the end of it: an ASan heap-buffer-overflow in lua_createtable, apps/mwmp_fuzz).
+    TEST(LuaSerializationTest, NestedTables)
+    {
+        sol::state lua;
+        lua.safe_script(R"(
+            function nest(n) local t = { leaf = true } for i = 1, n - 1 do t = { k = t } end return t end
+        )");
+        sol::function nest = lua["nest"];
+        const std::string deepest = LuaUtil::serialize(nest(32));
+        sol::table t = LuaUtil::deserialize(lua, deepest);
+        for (int i = 1; i < 32; ++i)
+            t = t.get<sol::table>("k");
+        EXPECT_TRUE(t.get<bool>("leaf"));
+        EXPECT_ERROR(LuaUtil::serialize(nest(33)), "Can not serialize more than 32 nested tables");
+
+        // 33 levels by hand: version, then 33 x (TABLE_START, short string "k"), a value, the ends.
+        std::string body(1, '\0');
+        for (int i = 0; i < 33; ++i)
+            body += std::string("\x03\x21k", 3);
+        body += std::string("\x02\x01", 2);
+        body += std::string(33, '\x04');
+        EXPECT_ERROR(LuaUtil::deserialize(lua, body), "Can not deserialize more than 32 nested tables");
+        EXPECT_ERROR(LuaUtil::deserialize(lua, std::string(1, '\0') + std::string(4000, '\x03')),
+            "Can not deserialize more than 32 nested tables");
+        // The state is still usable after the refusals.
+        EXPECT_EQ(LuaUtil::deserialize(lua, deepest).get_type(), sol::type::table);
+    }
+
     struct TestStruct1
     {
         double a, b;

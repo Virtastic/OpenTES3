@@ -197,6 +197,18 @@ namespace LuaUtil
             throw std::runtime_error("Value is not serializable.");
     }
 
+    // OT3-937: serialize refuses more than 32 nested tables (recursionCounter, counting each key and
+    // value level); deserialize refuses the same, so whatever serialize writes still reads back.
+    // Both make room on the Lua stack at every level first. Only LUA_MINSTACK (20) slots are
+    // guaranteed to a C function, and each level keeps some: deserialize its table, a pending key
+    // and the value being read (a userdata push needs a slot or two more for its metatable),
+    // serialize the table and the key/value of its iteration. Without the check about 20 nested
+    // key/value tables pushed past the end of the Lua stack: a heap-buffer overflow in
+    // lua_createtable on deserialize (an event body, a save, storage) and in lua_pushvalue under
+    // the table iteration on serialize (ASan, apps/mwmp_fuzz), not an exception.
+    constexpr int sMaxNestedTables = 32;
+    constexpr int sStackSlotsPerLevel = 8;
+
     static void serialize(
         BinaryData& out, const sol::object& obj, const UserdataSerializer* customSerializer, int recursionCounter)
     {
@@ -208,9 +220,11 @@ namespace LuaUtil
             serializeUserdata(out, obj, customSerializer);
         else if (obj.is<sol::lua_table>())
         {
-            if (recursionCounter >= 32)
+            if (recursionCounter >= sMaxNestedTables)
                 throw std::runtime_error(
                     "Can not serialize more than 32 nested tables. Likely the table contains itself.");
+            if (!lua_checkstack(obj.lua_state(), sStackSlotsPerLevel))
+                throw std::runtime_error("Lua stack overflow during serialization.");
             sol::table table = obj;
             appendType(out, SerializedType::TABLE_START);
             for (auto& [key, value] : table)
@@ -237,9 +251,11 @@ namespace LuaUtil
             throw std::runtime_error("Unknown Lua type.");
     }
 
-    static void deserializeImpl(
-        lua_State* lua, std::string_view& binaryData, const UserdataSerializer* customSerializer, bool readOnly)
+    static void deserializeImpl(lua_State* lua, std::string_view& binaryData,
+        const UserdataSerializer* customSerializer, bool readOnly, int recursionCounter)
     {
+        if (!lua_checkstack(lua, sStackSlotsPerLevel))
+            throw std::runtime_error("Lua stack overflow during deserialization.");
         if (binaryData.empty())
             throw std::runtime_error("Unexpected end of serialized data.");
         unsigned char type = binaryData[0];
@@ -288,11 +304,13 @@ namespace LuaUtil
             }
             case SerializedType::TABLE_START:
             {
+                if (recursionCounter >= sMaxNestedTables)
+                    throw std::runtime_error("Can not deserialize more than 32 nested tables.");
                 lua_createtable(lua, 0, 0);
                 while (!binaryData.empty() && binaryData[0] != char(SerializedType::TABLE_END))
                 {
-                    deserializeImpl(lua, binaryData, customSerializer, readOnly);
-                    deserializeImpl(lua, binaryData, customSerializer, readOnly);
+                    deserializeImpl(lua, binaryData, customSerializer, readOnly, recursionCounter + 1);
+                    deserializeImpl(lua, binaryData, customSerializer, readOnly, recursionCounter + 1);
                     lua_settable(lua, -3);
                 }
                 if (binaryData.empty())
@@ -403,9 +421,20 @@ namespace LuaUtil
             throw std::runtime_error("Incorrect version of Lua serialization format: "
                 + std::to_string(static_cast<unsigned>(binaryData[0])));
         binaryData = binaryData.substr(1);
-        deserializeImpl(lua, binaryData, customSerializer, readOnly);
-        if (!binaryData.empty())
-            throw std::runtime_error("Unexpected data after serialized object");
+        // A refused body leaves no partial tables on the Lua stack (OT3-937): a caller outside a
+        // protected call (LuaEvents::load) would otherwise keep them for the life of the state.
+        const int top = lua_gettop(lua);
+        try
+        {
+            deserializeImpl(lua, binaryData, customSerializer, readOnly, 0);
+            if (!binaryData.empty())
+                throw std::runtime_error("Unexpected data after serialized object");
+        }
+        catch (...)
+        {
+            lua_settop(lua, top);
+            throw;
+        }
         return sol::stack::pop<sol::object>(lua);
     }
 

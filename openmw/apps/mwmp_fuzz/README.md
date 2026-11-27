@@ -124,7 +124,12 @@ which). Each must replay clean, under either build:
 
 ```
 ci/capped.sh 2 -- ~/opentes3-work/fuzz/build/mwmp_fuzz_replay openmw/apps/mwmp_fuzz/regress/*
+ci/capped.sh 2 -- ~/opentes3-work/fuzz/build/mwmp_serialization_check
 ```
+
+`mwmp_serialization_check` (`serialization_check.cpp`) runs the serialize/deserialize cases of
+those bugs on the host; the same cases are in `apps/components_tests/lua/testserialization.cpp`
+for the gtest build.
 
 ## 3. Run
 
