@@ -895,7 +895,7 @@ test('OT3-250: the hand-written ripple compute modules validate (naga) and match
 
 test('OT3-249: weather particles (rain, NIF snow/ash/blight) have their permutations: particle + simpleLighting, particleOcclusion off', opts, async () => {
   const m = await loadPerms();
-  const keys = new Set(m.permutations().map(([t, d]: [string, Record<string, string>]) => m.permutationKey(t, d)));
+  const keys = new Set<string>(m.permutations().map(([t, d]: [string, Record<string, string>]) => m.permutationKey(t, d)));
   const has = (want: Record<string, string>) => [...keys].filter((k) => k.startsWith('compatibility/objects.frag|')
     && Object.entries(want).every(([n, v]) => k.split('|').includes(`${n}=${v}`)));
   // sky.cpp: every precipitation system is lit simply; the rain has no soft effect, the NIF effects
