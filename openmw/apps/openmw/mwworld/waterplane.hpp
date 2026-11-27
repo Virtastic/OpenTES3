@@ -1,9 +1,12 @@
 #ifndef GAME_MWWORLD_WATERPLANE_H
 #define GAME_MWWORLD_WATERPLANE_H
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -111,6 +114,55 @@ namespace MWWorld
                 changes.mSet.emplace_back(room, level);
         }
         return changes;
+    }
+
+    // MP: WHAT THE PEER SAYS ABOUT ITS WATER PLANES (OT3-912, OT3-913; s912 reads it).
+    //
+    // Scene::syncSimPeerWater says "[mp] water planes: ..." whenever the held cells change what
+    // it decided: the shared plane's state and why, the held interiors that have their own plane
+    // (with their levels) and the held interiors without water. A scenario can then tell on the
+    // real peer that a dry interior loaded after the exteriors left the shared plane on, and that a
+    // wet interior got a plane of its own at its own level.
+    //
+    // `shared` is what simPeerWaterPlane decided (nullopt: left as it was), `exteriorHeld` whether
+    // that came from a held exterior, `rooms` the (cell, level) of each held interior with water,
+    // `dry` the held interiors without. Names are sorted, so the held set's order never changes the
+    // text. With `withLevels` false the levels are left out: that is the key a change is judged by,
+    // so a SetWaterLevel run every frame (Tribunal's water cranks) does not say a line a frame.
+    inline std::string describeSimPeerWater(const std::optional<WaterPlane>& shared, bool exteriorHeld,
+        std::vector<std::pair<std::string, float>> rooms, std::vector<std::string> dry, bool withLevels)
+    {
+        const auto level = [](float v) {
+            const float r = std::round(v);
+            return std::to_string(static_cast<long long>(r));
+        };
+        std::string out = "water planes: shared ";
+        if (!shared.has_value())
+            out += "unchanged (nothing decides)";
+        else
+        {
+            out += shared->mEnabled ? "on" : "off";
+            if (shared->mEnabled && withLevels)
+                out += " at " + level(shared->mHeight);
+            out += exteriorHeld ? " (an exterior is held)" : " (the deciding cell)";
+        }
+        std::sort(rooms.begin(), rooms.end());
+        std::sort(dry.begin(), dry.end());
+        out += " | rooms:";
+        if (rooms.empty())
+            out += " none";
+        for (std::size_t i = 0; i < rooms.size(); ++i)
+        {
+            out += (i == 0 ? " " : "; ") + rooms[i].first;
+            if (withLevels)
+                out += " at " + level(rooms[i].second);
+        }
+        out += " | dry:";
+        if (dry.empty())
+            out += " none";
+        for (std::size_t i = 0; i < dry.size(); ++i)
+            out += (i == 0 ? " " : "; ") + dry[i];
+        return out;
     }
 }
 

@@ -15,7 +15,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const APPS = fileURLToPath(new URL('../../openmw/apps', import.meta.url));
 const src = (rel: string): string => readFileSync(join(APPS, rel), 'utf8');
@@ -117,4 +117,52 @@ test('the scene applies it on the peer only: each load (before insertCell), each
   const w = block(src('openmw/mwworld/worldimp.cpp'), 'void World::setWaterHeight(const float height)');
   assert.match(w, /if \(MWMP::isSimPeer\(\)\)\s*mWorldScene->syncSimPeerWater\(\);\s*else\s*mPhysics->setWaterHeight\(height\);/,
     'SetWaterLevel in the peer\'s interior does not move the exteriors\' plane');
+});
+
+// OT3-912/913: WHAT THE PEER SAYS. Scene::syncSimPeerWater says one "[mp] water planes" line when
+// its decision changes (waterplane.hpp describeSimPeerWater); s912 reads it through
+// wasm-build/mp-scenarios/_waterplanes.mjs. The strings below are testwaterplane.cpp's.
+const WATER_LIB = join(process.cwd(), '..', 'wasm-build', 'mp-scenarios', '_waterplanes.mjs');
+const skipLib = existsSync(WATER_LIB) ? false : 'wasm-build/ is not in this build context';
+type Parsed = { shared: { on: boolean | null; at: number | null; why: string }; rooms: { cell: string; level: number }[]; dry: string[] } | null;
+interface WaterLib {
+  parseWaterPlanes: (text: string) => Parsed;
+  exteriorPlaneOn: (p: NonNullable<Parsed>) => boolean;
+  listsDry: (p: NonNullable<Parsed>, cell: string) => boolean;
+  roomPlaneOf: (p: NonNullable<Parsed>, cell: string) => { cell: string; level: number } | null;
+}
+const loadWater = async () => await import(pathToFileURL(WATER_LIB).href) as WaterLib;
+
+test('s912 reads the line the peer says (the C++ test\'s strings)', { skip: skipLib }, async () => {
+  const { parseWaterPlanes, exteriorPlaneOn, listsDry, roomPlaneOf } = await loadWater();
+  const line = '[22:44:02.190 I] [mp] water planes: shared on at 0 (an exterior is held) | rooms: Addamasartus at -760; Zeta Cave at -760'
+    + ' | dry: Arrille; Seyda Neen, Census and Excise Office';
+  const p = parseWaterPlanes(line);
+  assert.ok(p);
+  assert.deepEqual(p.shared, { on: true, at: 0, why: 'exterior' });
+  assert.equal(exteriorPlaneOn(p), true);
+  assert.deepEqual(roomPlaneOf(p, 'addamasartus'), { cell: 'Addamasartus', level: -760 });
+  assert.equal(listsDry(p, 'Seyda Neen, Census and Excise Office'), true, 'a cell name with a comma is one name');
+  assert.equal(listsDry(p, 'Addamasartus'), false);
+  const none = parseWaterPlanes('water planes: shared unchanged (nothing decides) | rooms: none | dry: none');
+  assert.ok(none);
+  assert.deepEqual(none, { shared: { on: null, at: null, why: 'unchanged' }, rooms: [], dry: [] });
+  const off = parseWaterPlanes("water planes: shared off (the deciding cell) | rooms: none | dry: Fargoth's House");
+  assert.ok(off);
+  assert.deepEqual(off.shared, { on: false, at: null, why: 'deciding' });
+  assert.equal(exteriorPlaneOn(off), false, 'the bug\'s shape: the exteriors\' plane switched off');
+  assert.equal(exteriorPlaneOn(parseWaterPlanes('water planes: shared on at -760 (the deciding cell) | rooms: none | dry: none')!), false);
+  assert.equal(parseWaterPlanes('[mp] avatar #2 submerged: breath=20'), null);
+});
+
+test('the peer says it on a change of the level-free key, with "[mp]" (simpeer.ts logs only those at info)', { skip: skipEngine }, () => {
+  const fn = block(src('openmw/mwworld/scene.cpp'), 'void Scene::syncSimPeerWater(const CellStore* deciding)');
+  assert.match(fn, /std::string key = describeSimPeerWater\(plane, fromExterior, rooms, dry, false\);/);
+  assert.match(fn, /if \(key != saidKey\)/);
+  assert.match(fn, /Log\(Debug::Info\) << "\[mp\] " << describeSimPeerWater\(plane, fromExterior, rooms, dry, true\);/);
+  assert.ok(fn.indexOf('describeSimPeerWater') < fn.indexOf('if (!plane.has_value())'), 'said before the unchanged-plane return');
+  const h = block(src('openmw/mwworld/waterplane.hpp'), 'inline std::string describeSimPeerWater(');
+  for (const lit of ['"water planes: shared "', '"unchanged (nothing decides)"', '" (an exterior is held)"', '" (the deciding cell)"', '" | rooms:"', '" | dry:"', '" none"'])
+    assert.ok(h.includes(lit), `describeSimPeerWater says ${lit} (_waterplanes.mjs parses it)`);
+  assert.match(src('openmw_tests/mwworld/testwaterplane.cpp'), /peerSaysItsPlanesSortedAndKeyedWithoutLevels/);
 });

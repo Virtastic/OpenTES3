@@ -7,6 +7,7 @@
 namespace
 {
     using MWWorld::cellWaterPlane;
+    using MWWorld::describeSimPeerWater;
     using MWWorld::diffRoomWater;
     using MWWorld::simPeerRoomWaterLevel;
     using MWWorld::simPeerWaterPlane;
@@ -75,5 +76,25 @@ namespace
         changes = diffRoomWater({ { 0, 0.f } }, { { 0, 0.f } });
         EXPECT_EQ(changes.mRemove, (std::vector<std::uint32_t>{ 0 }));
         EXPECT_TRUE(changes.mSet.empty());
+    }
+
+    // OT3-912/913: the line the peer says when its planes change (s912 reads it).
+    TEST(MWWorldWaterPlaneTest, peerSaysItsPlanesSortedAndKeyedWithoutLevels)
+    {
+        const std::optional<WaterPlane> shared = WaterPlane{ true, 0.f };
+        const std::string said = describeSimPeerWater(shared, true, { { "Zeta Cave", -760.4f }, { "Addamasartus", -760.f } },
+            { "Seyda Neen, Census and Excise Office", "Arrille" }, true);
+        EXPECT_EQ(said,
+            "water planes: shared on at 0 (an exterior is held) | rooms: Addamasartus at -760; Zeta Cave at -760"
+            " | dry: Arrille; Seyda Neen, Census and Excise Office");
+        // The key: no levels, so a SetWaterLevel run every frame does not change it.
+        EXPECT_EQ(describeSimPeerWater(shared, true, { { "Addamasartus", -700.f } }, {}, false),
+            describeSimPeerWater(shared, true, { { "Addamasartus", -760.f } }, {}, false));
+        EXPECT_NE(describeSimPeerWater(shared, true, { { "Addamasartus", -700.f } }, {}, true),
+            describeSimPeerWater(shared, true, { { "Addamasartus", -760.f } }, {}, true));
+        EXPECT_EQ(describeSimPeerWater(std::nullopt, false, {}, {}, true),
+            "water planes: shared unchanged (nothing decides) | rooms: none | dry: none");
+        EXPECT_EQ(describeSimPeerWater(WaterPlane{ false, 0.f }, false, {}, { "Fargoth's House" }, true),
+            "water planes: shared off (the deciding cell) | rooms: none | dry: Fargoth's House");
     }
 }

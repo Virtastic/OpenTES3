@@ -604,6 +604,28 @@ namespace MWWorld
                 deciding->getWaterLevel() };
         const std::optional<WaterPlane> plane
             = simPeerWaterPlane(heldExteriorLevel, deciding != nullptr ? &info : nullptr);
+
+        // OT3-912/913: say what was decided whenever it changes (waterplane.hpp describeSimPeerWater;
+        // s912 reads the line). The key leaves the levels out: a water crank's SetWaterLevel runs
+        // every frame.
+        {
+            std::vector<std::pair<std::string, float>> rooms;
+            for (const auto& [held, level] : wetRooms)
+                rooms.emplace_back(std::string(held->getCell()->getDescription()), level);
+            std::vector<std::string> dry;
+            for (const CellStore* held : mActiveCells)
+                if (!held->getCell()->isExterior() && !held->getCell()->hasWater())
+                    dry.emplace_back(held->getCell()->getDescription());
+            const bool fromExterior = heldExteriorLevel.has_value();
+            static std::string saidKey;
+            std::string key = describeSimPeerWater(plane, fromExterior, rooms, dry, false);
+            if (key != saidKey)
+            {
+                saidKey = std::move(key);
+                Log(Debug::Info) << "[mp] " << describeSimPeerWater(plane, fromExterior, rooms, dry, true);
+            }
+        }
+
         if (!plane.has_value())
             return;
         if (plane->mEnabled)
