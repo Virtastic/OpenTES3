@@ -1,3 +1,6 @@
+#include <cmath>
+#include <limits>
+
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
@@ -221,6 +224,23 @@ namespace
             "Can not deserialize more than 32 nested tables");
         // The state is still usable after the refusals.
         EXPECT_EQ(LuaUtil::deserialize(lua, deepest).get_type(), sol::type::table);
+    }
+
+    // OT3-938: a NaN table key is refused with an exception; lua_settable would raise a Lua error.
+    TEST(LuaSerializationTest, NanKey)
+    {
+        sol::state lua;
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        std::string body("\x00\x03\x00", 3);
+        body.append(reinterpret_cast<const char*>(&nan), sizeof(nan));
+        body += std::string("\x02\x01\x04", 3);
+        EXPECT_ERROR(LuaUtil::deserialize(lua, body), "NaN table key in serialized data.");
+
+        std::string value("\x00\x03\x21k\x00", 5);
+        value.append(reinterpret_cast<const char*>(&nan), sizeof(nan));
+        value += '\x04';
+        sol::table t = LuaUtil::deserialize(lua, value);
+        EXPECT_TRUE(std::isnan(t.get<double>("k")));
     }
 
     struct TestStruct1

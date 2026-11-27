@@ -2,6 +2,8 @@
 // See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "serialization.hpp"
 
+#include <cmath>
+
 #include <osg/Matrixf>
 #include <osg/Quat>
 #include <osg/Vec2f>
@@ -310,6 +312,13 @@ namespace LuaUtil
                 while (!binaryData.empty() && binaryData[0] != char(SerializedType::TABLE_END))
                 {
                     deserializeImpl(lua, binaryData, customSerializer, readOnly, recursionCounter + 1);
+                    // OT3-938: lua_settable raises a Lua error for a NaN key ("table index is NaN"),
+                    // which a caller's catch of C++ exceptions does not see: in receiveEvent it
+                    // escaped through protectedCall and callEventHandlers, dropping the rest of
+                    // the frame's events and its Lua update. No Lua table holds a NaN key, so the
+                    // body is malformed: refuse it as one.
+                    if (lua_type(lua, -1) == LUA_TNUMBER && std::isnan(lua_tonumber(lua, -1)))
+                        throw std::runtime_error("NaN table key in serialized data.");
                     deserializeImpl(lua, binaryData, customSerializer, readOnly, recursionCounter + 1);
                     lua_settable(lua, -3);
                 }

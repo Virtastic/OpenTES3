@@ -8,8 +8,10 @@
 #include <cstdio>
 #include <cstring>
 #include <exception>
+#include <limits>
 #include <string>
 
+#include <components/lua/luastate.hpp>
 #include <components/lua/serialization.hpp>
 
 namespace
@@ -72,11 +74,56 @@ namespace
         CHECK(lua_gettop(lua) == top); // a refusal leaves nothing on the stack
         CHECK(LuaUtil::deserialize(lua, deepest).get_type() == sol::type::table);
     }
+
+    // OT3-938: a NaN key is refused with an exception, not a Lua error out of lua_settable (which
+    // a caller's catch of C++ exceptions does not see), here inside a protected call as
+    // ScriptsContainer::receiveEvent runs it.
+    void nanKey()
+    {
+        sol::state lua;
+        std::string body("\x00\x03\x00", 3);
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        body.append(reinterpret_cast<const char*>(&nan), sizeof(nan));
+        body += std::string("\x02\x01\x04", 3);
+        const int top = lua_gettop(lua);
+        bool refused = false;
+        std::string why;
+        bool escaped = false;
+        try
+        {
+            LuaUtil::protectedCall(lua.lua_state(), [&](LuaUtil::LuaView&) {
+                try
+                {
+                    LuaUtil::deserialize(lua, body);
+                }
+                catch (const std::exception& e)
+                {
+                    refused = true;
+                    why = e.what();
+                }
+            });
+        }
+        catch (const std::exception& e)
+        {
+            escaped = true;
+            std::printf("  escaped the protected call: %s\n", e.what());
+        }
+        CHECK(!escaped);
+        CHECK(refused && why.find("NaN table key") != std::string::npos);
+        CHECK(lua_gettop(lua) == top);
+        // A NaN value (not a key) is fine.
+        std::string value("\x00\x03\x21k\x00", 5);
+        value.append(reinterpret_cast<const char*>(&nan), sizeof(nan));
+        value += '\x04';
+        sol::table t = LuaUtil::deserialize(lua, value);
+        CHECK(t.get<double>("k") != t.get<double>("k"));
+    }
 }
 
 int main()
 {
     nestedTables();
+    nanKey();
     std::printf("mwmp_serialization_check: %s (%d failure(s))\n", sFailures ? "FAILED" : "ok", sFailures);
     return sFailures ? 1 : 0;
 }
