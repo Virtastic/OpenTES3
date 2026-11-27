@@ -6332,7 +6332,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   tx.addEventListener('keydown', function(e){ e.stopPropagation(); chatKey(e); });
 
   // ================================ SOCIAL ================================
-  var socialOpen = false, seenOpenSocial = 0, sTab = 'friends', seenSocialResult = '', seenFinderSeq = 0, answeredFollowSeq = 0, seenFollowSeq = 0, answeredTradeSeq = 0, seenTradeSeq = 0, closedInspectSeq = 0;
+  var socialOpen = false, seenOpenSocial = 0, sTab = 'friends', seenSocialResult = '', seenFinderSeq = 0, answeredFollowSeq = 0, seenFollowSeq = 0, answeredTradeSeq = 0, seenTradeSeq = 0, tradeOpenedSocial = false, closedInspectSeq = 0;
   // OT3-650: the letter being written, kept across re-renders (the panel rebuilds its DOM).
   var mailDraft = { to: '', subject: '', body: '', gold: '', qty: {} }, mailSentSeq = 0;
   // CHAT VISIBILITY, remembered per browser. Some players want the world without a chat box
@@ -6443,6 +6443,23 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     return true;
   }
   /*END TRADEOFFER*/
+  /*TRADECARD*/
+  // OT3-177 / OT3-952: what a new trade mirror does to the page. An ask is a toast; the trade
+  // OPENING brings the Social panel up (the card lives there); the trade ENDING takes down the
+  // panel IT brought up. That last half was missing: the card went, the friends tab stayed, the
+  // engine stayed in Interface (no movement) and the client kept renewing UiBusy, so the server
+  // refused every later trade/duel/invite ask to that player as 'busy' until they closed the
+  // panel by hand (s463, s461 on c2ab0bde: one trade, then nothing but 'busy'). A panel the
+  // player already had open when the trade opened is theirs and stays.
+  // tro: the mirror (phase ask|open|end); returns { act: 'prompt'|'open'|'close'|null, byTrade }.
+  function omwTradeCardStep(tro, socialOpen, byTrade){
+    if (!tro) return { act: null, byTrade: byTrade };
+    if (tro.phase === 'ask') return { act: 'prompt', byTrade: byTrade };
+    if (tro.phase === 'open') return socialOpen ? { act: null, byTrade: byTrade } : { act: 'open', byTrade: true };
+    if (tro.phase === 'end') return { act: byTrade && socialOpen ? 'close' : null, byTrade: false };
+    return { act: null, byTrade: byTrade };
+  }
+  /*END TRADECARD*/
   /*SOCIALTEXT*/
   function omwSocialText(res){
     if (!res || !res.op) return '';
@@ -8236,10 +8253,13 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       if (pfw && pfw.seq > seenFollowSeq){ seenFollowSeq = pfw.seq; sTab = 'friends'; omwPromptShow({ kind: 'info', text: 'A party member asks you to follow. Press O to answer.' }); }
       // OT3-177: a trade ask is a toast; the trade OPENING (you accepted) brings the card up.
       var tro = pj(m.trade);
+      // OT3-952: the trade's end closes the panel the trade opened (omwTradeCardStep).
       if (tro && tro.seq > seenTradeSeq){ seenTradeSeq = tro.seq;
-        if (tro.phase === 'ask') omwPromptShow({ kind: 'trade', from: String(tro.from || ''), seq: tro.seq,
+        var tstep = omwTradeCardStep(tro, socialOpen, tradeOpenedSocial); tradeOpenedSocial = tstep.byTrade;
+        if (tstep.act === 'prompt') omwPromptShow({ kind: 'trade', from: String(tro.from || ''), seq: tro.seq,
           text: String(tro.from || 'Someone') + ' wants to trade. Y: accept · N: decline' });
-        else if (tro.phase === 'open' && !socialOpen){ sTab = 'friends'; openSocial(); } }
+        else if (tstep.act === 'open'){ sTab = 'friends'; openSocial(); }
+        else if (tstep.act === 'close') closeSocial(); }
     }
     if (cs > seenChatSeq){ appendFeed(cs - seenChatSeq); seenChatSeq = cs; lastChatAt = Date.now(); feed.classList.remove('idle'); }
     // The engine mirrors the server's ack for every social action. Surface it: an action that

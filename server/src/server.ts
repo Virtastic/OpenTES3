@@ -1900,6 +1900,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     blocked: (a, b) => socialStore.blockedEitherWay(a.accountKey, b.accountKey), // OT3-278 request gate
     inCombat: (id) => busy.inCombat(id),
     busy: (id) => busy.isBusy(id),
+    busyWhy: (id) => busy.why(id), // OT3-952: the trade.refused line names it
   });
   world.tradeLock = (p, id) => trades.lockedFor(p, id);
 

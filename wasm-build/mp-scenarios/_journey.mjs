@@ -157,6 +157,13 @@ const tradeExpr = (body) => `(function(){var t=JSON.parse(window.omw.state.trade
 export async function trade(ctx, a, b, aName, bName, aGives, bGives, { offerMs = STEP, between = null } = {}) {
   // The ask: a refusal comes back to the asker as TradeEnd {ok:false, why} ('busy' while the
   // other side is in a window or inside its arrival grace, 'cooldown' within 10 s of the last ask).
+  // OT3-952: a player in any window (uiMode != 'none': the Social panel, an engine window, a
+  // message box) claims UiBusy and the server refuses asks to them as 'busy'. The page closes the
+  // panel a trade opened when that trade ends; give the target's last trade a moment to go down
+  // (the page's poll, then the engine's mode and the UiBusy edge) before the first ask, and name
+  // what it still shows when an ask is refused, so a window left up is said, not guessed.
+  const modeOf = async (c) => String(await c.eval('String(window.omw.state.uiMode||"")'));
+  await b.waitFor('String(window.omw.state.uiMode||"none") === "none"', 10_000, 'target out of windows').catch(() => {});
   let asked = false, lastWhy = '';
   for (let i = 0; i < 4 && !asked; i++) {
     const seqA = Number((await tradeOf(a)).seq || 0), seqB = Number((await tradeOf(b)).seq || 0);
@@ -167,9 +174,14 @@ export async function trade(ctx, a, b, aName, bName, aGives, bGives, { offerMs =
       if (ta.phase === 'end' && Number(ta.seq || 0) > seqA) { lastWhy = String(ta.why); break; }
       await ctx.sleep(500);
     }
-    if (!asked) { ctx.log(`  trade ask ${i + 1} from ${aName} to ${bName} not delivered (${lastWhy || 'no answer'}); asking again after the 10 s cooldown`); await ctx.sleep(11_000); }
+    if (!asked) {
+      const modes = lastWhy === 'busy' ? `; uiMode ${bName}="${await modeOf(b)}", ${aName}="${await modeOf(a)}" (the server's trade.refused line names the branch)` : '';
+      ctx.log(`  trade ask ${i + 1} from ${aName} to ${bName} not delivered (${lastWhy || 'no answer'}${modes}); asking again after the 10 s cooldown`);
+      await ctx.sleep(11_000);
+    }
   }
-  assert.ok(asked, `${b.name}: the trade request from ${aName} never arrived (trade mirror phase 'ask'); the server's last refusal to the asker: "${lastWhy || 'none'}"`);
+  assert.ok(asked, `${b.name}: the trade request from ${aName} never arrived (trade mirror phase 'ask'); the server's last refusal to the asker: "${lastWhy || 'none'}"`
+    + `; ${bName}'s uiMode "${await modeOf(b)}"; trade.refused: ${JSON.stringify(srv(ctx, 'trade.refused').slice(-2))}`);
   const from = String((await tradeOf(b)).from || aName);
   await b.cmd(`social:TradeAccept:${from}`);
   for (const c of [a, b]) await c.waitFor(tradeExpr(`t.phase==='open'`), STEP, `${c.name}: the trade never opened (TradeState)`);

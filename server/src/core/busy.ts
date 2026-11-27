@@ -271,6 +271,16 @@ export class BusyFlags {
     return s !== undefined && this.computeBusy(s, this.d.now());
   }
 
+  /** OT3-952: why isBusy holds, for log lines: 'arriving' (a door's grace), 'hidden' (a hidden
+   *  tab), 'window' (an engine window or a page overlay claimed by UiBusy); '' when not busy. */
+  why(id: number): string {
+    const s = this.st.get(id);
+    const now = this.d.now();
+    if (!s || !this.computeBusy(s, now)) return '';
+    if (this.arriving(s, now)) return 'arriving';
+    return s.hiddenSince !== undefined ? 'hidden' : 'window';
+  }
+
   /** No PvP damage lands, no duel can be asked. */
   pvpShielded(id: number): boolean {
     return this.cfg.pvpShield && this.isBusy(id);

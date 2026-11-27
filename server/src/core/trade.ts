@@ -60,6 +60,9 @@ export interface TradeDeps {
   blocked?(a: Player, b: Player): boolean;
   inCombat?(id: number): boolean;
   busy?(id: number): boolean;
+  /** OT3-952: why `busy` holds (busy.ts BusyFlags.why: 'window' | 'hidden' | 'arriving'), for
+   *  the trade.refused line only. Absent = 'busy'. */
+  busyWhy?(id: number): string;
   /** OT3-505: the stolen marks (doc.stolen) move with the items. Absent = none. */
   stolenOf?(charId: string): StolenEntry[] | undefined;
   setStolen?(charId: string, list: StolenEntry[]): void;
@@ -95,6 +98,7 @@ export class Trades {
   private seq = 0;
   private readonly byPlayer = new Map<number, Trade>();
   private readonly asks = new Map<number, { from: number; at: number }[]>(); // to -> asks
+  private readonly refusalSaid = new Map<number, { key: string; at: number }>(); // OT3-952 log throttle
 
   constructor(private readonly d: TradeDeps) {}
 
@@ -114,21 +118,27 @@ export class Trades {
   }
 
   /** Leaving, dying into a respawn, changing cell: a trade needs both standing there. */
-  end(p: Player, why: string): void { this.cancel(p, why); this.asks.delete(p.id); }
+  end(p: Player, why: string): void { this.cancel(p, why); this.asks.delete(p.id); this.refusalSaid.delete(p.id); }
 
   private request(p: Player, name: string): void {
     const t = this.d.findByName(name);
     if (!t || t.id === p.id || !t.inWorld) return this.fail(p, 'no_such_player');
     if (t.cellKey !== p.cellKey) return this.fail(p, 'too_far');
-    if (this.byPlayer.has(t.id) || this.byPlayer.has(p.id) || this.d.downed?.(t.id) || this.d.downed?.(p.id)) return this.fail(p, 'busy');
+    // OT3-952: every 'busy' says which branch in the server log (trade.refused); the player is
+    // told only 'busy'. s463/s461 were refused 'busy' for minutes and no line said why.
+    const branch = this.byPlayer.has(t.id) ? 'target_trading' : this.byPlayer.has(p.id) ? 'self_trading'
+      : this.d.downed?.(t.id) ? 'target_downed' : this.d.downed?.(p.id) ? 'self_downed' : '';
+    if (branch) return this.refuseAsk(p, t, 'busy', branch);
     if (this.d.blocked?.(p, t)) return this.fail(p, 'no_such_player'); // a block is not announced
-    if (this.d.inCombat?.(p.id) || this.d.inCombat?.(t.id) || this.d.busy?.(t.id)) return this.fail(p, 'busy');
+    if (this.d.inCombat?.(p.id)) return this.refuseAsk(p, t, 'busy', 'self_combat');
+    if (this.d.inCombat?.(t.id)) return this.refuseAsk(p, t, 'busy', 'target_combat');
+    if (this.d.busy?.(t.id)) return this.refuseAsk(p, t, 'busy', `target_${this.d.busyWhy?.(t.id) || 'busy'}`);
     const now = this.d.now();
     const live = (this.asks.get(t.id) ?? []).filter((a) => now - a.at < ASK_TTL_MS);
     const mine = live.find((a) => a.from === p.id);
-    if (mine && now - mine.at < ASK_COOLDOWN_MS) return this.fail(p, 'cooldown');
+    if (mine && now - mine.at < ASK_COOLDOWN_MS) return this.refuseAsk(p, t, 'cooldown', 'cooldown');
     const list = live.filter((a) => a.from !== p.id);
-    if (list.length >= ASK_PER_TARGET) return this.fail(p, 'busy');
+    if (list.length >= ASK_PER_TARGET) return this.refuseAsk(p, t, 'busy', 'target_asks_full');
     list.push({ from: p.id, at: now });
     this.asks.set(t.id, list);
     this.d.send(t, 'TradeAsk', { fromName: p.name });
@@ -443,7 +453,26 @@ export class Trades {
     }
   }
 
-  private fail(p: Player, why: string): void { this.d.send(p, 'TradeEnd', { ok: false, why }); }
+  /** A refusal of something the player asked for. OT3-952: one who has a trade open keeps it
+   *  (an ask to a third player, a stray accept): the refusal says `open`, as OT3-941's refused
+   *  offer does, so the client keeps the card -- a plain TradeEnd dropped it (and now would close
+   *  the Social panel the trade opened) while the server kept the trade. */
+  private fail(p: Player, why: string): void {
+    this.d.send(p, 'TradeEnd', this.byPlayer.has(p.id) ? { ok: false, why, open: true } : { ok: false, why });
+  }
+
+  /** OT3-952: a refused ask, logged with the branch that refused it (at most once per asker per
+   *  branch and target every ASK_COOLDOWN_MS: asks are not rate-limited before these checks). */
+  private refuseAsk(p: Player, t: Player, why: string, branch: string): void {
+    const now = this.d.now();
+    const key = `${t.id}:${branch}`;
+    const said = this.refusalSaid.get(p.id);
+    if (!said || said.key !== key || now - said.at >= ASK_COOLDOWN_MS) {
+      this.refusalSaid.set(p.id, { key, at: now });
+      log('info', 'trade.refused', { player: p.name, target: t.name, why, branch });
+    }
+    this.fail(p, why);
+  }
 
   /** OT3-941: an offer refused inside an open trade. The trade stays open (byPlayer), so the
    *  client must keep its card: the refusal says `open`, and the state the offer did not change

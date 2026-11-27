@@ -38,7 +38,11 @@
 //     ends the trade (trade.ts checks busy only at the ask);
 //   - the refused drop's object goes back by moveInto before R's engine is ever sent it;
 //   - a trade is never refused for longer than trade()'s four asks (s461).
-// RETAIL DATA + managed peer + TEST_HOOKS. Unrun at commit time.
+// FIRST RUN (sweep c2ab0bde, OT3-952): rounds 1-2 traded, round 3's asks to B were refused 'busy'
+// for a minute: the Social panel B's first trade opened (the card) was never closed, so B sat in
+// Interface claiming UiBusy. The page now closes the panel a trade opened when it ends, and
+// trade() names the target's uiMode and the server's trade.refused branch on a busy refusal.
+// RETAIL DATA + managed peer + TEST_HOOKS.
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL, SEYDA, acctName } from './_phase.mjs';
 import { GOLD, STEP, countOf, countUntil, docByGlobal, give, pick, srv, srvMatching, storedDocs, trade } from './_journey.mjs';
