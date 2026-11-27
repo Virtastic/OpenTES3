@@ -27,6 +27,12 @@
 // components/terrain/compositemaprenderer.cpp): the layer passes are recorded into the map's WebGPU
 // texture, and its mip chain is rebuilt once the map is finished (OT3-917's glGenerateMipmap).
 //
+// Sky and weather (WG7, OT3-249): every osgParticle system (rain, snow, ash, blight, NIF emitters)
+// is rebuilt as osgParticle's drawImplementation would (recordParticles); the sun's two
+// osg::QueryGeometry draws (skyutil.cpp, the sun flash and glare) become grids of WebGPU occlusion
+// queries whose cell counts are written back where OcclusionCallback::getVisibleRatio reads them
+// (QueryGeometry::getNumPixels). skyutil.cpp and sky.cpp are untouched.
+//
 // Not handled yet (each logged once, by class, as "[gpu] not recorded: <class>"): any other
 // drawable that overrides drawImplementation with raw GL. Debug::DebugCustomDraw is skipped on
 // purpose (see record()). See docs/WEBGPU.md WG6 "remaining".
@@ -64,6 +70,7 @@
 #include <osg/FrontFace>
 #include <osg/Geometry>
 #include <osg/GraphicsContext>
+#include <osg/OcclusionQueryNode>
 #include <osg/Observer>
 #include <osg/PolygonOffset>
 #include <osg/Program>
@@ -74,6 +81,7 @@
 #include <osgParticle/ParticleSystem>
 #include <osgUtil/CullVisitor>
 #include <osg/View>
+#include <OpenThreads/ScopedLock>
 
 #include <apps/openmw/mwrender/pingpongcanvas.hpp>
 #include <apps/openmw/mwrender/postprocessor.hpp>
@@ -83,6 +91,7 @@
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/morphgeometry.hpp>
 #include <components/myguiplatform/myguiwebgpu.hpp>
+#include <components/nifosg/particle.hpp>
 #include <components/sceneutil/riggeometry.hpp>
 #include <components/terrain/compositemaprenderer.hpp>
 
@@ -145,6 +154,25 @@ namespace
     {
         friend auto get(LastAppliedUniformsTag);
     };
+    // WG7 (OT3-249): NifOsg::ParticleSystem's constant normal (0.3, 0.3, 0.3), which its
+    // drawImplementation binds BIND_OVERALL before osgParticle draws: without it the lit particle
+    // shaders normalize a zero normal.
+    struct NifParticleNormalTag
+    {
+        friend auto get(NifParticleNormalTag);
+    };
+    // WG7: where QueryGeometry::getNumPixels reads a camera's last result (protected members).
+    struct QueryResultsTag
+    {
+        friend auto get(QueryResultsTag);
+    };
+    struct QueryMutexTag
+    {
+        friend auto get(QueryMutexTag);
+    };
+    template struct ExposeAuto<NifParticleNormalTag, &NifOsg::ParticleSystem::mNormalArray>;
+    template struct ExposeAuto<QueryResultsTag, &osg::QueryGeometry::_results>;
+    template struct ExposeAuto<QueryMutexTag, &osg::QueryGeometry::_mapMutex>;
     template struct ExposeAuto<LastAppliedUniformsTag, &osg::Program::PerContextProgram::_lastAppliedUniformList>;
     template struct ExposeAuto<RipplesStateTag, &MWRender::RipplesSurface::mState>;
     template struct ExposeAuto<RipplesTexturesTag, &MWRender::RipplesSurface::mTextures>;
@@ -677,6 +705,8 @@ namespace
             g.depthFunc = appliedDepthFunction(d->getFunction(),
                 dynamic_cast<const SceneUtil::AutoDepth*>(d) != nullptr && SceneUtil::AutoDepth::isReversed());
             g.depthWrite = d->getWriteMask();
+            g.depthNear = static_cast<float>(d->getZNear()); // WG7: glDepthRange
+            g.depthFar = static_cast<float>(d->getZFar());
         }
         g.cull = state.getLastAppliedMode(GL_CULL_FACE);
         if (const auto* c = dynamic_cast<const osg::CullFace*>(state.getLastAppliedAttribute(osg::StateAttribute::CULLFACE)))
@@ -821,6 +851,8 @@ namespace
         void record(osg::RenderInfo& info, const osg::Drawable* drawable);
         bool recordGeometry(osg::State& state, const osg::Geometry& g, bool dynamic);
         bool recordParticles(osg::State& state, const osgParticle::ParticleSystem& ps);
+        bool recordQuery(osg::RenderInfo& info, const osg::QueryGeometry& qg);
+        void applyOcclusionResults();
         bool recordGuiBatch(osg::RenderInfo& info, const void* vertices, std::size_t count, std::size_t bytes);
         bool beginPostScene(osg::Camera* cam, osg::State& state, const PassTarget& t);
         void recordPostCanvas(osg::RenderInfo& info, const MWRender::PingPongCanvas& canvas);
@@ -869,6 +901,7 @@ namespace
             // A frame whose swap never came (no context swap on this path) ends here.
             endFrame();
             frame = f;
+            applyOcclusionResults(); // WG7: finished readbacks, for the next cull's getVisibleRatio
             frameFailed = !scene.beginFrame(f); // no surface this frame: skip its draws, retry next
         }
         return !frameFailed;
@@ -932,10 +965,14 @@ namespace
     }
 
     // WG7 (OT3-249): osgParticle systems (rain, snow, blight/ash, NIF emitters). osgParticle
-    // draws them with its own GL arrays; here every live QUAD particle becomes four vertices in
-    // these scratch arrays, which the scene copies into its per-frame vertex ring (no buffer is
-    // created per frame). The index list only depends on the particle count, so the scene's
-    // index buffer for the system is rewritten only when the count changes.
+    // draws them with its own GL arrays (ParticleSystem::drawImplementation); here every live
+    // particle of a quad shape becomes four vertices in these scratch arrays, which the scene copies
+    // into its per-frame vertex ring (no buffer is created per frame). The index list only depends
+    // on the particle count, so the scene's index buffer for the system is rewritten only when the
+    // count changes. drawImplementation's choices are mirrored: every level-of-detail-th particle,
+    // the size times sqrt(detail), the visibility distance of a sorted system, the scale reference
+    // frame of a billboard and the align vectors (scene_logic particleAxes), the array order (the
+    // cull-time sort's). A NifOsg::ParticleSystem adds its constant normal.
     struct ParticleScratch
     {
         std::vector<ParticleIn> in;
@@ -943,36 +980,54 @@ namespace
         std::vector<std::uint32_t> indices;
     };
 
+    // The shapes osgParticle 3.6's non-vertex-array path draws as a quad (POINT and LINE differ).
+    bool drawnAsQuad(osgParticle::Particle::Shape shape)
+    {
+        return shape == osgParticle::Particle::QUAD || shape == osgParticle::Particle::QUAD_TRIANGLESTRIP
+            || shape == osgParticle::Particle::HEXAGON || shape == osgParticle::Particle::USER;
+    }
+
     bool Recorder::recordParticles(osg::State& state, const osgParticle::ParticleSystem& ps)
     {
         static ParticleScratch scratch;
         DrawSource d;
         if (!programSources(state, d))
             return false;
+        if (ps.getUseVertexArray())
+        {
+            logOnce("pvertexarray", "[gpu] particle system with useVertexArray (GL_POINTS) not recorded");
+            return false;
+        }
 
+        const int detail = std::max(1, ps.getLevelOfDetail());
+        const float detailScale = std::sqrt(static_cast<float>(detail));
+        const bool sorted = ps.getSortMode() != osgParticle::ParticleSystem::NO_SORT;
+        const double visibility = ps.getVisibilityDistance();
         scratch.in.clear();
-        for (int i = 0; i < ps.numParticles(); ++i)
+        for (int i = 0; i < ps.numParticles(); i += detail)
         {
             const osgParticle::Particle* p = ps.getParticle(i);
             if (!p || !p->isAlive())
                 continue;
-            if (p->getShape() != osgParticle::Particle::QUAD)
+            if (sorted && visibility > 0.0 && (p->getDepth() < 0.0 || p->getDepth() > visibility))
+                continue;
+            if (!drawnAsQuad(p->getShape()))
             {
-                logOnce("pshape", "[gpu] particle shape not recorded (only QUAD): " + std::to_string(p->getShape()));
+                logOnce("pshape", "[gpu] particle shape not recorded (POINT/LINE): " + std::to_string(p->getShape()));
                 continue;
             }
             ParticleIn q;
             for (int k = 0; k < 3; ++k)
                 q.center[k] = p->getPosition()[k];
-            // VERIFY at the first bake against WebGL2: Particle::render's corner offset is the
-            // current size times the scale-reference-frame factor (1 for LOCAL, which OpenMW uses).
-            q.halfExtent = p->getCurrentSize();
+            q.halfExtent = p->getCurrentSize() * detailScale;
             const osg::Vec4& c = p->getCurrentColor();
             q.rgba[0] = c.r();
             q.rgba[1] = c.g();
             q.rgba[2] = c.b();
             q.rgba[3] = c.a() * p->getCurrentAlpha();
             q.rotation = p->getAngle().z();
+            if (p->getAngle().x() != 0.f || p->getAngle().y() != 0.f)
+                logOnce("pangle", "[gpu] particle x/y rotation not reproduced (only z)");
             q.s = p->getSTexCoord();
             q.t = p->getTTexCoord();
             q.sTile = p->getSTexTile();
@@ -982,33 +1037,22 @@ namespace
         if (scratch.in.empty())
             return false;
 
-        float ax[3], ay[3];
-        if (ps.getParticleAlignment() == osgParticle::ParticleSystem::FIXED)
+        ParticleFrame frame;
+        frame.billboard = ps.getParticleAlignment() == osgParticle::ParticleSystem::BILLBOARD;
+        frame.worldScale = ps.getParticleScaleReferenceFrame() == osgParticle::ParticleSystem::WORLD_COORDINATES;
+        for (int k = 0; k < 3; ++k)
         {
-            for (int k = 0; k < 3; ++k)
-            {
-                ax[k] = ps.getAlignVectorX()[k];
-                ay[k] = ps.getAlignVectorY()[k];
-            }
+            frame.alignX[k] = ps.getAlignVectorX()[k];
+            frame.alignY[k] = ps.getAlignVectorY()[k];
         }
-        else
-        {
-            // BILLBOARD: the eye's x and y axes in the system's local space (columns of the
-            // modelview's rotation, as osg::Matrix::transform3x3(mv, (1,0,0)) gives them).
-            const osg::Matrixd& mv = state.getModelViewMatrix();
-            osg::Vec3d x(mv(0, 0), mv(1, 0), mv(2, 0)), y(mv(0, 1), mv(1, 1), mv(2, 1));
-            x.normalize();
-            y.normalize();
-            for (int k = 0; k < 3; ++k)
-            {
-                ax[k] = static_cast<float>(x[k]);
-                ay[k] = static_cast<float>(y[k]);
-            }
-        }
+        const osg::Matrixd& mv = state.getModelViewMatrix();
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 3; ++c)
+                frame.mv[r * 3 + c] = mv(r, c);
         scratch.positions.clear();
         scratch.colors.clear();
         scratch.uvs.clear();
-        buildParticleQuads(scratch.in.data(), scratch.in.size(), ax, ay, scratch.positions, scratch.colors, scratch.uvs);
+        buildParticleQuads(scratch.in.data(), scratch.in.size(), frame, scratch.positions, scratch.colors, scratch.uvs);
         const std::uint32_t quads = static_cast<std::uint32_t>(scratch.in.size());
         if (scratch.indices.size() != static_cast<std::size_t>(quads) * 6)
         {
@@ -1016,18 +1060,27 @@ namespace
             quadListIndices(quads, scratch.indices);
         }
 
-        auto stream = [&](VertexSlot slot, const std::vector<float>& v, std::uint32_t comps) {
+        auto stream = [&](VertexSlot slot, const float* v, std::size_t count, std::uint32_t comps, bool overall) {
             VertexStream st;
             st.slot = slot;
-            st.data = v.data();
-            st.count = v.size() / comps;
+            st.data = v;
+            st.count = count;
             st.glType = Gl::FLOAT;
             st.components = comps;
+            st.overall = overall;
             d.streams.push_back(st);
         };
-        stream(VertexSlot::Position, scratch.positions, 3);
-        stream(VertexSlot::Color, scratch.colors, 4);
-        stream(VertexSlot::TexCoord, scratch.uvs, 2);
+        stream(VertexSlot::Position, scratch.positions.data(), scratch.positions.size() / 3, 3, false);
+        stream(VertexSlot::Color, scratch.colors.data(), scratch.colors.size() / 4, 4, false);
+        stream(VertexSlot::TexCoord, scratch.uvs.data(), scratch.uvs.size() / 2, 2, false);
+        // NifOsg::ParticleSystem::drawImplementation binds a constant normal before osgParticle's
+        // draw (particle.cpp); objects.vert lights with normalize(gl_NormalMatrix * gl_Normal).
+        if (const auto* nif = dynamic_cast<const NifOsg::ParticleSystem*>(&ps))
+        {
+            const osg::ref_ptr<osg::Vec3Array>& n = nif->*get(NifParticleNormalTag{});
+            if (n.valid() && !n->empty())
+                stream(VertexSlot::Normal, &(*n)[0][0], 1, 3, true);
+        }
         d.geometryId = &ps;
         d.dynamic = true;
         PrimitiveSource prim;
@@ -1043,6 +1096,147 @@ namespace
         d.inputs = &inputs;
         observer().watch(&ps);
         return Scene::instance().draw(d);
+    }
+
+    // WG7 (OT3-249): the sun's occlusion queries (skyutil.cpp Sun::createOcclusionQueryNode: one
+    // QueryGeometry drawn against the depth buffer at the far plane, one without the depth test;
+    // OcclusionCallback::getVisibleRatio divides their pixel counts). osg::QueryGeometry's own
+    // drawImplementation never runs here (nor on WebGL2, where OSG finds no occlusion query
+    // support: OT3-925), so the result is kept where getNumPixels reads it. The quad is drawn as
+    // kOcclusionGrid^2 cells, one binary WebGPU query each (scene_logic occlusionGrid); the cell
+    // count stands in for the pixel count.
+    struct QueryScratch
+    {
+        std::vector<float> positions, uvs;
+    };
+    std::unordered_map<const void*, osg::observer_ptr<osg::QueryGeometry>> gQueryGeometries;
+
+    // The 4-vertex fan/quad the sun's query geometry is (createOcclusionQueryNode copies the sun
+    // quad's vertices, texcoords and primitive set); false for any other shape.
+    bool queryQuad(const osg::QueryGeometry& qg, float corners[4][3], float uvs[4][2])
+    {
+        const auto* v = dynamic_cast<const osg::Vec3Array*>(qg.getVertexArray());
+        const auto* t = dynamic_cast<const osg::Vec2Array*>(qg.getTexCoordArray(0));
+        if (!v || v->size() != 4 || qg.getNumPrimitiveSets() != 1)
+            return false;
+        const auto* da = dynamic_cast<const osg::DrawArrays*>(qg.getPrimitiveSet(0));
+        if (!da || da->getFirst() != 0 || da->getCount() != 4
+            || (da->getMode() != Gl::TRIANGLE_FAN && da->getMode() != Gl::QUADS))
+            return false;
+        for (int i = 0; i < 4; ++i)
+        {
+            for (int k = 0; k < 3; ++k)
+                corners[i][k] = (*v)[i][k];
+            uvs[i][0] = t && t->size() == 4 ? (*t)[i].x() : 0.f;
+            uvs[i][1] = t && t->size() == 4 ? (*t)[i].y() : 0.f;
+        }
+        return true;
+    }
+
+    // The query StateSet osg::OcclusionQueryNode gives its query geode (setQueryStateSet).
+    QueryDepthState queryDepthOf(const osg::QueryGeometry& qg)
+    {
+        QueryDepthState q;
+        const osg::StateSet* ss = qg.getNumParents() ? qg.getParent(0)->getStateSet() : nullptr;
+        if (!ss)
+            return q;
+        const osg::StateAttribute::GLModeValue mode = ss->getMode(GL_DEPTH_TEST);
+        q.depthTestOff = mode != osg::StateAttribute::INHERIT && !(mode & osg::StateAttribute::ON);
+        if (const auto* d = dynamic_cast<const osg::Depth*>(ss->getAttribute(osg::StateAttribute::DEPTH)))
+        {
+            q.hasDepth = true;
+            q.depthFunc = appliedDepthFunction(d->getFunction(),
+                dynamic_cast<const SceneUtil::AutoDepth*>(d) != nullptr && SceneUtil::AutoDepth::isReversed());
+            q.depthWrite = d->getWriteMask();
+            q.zNear = static_cast<float>(d->getZNear());
+            q.zFar = static_cast<float>(d->getZFar());
+        }
+        return q;
+    }
+
+    bool Recorder::recordQuery(osg::RenderInfo& info, const osg::QueryGeometry& qg)
+    {
+        static QueryScratch scratch;
+        osg::State& state = *info.getState();
+        DrawSource d;
+        if (!programSources(state, d))
+            return false;
+        float corners[4][3], uvs[4][2];
+        if (queryQuad(qg, corners, uvs))
+        {
+            const std::uint32_t cells = kOcclusionGrid * kOcclusionGrid;
+            scratch.positions.clear();
+            scratch.uvs.clear();
+            occlusionGrid(corners, uvs, kOcclusionGrid, scratch.positions, scratch.uvs);
+            VertexStream pos;
+            pos.slot = VertexSlot::Position;
+            pos.data = scratch.positions.data();
+            pos.count = scratch.positions.size() / 3;
+            pos.glType = Gl::FLOAT;
+            pos.components = 3;
+            d.streams.push_back(pos);
+            VertexStream uv = pos;
+            uv.slot = VertexSlot::TexCoord;
+            uv.data = scratch.uvs.data();
+            uv.count = scratch.uvs.size() / 2;
+            uv.components = 2;
+            d.streams.push_back(uv);
+            for (std::uint32_t c = 0; c < cells; ++c)
+            {
+                PrimitiveSource prim; // a non-indexed list: no index buffer is cached under its id
+                prim.id = &qg;
+                prim.glMode = Gl::TRIANGLES;
+                prim.first = c * 6;
+                prim.count = 6;
+                d.primitives.push_back(prim);
+            }
+            d.geometryId = &qg;
+            d.dynamic = true;
+        }
+        else
+        {
+            // Any other query shape: its own primitives, one query each.
+            logOnce("query:shape", "[gpu] occlusion query geometry is not a 4-vertex quad: one query per primitive set");
+            fillGeometry(d, qg, false);
+        }
+        d.gl = glStateOf(state);
+        applyQueryDepth(d.gl, queryDepthOf(qg));
+        d.occlusion.geometry = &qg;
+        d.occlusion.camera = info.getCurrentCamera();
+        StateInputs inputs(state, conv);
+        d.inputs = &inputs;
+        gQueryGeometries[&qg] = const_cast<osg::QueryGeometry*>(&qg);
+        observer().watch(&qg);
+        return Scene::instance().draw(d);
+    }
+
+    // At each frame start, before its draws: the results whose readback finished. They become
+    // the cameras' QueryGeometry results (QueryGeometry::getNumPixels -> TestResult::_numPixels,
+    // read by OcclusionCallback::getVisibleRatio in the next cull). Only the count is written:
+    // `_init`/`_active` stay as OSG's own (never-run) GL query left them, so no GL query object
+    // is ever named.
+    void Recorder::applyOcclusionResults()
+    {
+        for (const OcclusionResult& r : Scene::instance().takeOcclusionResults())
+        {
+            const auto it = gQueryGeometries.find(r.key.geometry);
+            if (it == gQueryGeometries.end())
+                continue;
+            osg::ref_ptr<osg::QueryGeometry> qg;
+            if (!it->second.lock(qg))
+            {
+                gQueryGeometries.erase(it);
+                continue;
+            }
+            const auto* camera = static_cast<const osg::Camera*>(r.key.camera);
+            OpenThreads::ScopedLock<OpenThreads::Mutex> lock(qg.get()->*get(QueryMutexTag{}));
+            osg::ref_ptr<osg::TestResult>& tr = (qg.get()->*get(QueryResultsTag{}))[camera];
+            if (!tr.valid())
+                tr = new osg::TestResult;
+            tr->_numPixels = static_cast<GLint>(r.passed);
+            logOnce("occlusion:first", "[gpu] occlusion queries: first result " + std::to_string(r.passed) + "/"
+                    + std::to_string(r.cells) + " cells");
+        }
     }
 
     // WG11 (OT3-253): one MyGUI batch (myguirendermanager.cpp under OMW_WEBGPU). The render
@@ -1254,6 +1448,12 @@ namespace
         if (const auto* ps = dynamic_cast<const osgParticle::ParticleSystem*>(drawable))
         {
             recordParticles(state, *ps);
+            return;
+        }
+        // WG7: the sun's occlusion queries (an osg::Geometry too: before the generic branch).
+        if (const auto* qg = dynamic_cast<const osg::QueryGeometry*>(drawable))
+        {
+            recordQuery(info, *qg);
             return;
         }
         // WG11: the GUI drawable's batches, state applied per batch as on GL (myguiwebgpu.hpp).
@@ -1771,6 +1971,7 @@ namespace omw::wg
             }
             gTextures.erase(static_cast<const osg::Texture*>(object));
             gCompositeTextures.erase(static_cast<const osg::Texture*>(object));
+            gQueryGeometries.erase(object);
         };
         std::printf("[gpu] scene bridge installed\n");
     }

@@ -29,7 +29,8 @@
 //     render textures so their rows keep GL order.
 //   - Sky and weather (WG7): the sun/moon/flash quads are 4-vertex fans on WebGL2 (indexed by the
 //     primitive conversion above); osgParticle systems (rain, snow, ash, NIF emitters) become
-//     camera-facing or fixed-axis quads streamed through the vertex ring.
+//     camera-facing or fixed-axis quads streamed through the vertex ring; the sun's occlusion
+//     queries (flash and glare) are grids of binary WebGPU occlusion queries.
 //   - Water (WG8): render-target extents, the clip-plane mode, compute workgroup counts.
 
 #pragma once
@@ -260,6 +261,10 @@ namespace OmwWgpu
         float offsetFactor = 0.f;
         float offsetUnits = 0.f;
         bool alphaToCoverage = false;
+        // glDepthRange (osg::Depth zNear/zFar). Only the sun's occlusion query pins it (skyutil.cpp
+        // createOcclusionQueryNode: zNear = zFar = the far plane, WG7); WebGPU has it per draw as the
+        // viewport's minDepth/maxDepth (viewportDepthRange).
+        float depthNear = 0.f, depthFar = 1.f;
     };
 
     // OT3-922: the depth function GL applied for an osg::Depth. SceneUtil::AutoDepth (which
@@ -735,23 +740,137 @@ namespace OmwWgpu
     };
 
     // ---- particles (WG7) ----------------------------------------------------------------------
-    // One osgParticle::Particle as osgParticle's QUAD shape draws it (Particle::render): corners
-    // center -/+ X*h -/+ Y*h with h = halfExtent, X/Y the system's axes (the camera's for
-    // BILLBOARD, the align vectors for FIXED, as rain uses), rotated in their plane by `rotation`,
-    // texcoords (s, t) .. (s + sTile, t + tTile), colour = current colour with alpha * current alpha.
+    // osgParticle::ParticleSystem::drawImplementation (deps/src/osg/src/osgParticle/
+    // ParticleSystem.cpp, the non-vertex-array path OpenMW takes) for one system: every live
+    // particle of a quad shape (QUAD, and QUAD_TRIANGLESTRIP/HEXAGON/USER, which that path draws
+    // the same way) is the quad center -/+ X*h -/+ Y*h, corners in the order -x-y, +x-y, +x+y, -x+y,
+    // with h = current size * sqrt(level of detail), texcoords (s, t) .. (s + sTile, t + tTile) and
+    // the current colour with alpha * current alpha. The particle array is drawn in its order, which
+    // is the sorted one: ParticleSystem::update sorts it in place during cull (SORT_BACK_TO_FRONT,
+    // the NIF systems, nifloader.cpp), before the draw.
     struct ParticleIn
     {
         float center[3] = { 0, 0, 0 };
-        float halfExtent = 0;
+        float halfExtent = 0; // current size * sqrt(level of detail)
         float rgba[4] = { 1, 1, 1, 1 };
-        float rotation = 0;
+        float rotation = 0; // Particle::getAngle().z(): a turn of the align vectors about local z
         float s = 0, t = 0, sTile = 1, tTile = 1;
     };
+    // The system's corner axes (X, Y above) as drawImplementation computes them:
+    //   FIXED      X = alignX, Y = alignY (rain: (0.1, 0, 0), (0, 0, -1), sky.cpp);
+    //   BILLBOARD  X = MV * (alignX * k), Y = MV * (alignY * k) with osg::Matrix::transform3x3(mv, v)
+    //              (the eye's axes in the system's space for the default align vectors), and
+    //              k = 1 / |MV * align| for LOCAL_COORDINATES, 1 / |MV * align|^2 for
+    //              WORLD_COORDINATES (osgParticle's default: the size is in world units whatever
+    //              scale the system's transforms carry).
+    // A rotated particle turns the (scaled) align vectors about local z first (R.makeRotate with
+    // the x/y angles 0, which nothing in OpenMW sets), then the billboard MV as above.
+    struct ParticleFrame
+    {
+        bool billboard = true;
+        float alignX[3] = { 1, 0, 0 }, alignY[3] = { 0, 1, 0 };
+        // The modelview's upper 3x3 as osg::Matrix holds it: mv[r * 3 + c] = MV(r, c).
+        double mv[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+        bool worldScale = true; // ParticleScaleReferenceFrame WORLD_COORDINATES
+    };
+    void particleAxes(const ParticleFrame& frame, float rotationZ, float outX[3], float outY[3]);
     // Appends 4 vertices per particle: positions (3 floats), colours (4), texcoords (2).
-    void buildParticleQuads(const ParticleIn* particles, std::size_t count, const float axisX[3],
-        const float axisY[3], std::vector<float>& positions, std::vector<float>& colors, std::vector<float>& uvs);
+    void buildParticleQuads(const ParticleIn* particles, std::size_t count, const ParticleFrame& frame,
+        std::vector<float>& positions, std::vector<float>& colors, std::vector<float>& uvs);
     // 0,1,2, 0,2,3 per quad (the fan of each quad as a list): `quads` * 6 indices.
     void quadListIndices(std::uint32_t quads, std::vector<std::uint32_t>& out);
+
+    // ---- sun occlusion queries (WG7) ------------------------------------------------------------
+    // The sun flash and the full-screen sun glare scale and fade by how much of the sun is
+    // visible (skyutil.cpp OcclusionCallback::getVisibleRatio = visible / total pixels of two
+    // osg::OcclusionQueryNodes: the sun quad at the far plane with the depth test, and without it).
+    // OSG counts with GL_SAMPLES_PASSED; WebGPU's occlusion query only promises zero / non-zero per
+    // query. The substitute: the query quad is drawn as an n x n grid of cells, one query each,
+    // and the number of cells with a sample passing stands in for the pixel count, so the ratio
+    // keeps a 1/(n*n) resolution (the sky shader discards the sun texture's transparent texels in
+    // the query pass, so the cells outside the disc count in neither query). Results come back by
+    // mapAsync a frame or more later; OSG reads GL's previous query too (and only re-queries every
+    // 5th frame, OcclusionQueryNode's default query frame count).
+    constexpr std::uint32_t kOcclusionGrid = 4;
+    // The 4 corners of a fan or quad (perimeter order, as skyutil.cpp createTexturedQuad and
+    // GL_QUADS give them) as n x n cells of 6 vertices each (two triangles with the fan's winding:
+    // cell corners c00 c01 c11, c00 c11 c10 like v0 v1 v2, v0 v2 v3), corner i at
+    // P(s, t) = (1-s)(1-t) v0 + (1-s) t v1 + s t v2 + s (1-t) v3, texcoords interpolated alike.
+    void occlusionGrid(const float corners[4][3], const float uvs[4][2], std::uint32_t n, std::vector<float>& positions,
+        std::vector<float>& texcoords);
+
+    struct OcclusionKey
+    {
+        const void* geometry = nullptr; // the osg::QueryGeometry
+        const void* camera = nullptr; // the osg::Camera its result is kept for (QueryGeometry::_results)
+        bool operator==(const OcclusionKey& o) const { return geometry == o.geometry && camera == o.camera; }
+    };
+    struct OcclusionResult
+    {
+        OcclusionKey key;
+        std::uint32_t passed = 0; // cells with a non-zero query result
+        std::uint32_t cells = 0; // cells queried
+    };
+    // The frame's query indices and the readback slots their results travel through: a frame
+    // records queries only while a slot is free (otherwise the previous result stands, as OSG keeps
+    // a result until the next query is retrieved), at most `capacity` per frame.
+    class OcclusionBook
+    {
+    public:
+        OcclusionBook(std::uint32_t capacity, std::size_t slots);
+        // At a frame start: takes a free slot for this frame's queries (none: no query this frame).
+        void beginFrame();
+        // Before a query's draw: its index in the frame's query set, or -1.
+        std::int32_t allocate(const OcclusionKey& key);
+        // Queries recorded this frame (the count to resolve), and the slot they resolve into.
+        std::uint32_t used() const;
+        int frameSlot() const { return mFrameSlot; }
+        // After the submit: the slot whose buffer is now mapped (-1 when the frame had no query);
+        // a frame without queries gives its slot back.
+        int submitted();
+        // The frame ended without a submit: its queries are dropped and its slot freed.
+        void abandon();
+        // A slot's mapAsync finished: one result per key, in first-query order. `values` holds the
+        // slot's resolved query values (one per index); a failed map frees the slot, no results.
+        std::vector<OcclusionResult> mapped(int slot, const std::uint64_t* values, std::size_t count, bool ok);
+        std::uint32_t capacity() const { return mCapacity; }
+        std::size_t freeSlots() const;
+
+    private:
+        enum class State : std::uint8_t
+        {
+            Free,
+            Recording,
+            Mapping,
+        };
+        struct Slot
+        {
+            State state = State::Free;
+            std::vector<OcclusionKey> keys; // by query index
+        };
+        std::uint32_t mCapacity;
+        std::vector<Slot> mSlots;
+        int mFrameSlot = -1;
+    };
+    // glDepthRange(zNear, zFar) as setViewport's minDepth/maxDepth: true when the draw needs a
+    // range other than [0, 1]. Under a reversed-Z pass convention the range mirrors (1 - zFar,
+    // 1 - zNear). WebGPU wants 0 <= minDepth <= maxDepth <= 1: values are clamped, and an inverted
+    // range (zNear > zFar, which nothing in OpenMW sets) cannot be expressed and keeps [0, 1].
+    bool viewportDepthRange(float zNear, float zFar, bool reversedZ, float& minDepth, float& maxDepth);
+    // The depth state an osg::OcclusionQueryNode's query StateSet asks for (setQueryStateSet:
+    // skyutil.cpp gives the "visible" query an AutoDepth pinned to the far plane without writes,
+    // the "total" query GL_DEPTH_TEST off). On the web the sky root's Depth is OVERRIDE (sky.cpp,
+    // so the NIF sky meshes do not write depth), which on GL would also replace these two; the
+    // query keeps upstream's intent instead: its own StateSet's depth wins over the inherited one.
+    struct QueryDepthState
+    {
+        bool depthTestOff = false; // the StateSet sets GL_DEPTH_TEST OFF
+        bool hasDepth = false; // the StateSet has an osg::Depth
+        std::uint32_t depthFunc = 0x0203; // GL_LEQUAL, as applied (appliedDepthFunction)
+        bool depthWrite = true;
+        float zNear = 0.f, zFar = 1.f;
+    };
+    void applyQueryDepth(GlDrawState& gl, const QueryDepthState& q);
 
     // ---- water (WG8) --------------------------------------------------------------------------
     struct Extent

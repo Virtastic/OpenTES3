@@ -892,3 +892,24 @@ test('OT3-250: the hand-written ripple compute modules validate (naga) and match
     assert.equal(r.status, 0, `${n}: ${r.stderr}`);
   }
 });
+
+test('OT3-249: weather particles (rain, NIF snow/ash/blight) have their permutations: particle + simpleLighting, particleOcclusion off', opts, async () => {
+  const m = await loadPerms();
+  const keys = new Set(m.permutations().map(([t, d]: [string, Record<string, string>]) => m.permutationKey(t, d)));
+  const has = (want: Record<string, string>) => [...keys].filter((k) => k.startsWith('compatibility/objects.frag|')
+    && Object.entries(want).every(([n, v]) => k.split('|').includes(`${n}=${v}`)));
+  // sky.cpp: every precipitation system is lit simply; the rain has no soft effect, the NIF effects
+  // one from the loader. Before OT3-249 no permutation had simpleLighting=1 with particle=1.
+  assert.ok(has({ particle: '1', simpleLighting: '1', softParticles: '0', particleOcclusion: '0', additiveBlending: '0' }).length >= 1, 'rain');
+  assert.ok(has({ particle: '1', simpleLighting: '1', softParticles: '1', particleOcclusion: '0', additiveBlending: '0' }).length >= 1, 'NIF weather effect');
+  assert.ok(has({ particle: '1', simpleLighting: '1', softParticles: '1', additiveBlending: '1' }).length >= 1, 'additive NIF weather effect');
+  // [Shaders] weather particle occlusion = false: ShaderVisitor never emits particleOcclusion=1.
+  assert.deepEqual(has({ particleOcclusion: '1' }), []);
+  assert.match(read('openmw', 'files', 'settings-default.cfg'), /\nweather particle occlusion = false\n/);
+  assert.doesNotMatch(read('play', 'index.html'), /weather particle occlusion/);
+  const sky = read('openmw', 'apps', 'openmw', 'mwrender', 'sky.cpp');
+  assert.match(sky, /mRainParticleSystem->setUserValue\("simpleLighting", true\);/);
+  assert.match(sky, /ps->setUserValue\("simpleLighting", true\);/);
+  assert.match(read('openmw', 'components', 'shader', 'shadervisitor.cpp'),
+    /defineMap\["particleOcclusion"\] = particleOcclusion && mWeatherParticleOcclusion \? "1" : "0";/);
+});

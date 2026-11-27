@@ -28,7 +28,7 @@ The rules this work keeps:
 | OT3-246 | WG4 device bring-up | **compiled and linked 2026-11-23, boot not yet run** | `wasm-build/webgpu/omw_webgpu.cpp` (syntax-checked against webgpu-headers only) |
 | OT3-247 | WG5 shaders | **run: 105/105 sources translate + validate, 68 programs match, sidecars written** (host permutations; no browser capture yet) | `wasm-build/webgpu/{wgsl-bake,wgsl-prep,permutations}.mjs`, `tools/shader_expand.cpp`, `fetch-shader-tools.sh` (below) |
 | OT3-248 | WG6 core scene | **recording path written, unbaked; WG5 sidecars exist (run wgsl-bake before the image bake).** Textures (2026-11-23): RGB DXT1 native when scanned opaque, BC without mips native, RGBX alpha, 16-bit DDS, per-frame pipeline count; host-tested, em++ syntax-checked | `wasm-build/webgpu/{scene_logic,wgpu_scene}.{hpp,cpp}`, `webgpu/osg/osg_wgpu_bridge.cpp`; host test `webgpu/test/scene_logic_test.cpp` |
-| OT3-249 | WG7 sky/weather | **written on the WG6 path, unbaked** | particles in `webgpu/osg/osg_wgpu_bridge.cpp` (`recordParticles`), quads in `scene_logic` (host-tested) |
+| OT3-249 | WG7 sky/weather | **written on the WG6 path, unbaked** (2026-11-27: sun flash/glare occlusion queries, osgParticle parity, weather-particle permutations); host-tested, em++ syntax-checked | particles and sun queries in `webgpu/osg/osg_wgpu_bridge.cpp` (`recordParticles`, `recordQuery`), query sets in `webgpu/wgpu_scene.cpp`, `particleAxes`/`occlusionGrid`/`OcclusionBook` in `scene_logic` (host-tested), `permutations.mjs` weather entries |
 | OT3-250 | WG8 water | **written on the WG6 path, unbaked** (2026-11-27: the bake emits the `.clip` vertex variants, the ripple WGSL validates with naga; the dock/interior walk is left) | RTT passes + clip mode in `webgpu/wgpu_scene.cpp`, ripples in `webgpu/osg/osg_wgpu_bridge.cpp`, hand WGSL `webgpu/wgsl/templates/core/ripples_*.comp.wgsl`, clip variants `wgsl-prep.mjs` `clipDistancesVariant`; tests `server/test/webgpu-wgsl.test.ts` (OT3-250) |
 | OT3-251 | WG9 shadows | **wired on the WG6 path, unbaked** (2026-11-24: cascades as layers of one depth32float 2D array per view, sidecar-driven depth + comparison binding, fake/fallback maps lit; reversed-Z NOT adopted, canvas back to standard Z); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_shadows.{hpp,cpp}`, "shadows" block of `webgpu/wgpu_scene.cpp`, `shadowCompare` in the bridge; host test `webgpu/test/wg_shadows_test.cpp` |
 | OT3-920 | hidden GL goes quiet | **written, unbaked** (2026-11-24: while WebGPU runs, the hidden WebGL2 context shrinks every RTT/texture/renderbuffer to 1x1 and skips uploads, VBO data, draws and clears; section below); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_glquiet.{hpp,cpp}`, two calls in `omw_webgpu.cpp`; tests `webgpu/test/wg_glquiet_test.cpp`, `server/test/webgpu-glquiet.test.ts` |
@@ -629,11 +629,52 @@ Risk: low once WG6 exists.
   grows only after a frame that overflowed, logged `[gpu] vertex ring grown`).
 - Paused chargen (`renderingmanager.cpp:359`): nothing WebGPU-specific; to be checked in the walk.
 
+**2026-11-27 (OT3-249, second pass), unbaked:**
+- **Sun flash and sun glare (occlusion queries).** `skyutil.cpp` fades and scales the sun flash
+  and the full-screen glare by `OcclusionCallback::getVisibleRatio` = visible / total pixels of two
+  `osg::OcclusionQueryNode`s on the sun quad (the "visible" one at the far plane with the depth test,
+  the "total" one without). On WebGPU OSG's `QueryGeometry::drawImplementation` (GL_SAMPLES_PASSED)
+  never runs, so both counts stayed 0 and neither flash nor glare was ever drawn. WebGPU has
+  occlusion queries, but they only promise zero / non-zero per query (D3D12 and Metal are binary),
+  so the **substitute** is: the bridge (`recordQuery`) draws each query quad as a 4x4 grid of cells
+  (`scene_logic occlusionGrid`), one WebGPU occlusion query per cell, in a query set every scene pass
+  carries; the frame resolves the queries into a MapRead buffer (3 readback slots, `OcclusionBook`)
+  and the `mapAsync` callback tallies, per (QueryGeometry, camera), the cells with a passing sample.
+  That count is written where `getNumPixels` reads it (`TestResult::_numPixels`; OSG's `_init`/
+  `_active` untouched), so the ratio keeps a 1/16 resolution (the query pass discards the texels
+  outside the sun disc, so those cells count in neither query). Latency is a frame or two, as OSG's
+  own (it re-queries every 5th frame). The "visible" query's `glDepthRange(far, far)` is applied as
+  the viewport's min/max depth for that draw (`viewportDepthRange`, restored after), and the query
+  takes its depth state from the OQN's own StateSet (`applyQueryDepth`): the web-only OVERRIDE
+  Depth on the sky root (sky.cpp) would otherwise replace both queries' depth set-ups.
+  **WebGL2 never draws the flash or the glare either**: the wasm OSG is built for GLES3 with
+  `OSG_GL3_FEATURES 0`, so `isARBOcclusionQuerySupported` is false and `QueryGeometry` issues no query
+  (WebGL2 only has `ANY_SAMPLES_PASSED`): OT3-925. On this point WebGPU matches desktop, not WebGL2.
+- **Particles, checked against `osgParticle::ParticleSystem::drawImplementation`** (the corner offset
+  is the full current size times sqrt(level of detail); corner order and texcoords were right):
+  billboards now use the system's scale reference frame (WORLD_COORDINATES, osgParticle's default,
+  divides by |MV*align|^2, so a scaled NIF emitter is no longer drawn too large) and its align
+  vectors; a rotation turns the align vectors about local z before the modelview (as `R.makeRotate`
+  does; x/y angles are logged, nothing in OpenMW sets them); QUAD_TRIANGLESTRIP, HEXAGON and USER draw
+  as quads as in osgParticle (only POINT/LINE are skipped); the level of detail and a sorted system's
+  visibility distance are honoured. A `NifOsg::ParticleSystem` binds its constant normal
+  (0.3, 0.3, 0.3) as GL does (`particle.cpp drawImplementation`); without it the lit particle shaders
+  normalized a zero normal. **Depth sorting is reproduced**: `ParticleSystem::update` sorts the
+  particle array in place during cull (SORT_BACK_TO_FRONT on every NIF system) and the bridge walks
+  the array in order.
+- **Weather particle permutations.** sky.cpp gives every precipitation system `simpleLighting`
+  (rain and the NIF snow/ash/blight effects) and `particleOcclusion`, whose define stays 0 with
+  `[Shaders] weather particle occlusion = false`. `permutations.mjs`'s only weather entry had
+  `particleOcclusion=1` and no `simpleLighting`, a key no system produces, and no capture held one,
+  so rain and the weather effects had no module. It now lists rain (no soft effect) and the NIF
+  effects (soft; plain, additive, alpha-tested). **wgsl/out needs regenerating.** Inferred from
+  shadervisitor.cpp: confirm with a `?shaderlog=1` capture in rain and in an ash storm.
+- Paused chargen (`renderingmanager.cpp:359`): the seeded sun light is an ordinary uniform the bridge
+  reads; nothing WebGPU-specific.
+
 **Remaining for WG7**: the acceptance walk (dawn, noon, night, rain, ash storm, the chargen
-boat) side by side with WebGL2 once WG6 draws; VERIFY the particle half-extent and rotation
-against `osgParticle::Particle::render` (written from its documented corner order); non-QUAD
-particle shapes are logged and skipped; osgParticle depth sorting is not reproduced (draw order
-is the emitter's).
+boat) side by side with WebGL2 on an `OMW_WEBGPU=1` bake; a `?shaderlog=1` capture in rain/ash
+storm to confirm the weather keys (`--add-capture`); POINT/LINE particle shapes (unused by OpenMW).
 
 ### WG8 (OT3-250) water
 

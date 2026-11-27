@@ -715,9 +715,13 @@ int main()
         p.s = 0.25f;
         p.sTile = 0.25f;
         // Rain: FIXED alignment, X = (0.1, 0, 0), Y = (0, 0, -1) (sky.cpp).
+        ParticleFrame rain;
+        rain.billboard = false;
         const float ax[3] = { 0.1f, 0, 0 }, ay[3] = { 0, 0, -1 };
+        std::memcpy(rain.alignX, ax, sizeof ax);
+        std::memcpy(rain.alignY, ay, sizeof ay);
         std::vector<float> pos, col, uv;
-        buildParticleQuads(&p, 1, ax, ay, pos, col, uv);
+        buildParticleQuads(&p, 1, rain, pos, col, uv);
         CHECK_EQ(pos.size(), 12u);
         CHECK_EQ(col.size(), 16u);
         CHECK_EQ(uv.size(), 8u);
@@ -728,16 +732,186 @@ int main()
         CHECK(near(pos[6], 10.2f) && near(pos[8], 3.f));
         CHECK(near(uv[0], 0.25f) && near(uv[2], 0.5f) && near(uv[5], 1.f));
         CHECK(col[3] == 0.5f && col[15] == 0.5f);
-        // A quarter turn maps X onto Y.
+        // A quarter turn about z maps X onto Y (FIXED axes in the xy plane: the ripples).
         p.rotation = 1.5707963f;
         pos.clear();
-        const float bx[3] = { 1, 0, 0 }, by[3] = { 0, 1, 0 };
-        buildParticleQuads(&p, 1, bx, by, pos, col, uv);
+        ParticleFrame flat;
+        flat.billboard = false;
+        buildParticleQuads(&p, 1, flat, pos, col, uv);
         CHECK(near(pos[0], 10.f + 2.f) && near(pos[1], -2.f)); // -x'-y' with x' = Y, y' = -X
 
         std::vector<std::uint32_t> idx;
         quadListIndices(2, idx);
         CHECK((idx == std::vector<std::uint32_t>{ 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7 }));
+    });
+
+    run("particle axes as osgParticle draws them (WG7: scale frame, align vectors, local-z rotation)", [] {
+        auto near = [](float a, float b) { return std::fabs(a - b) < 1e-5f; };
+        float x[3], y[3];
+        // FIXED with a rotation turns the align vectors about LOCAL z (R.makeRotate, then the
+        // axes): rain's Y = (0, 0, -1) stays put, X turns in the xy plane. The pre-WG7-fix code
+        // turned X towards Y instead.
+        ParticleFrame rain;
+        rain.billboard = false;
+        rain.alignX[0] = 0.1f;
+        rain.alignX[1] = 0;
+        rain.alignY[1] = 0;
+        rain.alignY[2] = -1;
+        particleAxes(rain, 1.5707963f, x, y);
+        CHECK(near(x[0], 0.f) && near(x[1], 0.1f) && near(x[2], 0.f));
+        CHECK(near(y[0], 0.f) && near(y[1], 0.f) && near(y[2], -1.f));
+        // BILLBOARD, the system under a uniform scale 2 (a NIF node scale; the view itself is a
+        // rotation). MV(r, c): rows of osg's row-vector matrix; a 90-degree view yaw: local x -> eye -z.
+        ParticleFrame bb;
+        const double s = 2.0;
+        const double mv[9] = { 0, 0, -s, 0, s, 0, s, 0, 0 };
+        std::memcpy(bb.mv, mv, sizeof mv);
+        // WORLD_COORDINATES (osgParticle's default): k = 1/|MV*align|^2, so the corner offset
+        // MV*X*h has length h / 2 in local units and h in eye/world units. The old code
+        // normalised (LOCAL), drawing every scaled billboard emitter s times too large.
+        bb.worldScale = true;
+        particleAxes(bb, 0.f, x, y);
+        // X = MV * ((1,0,0) * 1/4) = (MV(0,0), MV(1,0), MV(2,0)) / 4 = (0, 0, 0.5)
+        CHECK(near(x[0], 0.f) && near(x[1], 0.f) && near(x[2], 0.5f));
+        CHECK(near(y[0], 0.f) && near(y[1], 0.5f) && near(y[2], 0.f));
+        bb.worldScale = false; // LOCAL: unit axes in local space
+        particleAxes(bb, 0.f, x, y);
+        CHECK(near(x[2], 1.f) && near(y[1], 1.f));
+        // The eye's x/y axes in local space for the default align vectors (columns of MV).
+        CHECK(near(x[0], 0.f) && near(y[0], 0.f));
+        // A billboard's rotation turns within the eye plane: a quarter turn, X becomes the eye's Y.
+        bb.worldScale = false;
+        particleAxes(bb, 1.5707963f, x, y);
+        CHECK(near(x[1], 1.f) && near(x[2], 0.f) && near(y[2], -1.f));
+        // A degenerate modelview draws nothing rather than dividing by zero.
+        ParticleFrame zero;
+        for (double& m : zero.mv)
+            m = 0;
+        particleAxes(zero, 0.f, x, y);
+        CHECK(x[0] == 0.f && x[1] == 0.f && x[2] == 0.f && y[1] == 0.f);
+    });
+
+    run("sun occlusion queries (WG7): grid cells, per-frame query book, depth range, query depth", [] {
+        auto near = [](float a, float b) { return std::fabs(a - b) < 1e-5f; };
+        // skyutil.cpp createTexturedQuad: (-0.5,-0.5) (-0.5,0.5) (0.5,0.5) (0.5,-0.5), uv 00 01 11 10.
+        const float c[4][3] = { { -0.5f, -0.5f, 0 }, { -0.5f, 0.5f, 0 }, { 0.5f, 0.5f, 0 }, { 0.5f, -0.5f, 0 } };
+        const float t[4][2] = { { 0, 0 }, { 0, 1 }, { 1, 1 }, { 1, 0 } };
+        std::vector<float> pos, uv;
+        occlusionGrid(c, t, 1, pos, uv);
+        // n = 1 is the fan as a list: v0 v1 v2, v0 v2 v3.
+        CHECK_EQ(pos.size(), 18u);
+        const int order[6] = { 0, 1, 2, 0, 2, 3 };
+        bool same = true;
+        for (int v = 0; v < 6; ++v)
+            for (int k = 0; k < 3; ++k)
+                same = same && near(pos[v * 3 + k], c[order[v]][k]);
+        CHECK(same);
+        pos.clear();
+        uv.clear();
+        occlusionGrid(c, t, kOcclusionGrid, pos, uv);
+        CHECK_EQ(pos.size(), std::size_t(kOcclusionGrid) * kOcclusionGrid * 18);
+        CHECK_EQ(uv.size(), std::size_t(kOcclusionGrid) * kOcclusionGrid * 12);
+        // Every triangle keeps the fan's winding and the cells tile the quad's area exactly.
+        double area = 0;
+        bool wound = true;
+        for (std::size_t tri = 0; tri < pos.size() / 9; ++tri)
+        {
+            const float* a = &pos[tri * 9];
+            const double z = (a[3] - a[0]) * (a[7] - a[1]) - (a[4] - a[1]) * (a[6] - a[0]);
+            wound = wound && z < 0; // the fan v0 v1 v2 has negative z here
+            area += -z / 2;
+        }
+        CHECK(wound);
+        CHECK(std::fabs(area - 1.0) < 1e-5);
+        // Texcoords follow the positions (u = x + 0.5, v = y + 0.5 for this quad).
+        bool uvOk = true;
+        for (std::size_t v = 0; v < pos.size() / 3; ++v)
+            uvOk = uvOk && near(uv[v * 2], pos[v * 3] + 0.5f) && near(uv[v * 2 + 1], pos[v * 3 + 1] + 0.5f);
+        CHECK(uvOk);
+
+        // The book: one frame's queries, resolved into a free slot, tallied per (geometry, camera).
+        int g1 = 0, g2 = 0, cam = 0;
+        const OcclusionKey visible{ &g1, &cam }, total{ &g2, &cam };
+        OcclusionBook book(32, 2);
+        CHECK_EQ(book.allocate(visible), -1); // no frame open
+        book.beginFrame();
+        std::vector<std::uint64_t> values;
+        for (int i = 0; i < 16; ++i)
+        {
+            CHECK_EQ(book.allocate(visible), i);
+            values.push_back(i < 4 ? 7 : 0); // 4 cells see the sky
+        }
+        for (int i = 0; i < 16; ++i)
+        {
+            CHECK_EQ(book.allocate(total), 16 + i);
+            values.push_back(i < 10 ? 1 : 0); // 10 cells hold opaque sun texels (binary result)
+        }
+        CHECK_EQ(book.allocate(total), -1); // capacity 32
+        CHECK_EQ(book.used(), 32u);
+        const int slot = book.submitted();
+        CHECK_EQ(slot, 0);
+        CHECK_EQ(book.freeSlots(), 1u);
+        // The next frame records into the other slot while the first maps.
+        book.beginFrame();
+        CHECK_EQ(book.frameSlot(), 1);
+        CHECK_EQ(book.allocate(visible), 0);
+        const int slot2 = book.submitted();
+        CHECK_EQ(slot2, 1);
+        book.beginFrame(); // both mapping: no queries this frame, the last results stand
+        CHECK_EQ(book.frameSlot(), -1);
+        CHECK_EQ(book.allocate(visible), -1);
+        CHECK_EQ(book.submitted(), -1);
+        const std::vector<OcclusionResult> r = book.mapped(slot, values.data(), values.size(), true);
+        CHECK_EQ(r.size(), 2u);
+        CHECK(r[0].key == visible && r[0].passed == 4 && r[0].cells == 16);
+        CHECK(r[1].key == total && r[1].passed == 10 && r[1].cells == 16);
+        CHECK(book.mapped(slot, values.data(), values.size(), true).empty()); // once only
+        CHECK(book.mapped(slot2, nullptr, 0, false).empty()); // a failed map frees the slot
+        CHECK_EQ(book.freeSlots(), 2u);
+        // A frame without queries returns its slot; an abandoned frame drops its queries.
+        book.beginFrame();
+        CHECK_EQ(book.submitted(), -1);
+        CHECK_EQ(book.freeSlots(), 2u);
+        book.beginFrame();
+        book.allocate(visible);
+        book.beginFrame(); // no submit came: abandoned, then a fresh slot
+        CHECK_EQ(book.used(), 0u);
+        CHECK_EQ(book.freeSlots(), 1u);
+
+        // glDepthRange -> viewport min/max depth.
+        float mn = -1, mx = -1;
+        CHECK(!viewportDepthRange(0.f, 1.f, false, mn, mx) && mn == 0.f && mx == 1.f);
+        CHECK(viewportDepthRange(1.f, 1.f, false, mn, mx) && mn == 1.f && mx == 1.f); // far, standard Z
+        CHECK(viewportDepthRange(0.f, 0.f, false, mn, mx) && mn == 0.f && mx == 0.f); // far, engine reverse-Z
+        CHECK(viewportDepthRange(0.f, 0.f, true, mn, mx) && mn == 1.f && mx == 1.f); // a reversed pass mirrors
+        CHECK(viewportDepthRange(0.25f, 0.5f, true, mn, mx) && mn == 0.5f && mx == 0.75f);
+        CHECK(!viewportDepthRange(1.f, 0.f, false, mn, mx) && mn == 0.f && mx == 1.f); // inverted: kept full
+        CHECK(viewportDepthRange(-1.f, 2.f, false, mn, mx) == false); // clamped to [0, 1]
+
+        // The query StateSet's depth beats the sky root's OVERRIDE Depth (writes off, range 0..1).
+        GlDrawState sky;
+        sky.depthTest = true;
+        sky.depthWrite = false;
+        sky.depthFunc = Gl::GEQUAL;
+        QueryDepthState vis;
+        vis.hasDepth = true;
+        vis.depthFunc = Gl::GEQUAL;
+        vis.depthWrite = false;
+        vis.zNear = vis.zFar = 0.f; // the far plane under the engine's reverse-Z
+        GlDrawState g = sky;
+        applyQueryDepth(g, vis);
+        CHECK(g.depthTest && !g.depthWrite && g.depthNear == 0.f && g.depthFar == 0.f);
+        QueryDepthState all;
+        all.depthTestOff = true;
+        g = sky;
+        applyQueryDepth(g, all);
+        CHECK(!g.depthTest && g.depthNear == 0.f && g.depthFar == 1.f);
+        g = sky;
+        applyQueryDepth(g, QueryDepthState{}); // nothing set: the inherited state stands
+        CHECK(g.depthTest && g.depthFunc == Gl::GEQUAL && g.depthFar == 1.f);
+        // Pipeline state: the "total" query neither tests nor writes depth.
+        const PipelineState ps = derivePipelineState(GlDrawState{}, Topology::TriangleList, true);
+        CHECK(!ps.depthWrite && ps.depthCompare == CompareFunc::Always);
     });
 
     run("water: RTT extents, workgroups, clip mode", [] {

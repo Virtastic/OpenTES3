@@ -128,7 +128,17 @@ export const OBJECT_MATERIALS = {
   'particle': { particle: true, alphaBlend: true, soft: true },
   'particle additive': { particle: true, alphaBlend: true, additive: true, soft: true },
   'particle alpha-tested': { particle: true, alphaBlend: true, alphaFunc: GL.GREATER, soft: true },
-  'weather particle': { particle: true, alphaBlend: true, soft: true, particleOcclusion: true },
+  // OT3-249 (WG7): weather particles. sky.cpp gives every precipitation system simpleLighting
+  // (the rain, createRain; the NIF snow/ash/blight/... effects, mParticleNode), and particleOcclusion,
+  // whose define is 0 unless [Shaders] weather particle occlusion is on (false by default, and the
+  // page never sets it: shadervisitor.cpp `particleOcclusion && mWeatherParticleOcclusion`). The rain
+  // is built in code without a soft effect; the NIF effects get one from the loader (soft particles =
+  // true on the page). The old entry (particleOcclusion=1, no simpleLighting) matched no system, so
+  // rain and weather effects had no module on WebGPU.
+  'weather particle (rain)': { particle: true, alphaBlend: true, simpleLighting: true },
+  'weather particle': { particle: true, alphaBlend: true, simpleLighting: true, soft: true },
+  'weather particle additive': { particle: true, alphaBlend: true, additive: true, simpleLighting: true, soft: true },
+  'weather particle alpha-tested': { particle: true, alphaBlend: true, alphaFunc: GL.GREATER, simpleLighting: true, soft: true },
   'simple lighting': { simpleLighting: true },
 };
 

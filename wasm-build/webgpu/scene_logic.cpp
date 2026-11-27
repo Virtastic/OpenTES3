@@ -1784,23 +1784,87 @@ namespace OmwWgpu
     }
 
     // ---- particles ----------------------------------------------------------------------------
-    void buildParticleQuads(const ParticleIn* particles, std::size_t count, const float axisX[3],
-        const float axisY[3], std::vector<float>& positions, std::vector<float>& colors, std::vector<float>& uvs)
+    void particleAxes(const ParticleFrame& f, float rotationZ, float outX[3], float outY[3])
+    {
+        // osg::Matrix::transform3x3(mv, v): component r = sum_c MV(r, c) * v[c].
+        auto mvTimes = [&](const double v[3], double out[3]) {
+            for (int r = 0; r < 3; ++r)
+                out[r] = f.mv[r * 3 + 0] * v[0] + f.mv[r * 3 + 1] * v[1] + f.mv[r * 3 + 2] * v[2];
+        };
+        double x[3] = { f.alignX[0], f.alignX[1], f.alignX[2] };
+        double y[3] = { f.alignY[0], f.alignY[1], f.alignY[2] };
+        if (f.billboard)
+        {
+            // drawImplementation's xScale/yScale, from the unrotated axes.
+            double mx[3], my[3];
+            mvTimes(x, mx);
+            mvTimes(y, my);
+            const double lx2 = mx[0] * mx[0] + mx[1] * mx[1] + mx[2] * mx[2];
+            const double ly2 = my[0] * my[0] + my[1] * my[1] + my[2] * my[2];
+            const double kx = lx2 > 0 ? (f.worldScale ? 1.0 / lx2 : 1.0 / std::sqrt(lx2)) : 0.0;
+            const double ky = ly2 > 0 ? (f.worldScale ? 1.0 / ly2 : 1.0 / std::sqrt(ly2)) : 0.0;
+            for (int k = 0; k < 3; ++k)
+            {
+                x[k] *= kx;
+                y[k] *= ky;
+            }
+        }
+        if (rotationZ != 0.f)
+        {
+            // transform3x3(v, R) with R = makeRotate(angle, z): v * R turns v about z by angle.
+            const double c = std::cos(rotationZ), sn = std::sin(rotationZ);
+            const double rx[3] = { c * x[0] - sn * x[1], sn * x[0] + c * x[1], x[2] };
+            const double ry[3] = { c * y[0] - sn * y[1], sn * y[0] + c * y[1], y[2] };
+            for (int k = 0; k < 3; ++k)
+            {
+                x[k] = rx[k];
+                y[k] = ry[k];
+            }
+        }
+        if (f.billboard)
+        {
+            double mx[3], my[3];
+            mvTimes(x, mx);
+            mvTimes(y, my);
+            for (int k = 0; k < 3; ++k)
+            {
+                x[k] = mx[k];
+                y[k] = my[k];
+            }
+        }
+        for (int k = 0; k < 3; ++k)
+        {
+            outX[k] = static_cast<float>(x[k]);
+            outY[k] = static_cast<float>(y[k]);
+        }
+    }
+
+    void buildParticleQuads(const ParticleIn* particles, std::size_t count, const ParticleFrame& frame,
+        std::vector<float>& positions, std::vector<float>& colors, std::vector<float>& uvs)
     {
         positions.reserve(positions.size() + count * 12);
         colors.reserve(colors.size() + count * 16);
         uvs.reserve(uvs.size() + count * 8);
+        float ax[3], ay[3];
+        particleAxes(frame, 0.f, ax, ay);
         for (std::size_t i = 0; i < count; ++i)
         {
             const ParticleIn& p = particles[i];
-            const float c = std::cos(p.rotation), sn = std::sin(p.rotation);
             float x[3], y[3];
+            if (p.rotation != 0.f)
+                particleAxes(frame, p.rotation, x, y);
+            else
+                for (int k = 0; k < 3; ++k)
+                {
+                    x[k] = ax[k];
+                    y[k] = ay[k];
+                }
             for (int k = 0; k < 3; ++k)
             {
-                x[k] = (c * axisX[k] + sn * axisY[k]) * p.halfExtent;
-                y[k] = (-sn * axisX[k] + c * axisY[k]) * p.halfExtent;
+                x[k] *= p.halfExtent;
+                y[k] *= p.halfExtent;
             }
-            // Particle::render QUAD order: -x-y, +x-y, +x+y, -x+y.
+            // drawImplementation's QUAD order: -x-y, +x-y, +x+y, -x+y.
             const float sx[4] = { -1, 1, 1, -1 }, sy[4] = { -1, -1, 1, 1 };
             const float us[4] = { p.s, p.s + p.sTile, p.s + p.sTile, p.s };
             const float vs[4] = { p.t, p.t, p.t + p.tTile, p.t + p.tTile };
@@ -1820,6 +1884,169 @@ namespace OmwWgpu
         out.reserve(out.size() + static_cast<std::size_t>(quads) * 6);
         for (std::uint32_t q = 0; q < quads; ++q)
             convertIndices(Gl::QUADS, nullptr, q * 4, 4, out);
+    }
+
+    // ---- sun occlusion queries ------------------------------------------------------------------
+    void occlusionGrid(const float corners[4][3], const float uvs[4][2], std::uint32_t n, std::vector<float>& positions,
+        std::vector<float>& texcoords)
+    {
+        if (n == 0)
+            return;
+        auto at = [&](float s, float t, float* pos, float* uv) {
+            const float w0 = (1 - s) * (1 - t), w1 = (1 - s) * t, w2 = s * t, w3 = s * (1 - t);
+            for (int k = 0; k < 3; ++k)
+                pos[k] = w0 * corners[0][k] + w1 * corners[1][k] + w2 * corners[2][k] + w3 * corners[3][k];
+            for (int k = 0; k < 2; ++k)
+                uv[k] = w0 * uvs[0][k] + w1 * uvs[1][k] + w2 * uvs[2][k] + w3 * uvs[3][k];
+        };
+        positions.reserve(positions.size() + static_cast<std::size_t>(n) * n * 18);
+        texcoords.reserve(texcoords.size() + static_cast<std::size_t>(n) * n * 12);
+        const float step = 1.f / static_cast<float>(n);
+        for (std::uint32_t i = 0; i < n; ++i)
+            for (std::uint32_t j = 0; j < n; ++j)
+            {
+                const float s0 = i * step, s1 = (i + 1 == n) ? 1.f : (i + 1) * step;
+                const float t0 = j * step, t1 = (j + 1 == n) ? 1.f : (j + 1) * step;
+                float p[4][3], uv[4][2];
+                at(s0, t0, p[0], uv[0]); // c00 ~ v0
+                at(s0, t1, p[1], uv[1]); // c01 ~ v1
+                at(s1, t1, p[2], uv[2]); // c11 ~ v2
+                at(s1, t0, p[3], uv[3]); // c10 ~ v3
+                for (int v : { 0, 1, 2, 0, 2, 3 })
+                {
+                    positions.insert(positions.end(), p[v], p[v] + 3);
+                    texcoords.insert(texcoords.end(), uv[v], uv[v] + 2);
+                }
+            }
+    }
+
+    OcclusionBook::OcclusionBook(std::uint32_t capacity, std::size_t slots)
+        : mCapacity(capacity)
+        , mSlots(slots)
+    {
+    }
+
+    void OcclusionBook::beginFrame()
+    {
+        if (mFrameSlot >= 0)
+            abandon(); // the previous frame never reached its submit
+        for (std::size_t i = 0; i < mSlots.size(); ++i)
+            if (mSlots[i].state == State::Free)
+            {
+                mSlots[i].state = State::Recording;
+                mSlots[i].keys.clear();
+                mFrameSlot = static_cast<int>(i);
+                return;
+            }
+    }
+
+    std::int32_t OcclusionBook::allocate(const OcclusionKey& key)
+    {
+        if (mFrameSlot < 0)
+            return -1;
+        Slot& s = mSlots[static_cast<std::size_t>(mFrameSlot)];
+        if (s.keys.size() >= mCapacity)
+            return -1;
+        s.keys.push_back(key);
+        return static_cast<std::int32_t>(s.keys.size() - 1);
+    }
+
+    std::uint32_t OcclusionBook::used() const
+    {
+        return mFrameSlot < 0 ? 0 : static_cast<std::uint32_t>(mSlots[static_cast<std::size_t>(mFrameSlot)].keys.size());
+    }
+
+    int OcclusionBook::submitted()
+    {
+        if (mFrameSlot < 0)
+            return -1;
+        Slot& s = mSlots[static_cast<std::size_t>(mFrameSlot)];
+        const int slot = mFrameSlot;
+        mFrameSlot = -1;
+        if (s.keys.empty())
+        {
+            s.state = State::Free;
+            return -1;
+        }
+        s.state = State::Mapping;
+        return slot;
+    }
+
+    void OcclusionBook::abandon()
+    {
+        if (mFrameSlot < 0)
+            return;
+        Slot& s = mSlots[static_cast<std::size_t>(mFrameSlot)];
+        s.state = State::Free;
+        s.keys.clear();
+        mFrameSlot = -1;
+    }
+
+    std::vector<OcclusionResult> OcclusionBook::mapped(int slot, const std::uint64_t* values, std::size_t count, bool ok)
+    {
+        std::vector<OcclusionResult> out;
+        if (slot < 0 || static_cast<std::size_t>(slot) >= mSlots.size())
+            return out;
+        Slot& s = mSlots[static_cast<std::size_t>(slot)];
+        if (s.state != State::Mapping)
+            return out;
+        if (ok && values)
+        {
+            const std::size_t n = std::min(count, s.keys.size());
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                auto it = std::find_if(out.begin(), out.end(), [&](const OcclusionResult& r) { return r.key == s.keys[i]; });
+                if (it == out.end())
+                {
+                    out.push_back(OcclusionResult{ s.keys[i], 0, 0 });
+                    it = out.end() - 1;
+                }
+                ++it->cells;
+                if (values[i] != 0)
+                    ++it->passed;
+            }
+        }
+        s.state = State::Free;
+        s.keys.clear();
+        return out;
+    }
+
+    std::size_t OcclusionBook::freeSlots() const
+    {
+        return static_cast<std::size_t>(
+            std::count_if(mSlots.begin(), mSlots.end(), [](const Slot& s) { return s.state == State::Free; }));
+    }
+
+    bool viewportDepthRange(float zNear, float zFar, bool reversedZ, float& minDepth, float& maxDepth)
+    {
+        minDepth = 0.f;
+        maxDepth = 1.f;
+        const float n = std::clamp(zNear, 0.f, 1.f), f = std::clamp(zFar, 0.f, 1.f);
+        if (n > f)
+            return false; // an inverted glDepthRange: WebGPU cannot express it
+        if (n == 0.f && f == 1.f)
+            return false;
+        minDepth = reversedZ ? 1.f - f : n;
+        maxDepth = reversedZ ? 1.f - n : f;
+        return true;
+    }
+
+    void applyQueryDepth(GlDrawState& gl, const QueryDepthState& q)
+    {
+        if (q.hasDepth)
+        {
+            gl.depthTest = true;
+            gl.depthFunc = q.depthFunc;
+            gl.depthWrite = q.depthWrite;
+            gl.depthNear = q.zNear;
+            gl.depthFar = q.zFar;
+        }
+        if (q.depthTestOff)
+        {
+            gl.depthTest = false;
+            gl.depthNear = 0.f;
+            gl.depthFar = 1.f;
+        }
     }
 
     // ---- water ----------------------------------------------------------------------------------

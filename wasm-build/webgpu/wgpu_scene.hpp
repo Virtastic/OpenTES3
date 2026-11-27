@@ -136,6 +136,10 @@ namespace OmwWgpu
         std::vector<PrimitiveSource> primitives;
         GlDrawState gl;
         const DrawInputs* inputs = nullptr;
+        // WG7 (OT3-249): an osg::QueryGeometry (the sun's occlusion queries): each primitive is one
+        // cell of the query grid (scene_logic occlusionGrid) and draws inside its own WebGPU
+        // occlusion query; the results come back through takeOcclusionResults(). Null otherwise.
+        OcclusionKey occlusion;
     };
 
     struct PassTarget
@@ -236,6 +240,10 @@ namespace OmwWgpu
         const TextureSource* postTexture(omw::wg::post::UnitSource source);
         // Both modules of a program exist (a miss is logged and recorded as for draws).
         bool modulesAvailable(const ShaderSource& vertex, const ShaderSource& fragment);
+
+        // WG7 (OT3-249): the occlusion results whose readback finished since the last call (per
+        // QueryGeometry and camera: cells with a sample passing / cells queried).
+        std::vector<OcclusionResult> takeOcclusionResults();
 
         // The OSG object at `id` is going away: drop what is cached for it.
         void forgetObject(const void* id);

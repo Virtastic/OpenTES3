@@ -141,3 +141,36 @@ test('WG11: the MyGUI WebGPU hook is one OMW_WEBGPU block at the end of myguiren
   assert.equal(tex.match(/OMW_WEBGPU/g)?.length, 1);
   assert.match(tex, /#ifdef OMW_WEBGPU\n(\s*\/\/[^\n]*\n)*\s*newTexture->setUnRefImageDataAfterApply\(false\);\n#else\n\s*newTexture->setUnRefImageDataAfterApply\(mUsage\.isValue\(MyGUI::TextureUsage::Static\) \? true : false\);\n#endif\n/);
 });
+
+const SKYUTIL = join(ROOT, 'openmw', 'apps', 'openmw', 'mwrender', 'skyutil.cpp');
+test('OT3-249 (WG7): the sun occlusion queries and every particle system are recorded by the bridge alone; the sky, the particles and the WebGL2 draw are untouched', existsSync(SKYUTIL) ? opts : { skip: 'openmw/ is not present' }, () => {
+  // No WebGPU code in the engine's sky or particle sources: the default (WebGL2) engine is unchanged.
+  for (const f of [['apps', 'openmw', 'mwrender', 'skyutil.cpp'], ['apps', 'openmw', 'mwrender', 'sky.cpp'], ['components', 'nifosg', 'particle.cpp'], ['components', 'nifosg', 'particle.hpp']])
+    assert.doesNotMatch(read('openmw', ...f), /OMW_WEBGPU|WebGpu|wgpu/, f.join('/'));
+  const su = read('openmw', 'apps', 'openmw', 'mwrender', 'skyutil.cpp');
+  // What the bridge mirrors: the queried sun quad, the "visible" query pinned to the far plane,
+  // the "total" query without the depth test, and the ratio of their pixel counts.
+  assert.match(su, /queryGeom->addPrimitiveSet\(mGeom->getPrimitiveSet\(0\)\);/);
+  assert.match(su, /depth->setZNear\(far\);\n\s+depth->setZFar\(far\);/);
+  assert.match(su, /queryStateSet->setMode\(GL_DEPTH_TEST, osg::StateAttribute::OFF\);/);
+  assert.match(su, /int visible = mOcclusionQueryVisiblePixels->getQueryGeometry\(\)->getNumPixels\(camera\);/);
+  assert.match(su, /geom->addPrimitiveSet\(new osg::DrawArrays\(osg::PrimitiveSet::TRIANGLE_FAN, 0, 4\)\);/);
+  const bridge = read('wasm-build', 'webgpu', 'osg', 'osg_wgpu_bridge.cpp');
+  const rec = bridge.slice(bridge.indexOf('void Recorder::record(osg::RenderInfo& info, const osg::Drawable* drawable)'));
+  const q = rec.indexOf('dynamic_cast<const osg::QueryGeometry*>(drawable)');
+  assert.ok(q > 0 && q < rec.indexOf('dynamic_cast<const osg::Geometry*>(drawable)'), 'a QueryGeometry is caught before the generic Geometry branch');
+  assert.match(bridge, /applyQueryDepth\(d\.gl, queryDepthOf\(qg\)\);\n\s+d\.occlusion\.geometry = &qg;\n\s+d\.occlusion\.camera = info\.getCurrentCamera\(\);/);
+  assert.match(bridge, /tr->_numPixels = static_cast<GLint>\(r\.passed\);/);
+  assert.doesNotMatch(bridge, /tr->_init = |tr->_active = /, 'OSG\'s GL query bookkeeping is left alone');
+  assert.match(bridge, /template struct ExposeAuto<NifParticleNormalTag, &NifOsg::ParticleSystem::mNormalArray>;/);
+  assert.match(bridge, /stream\(VertexSlot::Normal, &\(\*n\)\[0\]\[0\], 1, 3, true\);/);
+  assert.doesNotMatch(bridge, /particle shape not recorded \(only QUAD\)/, 'HEXAGON/USER/QUAD_TRIANGLESTRIP draw as quads, as osgParticle does');
+  // WebGL2 (the page did not start WebGPU, or the device is gone): exactly the GL draw.
+  assert.match(bridge, /if \(mOriginal\.valid\(\)\)\n\s+mOriginal->drawImplementation\(info, drawable\);\n\s+else\n\s+drawable->drawImplementation\(info\);/);
+  const scene = read('wasm-build', 'webgpu', 'wgpu_scene.cpp');
+  assert.equal(scene.match(/d\.occlusionQuerySet = I\.occlusionSet;/g)?.length, 2, 'the canvas/RTT passes and the post scene pass');
+  assert.equal(scene.match(/I\.passQueries = I\.occlusionSet != nullptr;/g)?.length, 2);
+  assert.match(scene, /const bool queried = draw\.occlusion\.geometry && I\.passQueries;/);
+  assert.match(scene, /cb\.mode = WGPUCallbackMode_AllowSpontaneous; \/\/ no ASYNCIFY/);
+  assert.match(scene, /if \(depthRanged\)\n\s+wgpuRenderPassEncoderSetViewport\(I\.pass, I\.passViewport\[0\], I\.passViewport\[1\], I\.passViewport\[2\],\n\s+I\.passViewport\[3\], 0\.f, 1\.f\);/);
+});

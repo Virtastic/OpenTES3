@@ -467,6 +467,20 @@ namespace OmwWgpu
         PassConvention passConv;
         PassTarget lastTarget; // to reopen a pass after a compute dispatch
         bool passClip = false;
+        float passViewport[4] = { 0, 0, 0, 0 }; // x, y, w, h as set (WG7: restored after a depth range)
+
+        // WG7 (OT3-249): the sun's occlusion queries. One query set for every scene pass of a frame
+        // (indices from `occlusion`), resolved once per frame into a MapRead buffer per readback
+        // slot; the mapAsync callback tallies the cells into `occlusionResults`.
+        static constexpr std::uint32_t kOcclusionQueries = 128;
+        static constexpr std::size_t kOcclusionSlots = 3;
+        OcclusionBook occlusion{ kOcclusionQueries, kOcclusionSlots };
+        WGPUQuerySet occlusionSet = nullptr;
+        bool occlusionUnavailable = false;
+        WGPUBuffer occlusionResolve = nullptr;
+        WGPUBuffer occlusionRead[kOcclusionSlots] = {};
+        std::vector<OcclusionResult> occlusionResults;
+        bool passQueries = false; // the open pass carries occlusionSet
         std::uint8_t passSamples = 1; // pipelines' multisample count (the post scene pass may be 4)
 
         // WG10 (OT3-252): post-processing targets (wg_post.cpp) and their bindable stand-ins.
@@ -522,6 +536,46 @@ namespace OmwWgpu
             std::vector<std::uint8_t> padded(alignUp64(size, 4), 0);
             std::memcpy(padded.data(), data, size);
             wgpuQueueWriteBuffer(omw::wg::queue(), b, offset, padded.data(), padded.size());
+        }
+
+        void ensureOcclusion()
+        {
+            if (occlusionSet || occlusionUnavailable)
+                return;
+            WGPUQuerySetDescriptor qd = {};
+            qd.label = sv("omw-occlusion");
+            qd.type = WGPUQueryType_Occlusion;
+            qd.count = kOcclusionQueries;
+            occlusionSet = wgpuDeviceCreateQuerySet(omw::wg::device(), &qd);
+            occlusionResolve = createBuffer(
+                std::uint64_t(kOcclusionQueries) * 8, WGPUBufferUsage_QueryResolve | WGPUBufferUsage_CopySrc, "omw-occlusion-resolve");
+            for (WGPUBuffer& b : occlusionRead)
+                b = createBuffer(std::uint64_t(kOcclusionQueries) * 8, WGPUBufferUsage_MapRead, "omw-occlusion-read");
+            if (!occlusionSet || !occlusionResolve)
+            {
+                occlusionUnavailable = true;
+                std::printf("[gpu] occlusion queries unavailable: no sun flash or glare\n");
+                return;
+            }
+            std::printf("[gpu] occlusion queries: %u per frame, %zu readback slots (sun flash and glare)\n",
+                kOcclusionQueries, kOcclusionSlots);
+        }
+
+        static void onOcclusionMapped(WGPUMapAsyncStatus status, WGPUStringView, void* u1, void* u2)
+        {
+            Impl& I = *static_cast<Impl*>(u1);
+            const int slot = static_cast<int>(reinterpret_cast<std::intptr_t>(u2));
+            WGPUBuffer b = I.occlusionRead[slot];
+            const std::size_t bytes = std::size_t(kOcclusionQueries) * 8;
+            const auto* v = status == WGPUMapAsyncStatus_Success
+                ? static_cast<const std::uint64_t*>(wgpuBufferGetConstMappedRange(b, 0, bytes))
+                : nullptr;
+            std::vector<OcclusionResult> r = I.occlusion.mapped(slot, v, kOcclusionQueries, v != nullptr);
+            if (status == WGPUMapAsyncStatus_Success)
+                wgpuBufferUnmap(b);
+            else
+                I.logOnce("occlusion:map", "[gpu] occlusion readback failed status=" + std::to_string(static_cast<int>(status)));
+            I.occlusionResults.insert(I.occlusionResults.end(), r.begin(), r.end());
         }
 
         void ensureRings()
@@ -1815,6 +1869,8 @@ namespace OmwWgpu
         I.uniformRing.beginFrame();
         I.vertexRing.beginFrame();
         I.ensureRings();
+        I.ensureOcclusion();
+        I.occlusion.beginFrame();
         I.encoder = wgpuDeviceCreateCommandEncoder(omw::wg::device(), nullptr);
         I.cascades.beginFrame();
         I.postSceneThisFrame = I.postDepthResolved = false;
@@ -1836,11 +1892,27 @@ namespace OmwWgpu
             I.writeBuffer(I.uniformBuffer, 0, I.uniformMirror.data(), alignUp64(I.uniformRing.used(), 4));
         if (I.vertexRing.used())
             I.writeBuffer(I.vertexRingBuffer, 0, I.vertexMirror.data(), alignUp64(I.vertexRing.used(), 4));
+        // WG7: this frame's occlusion queries, resolved after every pass into the frame's slot.
+        if (const std::uint32_t queries = I.occlusion.used(); queries && I.occlusionSet && I.occlusion.frameSlot() >= 0)
+        {
+            wgpuCommandEncoderResolveQuerySet(I.encoder, I.occlusionSet, 0, queries, I.occlusionResolve, 0);
+            wgpuCommandEncoderCopyBufferToBuffer(I.encoder, I.occlusionResolve, 0,
+                I.occlusionRead[I.occlusion.frameSlot()], 0, std::uint64_t(queries) * 8);
+        }
         // WG9-WG12 hooks (readback of the surface, ...) with this frame's encoder and surface.
         omw::wg::runBeforeSubmitHooks(I.encoder, I.surfaceTexture, static_cast<int>(I.surfaceWidth),
             static_cast<int>(I.surfaceHeight));
         WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(I.encoder, nullptr);
         wgpuQueueSubmit(omw::wg::queue(), 1, &cmd);
+        if (const int slot = I.occlusion.submitted(); slot >= 0)
+        {
+            WGPUBufferMapCallbackInfo cb = {};
+            cb.mode = WGPUCallbackMode_AllowSpontaneous; // no ASYNCIFY: never waited for (wg_readback.cpp)
+            cb.callback = Impl::onOcclusionMapped;
+            cb.userdata1 = &I;
+            cb.userdata2 = reinterpret_cast<void*>(static_cast<std::intptr_t>(slot));
+            wgpuBufferMapAsync(I.occlusionRead[slot], WGPUMapMode_Read, 0, std::size_t(Impl::kOcclusionQueries) * 8, cb);
+        }
         omw::wg::runAfterSubmitHooks();
         I.destroyShadowGraveyard(); // WG9: arrays replaced this frame, now that its commands are queued
         wgpuCommandBufferRelease(cmd);
@@ -1979,8 +2051,13 @@ namespace OmwWgpu
         d.colorAttachmentCount = I.passColorCount;
         d.colorAttachments = colors;
         d.depthStencilAttachment = depthView ? &depth : nullptr;
+        d.occlusionQuerySet = I.occlusionSet; // WG7: any camera may draw the sun's queries
         I.pass = wgpuCommandEncoderBeginRenderPass(I.encoder, &d);
+        I.passQueries = I.occlusionSet != nullptr;
         ++I.stats.passes;
+        I.passViewport[0] = I.passViewport[1] = 0.f;
+        I.passViewport[2] = static_cast<float>(w);
+        I.passViewport[3] = static_cast<float>(h);
         if (t.viewport[2] > 0 && t.viewport[3] > 0)
         {
             // GL's viewport origin is bottom-left, WebGPU's top-left. In a texture pass clip y
@@ -1992,8 +2069,14 @@ namespace OmwWgpu
                 t.viewport[3], static_cast<int>(w), static_cast<int>(h),
                 t.surface ? omw::wg::Surface::Canvas : omw::wg::Surface::RenderTexture);
             if (r.w > 0 && r.h > 0)
+            {
                 wgpuRenderPassEncoderSetViewport(I.pass, static_cast<float>(r.x), static_cast<float>(r.y),
                     static_cast<float>(r.w), static_cast<float>(r.h), 0.f, 1.f);
+                I.passViewport[0] = static_cast<float>(r.x);
+                I.passViewport[1] = static_cast<float>(r.y);
+                I.passViewport[2] = static_cast<float>(r.w);
+                I.passViewport[3] = static_cast<float>(r.h);
+            }
         }
     }
 
@@ -2018,6 +2101,7 @@ namespace OmwWgpu
         wgpuRenderPassEncoderEnd(I.pass);
         wgpuRenderPassEncoderRelease(I.pass);
         I.pass = nullptr;
+        I.passQueries = false;
     }
 
     bool Scene::draw(const DrawSource& draw)
@@ -2152,6 +2236,15 @@ namespace OmwWgpu
         if (usesConstant)
             wgpuRenderPassEncoderSetVertexBuffer(I.pass, ConstantBuffer, I.constantAttrib, 0, 16);
 
+        // WG7: glDepthRange as the viewport's depth range for this draw (the sun's "visible"
+        // occlusion query pins it to the far plane), restored after it.
+        float minDepth = 0.f, maxDepth = 1.f;
+        const bool depthRanged = viewportDepthRange(draw.gl.depthNear, draw.gl.depthFar, I.passConv.reversedZ, minDepth, maxDepth);
+        if (depthRanged)
+            wgpuRenderPassEncoderSetViewport(I.pass, I.passViewport[0], I.passViewport[1], I.passViewport[2],
+                I.passViewport[3], minDepth, maxDepth);
+        const bool queried = draw.occlusion.geometry && I.passQueries;
+
         bool drew = false;
         WGPURenderPipeline current = nullptr;
         for (const PrimitiveSource& p : draw.primitives)
@@ -2174,6 +2267,10 @@ namespace OmwWgpu
                 wgpuRenderPassEncoderSetPipeline(I.pass, pipe);
                 current = pipe;
             }
+            // WG7: one occlusion query per cell of a QueryGeometry's grid.
+            const std::int32_t query = queried ? I.occlusion.allocate(draw.occlusion) : -1;
+            if (query >= 0)
+                wgpuRenderPassEncoderBeginOcclusionQuery(I.pass, static_cast<std::uint32_t>(query));
             if (ib)
             {
                 wgpuRenderPassEncoderSetIndexBuffer(I.pass, ib->buffer, toWgpu(ib->format), 0, WGPU_WHOLE_SIZE);
@@ -2181,8 +2278,13 @@ namespace OmwWgpu
             }
             else
                 wgpuRenderPassEncoderDraw(I.pass, p.count, std::max(1u, p.instances), p.first, 0);
+            if (query >= 0)
+                wgpuRenderPassEncoderEndOcclusionQuery(I.pass);
             drew = true;
         }
+        if (depthRanged)
+            wgpuRenderPassEncoderSetViewport(I.pass, I.passViewport[0], I.passViewport[1], I.passViewport[2],
+                I.passViewport[3], 0.f, 1.f);
         if (drew)
             ++I.stats.draws;
         return drew;
@@ -2261,9 +2363,14 @@ namespace OmwWgpu
         d.colorAttachmentCount = n;
         d.colorAttachments = colour;
         d.depthStencilAttachment = &depth;
+        d.occlusionQuerySet = I.occlusionSet; // WG7: the sun's queries draw in the scene camera's pass
         I.pass = wgpuCommandEncoderBeginRenderPass(I.encoder, &d);
+        I.passQueries = I.occlusionSet != nullptr;
         omw::wg::post::releaseViews(views); // the pass holds its own references
         ++I.stats.passes;
+        I.passViewport[0] = I.passViewport[1] = 0.f;
+        I.passViewport[2] = static_cast<float>(cfg.width);
+        I.passViewport[3] = static_cast<float>(cfg.height);
 
         I.passColorCount = static_cast<std::uint8_t>(n);
         I.passColor[0] = fromWgpu(I.post.colourFormat);
@@ -2325,6 +2432,13 @@ namespace OmwWgpu
     {
         Impl& I = *mImpl;
         return I.moduleFor(vertex, false) && I.moduleFor(fragment, false);
+    }
+
+    std::vector<OcclusionResult> Scene::takeOcclusionResults()
+    {
+        std::vector<OcclusionResult> out;
+        out.swap(mImpl->occlusionResults);
+        return out;
     }
 
     void Scene::forgetObject(const void* id)
