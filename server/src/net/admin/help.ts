@@ -41,6 +41,7 @@ export const SECTION_HELP: Record<string, string> = {
   locker: 'Per-player storage: savegames, and each player\'s own copy of Morrowind when they '
     + 'bring one. Backed by this server\'s disk or by S3. The shared game data and the mods you '
     + 'install are NOT here: the engine reads those as real files, so they stay on this machine.',
+  renderer: 'Which graphics API browsers draw with. WebGL2 is the default and the fallback; WebGPU is rolled out per browser. Only matters when the served game build includes WebGPU. Takes effect after a restart; a file named webgpu-off next to config.toml switches WebGPU off at once.',
   metrics: 'Prometheus endpoint for external monitoring.',
   integrations: 'Optional third-party hooks. Off unless you configure them.',
   dev: 'Development and testing aids. Should be off on anything real.',
@@ -97,6 +98,12 @@ export const HELP: Record<string, FieldHelp> = {
   'locker.secretAccessKey': { text: 'The secret that pairs with the access key. Masked once saved, so this page never shows it again.' },
 
   // --- content --------------------------------------------------------------------------
+  'renderer.webgpu': {
+    text: '"opt-in" (default): WebGL2, unless a player picks WebGPU in settings. "default": also the browser families listed below start on WebGPU. "off": everyone on WebGL2, saved WebGPU choices included. Any WebGPU failure falls back to WebGL2 by itself.',
+  },
+  'renderer.webgpuFor': {
+    text: 'Browser families that start on WebGPU when the setting above is "default": chrome-desktop, chrome-android, edge, firefox, safari, other. Add one at a time, after the health report shows it doing no worse than WebGL2.',
+  },
   'content.enforce': {
     text: 'Do all players have to be running the same game files? "names" (default) compares file names, sizes and load order. "strict" also compares checksums, catching a file that was edited in place, but refuses anyone whose client cannot report hashes. "off" disables the check entirely. This is a consistency check so everyone sees the same world, not an anti-cheat measure, and it is unrelated to content-table.json.',
   },

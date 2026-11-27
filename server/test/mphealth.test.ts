@@ -59,4 +59,18 @@ test('mp-health.py: renderer opt-in section only when a boot opted in', existsSy
   assert.match(out2, /WebGPU device losses: 1/);
   assert.match(out2, /webgpu\s+fps p50 58\.0/);
   assert.ok(!/browser errors[\s\S]*device lost/.test(out2), 'a device loss is counted here, not as a browser error');
+  // OT3-255/258: a running WebGPU that gave up (the tab reloads onto WebGL2), by reason; error windows.
+  const failed = join(dir, 'failed.log');
+  writeFileSync(failed, [
+    line({ event: 'client.log', session: 's1', text: '[renderer] webgpu (asked by policy) adapter=intel/gen-12hp optional=none' }),
+    line({ event: 'client.log', session: 's1', text: '[renderer] webgpu failed: gpu-errors (30 in 10 s, last type=2: Invalid BindGroup) -- reloading on webgl2' }),
+    line({ event: 'client.log', session: 's2', text: '[renderer] webgpu failed: device-lost (reason=1) -- reloading on webgl2' }),
+    line({ event: 'client.log', session: 's3', text: '[renderer] webgpu failed: device-lost (reason=1) -- reloading on webgl2' }),
+    tel(' renderer=webgpu rAsk=policy adapter=intel/gen-12hp gpuLost=0 gpuErr=12'),
+    tel(' renderer=webgpu rAsk=policy adapter=intel/gen-12hp gpuLost=0 gpuErr=0'),
+  ].join('\n') + '\n');
+  const out3 = execFileSync('python3', [script, '--log', failed, '--hours', '1'], { encoding: 'utf8' });
+  assert.match(out3, /given up while running[^\n]*\n\s+2\s+device-lost\n\s+1\s+gpu-errors\n/);
+  assert.match(out3, /WebGPU windows with uncaptured GPU errors: 1/);
+  assert.ok(!/boots by choice:[^.]*webgpu failed/.test(out3), 'a failure is not a boot choice');
 });

@@ -17,6 +17,8 @@
 // that learns a port still cannot join without credentials.
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { connect as netConnect } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { clientIp, CLIENT_IP_HEADER } from '../net/ws';
@@ -27,6 +29,31 @@ import { WORLD_ID, type WorldSupervisor, type WorldInfo } from './worlds';
 import { addressAllowed, corsOrigin, clientLogRoute, json, UPLOAD_REQUEST_TIMEOUT_MS, type HttpRoute } from '../net/http';
 import { IpRateLimiter } from '../net/ratelimit';
 import { VERIFY_PATH } from '../net/admin/setup-check';
+
+/** OT3-258: what GET /worlds tells the engine page about WebGPU (config.ts [renderer]). */
+export interface RendererPolicy { webgpu: 'off' | 'opt-in' | 'default'; webgpuFor: string[] }
+
+/** The file that switches WebGPU off for every browser at once, without a restart or a rebake. */
+export const WEBGPU_OFF_FILE = 'webgpu-off';
+
+/**
+ * OT3-258: the rollout as GET /worlds publishes it. `[renderer]` from config (read at boot),
+ * overridden by the LIVE KILL SWITCH: while `<dir>/webgpu-off` exists, every browser is told
+ * "off" on its next page load (a saved WebGPU choice and every policy default go to WebGL2;
+ * only ?renderer=webgpu, the support/harness override, still asks for WebGPU). Checked per
+ * request (one stat; the listing is not a hot path); a change is logged once.
+ */
+export function rendererPolicy(cfg: RendererPolicy, dir: string, exists: (p: string) => boolean = existsSync): () => RendererPolicy {
+  let wasOff: boolean | undefined;
+  return () => {
+    const off = exists(join(dir, WEBGPU_OFF_FILE));
+    if (off !== wasOff) {
+      if (off || wasOff !== undefined) log(off ? 'warn' : 'info', 'gateway.webgpu_kill_switch', { on: off, file: join(dir, WEBGPU_OFF_FILE) });
+      wasOff = off;
+    }
+    return off ? { webgpu: 'off', webgpuFor: [] } : { webgpu: cfg.webgpu, webgpuFor: [...cfg.webgpuFor] };
+  };
+}
 
 /** How long a dial to a world that is starting is held before it is refused (the client then
  *  retries on its own ladder), and how often the hold re-checks. */
@@ -55,6 +82,10 @@ interface DirectoryDeps {
   /** OT3-293 `[setup] singlePlayer`: whether the front page offers single player. Read per
    *  request; absent = on. Published on GET /worlds, the listing the chooser already reads. */
   singlePlayer?: () => boolean;
+  /** OT3-258 (WG16): the WebGPU rollout the engine page reads before it picks a renderer
+   *  (rendererPolicy below). Published on GET /worlds as `renderer`; absent = not published, and
+   *  the page keeps its baked default (WebGL2 unless the player opted in). */
+  renderer?: () => RendererPolicy;
   /** Bearer for GET /metrics. Absent/empty leaves the route indistinguishable from any other
    *  unknown path, exactly as the world server's does. */
   metricsToken?: string;
@@ -334,6 +365,8 @@ export async function startDirectory(deps: DirectoryDeps): Promise<RunningDirect
         worlds: list.map(pub),
         maintenance: deps.maintenance?.().on === true,
         singlePlayer: deps.singlePlayer?.() !== false,
+        // OT3-258: the engine page caches this and re-reads it before an opted-in WebGPU boot.
+        ...(deps.renderer ? { renderer: deps.renderer() } : {}),
       });
       return;
     }

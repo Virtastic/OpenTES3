@@ -19,7 +19,7 @@ import { generateInviteCode } from '../../auth/invite';
 export const SECTION_GROUPS: { group: string; sections: string[]; note?: string }[] = [
   // [engine] beside [content]: both are checks run against a client as it joins. It was in
   // no group at all, so it landed in a synthesised "Other" with no sidebar entry.
-  { group: 'Core', sections: ['setup', 'server', 'login', 'content', 'engine'] },
+  { group: 'Core', sections: ['setup', 'server', 'login', 'content', 'engine', 'renderer'] },
   { group: 'Gameplay', sections: ['rules', 'economy', 'sharing', 'time', 'cellReset', 'bounties', 'festivals', 'worldEvents', 'strongholds'] },
   { group: 'Access', sections: ['admin', 'auth', 'moderation', 'authority'] },
   { group: 'Storage', sections: ['locker'] },

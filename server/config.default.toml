@@ -114,6 +114,22 @@ meshCleanup = true
 # belong; the sim peer is exempt. An honesty flag, not security: a modified client can omit it.
 refuseTestBuilds = true
 
+[renderer]
+# OT3-258 (WG16): the WebGPU rollout. Every browser learns this from GET /worlds before it picks
+# a renderer; WebGL2 stays shipped and is what any WebGPU failure falls back to. It only matters
+# when the served engine was baked with OMW_WEBGPU=1 (an engine without WebGPU always runs WebGL2).
+#   "off"     = WebGL2 for everyone, a player's saved WebGPU choice included (?renderer=webgpu in
+#               the address still works: support and the harness).
+#   "opt-in"  = WebGL2 unless the player chose WebGPU in settings or with ?renderer=webgpu.
+#   "default" = as opt-in, and the browser families in webgpuFor default to WebGPU.
+# Changing it needs a restart of the server, not a rebake. The LIVE kill switch is a file named
+# webgpu-off next to config.toml: while it exists every browser is told "off" (next page load).
+webgpu = "opt-in"
+# Families: chrome-desktop, chrome-android, edge, firefox, safari, other. Roll out one at a time
+# (chrome-desktop first), each only where deploy/mp-health.py shows fallbacks, device losses and
+# frame time no worse than WebGL2. Empty = WebGL2 is everyone's default.
+webgpuFor = []
+
 [rules]
 # Paying a fine / going to jail lowers the bounty; the server accepts the drop while the
 # player's arrest is open (up to 2 min after the guard's arrest, whatever they read first) or

@@ -75,6 +75,12 @@ pin = "<ENGINE_HASH>"
 # under "refuse": set the new hash here (or in OPENTES3_ENGINE_PIN) before each deploy.
 enforce = "refuse"
 
+[renderer]
+# OT3-258: WebGL2 is everyone's renderer for the playtest (the production engine is baked without
+# WebGPU anyway). A file named webgpu-off next to this config.toml is the live kill switch.
+webgpu = "opt-in"
+webgpuFor = []
+
 [auth]
 # Password sign-in only ever reaches loopback/harness (auth/routes.ts:325); SSO-only removes the
 # dead path. The sim peer still signs in with [server] password.

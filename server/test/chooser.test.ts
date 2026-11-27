@@ -25,6 +25,7 @@ interface Chooser {
   singlePlayerOn(res: WorldsRes | null): boolean;
   remember(c: string): void;
   recall(): string | null;
+  keepRenderer(res: WorldsRes | null): void;
 }
 
 function loadChooser(storage: Record<string, string> | 'throws' = {}): Chooser {
@@ -32,7 +33,8 @@ function loadChooser(storage: Record<string, string> | 'throws' = {}): Chooser {
   assert.ok(m, 'the chooser logic block is missing');
   const localStorage = storage === 'throws'
     ? { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } }
-    : { getItem: (k: string) => (k in storage ? storage[k]! : null), setItem: (k: string, v: string) => { storage[k] = v; } };
+    : { getItem: (k: string) => (k in storage ? storage[k]! : null), setItem: (k: string, v: string) => { storage[k] = v; },
+        removeItem: (k: string) => { delete storage[k]; } };
   const window: Record<string, unknown> = {};
   vm.runInNewContext(m[1]!, { window, localStorage });
   return window.OmwChooser as Chooser;
@@ -200,4 +202,17 @@ test('/?play=sp&safe=1 opens the Morrowind step with safe mode ticked; nothing e
   assert.equal(C.deepSafe('?play=sp&safe=10'), false);
   const html = readFileSync(join(import.meta.dirname, '..', '..', 'play', 'launcher.html'), 'utf8');
   assert.match(html, /if \(C\.deepSafe\(location\.search\)\) \{ const sf = \$\('sp-safe'\); if \(sf\) sf\.checked = true; \}/);
+});
+
+test('OT3-258: the chooser keeps the server\'s WebGPU rollout for the game page', opts, () => {
+  const ls: Record<string, string> = {};
+  const C = loadChooser(ls);
+  C.keepRenderer({ ok: true, body: { worlds: [], renderer: { webgpu: 'default', webgpuFor: ['chrome-desktop'] } } });
+  assert.deepEqual(JSON.parse(ls['opentes3.rendererPolicy']!), { webgpu: 'default', webgpuFor: ['chrome-desktop'] });
+  C.keepRenderer(null); C.keepRenderer({ ok: false, body: null });
+  assert.ok(ls['opentes3.rendererPolicy'], 'an unreachable gateway keeps what was known');
+  C.keepRenderer({ ok: true, body: { worlds: [] } });
+  assert.equal('opentes3.rendererPolicy' in ls, false, 'a server that publishes none: the page falls back to its baked default');
+  loadChooser('throws').keepRenderer({ ok: true, body: { renderer: { webgpu: 'off' } } }); // storage blocked: no throw
+  assert.match(html, /worldsRes = res;\s*C\.keepRenderer\(res\);/, 'wired to the one GET /worlds the chooser makes');
 });

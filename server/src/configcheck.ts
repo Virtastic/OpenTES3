@@ -519,6 +519,8 @@ export function productKeys(cfg: Config): { key: string; value: unknown; ships: 
     { key: '[sharing] ownLocalScripts', value: (cfg.sharing.ownLocalScripts ?? ['pub_*']).join(','), ships: 'pub_*', why: 'NPC locals filed per character outside conversations (the publicans\' rent scripts)' },
     { key: '[sharing] personalDayCounters', value: cfg.sharing.personalDayCounters ?? false, ships: false, why: 'the day counters (WaitOneDay ...) run on the peer\'s shared clock; true runs them per character, so a personal rest advances "come back tomorrow" (OT3-777)' },
     { key: '[setup] singlePlayer', value: cfg.setup.singlePlayer, ships: true, why: 'the front page offers single player' },
+    { key: '[renderer] webgpu', value: cfg.renderer?.webgpu ?? 'opt-in', ships: 'opt-in', why: 'WebGL2 for everyone unless a player opts in to WebGPU; "default" + webgpuFor flips browser families, "off" (or a webgpu-off file) stops it (OT3-258)' },
+    { key: '[renderer] webgpuFor', value: (cfg.renderer?.webgpuFor ?? []).join(','), ships: '', why: 'no browser family defaults to WebGPU for the playtest (OT3-258)' },
     { key: '[phases] forkAssaultCrime', value: cfg.phases.forkAssaultCrime ?? true, ships: true, why: 'assaulting a peaceful NPC in a forked fight raises vanilla\'s assault bounty (OT3-540)' },
     { key: '[phases] forkAllies', value: cfg.phases.forkAllies ?? true, ships: true, why: 'a forked victim\'s followers and escorts join its fight, as vanilla\'s ally aid (OT3-553)' },
   ];

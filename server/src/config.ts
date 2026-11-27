@@ -459,6 +459,18 @@ export interface Config {
      *  ([login] allowHarnessAuth or [limits] harness). Default true. */
     refuseTestBuilds: boolean;
   };
+  /** OT3-258 (WG16): the WebGPU rollout, told to every browser in GET /worlds (`renderer`) and
+   *  read by play/index.html before it picks a renderer. WebGL2 stays the default for everyone
+   *  unless `webgpu` is "default" AND the browser's family is listed. Read at boot; the live kill
+   *  switch is a `webgpu-off` file in the shared dir (gateway/directory.ts rendererPolicy). */
+  renderer: {
+    /** "off": every boot WebGL2 (a saved WebGPU choice too; ?renderer=webgpu still works, for
+     *  support and the harness). "opt-in" (default): ?renderer=webgpu and the player's setting.
+     *  "default": also the families in webgpuFor default to WebGPU. */
+    webgpu: 'off' | 'opt-in' | 'default';
+    /** Browser families that default to WebGPU when webgpu = "default" (RENDERER_FAMILIES). */
+    webgpuFor: string[];
+  };
   // M7 world state.
   time: { scale: number };
 
@@ -965,7 +977,20 @@ export const ENUM_OPTIONS = {
   'rules.reviveBy': ['anyone', 'party'],
   'engine.enforce': ['warn', 'refuse', 'off'],
   'limits.renderLod': ['full', 'tiered'],
+  'renderer.webgpu': ['off', 'opt-in', 'default'],
 } as const;
+
+/** OT3-258: the browser families play/index.html omwBrowserFamily tells apart (keep in step). */
+export const RENDERER_FAMILIES = ['chrome-desktop', 'chrome-android', 'edge', 'firefox', 'safari', 'other'] as const;
+
+/** OT3-258: [renderer]. Optional table: a config without it keeps WebGL2 for everyone. */
+function parseRenderer(t: Tree): Config['renderer'] {
+  const webgpuFor = optStrArray(t, 'renderer', 'webgpuFor', []);
+  for (const f of webgpuFor) {
+    if (!(RENDERER_FAMILIES as readonly string[]).includes(f)) fail('[renderer].webgpuFor', `browser families from ${RENDERER_FAMILIES.join('|')} (got "${f}")`);
+  }
+  return { webgpu: optEnum(t, 'renderer', 'webgpu', ENUM_OPTIONS['renderer.webgpu'], 'opt-in'), webgpuFor };
+}
 
 function reqEnum<T extends string>(t: Tree, sec: string, key: string, allowed: readonly T[]): T {
   const v = (t[sec] as Tree | undefined)?.[key];
@@ -1276,6 +1301,7 @@ function validate(t: Tree): Config {
     presence: parsePresence(t),
     social: parseSocial(t),
     mail: parseMail(t), // OT3-650
+    renderer: parseRenderer(t), // OT3-258
     engine: {
       enforce: reqEnum(t, 'engine', 'enforce', ENUM_OPTIONS['engine.enforce']),
       // ENV WINS, AND THAT IS THE WHOLE POINT. A pin written into config.toml by hand is a

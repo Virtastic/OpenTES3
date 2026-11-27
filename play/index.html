@@ -1588,10 +1588,26 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
    required: ['texture-compression-bc'],
    optional: ['float32-filterable', 'depth32float-stencil8', 'clip-distances', 'timestamp-query']
  };
- // Per-browser-family default. Families: chrome-desktop, chrome-android, edge, firefox, safari,
- // other. A family listed in `webgpu` defaults to WebGPU (still falling back on any failure).
- // A deploy may rewrite the JSON between the markers; it never needs an engine rebake.
- var OMW_RENDERER_POLICY = /*RENDERER_POLICY*/{"webgpu":[]}/*END RENDERER_POLICY*/;
+ // The rollout policy (OT3-258), the same shape the server publishes on GET /worlds as
+ // `renderer` (server config [renderer]; a webgpu-off file there is the live kill switch):
+ //   webgpu: "off" (WebGL2 for everyone, a saved WebGPU choice too; ?renderer=webgpu still works),
+ //           "opt-in" (?renderer=webgpu and the player's setting), or "default" (also every
+ //           browser family in webgpuFor starts on WebGPU, still falling back on any failure);
+ //   webgpuFor: chrome-desktop, chrome-android, edge, firefox, safari, other.
+ // This baked copy is only used until the page has heard from the server once (the chooser and
+ // this page cache the server's answer in localStorage opentes3.rendererPolicy); it ships as
+ // opt-in with no family, so WebGL2 is everyone's default. A flip needs no rebake: the server's
+ // config says it.
+ var OMW_RENDERER_POLICY = /*RENDERER_POLICY*/{"webgpu":"opt-in","webgpuFor":[]}/*END RENDERER_POLICY*/;
+ // A policy as the server (or an older baked copy, {"webgpu":[families]}) gives it, or null
+ // when it is not one.
+ function omwRendererPolicyNorm(p){
+   if (!p || typeof p !== 'object') return null;
+   var mode = p.webgpu, list = p.webgpuFor;
+   if (Array.isArray(mode)) { list = mode; mode = list.length ? 'default' : 'opt-in'; }
+   if (mode !== 'off' && mode !== 'opt-in' && mode !== 'default') return null;
+   return { webgpu: mode, webgpuFor: Array.isArray(list) ? list.filter(function(f){ return typeof f === 'string'; }) : [] };
+ }
  function omwBrowserFamily(ua){
    ua = String(ua || '');
    if (/Edg\//.test(ua)) return 'edge';
@@ -1600,15 +1616,18 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
    if (/Safari\//.test(ua) && /Version\//.test(ua)) return 'safari';
    return 'other';
  }
- // What was asked for, before any probing. { want: 'webgl2'|'webgpu', source: 'url'|'setting'|'policy'|'default' }
+ // What was asked for, before any probing. { want: 'webgl2'|'webgpu', source: 'url'|'setting'|'policy'|'default' },
+ // plus off: true for a saved WebGPU choice the server's kill switch overrules (logged as a
+ // fallback, so the player's setting is seen to be ignored).
  function omwRendererRequest(search, stored, policy, family){
    var m = /[?&]renderer=(webgl2|webgpu|auto)\b/.exec(String(search || ''));
    if (m && m[1] !== 'auto') return { want: m[1], source: 'url' };
+   var pol = omwRendererPolicyNorm(policy) || { webgpu: 'opt-in', webgpuFor: [] };
    // ?renderer=auto: ignore the saved choice and take the browser default (how a player who
    // opted in gets back to the default without opening settings).
-   if (!m && (stored === 'webgl2' || stored === 'webgpu')) return { want: stored, source: 'setting' };
-   var list = (policy && policy.webgpu) || [];
-   if (list.indexOf(family) >= 0) return { want: 'webgpu', source: 'policy' };
+   if (!m && stored === 'webgl2') return { want: 'webgl2', source: 'setting' };
+   if (!m && stored === 'webgpu') return pol.webgpu === 'off' ? { want: 'webgpu', source: 'setting', off: true } : { want: 'webgpu', source: 'setting' };
+   if (pol.webgpu === 'default' && pol.webgpuFor.indexOf(family) >= 0) return { want: 'webgpu', source: 'policy' };
    return { want: 'webgl2', source: 'default' };
  }
  // Asks the browser for a WebGPU adapter and checks it against OMW_GPU_FEATURES. Never throws.
@@ -1642,6 +1661,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
  function omwRendererDecide(req, probe, tabFailed){
    if (req.want !== 'webgpu') return { chosen: 'webgl2', source: req.source, reason: req.source };
    var fb = function(why){ return { chosen: 'webgl2', source: req.source, reason: why, fellBack: true }; };
+   if (req.off) return fb('disabled-by-server');
    if (tabFailed) return fb('failed-this-tab:' + tabFailed);
    if (!probe || !probe.ok) return fb((probe && probe.reason) || 'no-probe');
    return { chosen: 'webgpu', source: req.source, reason: req.source };
@@ -1679,6 +1699,25 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
    while (times.length && now - times[0] > limit.windowMs) times.shift();
    return times.length >= limit.count;
  }
+ // OT3-258: the Settings tab's Renderer row, from omwRendererInfo(). show: false keeps the row
+ // out of a default boot on an engine without WebGPU (every production engine today), where
+ // there is nothing to choose. Options set the saved choice: auto = no saved choice.
+ function omwRendererSettingsView(info){
+   info = info || {};
+   var show = !!info.engineWebGpu || (!!info.source && info.source !== 'default') || !!info.setting;
+   var cur = info.chosen === 'webgpu' ? 'WebGPU (experimental)' : 'WebGL2';
+   if (info.chosen !== 'webgpu' && info.fellBack) cur += ' (WebGPU did not start: ' + info.reason + ')';
+   var off = info.server === 'off';
+   var canGpu = !!info.engineWebGpu && !off;
+   var options = [['auto', 'Automatic'], ['webgl2', 'WebGL2'], ['webgpu', 'WebGPU (experimental)']].map(function(o){
+     return { id: o[0], label: o[1], on: (info.setting || 'auto') === o[0], disabled: o[0] === 'webgpu' && !canGpu && info.setting !== 'webgpu' };
+   });
+   var note = off ? 'WebGPU is switched off on this server for now, so the game draws with WebGL2.'
+     : !info.engineWebGpu ? 'This game build draws with WebGL2 only.'
+     : 'Automatic is WebGL2' + (info.server === 'default' && info.policyFamily ? ', or WebGPU on browsers the server has moved to it' : '')
+       + '. If WebGPU fails, the game switches back to WebGL2 by itself.';
+   return { show: show, current: cur, options: options, note: note + ' Changing it reloads the game; you come back where you were.' };
+ }
  /*END RENDERER*/
  /*RENDERER_BOOT*/
  (function(){
@@ -1695,23 +1734,79 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
      try { if (window.__omwSync) window.__omwSync(); } catch (e) {}
      location.reload();
    };
+   // OT3-258: the server's rollout policy. Cached from the last GET /worlds this browser saw
+   // (here or on the chooser), so a default boot decides at once without asking; the baked
+   // OMW_RENDERER_POLICY until the server has answered once.
+   var POLICY_KEY = 'opentes3.rendererPolicy';
+   var cachedPolicy = function(){
+     var p = null; try { p = JSON.parse(store('get', POLICY_KEY) || 'null'); } catch (e) { p = null; }
+     return omwRendererPolicyNorm(p) || omwRendererPolicyNorm(OMW_RENDERER_POLICY);
+   };
+   // GET /worlds -> the policy (cached), or null when the server did not answer in time. A
+   // server that answers without `renderer` (none published) drops the cache: baked default.
+   var fetchPolicy = function(ms){
+     if (typeof fetch !== 'function') return Promise.resolve(null);
+     var opts = { cache: 'no-store' };
+     try { if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) opts.signal = AbortSignal.timeout(ms); } catch (e) {}
+     return Promise.resolve().then(function(){ return fetch('/worlds', opts); })
+       .then(function(r){ return r && r.ok ? r.json() : null; })
+       .then(function(body){
+         if (!body || typeof body !== 'object') return null;
+         var p = omwRendererPolicyNorm(body.renderer);
+         if (p) store('set', POLICY_KEY, JSON.stringify(p)); else store('del', POLICY_KEY);
+         return p || omwRendererPolicyNorm(OMW_RENDERER_POLICY);
+       })
+       .catch(function(){ return null; });
+   };
+   window.__omwRefreshRendererPolicy = fetchPolicy;
    // Called by the engine loader with the versioned engine dir. Returns the decision directly
    // for a WebGL2 boot (the default: nothing awaited, nothing probed) or a Promise of it.
    window.omwSelectRenderer = function(){
-     var req = omwRendererRequest(location.search, store('get', 'opentes3.renderer'), OMW_RENDERER_POLICY, omwBrowserFamily(navigator.userAgent));
+     var family = omwBrowserFamily(navigator.userAgent), stored = store('get', 'opentes3.renderer');
+     var policy = cachedPolicy();
+     var req = omwRendererRequest(location.search, stored, policy, family);
      var tabFailed = sess('get', 'opentes3.gpuFallback') || '';
-     var finish = function(dec, probe){
+     var finish = function(req, dec, probe){
        dec.adapter = probe && probe.adapter ? omwAdapterName(probe.adapter) : '';
        dec.lost = lostCount();
        dec.gpuErr = 0;
+       dec.server = policy.webgpu;
+       dec.policyFamily = policy.webgpu === 'default' && policy.webgpuFor.indexOf(family) >= 0;
        window.__omwRenderer = dec;
        if (req.want === 'webgpu') append(omwRendererLine(dec, probe), dec.fellBack ? 'err' : undefined);
        return dec;
      };
-     // A WebGL2 boot, or a tab where WebGPU already failed: decided now, nothing probed.
-     if (req.want !== 'webgpu' || tabFailed) return finish(omwRendererDecide(req, null, tabFailed), null);
-     return omwWebGpuProbe(navigator.gpu, OMW_GPU_FEATURES, req.source === 'url')
-       .then(function(probe){ return finish(omwRendererDecide(req, probe, ''), probe); });
+     // A WebGL2 boot, a tab where WebGPU already failed, or a setting the server switched off:
+     // decided now, nothing probed. The policy is refreshed later, off the boot path, for the
+     // next page load (how a flip or an un-flip reaches a browser that never opens the chooser).
+     if (req.want !== 'webgpu' || tabFailed || req.off) {
+       if (req.source !== 'url') setTimeout(function(){ fetchPolicy(10000); }, 20000);
+       return finish(req, omwRendererDecide(req, null, tabFailed), null);
+     }
+     // WebGPU wanted. ?renderer=webgpu is the operator's own override and asks nobody. A saved
+     // choice or a policy default re-reads the server WHILE the adapter is probed (no slower
+     // than the probe unless the server is), so the kill switch and an un-flip hold from the
+     // very next page load; no answer in 2.5 s keeps the cached policy.
+     var fresh = req.source === 'url' ? Promise.resolve(null) : fetchPolicy(2500);
+     return Promise.all([omwWebGpuProbe(navigator.gpu, OMW_GPU_FEATURES, req.source === 'url'), fresh])
+       .then(function(got){
+         var probe = got[0];
+         if (got[1]) {
+           policy = got[1];
+           var now = omwRendererRequest(location.search, stored, policy, family);
+           if (now.want !== 'webgpu' || now.off) return finish(now, omwRendererDecide(now, null, ''), null);
+           req = now;
+         }
+         return finish(req, omwRendererDecide(req, probe, ''), probe);
+       });
+   };
+   // What the Settings tab shows (omwRendererSettingsView).
+   window.omwRendererInfo = function(){
+     var r = window.__omwRenderer || {};
+     var st = store('get', 'opentes3.renderer');
+     return { chosen: r.chosen || 'webgl2', source: r.source || 'default', reason: r.reason || '', fellBack: !!r.fellBack,
+       setting: st === 'webgpu' || st === 'webgl2' ? st : null, engineWebGpu: !!window.__omwEngineWebGpu,
+       server: r.server || cachedPolicy().webgpu, policyFamily: !!r.policyFamily };
    };
    // OT3-255: WEBGPU FAILED WHILE RUNNING -> WebGL2, same session. One path for every way a
    // running (or starting) WebGPU engine can fail: the device is lost, its errors pass
@@ -7111,6 +7206,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       sec.appendChild(el('div','note', pageT('page.set.net_note', { now: ncNote })));
       dnSettingsRow(sec); // OT3-294: revive hold / toggle
       tcSettingsRow(sec); // OT3-296: touch controls
+      rendererSettingsRow(sec); // OT3-258: WebGL2 / WebGPU, only where there is a choice
       // OT3-647: the way out for a character wedged in a wall, under the world or behind a door.
       var stRow = el('div','setrow');
       stRow.appendChild(el('div','setlbl',pageT('page.set.stuck')));
@@ -8238,6 +8334,34 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     sec.appendChild(el('div', 'note', pageT('page.set.touch_note')));
   }
   // ==== OT3-296 TOUCH JS: END ====
+  // OT3-258 (WG16): THE RENDERER ROW. What this boot draws with, and the player's choice:
+  // Automatic (the server's rollout decides, WebGL2 today), WebGL2, or WebGPU (experimental).
+  // Absent on an engine without WebGPU when nobody asked for it (every production engine
+  // today). A change persists (omwSetRenderer) and reloads; the boot fragment and the resume
+  // ticket bring the player back in, as an F5 does. The decisions are omwRendererSettingsView's.
+  function rendererSettingsRow(sec){
+    if (!window.omwRendererInfo || typeof omwRendererSettingsView !== 'function') return;
+    var v = omwRendererSettingsView(window.omwRendererInfo());
+    if (!v.show) return;
+    var row = el('div', 'setrow');
+    row.appendChild(el('div', 'setlbl', 'Renderer'));
+    var seg = el('div', 'seg'); seg.setAttribute('data-t', 'renderer');
+    v.options.forEach(function(o){
+      var b = el('button', 'btn' + (o.on ? ' on' : ''), o.label);
+      b.setAttribute('data-renderer', o.id);
+      b.setAttribute('aria-pressed', o.on ? 'true' : 'false');
+      if (o.disabled) b.disabled = true;
+      b.onclick = function(){
+        if (o.on || o.disabled) return;
+        askConfirm('Switch to ' + o.label + '?', 'The game reloads to change how it draws. Your game is saved first, and you come back where you were.', GLYPH_WORLD, 'Reload')
+          .then(function(ok){ if (ok && window.omwSetRenderer) window.omwSetRenderer(o.id === 'auto' ? null : o.id); });
+      };
+      seg.appendChild(b);
+    });
+    row.appendChild(seg);
+    sec.appendChild(row);
+    sec.appendChild(el('div', 'note', esc('Drawing with ' + v.current + '. ' + v.note)));
+  }
   // ---- poll the engine mirror: open signals, chat feed updates, live re-render ----
   // The SAME physical key can arrive twice: once here in JS (below) and once as a Lua signal
   // (the engine's A_Social action also fires on O). The Lua one lands a frame later, so

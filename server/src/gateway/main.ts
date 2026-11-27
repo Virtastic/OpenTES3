@@ -13,7 +13,7 @@ import { existsSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WORLD_ID, WorldSupervisor, reapOrphanWorlds } from './worlds';
-import { startDirectory } from './directory';
+import { rendererPolicy, startDirectory } from './directory';
 import { layerRouterFrom, releaseCrashedLayer } from './layers';
 import { LeaseStore } from '../persist/leasestore';
 import { readCharacterCards } from '../persist/playerstore';
@@ -244,6 +244,8 @@ const directory = await startDirectory({
   adminAllowFrom: config.admin.allowFrom,
   maintenance: () => maintenance.get(),
   singlePlayer: () => config.setup.singlePlayer,
+  // OT3-258: the WebGPU rollout ([renderer]) and its live kill switch (<sharedDir>/webgpu-off).
+  renderer: rendererPolicy(config.renderer, sharedDir),
   metricsToken: config.metrics.enabled ? config.metrics.token : '',
   frontDoor: frontDoor.route,
   // The operator's uploaded game files, from the SHARED dir — the same one the dashboard

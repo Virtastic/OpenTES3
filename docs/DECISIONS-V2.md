@@ -950,3 +950,42 @@ does. The engine reports to the page from `omw_webgpu.cpp`: `omwWebGpuDeviceLost
 `server/test/renderer-select.test.ts`. Rejected: a live swap to the hidden WebGL2 canvas without a
 reload. The hidden context has been "quiet" (OT3-920: 1x1 textures, no uploads) since the first
 WebGPU frame, so it has nothing left to draw the world with.
+
+## OT3-258 The WebGPU rollout is server config with a live kill switch; WebGL2 stays the default (2026-11-27, delegated)
+
+**Decision.**
+- The server states the rollout in config.toml `[renderer]`:
+  - `webgpu = "off" | "opt-in" | "default"`;
+  - `webgpuFor = [browser families]`.
+- It ships `"opt-in"` with no family, so WebGL2 is everyone's renderer for the playtest and
+  until a flip. The production engine has no WebGPU anyway (`build-prod.sh` never passes
+  `OMW_WEBGPU`).
+- A file named `webgpu-off` next to config.toml is the live kill switch:
+  - every browser is told "off" from its next page load, with no restart;
+  - "off" overrules a player's saved WebGPU choice and every family default;
+  - `?renderer=webgpu` still works, for support, QA and the harness.
+- The Settings tab shows a "Renderer" row (Automatic / WebGL2 / WebGPU (experimental)), only when
+  the served engine has WebGPU or the boot asked for it.
+
+**Why.**
+- The ticket asks that a flip can be reversed "by config without a rebake". The policy used to be
+  JSON baked into index.html between markers, so changing it meant rebuilding the engine image.
+- A restart of the gateway drains every game, which is too slow and too costly for a kill switch.
+  A file checked per request is instant.
+- Leaving `?renderer=webgpu` open under "off" keeps the one way to reproduce a WebGPU bug while it
+  is switched off for players.
+- Hiding the row on an engine without WebGPU keeps the playtest page unchanged: a switch to a
+  renderer that cannot run is worse than none.
+
+**How.**
+- GET /worlds carries `renderer` (`gateway/directory.ts rendererPolicy`). The chooser and the
+  engine page cache it in localStorage.
+- A boot that would be WebGL2 decides from the cache, still synchronously, and refreshes the
+  cache 20 s later.
+- A boot that wants WebGPU from a setting or a family default re-reads /worlds while the adapter
+  is probed (2.5 s timeout). So a kill switch or an un-flip holds from the next load, even in a
+  browser whose cache says otherwise.
+- `webgpuFor` accepts only the families the page reports (`RENDERER_FAMILIES`, kept equal to
+  `omwBrowserFamily` by a test). A typo would otherwise flip nobody, silently.
+- The stages are in docs/WEBGPU.md WG16. Tests are in `renderer-select.test.ts`,
+  `renderer-rollout.test.ts`, `chooser.test.ts` and `mphealth.test.ts`.

@@ -939,10 +939,21 @@
      var h = url.indexOf('#'), head = h < 0 ? url : url.slice(0, h), tail = h < 0 ? '' : url.slice(h);
      return head + (head.indexOf('?') < 0 ? '?' : '&') + 'safe=1' + tail;
    }
+   // OT3-258: GET /worlds also carries the WebGPU rollout (`renderer`). Kept for the game page,
+   // which reads it synchronously at boot (play/index.html omwSelectRenderer): a flip or the kill
+   // switch reaches a browser at its next game start. A server that publishes none clears it.
+   function keepRenderer(res){
+     if (!res || !res.ok || !res.body || typeof res.body !== 'object') return;
+     var r = res.body.renderer;
+     try {
+       if (r && typeof r === 'object') localStorage.setItem('opentes3.rendererPolicy', JSON.stringify(r));
+       else localStorage.removeItem('opentes3.rendererPolicy');
+     } catch(e){}
+   }
    function remember(choice){ try { localStorage.setItem(LAST, choice); } catch(e){} }
    function recall(){ var v = null; try { v = localStorage.getItem(LAST); } catch(e){} return v === 'sp' || v === 'online' ? v : null; }
    return { singleUrl: singleUrl, deepLink: deepLink, deepSafe: deepSafe, hostedOption: hostedOption, worldStatus: worldStatus,
-            singlePlayerOn: singlePlayerOn, remember: remember, recall: recall, withSafe: withSafe };
+            singlePlayerOn: singlePlayerOn, remember: remember, recall: recall, withSafe: withSafe, keepRenderer: keepRenderer };
  })();
 </script>
 <script>
@@ -1054,6 +1065,7 @@
      .catch(() => null)
      .then((res) => {
        worldsRes = res;
+       C.keepRenderer(res); // OT3-258
        const st = C.worldStatus(res), el = $('online-st');
        el.textContent = st.text;
        el.className = 'st ' + (st.state === 'up' ? 'up' : 'bad');

@@ -18,7 +18,8 @@ The rules this work keeps:
   (`server/test/webgpu-build.test.ts` runs the exact expansion). `deploy/build-prod.sh` never
   passes the flag.
 - **Opt-in only**: `?renderer=webgpu` (support, QA, harness), the saved setting
-  (`omwSetRenderer('webgpu')`), or a per-browser policy that ships empty.
+  (`omwSetRenderer('webgpu')`, the Settings tab's Renderer row), or the server's per-browser
+  policy (`[renderer]`, ships opt-in with no family; WG16 below).
 
 ### Status per ticket
 
@@ -38,7 +39,7 @@ The rules this work keeps:
 | OT3-255 | WG13 selection/fallback/device loss | **done** (unit-tested; needs a browser run). 2026-11-27: any failure while running (device lost, an error burst, a failed engine start) reloads the tab onto WebGL2 | `play/index.html` `/*RENDERER*/`, `/*RENDERER_BOOT*/`, `omw_webgpu.cpp` page hooks; `server/test/renderer-select.test.ts` |
 | OT3-256 | WG14 harness modes | **flags verified on the Arc (probe), no scenario yet** | `wasm-build/gpu-modes.mjs`, mp-harness/smoke, run-harness `HARNESS_RENDERER`, Dockerfile.harness-peer `WEBGPU` |
 | OT3-257 | WG15 measure | **plumbing done**, no numbers | perf-ab.mjs fields, `wasm-build/perf-table.mjs` |
-| OT3-258 | WG16 rollout | **plumbing done**, plan below | policy/setting/telemetry in index.html, `deploy/mp-health.py` section |
+| OT3-258 | WG16 rollout | **built 2026-11-27** (server `[renderer]` + `webgpu-off` kill switch on GET /worlds, page cache + re-read, Settings "Renderer" row); no flip: ships opt-in, WebGL2 default | `server/src/config.ts`, `gateway/directory.ts`, `play/index.html`, `play/launcher.html`, `deploy/mp-health.py`; tests `renderer-select`, `renderer-rollout`, `chooser`, `mphealth` |
 
 ### WG3 decision: one dual-renderer engine, not two artifacts
 
@@ -177,8 +178,8 @@ into `_omw_wg_glq_plan` resolve (it is `EMSCRIPTEN_KEEPALIVE`; with `OMW_CLOSURE
 
 ### WG13: selection, fallback, device loss (done)
 
-Order: `?renderer=webgl2|webgpu` > saved setting (`localStorage omw.renderer`) > policy
-(`OMW_RENDERER_POLICY`, `{"webgpu":[]}` = WebGL2 for every family) > WebGL2. `?renderer=auto`
+Order: `?renderer=webgl2|webgpu` > saved setting (`localStorage opentes3.renderer`) > policy
+(the server's `[renderer]`, cached; WG16) > WebGL2. `?renderer=auto`
 ignores the saved setting. Falls back to WebGL2 with one `[renderer] webgl2 (fallback from
 webgpu, asked by <source>: <reason>)` line (err class, so it reaches /clientlog) for:
 `no-navigator-gpu`, `no-adapter`, `request-adapter-threw|failed`,
@@ -283,25 +284,47 @@ draws a clear colour, so only the harness/plumbing can be checked, not the compa
 
 ### WG16: rollout plan
 
-1. **Now (this branch):** `?renderer=webgpu` and `omwSetRenderer('webgpu'|'webgl2'|null)`
-   (persists in localStorage, clears the device-loss count, reloads). Telemetry: an opted-in
-   boot adds ` renderer= rAsk= adapter= rFallback= gpuLost=` to `[telemetry]`; default boots add
-   nothing. `[renderer]` and `[gpu]` lines ship to /clientlog. `deploy/mp-health.py` prints a
-   renderer section (boots by choice, windows by renderer and adapter, device losses, frame time
-   by renderer) only when some boot opted in.
-2. **Settings UI (not done):** a "Renderer: Automatic / WebGL2 / WebGPU (experimental)" row in the
-   launcher's settings, shown only when the served engine has WebGPU (decide it from a build
-   stamp: `version-engine.sh` would stamp `__ENGINE_WEBGPU__` for an `OMW_WEBGPU=1` image), and
-   calling `omwSetRenderer`. Not built yet: no engine with WebGPU exists, and a visible switch to
-   a renderer that draws a clear colour is worse than none.
-3. **Volunteers:** only after WG6 + WG11 render a playable game and WG15 has a first table.
-   Bake an `OMW_WEBGPU=1` image for the test server only; announce `?renderer=webgpu`.
-4. **Per-browser default flip:** set `OMW_RENDERER_POLICY` (the JSON between the
-   `/*RENDERER_POLICY*/` markers; a deploy can rewrite it, no engine rebake) to
-   `{"webgpu":["chrome-desktop"]}` first, then `edge`, then others, each only where mp-health
-   shows fallback and device-loss rates and frame time no worse than WebGL2 for a week. Reverting
-   is the same edit back to `[]`.
-5. **WebGL2 stays** in every shipped build and boots on any failure; removing it is a separate
+**Built (OT3-258, 2026-11-27): the server states the rollout, the page obeys it, the player sees it.**
+
+- **Server config `[renderer]`** (`server/config.default.toml`, `config.ts parseRenderer`, the
+  dashboard's Core group): `webgpu = "off" | "opt-in" | "default"` and `webgpuFor = [families]`
+  (chrome-desktop, chrome-android, edge, firefox, safari, other; anything else refuses to load).
+  Ships `"opt-in"` with no family: WebGL2 is everyone's default. A change needs a server restart,
+  never a rebake.
+- **Live kill switch:** a file named `webgpu-off` in the shared data dir (next to config.toml,
+  e.g. `/opt/opentes3-mp/data/webgpu-off`). While it exists GET /worlds says `"off"`; removing it
+  restores the config. Checked per request; the gateway logs `gateway.webgpu_kill_switch` on each
+  change. "off" overrules a player's saved WebGPU choice and every family default (logged as
+  `disabled-by-server`); only `?renderer=webgpu` (support, QA, the harness) still asks for WebGPU.
+- **Publishing:** GET /worlds carries `renderer: { webgpu, webgpuFor }` beside `maintenance` and
+  `singlePlayer` (`gateway/directory.ts rendererPolicy`).
+- **The page** (`play/index.html`): the chooser (`launcher.html keepRenderer`) and the engine
+  page cache it in `localStorage opentes3.rendererPolicy`; the baked `OMW_RENDERER_POLICY`
+  (`{"webgpu":"opt-in","webgpuFor":[]}`) is only used before the browser has heard from a server.
+  A boot that would be WebGL2 decides at once from the cache (still synchronous, no probe) and
+  refreshes the cache 20 s later for the next load. A boot that wants WebGPU from a saved choice
+  or a family default re-reads GET /worlds while the adapter is probed (2.5 s timeout, then the
+  cache stands), so a kill switch or an un-flip holds from the very next page load.
+- **Settings tab, "Renderer" row** (multiplayer Social panel > Settings): Automatic / WebGL2 /
+  WebGPU (experimental), what this boot draws with and why it fell back. Shown only when the
+  served engine has WebGPU (`window.__omwEngineWebGpu`, set from `_omw_webgpu_start` at runtime
+  init) or this boot asked for it, so the production engine (no WebGPU) shows no row. A change
+  goes through `omwSetRenderer` (saves synced, reload; online play resumes like an F5). WebGPU is
+  disabled for a new opt-in while the server says "off". Single player has no page settings
+  panel: `?renderer=` and the saved choice apply there too.
+- **Telemetry** (opted-in boots only): `renderer= rAsk= adapter= rFallback= gpuLost= gpuErr=`;
+  `deploy/mp-health.py` adds "WebGPU given up while running" by reason (device-lost, gpu-errors,
+  start-failed, start-refused) and the windows with uncaptured errors.
+
+**The stages from here:**
+
+1. **Volunteers:** only after WG6 + WG11 render a playable game and WG15 has a first table. Ship
+   an `OMW_WEBGPU=1` engine (the row appears) with `webgpu = "opt-in"`; announce the setting.
+2. **Per-browser default flip:** `webgpu = "default"`, `webgpuFor = ["chrome-desktop"]` first,
+   then `edge`, then others, each only where mp-health shows fallback and device-loss rates and
+   frame time no worse than WebGL2 for a week. Reverting is the same edit back (restart), or the
+   `webgpu-off` file at once.
+3. **WebGL2 stays** in every shipped build and boots on any failure; removing it is a separate
    decision outside this module.
 
 ## WG5-WG12: implementation plans (planned, not implemented)
