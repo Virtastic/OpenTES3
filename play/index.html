@@ -5373,21 +5373,21 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
 @media (prefers-reduced-motion: reduce){ #omw-touch *{ transition:none !important; } }
 /* ==== OT3-296 TOUCH CSS: END ==== */
 </style>
-<div id="omw-party" role="region" aria-label="Party members"></div>
-<div id="omw-compass" role="img" aria-label="Party compass"></div>
+<div id="omw-party" role="region" aria-label="Party members" data-l10n-aria="page.ov.party_aria"></div>
+<div id="omw-compass" role="img" aria-label="Party compass" data-l10n-aria="page.ov.compass_aria"></div>
 <!-- ==== OT3-273 PARTY WORLD MARKUP: BEGIN ==== -->
 <div id="omw-pw-fade" aria-hidden="true"></div>
 <div id="omw-pw-toast" role="status" aria-live="polite" aria-atomic="true" class="mw"></div>
 <div class="omw-sr" id="omw-pw-live" role="status" aria-live="polite" aria-atomic="true"></div>
-<div id="omw-pw-hint" role="status" aria-live="polite" class="mw"><span class="tx"></span><button type="button" id="omw-pw-why">Why?</button><button type="button" id="omw-pw-hint-x" aria-label="Dismiss">&times;</button></div>
+<div id="omw-pw-hint" role="status" aria-live="polite" class="mw"><span class="tx"></span><button type="button" id="omw-pw-why" data-l10n="page.pw.why_btn">Why?</button><button type="button" id="omw-pw-hint-x" aria-label="Dismiss" data-l10n-aria="page.ov.dismiss">&times;</button></div>
 <!-- ==== OT3-273 PARTY WORLD MARKUP: END ==== -->
 <!-- ==== OT3-294 DOWNED MARKUP: BEGIN -- one contiguous block ==== -->
 <div id="omw-downed" aria-hidden="true" class="mw">
   <div class="edge"></div>
   <div class="panel" role="group" aria-labelledby="omw-downed-title">
-    <h2 id="omw-downed-title">You are down</h2>
+    <h2 id="omw-downed-title" data-l10n="page.dn.title">You are down</h2>
     <div class="rings">
-      <div class="ring" id="omw-dn-bleed" role="timer" aria-label="Time until you bleed out">
+      <div class="ring" id="omw-dn-bleed" role="timer" aria-label="Time until you bleed out" data-l10n-aria="page.dn.bleed_label">
         <svg viewBox="0 0 64 64" aria-hidden="true"><circle class="bg" cx="32" cy="32" r="26"/><circle class="fg" cx="32" cy="32" r="26"/></svg>
         <span class="num" aria-hidden="true"></span></div>
       <div class="ring hold" id="omw-dn-hold" style="display:none" aria-hidden="true">
@@ -5397,13 +5397,13 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     <div class="who" id="omw-dn-who"></div>
     <div class="why" id="omw-dn-why"></div>
     <div class="acts">
-      <button type="button" id="omw-dn-giveup" aria-describedby="omw-dn-giveup-d" class="mw-button"><span class="fill"></span><span class="lb">Hold <kbd>G</kbd> to give up</span></button>
-      <button type="button" id="omw-dn-help" class="mw-button mw-button-primary"><span class="lb">Help! <kbd>H</kbd></span></button>
+      <button type="button" id="omw-dn-giveup" aria-describedby="omw-dn-giveup-d" class="mw-button"><span class="fill"></span><span class="lb" data-l10n-html="page.dn.giveup">Hold <kbd>G</kbd> to give up</span></button>
+      <button type="button" id="omw-dn-help" class="mw-button mw-button-primary"><span class="lb" data-l10n-html="page.dn.help">Help! <kbd>H</kbd></span></button>
     </div>
-    <span class="omw-sr" id="omw-dn-giveup-d">Hold for two seconds to respawn now.</span>
+    <span class="omw-sr" id="omw-dn-giveup-d" data-l10n="page.dn.giveup_desc">Hold for two seconds to respawn now.</span>
   </div>
 </div>
-<div id="omw-protect" aria-hidden="true" class="mw">Protected</div>
+<div id="omw-protect" aria-hidden="true" class="mw" data-l10n="page.dn.protected_bare">Protected</div>
 <div class="omw-sr" id="omw-dn-live" role="status" aria-live="polite" aria-atomic="true"></div>
 <div id="omw-revive" aria-hidden="true">
   <button type="button" id="omw-rv-btn" hidden>
@@ -5446,25 +5446,25 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   </div></div>
 <div id="omw-social" role="dialog" aria-modal="true" aria-labelledby="omw-social-title" class="mw"><div class="panel">
   <div class="hd">
-    <div class="ttl"><div class="kick">Multiplayer</div><h2 id="omw-social-title">Social</h2></div>
+    <div class="ttl"><div class="kick" data-l10n="page.ov.kicker">Multiplayer</div><h2 id="omw-social-title" data-l10n="page.social.title">Social</h2></div>
     <span class="seg" id="omw-avail"></span>
     <button type="button" class="btn" id="omw-social-keys"></button>
-    <button class="x" id="omw-social-close" title="Close (O)" aria-label="Close (O)">&times;</button>
+    <button class="x" id="omw-social-close" title="Close (O)" aria-label="Close (O)" data-l10n-title="page.social.close_aria" data-l10n-aria="page.social.close_aria">&times;</button>
   </div>
   <div class="body">
-    <div class="nav" id="omw-nav" role="tablist" aria-label="Social sections"></div>
+    <div class="nav" id="omw-nav" role="tablist" aria-label="Social sections" data-l10n-aria="page.social.nav_aria"></div>
     <div class="content" id="omw-social-body"></div>
   </div>
   <div class="ft" id="omw-social-status" role="status" aria-live="polite"></div>
 </div></div>
 <div id="omw-ask" role="dialog" aria-modal="true" aria-labelledby="omw-ask-title" aria-describedby="omw-ask-body" class="mw"><div class="panel mw-window mw-msgbox">
   <div class="glyph" id="omw-ask-glyph"></div>
-  <div class="kick">Multiplayer</div>
+  <div class="kick" data-l10n="page.ov.kicker">Multiplayer</div>
   <h2 id="omw-ask-title"></h2>
   <p id="omw-ask-body"></p>
   <div class="row">
-    <button id="omw-ask-no" class="cancel mw-button">Cancel</button>
-    <button id="omw-ask-yes" class="go mw-button mw-button-primary">Continue</button>
+    <button id="omw-ask-no" class="cancel mw-button" data-l10n="page.ask.cancel">Cancel</button>
+    <button id="omw-ask-yes" class="go mw-button mw-button-primary" data-l10n="page.ask.continue">Continue</button>
   </div>
 </div></div>
 <div id="omw-tour" role="dialog" aria-modal="true" aria-labelledby="omw-tour-title" aria-describedby="omw-tour-body" class="mw"><div class="panel mw-window mw-msgbox">
@@ -6558,45 +6558,46 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     var invs = Array.isArray(f.invites) ? f.invites : [];
     var members = Array.isArray(f.members) ? f.members : []; // an empty Lua table encodes as {}
     invs.forEach(function(iv){ var c = el('div','card');
-      c.appendChild(el('div','who','<div class="nm">'+esc(iv.name)+'</div><div class="st">'+esc(iv.fromName)+' invited you to their fellowship</div>'));
-      [['join', function(){ cmd('social:FellowshipAccept:'+iv.id); }, true],
-       ['decline', function(){ cmd('social:FellowshipDecline:'+iv.id); }]].forEach(function(a){
+      c.appendChild(el('div','who','<div class="nm">'+esc(iv.name)+'</div><div class="st">'+pageT('page.fs.invited', { name: esc(iv.fromName) })+'</div>'));
+      [[pageT('page.social.join'), function(){ cmd('social:FellowshipAccept:'+iv.id); }, true],
+       [pageT('page.social.decline'), function(){ cmd('social:FellowshipDecline:'+iv.id); }]].forEach(function(a){
         var b = el('button','btn'+(a[2]?' pri':''),a[0]); b.onclick = function(){ b.disabled = true; a[1](); }; c.appendChild(b); });
       sec.appendChild(c); });
     if (!f.id){
-      sec.appendChild(el('h3',null,'Fellowship'));
-      sec.appendChild(el('div','empty','A fellowship is a lasting group of friends with its own chat. It keeps its members when they log out.'));
-      var cr = el('div','addrow'); var ci = el('input'); ci.placeholder = 'Name a new fellowship'; ci.setAttribute('aria-label','Name a new fellowship');
+      sec.appendChild(el('h3',null,pageT('page.fs.title')));
+      sec.appendChild(el('div','empty',pageT('page.fs.about')));
+      var cr = el('div','addrow'); var ci = el('input'); ci.placeholder = pageT('page.fs.name_new'); ci.setAttribute('aria-label',pageT('page.fs.name_new'));
       ci.maxLength = 24;
-      var cb = el('button','btn pri','Found'); cb.onclick = function(){ var n = ci.value.trim(); if (n){ cmd('social:FellowshipCreate:'+n); setStatus('Founding '+n+'…'); ci.value=''; } };
+      var cb = el('button','btn pri',pageT('page.fs.found')); cb.onclick = function(){ var n = ci.value.trim(); if (n){ cmd('social:FellowshipCreate:'+n); setStatus(pageT('page.fs.founding', { name: n })); ci.value=''; } };
       ci.onkeydown = function(e){ e.stopPropagation(); if (e.key === 'Enter') cb.onclick(); };
       cr.appendChild(ci); cr.appendChild(cb); sec.appendChild(cr);
       return;
     }
-    sec.appendChild(el('h3',null,'Fellowship · '+esc(f.name)+' <span class="n">'+members.length+'/'+FELLOWSHIP_MAX+' · '+(f.online||0)+' online</span>'));
+    sec.appendChild(el('h3',null,pageT('page.fs.head', { name: esc(f.name), n: members.length, max: FELLOWSHIP_MAX, online: f.online||0 })));
     members.forEach(function(fm){
       var acts = [], mine = isSelf(fm);
       if (f.youLead && !fm.leader){
-        acts.push(['make leader', function(){ cmd('social:FellowshipLead:'+fm.acct); }]);
-        acts.push(['remove', function(){ cmd('social:FellowshipKick:'+fm.acct); }]);
+        acts.push([pageT('page.social.make_leader'), function(){ cmd('social:FellowshipLead:'+fm.acct); }]);
+        acts.push([pageT('page.social.remove'), function(){ cmd('social:FellowshipKick:'+fm.acct); }]);
       }
-      if (!mine && fm.online) acts.push(['whisper', function(){ closeSocial(); chChan='whisper'; chWhisper=fm.name; openChat(); renderChans(); }]);
-      sec.appendChild(personRow(fm.name, (fm.leader ? 'Leader · ' : '') + (fm.online ? 'Online' : 'Offline'), fm.online, acts));
+      if (!mine && fm.online) acts.push([pageT('page.social.whisper'), function(){ closeSocial(); chChan='whisper'; chWhisper=fm.name; openChat(); renderChans(); }]);
+      var fst = pageT(fm.online ? 'page.social.st_online' : 'page.social.st_offline');
+      sec.appendChild(personRow(fm.name, fm.leader ? pageT('page.social.st_leader', { st: fst }) : fst, fm.online, acts));
     });
-    var talk = el('button','btn pri','Fellowship chat');
+    var talk = el('button','btn pri',pageT('page.fs.chat'));
     talk.onclick = function(){ closeSocial(); chChan='fellowship'; openChat(); renderChans(); };
     sec.appendChild(talk);
     if (f.youLead){
-      var ir = el('div','addrow'); var ii = el('input'); ii.placeholder = 'Invite by username'; ii.setAttribute('aria-label','Invite to the fellowship by username');
-      var ib = el('button','btn','Invite'); ib.onclick = function(){ var n = ii.value.trim(); if (n){ cmd('social:FellowshipInvite:'+n); setStatus('Inviting '+n+' to '+f.name+'…'); ii.value=''; } };
+      var ir = el('div','addrow'); var ii = el('input'); ii.placeholder = pageT('page.fs.invite_ph'); ii.setAttribute('aria-label',pageT('page.fs.invite_aria'));
+      var ib = el('button','btn',pageT('page.fs.invite')); ib.onclick = function(){ var n = ii.value.trim(); if (n){ cmd('social:FellowshipInvite:'+n); setStatus(pageT('page.fs.inviting', { name: n, fellowship: f.name })); ii.value=''; } };
       ii.onkeydown = function(e){ e.stopPropagation(); if (e.key === 'Enter') ib.onclick(); };
       ir.appendChild(ii); ir.appendChild(ib); sec.appendChild(ir);
-      var db = el('button','btn','Disband');
-      db.onclick = function(){ askConfirm('Disband '+esc(f.name)+'?', 'Every member leaves and its chat history is deleted.', GLYPH_PARTY, 'Disband').then(function(ok){
+      var db = el('button','btn',pageT('page.fs.disband'));
+      db.onclick = function(){ askConfirm(pageT('page.fs.disband_q', { name: esc(f.name) }), pageT('page.fs.disband_body'), GLYPH_PARTY, pageT('page.fs.disband')).then(function(ok){
         if (ok){ db.disabled = true; cmd('social:FellowshipDisband:'); } }); };
       sec.appendChild(db);
     }
-    var lv = el('button','btn','Leave fellowship'); lv.onclick = function(){ lv.disabled = true; cmd('social:FellowshipLeave:'); };
+    var lv = el('button','btn',pageT('page.fs.leave')); lv.onclick = function(){ lv.disabled = true; cmd('social:FellowshipLeave:'); };
     sec.appendChild(lv);
   }
   // OT3-450: what the server let you see of another character (social.lua mirrors InspectResult):
@@ -6606,10 +6607,10 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     if (!ins || !(ins.seq > closedInspectSeq)) return;
     var c = el('div','card');
     var rc = [ins.race, ins['class']].filter(function(x){ return x; }).join(' ');
-    c.appendChild(el('div','who','<div class="nm">'+esc(ins.name)+'</div><div class="st">Level '+esc(String(ins.level))+(rc ? ' · '+esc(rc) : '')+'</div>'));
+    c.appendChild(el('div','who','<div class="nm">'+esc(ins.name)+'</div><div class="st">'+(rc ? pageT('page.social.level_rc', { level: esc(String(ins.level)), rc: esc(rc) }) : pageT('page.social.level', { level: esc(String(ins.level)) }))+'</div>'));
     var gear = Array.isArray(ins.gear) ? ins.gear : [];
-    c.appendChild(el('div','empty', gear.length ? 'Wearing: '+gear.map(function(g){ return esc(String(g)); }).join(', ') : 'Wearing nothing of note.'));
-    var x = el('button','btn','close'); x.onclick = function(){ closedInspectSeq = ins.seq; renderSocial(); };
+    c.appendChild(el('div','empty', gear.length ? pageT('page.social.wearing', { gear: gear.map(function(g){ return esc(String(g)); }).join(', ') }) : pageT('page.social.wearing_none')));
+    var x = el('button','btn',pageT('page.social.close')); x.onclick = function(){ closedInspectSeq = ins.seq; renderSocial(); };
     c.appendChild(x); sec.appendChild(c);
   }
   var lastSocialSig = null;
@@ -6634,7 +6635,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     var inParty = {}; partyMembers.forEach(function(pm){ inParty[String(pm.name).toLowerCase()] = true; });
     var canInvite = !party.id || (party.youLead && partyMembers.length < 6);
     function partyInviteAct(name){
-      return ['party invite', function(){ cmd('social:PartyInvite:'+name); setStatus('Inviting '+name+' to your party…'); }];
+      return [pageT('page.social.party_invite'), function(){ cmd('social:PartyInvite:'+name); setStatus(pageT('page.social.inviting_party', { name: name })); }];
     }
     var avail = m.availability || 'online', presence = m.presenceMode || 'friends';
     // header availability segmented
@@ -6676,9 +6677,9 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       return String(p.name||'').toLowerCase() !== selfName; });
     // OT3-650: the Mail tab exists once the server sent a mailbox (it does at join when [mail] is on).
     var mailBox = pj(m.mail);
-    var navTabs = [['friends','Friends', friends.length],['players','Players', otherPlayers.length + (selfDisplay ? 1 : 0)]];
-    if (mailBox) navTabs.push(['mail','Mail', Number(mailBox.unseen) > 0 ? Number(mailBox.unseen) : null]);
-    navTabs.push(['settings','Settings', null]);
+    var navTabs = [['friends',pageT('page.social.friends'), friends.length],['players',pageT('page.social.players'), otherPlayers.length + (selfDisplay ? 1 : 0)]];
+    if (mailBox) navTabs.push(['mail',pageT('page.social.mail'), Number(mailBox.unseen) > 0 ? Number(mailBox.unseen) : null]);
+    navTabs.push(['settings',pageT('page.social.settings'), null]);
     if (sTab === 'mail' && !mailBox) sTab = 'friends';
     navTabs
       .forEach(function(t){
@@ -6698,8 +6699,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       var tr = pj(m.trade);
       if (tr && tr.phase === 'ask' && tr.seq > answeredTradeSeq){
         var tc = el('div','card');
-        tc.appendChild(el('div','who','<div class="nm">'+esc(tr.from)+'</div><div class="st">wants to trade with you</div>'));
-        [['trade', function(){ cmd('social:TradeAccept:'+tr.from); }, true], ['decline', function(){}]].forEach(function(a){
+        tc.appendChild(el('div','who','<div class="nm">'+esc(tr.from)+'</div><div class="st">'+pageT('page.trade.wants_card')+'</div>'));
+        [[pageT('page.social.trade'), function(){ cmd('social:TradeAccept:'+tr.from); }, true], [pageT('page.social.decline'), function(){}]].forEach(function(a){
           var b = el('button','btn'+(a[2]?' pri':''),a[0]);
           b.onclick = function(){ answeredTradeSeq = tr.seq; b.disabled = true; a[1](); renderSocial(true); };
           tc.appendChild(b); });
@@ -6709,12 +6710,12 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
         var lst = function(v){ return Array.isArray(v) ? v : []; };
         var nameOf = {}; lst(tr.inv).forEach(function(i){ nameOf[String(i.id).toLowerCase()] = i.name; });
         var line = function(i){ return (i.n > 1 ? i.n+' × ' : '') + esc(nameOf[String(i.id).toLowerCase()] || i.id); };
-        var stage = function(s){ return s === 2 ? 'accepted' : s === 1 ? 'locked' : 'choosing'; };
-        sec.appendChild(el('h3',null,'Trading with '+esc(tr.with)));
+        var stage = function(s){ return pageT(s === 2 ? 'page.trade.st_accepted' : s === 1 ? 'page.trade.st_locked' : 'page.trade.st_choosing'); };
+        sec.appendChild(el('h3',null,pageT('page.trade.with', { name: esc(tr.with) })));
         var cols = el('div'); cols.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:12px';
         var mineCol = el('div','card'), theirCol = el('div','card');
         mineCol.style.display = theirCol.style.display = 'block';
-        mineCol.appendChild(el('div','st','You give · '+stage(tr.myStage)));
+        mineCol.appendChild(el('div','st',pageT('page.trade.you_give', { stage: stage(tr.myStage) })));
         var offered = {}; lst(tr.mine).forEach(function(i){ offered[String(i.id).toLowerCase()] = i.n; });
         var inputs = [];
         lst(tr.inv).slice(0, 60).forEach(function(i){
@@ -6725,78 +6726,82 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
           r.appendChild(el('span',null,esc(i.name)+(i.n > 1 ? ' ('+i.n+')' : ''))); r.appendChild(q);
           inputs.push([i.id, q]); mineCol.appendChild(r); });
         var typedOffer = function(){ return omwTradeTyped(inputs.map(function(x){ return [x[0], x[1].value]; })); };
-        var setB = el('button','btn','Set offer');
+        var setB = el('button','btn',pageT('page.trade.set'));
         setB.onclick = function(){ cmd('social:TradeOffer:'+JSON.stringify(typedOffer())); };
         mineCol.appendChild(setB);
-        theirCol.appendChild(el('div','st',esc(tr.with)+' gives · '+stage(tr.theirStage)));
+        theirCol.appendChild(el('div','st',pageT('page.trade.they_give', { name: esc(tr.with), stage: stage(tr.theirStage) })));
         lst(tr.theirs).forEach(function(i){ theirCol.appendChild(el('div',null,line(i))); });
-        if (!lst(tr.theirs).length) theirCol.appendChild(el('div','empty','Nothing yet.'));
+        if (!lst(tr.theirs).length) theirCol.appendChild(el('div','empty',pageT('page.trade.nothing_yet')));
         cols.appendChild(mineCol); cols.appendChild(theirCol); sec.appendChild(cols);
         if (tr.myStage === 0){
           // OT3-930: Lock locks what is typed. It sent only TradeConfirm, which locks the offer
           // last SET: a first trade typed 5 next to the gold, pressed Lock and locked nothing.
-          var lk = el('button','btn pri','Lock offer'); lk.onclick = function(){ lk.disabled = true;
+          var lk = el('button','btn pri',pageT('page.trade.lock')); lk.onclick = function(){ lk.disabled = true;
             var typed = typedOffer();
             if (!omwTradeSame(typed, lst(tr.mine))) cmd('social:TradeOffer:'+JSON.stringify(typed));
             cmd('social:TradeConfirm:'); };
           sec.appendChild(lk);
         } else if (tr.myStage === 1 && tr.theirStage >= 1){
-          var ac = el('button','btn pri','Accept trade');
+          var ac = el('button','btn pri',pageT('page.trade.accept'));
           ac.onclick = function(){
-            var give = lst(tr.mine).map(line).join(', ') || 'nothing', get = lst(tr.theirs).map(line).join(', ') || 'nothing';
-            askConfirm('Accept this trade?', 'You give '+give+'.<br>You get '+get+'.', GLYPH_PARTY, 'Accept').then(function(ok){
+            var give = lst(tr.mine).map(line).join(', ') || pageT('page.trade.nothing'), get = lst(tr.theirs).map(line).join(', ') || pageT('page.trade.nothing');
+            askConfirm(pageT('page.trade.accept_q'), pageT('page.trade.accept_body', { give: give, get: get }), GLYPH_PARTY, pageT('page.trade.accept_ok')).then(function(ok){
               if (ok){ ac.disabled = true; cmd('social:TradeConfirm:'); } }); };
           sec.appendChild(ac);
-        } else sec.appendChild(el('div','empty', tr.myStage === 2 ? 'Waiting for '+esc(tr.with)+' to accept…' : 'Waiting for '+esc(tr.with)+' to lock their offer…'));
-        var cx = el('button','btn','Cancel trade'); cx.onclick = function(){ cx.disabled = true; cmd('social:TradeCancel:'); };
+        } else sec.appendChild(el('div','empty', pageT(tr.myStage === 2 ? 'page.trade.wait_accept' : 'page.trade.wait_lock', { name: esc(tr.with) })));
+        var cx = el('button','btn',pageT('page.trade.cancel')); cx.onclick = function(){ cx.disabled = true; cmd('social:TradeCancel:'); };
         sec.appendChild(cx);
       }
       reqs.forEach(function(q){ var c = el('div','card');
-        c.appendChild(el('div','who','<div class="nm">'+esc(q.name)+'</div><div class="st">wants to be your friend</div>'));
-        [['accept', function(){ cmd('social:FriendAccept:'+q.acct); }, true],
-         ['block', function(){ cmd('social:BlockAdd:'+q.name); }]].forEach(function(a){
+        c.appendChild(el('div','who','<div class="nm">'+esc(q.name)+'</div><div class="st">'+pageT('page.social.wants_friend')+'</div>'));
+        [[pageT('page.social.accept'), function(){ cmd('social:FriendAccept:'+q.acct); }, true],
+         [pageT('page.social.block'), function(){ cmd('social:BlockAdd:'+q.name); }]].forEach(function(a){
           // Once: a second click on accept answered "that invitation has expired" right after the success.
           var b = el('button','btn'+(a[2]?' pri':''),a[0]); b.onclick = function(){ b.disabled = true; a[1](); }; c.appendChild(b); });
         sec.appendChild(c); });
       invites.forEach(function(iv){ var c = el('div','card');
-        c.appendChild(el('div','who','<div class="nm">'+esc(iv.name)+'</div><div class="st">invited you to join them</div>'));
-        var b = el('button','btn pri','accept');
+        c.appendChild(el('div','who','<div class="nm">'+esc(iv.name)+'</div><div class="st">'+pageT('page.social.invited_join')+'</div>'));
+        var b = el('button','btn pri',pageT('page.social.accept'));
         b.onclick = function(){ b.disabled = true; cmd('social:InviteAccept:'+iv.acct); };
         c.appendChild(b); sec.appendChild(c); });
       partyInvites.forEach(function(iv){ var c = el('div','card');
-        c.appendChild(el('div','who','<div class="nm">'+esc(iv.name)+'</div><div class="st">invited you to their party</div>'));
-        [['join', function(){ cmd('social:PartyAccept:'+iv.acct); }, true],
-         ['decline', function(){ cmd('social:PartyDecline:'+iv.acct); }]].forEach(function(a){
+        c.appendChild(el('div','who','<div class="nm">'+esc(iv.name)+'</div><div class="st">'+pageT('page.social.invited_party')+'</div>'));
+        [[pageT('page.social.join'), function(){ cmd('social:PartyAccept:'+iv.acct); }, true],
+         [pageT('page.social.decline'), function(){ cmd('social:PartyDecline:'+iv.acct); }]].forEach(function(a){
           var b = el('button','btn'+(a[2]?' pri':''),a[0]); b.onclick = function(){ b.disabled = true; a[1](); }; c.appendChild(b); });
         sec.appendChild(c); });
       if (party.id){
-        sec.appendChild(el('h3',null,'Party <span class="n">'+partyMembers.length+'/6</span>'));
+        sec.appendChild(el('h3',null,pageT('page.party.head', { n: partyMembers.length })));
         // OT3-84/OT3-273: whose story the party is in; the switch lives in the Stories section below.
         var ph = party.phase || {};
         partyMembers.forEach(function(pm){
           var acts = [], isLead = pm.acct === party.leader, isAnchor = pm.acct === ph.anchor;
           if (party.youLead && !isLead){
-            acts.push(['make leader', function(){ cmd('social:PartyLead:'+pm.acct); }]);
-            acts.push(['kick', function(){ cmd('social:PartyKick:'+pm.acct); }]);
+            acts.push([pageT('page.social.make_leader'), function(){ cmd('social:PartyLead:'+pm.acct); }]);
+            acts.push([pageT('page.social.kick'), function(){ cmd('social:PartyKick:'+pm.acct); }]);
           }
           // OT3-450: offered only where [social] allows (Welcome flags); the server decides each use.
           // Never on your own row: PartyState lists you among the members (the Players tab skips you the same way).
           var mine = partyRowIsSelf(pm, selfId, selfName);
-          if (!mine && pm.online && m.inspectMode && m.inspectMode !== 'off') acts.push(['inspect', function(){ cmd('social:InspectPlayer:'+pm.acct); }]);
-          if (!mine && pm.online && m.summonFriend === 'true') acts.push(['summon', function(){ cmd('social:SummonRequest:'+pm.acct); setStatus('Asked '+pm.name+' to join you.'); }]);
-          sec.appendChild(personRow(pm.name, (isLead ? 'Leader · ' : '') + (isAnchor && ph.anchor ? 'Story · ' : '') + (pm.online ? 'Online' : 'Offline'), pm.online, acts));
+          if (!mine && pm.online && m.inspectMode && m.inspectMode !== 'off') acts.push([pageT('page.social.inspect'), function(){ cmd('social:InspectPlayer:'+pm.acct); }]);
+          if (!mine && pm.online && m.summonFriend === 'true') acts.push([pageT('page.social.summon'), function(){ cmd('social:SummonRequest:'+pm.acct); setStatus(pageT('page.social.asked_summon', { name: pm.name })); }]);
+          var pst = pageT(pm.online ? 'page.social.st_online' : 'page.social.st_offline');
+          if (isAnchor && ph.anchor) pst = pageT('page.social.st_story', { st: pst });
+          if (isLead) pst = pageT('page.social.st_leader', { st: pst });
+          sec.appendChild(personRow(pm.name, pst, pm.online, acts));
         });
         pwStoriesSection(sec, party, partyMembers); // OT3-273
-        var lv = el('button','btn','Leave party'); lv.onclick = function(){ lv.disabled = true; cmd('social:PartyLeave:'); };
+        var lv = el('button','btn',pageT('page.party.leave')); lv.onclick = function(){ lv.disabled = true; cmd('social:PartyLeave:'); };
         sec.appendChild(lv);
       }
       // OT3-79: the leader took a strider/boat/guide from here; follow on your own fare.
       var fol = pj(m.partyFollow);
       if (fol && fol.seq > answeredFollowSeq && party.id){
         var fc = el('div','card');
-        fc.appendChild(el('div','who','<div class="nm">'+esc(fol.name)+'</div><div class="st">'+(fol.summon?'asks you to join them':'is travelling')+(fol.fare>0?' · fare '+fol.fare+' gold':'')+'</div>'));
-        [[fol.summon ? 'go' : 'follow', function(){ cmd('social:PartyFollow:'+fol.acct); }, true],
-         ['stay', function(){ cmd('social:PartyFollowDecline:'+fol.acct); }]].forEach(function(a){
+        var fwhat = pageT(fol.summon ? 'page.party.follow_summon' : 'page.party.follow_travel');
+        fc.appendChild(el('div','who','<div class="nm">'+esc(fol.name)+'</div><div class="st">'+(fol.fare>0 ? pageT('page.party.follow_fare', { what: fwhat, n: fol.fare }) : fwhat)+'</div>'));
+        [[pageT(fol.summon ? 'page.party.go' : 'page.party.follow'), function(){ cmd('social:PartyFollow:'+fol.acct); }, true],
+         [pageT('page.party.stay'), function(){ cmd('social:PartyFollowDecline:'+fol.acct); }]].forEach(function(a){
           var b = el('button','btn'+(a[2]?' pri':''),a[0]);
           b.onclick = function(){ answeredFollowSeq = fol.seq; b.disabled = true; a[1](); };
           fc.appendChild(b); });
@@ -6806,42 +6811,42 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       if (canInvite){
         var pf = pj(m.partyFinder) || {}, lfgOn = pf.lfg === true;
         var lfgPlayers = Array.isArray(pf.players) ? pf.players : [];
-        sec.appendChild(el('h3',null,'Party finder'));
-        sec.appendChild(el('div','empty','Addamasartus, the smugglers\' cave just north-east of Seyda Neen, is the first dungeon built for a party.'));
-        var lb = el('button','btn'+(lfgOn?'':' pri'), lfgOn ? 'Stop looking for a group' : 'Look for a group');
+        sec.appendChild(el('h3',null,pageT('page.party.finder')));
+        sec.appendChild(el('div','empty',pageT('page.party.finder_about')));
+        var lb = el('button','btn'+(lfgOn?'':' pri'), pageT(lfgOn ? 'page.party.lfg_stop' : 'page.party.lfg_start'));
         lb.onclick = function(){ lb.disabled = true; cmd('social:SetLfg:'+(lfgOn?'off':'on')); };
         sec.appendChild(lb);
-        var rb = el('button','btn','refresh'); rb.onclick = function(){ cmd('social:LfgQuery:'); };
+        var rb = el('button','btn',pageT('page.social.refresh')); rb.onclick = function(){ cmd('social:LfgQuery:'); };
         sec.appendChild(rb);
-        if (!lfgPlayers.length) sec.appendChild(el('div','empty','Nobody else is looking right now.'));
+        if (!lfgPlayers.length) sec.appendChild(el('div','empty',pageT('page.party.lfg_none')));
         lfgPlayers.forEach(function(lp){
           if (inParty[String(lp.name).toLowerCase()]) return;
-          sec.appendChild(personRow(lp.name, 'Level '+lp.level+(lp.near?' · nearby':''), true, [partyInviteAct(lp.name)]));
+          sec.appendChild(personRow(lp.name, pageT(lp.near ? 'page.party.lfg_near' : 'page.social.level', { level: lp.level }), true, [partyInviteAct(lp.name)]));
         });
       }
       fellowshipSection(sec, pj(m.fellowship) || {id: 0}, function(fm){ return partyRowIsSelf(fm, selfId, selfName); }); // OT3-650
-      sec.appendChild(el('h3',null,'Friends'));
-      if (!friends.length) sec.appendChild(el('div','empty','No friends yet. Add someone below, or from Players.'));
+      sec.appendChild(el('h3',null,pageT('page.social.friends')));
+      if (!friends.length) sec.appendChild(el('div','empty',pageT('page.social.friends_none')));
       friends.forEach(function(f){
         var acts = [];
         if (f.online){
           // "come to me": the same InviteSend the O-key hub sends (backlog 105). One world
           // (OT3-58): everyone can invite, there is no host.
-          acts.push(['invite', function(){ cmd('social:InviteSend:'+f.acct); setStatus('Inviting '+f.name+'…'); }]);
+          acts.push([pageT('page.social.invite'), function(){ cmd('social:InviteSend:'+f.acct); setStatus(pageT('page.social.inviting', { name: f.name })); }]);
           if (canInvite && !inParty[String(f.name).toLowerCase()]) acts.push(partyInviteAct(f.name));
-          if (m.inspectMode === 'friends' || m.inspectMode === 'all') acts.push(['inspect', function(){ cmd('social:InspectPlayer:'+f.acct); }]); // OT3-450
-          if (f.playerId != null) acts.push(['whisper', function(){ closeSocial(); chChan='whisper'; chWhisper=f.name; openChat(); renderChans(); }]);
+          if (m.inspectMode === 'friends' || m.inspectMode === 'all') acts.push([pageT('page.social.inspect'), function(){ cmd('social:InspectPlayer:'+f.acct); }]); // OT3-450
+          if (f.playerId != null) acts.push([pageT('page.social.whisper'), function(){ closeSocial(); chChan='whisper'; chWhisper=f.name; openChat(); renderChans(); }]);
         }
-        acts.push(['remove', function(){ cmd('social:FriendRemove:'+f.acct); }]);
-        sec.appendChild(personRow(f.name, f.online ? (f.cellKey || 'Online') : 'Offline', f.online, acts));
+        acts.push([pageT('page.social.remove'), function(){ cmd('social:FriendRemove:'+f.acct); }]);
+        sec.appendChild(personRow(f.name, f.online ? (f.cellKey || pageT('page.social.st_online')) : pageT('page.social.st_offline'), f.online, acts));
       });
-      var add = el('div','addrow'); var ai = el('input'); ai.placeholder = 'Add a friend by their username'; ai.setAttribute('aria-label','Add a friend by their username');
-      var ab = el('button','btn pri','Add'); ab.onclick = function(){ if (ai.value.trim()){ cmd('social:FriendRequest:'+ai.value.trim()); setStatus('Friend request sent to '+ai.value.trim()+'.'); ai.value=''; } };
+      var add = el('div','addrow'); var ai = el('input'); ai.placeholder = pageT('page.social.add_ph'); ai.setAttribute('aria-label',pageT('page.social.add_ph'));
+      var ab = el('button','btn pri',pageT('page.social.add')); ab.onclick = function(){ if (ai.value.trim()){ cmd('social:FriendRequest:'+ai.value.trim()); setStatus(pageT('page.social.friend_sent_to', { name: ai.value.trim() })); ai.value=''; } };
       ai.onkeydown = function(e){ e.stopPropagation(); if (e.key === 'Enter') ab.onclick(); };
       add.appendChild(ai); add.appendChild(ab); sec.appendChild(add);
     } else if (sTab === 'players'){
       inspectCard(sec, m);
-      sec.appendChild(el('h3',null,'Players here'));
+      sec.appendChild(el('h3',null,pageT('page.social.players_here')));
       // YOU FIRST. The list is built from the roster, which excludes you — correct for the
       // wire (you do not need to be told where you are), wrong for a panel titled "Players
       // here": alone in a solo world it said "Nobody else is here right now" and showed an
@@ -6851,22 +6856,19 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       var me = selfDisplay;
       if (me) {
         // OT3-163: the War Mode switch; the server says whether it took (temples/town buildings, 5 min cooldown).
-        var meRow = personRow(me, 'You', true, [['PvP flag', function(){ cmd('social:PvpFlag:toggle'); setStatus('PvP flag change asked; see chat.'); }]]);
+        var meRow = personRow(me, pageT('page.social.you'), true, [[pageT('page.social.pvp'), function(){ cmd('social:PvpFlag:toggle'); setStatus(pageT('page.social.pvp_asked')); }]]);
         meRow.classList.add('self');
         sec.appendChild(meRow);
       }
       var others = otherPlayers;
       if (!others.length) {
-        sec.appendChild(el('div','empty', me
-          ? 'No one else is here right now.'
-          : 'Nobody else is here right now.'));
+        sec.appendChild(el('div','empty', pageT(me ? 'page.social.alone_me' : 'page.social.alone')));
       }
       // The pane scrolls, but the render is capped so a crowded cell cannot build thousands of
       // rows every poll. Say so rather than silently showing a truncated list.
       var PLAYER_ROWS = 100;
       if (others.length > PLAYER_ROWS) {
-        sec.appendChild(el('div','note','Showing the first ' + PLAYER_ROWS + ' of ' + others.length
-          + ' players here.'));
+        sec.appendChild(el('div','note',pageT('page.social.capped', { n: PLAYER_ROWS, total: others.length })));
       }
       others.slice(0, PLAYER_ROWS).forEach(function(p){
         // WHERE YOU STAND, from the server. Rows carry relationship flags because the panel
@@ -6875,34 +6877,34 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
         // already friends with and people whose request you had already sent.
         var acts = [];
         if (p.friend) { /* already friends: nothing to ask for */ }
-        else if (p.reqIn) acts.push(['accept friend', function(){
-          cmd('social:FriendAccept:'+p.name); setStatus('Friend request accepted.'); }, true]);
-        else if (!p.reqOut) acts.push(['add friend', function(){
-          cmd('social:FriendRequest:'+p.name); setStatus('Friend request sent.'); }, true]);
+        else if (p.reqIn) acts.push([pageT('page.social.accept_friend'), function(){
+          cmd('social:FriendAccept:'+p.name); setStatus(pageT('page.social.friend_accepted')); }, true]);
+        else if (!p.reqOut) acts.push([pageT('page.social.add_friend'), function(){
+          cmd('social:FriendRequest:'+p.name); setStatus(pageT('page.social.friend_sent')); }, true]);
         if (canInvite && !inParty[String(p.name).toLowerCase()]) acts.push(partyInviteAct(p.name));
         if (m.inspectMode === 'all' || (m.inspectMode && m.inspectMode !== 'off' && inParty[String(p.name).toLowerCase()])
-          || (m.inspectMode === 'friends' && p.friend)) acts.push(['inspect', function(){ cmd('social:InspectName:'+p.name); }]); // OT3-450
-        acts.push(['trade', function(){ cmd('social:TradeRequest:'+p.name); setStatus('Asked '+p.name+' to trade (same cell only).'); }]);
+          || (m.inspectMode === 'friends' && p.friend)) acts.push([pageT('page.social.inspect'), function(){ cmd('social:InspectName:'+p.name); }]); // OT3-450
+        acts.push([pageT('page.social.trade'), function(){ cmd('social:TradeRequest:'+p.name); setStatus(pageT('page.social.asked_trade', { name: p.name })); }]);
         // OT3-163: one button both challenges and accepts (a challenge back starts the duel).
-        acts.push(['duel', function(){ cmd('social:DuelRequest:'+p.name); setStatus('Duel challenge sent to '+p.name+' (same cell only).'); }]);
+        acts.push([pageT('page.social.duel'), function(){ cmd('social:DuelRequest:'+p.name); setStatus(pageT('page.social.asked_duel', { name: p.name })); }]);
         // Everything that targets a PERSON goes by name for the same reason.
-        acts.push(['mute', function(){ cmd('social:MuteAdd:'+p.name); }]);
-        acts.push(['block', function(){ cmd('social:BlockAdd:'+p.name); }]);
+        acts.push([pageT('page.social.mute'), function(){ cmd('social:MuteAdd:'+p.name); }]);
+        acts.push([pageT('page.social.block'), function(){ cmd('social:BlockAdd:'+p.name); }]);
         // REPORT, one click from the row. The typed /report is gone; this is the only way,
         // and it files the same report with the same chat context attached.
-        acts.push(['report', function(){
-          askConfirm('Report ' + p.name + '?', 'Tell the moderators what happened. The last lines of chat go with it.',
-            null, 'Send report', 'What did they do?').then(function(why){
+        acts.push([pageT('page.social.report'), function(){
+          askConfirm(pageT('page.social.report_q', { name: p.name }), pageT('page.social.report_body'),
+            null, pageT('page.social.report_ok'), pageT('page.social.report_ask')).then(function(why){
             var w = why == null ? '' : String(why).trim();
             if (!w) return;
             cmd('social:ReportPlayer:' + p.name + ':' + w);
-            setStatus('Report sent to the moderators.');
+            setStatus(pageT('page.social.report_sent'));
           });
         }]);
         // A row with no add-friend button reads as broken unless it says why.
-        var note = p.friend ? 'Friend'
-          : p.reqOut ? 'Request sent'
-          : p.reqIn ? 'Wants to be friends' : null;
+        var note = p.friend ? pageT('page.social.st_friend')
+          : p.reqOut ? pageT('page.social.st_req_out')
+          : p.reqIn ? pageT('page.social.st_req_in') : null;
         sec.appendChild(personRow(p.name, note, false, acts));
       });
     } else if (sTab === 'mail'){
@@ -6912,61 +6914,62 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       var mails = Array.isArray(mailBox.mails) ? mailBox.mails : [], minv = Array.isArray(mailBox.inv) ? mailBox.inv : [];
       var mNameOf = {}; minv.forEach(function(i){ mNameOf[String(i.id).toLowerCase()] = i.name; });
       var mLine = function(i){ var k = String(i.id).toLowerCase();
-        return (i.n > 1 ? i.n+' × ' : '') + esc(k === 'gold_001' ? 'Gold' : (mNameOf[k] || i.id)); };
+        return (i.n > 1 ? i.n+' × ' : '') + esc(k === 'gold_001' ? pageT('page.mail.gold') : (mNameOf[k] || i.id)); };
       var stopKeys = function(x){ x.onkeydown = function(e){ e.stopPropagation(); }; x.onkeyup = function(e){ e.stopPropagation(); }; return x; };
-      sec.appendChild(el('h3',null,'Mail'));
+      sec.appendChild(el('h3',null,pageT('page.social.mail')));
       var mres = pj(m.mailResult);
       // The draft is cleared only once the server says the letter went (a refusal keeps it).
       if (mres && mres.op === 'Send' && mres.ok && mres.seq > mailSentSeq){ mailSentSeq = mres.seq; mailDraft = { to: '', subject: '', body: '', gold: '', qty: {} }; }
       if (mres && mres.text) sec.appendChild(el('div','empty', esc(mres.text)));
-      if (!mails.length) sec.appendChild(el('div','empty','No letters.'));
+      if (!mails.length) sec.appendChild(el('div','empty',pageT('page.mail.none')));
       mails.forEach(function(ml){
         var c = el('div','card'); c.style.display = 'block'; c.setAttribute('data-mail', String(ml.id));
         var items = Array.isArray(ml.items) ? ml.items : [];
-        var head = (ml.returned ? 'Returned to you · ' : 'From ') + esc(ml.from) + (ml.subject ? ' · ' + esc(ml.subject) : '');
+        var head = pageT(ml.returned ? 'page.mail.returned' : 'page.mail.from', { name: esc(ml.from) });
+        if (ml.subject) head = pageT('page.mail.with_subject', { head: head, subject: esc(ml.subject) });
         var when = new Date(Number(ml.sentAt) || 0).toLocaleString();
-        c.appendChild(el('div','who','<div class="nm">'+head+'</div><div class="st'+(ml.seen ? '' : ' on')+'">'+(ml.seen ? '' : 'new · ')+esc(when)+'</div>'));
+        c.appendChild(el('div','who','<div class="nm">'+head+'</div><div class="st'+(ml.seen ? '' : ' on')+'">'+(ml.seen ? esc(when) : pageT('page.mail.new_when', { when: esc(when) }))+'</div>'));
         if (ml.body){ var bd = el('div'); bd.textContent = String(ml.body); bd.style.cssText = 'white-space:pre-wrap;margin:4px 0'; c.appendChild(bd); }
-        if (items.length) c.appendChild(el('div','st','Carries: '+items.map(mLine).join(', ')));
+        if (items.length) c.appendChild(el('div','st',pageT('page.mail.carries', { items: items.map(mLine).join(', ') })));
         var acts = [];
         if (items.length){
-          acts.push(['collect', function(){ cmd('social:MailCollect:'+ml.id); }, true]);
-          if (!ml.returned) acts.push(['send back', function(){ cmd('social:MailReturn:'+ml.id); }]);
-        } else acts.push(['throw away', function(){ cmd('social:MailDelete:'+ml.id); }]);
+          acts.push([pageT('page.mail.collect'), function(){ cmd('social:MailCollect:'+ml.id); }, true]);
+          if (!ml.returned) acts.push([pageT('page.mail.send_back'), function(){ cmd('social:MailReturn:'+ml.id); }]);
+        } else acts.push([pageT('page.mail.throw_away'), function(){ cmd('social:MailDelete:'+ml.id); }]);
         acts.forEach(function(a){ var b = el('button','btn'+(a[2]?' pri':''),a[0]); b.onclick = function(){ b.disabled = true; a[1](); }; c.appendChild(b); });
         sec.appendChild(c);
       });
-      sec.appendChild(el('h3',null,'Write a letter'));
+      sec.appendChild(el('h3',null,pageT('page.mail.write')));
       var wc = el('div','card'); wc.style.display = 'block';
       var field = function(label, node){ var r = el('div'); r.style.cssText = 'display:flex;gap:8px;align-items:center;margin:3px 0';
         var l = el('span',null,esc(label)); l.style.minWidth = '5em'; r.appendChild(l); r.appendChild(node); wc.appendChild(r); return node; };
-      var toI = stopKeys(document.createElement('input')); toI.value = mailDraft.to; toI.placeholder = 'character name'; toI.id = 'omw-mail-to';
-      toI.oninput = function(){ mailDraft.to = toI.value; }; field('To', toI);
+      var toI = stopKeys(document.createElement('input')); toI.value = mailDraft.to; toI.placeholder = pageT('page.mail.to_ph'); toI.id = 'omw-mail-to';
+      toI.oninput = function(){ mailDraft.to = toI.value; }; field(pageT('page.mail.to'), toI);
       var subI = stopKeys(document.createElement('input')); subI.value = mailDraft.subject; subI.maxLength = 64;
-      subI.oninput = function(){ mailDraft.subject = subI.value; }; field('Subject', subI);
+      subI.oninput = function(){ mailDraft.subject = subI.value; }; field(pageT('page.mail.subject'), subI);
       var bodyI = stopKeys(document.createElement('textarea')); bodyI.value = mailDraft.body; bodyI.rows = 4; bodyI.maxLength = 1000; bodyI.style.width = '100%';
       bodyI.oninput = function(){ mailDraft.body = bodyI.value; }; wc.appendChild(bodyI);
       var goldHave = 0; minv.forEach(function(i){ if (String(i.id).toLowerCase() === 'gold_001') goldHave += Number(i.n) || 0; });
       var goldI = stopKeys(document.createElement('input')); goldI.type = 'number'; goldI.min = 0; goldI.max = goldHave; goldI.style.width = '7em';
-      goldI.value = mailDraft.gold; goldI.oninput = function(){ mailDraft.gold = goldI.value; }; field('Gold (of '+goldHave+')', goldI);
-      wc.appendChild(el('div','st','Attach (up to 12 kinds):'));
+      goldI.value = mailDraft.gold; goldI.oninput = function(){ mailDraft.gold = goldI.value; }; field(pageT('page.mail.gold_of', { n: goldHave }), goldI);
+      wc.appendChild(el('div','st',pageT('page.mail.attach')));
       minv.filter(function(i){ return String(i.id).toLowerCase() !== 'gold_001'; }).slice(0, 60).forEach(function(i){
         var r = el('div'); r.style.cssText = 'display:flex;justify-content:space-between;gap:6px;margin:2px 0';
         var q = stopKeys(document.createElement('input')); q.type = 'number'; q.min = 0; q.max = i.n; q.style.width = '4.5em';
         q.value = mailDraft.qty[i.id] || 0; q.oninput = function(){ mailDraft.qty[i.id] = q.value; };
         r.appendChild(el('span',null,esc(i.name)+(i.n > 1 ? ' ('+i.n+')' : ''))); r.appendChild(q); wc.appendChild(r); });
-      var sendB = el('button','btn pri','Send letter');
+      var sendB = el('button','btn pri',pageT('page.mail.send'));
       sendB.onclick = function(){
         var items = Object.keys(mailDraft.qty).map(function(id){ return { id: id, n: Math.floor(Number(mailDraft.qty[id]) || 0) }; })
           .filter(function(o){ return o.n > 0; });
         var gold = Math.floor(Number(mailDraft.gold) || 0);
         var to = String(mailDraft.to || '').trim();
-        if (!to || to.indexOf(':') >= 0){ setStatus('Write the name of the character the letter is for.'); return; }
+        if (!to || to.indexOf(':') >= 0){ setStatus(pageT('page.mail.need_to')); return; }
         var letter = { subject: mailDraft.subject, body: mailDraft.body, items: items, gold: gold };
         var go = function(){ sendB.disabled = true; cmd('social:MailSend:'+to+':'+JSON.stringify(letter)); };
         if (!items.length && gold <= 0) return go();
-        var carries = items.map(mLine).concat(gold > 0 ? [gold+' gold'] : []).join(', ');
-        askConfirm('Send this letter?', 'To '+esc(to)+', carrying '+carries+'.<br>It leaves your pack now.', GLYPH_PARTY, 'Send').then(function(ok){ if (ok) go(); });
+        var carries = items.map(mLine).concat(gold > 0 ? [pageT('page.mail.n_gold', { n: gold })] : []).join(', ');
+        askConfirm(pageT('page.mail.send_q'), pageT('page.mail.send_body', { to: esc(to), items: carries }), GLYPH_PARTY, pageT('page.mail.send_ok')).then(function(ok){ if (ok) go(); });
       };
       wc.appendChild(sendB);
       sec.appendChild(wc);
@@ -6974,18 +6977,17 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       // A SETTINGS TAB, back by request -- but only with controls somebody actually wants. The
       // previous one carried presence filtering nobody used and was removed for it; the lesson
       // was "do not ship a tab to hold one unused control", not "never have a tab".
-      sec.appendChild(el('h3',null,'Settings'));
+      sec.appendChild(el('h3',null,pageT('page.social.settings')));
 
       var chatRow = el('div','setrow');
-      var lbl = el('div','setlbl','Chat');
-      var sub = el('div','note','The chat box in the corner. Hiding it does not leave any'
-        + ' channel - messages are still delivered, and unhiding shows what you missed.');
-      var btn = el('button','btn', chatHidden() ? 'Show chat' : 'Hide chat');
+      var lbl = el('div','setlbl',pageT('page.set.chat'));
+      var sub = el('div','note',pageT('page.set.chat_note'));
+      var btn = el('button','btn', pageT(chatHidden() ? 'page.set.chat_show' : 'page.set.chat_hide'));
       btn.setAttribute('data-t','chat-toggle'); // stable hook for a regression test
       btn.onclick = function(){
         setChatHidden(!chatHidden());
-        btn.textContent = chatHidden() ? 'Show chat' : 'Hide chat';
-        setStatus(chatHidden() ? 'Chat hidden.' : 'Chat shown.');
+        btn.textContent = pageT(chatHidden() ? 'page.set.chat_show' : 'page.set.chat_hide');
+        setStatus(pageT(chatHidden() ? 'page.set.chat_hidden' : 'page.set.chat_shown'));
       };
       chatRow.appendChild(lbl);
       chatRow.appendChild(btn);
@@ -6994,116 +6996,115 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
 
       // OT3-99: nameplates (name + highest faction rank title over other players).
       var plRow = el('div','setrow');
-      var plBtn = el('button','btn', platesOn() ? 'Hide nameplates' : 'Show nameplates');
+      var plBtn = el('button','btn', pageT(platesOn() ? 'page.set.plates_hide' : 'page.set.plates_show'));
       plBtn.setAttribute('data-t','plates-toggle');
       plBtn.setAttribute('aria-pressed', platesOn() ? 'true' : 'false');
       plBtn.onclick = function(){
         setPlates(!platesOn());
-        plBtn.textContent = platesOn() ? 'Hide nameplates' : 'Show nameplates';
+        plBtn.textContent = pageT(platesOn() ? 'page.set.plates_hide' : 'page.set.plates_show');
         plBtn.setAttribute('aria-pressed', platesOn() ? 'true' : 'false');
-        setStatus(platesOn() ? 'Nameplates shown.' : 'Nameplates hidden.');
+        setStatus(pageT(platesOn() ? 'page.set.plates_shown' : 'page.set.plates_hidden'));
       };
-      plRow.appendChild(el('div','setlbl','Nameplates'));
+      plRow.appendChild(el('div','setlbl',pageT('page.set.plates')));
       plRow.appendChild(plBtn);
       sec.appendChild(plRow);
       // OT3-296: party frame and compass drawn by the game (scale with the game's UI, stay while
       // the mouse is captured). A preview while both exist.
-      [['party', 'Party frame', 'the party frame'], ['compass', 'Party compass', 'the party compass'], ['revive', 'Revive prompt and timers', 'the revive prompt and timers']].forEach(function(h){
+      [['party', 'page.set.hud_party', 'page.set.hud_party_game', 'page.set.hud_party_page'],
+       ['compass', 'page.set.hud_compass', 'page.set.hud_compass_game', 'page.set.hud_compass_page'],
+       ['revive', 'page.set.hud_revive', 'page.set.hud_revive_game', 'page.set.hud_revive_page']].forEach(function(h){
         var hRow = el('div','setrow');
-        var hBtn = el('button','btn', hudOn(h[0]) ? 'Drawn by the game' : 'Drawn by the page');
+        var hBtn = el('button','btn', pageT(hudOn(h[0]) ? 'page.set.hud_game' : 'page.set.hud_page'));
         hBtn.setAttribute('data-t','hud-' + h[0] + '-toggle');
         hBtn.setAttribute('aria-pressed', hudOn(h[0]) ? 'true' : 'false');
         hBtn.onclick = function(){
           setHud(h[0], !hudOn(h[0]));
-          hBtn.textContent = hudOn(h[0]) ? 'Drawn by the game' : 'Drawn by the page';
+          hBtn.textContent = pageT(hudOn(h[0]) ? 'page.set.hud_game' : 'page.set.hud_page');
           hBtn.setAttribute('aria-pressed', hudOn(h[0]) ? 'true' : 'false');
-          setStatus(hudOn(h[0]) ? 'The game draws ' + h[2] + ' (preview).' : 'The page draws ' + h[2] + '.');
+          setStatus(pageT(hudOn(h[0]) ? h[2] : h[3]));
         };
-        hRow.appendChild(el('div','setlbl',h[1]));
+        hRow.appendChild(el('div','setlbl',pageT(h[1])));
         hRow.appendChild(hBtn);
         sec.appendChild(hRow);
       });
       // OT3-652: the connection indicator (top right, drawn by the game) and the round trip now.
       var ncRow = el('div','setrow');
       var nv = String((window.omw && window.omw.state && window.omw.state.netview) || '').split('|');
-      var NC_BAND = { good: 'good', fair: 'fair: fights may feel a beat late', poor: 'poor: expect missed swings' };
-      var ncNote = nv[0] === 'ok' && nv[2] ? 'Round trip to the server: ' + nv[2] + ' ms (' + (NC_BAND[nv[1]] || 'measuring') + ').'
-        : nv[0] === 'stall' ? 'The connection is stalled right now.' : 'Round trip to the server: measuring.';
-      var ncBtn = el('button','btn', hudOn('net') ? 'Hide indicator' : 'Show indicator');
+      var NC_BAND = { good: 'page.set.net_good', fair: 'page.set.net_fair', poor: 'page.set.net_poor' };
+      var ncNote = nv[0] === 'ok' && nv[2] ? pageT('page.set.net_rtt', { ms: nv[2], band: pageT(NC_BAND[nv[1]] || 'page.set.net_measuring') })
+        : pageT(nv[0] === 'stall' ? 'page.set.net_stall' : 'page.set.net_rtt_measuring');
+      var ncBtn = el('button','btn', pageT(hudOn('net') ? 'page.set.net_hide' : 'page.set.net_show'));
       ncBtn.setAttribute('data-t','hud-net-toggle');
       ncBtn.setAttribute('aria-pressed', hudOn('net') ? 'true' : 'false');
       ncBtn.onclick = function(){
         setHud('net', !hudOn('net'));
-        ncBtn.textContent = hudOn('net') ? 'Hide indicator' : 'Show indicator';
+        ncBtn.textContent = pageT(hudOn('net') ? 'page.set.net_hide' : 'page.set.net_show');
         ncBtn.setAttribute('aria-pressed', hudOn('net') ? 'true' : 'false');
-        setStatus(hudOn('net') ? 'Connection indicator shown.' : 'Connection indicator hidden. A stall is still announced.');
+        setStatus(pageT(hudOn('net') ? 'page.set.net_shown' : 'page.set.net_hidden'));
       };
-      ncRow.appendChild(el('div','setlbl','Connection'));
+      ncRow.appendChild(el('div','setlbl',pageT('page.set.net')));
       ncRow.appendChild(ncBtn);
       sec.appendChild(ncRow);
-      sec.appendChild(el('div','note', ncNote + ' Green under 150 ms, amber under 400 ms, red above.'));
+      sec.appendChild(el('div','note', pageT('page.set.net_note', { now: ncNote })));
       dnSettingsRow(sec); // OT3-294: revive hold / toggle
       tcSettingsRow(sec); // OT3-296: touch controls
       // OT3-647: the way out for a character wedged in a wall, under the world or behind a door.
       var stRow = el('div','setrow');
-      stRow.appendChild(el('div','setlbl','Stuck?'));
-      var stBtn = el('button','btn','I am stuck');
+      stRow.appendChild(el('div','setlbl',pageT('page.set.stuck')));
+      var stBtn = el('button','btn',pageT('page.set.stuck_btn'));
       stBtn.setAttribute('data-t','stuck');
-      stBtn.onclick = function(){ cmd('stuck'); setStatus('Asked. Close this and hold still: the answer is in chat.'); };
+      stBtn.onclick = function(){ cmd('stuck'); setStatus(pageT('page.set.stuck_asked')); };
       stRow.appendChild(stBtn);
       sec.appendChild(stRow);
-      sec.appendChild(el('div','note','Wedged in a wall, fallen under the world or trapped behind a door?'
-        + ' Hold still for a few seconds and you are moved back to a safe place you have already stood.'
-        + ' Not in a fight, and only once in a while. Typing /stuck in chat does the same.'));
+      sec.appendChild(el('div','note',pageT('page.set.stuck_note')));
 
       // PRIVACY: who can see where you are. The server enforces it on every path that could
       // disclose a location or deliver an invite; this is just the switch. It used to live
       // only in a MyGUI window that no longer draws, so the control had no UI at all.
-      sec.appendChild(el('h3',null,'Privacy'));
+      sec.appendChild(el('h3',null,pageT('page.set.privacy')));
       var privRow = el('div','setrow');
-      privRow.appendChild(el('div','setlbl','Visible to'));
+      privRow.appendChild(el('div','setlbl',pageT('page.set.visible_to')));
       var privSeg = el('div','seg'); privSeg.setAttribute('data-t','presence');
-      [['public','Everyone'],['friends','Friends'],['private','Nobody']].forEach(function(pm){
-        var b = el('button','btn'+(presence===pm[0]?' on':''), pm[1]);
+      [['public','page.set.vis_public'],['friends','page.set.vis_friends'],['private','page.set.vis_private']].forEach(function(pm){
+        var b = el('button','btn'+(presence===pm[0]?' on':''), pageT(pm[1]));
         b.setAttribute('data-presence', pm[0]);
         b.onclick = function(){ cmd('social:PresenceMode:'+pm[0]); };
         privSeg.appendChild(b);
       });
       privRow.appendChild(privSeg);
       sec.appendChild(privRow);
-      sec.appendChild(el('div','note','Who may see which cell you are in and invite you. Private'
-        + ' hides your location from friends too.'));
+      sec.appendChild(el('div','note',pageT('page.set.privacy_note')));
 
       // OT3-67: MENTOR. Opted-in mentors see the Novice channel and answer new players there.
       var mentor = mpState().mentor || 'off';
-      sec.appendChild(el('h3',null,'Mentor'));
+      sec.appendChild(el('h3',null,pageT('page.set.mentor')));
       if (mentor === 'revoked'){
-        sec.appendChild(el('div','note','A moderator has removed your mentor status.'));
+        sec.appendChild(el('div','note',pageT('page.set.mentor_revoked')));
       } else {
         var mRow = el('div','setrow');
-        mRow.appendChild(el('div','setlbl','Novice channel'));
+        mRow.appendChild(el('div','setlbl',pageT('page.set.novice')));
         var mSeg = el('div','seg');
-        [['on','Mentor'],['off','Off']].forEach(function(mo){
-          var b = el('button','btn'+(mentor===mo[0]?' on':''), mo[1]);
+        [['on','page.set.mentor_on'],['off','page.set.mentor_off']].forEach(function(mo){
+          var b = el('button','btn'+(mentor===mo[0]?' on':''), pageT(mo[1]));
           b.onclick = function(){ cmd('social:MentorOptIn:'+mo[0]); };
           mSeg.appendChild(b);
         });
         mRow.appendChild(mSeg);
         sec.appendChild(mRow);
-        sec.appendChild(el('div','note','Mentors (level 10+) join the Novice channel to answer questions from new players.'));
+        sec.appendChild(el('div','note',pageT('page.set.mentor_note')));
       }
 
       // THE WAY BACK. Block and mute could be done from a row and undone from nowhere.
       var blocked = pj(m.blocked)||[], muted = pj(m.muted)||[];
-      sec.appendChild(el('h3',null,'Blocked'));
-      if (!blocked.length) sec.appendChild(el('div','empty','Nobody is blocked.'));
+      sec.appendChild(el('h3',null,pageT('page.set.blocked')));
+      if (!blocked.length) sec.appendChild(el('div','empty',pageT('page.set.blocked_none')));
       blocked.forEach(function(b){
-        sec.appendChild(personRow(b.name, null, false, [['unblock', function(){ cmd('social:BlockRemove:'+b.acct); }]]));
+        sec.appendChild(personRow(b.name, null, false, [[pageT('page.set.unblock'), function(){ cmd('social:BlockRemove:'+b.acct); }]]));
       });
-      sec.appendChild(el('h3',null,'Muted'));
-      if (!muted.length) sec.appendChild(el('div','empty','Nobody is muted.'));
+      sec.appendChild(el('h3',null,pageT('page.set.muted')));
+      if (!muted.length) sec.appendChild(el('div','empty',pageT('page.set.muted_none')));
       muted.forEach(function(u){
-        sec.appendChild(personRow(u.name, null, false, [['unmute', function(){ cmd('social:MuteRemove:'+u.acct); }]]));
+        sec.appendChild(personRow(u.name, null, false, [[pageT('page.set.unmute'), function(){ cmd('social:MuteRemove:'+u.acct); }]]));
       });
     }
     sBody.appendChild(sec);
@@ -7234,7 +7235,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
         bodyEl.appendChild(field);
       }
       var yes = document.getElementById('omw-ask-yes'), no = document.getElementById('omw-ask-no');
-      yes.textContent = okLabel || 'Continue';
+      yes.textContent = okLabel || pageT('page.ask.continue');
       // The overlay owns the mouse while it is up, exactly as the tour does — otherwise the
       // click that dismisses it is also a click into the world behind it.
       uiHold(true);
@@ -7334,6 +7335,22 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   ];
   /*END KEYHINT*/
   function pageT(c, a){ try { return window.OMW_L10N ? window.OMW_L10N.t(c, a) : c; } catch (e){ return c; } }
+  /*OVERLAYL10N*/
+  // OT3-944: the overlays' static markup (Social's header, the confirmation, the downed panel, the
+  // party frame's labels) carries its English as written plus the code to render instead:
+  // data-l10n (text), data-l10n-html (text with <kbd> keys), data-l10n-aria, data-l10n-title.
+  function omwOverlayL10n(root, t){
+    var els = root.querySelectorAll('[data-l10n],[data-l10n-html],[data-l10n-aria],[data-l10n-title]'), c;
+    for (var i = 0; i < els.length; i++){
+      var e = els[i];
+      if ((c = e.getAttribute('data-l10n'))) e.textContent = t(c);
+      if ((c = e.getAttribute('data-l10n-html'))) e.innerHTML = t(c);
+      if ((c = e.getAttribute('data-l10n-aria'))) e.setAttribute('aria-label', t(c));
+      if ((c = e.getAttribute('data-l10n-title'))) e.title = t(c);
+    }
+  }
+  /*END OVERLAYL10N*/
+  try { omwOverlayL10n(document, pageT); } catch (e){}
   function keyCap(k){ return '<span class="key">' + esc(k) + '</span>'; }
   function keyStore(){ try { return window.localStorage; } catch (e){ return null; } }
   var keyHintEl = document.getElementById('omw-keyhint'), cgNoteEl = document.getElementById('omw-cgnote');
@@ -7537,7 +7554,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     function bar(c, v){ var t = v && v[1] > 0 ? Math.max(0, Math.min(100, v[0] / v[1] * 100)) : 0;
       return '<div class="bar '+c+'" role="meter" aria-label="'+c+'" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+Math.round(t)+'"><i style="width:'+t+'%"></i></div>'; }
     pf.innerHTML = pwFrameLine(pwW) + rows.map(function(r){ // OT3-273: whose story, first
-      return '<div class="pm"><span class="pn">'+esc(r.name)+(r.busy ? ' (busy)' : '')+'</span>'+dnPartyTag(r)+pwRowTag(r, pwW, rows, myCell)+' <span class="pc">'+esc(r.cell == null ? 'offline' : r.cell)+'</span>'
+      return '<div class="pm"><span class="pn">'+esc(r.name)+(r.busy ? ' ' + pageT('page.party.busy') : '')+'</span>'+dnPartyTag(r)+pwRowTag(r, pwW, rows, myCell)+' <span class="pc">'+esc(r.cell == null ? pageT('page.party.offline') : r.cell)+'</span>'
         + (r.hp ? bar('hp', r.hp) + bar('mp', r.mp) + bar('ft', r.ft) : '') + '</div>'; }).join('');
     var marks = '<span class="tick"></span>', hasMe = typeof me.x === 'number';
     rows.forEach(function(r){
@@ -7558,7 +7575,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   /*PARTYWORLD*/
   function pwParse(raw){ var w = typeof raw === 'string' && raw ? pj(raw) : null; return w && typeof w === 'object' ? w : null; }
   function pwName(w){ return w && typeof w.anchorName === 'string' ? w.anchorName : ''; }
-  function pwWhose(w){ var n = pwName(w); return n ? n + "'s" : "the party's"; }
+  // A sentence about a story: the anchor's name when known (`named`), else the party's (`party`).
+  function pwStoryT(w, named, party, a){ var n = pwName(w), o = { name: n }; for (var x in (a || {})) o[x] = a[x]; return pageT(n ? named : party, o); }
   // The server's co-presence rule (partyphase.ts partyNear = cellsVisible): same cell, or
   // exteriors ("x,y") at most one cell apart.
   function pwNear(a, b){
@@ -7570,37 +7588,37 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   }
   function pwLine(w){
     if (!w || !w.inParty) return '';
-    if (w.youAnchor === true) return 'In your story';
-    if (w.viewing === 'party') return 'In ' + pwWhose(w) + ' story';
-    return pwName(w) ? 'In your own story' : '';
+    if (w.youAnchor === true) return pageT('page.pw.in_yours');
+    if (w.viewing === 'party') return pwStoryT(w, 'page.pw.in_named', 'page.pw.in_party');
+    return pwName(w) ? pageT('page.pw.in_own') : '';
   }
   function pwToastText(w){
     if (!w) return '';
     if (w.viewing === 'party'){
-      if (w.reason === 'anchor_changed') return (pwName(w) || 'Someone') + ' now leads the story.';
-      return 'You are now in ' + pwWhose(w) + ' story. Your own progress is unchanged.';
+      if (w.reason === 'anchor_changed') return pageT('page.pw.leads', { name: pwName(w) || pageT('page.pw.someone') });
+      return pwStoryT(w, 'page.pw.now_named', 'page.pw.now_party');
     }
-    if (w.reason === 'you_anchor') return 'The party is now in your story.';
-    if (w.reason === 'apart' && pwName(w) && w.inParty) return 'Back in your own story. Walk back to ' + pwName(w) + ' to share theirs.';
-    return 'Back in your own story.';
+    if (w.reason === 'you_anchor') return pageT('page.pw.now_yours');
+    if (w.reason === 'apart' && pwName(w) && w.inParty) return pageT('page.pw.back_walk', { name: pwName(w) });
+    return pageT('page.pw.back');
   }
   function pwRelation(q, n){
-    var whose = n ? n + "'s" : "the party's";
-    if (!q || typeof q.theirs !== 'number') return 'Different in ' + whose + ' story';
-    if (q.theirs === 0) return 'Not started in ' + whose + ' story';
-    if (typeof q.mine !== 'number') return 'Different in ' + whose + ' story';
-    return q.theirs > q.mine ? 'Further along than you' : 'Behind you';
+    var diff = n ? 'page.pw.rel_diff_named' : 'page.pw.rel_diff_party';
+    if (!q || typeof q.theirs !== 'number') return pageT(diff, { name: n });
+    if (q.theirs === 0) return pageT(n ? 'page.pw.rel_new_named' : 'page.pw.rel_new_party', { name: n });
+    if (typeof q.mine !== 'number') return pageT(diff, { name: n });
+    return pageT(q.theirs > q.mine ? 'page.pw.rel_ahead' : 'page.pw.rel_behind');
   }
   function pwFrameLine(w){ var t = pwLine(w); return t ? '<div class="pw-line">' + esc(t) + '</div>' : ''; }
   // A row of the frame: the anchor's marker (text, not colour), or "apart" when that member is
   // too far from the anchor to share its story.
   function pwRowTag(r, w, rows, myCell){
     if (!r || !w || !w.inParty || !w.anchorId) return '';
-    if (r.acct === w.anchorId) return ' <span class="pw-anc" title="The party is in this story">&#9670; story</span>';
+    if (r.acct === w.anchorId) return ' <span class="pw-anc" title="' + esc(pageT('page.pw.anc_title')) + '">&#9670; ' + esc(pageT('page.pw.anc')) + '</span>';
     var ac = w.youAnchor === true ? myCell : null;
     if (w.youAnchor !== true) (rows || []).forEach(function(x){ if (x && x.acct === w.anchorId) ac = x.cell; });
     if (!ac || r.cell == null) return '';
-    return pwNear(r.cell, ac) ? '' : ' <span class="pw-apart">apart</span>';
+    return pwNear(r.cell, ac) ? '' : ' <span class="pw-apart">' + esc(pageT('page.pw.apart')) + '</span>';
   }
   /*END PARTYWORLD*/
   var pw = { raw: null, seq: 0, refusedN: 0, hinted: {}, said: '', toastT: 0, hintT: 0, fadeT: 0 };
@@ -7622,7 +7640,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   function pwHint(target, w){
     var h = document.getElementById('omw-pw-hint');
     if (!h) return;
-    h.querySelector('.tx').textContent = target + " isn't here in " + pwWhose(w) + ' story.';
+    h.querySelector('.tx').textContent = pwStoryT(w, 'page.pw.hint_named', 'page.pw.hint_party', { target: target });
     h.classList.add('on');
     clearTimeout(pw.hintT); pw.hintT = setTimeout(function(){ h.classList.remove('on'); }, 12000);
   }
@@ -7665,37 +7683,37 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     var anchor = w.anchorId || ph.anchor, youAnchor = w.anchorName ? w.youAnchor === true : ph.youAnchor === true;
     if (!n || !anchor) return; // a server with no story facts: nothing to explain
     members = Array.isArray(members) ? members : [];
-    var h = el('h3', null, 'Stories'); h.id = 'omw-pw-stories'; h.tabIndex = -1; sec.appendChild(h);
-    sec.appendChild(el('div', 'pw-now', esc(pwLine(w) || (youAnchor ? 'In your story' : 'In ' + n + "'s story"))));
+    var h = el('h3', null, pageT('page.pw.stories')); h.id = 'omw-pw-stories'; h.tabIndex = -1; sec.appendChild(h);
+    sec.appendChild(el('div', 'pw-now', esc(pwLine(w) || (youAnchor ? pageT('page.pw.in_yours') : pageT('page.pw.in_named', { name: n })))));
     var qs = Array.isArray(w.differingQuests) ? w.differingQuests : [];
     var offBy = typeof w.offBy === 'number' ? w.offBy : (typeof ph.offBy === 'number' ? ph.offBy : null);
     if (!youAnchor && qs.length){
       var ul = el('ul', 'pw-qs');
       qs.forEach(function(q){ ul.appendChild(el('li', null, '<span class="qn">' + esc(q.name || q.id) + '</span> &mdash; ' + esc(pwRelation(q, n)))); });
-      if (offBy > qs.length) ul.appendChild(el('li', null, esc('and ' + (offBy - qs.length) + ' more')));
+      if (offBy > qs.length) ul.appendChild(el('li', null, esc(pageT('page.pw.more', { n: offBy - qs.length }))));
       sec.appendChild(ul);
-      sec.appendChild(el('p', 'pw-why', esc('While you are in ' + n + "'s story, people and places are as " + n + ' left them. Steps you still need may be unavailable.')
-        + (party.youLead ? '' : ' ' + esc('To do them, ask the leader to play your story, or leave the party.'))));
+      sec.appendChild(el('p', 'pw-why', esc(pageT('page.pw.why', { name: n }))
+        + (party.youLead ? '' : ' ' + esc(pageT('page.pw.why_ask')))));
     } else if (!youAnchor && offBy === 0){
-      sec.appendChild(el('p', 'pw-why', esc('Your quests are at the same steps as ' + n + "'s.")));
+      sec.appendChild(el('p', 'pw-why', esc(pageT('page.pw.same', { name: n }))));
     }
     var acts = el('div', 'pw-acts');
     if (party.youLead === true){
-      var sure = function(title, who, acct, b){
-        askConfirm(title, esc('Everyone standing with ' + who + ' will see people and places as ' + who + ' left them. Nobody\u2019s own progress changes.'), GLYPH_PARTY, 'Switch')
+      var sure = function(title, body, acct, b){
+        askConfirm(title, esc(body), GLYPH_PARTY, pageT('page.pw.switch'))
           .then(function(ok){ if (ok){ b.disabled = true; cmd('social:PartySync:' + acct); } });
       };
       members.forEach(function(pm){
         if (!pm || pm.acct === party.leader || pm.acct === anchor || !pm.online) return;
-        acts.appendChild(pwBtn('Play in ' + pm.name + "'s story", function(b){ sure('Play in ' + pm.name + "'s story?", pm.name, pm.acct, b); }));
+        acts.appendChild(pwBtn(pageT('page.pw.play_in', { name: pm.name }), function(b){ sure(pageT('page.pw.play_in_q', { name: pm.name }), pageT('page.pw.switch_body', { name: pm.name }), pm.acct, b); }));
       });
-      if (anchor !== party.leader) acts.appendChild(pwBtn('Back to my story', function(b){ sure('Back to your story?', 'you', party.leader, b); }));
+      if (anchor !== party.leader) acts.appendChild(pwBtn(pageT('page.pw.back_mine'), function(b){ sure(pageT('page.pw.back_q'), pageT('page.pw.switch_body_you'), party.leader, b); }));
     } else if (!youAnchor){
-      var lead = members.filter(function(pm){ return pm && pm.acct === party.leader; })[0], ln = lead && lead.name ? lead.name : 'the leader';
-      acts.appendChild(pwBtn('Ask ' + ln + ' to play my story', function(b){
+      var lead = members.filter(function(pm){ return pm && pm.acct === party.leader; })[0], ln = lead && lead.name ? lead.name : '';
+      acts.appendChild(pwBtn(pageT(ln ? 'page.pw.ask_named' : 'page.pw.ask_leader', { name: ln }), function(b){
         b.disabled = true;
-        cmd('chatx:party::Could we play in my story? (Social > Party > Stories)');
-        setStatus('Asked ' + ln + ' in party chat.');
+        cmd('chatx:party::' + pageT('page.pw.ask_chat'));
+        setStatus(pageT(ln ? 'page.pw.asked_named' : 'page.pw.asked_leader', { name: ln }));
       }));
     }
     if (acts.childNodes.length) sec.appendChild(acts);
@@ -7746,12 +7764,12 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     var was = root.classList.contains('on');
     root.classList.toggle('on', !!s);
     root.setAttribute('aria-hidden', s ? 'false' : 'true');
-    if (s && !was){ dnSay('You are down. Wait for someone to revive you, hold G to give up, or press H to call for help.'); }
+    if (s && !was){ dnSay(pageT('page.dn.down_say')); }
     if (!s){ dn.give.at = 0; dn.keyG = dn.btnG = dn.padG = false; dn.gPtr = null; }
     if (s){
-      dnEl('omw-dn-who').textContent = s.held ? (s.held.by + ' is reviving you') : '';
+      dnEl('omw-dn-who').textContent = s.held ? pageT('page.dn.reviving_you', { name: s.held.by }) : '';
       dnEl('omw-dn-hold').style.display = s.held ? '' : 'none';
-      if (s.held) dnSay(s.held.by + ' is reviving you.');
+      if (s.held) dnSay(pageT('page.dn.reviving_you_say', { name: s.held.by }));
     }
     var msg = dn.snap && dn.snap.msg;
     if (msg && msg.seq !== dn.lastMsg){ dn.lastMsg = msg.seq; var w = dnEl('omw-dn-why'); if (w) w.textContent = msg.text; dnSay(msg.text); }
@@ -7761,7 +7779,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   function dnFrame(){
     var now = performance.now(), s = dnSelf(), age = now - dn.seenAt;
     var pr = dnEl('omw-protect'), pms = dn.snap && dn.snap.on ? dnLeft(dn.snap.protectMs, dn.seenAt, now, false) : 0;
-    if (pr){ pr.classList.toggle('on', pms > 0); if (pms > 0) pr.textContent = 'Protected ' + Math.ceil(pms / 1000) + ' s'; }
+    if (pr){ pr.classList.toggle('on', pms > 0); if (pms > 0) pr.textContent = pageT('page.dn.protected', { s: Math.ceil(pms / 1000) }); }
     if (s){
       var left = dnLeft(s.bleedMs, dn.seenAt, now, s.paused), b = dnEl('omw-dn-bleed');
       // The ring's full size is this down's whole bleed (bleedTotalMs); an older server sent
@@ -7772,7 +7790,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       b.querySelector('.fg').style.strokeDashoffset = dnRing(left / total);
       b.querySelector('.num').textContent = Math.ceil(left / 1000);
       b.classList.toggle('paused', !!s.paused);
-      b.setAttribute('aria-label', Math.ceil(left / 1000) + ' seconds until you bleed out' + (s.paused ? ' (paused while you are being revived)' : ''));
+      b.setAttribute('aria-label', pageT(s.paused ? 'page.dn.bleed_aria_paused' : 'page.dn.bleed_aria', { s: Math.ceil(left / 1000) }));
       if (s.held){
         var hc = dnEl('omw-dn-hold'), el = Math.min(s.held.holdMs, (s.held.elapsedMs || 0) + age);
         hc.querySelector('.fg').style.strokeDasharray = DN_CIRC;
@@ -7791,13 +7809,13 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       fill.style.width = (dn.give.at ? Math.min(100, (now - dn.give.at) / DN_GIVEUP_MS * 100) : 0) + '%';
       var hb = dnEl('omw-dn-help'), cd = dnLeft(s.helpReadyMs, dn.seenAt, now, false);
       hb.disabled = cd > 0;
-      hb.querySelector('.lb').innerHTML = cd > 0 ? ('Help again in ' + Math.ceil(cd / 1000) + ' s') : 'Help! <kbd>H</kbd>';
+      hb.querySelector('.lb').innerHTML = cd > 0 ? pageT('page.dn.help_wait', { s: Math.ceil(cd / 1000) }) : pageT('page.dn.help');
     } else { dn.bleedMax = 0; }
     requestAnimationFrame(dnFrame);
   }
   requestAnimationFrame(dnFrame);
-  function dnHelp(){ if (dnSelf()){ cmd('downed:help'); dnSay('You called for help.'); } }
-  function dnGiveUp(){ cmd('downed:giveup'); dnSay('Giving up.'); }
+  function dnHelp(){ if (dnSelf()){ cmd('downed:help'); dnSay(pageT('page.dn.helped')); } }
+  function dnGiveUp(){ cmd('downed:giveup'); dnSay(pageT('page.dn.giving_up')); }
   // A key or button let go: if it was held long enough by the event clock, that is the give-up
   // (the frame loop may not have sampled it for the full time). Fires once, like the loop.
   function dnGiveRelease(){
@@ -7838,9 +7856,9 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // The settings row (called from the Social > Settings tab).
   function dnSettingsRow(sec){
     var row = el('div', 'setrow'), seg = el('div', 'seg');
-    seg.setAttribute('data-t', 'revive-mode'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Revive input');
-    [['hold', 'Hold'], ['toggle', 'Press to start/stop']].forEach(function(o){
-      var b = el('button', 'btn' + (dnReviveMode() === o[0] ? ' on' : ''), o[1]);
+    seg.setAttribute('data-t', 'revive-mode'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', pageT('page.set.revive_aria'));
+    [['hold', 'page.set.revive_hold'], ['toggle', 'page.set.revive_toggle']].forEach(function(o){
+      var b = el('button', 'btn' + (dnReviveMode() === o[0] ? ' on' : ''), pageT(o[1]));
       b.setAttribute('aria-pressed', dnReviveMode() === o[0] ? 'true' : 'false');
       b.onclick = function(){
         dnSetReviveMode(o[0]);
@@ -7848,10 +7866,10 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       };
       seg.appendChild(b);
     });
-    row.appendChild(el('div', 'setlbl', 'Revive'));
+    row.appendChild(el('div', 'setlbl', pageT('page.set.revive')));
     row.appendChild(seg);
     sec.appendChild(row);
-    sec.appendChild(el('div', 'note', 'Reviving a downed player: hold Activate on them, or press it once to start and again to stop.'));
+    sec.appendChild(el('div', 'note', pageT('page.set.revive_note')));
   }
   function dnOthers(){ return dn.snap && dn.snap.on && Array.isArray(dn.snap.others) ? dn.snap.others : []; }
   function dnOther(id){ var o = dnOthers(); for (var i = 0; i < o.length; i++) if (o[i].id === id) return o[i]; return null; }
@@ -7860,7 +7878,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     var o = r && typeof r.playerId === 'number' ? dnOther(r.playerId) : null;
     if (!o) return '';
     var left = dnLeft(o.bleedMs, dn.seenAt, performance.now(), o.paused);
-    return ' <span class="dn">DOWN ' + Math.ceil(left / 1000) + ' s' + (o.held ? ', being revived' : '') + '</span>';
+    return ' <span class="dn">' + esc(pageT(o.held ? 'page.dn.party_tag_held' : 'page.dn.party_tag', { s: Math.ceil(left / 1000) })) + '</span>';
   }
   function dnPartySig(){ return dnOthers().map(function(o){ return o.id + ':' + Math.ceil(dnLeft(o.bleedMs, dn.seenAt, performance.now(), o.paused) / 1000) + (o.held ? 'h' : '') + ((o.helpAgoMs || 1e9) < 6000 ? 'p' : ''); }).join(','); }
   function dnIsDown(r){ return !!(r && typeof r.playerId === 'number' && dnOther(r.playerId)); }
@@ -7892,11 +7910,11 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
         ring.style.display = '';
         ring.querySelector('.fg').style.strokeDasharray = DN_CIRC;
         ring.querySelector('.fg').style.strokeDashoffset = dnRing(el2 / rv.holdMs);
-        t = 'Reviving ' + esc(rv.name) + (dn.snap.mode === 'toggle' ? ' - press <kbd>Activate</kbd> to stop' : '');
+        t = pageT(dn.snap.mode === 'toggle' ? 'page.rv.holding_toggle' : 'page.rv.holding', { name: esc(rv.name) });
       } else {
         ring.style.display = 'none';
-        if (rv) t = 'Reviving ' + esc(rv.name) + '\u2026';
-        else if (pr && !dnSelf()) t = (dn.snap.mode === 'toggle' ? 'Press' : 'Hold') + ' <kbd>Activate</kbd> to revive ' + esc(pr.name) + '<span class="tap"> (or ' + (dn.snap.mode === 'toggle' ? 'tap' : 'hold') + ' here)</span>';
+        if (rv) t = pageT('page.rv.starting', { name: esc(rv.name) });
+        else if (pr && !dnSelf()) t = pageT(dn.snap.mode === 'toggle' ? 'page.rv.prompt_press' : 'page.rv.prompt_hold', { name: esc(pr.name) });
       }
       if (txt.innerHTML !== t){ txt.innerHTML = t; if (t) dnSay(txt.textContent); }
       dnRvButton(rv, pr && !dnSelf() ? pr : null);
@@ -7915,8 +7933,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   /*RVBTN*/
   // What the button is called (its accessible name; the visible text says the same plus the key).
   function dnRvLabel(rv, pr, mode, pressed){
-    if (rv) return 'Reviving ' + rv.name + (mode === 'toggle' ? '. Press to stop.' : (pressed ? '. Release to stop.' : '.'));
-    if (pr) return (mode === 'toggle' ? 'Press' : 'Hold') + ' to revive ' + pr.name;
+    if (rv) return pageT(mode === 'toggle' ? 'page.rv.label_toggle' : (pressed ? 'page.rv.label_pressed' : 'page.rv.label'), { name: rv.name });
+    if (pr) return pageT(mode === 'toggle' ? 'page.rv.label_press' : 'page.rv.label_hold', { name: pr.name });
     return '';
   }
   // The press/release state machine. send(cmd) is the page->Lua bridge.
@@ -8143,18 +8161,18 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   })();
   // The settings row (Social > Settings).
   function tcSettingsRow(sec){
-    var row = el('div', 'setrow'), b = el('button', 'btn', tcOn() ? 'Turn off' : 'Turn on');
+    var row = el('div', 'setrow'), b = el('button', 'btn', pageT(tcOn() ? 'page.set.touch_off' : 'page.set.touch_on'));
     b.setAttribute('data-t', 'touch-toggle');
     b.setAttribute('aria-pressed', tcOn() ? 'true' : 'false');
     b.onclick = function(){
       tcSetStored(tcOn() ? 'off' : 'on');
-      b.textContent = tcOn() ? 'Turn off' : 'Turn on';
+      b.textContent = pageT(tcOn() ? 'page.set.touch_off' : 'page.set.touch_on');
       b.setAttribute('aria-pressed', tcOn() ? 'true' : 'false');
     };
-    row.appendChild(el('div', 'setlbl', 'Touch controls'));
+    row.appendChild(el('div', 'setlbl', pageT('page.set.touch')));
     row.appendChild(b);
     sec.appendChild(row);
-    sec.appendChild(el('div', 'note', 'On-screen stick and buttons for a phone or tablet. Use and Menu press your Activate and Escape keys, so keep those bound to Space and Escape.'));
+    sec.appendChild(el('div', 'note', pageT('page.set.touch_note')));
   }
   // ==== OT3-296 TOUCH JS: END ====
   // ---- poll the engine mirror: open signals, chat feed updates, live re-render ----
@@ -8263,16 +8281,16 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       // party-finder nudge used to open the Social panel, which pushes the Interface mode: the
       // mouse and movement were taken mid-fight, and a dialogue/barter underneath lost its NPC
       // lock. Now each is a toast (omwPrompt): Y accepts a trade, N dismisses, O opens Social.
-      if (pfs && pfs.nudge && pfs.seq > seenFinderSeq){ seenFinderSeq = pfs.seq; sTab = 'friends'; omwPromptShow({ kind: 'info', text: 'Looking for a party? Press O to open Social.' }); }
+      if (pfs && pfs.nudge && pfs.seq > seenFinderSeq){ seenFinderSeq = pfs.seq; sTab = 'friends'; omwPromptShow({ kind: 'info', text: pageT('page.prompt.finder') }); }
       var pfw = pj(m.partyFollow);
-      if (pfw && pfw.seq > seenFollowSeq){ seenFollowSeq = pfw.seq; sTab = 'friends'; omwPromptShow({ kind: 'info', text: 'A party member asks you to follow. Press O to answer.' }); }
+      if (pfw && pfw.seq > seenFollowSeq){ seenFollowSeq = pfw.seq; sTab = 'friends'; omwPromptShow({ kind: 'info', text: pageT('page.prompt.follow') }); }
       // OT3-177: a trade ask is a toast; the trade OPENING (you accepted) brings the card up.
       var tro = pj(m.trade);
       // OT3-952: the trade's end closes the panel the trade opened (omwTradeCardStep).
       if (tro && tro.seq > seenTradeSeq){ seenTradeSeq = tro.seq;
         var tstep = omwTradeCardStep(tro, socialOpen, tradeOpenedSocial); tradeOpenedSocial = tstep.byTrade;
         if (tstep.act === 'prompt') omwPromptShow({ kind: 'trade', from: String(tro.from || ''), seq: tro.seq,
-          text: String(tro.from || 'Someone') + ' wants to trade. Y: accept · N: decline' });
+          text: pageT('page.prompt.trade', { name: String(tro.from || pageT('page.prompt.someone')) }) });
         else if (tstep.act === 'open'){ sTab = 'friends'; openSocial(); }
         else if (tstep.act === 'close') closeSocial(); }
     }

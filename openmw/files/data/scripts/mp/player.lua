@@ -196,6 +196,7 @@ do
         now = function() return core.getRealTime() end,
         cellKey = function() return cellKey() end,
         pose = pose,
+        text = function(code, args) return l10n.text(code, args) end, -- OT3-944: the frame's words
         -- hudPartyDrawn / hudCompassDrawn / hudReviveDrawn: the texts the engine HUD draws, on
         -- change only (s873 reads them; '[]' = hidden).
         render = function(lay) local e = engine(); if e then e.render(lay) end; mp.set('hudPartyDrawn', json.encode(partyui.texts(lay.prims))) end,

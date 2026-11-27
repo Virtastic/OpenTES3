@@ -37,7 +37,7 @@ test('the same offer: ids without case, order and zero rows ignored; any count o
 });
 
 test('Lock offer sends the typed offer first when it differs from the one on the table, then locks', opts, () => {
-  const at = html.indexOf("var lk = el('button','btn pri','Lock offer');");
+  const at = html.indexOf("var lk = el('button','btn pri',pageT('page.trade.lock'));");
   assert.ok(at > 0);
   const onclick = html.slice(at, html.indexOf("cmd('social:TradeConfirm:'); };", at) + 40);
   const offer = onclick.indexOf("if (!omwTradeSame(typed, lst(tr.mine))) cmd('social:TradeOffer:'+JSON.stringify(typed));");

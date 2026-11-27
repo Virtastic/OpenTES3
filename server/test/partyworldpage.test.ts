@@ -6,6 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { STRINGS, format } from '../src/l10n';
 
 const indexUrl = new URL('../../play/index.html', import.meta.url);
 const opts = existsSync(indexUrl) ? {} : { skip: 'play/ is not part of the server image' };
@@ -32,7 +33,9 @@ function helpers(): PW {
   assert.ok(m, 'helper block present');
   const pj = (s: string) => { try { return JSON.parse(s); } catch { return null; } };
   const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  return new Function('pj', 'esc', `${m[1]}; return { pwLine, pwToastText, pwRelation, pwNear, pwRowTag, pwFrameLine };`)(pj, esc) as PW;
+  // OT3-944: the words are page.* codes; the page's translator, English here, renders them.
+  const pageT = (c: string, a?: Record<string, string>) => format(STRINGS.en[c] ?? c, a);
+  return new Function('pj', 'esc', 'pageT', `${m[1]}; return { pwLine, pwToastText, pwRelation, pwNear, pwRowTag, pwFrameLine };`)(pj, esc, pageT) as PW;
 }
 
 test('party world: one markup, CSS and JS block; toasts and the frame line are announced politely', opts, () => {
@@ -40,7 +43,7 @@ test('party world: one markup, CSS and JS block; toasts and the frame line are a
   assert.match(mk, /id="omw-pw-toast" role="status" aria-live="polite"/);
   assert.match(mk, /id="omw-pw-live" role="status" aria-live="polite"/);
   assert.match(mk, /id="omw-pw-hint" role="status" aria-live="polite"/);
-  assert.match(mk, /<button type="button" id="omw-pw-why">/, 'the hint opens Stories with a real button');
+  assert.match(mk, /<button type="button" id="omw-pw-why"[ >]/, 'the hint opens Stories with a real button');
   assert.match(mk, /id="omw-pw-fade" aria-hidden="true"/);
   for (const m of block('JS').matchAll(/getElementById\('([\w-]+)'\)/g)) {
     if (m[1] === 'omw-pw-stories') continue; // built by pwStoriesSection
@@ -70,12 +73,12 @@ test('party world JS: one bridge value, toast on a new seq, leader-only switch, 
   const lead = sec.indexOf("if (party.youLead === true){"), other = sec.indexOf('} else if (!youAnchor){', lead);
   assert.ok(lead > 0 && other > lead);
   const leaderPart = sec.slice(lead, other), memberPart = sec.slice(other);
-  assert.match(leaderPart, /'Play in ' \+ pm\.name \+ "'s story"/);
-  assert.match(leaderPart, /'Back to my story'/);
+  assert.match(leaderPart, /pwBtn\(pageT\('page\.pw\.play_in', \{ name: pm\.name \}\)/);
+  assert.match(leaderPart, /pwBtn\(pageT\('page\.pw\.back_mine'\)/);
   assert.match(leaderPart, /cmd\('social:PartySync:' \+ acct\)/);
   assert.match(leaderPart, /askConfirm\(/, 'the switch is confirmed first');
   assert.doesNotMatch(memberPart, /PartySync/, 'non-leaders never get the switch');
-  assert.match(memberPart, /'Ask ' \+ ln \+ ' to play my story'/);
+  assert.match(memberPart, /pwBtn\(pageT\(ln \? 'page\.pw\.ask_named' : 'page\.pw\.ask_leader', \{ name: ln \}\)/);
   assert.match(memberPart, /cmd\('chatx:party::/, 'the ask is a party-chat line, no new server message');
   assert.match(sec, /if \(!n \|\| !anchor\) return;/, 'no story facts from the server: no section');
   // hooks outside the block, one call each

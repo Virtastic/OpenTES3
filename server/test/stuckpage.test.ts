@@ -28,7 +28,9 @@ test('sendChat sends the command and never the literal line; Settings has the sa
   assert.ok(at > 0, 'the line is taken');
   assert.ok(at < body.indexOf("cmd('chatx:"), 'before anything is sent to chat');
   const s = html.indexOf("} else if (sTab === 'settings'){");
-  const settings = html.slice(s, html.indexOf("sec.appendChild(el('h3',null,'Privacy'));", s));
+  const e = html.indexOf("sec.appendChild(el('h3',null,pageT('page.set.privacy')));", s);
+  assert.ok(e > s, 'the Settings tab reaches its Privacy heading');
+  const settings = html.slice(s, e);
   assert.match(settings, /stBtn\.setAttribute\('data-t','stuck'\);/);
   assert.match(settings, /stBtn\.onclick = function\(\)\{ cmd\('stuck'\);/);
   assert.match(html, /\/stuck if trapped/, 'the chat hint names it');

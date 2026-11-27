@@ -482,7 +482,12 @@ still carries the English sentence, so a client that knows no codes shows what i
   be passed where a code is due; `test/l10n-lint.test.ts` fails on a hand-built chat or event
   body with a literal sentence, and the Lua runner on a client notice that is a literal.
   `operatorLine(text)` is the one uncoded server line: an operator's own words.
-- **Not coded yet:** the session tier's (JSON) failure details and character/profile results,
+  The page's multiplayer overlays (Social and its trade card, the server prompts, the downed
+  panel and revive prompt, whose story the party is in, the confirmations) and the engine party
+  frame (`scripts/mp/partyui.lua`, `cl.hud.party.*` through an injected translator) render
+  codes too (OT3-944); `test/l10n-overlay.test.ts` fails on a bare English literal there.
+- **Not coded yet:** the rest of the page outside those overlays (the feature tour, the handle
+  prompt, chat's chrome, loading screens), the session tier's (JSON) failure details and character/profile results,
   admin command replies (staff-facing), the dashboard.
 
 ## Event-tier messages (M0)

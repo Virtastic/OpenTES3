@@ -8449,6 +8449,46 @@ do
   check('switched off: hidden, no more work', hides == 2 and ui.update(5) == nil and renders == 4)
   ui.setEnabled(false)
   check('switching off twice hides once', hides == 2)
+  -- OT3-944: the frame's words are cl.hud.party.* codes through a translator (env.text, as reviveui
+  -- takes one); without one, the string table renders them (English unless the page chose another).
+  local codeT = function(c, a)
+    return c .. ((a and a.s) and (':' .. a.s) or '') .. ((a and a.name) and (':' .. a.name) or '')
+  end
+  local crows = pu.rows(members, { [7] = { bleedMs = 20000, paused = false, held = true, at = 100 } }, w, '3,4', 103, codeT)
+  check('OT3-944: rows take a translator: every frame word is a code',
+    table.concat(crows[1].tags, ' ') == 'cl.hud.party.busy cl.hud.party.down_held:17 cl.hud.party.story'
+      and crows[2].tags[1] == 'cl.hud.party.apart' and crows[3].cell == 'cl.hud.party.offline', table.concat(crows[1].tags, ' '))
+  check('OT3-944: the headline too',
+    pu.headline({ inParty = true, youAnchor = true }, codeT) == 'cl.hud.party.in_yours'
+      and pu.headline({ inParty = true, viewing = 'party', anchorName = 'Bob' }, codeT) == 'cl.hud.party.in_named:Bob'
+      and pu.headline({ inParty = true, viewing = 'party' }, codeT) == 'cl.hud.party.in_party'
+      and pu.headline({ inParty = true, viewing = 'own', anchorName = 'Bob' }, codeT) == 'cl.hud.party.in_own')
+  do
+    local l10n = require('scripts.mp.l10n')
+    l10n.strings.fr['cl.hud.party.apart'] = 'à part'
+    l10n.strings.fr['cl.hud.party.in_named'] = "Dans l'histoire de {name}"
+    l10n.setLang('fr')
+    local fr = pu.rows(members, {}, w, '3,4', 0)
+    local head = pu.headline({ inParty = true, viewing = 'party', anchorName = 'Bob' })
+    local busy = fr[1].tags[1]
+    l10n.strings.fr['cl.hud.party.apart'] = nil
+    l10n.strings.fr['cl.hud.party.in_named'] = nil
+    l10n.setLang('en')
+    check('OT3-944: the default translator is the string table in the chosen language, English where it has no word',
+      fr[2].tags[1] == 'à part' and head == "Dans l'histoire de Bob" and busy == '(busy)', tostring(fr[2].tags[1]) .. ' / ' .. tostring(head))
+  end
+  local tdrawn = nil
+  local tui = pu.new({ now = function() return 0 end, cellKey = function() return '3,4' end, text = codeT,
+    render = function(lay) tdrawn = lay end, hide = function() end })
+  tui.setMembers(members)
+  tui.setWorld(w)
+  tui.setEnabled(true)
+  tui.update(0)
+  check('OT3-944: the controller draws with env.text', tdrawn ~= nil and tdrawn.prims[1].text == 'cl.hud.party.in_named:Bob'
+    and tdrawn.prims[2].text:find('cl.hud.party.busy', 1, true) ~= nil,
+    tdrawn and tdrawn.prims[1].text or 'nothing drawn')
+  local pls944 = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  check('OT3-944: player.lua hands the party frame l10n.text', pls944:find("pose = pose,\n        text = function(code, args) return l10n.text(code, args) end", 1, true) ~= nil)
   -- Wiring: the same state the page reads feeds it; a page command switches it; CMake ships it.
   local pls = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
   local cm = io.open('./openmw/files/data/CMakeLists.txt'):read('*a')

@@ -55,13 +55,23 @@ function M.near(a, b)
     return math.abs(tonumber(ax) - tonumber(bx)) <= 1 and math.abs(tonumber(ay) - tonumber(by)) <= 1
 end
 
+-- OT3-944: the frame's words are message codes (cl.hud.party.*). T(code, args) renders one in the
+-- player's language: player.lua passes l10n.text (env.text), as it does to reviveui. Without one
+-- (a test, an older caller) the string table's own lookup does it, which is English by default.
+local function defaultT(code, args) return require('scripts.mp.l10n').text(code, args) end
+M.defaultT = defaultT
+
 -- The frame's first line (the page's pwLine): whose story the party is in.
-function M.headline(w)
+function M.headline(w, T)
+    T = T or defaultT
     if type(w) ~= 'table' or not w.inParty then return nil end
-    if w.youAnchor == true then return 'In your story' end
+    if w.youAnchor == true then return T('cl.hud.party.in_yours') end
     local n = type(w.anchorName) == 'string' and w.anchorName ~= '' and w.anchorName or nil
-    if w.viewing == 'party' then return 'In ' .. (n and (n .. "'s") or "the party's") .. ' story' end
-    return n and 'In your own story' or nil
+    if w.viewing == 'party' then
+        if n then return T('cl.hud.party.in_named', { name = n }) end
+        return T('cl.hud.party.in_party')
+    end
+    return n and T('cl.hud.party.in_own') or nil
 end
 
 -- Seconds left on a downed member's bleed-out, from the snapshot entry and when we saw it.
@@ -73,8 +83,9 @@ end
 
 -- One view row per member, in the server's order. members: PartyUpdate rows ({acct, name,
 -- playerId?, hp?, mp?, ft?, busy?, cell?}); downed: id -> snapshot entry (+ at); w: partyWorld;
--- myCell: our cell key. -> { {name, tags = {..}, cell, hp, mp, ft (0..1 or nil), down = bool} }
-function M.rows(members, downed, w, myCell, now)
+-- myCell: our cell key; T: the translator (M.headline). -> { {name, tags = {..}, cell, hp, mp, ft (0..1 or nil), down = bool} }
+function M.rows(members, downed, w, myCell, now, T)
+    T = T or defaultT
     local out = {}
     if type(members) ~= 'table' then return out end
     downed = downed or {}
@@ -92,17 +103,18 @@ function M.rows(members, downed, w, myCell, now)
             local name = tostring(r.name or '?')
             if #name > M.NAME_MAX then name = name:sub(1, M.NAME_MAX - 1) .. '.' end
             local tags = {}
-            if r.busy then tags[#tags + 1] = '(busy)' end
+            if r.busy then tags[#tags + 1] = T('cl.hud.party.busy') end
             local o = type(r.playerId) == 'number' and downed[r.playerId] or nil
             if o then
-                tags[#tags + 1] = 'DOWN ' .. math.ceil(M.bleedLeft(o, now) / 1000) .. ' s' .. (o.held and ', being revived' or '')
+                tags[#tags + 1] = T(o.held and 'cl.hud.party.down_held' or 'cl.hud.party.down',
+                    { s = math.ceil(M.bleedLeft(o, now) / 1000) })
             end
             if type(w) == 'table' and w.inParty and w.anchorId then
-                if r.acct == w.anchorId then tags[#tags + 1] = '<> story'
-                elseif anchorCell and r.cell ~= nil and not M.near(r.cell, anchorCell) then tags[#tags + 1] = 'apart' end
+                if r.acct == w.anchorId then tags[#tags + 1] = T('cl.hud.party.story')
+                elseif anchorCell and r.cell ~= nil and not M.near(r.cell, anchorCell) then tags[#tags + 1] = T('cl.hud.party.apart') end
             end
             out[#out + 1] = { name = name, tags = tags, down = o ~= nil,
-                cell = r.cell == nil and 'offline' or tostring(r.cell),
+                cell = r.cell == nil and T('cl.hud.party.offline') or tostring(r.cell),
                 hp = M.fraction(r.hp), mp = M.fraction(r.mp), ft = M.fraction(r.ft) }
         end
     end
@@ -151,7 +163,7 @@ function M.sig(lay)
 end
 
 -- env = { render(layout) (draw or redraw the frame), hide(), destroy(), now() -> seconds,
---         cellKey() -> our cell key }
+--         cellKey() -> our cell key, text(code, args) -> the frame's words (OT3-944; English without) }
 function M.new(env)
     local self = { enabled = false, members = {}, downed = {}, world = nil, acc = M.RATE, drawnSig = nil }
     local function now() return env.now and env.now() or 0 end
@@ -183,7 +195,8 @@ function M.new(env)
         if self.acc < M.RATE then return nil end
         self.acc = 0
         local myCell = env.cellKey and env.cellKey() or nil
-        local lay = M.layout(M.rows(self.members, self.downed, self.world, myCell, now()), M.headline(self.world))
+        local T = env.text or defaultT
+        local lay = M.layout(M.rows(self.members, self.downed, self.world, myCell, now(), T), M.headline(self.world, T))
         local s = M.sig(lay)
         if s == self.drawnSig then return lay end
         if lay then env.render(lay) else env.hide() end

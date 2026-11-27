@@ -7,6 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { STRINGS, format } from '../src/l10n';
 
 const indexUrl = new URL('../../play/index.html', import.meta.url);
 const opts = existsSync(indexUrl) ? {} : { skip: 'play/ is not part of the server image' };
@@ -112,7 +113,10 @@ test('OT3-278 give-up hold: timed by the key/button events, not by how often a f
 
 test('revivers: prompt, centre ring from the server, markers, party frame, compass, settings', opts, () => {
   const js = block('JS');
-  assert.match(js, /'Hold'\) \+ ' <kbd>Activate<\/kbd> to revive ' \+ esc\(pr\.name\)/, 'the prompt names the downed player');
+  assert.match(js, /pageT\(dn\.snap\.mode === 'toggle' \? 'page\.rv\.prompt_press' : 'page\.rv\.prompt_hold', \{ name: esc\(pr\.name\) \}\)/, 'the prompt names the downed player');
+  // OT3-944: the English is the string table's, word for word what the page said before.
+  assert.equal(format(STRINGS.en['page.rv.prompt_hold']!, { name: 'Ann' }), 'Hold <kbd>Activate</kbd> to revive Ann<span class="tap"> (or hold here)</span>');
+  assert.equal(format(STRINGS.en['page.rv.prompt_press']!, { name: 'Ann' }), 'Press <kbd>Activate</kbd> to revive Ann<span class="tap"> (or tap here)</span>');
   assert.match(js, /if \(rv && rv\.state === 'holding'\)\{/, 'the centre ring runs only once the server said the hold started');
   // The body markers moved into the engine UI (nameplates.lua): no HTML marker layer, no bridge value.
   assert.doesNotMatch(html, /omw-dn-marks|downedMarks/, 'no HTML body markers left on the page');
@@ -144,7 +148,8 @@ test('compass: a downed member in another EXTERIOR cell still has a direction', 
 // OT3-294 touch (OT3-296): the revive prompt is a real button driven by pointer events.
 function rvMath() {
   const m = /\/\*RVBTN\*\/([\s\S]*?)\/\*END RVBTN\*\//.exec(html)!;
-  return new Function(`${m[1]}; return { dnRvLabel, dnRvHold };`)() as {
+  const pageT = (c: string, a?: Record<string, string>) => format(STRINGS.en[c] ?? c, a); // OT3-944: the page's translator, English
+  return new Function('pageT', `${m[1]}; return { dnRvLabel, dnRvHold };`)(pageT) as {
     dnRvLabel(rv: { name: string } | null, pr: { name: string } | null, mode: string, pressed: boolean): string;
     dnRvHold(send: (c: string) => void): { ptr: number | null; key: boolean; sent: boolean; press(): boolean; release(cause: string, force?: boolean): boolean };
   };

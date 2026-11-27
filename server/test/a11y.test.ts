@@ -27,7 +27,7 @@ test('chat: the feed is a polite live log, stays readable when idle, inputs are 
   assert.doesNotMatch(html, /#omw-chat \.feed\.idle \.ln\{ opacity:0;/);
   assert.match(html, /id="omw-tx"[^>]*aria-label="Chat message"/);
   assert.match(html, /id="omw-wto"[^>]*aria-label="Whisper to"/);
-  assert.match(html, /ai\.setAttribute\('aria-label','Add a friend by their username'\)/);
+  assert.match(html, /ai\.setAttribute\('aria-label',pageT\('page\.social\.add_ph'\)\)/); // OT3-944: a page.* code
 });
 
 test('tabs are buttons with role=tab in a tablist (chat and social)', opts, () => {
