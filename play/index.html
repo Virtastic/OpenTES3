@@ -6422,29 +6422,16 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   window.__omwPromptAnswer = omwPromptAnswer;
   // The server answers refusals with a CODE. Showing it raw ("Couldn't PartyInvite:
   // party_full.") tells a player nothing about what to do next, and reads like a crash.
-  // THE SAME SENTENCES AS social.lua (SOCIAL_FAIL): the engine toasts one and
-  // this footer showed another for the same refusal (backlog 104). One table, Lua's wording;
-  // the fallback is Lua's too ("op: code").
-  var FAILURE = {
-    no_such_player: 'No player by that name.',
-    blocked: 'You cannot do that with this player.',
-    already_friends: 'You are already friends.',
-    self: 'That is you.',
-    too_many_requests: 'Too many requests pending — try again shortly.',
-    no_request: 'That invitation has expired.',
-    not_online: 'They are offline.',
-    private: 'They are not accepting invitations.',
-    not_friends: 'You are not friends with them.',
-    not_leader: 'Only the party leader can do that.',
-    party_full: 'The party is full (6).',
-    in_party: 'They are already in a party.',
-    not_in_party: 'Not in your party.',
-    in_chargen: 'Finish creating your character first.',
-  };
-  var SUCCESS = { InviteSend: 'Invitation sent.' };
-  function failureText(code, op){
-    return FAILURE[code] || (op + ': ' + (code || '?'));
+  // OT3-927: the sentence is social.lua's (SOCIAL_FAIL / SOCIAL_OK, the string table, in the
+  // player's language), mirrored as socialResult.text. The page kept a second English table
+  // here that missed most codes ("InviteSend: not_friends") and could disagree with the toast.
+  /*SOCIALTEXT*/
+  function omwSocialText(res){
+    if (!res || !res.op) return '';
+    if (typeof res.text === 'string' && res.text !== '') return res.text;
+    return res.ok === true ? '' : String(res.op) + ': ' + String(res.detail || '?');
   }
+  /*END SOCIALTEXT*/
   // ---- OT3-145: dialogs trap Tab, take focus on open and give it back on close ----
   /*A11YDIALOG*/
   var focusBack = null;
@@ -8226,14 +8213,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     if (sr !== seenSocialResult) {
       seenSocialResult = sr;
       var res = pj(sr);
-      if (res && res.op) {
-        if (res.ok === true) {
-          if (res.op === 'PresenceMode') setStatus('Now visible to: ' + res.detail + '.');
-          else if (SUCCESS[res.op]) setStatus(SUCCESS[res.op]);
-        } else {
-          setStatus(failureText(String(res.detail || ''), String(res.op)));
-        }
-      }
+      var said = omwSocialText(res); // OT3-927: social.lua's sentence
+      if (said) setStatus(said);
     }
     // ---- connection state: reconnect must PAUSE the game -------------------------------
     // Moving while disconnected and re-syncing on return is a cheat vector, and a frozen-

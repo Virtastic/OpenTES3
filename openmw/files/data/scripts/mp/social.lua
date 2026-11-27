@@ -116,7 +116,7 @@ for _, code in ipairs({ 'no_such_player', 'blocked', 'already_friends', 'self', 
     'no_request', 'not_online', 'private', 'revoked', 'too_low', 'not_leader',
     'party_full', 'in_party', 'not_in_party', 'cannot_afford', 'disabled', 'not_allowed',
     'layer_full', 'in_fellowship', 'not_in_fellowship', 'fellowship_full', 'bad_name',
-    'name_taken' }) do
+    'name_taken', 'not_friends', 'cooldown', 'in_combat', 'jailed', 'no_teleport' }) do
     SOCIAL_FAIL[code] = 'cl.social.fail.' .. code
 end
 
@@ -152,6 +152,11 @@ local SOCIAL_FAIL_BY_OP = {
         jailed = 'cl.social.fail.SummonRequest.jailed',
         no_teleport = 'cl.social.fail.SummonRequest.no_teleport',
         disabled = 'cl.social.fail.SummonRequest.disabled',
+    },
+    -- OT3-927: ReportPlayer's own refusals (social.ts: the reporter's budget, an empty reason).
+    ReportPlayer = {
+        too_soon = 'cl.social.fail.ReportPlayer.too_soon',
+        no_reason = 'cl.social.fail.ReportPlayer.no_reason',
     },
     InspectPlayer = {
         not_allowed = 'cl.social.fail.InspectPlayer.not_allowed',
@@ -656,7 +661,10 @@ return guard.script({
             -- A declined card goes (the server echoes the inviter's acct as the detail).
             if data.op == 'PartyDecline' and data.ok == true then partyInvites[tostring(data.detail)] = nil end
             if not SOCIAL_SILENT[data.op] then notice(status) end
-            mp.set('socialResult', json.encode({ op = data.op, ok = data.ok, detail = data.detail }))
+            -- OT3-927: the page's status line shows the SAME sentence, rendered here in the
+            -- player's language (its own English table missed most codes and said "Op: code").
+            mp.set('socialResult', json.encode({ op = data.op, ok = data.ok, detail = data.detail,
+                text = (not SOCIAL_SILENT[data.op]) and l10n.render(status) or nil }))
             mirror()
             render()
         end,

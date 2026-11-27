@@ -833,6 +833,13 @@ do
     check('an ordinary friend request says it was sent',
       socialText('FriendRequest', true, 'sent') == 'Friend request sent.',
       socialText('FriendRequest', true, 'sent'))
+    -- OT3-927: the refusals social.ts sends that fell back to "Op: code".
+    for _, c in ipairs({ { 'InviteSend', 'not_friends' }, { 'InviteAccept', 'in_combat' }, { 'InviteAccept', 'jailed' },
+                         { 'InviteAccept', 'no_teleport' }, { 'InviteAccept', 'cooldown' },
+                         { 'ReportPlayer', 'too_soon' }, { 'ReportPlayer', 'no_reason' } }) do
+      local t = socialText(c[1], false, c[2])
+      check('OT3-927: ' .. c[1] .. ' ' .. c[2] .. ' reads as a sentence', not t:find(c[2], 1, true) and not t:find(c[1], 1, true), t)
+    end
     -- An unknown future code must still return text rather than nil-crashing the handler.
     check('an unknown code still returns text', type(socialText('X', false, 'nope')) == 'string')
   end
