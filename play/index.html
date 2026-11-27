@@ -1718,6 +1718,30 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
        + '. If WebGPU fails, the game switches back to WebGL2 by itself.';
    return { show: show, current: cur, options: options, note: note + ' Changing it reloads the game; you come back where you were.' };
  }
+ // OT3-253 (WG11): on a WebGPU boot only the WebGL CONTEXT leaves #canvas. A canvas holds one
+ // context type and WebGPU owns #canvas, so OSG's WebGL2 context must live on a hidden canvas;
+ // but SDL reaches '#canvas' through ONE selector (Emscripten's findEventTarget: the
+ // specialHTMLTargets entry, else document.querySelector) for its context, its mouse/wheel/touch
+ // listeners, pointer lock, the css size it scales mouse coordinates by, and the drawing-buffer
+ // size it sets on every window resize. Pointing that selector at the hidden canvas (the WG4
+ // bring-up) sent all of those there: no mouse input on the visible game, pointer lock on an
+ // invisible element, and resizes that never reached the WebGPU surface. So '#canvas' stays the
+ // visible canvas, and its getContext hands out the hidden canvas's WebGL context instead (any
+ // other type, 'webgpu', is its own). The hidden context's loss is forwarded to #canvas, where
+ // the page and SDL listen for it.
+ function omwRouteGlContext(main, gl){
+   var own = main.getContext;
+   main.getContext = function(type, attrs){
+     if (type === 'webgl2' || type === 'webgl' || type === 'experimental-webgl') return gl.getContext(type, attrs);
+     return own ? own.call(main, type, attrs) : null;
+   };
+   if (gl.addEventListener) ['webglcontextlost', 'webglcontextrestored'].forEach(function(t){
+     gl.addEventListener(t, function(e){
+       if (t === 'webglcontextlost' && e && e.preventDefault) e.preventDefault();
+       try { main.dispatchEvent(new Event(t)); } catch (x) {}
+     });
+   });
+ }
  /*END RENDERER*/
  /*RENDERER_BOOT*/
  (function(){
@@ -1852,12 +1876,11 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
      gl.id = 'canvas-gl-bringup'; gl.width = main.width; gl.height = main.height;
      gl.style.cssText = 'position:fixed;left:-10000px;top:0;width:1px;height:1px;visibility:hidden';
      document.body.appendChild(gl);
-     M.canvas = gl;
-     // Whichever way this Emscripten resolves SDL's '#canvas' (Module.canvas, or the registry
-     // that link-openmw.sh exports for the WebGPU bake), it must land on the GL canvas.
-     try { if (M.specialHTMLTargets) M.specialHTMLTargets['#canvas'] = gl; } catch (e) {}
-     // The engine finds its surface by this attribute, not by '#canvas': Emscripten maps the
-     // literal '#canvas' to Module.canvas, which is now the GL canvas.
+     // OT3-253: only the WebGL context moves (omwRouteGlContext). SDL's '#canvas' (its input,
+     // pointer lock, css size and resizes) stays the visible canvas, which WebGPU presents on.
+     omwRouteGlContext(main, gl);
+     try { if (M.specialHTMLTargets) M.specialHTMLTargets['#canvas'] = main; } catch (e) {}
+     // The engine finds its surface by this attribute (omw_webgpu.cpp kSurfaceSelector).
      main.setAttribute('data-omw-surface', 'webgpu');
      var ok = 0;
      try { ok = M._omw_webgpu_start(); } catch (e) { append('[gpu] start threw: ' + e, 'err'); }

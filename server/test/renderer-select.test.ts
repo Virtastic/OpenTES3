@@ -125,7 +125,16 @@ function boot(search: string, opt: { stored?: string | null; gpu?: unknown; lost
   const ss = new Map<string, string>(opt.lost ? [['opentes3.gpuLost', String(opt.lost)]] : []);
   if (opt.failed) ss.set('opentes3.gpuFallback', opt.failed);
   let gpuAsked = 0, reloaded = 0, synced = 0;
-  const main = { width: 640, height: 360, attrs: {} as Record<string, string>, setAttribute(k: string, v: string) { this.attrs[k] = v; } };
+  // Canvases as far as the bring-up uses them: getContext answers with its own canvas's name,
+  // listeners and dispatched events are recorded.
+  const canvas = (name: string): Any => ({ name, width: 640, height: 360, style: {} as Record<string, string>,
+    attrs: {} as Record<string, string>, listeners: {} as Record<string, ((e: unknown) => void)[]>, dispatched: [] as string[],
+    setAttribute(k: string, v: string) { this.attrs[k] = v; },
+    getContext(type: string) { return { canvas: name, type }; },
+    addEventListener(t: string, f: (e: unknown) => void) { (this.listeners[t] ||= []).push(f); },
+    dispatchEvent(e: { type: string }) { this.dispatched.push(e.type); return true; } });
+  const main = canvas('main');
+  const created: Any[] = [];
   const g: Any = {
     location: { search, reload: () => { reloaded++; } },
     navigator: { userAgent: 'Mozilla/5.0 (X11; Linux x86_64) Chrome/140.0 Safari/537.36',
@@ -133,7 +142,8 @@ function boot(search: string, opt: { stored?: string | null; gpu?: unknown; lost
     localStorage: { getItem: (k: string) => ls.get(k) ?? null, setItem: (k: string, v: string) => ls.set(k, v), removeItem: (k: string) => ls.delete(k) },
     sessionStorage: { getItem: (k: string) => ss.get(k) ?? null, setItem: (k: string, v: string) => ss.set(k, v), removeItem: (k: string) => ss.delete(k) },
     document: { getElementById: (id: string) => (id === 'canvas' ? main : null),
-      createElement: () => ({ style: {} as Record<string, string> }), body: { appendChild: () => {} } },
+      createElement: () => { const c = canvas('hidden'); created.push(c); return c; }, body: { appendChild: () => {} } },
+    Event: class { type: string; constructor(t: string) { this.type = t; } },
     append: (t: string, c?: string) => logs.push([t, c]),
     fatalOverlay: (t: string) => overlays.push(t),
     setTimeout: (f: () => void) => f(),
@@ -145,7 +155,7 @@ function boot(search: string, opt: { stored?: string | null; gpu?: unknown; lost
   }
   g.window = g;
   vm.runInNewContext(`${block('RENDERER')}\n${block('RENDERER_BOOT')}`, g);
-  return { g, logs, overlays, ls, ss, main, fetched, gpuAsked: () => gpuAsked, reloaded: () => reloaded, synced: () => synced };
+  return { g, logs, overlays, ls, ss, main, fetched, created, gpuAsked: () => gpuAsked, reloaded: () => reloaded, synced: () => synced };
 }
 
 test('a default boot: synchronous WebGL2, navigator.gpu never touched, nothing logged', opts, () => {
@@ -158,6 +168,8 @@ test('a default boot: synchronous WebGL2, navigator.gpu never touched, nothing l
   const M: Any = { canvas: 'orig', _omw_webgpu_start: () => 1 };
   b.g.omwRendererEngineReady(M);
   assert.equal(M.canvas, 'orig', 'WebGL2 keeps #canvas'); assert.deepEqual(b.main.attrs, {});
+  assert.equal(b.created.length, 0, 'no hidden canvas');
+  assert.deepEqual(b.main.getContext('webgl2'), { canvas: 'main', type: 'webgl2' }, 'WebGL2 boots draw on #canvas');
 });
 
 test('opt-in boots: fallbacks are logged once as err, a WebGPU engine moves GL off #canvas', opts, async () => {
@@ -181,8 +193,26 @@ test('opt-in boots: fallbacks are logged once as err, a WebGPU engine moves GL o
   let started = 0;
   const M: Any = { canvas: 'orig', specialHTMLTargets: {}, _omw_webgpu_start: () => { started++; return 1; } };
   ok2.g.omwRendererEngineReady(M);
-  assert.equal(started, 1); assert.notEqual(M.canvas, 'orig'); assert.equal(M.specialHTMLTargets['#canvas'], M.canvas);
+  assert.equal(started, 1);
   assert.equal(ok2.main.attrs['data-omw-surface'], 'webgpu');
+  // OT3-253: only the WebGL context moves to the hidden canvas. SDL's '#canvas' (its mouse/wheel/
+  // touch listeners, pointer lock, the css size mouse coordinates scale by, the resizes) stays
+  // the visible canvas WebGPU presents on; the WG4 bring-up pointed it at the hidden one, so the
+  // game got no mouse input and the WebGPU surface never resized.
+  assert.equal(M.canvas, 'orig', 'Module.canvas untouched');
+  assert.equal(M.specialHTMLTargets['#canvas'], ok2.main, "SDL's '#canvas' is the visible canvas");
+  assert.equal(ok2.created.length, 1);
+  const hidden = ok2.created[0];
+  assert.equal(hidden.id, 'canvas-gl-bringup');
+  for (const t of ['webgl2', 'webgl', 'experimental-webgl'])
+    assert.deepEqual(ok2.main.getContext(t, {}), { canvas: 'hidden', type: t }, `${t} comes from the hidden canvas`);
+  assert.deepEqual(ok2.main.getContext('webgpu'), { canvas: 'main', type: 'webgpu' }, 'WebGPU stays on #canvas');
+  // The hidden context's loss reaches #canvas, where the page and SDL listen.
+  let prevented = 0;
+  hidden.listeners.webglcontextlost[0]({ preventDefault: () => { prevented++; } });
+  hidden.listeners.webglcontextrestored[0]({});
+  assert.deepEqual(ok2.main.dispatched, ['webglcontextlost', 'webglcontextrestored']);
+  assert.equal(prevented, 1);
 });
 
 const HW = () => gpu(adapter(['texture-compression-bc']));

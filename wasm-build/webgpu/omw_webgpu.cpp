@@ -17,10 +17,10 @@
 // page's omwWebGpuDeviceLost, uncaptured errors to omwWebGpuError and a failed start to
 // omwWebGpuStartFailed; each can send the tab back to WebGL2 (OT3-255, omwWebGpuFail).
 //
-// What it does NOT do yet: draw the scene. OSG still renders with WebGL2, on a hidden canvas the
-// page swaps in as Module.canvas (a canvas holds only one context type). WG6 replaces the clear
-// with the scene; until then this proves the device, surface, resize, present and device-loss
-// path on real adapters and in the harness (WG14) without touching the GL renderer.
+// The bring-up alone draws no scene: OSG still runs on WebGL2, whose CONTEXT the page takes from a
+// hidden canvas (a canvas holds only one context type; play/index.html omwRouteGlContext, OT3-253),
+// while SDL's '#canvas' (input, pointer lock, resizes) stays this visible canvas. WG6 replaces the
+// clear with the scene; this proves the device, surface, resize, present and device-loss path.
 //
 // Async without ASYNCIFY/JSPI: every callback uses WGPUCallbackMode_AllowSpontaneous, so
 // emdawnwebgpu fires it from the browser event loop; the state machine below only moves forward
@@ -46,8 +46,8 @@
 
 namespace
 {
-    // The page sets this attribute on #canvas. Not '#canvas' itself: Emscripten resolves that
-    // literal to Module.canvas, which the page has pointed at the hidden GL canvas.
+    // The page sets this attribute on #canvas (the visible canvas; only the WebGL context lives on
+    // a hidden one, OT3-253), so the surface does not depend on how '#canvas' is resolved.
     const char* const kSurfaceSelector = "canvas[data-omw-surface=\"webgpu\"]";
 
     enum class State : int

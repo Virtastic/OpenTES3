@@ -34,7 +34,7 @@ The rules this work keeps:
 | OT3-251 | WG9 shadows | **wired on the WG6 path, unbaked** (2026-11-24: cascades as layers of one depth32float 2D array per view, sidecar-driven depth + comparison binding, fake/fallback maps lit; reversed-Z NOT adopted, canvas back to standard Z); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_shadows.{hpp,cpp}`, "shadows" block of `webgpu/wgpu_scene.cpp`, `shadowCompare` in the bridge; host test `webgpu/test/wg_shadows_test.cpp` |
 | OT3-920 | hidden GL goes quiet | **written, unbaked** (2026-11-24: while WebGPU runs, the hidden WebGL2 context shrinks every RTT/texture/renderbuffer to 1x1 and skips uploads, VBO data, draws and clears; section below); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_glquiet.{hpp,cpp}`, two calls in `omw_webgpu.cpp`; tests `webgpu/test/wg_glquiet_test.cpp`, `server/test/webgpu-glquiet.test.ts` |
 | OT3-252 | WG10 post-processing | **wired on the WG6 path, unbaked (2026-11-24)**: the scene renders into the post targets, the omwfx chain records as WebGPU passes with the WG5 modules, copy fallback, MSAA + post, live HUD toggles; normals not available (reason below) | `wasm-build/webgpu/wg_post.{hpp,cpp}`, bridge `recordPostCanvas`/`recordPostPass`/`beginPostScene`, `wgpu_scene.cpp` `beginPostScenePass`/`postTexture`, `wgsl-prep.mjs` clipFlip; host tests `webgpu/test/wg_post_test.cpp`, `server/test/webgpu-wgsl.test.ts` |
-| OT3-253 | WG11 GUI and maps | **wired on the WG6 path, unbaked** (MyGUI batches, in-place fog upload, overlay viewports, `projectionMatrix` remap; global-map cpuCopy readback left for WG12) | `wasm-build/webgpu/wg_gui.{hpp,cpp}`, `openmw/components/myguiplatform/myguiwebgpu.hpp` + the `OMW_WEBGPU` tail of `myguirendermanager.cpp`, bridge `recordGuiBatch`, hand WGSL `webgpu/wgsl/templates/compatibility/gui.*.wgsl`; host tests `webgpu/test/{wg_gui,scene_logic}_test.cpp`, `server/test/webgpu-build.test.ts` |
+| OT3-253 | WG11 GUI and maps | **wired on the WG6 path, unbaked** (MyGUI batches, in-place fog upload, overlay viewports, `projectionMatrix` remap; 2026-11-27: mouse input, pointer lock and resizes on the WebGPU canvas, page `omwRouteGlContext`; global-map cpuCopy readback left for WG12) | `wasm-build/webgpu/wg_gui.{hpp,cpp}`, `play/index.html` `omwRouteGlContext`, `openmw/components/myguiplatform/myguiwebgpu.hpp` + the `OMW_WEBGPU` tail of `myguirendermanager.cpp`, bridge `recordGuiBatch`, hand WGSL `webgpu/wgsl/templates/compatibility/gui.*.wgsl`; host tests `webgpu/test/{wg_gui,scene_logic}_test.cpp`, `server/test/webgpu-build.test.ts` |
 | OT3-254 | WG12 readback | **F12 + thumbnails wired (glReadPixels interposer + warm grabs), unbaked; globalmap cpuCopy waits for WG6/WG11** | `wasm-build/webgpu/wg_readback.{hpp,cpp}`, `wg_readpixels.cpp`, bridge `isReadbackCallback`; host test `webgpu/test/wg_readback_test.cpp` |
 | OT3-255 | WG13 selection/fallback/device loss | **done** (unit-tested; needs a browser run). 2026-11-27: any failure while running (device lost, an error burst, a failed engine start) reloads the tab onto WebGL2 | `play/index.html` `/*RENDERER*/`, `/*RENDERER_BOOT*/`, `omw_webgpu.cpp` page hooks; `server/test/renderer-select.test.ts` |
 | OT3-256 | WG14 harness modes | **flags verified on the Arc (probe); `HARNESS_RENDERER=webgl2\|webgpu\|both`, per-client renderer, what ran reported; no scenario yet** | `wasm-build/gpu-modes.mjs`, mp-harness/smoke, run-harness `HARNESS_RENDERER`, Dockerfile.harness-peer `WEBGPU` |
@@ -58,9 +58,10 @@ and prod images are never baked with the flag, so players pay nothing.
 1. Page decides WebGPU (WG13) and loads the engine as usual.
 2. `onRuntimeInitialized` -> `omwRendererEngineReady(Module)`: engine has no
    `_omw_webgpu_start` -> fall back (reason `engine-without-webgpu`). Otherwise it creates a
-   hidden `#canvas-gl-bringup`, sets `Module.canvas` (and `specialHTMLTargets['#canvas']`, which
-   the WebGPU bake exports) to it, marks `#canvas` with `data-omw-surface="webgpu"` and calls
-   `_omw_webgpu_start()`.
+   hidden `#canvas-gl-bringup` and makes `#canvas`'s `getContext('webgl2'|'webgl')` return that
+   canvas's context (`omwRouteGlContext`, OT3-253), keeps `specialHTMLTargets['#canvas']` (which
+   the WebGPU bake exports) on the visible `#canvas`, marks it `data-omw-surface="webgpu"` and
+   calls `_omw_webgpu_start()`.
 3. The engine requests an adapter (high-performance, compatible with the surface) and a device
    with the required + present optional features, logs `[gpu] adapter: vendor/arch (device;
    description)` and `[gpu] features: have=.. missing=..`, configures the surface (preferred
@@ -70,9 +71,17 @@ and prod images are never baked with the flag, so players pay nothing.
 4. OSG keeps drawing on WebGL2 on the hidden canvas: the game, menus and MP run; the player sees
    the WebGPU clear colour. WG6 replaces the clear with the scene.
 
-Known limits of the bring-up: input that SDL binds to `#canvas` may land on the hidden GL canvas
-(display-only bring-up). The GL work on the hidden canvas (every RTT, texture and draw) is cut by
-OT3-920 below once the device runs; the hidden canvas's own drawing buffer stays.
+Input and resizes (OT3-253, 2026-11-27): SDL reaches `#canvas` through one selector for its WebGL
+context, its mouse/wheel/touch listeners, pointer lock, the css size it scales mouse coordinates
+by and the drawing-buffer size it sets on a resize (Emscripten's `findEventTarget`:
+`specialHTMLTargets`, else `querySelector`). The first bring-up pointed that selector at the
+hidden GL canvas, so on WebGPU the game got no mouse input, pointer lock went to an invisible
+element and a window resize never reached the WebGPU surface. Now only the context moves (the
+`getContext` route above); every other `#canvas` use is the visible canvas, as on WebGL2, and the
+hidden context's `webglcontextlost`/`restored` are forwarded to `#canvas`
+(`server/test/renderer-select.test.ts`). The GL work on the hidden canvas (every RTT, texture and
+draw) is cut by OT3-920 below once the device runs; the hidden canvas's own drawing buffer stays
+at its boot size (it is never shown).
 
 **The opt-in bake, locally** (Jenkins is retired; this is the CLAUDE.md engine command plus one
 build-arg, under the same build lock and memory guard, and tagged apart so it never replaces the
@@ -95,8 +104,9 @@ SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:webgpu PEER_TAG=openmw-mp:tier2 HARN
   `*CallbackInfo` with `AllowSpontaneous`, `wgpuAdapterGetInfo`, `WGPUFeatureName_ClipDistances`,
   `WGPUDeviceLostReason_CallbackCancelled`.
 - The `canvas[data-omw-surface="webgpu"]` selector resolves through `findCanvasEventTarget`.
-- SDL's GL context really lands on the hidden canvas (`[gl] renderer:` logs once, `#canvas` has
-  no WebGL context), and `EM_ASM` passes the device-lost message pointer correctly on wasm64.
+- SDL's GL context really lands on the hidden canvas (`[gl] renderer:` logs once; the WebGL
+  context's `.canvas` is `#canvas-gl-bringup`), the mouse moves the game camera and pointer lock
+  takes `#canvas` (OT3-253), a window resize reconfigures the surface, and `EM_ASM` passes the device-lost message pointer correctly on wasm64.
 - `?renderer=webgpu` in Chrome on a desktop GPU: `[renderer] webgpu`, `[gpu] adapter`,
   `[gpu] first frame presented`, main menu loop running (`window.__fps > 0`).
 - `?renderer=webgpu` on the DEFAULT engine: `[renderer] webgl2 (fallback ...: engine-without-webgpu)`
@@ -1060,7 +1070,9 @@ saved game keeps the overlay from before this session's exploration. It needs WG
 readback plus a `copyResult` that waits for it (WG12 engine call sites). The 1x1 dummy texture of a
 texture-less batch is an image-less GL_RGB texture, which the scene allocates as a zeroed rgba8
 target: it samples (0,0,0,0) where WebGL2's zeroed RGB texture samples (0,0,0,1), so such a batch
-is transparent instead of black; rare ("would be extremely rare", the render manager says). Input on the WebGPU canvas (WG4 limit). Then on the first
+is transparent instead of black; rare ("would be extremely rare", the render manager says): the
+general case (a GL RGB render target always samples alpha 1) is OT3-959. Input on the WebGPU
+canvas: fixed (OT3-253, 2026-11-27, WG4 "Input and resizes"). Then on the first
 `OMW_WEBGPU=1` bake: the five files above compile in the bake (they were only syntax-checked);
 `[gpu] MyGUI batches recorded through the scene` appears; menus, chargen, inventory, dialogue,
 journal, spellmaking and both maps match WebGL2; no `vertex ring grown` and no
