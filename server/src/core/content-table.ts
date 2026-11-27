@@ -295,6 +295,9 @@ export class ContentTable {
   scriptClasses: ScriptClassLists | undefined = undefined;
   /** OT3-681: the scripts attached to an object (script-classes.json attachedTo), lowercased. */
   localScripts: ReadonlySet<string> = new Set();
+  /** OT3-900: local script id -> the record ids it is attached to (script-classes.json attachedTo),
+   *  lowercased: ashvampire -> the seven ash vampires. Empty with no table. */
+  scriptCarriers: ReadonlyMap<string, ReadonlySet<string>> = new Map();
   isLocalScript(id: string): boolean { return this.localScripts.has(id.toLowerCase()); }
   /** OT3-278 (wire F2): scripts whose analysis.refWrites include a teleporting op (PositionCell,
    *  Position, SetPos, SetAtStart, MoveWorld), lowercased; undefined = no table. */
@@ -379,6 +382,7 @@ export class ContentTable {
     const actorGlobals = new Map<string, Set<string>>();
     const scriptGlobals = new Map<string, Set<string>>();
     const local = new Set<string>();
+    const carriers = new Map<string, Set<string>>();
     const storyScripts = new Set<string>();
     const dayCounters = new Set<string>();
     for (const [id, row] of Object.entries(table)) {
@@ -386,7 +390,10 @@ export class ContentTable {
       if (dayCounter) dayCounters.add(id.toLowerCase());
       if (row?.run === 'client' && Array.isArray(row?.why) && row.why.includes('story-global')) storyScripts.add(id.toLowerCase());
       // OT3-681: a LOCAL script (attached to an object): it runs wherever that object's cell is loaded.
-      if (Array.isArray(row?.attachedTo) && row.attachedTo.some((a) => typeof a === 'string')) local.add(id.toLowerCase());
+      if (Array.isArray(row?.attachedTo) && row.attachedTo.some((a) => typeof a === 'string')) {
+        local.add(id.toLowerCase());
+        carriers.set(id.toLowerCase(), new Set(row.attachedTo.filter((a): a is string => typeof a === 'string').map((a) => a.toLowerCase()))); // OT3-900
+      }
       const run = dayCounter && this.personalDayCounters ? 'client' : row?.run;
       // OT3-451 (#13): the census class of a peer run; `why` leads with the classifier's reason.
       const why0 = Array.isArray(row?.why) ? row.why[0] : undefined;
@@ -452,6 +459,7 @@ export class ContentTable {
     this.scriptClasses = out.world.length + out.client.length + out.both.length > 0 ? out : undefined;
     this.moveScripts = this.scriptClasses ? moves : undefined;
     this.localScripts = local;
+    this.scriptCarriers = carriers;
     for (const g of worldWritten) story.delete(g);
     this.storyGlobals = this.scriptClasses ? story : undefined;
     this.actorStoryGlobals = new Map();

@@ -11,6 +11,7 @@ import { serverLine } from './chat';
 import { msg } from '../l10n';
 import { lToJs, lserNodeCount, str, finite, type LTable, type LValue, type JsLike } from '../proto/lser';
 import { parseObjRef, objRefToJs, netRefKey, parseRefKey, contentRefKey, type ObjRef } from '../proto/ref';
+import { WEAKEN_SCRIPT, type Weakening } from './deathweakens';
 import { GOLD_PEAK_MS, INPUT_DRIVING_MS, type Player, type Roster } from './players';
 import { noteUnpaidFee, purseRose, unpaidFee } from './feepair';
 import { cellsVisible, lodStride, parseExterior, MAX_ABS_COORD, type InterestSettings, loadedCells, isChargenCell } from './movement';
@@ -1651,9 +1652,23 @@ export class WorldState {
     },
     talkedToByOther: (p, refKey) => this.talkedToByOther?.(refKey, p.id) === true,
     storyConflict: (p, cellKey, refKey, script) => this.orderStoryConflict?.(p, cellKey, refKey, script),
+    serverComputed: (script) => this.orderServerComputed?.(script) === true, // OT3-900
   });
+  /** OT3-900 (server.ts): a script whose orders on other actors the server computes itself. */
+  orderServerComputed?: (script: string) => boolean;
   /** OT3-902 (server.ts): `p`'s story disagrees with a fighter of the shared actor (scriptorders.ts). */
   orderStoryConflict?: (p: Player, cellKey: string, refKey: string, script: string) => { global: string; fighter: string } | undefined;
+  /** OT3-900: hands the SHARED actor's ash vampire weakening (core/deathweakens.ts) to the cell's
+   *  holder, as a server-made ScriptOrder of kind `weaken` (no `by`: no player issued it), which the
+   *  peer's scriptorders.lua gives to the actor's own script. False = no peer holds the cell. */
+  sendWeaken(cellKey: string, ref: ObjRef, w: Weakening): boolean {
+    const id = this.authority.holderOf(cellKey);
+    const holder = id === undefined ? undefined : this.roster.get(id);
+    if (holder?.system !== true) return false;
+    holder.peer.sendEvent('ScriptOrder', { ...objRefToJs(ref), cellKey, kind: 'weaken', script: WEAKEN_SCRIPT,
+      args: { steps: w.steps, attributes: { ...w.attributes }, dynamic: { ...w.dynamic } } });
+    return true;
+  }
   /** OT3-902: the human the holder last said the actor fights (ActorAI combat); undefined = none. */
   combatTargetOf(refKey: string): number | undefined { return this.combatOf.get(refKey); }
   /** OT3-357: is a player other than `playerId` in conversation with the ref? (quests.ts) */

@@ -13,7 +13,7 @@
 //     their deaths are STORIED. Neither is a story actor (no licence; storyActors does not list
 //     them) and Fight >= 80, so neither forks: they fight in the SHARED world (forkrule.lua).
 //   - Each carries the `ashvampire` script: OnDeath weakens dagoth_ur_1/2 (-5 Str/Wil/Spd, -50
-//     health ...). Whose Dagoth Ur that weakens in this world is not designed yet: OT3-900.
+//     health ...). OT3-900: only the owners of the death (their dead facts) get a weaker Dagoth Ur (s964).
 //
 // THE DESIGNED BEHAVIOUR this asserts (server/src/core/worldstate.ts actorDeath, phase/fork.ts
 // sharedDeath, core/killeffects.ts deathOwners, core/questloot.ts):

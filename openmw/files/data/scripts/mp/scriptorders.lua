@@ -107,6 +107,11 @@ scriptorders.handlers.MP_ScriptOrder = function(data)
         end
     elseif kind == 'aisetting' or kind == 'spell' then
         toSelf(obj, { kind = kind, args = a })
+    elseif kind == 'weaken' then
+        -- OT3-900: the SERVER's order (no `by`): the ash vampires' weakening of the shared Dagoth
+        -- Ur, from his fighters' own kills (server core/deathweakens.ts). Absolute offsets; the
+        -- actor's own script applies the difference (companion.lua applyWeaken).
+        toSelf(obj, { kind = 'weaken', args = a })
     elseif kind == 'stat' then
         -- A harmful stat order on a story actor needs the reporter's licence, as a blow does.
         if (tonumber(a.value) or 0) < 0 and a.stat == 'health' and not combat.storyMayHurt(obj, by) then

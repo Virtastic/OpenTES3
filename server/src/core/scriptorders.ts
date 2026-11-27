@@ -59,6 +59,10 @@
 //     ('story_mismatch'). The same rule as the class table off (quests.ts OT3-670: the peer's copy
 //     of the script runs on the fighter's value). A fighter's own copy is always taken, and with
 //     nobody fighting it, nothing changes.
+//   - OT3-900: an order from a script whose effect on other actors the server computes itself
+//     (ashvampire: each ash vampire a character killed weakens THEIR Dagoth Ur, core/deathweakens.ts)
+//     is dropped ('server_computed'): the weakening comes from the character's facts, not a copy of
+//     the script that any witness of a vampire's death might run.
 
 import { msg } from '../l10n';
 import { serverLine } from './chat';
@@ -116,7 +120,7 @@ export type OrderResult =
   | 'forwarded' | 'peer' | 'unknown' | 'out_of_reach' | 'no_holder' | 'own_holder' | 'absent_in_phase'
   | 'target' | 'bounds' | 'duplicate' | 'idempotent' | 'rate' | 'follower_owned' | 'follower_cap'
   | 'escort_forked' | 'escort_already' | 'escort_capped' | 'escort_refused' | 'escort_ended' | 'fork_refused'
-  | 'relocated' | 'deferred' | 'story_mismatch';
+  | 'relocated' | 'deferred' | 'story_mismatch' | 'server_computed';
 
 /** OT3-902: the order kinds that change the ordered actor's own condition. */
 export const SELF_KINDS = new Set(['stat', 'spell', 'aisetting', 'resurrect']);
@@ -173,6 +177,9 @@ export interface ScriptOrderDeps {
   /** OT3-902: does `p`'s story disagree with a fighter of the shared actor on a story global that
    *  `script` reads (storyConflictOf)? Unset / undefined = no conflict. */
   storyConflict?(p: Player, cellKey: string, refKey: string, script: string): { global: string; fighter: string } | undefined;
+  /** OT3-900: is what this script does to other actors the server's to compute (ashvampire's
+   *  weakening of Dagoth Ur: core/deathweakens.ts)? Its orders are then dropped ('server_computed'). */
+  serverComputed?(script: string): boolean;
 }
 
 /** The exterior cell a world position falls in. */
@@ -239,6 +246,8 @@ export class ScriptOrders {
         { from: player.name, kind, cellKey, key: ref.key, why: result, script: o.script ?? null, ...extra });
       return this.count(kind, result);
     };
+    // OT3-900: ashvampire's ModHealth on Dagoth Ur is the server's, from the character's facts.
+    if (o.script !== undefined && this.deps.serverComputed?.(o.script) === true) return drop('server_computed');
     if (!cellsVisible(player.cellKey, cellKey)) return drop('out_of_reach');
     const holderId = this.deps.holderOf(cellKey);
     const holder = holderId === undefined ? undefined : this.deps.player(holderId);

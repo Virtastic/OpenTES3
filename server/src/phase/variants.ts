@@ -93,6 +93,8 @@ export interface Variant {
    *  sends that (worldstate.ts calmVariantFight). */
   fighting?: boolean;
   fightSeenBy?: number[];
+  /** OT3-900: the ash vampire weakening the copy is stood up with (its row's `weaken`). */
+  weaken?: VariantWeaken;
 }
 
 export type VariantRefusal = 'not_content_ref' | 'bad_phase' | 'cell_full' | 'full';
@@ -137,7 +139,8 @@ export class VariantRegistry {
     const v: Variant = { cellKey, refKey, phase, state: 'live', since: opts.now ?? Date.now(),
       ...(opts.combat !== undefined ? { combat: opts.combat } : {}),
       // OT3-540/547: only a NEW variant replays a blow; a repeat request is the same fight.
-      ...(opts.struck !== undefined ? { struck: opts.struck, blow: true, ...(opts.crime === true ? { crime: true } : {}) } : {}) };
+      ...(opts.struck !== undefined ? { struck: opts.struck, blow: true, ...(opts.crime === true ? { crime: true } : {}) } : {}),
+      ...(opts.weaken ? { weaken: { steps: opts.weaken.steps, attributes: { ...opts.weaken.attributes } } } : {}) };
     applyForeign(v, opts);
     cell.set(slot(refKey, phase), v);
     this.total++;
@@ -242,7 +245,12 @@ export interface BlowOpts {
   struck?: number;
   /** The replay commits the assault crime ([phases] forkAssaultCrime). */
   crime?: boolean;
+  /** OT3-900: the copy is stood up weakened by its fork's ash vampire kills (core/deathweakens.ts). */
+  weaken?: VariantWeaken;
 }
+
+/** OT3-900: attribute offsets from the record (strength -35 ...) the copy's own script applies. */
+export interface VariantWeaken { steps: number; attributes: Record<string, number> }
 
 /** OT3-271: where and how a variant that does not stand in its original's cell is stood up. */
 export interface ForeignOpts {
@@ -265,6 +273,8 @@ function applyForeign(v: Variant, o: ForeignOpts): void {
 export interface PeerVariantRow { ref: string; phase: string; combat?: number; seed?: VariantStats;
   /** OT3-547: the player whose blow forked it; OT3-540: replay that blow now (one-shot), with the crime. */
   struck?: number; blow?: boolean; crime?: boolean;
+  /** OT3-900: attribute offsets the copy's own script applies once it stands (companion.lua). */
+  weaken?: VariantWeaken;
   /** OT3-272: recordId -> count the copy carries beyond (+) / short of (-) the original's
    *  inventory: what its phase's quests gave to / took from the NPC (inventory.ts). */
   inv?: Record<string, number>;
@@ -321,7 +331,7 @@ export function withPeerVariants(body: Record<string, unknown>, variants: readon
       const inv = invOf?.(v.refKey, v.phase);
       rows.push({ ref: v.refKey, phase: v.phase, ...(v.combat !== undefined ? { combat: v.combat } : {}),
         ...(v.struck !== undefined ? { struck: v.struck } : {}), ...(v.blow ? { blow: true } : {}), ...(v.blow && v.crime ? { crime: true } : {}),
-        ...(v.stats ? { seed: v.stats } : {}), ...(inv ? { inv } : {}),
+        ...(v.stats ? { seed: v.stats } : {}), ...(inv ? { inv } : {}), ...(v.weaken ? { weaken: v.weaken } : {}),
         ...(v.follow !== undefined ? { follow: v.follow } : {}), ...(v.escortTo ? { escort: v.escortTo } : {}) });
     }
   }

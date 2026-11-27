@@ -10862,7 +10862,8 @@ do
     return true
   end
   -- struck = 5 without `blow`: a fork by A's blow, stood up again (a restarted peer): no replay.
-  variants.applyCellState('3,4', { { ref = 'c:42:1', phase = 'K', combat = 5, struck = 5, seed = { hp = { c = 40, b = 60 } } } })
+  variants.applyCellState('3,4', { { ref = 'c:42:1', phase = 'K', combat = 5, struck = 5, seed = { hp = { c = 40, b = 60 } },
+    weaken = { steps = 7, attributes = { strength = -35, willpower = -35, speed = -35 } } } })
   check('a row starts pending', variants.dump('3,4') == '3,4: c:42:1|K=pending', variants.dump('3,4'))
   variants.tick(1)
   local v = nil
@@ -10895,6 +10896,9 @@ do
   local got = {}
   for _, e in ipairs(sentTo) do if e.id == vobj.id then got[e.name] = e.data end end
   check('equipment copied via companion.lua', got.mpSetEquipment and got.mpSetEquipment[16] == 'iron_dagger')
+  check('OT3-900: the row\'s ash vampire weakening goes to the copy\'s own script (companion.lua applyWeaken)',
+    got.MP_ScriptOrderSelf and got.MP_ScriptOrderSelf.kind == 'weaken' and got.MP_ScriptOrderSelf.args.steps == 7
+    and got.MP_ScriptOrderSelf.args.attributes.strength == -35)
   check('bars seeded from the server (a restarted peer) over the original\'s, AI settings too',
     got.mpSetStats and got.mpSetStats.hp.c == 40 and got.mpSetStats.mp ~= nil and got.mpSetStats.ai.fight == 90)
   check('starts the fight it was forked for', got.StartAIPackage and got.StartAIPackage.type == 'Combat'
@@ -20105,6 +20109,68 @@ do
   check('the probe row of a puppet carries its holder\'s z (hz)',
     aSrc:find('puppetActors[key].hz = e.z', 1, true) ~= nil
     and aSrc:find('if puppeted then row.hz = (puppetActors[refKeyOf(obj)] or {}).hz end', 1, true) ~= nil)
+end
+
+print('OT3-900: the ash vampires weaken Dagoth Ur by the server\'s count, applied once by his own script')
+do
+  local mp = './openmw/files/data/scripts/mp/'
+  local names = { 'openmw.self', 'openmw.core', 'openmw.types', 'openmw.interfaces' }
+  local saved = {}
+  for _, m in ipairs(names) do saved[m] = package.loaded[m] end
+  local me = { object = {} }
+  local attrs = { strength = { base = 100 }, willpower = { base = 100 }, speed = { base = 3 } }
+  local dyn = { health = { base = 1000, current = 1000 }, fatigue = { base = 1000, current = 900 }, magicka = { base = 5000, current = 5000 } }
+  local function acc(t) local f = {}; for k, st in pairs(t) do f[k] = function(o) return o == me and st or nil end end; return f end
+  package.loaded['openmw.self'] = me
+  package.loaded['openmw.core'] = { getRealTime = function() return 0 end }
+  package.loaded['openmw.types'] = { Actor = { stats = { dynamic = acc(dyn), attributes = acc(attrs), ai = {} } } }
+  package.loaded['openmw.interfaces'] = {}
+  local comp = dofile(mp .. 'companion.lua')
+  local H = comp.eventHandlers.MP_ScriptOrderSelf
+  local seven = { steps = 7, attributes = { strength = -35, willpower = -35, speed = -35 },
+    dynamic = { health = -350, fatigue = -350, magicka = -1750 } }
+  H({ kind = 'weaken', args = seven })
+  check('seven kills: -35 Strength/Willpower, Speed stops at 0, health/fatigue/magicka base and current move together',
+    attrs.strength.base == 65 and attrs.willpower.base == 65 and attrs.speed.base == 0
+    and dyn.health.base == 650 and dyn.health.current == 650 and dyn.fatigue.base == 650 and dyn.fatigue.current == 550
+    and dyn.magicka.base == 3250, string.format('%s %s %s %s', attrs.strength.base, attrs.speed.base, dyn.health.base, dyn.fatigue.current))
+  H({ kind = 'weaken', args = seven })
+  check('the same count again changes nothing (absolute offsets, not a second ModStrength)',
+    attrs.strength.base == 65 and attrs.speed.base == 0 and dyn.health.base == 650, tostring(attrs.strength.base))
+  local state = comp.engineHandlers.onSave()
+  check('what he took is saved with him', type(state) == 'table' and state.weakened.attributes.strength == -35
+    and state.weakened.attributes.speed == -3 and state.weakened.dynamic.health == -350 and state.held == nil)
+  -- A reloaded script that forgot it would take the points twice: onLoad brings it back.
+  comp = dofile(mp .. 'companion.lua')
+  comp.engineHandlers.onLoad(state)
+  comp.eventHandlers.MP_ScriptOrderSelf({ kind = 'weaken', args = seven })
+  check('after a reload the same count still changes nothing', attrs.strength.base == 65 and dyn.health.base == 650, tostring(attrs.strength.base))
+  comp.eventHandlers.MP_ScriptOrderSelf({ kind = 'weaken', args = { steps = 2, attributes = { strength = -10, willpower = -10, speed = -10 },
+    dynamic = { health = -100, fatigue = -100, magicka = -500 } } })
+  check('a smaller count (a fighter with fewer kills) gives points back; Speed gets back only what it lost',
+    attrs.strength.base == 90 and attrs.speed.base == 0 and dyn.health.base == 900 and dyn.health.current == 900, tostring(attrs.strength.base))
+  comp.eventHandlers.MP_ScriptOrderSelf({ kind = 'weaken', args = { steps = 0, attributes = {}, dynamic = {} } })
+  check('nobody fighting: the record\'s own stats again', attrs.strength.base == 100 and attrs.willpower.base == 100
+    and attrs.speed.base == 3 and dyn.health.base == 1000 and dyn.magicka.base == 5000 and dyn.fatigue.current == 900,
+    string.format('%s %s %s', attrs.strength.base, attrs.speed.base, dyn.health.base))
+  check('unweakened: nothing saved', comp.engineHandlers.onSave() == nil)
+  for _, m in ipairs(names) do package.loaded[m] = saved[m] end
+
+  -- The holder hands the server's order (no `by`: no player issued it) to the actor's own script.
+  local env = stubs.install({ system = true })
+  local selfEv = {}
+  local ur = { id = 'ur2', recordId = 'dagoth_ur_2', sendEvent = function(_, name, data) selfEv[#selfEv + 1] = { name = name, data = data } end }
+  package.loaded['scripts.mp.actors'] = { actorOf = function(d) return d.ref == 'UR' and ur or nil end, playerObjOf = function() return nil end, handlers = {} }
+  package.loaded['scripts.mp.combat'] = { storyMayHurt = function() return false end }
+  package.loaded['scripts.mp.scriptorders'] = nil
+  local so = require('scripts.mp.scriptorders')
+  so.handlers.MP_ScriptOrder({ ref = 'UR', cellKey = "akulakhan's chamber", kind = 'weaken', script = 'ashvampire', args = seven })
+  check('the peer gives a weaken order to Dagoth Ur\'s own script, with no reporter needed',
+    #selfEv == 1 and selfEv[1].name == 'MP_ScriptOrderSelf' and selfEv[1].data.kind == 'weaken' and selfEv[1].data.args.steps == 7
+    and env.calls.testSet.scriptOrder == 'weaken:dagoth_ur_2:nil', env.calls.testSet.scriptOrder)
+  package.loaded['scripts.mp.actors'] = nil
+  package.loaded['scripts.mp.combat'] = nil
+  package.loaded['scripts.mp.scriptorders'] = nil
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),

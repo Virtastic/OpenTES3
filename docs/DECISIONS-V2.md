@@ -716,3 +716,72 @@ more than one peer, and production runs one.
 The supervisor's crash-loop backoff and the bounded inbound schemas (OT3-278/OT3-391) still apply.
 A lone player in flight at two genuine fault crashes (an engine bug, not their input) is still kicked
 and flagged; staff can lift the flag (`/admin` quarantine), and the anomaly names the evidence.
+
+## OT3-900 An ash vampire's death weakens its owners' Dagoth Ur (2026-11-27, delegated)
+
+**Decision.** Each ash vampire a character kills weakens Dagoth Ur for that character, and for no
+one else. The server derives the weakening from the character's facts and the actor never
+accumulates it:
+- **The count.** A character's count is the number of ash-vampire refs they hold a `dead` fact on.
+  These are the refs phase-refs.json lists for the records `ashvampire` is attached to. A storied
+  shared death files `dead` on its owners: the fighters and their party (OT3-812, the same
+  attribution as OT3-292's OnDeath credit). A fork's death files it on the fork's members. So each
+  vampire counts once per character. A bystander's count never moves, and a vampire killed again
+  after its 2 h reset counts for the new killer only.
+- **The shared Dagoth Ur (`dagoth_ur_2`, Fight 100).** He fights in the shared world (OT3-270), so
+  the one actor is held at the smallest count among the humans fighting him now. A fighter is
+  someone who landed a blow on him in the last 90 s, the OT3-902 fighter set. With nobody fighting
+  he is unweakened. The count is recomputed on every fighter report and again when the fight
+  lapses.
+- **A fork's copy (`dagoth_ur_1`, Fight 40, always fought in a fork).** The copy is stood up at the
+  smallest count among the fork's members. The count rides the variant row.
+- **What one vampire takes.** The script's step, as OpenMW runs it:
+  - Both forms lose 5 Strength, 5 Willpower and 5 Speed.
+  - `dagoth_ur_2` also loses 50 Health, 50 Fatigue and 250 Magicka, base and current.
+  - `dagoth_ur_1` loses only the attributes. OpenMW ignores a remote dynamic mod on him outside
+    his cell ("Compensating for broken script"), and no vampire shares his cell.
+- **The peer and the clients.** The peer no longer runs `ashvampire` (default
+  `[sharing] peerClientScripts`). With the class table on, a client's order from it is dropped
+  (`server_computed`).
+
+**Why.** On the peer, every vampire death took 5 points off the ONE shared Dagoth Ur for
+everyone. That held for anyone's kill, and again after each reset, with no limit. So a bystander,
+or a player who arrived later, fought a Dagoth Ur weakened by other people's kills. Only the
+killer's own client ran a copy of the script, and it changed only that client's puppet, which the
+peer's stream overwrites. Neither is the per-character story that phases promise.
+
+Facts already say which vampires a character killed, and they survive relogs and restarts. So
+the weakening needs no new stored state, and it cannot be farmed.
+
+For the shared fight, the smallest count means no fighter faces a Dagoth Ur weaker than their own
+story made him. A helper who killed no vampires makes the fight harder for a veteran beside them,
+not easier for themselves. This follows OT3-902 and OT3-670: the shared actor runs on its
+fighters' story, never on a bystander's.
+
+**Rejected:**
+- **The largest count.** A veteran would carry a fresh character through a weakened fight their
+  own story never earned.
+- **The first fighter's count.** It depends on order, and a later fighter could inherit someone
+  else's story.
+- **Forking `dagoth_ur_2` per character.** This reverses OT3-270 for one actor. It also costs a
+  phase slot per fight in the one chamber where the whole server converges.
+- **Letting the script run and be "attributed".** A mod has no owner, and the actor is shared.
+
+**Implies.**
+- **The mechanism.** The server sends the holder a `ScriptOrder {kind: 'weaken'}` with no `by`,
+  carrying absolute offsets from the record. The actor's own script (`companion.lua` applyWeaken)
+  applies only the difference from what it already took and saves that, so a repeat changes
+  nothing and a smaller count gives the points back.
+- **A fork's copy takes only the attributes.** Its bars are copied from the original, or from the
+  peer's last report of the copy, which already carry whatever they carry.
+- **The dynamic part is nearly moot, as in vanilla.** DagothUrCreature2 resets health and magicka,
+  and lowering fatigue base and current together keeps its ratio.
+- **No tables, no weakening.** Without the tables no vampire death is storied and none is counted,
+  so he is never weakened.
+- **The vampires' `SetHealth 0` branch.** It runs once the character's C3_DestroyDagoth reaches 50,
+  and it no longer runs on the peer, where it would have killed them for everyone (as OT3-901 did
+  for EndGame).
+- **Needs** a peer rebuild (server, peer Lua and config) and an engine rebake for the client Lua
+  baked into openmw.data.
+- **Tests and the scenario.** server/test/deathweakens.test.ts and the Lua runner cover it. s964
+  drives it (written without a run).

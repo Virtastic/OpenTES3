@@ -158,9 +158,10 @@ import { avatarPhaseEvent } from './phase/peertags';
 import { PartyPhase, SHIFT_DIFF_CAP, type Shift } from './phase/partyphase';
 import { worldMapFor } from './core/worldmap';
 import { storyConflictOf } from './core/scriptorders';
+import { DeathWeakens, WEAKEN_SCRIPT, weakenCarriers } from './core/deathweakens';
 /** OT3-902: a blow this recent makes a character a fighter of the shared actor (the peer reports
  *  ActorFought at most once a minute per player and actor). */
-const ORDER_FIGHT_MS = 90_000;
+const ORDER_FIGHT_MS = DeathWeakens.FIGHT_MS;
 import { detectGameData, findPeerBinary, gameDataDir, buildPeerCfg, buildPeerSettings, hashContentFiles, type GameData } from './core/gamedata';
 
 // [rules] timeSkip="owner": the one world has no owning player, so moving the shared clock is a
@@ -1532,6 +1533,23 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     };
     return storyConflictOf(p.charId, globals, fighters.map((f) => ({ charId: f.charId, name: f.name })), valueOf);
   };
+  // OT3-900: an ash vampire's death weakens Dagoth Ur for the characters who own it (their `dead`
+  // facts): the shared dagoth_ur_2 to his fighters' smallest count, a fork's copy of either form to
+  // its members' (core/deathweakens.ts). The script itself never runs on the peer
+  // (peerClientScripts) and its orders from a client are dropped.
+  const deathWeakens = new DeathWeakens({
+    carriers: () => weakenCarriers(contentTable.scriptCarriers.get(WEAKEN_SCRIPT), (rid) => contentTable.phaseRefsOf(rid)),
+    facts: (charId) => playerStore.getCached(charId)?.facts,
+    recordOf: (cellKey, refKey) => contentTable.phaseRefId(cellKey, refKey),
+    fighters: (cellKey, refKey, withinMs) => {
+      const blows = new Set(quests.greetOwners.recentFighters(cellKey, refKey, withinMs));
+      return roster.humansInWorld().filter((h) => h.charId && h.system !== true && h.bot !== true && blows.has(h.charId)).map((h) => h.charId);
+    },
+    send: (cellKey, ref, w) => world.sendWeaken(cellKey, ref, w),
+    schedule: (fn, ms) => { const t = setTimeout(fn, ms); t.unref(); return { cancel: () => clearTimeout(t) }; },
+  });
+  quests.onFought = (cellKey, ref, vphase) => deathWeakens.onFought(cellKey, ref, vphase);
+  world.orderServerComputed = (script) => script.toLowerCase() === WEAKEN_SCRIPT;
   quests.setFineGuardCheck(config.rules.fineGuardCheck);
   quests.contentGuard = (refKey) => contentTable.isGuardRef(refKey); // OT3-780
   quests.setThiefShout(config.rules.thiefShout !== false); // OT3-510
@@ -3096,6 +3114,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     storyUnlicensed: () => config.phases.storyUnlicensedFork, // OT3-644
     onForked: (p, _cellKey, refKey) => { world.dropFollowOnTurn(p.charId, refKey); }, // OT3-563
     beforeFight: (p, recordId) => { const h = roster.get(p.id); if (h) quests.peerStoryForFight(h, recordId); }, // OT3-670
+    weaken: (recordId, members) => deathWeakens.forVariant(recordId, members), // OT3-900
     retireVariant: (cellKey, refKey, phase, why) => world.retireVariant(cellKey, refKey, phase, why),
     variantState: (cellKey, refKey, phase) => world.variants.get(cellKey, refKey, phase)?.state,
     variantHp: (cellKey, refKey, phase) => world.variants.get(cellKey, refKey, phase)?.stats?.hp, // OT3-363

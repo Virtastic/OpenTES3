@@ -661,6 +661,9 @@ export class Quests {
   // a client that is not blocks the actor's ForceGreeting (mwscript OpForceGreeting), so a
   // bystander's copy of dandrasScript cannot open Dandras's deathbed greeting and its journal.
   readonly greetOwners = new GreetOwners();
+  /** OT3-900: told after every fighter is noted (server.ts: core/deathweakens.ts weakens the shared
+   *  Dagoth Ur to the fight's fighters' ash vampire kills). */
+  onFought?: (cellKey: string, ref: ObjRef, vphase: string | undefined) => void;
   private actorFought(player: Player, body: LTable, now = Date.now()): void {
     if (this.notPeer(player)) { this.drop(player, 'ActorFought', 'not a peer'); return; }
     const ref = parseObjRef(body);
@@ -678,6 +681,7 @@ export class Quests {
     const { row, changed } = this.greetOwners.note(cellKey, ref, vphase, fighter.charId, now);
     // OT3-803: the phase the fight is in (the first fighter's key; later fighters share the row).
     if (row.phaseKey === undefined) { const k = this.ctx.viewerPhaseKey?.(fighter, cellKey); if (k !== undefined) row.phaseKey = k; }
+    this.onFought?.(cellKey, ref, vphase); // OT3-900
     if (!changed) return;
     log('info', 'quest.forced_greeting_owners', { cellKey, ref: ref.key, ...(vphase !== undefined ? { vphase } : {}),
       owners: row.owners.size, by: fighter.name });

@@ -225,6 +225,46 @@ local function releaseHold()
     end)
 end
 
+-- OT3-900: THE ASH VAMPIRES' WEAKENING OF DAGOTH UR, as the server computes it from the fighters'
+-- own `dead` facts (server/src/core/deathweakens.ts): offsets from the record, absolute
+-- ({ attributes = { strength = -35, ... }, dynamic = { health = -350, ... } }). What this actor
+-- already took is kept here, so a repeat changes nothing and a smaller count gives the points
+-- back. An attribute never goes below 0 (what it could not take is not given back either); a
+-- dynamic stat moves base and current together, as ModHealth does, and never takes health below 1.
+local WEAKEN_STATS = {
+    attributes = { strength = true, intelligence = true, willpower = true, agility = true, speed = true,
+        endurance = true, personality = true, luck = true },
+    dynamic = { health = true, magicka = true, fatigue = true },
+}
+local weakened = { attributes = {}, dynamic = {} }
+local function applyWeaken(a)
+    for part, known in pairs(WEAKEN_STATS) do
+        local want = type(a[part]) == 'table' and a[part] or {}
+        local have = weakened[part]
+        for k in pairs(known) do
+            local target = tonumber(want[k]) or 0
+            if target ~= target or math.abs(target) > 10000 then target = 0 end
+            local d = target - (have[k] or 0)
+            if d ~= 0 then
+                pcall(function()
+                    if part == 'attributes' then
+                        local st = types.Actor.stats.attributes[k](self)
+                        local nb = math.max(0, st.base + d)
+                        have[k] = (have[k] or 0) + (nb - st.base)
+                        st.base = nb
+                    else
+                        local st = types.Actor.stats.dynamic[k](self)
+                        local floor = k == 'health' and 1 or (k == 'fatigue' and -math.huge or 0)
+                        st.base = math.max(k == 'fatigue' and -math.huge or 0, st.base + d)
+                        st.current = math.max(floor, st.current + d)
+                        have[k] = target
+                    end
+                end)
+            end
+        end
+    end
+end
+
 -- OT3-278: every engine and event handler runs guarded (guard.lua): a malformed body is logged
 -- as "[mp] handler <name> failed" (rate-limited) and the call returns nil, never a throw.
 return guard.script({
@@ -233,12 +273,29 @@ return guard.script({
         -- heldSince was not: after a reload nothing released it and the NPC stayed parked on
         -- the peer, for everyone. Saved only while held (nothing for every other actor); on
         -- load the HOLD_MAX_S cap starts again, so a lost release still lets go.
+        -- OT3-900: what this actor took of the ash vampires' weakening rides along too: its stats
+        -- are saved with it, so a reloaded script that forgot them would take the points twice.
         onSave = function()
-            if heldSince then return { held = true } end
-            return nil
+            local w = nil
+            for part, have in pairs(weakened) do
+                for k, v in pairs(have) do
+                    if v ~= 0 then w = w or { attributes = {}, dynamic = {} }; w[part][k] = v end
+                end
+            end
+            if not heldSince and not w then return nil end
+            return { held = heldSince ~= nil or nil, weakened = w }
         end,
         onLoad = function(data)
             if type(data) == 'table' and data.held == true then heldSince = core.getRealTime() end
+            local w = type(data) == 'table' and type(data.weakened) == 'table' and data.weakened or nil
+            for part, known in pairs(WEAKEN_STATS) do
+                weakened[part] = {}
+                local saved = w and type(w[part]) == 'table' and w[part] or {}
+                for k in pairs(known) do
+                    local v = tonumber(saved[k])
+                    if v and v == v and math.abs(v) <= 10000 then weakened[part][k] = v end
+                end
+            end
         end,
         onUpdate = function()
             -- A CAST IS SEEN (s172). The holder's pose stream marks an attacking actor with the
@@ -556,6 +613,8 @@ return guard.script({
                         stat.current = math.max(floor, stat.current + v)
                     end
                 end)
+            elseif data.kind == 'weaken' then -- OT3-900 (server-made: scriptorders.lua, variants.lua)
+                applyWeaken(a)
             elseif data.kind == 'spell' and type(a.spell) == 'string' then
                 pcall(function()
                     local spells = types.Actor.spells(self)

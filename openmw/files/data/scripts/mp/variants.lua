@@ -292,6 +292,9 @@ local function copyState(v)
     end
     stats.ai = deps and deps.aiSettings and deps.aiSettings(v.orig) or nil
     pcall(function() v.obj:sendEvent('mpSetStats', stats) end)
+    if type(v.weaken) == 'table' then -- OT3-900: the fork's ash vampire kills (attributes; companion.lua)
+        pcall(function() v.obj:sendEvent('MP_ScriptOrderSelf', { kind = 'weaken', args = v.weaken }) end)
+    end
     local ownPlayer = world.players[1]
     if ownPlayer and ownPlayer:isValid() and types.NPC.objectIsInstance(v.orig) then
         pcall(function()
@@ -356,6 +359,7 @@ function variants.applyCellState(cellKey, rows)
         if r.blow == true and not v.blowDone then v.blow, v.crime = true, r.crime == true end
         v.seed = type(r.seed) == 'table' and r.seed or nil
         v.inv = type(r.inv) == 'table' and r.inv or nil -- OT3-272
+        v.weaken = type(r.weaken) == 'table' and r.weaken or nil -- OT3-900
         -- OT3-271: another cell's original (`from`, `pose`), an escort (`follow`, `escort`)
         v.from = type(r.from) == 'string' and r.from or nil
         v.pose = type(r.pose) == 'table' and r.pose or nil

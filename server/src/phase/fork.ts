@@ -90,7 +90,7 @@ import { log } from '../log';
 import { metrics } from '../metrics';
 import { census } from '../metrics';
 import type { CellFacts, Fact } from './facts';
-import type { BlowOpts, VariantDeath, VariantStats } from './variants';
+import type { BlowOpts, VariantDeath, VariantStats, VariantWeaken } from './variants';
 
 /** OT3-363: said to a member when their private fight is dropped (they left, or the fighter was
  *  retired) and the NPC goes back to the world whole. */
@@ -211,6 +211,9 @@ export interface ForkDeps {
    *  right before the variant is requested, so what the server sends the peer here arrives
    *  before the copy and its replayed first blow). The fork may still be refused after it. */
   beforeFight?(attacker: ForkPlayer, recordId: string | undefined): void;
+  /** OT3-900: the ash vampire weakening a copy of this record is stood up with, for the fork's
+   *  members (core/deathweakens.ts forVariant). Absent / undefined = the record's own stats. */
+  weaken?(recordId: string | undefined, members: readonly string[]): VariantWeaken | undefined;
 }
 
 export class PhaseForks {
@@ -332,7 +335,8 @@ export class PhaseForks {
         return 'refused';
       }
       this.deps.beforeFight?.(p, rid);
-      const v = this.deps.requestVariant(req.cellKey, req.refKey, running.phase, { combat: p.id, ...blow, ...(seed ? { seed } : {}) });
+      const weaken = this.deps.weaken?.(rid, running.members); // OT3-900
+      const v = this.deps.requestVariant(req.cellKey, req.refKey, running.phase, { combat: p.id, ...blow, ...(seed ? { seed } : {}), ...(weaken ? { weaken } : {}) });
       if (!v.ok) { this.rollback(join, req.cellKey, req.refKey, running.id); return this.capped(p, req, v.reason ?? 'variant_refused'); }
       running.actors.set(req.refKey, { refKey: req.refKey, ...(rid ? { recordId: rid } : {}), state: 'live' });
       count(req.allyOf !== undefined ? 'ally_joined' : 'joined');
@@ -361,7 +365,8 @@ export class PhaseForks {
     const phase = this.deps.keyOf(p.charId, req.cellKey);
     if (phase === undefined) { this.rollback(uniq, req.cellKey, req.refKey, id); return this.capped(p, req, 'not_admitted'); }
     this.deps.beforeFight?.(p, rid);
-    const v = this.deps.requestVariant(req.cellKey, req.refKey, phase, { combat: p.id, ...blow, ...(seed ? { seed } : {}) });
+    const weaken = this.deps.weaken?.(rid, uniq); // OT3-900
+    const v = this.deps.requestVariant(req.cellKey, req.refKey, phase, { combat: p.id, ...blow, ...(seed ? { seed } : {}), ...(weaken ? { weaken } : {}) });
     if (!v.ok) {
       this.rollback(uniq, req.cellKey, req.refKey, id);
       // A cell with MAX_VARIANTS_PER_CELL forks already is as full as a capped budget.
