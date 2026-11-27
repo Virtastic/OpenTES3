@@ -153,3 +153,10 @@ test('a dialog\'s deferred first focus does not scroll it (a late timer moved "S
   timers.forEach((f) => f());
   assert.deepEqual(calls, [{ preventScroll: true }]);
 });
+
+test('OT3-932: a control is told with its key: Activate is Space, and a duel challenge says where to accept it', () => {
+  const en = STRINGS.en as Record<string, string>;
+  assert.match(en['page.keys.k_activate']!, /Space/, 'the Controls window names the default Activate key');
+  assert.match(en['srv.pvp.challenged_by']!, /Social \(O\)/, 'the challenge says the row is in Social');
+  assert.match(en['srv.pvp.challenged_by']!, /challenges you to a duel/, 'the words s370/s650 wait for are kept');
+});
