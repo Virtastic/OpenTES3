@@ -5,90 +5,17 @@
 // --apply puts the content refs back at their ESM placement. Synthetic ESMs + a synthetic world.db.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { FG, RETAIL, docOf, fixture } from './displaced-fixture';
 
 const TOOL = join(import.meta.dirname, '..', 'tools', 'displaced-npcs.mjs');
-
-// ---- a minimal TES3 writer: record = type(4) size(4) 0(4) flags(4) + subrecords name(4) len(4) data
-const z = (s: string): Buffer => Buffer.from(s + '\0', 'latin1');
-const u32 = (n: number): Buffer => { const b = Buffer.alloc(4); b.writeUInt32LE(n >>> 0); return b; };
-function subrec(name: string, data: Buffer): Buffer {
-  const h = Buffer.alloc(8); h.write(name, 0, 'latin1'); h.writeUInt32LE(data.length, 4);
-  return Buffer.concat([h, data]);
-}
-function record(type: string, subs: Buffer[]): Buffer {
-  const body = Buffer.concat(subs);
-  const h = Buffer.alloc(16); h.write(type, 0, 'latin1'); h.writeUInt32LE(body.length, 4);
-  return Buffer.concat([h, body]);
-}
-const cellData = (interior: boolean): Buffer => { const b = Buffer.alloc(12); b.writeUInt32LE(interior ? 1 : 0); return b; };
-function refSubs(frmr: number, id: string, x: number, y: number, zz: number): Buffer[] {
-  const d = Buffer.alloc(24); d.writeFloatLE(x, 0); d.writeFloatLE(y, 4); d.writeFloatLE(zz, 8);
-  return [subrec('FRMR', u32(frmr)), subrec('NAME', z(id)), subrec('DATA', d)];
-}
-const header = (masters: string[]): Buffer => record('TES3', [subrec('HEDR', Buffer.alloc(300)),
-  ...masters.flatMap((m) => [subrec('MAST', z(m)), subrec('DATA', Buffer.alloc(8))])]);
-const FG = 'Balmora, Guild of Fighters';
-
-function fixture(): { dir: string; data: string; files: string; db: string } {
-  const dir = mkdtempSync(join(tmpdir(), 'displaced-'));
-  const files = join(dir, 'Data Files');
-  mkdirSync(files);
-  writeFileSync(join(files, 'Morrowind.esm'), Buffer.concat([
-    header([]),
-    record('NPC_', [subrec('NAME', z('eydis fire-eye'))]),
-    record('NPC_', [subrec('NAME', z('berwen'))]),
-    record('CREA', [subrec('NAME', z('rat'))]),
-    record('CELL', [subrec('NAME', z(FG)), subrec('DATA', cellData(true)),
-      ...refSubs(1, 'eydis fire-eye', 0, 0, 0), ...refSubs(2, 'furn_chair', 400, 300, 0), ...refSubs(3, 'rat', 50, 50, 0)]),
-    record('CELL', [subrec('NAME', z('Suran, Desele\'s House')), subrec('DATA', cellData(true)), ...refSubs(4, 'berwen', 0, 0, 500)]),
-  ]));
-  // Tribunal: moves Morrowind's ref 1 (FRMR top byte 1 = its first master) and adds its own ref 1.
-  writeFileSync(join(files, 'Tribunal.esm'), Buffer.concat([
-    header(['Morrowind.esm']),
-    record('NPC_', [subrec('NAME', z('trib guard'))]),
-    record('CELL', [subrec('NAME', z(FG)), subrec('DATA', cellData(true)),
-      ...refSubs((1 << 24) | 1, 'eydis fire-eye', 0, 0, 10), ...refSubs(1, 'trib guard', -200, -100, 0)]),
-  ]));
-  const data = join(dir, 'data');
-  mkdirSync(join(data, 'worlds', 'vvardenfell', 'world'), { recursive: true });
-  const dbPath = join(data, 'worlds', 'vvardenfell', 'world', 'world.db');
-  const db = new DatabaseSync(dbPath);
-  db.exec('CREATE TABLE cells (cellKey TEXT PRIMARY KEY, doc TEXT NOT NULL)');
-  db.exec('CREATE TABLE world_global (id INTEGER PRIMARY KEY CHECK (id = 1), doc TEXT NOT NULL)');
-  db.prepare('INSERT INTO world_global VALUES (1, ?)').run(JSON.stringify({ nextNetIdCeiling: 128, content: ['Morrowind.esm', 'Tribunal.esm'] }));
-  const ref = (index: number, contentFile: number) => ({ __refnum: { index, contentFile } });
-  const fg = {
-    placed: {}, deleted: [], moved: {}, locks: {}, doors: {}, containers: {},
-    actorOverrides: { actors: [
-      { ref: ref(1, 0), x: 3, y: 4, z: -300, rotZ: 1.5, hp: 80, mp: 10, ft: 200, dead: false, disp: 70 }, // below (esm z 10)
-      { ref: ref(3, 0), x: 60, y: 40, z: -50, rotZ: 0, hp: 5, dead: false }, // 60 u below: fine
-      { ref: ref(1, 1), x: -200, y: -100, z: -5000, rotZ: 0, hp: 50, dead: true }, // below + outside
-      { net: 7, x: 99999, y: 0, z: 0, rotZ: 0, hp: 20, dead: false }, // outside, no placement: manual
-      { ref: ref(4, 0), x: 0, y: 0, z: -1000, rotZ: 0, hp: 40, dead: false }, // placed in Suran: manual
-    ] },
-  };
-  db.prepare('INSERT INTO cells VALUES (?, ?)').run(FG.toLowerCase(), JSON.stringify(fg));
-  db.prepare('INSERT INTO cells VALUES (?, ?)').run('suran, desele\'s house', JSON.stringify({ ...fg, actorOverrides: { actors: [
-    { ref: ref(4, 0), x: 1, y: 2, z: 450, rotZ: 0, hp: 40, dead: false }] } }));
-  db.prepare('INSERT INTO cells VALUES (?, ?)').run('-3,-2', JSON.stringify({ ...fg })); // exterior: out of scope
-  db.close();
-  return { dir, data, files, db: dbPath };
-}
 
 function run(args: string[]) {
   const r = spawnSync(process.execPath, ['--no-warnings', TOOL, ...args], { encoding: 'utf8' });
   return { code: r.status, out: r.stdout, err: r.stderr, json: r.stdout ? JSON.parse(r.stdout) : undefined };
 }
-const docOf = (dbPath: string, cellKey: string) => {
-  const db = new DatabaseSync(dbPath, { readOnly: true });
-  try { return JSON.parse((db.prepare('SELECT doc FROM cells WHERE cellKey = ?').get(cellKey) as { doc: string }).doc); }
-  finally { db.close(); }
-};
 
 test('the dry run lists the displaced interior actors and writes nothing', () => {
   const f = fixture();
@@ -167,5 +94,66 @@ test('refuses what is not an operator-given path, and a live WAL under --apply',
     assert.equal(r.code, 1);
     assert.match(r.err, /-wal is not empty/);
     assert.equal(docOf(f.db, FG.toLowerCase()).actorOverrides.actors[0].z, -300, 'nothing written');
+  } finally { rmSync(f.dir, { recursive: true, force: true }); }
+});
+
+// The engine counts EVERY content file (worldimp.cpp loadContentFiles idx++), .omwscripts too:
+// on retail builtin.omwscripts is 0, Morrowind.esm 1, Tribunal.esm 2, and mp.omwscripts last (RETAIL).
+
+test('engine numbering: .omwscripts in the world content list keep their index (Morrowind.esm = 1)', () => {
+  const f = fixture(RETAIL, 1);
+  try {
+    const r = run([f.data, '--data-files', f.files]);
+    assert.equal(r.code, 0, r.err);
+    const w = r.json.worlds[0];
+    assert.equal(w.contentSource, 'world');
+    const by = new Map<string, any>(w.findings.map((x: any) => [x.refKey, x]));
+    assert.deepEqual([...by.keys()].sort(), ['c:1:1', 'c:1:2', 'c:4:1', 'n:7']);
+    assert.equal(by.get('c:1:1').id, 'eydis fire-eye', 'Morrowind.esm is content file 1');
+    assert.equal(by.get('c:1:1').drop, 310, 'Tribunal (file 2) moved it, its MAST resolves to file 1');
+    assert.equal(by.get('c:1:2').id, 'trib guard');
+    const a = run([f.db, '--data-files', f.files, '--apply']);
+    assert.equal(a.code, 0, a.err);
+    assert.equal(a.json.worlds[0].restored, 2);
+    const doc = docOf(f.db, FG.toLowerCase()).actorOverrides.actors;
+    assert.deepEqual([doc[0].x, doc[0].y, doc[0].z], [0, 0, 10]);
+  } finally { rmSync(f.dir, { recursive: true, force: true }); }
+});
+
+test('no stored content list: the dry run guesses (and says so), --apply refuses; --content-list keeps .omwscripts in place', () => {
+  const f = fixture(null, 1);
+  try {
+    const dry = run([f.data, '--data-files', f.files]);
+    assert.equal(dry.code, 0, dry.err);
+    assert.equal(dry.json.worlds[0].contentSource, 'guessed');
+    assert.deepEqual(dry.json.worlds[0].content.slice(0, 2), ['builtin.omwscripts', 'Morrowind.esm']);
+    assert.match(dry.err, /CONTENT LIST GUESSED/);
+    const before = docOf(f.db, FG.toLowerCase());
+    const refused = run([f.db, '--data-files', f.files, '--apply']);
+    assert.equal(refused.code, 1);
+    assert.match(refused.err, /stores no content list .* --apply will not run/);
+    assert.deepEqual(docOf(f.db, FG.toLowerCase()), before, 'nothing written');
+    // The operator's list, as openmw.cfg content= lines, .omwscripts included.
+    const list = join(f.dir, 'content.txt');
+    writeFileSync(list, RETAIL.map((n) => `content=${n}`).join('\n') + '\n');
+    const ok = run([f.db, '--data-files', f.files, '--content-list', list, '--apply']);
+    assert.equal(ok.code, 0, ok.err);
+    assert.equal(ok.json.worlds[0].contentSource, 'content-list');
+    assert.equal(ok.json.worlds[0].restored, 2, 'the same two refs as with the stored list');
+  } finally { rmSync(f.dir, { recursive: true, force: true }); }
+});
+
+test('--backup-dir puts the pre-apply copy outside the data dir; it needs --apply', () => {
+  const f = fixture(RETAIL, 1);
+  try {
+    assert.equal(run([f.db, '--data-files', f.files, '--backup-dir', join(f.dir, 'b')]).code, 2, 'usage without --apply');
+    const out = join(f.dir, 'backups', 'displaced');
+    const r = run([f.data, '--data-files', f.files, '--apply', '--backup-dir', out]);
+    assert.equal(r.code, 0, r.err);
+    const w = r.json.worlds[0];
+    assert.ok(w.backup.startsWith(out + '/vvardenfell-world.db.pre-displaced-'), w.backup);
+    assert.equal(docOf(w.backup, FG.toLowerCase()).actorOverrides.actors[0].z, -300, 'the copy holds the old doc');
+    assert.deepEqual(readdirSync(join(f.data, 'worlds', 'vvardenfell', 'world')).filter((n) => n.includes('pre-displaced')), [], 'nothing beside world.db');
+    assert.equal(run([f.db, '--data-files', join(f.dir, 'nope')]).code, 1, 'a missing --data-files dir is refused');
   } finally { rmSync(f.dir, { recursive: true, force: true }); }
 });

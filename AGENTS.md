@@ -215,6 +215,13 @@ for **each** deploy.
      never the repo; zone id from `CLOUDFLARE_ZONE_ID`, else looked up by name, which needs
      Zone > Read). No token: it prints the URLs to purge by hand and goes on. A failed purge is a
      WARN, never a rollback. The dry run prints the exact API request, token hidden.
+   - **Displaced NPCs (OT3-876), step 5b, off by default:** the NPCs OT3-874 pushed through
+     floors before 757a1bc9 stay where the saved cell snapshot put them. With the maintainer's
+     go-ahead for that deploy, add `--displaced-npcs report` (a dry run on a copy of the world
+     databases from the step-5 tarball; summary in the log, JSON kept in the backup dir; nothing
+     changes). Once the maintainer has approved what it lists, a later deploy adds
+     `--displaced-npcs apply --displaced-refs <refKeys>|all`. There is no default list, a failure
+     is a WARN and never stops the deploy (`docs/OPS-RECOVERY.md` section 6).
    - **Rollback is images only.** Restoring data is manual (`docs/OPS-RECOVERY.md`).
 3. **Confirm by what changed, not by exit codes:** the engine hash must differ and the container
    ages must reset. Run it so it outlives your shell (foreground it); a killed ssh can leave the

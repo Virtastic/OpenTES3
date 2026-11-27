@@ -11,13 +11,21 @@
 // `actorOverrides` = { actors: [ { ref: { __refnum: { index, contentFile } } | net: <netId>,
 // x, y, z, rotZ, hp, mp, ft, dead, disp, ai?, travel?, fx? }, ... ] } (worldstate.ts
 // foldOverrides, written when a cell goes dormant; actors.lua snapshotCell is the source).
-// `contentFile` indexes the world's content list (world_global doc.content). players.db holds no
-// actor positions. A running server also keeps the last snapshot in memory and folds it back on
+// `contentFile` indexes the world's content list (world_global doc.content) -- the ENGINE's
+// numbering, which counts every content file, .omwscripts included (worldimp.cpp
+// loadContentFiles: idx++ per file; on retail builtin.omwscripts is 0 and Morrowind.esm 1).
+// players.db holds no actor positions. A running server also keeps the last snapshot in memory and folds it back on
 // the next dormancy, so --apply needs the server STOPPED (it refuses a world.db with a live -wal).
 //
 //   node server/tools/displaced-npcs.mjs <data dir | world.db> --data-files <dir with the ESMs>
 //        [--content-list <file>] [--encoding win1252] [--threshold 200] [--margin 512]
-//        [--refs <cellKey|refKey,...>] [--apply]
+//        [--refs <cellKey|refKey,...>] [--apply [--backup-dir <dir>]]
+//
+// THE CONTENT LIST (which file a refKey's <contentFile> names): the world's own, stored in
+// world.db world_global `content` (contentSource "world"). A world.db without one (never booted
+// with the peer) takes --content-list, every line in order with .omwscripts kept in their place
+// ("content-list"), else a GUESS: builtin.omwscripts + the three masters ("guessed"). --apply
+// refuses a guessed list: a wrong index would match a different ref.
 //
 // Flags a snapshot entry in an INTERIOR cell when
 //   below    its ESM placement is in this same cell and the saved z is more than --threshold
@@ -30,17 +38,20 @@
 // NPC a quest moved here) is listed as `manual` and never changed.
 //
 // Output: JSON on stdout, a short summary on stderr. Default is a dry run (read-only open).
-// --apply first writes <world.db>.pre-displaced-<time> (VACUUM INTO), then rewrites the flagged
-// docs in one transaction. Undo: stop the server and put that file back as world.db.
-// --refs limits --apply to the listed refKeys (c:<index>:<contentFile>) or whole cells.
+// --apply first writes <world.db>.pre-displaced-<time> (VACUUM INTO; into --backup-dir when given,
+// named <world id>-world.db.pre-displaced-<time>, so the copy stays out of the data dir and its
+// hourly backups), then rewrites the flagged docs in one transaction. Undo: stop the server and
+// put that file back as world.db.
+// --refs limits --apply to the listed refKeys (c:<index>:<contentFile>) or whole cells, comma-
+// separated (so a cellKey that has a comma in it cannot be listed: give its refKeys).
 // Exit 0 = done (findings or not), 1 = refused, 2 = usage.
 
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync, lstatSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { readRecords, setEncoding, sub, zstr } from './esm-reader.mjs';
-import { MASTERS, readContentList } from './content-args.mjs';
+import { MASTERS } from './content-args.mjs';
 
 const EXTERIOR_RE = /^(-?\d+),(-?\d+)$/;
 const TES3 = /\.(esm|esp|omwaddon|omwgame)$/i;
@@ -224,6 +235,21 @@ export function resetDocs(rows, findings, placements, only) {
   return { docs: out, restored };
 }
 
+/** A --content-list file -> every entry's file NAME in order, .omwscripts kept in their place (the
+ *  engine numbers them too; content-args.mjs readContentList drops them, which is right for the
+ *  table scanners and wrong for refKeys). Same format: one per line or a JSON array, '#' comments. */
+export function contentNamesOf(file) {
+  const text = readFileSync(file, 'utf8');
+  let entries;
+  try { const j = JSON.parse(text); entries = Array.isArray(j) ? j.map((e) => (typeof e === 'string' ? e : e?.path ?? e?.name)) : undefined; }
+  catch { entries = undefined; }
+  entries ??= text.split(/\r?\n/).map((l) => l.replace(/#.*$/, '').trim()).filter(Boolean);
+  return entries.filter((e) => typeof e === 'string' && e !== '').map((e) => basename(e.replace(/^content=/, '')));
+}
+
+/** OT3-876: what the engine's list is without the world's own: builtin.omwscripts, then the masters. */
+export const GUESSED_CONTENT = ['builtin.omwscripts', ...MASTERS];
+
 function contentOf(db) {
   try {
     const row = db.prepare('SELECT doc FROM world_global WHERE id = 1').get();
@@ -234,7 +260,7 @@ function contentOf(db) {
 
 function usage(msg) {
   if (msg) console.error(msg);
-  console.error('usage: displaced-npcs.mjs <data dir | world.db> --data-files <dir> [--content-list f] [--encoding e] [--threshold 200] [--margin 512] [--refs k,...] [--apply]');
+  console.error('usage: displaced-npcs.mjs <data dir | world.db> --data-files <dir> [--content-list f] [--encoding e] [--threshold 200] [--margin 512] [--refs k,...] [--apply [--backup-dir d]]');
   return 2;
 }
 
@@ -260,6 +286,11 @@ export function main(argv) {
   }
   const dbs = worldDbsOf(resolve(target));
   if (dbs.length === 0) { console.error(`refused: no world.db at or under ${target}`); return 1; }
+  if (opts['backup-dir'] && !opts.apply) return usage('--backup-dir only goes with --apply');
+  if (!existsSync(opts['data-files']) || !statSync(opts['data-files']).isDirectory()) {
+    console.error(`refused: --data-files ${opts['data-files']} is not a directory`);
+    return 1;
+  }
   const only = opts.refs ? new Set(String(opts.refs).split(',').map((s) => s.trim()).filter(Boolean)) : undefined;
   const report = { threshold, margin, apply: opts.apply === true, worlds: [] };
   const placementsByList = new Map();
@@ -276,8 +307,15 @@ export function main(argv) {
     }
     const db = new DatabaseSync(dbPath, { readOnly: !opts.apply });
     try {
-      const names = contentOf(db) ?? (opts['content-list']
-        ? readContentList(opts['content-list'], opts['data-files']) : MASTERS);
+      const own = contentOf(db);
+      const contentSource = own ? 'world' : opts['content-list'] ? 'content-list' : 'guessed';
+      const names = own ?? (opts['content-list'] ? contentNamesOf(opts['content-list']) : GUESSED_CONTENT);
+      if (opts.apply && contentSource === 'guessed') {
+        console.error(`refused: ${dbPath} stores no content list (world_global content) and no --content-list was given; `
+          + 'a guessed list can name the wrong ref, so --apply will not run on it');
+        refused = true;
+        continue;
+      }
       const files = resolveContent(names, opts['data-files']);
       const missing = files.filter((f) => f.tes3 && !f.path).map((f) => f.name);
       const listKey = files.map((f) => f.path ?? '-').join('\n');
@@ -285,11 +323,18 @@ export function main(argv) {
       if (!placements) { placements = readPlacements(files); placementsByList.set(listKey, placements); }
       const rows = db.prepare("SELECT cellKey, doc FROM cells WHERE json_type(doc, '$.actorOverrides.actors') = 'array'").all();
       const { findings, stats } = findDisplaced(rows, placements, { threshold, margin });
-      const world = { db: dbPath, content: files.map((f) => f.name), missingContent: missing, stats, findings };
+      const world = { db: dbPath, contentSource, content: files.map((f) => f.name), missingContent: missing, stats, findings };
       if (opts.apply) {
         const { docs, restored } = resetDocs(rows, findings, placements, only);
         if (docs.size) {
-          const backup = `${dbPath}.pre-displaced-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+          const at = new Date().toISOString().replace(/[:.]/g, '-');
+          let backup = `${dbPath}.pre-displaced-${at}`;
+          if (opts['backup-dir']) {
+            mkdirSync(opts['backup-dir'], { recursive: true, mode: 0o700 });
+            // <data>/worlds/<id>/world/world.db -> <id>; a bare world.db -> "world".
+            const id = basename(resolve(dbPath, '..', '..')) || 'world';
+            backup = join(resolve(opts['backup-dir']), `${id}-world.db.pre-displaced-${at}`);
+          }
           db.prepare('VACUUM INTO ?').run(backup);
           const upd = db.prepare('UPDATE cells SET doc = ? WHERE cellKey = ?');
           db.exec('BEGIN IMMEDIATE');
@@ -308,6 +353,7 @@ export function main(argv) {
         + `${findings.length} displaced (below ${by('below')}, outside ${by('outside')}; `
         + `restorable ${findings.filter((f) => f.action === 'restore').length}, manual ${findings.filter((f) => f.action === 'manual').length})`
         + (missing.length ? `; content not found: ${missing.join(', ')}` : '')
+        + (contentSource === 'guessed' ? '; CONTENT LIST GUESSED (the world stores none): refKeys may be off, --apply refuses' : '')
         + (opts.apply ? `; RESTORED ${world.restored} in ${world.restoredCells} cells${world.backup ? `, backup ${world.backup}` : ''}` : '; dry run, nothing written'));
       for (const f of findings.slice(0, 20)) {
         console.error(`  ${f.cellKey}  ${f.id ?? f.refKey}  ${f.reasons.join('+')}  saved z ${f.saved.z}${f.esm ? `, esm z ${f.esm.z}` : ''}  ${f.action}`);

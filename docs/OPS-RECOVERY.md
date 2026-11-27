@@ -70,6 +70,40 @@ Read the list before applying: an NPC that legitimately walked downstairs can sh
 it back); it refuses a `world.db` whose `-wal` is not empty. Undo: stop the server, put the
 `.pre-displaced-*` file back as `world.db`.
 
+The refKeys are the engine's numbering, which counts every content file, `.omwscripts` included
+(on retail `builtin.omwscripts` is 0, so Morrowind.esm refs are `c:<index>:1`). The tool takes the
+list from the world itself (`world_global` `content`); a `world.db` that stores none is only
+guessed at in a dry run (`contentSource: "guessed"`), and `--apply` refuses it unless
+`--content-list` names the list (openmw.cfg `content=` lines or one name per line, `.omwscripts`
+kept in place).
+
 **Production needs the maintainer's explicit go-ahead,** for the dry run on a copy and again for
-any `--apply`. Run the dry run on a copy (a `tools/backup-sqlite.mjs` archive), never on the live
-data dir, and apply only during a stop the maintainer has approved.
+any `--apply`. Run the dry run on a copy, never on the live data dir, and apply only during a stop
+the maintainer has approved. Two ways:
+
+- **With the next deploy (recommended).** `deploy/deploy-compose.sh` step 5b runs the tool from the
+  peer image being shipped, while both projects are stopped and after the step-5 backup:
+  - `--displaced-npcs report`: a dry run on a COPY of the world databases extracted from step 5's
+    `data-<stamp>.tar.gz` (the live data dir is mounted read-only, for the game data only). The
+    summary is in the deploy log; the JSON is kept as `<backups>/displaced-npcs-<stamp>.json`
+    (mode 600). Nothing changes.
+  - `--displaced-npcs apply --displaced-refs <refKeys>|all`: the same report, then `--apply` on
+    the stopped data dir for the approved refKeys only (`all` = every `restore` entry of the
+    report). There is no default list: name what the maintainer approved from an earlier report,
+    or `all` when the maintainer approved applying the report unseen. The pre-apply copy goes to
+    `<backups>/displaced-<stamp>-pre/<world>-world.db.pre-displaced-<time>`, the result to
+    `displaced-npcs-<stamp>-applied.json`.
+  - Either one failing (a `-wal` left by an unclean stop, no content list, a tool error) is a WARN:
+    the deploy goes on with the data as it was. `--dry-run` prints the step and runs nothing.
+  - Typical sequence: deploy N with `report`; the maintainer reads the JSON (or the log's list)
+    and approves refKeys; deploy N+1 (or a maintainer-approved stop) with `apply`.
+- **Off the box.** Fetch an off-box archive (section 2), untar it into a scratch dir on the laptop
+  and run `node server/tools/displaced-npcs.mjs <scratch> --data-files play/mwdata` there. Any
+  `--apply` still happens on the box, during an approved stop (the deploy's step 5b, or by hand:
+  stop the peer project, `docker run --rm --network none --user 1001:1001 --volumes-from
+  <stopped peer> -v <backups>:/backups --entrypoint node opentes3-mp:prod
+  tools/displaced-npcs.mjs /data --data-files /data/gamedata --apply --backup-dir /backups/displaced-<date>
+  --refs <refKeys>`, start it again).
+
+A `--refs` cellKey that contains a comma (most do: "Balmora, Guild of Fighters") cannot be listed,
+because the list is comma-separated: give that cell's refKeys instead.

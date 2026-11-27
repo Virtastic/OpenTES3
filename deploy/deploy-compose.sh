@@ -13,12 +13,13 @@
 #                            [--allow-test-env] [--skip-smoke] [--no-sudo] [--compose-file NAME]
 #                            [--config-path PATH [--config-profile playtest|production]
 #                             [--allow-config-errors]]
+#                            [--displaced-npcs report|apply [--displaced-refs all|REFKEYS]]
 #
 # Every flag has an environment equivalent (HOST, ENGINE_DIR, PEER_DIR, ENGINE_TAG, PEER_TAG,
 # ENGINE_IMAGE, PEER_IMAGE, GATE_URL, PUBLIC_HOST, APEX_HOST, DATA_DIR, BACKUP_DIR, STOP_GRACE,
 # HEALTH_TIMEOUT, PHASE_TABLES, ALLOW_TEST_ENV=1, CONFIG_PATH, CONFIG_PROFILE,
 # ALLOW_CONFIG_ERRORS=1, SKIP_SMOKE=1, SMOKE_TIMEOUT, SMOKE_PEER_MEM, SMOKE_MIN_FREE_MB,
-# GAMEDATA_DIR, HOST_SUDO=sudo|none, COMPOSE_FILE_NAME).
+# GAMEDATA_DIR, HOST_SUDO=sudo|none, COMPOSE_FILE_NAME, DISPLACED_NPCS, DISPLACED_REFS).
 #   HOST        ssh alias of the server (from your ~/.ssh/config; never a literal address here)
 #   ENGINE_DIR  remote directory of the engine compose project
 #   PEER_DIR    remote directory of the gateway+peer compose project
@@ -52,6 +53,11 @@
 #               $DATA_DIR/config.toml). Given: pre-flight checks it (OT3-304, below).
 #   CONFIG_PROFILE  playtest or production (default production)
 #               (overlays: deploy/config.production.example.toml, deploy/config.playtest.example.toml)
+#   DISPLACED_NPCS  off (default), report or apply: OT3-876 step 5b, see below. Needs the
+#               maintainer's go-ahead for THIS deploy (docs/OPS-RECOVERY.md section 6).
+#   DISPLACED_REFS  with apply, REQUIRED: "all" (every restorable entry of the report) or the
+#               refKeys the maintainer approved from an earlier report, comma-separated
+#               (c:<index>:<contentFile> / n:<netId>).
 #
 # Pre-flight, before anything running is touched. Host pre-flight (OT3-544,
 # deploy/lib/preflight-host.sh, read-only, run over ssh by --dry-run TOO): `sudo -n` works, the
@@ -76,6 +82,13 @@
 # again) -> docker compose up -d in each dir -> wait for health -> gates (host-gate.sh, which runs
 # sp-gate.sh, and mp-health.py --probe) -> on a failure, retag :prev and compose up again.
 # A failed ship or smoke retags :prev onto the shipped tags and exits; nothing was stopped.
+#
+# Step 5b, displaced NPCs (OT3-876, deploy/lib/displaced-npcs-host.sh; off unless
+# --displaced-npcs): while both projects are stopped, after the backup. report = a dry run of
+# server/tools/displaced-npcs.mjs (in the peer image about to ship) on a COPY of the world
+# databases taken from step 5's tarball; the summary is printed and the JSON report is kept in
+# BACKUP_DIR. apply = that report, then the tool's --apply on the stopped data dir, limited to
+# DISPLACED_REFS. Either failing is a WARN: the deploy goes on with the data as it was.
 #
 # Pre-swap smoke (OT3-117, deploy/lib/smoke-candidate.sh, run on the host): the new peer and
 # engine images start BESIDE the live ones as opentes3-smoke-<stamp>-*, on their own --internal
@@ -119,7 +132,9 @@ while [ $# -gt 0 ]; do
     --skip-smoke) SKIP_SMOKE=1 ;;
     --compose-file) COMPOSE_FILE_NAME="$2"; shift ;;
     --no-cdn-purge) CDN_PURGE=0 ;;
-    -h|--help) sed -n '5,100p' "$0"; exit 0 ;;
+    --displaced-npcs) DISPLACED_NPCS="$2"; shift ;;
+    --displaced-refs) DISPLACED_REFS="$2"; shift ;;
+    -h|--help) sed -n '5,/^set -euo pipefail/p' "$0" | sed '$d'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -161,6 +176,18 @@ GAMEDATA_DIR="${GAMEDATA_DIR:-$DATA_DIR/gamedata}"
 COMPOSE_FILE_NAME="${COMPOSE_FILE_NAME-}"
 case "$CONFIG_PROFILE" in playtest|production) ;; *) echo "CONFIG_PROFILE must be playtest or production" >&2; exit 2 ;; esac
 case "$PHASE_TABLES" in image|host) ;; *) echo "PHASE_TABLES must be image or host" >&2; exit 2 ;; esac
+DISPLACED_NPCS="${DISPLACED_NPCS:-off}"
+DISPLACED_REFS="${DISPLACED_REFS-}"
+case "$DISPLACED_NPCS" in off|report|apply) ;; *) echo "--displaced-npcs must be off, report or apply" >&2; exit 2 ;; esac
+# OT3-876: an apply never defaults to "everything": the operator names what was approved.
+if [ "$DISPLACED_NPCS" = apply ] && [ -z "$DISPLACED_REFS" ]; then
+  echo "--displaced-npcs apply needs --displaced-refs: all, or the refKeys approved from a report (c:<index>:<file>,...)" >&2; exit 2
+fi
+if [ -n "$DISPLACED_REFS" ]; then
+  [ "$DISPLACED_NPCS" = apply ] || { echo "--displaced-refs only goes with --displaced-npcs apply" >&2; exit 2; }
+  [[ "$DISPLACED_REFS" =~ ^(all|[cn]:[0-9]+(:[0-9]+)?(,[cn]:[0-9]+(:[0-9]+)?)*)$ ]] \
+    || { echo "--displaced-refs '$DISPLACED_REFS' must be all or refKeys c:<index>:<file> / n:<netId>, comma-separated" >&2; exit 2; }
+fi
 
 # OT3-322: every value that reaches a remote shell is validated against a conservative pattern
 # here, and is also %q-quoted where it is interpolated (q below). Nothing secret is echoed.
@@ -477,6 +504,18 @@ echo "    backup on $HOST: $BACKUP_DIR/sqlite-$STAMP/ and $BACKUP_DIR/data-$STAM
 echo "    PRIVATE (dir 700, files owner-only): accounts, TOTP secrets, the gateway token. Copy off-box"
 echo "    over an encrypted channel only. Retention: nothing is deleted automatically; prune old"
 echo "    $BACKUP_DIR/*-<stamp> by hand once a newer deploy has proven healthy."
+
+# ---------------------------------------------------------------- 5b. displaced NPCs (OT3-876)
+if [ "$DISPLACED_NPCS" != off ]; then
+  if [ "$HAVE_PREV" != 1 ]; then
+    say "5b/8 displaced NPCs: skipped (no previous peer container: no world to check)"
+  else
+    say "5b/8 displaced NPCs ($DISPLACED_NPCS${DISPLACED_REFS:+, refs $DISPLACED_REFS}): the server is stopped and backed up"
+    remote_script "$DISPLACED_NPCS" "$HOST_SUDO" "$PEER_CID" "$PEER_TAG" "$DATA_DIR" "$BACKUP_DIR" \
+        "$BACKUP_DIR/data-$STAMP.tar.gz" "$STAMP" "${DISPLACED_REFS:--}" < "$REPO/deploy/lib/displaced-npcs-host.sh" \
+      || echo "    WARN: the displaced-NPC step did not complete (above); the deploy goes on with the world data as it was" >&2
+  fi
+fi
 
 # ---------------------------------------------------------------- 6. up
 up_both() {
