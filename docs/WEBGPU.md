@@ -35,7 +35,7 @@ The rules this work keeps:
 | OT3-252 | WG10 post-processing | **wired on the WG6 path, unbaked (2026-11-24)**: the scene renders into the post targets, the omwfx chain records as WebGPU passes with the WG5 modules, copy fallback, MSAA + post, live HUD toggles; normals not available (reason below) | `wasm-build/webgpu/wg_post.{hpp,cpp}`, bridge `recordPostCanvas`/`recordPostPass`/`beginPostScene`, `wgpu_scene.cpp` `beginPostScenePass`/`postTexture`, `wgsl-prep.mjs` clipFlip; host tests `webgpu/test/wg_post_test.cpp`, `server/test/webgpu-wgsl.test.ts` |
 | OT3-253 | WG11 GUI and maps | **wired on the WG6 path, unbaked** (MyGUI batches, in-place fog upload, overlay viewports, `projectionMatrix` remap; global-map cpuCopy readback left for WG12) | `wasm-build/webgpu/wg_gui.{hpp,cpp}`, `openmw/components/myguiplatform/myguiwebgpu.hpp` + the `OMW_WEBGPU` tail of `myguirendermanager.cpp`, bridge `recordGuiBatch`, hand WGSL `webgpu/wgsl/templates/compatibility/gui.*.wgsl`; host tests `webgpu/test/{wg_gui,scene_logic}_test.cpp`, `server/test/webgpu-build.test.ts` |
 | OT3-254 | WG12 readback | **F12 + thumbnails wired (glReadPixels interposer + warm grabs), unbaked; globalmap cpuCopy waits for WG6/WG11** | `wasm-build/webgpu/wg_readback.{hpp,cpp}`, `wg_readpixels.cpp`, bridge `isReadbackCallback`; host test `webgpu/test/wg_readback_test.cpp` |
-| OT3-255 | WG13 selection/fallback/device loss | **done** (unit-tested; needs a browser run) | `play/index.html` `/*RENDERER*/`, `/*RENDERER_BOOT*/`; `server/test/renderer-select.test.ts` |
+| OT3-255 | WG13 selection/fallback/device loss | **done** (unit-tested; needs a browser run). 2026-11-27: any failure while running (device lost, an error burst, a failed engine start) reloads the tab onto WebGL2 | `play/index.html` `/*RENDERER*/`, `/*RENDERER_BOOT*/`, `omw_webgpu.cpp` page hooks; `server/test/renderer-select.test.ts` |
 | OT3-256 | WG14 harness modes | **flags verified on the Arc (probe), no scenario yet** | `wasm-build/gpu-modes.mjs`, mp-harness/smoke, run-harness `HARNESS_RENDERER`, Dockerfile.harness-peer `WEBGPU` |
 | OT3-257 | WG15 measure | **plumbing done**, no numbers | perf-ab.mjs fields, `wasm-build/perf-table.mjs` |
 | OT3-258 | WG16 rollout | **plumbing done**, plan below | policy/setting/telemetry in index.html, `deploy/mp-health.py` section |
@@ -183,14 +183,31 @@ ignores the saved setting. Falls back to WebGL2 with one `[renderer] webgl2 (fal
 webgpu, asked by <source>: <reason>)` line (err class, so it reaches /clientlog) for:
 `no-navigator-gpu`, `no-adapter`, `request-adapter-threw|failed`,
 `missing-feature:texture-compression-bc`, `software-adapter` (unless forced by `?renderer=`, which
-the SwiftShader harness mode needs), `device-lost-repeatedly` (two losses in this tab),
+the SwiftShader harness mode needs), `failed-this-tab:<why>` (below),
 `engine-without-webgpu`. Required/optional features live in `OMW_GPU_FEATURES` and in
 `kFeatures` of omw_webgpu.cpp; a test keeps the two equal.
 
-Device loss: the engine calls `window.omwWebGpuDeviceLost(reason, message)` (not for a deliberate
-destroy), which syncs saves, shows the same "Graphics context lost" overlay as a lost WebGL
-context and reloads; the log line contains "context lost", which smoke.mjs already matches (it
-now also matches "device lost"). The second loss in a tab reloads onto WebGL2.
+**Failure while running (OT3-255, 2026-11-27): one path, `omwWebGpuFail(why)`.** Every way a
+WebGPU run can break after the page chose it sends the tab back to WebGL2 without ending the game:
+
+| why | from |
+|---|---|
+| `device-lost` | the engine's device-lost callback -> `window.omwWebGpuDeviceLost(reason, message)` (not for a deliberate destroy) |
+| `gpu-errors` | the engine's uncaptured-error callback -> `window.omwWebGpuError(type, message)`; the page counts them and trips at `OMW_GPU_ERROR_LIMIT` (30 in 10 s: a pipeline or bind group that fails every frame, as bake #7's depth-stencil view did) |
+| `start-failed` | omw_webgpu.cpp `fail()` (requestAdapter/requestDevice/surface/canvas/required feature failed after the page's probe said yes) -> `window.omwWebGpuStartFailed(what, detail)` |
+| `start-refused` | `_omw_webgpu_start()` returned 0 |
+
+It marks the tab (`sessionStorage opentes3.gpuFallback = why`), syncs saves, logs `[renderer]
+webgpu failed: <why> (<detail>) -- reloading on webgl2` (err, so /clientlog has it), shows the
+overlay ("Graphics context lost" for a loss, "Switching graphics to WebGL2" otherwise) and reloads.
+The reload decides WebGL2 at once (`failed-this-tab:<why>`, no probe) and keeps the session:
+single player from the synced saves, online play through the tab's boot fragment and resume
+ticket like any F5 (the server holds the character and an open trade across the reconnect,
+OT3-953). Once per page. Picking a renderer in settings (`omwSetRenderer`) clears the record. A
+loss still logs `[gpu] device lost (WebGPU context lost)`, and smoke.mjs now also treats
+`webgpu failed` as a lost context. Before OT3-255 the first loss reloaded onto WebGPU again and
+only the second fell back, and a failed engine start left `#canvas` black. Telemetry adds
+`gpuErr=<n>` for opted-in boots.
 
 Render scale and tiers: unchanged code paths. The tier logic only writes engine settings, and the
 render scale resizes `#canvas`, which the WebGPU surface follows each frame.

@@ -14,7 +14,8 @@
 // presents that surface once per animation frame, reconfiguring when the canvas size changes
 // (window resize and the render-scale tiers both resize the canvas). Adapter, features and
 // format are logged as [gpu] lines. Device loss (not a deliberate destroy) is handed to the
-// page's omwWebGpuDeviceLost, which runs the lost-context recovery.
+// page's omwWebGpuDeviceLost, uncaptured errors to omwWebGpuError and a failed start to
+// omwWebGpuStartFailed; each can send the tab back to WebGL2 (OT3-255, omwWebGpuFail).
 //
 // What it does NOT do yet: draw the scene. OSG still renders with WebGL2, on a hidden canvas the
 // page swaps in as Module.canvas (a canvas holds only one context type). WG6 replaces the clear
@@ -127,6 +128,14 @@ namespace
     {
         g.state = State::Failed;
         std::printf("[gpu] start failed: %s%s%s\n", what, detail.empty() ? "" : ": ", detail.c_str());
+        // OT3-255: the page chose WebGPU and gave #canvas to it, so a start that fails here would
+        // leave a black screen; the page falls back to WebGL2 (play/index.html omwWebGpuFail).
+        EM_ASM(
+            {
+                if (typeof window !== 'undefined' && window.omwWebGpuStartFailed)
+                    window.omwWebGpuStartFailed(UTF8ToString($0), UTF8ToString($1));
+            },
+            what, detail.c_str());
     }
 
     void notifyPageLost(int reason, const std::string& message)
@@ -237,7 +246,16 @@ namespace
     void onUncapturedError(WGPUDevice const* /*device*/, WGPUErrorType type, WGPUStringView message,
         void* /*u1*/, void* /*u2*/)
     {
-        std::printf("[gpu] error type=%d: %s\n", static_cast<int>(type), str(message).c_str());
+        const std::string msg = str(message);
+        std::printf("[gpu] error type=%d: %s\n", static_cast<int>(type), msg.c_str());
+        // OT3-255: the page counts these; a burst (OMW_GPU_ERROR_LIMIT: a pipeline or bind group
+        // that fails every frame) sends the tab back to WebGL2 (play/index.html omwWebGpuError).
+        EM_ASM(
+            {
+                if (typeof window !== 'undefined' && window.omwWebGpuError)
+                    window.omwWebGpuError($0, UTF8ToString($1));
+            },
+            static_cast<int>(type), msg.c_str());
     }
 
     void onDeviceLost(WGPUDevice const* /*device*/, WGPUDeviceLostReason reason, WGPUStringView message,

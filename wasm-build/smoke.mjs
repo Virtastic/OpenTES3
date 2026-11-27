@@ -170,7 +170,7 @@ let contextLost = false;
     if (m.method === 'Runtime.consoleAPICalled') {
       const txt = (m.params.args || []).map((a) => a.value ?? a.description ?? '').join(' ');
       logs.push('[' + m.params.type + '] ' + txt);
-      if (/webglcontextlost|context lost|device lost/i.test(txt)) contextLost = true; // 'device lost': WebGPU (OT3-255)
+      if (/webglcontextlost|context lost|device lost|webgpu failed/i.test(txt)) contextLost = true; // 'device lost', 'webgpu failed': WebGPU fell back mid-run (OT3-255)
     } else if (m.method === 'Runtime.exceptionThrown') {
       const e = m.params.exceptionDetails;
       errors.push('EXC: ' + (e.exception?.description || e.text));

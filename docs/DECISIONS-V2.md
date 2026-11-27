@@ -924,3 +924,29 @@ milliseconds late.
 
 **Needs** a peer (tier2) rebuild (server TS). There is no engine change. The players.db migration
 `007-cell-redo` and the world.db migration `005-ident` are additive.
+
+## OT3-255 A WebGPU failure while running sends the tab to WebGL2 at once (2026-11-27, delegated)
+
+**Decision.** Once the page has chosen WebGPU, any failure of the running engine reloads the tab
+onto WebGL2, and the tab stays on WebGL2 until it is closed or the player picks a renderer again
+in settings. The failures are: the device is lost; 30 uncaptured WebGPU errors arrive within 10 s;
+the engine's own adapter, device or surface request fails after the page's probe said yes; or
+`_omw_webgpu_start` refuses. The first device loss already falls back. Before this change, the
+first loss retried WebGPU and only the second fell back.
+
+**Why.** WebGPU is the experimental renderer and WebGL2 is the proven one. A reload onto the
+renderer that just failed risks a second interruption in the same play session, and in online
+play every reload is a reconnect. Each failure kind used to end badly: an error burst drew a black
+frame forever (an invalid bind group fails every frame, as bake #7 showed), and a failed engine
+start left `#canvas` to a WebGPU surface that never presented. The threshold of 30 errors in 10 s
+is half a second of per-frame failure at 60 fps. A one-off warm-up error does not come near it.
+
+**How.** `play/index.html` `omwWebGpuFail(why)` marks the tab (`sessionStorage
+opentes3.gpuFallback`), syncs saves, logs one err line (`[renderer] webgpu failed: <why>`, which
+reaches /clientlog), shows the overlay and reloads. The reload resumes the game: single player
+from the synced saves, online play through the tab's boot fragment and resume ticket, as an F5
+does. The engine reports to the page from `omw_webgpu.cpp`: `omwWebGpuDeviceLost`,
+`omwWebGpuError` and `omwWebGpuStartFailed`. A WebGL2 boot ignores all three. Tests are in
+`server/test/renderer-select.test.ts`. Rejected: a live swap to the hidden WebGL2 canvas without a
+reload. The hidden context has been "quiet" (OT3-920: 1x1 textures, no uploads) since the first
+WebGPU frame, so it has nothing left to draw the world with.

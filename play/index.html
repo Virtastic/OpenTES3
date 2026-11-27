@@ -1574,8 +1574,10 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
  // default in OMW_RENDERER_POLICY, which ships EMPTY (webgl2 for every family) and is the switch
  // a later rollout flips without a rebake. Any failure on the way falls back to WebGL2 with a
  // one-line reason: no navigator.gpu, no adapter, a missing required feature, a software
- // adapter that nobody forced, two device losses in this tab, or an engine baked without
- // WebGPU (OMW_WEBGPU=1 in wasm-build/link-openmw.sh; the default bake has none). docs/WEBGPU.md.
+ // adapter that nobody forced, or an engine baked without WebGPU (OMW_WEBGPU=1 in
+ // wasm-build/link-openmw.sh; the default bake has none). A failure WHILE RUNNING (device lost,
+ // an error burst, the engine's own start failing) reloads the tab onto WebGL2 and keeps it
+ // there (omwWebGpuFail). docs/WEBGPU.md.
  /*RENDERER*/
  // The adapter features the engine needs, in ONE place (WG4 logs the same list engine-side).
  // required: Morrowind's textures are BC (DXT) DDS and there is no CPU decode path yet (WG6),
@@ -1632,12 +1634,15 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
      return r;
    }, function(){ return { ok: false, reason: 'request-adapter-failed' }; });
  }
- // The decision. lostCount: WebGPU device losses in this tab (sessionStorage); two and the tab
- // stays on WebGL2 until it is closed. probe is null when WebGPU was never wanted.
- function omwRendererDecide(req, probe, lostCount){
+ // The decision. tabFailed: why WebGPU already failed in this tab while running (device-lost,
+ // gpu-errors, start-failed, start-refused; sessionStorage, set by omwWebGpuFail), or ''. Any
+ // such failure keeps the tab on WebGL2 until it is closed or the player picks a renderer again
+ // (OT3-255: a reload onto the renderer that just failed would risk a second interruption).
+ // probe is null when WebGPU was never wanted, or when tabFailed made probing pointless.
+ function omwRendererDecide(req, probe, tabFailed){
    if (req.want !== 'webgpu') return { chosen: 'webgl2', source: req.source, reason: req.source };
    var fb = function(why){ return { chosen: 'webgl2', source: req.source, reason: why, fellBack: true }; };
-   if ((lostCount | 0) >= 2) return fb('device-lost-repeatedly');
+   if (tabFailed) return fb('failed-this-tab:' + tabFailed);
    if (!probe || !probe.ok) return fb((probe && probe.reason) || 'no-probe');
    return { chosen: 'webgpu', source: req.source, reason: req.source };
  }
@@ -1659,35 +1664,79 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
    return ' renderer=' + r.chosen + ' rAsk=' + r.source
      + (r.adapter ? ' adapter=' + String(r.adapter).replace(/\s+/g, '_') : '')
      + (r.fellBack ? ' rFallback=' + r.reason : '')
-     + ' gpuLost=' + (r.lost | 0);
+     + ' gpuLost=' + (r.lost | 0)
+     + ' gpuErr=' + (r.gpuErr | 0);
+ }
+ // OT3-255: how many WebGPU errors (the device's uncaptured validation/out-of-memory/internal
+ // errors, which the engine hands to omwWebGpuError) in how long before the tab gives up on
+ // WebGPU. A broken pipeline or bind group fails EVERY frame (bake #7's depth-stencil view drew
+ // a black frame at 60 errors a second), so 30 in 10 s is half a second of that; a one-off
+ // error at warm-up never gets near it.
+ var OMW_GPU_ERROR_LIMIT = { count: 30, windowMs: 10000 };
+ // times: the error timestamps still inside the window (mutated). True when this one trips it.
+ function omwGpuErrorTrip(times, now, limit){
+   times.push(now);
+   while (times.length && now - times[0] > limit.windowMs) times.shift();
+   return times.length >= limit.count;
  }
  /*END RENDERER*/
  /*RENDERER_BOOT*/
  (function(){
    var store = function(op, k, v){ try { return op === 'get' ? localStorage.getItem(k) : op === 'set' ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch (e) { return null; } };
-   var lostCount = function(){ try { return Number(sessionStorage.getItem('opentes3.gpuLost')) || 0; } catch (e) { return 0; } };
+   var sess = function(op, k, v){ try { return op === 'get' ? sessionStorage.getItem(k) : op === 'set' ? sessionStorage.setItem(k, v) : sessionStorage.removeItem(k); } catch (e) { return null; } };
+   var lostCount = function(){ return Number(sess('get', 'opentes3.gpuLost')) || 0; };
    window.__omwRendererTelemetry = function(){ return omwRendererTelemetry(window.__omwRenderer); };
    // The settings switch (WG16): 'webgpu', 'webgl2', or null for the browser's default. Persists
-   // and reloads, because the renderer is fixed for the life of the engine.
+   // and reloads, because the renderer is fixed for the life of the engine. Picking again is the
+   // player saying "try it", so this tab's failure record goes too.
    window.omwSetRenderer = function(r){
      if (r === 'webgpu' || r === 'webgl2') store('set', 'opentes3.renderer', r); else store('del', 'opentes3.renderer');
-     try { sessionStorage.removeItem('opentes3.gpuLost'); } catch (e) {}
+     sess('del', 'opentes3.gpuLost'); sess('del', 'opentes3.gpuFallback');
+     try { if (window.__omwSync) window.__omwSync(); } catch (e) {}
      location.reload();
    };
    // Called by the engine loader with the versioned engine dir. Returns the decision directly
    // for a WebGL2 boot (the default: nothing awaited, nothing probed) or a Promise of it.
    window.omwSelectRenderer = function(){
      var req = omwRendererRequest(location.search, store('get', 'opentes3.renderer'), OMW_RENDERER_POLICY, omwBrowserFamily(navigator.userAgent));
+     var tabFailed = sess('get', 'opentes3.gpuFallback') || '';
      var finish = function(dec, probe){
        dec.adapter = probe && probe.adapter ? omwAdapterName(probe.adapter) : '';
        dec.lost = lostCount();
+       dec.gpuErr = 0;
        window.__omwRenderer = dec;
        if (req.want === 'webgpu') append(omwRendererLine(dec, probe), dec.fellBack ? 'err' : undefined);
        return dec;
      };
-     if (req.want !== 'webgpu') return finish(omwRendererDecide(req, null, 0), null);
+     // A WebGL2 boot, or a tab where WebGPU already failed: decided now, nothing probed.
+     if (req.want !== 'webgpu' || tabFailed) return finish(omwRendererDecide(req, null, tabFailed), null);
      return omwWebGpuProbe(navigator.gpu, OMW_GPU_FEATURES, req.source === 'url')
-       .then(function(probe){ return finish(omwRendererDecide(req, probe, lostCount()), probe); });
+       .then(function(probe){ return finish(omwRendererDecide(req, probe, ''), probe); });
+   };
+   // OT3-255: WEBGPU FAILED WHILE RUNNING -> WebGL2, same session. One path for every way a
+   // running (or starting) WebGPU engine can fail: the device is lost, its errors pass
+   // OMW_GPU_ERROR_LIMIT, or the engine cannot start it (no adapter/device/surface once asked;
+   // start refused). The tab is marked (sessionStorage opentes3.gpuFallback = why), saves are
+   // synced, the reason is logged as err (so it reaches /clientlog) and the page reloads, which
+   // boots WebGL2 without a probe. The reload keeps the session: single player reloads from the
+   // synced saves, and online play comes back through the tab's boot fragment and resume ticket
+   // like any F5 (the server holds the character, and an open trade, across the reconnect).
+   // A WebGL2 boot never gets here. Once per page: a loss after an error burst is the same event.
+   var failing = false;
+   window.omwWebGpuFail = function(why, detail, title){
+     var r = window.__omwRenderer;
+     if (failing || !r || r.chosen !== 'webgpu') return false;
+     failing = true;
+     r.failed = why;
+     sess('set', 'opentes3.gpuFallback', why);
+     try { if (window.__omwSync) window.__omwSync(); } catch (ex) {}
+     append('[renderer] webgpu failed: ' + why + (detail ? ' (' + String(detail).slice(0, 200) + ')' : '')
+       + ' -- reloading on webgl2', 'err');
+     fatalOverlay(title || 'Switching graphics to WebGL2',
+       'WebGPU stopped working in this browser (' + why + '). Your game is safe. '
+       + 'Reloading with WebGL2 for this tab…');
+     setTimeout(function(){ location.reload(); }, 2500);
+     return true;
    };
    // Called from Module.onRuntimeInitialized, after instantiation and BEFORE main() creates the
    // GL context. The only point where the page can see whether this engine was baked with
@@ -1696,6 +1745,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
    // WebGPU presents a cleared frame; the scene arrives with WG6). A no-op for a WebGL2 boot.
    window.omwRendererEngineReady = function(M){
      var r = window.__omwRenderer;
+     window.__omwEngineWebGpu = !!(M && typeof M._omw_webgpu_start === 'function');
      if (!r || r.chosen !== 'webgpu') return;
      if (typeof M._omw_webgpu_start !== 'function') {
        r.chosen = 'webgl2'; r.fellBack = true; r.reason = 'engine-without-webgpu';
@@ -1716,21 +1766,34 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
      main.setAttribute('data-omw-surface', 'webgpu');
      var ok = 0;
      try { ok = M._omw_webgpu_start(); } catch (e) { append('[gpu] start threw: ' + e, 'err'); }
-     if (!ok) append('[gpu] engine refused to start WebGPU (see [gpu] lines above)', 'err');
+     // #canvas now belongs to WebGPU, so a refusal would leave the player a black screen.
+     if (!ok) window.omwWebGpuFail('start-refused', 'see [gpu] lines above');
    };
    // The engine calls this from its device-lost callback (not for a deliberate destroy). Same
-   // recovery as a lost WebGL context (sync saves, say so, reload); the second loss in a tab
-   // sends the reload to WebGL2. The words 'context lost' are what smoke.mjs watches for.
+   // overlay as a lost WebGL context; the reload lands on WebGL2 (omwWebGpuFail). The words
+   // 'context lost' / 'device lost' are what smoke.mjs watches for.
    window.omwWebGpuDeviceLost = function(reason, message){
      var n = lostCount() + 1;
-     try { sessionStorage.setItem('opentes3.gpuLost', String(n)); } catch (e) {}
+     sess('set', 'opentes3.gpuLost', String(n));
      if (window.__omwRenderer) window.__omwRenderer.lost = n;
-     try { if (window.__omwSync) window.__omwSync(); } catch (ex) {}
      append('[gpu] device lost (WebGPU context lost) reason=' + reason + ' n=' + n + ' ' + String(message || '').slice(0, 200), 'err');
-     fatalOverlay('Graphics context lost',
-       'The browser reset the GPU device (driver reset or resource pressure). '
-       + 'Your saves are safe. Reloading…' + (n >= 2 ? ' (switching to WebGL2 for this tab)' : ''));
-     setTimeout(function(){ location.reload(); }, 2500);
+     window.omwWebGpuFail('device-lost', 'reason=' + reason, 'Graphics context lost');
+   };
+   // The engine's uncaptured-error callback (omw_webgpu.cpp onUncapturedError); the engine has
+   // already printed the error itself as a [gpu] error line.
+   var errTimes = [];
+   window.omwWebGpuError = function(type, message){
+     var r = window.__omwRenderer;
+     if (!r || r.chosen !== 'webgpu') return;
+     r.gpuErr = (r.gpuErr | 0) + 1;
+     if (omwGpuErrorTrip(errTimes, Date.now(), OMW_GPU_ERROR_LIMIT))
+       window.omwWebGpuFail('gpu-errors', errTimes.length + ' in ' + (OMW_GPU_ERROR_LIMIT.windowMs / 1000) + ' s, last type='
+         + type + ': ' + String(message || '').slice(0, 160));
+   };
+   // The engine asked for an adapter/device/surface after the page chose WebGPU and did not get
+   // one (omw_webgpu.cpp fail()): the page's probe said yes, the engine's own request said no.
+   window.omwWebGpuStartFailed = function(what, detail){
+     window.omwWebGpuFail('start-failed', String(what || '') + (detail ? ': ' + detail : ''));
    };
  })();
  /*END RENDERER_BOOT*/

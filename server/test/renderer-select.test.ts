@@ -22,7 +22,8 @@ const block = (name: string) => {
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Any = any;
 const lib = (): Any => new Function(`${block('RENDERER')}; return { OMW_GPU_FEATURES, OMW_RENDERER_POLICY, omwBrowserFamily,
-  omwRendererRequest, omwWebGpuProbe, omwRendererDecide, omwRendererLine, omwRendererTelemetry };`)();
+  omwRendererRequest, omwWebGpuProbe, omwRendererDecide, omwRendererLine, omwRendererTelemetry,
+  OMW_GPU_ERROR_LIMIT, omwGpuErrorTrip };`)();
 
 function adapter(features: string[], info: Record<string, unknown> = { vendor: 'nvidia', architecture: 'ampere' }) {
   return { features: new Set(features), info };
@@ -71,28 +72,32 @@ test('probe: every way WebGPU is unusable names its reason', opts, async () => {
 
 test('decision, log line and telemetry', opts, async () => {
   const L = lib(), F = L.OMW_GPU_FEATURES;
-  const def = L.omwRendererDecide({ want: 'webgl2', source: 'default' }, null, 0);
+  const def = L.omwRendererDecide({ want: 'webgl2', source: 'default' }, null, '');
   assert.equal(def.chosen, 'webgl2'); assert.equal(def.fellBack, undefined);
   assert.equal(L.omwRendererTelemetry({ ...def, lost: 0 }), '', 'a default boot adds nothing to [telemetry]');
   const hw = await L.omwWebGpuProbe(gpu(adapter(['texture-compression-bc'])), F, false);
-  const ok = L.omwRendererDecide({ want: 'webgpu', source: 'setting' }, hw, 0);
+  const ok = L.omwRendererDecide({ want: 'webgpu', source: 'setting' }, hw, '');
   assert.equal(ok.chosen, 'webgpu');
   assert.equal(L.omwRendererLine(ok, hw), '[renderer] webgpu (asked by setting) adapter=nvidia/ampere optional=none');
-  assert.equal(L.omwRendererTelemetry({ ...ok, adapter: 'nvidia/ampere', lost: 0 }), ' renderer=webgpu rAsk=setting adapter=nvidia/ampere gpuLost=0');
-  const lost = L.omwRendererDecide({ want: 'webgpu', source: 'url' }, hw, 2);
-  assert.deepEqual([lost.chosen, lost.reason, lost.fellBack], ['webgl2', 'device-lost-repeatedly', true]);
+  assert.equal(L.omwRendererTelemetry({ ...ok, adapter: 'nvidia/ampere', lost: 0, gpuErr: 3 }), ' renderer=webgpu rAsk=setting adapter=nvidia/ampere gpuLost=0 gpuErr=3');
+  // OT3-255: a tab where WebGPU already failed while running stays on WebGL2, whoever asked.
+  for (const why of ['device-lost', 'gpu-errors', 'start-failed', 'start-refused']) {
+    const after = L.omwRendererDecide({ want: 'webgpu', source: 'url' }, hw, why);
+    assert.deepEqual([after.chosen, after.reason, after.fellBack], ['webgl2', 'failed-this-tab:' + why, true]);
+  }
   const none = await L.omwWebGpuProbe(undefined, F, false);
-  const fb = L.omwRendererDecide({ want: 'webgpu', source: 'policy' }, none, 0);
+  const fb = L.omwRendererDecide({ want: 'webgpu', source: 'policy' }, none, '');
   assert.equal(L.omwRendererLine(fb, none), '[renderer] webgl2 (fallback from webgpu, asked by policy: no-navigator-gpu)');
-  assert.equal(L.omwRendererTelemetry({ ...fb, lost: 1 }), ' renderer=webgl2 rAsk=policy rFallback=no-navigator-gpu gpuLost=1');
+  assert.equal(L.omwRendererTelemetry({ ...fb, lost: 1 }), ' renderer=webgl2 rAsk=policy rFallback=no-navigator-gpu gpuLost=1 gpuErr=0');
 });
 
 // The boot glue, run against stubs: what a default boot does, and what an opt-in one does.
-function boot(search: string, opt: { stored?: string | null; gpu?: unknown; lost?: number } = {}) {
+function boot(search: string, opt: { stored?: string | null; gpu?: unknown; lost?: number; failed?: string } = {}) {
   const logs: [string, string | undefined][] = [], overlays: string[] = [];
   const ls = new Map<string, string>(opt.stored ? [['opentes3.renderer', opt.stored]] : []);
   const ss = new Map<string, string>(opt.lost ? [['opentes3.gpuLost', String(opt.lost)]] : []);
-  let gpuAsked = 0, reloaded = 0;
+  if (opt.failed) ss.set('opentes3.gpuFallback', opt.failed);
+  let gpuAsked = 0, reloaded = 0, synced = 0;
   const main = { width: 640, height: 360, attrs: {} as Record<string, string>, setAttribute(k: string, v: string) { this.attrs[k] = v; } };
   const g: Any = {
     location: { search, reload: () => { reloaded++; } },
@@ -105,10 +110,11 @@ function boot(search: string, opt: { stored?: string | null; gpu?: unknown; lost
     append: (t: string, c?: string) => logs.push([t, c]),
     fatalOverlay: (t: string) => overlays.push(t),
     setTimeout: (f: () => void) => f(),
+    __omwSync: () => { synced++; },
   };
   g.window = g;
   vm.runInNewContext(`${block('RENDERER')}\n${block('RENDERER_BOOT')}`, g);
-  return { g, logs, overlays, ls, ss, main, gpuAsked: () => gpuAsked, reloaded: () => reloaded };
+  return { g, logs, overlays, ls, ss, main, gpuAsked: () => gpuAsked, reloaded: () => reloaded, synced: () => synced };
 }
 
 test('a default boot: synchronous WebGL2, navigator.gpu never touched, nothing logged', opts, () => {
@@ -132,7 +138,7 @@ test('opt-in boots: fallbacks are logged once as err, a WebGPU engine moves GL o
   const ok = boot('', { stored: 'webgpu', gpu: gpu(adapter(['texture-compression-bc'])) });
   const r2 = await ok.g.omwSelectRenderer();
   assert.equal(r2.chosen, 'webgpu');
-  assert.match(ok.g.__omwRendererTelemetry(), /^ renderer=webgpu rAsk=setting adapter=nvidia\/ampere gpuLost=0$/);
+  assert.match(ok.g.__omwRendererTelemetry(), /^ renderer=webgpu rAsk=setting adapter=nvidia\/ampere gpuLost=0 gpuErr=0$/);
   // An engine baked WITHOUT WebGPU: back to WebGL2, said once, #canvas untouched.
   const plain: Any = { canvas: 'orig' };
   ok.g.omwRendererEngineReady(plain);
@@ -148,19 +154,93 @@ test('opt-in boots: fallbacks are logged once as err, a WebGPU engine moves GL o
   assert.equal(ok2.main.attrs['data-omw-surface'], 'webgpu');
 });
 
-test('device loss: same recovery as a lost WebGL context, the second loss falls back', opts, async () => {
-  const b = boot('?renderer=webgpu', { gpu: gpu(adapter(['texture-compression-bc'])), lost: 1 });
+const HW = () => gpu(adapter(['texture-compression-bc']));
+
+test('OT3-255 device loss: the lost-context overlay, saves synced, and the reload lands on WebGL2 at once', opts, async () => {
+  const b = boot('?renderer=webgpu', { gpu: HW() });
   await b.g.omwSelectRenderer();
   b.g.omwWebGpuDeviceLost(1, 'driver reset');
-  assert.equal(b.ss.get('opentes3.gpuLost'), '2'); assert.equal(b.reloaded(), 1);
+  assert.equal(b.ss.get('opentes3.gpuLost'), '1');
+  assert.equal(b.ss.get('opentes3.gpuFallback'), 'device-lost');
+  assert.equal(b.reloaded(), 1); assert.equal(b.synced(), 1);
   assert.deepEqual(b.overlays, ['Graphics context lost']);
-  assert.match(b.logs.at(-1)![0], /context lost/, 'smoke.mjs matches /context lost/');
-  const again = boot('?renderer=webgpu', { gpu: gpu(adapter(['texture-compression-bc'])), lost: 2 });
-  assert.equal((await again.g.omwSelectRenderer()).reason, 'device-lost-repeatedly');
-  // the settings switch persists and clears the loss count
-  again.g.omwSetRenderer('webgl2');
-  assert.equal(again.ls.get('opentes3.renderer'), 'webgl2'); assert.equal(again.ss.has('opentes3.gpuLost'), false);
+  assert.ok(b.logs.some(([t, c]) => /device lost \(WebGPU context lost\)/.test(t) && c === 'err'), 'smoke.mjs matches /context lost|device lost/');
+  assert.ok(b.logs.some(([t, c]) => t.startsWith('[renderer] webgpu failed: device-lost') && c === 'err'), 'the fallback reason reaches /clientlog');
+  // Once per page: an error burst or a second callback after the loss is the same event.
+  b.g.omwWebGpuDeviceLost(1, 'again'); b.g.omwWebGpuStartFailed('requestDevice', 'x');
+  assert.equal(b.reloaded(), 1); assert.equal(b.overlays.length, 1);
+  // The reload (same tab): WebGL2, decided synchronously, navigator.gpu never asked.
+  const again = boot('?renderer=webgpu', { gpu: HW(), lost: 1, failed: 'device-lost' });
+  const r = again.g.omwSelectRenderer();
+  assert.equal(typeof r.then, 'undefined', 'no probe after a failure in this tab');
+  assert.deepEqual([r.chosen, r.reason, r.fellBack], ['webgl2', 'failed-this-tab:device-lost', true]);
+  assert.equal(again.gpuAsked(), 0);
+  assert.deepEqual(again.logs, [['[renderer] webgl2 (fallback from webgpu, asked by url: failed-this-tab:device-lost)', 'err']]);
+  assert.match(again.g.__omwRendererTelemetry(), / renderer=webgl2 rAsk=url rFallback=failed-this-tab:device-lost gpuLost=1 gpuErr=0$/);
+  // The settings switch persists and clears this tab's failure record (the player says "try it").
+  again.g.omwSetRenderer('webgpu');
+  assert.equal(again.ls.get('opentes3.renderer'), 'webgpu');
+  assert.equal(again.ss.has('opentes3.gpuLost'), false); assert.equal(again.ss.has('opentes3.gpuFallback'), false);
+  assert.equal(again.synced(), 1, 'saves synced before the switch reloads');
   again.g.omwSetRenderer(null); assert.equal(again.ls.has('opentes3.renderer'), false);
+});
+
+test('OT3-255 an error burst falls back; scattered errors do not', opts, async () => {
+  const L = lib(), lim = L.OMW_GPU_ERROR_LIMIT;
+  assert.deepEqual(lim, { count: 30, windowMs: 10000 });
+  const t: number[] = [];
+  for (let i = 0; i < 29; i++) assert.equal(L.omwGpuErrorTrip(t, 1000 + i * 10, lim), false);
+  assert.equal(L.omwGpuErrorTrip(t, 1300, lim), true, 'the 30th inside 10 s trips');
+  const slow: number[] = [];
+  for (let i = 0; i < 200; i++) assert.equal(L.omwGpuErrorTrip(slow, i * 400, lim), false, 'one error every 0.4 s never reaches 30 in 10 s');
+
+  const b = boot('', { stored: 'webgpu', gpu: HW() });
+  await b.g.omwSelectRenderer();
+  for (let i = 0; i < 29; i++) b.g.omwWebGpuError(2, 'Invalid BindGroup');
+  assert.equal(b.reloaded(), 0); assert.equal(b.g.__omwRenderer.gpuErr, 29);
+  assert.match(b.g.__omwRendererTelemetry(), / gpuErr=29$/);
+  b.g.omwWebGpuError(2, 'Invalid BindGroup');
+  assert.equal(b.reloaded(), 1); assert.equal(b.ss.get('opentes3.gpuFallback'), 'gpu-errors');
+  assert.deepEqual(b.overlays, ['Switching graphics to WebGL2']);
+  assert.match(b.logs.at(-1)![0], /^\[renderer\] webgpu failed: gpu-errors \(30 in 10 s, last type=2: Invalid BindGroup\) -- reloading on webgl2$/);
+  assert.equal(b.logs.at(-1)![1], 'err');
+});
+
+test('OT3-255 the engine failing to start WebGPU falls back instead of leaving a black #canvas', opts, async () => {
+  // The engine's own request fails after the page's probe said yes (omw_webgpu.cpp fail()).
+  const a = boot('?renderer=webgpu', { gpu: HW() });
+  await a.g.omwSelectRenderer();
+  a.g.omwRendererEngineReady({ canvas: 'orig', _omw_webgpu_start: () => { a.g.omwWebGpuStartFailed('requestDevice', 'lost GPU'); return 0; } });
+  assert.equal(a.ss.get('opentes3.gpuFallback'), 'start-failed');
+  assert.equal(a.reloaded(), 1, 'one reload although the start also returned 0');
+  assert.ok(a.logs.some(([t]) => t === '[renderer] webgpu failed: start-failed (requestDevice: lost GPU) -- reloading on webgl2'));
+  // A start that just refuses.
+  const b = boot('?renderer=webgpu', { gpu: HW() });
+  await b.g.omwSelectRenderer();
+  b.g.omwRendererEngineReady({ canvas: 'orig', _omw_webgpu_start: () => 0 });
+  assert.equal(b.ss.get('opentes3.gpuFallback'), 'start-refused'); assert.equal(b.reloaded(), 1);
+});
+
+test('OT3-255 a WebGL2 boot ignores every WebGPU failure callback', opts, () => {
+  const b = boot('');
+  b.g.omwSelectRenderer();
+  b.g.omwRendererEngineReady({ canvas: 'orig', _omw_webgpu_start: () => 1 });
+  assert.equal(b.g.__omwEngineWebGpu, true, 'the page learns the engine can do WebGPU (the settings row)');
+  for (let i = 0; i < 100; i++) b.g.omwWebGpuError(2, 'x');
+  b.g.omwWebGpuDeviceLost(1, 'x'); b.g.omwWebGpuStartFailed('x', 'y');
+  assert.equal(b.reloaded(), 0); assert.equal(b.ss.has('opentes3.gpuFallback'), false); assert.deepEqual(b.overlays, []);
+  const plain = boot('');
+  plain.g.omwSelectRenderer(); plain.g.omwRendererEngineReady({ canvas: 'orig' });
+  assert.equal(plain.g.__omwEngineWebGpu, false);
+});
+
+const cppUrl = new URL('../../wasm-build/webgpu/omw_webgpu.cpp', import.meta.url);
+test('OT3-255 the engine reports errors and a failed start to the page', existsSync(cppUrl) ? {} : { skip: 'wasm-build/ is not part of the server image' }, () => {
+  const cpp = readFileSync(cppUrl, 'utf8');
+  const fn = (name: string) => { const i = cpp.indexOf(name); assert.ok(i >= 0, name); return cpp.slice(i, cpp.indexOf('\n    }\n', i)); };
+  assert.match(fn('void onUncapturedError('), /window\.omwWebGpuError\(\$0, UTF8ToString\(\$1\)\)/);
+  assert.match(fn('void fail('), /window\.omwWebGpuStartFailed\(UTF8ToString\(\$0\), UTF8ToString\(\$1\)\)/);
+  assert.match(fn('void notifyPageLost('), /window\.omwWebGpuDeviceLost\(\$0, msg\)/);
 });
 
 test('page wiring: loader waits only for a promise, runtime hook and telemetry are in place', opts, () => {
