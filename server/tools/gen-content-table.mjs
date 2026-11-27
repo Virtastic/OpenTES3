@@ -72,6 +72,7 @@ const spells = {};
 const effects = {};
 const itemEnch = {}; // item id -> enchantment id
 const enchCharge = {}; // enchantment id -> charge (non-autocalc records only; autocalc needs MGEF costs)
+const enchConstant = new Set(); // OT3-946: enchantment ids of type 3 (ConstantEffect)
 // OT3-322 (M1): an item's true condition maximum (weapon/armor health, tool uses), and the
 // enchantment charge of an enchanted item (resolved after the scan).
 const itemMax = {};
@@ -187,6 +188,7 @@ function scan(path) {
       const d = sub(rec, 'ENDT');
       if (d && d.length >= 16 && (d.readInt32LE(12) & 1) === 0) enchCharge[id] = d.readInt32LE(8);
       else delete enchCharge[id];
+      if (d && d.length >= 4 && d.readInt32LE(0) === 3) enchConstant.add(id); else enchConstant.delete(id);
       n++;
       continue;
     }
@@ -254,10 +256,17 @@ for (const f of files) console.log(`${f}: ${scan(f)} records`);
 // carries its charge); a scripted object, or a speaker's dialogue results, apply the effects of
 // the spells they cast at the player, plus a pseudo-effect per spell they remove (Cure Common
 // Disease 69 for a disease, Cure Blight Disease 70 for a blight, Remove Curse 100 for anything else).
+// OT3-946: an item whose CONSTANT enchantment cures (Restore Attribute, a Cure Disease, Remove
+// Curse) heals its wearer every second with no add the server sees (equipment effects are never
+// relayed): the cure check stands it as a cause while it is worn (curecheck noteEquipped).
+const CONSTANT_CURES = new Set([69, 70, 74, 100]);
+const constantCures = [];
 for (const [item, ench] of Object.entries(itemEnch)) {
   if (effects[ench]) effects[item] = effects[ench];
   if (enchCharge[ench] !== undefined) (itemMax[item] ??= {}).ch = enchCharge[ench];
+  if (enchConstant.has(ench) && (effects[ench] ?? []).some(([e]) => CONSTANT_CURES.has(e))) constantCures.push(item);
 }
+constantCures.sort();
 function magicEffects(m) {
   const e = [];
   for (const sp of m.cast) for (const x of effects[sp] ?? []) e.push(x);
@@ -282,10 +291,10 @@ for (const n of Object.values(npcName)) { const k = n.toLowerCase(); nameCount.s
 const npcNames = [...nameCount].filter(([, c]) => c === 1).map(([k]) => k).sort();
 const doc = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : {};
 const quest = finish(questState, Array.isArray(doc.questItems) ? doc.questItems : []);
-Object.assign(doc, { items: [...items].sort(), spells, races, classes, factions, effects, objectEffects, dialogueEffects, itemMax, itemValues,
+Object.assign(doc, { items: [...items].sort(), spells, races, classes, factions, effects, objectEffects, dialogueEffects, constantCures, itemMax, itemValues,
   questItems: quest.questItems, questCarriers: quest.questCarriers, questContainers: quest.questContainers, npcNames,
   rewardArtifacts: quest.rewardArtifacts, magic });
 writeFileSync(out, JSON.stringify(doc, null, 1) + '\n');
 console.log(`${out}: ${quest.questItems.length} quest items (${quest.derived} from the data), ${Object.keys(quest.questCarriers).length} carriers, ${Object.keys(quest.questContainers).length} containers, ${quest.rewardArtifacts.length} reward artifacts`);
 console.log(`${out}: ${doc.items.length} items, ${Object.keys(spells).length} spells, ${Object.keys(factions).length} factions, ${Object.keys(races).length} races, ${Object.keys(classes).length} classes, ` +
-  `${Object.keys(effects).length} effect lists, ${Object.keys(objectEffects).length} scripted objects, ${Object.keys(dialogueEffects).length} dialogue speakers, ${Object.keys(itemMax).length} item maxima, ${Object.keys(itemValues).length} item values, ${npcNames.length} unique NPC names`);
+  `${Object.keys(effects).length} effect lists, ${Object.keys(objectEffects).length} scripted objects, ${Object.keys(dialogueEffects).length} dialogue speakers, ${constantCures.length} constant cures, ${Object.keys(itemMax).length} item maxima, ${Object.keys(itemValues).length} item values, ${npcNames.length} unique NPC names`);

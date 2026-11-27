@@ -370,6 +370,7 @@ function applyEquipment(ctx: StateCtx, player: Player, final: boolean): void {
   claim.stripped = stripped;
   ctx.store.update(player.charId, (doc) => (doc.equipment = stored), 'debounced');
   player.equipRelayed = kept;
+  cureCheck.noteEquipped(player, Object.values(kept)); // OT3-946: a worn constant Restore is a cure cause
   relayToViewers(ctx.roster, player, 'PlayerEquipment', { id: player.id, slots: equipmentToL(kept) });
 }
 

@@ -63,7 +63,7 @@ const nonEmpty = (v: unknown): boolean => !!v && typeof v === 'object' && Object
 // integration (OT3-278): questCarriers/questContainers are derived from the data too (quest-items.mjs).
 // questItems is BOTH: the generator derives it and the operator may add to it, so the two lists
 // are joined (loadDoc), never one shadowing the other.
-const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'itemMax', 'itemValues', 'factions',
+const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'constantCures', 'itemMax', 'itemValues', 'factions',
   'questCarriers', 'questContainers', 'npcNames', 'rewardArtifacts', 'magic']);
 
 interface ContentTableDoc {
@@ -95,6 +95,9 @@ interface ContentTableDoc {
   effects?: Record<string, [number, number][]>;
   objectEffects?: Record<string, [number, number][]>;
   dialogueEffects?: Record<string, [number, number][]>;
+  // OT3-946 (same tool; absent in older tables): item ids whose CONSTANT-effect enchantment cures
+  // (Restore Attribute, Cure Disease, Remove Curse): a cause while worn. Vanilla has none.
+  constantCures?: string[];
   // OT3-322 (M1): item id -> its true maximum condition (h: weapon/armor health, tool uses) and
   // enchantment charge (ch; only for a non-autocalc enchantment).
   itemMax?: Record<string, { h?: number; ch?: number }>;
@@ -851,6 +854,10 @@ export class ContentTable {
     return ownOf(this.doc.effects, id);
   }
   hasEffects(): boolean { return this.doc.effects !== undefined; }
+  /** OT3-946: is this a content item whose constant-effect enchantment cures (its effects: effectsOf)? */
+  isConstantCure(id: string): boolean {
+    return this.doc.constantCures?.some((x) => x === id.toLowerCase()) === true;
+  }
   objectEffects(recordId: string): [number, number][] | undefined {
     if (!this.doc.objectEffects) return undefined;
     return ownOf(this.doc.objectEffects, recordId) ?? [];

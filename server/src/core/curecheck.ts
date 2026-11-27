@@ -33,6 +33,11 @@
 //             same frame: the effect's own cause, kept ENDED_MS past its removal (below);
 //   level     a level-up (PlayerLevel): the same -- noted, never a cure;
 //   quest     a journal write (JournalEntry: a quest script or dialogue result ran): anything;
+//   equip     (OT3-946) an item worn whose enchantment is CONSTANT and cures (a self-made Restore
+//             Strength ring): it heals every second while worn, and the engine never reports an
+//             equipment effect as an active spell (identity.lua snapActive skips fromEquipment), so
+//             the worn set (PlayerEquipment, only items the pack holds) is a standing cause; valid
+//             mid-fight (the avatar wears the same item). Kept ENDED_MS after it comes off;
 //   transform (OT3-328) a lycanthrope's werewolf form changed (PlayerAppearance isWerewolf):
 //             any attribute -- the engine's setWerewolf saves or restores the stats with the damage
 //             cleared (actorutil.cpp applyWerewolfStats / restoreWerewolfStats), on the avatar too.
@@ -80,7 +85,7 @@ import type { Player } from './players';
 import { refusals } from './refusals';
 
 export type CureCheckMode = 'observe' | 'enforce';
-export type CureCause = 'effect' | 'item' | 'charge' | 'cast' | 'activate' | 'dialogue' | 'rest' | 'level' | 'quest' | 'transform';
+export type CureCause = 'effect' | 'item' | 'charge' | 'cast' | 'activate' | 'dialogue' | 'rest' | 'level' | 'quest' | 'transform' | 'equip';
 /** [magic effect index, attribute index or -1]; ESM order (components/esm3/loadmgef.cpp). */
 export type Eff = [number, number];
 
@@ -139,6 +144,7 @@ interface State {
   observing: Map<string, Observing>; // OT3-732: observe-mode cures whose count waits for a late cause
   talk?: { at: number; effects?: Eff[] };
   standing: Map<string, { at: number; effects: Eff[] }>; // OT3-328: running effects, by instance key
+  equipped?: Eff[]; // OT3-946: the cure effects of the constant enchantments worn now
   loggedAt?: number;
   suppressed: number;
 }
@@ -187,6 +193,8 @@ export const cureCheck = {
   effectsOf: undefined as ((id: string) => Eff[] | undefined) | undefined,
   objectEffects: undefined as ((recordId: string) => Eff[] | undefined) | undefined,
   dialogueEffects: undefined as ((speaker: string) => Eff[] | undefined) | undefined,
+  /** OT3-946: an item's effects when its enchantment is constant (content table or custom record); else undefined. */
+  constantEffectsOf: undefined as ((itemId: string) => Eff[] | undefined) | undefined,
 
   /** The effects of these spells/items (union); undefined when any one is unknown to the table. */
   effectsOfIds(ids: Iterable<string>): Eff[] | undefined {
@@ -243,6 +251,27 @@ export const cureCheck = {
     while (s.causes.length > MAX_CAUSES) s.causes.shift();
   },
   standingCount(p: Player): number { return stateOf(p).standing.size; },
+  /**
+   * OT3-946: the items the player now wears (the server's checked set). Their constant cure
+   * effects stand as an `equip` cause until the next set; what came off stays ENDED_MS.
+   */
+  noteEquipped(p: Player, itemIds: Iterable<string>): void {
+    const fx: Eff[] = [];
+    if (this.constantEffectsOf) {
+      for (const id of itemIds) for (const e of this.constantEffectsOf(id) ?? []) if (CURE_EFFECTS.has(e[0])) fx.push(e);
+    }
+    const s = states.get(p) ?? (fx.length > 0 ? stateOf(p) : undefined);
+    if (!s) return;
+    const was = s.equipped;
+    s.equipped = fx.length > 0 ? fx.slice(0, 64) : undefined;
+    if (was && JSON.stringify(was) !== JSON.stringify(s.equipped)) {
+      const now = this.now();
+      s.causes = s.causes.filter((x) => now - x.at <= ttlOf(x));
+      s.causes.push({ kind: 'equip', at: now, effects: was, ttl: ENDED_MS });
+      while (s.causes.length > MAX_CAUSES) s.causes.shift();
+    }
+    if (s.equipped) this.recheck(p, s);
+  },
   /** The player was hurt on the peer (hp fell, or the world landed an effect on the avatar). */
   noteHit(p: Player): void { stateOf(p).hitAt = this.now(); },
   /** This attribute's damage rose on the record (the peer's Damage Attribute coming back). */
@@ -264,6 +293,7 @@ export const cureCheck = {
       if (now - a.at > STANDING_MS) { s.standing.delete(key); continue; }
       out.push({ kind: 'effect', at: now, effects: a.effects });
     }
+    if (s.equipped) out.push({ kind: 'equip', at: now, effects: s.equipped });
     // An open conversation is a standing dialogue cause (a result can run at any point in it).
     if (s.talk && now - s.talk.at <= MAX_TALK_MS) out.push(s.talk.effects ? { kind: 'dialogue', at: now, effects: s.talk.effects } : { kind: 'dialogue', at: now });
     return out;
@@ -349,7 +379,8 @@ export const cureCheck = {
    *  drunk -- with known effects when a table is loaded (they must then match, like any cause). */
   combatPool(live: Cause[]): Cause[] {
     // OT3-328: and a werewolf transformation (the engine clears the damage on the avatar too).
-    return live.filter((c) => c.kind === 'effect' || c.kind === 'transform' || (c.kind === 'item' && (c.effects !== undefined || !this.effectsOf)));
+    // OT3-946: ...and a worn constant enchantment (the avatar wears it too).
+    return live.filter((c) => c.kind === 'effect' || c.kind === 'transform' || c.kind === 'equip' || (c.kind === 'item' && (c.effects !== undefined || !this.effectsOf)));
   },
 
   /** The causes that may explain a cure: OT3-947 never a rest or a level-up. */

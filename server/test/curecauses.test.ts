@@ -16,6 +16,7 @@ import { cureCheck, CURE_CAUSE_MS, CURE_GRACE_MS, ACTIVATE_CURE_MS, STANDING_MS,
 import { observeItemRestore, noteRepairService, isLycanthrope } from '../src/core/playerstate';
 import type { Player } from '../src/core/players';
 import type { PlayerDoc } from '../src/persist/playerstore';
+import type { JsLike } from '../src/proto/lser';
 import { metrics } from '../src/metrics';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -214,6 +215,33 @@ test('OT3-947: a rest or a level-up cures nothing (the engine heals no attribute
   } finally { o.restore(); }
 });
 
+test('OT3-946: a worn constant-effect Restore cures while worn (mid-fight too, past STANDING_MS); a cast-on-use one does not', () => {
+  const u = unit('enforce');
+  const saved = cureCheck.constantEffectsOf;
+  cureCheck.constantEffectsOf = (id) => (id === 'ring_const_str' ? [[74, 0], [79, 3]] : id === 'amulet_const_fortify' ? [[79, 0]] : undefined);
+  const before = anomalies();
+  try {
+    const p = u.fresh();
+    cureCheck.noteEquipped(p, ['ring_use_str', 'amulet_const_fortify']); // cast on use; a constant Fortify
+    assert.equal(attr(p, 'strength'), 'refuse', 'a cast-on-use ring in the slot cures nothing until used');
+    const counted = anomalies();
+    cureCheck.noteEquipped(p, ['ring_const_str']);
+    assert.equal(attr(p, 'strength'), 'accept', 'the self-made constant Restore Strength ring');
+    u.advance(STANDING_MS + 60_000);
+    assert.equal(attr(p, 'strength'), 'accept', 'worn for hours: still a cause');
+    cureCheck.noteHit(p);
+    assert.equal(attr(p, 'strength'), 'accept', 'mid-fight: the avatar wears it too');
+    assert.equal(anomalies(), counted, 'none of the honest ticks counted');
+    assert.equal(attr(p, 'agility'), 'refuse', 'it restores Strength only');
+    u.advance(5_001); // out of the fight
+    cureCheck.noteEquipped(p, []);
+    assert.equal(attr(p, 'strength'), 'accept', 'its last tick, reported after it came off');
+    u.advance(ENDED_MS + 1);
+    assert.equal(attr(p, 'strength'), 'refuse', 'off: no cause');
+    assert.ok(anomalies() > before);
+  } finally { cureCheck.constantEffectsOf = saved; u.restore(); }
+});
+
 // ---------------------------------------------------------------- unit: repairs and recharges
 const P = () => ({ name: 'smith', accountKey: 'r328' } as Player);
 const inv = (o: Record<string, number>) => Object.entries(o).map(([id, n]) => ({ id, n }));
@@ -291,6 +319,10 @@ const TABLE = {
   objectEffects: {},
   dialogueEffects: {},
 };
+// OT3-946: what world.lua recordData() sends for a self-enchanted ring (recordschema.test.ts).
+const RING = (enchant: string) => ({ name: 'My Ring', model: 'meshes/c/c_ring_common01.nif', icon: 'icons/c/tx_ring_common01.dds',
+  weight: 0.1, value: 300, type: 8, enchantCapacity: 10, enchant });
+const RESTORE_STR = [{ id: 'restoreattribute', affectedAttribute: 'strength', range: 0, area: 0, magnitudeMin: 1, magnitudeMax: 1, duration: 0 }];
 async function world(t: { after(fn: () => unknown): void }) {
   const dataDir = tmpDataDir();
   writeFileSync(join(dataDir, 'content-table.json'), JSON.stringify(TABLE));
@@ -352,6 +384,36 @@ test('OT3-328 wire, enforce: a relayed 30 s Restore Strength still cures 25 s af
   a.sendEvent('PlayerAttributes', { strength: 50, strength_damage: 0 });
   const back = await a.waitEvent('SelfAttrDamage', undefined, 6000); // refused after the grace
   assert.deepEqual((back.value as { damage: Record<string, number> }).damage, { strength: 6 });
+});
+
+test('OT3-946 wire, enforce: a self-enchanted constant Restore Strength ring worn cures; the cast-on-use one in its slot does not', async (t) => {
+  const { peer, a } = await world(t); // (its RecordsSync came with the join)
+  const make = async (tempId: number, kind: string, data: JsLike) => {
+    a.sendEvent('RecordCreate', { tempId, kind, data });
+    return ((await a.waitEvent('RecordCreateAck', (v) => (v as { tempId: number }).tempId === tempId)).value as { recordNetId: string }).recordNetId;
+  };
+  const constEnch = await make(1, 'enchantment', { type: 3, charge: 0, cost: 0, isAutocalc: false, effects: RESTORE_STR });
+  const useEnch = await make(2, 'enchantment', { type: 2, charge: 50, cost: 5, isAutocalc: false, effects: RESTORE_STR });
+  const constRing = await make(3, 'clothing', RING(constEnch));
+  const useRing = await make(4, 'clothing', { ...RING(useEnch), name: 'Used Ring' });
+  a.sendEvent('PlayerInventory', { items: [{ id: 'gold_001', n: 5 }, { id: useRing, n: 1 }, { id: constRing, n: 1 }] });
+  await sleep(200);
+  // Canary first: the cast-on-use ring worn, never used.
+  a.sendEvent('PlayerEquipment', { slots: new Map([[9, useRing]]) });
+  await sleep(150);
+  a.inbox.events.length = 0;
+  a.sendEvent('PlayerAttributes', { strength: 50, strength_damage: 11 });
+  const back = await a.waitEvent('SelfAttrDamage', undefined, 6000); // refused after the grace
+  assert.deepEqual((back.value as { damage: Record<string, number> }).damage, { strength: 12 });
+  await sleep(150);
+  peer.inbox.events.length = 0;
+  const before = anomalies();
+  a.sendEvent('PlayerEquipment', { slots: new Map([[9, constRing]]) });
+  await sleep(150);
+  a.sendEvent('PlayerAttributes', { strength: 50, strength_damage: 10 });
+  const got = await adSent(peer);
+  assert.deepEqual((got.value as { ad: unknown }).ad, { strength: { to: 10, by: 2 } });
+  assert.equal(anomalies(), before, 'the constant ring explains it');
 });
 
 test('OT3-328 wire: becoming a vampire takes the disease out (Vampire_Aundae_PC); without the change it stays', async (t) => {
