@@ -318,8 +318,9 @@ The standing goal for these loops is in `docs/GOAL-V2.md`.
 
 ## Doc debt (known stale, fix when touched)
 
-- `docs/GATE-EVIDENCE-V2.md` is dated at `7539ea3d`, 650+ commits behind. No module gate is
-  signed off.
+- `docs/GATE-EVIDENCE-V2.md` is current as of 2026-11-27 (head `8fcd3763`): per-module evidence, the full sweep
+  of `c2ab0bde` and the gate runs of that day. No module gate is signed off. Refresh its table and the Plane module
+  status paragraphs after each full sweep or gate run.
 
 ## Gotchas
 

@@ -35,6 +35,25 @@ into Plane and docs/GATE-EVIDENCE-V2.md and the maintainer has the go/no-go for 
 - **The human holds the outward-facing switches:** push, deploy, product decisions. Without those
   limits a loop can do real damage on a shared production VPS.
 
+## Status 2026-11-27 (head `8fcd3763`)
+
+The evidence is in `docs/GATE-EVIDENCE-V2.md`; logs are in `~/opentes3-work/logs/`.
+
+- **(1) Playtest gate.** Met once and live: the decided 40-list plus s170 and s241 passed twice on `780a3d98` and
+  on `75690b46` (2026-11-19, one lane, no retry), the production images were verified, and `75690b46` was deployed
+  on 2026-11-19. OT3-305 (migration on a copy of live data) and OT3-306 (isolation soak) passed; the maintainer
+  closed OT3-308. In the Plane module "Playtest 2026-11-16 readiness", 6 items are open: OT3-158 (full sweep on the
+  launch head) and OT3-159 (human playtest) in Backlog, OT3-326, OT3-909, OT3-910 and OT3-911 Awaiting Bake/Sweep.
+- **On today's heads:** the 25 journey scenarios plus s170 and s241 passed twice on `38f6eae2` and twice on
+  `8fcd3763` (no retry, one lane). The other 15 of the 40-list passed only in the 2-lane full sweep of `c2ab0bde`,
+  so the formal 40-list gate has not run on a 2026-11-27 head, and no 2026-11-27 head is built for production or
+  deployed.
+- **Full sweep of `c2ab0bde`:** 336 PASS, 0 FLAKY, 4 FAIL, 7 SKIP of 347. The four FAILs were the first runs of new
+  scenarios: one real bug (s463, OT3-952) and three scenario assumptions (s464, s912, s943). All four are fixed and
+  passed alone since; s463 passed after OT3-953 and OT3-954 too.
+- **(2) Audit Phase 1:** the main-quest kill gates (s445, s446, OT3-438) and the nine faction first contracts
+  (s480-s488) passed in the full sweep of `c2ab0bde`.
+
 ## Snapshot when this goal was written (2026-11-15)
 
 - Plane OT3 had 505 items:

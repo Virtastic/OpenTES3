@@ -1,40 +1,111 @@
 # OpenTES3 (v2): module gate evidence
 
-Status as of commit `7539ea3d` on `OpenTES3` (nothing pushed); the newest evidence is "OT3-407 gate: PASSED twice in a row on `780a3d98` (2026-11-19)" below. Gates are the pass/fail tests written
-in each Plane module description (project OT3). **No module gate is signed off yet**: the full harness
-sweep on the final head has not run (see "How to close a gate"). This file separates what has been
-measured from what is still open, so nobody reads a green unit suite as a passed gate.
+Status as of 2026-11-27, head `8fcd3763` on `OpenTES3`; the newest evidence is "Evidence 2026-11-27" below. Gates
+are the pass/fail tests written in each Plane module description (project OT3). **No module gate is signed off**:
+signing one is the maintainer's call, and every module but 04 still has an open line (the "Still open" column). This file
+separates what has been measured from what is still open, so nobody reads a green unit suite as a passed gate.
 
-Legend: **local** = measured by `bash wasm-build/lua-tests/run.sh` (817 checks) and `cd server && npm test`
-(1452 tests, 1451 pass, 1 skipped, tsc clean) on the final head; **sweep** = needs the browser harness
-(`ci/jenkins/run-harness.sh`) against freshly built `morrowind:test` + `openmw-mp:tier2`;
-**human** = needs people; **owner** = the owner's decision or the frozen dashboard.
+Legend: **full c2ab0bde** = the 2-lane full sweep of 2026-11-27 (below); **gate 11-27** = the four OT3-407 gate
+runs of 2026-11-27 (two on `38f6eae2`, two on `8fcd3763`); **triage 8fcd3763** = the 12 trade/persistence
+scenarios on the `8fcd3763` images; **local** = Lua runner and server suite; **human** = needs people;
+**owner** = the owner's decision or the frozen dashboard. Logs are under `~/opentes3-work/logs/`.
 
-| Module | Gate (short) | Local evidence | Still open |
+| Module | Gate (short) | Proven (scenario, run) | Still open |
 |---|---|---|---|
-| 00 Prod hotfix | release strips test hooks and debug exports; patched snapshot refused | Lua runner: hooks off unless the bake wrote buildflags; server tests for the record whitelist and gold cap | sweep on a release-style bake; P7 (dashboard) is **owner** |
-| 01 Security | no verified ESM = no `/mwdata` and no join; bans revoke sessions; placed objects protected | locker-esm, mwdata-serve, ban/session and object-ownership tests | sweep; H6 `/admin` TOTP is In Review; origin-firewall/Cloudflare items are **owner** (cancelled in Plane as ops) |
-| 02 Death expiry | only levelled spawns and respawn-flagged actors expire | server tests | actor/death scenario on a fresh peer after 80 game-hours (**sweep**) |
-| 03 Quest/phase generator | 20 cells + 20 quests spot-checked in game | generator runs in the image build | **human** spot-check |
-| 04 Progress attribution | peer writes A's stage, B's doc byte-identical; non-admin joins ownerless world | server tests (`step7gate`, attribution) | **sweep** |
-| 05 Server-owned character | cheat bot gains nothing; no false flags over 4 h | ledger/chargen/spell-record server tests | cheat-bot + 4 h honest run (**sweep**); OT3-95 (script classes on the peer) is **open, needs a design** |
-| 06 One world | 20 bots on distinct characters in one world; old characters resume | single-world tests, migration test | 20-bot run (**sweep**); OT3-149 deferred to module 23 |
-| 07 Per-character progression | two players on one quest at different stages both finish | `step7gate.test.ts` (two players, one quest) and per-character journal/global/topic tests | in-engine two-client run (**sweep**): s197 (one quest, two stages, both finish), s62 (story/rent globals, NPC locals, factions, crime per character), s203 (survives relog) |
-| 08 Interest index | 500 bots/50 cells; each event reaches only its 3x3; loop lag p99 < 20 ms | `interest.test.ts`: every relay reached exactly its occupants; 10k relays about 31 ms, per-relay p99 0.0075 ms (relay slice only) | live loop-lag p99 with real bots (**sweep**) |
-| 09 Roster delta | idle bytes/s/player flat from 50 to 500 bots | `presencedelta.test.ts`: 0 idle PresenceDelta bytes at 50 and 500 simulated players | engine rebake exercises the Lua handler (**sweep**) |
-| 10 Batched persistence | 1,000-doc flush blocks the loop < 50 ms; kill writes no `world_global`; restore drill | `killtable`, `nowdebounce`, transaction tests | `restore-drill.sh` against a real hourly backup (**sweep/ops**) |
-| 11 Cell queues | race test passes; RSS flat over a 2 h, 2,000-cell tour | `cellqueue.test.ts` (race on two cells and one cell, throw rollback) | 2 h RSS tour (**sweep**) |
-| 12 Parties | scripted party of 4 runs 10 quests; 3 bots on a mudcrab all get credit | party/quest-credit/helper-reward/party-frame tests; Lua runner for the client | harness run (**sweep**): s198 (mixed-level party kill credit, own loot, helper/mentor gold, party credit, daily cap), s199 (levelled spawns at the lowest level present); **human** party playtest |
-| 13 Clock and crime | 50 resting bots do not move the world clock | `worldtime`, personal-clock and jail-timer tests | 50-bot run; OT3-153 rent/restock check (**sweep**) |
-| 14 Grief locks | griefer bot fails every row of the griefing and spell tables; 20 bots talk to Fargoth | grief-table, PvP-consent, spell-rule and dialogue-lock tests | griefer-bot run (**sweep**); s200 (story NPC spared, not lockable), s201 (placed item once per character), s202 (three talk to Fargoth at once); arrival stagger OT3-147 deferred |
-| 15 Death, trade, storage | 1,000 scripted trades, no dup or loss; bound item cannot leave | trade, stash and bound-item tests | 1,000-trade run (**sweep**) |
-| 16 Staff tools | admin restores one character to an hour ago while 20 bots play; audit row | staff-rename, offline-staff, audit tests | 20-bot restore run (**sweep**); dashboard pages are **owner** |
-| 17 Region peers | published capacity with the peer in the loop; killing one region's peer affects only that region | `regions`, `capacitymetrics` tests; Node-only soak (first wall: hub of about 100 in one cell, 71% CPU, about 3,000 backpressure drops, loaded laptop, indicative only) | real two-peer kill test; capacity number with a peer (**sweep**) |
-| 18 Server phases | per-character world (P3-P16, OT3-278); Raven Rock at 3 colony stages | Lua runner and server suite for facts, forks, escorts, party phase, capture | **sweep**, one scenario per gate line: P7 licensed kill beside a bystander s200 (asserts the fork, not the old respawn), unlicensed private fight s207; P3/P4 quest stage removes an NPC for that player only s206; P9 two players on the same escort s340; P10 quest items and locks per character s209, s201; P11 mixed party follows the leader's world s208; P12 cross-phase visibility s207/s208 (the other player never sees the private copy), refused interaction across phases by server tests only (`absent_in_phase`, locked-in-your-world; s209 notes it), no browser scenario yet; facts survive a relog and a server restart, for the owner only s242 (s428 on ot3-scen-b adds the full relog restore); staff clear s220. Raven Rock at 3 colony stages stays **deferred past 2.0** (Bloodmoon colony phases need a phase key per stage; no scenario) |
-| 19 Engine variant refs | 100 players across 20 phased cells | none | **deferred past 2.0**, depends on 18 |
-| 20 opentes3.com launch | new Google/Discord accounts sign in, upload three ESMs, reach chargen; zero-downtime deploy; stopped world pages someone | front door built | DNS/TLS/OAuth, R2/Worker, alerting, legal sign-off: all **owner** |
-| 21 Open | full sweep, human playtest, capped beta | `docs/QA-PLAYTEST-V2.md` | sweep (**sweep**), playtest (**human**), beta (**owner**) |
-| 22-25 | cleanup, built-in performance, WebGPU | not in scope for 2.0 | unscheduled |
+| 00 Prod hotfix | release strips test hooks and debug exports; tampered snapshot refused; the usual sweep passes | `deploy/build-prod.sh` printed `ok no omw_debug_* exports, no testHooks flag in the baked Lua` on `75690b46` (2026-11-19), `349d6da7` (11-20) and `358f964e` (11-23); full c2ab0bde 336 PASS, 0 FLAKY, 4 FAIL, 7 SKIP of 347 | no production build of the current head; the sweep's 4 FAILs are fixed and passed alone, not in a new full sweep; P7 (dashboard) is **owner** |
+| 01 Security | no verified ESM = no `/mwdata` and no join; bans end sessions; placed objects protected | full c2ab0bde: s104 (ban removes and refuses), s432 (upload gate refuses wrong files), s201 (placed item per character); gate 11-27: s241 (Discord sign-in, ESM upload, real chargen) 4 of 4 | "session ends within a minute" and "cannot delete or relock a placed object" by server tests only; `/admin` TOTP is a follow-up ticket |
+| 02 Death expiry | only levelled spawns and respawn-flagged actors expire | full c2ab0bde: s157 (the dead stay dead across a peer restart), s22, s77 | the gate's run on a fresh peer after 80 game hours: no scenario for it |
+| 03 Quest/phase generator | 20 cells + 20 quests spot-checked; production peer has non-empty phase tables | build-prod `ok phase tables ...` and `ok tables stamp: schema 3` on `75690b46`, `349d6da7`, `358f964e`; every run of 2026-11-27 had `phase tables: auto` | **human** spot-check |
+| 04 Progress attribution | peer writes A's stage, B's doc unchanged; non-admin joins | Plane: completed 2026-11-12; full c2ab0bde: s197 | none |
+| 05 Server-owned character | cheat bot gains nothing; no false flags over 4 h | server cheat bot (OT3-512); full c2ab0bde and triage 8fcd3763: s431 (honest player never punished); full c2ab0bde: s782 | the 4 h honest run; enforce for the observe checks is the maintainer's (DECISIONS OT3-421) |
+| 06 One world | 20 bots on distinct characters in one world; old characters resume | full c2ab0bde: s216 (20 soak bots, crowd batching), s178, s427; OT3-305 migration rehearsal on a copy of live data PASS (2026-11-17/18) | no run named as this gate |
+| 07 Per-character progression | two players on one quest at different stages both finish | full c2ab0bde: s197, s62, s203; gate 11-27: s197 and s203 4 of 4 | a pass with `[sharing] scriptClasses` on |
+| 08 Interest index | 500 bots/50 cells; 3x3 only; loop p99 < 20 ms | 2026-11-16 gate bot: 0 full-roster scans, 0 deliveries outside the 3x3 | loop p99 at 500 bots failed on 2026-11-16 (OT3-525); nothing measured since in these logs |
+| 09 Roster delta | idle bytes/s/player flat 50 to 500 | 2026-11-16 gate bot PASS (89.0 and 98.8 B/s) | nothing new |
+| 10 Batched persistence | 1,000-doc flush < 50 ms on the loop; kill writes no `world_global`; restore drill | restore drill OT3-657 and OT3-305 PASS (2026-11-17/18); OT3-954 (`acb6611c`): no fsync on the event loop, `test/persiststall.test.ts` (slow-disk shim) 6 of 6 in the whole-tree suite at `acb6611c`; restarts s178, s425, s426, s427, s428 in full c2ab0bde (before OT3-954) and s178, s426, s428 in triage 8fcd3763 (after) | the flush timing as a live run; OT3-954's power-cut recovery is proven by unit tests only |
+| 11 Cell queues | race test; RSS flat over a 2 h, 2,000-cell tour | `cellqueue.test.ts` | the 2 h tour |
+| 12 Parties | party of 4 runs 10 quests; 3 bots on a mudcrab all get credit | full c2ab0bde: s198, s199, s136 (three players), s406, s407, s435, s437, s465; gate 11-27: s198 and s208 4 of 4 | a scripted party of 4 through 10 quests; **human** party playtest |
+| 13 Clock and crime | 50 resting bots do not move the world clock | 2026-11-16 gate bot PASS; full c2ab0bde: s150, s135, s453, s182, s652; gate 11-27: s150 4 of 4 | a 50-bot engine-side run |
+| 14 Grief locks | griefer bot fails every row; 20 bots talk to Fargoth | 2026-11-16 gate bot PASS (12/12, 24/24, 20/20); full c2ab0bde: s200, s201, s202, s340; gate 11-27: s202 4 of 4 | a browser griefer-bot run |
+| 15 Death, trade, storage | 1,000 trades, no dup or loss; a bound item cannot leave | full c2ab0bde: s461 `PASS: 991 trades (9 aborted cleanly) between two players; every item total is unchanged in the packs and in the server's record` (7573.5 s); whole-tree suite at `acb6611c`: `1000 randomized trades over the wire: no duplication, no loss, bound items never move (seed 20261115)`; triage 8fcd3763: s463, s108, s845, s160, s163; full c2ab0bde: s631 | s461 ran before OT3-952/953/954 changed trade ends and persistence: not re-run on the head; the bound-item line by the server suite only, not in the browser |
+| 16 Staff tools | admin restores one character to an hour ago while 20 bots play; audit row | full c2ab0bde: s220 (staff clears a fact live), s101, s93 | the 20-bot restore run; dashboard pages are **owner** |
+| 17 Region peers | capacity number with the peer; region kill isolated | OT3-308 closed by the maintainer 2026-11-17 | capacity number with a peer; the two-peer kill test |
+| 18 Server phases | per-character world, gate lines (1)-(6) | full c2ab0bde, one scenario per line: (1) s200, s207, s242, s428; (2) s206; (3) s208; escorts s340; items and locks s209, s201; staff clear s220; gate 11-27: s208 and s209 4 of 4; OT3-306 isolation soak PASS 2026-11-17 (images from `1d545cd5`) | (4) Raven Rock at 3 colony stages **deferred past 2.0**; (5) 100 players across 20 phased cells (OT3-209) not measured; (6) full sweep green: c2ab0bde had 4 FAILs, since fixed and passed alone |
+| 19 Engine variant refs | 100 players across 20 phased cells | none | **deferred past 2.0** |
+| 20 opentes3.com launch | new accounts reach chargen; deploy reconnect < 20 s; a stopped world pages someone | deploys of `780a3d98` and `75690b46` on 2026-11-19 (below); full c2ab0bde: s426 (deploy TERM and crash KILL under two partied players) | alerting and the real-account sign-ins are **owner** |
+| 21 Open | full sweep, human playtest, capped beta | full c2ab0bde (below) | playtest (**human**), beta (**owner**) |
+| 22-25 | built-in performance, cleanup, WebGPU | 23/24: one sweep on the cleaned head is now full c2ab0bde | 22 and 25 unmeasured |
+
+## Evidence 2026-11-27 (heads `c2ab0bde` to `8fcd3763`)
+
+### Full sweep of `c2ab0bde`
+Images `morrowind:hc2ab0bd` + `openmw-mp:hc2ab0bd`, 2 lanes, retry on, phase tables auto, clients on the Arc GPU
+(`HARNESS_GPU` auto). 05:07:49-11:46:50 UTC. Log `full-c2ab0bde.out` (+ `-lane1.log`, `-lane2.log`).
+
+`==> 347 scenarios over 2 lanes` ... `==> 336 passed, 8 failed over 2 lane(s)`: 336 PASS, **0 FLAKY**, 4 FAIL (each
+failed both attempts, so 8 failed attempts), 7 SKIP (six measurement scenarios s470 s471 s710 s742 s850 s905, and s166:
+no creature in -2,-7 that can outlive a sting). All four FAILs were the first run of a new scenario:
+
+| FAIL | Assertion | Cause | Fix | Proof |
+|---|---|---|---|---|
+| s463 | `the trade request from lk-a never arrived ... last refusal to the asker: "busy"` | **real bug**: the Social panel a trade opened stayed open after the trade, so both stayed busy | OT3-952 `38f6eae2` (client Lua, engine rebake `h38f6eae`) | triage 8fcd3763 PASS (below) |
+| s464 | `timeout waiting for: Almsivi Intervention landed in 4,-13 (Vivec, Temple)` | scenario: expected the wrong marker | OT3-439 `601ccb99` | rerun 22029b47 PASS 92.5 s |
+| s912 | `shared on at -1 (an exterior is held)` | scenario: the ESM3 exterior water level is -1 | OT3-912/913 `2672fbbc` | rerun 22029b47 PASS 85.5 s |
+| s943 | `timeout waiting for ... stands at the high door landing` | scenario: both players drowned at the sewer start | OT3-943 `22029b47` | rerun 22029b47 PASS 199.1 s |
+
+The other full sweeps since `75690b46` (2-lane, logs `full-<sha>.out`) all finished with 1 to 5 FLAKY or did not
+finish (`53e84629`; `00350fe0`, disk full); `c2ab0bde` is the only finished one with no FLAKY.
+
+### s463 after the sweep
+- rerun 22029b47 (13:25, images `h38f6eae`, 2 lanes): s464, s912, s943, s108 PASS; s463 FAIL both attempts,
+  `after round 4: ... holds 0 iron dagger, the ledger says 2`: the drop hook takes the whole stack, a scenario
+  assumption, fixed by OT3-439 `64a381c7`.
+- rerun-s463 (13:33, images `h38f6eae`): **FLAKY**, first attempt `the trade ended without the swap:
+  {"why":"no_trade",...}`. Root cause from the server log: a ~14 s event-loop stall at the run's first
+  `commitTogether` (an fsync at synchronous FULL), so the peer and both clients reconnected and the trade ended in
+  silence. Fixed by OT3-953 `5122c16b` (a dropped connection holds its trade side for a grace, every trade end is
+  logged) and OT3-954 `acb6611c` (no fsync on the event loop). A FLAKY pass is not evidence.
+- triage 8fcd3763 (ended 14:45, engine `h38f6eae` + peer `hacb6611`, 2 lanes): **12 passed, 0 failed**, all on the
+  first attempt: s463 (189.5 s), s108, s426, s160, s163, s428, s431, s845, s134, s913, s203, s178. Log
+  `triage-8fcd3763.out`.
+
+### OT3-407 gate runs of 2026-11-27
+`~/opentes3-work/gate.sh`: one lane, `HARNESS_RETRY=0`, phase tables auto, clients on the Arc GPU, then s170 and s241
+through `run-fresh-install.sh`. Logs `gate-pair-<sha>.out` and `gate-rc{1,2}-<sha>/`.
+
+| Run | Images | Journey list | s170 | s241 | Window (UTC), load at start |
+|---|---|---|---|---|---|
+| rc1-38f6eae2 | engine `h38f6eae`, peer `h38f6eae` | 25 passed, 0 failed | PASS 350.8 s | PASS 72.0 s | 11:47:16-12:32:42, 1.88 |
+| rc2-38f6eae2 | same | 25 passed, 0 failed | PASS 260.5 s | PASS 71.1 s | 12:32:42-13:16:38, 3.16 |
+| rc1-8fcd3763 | engine `h38f6eae`, peer `hacb6611` | 25 passed, 0 failed | PASS 300.8 s | PASS 71.3 s | 14:45:42-15:28:19, 4.23 |
+| rc2-8fcd3763 | same | 25 passed, 0 failed | PASS 325.5 s | PASS 72.2 s | 15:28:19-16:20:37, 4.31 |
+
+Both pairs ended `GATE PAIR END run1=0 run2=0`: 108 of 108 scenario runs passed with no retry.
+
+The images match the heads: no engine or client-Lua file changed from `38f6eae2` to `8fcd3763`, so `h38f6eae` is the
+engine of both; the peer `hacb6611` was built from `acb6611c`, and `8fcd3763` changes one test file only.
+
+**What these runs are not.** `gate.sh` runs the 25 journey scenarios (the audit's DQ4 list), not the decided 40-list
+of the 2026-11-19 runs: the 15 others (s200 s206 s207 s242 s340 s400 s401 s405 s406 s407 s425 s426 s427 s428 s432)
+passed only in full c2ab0bde (2 lanes, retry on, none FLAKY, on the older `hc2ab0bd` images), and s426/s428 again in
+triage 8fcd3763. So the formal 40-list gate has **not** run twice on one head since `75690b46`. During rc2-8fcd3763's
+s170 a fan-out agent ran the Lua runner and one server test file (ci/capped.sh, about two minutes).
+
+### Unit evidence
+- Whole-tree server suite at `4a18fcaa` (ci/capped.sh, pinned snapshot): 3924 tests, 3893 pass, 0 fail, 31 skipped
+  (`npmtest-full-4a18fcaa.log`).
+- Whole-tree at `acb6611c`: 3967 tests, 3935 pass, **1 fail**, 31 skipped. The fail was keyroute.test.ts's OT3-278
+  guard (`server prompts never open the Social panel by themselves`), which whitelisted the old literal OT3-952 moved;
+  fixed by `8fcd3763` (test only). keyroute.test.ts at `8fcd3763`: 14 of 14.
+- Peer image `openmw-mp:hacb6611` (suite on a `server/`-only copy of `acb6611c`): 3961 tests, 3313 pass, 0 fail, 648
+  skipped (`bake-peer-hacb6611.log`).
+- Lua runner at `8fcd3763`: 3376 passed, 0 failed.
+
+### Still open after today
+- The decided 40-list plus s170 and s241, twice on one head (see above).
+- A full sweep on a head with OT3-952/953/954 (the `hc2ab0bd` images predate all three).
+- s461 (1,000 trades) on the head: it last passed before the trade and persistence changes.
+- No production build or deploy of any 2026-11-27 head; the last deploy recorded here is `75690b46` (2026-11-19).
 
 ## OT3-407 gate: PASSED twice in a row on `75690b46` (2026-11-19), LIVE
 
@@ -134,6 +205,41 @@ deps/wasm64 hard-linked from the main checkout; the first attempt stopped on the
 **Recommendation: GO for the UAT beta on play.opentes3.com with `780a3d98`** (invite code required, hosted files for
 invited accounts). The gate passed twice on one head and the production images are verified. Open: OT3-306 passed on 1d545cd5
 but was not re-run on this head, and the Tribunal/Bloodmoon two-player fixes listed above wait for the next build. The maintainer decides; nothing is deployed.
+
+## Baseline 2026-11-12 (`7539ea3d`)
+
+The first version of the module table, kept for history; the table at the top of this file replaces it.
+
+Legend: **local** = measured by `bash wasm-build/lua-tests/run.sh` (817 checks) and `cd server && npm test`
+(1452 tests, 1451 pass, 1 skipped, tsc clean) on the final head; **sweep** = needs the browser harness
+(`ci/jenkins/run-harness.sh`) against freshly built `morrowind:test` + `openmw-mp:tier2`;
+**human** = needs people; **owner** = the owner's decision or the frozen dashboard.
+
+| Module | Gate (short) | Local evidence | Still open |
+|---|---|---|---|
+| 00 Prod hotfix | release strips test hooks and debug exports; patched snapshot refused | Lua runner: hooks off unless the bake wrote buildflags; server tests for the record whitelist and gold cap | sweep on a release-style bake; P7 (dashboard) is **owner** |
+| 01 Security | no verified ESM = no `/mwdata` and no join; bans revoke sessions; placed objects protected | locker-esm, mwdata-serve, ban/session and object-ownership tests | sweep; H6 `/admin` TOTP is In Review; origin-firewall/Cloudflare items are **owner** (cancelled in Plane as ops) |
+| 02 Death expiry | only levelled spawns and respawn-flagged actors expire | server tests | actor/death scenario on a fresh peer after 80 game-hours (**sweep**) |
+| 03 Quest/phase generator | 20 cells + 20 quests spot-checked in game | generator runs in the image build | **human** spot-check |
+| 04 Progress attribution | peer writes A's stage, B's doc byte-identical; non-admin joins ownerless world | server tests (`step7gate`, attribution) | **sweep** |
+| 05 Server-owned character | cheat bot gains nothing; no false flags over 4 h | ledger/chargen/spell-record server tests | cheat-bot + 4 h honest run (**sweep**); OT3-95 (script classes on the peer) is **open, needs a design** |
+| 06 One world | 20 bots on distinct characters in one world; old characters resume | single-world tests, migration test | 20-bot run (**sweep**); OT3-149 deferred to module 23 |
+| 07 Per-character progression | two players on one quest at different stages both finish | `step7gate.test.ts` (two players, one quest) and per-character journal/global/topic tests | in-engine two-client run (**sweep**): s197 (one quest, two stages, both finish), s62 (story/rent globals, NPC locals, factions, crime per character), s203 (survives relog) |
+| 08 Interest index | 500 bots/50 cells; each event reaches only its 3x3; loop lag p99 < 20 ms | `interest.test.ts`: every relay reached exactly its occupants; 10k relays about 31 ms, per-relay p99 0.0075 ms (relay slice only) | live loop-lag p99 with real bots (**sweep**) |
+| 09 Roster delta | idle bytes/s/player flat from 50 to 500 bots | `presencedelta.test.ts`: 0 idle PresenceDelta bytes at 50 and 500 simulated players | engine rebake exercises the Lua handler (**sweep**) |
+| 10 Batched persistence | 1,000-doc flush blocks the loop < 50 ms; kill writes no `world_global`; restore drill | `killtable`, `nowdebounce`, transaction tests | `restore-drill.sh` against a real hourly backup (**sweep/ops**) |
+| 11 Cell queues | race test passes; RSS flat over a 2 h, 2,000-cell tour | `cellqueue.test.ts` (race on two cells and one cell, throw rollback) | 2 h RSS tour (**sweep**) |
+| 12 Parties | scripted party of 4 runs 10 quests; 3 bots on a mudcrab all get credit | party/quest-credit/helper-reward/party-frame tests; Lua runner for the client | harness run (**sweep**): s198 (mixed-level party kill credit, own loot, helper/mentor gold, party credit, daily cap), s199 (levelled spawns at the lowest level present); **human** party playtest |
+| 13 Clock and crime | 50 resting bots do not move the world clock | `worldtime`, personal-clock and jail-timer tests | 50-bot run; OT3-153 rent/restock check (**sweep**) |
+| 14 Grief locks | griefer bot fails every row of the griefing and spell tables; 20 bots talk to Fargoth | grief-table, PvP-consent, spell-rule and dialogue-lock tests | griefer-bot run (**sweep**); s200 (story NPC spared, not lockable), s201 (placed item once per character), s202 (three talk to Fargoth at once); arrival stagger OT3-147 deferred |
+| 15 Death, trade, storage | 1,000 scripted trades, no dup or loss; bound item cannot leave | trade, stash and bound-item tests | 1,000-trade run (**sweep**) |
+| 16 Staff tools | admin restores one character to an hour ago while 20 bots play; audit row | staff-rename, offline-staff, audit tests | 20-bot restore run (**sweep**); dashboard pages are **owner** |
+| 17 Region peers | published capacity with the peer in the loop; killing one region's peer affects only that region | `regions`, `capacitymetrics` tests; Node-only soak (first wall: hub of about 100 in one cell, 71% CPU, about 3,000 backpressure drops, loaded laptop, indicative only) | real two-peer kill test; capacity number with a peer (**sweep**) |
+| 18 Server phases | per-character world (P3-P16, OT3-278); Raven Rock at 3 colony stages | Lua runner and server suite for facts, forks, escorts, party phase, capture | **sweep**, one scenario per gate line: P7 licensed kill beside a bystander s200 (asserts the fork, not the old respawn), unlicensed private fight s207; P3/P4 quest stage removes an NPC for that player only s206; P9 two players on the same escort s340; P10 quest items and locks per character s209, s201; P11 mixed party follows the leader's world s208; P12 cross-phase visibility s207/s208 (the other player never sees the private copy), refused interaction across phases by server tests only (`absent_in_phase`, locked-in-your-world; s209 notes it), no browser scenario yet; facts survive a relog and a server restart, for the owner only s242 (s428 on ot3-scen-b adds the full relog restore); staff clear s220. Raven Rock at 3 colony stages stays **deferred past 2.0** (Bloodmoon colony phases need a phase key per stage; no scenario) |
+| 19 Engine variant refs | 100 players across 20 phased cells | none | **deferred past 2.0**, depends on 18 |
+| 20 opentes3.com launch | new Google/Discord accounts sign in, upload three ESMs, reach chargen; zero-downtime deploy; stopped world pages someone | front door built | DNS/TLS/OAuth, R2/Worker, alerting, legal sign-off: all **owner** |
+| 21 Open | full sweep, human playtest, capped beta | `docs/QA-PLAYTEST-V2.md` | sweep (**sweep**), playtest (**human**), beta (**owner**) |
+| 22-25 | cleanup, built-in performance, WebGPU | not in scope for 2.0 | unscheduled |
 
 ## Evidence update 2026-11-16 (head `1e15ed9f`)
 
