@@ -149,6 +149,12 @@ for v in HARNESS_SHADERLOG HARNESS_SCRIPT_CLASSES HARNESS_PHASE_TABLES HARNESS_E
     QUEST_MATRIX QUEST_MODE QUEST_FILTER QUEST_KINDS QUEST_LIMIT QUEST_BUDGET_MIN QUEST_PLANS QUEST_OUT QUEST_FRESH QUEST_KEEPALIVE QUEST_PRESET; do
   eval "[ -n \"\${$v:-}\" ]" && PASS_ENV="$PASS_ENV -e $v"
 done
+# OT3-257: EVERY MEASURE_* the host sets reaches the container. The list above named only s470's
+# and s471's, so s742's MEASURE_TIER, s850's MEASURE_NET_*, s905's and s989's knobs were dropped
+# silently and each ran its defaults (PERF_MACHINE too, for s989's machine tag).
+for v in $(compgen -e | grep -E '^(MEASURE_[A-Z0-9_]+|PERF_MACHINE)$' || true); do
+  case " $PASS_ENV " in *" -e $v "*) ;; *) PASS_ENV="$PASS_ENV -e $v" ;; esac
+done
 PEER_RES=/usr/local/share/openmw/resources/vfs
 # THE BOX'S GPU, when it has one. Without it every client renders on SwiftShader at a frame
 # every 2-4 s, and scenarios fail on the box's pace rather than the game's (#152: s59, s175's

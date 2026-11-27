@@ -38,8 +38,8 @@ The rules this work keeps:
 | OT3-254 | WG12 readback | **F12 + thumbnails wired (glReadPixels interposer + warm grabs), unbaked; globalmap cpuCopy waits for WG6/WG11** | `wasm-build/webgpu/wg_readback.{hpp,cpp}`, `wg_readpixels.cpp`, bridge `isReadbackCallback`; host test `webgpu/test/wg_readback_test.cpp` |
 | OT3-255 | WG13 selection/fallback/device loss | **done** (unit-tested; needs a browser run). 2026-11-27: any failure while running (device lost, an error burst, a failed engine start) reloads the tab onto WebGL2 | `play/index.html` `/*RENDERER*/`, `/*RENDERER_BOOT*/`, `omw_webgpu.cpp` page hooks; `server/test/renderer-select.test.ts` |
 | OT3-256 | WG14 harness modes | **flags verified on the Arc (probe); `HARNESS_RENDERER=webgl2\|webgpu\|both`, per-client renderer, what ran reported; no scenario yet** | `wasm-build/gpu-modes.mjs`, mp-harness/smoke, run-harness `HARNESS_RENDERER`, Dockerfile.harness-peer `WEBGPU` |
-| OT3-257 | WG15 measure | **plumbing done**, no numbers | perf-ab.mjs fields, `wasm-build/perf-table.mjs` |
 | OT3-258 | WG16 rollout | **built 2026-11-27** (server `[renderer]` + `webgpu-off` kill switch on GET /worlds, page cache + re-read, Settings "Renderer" row); no flip: ships opt-in, WebGL2 default | `server/src/config.ts`, `gateway/directory.ts`, `play/index.html`, `play/launcher.html`, `deploy/mp-health.py`; tests `renderer-select`, `renderer-rollout`, `chooser`, `mphealth` |
+| OT3-257 | WG15 measure | **s989 written (frame time, load, memory, visual parity, JSON report), no numbers yet** | s989-renderer-ab.mjs, `wasm-build/{image-diff,gpu-memory,renderer-ab}.mjs`, perf-ab.mjs fields, `wasm-build/perf-table.mjs` |
 
 ### WG3 decision: one dual-renderer engine, not two artifacts
 
@@ -288,7 +288,35 @@ Exit 0 and one JSON line = adapter, presentation and WebGL2 all good. Left for t
 screenshot scenario green in each mode with an `OMW_WEBGPU=1` engine (acceptance). NVIDIA is
 unmeasured (the retired build server); its Vulkan ICD comes from the nvidia runtime.
 
-### WG15: measurement (plumbing done, no numbers)
+### WG15: measurement (s989 written, no numbers yet)
+
+**In the harness, one bake, side by side (2026-11-27): s989-renderer-ab.** After an
+`OMW_WEBGPU=1` engine bake:
+
+```
+MEASURE_ON=1 HARNESS_RENDERER=webgpu SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:webgpu PEER_TAG=openmw-mp:tier2 \
+  MEASURE_MACHINE=arc-a750 SCENARIOS="s989" LOG=<file> bash ci/jenkins/run-harness.sh
+```
+
+Per scene (Seyda Neen, Balmora, Vivec by default) one retail client per renderer, one after the
+other, in the same world with the clock frozen (`[time] scale = 0`): the WebGL2 client is
+angle-gpu and the WebGPU one webgpu-gpu on the same GPU (`launchClient opts.renderer`), both
+uncapped (`--disable-gpu-vsync --disable-frame-rate-limit`), 1280x720, `?tier=high`. It records
+the boot marks (runtimeInit, firstFrame, netJoined, released) and the launch-to-Joined time;
+displayed frame time (rAF deltas) and the engine's own frame time p50/p95/p99 at five fixed views
+(four horizons, one down onto the ground); the JS heap (CDP), the wasm heap, the tab
+(measureUserAgentSpecificMemory) and GPU memory (`wasm-build/gpu-memory.mjs`: the DRM fdinfo of
+the client's GPU process, so VRAM on the Arc; the GPU process RSS where there is no DRM device);
+and a PNG per view, each WebGL2/WebGPU pair scored by `wasm-build/image-diff.mjs` (SSIM of the
+luma and the share of perceptually different pixels after a 2x box downscale, with a heat map).
+The JSON report is `harness-out/measure-renderer-ab-<tier>.json`; its `.perf.jsonl` twin holds
+perf-ab rows, so `perf-table.mjs` makes the per-machine, per-scene table from several machines'
+files. Thresholds (ssim >= 0.80, <= 10 % differing pixels) are provisional until the first run.
+docs/MEASUREMENTS.md has the row. Not measured there: GPU time (no engine-side timestamp
+queries yet), a door's cell load, and the download delta (one dual-renderer engine; WG3 above
+has it: about +46 KB brotli). perf-ab.mjs below stays for a machine without the harness (a Mac).
+
+**Outside the harness (any machine with Chrome):**
 
 ```
 PERF_MACHINE=<box> PERF_SCENE=balmora node wasm-build/perf-ab.mjs gl2 "<url>" 60 >> perf.jsonl
@@ -299,11 +327,12 @@ node wasm-build/perf-table.mjs perf.jsonl 0.05
 Each line carries the renderer the page really used (a fallback is flagged, never counted as
 WebGPU), median/p99 of the 1 s engine frame-time samples and time to first frame. perf-table
 takes medians per (machine, scene, renderer) and prints the table and the verdict (cells where
-WebGPU is worse than tolerance, unpaired cells). Still to do, and only meaningful after WG6:
-the three-machine x three-scene runs (desktop dGPU, laptop iGPU, a Mac; Seyda Neen, Balmora,
-Vivec), download size delta (WG3), GPU time via `timestamp-query` (needs engine-side queries,
-WG6), GPU memory, and s11/s172 screenshot diffs with a tolerance. Until WG6 the WebGPU engine
-draws a clear colour, so only the harness/plumbing can be checked, not the comparison.
+WebGPU is worse than tolerance, unpaired cells). Still to do: the numbers themselves -- s989 on
+the laptop's Arc (integrated-class and the harness box), a desktop dGPU and perf-ab on a Mac
+(Seyda Neen, Balmora, Vivec), merged with perf-table -- and GPU time via `timestamp-query`
+(needs engine-side queries). The screenshot parity the ticket named for s11/s172 is s989's
+fixed views instead: s11/s172 frame other players' puppets mid-walk, which never repeat
+between two runs.
 
 ### WG16: rollout plan
 

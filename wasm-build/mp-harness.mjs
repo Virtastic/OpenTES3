@@ -642,8 +642,10 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     + extraParams + frag);
   // A WebGPU mode asks the game page for it (?renderer=webgpu); only the game page, never opts.url/rawPath.
   const url = gpuMode && opts.rawPath === undefined && opts.url === undefined ? withRenderer(gameUrl, gpuMode) : gameUrl;
+  // opts.chromeArgs (OT3-257 s989): extra Chrome switches for this client only, e.g. the
+  // uncapped frame rate a renderer comparison needs (--disable-gpu-vsync --disable-frame-rate-limit).
   const chrome = spawn(CHROME, [
-    '--headless=new', ...glArgs,
+    '--headless=new', ...glArgs, ...(Array.isArray(opts.chromeArgs) ? opts.chromeArgs : []),
     // --no-sandbox only off the developer machine: Chrome's sandbox needs user namespaces
     // that a CI VM usually does not grant, and it fails to launch at all rather than warning.
     // --no-sandbox AND --disable-dev-shm-usage, both only off the developer machine.
@@ -686,6 +688,9 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
   const logs = [];
   const handle = {
     name,
+    // OT3-257: the browser's pid (its GPU process is a descendant: gpu-memory.mjs) and profile.
+    chromePid: chrome.pid,
+    profileDir: profile,
     // DISTINCT lines, newest last. A raw tail is useless the moment the engine repeats
     // itself: one WebGL warning (GL_INVALID_ENUM: glDrawElements) recurs every frame and filled
     // all 30 slots, so the failure dump for a container bug contained nothing but that line and
