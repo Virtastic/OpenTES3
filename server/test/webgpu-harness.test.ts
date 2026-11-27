@@ -4,9 +4,11 @@
 // Every existing SMOKE_GL mode must keep its own Chrome flags (gpu-modes.mjs returns null), a
 // WebGPU mode asks the page for ?renderer=webgpu and stops a run that fell back to WebGL2.
 
+import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 
 const ROOT = join(import.meta.dirname, '..', '..');
@@ -55,7 +57,7 @@ test('gpu-modes: WebGL2 modes untouched, WebGPU modes flagged and fail fast on a
 
 test('the harness, smoke and perf runners use the shared modes; run-harness maps HARNESS_RENDERER', opts, () => {
   const h = readFileSync(join(ROOT, 'wasm-build', 'mp-harness.mjs'), 'utf8');
-  assert.match(h, /const glArgs = gpuMode \? gpuMode\.chromeArgs\s*: process\.env\.SMOKE_GL === 'angle-gpu'/);
+  assert.ok(/const glArgs = gpuMode \? gpuMode\.chromeArgs\s*: smokeGl === 'angle-gpu'/.test(h), 'mp-harness picks the flags from the (per-client) mode');
   assert.match(h, /await checkRenderer\('before the engine'\)/);
   assert.match(h, /await checkRenderer\('engine up'\)/);
   const s = readFileSync(join(ROOT, 'wasm-build', 'smoke.mjs'), 'utf8');
@@ -92,4 +94,88 @@ test('perf-table: medians per cell, fallbacks flagged, verdict lists where WebGP
   assert.match(t.formatTable(v), /\| dgpu \/ balmora \| 11 \| 10 \|/);
   assert.match(t.perfVerdict(t.parseLines(row('a', 'b', 'webgl2', 1, 1, 1) + '\n' + row('a', 'b', 'webgpu', 1, 1, 1)), 0.05).verdict, /no worse on all 1/);
   assert.equal(t.perfVerdict([], 0.05).verdict, 'no paired measurements yet');
+});
+
+test('OT3-256: a client on either renderer, the WebGL2 one checked too, and a tag of what really ran', opts, async () => {
+  const m: Any = await import(MODES);
+  // smokeGlFor: the same box, the other renderer (GPU stays GPU, software stays software).
+  assert.equal(m.smokeGlFor('angle-gpu', 'webgpu'), 'webgpu-gpu');
+  assert.equal(m.smokeGlFor('webgpu-gpu', 'webgl2'), 'angle-gpu');
+  assert.equal(m.smokeGlFor('webgpu-swiftshader', 'webgl2'), 'angle-swiftshader');
+  assert.equal(m.smokeGlFor('angle-swiftshader', 'webgpu'), 'webgpu-swiftshader');
+  assert.equal(m.smokeGlFor('swiftshader', 'webgpu'), 'webgpu-swiftshader');
+  assert.equal(m.smokeGlFor(undefined, 'webgpu'), 'webgpu-gpu');
+  assert.equal(m.smokeGlFor('angle-gpu', 'webgl2'), 'angle-gpu');
+  assert.equal(m.smokeGlFor('webgpu-gpu', 'webgpu'), 'webgpu-gpu');
+  assert.equal(m.smokeGlFor('angle-gpu', undefined), 'angle-gpu', 'no renderer asked: the container mode');
+  assert.throws(() => m.smokeGlFor('angle-gpu', 'vulkan'), /webgl2 or webgpu/);
+  assert.throws(() => m.smokeGlFor('toString', 'webgpu'), /no WebGPU mode/);
+  // A WebGL2 run is now checked too: a page that chose WebGPU anyway ran the wrong renderer.
+  assert.equal(m.rendererVerdict(null, { chosen: 'webgl2', reason: 'default' }), null);
+  assert.match(m.rendererVerdict(null, { chosen: 'webgpu', source: 'setting' }), /webgl2: the client chose webgpu \(setting\)/);
+  assert.equal(m.rendererTag(null), 'unknown');
+  assert.equal(m.rendererTag({ chosen: 'webgl2', reason: 'default' }), 'webgl2');
+  assert.equal(m.rendererTag({ chosen: 'webgl2', reason: 'no-navigator-gpu', fellBack: true }), 'webgl2 fallback=no-navigator-gpu');
+  assert.equal(m.rendererTag({ chosen: 'webgpu', adapter: 'intel gen-12hp' }), 'webgpu adapter=intel_gen-12hp');
+
+  const h = readFileSync(join(ROOT, 'wasm-build', 'mp-harness.mjs'), 'utf8');
+  assert.match(h, /const smokeGl = smokeGlFor\(process\.env\.SMOKE_GL, opts\.renderer\);\s*const gpuMode = webgpuMode\(smokeGl\);/);
+  assert.match(h, /: smokeGl === 'angle-gpu'/, 'the WebGL2 flags follow the per-client mode');
+  assert.match(h, /if \(!gpuMode && what !== 'engine up'\) return;/, 'a WebGL2 client is read once it is up');
+  assert.match(h, /scenarioRenderers\.add\(tag\)/);
+  assert.match(h, /console\.log\(`PASS \$\{file\} \(\$\{secs\}s\)\$\{rendererNote\(\)\}`\)/, 'the verdict line says what ran');
+});
+
+function passesBlock(): string {
+  const text = readFileSync(join(ROOT, 'ci', 'jenkins', 'run-harness.sh'), 'utf8');
+  const start = text.indexOf('# RENDERER PASSES (OT3-256)');
+  const end = text.indexOf('# END RENDERER PASSES', start);
+  assert.ok(start >= 0 && end > start, 'run-harness.sh has the RENDERER PASSES block');
+  return text.slice(start, end);
+}
+
+test('OT3-256: HARNESS_RENDERER=both runs a webgl2 then a webgpu pass on one image and lists the verdicts that differ', opts, () => {
+  const dir = tmpDir('omw-both-');
+  try {
+    // The child stands in for run-harness.sh: it records how it was called and writes the
+    // mp-harness summary lines a real pass would leave in its log.
+    const child = join(dir, 'child.sh');
+    writeFileSync(child, [
+      '#!/bin/bash',
+      'echo "$HARNESS_RENDERER prepared=$HARNESS_PREPARED image=$HARNESS_IMAGE log=$LOG" >> "$CALLS"',
+      'if [ "$HARNESS_RENDERER" = webgl2 ]; then',
+      '  printf "PASS  s988-vista.mjs  (90s)\\nPASS  s11-visual.mjs  (40s)\\nFLAKY  s172-two.mjs  (70s)\\nPASS  s172-two.mjs  (60s)\\n" > "$LOG"',
+      'else',
+      '  printf "PASS  s988-vista.mjs  (95s)\\nFAIL  s11-visual.mjs  (41s)\\nPASS  s172-two.mjs  (61s)\\n" > "$LOG"; exit 1',
+      'fi',
+    ].join('\n'));
+    chmodSync(child, 0o755);
+    mkdirSync(join(dir, 'out'));
+    const script = `set -euo pipefail\nHARNESS_RENDERER=both\nHARNESS_IMAGE=img:webgpu\nOUT=out\nLOG=out/run.log\nSELF=/nonexistent\n${passesBlock()}\necho NOT-REACHED\n`;
+    let out = '', code = 0;
+    try {
+      out = execFileSync('bash', ['-c', script], { cwd: dir, env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HARNESS_SELF: child, CALLS: join(dir, 'calls') }, encoding: 'utf8' });
+    } catch (e: Any) { out = String(e.stdout); code = e.status; }
+    assert.equal(code, 1, 'a failing pass fails the run');
+    assert.ok(!out.includes('NOT-REACHED'), 'the parent stops after the passes');
+    assert.deepEqual(readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n'), [
+      'webgl2 prepared=1 image=img:webgpu log=out/run-webgl2.log',
+      'webgpu prepared=1 image=img:webgpu log=out/run-webgpu.log',
+    ]);
+    assert.match(out, /webgl2: 2 passed, 0 failed, 1 flaky/);
+    assert.match(out, /webgpu: 2 passed, 1 failed, 0 flaky/);
+    assert.match(out, /verdict differs by renderer:\n {4}s11-visual\.mjs: webgl2 PASS, webgpu FAIL\n {4}s172-two\.mjs: webgl2 FLAKY, webgpu PASS/);
+    assert.ok(!/s988-vista\.mjs: webgl2/.test(out), 'the same verdict is not listed');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('OT3-256: run-harness takes both, builds the WEBGPU=1 image for either WebGPU run, and can run a prepared image', opts, () => {
+  const r = readFileSync(join(ROOT, 'ci', 'jenkins', 'run-harness.sh'), 'utf8');
+  assert.match(r, /case "\$HARNESS_RENDERER" in webgl2\|webgpu\|both\) ;;/);
+  assert.match(r, /\[ "\$HARNESS_RENDERER" != webgl2 \] && WEBGPU_BUILD_ARG="--build-arg WEBGPU=1"/);
+  assert.match(r, /if \[ "\$\{HARNESS_BUILD_IMAGE:-1\}" = 0 \]/);
+  assert.ok(!r.includes('openmw-harness-peer:local   -c'), 'every docker run uses $HARNESS_IMAGE');
+  assert.match(r, /grep -E '\^\\\[harness\\\] \.\*: renderer \.\*\\\(engine up\\\)\$'/, 'the run counts what the clients ran');
 });

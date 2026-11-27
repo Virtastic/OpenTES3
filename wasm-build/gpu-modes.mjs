@@ -58,7 +58,15 @@ export const RENDERER_EXPR = 'JSON.stringify(window.__omwRenderer && window.__om
  * A run that silently fell back would otherwise pass every scenario on WebGL2.
  */
 export function rendererVerdict(mode, decision) {
-  if (!mode) return null;
+  // A WebGL2 run never waits for a decision (an older page has none) and never checks the adapter,
+  // but a page that answered a WebGL2 run with WebGPU (a saved setting or a policy flipped on) ran
+  // the wrong renderer as surely as a fallback does (OT3-256 HARNESS_RENDERER=both).
+  if (!mode) {
+    return decision && decision.chosen === 'webgpu'
+      ? `webgl2: the client chose webgpu (${decision.source || decision.reason || '?'}) on a WebGL2 run`
+        + ' -- a saved opentes3.renderer setting or OMW_RENDERER_POLICY in play/index.html'
+      : null;
+  }
   if (!decision) return `${mode.name}: the page made no renderer decision (is play/index.html older than OT3-255?)`;
   if (decision.chosen !== 'webgpu') {
     return `${mode.name}: the client fell back to ${decision.chosen} (${decision.reason || '?'})`
@@ -76,3 +84,37 @@ export function rendererVerdict(mode, decision) {
 }
 
 export const SOFTWARE_ADAPTER = /swiftshader|llvmpipe|lavapipe|softpipe|basic render driver/i;
+
+// OT3-256 HARNESS_RENDERER=both and per-client renderers (mp-harness launchClient opts.renderer):
+// the SMOKE_GL that runs `renderer` on the same box as the container's SMOKE_GL. GPU modes map to
+// GPU modes, software to software, so a WebGL2 client beside a webgpu-gpu one is angle-gpu (ANGLE
+// gl-egl on the same Mesa: the path every WebGL2 sweep measured, docs/WEBGPU.md WG14) and a WebGPU
+// client beside angle-swiftshader is webgpu-swiftshader. Unset (a developer Mac: ANGLE Metal) asks
+// for webgpu-gpu (Chrome's WebGPU is Metal there; the Vulkan feature flag is ignored).
+const TO_WEBGPU = { 'angle-gpu': 'webgpu-gpu', metal: 'webgpu-gpu', '': 'webgpu-gpu',
+  swiftshader: 'webgpu-swiftshader', 'angle-swiftshader': 'webgpu-swiftshader',
+  'webgpu-gpu': 'webgpu-gpu', 'webgpu-swiftshader': 'webgpu-swiftshader' };
+const TO_WEBGL2 = { 'webgpu-gpu': 'angle-gpu', 'webgpu-swiftshader': 'angle-swiftshader' };
+export const RENDERERS = ['webgl2', 'webgpu'];
+export function smokeGlFor(smokeGl, renderer) {
+  const s = smokeGl || '';
+  if (renderer === undefined || renderer === null || renderer === '') return smokeGl;
+  if (renderer === 'webgpu') {
+    if (!Object.prototype.hasOwnProperty.call(TO_WEBGPU, s)) throw new Error(`no WebGPU mode for SMOKE_GL=${s}`);
+    return TO_WEBGPU[s];
+  }
+  if (renderer === 'webgl2') return Object.prototype.hasOwnProperty.call(TO_WEBGL2, s) ? TO_WEBGL2[s] : smokeGl;
+  throw new Error(`renderer must be webgl2 or webgpu (got ${renderer})`);
+}
+
+/**
+ * The one-word-and-detail tag of what a client really ran, from the page's decision (parsed
+ * RENDERER_EXPR): 'webgpu adapter=intel/gen-12hp', 'webgl2', 'webgl2 fallback=no-navigator-gpu',
+ * or 'unknown' for a page with no decision. The harness prints it per client and on the
+ * scenario's verdict line, and run-harness.sh counts it per pass.
+ */
+export function rendererTag(decision) {
+  if (!decision || !decision.chosen) return 'unknown';
+  if (decision.chosen === 'webgpu') return `webgpu adapter=${String(decision.adapter || '?').replace(/\s+/g, '_')}`;
+  return decision.fellBack ? `webgl2 fallback=${decision.reason || '?'}` : String(decision.chosen);
+}

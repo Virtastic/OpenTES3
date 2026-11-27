@@ -37,7 +37,7 @@ The rules this work keeps:
 | OT3-253 | WG11 GUI and maps | **wired on the WG6 path, unbaked** (MyGUI batches, in-place fog upload, overlay viewports, `projectionMatrix` remap; global-map cpuCopy readback left for WG12) | `wasm-build/webgpu/wg_gui.{hpp,cpp}`, `openmw/components/myguiplatform/myguiwebgpu.hpp` + the `OMW_WEBGPU` tail of `myguirendermanager.cpp`, bridge `recordGuiBatch`, hand WGSL `webgpu/wgsl/templates/compatibility/gui.*.wgsl`; host tests `webgpu/test/{wg_gui,scene_logic}_test.cpp`, `server/test/webgpu-build.test.ts` |
 | OT3-254 | WG12 readback | **F12 + thumbnails wired (glReadPixels interposer + warm grabs), unbaked; globalmap cpuCopy waits for WG6/WG11** | `wasm-build/webgpu/wg_readback.{hpp,cpp}`, `wg_readpixels.cpp`, bridge `isReadbackCallback`; host test `webgpu/test/wg_readback_test.cpp` |
 | OT3-255 | WG13 selection/fallback/device loss | **done** (unit-tested; needs a browser run). 2026-11-27: any failure while running (device lost, an error burst, a failed engine start) reloads the tab onto WebGL2 | `play/index.html` `/*RENDERER*/`, `/*RENDERER_BOOT*/`, `omw_webgpu.cpp` page hooks; `server/test/renderer-select.test.ts` |
-| OT3-256 | WG14 harness modes | **flags verified on the Arc (probe), no scenario yet** | `wasm-build/gpu-modes.mjs`, mp-harness/smoke, run-harness `HARNESS_RENDERER`, Dockerfile.harness-peer `WEBGPU` |
+| OT3-256 | WG14 harness modes | **flags verified on the Arc (probe); `HARNESS_RENDERER=webgl2\|webgpu\|both`, per-client renderer, what ran reported; no scenario yet** | `wasm-build/gpu-modes.mjs`, mp-harness/smoke, run-harness `HARNESS_RENDERER`, Dockerfile.harness-peer `WEBGPU` |
 | OT3-257 | WG15 measure | **plumbing done**, no numbers | perf-ab.mjs fields, `wasm-build/perf-table.mjs` |
 | OT3-258 | WG16 rollout | **built 2026-11-27** (server `[renderer]` + `webgpu-off` kill switch on GET /worlds, page cache + re-read, Settings "Renderer" row); no flip: ships opt-in, WebGL2 default | `server/src/config.ts`, `gateway/directory.ts`, `play/index.html`, `play/launcher.html`, `deploy/mp-health.py`; tests `renderer-select`, `renderer-rollout`, `chooser`, `mphealth` |
 
@@ -229,6 +229,29 @@ WebGL2 sweeps (`HARNESS_GPU`): **any GPU, nvidia or the DRI render node, gets we
 laptop's Arc A750 runs it through Mesa's ANV with `/dev/dri` and the render/video groups passed
 exactly as for `angle-gpu`; only a box with no GPU (or `HARNESS_GPU=0`) gets webgpu-swiftshader.
 One `SMOKE_GL` per container (`server/test/harness-gpu.test.ts`).
+
+**Either renderer, or both, for any scenario (2026-11-27).** `HARNESS_RENDERER=webgl2|webgpu|both`
+(default webgl2). `both` builds the `WEBGPU=1` image once and runs the scenario list twice on the
+same engine, a webgl2 pass (angle-gpu: ANGLE gl-egl on Mesa, the WebGL2 path every sweep measured;
+the Vulkan ICDs in that image are not touched by WebGL2) then a webgpu pass, each into its own log
+(`<LOG>-webgl2.log`, `<LOG>-webgpu.log`), and ends with each pass's counts and the scenarios whose
+verdict differs by renderer. What really ran is reported, not assumed: every game client prints
+`[harness] <client>: renderer <tag> asked=<renderer> SMOKE_GL=<mode> (engine up)` (`webgpu
+adapter=intel/gen-12hp`, `webgl2`, `webgl2 fallback=<reason>`), each verdict line ends
+`[renderer <tags>]`, and run-harness.sh counts the tags per pass. A client on the other renderer
+fails the scenario: a WebGPU client that fell back or landed on a software adapter (as before),
+and now also a WebGL2 client whose page chose WebGPU (a saved setting or a flipped policy).
+`launchClient(name, params, { renderer: 'webgl2' | 'webgpu' })` puts one client on a renderer
+whatever the container's mode, on the same box (`smokeGlFor`: GPU stays GPU, software stays
+software); s989 uses it for its side-by-side pairs. `HARNESS_IMAGE` names the image
+(default `openmw-harness-peer:local`) and `HARNESS_BUILD_IMAGE=0` runs one already built with
+`WEBGPU=1` instead of rebuilding it.
+
+```
+# after an OMW_WEBGPU=1 engine bake (morrowind:webgpu) and the tier2 peer:
+SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:webgpu PEER_TAG=openmw-mp:tier2 \
+  HARNESS_RENDERER=both SCENARIOS="s988" LOG=<file> bash ci/jenkins/run-harness.sh
+```
 
 **Flags, measured 2026-11-23** with `wasm-build/webgpu-probe.mjs` (adapter + device, a WebGPU
 canvas cleared green and read back through a 2D canvas, a WebGL2 clear read back) in the harness

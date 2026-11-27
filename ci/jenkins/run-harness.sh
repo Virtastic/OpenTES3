@@ -4,7 +4,7 @@
 # never touches production, which is deployed by hand with deploy/deploy-compose.sh.
 #
 #   [SRC=$PWD HOST_SRC=$PWD] ENGINE_TAG=morrowind:test PEER_TAG=openmw-mp:tier2 \
-#     SCENARIOS="s98 s99" LOG=<file> [HARNESS_LANES=n] bash ci/jenkins/run-harness.sh
+#     SCENARIOS="s98 s99" LOG=<file> [HARNESS_LANES=n] [HARNESS_RENDERER=webgl2|webgpu|both] bash ci/jenkins/run-harness.sh
 #
 # What it does, in order:
 #   1. copies the engine artifacts out of the engine image into play/ -- client Lua is baked
@@ -22,6 +22,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 SRC="${SRC:-$REPO_ROOT}"
 HOST_SRC="${HOST_SRC:-$SRC}"
 ENGINE="${ENGINE_TAG:-morrowind:test}"
@@ -32,28 +33,70 @@ LOG="${LOG:-$OUT/jenkins-${BUILD_NUMBER:-local}.log}"
 cd "$SRC"
 [ -d play/mwdata ] || { echo "FATAL: play/mwdata (game data for the peer) is missing"; exit 1; }
 
-echo "==> engine artifacts from $ENGINE -> play/"
-hash=$(docker run --rm --entrypoint sh "$ENGINE" -c 'ls /srv/e | head -1')
-[ -n "$hash" ] || { echo "FATAL: no /srv/e/<hash> in $ENGINE"; exit 1; }
-cid=$(docker create "$ENGINE")
-for f in openmw.wasm openmw.data openmw.js openmw.wasm.br openmw.data.br openmw.js.br; do
-  docker cp "$cid:/srv/e/$hash/$f" "play/$f.new" && mv "play/$f.new" "play/$f"
-done
-docker rm "$cid" >/dev/null
-ls -la play/openmw.wasm play/openmw.data
-
-echo "==> harness image on top of $PEER"
-docker tag "$PEER" openmw-simpeer:local
 # OT3-256: HARNESS_RENDERER=webgpu adds the Vulkan loader + Mesa ICDs to the image (WEBGPU=1) and
 # runs the clients on WebGPU (SMOKE_GL=webgpu-gpu with any GPU, nvidia or the DRI node such as the
 # laptop's Arc; webgpu-swiftshader without one: see THE CHROME MODE below). It
 # needs an engine baked with OMW_WEBGPU=1; the harness stops a client that fell back to WebGL2.
 # Unset or webgl2 (the default): the image and every flag are exactly as before.
+# HARNESS_RENDERER=both: the same scenarios twice on one engine and one WEBGPU=1 image, a webgl2
+# pass then a webgpu pass (RENDERER PASSES below), each with its own log and verdicts, then the
+# scenarios whose verdict differs by renderer. The webgl2 pass in that image is angle-gpu exactly
+# as before (ANGLE gl-egl on Mesa; the Vulkan ICDs are not used by WebGL2, docs/WEBGPU.md WG14).
+# Every game client's '[harness] <client>: renderer <tag>' line and every verdict line say what
+# really ran ('webgpu adapter=intel/gen-12hp', 'webgl2'); a client on the other renderer fails.
 HARNESS_RENDERER="${HARNESS_RENDERER:-webgl2}"
-case "$HARNESS_RENDERER" in webgl2|webgpu) ;; *) echo "FATAL: HARNESS_RENDERER must be webgl2 or webgpu (got $HARNESS_RENDERER)"; exit 1;; esac
-WEBGPU_BUILD_ARG=""
-[ "$HARNESS_RENDERER" = webgpu ] && WEBGPU_BUILD_ARG="--build-arg WEBGPU=1"
-docker build --no-cache ${WEBGPU_BUILD_ARG} -t openmw-harness-peer:local -f wasm-build/Dockerfile.harness-peer . >/dev/null
+case "$HARNESS_RENDERER" in webgl2|webgpu|both) ;; *) echo "FATAL: HARNESS_RENDERER must be webgl2, webgpu or both (got $HARNESS_RENDERER)"; exit 1;; esac
+# HARNESS_IMAGE: the harness image to build and run (default openmw-harness-peer:local).
+# HARNESS_BUILD_IMAGE=0 runs that image as it is (one already built with WEBGPU=1, e.g.
+# openmw-harness-peer:webgpu on top of the same peer) instead of rebuilding it.
+# HARNESS_PREPARED=1 (set by the RENDERER PASSES for their children): the engine artifacts and
+# the image are already in place; skip both.
+HARNESS_IMAGE="${HARNESS_IMAGE:-openmw-harness-peer:local}"
+
+if [ "${HARNESS_PREPARED:-0}" != 1 ]; then
+  echo "==> engine artifacts from $ENGINE -> play/"
+  hash=$(docker run --rm --entrypoint sh "$ENGINE" -c 'ls /srv/e | head -1')
+  [ -n "$hash" ] || { echo "FATAL: no /srv/e/<hash> in $ENGINE"; exit 1; }
+  cid=$(docker create "$ENGINE")
+  for f in openmw.wasm openmw.data openmw.js openmw.wasm.br openmw.data.br openmw.js.br; do
+    docker cp "$cid:/srv/e/$hash/$f" "play/$f.new" && mv "play/$f.new" "play/$f"
+  done
+  docker rm "$cid" >/dev/null
+  ls -la play/openmw.wasm play/openmw.data
+
+  if [ "${HARNESS_BUILD_IMAGE:-1}" = 0 ]; then
+    echo "==> harness image $HARNESS_IMAGE as it is (HARNESS_BUILD_IMAGE=0)"
+  else
+    echo "==> harness image $HARNESS_IMAGE on top of $PEER"
+    docker tag "$PEER" openmw-simpeer:local
+    WEBGPU_BUILD_ARG=""
+    [ "$HARNESS_RENDERER" != webgl2 ] && WEBGPU_BUILD_ARG="--build-arg WEBGPU=1"
+    docker build --no-cache ${WEBGPU_BUILD_ARG} -t "$HARNESS_IMAGE" -f wasm-build/Dockerfile.harness-peer . >/dev/null
+  fi
+fi
+
+# RENDERER PASSES (OT3-256): HARNESS_RENDERER=both runs this script once per renderer.
+if [ "$HARNESS_RENDERER" = both ]; then
+  both_rc=0
+  for r in webgl2 webgpu; do
+    echo "==> renderer pass: $r (log: ${LOG%.log}-$r.log)"
+    HARNESS_PREPARED=1 HARNESS_RENDERER="$r" HARNESS_IMAGE="$HARNESS_IMAGE" LOG="${LOG%.log}-$r.log" \
+      bash "${HARNESS_SELF:-$SELF}" || both_rc=1
+  done
+  # The final verdict of each scenario per pass (the mp-harness summary lines), side by side.
+  for r in webgl2 webgpu; do
+    { grep -hE '^(PASS|FAIL|FLAKY|SKIP|DIAG)  s' "${LOG%.log}-$r.log" 2>/dev/null || true; } \
+      | awk '{print $2, $1}' | sort -u | awk '!seen[$1]++' > "$OUT/verdicts-$r.txt"
+  done
+  echo "==> both renderers:"
+  for r in webgl2 webgpu; do
+    echo "    $r: $(grep -c ' PASS$' "$OUT/verdicts-$r.txt" || true) passed, $(grep -c ' FAIL$' "$OUT/verdicts-$r.txt" || true) failed, $(grep -c ' FLAKY$' "$OUT/verdicts-$r.txt" || true) flaky (${LOG%.log}-$r.log)"
+  done
+  differ="$(join -a1 -a2 -e '-' -o 0,1.2,2.2 "$OUT/verdicts-webgl2.txt" "$OUT/verdicts-webgpu.txt" | awk '$2 != $3 {print "    " $1 ": webgl2 " $2 ", webgpu " $3}')"
+  if [ -n "$differ" ]; then echo "==> verdict differs by renderer:"; echo "$differ"; else echo "==> no scenario's verdict differs by renderer"; fi
+  exit "$both_rc"
+fi
+# END RENDERER PASSES
 
 mkdir -p "$OUT"
 echo "==> scenarios: ${SCENARIOS:-<full suite>} (log: $LOG)"
@@ -220,7 +263,7 @@ run_lane() { # the scenario names; output on stdout
   # becomes a zombie under the container's `sh`, and a full sweep ended with 2422 of them and a
   # load average of 39 on a 32-core box (#107) -- every timing assertion in the back half of the
   # run failed for reasons that had nothing to do with the code under test.
-  docker run --rm --init --cpus="$HARNESS_CPUS" --entrypoint sh --user "$(id -u):$(id -g)" -e HOME=/tmp   -e OMW_SIM_PEER_BIN=/usr/local/bin/openmw ${GPU_ARGS} ${PASS_ENV} ${HARNESS_DOCKER_ARGS:-}   -v "$HOST_SRC:/repo" ${SCRIPT_MOUNTS} ${QUEST_OUT_MOUNT}   openmw-harness-peer:local   -c '[ -x server/node_modules/.bin/tsc ] || (cd server && npm ci); exec node wasm-build/mp-harness.mjs "$@"' \
+  docker run --rm --init --cpus="$HARNESS_CPUS" --entrypoint sh --user "$(id -u):$(id -g)" -e HOME=/tmp   -e OMW_SIM_PEER_BIN=/usr/local/bin/openmw ${GPU_ARGS} ${PASS_ENV} ${HARNESS_DOCKER_ARGS:-}   -v "$HOST_SRC:/repo" ${SCRIPT_MOUNTS} ${QUEST_OUT_MOUNT}   "$HARNESS_IMAGE"   -c '[ -x server/node_modules/.bin/tsc ] || (cd server && npm ci); exec node wasm-build/mp-harness.mjs "$@"' \
     -- "$@" 2>&1
 }
 
@@ -231,7 +274,7 @@ if [ "$HARNESS_LANES" -le 1 ]; then
 else
   # BUILD THE SERVER ONCE, before the lanes: mp-harness.mjs rebuilds server/dist when it is
   # stale, and two lanes compiling the one shared checkout at once would race on the files.
-  docker run --rm --entrypoint sh --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$HOST_SRC:/repo" openmw-harness-peer:local \
+  docker run --rm --entrypoint sh --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$HOST_SRC:/repo" "$HARNESS_IMAGE" \
     -c 'cd server && { [ -x node_modules/.bin/tsc ] || npm ci; } && npm run build' > "$OUT/build-${BUILD_NUMBER:-local}.log" 2>&1 \
     || { echo "FATAL: the server build failed"; cat "$OUT/build-${BUILD_NUMBER:-local}.log"; exit 1; }
   echo "==> ${#ALL[@]} scenarios over $HARNESS_LANES lanes"
@@ -256,6 +299,9 @@ fi
 set -e
 # Verdict lines print twice in the raw log (see harness-log-and-build-context); dedupe here.
 echo "==> verdicts:"; grep -E '^(PASS|FAIL|SKIP) s' "$LOG" | sort -u || true
+# OT3-256: what the game clients really ran ('[harness] <client>: renderer <tag> ... (engine up)').
+ran="$(grep -E '^\[harness\] .*: renderer .*\(engine up\)$' "$LOG" | sed -E 's/.*: renderer ([^ ]+( adapter=[^ ]+| fallback=[^ ]+)?) asked=.*/\1/' | sort | uniq -c || true)"
+echo "==> renderer $HARNESS_RENDERER asked; clients ran:"; [ -n "$ran" ] && echo "$ran" || echo "      (no game client reported a renderer)"
 pass=$(grep -E '^PASS s' "$LOG" | sort -u | wc -l || true); fail=$(grep -E '^FAIL s' "$LOG" | sort -u | wc -l || true)
 echo "==> ${pass} passed, ${fail} failed over ${HARNESS_LANES} lane(s)"
 flaky=$(grep -E '^FLAKY  s' "$LOG" | sort -u || true); [ -n "$flaky" ] && { echo "==> FLAKY (failed once, passed on the immediate retry; counted green, each one a lead):"; echo "$flaky"; echo "==> (the 'failed' count above includes those first attempts)"; } || true

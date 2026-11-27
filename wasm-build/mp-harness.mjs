@@ -9,6 +9,8 @@
 // Env:   SMOKE_GL=swiftshader  -> software GL (default: real GPU via ANGLE Metal, like smoke.mjs)
 //        SMOKE_GL=webgpu-gpu|webgpu-swiftshader -> the client on WebGPU (?renderer=webgpu; needs an
 //        OMW_WEBGPU=1 engine; fails fast if the page falls back to WebGL2). wasm-build/gpu-modes.mjs
+//        launchClient(..., { renderer: 'webgl2'|'webgpu' }) puts one client on a renderer (OT3-256);
+//        every game client logs the renderer it really ran and the verdict line carries it.
 //
 // Each scenario gets a FRESH server (ephemeral port, throwaway data dir) so account state can
 // never leak between runs; account names are additionally suffixed with a per-run id. Teardown
@@ -25,7 +27,7 @@ import os, { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { writeFileSync } from 'node:fs';
-import { webgpuMode, withRenderer, RENDERER_EXPR, rendererVerdict } from './gpu-modes.mjs'; // OT3-256
+import { webgpuMode, withRenderer, RENDERER_EXPR, rendererVerdict, rendererTag, smokeGlFor } from './gpu-modes.mjs'; // OT3-256
 import { bootsRetail } from './scenario-content.mjs'; // run-level phase tables only for retail worlds
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url))); // repo root
@@ -533,6 +535,9 @@ function startSimPeer(port, password, cellKey, gameDataDir, watch) {
   };
 }
 let currentWindowSize = null; // a scenario's `export const windowSize = '1280,720'` (s162)
+// OT3-256: what this scenario's game clients really ran (rendererTag), for its verdict line.
+const scenarioRenderers = new Set();
+const rendererNote = () => (scenarioRenderers.size ? ` [renderer ${[...scenarioRenderers].sort().join(', ')}]` : '');
 // OT3-248 (HARNESS_SHADERLOG=1): what smoke.mjs saves for one browser, per harness client. The
 // page's omwShaderDump() clicks a download link; the Blob is caught and the click suppressed (a
 // navigation would end the page).
@@ -568,13 +573,18 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
   // builder's Tesla M40; ci/jenkins/run-harness.sh sets it when Docker has the nvidia runtime).
   // OT3-256: SMOKE_GL=webgpu-gpu|webgpu-swiftshader runs the client on WebGPU (gpu-modes.mjs);
   // null for every mode below, which keep their flags exactly.
-  const gpuMode = webgpuMode(process.env.SMOKE_GL);
+  // opts.renderer ('webgl2' | 'webgpu', OT3-257 s989): THIS client on that renderer whatever the
+  // container's SMOKE_GL, on the same box (smokeGlFor: a GPU mode stays a GPU mode), so one
+  // scenario can put a WebGL2 and a WebGPU client side by side. Needs the WEBGPU=1 image
+  // (HARNESS_RENDERER=webgpu or both) for the WebGPU one; the verdict below stops it otherwise.
+  const smokeGl = smokeGlFor(process.env.SMOKE_GL, opts.renderer);
+  const gpuMode = webgpuMode(smokeGl);
   const glArgs = gpuMode ? gpuMode.chromeArgs
-    : process.env.SMOKE_GL === 'angle-gpu'
+    : smokeGl === 'angle-gpu'
     ? ['--use-gl=angle', '--use-angle=gl-egl', '--ignore-gpu-blocklist']
-    : process.env.SMOKE_GL === 'swiftshader'
+    : smokeGl === 'swiftshader'
     ? ['--use-gl=swiftshader', '--enable-unsafe-swiftshader']
-    : process.env.SMOKE_GL === 'angle-swiftshader'
+    : smokeGl === 'angle-swiftshader'
     ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']
     : ['--use-gl=angle', '--use-angle=metal', '--enable-unsafe-swiftshader'];
   // ?start=Village: MP global.lua only runs once a world is loaded (onInit), so deep-link
@@ -1165,16 +1175,25 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     const boot0 = Date.now();
     // OT3-256: a WebGPU run that quietly fell back to WebGL2 would pass every scenario on the
     // wrong renderer. The page decides before the engine loads, so this fails within seconds.
+    // EVERY game client reports what it ran once it is up (handle.renderer, the '[harness] <name>:
+    // renderer ...' line run-harness.sh counts, and the scenario's verdict line): a WebGL2 client
+    // reads the decision once, never waits, and fails only if the page chose WebGPU.
+    handle.renderer = { asked: opts.renderer || (gpuMode ? 'webgpu' : 'webgl2'), smokeGl: smokeGl || null, chosen: null, tag: 'unknown' };
     const checkRenderer = async (what) => {
-      if (!gpuMode || url === gameUrl) return;
+      if (opts.rawPath !== undefined || opts.url !== undefined) return;
+      if (gpuMode && url === gameUrl) return; // the scenario named its own ?renderer= (withRenderer kept it)
+      if (!gpuMode && what !== 'engine up') return;
       let d = null;
-      for (let i = 0; i < 120 && !d; i++) {
+      for (let i = 0; i < (gpuMode ? 120 : 1) && !d; i++) {
         try { d = JSON.parse((await handle.eval(RENDERER_EXPR)) || 'null'); } catch {}
-        if (!d) await new Promise((r) => setTimeout(r, 500));
+        if (!d && gpuMode) await new Promise((r) => setTimeout(r, 500));
       }
       const bad = rendererVerdict(gpuMode, d);
       if (bad) { handle.close(); throw new Error(`[${name}] ${what}: ${bad}\n--- last logs ---\n${handle.logTail()}`); }
-      console.log(`[harness] ${name}: renderer ${d.chosen} adapter=${d.adapter || '?'} (${what})`);
+      const tag = rendererTag(d);
+      Object.assign(handle.renderer, { chosen: d ? d.chosen : null, adapter: d ? d.adapter || null : null, reason: d ? d.reason || null : null, tag });
+      if (what === 'engine up') scenarioRenderers.add(tag);
+      console.log(`[harness] ${name}: renderer ${tag} asked=${handle.renderer.asked}${smokeGl ? ` SMOKE_GL=${smokeGl}` : ''} (${what})`);
     };
     await checkRenderer('before the engine');
     // Error-path scenarios pass their own terminal condition (e.g. state === "Failed").
@@ -1358,6 +1377,7 @@ for (const file of files) {
   const peerBufs = []; // every sim peer's full stdout (ctx.peerLogTail)
   let ceilingTimer; // the per-scenario ceiling, cleared in the finally
   console.log(`\n=== scenario ${file} ===`);
+  scenarioRenderers.clear();
   try {
     // Import first: a scenario may declare server rules it needs (e.g. pvp = true).
     const { default: run, serverRules, serverEnv, critical, managedPeer, diagnostic, allowLuaErrors, windowSize } = await import(pathToFileURL(join(SCENARIO_DIR, file)));
@@ -1649,7 +1669,7 @@ for (const file of files) {
   }
   harnessLive = { chrome: 0, peers: 0 };
   if (err) {
-    console.error(`FAIL ${file} (${secs}s):\n${err.stack || err}`);
+    console.error(`FAIL ${file} (${secs}s)${rendererNote()}:\n${err.stack || err}`);
     const srv = server?.logTail?.();
     if (srv) console.error(`--- SERVER LOG (the other half of the conversation) ---\n${srv}`);
     // OT3-773: deaths, respawns, downs, refused moves and private-corpse hides from the WHOLE run:
@@ -1704,8 +1724,8 @@ for (const file of files) {
     }
   }
   else if (skipReason !== null) console.log(`SKIP ${file} (${secs}s): ${skipReason}`);
-  else if (isDiagnostic) console.log(`DIAG ${file} (${secs}s): ran, asserts nothing`);
-  else console.log(`PASS ${file} (${secs}s)`);
+  else if (isDiagnostic) console.log(`DIAG ${file} (${secs}s)${rendererNote()}: ran, asserts nothing`);
+  else console.log(`PASS ${file} (${secs}s)${rendererNote()}`);
 }
 play.stop();
 
