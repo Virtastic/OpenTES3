@@ -152,8 +152,9 @@ const tradeExpr = (body) => `(function(){var t=JSON.parse(window.omw.state.trade
  * `aGives` / `bGives`: [{id, n}]. Throws with the server's reason when it ends not ok.
  * An offer of an item the server's record does not hold yet is refused `not_held:<id>` (the
  * inventory declaration lags the pack by up to 2 s): the offer is re-sent for `offerMs`.
+ * `between`: an async step run once both sides show as locked and before either accepts (s463).
  */
-export async function trade(ctx, a, b, aName, bName, aGives, bGives, { offerMs = STEP } = {}) {
+export async function trade(ctx, a, b, aName, bName, aGives, bGives, { offerMs = STEP, between = null } = {}) {
   // The ask: a refusal comes back to the asker as TradeEnd {ok:false, why} ('busy' while the
   // other side is in a window or inside its arrival grace, 'cooldown' within 10 s of the last ask).
   let asked = false, lastWhy = '';
@@ -189,6 +190,8 @@ export async function trade(ctx, a, b, aName, bName, aGives, bGives, { offerMs =
   // Lock both, then accept both: a second confirm before the other side locked is ignored.
   for (const c of [a, b]) await c.cmd('social:TradeConfirm:');
   for (const c of [a, b]) await c.waitFor(tradeExpr(`t.phase==='end' || (Number(t.myStage)>=1 && Number(t.theirStage)>=1)`), STEP, `${c.name}: both sides never showed as locked (myStage/theirStage)`);
+  // s463: what a player does with the pack between the lock and the accept (a drop, a put).
+  if (between) await between();
   for (const c of [a, b]) await c.cmd('social:TradeConfirm:');
   for (const c of [a, b]) {
     await c.waitFor(tradeExpr(`t.phase==='end'`), STEP, `${c.name}: the trade never completed (TradeEnd)`);
