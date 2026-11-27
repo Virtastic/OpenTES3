@@ -54,6 +54,29 @@ export function uniqueElsewhere(nets, last, me, { now = Date.now(), freshMs = 50
     .filter((c) => c.cell !== mine && !skip.includes(c.rec))
     .sort((a, b) => (a.rec === 'scrib') - (b.rec === 'scrib') || a.d - b.d);
 }
+// THE SPAWNS AROUND A PLACED ACTOR (OT3-931): every named runtime actor of `rec` (netObjects, net
+// id -> record) whose received pose (the tap's 'n<net>') is fresh and within `radius` u of
+// `home`, nearest first, `skip` (net ids) left out. A PLACED actor has no net id, so it is never
+// listed: s651 on 53e84629 had a Seyda Neen shore spawn 665 u from the placed mudcrab's home,
+// the probe row and hitn: took the spawn, and the placed crab bit B all through the hold.
+export function spawnsNear(nets, last, rec, home, radius, { now = Date.now(), freshMs = 10_000, skip = [] } = {}) {
+  const out = [];
+  for (const [id, r] of Object.entries(nets || {})) {
+    if (r !== rec || skip.includes(id)) continue;
+    const t = last && last['n' + id];
+    if (!t || !(now - t.t <= freshMs)) continue;
+    const d = Math.hypot(t.x - home.x, t.y - home.y);
+    if (d <= radius) out.push({ id, rec, cell: cellOf(t), x: t.x, y: t.y, z: t.z, d });
+  }
+  return out.sort((a, b) => a.d - b.d);
+}
+// The tap key of a placed content ref by its index ('<contentFile>:<index>', index.html tapKey),
+// and its received pose when that is fresh: the ONE actor, whatever the probe row is showing.
+export function placedPose(last, index, { now = Date.now(), freshMs = 5_000 } = {}) {
+  const key = Object.keys(last || {}).find((k) => k.endsWith(':' + index) && !k.startsWith('n'));
+  const t = key && last[key];
+  return t && now - t.t <= freshMs ? { key, x: t.x, y: t.y, z: t.z } : null;
+}
 // Where to stand beside such a creature without leaving its cell: `off` u from it, toward the
 // middle of its cell (a creature near the edge would otherwise put the player next door).
 export function besideInCell(c, off = 200) {
