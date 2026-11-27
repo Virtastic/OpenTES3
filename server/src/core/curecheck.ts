@@ -21,8 +21,17 @@
 //   dialogue  the player is (or just was) in conversation with a speaker whose dialogue results
 //             cast at or remove a spell from the player (DialogueLock `rid`; a healer's cure, a
 //             Temple/Cult blessing bought in dialogue), or a dialogue result touched an object;
-//   rest      a rest of at least an hour (WorldTimeRequest reason=rest): any attribute;
-//   level     a level-up (PlayerLevel): any attribute;
+//   rest      a rest of at least an hour (WorldTimeRequest reason=rest) -- OT3-947: it cures
+//             NOTHING. The engine's rest restores health, magicka and fatigue only
+//             (actors.cpp Actors::rest / restoreDynamicStats), and a level-up raises bases and
+//             health without touching damage (actorutil.cpp applyLevelup, npcstats.cpp levelUp;
+//             AttributeValue::setBase keeps mDamage). Both were "any attribute" (and, by the
+//             causes-only fallback, any disease) for CURE_CAUSE_MS: a free cure of everything
+//             after any rest or level-up, under enforce too. They are still noted (progresscheck
+//             reads `level`), but never judged. What a rest really cures is a running Restore
+//             effect fast-forwarded through the hours (adjustMagicEffects), which then ends in the
+//             same frame: the effect's own cause, kept ENDED_MS past its removal (below);
+//   level     a level-up (PlayerLevel): the same -- noted, never a cure;
 //   quest     a journal write (JournalEntry: a quest script or dialogue result ran): anything;
 //   transform (OT3-328) a lycanthrope's werewolf form changed (PlayerAppearance isWerewolf):
 //             any attribute -- the engine's setWerewolf saves or restores the stats with the damage
@@ -35,6 +44,9 @@
 // until its removal, for at most STANDING_MS. A shrine's activation (an object whose script
 // casts a cure at the player) stands ACTIVATE_CURE_MS: its blessing is two message boxes after
 // the activation (shrineTemple: "donate?", then "which blessing?").
+// OT3-947: an effect that ENDS still explains a cure reported up to ENDED_MS later: its last tick
+// and its removal fall in one frame (a rest fast-forwards a running Restore to its end), and the
+// removal rides the 0.5 s active diff while the damage rides the 1 s attribute report.
 // A cause whose effects the table does not know (an older table, an unknown or custom id) is
 // "causes only": it matches anything, as before the table carried effects.
 //
@@ -99,12 +111,16 @@ export const STANDING_MS = 10 * 60_000;
 const MAX_STANDING = 64;
 // OT3-328: a shrine's (or altar's) activation, when its script cures something: its menus.
 export const ACTIVATE_CURE_MS = 120_000;
+// OT3-947: how long an ended running effect stays a cause (the reports' order, above).
+export const ENDED_MS = CURE_GRACE_MS;
 const MAX_CAUSES = 32;
 const MAX_TALK_MS = 10 * 60_000; // a conversation "open" longer than this is a lost release
 const LOG_EVERY_MS = 10_000;
 const CAPPED_KINDS = new Set<CureCause>(['activate', 'dialogue']);
-// Causes that heal attribute damage whatever it was (no effect list): a rest, a level-up, a quest.
-const ANY_ATTR = new Set<CureCause>(['rest', 'level', 'quest', 'transform']);
+// Causes that heal attribute damage whatever it was (no effect list): a quest, a transformation.
+const ANY_ATTR = new Set<CureCause>(['quest', 'transform']);
+// OT3-947: noted, never a cure (the engine heals no damage on a rest or a level-up).
+const NOT_A_CURE = new Set<CureCause>(['rest', 'level']);
 const ANY_SPELL = new Set<CureCause>(['quest']);
 
 /** What a cure takes away: an attribute's damage, or a curable spell (SPDT 2 blight, 3 disease). */
@@ -215,8 +231,17 @@ export const cureCheck = {
     s.standing.set(key, { at: this.now(), effects: cures.slice(0, 64) });
     this.recheck(p, s);
   },
-  /** OT3-328: that effect ended (expired, dispelled, cured). */
-  dropActive(p: Player, key: string): void { states.get(p)?.standing.delete(key); },
+  /** OT3-328: that effect ended (expired, dispelled, cured). OT3-947: its cure effects stay a cause ENDED_MS. */
+  dropActive(p: Player, key: string): void {
+    const s = states.get(p);
+    const a = s?.standing.get(key);
+    if (!s || !a) return;
+    s.standing.delete(key);
+    const now = this.now();
+    s.causes = s.causes.filter((x) => now - x.at <= ttlOf(x));
+    s.causes.push({ kind: 'effect', at: now, effects: a.effects, ttl: ENDED_MS });
+    while (s.causes.length > MAX_CAUSES) s.causes.shift();
+  },
   standingCount(p: Player): number { return stateOf(p).standing.size; },
   /** The player was hurt on the peer (hp fell, or the world landed an effect on the avatar). */
   noteHit(p: Player): void { stateOf(p).hitAt = this.now(); },
@@ -327,13 +352,17 @@ export const cureCheck = {
     return live.filter((c) => c.kind === 'effect' || c.kind === 'transform' || (c.kind === 'item' && (c.effects !== undefined || !this.effectsOf)));
   },
 
+  /** The causes that may explain a cure: OT3-947 never a rest or a level-up. */
+  curePool(combat: boolean, live: Cause[]): Cause[] {
+    return (combat ? this.combatPool(live) : live).filter((c) => !NOT_A_CURE.has(c.kind));
+  },
+
   precise(need: Need, combat: boolean, live: Cause[]): boolean {
-    const pool = combat ? this.combatPool(live) : live;
-    return pool.some((c) => (c.effects !== undefined || ANY_ATTR.has(c.kind)) && matches(c, need));
+    return this.curePool(combat, live).some((c) => (c.effects !== undefined || ANY_ATTR.has(c.kind)) && matches(c, need));
   },
 
   judge(need: Need, combat: boolean, live: Cause[]): 'ok' | 'nocause' | 'mismatch' {
-    const pool = combat ? this.combatPool(live) : live;
+    const pool = this.curePool(combat, live);
     if (pool.some((c) => matches(c, need))) return 'ok';
     return pool.length === 0 ? 'nocause' : 'mismatch';
   },

@@ -12,7 +12,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
-import { cureCheck, CURE_CAUSE_MS, CURE_GRACE_MS, ACTIVATE_CURE_MS, STANDING_MS, type Eff } from '../src/core/curecheck';
+import { cureCheck, CURE_CAUSE_MS, CURE_GRACE_MS, ACTIVATE_CURE_MS, STANDING_MS, ENDED_MS, type Eff } from '../src/core/curecheck';
 import { observeItemRestore, noteRepairService, isLycanthrope } from '../src/core/playerstate';
 import type { Player } from '../src/core/players';
 import type { PlayerDoc } from '../src/persist/playerstore';
@@ -88,12 +88,17 @@ test('OT3-328 honest cures, both modes: every retail cause cures what it restore
       p = u.fresh();
       cureCheck.noteCause(p, 'quest'); // Divayth Fyr: Journal A2_3_CorprusCure 50 in the same result
       assert.equal(disease(p, 'corprus', 2), 'accept', `${mode}: a quest result`);
+      // OT3-947: a rest heals attribute damage only through a running Restore it fast-forwards
+      // to its end (actors.cpp Actors::rest -> adjustMagicEffects): the removal goes out on the
+      // 0.5 s active diff, the fallen damage on the 1 s attribute report after it.
       p = u.fresh();
+      cureCheck.noteCause(p, 'effect', FX['restore speed']);
+      cureCheck.noteActive(p, 'inst-r', FX['restore speed']);
+      u.advance(CURE_CAUSE_MS + 5_000); // into the 30 s spell, then the bed
       cureCheck.noteCause(p, 'rest');
-      assert.equal(attr(p, 'endurance'), 'accept', `${mode}: a rest`);
-      p = u.fresh();
-      cureCheck.noteCause(p, 'level');
-      assert.equal(attr(p, 'willpower'), 'accept', `${mode}: a level-up`);
+      cureCheck.dropActive(p, 'inst-r');
+      u.advance(1_000);
+      assert.equal(attr(p, 'speed'), 'accept', `${mode}: a rest that ran a Restore to its end`);
       assert.equal(anomalies(), before, `${mode}: nothing counted`);
     } finally { u.restore(); }
   }
@@ -128,6 +133,8 @@ test('OT3-328: a running effect stands as a cause until it ends (a 30 s Restore 
     assert.equal(anomalies(), before, 'no tick of the spell is counted');
     assert.equal(attr(p, 'strength'), 'refuse', 'it restores Speed, not Strength');
     cureCheck.dropActive(p, 'inst-1');
+    assert.equal(attr(p, 'speed'), 'accept', "OT3-947: its last tick, reported after the removal");
+    u.advance(ENDED_MS + 1);
     assert.equal(attr(p, 'speed'), 'refuse', 'gone: no cause');
     // A client that never reports the end cannot keep one for the session.
     const q = u.fresh();
@@ -176,6 +183,35 @@ test('OT3-328 dishonest canary (observe): a bare cure is applied but counted aft
     cureCheck.noteCause(q, 'rest'); // a rest is no mid-fight cause
     assert.equal(attr(q, 'strength'), 'refuse', 'mid-fight with no relayed effect: refused in every mode');
   } finally { u.restore(); }
+});
+
+test('OT3-947: a rest or a level-up cures nothing (the engine heals no attribute damage on either)', () => {
+  const u = unit('enforce');
+  try {
+    for (const kind of ['rest', 'level'] as const) {
+      const was = metrics.cureRefused.get({ kind: 'attr_nocause' }) ?? 0;
+      const p = u.fresh();
+      cureCheck.noteCause(p, kind);
+      assert.equal(attr(p, 'endurance'), 'refuse', `${kind}: a bare attribute cure`);
+      assert.equal(metrics.cureRefused.get({ kind: 'attr_nocause' }), was + 1, `${kind}: counted attr_nocause, not a mismatch`);
+      assert.equal(disease(p, 'rust chancre', 3), 'refuse', `${kind}: nor a disease (the causes-only fallback)`);
+      assert.ok(cureCheck.causes(p).includes(kind), `${kind}: still noted (progresscheck reads it)`);
+    }
+    // ...and a Restore that ended stands only ENDED_MS, not CURE_CAUSE_MS.
+    const q = u.fresh();
+    cureCheck.noteActive(q, 'inst-e', FX['restore speed']);
+    cureCheck.dropActive(q, 'inst-e');
+    u.advance(ENDED_MS + 1);
+    assert.equal(attr(q, 'speed'), 'refuse', 'the ended effect no longer explains a cure');
+  } finally { u.restore(); }
+  const o = unit('observe');
+  try {
+    const was = metrics.cureRefused.get({ kind: 'attr_nocause_observed' }) ?? 0;
+    const p = o.fresh();
+    cureCheck.noteCause(p, 'rest');
+    assert.equal(attr(p, 'luck'), 'accept', 'observe never undoes a cure');
+    assert.equal(metrics.cureRefused.get({ kind: 'attr_nocause_observed' }), was + 1, 'but it is counted');
+  } finally { o.restore(); }
 });
 
 // ---------------------------------------------------------------- unit: repairs and recharges
@@ -312,6 +348,7 @@ test('OT3-328 wire, enforce: a relayed 30 s Restore Strength still cures 25 s af
   peer.inbox.events.length = 0;
   a.sendEvent('PlayerActiveSpells', { add: [], remove: [{ key: '41', id: 'restore strength' }] });
   await sleep(150);
+  shift += ENDED_MS + 1; // OT3-947: past the ended effect's last-tick window
   a.sendEvent('PlayerAttributes', { strength: 50, strength_damage: 0 });
   const back = await a.waitEvent('SelfAttrDamage', undefined, 6000); // refused after the grace
   assert.deepEqual((back.value as { damage: Record<string, number> }).damage, { strength: 6 });

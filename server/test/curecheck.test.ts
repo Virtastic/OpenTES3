@@ -116,12 +116,7 @@ test('enforce, honest paths: each cause cures what its effects restore', () => {
     cureCheck.noteTalk(p, undefined);
     u.advance(10_000);
     assert.equal(disease(p, 'rust', 3), 'accept', 'still a cause shortly after the window closed');
-    p = fresh();
-    cureCheck.noteCause(p, 'rest');
-    assert.equal(attr(p, 'speed'), 'accept', 'rest heals any attribute');
-    p = fresh();
-    cureCheck.noteCause(p, 'level');
-    assert.equal(attr(p, 'willpower'), 'accept', 'level-up');
+    // (OT3-947: a rest and a level-up cure nothing -- test/curecauses.test.ts.)
     p = fresh();
     cureCheck.noteCause(p, 'quest');
     assert.equal(attr(p, 'endurance'), 'accept', 'quest script');
