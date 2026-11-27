@@ -850,6 +850,32 @@ do
     'the handler is still building its own message')
 end
 
+-- OT3-928: a trade's end reason reads as words ("Trade ended: too_far" before).
+print('social.lua -- TradeEnd reasons are rendered in English')
+do
+  local f = io.open('./openmw/files/data/scripts/mp/social.lua')
+  local src = f:read('*a'):gsub('\r\n', '\n'); f:close()
+  local chunk = src:match('(local TRADE_END = .-local function tradeEndText.-\nend\n)')
+  check('OT3-928: the trade end table was found', chunk ~= nil)
+  if chunk then
+    local coded = assert((loadstring or load)("local l10n = require('scripts.mp.l10n')\n" .. chunk .. '\nreturn tradeEndText'))()
+    local say = function(why, nameOf) return coded(why, nameOf).text end
+    for _, code in ipairs({ 'too_far', 'busy', 'cooldown', 'cancelled', 'downed', 'left', 'moved', 'contained', 'no_request' }) do
+      local t = say(code)
+      -- its own sentence: not the code, not the old "Trade ended: <code>", not the catch-all
+      check('OT3-928: "' .. code .. '" reads as its own sentence', type(t) == 'string' and t ~= code
+        and not t:find('Trade ended: ' .. code, 1, true) and t ~= 'The trade ended.', t)
+    end
+    check('OT3-928: a missing item is named', say('not_held:gold_001', function(id) return id == 'gold_001' and 'Gold' or nil end)
+      == 'The trade ended: Gold is no longer there to give.', say('not_held:gold_001', function() return 'Gold' end))
+    check('OT3-928: a bound item is named, by id when no name is known', say('bound:ring_x', function() return nil end) == 'ring_x cannot be traded.',
+      say('bound:ring_x'))
+    check('OT3-928: an unknown reason is a sentence', say('zzz') == 'The trade ended.', say('zzz'))
+    check('OT3-928: no reason reads as cancelled', say(nil) == 'The trade was cancelled.', say(nil))
+  end
+  check('OT3-928: MP_TradeEnd uses it', src:find('tradeEndText(data.why, nameOf)', 1, true) ~= nil)
+end
+
 -- ===================================================== combat.lua: a swing must not vanish
 -- puppet.lua's onHit interceptor returns false and cancels the ENTIRE local damage chain
 -- before this code runs. So anything that declines to forward here does not lose a message,

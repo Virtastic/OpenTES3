@@ -213,6 +213,26 @@ local function mailText(op, ok, detail)
     return l10n.msg('cl.mail.unknown', { detail = d })
 end
 
+-- OT3-928: why a trade ended or was refused, in words. TradeEnd {ok = false, why} carries a code
+-- (trade.ts fail/cancel, server.ts onDown 'downed', connection.ts 'left'/'moved'), and it was shown
+-- as it came: "Trade ended: too_far". An item reason ('not_held:<id>', 'bound:<id>') names the
+-- item (nameOf: id -> name); a code nobody listed still reads as a sentence.
+local TRADE_END = {}
+for _, code in ipairs({ 'cancelled', 'downed', 'left', 'moved', 'too_far', 'busy', 'cooldown',
+    'no_such_player', 'no_request', 'no_trade', 'bad_offer', 'contained' }) do
+    TRADE_END[code] = 'cl.trade.end.' .. code
+end
+-- Returns a coded message (l10n.msg): .text is the English.
+local function tradeEndText(why, nameOf)
+    local d = tostring(why or 'cancelled')
+    local name = function(id) return (nameOf and nameOf(id)) or id end
+    local held = d:match('^not_held:(.+)$')
+    if held then return l10n.msg('cl.trade.end.not_held', { item = name(held) }) end
+    local bound = d:match('^bound:(.+)$')
+    if bound then return l10n.msg('cl.trade.end.bound', { item = name(bound) }) end
+    return l10n.msg(TRADE_END[d] or 'cl.trade.end.other')
+end
+
 local function send(op, body)
     body = body or {}
     body.op = op
@@ -606,10 +626,26 @@ return guard.script({
             mp.set('trade', json.encode(trade))
         end,
         MP_TradeEnd = function(data)
+            -- OT3-928: an item reason is named from the pack the trade card listed, else its record.
+            local inv = type(trade) == 'table' and trade.inv or nil
+            local function nameOf(id)
+                local want = tostring(id):lower()
+                for _, i in ipairs(inv or {}) do
+                    if tostring(i.id):lower() == want and i.name and i.name ~= '' then return i.name end
+                end
+                local ok, types = pcall(require, 'openmw.types')
+                if not ok or type(types) ~= 'table' then return nil end
+                for _, t in ipairs({ 'Miscellaneous', 'Weapon', 'Armor', 'Clothing', 'Book', 'Ingredient', 'Potion',
+                    'Light', 'Lockpick', 'Probe', 'Repair', 'Apparatus' }) do
+                    local okr, rec = pcall(function() return types[t].record(tostring(id)) end)
+                    if okr and rec and rec.name and rec.name ~= '' then return rec.name end
+                end
+                return nil
+            end
             tradeSeq = tradeSeq + 1
             trade = { seq = tradeSeq, phase = 'end', ok = data.ok == true, why = data.why }
             mp.set('trade', json.encode(trade))
-            notice(data.ok == true and l10n.msg('cl.trade.complete') or l10n.msg('cl.trade.ended', { why = tostring(data.why or 'cancelled') }))
+            notice(data.ok == true and l10n.msg('cl.trade.complete') or tradeEndText(data.why, nameOf))
         end,
         -- OT3-650: the whole mailbox, mirrored to the page's Mail tab with what we could attach
         -- (read-only: the server checks every attachment against the persisted pack).
