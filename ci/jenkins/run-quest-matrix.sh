@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# OT3-645: THE FULL QUEST-COMPLETABILITY MATRIX, in slices. Plays every slice (QUEST_PRESET, the
+# named selections in wasm-build/mp-scenarios/_qmrun.mjs PRESETS: together they hold all 772 retail
+# plans exactly once) through s710, solo first and then pair, one slice per run-harness.sh call
+# (one lane, no retry), and merges each mode's slice JSONs into one report with A's totals and, in
+# pair, B's. QUESTBOT.md "The full matrix" has the table and the timings.
+#
+#   ENGINE_TAG=morrowind:test PEER_TAG=openmw-mp:tier2 [HARNESS_SCRIPT_CLASSES=1] \
+#     bash ci/jenkins/run-quest-matrix.sh [--presets "main guilds"] [--modes "solo pair"] \
+#       [--out <dir inside the checkout>] [--force] [--merge-only] [--dry-run]
+#
+# Run it from the pinned sweep worktree of the baked head (CLAUDE.md "Sweeps"), on a quiet machine:
+# SRC/HOST_SRC default to the checkout this script lives in, as run-harness.sh's do. Every QUEST_*
+# variable passes through (QUEST_FILTER narrows every slice; QUEST_KEEPALIVE=0, QUEST_FRESH=0,
+# QUEST_KINDS, QUEST_BUDGET_MIN per slice, default 720).
+#
+# Output, by default quest-matrix/full-<head>[-classes]/ in the checkout (gitignored; inside the
+# checkout so the harness container writes it as /repo/...):
+#   qm-<mode>-<preset>.json|.log|.out   one slice
+#   qm-<mode>-merged.json               the merged matrix of a mode (_qmmerge.mjs)
+#   summary.txt                         the MATRIX lines of both modes, for GATE-EVIDENCE-V2
+# A slice whose JSON is already there is not run again (a stopped run resumes); --force reruns it.
+# Exit status: 0 when every slice ran, wrote its JSON and found no leak; 1 otherwise. Test only:
+# never touches production.
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+export SRC="${SRC:-$REPO_ROOT}"
+export HOST_SRC="${HOST_SRC:-$SRC}"
+cd "$SRC"
+
+MERGE="wasm-build/mp-scenarios/_qmmerge.mjs"
+ALL_PRESETS="$(node --input-type=module -e "import('./wasm-build/mp-scenarios/_qmrun.mjs').then((m) => console.log(m.PRESET_NAMES.join(' ')))")"
+PRESETS="$ALL_PRESETS"
+MODES="solo pair"
+OUT=""
+FORCE=""
+MERGE_ONLY=""
+DRY=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --presets) PRESETS="$2"; shift 2 ;;
+    --modes) MODES="$2"; shift 2 ;;
+    --out) OUT="$2"; shift 2 ;;
+    --force) FORCE=1; shift ;;
+    --merge-only) MERGE_ONLY=1; shift ;;
+    --dry-run) DRY=1; shift ;;
+    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
+    *) echo "run-quest-matrix.sh: unknown argument $1" >&2; exit 2 ;;
+  esac
+done
+for p in $PRESETS; do
+  case " $ALL_PRESETS " in *" $p "*) ;; *) echo "run-quest-matrix.sh: no preset \"$p\" (presets: $ALL_PRESETS)" >&2; exit 2 ;; esac
+done
+for m in $MODES; do
+  case "$m" in solo|pair) ;; *) echo "run-quest-matrix.sh: mode \"$m\" is not solo or pair" >&2; exit 2 ;; esac
+done
+CLASSES=""
+case "${HARNESS_SCRIPT_CLASSES:-}" in 1|true|on|yes) CLASSES="-classes" ;; esac
+if [ -z "$OUT" ]; then
+  OUT="$SRC/quest-matrix/full-$(git -C "$SRC" rev-parse --short=8 HEAD 2>/dev/null || echo local)$CLASSES"
+fi
+case "$OUT" in /*) ;; *) OUT="$SRC/$OUT" ;; esac
+mkdir -p "$OUT"
+echo "==> quest matrix: presets [$PRESETS], modes [$MODES], script classes ${HARNESS_SCRIPT_CLASSES:-off}, out $OUT"
+
+fails=0
+for mode in $MODES; do
+  for p in $PRESETS; do
+    json="$OUT/qm-$mode-$p.json"
+    if [ -n "$MERGE_ONLY" ]; then continue; fi
+    if [ -s "$json" ] && [ -z "$FORCE" ]; then
+      echo "==> $mode $p: $json is there, not run again (--force reruns it)"
+      continue
+    fi
+    cmd="QUEST_MATRIX=1 QUEST_MODE=$mode QUEST_PRESET=$p QUEST_OUT=$json SCENARIOS=s710 HARNESS_LANES=1 HARNESS_RETRY=0 LOG=$OUT/qm-$mode-$p.log bash ci/jenkins/run-harness.sh > $OUT/qm-$mode-$p.out 2>&1"
+    if [ -n "$DRY" ]; then echo "RUN $cmd"; continue; fi
+    echo "==> $mode $p: $(date -Is), $(free -g | awk '/^Mem:/ {print $7}') GB available"
+    rm -f "$json"
+    rc=0
+    QUEST_MATRIX=1 QUEST_MODE="$mode" QUEST_PRESET="$p" QUEST_OUT="$json" SCENARIOS=s710 HARNESS_LANES=1 HARNESS_RETRY=0 \
+      LOG="$OUT/qm-$mode-$p.log" bash ci/jenkins/run-harness.sh > "$OUT/qm-$mode-$p.out" 2>&1 || rc=$?
+    totals="$(grep -h 'MATRIX TOTALS' "$OUT/qm-$mode-$p.log" "$OUT/qm-$mode-$p.out" 2>/dev/null | tail -1 || true)"
+    echo "==> $mode $p: exit $rc $(date -Is) ${totals:-(no MATRIX TOTALS line)}"
+    if [ "$rc" -ne 0 ] || [ ! -s "$json" ]; then fails=$((fails + 1)); fi
+  done
+done
+[ -n "$DRY" ] && exit 0
+
+: > "$OUT/summary.txt"
+for mode in $MODES; do
+  node "$MERGE" --mode "$mode" --dir "$OUT" --presets "$PRESETS" --out "$OUT/qm-$mode-merged.json" | tee -a "$OUT/summary.txt"
+  line="$(grep "^MATRIX $mode " "$OUT/summary.txt" | tail -1 || true)"
+  case "$line" in *MISSING*|*DUPLICATE*) fails=$((fails + 1)) ;; esac
+  [[ "$line" =~ leaks\ 0($|\;) ]] || fails=$((fails + 1))
+done
+echo "==> summary: $OUT/summary.txt"
+grep '^MATRIX ' "$OUT/summary.txt" || true
+[ "$fails" -eq 0 ]

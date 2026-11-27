@@ -701,3 +701,84 @@ export function clearedNote({ escort, cell, killed = [], failed = [] }) {
   const f = failed.length ? `; not killed: ${failed.join(' | ')}` : '';
   return `CLEARED around the escort ${escort} in "${cell}" (Fight >= ${HOSTILE_FIGHT}: they kill the escort otherwise): ${k}${f}`;
 }
+
+// ---- THE FULL MATRIX IN SLICES (OT3-645 audit 2026-11-27). Every run so far used the one filter
+// '^(a1_|a2_|b[1-8]_|c3_|fg_|ee_)': 129 of the 772 plans, nothing of Tribunal, Bloodmoon, the other
+// factions, the rank-ups or the readmissions. All 772 do not fit one QUEST_BUDGET_MIN=720 run (the
+// 129-plan pair run took 3.5 h, the solo 1.7 h), so the matrix runs in named slices (QUEST_PRESET),
+// which together hold every plan exactly once, and ci/jenkins/run-quest-matrix.sh plays them solo
+// then pair and merges the JSONs (mergeMatrices). A plan's slice is decided by its kind, its
+// expansion (`exp`: ms_* is Morrowind's and Tribunal's both) and its id's prefix; any quest none
+// of the named lines claims is misc's, so a new id can never fall out of the matrix.
+
+const MW_MAIN = /^(a\d|b\d[a-z]?|c\d)_/;
+const MW_GUILDS = /^(fg|mg|tg|mt)_/;
+const MW_HOUSES = /^(hh|hr|ht|tt)_/;
+const MW_IMPERIAL = /^(ic\d*|il|eb|blades)_/;
+const isQuest = (p) => p?.kind === 'quest';
+const isBase = (p) => isQuest(p) && p.exp !== 'tribunal' && p.exp !== 'bloodmoon';
+const idOf = (p) => String(p?.id ?? '').toLowerCase();
+
+/** The slices, in the order run-quest-matrix.sh plays them. `what` goes in the docs and the log. */
+export const PRESETS = {
+  main: { what: 'Morrowind main quest (a*_, b*_, c*_)', test: (p) => isBase(p) && MW_MAIN.test(idOf(p)) },
+  guilds: { what: 'Fighters, Mages, Thieves Guild, Morag Tong (fg_ mg_ tg_ mt_) + every rank-up and readmission', test: (p) => p?.kind === 'rank' || p?.kind === 'readmit' || (isBase(p) && MW_GUILDS.test(idOf(p))) },
+  houses: { what: 'Great Houses Hlaalu, Redoran, Telvanni and the Temple (hh_ hr_ ht_ tt_)', test: (p) => isBase(p) && MW_HOUSES.test(idOf(p)) },
+  imperial: { what: 'Imperial Cult, Legion, East Empire Company, Blades (ic*_ il_ eb_ blades_)', test: (p) => isBase(p) && MW_IMPERIAL.test(idOf(p)) },
+  tribunal: { what: 'every Tribunal quest (exp tribunal: tr_*, ms_*, merc_*)', test: (p) => isQuest(p) && p.exp === 'tribunal' },
+  bloodmoon: { what: 'every Bloodmoon quest (exp bloodmoon: bm_*, co_*)', test: (p) => isQuest(p) && p.exp === 'bloodmoon' },
+  misc: { what: 'every other Morrowind quest (ms_ mv_ town_ va_ da_ rules_ ...)', test: (p) => isBase(p) && ![MW_MAIN, MW_GUILDS, MW_HOUSES, MW_IMPERIAL].some((re) => re.test(idOf(p))) },
+};
+export const PRESET_NAMES = Object.keys(PRESETS);
+
+/** A plan's solo time, estimated (seconds): a fresh character's join plus its steps, fitted to the
+ *  f8a771dc solo run (128 plans with 356 steps in 6129 s; 358f964e 5940 s). A plan with no step is
+ *  a row only. Pair takes about twice as long (12517 s). Sizes the slices: each is under 3 h solo. */
+export const soloSeconds = (plan) => { const n = plan?.steps?.length ?? 0; return n ? 15 + 11.7 * n : 0; };
+
+/** The presets a plan is in (exactly one for every plan: qm-runner.test.ts pins it on the retail
+ *  masters). */
+export const presetsOf = (plan) => PRESET_NAMES.filter((n) => PRESETS[n].test(plan));
+
+/** The plan selection QUEST_PRESET names (null: every plan; 'all' too). Throws on a name it does
+ *  not know, so a typo cannot run an empty slice for hours. */
+export function presetFilter(env) {
+  const name = String(env?.QUEST_PRESET ?? '').trim().toLowerCase();
+  if (!name || name === 'all') return null;
+  const p = PRESETS[name];
+  if (!p) throw new Error(`QUEST_PRESET "${name}" is none of ${PRESET_NAMES.join(', ')} (or all)`);
+  return p.test;
+}
+
+/** Merge the slice JSONs of one mode (`parts`: [{ preset, file, json }], json null when the slice
+ *  wrote none) into one matrix: every row once (a duplicate id is listed, never counted twice),
+ *  the totals recomputed from the rows (A's, and B's in pair), the leaks of every slice, and per
+ *  slice its plans and totals, or `missing`. */
+export function mergeMatrices(mode, parts) {
+  const rows = [], seen = new Map(), duplicates = [], leaks = [], slices = {}, missing = [];
+  let scriptClasses = null;
+  for (const { preset, file, json } of parts ?? []) {
+    if (!json || !Array.isArray(json.rows)) { missing.push(preset); slices[preset] = { file, missing: true }; continue; }
+    scriptClasses ??= json.scriptClasses ?? '';
+    for (const r of json.rows) {
+      if (seen.has(r.id)) { duplicates.push(`${r.id} (${seen.get(r.id)}, ${preset})`); continue; }
+      seen.set(r.id, preset);
+      rows.push({ ...r, preset });
+    }
+    for (const l of json.leaks ?? []) leaks.push(`[${preset}] ${l}`);
+    slices[preset] = { file, plans: json.rows.length, totals: matrixTotals(json.rows), ...(mode === 'pair' ? { totalsB: matrixTotals(json.rows, 'b') } : {}), leaks: (json.leaks ?? []).length };
+  }
+  return {
+    mode, scriptClasses: scriptClasses ?? '', plans: rows.length,
+    totals: matrixTotals(rows), ...(mode === 'pair' ? { totalsB: matrixTotals(rows, 'b') } : {}),
+    leaks, missing, duplicates, slices, rows,
+  };
+}
+
+/** The one-line summary of a merged matrix, for the log and the gate evidence. */
+export function mergedLine(m) {
+  const b = m.totalsB ? ` B ${JSON.stringify(m.totalsB)}` : '';
+  const miss = m.missing?.length ? `; MISSING slices ${m.missing.join(', ')}` : '';
+  const dup = m.duplicates?.length ? `; DUPLICATE rows ${m.duplicates.length}` : '';
+  return `MATRIX ${m.mode} ${m.plans} plans${m.scriptClasses ? ` (script classes ${m.scriptClasses})` : ''}: ${JSON.stringify(m.totals)}${b}; leaks ${m.leaks.length}${miss}${dup}`;
+}

@@ -162,12 +162,13 @@ Needs an engine bake with `TEST_HOOKS=1` (C++ and Lua changed) and retail data. 
 
 ## The matrix: every quest's dialogue path (OT3-645)
 
-**Status: built; first solo run 349d6da7 (OT3-865, below).** The generator is `server/tools/quest-plans.mjs` (unit test
+**Status: built; first solo run 349d6da7 (OT3-865, below). The full matrix runs in slices with
+one command: "The full matrix, in slices" below.** The generator is `server/tools/quest-plans.mjs` (unit test
 `server/test/questplans.test.ts`, synthetic records only); the runner is the scenario
 `s710-quest-matrix.mjs`. A measurement, not a gate: s710 SKIPs unless `QUEST_MATRIX=1`.
 
 ```
-QUEST_MATRIX=1 [QUEST_MODE=pair] [QUEST_FILTER='^fg_'] [QUEST_LIMIT=40] [HARNESS_SCRIPT_CLASSES=1] \
+QUEST_MATRIX=1 [QUEST_MODE=pair] [QUEST_PRESET=guilds] [QUEST_FILTER='^fg_'] [QUEST_LIMIT=40] [HARNESS_SCRIPT_CLASSES=1] \
   SRC=... HOST_SRC=... ENGINE_TAG=morrowind:test PEER_TAG=openmw-mp:tier2 SCENARIOS=s710 LOG=<file> \
   bash ci/jenkins/run-harness.sh
 ```
@@ -525,11 +526,58 @@ character is, under the same switch:
 (f8a771dc pair: "seams 126, blocked 2" while 15 rows had B blocked). The JSON now carries
 `totalsB` beside `totals`, and the `MATRIX TOTALS` line prints `B {...}` (`_qmrun.mjs matrixTotals`).
 
-**Still to do**: every run so far (80f43aa0 to f8a771dc) used `QUEST_FILTER='^(a1_|a2_|b[1-8]_|c3_|fg_|ee_)'`
-(129 of the 772 plans, quests only) with script classes off. The acceptance wants all plans
-(Morrowind, Tribunal, Bloodmoon; quests, rank-ups and readmissions), script classes off and on,
-both totals in docs/GATE-EVIDENCE-V2.md, and a ticket per `blocked` row. A pair run of 129 plans
-took about 3.5 h, so all 772 overrun one `QUEST_BUDGET_MIN=720` run: split by `QUEST_FILTER`.
+### The full matrix, in slices (OT3-645)
+
+Every run up to f8a771dc used `QUEST_FILTER='^(a1_|a2_|b[1-8]_|c3_|fg_|ee_)'` (129 of the 772
+plans, quests only) with script classes off. The acceptance wants all plans (Morrowind, Tribunal,
+Bloodmoon; quests, rank-ups and readmissions), script classes off and on, both totals in
+docs/GATE-EVIDENCE-V2.md, and a ticket per `blocked` row. All 772 overrun one
+`QUEST_BUDGET_MIN=720` run, so the matrix runs in named slices. `QUEST_PRESET=<name>` selects
+one (`_qmrun.mjs PRESETS`), and `QUEST_FILTER` still narrows it. A plan's slice comes from its
+kind, its expansion (`ms_*` is both Morrowind's and Tribunal's) and its id prefix. Any quest that
+none of the named lines claims belongs to `misc`, so a new id can never fall out of the matrix.
+`qm-runner.test.ts` pins that every retail plan is in exactly one slice, with the counts below.
+
+| preset | holds | plans | with steps | steps | solo (est.) | pair (est.) |
+|---|---|---|---|---|---|---|
+| `main` | Morrowind main quest (`a*_`, `b*_`, `c*_`) | 103 | 103 | 268 | 1.3 h | 2.6 h |
+| `guilds` | Fighters, Mages and Thieves Guild, Morag Tong (`fg_ mg_ tg_ mt_`), plus the 7 rank-ups and 7 readmissions | 160 | 156 | 416 | 2.0 h | 4.0 h |
+| `houses` | Great Houses Hlaalu, Redoran and Telvanni, and the Temple (`hh_ hr_ ht_ tt_`) | 133 | 130 | 450 | 2.0 h | 4.0 h |
+| `imperial` | Imperial Cult, Legion, East Empire Company, Blades (`ic*_ il_ eb_ blades_`) | 144 | 139 | 294 | 1.5 h | 3.1 h |
+| `tribunal` | every Tribunal quest (`tr_*`, Tribunal's `ms_*`, `merc_*`) | 59 | 57 | 264 | 1.1 h | 2.2 h |
+| `bloodmoon` | every Bloodmoon quest (`bm_*`, `co_*`) | 67 | 67 | 395 | 1.6 h | 3.1 h |
+| `misc` | every other Morrowind quest (`ms_ mv_ town_ va_ da_ rules_ ...`) | 106 | 103 | 386 | 1.7 h | 3.4 h |
+| **all** | | **772** | **755** | **2473** | **11.2 h** | **22.4 h** |
+
+The estimates use `_qmrun.mjs soloSeconds`: 15 s per plan (the fresh character's join) plus 11.7 s
+per step, fitted to the f8a771dc solo run (128 plans with 356 steps in 6129 s). Pair took twice as
+long (12517 s). The fit comes from main-quest and Fighters Guild plans, so other lines may run
+slower. Slices of 2 h or less keep a pair slice near 4 h, well under the 720-minute budget.
+
+**One command** (`ci/jenkins/run-quest-matrix.sh`) plays every slice through s710, first solo and
+then pair. Each slice is one `run-harness.sh` call (`HARNESS_LANES=1 HARNESS_RETRY=0`). The
+script then merges each mode's slice JSONs into one report (`_qmmerge.mjs`, `_qmrun.mjs
+mergeMatrices`): every row once, A's totals and in pair B's (`totalsB`), every slice's leaks, and
+any slice that wrote no JSON or any duplicate row, by name. Run it from the pinned sweep
+worktree of the baked head on a quiet machine, once with script classes off and once on:
+
+```
+cd <pinned sweep worktree>
+for CLS in 0 1; do
+  HARNESS_SCRIPT_CLASSES=$CLS ENGINE_TAG=morrowind:test PEER_TAG=openmw-mp:tier2 \
+    bash ci/jenkins/run-quest-matrix.sh
+done
+cat quest-matrix/full-<head>/summary.txt quest-matrix/full-<head>-classes/summary.txt
+```
+
+- Output goes to `quest-matrix/full-<head>[-classes]/` (gitignored): `qm-<mode>-<preset>.json`,
+  `.log` and `.out` per slice, `qm-<mode>-merged.json`, and `summary.txt`, which holds one line
+  per mode (`MATRIX pair 772 plans: {...} B {...}; leaks 0`) for GATE-EVIDENCE-V2.
+- A slice whose JSON is already there is skipped, so a stopped run resumes. `--force` reruns it.
+- `--presets "main tribunal"` and `--modes solo` run part of it. `--merge-only` merges what is
+  there. `--dry-run` prints the harness calls.
+- The exit status is 0 only when every slice wrote its JSON and no slice leaked.
+
 Then persuasion and message boxes in the bot, which turn some `unsupported` seams into steps.
 
 ## The original plan (kept for the reasoning)

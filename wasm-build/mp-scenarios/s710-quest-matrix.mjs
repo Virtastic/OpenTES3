@@ -16,11 +16,13 @@
 // full matrix is hours of play. It fails only when the runner itself is broken (nothing could be
 // played) or, with QUEST_MODE=pair, when one character's step moved the other's journal or purse
 // (a delta across that step: _isolation.mjs, OT3-864).
-//   QUEST_MATRIX=1 SCENARIOS=s710 [QUEST_MODE=solo|pair] [QUEST_FILTER=<regex on the plan id>]
+//   QUEST_MATRIX=1 SCENARIOS=s710 [QUEST_MODE=solo|pair] [QUEST_PRESET=<slice>] [QUEST_FILTER=<regex on the plan id>]
 //     [QUEST_KINDS=quest,rank,readmit] [QUEST_LIMIT=n] [QUEST_BUDGET_MIN=720]
 //     [QUEST_PLANS=<plans.json or its dir>] [QUEST_OUT=<file>] (relative paths: to the checkout) [HARNESS_SCRIPT_CLASSES=1] \
 //     [QUEST_FRESH=0] (default: a fresh character per plan; 0 = one character plays every plan) \
 //     [QUEST_KEEPALIVE=0] (default: sethp: refills keep the character alive, a KEPT ALIVE seam; OT3-892) \
+//     (QUEST_PRESET: main, guilds, houses, imperial, tribunal, bloodmoon, misc -- _qmrun.mjs PRESETS,
+//     every plan in exactly one; ci/jenkins/run-quest-matrix.sh plays them all and merges, OT3-645) \
 //     ... bash ci/jenkins/run-harness.sh      (the full command: CLAUDE.md "Build and sweep commands")
 // The plans are generated at the start from play/mwdata into a temp dir (nothing from retail
 // data goes into git); the matrix is written as JSON to QUEST_OUT, by default
@@ -77,6 +79,7 @@ import { RESET_REAL_MS, resetNote, SHARED_RESET_HOURS, sharedReset } from './_qm
 import { matrixTotals } from './_qmrun.mjs'; // OT3-645
 import { teachBeforeTrip } from './_qmrun.mjs'; // OT3-935
 import { CLEAR_MAX, clearedNote, clearsFor, hostilesAround, planActors } from './_qmrun.mjs'; // OT3-936
+import { presetFilter } from './_qmrun.mjs'; // OT3-645: the named slices
 
 export const managedPeer = true;
 // OT3-888: an `hour` seam rests this character's own clock (rest:). Under the shipped "shared" sky
@@ -88,6 +91,11 @@ export const timeoutMs = BUDGET_MIN * 60_000;
 const ON = /^(1|true|on|yes)$/i.test(process.env.QUEST_MATRIX ?? '');
 const MODE = process.env.QUEST_MODE === 'pair' ? 'pair' : 'solo';
 const FILTER = process.env.QUEST_FILTER ? new RegExp(process.env.QUEST_FILTER, 'i') : null;
+// OT3-645: QUEST_PRESET names a slice of the full matrix (_qmrun.mjs PRESETS; the slices hold every
+// plan exactly once); QUEST_FILTER narrows it further. An unknown name throws here, at load.
+const PRESET = presetFilter(process.env);
+/** The plans this run plays (and lists): kind, preset, filter. */
+const selected = (p) => KINDS.has(p.kind) && (!PRESET || PRESET(p)) && (!FILTER || FILTER.test(p.id));
 const KINDS = new Set((process.env.QUEST_KINDS ?? 'quest,rank,readmit').split(',').map((s) => s.trim()));
 const LIMIT = Number(process.env.QUEST_LIMIT ?? 0) || Infinity;
 const FRESH = freshPerPlan(process.env);
@@ -776,10 +784,10 @@ export default async function run(ctx) {
   const t0 = Date.now();
   const { plans: all, cells } = loadPlans(ctx);
   const order = { quest: 0, rank: 1, readmit: 2 };
-  const plans = all.filter((p) => KINDS.has(p.kind) && (!FILTER || FILTER.test(p.id)) && p.steps.length > 0)
+  const plans = all.filter((p) => selected(p) && p.steps.length > 0)
     .sort((x, y) => order[x.kind] - order[y.kind] || String(x.steps[0]?.cell ?? '').localeCompare(String(y.steps[0]?.cell ?? '')) || x.id.localeCompare(y.id))
     .slice(0, LIMIT);
-  ctx.log(`${plans.length} plans to play (${MODE}), of ${all.length}; budget ${BUDGET_MIN} min`);
+  ctx.log(`${plans.length} plans to play (${MODE}${process.env.QUEST_PRESET ? `, preset ${process.env.QUEST_PRESET}` : ''}), of ${all.length}; budget ${BUDGET_MIN} min`);
   // A fresh character per plan by default (OT3-865, _qmrun.mjs): a new account, a new browser.
   const join1 = async (label) => {
     const c = await ctx.launchClient(label, '', BOOT);
@@ -794,7 +802,7 @@ export default async function run(ctx) {
   const rows = [];
   const leaks = [];
   // A plan with no step: nothing in the data sets any of its stages the runner could reach.
-  for (const p of all.filter((x) => KINDS.has(x.kind) && (!FILTER || FILTER.test(x.id)) && x.steps.length === 0)) {
+  for (const p of all.filter((x) => selected(x) && x.steps.length === 0)) {
     rows.push({ id: p.id, kind: p.kind, exp: p.exp, line: p.line, planned: p.class, verdict: emptyVerdict(p), seams: [], why: JSON.stringify(p.skipped ?? []).slice(0, 300) });
     ctx.log(`MATRIX ${emptyVerdict(p)} ${p.id} [${p.kind} ${p.exp} ${p.line}] skipped: ${JSON.stringify(p.skipped ?? []).slice(0, 300)}`);
   }
@@ -863,7 +871,7 @@ export default async function run(ctx) {
   const totals = matrixTotals(rows);
   const totalsB = b ? matrixTotals(rows, 'b') : undefined; // OT3-645: the second character's too
   const out = matrixPath(process.env, ROOT, ctx.runId, MODE, { join, isAbsolute });
-  const body = JSON.stringify({ mode: MODE, fresh: FRESH, scriptClasses: process.env.HARNESS_SCRIPT_CLASSES ?? '', filter: process.env.QUEST_FILTER ?? '', totals, ...(totalsB ? { totalsB } : {}), leaks, rows }, null, 1) + '\n';
+  const body = JSON.stringify({ mode: MODE, fresh: FRESH, scriptClasses: process.env.HARNESS_SCRIPT_CLASSES ?? '', filter: process.env.QUEST_FILTER ?? '', preset: process.env.QUEST_PRESET ?? '', totals, ...(totalsB ? { totalsB } : {}), leaks, rows }, null, 1) + '\n';
   const write = (f) => { mkdirSync(join(f, '..'), { recursive: true }); writeFileSync(f, body); ctx.log(`matrix written to ${f}`); };
   try { write(out); } catch (e) {
     // OT3-865: a host path the harness container cannot see (349d6da7: EACCES on mkdir).

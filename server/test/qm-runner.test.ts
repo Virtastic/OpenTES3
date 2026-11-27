@@ -7,9 +7,11 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { tmpDir } from './tmpdirs';
 
 const DIR = join(process.cwd(), '..', 'wasm-build', 'mp-scenarios');
 const LIB = join(DIR, '_qmrun.mjs');
@@ -78,7 +80,19 @@ interface Lib {
   hostilesAround?: (probe: Record<string, (Partial<P> & { dead?: boolean; far?: boolean; fight?: number }) | null> | null,
     o?: { escort?: string; keep?: string[]; tried?: string[]; minFight?: number; at?: P | null }) => string[];
   clearedNote?: (o: { escort: string; cell: string; killed?: string[]; failed?: string[] }) => string;
+  PRESETS?: Record<string, { what: string; test: (p: Plan) => boolean }>;
+  PRESET_NAMES?: string[];
+  presetsOf?: (p: Plan) => string[];
+  presetFilter?: (env: Record<string, string | undefined>) => ((p: Plan) => boolean) | null;
+  soloSeconds?: (p: Plan) => number;
+  mergeMatrices?: (mode: string, parts: { preset: string; file: string; json: MatrixJson | null }[]) => Merged;
+  mergedLine?: (m: Merged) => string;
 }
+type Plan = { id: string; kind: string; exp: string; steps?: unknown[] };
+type Row = { id: string; verdict: string; b?: { verdict: string } };
+type MatrixJson = { scriptClasses?: string; rows: Row[]; leaks?: string[] };
+type Merged = { mode: string; plans: number; scriptClasses: string; totals: Record<string, number>; totalsB?: Record<string, number>;
+  leaks: string[]; missing: string[]; duplicates: string[]; slices: Record<string, { plans?: number; missing?: boolean }>; rows: (Row & { preset: string })[] };
 type Locals = { present?: boolean; scripted?: boolean; d?: number; vars?: Record<string, number> };
 type P = { x: number; y: number; z: number };
 const load = async () => await import(pathToFileURL(LIB).href) as Lib;
@@ -130,7 +144,7 @@ test('OT3-865: s710 uses the helpers, and the harness hands QUEST_OUT to the con
   const sh = readFileSync(join(DIR, '..', '..', 'ci', 'jenkins', 'run-harness.sh'), 'utf8');
   assert.match(sh, /QUEST_OUT_MOUNT/);
   assert.match(sh, /\$\{SCRIPT_MOUNTS\} \$\{QUEST_OUT_MOUNT\}/);
-  assert.match(sh, /QUEST_OUT QUEST_FRESH; do/);
+  assert.match(sh, /QUEST_OUT QUEST_FRESH QUEST_KEEPALIVE QUEST_PRESET; do/);
 });
 
 test('OT3-870: the approach measures what the Activate measures (3D), and a body out of the world is not followed', { skip }, async () => {
@@ -868,4 +882,124 @@ test('OT3-936: on the retail masters fg_telasero\'s talks with Sondaale are esco
   assert.ok(plan, 'fg_telasero is planned');
   const talks = plan.steps.filter((s: { act: string }) => s.act === 'talk').map((s: { npc: string; stage: number; escort?: boolean }) => `${s.npc}@${s.stage}${s.escort ? ' escort' : ''}`);
   assert.deepEqual(talks, ['hrundi@10', 'sondaale of shimmerene@30 escort', 'sondaale of shimmerene@50 escort', 'sondaale of shimmerene@75 escort', 'hrundi@100']);
+});
+
+test('OT3-645: the full matrix runs in named slices (QUEST_PRESET): every kind of plan lands in exactly one', { skip }, async () => {
+  const { PRESETS, PRESET_NAMES, presetsOf, presetFilter, soloSeconds } = await load();
+  assert.equal(typeof presetsOf, 'function', '_qmrun.mjs exports presetsOf');
+  assert.deepEqual(PRESET_NAMES, ['main', 'guilds', 'houses', 'imperial', 'tribunal', 'bloodmoon', 'misc']);
+  const q = (id: string, exp = 'morrowind') => ({ id, kind: 'quest', exp });
+  const cases: [Plan, string][] = [
+    [q('a1_sleepers_neldris'), 'main'], [q('b2_ahemmusasafe'), 'main'], [q('b2a_kausi'), 'main'], [q('c3_destroydagoth'), 'main'], [q('c0_act_c'), 'main'],
+    [q('fg_telasero'), 'guilds'], [q('mg_escortscholar1'), 'guilds'], [q('tg_killhardheart'), 'guilds'], [q('mt_writ_oran'), 'guilds'],
+    [{ id: 'rank:fighters guild', kind: 'rank', exp: 'any' }, 'guilds'], [{ id: 'readmit:temple', kind: 'readmit', exp: 'any' }, 'guilds'],
+    [q('hh_twinlamps1'), 'houses'], [q('hr_koalcave'), 'houses'], [q('ht_theranaclothes'), 'houses'], [q('tt_pilgrimage'), 'houses'],
+    [q('ic0_imperialcult'), 'imperial'], [q('ic29_crusher'), 'imperial'], [q('il_rescuepilgrim'), 'imperial'], [q('eb_deed'), 'imperial'], [q('blades_dagoth'), 'imperial'],
+    [q('ms_crimsonplague', 'tribunal'), 'tribunal'], [q('tr_blade', 'tribunal'), 'tribunal'], [q('merc_calvus', 'tribunal'), 'tribunal'],
+    [q('bm_wildhunt', 'bloodmoon'), 'bloodmoon'], [q('co_estate', 'bloodmoon'), 'bloodmoon'],
+    [q('ms_fargothring'), 'misc'], [q('mv_traderabandoned'), 'misc'], [q('town_sadrith'), 'misc'], [q('11111 test journal'), 'misc'], [q('dwarvenmystery'), 'misc'],
+    [q('icarus'), 'misc'], [q('a_new_mod_quest', 'mymod'), 'misc'],
+  ];
+  for (const [plan, want] of cases) assert.deepEqual(presetsOf!(plan), [want], `${plan.id} (${plan.exp}) is ${want}'s only`);
+  assert.equal(presetFilter!({}), null, 'no preset: every plan');
+  assert.equal(presetFilter!({ QUEST_PRESET: 'all' }), null);
+  assert.equal(presetFilter!({ QUEST_PRESET: ' Tribunal ' })!(q('ms_crimsonplague', 'tribunal')), true);
+  assert.equal(presetFilter!({ QUEST_PRESET: 'tribunal' })!(q('ms_fargothring')), false, 'ms_* of Morrowind is misc\'s');
+  assert.throws(() => presetFilter!({ QUEST_PRESET: 'factions' }), /QUEST_PRESET "factions" is none of main, guilds/);
+  for (const n of PRESET_NAMES!) assert.ok(PRESETS![n]!.what.length > 10, `${n} says what it holds`);
+  assert.equal(soloSeconds!({ id: 'x', kind: 'quest', exp: 'morrowind', steps: [] }), 0, 'a plan with no step is a row only');
+  assert.equal(Math.round(soloSeconds!({ id: 'x', kind: 'quest', exp: 'morrowind', steps: [1, 2, 3] })), 50);
+  // s710 selects by the preset, with the filter, for the played plans and the step-less rows alike,
+  // and the harness hands QUEST_PRESET (and QUEST_KEEPALIVE, OT3-892, never passed before) to it.
+  const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
+  assert.match(src, /const PRESET = presetFilter\(process\.env\);/);
+  assert.match(src, /const selected = \(p\) => KINDS\.has\(p\.kind\) && \(!PRESET \|\| PRESET\(p\)\) && \(!FILTER \|\| FILTER\.test\(p\.id\)\);/);
+  assert.match(src, /all\.filter\(\(p\) => selected\(p\) && p\.steps\.length > 0\)/);
+  assert.match(src, /all\.filter\(\(x\) => selected\(x\) && x\.steps\.length === 0\)/);
+  assert.match(src, /preset: process\.env\.QUEST_PRESET \?\? '', totals,/);
+  const sh = readFileSync(join(DIR, '..', '..', 'ci', 'jenkins', 'run-harness.sh'), 'utf8');
+  assert.match(sh, /QUEST_OUT QUEST_FRESH QUEST_KEEPALIVE QUEST_PRESET; do/);
+});
+
+test('OT3-645: the slices merge into one matrix with A\'s and B\'s totals; a missing slice or a duplicate row is named', { skip }, async () => {
+  const { mergeMatrices, mergedLine } = await load();
+  assert.equal(typeof mergeMatrices, 'function', '_qmrun.mjs exports mergeMatrices');
+  const main: MatrixJson = { scriptClasses: '', leaks: [], rows: [
+    { id: 'a1_dreams', verdict: 'seams', b: { verdict: 'seams' } },
+    { id: 'b6_omanihort', verdict: 'blocked@50', b: { verdict: 'seams' } },
+  ] };
+  const guilds: MatrixJson = { scriptClasses: '', leaks: ['fg_x 10: A moved B journal 0 -> 10'], rows: [
+    { id: 'fg_sanit', verdict: 'orphan' },
+    { id: 'fg_telasero', verdict: 'seams', b: { verdict: 'blocked@100' } },
+    { id: 'a1_dreams', verdict: 'played', b: { verdict: 'played' } }, // overlap: listed, not counted
+  ] };
+  const m = mergeMatrices!('pair', [{ preset: 'main', file: 'm.json', json: main }, { preset: 'guilds', file: 'g.json', json: guilds }, { preset: 'misc', file: 'x.json', json: null }]);
+  assert.equal(m.plans, 4);
+  assert.deepEqual(m.totals, { seams: 2, blocked: 1, orphan: 1 });
+  assert.deepEqual(m.totalsB, { seams: 2, orphan: 1, blocked: 1 });
+  assert.deepEqual(m.missing, ['misc']);
+  assert.deepEqual(m.duplicates, ['a1_dreams (main, guilds)']);
+  assert.deepEqual(m.leaks, ['[guilds] fg_x 10: A moved B journal 0 -> 10']);
+  assert.equal(m.slices.guilds!.plans, 3);
+  assert.equal(m.slices.misc!.missing, true);
+  assert.deepEqual(m.rows.map((r) => `${r.id}:${r.preset}`), ['a1_dreams:main', 'b6_omanihort:main', 'fg_sanit:guilds', 'fg_telasero:guilds']);
+  assert.equal(mergedLine!(m), 'MATRIX pair 4 plans: {"seams":2,"blocked":1,"orphan":1} B {"seams":2,"orphan":1,"blocked":1}; leaks 1; MISSING slices misc; DUPLICATE rows 1');
+  const solo = mergeMatrices!('solo', [{ preset: 'main', file: 'm.json', json: { scriptClasses: '1', rows: [{ id: 'a', verdict: 'played' }] } }]);
+  assert.equal(solo.totalsB, undefined, 'solo has no B');
+  assert.equal(mergedLine!(solo), 'MATRIX solo 1 plans (script classes 1): {"played":1}; leaks 0');
+});
+
+test('OT3-645: ci/jenkins/run-quest-matrix.sh plays every slice solo then pair, and merges them (dry run, merge only)', { skip }, async () => {
+  const sh = join(DIR, '..', '..', 'ci', 'jenkins', 'run-quest-matrix.sh');
+  assert.ok(existsSync(sh), 'the script exists');
+  const out = tmpDir('qm645-');
+  const env = { ...process.env, SRC: join(DIR, '..', '..'), HOST_SRC: join(DIR, '..', '..'), HARNESS_SCRIPT_CLASSES: '' };
+  const dry = spawnSync('bash', [sh, '--dry-run', '--out', out], { env, encoding: 'utf8' });
+  assert.equal(dry.status, 0, dry.stderr);
+  const runs = dry.stdout.split('\n').filter((l) => l.startsWith('RUN '));
+  const order = ['main', 'guilds', 'houses', 'imperial', 'tribunal', 'bloodmoon', 'misc'];
+  assert.deepEqual(runs.map((l) => /QUEST_MODE=(\w+) QUEST_PRESET=(\w+)/.exec(l)!.slice(1).join(' ')), [...order.map((p) => `solo ${p}`), ...order.map((p) => `pair ${p}`)]);
+  for (const l of runs) assert.match(l, /SCENARIOS=s710 HARNESS_LANES=1 HARNESS_RETRY=0 /, 'one slice per harness run, one lane, no retry');
+  assert.match(runs[0]!, new RegExp(`QUEST_OUT=${out}/qm-solo-main\\.json `));
+  const bad = spawnSync('bash', [sh, '--dry-run', '--out', out, '--presets', 'main factions'], { env, encoding: 'utf8' });
+  assert.equal(bad.status, 2, 'an unknown preset stops before anything runs');
+  // A finished slice is not run again; the merge reads what is there.
+  writeFileSync(join(out, 'qm-solo-main.json'), JSON.stringify({ scriptClasses: '', leaks: [], rows: [{ id: 'a1_dreams', verdict: 'seams' }] }));
+  writeFileSync(join(out, 'qm-solo-guilds.json'), JSON.stringify({ scriptClasses: '', leaks: [], rows: [{ id: 'fg_telasero', verdict: 'blocked@75' }, { id: 'rank:temple', verdict: 'seams' }] }));
+  const again = spawnSync('bash', [sh, '--dry-run', '--out', out, '--modes', 'solo', '--presets', 'main guilds tribunal'], { env, encoding: 'utf8' });
+  assert.deepEqual(again.stdout.split('\n').filter((l) => l.startsWith('RUN ')).map((l) => /QUEST_PRESET=(\w+)/.exec(l)![1]), ['tribunal']);
+  const merged = spawnSync('bash', [sh, '--merge-only', '--out', out, '--modes', 'solo', '--presets', 'main guilds'], { env, encoding: 'utf8' });
+  assert.equal(merged.status, 0, merged.stdout + merged.stderr);
+  assert.match(readFileSync(join(out, 'summary.txt'), 'utf8'), /^MATRIX solo 3 plans: \{"seams":2,"blocked":1\}; leaks 0$/m);
+  const j = JSON.parse(readFileSync(join(out, 'qm-solo-merged.json'), 'utf8'));
+  assert.deepEqual(j.presets, ['main', 'guilds']);
+  const short = spawnSync('bash', [sh, '--merge-only', '--out', out, '--modes', 'solo', '--presets', 'main guilds misc'], { env, encoding: 'utf8' });
+  assert.equal(short.status, 1, 'a slice with no JSON fails the run');
+  assert.match(short.stdout, /MISSING slices misc/);
+});
+
+const MW645 = [process.env.OMW_MWDATA, join(process.cwd(), '..', 'play', 'mwdata')].find((d) => !!d && existsSync(join(d, 'Morrowind.esm')));
+test('OT3-645: on the retail masters the slices hold all 772 plans exactly once, each under 3 h solo', { skip: skip || (MW645 ? false : 'no play/mwdata') }, async () => {
+  const { PRESET_NAMES, presetsOf, soloSeconds } = await load();
+  // @ts-expect-error plain ESM tool, no types
+  const { buildPlans } = await import('../tools/quest-plans.mjs');
+  // @ts-expect-error plain ESM tool, no types
+  const { defaultContentList } = await import('../tools/content-args.mjs');
+  const plans: Plan[] = buildPlans(defaultContentList(MW645!)).plans;
+  assert.equal(plans.length, 772);
+  const by: Record<string, Plan[]> = Object.fromEntries(PRESET_NAMES!.map((n) => [n, []]));
+  const wrong: string[] = [];
+  for (const p of plans) {
+    const in_ = presetsOf!(p);
+    if (in_.length !== 1) wrong.push(`${p.id} (${p.kind} ${p.exp}): ${JSON.stringify(in_)}`);
+    else by[in_[0]!]!.push(p);
+  }
+  assert.deepEqual(wrong.slice(0, 10), [], `every plan in exactly one slice (${wrong.length} not)`);
+  const counts = Object.fromEntries(PRESET_NAMES!.map((n) => [n, by[n]!.length]));
+  assert.deepEqual(counts, { main: 103, guilds: 160, houses: 133, imperial: 144, tribunal: 59, bloodmoon: 67, misc: 106 });
+  for (const n of PRESET_NAMES!) {
+    const h = by[n]!.reduce((a, p) => a + soloSeconds!(p), 0) / 3600;
+    assert.ok(h < 3, `${n}: ${h.toFixed(2)} h solo by the f8a771dc fit`);
+  }
+  assert.ok(by.guilds!.some((p) => p.kind === 'rank') && by.guilds!.some((p) => p.kind === 'readmit'), 'the rank-ups and readmissions are played');
 });
