@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import type { ChildProcess } from 'node:child_process';
-import { PeerQuarantine, inbound, eventSignature, type PoisonMode } from '../src/core/peerquarantine';
+import { PeerQuarantine, inbound, eventSignature, crashCause, type PoisonMode } from '../src/core/peerquarantine';
 import { metrics } from '../src/metrics';
 import { SimPeerSupervisor, type SimPeerSettings } from '../src/core/simpeer';
 import type { Peer } from '../src/core/players';
@@ -71,11 +71,59 @@ test('the supervisor reports an unexpected exit to onCrash, and a stop is not a 
     maxPeers: 2, idleReapMs: 60_000, startTimeoutMs: 120_000, restartBackoffMs: 15_000 };
   const sup = new SimPeerSupervisor({ settings, wsUrl: () => 'ws://x', password: 'pw', now: () => 1,
     spawner: () => { const c = new FakeChild(); children.push(c); return c as unknown as ChildProcess; },
-    onCrash: (k) => void crashes.push(k) });
+    onCrash: (k, exit) => void crashes.push(`${k}:${exit.code}:${exit.signal}`) });
   sup.ensure('world');
-  children[0]!.emit('exit', 139, 'SIGSEGV');
+  children[0]!.emit('exit', null, 'SIGSEGV');
   await new Promise((r) => setImmediate(r));
-  assert.deepEqual(crashes, ['world']);
+  assert.deepEqual(crashes, ['world:-1:SIGSEGV'], 'OT3-862: the exit (code, signal) goes with it');
+});
+
+// ---- OT3-862: only a fault is evidence ---------------------------------------------------------
+test('OT3-862: a kill from outside is external, a fatal signal or a non-zero exit is a fault', () => {
+  for (const sig of ['SIGKILL', 'SIGTERM', 'SIGINT', 'SIGHUP']) assert.equal(crashCause({ code: -1, signal: sig }), 'external', sig);
+  assert.equal(crashCause({ code: 137, signal: '' }), 'external', 'a wrapper reporting its child\'s SIGKILL');
+  assert.equal(crashCause({ error: 'Error: spawn /x ENOENT' }), 'external', 'a spawn that never ran');
+  for (const sig of ['SIGSEGV', 'SIGABRT', 'SIGBUS', 'SIGFPE', 'SIGILL']) assert.equal(crashCause({ code: -1, signal: sig }), 'fault', sig);
+  assert.equal(crashCause({ code: 1, signal: '' }), 'fault');
+  assert.equal(crashCause(undefined), 'fault', 'no exit given: as before');
+});
+
+test('OT3-862: a lone player in flight at two SIGKILLs (OOM, operator) is not struck, kicked or poisoned', () => {
+  const r = rig(true, 'enforce');
+  const kill = { code: -1, signal: 'SIGKILL' };
+  for (let i = 0; i < 3; i++) {
+    r.from('alone', () => r.peer.sendEvent('PlayerCellChange', { cell: '-2,-9' } as never));
+    r.from('alone', () => r.peer.sendBinary(258, Buffer.alloc(4)));
+    r.advance(170);
+    const out = r.q.onCrash('world', kill);
+    assert.equal(out.cause, 'external');
+    assert.deepEqual(out.quarantine, [], `kill ${i + 1}: not kicked`);
+    assert.deepEqual(out.implicated, [], 'and not struck');
+    assert.deepEqual(out.poisoned, []);
+    assert.equal(r.q.ring('world').length, 0, 'the fresh peer still starts a fresh ring');
+    r.advance(18_000);
+  }
+  assert.deepEqual(r.q.poisoned(), [], 'enforce: an honest cell is never poisoned by kills');
+  // The kills left no strike behind: one real fault after them is still only one strike.
+  r.from('alone', () => r.peer.sendEvent('PlayerCellChange', { cell: '-2,-9' } as never));
+  const fault = r.q.onCrash('world', { code: -1, signal: 'SIGSEGV' });
+  assert.deepEqual(fault.implicated, ['alone']);
+  assert.deepEqual(fault.quarantine, [], 'one fault never acts');
+});
+
+test('OT3-862: the same sender in flight at two FAULT crashes is still quarantined, across a kill between them', () => {
+  const r = rig();
+  r.from('mallory', () => r.peer.sendEvent('PlayerAppearance', { head: 'b_n_bad' } as never));
+  assert.deepEqual(r.q.onCrash('world', { code: -1, signal: 'SIGSEGV' }).quarantine, []);
+  r.advance(60_000);
+  r.from('mallory', () => r.peer.sendEvent('PlayerAppearance', { head: 'b_n_bad' } as never));
+  assert.deepEqual(r.q.onCrash('world', { code: -1, signal: 'SIGKILL' }).quarantine, [], 'an OOM kill in between neither counts nor resets');
+  r.advance(60_000);
+  r.from('mallory', () => r.peer.sendEvent('PlayerAppearance', { head: 'b_n_bad' } as never));
+  const second = r.q.onCrash('world', { code: -1, signal: 'SIGABRT' });
+  assert.equal(second.cause, 'fault');
+  assert.deepEqual(second.quarantine.map((x) => x.account), ['mallory']);
+  assert.deepEqual(second.poisoned, [eventSignature('PlayerAppearance', { head: 'b_n_bad' })]);
 });
 
 test('combat bodies re-serialised to the peer are bounded (OT3-278 schema check)', async () => {

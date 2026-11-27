@@ -31,7 +31,8 @@ export const timeoutMs = 35 * 60_000;
 // restarted peer's hello, with A's frames already forwarded: peer.crash_implicated strikes 2 ->
 // peer.quarantine -> A KICKED ('Failed' !== 'Joined'), i.e. OT3-278 doing its job against a
 // scripted outage. Whether a kill hits before or after hello is a race, so the check is off here;
-// peerquarantine.test.ts covers the quarantine itself.
+// peerquarantine.test.ts covers the quarantine itself. Since OT3-862 a SIGKILL strikes nobody (only a
+// fault exit does); the rule stays off as belt and braces.
 export const serverRules = `
 [limits]
 peerCrashQuarantine = false

@@ -2568,8 +2568,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     wsUrl: () => config.simPeer.wsUrl || `ws://127.0.0.1:${port}/ws`,
     password: config.server.password,
     ...(opts.simPeerSpawner ? { spawner: opts.simPeerSpawner } : {}),
-    onCrash: (key) => {
-      for (const q of peerQuarantine.onCrash(key).quarantine) {
+    onCrash: (key, exit) => {
+      for (const q of peerQuarantine.onCrash(key, exit).quarantine) {
         moderation.noteAnomaly(q.account, 'peer_crash');
         roster.activeForAccount(q.account)?.peer.disconnect('KICKED', 'disconnected after repeated world simulator crashes; staff have been notified');
       }

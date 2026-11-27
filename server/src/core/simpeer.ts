@@ -119,8 +119,8 @@ interface SimPeerDeps {
   wsUrl: () => string;
   password: string; // server password, if one is set
   spawner?: Spawner; // tests
-  /** OT3-278: an unexpected exit (core/peerquarantine.ts). */
-  onCrash?(key: string): void;
+  /** OT3-278: an unexpected exit (core/peerquarantine.ts); OT3-862: with how it died. */
+  onCrash?(key: string, exit: { code?: number; signal?: string; error?: string }): void;
   now?: () => number;
 }
 
@@ -549,7 +549,7 @@ export class SimPeerSupervisor {
   // Consecutive deaths inside the start window (startTimeoutMs + 60 s of spawn) escalate the
   // backoff and, past CRASH_LOOP_LIMIT, disable the peer: a full retail load per cycle for
   // ever helps nobody, and the log says why instead of a spawn/crash pair repeating.
-  private crashed(peer: Peer, why: Record<string, unknown>): void {
+  private crashed(peer: Peer, why: { code?: number; signal?: string; error?: string; fatal?: string; lastOutput?: string }): void {
     const key = peer.key;
     if (peer.killTimer) clearTimeout(peer.killTimer);
     this.peers.delete(key);
@@ -561,7 +561,9 @@ export class SimPeerSupervisor {
     const backoff = Math.max(this.deps.settings.restartBackoffMs, table[Math.min(streak, table.length) - 1]!);
     this.blockedUntil.set(key, this.now() + backoff);
     log('error', 'simpeer.crashed', { key, streak, backoffMs: backoff, ...why });
-    try { this.deps.onCrash?.(key); } catch (err) { log('error', 'simpeer.on_crash_failed', { key, error: String(err) }); }
+    // OT3-862: the exit itself, so a kill from outside (OOM, operator) is not blamed on an input.
+    const exit = why.error !== undefined ? { error: why.error } : { code: why.code ?? -1, signal: why.signal ?? '' };
+    try { this.deps.onCrash?.(key, exit); } catch (err) { log('error', 'simpeer.on_crash_failed', { key, error: String(err) }); }
     if (this.disabled !== undefined) {
       this.disablePermanently(this.disabled.reason); // a failed recovery probe: back off further
     } else if (streak >= SimPeerSupervisor.CRASH_LOOP_LIMIT) {

@@ -692,3 +692,27 @@ body meets every phase, so another character's phased NPCs could attack it, s723
 two players in different phases no longer reach each other on the peer, which includes PvP across phases.
 Two players in the same phase (both base, or the same fact set) still meet as before. Phase isolation wins
 over cross-phase PvP (coordinator decision; product calls delegated by the maintainer).
+
+## OT3-862: only a peer's own fault counts against the players in flight (2026-11-27, delegated)
+
+**Decision.** The OT3-278 crash quarantine (and the OT3-391 poison signatures) count a peer death
+only when the peer died of a fault: a fatal signal it raised itself (SIGSEGV, SIGABRT, SIGBUS, SIGFPE,
+SIGILL, ...) or a non-zero exit code. A peer killed from outside strikes nobody: SIGKILL (the kernel
+or a cgroup OOM killer, an operator, a harness), SIGTERM/SIGINT/SIGHUP (a stop), a wrapper's 137/143,
+or a spawn that never ran. `peer.crash_unattributed` logs who was in flight instead. Fault exits keep
+the existing rule unchanged: one crash never acts, and an account (or a signature) in flight at two
+fault crashes inside `peerCrashWindowMin` is disconnected and flagged (or poisoned), a lone sender
+included. A kill between two faults neither counts nor resets the strikes.
+
+**Why.** A player alone on a peer is in flight at every death, so two unrelated kills in 30 minutes
+kicked them (s865: two scripted SIGKILLs 18 s apart kicked bot-a). Being in flight is evidence only when
+the peer died on something it parsed, and an outside kill is not that. Of the ticket's options this is
+the one that removes the false kick without weakening the case the quarantine exists for (a crafted
+input that crashes the peer on demand ends in a segfault or an abort, which still counts). "Two
+distinct implicated senders" would never catch a lone attacker; "the same sender across peers" needs
+more than one peer, and production runs one.
+
+**Accepted gap.** An input that makes the peer allocate until the OOM killer fires is not attributed.
+The supervisor's crash-loop backoff and the bounded inbound schemas (OT3-278/OT3-391) still apply.
+A lone player in flight at two genuine fault crashes (an engine bug, not their input) is still kicked
+and flagged; staff can lift the flag (`/admin` quarantine), and the anomaly names the evidence.

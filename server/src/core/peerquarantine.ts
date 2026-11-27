@@ -25,6 +25,15 @@
 //   enforce = never forwarded again (dropped, counted, logged);
 //   off     = no signatures at all.
 // opentes3_peer_poison_total{mode} counts the sends that matched; peer.poison logs a new one.
+//
+// OT3-862: ONLY A FAULT IS EVIDENCE. A player alone on a peer is in flight at EVERY crash, so two
+// unrelated deaths in the window kicked them. A peer killed from outside (SIGKILL: the kernel or a
+// cgroup OOM killer, an operator, a harness; SIGTERM/SIGINT/SIGHUP: a stop; a spawn that never
+// ran) did not die of what it parsed, so it strikes no account and no signature (peer.crash_unattributed
+// logs who was in flight). A fault exit (SIGSEGV/SIGABRT/SIGBUS/SIGFPE/SIGILL, a non-zero code) is
+// what a crash-the-peer input produces, and keeps the two-strike rule above. Known gap, accepted
+// (DECISIONS-V2 OT3-862): an input that makes the peer allocate until the OOM killer fires is not
+// attributed; the supervisor's crash-loop backoff and the bounded inbound schemas still apply.
 
 import { log } from '../log';
 import { metrics } from '../metrics';
@@ -36,6 +45,25 @@ export interface InboundSession { id: number; account: string; name: string; lab
 export const inbound: { current?: InboundSession } = {};
 
 export type PoisonMode = 'off' | 'observe' | 'enforce';
+
+/** OT3-862: how a supervised peer died (SimPeerSupervisor.crashed's `why`). */
+export interface PeerExit { code?: number; signal?: string; error?: string }
+
+/** Signals that come from outside the process: never the peer's own fault on an input. */
+const EXTERNAL_SIGNALS = new Set(['SIGKILL', 'SIGTERM', 'SIGINT', 'SIGHUP']);
+
+/**
+ * OT3-862: 'external' = the peer was killed or never ran (no input can be blamed); 'fault' = it
+ * died on its own (a fatal signal, a non-zero exit). Unknown (no exit given) = 'fault', as before.
+ * 137/143 are a shell wrapper's report of its child's SIGKILL/SIGTERM (128 + n).
+ */
+export function crashCause(exit?: PeerExit): 'fault' | 'external' {
+  if (!exit) return 'fault';
+  if (exit.error !== undefined) return 'external';
+  if (exit.signal && EXTERNAL_SIGNALS.has(exit.signal)) return 'external';
+  if (!exit.signal && (exit.code === 137 || exit.code === 143)) return 'external';
+  return 'fault';
+}
 
 export interface QuarantineSettings {
   enabled: boolean;
@@ -142,12 +170,20 @@ export class PeerQuarantine {
     if (ring.length > this.s.ringSize) ring.splice(0, ring.length - this.s.ringSize);
   }
 
-  /** The peer under `key` crashed. Returns the accounts to disconnect (empty when off). */
-  onCrash(key: string): { implicated: string[]; quarantine: { account: string; evidence: RingRow[] }[]; poisoned: string[] } {
+  /**
+   * The peer under `key` crashed. Returns the accounts to disconnect (empty when off, and for an
+   * external kill: OT3-862). `implicated` = the accounts that got a strike.
+   */
+  onCrash(key: string, exit?: PeerExit): { implicated: string[]; quarantine: { account: string; evidence: RingRow[] }[]; poisoned: string[]; cause: 'fault' | 'external' } {
     const now = this.now();
     const ring = this.rings.get(key) ?? [];
     this.rings.delete(key); // a fresh peer starts a fresh ring
     const inflight = ring.filter((r) => now - r.at <= this.s.inflightMs);
+    const cause = crashCause(exit);
+    if (cause === 'external') {
+      log('info', 'peer.crash_unattributed', { key, ...(exit ?? {}), inflight: [...new Set(inflight.map((r) => r.account))] });
+      return { implicated: [], quarantine: [], poisoned: [], cause };
+    }
     const implicated = [...new Set(inflight.map((r) => r.account))];
     const quarantine: { account: string; evidence: RingRow[] }[] = [];
     for (const account of implicated) {
@@ -166,7 +202,7 @@ export class PeerQuarantine {
     }
     if (this.strikes.size > 10_000) this.strikes.clear();
     const poisoned = this.poisonMode === 'off' ? [] : this.strikeSignatures(key, now, inflight);
-    return { implicated, quarantine, poisoned };
+    return { implicated, quarantine, poisoned, cause };
   }
 
   /** OT3-391: one strike for each distinct signature in flight; `strikes` inside the window = poison. */

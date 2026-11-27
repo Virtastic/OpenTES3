@@ -20,6 +20,7 @@ export const bootTimeoutMs = 420_000;
 // peerCrashQuarantine off (OT3-863, as s865 for OT3-861): the killer re-kills every respawn within
 // 2 s, a warm peer says hello in ~1.7 s, and A (in the world, frames in flight) takes a strike at
 // the first kill and at any kill after a hello: two = KICKED by OT3-278, for the scenario's own kills.
+// Since OT3-862 a SIGKILL strikes nobody; the rule stays off as belt and braces.
 export const serverRules = `
 [limits]
 peerCrashQuarantine = false

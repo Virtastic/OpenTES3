@@ -630,7 +630,8 @@ export interface Config {
     /** OT3-278 combat logging (core/combatlinger.ts): hurt by the peer within the window = the body lingers. 0 = off. */
     combatLogLingerSec: number;
     combatLogWindowSec: number;
-    /** OT3-278 (core/peerquarantine.ts): disconnect + flag a session in flight at two peer crashes in the window. */
+    /** OT3-278 (core/peerquarantine.ts): disconnect + flag a session in flight at two peer crashes in the window.
+     *  OT3-862: only fault exits count (SIGSEGV/SIGABRT/non-zero); an outside kill (SIGKILL/OOM, SIGTERM) strikes nobody. */
     peerCrashQuarantine: boolean;
     peerCrashWindowMin: number;
     /** OT3-391 (core/peerguard.ts): record ids sent to the sim peer checked against the content
