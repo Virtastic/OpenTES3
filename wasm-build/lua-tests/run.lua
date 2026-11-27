@@ -12127,6 +12127,7 @@ do
   check('the prompt is up', s.prompt and s.prompt.id == 2)
   check('Activate pressed with the prompt up: ReviveStart on the prompted body', s.activatePressed() == 'start' and names() == 'ReviveStart' and sent[1].b.id == 2)
   check('...and the engine activation of the same press sends nothing more', s.activate(2) == nil and names() == 'ReviveStart')
+  check('s221: the ReviveStart carries the yaw the prompt was picked with (a stale pose never refuses it)', type(sent[1].b.yaw) == 'number')
   s.onReviveState(ev({ id = 2, bleedMs = 25000, reason = 'released' }))
   s.revive = nil
   s.tick(ctx({ activateHeld = false, yaw = math.pi }))

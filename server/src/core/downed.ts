@@ -289,7 +289,13 @@ export class Downed {
     switch (name) {
       case 'ReviveStart': {
         const id = value instanceof Map ? value.get('id') : undefined;
-        if (typeof id === 'number' && Number.isInteger(id)) this.start(p, id);
+        // s221 (2026-11-27): the reviver's yaw at the press. The prompt is drawn from the client's
+        // own facing, but its last pose can be older than the turn that raised it, so a player who
+        // turns and presses at once was refused not_facing while facing the body. As client-declared
+        // as the pose's own yaw; only ever widens the check (either facing passes).
+        const y = value instanceof Map ? value.get('yaw') : undefined;
+        const yaw = typeof y === 'number' && Number.isFinite(y) && Math.abs(y) <= 8 ? y : undefined;
+        if (typeof id === 'number' && Number.isInteger(id)) this.start(p, id, yaw);
         else this.refuse(p, 0, 'not_downed');
         return true;
       }
@@ -308,7 +314,7 @@ export class Downed {
     }
   }
 
-  start(r: Player, targetId: number): void {
+  start(r: Player, targetId: number, declaredYaw?: number): void {
     if (targetId === r.id) return this.refuse(r, targetId, 'self');
     if (this.downed.has(r.id)) return this.refuse(r, targetId, 'not_allowed');
     const s = this.downed.get(targetId);
@@ -325,7 +331,7 @@ export class Downed {
     if (!this.inRange(r, s)) return this.refuse(r, targetId, 'too_far');
     // OT3-322 (L3): a body in another phase of this cell is not one the reviver can see.
     if (this.d.sameView && !this.d.sameView(r, target, s.cellKey)) return this.refuse(r, targetId, 'not_allowed');
-    if (!this.facing(r, s)) return this.refuse(r, targetId, 'not_facing');
+    if (!this.facing(r, s, declaredYaw)) return this.refuse(r, targetId, 'not_facing');
     this.cancelHoldBy(r.id, 'replaced'); // one revive per reviver
     const paused = (s.pausedMs ?? 0) + this.rules.holdMs <= PAUSE_CAP_HOLDS * this.rules.holdMs;
     if (paused) this.pauseBleed(s);
@@ -793,15 +799,18 @@ export class Downed {
 
   /** The reviver's pose yaw against the vector to the body. Yaw is the engine's (netmanager.cpp
    *  appendPose): u16 over 0..2pi, 0 = +Y (north), clockwise, so forward = (sin, cos). Standing
-   *  on the body counts as facing it. */
-  private facing(r: Player, s: Down): boolean {
+   *  on the body counts as facing it. declaredYaw (radians, the same convention) is the yaw the
+   *  ReviveStart itself carried: facing by either the pose or the press passes. */
+  private facing(r: Player, s: Down, declaredYaw?: number): boolean {
     const deg = this.rules.facingDeg ?? 0;
     if (!(deg > 0) || deg >= 180 || !r.pose) return true;
     const dx = s.x - r.pose.x, dy = s.y - r.pose.y;
     const h = Math.sqrt(dx * dx + dy * dy);
     if (h < FACING_NEAR) return true;
-    const yaw = ((r.pose.yaw & 0xffff) / 65536) * 2 * Math.PI;
-    return (dx * Math.sin(yaw) + dy * Math.cos(yaw)) / h >= Math.cos((deg * Math.PI) / 180);
+    const cos = Math.cos((deg * Math.PI) / 180);
+    const faces = (yaw: number) => (dx * Math.sin(yaw) + dy * Math.cos(yaw)) / h >= cos;
+    if (faces(((r.pose.yaw & 0xffff) / 65536) * 2 * Math.PI)) return true;
+    return declaredYaw !== undefined && faces(declaredYaw);
   }
 
   private inRange(r: Player, s: Down): boolean {

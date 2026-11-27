@@ -333,7 +333,8 @@ function M.new(deps)
         if r then stopRevive(true, 'replaced') end
         S.pageCause = nil -- an old button release is not why THIS hold ends
         S.revive = { id = id, state = 'pending', holdMs = num(S.flag.holdMs, 5000), at = nil, pressedAt = pressedAt or now() }
-        send('ReviveStart', { id = id })
+        -- s221: our yaw at the press (the prompt's own facing), so a stale pose never refuses it.
+        send('ReviveStart', { id = id, yaw = type(S.lastYaw) == 'number' and S.lastYaw or nil })
         S.dirty = true
         return 'start'
     end
@@ -404,6 +405,7 @@ function M.new(deps)
     -- prompt must not promise one (and the Activate key edge, which starts from the prompt,
     -- then starts nothing either).
     function S.pickPrompt(ctx)
+        if type(ctx.yaw) == 'number' then S.lastYaw = ctx.yaw end
         if not on() or S.self or S.revive or not ctx.pos or ctx.uiMode ~= nil then return nil end
         local best, bestD = nil, nil
         local range = num(S.flag.range, 150)

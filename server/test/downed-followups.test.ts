@@ -116,6 +116,29 @@ test('bleed ring: bleedTotalMs is the full bleed for this down count, bleedMs wh
   assert.equal(r.named('PlayerDowned', 2).at(-1)!.body.bleedTotalMs, 30_000, 'the second down: the second length');
 });
 
+test('facing: the yaw ReviveStart carries passes a reviver whose pose is older than the turn (s221)', () => {
+  // South of the body, the last pose still facing south (back turned): the press faces north.
+  const r = rig();
+  r.add(mk(1), mk(2, 0, -100, Math.PI));
+  r.d.onDeath(r.players.get(1)!);
+  r.d.handleEvent(r.players.get(2)!, 'ReviveStart', new Map<string, unknown>([['id', 1], ['yaw', 0]]));
+  assert.equal(r.d.reviverOf(1), 2, 'the press faces the body: accepted');
+  // Neither facing it: still refused. A junk yaw is ignored, never a pass.
+  for (const yaw of [Math.PI, Number.NaN, 1e9, 'north']) {
+    const q = rig();
+    q.add(mk(1), mk(2, 0, -100, Math.PI));
+    q.d.onDeath(q.players.get(1)!);
+    q.d.handleEvent(q.players.get(2)!, 'ReviveStart', new Map<string, unknown>([['id', 1], ['yaw', yaw]]));
+    assert.deepEqual(q.named('ReviveResult', 2)[0]?.body, { ok: false, id: 1, reason: 'not_facing' }, `yaw ${String(yaw)}: refused`);
+  }
+  // No yaw at all (an older client): the pose decides, as before.
+  const o = rig();
+  o.add(mk(1), mk(2, 0, -100, 0));
+  o.d.onDeath(o.players.get(1)!);
+  o.d.handleEvent(o.players.get(2)!, 'ReviveStart', new Map<string, unknown>([['id', 1]]));
+  assert.equal(o.d.reviverOf(1), 2);
+});
+
 test('facing: yaw 0 = +Y, clockwise (forward = sin, cos); both axes; generous cone; looking away mid-hold is no cancel', () => {
   // Body at the origin; the reviver 100 units away on each axis, facing it or not.
   const cases: [string, number, number, number, boolean][] = [
