@@ -168,6 +168,8 @@ function encodeValue(w: Writer, v: LValue, depth: number): void {
     if (depth >= LSER_MAX_DEPTH) throw new LserError('DEPTH', `more than ${LSER_MAX_DEPTH} nested tables`);
     w.byte(T_TABLE_START);
     for (const [key, value] of v) {
+      // OT3-940: no Lua table holds a NaN key; the engine's lua_settable raises a Lua error on one.
+      if (typeof key === 'number' && Number.isNaN(key)) throw new LserError('BAD_KEY', 'NaN table key');
       encodeValue(w, key, depth + 1);
       encodeValue(w, value, depth + 1);
     }
@@ -309,6 +311,9 @@ function decodeValue(r: Reader, depth: number): LValue {
         // the phase facts); an Object.prototype name as a key reaches its prototype instead of a
         // property. No game message uses these keys, so the frame is refused at the boundary.
         if (typeof key === 'string' && PROTO_KEYS.has(key)) throw new LserError('BAD_KEY', `reserved table key "${key}"`);
+        // OT3-940: no Lua table holds a NaN key (the engine refuses one, OT3-938): a client that
+        // sends one is hostile, and a relay must never re-encode it to the peer or other clients.
+        if (typeof key === 'number' && Number.isNaN(key)) throw new LserError('BAD_KEY', 'NaN table key');
         const value = decodeValue(r, depth + 1);
         table.set(key, value);
       }

@@ -211,3 +211,19 @@ test('OT3-322 L7: an Object.prototype name as a table key is refused at decode',
   }
   assert.deepEqual(lToJs(lserDecode(lserEncode(new Map<LValue, LValue>([['item', 'constructor']]) as LTable))), { item: 'constructor' }, 'as a VALUE it is fine');
 });
+
+test('OT3-940: a NaN table key is refused at decode and at encode (the engine cannot hold one)', () => {
+  // Hand-built: version, TABLE_START, NUMBER key with NaN bits, BOOLEAN true, TABLE_END.
+  const nan = Buffer.alloc(8);
+  nan.writeDoubleLE(Number.NaN);
+  const buf = Buffer.concat([Buffer.from([0x00, 0x03, 0x00]), nan, Buffer.from([0x02, 0x01, 0x04])]);
+  assert.throws(() => lserDecode(buf), (e: unknown) => e instanceof LserError && e.code === 'BAD_KEY');
+  const nested = Buffer.concat([Buffer.from([0x00, 0x03, 0x21, 0x61, 0x03, 0x00]), nan, Buffer.from([0x02, 0x01, 0x04, 0x04])]);
+  assert.throws(() => lserDecode(nested), (e: unknown) => e instanceof LserError && e.code === 'BAD_KEY', 'nested');
+  assert.throws(() => lserEncode(new Map<LValue, LValue>([[Number.NaN, true]]) as LTable),
+    (e: unknown) => e instanceof LserError && e.code === 'BAD_KEY');
+  // As a VALUE it is fine, and other float keys still round-trip.
+  const v = lserDecode(lserEncode(new Map<LValue, LValue>([['k', Number.NaN], [1.5, 'x']]) as LTable)) as LTable;
+  assert.ok(Number.isNaN(v.get('k') as number));
+  assert.equal(v.get(1.5), 'x');
+});
