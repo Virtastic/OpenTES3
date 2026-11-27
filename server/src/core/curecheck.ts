@@ -16,8 +16,10 @@
 //   charge    an enchanted item's charge fell (cast on use: PlayerInventory itemStates);
 //   cast      magicka was spent (PlayerStatsDynamic), with the effects of the spells the player
 //             pressed cast on just before (CombatCast);
-//   activate  the player activated an object whose script casts at the player or removes a spell
-//             from them (a shrine, an altar: ObjectActivated/ScriptActivate `rid`);
+//   activate  the player activated an object whose script casts at the player (a shrine, an
+//             altar, a standing stone: ObjectActivated) -- OT3-949: the content ref the server
+//             knows (blessing-refs.json), in the named cell and in reach, with the effects of the
+//             spells THAT ref casts; never the client's `rid`;
 //   dialogue  the player is (or just was) in conversation with a speaker whose dialogue results
 //             cast at or remove a spell from the player (DialogueLock `rid`; a healer's cure, a
 //             Temple/Cult blessing bought in dialogue), or a dialogue result touched an object;
@@ -191,7 +193,6 @@ export const cureCheck = {
   // Content lookups (server.ts wires the ContentTable and RecordStore). Absent = no table:
   // every cause is "causes only".
   effectsOf: undefined as ((id: string) => Eff[] | undefined) | undefined,
-  objectEffects: undefined as ((recordId: string) => Eff[] | undefined) | undefined,
   dialogueEffects: undefined as ((speaker: string) => Eff[] | undefined) | undefined,
   /** OT3-946: an item's effects when its enchantment is constant (content table or custom record); else undefined. */
   constantEffectsOf: undefined as ((itemId: string) => Eff[] | undefined) | undefined,
@@ -313,13 +314,20 @@ export const cureCheck = {
     s.talk = { at: this.now(), effects: this.dialogueEffects?.(speaker) };
     this.noteCause(p, 'dialogue', s.talk.effects);
   },
-  /** A scripted object the player activated (`rid` its record id): the effects its script applies. */
-  noteActivate(p: Player, rid: string | undefined): void {
-    if (!this.objectEffects) { this.noteCause(p, 'activate'); return; }
-    // An object whose script cures nothing is a cause that matches nothing (and still counts
-    // against the report cap). OT3-328: one that cures stands through its menus.
-    const fx = rid === undefined ? [] : this.objectEffects(rid) ?? [];
-    this.noteCause(p, 'activate', fx, fx.some(([e]) => CURE_EFFECTS.has(e)) ? ACTIVATE_CURE_MS : undefined);
+  /**
+   * The player activated an object. OT3-949: `casts` is what the SERVER knows that object's script
+   * casts at the player -- the spells of the content ref the player really activated
+   * (blessing-refs.json via blessings.castsOf, the ref in the named cell and in reach: quests.ts
+   * activated). Never the client's `rid`: a modified client activated a barrel, named a shrine's
+   * record, and had the shrine's cures (every Restore Attribute, Cure Disease) for
+   * ACTIVATE_CURE_MS. undefined = not an object the table lists (or no such table): a cause that
+   * matches nothing (and still counts against the report cap). OT3-328: one that cures stands
+   * through its menus, and cures only what its spells do.
+   */
+  noteActivate(p: Player, casts: readonly string[] | undefined): void {
+    if (!this.effectsOf) { this.noteCause(p, 'activate'); return; }
+    const fx = casts && casts.length > 0 ? this.effectsOfIds(casts) : [];
+    this.noteCause(p, 'activate', fx, fx?.some(([e]) => CURE_EFFECTS.has(e)) ? ACTIVATE_CURE_MS : undefined);
   },
 
   /**

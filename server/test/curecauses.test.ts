@@ -18,6 +18,7 @@ import type { Player } from '../src/core/players';
 import type { PlayerDoc } from '../src/persist/playerstore';
 import type { JsLike } from '../src/proto/lser';
 import { metrics } from '../src/metrics';
+import { blessings } from '../src/core/blessings';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const PEER_PASS = 'peer-secret-328';
@@ -32,11 +33,16 @@ const FX: Record<string, Eff[]> = {
   p_cure_common_s: [[69, -1]],
   sp_fireball: [[14, -1]],
 };
-const OBJECTS: Record<string, Eff[]> = {
-  // shrineTemple / shrineImperial: Cure Common Disease Other, Cure Blight, Almsivi Restoration
-  altar_temple: [[69, -1], [70, -1], [74, 0], [74, 1], [74, 2], [74, 3], [74, 4], [74, 5], [74, 6], [74, 7]],
-  lever_plain: [],
-};
+// OT3-949: what a shrine's placed ref casts at the player (blessing-refs.json), by spell.
+// shrineTemple / shrineImperial: Cure Common Disease Other, Cure Blight, Almsivi Restoration
+const ALTAR_TEMPLE = ['cure common disease other', 'cure blight disease', 'almsivi restoration'];
+// shrineAralor & co.: the cures, and a blessing that restores no attribute.
+const SHRINE_ARALOR = ['cure common disease other', 'cure blight disease', "aralor's intervention"];
+Object.assign(FX, {
+  'cure common disease other': [[69, -1]], 'cure blight disease': [[70, -1]],
+  'almsivi restoration': [[74, 0], [74, 1], [74, 2], [74, 3], [74, 4], [74, 5], [74, 6], [74, 7]],
+  "aralor's intervention": [[90, -1]], // Resist Disease
+});
 const SPEAKERS: Record<string, Eff[]> = { 'temple healer': [[69, -1], [70, -1]] };
 
 const OBSERVED = ['attr_nocause_observed', 'attr_mismatch_observed', 'spell_nocause_observed', 'spell_mismatch_observed',
@@ -46,13 +52,12 @@ const anomalies = () => OBSERVED.reduce((n, k) => n + (metrics.cureRefused.get({
 
 function unit(mode: 'observe' | 'enforce') {
   let now = 9_000_000;
-  const saved = { mode: cureCheck.mode, now: cureCheck.now, e: cureCheck.effectsOf, o: cureCheck.objectEffects, d: cureCheck.dialogueEffects };
+  const saved = { mode: cureCheck.mode, now: cureCheck.now, e: cureCheck.effectsOf, d: cureCheck.dialogueEffects };
   cureCheck.mode = mode;
   cureCheck.now = () => now;
   cureCheck.effectsOf = (id) => FX[id] ?? [];
-  cureCheck.objectEffects = (rid) => OBJECTS[rid] ?? [];
   cureCheck.dialogueEffects = (sp) => SPEAKERS[sp] ?? [];
-  const restore = () => Object.assign(cureCheck, { mode: saved.mode, now: saved.now, effectsOf: saved.e, objectEffects: saved.o, dialogueEffects: saved.d });
+  const restore = () => Object.assign(cureCheck, { mode: saved.mode, now: saved.now, effectsOf: saved.e, dialogueEffects: saved.d });
   let n = 0;
   return { fresh: () => ({ name: `c${n++}`, accountKey: 'k328' } as Player), advance: (ms: number) => { now += ms; }, restore };
 }
@@ -110,7 +115,7 @@ test('OT3-328: a shrine or altar cure stands through its two message boxes; an o
   const before = anomalies();
   try {
     const p = u.fresh();
-    cureCheck.noteActivate(p, 'altar_temple'); // "donate?" ... "which blessing?" ... Cure Disease
+    cureCheck.noteActivate(p, ALTAR_TEMPLE); // "donate?" ... "which blessing?" ... Cure Disease
     u.advance(CURE_CAUSE_MS + 25_000);
     assert.equal(disease(p, 'swamp fever', 3), 'accept', 'Cure Disease, chosen 45 s after the activation');
     assert.equal(attr(p, 'personality'), 'accept', 'Almsivi Restoration');
@@ -118,9 +123,36 @@ test('OT3-328: a shrine or altar cure stands through its two message boxes; an o
     u.advance(ACTIVATE_CURE_MS);
     assert.equal(disease(p, 'rattles', 3), 'refuse', 'the menu window is bounded');
     const q = u.fresh();
-    cureCheck.noteActivate(q, 'lever_plain');
+    cureCheck.noteActivate(q, undefined);
     assert.equal(attr(q, 'strength'), 'refuse', 'a lever cures nothing');
   } finally { u.restore(); }
+});
+
+test('OT3-949: an activation cures only what THAT ref casts; one the server does not know as a shrine, nothing', () => {
+  for (const mode of ['observe', 'enforce'] as const) {
+    const u = unit(mode);
+    try {
+      const before = anomalies();
+      const p = u.fresh();
+      cureCheck.noteActivate(p, SHRINE_ARALOR);
+      u.advance(CURE_CAUSE_MS + 25_000); // through its menus
+      assert.equal(disease(p, 'swamp fever', 3), 'accept', `${mode}: the shrine's Cure Common Disease`);
+      assert.equal(anomalies(), before, `${mode}: nothing counted`);
+      // The quests.ts caller passes undefined for any ref the table does not list (a barrel named
+      // as a shrine's record): the activation is a cause that cures nothing.
+      const q = u.fresh();
+      cureCheck.noteActivate(q, undefined);
+      if (mode === 'enforce') {
+        assert.equal(attr(q, 'strength'), 'refuse', 'enforce: a forged shrine is no cause');
+        assert.equal(disease(q, 'rattles', 3), 'refuse', 'enforce: nor for a disease');
+        assert.equal(attr(p, 'strength'), 'refuse', "enforce: Aralor's shrine restores no attribute");
+      } else {
+        const k = metrics.cureRefused.get({ kind: 'attr_mismatch_observed' }) ?? 0;
+        assert.equal(attr(q, 'strength'), 'accept', 'observe: applied...');
+        assert.equal(metrics.cureRefused.get({ kind: 'attr_mismatch_observed' }) ?? 0, k + 1, '...and counted (a cause that cures nothing)');
+      }
+    } finally { u.restore(); }
+  }
 });
 
 test('OT3-328: a running effect stands as a cause until it ends (a 30 s Restore spell, past CURE_CAUSE_MS)', () => {
@@ -310,13 +342,16 @@ const TABLE = {
     'werewolf blood': { mag: 0, dur: 0, t: 3 },
     'werewolf vision': { mag: 0, dur: 0, t: 1 },
     'werewolf regeneration': { mag: 0, dur: 0, t: 1 },
+    'almsivi restoration': { mag: 10, dur: 1, t: 0 },
   },
   effects: {
     'restore strength': [[74, 0]], 'companion restore': [[74, 0]],
     'vampire blood aundae': [[17, 0]], 'vampire attributes': [[79, 0]], 'werewolf blood': [[17, 0]],
     'werewolf vision': [[43, -1]], 'werewolf regeneration': [[75, -1]],
+    'almsivi restoration': [[74, 0], [74, 1], [74, 2], [74, 3], [74, 4], [74, 5], [74, 6], [74, 7]],
   },
-  objectEffects: {},
+  // OT3-949: the record-keyed list the old code read from the client's `rid`; a forged rid must buy nothing.
+  objectEffects: { furn_shrine_tribunal_cure_01: [[74, 0], [74, 1], [74, 2], [74, 3], [74, 4], [74, 5], [74, 6], [74, 7]] },
   dialogueEffects: {},
 };
 // OT3-946: what world.lua recordData() sends for a self-enchanted ring (recordschema.test.ts).
@@ -346,7 +381,7 @@ async function world(t: { after(fn: () => unknown): void }) {
   await sleep(200);
   peer.inbox.events.length = 0;
   a.inbox.events.length = 0;
-  return { peer, a };
+  return { server, peer, a };
 }
 const adSent = (peer: TestClient) => peer.waitEvent('AvatarRestore', (v) => (v as { ad?: unknown }).ad !== undefined, 2500);
 const cureOf = (peer: TestClient, id: string) => peer.waitEvent('AvatarRestore',
@@ -414,6 +449,49 @@ test('OT3-946 wire, enforce: a self-enchanted constant Restore Strength ring wor
   const got = await adSent(peer);
   assert.deepEqual((got.value as { ad: unknown }).ad, { strength: { to: 10, by: 2 } });
   assert.equal(anomalies(), before, 'the constant ring explains it');
+});
+
+// OT3-949: the shrine is a content ref the server knows (blessing-refs.json), checked in the named
+// cell and in reach; the `rid` the client sends is never read.
+const SHRINE = { __refnum: { index: 949, contentFile: 0 } };
+const BARREL = { __refnum: { index: 950, contentFile: 0 } };
+function shrineAt(t: { after(fn: () => unknown): void }) {
+  const saved = blessings.castsOf;
+  blessings.castsOf = (cell, ref) => (cell.toLowerCase() === '0,0' && ref === 'c:949:0' ? ['almsivi restoration'] : undefined);
+  t.after(() => { blessings.castsOf = saved; });
+}
+
+test('OT3-949 wire, enforce: a barrel activated under a shrine\'s record id buys no cure; neither does a shrine claimed in another cell', async (t) => {
+  const { server, a } = await world(t);
+  shrineAt(t);
+  a.sendEvent('ObjectActivated', { ref: BARREL, cellKey: '0,0', rid: 'furn_shrine_tribunal_cure_01' });
+  await sleep(150);
+  a.sendEvent('PlayerAttributes', { strength: 50, strength_damage: 0 });
+  const back = await a.waitEvent('SelfAttrDamage', undefined, 6000); // refused after the grace
+  assert.deepEqual((back.value as { damage: Record<string, number> }).damage, { strength: 12 });
+  // The content files put c:949:0 in Balmora's temple: a claim that it stands in 0,0 is no cause.
+  a.inbox.events.length = 0;
+  server.world.contentRefCell = (key) => (key === 'c:949:0' ? 'balmora, temple' : undefined);
+  a.sendEvent('ObjectActivated', { ref: SHRINE, cellKey: '0,0', rid: 'furn_shrine_tribunal_cure_01' });
+  await sleep(150);
+  a.sendEvent('PlayerAttributes', { strength: 50, strength_damage: 0 });
+  const again = await a.waitEvent('SelfAttrDamage', undefined, 6000);
+  assert.deepEqual((again.value as { damage: Record<string, number> }).damage, { strength: 12 });
+});
+
+test('OT3-949 wire, enforce: the shrine itself cures through its menus, whatever record id the client names', async (t) => {
+  const { peer, a } = await world(t);
+  shrineAt(t);
+  let shift = 0;
+  cureCheck.now = () => Date.now() + shift;
+  const before = anomalies();
+  a.sendEvent('ObjectActivated', { ref: SHRINE, cellKey: '0,0', rid: 'barrel_01' });
+  await sleep(150);
+  shift = CURE_CAUSE_MS + 25_000; // "donate?" ... "which blessing?"
+  a.sendEvent('PlayerAttributes', { strength: 50, strength_damage: 0 });
+  const got = await adSent(peer);
+  assert.deepEqual((got.value as { ad: unknown }).ad, { strength: { to: 0, by: 12 } });
+  assert.equal(anomalies(), before, 'nothing counted');
 });
 
 test('OT3-328 wire: becoming a vampire takes the disease out (Vampire_Aundae_PC); without the change it stays', async (t) => {

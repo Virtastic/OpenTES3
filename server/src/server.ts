@@ -1180,7 +1180,6 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       ?? customEffects(recordStore.get(id)?.data)
       ?? (id.startsWith('$') || id.startsWith('Generated:') ? undefined
         : contentTable.isKnownItem(id) || contentTable.isKnownSpell(id) ? [] : undefined);
-    cureCheck.objectEffects = (rid) => contentTable.objectEffects(rid);
     cureCheck.dialogueEffects = (speaker) => contentTable.dialogueEffects(speaker);
     // OT3-946: a worn item's constant enchantment: the content table's list, or a player-made item
     // (its `enchant` names a custom enchantment of type 3, ConstantEffect).
@@ -1192,7 +1191,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       return e?.type === 3 ? customEffects(e) : undefined;
     };
   } else {
-    cureCheck.effectsOf = cureCheck.objectEffects = cureCheck.dialogueEffects = cureCheck.constantEffectsOf = undefined;
+    cureCheck.effectsOf = cureCheck.dialogueEffects = cureCheck.constantEffectsOf = undefined;
   }
   const cureTick = setInterval(() => cureCheck.sweep(), 500);
   (cureTick as { unref?: () => void }).unref?.();

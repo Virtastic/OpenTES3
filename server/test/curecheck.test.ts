@@ -8,6 +8,7 @@ import { TestClient, tmpDataDir } from './helpers';
 import { cureCheck, CURE_BUDGET, CURE_GRACE_MS, CAUSE_REPORT_CAP, type Eff } from '../src/core/curecheck';
 import type { Player } from '../src/core/players';
 import { metrics } from '../src/metrics';
+import { blessings } from '../src/core/blessings';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -80,17 +81,17 @@ const FX: Record<string, Eff[]> = {
   sp_restore_all: [[74, -1]],              // a spell restoring "any" attribute (no attribute given)
   ring_restore_str: [[74, 0]],
   sp_fireball: [[14, -1]],
+  sp_shrine_x: [[74, -1], [69, -1]], // OT3-949: what a shrine ref's script casts at the player
 };
 function unit(mode: 'observe' | 'enforce') {
   const p = { name: 'u', accountKey: 'ku' } as Player;
   let now = 5_000_000;
-  const saved = { mode: cureCheck.mode, now: cureCheck.now, e: cureCheck.effectsOf, o: cureCheck.objectEffects, d: cureCheck.dialogueEffects };
+  const saved = { mode: cureCheck.mode, now: cureCheck.now, e: cureCheck.effectsOf, d: cureCheck.dialogueEffects };
   cureCheck.mode = mode;
   cureCheck.now = () => now;
   cureCheck.effectsOf = (id) => FX[id] ?? [];
-  cureCheck.objectEffects = (rid) => (rid === 'shrine_x' ? [[74, -1], [69, -1]] : rid === 'lever' ? [] : []);
   cureCheck.dialogueEffects = (sp) => (sp === 'healer_npc' ? [[69, -1], [70, -1]] : []);
-  const restore = () => Object.assign(cureCheck, { mode: saved.mode, now: saved.now, effectsOf: saved.e, objectEffects: saved.o, dialogueEffects: saved.d });
+  const restore = () => Object.assign(cureCheck, { mode: saved.mode, now: saved.now, effectsOf: saved.e, dialogueEffects: saved.d });
   return { p, advance: (ms: number) => { now += ms; }, restore };
 }
 const attr = (p: Player, a: string, later?: { accept(): void; refuse(): void }) => cureCheck.check(p, `attr:${a}`, { what: 'attr', attr: a }, later);
@@ -107,7 +108,7 @@ test('enforce, honest paths: each cause cures what its effects restore', () => {
     cureCheck.noteCause(p, 'effect', [[74, 3]]);
     assert.equal(attr(p, 'agility'), 'accept', 'relayed active effect');
     p = fresh();
-    cureCheck.noteActivate(p, 'shrine_x');
+    cureCheck.noteActivate(p, ['sp_shrine_x']);
     assert.equal(attr(p, 'luck'), 'accept', 'shrine whose script casts Restore Attribute');
     assert.equal(disease(p, 'rust', 3), 'accept', '...and Cure Common Disease');
     p = fresh();
@@ -143,7 +144,7 @@ test('enforce, cheats: no cause, the wrong attribute, a Restore for a disease, a
     assert.equal(disease(p, 'ash-chancre', 2), 'refuse', 'Cure Common Disease does not cure a blight');
     assert.equal(disease(p, 'rust', 3), 'accept');
     const q = { name: 'c2', accountKey: 'k' } as Player;
-    cureCheck.noteActivate(q, 'lever');
+    cureCheck.noteActivate(q, undefined);
     assert.equal(attr(q, 'strength'), 'refuse', 'a lever is no cause');
     cureCheck.noteCause(q, 'cast', cureCheck.effectsOfIds(['sp_fireball']));
     assert.equal(attr(q, 'strength'), 'refuse', 'magicka spent on a fireball');
@@ -208,7 +209,7 @@ test('a cure whose cause lands after it waits CURE_GRACE_MS, then is applied or 
 test('no effects in the table (older table): any cause classifies, as before', () => {
   const u = unit('enforce');
   try {
-    cureCheck.effectsOf = cureCheck.objectEffects = cureCheck.dialogueEffects = undefined;
+    cureCheck.effectsOf = cureCheck.dialogueEffects = undefined;
     const p = { name: 'old', accountKey: 'k' } as Player;
     assert.equal(attr(p, 'strength'), 'refuse');
     cureCheck.noteCause(p, 'item', cureCheck.effectsOfIds(['anything']));
@@ -224,11 +225,11 @@ test('client cause reports are rate-capped', () => {
   const u = unit('enforce');
   try {
     const p = { name: 'cap', accountKey: 'k' } as Player;
-    for (let i = 0; i < CAUSE_REPORT_CAP; i++) cureCheck.noteActivate(p, 'lever_none');
-    cureCheck.noteActivate(p, 'shrine_x'); // over the cap: ignored
+    for (let i = 0; i < CAUSE_REPORT_CAP; i++) cureCheck.noteActivate(p, undefined);
+    cureCheck.noteActivate(p, ['sp_shrine_x']); // over the cap: ignored
     assert.equal(attr(p, 'strength'), 'refuse');
     u.advance(11_000);
-    cureCheck.noteActivate(p, 'shrine_x');
+    cureCheck.noteActivate(p, ['sp_shrine_x']);
     assert.equal(attr(p, 'strength'), 'accept');
   } finally { u.restore(); }
 });
@@ -252,7 +253,7 @@ test('F6: a Restore potion drunk mid-fight cures its attribute (it may never sho
 test('F6: without an effect table a potion drunk mid-fight still explains the cure', () => {
   const u = unit('enforce');
   try {
-    cureCheck.effectsOf = cureCheck.objectEffects = cureCheck.dialogueEffects = undefined;
+    cureCheck.effectsOf = cureCheck.dialogueEffects = undefined;
     const p = { name: 'f6old', accountKey: 'k' } as Player;
     cureCheck.noteHit(p);
     cureCheck.noteCause(p, 'item', cureCheck.effectsOfIds(['anything']));
@@ -264,7 +265,7 @@ test('F6: a cure with a matched cause never counts against the budget (five Rest
   for (const table of [true, false]) {
     const u = unit('observe');
     try {
-      if (!table) cureCheck.effectsOf = cureCheck.objectEffects = cureCheck.dialogueEffects = undefined;
+      if (!table) cureCheck.effectsOf = cureCheck.dialogueEffects = undefined;
       const p = { name: 'f6b' + table, accountKey: 'k' } as Player;
       for (let i = 0; i < CURE_BUDGET; i++) assert.equal(attr(p, 'strength'), 'accept', 'no cause: observed, budgeted');
       assert.equal(attr(p, 'strength'), 'accept', 'OT3-496: past the budget, observed and applied');
@@ -336,8 +337,9 @@ test('H2: an ESM ability or curse (by SPDT type) is protected even when the clie
 // ---------------------------------------------------------------- with a content table (wire)
 const TABLE = {
   items: ['gold_001', 'p_restore_agility_s', 'p_restore_strength_s'],
-  spells: { ataxia: { mag: 0, dur: 0, t: 3 }, fireball: { mag: 30, dur: 0, t: 0 } },
-  effects: { p_restore_agility_s: [[74, 3]], p_restore_strength_s: [[74, 0]], ataxia: [[22, 3]], fireball: [[14, -1]] },
+  spells: { ataxia: { mag: 0, dur: 0, t: 3 }, fireball: { mag: 30, dur: 0, t: 0 }, shrine_test_sp: { mag: 10, dur: 1, t: 0 } },
+  effects: { p_restore_agility_s: [[74, 3]], p_restore_strength_s: [[74, 0]], ataxia: [[22, 3]], fireball: [[14, -1]], shrine_test_sp: [[74, -1], [69, -1]] },
+  // OT3-949: keyed by record id, which the client names: no longer read by the cure check.
   objectEffects: { shrine_test: [[74, -1], [69, -1]] },
   dialogueEffects: { healer_test: [[69, -1]] },
 };
@@ -348,7 +350,10 @@ async function tableWorld(t: { after(fn: () => unknown): void }) {
     requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
     configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16, cureCheck: 'enforce' } },
   });
-  t.after(() => server.close());
+  // OT3-949: the shrine is the content ref REF in 0,0 (blessing-refs.json), not a record id the client names.
+  const savedCasts = blessings.castsOf;
+  blessings.castsOf = (cell, ref) => (cell.toLowerCase() === '0,0' && ref === 'c:7001:1' ? ['shrine_test_sp'] : undefined);
+  t.after(() => { blessings.castsOf = savedCasts; return server.close(); });
   const peer = await TestClient.simPeer(server.port, PEER_PASS);
   peer.sendCellChange('0,0', 0, 0, 0);
   await peer.waitEvent('ActorAuthorityGrant');
@@ -391,7 +396,7 @@ test('table, enforce: a cure reported before its potion leaves the inventory wai
   assert.deepEqual((got.value as { ad: unknown }).ad, { strength: { to: 0, by: 8 } });
 });
 
-test('table, enforce: a shrine activation (rid) cures; a disease leaves with a healer in dialogue', async (t) => {
+test('table, enforce: a shrine activation (its content ref) cures; a disease leaves with a healer in dialogue', async (t) => {
   const { peer, a } = await tableWorld(t);
   a.sendEvent('ObjectActivated', { ref: REF, cellKey: '0,0', rid: 'shrine_test' });
   await sleep(150);
@@ -439,7 +444,7 @@ test('protected spells: a curse only with a Remove Curse effect; an ability or v
   try {
     const p = { name: 'curse', accountKey: 'k' } as Player;
     const ctx = { spellType: (id: string) => (id === 'hex' ? 4 : id === 'mark' ? 1 : undefined) } as never;
-    cureCheck.noteActivate(p, 'shrine_x');
+    cureCheck.noteActivate(p, ['sp_shrine_x']);
     cureCheck.noteTalk(p, 'healer_npc');
     cureCheck.noteCause(p, 'item', [[74, -1], [69, -1]]);
     assert.equal(spellRemovable(ctx, p, 'hex', 'p'), false, 'curse, with only Restore/Cure Disease causes');

@@ -90,7 +90,9 @@ interface ContentTableDoc {
   classes?: Record<string, { attributes: string[]; specialization: number; major: string[]; minor: string[] }>;
   // OT3-322 (same tool; absent in older tables): magic effects as [effect index, attribute index
   // or -1] pairs. `effects`: spell, potion, ingredient, enchantment or enchanted-item id, in record
-  // order. `objectEffects`: an object whose script casts at (or removes a spell from) the player.
+  // order. `objectEffects`: an object whose script casts at (or removes a spell from) the player --
+  // keyed by record id, so OT3-949 no longer reads it (the client names the record): the cure check
+  // takes an activation's effects from the placed ref's spells (blessing-refs.json) instead.
   // `dialogueEffects`: a speaker's ('*' = any speaker's) dialogue results, the same way.
   effects?: Record<string, [number, number][]>;
   objectEffects?: Record<string, [number, number][]>;
@@ -857,10 +859,6 @@ export class ContentTable {
   /** OT3-946: is this a content item whose constant-effect enchantment cures (its effects: effectsOf)? */
   isConstantCure(id: string): boolean {
     return this.doc.constantCures?.some((x) => x === id.toLowerCase()) === true;
-  }
-  objectEffects(recordId: string): [number, number][] | undefined {
-    if (!this.doc.objectEffects) return undefined;
-    return ownOf(this.doc.objectEffects, recordId) ?? [];
   }
   dialogueEffects(speaker: string): [number, number][] | undefined {
     const d = this.doc.dialogueEffects;
