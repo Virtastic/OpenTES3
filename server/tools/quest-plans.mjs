@@ -26,6 +26,8 @@
 // conversation with its speaker can ask (every later greeting ends the talk) is `firstTalk: true`.
 // The first talk with a speaker whose "Hello" voice line ForceGreets until it has talked to us
 // carries `helloGreets: <INFO id>` (the window opens on its own as the player comes near; OT3-896).
+// Every talk step of an escort (its follow script reads GetCurrentAiPackage == 3, or a line of the
+// plan sends it AiFollow / AiEscort with the player) carries `escort: true` (OT3-936).
 // A quest plan whose journal no record of the load order writes is `orphan: true` (OT3-888).
 // A SEAM is { k, ... } with k one of: journal (quest, value), global (name, value), item (id, n),
 // faction (id, rank: 1-based), skill (id, value), attribute (id, value), reputation (faction, value),
@@ -1208,6 +1210,10 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
   }
 
   for (const p of plans) for (const s of p.steps) if ((s.act === 'talk' || s.act === 'kill') && enabled.has(s.npc)) s.enableable = true;
+  // OT3-936: the escorts (Sondaale of Shimmerene's sondaaleFollow), whose talks the runner clears.
+  const followers = new Set();
+  for (const [sid, text] of db.scripts) if (followsPlayer(text)) for (const o of db.attached.get(sid) ?? []) followers.add(o);
+  markEscorts(plans, { followers, resultOf: (id) => infoById.get(id)?.result });
   for (const p of plans) for (const s of p.steps) if (s.cell) {
     const row = cellRow(s.cell);
     const v = viaBest.get(s.cell);
@@ -1216,6 +1222,25 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
     for (const key of new Set(seamCells)) { const r2 = cellRow(key); const v2 = viaBest.get(key); if (v2 && !r2.via) { r2.via = v2.id; r2.viaPos = (v2.pos ?? [0, 0, 0]).map((n) => Math.round(n)); } }
   }
   return { generated: new Date().toISOString(), loadOrder, cells, plans, summary: summarize(plans) };
+}
+
+/** OT3-936: a script that acts while its owner FOLLOWS (GetCurrentAiPackage == 3: sondaaleFollow,
+ *  ulyneFollow): its owner is an escort. Comments stripped. */
+export const followsPlayer = (text) => /\bgetcurrentaipackage\s*,?\s*==\s*3\b/i.test(String(text ?? '').replace(/;.*$/gm, ''));
+/** A dialogue result that makes its speaker follow or escort the player (AiFollow Player ...). */
+export const startsFollow = (result) => /^\s*ai(follow|escort)\s*,?\s*"?player\b/im.test(String(result ?? '').replace(/;.*$/gm, ''));
+/** OT3-936: mark `escort: true` on every talk step of a plan whose speaker is an escort: the owner
+ *  of a follow script (`followers`), or a speaker a line of the plan's own path sends AiFollow /
+ *  AiEscort with the player (`resultOf(infoId)`: that INFO's result). The runner (s710) kills the
+ *  hostiles around it before the talk: Telasero's dreamers killed Sondaale on every pair run. */
+export function markEscorts(plans, { followers = new Set(), resultOf = () => '' } = {}) {
+  for (const p of plans ?? []) {
+    const talks = (p.steps ?? []).filter((s) => s.act === 'talk' && s.npc);
+    const escorts = new Set(talks.filter((s) => followers.has(s.npc)).map((s) => s.npc));
+    for (const s of talks) if ([s.expectInfo, ...(s.choices ?? []).map((ch) => ch.expectInfo)].some((id) => startsFollow(resultOf(id)))) escorts.add(s.npc);
+    for (const s of talks) if (escorts.has(s.npc)) s.escort = true;
+  }
+  return plans;
 }
 
 /** talk: every stage by dialogue with no seam; seams: playable with hooks for what talking cannot

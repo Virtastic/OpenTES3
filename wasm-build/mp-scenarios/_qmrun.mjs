@@ -640,3 +640,64 @@ export function matrixTotals(rows, side = 'a') {
   }
   return out;
 }
+
+// ---- AN ESCORT THE CELL'S HOSTILES KILL (OT3-936). Pair fg_telasero blocked on every pair run
+// (fb598a53 A@75, 2771453d A@75, 358f964e A@100 B@75, f8a771dc A@75 B@100): A's "no-npc" (no
+// living Sondaale of Shimmerene after the step-75 trip back), B's Hrundi answering 1928280813149921891
+// (Dead "sondaale of shimmerene" >= 1, no journal filter, FG_Telasero 110) over the reward line.
+// The runner keeps its own character alive (OT3-892: sethp: refills, a KEPT ALIVE seam) but never
+// fights, so Telasero's dreamers (dreamer, dreamer_f_01, dreamer_02 in the lower level; Fight 90)
+// live on and kill the escort (Fight 30) around it. Vanilla fails the contract the same way (the
+// "dead" line has no journal filter), and a human player clears the route first. So the escort is
+// kept alive the way the character is, under the same switch: before a talk with an escort
+// (quest-plans.mjs marks `escort` on every talk step of a speaker whose follow script reads
+// GetCurrentAiPackage == 3, or whom a line of the plan sends AiFollow / AiEscort with the player),
+// the living hostiles the probe lists in the cell are killed through the holder (killThroughHolder,
+// the kill seams' hitn: blows), nearest to the escort first, and a CLEARED seam names them.
+// QUEST_KEEPALIVE=0 leaves them standing (the escort then dies as it would beside a player who
+// does not fight).
+
+/** The AI Fight at which an actor attacks on sight (the dreamers 90, Rels Tenim 90, the
+ *  Ashlanders 80; a townsperson 30, a guard lower). */
+export const HOSTILE_FIGHT = 80;
+/** The most kills one clear makes (a lair is a handful; a runaway list stops here). */
+export const CLEAR_MAX = 8;
+
+/** True when a step's talk is with an escort and the runner keeps it alive (OT3-936). */
+export const clearsFor = (step, keepAlive = true) => !!(keepAlive && step && step.act === 'talk' && step.escort);
+
+/** Every actor a plan needs standing: its steps' speakers, victims and followers, and its seams'
+ *  NPCs (a dead seam's victim is killed by its own seam, never by a clear). Lower case. */
+export function planActors(plan) {
+  const out = new Set();
+  const add = (v) => { if (typeof v === 'string' && v) out.add(v.toLowerCase()); };
+  for (const s of plan?.steps ?? []) {
+    add(s.npc); add(s.follower);
+    for (const x of s.seams ?? []) add(x.npc);
+  }
+  return out;
+}
+
+/** The records to kill around an escort (OT3-936), from this client's probe: living, Fight at or
+ *  over `minFight`, not far (a frozen body past the processing range strikes nobody), not a player
+ *  or a generated record (a ':' in the key), not one the plan needs (`keep`) nor one already
+ *  `tried`; nearest to the escort's row first (else to `at`). */
+export function hostilesAround(probe, { escort, keep = [], tried = [], minFight = HOSTILE_FIGHT, at = null } = {}) {
+  const skip = new Set([...keep, ...tried, escort].filter(Boolean).map((s) => String(s).toLowerCase()));
+  const rows = probe && typeof probe === 'object' ? probe : {};
+  const origin = (escort && rows[escort]) || at;
+  const d = (r) => (origin && Number.isFinite(Number(r.x)) ? dist3(r, origin) : Infinity);
+  return Object.entries(rows)
+    .filter(([rec, r]) => r && !rec.includes(':') && !skip.has(rec.toLowerCase()) && r.dead !== true && !r.far
+      && Number.isFinite(Number(r.fight)) && Number(r.fight) >= minFight)
+    .sort(([a, x], [b, y]) => d(x) - d(y) || a.localeCompare(b))
+    .map(([rec]) => rec);
+}
+
+/** The CLEARED seam (OT3-936): '' when nothing hostile stood around the escort. */
+export function clearedNote({ escort, cell, killed = [], failed = [] }) {
+  if (!killed.length && !failed.length) return '';
+  const k = killed.length ? `killed ${killed.join(', ')} by hitn: through the holder` : 'killed none';
+  const f = failed.length ? `; not killed: ${failed.join(' | ')}` : '';
+  return `CLEARED around the escort ${escort} in "${cell}" (Fight >= ${HOSTILE_FIGHT}: they kill the escort otherwise): ${k}${f}`;
+}

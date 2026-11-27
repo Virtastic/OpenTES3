@@ -37,6 +37,8 @@
 //   skill      setskill:   attribute / PC reputation / faction reputation / expulsion / disposition:
 //              an mwscript: line (Player->SetStrength, SetReputation, ModPCFacRep, PCExpell,
 //              ModDisposition on the speaker)   local mvar:   level setlevel:   dead + kill: hitn: blows through the peer (OT3-881)
+//   escort     before a talk with an escort (`escort`), the cell's hostiles (Fight >= 80) killed
+//              through the holder, a CLEARED seam (OT3-936; off with QUEST_KEEPALIVE=0)
 //   hour       rest: to the hour a speaker's script needs (a local it sets from GameHour), under
 //              [rules] restSky = "personal" (OT3-888)
 //   script     a stage a script sets: waited for, then a cell change and back, then quest:
@@ -74,6 +76,7 @@ import { toughenSteps } from './_qmrun.mjs'; // OT3-909
 import { RESET_REAL_MS, resetNote, SHARED_RESET_HOURS, sharedReset } from './_qmrun.mjs'; // OT3-933
 import { matrixTotals } from './_qmrun.mjs'; // OT3-645
 import { teachBeforeTrip } from './_qmrun.mjs'; // OT3-935
+import { CLEAR_MAX, clearedNote, clearsFor, hostilesAround, planActors } from './_qmrun.mjs'; // OT3-936
 
 export const managedPeer = true;
 // OT3-888: an `hour` seam rests this character's own clock (rest:). Under the shipped "shared" sky
@@ -579,6 +582,8 @@ async function playTalk(ctx, c, cells, plan, step, side, seams) {
     break;
   }
   for (const s of ordered.slice(trips.length)) seams.push(await applySeam(ctx, c, cells, s, step));
+  // OT3-936: an escort is kept alive as the character is: the cell's hostiles die first.
+  if (clearsFor(step, KEEPALIVE)) { const cleared = await clearAround(ctx, c, plan, step); if (cleared) seams.push(cleared); }
   // OT3-911: back to the speaker after a death or a move since the arrival (solo a1_sleepers_neldris
   // on f8a771dc: Hlevul's kill logged its player.death only after the trip on to Neldris, and the
   // respawn put the character in Seyda Neen during the journal seam), once per talk.
@@ -640,6 +645,32 @@ async function playTalk(ctx, c, cells, plan, step, side, seams) {
   await goodbye(c).catch(() => closeAll(c));
   if (!ok) fail(step.stage !== undefined ? `INFO ${r.info} answered but the journal reads ${await stageOf(c, plan.id)}, not ${step.stage}` : `the ${plan.kind} did not take: factions ${JSON.stringify(await factionOf(c, plan.faction))}`);
   return { seams };
+}
+
+/** OT3-936: kill the living hostiles (Fight >= 80) this client's probe lists around an escort,
+ *  through the holder (killThroughHolder: hitn: blows, the kill seams' way), nearest to it first,
+ *  CLEAR_MAX at most; never an actor the plan needs. Resolves the CLEARED seam ('' when none stood).
+ *  A kill that fails is named on the seam, not a block: the talk decides; a death is the step's. */
+async function clearAround(ctx, c, plan, step) {
+  const keep = [...planActors(plan)];
+  const killed = [], failed = [], tried = [];
+  for (let n = 0; n < CLEAR_MAX; n++) {
+    const probe = JSON.parse(String(await c.eval('window.omw.state.actorProbe||"{}"')) || '{}');
+    const [rec] = hostilesAround(probe, { escort: step.npc, keep, tried });
+    if (!rec) break;
+    ctx.log(`  (${c.name}: ${rec} (Fight ${probe[rec].fight}) stands near the escort ${step.npc}: killed through the holder first)`);
+    const died0 = deathCount(ctx, c);
+    try {
+      await killThroughHolder(ctx, c, rec, (await deadCount(c, rec)) + 1, `clear ${rec} around ${step.npc}`, died0);
+      killed.push(rec);
+    } catch (e) {
+      tried.push(rec);
+      failed.push(`${rec} (${e.message.slice(0, 140)})`);
+      if (e.died) break; // the step's death handling travels again
+    }
+    await ctx.sleep(1_000); // the probe row of the next body
+  }
+  return clearedNote({ escort: step.npc, cell: await cellNow(c), killed, failed });
 }
 
 const lockNow = async (c) => { try { return JSON.parse(String(await c.eval('window.omw.state.dialogueLock||"null"'))); } catch { return null; } };

@@ -71,6 +71,13 @@ interface Lib {
   aimAt?: (row: (P & Record<string, unknown>) | null, at: Partial<P> | null | undefined) => (P & Record<string, unknown>) | null;
   matrixTotals?: (rows: { verdict?: string; b?: { verdict?: string } }[], side?: string) => Record<string, number>;
   teachBeforeTrip?: (step: { topic?: string; firstTalk?: boolean; helloGreets?: string } | null) => boolean;
+  HOSTILE_FIGHT?: number;
+  CLEAR_MAX?: number;
+  clearsFor?: (step: { act?: string; escort?: boolean } | null, keepAlive?: boolean) => boolean;
+  planActors?: (plan: { steps?: { npc?: string; follower?: string; seams?: Seam[] }[] } | null) => Set<string>;
+  hostilesAround?: (probe: Record<string, (Partial<P> & { dead?: boolean; far?: boolean; fight?: number }) | null> | null,
+    o?: { escort?: string; keep?: string[]; tried?: string[]; minFight?: number; at?: P | null }) => string[];
+  clearedNote?: (o: { escort: string; cell: string; killed?: string[]; failed?: string[] }) => string;
 }
 type Locals = { present?: boolean; scripted?: boolean; d?: number; vars?: Record<string, number> };
 type P = { x: number; y: number; z: number };
@@ -262,11 +269,12 @@ test('OT3-881: a kill is blows through the holder (hitn:), never a client-side k
   assert.equal(afterHit({ tally: 0, want: 1, sinceHitMs: KILL_REHIT_MS - 1 }), 'wait');
   assert.equal(afterHit({ tally: 0, want: 1, sinceHitMs: KILL_REHIT_MS }), 'hit');
   assert.equal(afterHit({ tally: 0, want: 1, sinceHitMs: Date.now() }), 'hit'); // the first blow (hitAt 0)
-  // s710: both the dead seam and the kill step kill through the holder; killnpc: is gone (s40 pins
-  // that a client kill of a peer-owned NPC reaches no one, so it can never move a quest).
+  // s710: the dead seam, the kill step and the escort's clear (OT3-936) kill through the holder;
+  // killnpc: is gone (s40 pins that a client kill of a peer-owned NPC reaches no one, so it can
+  // never move a quest).
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
   assert.doesNotMatch(src, /c\.cmd\(`killnpc:/);
-  assert.equal((src.match(/await killThroughHolder\(ctx, c, /g) ?? []).length, 2);
+  assert.equal((src.match(/await killThroughHolder\(ctx, c, /g) ?? []).length, 3);
   assert.match(src, /await c\.cmd\(killHit\(rec\)\)/);
   assert.match(src, /afterHit\(\{ tally: await deadCount\(c, rec\), want/);
 });
@@ -754,4 +762,110 @@ test('OT3-935: a topic whose first conversation can open on its own is taught be
   assert.match(conv, /let taughtBefore = !!taughtEarly;/);
   assert.match(conv, /if \(!taughtBefore && step\.topic && step\.firstTalk\)/, 'no second teach after the early one');
   assert.match(conv, /after its window had opened: its list was built without it/, 'a late teach says why the list lacks it');
+});
+
+test('OT3-936: an escort is kept alive: the hostiles around it die through the holder before the talk (Telasero\'s dreamers and Sondaale)', { skip }, async () => {
+  const { HOSTILE_FIGHT, CLEAR_MAX, clearsFor, planActors, hostilesAround, clearedNote, killHit } = await load();
+  assert.equal(typeof hostilesAround, 'function', '_qmrun.mjs exports hostilesAround');
+  assert.equal(HOSTILE_FIGHT, 80);
+  assert.ok(CLEAR_MAX! >= 4, 'a lair of a handful is cleared');
+  // fg_telasero as quest-plans.mjs writes it on the retail masters.
+  const pos = [7831, 7545, -824];
+  const cell = 'telasero, lower level';
+  const plan = { id: 'fg_telasero', steps: [
+    { act: 'talk', stage: 10, npc: 'hrundi', cell: "sadrith mora, wolverine hall: fighter's guild", seams: [] },
+    { act: 'talk', stage: 30, npc: 'sondaale of shimmerene', cell, pos, escort: true, seams: [] },
+    { act: 'talk', stage: 50, npc: 'sondaale of shimmerene', cell, pos, escort: true, seams: [] },
+    { act: 'script', stage: 70, script: 'sondaalefollow', seams: [] },
+    { act: 'talk', stage: 75, npc: 'sondaale of shimmerene', cell, pos, escort: true, seams: [] },
+    { act: 'talk', stage: 100, npc: 'hrundi', cell: "sadrith mora, wolverine hall: fighter's guild", seams: [] },
+  ] };
+  assert.equal(clearsFor!(plan.steps[1]!), true, 'a talk with the escort clears');
+  assert.equal(clearsFor!(plan.steps[1]!, false), false, 'QUEST_KEEPALIVE=0: the escort dies as beside a player who does not fight');
+  assert.equal(clearsFor!(plan.steps[0]!), false, 'Hrundi is no escort');
+  assert.equal(clearsFor!(plan.steps[3]!), false, 'a script step does not travel or talk');
+  assert.equal(clearsFor!(null), false);
+  const keep = [...planActors!(plan)];
+  assert.deepEqual(keep.sort(), ['hrundi', 'sondaale of shimmerene']);
+  assert.ok(planActors!({ steps: [{ npc: 'A', follower: 'Ulyne Henim', seams: [{ k: 'dead', npc: 'Daris Adram' }] }] }).has('daris adram'), 'a dead seam\'s victim is its own seam\'s, never a clear\'s');
+  // The probe in Telasero's lower level (the dreamers Fight 90, the escort 30, the other player's
+  // puppet under a generated record, a rat far off, a dreamer A already killed).
+  const probe = {
+    'sondaale of shimmerene': { x: 7831, y: 7545, z: -824, fight: 30 },
+    dreamer: { x: 9000, y: 7545, z: -824, fight: 90 },
+    dreamer_f_01: { x: 7900, y: 7545, z: -824, fight: 90 },
+    dreamer_02: { x: 8200, y: 7545, z: -824, fight: 90, dead: true },
+    rat_cave_fgt: { x: 7831, y: 7545, z: -824, fight: 90, far: true },
+    'Generated:0x1': { x: 7831, y: 7545, z: -824, fight: 100 },
+    hrundi: { x: 7831, y: 7545, z: -824, fight: 100 },
+    'in_strong_vaultdoor00': null,
+    townsfolk: { x: 7800, y: 7545, z: -824, fight: 79 },
+    unknown: { x: 7800, y: 7545, z: -824 },
+  };
+  assert.deepEqual(hostilesAround!(probe, { escort: 'sondaale of shimmerene', keep }), ['dreamer_f_01', 'dreamer'],
+    'living, Fight >= 80, near, nearest to the escort first; never the escort, a plan actor, a player, a corpse');
+  assert.deepEqual(hostilesAround!(probe, { escort: 'sondaale of shimmerene', keep, tried: ['dreamer_f_01'] }), ['dreamer'], 'a kill that failed is not tried again');
+  assert.deepEqual(hostilesAround!({}, { escort: 'x' }), []);
+  assert.deepEqual(hostilesAround!(null), []);
+  assert.equal(killHit('dreamer_f_01'), 'hitn:dreamer_f_01:1000', 'the kill seams\' blow');
+  assert.equal(clearedNote!({ escort: 'sondaale of shimmerene', cell, killed: [] }), '', 'nothing stood: no seam');
+  assert.match(clearedNote!({ escort: 'sondaale of shimmerene', cell, killed: ['dreamer_f_01', 'dreamer'], failed: ['dreamer_02 (timeout)'] }),
+    /^CLEARED around the escort sondaale of shimmerene in "telasero, lower level" \(Fight >= 80: .*\): killed dreamer_f_01, dreamer by hitn: through the holder; not killed: dreamer_02 \(timeout\)$/);
+  // s710: after the arrival and the seams, before the conversation, through killThroughHolder.
+  const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
+  const talk = src.slice(src.indexOf('async function playTalk('), src.indexOf('async function clearAround('));
+  const clear = talk.indexOf('if (clearsFor(step, KEEPALIVE)) { const cleared = await clearAround(ctx, c, plan, step); if (cleared) seams.push(cleared); }');
+  assert.ok(clear > 0, 'playTalk clears around an escort, under the keep-alive switch');
+  assert.ok(clear > talk.indexOf('arrived = now;'), 'after the arrival (bringNpc saw the escort)');
+  assert.ok(clear > talk.indexOf('for (const s of ordered.slice(trips.length)) seams.push(await applySeam('), 'after the step\'s own seams');
+  assert.ok(clear < talk.indexOf('r = await converse('), 'before the conversation');
+  const fn = src.slice(src.indexOf('async function clearAround('), src.indexOf('const lockNow ='));
+  assert.match(fn, /hostilesAround\(probe, \{ escort: step\.npc, keep, tried \}\)/);
+  assert.match(fn, /await killThroughHolder\(ctx, c, rec, \(await deadCount\(c, rec\)\) \+ 1, /, 'the kill seams\' kill, through the holder');
+  assert.match(fn, /for \(let n = 0; n < CLEAR_MAX; n\+\+\)/);
+});
+
+test('OT3-936: the planner marks every talk with an escort (a follow script, or a line of the plan that starts the follow)', { skip }, async () => {
+  // @ts-expect-error plain ESM tool, no types
+  const { followsPlayer, startsFollow, markEscorts } = await import('../tools/quest-plans.mjs');
+  assert.equal(typeof markEscorts, 'function', 'quest-plans.mjs exports markEscorts');
+  // sondaaleFollow (Morrowind.esm), shortened.
+  const sondaaleFollow = 'Begin sondaaleFollow\nif ( GetJournalIndex FG_Telasero >= 70 )\n\treturn\nendif\nif ( GetCurrentAiPackage == 3 )\n\tset followNow to 1\nendif\nEnd';
+  assert.equal(followsPlayer(sondaaleFollow), true);
+  assert.equal(followsPlayer('Begin x\n; if ( GetCurrentAiPackage == 3 )\nEnd'), false, 'a comment is no follow');
+  assert.equal(followsPlayer('if ( GetCurrentAiPackage == 0 )'), false, 'a wander');
+  assert.equal(startsFollow('AiFollow Player 0 0 0 0 0\nJournal FG_Telasero 50'), true);
+  assert.equal(startsFollow('Journal X 10\nAiEscort, "Player", 0, 1, 2, 3'), true);
+  assert.equal(startsFollow('"sondaale of shimmerene"->AiWander 256 0 0'), false);
+  const plans: { id: string; steps: { act: string; escort?: boolean; [k: string]: unknown }[] }[] = [
+    { id: 'fg_telasero', steps: [
+      { act: 'talk', stage: 10, npc: 'hrundi', expectInfo: 'h1', choices: [] },
+      { act: 'talk', stage: 30, npc: 'sondaale of shimmerene', expectInfo: 's30', choices: [] },
+      { act: 'talk', stage: 50, npc: 'sondaale of shimmerene', expectInfo: 's50', choices: [{ n: 1, expectInfo: 's50c' }] },
+      { act: 'script', stage: 70, script: 'sondaalefollow' },
+      { act: 'talk', stage: 75, npc: 'sondaale of shimmerene', expectInfo: 's75', choices: [] },
+    ] },
+    // a speaker with no follow script whose own line starts the follow (choice result)
+    { id: 'x_rescue', steps: [{ act: 'talk', stage: 10, npc: 'pilgrim', expectInfo: 'p1', choices: [{ n: 1, expectInfo: 'p2' }] }, { act: 'talk', stage: 20, npc: 'pilgrim', expectInfo: 'p3', choices: [] }] },
+    { id: 'x_plain', steps: [{ act: 'talk', stage: 10, npc: 'pilgrim', expectInfo: 'q1', choices: [] }] },
+  ];
+  const results: Record<string, string> = { s50c: 'AiFollow Player 0 0 0 0 0', p2: 'Journal x_rescue 15\nAiFollow, player, 0, 0, 0, 0' };
+  markEscorts(plans, { followers: new Set(['sondaale of shimmerene']), resultOf: (id: string) => results[id] });
+  const flags = (i: number) => plans[i]!.steps.map((s) => !!s.escort);
+  assert.deepEqual(flags(0), [false, true, true, false, true], 'every talk with Sondaale, not Hrundi, not the script step');
+  assert.deepEqual(flags(1), [true, true], 'a line of the plan that starts the follow marks every talk with that speaker');
+  assert.deepEqual(flags(2), [false], 'the same speaker in a plan whose path starts no follow');
+});
+
+const MW936 = [process.env.OMW_MWDATA, join(process.cwd(), '..', 'play', 'mwdata')].find((d) => !!d && existsSync(join(d, 'Morrowind.esm')));
+test('OT3-936: on the retail masters fg_telasero\'s talks with Sondaale are escort steps, Hrundi\'s are not', { skip: skip || (MW936 ? false : 'no play/mwdata') }, async () => {
+  // @ts-expect-error plain ESM tool, no types
+  const { buildPlans } = await import('../tools/quest-plans.mjs');
+  // @ts-expect-error plain ESM tool, no types
+  const { defaultContentList } = await import('../tools/content-args.mjs');
+  const t = buildPlans(defaultContentList(MW936!), { quests: /^fg_telasero$/ });
+  const plan = t.plans.find((p: { id: string }) => p.id === 'fg_telasero');
+  assert.ok(plan, 'fg_telasero is planned');
+  const talks = plan.steps.filter((s: { act: string }) => s.act === 'talk').map((s: { npc: string; stage: number; escort?: boolean }) => `${s.npc}@${s.stage}${s.escort ? ' escort' : ''}`);
+  assert.deepEqual(talks, ['hrundi@10', 'sondaale of shimmerene@30 escort', 'sondaale of shimmerene@50 escort', 'sondaale of shimmerene@75 escort', 'hrundi@100']);
 });

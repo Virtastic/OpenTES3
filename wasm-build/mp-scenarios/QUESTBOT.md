@@ -500,6 +500,27 @@ probe row, which lags a walking NPC, drew her 157 u away, inside moveNear's 160 
 a too-far Activate the next approach aims at the body the Activate measured (the report's `npcAt`,
 `_qmrun.mjs aimAt`) within a tighter reach (`retryReach`: 160, 96, then 80).
 
+**Pair fg_telasero, blocked on every pair run (OT3-936)**: fb598a53 and 2771453d A@75, 358f964e
+A@100 B@75, f8a771dc A@75 B@100. A's talk said "no-npc" (no living Sondaale of Shimmerene after the
+step-75 trip back). B's Hrundi answered 1928280813149921891 (Dead "sondaale of shimmerene" >= 1, no
+journal filter, FG_Telasero 110) over the reward line. The runner keeps its own character alive
+(OT3-892) but never fights, so Telasero's dreamers (`dreamer`, `dreamer_f_01`, `dreamer_02` in the
+lower level, Fight 90) lived on and killed the escort (Fight 30) around it. Vanilla fails the
+contract the same way, and a human clears the route first. So the escort is kept alive the way the
+character is, under the same switch:
+- The planner marks `escort: true` on every talk step of an escort: the owner of a follow script
+  (`GetCurrentAiPackage == 3`: sondaaleFollow, ulyneFollow), or a speaker that a line of the plan's
+  own path sends `AiFollow` / `AiEscort` with the player (`markEscorts`). On the retail masters that
+  is 56 plans, among them fg_telasero 30/50/75, fg_vas, the mv_* traders, the il_rescue* and
+  hr_* rescues, and mg_escortscholar*.
+- Before such a talk, after the arrival and the step's seams, s710 kills the living hostiles that the
+  probe lists around the escort (Fight >= 80, not far, never an actor the plan needs, nearest to
+  the escort first, at most `CLEAR_MAX`), through the holder with the kill seams' `hitn:` blows
+  (`killThroughHolder`). It logs them as a `CLEARED around the escort ...` seam (`_qmrun.mjs
+  hostilesAround`, `clearedNote`). A kill that fails is named on the seam and does not block.
+- `QUEST_KEEPALIVE=0` turns this off too, and the escort then dies as it would beside a player who
+  does not fight.
+
 **Pair totals (OT3-645, audit 2026-11-27)**: a pair run's totals counted A's verdicts only
 (f8a771dc pair: "seams 126, blocked 2" while 15 rows had B blocked). The JSON now carries
 `totalsB` beside `totals`, and the `MATRIX TOTALS` line prints `B {...}` (`_qmrun.mjs matrixTotals`).
