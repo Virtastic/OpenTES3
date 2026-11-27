@@ -831,6 +831,9 @@ test('ActorDisposition ai: bounded from a talker, relayed without their disposit
   const got = (await bob.waitEvent('ActorDisposition')).value as { disposition?: number; ai: Record<string, number> };
   assert.equal(got.disposition, undefined, "alice's standing with the NPC is hers");
   assert.deepEqual(got.ai, { fight: 30, flee: 0, alarm: 100 }, 'a calming (lowered Fight) reaches the other screen');
+  // OT3-919: and the holder's copy. Bob's copy arriving says nothing about the peer's socket, so
+  // without this wait the holder's copy could land after the clear below (flaky under load).
+  await peer.waitEvent('ActorDisposition', (v) => (v as { ai?: { fight?: number } }).ai?.fight === 30);
 
   // OT3-278 (dialogue F7): a taunt RAISES Fight: that stays between the NPC and Alice (her
   // combat claim names her alone); the holder and Bob never get the raised value.
@@ -844,13 +847,19 @@ test('ActorDisposition ai: bounded from a talker, relayed without their disposit
   await alice.waitUntil(() => server.phases.wantedKeyOf(aliceChar, '0,0') !== undefined, 'Alice\'s fight forked');
   alice.sendEvent('ChatSend', { text: 'tauntfence' });
   await bob.waitEvent('ChatMessage', (v) => (v as { text?: string }).text === 'tauntfence');
+  // OT3-919: a fence on the HOLDER's socket too (Bob's chat fence says nothing about it): a later
+  // calming is relayed to the holder in order after anything the taunt relayed, so whatever the
+  // taunt sent the peer is in its inbox once the fence is. (Not Bob: once the fight forks, Alice
+  // is a ghost on his screen and her later relays on this NPC skip him; his chat fence above
+  // shares his socket with anything the taunt sent him.)
+  alice.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch: 0, disposition: 10, ai: { fight: 20 } });
+  await peer.waitEvent('ActorDisposition', (v) => (v as { ai?: { fight?: number } }).ai?.fight === 20);
   assert.equal(peer.inbox.events.filter((e) => e.name === 'ActorAI' && (e.value as { combat?: number }).combat !== undefined).length, 0,
     'the shared NPC was told to fight (OT3-795: the talker\'s fight is her fork)');
   const bobChar = server.roster.inWorld().find((p) => p.name === 'Bob')!.charId!;
   assert.equal(server.phases.wantedKeyOf(bobChar, '0,0'), undefined, 'Bob is not in Alice\'s fight');
-  // Only the RAISED value counts: the calming relay above (fight 30) can still be in flight to the
-  // holder when its inbox is cleared, which made this flaky under load (peer bake at b4d9c3c6).
-  assert.equal(peer.inbox.events.filter((e) => e.name === 'ActorDisposition' && (e.value as { ai?: { fight?: number } }).ai?.fight === 100).length, 0, 'the raised Fight reached the shared NPC');
+  // OT3-919: both fences are consumed, so ANY other `ai` the holder got came from the taunt.
+  assert.equal(peer.inbox.events.filter((e) => e.name === 'ActorDisposition' && (e.value as { ai?: unknown }).ai !== undefined).length, 0, 'the raised Fight reached the shared NPC');
   assert.equal(bob.inbox.events.filter((e) => e.name === 'ActorDisposition').length, 0, "the raised Fight reached bob's screen");
 
   bob.inbox.events.length = 0;
