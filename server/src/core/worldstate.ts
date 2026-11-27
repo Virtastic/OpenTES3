@@ -763,6 +763,13 @@ export class WorldState {
    *  stands in `cellKey` is false. The peer resolves a hit's victim by RefNum wherever it is
    *  loaded, so the claimed cell was the only reach check and an NPC across the map could be hit.
    *  An actor nobody streamed (just loaded, not sampled yet) is never refused here. */
+  /** OT3-951: the holder streams this actor in `cellKey` now (an NPC that walked from where the files put it). */
+  actorStreamedIn(cellKey: string, refKey: string): boolean { return this.isActorRef(cellKey, refKey); }
+  /** OT3-951: the record id of a runtime actor the holder placed in this cell (a script-placed NPC); undefined = none. */
+  netActorRecord(cellKey: string, refKey: string): string | undefined {
+    const p = this.cells.getCached(cellKey)?.placed[refKey];
+    return p?.actor === true ? p.recordId.toLowerCase() : undefined;
+  }
   actorStreamedElsewhere(cellKey: string, refKey: string): boolean {
     if (this.isActorRef(cellKey, refKey)) return false;
     const now = Date.now();
@@ -4781,7 +4788,8 @@ export class WorldState {
     if (!ref || !cellKey || !args || (rawScript !== undefined && script === undefined)) return bad('shape');
     if (!scriptEffectArgsOk(kind, args)) return bad('args');
     // OT3-322: a dialogue result ran: its speaker's results' effects (the table's), causes only without one.
-    if (!player.system && script?.startsWith('@dialogue:')) cureCheck.noteCause(player, 'dialogue', cureCheck.dialogueEffects?.(script.slice('@dialogue:'.length)));
+    // OT3-951: the speaker of the conversation the server granted, never the one the script names.
+    if (!player.system && script?.startsWith('@dialogue:')) cureCheck.noteDialogueResult(player);
     if (!player.system && !cellsVisible(player.cellKey, cellKey) && !this.cells.has(cellKey)) {
       metrics.scriptEffects.inc({ kind, result: 'out_of_reach' });
       log('warn', 'object.out_of_reach', { from: player.name, name: 'ScriptEffect', at: player.cellKey ?? null, cellKey });

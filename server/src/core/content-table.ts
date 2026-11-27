@@ -93,7 +93,8 @@ interface ContentTableDoc {
   // order. `objectEffects`: an object whose script casts at (or removes a spell from) the player --
   // keyed by record id, so OT3-949 no longer reads it (the client names the record): the cure check
   // takes an activation's effects from the placed ref's spells (blessing-refs.json) instead.
-  // `dialogueEffects`: a speaker's ('*' = any speaker's) dialogue results, the same way.
+  // `dialogueEffects`: a speaker's ('*' = any speaker's) dialogue results, the same way -- OT3-951:
+  // looked up by the speaker the server knows the player talks to (speaker-refs.json), never `rid`.
   effects?: Record<string, [number, number][]>;
   objectEffects?: Record<string, [number, number][]>;
   dialogueEffects?: Record<string, [number, number][]>;
@@ -675,6 +676,30 @@ export class ContentTable {
   }
   get blessingRefCount(): number { return this.blessingRefs.size; }
 
+  /** OT3-951: speaker-refs.json -- cellKey -> refKey -> record id of every placed NPC whose own
+   *  dialogue results cast at or remove a spell from the player (tools/scan-quests.mjs speakerRefs:
+   *  Divayth Fyr, the temple healers), in the world's key space. The cure check takes a
+   *  conversation's speaker from it, never from the client's `rid`. Unset = no table: no
+   *  conversation names a speaker (only the any-speaker results count). */
+  private rawSpeakerRefs: Record<string, Record<string, unknown>> | undefined = undefined;
+  private speakerRefs = new Map<string, { cell: string; id: string }>();
+  setSpeakerRefs(table: Record<string, Record<string, unknown>>): void {
+    this.rawSpeakerRefs = table;
+    const out = new Map<string, { cell: string; id: string }>();
+    for (const [cell, refs] of Object.entries(remapTableKeys(table, this.scanIdxMap) ?? {})) {
+      if (!refs || typeof refs !== 'object') continue;
+      for (const [r, v] of Object.entries(refs)) {
+        if (typeof v === 'string' && v.length > 0 && v.length <= 64) out.set(r, { cell: cell.toLowerCase(), id: v.toLowerCase() });
+      }
+    }
+    this.speakerRefs = out;
+  }
+  /** OT3-951: the record id of this placed speaker and the cell the content files put it in; undefined = not one (or no table). */
+  speakerRef(refKey: string): { cell: string; id: string } | undefined {
+    return this.speakerRefs.get(refKey);
+  }
+  get speakerRefCount(): number { return this.speakerRefs.size; }
+
   /** OT3-179: stash-chests.json -- cellKey -> refKey -> record id of each rented room's stash
    *  (tools/scan-quests.mjs stashChests), in the world's key space. The operator's `stashes`
    *  ("<cellKey>|<refKey>" in the world's keys, as the wire names them) are added to it. */
@@ -747,6 +772,7 @@ export class ContentTable {
     if (this.rawEvidenceChests) this.setEvidenceChests(this.rawEvidenceChests); // OT3-574
     if (this.rawGuardRefs) this.setGuardRefs(this.rawGuardRefs); // OT3-780
     if (this.rawBlessingRefs) this.setBlessingRefs(this.rawBlessingRefs); // OT3-945
+    if (this.rawSpeakerRefs) this.setSpeakerRefs(this.rawSpeakerRefs); // OT3-951
     if (this.rawStashChests) this.setStashChests(this.rawStashChests); // OT3-179
     if (this.phaseRefCount > 0 || this.phaseLockCount > 0) {
       log('info', 'content_table.phase_rekeyed', { map: Object.fromEntries(map), byName: this.scanOrder !== undefined, refs: this.phaseRefCount });
@@ -1043,6 +1069,14 @@ export class ContentTable {
         log('info', 'content_table.blessing_refs', { refs: table.blessingRefCount });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_blessing_refs', { error: String(err) });
+      }
+      // OT3-951: the placed NPCs whose own dialogue results cure. Missing = none: a healer's cure
+      // bought in dialogue has no speaker cause (counted under observe, refused under enforce).
+      try {
+        table.setSpeakerRefs(JSON.parse(await readFile(join(phaseDir, 'speaker-refs.json'), 'utf8')) as Record<string, Record<string, unknown>>);
+        log('info', 'content_table.speaker_refs', { refs: table.speakerRefCount });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_speaker_refs', { error: String(err) });
       }
       // OT3-616: the content's value of every global. Missing = none: a refused write of a global
       // the character never stored is not corrected on the client, as before.

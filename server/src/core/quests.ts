@@ -49,7 +49,6 @@ const MAX_BOUNTY = 10_000_000;
 export const MAX_JOURNAL_LOG = 5000;
 const MAX_CELL_KEY = 128;
 const MAX_INDEX = 0x7fffffff;
-const MAX_RID = 64; // OT3-322: a record id a client names (ObjectActivated/DialogueLock `rid`)
 
 // M7 owns the clock: these never travel as GlobalVarUpdate.
 const TIME_GLOBALS = new Set(['gamehour', 'day', 'month', 'year', 'dayspassed']);
@@ -2302,7 +2301,9 @@ export class Quests {
     else log('info', 'quests.dialogue_not_parked', { ref: ref.key, by: player.name, why: busy ?? 'park_cap' });
     if (!player.system) this.ctx.ghostEngage?.(player, 'talk', cellKey, ref.key, vphase); // OT3-274
     // OT3-322: the speaker's dialogue results may cure (a healer, a Temple/Cult blessing).
-    if (!player.system) cureCheck.noteTalk(player, str(body.get('rid'), MAX_RID) ?? '');
+    // OT3-951: the speaker is the ref just granted (claimed in the named cell above), as the server
+    // knows it (cureCheck.speakerOf); never the client's `rid`.
+    if (!player.system) cureCheck.noteTalk(player, cureCheck.speakerOf?.(cellKey, ref.key) ?? '');
     player.peer.sendEvent('DialogueLockResult', { ref: refBody(ref), granted: true });
   }
 

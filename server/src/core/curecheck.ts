@@ -21,8 +21,11 @@
 //             knows (blessing-refs.json), in the named cell and in reach, with the effects of the
 //             spells THAT ref casts; never the client's `rid`;
 //   dialogue  the player is (or just was) in conversation with a speaker whose dialogue results
-//             cast at or remove a spell from the player (DialogueLock `rid`; a healer's cure, a
-//             Temple/Cult blessing bought in dialogue), or a dialogue result touched an object;
+//             cast at or remove a spell from the player (a healer's cure, a Temple/Cult blessing
+//             bought in dialogue), or a dialogue result touched an object (ScriptEffect
+//             `@dialogue:`) -- OT3-951: the speaker is the NPC the server knows the player talks
+//             to (DialogueLock's granted ref: speaker-refs.json, in its cell; a net actor the
+//             holder placed), never the client's `rid` or the `@dialogue:<speaker>` it names;
 //   rest      a rest of at least an hour (WorldTimeRequest reason=rest) -- OT3-947: it cures
 //             NOTHING. The engine's rest restores health, magicka and fatigue only
 //             (actors.cpp Actors::rest / restoreDynamicStats), and a level-up raises bases and
@@ -145,6 +148,7 @@ interface State {
   pending: Map<string, Pending>;
   observing: Map<string, Observing>; // OT3-732: observe-mode cures whose count waits for a late cause
   talk?: { at: number; effects?: Eff[] };
+  lastTalk?: { at: number; effects?: Eff[] }; // OT3-951: the conversation that just closed
   standing: Map<string, { at: number; effects: Eff[] }>; // OT3-328: running effects, by instance key
   equipped?: Eff[]; // OT3-946: the cure effects of the constant enchantments worn now
   loggedAt?: number;
@@ -194,6 +198,13 @@ export const cureCheck = {
   // every cause is "causes only".
   effectsOf: undefined as ((id: string) => Eff[] | undefined) | undefined,
   dialogueEffects: undefined as ((speaker: string) => Eff[] | undefined) | undefined,
+  /**
+   * OT3-951: the record id of the speaker the player really talks to -- the ref a DialogueLock was
+   * granted for, as the SERVER knows it (server.ts: a placed NPC of speaker-refs.json whose content
+   * cell, or the holder's actor stream, is the named cell; a net actor the holder placed). undefined
+   * = not a speaker with results of its own: only the any-speaker results ('*') count.
+   */
+  speakerOf: undefined as ((cellKey: string, refKey: string) => string | undefined) | undefined,
   /** OT3-946: an item's effects when its enchantment is constant (content table or custom record); else undefined. */
   constantEffectsOf: undefined as ((itemId: string) => Eff[] | undefined) | undefined,
 
@@ -301,18 +312,40 @@ export const cureCheck = {
   },
 
   /**
-   * The player's conversation (DialogueLock): `speaker` = the record id they now talk to (its
-   * dialogue results' effects, plus every speaker's), undefined = the window closed (a cause
-   * for CURE_CAUSE_MS more: a result's effect is reported after the window shuts).
+   * The player's conversation (DialogueLock): `speaker` = the record id the SERVER knows they now
+   * talk to (speakerOf; '' = none with results of its own), its dialogue results' effects plus
+   * every speaker's; undefined = the window closed (a cause for CURE_CAUSE_MS more: a result's
+   * effect is reported after the window shuts). OT3-951: never the client's `rid` -- a modified
+   * client talked to a guard, named `divayth fyr`, and had every disease cure for the conversation.
    */
   noteTalk(p: Player, speaker: string | undefined): void {
     const s = stateOf(p);
     if (speaker === undefined) {
-      if (s.talk) { const fx = s.talk.effects; s.talk = undefined; this.noteCause(p, 'dialogue', fx); }
+      if (s.talk) {
+        const fx = s.talk.effects;
+        s.talk = undefined;
+        s.lastTalk = { at: this.now(), ...(fx ? { effects: fx } : {}) };
+        this.noteCause(p, 'dialogue', fx);
+      }
       return;
     }
     s.talk = { at: this.now(), effects: this.dialogueEffects?.(speaker) };
+    s.lastTalk = undefined;
     this.noteCause(p, 'dialogue', s.talk.effects);
+  },
+  /**
+   * OT3-951: a dialogue result ran (ScriptEffect `@dialogue:<speaker>`): a cause with the effects
+   * of the conversation the server knows -- the open one, or the one that closed within
+   * CURE_CAUSE_MS (a result's effect lands after the window shuts) -- else only the any-speaker
+   * results. The speaker the client names in the script is never read.
+   */
+  noteDialogueResult(p: Player): void {
+    const s = stateOf(p);
+    const now = this.now();
+    const fx = s.talk && now - s.talk.at <= MAX_TALK_MS ? s.talk.effects
+      : s.lastTalk && now - s.lastTalk.at <= CURE_CAUSE_MS ? s.lastTalk.effects
+        : this.dialogueEffects?.('');
+    this.noteCause(p, 'dialogue', fx);
   },
   /**
    * The player activated an object. OT3-949: `casts` is what the SERVER knows that object's script

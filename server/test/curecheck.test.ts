@@ -353,7 +353,10 @@ async function tableWorld(t: { after(fn: () => unknown): void }) {
   // OT3-949: the shrine is the content ref REF in 0,0 (blessing-refs.json), not a record id the client names.
   const savedCasts = blessings.castsOf;
   blessings.castsOf = (cell, ref) => (cell.toLowerCase() === '0,0' && ref === 'c:7001:1' ? ['shrine_test_sp'] : undefined);
-  t.after(() => { blessings.castsOf = savedCasts; return server.close(); });
+  // OT3-951: the healer is the content ref c:7002:1 (speaker-refs.json), not the `rid` the client sends.
+  const savedSpeaker = cureCheck.speakerOf;
+  cureCheck.speakerOf = (cell, ref) => (cell.toLowerCase() === '0,0' && ref === 'c:7002:1' ? 'healer_test' : undefined);
+  t.after(() => { blessings.castsOf = savedCasts; cureCheck.speakerOf = savedSpeaker; return server.close(); });
   const peer = await TestClient.simPeer(server.port, PEER_PASS);
   peer.sendCellChange('0,0', 0, 0, 0);
   await peer.waitEvent('ActorAuthorityGrant');
@@ -407,7 +410,7 @@ test('table, enforce: a shrine activation (its content ref) cures; a disease lea
   await a.waitEvent('SelfSpells');
   await sleep(5_200); // past the combat window the peer's effect opened
   peer.inbox.events.length = 0;
-  a.sendEvent('DialogueLock', { ref: { __refnum: { index: 7002, contentFile: 1 } }, cellKey: '0,0', want: true, rid: 'healer_test' });
+  a.sendEvent('DialogueLock', { ref: { __refnum: { index: 7002, contentFile: 1 } }, cellKey: '0,0', want: true, rid: 'fargoth' });
   await a.waitEvent('DialogueLockResult');
   a.sendEvent('PlayerSpellbook', { add: [], remove: ['ataxia'] });
   const c = await peer.waitEvent('AvatarRestore', (v) => Array.isArray((v as { cure?: unknown }).cure), 3000);

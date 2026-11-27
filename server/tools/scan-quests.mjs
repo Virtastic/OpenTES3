@@ -626,6 +626,25 @@ export function blessingRefs(placed, scripts, attached, kinds) {
   return out;
 }
 
+/** OT3-951: speaker-refs.json -- cellKey -> refKey -> NPC record id for every placed actor whose
+ *  OWN dialogue results (an INFO whose speaker, ONAM, is that record) cast at the player or remove a
+ *  spell from them: Divayth Fyr's and the temple healers' cures, as tools/gen-content-table.mjs reads
+ *  them into dialogueEffects. The cure check takes a conversation's speaker from this table (the ref
+ *  the player really talks to, in its cell), never from the record id the client names. */
+const REMOVE_FROM_PLAYER = /\bplayer\s*->\s*removespell\b/i;
+export function speakerRefs(placed, dials) {
+  const speakers = new Set();
+  for (const d of dials.values()) {
+    for (const info of d.infos.values()) {
+      if (!info.actor || !info.result) continue;
+      if (scriptCastsAtPlayer(info.result).length > 0 || REMOVE_FROM_PLAYER.test(info.result)) speakers.add(info.actor);
+    }
+  }
+  const out = {};
+  for (const [refKey, p] of placed) if (p.cell && speakers.has(p.id)) (out[p.cell] ??= {})[refKey] = p.id;
+  return out;
+}
+
 /** OT3-179: stash-chests.json -- cellKey -> refKey -> record id of every rented room's stash (and,
  *  OT3-716, {id, faction, rank} of every guild member stash, guildStashes below): for
  *  each bed a `rent_*` global lets the player use (the ACTI ref's BNAM, set when the publican rents
@@ -1105,6 +1124,8 @@ export function scan(files, opts = {}) {
   report.guardRefs = Object.values(guards).reduce((n, c) => n + Object.keys(c).length, 0);
   const blessings = blessingRefs(db.placed, db.scripts, db.attached, db.kinds); // OT3-945
   report.blessingRefs = Object.values(blessings).reduce((n, c) => n + Object.keys(c).length, 0);
+  const speakers = speakerRefs(db.placed, db.dials); // OT3-951
+  report.speakerRefs = Object.values(speakers).reduce((n, c) => n + Object.keys(c).length, 0);
   const stashes = stashChests(db.placed, db.kinds, db.organic, db.emptyConts); // OT3-179
   report.stashChests = Object.values(stashes).reduce((n, c) => n + Object.keys(c).length, 0);
   // OT3-716: the guild member stashes ride the same table, as {id, faction, rank}; a rented room's
@@ -1117,7 +1138,7 @@ export function scan(files, opts = {}) {
   // when it refuses a write of a global the character has no stored value for (core/quests.ts).
   const globalDefaults = Object.fromEntries([...db.globals].filter(([, v]) => Number.isFinite(v)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   report.globalDefaults = Object.keys(globalDefaults).length;
-  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, evidence, guards, blessings, stashes, globalDefaults, report };
+  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, evidence, guards, blessings, speakers, stashes, globalDefaults, report };
 }
 
 /*
@@ -1412,6 +1433,7 @@ export function writeTables(outDir, t) {
   if (t.evidence) w('evidence-chests.json', t.evidence); // OT3-574
   if (t.guards) w('guard-refs.json', t.guards); // OT3-780 (optional for the server)
   if (t.blessings) w('blessing-refs.json', t.blessings); // OT3-945 (optional for the server)
+  if (t.speakers) w('speaker-refs.json', t.speakers); // OT3-951 (optional for the server)
   if (t.stashes) w('stash-chests.json', t.stashes); // OT3-179
   if (t.globalDefaults) w('global-defaults.json', t.globalDefaults); // OT3-616 (optional for the server)
   // OT3-278: the files behind every "c:<refnum>:<i>" key's i, so the server can re-key the

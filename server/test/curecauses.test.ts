@@ -343,6 +343,8 @@ const TABLE = {
     'werewolf vision': { mag: 0, dur: 0, t: 1 },
     'werewolf regeneration': { mag: 0, dur: 0, t: 1 },
     'almsivi restoration': { mag: 10, dur: 1, t: 0 },
+    'rust chancre': { mag: 0, dur: 0, t: 3 }, // OT3-951: a common disease
+    'ash-chancre': { mag: 0, dur: 0, t: 2 }, // and a blight
   },
   effects: {
     'restore strength': [[74, 0]], 'companion restore': [[74, 0]],
@@ -352,19 +354,32 @@ const TABLE = {
   },
   // OT3-949: the record-keyed list the old code read from the client's `rid`; a forged rid must buy nothing.
   objectEffects: { furn_shrine_tribunal_cure_01: [[74, 0], [74, 1], [74, 2], [74, 3], [74, 4], [74, 5], [74, 6], [74, 7]] },
-  dialogueEffects: {},
+  // OT3-951: Divayth Fyr's own results cure both (gen-content-table: ONAM divayth fyr).
+  dialogueEffects: { 'divayth fyr': [[69, -1], [70, -1]] },
 };
 // OT3-946: what world.lua recordData() sends for a self-enchanted ring (recordschema.test.ts).
 const RING = (enchant: string) => ({ name: 'My Ring', model: 'meshes/c/c_ring_common01.nif', icon: 'icons/c/tx_ring_common01.dds',
   weight: 0.1, value: 300, type: 8, enchantCapacity: 10, enchant });
 const RESTORE_STR = [{ id: 'restoreattribute', affectedAttribute: 'strength', range: 0, area: 0, magnitudeMin: 1, magnitudeMax: 1, duration: 0 }];
-async function world(t: { after(fn: () => unknown): void }) {
+async function world(t: { after(fn: () => unknown): void }, opts: { mode?: 'observe' | 'enforce'; phase?: Record<string, unknown> } = {}) {
   const dataDir = tmpDataDir();
   writeFileSync(join(dataDir, 'content-table.json'), JSON.stringify(TABLE));
-  const server = await startServer({
-    requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
-    configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16, cureCheck: 'enforce' } },
-  });
+  // OT3-951: phase tables (speaker-refs.json) through the real loader, as the image ships them.
+  const prevTables = process.env.OMW_PHASE_TABLES;
+  if (opts.phase) {
+    const dir = tmpDataDir();
+    for (const [f, v] of Object.entries(opts.phase)) writeFileSync(join(dir, f), JSON.stringify(v));
+    process.env.OMW_PHASE_TABLES = dir;
+  }
+  let server: Awaited<ReturnType<typeof startServer>>;
+  try {
+    server = await startServer({
+      requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
+      configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16, cureCheck: opts.mode ?? 'enforce' } },
+    });
+  } finally {
+    if (opts.phase) { if (prevTables === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = prevTables; }
+  }
   const savedNow = cureCheck.now;
   t.after(() => { cureCheck.now = savedNow; return server.close(); });
   const peer = await TestClient.simPeer(server.port, PEER_PASS);
@@ -491,6 +506,136 @@ test('OT3-949 wire, enforce: the shrine itself cures through its menus, whatever
   a.sendEvent('PlayerAttributes', { strength: 50, strength_damage: 0 });
   const got = await adSent(peer);
   assert.deepEqual((got.value as { ad: unknown }).ad, { strength: { to: 0, by: 12 } });
+  assert.equal(anomalies(), before, 'nothing counted');
+});
+
+// OT3-951: the speaker of a conversation is the NPC the server knows the player talks to -- the
+// granted ref, a placed speaker of speaker-refs.json in its own cell -- never the client's `rid`
+// (nor the `@dialogue:<speaker>` a ScriptEffect names).
+const FYR_CELL = 'Tower of Tel Fyr, Hall of Fyr';
+// The scanner keys Morrowind.esm as file 0; the world (builtin.omwscripts first) as file 1.
+const FYR = { __refnum: { index: 370589, contentFile: 1 } };
+const GUARD = { __refnum: { index: 951, contentFile: 1 } };
+const SPEAKERS_TABLE = { 'speaker-refs.json': { 'tower of tel fyr, hall of fyr': { 'c:370589:0': 'divayth fyr' } } };
+const SPELL_OBSERVED = ['spell_nocause_observed', 'spell_mismatch_observed'];
+const spellObserved = () => SPELL_OBSERVED.reduce((n, k) => n + (metrics.cureRefused.get({ kind: k }) ?? 0), 0);
+async function diseased(peer: TestClient, a: TestClient, ids: string[]) {
+  peer.sendEvent('AvatarEffectsBatch', { entries: [{ id: a.playerId, spellsAdd: ids }] });
+  await a.waitEvent('SelfSpells');
+  await sleep(150);
+  a.inbox.events.length = 0;
+  peer.inbox.events.length = 0;
+}
+const talk = async (a: TestClient, ref: JsLike, cellKey: string, rid: string) => {
+  a.sendEvent('DialogueLock', { ref, cellKey, want: true, rid });
+  const r = await a.waitEvent('DialogueLockResult');
+  assert.equal((r.value as { granted?: boolean }).granted, true, 'the conversation itself is granted');
+};
+
+test('OT3-951 scan: speaker-refs.json lists each placed NPC whose own dialogue results cast at or remove a spell from the player', async () => {
+  const { speakerRefs } = await import('../tools/scan-quests.mjs' as string) as {
+    speakerRefs: (placed: Map<string, { id: string; cell?: string }>, dials: Map<string, { infos: Map<string, { actor?: string; result: string }> }>) => Record<string, Record<string, string>>;
+  };
+  const placed = new Map([
+    ['c:370589:0', { id: 'divayth fyr', cell: 'tower of tel fyr, hall of fyr' }],
+    ['c:16846:1', { id: 'mehra helas', cell: 'mournhold, temple courtyard' }],
+    ['c:7:0', { id: 'fargoth', cell: 'seyda neen' }],
+    ['c:8:0', { id: 'imperial guard', cell: '0,0' }],
+  ]);
+  const dials = new Map([
+    ['cure disease', { infos: new Map([
+      ['1', { actor: 'divayth fyr', result: 'Player->RemoveSpell "ash-chancre"\nJournal A2_3_CorprusCure 50' }],
+      ['2', { actor: 'mehra helas', result: 'Cast "cure common disease other" player' }],
+      ['3', { actor: 'fargoth', result: 'Journal MS_Lookout 10' }],
+      ['4', { result: 'player->removespell "rust chancre"' }], // any speaker's: the '*' results, no ref
+    ]) }],
+  ]);
+  assert.deepEqual(speakerRefs(placed, dials), {
+    'tower of tel fyr, hall of fyr': { 'c:370589:0': 'divayth fyr' },
+    'mournhold, temple courtyard': { 'c:16846:1': 'mehra helas' },
+  });
+});
+
+test('OT3-951 unit: a dialogue result is the conversation\'s cause the server knows, whatever speaker it names', () => {
+  const u = unit('enforce');
+  try {
+    const p = u.fresh();
+    cureCheck.noteTalk(p, 'temple healer');
+    cureCheck.noteTalk(p, undefined); // Goodbye
+    u.advance(CURE_CAUSE_MS - 1_000);
+    cureCheck.noteDialogueResult(p); // its result lands after the window shut
+    u.advance(5_000);
+    assert.equal(disease(p, 'rust chancre', 3), 'accept', 'the healer\'s result, past the close\'s own window');
+    const q = u.fresh();
+    cureCheck.noteTalk(q, ''); // a speaker with no results of its own (a guard)
+    cureCheck.noteDialogueResult(q);
+    assert.equal(disease(q, 'rust chancre', 3), 'refuse', 'a guard\'s conversation cures nothing');
+    const r = u.fresh();
+    cureCheck.noteDialogueResult(r); // no conversation at all
+    assert.equal(disease(r, 'rust chancre', 3), 'refuse', 'nor a result with no conversation');
+  } finally { u.restore(); }
+});
+
+test('OT3-951 wire, enforce: a guard talked to under Divayth Fyr\'s record id cures nothing; neither does his ref claimed in another cell', async (t) => {
+  const { peer, a } = await world(t, { phase: SPEAKERS_TABLE });
+  let shift = 0;
+  cureCheck.now = () => Date.now() + shift;
+  await diseased(peer, a, ['rust chancre']);
+  shift = 6_000; // past the combat window the peer's effect opened
+  await talk(a, GUARD, '0,0', 'divayth fyr');
+  a.sendEvent('PlayerSpellbook', { add: [], remove: ['rust chancre'] });
+  await a.waitEvent('SelfSpells', (v) => ((v as { add?: string[] }).add ?? []).includes('rust chancre'), 6000); // refused after the grace
+  assert.ok(!peer.inbox.events.some((e) => e.name === 'AvatarRestore'), 'no cure reached the avatar');
+  // A dialogue result naming him is no speaker either.
+  a.inbox.events.length = 0;
+  a.sendEvent('ScriptEffect', { ref: GUARD, cellKey: '0,0', kind: 'additem', args: { item: 'gold_001', count: 1 }, script: '@dialogue:divayth fyr' });
+  await sleep(150);
+  a.sendEvent('PlayerSpellbook', { add: [], remove: ['rust chancre'] });
+  await a.waitEvent('SelfSpells', (v) => ((v as { add?: string[] }).add ?? []).includes('rust chancre'), 6000);
+  // His real ref, claimed to stand in 0,0 (the files put him in Tel Fyr): no speaker.
+  a.inbox.events.length = 0;
+  await sleep(1_100); // the DialogueLock rate (two a second)
+  await talk(a, FYR, '0,0', 'divayth fyr');
+  a.sendEvent('PlayerSpellbook', { add: [], remove: ['rust chancre'] });
+  await a.waitEvent('SelfSpells', (v) => ((v as { add?: string[] }).add ?? []).includes('rust chancre'), 6000);
+  assert.ok(!peer.inbox.events.some((e) => e.name === 'AvatarRestore'), 'still no cure');
+});
+
+test('OT3-951 wire, observe: the forged speaker is counted (and the cure applied, as observe does)', async (t) => {
+  const { peer, a } = await world(t, { mode: 'observe', phase: SPEAKERS_TABLE });
+  let shift = 0;
+  cureCheck.now = () => Date.now() + shift;
+  await diseased(peer, a, ['rust chancre']);
+  shift = 6_000;
+  const before = spellObserved();
+  await talk(a, GUARD, '0,0', 'divayth fyr');
+  a.sendEvent('PlayerSpellbook', { add: [], remove: ['rust chancre'] });
+  await cureOf(peer, 'rust chancre');
+  await sleep(CURE_GRACE_MS + 800); // its count waits the grace for a late cause (OT3-732)
+  assert.equal(spellObserved(), before + 1, 'counted as unexplained');
+});
+
+test('OT3-951 wire, enforce: talking to the real Divayth Fyr in his hall cures, whatever record id the client names', async (t) => {
+  const { peer, a } = await world(t, { phase: SPEAKERS_TABLE });
+  let shift = 0;
+  cureCheck.now = () => Date.now() + shift;
+  await diseased(peer, a, ['rust chancre', 'ash-chancre']);
+  shift = 6_000;
+  a.sendCellChange(FYR_CELL, 0, 0, 0);
+  await sleep(200);
+  const before = anomalies();
+  await talk(a, FYR, FYR_CELL, 'fargoth');
+  a.sendEvent('PlayerSpellbook', { add: [], remove: ['rust chancre'] });
+  await cureOf(peer, 'rust chancre');
+  // Goodbye, then the result's ScriptEffect and the blight it took (reported after the window shut).
+  a.sendEvent('DialogueLock', { ref: FYR, cellKey: FYR_CELL, want: false });
+  await a.waitEvent('DialogueLockResult', (v) => (v as { released?: boolean }).released === true);
+  shift += CURE_CAUSE_MS - 2_000;
+  a.sendEvent('ScriptEffect', { ref: FYR, cellKey: FYR_CELL, kind: 'additem', args: { item: 'gold_001', count: 1 }, script: '@dialogue:fargoth' });
+  await sleep(150);
+  shift += 5_000; // past the Goodbye's own window: the result's cause, his effects
+  a.sendEvent('PlayerSpellbook', { add: [], remove: ['ash-chancre'] });
+  await cureOf(peer, 'ash-chancre');
   assert.equal(anomalies(), before, 'nothing counted');
 });
 
