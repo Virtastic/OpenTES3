@@ -470,6 +470,9 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
         }
         await ctx.sleep(8_000); // the respawn teleport lands first
         seams.push(`DIED at the kill of ${step.npc} (player.death; respawned in "${await cellNow(c)}"): travelled again`);
+        // OT3-909: the kill step's second try fights toughened too, as the dead seam's does.
+        const tough = toughenSteps(String(await c.eval('window.omw.state.selfStats||""')), { keepAlive: KEEPALIVE });
+        if (tough > 0) seams.push(`TOUGHENED to max ${await toughen(ctx, c, tough)} before the second try at ${step.npc}`);
       }
     }
     // The stage or a later one (OT3-884): ulyneFollow's ForceGreeting plays Ulyne's greeting at once

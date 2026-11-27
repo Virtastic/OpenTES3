@@ -369,6 +369,7 @@ Galos Farethi (level 28, daedric katana, chop up to 44 before strength) each hit
 harder than a level-1 maximum of 35, faster than the 1 s keep-alive. After a death in a dead seam
 the runner now raises the maximum to `TOUGH_HP` (215) with the toughen ladder from where the
 respawn stands, before it travels again (`_qmrun.mjs toughenSteps`, a `TOUGHENED` seam on the row).
+A kill step's retry after a death is toughened the same way (audit 2026-11-27).
 
 **The fb598a53 runs (OT3-888)**: four plans failed in solo and pair alike. None was a product bug:
 - a1_sleepersawake 1: Dralas Gilu's sleeper greeting wants sleeperOn 1, which sleeperScript writes

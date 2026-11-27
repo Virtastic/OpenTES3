@@ -560,6 +560,10 @@ test('OT3-909: a dead seam that killed the character travels again toughened (Dr
   assert.match(retry, /toughenSteps\(String\(await c\.eval\('window\.omw\.state\.selfStats\|\|""'\)\), \{ keepAlive: KEEPALIVE \}\)/);
   assert.match(retry, /await toughen\(ctx, c, tough\)/);
   assert.match(src, /^import \{ toughen \} from '\.\/_journey\.mjs';$/m);
+  // ... and so does the kill step's retry after a death (the same cells' defenders).
+  const step = src.slice(src.indexOf("if (step.act === 'kill') {"), src.indexOf('OT3-910: a block says what the follower'));
+  assert.ok(step.indexOf('DIED at the kill of') < step.indexOf('await toughen(ctx, c, tough)'), 'the kill step toughens after its death, before it travels again');
+  assert.match(step, /toughenSteps\(String\(await c\.eval\('window\.omw\.state\.selfStats\|\|""'\)\), \{ keepAlive: KEEPALIVE \}\)/);
 });
 
 const MW909 = [process.env.OMW_MWDATA, join(process.cwd(), '..', 'play', 'mwdata')].find((d) => !!d && existsSync(join(d, 'Morrowind.esm')));
