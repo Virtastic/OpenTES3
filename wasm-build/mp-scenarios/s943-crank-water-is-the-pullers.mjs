@@ -56,11 +56,15 @@ const text = (e) => String(e.text ?? '');
 export default async function run(ctx) {
   if (skipped(ctx)) return;
   const { a, b } = await pair(ctx, 'wat', START);
+  // The ?start= spot of the Forgotten Sewer is under its content water: out of it FIRST. The first
+  // run (sweep c2ab0bde) waited for the holder and toughened before the snap, and both avatars
+  // drowned on the peer (breath 0, then hp) inside 25 s, respawning outside the cell.
+  for (const c of [a, b]) await snapTo(ctx, c, HIGH_DRY, { cell: START, within: 200, what: 'the high door landing (dry at every level)' });
   for (const c of [a, b]) {
     await c.waitFor('String(window.omw.state.authorityHolder||"none") !== "none"', 180_000, `${c.name}: "${START}" has a holder (the managed peer)`);
     const max = await toughen(ctx, c, 3);
     if (max > 0) await c.cmd(`sethp:${max}`);
-    await snapTo(ctx, c, HIGH_DRY, { cell: START, within: 200, what: 'the high door landing (dry at every level)' });
+    await snapTo(ctx, c, HIGH_DRY, { cell: START, within: 200, what: 'the high door landing, after the toughen' });
   }
   const idA = String(await a.eval('window.omw.state.playerId'));
   const idB = String(await b.eval('window.omw.state.playerId'));
