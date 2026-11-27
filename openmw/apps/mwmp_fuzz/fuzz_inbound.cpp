@@ -26,6 +26,7 @@
 #include <string>
 #include <string_view>
 
+#include <components/lua/luastate.hpp>
 #include <components/lua/serialization.hpp>
 
 #include "mwmp/inbounddecode.hpp"
@@ -85,19 +86,37 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
         if (c < 0x21 || c > 0x7e)
             oracle("event name with a non-printable byte", ev.mName);
 
+    // As ScriptsContainer::receiveEvent: deserialize inside LuaUtil::protectedCall, where an
+    // exception from deserialize is caught and logged ("can not parse eventData"). A Lua error
+    // raised while deserializing (lua_settable with a NaN key, a Lua stack overflow) is NOT caught
+    // there: protectedCall rethrows it out of receiveEvent and LuaEvents::callEventHandlers, which
+    // drops the rest of the frame's events and the frame's Lua update. That is a finding.
     lua_State* L = luaState();
     const int top = lua_gettop(L);
+    bool refused = false;
+    std::string why;
     try
     {
-        sol::object value = LuaUtil::deserialize(L, ev.mBody, &serializer());
-        LuaUtil::BinaryData again = LuaUtil::serialize(value, &serializer());
-        (void)again;
+        LuaUtil::protectedCall(L, [&](LuaUtil::LuaView&) {
+            try
+            {
+                sol::object value = LuaUtil::deserialize(L, ev.mBody, &serializer());
+                LuaUtil::BinaryData again = LuaUtil::serialize(value, &serializer());
+                (void)again;
+            }
+            catch (const std::exception& e)
+            {
+                refused = true;
+                why = e.what();
+            }
+        });
     }
     catch (const std::exception& e)
     {
-        if (builtByDecoder(isText, frame))
-            oracle("a body the decoder built does not deserialize", ev.mName + ": " + e.what());
+        oracle("a Lua error escaped deserialize (receiveEvent would throw)", ev.mName + ": " + e.what());
     }
+    if (refused && builtByDecoder(isText, frame))
+        oracle("a body the decoder built does not deserialize", ev.mName + ": " + why);
     lua_settop(L, top);
     return 0;
 }

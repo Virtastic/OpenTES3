@@ -85,6 +85,47 @@ Without clang, add `-DMWMP_FUZZ_ENGINE=standalone` and leave out `OPENMW_CXX_FLA
 gives a replay driver instead: `mwmp_fuzz_inbound <files...>` or stdin. It is also an AFL++
 target in file mode: `afl-fuzz -i seeds -o out -- ./mwmp_fuzz_inbound @@`.
 
+## 2b. Build on the host with gcc (no clang, no container)
+
+`host-gcc.sh` builds the same target with g++ alone, from the fetched deps sources (no CMake
+configure and no OSG or LuaJIT install). It compiles Lua 5.4 (the version the browser clients
+run; the peer runs LuaJIT, whose unchecked stack pushes behave the same way), sol3 from
+`extern/`, the OSG headers of `deps/wasm64/include`, `components/lua/serialization.cpp`,
+`components/esm/formid.cpp`, and `host_stubs.cpp` for the few out-of-line symbols those need.
+Everything is built with ASan and UBSan, and Lua is built with ASan, so a push past the end of
+the Lua stack is a heap-buffer-overflow report.
+
+It gives two binaries:
+
+- `mwmp_fuzz_gcc` is a coverage-guided driver (`gccfuzz.cpp`). It takes coverage from GCC's
+  `-fsanitize-coverage=trace-pc,trace-cmp` on the target's three files, and the mutator writes
+  the operands of recent comparisons and LSER tokens into inputs. Its flags are libFuzzer's
+  (`-max_total_time`, `-runs`, `-seed`, `-max_len`, `-timeout`, `-artifact_prefix`). A finding
+  writes `crash-<hash>` (or `timeout-<hash>`) under the artifact prefix.
+- `mwmp_fuzz_replay` is the standalone replay driver.
+
+From the repository root (memory-capped, CLAUDE.md):
+
+```
+ci/capped.sh 6 -- bash openmw/apps/mwmp_fuzz/host-gcc.sh ~/opentes3-work/fuzz/build
+mkdir -p ~/opentes3-work/fuzz/work ~/opentes3-work/fuzz/crashes
+ci/capped.sh 4 -- ~/opentes3-work/fuzz/build/mwmp_fuzz_gcc -max_total_time=600 -seed=1 \
+  -artifact_prefix=$HOME/opentes3-work/fuzz/crashes/ ~/opentes3-work/fuzz/work \
+  ~/opentes3-work/fuzz/seeds openmw/apps/mwmp_fuzz/regress
+```
+
+Run several workers with different `-seed` values to use more cores; each one needs its own
+work directory or a shared one (inputs are named by a hash of their bytes).
+
+## Regression inputs
+
+`regress/` holds every input that was once a finding, minimised, one file per bug (the name says
+which). Each must replay clean, under either build:
+
+```
+ci/capped.sh 2 -- ~/opentes3-work/fuzz/build/mwmp_fuzz_replay openmw/apps/mwmp_fuzz/regress/*
+```
+
 ## 3. Run
 
 These commands run inside the same container. The acceptance run is 10 minutes from the seed
