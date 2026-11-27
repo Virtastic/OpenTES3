@@ -6425,6 +6425,24 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // OT3-927: the sentence is social.lua's (SOCIAL_FAIL / SOCIAL_OK, the string table, in the
   // player's language), mirrored as socialResult.text. The page kept a second English table
   // here that missed most codes ("InviteSend: not_friends") and could disagree with the toast.
+  /*TRADEOFFER*/
+  // OT3-930: the offer the trade card's quantity fields hold ([[id, typed value]] -> [{id, n}],
+  // whole and above zero), and whether it is the offer already on the table (ids match without
+  // case, order and zero rows do not matter).
+  function omwTradeTyped(rows){
+    var out = [];
+    (rows || []).forEach(function(r){ var n = Math.floor(Number(r && r[1]) || 0); if (r && n > 0) out.push({ id: r[0], n: n }); });
+    return out;
+  }
+  function omwTradeSame(a, b){
+    function key(list){ var m = {}; (Array.isArray(list) ? list : []).forEach(function(i){
+      var n = Math.floor(Number(i && i.n) || 0); if (i && n > 0){ var k = String(i.id).toLowerCase(); m[k] = (m[k] || 0) + n; } }); return m; }
+    var x = key(a), y = key(b), k;
+    for (k in x) if (x[k] !== y[k]) return false;
+    for (k in y) if (x[k] !== y[k]) return false;
+    return true;
+  }
+  /*END TRADEOFFER*/
   /*SOCIALTEXT*/
   function omwSocialText(res){
     if (!res || !res.op) return '';
@@ -6674,18 +6692,21 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
           q.onkeydown = function(e){ e.stopPropagation(); };
           r.appendChild(el('span',null,esc(i.name)+(i.n > 1 ? ' ('+i.n+')' : ''))); r.appendChild(q);
           inputs.push([i.id, q]); mineCol.appendChild(r); });
+        var typedOffer = function(){ return omwTradeTyped(inputs.map(function(x){ return [x[0], x[1].value]; })); };
         var setB = el('button','btn','Set offer');
-        setB.onclick = function(){
-          var offer = inputs.map(function(x){ return {id: x[0], n: Math.floor(Number(x[1].value) || 0)}; })
-            .filter(function(o){ return o.n > 0; });
-          cmd('social:TradeOffer:'+JSON.stringify(offer)); };
+        setB.onclick = function(){ cmd('social:TradeOffer:'+JSON.stringify(typedOffer())); };
         mineCol.appendChild(setB);
         theirCol.appendChild(el('div','st',esc(tr.with)+' gives · '+stage(tr.theirStage)));
         lst(tr.theirs).forEach(function(i){ theirCol.appendChild(el('div',null,line(i))); });
         if (!lst(tr.theirs).length) theirCol.appendChild(el('div','empty','Nothing yet.'));
         cols.appendChild(mineCol); cols.appendChild(theirCol); sec.appendChild(cols);
         if (tr.myStage === 0){
-          var lk = el('button','btn pri','Lock offer'); lk.onclick = function(){ lk.disabled = true; cmd('social:TradeConfirm:'); };
+          // OT3-930: Lock locks what is typed. It sent only TradeConfirm, which locks the offer
+          // last SET: a first trade typed 5 next to the gold, pressed Lock and locked nothing.
+          var lk = el('button','btn pri','Lock offer'); lk.onclick = function(){ lk.disabled = true;
+            var typed = typedOffer();
+            if (!omwTradeSame(typed, lst(tr.mine))) cmd('social:TradeOffer:'+JSON.stringify(typed));
+            cmd('social:TradeConfirm:'); };
           sec.appendChild(lk);
         } else if (tr.myStage === 1 && tr.theirStage >= 1){
           var ac = el('button','btn pri','Accept trade');
