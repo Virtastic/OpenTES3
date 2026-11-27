@@ -535,3 +535,47 @@ export function followerNote(locals) {
   const v = locals.vars?.follownow;
   return `followNow ${v === undefined ? 'unset' : v}${typeof locals.d === 'number' ? `, ${locals.d} u from us` : ''}`;
 }
+
+// ---- A BODY ANOTHER CHARACTER KILLED IN THE SHARED WORLD (OT3-933). The f8a771dc pair matrix
+// blocked 12 B rows (and 358f964e, 2771453d, fb598a53 the same ones) on A's kill one step ahead:
+// 11 dead seams "timeout (60000ms) waiting for: <victim> seen standing" (Dagoth Hlevul, Nerer
+// Beneran, Daldur Sarys, the cave rats, ...) and fg_vas's kill step "daris adram lies dead". These
+// are hostile-by-default quest kill targets: they die in the SHARED world (phase/fork.ts OT3-270),
+// the killer keeps them dead through its own `dead` fact, and the body is a `reset` death for
+// everyone else, forgotten after UNIQUE_RESET_HOURS (worldstate.ts: 2 game hours, ~4 real minutes
+// at timescale 30) and stood up again by the holder (OT3-634) at the next cell entry: the server
+// reads the deaths only when it sends a cell (liveDeaths). s489's B waits for that reset; the
+// matrix gave B 60 s. So a victim this character did not kill, lying dead where the step stands,
+// is waited for by the world clock, the character leaving the cell and coming back once it is due
+// (twice at most), and a WAITED seam says so; one that still lies dead blocks as such.
+
+/** worldstate.ts UNIQUE_RESET_HOURS: a story actor's or a quest kill target's shared death. */
+export const SHARED_RESET_HOURS = 2;
+/** Game hours after the wait began at which the character leaves the cell and comes back (the
+ *  entry the server forgets the death at): just past the reset, and once more. */
+export const RESET_TRIPS_H = [SHARED_RESET_HOURS + 0.1, SHARED_RESET_HOURS + 0.6];
+/** The wait's real-time cap (a clock that does not run, a timescale far below 30). */
+export const RESET_REAL_MS = 12 * 60_000;
+
+/** What a victim the probe shows lying dead asks for (OT3-933):
+ *    'none'  it stands, or the death is this character's own (`own`: its GetDeadCount counts it;
+ *            its `dead` fact keeps the body down for it, nothing to wait for)
+ *    'wait'  another character's shared kill, not due yet by the world clock
+ *    'trip'  due: leave the cell and come back (trip number `trips`)
+ *    'over'  the trips are spent */
+export function sharedReset({ dead, own, startH, nowH, trips = 0, at = RESET_TRIPS_H }) {
+  if (!dead || own) return 'none';
+  if (trips >= at.length) return 'over';
+  const d = Number(nowH) - Number(startH);
+  if (!Number.isFinite(d)) return 'wait'; // no clock read: the real-time cap decides
+  return d >= at[trips] ? 'trip' : 'wait';
+}
+
+/** The seam (or the block's reason) for a shared reset wait (OT3-933). */
+export function resetNote({ rec, startH, nowH, trips, ms, stood }) {
+  const d = Number(nowH) - Number(startH);
+  const span = `${Number.isFinite(d) ? `game hours +${d.toFixed(2)}` : 'no game clock'}, ${Number(trips) || 0} trip(s) out and back, ${Math.round((Number(ms) || 0) / 1000)} s`;
+  return stood
+    ? `WAITED for the shared reset of ${rec} (another character's kill lay dead here; ${span}): it stood again`
+    : `${rec} lies dead here, not this character's kill, and did not stand again after the ${SHARED_RESET_HOURS} h shared reset (${span})`;
+}

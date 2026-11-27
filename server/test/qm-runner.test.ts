@@ -61,6 +61,11 @@ interface Lib {
   DEATH_LOG_MS: number;
   followerReady: (locals: Locals | null) => boolean;
   followerNote: (locals: Locals | null) => string;
+  SHARED_RESET_HOURS?: number;
+  RESET_TRIPS_H?: number[];
+  RESET_REAL_MS?: number;
+  sharedReset?: (o: { dead: boolean; own: boolean; startH: number; nowH: number; trips?: number; at?: number[] }) => string;
+  resetNote?: (o: { rec: string; startH: number; nowH: number; trips: number; ms: number; stood: boolean }) => string;
 }
 type Locals = { present?: boolean; scripted?: boolean; d?: number; vars?: Record<string, number> };
 type P = { x: number; y: number; z: number };
@@ -361,8 +366,8 @@ test('OT3-889: a death since the last step is a seam, a death in a step heads it
   const talk = src.slice(src.indexOf('for (let again = 0, fetched = false; ; again++)'));
   assert.match(talk, /if \(again < 2 && deathCount\(ctx, c\) > d0\)/);
   assert.match(talk, /await goTo\(ctx, c, cells, step\.cell, step\.pos, side\);/);
-  // bringNpc: a dead body is "dead", not seen.
-  assert.match(src, /if \(act === 'dead'\) throw new Blocked\(/);
+  // bringNpc: a dead body is "dead", not seen (OT3-933: after the shared reset wait, when it is not ours).
+  assert.match(src, /if \(act === 'dead'\) \{[\s\S]{0,600}?throw new Blocked\(r \? r\.note : `\$\{step\.npc\} lies dead in /);
 });
 
 test('OT3-889: a speaker drawn on another floor than its placed spot is fetched back to it (Blatta Hateria under her deck)', { skip }, async () => {
@@ -632,4 +637,38 @@ test('OT3-910: a kill whose stage needs a follower checks, on this client, that 
   assert.ok(kill.indexOf('AiFollow Player') < kill.indexOf('killThroughHolder('), 'before the death is spent');
   // A block names what the follower's script saw.
   assert.match(src, /follower \$\{step\.follower\}: \$\{followerNote\(await followerLocals\(c, step\.follower\)\)\}/);
+});
+
+test('OT3-933: a victim another character killed in the shared world is waited for until the 2 h reset, with a trip out and back', { skip }, async () => {
+  const { sharedReset, resetNote, SHARED_RESET_HOURS, RESET_TRIPS_H, RESET_REAL_MS } = await load();
+  assert.equal(typeof sharedReset, 'function', '_qmrun.mjs exports sharedReset');
+  // The runner's reset is the server's: worldstate.ts UNIQUE_RESET_HOURS.
+  const ws = readFileSync(join(process.cwd(), 'src', 'core', 'worldstate.ts'), 'utf8');
+  assert.equal(SHARED_RESET_HOURS, Number(/const UNIQUE_RESET_HOURS = (\d+(?:\.\d+)?);/.exec(ws)?.[1]));
+  assert.ok(RESET_TRIPS_H![0]! > SHARED_RESET_HOURS!, 'the first trip comes after the reset is due');
+  assert.ok(RESET_REAL_MS! >= 2 * SHARED_RESET_HOURS! * 3600_000 / 30, 'the real-time cap covers the reset at timescale 30, twice');
+  // pair B on f8a771dc: A killed Nerer Beneran one step ahead; B's probe shows the corpse.
+  const b = { dead: true, own: false, startH: 100, nowH: 100 };
+  assert.equal(sharedReset!(b), 'wait');
+  assert.equal(sharedReset!({ ...b, nowH: 101.9 }), 'wait');
+  assert.equal(sharedReset!({ ...b, nowH: 102.2 }), 'trip', 'due: the cell entry is when the server forgets the death');
+  assert.equal(sharedReset!({ ...b, nowH: 102.2, trips: 1 }), 'wait', 'the second trip half an hour later');
+  assert.equal(sharedReset!({ ...b, nowH: 102.7, trips: 1 }), 'trip');
+  assert.equal(sharedReset!({ ...b, nowH: 103, trips: 2 }), 'over');
+  assert.equal(sharedReset!({ ...b, nowH: NaN }), 'wait', 'no clock: the real-time cap decides');
+  assert.equal(sharedReset!({ ...b, dead: false }), 'none', 'it stands');
+  assert.equal(sharedReset!({ ...b, own: true }), 'none', "this character's own kill: its `dead` fact keeps it down");
+  assert.match(resetNote!({ rec: 'nerer beneran', startH: 100, nowH: 102.25, trips: 1, ms: 271_000, stood: true }), /^WAITED for the shared reset of nerer beneran \(another character's kill lay dead here; game hours \+2\.25, 1 trip\(s\) out and back, 271 s\): it stood again$/);
+  assert.match(resetNote!({ rec: 'daris adram', startH: 1, nowH: 3.7, trips: 2, ms: 1, stood: false }), /did not stand again after the 2 h shared reset/);
+  const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
+  // The dead seam's standing wait falls back to the reset (it was a bare 60 s timeout), and so does
+  // bringNpc's "lies dead" (fg_vas B's Daris Adram), once.
+  const seam = src.slice(src.indexOf("case 'dead': {"), src.indexOf("default: break; // unsupported"));
+  assert.match(seam, /seen standing in \$\{spot\.cell \?\? 'this cell'\}`\)\.catch\(async \(e\) => \{\n\s+const r = await awaitSharedReset\(ctx, c, cells, s\.npc, k \+ 1, spot\);/);
+  assert.match(seam, /if \(!r\.stood\) throw new Blocked/);
+  const bring = src.slice(src.indexOf('async function bringNpc('), src.indexOf('class Blocked'));
+  assert.match(bring, /tried\.includes\('reset'\) \? null : await awaitSharedReset\(ctx, c, cells, step\.npc, 1, \{ cell: step\.cell, pos: step\.pos \}\)/);
+  const wait = src.slice(src.indexOf('async function awaitSharedReset('), src.indexOf('function loadPlans('));
+  assert.ok(wait.indexOf('await goTo(ctx, c, cells, START.cell, START.pos)') < wait.indexOf('await goTo(ctx, c, cells, spot.cell, spot.pos)'), 'out to the retail start, then back to the spot');
+  assert.match(wait, /Date\.now\(\) - t0 > RESET_REAL_MS \? 'over'/);
 });

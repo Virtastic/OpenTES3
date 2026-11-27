@@ -465,6 +465,20 @@ talks once more (`backToSpeaker`), logged as a `BACK to <npc>` seam. It waits up
 enables or fetches it, or blocks with "lies dead", headed by the cause. A character already away
 before the talk goes back before it instead of waiting 60 s.
 
+**The f8a771dc pair runs (OT3-933)**: 12 B rows blocked on A's kill one step ahead (and the same
+rows on 358f964e, 2771453d and fb598a53): 11 `dead` seams timed out after 60 s "seen standing"
+(Dagoth Hlevul, Nerer Beneran, Daldur Sarys, Burub gra-Bamog, Sevilo Othan, the cave rats, Alynu
+Aralen, Dovres Verethi, Rels Tenim, Zallay Subaddamael, Calvario) and fg_vas's kill step found
+Daris Adram "lies dead". Not a product bug: these hostile-by-default kill targets die in the
+SHARED world (phase/fork.ts OT3-270). The killer keeps them dead with its own `dead` fact, and for
+everyone else the body is a `reset` death, forgotten after `UNIQUE_RESET_HOURS` (2 game hours,
+about 4 real minutes at timescale 30) and stood up by the holder at the next cell entry (the
+server reads deaths when it sends a cell). s489's B waits for the same reset. Now a victim the
+character did not kill, lying dead where the seam or the step stands, is waited for by the game
+clock (`_qmrun.mjs sharedReset`), with a trip out to the retail start and back once it is due (twice
+at most, `RESET_REAL_MS` real-time cap), logged as a `WAITED for the shared reset` seam. One that
+still lies dead after that blocks with "did not stand again after the 2 h shared reset".
+
 **Still to do**: the first run on a baked image, script classes off and on; every `blocked`
 row becomes a ticket; the totals go into docs/GATE-EVIDENCE-V2.md. Then persuasion and message
 boxes in the bot, which turn some `unsupported` seams into steps.

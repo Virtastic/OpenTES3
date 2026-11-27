@@ -71,6 +71,7 @@ import { localsOf } from './_mwread.mjs';
 import { bot, changeCellAndBack, choose, clearWindows, closeAll, goodbye, pickTopic, stageExpr, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 import { toughen } from './_journey.mjs';
 import { toughenSteps } from './_qmrun.mjs'; // OT3-909
+import { RESET_REAL_MS, resetNote, SHARED_RESET_HOURS, sharedReset } from './_qmrun.mjs'; // OT3-933
 
 export const managedPeer = true;
 // OT3-888: an `hour` seam rests this character's own clock (rest:). Under the shipped "shared" sky
@@ -96,6 +97,40 @@ const cellNow = async (c) => lc(await c.eval('window.omw.state.cell||""'));
 const deathCount = (ctx, c) => deathsOf(ctx.serverLogTail ? ctx.serverLogTail(1e9) : '', c.name);
 /** This client's probe row for a record (null when it lists none). */
 const probeRow = async (c, rec) => JSON.parse(String(await c.eval('window.omw.state.actorProbe||"{}"')) || '{}')[rec] ?? null;
+/** The client's game clock in absolute hours (world.lua gameTime.abs), NaN when unread. */
+const gameAbs = async (c) => { try { return Number(JSON.parse(String(await c.eval('window.omw.state.gameTime||"{}"')) || '{}').abs); } catch { return NaN; } };
+/** The retail start on Seyda Neen's dry land (s149): where a reset wait steps out to (OT3-933). */
+const START = { cell: '-2,-9', pos: [-12288, -69632, 77] };
+
+/** OT3-933: a victim lying dead here that this character did not kill (`want`: the GetDeadCount
+ *  that would make it its own) is another character's shared kill: wait for the 2 h reset by the
+ *  game clock, leaving for the retail start and coming back to `spot` ({ cell, pos }) once it is
+ *  due (the cell entry the server forgets the death at). Resolves null when nothing lies dead or
+ *  the death is this character's, else { stood, note } (_qmrun.mjs sharedReset / resetNote). */
+async function awaitSharedReset(ctx, c, cells, rec, want, spot) {
+  const row = await probeRow(c, rec);
+  const own = (await deadCount(c, rec)) >= want;
+  if (sharedReset({ dead: !!row && row.dead === true, own, startH: 0, nowH: 0 }) === 'none') return null;
+  const startH = await gameAbs(c), t0 = Date.now();
+  ctx.log(`  (${c.name}: ${rec} lies dead here and is not this character's kill (GetDeadCount below ${want}): waiting for the ${SHARED_RESET_HOURS} h shared reset from game hour ${startH})`);
+  let trips = 0;
+  const done = async (stood) => ({ stood, note: resetNote({ rec, startH, nowH: await gameAbs(c), trips, ms: Date.now() - t0, stood }) });
+  for (;;) {
+    if (await c.eval(standing(rec))) return done(true);
+    const act = Date.now() - t0 > RESET_REAL_MS ? 'over' : sharedReset({ dead: true, own: false, startH, nowH: await gameAbs(c), trips });
+    if (act === 'over') return done(false);
+    if (act === 'trip' && spot?.cell && spot?.pos) {
+      trips++;
+      await goTo(ctx, c, cells, START.cell, START.pos).catch((e) => ctx.log(`  (${c.name}: reset trip out: ${e.message.slice(0, 160)})`));
+      await ctx.sleep(2_000);
+      await goTo(ctx, c, cells, spot.cell, spot.pos);
+      for (const until = Date.now() + 20_000; Date.now() < until && !(await c.eval(standing(rec)));) await ctx.sleep(1_000);
+      continue;
+    }
+    if (act === 'trip') trips++; // nowhere to come back to: the probe alone decides
+    await ctx.sleep(5_000);
+  }
+}
 
 function loadPlans(ctx) {
   let file = process.env.QUEST_PLANS; // inside the checkout when the harness runs in its container
@@ -218,7 +253,13 @@ async function applySeam(ctx, c, cells, s, step) {
             if (spot.cell && spot.pos) await goTo(ctx, c, cells, spot.cell, spot.pos);
             // The probe keeps one row per record (the holder's first body), so only a cell's first kill
             // waits for a standing one; mpTestHit itself picks the nearest living body each time.
-            await c.waitFor(standing(s.npc), 60_000, `${c.name}: seam ${label}: ${s.npc} seen standing in ${spot.cell ?? 'this cell'}`);
+            // OT3-933: a body another character killed lies dead until the 2 h shared reset.
+            await c.waitFor(standing(s.npc), 60_000, `${c.name}: seam ${label}: ${s.npc} seen standing in ${spot.cell ?? 'this cell'}`).catch(async (e) => {
+              const r = await awaitSharedReset(ctx, c, cells, s.npc, k + 1, spot);
+              if (!r) throw e;
+              if (!r.stood) throw new Blocked(`seam ${label}: ${r.note}`);
+              extra += `; ${r.note}`;
+            });
             for (let here = 0; here < spot.count && k < n; here++, k++) await killThroughHolder(ctx, c, s.npc, k + 1, `seam ${label}`, died0);
             break;
           } catch (e) {
@@ -305,7 +346,13 @@ async function bringNpc(ctx, c, cells, step) {
     const act = unseenAction({ seen, dead, disabled: !!off[step.npc], enableable: !!step.enableable, tried });
     if (act === 'ok') return seams;
     // OT3-889: Sondaale of Shimmerene, the escort, killed by Telasero's dreamers (pair B: "no-npc").
-    if (act === 'dead') throw new Blocked(`${step.npc} lies dead in ${await cellNow(c)} (hp ${row.hp}): killed there before this step, by no seam of the plan`);
+    if (act === 'dead') {
+      // OT3-933: another character's shared kill (pair B one step behind A: fg_vas's Daris Adram)
+      // stands again after the 2 h reset; this character's own death of it (a `dead` fact) does not.
+      const r = tried.includes('reset') ? null : await awaitSharedReset(ctx, c, cells, step.npc, 1, { cell: step.cell, pos: step.pos });
+      if (r?.stood) { tried.push('reset'); seams.push(r.note); continue; }
+      throw new Blocked(r ? r.note : `${step.npc} lies dead in ${await cellNow(c)} (hp ${row.hp}): killed there before this step, by no seam of the plan`);
+    }
     tried.push(act);
     if (act === 'enable') {
       await c.cmd(`mwscript:${await viaHere(c, cells)}:${JSON.stringify(step.npc)}->Enable`);
