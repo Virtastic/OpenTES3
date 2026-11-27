@@ -23,7 +23,18 @@
 //             Temple/Cult blessing bought in dialogue), or a dialogue result touched an object;
 //   rest      a rest of at least an hour (WorldTimeRequest reason=rest): any attribute;
 //   level     a level-up (PlayerLevel): any attribute;
-//   quest     a journal write (JournalEntry: a quest script or dialogue result ran): anything.
+//   quest     a journal write (JournalEntry: a quest script or dialogue result ran): anything;
+//   transform (OT3-328) a lycanthrope's werewolf form changed (PlayerAppearance isWerewolf):
+//             any attribute -- the engine's setWerewolf saves or restores the stats with the damage
+//             cleared (actorutil.cpp applyWerewolfStats / restoreWerewolfStats), on the avatar too.
+// OT3-328: STANDING CAUSES. A relayed effect is a cause for as long as it RUNS, not only for
+// CURE_CAUSE_MS after its add: vanilla's "Restore <Attribute>" spells last 30 s, a brewed or
+// spellmade Restore longer, and the damage falls every second of it. Every effect add the server
+// relays (the client's own, PlayerActiveSpells) or sees landed by the world (the peer's
+// AvatarEffectsBatch: a companion's or another player's Restore or Cure on the avatar) stands
+// until its removal, for at most STANDING_MS. A shrine's activation (an object whose script
+// casts a cure at the player) stands ACTIVATE_CURE_MS: its blessing is two message boxes after
+// the activation (shrineTemple: "donate?", then "which blessing?").
 // A cause whose effects the table does not know (an older table, an unknown or custom id) is
 // "causes only": it matches anything, as before the table carried effects.
 //
@@ -57,7 +68,7 @@ import type { Player } from './players';
 import { refusals } from './refusals';
 
 export type CureCheckMode = 'observe' | 'enforce';
-export type CureCause = 'effect' | 'item' | 'charge' | 'cast' | 'activate' | 'dialogue' | 'rest' | 'level' | 'quest';
+export type CureCause = 'effect' | 'item' | 'charge' | 'cast' | 'activate' | 'dialogue' | 'rest' | 'level' | 'quest' | 'transform';
 /** [magic effect index, attribute index or -1]; ESM order (components/esm3/loadmgef.cpp). */
 export type Eff = [number, number];
 
@@ -82,18 +93,24 @@ export const CURE_GRACE_MS = 3_000;
 // ignored (and counted as cause_capped). An honest player activates a shrine a few times a minute.
 export const CAUSE_REPORT_CAP = 6;
 export const CAUSE_REPORT_WINDOW_MS = 10_000;
+// OT3-328: how long a running effect stands as a cause at most (a client that never sends the
+// removal cannot keep one for the session), and how many stand at once per player.
+export const STANDING_MS = 10 * 60_000;
+const MAX_STANDING = 64;
+// OT3-328: a shrine's (or altar's) activation, when its script cures something: its menus.
+export const ACTIVATE_CURE_MS = 120_000;
 const MAX_CAUSES = 32;
 const MAX_TALK_MS = 10 * 60_000; // a conversation "open" longer than this is a lost release
 const LOG_EVERY_MS = 10_000;
 const CAPPED_KINDS = new Set<CureCause>(['activate', 'dialogue']);
 // Causes that heal attribute damage whatever it was (no effect list): a rest, a level-up, a quest.
-const ANY_ATTR = new Set<CureCause>(['rest', 'level', 'quest']);
+const ANY_ATTR = new Set<CureCause>(['rest', 'level', 'quest', 'transform']);
 const ANY_SPELL = new Set<CureCause>(['quest']);
 
 /** What a cure takes away: an attribute's damage, or a curable spell (SPDT 2 blight, 3 disease). */
 export type Need = { what: 'attr'; attr: string } | { what: 'spell'; id: string; t?: number };
 
-interface Cause { kind: CureCause; at: number; effects?: Eff[] }
+interface Cause { kind: CureCause; at: number; effects?: Eff[]; ttl?: number }
 interface Pending { need: Need; combat: boolean; at: number; later: { accept(): void; refuse(): void } }
 interface Observing { need: Need; at: number }
 interface State {
@@ -105,6 +122,7 @@ interface State {
   pending: Map<string, Pending>;
   observing: Map<string, Observing>; // OT3-732: observe-mode cures whose count waits for a late cause
   talk?: { at: number; effects?: Eff[] };
+  standing: Map<string, { at: number; effects: Eff[] }>; // OT3-328: running effects, by instance key
   loggedAt?: number;
   suppressed: number;
 }
@@ -112,7 +130,7 @@ const states = new WeakMap<Player, State>();
 const withPending = new Set<Player>();
 const stateOf = (p: Player): State => {
   let s = states.get(p);
-  if (!s) states.set(p, (s = { causes: [], attrHitAt: new Map(), budget: new Map(), reports: new Map(), pending: new Map(), observing: new Map(), suppressed: 0 }));
+  if (!s) states.set(p, (s = { causes: [], attrHitAt: new Map(), budget: new Map(), reports: new Map(), pending: new Map(), observing: new Map(), standing: new Map(), suppressed: 0 }));
   return s;
 };
 
@@ -126,6 +144,10 @@ export function customEffects(data: unknown): Eff[] | undefined {
     return [eff, a] as Eff;
   });
 }
+
+// OT3-328: the effects that can explain a cure (a standing cause keeps only these).
+const CURE_EFFECTS = new Set<number>([EFFECT.CureCommonDisease, EFFECT.CureBlightDisease, EFFECT.RestoreAttribute, EFFECT.RemoveCurse]);
+const ttlOf = (c: Cause): number => c.ttl ?? CURE_CAUSE_MS;
 
 function matches(c: Cause, need: Need): boolean {
   if (need.what === 'attr') {
@@ -163,7 +185,7 @@ export const cureCheck = {
   },
 
   /** A cause the server saw. `effects` undefined = unknown (matches anything). Never grants. */
-  noteCause(p: Player, kind: CureCause, effects?: Eff[]): void {
+  noteCause(p: Player, kind: CureCause, effects?: Eff[], ttl?: number): void {
     const s = stateOf(p);
     const now = this.now();
     if (CAPPED_KINDS.has(kind)) {
@@ -172,10 +194,30 @@ export const cureCheck = {
       if (n >= CAUSE_REPORT_CAP) { metrics.cureRefused.inc({ kind: 'cause_capped' }); return; }
       s.reports.set(kind, { at: n > 0 ? r!.at : now, n: n + 1 });
     }
-    s.causes.push(effects ? { kind, at: now, effects: effects.slice(0, 64) } : { kind, at: now });
-    while (s.causes.length > MAX_CAUSES || (s.causes.length > 0 && now - s.causes[0]!.at > CURE_CAUSE_MS)) s.causes.shift();
+    const c: Cause = effects ? { kind, at: now, effects: effects.slice(0, 64) } : { kind, at: now };
+    if (ttl !== undefined && ttl > CURE_CAUSE_MS) c.ttl = ttl;
+    s.causes = s.causes.filter((x) => now - x.at <= ttlOf(x));
+    s.causes.push(c);
+    while (s.causes.length > MAX_CAUSES) s.causes.shift();
     this.recheck(p, s);
   },
+  /**
+   * OT3-328: a running effect the server relayed or saw land on the avatar (`key` its instance),
+   * a cause until dropActive (at most STANDING_MS). Only its cure effects are kept; an effect
+   * list the table cannot describe stands for nothing (the add itself was noted as a cause).
+   */
+  noteActive(p: Player, key: string, effects: Eff[] | undefined): void {
+    if (!effects) return;
+    const cures = effects.filter(([e]) => CURE_EFFECTS.has(e));
+    if (cures.length === 0) return;
+    const s = stateOf(p);
+    if (!s.standing.has(key) && s.standing.size >= MAX_STANDING) return;
+    s.standing.set(key, { at: this.now(), effects: cures.slice(0, 64) });
+    this.recheck(p, s);
+  },
+  /** OT3-328: that effect ended (expired, dispelled, cured). */
+  dropActive(p: Player, key: string): void { states.get(p)?.standing.delete(key); },
+  standingCount(p: Player): number { return stateOf(p).standing.size; },
   /** The player was hurt on the peer (hp fell, or the world landed an effect on the avatar). */
   noteHit(p: Player): void { stateOf(p).hitAt = this.now(); },
   /** This attribute's damage rose on the record (the peer's Damage Attribute coming back). */
@@ -192,7 +234,11 @@ export const cureCheck = {
   live(p: Player): Cause[] {
     const now = this.now();
     const s = stateOf(p);
-    const out = s.causes.filter((c) => now - c.at <= CURE_CAUSE_MS);
+    const out = s.causes.filter((c) => now - c.at <= ttlOf(c));
+    for (const [key, a] of s.standing) {
+      if (now - a.at > STANDING_MS) { s.standing.delete(key); continue; }
+      out.push({ kind: 'effect', at: now, effects: a.effects });
+    }
     // An open conversation is a standing dialogue cause (a result can run at any point in it).
     if (s.talk && now - s.talk.at <= MAX_TALK_MS) out.push(s.talk.effects ? { kind: 'dialogue', at: now, effects: s.talk.effects } : { kind: 'dialogue', at: now });
     return out;
@@ -216,8 +262,9 @@ export const cureCheck = {
   noteActivate(p: Player, rid: string | undefined): void {
     if (!this.objectEffects) { this.noteCause(p, 'activate'); return; }
     // An object whose script cures nothing is a cause that matches nothing (and still counts
-    // against the report cap).
-    this.noteCause(p, 'activate', rid === undefined ? [] : this.objectEffects(rid) ?? []);
+    // against the report cap). OT3-328: one that cures stands through its menus.
+    const fx = rid === undefined ? [] : this.objectEffects(rid) ?? [];
+    this.noteCause(p, 'activate', fx, fx.some(([e]) => CURE_EFFECTS.has(e)) ? ACTIVATE_CURE_MS : undefined);
   },
 
   /**
@@ -276,7 +323,8 @@ export const cureCheck = {
   /** The causes that may explain a cure made mid-fight: a relayed effect, or (F6) a potion
    *  drunk -- with known effects when a table is loaded (they must then match, like any cause). */
   combatPool(live: Cause[]): Cause[] {
-    return live.filter((c) => c.kind === 'effect' || (c.kind === 'item' && (c.effects !== undefined || !this.effectsOf)));
+    // OT3-328: and a werewolf transformation (the engine clears the damage on the avatar too).
+    return live.filter((c) => c.kind === 'effect' || c.kind === 'transform' || (c.kind === 'item' && (c.effects !== undefined || !this.effectsOf)));
   },
 
   precise(need: Need, combat: boolean, live: Cause[]): boolean {

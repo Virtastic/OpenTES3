@@ -1,0 +1,357 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// OT3-328: EVERY HONEST CURE AND REPAIR HAS A CAUSE THE SERVER SEES. Each test replays one way the
+// retail game cures attribute damage, takes a disease or a transformation's spell away, or raises
+// an item's condition or charge, and asserts that cureCheck / the repair observer neither counts
+// nor refuses it -- the evidence [limits] cureCheck needs before it may enforce (DECISIONS-V2
+// OT3-421: only after a playtest's counters show zero false refusals). Each honest path new here
+// failed on the code before it; the dishonest canaries at the end must still be flagged.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { startServer } from '../src/server';
+import { TestClient, tmpDataDir } from './helpers';
+import { cureCheck, CURE_CAUSE_MS, CURE_GRACE_MS, ACTIVATE_CURE_MS, STANDING_MS, type Eff } from '../src/core/curecheck';
+import { observeItemRestore, noteRepairService, isLycanthrope } from '../src/core/playerstate';
+import type { Player } from '../src/core/players';
+import type { PlayerDoc } from '../src/persist/playerstore';
+import { metrics } from '../src/metrics';
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const PEER_PASS = 'peer-secret-328';
+
+// ---------------------------------------------------------------- unit: cureCheck with a fake table
+const FX: Record<string, Eff[]> = {
+  p_restore_strength_s: [[74, 0]],
+  ingred_bear_pelt: [[74, 0], [79, 0]], // an ingredient eaten (Restore + Fortify Strength)
+  sc_restore_luck: [[74, 7]],
+  ring_restore_agi: [[74, 3]], // cast on use
+  'restore speed': [[74, 4]], // vanilla spell: 5-20 pts for 30 s
+  p_cure_common_s: [[69, -1]],
+  sp_fireball: [[14, -1]],
+};
+const OBJECTS: Record<string, Eff[]> = {
+  // shrineTemple / shrineImperial: Cure Common Disease Other, Cure Blight, Almsivi Restoration
+  altar_temple: [[69, -1], [70, -1], [74, 0], [74, 1], [74, 2], [74, 3], [74, 4], [74, 5], [74, 6], [74, 7]],
+  lever_plain: [],
+};
+const SPEAKERS: Record<string, Eff[]> = { 'temple healer': [[69, -1], [70, -1]] };
+
+const OBSERVED = ['attr_nocause_observed', 'attr_mismatch_observed', 'spell_nocause_observed', 'spell_mismatch_observed',
+  'attr_budget_observed', 'attr_combat', 'spell_combat', 'attr_nocause', 'attr_mismatch', 'spell_nocause', 'spell_mismatch',
+  'attr_budget', 'spell_protected'];
+const anomalies = () => OBSERVED.reduce((n, k) => n + (metrics.cureRefused.get({ kind: k }) ?? 0), 0);
+
+function unit(mode: 'observe' | 'enforce') {
+  let now = 9_000_000;
+  const saved = { mode: cureCheck.mode, now: cureCheck.now, e: cureCheck.effectsOf, o: cureCheck.objectEffects, d: cureCheck.dialogueEffects };
+  cureCheck.mode = mode;
+  cureCheck.now = () => now;
+  cureCheck.effectsOf = (id) => FX[id] ?? [];
+  cureCheck.objectEffects = (rid) => OBJECTS[rid] ?? [];
+  cureCheck.dialogueEffects = (sp) => SPEAKERS[sp] ?? [];
+  const restore = () => Object.assign(cureCheck, { mode: saved.mode, now: saved.now, effectsOf: saved.e, objectEffects: saved.o, dialogueEffects: saved.d });
+  let n = 0;
+  return { fresh: () => ({ name: `c${n++}`, accountKey: 'k328' } as Player), advance: (ms: number) => { now += ms; }, restore };
+}
+const attr = (p: Player, a: string) => cureCheck.check(p, `attr:${a}`, { what: 'attr', attr: a });
+const disease = (p: Player, id: string, t: number) => cureCheck.check(p, `spell:${id}`, { what: 'spell', id, t });
+
+test('OT3-328 honest cures, both modes: every retail cause cures what it restores, with no anomaly counted', () => {
+  for (const mode of ['observe', 'enforce'] as const) {
+    const u = unit(mode);
+    const before = anomalies();
+    try {
+      let p = u.fresh();
+      cureCheck.noteCause(p, 'item', cureCheck.effectsOfIds(['p_restore_strength_s']));
+      assert.equal(attr(p, 'strength'), 'accept', `${mode}: potion drunk`);
+      p = u.fresh();
+      cureCheck.noteCause(p, 'item', cureCheck.effectsOfIds(['ingred_bear_pelt']));
+      assert.equal(attr(p, 'strength'), 'accept', `${mode}: ingredient eaten`);
+      p = u.fresh();
+      cureCheck.noteCause(p, 'item', cureCheck.effectsOfIds(['sc_restore_luck']));
+      assert.equal(attr(p, 'luck'), 'accept', `${mode}: scroll read`);
+      p = u.fresh();
+      cureCheck.noteCause(p, 'charge', cureCheck.effectsOfIds(['ring_restore_agi']));
+      assert.equal(attr(p, 'agility'), 'accept', `${mode}: enchanted item used`);
+      p = u.fresh();
+      cureCheck.noteCause(p, 'cast', cureCheck.effectsOfIds(['restore speed']));
+      cureCheck.noteCause(p, 'effect', FX['restore speed']);
+      assert.equal(attr(p, 'speed'), 'accept', `${mode}: own spell`);
+      p = u.fresh();
+      cureCheck.noteCause(p, 'item', cureCheck.effectsOfIds(['p_cure_common_s']));
+      assert.equal(disease(p, 'rust chancre', 3), 'accept', `${mode}: Cure Common Disease potion`);
+      p = u.fresh();
+      cureCheck.noteTalk(p, 'temple healer');
+      assert.equal(disease(p, 'ash-chancre', 2), 'accept', `${mode}: a healer's cure bought in dialogue`);
+      p = u.fresh();
+      cureCheck.noteCause(p, 'quest'); // Divayth Fyr: Journal A2_3_CorprusCure 50 in the same result
+      assert.equal(disease(p, 'corprus', 2), 'accept', `${mode}: a quest result`);
+      p = u.fresh();
+      cureCheck.noteCause(p, 'rest');
+      assert.equal(attr(p, 'endurance'), 'accept', `${mode}: a rest`);
+      p = u.fresh();
+      cureCheck.noteCause(p, 'level');
+      assert.equal(attr(p, 'willpower'), 'accept', `${mode}: a level-up`);
+      assert.equal(anomalies(), before, `${mode}: nothing counted`);
+    } finally { u.restore(); }
+  }
+});
+
+test('OT3-328: a shrine or altar cure stands through its two message boxes; an object that cures nothing does not', () => {
+  const u = unit('enforce');
+  const before = anomalies();
+  try {
+    const p = u.fresh();
+    cureCheck.noteActivate(p, 'altar_temple'); // "donate?" ... "which blessing?" ... Cure Disease
+    u.advance(CURE_CAUSE_MS + 25_000);
+    assert.equal(disease(p, 'swamp fever', 3), 'accept', 'Cure Disease, chosen 45 s after the activation');
+    assert.equal(attr(p, 'personality'), 'accept', 'Almsivi Restoration');
+    assert.equal(anomalies(), before);
+    u.advance(ACTIVATE_CURE_MS);
+    assert.equal(disease(p, 'rattles', 3), 'refuse', 'the menu window is bounded');
+    const q = u.fresh();
+    cureCheck.noteActivate(q, 'lever_plain');
+    assert.equal(attr(q, 'strength'), 'refuse', 'a lever cures nothing');
+  } finally { u.restore(); }
+});
+
+test('OT3-328: a running effect stands as a cause until it ends (a 30 s Restore spell, past CURE_CAUSE_MS)', () => {
+  const u = unit('enforce');
+  const before = anomalies();
+  try {
+    const p = u.fresh();
+    cureCheck.noteCause(p, 'effect', FX['restore speed']);
+    cureCheck.noteActive(p, 'inst-1', FX['restore speed']);
+    for (let s = 0; s < 30; s += 5) { assert.equal(attr(p, 'speed'), 'accept', `second ${s}`); u.advance(5_000); }
+    assert.equal(anomalies(), before, 'no tick of the spell is counted');
+    assert.equal(attr(p, 'strength'), 'refuse', 'it restores Speed, not Strength');
+    cureCheck.dropActive(p, 'inst-1');
+    assert.equal(attr(p, 'speed'), 'refuse', 'gone: no cause');
+    // A client that never reports the end cannot keep one for the session.
+    const q = u.fresh();
+    cureCheck.noteActive(q, 'inst-2', FX['restore speed']);
+    u.advance(STANDING_MS + 1);
+    assert.equal(attr(q, 'speed'), 'refuse', 'bounded by STANDING_MS');
+    assert.equal(cureCheck.standingCount(q), 0);
+    // Only cure effects stand: a Fireball is no cause.
+    const r = u.fresh();
+    cureCheck.noteActive(r, 'inst-3', FX.sp_fireball);
+    assert.equal(cureCheck.standingCount(r), 0);
+  } finally { u.restore(); }
+});
+
+test('OT3-328: a lycanthrope changing form clears the damage, mid-fight too (the avatar transforms with them)', () => {
+  for (const mode of ['observe', 'enforce'] as const) {
+    const u = unit(mode);
+    const before = anomalies();
+    try {
+      const p = u.fresh();
+      cureCheck.noteHit(p);
+      cureCheck.noteAttrHit(p, 'strength');
+      cureCheck.noteCause(p, 'transform');
+      assert.equal(attr(p, 'strength'), 'accept', `${mode}: nightfall in a fight`);
+      assert.equal(anomalies(), before);
+    } finally { u.restore(); }
+  }
+  assert.equal(isLycanthrope({ globals: { PCWerewolf: 1 } } as unknown as PlayerDoc), true);
+  assert.equal(isLycanthrope({ globals: { pcwerewolf: -2 } } as unknown as PlayerDoc), true, "Hircine's Ring");
+  assert.equal(isLycanthrope({ spells: ['werewolf blood'] } as unknown as PlayerDoc), true, 'the disease');
+  assert.equal(isLycanthrope({ globals: { PCWerewolf: -1 } } as unknown as PlayerDoc), false, 'cured');
+  assert.equal(isLycanthrope({} as PlayerDoc), false);
+});
+
+test('OT3-328 dishonest canary (observe): a bare cure is applied but counted after the grace; mid-fight it is refused', () => {
+  const u = unit('observe');
+  try {
+    const p = u.fresh();
+    const was = metrics.cureRefused.get({ kind: 'attr_nocause_observed' }) ?? 0;
+    assert.equal(cureCheck.check(p, 'attr:luck', { what: 'attr', attr: 'luck' }, { accept() {}, refuse() {} }), 'accept', 'observe never undoes it');
+    u.advance(CURE_GRACE_MS + 1);
+    cureCheck.sweep();
+    assert.equal(metrics.cureRefused.get({ kind: 'attr_nocause_observed' }), was + 1, 'counted: no cause');
+    const q = u.fresh();
+    cureCheck.noteHit(q);
+    cureCheck.noteCause(q, 'rest'); // a rest is no mid-fight cause
+    assert.equal(attr(q, 'strength'), 'refuse', 'mid-fight with no relayed effect: refused in every mode');
+  } finally { u.restore(); }
+});
+
+// ---------------------------------------------------------------- unit: repairs and recharges
+const P = () => ({ name: 'smith', accountKey: 'r328' } as Player);
+const inv = (o: Record<string, number>) => Object.entries(o).map(([id, n]) => ({ id, n }));
+
+test('OT3-328 honest repairs and recharges: none is unexplained', () => {
+  const p = P();
+  const base = { iron_sword: [{ condition: 100 }], hammer_repair: [{ condition: 20, own: true as const }], ring_x: [{ charge: 10 }] };
+  observeItemRestore(p, base, base, new Map(), [], 0);
+  assert.deepEqual(observeItemRestore(p, base, { ...base, iron_sword: [{ condition: 160 }], hammer_repair: [{ condition: 19, own: true as const }] },
+    new Map(), [], 1_000), [], 'repair hammer: a use wears it');
+  assert.deepEqual(observeItemRestore(p, base, { iron_sword: [{ condition: 160 }], ring_x: [{ charge: 10 }] },
+    new Map([['hammer_repair', 1]]), [], 2_000), [], "the hammer's last use (it is gone)");
+  noteRepairService(p, 2_500);
+  assert.deepEqual(observeItemRestore(p, base, { ...base, iron_sword: [{ condition: 300 }] },
+    new Map([['gold_001', 500]]), inv({ gold_001: 380 }), 3_000), [], "a smith's (Armorer service) repair: gold paid");
+  assert.deepEqual(observeItemRestore(p, base, { ...base, ring_x: [{ charge: 300 }] },
+    new Map([['misc_soulgem_greater', 1]]), [], 4_000), [], 'a soul gem recharge');
+  assert.deepEqual(observeItemRestore(p, { ring_x: [{ charge: 10 }], misc_soulgem_azura: [{ soul: 'golden saint' }] },
+    { ring_x: [{ charge: 300 }], misc_soulgem_azura: [{}] }, new Map(), [], 5_000), [], "Azura's Star: its soul spent");
+  assert.deepEqual(observeItemRestore(p, base, { ...base, ring_x: [{ charge: 40 }] }, new Map(), [], 65_000), [], 'natural recharge');
+});
+
+test('OT3-328: states are compared per record, not per position (selling the worse sword, picking up a fresh one, stacking)', () => {
+  const p = P();
+  const two = { iron_sword: [{ condition: 30 }, { condition: 100 }] };
+  observeItemRestore(p, two, two, new Map(), [], 0);
+  assert.deepEqual(observeItemRestore(p, two, { iron_sword: [{ condition: 100 }] }, new Map([['iron_sword', 2]]), inv({ iron_sword: 1 }), 1_000), [],
+    'the damaged one sold: the good one moved into its slot');
+  assert.deepEqual(observeItemRestore(p, two, { iron_sword: [{ condition: 100 }, { condition: 30 }] }, new Map(), [], 2_000), [], 'reordered');
+  assert.deepEqual(observeItemRestore(p, { iron_sword: [{ condition: 30 }] }, { iron_sword: [{ condition: 100 }, { condition: 30 }] },
+    new Map([['iron_sword', 1]]), inv({ iron_sword: 2 }), 3_000), [], 'a fresh one picked up ahead of it');
+  assert.deepEqual(observeItemRestore(p, { iron_sword: [{ n: 1, condition: 100 }, { n: 1, condition: 100 }] }, { iron_sword: [{ n: 2, condition: 100 }] },
+    new Map(), [], 4_000), [], 'two stacks merged');
+  assert.deepEqual(observeItemRestore(p, { ring_x: [{ charge: 5 }, { charge: 50 }] }, { ring_x: [{ charge: 50 }] }, new Map(), [], 4_500), [],
+    'the spent one of two rings given away');
+});
+
+test("OT3-328: a snapshot taken before the client applied the peer's wear is no repair claim (statesSeen)", () => {
+  const p = P();
+  p.itemStateStamps = new Map([['iron_sword#0', { pv: 7 }]]);
+  const worn = { iron_sword: [{ condition: 95 }] }; // the peer's wear, already stored
+  observeItemRestore(p, worn, worn, new Map(), [], 0);
+  assert.deepEqual(observeItemRestore(p, worn, { iron_sword: [{ condition: 100 }] }, new Map(), [], 1_000, 6), [], 'seen 6 < the peer change 7');
+  assert.deepEqual(observeItemRestore(p, worn, { iron_sword: [{ condition: 100 }] }, new Map(), [], 2_000, 7), ['condition:iron_sword'],
+    'a snapshot that had the wear and still reads higher is a rise');
+});
+
+test('OT3-328 dishonest canary: a repair with no cause is still unexplained (and so is a refill)', () => {
+  const p = P();
+  const two = { iron_sword: [{ condition: 30 }, { condition: 100 }], ring_x: [{ charge: 5 }] };
+  observeItemRestore(p, two, two, new Map(), [], 0);
+  assert.deepEqual(observeItemRestore(p, two, { iron_sword: [{ condition: 100 }, { condition: 100 }], ring_x: [{ charge: 5 }] }, new Map(), [], 1_000),
+    ['condition:iron_sword'], 'the worse sword raised with no hammer, smith or gold');
+  assert.deepEqual(observeItemRestore(p, two, { ...two, ring_x: [{ charge: 500 }] }, new Map(), [], 2_000), ['charge:ring_x']);
+});
+
+// ---------------------------------------------------------------- wire: a server with a content table
+const TABLE = {
+  items: ['gold_001'],
+  spells: {
+    'restore strength': { mag: 20, dur: 30, t: 0 },
+    'companion restore': { mag: 20, dur: 30, t: 0 },
+    'vampire blood aundae': { mag: 0, dur: 0, t: 3 },
+    'vampire attributes': { mag: 0, dur: 0, t: 1 },
+    'vampire aundae specials': { mag: 0, dur: 0, t: 1 },
+    'werewolf blood': { mag: 0, dur: 0, t: 3 },
+    'werewolf vision': { mag: 0, dur: 0, t: 1 },
+    'werewolf regeneration': { mag: 0, dur: 0, t: 1 },
+  },
+  effects: {
+    'restore strength': [[74, 0]], 'companion restore': [[74, 0]],
+    'vampire blood aundae': [[17, 0]], 'vampire attributes': [[79, 0]], 'werewolf blood': [[17, 0]],
+    'werewolf vision': [[43, -1]], 'werewolf regeneration': [[75, -1]],
+  },
+  objectEffects: {},
+  dialogueEffects: {},
+};
+async function world(t: { after(fn: () => unknown): void }) {
+  const dataDir = tmpDataDir();
+  writeFileSync(join(dataDir, 'content-table.json'), JSON.stringify(TABLE));
+  const server = await startServer({
+    requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16, cureCheck: 'enforce' } },
+  });
+  const savedNow = cureCheck.now;
+  t.after(() => { cureCheck.now = savedNow; return server.close(); });
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  peer.sendCellChange('0,0', 0, 0, 0);
+  await peer.waitEvent('ActorAuthorityGrant');
+  t.after(() => peer.close());
+  const a = await TestClient.connect(server.port);
+  t.after(() => a.close());
+  const welcome = await a.joinAsNew('Lycan');
+  a.playerId = welcome['playerId'] as number;
+  await a.waitEvent('PlayerList');
+  a.sendCellChange('0,0', 0, 0, 0);
+  a.sendEvent('PlayerAttributes', { strength: 50, strength_damage: 12 });
+  await sleep(200);
+  peer.inbox.events.length = 0;
+  a.inbox.events.length = 0;
+  return { peer, a };
+}
+const adSent = (peer: TestClient) => peer.waitEvent('AvatarRestore', (v) => (v as { ad?: unknown }).ad !== undefined, 2500);
+const cureOf = (peer: TestClient, id: string) => peer.waitEvent('AvatarRestore',
+  (v) => Array.isArray((v as { cure?: unknown }).cure) && (v as { cure: string[] }).cure.includes(id), 3000);
+const givenBack = (a: TestClient, id: string) => a.inbox.events.some((e) => e.name === 'SelfSpells'
+  && ((e.value as { add?: string[] }).add ?? []).includes(id));
+
+test('OT3-328 wire, enforce: a Restore a companion (the world) lands on the avatar mid-fight cures the owner', async (t) => {
+  const { peer, a } = await world(t);
+  const before = anomalies();
+  peer.sendEvent('AvatarEffectsBatch', { entries: [{ id: a.playerId, effectsAdd: [{ id: 'companion restore', effects: [0] }] }] });
+  await sleep(150);
+  a.sendEvent('PlayerAttributes', { strength: 50, strength_damage: 0 });
+  const got = await adSent(peer);
+  assert.deepEqual((got.value as { ad: unknown }).ad, { strength: { to: 0, by: 12 } });
+  assert.equal(anomalies(), before, 'not a combat refusal');
+});
+
+test('OT3-328 wire, enforce: a relayed 30 s Restore Strength still cures 25 s after its add; not after it ended', async (t) => {
+  const { peer, a } = await world(t);
+  let shift = 0;
+  cureCheck.now = () => Date.now() + shift;
+  a.sendEvent('PlayerSpellbook', { add: ['restore strength'], remove: [] });
+  await sleep(150);
+  a.sendEvent('PlayerActiveSpells', { add: [{ key: '41', id: 'restore strength', effects: [0] }], remove: [] });
+  await peer.waitEvent('AvatarActiveSpells', undefined, 2000);
+  shift = CURE_CAUSE_MS + 5_000;
+  a.sendEvent('PlayerAttributes', { strength: 50, strength_damage: 6 });
+  const got = await adSent(peer);
+  assert.deepEqual((got.value as { ad: unknown }).ad, { strength: { to: 6, by: 6 } });
+  peer.inbox.events.length = 0;
+  a.sendEvent('PlayerActiveSpells', { add: [], remove: [{ key: '41', id: 'restore strength' }] });
+  await sleep(150);
+  a.sendEvent('PlayerAttributes', { strength: 50, strength_damage: 0 });
+  const back = await a.waitEvent('SelfAttrDamage', undefined, 6000); // refused after the grace
+  assert.deepEqual((back.value as { damage: Record<string, number> }).damage, { strength: 6 });
+});
+
+test('OT3-328 wire: becoming a vampire takes the disease out (Vampire_Aundae_PC); without the change it stays', async (t) => {
+  const { peer, a } = await world(t);
+  peer.sendEvent('AvatarEffectsBatch', { entries: [{ id: a.playerId, spellsAdd: ['vampire blood aundae'] }] });
+  await a.waitEvent('SelfSpells');
+  await sleep(150);
+  a.inbox.events.length = 0;
+  // Canary first: a bare removal is refused and handed back.
+  a.sendEvent('PlayerSpellbook', { add: [], remove: ['vampire blood aundae'] });
+  await sleep(300);
+  assert.ok(givenBack(a, 'vampire blood aundae'), 'a bare removal of vampirism stays refused');
+  a.inbox.events.length = 0;
+  peer.inbox.events.length = 0;
+  // The script's frame: remove the blood, add the vampire's spells.
+  a.sendEvent('PlayerSpellbook', { add: ['vampire attributes', 'vampire aundae specials'], remove: ['vampire blood aundae'] });
+  await cureOf(peer, 'vampire blood aundae');
+  await sleep(200);
+  assert.ok(!givenBack(a, 'vampire blood aundae'), 'not handed back');
+});
+
+test('OT3-328 wire: a werewolf\'s first change takes the disease, and each dawn its form\'s gifts, with no refusal', async (t) => {
+  const { peer, a } = await world(t);
+  peer.sendEvent('AvatarEffectsBatch', { entries: [{ id: a.playerId, spellsAdd: ['werewolf blood'] }] });
+  await a.waitEvent('SelfSpells');
+  await sleep(150);
+  const before = metrics.cureRefused.get({ kind: 'spell_protected' }) ?? 0;
+  a.sendEvent('GlobalVarUpdate', { name: 'PCWerewolf', value: 1 }); // WereCheckScript, 5 s before the change
+  await sleep(150);
+  a.inbox.events.length = 0;
+  peer.inbox.events.length = 0;
+  a.sendEvent('PlayerSpellbook', { add: ['werewolf vision'], remove: ['werewolf blood'] }); // WereChangeScript, nightfall
+  await cureOf(peer, 'werewolf blood');
+  a.sendEvent('PlayerSpellbook', { add: ['werewolf regeneration'], remove: [] });
+  await sleep(150);
+  a.sendEvent('PlayerSpellbook', { add: [], remove: ['werewolf vision', 'werewolf regeneration'] }); // dawn
+  await sleep(300);
+  assert.ok(!givenBack(a, 'werewolf blood') && !givenBack(a, 'werewolf vision') && !givenBack(a, 'werewolf regeneration'), 'nothing handed back');
+  assert.equal(metrics.cureRefused.get({ kind: 'spell_protected' }) ?? 0, before, 'no protected-spell refusal');
+});

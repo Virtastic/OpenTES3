@@ -241,6 +241,9 @@ function freezeAppearance(ctx: StateCtx, player: Player, a: PlayerAppearanceDoc)
     if ((a.isWerewolf === true) !== (stored.isWerewolf === true)) {
       metrics.wireChecks.inc({ check: 'appearance', result: 'observed' });
       log('info', 'state.werewolf_form', { from: player.name, isWerewolf: a.isWerewolf === true });
+      // OT3-328: the change of form clears attribute damage (the engine's setWerewolf, on the
+      // avatar too): a cure cause, for a character the game made a lycanthrope.
+      if (doc && isLycanthrope(doc)) cureCheck.noteCause(player, 'transform');
     }
   }
   if (a.vampireSpell !== undefined && !(doc?.spells ?? []).includes(a.vampireSpell)) {
@@ -1337,7 +1340,7 @@ function handleSpellbook(ctx: StateCtx, player: Player, body: LTable): boolean {
   const held: string[] = [];
   const cured = remove.filter((id) => {
     if (!recordHad.has(id)) return false;
-    const r = ctx.harness ? true : spellRemovable(ctx, player, id, had?.spellSrc?.[id]);
+    const r = ctx.harness ? true : spellRemovable(ctx, player, id, had?.spellSrc?.[id], add);
     if (r === true) return true;
     if (r === 'curable') {
       const v = cureCheck.check(player, `spell:${id}`, { what: 'spell', id, t: ctx.spellType?.(id) }, spellCureLater(ctx, player, id));
@@ -1411,17 +1414,20 @@ export const CURE_RACE_MS = 5_000;
 // PROTECTED (abilities, curses, vampirism, lycanthropy, corprus): never by a bare declaration,
 // whoever added it -- only right after a journal write (the vampire/werewolf/corprus cures are
 // quest dialogue results that write the journal in the same exchange; curecheck 'quest').
+// OT3-328: ...or the retail transformation scripts, which write no journal (transformationRemoval).
 // Unknown type (no table, or a table without types): the id denylist below decides.
 // CURABLE (common disease, blight): what the client added itself, or with a cure cause
 // (curecheck.spell: observe lets an unmatched one through, enforce refuses it).
 // Anything else (an ordinary spell or power): the client's own book to manage.
 const PROTECTED_SPELL_ID = /^(vampire|werewolf|lycanthrop)|corprus|^bm_(wolf|were)/i;
 const SPELL_ABILITY = 1, SPELL_BLIGHT = 2, SPELL_DISEASE = 3, SPELL_CURSE = 4;
-export function spellRemovable(ctx: StateCtx, player: Player, id: string, src: 'c' | 'p' | undefined): boolean | 'curable' {
+export function spellRemovable(ctx: StateCtx, player: Player, id: string, src: 'c' | 'p' | undefined,
+  adding: readonly string[] = []): boolean | 'curable' {
   const t = ctx.spellType?.(id);
   const isProtected = t === SPELL_ABILITY || t === SPELL_CURSE || PROTECTED_SPELL_ID.test(id);
   if (isProtected) {
     if (cureCheck.causes(player).includes('quest')) return true;
+    if (transformationRemoval(ctx.store?.getCached(player.charId), id, src, adding)) return true;
     // A curse (SPDT 4) that is not vampirism/lycanthropy/corprus also goes with a Remove Curse
     // effect the server saw (a potion, scroll, spell or shrine whose effects the table knows).
     if (t === SPELL_CURSE && !PROTECTED_SPELL_ID.test(id) && cureCheck.hasEffect(player, EFFECT.RemoveCurse)) return true;
@@ -1432,6 +1438,33 @@ export function spellRemovable(ctx: StateCtx, player: Player, id: string, src: '
   const curable = t !== undefined ? t === SPELL_DISEASE || t === SPELL_BLIGHT : src === 'p';
   if (!curable) return true;
   return 'curable';
+}
+
+// OT3-328: THE TRANSFORMATIONS TAKE PROTECTED SPELLS OUT WITH NO JOURNAL WRITE. Each is the
+// game's own script on the owner's engine (retail Morrowind/Bloodmoon), and each leaves a trace
+// the server already holds, so these removals go through (they were refused in every mode, and
+// the client was handed the spell back):
+//   "vampire blood <clan>" (the disease)  Vampire_<Clan>_PC removes it and, in the same frame,
+//       adds "Vampire Attributes" and sets PCVampire 1: the same declaration adds it, the book
+//       holds it, or the character's PCVampire is 1.
+//   "werewolf blood" (the disease)  WereChangeScript's first change (5 s after WereCheckScript
+//       set PCWerewolf 1): the character's PCWerewolf is 1.
+//   "werewolf vision" / "werewolf regeneration" / "werewolf resists"  added at each nightfall and
+//       removed at each dawn by WereChangeScript / WereChange2Script / HircineRingScript: the
+//       client added them itself (`c`), or the character is a lycanthrope. Removing a werewolf
+//       form's own gifts helps nobody, so this is no cure a cheat can buy.
+const VAMPIRE_BLOOD = /^vampire blood /;
+const VAMPIRE_ATTRIBUTES = 'vampire attributes';
+const WEREWOLF_FORM = new Set(['werewolf vision', 'werewolf regeneration', 'werewolf resists']);
+function transformationRemoval(doc: PlayerDoc | undefined, id: string, src: 'c' | 'p' | undefined, adding: readonly string[]): boolean {
+  const lc = id.toLowerCase();
+  if (VAMPIRE_BLOOD.test(lc)) {
+    const has = (list: readonly string[] | undefined) => (list ?? []).some((sp) => String(sp).toLowerCase() === VAMPIRE_ATTRIBUTES);
+    return has(adding) || has(doc?.spells) || charGlobal(doc, 'pcvampire') === 1;
+  }
+  if (lc === LYCANTHROPY) return charGlobal(doc, 'pcwerewolf') === 1;
+  if (WEREWOLF_FORM.has(lc)) return src === 'c' || isLycanthrope(doc);
+  return false;
 }
 
 // Deliberately absurd-only thresholds, exactly like the movement envelope: Morrowind has
@@ -1781,9 +1814,9 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   const states = parseItemStatesL(tbl(body.get('itemStates')), ctx.itemMax);
   // OT3-278: the newest SelfItemStates counter this client had applied when it took this
   // snapshot. Absent from an older client: its claims are taken as before.
-  observeItemRestore(player, ctx.store.getCached(player.charId)?.itemStates, states, before, out); // OT3-322 M1
   const seenRaw = finite(body.get('statesSeen'));
   const statesSeen = seenRaw !== undefined && Number.isInteger(seenRaw) && seenRaw >= 0 ? seenRaw : undefined;
+  observeItemRestore(player, ctx.store.getCached(player.charId)?.itemStates, states, before, out, Date.now(), statesSeen); // OT3-322 M1, OT3-328
   player.invDeclared = true; // OT3-673: this session has declared its pack (handleItemAcquired)
   ctx.store.update(player.charId, (doc) => {
     const storedStates = doc.itemStates ?? {};
@@ -2141,8 +2174,33 @@ export function noteRepairService(player: Player, at = Date.now()): void {
 const NATURAL_RECHARGE_PER_S = 1; // generous: vanilla's fMagicItemRechargePerSecond is 0.05 per point of capacity scale
 const ITEM_RESTORE_LOG_MS = 30_000;
 const itemRestoreSeen = new WeakMap<Player, { at: number; loggedAt?: number }>();
+// OT3-328: A RISE IS JUDGED PER RECORD, NOT PER POSITION. The states are positional (one entry per
+// stack, in the inventory's walk order), so dropping or selling the worse of two iron longswords
+// moved the better one into its slot, and that read as a repair; so did a stack that merged or
+// split. Each record's values are compared as sorted lists (largest first, weighted by stack
+// size): a sub-set of what the record held is never larger, rank for rank, while a real rise is.
+// A record that gained stacks (bought, looted, picked up) is not judged -- a new item's state is
+// not a rise -- nor one whose stack the peer changed after this snapshot was taken (OT3-278
+// statesSeen: the client's figure is the older one, and the store ignores it too).
+const MAX_WEIGHT = 64;
+function sortedStates(bucket: ItemStateDoc[] | undefined, field: 'condition' | 'charge'): number[] {
+  const v: number[] = [];
+  for (const e of bucket ?? []) {
+    if (field === 'condition' && e.own) continue; // a tool's own wear is the repair cause, not a repair
+    const x = e[field];
+    if (x === undefined) continue;
+    for (let k = Math.min(Math.max(1, e.n ?? 1), MAX_WEIGHT); k > 0; k--) v.push(x);
+  }
+  return v.sort((a, b) => b - a);
+}
+function rose(had: ItemStateDoc[] | undefined, now_: ItemStateDoc[] | undefined, field: 'condition' | 'charge', slack: number): boolean {
+  const was = sortedStates(had, field), is = sortedStates(now_, field);
+  if (is.length > was.length) return false;
+  return is.some((x, i) => x > was[i]! + slack);
+}
 export function observeItemRestore(player: Player, stored: Record<string, ItemStateDoc[]> | undefined,
-  states: Record<string, ItemStateDoc[]>, before: Map<string, number>, out: { id: string; n: number }[], now = Date.now()): string[] {
+  states: Record<string, ItemStateDoc[]>, before: Map<string, number>, out: { id: string; n: number }[], now = Date.now(),
+  statesSeen?: number): string[] {
   const last = itemRestoreSeen.get(player);
   itemRestoreSeen.set(player, { at: now, loggedAt: last?.loggedAt });
   if (!stored) return [];
@@ -2174,12 +2232,9 @@ export function observeItemRestore(player: Player, stored: Record<string, ItemSt
   for (const [recId, bucket] of Object.entries(states)) {
     const had = stored[recId];
     if (!had) continue;
-    bucket.forEach((m, i) => {
-      const h = had[i];
-      if (!h) return;
-      if (!m.own && m.condition !== undefined && h.condition !== undefined && m.condition > h.condition + 0.5 && !repair && !service) unexplained.push(`condition:${recId}`);
-      if (m.charge !== undefined && h.charge !== undefined && m.charge - h.charge > elapsedS * NATURAL_RECHARGE_PER_S + 0.5 && !recharge) unexplained.push(`charge:${recId}`);
-    });
+    if (had.some((_, i) => stalePeerChange(player, recId, i, statesSeen))) continue;
+    if (!repair && !service && rose(had, bucket, 'condition', 0.5)) unexplained.push(`condition:${recId}`);
+    if (!recharge && rose(had, bucket, 'charge', elapsedS * NATURAL_RECHARGE_PER_S + 0.5)) unexplained.push(`charge:${recId}`);
   }
   for (const u of unexplained) metrics.itemRestoreUnexplained.inc({ kind: u.slice(0, u.indexOf(':')) });
   if (unexplained.length > 0) {
@@ -2574,7 +2629,7 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
   // OT3-322: relayed to the peer below; the cause carries the record's effects at the indexes.
   if (add.length > 0) cureCheck.noteCause(player, 'effect', activeEffects(add));
   player.actives ??= new Map();
-  for (const op of remove) player.actives.delete(op.key);
+  for (const op of remove) { player.actives.delete(op.key); cureCheck.dropActive(player, op.key); }
   // OT3-569: an add never removed stayed for the session, and every joiner got the whole map of
   // every player: invented keys grew it without bound. Past MAX_LIVE_ACTIVES a NEW key is dropped
   // (not relayed either); an honest character is under a few dozen effects.
@@ -2586,6 +2641,7 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
       continue;
     }
     player.actives.set(op.key, op);
+    cureCheck.noteActive(player, op.key, activeEffects([op])); // OT3-328: a cause while it runs
   }
   if (add.length === 0 && remove.length === 0) return true;
   // The peer applies the whole effect to the avatar; every other client gets the same op and
@@ -2642,6 +2698,14 @@ export function handleAvatarEffectsBatch(ctx: StateCtx, sender: Player, value: L
     const add = ops(e.get('effectsAdd'), true);
     const remove = ops(e.get('effectsRemove'), false);
     if (add.length > 0 || spellsAdd.length > 0) cureCheck.noteHit(p); // OT3-322: the world did something to the avatar
+    // OT3-328: ...and what it landed is a cause, like the owner's own relayed add: a companion's,
+    // a healer's or another player's Restore / Cure on the avatar reaches the owner's body, whose
+    // damage then falls. Seen by the peer, so it stands until the peer reports it gone.
+    if (add.length > 0) {
+      cureCheck.noteCause(p, 'effect', activeEffects(add));
+      for (const op of add) cureCheck.noteActive(p, `w:${op.id}`, activeEffects([op]));
+    }
+    for (const op of remove) cureCheck.dropActive(p, `w:${op.id}`);
     // OT3-825: what the world put on whom, by name. An area blast from another phase's caster (s718:
     // Almalexia's Wrath on B) left no line in the log, so the cause could only be inferred.
     if (add.length > 0 || spellsAdd.length > 0) log('info', 'state.peer_effects', { player: p.name, add: add.map((o) => o.id).slice(0, 8), spells: spellsAdd.slice(0, 8), remove: remove.length });
@@ -2990,6 +3054,17 @@ export function pushAvatarsToPeer(ctx: StateCtx, peer: Player): void {
 // AvatarRestore `g`). Respawn/revive bars travel on AvatarResurrect, never on AvatarState.
 const MID_SESSION = { bars: false } as const;
 const JOIN_SEED = { bars: true } as const;
+/** A character global by name, any case (doc.globals keeps the script's spelling). */
+function charGlobal(doc: PlayerDoc | undefined, name: string): number | undefined {
+  for (const [k, v] of Object.entries(doc?.globals ?? {})) if (k.toLowerCase() === name) return typeof v === 'number' ? v : undefined;
+  return undefined;
+}
+/** OT3-328: the game made this character a lycanthrope: the disease, or PCWerewolf 1 (-2: Hircine's Ring). */
+export function isLycanthrope(doc: PlayerDoc | undefined): boolean {
+  const g = charGlobal(doc, 'pcwerewolf');
+  return g === 1 || g === -2 || (doc?.spells ?? []).some((sp) => String(sp).toLowerCase() === LYCANTHROPY);
+}
+
 /** OT3-348: is this character a known werewolf (their PCKnownWerewolf global, any case)? */
 export function knownWerewolf(doc: PlayerDoc): boolean {
   for (const [k, v] of Object.entries(doc.globals ?? {})) if (k.toLowerCase() === 'pcknownwerewolf' && v !== 0) return true;
