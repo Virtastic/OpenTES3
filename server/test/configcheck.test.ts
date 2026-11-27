@@ -10,6 +10,7 @@ import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { spawnSync } from 'node:child_process';
 import { checkText, isMainModule } from '../tools/check-config';
 import { PHASE_TABLE_FILES } from '../src/core/content-table';
 import { checkModes, logProfileCheck, productKeys, summarise, type Finding, type Profile } from '../src/configcheck';
@@ -342,4 +343,44 @@ test('OT3-327: door-links.json / cell-water.json missing from the tables: WARN',
   assert.deepEqual(sev(run().findings, 'content.door_water'), ['OK']);
   assert.deepEqual(sev(run({}, 'playtest', bare).findings, 'content.weather_regions'), ['WARN'], 'OT3-582');
   assert.deepEqual(sev(run().findings, 'content.weather_regions'), ['OK']);
+});
+
+// OT3-942: every bake has a new engine hash and no deploy step moves the pin.
+test('the pin is judged against the engine being served: refuse + stale = ERROR, warn + stale = WARN, match = OK', () => {
+  const served = (extra: Record<string, Record<string, string>>, s?: string) => checkText(cfgText(extra), { profile: 'playtest', phaseTablesDir: tables, env: {}, servedEngine: s });
+  const stale = served({}, 'fedcba987654');
+  assert.deepEqual(sev(stale.findings, 'engine.pin_served'), ['ERROR']);
+  assert.equal(stale.code, 1, 'refuses the deploy: every player would get BAD_ENGINE');
+  assert.match(stale.findings.find((f) => f.rule === 'engine.pin_served')!.fix ?? '', /pin = "fedcba987654"/);
+  assert.deepEqual(sev(served({ engine: { enforce: '"warn"' } }, 'fedcba987654').findings, 'engine.pin_served'), ['WARN']);
+  assert.deepEqual(sev(served({ engine: { enforce: '"off"' } }, 'fedcba987654').findings, 'engine.pin_served'), ['INFO']);
+  assert.deepEqual(sev(served({}, '0123456789AB').findings, 'engine.pin_served'), ['OK'], 'case-insensitive');
+  assert.deepEqual(sev(served({}).findings, 'engine.pin_served'), [], 'no served hash: no judgement');
+  assert.deepEqual(sev(served({}, 'not-a-hash').findings, 'engine.pin_served'), []);
+  assert.deepEqual(sev(served({ engine: { pin: '""' } }, 'fedcba987654').findings, 'engine.pin_served'), [], 'no pin: engine.pin warns already');
+});
+
+test('check-config reads the served engine from --served-engine or OPENTES3_SERVED_ENGINE', () => {
+  const dir = tmpDir('omw-cc-served-');
+  const file = join(dir, 'config.toml');
+  writeFileSync(file, cfgText({}));
+  const tool = join(import.meta.dirname, '..', 'tools', 'check-config.ts');
+  const go = (args: string[], env: Record<string, string> = {}) => spawnSync(process.execPath, ['--import', 'tsx', tool, file, '--phase-tables', tables, '--json', ...args],
+    { encoding: 'utf8', env: { ...process.env, OPENTES3_SERVED_ENGINE: '', ...env } });
+  const rule = (r: ReturnType<typeof go>) => (JSON.parse(r.stdout.slice(r.stdout.indexOf('{'))).findings as Finding[]).filter((f) => f.rule === 'engine.pin_served').map((f) => f.severity);
+  assert.deepEqual(rule(go(['--served-engine', 'fedcba987654'])), ['ERROR']);
+  assert.deepEqual(rule(go([], { OPENTES3_SERVED_ENGINE: '0123456789ab' })), ['OK']);
+  // The compose env's pin wins over the file's (config.ts), and the deploy passes it the same way.
+  assert.deepEqual(rule(go([], { OPENTES3_SERVED_ENGINE: 'fedcba987654', OPENTES3_ENGINE_PIN: 'fedcba987654' })), ['OK']);
+  assert.deepEqual(rule(go([])), []);
+});
+
+test('a peerClientScripts override that drops the OT3-900/901 scripts is a WARN', () => {
+  const ok = run();
+  assert.deepEqual(sev(ok.findings, 'sharing.peer_client_scripts'), [], 'the default has them');
+  const old = run({ sharing: { peerClientScripts: '["strong*"]' } });
+  assert.deepEqual(sev(old.findings, 'sharing.peer_client_scripts'), ['WARN']);
+  assert.match(old.findings.find((f) => f.rule === 'sharing.peer_client_scripts')!.reason, /dagothdoordetector, endgame, ashvampire/);
+  assert.deepEqual(sev(run({ sharing: { peerClientScripts: '["Strong*", "DagothDoorDetector", "EndGame", "AshVampire", "mine"]' } }).findings, 'sharing.peer_client_scripts'), []);
+  assert.deepEqual(sev(run({ sharing: { peerClientScripts: '["strong*"]', scriptClasses: 'true' } }).findings, 'sharing.peer_client_scripts'), [], 'ignored with scriptClasses on');
 });

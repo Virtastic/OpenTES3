@@ -699,6 +699,11 @@ export const DASHBOARD_FILE = 'config.dashboard.toml';
 /** How many previous versions to keep for the boot-time fallback ladder. */
 export const DASHBOARD_SNAPSHOTS = 5;
 
+/** The shipped [sharing] peerClientScripts. OT3-901: dagothdoordetector + endgame (the Heart
+ *  chamber's ending); OT3-900: ashvampire (the server weakens Dagoth Ur from each fighter's own
+ *  facts). A config that sets the key keeps only its own list (configcheck.ts warns). */
+export const DEFAULT_PEER_CLIENT_SCRIPTS: readonly string[] = ['strong*', 'dagothdoordetector', 'endgame', 'ashvampire'];
+
 /** OT3-906: the longest revive protection window [rules].reviveProtectSec may set. The sim peer
  *  (avatars.lua / avatar.lua PROTECT_MAX_S) caps a revive's protectMs at this same value, only to
  *  refuse a malformed message: the window it keeps is the one the server sends. Raise both together. */
@@ -1190,7 +1195,7 @@ function validate(t: Tree): Config {
       killEffectCheck: optEnum(t, 'sharing', 'killEffectCheck', ['off', 'observe', 'enforce'] as const, 'observe'),
       peerStoryIsolation: optBool(t, 'sharing', 'peerStoryIsolation', true),
       peerWorldSeedOnly: optBool(t, 'sharing', 'peerWorldSeedOnly', false),
-      peerClientScripts: optStrArray(t, 'sharing', 'peerClientScripts', ['strong*', 'dagothdoordetector', 'endgame', 'ashvampire']), // OT3-901: the Heart chamber's ending; OT3-900: the ash vampires' weakening of Dagoth Ur is the server's
+      peerClientScripts: optStrArray(t, 'sharing', 'peerClientScripts', [...DEFAULT_PEER_CLIENT_SCRIPTS]), // OT3-901: the Heart chamber's ending; OT3-900: the ash vampires' weakening of Dagoth Ur is the server's
       ownLocalScripts: optStrArray(t, 'sharing', 'ownLocalScripts', ['pub_*']),
       personalDayCounters: optBool(t, 'sharing', 'personalDayCounters', false), // OT3-777
       weatherOverrides: optEnum(t, 'sharing', 'weatherOverrides', ['character', 'shared'] as const, 'character'),

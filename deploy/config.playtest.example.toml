@@ -70,6 +70,9 @@ pin = "<ENGINE_HASH>"
 # DECIDE (engine gate). "refuse" turns a stale or foreign build away with BAD_ENGINE; with a
 # WRONG pin it turns EVERY tester away (check the pin against the served engine first).
 # "warn" (default) only logs engine.hash_mismatch. Recommended: "refuse".
+# OT3-942: every engine bake has a new hash. deploy-compose.sh's config check compares the pin with
+# the engine image being shipped (/srv/engine-version.txt) and refuses the deploy on a mismatch
+# under "refuse": set the new hash here (or in OPENTES3_ENGINE_PIN) before each deploy.
 enforce = "refuse"
 
 [auth]

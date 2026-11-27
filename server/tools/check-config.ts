@@ -18,6 +18,10 @@
 //
 // Phase tables: --phase-tables, else OMW_PHASE_TABLES, else ./phase-tables when it exists (the
 // peer image's WORKDIR /app has them), as server.ts reads them. None visible = INFO.
+//
+// OT3-942: --served-engine <12 hex>, else OPENTES3_SERVED_ENGINE: the engine build the deploy is
+// about to serve (the engine image's /srv/engine-version.txt); the [engine] pin is judged against
+// it. deploy-compose.sh passes the environment form, which an older image simply ignores.
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -30,7 +34,7 @@ import { envValue } from '../src/envnames';
 export interface RunResult { code: number; findings: Finding[]; text: string }
 
 /** Load `toml` (the file's text) through loadConfig in a scratch dir and check it. */
-export function checkText(toml: string, o: { profile: Profile; phaseTablesDir?: string; contentList?: string[]; source?: string; env?: Record<string, string | undefined> }): RunResult {
+export function checkText(toml: string, o: { profile: Profile; phaseTablesDir?: string; contentList?: string[]; source?: string; env?: Record<string, string | undefined>; servedEngine?: string }): RunResult {
   const dir = mkdtempSync(join(tmpdir(), 'omw-check-config-'));
   const ignored: { event: string; fix?: string; keys?: string[] }[] = [];
   const unhook = onLog((e) => {
@@ -50,7 +54,7 @@ export function checkText(toml: string, o: { profile: Profile; phaseTablesDir?: 
       const text = `config check: ${o.source ?? 'config'} (profile ${o.profile})\n\nERROR the loader refuses this file, the server would not boot: ${(err as Error).message}\n`;
       return { code: 2, findings: [{ rule: 'config.invalid', key: '(file)', severity: 'ERROR', reason: (err as Error).message }], text };
     }
-    const findings = checkConfig(cfg, { profile: o.profile, phaseTablesDir: o.phaseTablesDir, contentList: o.contentList, ignored, env: o.env ?? process.env });
+    const findings = checkConfig(cfg, { profile: o.profile, phaseTablesDir: o.phaseTablesDir, contentList: o.contentList, ignored, env: o.env ?? process.env, servedEngine: o.servedEngine });
     const code = findings.some((f) => f.severity === 'ERROR') ? 1 : 0;
     return { code, findings, text: formatReport(findings, o.profile, o.source ?? 'config') };
   } finally {
@@ -60,10 +64,11 @@ export function checkText(toml: string, o: { profile: Profile; phaseTablesDir?: 
   }
 }
 
-const USAGE = 'usage: check-config <config.toml | -> [--profile playtest|production] [--phase-tables <dir>] [--json]';
+const USAGE = 'usage: check-config <config.toml | -> [--profile playtest|production] [--phase-tables <dir>] [--served-engine <hash>] [--json]';
 
 export function cli(argv: string[]): number {
   let file: string | undefined, profile: Profile = 'playtest', phase: string | undefined, contentListFile: string | undefined, asJson = false;
+  let servedEngine = process.env['OPENTES3_SERVED_ENGINE'] || undefined;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === '--profile') {
@@ -72,6 +77,7 @@ export function cli(argv: string[]): number {
       profile = p;
     } else if (a === '--phase-tables') phase = argv[++i];
     else if (a === '--content-list') contentListFile = argv[++i];
+    else if (a === '--served-engine') servedEngine = argv[++i];
     else if (a === '--json') asJson = true;
     else if (a === '-h' || a === '--help') { console.log(USAGE); return 0; }
     else if (file === undefined && (a === '-' || !a.startsWith('-'))) file = a;
@@ -88,7 +94,7 @@ export function cli(argv: string[]): number {
       contentList = readFileSync(resolve(contentListFile), 'utf8').split(/\r?\n/).map((l) => l.replace(/#.*/, '').trim().replace(/^.*[\\/]/, '')).filter(Boolean);
     } catch (err) { console.error(`check-config: cannot read ${contentListFile}: ${(err as Error).message}`); return 2; }
   }
-  const r = checkText(text, { profile, phaseTablesDir, contentList, source: file === '-' ? '(stdin)' : file });
+  const r = checkText(text, { profile, phaseTablesDir, contentList, servedEngine, source: file === '-' ? '(stdin)' : file });
   console.log(asJson ? JSON.stringify({ profile, findings: r.findings }, null, 2) : r.text);
   return r.code;
 }

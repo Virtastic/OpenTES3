@@ -318,7 +318,11 @@ img_bytes() { docker image inspect -f '{{.Size}}' "$1" 2>/dev/null || true; }
 pf_bad=()
 pf_sudo="$(pf sudo)"; pf_eimgs="$(pf images_engine)"; pf_pimgs="$(pf images_peer)"
 pf_cfg="$(pf config)"; pf_data="$(pf data)"; pf_owner="$(pf data_owner)"; pf_bdir="$(pf backup_dir)"
-pf_disk="$(pf disk_kb)"
+pf_disk="$(pf disk_kb)"; pf_pin_env="$(pf engine_pin_env)"
+# OT3-942: the engine build this deploy serves (read-only, from the local engine image), so the
+# config check can judge the pin against it.
+SERVED_ENGINE="$(docker run --rm --entrypoint cat "$ENGINE_IMAGE" /srv/engine-version.txt 2>/dev/null | tr -d ' \r\n' || true)"
+[[ "$SERVED_ENGINE" =~ ^[0-9a-f]{12}$ ]] || SERVED_ENGINE=""
 case "$pf_sudo" in ok|none) ;; *) pf_bad+=("sudo -n does not work for the ssh user on $HOST (passwordless sudo is required to read the owner-only config and back up the data dir; --no-sudo when ssh runs as the data owner)") ;; esac
 in_images "$ENGINE_TAG" "$pf_eimgs" || pf_bad+=("no compose file in $ENGINE_DIR runs $ENGINE_TAG (it runs: ${pf_eimgs:-nothing})")
 in_images "$PEER_TAG" "$pf_pimgs" || pf_bad+=("no compose file in $PEER_DIR runs $PEER_TAG (it runs: ${pf_pimgs:-nothing})")
@@ -345,6 +349,7 @@ echo "    config          $PF_CONFIG: $pf_cfg"
 echo "    data dir        $DATA_DIR: $pf_data (owner $pf_owner)"
 echo "    backup dir      $BACKUP_DIR: ${pf_bdir:-?}"
 echo "    disk            $disk_line"
+echo "    engine build    ${SERVED_ENGINE:-unknown} ($ENGINE_IMAGE); compose env pin: ${pf_pin_env:-?}"
 while read -r t id; do
   [ -n "$t" ] || continue
   if [ "$id" = none ]; then echo "    :prev           $t (new)"; else echo "    :prev           $t will be OVERWRITTEN (now $id)"; fi
@@ -398,13 +403,21 @@ if [ -n "$CONFIG_PATH" ]; then
   # PHASE_TABLES=host: the tables are on the host, not in the image; run from / so the checker
   # does not judge the image's ./phase-tables (it then says it cannot see them).
   cc_workdir=/app; [ "$PHASE_TABLES" = host ] && cc_workdir=/
-  echo "+ ssh $HOST -- ${SUDO}cat $(q "$CONFIG_PATH") | docker run --rm -i --network none -w $cc_workdir --entrypoint node $(q "$PEER_TAG") /app/dist/tools/check-config.mjs - --profile $CONFIG_PROFILE"
+  # OT3-942: the engine build being shipped, and the compose env's pin (it wins over the file's),
+  # as environment: an older image's checker ignores both.
+  cc_env=()
+  [ -z "$SERVED_ENGINE" ] || cc_env+=(-e "OPENTES3_SERVED_ENGINE=$SERVED_ENGINE")
+  if [[ "$pf_pin_env" =~ ^[0-9a-fA-F]{12}$ ]]; then cc_env+=(-e "OPENTES3_ENGINE_PIN=$pf_pin_env")
+  elif [ -n "$pf_pin_env" ] && [ "$pf_pin_env" != none ]; then
+    echo "    WARN: the compose env of $PEER_DIR sets an engine pin that is not 12 hex; the check judges the file's pin" >&2
+  fi
+  echo "+ ssh $HOST -- ${SUDO}cat $(q "$CONFIG_PATH") | docker run --rm -i --network none ${cc_env[*]} -w $cc_workdir --entrypoint node $(q "$PEER_TAG") /app/dist/tools/check-config.mjs - --profile $CONFIG_PROFILE"
   if [ "$DRY" != 1 ]; then
     # Held in memory only (it carries tokens); never echoed.
     cc_text="$(ssh -o BatchMode=yes -- "$HOST" "${SUDO}cat $(q "$CONFIG_PATH")")" \
       || { echo "FAILED: cannot read $CONFIG_PATH on $HOST; refusing to deploy" >&2; exit 1; }
     cc_rc=0
-    printf '%s\n' "$cc_text" | docker run --rm -i --network none -w "$cc_workdir" --entrypoint node "$PEER_TAG" \
+    printf '%s\n' "$cc_text" | docker run --rm -i --network none "${cc_env[@]}" -w "$cc_workdir" --entrypoint node "$PEER_TAG" \
       /app/dist/tools/check-config.mjs - --profile "$CONFIG_PROFILE" || cc_rc=$?
     unset cc_text
     case "$cc_rc" in

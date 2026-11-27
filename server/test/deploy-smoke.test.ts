@@ -50,8 +50,13 @@ if [ "$1" = compose ]; then
   shift; f=""; while [ "$1" = -f ]; do f="$2"; shift 2; done
   if [ -n "$f" ]; then [ -f "$f" ] || exit 1; else [ -f compose.yaml ] || [ -f docker-compose.yml ] || exit 1; fi
   [ "$1" = config ] || exit 0
-  if [ "$PWD" = "$FAKE_ENGINE_DIR" ]; then echo "$FAKE_ENGINE_IMAGES"; else echo "$FAKE_PEER_IMAGES"; fi; exit 0
+  if [ "$PWD" = "$FAKE_ENGINE_DIR" ]; then echo "$FAKE_ENGINE_IMAGES"; else echo "$FAKE_PEER_IMAGES"; fi
+  # OT3-942: the full config (not --images) also carries the peer's environment.
+  [ "$2" != --images ] && [ "$PWD" != "$FAKE_ENGINE_DIR" ] && [ -n "$FAKE_PEER_ENV" ] && printf '%s\n' "$FAKE_PEER_ENV"
+  exit 0
 fi
+# OT3-942: the engine image's build stamp.
+case " $* " in *" /srv/engine-version.txt "*) [ -n "$FAKE_ENGINE_VER" ] && echo "$FAKE_ENGINE_VER"; exit 0 ;; esac
 case "$1 $2" in
   "info -f") echo "$FAKE_DOCKER_ROOT"; exit 0 ;;
   "image inspect")
@@ -96,7 +101,7 @@ function deployRun(h: Host, args: string[], env: Record<string, string> = {}, ur
       FAKE_ENGINE_DIR: h.engineDir, FAKE_ENGINE_IMAGES: 'opentes3:prod', FAKE_PEER_IMAGES: 'opentes3-mp:prod',
       FAKE_DOCKER_ROOT: h.dir, FAKE_SIZE: '1048576',
       FAKE_EXISTING: 'openmw-mp:prev=sha256:19d896f73cdd opentes3-mp:prev=sha256:a4768da6927c opentes3:prev=sha256:5835c81a5712',
-      ENGINE_TAG: '', PEER_TAG: '', ...env,
+      ENGINE_TAG: '', PEER_TAG: '', FAKE_PEER_ENV: '', FAKE_ENGINE_VER: '', ...env,
     },
   });
   return { ...r, calls: readFileSync(h.log, 'utf8').split('\n').filter(Boolean) };
@@ -472,4 +477,23 @@ test('OT3-544 G1: without sudo an owner-only config fails the smoke before anyth
   assert.equal(r.status, 1);
   assert.match(r.stderr, /cannot read \S+config\.toml/);
   assert.ok(!r.calls.some((c) => c.startsWith('run ')), 'no container started');
+});
+
+test('OT3-942: the engine build being shipped and the compose env pin reach the config check', skip, () => {
+  const h = fakeHost();
+  const cfg = ['--config-path', join(h.dataDir, 'config.toml')];
+  const r = deployRun(h, [...TAGS, ...cfg], { FAKE_ENGINE_VER: '35f9f483822b', FAKE_PEER_ENV: '    environment:\n      OMW_ENGINE_PIN: 87f67b33ab66\n      LOG_LEVEL: info' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /engine build +35f9f483822b \(opentes3:prod\); compose env pin: 87f67b33ab66/);
+  assert.match(r.stdout, /docker run --rm -i --network none -e OPENTES3_SERVED_ENGINE=35f9f483822b -e OPENTES3_ENGINE_PIN=87f67b33ab66 -w \/app --entrypoint node opentes3-mp:prod \/app\/dist\/tools\/check-config\.mjs/);
+  // A blank compose pin (`\${OMW_ENGINE_PIN:-}`) passes none; no stamp in the image passes no build.
+  const blank = deployRun(fakeHost(), [...TAGS, '--config-path', join(h.dataDir, 'config.toml')], { FAKE_PEER_ENV: '      OMW_ENGINE_PIN: ""' });
+  assert.equal(blank.status, 0, blank.stdout + blank.stderr);
+  assert.match(blank.stdout, /engine build +unknown \(opentes3:prod\); compose env pin: none/);
+  assert.match(blank.stdout, /docker run --rm -i --network none {2}-w \/app/);
+  // Something else than a hash in the compose pin: a WARN, and the file's pin is judged.
+  const odd = deployRun(fakeHost(), [...TAGS, '--config-path', join(h.dataDir, 'config.toml')], { FAKE_PEER_ENV: '      - OPENTES3_ENGINE_PIN=$(id)' });
+  assert.match(odd.stdout, /compose env pin: other/);
+  assert.match(odd.stderr, /sets an engine pin that is not 12 hex/);
+  assert.doesNotMatch(odd.stdout, /-e OPENTES3_ENGINE_PIN=/);
 });

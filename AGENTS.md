@@ -202,6 +202,13 @@ for **each** deploy.
    - Always run it with `--dry-run` first and read the output. The dry run also runs the
      read-only host pre-flight over ssh (sudo, compose images, config readable, disk free, which
      `:prev` tags get overwritten) and stops on any mismatch.
+   - **Engine pin (OT3-942):** every bake has a new engine hash. The config check judges
+     `[engine] pin` (or the compose env's `OPENTES3_ENGINE_PIN`/`OMW_ENGINE_PIN`, which wins)
+     against the engine image being shipped: a mismatch is an ERROR that refuses the deploy under
+     `enforce = "refuse"` (every player would get BAD_ENGINE), a WARN under `"warn"`. Put the new
+     hash (`docker run --rm --entrypoint cat opentes3:prod /srv/engine-version.txt`) in the live
+     config before the deploy. It also warns when the config's own `[sharing] peerClientScripts`
+     drops `dagothdoordetector`, `endgame` or `ashvampire` (OT3-900/901 moved them into the default).
    - The script tags `:prev`, ships with `docker save | ssh docker load`, **smoke-tests the new
      images beside the live site** (OT3-117, `deploy/lib/smoke-candidate.sh`: internal network,
      scratch copy of the config, live mounts read-only, memory-capped; a failure aborts with the

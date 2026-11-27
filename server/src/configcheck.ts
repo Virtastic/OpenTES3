@@ -13,7 +13,7 @@
 
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Config } from './config';
+import { DEFAULT_PEER_CLIENT_SCRIPTS, type Config } from './config';
 import { PHASE_TABLE_FILES } from './core/content-table';
 import { checkSchema, checkStamp, describeProblem, readStamp } from './core/tables';
 import { isPrivateAddress, validateProxyTrust } from './net/http';
@@ -55,6 +55,9 @@ export interface CheckOptions {
    *  server knows (server.ts reads accounts.db and admin-totp.json); the pre-deploy tool sees
    *  the config file alone and leaves it undefined. */
   adminTotp?: { owners: number; unenrolled: number };
+  /** OT3-942: the 12-hex engine build about to be served (the engine image's
+   *  /srv/engine-version.txt; deploy-compose.sh passes it). Undefined = not known here. */
+  servedEngine?: string;
 }
 
 /** The soak that IS measured (server/README.md "Measured capacity"): 24 protocol-level bots, no
@@ -121,6 +124,19 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
   else if (cfg.engine.pin === '') add('engine.enforce', '[engine] enforce', 'WARN',
     '"refuse" with no pin: the first arrival is the standard, so on an empty server a foreign build becomes it', 'set [engine] pin');
   else add('engine.enforce', '[engine] enforce', 'OK', 'refuse, pinned');
+  // OT3-942: every bake has a new hash and no deploy step moves the pin, so a pin that was right
+  // for the last release is wrong for the next one.
+  const served = (o.servedEngine ?? '').trim().toLowerCase();
+  if (/^[0-9a-f]{12}$/.test(served) && cfg.engine.pin !== '') {
+    const pin = cfg.engine.pin.trim().toLowerCase();
+    const fix = `pin = "${served}" in [engine], or OPENTES3_ENGINE_PIN=${served} where the compose env sets it (the env wins)`;
+    if (pin === served) add('engine.pin_served', '[engine] pin', 'OK', `matches the engine being served (${served})`);
+    else if (cfg.engine.enforce === 'refuse') add('engine.pin_served', '[engine] pin', 'ERROR',
+      `pinned to ${pin}, but the engine being served is ${served}: with enforce = "refuse" EVERY player is turned away with BAD_ENGINE (core/manifest.ts EngineGate)`, fix);
+    else if (cfg.engine.enforce === 'warn') add('engine.pin_served', '[engine] pin', 'WARN',
+      `pinned to ${pin}, but the engine being served is ${served}: every client logs engine.hash_mismatch, so the check tells nothing`, fix);
+    else add('engine.pin_served', '[engine] pin', 'INFO', `pinned to ${pin}, the engine being served is ${served} (enforce = "off": not checked)`);
+  }
 
   // ---- client address through the proxy chain (net/http.ts) ----------------------------------
   try {
@@ -243,6 +259,15 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
     'enforce: a co-fighter outside the killer\'s party reads as a bystander and loses the kill\'s journal stage until relog (core/killeffects.ts)',
     pt ? 'killEffectCheck = "observe" and read omwmp_kill_effect_bystander_total after the playtest' : undefined);
   else if (cfg.sharing.killEffectCheck === 'off') add('sharing.kill_effect', '[sharing] killEffectCheck', 'WARN', 'off: bystander kill effects are neither counted nor refused', 'killEffectCheck = "observe"');
+  // OT3-942: the defaults hold scripts the peer must never run for everyone (OT3-900, OT3-901);
+  // a config that sets the key replaces the whole list.
+  if (!cfg.sharing.scriptClasses) {
+    const have = new Set(cfg.sharing.peerClientScripts.map((s) => s.toLowerCase()));
+    const lost = DEFAULT_PEER_CLIENT_SCRIPTS.filter((s) => !have.has(s));
+    if (lost.length) add('sharing.peer_client_scripts', '[sharing] peerClientScripts', 'WARN',
+      `lacks ${lost.join(', ')} from the shipped list: the sim peer runs ${lost.length === 1 ? 'it' : 'them'} for the whole world (endgame/dagothdoordetector: one character's ending kills the shared Dagoth Ur, OT3-901; ashvampire: every vampire death weakens him for everyone, OT3-900)`,
+      `peerClientScripts = [${DEFAULT_PEER_CLIENT_SCRIPTS.map((s) => `"${s}"`).join(', ')}] plus your own, or remove the key to take the default`);
+  }
   if (!cfg.sharing.peerStoryIsolation && !cfg.sharing.scriptClasses) add('sharing.peer_story', '[sharing] peerStoryIsolation', 'WARN',
     'off with scriptClasses off: a sim-peer write to a story global can outrank a character\'s own (server.ts:917)', 'peerStoryIsolation = true');
 

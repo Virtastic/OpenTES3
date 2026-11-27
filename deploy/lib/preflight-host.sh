@@ -23,6 +23,9 @@
 #   config ok|FAIL|none        data ok|FAIL             data_owner <uid:gid>|?
 #   backup_dir exists <mode> <owner>|create             disk_kb <available KiB>|?
 #   prev <tag> <image id>|none
+#   engine_pin_env <12 hex>|none|other   OT3-942: the engine pin the peer project's compose env
+#                              sets (OPENTES3_ENGINE_PIN, else OMW_ENGINE_PIN; blank = none). The
+#                              pin is not a secret; nothing else of the compose config is printed.
 set -u
 
 if [ $# -ne 8 ] && [ $# -ne 9 ]; then echo "usage: preflight-host.sh SUDO ENGINE_DIR PEER_DIR CONFIG DATA_DIR BACKUP_DIR ENGINE_PREV PEER_PREV [COMPOSE_FILE]" >&2; exit 2; fi
@@ -53,6 +56,21 @@ compose_images() {
 }
 echo "images_engine $(compose_images "$ED")"
 echo "images_peer $(compose_images "$PD")"
+
+compose_pin() {
+  ( cd "$1" 2>/dev/null || { echo none; exit 0; }
+    f=(); cf="$(compose_file "$1")"; [ -z "$cf" ] || f=(-f "$cf")
+    cfg="$(docker compose "${f[@]}" config 2>/dev/null)" || { echo none; exit 0; }
+    for n in OPENTES3_ENGINE_PIN OMW_ENGINE_PIN; do
+      # environment as a map (KEY: value) or a list (- KEY=value); value quotes stripped
+      v="$(printf '%s\n' "$cfg" | sed -nE "s/^[[:space:]]*(-[[:space:]]*)?[\"']?$n[\"']?[[:space:]]*[:=][[:space:]]*//p" | head -n1 | tr -d "\"' \r")"
+      [ -n "$v" ] && [ "$v" != null ] || continue
+      if printf '%s' "$v" | grep -Eq '^[0-9a-fA-F]{12}$'; then echo "$v"; else echo other; fi
+      exit 0
+    done
+    echo none )
+}
+echo "engine_pin_env $(compose_pin "$PD")"
 
 if [ "$CFG" = - ]; then
   echo "config none"
