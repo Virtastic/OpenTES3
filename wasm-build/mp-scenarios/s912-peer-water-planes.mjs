@@ -11,9 +11,9 @@
 // describeSimPeerWater, said whenever the decision changes; parsed by _waterplanes.mjs):
 //   1. A in Seyda Neen (the peer holds the exterior), then B in a DRY interior (Arrille's
 //      Tradehouse): the peer lists the tradehouse as a held dry interior and the shared plane is
-//      still on at 0 because an exterior is held.
+//      still on at -1 (the ESM3 exterior level) because an exterior is held.
 //   2. C in a WET interior (Addamasartus, water at -760 in Morrowind.esm INTV): the peer gives
-//      Addamasartus a room plane of its own at -760, and the shared plane is still on at 0.
+//      Addamasartus a room plane of its own at -760, and the shared plane is still on at -1.
 //   3. No line said while an exterior was held ever turned the shared plane off or moved it.
 // The room filtering of those planes (who meets which) is covered by testwaterplane.cpp and the
 // phasefilter host tests; this is the real engine's scene wiring (scene.cpp was first compiled by
@@ -61,7 +61,7 @@ export default async function run(ctx) {
   await b.waitFor(held, 180_000, `B: "${DRY}" has a holder (the peer holds it beside the exterior)`);
   const dry = await waitPlanes(ctx, (p) => listsDry(p, DRY), `the peer lists "${DRY}" among its held dry interiors`);
   ctx.log(`dry interior held: ${dry.text.slice(dry.text.indexOf('water planes'))}`);
-  assert.ok(exteriorPlaneOn(dry), `OT3-912: with "${DRY}" loaded after the exterior the shared plane is not on at 0 for the held exterior: ${dry.text}`);
+  assert.ok(exteriorPlaneOn(dry), `OT3-912: with "${DRY}" loaded after the exterior the shared plane is not on at the exterior level (-1) for the held exterior: ${dry.text}`);
 
   // 2. A wet interior: its own room plane at its own level.
   const c = await ctx.launchClient('wp-c', '', { ...BOOT, startCell: WET });
@@ -77,7 +77,7 @@ export default async function run(ctx) {
   const all = planes(ctx);
   const first = all.findIndex((p) => p.shared.why === 'exterior');
   const bad = all.slice(Math.max(0, first)).filter((p) => p.shared.why !== 'exterior' || !exteriorPlaneOn(p));
-  ctx.log(`${all.length} water planes line(s) from the peer; ${bad.length} after the first exterior that did not keep the shared plane on at 0`);
+  ctx.log(`${all.length} water planes line(s) from the peer; ${bad.length} after the first exterior that did not keep the shared plane on at -1`);
   assert.equal(bad.length, 0, `OT3-912: the shared plane left the exterior's hands with an exterior held: ${bad.map((p) => p.text).join(' || ')}`);
-  ctx.log(`PASS: the dry interior left the exteriors' water on at 0, and ${WET} got its own plane at ${WET_LEVEL}`);
+  ctx.log(`PASS: the dry interior left the exteriors' water on at -1, and ${WET} got its own plane at ${WET_LEVEL}`);
 }

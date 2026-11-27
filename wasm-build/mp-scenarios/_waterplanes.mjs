@@ -3,7 +3,7 @@
 // OT3-912/913: THE SIM PEER'S WATER PLANES, AS IT SAYS THEM. Library, not a scenario (leading
 // underscore). Scene::syncSimPeerWater says one "[mp] water planes: ..." line whenever what it
 // decided changes (openmw/apps/openmw/mwworld/waterplane.hpp describeSimPeerWater):
-//   water planes: shared on at 0 (an exterior is held) | rooms: Addamasartus at -760 | dry: Seyda Neen, Arrille's Tradehouse
+//   water planes: shared on at -1 (an exterior is held) | rooms: Addamasartus at -760 | dry: Seyda Neen, Arrille's Tradehouse
 // The format is pinned on both sides: testwaterplane.cpp (the C++ text) and
 // server/test/simpeerwater.test.ts (this parser reads those exact strings).
 
@@ -49,8 +49,11 @@ export function waterPlaneLines(lines) {
 }
 
 const lc = (s) => String(s).toLowerCase();
-/** The shared plane stayed on at the exterior's level 0 because an exterior was held. */
-export const exteriorPlaneOn = (p) => p.shared.on === true && p.shared.at === 0 && p.shared.why === 'exterior';
+/** A Morrowind (ESM3) exterior's water level: OpenMW puts it at -1, not 0 (mwworld/cell.cpp,
+ *  `mWaterHeight = -1.f`); s912's first run (sweep c2ab0bde) logged "shared on at -1". */
+export const EXTERIOR_WATER = -1;
+/** The shared plane stayed on at the exterior's level because an exterior was held. */
+export const exteriorPlaneOn = (p) => p.shared.on === true && p.shared.at === EXTERIOR_WATER && p.shared.why === 'exterior';
 /** `p` lists `cell` among the held dry interiors. */
 export const listsDry = (p, cell) => p.dry.some((d) => lc(d) === lc(cell));
 /** `p` gives `cell` a room plane of its own; at `level` when given. */

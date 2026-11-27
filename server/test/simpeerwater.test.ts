@@ -135,11 +135,11 @@ const loadWater = async () => await import(pathToFileURL(WATER_LIB).href) as Wat
 
 test('s912 reads the line the peer says (the C++ test\'s strings)', { skip: skipLib }, async () => {
   const { parseWaterPlanes, exteriorPlaneOn, listsDry, roomPlaneOf } = await loadWater();
-  const line = '[22:44:02.190 I] [mp] water planes: shared on at 0 (an exterior is held) | rooms: Addamasartus at -760; Zeta Cave at -760'
+  const line = '[22:44:02.190 I] [mp] water planes: shared on at -1 (an exterior is held) | rooms: Addamasartus at -760; Zeta Cave at -760'
     + ' | dry: Arrille; Seyda Neen, Census and Excise Office';
   const p = parseWaterPlanes(line);
   assert.ok(p);
-  assert.deepEqual(p.shared, { on: true, at: 0, why: 'exterior' });
+  assert.deepEqual(p.shared, { on: true, at: -1, why: 'exterior' });
   assert.equal(exteriorPlaneOn(p), true);
   assert.deepEqual(roomPlaneOf(p, 'addamasartus'), { cell: 'Addamasartus', level: -760 });
   assert.equal(listsDry(p, 'Seyda Neen, Census and Excise Office'), true, 'a cell name with a comma is one name');
