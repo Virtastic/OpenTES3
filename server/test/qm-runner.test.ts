@@ -69,6 +69,7 @@ interface Lib {
   REACH_FLOOR?: number;
   retryReach?: (reach: number | undefined, tooFar?: number) => number;
   aimAt?: (row: (P & Record<string, unknown>) | null, at: Partial<P> | null | undefined) => (P & Record<string, unknown>) | null;
+  matrixTotals?: (rows: { verdict?: string; b?: { verdict?: string } }[], side?: string) => Record<string, number>;
 }
 type Locals = { present?: boolean; scripted?: boolean; d?: number; vars?: Record<string, number> };
 type P = { x: number; y: number; z: number };
@@ -706,4 +707,23 @@ test('OT3-934: after a too-far Activate the next approach aims at the body the A
   assert.match(talk, /if \(next === 'approach'\) \{\n\s+tooFar\+\+;\n\s+aim = r\.npcAt \?\? null;/);
   const near = dlg.slice(dlg.indexOf('export async function moveNear('), dlg.indexOf('const lockOf'));
   assert.ok(near.indexOf('t = aimAt(t, at);') > 0 && near.indexOf('t = aimAt(t, at);') < near.indexOf('let s = standing(t, me, reach);'), 'moveNear measures against the aim');
+});
+
+test('OT3-645: a pair matrix totals the second character too (f8a771dc: A "blocked 2" hid 15 B blocks)', { skip }, async () => {
+  const { matrixTotals } = await load();
+  assert.equal(typeof matrixTotals, 'function', '_qmrun.mjs exports matrixTotals');
+  const rows = [
+    { verdict: 'orphan' }, // fg_sanit: no step, no B row
+    { verdict: 'seams', b: { verdict: 'blocked@100' } }, // fg_beneranbounty
+    { verdict: 'blocked@75', b: { verdict: 'blocked@100' } }, // fg_telasero
+    { verdict: 'blocked@50', b: { verdict: 'seams' } }, // b6_omanihort
+    { verdict: 'seams', b: { verdict: 'seams' } },
+  ];
+  assert.deepEqual(matrixTotals!(rows), { orphan: 1, seams: 2, blocked: 2 });
+  assert.deepEqual(matrixTotals!(rows, 'b'), { orphan: 1, blocked: 2, seams: 2 });
+  assert.deepEqual(matrixTotals!([], 'b'), {});
+  const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
+  assert.match(src, /const totalsB = b \? matrixTotals\(rows, 'b'\) : undefined;/);
+  assert.match(src, /totals, \.\.\.\(totalsB \? \{ totalsB \} : \{\}\), leaks, rows/);
+  assert.match(src, /MATRIX TOTALS \$\{JSON\.stringify\(totals\)\}\$\{totalsB \? ` B \$\{JSON\.stringify\(totalsB\)\}` : ''\}/);
 });

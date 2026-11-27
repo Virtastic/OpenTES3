@@ -486,9 +486,16 @@ probe row, which lags a walking NPC, drew her 157 u away, inside moveNear's 160 
 a too-far Activate the next approach aims at the body the Activate measured (the report's `npcAt`,
 `_qmrun.mjs aimAt`) within a tighter reach (`retryReach`: 160, 96, then 80).
 
-**Still to do**: the first run on a baked image, script classes off and on; every `blocked`
-row becomes a ticket; the totals go into docs/GATE-EVIDENCE-V2.md. Then persuasion and message
-boxes in the bot, which turn some `unsupported` seams into steps.
+**Pair totals (OT3-645, audit 2026-11-27)**: a pair run's totals counted A's verdicts only
+(f8a771dc pair: "seams 126, blocked 2" while 15 rows had B blocked). The JSON now carries
+`totalsB` beside `totals`, and the `MATRIX TOTALS` line prints `B {...}` (`_qmrun.mjs matrixTotals`).
+
+**Still to do**: every run so far (80f43aa0 to f8a771dc) used `QUEST_FILTER='^(a1_|a2_|b[1-8]_|c3_|fg_|ee_)'`
+(129 of the 772 plans, quests only) with script classes off. The acceptance wants all plans
+(Morrowind, Tribunal, Bloodmoon; quests, rank-ups and readmissions), script classes off and on,
+both totals in docs/GATE-EVIDENCE-V2.md, and a ticket per `blocked` row. A pair run of 129 plans
+took about 3.5 h, so all 772 overrun one `QUEST_BUDGET_MIN=720` run: split by `QUEST_FILTER`.
+Then persuasion and message boxes in the bot, which turn some `unsupported` seams into steps.
 
 ## The original plan (kept for the reasoning)
 

@@ -606,3 +606,18 @@ export function aimAt(row, at) {
   if (!at || ![at.x, at.y, at.z].every((v) => Number.isFinite(Number(v)))) return row ?? null;
   return { ...(row ?? {}), x: Number(at.x), y: Number(at.y), z: Number(at.z) };
 }
+
+// ---- THE SECOND CHARACTER'S TOTALS (OT3-645 audit 2026-11-27). A pair run's totals counted A's
+// verdicts only: f8a771dc pair read "seams 126, blocked 2" while 15 of its rows had B blocked, and
+// "how far a second character one stage behind gets" is half of the matrix's acceptance.
+
+/** Verdict counts of a matrix's rows ('blocked@50' counts as 'blocked'): A's (`side` 'a'), or B's
+ *  ('b': a row's B verdict, else its own, as for a plan with no step that neither played). */
+export function matrixTotals(rows, side = 'a') {
+  const out = {};
+  for (const r of rows ?? []) {
+    const v = String((side === 'b' ? r?.b?.verdict : undefined) ?? r?.verdict ?? 'not-run').replace(/@.*/, '');
+    out[v] = (out[v] ?? 0) + 1;
+  }
+  return out;
+}

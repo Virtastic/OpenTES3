@@ -72,6 +72,7 @@ import { bot, changeCellAndBack, choose, clearWindows, closeAll, goodbye, pickTo
 import { toughen } from './_journey.mjs';
 import { toughenSteps } from './_qmrun.mjs'; // OT3-909
 import { RESET_REAL_MS, resetNote, SHARED_RESET_HOURS, sharedReset } from './_qmrun.mjs'; // OT3-933
+import { matrixTotals } from './_qmrun.mjs'; // OT3-645
 
 export const managedPeer = true;
 // OT3-888: an `hour` seam rests this character's own clock (rest:). Under the shipped "shared" sky
@@ -810,10 +811,10 @@ export default async function run(ctx) {
     rows.push(row);
     ctx.log(`MATRIX ${row.verdict} ${plan.id} [${plan.kind} ${plan.exp} ${plan.line} planned=${plan.class}]${rowB ? ` B=${rowB.verdict}` : ''}${row.blocked ? ` why: ${row.why}` : ''}${rowB?.blocked ? ` B why: ${rowB.why}` : ''}${row.seams.length ? ` seams: ${row.seams.join('; ')}` : ''}`);
   }
-  const totals = {};
-  for (const r of rows) { const k = r.verdict.replace(/@.*/, ''); totals[k] = (totals[k] ?? 0) + 1; }
+  const totals = matrixTotals(rows);
+  const totalsB = b ? matrixTotals(rows, 'b') : undefined; // OT3-645: the second character's too
   const out = matrixPath(process.env, ROOT, ctx.runId, MODE, { join, isAbsolute });
-  const body = JSON.stringify({ mode: MODE, fresh: FRESH, scriptClasses: process.env.HARNESS_SCRIPT_CLASSES ?? '', filter: process.env.QUEST_FILTER ?? '', totals, leaks, rows }, null, 1) + '\n';
+  const body = JSON.stringify({ mode: MODE, fresh: FRESH, scriptClasses: process.env.HARNESS_SCRIPT_CLASSES ?? '', filter: process.env.QUEST_FILTER ?? '', totals, ...(totalsB ? { totalsB } : {}), leaks, rows }, null, 1) + '\n';
   const write = (f) => { mkdirSync(join(f, '..'), { recursive: true }); writeFileSync(f, body); ctx.log(`matrix written to ${f}`); };
   try { write(out); } catch (e) {
     // OT3-865: a host path the harness container cannot see (349d6da7: EACCES on mkdir).
@@ -821,7 +822,7 @@ export default async function run(ctx) {
     ctx.log(`(the matrix could not be written to ${out}: ${e.message}; writing ${alt} instead)`);
     try { write(alt); } catch (e2) { ctx.log(`(nor to ${alt}: ${e2.message})`); }
   }
-  ctx.log(`MATRIX TOTALS ${JSON.stringify(totals)}; leaks ${leaks.length}`);
+  ctx.log(`MATRIX TOTALS ${JSON.stringify(totals)}${totalsB ? ` B ${JSON.stringify(totalsB)}` : ''}; leaks ${leaks.length}`);
   for (const l of leaks) ctx.log(`LEAK ${l}`);
   const playedAny = rows.some((r) => r.verdict === 'played' || r.verdict === 'seams');
   assert.ok(plans.length === 0 || playedAny, `not one plan could be played: the runner is broken (first rows: ${JSON.stringify(rows.slice(0, 3))})`);
