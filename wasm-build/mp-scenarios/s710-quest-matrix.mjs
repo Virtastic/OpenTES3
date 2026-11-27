@@ -73,6 +73,7 @@ import { toughen } from './_journey.mjs';
 import { toughenSteps } from './_qmrun.mjs'; // OT3-909
 import { RESET_REAL_MS, resetNote, SHARED_RESET_HOURS, sharedReset } from './_qmrun.mjs'; // OT3-933
 import { matrixTotals } from './_qmrun.mjs'; // OT3-645
+import { teachBeforeTrip } from './_qmrun.mjs'; // OT3-935
 
 export const managedPeer = true;
 // OT3-888: an `hour` seam rests this character's own clock (rest:). Under the shipped "shared" sky
@@ -544,6 +545,11 @@ async function playTalk(ctx, c, cells, plan, step, side, seams) {
   // cell, then the rest: the 349d6da7 run talked in the victim's cell ("not seen", OT3-865).
   const ordered = seamOrder(step.seams);
   const trips = ordered.filter((s) => s.k === 'dead' && s.cell && s.pos);
+  // OT3-935: a first conversation that can open on its own as we come near (a Hello line's
+  // ForceGreeting) lists only the topics known when it opens: teach the plan's topic before the trip.
+  const taughtEarly = teachBeforeTrip(step)
+    ? await teachIfUnknown(ctx, c, step, seams, `before the trip to ${step.npc} (${step.helloGreets ? `its Hello line ${step.helloGreets} ForceGreets as we come near` : 'firstTalk'})`)
+    : false;
   const deaths = () => deathsOf(ctx.serverLogTail ? ctx.serverLogTail(1e9) : '', c.name);
   let died = deaths();
   let arrived = died; // OT3-911: the deaths counted when the character last stood by the speaker
@@ -606,7 +612,7 @@ async function playTalk(ctx, c, cells, plan, step, side, seams) {
   for (let life = 0; ; life++) {
     const dLife = deathCount(ctx, c);
     try {
-      r = await converse(ctx, c, cells, plan, step, side, seams);
+      r = await converse(ctx, c, cells, plan, step, side, seams, taughtEarly);
       if (r === null) return { seams }; // the speaker's own ForceGreeting played the step
       break;
     } catch (e) {
@@ -636,22 +642,34 @@ async function playTalk(ctx, c, cells, plan, step, side, seams) {
   return { seams };
 }
 
+const lockNow = async (c) => { try { return JSON.parse(String(await c.eval('window.omw.state.dialogueLock||"null"'))); } catch { return null; } };
+
+/** Teach a talk step's topic when this character does not know it yet (OT3-888); `when` goes on
+ *  the seam. Resolves true when it taught it. */
+async function teachIfUnknown(ctx, c, step, seams, when) {
+  await c.cmd('topics');
+  await ctx.sleep(500);
+  if (String(await c.eval('window.omw.state.topics||""')).toLowerCase().split(',').includes(step.topic)) return false;
+  await teachTopic(c, step.topic);
+  seams.push(`TOPIC "${step.topic}" taught with topic: ${when}`);
+  return true;
+}
+
 /** One conversation of a talk step (OT3-898: split out so a death in it talks again): the talk,
  *  the topic and the choices. Resolves the last report, or null when the speaker's own
  *  ForceGreeting already played the step (OT3-888). Throws Blocked. */
-async function converse(ctx, c, cells, plan, step, side, seams) {
+async function converse(ctx, c, cells, plan, step, side, seams, taughtEarly = false) {
   const fail = (why) => { throw new Blocked(why); };
   // OT3-888: a topic only the first conversation can ask (`firstTalk`: the Grand Inquisitor's later
   // greetings are SetFight 100 and Goodbye) is taught BEFORE it when not known, never after.
-  let taughtBefore = false;
-  if (step.topic && step.firstTalk) {
-    await c.cmd('topics');
-    await ctx.sleep(500);
-    if (!String(await c.eval('window.omw.state.topics||""')).toLowerCase().split(',').includes(step.topic)) {
-      await teachTopic(c, step.topic);
-      taughtBefore = true;
-      seams.push(`TOPIC "${step.topic}" taught with topic: before the first conversation (firstTalk)`);
-    }
+  // OT3-935: playTalk taught it before the trip already (taughtEarly); a teach here, with the
+  // speaker's window already open, comes too late for that window's list, and the block says so.
+  let taughtBefore = !!taughtEarly;
+  let lateTeach = false;
+  if (!taughtBefore && step.topic && step.firstTalk) {
+    const open = adoptOpenTalk({ mode: await c.eval('window.omw.state.uiMode||"none"'), lock: await lockNow(c), npc: step.npc, firstTalk: true });
+    taughtBefore = await teachIfUnknown(ctx, c, step, seams, 'before the first conversation (firstTalk)');
+    lateTeach = open && taughtBefore;
   }
   let r;
   // OT3-889: a death at the talk (A in Ald Daedroth's antechamber: the window opened and a dead
@@ -683,7 +701,7 @@ async function converse(ctx, c, cells, plan, step, side, seams) {
   const greet = r; // what the conversation opened with (its greeting INFO, or adopted)
   // OT3-891: the greeting is the first response that is not a voice bark (2771453d named an Attack
   // voice line, said after the greeting, as the Grand Inquisitor's greeting).
-  const greetSaid = () => ` (greeting INFO ${greetingInfo(greet) || '?'}${greet?.adopted ? ', a conversation it opened itself' : ''}${greet?.goodbye ? ', Goodbye only' : ''}${taughtBefore ? '; topic taught before the talk' : ''})`;
+  const greetSaid = () => ` (greeting INFO ${greetingInfo(greet) || '?'}${greet?.adopted ? ', a conversation it opened itself' : ''}${greet?.goodbye ? ', Goodbye only' : ''}${taughtBefore ? '; topic taught before the talk' : ''}${lateTeach ? ', after its window had opened: its list was built without it' : ''})`;
   if (step.topic) {
     if (!(r.topics ?? []).includes(step.topic)) {
       if (unofferedTopic(step, taughtBefore || !!greet?.adopted) === 'fail') fail(`${step.npc} does not offer "${step.topic}" in the first conversation even taught before it (offered ${JSON.stringify(r.topics)})${greetSaid()}`);

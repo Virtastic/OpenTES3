@@ -445,6 +445,20 @@ a product bug:
   are a2_4_miloprisonsafe (Grand Inquisitor), b2_ahemmusasafe 20 (Hlireni Indavel) and ms_ragruzgob
   (Ra'Gruzgob). A pair row now prints B's reason too (`B why:`). On 358f964e,
   a2_4_miloprisonsafe's `B=blocked@100` had no reason anywhere in the log.
+- OT3-935, pair B still blocked a2_4_miloprisonsafe at 100 on 358f964e and f8a771dc: B adopted the
+  window his Hello line opened, and it offered nothing ("offered []", not Goodbye). This was the
+  runner, not one character's conversation reaching the other. The Hello line has a
+  `TalkedToPC == 0` filter and runs on B's own engine, so B's copy of him had not been talked to.
+  A's answer (30608182281366221362) sets no Fight. The dialogue window builds its topic list only
+  when it opens and after an answer (`mwgui/dialogue.cpp` setPtr -> updateTopics), and
+  `DialogueManager::addTopic` does not touch a window that is already open. The plan's topic was
+  taught in his cell, after the arrival and the item and disposition seams. A known "proper
+  authorization" is always listed, because its fallback line has no filter. So B's window opened
+  before the teach. B walks into a cell the peer already holds around A, with him there at once,
+  so B's Hello comes before its teach, while A's came after its own. `teachBeforeTrip`: the topic
+  of a `firstTalk` or `helloGreets` step is now taught before the trip to the speaker, so a
+  window that opens on arrival lists it. A teach made in the speaker's cell while the window is
+  already open is named on the block ("after its window had opened").
 
 **The f8a771dc runs (OT3-911)**: two talks failed because the character no longer stood where it
 had arrived:

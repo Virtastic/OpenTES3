@@ -70,6 +70,7 @@ interface Lib {
   retryReach?: (reach: number | undefined, tooFar?: number) => number;
   aimAt?: (row: (P & Record<string, unknown>) | null, at: Partial<P> | null | undefined) => (P & Record<string, unknown>) | null;
   matrixTotals?: (rows: { verdict?: string; b?: { verdict?: string } }[], side?: string) => Record<string, number>;
+  teachBeforeTrip?: (step: { topic?: string; firstTalk?: boolean; helloGreets?: string } | null) => boolean;
 }
 type Locals = { present?: boolean; scripted?: boolean; d?: number; vars?: Record<string, number> };
 type P = { x: number; y: number; z: number };
@@ -523,7 +524,7 @@ test('OT3-898: a death inside the conversation talks again; in pair A leaves for
   assert.deepEqual(leaveAhead(s75, { act: 'kill', cell: '1,2', pos: [0, 0, 0] }), { cell: '1,2', pos: [0, 0, 0] });
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
   assert.match(src, /talkAgainAfterDeath\(life, dLife, deathCount\(ctx, c\)\)/);
-  assert.match(src, /r = await converse\(ctx, c, cells, plan, step, side, seams\)/);
+  assert.match(src, /r = await converse\(ctx, c, cells, plan, step, side, seams, taughtEarly\)/);
   assert.match(src, /const ahead = b \? leaveAhead\(step, plan\.steps\[plan\.steps\.indexOf\(step\) \+ 1\]\) : null;/);
 });
 
@@ -726,4 +727,31 @@ test('OT3-645: a pair matrix totals the second character too (f8a771dc: A "block
   assert.match(src, /const totalsB = b \? matrixTotals\(rows, 'b'\) : undefined;/);
   assert.match(src, /totals, \.\.\.\(totalsB \? \{ totalsB \} : \{\}\), leaks, rows/);
   assert.match(src, /MATRIX TOTALS \$\{JSON\.stringify\(totals\)\}\$\{totalsB \? ` B \$\{JSON\.stringify\(totalsB\)\}` : ''\}/);
+});
+
+test('OT3-935: a topic whose first conversation can open on its own is taught before the trip to the speaker', { skip }, async () => {
+  const { teachBeforeTrip, adoptOpenTalk } = await load();
+  assert.equal(typeof teachBeforeTrip, 'function', '_qmrun.mjs exports teachBeforeTrip');
+  // a2_4_miloprisonsafe 100 (the plan quest-plans.mjs writes): both flags.
+  const milo = { act: 'talk', npc: 'grand inquisitor', topic: 'proper authorization', firstTalk: true, helloGreets: '247923152300814562' };
+  assert.equal(teachBeforeTrip!(milo), true);
+  assert.equal(teachBeforeTrip!({ topic: 'x', firstTalk: true }), true, 'a firstTalk step: its later greetings end the talk');
+  assert.equal(teachBeforeTrip!({ topic: 'x', helloGreets: '25270130051054127635' }), true, 'a Hello ForceGreeting opens the window on arrival');
+  assert.equal(teachBeforeTrip!({ topic: 'x' }), false, 'an Activate-opened talk: taught in the old place, reopened if missing');
+  assert.equal(teachBeforeTrip!({ firstTalk: true, helloGreets: '1' }), false, 'no topic, nothing to teach');
+  assert.equal(teachBeforeTrip!(null), false);
+  // B on f8a771dc adopted the window (OT3-896) and it offered [] -- built before the teach.
+  assert.equal(adoptOpenTalk({ mode: 'Dialogue', lock: { ref: 'grand inquisitor', granted: true }, npc: 'grand inquisitor', firstTalk: true }), true);
+  const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
+  const talk = src.slice(src.indexOf('async function playTalk('), src.indexOf('async function converse('));
+  const teach = talk.indexOf('const taughtEarly = teachBeforeTrip(step)');
+  assert.ok(teach > 0, 'playTalk teaches before the trip');
+  const trip = talk.indexOf('await goTo(ctx, c, cells, step.cell, step.pos, side)');
+  assert.ok(trip > teach, 'the teach comes before the first trip to the speaker\'s cell');
+  assert.ok(talk.indexOf('for (const s of trips) seams.push(await applySeam(') > teach, 'and before a dead seam\'s trip');
+  assert.match(talk, /r = await converse\(ctx, c, cells, plan, step, side, seams, taughtEarly\)/);
+  const conv = src.slice(src.indexOf('async function converse('), src.indexOf('const verdictOf ='));
+  assert.match(conv, /let taughtBefore = !!taughtEarly;/);
+  assert.match(conv, /if \(!taughtBefore && step\.topic && step\.firstTalk\)/, 'no second teach after the early one');
+  assert.match(conv, /after its window had opened: its list was built without it/, 'a late teach says why the list lacks it');
 });

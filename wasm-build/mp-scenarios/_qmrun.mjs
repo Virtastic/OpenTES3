@@ -439,6 +439,25 @@ export function adoptOpenTalk({ mode, lock, npc, firstTalk, helloGreets }) {
   return !!lock && lock.granted === true && String(lock.ref ?? '').toLowerCase() === String(npc ?? '').toLowerCase();
 }
 
+// ---- A TOPIC TAUGHT BEFORE THE TRIP (OT3-935). Pair B blocked a2_4_miloprisonsafe at 100 on all
+// four pair runs. On fb598a53 and 2771453d both characters closed the window the Grand Inquisitor's
+// Hello line opened and heard his TalkedToPC 1 greeting (SetFight 100, Goodbye): fixed by OT3-891/896.
+// On 358f964e and f8a771dc B adopted that window and it offered nothing ("offered []", Goodbye not
+// set). Not the product, and not one character's conversation reaching the other: the Hello line
+// (247923152300814562) has a TalkedToPC == 0 filter and runs on B's own engine, so B's Inquisitor
+// had not been talked to there; A's line (30608182281366221362) sets no Fight. The dialogue window
+// builds its topic list when it opens and after each answer only (mwgui/dialogue.cpp setPtr ->
+// updateTopics; DialogueManager::addTopic does not touch an open window), and the plan's topic
+// was taught in the speaker's cell, after the arrival, the item seams and the disposition seam:
+// a window the Hello line opened before that teach lists only what the character knew then (a
+// fresh character: nothing, and "proper authorization" has a fallback line with no filter, so a
+// known topic is always listed). B came into a cell the peer already held around A, the
+// Inquisitor there at once, so its Hello came before its teach; A's came after. The topic of a
+// step whose first conversation can open on its own (`firstTalk`, `helloGreets`) is now taught
+// before the trip to the speaker, so any window that opens on arrival lists it.
+/** Whether a talk step's topic is taught before the trip to its speaker (OT3-935). */
+export const teachBeforeTrip = (step) => !!(step?.topic && (step.firstTalk || step.helloGreets));
+
 // ---- THE TWO BLOCKS 358f964e LEFT, ONE PER MODE (OT3-898). Both were the runner's, not the game's:
 //   - solo b2_ahemmusasafe@30: Ald Daedroth's antechamber (the witches the 2771453d pair already died
 //     to) took the character from 1/35 to 0 between Hlireni Indavel's answer and choice 2, faster
