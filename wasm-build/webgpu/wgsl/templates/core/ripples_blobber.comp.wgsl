@@ -5,7 +5,8 @@
 // lib/water/ripples.glsl for the WebGPU ripples compute path. WebGL2 never compiles the GLSL
 // (it runs compatibility/ripples_*.frag), so wgsl-bake.mjs cannot produce this; keep it in step
 // with the GLSL by hand. Bindings, units and the block layout are in the .reflect sidecar
-// (host test: webgpu/test/scene_logic_test.cpp). Not yet validated by naga or a browser.
+// (host test: webgpu/test/scene_logic_test.cpp). Validated by naga 30.0.1 (OT3-250 test in
+// server/test/webgpu-wgsl.test.ts, with the pinned tools); not yet run in a browser.
 
 struct Params {
     positions: array<vec3<f32>, 100>, // GLSL vec3 positions[MAX_POSITIONS], stride 16

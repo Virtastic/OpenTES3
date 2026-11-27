@@ -634,7 +634,20 @@ test('the host corpus: every web permutation expands (engine ShaderManager), is 
   const cc = spawnSync(process.env['CXX'] || 'c++', ['-std=c++17', '-O1', '-o', exe, join(ROOT, 'wasm-build', 'webgpu', 'test', 'reflect_check.cpp')], { encoding: 'utf8' });
   assert.equal(cc.status, 0, cc.stderr);
   const sidecars = readdirSync(out).filter((f) => f.endsWith('.reflect')).map((f) => join(out, f));
-  assert.equal(sidecars.length, corpus.sources.length);
+  const clips = r.ok.filter((o: Any) => o.clip);
+  assert.equal(sidecars.length, corpus.sources.length + clips.length, 'one sidecar per module and per clip variant');
+  // OT3-250 (WG8): every vertex module that hands passClipDist to its fragment stage (objects,
+  // terrain, groundcover: the scene the water RTT cameras draw) has a hardware clip variant.
+  const clipTemplates = new Set(clips.map((o: Any) => o.template));
+  for (const tpl of ['compatibility/objects.vert', 'compatibility/terrain.vert', 'compatibility/groundcover.vert']) assert.ok(clipTemplates.has(tpl), `${tpl} has a .clip variant`);
+  for (const o of clips) {
+    assert.equal(o.stage, 'vert');
+    const w = readFileSync(join(out, `${o.hash}.vert.clip.wgsl`), 'utf8');
+    assert.ok(w.startsWith('enable clip_distances;\n') && /@builtin\(clip_distances\) omw_clip_distances: array<f32, 1>,/.test(w), o.template);
+    assert.match(readFileSync(join(out, `${o.hash}.vert.clip.wgsl.reflect`), 'utf8'), /^clipdistances$/m);
+    assert.doesNotMatch(readFileSync(join(out, `${o.hash}.vert.wgsl`), 'utf8'), /clip_distances/, 'the base module is the one WebGL2-shaped devices run');
+  }
+  for (const o of r.ok.filter((x: Any) => !x.clip && x.stage === 'vert')) assert.ok(!existsSync(join(out, `${o.hash}.vert.clip.wgsl`)));
   const rc = spawnSync(exe, sidecars, { encoding: 'utf8' });
   assert.equal(rc.status, 0, rc.stdout.slice(-4000));
   // OT3-921: no module negates clip y; OT3-252: exactly the omwfx vertex modules carry the flip flag
@@ -754,4 +767,128 @@ test('OT3-924: permutations carry the UV-animated objects; their expansion reads
   assert.match(a, /diffuseMapUV = \(osg_TextureMatrix0 \* osg_MultiTexCoord0\)\.xy;/);
   assert.doesNotMatch(a, /gl_TextureMatrix/);
   assert.match(src('static'), /diffuseMapUV = \(mat4\(1\.0\) \* osg_MultiTexCoord0\)\.xy;/);
+});
+
+// ---- OT3-250 (WG8): water on WebGPU -----------------------------------------------------------------
+// naga's output shape for a vertex module that hands the GLES water clip distance to its fragment
+// stage (objects.vert after glslang -> naga): a private passClipDist copied into the output struct.
+const NAGA_CLIP_VERT = `struct VertexOutput {
+    @builtin(position) gl_Position: vec4<f32>,
+    @location(0) member: f32,
+    @location(1) member_1: vec2<f32>,
+}
+
+var<private> passClipDist: f32;
+var<private> uv: vec2<f32>;
+var<private> unnamed: vec4<f32>;
+
+fn main_1() {
+    passClipDist = 1f;
+    uv = vec2<f32>(0f);
+    unnamed = vec4<f32>(0f, 0f, 0f, 1f);
+    return;
+}
+
+@vertex 
+fn main(@location(0) osg_Vertex: vec4<f32>) -> VertexOutput {
+    main_1();
+    let _e3 = unnamed;
+    let _e4 = passClipDist;
+    let _e5 = uv;
+    return VertexOutput(_e3, _e4, _e5);
+}
+`;
+
+test('OT3-250: the bake derives a hardware clip-distances variant from every vertex module that outputs passClipDist', opts, async (t) => {
+  const p = await loadPrep();
+  const v: string = p.clipDistancesVariant(NAGA_CLIP_VERT);
+  assert.ok(v.startsWith('enable clip_distances;\n'));
+  assert.match(v, /struct VertexOutput \{\n[\s\S]*@location\(1\) member_1: vec2<f32>,\n    @builtin\(clip_distances\) omw_clip_distances: array<f32, 1>,\n\}/);
+  assert.match(v, /return VertexOutput\(_e3, _e4, _e5, array<f32, 1>\(_e4\)\);/);
+  // purely additive: the base module's text is all still there, in order (the same bindings,
+  // locations and sidecar, so WG6 binds both the same way)
+  const undo = v.replace('enable clip_distances;\n', '').replace('\n    @builtin(clip_distances) omw_clip_distances: array<f32, 1>,', '').replace(', array<f32, 1>(_e4))', ')');
+  assert.equal(undo, NAGA_CLIP_VERT);
+  assert.equal(p.clipDistancesReflect('omw-wgsl-reflect 1\nstage vertex\nentry main\n'), 'omw-wgsl-reflect 1\nstage vertex\nentry main\nclipdistances\n');
+  // no variant: the fragment stage does not read the distance (it stays a private), or the
+  // extra slot would pass maxInterStageShaderVariables
+  assert.equal(p.clipDistancesVariant(NAGA_CLIP_VERT.replace('    let _e4 = passClipDist;\n', '').replace('_e3, _e4, _e5', '_e3, _e5')), null);
+  const full = NAGA_CLIP_VERT.replace('    @location(1) member_1: vec2<f32>,\n',
+    Array.from({ length: 15 }, (_, i) => `    @location(${i + 1}) m${i}: f32,\n`).join(''));
+  assert.equal(p.MAX_INTER_STAGE_VARIABLES, 16);
+  assert.equal(p.clipDistancesVariant(full), null);
+  // not shaped as naga writes it: fail loudly rather than drop the variants
+  assert.throws(() => p.clipDistancesVariant(NAGA_CLIP_VERT.replace('return VertexOutput(_e3, _e4, _e5);', 'return VertexOutput(_e3, _e3, _e5);')), /copied but not returned/);
+  assert.throws(() => p.clipDistancesVariant('fn main() {}'), /no @vertex main/);
+  assert.throws(() => p.clipDistancesVariant(v), /already writes clip_distances/);
+  // the bake writes <hash>.vert.clip.wgsl + .reflect beside the base module, and counts them
+  const bake = read('wasm-build', 'webgpu', 'wgsl-bake.mjs');
+  assert.match(bake, /writeFileSync\(join\(outDir, `\$\{e\.hash\}\.\$\{e\.stage\}\.clip\.wgsl`\), r\.clip\.wgsl\);/);
+  assert.match(bake, /writeFileSync\(join\(outDir, `\$\{e\.hash\}\.\$\{e\.stage\}\.clip\.wgsl\.reflect`\), r\.clip\.reflect\);/);
+  assert.match(bake, /if \(entry\.stage === 'vert'\) \{[\s\S]*?spawnSync\(tools\.naga, \[base \+ '\.clip\.wgsl'\]/);
+  // ...under the name WG6 looks up first, and WG6 reads the directive
+  const logic = read('wasm-build', 'webgpu', 'scene_logic.cpp');
+  assert.match(logic, /if \(clipDistances\)\n\s+out\.push_back\(base \+ "\.clip\.wgsl"\);\n\s+out\.push_back\(base \+ "\.wgsl"\);/);
+  assert.match(logic, /else if \(word == "clipdistances"\)\n\s+out\.writesClipDistances = true;/);
+  // naga accepts the variant (the WGSL front end and validator the bake runs)
+  const tl = await tools();
+  if (!tl.naga) { t.skip('naga not built: bash wasm-build/webgpu/fetch-shader-tools.sh'); return; }
+  const work = tmpDir('wgsl-clip-');
+  try {
+    for (const [name, text] of [['base', NAGA_CLIP_VERT], ['clip', v]] as const) {
+      const f = join(work, `${name}.wgsl`);
+      writeFileSync(f, text);
+      const r = spawnSync(tl.naga, [f], { encoding: 'utf8' });
+      assert.equal(r.status, 0, `${name}: ${r.stderr}`);
+    }
+  } finally { rmSync(work, { recursive: true, force: true }); }
+});
+
+test('OT3-250: only water RTT passes on a clip-distances device take the variant; WebGL2 and every other pass are unchanged', opts, async () => {
+  const scene = read('wasm-build', 'webgpu', 'wgpu_scene.cpp');
+  assert.match(scene, /const bool clipHw = I\.passClip && omw::wg::hasFeature\(WGPUFeatureName_ClipDistances\);\n\s+const auto vs = I\.moduleFor\(draw\.vertex, clipHw\);\n\s+const auto fs = I\.moduleFor\(draw\.fragment, false\);/);
+  assert.match(scene, /I\.passClip = t\.clipPlane;/);
+  assert.equal(scene.match(/I\.passClip = false;/g)?.length, 1, 'the post scene pass never clips');
+  // the bridge flags exactly the cameras water.cpp gives a clipPlane uniform (not the root default)
+  assert.match(read('wasm-build', 'webgpu', 'osg', 'osg_wgpu_bridge.cpp'), /t\.clipPlane = cam->getStateSet\(\) && cam->getStateSet\(\)->getUniform\("clipPlane"\);/);
+  const water = read('openmw', 'apps', 'openmw', 'mwrender', 'water.cpp');
+  assert.equal(water.match(/#ifdef __EMSCRIPTEN__\n(\s+\/\/.*\n)*\s+camera->getOrCreateStateSet\(\)->addUniform\(new osg::Uniform\("clipPlane"/g)?.length, 2, 'refraction + reflection');
+  assert.match(read('openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp'), /mRootNode->getOrCreateStateSet\(\)->addUniform\(new osg::Uniform\("clipPlane", osg::Vec4f\(0\.f, 0\.f, 0\.f, 0\.f\)\)\);/);
+  // clip-distances is optional: a device without it still starts and runs the discard
+  assert.match(read('wasm-build', 'webgpu', 'omw_webgpu.cpp'), /\{ WGPUFeatureName_ClipDistances, "clip-distances", false \},/);
+  // WebGL2 never sees WGSL: wgsl/out (base + .clip modules) and wgsl/templates are preloaded
+  // only by the OMW_WEBGPU=1 link, and the GLSL the browser compiles still discards by passClipDist
+  const link = read('wasm-build', 'link-openmw.sh');
+  const gated = /if \[ "\$\{OMW_WEBGPU:-0\}" = 1 \]; then[\s\S]*?\nfi\n/.exec(link)![0];
+  assert.match(gated, /WGSL_PRELOAD\+=\(--preload-file "\$ROOT\/wasm-build\/webgpu\/wgsl\/\$d@\$dst"\)/);
+  assert.equal(link.match(/wasm-build\/webgpu\/wgsl\//g)?.length, gated.match(/wasm-build\/webgpu\/wgsl\//g)?.length);
+  for (const f of ['objects', 'terrain', 'groundcover']) {
+    assert.match(read('fsroot', 'resources', 'shaders', 'compatibility', `${f}.frag`), /#if @useGLES\n\s+if \(passClipDist < 0\.0\)\n\s+discard;/);
+    assert.doesNotMatch(read('fsroot', 'resources', 'shaders', 'compatibility', `${f}.vert`), /clip_distances|gl_ClipDistance/);
+  }
+});
+
+test('OT3-250: the hand-written ripple compute modules validate (naga) and match their GLSL and sidecars', opts, async (t) => {
+  const dir = join(ROOT, 'wasm-build', 'webgpu', 'wgsl', 'templates', 'core');
+  for (const n of ['ripples_blobber', 'ripples_simulate']) {
+    const w = readFileSync(join(dir, `${n}.comp.wgsl`), 'utf8');
+    const x = readFileSync(join(dir, `${n}.comp.wgsl.reflect`), 'utf8');
+    const glsl = read('openmw', 'files', 'shaders', 'core', `${n}.comp`);
+    // upstream's workgroup (ripples.cpp dispatches sRTTSize / 16 per axis), rgba16f images
+    assert.match(glsl, /layout \(local_size_x=16, local_size_y=16\) in;/);
+    assert.match(w, /@compute @workgroup_size\(16, 16, 1\)/);
+    assert.match(x, /^workgroup 16 16 1$/m);
+    assert.match(x, /^storage 0 \d+ 0 rgba16float write imageOut$/m);
+    assert.match(x, /^storage 0 \d+ 1 rgba16float read imageIn$/m);
+    assert.match(w, /var imageOut: texture_storage_2d<rgba16float, write>;/);
+    assert.match(w, /var imageIn: texture_storage_2d<rgba16float, read>;/);
+    assert.doesNotMatch(w, /Not yet validated by naga/);
+  }
+  assert.match(read('openmw', 'apps', 'openmw', 'mwrender', 'ripples.hpp'), /static constexpr size_t sRTTSize = 1024;/);
+  const tl = await tools();
+  if (!tl.naga) { t.skip('naga not built: bash wasm-build/webgpu/fetch-shader-tools.sh'); return; }
+  for (const n of ['ripples_blobber', 'ripples_simulate']) {
+    const r = spawnSync(tl.naga, [join(dir, `${n}.comp.wgsl`)], { encoding: 'utf8' });
+    assert.equal(r.status, 0, `${n}: ${r.stderr}`);
+  }
 });

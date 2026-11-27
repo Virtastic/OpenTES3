@@ -29,7 +29,7 @@ The rules this work keeps:
 | OT3-247 | WG5 shaders | **run: 105/105 sources translate + validate, 68 programs match, sidecars written** (host permutations; no browser capture yet) | `wasm-build/webgpu/{wgsl-bake,wgsl-prep,permutations}.mjs`, `tools/shader_expand.cpp`, `fetch-shader-tools.sh` (below) |
 | OT3-248 | WG6 core scene | **recording path written, unbaked; WG5 sidecars exist (run wgsl-bake before the image bake).** Textures (2026-11-23): RGB DXT1 native when scanned opaque, BC without mips native, RGBX alpha, 16-bit DDS, per-frame pipeline count; host-tested, em++ syntax-checked | `wasm-build/webgpu/{scene_logic,wgpu_scene}.{hpp,cpp}`, `webgpu/osg/osg_wgpu_bridge.cpp`; host test `webgpu/test/scene_logic_test.cpp` |
 | OT3-249 | WG7 sky/weather | **written on the WG6 path, unbaked** | particles in `webgpu/osg/osg_wgpu_bridge.cpp` (`recordParticles`), quads in `scene_logic` (host-tested) |
-| OT3-250 | WG8 water | **written on the WG6 path, unbaked** | RTT passes + clip mode in `webgpu/wgpu_scene.cpp`, ripples in `webgpu/osg/osg_wgpu_bridge.cpp`, hand WGSL `webgpu/wgsl/templates/core/ripples_*.comp.wgsl` |
+| OT3-250 | WG8 water | **written on the WG6 path, unbaked** (2026-11-27: the bake emits the `.clip` vertex variants, the ripple WGSL validates with naga; the dock/interior walk is left) | RTT passes + clip mode in `webgpu/wgpu_scene.cpp`, ripples in `webgpu/osg/osg_wgpu_bridge.cpp`, hand WGSL `webgpu/wgsl/templates/core/ripples_*.comp.wgsl`, clip variants `wgsl-prep.mjs` `clipDistancesVariant`; tests `server/test/webgpu-wgsl.test.ts` (OT3-250) |
 | OT3-251 | WG9 shadows | **wired on the WG6 path, unbaked** (2026-11-24: cascades as layers of one depth32float 2D array per view, sidecar-driven depth + comparison binding, fake/fallback maps lit; reversed-Z NOT adopted, canvas back to standard Z); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_shadows.{hpp,cpp}`, "shadows" block of `webgpu/wgpu_scene.cpp`, `shadowCompare` in the bridge; host test `webgpu/test/wg_shadows_test.cpp` |
 | OT3-920 | hidden GL goes quiet | **written, unbaked** (2026-11-24: while WebGPU runs, the hidden WebGL2 context shrinks every RTT/texture/renderbuffer to 1x1 and skips uploads, VBO data, draws and clears; section below); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_glquiet.{hpp,cpp}`, two calls in `omw_webgpu.cpp`; tests `webgpu/test/wg_glquiet_test.cpp`, `server/test/webgpu-glquiet.test.ts` |
 | OT3-252 | WG10 post-processing | **wired on the WG6 path, unbaked (2026-11-24)**: the scene renders into the post targets, the omwfx chain records as WebGPU passes with the WG5 modules, copy fallback, MSAA + post, live HUD toggles; normals not available (reason below) | `wasm-build/webgpu/wg_post.{hpp,cpp}`, bridge `recordPostCanvas`/`recordPostPass`/`beginPostScene`, `wgpu_scene.cpp` `beginPostScenePass`/`postTexture`, `wgsl-prep.mjs` clipFlip; host tests `webgpu/test/wg_post_test.cpp`, `server/test/webgpu-wgsl.test.ts` |
@@ -671,9 +671,28 @@ Risk: storage-texture format support (rgba16float is core for storage).
    `readonly_and_readwrite_storage_textures` language feature (Chrome 124+). `ripples.cpp` is
    untouched (private members reached by explicit instantiation).
 
-**Remaining for WG8**: compile/validate the two WGSL modules (naga or the browser); the `.clip`
-vertex variants from the WG5 bake; the acceptance walk (Seyda Neen dock, an interior with water)
-side by side with WebGL2 once WG6 draws.
+**2026-11-27 (OT3-250, unbaked):**
+4. The WG5 bake writes the `.clip` variants (`wgsl-prep.mjs` `clipDistancesVariant`, called by
+   `wgsl-bake.mjs translate`): every vertex module whose entry point hands `passClipDist` to its
+   fragment stage (objects, terrain, groundcover: 30 of the 42 vertex modules of the last bake)
+   also gets `<hash>.vert.clip.wgsl` = the same naga output plus `enable clip_distances;`, an
+   `@builtin(clip_distances) omw_clip_distances: array<f32, 1>` output member set to that
+   distance, and a sidecar with the `clipdistances` directive. naga validates each variant like
+   the base module. The change is purely additive (same bindings, locations and sidecar), so the
+   fragment module and pipeline layout are shared; the fragment discard stays and is a no-op where
+   the rasteriser already clipped. No variant when the distance is not an output (a fragment stage
+   that does not discard by it) or when the extra slot would pass `maxInterStageShaderVariables`
+   (16; the largest scene vertex stage uses 14 locations). The engine side was already in place:
+   only a pass whose camera publishes `clipPlane` (the two water RTT cameras, not the root's
+   neutral default) on a device created with `clip-distances` asks for the variant.
+5. `naga` 30.0.1 validates `core/ripples_{blobber,simulate}.comp.wgsl`; the test runs it whenever
+   the pinned tools are present.
+
+**Remaining for WG8**: regenerate `wgsl/out` (`node wasm-build/webgpu/permutations.mjs`, then
+`node wasm-build/webgpu/wgsl-bake.mjs`) and rebake with `OMW_WEBGPU=1`; then the acceptance walk
+(Seyda Neen dock, an interior with water) side by side with WebGL2, checking the
+`[gpu] water clip plane: clip-distances|discard` and `[gpu] ripples: compute` lines, and the
+ripple compute modules in Chrome (read-only storage textures need Chrome 124+).
 
 ### WG9 (OT3-251) shadows
 

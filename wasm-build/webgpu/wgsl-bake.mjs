@@ -29,6 +29,9 @@
 //
 // Output: <out>/<hash>.<stage>.wgsl, its <hash>.<stage>.wgsl.reflect sidecar (the WG5 <-> WG6
 // contract, scene_logic parseReflection) and manifest.json (modules, programs, download cost).
+// A vertex module that outputs the water clip distance (passClipDist) also gets
+// <hash>.vert.clip.wgsl + .reflect, its hardware clip-distances variant (OT3-250, WG8:
+// wgsl-prep.mjs clipDistancesVariant), validated by naga like the base module.
 // The run fails (exit 1) and lists
 //   - every source that did not translate, with the failing step and the tool's first lines;
 //   - every program whose stages do not match;
@@ -43,7 +46,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { brotliCompressSync, constants as zlibConstants } from 'node:zlib';
-import { declaredVaryings, needsClipFlip, pairLocations, prepareForWgsl, reflectText } from './wgsl-prep.mjs';
+import { clipDistancesReflect, clipDistancesVariant, declaredVaryings, needsClipFlip, pairLocations, prepareForWgsl, reflectText } from './wgsl-prep.mjs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -78,8 +81,8 @@ export const NOT_ON_WEB = {
   'compatibility/bs/nolighting.frag': 'Bethesda Shader properties (Oblivion+ NIFs); retail Morrowind meshes carry none',
   'core/gui.vert': 'core-profile copy; getShader() prefixes every name with compatibility/',
   'core/gui.frag': 'core-profile copy; getShader() prefixes every name with compatibility/',
-  'core/ripples_blobber.comp': 'compute: WebGL2 has none, ripples run as compatibility/ripples_*.frag (WG8 may move them)',
-  'core/ripples_simulate.comp': 'compute: WebGL2 has none, ripples run as compatibility/ripples_*.frag (WG8 may move them)',
+  'core/ripples_blobber.comp': 'compute: WebGL2 has none (it runs compatibility/ripples_*.frag); WebGPU runs the hand-written wgsl/templates/core/ripples_*.comp.wgsl (WG8)',
+  'core/ripples_simulate.comp': 'compute: WebGL2 has none (it runs compatibility/ripples_*.frag); WebGPU runs the hand-written wgsl/templates/core/ripples_*.comp.wgsl (WG8)',
   'core/lighting/cluster.comp': 'compute: clustered lighting is not used on WebGL2',
   'core/lighting/cull.comp': 'compute: clustered lighting is not used on WebGL2',
 };
@@ -243,7 +246,20 @@ export function translate(entry, tools, work, { pre = null, locations = null } =
   const v = spawnSync(tools.naga, [base + '.wgsl'], { encoding: 'utf8' });
   if (v.status !== 0) return { step: 'naga wgsl validate', error: firstLines(v) };
   const wgsl = readFileSync(base + '.wgsl', 'utf8');
-  return { wgsl, reflect: reflectText(prepared.meta, wgsl, entry.template || ''), meta: prepared.meta };
+  const reflect = reflectText(prepared.meta, wgsl, entry.template || '');
+  // OT3-250 (WG8): the hardware clip-plane variant, derived from the validated base module.
+  let clip = null;
+  if (entry.stage === 'vert') {
+    let cw;
+    try { cw = clipDistancesVariant(wgsl); } catch (e) { return { step: 'clip variant', error: e.message }; }
+    if (cw) {
+      writeFileSync(base + '.clip.wgsl', cw);
+      const c = spawnSync(tools.naga, [base + '.clip.wgsl'], { encoding: 'utf8' });
+      if (c.status !== 0) return { step: 'naga wgsl validate (clip variant)', error: firstLines(c) };
+      clip = { wgsl: cw, reflect: clipDistancesReflect(reflect) };
+    }
+  }
+  return { wgsl, reflect, meta: prepared.meta, clip };
 }
 
 // The inter-stage interface of a WGSL module as naga writes it: vertex -> the @location members
@@ -306,8 +322,12 @@ export function bake(corpus, tools, outDir) {
       if (outDir) {
         writeFileSync(join(outDir, `${e.hash}.${e.stage}.wgsl`), r.wgsl);
         writeFileSync(join(outDir, `${e.hash}.${e.stage}.wgsl.reflect`), r.reflect);
+        if (r.clip) {
+          writeFileSync(join(outDir, `${e.hash}.${e.stage}.clip.wgsl`), r.clip.wgsl);
+          writeFileSync(join(outDir, `${e.hash}.${e.stage}.clip.wgsl.reflect`), r.clip.reflect);
+        }
       }
-      ok.push({ hash: e.hash, stage: e.stage, template: e.template, bytes: Buffer.byteLength(r.wgsl), paired: tables.has(e.hash) });
+      ok.push({ hash: e.hash, stage: e.stage, template: e.template, bytes: Buffer.byteLength(r.wgsl), paired: tables.has(e.hash), ...(r.clip ? { clip: true } : {}) });
       wgslByHash.set(e.hash, r.wgsl);
     }
     for (const p of checkPrograms(corpus.programs || [], (h) => wgslByHash.get(h))) failed.push({ hash: '-', stage: 'program', step: 'interface', error: p });
@@ -321,9 +341,11 @@ export function downloadCost(outDir, ok) {
   const sum = { wgsl: 0, wgslBrotli: 0, reflect: 0, reflectBrotli: 0 };
   const br = (b) => brotliCompressSync(b, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 11 } }).length;
   for (const e of ok) {
-    const w = readFileSync(join(outDir, `${e.hash}.${e.stage}.wgsl`));
-    const x = readFileSync(join(outDir, `${e.hash}.${e.stage}.wgsl.reflect`));
-    sum.wgsl += w.length; sum.wgslBrotli += br(w); sum.reflect += x.length; sum.reflectBrotli += br(x);
+    for (const name of [`${e.hash}.${e.stage}`, ...(e.clip ? [`${e.hash}.${e.stage}.clip`] : [])]) {
+      const w = readFileSync(join(outDir, `${name}.wgsl`));
+      const x = readFileSync(join(outDir, `${name}.wgsl.reflect`));
+      sum.wgsl += w.length; sum.wgslBrotli += br(w); sum.reflect += x.length; sum.reflectBrotli += br(x);
+    }
   }
   return sum;
 }
@@ -365,7 +387,7 @@ function main(argv) {
       shaders: r.ok, programs: corpus.programs || [], failed: failed.map(({ hash, stage, step }) => ({ hash, stage, step })), size,
     };
     writeFileSync(join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 1) + '\n');
-    console.log(`translated ${r.ok.length}/${corpus.sources.length}: ${size.wgsl} bytes of WGSL (${size.wgslBrotli} brotli), ` +
+    console.log(`translated ${r.ok.length}/${corpus.sources.length} (+${r.ok.filter((o) => o.clip).length} clip-distances variants): ${size.wgsl} bytes of WGSL (${size.wgslBrotli} brotli), ` +
       `${size.reflect} bytes of .reflect (${size.reflectBrotli} brotli), ${(corpus.programs || []).length} programs checked -> ${outDir}`);
   }
   return failed.length || cov.missingTemplates.length || cov.missingPasses.length ? 1 : 0;

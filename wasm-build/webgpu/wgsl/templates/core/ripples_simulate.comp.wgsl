@@ -3,7 +3,8 @@
 //
 // OT3-250 (WG8): hand translation of openmw/files/shaders/core/ripples_simulate.comp and
 // lib/water/ripples.glsl (applySprings) for the WebGPU ripples compute path. See
-// ripples_blobber.comp.wgsl for why it is hand-written. Not yet validated by naga or a browser.
+// ripples_blobber.comp.wgsl for why it is hand-written. Validated by naga 30.0.1 (OT3-250 test
+// in server/test/webgpu-wgsl.test.ts, with the pinned tools); not yet run in a browser.
 
 @group(0) @binding(0) var imageOut: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(1) var imageIn: texture_storage_2d<rgba16float, read>;

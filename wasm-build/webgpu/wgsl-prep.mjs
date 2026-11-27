@@ -622,3 +622,66 @@ export function reflectText(meta, wgsl, origin = '') {
   }
   return lines.join('\n') + '\n';
 }
+
+// ---- OT3-250 (WG8): the water clip plane in hardware ------------------------------------------
+// GLES has no gl_ClipVertex, so the web shaders (@useGLES) emulate the water reflection/refraction
+// clip plane: the vertex stage writes a world-space signed distance, `passClipDist` (objects.vert,
+// terrain.vert, groundcover.vert), and the fragment stage discards where it is negative. The water
+// RTT cameras publish the plane (`clipPlane`, water.cpp); every other pass sees the neutral
+// (0,0,0,0) of renderingmanager.cpp, a distance of 0, which clips nothing either way.
+// WebGPU's optional `clip-distances` feature clips in hardware. For every vertex module whose
+// entry point hands passClipDist to its fragment stage, the bake also writes a `.clip` variant:
+// the same module plus `enable clip_distances;` and `@builtin(clip_distances)` = passClipDist, and
+// its sidecar says `clipdistances`. The WG6 scene looks it up first (wgslModuleCandidates) only
+// for a pass whose camera publishes clipPlane on a device that has the feature, so every other
+// pass, every device without it, and WebGL2 run the base module (and its fragment discard, which
+// becomes a no-op where the rasteriser already clipped). A vertex stage that already uses
+// MAX_INTER_STAGE_VARIABLES locations gets no variant (clip_distances takes one more slot).
+export const CLIP_DIST_VARYING = 'passClipDist';
+export const CLIP_DISTANCES_ENABLE = 'enable clip_distances;\n';
+export const CLIP_DISTANCES_MEMBER = 'omw_clip_distances';
+export const CLIP_DISTANCES_REFLECT = 'clipdistances\n';
+export const MAX_INTER_STAGE_VARIABLES = 16; // WebGPU's default maxInterStageShaderVariables
+
+// The brace-matched body of the `{` at `open` (naga's output has no braces in strings or comments).
+function bodyFrom(text, open) {
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === '{') depth++;
+    else if (text[i] === '}' && --depth === 0) return { start: open + 1, end: i };
+  }
+  throw new Error('unbalanced braces');
+}
+
+// naga WGSL of a vertex module -> its `.clip` variant, or null when it has none to make (the entry
+// point does not output passClipDist, or the extra slot would exceed the inter-stage limit).
+// Throws when the module is not shaped as naga writes it, so a naga upgrade cannot silently drop
+// the variants.
+export function clipDistancesVariant(wgsl) {
+  const entry = /@vertex\s+fn\s+main\s*\([\s\S]*?\)\s*->\s*([A-Za-z_]\w*)\s*\{/.exec(wgsl);
+  if (!entry) throw new Error('no @vertex main returning a struct');
+  if (wgsl.includes('clip_distances')) throw new Error('already writes clip_distances');
+  const outName = entry[1];
+  const body = bodyFrom(wgsl, entry.index + entry[0].length - 1);
+  const main = wgsl.slice(body.start, body.end);
+  const copy = new RegExp(`\\blet\\s+(_e\\d+)\\s*=\\s*${CLIP_DIST_VARYING}\\s*;`).exec(main);
+  if (!copy) return null; // passClipDist is not an output: no fragment discards by it
+  const returns = [...main.matchAll(new RegExp(`\\breturn\\s+${outName}\\s*\\(([^;]*)\\)\\s*;`, 'g'))];
+  if (returns.length !== 1) throw new Error(`expected one 'return ${outName}(...)' in the entry point, found ${returns.length}`);
+  if (!new RegExp(`\\b${copy[1]}\\b`).test(returns[0][1])) throw new Error(`${CLIP_DIST_VARYING} is copied but not returned`);
+  const st = new RegExp(`struct\\s+${outName}\\s*\\{\\n([\\s\\S]*?)\\n\\}`).exec(wgsl);
+  if (!st) throw new Error(`no struct ${outName}`);
+  const locations = (st[1].match(/@location\(\d+\)/g) || []).length;
+  if (locations + 1 > MAX_INTER_STAGE_VARIABLES) return null;
+  const member = `    @builtin(clip_distances) ${CLIP_DISTANCES_MEMBER}: array<f32, 1>,`;
+  const structEnd = st.index + st[0].length - 2; // the '\n' before the closing brace
+  const ret = returns[0];
+  const retAt = body.start + ret.index;
+  if (structEnd > retAt) throw new Error(`struct ${outName} after the entry point`);
+  const newRet = `return ${outName}(${ret[1]}, array<f32, 1>(${copy[1]}));`;
+  const out = wgsl.slice(0, structEnd) + '\n' + member + wgsl.slice(structEnd, retAt) + newRet + wgsl.slice(retAt + ret[0].length);
+  return CLIP_DISTANCES_ENABLE + out;
+}
+
+// The variant's sidecar: the base module's plus the directive WG6 reads (Reflection::writesClipDistances).
+export const clipDistancesReflect = (reflect) => reflect + CLIP_DISTANCES_REFLECT;
