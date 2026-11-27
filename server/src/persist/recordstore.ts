@@ -23,7 +23,7 @@
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { checkpoint, openDb } from './sqlite';
+import { checkpoint, checkpointSoon, openDb } from './sqlite';
 import type { JsLike } from '../proto/lser';
 import { log } from '../log';
 import { timeFlush } from '../metrics';
@@ -230,10 +230,13 @@ export class RecordStore {
 
   async flush(): Promise<void> {
     await this.write;
-    checkpoint(this.db);
+    void checkpointSoon(this.db); // OT3-954: off the event loop (persist/sqlite.ts, the disk worker)
   }
 
-  close(): Promise<void> {
-    return this.write;
+  async close(): Promise<void> {
+    await this.write;
+    // OT3-954: shutdown only -- the loop has nothing left to serve. Folds the WAL back now (the sweeps
+    // leave it to the disk worker), so the files a stopped world leaves are one .db each.
+    checkpoint(this.db);
   }
 }

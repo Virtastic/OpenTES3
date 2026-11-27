@@ -11,7 +11,7 @@ import { randomBytes } from 'node:crypto';
 import { hash, verify, Algorithm } from '@node-rs/argon2';
 import { DatabaseSync } from 'node:sqlite';
 import { readdir } from 'node:fs/promises';
-import { checkpoint, openDb, tx } from '../persist/sqlite';
+import { checkpoint, checkpointSoon, openDb, tx } from '../persist/sqlite';
 
 // v2 starts on a fresh data dir (CL16, OT3-230): no v1 data is migrated, so the one-time
 // migrations for v1 shapes are gone. This marker is applied FIRST on a fresh accounts.db, so a
@@ -1008,11 +1008,14 @@ export class AccountStore {
         log('error', 'accounts.flush_failed', { account: key, error: String(err) });
       }
     }
-    checkpoint(this.db);
+    void checkpointSoon(this.db); // OT3-954: off the event loop (persist/sqlite.ts, the disk worker)
   }
 
   async close(): Promise<void> {
     clearInterval(this.flushTimer);
     await this.flush();
+    // OT3-954: shutdown only -- the loop has nothing left to serve. Folds the WAL back now (the sweeps
+    // leave it to the disk worker), so the files a stopped world leaves are one .db each.
+    checkpoint(this.db);
   }
 }

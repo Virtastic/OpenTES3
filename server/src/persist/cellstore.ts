@@ -6,9 +6,10 @@
 // the counter is reserved in blocks — disk always holds a CEILING, so a crash skips at
 // most one block, it never hands out a duplicate.
 
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { checkpoint, openDb, tx } from './sqlite';
+import { checkpoint, checkpointSoon, openDb, tx } from './sqlite';
 import { contentIndexMap, remapRefKey, sameContentList } from '../proto/ref';
 import type { CellGate } from '../core/hubcells';
 
@@ -80,7 +81,20 @@ const CELL_MIGRATIONS = [
       log('info', 'world.taken_split', { ...moved, ms: Date.now() - t0 });
     },
   },
+  {
+    // OT3-954: this world.db's identity. players.db is shared by every world; the redo records an
+    // item move leaves there (persist/atomic.ts, cell_redo) are this file's, keyed by this id.
+    name: '005-ident',
+    up: (db: DatabaseSync) => {
+      db.exec('CREATE TABLE ident (id INTEGER PRIMARY KEY CHECK (id = 1), world TEXT NOT NULL)');
+      db.prepare('INSERT INTO ident (id, world) VALUES (1, ?)').run(randomUUID());
+    },
+  },
 ];
+
+/** OT3-954: what commitWithIntent wrote for one cell -- the row and its pickup rows -- so
+ *  persist/atomic.ts can redo it into world.db if a power cut takes the commit back. */
+export type RedoCell = { key: string; doc: string; taken: string[] };
 
 /** OT3-508: moves every cell doc's inline `taken` into taken rows (in SQL, no JSON parse in JS)
  *  and removes the key from the doc. Idempotent: rows already there are kept (a union). */
@@ -851,7 +865,7 @@ export class CellStore {
     await timeFlush('cells', async () => this.writeKey(cellKey));
   }
 
-  private writeKey(cellKey: string, rethrow = false): void {
+  private writeKey(cellKey: string, rethrow = false, wrote?: (c: RedoCell) => void): void {
     if (!this.dirty.delete(cellKey)) return;
     this.enabledPeek.delete(cellKey); // OT3-723
     const doc = this.cache.get(cellKey);
@@ -869,6 +883,7 @@ export class CellStore {
       metrics.persistDocBytes.observe({ store: 'cells' }, json.length);
       this.db.prepare('INSERT OR REPLACE INTO cells (cellKey, doc) VALUES (?, ?)').run(cellKey, json);
       const rows = this.syncTaken(cellKey, doc);
+      wrote?.({ key: cellKey, doc: json, taken: [...takenSet(doc.taken)] });
       this.db.exec('RELEASE cell_write');
       metrics.persistRows.inc({ store: 'cells' }, 1 + rows);
       this.gate?.wrote(cellKey, () => JSON.stringify(doc)); // OT3-503 slice 7: the origin publishes
@@ -900,16 +915,20 @@ export class CellStore {
   }
 
   /** OT3-278 (persist/atomic.ts): writes the dirty cells among `cellKeys` AND an intent row
-   *  holding `players` (staged player writes, JSON) in ONE world.db transaction, synchronous
-   *  FULL so the commit is on the platter before players.db is touched. Returns the intent id
-   *  (undefined when there was no player side). Throws, with the cells dirty again, on failure. */
-  commitWithIntent(cellKeys: readonly string[], why: string, players: string | undefined): number | undefined {
+   *  holding `players` (staged player writes, JSON) in ONE world.db transaction. Returns the intent
+   *  id (undefined when there was no player side). Throws, with the cells dirty again, on failure.
+   *  `wrote` is told each cell row it wrote (the redo record atomic.ts keeps in players.db).
+   *
+   *  OT3-954: synchronous NORMAL like every other commit -- no fsync on the event loop. It was FULL
+   *  (the commit on the platter before players.db is touched); in s463 that one fsync held the
+   *  world's loop ~14 s on a loaded disk. The ordering it bought is now kept by the redo record
+   *  and the deferred record cleanup in atomic.ts, whose fsyncs run on the disk worker. */
+  commitWithIntent(cellKeys: readonly string[], why: string, players: string | undefined, wrote?: (c: RedoCell) => void): number | undefined {
     const keys = cellKeys.filter((k) => this.dirty.has(k));
     let id: number | undefined;
-    this.db.exec('PRAGMA synchronous = FULL');
     try {
       tx(this.db, () => {
-        for (const k of keys) this.writeKey(k, true);
+        for (const k of keys) this.writeKey(k, true, wrote);
         if (players !== undefined) {
           id = Number(this.db.prepare('INSERT INTO intent (at, why, players) VALUES (?, ?, ?)').run(Date.now(), why, players).lastInsertRowid);
         }
@@ -917,14 +936,69 @@ export class CellStore {
     } catch (err) {
       for (const k of keys) { this.dirty.add(k); this.savedTaken.delete(k); }
       throw err;
-    } finally {
-      this.db.exec('PRAGMA synchronous = NORMAL');
     }
     return id;
   }
 
   deleteIntent(id: number): void {
     this.db.prepare('DELETE FROM intent WHERE id = ?').run(id);
+  }
+
+  /** OT3-954: drops the intent rows whose both sides are known to be on the platter. */
+  deleteIntents(ids: readonly number[]): void {
+    if (!ids.length) return;
+    tx(this.db, () => { const del = this.db.prepare('DELETE FROM intent WHERE id = ?'); for (const id of ids) del.run(id); });
+  }
+
+  /** OT3-954: the highest intent id this file ever committed (AUTOINCREMENT keeps it after the
+   *  rows go). A redo record above it is a commit a power cut took back from this file. */
+  intentHighWater(): number {
+    const r = this.db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'intent'").get() as { seq: number } | undefined;
+    return Number(r?.seq ?? 0);
+  }
+
+  /** OT3-954: this world.db's identity (the key of its redo records in the shared players.db). */
+  get worldKey(): string {
+    return this.ident ??= (this.db.prepare('SELECT world FROM ident WHERE id = 1').get() as { world: string }).world;
+  }
+  private ident: string | undefined;
+
+  /** OT3-954: the netId ceiling held in memory (every id ever handed out is below it). */
+  get netIdCeilingNow(): number {
+    return this.netIdCeiling;
+  }
+
+  /** OT3-954, boot only: writes back cell rows a power cut took from this file (redo records,
+   *  oldest first), in ONE transaction that also moves the intent high-water past them so no id
+   *  is reused. Raw rows, exactly what commitWithIntent wrote: no gate, no cache (dropped for
+   *  those cells; the next get() reads the row). Raises the netId ceiling past every id they hold. */
+  applyRedo(records: readonly { seq: number; ceiling: number; cells: readonly RedoCell[] }[]): void {
+    if (!records.length) return;
+    const top = Math.max(...records.map((r) => r.seq));
+    const ceiling = Math.max(...records.map((r) => r.ceiling));
+    tx(this.db, () => {
+      const put = this.db.prepare('INSERT OR REPLACE INTO cells (cellKey, doc) VALUES (?, ?)');
+      const clear = this.db.prepare('DELETE FROM taken WHERE cellKey = ?');
+      const ins = this.db.prepare('INSERT OR IGNORE INTO taken (cellKey, refKey, charId) VALUES (?, ?, ?)');
+      for (const r of records) {
+        for (const c of r.cells) {
+          put.run(c.key, c.doc);
+          clear.run(c.key);
+          for (const t of c.taken) { const i = t.indexOf(TAKEN_SEP); ins.run(c.key, t.slice(0, i), t.slice(i + 1)); }
+          this.cache.delete(c.key); this.dirty.delete(c.key); this.savedTaken.delete(c.key); this.enabledPeek.delete(c.key);
+        }
+      }
+      const hw = this.db.prepare("UPDATE sqlite_sequence SET seq = ? WHERE name = 'intent' AND seq < ?").run(top, top);
+      if (Number(hw.changes) === 0 && this.intentHighWater() < top) {
+        this.db.prepare("INSERT INTO sqlite_sequence (name, seq) VALUES ('intent', ?)").run(top);
+      }
+    });
+    this.globalLoaded = this.globalLoaded.then(() => {
+      if (ceiling <= this.netIdCeiling) return;
+      this.netIdCeiling = ceiling;
+      this.nextNetId = Math.max(this.nextNetId, ceiling);
+      this.writeGlobal();
+    });
   }
 
   pendingIntents(): { id: number; why: string; players: string }[] {
@@ -942,13 +1016,19 @@ export class CellStore {
       log('error', 'cells.sweep_failed', { error: String(err) });
     }
     await this.globalWrite; // kills / shared quest state must be on disk too
-    checkpoint(this.db);
+    void checkpointSoon(this.db); // OT3-954: off the event loop (persist/sqlite.ts, the disk worker)
   }
 
   async close(): Promise<void> {
     clearInterval(this.sweepTimer);
     await this.flushAll();
+    // OT3-954: shutdown only -- the loop has nothing left to serve. Folds the WAL back now (the sweeps
+    // leave it to the disk worker), so the files a stopped world leaves are one .db each.
+    checkpoint(this.db);
   }
+
+  /** The underlying database (persist/atomic.ts syncs it off the loop, OT3-954). */
+  get database(): DatabaseSync { return this.db; }
 }
 
 /** OT3-278: drop what `gone` characters left in a cell doc (their pickups, container

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 //
 // OT3-953: A STALLED EVENT LOOP IS SAID. The world serves every socket from one Node event loop,
-// and some writes are synchronous by design (persist/atomic.ts commitTogether fsyncs). In s463 a
+// and some writes are synchronous by design (persist/atomic.ts commitTogether fsynced until
+// OT3-954 moved every fsync to the disk worker, persist/sqlite.ts). In s463 a
 // drop's commit held the loop for ~14 s: every client and the sim peer heard nothing for their
 // 12 s liveness window (net.lua), hung up and reconnected, and an open trade went with the
 // sessions -- and the log said nothing of it (the only hint was actor.relay_stats reporting 43 s

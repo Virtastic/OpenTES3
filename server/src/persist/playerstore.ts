@@ -10,7 +10,7 @@ import { existsSync } from 'node:fs';
 import { unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { checkpoint, openDb, tx } from './sqlite';
+import { checkpoint, checkpointSoon, openDb, tx } from './sqlite';
 import { eraseCharMail } from './mailstore';
 import { metrics } from '../metrics';
 import { contentIndexMap, remapRefKey, sameContentList } from '../proto/ref';
@@ -114,6 +114,16 @@ const PLAYER_MIGRATIONS = [
       db.exec('CREATE INDEX mail_to ON mail (to_char)');
       db.exec('CREATE INDEX mail_from ON mail (from_char, sent_at)');
       db.exec('CREATE INDEX mail_expiry ON mail (expires_at)');
+    },
+  },
+  {
+    // OT3-954: the other half of an item move's write-ahead record (persist/atomic.ts). The cell
+    // rows a commitTogether wrote into a world's world.db, written HERE in the same transaction
+    // as the character side, so whichever file a power cut takes back, the other one can redo it.
+    // `world` is that world.db's ident; `seq` its intent id. Dropped once both files are synced.
+    name: '007-cell-redo',
+    up: (db: DatabaseSync) => {
+      db.exec('CREATE TABLE cell_redo (world TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL, why TEXT NOT NULL, cells TEXT NOT NULL, PRIMARY KEY (world, seq))');
     },
   },
 ];
@@ -1073,10 +1083,11 @@ export class PlayerStore {
     return out;
   }
 
-  /** Writes staged docs in one players.db transaction; on failure they are dirty again. */
-  applyStaged(staged: readonly StagedDoc[]): boolean {
+  /** Writes staged docs in one players.db transaction; on failure they are dirty again.
+   *  `also` runs in the same transaction (OT3-954: atomic.ts's redo record). */
+  applyStaged(staged: readonly StagedDoc[], also?: (db: DatabaseSync) => void): boolean {
     try {
-      const { rows } = tx(this.db, () => applyStagedRows(this.db, staged, this.now()));
+      const { rows } = tx(this.db, () => { const r = applyStagedRows(this.db, staged, this.now()); also?.(this.db); return r; });
       this.committed(staged);
       metrics.persistRows.inc({ store: 'players' }, rows);
       return true;
@@ -1280,7 +1291,7 @@ export class PlayerStore {
       this.erasedSet = undefined;
       metrics.persistFlush.observe({ store: 'players' }, (performance.now() - t0) / 1000);
     }
-    checkpoint(this.db); // so a backup tarred after SIGUSR1 sees one file, not db+wal+shm
+    void checkpointSoon(this.db); // OT3-954: off the event loop (persist/sqlite.ts, the disk worker); backups use VACUUM INTO
   }
 
   // Docs stay cached after logout: they are tiny, getCached() must stay valid across a
@@ -1294,10 +1305,24 @@ export class PlayerStore {
     if (this.soonTimer) { clearTimeout(this.soonTimer); this.soonTimer = undefined; }
     this.soonKeys.clear();
     await this.flushAll();
+    // OT3-954: shutdown only -- the loop has nothing left to serve. Folds the WAL back now (the sweeps
+    // leave it to the disk worker), so the files a stopped world leaves are one .db each.
+    checkpoint(this.db);
   }
 
   /** The underlying database (persist/atomic.ts replays intents into it at boot). */
   get database(): DatabaseSync { return this.db; }
+
+  /** OT3-954: the redo records a world left here (persist/atomic.ts), oldest first. */
+  redoRows(world: string): { seq: number; why: string; cells: string }[] {
+    return this.db.prepare('SELECT seq, why, cells FROM cell_redo WHERE world = ? ORDER BY seq').all(world) as { seq: number; why: string; cells: string }[];
+  }
+
+  /** OT3-954: drops a world's redo records once both files are known to be on the platter. */
+  deleteRedo(world: string, seqs: readonly number[]): void {
+    if (!seqs.length) return;
+    tx(this.db, () => { const del = this.db.prepare('DELETE FROM cell_redo WHERE world = ? AND seq = ?'); for (const q of seqs) del.run(world, q); });
+  }
 }
 
 /** OT3-454: a fresh journal revision (PlayerDoc.journalEpoch). */

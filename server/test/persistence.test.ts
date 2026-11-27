@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { PlayerStore, repairBases } from '../src/persist/playerstore';
+import { checkpointSoon } from '../src/persist/sqlite';
 import { onLog } from '../src/log';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir, readPlayerDoc } from './helpers';
@@ -174,10 +175,12 @@ test('OT3-899: a resume keeps a transformed werewolf\'s maximum, at level 1 and 
   assert.deepEqual(man.stats.dynamic.hp, { c: 60, b: 30 });
 });
 
-// Backlog 186 / commit 0833ff36: playerstore.ts flushAll() ends in sqlite.ts checkpoint()
-// (PRAGMA wal_checkpoint(TRUNCATE)), so a backup tarred right after a flush copies one
-// consistent players.db rather than a db/-wal/-shm trio. Pins the checkpoint call.
-test('playerstore flushAll truncates the WAL', async () => {
+// Backlog 186 / commit 0833ff36 pinned a TRUNCATE checkpoint at the end of flushAll, so a backup
+// tarred right after a flush copied one players.db. OT3-954: that checkpoint fsynced the -wal and
+// the .db ON THE EVENT LOOP every sweep; it now runs on the disk worker (PASSIVE, persist/sqlite.ts),
+// and backups read the live database through VACUUM INTO (tools/backup-sqlite.mjs), which needs no
+// checkpoint. flushAll leaves the -wal alone; the worker folds it back.
+test('playerstore flushAll leaves the checkpoint to the disk worker', async () => {
   const dataDir = tmpDataDir();
   const store = new PlayerStore(dataDir);
   const wal = join(dataDir, 'players.db-wal');
@@ -185,7 +188,9 @@ test('playerstore flushAll truncates the WAL', async () => {
   await new Promise((r) => setTimeout(r, 50));
   assert.ok(statSync(wal).size > 0, 'the write landed in the WAL first');
   await store.flushAll();
-  assert.equal(statSync(wal).size, 0, 'flushAll checkpointed and truncated the WAL');
+  assert.ok(statSync(wal).size > 0, 'no TRUNCATE checkpoint on the loop');
+  const r = await checkpointSoon(store.database, true);
+  assert.ok(r && r.log > 0 && r.checkpointed === r.log, `the worker folded every frame back: ${JSON.stringify(r)}`);
   await store.close();
 });
 

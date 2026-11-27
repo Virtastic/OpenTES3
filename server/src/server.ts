@@ -4444,6 +4444,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       // is supposed to persist everything, let alone before the stores close.
       while (inFlight.size) await Promise.allSettled([...inFlight]);
       await accounts.flush();
+      await atomic.drain(); // OT3-954: the item moves' records, once both files are synced
       await playerStore.flushAll();
       await world.drain();
       await m7.drain();
@@ -4526,6 +4527,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
           note: 'flushing anyway; a tracked write did not settle within 10s' });
       }
       await accounts.flush();
+      await atomic.drain(); // OT3-954: before the stores close (it deletes the item moves' records)
       await playerStore.flushAll();
       await bans.flush();
       await moderation.flush();

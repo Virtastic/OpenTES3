@@ -14,8 +14,8 @@
 // session may resume: connection.ts parks a resume ticket) does not end the trade: that side is
 // away for AWAY_GRACE_MS (suspend), the table is held as it is, and the same character joining
 // again takes its side back (rejoin) -- else the trade ends 'left'. s463 lost a locked trade when
-// a 14 s stall of the world's event loop (the drop's synchronous FULL commit, persist/atomic.ts)
-// made both traders' clients and the peer presume the link lost and reconnect.
+// a 14 s stall of the world's event loop (the drop's synchronous FULL commit, persist/atomic.ts;
+// gone since OT3-954) made both traders' clients and the peer presume the link lost and reconnect.
 // Economy fix 2: the doc no longer trails a put/sale/drop -- each takes its item off the doc at
 // its request, in wire order -- and an offered stack cannot leave the pack while the trade is
 // open (lockedFor). What can still slip by is a stack CONSUMED (drunk, read) in the lag: the

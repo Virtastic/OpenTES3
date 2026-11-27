@@ -853,3 +853,74 @@ the shared cell's or an NPC's.
   rebuild (engine C++, the server, and the class table rebuilt with the overrides).
 - **Tests and the scenario.** Covered by `testwaterplane.cpp`, `server/test/ownwater.test.ts`
   and the Lua runner. s943 drives it (written without a run).
+
+## OT3-954 No fsync on the world's event loop (2026-11-27, delegated)
+
+**Decision.** The persist layer never syncs the disk on the event loop. Every fsync it needs runs on
+one worker thread per process, the disk worker in `server/src/persist/sqlite.ts`. Item moves stay
+atomic across world.db and players.db, including across a power cut.
+
+**Why.** In s463 a drop's `commitTogether` held the world's loop for about 14 s (OT3-953), and every
+client and the sim peer timed out at once. In production that disconnects the whole world. The
+cause was step 1 of the intent journal, which committed world.db with `synchronous = FULL`: one
+fsync on the loop per item move. It was not the only one. Measured with an LD_PRELOAD shim that
+makes every fsync take 400 ms (`server/test/persiststall.test.ts`), the old code made 15 fsyncs on
+the main thread in eight item moves and one pair of sweeps. The loop ran up to 1.6 s late, and
+`persist.slow_commit` logged 0.8-1.2 s commits. The sources were:
+- the FULL intent commit, once per move;
+- the `wal_checkpoint(TRUNCATE)` at the end of every store's flush (45 s sweeps; it syncs the -wal
+  and the .db);
+- the WAL header sync that SQLite does on the first commit after each such truncation;
+- `wal_autocheckpoint`, which ran a checkpoint inside whichever commit crossed 1000 pages.
+
+With the change, the same workload makes no fsync on the main thread, and the loop is at most a few
+milliseconds late.
+
+**How.**
+- **Item moves: a write-ahead record on both sides, not an fsync between them.**
+  - Step 1 commits world.db: the cells plus the intent row. It is synchronous NORMAL now.
+  - Step 2 commits players.db, in one transaction: the character writes plus a `cell_redo` row that
+    holds the cell rows step 1 wrote. Its key is the world.db's new `ident` and the intent id.
+  - At boot, an intent replays the character side, as before. A redo row above world.db's intent
+    high-water (`sqlite_sequence`) writes the cell rows back. A WAL file loses only a suffix, so
+    if world.db lost step 1, it also lost everything after it. The redo row also raises the netId
+    ceiling past every id it holds.
+  - Both records are deleted only after the disk worker has fdatasync'ed both files (`Atomic.durable`).
+    One sync covers every move written before it started. A failed sync keeps the records, and
+    the boot replay of a leftover record is a no-op (rev-guarded, below the high-water).
+  - The old step 3 deleted the intent right after a NORMAL players.db commit. A power cut could
+    keep that delete and lose the character write. The new test reproduces the loss on the old
+    code.
+- **Checkpoints.**
+  - `openDb` sets `wal_autocheckpoint = 0`, and a store's sweep calls `checkpointSoon`.
+  - The disk worker checkpoints every database the process opened, PASSIVE, once its -wal passes
+    4 MB (it polls every 30 s), or when asked with `force`.
+  - PASSIVE never takes the write lock, so a commit on the loop never waits for it. The worker's
+    connection is NORMAL, so it syncs the -wal before copying and the .db before letting the WAL
+    restart.
+  - A store's `close()` (shutdown) still folds the WAL back synchronously, so a stopped world
+    leaves one .db per database. The tools open the files exclusively (`openExclusive`) and would
+    otherwise meet a live -wal.
+  - Backups need no checkpoint: `tools/backup-sqlite.mjs` uses VACUUM INTO.
+
+**What still syncs on the loop.**
+- When the WAL restarts after a complete checkpoint, SQLite syncs the new WAL header on the
+  committing connection. Only `synchronous = OFF` skips that sync, and OFF can corrupt the file on
+  a power cut (sqlite.org ticket ff5be73dee). This is one in-place, one-page datasync per 4 MB of
+  writes per database, instead of one per move plus four per sweep.
+- At boot (the replay) and at shutdown (`close()`), syncs run on the loop. No player is
+  connected then.
+- The operator's export (`net/admin/ops.ts`) still runs a TRUNCATE checkpoint.
+
+**Rejected:**
+- **A worker thread that does the FULL commit.** Its fsync would hold world.db's write lock, and
+  the loop's next commit would wait on `busy_timeout`. That is the same stall.
+- **Deferring the character side until world.db is synced.** A trade or a layer handoff of that
+  character would have to wait or be refused, and a kill -9 in the gap would lose writes that are
+  on disk today.
+- **`synchronous = OFF` on the loop's connections.** It risks corruption on a power cut.
+- **Making the clients' liveness tolerate a slow server.** That only bounds the damage. The stall
+  would still freeze every socket.
+
+**Needs** a peer (tier2) rebuild (server TS). There is no engine change. The players.db migration
+`007-cell-redo` and the world.db migration `005-ident` are additive.

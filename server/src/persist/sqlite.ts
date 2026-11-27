@@ -12,8 +12,9 @@
 // The pre-existing social.db already runs WAL against that same shared dir, so this is the
 // arrangement already proven in production here rather than a new bet.
 import { DatabaseSync } from 'node:sqlite';
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync } from 'node:fs';
+import { closeSync, existsSync, fdatasyncSync, fsyncSync, mkdirSync, openSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { Worker } from 'node:worker_threads';
 import { log } from '../log';
 import { envValue } from '../envnames';
 
@@ -83,7 +84,11 @@ function openDbInner(path: string, migrations: Migration[]): DatabaseSync {
   db.exec('PRAGMA synchronous = NORMAL');
   db.exec('PRAGMA foreign_keys = ON');
   db.exec(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT}`);
-  db.exec('PRAGMA wal_autocheckpoint = 1000');
+  // OT3-954: this connection never checkpoints. A checkpoint fsyncs the -wal and the .db, and on
+  // this connection that is ON THE EVENT LOOP: the default autocheckpoint ran one inside whichever
+  // commit crossed 1000 pages. The disk worker (below) checkpoints every database openDb opened,
+  // PASSIVE (it never takes the write lock, so a commit here never waits for it), off the loop.
+  db.exec('PRAGMA wal_autocheckpoint = 0');
   // OT3-278: a corrupt file is refused at boot with the restore steps, instead of serving
   // from it until a write hits the damaged page. quick_check is O(pages) without the index
   // cross-checks: measured ~0.3 s on a 3,000-character players.db (durability.test.ts).
@@ -144,8 +149,15 @@ function openDbInner(path: string, migrations: Migration[]): DatabaseSync {
   // OT3-278: a NEW file's directory entry is durable only once the directory is fsynced; a
   // power cut right after creation could otherwise lose the whole file, not just a commit.
   if (created) fsyncDir(dirname(path));
+  if (path !== ':memory:') { dbPaths.set(db, path); diskWorker.watch(path); }
   return db;
 }
+
+/** OT3-954: the file a database openDb opened lives in (undefined for :memory:). */
+export function dbPath(db: DatabaseSync): string | undefined {
+  return dbPaths.get(db);
+}
+const dbPaths = new WeakMap<DatabaseSync, string>();
 
 export function fsyncDir(dir: string): void {
   try { const fd = openSync(dir, 'r'); try { fsyncSync(fd); } finally { closeSync(fd); } }
@@ -183,11 +195,173 @@ export function tx<T>(db: DatabaseSync, fn: () => T): T {
   }
 }
 
-// Fold the WAL back into the main file and truncate it. Called after a store's flush so a
-// backup that tars the data dir a moment later (README "Backups", the dashboard export) copies
-// one consistent .db instead of a db/-wal/-shm trio captured at three different instants.
-// Best effort: a checkpoint cannot complete past a reader in another process, and the next
-// flush tries again.
+// Fold the WAL back into the main file and truncate it, NOW, on the calling thread: two fsyncs and
+// the write lock for as long as they take. Only where nothing waits on the loop (OT3-954): a store's
+// close() at shutdown, and the operator's export (net/admin/ops.ts), which tars the files right
+// after. A store's sweep calls checkpointSoon instead, and backups read a live database through
+// VACUUM INTO (tools/backup-sqlite.mjs), which needs no checkpoint. Best effort: a checkpoint
+// cannot complete past a reader in another process.
 export function checkpoint(db: DatabaseSync): void {
   try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch { /* busy or closed: next flush */ }
+}
+
+// ---------------------------------------------------------------------------------------------
+// OT3-954: THE DISK WORKER. Every fsync the persist layer needs happens on this thread, never on
+// the event loop. In s463 one fsync (the intent commit, synchronous FULL) held the world's loop
+// for ~14 s on a loaded disk and every client and the sim peer timed out at once. Measured with
+// test/persiststall.test.ts (an LD_PRELOAD shim makes every fsync slow): the old code made 15
+// fsyncs on the main thread in a few item moves and two sweeps.
+//
+// It does two things, both off the loop:
+//   - checkpoints: PASSIVE, of every database openDb opened in this process, when its -wal has
+//     grown past CHECKPOINT_BYTES (checked every CHECKPOINT_POLL_MS) or when a store asks
+//     (checkpointSoon after a flush). PASSIVE never takes the write lock, so a commit on the loop
+//     is never queued behind the checkpoint's fsyncs (FULL/RESTART/TRUNCATE would hold it). The
+//     worker's connection is synchronous NORMAL, so a checkpoint syncs the -wal before it copies
+//     and the .db before it lets the WAL restart: SQLite's own crash-safety order.
+//   - sync(paths): fdatasync of each database's -wal and .db, for persist/atomic.ts, which uses
+//     it to know when both sides of an item move are on the platter before it drops the records
+//     that could otherwise redo them after a power cut.
+// What stays on the loop: SQLite syncs a new WAL header once each time the WAL restarts (after a
+// complete checkpoint), whatever the connection's settings short of OFF; it is required against
+// corruption on power loss (sqlite.org ticket ff5be73dee). That is one in-place one-page datasync
+// per CHECKPOINT_BYTES of writes per database, instead of one fsync per item move plus four per
+// sweep.
+
+/** OT3-954: the -wal size at which the disk worker checkpoints a database (the old
+ *  wal_autocheckpoint was 1000 pages, ~4 MB). Fewer checkpoints = fewer WAL restarts, each of
+ *  which syncs one header page on the writing connection. */
+export const CHECKPOINT_BYTES = 4 * 1024 * 1024;
+const CHECKPOINT_POLL_MS = 30_000;
+
+// Plain JS, evaluated as a worker (no file to ship next to dist/*.mjs).
+const WORKER_SRC = `
+const { parentPort, workerData } = require('node:worker_threads');
+const { DatabaseSync } = require('node:sqlite');
+const fs = require('node:fs');
+const watched = new Set();
+const datasync = (file) => {
+  let fd;
+  try { fd = fs.openSync(file, 'r'); } catch (e) { if (e.code === 'ENOENT') return; throw e; }
+  try { fs.fdatasyncSync(fd); } finally { fs.closeSync(fd); }
+};
+const checkpoint = (path, force) => {
+  let size;
+  try { size = fs.statSync(path + '-wal').size; } catch { if (!fs.existsSync(path)) watched.delete(path); return undefined; }
+  if (size === 0 || (!force && size < workerData.bytes)) return undefined;
+  if (!fs.existsSync(path)) { watched.delete(path); return undefined; }
+  const db = new DatabaseSync(path);
+  try {
+    db.exec('PRAGMA busy_timeout = 0');
+    db.exec('PRAGMA synchronous = NORMAL');
+    const r = db.prepare('PRAGMA wal_checkpoint(PASSIVE)').get();
+    return { path, size, busy: r.busy, log: r.log, checkpointed: r.checkpointed };
+  } finally { db.close(); }
+};
+const poll = () => { for (const p of [...watched]) { try { checkpoint(p, false); } catch (e) { parentPort.postMessage({ op: 'error', path: p, error: String(e) }); } } };
+setInterval(poll, workerData.pollMs);
+parentPort.on('message', (m) => {
+  if (m.op === 'watch') { watched.add(m.path); return; }
+  try {
+    if (m.op === 'checkpoint') { const r = checkpoint(m.path, m.force); if (m.id !== undefined) parentPort.postMessage({ op: 'done', id: m.id, result: r }); return; }
+    if (m.op === 'sync') { for (const p of m.paths) { datasync(p + '-wal'); datasync(p); } parentPort.postMessage({ op: 'done', id: m.id }); return; }
+  } catch (e) { if (m.id !== undefined) parentPort.postMessage({ op: 'done', id: m.id, error: String(e) }); else parentPort.postMessage({ op: 'error', path: m.path, error: String(e) }); }
+});
+`;
+
+class DiskWorker {
+  private worker: Worker | undefined;
+  private readonly watched = new Set<string>();
+  private nextId = 1;
+  private readonly waiting = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+
+  private get(): Worker {
+    if (this.worker) return this.worker;
+    const w = new Worker(WORKER_SRC, { eval: true, workerData: { bytes: CHECKPOINT_BYTES, pollMs: CHECKPOINT_POLL_MS } });
+    w.on('message', (m: { op: string; id?: number; error?: string; path?: string; result?: unknown }) => {
+      if (m.op === 'error') { log('warn', 'sqlite.disk_worker_error', { db: m.path, error: m.error }); return; }
+      const wait = m.id === undefined ? undefined : this.waiting.get(m.id);
+      if (!wait) return;
+      this.waiting.delete(m.id!);
+      if (this.waiting.size === 0) w.unref();
+      if (m.error) wait.reject(new Error(m.error)); else wait.resolve(m.result);
+    });
+    const lost = (why: string) => {
+      if (this.worker !== w) return;
+      this.worker = undefined; // the next request starts a new one
+      log('error', 'sqlite.disk_worker_lost', { why });
+      for (const [id, wait] of this.waiting) { this.waiting.delete(id); wait.reject(new Error(`disk worker lost: ${why}`)); }
+    };
+    w.on('error', (err) => lost(String(err)));
+    w.on('exit', (code) => lost(`exit ${code}`));
+    for (const p of this.watched) w.postMessage({ op: 'watch', path: p });
+    // Never keeps a process (a tool, a test) alive on its own: referenced only while a request
+    // is waiting for its answer. AFTER the listeners: adding one references the port again.
+    w.unref();
+    this.worker = w;
+    return w;
+  }
+
+  watch(path: string): void {
+    if (this.watched.has(path)) return;
+    this.watched.add(path);
+    this.get().postMessage({ op: 'watch', path });
+  }
+
+  private ask(msg: Record<string, unknown>): Promise<unknown> {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      const w = this.get();
+      this.waiting.set(id, { resolve, reject });
+      w.ref();
+      w.postMessage({ ...msg, id });
+    });
+  }
+
+  sync(paths: readonly string[]): Promise<void> {
+    return this.ask({ op: 'sync', paths }).then(() => undefined);
+  }
+
+  checkpoint(path: string, force: boolean): Promise<unknown> {
+    return this.ask({ op: 'checkpoint', path, force });
+  }
+}
+
+const diskWorker = new DiskWorker();
+
+/** OT3-954: what a disk-worker checkpoint did (PRAGMA wal_checkpoint's row), or undefined when
+ *  the -wal was under CHECKPOINT_BYTES (and not forced) or gone. */
+export type CheckpointResult = { path: string; size: number; busy: number; log: number; checkpointed: number } | undefined;
+
+/** OT3-954: asks the disk worker to checkpoint this database (PASSIVE, off the event loop) if its
+ *  -wal has grown past CHECKPOINT_BYTES, or at all with `force`. Never blocks and never rejects;
+ *  callers need not await it (tests do). */
+export function checkpointSoon(db: DatabaseSync, force = false): Promise<CheckpointResult> {
+  const path = dbPaths.get(db);
+  if (!path) return Promise.resolve(undefined);
+  return diskWorker.checkpoint(path, force).then((r) => r as CheckpointResult, (err) => {
+    log('warn', 'sqlite.checkpoint_failed', { db: path, error: String(err) }); // the poll retries
+    return undefined;
+  });
+}
+
+/** OT3-954: resolves once every listed database's -wal and .db have been fdatasync'ed, on the disk
+ *  worker. The event loop never waits for the disk. */
+export function syncDbs(dbs: readonly DatabaseSync[]): Promise<void> {
+  const paths = dbs.map((d) => dbPaths.get(d)).filter((p): p is string => p !== undefined);
+  return paths.length ? diskWorker.sync(paths) : Promise.resolve();
+}
+
+/** OT3-954: the same, on the CALLING thread. Boot only (persist/atomic.ts replay), before any
+ *  player is connected: there is no loop to stall yet. */
+export function syncDbsNow(dbs: readonly DatabaseSync[]): void {
+  for (const d of dbs) {
+    const path = dbPaths.get(d);
+    if (!path) continue;
+    for (const f of [`${path}-wal`, path]) {
+      let fd: number;
+      try { fd = openSync(f, 'r'); } catch { continue; }
+      try { fdatasyncSync(fd); } finally { closeSync(fd); }
+    }
+  }
 }

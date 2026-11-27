@@ -17,7 +17,7 @@
 
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { checkpoint, openDb, tx } from './sqlite';
+import { checkpoint, checkpointSoon, openDb, tx } from './sqlite';
 import { log } from '../log';
 import { timeFlush } from '../metrics';
 
@@ -181,11 +181,14 @@ export class BanStore {
 
   async flush(): Promise<void> {
     await this.write;
-    checkpoint(this.db);
+    void checkpointSoon(this.db); // OT3-954: off the event loop (persist/sqlite.ts, the disk worker)
   }
 
   async close(): Promise<void> {
     await this.flush();
+    // OT3-954: shutdown only -- the loop has nothing left to serve. Folds the WAL back now (the sweeps
+    // leave it to the disk worker), so the files a stopped world leaves are one .db each.
+    checkpoint(this.db);
     this.db.close();
   }
 }
