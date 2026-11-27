@@ -479,6 +479,12 @@ clock (`_qmrun.mjs sharedReset`), with a trip out to the retail start and back o
 at most, `RESET_REAL_MS` real-time cap), logged as a `WAITED for the shared reset` seam. One that
 still lies dead after that blocks with "did not stand again after the 2 h shared reset".
 
+**Pair B a1_6_addhiranirrinformant 5 on f8a771dc (OT3-934)**: Adaves Therayn walked down the
+waistworks ramp, and four Activates measured her 224 to 246 u away ("too-far"). B never moved: the
+probe row, which lags a walking NPC, drew her 157 u away, inside moveNear's 160 u reach. Now after
+a too-far Activate the next approach aims at the body the Activate measured (the report's `npcAt`,
+`_qmrun.mjs aimAt`) within a tighter reach (`retryReach`: 160, 96, then 80).
+
 **Still to do**: the first run on a baked image, script classes off and on; every `blocked`
 row becomes a ticket; the totals go into docs/GATE-EVIDENCE-V2.md. Then persuasion and message
 boxes in the bot, which turn some `unsupported` seams into steps.

@@ -9,7 +9,7 @@
 // How to script a quest line with it, and what it cannot do yet: QUESTBOT.md.
 // Library, not a scenario (leading underscore).
 import { poseOf, probeOf, snapBeside } from './_realfight.mjs';
-import { adoptOpenTalk, afterTalk, approachSides, describeStanding, standing } from './_qmrun.mjs';
+import { adoptOpenTalk, afterTalk, aimAt, approachSides, describeStanding, retryReach, standing } from './_qmrun.mjs';
 
 export const STEP = 30_000;
 const lastReport = async (c) => JSON.parse(String(await c.eval('window.omw.state.bot||"null"')));
@@ -42,13 +42,14 @@ export async function bot(c, text, { timeoutMs = STEP, allowFail = false, what =
  *  side: _qmrun.mjs approachSides); after the last, a logged WARP right beside it. A body more
  *  than FELL_DZ above or below us is not followed: that is the world's fault, said as such.
  *  `side` (radians) picks where around the NPC; two players should take different sides. OT3-870. */
-export async function moveNear(ctx, c, npc, { reach = 160, side = 0, tries = 3 } = {}) {
+export async function moveNear(ctx, c, npc, { reach = 160, side = 0, tries = 3, at = null } = {}) {
   const seen = `!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(npc)}]`;
   let t = await probeOf(c, npc);
   if (!t) {
     await c.waitFor(seen, 60_000, `${c.name} sees "${npc}"`);
     t = await probeOf(c, npc);
   }
+  t = aimAt(t, at); // OT3-934: where the last Activate measured the body, over a lagging probe row
   let me = await poseOf(c);
   let s = standing(t, me, reach);
   let said = false;
@@ -113,15 +114,19 @@ export async function talkTo(ctx, c, npc, opts = {}) {
     r = await bot(c, 'topics', { what: `the conversation with "${npc}" already open`, allowFail: true });
     if (r.ok) return { ...r, adopted: true };
   }
+  // OT3-934: after a too-far Activate, the next approach aims at the body it measured, closer.
+  let tooFar = 0, aim = null;
   for (let i = 0; i < 4; i++) {
     await clearWindows(ctx, c, `before talking to "${npc}"`);
-    await moveNear(ctx, c, npc, opts);
+    await moveNear(ctx, c, npc, tooFar ? { ...opts, at: aim, reach: retryReach(opts.reach, tooFar) } : opts);
     r = await bot(c, `talk:${npc}`, { timeoutMs: 45_000, allowFail: true });
     if (r.ok) break;
     const lock = await lockOf(c);
     if (/^window-open/.test(r.result)) opened++;
     const next = afterTalk(r, lock, npc, opened);
     if (next === 'approach') {
+      tooFar++;
+      aim = r.npcAt ?? null;
       const where = r.npcAt ? ` (the Activate measured the body at ${JSON.stringify(r.npcAt)} from ${JSON.stringify(r.meAt)}, ${r.bodies} of it here${r.deadNearer ? ', a dead one nearer' : ''}; the probe: ${describeStanding(await probeOf(c, npc), await poseOf(c))})` : '';
       ctx.log(`  (${c.name}: "${npc}" was ${r.distance} u away at the Activate: approaching again${where})`);
       continue;

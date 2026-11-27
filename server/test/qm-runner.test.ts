@@ -66,6 +66,9 @@ interface Lib {
   RESET_REAL_MS?: number;
   sharedReset?: (o: { dead: boolean; own: boolean; startH: number; nowH: number; trips?: number; at?: number[] }) => string;
   resetNote?: (o: { rec: string; startH: number; nowH: number; trips: number; ms: number; stood: boolean }) => string;
+  REACH_FLOOR?: number;
+  retryReach?: (reach: number | undefined, tooFar?: number) => number;
+  aimAt?: (row: (P & Record<string, unknown>) | null, at: Partial<P> | null | undefined) => (P & Record<string, unknown>) | null;
 }
 type Locals = { present?: boolean; scripted?: boolean; d?: number; vars?: Record<string, number> };
 type P = { x: number; y: number; z: number };
@@ -671,4 +674,32 @@ test('OT3-933: a victim another character killed in the shared world is waited f
   const wait = src.slice(src.indexOf('async function awaitSharedReset('), src.indexOf('function loadPlans('));
   assert.ok(wait.indexOf('await goTo(ctx, c, cells, START.cell, START.pos)') < wait.indexOf('await goTo(ctx, c, cells, spot.cell, spot.pos)'), 'out to the retail start, then back to the spot');
   assert.match(wait, /Date\.now\(\) - t0 > RESET_REAL_MS \? 'over'/);
+});
+
+test('OT3-934: after a too-far Activate the next approach aims at the body the Activate measured, within a tighter reach', { skip }, async () => {
+  const { retryReach, aimAt, REACH_FLOOR, standing } = await load();
+  assert.equal(typeof retryReach, 'function', '_qmrun.mjs exports retryReach');
+  assert.equal(retryReach!(undefined, 0), 160, 'the first approach keeps moveNear\'s default');
+  assert.equal(retryReach!(undefined, 1), 96);
+  assert.equal(retryReach!(undefined, 2), REACH_FLOOR);
+  assert.equal(retryReach!(undefined, 9), REACH_FLOOR, 'never under the floor');
+  assert.equal(retryReach!(220, 1), 132, 'a caller\'s own reach shrinks the same way');
+  assert.equal(retryReach!(60, 3), 60, 'and a reach already under the floor is kept');
+  // pair B on f8a771dc: the probe drew Adaves Therayn 157 u away (within 160, so moveNear stood
+  // still) while the Activate measured her body at (1726,-257,-383), 246 u away.
+  const me = { x: 1509, y: -257, z: -267 };
+  const probe = { x: 1649, y: -265, z: -337, puppet: true };
+  const npcAt = { x: 1726, y: -257, z: -383 };
+  assert.equal(standing(probe, me, 160)!.ok, true, 'the old approach: already "within reach", no move');
+  const aim = aimAt!(probe, npcAt)!;
+  assert.deepEqual([aim.x, aim.y, aim.z, aim.puppet], [1726, -257, -383, true], 'the measured body, the row\'s other fields kept');
+  assert.equal(standing(aim, me, retryReach!(undefined, 1))!.ok, false, 'the retry moves');
+  assert.equal(aimAt!(probe, null), probe);
+  assert.equal(aimAt!(probe, { x: 1, y: Number.NaN, z: 0 }), probe, 'no finite measure: the probe');
+  const dlg = readFileSync(join(DIR, '_dialogue.mjs'), 'utf8');
+  const talk = dlg.slice(dlg.indexOf('export async function talkTo('), dlg.indexOf('export const teachTopic'));
+  assert.match(talk, /await moveNear\(ctx, c, npc, tooFar \? \{ \.\.\.opts, at: aim, reach: retryReach\(opts\.reach, tooFar\) \} : opts\);/);
+  assert.match(talk, /if \(next === 'approach'\) \{\n\s+tooFar\+\+;\n\s+aim = r\.npcAt \?\? null;/);
+  const near = dlg.slice(dlg.indexOf('export async function moveNear('), dlg.indexOf('const lockOf'));
+  assert.ok(near.indexOf('t = aimAt(t, at);') > 0 && near.indexOf('t = aimAt(t, at);') < near.indexOf('let s = standing(t, me, reach);'), 'moveNear measures against the aim');
 });

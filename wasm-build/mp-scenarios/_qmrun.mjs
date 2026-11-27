@@ -579,3 +579,30 @@ export function resetNote({ rec, startH, nowH, trips, ms, stood }) {
     ? `WAITED for the shared reset of ${rec} (another character's kill lay dead here; ${span}): it stood again`
     : `${rec} lies dead here, not this character's kill, and did not stand again after the ${SHARED_RESET_HOURS} h shared reset (${span})`;
 }
+
+// ---- A SPEAKER THAT WALKED AWAY FROM THE PROBE (OT3-934). Pair B a1_6_addhiranirrinformant 5 on
+// f8a771dc: Adaves Therayn walked down the St. Olms waistworks ramp. Four Activates measured her
+// 224, 230, 235 and 246 u away ("too-far", over questbot TALK_RANGE), each "approaching again",
+// while B never moved: the probe still drew her 157 u away in 3D, under moveNear's 160 u reach, so
+// moveNear stood still. The Activate measures the engine's body; the probe row lags a walking
+// NPC. So after a too-far Activate the next approach aims at the body the Activate measured
+// (the report's npcAt) and stands within a tighter reach.
+
+/** The smallest reach a re-approach asks for (snapBeside lands 60 u from the aim). */
+export const REACH_FLOOR = 80;
+
+/** The reach of the approach after `tooFar` Activates that measured the NPC too far (OT3-934):
+ *  the caller's (160 by default) at first, then 0.6x per too-far, never under REACH_FLOOR (nor
+ *  above the caller's own). */
+export function retryReach(reach, tooFar = 0) {
+  const r = Number(reach) > 0 ? Number(reach) : 160;
+  const n = Math.max(0, Math.floor(Number(tooFar) || 0));
+  return Math.max(Math.min(REACH_FLOOR, r), Math.round(r * 0.6 ** n));
+}
+
+/** The target an approach aims at (OT3-934): the probe's row, or where the last Activate measured
+ *  the body (`at`, the report's npcAt) when it has a finite position. */
+export function aimAt(row, at) {
+  if (!at || ![at.x, at.y, at.z].every((v) => Number.isFinite(Number(v)))) return row ?? null;
+  return { ...(row ?? {}), x: Number(at.x), y: Number(at.y), z: Number(at.z) };
+}
