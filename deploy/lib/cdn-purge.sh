@@ -19,6 +19,10 @@
 # token then also needs Zone > Read). No token: the step warns, prints the URLs to purge by hand
 # and the deploy goes on. A dry run with a token prints the API requests it would send (the token
 # shown as <token>) and sends nothing.
+#
+# FAILS SOFT: every failure (no python3, the API unreachable, a refused purge, a token without
+# the zone) prints one WARN line and returns 0; the deploy never stops or rolls back over it
+# (deploy-compose.sh also calls it in an `||` list). The error text never carries the token.
 
 cdn_purge_urls() {
   local f
@@ -57,7 +61,10 @@ def api(method, path, body=None):
         data=None if body is None else json.dumps(body).encode(),
         headers={"Authorization": "Bearer " + tok, "Content-Type": "application/json",
                  "User-Agent": "opentes3-deploy/1"})
-    return json.load(urllib.request.urlopen(req, timeout=20))
+    try:
+        return json.load(urllib.request.urlopen(req, timeout=20))
+    except Exception as e:  # HTTPError, URLError, timeout, bad JSON: one line, no traceback
+        sys.exit("%s %s: %s" % (method, path.split("?")[0], e))
 zone = os.environ.get("CF_ZONE_ID") or ""
 if not zone:
     name = ".".join(host.split(".")[-2:])

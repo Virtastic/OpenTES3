@@ -17,7 +17,9 @@ const skip = (!existsSync(deploy) || !existsSync(lib)) && 'deploy/ not in this t
 const hasPython = spawnSync('python3', ['--version']).status === 0;
 
 // Run cdn_purge with a scratch HOME (no token file) and a fake docker; env adds to a minimal env.
-function purge(env: Record<string, string>): { code: number; out: string; err: string } {
+// Under `set -euo pipefail`, as deploy-compose.sh runs it. `python3`: a fake one to put first on
+// PATH (the purge's API call); the real one otherwise.
+function purge(env: Record<string, string>, python3?: string): { code: number; out: string; err: string } {
   const dir = mkdtempSync(join(tmpdir(), 'cdnpurge-'));
   try {
     const bin = join(dir, 'bin');
@@ -25,7 +27,8 @@ function purge(env: Record<string, string>): { code: number; out: string; err: s
     // What the image-side listing prints for an engine image's /srv (the .br filter runs in it).
     writeFileSync(join(bin, 'docker'), '#!/bin/sh\nprintf "index.html\\nlauncher.html\\nui/menu.css\\n"\n');
     chmodSync(join(bin, 'docker'), 0o755);
-    const r = spawnSync('bash', ['-c', `say() { echo "==> $*"; }; . "${lib}"; cdn_purge`], {
+    if (python3 !== undefined) { writeFileSync(join(bin, 'python3'), python3); chmodSync(join(bin, 'python3'), 0o755); }
+    const r = spawnSync('bash', ['-c', `set -euo pipefail; say() { echo "==> $*"; }; . "${lib}"; cdn_purge || echo "CALLER-WARN"; echo "AFTER-PURGE"`], {
       env: { PATH: `${bin}:/usr/bin:/bin`, HOME: join(dir, 'home'), ENGINE_IMAGE: 'opentes3:prod',
              PUBLIC_HOST: 'play.example.test', ...env },
       encoding: 'utf8', timeout: 20_000,
@@ -37,7 +40,7 @@ function purge(env: Record<string, string>): { code: number; out: string; err: s
 test('the CDN purge runs after the health wait and before the gates', { skip }, () => {
   const s = readFileSync(deploy, 'utf8');
   const health = s.indexOf('wait_healthy || rollback');
-  const purge = s.search(/^cdn_purge$/m);
+  const purge = s.search(/^cdn_purge \|\| echo /m);
   const gates = s.indexOf('say "8/8 gates');
   assert.ok(health > 0 && purge > 0 && gates > 0, 'all three steps present');
   assert.ok(health < purge && purge < gates, `order health ${health} < purge ${purge} < gates ${gates}`);
@@ -94,4 +97,21 @@ test('dry run with CF_API_TOKEN and no zone id: prints the zone lookup by regist
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /\+ GET https:\/\/api\.cloudflare\.com\/client\/v4\/zones\?name=example\.test/);
   assert.match(r.out, /\+ POST \S+\/zones\/<zone id of example\.test>\/purge_cache/);
+});
+
+test('a failing purge (API unreachable, refused, no python3) is a WARN and the deploy goes on', { skip }, () => {
+  const token = 'tok_SECRET_value_never_printed_1234567890';
+  for (const [why, py] of [
+    ['the API call fails', '#!/bin/sh\ncat >/dev/null; echo "POST /zones/z/purge_cache: HTTP Error 403: Forbidden" >&2; exit 1\n'],
+    ['python3 is missing', '#!/bin/sh\nexit 127\n'],
+  ] as const) {
+    const r = purge({ DRY: '0', CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ZONE_ID: 'zone123' }, py);
+    assert.equal(r.code, 0, `${why}: ${r.err}`);
+    assert.match(r.err, /WARN: CDN purge failed/, why);
+    assert.match(r.out, /AFTER-PURGE/, `${why}: the caller carries on under set -e`);
+    assert.doesNotMatch(r.out, /CALLER-WARN/, `${why}: cdn_purge itself returns 0`);
+    assert.ok(!r.out.includes(token) && !r.err.includes(token), 'the token is never printed');
+  }
+  // The API errors are caught in the purge's own code: one line, never a traceback.
+  assert.match(readFileSync(lib, 'utf8'), /except Exception as e:.*\n\s+sys\.exit\(/);
 });

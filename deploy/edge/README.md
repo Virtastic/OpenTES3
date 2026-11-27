@@ -87,7 +87,9 @@ CDN's published list when it does.
   environment, or `~/.config/opentes3/cf-purge-token` (never the repo), and the zone id from
   `CF_ZONE_ID` or `CLOUDFLARE_ZONE_ID` (without one it looks the zone up by name, which also needs
   Zone > Read). Without a token it warns and prints the URLs to purge by hand; `--dry-run` prints
-  the API requests it would send, with the token hidden.
+  the API requests it would send, with the token hidden. It fails soft: a purge that fails (API
+  unreachable, refused, no python3) prints a WARN and the gates run next; it never rolls back a
+  deploy whose containers are healthy.
 
 ## Maintainer steps
 

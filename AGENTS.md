@@ -209,6 +209,12 @@ for **each** deploy.
      containers, **backs up the data dir**, starts the new containers, then runs the gates
      (`ci/jenkins/host-gate.sh`, `deploy/mp-health.py --probe`). It rolls back the images on
      failure.
+   - **CDN purge (OT3-694), step 7b:** once the new containers are healthy it purges the
+     stable-named page URLs at the CDN, with a Cloudflare token (Zone > Cache Purge) from
+     `CLOUDFLARE_API_TOKEN` / `CF_API_TOKEN` or `~/.config/opentes3/cf-purge-token` (mode 600,
+     never the repo; zone id from `CLOUDFLARE_ZONE_ID`, else looked up by name, which needs
+     Zone > Read). No token: it prints the URLs to purge by hand and goes on. A failed purge is a
+     WARN, never a rollback. The dry run prints the exact API request, token hidden.
    - **Rollback is images only.** Restoring data is manual (`docs/OPS-RECOVERY.md`).
 3. **Confirm by what changed, not by exit codes:** the engine hash must differ and the container
    ages must reset. Run it so it outlives your shell (foreground it); a killed ssh can leave the

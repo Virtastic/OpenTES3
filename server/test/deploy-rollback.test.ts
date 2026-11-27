@@ -85,7 +85,8 @@ esac
 exit 0
 `;
 
-function setup(gate: 'pass' | 'fail', probe: 'pass' | 'fail' = 'pass', unhealthy: string[] = []) {
+// OT3-694: `purge` runs the CDN purge step with a token and a python3 whose API call fails.
+function setup(gate: 'pass' | 'fail', probe: 'pass' | 'fail' = 'pass', unhealthy: string[] = [], purge = false) {
   const dir = tmpDir('deployrollback-');
   const bin = join(dir, 'bin');
   const tree = join(dir, 'tree');
@@ -100,6 +101,12 @@ function setup(gate: 'pass' | 'fail', probe: 'pass' | 'fail' = 'pass', unhealthy
   for (const [n, t] of [['ssh', FAKE_SSH], ['docker', FAKE_DOCKER]] as const) {
     writeFileSync(join(bin, n), t);
     chmodSync(join(bin, n), 0o755);
+  }
+  if (purge) {
+    // The purge's API call is `python3 -I -`; mp-health.py still runs on the real python3.
+    const real = spawnSync('sh', ['-c', 'command -v python3'], { encoding: 'utf8' }).stdout.trim() || '/usr/bin/python3';
+    writeFileSync(join(bin, 'python3'), `#!/bin/sh\nif [ "$1" = -I ]; then cat >/dev/null; echo "POST /zones/z/purge_cache: <urlopen error unreachable>" >&2; exit 1; fi\nexec ${real} "$@"\n`);
+    chmodSync(join(bin, 'python3'), 0o755);
   }
   for (const d of [engineDir, peerDir]) writeFileSync(join(d, 'docker-compose.prod.yml'), 'services: {}\n');
   writeFileSync(join(dataDir, 'players.db'), 'x');
@@ -117,14 +124,14 @@ function setup(gate: 'pass' | 'fail', probe: 'pass' | 'fail' = 'pass', unhealthy
   writeFileSync(log, '');
   const r = spawnSync('bash', [join(tree, 'deploy', 'deploy-compose.sh'), '--host', 'vps',
     '--engine-dir', engineDir, '--peer-dir', peerDir, '--engine-tag', 'opentes3:prod', '--peer-tag', 'opentes3-mp:prod',
-    '--public-host', 'play.example.org', '--skip-smoke', '--no-cdn-purge', '--no-sudo'], {
+    '--public-host', 'play.example.org', '--skip-smoke', ...(purge ? [] : ['--no-cdn-purge']), '--no-sudo'], {
     encoding: 'utf8',
     timeout: 60_000,
     env: {
       ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: dir, FAKE_LOG: log, FAKE_STATE: state,
       FAKE_ENGINE_DIR: engineDir, FAKE_ENGINE_TAG: 'opentes3:prod', FAKE_PEER_TAG: 'opentes3-mp:prod',
       FAKE_UNHEALTHY: unhealthy.join(' '), HEALTH_TIMEOUT: '1', ENGINE_TAG: '', PEER_TAG: '',
-      CF_API_TOKEN: '', CLOUDFLARE_API_TOKEN: '',
+      CF_API_TOKEN: '', CLOUDFLARE_API_TOKEN: purge ? 'tok_fake_never_sent' : '', CLOUDFLARE_ZONE_ID: purge ? 'zone123' : '',
     },
   });
   const host = (p: string) => readFileSync(join(state, 'host', p), 'utf8').trim();
@@ -177,4 +184,17 @@ test('a rollback whose previous images are unhealthy too says the site is down (
   const { r, out } = setup('fail', 'pass', [OLD_PEER]);
   assert.equal(r.status, 3, out);
   assert.match(out, /THE SITE IS DOWN/);
+});
+
+test('OT3-694: a CDN purge that fails after the swap does not roll back a good deploy', skip, () => {
+  const { r, out, host, calls } = setup('pass', 'pass', [], true);
+  assert.equal(r.status, 0, out);
+  assert.match(out, /7b\/8 CDN purge of/);
+  assert.match(out, /WARN: CDN purge failed/);
+  assert.doesNotMatch(out, /ROLLBACK/);
+  assert.match(calls, /host-gate play\.example\.org/, 'the gates still ran');
+  assert.equal(host('run/engine'), NEW_ENGINE, 'the new engine serves');
+  assert.equal(host('run/peer'), NEW_PEER, 'the new peer serves');
+  assert.match(out, /deployed opentes3:prod \+ opentes3-mp:prod/);
+  assert.ok(!out.includes('tok_fake_never_sent'), 'the token is never printed');
 });

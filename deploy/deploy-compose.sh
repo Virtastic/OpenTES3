@@ -533,9 +533,13 @@ wait_healthy || rollback "the new containers did not become healthy"
 # /ui/*) now that the new containers are healthy, before the gates read them. Token and zone come
 # from the environment (CF_API_TOKEN / CLOUDFLARE_API_TOKEN, CF_ZONE_ID / CLOUDFLARE_ZONE_ID) or
 # ~/.config/opentes3/cf-purge-token, never the repo; without a token it warns and goes on.
+# FAILS SOFT: the new containers are already healthy, so nothing in this step may stop the deploy
+# or roll it back. Called in an `||` list, so `set -e` does not apply inside it either: any
+# failure (no python3, the API unreachable or refusing, a bad token, a missing zone) is a WARN
+# and the gates run next, as they would after a hand purge.
 # shellcheck source=deploy/lib/cdn-purge.sh
 . "$REPO/deploy/lib/cdn-purge.sh"
-cdn_purge
+cdn_purge || echo "    WARN: the CDN purge step failed (above); the deploy goes on. Purge the page URLs by hand if the gates read a stale copy." >&2
 
 # ---------------------------------------------------------------- 8. gates
 say "8/8 gates against $GATE_URL"
