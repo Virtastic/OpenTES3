@@ -50,7 +50,9 @@ test('a trade offer with a bound item is refused before anything locks', () => {
   trades.handleEvent(players[0]!, 'TradeRequest', new Map([['name', 'P2']]));
   trades.handleEvent(players[1]!, 'TradeAccept', new Map([['name', 'P1']]));
   trades.handleEvent(players[0]!, 'TradeOffer', new Map([['payload', '[{"id":"puzzle_box","n":1}]']]));
-  assert.equal(sent.at(-1)!.body.why, 'bound:puzzle_box');
+  const end = sent.filter((x) => x.event === 'TradeEnd').at(-1)!;
+  assert.equal(end.body.why, 'bound:puzzle_box');
+  assert.equal(end.body.open, true, 'OT3-941: refused inside a trade that stays open');
 });
 
 test('economy fix 9: an open loot window survives a restart (a new Binding over the same store)', () => {
