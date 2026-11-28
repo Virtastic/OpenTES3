@@ -224,7 +224,33 @@ export function buildPlan({ tickets, variants, weatherOn = true, fogWeather = nu
 export function restHoursTo(h0, target) {
   if (!Number.isFinite(h0) || !Number.isFinite(target)) return 0;
   const d = (((target - h0) % 24) + 24) % 24;
-  return d < 0.25 || d > 23.75 ? 0 : Math.round(d * 100) / 100;
+  return d < HOUR_TOL || d > 24 - HOUR_TOL ? 0 : Math.round(d * 100) / 100;
+}
+
+// OT3-979: s990's server rules. The world clock is frozen ([time] scale = 0) so every boot shoots
+// at one hour, and the character rests to it (rest:N, a clock-only rest: the jump detector's
+// WorldTimeRequest reason=rest). A rest is personal (OT3-108): the server files it as this
+// character's offset and answers TimeOffset {hours, sky}, and under the shipped [rules] restSky =
+// "shared" only whole days of it reach the rester's clock (m7.ts offsetBody, OT3-278: one sun for
+// everyone), so the client handed the 3 h back (world.lua MP_TimeOffset) and slewed from 12 to 9
+// again: every 17eabffd boot read "hour 9 -> 9.1x (want 12)" 4 s after the rest, mid-slew. This
+// scenario is about the look, not the sky rule, so its world shows a rest in full, as s184's does.
+export const SERVER_RULES = '\n[rules]\nrestSky = "personal"\n[time]\nscale = 0\n';
+/** How far (h) the rested clock may sit from the hour asked for (restHoursTo's own window). */
+export const HOUR_TOL = 0.25;
+
+/** Hours between GameHour `a` and `b` around the clock (0..12); NaN when either is not a number. */
+export function hourOff(a, b) {
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return NaN;
+  const d = (((a - b) % 24) + 24) % 24;
+  return Math.round(Math.min(d, 24 - d) * 1000) / 1000;
+}
+
+/** The rest's verdict: null when the clock reads `want` within HOUR_TOL, else the problem. */
+export function hourCheck({ h0, rest, hour, want, when = 'after the rest' }) {
+  const off = hourOff(hour, want);
+  if (off <= HOUR_TOL) return null;
+  return `the clock reads ${Number.isFinite(hour) ? hour : 'nothing'} ${when} (want ${want}; ${rest > 0 ? `rest:${rest} from ${h0}` : `no rest from ${h0}`})`;
 }
 
 /** The views a run poses at, in order: per spot it shoots at, that spot's views up to its last shot one. */

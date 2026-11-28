@@ -21,7 +21,9 @@
 // Per boot: the tier and switches on the URL; the settings the page wrote (/settings.cfg) are read
 // back and each switch's engine key checked (a switch that did not reach the engine fails the run:
 // its pictures would compare nothing). The world clock is frozen ([time] scale = 0) and the
-// character rests to MEASURE_LOOK_HOUR (12, noon; rest: = the clock only, personal), and the
+// character rests to MEASURE_LOOK_HOUR (12, noon; rest: = the clock only, personal; [rules]
+// restSky = "personal" so the rester's clock shows the whole rest, OT3-979: under the shipped
+// "shared" a 3 h rest slewed back to 9), checked after the rest and again after the last shot, and the
 // weather is forced in the Bitter Coast and the Ascadian Isles by the MWScript line a quest would
 // run (`ChangeWeather "<region>" <n>` on Fargoth, the mwscript: test hook: the character's own sky,
 // OT3-278, s628): Clear for 955/956/957 (MEASURE_LOOK_WEATHER=0 leaves the sky as it is), Foggy
@@ -61,7 +63,8 @@
 // against the baseline, the still pair's ssim; per boot: query, settings, hour, weather, memory)
 // and index.html (a contact sheet: per ticket, a row per view and a column per variant).
 // PASS: every planned shot taken at its pose and a rendered scene, every boot's switches applied,
-// every forced weather filed, the camera first person, the poses and clocks alike across boots.
+// every forced weather filed, the camera first person, every clock at MEASURE_LOOK_HOUR (within
+// 0.25 h, after the rest and after the last shot; OT3-979), the poses and clocks alike across boots.
 // Unsettled shots are reported, not failed. NOT judged: which picture is better. That is the call
 // the pictures are for.
 //
@@ -77,7 +80,7 @@ import { compareImages, decodePng, diffImage, encodePng, sceneStats } from '../i
 import { gpuProcessMemory } from '../gpu-memory.mjs';
 import { frameSummary } from '../renderer-ab.mjs';
 import { POSE_TOL, REGIONS, SETTLE_SAMPLE, STILL_SUFFIX, VIEWS, WEATHER, buildPlan, contactSheet, counterDelta, faceCommand, pickSettings, planMinutes,
-  poseCheck, poseOf, poseSpread, restHoursTo, settingsMismatch, settleVerdict, snapCommand } from '../look-ab.mjs';
+  poseCheck, poseOf, poseSpread, restHoursTo, settingsMismatch, settleVerdict, snapCommand, SERVER_RULES, hourCheck } from '../look-ab.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const OUT = join(ROOT, 'wasm-build', 'harness-out', 'look-ab');
@@ -103,7 +106,7 @@ export const windowSize = process.env.MEASURE_WINDOW || '1280,720';
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = (PLAN ? planMinutes(PLAN, { settleS: SETTLE_S, weatherS: WEATHER_S, viewS: MIN_S + QUIET_S + 15, sampleS: SAMPLE_S, hillS: SPOT_MIN_S, capS: CAP_S }) : 15) * 60_000;
-export const serverRules = '\n[time]\nscale = 0\n';
+export const serverRules = SERVER_RULES; // [rules] restSky = "personal", [time] scale = 0 (OT3-979)
 
 const sampleFrames = (ms) => `new Promise(function(r){var d=[],last=null,end=performance.now()+${ms};`
   + 'function f(t){if(last!==null)d.push(+(t-last).toFixed(3));last=t;if(t<end)requestAnimationFrame(f);else r(JSON.stringify(d));}'
@@ -238,12 +241,30 @@ async function shootRun(ctx, run, plan) {
     const hourOf = async () => Number(JSON.parse(String(await c.eval('window.omw.state.gameTime||"{}"').catch(() => '{}')) || '{}').gameHour);
     const h0 = await hourOf();
     const rest = restHoursTo(h0, HOUR);
+    out.rest = { h0, hours: rest };
     if (rest > 0) {
+      // OT3-979: the rest is the engine's clock jump, which the jump detector turns into a
+      // WorldTimeRequest; the server's TimeOffset then says how much of it this clock keeps. So
+      // wait for the request, then for the clock to stop moving (a handed-back rest slews over
+      // ~6 s), and only then read it: 4 s after the rest the 17eabffd boots were still mid-slew.
+      const reqs0 = Number(await c.eval('window.omw.state.timeRequests||0').catch(() => 0));
       await c.cmd(`rest:${rest}`).catch((e) => out.problems.push(`rest:${rest}: ${errMsg(e)}`));
-      await ctx.sleep(4000);
+      const sent = await c.waitFor(`Number(window.omw.state.timeRequests||0) > ${reqs0}`, 15_000, `rest:${rest} sent its WorldTimeRequest`).then(() => true, () => false);
+      if (!sent) out.problems.push(`rest:${rest} sent no WorldTimeRequest (timeRequests stayed ${reqs0})`);
+      let hour = await hourOf();
+      for (const end = Date.now() + 30_000; Date.now() < end;) {
+        await ctx.sleep(2000);
+        const prev = hour;
+        hour = await hourOf();
+        if (Math.abs(hour - prev) < 0.02) break;
+      }
+      out.rest.requests = Number(await c.eval('window.omw.state.timeRequests||0').catch(() => NaN));
+      out.rest.refused = Number(await c.eval('window.omw.state.timeRefused||0').catch(() => NaN));
     }
     out.hour = await hourOf();
-    ctx.log(`  ${run.name}: hour ${h0} -> ${out.hour} (want ${HOUR})`);
+    const hourMiss = hourCheck({ h0, rest, hour: out.hour, want: HOUR });
+    if (hourMiss) out.problems.push(`${hourMiss}; timeRequests ${out.rest.requests ?? '-'}, timeRefused ${out.rest.refused ?? '-'}`);
+    ctx.log(`  ${run.name}: hour ${h0} -> ${out.hour} (want ${HOUR})${hourMiss ? ` WRONG HOUR: ${hourMiss}` : ''}`);
 
     if (run.weather !== null) {
       out.weatherFiled = await forceWeather(ctx, c, run.weather);
@@ -329,6 +350,10 @@ async function shootRun(ctx, run, plan) {
         + `settled ${settleRec.settleS} s (${settleRec.sinceSpotS} s at the ${spot}); streamfs ${k.misses} misses ${k.stallMs} ms stall, paging ${k.pagingGroups}/${k.pagingInstances}; `
         + `frame p50 ${perf.frame.p50} p95 ${perf.frame.p95} ms, engine p50 ${perf.engine.p50} ms, ${stats.colours} colours lum ${stats.meanLum} -> ${uses.map((s) => s.file).join(', ')}`);
     }
+    // OT3-979: the hour held for every shot (a later WorldTime or TimeOffset would slew it away).
+    out.hourEnd = await hourOf();
+    const endMiss = hourCheck({ h0, rest, hour: out.hourEnd, want: HOUR, when: 'after the last shot' });
+    if (endMiss) { out.problems.push(endMiss); ctx.log(`  ${run.name}: WRONG HOUR ${endMiss}`); }
     const heap = await c.cdp('Runtime.getHeapUsage').catch(() => null);
     const mem = JSON.parse(await c.eval('JSON.stringify(window.__omwMem ? { heapMb: window.__omwMem.heapMb, peakMb: window.__omwMem.peakMb } : null)').catch(() => 'null'));
     out.memory = { jsHeapUsedMb: heap ? Math.round(heap.usedSize / 1048576) : null, wasmHeapMb: mem?.heapMb ?? null, wasmPeakMb: mem?.peakMb ?? null, gpu: gpuProcessMemory(c.chromePid) };

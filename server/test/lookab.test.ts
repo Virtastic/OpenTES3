@@ -150,6 +150,53 @@ test('look-ab helpers: rest hours, the settings read back, the contact sheet', o
   assert.ok(!/<h2>OT3-955/.test(html), 'only the tickets in the plan');
 });
 
+/** A scenario's serverRules as mp-harness.mjs merges them: a bare key is in [rules], a header
+ *  opens its section, the last line per key wins. Section -> key -> raw value. */
+function rulesOf(text: string): Map<string, Map<string, string>> {
+  const out = new Map<string, Map<string, string>>();
+  let cur = 'rules';
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (!line) continue;
+    const h = /^\[([^\]]+)\]$/.exec(line);
+    if (h) { cur = h[1]!; continue; }
+    const kv = /^([A-Za-z0-9_-]+)\s*=\s*(.*)$/.exec(line);
+    assert.ok(kv, `a key = value line: ${line}`);
+    if (!out.has(cur)) out.set(cur, new Map());
+    out.get(cur)!.set(kv[1]!, kv[2]!);
+  }
+  return out;
+}
+
+// OT3-979: every 17eabffd boot logged "hour 9 -> 9.1x (want 12)": the 3 h rest was filed as the
+// character's offset and, under the shipped restSky = "shared", only whole days of it reach the
+// rester's clock (m7.ts offsetBody -> TimeOffset {hours: 3, sky: 0}; worldtime.test.ts proves
+// both rules), so world.lua handed the 3 h back and slewed to 9. s990 runs with the whole rest
+// shown and fails a boot whose clock is not at the hour it asked for.
+test('look-ab clock: s990 rests under restSky = personal on a frozen clock, and a wrong hour is a problem', opts, async () => {
+  const m = await lib();
+  const rules = rulesOf(m.SERVER_RULES);
+  assert.equal(rules.get('rules')?.get('restSky'), '"personal"', 'the rester\'s clock shows the whole rest (OT3-278 offsetBody sky = hours)');
+  assert.equal(rules.get('time')?.get('scale'), '0', 'the world clock is frozen');
+  // The 17eabffd readings, a clock left at the start hour, nothing read: all problems.
+  for (const hour of [9.16, 9.11, 9.21, 9.02, 9, NaN]) {
+    assert.match(String(m.hourCheck({ h0: 9, rest: 3, hour, want: 12 })), /want 12; rest:3 from 9/, `hour ${hour}`);
+  }
+  assert.match(m.hourCheck({ h0: 9, rest: 3, hour: 9.02, want: 12, when: 'after the last shot' }), /after the last shot/);
+  assert.equal(m.hourCheck({ h0: 9, rest: 3, hour: 12, want: 12 }), null);
+  assert.equal(m.hourCheck({ h0: 9, rest: 3, hour: 11.9, want: 12 }), null);
+  assert.equal(m.hourCheck({ h0: 11.9, rest: 0, hour: 11.9, want: 12 }), null, 'already there: no rest, no problem');
+  assert.equal(m.hourCheck({ h0: 20, rest: 4, hour: 0.1, want: 0 }), null, 'across midnight');
+  assert.match(m.hourCheck({ h0: 20, rest: 4, hour: 23.5, want: 0 }), /no rest|rest:4/);
+  assert.equal(m.hourOff(23.9, 0.1), 0.2);
+  assert.equal(m.hourOff(12, 0), 12);
+  assert.ok(Number.isNaN(m.hourOff(NaN, 12)));
+  // The window a rest is skipped in is the window the check accepts: never a skipped rest that fails.
+  for (let h = 0; h < 24; h += 0.05) {
+    if (m.restHoursTo(h, 12) === 0) assert.equal(m.hourCheck({ h0: h, rest: 0, hour: h, want: 12 }), null, `h0 ${h}`);
+  }
+});
+
 test('look-ab variants through the page: each switch writes its engine key, and nothing else moves against the baseline', page, async () => {
   const m = await lib();
   const p = m.buildPlan();
@@ -182,7 +229,9 @@ test('s990 is wired: a MEASURE_ON scenario over the look-ab plan, its id unique,
   assert.match(s, /from '\.\.\/look-ab\.mjs'/);
   assert.match(s, /from '\.\.\/image-diff\.mjs'/);
   assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /\[time\]\\nscale = 0/);
+  assert.match(s, /export const serverRules = SERVER_RULES;/);
+  assert.match(s, /hourCheck\(\{ h0, rest, hour: out\.hour, want: HOUR \}\)/);
+  assert.match(s, /hourCheck\(\{ h0, rest, hour: out\.hourEnd, want: HOUR, when: 'after the last shot' \}\)/);
   assert.match(s, /harness-out', 'look-ab'/);
   // The camera is set up and every pose read back and settled (OT3-955..958 after 17eabffd).
   assert.match(s, /runLine\(ctx, c, 'fargoth', 'DisableVanityMode'\)/);
