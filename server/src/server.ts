@@ -92,7 +92,7 @@ import type { JsLike } from './proto/lser';
 import { WorldM7 } from './core/m7';
 import { Roster, type Player } from './core/players';
 import { dropStateOf } from './core/dropstate';
-import { creditStates, statefulStacks } from './core/containerstates';
+import { creditStates, pickNamed, statefulStacks, type NamedStack } from './core/containerstates';
 import { takePickedSoul } from './core/pickedsouls';
 import { noteUnpaidFee, unpaidFee } from './core/feepair';
 import { ContentGate, EngineGate } from './core/manifest';
@@ -427,6 +427,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const knownItem = (id: string): boolean => contentTable.isKnownItem(id)
     || (/^mp_[a-z]+_\d+$/i.test(id) && recordStore.get(id.toLowerCase()) !== undefined);
   world.isKnownItem = (id) => knownItem(id); // OT3-314
+  world.itemMax = (id) => contentTable.itemMax(id); // OT3-972: a named stack's fresh figures
   // OT3-585: what a sold item is worth: the content record's value, or the one a record this
   // world minted carries (a brewed potion, an enchanted item; bounded at creation, recordschema.ts).
   world.itemValue = (id) => contentTable.itemValue(id) ?? (/^mp_[a-z]+_\d+$/i.test(id)
@@ -1027,7 +1028,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   });
   // OT3-969: returns the record's stateful stacks the debit took off the bucket (a put hands
   // them to the container row; a drop's placement already took its state from dropState).
-  const debitInventory = (player: Player, recordId: string, total: number): ItemStateDoc[] => {
+  // OT3-972: `named`, the stacks a container put names (as the client's engine sees them), picks
+  // which of the record's stacks leave: they go to the bucket's tail first (pickNamed: only stacks
+  // the record holds; an unmatched one leaves the tail rule as it was).
+  const debitInventory = (player: Player, recordId: string, total: number, named?: readonly NamedStack[]): ItemStateDoc[] => {
     const gone: ItemStateDoc[] = [];
     // OT3-591: first what the doc has already lost (a declaration that overtook this transfer):
     // it leaves the pack now, so it is a departure, but the doc must not lose it twice.
@@ -1062,8 +1066,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       // ...and its STATE (#236): the entries are one per stack, so the dropped count comes
       // off the tail -- whole entries while they fit, then the last one shrinks. Leaving them
       // restored the survivor of two same-record items with the dropped one's wear.
-      const bucket = doc.itemStates?.[recordId];
+      let bucket = doc.itemStates?.[recordId];
       if (!bucket) return;
+      if (named && named.length) {
+        const picked = pickNamed(bucket, named, contentTable.itemMax(recordId));
+        metrics.containerNamedStacks.inc({ op: 'put', result: picked.matched > 0 ? 'matched' : 'unmatched' });
+        if (picked.matched > 0) bucket = doc.itemStates![recordId] = picked.bucket;
+      }
       let debit = fromDoc;
       while (debit > 0 && bucket.length > 0) {
         const tail = bucket[bucket.length - 1]!;
@@ -1137,7 +1146,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.valueMoved = (player, cellKey, credit) => {
     if (player.system || !player.charId || !playerStore.getCached(player.charId)) return;
     let debited: ItemStateDoc[] | undefined;
-    if (credit && credit.n < 0) debited = debitInventory(player, credit.id, -credit.n);
+    if (credit && credit.n < 0) debited = debitInventory(player, credit.id, -credit.n, credit.named);
     // (n = 0: a put already debited at request time: only the journal commit below)
     else if (credit && credit.n > 0) {
       departures.arrive(player, credit.id, credit.n); // OT3-513: a server-seen way back

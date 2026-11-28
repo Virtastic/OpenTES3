@@ -109,6 +109,149 @@ function R.applyItemStates(inventory, localId, bucket, itemData, key)
     return applied
 end
 
+-- ---------------------------------------------------------------- a container's stacks (OT3-972)
+-- A container op named a record and a count, so the server's debit took the record's TAIL stack:
+-- put the empty one of a filled and an empty gem away and the record moved the filled one. The op
+-- now names the moved stacks as this engine sees them (objects.lua diffContainer reads the
+-- container's stacks before and after); the server only chooses among the stacks it holds.
+-- And a chest the server rebuilds carries each entry's stateful stacks (`st`), written onto the
+-- objects here (applyContainerStates), so a stored filled gem shows filled before it is taken.
+
+-- An item's own state as the engine holds it: { condition, charge, soul }, each when it has one.
+function R.readState(item, itemData)
+    local st = {}
+    local ok, d = pcall(itemData, item)
+    if not ok or d == nil then return st end
+    local okc, c = pcall(function() return d.condition end)
+    if okc and type(c) == 'number' then st.condition = c end
+    local oke, e = pcall(function() return d.enchantmentCharge end)
+    if oke and type(e) == 'number' then st.charge = e end
+    local oks, sl = pcall(function() return d.soul end)
+    if oks and type(sl) == 'string' and sl ~= '' then st.soul = sl end
+    return st
+end
+
+-- One text per distinct state ('' = none), to count a container's units by state.
+function R.stateKey(st)
+    if type(st) ~= 'table' then return '' end
+    if st.condition == nil and st.charge == nil and st.soul == nil then return '' end
+    return string.lower(tostring(st.soul or '')) .. '|' .. tostring(st.condition or '') .. '|' .. tostring(st.charge or '')
+end
+
+-- Count one stack into `byState` (stateKey -> { n, st }).
+function R.countState(byState, st, n)
+    local k = R.stateKey(st)
+    local e = byState[k]
+    if not e then e = { n = 0, st = st }; byState[k] = e end
+    e.n = e.n + (n or 1)
+end
+
+-- What changed between two such counts of one record: the states that rose (`rising`) or fell,
+-- each with how many units, into `pool` (stateKey -> { n, st }).
+function R.addStateMoves(pool, before, after, rising)
+    local keys = {}
+    for k in pairs(before or {}) do keys[k] = true end
+    for k in pairs(after or {}) do keys[k] = true end
+    for k in pairs(keys) do
+        local b = (before and before[k] and before[k].n) or 0
+        local a = (after and after[k] and after[k].n) or 0
+        local d = rising and (a - b) or (b - a)
+        if d > 0 then
+            local st = (after and after[k] and after[k].st) or (before and before[k] and before[k].st)
+            local e = pool[k]
+            if not e then e = { n = 0, st = st }; pool[k] = e end
+            e.n = e.n + d
+        end
+    end
+end
+
+-- The op's `stacks` for `n` units out of `pool`: { {n=, condition=, charge=, soul=}, ... }
+-- covering exactly n units, taken out of the pool; nil (and the pool untouched) when the pool
+-- cannot say what all n units were -- the op then names nothing and the server keeps its rule.
+function R.drawStacks(pool, n)
+    if not pool or not n or n <= 0 then return nil end
+    local keys, have = {}, 0
+    for k, e in pairs(pool) do if e.n > 0 then keys[#keys + 1] = k; have = have + e.n end end
+    if have < n then return nil end
+    table.sort(keys)
+    local out, need = {}, n
+    for _, k in ipairs(keys) do
+        if need <= 0 then break end
+        local e = pool[k]
+        local take = math.min(e.n, need)
+        local one = { n = take }
+        if e.st then one.condition, one.charge, one.soul = e.st.condition, e.st.charge, e.st.soul end
+        out[#out + 1] = one
+        e.n = e.n - take
+        if e.n <= 0 then pool[k] = nil end
+        need = need - take
+    end
+    return out
+end
+
+local function sameAs(cur, want)
+    if string.lower(tostring(cur.soul or '')) ~= string.lower(tostring(want.soul or '')) then return false end
+    if want.condition ~= nil and (cur.condition == nil or math.abs(cur.condition - want.condition) >= 0.5) then return false end
+    if want.charge ~= nil and (cur.charge == nil or math.abs(cur.charge - want.charge) >= 0.01) then return false end
+    return true
+end
+
+-- Write a container entry's stateful stacks `want` (the server's row: { {n, condition?, charge?,
+-- soul?}, ... }; units it does not cover are fresh) onto the store's stacks of `localId`.
+-- IDEMPOTENT: a wanted state some stack already holds is that stack (a resync, a second canonical
+-- state in a frame, writes nothing again); only the rest is written, onto a piece split off a
+-- stack nobody wants as it is -- one with no soul first. Never a count change: what this writes
+-- is fidelity, the reconcile above owns the items. `key` records the split pieces as in flight.
+-- Returns how many pieces were written.
+function R.applyContainerStates(inventory, localId, want, itemData, key)
+    if type(want) ~= 'table' or #want == 0 then return 0 end
+    local stacks = {}
+    for _, item in ipairs(inventory:getAll()) do
+        if item.recordId == localId and (item.count or 1) > 0 then
+            stacks[#stacks + 1] = { item = item, st = R.readState(item, itemData), left = item.count or 1 }
+        end
+    end
+    local need = {}
+    for _, w in ipairs(want) do
+        local n = tonumber(type(w) == 'table' and w.n) or 1
+        if type(w) == 'table' and (w.condition ~= nil or w.charge ~= nil or w.soul ~= nil) then
+            for _, s in ipairs(stacks) do
+                if n <= 0 then break end
+                if s.left > 0 and sameAs(s.st, w) then
+                    local k = math.min(s.left, n)
+                    s.left, n = s.left - k, n - k
+                end
+            end
+            if n > 0 then need[#need + 1] = { st = w, n = n } end
+        end
+    end
+    local written = 0
+    for _, nd in ipairs(need) do
+        local n = nd.n
+        for pass = 1, 2 do
+            for _, s in ipairs(stacks) do
+                if n <= 0 then break end
+                if s.left > 0 and (pass == 2 or s.st.soul == nil) then
+                    local k = math.min(s.left, n)
+                    local piece = s.item
+                    local whole = k >= (s.item.count or 1)
+                    local ok = pcall(function()
+                        if not whole then piece = s.item:split(k) end
+                        local d = itemData(piece)
+                        if nd.st.condition ~= nil then pcall(function() d.condition = nd.st.condition end) end
+                        if nd.st.charge ~= nil then pcall(function() d.enchantmentCharge = nd.st.charge end) end
+                        if nd.st.soul ~= nil then pcall(function() d.soul = nd.st.soul end) end
+                        if piece ~= s.item then R.moveInto(piece, inventory, key, localId) end
+                    end)
+                    if ok then written = written + 1 end
+                    s.left, n = s.left - k, n - k
+                end
+            end
+        end
+    end
+    return written
+end
+
 -- ---------------------------------------------------------------- bringing a pack to a doc
 -- opts:
 --   inventory     the pack

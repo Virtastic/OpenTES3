@@ -29,7 +29,7 @@ import { fanOut, eventPayload, pinPayload } from '../proto/fanout';
 import { hintGold } from './economy';
 import { refusals } from './refusals';
 import { itemSources } from './itemsource';
-import { addStates, takeStates, wireItems } from './containerstates';
+import { addStates, takeStates, takeNamed, parseNamedStacks, wireItems, type NamedStack, type ItemMax } from './containerstates';
 import type { ItemStateDoc } from '../persist/playerstore';
 import { notePickedSoul } from './pickedsouls';
 import { peerPhaseView, BASE_PHASE, type PhaseOverlay } from '../phase/peertags';
@@ -510,7 +510,7 @@ export function cellStateBody(cellKey: string, doc: CellDoc, deaths: string[], w
         .filter(([key, c]) => !isUnseededContainer(c, deaths.includes(key)))
         .map(([key, c]) => {
           const v = containerView(c, charId, false, false);
-          return [key, { items: wireItems(v.items), stateSeq: v.stateSeq }]; // OT3-969: states stay server-side
+          return [key, { items: wireItems(v.items), stateSeq: v.stateSeq }]; // OT3-972: + each entry's stateful stacks (st)
         }),
     ),
     disabled: disabledKeys(doc),
@@ -531,6 +531,20 @@ export function cellStateBody(cellKey: string, doc: CellDoc, deaths: string[], w
   let nodes = lserNodeCount(body);
   if (nodes <= CELL_STATE_NODE_BUDGET) return body;
   const dropped: Record<string, number> = {};
+  // OT3-972: a chest's item states are fidelity (the row keeps them, a take still moves them):
+  // they go before any container, move or placement does.
+  let statesDropped = 0;
+  for (const c of Object.values((body['containers'] ?? {}) as Record<string, { items?: { st?: unknown }[] }>)) {
+    for (const it of c?.items ?? []) if (it && it.st !== undefined) { delete it.st; statesDropped++; }
+  }
+  if (statesDropped > 0) {
+    dropped['containerStates'] = statesDropped;
+    nodes = lserNodeCount(body);
+    if (nodes <= CELL_STATE_NODE_BUDGET) {
+      log('warn', 'world.cell_state_trimmed', { cellKey, nodes, ...dropped });
+      return body;
+    }
+  }
   // placed is trimmed from its TAIL (newest first), which is where the net ACTORS the holder
   // still streams sit (backlog 345). Move them to the front so loose litter goes first.
   const placed = body['placed'] as Record<string, JsLike>[];
@@ -959,10 +973,11 @@ export class WorldState {
   // sent when the inventory CHANGES, and acquire-then-drop leaves it unchanged — so no snapshot
   // arrives, the credit is never superseded, and it sits there funding a second drop of
   // something that was only ever acquired once. Consume it at the point it is used.
-  /** OT3-969: returns the record's stateful stacks the debit took off (server.ts debitInventory). */
-  private debitAcquired?: (player: Player, recordId: string, count: number) => ItemStateDoc[] | void;
+  /** OT3-969: returns the record's stateful stacks the debit took off (server.ts debitInventory).
+   *  OT3-972: `named`, the stacks a put names, picks which of the record's stacks those are. */
+  private debitAcquired?: (player: Player, recordId: string, count: number, named?: readonly NamedStack[]) => ItemStateDoc[] | void;
 
-  setInventoryDebit(fn: (player: Player, recordId: string, count: number) => ItemStateDoc[] | void): void {
+  setInventoryDebit(fn: (player: Player, recordId: string, count: number, named?: readonly NamedStack[]) => ItemStateDoc[] | void): void {
     this.debitAcquired = fn;
   }
 
@@ -986,7 +1001,7 @@ export class WorldState {
   }
 
   /** The synchronous half of a human put (see handleEvent): the trade lock, then the debit. */
-  private prePut(player: Player, body: LTable): { itemId: string; n: number; held?: number; debited: boolean; refuse?: string; states?: ItemStateDoc[] } | undefined {
+  private prePut(player: Player, body: LTable): { itemId: string; n: number; held?: number; debited: boolean; refuse?: string; states?: ItemStateDoc[]; named?: NamedStack[] } | undefined {
     if (player.system || body.get('op') !== 'put') return undefined;
     const itemId = str(body.get('itemId'), MAX_RECORD_ID);
     const n = itemCount(body.get('n'), itemId);
@@ -1000,8 +1015,11 @@ export class WorldState {
     // Only what the pack has comes off it, and only that is given back on a refusal.
     const take = held === undefined ? 0 : Math.min(n, held);
     // OT3-969: the states that left the record with it go into the row when the put lands.
-    const states = take > 0 ? this.debitAcquired?.(player, itemId, take) ?? undefined : undefined;
-    return { itemId, n: take, held, debited: take > 0 && this.debitAcquired !== undefined, ...(states && states.length ? { states } : {}) };
+    // OT3-972: the stacks the op names pick WHICH of the record's stacks those are (never a state
+    // the record does not hold: containerstates.ts pickNamed).
+    const named = parseNamedStacks(body.get('stacks'), n);
+    const states = take > 0 ? this.debitAcquired?.(player, itemId, take, named) ?? undefined : undefined;
+    return { itemId, n: take, held, debited: take > 0 && this.debitAcquired !== undefined, ...(states && states.length ? { states } : {}), ...(named ? { named } : {}) };
   }
 
 
@@ -1062,7 +1080,7 @@ export class WorldState {
    *  character, when the server knows it): both docs are persisted together (persist/atomic.ts). */
   /** OT3-969: a take's `states` (the row's stacks it moved) land on the character's record; a
    *  debit returns the record's stacks it took off (for the row). */
-  valueMoved?: (player: Player, cellKey: string, credit?: { id: string; n: number; states?: readonly ItemStateDoc[] }) => ItemStateDoc[] | void;
+  valueMoved?: (player: Player, cellKey: string, credit?: { id: string; n: number; states?: readonly ItemStateDoc[]; named?: readonly NamedStack[] }) => ItemStateDoc[] | void;
   /** OT3-965: the state a human's placement of `recordId` gets, from the server's record of the
    *  stack it came out of (server.ts, core/dropstate.ts); `fromInventory`: that stack leaves the
    *  pack now (the debit right after takes it). Unset: the bounded claim, as before. */
@@ -1220,6 +1238,9 @@ export class WorldState {
   acceptScriptOrders = false;
   /** OT3-314: is this a record id the deployment's content defines? (content table `items`) */
   isKnownItem?: (recordId: string) => boolean;
+  /** OT3-972: a record's true maximum condition (h) and charge (ch), from the content table: a
+   *  stack holding none is fresh when a container op's named stack is matched. */
+  itemMax?: (recordId: string) => ItemMax;
   /** OT3-199: a human unlocked a lock (lockpick, key or Open). */
   onUnlock?: (player: Player, cellKey: string) => void;
   // OT3-286: every accepted ScriptEffect (nothing stores them yet; tests and later tickets do).
@@ -5301,7 +5322,8 @@ export class WorldState {
     player.peer.sendEvent('ContainerState', {
       ...objRefToJs(ref),
       // OT3-272: plus what their world's quests gave to / took from it (phase/inventory.ts).
-      // OT3-969: the row's item states stay server-side (the client reads id and count).
+      // OT3-972: each entry carries its stateful stacks (st): the client writes them onto the
+      // objects it rebuilds, so a stored filled gem shows filled (an older client reads id and count).
       items: wireItems(player.system ? view.items : withInvDelta(view.items, invDeltaOf(this.factsFor(player, cellKey), ref.key))),
       stateSeq: view.stateSeq,
       ...(purse !== undefined ? { gold: purse.gold } : {}),
@@ -5569,7 +5591,7 @@ export class WorldState {
 
   /** Resolves true when a human put landed (its item left the pack for good: see handleEvent). */
   private async containerOp(player: Player, body: LTable, held = false,
-    pre?: { held?: number; n?: number; debited?: boolean; states?: ItemStateDoc[] }): Promise<boolean | void> {
+    pre?: { held?: number; n?: number; debited?: boolean; states?: ItemStateDoc[]; named?: NamedStack[] }): Promise<boolean | void> {
     const got = await this.docAndRef(player, body, 'ContainerOpRequest');
     if (!got) return;
     const { doc, ref, cellKey } = got;
@@ -5786,7 +5808,11 @@ export class WorldState {
       // Loot is first-come and gold goes to the looter: the group rules (rolls, splits)
       // went with the party concept.
       // OT3-969: the states of what leaves go with it (to the taker's record, below).
-      moved = takeStates(item!, fromBase);
+      // OT3-972: the stacks the take names, when it names them: the row's nearest (a soul exactly).
+      const named = player.system ? undefined : parseNamedStacks(body.get('stacks'), n);
+      const took = takeNamed(item!, fromBase, named, this.itemMax?.(itemId));
+      moved = took.moved;
+      if (named) metrics.containerNamedStacks.inc({ op: 'take', result: took.matched > 0 ? 'matched' : 'unmatched' });
       item!.n -= fromBase;
       if (item!.n === 0) view.items.splice(view.items.indexOf(item!), 1);
       // OT3-640: a merchant's fixed stock just went short: its return timer starts at the sale.
@@ -5823,8 +5849,9 @@ export class WorldState {
     // replayed after its seed carries no `pre` (its request-time debit was given back) and is.
     const preDebit = op === 'put' && pre?.debited ? Math.min(n, pre.n ?? 0) : 0;
     if (!player.system) {
+      const late = op === 'put' && !pre?.debited ? parseNamedStacks(body.get('stacks'), n) : undefined; // OT3-972
       const debited = this.valueMoved?.(player, cellKey, { id: itemId, n: op === 'take' ? fromBase : -(n - preDebit),
-        ...(op === 'take' && moved.length ? { states: moved } : {}) }); // OT3-278; OT3-969: the states move too
+        ...(op === 'take' && moved.length ? { states: moved } : {}), ...(late ? { named: late } : {}) }); // OT3-278; OT3-969: the states move too
       if (op === 'put' && debited && debited.length) {
         const landed = view.items.find((i) => i.id === itemId);
         if (landed) addStates(landed, debited);

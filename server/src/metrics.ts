@@ -662,6 +662,12 @@ export const metrics = {
     new Counter('opentes3_item_state_stale_total',
       'Client item-state claims judged while the peer avatar report was stale: raises taken on a cause, and claims the record kept its value over.', ['result']),
   ),
+  // OT3-972: container ops that named the moved stacks, by op and whether a named stack matched
+  // one the record (put) or the row (take) holds (unmatched: today's tail / newest-first rule).
+  containerNamedStacks: reg(
+    new Counter('opentes3_container_named_stacks_total',
+      'Container ops naming the moved stacks, by op (put / take) and result (matched / unmatched).', ['op', 'result']),
+  ),
   unownedPuts: reg(
     new Counter('opentes3_unowned_puts_total',
       'Container puts of an item the sender is not believed to hold, by row kind and outcome.', ['row', 'result']),

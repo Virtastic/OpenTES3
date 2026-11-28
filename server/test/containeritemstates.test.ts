@@ -43,7 +43,7 @@ test('addStates: only stateful stacks, `own` dropped, trimmed to the entry\'s co
   assert.deepEqual(e.st, [{ n: 1, condition: 37 }]);
   addStates(e, [{ n: 2, condition: 10 }]);
   assert.deepEqual(e.st, [{ n: 2, condition: 10 }], 'never more state than units: the oldest goes');
-  assert.deepEqual(wireItems([e]), [{ id: SWORD, n: 2 }], 'the wire carries id and count only');
+  assert.deepEqual(wireItems([e]), [{ id: SWORD, n: 2, st: [{ n: 2, condition: 10 }] }], 'OT3-972: the wire carries the stateful stacks too');
 });
 
 test('creditStates: a new stack lands at the tail, padded past what the bucket does not cover', () => {
@@ -148,7 +148,7 @@ test('a filled soul gem put into a chest and taken back keeps its soul, and its 
   await op(a, 'put', GEM);
   assert.equal(record(server, charId, GEM), undefined, 'the soul left the record with the gem');
   assert.deepEqual(row(server, charId), [{ id: GEM, n: 1, st: [{ n: 1, soul: 'scamp' }] }], 'and is in the chest\'s row');
-  // The client's view of the chest never names it (the wire is id and count).
+  // (OT3-972: the reopen's ContainerState names it now: containernamedstacks.test.ts.)
   a.inbox.events.length = 0;
   await openChest(a);
   await op(a, 'take', GEM);

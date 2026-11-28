@@ -379,13 +379,20 @@ local function isLootable(obj)
 end
 objects.isLootable = isLootable -- OT3-592: the chest:open test hook adopts only a lootable body
 
-local function snapshotContainer(obj, allowLive)
+-- OT3-972: `statesOut`, when given, gets each record's units by state (recordId -> stateKey ->
+-- { n, st }: reconcile.countState), so a diff can say WHICH stack moved, not only how many.
+local function snapshotContainer(obj, allowLive, statesOut)
     local store = lootStore(obj, allowLive)
     if not store then return nil end
     local counts = {}
     local ok = pcall(function()
         for _, item in ipairs(store:getAll()) do
             counts[item.recordId] = (counts[item.recordId] or 0) + item.count
+            if statesOut then
+                local byState = statesOut[item.recordId]
+                if not byState then byState = {}; statesOut[item.recordId] = byState end
+                reconcile.countState(byState, reconcile.readState(item, types.Item.itemData), item.count)
+            end
         end
     end)
     if not ok then return nil end
@@ -460,7 +467,19 @@ local function setContainerContents(obj, items)
             createObject = function(rid, n) return world.createObject(rid, n) end,
         })
         if r.pending then containerRedo[obj.id] = { obj = obj, items = items, gen = reconcile.generation() }
-        else containerRedo[obj.id] = nil end
+        else
+            containerRedo[obj.id] = nil
+            -- OT3-972: THE ROW'S STATES, ONCE THE COUNTS HAVE LANDED. The objects the reconcile
+            -- created are fresh; the server's row says which of them hold a soul, wear or charge
+            -- (entry.st), so a stored filled gem shows filled in the window, not only once taken.
+            -- Idempotent (a stack already holding a wanted state is that stack); a pass still
+            -- landing is redone next frame, items and states together.
+            for _, entry in ipairs(items or {}) do
+                if type(entry) == 'table' and entry.id ~= nil and type(entry.st) == 'table' then
+                    reconcile.applyContainerStates(content, worldmp.toLocal(entry.id), entry.st, types.Item.itemData, 'c:' .. tostring(obj.id))
+                end
+            end
+        end
     end)
     -- DEFERRED, not inline. createObject+moveInto lands a frame or more later, so calling
     -- setEquipment here finds an empty store and fails silently -- identity.lua hit exactly
@@ -477,7 +496,7 @@ local function setContainerContents(obj, items)
     -- baseline is taken on the next poll instead, from the store as it really is.
     local watch = containerWatch[obj.id]
     if watch then
-        watch.last = nil; watch.rebase = true; watch.nextPoll = core.getRealTime() + CONTAINER_POLL
+        watch.last = nil; watch.lastSt = nil; watch.rebase = true; watch.nextPoll = core.getRealTime() + CONTAINER_POLL
         -- ...and WHAT the store will hold once it has: a put made between this apply and the
         -- rebase poll used to be swallowed into the new baseline -- the item left the player's
         -- pack and never reached the server's chest (s175).
@@ -524,7 +543,7 @@ local function applyContainerDelta(obj, itemId, dn)
             expect[itemId] = math.max(0, (expect[itemId] or 0) + dn)
             if expect[itemId] == 0 then expect[itemId] = nil end
         end
-        watch.last = nil; watch.rebase = true; watch.nextPoll = core.getRealTime() + CONTAINER_POLL
+        watch.last = nil; watch.lastSt = nil; watch.rebase = true; watch.nextPoll = core.getRealTime() + CONTAINER_POLL
         watch.expect, watch.expectFrame = expect, expect and frameNo + EXPECT_FRAMES or nil
     end
 end
@@ -564,7 +583,10 @@ end
 -- never reported (a take needs the pack's half).
 local function diffContainer(obj, watch, final)
     local pack = packSnapshot()
-    local current = snapshotContainer(obj, watch.live)
+    -- OT3-972: the store's units by state too, against watch.lastSt (the reading watch.last came
+    -- from; nil when watch.last is an expectation, not a reading): a put or take names its stacks.
+    local currentSt = {}
+    local current = snapshotContainer(obj, watch.live, currentSt)
     if not current then
         -- OT3-784: AN UNREADABLE STORE DOES NOT SWALLOW A TAKE. The container can go unreadable
         -- under an open window (a corpse hidden or replaced, its store gone: s712, "OUTBOUND
@@ -592,6 +614,7 @@ local function diffContainer(obj, watch, final)
             end
             watch.acc = acc
             watch.last, watch.rebase, watch.expect, watch.expectFrame = nextBase, nil, nil, nil
+            watch.lastSt = nil -- OT3-972: a base, not a reading
             watch.pack = pack
         end
         dropOut('ContainerOpRequest', 'contents-unreadable', guard.rid(obj))
@@ -610,7 +633,7 @@ local function diffContainer(obj, watch, final)
                 -- The apply has landed and nothing else happened: this is the baseline. The
                 -- CONTAINER's: the pack keeps its old baseline (OT3-529 above).
                 watch.rebase, watch.expect, watch.expectFrame = nil, nil, nil
-                watch.last = current
+                watch.last, watch.lastSt = current, currentSt
                 watch.pack = watch.pack or pack
                 return
             elseif frameNo < watch.expectFrame and not final then
@@ -619,12 +642,13 @@ local function diffContainer(obj, watch, final)
             -- Landed frames ago and the store still differs: the difference is the player's.
             -- Diff against what was applied, below, instead of absorbing it.
             watch.last = watch.expect
+            watch.lastSt = nil -- OT3-972: an expectation, not a reading
             watch.rebase, watch.expect, watch.expectFrame = nil, nil, nil
         else
             -- The first read after a network apply: the store as it really is, now that the
             -- deferred rewrite has landed. Nothing to report.
             watch.rebase = nil
-            watch.last = current
+            watch.last, watch.lastSt = current, currentSt
             watch.pack = watch.pack or pack
             return
         end
@@ -658,17 +682,27 @@ local function diffContainer(obj, watch, final)
     for recId in pairs(pack) do recs[recId] = true end
     for recId in pairs(prevPack) do recs[recId] = true end
     for recId in pairs(recs) do
-        add(recId, (current[recId] or 0) - (watch.last[recId] or 0), (pack[recId] or 0) - (prevPack[recId] or 0))
+        local dc = (current[recId] or 0) - (watch.last[recId] or 0)
+        add(recId, dc, (pack[recId] or 0) - (prevPack[recId] or 0))
+        -- OT3-972: which states the store's rise (or fall) of this record was, while both readings
+        -- are real ones; a fall goes to sd (a take's stacks), a rise to su (a put's).
+        local a = acc[recId]
+        if dc ~= 0 and a and watch.lastSt then
+            local pool = dc > 0 and 'su' or 'sd'
+            a[pool] = a[pool] or {}
+            reconcile.addStateMoves(a[pool], watch.lastSt[recId], currentSt[recId], dc > 0)
+        end
     end
     for recId, a in pairs(acc) do
         local took = math.min(a.cd, a.pu)
         if took > 0 then
-            objects.sendContainerOp(obj, 'take', recId, took, watch) -- OT3-617: its barter's, even once let go
+            -- OT3-972: the stacks it took, when the readings say what all of them were.
+            objects.sendContainerOp(obj, 'take', recId, took, watch, nil, reconcile.drawStacks(a.sd, took)) -- OT3-617: its barter's, even once let go
             a.cd, a.pu = a.cd - took, a.pu - took
         end
         local put = math.min(a.cu, a.pd)
         if put > 0 then
-            objects.sendContainerOp(obj, 'put', recId, put, watch)
+            objects.sendContainerOp(obj, 'put', recId, put, watch, nil, reconcile.drawStacks(a.su, put))
             a.cu, a.pd = a.cu - put, a.pd - put
         end
         -- OT3-886: A CHEST IN USE STAYS WATCHED. The window was 15 s from the open, however busy:
@@ -689,7 +723,7 @@ local function diffContainer(obj, watch, final)
             acc[recId] = nil -- a lone pack change (a potion drunk, a pickup) is not this container's business
         end
     end
-    watch.last = current
+    watch.last, watch.lastSt = current, currentSt
     watch.pack = pack
 end
 
@@ -890,7 +924,8 @@ end
 
 local function openContainerNow(object, now, live, packAtOpen, pick, contentsAtOpen, goldAtOpen)
     if not (object and object:isValid()) then return end
-    local snapshot = snapshotContainer(object, live)
+    local snapSt = {} -- OT3-972: the open's reading by state (the watch's first lastSt)
+    local snapshot = snapshotContainer(object, live, snapSt)
     local movedBeforeArm = false
     if contentsAtOpen then snapshot, movedBeforeArm = objects.preArmContents(snapshot, contentsAtOpen, packAtOpen, packAtOpen and packSnapshot()) end
     -- A merchant's purse rides the open alongside its stock: same object, same refKey, and it
@@ -980,6 +1015,8 @@ local function openContainerNow(object, now, live, packAtOpen, pick, contentsAtO
         containerWatch[object.id] = {
             obj = object,
             last = snapshot,
+            -- OT3-972: by state, when `last` is this reading (a move before the arm adjusted it).
+            lastSt = (not movedBeforeArm) and snapSt or nil,
             -- What a take must show up in (diffContainer), from the open; after a harvest, now:
             -- the harvest is reported below, not by the diff.
             pack = (not harvested and packAtOpen) or packSnapshot(),
@@ -2220,7 +2257,7 @@ handlers.MP_ContainerOpResult = function(data)
                 for id, n in pairs(watch.last or snapshotContainer(op.obj, watch.live) or {}) do expect[id] = n end
                 expect[localId] = math.max(0, (expect[localId] or 0) - op.n)
                 if expect[localId] == 0 then expect[localId] = nil end
-                watch.last = nil; watch.rebase = true; watch.nextPoll = core.getRealTime() + CONTAINER_POLL
+                watch.last = nil; watch.lastSt = nil; watch.rebase = true; watch.nextPoll = core.getRealTime() + CONTAINER_POLL
                 watch.expect, watch.expectFrame = expect, frameNo + EXPECT_FRAMES
             end
             local moved = 0
@@ -3094,7 +3131,10 @@ function objects.tick(now)
     end)
 end
 
-function objects.sendContainerOp(obj, op, itemId, n, watch, script)
+-- OT3-972: `stacks`, the moved units by state as this engine saw them in the container
+-- ({ {n=, condition=, charge=, soul=}, ... } covering n; reconcile.drawStacks): the server picks the
+-- matching stack of its record (a put) or of its row (a take), never a state it does not hold.
+function objects.sendContainerOp(obj, op, itemId, n, watch, script, stacks)
     -- SAID, so a lost loot can be followed on prod (clientlog ships '[mp] loot:' lines).
     print(string.format('[mp] loot: %s %s x %s %s %s', tostring(op), guard.int(n or 0), tostring(itemId), op == 'take' and 'from' or 'into', guard.rid(obj)))
     if isChargenCell(cellKeyOfObj(obj)) then
@@ -3125,6 +3165,7 @@ function objects.sendContainerOp(obj, op, itemId, n, watch, script)
     local body = { opId = opCounter, op = op, itemId = itemId, n = n, cellKey = cellKeyOfObj(obj) }
     if bw and bw.pick and op == 'take' then body.pick = true end -- OT3-386: the peer rolls it
     if script == true then body.script = true end -- OT3-585: a script's item move, not the player's hand
+    if type(stacks) == 'table' and #stacks > 0 then body.stacks = stacks end -- OT3-972
     for k, v in pairs(addr) do body[k] = v end
     outbox.send('ContainerOpRequest', body) -- OT3-278: the item already moved here
     return opCounter

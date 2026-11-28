@@ -14,15 +14,30 @@
 // bucket (one entry per stack, each with its size `n`): units of the entry the list does not
 // cover are fresh (no state). The state is always the SERVER's: a put moves the stacks the
 // putter's record loses in the debit (server.ts debitInventory), a take hands the stacks the row
-// loses to the taker's record (valueMoved). The client's word never fills it: a ContainerOpRequest
-// names no state, and the engine copy of the chest is not read.
+// loses to the taker's record (valueMoved). The client's word never fills it: a ContainerOpRequest's
+// named stacks (OT3-972, below) only choose among stacks the server already holds.
 //
 // Rules here are copy-on-write: an `st` list is never changed in place, only replaced, because a
 // character's view of a row is a shallow copy of the shared entries (worldstate.ts containerView).
 //
 // Content containers seeded from the game files hold no state: an ESM container's CNTO is an id
 // and a count only, and the holder's seed is its counts (objects.lua countsToItems).
+//
+// OT3-972: WHICH STACK MOVED, AND WHAT THE CLIENT'S CHEST SHOWS.
+// A ContainerOpRequest named a record and a count, so with a filled and an empty gem of one
+// record in the pack a put took the record's TAIL stack (as every debit does): put the empty
+// gem away and the record moved the filled one into the chest, while the engine kept it in the
+// pack. The op now names the moved stacks as the engine sees them (`stacks`: objects.lua reads
+// the container's own copy before and after), and the server uses that ONLY TO SELECT among the
+// stacks it already holds -- the record's bucket for a put (pickNamed: the matched pieces go to
+// the tail, where the debit takes them), the row's stacks for a take (takeNamed). A named state
+// never creates one: a soul the record does not hold matches nothing, and an unmatched unit
+// falls back to today's rule. An op without `stacks` (an older client) is today's rule.
+// And the chest's contents now carry each entry's `st` (wireItems, bounded), which the client
+// writes onto the objects it rebuilds (reconcile.lua applyContainerStates): after a relog a
+// stored filled gem shows filled in the chest's window, not only once taken.
 import type { ItemStateDoc } from '../persist/playerstore';
+import { finite, str, tbl, type LValue } from '../proto/lser';
 
 /** One container entry (persist/cellstore.ts ContainerItems): an id, a count, its stateful stacks. */
 export type StatedEntry = { id: string; n: number; st?: ItemStateDoc[] };
@@ -101,9 +116,152 @@ export function takeStates(e: StatedEntry, n: number): ItemStateDoc[] {
   return moved;
 }
 
-/** Container entries for the wire: id and count, as the client has always read them. */
-export function wireItems(items: readonly StatedEntry[]): { id: string; n: number }[] {
-  return items.map((i) => ({ id: i.id, n: i.n }));
+/** OT3-972: at most this many stateful stacks of one entry go on the wire (the newest), and
+ *  at most WIRE_STACKS_TOTAL in one message; past either the rest show fresh on the client
+ *  (fidelity, never an item: the row keeps them all). */
+export const WIRE_STACKS_PER_ENTRY = 16;
+export const WIRE_STACKS_TOTAL = 256;
+
+export type WireEntry = { id: string; n: number; st?: ItemStateDoc[] };
+
+/** Container entries for the wire: id and count, as the client has always read them, plus
+ *  (OT3-972) the entry's stateful stacks `st`, fitted to its count and bounded. An older client
+ *  reads id and count only. */
+export function wireItems(items: readonly StatedEntry[]): WireEntry[] {
+  let budget = WIRE_STACKS_TOTAL;
+  return items.map((i) => {
+    const out: WireEntry = { id: i.id, n: i.n };
+    if (i.st && i.st.length > 0 && budget > 0) {
+      const st = statefulStacks(fitted(i.st, i.n)).slice(-Math.min(WIRE_STACKS_PER_ENTRY, budget));
+      if (st.length > 0) { out.st = st; budget -= st.length; }
+    }
+    return out;
+  });
+}
+
+// ------------------------------------------------------------------------ named stacks (OT3-972)
+
+/** A stack a ContainerOpRequest names: its size and its state as the client's engine sees it. */
+export type NamedStack = { n: number; condition?: number; charge?: number; soul?: string };
+/** The record's true maximum condition (h) and charge (ch): a stack holding none is fresh. */
+export type ItemMax = { h?: number; ch?: number } | undefined;
+
+export const MAX_NAMED_STACKS = 16;
+const MAX_STATE_VALUE = 1e6;
+const MAX_SOUL_ID = 64;
+
+/** The op's `stacks`, bounded: a list of at most MAX_NAMED_STACKS entries, each a whole size
+ *  >= 1 and a state of finite numbers and a record id, that together cover exactly the op's
+ *  count. Anything else names nothing (undefined: today's rule). */
+export function parseNamedStacks(raw: LValue | undefined, n: number): NamedStack[] | undefined {
+  const list = tbl(raw);
+  if (!list) return undefined;
+  const out: NamedStack[] = [];
+  let units = 0;
+  for (const [, v] of list) {
+    const t = tbl(v);
+    if (!t || out.length >= MAX_NAMED_STACKS) return undefined;
+    const k = finite(t.get('n'));
+    if (k === undefined || !Number.isInteger(k) || k < 1 || k > n) return undefined;
+    const one: NamedStack = { n: k };
+    const c = finite(t.get('condition')), ch = finite(t.get('charge')), soul = str(t.get('soul'), MAX_SOUL_ID);
+    if (c !== undefined && c >= 0 && c <= MAX_STATE_VALUE) one.condition = c;
+    if (ch !== undefined && ch >= 0 && ch <= MAX_STATE_VALUE) one.charge = ch;
+    if (soul) one.soul = soul;
+    out.push(one);
+    units += k;
+  }
+  return out.length > 0 && units === n ? out : undefined;
+}
+
+/** How near a stack is to a named one: undefined when the soul differs (a soul is matched
+ *  exactly, none to none), else [distance in wear and charge, fields only one side knows]. A
+ *  missing figure is the record's maximum (a fresh item), on either side. */
+function fit(st: ItemStateDoc, want: NamedStack, max: ItemMax): [number, number] | undefined {
+  if ((st.soul?.toLowerCase() ?? '') !== (want.soul?.toLowerCase() ?? '')) return undefined;
+  let d = 0, blind = 0;
+  const pairs: [number | undefined, number | undefined][] = [
+    [want.condition ?? max?.h, st.condition ?? max?.h],
+    [want.charge ?? max?.ch, st.charge ?? max?.ch],
+  ];
+  for (const [w, s] of pairs) {
+    if (w === undefined && s === undefined) continue;
+    if (w === undefined || s === undefined) { blind++; continue; }
+    d += Math.abs(w - s);
+  }
+  return [d, blind];
+}
+const better = (a: [number, number], b: [number, number] | undefined): boolean =>
+  b === undefined || a[0] < b[0] || (a[0] === b[0] && a[1] <= b[1]); // a tie goes to the later stack
+
+/** A put: the record's bucket with the stacks the op names moved to its tail (a stack bigger
+ *  than the named piece splits; the piece goes last), so the debit's walk from the tail takes
+ *  exactly them. Only stacks the bucket holds are picked; `matched` is how many units were. */
+export function pickNamed(bucket: readonly ItemStateDoc[], named: readonly NamedStack[], max: ItemMax): { bucket: ItemStateDoc[]; matched: number } {
+  const left = bucket.map(size);
+  const pieces: ItemStateDoc[] = [];
+  let matched = 0;
+  for (const w of named) {
+    let need = w.n;
+    while (need > 0) {
+      let best = -1;
+      let score: [number, number] | undefined;
+      bucket.forEach((st, i) => {
+        if (left[i]! <= 0) return;
+        const s = fit(st, w, max);
+        if (s && better(s, score)) { best = i; score = s; }
+      });
+      if (best < 0) break;
+      const k = Math.min(left[best]!, need);
+      pieces.push({ ...bucket[best]!, n: k });
+      left[best] = left[best]! - k;
+      need -= k;
+      matched += k;
+    }
+  }
+  if (matched === 0) return { bucket: bucket.map((st) => ({ ...st })), matched };
+  const rest: ItemStateDoc[] = [];
+  bucket.forEach((st, i) => { if (left[i]! > 0) rest.push(left[i] === size(st) ? { ...st } : { ...st, n: left[i]! }); });
+  return { bucket: [...rest, ...pieces], matched };
+}
+
+/** A take of `n` units leaving `e` (its count not lowered yet), the op naming `named`: the row's
+ *  stacks nearest each named one go -- a stateful stack of the row, or one of its fresh units
+ *  (those `st` does not cover) -- and whatever the names do not match leaves by takeStates'
+ *  rule. Returns the stateful stacks that go (removed from `e.st`); `matched` units were named. */
+export function takeNamed(e: StatedEntry, n: number, named: readonly NamedStack[] | undefined, max: ItemMax): { moved: ItemStateDoc[]; matched: number } {
+  if (!named || named.length === 0 || n <= 0 || !e.st || e.st.length === 0) return { moved: takeStates(e, n), matched: 0 };
+  const st = e.st;
+  const left = st.map(size);
+  let pool = Math.max(0, e.n - unitsOf(st)); // the entry's fresh units
+  const moved: ItemStateDoc[] = [];
+  let matched = 0;
+  for (const w of named) {
+    let need = Math.min(w.n, n - matched);
+    while (need > 0) {
+      let best = -2; // -1: the fresh pool
+      let score: [number, number] | undefined;
+      if (pool > 0) { const s = fit({}, w, max); if (s) { best = -1; score = s; } }
+      st.forEach((one, i) => {
+        if (left[i]! <= 0) return;
+        const s = fit(one, w, max);
+        if (s && better(s, score)) { best = i; score = s; }
+      });
+      if (best === -2) break;
+      const k = Math.min(best === -1 ? pool : left[best]!, need);
+      if (best === -1) pool -= k;
+      else { moved.push({ ...st[best]!, n: k }); left[best] = left[best]! - k; }
+      need -= k;
+      matched += k;
+    }
+  }
+  const rest: ItemStateDoc[] = [];
+  st.forEach((one, i) => { if (left[i]! > 0) rest.push(left[i] === size(one) ? { ...one } : { ...one, n: left[i]! }); });
+  // What the names did not match leaves by the old rule, from what is left.
+  const tmp: StatedEntry = { id: e.id, n: e.n - matched, ...(rest.length ? { st: rest } : {}) };
+  const more = matched < n ? takeStates(tmp, n - matched) : [];
+  setStates(e, fitted(tmp.st ?? [], e.n - n));
+  return { moved: statefulStacks([...moved, ...more]), matched };
 }
 
 /** A canonical text of one entry, its states included (for multiset comparisons of rows), and

@@ -1601,7 +1601,7 @@ do
     ocn:find('rec.isOrganic == true or rec.isRespawning == true', 1, true) ~= nil
       and ocn:find('organic = isOrganic or nil', 1, true) ~= nil,
     'a Respawn-flagged chest never refills')
-  local sco = o:match('function objects%.sendContainerOp%(obj, op, itemId, n, watch, script%)(.-)\nend') or ''
+  local sco = o:match('function objects%.sendContainerOp%(obj, op, itemId, n, watch, script, stacks%)(.-)\nend') or ''
   check('sendContainerOp maps the item id toNet before it is pended and sent', sco:find('itemId = worldmp.toNet(itemId)', 1, true) ~= nil)
   local scc = o:match('local function setContainerContents%(obj, items%)(.-)\nend') or ''
   check('setContainerContents creates from worldmp.toLocal(entry.id)', scc:find('id = worldmp.toLocal(entry.id)', 1, true) ~= nil and scc:find('reconcile.reconcileInventory', 1, true) ~= nil,
@@ -18700,7 +18700,7 @@ do
   local o = io.open(OB):read('*a')
   local sc = o:match('function objects%.sendContainerOp%((.-)\nend') or ''
   check('sendContainerOp links a take to the watch that diffed it (onBarterClose lets the watch go first)',
-    sc:find('obj, op, itemId, n, watch, script)', 1, true) == 1 and sc:find('local bw = watch or containerWatch[obj.id]', 1, true) ~= nil)
+    sc:find('obj, op, itemId, n, watch, script, stacks)', 1, true) == 1 and sc:find('local bw = watch or containerWatch[obj.id]', 1, true) ~= nil)
   local bc = o:match('function objects%.onBarterClose%(%)(.-)\nend') or ''
   check('onBarterClose and the expiry run the FINAL diff',
     bc:find("diffContainer, watch.obj, watch, true)", 1, true) ~= nil and o:find("'containerWatch.final', diffContainer, obj, watch, true)", 1, true) ~= nil)
@@ -20625,6 +20625,159 @@ do
     set({ id = 'iron dagger', charge = 1 })
     check('a record not in the pack answers none', mirrors.itemStateSet == 'none:iron dagger')
   end
+end
+
+-- OT3-972: a container op names the stack it moved, and a chest the server rebuilds gets its
+-- stacks' states. Before, the op named a record and a count: with a filled and an empty gem in the
+-- pack the server's debit took its record's tail stack, so putting the empty one away moved the
+-- filled one on the record; and the chest was rebuilt from counts, a stored filled gem empty.
+print('OT3-972 reconcile.lua: the moved stacks by state, and a container entry\'s states written once')
+do
+  package.loaded['scripts.mp.reconcile'] = nil
+  local R = require('scripts.mp.reconcile')
+  local FW = require('frameworld')
+  -- the pure half: counting a store by state, what rose, the op's stacks
+  local before, after = {}, {}
+  R.countState(before, { soul = 'rat' }, 1)
+  R.countState(after, { soul = 'rat' }, 1)
+  R.countState(after, {}, 1)
+  local pool = {}
+  R.addStateMoves(pool, before, after, true)
+  local st = R.drawStacks(pool, 1)
+  check('a put of the empty gem beside a filled one names one stack with no soul',
+    st ~= nil and #st == 1 and st[1].n == 1 and st[1].soul == nil and next(pool) == nil, st and tostring(st[1] and st[1].soul) or 'nil')
+  local pool2 = {}
+  R.addStateMoves(pool2, after, before, false)
+  check('a take names the stack the store lost', (R.drawStacks(pool2, 1) or {})[1] ~= nil)
+  local pool3 = {}
+  R.addStateMoves(pool3, {}, { [R.stateKey({ soul = 'scamp' })] = { n = 1, st = { soul = 'scamp' } } }, true)
+  local s3 = R.drawStacks(pool3, 1)
+  check('a filled gem put names its soul', s3 ~= nil and s3[1].soul == 'scamp')
+  check('a pool that cannot say what every unit was names nothing (the server keeps its rule)',
+    R.drawStacks({ [''] = { n = 1, st = {} } }, 2) == nil)
+  check('stateKey: none is the empty key; a soul is matched without case', R.stateKey({}) == '' and R.stateKey({ soul = 'Rat' }) == R.stateKey({ soul = 'rat' }))
+
+  -- the engine half, on the frame-accurate stub
+  local W = FW.new()
+  local function frame() R.nextFrame(); W.endFrame() end
+  local chest = W.inventory()
+  chest:put('misc_soulgem_common', 2) -- rebuilt from counts: both fresh
+  local n = R.applyContainerStates(chest, 'misc_soulgem_common', { { n = 1, soul = 'scamp' } }, W.itemData, 'c:x')
+  frame()
+  check('a rebuilt chest shows the stored gem filled: one of the two gems gets the soul',
+    n == 1 and chest:countWhere('misc_soulgem_common', 'soul', 'scamp') == 1 and chest:countOf('misc_soulgem_common') == 2,
+    string.format('written=%d souled=%d total=%d', n, chest:countWhere('misc_soulgem_common', 'soul', 'scamp'), chest:countOf('misc_soulgem_common')))
+  local again = R.applyContainerStates(chest, 'misc_soulgem_common', { { n = 1, soul = 'scamp' } }, W.itemData, 'c:x')
+  frame()
+  check('written once: a second canonical state (a resync) writes nothing and fills no second gem',
+    again == 0 and chest:countWhere('misc_soulgem_common', 'soul', 'scamp') == 1, 'again=' .. again)
+  local swords = W.inventory()
+  swords:put('iron_longsword', 3)
+  R.applyContainerStates(swords, 'iron_longsword', { { n = 2, condition = 37 } }, W.itemData, 'c:y')
+  frame()
+  check('two worn swords of three: the wear on exactly two', swords:countWhere('iron_longsword', 'condition', 37) == 2 and swords:countOf('iron_longsword') == 3)
+  check('no state, nothing written', R.applyContainerStates(swords, 'iron_longsword', nil, W.itemData) == 0)
+
+  -- the wiring
+  local ob = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
+  local scc = ob:match('local function setContainerContents%(obj, items%)(.-)\nend') or ''
+  check('setContainerContents writes each entry\'s st once its counts have landed',
+    scc:find("reconcile.applyContainerStates(content, worldmp.toLocal(entry.id), entry.st, types.Item.itemData", 1, true) ~= nil
+      and scc:find('else\n            containerRedo[obj.id] = nil', 1, true) ~= nil)
+  check('the open\'s reading by state is the watch\'s first baseline', ob:find('lastSt = (not movedBeforeArm) and snapSt or nil,', 1, true) ~= nil)
+end
+
+print('OT3-972 diffContainer: a put names the moved stack; sendContainerOp carries it on the wire')
+do
+  package.loaded['scripts.mp.reconcile'] = nil
+  local R = require('scripts.mp.reconcile')
+  local OB = './openmw/files/data/scripts/mp/objects.lua'
+  -- The store as stacks: { recordId, count, data }.
+  local store, pack, sent, t = {}, {}, {}, 100
+  local function items(counts)
+    local out = {}
+    for id, n in pairs(counts) do out[#out + 1] = { recordId = id, count = n } end
+    return out
+  end
+  local names = {
+    frameNo = 0, guard = freshGuard(), dropOut = function() end, print = function() end,
+    deps = { playerFn = function() return { id = 'me' } end },
+    types = { Actor = { inventory = function() return { getAll = function() return items(pack) end } end } },
+    core = { getRealTime = function() return t end },
+    reconcile = R,
+    snapshotContainer = function(_, _, statesOut)
+      local c = {}
+      for _, s in ipairs(store) do
+        c[s.recordId] = (c[s.recordId] or 0) + s.count
+        if statesOut then
+          statesOut[s.recordId] = statesOut[s.recordId] or {}
+          R.countState(statesOut[s.recordId], s.data or {}, s.count)
+        end
+      end
+      return c
+    end,
+    objects = { sendContainerOp = function(_, op, id, n, _, _, stacks) sent[#sent + 1] = { op = op, id = id, n = n, stacks = stacks } end },
+  }
+  local fn, err = excerpt(OB, 'local function sameCounts(a, b)', 'local function trackContainerData(', nil, 'return diffContainer', names)
+  check('diffContainer is where this test expects it', fn ~= nil, tostring(err))
+  if fn then
+    local diff = fn()
+    local obj = { id = 'chest' }
+    local function poll() t = t + 0.25; names.frameNo = names.frameNo + 1; diff(obj, names.watch) end
+    -- An empty chest, opened with a filled and an empty gem in the pack.
+    pack = { misc_soulgem_common = 2 }
+    names.watch = { obj = obj, last = {}, lastSt = {}, pack = { misc_soulgem_common = 2 } }
+    -- The empty gem goes in.
+    pack = { misc_soulgem_common = 1 }
+    store = { { recordId = 'misc_soulgem_common', count = 1, data = {} } }
+    poll()
+    local p = sent[1]
+    check('the put of the empty gem names one stack with no soul',
+      p ~= nil and p.op == 'put' and p.n == 1 and p.stacks ~= nil and #p.stacks == 1 and p.stacks[1].n == 1 and p.stacks[1].soul == nil,
+      p and (p.op .. ' stacks=' .. tostring(p.stacks and #p.stacks)) or 'nothing sent')
+    -- Then the filled one.
+    pack = {}
+    store[2] = { recordId = 'misc_soulgem_common', count = 1, data = { soul = 'rat' } }
+    poll()
+    p = sent[2]
+    check('the put of the filled gem names its soul', p ~= nil and p.stacks ~= nil and p.stacks[1].soul == 'rat',
+      p and tostring(p.stacks and p.stacks[1] and p.stacks[1].soul) or 'nothing sent')
+    -- And the filled one comes back out.
+    pack = { misc_soulgem_common = 1 }
+    table.remove(store, 2)
+    poll()
+    p = sent[3]
+    check('the take of the filled gem names its soul', p ~= nil and p.op == 'take' and p.stacks ~= nil and p.stacks[1].soul == 'rat',
+      p and (p.op .. ' ' .. tostring(p.stacks and p.stacks[1] and p.stacks[1].soul)) or 'nothing sent')
+    -- After a network apply the baseline is no reading: the next op names nothing (never a guess).
+    names.watch.last, names.watch.lastSt = { misc_soulgem_common = 1 }, nil
+    pack = {}
+    store[2] = { recordId = 'misc_soulgem_common', count = 1, data = { soul = 'rat' } }
+    poll()
+    p = sent[4]
+    check('with no reading to diff against, the op names no stacks', p ~= nil and p.op == 'put' and p.stacks == nil, p and tostring(p.stacks) or 'nothing sent')
+  end
+  -- The wire: body.stacks only when there are some.
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  env = stubs.install({})
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return { id = 'me' } end, ownCellKeyFn = function() return '0,0' end, noticeFn = function() end })
+  local chest = { id = 'chest972', recordId = 'chest_small', contentFile = 'morrowind.esm', isValid = function() return true end }
+  local function last()
+    local l
+    for _, c in ipairs(env.calls.events) do if c.name == 'ContainerOpRequest' then l = c end end
+    return l
+  end
+  objects.sendContainerOp(chest, 'put', 'misc_soulgem_common', 1, nil, nil, { { n = 1 } })
+  local req = last()
+  check('ContainerOpRequest carries the named stacks', req ~= nil and type(req.body.stacks) == 'table' and req.body.stacks[1].n == 1)
+  objects.sendContainerOp(chest, 'put', 'misc_soulgem_common', 1)
+  check('...and none when nothing is named (the server keeps its rule)', last().body.stacks == nil)
+  package.loaded['scripts.mp.objects'] = nil
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
