@@ -61,6 +61,10 @@ local recentTakes = {} -- netId -> realTime of our granted take (its delete echo
 local netToObj = {} -- netId -> GameObject
 local objIdToNet = {} -- obj.id (string) -> netId
 local netSpawned = {} -- obj.id -> true (objects created FROM the network or net-acked)
+-- OT3-987: obj.id -> true for the net objects THIS session placed (its drops, ObjectSpawnAck). A
+-- net ref is toggled only by its placer or the peer (server worldstate.ts mayAlter); an actor the
+-- peer spawned or another player's drop is not this client's to report (othersNet below).
+local ownNet = {}
 -- OT3-611: THE NET OBJECTS OF THE SESSION A RECONNECT ENDED. reset() forgets the net ids, but the
 -- objects stay in the world: the rejoin's cell state then placed a SECOND copy of every drop, and
 -- the old one could not be named on the wire (picked up natively, with no server take). An author's
@@ -213,6 +217,14 @@ local function addrOf(obj)
     if netId then return { net = netId } end
     if obj.contentFile then return { ref = obj } end
     return nil
+end
+
+-- OT3-987: a net object this client did not place, on a client (the peer may toggle any). Its
+-- enable state is the placer's or the peer's: an ObjectEnabled from here is refused by the server
+-- (object.not_owner), so it is not sent at all.
+local function othersNet(obj)
+    if mp.isSystem() then return false end
+    return objIdToNet[obj.id] ~= nil and not ownNet[obj.id]
 end
 
 -- The teleport cell for a placement the server names: ITS cell, not ours. The peer holds many
@@ -1576,6 +1588,7 @@ handlers.MP_ObjectSpawnAck = function(data)
     netToObj[data.netId] = obj
     objIdToNet[obj.id] = data.netId
     netSpawned[obj.id] = true
+    ownNet[obj.id] = true -- OT3-987: ours to toggle
 end
 
 -- The server refused a drop. The local object was already placed optimistically, so put it
@@ -2639,6 +2652,15 @@ function objects.claimEnableNote(n)
         n._claimed = false
         return false
     end
+    -- OT3-987: a net object another player or the peer placed is not ours to report (the server
+    -- refuses it, object.not_owner): the watch takes the value, so the poll does not either.
+    if othersNet(obj) then
+        local pendN = enablePending[obj.id]
+        if pendN and pendN.want == on then enablePending[obj.id] = nil end
+        if not muted then enableWatch[obj.id] = on end
+        n._claimed = false
+        return false
+    end
     -- OT3-278: the ref usually does NOT resolve here (unloaded cell): obj.recordId needs the
     -- live object and throws "Object is not available"; obj.id does not. Read it guarded.
     local okR, rid = pcall(function() return obj.recordId end)
@@ -2878,7 +2900,8 @@ function objects.tick(now)
                             -- when the remove is refused mid-teleport) has no wire address and is
                             -- nobody's scripted change. This poll is not a player action, so it is
                             -- skipped rather than logged as OUTBOUND DROPPED on every join.
-                            if addrOf(obj) then
+                            -- OT3-987: nor a net object another player or the peer placed.
+                            if addrOf(obj) and not othersNet(obj) then
                                 sendAddressed('ObjectEnabled', obj, { enabled = on })
                             end
                         end

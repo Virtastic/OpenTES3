@@ -1614,6 +1614,14 @@ local function start()
             -- before the drop), so the restore must not grant the doc's "shortfall" back.
             local liveEngine = wasJoined and net.authPath == 'resume'
             wasJoined = true
+            -- OT3-987: whether this welcome carried a record, for identity.lua (player context):
+            -- its appearance waits for that record to be applied instead of sending the boot
+            -- template's look. Written here, in the call that makes the session Joined, so the
+            -- player script never sees Joined with the previous connection's answer.
+            pcall(function()
+                require('openmw.storage').globalSection('mpSession'):set('recordPending',
+                    net.playerRecord ~= nil and not mp.isSystem())
+            end)
             -- OT3-278: a fresh character is built in THIS engine; a later resume is warm.
             if not net.playerRecord then net.restoredChar = net.characterId end
             if net.playerRecord then

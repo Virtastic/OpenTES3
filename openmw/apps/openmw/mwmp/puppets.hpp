@@ -498,6 +498,29 @@ namespace MWMP
         std::string mPrevScript;
         int mPrevCauser;
     };
+    /** OT3-987: A PLACEMENT IS NOT A SCRIPT'S ENABLE. world.createObject builds its object
+     *  disabled in the draft cell, and the Lua teleport that puts it (or an item taken out of a
+     *  container) into the world ends with World::enable -- the choke point every scripted
+     *  Enable passes through, so it recorded an "enable" note and scripts/mp relayed it as an
+     *  ObjectEnabled: every client reported each net actor the peer spawned around it (refused,
+     *  object.not_owner, 244 a playtest) and each local body it built (a puppet, a ghost: OUTBOUND
+     *  DROPPED ObjectEnabled why=unaddressable). While a scope is alive (`on`), no "enable" note
+     *  is recorded; the object's existence travels by its own messages (ObjectSpawnRequest /
+     *  ObjectPlace), never as a toggle. */
+    class PlacementScope
+    {
+    public:
+        explicit PlacementScope(bool on = true);
+        ~PlacementScope();
+        PlacementScope(const PlacementScope&) = delete;
+        PlacementScope& operator=(const PlacementScope&) = delete;
+
+    private:
+        bool mOn;
+    };
+    /** True while a PlacementScope is alive. */
+    bool placing();
+
     /** The id of the script executing now, "" outside any. */
     const std::string& runningScript();
     /** The player (server id) whose action this script run serves, 0 when none is known. */

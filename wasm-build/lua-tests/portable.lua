@@ -47,6 +47,14 @@ try('cellKeyOf int', shared.cellKeyOf, { isExterior = false, name = 'Balmora, Gu
 try('bit', function() return tostring(shared.bit(13, 2)) .. tostring(shared.bit(13.0, 1)) end)
 -- reconcile's arithmetic on counts that arrive as doubles.
 try('spendableWant', reconcile.spendableWant, 30.0, 20, 19)
+-- OT3-987: a server line's number args (doubles on the wire) render the same on both: "40 gold",
+-- never 5.4's "40.0 gold"; a fraction keeps its digits.
+local l10n = require('scripts.mp.l10n')
+try('l10n whole gold', l10n.render, { code = 'srv.helper.stage', args = { name = 'p1-lead', gold = 40.0 } })
+try('l10n fraction', l10n.render, { code = 'srv.time.s', args = { n = 2.5 } })
+try('l10n negzero/big', function()
+    return l10n.argText(-0.0) .. '|' .. l10n.argText(1e15) .. '|' .. l10n.argText(2 ^ 53) .. '|' .. l10n.argText(-7.0)
+end)
 -- guard itself: no debug library needed, results identical.
 try('guard.entry', function() local ok = guard.entry('portable', function() error('x') end); return ok end)
 try('guard.handlers', function()

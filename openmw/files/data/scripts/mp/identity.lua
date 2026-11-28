@@ -131,6 +131,25 @@ local restoring = false -- suppress broadcasts while the rejoin record is being 
 -- are deliberately NOT gated: appearance is how the server detects chargen finishing at all,
 -- and the bars re-derive themselves every tick.
 local baselineReady = false
+-- OT3-987: A RETURNING CHARACTER'S FIRST LOOK IS ITS RECORD'S, NOT THE BOOT TEMPLATE'S. The
+-- appearance is not gated (above), so a relog sent the look of the engine it booted -- the
+-- template, named "player" -- the moment the session was Joined, a frame or seconds before the
+-- welcome's record had been applied (global.lua restoreTick waits for the player object and the
+-- record registry). The server compared it with the stored look and logged it as a tamper
+-- (state.appearance_frozen fields "name", on every relog in s995). global.lua writes, in the
+-- same call that makes the session Joined, whether this welcome carried a record (storage
+-- section mpSession, recordPending); the appearance waits for that record to be applied here,
+-- APPEARANCE_HOLD_S at most (a restore that never arrives must not silence the look forever).
+local recordTaken = false -- this connection's record reached applyRecord
+local lookHeldSince = nil
+local lookHoldSaid = false
+local APPEARANCE_HOLD_S = 30
+local function recordPending()
+    local ok, v = pcall(function()
+        return require('openmw.storage').globalSection('mpSession'):get('recordPending')
+    end)
+    return ok and v == true
+end
 local pendingPhase2 = nil -- rejoin record awaiting the post-chargen stats pass
 -- OT3-613: the saved active effects, re-added on the tick AFTER the stats pass (see applyPhase2).
 local pendingActives = nil
@@ -1021,6 +1040,15 @@ function identity.tick(now)
     end
 
     step('identity.appearance', function()
+        -- OT3-987: a welcome with a record: the look goes out once that record is applied.
+        if not recordTaken and recordPending() then
+            lookHeldSince = lookHeldSince or now
+            if now - lookHeldSince < APPEARANCE_HOLD_S then return end
+            if not lookHoldSaid then
+                lookHoldSaid = true
+                print(string.format('[mp] appearance: the welcome\'s record was not applied in %s s; sending the look as it is', tostring(APPEARANCE_HOLD_S)))
+            end
+        end
         local app = diffSend('appearance', 'PlayerAppearance', snapAppearance, now)
         if app then
             -- A NEW LOOK REBUILDS THE AVATAR (global.lua MP_PlayerAppearance: destroy-and-respawn
@@ -1495,6 +1523,7 @@ function identity.reset()
     nextAt = { appearance = 0, equipment = 0, dynamic = 0, progression = 0, inventory = 0, acquire = 0, active = 0, activesSave = 0 }
     wasDead = false
     restoring = false
+    recordTaken, lookHeldSince, lookHoldSaid = false, nil, false -- OT3-987: a new connection's record
     pendingPhase2 = nil
     pendingActives = nil -- OT3-613
     pendingWolfBar = nil -- OT3-899
@@ -1664,6 +1693,7 @@ end
 -- would be clobbered a frame later. So: chargen now, stats after a short settle delay.
 function identity.applyRecord(record)
     restoring = true
+    recordTaken = true -- OT3-987: the look goes out after this restore, with the record's name
     if record.appearance then
         pcall(mp.applyChargen, {
             race = record.appearance.race,

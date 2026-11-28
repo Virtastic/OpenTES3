@@ -21301,6 +21301,148 @@ do
   check('MP_ContainerUpdate passes delta.st', ob:find("applyContainerDelta(obj, delta.itemId, tonumber(delta.dn) or 0, type(delta.st) == 'table' and delta.st or nil)", 1, true) ~= nil)
 end
 
+-- OT3-987 (s995 playtest on 01d9ab99): three polish items.
+-- (1) A server line's whole-number arg reads whole under the browser's Lua 5.4 (portable.lua
+--     diffs 5.1 against 5.4; here, the 5.1 side and the wiring).
+print('l10n.lua -- a whole number arg reads whole (OT3-987)')
+do
+  package.loaded['scripts.mp.l10n'] = nil
+  local l10n = require('scripts.mp.l10n')
+  check('the party credit reads "40 gold"',
+    l10n.render({ code = 'srv.helper.stage', args = { name = 'p1-lead', gold = 40.0 } }) == "p1-lead's party reached a stage you helped with: 40 gold.")
+  check('a fraction keeps its digits, -0 reads 0', l10n.argText(2.5) == '2.5' and l10n.argText(-0.0) == '0' and l10n.argText('x') == 'x')
+  local src = io.open('./openmw/files/data/scripts/mp/l10n.lua'):read('*a')
+  check('fill renders every scalar arg through argText (no bare tostring(v))',
+    src:find('return argText(v)', 1, true) ~= nil and src:match('local function fill.-\nend'):find('tostring', 1, true) == nil)
+end
+
+-- (2) A client reported ObjectEnabled for every net actor the peer spawned around it (244
+--     object.not_owner a playtest): the Lua teleport that placed its local copy enabled it
+--     through World::enable, which notes every Enable. The engine mutes a placement's note now
+--     (mwlua/objectbindings.cpp, PlacementScope); and objects.lua reports a net object's toggle
+--     only for the client's own drops (the server's mayAlter rule), the peer any.
+print('objects.lua -- a net object another placed is not reported as a toggle (OT3-987)')
+do
+  local function run(system)
+    package.loaded['scripts.mp.objects'] = nil
+    package.loaded['scripts.mp.retry'] = nil
+    local env = stubs.install({ system = system })
+    local ty = package.loaded['openmw.types']
+    ty.Weapon = ty.Weapon or {}
+    ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+    ty.Player.objectIsInstance = function() return false end
+    local actorObjs = {}
+    ty.Actor.objectIsInstance = function(o) return actorObjs[o] == true end
+    local W = package.loaded['openmw.world']
+    local n = 0
+    local function obj(rid)
+      n = n + 1
+      local o = { id = 'dyn' .. n, recordId = rid, enabled = false, count = 1, position = { x = 0, y = 0, z = 0 },
+        rotation = { getYaw = function() return 0 end } }
+      function o:isValid() return true end
+      function o:sendEvent() end
+      function o:teleport() self.enabled = true end
+      function o:remove() end
+      return o
+    end
+    local hadCreate = W.createObject
+    W.createObject = function(rid) local o = obj(rid); if rid == 'mudcrab' then actorObjs[o] = true end; return o end
+    local inCell = {}
+    local cell = { isExterior = true, gridX = -3, gridY = -9, getAll = function() return inCell end }
+    local objects = require('scripts.mp.objects')
+    objects.init({ playerFn = function() return { cell = cell, isValid = function() return true end } end,
+      ownCellKeyFn = function() return '-3,-9' end, noticeFn = function() end, ownIdFn = function() return 7 end,
+      placeholderItemFn = function() return nil end })
+    local function sentFor(net)
+      local k = 0
+      for _, e in ipairs(env.calls.events) do
+        if e.name == 'ObjectEnabled' and e.body.net == net then k = k + 1 end
+      end
+      return k
+    end
+    -- The peer's crab, placed here as net 1: the note its placement made on an engine baked before
+    -- the C++ mute, and a later local toggle the 1 Hz poll would see.
+    objects.handlers.MP_ObjectPlace({ netId = 1, actor = true, recordId = 'mudcrab', cellKey = '-3,-9', x = 1, y = 2, z = 3 })
+    local crab
+    for o in pairs(actorObjs) do crab = o end
+    inCell[#inCell + 1] = crab
+    objects.onScriptNote({ kind = 'enable', ref = crab, cellKey = '-3,-9', on = true, script = '' })
+    objects.tick(1)
+    crab.enabled = false
+    objects.tick(2.5)
+    -- Our own drop, acknowledged as net 2: its toggle is ours to report.
+    local drop = obj('iron_dagger')
+    drop.contentFile = nil
+    objects.requestSpawn(drop)
+    objects.handlers.MP_ObjectSpawnAck({ tempId = 1, netId = 2 })
+    objects.onScriptNote({ kind = 'enable', ref = drop, cellKey = '-3,-9', on = false, script = 'dropscript' })
+    W.createObject = hadCreate
+    package.loaded['scripts.mp.objects'] = nil
+    return sentFor(1), sentFor(2)
+  end
+  local crabC, dropC = run(false)
+  check("a client reports no ObjectEnabled for the peer's net actor (placement note, then a poll change)", crabC == 0, crabC .. ' sent')
+  check("a client still reports a toggle of its own drop", dropC == 1, dropC .. ' sent')
+  local crabP = run(true)
+  check('the peer still reports a net actor toggle', crabP >= 1, crabP .. ' sent')
+  local ob = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
+  check('the enable poll skips othersNet', ob:find('if addrOf(obj) and not othersNet(obj) then', 1, true) ~= nil)
+end
+
+-- (3) A relog sent the boot template's look (named "player") the moment the session was Joined,
+--     before the welcome's record was applied: state.appearance_frozen fields "name" on every
+--     relog. The look now waits for the record (global.lua's mpSession recordPending).
+print('identity.lua -- a rejoin sends its look after the record is applied (OT3-987)')
+do
+  fresh()
+  local env = stubs.install({ name = 'p2-fresh-mx023508' })
+  local section = {}
+  local hadStorage = package.loaded['openmw.storage']
+  package.loaded['openmw.storage'] = { globalSection = function(name)
+    section[name] = section[name] or {}
+    local v = section[name]
+    return { set = function(_, k, x) v[k] = x end, get = function(_, k) return v[k] end }
+  end }
+  local identity = require('scripts.mp.identity')
+  local function looks()
+    local out = {}
+    for _, e in ipairs(env.calls.events) do if e.name == 'PlayerAppearance' then out[#out + 1] = e.body end end
+    return out
+  end
+  package.loaded['openmw.storage'].globalSection('mpSession'):set('recordPending', true)
+  identity.tick(1.0)
+  identity.tick(3.0)
+  check('no appearance while the welcome\'s record is pending', #looks() == 0, #looks() .. ' sent')
+  identity.applyRecord({ stats = {}, appearance = { race = 'dark elf', head = 'h', hair = 'x', class = 'nightblade', name = 'tester' } })
+  identity.equipRetryTick(3.6)
+  identity.equipRetryTick(3.7)
+  identity.tick(5.0)
+  check('the look goes out once the record is applied', #looks() == 1, #looks() .. ' sent')
+  -- A welcome with no record (a fresh character): sent at once.
+  identity.reset()
+  package.loaded['openmw.storage'].globalSection('mpSession'):set('recordPending', false)
+  local before = #looks()
+  identity.tick(10.0)
+  check('a welcome without a record sends the look at once', #looks() == before + 1, (#looks() - before) .. ' sent')
+  -- A record that never arrives does not silence the look for good.
+  identity.reset()
+  package.loaded['openmw.storage'].globalSection('mpSession'):set('recordPending', true)
+  before = #looks()
+  identity.tick(20.0)
+  identity.tick(49.0)
+  local held = #looks() - before
+  identity.tick(51.0)
+  check('a record never applied holds the look 30 s, then it goes out', held == 0 and #looks() == before + 1,
+    'held ' .. held .. ', then ' .. (#looks() - before))
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local joined = gl:match("if state == 'Joined' then(.-)elseif state == 'Failed'") or ''
+  check("global.lua writes mpSession recordPending in the Joined branch, before the record is taken",
+    joined:find("globalSection('mpSession'):set('recordPending'", 1, true) ~= nil
+      and joined:find("globalSection('mpSession'):set('recordPending'", 1, true) < joined:find('net.playerRecord = nil', 1, true))
+  package.loaded['openmw.storage'] = hadStorage
+  fresh()
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

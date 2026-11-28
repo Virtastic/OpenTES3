@@ -24,6 +24,8 @@
 #include "../mwbase/environment.hpp"
 #include "../mwbase/world.hpp"
 
+#include "../mwmp/puppets.hpp" // OT3-987: PlacementScope
+
 #include "luaevents.hpp"
 #include "luamanagerimp.hpp"
 #include "types/types.hpp"
@@ -110,8 +112,10 @@ namespace MWLua
             MWBase::Environment::get().getLuaManager()->objectTeleported(newPtr);
         }
 
+        // OT3-987: `fromContainer` = the TeleportFromContainerAction's item, just taken out of a
+        // container (disabled by that action): a placement, like an object out of the draft cell.
         void teleportNotPlayer(const MWWorld::Ptr& ptr, MWWorld::CellStore* destCell, const osg::Vec3f& pos,
-            const osg::Vec3f& rot, bool placeOnGround)
+            const osg::Vec3f& rot, bool placeOnGround, bool fromContainer = false)
         {
             MWBase::World* world = MWBase::Environment::get().getWorld();
             MWWorld::WorldModel* wm = MWBase::Environment::get().getWorldModel();
@@ -123,6 +127,9 @@ namespace MWLua
                 stats.setTeleported(true);
             }
             const MWWorld::CellStore* srcCell = ptr.getCell();
+            // OT3-987: a new object (world.createObject builds it disabled in the draft cell) or
+            // an item out of a container is PLACED here; its enable below is no script's toggle.
+            const bool placement = fromContainer || srcCell == &wm->getDraftCell();
             MWWorld::Ptr newPtr;
             if (srcCell == &wm->getDraftCell())
             {
@@ -156,7 +163,14 @@ namespace MWLua
                 newPtr.getCellRef().setPosition(newPtr.getRefData().getPosition());
             }
             if (!newPtr.getRefData().isEnabled())
+            {
+                // OT3-987: World::enable records an mp "enable" note (the ObjectEnabled relay) for
+                // every Enable; a placement's is muted, or each client reported every net actor the
+                // peer spawned around it, and every local body it built, as its own toggle. A
+                // disabled ref already in the world that a Lua teleport re-enables still notes.
+                MWMP::PlacementScope muted(placement);
                 world->enable(newPtr);
+            }
             MWBase::Environment::get().getLuaManager()->objectTeleported(newPtr);
         }
 
@@ -538,7 +552,7 @@ namespace MWLua
                                 MWWorld::Ptr newPtr = oldPtr.getClass().moveToCell(oldPtr, *cell);
                                 oldPtr.getCellRef().setCount(0);
                                 newPtr.getRefData().disable();
-                                teleportNotPlayer(newPtr, cell, pos, rot, placeOnGround);
+                                teleportNotPlayer(newPtr, cell, pos, rot, placeOnGround, true);
                                 delayedRemovalFn(oldPtr);
                             },
                             "TeleportFromContainerAction");

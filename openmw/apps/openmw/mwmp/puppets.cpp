@@ -1146,6 +1146,10 @@ namespace MWMP
         static const bool mp = std::getenv("OPENMW_MP_URL") != nullptr;
         if (!mp || scriptNotes().size() >= sMaxNotes)
             return;
+        // OT3-987: an object being placed (a Lua teleport out of the draft cell or a container)
+        // is enabled by its placement, not toggled by a script: nothing to relay.
+        if (note.mKind == "enable" && placing())
+            return;
         // A package completion is a level, not a count (backlog 221/413): a wanderer whose
         // package ends every few seconds must not fill the queue with the same ref while nothing
         // has drained it -- one pending aidone per actor is all the poller on the other side reads.
@@ -1311,6 +1315,29 @@ namespace MWMP
     {
         sRunningScript = std::move(mPrevScript);
         sCauser = mPrevCauser;
+    }
+
+    namespace
+    {
+        int sPlacing = 0; // OT3-987: live PlacementScopes
+    }
+
+    PlacementScope::PlacementScope(bool on)
+        : mOn(on)
+    {
+        if (mOn)
+            ++sPlacing;
+    }
+
+    PlacementScope::~PlacementScope()
+    {
+        if (mOn)
+            --sPlacing;
+    }
+
+    bool placing()
+    {
+        return sPlacing > 0;
     }
 
     const std::string& runningScript()

@@ -22,13 +22,25 @@ local function template(code, lang)
     return s
 end
 
+-- OT3-987: A WHOLE NUMBER READS WHOLE. Every number in a server line's args crossed the wire as
+-- a double, and Lua 5.4 (the browser) prints a float with its fraction: tostring(40.0) is
+-- "40.0", so the party credit read "... you helped with: 40.0 gold". LuaJIT (the peer) printed
+-- "40". A whole value is printed as an integer on both; a fraction keeps tostring's form.
+local function argText(v)
+    if type(v) == 'number' and v == math.floor(v) and v > -2 ^ 53 and v < 2 ^ 53 then
+        return string.format('%.0f', v + 0) -- + 0: -0.0 reads "0"
+    end
+    return tostring(v)
+end
+M.argText = argText
+
 local function fill(t, args, lang)
     if type(args) ~= 'table' then return t end
     return (t:gsub('{([%w_]+)}', function(k)
         local v = args[k]
         if v == nil then return nil end -- an unknown {name} stays as it is
         if type(v) == 'table' then return M.render(v, lang) end
-        return tostring(v)
+        return argText(v)
     end))
 end
 
