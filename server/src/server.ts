@@ -94,6 +94,7 @@ import { Roster, type Player } from './core/players';
 import { dropStateOf } from './core/dropstate';
 import { creditStates, pickNamed, statefulStacks, type NamedStack } from './core/containerstates';
 import { takePickedSoul } from './core/pickedsouls';
+import { parkLeftStates, takeRestored, unrestore } from './core/leftstates';
 import { noteUnpaidFee, unpaidFee } from './core/feepair';
 import { ContentGate, EngineGate } from './core/manifest';
 import type { ChatContext } from './core/chat';
@@ -1084,6 +1085,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       }
       if (bucket.length === 0) delete doc.itemStates![recordId];
     });
+    // OT3-991: declared back with no source the server saw (a redeclare, core/departures.ts), a
+    // stack is judged as one of these, not as a new item. Not by its soul: the stack is in the
+    // world or a container now, still holding it, so a redeclared gem must not hold it too.
+    parkLeftStates(player.charId, recordId, gone.map(({ soul: _soul, ...st }) => st));
     return statefulStacks(gone);
   };
   world.setInventoryDebit(debitInventory);
@@ -1159,13 +1164,26 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     else if (credit && credit.n > 0) {
       departures.arrive(player, credit.id, credit.n); // OT3-513: a server-seen way back
       // OT3-886: a declaration that overtook this take already stored it (takesinflight.ts).
-      const add = credit.n - spendDeclaredAhead(player, credit.id, credit.n);
+      const ahead = spendDeclaredAhead(player, credit.id, credit.n);
+      const add = credit.n - ahead;
       const states = credit.states;
-      if (add > 0 || (states && states.length)) playerStore.update(player.charId, (doc) => {
+      // OT3-991: what that declaration stored from a parked state (the stack it judged as one that
+      // had just left) was this take: it goes back to pristine, and the row's states below are laid on it.
+      const restored = ahead > 0 ? takeRestored(player.charId, credit.id, ahead) : [];
+      if (add > 0 || (states && states.length) || restored.length) playerStore.update(player.charId, (doc) => {
         const inv = (doc.inventory ??= []);
         const lc = credit.id.toLowerCase();
         const at = inv.find((i) => i.id.toLowerCase() === lc);
         const before = at?.n ?? 0;
+        if (restored.length && doc.itemStates) {
+          const key = Object.keys(doc.itemStates).find((k) => k.toLowerCase() === lc);
+          if (key) {
+            const had = doc.itemStates[key]!;
+            const next = unrestore(had, restored);
+            doc.itemStates[key] = next;
+            stampItemStates(player, { [key]: had }, { [key]: next }, 'v');
+          }
+        }
         if (add > 0) {
           if (at) at.n += add; else inv.push({ id: credit.id, n: add });
           markServerInv(doc, [credit.id]); // OT3-278

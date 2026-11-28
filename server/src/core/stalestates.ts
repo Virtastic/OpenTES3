@@ -26,6 +26,10 @@
 // A claimed stack the record has no stack for is a new item (bought, looted, picked up) when the
 // record count grew by it: judged against a pristine item, so any wear and charge stand (a soul
 // still needs a credit). Past that growth it is judged against the record's worst stack.
+// OT3-991: unless a stack of that record LEFT the pack lately (core/leftstates.ts): a grown stack
+// is then judged against the parked state it most plausibly is (`parked`; paired by state), not
+// as new -- declaring a worn sword away and back is no repair. The record stacks this declaration
+// takes off the pack are returned (`left`) for the caller to park.
 // Every claim not believed is counted (opentes3_item_state_stale_total{result}) and noted as an
 // anomaly once per distinct claim, observe only: nothing is refused, no message is sent.
 // HONEST LATENESS LOSES NOTHING: a peer report that arrives late still merges as before (it is
@@ -85,6 +89,15 @@ export interface StaleJudgeArgs {
   /** OT3-973: 'fresh' while the peer reports the avatar (wear and the soul are the peer's, see
    *  the header); 'stale' (the default) otherwise. */
   mode?: 'stale' | 'fresh';
+  /** OT3-991: the states of stacks of this record that left the pack lately (leftstates.ts
+   *  parkedStates): what a stack the count grew by is judged against instead of a pristine item.
+   *  Absent or empty: a new item (a barter buy, the caller decides). */
+  parked?: (recId: string) => readonly ItemStateDoc[] | undefined;
+  /** OT3-991: how many of each record the pack held before this declaration (the doc's counts).
+   *  A bucket lists stateful stacks, not every unit, so the growth the parked states may explain
+   *  is measured against this: a stack the server credited first (a take) is no growth. Absent:
+   *  the record's stacks. */
+  countBefore?: ReadonlyMap<string, number>;
 }
 
 export type StaleUnbelieved = { recId: string; field: 'soul' | 'condition' | 'charge'; claimed: string | number | null; kept: string | number | null };
@@ -94,12 +107,23 @@ export interface StaleJudgeResult {
   /** Claims not believed (the record's value kept). */
   unbelieved: StaleUnbelieved[];
   /** Raises taken on a server-seen cause, by cause. */
-  explained: { repair: number; recharge: number; natural: number; picked: number };
+  explained: { repair: number; recharge: number; natural: number; picked: number; parked: number };
+  /** OT3-991: per record, the stateful stacks of the record this declaration took off the pack. */
+  left: Record<string, ItemStateDoc[]>;
+  /** OT3-991: per record, the grown stacks judged against a parked state (an index into
+   *  parked(recId)) and what was stored for each. */
+  fromParked: Record<string, { parked: number; stored: ItemStateDoc }[]>;
 }
 
 const nSize = (st: ItemStateDoc | undefined): number => Math.max(1, st?.n ?? 1);
 const soulEq = (a: string | undefined, b: string | undefined): boolean =>
   a === undefined ? b === undefined : b !== undefined && a.toLowerCase() === b.toLowerCase();
+const stateful = (st: ItemStateDoc): boolean => st.condition !== undefined || st.charge !== undefined || st.soul !== undefined;
+/** Worse stacks first: lower condition, then lower charge (an absent figure is full). */
+function worse(x: ItemStateDoc, y: ItemStateDoc): number {
+  const cmp = (p: number, q: number): number => (p < q ? -1 : p > q ? 1 : 0);
+  return cmp(val(x.condition), val(y.condition)) || cmp(val(x.charge), val(y.charge));
+}
 const sameState = (a: ItemStateDoc, b: ItemStateDoc): boolean =>
   a.condition === b.condition && a.charge === b.charge && soulEq(a.soul, b.soul);
 // An absent condition/charge is a pristine item (the engine's -1: full).
@@ -139,13 +163,17 @@ function pairStacks(claim: readonly ItemStateDoc[], rec: readonly ItemStateDoc[]
 
 export function judgeStaleStates(a: StaleJudgeArgs): StaleJudgeResult {
   const unbelieved: StaleUnbelieved[] = [];
-  const explained = { repair: 0, recharge: 0, natural: 0, picked: 0 };
+  const explained = { repair: 0, recharge: 0, natural: 0, picked: 0, parked: 0 };
+  const left: Record<string, ItemStateDoc[]> = {};
+  const fromParked: Record<string, { parked: number; stored: ItemStateDoc }[]> = {};
   let repairs = a.causes.repairs, recharges = a.causes.recharges;
   const natural = Math.max(0, a.causes.naturalCharge);
   const states: Record<string, ItemStateDoc[]> = {};
 
-  const fresh = a.mode === 'fresh';
-  const judge = (recId: string, mine: ItemStateDoc, base: ItemStateDoc): ItemStateDoc => {
+  // `fresh`: the one-writer rule for a stack the peer reports (wear and the soul are its own). A
+  // parked state (OT3-991) is judged by the stale rule on both paths: the peer's avatar no longer
+  // holds that stack, so only a raise past it needs a cause; wear and an emptied gem stand.
+  const judge = (recId: string, mine: ItemStateDoc, base: ItemStateDoc, fresh = a.mode === 'fresh'): ItemStateDoc => {
     const max = a.max?.(recId);
     const out: ItemStateDoc = {};
     if (mine.n !== undefined) out.n = mine.n;
@@ -211,21 +239,58 @@ export function judgeStaleStates(a: StaleJudgeArgs): StaleJudgeResult {
       if (st.condition !== undefined) worst.condition = Math.min(worst.condition ?? Infinity, st.condition);
       if (st.charge !== undefined) worst.charge = Math.min(worst.charge ?? Infinity, st.charge);
     }
+    // Which claimed stacks the count grew by (new items, or ones back from the parked states).
+    const countNow = a.countNow.get(recId) ?? 0;
+    const had = a.countBefore ? a.countBefore.get(recId) ?? 0 : recN;
+    const grown: number[] = [];
+    bucket.forEach((mine, i) => {
+      if (pair[i] !== undefined) return;
+      if (gained >= nSize(mine)) { gained -= nSize(mine); grown.push(i); } else gained = 0;
+    });
+    // Only as far as the pack's count grew: stacks the server credited first are their own.
+    let growth = Math.max(0, countNow - had);
+    const parkedFor: number[] = [];
+    for (let g = grown.length - 1; g >= 0 && growth > 0; g--) { parkedFor.unshift(grown[g]!); growth -= nSize(bucket[grown[g]!]); }
+    const parked = parkedFor.length > 0 ? a.parked?.(recId) ?? [] : [];
+    const back = parked.length > 0 ? pairStacks(parkedFor.map((i) => bucket[i]!), parked) : [];
+    const backOf = new Map<number, number>();
+    parkedFor.forEach((i, g) => { if (back[g] !== undefined) backOf.set(i, back[g]!); });
     states[recId] = bucket.map((mine, i) => {
       const j = pair[i];
       if (j !== undefined) {
         if (a.stalePeer?.(recId, j)) return { ...rec[j]!, ...(mine.n !== undefined ? { n: mine.n } : {}) };
         return judge(recId, mine, rec[j]!);
       }
-      if (gained >= nSize(mine)) { gained -= nSize(mine); return judge(recId, mine, {}); }
-      gained = 0;
+      const k = backOf.get(i);
+      if (k !== undefined) {
+        // OT3-991: back from the pack's recent past: judged as the stack it left as.
+        const { n: _n, ...base } = parked[k]!;
+        const stored = judge(recId, mine, base, false);
+        explained.parked++;
+        (fromParked[recId] ??= []).push({ parked: k, stored });
+        return stored;
+      }
+      if (grown.includes(i)) return judge(recId, mine, {});
       return judge(recId, mine, worst);
     });
+    // OT3-991: the record stacks no claimed stack is, as far as the count fell (worst first).
+    let fell = had - countNow;
+    if (fell > 0) {
+      const used = new Set(pair.filter((j): j is number => j !== undefined));
+      const gone = rec.filter((st, j) => !used.has(j) && stateful(st)).sort(worse);
+      for (const st of gone) {
+        if (fell <= 0) break;
+        (left[recId] ??= []).push({ ...st });
+        fell -= nSize(st);
+      }
+    }
   }
   // A record the pack still holds but the claim left out keeps its states (an absent bucket
   // would read as pristine: a free repair and refill).
   for (const [recId, bucket] of Object.entries(a.record)) {
-    if (!(recId in states) && (a.countNow.get(recId) ?? 0) > 0) states[recId] = bucket.map((st) => ({ ...st }));
+    if (recId in states) continue;
+    if ((a.countNow.get(recId) ?? 0) > 0) states[recId] = bucket.map((st) => ({ ...st }));
+    else if (bucket.some(stateful)) left[recId] = bucket.filter(stateful).map((st) => ({ ...st })); // OT3-991: it left
   }
-  return { states, unbelieved, explained };
+  return { states, unbelieved, explained, left, fromParked };
 }

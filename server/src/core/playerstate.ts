@@ -23,6 +23,7 @@ import { metrics } from '../metrics';
 import { countInventory } from './economy';
 import { itemSources, CREDIT_BACK_MS, isConjuredBound } from './itemsource';
 import { takePickedSoul } from './pickedsouls';
+import { parkLeftStates, parkedStates, spendParked } from './leftstates';
 import { judgeStaleStates, STALE_RECHARGE_PER_S, REAL_S_PER_REST_HOUR, type StaleJudgeResult, type StaleCauses } from './stalestates';
 import { takesInFlight, noteDeclaredAhead } from './takesinflight';
 import { departures, type RedeclareBasis } from './departures';
@@ -1855,6 +1856,12 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
     // client's own states are ignored; COUNTS above still land, those stay client/M3-owned.
     const peerStatesFresh = player.peerItemStatesAt !== undefined
       && Date.now() - player.peerItemStatesAt <= INPUT_DRIVING_MS;
+    // OT3-991: a stack the count grew by that LEFT the pack lately (a declaration that left it
+    // out, a drop, a put) is judged as the stack it left as, not as a new item: declared away and
+    // back, a worn sword is not repaired (core/leftstates.ts). Gold leaving the pack in this
+    // declaration is a barter buy's tell (the server does not see the sale): a new item then.
+    const parkAt = Date.now();
+    const parkedOf = goldAfter < goldBefore ? undefined : (rid: string) => parkedStates(player.charId, rid, parkAt);
     if (!peerStatesFresh) {
       // OT3-968: NOT WHOLESALE EITHER. With no fresh peer report (a lagging or restarting peer,
       // a cell transfer -- or a client withholding its input frames, which stops the reports)
@@ -1866,8 +1873,10 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
         max: (rid) => ctx.itemMax?.(rid),
         pickedSoul: (rid, soul) => takePickedSoul(player, rid, soul),
         stalePeer: (rid, i) => stalePeerChange(player, rid, i, statesSeen),
+        parked: parkedOf, countBefore: before,
       });
       noteStaleJudgement(ctx, player, judged, 'stale');
+      parkJudged(player, judged, parkAt);
       if (Object.keys(judged.states).length > 0) doc.itemStates = judged.states;
       else delete doc.itemStates;
     } else {
@@ -1895,8 +1904,10 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
         // stack (wear, a drain) is not a claim about it: the record's stack stands.
         stalePeer: (rid, i) => stalePeerChange(player, rid, i, statesSeen),
         mode: 'fresh',
+        parked: parkedOf, countBefore: before,
       });
       noteStaleJudgement(ctx, player, judged, 'fresh');
+      parkJudged(player, judged, parkAt);
       doc.itemStates = { ...storedStates, ...judged.states };
     }
     stampItemStates(player, storedStates, doc.itemStates ?? {}, 'v');
@@ -2255,13 +2266,23 @@ function markItemStates(p: Player, now = Date.now()): void {
   p.itemStatesAt = now;
   p.itemStatesRestMark = p.restHoursTotal ?? 0;
 }
+/** OT3-991: spend the parked states this declaration's grown stacks were judged against, and park
+ *  the record stacks it took off the pack (core/leftstates.ts). */
+function parkJudged(player: Player, r: StaleJudgeResult, now: number): void {
+  for (const [rid, used] of Object.entries(r.fromParked)) spendParked(player.charId, rid, used, now);
+  for (const [rid, gone] of Object.entries(r.left)) parkLeftStates(player.charId, rid, gone, now);
+  if (Object.keys(r.fromParked).length > 0) {
+    log('debug', 'state.item_state_parked_back', { player: player.name,
+      items: Object.entries(r.fromParked).map(([rid, u]) => `${rid}x${u.length}`).join(',') });
+  }
+}
 const STALE_LOG_MS = 30_000;
 const MAX_STALE_SEEN = 256;
 /** Counts a judged declaration: 'stale' with no fresh peer report (OT3-968), 'fresh' while the
  *  peer reports the avatar (OT3-973). One metric, one anomaly kind and one log line per path. */
 function noteStaleJudgement(ctx: StateCtx, player: Player, r: StaleJudgeResult, path: 'stale' | 'fresh'): void {
   const counter = path === 'stale' ? metrics.staleItemStates : metrics.raisedItemStates;
-  for (const k of ['repair', 'recharge', 'natural', 'picked'] as const) {
+  for (const k of ['repair', 'recharge', 'natural', 'picked', 'parked'] as const) {
     if (r.explained[k] > 0) counter.inc({ result: k }, r.explained[k]);
   }
   if (r.unbelieved.length === 0) return;
