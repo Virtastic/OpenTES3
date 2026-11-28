@@ -8776,6 +8776,64 @@ do
   check('hud: then the frame too', renders == 1)
   package.loaded['scripts.mp.partyui'] = nil
 end
+-- OT3-980: compass marks of members at a similar bearing stack instead of piling on one spot.
+print('partyui.lua -- compass marks at a similar bearing stack a row down (OT3-980)')
+do
+  package.loaded['scripts.mp.partyui'] = nil
+  local pu = require('scripts.mp.partyui')
+  local me = { x = 0, y = 0, yaw = 0 }
+  -- Labels overlap on one row? Boxes estimated the way the strip draws them (13-point text).
+  local function overlaps(marks)
+    for i = 1, #marks do
+      for j = i + 1, #marks do
+        local a, b = marks[i], marks[j]
+        local wa, wb = #a.text * 7.2 / 2, #b.text * 7.2 / 2
+        if (a.row or 0) == (b.row or 0) and math.abs(a.frac - b.frac) * 260 < wa + wb then return true end
+      end
+    end
+    return false
+  end
+  -- s874's shot: B 10 m and C 9 m, a few degrees apart, both ahead.
+  local s874 = {
+    { name = 's874b-mwzxojru', playerId = 3, cell = '-2,-9', x = 40, y = 700 },
+    { name = 's874c-mwzxojru', playerId = 4, cell = '-2,-9', x = 0, y = 630 },
+  }
+  local m = pu.marks(s874, {}, me, '-2,-9', 0)
+  check('s874: two marks, both drawn', #m == 2, tostring(#m))
+  check('s874: no two labels overlap on one row', #m == 2 and not overlaps(m))
+  check('s874: the nearer (C, 9 m) keeps the strip line, B drops one row',
+    #m == 2 and m[2].text == 's874c- 9m' and (m[2].row or 0) == 0 and m[1].row == 1, tostring(m[1] and m[1].row) .. '/' .. tostring(m[2] and m[2].row))
+  check('s874: the strip grows a row for it', type(pu.rowsOf) == 'function' and pu.rowsOf(m) == 2)
+  -- Clear marks keep their spot (row 0), as before.
+  local apart = {
+    { name = 'Left', playerId = 5, cell = '3,4', x = -700, y = 700 },
+    { name = 'Right', playerId = 6, cell = '3,4', x = 700, y = 700 },
+  }
+  m = pu.marks(apart, {}, me, '3,4', 0)
+  check('clear marks: both on the strip line', #m == 2 and m[1].row == 0 and m[2].row == 0 and pu.rowsOf(m) == 1)
+  -- A full party (5 others) straight ahead: every one drawn, one per row, nearest on top.
+  local crowd = {}
+  for i = 1, 5 do crowd[i] = { name = 'M' .. i, playerId = 10 + i, cell = '3,4', x = 0, y = 700 * (6 - i) } end
+  m = pu.marks(crowd, {}, me, '3,4', 0)
+  local rows = {}
+  for _, k in ipairs(m) do rows[#rows + 1] = tostring(k.row) end
+  check('a crowd of 5 ahead: all drawn, rows by distance (nearest = 0)', #m == 5 and table.concat(rows, ',') == '4,3,2,1,0' and not overlaps(m), table.concat(rows, ','))
+  -- A downed ping and a standing mark at one bearing stack too.
+  m = pu.marks({ s874[1], { name = 'Down', playerId = 9, cell = '-2,-9' } }, { [9] = { x = 10, y = 350, cellKey = '-2,-9' } }, me, '-2,-9', 0)
+  check('a downed ping beside a standing mark: stacked, the nearer (the ping) on the line',
+    #m == 2 and not overlaps(m) and m[2].down and m[2].row == 0 and m[1].row == 1)
+  -- The redraw signature sees the row (a mark dropping a row is a redraw).
+  local a = { { frac = 0.5, text = 'Ann 9m', row = 0 } }
+  local b = { { frac = 0.5, text = 'Ann 9m', row = 1 } }
+  check('compassSig carries the row', pu.compassSig({ 1 }, a) ~= pu.compassSig({ 1 }, b))
+  package.loaded['scripts.mp.partyui'] = nil
+  -- The party's system notice (no sender) is a notice line in lastChatLine, never "?: ...".
+  local plsrc = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local i0 = plsrc:find("if ch == 'server' then", 1, true)
+  local i1 = i0 and plsrc:find('OT3-980', i0, true)
+  local i2 = i0 and plsrc:find("line = tostring(data.from or '?') .. ': '", i0, true)
+  check("lastChatLine: a channel line with no sender is a notice ('* text'), before the 'from: text' branch", i1 ~= nil and i2 ~= nil and i1 < i2)
+end
 -- OT3-278 (presence F1-F4): stealth, per-frame position, occlusion and party cues on plates.
 print('nameplates.lua -- stealth, per-frame position, occlusion, party (OT3-278)')
 do

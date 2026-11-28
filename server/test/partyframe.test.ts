@@ -12,7 +12,7 @@ import type { Player, Roster } from '../src/core/players';
 
 interface Sent { name: string; body: Record<string, unknown> }
 
-function world() {
+function world(opts: { handles?: boolean } = {}) {
   const store = new SocialStore(':memory:');
   const players = new Map<string, Player>();
   const sent = new Map<string, Sent[]>();
@@ -33,12 +33,14 @@ function world() {
     findByName: (n: string) => players.get(n),
   } as unknown as Roster;
   const social = new Social({
-    store, roster, displayName: (a) => a, resolveName: (n) => (players.has(n) ? n : undefined),
+    // handles: false = server.ts's resolver for accounts with no username: the character name
+    // from the roster while in the world, nothing once offline (OT3-980).
+    store, roster, displayName: opts.handles === false ? (a) => { const p = players.get(a); return p?.inWorld ? p.name : undefined; } : (a) => a, resolveName: (n) => (players.has(n) ? n : undefined),
     now: () => 1_700_000_000_000,
     vitalsOf: (p) => ({ hp: [p.id * 10, 100], mp: [5, 50], ft: [7, 70] }),
   });
   const updates = (a: string) => (sent.get(a) ?? []).filter((e) => e.name === 'PartyUpdate');
-  return { store, social, add, updates };
+  return { store, social, add, updates, players };
 }
 
 test('PartyUpdate: each member gets the OTHERS with bars, cell and position; strangers get nothing', () => {
@@ -69,6 +71,32 @@ test('PartyUpdate: an offline member is a bare row, a solo "party" sends nothing
   assert.equal(row.acct, 'b');
   assert.equal(row.hp, undefined);
   assert.equal(row.x, undefined);
+  w.social.stop(); w.store.close();
+});
+
+test('OT3-980: an offline member with no handle keeps the name it had in the world, not "Someone"', () => {
+  // s874 on 833e1eaf: "A's frame has C offline" timed out -- C's offline row was named Someone.
+  const w = world({ handles: false });
+  const a = w.add('a'); const b = w.add('b'); const c = w.add('c');
+  b.name = 'Brannoc'; c.name = 'Cyra'; // the character names the roster fallback shows
+  w.social.onJoin(a); w.social.onJoin(b);
+  assert.equal(w.social.partyInvite(a, 'b'), 'ok');
+  assert.equal(w.social.partyAccept(b, 'a'), 'ok');
+  assert.equal(w.social.partyInvite(a, 'c'), 'ok');
+  assert.equal(w.social.partyAccept(c, 'a'), 'ok');
+  w.social.pushPartyUpdates(); // c never passed onJoin here: a frame row while online is enough
+  const online = (w.updates('a').at(-1)!.body.members as Record<string, unknown>[]);
+  assert.deepEqual(online.map((r) => r.name), ['Brannoc', 'Cyra']);
+  // b logs out the usual way (connection close -> roster.remove -> social.onLeave), c just drops.
+  b.inWorld = false; w.social.onLeave(b);
+  c.inWorld = false;
+  w.social.pushPartyUpdates();
+  const rows = (w.updates('a').at(-1)!.body.members as Record<string, unknown>[]);
+  assert.deepEqual(rows.map((r) => r.name), ['Brannoc', 'Cyra'], 'both offline rows keep their names');
+  for (const r of rows) {
+    assert.equal(r.playerId, undefined, 'offline: no player id');
+    assert.equal(r.cell, undefined, 'offline: no cell (both frames draw "offline")');
+  }
   w.social.stop(); w.store.close();
 });
 

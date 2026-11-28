@@ -272,6 +272,10 @@ end
 -- ==== THE COMPASS STRIP (the page's #omw-compass, OT3-120 + the OT3-294 downed pings) ====
 M.C_RATE = 0.1 -- follows the view; a redraw only when a mark moved a whole UI unit
 M.C_W, M.C_H, M.C_TOP = 260, 22, 8
+-- OT3-980: a mark whose label overlaps one already on a line drops to the next (M.stack); each
+-- row adds C_ROW to the strip. C_EM per character of the 13-point label (estimated, as the frame's
+-- M.EM: errs wide), C_GAP between two labels on one line.
+M.C_ROW, M.C_EM, M.C_GAP = 17, 7.2, 4
 M.HELP_S = 6
 M.UNITS_PER_M = 70 -- 70 game units ~ 1 m (the page's partyBearing)
 
@@ -318,23 +322,60 @@ function M.marks(members, downed, me, myCell, now)
                     local rel, dist = M.bearing(me, o, me.yaw)
                     local frac, edge = M.slot(rel)
                     out[#out + 1] = { frac = frac, text = edge .. '+ ' .. short .. ' ' .. dist .. 'm', down = true,
-                        help = o.helpAt ~= nil and (now or 0) - o.helpAt < M.HELP_S }
+                        help = o.helpAt ~= nil and (now or 0) - o.helpAt < M.HELP_S, dist = dist }
                 end
             elseif type(r.x) == 'number' and type(r.y) == 'number' and (myCell == nil or myCell == '' or r.cell == myCell) then
                 local rel, dist = M.bearing(me, r, me.yaw)
                 local frac, edge = M.slot(rel)
-                out[#out + 1] = { frac = frac, text = edge .. short .. ' ' .. dist .. 'm', down = false, help = false }
+                out[#out + 1] = { frac = frac, text = edge .. short .. ' ' .. dist .. 'm', down = false, help = false, dist = dist }
             end
         end
     end
-    return out
+    return M.stack(out)
+end
+
+-- OT3-980: two members at a similar bearing were drawn on one spot, their labels one jumble
+-- (s874: "s874c- 9m" over "s874b- 10m"). Laid out like OT3-976's nameplates (nameplates.lua
+-- deoverlap): nearest first, a mark keeps the strip's line unless its label overlaps one already
+-- placed there, and then it drops a row (the strip grows to fit). A mark clear of the others
+-- keeps row 0, exactly where it was. Sets k.row on each mark; -> marks (same order).
+function M.markW(text) return ulen(text) * M.C_EM end
+function M.stack(marks)
+    local order = {}
+    for i = 1, #marks do order[i] = i end
+    table.sort(order, function(a, b)
+        local da, db = tonumber(marks[a].dist) or 0, tonumber(marks[b].dist) or 0
+        if da ~= db then return da < db end
+        return a < b
+    end)
+    local placed = {}
+    for _, i in ipairs(order) do
+        local k = marks[i]
+        local x, half = (k.frac or 0.5) * M.C_W, M.markW(k.text) / 2 + M.C_GAP / 2
+        local x0, x1, row, hit = x - half, x + half, 0, true
+        while hit do
+            hit = false
+            for _, p in ipairs(placed) do
+                if p.row == row and x0 < p.x1 and p.x0 < x1 then hit = true; row = row + 1; break end
+            end
+        end
+        placed[#placed + 1] = { row = row, x0 = x0, x1 = x1 }
+        k.row = row
+    end
+    return marks
+end
+-- The rows a set of marks uses (at least 1: the strip itself).
+function M.rowsOf(marks)
+    local n = 0
+    for _, k in ipairs(marks or {}) do if (k.row or 0) > n then n = k.row end end
+    return n + 1
 end
 
 function M.compassSig(rows, marks)
     if #rows == 0 then return '' end
     local parts = { 'on' }
     for _, k in ipairs(marks) do
-        parts[#parts + 1] = math.floor(k.frac * M.C_W + 0.5) .. ':' .. k.text .. (k.help and '!' or '')
+        parts[#parts + 1] = math.floor(k.frac * M.C_W + 0.5) .. ':' .. (k.row or 0) .. ':' .. k.text .. (k.help and '!' or '')
     end
     return table.concat(parts, '|')
 end
@@ -450,21 +491,23 @@ function M.engineEnv(cellKey, pose)
     -- The compass strip: a panel, a centre tick, one text per mark (anchored on its centre).
     local cel = nil
     local function buildCompass(marks)
-        local content = { image(0, 0, M.C_W, M.C_H, C.panel, 0.6), image(math.floor(M.C_W / 2), 0, 1, M.C_H, C.head, 1) }
+        local h = M.C_H + (M.rowsOf(marks) - 1) * M.C_ROW -- OT3-980: a row per stacked line
+        local content = { image(0, 0, M.C_W, h, C.panel, 0.6), image(math.floor(M.C_W / 2), 0, 1, h, C.head, 1) }
         for _, k in ipairs(marks) do
+            local dy = (k.row or 0) * M.C_ROW
             if k.help then
                 content[#content + 1] = { type = ui.TYPE.Image, props = { resource = white, color = util.color.rgb(0, 0, 0), alpha = 0.5,
-                    position = util.vector2(math.floor(k.frac * M.C_W), 2), size = util.vector2(#k.text * 7 + 6, M.C_H - 4),
+                    position = util.vector2(math.floor(k.frac * M.C_W), 2 + dy), size = util.vector2(#k.text * 7 + 6, M.C_H - 4),
                     anchor = util.vector2(0.5, 0) } }
             end
             content[#content + 1] = { type = ui.TYPE.Text, props = { text = k.text,
-                position = util.vector2(math.floor(k.frac * M.C_W), math.floor(M.C_H / 2)), anchor = util.vector2(0.5, 0.5),
+                position = util.vector2(math.floor(k.frac * M.C_W), math.floor(M.C_H / 2) + dy), anchor = util.vector2(0.5, 0.5),
                 textSize = 13, textColor = k.help and C.head or (k.down and C.down or C.name),
                 textShadow = true, textShadowColor = util.color.rgb(0, 0, 0) } }
         end
         return { layer = 'HUD', type = ui.TYPE.Widget,
             props = { relativePosition = util.vector2(0.5, 0), anchor = util.vector2(0.5, 0), position = util.vector2(0, M.C_TOP),
-                size = util.vector2(M.C_W, M.C_H), visible = true },
+                size = util.vector2(M.C_W, h), visible = true },
             content = ui.content(content) }
     end
     return {

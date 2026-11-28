@@ -291,8 +291,21 @@ export class Social {
     return id;
   }
   acctIn(v: string): AccountKey { return this.fromWire.get(v) ?? v; }
-  /** A display name for the wire: never the account key as a fallback. */
-  private nameOf(acct: AccountKey): string { return this.d.displayName(acct) ?? 'Someone'; }
+  /** A display name for the wire: never the account key as a fallback. OT3-980: an account
+   *  with no handle (requireProfile off: the harness, any account that skipped the profile) is
+   *  named by its CHARACTER while it is in the world (server.ts displayName falls back to the
+   *  roster), and that fallback ends the moment it logs out -- the party frame's offline row
+   *  for it read "Someone", so a party never saw WHO had left (s874: "A's frame has C offline"
+   *  timed out on a row named Someone). The last in-world name this process saw stands in
+   *  instead: the same name the frame showed a second earlier, nothing new disclosed. */
+  private nameOf(acct: AccountKey): string { return this.d.displayName(acct) ?? this.lastNames.get(acct) ?? 'Someone'; }
+  /** OT3-980: account -> the name it last had in this world (onJoin, onLeave, every frame row). */
+  private readonly lastNames = new Map<AccountKey, string>();
+  private rememberName(p: Player): void {
+    if (p.system || p.bot || !p.name) return;
+    if (this.lastNames.size > 50_000 && !this.lastNames.has(p.accountKey)) this.lastNames.clear(); // bounded
+    this.lastNames.set(p.accountKey, p.name);
+  }
 
   // Reports are retained by TIME, not count, so one player could file thousands inside the
   // window. A real report takes longer than this to write. Keyed per reporter AND target:
@@ -583,6 +596,7 @@ export class Social {
 
   onJoin(player: Player): void {
     const acct = player.accountKey;
+    this.rememberName(player); // OT3-980
     // Cancel a pending offline announcement: this is a reconnect inside the grace window,
     // so as far as friends are concerned they never left.
     const t = this.offlineTimers.get(acct);
@@ -608,6 +622,7 @@ export class Social {
 
   onLeave(player: Player): void {
     const acct = player.accountKey;
+    this.rememberName(player); // OT3-980: the name it left with (a rename mid-session included)
     // Shutdown closes the sockets, so onLeave fires for every connected player DURING
     // teardown — after stop() has already drained the map. Scheduling here would arm a
     // timer nothing will ever clear, and presenceGraceMs later it wakes up and calls
@@ -1837,8 +1852,9 @@ export class Social {
       seen.add(party.id);
       const rows = party.members.map((m) => {
         const local = this.onlinePlayer(m);
+        if (local) this.rememberName(local); // OT3-980: named the same once it goes offline
         const v = local ? this.d.vitalsOf?.(local) : undefined;
- return {
+        return {
           acct: this.wireId(m),
           name: this.nameOf(m),
           ...(local ? { playerId: local.id } : {}),

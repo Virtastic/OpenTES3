@@ -5514,6 +5514,9 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
 #omw-compass.on{ display:block; }
 #omw-compass .tick{ position:absolute; top:0; width:1px; height:100%; background:var(--mw-frame-hi, #a38a5c); left:50%; }
 #omw-compass .mk{ position:absolute; top:0; transform:translateX(-50%); white-space:nowrap; text-shadow:0 1px 2px #000; }
+/* OT3-980: marks at a similar bearing stack a row down (compassLayout); the strip grows to fit. */
+#omw-compass[data-rows="2"]{ height:41px; } #omw-compass[data-rows="3"]{ height:60px; } #omw-compass[data-rows="4"]{ height:79px; }
+#omw-compass[data-rows="5"]{ height:98px; } #omw-compass[data-rows="6"]{ height:117px; }
 /* ==== OT3-273 PARTY WORLD CSS: BEGIN -- whose story the party is in (frame line, toast, fade, hint, Stories) ==== */
 #omw-party .pw-line{ font-size:14px; letter-spacing:.03em; color:var(--mw-text-over, #dfc99f); padding-bottom:3px; margin-bottom:2px;
   border-bottom:1px solid var(--mw-frame-lo, #2e2416); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -6516,14 +6519,17 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     if (ch === 'server') return '<div class="ln c-server">'+esc(m.text)+'</div>';
     if (m.emote) return '<div class="ln c-say emote">* '+esc(m.from||'?')+' '+esc(m.text)+'</div>'; // OT3-103
     if (ch === 'global' || ch === 'say') ch = 'world'; // one world, one channel
+    // OT3-980: a line nobody said -- the server's own notice on a channel (the party's "<name> is
+    // down", "<name> revived <name>": a coded line, srv.downed.*) -- carries no sender. It used to
+    // read "[Party] ?: <name> is down"; it is the channel's tag and the text, no "who".
+    var sys = !m.from && !(ch === 'whisper' && m.to);
     if (ch === 'faction'){ // OT3-650: [Fighters Guild] Name (Swordsman): text
       var fac = factionOf(m.faction), rn = rankNameOf(m.faction, m.rank);
-      return '<div class="ln c-faction"><span class="tag">['+esc(fac ? fac.name : (m.faction||'Faction'))+']</span> '
-        + '<span class="who">'+esc(m.from||'?')+(rn ? ' ('+esc(rn)+')' : '')+':</span> '+esc(m.text)+'</div>';
+      return '<div class="ln c-faction'+(sys ? ' sys' : '')+'"><span class="tag">['+esc(fac ? fac.name : (m.faction||'Faction'))+']</span> '
+        + (sys ? '' : '<span class="who">'+esc(m.from)+(rn ? ' ('+esc(rn)+')' : '')+':</span> ')+esc(m.text)+'</div>';
     }
-    var who = (ch === 'whisper')
-      ? (m.to ? ('to '+esc(m.to)) : esc(m.from||'?'))
-      : esc(m.from||'?');
+    if (sys) return '<div class="ln c-'+ch+' sys"><span class="tag">'+(CLABEL[ch]||'')+'</span> '+esc(m.text)+'</div>';
+    var who = (ch === 'whisper' && m.to) ? ('to '+esc(m.to)) : esc(m.from);
     return '<div class="ln c-'+ch+'"><span class="tag">'+(CLABEL[ch]||'')+'</span> '
       + '<span class="who">'+who+':</span> '+esc(m.text)+'</div>';
   }
@@ -7880,7 +7886,45 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     var half = Math.PI / 2, c = Math.max(-half, Math.min(half, rel));
     return { pct: 50 + (c / half) * 46, edge: Math.abs(rel) > half ? (rel < 0 ? '◀' : '▶') : '' };
   }
+  // OT3-980: two members at a similar bearing were drawn on one spot, their labels one jumble
+  // (s874: "s874c- 9m" over "s874b- 10m"). The marks are laid out like OT3-976's nameplates:
+  // nearest first, each keeps the strip's line unless its label overlaps one already placed
+  // there, and then it drops to the next row down (the strip grows a row for it). A mark clear of
+  // the others is drawn exactly where it was. items: [{x, w, d}] (label centre and width in px,
+  // distance in m), in the strip's order -> the row of each (0 = the strip's own line).
+  var COMPASS_ROW_H = 19, COMPASS_GAP = 4;
+  function compassStack(items){
+    var order = [], placed = [], rows = [], i, j;
+    for (i = 0; i < items.length; i++) order.push(i);
+    order.sort(function(a, b){ return ((Number(items[a].d) || 0) - (Number(items[b].d) || 0)) || (a - b); });
+    for (j = 0; j < order.length; j++){
+      var it = items[order[j]], x0 = it.x - it.w / 2 - COMPASS_GAP / 2, x1 = it.x + it.w / 2 + COMPASS_GAP / 2, r = 0, hit = true;
+      while (hit){
+        hit = false;
+        for (i = 0; i < placed.length; i++){
+          var p = placed[i];
+          if (p.r === r && x0 < p.x1 && p.x0 < x1){ hit = true; r++; break; }
+        }
+      }
+      placed.push({ r: r, x0: x0, x1: x1 });
+      rows[order[j]] = r;
+    }
+    return rows;
+  }
   /*END PARTYCOMPASS*/
+  // OT3-980: the drawn marks of #omw-compass, measured (an estimate while the strip is not laid
+  // out), stacked by compassStack; data-rows grows the strip (CSS) to the rows used.
+  function compassLayout(cp){
+    var ks = cp.querySelectorAll('.mk'), W = cp.clientWidth || 260, items = [], rows, n = 0, i;
+    for (i = 0; i < ks.length; i++){
+      var k = ks[i];
+      items.push({ x: (parseFloat(k.style.left) || 50) / 100 * W, w: k.offsetWidth || String(k.textContent || '').length * 7.5,
+        d: Number(k.getAttribute('data-d')) || 0 });
+    }
+    rows = compassStack(items);
+    for (i = 0; i < ks.length; i++){ ks[i].style.top = (rows[i] * COMPASS_ROW_H) + 'px'; if (rows[i] > n) n = rows[i]; }
+    cp.setAttribute('data-rows', String(n + 1));
+  }
   var partySig = '';
   function renderParty(){
     var m = mpState(), rows = pj(m.partyFrame), pf = document.getElementById('omw-party'), cp = document.getElementById('omw-compass');
@@ -7903,9 +7947,10 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       if (dnIsDown(r)) return; // OT3-294: drawn by dnCompassMarks below, from where they fell
       if (!hasMe || typeof r.x !== 'number' || (myCell !== '' && r.cell !== myCell)) return; // other cell: frame only
       var b = partyBearing(me, r, me.yaw), s = compassSlot(b.rel);
-      marks += '<span class="mk" style="left:'+s.pct+'%">'+s.edge+esc(String(r.name).slice(0,6))+' '+b.dist+'m</span>';
+      marks += '<span class="mk" data-d="'+b.dist+'" style="left:'+s.pct+'%">'+s.edge+esc(String(r.name).slice(0,6))+' '+b.dist+'m</span>';
     });
     cp.innerHTML = marks + dnCompassMarks(me, myCell, rows); // OT3-294
+    compassLayout(cp); // OT3-980: marks at a similar bearing stack instead of piling on one spot
   }
   setInterval(renderParty, 500);
   // ==== OT3-273 PARTY WORLD JS: BEGIN -- one contiguous block ====
@@ -8241,7 +8286,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       var sameSpace = o.cellKey === myCell || (DN_EXT.test(o.cellKey) && DN_EXT.test(myCell || ''));
       if (!sameSpace) return;
       var b = partyBearing(me, o, me.yaw), sl = compassSlot(b.rel), help = (o.helpAgoMs || 1e9) + (performance.now() - dn.seenAt) < 6000;
-      out += '<span class="mk dn' + (help ? ' help' : '') + '" style="left:' + sl.pct + '%">' + sl.edge + '\u271A ' + esc(String(r.name).slice(0, 6)) + ' ' + b.dist + 'm</span>';
+      out += '<span class="mk dn' + (help ? ' help' : '') + '" data-d="' + b.dist + '" style="left:' + sl.pct + '%">' + sl.edge + '\u271A ' + esc(String(r.name).slice(0, 6)) + ' ' + b.dist + 'm</span>';
     });
     return out;
   }

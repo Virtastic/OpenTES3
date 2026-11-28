@@ -104,6 +104,10 @@ local function pushMessage(data)
     local line
     if ch == 'server' then
         line = '* ' .. tostring(data.text or '')
+    elseif (data.from == nil or data.from == '') and not (ch == 'whisper' and data.to and data.to ~= '') and data.emote ~= true then
+        -- OT3-980: the server's own notice on a channel (party: "<name> is down") has no sender;
+        -- it read "?: <name> is down". Shown as a notice, as the page's feed does.
+        line = '* ' .. tostring(data.text or '')
     elseif data.emote == true then
         line = '* ' .. tostring(data.from or '?') .. ' ' .. tostring(data.text or '')
     elseif ch == 'whisper' and data.to and data.to ~= '' then
