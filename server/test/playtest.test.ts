@@ -264,6 +264,76 @@ test('playtest: the wild fight\'s mark stands in the leader\'s own cell (the pro
   assert.equal(pickWildMark([nets, nets], {}, me), null);
 });
 
+// ---------------------------------------------------------------- the rats and the revive (833e1eaf)
+const REALFIGHT = join(WB, 'mp-scenarios', '_realfight.mjs');
+const rf = async (): Promise<Any> => import(pathToFileURL(REALFIGHT).href);
+
+test('playtest: the third rat is aimed at alive while the probe row is the second one\'s corpse', opts, async () => {
+  const { livingFromTap, tapKeyOf } = await rf();
+  const now = 1_000_000;
+  const SPAWNS = [{ x: 123, y: -170, z: 73 }, { x: 245, y: -119, z: 73 }];
+  // The run's shape: rat 2 (0x1074924) died at the leader's feet and stays the nearest body, so the
+  // probe row is its corpse; rat 3 (0x1074925) bites the leader from beside, 150 u off its placement.
+  const leader = { x: 110, y: -60 };
+  const corpseRow = { id: '0x1074924', x: 118, y: -75, z: 70, dead: true, n: 2 };
+  assert.equal(tapKeyOf(corpseRow), '1:477476', 'the page\'s tapKey');
+  assert.equal(tapKeyOf({ id: '@0x99' }), null);
+  assert.equal(tapKeyOf({ id: '0x1', net: 7 }), 'n7');
+  const last = {
+    '1:477476': { t: now - 50, x: 118, y: -75, z: 70 }, // the corpse: the holder streams the dead too
+    '1:477477': { t: now - 80, x: 100, y: -48, z: 70 }, // rat 3, alive, 16 u from the leader
+    '1:477475': { t: now - 9_000, x: 700, y: 0, z: 27 }, // rat 1's, stale (the house)
+    '1:999999': { t: now - 40, x: 4_000, y: 4_000, z: 0 }, // far from every placement
+  };
+  const live = livingFromTap(last, { now, corpses: [tapKeyOf(corpseRow)], homes: SPAWNS, me: leader });
+  assert.equal(live?.key, '1:477477');
+  assert.ok(Math.hypot(live.x - leader.x, live.y - leader.y) < 20, 'the rat that bites, not a placement');
+  // What the beat aimed at before: the placement farthest from the corpse, 100+ u from the rat.
+  const old = SPAWNS.reduce((b, p) => (Math.hypot(p.x - corpseRow.x, p.y - corpseRow.y) > Math.hypot(b.x - corpseRow.x, b.y - corpseRow.y) ? p : b));
+  assert.ok(Math.hypot(old.x - 100, old.y + 48) > 100, 'the old aim was nowhere near it');
+  // Nothing living = null (the beat falls back to a placement and says so).
+  assert.equal(livingFromTap({ '1:477476': last['1:477476'] }, { now, corpses: ['1:477476'], homes: SPAWNS, me: leader }), null);
+  assert.equal(livingFromTap({}, { now, homes: SPAWNS }), null);
+});
+
+test('playtest: a client read that never answers (a tab closed for a relog) is left out in time, not waited on', opts, async () => {
+  const { readEach } = await lib();
+  const t0 = Date.now();
+  const r = await readEach(['p1-lead', 'p2-fresh', 'p2-lead', 'p1-ahead'], (label: string) => {
+    if (label === 'p2-fresh') return new Promise(() => { /* the closed tab: no answer, ever */ });
+    if (label === 'p1-ahead') throw new Error('eval failed');
+    return Promise.resolve(label === 'p1-lead' ? 2 : 0);
+  }, 150);
+  assert.ok(Date.now() - t0 < 1_000, `answered in ${Date.now() - t0} ms (the harness's own cap is 300 s)`);
+  assert.deepEqual(r.got, { 'p1-lead': 2, 'p2-lead': 0 });
+  assert.deepEqual(r.missed.sort(), ['p1-ahead', 'p2-fresh']);
+  assert.deepEqual((await readEach([], () => 1, 10)), { got: {}, missed: [] });
+});
+
+test('playtest: the s995 kill judges and the relog leave a closed tab out; a beat after a failure regroups', opts, async () => {
+  const src = readFileSync(SCENARIO, 'utf8');
+  assert.doesNotMatch(src, /for \(const label of all\) (before|observed)\[label\] = await settledTallyOf/, 'no sequential uncapped tally read of every client');
+  assert.match(src, /S\.away\.add\(label\);[^\n]*\n\s*const c2 = await relogFresh/, 'the relogging tab is marked away before it closes');
+  assert.match(src, /S\.away\.delete\(label\)/);
+  for (const b of ['tradeBeat', 'downedBeat', 'relogBeat']) {
+    const body = src.slice(src.indexOf(`async function ${b}(`), src.indexOf(`async function ${b}(`) + 600);
+    assert.match(body, /await regroup\(S, P, '/, `${b} regroups after a failed beat`);
+  }
+  assert.match(src, /P\.dirty = name;/, 'a beat that ran and failed marks the party for a regroup');
+  assert.match(src, /livingFromTap\(v\.last/, 'the rat fight aims at the tap\'s living rat while the probe row is a corpse');
+});
+
+test('playtest: the duel\'s down is a down, not a straight respawn (downs in the window)', opts, async () => {
+  const { downsWait } = await lib();
+  const min = 60_000, now = 100 * min;
+  // The run: p1-ahead down at -7:20, -4:06, -0:46 before the duel; the oldest is out of 5 min.
+  assert.equal(downsWait([now - 7.3 * min, now - 4.1 * min, now - 0.8 * min], now), 0);
+  // Three inside the window: wait until the oldest leaves it.
+  assert.equal(downsWait([now - 4 * min, now - 2 * min, now - 1 * min], now), 1 * min);
+  assert.equal(downsWait([now - 4.5 * min, now - 4 * min, now - 2 * min, now - 1 * min], now), 1 * min, 'four: until two have left');
+  assert.equal(downsWait([], now), 0);
+});
+
 // ---------------------------------------------------------------- the GPU guard
 test('playtest: a software or unknown renderer fails; the Arc through ANGLE passes', opts, async () => {
   const { rendererVerdict, gpuModeVerdict } = await lib();

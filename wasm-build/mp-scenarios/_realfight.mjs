@@ -77,6 +77,39 @@ export function placedPose(last, index, { now = Date.now(), freshMs = 5_000 } = 
   const t = key && last[key];
   return t && now - t.t <= freshMs ? { key, x: t.x, y: t.y, z: t.z } : null;
 }
+// THE TAP KEY OF A PROBE ROW (index.html tapKey): 'n<net>' for a named runtime actor, else
+// '<cf>:<index>' from its FormId string ('0x' + hex of cf << 24 | index). null: no such id.
+export function tapKeyOf(row) {
+  if (!row) return null;
+  if (row.net !== undefined && row.net !== null) return 'n' + row.net;
+  if (typeof row.id !== 'string' || !/^0x[0-9a-f]+$/i.test(row.id)) return null;
+  const v = parseInt(row.id, 16);
+  return Math.floor(v / 16777216) + ':' + (v % 16777216);
+}
+// The page's actor tap (index.html): the newest pose the server sent for every streamed actor.
+export const actorTapOf = async (c) => JSON.parse(await c.eval('JSON.stringify({ last: (window.__omwActorTap||{}).last||{}, now: Date.now() })'));
+// THE LIVING ONE WHILE THE PROBE SHOWS A CORPSE (OT3-159, s995 on 833e1eaf). The probe row is one
+// body per record, the one NEAREST the player (OT3-897), and a rat killed at the player's feet
+// stays the nearest: the storage's third cave rat lived and bit the party while the leader's row
+// read the second one's corpse, so the fight aimed at a placement that rat had long left -- 71
+// swings with "its hp ?", the mark never moving, while the peer's avatar found the live rat 7-17 u
+// off at angleXY on every press ("avatar swing found nothing") and the leader died. The tap keeps
+// the server's pose of every streamed actor of the cell, a corpse's too (the holder streams the
+// dead): this is the freshest-posed one that is none of the known `corpses` (tap keys) and stands
+// within `leash` of one of `homes` (the record's placements, so an actor of another record across
+// the room is not taken for it), nearest `me` (else the first home) first. null: none.
+export function livingFromTap(last, { now = Date.now(), corpses = [], homes = [], leash = 1500, me = null, freshMs = 1500 } = {}) {
+  const from = me || homes[0];
+  let best = null, bestD = Infinity;
+  for (const [key, t] of Object.entries(last || {})) {
+    if (!t || corpses.includes(key) || !(now - t.t <= freshMs)) continue;
+    if (homes.length && !homes.some((h) => flat(t, h) <= leash)) continue;
+    const d = from ? flat(t, from) : 0;
+    if (d < bestD) { bestD = d; best = { key, x: t.x, y: t.y, z: t.z }; }
+  }
+  return best;
+}
+
 // Where to stand beside such a creature without leaving its cell: `off` u from it, toward the
 // middle of its cell (a creature near the edge would otherwise put the player next door).
 export function besideInCell(c, off = 200) {

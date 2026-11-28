@@ -257,6 +257,35 @@ export function pickWildMark(netsByMember, probe, me, { skip = /slaughterfish/i 
   return c ? { rec: c.rec, id: c.row.id, n: c.row.n ?? 1, d: c.d } : null;
 }
 
+/** EVERY CLIENT READ ANSWERS IN TIME, OR IS LEFT OUT (OT3-159, s995 on 833e1eaf). A kill is judged
+ *  on every client of both parties, and p2-fresh's tab was closed for its relog when p1's second
+ *  cave rat died: a CDP evaluate on a closed tab is never answered (the harness gives up after
+ *  300 s), so the tally reads stood still for five minutes while the third rat downed the whole
+ *  of p1 -- the leader too -- in the storage. Reads run side by side, each capped at `ms`; a
+ *  label whose read did not answer (or threw) is in `missed`, never given a made-up value.
+ *  Returns { got: { label: value }, missed: [label] }. */
+export async function readEach(labels, read, ms) {
+  const MISS = Symbol('miss');
+  const got = {}, missed = [];
+  const capped = (p) => new Promise((resolve) => {
+    const t = setTimeout(() => resolve(MISS), ms);
+    Promise.resolve(p).then((v) => { clearTimeout(t); resolve(v); }, () => { clearTimeout(t); resolve(MISS); });
+  });
+  const vals = await Promise.all(labels.map((label) => capped(Promise.resolve().then(() => read(label)))));
+  labels.forEach((label, i) => { if (vals[i] === MISS) missed.push(label); else got[label] = vals[i]; });
+  return { got, missed };
+}
+
+/** THE NEXT DOWN IS A DOWN, NOT A STRAIGHT RESPAWN (core/downed.ts onDeath: `downs` downs inside
+ *  `windowMs` exhaust it). `downsAt` = the times of this character's downed.down lines. Returns
+ *  the ms to wait until one more down is allowed (0: now). After a failed beat, s995's third rat
+ *  had downed p1-ahead twice in five minutes when the duel downed it a third time (bleed 60 s). */
+export function downsWait(downsAt, now, { downs = 3, windowMs = 5 * 60_000 } = {}) {
+  const inWindow = downsAt.filter((t) => now - t < windowMs).sort((a, b) => a - b);
+  if (inWindow.length < downs) return 0;
+  return inWindow[inWindow.length - downs] + windowMs - now;
+}
+
 /** A completed hold revive pays the reviver once per pair per 10 min, under the same daily cap. */
 export function expectRevive(ledger, reviver, rescued, now) {
   const key = `${reviver}>${rescued}`;

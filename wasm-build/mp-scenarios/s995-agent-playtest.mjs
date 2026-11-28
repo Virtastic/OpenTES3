@@ -91,8 +91,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   QUESTS, budgetOf, classifyClient, classifyServer, createLedger, expectKill, expectRevive, expectWrite, globalsDelta,
-  gpuModeVerdict, invDelta, judgeFares, judgeKill, judgeWrite, namesIn, pickWildMark, planParties, playtestRules, readConfig,
-  rendererVerdict, reportHtml, sceneVerdict, terrainVerdict, verdict,
+  downsWait, gpuModeVerdict, invDelta, judgeFares, judgeKill, judgeWrite, namesIn, pickWildMark, planParties, playtestRules, readConfig,
+  readEach, rendererVerdict, reportHtml, sceneVerdict, terrainVerdict, verdict,
 } from '../playtest.mjs';
 import { SPOTS, faceTarget } from '../look-ab.mjs';
 import { BOOT, RETAIL, STEP, acctName, hitUntil, partyUp, realTables } from './_phase.mjs';
@@ -101,7 +101,7 @@ import { closeWindows, raisePool, settledTallyOf, snapTo, tallyAtLeastExpr } fro
 import { closeAll, goodbye, openService, stageExpr, talkTo, travelTo } from './_dialogue.mjs';
 import { converse, handOver, joined } from './_contract.mjs';
 import { runLine } from './_trib.mjs';
-import { armMelee, focus, probeOf, swingUntil } from './_realfight.mjs';
+import { actorTapOf, armMelee, focus, livingFromTap, probeOf, swingUntil, tapKeyOf } from './_realfight.mjs';
 import { rowExpr, rowOf } from './_markpick.mjs';
 import { SPACE, bToBody, downA, downedOf, duel, serverEvents } from './_downed.mjs';
 
@@ -175,6 +175,10 @@ function newSession(ctx) {
     },
   };
   S.c = (label) => { const c = S.clients.get(label); if (!c) throw new Error(`${label} has no client`); return c; };
+  // A tab closed for a relog answers no read until its successor is in S.clients (OT3-159): the
+  // other party's judges leave it out meanwhile (relogBeat marks it).
+  S.away = new Set();
+  S.present = () => [...S.clients.keys()].filter((label) => !S.away.has(label));
   S.partyOf = (label) => PLAN.find((p) => p.members.some((m) => m.label === label))?.id ?? null;
   S.check = (P, beat, rows) => { for (const r of [].concat(rows)) S.report.checks.push({ party: P?.id ?? null, beat, ...r }); };
   S.ok = (P, beat, id, ok, why, label = null) => S.check(P, beat, { id, label, kind: 'check', ok: !!ok, why });
@@ -324,6 +328,7 @@ async function beat(S, P, name, fn, { needs = [] } = {}) {
     ctx.log(`[${P.id}] beat ${name} ...`);
     try { await fn(); } catch (e) {
       ok = false;
+      P.dirty = name; // the world it left (a live foe, someone down) is cleared by regroup first
       const who = namesIn(e.message, S.labels, ctx.runId);
       const named = P.members.filter((m) => e.message.includes(m.label)).map((m) => m.label);
       S.block(P, name, (who.length ? who : named).join(',') || 'party', firstLines(e.message));
@@ -423,7 +428,7 @@ async function joinFaction(S, P, beatName, label) {
 /** One member into `r` by a PositionCell run on the nearest ref of the first of `vias` this
  *  member's engine has loaded (the mwscript: seam, s489's scriptMove; any content ref will do: an
  *  NPC, the strider, a load door). A move the client's restore undoes (OT3-511) is made again. */
-async function placeInto(S, label, vias, r, i) {
+async function placeInto(S, label, vias, r, i, viaBudgetMs = 20_000) {
   const { ctx } = S;
   const c = S.c(label);
   await c.waitFor('String(window.omw.state.restoreHold||"") !== "1"', 20_000, `${label}: the restore hold lapsed`).catch(() => {});
@@ -431,7 +436,7 @@ async function placeInto(S, label, vias, r, i) {
   const tried = [];
   for (const via of vias) {
     for (let attempt = 1; attempt <= 2; attempt++) {
-      const ran = await runLine(ctx, c, via, positionLine(r, i), 20_000).then(() => true, (e) => { tried.push(`${via}: ${firstLines(e.message, 1)}`); return false; });
+      const ran = await runLine(ctx, c, via, positionLine(r, i), viaBudgetMs).then(() => true, (e) => { tried.push(`${via}: ${firstLines(e.message, 1)}`); return false; });
       if (!ran) break; // no ref of this record here: the next one
       if (await c.waitFor(here, 60_000, 'placed').then(() => true, () => false)) {
         await ctx.sleep(3_000);
@@ -541,14 +546,13 @@ async function wildFight(S, P) {
   const victim = mark.rec;
   ctx.log(`  the mark: "${victim}" in ${await cellOf(L)}, ${Math.round(mark.d)} u off` + (mark.n > 1 ? ` (one of ${mark.n}, pinned to body ${mark.id})` : ''));
   const markRow = async () => rowOf(JSON.parse(await L.eval('window.omw.state.actorProbe||"{}"')), mark);
-  const all = [...S.clients.keys()];
-  const before = {};
-  for (const label of all) before[label] = await settledTallyOf(S.c(label), victim, 4_000).catch(() => 0);
+  const r0 = await readTallies(S, S.present(), victim, 4_000);
+  const before = r0.got;
+  if (before[P.members[0].label] === undefined) before[P.members[0].label] = await settledTallyOf(L, victim, 4_000);
   // Dead: the pinned body's row says so, or the leader's own tally of the record rose (a corpse
   // the probe stops listing before a read sees it dead).
   const markDead = `(((${rowExpr(mark)})||{}).dead === true) || (${tallyAtLeastExpr(victim, before[P.members[0].label] + 1)})`;
-  const cells = {};
-  for (const label of all) cells[label] = await cellOf(S.c(label)).catch(() => '?');
+  const cells = (await readEach(Object.keys(before), (label) => cellOf(S.c(label)), READ_MS)).got;
   await focus(L); await armMelee(L);
   const fight = await swingUntil(ctx, L, markRow, async () => (await L.eval(markDead)) === true, { budgetMs: 240_000 });
   ctx.log(`[${P.id}] fight: ${victim} (${mark.id}): ${fight.swings} real swing(s), ${fight.snaps} snap(s), done=${fight.done}${fight.died ? ', the leader DIED' : ''}`);
@@ -559,10 +563,7 @@ async function wildFight(S, P) {
   }
   await L.waitFor(tallyAtLeastExpr(victim, before[P.members[0].label] + 1), STEP, `${P.members[0].label}'s own kill tally for ${victim}`).catch(() => {});
   await ctx.sleep(3_000);
-  const observed = {};
-  for (const label of all) observed[label] = (await settledTallyOf(S.c(label), victim).catch(() => before[label])) - before[label];
-  const rows = expectKill({ killer: P.members[0].label, killCell: cells[P.members[0].label], party: P.members.map((m) => m.label), clients: all.map((label) => ({ label, cell: cells[label] })) });
-  S.check(P, 'fight', judgeKill(victim, rows, observed));
+  S.check(P, 'fight', await judgeKillOn(S, P, 'fight', victim, victim, P.members[0].label, before, cells, r0.missed));
   await L.cmd('stance:none').catch(() => {});
 }
 
@@ -629,18 +630,49 @@ async function house(S, P) {
   await creditedWrite(S, P, 'house', P.members[0].label, 50, () => converse(S.ctx, lead(S, P), 'drarayne thelas', [{ topic: 'cave rat', expectInfo: '19239116422101919048' }]));
 }
 
+const READ_MS = 8_000; // one client read (a closed or frozen tab is left out, readEach)
+
+/** Every present client's settled tally of `rec`, side by side, each capped (OT3-159). */
+async function readTallies(S, labels, rec, settleMs) {
+  return readEach(labels, (label) => settledTallyOf(S.c(label), rec, settleMs), settleMs + READ_MS);
+}
+
+/** The kill judged on every client read before AND after; one that did not answer is said, not judged. */
+async function judgeKillOn(S, P, beatName, rec, what, killer, before, cells, missed0) {
+  const labels = Object.keys(before).filter((label) => !S.away.has(label) && S.clients.has(label));
+  const r1 = await readTallies(S, labels, rec, 10_000);
+  const read = labels.filter((label) => r1.got[label] !== undefined);
+  const unread = [...new Set([...missed0, ...labels.filter((label) => r1.got[label] === undefined)])];
+  if (unread.length) S.soft(P, beatName, 'unread', `${what}: no tally read from ${unread.join(', ')} (a tab closed for a relog, or frozen): not judged there`);
+  const observed = {};
+  for (const label of read) observed[label] = r1.got[label] - before[label];
+  const rows = expectKill({ killer, killCell: cells[killer] ?? '?', party: P.members.map((m) => m.label), clients: read.map((label) => ({ label, cell: cells[label] ?? '?' })) });
+  return judgeKill(what, rows, observed);
+}
+
 /** p1: one rat, real swings, the party beside; the kill judged for every client. */
-async function killRat(S, P, n, spawns) {
+async function killRat(S, P, n, spawns, corpses) {
   const { ctx } = S;
   const L = lead(S, P), lLabel = P.members[0].label;
-  const all = [...S.clients.keys()];
-  const before = {}, cells = {};
-  for (const label of all) { before[label] = await settledTallyOf(S.c(label), RAT, 4_000).catch(() => 0); cells[label] = await cellOf(S.c(label)).catch(() => '?'); }
+  const r0 = await readTallies(S, S.present(), RAT, 4_000);
+  const before = r0.got;
+  if (before[lLabel] === undefined) before[lLabel] = await settledTallyOf(L, RAT, 4_000);
+  const cells = (await readEach(Object.keys(before), (label) => cellOf(S.c(label)), READ_MS)).got;
   if (before[lLabel] >= n) { S.soft(P, 'rats', 'note', `cave rat ${n} was already on the leader's tally`); return; }
   const done = async () => !!(await L.eval(tallyAtLeastExpr(RAT, n)));
+  // The probe's row while it is a living rat; while it is a corpse (the nearest body, OT3-897),
+  // the living one from the page's tap (livingFromTap); only with neither, a placement.
+  let aim = '';
+  const say = (how, why) => { if (aim !== how) { aim = how; ctx.log(`  (cave rat ${n}: aiming at ${why})`); } };
   const target = async () => {
     const r = await probeOf(L, RAT);
-    if (r && r.dead !== true) return r;
+    if (r && r.dead !== true) { say('probe', `the probe's living ${RAT} row`); return r; }
+    const k = tapKeyOf(r);
+    if (r && k) corpses.add(k);
+    const v = await actorTapOf(L).catch(() => null);
+    const live = v && livingFromTap(v.last, { now: v.now, corpses: [...corpses], homes: spawns, me: await poseOf(L) });
+    if (live) { say(`tap:${live.key}`, `the tap's living body ${live.key} (the probe row is ${r ? `the corpse ${k}` : 'absent'})`); return live; }
+    say('placement', `a placement (the probe row is ${r ? 'a corpse' : 'absent'} and the tap has no living ${RAT})`);
     return r ? spawns.reduce((best, p) => (Math.hypot(p.x - r.x, p.y - r.y) > Math.hypot(best.x - r.x, best.y - r.y) ? p : best)) : spawns[0];
   };
   await focus(L);
@@ -653,10 +685,7 @@ async function killRat(S, P, n, spawns) {
     if (k < 0) throw new Error(`${lLabel}: cave rat ${n} never counted on the leader's tally (killCountOf "${await L.eval('String(window.omw.state.killCountOf||"")')}")`);
   }
   await ctx.sleep(3_000);
-  const observed = {};
-  for (const label of all) observed[label] = (await settledTallyOf(S.c(label), RAT).catch(() => before[label])) - before[label];
-  const rows = expectKill({ killer: lLabel, killCell: cells[lLabel], party: P.members.map((m) => m.label), clients: all.map((label) => ({ label, cell: cells[label] })) });
-  S.check(P, 'rats', judgeKill(`${RAT} #${n}`, rows, observed));
+  S.check(P, 'rats', await judgeKillOn(S, P, 'rats', RAT, `${RAT} #${n}`, lLabel, before, cells, r0.missed));
 }
 
 /** p1: the three rats, then Drarayne's 100 (her gold and reputation are the leader's alone). */
@@ -664,10 +693,11 @@ async function rats(S, P) {
   const { ctx } = S;
   const L = lead(S, P), lLabel = P.members[0].label;
   await armMelee(L);
-  await killRat(S, P, 1, HOUSE_RATS);
+  const corpses = new Set(); // tap keys of the rats seen dead (livingFromTap leaves them out)
+  await killRat(S, P, 1, HOUSE_RATS, corpses);
   await allInto(S, P, 'rats', ['drarayne thelas', 'in_hlaalu_loaddoor_01'], STORAGE, "the storage's locked outer door is not walked");
-  await killRat(S, P, 2, STORAGE_RATS);
-  await killRat(S, P, 3, STORAGE_RATS);
+  await killRat(S, P, 2, STORAGE_RATS, corpses);
+  await killRat(S, P, 3, STORAGE_RATS, corpses);
   await L.cmd('stance:none').catch(() => {});
   await allInto(S, P, 'rats', ['in_hlaalu_loaddoor_01', 'barrel_02_ingred', 'de_p_chest_02_pos4', RAT], HOUSE, "back to Drarayne's house");
   const rep0 = {};
@@ -684,8 +714,36 @@ async function rats(S, P) {
   await allInto(S, P, 'rats', ['drarayne thelas', 'in_hlaalu_loaddoor_01'], FG_HALL, 'back to the guild');
 }
 
+// AFTER A FAILED BEAT, BACK ON SAFE GROUND (OT3-159, s995 on 833e1eaf). The rats beat ended with
+// the third rat alive and the whole party in its storage; trade, downed and relog need only the
+// hall, so they ran there: the rat bit the reviver 2.3 s into the hold (downed.revive_cancel
+// clientCause "knocked", 04:48:22.791 "hit on peer: Generated:0x10 by rat_cave_fgrh"), the hold
+// was never taken up again, the victim bled out -- "no downed.revived" and "+0 gold" were the
+// rat's. A beat after a failure first waits for every member to stand (a down bleeds out within
+// the longest bleed), then puts the party back in its hall (a SEAM, logged); what cannot be
+// re-established throws a "not played: ..." the beat reports as its block.
+const REGROUP_VIAS = ['in_hlaalu_loaddoor_01', 'drarayne thelas', 'barrel_02_ingred', RAT, BALMORA_CARAVANER, 'ex_hlaalu_striderport_01', 'eydis fire-eye', 'ajira', 'ranis athrys', CARAVANER];
+const BLEED_MAX_MS = 180_000; // playtestRules: bleedOutSec = [180, 120, 60]
+async function regroup(S, P, beatName) {
+  if (!P.dirty) return;
+  const { ctx } = S, spec = PLAY[P.id], failed = P.dirty;
+  for (const m of P.members) {
+    const c = S.c(m.label);
+    const up = '(function(){var d=JSON.parse(window.omw.state.downed||"{}");var b=String(window.omw.state.selfStats||"").split("/");return !d.self&&!(Number(b[0])<=0);})()';
+    const stood = await c.waitFor(up, BLEED_MAX_MS + 20_000, `${m.label} is up`).then(() => true, () => false);
+    if (!stood) throw new Error(`not played: ${m.label} is still down after the failed ${failed} beat (no stand-up within the longest bleed)`);
+  }
+  const cells = await Promise.all(P.members.map((m) => cellOf(S.c(m.label)).catch(() => '?')));
+  if (!cells.every((cell) => spec.hall.re.test(cell))) {
+    S.soft(P, beatName, 'seam', `back into "${spec.hall.cell}" by PositionCell after the failed ${failed} beat (from ${[...new Set(cells)].join(', ')})`);
+    await Promise.all(P.members.map((m, i) => placeInto(S, m.label, REGROUP_VIAS, spec.hall, i, 8_000)));
+  }
+  P.dirty = null;
+}
+
 async function tradeBeat(S, P) {
   const { ctx } = S;
+  await regroup(S, P, 'trade');
   const lLabel = P.members[0].label, pLabel = P.jobs.tradeWith;
   const L = lead(S, P), B = S.c(pLabel);
   for (const c of [L, B]) await closeWindows(ctx, c).catch(() => {});
@@ -700,10 +758,16 @@ async function tradeBeat(S, P) {
 async function downedBeat(S, P) {
   const { ctx } = S;
   const { downed: vLabel, striker: sLabel, reviver: rLabel } = P.jobs;
+  await regroup(S, P, 'downed');
   const v = S.c(vLabel), s = S.c(sLabel), r = S.c(rLabel);
   for (const c of [v, s, r]) await closeWindows(ctx, c).catch(() => {});
   const idV = Number(await v.eval('window.omw.state.playerId'));
   if (!(idV > 0)) throw new Error(`${vLabel} knows no player id`);
+  // Three downs in downsWindowMin and the next death is a straight respawn, no down to revive
+  // (core/downed.ts): wait for the window to let one go, or say why the beat is not played.
+  const wait = downsWait(serverEvents(ctx, 'downed.down', idV).map((e) => e.t), Date.now());
+  if (wait > 150_000) throw new Error(`not played: ${vLabel} was downed 3 times in the last 5 min (a failed beat's foe), the duel's down would be a straight respawn for another ${Math.round(wait / 1000)} s`);
+  if (wait > 0) { S.soft(P, 'downed', 'wait', `${vLabel} was downed 3 times in the last 5 min: waiting ${Math.round(wait / 1000)} s for the window`); await ctx.sleep(wait + 1_000); }
   await s.waitFor(`Object.keys(JSON.parse(window.omw.state.puppets||"{}")).includes(String(${idV}))`, STEP, `${sLabel} puppets ${vLabel}`);
   await duel(ctx, { a: v, b: s });
   const gold0 = await countOf(r, GOLD);
@@ -723,12 +787,15 @@ async function downedBeat(S, P) {
 
 async function relogBeat(S, P) {
   const { ctx } = S;
+  await regroup(S, P, 'relog');
   const label = P.jobs.relog;
   const c = S.c(label);
   const b = { stage: await stageOf(c, P.quest), gold: await countOf(c, GOLD), cell: await cellOf(c), inF: await joined(c, P.faction) };
   scanClient(S, label);
+  S.away.add(label); // its tab closes now: the other party's judges leave it out until c2 is in
   const c2 = await relogFresh(ctx, c, label, BOOT);
   S.clients.set(label, c2);
+  S.away.delete(label);
   S.clientLine.set(label, 0);
   await checkRenderer(S, `${label}#relog`, c2);
   await c2.dismissTour().catch(() => {});
