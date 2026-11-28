@@ -183,7 +183,7 @@ fsroot/resources/vfs/mp.omwscripts
 play/modlib.mjs
 
 # OT3-247 (WG5): pinned shader tools (fetch-shader-tools.sh) and the WGSL bake output (wgsl-bake.mjs)
-wasm-build/webgpu/.tools/
+wasm-build/webgpu/.tools
 wasm-build/webgpu/wgsl/out/
 wasm-build/webgpu/wgsl/corpus.host.json
 
