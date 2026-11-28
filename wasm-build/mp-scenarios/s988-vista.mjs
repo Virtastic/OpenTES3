@@ -19,6 +19,12 @@
 // Intel's -- the laptop's Arc A750, adapter intel/gen-12hp. The harness fails such a client at
 // boot already (gpu-modes.mjs rendererVerdict); this asserts it once more where it is the point:
 //   HARNESS_RENDERER=webgpu HARNESS_GPU=intel ENGINE_TAG=morrowind:webgpu SCENARIOS="s988" bash ci/jenkins/run-harness.sh
+// On a WebGPU client (HARNESS_RENDERER=webgpu, OT3-248 WG6) it also asserts that WebGPU raised no
+// validation error while drawing the vista ("[gpu] error type=": an invalid view or bind group
+// throws the frame's whole command buffer away, which the frame checks above cannot see when most
+// frames still land), and logs the draws of the last frame and the pipelines created after the
+// settle (_omw_wgpu_mark_warm, then _omw_wgpu_pipelines_after_warmup: WG6's acceptance is 0; NOT
+// asserted, a turn may bring a material into view for the first time).
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -67,6 +73,8 @@ export default async function run(ctx) {
       }
     }
     await ctx.sleep(8000); // let the distant chunks and their composite maps build
+    const onWebGpu = c.renderer?.chosen === 'webgpu';
+    if (onWebGpu) await c.eval('(window.Module && Module._omw_wgpu_mark_warm) ? (Module._omw_wgpu_mark_warm(), 1) : 0');
     const tierLine = c.logMatches?.(/\[tier\] /)?.slice(-1)[0] ?? '';
     ctx.log(`${tier}: ${tierLine.trim().slice(0, 160)}`);
     const pose = JSON.parse(await c.eval('window.omw.state.pose||"null"'));
@@ -85,6 +93,16 @@ export default async function run(ctx) {
       .filter((l) => /framebuffer incomplete|GL_INVALID_FRAMEBUFFER|Error attaching FBO|glCompileShader|glLinkProgram/i.test(l)).map((l) => l.trim()))];
     for (const l of gl.slice(0, 10)) ctx.log(`  GL: ${l.slice(0, 200)}`);
     assert.equal(gl.length, 0, `${tier}: the GL layer reported an error while drawing the vista`);
+    if (onWebGpu) {
+      const probe = async (fn) => Number(await c.eval(`(window.Module && Module.${fn}) ? Module.${fn}() : -1`));
+      const draws = await probe('_omw_wgpu_last_draws');
+      const after = await probe('_omw_wgpu_pipelines_after_warmup');
+      ctx.log(`${tier} webgpu: ${draws} draws in the last frame, ${after} pipelines created after warm-up (WG6 acceptance 0; NOT ASSERTED)`);
+      const gpu = [...new Set((c.logTail?.(1000000) ?? '').split(NL)
+        .filter((l) => /\[gpu\] error type=/.test(l)).map((l) => l.trim()))];
+      for (const l of gpu.slice(0, 10)) ctx.log(`  WebGPU: ${l.slice(0, 240)}`);
+      assert.equal(gpu.length, 0, `${tier}: WebGPU reported a validation error while drawing the vista`);
+    }
     await c.close?.();
   }
   ctx.log('NOT ASSERTED: how the land looks. Read harness-out/s988/*.png (low vs high, and against a pre-OT3-917 bake).');

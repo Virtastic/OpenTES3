@@ -346,3 +346,20 @@ test('OT3-248: skinned and morphed meshes are recorded as their per-frame output
   assert.match(morphCull, /nv->apply\(geom\);/);
   assert.doesNotMatch(rig + morph, /OMW_WEBGPU/);
 });
+
+const S988 = join(ROOT, 'wasm-build', 'mp-scenarios', 's988-vista.mjs');
+test('OT3-248: s988 fails a WebGPU vista on a WebGPU validation error and reads the warm-up probes the engine exports', existsSync(S988) ? opts : { skip: 'scenarios not present' }, () => {
+  const s988 = readFileSync(S988, 'utf8');
+  const scene = readFileSync(join(DIR, 'wgpu_scene.cpp'), 'utf8');
+  const device = readFileSync(join(DIR, 'omw_webgpu.cpp'), 'utf8');
+  // The line it looks for is the one the device's error callback prints.
+  assert.match(device, /std::printf\("\[gpu\] error type=%d: %s\\n"/);
+  assert.match(s988, /\.filter\(\(l\) => \/\\\[gpu\\\] error type=\/\.test\(l\)\)/);
+  assert.match(s988, /assert\.equal\(gpu\.length, 0, `\$\{tier\}: WebGPU reported a validation error while drawing the vista`\);/);
+  assert.match(s988, /const onWebGpu = c\.renderer\?\.chosen === 'webgpu';/);
+  // Every probe it calls is exported (EMSCRIPTEN_KEEPALIVE) under that name.
+  for (const fn of ['omw_wgpu_mark_warm', 'omw_wgpu_last_draws', 'omw_wgpu_pipelines_after_warmup']) {
+    assert.match(scene, new RegExp(`EMSCRIPTEN_KEEPALIVE (void|double) ${fn}\\(\\)`));
+    assert.ok(s988.includes(`_${fn}`), `s988 does not call _${fn}`);
+  }
+});
