@@ -11,6 +11,16 @@
 -- same state, for screen readers. `hud:party|compass:on|off` (player.lua PAGE_COMMANDS) still
 -- switches each piece: a QA switch, not a setting.
 --
+-- HIDDEN UNDER A GAME WINDOW (OT3-296 follow-up): the frame and the compass go away while an
+-- engine window is open (inventory, map, journal, dialogue, barter, rest, a message box...) and
+-- come back when it closes, as the page's HTML versions did (body.omw-engine-window, from
+-- omwHudLayout's engineWindow). The page's own overlays (chat, Social) hold the Interface mode
+-- too; they do not hide it (M.menuHides). The revive HUD (reviveui.lua) is NOT hidden: the
+-- downed panel carries the bleed-out countdown and the reviver's hold, and the protection line
+-- its seconds; the reviver's prompt is already absent in a menu (downed.lua pickPrompt: a hold
+-- started there is cancelled 'menu'). The live region (omw-party-live) reads the party state,
+-- not what is drawn, and keeps announcing.
+--
 -- Everything that touches the engine is injected (`env`); the rows, the text and the layout
 -- (a flat list of positioned text and bar primitives) are plain Lua and executed by
 -- wasm-build/lua-tests/run.lua. The engine part only turns primitives into widgets.
@@ -67,6 +77,14 @@ function M.wrapUnits(units, sep, maxW, size)
 end
 -- One text wrapped at its spaces.
 function M.wrap(text, maxW, size) return M.wrapUnits({ tostring(text or '') }, ' ', maxW, size) end
+
+-- Does a UI mode hide the frame and the compass? mode: the uiMode mirror's value (I.UI.getMode(),
+-- 'MessageBox' for an interactive message box, 'none' or nil in play); pageHold: the Interface
+-- mode is the page's (an overlay pushed it with uimode:on: chat, Social), which leaves the HUD up.
+function M.menuHides(mode, pageHold)
+    if mode == nil or mode == 'none' then return false end
+    return not (mode == 'Interface' and pageHold == true)
+end
 
 -- The text of each text primitive (or compass mark) in order: what a piece shows, for a mirror.
 function M.texts(list)
@@ -226,13 +244,23 @@ end
 -- env = { render(layout) (draw or redraw the frame), hide(), destroy(), now() -> seconds,
 --         cellKey() -> our cell key, text(code, args) -> the frame's words (OT3-944; English without) }
 function M.new(env)
-    local self = { enabled = true, members = {}, downed = {}, world = nil, acc = M.RATE, drawnSig = nil }
+    local self = { enabled = true, menu = false, members = {}, downed = {}, world = nil, acc = M.RATE, drawnSig = nil }
     local function now() return env.now and env.now() or 0 end
 
     function self.setEnabled(on)
         self.enabled = on == true
         self.acc = M.RATE
         if not self.enabled and self.drawnSig ~= nil then env.hide(); self.drawnSig = nil end
+    end
+    -- A game window opened (true) or closed (false). Only an edge does anything: hidden at once
+    -- on the open, redrawn on the next update after the close. -> true when it changed.
+    function self.setMenu(open)
+        open = open == true
+        if open == self.menu then return false end
+        self.menu = open
+        self.acc = M.RATE
+        if open and self.drawnSig ~= nil then env.hide(); self.drawnSig = nil end
+        return true
     end
     -- PartyUpdate rows (OTHER members), [] on leave / disband / session reset.
     function self.setMembers(list) self.members = type(list) == 'table' and list or {}; self.acc = M.RATE end
@@ -251,7 +279,7 @@ function M.new(env)
 
     -- -> the layout drawn (or nil). Cheap when nothing changed: a signature compare at RATE Hz.
     function self.update(dt)
-        if not self.enabled then return nil end
+        if not self.enabled or self.menu then return nil end
         self.acc = self.acc + (dt or 0)
         if self.acc < M.RATE then return nil end
         self.acc = 0
@@ -383,12 +411,21 @@ end
 -- env = { renderCompass(marks), hideCompass(), now(), cellKey(), pose() -> {x, y, yaw} | nil }
 -- Shown while we are in a party with someone (the page: rows.length > 0), even with no marks.
 function M.newCompass(env)
-    local self = { enabled = true, members = {}, downed = {}, acc = M.C_RATE, drawnSig = nil }
+    local self = { enabled = true, menu = false, members = {}, downed = {}, acc = M.C_RATE, drawnSig = nil }
     local function now() return env.now and env.now() or 0 end
     function self.setEnabled(on)
         self.enabled = on == true
         self.acc = M.C_RATE
         if not self.enabled and self.drawnSig ~= nil then env.hideCompass(); self.drawnSig = nil end
+    end
+    -- As the frame's (M.new setMenu): hidden under a game window, back when it closes.
+    function self.setMenu(open)
+        open = open == true
+        if open == self.menu then return false end
+        self.menu = open
+        self.acc = M.C_RATE
+        if open and self.drawnSig ~= nil then env.hideCompass(); self.drawnSig = nil end
+        return true
     end
     function self.setMembers(list) self.members = type(list) == 'table' and list or {}; self.acc = M.C_RATE end
     function self.setDowned(others)
@@ -404,7 +441,7 @@ function M.newCompass(env)
     end
     -- -> the marks drawn (or nil when nothing was done)
     function self.update(dt)
-        if not self.enabled then return nil end
+        if not self.enabled or self.menu then return nil end
         self.acc = self.acc + (dt or 0)
         if self.acc < M.C_RATE then return nil end
         self.acc = 0
@@ -439,6 +476,13 @@ function M.newHud(env, net, revive)
         -- Not a piece: the page saying its give-up hold started / ended (the revive HUD draws it).
         if what == 'giveup' and hud.revive then hud.revive.setGiveUp(on) return true end
         return false
+    end
+    -- OT3-296: a game window is open (M.menuHides): the frame and the compass hide; the net
+    -- indicator and the revive HUD stay (see the header). -> true on an edge (open/close).
+    function hud.setMenu(open)
+        local a = hud.frame.setMenu(open)
+        local b = hud.compass.setMenu(open)
+        return a or b
     end
     function hud.active() return hud.frame.enabled or hud.compass.enabled or (hud.net ~= nil and hud.net.enabled)
         or (hud.revive ~= nil and hud.revive.enabled) end

@@ -8780,6 +8780,82 @@ do
   check('hud: both switched off: nothing active', hud.active() == false)
   package.loaded['scripts.mp.partyui'] = nil
 end
+-- OT3-296 follow-up: the party frame and the compass hide under a game window (inventory,
+-- dialogue, journal, ...), as the page's HTML ones did, and come back when it closes; the page's
+-- own overlays (chat, Social: pageHold) leave them up; the revive HUD stays (it carries the
+-- bleed-out countdown and the hold).
+print('partyui.lua -- the frame and the compass hide under a game window; the revive HUD stays (OT3-296)')
+do
+  package.loaded['scripts.mp.partyui'] = nil
+  package.loaded['scripts.mp.reviveui'] = nil
+  local pu = require('scripts.mp.partyui')
+  local ru = require('scripts.mp.reviveui')
+  local l10n = require('scripts.mp.l10n')
+  check('menuHides: every engine window hides, play does not',
+    type(pu.menuHides) == 'function'
+      and pu.menuHides('Interface') and pu.menuHides('Dialogue') and pu.menuHides('Journal')
+      and pu.menuHides('Barter') and pu.menuHides('Rest') and pu.menuHides('Container') and pu.menuHides('MessageBox')
+      and not pu.menuHides('none') and not pu.menuHides(nil))
+  check("menuHides: the page's overlay (its Interface hold) leaves it up; an engine window under it does not",
+    type(pu.menuHides) == 'function' and not pu.menuHides('Interface', true) and pu.menuHides('Dialogue', true) and pu.menuHides('Interface', false))
+  local t = 100
+  local me = { x = 0, y = 0, yaw = 0 }
+  local members = { { acct = 'b', name = 'Bob', playerId = 7, hp = { 50, 100 }, mp = { 1, 2 }, ft = { 3, 3 }, cell = '3,4', x = 0, y = 700 } }
+  local n = { render = 0, hide = 0, crender = 0, chide = 0, rrender = 0, rhide = 0, cell = 0, pose = 0 }
+  local frameShown, compassShown, reviveShown = false, false, false
+  local rv = ru.new({ now = function() return t end, text = function(c, a) return l10n.text(c, a) end,
+    render = function() n.rrender = n.rrender + 1; reviveShown = true end, hide = function() n.rhide = n.rhide + 1; reviveShown = false end })
+  local hud = pu.newHud({ now = function() return t end,
+    cellKey = function() n.cell = n.cell + 1; return '3,4' end, pose = function() n.pose = n.pose + 1; return me end,
+    render = function() n.render = n.render + 1; frameShown = true end, hide = function() n.hide = n.hide + 1; frameShown = false end,
+    renderCompass = function() n.crender = n.crender + 1; compassShown = true end, hideCompass = function() n.chide = n.chide + 1; compassShown = false end },
+    nil, rv)
+  hud.setMembers(members)
+  -- We are down (the bleed-out ticking) while Bob is in the party.
+  hud.setRevive({ on = true, self = { bleedMs = 20000, bleedTotalMs = 30000, paused = false, helpReadyMs = 0 } })
+  hud.update(1)
+  check('in play: the frame, the compass and the downed panel are drawn', frameShown and compassShown and reviveShown)
+  for _, mode in ipairs({ 'Interface', 'Dialogue', 'Journal' }) do
+    local edge = type(hud.setMenu) == 'function' and hud.setMenu(pu.menuHides and pu.menuHides(mode, false))
+    check(mode .. ' opens: the frame and the compass hide at once (no update needed)', edge == true and not frameShown and not compassShown,
+      'frame ' .. tostring(frameShown) .. ' compass ' .. tostring(compassShown))
+    local c0, p0, r0 = n.cell, n.pose, n.render + n.crender
+    for _ = 1, 20 do hud.update(0.5) end
+    check(mode .. ' open: nothing redraws them, and no work is done for them (no cell / pose lookups)',
+      not frameShown and not compassShown and n.render + n.crender == r0 and n.cell == c0 and n.pose == p0)
+    check(mode .. ' open: the same mode again is not an edge (nothing hidden twice)', type(hud.setMenu) == 'function' and hud.setMenu(true) == false)
+    t = t + 1.1
+    local rr = n.rrender
+    hud.update(0.2)
+    check(mode .. ' open: the downed panel stays drawn and its countdown still ticks', reviveShown and n.rrender == rr + 1)
+    local closed = type(hud.setMenu) == 'function' and hud.setMenu(pu.menuHides and pu.menuHides('none', false))
+    hud.update(0)
+    check(mode .. ' closes: the frame and the compass are drawn again on the next update', closed == true and frameShown and compassShown)
+  end
+  -- Under the page's chat (pageHold) they stay up.
+  local h0, ch0 = n.hide, n.chide
+  hud.setMenu(pu.menuHides and pu.menuHides('Interface', true))
+  hud.update(1)
+  check("the page's chat open (its Interface hold): the frame and the compass stay", frameShown and compassShown and n.hide == h0 and n.chide == ch0)
+  -- A piece switched off stays off when the window closes; switched back on under a window it waits.
+  hud.setMenu(true)
+  hud.setEnabled('party', false)
+  hud.setMenu(false); hud.update(1)
+  check('switched off under a window: still off after it closes (the compass back)', not frameShown and compassShown)
+  hud.setMenu(true); hud.setEnabled('party', true); hud.update(1)
+  check('switched on under a window: waits for it to close', not frameShown)
+  hud.setMenu(false); hud.update(1)
+  check('...then drawn', frameShown)
+  -- Wiring: player.lua feeds the UI mode mirror's value and the page's hold, on an edge only.
+  local pls = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local mirror = pls:match('local function uiModeMirrorTick%(%)(.-)\nend\n') or ''
+  check('player.lua: the UI mode mirror tick hides them (menuHides(mode, pageHold)) and mirrors hudMenu',
+    mirror:find('partyUi.setMenu(menuHides(mode, pageHold))', 1, true) ~= nil
+      and mirror:find("mp.set('hudMenu', partyUi.frame.menu and 'hidden' or 'shown')", 1, true) ~= nil
+      and pls:find("local menuHides = require('scripts.mp.partyui').menuHides", 1, true) ~= nil)
+  package.loaded['scripts.mp.partyui'] = nil
+  package.loaded['scripts.mp.reviveui'] = nil
+end
 -- OT3-980: compass marks of members at a similar bearing stack instead of piling on one spot.
 print('partyui.lua -- compass marks at a similar bearing stack a row down (OT3-980)')
 do

@@ -650,6 +650,7 @@ end
 -- The UI mode, mirrored ON CHANGE (it used to be written only on a key press, so a dialogue
 -- the engine opened by itself -- an arrest, s126 -- was invisible to the scenarios).
 local lastUiModeSaid = nil
+local menuHides = require('scripts.mp.partyui').menuHides
 local function uiModeMirrorTick()
     local ok, mode = pcall(function()
         local m = I.UI.getMode()
@@ -662,6 +663,12 @@ local function uiModeMirrorTick()
         mp.set('uiMode', mode)
     end
     if not ok then return end
+    -- OT3-296: the party frame and the compass hide under a game window, as the page's HTML ones
+    -- did (the page's own overlays -- pageHold -- leave them up); the revive HUD stays. setMenu
+    -- acts on an edge only; hudMenu mirrors it ('hidden' / 'shown') for the scenarios.
+    if partyUi and partyUi.setMenu(menuHides(mode, pageHold)) then
+        mp.set('hudMenu', partyUi.frame.menu and 'hidden' or 'shown')
+    end
     local busyNow = mode ~= 'none'
     local t = core.getRealTime()
     if busyNow ~= uiBusy or (busyNow and t - uiBusySentAt >= BUSY_RENEW_S) then

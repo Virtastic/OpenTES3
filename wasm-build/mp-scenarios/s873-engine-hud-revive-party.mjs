@@ -10,6 +10,9 @@
 //      #omw-party / #omw-compass / #omw-protect, but has its party live region (that Settings
 //      has no HUD switch any more is server/test/hud296.test.ts's).
 //   2. PARTY FRAME + COMPASS. A's engine draws B's name in the frame, and B on the compass.
+//   2b. UNDER A GAME WINDOW. A opens the Journal (ui:Journal): the frame and the compass hide
+//      (hudMenu 'hidden', both '[]'), as the page's HTML ones did; closed (svc:close:Journal),
+//      both are drawn again. The page's chat (its own Interface hold) leaves them up.
 //   3. DOWNED. B downs A (a duel, then the blow: _downed.mjs). A's engine draws "You are down"
 //      and "<n> s until you bleed out" with "Hold G to give up"; the page's panel is on (its
 //      class: the vignette) but visually hidden on a desktop (its controls are for touch), and
@@ -56,6 +59,25 @@ export default async function run(ctx) {
   await a.waitFor(drawsExpr('hudCompassDrawn', `/${nB.slice(0, 5)}/i`), 20_000, "A's engine compass marks B")
     .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await drawn(a, 'hudCompassDrawn'))}`); });
   ctx.log(`A frame ${JSON.stringify(await drawn(a, 'hudPartyDrawn'))} compass ${JSON.stringify(await drawn(a, 'hudCompassDrawn'))}`);
+
+  // 2b. Hidden under a game window, back when it closes; the page's chat does not hide them.
+  const bothDrawn = `${drawsExpr('hudPartyDrawn', `/^${nB.slice(0, 5)}/i`)} && ${drawsExpr('hudCompassDrawn', `/${nB.slice(0, 5)}/i`)}`;
+  const menuState = async () => `uiMode ${await a.eval("String(window.omw.state.uiMode)")} hudMenu ${await a.eval("String(window.omw.state.hudMenu)")} frame ${JSON.stringify(await drawn(a, 'hudPartyDrawn'))} compass ${JSON.stringify(await drawn(a, 'hudCompassDrawn'))}`;
+  await a.cmd('ui:Journal');
+  await a.waitFor("window.omw.state.uiMode === 'Journal' && window.omw.state.hudMenu === 'hidden' && window.omw.state.hudPartyDrawn === '[]' && window.omw.state.hudCompassDrawn === '[]'",
+    10_000, "A's Journal hides the engine frame and compass")
+    .catch(async (e) => { throw new Error(`${e.message}: ${await menuState()}`); });
+  await a.cmd('svc:close:Journal');
+  await a.waitFor(`window.omw.state.uiMode === 'none' && window.omw.state.hudMenu === 'shown' && ${bothDrawn}`, 10_000, "A's frame and compass are back once the Journal closed")
+    .catch(async (e) => { throw new Error(`${e.message}: ${await menuState()}`); });
+  await a.cmd('uimode:on'); // what the page's chat and Social push (pageHold)
+  await a.waitFor("window.omw.state.uiMode === 'Interface'", 10_000, "A's page overlay holds Interface");
+  await ctx.sleep(1_500);
+  assert.ok(String(await a.eval(`String(window.omw.state.hudMenu !== 'hidden' && ${bothDrawn})`)) === 'true',
+    `the page's overlay hid the engine frame or compass: ${await menuState()}`);
+  await a.cmd('uimode:off');
+  await a.waitFor("window.omw.state.uiMode === 'none'", 10_000, "A's page overlay released Interface");
+  ctx.log('A: hidden under the Journal, back after it, kept under the page overlay');
 
   // 3. Downed.
   await downA(ctx, p);
