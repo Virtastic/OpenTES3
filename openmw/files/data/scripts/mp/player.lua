@@ -2054,18 +2054,26 @@ local script = {
             core.sendGlobalEvent('mpQuestUpdate', { questId = questId, stage = stage,
                 by = (okBy and type(by) == 'number' and by > 0) and by or nil })
         end,
-        onKeyPress = function(key)
-            -- INPUT DIAGNOSTIC. "Player cannot attack" / "escape must be pressed twice" were
-            -- reported from live play, and s64-real-input shows keys reaching the PAGE and no
-            -- engine action firing. This mirror answers the next question: does the ENGINE
-            -- deliver key events to scripts at all? If it does, input arrives and something
-            -- downstream (control switches, GUI mode) is swallowing it; if it does not, the
-            -- break is between the browser and SDL.
-            mp.set('lastKey', tostring(key.symbol or key.code or '?'))
-            mp.set('uiMode', tostring(I.UI.getMode() or 'none'))
-            -- OT3-159: no chat key here. T is Rest/Wait (A_Rest) and must reach the game; the
-            -- page opens chat on Enter itself, before the engine sees the key.
-        end,
+        -- (An IIFE for the counter: no new top-level local.)
+        onKeyPress = (function()
+            local keyCount = 0
+            return function(key)
+                -- INPUT DIAGNOSTIC. "Player cannot attack" / "escape must be pressed twice" were
+                -- reported from live play, and s64-real-input shows keys reaching the PAGE and no
+                -- engine action firing. This mirror answers the next question: does the ENGINE
+                -- deliver key events to scripts at all? If it does, input arrives and something
+                -- downstream (control switches, GUI mode) is swallowing it; if it does not, the
+                -- break is between the browser and SDL.
+                mp.set('lastKey', tostring(key.symbol or key.code or '?'))
+                -- OT3-326: and HOW MANY: a count the harness can hold still across a chat with an
+                -- input method (s991: a romaji W, A, S or T that reached the game while composing).
+                keyCount = keyCount + 1
+                mp.set('keyCount', tostring(keyCount))
+                mp.set('uiMode', tostring(I.UI.getMode() or 'none'))
+                -- OT3-159: no chat key here. T is Rest/Wait (A_Rest) and must reach the game; the
+                -- page opens chat on Enter itself, before the engine sees the key.
+            end
+        end)(),
         -- OT3-278: each step runs isolated (as global.lua's tickStep): one that throws every
         -- frame must not take movementTick -- cell changes, poses, input -- down with it. A
         -- failure is logged per step at most once per 5 s. (An IIFE: no new top-level local.)

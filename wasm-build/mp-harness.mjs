@@ -20,6 +20,7 @@
 import { spawn, execSync, spawnSync } from 'node:child_process';
 import { moveLines } from './harness-loglines.mjs';
 import { errorPageOf, httpProblem, playPort } from './harness-health.mjs';
+import { imeStep } from './harness-input.mjs'; // OT3-326: a real IME composition
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import net from 'node:net';
@@ -1101,6 +1102,18 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
       await bsend('Input.dispatchMouseEvent', { type: 'mousePressed', ...base, buttons: 1 }, sessionId);
       await new Promise((r) => setTimeout(r, 80));
       await bsend('Input.dispatchMouseEvent', { type: 'mouseReleased', ...base, buttons: 0 }, sessionId);
+    };
+    // OT3-326: A REAL IME COMPOSITION (Japanese, Chinese): each step is one keystroke the input
+    // method receives -- the keyCode-229 keydown, the composition update or the commit or the
+    // cancel, the keyup -- sent through Chrome's own IME path (Input.imeSetComposition /
+    // Input.insertText), so the focused field gets compositionstart/update/end and input events
+    // with isComposing, exactly as from a real IME. Steps: harness-input.mjs imeStep/imeTyping.
+    // `gapMs` between keystrokes (a typist's pace; the page's key handlers run in between).
+    handle.imeCompose = async (steps, gapMs = 60) => {
+      for (const step of steps) {
+        for (const { method, params } of imeStep(step)) await bsend(method, params, sessionId);
+        if (gapMs > 0) await new Promise((r) => setTimeout(r, gapMs));
+      }
     };
     // eval WITH transient user activation. Gesture-gated APIs (requestPointerLock, fullscreen)
     // are rejected outright from a plain Runtime.evaluate, which silently turns any test of
