@@ -98,7 +98,9 @@ function slowClient(clk: ReturnType<typeof clock>, frameMs: number, start: { x: 
 
 /** Evaluate a page expression as the harness does (Runtime.evaluate of the string), on a fake page. */
 function pageEval(expr: string, state: Record<string, unknown>): unknown {
-  const el = { classList: { contains: () => false }, textContent: '' };
+  // A DOM element as far as the scenarios read one: s205 reads the hidden bleed timer's aria-label
+  // since OT3-296 (f0729bf4) moved the visible countdown into the engine HUD.
+  const el = { classList: { contains: () => false }, textContent: '', getAttribute: () => null, hidden: false };
   const document = { getElementById: () => el, querySelector: () => el };
   return new Function('window', 'document', `return (${expr});`)({ omw: { state } }, document);
 }
