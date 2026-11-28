@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
+import { onLog } from '../src/log';
 
 // OT3-674: no sleeps. Every wait here was `sleep(100)` and then a read of what had arrived: on a
 // loaded machine (the image build) 100 ms is not a bound, and a late echo read as a wrong one.
@@ -136,4 +137,52 @@ test('the engine\'s placeholder "player" is swapped quietly; a refused typed nam
   a.sendEvent('PlayerAppearance', { ...LOOK, name: 'Admin Vel', class: 'acrobat', birthsign: '' });
   await fence(a);
   assert.equal(refusals().length, 1, 'a typed name that is refused is still explained');
+});
+
+// OT3-988: a name the server swapped (the placeholder, a refused name) or put back was never told
+// to the client's engine, so its record kept the old name and the next look the game changed (a
+// werewolf's moonrise) re-sent it: state.appearance_frozen fields "name". SelfName says which name
+// was kept and which one it replaced; a resend with the kept name is no tamper.
+test('a swapped name reaches the client (SelfName), and a werewolf resend with it is not frozen', async (t) => {
+  const frozen: string[] = [];
+  t.after(onLog((e) => { if (e.event === 'state.appearance_frozen') frozen.push(JSON.stringify(e)); }));
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { limits: { maxConnsPerIp: 16, loginPerMinPerIp: 60 } } });
+  t.after(() => server.close());
+  const a = await TestClient.connect(server.port); t.after(() => a.close());
+  a.hello();
+  await a.waitJson('SessionHelloOk');
+  a.register('Newcomer', 'hunter22', { characterId: 'c' + 'ab'.repeat(12) }); // provisional = in creation
+  await a.waitJson('SessionWelcome');
+  a.sendJson({ t: 'SessionReady' });
+  await fence(a);
+  const names = () => a.inbox.events.filter((e) => e.name === 'SelfName').map((e) => e.value as { name?: string; was?: string });
+  const looks = () => a.inbox.events.filter((e) => e.name === 'PlayerAppearance').map((e) => e.value as Record<string, unknown>);
+  const TEMPLATE = { ...LOOK, name: 'player', class: 'acrobat', birthsign: '' };
+  a.sendEvent('PlayerAppearance', TEMPLATE);
+  await fence(a);
+  assert.deepEqual(names(), [{ name: 'Newcomer', was: 'player' }], 'the placeholder swap is told to the client');
+  const kept = names()[0]!.name!;
+  // A refused typed name too: the client is told what replaced it.
+  a.sendEvent('PlayerAppearance', { ...TEMPLATE, name: 'Admin Vel' });
+  await fence(a);
+  assert.deepEqual(names().at(-1), { name: 'Newcomer', was: 'Admin Vel' }, 'a refused name is told to the client');
+  // A name the server takes is not answered.
+  const told = names().length;
+  a.sendEvent('PlayerAppearance', { ...TEMPLATE, name: 'Newcomer' });
+  await fence(a);
+  assert.equal(names().length, told, 'no SelfName for a name the server kept as sent');
+  a.sendEvent('ChargenComplete', {});
+  await fence(a);
+  // The client applied the kept name (identity.applyServerName); its moonrise resend carries it.
+  a.sendEvent('PlayerAppearance', { ...TEMPLATE, name: kept, isWerewolf: true });
+  await fence(a);
+  assert.deepEqual(frozen, [], 'the werewolf resend with the kept name is no tamper');
+  assert.equal(looks().at(-1)!['isWerewolf'], true);
+  assert.equal(looks().at(-1)!['name'], 'Newcomer');
+  // A client that still sends another name after creation is put back AND told (OT3-570 + OT3-988).
+  a.sendEvent('PlayerAppearance', { ...TEMPLATE, name: 'player', isWerewolf: true });
+  await fence(a);
+  assert.equal(frozen.length, 1, 'a different name after creation is still frozen');
+  assert.deepEqual(names().at(-1), { name: 'Newcomer', was: 'player' }, 'and the client is told the stored name');
 });

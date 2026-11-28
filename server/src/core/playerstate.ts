@@ -222,6 +222,20 @@ function classSpecOf(v: LValue | undefined): PlayerAppearanceDoc['classSpec'] | 
 // viewer (and the peer) rebuild the puppet, plus a scan of every account's characters: two
 // alternating names at the message rate tore down the avatar for everyone in sight.
 const FROZEN_KEYS = ['race', 'isMale', 'birthsign', 'class', 'classSpec', 'head', 'hair', 'name'] as const;
+// OT3-988: THE NAME THE SERVER KEEPS IS THE NAME THE ENGINE SHOWS. A name the server swaps (the
+// chargen template's placeholder "player", OT3-809; a refused one, OT3-32) or puts back (OT3-570)
+// was stored and relayed, but the client's own engine never heard of it: its NPC record kept the
+// old name for the rest of the session, identity.lua's snapAppearance read it back, and the next
+// look the game changed (a werewolf's moonrise, the vampire face) re-sent it, which the freeze
+// below logged as a tamper (state.appearance_frozen fields "name") -- and the stats window and the
+// save screen showed the old name until a relog. SelfName tells the client which name was kept
+// and which one it replaced; the client applies it only while its engine still holds `was`, so a
+// name the player typed after that look is never overwritten by a late answer.
+function tellSelfName(player: Player, name: string, was: string): void {
+  if (player.system || player.bot || !name || name === was) return;
+  player.peer.sendEvent('SelfName', { name, was });
+}
+
 function freezeAppearance(ctx: StateCtx, player: Player, a: PlayerAppearanceDoc): boolean {
   const doc = ctx.store.getCached(player.charId);
   const stored = doc?.appearance;
@@ -233,6 +247,7 @@ function freezeAppearance(ctx: StateCtx, player: Player, a: PlayerAppearanceDoc)
     }
   } else {
     const changed: string[] = [];
+    const sent = { name: a.name };
     for (const k of FROZEN_KEYS) {
       if (JSON.stringify(a[k] ?? null) !== JSON.stringify(stored[k] ?? null)) {
         changed.push(k);
@@ -243,6 +258,9 @@ function freezeAppearance(ctx: StateCtx, player: Player, a: PlayerAppearanceDoc)
     if (changed.length > 0) {
       metrics.wireChecks.inc({ check: 'appearance', result: 'refused' });
       log('warn', 'state.appearance_frozen', { from: player.name, fields: changed.join(','), note: 'race/sex/birthsign/class/head/hair/name are fixed after character creation' });
+      // OT3-988: the client is put back to the stored name too (SelfName below), so a client
+      // whose engine kept another name stops re-sending it with every later look.
+      if (changed.includes('name') && typeof stored.name === 'string' && stored.name) tellSelfName(player, stored.name, sent.name);
     }
     if ((a.isWerewolf === true) !== (stored.isWerewolf === true)) {
       metrics.wireChecks.inc({ check: 'appearance', result: 'observed' });
@@ -299,9 +317,11 @@ function handleAppearance(ctx: StateCtx, player: Player, body: LTable): boolean 
     // OT3-809: the chargen template carries the engine's own "player" before the player types a
     // name. It is not a name they chose, so it is swapped quietly: no refusal, no whisper.
     log('debug', 'state.character_name_placeholder', { from: player.name, name: appearance.name });
+    tellSelfName(player, player.name, appearance.name); // OT3-988
     appearance.name = player.name;
   } else if (refused !== null) {
     log('info', 'state.character_name_refused', { from: player.name, name: appearance.name });
+    tellSelfName(player, player.name, appearance.name); // OT3-988
     appearance.name = player.name;
     serverWhisper(player, msg('srv.name.refused_in_world', { why: refused, name: player.name }));
   }

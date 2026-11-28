@@ -21443,6 +21443,66 @@ do
   fresh()
 end
 
+-- OT3-988: a name the server swapped (the chargen template's "player", a refused name) or put back
+-- was never applied to this engine: its NPC record kept the old one, and the next look the game
+-- changed (a werewolf's moonrise) re-sent it -- state.appearance_frozen fields "name".
+print('identity.lua -- the name the server kept goes on the engine record (OT3-988)')
+do
+  fresh()
+  local env = stubs.install({ name = 'Newcomer' })
+  local rec = { race = 'dark elf', head = 'h', hair = 'x', isMale = true, class = 'nightblade', name = 'player' }
+  local wolf = false
+  local applied = {}
+  env.types.NPC.record = function() return rec end
+  env.types.NPC.isWerewolf = function() return wolf end
+  -- The binding's action has run by the next tick (synchronizedUpdate): the record has the name.
+  env.mp.applyChargen = function(t) applied[#applied + 1] = t; if t.name then rec.name = t.name end end
+  local identity = require('scripts.mp.identity')
+  local function looks()
+    local out = {}
+    for _, e in ipairs(env.calls.events) do if e.name == 'PlayerAppearance' then out[#out + 1] = e.body end end
+    return out
+  end
+  identity.tick(1.0)
+  check('the first look carries the engine\'s placeholder', #looks() == 1 and looks()[1].name == 'player',
+    #looks() .. ' sent, ' .. tostring(looks()[1] and looks()[1].name))
+  local has = type(identity.applyServerName) == 'function'
+  check('identity.applyServerName exists', has)
+  if has then identity.applyServerName({ name = 'Newcomer', was = 'player' }) end
+  check('the kept name is applied by name alone (no race, class or sign: no buildPlayer)',
+    #applied == 1 and applied[1].name == 'Newcomer' and applied[1].race == nil and applied[1].class == nil and applied[1].birthsign == nil,
+    #applied .. ' applyChargen calls')
+  wolf = true -- moonrise: the look changes, the resend must carry the server's name
+  identity.tick(3.0)
+  local last = looks()[#looks()]
+  check('the werewolf resend carries the name the server kept', last and last.isWerewolf == true and last.name == 'Newcomer',
+    tostring(last and last.name) .. ' / ' .. tostring(last and last.isWerewolf))
+  -- The same answer again (a second swap echo): nothing to do.
+  local n = #applied
+  if has then identity.applyServerName({ name = 'Newcomer', was = 'player' }) end
+  check('a name the engine already holds is not applied again', #applied == n)
+  -- A late answer after the player typed another name in the name window: left alone.
+  rec.name = 'Vel'
+  if has then identity.applyServerName({ name = 'Newcomer', was = 'player' }) end
+  check('a stale answer never overwrites a name typed since', #applied == n and rec.name == 'Vel', rec.name)
+  -- Malformed bodies do nothing.
+  if has then
+    identity.applyServerName(nil); identity.applyServerName({ name = '', was = 'Vel' }); identity.applyServerName({ name = 'X' })
+  end
+  check('a malformed SelfName does nothing', #applied == n and rec.name == 'Vel')
+  -- A refused typed name: the engine holds it, the server answers with the session name.
+  if has then identity.applyServerName({ name = 'Newcomer', was = 'Vel' }) end
+  check('a refused typed name is replaced by the session name', rec.name == 'Newcomer' and #applied == n + 1, rec.name)
+  -- The wiring: the server's SelfName arrives as a global event, which forwards it to the player.
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  check('global.lua forwards MP_SelfName to the player script',
+    gl:find("MP_SelfName = function(data)\n        toPlayer('MP_SelfName', data)", 1, true) ~= nil)
+  check('player.lua hands MP_SelfName to identity.applyServerName',
+    pl:find('MP_SelfName = function(data) identity.applyServerName(data) end', 1, true) ~= nil)
+  fresh()
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

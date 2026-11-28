@@ -1688,6 +1688,36 @@ local function tryApplyEquipment(now)
     end
 end
 
+-- OT3-988: THE NAME THE SERVER KEPT GOES ON THE ENGINE. The server swaps a name it will not
+-- show (the chargen template's placeholder "player", OT3-809; a refused one, OT3-32) for the
+-- session name, and puts a changed one back after creation (OT3-570); it stores and relays that,
+-- and until now this engine's NPC record kept the old one for the rest of the session. So
+-- snapAppearance read it back, and the next look the game changed (a werewolf's moonrise, the
+-- vampire face) re-sent it: state.appearance_frozen fields "name" on the server, and the stats
+-- window and the save screen showed the old name until a relog. The server's SelfName says which
+-- name it kept and which one it replaced; it is applied only while the engine still holds the
+-- replaced one (`was`), so a name the player typed in the meantime is never overwritten by a late
+-- answer. mp.applyChargen with only a name runs setPlayerName alone (the record's name; no
+-- buildPlayer, no stats rebuild), the same call every relog's restore makes.
+local function engineName()
+    local ok, rec = pcall(NPC.record, self)
+    local n = ok and rec and rec.name or nil
+    if n == nil or n == '' then n = mp.getName() end -- the fallback snapAppearance sends
+    return n
+end
+function identity.applyServerName(data)
+    if type(data) ~= 'table' or type(data.name) ~= 'string' or data.name == '' or type(data.was) ~= 'string' then return false end
+    local cur = engineName()
+    if cur == data.name then return false end
+    if cur ~= data.was then
+        print(string.format('[mp] name: the server kept "%s" for "%s", but this character is "%s" now; left as it is', data.name, data.was, tostring(cur)))
+        return false
+    end
+    local ok = pcall(mp.applyChargen, { name = data.name })
+    if ok then print(string.format('[mp] name: the server kept "%s" for "%s"; applied to this character', data.name, data.was)) end
+    return ok
+end
+
 -- Phase 1 (chargen) must fully land before phase 2 (stats): applyChargen is deferred to
 -- synchronizedUpdate and its buildPlayer() RECALCULATES dynamic stats — writing hp first
 -- would be clobbered a frame later. So: chargen now, stats after a short settle delay.

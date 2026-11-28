@@ -1872,6 +1872,11 @@ local eventHandlers = {
     MP_SelfAttrDamage = function(data)
         toPlayer('MP_SelfAttrDamage', data)
     end,
+    -- OT3-988: the name the server kept for this character (a placeholder or refused name it
+    -- swapped, a name it put back): identity.lua puts it on the engine's player record.
+    MP_SelfName = function(data)
+        toPlayer('MP_SelfName', data)
+    end,
 
     -- Phase 4D: our item states as the peer simulated them (weapon wear from 4C swings,
     -- charge spent, souls captured). Applied HERE, not forwarded: the applier splits stacks
