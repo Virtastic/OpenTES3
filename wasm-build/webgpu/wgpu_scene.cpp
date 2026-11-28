@@ -18,6 +18,7 @@
 #include "wgpu_scene.hpp"
 #include "wg_api.hpp"
 #include "wg_gui.hpp"
+#include "wg_perf.hpp"
 
 #include <emscripten/emscripten.h>
 
@@ -536,6 +537,12 @@ namespace OmwWgpu
 
         FrameStats stats, last;
         PipelineStats pipelineStats;
+        // OT3-983: the per-frame cost breakdown ("[gpu] perf" every 5 s, globalThis.__omwWgpuPerf).
+        omw::wg::perf::FramePerf perf;
+        omw::wg::perf::PerfWindow perfWindow{ 5000.0 };
+        double frameStartMs = 0;
+        // Increments at every beginFrame (a second scene frame with the same OSG frame number too).
+        std::uint64_t frameSerial = 0;
         double lastLogTime = 0;
         std::uint64_t lastCountersFrame = 0; // the frame of the last '[gpu] frame N:' line
         // OT3-248 diagnosis: ?wgdump=1 logs the first draws of frame 600 (modules, constant-filled
@@ -565,6 +572,8 @@ namespace OmwWgpu
         void writeBuffer(WGPUBuffer b, std::uint64_t offset, const void* data, std::uint64_t size)
         {
             // writeBuffer sizes must be multiples of 4; pad through scratch when needed.
+            ++perf.writeBuffers;
+            perf.writeBufferBytes += alignUp64(size, 4);
             if (size % 4 == 0)
             {
                 wgpuQueueWriteBuffer(omw::wg::queue(), b, offset, data, size);
@@ -974,6 +983,8 @@ namespace OmwWgpu
             // level's physical size rounded to the block (WebGPU's rule for compressed copies).
             const BlockInfo b = blockInfo(format);
             WGPUExtent3D extent = { alignUp(w, b.width), alignUp(h, b.height), 1 };
+            ++perf.writeTextures;
+            perf.writeTextureBytes += size;
             wgpuQueueWriteTexture(omw::wg::queue(), &dst, data, size, &layout, &extent);
         }
 
@@ -1682,6 +1693,7 @@ namespace OmwWgpu
             d.fragment = &frag;
             WGPURenderPipeline p = wgpuDeviceCreateRenderPipeline(omw::wg::device(), &d);
             pipelineStats.onCreate();
+            ++perf.pipelinesCreated;
             bucket.emplace_back(key, p);
             return p;
         }
@@ -1755,6 +1767,8 @@ namespace OmwWgpu
                     if (!off)
                         return false;
                     WGPUBuffer ringBuffer = uniformRing.buffers[off->chunk];
+                    ++perf.uniformBlocks;
+                    perf.uniformBytes += b.size;
                     std::uint8_t* block = uniformRing.mirrors[off->chunk].data() + off->offset;
                     std::vector<std::uint8_t>& last = prog.lastBlocks[(g << 16) | b.binding];
                     last.resize(b.size, 0);
@@ -1768,6 +1782,7 @@ namespace OmwWgpu
                             if (u.group != g || u.binding != b.binding)
                                 continue;
                             UniformValue v;
+                            ++perf.uniformLookups;
                             if (!inputs.uniform(u.name, v))
                             {
                                 // keeps the program's last value (the mirror), as GL does
@@ -1802,6 +1817,7 @@ namespace OmwWgpu
                 // (diffuseMap = 0, normalMap = 1, ...): read it by name (WG5 contract).
                 auto unitOf = [&](const std::string& name, std::uint32_t reflected) {
                     UniformValue v;
+                    ++perf.uniformLookups;
                     const bool have = inputs.uniform(name, v) && v.ints && v.count >= 1;
                     return textureUnitFor(reflected, have, have ? v.ints[0] : -1);
                 };
@@ -1872,9 +1888,11 @@ namespace OmwWgpu
                     d.entryCount = entries.size();
                     d.entries = entries.data();
                     bg = wgpuDeviceCreateBindGroup(omw::wg::device(), &d);
+                    ++perf.bindGroupsCreated;
                     bindGroups.emplace(std::move(key), bg);
                 }
                 // Dynamic offsets go in binding order; info.blocks is sorted by binding.
+                ++perf.encoderCalls;
                 if (rp)
                     wgpuRenderPassEncoderSetBindGroup(rp, g, bg, dynamicOffsets.size(), dynamicOffsets.data());
                 else
@@ -2018,6 +2036,9 @@ namespace OmwWgpu
         I.cascades.beginFrame();
         I.postSceneThisFrame = I.postDepthResolved = false;
         I.stats = FrameStats();
+        I.perf = omw::wg::perf::FramePerf();
+        I.frameStartMs = emscripten_get_now();
+        ++I.frameSerial;
         I.createdAtFrameStart = I.pipelineStats.created;
         I.pipelineStats.beginFrame(frameNumber);
         I.frameOpen = true;
@@ -2031,6 +2052,7 @@ namespace OmwWgpu
             return;
         endPass();
         I.flushReads(); // WG12: the last pass's render-texture reads
+        const double submitStart = emscripten_get_now();
         // One upload per ring buffer written this frame, queued before the submit that reads them.
         I.uploadRing(I.uniformRing);
         I.uploadRing(I.vertexRing);
@@ -2066,6 +2088,35 @@ namespace OmwWgpu
         I.surfaceTexture = nullptr;
         I.frameOpen = false;
         I.last = I.stats;
+        // OT3-983: the frame's cost breakdown, averaged over 5 s.
+        {
+            const double now = emscripten_get_now();
+            I.perf.submitMs = now - submitStart;
+            I.perf.frameMs = now - I.frameStartMs;
+            I.perfWindow.add(I.perf);
+            if (I.perfWindow.due(now))
+            {
+                using omw::wg::perf::FramePerf;
+                const omw::wg::perf::PerfWindow& w = I.perfWindow;
+                std::printf("%s\n", w.line(I.frameNumber, now).c_str());
+                const double v[16] = { double(I.frameNumber), double(w.frames()), w.avg(&FramePerf::draws),
+                    w.avgMs(&FramePerf::drawMs), w.avgMs(&FramePerf::frameMs), w.maxFrameMs(),
+                    w.avgMs(&FramePerf::submitMs), w.avg(&FramePerf::pipelinesCreated),
+                    w.avg(&FramePerf::bindGroupsCreated), w.avg(&FramePerf::writeBuffers),
+                    w.avg(&FramePerf::writeBufferBytes) / 1024.0, w.avg(&FramePerf::uniformBytes) / 1024.0,
+                    w.avg(&FramePerf::uniformLookups), w.avg(&FramePerf::encoderCalls),
+                    w.avg(&FramePerf::encoderSkipped), w.avg(&FramePerf::uniformBlocksReused) };
+                // clang-format off
+                EM_ASM({
+                    globalThis.__omwWgpuPerf = ({ frame: $0, frames: $1, draws: $2, drawMs: $3, frameMs: $4,
+                        maxFrameMs: $5, submitMs: $6, pipelines: $7, bindGroups: $8, writeBuffers: $9,
+                        writeBufferKiB: $10, uniformKiB: $11, lookups: $12, encoder: $13, skipped: $14,
+                        reused: $15 });
+                }, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13], v[14], v[15]);
+                // clang-format on
+                I.perfWindow.restart(now);
+            }
+        }
 
         // Warm-up: the harness can call omw_wgpu_mark_warm(); otherwise 600 frames (about 10 s)
         // in a row with no new pipeline count as warm.
@@ -2263,6 +2314,13 @@ namespace OmwWgpu
             ++I.stats.skipped;
             return false;
         }
+        // OT3-983: the CPU time of the recording, per frame ("[gpu] perf ... drawMs").
+        struct DrawTimer
+        {
+            double& sum;
+            const double start = emscripten_get_now();
+            ~DrawTimer() { sum += emscripten_get_now() - start; }
+        } timer{ I.perf.drawMs };
         auto skip = [&]() {
             ++I.stats.skipped;
             return false;
@@ -2343,6 +2401,7 @@ namespace OmwWgpu
                 if (!ibytes.empty())
                     I.writeBuffer(cached.buffer, perInstanceAt, ibytes.data(), ibytes.size());
                 cached.version = draw.geometryVersion;
+                ++I.perf.geometryUploads;
             }
             vbuf = dbuf = ibuf = cached.buffer;
             voff = 0;
@@ -2410,6 +2469,7 @@ namespace OmwWgpu
             I.dumpDraw(*prog, *draw.inputs, key, vs->reflection.inputs);
         wgpuRenderPassEncoderSetVertexBuffer(I.pass, PerVertexBuffer, vbuf, voff, WGPU_WHOLE_SIZE);
         wgpuRenderPassEncoderSetVertexBuffer(I.pass, PerDrawBuffer, dbuf, doff, WGPU_WHOLE_SIZE);
+        I.perf.encoderCalls += 2 + (usesConstant ? 1 : 0) + (usesInstance ? 1 : 0);
         if (usesConstant)
             wgpuRenderPassEncoderSetVertexBuffer(I.pass, ConstantBuffer, I.constantAttrib, 0, 16);
         if (usesInstance)
@@ -2446,6 +2506,7 @@ namespace OmwWgpu
             {
                 wgpuRenderPassEncoderSetPipeline(I.pass, pipe);
                 current = pipe;
+                ++I.perf.encoderCalls;
             }
             // WG7: one occlusion query per cell of a QueryGeometry's grid.
             const std::int32_t query = queried ? I.occlusion.allocate(draw.occlusion) : -1;
@@ -2454,10 +2515,12 @@ namespace OmwWgpu
             if (ib)
             {
                 wgpuRenderPassEncoderSetIndexBuffer(I.pass, ib->buffer, toWgpu(ib->format), 0, WGPU_WHOLE_SIZE);
+                ++I.perf.encoderCalls;
                 wgpuRenderPassEncoderDrawIndexed(I.pass, ib->count, instances, 0, 0, 0);
             }
             else
                 wgpuRenderPassEncoderDraw(I.pass, p.count, instances, p.first, 0);
+            ++I.perf.primitives;
             if (query >= 0)
                 wgpuRenderPassEncoderEndOcclusionQuery(I.pass);
             drew = true;
@@ -2466,7 +2529,10 @@ namespace OmwWgpu
             wgpuRenderPassEncoderSetViewport(I.pass, I.passViewport[0], I.passViewport[1], I.passViewport[2],
                 I.passViewport[3], 0.f, 1.f);
         if (drew)
+        {
             ++I.stats.draws;
+            ++I.perf.draws;
+        }
         return drew;
     }
 

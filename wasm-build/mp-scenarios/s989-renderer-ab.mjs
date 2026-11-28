@@ -54,7 +54,7 @@ import { fileURLToPath } from 'node:url';
 import { measuring, num, writeResult } from './_measure.mjs';
 import { compareImages, decodePng, diffImage, encodePng, parityVerdict, sceneStats } from '../image-diff.mjs';
 import { chromeCpuSnapshot, cpuLine, cpuUsage, gpuProcessMemory } from '../gpu-memory.mjs';
-import { abVerdict, bootSummary, cpuTable, frameSummary } from '../renderer-ab.mjs';
+import { abVerdict, bootSummary, cpuTable, frameSummary, wgpuPerfLine } from '../renderer-ab.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const OUT = join(ROOT, 'wasm-build', 'harness-out', 's989');
@@ -135,9 +135,14 @@ async function measureRun(ctx, scene, renderer) {
       const cpu = cpuUsage(cpu0, chromeCpuSnapshot(c.chromePid));
       frameMs.push(...raf); engineMs.push(...eng);
       const f = frameSummary(raf);
-      shots.push({ spot: s.name, png, scene: stats, frame: f, engine: frameSummary(eng), cpu });
+      // OT3-983: the WebGPU recording's own breakdown (wgpu_scene.cpp, a 5 s window): where the
+      // CPU time of a frame goes (drawMs inside Scene::draw, lookups, encoder calls, uploads).
+      const wgpuPerf = renderer === 'webgpu'
+        ? JSON.parse(await c.eval('JSON.stringify(globalThis.__omwWgpuPerf || null)').catch(() => 'null')) : null;
+      shots.push({ spot: s.name, png, scene: stats, frame: f, engine: frameSummary(eng), cpu, wgpuPerf });
       ctx.log(`${scene} ${renderer} ${s.name}: frame p50 ${f.p50} p95 ${f.p95} p99 ${f.p99} ms (${f.frames} frames), engine p50 ${frameSummary(eng).p50} ms, ${stats.colours} colours lum ${stats.meanLum}`);
       ctx.log(`${scene} ${renderer} ${s.name}: ${cpuLine(cpu)}`);
+      if (wgpuPerf) ctx.log(`${scene} ${renderer} ${s.name}: wgpu perf ${wgpuPerfLine(wgpuPerf)}`);
     }
     const cpu = cpuUsage(cpuRun0, chromeCpuSnapshot(c.chromePid));
     const heap = await c.cdp('Runtime.getHeapUsage').catch(() => null);

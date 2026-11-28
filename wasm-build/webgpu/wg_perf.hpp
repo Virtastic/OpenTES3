@@ -1,0 +1,370 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+//
+// OT3-983: the per-draw cost of the WebGPU scene path (wgpu_scene.cpp, osg/osg_wgpu_bridge.cpp),
+// its counters and the small caches that keep it down. Pure C++17 (no webgpu.h, no OSG), so it
+// compiles on the host: test/wg_perf_test.cpp (run by server/test/webgpu-logic.test.ts).
+//
+// Why. On the Arc A750 the WebGPU exterior frame cost 3-7x WebGL2 (s992 on 833e1eaf, balmora-port
+// p50 194 ms vs 26 ms at 2785 draws: ~60 us of CPU per draw) and the engine's own frame time
+// tracked it, so the cost was CPU-side in the recording. What a draw did there:
+//   - every reflected uniform (an objects draw: 23 in the vertex block, 30 in the fragment block)
+//     and every sampler unit (5 textures + 5 samplers) was looked up BY NAME through the bridge:
+//     a std::string built from the name, osg::Uniform::getNameID (a global mutex and a
+//     std::map<std::string> of every uniform name the engine ever made), the program's location
+//     map, its last-applied map, and on a miss two more string-keyed maps: ~66 of those per draw;
+//   - each uniform the program never received (17720 a frame at balmora-port) and each declared
+//     but unbound texture (9451 a frame) built its log key and log line (four std::strings) and
+//     probed a std::set<std::string> before logOnce said "already logged";
+//   - the vertex layout of a static geometry was rebuilt (a dozen vectors) on every draw, the
+//     pipeline key was encoded three times per primitive (hash + equality), and setPipeline,
+//     setVertexBuffer (the constant attribute every draw), setIndexBuffer and setBindGroup were
+//     issued per draw even when the pass already had exactly that bound.
+// The pieces below are what replaces them: NameTable (dense ids for reflected names, so the
+// bridge resolves a name once), EncoderStateCache (skips a set* the pass already has), SeenKeys
+// (log-once without building the line), and FramePerf/PerfWindow, the "[gpu] perf" line that
+// shows the per-frame breakdown in every capture.
+
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+namespace omw::wg::perf
+{
+    // ---- dense ids for reflected names ----------------------------------------------------------
+    // The scene interns every uniform and sampler name of a module when it loads the module; a
+    // DrawInputs implementation (the bridge) resolves the name behind an id once (osg nameID, a
+    // builtin matrix) and then indexes by id. Ids are stable for the run and never reused.
+    class NameTable
+    {
+    public:
+        static constexpr std::uint32_t kNone = 0xFFFFFFFFu;
+
+        std::uint32_t intern(std::string_view name)
+        {
+            const std::string key(name);
+            const auto it = mIds.find(key);
+            if (it != mIds.end())
+                return it->second;
+            const std::uint32_t id = static_cast<std::uint32_t>(mNames.size());
+            mNames.push_back(key);
+            mIds.emplace(key, id);
+            return id;
+        }
+        std::uint32_t find(std::string_view name) const
+        {
+            const auto it = mIds.find(std::string(name));
+            return it == mIds.end() ? kNone : it->second;
+        }
+        const std::string& name(std::uint32_t id) const
+        {
+            static const std::string empty;
+            return id < mNames.size() ? mNames[id] : empty;
+        }
+        std::size_t size() const { return mNames.size(); }
+
+    private:
+        std::unordered_map<std::string, std::uint32_t> mIds;
+        std::vector<std::string> mNames;
+    };
+
+    // Per-id slots filled on first use: get(id, resolve) calls resolve() only the first time an id
+    // is asked for (the bridge's osg nameID and builtin kind per reflected name).
+    template <class V>
+    class IdSlots
+    {
+    public:
+        template <class F>
+        const V& get(std::uint32_t id, F&& resolve)
+        {
+            if (id >= mFilled.size())
+            {
+                mFilled.resize(static_cast<std::size_t>(id) + 1, 0);
+                mValues.resize(static_cast<std::size_t>(id) + 1);
+            }
+            if (!mFilled[id])
+            {
+                mValues[id] = resolve();
+                mFilled[id] = 1;
+                ++mResolved;
+            }
+            return mValues[id];
+        }
+        std::size_t resolved() const { return mResolved; }
+
+    private:
+        std::vector<std::uint8_t> mFilled;
+        std::vector<V> mValues;
+        std::size_t mResolved = 0;
+    };
+
+    // ---- log once, without building the line -------------------------------------------------------
+    // A key made of a few integers (a name id, a unit, an object address); first() is true once per
+    // key, so the caller builds its strings only then.
+    inline std::uint64_t mixKey(std::uint64_t a, std::uint64_t b, std::uint64_t c = 0)
+    {
+        std::uint64_t h = 0x9e3779b97f4a7c15ull;
+        for (const std::uint64_t v : { a, b, c })
+        {
+            h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+            h *= 0xff51afd7ed558ccdull;
+            h ^= h >> 33;
+        }
+        return h;
+    }
+    class SeenKeys
+    {
+    public:
+        bool first(std::uint64_t key) { return mSeen.insert(key).second; }
+        std::size_t size() const { return mSeen.size(); }
+
+    private:
+        std::unordered_set<std::uint64_t> mSeen;
+    };
+
+    // ---- redundant render pass state ---------------------------------------------------------------
+    // What the open render pass encoder has bound. WebGPU keeps the pipeline, bind groups, vertex and
+    // index buffers bound across draws (and bind groups across pipeline changes; a draw validates
+    // compatibility), so a set* with exactly what is bound is redundant: each call answers whether
+    // it must be issued and records it. reset() for every new pass encoder (nothing is bound).
+    // Handles are opaque (WGPU objects); a released object whose address is reused cannot be bound
+    // here, because the scene drops nothing while a pass is open.
+    class EncoderStateCache
+    {
+    public:
+        static constexpr std::size_t kGroups = 4, kSlots = 8, kOffsets = 8;
+
+        void reset()
+        {
+            mPipeline = nullptr;
+            for (Group& g : mGroups)
+                g = Group();
+            for (Slot& s : mSlots)
+                s = Slot();
+            mIndex = Index();
+        }
+
+        bool pipeline(const void* p)
+        {
+            if (p && p == mPipeline)
+                return skip();
+            mPipeline = p;
+            return issue();
+        }
+
+        bool bindGroup(std::uint32_t index, const void* group, const std::uint32_t* offsets, std::size_t count)
+        {
+            if (index >= kGroups || count > kOffsets || !group)
+                return issue(); // not tracked: always issued (and forgets the slot)
+            Group& g = mGroups[index];
+            bool same = g.group == group && g.count == count;
+            for (std::size_t i = 0; same && i < count; ++i)
+                same = g.offsets[i] == offsets[i];
+            if (same)
+                return skip();
+            g.group = group;
+            g.count = count;
+            for (std::size_t i = 0; i < count; ++i)
+                g.offsets[i] = offsets[i];
+            return issue();
+        }
+
+        bool vertexBuffer(std::uint32_t slot, const void* buffer, std::uint64_t offset, std::uint64_t size)
+        {
+            if (slot >= kSlots || !buffer)
+                return issue();
+            Slot& s = mSlots[slot];
+            if (s.buffer == buffer && s.offset == offset && s.size == size)
+                return skip();
+            s.buffer = buffer;
+            s.offset = offset;
+            s.size = size;
+            return issue();
+        }
+
+        bool indexBuffer(const void* buffer, std::uint32_t format, std::uint64_t offset, std::uint64_t size)
+        {
+            if (!buffer)
+                return issue();
+            if (mIndex.buffer == buffer && mIndex.format == format && mIndex.offset == offset && mIndex.size == size)
+                return skip();
+            mIndex.buffer = buffer;
+            mIndex.format = format;
+            mIndex.offset = offset;
+            mIndex.size = size;
+            return issue();
+        }
+
+        std::uint64_t issued() const { return mIssued; }
+        std::uint64_t skipped() const { return mSkipped; }
+        void clearCounts() { mIssued = mSkipped = 0; }
+
+    private:
+        bool issue()
+        {
+            ++mIssued;
+            return true;
+        }
+        bool skip()
+        {
+            ++mSkipped;
+            return false;
+        }
+        struct Group
+        {
+            const void* group = nullptr;
+            std::size_t count = 0;
+            std::array<std::uint32_t, kOffsets> offsets{};
+        };
+        struct Slot
+        {
+            const void* buffer = nullptr;
+            std::uint64_t offset = 0, size = 0;
+        };
+        struct Index
+        {
+            const void* buffer = nullptr;
+            std::uint32_t format = 0;
+            std::uint64_t offset = 0, size = 0;
+        };
+        const void* mPipeline = nullptr;
+        std::array<Group, kGroups> mGroups{};
+        std::array<Slot, kSlots> mSlots{};
+        Index mIndex;
+        std::uint64_t mIssued = 0, mSkipped = 0;
+    };
+
+    // ---- the per-frame breakdown ---------------------------------------------------------------------
+    struct FramePerf
+    {
+        std::uint64_t draws = 0; // Scene::draw calls that drew
+        std::uint64_t primitives = 0; // draw/drawIndexed issued
+        std::uint64_t pipelinesCreated = 0;
+        std::uint64_t bindGroupsCreated = 0;
+        std::uint64_t writeBuffers = 0, writeBufferBytes = 0; // wgpuQueueWriteBuffer (rings, geometry, indices)
+        std::uint64_t writeTextures = 0, writeTextureBytes = 0;
+        std::uint64_t uniformBlocks = 0, uniformBlocksReused = 0, uniformBytes = 0; // ring bytes packed
+        std::uint64_t uniformLookups = 0; // DrawInputs uniform asks (by id or by name)
+        std::uint64_t encoderCalls = 0, encoderSkipped = 0; // set* issued / skipped as redundant
+        std::uint64_t geometryUploads = 0; // static vertex buffers (re)written
+        double drawMs = 0; // inside Scene::draw (CPU: recording + caches)
+        double frameMs = 0; // Scene::beginFrame .. endFrame (the bridge's whole recorded frame)
+        double submitMs = 0; // endFrame: ring uploads, finish, submit
+    };
+
+    // Averages FramePerf over a window of frames and prints at most every `periodMs`:
+    // "[gpu] perf frame N (F frames, W s): per frame draws=.. prims=.. drawMs=.. frameMs=.. (max ..)
+    //  submitMs=.. pipelines=.. bindGroups=.. writeBuffer=../..KiB writeTexture=../..KiB
+    //  uniformBlocks=.. reused=.. uniformKiB=.. lookups=.. encoder=.. skipped=.. geometryUploads=.."
+    class PerfWindow
+    {
+    public:
+        explicit PerfWindow(double periodMs = 5000.0)
+            : mPeriod(periodMs)
+        {
+        }
+
+        void add(const FramePerf& f)
+        {
+            ++mFrames;
+            mSum.draws += f.draws;
+            mSum.primitives += f.primitives;
+            mSum.pipelinesCreated += f.pipelinesCreated;
+            mSum.bindGroupsCreated += f.bindGroupsCreated;
+            mSum.writeBuffers += f.writeBuffers;
+            mSum.writeBufferBytes += f.writeBufferBytes;
+            mSum.writeTextures += f.writeTextures;
+            mSum.writeTextureBytes += f.writeTextureBytes;
+            mSum.uniformBlocks += f.uniformBlocks;
+            mSum.uniformBlocksReused += f.uniformBlocksReused;
+            mSum.uniformBytes += f.uniformBytes;
+            mSum.uniformLookups += f.uniformLookups;
+            mSum.encoderCalls += f.encoderCalls;
+            mSum.encoderSkipped += f.encoderSkipped;
+            mSum.geometryUploads += f.geometryUploads;
+            mSum.drawMs += f.drawMs;
+            mSum.frameMs += f.frameMs;
+            mSum.submitMs += f.submitMs;
+            if (f.frameMs > mMaxFrameMs)
+                mMaxFrameMs = f.frameMs;
+        }
+
+        // True when a line is due at `nowMs` (the first call starts the window).
+        bool due(double nowMs)
+        {
+            if (mStart < 0)
+                mStart = nowMs;
+            return mFrames > 0 && nowMs - mStart >= mPeriod;
+        }
+
+        std::uint64_t frames() const { return mFrames; }
+        // The window's per-frame average (counts rounded down are not wanted: doubles).
+        double avg(std::uint64_t FramePerf::*field) const { return mFrames ? double(mSum.*field) / double(mFrames) : 0.0; }
+        double avgMs(double FramePerf::*field) const { return mFrames ? mSum.*field / double(mFrames) : 0.0; }
+        double maxFrameMs() const { return mMaxFrameMs; }
+
+        std::string line(std::uint64_t frameNumber, double nowMs) const
+        {
+            char buf[768];
+            const double kib = 1.0 / 1024.0;
+            std::snprintf(buf, sizeof buf,
+                "[gpu] perf frame %llu (%llu frames, %.1f s): per frame draws=%.1f prims=%.1f drawMs=%.2f "
+                "frameMs=%.2f (max %.2f) submitMs=%.2f pipelines=%.2f bindGroups=%.2f writeBuffer=%.1f/%.1fKiB "
+                "writeTexture=%.1f/%.1fKiB uniformBlocks=%.1f reused=%.1f uniformKiB=%.1f lookups=%.1f "
+                "encoder=%.1f skipped=%.1f geometryUploads=%.2f",
+                static_cast<unsigned long long>(frameNumber), static_cast<unsigned long long>(mFrames),
+                mStart < 0 ? 0.0 : (nowMs - mStart) / 1000.0, avg(&FramePerf::draws), avg(&FramePerf::primitives),
+                avgMs(&FramePerf::drawMs), avgMs(&FramePerf::frameMs), mMaxFrameMs, avgMs(&FramePerf::submitMs),
+                avg(&FramePerf::pipelinesCreated), avg(&FramePerf::bindGroupsCreated), avg(&FramePerf::writeBuffers),
+                avg(&FramePerf::writeBufferBytes) * kib, avg(&FramePerf::writeTextures),
+                avg(&FramePerf::writeTextureBytes) * kib, avg(&FramePerf::uniformBlocks),
+                avg(&FramePerf::uniformBlocksReused), avg(&FramePerf::uniformBytes) * kib,
+                avg(&FramePerf::uniformLookups), avg(&FramePerf::encoderCalls), avg(&FramePerf::encoderSkipped),
+                avg(&FramePerf::geometryUploads));
+            return buf;
+        }
+
+        // Starts the next window at `nowMs`.
+        void restart(double nowMs)
+        {
+            mFrames = 0;
+            mSum = FramePerf();
+            mMaxFrameMs = 0;
+            mStart = nowMs;
+        }
+
+    private:
+        double mPeriod;
+        double mStart = -1;
+        std::uint64_t mFrames = 0;
+        FramePerf mSum;
+        double mMaxFrameMs = 0;
+    };
+
+    // ---- uniform blocks: reuse an identical slice ------------------------------------------------------
+    // A program's block whose packed bytes equal what the same block wrote earlier in THIS frame
+    // (the scene's frame serial, which also changes for a second scene frame with the same OSG
+    // frame number: the ring rewinds at every Scene::beginFrame) binds that earlier slice instead
+    // of a new one: no ring bytes, no upload for it.
+    struct BlockMemo
+    {
+        std::uint64_t serial = ~0ull; // the frame serial of `chunk`/`offset`
+        std::uint32_t chunk = 0;
+        std::uint64_t offset = 0;
+        bool reusable(std::uint64_t frameSerial, bool sameBytes) const { return sameBytes && serial == frameSerial; }
+        void remember(std::uint64_t frameSerial, std::uint32_t c, std::uint64_t o)
+        {
+            serial = frameSerial;
+            chunk = c;
+            offset = o;
+        }
+    };
+}

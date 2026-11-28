@@ -114,3 +114,11 @@ export function cpuTable(scenes) {
   }
   return rows;
 }
+
+// OT3-983: globalThis.__omwWgpuPerf (per-frame averages over the engine's last 5 s window).
+export function wgpuPerfLine(p) {
+  const r = (v, d = 1) => (Number.isFinite(v) ? Math.round(v * 10 ** d) / 10 ** d : '?');
+  return `draws ${r(p.draws)}, recording ${r(p.drawMs, 2)} of ${r(p.frameMs, 2)} ms (max ${r(p.maxFrameMs, 2)}), submit ${r(p.submitMs, 2)} ms, `
+    + `uniform lookups ${r(p.lookups)}, encoder calls ${r(p.encoder)} (${r(p.skipped)} skipped), uniform ${r(p.uniformKiB)} KiB `
+    + `(${r(p.reused)} blocks reused), writeBuffer ${r(p.writeBuffers)} / ${r(p.writeBufferKiB)} KiB, created: pipelines ${r(p.pipelines, 2)}, bind groups ${r(p.bindGroups, 2)}`;
+}
