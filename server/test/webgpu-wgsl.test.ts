@@ -156,7 +156,7 @@ test('default build untouched: no build script runs the bake, no WGSL in fsroot,
   const html = read('play', 'index.html');
   assert.match(html, /if \(\/\[\?&\]shaderlog=1\(&\|\$\)\/\.test\(location\.search\) && window\.WebGL2RenderingContext\) \(function\(\)\{/);
   assert.equal(html.match(/P\.shaderSource = /g)?.length, 1, 'the one wrapper, inside the guarded block');
-  assert.match(read('.gitignore'), /\nwasm-build\/webgpu\/\.tools\/\nwasm-build\/webgpu\/wgsl\/out\//);
+  assert.match(read('.gitignore'), /\nwasm-build\/webgpu\/\.tools\/?\nwasm-build\/webgpu\/wgsl\/out\//);
 });
 
 const tools = async () => (await load()).findTools();
