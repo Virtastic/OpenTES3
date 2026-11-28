@@ -573,7 +573,109 @@ namespace OmwWgpu
         return f == Gl::COMPRESSED_RGB_S3TC_DXT1 || f == Gl::COMPRESSED_SRGB_S3TC_DXT1;
     }
 
-    UploadPlan planUpload(std::uint32_t internalFormat, std::uint32_t pixelFormat, std::uint32_t dataType,
+    bool glFormatSamplesOpaqueAlpha(std::uint32_t f)
+    {
+        switch (f)
+        {
+            case 1: // legacy component counts (glTexImage2D internalformat 1 / 3)
+            case 3:
+            case Gl::RGB:
+            case Gl::BGR:
+            case Gl::RED:
+            case Gl::RG:
+            case Gl::LUMINANCE:
+            case Gl::LUMINANCE4:
+            case Gl::LUMINANCE8:
+            case Gl::LUMINANCE12:
+            case Gl::LUMINANCE16:
+            case Gl::R3_G3_B2:
+            case Gl::RGB4:
+            case Gl::RGB5:
+            case Gl::RGB8:
+            case Gl::RGB10:
+            case Gl::RGB12:
+            case Gl::RGB16:
+            case Gl::RGB565:
+            case Gl::RGB8_SNORM:
+            case Gl::SRGB:
+            case Gl::SRGB8:
+            case Gl::RGB16F:
+            case Gl::RGB32F:
+            case Gl::R11F_G11F_B10F:
+            case Gl::RGB9_E5:
+            case Gl::R8:
+            case Gl::RG8:
+            case Gl::R16F:
+            case Gl::RG16F:
+            case Gl::R32F:
+            case Gl::RG32F:
+            case Gl::COMPRESSED_RGB:
+            case Gl::COMPRESSED_RGB_S3TC_DXT1:
+            case Gl::COMPRESSED_SRGB_S3TC_DXT1:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    bool texFormatHasAlpha(TexFormat f)
+    {
+        switch (f)
+        {
+            case TexFormat::RGBA8Unorm:
+            case TexFormat::RGBA8UnormSrgb:
+            case TexFormat::BGRA8Unorm:
+            case TexFormat::BGRA8UnormSrgb:
+            case TexFormat::RGBA16Float:
+            case TexFormat::RGBA32Float:
+            case TexFormat::BC1RGBAUnorm:
+            case TexFormat::BC1RGBAUnormSrgb:
+            case TexFormat::BC2RGBAUnorm:
+            case TexFormat::BC2RGBAUnormSrgb:
+            case TexFormat::BC3RGBAUnorm:
+            case TexFormat::BC3RGBAUnormSrgb:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    bool forcesOpaqueAlpha(std::uint32_t glInternalFormat, TexFormat standIn)
+    {
+        return glFormatSamplesOpaqueAlpha(glInternalFormat) && texFormatHasAlpha(standIn);
+    }
+
+    void forceOpaqueAlpha8(std::uint8_t* rgba, std::size_t pixels)
+    {
+        for (std::size_t i = 0; i < pixels; ++i)
+            rgba[i * 4 + 3] = 255;
+    }
+
+    namespace
+    {
+        // The conversions whose RGBA8 output has alpha 255 by construction.
+        bool conversionWritesOpaque(Conversion c)
+        {
+            switch (c)
+            {
+                case Conversion::RgbToRgba:
+                case Conversion::BgrToRgba:
+                case Conversion::RgbxToRgba:
+                case Conversion::BgrxToRgba:
+                case Conversion::Rgb565ToRgba:
+                case Conversion::Xrgb1555ToRgba:
+                case Conversion::Xrgb4444ToRgba:
+                case Conversion::LuminanceToRgba:
+                case Conversion::DecodeBC1NoAlpha:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+    }
+
+    static UploadPlan planUploadRaw(std::uint32_t internalFormat, std::uint32_t pixelFormat, std::uint32_t dataType,
         std::uint32_t width, std::uint32_t height, bool imageHasMips, bool wantsMips, bool bcAvailable,
         bool bc1Opaque)
     {
@@ -607,7 +709,11 @@ namespace OmwWgpu
             // caller's scan found no texel using it (bc1Opaque), and decodes otherwise.
             const bool aligned = width % 4 == 0 && height % 4 == 0;
             const bool punchThrough = bc.decode == Conversion::DecodeBC1NoAlpha && !bc1Opaque;
-            if (bcAvailable && aligned && !punchThrough)
+            // OT3-959: alpha-carrying blocks under an internal format without alpha (GL_RGB over
+            // DXT5 bytes) sample alpha 1 in GL: decode, and planUpload forces the alpha.
+            const bool alphaDropped
+                = bc.decode != Conversion::DecodeBC1NoAlpha && glFormatSamplesOpaqueAlpha(internalFormat);
+            if (bcAvailable && aligned && !punchThrough && !alphaDropped)
             {
                 p.format = bc.native;
                 p.conversion = Conversion::None;
@@ -621,6 +727,7 @@ namespace OmwWgpu
             p.generateMips = wantsMips && !imageHasMips;
             p.reason = !bcAvailable ? "no texture-compression-bc"
                 : !aligned          ? "bc base level not a multiple of 4"
+                : alphaDropped      ? "the internal format has no alpha"
                                     : "rgb dxt1 uses the punch-through index";
             return p;
         }
@@ -642,9 +749,9 @@ namespace OmwWgpu
         }();
         p.generateMips = mippable8 && wantsMips && !imageHasMips;
         // GL drops the source's 4th channel for an RGB internal format (DDS X8R8G8B8 / X1R5G5B5 /
-        // X4R4G4B4 all load with internal GL_RGB): alpha must read 1, not the X bits.
-        const bool rgbInternal
-            = internalFormat == Gl::RGB || internalFormat == Gl::RGB8 || internalFormat == Gl::SRGB8;
+        // X4R4G4B4 all load with internal GL_RGB): alpha must read 1, not the X bits. OT3-959:
+        // every internal format without alpha, not only RGB/RGB8/SRGB8.
+        const bool rgbInternal = glFormatSamplesOpaqueAlpha(internalFormat);
 
         if (dataType == Gl::UNSIGNED_BYTE)
         {
@@ -759,6 +866,19 @@ namespace OmwWgpu
         return p;
     }
 
+    UploadPlan planUpload(std::uint32_t internalFormat, std::uint32_t pixelFormat, std::uint32_t dataType,
+        std::uint32_t width, std::uint32_t height, bool imageHasMips, bool wantsMips, bool bcAvailable,
+        bool bc1Opaque)
+    {
+        UploadPlan p = planUploadRaw(
+            internalFormat, pixelFormat, dataType, width, height, imageHasMips, wantsMips, bcAvailable, bc1Opaque);
+        // OT3-959: a CPU conversion that may carry the source's alpha into a format GL samples
+        // as opaque gets its alpha forced to 255 before the write.
+        p.forceOpaque = p.conversion != Conversion::None && p.conversion != Conversion::Unsupported
+            && !conversionWritesOpaque(p.conversion) && forcesOpaqueAlpha(internalFormat, p.format);
+        return p;
+    }
+
     TexFormat renderTargetFormat(std::uint32_t f)
     {
         switch (f)
@@ -767,6 +887,7 @@ namespace OmwWgpu
             case Gl::RGB:
             case Gl::RGBA8:
             case Gl::RGB8:
+            case Gl::RGB565: // colour-renderable in GLES3; WebGPU has no 16-bit colour format
                 return TexFormat::RGBA8Unorm;
             case Gl::SRGB8:
             case Gl::SRGB8_ALPHA8:
@@ -1744,6 +1865,7 @@ namespace OmwWgpu
         u8(colorCount);
         for (std::uint32_t i = 0; i < colorCount && i < colorFormats.size(); ++i)
             u8(static_cast<std::uint32_t>(colorFormats[i]));
+        u8(opaqueAlphaTargets & ((1u << colorCount) - 1u)); // OT3-959
         u8(static_cast<std::uint32_t>(depthFormat));
         u8(sampleCount);
         return b;

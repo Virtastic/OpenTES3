@@ -86,6 +86,11 @@ namespace OmwWgpu
                                 DEPTH_COMPONENT16 = 0x81A5, DEPTH_COMPONENT24 = 0x81A6,
                                 DEPTH_COMPONENT32 = 0x81A7, DEPTH_COMPONENT32F = 0x8CAC,
                                 DEPTH24_STENCIL8 = 0x88F0, DEPTH32F_STENCIL8 = 0x8CAD;
+        // OT3-959: more internal formats without an alpha channel (glFormatSamplesOpaqueAlpha).
+        constexpr std::uint32_t R3_G3_B2 = 0x2A10, RGB4 = 0x804F, RGB5 = 0x8050, RGB10 = 0x8052, RGB12 = 0x8053,
+                                RGB16 = 0x8054, RGB565 = 0x8D62, SRGB = 0x8C40, RGB8_SNORM = 0x8F96,
+                                RGB9_E5 = 0x8C3D, RG32F = 0x8230, LUMINANCE4 = 0x803F, LUMINANCE8 = 0x8040,
+                                LUMINANCE12 = 0x8041, LUMINANCE16 = 0x8042, COMPRESSED_RGB = 0x84ED;
         // S3TC (EXT_texture_compression_s3tc and _srgb)
         constexpr std::uint32_t COMPRESSED_RGB_S3TC_DXT1 = 0x83F0, COMPRESSED_RGBA_S3TC_DXT1 = 0x83F1,
                                 COMPRESSED_RGBA_S3TC_DXT3 = 0x83F2, COMPRESSED_RGBA_S3TC_DXT5 = 0x83F3,
@@ -392,6 +397,10 @@ namespace OmwWgpu
         Conversion conversion = Conversion::Unsupported;
         // The image carries its own mips (DDS) or must get a CPU box-filter chain.
         bool generateMips = false;
+        // OT3-959: the GL internal format has no alpha (glFormatSamplesOpaqueAlpha) and the CPU
+        // conversion's RGBA8 output may carry the source's: the uploader sets every alpha to 255
+        // (forceOpaqueAlpha8) before writing, so the texture samples alpha 1 as GL's does.
+        bool forceOpaque = false;
         std::string reason; // when Unsupported or a decode fallback: why (logged once per reason)
     };
     // `internalFormat`, `pixelFormat`, `dataType` as osg::Image reports them. `bcAvailable`:
@@ -418,6 +427,40 @@ namespace OmwWgpu
     bool isRgbDxt1(std::uint32_t glFormat);
     // Format for a render target (RTT attachment) from the GL internal format; Undefined if none.
     TexFormat renderTargetFormat(std::uint32_t glInternalFormat);
+
+    // ---- alpha of formats without one (OT3-959) ----------------------------------------------
+    // GL samples alpha = 1 from a texture whose internal format has no alpha channel (RGB, RGB8,
+    // SRGB8, RGB565, RGB16F, R11F_G11F_B10F, luminance, R/RG, RGB DXT1, the legacy component
+    // counts 1 and 3, ...), whatever bytes were uploaded or what a pass wrote or cleared into it.
+    bool glFormatSamplesOpaqueAlpha(std::uint32_t glInternalFormat);
+    // The WebGPU format stores an alpha channel (rgba8/bgra8/rgba16f/rgba32f, BC): what it samples
+    // is what was stored. r8/rg8/r16f/rg11b10 and the rest sample alpha 1 by themselves.
+    bool texFormatHasAlpha(TexFormat f);
+    // True when the WebGPU stand-in for a GL format must be kept at alpha 1 by the bridge: GL
+    // has no alpha there, the stand-in does. Images: the upload forces alpha 255 (planUpload's
+    // forceOpaque). Render targets (and image-less textures, which are allocated as one): the
+    // texture is created cleared to opaque black, every clear of it uses alpha 1
+    // (targetClearAlpha) and no pipeline writes its alpha (targetWriteMask), so the stored alpha
+    // stays 1 and sampling, blending against DST_ALPHA and reading it back see 1, as in GL.
+    bool forcesOpaqueAlpha(std::uint32_t glInternalFormat, TexFormat standIn);
+    // GPUColorWrite mask of one colour target: alpha (8) dropped when the target is held opaque.
+    inline std::uint8_t targetWriteMask(std::uint8_t writeMask, bool opaqueAlpha)
+    {
+        return static_cast<std::uint8_t>(opaqueAlpha ? (writeMask & 0x7u) : writeMask);
+    }
+    inline double targetClearAlpha(double alpha, bool opaqueAlpha)
+    {
+        return opaqueAlpha ? 1.0 : alpha;
+    }
+    // The GL internal format an image texture is allocated with: the texture's own when it set
+    // one (osg::Texture::USE_USER_DEFINED_FORMAT, non-zero), else the image's.
+    inline std::uint32_t uploadInternalFormat(std::uint32_t imageInternal, std::uint32_t textureInternal,
+        bool userDefined)
+    {
+        return userDefined && textureInternal != 0 ? textureInternal : imageInternal;
+    }
+    // Sets the alpha of `pixels` tightly packed RGBA8 texels to 255.
+    void forceOpaqueAlpha8(std::uint8_t* rgba, std::size_t pixels);
 
     std::uint32_t mipLevelCount(std::uint32_t w, std::uint32_t h);
 
@@ -698,6 +741,9 @@ namespace OmwWgpu
         PipelineState state;
         std::array<TexFormat, 4> colorFormats{};
         std::uint8_t colorCount = 1;
+        // OT3-959: bit i set when colour target i is held at alpha 1 (forcesOpaqueAlpha): its
+        // GPUColorTargetState drops the alpha write (targetWriteMask).
+        std::uint8_t opaqueAlphaTargets = 0;
         TexFormat depthFormat = TexFormat::Undefined;
         std::uint8_t sampleCount = 1;
 

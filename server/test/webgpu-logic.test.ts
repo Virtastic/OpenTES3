@@ -194,3 +194,43 @@ test('WG12 (OT3-254): the thumbnail is the scene before the GUI, and the global 
   const gm = join(ROOT, 'openmw', 'apps', 'openmw', 'mwrender', 'globalmap.cpp');
   if (existsSync(gm)) assert.doesNotMatch(readFileSync(gm, 'utf8'), /OMW_WEBGPU|webgpu/i);
 });
+
+test('OT3-959: GL formats without alpha sample alpha 1 on WebGPU too (render targets held opaque, uploads forced); WebGL2 untouched', opts, () => {
+  const scene = readFileSync(join(DIR, 'wgpu_scene.cpp'), 'utf8');
+  const bridge = readFileSync(join(DIR, 'osg', 'osg_wgpu_bridge.cpp'), 'utf8');
+  // A render target (or image-less texture) whose GL format has no alpha is created opaque black
+  // in a command buffer of its own (textureFor may run with the frame's pass open).
+  assert.match(scene, /t\.opaqueAlpha = forcesOpaqueAlpha\(src->internalFormat, f\);\s*if \(t\.opaqueAlpha\)\s*clearOpaque\(t, /);
+  const init = scene.slice(scene.indexOf('void clearOpaque('), scene.indexOf('bool uploadLayer('));
+  assert.match(init, /for \(std::uint32_t m = 0; m < mips; \+\+m\)\s*for \(std::uint32_t l = 0; l < layers; \+\+l\)/);
+  assert.match(init, /ca\.loadOp = WGPULoadOp_Clear;[\s\S]*ca\.clearValue = \{ 0\.0, 0\.0, 0\.0, 1\.0 \};/);
+  assert.match(init, /wgpuCommandEncoderFinish\(enc, nullptr\);\s*wgpuQueueSubmit\(omw::wg::queue\(\), 1, &cb\);/);
+  // Every pass into it clears alpha to 1, and no pipeline writes its alpha.
+  const begin = scene.slice(scene.indexOf('void Scene::beginPass('), scene.indexOf('void Scene::generateMips('));
+  assert.match(begin, /I\.passOpaqueAlpha = 0;/);
+  assert.match(begin, /if \(tex->opaqueAlpha\)\s*I\.passOpaqueAlpha \|= static_cast<std::uint8_t>\(1u << I\.passColorCount\);/);
+  assert.match(begin, /targetClearAlpha\(t\.clearRGBA\[3\], \(I\.passOpaqueAlpha >> i\) & 1u\)/);
+  assert.match(scene, /key\.opaqueAlphaTargets = I\.passOpaqueAlpha;/);
+  assert.match(scene, /targets\[i\]\.writeMask = targetWriteMask\(s\.writeMask, \(key\.opaqueAlphaTargets >> i\) & 1u\);/);
+  const post = scene.slice(scene.indexOf('void Scene::beginPostScenePass('));
+  assert.match(post, /I\.passColorCount = static_cast<std::uint8_t>\(n\);\s*I\.passOpaqueAlpha = 0;/);
+  // Images: the upload forces alpha 255 after the conversion; the texture's own internal format wins.
+  assert.match(scene, /convertToRgba8\(plan\.conversion, d\.data, d\.size, w, h, rgba\.data\(\)\)\)\s*return false;\s*if \(plan\.forceOpaque\)[^\n]*\n\s*forceOpaqueAlpha8\(rgba\.data\(\), /);
+  assert.match(bridge, /s\.internalFormat = uploadInternalFormat\(static_cast<std::uint32_t>\(first->getInternalTextureFormat\(\)\),\s*static_cast<std::uint32_t>\(tex->getInternalFormat\(\)\),\s*tex->getInternalFormatMode\(\) == osg::Texture::USE_USER_DEFINED_FORMAT\);/);
+  // WebGL2 untouched: the engine still allocates these as GL_RGB, and the fix lives only in
+  // wasm-build/webgpu, which only the OMW_WEBGPU=1 bake compiles (the WG12 test pins link-openmw.sh).
+  const engine = [
+    ['components', 'myguiplatform', 'myguirendermanager.cpp'],
+    ['apps', 'openmw', 'mwgui', 'loadingscreen.cpp'],
+    ['apps', 'openmw', 'mwgui', 'savegamedialog.cpp'],
+    ['apps', 'openmw', 'mwrender', 'precipitationocclusion.cpp'],
+  ];
+  for (const parts of engine) {
+    const p = join(ROOT, 'openmw', ...parts);
+    if (existsSync(p)) assert.ok(readFileSync(p, 'utf8').includes('setInternalFormat(GL_RGB);'), `${parts.at(-1)} changed its GL_RGB texture`);
+  }
+  for (const parts of [['apps', 'openmw', 'mwgui', 'loadingscreen.cpp'], ['apps', 'openmw', 'mwrender', 'precipitationocclusion.cpp']]) {
+    const p = join(ROOT, 'openmw', ...parts);
+    if (existsSync(p)) assert.doesNotMatch(readFileSync(p, 'utf8'), /OMW_WEBGPU|webgpu/i);
+  }
+});

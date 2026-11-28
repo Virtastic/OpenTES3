@@ -40,6 +40,7 @@ The rules this work keeps:
 | OT3-256 | WG14 harness modes | **flags verified on the Arc (probe); `HARNESS_RENDERER=webgl2\|webgpu\|both`, per-client renderer, what ran reported; no scenario yet** | `wasm-build/gpu-modes.mjs`, mp-harness/smoke, run-harness `HARNESS_RENDERER`, Dockerfile.harness-peer `WEBGPU` |
 | OT3-257 | WG15 measure | **s989 written (frame time, load, memory, visual parity, JSON report), no numbers yet** | s989-renderer-ab.mjs, `wasm-build/{image-diff,gpu-memory,renderer-ab}.mjs`, perf-ab.mjs fields, `wasm-build/perf-table.mjs` |
 | OT3-258 | WG16 rollout | **built 2026-11-27** (server `[renderer]` + `webgpu-off` kill switch on GET /worlds, page cache + re-read, Settings "Renderer" row); no flip: ships opt-in, WebGL2 default | `server/src/config.ts`, `gateway/directory.ts`, `play/index.html`, `play/launcher.html`, `deploy/mp-health.py`; tests `renderer-select`, `renderer-rollout`, `chooser`, `mphealth` |
+| OT3-959 | alpha of formats without one | **written, unbaked (2026-11-28)**: every texture or render target whose GL internal format has no alpha samples alpha 1 (section "Formats without alpha" under WG6); host-tested, em++ syntax-checked | `glFormatSamplesOpaqueAlpha`/`forcesOpaqueAlpha`/`targetWriteMask` in `scene_logic`, `clearOpaque`/`beginPass`/pipeline `writeMask`/`uploadLayer` in `wgpu_scene.cpp`, `uploadInternalFormat` in the bridge; host test `webgpu/test/scene_logic_test.cpp`, `server/test/webgpu-logic.test.ts` |
 
 ### WG3 decision: one dual-renderer engine, not two artifacts
 
@@ -586,6 +587,34 @@ OSG fork. This is the bulk of the 27-42 week estimate.
 | RGB internal format fed 4 bytes (DDS X8R8G8B8) | CPU copy with alpha forced to 255 (was: alpha from the X byte) | same |
 | 16-bit DDS: R5G6B5, A1R5G5B5/X1R5G5B5, A4R4G4B4/X4R4G4B4 (BGRA + `_REV`, or RGBA + `_REV` after imagemanager's relabel, same bytes), GLES 5551/4444 | CPU expansion to `rgba8unorm` (was: skipped, sampled white) | same |
 | RGB, BGR, L, LA, A bytes | expanded to `rgba8unorm`; CPU box-filter mips when the sampler wants mips | same |
+| any bytes under an internal format **without alpha** (OT3-959: RGB, RGB565, RGB16F, L, R/RG, legacy `3`, ...; the texture's own `setInternalFormat` wins over the image's) | alpha forced to 255 (RGBX/BGRX copy, or `forceOpaqueAlpha8` after LA/A/5551/4444 expansion); alpha-carrying BC blocks (GL_RGB over DXT5) CPU-decoded and forced | same |
+
+**Formats without alpha (OT3-959, 2026-11-28).** GL samples alpha = 1 from a texture whose internal
+format has no alpha channel, whatever was uploaded, drawn or cleared into it. WebGPU has no
+format for most of these (no rgb8, rgb16f, rgb565), and no texture-view swizzle everywhere, so
+the bridge stands them in with an rgba format and keeps the stored alpha at 1. The rule is
+`glFormatSamplesOpaqueAlpha(GL internal format) && texFormatHasAlpha(WebGPU format)`
+(`forcesOpaqueAlpha`, host-tested; r8/rg8/r16f/rg11b10 sample alpha 1 natively and are left alone).
+- **Images**: forced at upload (CPU side): `planUpload` treats every such internal format as the
+  RGB case (RGBX/BGRX copies, X1555/X4444) and sets `forceOpaque` for conversions that can carry
+  alpha (LA, A, RGBA5551/4444, BC2/BC3/BC1-alpha decodes, which it now decodes instead of going
+  native); `uploadLayer` sets alpha 255 before the write. The bridge takes the texture's own
+  internal format when it set one (`USE_USER_DEFINED_FORMAT`): `loadingscreen.cpp` and
+  `savegamedialog.cpp` put GL_RGB over RGBA screenshot bytes.
+- **Render targets and image-less textures** (MyGUI's 1x1 GL_RGB dummy, the precipitation depth
+  camera's GL_RGB dummy, an RGB `SceneUtil::RTTNode` colour format): forced at write time, no
+  shader change. `textureFor` creates the texture cleared to (0, 0, 0, 1) on every level and
+  layer, in a command buffer of its own submitted at once (WebGPU zero-fills, alpha 0; the frame's
+  pass may be open); `beginPass` clears such an attachment with alpha 1 whatever `glClearColor`
+  says; and the pipeline key carries a per-target bit (`opaqueAlphaTargets`) that drops alpha
+  from that target's `writeMask` (`targetWriteMask`). The stored alpha stays 1, so sampling,
+  blending against DST_ALPHA and a WG12 readback all see 1, as on GL. Cost: one tiny submit per
+  such target's creation, and one pipeline variant per draw state used on it.
+- Not covered (none in the engine today): float images (RGB16F/RGB32F internal fed RGBA float
+  data keep their alpha; RGB float data is still unsupported), a compute pass writing an RGB
+  storage target (ripples are RGBA16F), a 3D render target. The post targets are RGBA8/RGBA16F on
+  the web (`postprocessor.cpp`), so they are unaffected. WebGL2 is untouched: all of it is in
+  `wasm-build/webgpu/`, compiled only by an `OMW_WEBGPU=1` bake.
 
 Samplers: `samplerFor(osg::Texture min/mag filter, wrap S/T/R, max anisotropy)`; CLAMP and
 CLAMP_TO_BORDER become clamp-to-edge; non-mip min filters set `lodMaxClamp` 0; anisotropy only
@@ -1068,11 +1097,10 @@ by `copyResult`, used for saving the explored overlay) is read back from WebGPU 
 (2026-11-27, WG12 "Render-texture reads" below); before it, OSG's FBO read on the quiet hidden GL
 context left the image junk and a saved game's overlay lost this session's exploration.
 
-**Left:** the 1x1 dummy texture of a
-texture-less batch is an image-less GL_RGB texture, which the scene allocates as a zeroed rgba8
-target: it samples (0,0,0,0) where WebGL2's zeroed RGB texture samples (0,0,0,1), so such a batch
-is transparent instead of black; rare ("would be extremely rare", the render manager says): the
-general case (a GL RGB render target always samples alpha 1) is OT3-959. Input on the WebGPU
+**Fixed (OT3-959, 2026-11-28):** the 1x1 dummy texture of a texture-less batch is an image-less
+GL_RGB texture; the scene allocated it as a zeroed rgba8 target that sampled (0,0,0,0) where
+WebGL2's samples (0,0,0,1), so such a batch was transparent instead of black. It is now created
+opaque black, with every other RGB-family target (WG6 "Formats without alpha"). Input on the WebGPU
 canvas: fixed (OT3-253, 2026-11-27, WG4 "Input and resizes"). Then on the first
 `OMW_WEBGPU=1` bake: the five files above compile in the bake (they were only syntax-checked);
 `[gpu] MyGUI batches recorded through the scene` appears; menus, chargen, inventory, dialogue,

@@ -392,6 +392,9 @@ namespace OmwWgpu
             std::uint32_t width = 0, height = 0;
             // WG11: what textureUpdate compares to rewrite contents in place (wg_gui.hpp).
             omw::wg::gui::TextureShape shape;
+            // OT3-959: a render target whose GL format has no alpha (forcesOpaqueAlpha): created
+            // opaque black, cleared with alpha 1 and never alpha-written, so it samples a = 1.
+            bool opaqueAlpha = false;
         };
 
         struct VertexBuf
@@ -462,6 +465,7 @@ namespace OmwWgpu
         WGPUTextureView surfaceView = nullptr;
         std::uint32_t surfaceWidth = 0, surfaceHeight = 0;
         std::array<TexFormat, 4> passColor{};
+        std::uint8_t passOpaqueAlpha = 0; // OT3-959: bit i = colour attachment i is held at alpha 1
         std::uint8_t passColorCount = 0;
         TexFormat passDepth = TexFormat::Undefined;
         PassConvention passConv;
@@ -921,6 +925,49 @@ namespace OmwWgpu
         }
 
         // Uploads one image layer per plan; returns false when the data does not fit the plan.
+        // OT3-959: every level and layer of a new opaque-alpha render target cleared to (0, 0, 0, 1),
+        // in a command buffer of its own submitted now: it runs before the frame's (submitted at
+        // endFrame), and textureFor may be called with the frame's pass open.
+        void clearOpaque(const Tex& t, TextureDim dim, std::uint32_t layers, std::uint32_t mips)
+        {
+            if (!t.texture || dim == TextureDim::D3)
+                return;
+            WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(omw::wg::device(), nullptr);
+            if (!enc)
+                return;
+            for (std::uint32_t m = 0; m < mips; ++m)
+                for (std::uint32_t l = 0; l < layers; ++l)
+                {
+                    WGPUTextureViewDescriptor vd = {};
+                    vd.format = toWgpu(t.format);
+                    vd.dimension = WGPUTextureViewDimension_2D;
+                    vd.baseMipLevel = m;
+                    vd.mipLevelCount = 1;
+                    vd.baseArrayLayer = l;
+                    vd.arrayLayerCount = 1;
+                    vd.aspect = WGPUTextureAspect_All;
+                    WGPUTextureView v = wgpuTextureCreateView(t.texture, &vd);
+                    WGPURenderPassColorAttachment ca = {};
+                    ca.view = v;
+                    ca.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+                    ca.loadOp = WGPULoadOp_Clear;
+                    ca.storeOp = WGPUStoreOp_Store;
+                    ca.clearValue = { 0.0, 0.0, 0.0, 1.0 };
+                    WGPURenderPassDescriptor rp = {};
+                    rp.label = sv("omw-rtt-opaque-init");
+                    rp.colorAttachmentCount = 1;
+                    rp.colorAttachments = &ca;
+                    WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(enc, &rp);
+                    wgpuRenderPassEncoderEnd(pass);
+                    wgpuRenderPassEncoderRelease(pass);
+                    wgpuTextureViewRelease(v);
+                }
+            WGPUCommandBuffer cb = wgpuCommandEncoderFinish(enc, nullptr);
+            wgpuQueueSubmit(omw::wg::queue(), 1, &cb);
+            wgpuCommandBufferRelease(cb);
+            wgpuCommandEncoderRelease(enc);
+        }
+
         bool uploadLayer(const Tex& t, const TextureSource& src, const UploadPlan& plan, std::uint32_t layer,
             std::uint32_t mips)
         {
@@ -945,6 +992,8 @@ namespace OmwWgpu
                     rgba.resize(static_cast<std::size_t>(w) * h * 4);
                     if (!convertToRgba8(plan.conversion, d.data, d.size, w, h, rgba.data()))
                         return false;
+                    if (plan.forceOpaque) // OT3-959: GL's internal format has no alpha
+                        forceOpaqueAlpha8(rgba.data(), static_cast<std::size_t>(w) * h);
                 }
                 else if (plan.generateMips && level > 0)
                 {
@@ -1071,6 +1120,11 @@ namespace OmwWgpu
                     mips > 1 ? "omw-rtt-mips" : "omw-rtt");
                 want.format = static_cast<std::uint32_t>(f);
                 want.mips = mips;
+                // OT3-959: GL samples an RGB-family target (MyGUI's 1x1 GL_RGB dummy, an RGB
+                // RTT) as alpha 1 from the start; WebGPU zero-fills (alpha 0).
+                t.opaqueAlpha = forcesOpaqueAlpha(src->internalFormat, f);
+                if (t.opaqueAlpha)
+                    clearOpaque(t, src->dim, want.layers, mips);
             }
             else
             {
@@ -1510,7 +1564,7 @@ namespace OmwWgpu
             {
                 targets[i].format = toWgpu(key.colorFormats[i]);
                 targets[i].blend = s.blend ? &blend : nullptr;
-                targets[i].writeMask = s.writeMask;
+                targets[i].writeMask = targetWriteMask(s.writeMask, (key.opaqueAlphaTargets >> i) & 1u); // OT3-959
             }
 
             WGPUFragmentState frag = {};
@@ -1986,6 +2040,7 @@ namespace OmwWgpu
 
         WGPURenderPassColorAttachment colors[4] = {};
         I.passColorCount = 0;
+        I.passOpaqueAlpha = 0;
         I.postScenePass = false; // WG10: beginPostScenePass sets it
         I.passSamples = 1;
         I.passConv = passConvention(t);
@@ -2011,6 +2066,8 @@ namespace OmwWgpu
                     continue;
                 colors[I.passColorCount].view = tex->attachView;
                 I.passColor[I.passColorCount] = tex->format;
+                if (tex->opaqueAlpha)
+                    I.passOpaqueAlpha |= static_cast<std::uint8_t>(1u << I.passColorCount);
                 w = tex->width;
                 h = tex->height;
                 ++I.passColorCount;
@@ -2021,7 +2078,9 @@ namespace OmwWgpu
             colors[i].depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
             colors[i].loadOp = t.clearColor ? WGPULoadOp_Clear : WGPULoadOp_Load;
             colors[i].storeOp = WGPUStoreOp_Store;
-            colors[i].clearValue = { t.clearRGBA[0], t.clearRGBA[1], t.clearRGBA[2], t.clearRGBA[3] };
+            // OT3-959: an opaque-alpha target clears to alpha 1 whatever glClearColor's alpha is.
+            colors[i].clearValue = { t.clearRGBA[0], t.clearRGBA[1], t.clearRGBA[2],
+                targetClearAlpha(t.clearRGBA[3], (I.passOpaqueAlpha >> i) & 1u) };
         }
 
         WGPURenderPassDepthStencilAttachment depth = {};
@@ -2245,6 +2304,7 @@ namespace OmwWgpu
         for (std::uint32_t i = 0; i < I.passColorCount; ++i)
             key.colorFormats[i] = I.passColor[i];
         key.colorCount = I.passColorCount;
+        key.opaqueAlphaTargets = I.passOpaqueAlpha;
         key.depthFormat = I.passDepth;
         key.sampleCount = I.passSamples;
 
@@ -2431,6 +2491,7 @@ namespace OmwWgpu
         I.passViewport[3] = static_cast<float>(cfg.height);
 
         I.passColorCount = static_cast<std::uint8_t>(n);
+        I.passOpaqueAlpha = 0; // the post targets are RGBA8/RGBA16F (postprocessor.cpp, web)
         I.passColor[0] = fromWgpu(I.post.colourFormat);
         if (n > 1)
             I.passColor[1] = TexFormat::RGBA8Unorm;

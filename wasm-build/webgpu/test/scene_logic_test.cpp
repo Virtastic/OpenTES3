@@ -248,6 +248,10 @@ int main()
         CHECK(differs([](PipelineKey& k) { k.depthFormat = TexFormat::Undefined; }));
         CHECK(differs([](PipelineKey& k) { k.sampleCount = 4; }));
         CHECK(differs([](PipelineKey& k) { k.state.blend = true; }));
+        // OT3-959: an opaque-alpha colour target is a different GPUColorTargetState writeMask.
+        CHECK(differs([](PipelineKey& k) { k.opaqueAlphaTargets = 1; }));
+        // ... but a bit past colorCount does not split the cache.
+        CHECK(!differs([](PipelineKey& k) { k.opaqueAlphaTargets = 2; }));
 
         PipelineStats st;
         st.onCreate();
@@ -368,6 +372,95 @@ int main()
         CHECK(renderTargetFormat(Gl::DEPTH_COMPONENT24) == TexFormat::Depth24Plus);
         CHECK(renderTargetFormat(Gl::DEPTH24_STENCIL8) == TexFormat::Depth24PlusStencil8);
         CHECK(renderTargetFormat(0x1234) == TexFormat::Undefined);
+    });
+
+    run("OT3-959: formats without alpha sample alpha 1 on WebGPU as on GL", [] {
+        // The rule: GL internal formats without an alpha channel.
+        for (std::uint32_t f : { Gl::RGB, Gl::RGB8, Gl::SRGB8, Gl::SRGB, Gl::RGB565, Gl::RGB5, Gl::RGB4, Gl::RGB10,
+                 Gl::RGB16F, Gl::RGB32F, Gl::R11F_G11F_B10F, Gl::RGB9_E5, Gl::LUMINANCE, Gl::LUMINANCE8, Gl::R8,
+                 Gl::RG8, Gl::R16F, Gl::RG16F, Gl::R32F, Gl::RED, Gl::COMPRESSED_RGB_S3TC_DXT1,
+                 Gl::COMPRESSED_SRGB_S3TC_DXT1, 1u, 3u })
+            CHECK(glFormatSamplesOpaqueAlpha(f));
+        for (std::uint32_t f : { Gl::RGBA, Gl::RGBA8, Gl::SRGB8_ALPHA8, Gl::RGBA16F, Gl::RGBA32F, Gl::LUMINANCE_ALPHA,
+                 Gl::ALPHA, Gl::COMPRESSED_RGBA_S3TC_DXT1, Gl::COMPRESSED_RGBA_S3TC_DXT5, Gl::DEPTH_COMPONENT24, 0u,
+                 4u })
+            CHECK(!glFormatSamplesOpaqueAlpha(f));
+        CHECK(texFormatHasAlpha(TexFormat::RGBA8Unorm) && texFormatHasAlpha(TexFormat::RGBA16Float)
+            && texFormatHasAlpha(TexFormat::RGBA32Float) && texFormatHasAlpha(TexFormat::BGRA8Unorm)
+            && texFormatHasAlpha(TexFormat::BC1RGBAUnorm));
+        CHECK(!texFormatHasAlpha(TexFormat::R8Unorm) && !texFormatHasAlpha(TexFormat::RG16Float)
+            && !texFormatHasAlpha(TexFormat::RG11B10Ufloat) && !texFormatHasAlpha(TexFormat::Depth32Float));
+
+        // Render targets: every RGB-family target's rgba stand-in is held at alpha 1 ...
+        for (std::uint32_t f : { Gl::RGB, Gl::RGB8, Gl::SRGB8, Gl::RGB16F, Gl::RGB32F, Gl::R11F_G11F_B10F, Gl::RGB565 })
+        {
+            CHECK(texFormatHasAlpha(renderTargetFormat(f)));
+            CHECK(forcesOpaqueAlpha(f, renderTargetFormat(f)));
+        }
+        CHECK(renderTargetFormat(Gl::RGB565) == TexFormat::RGBA8Unorm); // was Undefined: target missing
+        // ... the alpha-carrying ones and r8/rg8/r16f (alpha 1 natively) are not.
+        for (std::uint32_t f : { Gl::RGBA, Gl::RGBA8, Gl::SRGB8_ALPHA8, Gl::RGBA16F, Gl::RGBA32F, Gl::R8, Gl::RG8,
+                 Gl::R16F, Gl::R32F, Gl::DEPTH_COMPONENT24 })
+            CHECK(!forcesOpaqueAlpha(f, renderTargetFormat(f)));
+        // MyGUI's 1x1 dummy (myguirendermanager.cpp: image-less, GL_RGB): (0,0,0,1), not (0,0,0,0).
+        CHECK(forcesOpaqueAlpha(Gl::RGB, TexFormat::RGBA8Unorm));
+        // Clear and write mask of a held target: alpha 1, alpha never written.
+        CHECK(targetClearAlpha(0.0, true) == 1.0 && targetClearAlpha(0.25, false) == 0.25);
+        CHECK_EQ(targetWriteMask(0xF, true), 0x7);
+        CHECK_EQ(targetWriteMask(0x8, true), 0x0);
+        CHECK_EQ(targetWriteMask(0xF, false), 0xF);
+        CHECK_EQ(targetWriteMask(0x5, true), 0x5);
+
+        // Uploads: any internal format without alpha drops the source's alpha.
+        UploadPlan p = planUpload(Gl::RGB565, Gl::RGBA, Gl::UNSIGNED_BYTE, 4, 4, false, false, true);
+        CHECK(p.conversion == Conversion::RgbxToRgba && !p.forceOpaque);
+        p = planUpload(Gl::RGB16F, Gl::BGRA, Gl::UNSIGNED_BYTE, 4, 4, false, false, true);
+        CHECK(p.format == TexFormat::RGBA8Unorm && p.conversion == Conversion::BgrxToRgba);
+        p = planUpload(3u, Gl::RGBA, Gl::UNSIGNED_BYTE, 4, 4, false, false, true); // legacy "3 components"
+        CHECK(p.conversion == Conversion::RgbxToRgba);
+        p = planUpload(Gl::LUMINANCE, Gl::LUMINANCE_ALPHA, Gl::UNSIGNED_BYTE, 4, 4, false, false, true);
+        CHECK(p.conversion == Conversion::LuminanceAlphaToRgba && p.forceOpaque);
+        p = planUpload(Gl::RGB, Gl::ALPHA, Gl::UNSIGNED_BYTE, 4, 4, false, false, true);
+        CHECK(p.conversion == Conversion::AlphaToRgba && p.forceOpaque);
+        p = planUpload(Gl::RGB, Gl::RGBA, Gl::UNSIGNED_SHORT_4_4_4_4, 8, 8, false, false, true);
+        CHECK(p.conversion == Conversion::Rgba4444ToRgba && p.forceOpaque);
+        p = planUpload(Gl::RGB8, Gl::RGBA, Gl::UNSIGNED_SHORT_5_5_5_1, 8, 8, false, false, true);
+        CHECK(p.conversion == Conversion::Rgba5551ToRgba && p.forceOpaque);
+        // Alpha blocks under an internal format without alpha decode (bc3-rgba would keep alpha).
+        p = planUpload(Gl::RGB, Gl::COMPRESSED_RGBA_S3TC_DXT5, Gl::UNSIGNED_BYTE, 64, 64, true, true, true);
+        CHECK(p.format == TexFormat::RGBA8Unorm && p.conversion == Conversion::DecodeBC3 && p.forceOpaque);
+        CHECK_EQ(p.reason, std::string("the internal format has no alpha"));
+        // Unchanged: alpha-carrying formats keep alpha, opaque-by-construction conversions need no pass.
+        p = planUpload(Gl::COMPRESSED_RGBA_S3TC_DXT5, Gl::COMPRESSED_RGBA_S3TC_DXT5, Gl::UNSIGNED_BYTE, 64, 64, true,
+            true, true);
+        CHECK(p.format == TexFormat::BC3RGBAUnorm && p.conversion == Conversion::None && !p.forceOpaque);
+        p = planUpload(Gl::LUMINANCE_ALPHA, Gl::LUMINANCE_ALPHA, Gl::UNSIGNED_BYTE, 4, 4, false, false, true);
+        CHECK(p.conversion == Conversion::LuminanceAlphaToRgba && !p.forceOpaque);
+        p = planUpload(Gl::RGBA, Gl::RGBA, Gl::UNSIGNED_SHORT_4_4_4_4, 8, 8, false, false, true);
+        CHECK(!p.forceOpaque);
+        p = planUpload(Gl::RGB, Gl::RGB, Gl::UNSIGNED_BYTE, 4, 4, false, false, true);
+        CHECK(p.conversion == Conversion::RgbToRgba && !p.forceOpaque);
+        p = planUpload(Gl::COMPRESSED_RGB_S3TC_DXT1, 0, 0, 64, 64, true, true, false);
+        CHECK(p.conversion == Conversion::DecodeBC1NoAlpha && !p.forceOpaque);
+        p = planUpload(Gl::R8, Gl::RED, Gl::UNSIGNED_BYTE, 4, 4, false, false, true);
+        CHECK(p.format == TexFormat::R8Unorm && p.conversion == Conversion::None && !p.forceOpaque);
+        p = planUpload(Gl::RGBA8, Gl::RGBA, Gl::UNSIGNED_BYTE, 4, 4, false, false, true);
+        CHECK(p.conversion == Conversion::None && !p.forceOpaque);
+
+        // The expansion the uploader applies after the conversion.
+        const std::uint8_t la[4] = { 10, 0, 20, 128 };
+        std::uint8_t out[8];
+        CHECK(convertToRgba8(p.conversion == Conversion::None ? Conversion::LuminanceAlphaToRgba : p.conversion, la, 4,
+            2, 1, out));
+        CHECK(out[3] == 0 && out[7] == 128);
+        forceOpaqueAlpha8(out, 2);
+        CHECK(out[0] == 10 && out[3] == 255 && out[4] == 20 && out[7] == 255);
+
+        // The texture's own setInternalFormat wins over the image's (loadingscreen/savegamedialog:
+        // GL_RGB over RGBA screenshot bytes), as GL allocates it.
+        CHECK_EQ(uploadInternalFormat(Gl::RGBA, Gl::RGB, true), Gl::RGB);
+        CHECK_EQ(uploadInternalFormat(Gl::RGBA, Gl::RGB, false), Gl::RGBA);
+        CHECK_EQ(uploadInternalFormat(Gl::RGBA, 0u, true), Gl::RGBA);
     });
 
     run("mip extents and row sizes", [] {

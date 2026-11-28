@@ -486,7 +486,12 @@ namespace
         }
         s.width = static_cast<std::uint32_t>(first->s());
         s.height = static_cast<std::uint32_t>(first->t());
-        s.internalFormat = static_cast<std::uint32_t>(first->getInternalTextureFormat());
+        // OT3-959: a texture's own setInternalFormat (USE_USER_DEFINED_FORMAT) is what GL
+        // allocates, over the image's (loadingscreen.cpp / savegamedialog.cpp: GL_RGB over RGBA
+        // screenshot bytes, sampled with alpha 1).
+        s.internalFormat = uploadInternalFormat(static_cast<std::uint32_t>(first->getInternalTextureFormat()),
+            static_cast<std::uint32_t>(tex->getInternalFormat()),
+            tex->getInternalFormatMode() == osg::Texture::USE_USER_DEFINED_FORMAT);
         s.pixelFormat = first->getPixelFormat();
         s.dataType = first->getDataType();
         const unsigned layers = s.dim == TextureDim::D2 ? 1u : s.depthOrLayers;
