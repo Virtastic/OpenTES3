@@ -9486,11 +9486,47 @@ do
   seen = drive(s, 4.5, function(_, i) return (i % 2 == 0) and 0.033 or 0.017 end)
   check('a frame rate that is really low still lowers it', #seen >= 1 and seen[1] == C - ctl.STEP_DOWN, table.concat(seen, ','))
   check('...and says why', s.why == 'down' and s.downs >= 1 and s.frame and s.frame > ctl.TARGET)
+  check('...and the frames it lowered on (s994\'s capacity verdict)', s.downFrame and s.downFrame > ctl.TARGET)
+
+  -- s994 on 01d9ab99 ("futile 26.5ms c16384 d4 u1", left at 14336): frames that do not depend on
+  -- the distance, easing from 31 to 26.5 ms on their own while it descends (the load-in settling,
+  -- another client's load going away). The first two steps look like gains, the next two are
+  -- futile; the run went back only to 14336, where the "gains" had left it, and stayed there.
+  local function easing(_, t) if t < 4 then return 0.031 end if t > 6.5 then return 0.0265 end return 0.031 - (t - 4) / 2.5 * 0.0045 end
+  local function driveT(s, secs, frame)
+    local out, t = {}, 0
+    while t < secs do
+      local dt = frame(s.vd, t)
+      t = t + dt
+      local v = ctl.update(s, dt, C)
+      if v then out[#out + 1] = v end
+    end
+    return out
+  end
+  s = ctl.new(C)
+  seen = driveT(s, 14, easing)
+  check('a futile run goes back to where the DESCENT began (the ceiling), not where the futile steps did',
+    s.vd == C and s.why == 'futile' and s.downs == 4, table.concat(seen, ',') .. ' vd=' .. s.vd .. ' ' .. s.why)
+  driveT(s, 6, function() return 0.0265 end)
+  check('...and stays there: the return costs nothing, so the "gains" were not the distance',
+    s.vd == C and s.why == 'futile' and s.stepCost == nil, 'vd=' .. s.vd .. ' ' .. s.why)
+  -- Real gains, then a floor the distance does not move: 16384 26.5 ms, 15360 24, 14336 21.5, and
+  -- 21.5 ms below. The return to the top costs what the gains said, so it goes back to 14336.
+  s = ctl.new(C)
+  local paidFrame = function(vd) return 0.0215 + math.max(0, vd - 14336) / 1024 * 0.0025 end
+  seen = drive(s, 20, paidFrame)
+  check('a descent whose first steps really paid: the return is judged and goes back to the level they reached',
+    s.vd == 14336 and s.why == 'futile-paid' and seen[#seen] == 14336 and seen[#seen - 1] == C,
+    table.concat(seen, ',') .. ' vd=' .. s.vd .. ' ' .. s.why)
+  seen = drive(s, ctl.FUTILE_REST_S - 15, paidFrame)
+  check('...and lowering still rests after it', #seen == 0, table.concat(seen, ','))
 
   -- The mirror (window.omw.state.viewDistanceWhy) for the harness.
   local src = io.open('./openmw/files/data/scripts/mp/viewdist.lua'):read('*a')
   check('viewdist.lua mirrors the decision, the frame estimate and the ceiling',
     src:find("mp.set('viewDistanceWhy', why)", 1, true) ~= nil and src:find('s.why, (s.frame or 0) * 1000', 1, true) ~= nil)
+  check('viewdist.lua mirrors the frames it was last lowered on (l<ms>, OT3-978)',
+    src:find("string.format(' l%.1fms', s.downFrame * 1000)", 1, true) ~= nil)
   check('viewdist.lua mirrors the starting distance', src:find("mp.set('viewDistance', tostring(math.floor(state.vd)))", 1, true) ~= nil)
 end
 

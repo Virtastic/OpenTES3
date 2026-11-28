@@ -17,12 +17,15 @@ local state = nil
 local mirrorT, lastWhy = 0, nil
 
 -- OT3-978: what the controller did and why, for the harness and a support answer (window.omw.state):
--- viewDistanceWhy = "<last decision> <frame estimate ms> c<ceiling> d<steps down> u<steps up>",
--- refreshed at most once a second and only when it changed. viewDistance is the live distance.
+-- viewDistanceWhy = "<last decision> <frame estimate ms> c<ceiling> d<steps down> u<steps up>
+-- [l<frame estimate ms it was last lowered on>]", refreshed at most once a second and only when it
+-- changed. viewDistance is the live distance. The l field (OT3-978) is what s994 tells a capacity
+-- verdict (lowered on frames over target) by: a step down long before it samples is not missed.
 local function mirror(ceiling)
     local s = state
     local why = string.format('%s %.1fms', s.why, (s.frame or 0) * 1000) .. ' c' .. tostring(math.floor(ceiling))
         .. ' d' .. tostring(s.downs) .. ' u' .. tostring(s.ups)
+    if s.downFrame then why = why .. string.format(' l%.1fms', s.downFrame * 1000) end
     if why ~= lastWhy then
         lastWhy = why
         mp.set('viewDistanceWhy', why)

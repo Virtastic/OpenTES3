@@ -34,6 +34,18 @@
 --    a lower view distance and no FPS back, the frame is bound by something else); after
 --    FUTILE_MAX of them the distance goes back to where they started and lowering rests for
 --    FUTILE_REST_S.
+--  * OT3-978 (s994 on 01d9ab99, "futile 26.5ms c16384 d4 u1" at 14336): "where they started" was
+--    the first futile step's, so a DESCENT whose first steps were judged gains went back only to
+--    the level those reached, one or two steps under the ceiling, for good: the frames ended at
+--    26.5 ms whatever the distance, and the "gains" were the frames easing on their own (the
+--    load-in settling, another client's load going away) inside the 2 s a step is judged over. A
+--    step's real cost is roughly its ring of land, about the same 1024 units further up, so steps
+--    lower down that bought nothing say the ones above bought little too. Now the DESCENT (the
+--    steps down since the frames were last under target or it last climbed) is remembered, and a
+--    futile run goes back to where the descent began. When the descent had judged gains, that
+--    return is itself judged like a step: if it costs at least GAIN a step for the steps that
+--    claimed a gain, those were real and it goes back down to the level they reached
+--    ('futile-paid'); otherwise it stays at the top and the cost those steps taught is forgotten.
 -- s.why / s.frame / s.downs / s.ups say what it did last (mirrored by viewdist.lua for the harness).
 local M = {}
 
@@ -71,11 +83,17 @@ function M.new(current)
         slowSince = nil, headroomSince = nil, underSince = nil,
         -- the step down being judged: {at, frame, from}; futile counts in a row, and where they began
         judging = nil, futile = 0, futileFrom = nil, restUntil = -math.huge,
+        -- the descent: {from = where its first step down began}; a futile run's return being
+        -- judged: {at, frame, to = the level the descent's gains reached, steps = how many claimed one}
+        descent = nil, returning = nil,
         -- the step up being judged: {at, from}; a level not to climb past until upCapUntil
         probing = nil, upCap = nil, upCapUntil = -math.huge,
         -- what one STEP_UP was last measured to cost in frame time, and when
         stepCost = nil, stepCostAt = -math.huge,
         why = 'start', downs = 0, ups = 0,
+        -- the frame estimate the distance was last lowered on (a step down, an undone climb, a
+        -- futile run's paid return): over TARGET by construction; mirrored for s994's verdict
+        downFrame = nil,
     }
 end
 
@@ -136,7 +154,7 @@ function M.update(s, dt, ceiling)
         -- window, settle again, and judge any pending step on fresh frames.
         forget(s)
         s.settleFrom = s.clock
-        s.judging, s.probing = nil, nil
+        s.judging, s.probing, s.returning = nil, nil, nil
         return nil
     end
     s.clock = s.clock + dt
@@ -157,9 +175,28 @@ function M.update(s, dt, ceiling)
             s.slowSince, s.headroomSince, s.underSince = nil, nil, nil
             s.why = 'up-undone'
             s.downs = s.downs + 1
+            s.downFrame = f
             if from ~= s.vd then s.vd = from; return s.vd end
             return nil
         end
+    end
+
+    -- Judge a futile run's return to the top of its descent: did the descent's gains come back?
+    if s.returning and s.clock - s.returning.at >= M.STEP_S then
+        local r = s.returning
+        s.returning = nil
+        if f > r.frame * (1 + M.GAIN) ^ r.steps then
+            -- they were real: back down to the level they reached (lowering still rests)
+            s.lastStep = s.clock
+            s.slowSince, s.headroomSince, s.underSince = nil, nil, nil
+            s.why = 'futile-paid'
+            s.downs = s.downs + 1
+            s.downFrame = f
+            if r.to ~= s.vd then s.vd = r.to; return s.vd end
+            return nil
+        end
+        -- they were not the distance: stay at the top, and do not price a climb with them
+        s.stepCost, s.stepCostAt = nil, -math.huge
     end
 
     -- Judge the last step down once its frames have come through.
@@ -175,7 +212,13 @@ function M.update(s, dt, ceiling)
         end
         s.judging = nil
         if s.futile >= M.FUTILE_MAX then
-            local back = math.min(ceiling, s.futileFrom)
+            -- back to where the DESCENT began, not just to where the futile steps did
+            local paid = math.min(ceiling, s.futileFrom)
+            local back = math.min(ceiling, math.max(paid, s.descent and s.descent.from or paid))
+            if back > paid then
+                s.returning = { at = s.clock, frame = f, to = paid, steps = math.ceil((back - paid) / M.STEP_DOWN) }
+            end
+            s.descent = nil
             s.futile, s.futileFrom = 0, nil
             s.restUntil = s.clock + M.FUTILE_REST_S
             s.lastStep = s.clock
@@ -188,7 +231,10 @@ function M.update(s, dt, ceiling)
     if f > M.TARGET then s.slowSince = s.slowSince or s.clock else s.slowSince = nil end
     if f < M.HEADROOM then s.headroomSince = s.headroomSince or s.clock else s.headroomSince = nil end
     if f <= M.TARGET then s.underSince = s.underSince or s.clock else s.underSince = nil end
-    if s.clock - s.lastStep < M.STEP_S or s.judging or s.probing then return nil end
+    -- frames under target: the descent did its job; a later one (and its futile count) starts
+    -- from where it is then
+    if f <= M.TARGET and not s.judging then s.descent, s.futile, s.futileFrom = nil, 0, nil end
+    if s.clock - s.lastStep < M.STEP_S or s.judging or s.probing or s.returning then return nil end
 
     if s.slowSince and s.clock - s.slowSince >= M.DOWN_HOLD_S and s.clock - s.settleFrom >= M.SETTLE_S
         and s.vd > floor and s.clock >= s.restUntil then
@@ -196,9 +242,11 @@ function M.update(s, dt, ceiling)
         s.vd = math.max(floor, s.vd - M.STEP_DOWN)
         s.lastStep = s.clock
         s.judging = { at = s.clock, frame = f, from = from }
+        s.descent = s.descent or { from = from }
         s.headroomSince, s.underSince = nil, nil
         s.why = 'down'
         s.downs = s.downs + 1
+        s.downFrame = f
         return s.vd
     end
 
@@ -213,7 +261,7 @@ function M.update(s, dt, ceiling)
         s.lastStep = s.clock
         s.probing = { at = s.clock, from = from, frame = f }
         s.headroomSince, s.underSince = nil, nil -- another full hold before the next step up
-        s.futile, s.futileFrom, s.judging = 0, nil, nil
+        s.futile, s.futileFrom, s.judging, s.descent = 0, nil, nil, nil
         s.why = clear and 'up' or 'up-probe'
         s.ups = s.ups + 1
         return s.vd
