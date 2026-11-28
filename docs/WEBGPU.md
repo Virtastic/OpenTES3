@@ -42,6 +42,7 @@ The rules this work keeps:
 | OT3-258 | WG16 rollout | **built 2026-11-27** (server `[renderer]` + `webgpu-off` kill switch on GET /worlds, page cache + re-read, Settings "Renderer" row); no flip: ships opt-in, WebGL2 default | `server/src/config.ts`, `gateway/directory.ts`, `play/index.html`, `play/launcher.html`, `deploy/mp-health.py`; tests `renderer-select`, `renderer-rollout`, `chooser`, `mphealth` |
 | OT3-960 | WebGPU on the real GPU | **written, unbaked (2026-11-28)**: a software/fallback adapter is "no WebGPU" (page probe and engine), adapter in telemetry/Settings/harness, `HARNESS_GPU=intel` requires Intel, s989 reports CPU per process and GPU busy (section "OT3-960" under WG13); host-tested, em++ syntax-checked | `play/index.html` `OMW_SOFTWARE_ADAPTER`/`omwGpuFallbackForced`/`omwWebGpuEngineAdapter`, `wasm-build/webgpu/wg_adapter.hpp` + `omw_webgpu.cpp` `onAdapter`, `gpu-modes.mjs` `rendererVerdict`, run-harness `HARNESS_GPU_VENDOR`, `gpu-memory.mjs` `chromeCpuSnapshot`/`cpuUsage`, `deploy/mp-health.py`; tests `renderer-select`, `webgpu-harness`, `harness-gpu`, `webgpu-measure`, `mphealth`, `webgpu/test/wg_adapter_test.cpp` |
 | OT3-959 | alpha of formats without one | **written, unbaked (2026-11-28)**: every texture or render target whose GL internal format has no alpha samples alpha 1 (section "Formats without alpha" under WG6); host-tested, em++ syntax-checked | `glFormatSamplesOpaqueAlpha`/`forcesOpaqueAlpha`/`targetWriteMask` in `scene_logic`, `clearOpaque`/`beginPass`/pipeline `writeMask`/`uploadLayer` in `wgpu_scene.cpp`, `uploadInternalFormat` in the bridge; host test `webgpu/test/scene_logic_test.cpp`, `server/test/webgpu-logic.test.ts` |
+| OT3-983 | CPU cost of the recording | **written, unbaked (2026-11-28)**: the 833e1eaf exteriors cost 3-7x WebGL2 on the Arc (s992 balmora-port p50 194 vs 26 ms at 2785 draws, the engine's frame time tracking it): uniforms asked by name ~66 times per draw, log lines built per miss, per-draw layout/key rebuilds, redundant encoder calls, every bind group dropped on a texture release. Fixed by name ids, lazy logs, cached layouts, a pass state cache, block reuse and targeted bind-group purges; the `[gpu] perf` line measures it (section "OT3-983" under WG6); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_perf.hpp`, `wgpu_scene.cpp` (`bindResources`, `draw`, `pipelineFor`, `purgeReleasedViews`), the bridge's `StateInputs::uniformId` and `Recorder::record`; tests `webgpu/test/wg_perf_test.cpp`, `server/test/webgpu-perf.test.ts` |
 
 ### WG3 decision: one dual-renderer engine, not two artifacts
 
@@ -766,6 +767,37 @@ chain 64 MiB; vertex 64/128 MiB. Only an allocation past the cap is refused (log
 `ring at its cap`, the draw counted in `skipped=`); a demand above one buffer's cap keeps its
 chain. The uniform ring now starts at 4 MiB, what a retail exterior needed. Acceptance: no
 `skipped=` above 0 in a retail boot's counters line.
+
+**CPU cost of the recording (OT3-983, 2026-11-28, unbaked).** On the 833e1eaf bake the WebGPU
+exteriors cost 3-7x WebGL2 on the same Arc A750 (s992: seyda-street p50 79.7 vs 28.7 ms,
+balmora-port 194.0 vs 25.8 at 2785 draws, interior 11.0 vs 6.5) and the engine's own frame time
+tracked the frame, so the time was CPU in the recording (~60 us per draw), not the GPU. What a
+draw did, read from the code path (an objects draw: 23 vertex-block + 30 fragment-block uniforms,
+5 textures, 5 samplers):
+
+| cost per draw (before) | why it was expensive | now |
+|---|---|---|
+| ~66 uniform asks by name (every reflected uniform, each sampler unit twice, a missing texture's re-ask) | each: a `std::string`, `osg::Uniform::getNameID` (a global mutex and a `std::map<std::string>` of every uniform name), the program's location and last-applied maps, on a miss two more string-keyed maps; native x86 shape: 132 ns per ask vs 12 ns by id | `DrawInputs::uniformId`: names interned when a module loads (`wg_perf.hpp` `NameTable`), the bridge resolves each id once (`IdSlots<UniformName>`: osg name id, builtin enum) and asks the location by osg name id; a sampler named as its texture reuses its unit |
+| a log key + line per never-set uniform (17720 a frame at balmora-port) and per unbound declared texture (9451) | four `std::string`s and a `std::set<std::string>` probe before logOnce said "seen" | formatted only for a new (module, uniform) / (sampler, unit, source) (`SeenKeys`); the counts are unchanged |
+| the block filter over both modules' uniforms, `std::map` mirror lookup, `std::set<std::string>` everSet | per block per draw | `BlockPlan` per program block; everSet by name id |
+| a fresh ring slice per block | every byte uploaded each frame | a block whose bytes it already put in this frame's ring binds that slice (`BlockMemo`, keyed by a frame serial) |
+| `buildGeometry` (a dozen vectors) on every draw of cached geometry; the pipeline key encoded 1 + 2 x bucket times per primitive; three module/program map lookups | allocations and copies | the layout kept with its buffer; one encode per lookup compared as bytes; a one-entry program memo |
+| setPipeline per draw, setVertexBuffer x2-4 (the constant attribute every draw), setIndexBuffer, setBindGroup per group | a wasm -> JS crossing and a Dawn call each | `EncoderStateCache` skips what the pass already has bound; reset per pass encoder and on every release |
+| five `dynamic_cast`s + two type-name searches in `Recorder::record`; a type-name search per draw in `RecorderCallback` | | exact `osg::Geometry` / `Terrain::TerrainDrawable` go straight to the recording; the readback check once |
+| per frame: any texture release (cell unload) dropped every bind group | all recreated next frame | only the bind groups naming the released views, purged before the next lookup |
+
+The breakdown is measured, every 5 s: `[gpu] perf frame N (F frames, W s): per frame draws= prims=
+drawMs= frameMs= (max) submitMs= pipelines= bindGroups= writeBuffer=n/KiB writeTexture=n/KiB
+uniformBlocks= reused= uniformKiB= lookups= encoder= skipped= geometryUploads=` (drawMs: CPU inside
+`Scene::draw`; frameMs: the bridge's recorded frame, beginFrame..endFrame, OSG's draw traversal
+included; submitMs: ring uploads + finish + submit), and `globalThis.__omwWgpuPerf` with the same
+averages, which s989 logs per WebGPU spot (`wgpu perf ...`). Left on the per-draw path, not changed
+here: `shaderInfo`'s define string for shaders importing defines (objects.frag: built per draw, as
+OSG's own GL apply does), `glStateOf`'s nine `dynamic_cast`s, the `ShaderSource` string copies.
+**Verify at the next `OMW_WEBGPU=1` bake:** s992/s989 with `HARNESS_GPU=intel`: the perf line's
+`lookups=` close to the asks of the draws (not 66 per draw through strings), `skipped=` a large
+share of `encoder=`, `bindGroups=` 0 at a standing view, and the exterior p50 against WebGL2
+(acceptance: within 1.5x, OT3-983); the picture unchanged against 833e1eaf (ssim per pair).
 
 **The acceptance walk: s992-webgpu-walk (OT3-966, 2026-11-28, written, never run).** One scenario,
 run once per renderer pass, so the same walk is shot on both:
