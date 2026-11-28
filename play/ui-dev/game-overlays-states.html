@@ -104,8 +104,10 @@ window.__build = (function(){
   // body.mw-less: copy the body's classes, if any (the page sets none today).
   if (doc.body.className) document.body.className = doc.body.className;
   // The real overlay markup, by id, in page order.
-  ['hud','log','loading','lkhelp','lkwiz','omw-party','omw-compass','omw-pw-fade','omw-pw-toast','omw-pw-hint',
-   'omw-downed','omw-protect','omw-revive','omw-touch','omw-touch-offer','omw-chat','omw-social','omw-ask','omw-tour']
+  // OT3-296: the party frame, the compass and the revive HUD are the game's (partyui.lua,
+  // reviveui.lua); the page keeps only the downed vignette and the touch controls.
+  ['hud','log','loading','lkhelp','lkwiz','omw-pw-fade','omw-pw-toast','omw-pw-hint',
+   'omw-downed','omw-revive','omw-touch','omw-touch-offer','omw-chat','omw-social','omw-ask','omw-tour']
     .forEach(function(id){ var n = doc.getElementById(id); if (n) document.body.appendChild(document.importNode(n, true)); });
   var $ = function(id){ return document.getElementById(id); };
   paintCanvas();
@@ -177,13 +179,8 @@ window.__build = (function(){
     $('omw-tour-dots').innerHTML = [0,1,2,3,4,5].map(function(i){ return '<span class="dot'+(i===1?' on':'')+'"></span>'; }).join('');
   }
   function downed(){
+    // The vignette, and the Give up / Help buttons where the pointer is coarse (touch).
     $('omw-downed').classList.add('on');
-    var c = 2 * Math.PI * 26; var fg = document.querySelector('#omw-dn-bleed .fg');
-    fg.style.strokeDasharray = c; fg.style.strokeDashoffset = c * 0.38;
-    document.querySelector('#omw-dn-bleed .num').textContent = '37';
-    $('omw-dn-who').textContent = 'Ilvari is coming to help';
-    $('omw-dn-why').textContent = 'Struck down by a Cliff Racer';
-    $('omw-protect').classList.add('on');
   }
   function wizard(){
     $('lkwiz').classList.add('show');

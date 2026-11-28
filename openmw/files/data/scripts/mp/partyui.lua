@@ -1,15 +1,15 @@
 -- OT3-296: THE PARTY FRAME IN THE ENGINE'S OWN GUI (openmw.ui, the HUD layer).
 --
--- The same frame play/index.html draws as #omw-party (renderParty), from the SAME Lua state the
--- page reads: the server's 2 s PartyUpdate rows (social.lua mirrors them as `partyFrame`), the
+-- The frame play/index.html drew as #omw-party (renderParty, removed by OT3-296), from the SAME Lua
+-- state the page read: the server's 2 s PartyUpdate rows (social.lua mirrors them as `partyFrame`), the
 -- downed snapshot (downed.lua, `downed`) and whose story the party is in (partyworld.lua,
 -- `partyWorld`). Drawn in the engine it scales with the game's GUI scale, looks like the rest of
 -- the HUD and stays up while the pointer is captured.
 --
--- BEHIND A SETTING during the switch (the ticket's rule): OFF by default, so the HTML frame is
--- what players see until the engine one has passed a harness run and a human look. The page
--- sends `hud:party:on|off` (player.lua PAGE_COMMANDS) and, while it is on, keeps its own frame
--- as a visually hidden live region so screen readers still hear the party state.
+-- ON by default: the page's HTML frame and compass are gone (OT3-296, after s874's look). The
+-- page keeps an invisible live region (omw-party-live) that says the party's changes from the
+-- same state, for screen readers. `hud:party|compass:on|off` (player.lua PAGE_COMMANDS) still
+-- switches each piece: a QA switch, not a setting.
 --
 -- Everything that touches the engine is injected (`env`); the rows, the text and the layout
 -- (a flat list of positioned text and bar primitives) are plain Lua and executed by
@@ -85,7 +85,7 @@ function M.fraction(v)
     return math.max(0, math.min(1, c / b))
 end
 
--- The server's co-presence rule (partyphase.ts partyNear = cellsVisible), as the page's pwNear:
+-- The server's co-presence rule (partyphase.ts partyNear = cellsVisible), as the page's pwNear was:
 -- same cell, or exteriors ("x,y") at most one cell apart.
 function M.near(a, b)
     if a == nil or b == nil or a == '' or b == '' then return false end
@@ -226,7 +226,7 @@ end
 -- env = { render(layout) (draw or redraw the frame), hide(), destroy(), now() -> seconds,
 --         cellKey() -> our cell key, text(code, args) -> the frame's words (OT3-944; English without) }
 function M.new(env)
-    local self = { enabled = false, members = {}, downed = {}, world = nil, acc = M.RATE, drawnSig = nil }
+    local self = { enabled = true, members = {}, downed = {}, world = nil, acc = M.RATE, drawnSig = nil }
     local function now() return env.now and env.now() or 0 end
 
     function self.setEnabled(on)
@@ -383,7 +383,7 @@ end
 -- env = { renderCompass(marks), hideCompass(), now(), cellKey(), pose() -> {x, y, yaw} | nil }
 -- Shown while we are in a party with someone (the page: rows.length > 0), even with no marks.
 function M.newCompass(env)
-    local self = { enabled = false, members = {}, downed = {}, acc = M.C_RATE, drawnSig = nil }
+    local self = { enabled = true, members = {}, downed = {}, acc = M.C_RATE, drawnSig = nil }
     local function now() return env.now and env.now() or 0 end
     function self.setEnabled(on)
         self.enabled = on == true

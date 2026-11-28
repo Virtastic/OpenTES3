@@ -5184,8 +5184,8 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
 /* The window look, for the page's own panels whose class list the JS does not set: a dark body,
    the bronze bevel (lit top-left, shaded bottom-right) and a hairline outside it. Same values as
    the theme's .mw-window. */
-#omw-chat.active .feed, #omw-chat .bar, #omw-social .panel, #omw-downed .panel, #omw-touch-offer, #omw-party,
-.omw-note, #omwPrompt, #omw-pw-toast, #omw-pw-hint, #omw-protect, #omw-revive .txt:not(:empty){
+#omw-chat.active .feed, #omw-chat .bar, #omw-social .panel, #omw-downed .panel, #omw-touch-offer,
+.omw-note, #omwPrompt, #omw-pw-toast, #omw-pw-hint, #omw-revive .txt:not(:empty){
   background:var(--mw-fill, rgba(12,9,6,.86)); border:2px solid var(--mw-frame, #6e5a3a);
   border-color:var(--mw-frame-hi, #a38a5c) var(--mw-frame-lo, #2e2416) var(--mw-frame-lo, #2e2416) var(--mw-frame-hi, #a38a5c);
   outline:1px solid var(--mw-frame-outer, #0d0a06); border-radius:0;
@@ -5292,7 +5292,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
 #omw-tour button:focus-visible, #omw-social input:focus-visible, #omw-chat input:focus-visible{
   outline:1px solid var(--mw-text-over, #dfc99f); outline-offset:2px; }
 @media (prefers-reduced-motion: reduce){
-  #omw-chat *, #omw-social *, #omw-ask *, #omw-tour *, #omw-party, #omw-compass{
+  #omw-chat *, #omw-social *, #omw-ask *, #omw-tour *{
     animation:none !important; transition:none !important; scroll-behavior:auto !important; }
 }
 #omw-chat .chan.on{ color:var(--ink); background:var(--mw-fill-raised, rgba(40,31,19,.75)); border-color:var(--mw-frame, #6e5a3a); }
@@ -5491,49 +5491,20 @@ body.omw-engine-window #omw-keyhint, #omw-keyhint.off-frame{ opacity:0; visibili
 #omw-ask p input{ font:17px/1.3 var(--mw-font, Georgia, serif); }
 #omw-ask .row{ display:flex; gap:10px; justify-content:center; margin-top:18px; flex-wrap:wrap; }
 #omw-ask .row button{ min-width:110px; }
-/* OT3-114/OT3-120: party frame and compass strip. */
-#omw-party{ position:fixed; left:12px; top:96px; z-index:40; display:none; min-width:170px; max-width:240px;
-  padding:6px 8px; color:var(--mw-text, #caa560);
-  font:15px/1.25 var(--mw-font, Georgia, serif); pointer-events:none; }
-#omw-party.on{ display:block; }
-/* OT3-278 layout contract: overlays step aside while a full engine window is open, and the chat
-   feed sits above the HUD's minimap + effect icons (--omw-hud-reserve-b, from omwHudLayout). */
-body.omw-engine-window #omw-party.on, body.omw-engine-window #omw-compass.on{ display:none; }
-/* OT3-296: the game draws the party frame / compass (scripts/mp/partyui.lua); these stay as
-   visually hidden regions so screen readers still read the party state. */
-body.omw-hud-party #omw-party.on, body.omw-hud-compass #omw-compass.on{ position:fixed; left:0; top:0; width:1px; height:1px; min-width:0; padding:0; border:0;
-  overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; }
-/* OT3-296 part 1: the game draws the downed panel, the revive prompt and hold and the protection
-   line (scripts/mp/reviveui.lua). The page keeps the text visually hidden (screen readers; the
-   live region omw-dn-live still announces) and keeps the buttons on touch screens, where a tap is
-   the only way to give up, call for help or hold a revive; keys and gamepad work either way. */
-body.omw-hud-revive #omw-downed h2, body.omw-hud-revive #omw-downed .rings, body.omw-hud-revive #omw-downed .who,
-body.omw-hud-revive #omw-downed .why, body.omw-hud-revive #omw-protect.on, body.omw-hud-revive #omw-revive .msg{
-  position:absolute; width:1px; height:1px; margin:0; padding:0; border:0; overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; }
+/* OT3-278 layout contract: the chat feed steps aside while a full engine window is open, and
+   sits above the HUD's minimap + effect icons (--omw-hud-reserve-b, from omwHudLayout).
+   OT3-296: the party frame, the compass and the revive HUD are the game's (scripts/mp/partyui.lua,
+   reviveui.lua); the page keeps only what the engine GUI cannot do: the live regions screen
+   readers hear (omw-party-live, omw-dn-live) and, on touch screens, the Give up / Help buttons and
+   the revive button (the engine GUI takes no touch in the browser build: #omw-touch owns the
+   canvas). Keys and the gamepad are read by the page and downed.lua either way. Without a coarse
+   pointer those controls stay visually hidden (still in the accessibility tree). */
 @media not all and (any-pointer:coarse){
-  body.omw-hud-revive #omw-downed .panel, body.omw-hud-revive #omw-revive{ position:fixed; left:0; top:0; width:1px; height:1px; min-width:0; padding:0; border:0;
+  #omw-downed .panel, #omw-revive{ position:fixed; left:0; top:0; width:1px; height:1px; min-width:0; padding:0; border:0;
     overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; transform:none; }
 }
 body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opacity .15s ease; }
-#omw-party .pm{ margin:4px 0; } #omw-party .pn{ color:var(--mw-text-over, #dfc99f); } #omw-party .pc{ opacity:.7; font-size:13px; }
-/* The HUD's bars: a black well with the game's health / magicka / fatigue colours. */
-#omw-party .bar{ height:5px; margin-top:2px; background:#000; border:1px solid var(--mw-frame-lo, #2e2416); overflow:hidden; }
-#omw-party .bar i{ display:block; height:100%; }
-#omw-party .hp i{ background:var(--mw-health, #c83c1e); } #omw-party .mp i{ background:var(--mw-magicka, #35459f); } #omw-party .ft i{ background:var(--mw-fatigue, #00963c); }
-#omw-compass{ position:fixed; left:50%; top:8px; transform:translateX(-50%); width:260px; height:22px; z-index:40;
-  display:none; background:rgba(12,9,6,.7); border:1px solid var(--mw-frame, #6e5a3a); border-top-color:var(--mw-frame-hi, #a38a5c); pointer-events:none;
-  overflow:hidden; color:var(--mw-text-over, #dfc99f); font:14px/20px var(--mw-font, Georgia, serif); }
-#omw-compass.on{ display:block; }
-#omw-compass .tick{ position:absolute; top:0; width:1px; height:100%; background:var(--mw-frame-hi, #a38a5c); left:50%; }
-#omw-compass .mk{ position:absolute; top:0; transform:translateX(-50%); white-space:nowrap; text-shadow:0 1px 2px #000; }
-/* OT3-980: marks at a similar bearing stack a row down (compassLayout); the strip grows to fit. */
-#omw-compass[data-rows="2"]{ height:41px; } #omw-compass[data-rows="3"]{ height:60px; } #omw-compass[data-rows="4"]{ height:79px; }
-#omw-compass[data-rows="5"]{ height:98px; } #omw-compass[data-rows="6"]{ height:117px; }
 /* ==== OT3-273 PARTY WORLD CSS: BEGIN -- whose story the party is in (frame line, toast, fade, hint, Stories) ==== */
-#omw-party .pw-line{ font-size:14px; letter-spacing:.03em; color:var(--mw-text-over, #dfc99f); padding-bottom:3px; margin-bottom:2px;
-  border-bottom:1px solid var(--mw-frame-lo, #2e2416); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-#omw-party .pw-anc{ font-size:12px; border:1px solid var(--mw-text-over, #dfc99f); padding:0 3px; }
-#omw-party .pw-apart{ font-size:12px; font-style:italic; border:1px dashed var(--mw-text, #caa560); padding:0 3px; }
 #omw-pw-fade{ position:fixed; inset:0; z-index:39; background:#000; opacity:0; pointer-events:none; transition:opacity 250ms ease; }
 #omw-pw-fade.on{ opacity:.85; }
 #omw-pw-toast{ position:fixed; left:50%; top:40px; transform:translateX(-50%); z-index:45; box-sizing:border-box;
@@ -5552,7 +5523,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
 #omw-social .pw-qs{ margin:4px 0 6px; padding-left:18px; } #omw-social .pw-qs .qn{ color:var(--mw-text-over, #dfc99f); }
 #omw-social .pw-why{ margin:4px 0 8px; opacity:.85; font-size:15px; }
 #omw-social .pw-acts{ display:flex; flex-wrap:wrap; gap:6px; margin:4px 0 10px; }
-@media (max-width:480px){ #omw-party .pw-line{ white-space:normal; } #omw-social .pw-btn{ flex:1 1 100%; min-height:44px; } #omw-pw-hint button{ min-height:44px; } }
+@media (max-width:480px){ #omw-social .pw-btn{ flex:1 1 100%; min-height:44px; } #omw-pw-hint button{ min-height:44px; } }
 @media (prefers-reduced-motion: reduce){ #omw-pw-fade{ display:none !important; } #omw-pw-toast, #omw-pw-hint{ transition:none !important; } }
 /* ==== OT3-273 PARTY WORLD CSS: END ==== */
 /* ==== OT3-294 DOWNED CSS: BEGIN -- one contiguous block (downed overlay, revive prompt/ring, markers) ==== */
@@ -5567,18 +5538,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
 #omw-downed .panel{ position:absolute; left:50%; bottom:max(16px, 9vh); transform:translateX(-50%); width:min(420px, calc(100vw - 32px));
   box-sizing:border-box; padding:12px 16px 14px;
   text-align:center; pointer-events:auto; }
-#omw-downed h2{ margin:0 0 6px; font:24px/1.2 var(--mw-font, Georgia, serif); font-weight:normal; letter-spacing:.05em; color:var(--dn-gold); }
-#omw-downed .rings{ display:flex; justify-content:center; align-items:center; gap:14px; margin:4px 0 8px; }
-#omw-downed .ring{ position:relative; width:64px; height:64px; flex:none; }
-#omw-downed .ring svg{ width:100%; height:100%; transform:rotate(-90deg); display:block; }
-#omw-downed .ring .bg{ fill:none; stroke:rgba(0,0,0,.6); stroke-width:6; }
-#omw-downed .ring .fg{ fill:none; stroke:var(--dn-ink); stroke-width:6; stroke-linecap:butt; }
-#omw-downed .ring.hold .fg{ stroke:var(--dn-gold); stroke-dasharray:4 3; }
-#omw-downed .ring .num{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font:22px/1 var(--mw-font, Georgia, serif); }
-#omw-downed .ring.paused .num::after{ content:"II"; font-size:12px; margin-left:3px; opacity:.8; }
-#omw-downed .who{ min-height:1.4em; color:var(--dn-gold); }
-#omw-downed .why{ min-height:1.4em; color:var(--dn-muted); }
-#omw-downed .acts{ display:flex; gap:10px; justify-content:center; flex-wrap:wrap; margin-top:8px; }
+#omw-downed .acts{ display:flex; gap:10px; justify-content:center; flex-wrap:wrap; }
 #omw-downed button{ position:relative; overflow:hidden; min-height:44px; padding:6px 16px; cursor:pointer;
   font:17px/1.2 var(--mw-font, Georgia, serif); letter-spacing:.03em;
   touch-action:none; -webkit-user-select:none; user-select:none; }
@@ -5586,15 +5546,11 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
 #omw-downed button[disabled]{ opacity:.55; cursor:default; }
 #omw-downed button .fill{ position:absolute; left:0; top:0; bottom:0; width:0; background:rgba(202,165,96,.3); pointer-events:none; }
 #omw-downed button .lb{ position:relative; }
-#omw-protect{ position:fixed; left:50%; top:38px; transform:translateX(-50%); z-index:44; display:none; padding:2px 12px;
-  color:var(--mw-text-over, #dfc99f); font:15px/1.4 var(--mw-font, Georgia, serif); pointer-events:none; }
-#omw-protect.on{ display:block; }
 .omw-sr{ position:absolute !important; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; }
-/* Part 3: everyone else -- the marker over a downed body, the revive prompt and centre ring. */
-  color:#f4ecd9; font:600 11px/1.2 system-ui,sans-serif; text-shadow:0 1px 2px #000; white-space:nowrap; }
+/* Part 3: everyone else -- the revive button (touch). The markers over the bodies, the prompt and
+   the hold are the engine's (nameplates.lua, reviveui.lua). */
 #omw-revive{ position:fixed; left:50%; top:58%; transform:translateX(-50%); z-index:44; pointer-events:none; text-align:center;
   color:var(--mw-text-over, #dfc99f); font:17px/1.4 var(--mw-font, Georgia, serif); text-shadow:0 1px 3px #000; width:min(420px, calc(100vw - 32px)); }
-#omw-revive .ring{ display:block; width:72px; height:72px; margin:0 auto 6px; }
 /* OT3-294 touch: the prompt is the Hold-to-revive button (touch, mouse, pen). Pointer lock sends
    every click to the canvas, so a desktop player in mouse-look never hits it. */
 #omw-rv-btn{ pointer-events:auto; display:inline-flex; flex-direction:column; align-items:center; justify-content:center;
@@ -5605,16 +5561,9 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
 #omw-rv-btn.down .txt{ border-color:var(--mw-text-over, #dfc99f); }
 #omw-revive .tap{ display:none; }
 @media (any-pointer:coarse){ #omw-revive .tap{ display:inline; } }
-#omw-revive .ring svg{ width:100%; height:100%; transform:rotate(-90deg); display:block; }
-#omw-revive .ring .bg{ fill:none; stroke:rgba(0,0,0,.55); stroke-width:6; }
-#omw-revive .ring .fg{ fill:none; stroke:var(--mw-text-over, #dfc99f); stroke-width:6; stroke-linecap:butt; }
 #omw-revive .txt:not(:empty){ display:inline-block; padding:4px 12px; }
-#omw-revive .msg{ min-height:1.4em; margin-top:6px; color:var(--mw-text, #caa560); }
-#omw-compass .mk.dn{ color:var(--mw-text-pressed, #f3eddd); } #omw-compass .mk.dn.help{ outline:1px solid var(--mw-text-over, #dfc99f); background:rgba(0,0,0,.5); }
-#omw-party .dn{ color:var(--mw-text-pressed, #f3eddd); letter-spacing:.04em; }
-@media (max-width:480px){ #omw-downed .ring{ width:54px; height:54px; } #omw-downed h2{ font-size:21px; } }
 @media (prefers-reduced-motion: reduce){
-  #omw-downed, #omw-downed *, #omw-protect, #omw-revive, #omw-revive *{ animation:none !important; transition:none !important; }
+  #omw-downed, #omw-downed *, #omw-revive, #omw-revive *{ animation:none !important; transition:none !important; }
 }
 /* ==== OT3-294 DOWNED CSS: END ==== */
 /* ==== OT3-296 TOUCH CSS: BEGIN -- on-screen touch controls (off unless chosen; see the JS block) ==== */
@@ -5652,8 +5601,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
 @media (prefers-reduced-motion: reduce){ #omw-touch *{ transition:none !important; } }
 /* ==== OT3-296 TOUCH CSS: END ==== */
 </style>
-<div id="omw-party" role="region" aria-label="Party members" data-l10n-aria="page.ov.party_aria"></div>
-<div id="omw-compass" role="img" aria-label="Party compass" data-l10n-aria="page.ov.compass_aria"></div>
+<!-- OT3-296: the party frame and the compass are the game's (partyui.lua); this says their changes. -->
+<div class="omw-sr" id="omw-party-live" role="status" aria-live="polite" aria-atomic="true"></div>
 <!-- ==== OT3-273 PARTY WORLD MARKUP: BEGIN ==== -->
 <div id="omw-pw-fade" aria-hidden="true"></div>
 <div id="omw-pw-toast" role="status" aria-live="polite" aria-atomic="true" class="mw"></div>
@@ -5663,18 +5612,11 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
 <!-- ==== OT3-294 DOWNED MARKUP: BEGIN -- one contiguous block ==== -->
 <div id="omw-downed" aria-hidden="true" class="mw">
   <div class="edge"></div>
+  <!-- OT3-296: the panel, its timers and words are the game's (reviveui.lua). This keeps the
+       controls (shown on touch screens) and, for screen readers, the title and the bleed-out timer. -->
   <div class="panel" role="group" aria-labelledby="omw-downed-title">
-    <h2 id="omw-downed-title" data-l10n="page.dn.title">You are down</h2>
-    <div class="rings">
-      <div class="ring" id="omw-dn-bleed" role="timer" aria-label="Time until you bleed out" data-l10n-aria="page.dn.bleed_label">
-        <svg viewBox="0 0 64 64" aria-hidden="true"><circle class="bg" cx="32" cy="32" r="26"/><circle class="fg" cx="32" cy="32" r="26"/></svg>
-        <span class="num" aria-hidden="true"></span></div>
-      <div class="ring hold" id="omw-dn-hold" style="display:none" aria-hidden="true">
-        <svg viewBox="0 0 64 64"><circle class="bg" cx="32" cy="32" r="26"/><circle class="fg" cx="32" cy="32" r="26"/></svg>
-        <span class="num"></span></div>
-    </div>
-    <div class="who" id="omw-dn-who"></div>
-    <div class="why" id="omw-dn-why"></div>
+    <span class="omw-sr" id="omw-downed-title" data-l10n="page.dn.title">You are down</span>
+    <span class="omw-sr" id="omw-dn-bleed" role="timer" aria-label="Time until you bleed out" data-l10n-aria="page.dn.bleed_label"></span>
     <div class="acts">
       <button type="button" id="omw-dn-giveup" aria-describedby="omw-dn-giveup-d" class="mw-button"><span class="fill"></span><span class="lb" data-l10n-html="page.dn.giveup">Hold <kbd>G</kbd> to give up</span></button>
       <button type="button" id="omw-dn-help" class="mw-button mw-button-primary"><span class="lb" data-l10n-html="page.dn.help">Help! <kbd>H</kbd></span></button>
@@ -5682,14 +5624,11 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     <span class="omw-sr" id="omw-dn-giveup-d" data-l10n="page.dn.giveup_desc">Hold for two seconds to respawn now.</span>
   </div>
 </div>
-<div id="omw-protect" aria-hidden="true" class="mw" data-l10n="page.dn.protected_bare">Protected</div>
 <div class="omw-sr" id="omw-dn-live" role="status" aria-live="polite" aria-atomic="true"></div>
 <div id="omw-revive" aria-hidden="true">
   <button type="button" id="omw-rv-btn" hidden>
-    <span class="ring" id="omw-rv-ring" style="display:none" aria-hidden="true"><svg viewBox="0 0 64 64"><circle class="bg" cx="32" cy="32" r="26"/><circle class="fg" cx="32" cy="32" r="26"/></svg></span>
     <span class="txt" id="omw-rv-txt" aria-hidden="true"></span>
   </button>
-  <div class="msg" id="omw-rv-msg"></div>
 </div>
 <!-- ==== OT3-294 DOWNED MARKUP: END ==== -->
 <!-- ==== OT3-296 TOUCH MARKUP: BEGIN -- one contiguous block ==== -->
@@ -6717,13 +6656,12 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     try { localStorage.setItem('opentes3.plates', on ? '1' : '0'); } catch(e){}
     cmd('plates:' + (on ? 'on' : 'off'));
   }
-  // OT3-296: the party frame and the compass drawn by the game's own GUI instead of this page
-  // (scripts/mp/partyui.lua). Off by default during the switch; remembered per browser like the
-  // nameplates. what = 'party' | 'compass' | 'revive' (part 1: the downed panel, the revive prompt
-  // and hold, the protection line; scripts/mp/reviveui.lua).
   // OT3-652: 'net', the connection indicator the game draws (scripts/mp/netstatus.lua): ON unless
-  // the player hid it, so it has no page twin and no body class.
-  var HUD_KEYS = { party: 'opentes3.hudParty', compass: 'opentes3.hudCompass', net: 'opentes3.hudNet', revive: 'opentes3.hudRevive' };
+  // the player hid it, remembered per browser like the nameplates.
+  // OT3-296: the party frame, the compass and the revive HUD are the game's alone (partyui.lua,
+  // reviveui.lua: on by default in the engine), so they have no page switch any more; the engine
+  // still takes hud:party|compass|revive:on|off (a QA switch, not a setting).
+  var HUD_KEYS = { net: 'opentes3.hudNet' };
   var HUD_DEFAULT_ON = { net: true };
   function hudOn(what){
     try {
@@ -6732,9 +6670,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     } catch(e){ return !!HUD_DEFAULT_ON[what]; }
   }
   function applyHud(what, send){
-    var on = hudOn(what);
-    document.body.classList.toggle('omw-hud-' + what, on);
-    if (send) cmd('hud:' + what + ':' + (on ? 'on' : 'off'));
+    if (send) cmd('hud:' + what + ':' + (hudOn(what) ? 'on' : 'off'));
   }
   function setHud(what, on){
     try { localStorage.setItem(HUD_KEYS[what], on ? '1' : '0'); } catch(e){}
@@ -7357,25 +7293,6 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       plRow.appendChild(el('div','setlbl',pageT('page.set.plates')));
       plRow.appendChild(plBtn);
       sec.appendChild(plRow);
-      // OT3-296: party frame and compass drawn by the game (scale with the game's UI, stay while
-      // the mouse is captured). A preview while both exist.
-      [['party', 'page.set.hud_party', 'page.set.hud_party_game', 'page.set.hud_party_page'],
-       ['compass', 'page.set.hud_compass', 'page.set.hud_compass_game', 'page.set.hud_compass_page'],
-       ['revive', 'page.set.hud_revive', 'page.set.hud_revive_game', 'page.set.hud_revive_page']].forEach(function(h){
-        var hRow = el('div','setrow');
-        var hBtn = el('button','btn', pageT(hudOn(h[0]) ? 'page.set.hud_game' : 'page.set.hud_page'));
-        hBtn.setAttribute('data-t','hud-' + h[0] + '-toggle');
-        hBtn.setAttribute('aria-pressed', hudOn(h[0]) ? 'true' : 'false');
-        hBtn.onclick = function(){
-          setHud(h[0], !hudOn(h[0]));
-          hBtn.textContent = pageT(hudOn(h[0]) ? 'page.set.hud_game' : 'page.set.hud_page');
-          hBtn.setAttribute('aria-pressed', hudOn(h[0]) ? 'true' : 'false');
-          setStatus(pageT(hudOn(h[0]) ? h[2] : h[3]));
-        };
-        hRow.appendChild(el('div','setlbl',pageT(h[1])));
-        hRow.appendChild(hBtn);
-        sec.appendChild(hRow);
-      });
       // OT3-652: the connection indicator (top right, drawn by the game) and the round trip now.
       var ncRow = el('div','setrow');
       var nv = String((window.omw && window.omw.state && window.omw.state.netview) || '').split('|');
@@ -7672,7 +7589,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // OT3-976: THE REMINDER NEVER SITS INSIDE THE PARTY FRAME. Both hang at the left edge: the
   // frame from the top (top 96), the reminder from the bottom (above the HUD bars), so on a short
   // window the reminder landed across the frame, between two members' rows. s = {frame: {top,
-  // bottom} in CSS px (the page's #omw-party, or the engine's frame from hudPartyBox) or null,
+  // bottom} in CSS px (the engine's frame, from hudPartyBox) or null,
   // viewH, reserveB (the HUD bars' height), hintH, gap?}. -> null: the stylesheet's own spot
   // (no frame, or the frame is clear of it: unchanged); {top}: just below the frame when that
   // still clears the HUD bars, else just above it, as its header; {hide: true} when neither fits.
@@ -7746,18 +7663,12 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     keyHintEl.classList.toggle('on', !!sig);
   }
   // OT3-976: from the mirror poll, after the HUD layout: move the reminder off the party frame.
-  // The frame is the engine's (hudPartyBox, GUI units, while the page's is a hidden live region)
-  // or the page's own #omw-party.
+  // The frame is the engine's (OT3-296): hudPartyBox, in GUI units ('' while it is hidden).
   function keyHintPlaceTick(m, uiScale){
     var frame = null;
     try {
-      if (document.body.classList.contains('omw-hud-party')){
-        var b = typeof m.hudPartyBox === 'string' && m.hudPartyBox ? pj(m.hudPartyBox) : null, u = Number(uiScale) > 0 ? Number(uiScale) : 1;
-        if (b && Number(b.h) > 0) frame = { top: Number(b.y) * u, bottom: (Number(b.y) + Number(b.h)) * u };
-      } else {
-        var pf = document.getElementById('omw-party');
-        if (pf && pf.classList.contains('on')){ var r = pf.getBoundingClientRect(); if (r.height > 1) frame = { top: r.top, bottom: r.bottom }; }
-      }
+      var b = typeof m.hudPartyBox === 'string' && m.hudPartyBox ? pj(m.hudPartyBox) : null, u = Number(uiScale) > 0 ? Number(uiScale) : 1;
+      if (b && Number(b.h) > 0) frame = { top: Number(b.y) * u, bottom: (Number(b.y) + Number(b.h)) * u };
     } catch (e){ frame = null; }
     var rs = getComputedStyle(document.documentElement).getPropertyValue('--omw-hud-reserve-b');
     var p = omwKeyHintPlace({ frame: frame, viewH: window.innerHeight, reserveB: parseFloat(rs) || 84, hintH: keyHintEl.offsetHeight });
@@ -7910,109 +7821,64 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     setTimeout(function(){ input.focus(); }, 50);
   }
 
-  // ---- OT3-114 party frame + OT3-120 compass, drawn from the server's 2 s PartyUpdate ----
-  /*PARTYCOMPASS*/
-  // Bearing of a member from us, relative to where we face, in radians (-PI..PI, 0 = dead
-  // ahead, positive = to the right). OpenMW: yaw 0 faces +Y, clockwise positive.
-  function partyBearing(me, other, yaw){
-    var dx = other.x - me.x, dy = other.y - me.y, rel = Math.atan2(dx, dy) - (yaw || 0);
-    while (rel > Math.PI) rel -= 2*Math.PI;
-    while (rel < -Math.PI) rel += 2*Math.PI;
-    return { rel: rel, dist: Math.round(Math.sqrt(dx*dx + dy*dy) / 70) }; // 70 game units ~ 1 m
-  }
-  // Marker position along the strip: +-90 degrees map onto the strip; beyond that it pins to
-  // the edge with an arrow so "behind you" still reads as left or right.
-  function compassSlot(rel){
-    var half = Math.PI / 2, c = Math.max(-half, Math.min(half, rel));
-    return { pct: 50 + (c / half) * 46, edge: Math.abs(rel) > half ? (rel < 0 ? '◀' : '▶') : '' };
-  }
-  // OT3-980: two members at a similar bearing were drawn on one spot, their labels one jumble
-  // (s874: "s874c- 9m" over "s874b- 10m"). The marks are laid out like OT3-976's nameplates:
-  // nearest first, each keeps the strip's line unless its label overlaps one already placed
-  // there, and then it drops to the next row down (the strip grows a row for it). A mark clear of
-  // the others is drawn exactly where it was. items: [{x, w, d}] (label centre and width in px,
-  // distance in m), in the strip's order -> the row of each (0 = the strip's own line).
-  var COMPASS_ROW_H = 19, COMPASS_GAP = 4;
-  function compassStack(items){
-    var order = [], placed = [], rows = [], i, j;
-    for (i = 0; i < items.length; i++) order.push(i);
-    order.sort(function(a, b){ return ((Number(items[a].d) || 0) - (Number(items[b].d) || 0)) || (a - b); });
-    for (j = 0; j < order.length; j++){
-      var it = items[order[j]], x0 = it.x - it.w / 2 - COMPASS_GAP / 2, x1 = it.x + it.w / 2 + COMPASS_GAP / 2, r = 0, hit = true;
-      while (hit){
-        hit = false;
-        for (i = 0; i < placed.length; i++){
-          var p = placed[i];
-          if (p.r === r && x0 < p.x1 && p.x0 < x1){ hit = true; r++; break; }
-        }
-      }
-      placed.push({ r: r, x0: x0, x1: x1 });
-      rows[order[j]] = r;
-    }
-    return rows;
-  }
-  /*END PARTYCOMPASS*/
-  // OT3-980: the drawn marks of #omw-compass, measured (an estimate while the strip is not laid
-  // out), stacked by compassStack; data-rows grows the strip (CSS) to the rows used.
-  function compassLayout(cp){
-    var ks = cp.querySelectorAll('.mk'), W = cp.clientWidth || 260, items = [], rows, n = 0, i;
-    for (i = 0; i < ks.length; i++){
-      var k = ks[i];
-      items.push({ x: (parseFloat(k.style.left) || 50) / 100 * W, w: k.offsetWidth || String(k.textContent || '').length * 7.5,
-        d: Number(k.getAttribute('data-d')) || 0 });
-    }
-    rows = compassStack(items);
-    for (i = 0; i < ks.length; i++){ ks[i].style.top = (rows[i] * COMPASS_ROW_H) + 'px'; if (rows[i] > n) n = rows[i]; }
-    cp.setAttribute('data-rows', String(n + 1));
-  }
-  var partySig = '';
-  function renderParty(){
-    var m = mpState(), rows = pj(m.partyFrame), pf = document.getElementById('omw-party'), cp = document.getElementById('omw-compass');
-    if (!pf || !cp) return;
-    rows = Array.isArray(rows) ? rows : [];
-    var me = pj(m.pose) || {}, myCell = m.cell || '';
-    var sig = JSON.stringify([rows, me.x|0, me.y|0, Math.round((me.yaw||0)*20), dnPartySig()]); // OT3-294: downed state re-renders
-    var pwW = pwParse(m.partyWorld); sig += '|' + (m.partyWorld || '') + '|' + myCell; // OT3-273
-    if (sig === partySig) return;
-    partySig = sig;
-    pf.classList.toggle('on', rows.length > 0);
-    cp.classList.toggle('on', rows.length > 0);
-    function bar(c, v){ var t = v && v[1] > 0 ? Math.max(0, Math.min(100, v[0] / v[1] * 100)) : 0;
-      return '<div class="bar '+c+'" role="meter" aria-label="'+c+'" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+Math.round(t)+'"><i style="width:'+t+'%"></i></div>'; }
-    pf.innerHTML = pwFrameLine(pwW) + rows.map(function(r){ // OT3-273: whose story, first
-      return '<div class="pm"><span class="pn">'+esc(r.name)+(r.busy ? ' ' + pageT('page.party.busy') : '')+'</span>'+dnPartyTag(r)+pwRowTag(r, pwW, rows, myCell)+' <span class="pc">'+esc(r.cell == null ? pageT('page.party.offline') : r.cell)+'</span>'
-        + (r.hp ? bar('hp', r.hp) + bar('mp', r.mp) + bar('ft', r.ft) : '') + '</div>'; }).join('');
-    var marks = '<span class="tick"></span>', hasMe = typeof me.x === 'number';
-    rows.forEach(function(r){
-      if (dnIsDown(r)) return; // OT3-294: drawn by dnCompassMarks below, from where they fell
-      if (!hasMe || typeof r.x !== 'number' || (myCell !== '' && r.cell !== myCell)) return; // other cell: frame only
-      var b = partyBearing(me, r, me.yaw), s = compassSlot(b.rel);
-      marks += '<span class="mk" data-d="'+b.dist+'" style="left:'+s.pct+'%">'+s.edge+esc(String(r.name).slice(0,6))+' '+b.dist+'m</span>';
+  // ---- OT3-114 party frame + OT3-120 compass: the game draws them (OT3-296, partyui.lua) ----
+  // A screen reader cannot read the engine's GUI, so the page says the frame's changes from the
+  // same Lua state the engine draws from: the server's 2 s PartyUpdate rows (partyFrame) and the
+  // downed snapshot's others (downed). Whose story the party is in has its own region (omw-pw-live).
+  /*PARTYLIVE*/
+  // rows: [{acct, name, cell, playerId}] (cell absent: offline), others: [{id, held}]
+  // -> {acct: {name, on, down, held}}.
+  function omwPartyFacts(rows, others){
+    var down = {}, out = {};
+    (Array.isArray(others) ? others : []).forEach(function(o){ if (o && typeof o.id === 'number') down[o.id] = o; });
+    (Array.isArray(rows) ? rows : []).forEach(function(r){
+      if (!r || r.acct == null) return;
+      var o = typeof r.playerId === 'number' ? down[r.playerId] : null;
+      out[String(r.acct)] = { name: String(r.name == null ? '' : r.name), on: r.cell != null, down: !!o, held: !!(o && o.held) };
     });
-    cp.innerHTML = marks + dnCompassMarks(me, myCell, rows); // OT3-294
-    compassLayout(cp); // OT3-980: marks at a similar bearing stack instead of piling on one spot
+    return out;
   }
-  setInterval(renderParty, 500);
+  // What to say between two looks (prev null: the first look). A party seen from nothing is named
+  // in one line; after that each member's change is a line: joined, left, offline / back online,
+  // down, being revived, back up. -> [line, ...] in the rows' order.
+  function omwPartySay(prev, next, t){
+    var lines = [], had = false, has = false, k, a, b, names = [];
+    for (k in (prev || {})) had = true;
+    for (k in next){ has = true; names.push(next[k].name); }
+    if (!has) return had ? [t('page.party.live_none')] : [];
+    if (!had) return [t('page.party.live_with', { names: names.join(', ') })];
+    for (k in prev) if (!(k in next)) lines.push(t('page.party.live_left', { name: prev[k].name }));
+    for (k in next){
+      a = prev[k]; b = next[k];
+      if (!a){ lines.push(t('page.party.live_joined', { name: b.name })); continue; }
+      if (a.on !== b.on) lines.push(t(b.on ? 'page.party.live_online' : 'page.party.live_offline', { name: b.name }));
+      if (b.down && (!a.down || a.held !== b.held)) lines.push(t(b.held ? 'page.party.live_held' : 'page.party.live_down', { name: b.name }));
+      else if (a.down && !b.down && b.on) lines.push(t('page.party.live_up', { name: b.name }));
+    }
+    return lines;
+  }
+  /*END PARTYLIVE*/
+  var partyLive = { facts: null, sig: null };
+  function partyLiveTick(){
+    var m = mpState() || {}, d = pj(m.downed), live = document.getElementById('omw-party-live');
+    var facts = omwPartyFacts(pj(m.partyFrame), d && d.on ? d.others : []), sig = JSON.stringify(facts);
+    if (!live || sig === partyLive.sig) return;
+    var lines = omwPartySay(partyLive.facts, facts, pageT);
+    partyLive.facts = facts; partyLive.sig = sig;
+    if (lines.length) live.textContent = lines.join(' ');
+  }
+  setInterval(partyLiveTick, 500);
   // ==== OT3-273 PARTY WORLD JS: BEGIN -- one contiguous block ====
   // WHOSE STORY YOU ARE IN. player.lua (scripts/mp/partyworld.lua) folds the server's PhaseShift
   // and PartyState.phase into ONE value, `partyWorld`, on the same window.omw.state bridge as the
-  // party frame. This block draws it: the frame's first line and row tags, a toast plus a short
-  // fade on every shift (seq bump), the "isn't here" hint, and the Stories section of the Party
-  // tab. Every read is guarded: no party, or a server that sends none of this, draws nothing.
+  // party frame. This block draws it: a toast plus a short fade on every shift (seq bump), the
+  // "isn't here" hint, and the Stories section of the Party tab (the frame's line and row tags are
+  // the engine frame's, partyui.lua, OT3-296). Every read is guarded: no party, or a server that sends none of this, draws nothing.
   /*PARTYWORLD*/
   function pwParse(raw){ var w = typeof raw === 'string' && raw ? pj(raw) : null; return w && typeof w === 'object' ? w : null; }
   function pwName(w){ return w && typeof w.anchorName === 'string' ? w.anchorName : ''; }
   // A sentence about a story: the anchor's name when known (`named`), else the party's (`party`).
   function pwStoryT(w, named, party, a){ var n = pwName(w), o = { name: n }; for (var x in (a || {})) o[x] = a[x]; return pageT(n ? named : party, o); }
-  // The server's co-presence rule (partyphase.ts partyNear = cellsVisible): same cell, or
-  // exteriors ("x,y") at most one cell apart.
-  function pwNear(a, b){
-    if (a == null || b == null || a === '' || b === '') return false;
-    a = String(a); b = String(b);
-    if (a === b) return true;
-    var ea = /^(-?\d+),(-?\d+)$/.exec(a), eb = /^(-?\d+),(-?\d+)$/.exec(b);
-    return !!(ea && eb && Math.abs(ea[1] - eb[1]) <= 1 && Math.abs(ea[2] - eb[2]) <= 1);
-  }
   function pwLine(w){
     if (!w || !w.inParty) return '';
     if (w.youAnchor === true) return pageT('page.pw.in_yours');
@@ -8035,17 +7901,6 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     if (q.theirs === 0) return pageT(n ? 'page.pw.rel_new_named' : 'page.pw.rel_new_party', { name: n });
     if (typeof q.mine !== 'number') return pageT(diff, { name: n });
     return pageT(q.theirs > q.mine ? 'page.pw.rel_ahead' : 'page.pw.rel_behind');
-  }
-  function pwFrameLine(w){ var t = pwLine(w); return t ? '<div class="pw-line">' + esc(t) + '</div>' : ''; }
-  // A row of the frame: the anchor's marker (text, not colour), or "apart" when that member is
-  // too far from the anchor to share its story.
-  function pwRowTag(r, w, rows, myCell){
-    if (!r || !w || !w.inParty || !w.anchorId) return '';
-    if (r.acct === w.anchorId) return ' <span class="pw-anc" title="' + esc(pageT('page.pw.anc_title')) + '">&#9670; ' + esc(pageT('page.pw.anc')) + '</span>';
-    var ac = w.youAnchor === true ? myCell : null;
-    if (w.youAnchor !== true) (rows || []).forEach(function(x){ if (x && x.acct === w.anchorId) ac = x.cell; });
-    if (!ac || r.cell == null) return '';
-    return pwNear(r.cell, ac) ? '' : ' <span class="pw-apart">' + esc(pageT('page.pw.apart')) + '</span>';
   }
   /*END PARTYWORLD*/
   var pw = { raw: null, seq: 0, refusedN: 0, hinted: {}, said: '', toastT: 0, hintT: 0, fadeT: 0 };
@@ -8148,16 +8003,16 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // ==== OT3-273 PARTY WORLD JS: END ====
   // ==== OT3-294 DOWNED JS: BEGIN -- one contiguous block ====
   // DOWNED, NOT DEAD. player.lua (scripts/mp/downed.lua) mirrors the server's word as one JSON
-  // value, `downed`, through the same window.omw.state bridge as chat and the party frame, and
-  // this block draws it. The server owns every timer: we only animate from the numbers in the
-  // snapshot, counting from the moment we first saw it (performance.now). No snapshot, or one
-  // without `self`, means we are not down, whatever we drew a moment ago.
+  // value, `downed`, through the same window.omw.state bridge as chat and the party frame. The
+  // game draws it (OT3-296, reviveui.lua: the downed panel, its timers, the reviver's prompt and
+  // hold, the protection); this block keeps what the engine GUI cannot do: the screen-reader live
+  // region and timer, the give-up / help keys and gamepad buttons (the engine never sees G and H),
+  // and the touch controls. The server owns every timer: we only count from the numbers in the
+  // snapshot, from the moment we first saw it (performance.now). No snapshot, or one without
+  // `self`, means we are not down.
   /*DOWNEDMATH*/
-  var DN_CIRC = 2 * Math.PI * 26;
   // Remaining ms of a timer the snapshot said was `ms` at `seenAt` (paused: frozen).
   function dnLeft(ms, seenAt, now, paused){ ms = +ms || 0; return paused ? ms : Math.max(0, ms - (now - seenAt)); }
-  // Dash offset of a ring filled to `frac` (0..1).
-  function dnRing(frac){ return DN_CIRC * (1 - Math.max(0, Math.min(1, +frac || 0))); }
   // A client-timed hold (the give-up key/button): {at} while held; returns 'fire' once when it completes.
   function dnHoldStep(h, held, now, ms){
     if (!held){ h.at = 0; h.fired = false; return 'idle'; }
@@ -8193,37 +8048,18 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     root.setAttribute('aria-hidden', s ? 'false' : 'true');
     if (s && !was){ dnSay(pageT('page.dn.down_say')); }
     if (!s){ dn.give.at = 0; dn.keyG = dn.btnG = dn.padG = false; dn.gPtr = null; }
-    if (s){
-      dnEl('omw-dn-who').textContent = s.held ? pageT('page.dn.reviving_you', { name: s.held.by }) : '';
-      dnEl('omw-dn-hold').style.display = s.held ? '' : 'none';
-      if (s.held) dnSay(pageT('page.dn.reviving_you_say', { name: s.held.by }));
-    }
+    if (s && s.held) dnSay(pageT('page.dn.reviving_you_say', { name: s.held.by }));
     var msg = dn.snap && dn.snap.msg;
-    if (msg && msg.seq !== dn.lastMsg){ dn.lastMsg = msg.seq; var w = dnEl('omw-dn-why'); if (w) w.textContent = msg.text; dnSay(msg.text); }
-    if (!msg){ var w2 = dnEl('omw-dn-why'); if (w2) w2.textContent = ''; }
+    if (msg && msg.seq !== dn.lastMsg){ dn.lastMsg = msg.seq; dnSay(msg.text); }
   }
   setInterval(dnPoll, 100);
   function dnFrame(){
-    var now = performance.now(), s = dnSelf(), age = now - dn.seenAt;
-    var pr = dnEl('omw-protect'), pms = dn.snap && dn.snap.on ? dnLeft(dn.snap.protectMs, dn.seenAt, now, false) : 0;
-    if (pr){ pr.classList.toggle('on', pms > 0); if (pms > 0) pr.textContent = pageT('page.dn.protected', { s: Math.ceil(pms / 1000) }); }
+    var now = performance.now(), s = dnSelf();
     if (s){
+      // The screen reader's timer (the game draws the bar and the seconds): on a change only.
       var left = dnLeft(s.bleedMs, dn.seenAt, now, s.paused), b = dnEl('omw-dn-bleed');
-      // The ring's full size is this down's whole bleed (bleedTotalMs); an older server sent
-      // none, so then it is the most this down has had left (the first PlayerDowned).
-      if (left > (dn.bleedMax || 0)) dn.bleedMax = left;
-      var total = s.bleedTotalMs || dn.bleedMax || 1;
-      b.querySelector('.fg').style.strokeDasharray = DN_CIRC;
-      b.querySelector('.fg').style.strokeDashoffset = dnRing(left / total);
-      b.querySelector('.num').textContent = Math.ceil(left / 1000);
-      b.classList.toggle('paused', !!s.paused);
-      b.setAttribute('aria-label', pageT(s.paused ? 'page.dn.bleed_aria_paused' : 'page.dn.bleed_aria', { s: Math.ceil(left / 1000) }));
-      if (s.held){
-        var hc = dnEl('omw-dn-hold'), el = Math.min(s.held.holdMs, (s.held.elapsedMs || 0) + age);
-        hc.querySelector('.fg').style.strokeDasharray = DN_CIRC;
-        hc.querySelector('.fg').style.strokeDashoffset = dnRing(1 - el / s.held.holdMs);
-        hc.querySelector('.num').textContent = Math.ceil((s.held.holdMs - el) / 1000);
-      }
+      var bl = pageT(s.paused ? 'page.dn.bleed_aria_paused' : 'page.dn.bleed_aria', { s: Math.ceil(left / 1000) });
+      if (b.getAttribute('aria-label') !== bl) b.setAttribute('aria-label', bl);
       // Gamepad (if any): Y held gives up, X calls for help (standard mapping).
       var pads = navigator.getGamepads ? navigator.getGamepads() : [], g = false, h = false;
       for (var i = 0; pads && i < pads.length; i++){ var p = pads[i]; if (p && p.buttons){ g = g || !!(p.buttons[3] && p.buttons[3].pressed); h = h || !!(p.buttons[2] && p.buttons[2].pressed); } }
@@ -8238,12 +8074,12 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       var hb = dnEl('omw-dn-help'), cd = dnLeft(s.helpReadyMs, dn.seenAt, now, false);
       hb.disabled = cd > 0;
       hb.querySelector('.lb').innerHTML = cd > 0 ? pageT('page.dn.help_wait', { s: Math.ceil(cd / 1000) }) : pageT('page.dn.help');
-    } else { dn.bleedMax = 0; dnGiveSend(false); }
+    } else dnGiveSend(false);
     requestAnimationFrame(dnFrame);
   }
   requestAnimationFrame(dnFrame);
-  // OT3-296: the give-up hold, for the engine's downed panel (reviveui.lua draws it as a bar when
-  // the revive HUD is the game's, where this page's button is hidden). On a change only.
+  // OT3-296: the give-up hold, for the engine's downed panel (reviveui.lua draws it as a bar; the
+  // page's button, which fills too, is only on screen on a touch screen). On a change only.
   function dnGiveSend(on){ if (on !== !!dn.giveSent){ dn.giveSent = on; cmd('hud:giveup:' + (on ? 'on' : 'off')); } }
   function dnHelp(){ if (dnSelf()){ cmd('downed:help'); dnSay(pageT('page.dn.helped')); } }
   function dnGiveUp(){ cmd('downed:giveup'); dnSay(pageT('page.dn.giving_up')); }
@@ -8302,56 +8138,19 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     sec.appendChild(row);
     sec.appendChild(el('div', 'note', pageT('page.set.revive_note')));
   }
-  function dnOthers(){ return dn.snap && dn.snap.on && Array.isArray(dn.snap.others) ? dn.snap.others : []; }
-  function dnOther(id){ var o = dnOthers(); for (var i = 0; i < o.length; i++) if (o[i].id === id) return o[i]; return null; }
-  // Party frame: "DOWN 23 s" beside a member the server says is down (rows carry playerId).
-  function dnPartyTag(r){
-    var o = r && typeof r.playerId === 'number' ? dnOther(r.playerId) : null;
-    if (!o) return '';
-    var left = dnLeft(o.bleedMs, dn.seenAt, performance.now(), o.paused);
-    return ' <span class="dn">' + esc(pageT(o.held ? 'page.dn.party_tag_held' : 'page.dn.party_tag', { s: Math.ceil(left / 1000) })) + '</span>';
-  }
-  function dnPartySig(){ return dnOthers().map(function(o){ return o.id + ':' + Math.ceil(dnLeft(o.bleedMs, dn.seenAt, performance.now(), o.paused) / 1000) + (o.held ? 'h' : '') + ((o.helpAgoMs || 1e9) < 6000 ? 'p' : ''); }).join(','); }
-  function dnIsDown(r){ return !!(r && typeof r.playerId === 'number' && dnOther(r.playerId)); }
-  var DN_EXT = /^-?\d+,-?\d+$/;
-  // Compass marks for downed party members: from where they FELL (PlayerDowned), so a member in
-  // another cell still has a direction -- exteriors share one coordinate space; an interior only
-  // when we are in the same one (the frame row names the cell otherwise).
-  function dnCompassMarks(me, myCell, rows){
-    var out = '';
-    if (typeof me.x !== 'number') return out;
-    rows.forEach(function(r){
-      var o = typeof r.playerId === 'number' ? dnOther(r.playerId) : null;
-      if (!o || !o.cellKey) return;
-      var sameSpace = o.cellKey === myCell || (DN_EXT.test(o.cellKey) && DN_EXT.test(myCell || ''));
-      if (!sameSpace) return;
-      var b = partyBearing(me, o, me.yaw), sl = compassSlot(b.rel), help = (o.helpAgoMs || 1e9) + (performance.now() - dn.seenAt) < 6000;
-      out += '<span class="mk dn' + (help ? ' help' : '') + '" data-d="' + b.dist + '" style="left:' + sl.pct + '%">' + sl.edge + '\u271A ' + esc(String(r.name).slice(0, 6)) + ' ' + b.dist + 'm</span>';
-    });
-    return out;
-  }
-  // The prompt / centre ring. (The markers over the bodies are the engine UI's: nameplates.lua.)
+  // The revive button's words (touch) and what the live region says of the prompt and the hold.
+  // The prompt, the hold bar and the notices on screen are the game's (reviveui.lua); the
+  // markers over the bodies too (nameplates.lua).
   function dnFrame3(){
-    var now = performance.now(), age = now - dn.seenAt;
-    var txt = dnEl('omw-rv-txt'), ring = dnEl('omw-rv-ring'), rv = dn.snap && dn.snap.on ? dn.snap.revive : null, pr = dn.snap && dn.snap.on ? dn.snap.prompt : null;
-    if (txt && ring){
+    var txt = dnEl('omw-rv-txt'), rv = dn.snap && dn.snap.on ? dn.snap.revive : null, pr = dn.snap && dn.snap.on ? dn.snap.prompt : null;
+    if (txt){
       var t = '';
-      if (rv && rv.state === 'holding'){
-        var el2 = Math.min(rv.holdMs, (rv.elapsedMs || 0) + age);
-        ring.style.display = '';
-        ring.querySelector('.fg').style.strokeDasharray = DN_CIRC;
-        ring.querySelector('.fg').style.strokeDashoffset = dnRing(el2 / rv.holdMs);
-        t = pageT(dn.snap.mode === 'toggle' ? 'page.rv.holding_toggle' : 'page.rv.holding', { name: esc(rv.name) });
-      } else {
-        ring.style.display = 'none';
-        if (rv) t = pageT('page.rv.starting', { name: esc(rv.name) });
-        else if (pr && !dnSelf()) t = pageT(dn.snap.mode === 'toggle' ? 'page.rv.prompt_press' : 'page.rv.prompt_hold', { name: esc(pr.name) });
-      }
+      if (rv && rv.state === 'holding') t = pageT(dn.snap.mode === 'toggle' ? 'page.rv.holding_toggle' : 'page.rv.holding', { name: esc(rv.name) });
+      else if (rv) t = pageT('page.rv.starting', { name: esc(rv.name) });
+      else if (pr && !dnSelf()) t = pageT(dn.snap.mode === 'toggle' ? 'page.rv.prompt_press' : 'page.rv.prompt_hold', { name: esc(pr.name) });
       if (txt.innerHTML !== t){ txt.innerHTML = t; if (t) dnSay(txt.textContent); }
       dnRvButton(rv, pr && !dnSelf() ? pr : null);
     }
-    var mg = dnEl('omw-rv-msg'), msg = dn.snap && dn.snap.msg;
-    if (mg){ var mt = msg && !dnSelf() ? msg.text : ''; if (mg.textContent !== mt) mg.textContent = mt; }
     requestAnimationFrame(dnFrame3);
   }
   requestAnimationFrame(dnFrame3);
@@ -8686,7 +8485,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       // The lines carried across a world switch are on screen before anyone speaks.
       if (ready && chatPrior.length) renderFeed();
       if (ready) cmd('plates:' + (platesOn() ? 'on' : 'off')); // OT3-99: the saved choice reaches the engine
-      if (ready) { applyHud('party', true); applyHud('compass', true); applyHud('net', true); applyHud('revive', true); } // OT3-296: and the party frame's / compass's (OT3-652: the connection indicator's)
+      if (ready) applyHud('net', true); // OT3-652: and the connection indicator's
       // The moment multiplayer unlocks, walk a first-timer through what just appeared.
       if (ready && !tourSeen('unlocked')) openTour('unlocked');
     }

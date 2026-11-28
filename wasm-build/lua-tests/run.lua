@@ -8314,14 +8314,13 @@ do
   check('protection after a revive: "Protected 3 s"', v and texts(v)[1] == 'Protected 3 s')
   check('fr: the same view in French when the table has it, English otherwise',
     (function() l10n.setLang('fr'); local t = texts(ru.view(down, 0, T))[1]; l10n.setLang('en'); return type(t) == 'string' and t ~= '' end)())
-  -- The piece: off by default, redraw only on change, hidden when the snapshot clears.
+  -- The piece: on by default (OT3-296: the page's HTML panel is gone), redraw only on change,
+  -- hidden when the snapshot clears.
   local t, renders, hides = 100, 0, 0
   local hud = ru.new({ now = function() return t end, text = T,
     render = function() renders = renders + 1 end, hide = function() hides = hides + 1 end })
   hud.setSnapshot(down)
-  check('off by default: no draw (the page panel stays the one players see)', hud.update(1) == nil and renders == 0)
-  hud.setEnabled(true)
-  check('on: the first update draws', hud.update(0) ~= nil and renders == 1)
+  check('on by default: the first update draws', hud.update(0) ~= nil and renders == 1)
   check('rate limited, and no redraw when nothing changed', hud.update(0.05) == nil and hud.update(0.1) ~= nil and renders == 1)
   t = t + 1.1
   hud.update(0.2)
@@ -8369,7 +8368,7 @@ do
     pus:find("if what == 'giveup' and hud.revive then hud.revive.setGiveUp(on) return true end", 1, true) ~= nil
       and html:find("cmd('hud:giveup:' + (on ? 'on' : 'off'))", 1, true) ~= nil
       and html:find("dnGiveSend(!!dn.give.at && !dn.give.fired);", 1, true) ~= nil
-      and html:find("} else { dn.bleedMax = 0; dnGiveSend(false); }", 1, true) ~= nil)
+      and html:find("} else dnGiveSend(false);", 1, true) ~= nil)
   do
     package.loaded['scripts.mp.partyui'] = nil
     local pu3 = require('scripts.mp.partyui')
@@ -8399,12 +8398,15 @@ do
     pls:find("mp.set('hudPartyBox', json.encode(partyui.box(lay)))", 1, true) ~= nil
       and pls:find("mp.set('hudPartyDrawn', '[]'); mp.set('hudPartyBox', '')", 1, true) ~= nil)
   local pidx = io.open('./play/index.html'):read('*a')
-  check('the page places the reminder from hudPartyBox while the engine draws the frame',
-    pidx:find('m.hudPartyBox', 1, true) ~= nil and pidx:find("classList.contains('omw-hud-party')", 1, true) ~= nil)
+  check('the page places the reminder from hudPartyBox (the engine draws the frame, OT3-296)',
+    pidx:find('m.hudPartyBox', 1, true) ~= nil and pidx:find("classList.contains('omw-hud-party')", 1, true) == nil)
   check('reviveui.lua is installed by CMake', cm:find('scripts/mp/reviveui.lua', 1, true) ~= nil)
-  check('the page remembers and sends the revive switch and keeps its text for screen readers',
-    html:find("revive: 'opentes3.hudRevive'", 1, true) ~= nil and html:find("applyHud('revive', true)", 1, true) ~= nil
-      and html:find('body.omw-hud-revive #omw-downed h2', 1, true) ~= nil and html:find('id="omw-dn-live"', 1, true) ~= nil)
+  check('OT3-296: the page has no revive HUD of its own and no switch for it, and keeps the live region and the touch controls',
+    html:find("opentes3.hudRevive", 1, true) == nil and html:find("applyHud('revive'", 1, true) == nil
+      and html:find('id="omw-protect"', 1, true) == nil and html:find('id="omw-dn-why"', 1, true) == nil
+      and html:find('id="omw-rv-msg"', 1, true) == nil and html:find('id="omw-dn-live"', 1, true) ~= nil
+      and html:find('id="omw-dn-giveup"', 1, true) ~= nil and html:find('id="omw-dn-help"', 1, true) ~= nil
+      and html:find('id="omw-rv-btn"', 1, true) ~= nil)
   package.loaded['scripts.mp.reviveui'] = nil
 end
 -- ============================== OT3-955..958 (s990): the pose mirror carries the pitch and the camera
@@ -8614,14 +8616,13 @@ do
   check('textW counts characters, not bytes', pu.textW('Ålm', 10) == pu.textW('Alm', 10))
   check('sig: changes with a bar, not with nothing', pu.sig(lay) == pu.sig(pu.layout(rows, "In Bob's story"))
     and pu.sig(lay) ~= pu.sig(pu.layout(pu.rows({ members[1] }, {}, nil, nil, 0), nil)) and pu.sig(nil) == '')
-  -- The controller: off by default, draws only on change, hides on leave and when switched off.
+  -- The controller: on by default (OT3-296: the page's HTML frame is gone), draws only on change,
+  -- hides on leave and when switched off.
   local t, renders, hides = 0, 0, 0
   local ui = pu.new({ now = function() return t end, cellKey = function() return '3,4' end,
     render = function() renders = renders + 1 end, hide = function() hides = hides + 1 end })
   ui.setMembers(members)
-  check('off by default: no draw (the page frame stays the one players see)', ui.update(1) == nil and renders == 0)
-  ui.setEnabled(true)
-  check('on: the first update draws', ui.update(0) ~= nil and renders == 1)
+  check('on by default: the first update draws', ui.update(0) ~= nil and renders == 1)
   check('rate limited, and no redraw when nothing changed', ui.update(0.1) == nil and ui.update(0.5) ~= nil and renders == 1)
   ui.setDowned({ { id = 7, bleedMs = 10000, paused = false }, { name = 'noid' } })
   ui.update(0)
@@ -8692,10 +8693,12 @@ do
       and pls:find('partyUi.setEnabled(hudWhat, hudOn == \'on\')', 1, true) ~= nil)
   check('no engine UI on the sim peer', pls:find('if not penv and not mp.isSystem() then', 1, true) ~= nil)
   check('partyui.lua is installed by CMake', cm:find('scripts/mp/partyui.lua', 1, true) ~= nil)
-  check('the page sends its saved choice and keeps its frame for screen readers',
-    html:find("cmd('hud:' + what + ':' + (on ? 'on' : 'off'))", 1, true) ~= nil
-      and html:find("applyHud('party', true); applyHud('compass', true);", 1, true) ~= nil
-      and html:find('body.omw-hud-party #omw-party.on, body.omw-hud-compass #omw-compass.on{', 1, true) ~= nil)
+  check('OT3-296: the page has no frame or compass of its own and no switch for them; its live region says the party',
+    html:find('id="omw-party"', 1, true) == nil and html:find('id="omw-compass"', 1, true) == nil
+      and html:find("applyHud('party'", 1, true) == nil and html:find("applyHud('compass'", 1, true) == nil
+      and html:find('opentes3.hudParty', 1, true) == nil and html:find('id="omw-party-live" role="status" aria-live="polite"', 1, true) ~= nil)
+  check('OT3-296: player.lua mirrors each piece\'s switch as it starts (hud_party / hud_compass / hud_revive)',
+    pls:find("pcall(mp.set, 'hud_' .. w, piece and piece.enabled and 'on' or 'off')", 1, true) ~= nil)
   package.loaded['scripts.mp.partyui'] = nil
 end
 print('partyui.lua -- the compass strip: bearing, edge pins, downed pings, redraw on move (OT3-296)')
@@ -8740,14 +8743,12 @@ do
     #m == 2 and byText['Bobbin 10m'] ~= nil)
   m = pu.marks(members, { [8] = { x = 0, y = 70, cellKey = '5,5', helpAt = 90 } }, me, '3,4', 100)
   check('the help flag lasts HELP_S', m[2].help == false)
-  -- The controller: off by default, redraws only when a mark moves or changes, hides when alone.
+  -- The controller: on by default (OT3-296), redraws only when a mark moves or changes, hides when alone.
   local t, pose, draws, hides = 0, { x = 0, y = 0, yaw = 0 }, 0, 0
   local c = pu.newCompass({ now = function() return t end, cellKey = function() return '3,4' end, pose = function() return pose end,
     renderCompass = function() draws = draws + 1 end, hideCompass = function() hides = hides + 1 end })
   c.setMembers(members)
-  check('compass off by default', c.update(1) == nil and draws == 0)
-  c.setEnabled(true)
-  check('on: draws', c.update(0) ~= nil and draws == 1)
+  check('compass on by default: draws', c.update(0) ~= nil and draws == 1)
   c.update(0.2)
   check('no move, no redraw', draws == 1)
   pose.yaw = 0.3
@@ -8767,13 +8768,16 @@ do
     render = function() renders = renders + 1 end, hide = function() end,
     renderCompass = function() cdraws = cdraws + 1 end, hideCompass = function() end })
   hud.setMembers(members)
-  check('hud: both off by default', hud.active() == false)
-  check('hud: an unknown piece is refused', hud.setEnabled('revive', true) == false and hud.active() == false)
-  check('hud: compass alone', hud.setEnabled('compass', true) and hud.active())
+  check('hud: both on by default (OT3-296)', hud.active() == true and hud.frame.enabled and hud.compass.enabled)
+  check('hud: an unknown piece is refused', hud.setEnabled('revive', true) == false)
+  hud.setEnabled('party', false)
+  check('hud: the frame off, the compass still on', hud.active())
   hud.update(1)
-  check('hud: only the switched piece draws', cdraws == 1 and renders == 0)
+  check('hud: only the piece still on draws', cdraws == 1 and renders == 0)
   hud.setEnabled('party', true); hud.update(1)
   check('hud: then the frame too', renders == 1)
+  hud.setEnabled('party', false); hud.setEnabled('compass', false)
+  check('hud: both switched off: nothing active', hud.active() == false)
   package.loaded['scripts.mp.partyui'] = nil
 end
 -- OT3-980: compass marks of members at a similar bearing stack instead of piling on one spot.
@@ -12980,11 +12984,11 @@ do
   check('DownedHelp name', s.msg.text == 'Gil calls for help!')
   package.loaded['scripts.mp.downed'] = nil
 
-  -- the page uses the fixed sizes
-  local html = io.open('./play/index.html')
-  if html then
-    local h = html:read('*a'); html:close()
-    check('page: our bleed ring is sized by bleedTotalMs', h:find('var total = s.bleedTotalMs || dn.bleedMax || 1;', 1, true) ~= nil)
+  -- the bleed bar uses the fixed sizes (OT3-296: the engine's revive HUD draws it, not the page)
+  local rui = io.open('./openmw/files/data/scripts/mp/reviveui.lua')
+  if rui then
+    local h = rui:read('*a'); rui:close()
+    check('reviveui: our bleed bar is sized by bleedTotalMs', h:find('local total = tonumber(s.bleedTotalMs) or', 1, true) ~= nil)
   end
 
   -- Looting / pickpocketing a body (item 6): a player body is never addressable (no net id, no

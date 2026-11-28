@@ -133,9 +133,10 @@ test('OT3-278 layout contract: overlays yield to engine windows, not to our own 
   assert.equal(big.reserveBottom, 168, 'a 2x GUI doubles the reserve');
   assert.equal(l({ uiMode: 'none', guiScale: 'x' }).scale, 1, 'no engine report: 1');
   assert.equal(l({ uiMode: 'none', guiScale: 100, pageScale: 1 }).scale, 4, 'clamped');
-  // the CSS reads the reserve and hides the party frame / compass in an engine window
+  // the CSS reads the reserve and fades the closed chat feed in an engine window (the party frame
+  // and compass are the engine's own HUD since OT3-296)
   assert.match(html, /bottom:calc\(14px \+ var\(--omw-hud-reserve-b, 84px\)\)/);
-  assert.match(html, /body\.omw-engine-window #omw-party\.on, body\.omw-engine-window #omw-compass\.on\{ display:none; \}/);
+  assert.match(html, /body\.omw-engine-window #omw-chat:not\(\.active\) \.feed\{ opacity:0;/);
   // 1366x768: the feed stays inside 42vw and 24vh
   assert.match(html, /width:min\(440px, 42vw\)/);
   assert.match(html, /height:min\(190px, 24vh\)/);

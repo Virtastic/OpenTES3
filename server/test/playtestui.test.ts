@@ -87,18 +87,14 @@ test('whatever the window and the frame, the reminder is never across the frame'
   }
 });
 
-test('the page applies it from the poll, for its own frame and the engine\'s (hudPartyBox)', opts, () => {
+test('the page applies it from the poll, for the engine\'s frame (hudPartyBox; OT3-296: the page has none)', opts, () => {
   assert.match(html, /keyHintPlaceTick\(m, hl\.scale\); \/\/ OT3-976/, 'run after the HUD layout, with the GUI scale');
   const fnSrc = /function keyHintPlaceTick\(m, uiScale\)\{([\s\S]*?)\n  \}/.exec(html);
   assert.ok(fnSrc, 'keyHintPlaceTick present');
   const body = fnSrc[1] ?? '';
-  assert.match(body, /classList\.contains\('omw-hud-party'\)/, 'the engine frame while it is on');
   assert.match(body, /m\.hudPartyBox/);
-  assert.match(body, /getElementById\('omw-party'\)/, "else the page's own frame");
+  assert.doesNotMatch(body, /omw-hud-party|getElementById\('omw-party'\)/, 'no page frame to measure any more');
   assert.match(html, /#omw-keyhint\.off-frame\{ opacity:0; visibility:hidden; \}/);
-  // The frame's own markup never carries the reminder: it is a sibling overlay.
-  const party = /pf\.innerHTML = ([\s\S]*?)\.join\(''\);/.exec(html);
-  assert.ok(party && !/keyhint|hint_chat|hint_social/.test(party[1] ?? ''));
 });
 
 test('a notice leaves the closed feed after OMW_NOTICE_MS; open, the feed shows it', opts, () => {

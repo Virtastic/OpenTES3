@@ -1,17 +1,17 @@
 -- OT3-296 part 1: THE REVIVE HUD IN THE ENGINE'S OWN GUI (openmw.ui, the HUD layer).
 --
--- What play/index.html draws as #omw-downed (the downed player's panel: bleed-out timer, "<name>
+-- What play/index.html drew (until OT3-296 removed it) as #omw-downed (the downed player's panel: bleed-out timer, "<name>
 -- is reviving you" and its hold, the reason line, Help and Give up), #omw-revive (the reviver's
 -- "Hold Activate to revive <name>" prompt and centre hold) and #omw-protect (the protection after
 -- a revive), from the SAME Lua state: downed.lua's snapshot, the `downed` mirror the page reads.
 -- Drawn in the engine it scales with the GUI scale and stays up while the pointer is captured.
 --
--- BEHIND A SETTING during the switch (the ticket's rule): OFF by default. The page sends
--- `hud:revive:on|off` (player.lua PAGE_COMMANDS `hud`) and, while it is on, keeps its own panel
--- as visually hidden text for screen readers (its live region, omw-dn-live, keeps announcing),
--- and keeps the Give up / Help buttons and the revive button on touch screens: the engine HUD
--- is display only. The keys (G, H, Activate) and the gamepad work as before: the page and
--- downed.lua read them, not this.
+-- ON by default: the page's HTML panel, prompt, rings and protection line are gone (OT3-296,
+-- after s874's look). The page keeps its live region (omw-dn-live) and a screen-reader timer, and
+-- the Give up / Help buttons and the revive button on touch screens: the engine HUD is display
+-- only, and the engine GUI takes no touch in the browser build. The keys (G, H, Activate) and the
+-- gamepad work as before: the page and downed.lua read them, not this. `hud:revive:on|off`
+-- (player.lua PAGE_COMMANDS `hud`) still switches it: a QA switch, not a setting.
 --
 -- The engine GUI has no arc, so each ring is a bar: the bleed-out drains, a hold fills.
 -- Everything that touches the engine is injected (`env`); the view (a flat list of text and
@@ -145,7 +145,7 @@ end
 
 -- env = { now(), text(code, args), render(lay), hide(), destroy() }
 function M.new(env)
-    local self = { enabled = false, snap = nil, seenAt = 0, acc = M.RATE, drawnSig = nil, bleedMax = 0, giveAt = nil }
+    local self = { enabled = true, snap = nil, seenAt = 0, acc = M.RATE, drawnSig = nil, bleedMax = 0, giveAt = nil }
     local function now() return env.now and env.now() or 0 end
     function self.setEnabled(on)
         self.enabled = on == true

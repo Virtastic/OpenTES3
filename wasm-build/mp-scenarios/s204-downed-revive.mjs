@@ -57,7 +57,8 @@ export default async function run(ctx) {
   // Protection, FIRST (the window is PROTECT_SEC): A's death ended the duel, and without a duel the pvp
   // consent gate drops the blow anyway, which would prove nothing. So a fresh duel, then a blow
   // that only the protection window can refuse -- and the server must say that is why.
-  await a.waitFor('document.getElementById("omw-protect").classList.contains("on")', 5_000, 'the protected indicator shows');
+  // OT3-296: the engine's revive HUD draws the protection (reviveui.lua, mirrored as hudReviveDrawn).
+  await a.waitFor(`JSON.parse(window.omw.state.hudReviveDrawn||'[]').some(function(t){ return /^Protected \\d+ s$/.test(t); })`, 5_000, 'the protected indicator shows');
   await duel(ctx, p);
   const dropsBefore = (ctx.serverLogTail(1e9).match(/target is downed or protected/g) || []).length;
   const hpProt = Number(await a.eval('window.omw.state.hp'));
@@ -116,7 +117,11 @@ export default async function run(ctx) {
   // Read at once: the reason line is a 4 s message, and A's snapshot only ages from here.
   const after = (await downedOf(a)).self;
   const readAt = Date.now();
-  const why = String(await a.eval('document.getElementById("omw-dn-why").textContent'));
+  // The reason line is the engine panel's (OT3-296); the page's live region says the same.
+  const whyDrawn = await a.waitFor(`JSON.parse(window.omw.state.hudReviveDrawn||'[]').some(function(t){ return /let go/.test(t); })`, 3_000, 'the engine draws the reason')
+    .then(() => true, () => false);
+  const why = whyDrawn ? 'let go' : String(await a.eval("window.omw.state.hudReviveDrawn||'[]'"));
+  ctx.log(`A's live region: ${await a.eval('document.getElementById("omw-dn-live").textContent')}`);
   // A's bleed as the cancel left it = the down's bleed minus the time NOT held (server clock),
   // less whatever ran between the cancel and this read (a later re-publish ages it).
   const pausedMs = cancel2.t - start2.t;

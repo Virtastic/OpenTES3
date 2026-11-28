@@ -24,9 +24,6 @@ interface PW {
   pwLine(w: W | null): string;
   pwToastText(w: W | null): string;
   pwRelation(q: W, n: string): string;
-  pwNear(a: unknown, b: unknown): boolean;
-  pwRowTag(r: W, w: W | null, rows: W[], myCell: string): string;
-  pwFrameLine(w: W | null): string;
 }
 function helpers(): PW {
   const m = /\/\*PARTYWORLD\*\/([\s\S]*?)\/\*END PARTYWORLD\*\//.exec(html);
@@ -35,7 +32,7 @@ function helpers(): PW {
   const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   // OT3-944: the words are page.* codes; the page's translator, English here, renders them.
   const pageT = (c: string, a?: Record<string, string>) => format(STRINGS.en[c] ?? c, a);
-  return new Function('pj', 'esc', 'pageT', `${m[1]}; return { pwLine, pwToastText, pwRelation, pwNear, pwRowTag, pwFrameLine };`)(pj, esc, pageT) as PW;
+  return new Function('pj', 'esc', 'pageT', `${m[1]}; return { pwLine, pwToastText, pwRelation };`)(pj, esc, pageT) as PW;
 }
 
 test('party world: one markup, CSS and JS block; toasts and the frame line are announced politely', opts, () => {
@@ -83,8 +80,8 @@ test('party world JS: one bridge value, toast on a new seq, leader-only switch, 
   assert.match(sec, /if \(!n \|\| !anchor\) return;/, 'no story facts from the server: no section');
   // hooks outside the block, one call each
   assert.match(html, /pwStoriesSection\(sec, party, partyMembers\); \/\/ OT3-273/);
-  assert.match(html, /pf\.innerHTML = pwFrameLine\(pwW\) \+ rows\.map/);
-  assert.match(html, /\+pwRowTag\(r, pwW, rows, myCell\)\+/);
+  // OT3-296: the frame's story line and row tags are the engine frame's (partyui.lua), not the page's.
+  assert.doesNotMatch(html, /function pwFrameLine|function pwRowTag|function pwNear/);
   assert.match(html, /answeredTradeSeq, m\.partyWorld[,\]]/);
   assert.doesNotMatch(html, /\['sync to',/, 'the old per-row sync button moved into Stories');
 });
@@ -102,22 +99,10 @@ test('party world text: the four situations, literally', opts, () => {
   assert.equal(h.pwLine({ ...ann, viewing: 'own' }), 'In your own story');
   assert.equal(h.pwLine({ inParty: false }), '', 'not in a party: nothing');
   assert.equal(h.pwLine(null), '');
-  assert.equal(h.pwFrameLine({ inParty: true, viewing: 'own' }), '', 'an older server (no anchor facts): no line');
+  assert.equal(h.pwLine({ inParty: true, viewing: 'own' }), '', 'an older server (no anchor facts): no line');
   assert.equal(h.pwRelation({ mine: 10, theirs: 30 }, 'Ann'), 'Further along than you');
   assert.equal(h.pwRelation({ mine: 30, theirs: 10 }, 'Ann'), 'Behind you');
   assert.equal(h.pwRelation({ mine: 30, theirs: 0 }, 'Ann'), "Not started in Ann's story");
   assert.equal(h.pwRelation({ mine: 30 }, 'Ann'), "Different in Ann's story", 'no stages from the server');
 });
 
-test('party world frame: anchor marker in text, "apart" by the server co-presence rule', opts, () => {
-  const h = helpers();
-  assert.ok(h.pwNear('3,4', '4,5') && h.pwNear('balmora', 'balmora'));
-  assert.ok(!h.pwNear('3,4', '5,4') && !h.pwNear('3,4', 'balmora') && !h.pwNear(undefined, '3,4'));
-  const w = { inParty: true, anchorId: 'ann', anchorName: 'Ann', youAnchor: false, viewing: 'party' };
-  const rows = [{ acct: 'ann', cell: '3,4' }, { acct: 'bo', cell: '3,5' }, { acct: 'cy', cell: 'vivec' }];
-  assert.match(h.pwRowTag(rows[0]!, w, rows, '3,4'), /&#9670; story/);
-  assert.equal(h.pwRowTag(rows[1]!, w, rows, '3,4'), '');
-  assert.match(h.pwRowTag(rows[2]!, w, rows, '3,4'), /apart/);
-  assert.match(h.pwRowTag(rows[1]!, { ...w, youAnchor: true, anchorId: 'me' }, rows, 'vivec'), /apart/, 'we anchor: measured from our cell');
-  assert.equal(h.pwRowTag(rows[1]!, null, rows, '3,4'), '');
-});

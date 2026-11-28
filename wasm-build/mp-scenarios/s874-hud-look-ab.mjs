@@ -1,36 +1,32 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
-// s874 (OT3-296): THE IN-PLAY HUD, PAGE AGAINST ENGINE, side by side, for the look the ticket asks
-// before the HTML versions go. A measurement, not a gate: it SKIPS unless MEASURE_ON=1
-// (docs/MEASUREMENTS.md), like s990. Retail, the managed sim peer, TEST_HOOKS clients.
+// s874 (OT3-296): THE IN-PLAY HUD, ENGINE ONLY, through nine states, with what a screen reader
+// hears. Until OT3-296 this shot each state as a page/engine PAIR for the look before the HTML
+// versions went (judged on 833e1eaf and 01d9ab99: the same state in every pair). The HTML party
+// frame, compass and revive HUD are gone now, so each state is ONE shot of the engine HUD
+// (partyui.lua frame and compass, reviveui.lua revive HUD: on by default), and it ASSERTS what each
+// piece draws (the hud*Drawn mirrors) and what the page's live regions said (omw-party-live: the
+// party's changes; omw-dn-live: down / reviving / revived and the notices). A measurement run
+// (MEASURE_ON=1, docs/MEASUREMENTS.md: three clients, 20-30 min), like s990; s873 is the sweep's
+// check of the same HUD. Retail, the managed sim peer, TEST_HOOKS clients.
 //
-// Three partied players in Seyda Neen (A leads, so the party is in A's story). Each state below is
-// shot as a PAIR on the same client a moment apart: first with the page's HUD (the default: the
-// hud switches off), then with all three engine pieces on (partyui.lua frame and compass,
-// reviveui.lua revive HUD; the page's own text visually hidden), then the switches go back off.
-// Switched exactly as Social > Settings does (index.html setHud: localStorage, the body class,
-// hud:<what>:on|off). One boot rather than two: the same world a second apart, so the pair's diff
-// is the HUD, not NPCs and a different spawn.
+// Three partied players in Seyda Neen (A leads, so the party is in A's story):
 //   healthy   A: frame with B and C and their bars; compass, A facing north, B 45 deg right, C 90 deg left
-//   downed    B downs C (a duel, then the blow: _downed.mjs). A: C "DOWN n s", the compass "+ C";
-//             C: the downed panel (bleed-out ring / bar and seconds, Help, Give up)
-//   help      C calls for help: A's compass ping and the notice "C calls for help" (fast: 4-6 s)
-//   prompt    B at the body: "Hold Activate to revive C"
+//   downed    B downs C (a duel, then the blow: _downed.mjs). A: C "DOWN n s", the compass "+ C",
+//             A's party region "C is down."; C: the downed panel, C's region "You are down. ..."
+//   help      C calls for help: A's compass ping and the notice "C calls for help!" (fast: 4-6 s)
+//   prompt    B at the body: "Hold Activate to revive C", said by B's region
 //   holding   B holds Activate (a MEASURE_HUD_HOLD_S hold, 40 s, so every shot lands mid-hold):
-//             B the ring / bar mid-hold, C "<B> is reviving you" with the hold, A "being revived"
-//   revived   C: "<B> revived you" and the protection; B: "You revived C" (fast: the notice lasts 4 s)
-//   apart     C snapped two cells north (then back): A's frame "apart" with C's cell, no compass mark
-//   giveup    C downed again, holding G 1.2 s (of the 2 s): the page's button fill, the engine's bar
-//   offline   C closes: A's frame "offline"
-// Per pair, in wasm-build/harness-out/hud-ab/: <state>-<client>-html.png, -engine.png, -diff.png
-// (wasm-build/image-diff.mjs: ssim, share of pixels perceptually different, heat map), and
-// <state>-<client>.json: the page HUD's own state read from its DOM (texts, bar values, compass
-// marks and their positions, ring numbers, what is visible), the engine HUD's (the hud*Drawn
-// mirrors, the switches), and the Lua state both draw from (downed, partyFrame, partyWorld, pose).
-// index.json lists every pair; index.html is the contact sheet (per state, a row per client:
-// page | engine | diff, and the two HUDs' texts side by side).
-// PASS: every pair shot, and each engine piece a state needs drew something. NOT judged: which
-// looks better or whether the HTML versions can go. That is the look the sheet is for.
+//             B "Reviving C", C "<B> is reviving you" (said), A "being revived" ("C is being revived.")
+//   revived   C: "<B> revived you." and the protection; B: "You revived C" (fast: the notice lasts 4 s)
+//   apart     C snapped two cells north (then back): A's frame "apart" with C's cell
+//   giveup    C downed again, holding G 1.2 s (of the 2 s): the engine's give-up bar (hud_giveup on)
+//   offline   C closes: A's frame "offline", A's region "C went offline."
+// Out, in wasm-build/harness-out/hud-ab/: <state>-<client>.png, <state>-<client>.json (the engine
+// HUD's texts and switches, the page's live regions, the Lua state both draw from), index.json
+// and index.html (the contact sheet: a shot per state and client, with the texts).
+// PASS: every shot taken, each piece a state needs drew what it should, the live regions said
+// it, and the page has none of its old HTML HUD.
 //
 //   MEASURE_ON=1 HARNESS_LANES=1 SCENARIOS="s874" SRC=<wt> HOST_SRC=<wt> ENGINE_TAG=<engine> PEER_TAG=<peer> \
 //     LOG=<file> bash ci/jenkins/run-harness.sh
@@ -42,7 +38,6 @@ import { fileURLToPath } from 'node:url';
 import { measuring, num } from './_measure.mjs';
 import { DOWNED_RULES, BOOT, SPACE, G, STEP, downA, bToBody, serverEvents, reviverState } from './_downed.mjs';
 import { partyUp } from './_phase.mjs';
-import { compareImages, decodePng, diffImage, encodePng } from '../image-diff.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const OUT = join(ROOT, 'wasm-build', 'harness-out', 'hud-ab');
@@ -68,148 +63,85 @@ export const timeoutMs = 45 * 60_000;
 
 const errMsg = (e) => String(e?.message ?? e).split('\n')[0].slice(0, 400);
 const PIECES = { party: 'hudPartyDrawn', compass: 'hudCompassDrawn', revive: 'hudReviveDrawn' };
-const KEYS = { party: 'opentes3.hudParty', compass: 'opentes3.hudCompass', revive: 'opentes3.hudRevive' };
+// The page's old HTML HUD, none of which may be left (OT3-296).
+const GONE = ['omw-party', 'omw-compass', 'omw-protect', 'omw-rv-ring', 'omw-rv-msg', 'omw-dn-hold', 'omw-dn-who', 'omw-dn-why'];
 
-// index.html setHud(what, on) for all three pieces (it is inside the page's closure).
-const setHudExpr = (on) => `(function(){var K=${JSON.stringify(KEYS)};Object.keys(K).forEach(function(w){`
-  + `try{localStorage.setItem(K[w],'${on ? 1 : 0}')}catch(e){}document.body.classList.toggle('omw-hud-'+w,${on});`
-  + `window.omw.send('hud:'+w+':${on ? 'on' : 'off'}');});return 1;})()`;
-const switchedExpr = (on) => Object.keys(KEYS).map((w) => `window.omw.state.hud_${w}===${JSON.stringify(on ? 'on' : 'off')}`).join('&&');
-
-// What the page's HUD shows, read from its DOM: texts, bar values, marks, ring numbers, visibility.
-const PAGE_STATE = `(function(){
-  function $(id){ return document.getElementById(id); }
-  function vis(e){ if (!e) return false; var r = e.getBoundingClientRect(), cs = getComputedStyle(e);
-    return r.width > 2 && r.height > 2 && cs.display !== 'none' && cs.visibility !== 'hidden'; }
-  function tx(e){ return e ? String(e.textContent || '').replace(/\\s+/g, ' ').trim() : ''; }
-  function box(e){ if (!e) return null; var r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)]; }
-  var pf = $('omw-party'), cp = $('omw-compass'), dn = $('omw-downed'), hold = $('omw-dn-hold'), ring = $('omw-rv-ring'), pr = $('omw-protect');
-  var party = { on: !!pf && pf.classList.contains('on'), visible: vis(pf), box: box(pf), line: tx(pf && pf.querySelector('.pw-line')),
-    rows: pf ? Array.prototype.map.call(pf.querySelectorAll('.pm'), function(m){ return { text: tx(m),
-      bars: Array.prototype.map.call(m.querySelectorAll('.bar'), function(b){ return b.className.replace('bar ', '') + ':' + b.getAttribute('aria-valuenow'); }) }; }) : [] };
-  var compass = { on: !!cp && cp.classList.contains('on'), visible: vis(cp), box: box(cp),
-    marks: cp ? Array.prototype.map.call(cp.querySelectorAll('.mk'), function(k){ return { text: tx(k), left: k.style.left,
-      down: k.classList.contains('dn'), help: k.classList.contains('help') }; }) : [] };
-  var downed = { on: !!dn && dn.classList.contains('on'), panelVisible: vis(dn && dn.querySelector('.panel')), title: tx($('omw-downed-title')),
-    titleVisible: vis($('omw-downed-title')), bleed: tx($('omw-dn-bleed') && $('omw-dn-bleed').querySelector('.num')),
-    bleedPaused: !!$('omw-dn-bleed') && $('omw-dn-bleed').classList.contains('paused'), bleedLabel: $('omw-dn-bleed') ? $('omw-dn-bleed').getAttribute('aria-label') : null,
-    hold: hold && hold.style.display !== 'none' ? tx(hold.querySelector('.num')) : null, who: tx($('omw-dn-who')), why: tx($('omw-dn-why')),
-    help: tx($('omw-dn-help')), helpDisabled: !!$('omw-dn-help') && $('omw-dn-help').disabled, giveup: tx($('omw-dn-giveup')),
-    giveupFill: $('omw-dn-giveup') ? $('omw-dn-giveup').querySelector('.fill').style.width : null, buttonsVisible: vis($('omw-dn-giveup')) };
-  var revive = { visible: vis($('omw-revive')), text: tx($('omw-rv-txt')), textVisible: vis($('omw-rv-txt')),
-    ring: ring && ring.style.display !== 'none' ? ring.querySelector('.fg').style.strokeDashoffset : null, msg: tx($('omw-rv-msg')), msgVisible: vis($('omw-rv-msg')) };
-  var protect = { on: !!pr && pr.classList.contains('on'), visible: vis(pr), text: tx(pr) };
-  return JSON.stringify({ party: party, compass: compass, downed: downed, revive: revive, protect: protect,
-    live: { downed: tx($('omw-dn-live')), story: tx($('omw-pw-live')) }, body: document.body.className });
-})()`;
-// What the engine's HUD drew (player.lua's mirrors), and the Lua state both HUDs draw from.
+// What the engine's HUD drew (player.lua's mirrors), what the page's live regions last said, and
+// the Lua state both draw from.
 const ENGINE_STATE = `JSON.stringify({ party: JSON.parse(window.omw.state.hudPartyDrawn||'[]'), compass: JSON.parse(window.omw.state.hudCompassDrawn||'[]'),
   revive: JSON.parse(window.omw.state.hudReviveDrawn||'[]'), switches: { party: window.omw.state.hud_party||null, compass: window.omw.state.hud_compass||null,
   revive: window.omw.state.hud_revive||null, giveup: window.omw.state.hud_giveup||null } })`;
+const LIVE_STATE = `(function(){ function tx(id){ var e = document.getElementById(id); return e ? String(e.textContent || '').replace(/\\s+/g, ' ').trim() : null; }
+  var b = document.getElementById('omw-dn-bleed');
+  return JSON.stringify({ party: tx('omw-party-live'), downed: tx('omw-dn-live'), story: tx('omw-pw-live'), bleedTimer: b ? b.getAttribute('aria-label') : null,
+    gone: ${JSON.stringify(GONE)}.filter(function(id){ return !!document.getElementById(id); }) }); })()`;
 const LUA_STATE = `JSON.stringify({ downed: JSON.parse(window.omw.state.downed||'null'), partyFrame: JSON.parse(window.omw.state.partyFrame||'null'),
   partyWorld: JSON.parse(window.omw.state.partyWorld||'null'), pose: JSON.parse(window.omw.state.pose||'null'), cell: window.omw.state.cell||null })`;
 const evalJson = async (c, expr) => JSON.parse(String(await c.eval(expr)));
+const drawsExpr = (piece, re) => `(JSON.parse(window.omw.state.${PIECES[piece]}||'[]')).join(' | ').search(${re}) >= 0`;
+const saysExpr = (id, re) => `(function(){ var e = document.getElementById(${JSON.stringify(id)}); return !!e && ${re}.test(String(e.textContent || '')); })()`;
+const LIVE_IDS = { party: 'omw-party-live', downed: 'omw-dn-live' };
 
-async function setHud(c, on) {
-  await c.eval(setHudExpr(on));
-  await c.waitFor(switchedExpr(on), 15_000, `${c.name}: the engine HUD switched ${on ? 'on' : 'off'}`);
-}
-
-function compare(a, b, diffPath) {
-  if (!existsSync(a) || !existsSync(b)) return { error: 'a screenshot is missing' };
-  try {
-    const ia = decodePng(readFileSync(a)), ib = decodePng(readFileSync(b));
-    const cmp = compareImages(ia, ib);
-    writeFileSync(diffPath, encodePng(diffImage(ia, cmp)));
-    return { ssim: cmp.ssim, diffShare: cmp.diffShare, meanDelta: cmp.meanDelta };
-  } catch (e) {
-    return { error: errMsg(e) };
-  }
-}
-
-// One pair on one client. need: engine pieces the state must draw (a failure when one draws
-// nothing); hope: pieces that draw only with the newer HUD Lua (a note, not a failure). fast: no
-// settle before the shots (a notice lasts 4 s). during(): run before each shot, its promise
-// awaited after it (the give-up hold).
-async function pair(ctx, rows, state, c, { need = [], hope = [], fast = false, during = null, what = '' } = {}) {
+// One shot on one client. draws: {piece: [regex source, ...]} the engine piece must draw (waited
+// for); says: {party|downed: regex source} what the live region must have said (waited for);
+// hope: the same shape, a note when missing (a notice that may have aged out). fast: no settle
+// (a notice lasts 4 s). during(): run before the shot, its promise awaited after it.
+async function shot(ctx, rows, state, c, { draws = {}, says = {}, hope = {}, fast = false, during = null, what = '' } = {}) {
   const base = `${state}-${c.name}`;
-  const row = { state, client: c.name, what, html: `${base}-html.png`, engine: `${base}-engine.png`, diff: `${base}-diff.png`, json: `${base}.json`, problems: [], notes: [] };
-  const t0 = Date.now();
+  const row = { state, client: c.name, what, png: `${base}.png`, json: `${base}.json`, problems: [], notes: [] };
   const rec = { state, client: c.name, what };
+  const wait = fast ? 5_000 : 10_000;
   try {
-    await setHud(c, false);
-    if (!fast) await ctx.sleep(SETTLE_MS);
-    let held = during ? await during() : null;
-    rec.htmlAtMs = Date.now() - t0;
-    await c.screenshot(join(OUT, row.html));
-    rec.page = await evalJson(c, PAGE_STATE);
-    rec.lua = await evalJson(c, LUA_STATE);
-    if (held) { await held; await ctx.sleep(1500); }
-
-    await setHud(c, true);
-    for (const p of [...need, ...hope]) {
-      const ok = await c.waitFor(`JSON.parse(window.omw.state.${PIECES[p]}||'[]').length > 0`, fast ? 5_000 : 10_000, `${c.name}: the engine ${p} drew`)
-        .then(() => true, () => false);
-      if (!ok) (need.includes(p) ? row.problems : row.notes).push(`the engine ${p} drew nothing`);
+    const checks = [];
+    for (const [p, res] of Object.entries(draws)) for (const re of res) checks.push(c.waitFor(drawsExpr(p, re), wait, `${c.name}: the engine ${p} drew ${re}`).then(() => null, () => `the engine ${p} did not draw ${re}`));
+    for (const [k, re] of Object.entries(says)) checks.push(c.waitFor(saysExpr(LIVE_IDS[k], re), wait, `${c.name}: the ${k} live region said ${re}`).then(() => null, () => `the ${k} live region did not say ${re}`));
+    const hopes = [];
+    for (const [p, res] of Object.entries(hope)) for (const re of [].concat(res)) {
+      hopes.push(c.waitFor(LIVE_IDS[p] ? saysExpr(LIVE_IDS[p], re) : drawsExpr(p, re), wait, `${c.name}: ${p} ${re}`).then(() => null, () => `${p}: no ${re}`));
     }
+    row.problems.push(...(await Promise.all(checks)).filter(Boolean));
+    row.notes.push(...(await Promise.all(hopes)).filter(Boolean));
     if (!fast) await ctx.sleep(SETTLE_MS);
-    held = during ? await during() : null;
-    rec.engineAtMs = Date.now() - t0;
-    await c.screenshot(join(OUT, row.engine));
+    const held = during ? await during() : null;
+    rec.atMs = Date.now();
+    await c.screenshot(join(OUT, row.png));
     rec.engineDrawn = await evalJson(c, ENGINE_STATE);
-    rec.pageWhileEngine = await evalJson(c, PAGE_STATE);
-    rec.luaWhileEngine = await evalJson(c, LUA_STATE);
+    rec.live = await evalJson(c, LIVE_STATE);
+    rec.lua = await evalJson(c, LUA_STATE);
     if (held) await held;
+    for (const p of Object.keys(PIECES)) if (rec.engineDrawn.switches[p] !== 'on') row.problems.push(`hud_${p} is ${rec.engineDrawn.switches[p]}, not on (the default)`);
+    if (rec.live.gone.length) row.problems.push(`the page still has its HTML HUD: ${rec.live.gone.join(', ')}`);
   } catch (e) {
     row.problems.push(`ERROR ${errMsg(e)}`);
-  } finally {
-    await setHud(c, false).catch((e) => row.problems.push(`switching back off: ${errMsg(e)}`));
   }
-  rec.compare = compare(join(OUT, row.html), join(OUT, row.engine), join(OUT, row.diff));
-  Object.assign(row, { ssim: rec.compare.ssim ?? null, diffShare: rec.compare.diffShare ?? null, diffError: rec.compare.error ?? null,
-    pageTexts: pageTexts(rec.page), engineTexts: rec.engineDrawn ?? null });
-  if (rec.compare.error) row.problems.push(`diff: ${rec.compare.error}`);
+  Object.assign(row, { engineTexts: rec.engineDrawn ?? null, live: rec.live ?? null });
   rec.problems = row.problems; rec.notes = row.notes;
   writeFileSync(join(OUT, row.json), JSON.stringify(rec, null, 2) + '\n');
   ctx.log(`${state} ${c.name}: ${row.problems.length ? `PROBLEMS ${row.problems.join('; ')}` : 'ok'}${row.notes.length ? ` (notes: ${row.notes.join('; ')})` : ''}`
-    + `; ssim ${row.ssim}, ${Math.round((row.diffShare ?? 0) * 1000) / 10}% differ; engine ${JSON.stringify(rec.engineDrawn ? { p: rec.engineDrawn.party, c: rec.engineDrawn.compass, r: rec.engineDrawn.revive } : null)}`);
+    + `; engine ${JSON.stringify(rec.engineDrawn ? { p: rec.engineDrawn.party, c: rec.engineDrawn.compass, r: rec.engineDrawn.revive } : null)}`
+    + `; live ${JSON.stringify(rec.live ? { party: rec.live.party, downed: rec.live.downed } : null)}`);
   rows.push(row);
   return row;
-}
-
-// The page HUD's visible words, per piece, for the sheet (the JSON has everything).
-function pageTexts(p) {
-  if (!p) return null;
-  const out = { party: [], compass: [], revive: [] };
-  if (p.party?.on) { if (p.party.line) out.party.push(p.party.line); for (const r of p.party.rows) out.party.push(`${r.text}${r.bars.length ? ` [${r.bars.join(' ')}]` : ''}`); }
-  if (p.compass?.on) for (const k of p.compass.marks) out.compass.push(`${k.text} @${k.left}${k.help ? ' (help)' : ''}`);
-  if (p.downed?.on) out.revive.push(p.downed.title, `ring ${p.downed.bleed}${p.downed.bleedPaused ? ' II' : ''}`, ...(p.downed.hold !== null ? [`hold ring ${p.downed.hold}`] : []),
-    p.downed.who, p.downed.why, p.downed.help, `${p.downed.giveup}${p.downed.giveupFill && p.downed.giveupFill !== '0%' ? ` (fill ${p.downed.giveupFill})` : ''}`);
-  if (p.revive?.text) out.revive.push(`${p.revive.text}${p.revive.ring !== null ? ` (ring ${p.revive.ring})` : ''}`);
-  if (p.revive?.msg) out.revive.push(p.revive.msg);
-  if (p.protect?.on) out.revive.push(p.protect.text);
-  out.revive = out.revive.filter(Boolean);
-  return out;
 }
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
 function contactSheet(rows, meta) {
   const list = (o) => (o ? ['party', 'compass', 'revive'].map((k) => `<b>${k}</b>: ${(o[k] ?? []).map(esc).join(' &middot; ') || '&ndash;'}`).join('<br>') : '&ndash;');
+  const liveList = (l) => (l ? ['party', 'downed', 'story'].map((k) => `<b>${k}</b>: ${esc(l[k]) || '&ndash;'}`).join('<br>') : '&ndash;');
   const sections = STATES.filter((st) => rows.some((r) => r.state === st)).map((st) => {
     const trs = rows.filter((r) => r.state === st).map((r) => `<tr><th>${esc(r.client)}<br><small>${esc(r.what)}</small>`
-      + `<br><small>ssim ${r.ssim ?? '?'} / ${r.diffShare === null ? '?' : Math.round(r.diffShare * 1000) / 10 + '%'}</small>`
       + `${r.problems.length ? `<br><span class="bad">${r.problems.map(esc).join('<br>')}</span>` : ''}${r.notes.length ? `<br><span class="note">${r.notes.map(esc).join('<br>')}</span>` : ''}</th>`
-      + ['html', 'engine', 'diff'].map((k) => `<td><a href="${esc(r[k])}"><img src="${esc(r[k])}" loading="lazy" alt="${esc(`${st} ${r.client} ${k}`)}"></a></td>`).join('')
-      + `</tr><tr class="tx"><td></td><td>${list(r.pageTexts)}</td><td>${list(r.engineTexts)}</td><td><a href="${esc(r.json)}">${esc(r.json)}</a></td></tr>`).join('\n');
-    return `<h2>${esc(st)}</h2>\n<table><tr><th></th><th>page HUD (HTML)</th><th>engine HUD (openmw.ui)</th><th>diff</th></tr>\n${trs}\n</table>`;
+      + `<td><a href="${esc(r.png)}"><img src="${esc(r.png)}" loading="lazy" alt="${esc(`${st} ${r.client}`)}"></a></td>`
+      + `<td class="tx">${list(r.engineTexts)}<br><br>${liveList(r.live)}<br><a href="${esc(r.json)}">${esc(r.json)}</a></td></tr>`).join('\n');
+    return `<h2>${esc(st)}</h2>\n<table><tr><th></th><th>engine HUD (openmw.ui)</th><th>drawn texts / live regions</th></tr>\n${trs}\n</table>`;
   }).join('\n');
-  return `<!doctype html><html><head><meta charset="utf-8"><title>HUD look A/B</title><style>
+  return `<!doctype html><html><head><meta charset="utf-8"><title>HUD states</title><style>
 body{font:14px/1.4 system-ui,sans-serif;margin:16px;background:#111;color:#ddd}a{color:#9cf}table{border-collapse:collapse;width:100%}
 td,th{border:1px solid #333;padding:4px;vertical-align:top;text-align:left}th{width:9em}img{width:100%;display:block}
-tr.tx td{font-size:12px;color:#bbb}.bad{color:#f77}.note{color:#fc6}h2{margin-top:28px}
-</style></head><body><h1>s874: the in-play HUD, page vs engine (OT3-296)</h1>
-<p>${esc(meta)}</p><p>Each row is one client a moment apart: the page's HUD (switches off), the engine's (party, compass and revive on), and the
-perceptual difference. The texts under each pair are what each HUD reported (the page: its DOM; the engine: the hud*Drawn mirrors).</p>
+td.tx{width:30%;font-size:12px;color:#bbb}.bad{color:#f77}.note{color:#fc6}h2{margin-top:28px}
+</style></head><body><h1>s874: the in-play HUD, engine only (OT3-296)</h1>
+<p>${esc(meta)}</p><p>Each row is one client in one state: the engine's HUD (party frame, compass, revive HUD), the texts each piece
+drew (the hud*Drawn mirrors) and what the page's screen-reader live regions last said.</p>
 ${sections}</body></html>
 `;
 }
@@ -255,7 +187,10 @@ export default async function run(ctx) {
   const meta = `window ${windowSize}; hold ${HOLD_S} s, protection ${PROTECT_S} s; settle ${SETTLE_MS} ms; A ${idA} (leads), B ${idB}, C ${idC}; ${new Date().toISOString()}`;
   ctx.log(meta);
 
-  if (want('healthy')) await pair(ctx, rows, 'healthy', a, { need: ['party', 'compass'], what: 'A: frame + compass, all up' });
+  if (want('healthy')) {
+    await shot(ctx, rows, 'healthy', a, { draws: { party: ['/^s874b/im', '/s874c/i'], compass: ['/s874b/i', '/s874c/i'] },
+      says: { party: '/s874c/i' }, what: 'A: frame + compass, all up' });
+  }
 
   // C goes down.
   await downA(ctx, pc);
@@ -263,8 +198,10 @@ export default async function run(ctx) {
   await ctx.sleep(2_500);
   if (want('downed')) {
     await Promise.all([
-      pair(ctx, rows, 'downed', a, { need: ['party', 'compass'], what: 'A: C down with its countdown' }),
-      pair(ctx, rows, 'downed', c, { need: ['revive'], what: 'C: the downed panel' }),
+      shot(ctx, rows, 'downed', a, { draws: { party: ['/DOWN \\d+ s/'], compass: ['/\\+ s874c/i'] }, says: { party: '/s874c\\S* is down\\./i' },
+        what: 'A: C down with its countdown' }),
+      shot(ctx, rows, 'downed', c, { draws: { revive: ['/You are down/', '/\\d+ s until you bleed out/', '/Hold G to give up/'] },
+        says: { downed: '/^You are down\\./' }, what: 'C: the downed panel' }),
     ]);
   }
   if (want('help')) {
@@ -272,12 +209,16 @@ export default async function run(ctx) {
     await c.eval("window.omw.send('downed:help'); 1");
     await a.waitFor(`(function(){var d=JSON.parse(window.omw.state.downed||"{}");return (d.others||[]).some(function(o){return o.id===${idC}&&typeof o.helpAgoMs==='number';});})()`, 10_000, "A hears C's call for help")
       .catch((e) => problems.push(`help: ${errMsg(e)}`));
-    await pair(ctx, rows, 'help', a, { need: ['party', 'compass'], hope: ['revive'], fast: true, what: "A: C's help ping and the notice" });
+    await shot(ctx, rows, 'help', a, { draws: { party: ['/s874c/i'], compass: ['/\\+ s874c/i'] }, says: { downed: '/calls for help/' },
+      hope: { revive: '/calls for help/' }, fast: true, what: "A: C's help ping and the notice" });
   }
 
   // B at the body.
   await bToBody(ctx, pc);
-  if (want('prompt')) await pair(ctx, rows, 'prompt', b, { need: ['revive', 'party', 'compass'], what: 'B: the revive prompt' });
+  if (want('prompt')) {
+    await shot(ctx, rows, 'prompt', b, { draws: { revive: ['/(Hold|Press) Activate to revive s874c/i'], party: ['/s874c/i'], compass: ['/s874c/i'] },
+      says: { downed: '/to revive s874c/i' }, what: 'B: the revive prompt' });
+  }
 
   // B holds Activate through a long hold; every shot lands mid-hold.
   const revived0 = serverEvents(ctx, 'downed.revived', idC).length;
@@ -294,9 +235,11 @@ export default async function run(ctx) {
   if (want('holding')) {
     const t = Date.now();
     await Promise.all([
-      pair(ctx, rows, 'holding', b, { need: ['revive'], what: 'B: the hold mid-way' }),
-      pair(ctx, rows, 'holding', c, { need: ['revive'], what: 'C: being revived' }),
-      pair(ctx, rows, 'holding', a, { need: ['party', 'compass'], what: 'A: C being revived' }),
+      shot(ctx, rows, 'holding', b, { draws: { revive: ['/Reviving s874c/i'] }, what: 'B: the hold mid-way' }),
+      shot(ctx, rows, 'holding', c, { draws: { revive: ['/is reviving you/', '/paused while you are being revived/'] }, says: { downed: '/is reviving you\\./' },
+        what: 'C: being revived' }),
+      shot(ctx, rows, 'holding', a, { draws: { party: ['/being revived/'], compass: ['/s874c/i'] }, says: { party: '/s874c\\S* is being revived\\./i' },
+        what: 'A: C being revived' }),
     ]);
     const used = (Date.now() - t) / 1000;
     if (used > HOLD_S - 5) problems.push(`the holding pairs took ${Math.round(used)} s of a ${HOLD_S} s hold: the last shots may be after it (MEASURE_HUD_HOLD_S)`);
@@ -306,19 +249,20 @@ export default async function run(ctx) {
   const upAt = Date.now();
   if (want('revived')) {
     await Promise.all([
-      pair(ctx, rows, 'revived', c, { need: ['revive'], fast: true, what: 'C: revived by B, protected' }),
-      pair(ctx, rows, 'revived', b, { hope: ['revive'], fast: true, what: 'B: "You revived C"' }),
+      shot(ctx, rows, 'revived', c, { draws: { revive: ['/Protected \\d+ s/'] }, says: { downed: '/revived you/' }, hope: { revive: '/revived you/' },
+        fast: true, what: 'C: revived by B, protected' }),
+      shot(ctx, rows, 'revived', b, { hope: { revive: '/You revived/', downed: '/You revived/' }, fast: true, what: 'B: "You revived C"' }),
     ]);
   }
 
   // C two cells north of A (exterior to exterior: snapto keeps the cell type), then back.
-  await c.cmd('snapto:-12300,-53100,512'); // cell -2,-7, as s872
+  await c.cmd('snapto:-12300,-53100,512'); // cell -2,-7 (as the retired s872 did)
   await a.waitFor(`(function(){var r=${rowExpr('s874c')};return !!r&&typeof r.cell==='string'&&r.cell!==String(window.omw.state.cell||'');})()`, 60_000, "A's frame has C in another cell");
   await ctx.sleep(3_000);
   if (want('apart')) {
     const w = JSON.parse(await a.eval("window.omw.state.partyWorld||'null'"));
     if (!w?.anchorId) problems.push(`apart: no story anchor in A's partyWorld (${JSON.stringify(w)}), so neither HUD can say "apart"`);
-    await pair(ctx, rows, 'apart', a, { need: ['party'], what: 'A: C two cells away (apart)' });
+    await shot(ctx, rows, 'apart', a, { draws: { party: w?.anchorId ? ['/apart/'] : ['/s874c/i'] }, what: 'A: C two cells away (apart)' });
   }
   await snapNear(ctx, c, pa.x - 700, pa.y, pa.z);
 
@@ -330,8 +274,10 @@ export default async function run(ctx) {
   if (want('giveup')) {
     await c.eval("document.getElementById('canvas').focus(); 1").catch(() => {});
     const ends0 = serverEvents(ctx, 'downed.end', idC).length;
-    await pair(ctx, rows, 'giveup', c, { need: ['revive'], what: `C: G held ${GIVE_MS} ms of 2 s`,
+    const r = await shot(ctx, rows, 'giveup', c, { draws: { revive: ['/Hold G to give up/'] }, what: `C: G held ${GIVE_MS} ms of 2 s`,
       during: async () => { const h = c.keyHold(G, GIVE_MS); await ctx.sleep(Math.round(GIVE_MS / 2)); return h; } });
+    const gj = JSON.parse(readFileSync(join(OUT, r.json), 'utf8'));
+    if (gj.engineDrawn?.switches?.giveup !== 'on') r.problems.push(`the page did not tell the engine the give-up hold started (hud_giveup ${gj.engineDrawn?.switches?.giveup})`);
     if (serverEvents(ctx, 'downed.end', idC).length > ends0) problems.push('giveup: the partial G hold gave up (the event clock saw 2 s)');
   }
 
@@ -339,15 +285,14 @@ export default async function run(ctx) {
   await c.close();
   await a.waitFor(`(function(){var r=${rowExpr('s874c')};return !!r&&r.cell===undefined&&r.playerId===undefined;})()`, 60_000, "A's frame has C offline");
   await ctx.sleep(1_000);
-  if (want('offline')) await pair(ctx, rows, 'offline', a, { need: ['party'], what: 'A: C offline' });
+  if (want('offline')) await shot(ctx, rows, 'offline', a, { draws: { party: ['/offline/'] }, says: { party: '/s874c\\S* went offline\\./i' }, what: 'A: C offline' });
 
   const failures = [...problems, ...rows.flatMap((r) => r.problems.map((p) => `${r.state} ${r.client}: ${p}`))];
   const index = { measure: 'hud-ab', ticket: 'OT3-296', window: windowSize, holdS: HOLD_S, protectS: PROTECT_S, settleMs: SETTLE_MS, smokeGl: process.env.SMOKE_GL ?? null,
-    ids: { a: idA, b: idB, c: idC }, pairs: rows, pass: failures.length === 0, failures };
+    ids: { a: idA, b: idB, c: idC }, shots: rows, pass: failures.length === 0, failures };
   writeFileSync(join(OUT, 'index.json'), JSON.stringify(index, null, 2) + '\n');
   writeFileSync(join(OUT, 'index.html'), contactSheet(rows, meta));
   for (const x of [a, b]) for (const e of x.luaErrors()) failures.push(`${x.name} Lua error: ${e.slice(0, 200)}`);
-  ctx.log(`RESULT: ${failures.length ? 'FAIL' : 'PASS'}: ${rows.length} pairs -> ${join(OUT, 'index.json')} (contact sheet index.html)${failures.length ? `: ${failures.slice(0, 8).join('; ')}` : ''}`);
-  ctx.log('NOT JUDGED: which HUD looks better, or whether the HTML versions can go. Read harness-out/hud-ab/index.html.');
+  ctx.log(`RESULT: ${failures.length ? 'FAIL' : 'PASS'}: ${rows.length} shots -> ${join(OUT, 'index.json')} (contact sheet index.html)${failures.length ? `: ${failures.slice(0, 8).join('; ')}` : ''}`);
   assert.equal(failures.length, 0, failures.join('; '));
 }

@@ -25,14 +25,14 @@ const en = STRINGS.en;
 const JS_REGIONS: [string, string][] = [
   ['function openSocial(){', '// ================================ FEATURE TOUR'], // Social: every tab, fellowship, inspect, trade card
   ['function askConfirm(', 'function showNotice('],
-  ["var partySig = '';", 'setInterval(renderParty, 500);'], // the page's party frame
+  ['/*PARTYLIVE*/', 'setInterval(partyLiveTick, 500);'], // what the party live region says (OT3-296)
   ['// ==== OT3-273 PARTY WORLD JS: BEGIN', '// ==== OT3-273 PARTY WORLD JS: END'],
   ['// ==== OT3-294 DOWNED JS: BEGIN', '// ==== OT3-294 DOWNED JS: END'],
   ['function tcSettingsRow(', '// ==== OT3-296 TOUCH JS: END'],
   ['// OT3-278: A SERVER PROMPT NEVER TAKES THE SCREEN', 'if (cs > seenChatSeq)'], // trade ask / follow / finder toasts
 ];
 const MARKUP_REGIONS: [string, string][] = [
-  ['<div id="omw-party"', '<!-- ==== OT3-273 PARTY WORLD MARKUP: BEGIN'],
+  ['<div class="omw-sr" id="omw-party-live"', '<!-- ==== OT3-273 PARTY WORLD MARKUP: BEGIN'],
   ['<!-- ==== OT3-273 PARTY WORLD MARKUP: BEGIN', '<!-- ==== OT3-273 PARTY WORLD MARKUP: END'],
   ['<!-- ==== OT3-294 DOWNED MARKUP: BEGIN', '<!-- ==== OT3-294 DOWNED MARKUP: END'],
   ['<div id="omw-social"', '<div id="omw-tour"'], // Social's header and the confirmation dialog

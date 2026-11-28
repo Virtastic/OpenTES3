@@ -24,11 +24,18 @@ export default async function run(ctx) {
   // ---- (c) bleed out --------------------------------------------------------------------
   await downA(ctx, p);
   const t0 = Date.now();
-  // The ring counts down locally from the server's number.
+  // The bleed-out counts down locally from the server's number: in the engine's downed panel
+  // (OT3-296, reviveui.lua: "<n> s until you bleed out", mirrored as hudReviveDrawn) and in the
+  // page's screen-reader timer.
   const s1 = (await downedOf(a)).self.bleedMs;
   await ctx.sleep(3_000);
-  const ring = Number(await a.eval('document.querySelector("#omw-dn-bleed .num").textContent'));
-  assert.ok(ring <= Math.ceil(s1 / 1000) - 2, `the bleed ring runs down (${s1} ms -> ${ring} s shown)`);
+  const drawn = JSON.parse(String(await a.eval("window.omw.state.hudReviveDrawn||'[]'")) || '[]');
+  const line = drawn.map((t) => /^(\d+) s until you bleed out/.exec(t)).find(Boolean);
+  assert.ok(line, `the engine draws the bleed-out seconds: ${JSON.stringify(drawn)}`);
+  const ring = Number(line[1]);
+  assert.ok(ring <= Math.ceil(s1 / 1000) - 2, `the bleed bar runs down (${s1} ms -> ${ring} s shown)`);
+  const sr = String(await a.eval('document.getElementById("omw-dn-bleed").getAttribute("aria-label")'));
+  assert.match(sr, /^\d+ seconds until you bleed out/, 'the screen-reader timer says it too');
   await a.waitFor('(function(){var d=JSON.parse(window.omw.state.downed||"{}");return d.on&&!d.self;})()', 45_000, 'the overlay clears at the bleed-out');
   const bledOutAt = Date.now(); // the server ended the down before the overlay cleared
   ctx.log(`bled out after ${((bledOutAt - t0) / 1000).toFixed(1)} s`);

@@ -12,6 +12,8 @@ The removing commits are on the OpenTES3 branch (`git log --grep 'OT3-31'`, etc.
 - OT3-51 `acac47b7`: journal, globals, factions, bounty and topics are per character, never relayed.
 - OT3-82 `4ebc7ffa`: corpse and container loot is per character (each looter takes from their own copy).
 - OT3-155 `69fbaf4d`: a conversation is not a lock; any number of players talk to one NPC.
+- OT3-296: the in-play HUD (party frame, compass, revive HUD) is the engine's own GUI; the page's
+  HTML versions are removed.
 
 | scenario | what it tested | removed by |
 |---|---|---|
@@ -33,3 +35,4 @@ The removing commits are on the OpenTES3 branch (`git log --grep 'OT3-31'`, etc.
 | s60b-journal-off | `[sharing] journal = false` stops the relay | OT3-51 (nothing relays a journal whatever the key says; the key is no longer read). Covered by s197 without any rule |
 | s61-dialogue-lock | one player at a time may talk to an NPC; the second is refused and told who holds it | OT3-155 (every requester is granted). Replaced by s202-three-talk-to-fargoth |
 | s111-loot-the-kill | a corpse is ONE shared container: A's put is seen by B, both race a take and exactly one wins | OT3-82 (each character loots its own copy). Replaced by the own-loot steps of s198-party-kill-credit |
+| s872-party-compass-html | the page's HTML compass strip (#omw-compass): on for a party, each member at its bearing, pinned to the edge behind, no mark for another cell | OT3-296 (the HTML compass is gone). The engine compass's bearing, pins and downed pings are unit-tested in the Lua runner (partyui.lua); s873 and s874 see it drawn |

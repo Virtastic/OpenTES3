@@ -34,7 +34,7 @@ local sleepHook = require('scripts.mp.sleephook').new({
 local plates = nil -- OT3-99: built on first use (needs the engine camera and ui)
 local platesParty = {} -- OT3-278: playerId -> {hp, busy} of our party members (PartyUpdate)
 local platesOn = true -- the page persists the toggle and re-sends it as plates:on|off at boot
-local partyUi = nil -- OT3-296: party frame + compass in the engine GUI (built below; off until hud:<what>:on)
+local partyUi = nil -- OT3-296: party frame, compass and revive HUD in the engine GUI (built below; on unless hud:<what>:off)
 -- ==== OT3-273 PARTY WORLD: BEGIN -- whose story we are in (scripts/mp/partyworld.lua) ====
 -- One table for the page, folded from PhaseShift and PartyState.phase; mirrored as partyWorld
 -- (the page's party-frame line, toast and Stories panel) and phaseShift (the scenario harness).
@@ -204,8 +204,8 @@ local pendingTestEquip = nil -- harness 'equip:<id>:<slot>': equip once the gran
 
 local function cellKey() return shared.cellKeyOf(self.cell) end
 -- OT3-296: the engine-GUI party frame and compass. The state is fed always (cheap: a few table writes per
--- event); the widgets are built only on the first draw after the page turned it on, and never
--- on the sim peer.
+-- event); the widgets are built only on the first draw (they are on by default: the page's HTML
+-- versions are gone), and never on the sim peer.
 do
     local partyui = require('scripts.mp.partyui')
     local penv = nil
@@ -1378,8 +1378,8 @@ local function dispatch(cmd)
             platesOn = platesCmd ~= 'off'
             if plates then plates.setEnabled(platesOn) end
         end
-        -- OT3-296: in-play HUD pieces drawn by the engine GUI instead of the page, one switch
-        -- each while both exist ('hud:party|compass:on|off'; the page persists the choice).
+        -- OT3-296: in-play HUD pieces drawn by the engine GUI, on by default; 'hud:party|compass|revive:on|off'
+        -- switches one (a QA switch: the page no longer has a setting for them).
         -- OT3-652: 'hud:net:on|off', the connection indicator (on unless the player hid it).
         -- 'hud:giveup:on|off' is not a piece: the page's give-up hold started / ended, which the
         -- engine downed panel draws as a bar (reviveui.setGiveUp; mirrored as hud_giveup).
@@ -2137,6 +2137,13 @@ local script = {
                     pcall(plates.update, dt)
                     local t1 = core.getRealTime()
                     pcall(plates.mirror, t1 - t0, t1, function(k, v) mp.set(k, v) end, json.encode)
+                end
+                if partyUi and not partyUi.mirrored then -- OT3-296: each piece's switch as it starts (on), for the scenarios
+                    partyUi.mirrored = true
+                    for _, w in ipairs({ 'party', 'compass', 'revive' }) do
+                        local piece = ({ party = partyUi.frame, compass = partyUi.compass, revive = partyUi.revive })[w]
+                        pcall(mp.set, 'hud_' .. w, piece and piece.enabled and 'on' or 'off')
+                    end
                 end
                 if partyUi and partyUi.active() then step('partyUi', function() partyUi.update(dt) end) end -- OT3-296
                 if partyUi and partyUi.map then step('partyMap', function() partyUi.map.update(core.getRealTime()) end) end -- OT3-744
