@@ -904,6 +904,22 @@ namespace MWGui
         return mMessageBoxManager->readPressedButton();
     }
 
+    bool WindowManager::describeInteractiveMessageBox(std::string& text, std::vector<std::string>& buttons) const
+    {
+        const InteractiveMessageBox* box
+            = mMessageBoxManager != nullptr ? mMessageBoxManager->getInteractiveMessageBox() : nullptr;
+        if (box == nullptr || box->mMarkedToDelete)
+            return false;
+        text = box->getMessageText();
+        buttons = box->getButtonCaptions();
+        return true;
+    }
+
+    bool WindowManager::pressInteractiveMessageBoxButton(std::size_t index)
+    {
+        return mMessageBoxManager != nullptr && mMessageBoxManager->pressInteractiveButton(index);
+    }
+
     std::string_view WindowManager::getGameSettingString(std::string_view id, std::string_view defaultValue)
     {
         const ESM::GameSetting* setting = mStore->get<ESM::GameSetting>().search(id);

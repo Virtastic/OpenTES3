@@ -302,6 +302,8 @@ namespace MWGui
             bool block = false, int defaultFocus = -1) override;
 
         int readPressedButton() override; ///< returns the index of the pressed button or -1 if no button was pressed
+        bool describeInteractiveMessageBox(std::string& text, std::vector<std::string>& buttons) const override;
+        bool pressInteractiveMessageBoxButton(std::size_t index) override;
                                           ///< (->MessageBoxmanager->InteractiveMessageBox)
 
         void update(float duration);

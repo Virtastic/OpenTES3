@@ -449,6 +449,33 @@ namespace MWGui
         return mButtonPressed;
     }
 
+    std::string InteractiveMessageBox::getMessageText() const
+    {
+        return mMessageWidget->getCaption().asUTF8();
+    }
+
+    std::vector<std::string> InteractiveMessageBox::getButtonCaptions() const
+    {
+        std::vector<std::string> captions;
+        captions.reserve(mButtons.size());
+        for (const MyGUI::Button* button : mButtons)
+            captions.push_back(button->getCaption().asUTF8());
+        return captions;
+    }
+
+    bool InteractiveMessageBox::pressButton(std::size_t index)
+    {
+        if (mMarkedToDelete || index >= mButtons.size())
+            return false;
+        buttonActivated(mButtons[index]);
+        return true;
+    }
+
+    bool MessageBoxManager::pressInteractiveButton(std::size_t index)
+    {
+        return mInterMessageBoxe != nullptr && mInterMessageBoxe->pressButton(index);
+    }
+
 #ifdef OMW_TEST_HOOKS
     std::string InteractiveMessageBox::testMessage() const
     {

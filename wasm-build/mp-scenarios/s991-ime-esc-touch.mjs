@@ -294,12 +294,43 @@ const TOUCH_WHY = `(function(){ var s = window.omw.state, q = function(id, c){ v
     uiHold: !!window.__omwUiHold, locked: !!document.pointerLockElement, lastPointer: window.__s991ptr || null, pref: pref,
     state: s.state, chargenDone: s.chargenDone, simReady: s.simReady, tour: q('omw-tour', 'show'), ask: q('omw-ask', 'show'),
     keys: q('omw-keys', 'show'), social: q('omw-social', 'show'), chat: q('omw-chat', 'active'), uname: !!document.getElementById('omw-uname'),
-    offer: q('omw-touch-offer', 'on'), stance: s.stance, dialogueLock: s.dialogueLock || null }); })()`;
+    offer: q('omw-touch-offer', 'on'), stance: s.stance, dialogueLock: s.dialogueLock || null,
+    msgBox: s.msgBox === undefined ? 'no mirror' : (s.msgBox || null), msgBoxRow: document.getElementById('omw-touch').getAttribute('data-msgbox') }); })()`;
 const touchWhy = async (t) => JSON.parse(await t.eval(TOUCH_WHY));
+/** OT3-995: a script's message box up (the page's answer row, #omw-tc-msgbox), its text from the
+ *  engine's msgBox mirror and its page buttons; null when none is. */
+const MSGBOX = `(function(){ var r = document.getElementById('omw-touch'); if (!r || r.getAttribute('data-mode') !== 'menu' || r.getAttribute('data-msgbox') !== 'on') return 'null';
+  var v = null; try { v = JSON.parse(window.omw.state.msgBox || 'null'); } catch (e) {}
+  return JSON.stringify({ text: v && v.t || '', buttons: Array.prototype.map.call(document.querySelectorAll('#omw-tc-msgbox button'), function(b){ return b.textContent; }) }); })()`;
+/** OT3-995: answer a script's message box WITH A FINGER, as a tablet player must: 644b6c49 walked B
+ *  past the CharGenJournalMessage activator by the census office ("Press J to use your journal ...
+ *  Good luck." / "Ok") and the touch layer sat in menu mode with only Back, which cannot close such
+ *  a box. Taps the box's first choice (the Ok of a tutorial box) on the page's answer row. */
+async function answerBoxByTouch(ctx, t, what) {
+  const box = JSON.parse(await t.eval(MSGBOX));
+  if (!box) return false;
+  assert.ok(box.buttons.length > 0, `${what}: a message box is up with no answer buttons on the page`);
+  const back = await t.eval(`(function(){ var b = document.querySelector('#omw-touch [data-tc="back"]'); return !!b && b.getBoundingClientRect().width > 0; })()`);
+  assert.equal(back, false, `${what}: Back shows under a message box it cannot close`);
+  await t.tap('#omw-tc-msgbox button', 120);
+  const gone = await t.waitFor(`String(window.omw.state.uiMode||'none') !== 'MessageBox' && !window.omw.state.msgBox`, 10_000, 'the tapped answer closed the box').then(() => true, () => false);
+  assert.ok(gone, `${what}: a tap on "${box.buttons[0]}" did not close the message box "${box.text.slice(0, 120)}" ${JSON.stringify(await touchWhy(t))}`);
+  ctx.log(`  ok: a script's message box ("${box.text.slice(0, 80)}", buttons ${JSON.stringify(box.buttons)}) answered with a finger (${what})`);
+  return true;
+}
 /** The touch controls in play, or a failure that says which input hid them (the 01d9ab99 run
- *  timed out on "touch controls in play" with nothing to read). */
-async function inPlay(t, what, ms = 15_000) {
-  if (await t.waitFor(MODE('game'), ms, what).then(() => true, () => false)) return;
+ *  timed out on "touch controls in play" with nothing to read). A script's message box on the way
+ *  (a tutorial box the walk set off, OT3-995) is answered by touch first, as a player would. */
+async function inPlay(ctx, t, what, ms = 15_000) {
+  const until = Date.now() + ms;
+  for (let boxes = 0; ; ) {
+    if (await t.waitFor(`${MODE('game')} || (document.getElementById('omw-touch').getAttribute('data-msgbox') === 'on')`, Math.max(1000, until - Date.now()), what).then(() => true, () => false)) {
+      if (await t.eval(MODE('game'))) return;
+      if (boxes++ < 3 && await answerBoxByTouch(ctx, t, what)) continue;
+    }
+    if (Date.now() >= until || boxes > 3) break;
+    await ctx.sleep(250);
+  }
   throw new Error(`${what}: the touch controls stayed out of play ${JSON.stringify(await touchWhy(t))}`);
 }
 /** OT3-994: put the crosshair on the NPC's body as a hand does, from its live position (a
@@ -348,7 +379,7 @@ async function tabletPlay(ctx, a, t) {
   // 2. WEAPON: the blade in hand (setup), drawn with the touch button.
   await t.cmd('equip:iron longsword:16');
   await t.waitFor(`(window.omw.state.equippedIds||"").indexOf("iron longsword") >= 0`, 15_000, 'the blade is in hand');
-  await inPlay(t, 'touch controls in play');
+  await inPlay(ctx, t, 'touch controls in play');
   await t.tap(BTN('weapon'));
   if (!(await t.waitFor(`window.omw.state.stance === "weapon"`, 15_000, 'the Weapon button drew').then(() => true, () => false))) {
     if (String(await t.eval('window.omw.state.stance')) !== 'weapon') await t.tap(BTN('weapon')); // a player taps again
@@ -455,7 +486,7 @@ async function tabletPlay(ctx, a, t) {
     await moveNear(ctx, t, 'fargoth', { reach: 140, side: i * Math.PI / 2 });
     await ctx.sleep(800);
     if (i > 0 && await t.eval(DIALOGUE)) { talked = true; ctx.log(`  (the conversation from Use ${i} opened after its 10 s)`); break; }
-    await inPlay(t, 'touch controls in play');
+    await inPlay(ctx, t, 'touch controls in play');
     const aim = await aimAtBody(ctx, t, 'fargoth');
     await t.tap(BTN('activate'), 150);
     talked = await t.waitFor(DIALOGUE, 10_000, 'the Use button opened a conversation').then(() => true, () => false);
@@ -468,14 +499,14 @@ async function tabletPlay(ctx, a, t) {
   await t.waitFor(MODE('menu'), 15_000, 'in a window the touch controls shrink to Back').catch(async (e) => { throw new Error(`${e.message} ${JSON.stringify(await touchWhy(t))}`); });
   await t.tap(BTN('back'));
   await t.waitFor(`String(window.omw.state.uiMode||'none') === 'none'`, STEP, 'the touch Back button closed the conversation');
-  await inPlay(t, 'the touch controls are back in play');
+  await inPlay(ctx, t, 'the touch controls are back in play');
   ctx.log(`ok: Use talked to Fargoth (server lock granted), Back closed it (lock now ${await t.eval('window.omw.state.dialogueLock')})`);
 
   // 8. SOCIAL: the button opens the page's panel (a tablet has no O), its x closes it.
   await tapUntil(ctx, t, BTN('social'), `document.getElementById('omw-social').classList.contains('show')`, 'the touch Social button opened Social');
   await ctx.sleep(800);
   await tapUntil(ctx, t, '#omw-social-close', `!document.getElementById('omw-social').classList.contains('show')`, 'a tap on Social\'s x closed it');
-  await inPlay(t, 'the touch controls are back in play after Social');
+  await inPlay(ctx, t, 'the touch controls are back in play after Social');
   ctx.log('ok: the Social button opened Social and a tap closed it');
 
   // 9. CHAT from the tablet: the Chat button, a software keyboard's text (insertText: what a
@@ -491,7 +522,7 @@ async function tabletPlay(ctx, a, t) {
   await expectValue(t, '', 'Enter sent the tablet\'s line');
   await t.key({ ...ENTER, text: '\r' });
   await t.waitFor(`!document.getElementById('omw-chat').classList.contains('active')`, 5000, 'an Enter on the empty line closed the chat');
-  await inPlay(t, 'the touch controls are back in play after chat');
+  await inPlay(ctx, t, 'the touch controls are back in play after chat');
   ctx.log(`ok: the tablet chatted "${line}" to A, and an Enter on the empty line closed the chat`);
   // 10. OT3-971: THE CHAT'S x. A touch player has no Esc, and the Enter above is not something a
   //     player finds: the chat opens again and a tap on its on-screen close shuts it, the press
@@ -509,7 +540,7 @@ async function tabletPlay(ctx, a, t) {
   const after = JSON.parse(await t.eval(`JSON.stringify({ focus: document.activeElement ? (document.activeElement.id || document.activeElement.tagName) : null, hold: !!window.__omwUiHold })`));
   assert.equal(after.focus, 'canvas', `the focus went to ${after.focus} after the x, not back to the game`);
   assert.equal(after.hold, false, 'the chat\'s x left an overlay hold behind');
-  await inPlay(t, 'the touch controls are back in play after the chat\'s x');
+  await inPlay(ctx, t, 'the touch controls are back in play after the chat\'s x');
   await noLock(t, 'at the end');
   ctx.log(`ok: a tap on the chat's x (${cx.w}x${cx.h}) closed it, the game has the focus; free-cursor camera turns on the tablet: ${await t.eval('(window.__omwMouse||{}).free')}`);
 }

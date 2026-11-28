@@ -89,3 +89,30 @@ test('OT3-994: every element touchWhy reads exists on the page, and tcMode reads
   const read = [...new Set([...m[1]!.matchAll(/o\.(\w+)/g)].map((x) => x[1]))].sort();
   assert.deepEqual(read, ['locked', 'mouse', 'on', 'ready', 'uiHold', 'uiMode'], 'tcMode inputs changed: teach s991 touchWhy the new one');
 });
+
+// OT3-995: on 644b6c49 step 7's moveNear put B beside Fargoth, inside 300 u of the census office's
+// CharGenJournalMessage activator, and its MessageBox ("Press J to use your journal ... Good luck."
+// / "Ok") held the touch layer in menu mode until inPlay gave up. A player meets that box; s991
+// answers it as a tablet player can: a tap on the page's answer row, never a key or a test hook.
+test('OT3-995: s991 answers a script message box with a finger on the page row, and says so', { skip }, () => {
+  const src = readFileSync(S991, 'utf8');
+  const fn = /async function inPlay\(ctx, t, what, ms = 15_000\) \{([\s\S]*?)\n\}/.exec(src);
+  assert.ok(fn, 'inPlay(ctx, ...)');
+  assert.match(fn[1]!, /await answerBoxByTouch\(ctx, t, what\)/, 'inPlay answers a box on the way');
+  assert.match(fn[1]!, /throw new Error\(`\$\{what\}: the touch controls stayed out of play \$\{JSON\.stringify\(await touchWhy\(t\)\)\}`\)/);
+  const ans = /async function answerBoxByTouch\(ctx, t, what\) \{([\s\S]*?)\n\}/.exec(src);
+  assert.ok(ans, 'answerBoxByTouch');
+  assert.match(ans[1]!, /await t\.tap\('#omw-tc-msgbox button', 120\)/, 'a finger on the page answer button');
+  assert.doesNotMatch(ans[1]!, /t\.key\(|t\.cmd\(|testDialogue|clickAt/, 'no key, bridge command or test hook answers it');
+  assert.match(ans[1]!, /Back shows under a message box it cannot close/);
+  assert.equal([...src.matchAll(/await inPlay\(t,/g)].length, 0, 'every call passes ctx');
+  assert.match(src, /\bmsgBox: s\.msgBox === undefined \? 'no mirror'/, 'touchWhy reports the box');
+});
+
+test('OT3-995: what s991 reads of the answer row exists on the page', { skip: skipPage }, () => {
+  const html = readFileSync(PAGE, 'utf8');
+  assert.match(html, /id="omw-tc-msgbox"/);
+  assert.match(html, /root\.setAttribute\('data-msgbox', 'on'\)/);
+  assert.match(html, /root\.removeAttribute\('data-msgbox'\)/);
+  assert.match(html, /mirror: m\.msgBox/, 'the row reads the msgBox mirror s991 reads');
+});

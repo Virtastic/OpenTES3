@@ -23,13 +23,14 @@ type Stick = { f: number; s: number; run: boolean };
 function math() {
   const m = /\/\*TOUCHMATH\*\/([\s\S]*?)\/\*END TOUCHMATH\*\//.exec(html);
   assert.ok(m, 'math block present');
-  return new Function(`${m[1]}; return { tcStick, tcStickCmd, tcPref, tcMode, tcLookFlush, TC_KEYS };`)() as {
+  return new Function(`${m[1]}; return { tcStick, tcStickCmd, tcPref, tcMode, tcLookFlush, TC_KEYS, tcMsgBoxView };`)() as {
     tcStick(dx: number, dy: number, r: number): Stick;
     tcStickCmd(st: Stick): string;
     tcPref(stored: string | null, coarse: boolean): string;
     tcMode(o: Record<string, unknown>): string;
     tcLookFlush(acc: { x: number; y: number }): string;
     TC_KEYS: Record<string, { key: string; code: string; keyCode: number }>;
+    tcMsgBoxView(o: Record<string, unknown>): { text: string; buttons: { label: string; cmd: string }[] } | null;
   };
 }
 
@@ -155,4 +156,49 @@ test('touch JS: independent pointers, holds release on every path, bridge comman
   for (const op of ['jump', 'weapon', 'spell', 'inv', 'journal']) assert.match(lua, new RegExp(`${op} = '`), `touch.lua maps ${op}`);
   const pl = readFileSync(new URL('../../openmw/files/data/scripts/mp/player.lua', import.meta.url), 'utf8');
   assert.match(pl, /PAGE_COMMANDS = \{[^}]*\btouch = true\b/, 'touch is allowed in a release build');
+});
+
+// OT3-995: s991 on 644b6c49 -- the tablet player walked past the CharGenJournalMessage activator by
+// the census office ("Press J to use your journal ... Good luck." / "Ok") and the touch layer sat in
+// menu mode with only Back, which cannot close a script's message box (InteractiveMessageBox::exit
+// is false); its Ok is a MyGUI button on the canvas. The page now draws the box's choices.
+test('touch: a script message box gets page answer buttons; Back hides under it (OT3-995)', opts, () => {
+  const { tcMsgBoxView } = math();
+  const journal = JSON.stringify({ t: 'Press J to use your journal and review what you\'ve been told. ... Good luck.', b: ['Ok'] });
+  assert.deepEqual(tcMsgBoxView({ mirror: journal, uiMode: 'MessageBox', actions: true }),
+    { text: 'Press J to use your journal and review what you\'ve been told. ... Good luck.', buttons: [{ label: 'Ok', cmd: 'touch:msgbox:0' }] });
+  const yn = tcMsgBoxView({ mirror: JSON.stringify({ t: 'Rest here?', b: ['Yes', 'No'] }), uiMode: 'Dialogue', actions: true });
+  assert.deepEqual(yn?.buttons, [{ label: 'Yes', cmd: 'touch:msgbox:0' }, { label: 'No', cmd: 'touch:msgbox:1' }], 'each choice, in GetButtonPressed order, over any window');
+  assert.equal(tcMsgBoxView({ mirror: '', uiMode: 'Interface', actions: true }), null, 'no box: nothing');
+  assert.equal(tcMsgBoxView({ mirror: '', uiMode: 'MessageBox', actions: true }), null, 'the engine says no box (answered, closing): nothing');
+  assert.equal(tcMsgBoxView({ mirror: '{bad', uiMode: 'Interface', actions: true }), null, 'junk: nothing');
+  assert.equal(tcMsgBoxView({ mirror: JSON.stringify({ t: 'x', b: Array.from({ length: 20 }, (_, i) => 'b' + i) }), uiMode: 'MessageBox', actions: true })?.buttons.length, 12);
+  // An engine baked before mp.messageBox: one OK = Activate (Return on the box's default button).
+  assert.deepEqual(tcMsgBoxView({ mirror: undefined, uiMode: 'MessageBox', actions: true }), { text: '', buttons: [{ label: 'OK', cmd: 'touch:activate' }] });
+  assert.deepEqual(tcMsgBoxView({ mirror: undefined, uiMode: 'MessageBox', actions: false })?.buttons, [{ label: 'OK', cmd: '' }], 'no executeAction either: the Space key');
+  assert.equal(tcMsgBoxView({ mirror: undefined, uiMode: 'Dialogue', actions: true }), null);
+
+  const mk = block('MARKUP'), css = block('CSS'), js = block('JS');
+  assert.match(mk, /<div class="msgbox" id="omw-tc-msgbox" role="group" aria-label="Answer the message"><\/div>\n<\/div>/, 'inside #omw-touch');
+  assert.match(css, /#omw-touch\[data-mode="menu"\]\[data-msgbox="on"\] \.msgbox\{ display:flex; \}/, 'shown in a window while a box is up');
+  assert.match(css, /#omw-touch\[data-msgbox="on"\] \.top button\[data-tc="back"\]\{ display:none; \}/, 'Back, which cannot close a box, hides');
+  assert.match(css, /#omw-touch \.msgbox button\{ width:auto; min-width:96px; height:auto; min-height:48px;/, 'a finger-sized target');
+  assert.match(css, /#omw-touch \.msgbox\{[^}]*pointer-events:none; \}/, 'only the buttons take touches');
+  assert.match(js, /tcMsgBoxDraw\(mode === 'menu' \? tcMsgBoxView\(\{ mirror: m\.msgBox, uiMode: m\.uiMode, actions: tcActions\(\) \}\) : null\);/);
+  assert.match(js, /if \(c\) cmd\(c\); else \{ tcKey\('keydown', TC_KEYS\.activate\); tcKey\('keyup', TC_KEYS\.activate\); \}/);
+  assert.match(js, /if \(!b \|\| tc\.mode !== 'menu' \|\| \(e\.pointerType === 'mouse' && e\.button !== 0\)\) return;/);
+  // The Lua half answers what the page sends.
+  const lua = readFileSync(new URL('../../openmw/files/data/scripts/mp/touch.lua', import.meta.url), 'utf8');
+  assert.match(lua, /elseif op == 'msgbox' then/);
+  const pl = readFileSync(new URL('../../openmw/files/data/scripts/mp/player.lua', import.meta.url), 'utf8');
+  assert.match(pl, /mp\.set\('msgBox', said\)/, 'player.lua mirrors the box');
+  assert.match(pl, /answerMessageBox = mp\.answerMessageBox and function\(i\) return mp\.answerMessageBox\(i\) end or nil,/);
+  const cpp = new URL('../../openmw/apps/openmw/mwmp/luabindings.cpp', import.meta.url);
+  if (existsSync(cpp)) {
+    const src = readFileSync(cpp, 'utf8');
+    assert.match(src, /api\["messageBox"\] = /, 'mp.messageBox in every build');
+    assert.match(src, /api\["answerMessageBox"\] = /);
+    const testHooks = [...src.matchAll(/#ifdef OMW_TEST_HOOKS[\s\S]*?#endif/g)].map((m) => m[0]).join('\n');
+    assert.doesNotMatch(testHooks, /api\["(messageBox|answerMessageBox)"\]/, 'not a test hook: a release engine needs it');
+  }
 });

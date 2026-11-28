@@ -1959,6 +1959,42 @@ namespace MWMP
                 "MPExecuteAction");
             return true;
         };
+        // OT3-995: a script's interactive message box (MessageBox "..." "Ok") for the touch
+        // overlay. Its buttons are MyGUI widgets on the canvas, Back cannot close it
+        // (InteractiveMessageBox::exit is false) and Activate presses only its default button,
+        // so a touch player needs the choices as page buttons. mp.messageBox() -> {text=,
+        // buttons={...}} (GetButtonPressed's order) or nil; mp.answerMessageBox(i) (0-based)
+        // presses that button as a click on it does, queued like every other state change.
+        // Only the box on screen and its own buttons: nothing a mouse click could not do.
+        api["messageBox"] = [](sol::this_state state) -> sol::object {
+            std::string text;
+            std::vector<std::string> buttons;
+            if (!MWBase::Environment::get().getWindowManager()->describeInteractiveMessageBox(text, buttons))
+                return sol::nil;
+            sol::table res(state, sol::create);
+            res["text"] = text;
+            sol::table list(state, sol::create);
+            for (std::size_t i = 0; i < buttons.size(); ++i)
+                list[i + 1] = buttons[i];
+            res["buttons"] = list;
+            return res;
+        };
+        api["answerMessageBox"] = [luaManager = context.mLuaManager](int index) -> bool {
+            if (index < 0 || index > 63)
+                return false;
+            std::string text;
+            std::vector<std::string> buttons;
+            if (!MWBase::Environment::get().getWindowManager()->describeInteractiveMessageBox(text, buttons)
+                || static_cast<std::size_t>(index) >= buttons.size())
+                return false;
+            luaManager->addAction(
+                [index] {
+                    MWBase::Environment::get().getWindowManager()->pressInteractiveMessageBoxButton(
+                        static_cast<std::size_t>(index));
+                },
+                "MPAnswerMessageBox");
+            return true;
+        };
         api["isConsoleOpen"] = []() {
             return MWBase::Environment::get().getWindowManager()->isConsoleMode();
         };

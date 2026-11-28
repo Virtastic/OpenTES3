@@ -139,6 +139,8 @@ namespace MWGui
             Log(Debug::Verbose) << "[headless] interactiveMessageBox: " << message;
         }
         int readPressedButton() override { return -1; }
+        bool describeInteractiveMessageBox(std::string&, std::vector<std::string>&) const override { return false; }
+        bool pressInteractiveMessageBoxButton(std::size_t) override { return false; }
         void updateConsoleObjectPtr(const MWWorld::Ptr&, const MWWorld::Ptr&) override {}
         std::string_view getGameSettingString(std::string_view, std::string_view defaultValue) override
         {

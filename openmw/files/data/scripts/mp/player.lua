@@ -650,6 +650,8 @@ end
 -- The UI mode, mirrored ON CHANGE (it used to be written only on a key press, so a dialogue
 -- the engine opened by itself -- an arrest, s126 -- was invisible to the scenarios).
 local lastUiModeSaid = nil
+local lastMsgBoxSaid = nil
+local msgBoxView = require('scripts.mp.touch').msgBoxView
 local menuHides = require('scripts.mp.partyui').menuHides
 local function uiModeMirrorTick()
     local ok, mode = pcall(function()
@@ -661,6 +663,18 @@ local function uiModeMirrorTick()
     if ok and mode ~= lastUiModeSaid then
         lastUiModeSaid = mode
         mp.set('uiMode', mode)
+    end
+    -- OT3-995: a script's message box and its buttons, for the page's touch answer buttons (Back
+    -- cannot close one; its own buttons are on the canvas). Over any mode: a box can come up over
+    -- a conversation. '' = none; written on change only.
+    if mp.messageBox then
+        local okB, box = pcall(mp.messageBox)
+        local view = okB and msgBoxView(box) or nil
+        local said = view and json.encode(view) or ''
+        if said ~= lastMsgBoxSaid then
+            lastMsgBoxSaid = said
+            mp.set('msgBox', said)
+        end
     end
     if not ok then return end
     -- OT3-296: the party frame and the compass hide under a game window, as the page's HTML ones
@@ -1022,6 +1036,8 @@ local touchState = require('scripts.mp.touch').new({
     activateTrigger = function(key) input.activateTrigger(key) end,
     -- OT3-505: nil on an engine baked before the binding; the page then keeps pressing keys.
     executeAction = mp.executeAction and function(op) return mp.executeAction(op) end or nil,
+    -- OT3-995: nil on an engine without it; the page then answers a box with OK (Activate).
+    answerMessageBox = mp.answerMessageBox and function(i) return mp.answerMessageBox(i) end or nil,
 })
 if mp.executeAction then pcall(mp.set, 'touchActions', '1') end
 local function touchTick()

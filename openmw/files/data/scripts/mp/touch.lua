@@ -17,6 +17,10 @@
 -- 'touch:menu' go through deps.executeAction (mp.executeAction, OT3-505), the same entry
 -- point as the keys whatever they are bound to. On an engine without that binding the page
 -- presses Space / Escape instead (see the page block; it reads the 'touchActions' mirror).
+-- OT3-995: a script's message box (MessageBox "..." "Ok") is answered by 'touch:msgbox:<i>' (the
+-- page's answer buttons, one per button of the box, from the 'msgBox' mirror player.lua writes
+-- with M.msgBoxView), through deps.answerMessageBox (mp.answerMessageBox): Back cannot close
+-- such a box (InteractiveMessageBox::exit is false) and its own buttons are MyGUI on the canvas.
 -- Nothing is written while a menu is open, while the game says controls are off, or while
 -- the player is downed, and a stick that stops being refreshed lets go by itself.
 
@@ -31,6 +35,29 @@ local TRIGGERS = { jump = 'Jump', weapon = 'ToggleWeapon', spell = 'ToggleSpell'
     inv = 'Inventory', journal = 'Journal' }
 M.TRIGGERS = TRIGGERS
 
+M.MSGBOX_MAX_BUTTONS = 12  -- a script box with more is not a box a page row can hold anyway
+M.MSGBOX_MAX_TEXT = 600
+M.MSGBOX_MAX_LABEL = 80
+
+-- OT3-995: mp.messageBox()'s answer ({ text =, buttons = {...} } or nil) as the page mirror's
+-- table { t = text, b = { caption, ... } }, or nil when no box is up (or it has no buttons).
+-- Captions keep the box's order (GetButtonPressed's numbering: the page sends that index back).
+function M.msgBoxView(box)
+    if type(box) ~= 'table' or type(box.buttons) ~= 'table' then return nil end
+    local b = {}
+    for i = 1, M.MSGBOX_MAX_BUTTONS do
+        local c = box.buttons[i]
+        if c == nil then break end
+        c = tostring(c)
+        if #c > M.MSGBOX_MAX_LABEL then c = c:sub(1, M.MSGBOX_MAX_LABEL) end
+        b[i] = c
+    end
+    if #b == 0 then return nil end
+    local t = type(box.text) == 'string' and box.text or ''
+    if #t > M.MSGBOX_MAX_TEXT then t = t:sub(1, M.MSGBOX_MAX_TEXT) end
+    return { t = t, b = b }
+end
+
 local function clamp(v, lo, hi) if v < lo then return lo elseif v > hi then return hi end return v end
 local function num(s)
     local v = tonumber(s)
@@ -39,7 +66,8 @@ local function num(s)
 end
 
 -- deps: now() -> seconds; activateTrigger(key); executeAction('activate'|'menu') -> bool, or nil
--- on an engine without mp.executeAction.
+-- on an engine without mp.executeAction; answerMessageBox(index0) -> bool, or nil on an engine
+-- without mp.answerMessageBox (OT3-995).
 function M.new(deps)
     local T = {
         fwd = 0, side = 0, run = false, stickAt = nil,
@@ -94,6 +122,12 @@ function M.new(deps)
             -- one is the engine's own "confirm" (it presses Return there, as the key does).
             if not deps.executeAction then return false end
             local ok, done = pcall(deps.executeAction, op)
+            return ok and done == true
+        elseif op == 'msgbox' then
+            -- OT3-995: like Back, not behind ctx.allowed: the box IS the open window.
+            local i = rest:match('^(%d%d?)$')
+            if not i or not deps.answerMessageBox then return false end
+            local ok, done = pcall(deps.answerMessageBox, tonumber(i))
             return ok and done == true
         elseif TRIGGERS[op] then
             T.pending[#T.pending + 1] = TRIGGERS[op]

@@ -5594,6 +5594,15 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   border:1px solid var(--mw-frame, #6e5a3a); border-color:var(--mw-frame-hi, #a38a5c) var(--mw-frame-lo, #2e2416) var(--mw-frame-lo, #2e2416) var(--mw-frame-hi, #a38a5c); }
 #omw-touch button.down, #omw-touch button[aria-pressed="true"]{ background:rgba(202,165,96,.85); color:#1a140c; text-shadow:none; }
 #omw-touch[data-mode="menu"] .top button:not([data-tc="back"]){ display:none; }
+/* OT3-995: a script's message box ("Press J to use your journal... Ok"): Back cannot close it and its
+   own buttons are MyGUI on the canvas, so its choices are page buttons under it (44 px and up). */
+#omw-touch .msgbox{ position:absolute; left:50%; transform:translateX(-50%); bottom:max(16px, env(safe-area-inset-bottom));
+  display:none; flex-wrap:wrap; justify-content:center; gap:10px; width:min(560px, calc(100vw - 32px)); pointer-events:none; }
+#omw-touch[data-mode="menu"][data-msgbox="on"] .msgbox{ display:flex; }
+#omw-touch[data-msgbox="on"] .top button[data-tc="back"]{ display:none; }
+#omw-touch .msgbox button{ width:auto; min-width:96px; height:auto; min-height:48px; border-radius:0; padding:0 18px;
+  border:1px solid var(--mw-frame, #6e5a3a); border-color:var(--mw-frame-hi, #a38a5c) var(--mw-frame-lo, #2e2416) var(--mw-frame-lo, #2e2416) var(--mw-frame-hi, #a38a5c);
+  background:rgba(12,9,6,.85); font-size:17px; }
 #omw-touch-offer{ position:fixed; left:50%; top:max(12px, env(safe-area-inset-top)); transform:translateX(-50%); z-index:46; display:none;
   width:min(420px, calc(100vw - 32px)); box-sizing:border-box; padding:10px 12px;
   color:var(--mw-text-over, #dfc99f); font:17px/1.3 var(--mw-font, Georgia, serif); text-align:center; }
@@ -5653,6 +5662,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     <button type="button" data-tc="activate" aria-label="Activate (hold to keep holding)">Use</button>
     <button type="button" data-tc="use" aria-label="Attack or cast (hold)">Attack</button>
   </div>
+  <div class="msgbox" id="omw-tc-msgbox" role="group" aria-label="Answer the message"></div>
 </div>
 <div id="omw-touch-offer" role="dialog" aria-label="Touch controls" class="mw"><div>Play with on-screen touch controls?</div>
   <button type="button" id="omw-tc-yes">Turn on</button><button type="button" id="omw-tc-no">No thanks</button></div>
@@ -8243,7 +8253,9 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // Every pointer is tracked by id: the stick finger, the look finger and each held button are
   // independent. Shown only in play (uiMode none, no HTML overlay, no pointer lock); while a
   // MyGUI window is open only Back stays, and taps fall through to the canvas, where SDL's own
-  // touch->mouse emulation clicks the window (to be confirmed on a device).
+  // touch->mouse emulation clicks the window (to be confirmed on a device). OT3-995: a script's
+  // message box is the exception: Back cannot close it (InteractiveMessageBox::exit is false),
+  // so its choices are page buttons (tcMsgBoxView) and Back hides while it is up.
   /*TOUCHMATH*/
   var TC_DEAD = 0.15, TC_RUN = 0.7;
   // A stick offset (px, screen y down) to forward/side in [-1, 1], quantised so a trembling
@@ -8271,6 +8283,20 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     return x || y ? 'touch:l:' + x + ':' + y : '';
   }
   var TC_KEYS = { activate: { key: ' ', code: 'Space', keyCode: 32 }, menu: { key: 'Escape', code: 'Escape', keyCode: 27 } };
+  // OT3-995: the answer buttons for a script's message box: { text, buttons: [{ label, cmd }] } or
+  // null. o.mirror is the engine's 'msgBox' mirror (player.lua: '' = none, else JSON { t, b: [captions] });
+  // each button presses the box's own button of that index (touch:msgbox:<i>). An engine without
+  // the mirror (o.mirror undefined) gets one OK while uiMode says MessageBox: Activate, which in a
+  // window presses Return, i.e. the box's default button (cmd '' = press the Activate key instead).
+  function tcMsgBoxView(o){
+    var v = null;
+    if (typeof o.mirror === 'string' && o.mirror){ try { v = JSON.parse(o.mirror); } catch (x) { v = null; } }
+    if (v && Array.isArray(v.b) && v.b.length){
+      return { text: String(v.t || ''), buttons: v.b.slice(0, 12).map(function(c, i){ return { label: String(c), cmd: 'touch:msgbox:' + i }; }) };
+    }
+    if ((o.mirror === undefined || o.mirror === null) && o.uiMode === 'MessageBox') return { text: '', buttons: [{ label: 'OK', cmd: o.actions ? 'touch:activate' : '' }] };
+    return null;
+  }
   /*END TOUCHMATH*/
   function tcKey(type, k){
     var ev;
@@ -8375,6 +8401,30 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     root.addEventListener('contextmenu', function(e){ e.preventDefault(); });
     document.addEventListener('visibilitychange', function(){ if (document.hidden) tcReleaseAll(); });
     window.addEventListener('blur', tcReleaseAll);
+    // OT3-995: the message box's answer buttons (tcMsgBoxView), redrawn when the box changes.
+    var mbox = document.getElementById('omw-tc-msgbox'), mbKey = '';
+    function tcMsgBoxDraw(v){
+      var key = v ? JSON.stringify(v) : '';
+      if (key === mbKey) return;
+      mbKey = key;
+      while (mbox.firstChild) mbox.removeChild(mbox.firstChild);
+      if (!v){ root.removeAttribute('data-msgbox'); mbox.setAttribute('aria-label', 'Answer the message'); return; }
+      v.buttons.forEach(function(b){
+        var e = document.createElement('button');
+        e.type = 'button'; e.textContent = b.label; e.setAttribute('data-mb', b.cmd);
+        mbox.appendChild(e);
+      });
+      mbox.setAttribute('aria-label', v.text ? v.text.slice(0, 200) : 'Answer the message');
+      root.setAttribute('data-msgbox', 'on');
+    }
+    mbox.addEventListener('pointerdown', function(e){
+      var b = e.target && e.target.closest ? e.target.closest('button[data-mb]') : null;
+      if (!b || tc.mode !== 'menu' || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      e.preventDefault();
+      var c = b.getAttribute('data-mb');
+      if (c) cmd(c); else { tcKey('keydown', TC_KEYS.activate); tcKey('keyup', TC_KEYS.activate); }
+    });
+    mbox.addEventListener('click', function(e){ e.preventDefault(); });
     // The offer (once, on a coarse pointer with nothing chosen).
     var offer = document.getElementById('omw-touch-offer');
     function answer(v){ tcSetStored(v); offer.classList.remove('on'); }
@@ -8390,6 +8440,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       var m = mpState() || {};
       var mode = tcMode({ on: tcOn(), ready: ready, uiMode: m.uiMode, uiHold: !!window.__omwUiHold, locked: !!document.pointerLockElement, mouse: tc.lastType === 'mouse' });
       if (mode !== tc.mode){ if (tc.mode === 'game') tcReleaseAll(); tc.mode = mode; root.setAttribute('data-mode', mode); }
+      tcMsgBoxDraw(mode === 'menu' ? tcMsgBoxView({ mirror: m.msgBox, uiMode: m.uiMode, actions: tcActions() }) : null);
       offer.classList.toggle('on', !!ready && tcPref(tcStored(), tcCoarse()) === 'offer' && !window.__omwUiHold);
       if (tc.stick && tc.last) cmd(tc.last);
     }, 250);

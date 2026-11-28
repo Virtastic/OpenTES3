@@ -276,6 +276,14 @@ namespace MWBase
         /// (->MessageBoxmanager->InteractiveMessageBox)
         virtual int readPressedButton() = 0;
 
+        /// OT3-995: the interactive message box on screen (a script's MessageBox "..." "Ok"), for the
+        /// touch overlay's answer buttons: its text and its buttons' captions, in the order
+        /// GetButtonPressed numbers them. False when none is up or it is already answered.
+        virtual bool describeInteractiveMessageBox(std::string& text, std::vector<std::string>& buttons) const = 0;
+        /// OT3-995: press button `index` of that box, exactly as a click on it does
+        /// (InteractiveMessageBox::buttonActivated). False when there is no such box or button.
+        virtual bool pressInteractiveMessageBoxButton(std::size_t index) = 0;
+
         virtual void updateConsoleObjectPtr(const MWWorld::Ptr& currentPtr, const MWWorld::Ptr& newPtr) = 0;
 
         /**

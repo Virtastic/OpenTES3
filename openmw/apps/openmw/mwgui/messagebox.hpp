@@ -1,7 +1,10 @@
 #ifndef MWGUI_MESSAGE_BOX_H
 #define MWGUI_MESSAGE_BOX_H
 
+#include <cstddef>
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "windowbase.hpp"
 
@@ -32,6 +35,9 @@ namespace MWGui
         std::size_t getMessagesCount();
 
         const InteractiveMessageBox* getInteractiveMessageBox() const { return mInterMessageBoxe.get(); }
+
+        /// OT3-995: press button `index` of the open, unanswered interactive box (touch answer buttons).
+        bool pressInteractiveButton(std::size_t index);
 
         /// Remove all message boxes
         void clear();
@@ -102,6 +108,12 @@ namespace MWGui
         bool exit() override { return false; }
 
         bool mMarkedToDelete;
+
+        /// OT3-995 (every build): the text and the buttons' captions (GetButtonPressed's
+        /// numbering), and pressing one as a click on it does -- the touch overlay's answer buttons.
+        std::string getMessageText() const;
+        std::vector<std::string> getButtonCaptions() const;
+        bool pressButton(std::size_t index);
 
         bool onControllerButtonEvent(const SDL_ControllerButtonEvent& arg) override;
 

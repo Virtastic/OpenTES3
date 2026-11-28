@@ -15439,6 +15439,37 @@ do
       plSrc:find('executeAction = mp.executeAction and function(op) return mp.executeAction(op) end or nil', 1, true) ~= nil
       and plSrc:find("if mp.executeAction then pcall(mp.set, 'touchActions', '1') end", 1, true) ~= nil)
   end
+  -- OT3-995: a script's message box (s991 on 644b6c49: CharGenJournalMessage's "Press J to use
+  -- your journal ... Good luck." / "Ok" held the tablet in menu mode, where Back cannot close it).
+  do
+    check('msgbox is refused on an engine without mp.answerMessageBox', T.command('msgbox:0') == false)
+    local pressed = {}
+    local T4 = TM.new({ now = function() return now end, activateTrigger = function() end,
+      answerMessageBox = function(i) pressed[#pressed + 1] = i; return i < 2 end })
+    check('touch:msgbox:<i> presses that button, 0-based, also inside a window (no tick needed)',
+      T4.command('msgbox:0') == true and T4.command('msgbox:1') == true and table.concat(pressed, ',') == '0,1')
+    check('an index the engine refuses is false', T4.command('msgbox:5') == false and pressed[3] == 5)
+    check('junk never reaches the engine', not T4.command('msgbox:') and not T4.command('msgbox:-1') and not T4.command('msgbox:1x')
+      and not T4.command('msgbox:123') and not T4.command('msgbox') and #pressed == 3)
+    local T5 = TM.new({ now = function() return now end, activateTrigger = function() end, answerMessageBox = function() error('boom') end })
+    check('a throwing binding is contained', T5.command('msgbox:0') == false)
+    local v = TM.msgBoxView({ text = 'Press J to use your journal ... Good luck.', buttons = { 'Ok' } })
+    check('msgBoxView: the mirror is { t, b } in the box\'s order', v and v.t == 'Press J to use your journal ... Good luck.' and #v.b == 1 and v.b[1] == 'Ok')
+    local yn = TM.msgBoxView({ text = 'Rest?', buttons = { 'Yes', 'No' } })
+    check('msgBoxView: Yes/No keep GetButtonPressed\'s order', yn and yn.b[1] == 'Yes' and yn.b[2] == 'No')
+    check('msgBoxView: no box, no buttons or junk is nil', TM.msgBoxView(nil) == nil and TM.msgBoxView({ text = 'x', buttons = {} }) == nil
+      and TM.msgBoxView('x') == nil and TM.msgBoxView({ text = 'x' }) == nil)
+    local many = {}
+    for i = 1, 30 do many[i] = string.rep('b', 200) end
+    local big = TM.msgBoxView({ text = string.rep('t', 5000), buttons = many })
+    check('msgBoxView: bounded (buttons, caption and text length)', #big.b == TM.MSGBOX_MAX_BUTTONS and #big.b[1] == TM.MSGBOX_MAX_LABEL and #big.t == TM.MSGBOX_MAX_TEXT)
+    check('msgBoxView: a box with no text still answers', TM.msgBoxView({ buttons = { 'Ok' } }).t == '')
+    local plSrc = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+    check('player.lua mirrors the box on change (msgBox) and hands mp.answerMessageBox to touch.lua only when the engine has it',
+      plSrc:find("local said = view and json.encode(view) or ''", 1, true) ~= nil
+      and plSrc:find("mp.set('msgBox', said)", 1, true) ~= nil
+      and plSrc:find('answerMessageBox = mp.answerMessageBox and function(i) return mp.answerMessageBox(i) end or nil', 1, true) ~= nil)
+  end
   -- the release allow-list and the dispatcher route touch:, and the tick sits before the send
   local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
   check('player.lua: touch is a page command', (pl:match('local PAGE_COMMANDS = (%b{})') or ''):find('touch = true', 1, true) ~= nil)
