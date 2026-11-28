@@ -9,6 +9,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -17,7 +18,9 @@ const SCEN = join(ROOT, 'wasm-build', 'mp-scenarios', 's994-far-shore.mjs');
 const VIEWDIST = join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'viewdist.lua');
 const QTW = join(ROOT, 'openmw', 'components', 'terrain', 'quadtreeworld.cpp');
 const INDEX = join(ROOT, 'play', 'index.html');
-const opts = [SCEN, VIEWDIST, QTW, INDEX].every(existsSync) ? {} : { skip: 'wasm-build/, openmw/ or play/ is not part of the server image' };
+const HARNESS = join(ROOT, 'ci', 'jenkins', 'run-harness.sh');
+const JOURNEY = join(ROOT, 'wasm-build', 'mp-scenarios', 'JOURNEY.md');
+const opts = [SCEN, VIEWDIST, QTW, INDEX, HARNESS, JOURNEY].every(existsSync) ? {} : { skip: 'wasm-build/, openmw/ or play/ is not part of the server image' };
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Any = any;
@@ -28,10 +31,50 @@ test('s994 reads the mirror viewdist.lua writes', opts, async () => {
   // The Lua line, rebuilt for one sample: "%s %.1fms" .. ' c' .. ceiling .. ' d' .. downs .. ' u' .. ups
   assert.match(lua, /string\.format\('%s %\.1fms', s\.why, \(s\.frame or 0\) \* 1000\) \.\. ' c' \.\. tostring\(math\.floor\(ceiling\)\)\s*\.\. ' d' \.\. tostring\(s\.downs\) \.\. ' u' \.\. tostring\(s\.ups\)/);
   assert.ok(lua.includes("mp.set('viewDistanceWhy', why)"));
-  assert.deepEqual(parseWhy('down 23.4ms c16384 d1 u0'), { why: 'down', frameMs: 23.4, ceiling: 16384, downs: 1, ups: 0 });
-  assert.deepEqual(parseWhy('up-undone 21.0ms c12288 d3 u4'), { why: 'up-undone', frameMs: 21, ceiling: 12288, downs: 3, ups: 4 });
+  assert.deepEqual(parseWhy('down 23.4ms c16384 d1 u0'), { why: 'down', frameMs: 23.4, ceiling: 16384, downs: 1, ups: 0, lowMs: null });
+  assert.deepEqual(parseWhy('up-undone 21.0ms c12288 d3 u4'), { why: 'up-undone', frameMs: 21, ceiling: 12288, downs: 3, ups: 4, lowMs: null });
   assert.equal(parseWhy(''), null);
   assert.equal(parseWhy('down 23.4ms'), null);
+  // OT3-978: the frames it was last lowered on, appended when there were any
+  assert.match(lua, /if s\.downFrame then why = why \.\. string\.format\(' l%\.1fms', s\.downFrame \* 1000\) end/);
+  assert.deepEqual(parseWhy('down 23.4ms c16384 d0 u0'), { why: 'down', frameMs: 23.4, ceiling: 16384, downs: 0, ups: 0, lowMs: null });
+  assert.deepEqual(parseWhy('futile 26.5ms c16384 d4 u1 l27.1ms'), { why: 'futile', frameMs: 26.5, ceiling: 16384, downs: 4, ups: 1, lowMs: 27.1 });
+  assert.equal(parseWhy('futile-paid 24.0ms c16384 d5 u1 l24.0ms')?.why, 'futile-paid');
+});
+
+// OT3-978, s994 on 01d9ab99: "futile 26.5ms c16384 d4 u1" at 14336, every step down taken before the
+// first sample, frames 26.5 ms over the 20 ms target -- and the verdict blamed the controller for
+// lowering "on frames under target or never judged".
+test('s994 calls a distance lowered on frames over target a capacity verdict, not the controller', opts, async () => {
+  const { classify }: Any = await import(SCEN);
+  assert.equal(classify('futile 26.5ms c16384 d4 u1', []).kind, 'capacity', 'the 01d9ab99 sample (no l field): frames over target now');
+  assert.equal(classify('futile 26.5ms c16384 d4 u1 l27.1ms', []).kind, 'capacity', 'lowered on 27.1 ms');
+  assert.equal(classify('down 23.0ms c16384 d1 u0 l23.0ms', [{ frameMs: 23 }]).kind, 'capacity');
+  assert.match(classify('down 23.0ms c16384 d1 u0 l23.0ms', []).reason, /over the 20 ms target \(23 ms\)/);
+  // the controller's fault: a step down at or under target, or under the ceiling never lowered
+  const under = classify('futile 26.5ms c16384 d4 u1 l27.1ms', [{ frameMs: 19.5 }]);
+  assert.equal(under.kind, 'controller');
+  assert.match(under.reason, /at or under the 20 ms target \(19\.5 ms\)/);
+  assert.equal(classify('down 18.0ms c16384 d2 u0 l19.9ms', []).kind, 'controller');
+  assert.match(classify('start 15.0ms c16384 d0 u0', []).reason, /never lowered/);
+  assert.equal(classify('futile 17.0ms c16384 d4 u1', []).kind, 'controller', 'frames under target now and still not climbed');
+  assert.equal(classify('', []).kind, 'controller');
+});
+
+test('s994 runs alone: the harness hands it the lane count, the CPU cap and its own knobs', opts, () => {
+  const text = readFileSync(HARNESS, 'utf8');
+  assert.match(text, /-e HARNESS_LANES="\$HARNESS_LANES" -e HARNESS_CPUS="\$HARNESS_CPUS"/);
+  // the env block, run as is: S994_CAPACITY_OK reaches the container (it was documented and never did)
+  const start = text.indexOf('PASS_ENV=""'), end = text.indexOf('PEER_RES=', start);
+  assert.ok(start >= 0 && end > start);
+  const out = execFileSync('bash', ['-euo', 'pipefail', '-c', `${text.slice(start, end)}\nprintf '%s' "$PASS_ENV"`],
+    { encoding: 'utf8', env: { PATH: process.env.PATH ?? '/usr/bin:/bin', S994_CAPACITY_OK: '1', S994_TIERS: 'high', S994X: 'no', SX_1: 'no' } });
+  assert.deepEqual(out.trim().split(/\s+/).filter((x) => x !== '-e').sort(), ['S994_CAPACITY_OK', 'S994_TIERS']);
+  const scen = readFileSync(SCEN, 'utf8');
+  assert.match(scen, /process\.env\.HARNESS_LANES/);
+  assert.match(scen, /os\.loadavg\(\)/);
+  const row = readFileSync(JOURNEY, 'utf8').split('\n').find((l) => l.startsWith('| s994 |')) ?? '';
+  assert.ok(row.includes('HARNESS_LANES=1'), 'JOURNEY.md s994 says it runs alone (HARNESS_LANES=1)');
 });
 
 test('the engine publishes its terrain view once per rebuilt view, web only', opts, () => {

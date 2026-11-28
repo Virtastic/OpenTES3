@@ -154,7 +154,9 @@ done
 # silently and each ran its defaults (PERF_MACHINE too, for s989's machine tag).
 # OT3-159: PLAYTEST_* likewise (s995, the agent-run playtest: PLAYTEST_ON, _PARTIES, _SIZE,
 # _SEQUENTIAL, _DOWNED, _TIMEOUT_MIN, _OUT; docs/MEASUREMENTS.md).
-for v in $(compgen -e | grep -E '^(MEASURE_[A-Z0-9_]+|PLAYTEST_[A-Z0-9_]+|PERF_MACHINE)$' || true); do
+# OT3-978: and a scenario's own knobs (S<id>_*: S994_CAPACITY_OK, S994_TIERS, S177_BOTS, ...), which
+# reached no container before: s994's documented S994_CAPACITY_OK=1 was never seen by it.
+for v in $(compgen -e | grep -E '^(MEASURE_[A-Z0-9_]+|PLAYTEST_[A-Z0-9_]+|PERF_MACHINE|S[0-9]+_[A-Z0-9_]+)$' || true); do
   case " $PASS_ENV " in *" -e $v "*) ;; *) PASS_ENV="$PASS_ENV -e $v" ;; esac
 done
 PEER_RES=/usr/local/share/openmw/resources/vfs
@@ -278,12 +280,13 @@ if [ "${HARNESS_MOUNT_SCRIPTS:-0}" = "1" ]; then
 fi
 
 run_lane() { # the scenario names; output on stdout
+  # HARNESS_LANES / HARNESS_CPUS (OT3-978): a timing scenario logs what ran beside it (s994).
   # shellcheck disable=SC2086
   # --init: a real PID 1 that REAPS. Without it every Chrome and sim peer the harness kills
   # becomes a zombie under the container's `sh`, and a full sweep ended with 2422 of them and a
   # load average of 39 on a 32-core box (#107) -- every timing assertion in the back half of the
   # run failed for reasons that had nothing to do with the code under test.
-  docker run --rm --init --cpus="$HARNESS_CPUS" --entrypoint sh --user "$(id -u):$(id -g)" -e HOME=/tmp   -e OMW_SIM_PEER_BIN=/usr/local/bin/openmw ${GPU_ARGS} ${PASS_ENV} ${HARNESS_DOCKER_ARGS:-}   -v "$HOST_SRC:/repo" ${SCRIPT_MOUNTS} ${QUEST_OUT_MOUNT}   "$HARNESS_IMAGE"   -c '[ -x server/node_modules/.bin/tsc ] || (cd server && npm ci); exec node wasm-build/mp-harness.mjs "$@"' \
+  docker run --rm --init --cpus="$HARNESS_CPUS" --entrypoint sh --user "$(id -u):$(id -g)" -e HOME=/tmp   -e OMW_SIM_PEER_BIN=/usr/local/bin/openmw -e HARNESS_LANES="$HARNESS_LANES" -e HARNESS_CPUS="$HARNESS_CPUS" ${GPU_ARGS} ${PASS_ENV} ${HARNESS_DOCKER_ARGS:-}   -v "$HOST_SRC:/repo" ${SCRIPT_MOUNTS} ${QUEST_OUT_MOUNT}   "$HARNESS_IMAGE"   -c '[ -x server/node_modules/.bin/tsc ] || (cd server && npm ci); exec node wasm-build/mp-harness.mjs "$@"' \
     -- "$@" 2>&1
 }
 

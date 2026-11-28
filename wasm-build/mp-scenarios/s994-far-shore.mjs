@@ -19,14 +19,23 @@
 //  * the engine publishes its terrain view (an engine without OT3-978 fails here: rebake);
 //  * at the end of the wait the live view distance is the tier's ceiling, and the engine's terrain
 //    view distance is at least that (it is the camera's over cos(fov/2));
-//  * UNLESS the controller lowered it on frames really over its 20 ms target (viewDistanceWhy names
-//    a frame estimate over 20 ms): then this box cannot hold the ceiling at 50 fps, which is a
-//    capacity verdict, not this bug; it fails all the same (the far shore is not drawn) with that
-//    reason, and S994_CAPACITY_OK=1 lets it pass with the reason logged.
+//  * UNLESS the controller lowered it on frames really over its 20 ms target: then this box cannot
+//    hold the ceiling at 50 fps, which is a capacity verdict, not this bug; it fails all the same
+//    (the far shore is not drawn) with that reason, and S994_CAPACITY_OK=1 lets it pass with the
+//    reason logged. The frames it lowered on are the mirror's l<ms> field (the estimate at its last
+//    step down, OT3-978: on 01d9ab99 all four steps were taken before the first sample, so the
+//    samples alone saw none and the verdict blamed the controller for frames of 26.5 ms) and any
+//    step down a sample caught. Only a step down on frames at or under the target, or a distance
+//    under the ceiling that was never lowered, is the controller's fault.
+// RUN IT ALONE (HARNESS_LANES=1, an idle box): the frame time is the verdict, and a second lane's
+// three booting clients (s874 beside it on 01d9ab99) are frame time too. It logs the lane count,
+// the lane's CPU cap and the load average it saw, so a capacity verdict can be read against them.
+// Every tier runs before the verdict, so a failing high still reports mid.
 // Logged: the first second the distance stood at the ceiling, and a PNG west across the bay
 // (harness-out/s994/<tier>-coast.png) for the eye. NOT asserted: what the PNG shows.
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync } from 'node:fs';
+import os from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -39,10 +48,45 @@ const WAIT_S = Number(process.env.S994_WAIT_S || 20);
 const CEILING = { low: 8192, mid: 12288, high: 16384 }; // play/index.html TIER.vd
 const TARGET_MS = 20; // viewdistctl.lua M.TARGET (1/50 s)
 
-// "down 23.4ms c16384 d1 u0" -> { why, frameMs, ceiling, downs, ups }
+// "down 23.4ms c16384 d1 u0 l23.4ms" -> { why, frameMs, ceiling, downs, ups, lowMs }; lowMs (the
+// frame estimate it was last lowered on, OT3-978) is null from an engine that does not mirror it.
 export function parseWhy(s) {
-  const m = /^(\S+) ([0-9.]+)ms c(\d+) d(\d+) u(\d+)$/.exec(String(s || '').trim());
-  return m ? { why: m[1], frameMs: Number(m[2]), ceiling: Number(m[3]), downs: Number(m[4]), ups: Number(m[5]) } : null;
+  const m = /^(\S+) ([0-9.]+)ms c(\d+) d(\d+) u(\d+)(?: l([0-9.]+)ms)?$/.exec(String(s || '').trim());
+  return m ? { why: m[1], frameMs: Number(m[2]), ceiling: Number(m[3]), downs: Number(m[4]), ups: Number(m[5]),
+    lowMs: m[6] === undefined ? null : Number(m[6]) } : null;
+}
+
+// The decisions that lower the distance (viewdistctl.lua): a step down, an undone climb, a futile
+// run's return that found the descent's gains real.
+export const LOWERING = new Set(['down', 'up-undone', 'futile-paid']);
+
+// The verdict for a distance under the ceiling at the end of the wait. `lowered` holds the
+// lowering decisions the samples caught ({ frameMs }); the last mirror's l field covers the ones
+// they missed. -> { kind: 'capacity' | 'controller', reason }
+export function classify(why, lowered, targetMs = TARGET_MS) {
+  const w = parseWhy(why);
+  const frames = lowered.map((l) => l.frameMs);
+  if (w && w.lowMs !== null) frames.push(w.lowMs);
+  if (frames.length > 0) {
+    const under = frames.filter((ms) => ms <= targetMs);
+    if (under.length === 0) {
+      return { kind: 'capacity', reason: `lowered on frames over the ${targetMs} ms target (${frames.join(', ')} ms): this box cannot hold the ceiling at 50 fps` };
+    }
+    return { kind: 'controller', reason: `lowered on frames at or under the ${targetMs} ms target (${under.join(', ')} ms): the controller held it down` };
+  }
+  if (w && w.downs === 0) return { kind: 'controller', reason: 'never lowered (d0), yet under the ceiling: it started under it and never climbed' };
+  // an engine without the l field, every step down before the first sample: the estimate now
+  if (w && w.frameMs > targetMs) {
+    return { kind: 'capacity', reason: `frames still over the ${targetMs} ms target (${w.frameMs} ms; this engine does not mirror the frames it lowered on): this box cannot hold the ceiling at 50 fps` };
+  }
+  return { kind: 'controller', reason: `lowered, and the frames are under the ${targetMs} ms target now (${w ? `${w.frameMs} ms` : 'no estimate'}) without its having climbed back: the controller held it down` };
+}
+
+// What else the box was doing (the frame time is the verdict): run-harness.sh hands the lane count
+// and each lane's CPU cap to the container; the load average is the host's (not namespaced).
+function hostLoad() {
+  const l = os.loadavg();
+  return `lanes ${process.env.HARNESS_LANES || '?'}, lane cpus ${process.env.HARNESS_CPUS || '?'} of ${os.cpus().length}, load ${l.map((x) => x.toFixed(1)).join(' ')}`;
 }
 
 export default async function run(ctx) {
@@ -51,6 +95,11 @@ export default async function run(ctx) {
     return;
   }
   mkdirSync(OUT, { recursive: true });
+  ctx.log(`host: ${hostLoad()}`);
+  if (Number(process.env.HARNESS_LANES || 1) > 1) {
+    ctx.log(`WARNING: s994 runs beside ${Number(process.env.HARNESS_LANES) - 1} other lane(s): their clients are frame time here; run it alone (HARNESS_LANES=1, an idle box) before reading a capacity verdict`);
+  }
+  const failures = [];
   for (const tier of TIERS) {
     const ceiling = CEILING[tier];
     assert.ok(ceiling, `unknown tier ${tier}`);
@@ -67,7 +116,7 @@ export default async function run(ctx) {
     for (let s = 0; s <= WAIT_S; s++) {
       last = await read();
       const w = parseWhy(last.why);
-      if (w && (w.why === 'down' || w.why === 'up-undone') && !lowered.some((x) => x.why === last.why)) lowered.push({ at: s, why: last.why, ...w });
+      if (w && LOWERING.has(w.why) && !lowered.some((x) => x.why === last.why)) lowered.push({ at: s, why: last.why, ...w });
       if (last.vd >= ceiling && firstAtCeiling === null) firstAtCeiling = s;
       if (last.vd < ceiling) firstAtCeiling = null; // the first second of the final run at the ceiling
       if (s < WAIT_S) await ctx.sleep(1000);
@@ -75,6 +124,7 @@ export default async function run(ctx) {
     const t = last.terrain;
     ctx.log(`${tier}: view distance ${last.vd} (ceiling ${ceiling}), at the ceiling from ${firstAtCeiling === null ? 'never' : `${firstAtCeiling} s`}; controller "${last.why}"; terrain ${t ? `vd ${t.viewDistance}, ${t.entries} chunks, ${t.rebuilds} rebuilds, ${t.builds} builds in ${t.buildMs} ms` : 'not published'}`);
     for (const l of lowered) ctx.log(`${tier}:   lowered at +${l.at} s: "${l.why}"`);
+    ctx.log(`${tier}: host at the verdict: ${hostLoad()}`);
 
     const pose = JSON.parse(await c.eval('window.omw.state.pose||"null"'));
     if (pose) {
@@ -86,19 +136,23 @@ export default async function run(ctx) {
     }
     await c.close?.();
 
-    assert.ok(t, `${tier}: the engine published no terrain view (globalThis.__omwTerrainStats): an engine without OT3-978, rebake`);
+    if (!t) {
+      failures.push(`${tier}: the engine published no terrain view (globalThis.__omwTerrainStats): an engine without OT3-978, rebake`);
+      continue;
+    }
     if (last.vd < ceiling) {
-      const w = parseWhy(last.why);
-      const capacity = lowered.length > 0 && lowered.every((l) => l.frameMs > TARGET_MS);
+      const v = classify(last.why, lowered);
       const msg = `${tier}: the far shore is not drawn ${WAIT_S} s after arrival: view distance ${last.vd} under the ceiling ${ceiling} ("${last.why}")`;
-      if (capacity && process.env.S994_CAPACITY_OK === '1') {
-        ctx.log(`${msg} -- every step down was on frames over ${TARGET_MS} ms (${lowered.map((l) => l.frameMs).join(', ')}): this box cannot hold the ceiling at 50 fps; passing (S994_CAPACITY_OK=1)`);
+      if (v.kind === 'capacity' && process.env.S994_CAPACITY_OK === '1') {
+        ctx.log(`${msg} -- ${v.reason}; passing (S994_CAPACITY_OK=1)`);
         continue;
       }
-      assert.fail(capacity
-        ? `${msg}; every step down was on frames over ${TARGET_MS} ms: a capacity verdict (S994_CAPACITY_OK=1 to accept)`
-        : `${msg}; lowered on frames under target or never judged (${w ? `${w.frameMs} ms` : 'no estimate'}): the controller held it down`);
+      failures.push(v.kind === 'capacity'
+        ? `${msg}; a capacity verdict: ${v.reason} (${hostLoad()}; S994_CAPACITY_OK=1 to accept)`
+        : `${msg}; ${v.reason}`);
+      continue;
     }
-    assert.ok(t.viewDistance >= ceiling, `${tier}: the engine's terrain view distance ${t.viewDistance} is under the live ${last.vd}`);
+    if (t.viewDistance < ceiling) failures.push(`${tier}: the engine's terrain view distance ${t.viewDistance} is under the live ${last.vd}`);
   }
+  if (failures.length) assert.fail(failures.join('\n'));
 }
