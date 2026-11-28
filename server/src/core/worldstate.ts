@@ -1170,6 +1170,9 @@ export class WorldState {
   /** OT3-314: a content ref's record id where the server knows it (phase-refs.json: the refs a
    *  quest touches). Unset/undefined = unknown. */
   contentRefId?: (cellKey: string, refKey: string) => string | undefined;
+  /** OT3-974: the record id and soul of a content ref the content files fill with a soul
+   *  (ContentTable.refSoul); undefined = none, or no table. */
+  contentRefSoul?: (refKey: string) => { id: string; soul: string } | undefined;
   /** OT3-794: is this (lowercased) script one whose implicit Disable runs on a fresh journal
    *  (EffectTables.baseSelfDisablers)? Unset = none. */
   baseSelfDisable?: (script: string) => boolean;
@@ -4307,6 +4310,13 @@ export class WorldState {
       this.valueMoved?.(player, cellKey); // OT3-278: the record is client-claimed: no credit here
       player.questTriggerAt = Date.now();
       this.creditContentPickup(player, body, cellKey, ref.key);
+      // OT3-974: a gem the content files fill (a CELL ref's XSOL) holds that soul on the picker's
+      // engine; the server knows it from the table, as it knows a dropped gem's from its
+      // placement (OT3-961), and credits it the same way. Without it the declaration that
+      // shows the filled gem never takes the soul (the client's word), and the record, the
+      // avatar's copy, a trade and the relog all held it empty.
+      const rs = this.contentRefSoul?.(ref.key);
+      if (rs) notePickedSoul(player, rs.id, rs.soul);
       reply(true); // the client runs the real take; nothing to relay
       return;
     }

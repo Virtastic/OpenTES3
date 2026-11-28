@@ -522,6 +522,8 @@ export function load(files) {
           // OT3-716: the faction that owns the ref (CNAM) and the rank a member needs (INDX).
           else if (cur && k === 'CNAM') cur.faction = zstr(v).toLowerCase() || undefined;
           else if (cur && k === 'INDX' && v.length >= 4) cur.rank = v.readInt32LE(0);
+          // OT3-974: the soul a placed soul gem holds (ESM::CellRef XSOL).
+          else if (cur && k === 'XSOL') cur.soul = zstr(v).toLowerCase() || undefined;
         }
       } else {
         // Any record with a SCRI is an object carrying a local script.
@@ -642,6 +644,17 @@ export function speakerRefs(placed, dials) {
   }
   const out = {};
   for (const [refKey, p] of placed) if (p.cell && speakers.has(p.id)) (out[p.cell] ??= {})[refKey] = p.id;
+  return out;
+}
+
+/** OT3-974: ref-souls.json -- cellKey -> refKey -> {id, soul} for every placed object the content
+ *  files fill with a soul (a CELL ref's XSOL: thirty filled gems in the retail data, eight on the
+ *  Balmora Mages Guild's shelves). The server hands that soul to the character who picks the gem
+ *  up (core/pickedsouls.ts), as it does for a gem a player dropped: the client's own word on a soul
+ *  is never taken, so without this the honest pickup reached the record as an empty gem. */
+export function refSouls(placed) {
+  const out = {};
+  for (const [refKey, p] of placed) if (p.cell && p.soul) (out[p.cell] ??= {})[refKey] = { id: p.id, soul: p.soul };
   return out;
 }
 
@@ -1126,6 +1139,8 @@ export function scan(files, opts = {}) {
   report.blessingRefs = Object.values(blessings).reduce((n, c) => n + Object.keys(c).length, 0);
   const speakers = speakerRefs(db.placed, db.dials); // OT3-951
   report.speakerRefs = Object.values(speakers).reduce((n, c) => n + Object.keys(c).length, 0);
+  const souls = refSouls(db.placed); // OT3-974
+  report.refSouls = Object.values(souls).reduce((n, c) => n + Object.keys(c).length, 0);
   const stashes = stashChests(db.placed, db.kinds, db.organic, db.emptyConts); // OT3-179
   report.stashChests = Object.values(stashes).reduce((n, c) => n + Object.keys(c).length, 0);
   // OT3-716: the guild member stashes ride the same table, as {id, faction, rank}; a rented room's
@@ -1138,7 +1153,7 @@ export function scan(files, opts = {}) {
   // when it refuses a write of a global the character has no stored value for (core/quests.ts).
   const globalDefaults = Object.fromEntries([...db.globals].filter(([, v]) => Number.isFinite(v)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   report.globalDefaults = Object.keys(globalDefaults).length;
-  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, evidence, guards, blessings, speakers, stashes, globalDefaults, report };
+  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, evidence, guards, blessings, speakers, souls, stashes, globalDefaults, report };
 }
 
 /*
@@ -1434,6 +1449,7 @@ export function writeTables(outDir, t) {
   if (t.guards) w('guard-refs.json', t.guards); // OT3-780 (optional for the server)
   if (t.blessings) w('blessing-refs.json', t.blessings); // OT3-945 (optional for the server)
   if (t.speakers) w('speaker-refs.json', t.speakers); // OT3-951 (optional for the server)
+  if (t.souls) w('ref-souls.json', t.souls); // OT3-974 (optional for the server)
   if (t.stashes) w('stash-chests.json', t.stashes); // OT3-179
   if (t.globalDefaults) w('global-defaults.json', t.globalDefaults); // OT3-616 (optional for the server)
   // OT3-278: the files behind every "c:<refnum>:<i>" key's i, so the server can re-key the

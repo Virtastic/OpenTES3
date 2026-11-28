@@ -697,6 +697,30 @@ export class ContentTable {
     }
     this.speakerRefs = out;
   }
+  /** OT3-974: ref-souls.json -- cellKey -> refKey -> {id, soul} of every placed object the content
+   *  files fill with a soul (tools/scan-quests.mjs refSouls), in the world's key space. A pickup of
+   *  one hands its soul to the picker's record (worldstate.ts take). Unset = no table: a content
+   *  gem's soul is lost on its honest pickup, as before. */
+  private rawRefSouls: Record<string, Record<string, unknown>> | undefined = undefined;
+  private refSouls = new Map<string, { id: string; soul: string }>();
+  setRefSouls(table: Record<string, Record<string, unknown>>): void {
+    this.rawRefSouls = table;
+    const out = new Map<string, { id: string; soul: string }>();
+    for (const refs of Object.values(remapTableKeys(table, this.scanIdxMap) ?? {})) {
+      if (!refs || typeof refs !== 'object') continue;
+      for (const [r, v] of Object.entries(refs)) {
+        const row = v as { id?: unknown; soul?: unknown } | null;
+        if (typeof row?.id === 'string' && typeof row.soul === 'string' && row.id.length > 0 && row.id.length <= 64
+          && row.soul.length > 0 && row.soul.length <= 64) out.set(r, { id: row.id.toLowerCase(), soul: row.soul.toLowerCase() });
+      }
+    }
+    this.refSouls = out;
+  }
+  /** OT3-974: the record id and soul of this placed filled gem; undefined = not one (or no table). */
+  refSoul(refKey: string): { id: string; soul: string } | undefined {
+    return this.refSouls.get(refKey);
+  }
+  get refSoulCount(): number { return this.refSouls.size; }
   /** OT3-951: the record id of this placed speaker and the cell the content files put it in; undefined = not one (or no table). */
   speakerRef(refKey: string): { cell: string; id: string } | undefined {
     return this.speakerRefs.get(refKey);
@@ -776,6 +800,7 @@ export class ContentTable {
     if (this.rawGuardRefs) this.setGuardRefs(this.rawGuardRefs); // OT3-780
     if (this.rawBlessingRefs) this.setBlessingRefs(this.rawBlessingRefs); // OT3-945
     if (this.rawSpeakerRefs) this.setSpeakerRefs(this.rawSpeakerRefs); // OT3-951
+    if (this.rawRefSouls) this.setRefSouls(this.rawRefSouls); // OT3-974
     if (this.rawStashChests) this.setStashChests(this.rawStashChests); // OT3-179
     if (this.phaseRefCount > 0 || this.phaseLockCount > 0) {
       log('info', 'content_table.phase_rekeyed', { map: Object.fromEntries(map), byName: this.scanOrder !== undefined, refs: this.phaseRefCount });
@@ -1086,6 +1111,14 @@ export class ContentTable {
         log('info', 'content_table.speaker_refs', { refs: table.speakerRefCount });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_speaker_refs', { error: String(err) });
+      }
+      // OT3-974: the content's filled soul gems. Missing = none: a picked-up content gem's soul
+      // does not reach the record (the client's word on a soul is never taken).
+      try {
+        table.setRefSouls(JSON.parse(await readFile(join(phaseDir, 'ref-souls.json'), 'utf8')) as Record<string, Record<string, unknown>>);
+        log('info', 'content_table.ref_souls', { refs: table.refSoulCount });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_ref_souls', { error: String(err) });
       }
       // OT3-616: the content's value of every global. Missing = none: a refused write of a global
       // the character never stored is not corrected on the client, as before.
