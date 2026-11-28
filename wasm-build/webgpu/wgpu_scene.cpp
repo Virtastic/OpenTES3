@@ -358,6 +358,10 @@ namespace OmwWgpu
             Reflection reflection;
             std::string path;
             std::uint64_t pathHash = 0;
+            // OT3-983: the scene's name id of each reflection.uniforms[i] (Impl::names), and
+            // whether its "uniform not found" line was printed (so a draw builds no string for it).
+            std::vector<std::uint32_t> uniformIds;
+            std::vector<std::uint8_t> uniformLogged;
         };
 
         struct BindGroupLayoutInfo
@@ -367,6 +371,17 @@ namespace OmwWgpu
             std::vector<ReflectedTexture> textures;
             std::vector<ReflectedSampler> samplers;
             std::vector<ReflectedStorageTexture> storage;
+            // OT3-983: name ids parallel to textures / samplers (their sampler-unit uniforms).
+            std::vector<std::uint32_t> textureIds, samplerIds;
+        };
+
+        // OT3-983: one uniform block of a program, planned once: the reflected uniforms that live
+        // in it (module, index into its reflection.uniforms; vertex module first, as GL applies
+        // them) and the program's mirror of its last values.
+        struct BlockPlan
+        {
+            std::vector<std::pair<Module*, std::uint32_t>> uniforms;
+            std::vector<std::uint8_t> last;
         };
 
         struct Program
@@ -378,10 +393,18 @@ namespace OmwWgpu
             // uniforms the current state has, so a draw without one (terrain in the shadow casting
             // pass: no osg_FrontMaterial_*, colorMode, alphaRef) reads what the previous draw with
             // this program set, or 0 when nothing ever did. Each block starts from this mirror of
-            // the last values written, keyed by (group << 16 | binding), and `everSet` names the
-            // uniforms some draw supplied (missingUniforms counts only the others).
-            mutable std::map<std::uint32_t, std::vector<std::uint8_t>> lastBlocks;
-            mutable std::set<std::string, std::less<>> everSet;
+            // the last values written (BlockPlan::last, per group and block in binding order), and
+            // `everSet` (by name id, OT3-983) marks the uniforms some draw supplied
+            // (missingUniforms counts only the others).
+            mutable std::vector<std::vector<BlockPlan>> blockPlans;
+            mutable std::vector<std::uint8_t> everSet;
+            bool wasSet(std::uint32_t id) const { return id < everSet.size() && everSet[id]; }
+            void markSet(std::uint32_t id) const
+            {
+                if (id >= everSet.size())
+                    everSet.resize(static_cast<std::size_t>(id) + 1, 0);
+                everSet[id] = 1;
+            }
         };
 
         struct Tex
@@ -438,6 +461,15 @@ namespace OmwWgpu
         };
 
         std::string wgslRoot = "/resources/shaders/wgsl";
+        // OT3-983: dense ids of every reflected uniform and sampler name (DrawInputs::uniformId).
+        omw::wg::perf::NameTable names;
+        // Missing-texture lines already printed, by (name id, unit, bound source): logOnce
+        // without building the key and the line for each of a frame's thousands of misses.
+        omw::wg::perf::SeenKeys missingTextureSeen;
+        std::vector<std::uint8_t> blockScratch;
+        std::vector<std::uint32_t> scratchOffsets;
+        std::vector<WGPUBindGroupEntry> scratchEntries;
+        std::vector<std::uintptr_t> scratchBindKey;
 
         std::map<std::pair<const void*, bool>, std::shared_ptr<Module>> moduleByShader;
         std::unordered_map<std::string, std::shared_ptr<Module>> moduleByPath;
@@ -727,6 +759,9 @@ namespace OmwWgpu
             m->module = wgpuDeviceCreateShaderModule(omw::wg::device(), &d);
             m->path = rel;
             m->pathHash = fnv1a64(rel);
+            for (const ReflectedUniform& u : m->reflection.uniforms)
+                m->uniformIds.push_back(names.intern(u.name));
+            m->uniformLogged.assign(m->reflection.uniforms.size(), 0);
             moduleByPath[rel] = m;
             return m;
         }
@@ -873,6 +908,28 @@ namespace OmwWgpu
                 d.entries = entries.data();
                 info.layout = wgpuDeviceCreateBindGroupLayout(omw::wg::device(), &d);
                 layouts.push_back(info.layout);
+                // OT3-983: name ids and block plans, so a draw neither interns nor filters by name.
+                for (const ReflectedTexture& t : info.textures)
+                    info.textureIds.push_back(names.intern(t.name));
+                for (const ReflectedSampler& s : info.samplers)
+                    info.samplerIds.push_back(names.intern(s.name));
+                std::vector<BlockPlan> plans(info.blocks.size());
+                for (std::size_t bi = 0; bi < info.blocks.size(); ++bi)
+                {
+                    plans[bi].last.assign(info.blocks[bi].size, 0);
+                    for (Module* m : { p->vs.get(), p->fs.get() })
+                    {
+                        if (!m)
+                            continue;
+                        for (std::uint32_t ui = 0; ui < m->reflection.uniforms.size(); ++ui)
+                        {
+                            const ReflectedUniform& u = m->reflection.uniforms[ui];
+                            if (u.group == g && u.binding == info.blocks[bi].binding)
+                                plans[bi].uniforms.emplace_back(m, ui);
+                        }
+                    }
+                }
+                p->blockPlans.push_back(std::move(plans));
             }
             WGPUPipelineLayoutDescriptor pl = {};
             pl.bindGroupLayoutCount = layouts.size();
@@ -1756,12 +1813,52 @@ namespace OmwWgpu
             for (std::uint32_t g = 0; g < prog.groups.size(); ++g)
             {
                 const BindGroupLayoutInfo& info = prog.groups[g];
-                std::vector<std::uint32_t> dynamicOffsets;
-                std::vector<WGPUBindGroupEntry> entries;
-                std::vector<std::uintptr_t> key{ reinterpret_cast<std::uintptr_t>(info.layout) };
+                std::vector<BlockPlan>& plans = prog.blockPlans[g];
+                std::vector<std::uint32_t>& dynamicOffsets = scratchOffsets;
+                std::vector<WGPUBindGroupEntry>& entries = scratchEntries;
+                std::vector<std::uintptr_t>& key = scratchBindKey;
+                dynamicOffsets.clear();
+                entries.clear();
+                key.clear();
+                key.push_back(reinterpret_cast<std::uintptr_t>(info.layout));
 
-                for (const ReflectedBlock& b : info.blocks)
+                for (std::size_t bi = 0; bi < info.blocks.size(); ++bi)
                 {
+                    const ReflectedBlock& b = info.blocks[bi];
+                    BlockPlan& plan = plans[bi];
+                    // Starts from the program's last values (GL keeps a uniform per program).
+                    blockScratch.assign(plan.last.begin(), plan.last.end());
+                    std::uint8_t* block = blockScratch.data();
+                    // OT3-983: every uniform by the scene's name id (DrawInputs::uniformId): the
+                    // bridge resolves a name once, not per draw.
+                    for (const auto& [m, ui] : plan.uniforms)
+                    {
+                        const ReflectedUniform& u = m->reflection.uniforms[ui];
+                        const std::uint32_t id = m->uniformIds[ui];
+                        UniformValue v;
+                        ++perf.uniformLookups;
+                        if (!inputs.uniformId(id, u.name, v))
+                        {
+                            // keeps the program's last value (the mirror), as GL does
+                            if (!prog.wasSet(id))
+                            {
+                                ++stats.missingUniforms;
+                                if (!m->uniformLogged[ui])
+                                {
+                                    m->uniformLogged[ui] = 1;
+                                    logOnce("uniform:" + u.name + m->path,
+                                        "[gpu] uniform not found: " + u.name + " in " + m->path
+                                            + " (never set on this program: 0, the GL default)");
+                                }
+                            }
+                            continue;
+                        }
+                        if (v.floats)
+                            packUniformFloats(u, v.floats, v.count, block, b.size);
+                        else if (v.ints)
+                            packUniformInts(u, v.ints, v.count, block, b.size);
+                        prog.markSet(id);
+                    }
                     // OT3-967: a full ring chains another buffer, so this fails only at the cap.
                     const std::optional<RingSlice> off = ringAlloc(uniformRing, b.size);
                     if (!off)
@@ -1769,41 +1866,8 @@ namespace OmwWgpu
                     WGPUBuffer ringBuffer = uniformRing.buffers[off->chunk];
                     ++perf.uniformBlocks;
                     perf.uniformBytes += b.size;
-                    std::uint8_t* block = uniformRing.mirrors[off->chunk].data() + off->offset;
-                    std::vector<std::uint8_t>& last = prog.lastBlocks[(g << 16) | b.binding];
-                    last.resize(b.size, 0);
-                    std::memcpy(block, last.data(), b.size);
-                    for (const Module* m : { prog.vs.get(), prog.fs.get() })
-                    {
-                        if (!m)
-                            continue;
-                        for (const ReflectedUniform& u : m->reflection.uniforms)
-                        {
-                            if (u.group != g || u.binding != b.binding)
-                                continue;
-                            UniformValue v;
-                            ++perf.uniformLookups;
-                            if (!inputs.uniform(u.name, v))
-                            {
-                                // keeps the program's last value (the mirror), as GL does
-                                if (prog.everSet.find(u.name) == prog.everSet.end())
-                                {
-                                    ++stats.missingUniforms;
-                                    logOnce("uniform:" + u.name + m->path,
-                                        "[gpu] uniform not found: " + u.name + " in " + m->path
-                                            + " (never set on this program: 0, the GL default)");
-                                }
-                                continue;
-                            }
-                            if (v.floats)
-                                packUniformFloats(u, v.floats, v.count, block, b.size);
-                            else if (v.ints)
-                                packUniformInts(u, v.ints, v.count, block, b.size);
-                            if (prog.everSet.find(u.name) == prog.everSet.end())
-                                prog.everSet.insert(u.name);
-                        }
-                    }
-                    std::memcpy(last.data(), block, b.size);
+                    std::memcpy(uniformRing.mirrors[off->chunk].data() + off->offset, block, b.size);
+                    plan.last.swap(blockScratch);
                     dynamicOffsets.push_back(static_cast<std::uint32_t>(off->offset));
                     WGPUBindGroupEntry e = {};
                     e.binding = b.binding;
@@ -1814,17 +1878,31 @@ namespace OmwWgpu
                     key.push_back(reinterpret_cast<std::uintptr_t>(ringBuffer));
                 }
                 // OpenMW sets each map's unit per material through the GLSL sampler uniform
-                // (diffuseMap = 0, normalMap = 1, ...): read it by name (WG5 contract).
-                auto unitOf = [&](const std::string& name, std::uint32_t reflected) {
+                // (diffuseMap = 0, normalMap = 1, ...): read it by name (WG5 contract), by id.
+                auto unitOf = [&](std::uint32_t id, const std::string& name, std::uint32_t reflected) {
                     UniformValue v;
                     ++perf.uniformLookups;
-                    const bool have = inputs.uniform(name, v) && v.ints && v.count >= 1;
+                    const bool have = inputs.uniformId(id, name, v) && v.ints && v.count >= 1;
                     return textureUnitFor(reflected, have, have ? v.ints[0] : -1);
                 };
-                for (const ReflectedTexture& t : info.textures)
+                // OT3-983: a sampler named as its texture, with the same declaration index (every
+                // GLSL sampler2D is both), reuses the texture's unit and source instead of asking again.
+                struct UnitMemo
                 {
-                    const std::uint32_t unit = unitOf(t.name, t.unit);
+                    std::uint32_t id;
+                    std::uint32_t reflected;
+                    const TextureSource* src;
+                };
+                UnitMemo memo[16];
+                std::size_t memoCount = 0;
+                for (std::size_t ti = 0; ti < info.textures.size(); ++ti)
+                {
+                    const ReflectedTexture& t = info.textures[ti];
+                    const std::uint32_t id = info.textureIds[ti];
+                    const std::uint32_t unit = unitOf(id, t.name, t.unit);
                     const TextureSource* src = inputs.texture(unit);
+                    if (memoCount < 16)
+                        memo[memoCount++] = { id, t.unit, src };
                     // WG9: shadow maps (cascade layers, the fake/fallback maps) by planShadowBinding.
                     const Tex* tex
                         = usesShadowPath(src, t.sample) ? shadowTexture(src, t.dim, t.sample, t.name) : textureFor(src);
@@ -1832,12 +1910,17 @@ namespace OmwWgpu
                     {
                         ++stats.missingTextures;
                         // OT3-248: which sampler, on which unit, and why (the counter alone said 270).
-                        UniformValue uv;
-                        const bool unitSet = inputs.uniform(t.name, uv) && uv.ints && uv.count >= 1;
-                        logOnce("missingtex:" + t.name + ":" + std::to_string(unit) + (src ? src->name : std::string()),
-                            "[gpu] texture missing: sampler '" + t.name + "' unit " + std::to_string(unit)
-                                + (unitSet ? " (sampler uniform set)" : " (sampler uniform unset: declaration index)")
-                                + (src ? ", bound '" + src->name + "' not uploadable" : ", nothing bound on the unit"));
+                        // OT3-983: formatted only the first time this (sampler, unit, source) misses.
+                        if (missingTextureSeen.first(omw::wg::perf::mixKey(
+                                id, unit, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(src)))))
+                        {
+                            UniformValue uv;
+                            const bool unitSet = inputs.uniformId(id, t.name, uv) && uv.ints && uv.count >= 1;
+                            logOnce("missingtex:" + t.name + ":" + std::to_string(unit) + (src ? src->name : std::string()),
+                                "[gpu] texture missing: sampler '" + t.name + "' unit " + std::to_string(unit)
+                                    + (unitSet ? " (sampler uniform set)" : " (sampler uniform unset: declaration index)")
+                                    + (src ? ", bound '" + src->name + "' not uploadable" : ", nothing bound on the unit"));
+                        }
                         tex = &defaultTexture(t.dim, t.sample);
                     }
                     WGPUBindGroupEntry e = {};
@@ -1846,9 +1929,20 @@ namespace OmwWgpu
                     entries.push_back(e);
                     key.push_back(reinterpret_cast<std::uintptr_t>(tex->view));
                 }
-                for (const ReflectedSampler& s : info.samplers)
+                for (std::size_t si = 0; si < info.samplers.size(); ++si)
                 {
-                    const TextureSource* src = inputs.texture(unitOf(s.name, s.unit));
+                    const ReflectedSampler& s = info.samplers[si];
+                    const std::uint32_t id = info.samplerIds[si];
+                    const TextureSource* src = nullptr;
+                    bool found = false;
+                    for (std::size_t k = 0; k < memoCount && !found; ++k)
+                        if (memo[k].id == id && memo[k].reflected == s.unit)
+                        {
+                            src = memo[k].src;
+                            found = true;
+                        }
+                    if (!found)
+                        src = inputs.texture(unitOf(id, s.name, s.unit));
                     const SamplerDesc desc = src ? src->sampler : SamplerDesc();
                     WGPUSampler smp = nullptr;
                     if (s.comparison && usesShadowPath(src, TextureSample::Depth))

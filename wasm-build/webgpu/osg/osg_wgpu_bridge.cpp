@@ -65,6 +65,7 @@
 #include "../wg_api.hpp"
 #include "../wg_device.hpp"
 #include "../wg_gui.hpp"
+#include "../wg_perf.hpp"
 #include "../wg_post.hpp"
 #include "../wg_shadows.hpp"
 #include "../wgpu_scene.hpp"
@@ -269,16 +270,52 @@ namespace
         return stacked ? it->second.uniformVec.back().first : nullptr;
     }
 
+    // OT3-983: what the bridge needs to know about a uniform name, resolved once per name (per
+    // scene name id, DrawInputs::uniformId) instead of once per draw: the name itself (for the
+    // string-keyed state maps, without building a std::string), OSG's name id (the program's
+    // location map is keyed by it; osg::Uniform::getNameID takes a global mutex and searches a
+    // std::map<std::string> of every uniform name), and whether it is a builtin the bridge feeds.
+    enum class BuiltinUniform : std::uint8_t
+    {
+        None,
+        ModelView,
+        Projection,
+        ModelViewProjection,
+        Normal,
+    };
+    struct UniformName
+    {
+        std::string name;
+        unsigned osgId = 0;
+        BuiltinUniform builtin = BuiltinUniform::None;
+        bool projectionUniform = false; // OpenMW's own "projectionMatrix" (remapped per pass)
+    };
+    UniformName makeUniformName(std::string_view name)
+    {
+        UniformName n;
+        n.name = std::string(name);
+        n.osgId = osg::Uniform::getNameID(n.name);
+        n.builtin = name == "osg_ModelViewMatrix" ? BuiltinUniform::ModelView
+            : name == "osg_ProjectionMatrix"      ? BuiltinUniform::Projection
+            : name == "osg_ModelViewProjectionMatrix" ? BuiltinUniform::ModelViewProjection
+            : name == "osg_NormalMatrix"          ? BuiltinUniform::Normal
+                                                  : BuiltinUniform::None;
+        n.projectionUniform = name == "projectionMatrix";
+        return n;
+    }
+    // By the scene's name id; the ids are dense and stable for the run (wg_perf.hpp NameTable).
+    omw::wg::perf::IdSlots<UniformName> gUniformNames;
+
     // The value the current GL program holds for `name`: the osg::Uniform OSG last applied to
     // that program's location (from this draw's leaf StateSet, a parent, or an earlier draw: GL
     // keeps uniform values per program). Null when the program has no such active uniform or never
     // received one.
-    const osg::Uniform* programUniform(const osg::State& state, const std::string& name)
+    const osg::Uniform* programUniform(const osg::State& state, const UniformName& name)
     {
         const osg::Program::PerContextProgram* pcp = state.getLastAppliedProgramObject();
         if (!pcp)
             return nullptr;
-        const GLint location = pcp->getUniformLocation(name);
+        const GLint location = pcp->getUniformLocation(name.osgId);
         if (location < 0)
             return nullptr;
         const auto& applied = pcp->*get(LastAppliedUniformsTag{});
@@ -597,25 +634,59 @@ namespace
                     p.ptr()[c * 4 + 1] = -p.ptr()[c * 4 + 1];
         }
 
+        // By name (a caller without the scene's id): resolved on the spot.
         bool uniform(std::string_view name, UniformValue& out) const override
         {
-            if (name == "osg_ModelViewMatrix")
-                return set(out, mModelView, 16);
-            if (name == "osg_ProjectionMatrix")
-                return set(out, mProjection, 16);
-            if (name == "osg_ModelViewProjectionMatrix")
-                return set(out, mMvp, 16);
-            if (name == "osg_NormalMatrix")
-                return set(out, mNormal, 9);
+            if (special(name, out))
+                return true;
+            return lookup(makeUniformName(name), out);
+        }
+
+        // OT3-983: the scene's per-draw path: the name is resolved once per id for the run.
+        bool uniformId(std::uint32_t id, std::string_view name, UniformValue& out) const override
+        {
+            if (special(name, out))
+                return true;
+            if (id == omw::wg::perf::NameTable::kNone)
+                return lookup(makeUniformName(name), out);
+            return lookup(gUniformNames.get(id, [&] { return makeUniformName(name); }), out);
+        }
+
+    protected:
+        // A subclass's own values (the composite pass's flipped model-view, omw_wgFlipY), asked
+        // first by both paths; false: the state's.
+        virtual bool special(std::string_view name, UniformValue& out) const
+        {
+            (void)name;
+            (void)out;
+            return false;
+        }
+
+    private:
+        bool lookup(const UniformName& n, UniformValue& out) const
+        {
+            switch (n.builtin)
+            {
+                case BuiltinUniform::ModelView:
+                    return set(out, mModelView, 16);
+                case BuiltinUniform::Projection:
+                    return set(out, mProjection, 16);
+                case BuiltinUniform::ModelViewProjection:
+                    return set(out, mMvp, 16);
+                case BuiltinUniform::Normal:
+                    return set(out, mNormal, 9);
+                case BuiltinUniform::None:
+                    break;
+            }
             // GL's truth first (the program's last applied value), then what the state holds
             // (a uniform the GL compiler dropped as inactive has no location).
             bool fromLeaf = false;
-            const osg::Uniform* u = programUniform(mState, std::string(name));
+            const osg::Uniform* u = programUniform(mState, n);
             if (!u)
-                u = leafUniform(mState, std::string(name), fromLeaf);
+                u = leafUniform(mState, n.name, fromLeaf);
             if (!u)
                 return false;
-            if (name == "projectionMatrix")
+            if (n.projectionUniform)
             {
                 // OpenMW's GL projection (vertex.glsl's clip transform) -> this pass's WebGPU clip
                 // space, as for osg_ProjectionMatrix. Without it an RTT camera that sets its own
@@ -654,6 +725,7 @@ namespace
             return false;
         }
 
+    public:
         const TextureSource* texture(std::uint32_t unit) const override
         {
             const osg::StateAttribute* a = mState.getLastAppliedTextureAttribute(unit, osg::StateAttribute::TEXTURE);
@@ -1662,7 +1734,8 @@ namespace
                 mModelViewFlipped[i] = static_cast<float>(mv.ptr()[i]);
         }
 
-        bool uniform(std::string_view name, UniformValue& out) const override
+    protected:
+        bool special(std::string_view name, UniformValue& out) const override
         {
             if (name == "osg_ModelViewMatrix")
             {
@@ -1671,7 +1744,7 @@ namespace
                 out.count = 16;
                 return true;
             }
-            return StateInputs::uniform(name, out);
+            return false;
         }
 
     private:
@@ -1823,7 +1896,8 @@ namespace
         {
         }
 
-        bool uniform(std::string_view name, UniformValue& out) const override
+    protected:
+        bool special(std::string_view name, UniformValue& out) const override
         {
             if (name == "omw_wgFlipY")
             {
@@ -1832,9 +1906,10 @@ namespace
                 out.count = 1;
                 return true;
             }
-            return StateInputs::uniform(name, out);
+            return false;
         }
 
+    public:
         const TextureSource* texture(std::uint32_t unit) const override
         {
             using omw::wg::post::UnitSource;

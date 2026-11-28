@@ -123,6 +123,16 @@ namespace OmwWgpu
     public:
         virtual ~DrawInputs() = default;
         virtual bool uniform(std::string_view name, UniformValue& out) const = 0;
+        // OT3-983: the same ask with the scene's dense id for `name` (wg_perf.hpp NameTable: every
+        // reflected uniform and sampler name has one, stable for the run; NameTable::kNone when
+        // the caller has none). The scene asks every uniform of every draw this way, so an
+        // implementation resolves the name once per id (the bridge: osg's name id, the builtin
+        // matrices) instead of per draw. The default goes by name.
+        virtual bool uniformId(std::uint32_t id, std::string_view name, UniformValue& out) const
+        {
+            (void)id;
+            return uniform(name, out);
+        }
         virtual const TextureSource* texture(std::uint32_t unit) const = 0;
     };
 

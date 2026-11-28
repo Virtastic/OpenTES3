@@ -380,7 +380,7 @@ test('OT3-967: a full uniform or vertex ring chains another buffer mid-frame ins
   const bind = scene.slice(scene.indexOf('bool bindResources('), scene.indexOf('// ---- indices'));
   assert.match(bind, /const std::optional<RingSlice> off = ringAlloc\(uniformRing, b\.size\);/);
   assert.match(bind, /WGPUBuffer ringBuffer = uniformRing\.buffers\[off->chunk\];/);
-  assert.match(bind, /std::uint8_t\* block = uniformRing\.mirrors\[off->chunk\]\.data\(\) \+ off->offset;/);
+  assert.match(bind, /std::memcpy\(uniformRing\.mirrors\[off->chunk\]\.data\(\) \+ off->offset, block, b\.size\);/);
   assert.match(bind, /dynamicOffsets\.push_back\(static_cast<std::uint32_t>\(off->offset\)\);/);
   assert.match(bind, /e\.buffer = ringBuffer;/);
   assert.match(bind, /key\.push_back\(reinterpret_cast<std::uintptr_t>\(ringBuffer\)\);/);

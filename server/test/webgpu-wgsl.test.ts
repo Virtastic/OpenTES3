@@ -516,14 +516,15 @@ test('OT3-248: the bridge hashes define variants and never reads a released imag
   assert.ok(unref > 0 && unref < br.indexOf('s.renderTarget = true;'), 'released images are refused before the RTT branch');
   assert.match(read('openmw', 'apps', 'openmw', 'mwgui', 'savegamedialog.cpp'), /#ifndef OMW_WEBGPU[^\n]*\n\s*texture->setUnRefImageDataAfterApply\(true\);\n#endif/);
   const sc = read('wasm-build', 'webgpu', 'wgpu_scene.cpp');
-  assert.match(sc, /std::memcpy\(block, last\.data\(\), b\.size\);/, 'a block starts from the program\'s last values (GL keeps uniforms per program)');
+  assert.match(sc, /blockScratch\.assign\(plan\.last\.begin\(\), plan\.last\.end\(\)\);\n\s+std::uint8_t\* block = blockScratch\.data\(\);/, 'a block starts from the program\'s last values (GL keeps uniforms per program)');
   // the counters line also every 600 frames; missing textures and render targets are named
   assert.match(sc, /I\.frameNumber == I\.firstFrame \|\| I\.last\.skipped \|\| I\.frameNumber >= I\.lastCountersFrame \+ 600/);
   assert.match(sc, /"\[gpu\] texture missing: sampler '"/);
   assert.match(sc, /" unsupported: '" \+ src->name/);
   // uniforms as GL holds them: the program's last applied value, then the leaf StateSet RenderLeaf
   // applies without keeping (wgw5: osg_FrontMaterial_*, colorMode and every sampler unit unset)
-  assert.match(br, /const osg::Uniform\* u = programUniform\(mState, std::string\(name\)\);\n\s+if \(!u\)\n\s+u = leafUniform\(mState, std::string\(name\), fromLeaf\);/);
+  // (OT3-983: by the name resolved once per scene name id)
+  assert.match(br, /const osg::Uniform\* u = programUniform\(mState, n\);\n\s+if \(!u\)\n\s+u = leafUniform\(mState, n\.name, fromLeaf\);/);
   assert.match(br, /template struct ExposeAuto<LastAppliedUniformsTag, &osg::Program::PerContextProgram::_lastAppliedUniformList>;/);
   assert.match(br, /gLeaf = mLeaf\.get\(\);\n\s+gRecorder\.record\(info, drawable\);\n\s+gLeaf = nullptr;/);
   // self-culling terrain reaches the recorder (OMW_WEBGPU only in the engine)

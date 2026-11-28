@@ -63,3 +63,46 @@ test('OT3-983: s989 reads the breakdown per WebGPU spot and logs it (renderer-ab
     + '(5000 skipped), uniform 8000 KiB (570 blocks reused), writeBuffer 3 / 8100 KiB, created: pipelines 0, bind groups 0.25');
   assert.match(wgpuPerfLine({}), /^draws \?, recording \? of \? ms/);
 });
+
+test('OT3-983: every uniform of a draw is asked by the scene\'s name id, resolved once per name by the bridge', opts, () => {
+  const scene = read('wgpu_scene.cpp');
+  const bind = body(scene, 'bool bindResources(const Program& prog, const DrawInputs& inputs');
+  // 2785 draws x ~66 by-name asks (53 uniforms, 10 sampler units, the missing-texture re-ask) a
+  // frame went through std::string + osg::Uniform::getNameID (global mutex, a std::map<std::string>
+  // of every uniform name) per ask. Now: ids, interned when a module loads.
+  assert.doesNotMatch(bind, /inputs\.uniform\(/, 'bindResources asks by id only');
+  assert.match(bind, /inputs\.uniformId\(id, u\.name, v\)/);
+  assert.match(bind, /inputs\.uniformId\(id, name, v\)/);
+  assert.match(body(scene, 'std::shared_ptr<Module> loadModule(const std::string& rel)'), /m->uniformIds\.push_back\(names\.intern\(u\.name\)\);/);
+  // The per-draw loop no longer filters every uniform of both modules by (group, binding).
+  assert.doesNotMatch(bind, /u\.group != g \|\| u\.binding != b\.binding/);
+  assert.doesNotMatch(scene, /lastBlocks|std::set<std::string, std::less<>> everSet/);
+  // A miss builds its strings once, not per draw (17720 missing uniforms and 9451 missing
+  // textures a frame at balmora-port each built a key and a line before logOnce said "seen").
+  assert.match(bind, /if \(!m->uniformLogged\[ui\]\)\s*\{\s*m->uniformLogged\[ui\] = 1;\s*logOnce\("uniform:"/);
+  assert.match(bind, /if \(missingTextureSeen\.first\(omw::wg::perf::mixKey\(/);
+  // A sampler named as its texture reuses the texture's unit and source.
+  assert.match(bind, /memo\[k\]\.id == id && memo\[k\]\.reflected == s\.unit/);
+
+  const hpp = read('wgpu_scene.hpp');
+  assert.match(hpp, /virtual bool uniformId\(std::uint32_t id, std::string_view name, UniformValue& out\) const\s*\{\s*\(void\)id;\s*return uniform\(name, out\);/);
+
+  const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
+  const prog = body(bridge, 'const osg::Uniform* programUniform(const osg::State& state, const UniformName& name)');
+  assert.match(prog, /pcp->getUniformLocation\(name\.osgId\)/, 'the location by OSG\'s name id, not by string');
+  assert.match(bridge, /omw::wg::perf::IdSlots<UniformName> gUniformNames;/);
+  assert.match(bridge, /return lookup\(gUniformNames\.get\(id, \[&\] \{ return makeUniformName\(name\); \}\), out\);/);
+  // The builtin matrices are an enum switch, not four string compares per ask.
+  assert.match(body(bridge, 'bool lookup(const UniformName& n, UniformValue& out) const'), /switch \(n\.builtin\)/);
+  assert.doesNotMatch(bridge, /programUniform\(mState, std::string\(name\)\)|leafUniform\(mState, std::string\(name\)/);
+  // The subclasses' own values go through special(), asked first on both paths: a subclass that
+  // overrode uniform() would be bypassed by the scene's uniformId() path.
+  for (const cls of ['CompositeInputs', 'PostInputs']) {
+    const c = body(bridge, `class ${cls} : public StateInputs`);
+    assert.match(c, /bool special\(std::string_view name, UniformValue& out\) const override/, cls);
+    assert.doesNotMatch(c, /bool uniform\(std::string_view/, `${cls} must not override uniform()`);
+  }
+  const si = body(bridge, 'class StateInputs : public DrawInputs');
+  assert.match(si, /bool uniformId\(std::uint32_t id, std::string_view name, UniformValue& out\) const override\s*\{\s*if \(special\(name, out\)\)/);
+  assert.match(si, /bool uniform\(std::string_view name, UniformValue& out\) const override\s*\{\s*if \(special\(name, out\)\)/);
+});
