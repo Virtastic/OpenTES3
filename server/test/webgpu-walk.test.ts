@@ -1,0 +1,175 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// OT3-966 (WG6 acceptance walk): the pure half of s992-webgpu-walk (wasm-build/webgpu-walk.mjs)
+// without a browser: the views and how each is aimed, what counts as a WebGPU fault in a client's
+// console (pinned to the lines the C++ really prints), the dropped-frame verdict, the pairing of
+// the two renderer passes' manifests (never a stale set from another engine) and the contact
+// sheet; and that the scenario wires them (both renderers, the probes the engine exports, the
+// movement facts, the PNG paths). Skips when wasm-build/ is absent (the server image).
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const ROOT = join(import.meta.dirname, '..', '..');
+const WB = join(ROOT, 'wasm-build');
+const LIB = join(WB, 'webgpu-walk.mjs');
+const SCEN = join(WB, 'mp-scenarios', 's992-webgpu-walk.mjs');
+const opts = existsSync(LIB) && existsSync(SCEN) ? {} : { skip: 'wasm-build/ is not part of the server image' };
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type Any = any;
+const lib = async (): Promise<Any> => import(LIB);
+
+test('OT3-966: the walk shoots night exteriors, the region line, Balmora and an interior, each from a fixed aim', opts, async () => {
+  const { VIEWS, PLACES, NIGHT_HOUR, aimTarget, shotFile } = await lib();
+  const names = VIEWS.map((v: Any) => v.name);
+  assert.equal(new Set(names).size, names.length, 'view names are unique');
+  for (const want of ['seyda-street', 'region-watch', 'region-south', 'balmora-port', 'balmora-watch', 'interior', 'interior-watch', 'balmora-street']) {
+    assert.ok(names.includes(want), `view ${want}`);
+  }
+  assert.ok(NIGHT_HOUR >= 21 || NIGHT_HOUR <= 3, `NIGHT_HOUR ${NIGHT_HOUR} is night`);
+  // The watcher's views look at the walker; every exterior view is a night view, the interior ones are not.
+  for (const v of VIEWS) {
+    if (v.name.endsWith('-watch')) assert.equal(v.who, 'b', `${v.name} is the watcher's`);
+    if (v.who === 'b') assert.deepEqual(v.aim, { at: 'a' }, `${v.name}: the watcher looks at the walker`);
+    assert.equal(v.night, !v.name.startsWith('interior'), `${v.name}: night outdoors, not indoors`);
+    assert.ok(v.what.length > 20, `${v.name} says what it shows`);
+  }
+  // The places, as read from Morrowind.esm: the line between Bitter Coast -2,-8 and Ascadian Isles
+  // -2,-7 is y = -57344; the start is south of it and the watcher north of it.
+  const F = PLACES.foot;
+  assert.ok(F.start.y < -57344 && F.start.y > -65536 && Math.floor(F.start.x / 8192) === -2, 'the start is in -2,-8');
+  assert.ok(F.watch.y > -57344 && Math.floor(F.watch.x / 8192) === -2 && Math.floor(F.watch.y / 8192) === -7, 'the watcher is in -2,-7');
+  assert.equal(`${Math.floor(PLACES.strider.to.x / 8192)},${Math.floor(PLACES.strider.to.y / 8192)}`, PLACES.strider.toCell, 'the strider port is in its cell');
+  assert.equal(`${Math.floor(PLACES.house.outside.x / 8192)},${Math.floor(PLACES.house.outside.y / 8192)}`, PLACES.house.outsideCell, "outside Caius's door is in -2,-2");
+  // Aims.
+  const pose = { x: 100, y: 200, z: 300, yaw: Math.PI / 2 };
+  assert.deepEqual(aimTarget({ dx: 10, dy: -20, dz: 5 }, pose), { x: 110, y: 180, z: 305 });
+  assert.deepEqual(aimTarget({ x: -5000, y: 7000, dz: -100 }, pose), { x: -5000, y: 7000, z: 200 });
+  assert.deepEqual(aimTarget({ ahead: 1000, dz: -50 }, pose), { x: 1100, y: 200, z: 250 }, 'ahead along yaw pi/2 is +x');
+  assert.deepEqual(aimTarget({ ahead: 1000 }, { ...pose, yaw: 0 }), { x: 100, y: 1200, z: 300 }, 'yaw 0 is +y');
+  assert.deepEqual(aimTarget({ at: 'a' }, pose, { x: 1, y: 2, z: 3 }), { x: 1, y: 2, z: 63 }, "the walker's chest");
+  assert.throws(() => aimTarget({ at: 'a' }, pose, null), /walker has no pose/);
+  assert.equal(shotFile('webgpu', 'interior'), 'webgpu-interior.png');
+});
+
+test('OT3-966: the console patterns match the lines the WebGPU code prints, and only those', opts, async () => {
+  const { GPU_ERROR_RE, GPU_NOT_RECORDED_RE, GPU_LOST_RE, GPU_COUNTERS_RE, gpuFaults } = await lib();
+  const src = (f: string): string => readFileSync(join(WB, 'webgpu', f), 'utf8');
+  const webgpu = existsSync(join(WB, 'webgpu', 'omw_webgpu.cpp')) ? src('omw_webgpu.cpp') : '';
+  const bridge = existsSync(join(WB, 'webgpu', 'osg', 'osg_wgpu_bridge.cpp')) ? src('osg/osg_wgpu_bridge.cpp') : '';
+  const scene = existsSync(join(WB, 'webgpu', 'wgpu_scene.cpp')) ? src('wgpu_scene.cpp') : '';
+  if (webgpu) {
+    assert.ok(webgpu.includes('"[gpu] error type=%d: %s\\n"'), 'omw_webgpu.cpp prints the validation error line');
+    assert.ok(webgpu.includes('"[gpu] device lost reason=%d: %s\\n"'), 'omw_webgpu.cpp prints the device lost line');
+  }
+  if (bridge) {
+    for (const s of ['"[gpu] not recorded: "', '"[gpu] texture class not recorded: "', 'not recorded (POINT/LINE)', 'without a render target texture: not recorded', 'PostProcessor: not recorded']) {
+      assert.ok(bridge.includes(s), `the bridge prints ${s}`);
+    }
+  }
+  if (scene) assert.ok(scene.includes('"[gpu] frame %llu: draws=%llu skipped=%llu'), 'wgpu_scene.cpp prints the counters line');
+  // The printed forms.
+  assert.match('[gpu] error type=2: Invalid BindGroup', GPU_ERROR_RE);
+  assert.match('[gpu] device lost reason=1: destroyed', GPU_LOST_RE);
+  for (const l of ['[gpu] not recorded: N7Terrain20CompositeMapRendererE', '[gpu] texture class not recorded: osg::Texture3D',
+    '[gpu] particle shape not recorded (POINT/LINE): 1', '[gpu] terrain composite map without a render target texture: not recorded',
+    "[gpu] post: a PingPongCanvas without the viewer's PostProcessor: not recorded"]) assert.match(l, GPU_NOT_RECORDED_RE, l);
+  assert.match('[gpu] frame 600: draws=812 skipped=0 passes=5 missingModules=0', GPU_COUNTERS_RE);
+  // Lines that are not faults.
+  for (const l of ['[gpu] first frame presented', '[gpu] pipelines created after warm-up: 1 (total 3)', '[gpu] uniform ring grown to 4194304 bytes',
+    '[gpu] frame 600: draws=812 skipped=0 passes=5', 'GL error: not recorded anywhere']) {
+    assert.doesNotMatch(l, GPU_ERROR_RE, l); assert.doesNotMatch(l, GPU_LOST_RE, l);
+    if (!l.startsWith('[gpu] frame')) assert.doesNotMatch(l, GPU_NOT_RECORDED_RE, l);
+  }
+  const f = gpuFaults(['[gpu] error type=2: x', '  [gpu] error type=2: x  ', '[gpu] not recorded: Foo', '[gpu] first frame presented', '[gpu] device lost reason=2: y']);
+  assert.deepEqual(f, { errors: ['[gpu] error type=2: x'], notRecorded: ['[gpu] not recorded: Foo'], lost: ['[gpu] device lost reason=2: y'] }, 'distinct, trimmed');
+  assert.deepEqual(gpuFaults(undefined), { errors: [], notRecorded: [], lost: [] });
+});
+
+test('OT3-966: frames dropped = the device not running or too few presented frames per animation frame', opts, async () => {
+  const { dropVerdict } = await lib();
+  assert.deepEqual(dropVerdict({ ticks: 300, presented: 300, state: 2 }), { ok: true, share: 0, reason: null });
+  assert.equal(dropVerdict({ ticks: 300, presented: 280, state: 2 }).ok, true, '6.7% under 10%');
+  const bad = dropVerdict({ ticks: 300, presented: 200, state: 2 });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.share, 0.333);
+  assert.match(bad.reason, /100 of 300 frames presented nothing/);
+  assert.equal(dropVerdict({ ticks: 300, presented: 280, state: 2 }, 0.05).ok, false, 'the threshold is the caller\'s');
+  assert.equal(dropVerdict({ ticks: 300, presented: 310, state: 2 }).share, 0, 'more presents than ticks is not a drop');
+  assert.match(dropVerdict({ ticks: 300, presented: 300, state: 4 }).reason, /not running \(state 4/);
+  assert.match(dropVerdict({ ticks: 300, presented: null, state: 2 }).reason, /no WebGPU frame count/);
+  assert.match(dropVerdict({ ticks: 0, presented: 0, state: 2 }).reason, /no animation frame/);
+});
+
+test('OT3-966: a night exterior may be darker than s989\'s rendered-scene test, a black frame never passes', opts, async () => {
+  const { isScene } = await lib();
+  const s = (meanLum: number, colours = 900, dominant = 0.2) => ({ colours, dominant, meanLum });
+  assert.equal(isScene(s(6)), false);
+  assert.equal(isScene(s(6), { night: true }), true);
+  assert.equal(isScene(s(2), { night: true }), false, 'black');
+  assert.equal(isScene(s(250), { night: true }), false, 'white');
+  assert.equal(isScene(s(60, 120)), false, 'too few colours');
+  assert.equal(isScene(s(60, 900, 0.7)), false, 'one colour dominates');
+  assert.equal(isScene(null), false);
+});
+
+test('OT3-966: the two passes pair only on one engine, view by view, and the sheet shows every pair', opts, async () => {
+  const { pairManifests, contactSheet } = await lib();
+  const m = (renderer: string, engine: string | null, views: string[]) => ({ renderer, engine, views: views.map((name) => ({ name, file: `${renderer}-${name}.png` })) });
+  assert.match(pairManifests(null, m('webgpu', 'e1', ['interior'])).reason, /no webgl2 pass/);
+  assert.match(pairManifests(m('webgl2', 'e1', ['interior']), null).reason, /no webgpu pass/);
+  assert.match(pairManifests(m('webgl2', 'e1', ['interior']), m('webgpu', 'e2', ['interior'])).reason, /different engines/, 'a stale set from another bake is never compared');
+  assert.match(pairManifests(m('webgl2', null, ['interior']), m('webgpu', null, ['interior'])).reason, /different engines/, 'an unknown engine never pairs');
+  assert.match(pairManifests(m('webgpu', 'e1', []), m('webgpu', 'e1', [])).reason, /name webgpu and webgpu/);
+  const { pairs, reason } = pairManifests(m('webgl2', 'e1', ['balmora-port', 'interior', 'seyda-street']), m('webgpu', 'e1', ['interior', 'seyda-street', 'nope']));
+  assert.equal(reason, null);
+  assert.deepEqual(pairs, [
+    { view: 'seyda-street', webgl2: 'webgl2-seyda-street.png', webgpu: 'webgpu-seyda-street.png' },
+    { view: 'interior', webgl2: 'webgl2-interior.png', webgpu: 'webgpu-interior.png' },
+  ], 'walk order, views shot on both only');
+  const html = contactSheet([
+    { view: 'interior', webgl2: 'webgl2-interior.png', webgpu: 'webgpu-interior.png', diff: 'diff-interior.png', ssim: 0.91, diffShare: 0.03, gl: { p50: 8.1, p95: 9 }, gpu: { p50: 7.2, p95: 8 } },
+    { view: 'seyda-street', webgl2: 'webgl2-seyda-street.png', webgpu: 'webgpu-seyda-street.png', ssim: 0.5, diffShare: 0.4, gl: {}, gpu: {} },
+    { view: 'balmora-port', webgl2: 'a.png', webgpu: 'b.png', error: 'a screenshot is missing <on disk>' },
+  ], { engine: 'e1' });
+  for (const s of ['src="webgl2-interior.png"', 'src="webgpu-interior.png"', 'src="diff-interior.png"', 'ssim 0.91', '3% differ', 'WebGL2 p50 8.1 ms', 'WebGPU p50 7.2 ms',
+    "outside s989's provisional thresholds", 'a screenshot is missing &lt;on disk&gt;', 'Engine e1', 'color-scheme']) {
+    assert.ok(html.includes(s), `the sheet has ${s}`);
+  }
+  assert.equal((html.match(/<tr>/g) ?? []).length, 4, 'a header and one row per view');
+});
+
+test('OT3-966: s992 runs the walk on either renderer and wires the checks', opts, () => {
+  const s = readFileSync(SCEN, 'utf8');
+  // One scenario, run once per renderer pass: the pass is the container's SMOKE_GL.
+  assert.match(s, /const mode = webgpuMode\(process\.env\.SMOKE_GL\);/);
+  assert.match(s, /const renderer = mode \? 'webgpu' : 'webgl2';/);
+  assert.match(s, /HARNESS_RENDERER=both HARNESS_GPU=intel SCENARIOS="s992"/, 'the command is documented');
+  assert.match(s, /ENGINE_TAG=morrowind:webgpu-<tag>/);
+  // The probes it calls are the engine's exports.
+  const webgpu = existsSync(join(WB, 'webgpu', 'omw_webgpu.cpp')) ? readFileSync(join(WB, 'webgpu', 'omw_webgpu.cpp'), 'utf8') : '';
+  for (const fn of ['omw_webgpu_frames', 'omw_webgpu_state']) {
+    assert.ok(s.includes(`M._${fn}`), `s992 reads _${fn}`);
+    if (webgpu) assert.match(webgpu, new RegExp(`EMSCRIPTEN_KEEPALIVE \\w+ ${fn}\\(\\)`), `${fn} is exported`);
+  }
+  // The WebGPU-only failures.
+  for (const re of [/gpuFaults\(c\.logMatches\(\/\\\[gpu\\\]\/\)\)/, /rendererVerdict\(mode, d, \{ vendor: requiredVendor\(\) \}\)/, /dropVerdict\(\{ ticks: s\.d\.length \+ 1, presented: s\.presented, state: s\.state \}, MAX_DROP\)/,
+    /if \(f\.errors\.length\) failures\.push/, /if \(f\.notRecorded\.length\) failures\.push/, /if \(f\.lost\.length\) failures\.push/]) assert.match(s, re);
+  // The movement facts, on both passes.
+  for (const re of [/serverCellChange\(ctx, idA, F\.toCell/, /serverCellChange\(ctx, idA, PLACES\.strider\.toCell/, /serverCellChange\(ctx, idB, PLACES\.strider\.toCell/,
+    /serverCellChange\(ctx, idA, \/caius cosades\/i/, /puppetConverges\(ctx, b, a, idA, 'after the line'\)/, /puppetConverges\(ctx, b, a, idA, 'indoors'\)/,
+    /enterDoor\(ctx, a, H\)/, /enterDoor\(ctx, b, H\)/, /social:PartyFollow:/, /'walk:0,1,3000:run'/]) assert.match(s, re);
+  // Every view is shot, under harness-out/webgpu-walk/<renderer>-<view>.png.
+  assert.match(s, /join\(ROOT, 'wasm-build', 'harness-out', 'webgpu-walk'\)/);
+  assert.match(s, /const file = shotFile\(renderer, v\.name\);/);
+  for (const name of ['seyda-street', 'region-watch', 'region-south', 'balmora-port', 'balmora-watch', 'interior', 'interior-watch', 'balmora-street']) {
+    assert.ok(s.includes(`await shoot('${name}')`), `s992 shoots ${name}`);
+  }
+  assert.match(s, /export const serverRules = '\\n\[time\]\\nscale = 0\\n';/, 'the clock is frozen');
+  // Documented beside its neighbours.
+  const journey = readFileSync(join(WB, 'mp-scenarios', 'JOURNEY.md'), 'utf8');
+  assert.match(journey, /^\| s992 \| s992-webgpu-walk\.mjs \|/m);
+});

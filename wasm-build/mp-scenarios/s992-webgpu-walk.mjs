@@ -1,0 +1,444 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// s992 (OT3-966, WG6 acceptance): THE WEBGPU WALK. Two retail players at night: Seyda Neen, across
+// a region line on foot, the silt strider to Balmora, through a real door into an interior and
+// back out, the second player watching the first move the whole way. Run once per renderer by the
+// harness (HARNESS_RENDERER=both: a webgl2 pass, then a webgpu pass on the same OMW_WEBGPU=1
+// engine), so the same walk is shot side by side.
+//
+// The walk (places and views: wasm-build/webgpu-walk.mjs, pinned by server/test/webgpu-walk.test.ts):
+//   0. A (the walker) and B (the watcher) boot retail in Seyda Neen and party up; each gets a
+//      purse for the fare. The world clock is frozen ([time] scale = 0) and each character rests
+//      to NIGHT_HOUR (23, S992_HOUR; rest: is the character's own clock, s990); the weather is
+//      forced Clear in the three regions the walk crosses (ChangeWeather on Fargoth through
+//      mwscript:, s990; S992_WEATHER=0 leaves the sky) so both passes see the same sky.
+//      Each sees a puppet of the other.                                            view seyda-street
+//   1. ON FOOT ACROSS A REGION LINE: A snaps into -2,-8 (Bitter Coast) just south of the cell edge,
+//      B into -2,-7 (Ascadian Isles); A turns north and runs (walk:...:run) until it is in -2,-7.
+//      Asserted: A's cell is -2,-7, the server logged player.cell_change for A into -2,-7, A's
+//      region mirror changed, and B's puppet of A moved with A and converged on A's pose.
+//                                                                 views region-watch, region-south
+//   2. BY SILT STRIDER: both back at the spawn; A opens Darvame Hleran's Travel window and a real
+//      click takes the first destination (s181/s407): the Balmora port, -3,-3. B is offered to
+//      follow (the party toast) and answers yes on B's own fare (s407). Asserted: both in -3,-3,
+//      the server logged both cell changes, B has a puppet of A there; the hour is pinned again
+//      (the trip moves the clock). A walks on into Balmora and B's puppet of A follows.
+//                                                                views balmora-port, balmora-watch
+//   3. THROUGH A REAL DOOR: A and then B walk into Caius Cosades' house (enterDoor: the snap to
+//      the house's own exit destination, then door:enter, s444). Asserted: both inside, the
+//      server logged A's cell change into it, B has a puppet of A indoors and it converges after
+//      A walks. A goes back out through the door (the cell is exterior again).
+//                                                     views interior, interior-watch, balmora-street
+// At each view, after S992_SPOT_SETTLE_S (4 s): a PNG wasm-build/harness-out/webgpu-walk/
+// <renderer>-<view>.png, then S992_SAMPLE_S (5 s) of displayed frame times (rAF deltas, Chrome's
+// frame cap off unless S992_UNCAPPED=0) -> p50/p95, and the engine's own 1 s mean (__frameMs).
+// Each pass writes <renderer>.json (its views, frame times, the engine stamp: play/openmw.wasm's
+// size and mtime). When both passes are on record for the same engine, the pass that ends second
+// diffs each view's pair (wasm-build/image-diff.mjs: ssim, share of perceptually different
+// pixels, a heat map diff-<view>.png) and writes index.html, a contact sheet (WebGL2 | WebGPU |
+// difference per view) for the coordinator to judge BY EYE. The diff is not a verdict.
+//
+// FAILS, on both passes: a movement fact above; a view that is not a rendered scene (black, white,
+// one colour; a night exterior may be darker); the client on the other renderer.
+// FAILS, on the WebGPU pass only: any "[gpu] error type=" line (a validation error: a frame's
+// command buffer or pass thrown away, s988); any "[gpu] ... not recorded" line (something WebGL2
+// draws that the WebGPU recording skips); "[gpu] device lost"; the renderer decision re-read at
+// the end of the walk failing gpu-modes.mjs rendererVerdict (fell back to WebGL2 mid-walk,
+// a software adapter, or not HARNESS_GPU_VENDOR's GPU: OT3-960); frames dropped at any view (the
+// device not running, or more than S992_MAX_DROP (10 %) of the window's animation frames
+// presenting no WebGPU frame: Module._omw_webgpu_frames against the rAF ticks). The WebGPU pass
+// also logs, per view, the last "[gpu] frame N: draws= skipped= ..." counters line (not judged).
+//
+// Run it (after an OMW_WEBGPU=1 TEST_HOOKS=1 engine bake tagged morrowind:webgpu-<tag>, and the
+// tier2 peer; the WEBGPU=1 harness image is built by run-harness.sh for HARNESS_RENDERER=both):
+//   SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:webgpu-<tag> PEER_TAG=openmw-mp:tier2 \
+//     HARNESS_RENDERER=both HARNESS_GPU=intel SCENARIOS="s992" LOG=<file> bash ci/jenkins/run-harness.sh
+// Then open wasm-build/harness-out/webgpu-walk/index.html. A single pass (HARNESS_RENDERER=webgpu)
+// runs the walk and its WebGPU checks and pairs with a webgl2 pass already on record for the
+// same engine, if any.
+//
+// RETAIL DATA REQUIRED (Seyda Neen's caravaner, Balmora, the door); a TEST_HOOKS engine (snapto:,
+// door:enter, rest:, mwscript:, walk:, face:); the managed sim peer follows the players.
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { BOOT, RETAIL, STEP, partyUp, srvEvents, waitSrv } from './_phase.mjs';
+import { cellOf, countOf, poseOf, snapTo, throughDoor, uiModeOf, withEvidence } from './_dayone.mjs';
+import { enterDoor } from './_journey.mjs';
+import { runLine } from './_trib.mjs';
+import { compareImages, decodePng, diffImage, encodePng, sceneStats } from '../image-diff.mjs';
+import { frameSummary } from '../renderer-ab.mjs';
+import { restHoursTo } from '../look-ab.mjs';
+import { RENDERER_EXPR, rendererVerdict, requiredVendor, webgpuMode } from '../gpu-modes.mjs';
+import { CLEAR, GPU_COUNTERS_RE, NIGHT_HOUR, PLACES, VIEWS, WALK_REGIONS, aimTarget, contactSheet, dropVerdict,
+  gpuFaults, isScene, pairManifests, shotFile, viewNamed } from '../webgpu-walk.mjs';
+
+const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
+const OUT = join(ROOT, 'wasm-build', 'harness-out', 'webgpu-walk');
+const num = (k, d) => (Number.isFinite(Number(process.env[k])) && process.env[k] !== '' && process.env[k] !== undefined ? Number(process.env[k]) : d);
+const HOUR = num('S992_HOUR', NIGHT_HOUR);
+const SPOT_SETTLE_S = num('S992_SPOT_SETTLE_S', 4);
+const SAMPLE_S = num('S992_SAMPLE_S', 5);
+const WEATHER_S = num('S992_WEATHER_S', 60);
+const MAX_DROP = num('S992_MAX_DROP', 0.1);
+const UNCAPPED = process.env.S992_UNCAPPED !== '0';
+const WEATHER_ON = process.env.S992_WEATHER !== '0';
+const PURSE = 200;
+const CONVERGE_EPS = 64; // units: puppet steering + render delay + 2 Hz mirrors (s10 uses 48 on the flat)
+
+export const windowSize = process.env.S992_WINDOW || '1280,720';
+export const managedPeer = true;
+export const bootTimeoutMs = 420_000;
+export const timeoutMs = 45 * 60_000;
+export const serverRules = '\n[time]\nscale = 0\n';
+
+const dist = (p, q) => Math.hypot(p.x - q.x, p.y - q.y, (p.z ?? 0) - (q.z ?? 0));
+const errMsg = (e) => String(e?.message ?? e).split('\n')[0].slice(0, 400);
+const puppetExpr = (id) => `!!(JSON.parse(window.omw.state.puppets||"{}")[${JSON.stringify(id)}])`;
+const puppetOf = async (c, id) => JSON.parse(await c.eval('window.omw.state.puppets||"{}"'))[id] || null;
+const regionOf = async (c) => String(await c.eval('window.omw.state.region||""'));
+const CELL_EVENT_RE = /player\.cell_change|conn\.(cell_change_refused|move_refused|move_implausible|far_travel_flood)|party\./;
+
+// Displayed frames over a window, and (on WebGPU) the frames the engine presented over the same
+// window and the device state at its end: the input of dropVerdict.
+const SAMPLE = (ms) => `new Promise(function(r){var d=[],last=null,end=performance.now()+${ms};`
+  + 'var M=window.Module,g=(M&&M._omw_webgpu_frames)?function(){return Number(M._omw_webgpu_frames());}:null,f0=g?g():null;'
+  + 'function f(t){if(last!==null)d.push(+(t-last).toFixed(3));last=t;if(t<end)requestAnimationFrame(f);else r(JSON.stringify({d:d,'
+  + 'presented:g?g()-f0:null,state:(M&&M._omw_webgpu_state)?Number(M._omw_webgpu_state()):null,engineMs:Number(window.__frameMs||0)}));}'
+  + 'requestAnimationFrame(f);})';
+
+function engineStamp() {
+  try { const s = statSync(join(ROOT, 'play', 'openmw.wasm')); return `${s.size}-${Math.round(s.mtimeMs)}`; } catch { return null; }
+}
+
+async function pinHour(ctx, c) {
+  const hourOf = async () => Number(JSON.parse(String(await c.eval('window.omw.state.gameTime||"{}"').catch(() => '{}')) || '{}').gameHour);
+  const h0 = await hourOf();
+  const rest = restHoursTo(h0, HOUR);
+  if (rest > 0) {
+    await c.cmd(`rest:${rest}`);
+    await c.waitFor(`(function(){var h=Number(JSON.parse(window.omw.state.gameTime||"{}").gameHour);var d=(((h-${HOUR})%24)+24)%24;return d<0.5||d>23.5;})()`,
+      20_000, `${c.name}: the clock reached hour ${HOUR}`).catch(() => {});
+  }
+  const h1 = await hourOf();
+  const d = (((h1 - HOUR) % 24) + 24) % 24;
+  ctx.log(`  ${c.name}: hour ${h0} -> ${h1} (want ${HOUR})`);
+  return { h0, h1, ok: d < 0.75 || d > 23.25 };
+}
+
+async function forceClear(ctx, c) {
+  const filed = [];
+  for (const region of WALK_REGIONS) {
+    try {
+      await runLine(ctx, c, 'fargoth', `ChangeWeather "${region}" ${CLEAR}`);
+      const mark = `w:${region.toLowerCase()}=${CLEAR}`;
+      await c.waitFor(`String(window.omw.state.weatherOverrides||"").split(",").indexOf(${JSON.stringify(mark)}) >= 0`, 30_000, `${c.name}: ${mark} filed`);
+      filed.push(region);
+    } catch (e) {
+      ctx.log(`  ${c.name}: Clear in ${region} not filed (the two passes may see different skies): ${errMsg(e)}`);
+    }
+  }
+  return filed;
+}
+
+async function fillPurse(ctx, c) {
+  await c.evalAsync(`Promise.all(Array.from({ length: ${PURSE} }, () => window.omw.send('give:gold_001'))).then(() => 'sent')`);
+  let gold = 0;
+  for (let i = 0; i < 30 && gold < PURSE; i++) { gold = await countOf(c, 'gold_001'); if (gold < PURSE) await ctx.sleep(500); }
+  assert.ok(gold >= PURSE, `${c.name}'s purse never arrived (${gold} gold)`);
+  await c.waitFor('window.omw.state.outboxDepth === undefined || window.omw.state.outboxDepth === "0"', STEP, `the server acknowledged ${c.name}'s purse`);
+}
+
+/** The watcher has a puppet of the mover and it sits on the mover's real pose. */
+async function puppetConverges(ctx, watcher, mover, id, what, timeoutMs = 30_000) {
+  await watcher.waitFor(puppetExpr(id), 60_000, `${watcher.name} has a puppet of ${mover.name} (${what})`);
+  const until = Date.now() + timeoutMs;
+  let err = Infinity, best = Infinity;
+  while (Date.now() < until) {
+    const [pm, pp] = [await poseOf(mover), await puppetOf(watcher, id)];
+    if (pm && pp) { err = dist(pm, pp); best = Math.min(best, err); if (err < CONVERGE_EPS) break; }
+    await ctx.sleep(400);
+  }
+  ctx.log(`  ${what}: ${watcher.name}'s puppet of ${mover.name} is ${err.toFixed(1)} u off (best ${best.toFixed(1)})`);
+  assert.ok(err < CONVERGE_EPS, `${what}: ${watcher.name}'s puppet of ${mover.name} did not converge (${err.toFixed(1)} u, eps ${CONVERGE_EPS}): the mover's positions did not reach the watcher through the server`);
+  return err;
+}
+
+/** The mover walks `ms` forward while the watcher looks on: the puppet moves with it and converges. */
+async function walkWatched(ctx, mover, watcher, id, ms, what, mode = '') {
+  const [p0, q0] = [await poseOf(mover), await puppetOf(watcher, id)];
+  await mover.cmd(`walk:0,1,${ms}${mode ? `:${mode}` : ''}`);
+  await ctx.sleep(ms + 600);
+  const p1 = await poseOf(mover);
+  const walked = dist(p0, p1);
+  assert.ok(walked > 60, `${what}: the walk barely moved ${mover.name} (${walked.toFixed(1)} u)`);
+  await puppetConverges(ctx, watcher, mover, id, what);
+  const q1 = await puppetOf(watcher, id);
+  const moved = q0 && q1 ? dist(q0, q1) : NaN;
+  ctx.log(`  ${what}: ${mover.name} walked ${walked.toFixed(0)} u, its puppet on ${watcher.name} moved ${Number.isFinite(moved) ? moved.toFixed(0) : '?'} u`);
+  if (Number.isFinite(moved)) assert.ok(moved > walked * 0.5, `${what}: the puppet on ${watcher.name} moved ${moved.toFixed(0)} u while ${mover.name} walked ${walked.toFixed(0)} u`);
+}
+
+/** The server logged a cell change for player `id` into a cell matching `want` after `mark` events. */
+async function serverCellChange(ctx, id, want, mark, what) {
+  const ok = (e) => String(e.id) === String(id) && (typeof want === 'string' ? e.cellKey === want : want.test(String(e.cellKey)));
+  try {
+    return await waitSrv(ctx, 'player.cell_change', (evs) => evs.slice(mark).find(ok), STEP, what);
+  } catch (e) {
+    const last = srvEvents(ctx, 'player.cell_change').slice(-6).map((x) => `${x.id}:${x.cellKey}`).join(', ');
+    throw new Error(`${e.message} (player ${id}; the last cell changes the server logged: ${last || 'none'})`);
+  }
+}
+
+/** The Travel window and a real click down its destination list (s181/s407). */
+async function takeStrider(ctx, a, cell0, pose0) {
+  for (let attempt = 0; attempt < 12; attempt++) {
+    if ((await uiModeOf(a)) !== 'Travel') {
+      await a.cmd(`svc:open:Travel:${PLACES.strider.npc}`);
+      await a.waitFor(`window.omw.state.uiMode === 'Travel' || window.omw.state.barterGold === 'no-npc'`, 15_000, 'the Travel window opened on the caravaner');
+      assert.notEqual(await a.eval('window.omw.state.barterGold'), 'no-npc', `no living "${PLACES.strider.npc}" near the walker`);
+      await ctx.sleep(600);
+    }
+    const at = await a.eval(`(function(){ var c = document.getElementById('canvas'), r = c.getBoundingClientRect();
+      var sx = r.width / c.width, sy = r.height / c.height;
+      var top = (c.height - 250) / 2, y = top + 40 + ${attempt} * 5;
+      return { x: r.left + (c.width / 2) * sx, y: r.top + y * sy }; })()`);
+    await a.eval(`document.getElementById('canvas').focus()`);
+    await a.clickAt(at.x, at.y);
+    await ctx.sleep(2500);
+    const [cell, pose] = [await cellOf(a), await poseOf(a)];
+    if (cell !== cell0 || (pose && Math.hypot(pose.x - pose0.x, pose.y - pose0.y) > 4096)) return true;
+    ctx.log(`  click ${attempt} at y=${Math.round(at.y)}: no trip (uiMode=${await uiModeOf(a)})`);
+  }
+  return false;
+}
+
+export default async function run(ctx) {
+  if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
+  if (!ctx.startSimPeer('-2,-9')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
+  const mode = webgpuMode(process.env.SMOKE_GL);
+  const renderer = mode ? 'webgpu' : 'webgl2';
+  mkdirSync(OUT, { recursive: true });
+  // This pass's own old files go, and the sheet built from them: what is on disk afterwards is this run's.
+  for (const f of readdirSync(OUT)) {
+    if (f.startsWith(`${renderer}-`) || f === `${renderer}.json` || f.startsWith('diff-') || f === 'index.html' || f === 'index.json') rmSync(join(OUT, f), { force: true });
+  }
+  ctx.log(`pass ${renderer} (SMOKE_GL=${process.env.SMOKE_GL ?? '(unset)'}); hour ${HOUR}, weather ${WEATHER_ON ? 'Clear' : 'as is'}; window ${windowSize}, frame cap ${UNCAPPED ? 'off' : 'on'}; `
+    + `${SPOT_SETTLE_S} s settle + ${SAMPLE_S} s sample a view${mode ? `; frames dropped > ${MAX_DROP * 100}% fail` : ''}`);
+
+  const chromeArgs = UNCAPPED ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [];
+  const a = await ctx.launchClient('walk-a', '', { ...BOOT, chromeArgs });
+  const b = await ctx.launchClient('walk-b', '', { ...BOOT, chromeArgs });
+  const both = [a, b];
+  const failures = [];
+  const shots = [];
+  const manifest = { renderer, engine: engineStamp(), smokeGl: process.env.SMOKE_GL ?? null, at: new Date().toISOString(), hour: HOUR,
+    window: windowSize, uncapped: UNCAPPED, clients: {}, views: shots, failures };
+  const faultMarks = new Map(both.map((c) => [c.name, 0]));
+
+  const shoot = async (name) => {
+    const v = viewNamed(name);
+    const c = v.who === 'a' ? a : b;
+    const pose = await poseOf(c);
+    const target = aimTarget(v.aim, pose, v.aim.at === 'a' ? await poseOf(a) : null);
+    await c.eval(`window.omw.send('face:${target.x},${target.y},${target.z}'); 1`);
+    await ctx.sleep(SPOT_SETTLE_S * 1000);
+    const file = shotFile(renderer, v.name);
+    const png = join(OUT, file);
+    await c.screenshot(png);
+    const stats = sceneStats(decodePng(readFileSync(png)));
+    const s = JSON.parse(await c.evalAsync(SAMPLE(SAMPLE_S * 1000)));
+    const frame = frameSummary(s.d);
+    const shot = { name: v.name, who: c.name, file, cell: await cellOf(c), pose: pose && { x: Math.round(pose.x), y: Math.round(pose.y), z: Math.round(pose.z) },
+      target, scene: stats, frame: { p50: frame.p50, p95: frame.p95, p99: frame.p99, frames: frame.frames }, engineMs: s.engineMs || null };
+    if (!isScene(stats, { night: v.night })) failures.push(`${v.name}: not a rendered scene (${stats.colours} colours, ${Math.round(stats.dominant * 100)}% one colour, lum ${stats.meanLum})`);
+    let extra = '';
+    if (mode) {
+      shot.webgpu = { ticks: s.d.length + 1, presented: s.presented, state: s.state, drop: dropVerdict({ ticks: s.d.length + 1, presented: s.presented, state: s.state }, MAX_DROP) };
+      if (!shot.webgpu.drop.ok) failures.push(`${v.name}: frames dropped: ${shot.webgpu.drop.reason}`);
+      const lines = c.logMatches(/\[gpu\]/);
+      const fresh = gpuFaults(lines.slice(faultMarks.get(c.name)));
+      faultMarks.set(c.name, lines.length);
+      shot.webgpu.counters = (c.logMatches(GPU_COUNTERS_RE).slice(-1)[0] ?? '').trim().slice(0, 240);
+      shot.webgpu.newFaults = fresh;
+      extra = `; presented ${s.presented}/${s.d.length + 1} (${shot.webgpu.drop.ok ? 'ok' : shot.webgpu.drop.reason}), new faults ${fresh.errors.length + fresh.notRecorded.length + fresh.lost.length}; ${shot.webgpu.counters || 'no counters line yet'}`;
+    }
+    shots.push(shot);
+    ctx.log(`VIEW ${v.name} [${renderer}] by ${c.name} in ${shot.cell}: frame p50 ${frame.p50} p95 ${frame.p95} ms (${frame.frames} frames), engine ${s.engineMs} ms, `
+      + `${stats.colours} colours lum ${stats.meanLum} -> ${png}${extra}`);
+  };
+
+  try {
+    for (const c of both) {
+      await c.dismissTour().catch(() => {});
+      const r = c.renderer ?? {};
+      manifest.clients[c.name] = { tag: r.tag ?? null, chosen: r.chosen ?? null, adapter: r.adapter ?? null, adapterInfo: r.adapterInfo ?? null };
+      ctx.log(`${c.name}: renderer ${r.tag ?? '?'}${r.adapterInfo?.description ? ` (${r.adapterInfo.description})` : ''}`);
+      if (mode) assert.equal(r.chosen, 'webgpu', `${c.name} is not on WebGPU on the webgpu pass (${r.tag})`);
+      else assert.notEqual(r.chosen, 'webgpu', `${c.name} is on WebGPU on the webgl2 pass`);
+    }
+    const [idA, idB] = [String(await a.eval('window.omw.state.playerId')), String(await b.eval('window.omw.state.playerId'))];
+    assert.ok(idA && idB && idA !== 'undefined' && idB !== 'undefined', 'both clients have player ids');
+    for (const c of both) await fillPurse(ctx, c);
+    await partyUp(ctx, a, [[b, 'walk-b']]);
+    for (const c of both) {
+      const h = await pinHour(ctx, c);
+      if (!h.ok) failures.push(`${c.name}: the clock did not reach hour ${HOUR} (${h.h0} -> ${h.h1}): not night`);
+    }
+    if (WEATHER_ON) {
+      for (const c of both) await forceClear(ctx, c);
+      ctx.log(`  ${WEATHER_S} s for the sky to settle on Clear`);
+      await ctx.sleep(WEATHER_S * 1000);
+    }
+    const spawn = { a: await poseOf(a), b: await poseOf(b), cell: await cellOf(a) };
+    await a.waitFor(puppetExpr(idB), 60_000, 'A has a puppet of B in Seyda Neen');
+    await puppetConverges(ctx, b, a, idA, 'Seyda Neen');
+    await shoot('seyda-street');
+
+    // 1. On foot across the region line.
+    const F = PLACES.foot;
+    await withEvidence(ctx, both, CELL_EVENT_RE, async () => {
+      await snapTo(ctx, b, F.watch, { cell: F.toCell, within: 600, what: 'the Ascadian Isles side of the line (the watcher)' });
+      await snapTo(ctx, a, F.start, { cell: F.startCell, within: 400, what: 'the Bitter Coast side of the line (the walker)' });
+      await ctx.sleep(3000);
+      const region0 = await regionOf(a);
+      await puppetConverges(ctx, b, a, idA, 'before the line');
+      const mark = srvEvents(ctx, 'player.cell_change').length;
+      const p0 = await poseOf(a);
+      await a.eval(`window.omw.send('face:${F.north.x},${F.north.y},${Math.round(p0.z + 100)}'); 1`);
+      await ctx.sleep(800);
+      const q0 = await puppetOf(b, idA);
+      for (let i = 0; i < 6 && (await cellOf(a)) !== F.toCell; i++) {
+        await a.cmd('walk:0,1,3000:run');
+        await ctx.sleep(3600);
+        ctx.log(`  A after burst ${i + 1}: cell ${await cellOf(a)} pose ${JSON.stringify(await poseOf(a))}`);
+      }
+      assert.equal(await cellOf(a), F.toCell, `A did not cross from ${F.startCell} into ${F.toCell} on foot in 6 runs of 3 s (stuck on the slope?)`);
+      const walked = dist(p0, await poseOf(a));
+      await serverCellChange(ctx, idA, F.toCell, mark, `the server saw A walk into ${F.toCell}`);
+      await a.waitFor(`String(window.omw.state.region||"") !== ${JSON.stringify(region0)}`, 15_000, 'the region mirror changed').catch(() => {});
+      const region1 = await regionOf(a);
+      ctx.log(`  region ${region0 || '(empty)'} -> ${region1 || '(empty)'}`);
+      if (region0 && region1) assert.notEqual(region1, region0, `A crossed ${F.startCell} -> ${F.toCell} but its region stayed ${region0}`);
+      else ctx.log('  NOTE: the region mirror is empty; the crossing is proven by the cells (Bitter Coast -2,-8 -> Ascadian Isles -2,-7, Morrowind.esm)');
+      await puppetConverges(ctx, b, a, idA, 'after the line');
+      const q1 = await puppetOf(b, idA);
+      const moved = q0 && q1 ? dist(q0, q1) : NaN;
+      ctx.log(`  on foot: A ran ${walked.toFixed(0)} u across the line, its puppet on B moved ${Number.isFinite(moved) ? moved.toFixed(0) : '?'} u`);
+      assert.ok(Number.isFinite(moved) && moved > walked * 0.5, `B's puppet of A moved ${Number.isFinite(moved) ? moved.toFixed(0) : '?'} u while A ran ${walked.toFixed(0)} u: B did not watch A cross`);
+    });
+    await shoot('region-watch');
+    await shoot('region-south');
+
+    // 2. By silt strider, the watcher following on the party offer.
+    await withEvidence(ctx, both, CELL_EVENT_RE, async () => {
+      await snapTo(ctx, a, spawn.a, { cell: spawn.cell, within: 400, what: 'the Seyda Neen spawn (the walker)' });
+      await snapTo(ctx, b, spawn.b, { cell: spawn.cell, within: 400, what: 'the Seyda Neen spawn (the watcher)' });
+      await ctx.sleep(3000);
+      const seq0 = JSON.parse(await b.eval('window.omw.state.partyFollow||"null"'))?.seq ?? 0;
+      const mark = srvEvents(ctx, 'player.cell_change').length;
+      const [cell0, pose0] = [await cellOf(a), await poseOf(a)];
+      assert.ok(await takeStrider(ctx, a, cell0, pose0), 'no click on the destination list took the strider (s181 covers the window itself)');
+      await b.waitFor(`(function(){ try { var f = JSON.parse(window.omw.state.partyFollow||"null"); return !!f && f.seq > ${Number(seq0)} && !!f.acct; } catch (e) { return false; } })()`,
+        STEP, 'B was offered to follow the trip');
+      const offer = JSON.parse(await b.eval('window.omw.state.partyFollow'));
+      await ctx.sleep(4000);
+      const cellA = await cellOf(a);
+      assert.equal(cellA, PLACES.strider.toCell, `the strider's first destination was ${cellA}, not the Balmora port ${PLACES.strider.toCell}`);
+      await b.cmd(`social:PartyFollow:${offer.acct}`);
+      await b.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(cellA)}`, 60_000, `B followed into ${cellA}`);
+      await serverCellChange(ctx, idA, PLACES.strider.toCell, mark, 'the server saw A arrive at the Balmora port');
+      await serverCellChange(ctx, idB, PLACES.strider.toCell, mark, 'the server saw B arrive at the Balmora port');
+      await ctx.sleep(8000); // a refused far jump would snap back
+      for (const c of both) assert.equal(await cellOf(c), PLACES.strider.toCell, `${c.name} was pulled back after the trip`);
+      await puppetConverges(ctx, b, a, idA, 'at the Balmora port');
+    });
+    for (const c of both) {
+      const h = await pinHour(ctx, c);
+      if (!h.ok) failures.push(`${c.name}: after the strider the clock did not return to hour ${HOUR} (${h.h0} -> ${h.h1})`);
+    }
+    await ctx.sleep(3000);
+    await shoot('balmora-port');
+    await walkWatched(ctx, a, b, idA, 3000, 'into Balmora');
+    await shoot('balmora-watch');
+
+    // 3. Through a real door, and back out.
+    const H = PLACES.house;
+    await withEvidence(ctx, both, CELL_EVENT_RE, async () => {
+      const mark = srvEvents(ctx, 'player.cell_change').length;
+      await enterDoor(ctx, a, H);
+      await serverCellChange(ctx, idA, /caius cosades/i, mark, `the server saw A walk into ${H.cell}`);
+      await a.cmd('walk:0,1,1500');
+      await ctx.sleep(2500);
+      await enterDoor(ctx, b, H);
+      await serverCellChange(ctx, idB, /caius cosades/i, mark, `the server saw B walk into ${H.cell}`);
+      await ctx.sleep(2000);
+      await puppetConverges(ctx, b, a, idA, 'indoors');
+    });
+    await shoot('interior');
+    await walkWatched(ctx, a, b, idA, 1200, 'indoors');
+    await shoot('interior-watch');
+    await withEvidence(ctx, both, CELL_EVENT_RE, async () => {
+      const mark = srvEvents(ctx, 'player.cell_change').length;
+      const out = await throughDoor(ctx, a, /^-?\d+,-?\d+$/, 'Balmora outside the door');
+      await serverCellChange(ctx, idA, out, mark, `the server saw A walk back out into ${out}`);
+    });
+    await ctx.sleep(3000);
+    await shoot('balmora-street');
+
+    // The WebGPU pass: the whole walk's console, and the renderer decision once more.
+    if (mode) {
+      for (const c of both) {
+        const f = gpuFaults(c.logMatches(/\[gpu\]/));
+        for (const l of [...f.errors, ...f.notRecorded, ...f.lost].slice(0, 12)) ctx.log(`  ${c.name} WebGPU: ${l.slice(0, 240)}`);
+        if (f.errors.length) failures.push(`${c.name}: ${f.errors.length} distinct WebGPU validation error line(s) ("[gpu] error type="), first: ${f.errors[0].slice(0, 200)}`);
+        if (f.notRecorded.length) failures.push(`${c.name}: ${f.notRecorded.length} "not recorded" line(s), first: ${f.notRecorded[0].slice(0, 200)}`);
+        if (f.lost.length) failures.push(`${c.name}: the WebGPU device was lost: ${f.lost[0].slice(0, 200)}`);
+        let d = null;
+        try { d = JSON.parse((await c.eval(RENDERER_EXPR)) || 'null'); } catch { /* reported below */ }
+        const bad = rendererVerdict(mode, d, { vendor: requiredVendor() });
+        if (bad) failures.push(`${c.name} at the end of the walk: ${bad}`);
+        ctx.log(`${c.name}: at the end of the walk renderer ${d?.chosen ?? '?'} adapter ${d?.adapter ?? '?'}${bad ? ` -- ${bad}` : ''}`);
+      }
+    }
+    const lua = both.flatMap((c) => c.luaErrors());
+    if (lua.length) ctx.log(`NOTE: ${lua.length} Lua error line(s) on the way (not judged here): ${lua.slice(0, 3).join(' | ').slice(0, 400)}`);
+  } catch (e) {
+    failures.push(`the walk stopped: ${errMsg(e)}`);
+    throw e;
+  } finally {
+    writeFileSync(join(OUT, `${renderer}.json`), JSON.stringify(manifest, null, 2) + '\n');
+    try { writeSheet(ctx); } catch (e) { ctx.log(`contact sheet not written: ${errMsg(e)}`); }
+  }
+  for (const f of failures) ctx.log(`FAIL: ${f}`);
+  ctx.log(`RESULT ${renderer}: ${failures.length ? 'FAIL' : 'PASS'}: ${shots.length}/${VIEWS.length} views -> ${OUT}`);
+  assert.equal(failures.length, 0, failures.join('; '));
+}
+
+/** Both passes on record for one engine: diff each view's pair and write the contact sheet. */
+function writeSheet(ctx) {
+  const read = (r) => { try { return JSON.parse(readFileSync(join(OUT, `${r}.json`), 'utf8')); } catch { return null; } };
+  const [gl, gpu] = [read('webgl2'), read('webgpu')];
+  const { pairs, reason } = pairManifests(gl, gpu);
+  if (!pairs.length) { ctx.log(`contact sheet: not yet (${reason})`); return; }
+  const rows = pairs.map((p) => {
+    const row = { view: p.view, webgl2: p.webgl2, webgpu: p.webgpu,
+      gl: gl.views.find((v) => v.name === p.view)?.frame, gpu: gpu.views.find((v) => v.name === p.view)?.frame };
+    try {
+      if (!existsSync(join(OUT, p.webgl2)) || !existsSync(join(OUT, p.webgpu))) throw new Error('a screenshot is missing on disk');
+      const ia = decodePng(readFileSync(join(OUT, p.webgl2))), ib = decodePng(readFileSync(join(OUT, p.webgpu)));
+      const cmp = compareImages(ia, ib);
+      row.diff = `diff-${p.view}.png`;
+      writeFileSync(join(OUT, row.diff), encodePng(diffImage(ia, cmp)));
+      Object.assign(row, { ssim: cmp.ssim, diffShare: cmp.diffShare, meanDelta: cmp.meanDelta });
+    } catch (e) {
+      row.error = errMsg(e);
+    }
+    ctx.log(`pair ${p.view}: ${row.error ?? `ssim ${row.ssim}, ${Math.round(row.diffShare * 1000) / 10}% differ`}; frame p50 webgl2 ${row.gl?.p50} / webgpu ${row.gpu?.p50} ms`);
+    return row;
+  });
+  writeFileSync(join(OUT, 'index.json'), JSON.stringify({ engine: gl.engine, webgl2: gl.at, webgpu: gpu.at, rows }, null, 2) + '\n');
+  writeFileSync(join(OUT, 'index.html'), contactSheet(rows, { engine: gl.engine, when: `webgl2 ${gl.at}, webgpu ${gpu.at}` }));
+  ctx.log(`contact sheet: ${join(OUT, 'index.html')} (${rows.length} views; judge by eye)`);
+}

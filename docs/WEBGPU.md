@@ -28,7 +28,7 @@ The rules this work keeps:
 | OT3-245 | WG3 build | **done, baked 2026-11-23** (`morrowind:webgpu` at 8530ee0d: compiles and links with emdawnwebgpu v20260423.175430 on emsdk 6.0.1, MEMORY64 + pthreads + wasm exceptions) | `OMW_WEBGPU=1`: link-openmw.sh, Dockerfile `ARG OMW_WEBGPU=0` (local bake command below) |
 | OT3-246 | WG4 device bring-up | **compiled and linked 2026-11-23, boot not yet run** | `wasm-build/webgpu/omw_webgpu.cpp` (syntax-checked against webgpu-headers only) |
 | OT3-247 | WG5 shaders | **run: 105/105 sources translate + validate, 68 programs match, sidecars written** (host permutations; no browser capture yet) | `wasm-build/webgpu/{wgsl-bake,wgsl-prep,permutations}.mjs`, `tools/shader_expand.cpp`, `fetch-shader-tools.sh` (below) |
-| OT3-248 | WG6 core scene | **baked and run: s988-vista (retail Seyda Neen, low + high) PASSES on WebGPU at 17eabffd on the Arc, no WGSL miss.** Textures (2026-11-23): RGB DXT1 native when scanned opaque, BC without mips native, RGBX alpha, 16-bit DDS, per-frame pipeline count. 2026-11-28 (unbaked): depth-stencil sampling views in the depth format (the 17eabffd capture lost 42-59 frames to invalid command buffers), groundcover instancing (divisor arrays per instance, stride-0 per-draw/constant inputs), s988 fails a WebGPU client on a WebGPU validation error. Left: the walk at night and in an interior (OT3-966); host-tested, em++ syntax-checked | `wasm-build/webgpu/{scene_logic,wgpu_scene}.{hpp,cpp}`, `webgpu/osg/osg_wgpu_bridge.cpp`; host test `webgpu/test/scene_logic_test.cpp` |
+| OT3-248 | WG6 core scene | **baked and run: s988-vista (retail Seyda Neen, low + high) PASSES on WebGPU at 17eabffd on the Arc, no WGSL miss.** Textures (2026-11-23): RGB DXT1 native when scanned opaque, BC without mips native, RGBX alpha, 16-bit DDS, per-frame pipeline count. 2026-11-28 (unbaked): depth-stencil sampling views in the depth format (the 17eabffd capture lost 42-59 frames to invalid command buffers), groundcover instancing (divisor arrays per instance, stride-0 per-draw/constant inputs), s988 fails a WebGPU client on a WebGPU validation error. Left: run the walk at night and in an interior (s992-webgpu-walk, OT3-966, written 2026-11-28); host-tested, em++ syntax-checked | `wasm-build/webgpu/{scene_logic,wgpu_scene}.{hpp,cpp}`, `webgpu/osg/osg_wgpu_bridge.cpp`; host test `webgpu/test/scene_logic_test.cpp` |
 | OT3-249 | WG7 sky/weather | **written on the WG6 path, unbaked** (2026-11-27: sun flash/glare occlusion queries, osgParticle parity, weather-particle permutations); host-tested, em++ syntax-checked | particles and sun queries in `webgpu/osg/osg_wgpu_bridge.cpp` (`recordParticles`, `recordQuery`), query sets in `webgpu/wgpu_scene.cpp`, `particleAxes`/`occlusionGrid`/`OcclusionBook` in `scene_logic` (host-tested), `permutations.mjs` weather entries |
 | OT3-250 | WG8 water | **written on the WG6 path, unbaked** (2026-11-27: the bake emits the `.clip` vertex variants, the ripple WGSL validates with naga; the dock/interior walk is left) | RTT passes + clip mode in `webgpu/wgpu_scene.cpp`, ripples in `webgpu/osg/osg_wgpu_bridge.cpp`, hand WGSL `webgpu/wgsl/templates/core/ripples_*.comp.wgsl`, clip variants `wgsl-prep.mjs` `clipDistancesVariant`; tests `server/test/webgpu-wgsl.test.ts` (OT3-250) |
 | OT3-251 | WG9 shadows | **wired on the WG6 path, unbaked** (2026-11-24: cascades as layers of one depth32float 2D array per view, sidecar-driven depth + comparison binding, fake/fallback maps lit; 2026-11-28 record: the scene follows the engine's reverse-Z per draw (OT3-922), shadow maps standard Z, bias parity by analysis); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_shadows.{hpp,cpp}`, "shadows" block of `webgpu/wgpu_scene.cpp`, `shadowCompare` in the bridge; host test `webgpu/test/wg_shadows_test.cpp` |
@@ -730,7 +730,7 @@ frame F: k, worst w)` (acceptance: never).
 composite maps (recorded since 2026-11-24, below: verify in a capture); (the post canvas is recorded since WG10, MyGUI since WG11, below); a cleared pass for RTT cameras that
 record nothing in a frame; `osg::Observer` covers deletion, but an address reused within one frame
 is not; then the acceptance walk (Seyda Neen, Balmora night, one interior, side by side with
-WebGL2; MP movement scenario with `HARNESS_RENDERER=webgpu`).
+WebGL2; MP movement scenario with `HARNESS_RENDERER=webgpu`): s992-webgpu-walk, below (OT3-966).
 
 **Audit 2026-11-28 (OT3-248) against the 17eabffd s988 WebGPU capture** (both clients'
 `client-*.log` and `shaders-*.json`): WGSL misses 0 (every captured permutation key, the WebGL2
@@ -766,6 +766,31 @@ chain 64 MiB; vertex 64/128 MiB. Only an allocation past the cap is refused (log
 `ring at its cap`, the draw counted in `skipped=`); a demand above one buffer's cap keeps its
 chain. The uniform ring now starts at 4 MiB, what a retail exterior needed. Acceptance: no
 `skipped=` above 0 in a retail boot's counters line.
+
+**The acceptance walk: s992-webgpu-walk (OT3-966, 2026-11-28, written, never run).** One scenario,
+run once per renderer pass, so the same walk is shot on both:
+
+```
+# after an OMW_WEBGPU=1 TEST_HOOKS=1 engine bake (morrowind:webgpu-<tag>) and the tier2 peer:
+SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:webgpu-<tag> PEER_TAG=openmw-mp:tier2 \
+  HARNESS_RENDERER=both HARNESS_GPU=intel SCENARIOS="s992" LOG=<file> bash ci/jenkins/run-harness.sh
+```
+
+Two retail players (A walks, B watches) at hour 23 with the clock frozen and the sky forced Clear:
+Seyda Neen; A runs across the region line -2,-8 (Bitter Coast) -> -2,-7 (Ascadian Isles) under B's
+eyes; the strider to the Balmora port (-3,-3), B following on the party offer; Balmora at night;
+through the door of Caius Cosades' house (an interior) and back out. Both passes assert the
+movement facts (the server's `player.cell_change` for every leg, B's puppet of A moving with A and
+converging). At eight fixed views (`wasm-build/webgpu-walk.mjs`) a PNG
+`harness-out/webgpu-walk/<renderer>-<view>.png` and displayed-frame p50/p95. The WebGPU pass also
+fails on `[gpu] error type=`, any `[gpu] ... not recorded`, `[gpu] device lost`, the renderer
+decision re-read at the end failing `rendererVerdict` (fallback, software adapter, wrong vendor),
+and frames dropped (the device not running, or more than 10 % of a view's rAF ticks presenting no
+WebGPU frame, `_omw_webgpu_frames`). When both passes are on record for one engine
+(`<renderer>.json`, engine stamp = play/openmw.wasm size + mtime), the second writes
+`harness-out/webgpu-walk/index.html`: WebGL2 | WebGPU | heat map per view, with ssim and the
+differing share, for a person to judge (not a verdict). s989 with MEASURE_SCENES stays the
+measurement; s992 is the walk WG6's acceptance names.
 
 **Terrain composite maps (2026-11-24, OT3-248), written, unbaked.** A distant terrain chunk (chunk
 size >= 1 cell: the far ring) samples a composite map, an imageless 512x512 RGBA8 `Texture2D`
