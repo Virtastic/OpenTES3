@@ -253,6 +253,7 @@ test('wired: A\'s dialogue disables N -> A\'s fact; base doc unchanged; B hears 
   const { server, join } = await world(t);
   const a = await join('Avis');
   const b = await join('Brannoc');
+  server.world.reporterFrameMs = 0; // OT3-993: past the window after A's frame of the cell (the next test is inside it)
   const baseB = JSON.stringify(await cellBody(b.c));
   a.c.inbox.events.length = b.c.inbox.events.length = 0;
   a.c.sendEvent('ObjectEnabled', { ref: R(100), cellKey: CELL, enabled: false, script: '@dialogue:nadene rotheran' });
@@ -267,6 +268,43 @@ test('wired: A\'s dialogue disables N -> A\'s fact; base doc unchanged; B hears 
   a.c.sendEvent('ObjectEnabled', { ref: R(200), cellKey: CELL, enabled: false });
   await b.c.waitEvent('ObjectEnabled', (v) => JSON.stringify((v as { ref: unknown }).ref) === JSON.stringify(R(200)));
   assert.ok((await cellBody(b.c)).disabled.includes(PLAIN));
+});
+
+// OT3-993 (s492 on 01d9ab99): a whole frame of the cell the server built BEFORE A's own report
+// (it runs first on the cell's lane) can reach A's engine after A's script ran: takeref:'s hop
+// re-sent the cavern ("ghosts disabled"), MoonAndStar enabled them, and the frame landed 36 ms
+// later. A was never echoed (OT3-265: the reporter shows it already), so A's screen kept the
+// stale frame over A's own six facts. Inside the window after a frame, A now gets the delta,
+// after the frame on the FIFO wire; B still hears nothing, and a move is not echoed.
+test('wired: A\'s own report right after a frame of the cell is echoed to A after that frame (OT3-993)', async (t) => {
+  const { server, join } = await world(t);
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  await settle();
+  const fact = () => server.world.viewerFacts?.(a.charId, CELL)?.[PHASED];
+  // A move inside the window is not echoed: a script walking an object would be pulled back.
+  a.c.inbox.events.length = b.c.inbox.events.length = 0;
+  a.c.sendEvent('ResyncRequest', { cellKey: CELL });
+  a.c.sendEvent('ScriptEffect', { ref: R(100), cellKey: CELL, kind: 'move', args: { x: 1, y: 2, z: 3, rotZ: 0 }, script: 'questscript' });
+  await until(() => fact()?.t === 'moved', 'the move fact');
+  await settle();
+  assert.deepEqual(about(a.c, 100), [], 'no move back to A');
+  // The hop's frame and the script's toggle, in that order, in one breath.
+  a.c.inbox.events.length = 0;
+  a.c.sendEvent('ResyncRequest', { cellKey: CELL });
+  a.c.sendEvent('ObjectEnabled', { ref: R(100), cellKey: CELL, enabled: false, script: '@dialogue:nadene rotheran' });
+  await until(() => fact()?.t === 'disabled', 'the disable fact');
+  await settle();
+  const names = a.c.inbox.events.map((e) => e.name);
+  const frameAt = a.c.inbox.events.findIndex((e) => e.name === 'WorldCellState' && (e.value as { cellKey: string }).cellKey === CELL);
+  assert.ok(frameAt >= 0, `A got its frame of the cell: ${names.join(',')}`);
+  assert.ok(!((a.c.inbox.events[frameAt]!.value as Body).disabled ?? []).includes(PHASED),
+    'the frame was built before the fact (N standing): the race this test is about');
+  const echoes = about(a.c, 100);
+  assert.deepEqual(echoes.map((e) => [e.name, (e.value as { enabled?: boolean }).enabled]), [['ObjectEnabled', false]],
+    'A is told its own fact once, visibility only (the moved-to-disabled delta\'s pose is not resent)');
+  assert.ok(a.c.inbox.events.indexOf(echoes[0]!) > frameAt, 'and after the stale frame, so it is the last word on N');
+  assert.deepEqual(about(b.c, 100), [], 'B is not told');
 });
 
 test('wired: every ScriptEffect kind lands as the causer\'s fact and nobody else\'s', async (t) => {

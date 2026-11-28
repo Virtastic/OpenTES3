@@ -177,6 +177,10 @@ export interface Player {
   // Wall-clock of the last sendCellStateAround: nine fat cell docs land in one burst and the
   // outbound hard ceiling is not what a healthy client crossing a city gate should die of.
   cellStateBurstAt?: number;
+  /** OT3-993: wall-clock of the last whole frame of a cell (WorldCellState, CellSnapshotReplace)
+   *  sent to this session, by lower-cased cellKey. A frame built before a fact this session's own
+   *  script reported can land on its engine after the script ran: worldstate.ts pushFactDelta. */
+  viewFrameAt?: Map<string, number>;
   /** OT3-81: custom record ids this client already holds (RecordsSync sent or authored by it). */
   knownRecords?: Set<string>;
   // THE BOUNTY THE WORLD HOLDS THIS PLAYER TO, live. Not doc.bounty: before OT3-51 a shared-crime

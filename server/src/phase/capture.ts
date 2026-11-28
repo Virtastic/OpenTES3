@@ -10,7 +10,9 @@
 //       -> written as that character's fact (facts.ts, through phaseFacts / changeFact); the
 //          shared cell doc is not touched and nothing is relayed to anyone else. The causer's
 //          own screen follows the fact delta changeFact pushes -- except the session that
-//          REPORTED it, which already applied the effect locally (no echo, no contradiction).
+//          REPORTED it, which already applied the effect locally (no echo, no contradiction);
+//          OT3-993: unless the server sent that session a whole frame of the cell just before,
+//          which may land on its engine after its script ran (worldstate.ts reporterMayBeStale).
 //   phase-relevant, nobody known
 //       -> stays a world effect, but see DOUBLE REPORTING below.
 //

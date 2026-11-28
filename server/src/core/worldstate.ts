@@ -284,6 +284,11 @@ const AI_PACKAGES = new Set(['travel', 'follow', 'escort', 'wander']);
 /** OT3-159: one write of a ref's shared death / enable state, for the staff /refstate. */
 export interface RefWrite { event: 'death' | 'disable' | 'enable'; at: number; by: string; byChar: string; killer?: string; killerChar?: string }
 const REF_WRITES_PER_REF = 5;
+// OT3-993: a session's own fact report is echoed back to it this long after the server sent it a
+// whole frame of the cell (pushFactDelta, reporterMayBeStale). Generous: the frame is applied in
+// a later engine frame, and a loaded browser (a cell load, a stream stall) reads it seconds late.
+const REPORTER_FRAME_MS = 10_000;
+const VIEW_FRAME_CELLS = 24;
 const REF_WRITES_REFS = 5000;
 
 export interface ScriptEffect {
@@ -1379,8 +1384,13 @@ export class WorldState {
     return this.inCellQueue(cellKey, async () => {
       const ref = parseRefKey(refKey);
       if (!ref) return;
-      // OT3-265: skipPlayerId = the session that reported the effect and already shows it.
-      const viewers = this.roster.inWorld().filter((p) => p.system !== true && p.id !== skipPlayerId && cellsVisible(p.cellKey, cellKey) && this.viewerOf(p, cellKey) === charId);
+      // OT3-265: skipPlayerId = the session that reported the effect and already shows it --
+      // unless a whole frame of the cell went to it just before (OT3-993, reporterMayBeStale):
+      // then it hears the visibility and lock events again, which only repeat its own report.
+      const reporter = skipPlayerId !== undefined ? this.roster.get(skipPlayerId) : undefined;
+      const resendTo = reporter && after?.t !== 'dead' && this.reporterMayBeStale(reporter, cellKey) ? reporter.id : undefined;
+      const viewers = this.roster.inWorld().filter((p) => p.system !== true && (p.id !== skipPlayerId || p.id === resendTo)
+        && cellsVisible(p.cellKey, cellKey) && this.viewerOf(p, cellKey) === charId);
       // OT3-271: a move to another cell. The viewers of the home cell AND of the destination are
       // told to move their own object there (objects.lua MP_ObjectRelocate); nobody is told to
       // hide it (the hide would find the object wherever it stands and switch it off there).
@@ -1389,7 +1399,7 @@ export class WorldState {
         const more = this.roster.inWorld().filter((p) => p.system !== true && p.id !== skipPlayerId && !viewers.includes(p)
           && cellsVisible(p.cellKey, to) && this.viewerOf(p, to) === charId);
         const ev = { ...objRefToJs(ref), refKey, cellKey: to, from: cellKey, x: after.pos[0], y: after.pos[1], z: after.pos[2], rotZ: after.rot[2] };
-        for (const p of [...viewers, ...more]) p.peer.sendEvent('ObjectRelocate', ev);
+        for (const p of [...viewers, ...more]) if (p.id !== skipPlayerId) p.peer.sendEvent('ObjectRelocate', ev); // OT3-993: never a move back to its reporter
         return;
       }
       if (crossCell(cellKey, before)) log('info', 'world.fact_delta_unrestorable', { cellKey, refKey, fields: ['home'], why: 'back from a relocation: the home pose is the content file\'s; the next session places it' });
@@ -1397,10 +1407,43 @@ export class WorldState {
       const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey)) ?? emptyCellDoc();
       const out = this.refDeltaEvents(doc, cellKey, refKey, before, after);
       for (const p of viewers) {
-        if (after?.t === 'dead') this.sendDeadHide(p, charId, cellKey, refKey, out); // OT3-814
+        if (p.id === skipPlayerId) {
+          // OT3-993: only what a cell frame also carries (ObjectEnabled, ObjectLock), never a move:
+          // a script walking an object would be pulled back to a pose it has left.
+          const again = out.filter(([name]) => name === 'ObjectEnabled' || name === 'ObjectLock');
+          if (again.length) log('info', 'phase.reporter_view_resent', { cellKey, refKey, charId, player: p.name, after: after?.t ?? null });
+          for (const [name, body] of again) p.peer.sendEvent(name, body);
+        } else if (after?.t === 'dead') this.sendDeadHide(p, charId, cellKey, refKey, out); // OT3-814
         else for (const [name, body] of out) p.peer.sendEvent(name, body);
       }
     });
+  }
+
+  /** OT3-993: how long after a whole frame of a cell (WorldCellState, CellSnapshotReplace) went
+   *  to a session that session's own fact report is echoed back to it (pushFactDelta). */
+  reporterFrameMs = REPORTER_FRAME_MS;
+  /** OT3-993: a whole frame of `cellKey` went to `p` (its engine applies it when it is read). */
+  noteViewFrame(p: Player, cellKey: string): void {
+    if (p.system === true) return;
+    const at = Date.now();
+    const m = (p.viewFrameAt ??= new Map());
+    m.delete(cellKey.toLowerCase());
+    m.set(cellKey.toLowerCase(), at);
+    // Oldest first (re-inserted above): a nine-cell entry plus the interiors walked through.
+    for (const k of m.keys()) { if (m.size <= VIEW_FRAME_CELLS) break; m.delete(k); }
+  }
+  /** OT3-993: THE REPORTER'S SCREEN MAY NOT SHOW WHAT IT REPORTED. A session's own fact report is
+   *  normally not echoed (it applied the effect itself, OT3-265). But a frame of the cell this
+   *  server built BEFORE the fact (the cell lane runs it first) may still be on its way to that
+   *  engine, or read in a later frame than the script ran: s492 on 01d9ab99, takeref:'s hop
+   *  re-sent the cavern's frame ("ghosts disabled") at 43.440, MoonAndStar enabled the six
+   *  ghosts at 43.476 (captured as A's facts at 43.485-.498), and A's engine applied the frame
+   *  at 43.512: A never saw Peakstar, the server held A's six `enabled` facts and nothing put A's
+   *  screen back. OT3-855's client keep covers only the frame read before the script ran. The
+   *  wire to one session is FIFO, so a delta sent after the write lands after that frame. */
+  reporterMayBeStale(p: Player, cellKey: string): boolean {
+    const at = p.viewFrameAt?.get(cellKey.toLowerCase());
+    return at !== undefined && Date.now() - at <= this.reporterFrameMs;
   }
 
   /** OT3-758: a private fight's corpse leaves the screens of the characters whose `dead` fact it
@@ -1455,6 +1498,7 @@ export class WorldState {
       if (refs.length > cap) {
         const body = cellStateBody(cellKey, doc, this.liveDeaths(doc, cellKey), false, undefined, undefined, after);
         p.peer.sendEvent('CellSnapshotReplace', p.system ? body : withoutPrivateSpawns(body, doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey)));
+        this.noteViewFrame(p, cellKey); // OT3-993
         sent = 'snapshot';
         return;
       }
@@ -5973,6 +6017,7 @@ export class WorldState {
       player.peer.sendEvent('WorldCellState', player.system ? body : withoutPrivateSpawns(body, doc, viewer, this.avatarPhaseKey(player, cellKey)));
       if (player.system) this.notePeerPhases(player, cellKey, body); // OT3-267
       else {
+        this.noteViewFrame(player, cellKey); // OT3-993: a fact its own script reports now is echoed
         this.scriptFx.replay(player, cellKey); // OT3-307: the gate as it stands on the peer
         this.payCalm(player, cellKey); // OT3-679
         this.cellStateSent?.(player, cellKey); // OT3-715: the fought actors' forced greetings
@@ -6215,6 +6260,7 @@ export class WorldState {
       const f = p.system ? frameFor(p) : withoutPrivateSpawns(frameFor(p), doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey)); // OT3-278
       p.peer.sendEvent('CellSnapshotReplace', f);
       if (p.system) this.notePeerPhases(p, cellKey, f); // OT3-267
+      else this.noteViewFrame(p, cellKey); // OT3-993
     });
     log('info', 'world.cell_snapshot_replace', { cellKey, containers: Object.keys(doc.containers).length });
   }

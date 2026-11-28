@@ -415,6 +415,7 @@ export default async function run(ctx) {
   }
   const snapB = await snapshotOf(b, { quests: [Q6, Q3, Q1], actors: [GHOST] });
   const captureMark = srvMatching(ctx, /^phase\.capture$/).length;
+  const markResent = srvMatching(ctx, /^phase\.reporter_view_resent$/).length; // OT3-993
   await a.eval("window.omw.state.takeRef = ''; 1");
   await a.cmd(`takeref:${RING}`);
   await a.waitFor('(window.omw.state.takeRef||"") !== ""', STEP, 'A found the ring to take (takeref:)');
@@ -435,8 +436,12 @@ export default async function run(ctx) {
   // view before the take) in the frame the script Enabled them; the stale disable landed a frame
   // later and went out as A's own 'disable' (phase.effect_unexpected, script null), overwriting
   // A's six enable facts. The client now keeps a script's value over an apply still in flight.
+  // OT3-993 (01d9ab99, both attempts): the other order -- the hop's frame read a frame AFTER the
+  // script ran ("DISABLED via cell state" 36 ms after the enable notes), nothing pending to keep.
+  // The server now re-sends a reporter's own visibility facts inside 10 s of a frame of the cell.
   const ghostA = await a.waitFor(standingExpr(GHOST), LONG, 'ghost').then(() => true, () => false);
-  ctx.log(`A sees ${GHOST} ${ghostA ? 'standing' : 'NOT standing'} after the ring (the script's Enable)`);
+  const resent = srvMatching(ctx, /^phase\.reporter_view_resent$/).length - markResent;
+  ctx.log(`A sees ${GHOST} ${ghostA ? 'standing' : 'NOT standing'} after the ring (the script's Enable; ${resent} fact(s) re-sent to A after a frame, OT3-993)`);
   const undone = srvMatching(ctx, /^phase\.capture$/).slice(captureMark)
     .filter((e) => e.kind === 'disable' && !e.script && String(e.cellKey ?? '').toLowerCase() === 'cavern of the incarnate').length;
   assert.equal(undone, 0, `A's client reported ${undone} script-less 'disable'(s) in the cavern after the ring: a stale cell state undid MoonAndStar's Enable (OT3-855)`);
