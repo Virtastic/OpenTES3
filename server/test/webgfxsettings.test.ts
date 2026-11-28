@@ -99,7 +99,7 @@ function tierFog(search: string): { vd: number; start: number; end: number } {
 
 test('every tier writes the same land fog reference, so the tier does not decide how far a weather lets you see', page, () => {
   const ref = tierFog('?tier=high');
-  assert.deepEqual([ref.start, ref.end], [12288, 16384], 'high keeps the fog it was tuned with');
+  assert.deepEqual([ref.start, ref.end], [18432, 24576], 'the OT3-958 reference (s990: 16384 hid near objects in Foggy)');
   for (const tier of ['low', 'mid']) {
     const t = tierFog(`?tier=${tier}`);
     assert.deepEqual([t.start, t.end], [ref.start, ref.end], `${tier} writes high's reference`);
@@ -130,9 +130,9 @@ test('a thick weather is the same fog on every tier (low saw half as far as high
     if (!got[0]) return t.skip('no host C++ compiler');
     for (const g of got) assert.deepEqual(g, got[2], `${w}: low/mid/high ${JSON.stringify(got)}`);
   }
-  // Ashstorm at the reference: 0.2 x (1 - 0.5) x 16384.
+  // Ashstorm at the reference: 0.2 x (1 - 0.5) x 24576 (OT3-958; 1638.4 at the old 16384).
   const p = tierFog('?tier=low');
-  assert.ok(Math.abs(engineFog(p.start, p.end, ...WEATHERS['ashstorm']!, p.vd)!.end - 1638.4) < 0.5);
+  assert.ok(Math.abs(engineFog(p.start, p.end, ...WEATHERS['ashstorm']!, p.vd)!.end - 2457.6) < 0.5);
 });
 
 test('a view distance the player picks (Options slider, or ?vd=N) still ends the land in fog', engineSrc, (t) => {

@@ -98,7 +98,7 @@ test('look-ab plan: four tickets, every variant x view shot once, alike boots sh
   assert.deepEqual(pair('OT3-956', 'mid-objshadow'), ['mid-base', 'mid-base']);
   assert.deepEqual(pair('OT3-956', 'low-shadowdist768'), ['low-base', 'low-base']);
   assert.deepEqual(pair('OT3-957', 'mid-refl2'), ['mid-base', 'mid-base', 'mid-base']);
-  assert.deepEqual(pair('OT3-958', 'mid-fog40960'), ['mid-fog16384', 'mid-fog16384', 'mid-fog16384']);
+  assert.deepEqual(pair('OT3-958', 'mid-fog40960'), ['mid-fog24576', 'mid-fog24576', 'mid-fog24576']);
   assert.deepEqual(pair('OT3-956', 'low-base'), [], 'a baseline is not diffed');
   assert.ok(m.planMinutes(p) > p.runs.length * 6, 'the budget covers every boot');
 });
@@ -212,14 +212,14 @@ test('look-ab variants through the page: each switch writes its engine key, and 
     assert.deepEqual(moved, [...new Set(want)].sort(), `${r.name} ${r.query}: the keys that differ from the default ${r.tier} page`);
   }
   // The baselines are what the tickets describe: sky-only water, no object shadows, the engine's
-  // composite maps (no key written), vertex lod mod -1, the 16384 fog reference, low's 512 shadows.
+  // composite maps (no key written), vertex lod mod -1, the 24576 fog reference (OT3-958), low's 512 shadows.
   const high = pageSettings('?stream&tier=high'), low = pageSettings('?stream&tier=low');
   assert.equal(high.get('Water/reflection detail'), '0');
   assert.equal(high.get('Shadows/object shadows'), 'false');
   assert.equal(high.get('Terrain/composite map level'), undefined);
   assert.equal(high.get('Terrain/composite map resolution'), undefined);
   assert.equal(high.get('Terrain/vertex lod mod'), '-1');
-  assert.equal(pageSettings('?stream&tier=mid').get('Fog/distant land fog end'), '16384');
+  assert.equal(pageSettings('?stream&tier=mid').get('Fog/distant land fog end'), '24576');
   assert.equal(low.get('Shadows/maximum shadow map distance'), '512');
 });
 
@@ -368,4 +368,20 @@ test('look-ab pose spread: a named view is the same camera on every boot', opts,
   // The snap landed on a roof on one boot: the views differ though each matched its x/y/yaw/pitch.
   const roof = m.poseSpread([{ view: 'ground', boot: 'a', pose: p() }, { view: 'ground', boot: 'b', pose: p({ z: 400 }) }]);
   assert.deepEqual([roof[0].ok, roof[0].spread.z], [false, 313]);
+});
+
+test('OT3-958: a thick weather frame that is mostly fog is still a scene for s990 (look14-mid Foggy coast, 52% one colour)', async () => {
+  const { sceneStats } = await import(join(WB, 'image-diff.mjs'));
+  // 100x10: 52% one fog colour, the rest a spread of colours (> 200 distinct), mid luminance.
+  const w = 100, h = 10, data = new Uint8Array(w * h * 4);
+  for (let i = 0; i < w * h; i++) {
+    const fog = i < 520, o = i * 4;
+    data[o] = fog ? 160 : (i * 37) % 256; data[o + 1] = fog ? 170 : (i * 53) % 256; data[o + 2] = fog ? 180 : (i * 91) % 256; data[o + 3] = 255;
+  }
+  const img = { width: w, height: h, data };
+  assert.equal(sceneStats(img).scene, false, 'the clear-weather rule still flags it');
+  assert.equal(sceneStats(img, { maxDominant: 0.8 }).scene, true, 'the thick-weather rule takes it');
+  const src = readFileSync(join(WB, 'mp-scenarios', 's990-look-ab.mjs'), 'utf8');
+  assert.match(src, /export const THICK = new Set\(\['foggy'/);
+  assert.match(src, /sceneStats\(decodePng\(readFileSync\(first\)\), \{ maxDominant: THICK\.has\(run\.weather\) \? 0\.8 : 0\.5 \}\)/);
 });

@@ -121,6 +121,9 @@ function alias(from, to) {
   try { linkSync(from, to); } catch { copyFileSync(from, to); }
 }
 
+// The weathers whose fog fills most of a frame: the scene check allows a dominant colour up to 80% in them.
+export const THICK = new Set(['foggy', 'ash', 'blight', 'snow', 'blizzard']);
+
 async function forceWeather(ctx, c, weather) {
   const idx = WEATHER[weather];
   const filed = [];
@@ -331,7 +334,9 @@ async function shootRun(ctx, run, plan) {
       if (!st.verdict.settled) ctx.log(`  ${run.name} ${view}: NOT SETTLED after ${settleRec.settleS} s: ${st.verdict.reason} (shot anyway, marked)`);
       const first = join(OUT, uses[0].file);
       await c.screenshot(first);
-      const stats = sceneStats(decodePng(readFileSync(first)));
+      // A thick weather (OT3-958's Foggy, or ash/blight/blizzard) fills half the frame with its fog
+      // colour by design: look14-mid's Foggy coast was 52% one colour on 01d9ab99, a real scene.
+      const stats = sceneStats(decodePng(readFileSync(first)), { maxDominant: THICK.has(run.weather) ? 0.8 : 0.5 });
       let still = null;
       if (run.still.includes(view)) {
         await ctx.sleep(1000);

@@ -989,3 +989,32 @@ WebGPU frame, so it has nothing left to draw the world with.
   `omwBrowserFamily` by a test). A typo would otherwise flip nobody, silently.
 - The stages are in docs/WEBGPU.md WG16. Tests are in `renderer-select.test.ts`,
   `renderer-rollout.test.ts`, `chooser.test.ts` and `mphealth.test.ts`.
+
+## OT3-955 to OT3-958 The four look calls from the s990 A/B (2026-11-28, delegated)
+
+**Evidence.** s990-look-ab on 01d9ab99 (images h01d9ab9, Arc A750, WebGL2), 16 boots, 51 shots
+(`logs/s990-01d9ab99.out`, `harness-out/look-ab/`). Every view is a fixed absolute pose read
+back on every boot (pose spread 0 on all views), first person, the idle camera off, each shot
+taken after the streamed loads and paging went quiet (all 51 settled, 6-16 s), every clock at
+noon (hour spread 0). Judged by eye by Claude, with each shot's frame p50/p95.
+
+- **OT3-955 composite maps / vertex LOD: keep the live defaults.** complevel=1,
+  compres=1024, vlod=0 and all three together draw the same frame as each other on the grazing
+  and both hill views and cost the same (p50 17.8-21.5 ms, within noise). The base shots differ
+  only by a hazier distance, and that is boot 1 (the shared high baseline, cold caches, p50
+  20.5 ms against the 20 ms target): the dynamic view distance stepped down, not the setting.
+- **OT3-956 shadows: no change.** Object shadows ground the buildings and the fence visibly at
+  no measurable cost (high street p50 22.25 vs 22.3 ms; mid 18.4 vs 18.7). Standing still they
+  add no swim (1 s still pair: 1.41% vs 1.24% of pixels change on high, less than base on mid).
+  But they were turned off for the swim *while the camera moves* (the single cascade refits as
+  casters enter view), which a standing pair cannot show, so they stay off until a turning/walking
+  pair measures it (follow-up ticket). low's 768 shadow distance shows nothing different from
+  512 on the ground view.
+- **OT3-957 water reflections: keep the live default (sky only).** refldetail 2/3 cost
+  +2.5-5 ms p50 on the bay and shore views (high 23.5 -> 26.0/28.3; shore 26.3 -> 29.0/30.4)
+  and change a few posts in a small strip of water.
+- **OT3-958 land fog reference: 24576 (was 16384), every tier.** In Foggy at Seyda Neen,
+  16384 washes out a tree ~15 m away and the NPCs beside it; 40960 barely reads as fog; 24576
+  keeps the weather and the near world readable. Same cost. Clear weather is unchanged: the
+  engine clips the reference to the view distance (webfog.hpp) either way; Foggy, ashstorm,
+  blight and blizzard see 1.5x as far (ashstorm 1638 -> 2458 units).

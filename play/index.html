@@ -2956,7 +2956,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
          // fog below to it, so every tier's vista edge sits behind fog, not just high's.
          var __vd = Number((/[?&]vd=(\d+)/.exec(location.search)||[])[1] || TIER.vd);
          // The land fog's reference end, the same for every tier (see [Fog] below).
-         var __fogEnd = Number((/[?&]fogend=(\d+)/.exec(location.search)||[])[1] || 16384);
+         var __fogEnd = Number((/[?&]fogend=(\d+)/.exec(location.search)||[])[1] || 24576);
          append('[tier] '+__tier+' (navigator.deviceMemory='+(__devMem||'unknown')+', cores='+(__cores||'unknown')+', lru='+TIER.lru+')');
          // IMPORTANT: OpenMW loads user settings from <last active config dir>/settings.cfg.
          // In this build the only config dir is '/' (where openmw.cfg lives), NOT the XDG
@@ -3040,14 +3040,17 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
            // clear and only the far LOD edge fades -- the old 0.5 start hazed too much of the
            // frame (read as "washed out"). ?modernfog=0 turns the distant-fog + sky-blend haze off
            // entirely for A/B.
-           // OT3-917: ONE reference pair for every tier (high's 12288/16384), and the engine clips
+           // OT3-917: ONE reference pair for every tier (18432/24576 since OT3-958), and the engine clips
            // it to the distance drawn (mwrender/webfog.hpp): when a weather's fog would end past
            // the view distance, both ends shrink so it ends AT it. So clear weather fogs mid's
            // vista from 9216 to 12288 and low's from 6144 to 8192, and the Options view-distance
            // slider keeps the land ending in fog. Each weather scales these by its own factor
            // (Foggy 0.2, Ashstorm 0.2 - 50%, Blizzard 0.16 - 70%), so the pair must NOT follow the
            // tier: when it did, low's ashstorm ended at 819 units (high's at 1638) -- the tier
-           // decided how far a player could see in the same storm. ?fogend=N (QA) moves the
+           // decided how far a player could see in the same storm. OT3-958 (s990 look A/B, 2026-11-28):
+           // 24576, not 16384 -- at 16384 Foggy washed out a tree ~15 m away and the NPCs beside it;
+           // 40960 barely read as fog. Clear weather is unchanged (clipped to the view distance
+           // either way); thick weathers see 1.5x as far. ?fogend=N (QA) moves the
            // reference (start = 0.75 x N) to A/B the weather's visibility.
            (/[?&]modernfog=0\b/.test(location.search)
              ? 'use distant fog = false\n'

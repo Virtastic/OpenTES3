@@ -194,7 +194,7 @@ export function diffImage(base, cmp) {
  * channel), none dominating, neither black nor white. A pair of black frames would otherwise
  * be in perfect parity.
  */
-export function sceneStats(img) {
+export function sceneStats(img, { maxDominant = 0.5 } = {}) {
   const counts = new Map(); let lum = 0;
   const n = img.width * img.height;
   for (let i = 0; i < n; i++) {
@@ -205,7 +205,7 @@ export function sceneStats(img) {
   }
   let top = 0; for (const c of counts.values()) if (c > top) top = c;
   const colours = counts.size, dominant = Number((top / n).toFixed(4)), meanLum = Number((lum / n).toFixed(1));
-  return { colours, dominant, meanLum, scene: colours > 200 && dominant < 0.5 && meanLum > 8 && meanLum < 245 };
+  return { colours, dominant, meanLum, scene: colours > 200 && dominant < maxDominant && meanLum > 8 && meanLum < 245 };
 }
 
 /** The pair against the thresholds: { pass, reasons[] }. */

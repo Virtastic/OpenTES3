@@ -101,8 +101,9 @@ export const TICKETS = [
     id: 'OT3-958', what: 'the land fog reference in a thick weather (Foggy, the Bitter Coast at Seyda Neen)',
     weather: 'foggy', views: ['inland', 'coast', 'grazing'],
     variants: [
-      { name: 'mid-fog16384', tier: 'mid', params: {} },
-      { name: 'mid-fog24576', tier: 'mid', params: { fogend: 24576 } },
+      // OT3-958 decided 24576 (the page default since then); 16384 was the default before.
+      { name: 'mid-fog24576', tier: 'mid', params: {} },
+      { name: 'mid-fog16384', tier: 'mid', params: { fogend: 16384 } },
       { name: 'mid-fog40960', tier: 'mid', params: { fogend: 40960 } },
     ],
   },
