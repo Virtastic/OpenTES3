@@ -286,6 +286,29 @@ export function downsWait(downsAt, now, { downs = 3, windowMs = 5 * 60_000 } = {
   return inWindow[inWindow.length - downs] + windowMs - now;
 }
 
+/** WHO A BEAT LEFT DOWN (OT3-159, playtest 5 on 644b6c49). `readings` = the beat's end readings
+ *  by label ({ downed }, or { error } for a member that could not be read). A beat can pass with a
+ *  member down: the third rat downed p1-behind in Drarayne's storage (16:01:58, downed.down #4,
+ *  bleed 180 s), the leader's hand-in passed, and the rats reading said `downed: true` -- but only a
+ *  FAILED beat marked the party for a regroup, so the downed beat's duel ran with p1-behind as the
+ *  striker still down: its blow was dropped ("combat.dropped ... attacker is downed", 16:02:36.654)
+ *  and p1-ahead was never downed (the 60 s "A is DOWNED" timeout). */
+export function leftDown(readings) {
+  return Object.entries(readings ?? {}).filter(([, r]) => !!r && r.downed === true).map(([label]) => label);
+}
+
+/** WHY THE PARTY REGROUPS before a beat (waits for everyone to stand, back into its hall), or null
+ *  when it need not. `failed` = the beat that ran and failed (P.dirty) or null; `downNow` = the
+ *  members down right now. Either one is reason enough: a down left by a beat that passed is as
+ *  much in the way of a duel, a trade or a hold as one left by a failure. */
+export function regroupWhy(failed, downNow = []) {
+  const down = (downNow ?? []).filter(Boolean);
+  if (!failed && !down.length) return null;
+  if (failed && !down.length) return `after the failed ${failed} beat`;
+  const who = `${down.join(', ')} ${down.length > 1 ? 'are' : 'is'} down`;
+  return failed ? `after the failed ${failed} beat (${who})` : `${who} (left down by an earlier beat)`;
+}
+
 /** A completed hold revive pays the reviver once per pair per 10 min, under the same daily cap. */
 export function expectRevive(ledger, reviver, rescued, now) {
   const key = `${reviver}>${rescued}`;

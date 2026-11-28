@@ -334,6 +334,44 @@ test('playtest: the duel\'s down is a down, not a straight respawn (downs in the
   assert.equal(downsWait([], now), 0);
 });
 
+// OT3-159, playtest 5 on 644b6c49: the third rat downed p1-behind (downed.down #4 16:01:58, bleed
+// 180 s), the rats beat passed with its reading saying downed: true, and only a failed beat made the
+// next beat regroup -- so the downed beat's duel had p1-behind as a downed striker: the server
+// dropped its blow ("combat.dropped ... attacker is downed") and p1-ahead was never downed.
+test('playtest: a down left by a beat that passed regroups the next beat, and the duel never starts with a member down', opts, async () => {
+  const { leftDown, regroupWhy } = await lib();
+  const rats = { 'p1-lead': { downed: false }, 'p1-ahead': { downed: false }, 'p1-behind': { downed: true } };
+  assert.deepEqual(leftDown(rats), ['p1-behind']);
+  assert.deepEqual(leftDown({ 'p1-lead': { error: 'eval failed' }, 'p1-ahead': { downed: false } }), [], 'an unread member is not called down');
+  assert.deepEqual(leftDown(undefined), []);
+  // The old regroup returned unless a beat had FAILED: with the rats beat passed, no wait.
+  assert.equal(regroupWhy(null, []), null, 'nothing failed and nobody down: no regroup');
+  assert.match(regroupWhy(null, ['p1-behind']), /p1-behind is down/, 'a member down after a passed beat regroups');
+  assert.equal(regroupWhy('rats', []), 'after the failed rats beat');
+  assert.match(regroupWhy('rats', ['p1-ahead', 'p1-behind']), /^after the failed rats beat \(p1-ahead, p1-behind are down\)$/);
+
+  const src = readFileSync(SCENARIO, 'utf8');
+  const body = (name: string) => src.slice(src.indexOf(`async function ${name}(`), src.indexOf('\n}\n', src.indexOf(`async function ${name}(`)));
+  const rg = body('regroup');
+  assert.doesNotMatch(rg, /if \(!P\.dirty\) return;/, 'regroup does not stop at "no beat failed"');
+  assert.match(rg, /regroupWhy\(P\.dirty, down\)/, 'regroup asks who is down now');
+  const db = body('downedBeat');
+  assert.ok(db.indexOf('downNow(S, P)') > 0 && db.indexOf('downNow(S, P)') < db.indexOf('await duel('), 'the downed beat checks for a member down before the duel');
+  assert.match(src, /const down = leftDown\(members\);\n\s*if \(ok && down\.length\) S\.soft\(P, name, 'down'/, 'a beat that passed with a member down says so');
+});
+
+test('playtest: the duel blow\'s server lines come before the client log tail (the block keeps 14 lines)', existsSync(join(WB, 'mp-scenarios', '_downed.mjs')) ? {} : { skip: 'wasm-build/ is not part of the server image' }, async () => {
+  const { blowMessage } = await import(pathToFileURL(join(WB, 'mp-scenarios', '_downed.mjs')).href) as { blowMessage: (m: string, l: string[]) => string };
+  const tail = Array.from({ length: 11 }, (_, i) => `[log] [16:02:1${i % 10}.000 I] client line ${i}`);
+  const msg = ['[p1-ahead-x] timeout (60000ms) waiting for: A is DOWNED (overlay state), not respawned', '--- last logs ---', ...tail].join('\n');
+  const drop = '{"ts":"2026-11-28T16:02:36.654Z","level":"warn","event":"combat.dropped","from":"p1-behind-mx0leool","name":"CombatHit","why":"attacker is downed"}';
+  const out = blowMessage(msg, [drop]).split('\n');
+  assert.equal(out[0], '[p1-ahead-x] timeout (60000ms) waiting for: A is DOWNED (overlay state), not respawned');
+  assert.ok(out.slice(0, 14).includes(drop), 'the drop is inside the first 14 lines the block keeps');
+  assert.ok(out.includes('[log] [16:02:10.000 I] client line 10'), 'the client tail is kept after it');
+  assert.match(blowMessage('timeout', []), /no hit line, veto, drop or down/);
+});
+
 // ---------------------------------------------------------------- the GPU guard
 test('playtest: a software or unknown renderer fails; the Arc through ANGLE passes', opts, async () => {
   const { rendererVerdict, gpuModeVerdict } = await lib();

@@ -76,11 +76,19 @@ export async function downA(ctx, { a, b, idA }, opts = {}) {
     .catch((e) => {
       const lines = String(ctx.serverLogTail(1e9)).split('\n')
         .filter((l) => /hit vetoed|hit on peer|CombatHit on peer|\] downed:|downed\.|pvp\.duel|combat\.dropped/.test(l)).slice(-12);
-      throw new Error(`${e.message}\n-- the peer and the server on the blow:\n${lines.join('\n')}`);
+      throw new Error(blowMessage(e.message, lines));
     });
   await a.waitFor('document.getElementById("omw-downed").classList.contains("on")', 5_000, 'the overlay is on screen');
   await b.waitFor(`(function(){var d=JSON.parse(window.omw.state.downed||"{}");return (d.others||[]).some(function(o){return o.id===${idA};});})()`, 10_000, 'B sees A downed');
   ctx.log(`A down: ${JSON.stringify((await downedOf(a)).self)}`);
+}
+
+// OT3-159 (playtest 5 on 644b6c49): the blow's lines go right under the timeout's first line,
+// before the harness's client log tail. Behind it they were cut by the report's first-14-lines
+// (s995's block showed ten client lines and not "combat.dropped ... attacker is downed").
+export function blowMessage(message, lines) {
+  const [head, ...rest] = String(message ?? '').split('\n');
+  return [head, '-- the peer and the server on the blow:', ...(lines.length ? lines : ['(none: no hit line, veto, drop or down)']), ...rest].join('\n');
 }
 
 // B stands right beside the body and looks at it (the prompt must appear).

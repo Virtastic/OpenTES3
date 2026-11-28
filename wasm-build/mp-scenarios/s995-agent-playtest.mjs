@@ -92,7 +92,7 @@ import { fileURLToPath } from 'node:url';
 import {
   QUESTS, budgetOf, classifyClient, classifyServer, createLedger, expectKill, expectRevive, expectWrite, globalsDelta,
   downsWait, gpuModeVerdict, invDelta, judgeFares, judgeKill, judgeWrite, namesIn, pickWildMark, planParties, playtestRules, readConfig,
-  readEach, rendererVerdict, reportHtml, sceneVerdict, terrainVerdict, verdict,
+  leftDown, readEach, regroupWhy, rendererVerdict, reportHtml, sceneVerdict, terrainVerdict, verdict,
 } from '../playtest.mjs';
 import { SPOTS, VIEWS, faceCommand } from '../look-ab.mjs';
 import { BOOT, RETAIL, STEP, acctName, hitUntil, partyUp, realTables } from './_phase.mjs';
@@ -341,6 +341,10 @@ async function beat(S, P, name, fn, { needs = [] } = {}) {
   for (const m of P.members) {
     members[m.label] = await reading(S, P, name, m).catch((e) => ({ error: firstLines(e.message, 3) }));
   }
+  // OT3-159 (playtest 5 on 644b6c49): a beat that passed can still leave a member down (the third
+  // rat downed p1-behind; nobody revived). Say so; the next beat's regroup waits for the stand-up.
+  const down = leftDown(members);
+  if (ok && down.length) S.soft(P, name, 'down', `${down.join(', ')} ${down.length > 1 ? 'were' : 'was'} down at the end of ${name} (the beat passed; nobody revived): the next beat regroups first`);
   // The lines that name nobody (the world's, the peer's) since the last beat of any party.
   const world = S.report.anomalies.slice(S.worldCursor).filter((a) => a.source === 'server' && !a.who).map((a) => `${a.hard ? 'HARD ' : ''}${a.cls}: ${cut(a.text, 240)}`);
   S.worldCursor = S.report.anomalies.length;
@@ -723,18 +727,28 @@ async function rats(S, P) {
 // re-established throws a "not played: ..." the beat reports as its block.
 const REGROUP_VIAS = ['in_hlaalu_loaddoor_01', 'drarayne thelas', 'barrel_02_ingred', RAT, BALMORA_CARAVANER, 'ex_hlaalu_striderport_01', 'eydis fire-eye', 'ajira', 'ranis athrys', CARAVANER];
 const BLEED_MAX_MS = 180_000; // playtestRules: bleedOutSec = [180, 120, 60]
+const UP_EXPR = '(function(){var d=JSON.parse(window.omw.state.downed||"{}");var b=String(window.omw.state.selfStats||"").split("/");return !d.self&&!(Number(b[0])<=0);})()';
+// OT3-159 (playtest 5 on 644b6c49): who is down right now. Not only after a failed beat: the rats
+// beat PASSED with p1-behind down (the third rat's bite), and the downed beat's duel then had a
+// downed striker whose blow the server dropped ("attacker is downed").
+async function downNow(S, P) {
+  const labels = P.members.map((m) => m.label).filter((l) => !S.away.has(l) && S.clients.has(l));
+  const { got } = await readEach(labels, async (l) => !(await S.c(l).eval(UP_EXPR)), 15_000);
+  return labels.filter((l) => got[l] === true);
+}
 async function regroup(S, P, beatName) {
-  if (!P.dirty) return;
-  const { ctx } = S, spec = PLAY[P.id], failed = P.dirty;
+  const down = await downNow(S, P);
+  const why = regroupWhy(P.dirty, down);
+  if (!why) return;
+  const spec = PLAY[P.id];
+  if (down.length) S.soft(P, beatName, 'down', `${why}: waiting for the stand-up (a revive, or the bleed-out's respawn) before ${beatName}`);
   for (const m of P.members) {
-    const c = S.c(m.label);
-    const up = '(function(){var d=JSON.parse(window.omw.state.downed||"{}");var b=String(window.omw.state.selfStats||"").split("/");return !d.self&&!(Number(b[0])<=0);})()';
-    const stood = await c.waitFor(up, BLEED_MAX_MS + 20_000, `${m.label} is up`).then(() => true, () => false);
-    if (!stood) throw new Error(`not played: ${m.label} is still down after the failed ${failed} beat (no stand-up within the longest bleed)`);
+    const stood = await S.c(m.label).waitFor(UP_EXPR, BLEED_MAX_MS + 20_000, `${m.label} is up`).then(() => true, () => false);
+    if (!stood) throw new Error(`not played: ${m.label} is still down ${why} (no stand-up within the longest bleed)`);
   }
   const cells = await Promise.all(P.members.map((m) => cellOf(S.c(m.label)).catch(() => '?')));
   if (!cells.every((cell) => spec.hall.re.test(cell))) {
-    S.soft(P, beatName, 'seam', `back into "${spec.hall.cell}" by PositionCell after the failed ${failed} beat (from ${[...new Set(cells)].join(', ')})`);
+    S.soft(P, beatName, 'seam', `back into "${spec.hall.cell}" by PositionCell ${why} (from ${[...new Set(cells)].join(', ')})`);
     await Promise.all(P.members.map((m, i) => placeInto(S, m.label, REGROUP_VIAS, spec.hall, i, 8_000)));
   }
   P.dirty = null;
@@ -768,6 +782,10 @@ async function downedBeat(S, P) {
   if (wait > 150_000) throw new Error(`not played: ${vLabel} was downed 3 times in the last 5 min (a failed beat's foe), the duel's down would be a straight respawn for another ${Math.round(wait / 1000)} s`);
   if (wait > 0) { S.soft(P, 'downed', 'wait', `${vLabel} was downed 3 times in the last 5 min: waiting ${Math.round(wait / 1000)} s for the window`); await ctx.sleep(wait + 1_000); }
   await s.waitFor(`Object.keys(JSON.parse(window.omw.state.puppets||"{}")).includes(String(${idV}))`, STEP, `${sLabel} puppets ${vLabel}`);
+  // A downed striker's blow is dropped ("attacker is downed") and a downed victim cannot go down
+  // again: regroup waited for everyone, so one down here is a new down -- say whose, not 60 s later.
+  const still = await downNow(S, P);
+  if (still.length) throw new Error(`not played: ${still.join(', ')} ${still.length > 1 ? 'are' : 'is'} down at the duel (${sLabel} strikes, ${vLabel} goes down, ${rLabel} revives)`);
   await duel(ctx, { a: v, b: s });
   const gold0 = await countOf(r, GOLD);
   await downA(ctx, { a: v, b: s, idA: idV }, { duel: false });
