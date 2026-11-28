@@ -323,3 +323,26 @@ test('OT3-248: instanced draws (groundcover) step their divisor arrays per insta
     assert.doesNotMatch(gc, /OMW_WEBGPU|webgpu/i);
   }
 });
+
+const RIG = join(ROOT, 'openmw', 'components', 'sceneutil', 'riggeometry.cpp');
+const MORPH = join(ROOT, 'openmw', 'components', 'sceneutil', 'morphgeometry.cpp');
+test('OT3-248: skinned and morphed meshes are recorded as their per-frame output geometry, re-uploaded when its arrays are dirtied', existsSync(RIG) && existsSync(MORPH) ? opts : { skip: 'openmw/ is not present' }, () => {
+  const bridge = readFileSync(join(DIR, 'osg', 'osg_wgpu_bridge.cpp'), 'utf8');
+  // The cull visitor never applies a RigGeometry/MorphGeometry itself: no branch for them (the
+  // old one never ran), the output is an ordinary osg::Geometry.
+  assert.doesNotMatch(bridge, /dynamic_cast<const SceneUtil::(Rig|Morph)Geometry\*>\(drawable\)/);
+  assert.match(bridge, /if \(const auto\* g = dynamic_cast<const osg::Geometry\*>\(drawable\)\)\s*\{\s*recordGeometry\(state, \*g, false\);/);
+  // A rewritten array changes the geometry version, so the cached buffer is re-written.
+  assert.match(bridge, /version = version \* 1000003ull \+ reinterpret_cast<std::uintptr_t>\(a\) \+ a->getModifiedCount\(\);/);
+  // What that relies on in the engine: cull() applies the output geometry and dirties its arrays.
+  const rig = readFileSync(RIG, 'utf8');
+  const rigCull = rig.slice(rig.indexOf('void RigGeometry::cull('), rig.indexOf('void RigGeometry::updateBounds('));
+  assert.match(rigCull, /positionDst->dirty\(\);/);
+  assert.match(rigCull, /normalDst->dirty\(\);/);
+  assert.match(rigCull, /nv->pushOntoNodePath\(&geom\);\s*nv->apply\(geom\);/);
+  const morph = readFileSync(MORPH, 'utf8');
+  const morphCull = morph.slice(morph.indexOf('void MorphGeometry::cull('));
+  assert.match(morphCull, /positionDst->dirty\(\);/);
+  assert.match(morphCull, /nv->apply\(geom\);/);
+  assert.doesNotMatch(rig + morph, /OMW_WEBGPU/);
+});

@@ -101,10 +101,8 @@
 #include <components/fx/technique.hpp>
 #include <components/settings/settings.hpp>
 #include <components/sceneutil/depth.hpp>
-#include <components/sceneutil/morphgeometry.hpp>
 #include <components/myguiplatform/myguiwebgpu.hpp>
 #include <components/nifosg/particle.hpp>
-#include <components/sceneutil/riggeometry.hpp>
 #include <components/terrain/compositemaprenderer.hpp>
 
 #include <algorithm>
@@ -133,16 +131,6 @@ namespace
     struct Expose
     {
         friend typename Tag::type get(Tag) { return M; }
-    };
-    struct RigGeometryTag
-    {
-        using type = osg::Geometry* (SceneUtil::RigGeometry::*)(unsigned int) const;
-        friend type get(RigGeometryTag);
-    };
-    struct MorphGeometryTag
-    {
-        using type = osg::Geometry* (SceneUtil::MorphGeometry::*)(unsigned int) const;
-        friend type get(MorphGeometryTag);
     };
     // WG8: RipplesSurface's per-frame state (mState[frame % 2]: paused flag + the stateset with
     // positions/positionCount/offset) and its ping-pong textures. Deduced types, so the private
@@ -188,8 +176,6 @@ namespace
     template struct ExposeAuto<LastAppliedUniformsTag, &osg::Program::PerContextProgram::_lastAppliedUniformList>;
     template struct ExposeAuto<RipplesStateTag, &MWRender::RipplesSurface::mState>;
     template struct ExposeAuto<RipplesTexturesTag, &MWRender::RipplesSurface::mTextures>;
-    template struct Expose<RigGeometryTag, &SceneUtil::RigGeometry::getGeometry>;
-    template struct Expose<MorphGeometryTag, &SceneUtil::MorphGeometry::getGeometry>;
     // WG10: PingPongCanvas's per-frame switches and the render targets PostProcessor marked dirty
     // (drawImplementation, which WebGPU replaces, consumes them on GL).
     struct CanvasPostprocessingTag
@@ -1622,22 +1608,14 @@ namespace
         if (!ensureFrameAndPass(info))
             return;
         osg::State& state = *info.getState();
-        const unsigned frameNumber = frame;
 
-        // CPU-skinned and morphed meshes double-buffer their output geometry by frame
-        // (riggeometry.cpp / morphgeometry.cpp drawImplementation): stream the current one.
-        if (const auto* rig = dynamic_cast<const SceneUtil::RigGeometry*>(drawable))
-        {
-            if (const osg::Geometry* g = (rig->*get(RigGeometryTag{}))(frameNumber))
-                recordGeometry(state, *g, true);
-            return;
-        }
-        if (const auto* morph = dynamic_cast<const SceneUtil::MorphGeometry*>(drawable))
-        {
-            if (const osg::Geometry* g = (morph->*get(MorphGeometryTag{}))(frameNumber))
-                recordGeometry(state, *g, true);
-            return;
-        }
+        // CPU-skinned and morphed meshes (SceneUtil::RigGeometry/MorphGeometry) never reach here
+        // themselves: their cull() applies the frame's output geometry (a plain osg::Geometry, one
+        // of two used in turn, rewritten and dirty()ed each frame it animates) with the cull
+        // visitor, so that geometry is what is drawn, as any other below. Its arrays' modified
+        // counts are in the geometry version (addStream), so the cached buffer is rewritten once a
+        // frame when it changed and shared by every pass that draws it (shadow, reflection, main):
+        // cheaper than streaming it through the ring once per pass.
         if (const auto* ps = dynamic_cast<const osgParticle::ParticleSystem*>(drawable))
         {
             recordParticles(state, *ps);
