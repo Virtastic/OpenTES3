@@ -750,6 +750,40 @@ is unwritten on WebGL2 too (transparentpass.cpp, `__EMSCRIPTEN__`), so soft part
 Groundcover was broken (instancing, fixed above); retail has none. Not proven yet: night, an
 interior and the MP movement scenario on WebGPU (OT3-966).
 
+**Render-to-texture clears, missing-value counters (OT3-982, 2026-11-28, unbaked).** s992 on 833e1eaf
+(Arc) drew the distant land pitch black with white rims, the water without the sky in it, and the
+minimap black, on WebGPU only. (1) The far land: `fog.glsl` blends the last tenth of the view distance
+into the sky RTT (`sky blending = true` on the web: `mix(sampleSkyColor(gl_FragCoord.xy / screenRes),
+colour, fade)`), so near the far plane a fragment is whatever the sky RTT holds, and the white rim is
+the fog colour where the fade is still partial. The sky RTT (sky.cpp `SkyRTT`) and the water
+reflection/refraction (water.cpp) are `SceneUtil::RTTNode`s, which set the camera's clear mask but
+never its colour; OSG's `CullVisitor::apply(osg::Camera&)` then clears their stage with the PREVIOUS
+stage's colour (`CullSettings::CLEAR_COLOR` still set in the inheritance mask; `setClearColor` /
+`setClearMask` drop the bits), i.e. the scene camera's fog colour, which shows wherever the sky dome
+is transparent (towards the horizon). The bridge read the camera's own, never-set (0,0,0,1), so those
+targets cleared black. Now `targetFor` resolves the stage's clear over RenderInfo's camera stack
+(`stageClearOf` -> scene_logic `resolveStageClear`, host-tested). (2) The minimap is the local-map
+RTT, which sets its colour (black) and mask itself, so (1) does not explain it: every RTT camera now
+logs once `[gpu] rtt pass '<camera name>' WxH ...: N draws` (and again for its first pass with draws),
+which says on the next capture whether `LocalMap` records draws (then look at the GUI sampling / the
+fog-of-war overlay) or none (then at the cull/frame of its three frames). (3) A texture replaced while
+a frame is open (a composite map sampled before its first compile, a resized target, an osg::Texture
+deleted mid-draw) was destroyed at once under that frame's commands (the submit fails validation, the
+frame is lost); its destroy now waits for the submit (`texGraveyard`). (4) `missingUniforms` /
+`missingTextures` counted every reflected name a draw had no value for: thousands a frame, nearly all
+GL parity. Each is now classified by the GL program the draw ran with (`DrawInputs::glBinding`: no
+location = the GL compiler dropped it, **unused**; a location nothing was applied to = GL draws its
+default too, **glDefault**; else a real **missing**) and the counters line reads
+`missingUniforms= missingTextures=` (real misses only) `glDefaultUniforms= unusedUniforms=
+glDefaultTextures= unusedTextures=`, followed by `[gpu] frame N by name: uniforms missing ...; glDefault
+alphaRef 812, ...; unused ... | textures ...` (top 8 per kind; on the draw path a miss is classified and logged once, per module uniform or per
+(sampler id, unit, source) on top of OT3-983's first-miss path, and then only counted by name id,
+`MissCounts`; the names are looked up when the line prints); both print once a second while a real
+miss lasts. The expected unused set: `reflectionMap`, `lastShader`, `opaqueDepthTex` (declared by
+`lib/core/fragment.glsl` in every scene shader, sampled only by water/post/soft particles); `clusterFar`/`gridSize` (clustered lighting, never
+set under the legacy lighting the web runs) and `alphaRef` where no alpha test is set are expected as glDefault
+or unused, whichever the GL compiler made of them.
+
 **Ring overflow (OT3-967, fixed 2026-11-28, unbaked):** the 17eabffd s988 capture logged
 `[gpu] frame 28: draws=421 skipped=836` then `[gpu] uniform ring grown to 4194304 bytes`: the
 1 MiB uniform ring refused every block past its end on the first world frame (the ring grew only

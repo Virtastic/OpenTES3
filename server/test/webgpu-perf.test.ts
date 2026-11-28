@@ -79,8 +79,13 @@ test('OT3-983: every uniform of a draw is asked by the scene\'s name id, resolve
   assert.doesNotMatch(scene, /lastBlocks|std::set<std::string, std::less<>> everSet/);
   // A miss builds its strings once, not per draw (17720 missing uniforms and 9451 missing
   // textures a frame at balmora-port each built a key and a line before logOnce said "seen").
-  assert.match(bind, /if \(!m->uniformLogged\[ui\]\)\s*\{\s*m->uniformLogged\[ui\] = 1;\s*logOnce\("uniform:"/);
-  assert.match(bind, /if \(missingTextureSeen\.first\(omw::wg::perf::mixKey\(/);
+  // OT3-982: the miss is classified then too, its kind cached (uniformLogged holds kind + 1; the
+  // texture's in missKinds under the same key), and every miss is counted by name id.
+  assert.match(bind, /std::uint8_t& seen = m->uniformLogged\[ui\];\s*if \(!seen\)\s*\{\s*const MissKind kind = classifyMiss\(inputs\.glBinding\(u\.name\)\);\s*seen = [^;]+;\s*logOnce\("uniform:"/);
+  assert.match(bind, /noteMiss\(false, static_cast<MissKind>\(seen - 1\), id\);/);
+  assert.match(bind, /const MissKind kind = missKinds\.get\(omw::wg::perf::mixKey\(/);
+  assert.match(bind, /if \(firstMiss\)\s*\{\s*UniformValue uv;/);
+  assert.match(bind, /noteMiss\(true, kind, id\);/);
   // A sampler named as its texture reuses the texture's unit and source.
   assert.match(bind, /memo\[k\]\.id == id && memo\[k\]\.reflected == s\.unit/);
 

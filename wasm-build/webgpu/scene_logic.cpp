@@ -2322,4 +2322,103 @@ namespace OmwWgpu
             t += u;
         return t;
     }
+
+    // ---- OT3-982 ----------------------------------------------------------------------------------
+    StageClear resolveStageClear(const std::vector<CameraClearSetting>& stack)
+    {
+        StageClear c;
+        for (std::size_t i = 0; i < stack.size(); ++i)
+        {
+            const CameraClearSetting& s = stack[i];
+            // The bottom camera's stage is set up by SceneView from the camera itself; above it each
+            // stage takes, per inherited bit, what the stage below it was cleared with.
+            if (i == 0 || !s.inheritColor)
+                std::memcpy(c.rgba, s.rgba, sizeof c.rgba);
+            if (i == 0 || !s.inheritMask)
+                c.mask = s.mask;
+        }
+        return c;
+    }
+
+    MissKind classifyMiss(GlBinding b)
+    {
+        switch (b)
+        {
+            case GlBinding::Inactive:
+                return MissKind::Unused;
+            case GlBinding::NeverSet:
+                return MissKind::GlDefault;
+            default:
+                return MissKind::Missing;
+        }
+    }
+
+    const char* missKindName(MissKind k)
+    {
+        switch (k)
+        {
+            case MissKind::Unused:
+                return "unused";
+            case MissKind::GlDefault:
+                return "glDefault";
+            default:
+                return "missing";
+        }
+    }
+
+    void MissTally::add(bool texture, MissKind kind, std::string_view name, std::uint64_t n)
+    {
+        for (Entry& e : mEntries)
+            if (e.texture == texture && e.kind == kind && e.name == name)
+            {
+                e.n += n;
+                return;
+            }
+        mEntries.push_back(Entry{ texture, kind, std::string(name), n });
+    }
+
+    void MissTally::clear()
+    {
+        mEntries.clear();
+    }
+
+    std::uint64_t MissTally::count(bool texture, MissKind kind) const
+    {
+        std::uint64_t n = 0;
+        for (const Entry& e : mEntries)
+            if (e.texture == texture && e.kind == kind)
+                n += e.n;
+        return n;
+    }
+
+    std::string MissTally::line(std::size_t topN) const
+    {
+        std::string out;
+        for (const bool texture : { false, true })
+        {
+            std::string part;
+            for (const MissKind kind : { MissKind::Missing, MissKind::GlDefault, MissKind::Unused })
+            {
+                std::vector<const Entry*> list;
+                for (const Entry& e : mEntries)
+                    if (e.texture == texture && e.kind == kind)
+                        list.push_back(&e);
+                if (list.empty())
+                    continue;
+                std::sort(list.begin(), list.end(),
+                    [](const Entry* a, const Entry* b) { return a->n != b->n ? a->n > b->n : a->name < b->name; });
+                part += part.empty() ? "" : "; ";
+                part += missKindName(kind);
+                for (std::size_t i = 0; i < list.size() && i < topN; ++i)
+                    part += (i ? ", " : " ") + list[i]->name + " " + std::to_string(list[i]->n);
+                if (list.size() > topN)
+                    part += ", +" + std::to_string(list.size() - topN) + " more";
+            }
+            if (part.empty())
+                continue;
+            out += out.empty() ? "" : " | ";
+            out += (texture ? "textures " : "uniforms ") + part;
+        }
+        return out;
+    }
 }

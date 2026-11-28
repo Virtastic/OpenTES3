@@ -134,6 +134,13 @@ namespace OmwWgpu
             return uniform(name, out);
         }
         virtual const TextureSource* texture(std::uint32_t unit) const = 0;
+        // OT3-982: what the GL program of this draw says about a name uniform() had no value for
+        // (scene_logic GlBinding): unused there, read at its default there, or a real miss.
+        virtual GlBinding glBinding(std::string_view name) const
+        {
+            (void)name;
+            return GlBinding::Unknown;
+        }
     };
 
     struct DrawSource
@@ -214,7 +221,10 @@ namespace OmwWgpu
     struct FrameStats
     {
         std::uint64_t draws = 0, skipped = 0, passes = 0;
+        // OT3-982: missingUniforms/missingTextures count only real misses (GL has a value or nobody
+        // could tell); the GL-default and GL-unused ones are counted apart and listed by name.
         std::uint64_t missingModules = 0, missingUniforms = 0, missingTextures = 0;
+        std::uint64_t glDefaultUniforms = 0, unusedUniforms = 0, glDefaultTextures = 0, unusedTextures = 0;
     };
 
     class Scene

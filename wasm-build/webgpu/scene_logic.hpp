@@ -35,12 +35,14 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace OmwWgpu
@@ -1023,5 +1025,131 @@ namespace OmwWgpu
         std::uint64_t mDemand = 0; // this frame, aligned
         bool mChainedThisFrame = false;
         std::uint64_t mOverflows = 0, mChained = 0, mConsolidations = 0;
+    };
+
+    // ---- OT3-982: what OSG's CullVisitor gives a render-to-texture stage ---------------------------
+    // CullVisitor::apply(osg::Camera&) clears a nested camera's RenderStage with the PREVIOUS stage's
+    // clear colour (and mask) when the camera's CullSettings inheritance mask still holds CLEAR_COLOR
+    // (CLEAR_MASK): Camera::setClearColor/setClearMask drop those bits, nothing else does. The sky RTT
+    // (sky.cpp SkyRTT) and the water reflection/refraction (water.cpp) set only the clear mask
+    // (rtt.cpp), so on GL they clear to the scene camera's colour, the fog colour
+    // (RenderingManager::configureFog); reading the camera's own, never-set (0,0,0,1) cleared them
+    // black on WebGPU: the sky blend at the far plane (fog.glsl, mix(sky, colour, fade)) drew the
+    // distant land black, the water reflected black. `stack` is the RenderInfo camera stack, bottom
+    // (the view's camera, whose stage SceneView clears with its own values) first: a pre-render
+    // stage is drawn from the stage it was culled in, after that stage pushed its camera.
+    struct CameraClearSetting
+    {
+        bool inheritColor = false; // inheritance mask & CLEAR_COLOR
+        bool inheritMask = false; // inheritance mask & CLEAR_MASK
+        float rgba[4] = { 0.f, 0.f, 0.f, 1.f };
+        std::uint32_t mask = 0; // GL clear bits
+    };
+    struct StageClear
+    {
+        float rgba[4] = { 0.f, 0.f, 0.f, 1.f };
+        std::uint32_t mask = 0;
+    };
+    StageClear resolveStageClear(const std::vector<CameraClearSetting>& stack);
+
+    // ---- OT3-982: why a reflected uniform or texture had no value for a draw ----------------------
+    // What the GL program the draw ran with says about that name (the bridge asks osg's
+    // PerContextProgram): Inactive = no location (the GL compiler dropped it: the shader never reads
+    // it), NeverSet = a location nothing was ever applied to (GL draws with its default, 0 / unit 0),
+    // Set = GL holds a value the WebGPU draw did not get (a real miss), Unknown = not asked.
+    enum class GlBinding : std::uint8_t
+    {
+        Unknown,
+        Inactive,
+        NeverSet,
+        Set,
+    };
+    enum class MissKind : std::uint8_t
+    {
+        Unused, // GL does not use it either: binding a default changes nothing
+        GlDefault, // GL reads its default too: parity, listed so it can be checked
+        Missing, // WebGPU lacks what GL has (or nobody could tell): a fault
+    };
+    MissKind classifyMiss(GlBinding b);
+    const char* missKindName(MissKind k);
+
+    // Per frame: how often each name went without a value, by kind; uniforms and textures apart.
+    class MissTally
+    {
+    public:
+        void add(bool texture, MissKind kind, std::string_view name, std::uint64_t n = 1);
+        void clear();
+        std::uint64_t count(bool texture, MissKind kind) const;
+        // "uniforms missing a 3, b 1; glDefault c 9; unused d 4 | textures ..." with at most `topN`
+        // names per kind (most draws first, then by name), "+k more" past it; "" when nothing missed.
+        std::string line(std::size_t topN) const;
+
+    private:
+        struct Entry
+        {
+            bool texture;
+            MissKind kind;
+            std::string name;
+            std::uint64_t n;
+        };
+        std::vector<Entry> mEntries;
+    };
+
+    // The per-draw half (OT3-983 keeps names off the hot path): misses counted by the scene's dense
+    // name id, O(1) per miss, O(names touched) to clear; turned into a MissTally (names) only when
+    // a line is printed.
+    class MissCounts
+    {
+    public:
+        void add(bool texture, MissKind kind, std::uint32_t id)
+        {
+            const std::size_t i = static_cast<std::size_t>(id) * 6 + (texture ? 3 : 0) + static_cast<std::size_t>(kind);
+            if (i >= mCounts.size())
+                mCounts.resize(std::max<std::size_t>(i + 1, mCounts.size() * 2), 0);
+            if (mCounts[i]++ == 0)
+                mTouched.push_back(static_cast<std::uint32_t>(i));
+        }
+        void clear()
+        {
+            for (const std::uint32_t i : mTouched)
+                mCounts[i] = 0;
+            mTouched.clear();
+        }
+        std::size_t touched() const { return mTouched.size(); }
+        // `nameOf(id)` -> the name (the scene's NameTable).
+        template <class F>
+        MissTally tally(F&& nameOf) const
+        {
+            MissTally t;
+            for (const std::uint32_t i : mTouched)
+                t.add((i % 6) >= 3, static_cast<MissKind>(i % 3), nameOf(static_cast<std::uint32_t>(i / 6)), mCounts[i]);
+            return t;
+        }
+
+    private:
+        std::vector<std::uint32_t> mCounts;
+        std::vector<std::uint32_t> mTouched;
+    };
+
+    // A miss classified once per key (a missing texture's name id, unit and bound source); every
+    // later miss reads the cached kind. `first` says whether this call classified (and should log).
+    class MissKindCache
+    {
+    public:
+        template <class F>
+        MissKind get(std::uint64_t key, bool& first, F&& classify)
+        {
+            const auto it = mKinds.find(key);
+            first = it == mKinds.end();
+            if (!first)
+                return static_cast<MissKind>(it->second);
+            const MissKind k = classify();
+            mKinds.emplace(key, static_cast<std::uint8_t>(k));
+            return k;
+        }
+        std::size_t size() const { return mKinds.size(); }
+
+    private:
+        std::unordered_map<std::uint64_t, std::uint8_t> mKinds;
     };
 }

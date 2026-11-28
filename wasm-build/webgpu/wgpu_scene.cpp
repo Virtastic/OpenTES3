@@ -500,9 +500,8 @@ namespace OmwWgpu
         std::string wgslRoot = "/resources/shaders/wgsl";
         // OT3-983: dense ids of every reflected uniform and sampler name (DrawInputs::uniformId).
         omw::wg::perf::NameTable names;
-        // Missing-texture lines already printed, by (name id, unit, bound source): logOnce
-        // without building the key and the line for each of a frame's thousands of misses.
-        omw::wg::perf::SeenKeys missingTextureSeen;
+        // (OT3-982: missing-texture lines are printed once per (name id, unit, bound source) through
+        // missKinds below, which also caches the miss's kind.)
         std::vector<std::uint8_t> blockScratch;
         // OT3-983: what the open render pass has bound (set* calls with exactly that are skipped).
         // Reset for every new pass encoder and whenever a bindable object is released (a new one
@@ -1050,6 +1049,32 @@ namespace OmwWgpu
             return smp;
         }
 
+        // OT3-982: this frame's names without a value, by kind, counted by name id (no string on
+        // the draw path); endFrame turns them into names only when it prints the breakdown.
+        MissCounts missCounts;
+        // A missing texture's kind, classified (and its line logged) once per (name id, unit, source).
+        MissKindCache missKinds;
+        void noteMiss(bool texture, MissKind kind, std::uint32_t id)
+        {
+            if (id != omw::wg::perf::NameTable::kNone)
+                missCounts.add(texture, kind, id);
+            std::uint64_t& n = texture ? (kind == MissKind::Missing ? stats.missingTextures
+                                                 : kind == MissKind::GlDefault ? stats.glDefaultTextures
+                                                                               : stats.unusedTextures)
+                                       : (kind == MissKind::Missing ? stats.missingUniforms
+                                                 : kind == MissKind::GlDefault ? stats.glDefaultUniforms
+                                                                               : stats.unusedUniforms);
+            ++n;
+        }
+        void clearMisses() { missCounts.clear(); }
+
+        // OT3-982: a texture replaced or forgotten while a frame is open may already be used by a
+        // pass of that frame (a composite map sampled before its first compile rebuilds it with its
+        // mip chain, a render target resized, an osg::Texture deleted mid-draw): destroying it then
+        // makes the frame's submit fail validation ("destroyed texture used in a submit") and the
+        // whole frame is lost. Its destroy waits for the submit (destroyTexGraveyard in endFrame).
+        std::vector<WGPUTexture> texGraveyard;
+
         void releaseTex(Tex& t)
         {
             if (t.attachView && t.attachView != t.view)
@@ -1058,10 +1083,25 @@ namespace OmwWgpu
                 wgpuTextureViewRelease(t.view);
             if (t.texture)
             {
-                wgpuTextureDestroy(t.texture);
-                wgpuTextureRelease(t.texture);
+                if (frameOpen)
+                    texGraveyard.push_back(t.texture);
+                else
+                {
+                    wgpuTextureDestroy(t.texture);
+                    wgpuTextureRelease(t.texture);
+                }
             }
             t = Tex();
+        }
+
+        void destroyTexGraveyard()
+        {
+            for (WGPUTexture tex : texGraveyard)
+            {
+                wgpuTextureDestroy(tex);
+                wgpuTextureRelease(tex);
+            }
+            texGraveyard.clear();
         }
 
         Tex createTexture(TextureDim dim, TexFormat format, std::uint32_t w, std::uint32_t h, std::uint32_t layers,
@@ -1533,7 +1573,7 @@ namespace OmwWgpu
             }
             if (b.view == ShadowView::DefaultDepth)
                 return &defaultTexture(dim, TextureSample::Depth);
-            ++stats.missingTextures;
+            noteMiss(true, MissKind::Missing, names.find(name));
             logOnce("shadowdecl:" + name, "[gpu] shadow map " + name + " not bindable as declared: default bound");
             return &defaultTexture(dim, sample);
         }
@@ -1928,14 +1968,23 @@ namespace OmwWgpu
                             // keeps the program's last value (the mirror), as GL does
                             if (!prog.wasSet(id))
                             {
-                                ++stats.missingUniforms;
-                                if (!m->uniformLogged[ui])
+                                // OT3-982: unused by the GL program, read at GL's default by it too, or
+                                // a real miss: classified (and logged) once per module uniform, the
+                                // kind cached in uniformLogged (kind + 1), then counted by name id.
+                                std::uint8_t& seen = m->uniformLogged[ui];
+                                if (!seen)
                                 {
-                                    m->uniformLogged[ui] = 1;
+                                    const MissKind kind = classifyMiss(inputs.glBinding(u.name));
+                                    seen = static_cast<std::uint8_t>(static_cast<std::uint8_t>(kind) + 1);
                                     logOnce("uniform:" + u.name + m->path,
-                                        "[gpu] uniform not found: " + u.name + " in " + m->path
-                                            + " (never set on this program: 0, the GL default)");
+                                        "[gpu] uniform not found: " + u.name + " in " + m->path + " ("
+                                            + (kind == MissKind::Unused ? "inactive in the GL program: unused"
+                                                    : kind == MissKind::GlDefault
+                                                    ? "never set on the GL program either: 0, the GL default"
+                                                    : "MISSING: the GL program has a value or none could be read")
+                                            + ")");
                                 }
+                                noteMiss(false, static_cast<MissKind>(seen - 1), id);
                             }
                             continue;
                         }
@@ -2010,19 +2059,30 @@ namespace OmwWgpu
                         = usesShadowPath(src, t.sample) ? shadowTexture(src, t.dim, t.sample, t.name) : textureFor(src);
                     if (!tex)
                     {
-                        ++stats.missingTextures;
                         // OT3-248: which sampler, on which unit, and why (the counter alone said 270).
                         // OT3-983: formatted only the first time this (sampler, unit, source) misses.
-                        if (missingTextureSeen.first(omw::wg::perf::mixKey(
-                                id, unit, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(src)))))
+                        // OT3-982: and classified then (whether GL uses that sampler at all: an inactive
+                        // sampler is the reflectionMap/lastShader/opaqueDepthTex lib/core/fragment.glsl
+                        // declares in every scene shader), the kind cached under the same key.
+                        bool firstMiss = false;
+                        const MissKind kind = missKinds.get(omw::wg::perf::mixKey(
+                                                                id, unit, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(src))),
+                            firstMiss, [&] {
+                                UniformValue uv;
+                                const bool unitSet = inputs.uniformId(id, t.name, uv) && uv.ints && uv.count >= 1;
+                                return unitSet ? MissKind::Missing : classifyMiss(inputs.glBinding(t.name));
+                            });
+                        if (firstMiss)
                         {
                             UniformValue uv;
                             const bool unitSet = inputs.uniformId(id, t.name, uv) && uv.ints && uv.count >= 1;
                             logOnce("missingtex:" + t.name + ":" + std::to_string(unit) + (src ? src->name : std::string()),
                                 "[gpu] texture missing: sampler '" + t.name + "' unit " + std::to_string(unit)
                                     + (unitSet ? " (sampler uniform set)" : " (sampler uniform unset: declaration index)")
-                                    + (src ? ", bound '" + src->name + "' not uploadable" : ", nothing bound on the unit"));
+                                    + (src ? ", bound '" + src->name + "' not uploadable" : ", nothing bound on the unit")
+                                    + " [" + missKindName(kind) + "]");
                         }
+                        noteMiss(true, kind, id);
                         tex = &defaultTexture(t.dim, t.sample);
                     }
                     WGPUBindGroupEntry e = {};
@@ -2245,6 +2305,7 @@ namespace OmwWgpu
         I.encState.clearCounts();
         I.frameStartMs = emscripten_get_now();
         ++I.frameSerial;
+        I.clearMisses(); // OT3-982: this frame's misses by name id
         I.createdAtFrameStart = I.pipelineStats.created;
         I.pipelineStats.beginFrame(frameNumber);
         I.frameOpen = true;
@@ -2285,6 +2346,7 @@ namespace OmwWgpu
         }
         omw::wg::runAfterSubmitHooks();
         I.destroyShadowGraveyard(); // WG9: arrays replaced this frame, now that its commands are queued
+        I.destroyTexGraveyard(); // OT3-982: textures replaced this frame, likewise
         wgpuCommandBufferRelease(cmd);
         wgpuCommandEncoderRelease(I.encoder);
         I.encoder = nullptr;
@@ -2343,16 +2405,29 @@ namespace OmwWgpu
             if (!line.empty())
                 std::printf("%s\n", line.c_str());
             // OT3-248: also every 600 frames, so a capture shows steady-state counters.
-            if (I.frameNumber == I.firstFrame || I.last.skipped || I.frameNumber >= I.lastCountersFrame + 600)
+            // OT3-982: and once a second while a draw misses something GL has (missing*), with the
+            // names behind every count (real misses, GL defaults, GL-unused), most draws first.
+            if (I.frameNumber == I.firstFrame || I.last.skipped || I.last.missingUniforms || I.last.missingTextures
+                || I.frameNumber >= I.lastCountersFrame + 600)
             {
                 I.lastCountersFrame = I.frameNumber;
                 std::printf("[gpu] frame %llu: draws=%llu skipped=%llu passes=%llu missingModules=%llu "
-                            "missingUniforms=%llu missingTextures=%llu\n",
+                            "missingUniforms=%llu missingTextures=%llu glDefaultUniforms=%llu unusedUniforms=%llu "
+                            "glDefaultTextures=%llu unusedTextures=%llu\n",
                     static_cast<unsigned long long>(I.frameNumber), static_cast<unsigned long long>(I.last.draws),
                     static_cast<unsigned long long>(I.last.skipped), static_cast<unsigned long long>(I.last.passes),
                     static_cast<unsigned long long>(I.last.missingModules),
                     static_cast<unsigned long long>(I.last.missingUniforms),
-                    static_cast<unsigned long long>(I.last.missingTextures));
+                    static_cast<unsigned long long>(I.last.missingTextures),
+                    static_cast<unsigned long long>(I.last.glDefaultUniforms),
+                    static_cast<unsigned long long>(I.last.unusedUniforms),
+                    static_cast<unsigned long long>(I.last.glDefaultTextures),
+                    static_cast<unsigned long long>(I.last.unusedTextures));
+                const std::string byName
+                    = I.missCounts.tally([&](std::uint32_t id) -> const std::string& { return I.names.name(id); }).line(8);
+                if (!byName.empty())
+                    std::printf("[gpu] frame %llu by name: %s\n", static_cast<unsigned long long>(I.frameNumber),
+                        byName.c_str());
             }
         }
     }

@@ -333,7 +333,7 @@ test('OT3-248: skinned and morphed meshes are recorded as their per-frame output
   // The cull visitor never applies a RigGeometry/MorphGeometry itself: no branch for them (the
   // old one never ran), the output is an ordinary osg::Geometry.
   assert.doesNotMatch(bridge, /dynamic_cast<const SceneUtil::(Rig|Morph)Geometry\*>\(drawable\)/);
-  assert.match(bridge, /if \(const auto\* g = dynamic_cast<const osg::Geometry\*>\(drawable\)\)\s*\{\s*recordGeometry\(state, \*g, false\);/);
+  assert.match(bridge, /if \(const auto\* g = dynamic_cast<const osg::Geometry\*>\(drawable\)\)\s*\{\s*(if \()?recordGeometry\(state, \*g, false\)/);
   // A rewritten array changes the geometry version, so the cached buffer is re-written.
   assert.match(bridge, /version = version \* 1000003ull \+ reinterpret_cast<std::uintptr_t>\(a\) \+ a->getModifiedCount\(\);/);
   // What that relies on in the engine: cull() applies the output geometry and dirties its arrays.
@@ -410,4 +410,56 @@ test('OT3-967: a full uniform or vertex ring chains another buffer mid-frame ins
   assert.match(link, /if \[ "\$\{OMW_WEBGPU:-0\}" = 1 \]; then[\s\S]*?for src in "\$ROOT"\/wasm-build\/webgpu\/\*\.cpp; do/);
   const bridge = readFileSync(join(DIR, 'osg', 'osg_wgpu_bridge.cpp'), 'utf8');
   assert.doesNotMatch(bridge, /RingAllocator|RingSlice/);
+});
+
+test('OT3-982: render-to-texture passes clear as OSG clears their stage (the inherited fog colour), and the frame line names what went without a value', opts, () => {
+  const bridge = readFileSync(join(DIR, 'osg', 'osg_wgpu_bridge.cpp'), 'utf8');
+  const scene = readFileSync(join(DIR, 'wgpu_scene.cpp'), 'utf8');
+  const hpp = readFileSync(join(DIR, 'wgpu_scene.hpp'), 'utf8');
+  // The clear of a pass is the stage's (resolveStageClear over RenderInfo's camera stack, the
+  // CullSettings inheritance bits), not the camera's own never-set colour: the sky RTT and the
+  // water RTTs cleared black and the sky blend drew the far land black.
+  const target = bridge.slice(bridge.indexOf('StageClear stageClearOf('), bridge.indexOf('// ---- uniforms'));
+  assert.match(target, /s\.inheritColor = \(inherit & osg::CullSettings::CLEAR_COLOR\) != 0;/);
+  assert.match(target, /s\.inheritMask = \(inherit & osg::CullSettings::CLEAR_MASK\) != 0;/);
+  assert.match(target, /getCameraStack\(\)/);
+  assert.match(target, /return resolveStageClear\(stack\);/);
+  assert.match(target, /const StageClear clear = stageClearOf\(cam, info\);/);
+  assert.doesNotMatch(target, /cam->getClearColor\(\);\s*t\.clearRGBA/, 'the pass never reads the camera colour directly');
+  assert.match(bridge, /const PassTarget t = targetFor\(cam, state, &info\);/);
+  assert.match(bridge, /scene\.beginPostScenePass\(targetFor\(master, state, &info\), cfg\);/);
+  // Every render-to-texture camera says once what it got and drew.
+  assert.match(bridge, /"\[gpu\] rtt pass '%s' %s: %u draws\\n"/);
+  assert.match(bridge, /openRttReport\(cam, t\);/);
+  // A name without a value is classified by the GL program (no location = unused there; never
+  // applied = GL's default; else a real miss) and the counters count only real misses.
+  assert.match(hpp, /virtual GlBinding glBinding\(std::string_view name\) const/);
+  assert.match(bridge, /GlBinding glBinding\(std::string_view name\) const override/);
+  assert.match(bridge, /if \(location < 0\)\s*return GlBinding::Inactive;/);
+  // Classified once (per module uniform / per texture key, OT3-983's first-miss path), counted
+  // per draw by name id only; names are looked up when the line is printed.
+  assert.match(scene, /const MissKind kind = classifyMiss\(inputs\.glBinding\(u\.name\)\);/);
+  assert.match(scene, /noteMiss\(false, static_cast<MissKind>\(seen - 1\), id\);/);
+  assert.match(scene, /noteMiss\(true, kind, id\);/);
+  assert.match(scene, /void noteMiss\(bool texture, MissKind kind, std::uint32_t id\)/);
+  assert.match(scene, /I\.missCounts\.tally\(\[&\]\(std::uint32_t id\) -> const std::string& \{ return I\.names\.name\(id\); \}\)\.line\(8\)/);
+  assert.match(scene, /I\.clearMisses\(\);/);
+  assert.doesNotMatch(scene, /\+\+stats\.missing(Uniforms|Textures)/, 'only noteMiss counts misses');
+  assert.match(scene, /glDefaultUniforms=%llu unusedUniforms=%llu "\s*"glDefaultTextures=%llu unusedTextures=%llu\\n"/);
+  assert.match(scene, /"\[gpu\] frame %llu by name: %s\\n"/);
+  assert.match(scene, /I\.last\.missingUniforms \|\| I\.last\.missingTextures/, 'printed once a second while real misses last');
+  // A texture replaced mid-frame is destroyed after the submit, not under this frame's commands.
+  assert.match(scene, /if \(frameOpen\)\s*texGraveyard\.push_back\(t\.texture\);/);
+  assert.match(scene, /I\.destroyShadowGraveyard\(\);[^\n]*\n\s*I\.destroyTexGraveyard\(\);/);
+  // OSG still gives a nested camera the previous stage's clear colour when it never set one, and
+  // the cameras it matters for still never set one (the premise of the fix).
+  const cv = join(ROOT, 'deps', 'src', 'osg', 'src', 'osgUtil', 'CullVisitor.cpp');
+  if (existsSync(cv)) {
+    assert.match(readFileSync(cv, 'utf8'), /rtts->setClearColor\(\(camera\.getInheritanceMask\(\) & CLEAR_COLOR\) \? previous_stage->getClearColor\(\) : camera\.getClearColor\(\)\);/);
+  }
+  const mw = join(ROOT, 'openmw', 'apps', 'openmw', 'mwrender');
+  if (existsSync(join(mw, 'sky.cpp'))) {
+    for (const f of ['sky.cpp', 'water.cpp']) assert.doesNotMatch(readFileSync(join(mw, f), 'utf8'), /setClearColor/, `${f}: its RTT inherits the fog colour`);
+    assert.match(readFileSync(join(ROOT, 'openmw', 'components', 'sceneutil', 'rtt.cpp'), 'utf8'), /camera->setClearMask\(GL_DEPTH_BUFFER_BIT \| GL_COLOR_BUFFER_BIT \| GL_STENCIL_BUFFER_BIT\);/);
+  }
 });

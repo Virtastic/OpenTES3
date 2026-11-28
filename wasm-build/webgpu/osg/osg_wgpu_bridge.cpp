@@ -533,20 +533,57 @@ namespace
         const TextureSource* depth = nullptr;
     };
 
-    PassTarget targetFor(osg::Camera* cam, osg::State& state)
+    // OT3-982: the clear values of a camera as GL clears its stage. A nested camera takes the
+    // clear colour/mask of the stage it was culled in when its CullSettings inheritance mask still
+    // holds CLEAR_COLOR/CLEAR_MASK (CullVisitor::apply(osg::Camera&); setClearColor/setClearMask
+    // drop the bit). That stage is the camera below it on RenderInfo's camera stack (a pre-render
+    // stage is drawn by its parent stage, after the parent pushed its camera). The sky RTT and the
+    // water RTTs never set a colour: the old read of the camera's own (0,0,0,1) cleared them black
+    // where GL clears them to the scene camera's fog colour (scene_logic resolveStageClear).
+    StageClear stageClearOf(osg::Camera* cam, const osg::RenderInfo* info)
+    {
+        auto setting = [](const osg::Camera* c) {
+            CameraClearSetting s;
+            const unsigned inherit = c->getInheritanceMask();
+            s.inheritColor = (inherit & osg::CullSettings::CLEAR_COLOR) != 0;
+            s.inheritMask = (inherit & osg::CullSettings::CLEAR_MASK) != 0;
+            const osg::Vec4& v = c->getClearColor();
+            s.rgba[0] = v.r();
+            s.rgba[1] = v.g();
+            s.rgba[2] = v.b();
+            s.rgba[3] = v.a();
+            s.mask = static_cast<std::uint32_t>(c->getClearMask());
+            return s;
+        };
+        std::vector<CameraClearSetting> stack;
+        if (info)
+        {
+            const auto& cams = const_cast<osg::RenderInfo*>(info)->getCameraStack();
+            // Up to (and including) `cam`'s own entry: its stage's parents are below it.
+            std::size_t top = cams.size();
+            while (top > 0 && cams[top - 1] != cam)
+                --top;
+            for (std::size_t i = 0; i < top; ++i)
+                if (cams[i])
+                    stack.push_back(setting(cams[i]));
+        }
+        if (stack.empty())
+            stack.push_back(setting(cam));
+        return resolveStageClear(stack);
+    }
+
+    PassTarget targetFor(osg::Camera* cam, osg::State& state, const osg::RenderInfo* info = nullptr)
     {
         PassTarget t;
         t.id = cam;
         if (cam)
         {
-            const GLbitfield mask = cam->getClearMask();
+            const StageClear clear = stageClearOf(cam, info);
+            const GLbitfield mask = clear.mask;
             t.clearColor = (mask & GL_COLOR_BUFFER_BIT) != 0;
             t.clearDepth = (mask & GL_DEPTH_BUFFER_BIT) != 0;
-            const osg::Vec4& c = cam->getClearColor();
-            t.clearRGBA[0] = c.r();
-            t.clearRGBA[1] = c.g();
-            t.clearRGBA[2] = c.b();
-            t.clearRGBA[3] = c.a();
+            for (int i = 0; i < 4; ++i)
+                t.clearRGBA[i] = clear.rgba[i];
             t.clearDepthValue = static_cast<float>(cam->getClearDepth());
             // water.cpp publishes the GLES clip plane as a camera uniform (WG8).
             t.clipPlane = cam->getStateSet() && cam->getStateSet()->getUniform("clipPlane");
@@ -731,6 +768,22 @@ namespace
         {
             const osg::StateAttribute* a = mState.getLastAppliedTextureAttribute(unit, osg::StateAttribute::TEXTURE);
             return textureSource(dynamic_cast<const osg::Texture*>(a));
+        }
+
+        // OT3-982: the GL program's view of a name uniform() found no value for. No location: the GL
+        // compiler dropped it, so the GL draw never reads it (Inactive); a location nothing was ever
+        // applied to: GL reads its default (NeverSet); a value GL holds: a real miss (Set).
+        GlBinding glBinding(std::string_view name) const override
+        {
+            const osg::Program::PerContextProgram* pcp = mState.getLastAppliedProgramObject();
+            if (!pcp)
+                return GlBinding::Unknown;
+            const GLint location = pcp->getUniformLocation(std::string(name));
+            if (location < 0)
+                return GlBinding::Inactive;
+            const auto& applied = pcp->*get(LastAppliedUniformsTag{});
+            return applied.find(static_cast<unsigned int>(location)) != applied.end() ? GlBinding::Set
+                                                                                       : GlBinding::NeverSet;
         }
 
     private:
@@ -935,9 +988,46 @@ namespace
         // and blendmap textures stay alive until the frame is submitted: releasing them at once
         // would destroy WebGPU textures this frame's commands still use (forgetObject).
         std::vector<osg::ref_ptr<osg::Drawable>> keepUntilSubmit;
+        // OT3-982: one line per render-to-texture camera name (LocalMap, SkyCamera, the water's):
+        // its target, the clear it got and how many draws its first pass (and its first pass with
+        // draws) recorded, so a capture tells "never drawn" from "drawn, then sampled wrong".
+        std::string rttName, rttTarget;
+        unsigned rttDraws = 0;
+        bool rttOpen = false;
+        std::map<std::string, int> rttReported; // 1: a pass reported, 2: a pass with draws too
+
+        void reportRttPass()
+        {
+            if (!rttOpen)
+                return;
+            rttOpen = false;
+            int& seen = rttReported[rttName];
+            const int want = rttDraws > 0 ? 2 : 1;
+            if (seen >= want)
+                return;
+            seen = want;
+            std::printf("[gpu] rtt pass '%s' %s: %u draws\n", rttName.c_str(), rttTarget.c_str(), rttDraws);
+        }
+
+        void openRttReport(const osg::Camera* cam, const PassTarget& t)
+        {
+            reportRttPass();
+            if (!cam || t.surface)
+                return;
+            rttOpen = true;
+            rttDraws = 0;
+            rttName = cam->getName().empty() ? std::string("(unnamed camera)") : cam->getName();
+            char buf[192];
+            std::snprintf(buf, sizeof buf, "%ux%u colour %zu depth %s clear %s rgba(%.2f,%.2f,%.2f,%.2f)%s",
+                t.width, t.height, t.color.size(), t.depth ? "texture" : (t.depthInternalFormat ? "owned" : "none"),
+                t.clearColor ? "colour" : "no-colour", t.clearRGBA[0], t.clearRGBA[1], t.clearRGBA[2], t.clearRGBA[3],
+                t.clearDepth ? " +depth" : "");
+            rttTarget = buf;
+        }
 
         void endFrame()
         {
+            reportRttPass();
             Scene& scene = Scene::instance();
             if (scene.inFrame())
                 scene.endFrame();
@@ -1159,7 +1249,8 @@ namespace
         osg::Camera* cam = info.getCurrentCamera();
         if (cam != camera || !passOpen)
         {
-            const PassTarget t = targetFor(cam, state);
+            const PassTarget t = targetFor(cam, state, &info);
+            openRttReport(cam, t);
             if (!beginPostScene(cam, state, t)) // WG10: the scene camera renders into the post targets
             {
                 scene.beginPass(t);
@@ -1723,7 +1814,8 @@ namespace
             return;
         if (const auto* g = dynamic_cast<const osg::Geometry*>(drawable))
         {
-            recordGeometry(state, *g, false);
+            if (recordGeometry(state, *g, false) && rttOpen)
+                ++rttDraws;
             return;
         }
         logOnce(typeid(*drawable).name(), std::string("[gpu] not recorded: ") + typeid(*drawable).name());
@@ -2042,7 +2134,7 @@ namespace
         if (!scene.postSceneRendered())
         {
             // The scene camera drew nothing this frame: its GL FBO would still be cleared.
-            scene.beginPostScenePass(targetFor(master, state), cfg);
+            scene.beginPostScenePass(targetFor(master, state, &info), cfg);
             scene.endPass();
         }
         scene.resolvePostDepth();

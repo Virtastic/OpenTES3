@@ -518,7 +518,7 @@ test('OT3-248: the bridge hashes define variants and never reads a released imag
   const sc = read('wasm-build', 'webgpu', 'wgpu_scene.cpp');
   assert.match(sc, /blockScratch\.assign\(plan\.last\.begin\(\), plan\.last\.end\(\)\);\n\s+std::uint8_t\* block = blockScratch\.data\(\);/, 'a block starts from the program\'s last values (GL keeps uniforms per program)');
   // the counters line also every 600 frames; missing textures and render targets are named
-  assert.match(sc, /I\.frameNumber == I\.firstFrame \|\| I\.last\.skipped \|\| I\.frameNumber >= I\.lastCountersFrame \+ 600/);
+  assert.match(sc, /I\.frameNumber == I\.firstFrame \|\| I\.last\.skipped \|\| I\.last\.missingUniforms \|\| I\.last\.missingTextures\s*\|\| I\.frameNumber >= I\.lastCountersFrame \+ 600/);
   assert.match(sc, /"\[gpu\] texture missing: sampler '"/);
   assert.match(sc, /" unsupported: '" \+ src->name/);
   // uniforms as GL holds them: the program's last applied value, then the leaf StateSet RenderLeaf

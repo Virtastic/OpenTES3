@@ -1311,6 +1311,109 @@ int main()
         CHECK(a.hash() != b.hash());
     });
 
+
+    run("OT3-982: a render-to-texture stage clears with what OSG's CullVisitor gives it (inherited colour/mask)", [] {
+        const std::uint32_t all = 0x4000 | 0x100 | 0x400; // GL_COLOR | GL_DEPTH | GL_STENCIL _BUFFER_BIT
+        CameraClearSetting view; // the scene camera: RenderingManager::configureFog sets the fog colour
+        view.rgba[0] = 0.8f;
+        view.rgba[1] = 0.89f;
+        view.rgba[2] = 1.f;
+        view.rgba[3] = 1.f;
+        view.mask = all;
+        view.inheritColor = view.inheritMask = true; // ignored at the bottom: SceneView uses its own
+        // The sky RTT (and the water RTTs): RTTNode sets the clear mask only, so CLEAR_COLOR stays
+        // inherited and its own colour is osg::Camera's never-set default (0,0,0,1).
+        CameraClearSetting sky;
+        sky.inheritColor = true;
+        sky.inheritMask = false;
+        sky.mask = all;
+        StageClear c = resolveStageClear({ view, sky });
+        CHECK(c.rgba[0] == 0.8f && c.rgba[1] == 0.89f && c.rgba[2] == 1.f && c.rgba[3] == 1.f); // the old code: 0,0,0,1
+        CHECK_EQ(c.mask, all);
+        // The local map sets both (black, everything): its own values.
+        CameraClearSetting map;
+        map.mask = all;
+        c = resolveStageClear({ view, map });
+        CHECK(c.rgba[0] == 0.f && c.rgba[1] == 0.f && c.rgba[2] == 0.f && c.rgba[3] == 1.f);
+        // Culled inside the water reflection's stage: the reflection inherits the view's colour, the
+        // sky RTT inherits the reflection's, so the fog colour again.
+        CameraClearSetting refl = sky;
+        c = resolveStageClear({ view, refl, sky });
+        CHECK(c.rgba[0] == 0.8f && c.rgba[2] == 1.f);
+        // A camera inheriting the mask too (no setClearMask) clears what the stage below clears.
+        CameraClearSetting both;
+        both.inheritColor = both.inheritMask = true;
+        both.mask = 0;
+        c = resolveStageClear({ view, both });
+        CHECK_EQ(c.mask, all);
+        // A lone camera (no stack below): its own values even when inheriting.
+        c = resolveStageClear({ sky });
+        CHECK(c.rgba[0] == 0.f && c.rgba[3] == 1.f);
+        CHECK(resolveStageClear({}).mask == 0u);
+    });
+
+    run("OT3-982: a reflected name without a value is unused, a GL default or a real miss, tallied per name", [] {
+        CHECK(classifyMiss(GlBinding::Inactive) == MissKind::Unused);
+        CHECK(classifyMiss(GlBinding::NeverSet) == MissKind::GlDefault);
+        CHECK(classifyMiss(GlBinding::Set) == MissKind::Missing);
+        CHECK(classifyMiss(GlBinding::Unknown) == MissKind::Missing); // nobody could tell: counted
+        MissTally t;
+        CHECK_EQ(t.line(5), std::string());
+        for (int i = 0; i < 3; ++i)
+            t.add(false, MissKind::GlDefault, "alphaRef");
+        t.add(false, MissKind::GlDefault, "clusterFar");
+        t.add(false, MissKind::Unused, "gridSize");
+        t.add(true, MissKind::Unused, "reflectionMap");
+        t.add(true, MissKind::Unused, "reflectionMap");
+        t.add(true, MissKind::Unused, "lastShader");
+        t.add(true, MissKind::Missing, "sky");
+        CHECK_EQ(t.count(false, MissKind::GlDefault), 4u);
+        CHECK_EQ(t.count(false, MissKind::Missing), 0u);
+        CHECK_EQ(t.count(true, MissKind::Unused), 3u);
+        CHECK_EQ(t.count(true, MissKind::Missing), 1u);
+        CHECK_EQ(t.line(5),
+            std::string("uniforms glDefault alphaRef 3, clusterFar 1; unused gridSize 1 | textures missing sky 1; unused reflectionMap 2, lastShader 1"));
+        CHECK_EQ(t.line(1),
+            std::string("uniforms glDefault alphaRef 3, +1 more; unused gridSize 1 | textures missing sky 1; unused reflectionMap 2, +1 more"));
+        t.clear();
+        CHECK_EQ(t.count(true, MissKind::Missing), 0u);
+        CHECK_EQ(t.line(5), std::string());
+        // The draw path counts by name id (no strings); names only when a line is printed.
+        const std::vector<std::string> names{ "alphaRef", "clusterFar", "gridSize", "reflectionMap", "lastShader", "sky" };
+        MissCounts mc;
+        for (int i = 0; i < 3; ++i)
+            mc.add(false, MissKind::GlDefault, 0);
+        mc.add(false, MissKind::GlDefault, 1);
+        mc.add(false, MissKind::Unused, 2);
+        mc.add(true, MissKind::Unused, 3);
+        mc.add(true, MissKind::Unused, 3);
+        mc.add(true, MissKind::Unused, 4);
+        mc.add(true, MissKind::Missing, 5);
+        CHECK_EQ(mc.touched(), 6u);
+        const auto nameOf = [&](std::uint32_t id) -> const std::string& { return names[id]; };
+        CHECK_EQ(mc.tally(nameOf).line(5),
+            std::string("uniforms glDefault alphaRef 3, clusterFar 1; unused gridSize 1 | textures missing sky 1; unused reflectionMap 2, lastShader 1"));
+        mc.add(true, MissKind::Missing, 1000); // an id past the table grows it
+        CHECK_EQ(mc.touched(), 7u);
+        mc.clear();
+        CHECK_EQ(mc.touched(), 0u);
+        CHECK_EQ(mc.tally(nameOf).line(5), std::string());
+        mc.add(false, MissKind::Missing, 2);
+        CHECK_EQ(mc.tally(nameOf).line(5), std::string("uniforms missing gridSize 1"));
+        // A texture miss is classified once per key; later misses read the cached kind.
+        MissKindCache kc;
+        int calls = 0;
+        bool first = false;
+        CHECK(kc.get(42, first, [&] { ++calls; return MissKind::Unused; }) == MissKind::Unused);
+        CHECK(first);
+        CHECK(kc.get(42, first, [&] { ++calls; return MissKind::Missing; }) == MissKind::Unused);
+        CHECK(!first);
+        CHECK(kc.get(43, first, [&] { ++calls; return MissKind::GlDefault; }) == MissKind::GlDefault);
+        CHECK(first);
+        CHECK_EQ(calls, 2);
+        CHECK_EQ(kc.size(), 2u);
+    });
+
     std::printf("%d checks, %d failed\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;
 }
