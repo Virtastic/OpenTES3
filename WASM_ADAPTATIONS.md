@@ -353,7 +353,7 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/apps/openmw/mwrender/screenshotmanager.cpp`
 - `openmw/apps/openmw/mwrender/sky.cpp`
 - `openmw/apps/openmw/mwrender/skyutil.cpp` — OT3-925: behind `[Video] web sun glare` (off by default), the sun's occlusion queries run as boolean `ANY_SAMPLES_PASSED` queries on a 4x4 grid of the sun quad (`sunquerygrid.hpp`, new), so WebGL2 can draw the sun flash and glare
-- `openmw/apps/openmw/mwrender/transparentpass.cpp`
+- `openmw/apps/openmw/mwrender/transparentpass.cpp` — OT3-962: the opaque-depth blit runs on the web; OT3-984: under `OMW_WEBGPU` only, the WebGPU bridge writes the opaque depth instead (`MWRender::WebGpu::copyOpaqueDepth`), when a later draw samples it
 - `openmw/apps/openmw/mwrender/water.cpp`
 - `openmw/apps/openmw/mwsound/openaloutput.cpp`
 - `openmw/apps/openmw/mwsound/soundmanagerimp.cpp`

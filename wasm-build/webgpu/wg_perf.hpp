@@ -255,6 +255,9 @@ namespace omw::wg::perf
         std::uint64_t uniformLookups = 0; // DrawInputs uniform asks (by id or by name)
         std::uint64_t encoderCalls = 0, encoderSkipped = 0; // set* issued / skipped as redundant
         std::uint64_t geometryUploads = 0; // static vertex buffers (re)written
+        // OT3-984: opaque depth writes (a depth copy, or a resolve pass under MSAA), each with one
+        // scene-pass reopen; 0 in a frame where nothing samples opaqueDepthTex.
+        std::uint64_t opaqueDepthCopies = 0;
         double drawMs = 0; // inside Scene::draw (CPU: recording + caches)
         double frameMs = 0; // Scene::beginFrame .. endFrame (the bridge's whole recorded frame)
         double submitMs = 0; // endFrame: ring uploads, finish, submit
@@ -263,7 +266,8 @@ namespace omw::wg::perf
     // Averages FramePerf over a window of frames and prints at most every `periodMs`:
     // "[gpu] perf frame N (F frames, W s): per frame draws=.. prims=.. drawMs=.. frameMs=.. (max ..)
     //  submitMs=.. pipelines=.. bindGroups=.. writeBuffer=../..KiB writeTexture=../..KiB
-    //  uniformBlocks=.. reused=.. uniformKiB=.. lookups=.. encoder=.. skipped=.. geometryUploads=.."
+    //  uniformBlocks=.. reused=.. uniformKiB=.. lookups=.. encoder=.. skipped=.. geometryUploads=..
+    //  opaqueDepth=.."
     class PerfWindow
     {
     public:
@@ -290,6 +294,7 @@ namespace omw::wg::perf
             mSum.encoderCalls += f.encoderCalls;
             mSum.encoderSkipped += f.encoderSkipped;
             mSum.geometryUploads += f.geometryUploads;
+            mSum.opaqueDepthCopies += f.opaqueDepthCopies;
             mSum.drawMs += f.drawMs;
             mSum.frameMs += f.frameMs;
             mSum.submitMs += f.submitMs;
@@ -319,7 +324,7 @@ namespace omw::wg::perf
                 "[gpu] perf frame %llu (%llu frames, %.1f s): per frame draws=%.1f prims=%.1f drawMs=%.2f "
                 "frameMs=%.2f (max %.2f) submitMs=%.2f pipelines=%.2f bindGroups=%.2f writeBuffer=%.1f/%.1fKiB "
                 "writeTexture=%.1f/%.1fKiB uniformBlocks=%.1f reused=%.1f uniformKiB=%.1f lookups=%.1f "
-                "encoder=%.1f skipped=%.1f geometryUploads=%.2f",
+                "encoder=%.1f skipped=%.1f geometryUploads=%.2f opaqueDepth=%.2f",
                 static_cast<unsigned long long>(frameNumber), static_cast<unsigned long long>(mFrames),
                 mStart < 0 ? 0.0 : (nowMs - mStart) / 1000.0, avg(&FramePerf::draws), avg(&FramePerf::primitives),
                 avgMs(&FramePerf::drawMs), avgMs(&FramePerf::frameMs), mMaxFrameMs, avgMs(&FramePerf::submitMs),
@@ -328,7 +333,7 @@ namespace omw::wg::perf
                 avg(&FramePerf::writeTextureBytes) * kib, avg(&FramePerf::uniformBlocks),
                 avg(&FramePerf::uniformBlocksReused), avg(&FramePerf::uniformBytes) * kib,
                 avg(&FramePerf::uniformLookups), avg(&FramePerf::encoderCalls), avg(&FramePerf::encoderSkipped),
-                avg(&FramePerf::geometryUploads));
+                avg(&FramePerf::geometryUploads), avg(&FramePerf::opaqueDepthCopies));
             return buf;
         }
 

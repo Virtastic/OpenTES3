@@ -2359,6 +2359,17 @@ namespace OmwWgpu
         return r;
     }
 
+    // ---- OT3-984 ----------------------------------------------------------------------------------
+    OpaqueDepthPlan planOpaqueDepthCopy(bool wanted, bool scenePassOpen, bool innerOpen)
+    {
+        OpaqueDepthPlan p;
+        if (!wanted || innerOpen)
+            return p;
+        p.copy = scenePassOpen;
+        p.logNoScene = !scenePassOpen;
+        return p;
+    }
+
     MissKind classifyMiss(GlBinding b)
     {
         switch (b)

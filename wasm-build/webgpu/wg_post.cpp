@@ -95,6 +95,7 @@ override NEAREST_IS_MAX: bool = false;
         drop(t.sceneColourMs);
         drop(t.depthMs);
         drop(t.depth);
+        drop(t.opaqueDepth);
         drop(t.normals);
         drop(t.normalsMs);
         for (WGPUTexture& p : t.pingPong)
@@ -117,7 +118,9 @@ override NEAREST_IS_MAX: bool = false;
         const WGPUTextureUsage sampledRT = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
 
         t.sceneColour = makeTexture("omw-pp-scene", w, h, colourFormat, 1, sampledRT | WGPUTextureUsage_CopySrc);
-        t.depth = makeTexture("omw-pp-depth", w, h, WGPUTextureFormat_Depth32Float, 1, sampledRT);
+        // CopySrc: OT3-984's opaque depth is a copy of it (encodeOpaqueDepth, single-sample scene).
+        t.depth = makeTexture(
+            "omw-pp-depth", w, h, WGPUTextureFormat_Depth32Float, 1, sampledRT | WGPUTextureUsage_CopySrc);
         if (ms > 1)
         {
             t.sceneColourMs = makeTexture("omw-pp-scene-ms", w, h, colourFormat, ms, WGPUTextureUsage_RenderAttachment);
@@ -273,46 +276,90 @@ override NEAREST_IS_MAX: bool = false;
         }
     }
 
+    namespace
+    {
+        // The depth-resolve pass: multisampled depth `from` -> single-sample depth32float `to`.
+        bool encodeResolveInto(WGPUCommandEncoder enc, WGPUTexture from, WGPUTexture to, bool nearestIsMax)
+        {
+            if (!from || !to || !ensureDepthResolvePipeline(nearestIsMax))
+                return false;
+            WGPUTextureView src = wgpuTextureCreateView(from, nullptr);
+            WGPUTextureView dst = wgpuTextureCreateView(to, nullptr);
+            WGPUBindGroupEntry be = {};
+            be.binding = 0;
+            be.textureView = src;
+            WGPUBindGroupDescriptor bgd = {};
+            bgd.layout = gDepthResolveLayout;
+            bgd.entryCount = 1;
+            bgd.entries = &be;
+            WGPUBindGroup bg = wgpuDeviceCreateBindGroup(device(), &bgd);
+
+            WGPURenderPassDepthStencilAttachment da = {};
+            da.view = dst;
+            da.depthLoadOp = WGPULoadOp_Clear;
+            da.depthStoreOp = WGPUStoreOp_Store;
+            da.depthClearValue = 0.0f;
+            da.stencilLoadOp = WGPULoadOp_Undefined;
+            da.stencilStoreOp = WGPUStoreOp_Undefined;
+            WGPURenderPassDescriptor rp = {};
+            rp.label = WGPUStringView{ "omw-depth-resolve", WGPU_STRLEN };
+            rp.colorAttachmentCount = 0;
+            rp.depthStencilAttachment = &da;
+            WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(enc, &rp);
+            wgpuRenderPassEncoderSetPipeline(pass, gDepthResolve);
+            wgpuRenderPassEncoderSetBindGroup(pass, 0, bg, 0, nullptr);
+            wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
+            wgpuRenderPassEncoderEnd(pass);
+            wgpuRenderPassEncoderRelease(pass);
+
+            wgpuBindGroupRelease(bg);
+            wgpuTextureViewRelease(src);
+            wgpuTextureViewRelease(dst);
+            return true;
+        }
+    }
+
     // After the scene pass, before the first post pass: multisampled depth -> t.depth.
     void encodeDepthResolve(WGPUCommandEncoder enc, const PostTargets& t)
     {
         if (t.plan.depth == DepthResolve::None || !t.depthMs)
             return;
-        if (!ensureDepthResolvePipeline(t.plan.depth == DepthResolve::NearestMax))
-            return;
+        encodeResolveInto(enc, t.depthMs, t.depth, t.plan.depth == DepthResolve::NearestMax);
+    }
 
-        WGPUTextureView src = wgpuTextureCreateView(t.depthMs, nullptr);
-        WGPUTextureView dst = wgpuTextureCreateView(t.depth, nullptr);
-        WGPUBindGroupEntry be = {};
-        be.binding = 0;
-        be.textureView = src;
-        WGPUBindGroupDescriptor bgd = {};
-        bgd.layout = gDepthResolveLayout;
-        bgd.entryCount = 1;
-        bgd.entries = &be;
-        WGPUBindGroup bg = wgpuDeviceCreateBindGroup(device(), &bgd);
-
-        WGPURenderPassDepthStencilAttachment da = {};
-        da.view = dst;
-        da.depthLoadOp = WGPULoadOp_Clear;
-        da.depthStoreOp = WGPUStoreOp_Store;
-        da.depthClearValue = 0.0f;
-        da.stencilLoadOp = WGPULoadOp_Undefined;
-        da.stencilStoreOp = WGPUStoreOp_Undefined;
-        WGPURenderPassDescriptor rp = {};
-        rp.label = WGPUStringView{ "omw-depth-resolve", WGPU_STRLEN };
-        rp.colorAttachmentCount = 0;
-        rp.depthStencilAttachment = &da;
-        WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(enc, &rp);
-        wgpuRenderPassEncoderSetPipeline(pass, gDepthResolve);
-        wgpuRenderPassEncoderSetBindGroup(pass, 0, bg, 0, nullptr);
-        wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
-        wgpuRenderPassEncoderEnd(pass);
-        wgpuRenderPassEncoderRelease(pass);
-
-        wgpuBindGroupRelease(bg);
-        wgpuTextureViewRelease(src);
-        wgpuTextureViewRelease(dst);
+    // OT3-984: the scene's depth so far -> t.opaqueDepth (GL: TransparentDepthBinCallback's blit into
+    // Tex_OpaqueDepth before the transparent bin), between two segments of the scene pass (the
+    // caller ends it and reopens it with loads; the depth attachment is always stored). The texture
+    // is created here on first use, at the targets' size. opaqueDepthWrite picks a whole-texture
+    // copy (single-sample) or the nearest-sample resolve (MSAA). False: nothing written.
+    bool encodeOpaqueDepth(WGPUCommandEncoder enc, PostTargets& t)
+    {
+        if (!enc || device() == nullptr || t.width <= 0 || t.height <= 0)
+            return false;
+        const OpaqueDepthWrite how = opaqueDepthWrite(t.plan, t.depth != nullptr, t.depthMs != nullptr);
+        if (how == OpaqueDepthWrite::None)
+            return false;
+        if (!t.opaqueDepth)
+        {
+            t.opaqueDepth = makeTexture("omw-pp-opaque-depth", t.width, t.height, WGPUTextureFormat_Depth32Float, 1,
+                WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst | WGPUTextureUsage_RenderAttachment);
+            if (!t.opaqueDepth)
+                return false;
+            std::printf("[gpu] opaque depth %dx%d (%s)\n", t.width, t.height,
+                how == OpaqueDepthWrite::Copy ? "copy" : "msaa resolve");
+        }
+        if (how == OpaqueDepthWrite::Resolve)
+            return encodeResolveInto(enc, t.depthMs, t.opaqueDepth, opaqueDepthNearestIsMax(t.plan));
+        WGPUTexelCopyTextureInfo src = {};
+        src.texture = t.depth;
+        src.mipLevel = 0;
+        src.origin = WGPUOrigin3D{ 0, 0, 0 };
+        src.aspect = WGPUTextureAspect_All; // a depth copy is always the whole subresource, all aspects
+        WGPUTexelCopyTextureInfo dst = src;
+        dst.texture = t.opaqueDepth;
+        const WGPUExtent3D size{ std::uint32_t(t.width), std::uint32_t(t.height), 1 };
+        wgpuCommandEncoderCopyTextureToTexture(enc, &src, &dst, &size);
+        return true;
     }
 
     namespace

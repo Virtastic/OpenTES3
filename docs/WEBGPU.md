@@ -747,7 +747,8 @@ pass, GL row order) ride the generic recording; per-object light lists (LightMan
 light-list StateSet: `LightBuffer[@maxLights]`, `PointLightCount`) are uniforms the GL program
 last received; skinned/morphed actors are their per-frame output geometry (above); Tex_OpaqueDepth
 was unwritten on WebGL2 too (transparentpass.cpp, `__EMSCRIPTEN__`), so soft particles matched
-(OT3-962 now writes it on WebGL2: see the post chain's depth input below).
+(OT3-962 now writes it on WebGL2: see the post chain's depth input below; OT3-984 writes it on
+WebGPU: "The opaque depth" under WG10).
 Groundcover was broken (instancing, fixed above); retail has none. Not proven yet: night, an
 interior and the MP movement scenario on WebGPU (OT3-966).
 
@@ -1290,10 +1291,44 @@ OpenMW, yaml-cpp, MyGUI headers for the bridge): `wgpu_scene.cpp`, `wg_post.cpp`
   texture it was drawn into (`InnerTargetMark`; `wg_post sourceForUnit`'s `distortion` flag,
   `UnitSource::Distortion`). An empty bin (every vanilla frame) splits nothing: no extra pass, and the
   neutral texture is what the cleared target would hold. The bin is never drawn into the scene pass.
-  The distortion shader's occlusion compare reads `opaqueDepthTex`, which WebGPU does not write yet
-  (see the soft-particles follow-up). Host tests: scene_logic_test (planDistortionPass,
+  The distortion shader's occlusion compare reads `opaqueDepthTex`, written since OT3-984 (below).
+  Host tests: scene_logic_test (planDistortionPass,
   planInnerResume, InnerTargetMark), wg_post_test (the distortion unit); source guards
   `server/test/webgpu-distortion.test.ts`. Needs an `OMW_WEBGPU=1` bake.
+- **The opaque depth (OT3-984, 2026-11-28, unbaked).** GL's `TransparentDepthBinCallback`
+  (`mwrender/transparentpass.cpp`) blits the scene depth into FBO_OpaqueDepth (this frame's
+  Tex_OpaqueDepth) after the opaque bins and before the transparent bin draws; soft particles (the
+  `opaqueDepthTex` uniform `shadervisitor.cpp` puts on their stateset) and the distortion bin (the
+  uniform on the bin's stateset) sample that copy, since they cannot read the depth they draw into.
+  WebGL2 does so since OT3-962. On WebGPU the blit is raw GL the recording never sees, so
+  Tex_OpaqueDepth was a zero-filled render target, the far plane under the engine's reverse-Z: soft
+  particles never faded into geometry and the distortion mask never occluded. Now, under
+  `OMW_WEBGPU`, the callback hands the bin to the bridge (`MWRender::WebGpu::copyOpaqueDepth`, after
+  its scene-FBO check, before the blit; false on WebGL2): `Recorder::copyOpaqueDepth` scans the bin
+  for a draw that samples the copy (a leaf whose StateGraph path carries the uniform, each node asked
+  once: `scene_logic AncestorFlagScan`) and the stage for a later bin whose own stateset carries it
+  with draws (the distortion bin). Only then `Scene::copyOpaqueDepth` (`scene_logic
+  planOpaqueDepthCopy`: only from the scene pass on the post targets, never inside an inner pass)
+  ends the scene pass, writes its depth so far into `post.opaqueDepth` (`wg_post encodeOpaqueDepth`,
+  a depth32float created on first use: `copyTextureToTexture` of the single-sample scene depth, both
+  depth32float and the whole subresource as WebGPU requires; under MSAA the depth-resolve pass from
+  `depthMs`, the nearest sample under the engine's convention, since a copy needs equal sample counts;
+  `opaqueDepthWrite`) and reopens the scene pass with load ops. A draw that binds this frame's
+  Tex_OpaqueDepth binds that copy from then on (`StateInputs::texture`, `scene_logic opaqueDepthFor`:
+  the frame and the double-buffered texture the copy was made for; reset at each scene frame). The
+  distortion bin copies before its own pass when no transparent bin did this frame. The values are
+  the engine's window depth, as GL's blit: the scene pass keeps the engine's convention per draw.
+  **Cost:** nothing in a frame where nothing samples it (no split, no copy, no texture until first
+  use; the scan asks each StateGraph node of the transparent bin once); otherwise one depth copy (or
+  one fullscreen resolve pass under MSAA) and one reopen of the scene pass with loads, i.e. one more
+  `passes=`, counted as `opaqueDepth=` (copies per frame) on the `[gpu] perf` line and
+  `__omwWgpuPerf.opaqueDepth`; 4 bytes a pixel of memory once created. Logs: `[gpu] opaque depth WxH
+  (copy|msaa resolve)` when created, `[gpu] opaque depth written before the transparent bin` once.
+  Host tests: scene_logic_test (planOpaqueDepthCopy, opaqueDepthFor, AncestorFlagScan), wg_post_test
+  (opaqueDepthWrite, the resolve direction), wg_perf_test (the counter); source guards
+  `server/test/webgpu-opaque-depth.test.ts`. Needs an `OMW_WEBGPU=1` bake (engine C++ in
+  transparentpass.cpp, OMW_WEBGPU-only); acceptance: s989-style smoke/steam against geometry
+  side by side with WebGL2.
 
 **Left (needs a bake):** rerun `permutations.mjs` + `wgsl-bake.mjs` (the omwfx vertex modules
 change: `omw_wgFlipY`; OT3-921 changes every module), then verify that the engine's omwfx sources

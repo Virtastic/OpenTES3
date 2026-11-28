@@ -58,6 +58,9 @@ namespace omw::wg::post
         WGPUTexture normals = nullptr;        // omw_SamplerNormals (null unless plan.normalsTarget)
         WGPUTexture normalsMs = nullptr;
         WGPUTexture pingPong[3] = {};
+        // OT3-984: the opaque depth (GL's Tex_OpaqueDepth), single-sample depth32float, created on the
+        // first encodeOpaqueDepth (a frame where something samples it), dropped with the targets.
+        WGPUTexture opaqueDepth = nullptr;
     };
 
     void destroyPostTargets(PostTargets& t);
@@ -66,6 +69,7 @@ namespace omw::wg::post
         WGPURenderPassColorAttachment colour[2], WGPURenderPassDepthStencilAttachment& depth, WGPUTextureView views[5]);
     void releaseViews(WGPUTextureView views[5]);
     void encodeDepthResolve(WGPUCommandEncoder enc, const PostTargets& t);
+    bool encodeOpaqueDepth(WGPUCommandEncoder enc, PostTargets& t);
     WGPUTexture textureFor(const PostTargets& t, int target);
     bool encodeBlit(WGPUCommandEncoder enc, WGPUTexture srcTexture, WGPUTextureView dst, WGPUTextureFormat dstFormat);
     // OT3-248: levels 1..mipCount-1 of a 2D texture (RenderAttachment | TextureBinding), each a

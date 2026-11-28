@@ -1453,6 +1453,71 @@ int main()
         CHECK(!m.holds(nullptr, 12) && !m.holds(&texA, 12));
     });
 
+    run("OT3-984: the opaque depth is copied only when wanted, only from the scene pass, and bound by mark", [] {
+        // Nothing samples opaqueDepthTex (no soft particle, no distortion draw): no split, no log.
+        OpaqueDepthPlan p = planOpaqueDepthCopy(false, true, false);
+        CHECK(!p.copy && !p.logNoScene);
+        p = planOpaqueDepthCopy(false, false, false);
+        CHECK(!p.copy && !p.logNoScene);
+        // Wanted, the scene camera's pass on the post targets open: copy (end, write, reopen).
+        p = planOpaqueDepthCopy(true, true, false);
+        CHECK(p.copy && !p.logNoScene);
+        // Wanted but another pass is open (an RTT camera's): not written, logged.
+        p = planOpaqueDepthCopy(true, false, false);
+        CHECK(!p.copy && p.logNoScene);
+        // Never from inside an inner pass (OT3-963's distortion target has no depth).
+        p = planOpaqueDepthCopy(true, true, true);
+        CHECK(!p.copy && !p.logNoScene);
+
+        // A draw that binds this frame's Tex_OpaqueDepth binds the copy; the other frame's texture,
+        // an older frame, or no copy at all keep the osg texture (null).
+        int opaque0 = 0, opaque1 = 0, written = 0, other = 0;
+        InnerTargetMark m;
+        CHECK(opaqueDepthFor(m, &opaque0, 7, &written) == nullptr); // nothing copied yet
+        m.mark(&opaque1, 7);
+        CHECK(opaqueDepthFor(m, &opaque1, 7, &written) == &written);
+        CHECK(opaqueDepthFor(m, &opaque0, 7, &written) == nullptr);
+        CHECK(opaqueDepthFor(m, &other, 7, &written) == nullptr);
+        CHECK(opaqueDepthFor(m, &opaque1, 8, &written) == nullptr);
+        CHECK(opaqueDepthFor(m, &opaque1, 7, nullptr) == nullptr);
+        CHECK(opaqueDepthFor(m, nullptr, 7, &written) == nullptr);
+
+        // Which leaves sample it: a stateset on the StateGraph path carries the uniform. Each node
+        // is asked once per scan, however many leaves share it.
+        struct Node
+        {
+            const Node* parent;
+            bool flag;
+        };
+        const Node root{ nullptr, false };
+        const Node particles{ &root, true }; // the soft particle node's stateset
+        const Node smoke{ &particles, false }, steam{ &particles, false };
+        const Node glass{ &root, false };
+        const Node pane{ &glass, false };
+        int asked = 0;
+        auto parent = [](const Node* n) { return n->parent; };
+        auto has = [&asked](const Node* n) {
+            ++asked;
+            return n->flag;
+        };
+        AncestorFlagScan<Node> scan;
+        CHECK(!scan.test(&pane, parent, has)); // pane, glass, root
+        CHECK_EQ(asked, 3);
+        CHECK(scan.test(&smoke, parent, has)); // smoke, particles: stops at the flag
+        CHECK_EQ(asked, 5);
+        CHECK(scan.test(&steam, parent, has)); // steam, then particles is known
+        CHECK_EQ(asked, 6);
+        CHECK(scan.test(&smoke, parent, has) && !scan.test(&pane, parent, has)); // all known
+        CHECK_EQ(asked, 6);
+        CHECK(!scan.test(&glass, parent, has) && !scan.test(&root, parent, has));
+        CHECK_EQ(asked, 6);
+        CHECK_EQ(scan.asked(), 6u);
+        scan.clear(); // a new frame asks again (statesets change)
+        CHECK(scan.test(&particles, parent, has));
+        CHECK_EQ(asked, 7);
+        CHECK_EQ(scan.asked(), 1u);
+    });
+
     std::printf("%d checks, %d failed\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;
 }

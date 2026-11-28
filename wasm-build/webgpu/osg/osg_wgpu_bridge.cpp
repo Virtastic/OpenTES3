@@ -94,6 +94,9 @@
 #include <osgParticle/ParticleSystem>
 #include <osgUtil/CullVisitor>
 #include <osgUtil/RenderBin>
+#include <osgUtil/RenderLeaf>
+#include <osgUtil/RenderStage>
+#include <osgUtil/StateGraph>
 #include <osg/View>
 #include <OpenThreads/ScopedLock>
 
@@ -630,6 +633,17 @@ namespace
         return t;
     }
 
+    // ---- OT3-984: the opaque depth a draw binds --------------------------------------------------
+    // The Tex_OpaqueDepth (osg texture) the scene depth was copied for this frame (Recorder::
+    // copyOpaqueDepth), and the WebGPU texture holding it: a draw that binds that osg texture binds
+    // the copy instead (scene_logic opaqueDepthFor). Reset at every scene frame start.
+    struct OpaqueDepthRedirect
+    {
+        InnerTargetMark mark;
+        const TextureSource* written = nullptr;
+    };
+    OpaqueDepthRedirect gOpaqueDepth;
+
     // ---- uniforms --------------------------------------------------------------------------------
     class StateInputs : public DrawInputs
     {
@@ -768,7 +782,14 @@ namespace
         const TextureSource* texture(std::uint32_t unit) const override
         {
             const osg::StateAttribute* a = mState.getLastAppliedTextureAttribute(unit, osg::StateAttribute::TEXTURE);
-            return textureSource(dynamic_cast<const osg::Texture*>(a));
+            const osg::Texture* tex = dynamic_cast<const osg::Texture*>(a);
+            // OT3-984: this frame's Tex_OpaqueDepth (soft particles' and the distortion bin's
+            // opaqueDepthTex) once the scene depth was copied for it: the WebGPU copy.
+            if (gOpaqueDepth.written && tex && mState.getFrameStamp())
+                if (const void* w = opaqueDepthFor(
+                        gOpaqueDepth.mark, tex, mState.getFrameStamp()->getFrameNumber(), gOpaqueDepth.written))
+                    return static_cast<const TextureSource*>(w);
+            return textureSource(tex);
         }
 
         // OT3-982: the GL program's view of a name uniform() found no value for. No location: the GL
@@ -1058,6 +1079,11 @@ namespace
         void recordDistortionBin(
             osgUtil::RenderBin* bin, osg::RenderInfo& info, osgUtil::RenderLeaf*& previous, const osg::Texture* target);
         InnerTargetMark distortionMark;
+        // OT3-984: TransparentDepthBinCallback's opaque depth copy (before the transparent bin `bin`
+        // into `target`, this frame's Tex_OpaqueDepth), only when something drawn later samples it.
+        void copyOpaqueDepth(osgUtil::RenderBin* bin, osg::RenderInfo& info, const osg::Texture* target);
+        bool writeOpaqueDepth(osg::RenderInfo& info, const osg::Texture* target);
+        AncestorFlagScan<osgUtil::StateGraph> opaqueDepthScan;
     };
 
     Recorder gRecorder;
@@ -1103,6 +1129,7 @@ namespace
             applyOcclusionResults(); // WG7: finished readbacks, for the next cull's getVisibleRatio
             frameFailed = !scene.beginFrame(f); // no surface this frame: skip its draws, retry next
             preGuiDone = false;
+            gOpaqueDepth = OpaqueDepthRedirect(); // OT3-984: a copy never spans scene frames
         }
         return !frameFailed;
     }
@@ -1945,6 +1972,101 @@ namespace
         renderer.drawImplementation(info);
     }
 
+    // ---- OT3-984: the opaque depth ----------------------------------------------------------------
+    // GL (mwrender/transparentpass.cpp): TransparentDepthBinCallback blits FBO_Primary's depth into
+    // FBO_OpaqueDepth (this frame's Tex_OpaqueDepth) and then draws the transparent bin; soft
+    // particles (shadervisitor.cpp puts the `opaqueDepthTex` uniform on their stateset) and the
+    // distortion bin (postprocessor.cpp puts it on the bin's stateset) sample that copy. The blit is
+    // raw GL the recording never sees, so on WebGPU Tex_OpaqueDepth was a zero-filled target (the
+    // far plane under reverse-Z): soft particles never faded, the distortion mask never occluded.
+    const std::string kOpaqueDepthUniform = "opaqueDepthTex";
+    MWRender::PostProcessor* postProcessorOf(const osg::Camera* cam); // WG10, below
+
+    bool binHasDraws(const osgUtil::RenderBin* b)
+    {
+        return b
+            && (!b->getRenderLeafList().empty() || !b->getStateGraphList().empty() || !b->getRenderBinList().empty());
+    }
+
+    // A bin (or one nested in it) whose own stateset carries the uniform and that has draws: the
+    // distortion bin (RenderBin_Distortion) when mod geometry is in it; vanilla: its dummy node only.
+    bool binLevelSamplesOpaqueDepth(const osgUtil::RenderBin* b)
+    {
+        if (!b)
+            return false;
+        if (b->getStateSet() && b->getStateSet()->getUniform(kOpaqueDepthUniform)
+            && (!b->getRenderLeafList().empty() || !b->getStateGraphList().empty()))
+            return true;
+        for (const auto& entry : b->getRenderBinList())
+            if (binLevelSamplesOpaqueDepth(entry.second.get()))
+                return true;
+        return false;
+    }
+
+    // Such a bin among the stage's bins drawn after bin number `after` (the transparent bin's). A
+    // distortion bin nested elsewhere is caught by recordDistortionBin, which copies then.
+    bool laterBinSamplesOpaqueDepth(const osgUtil::RenderStage* stage, int after)
+    {
+        for (const auto& entry : stage->getRenderBinList())
+            if (entry.first > after && binLevelSamplesOpaqueDepth(entry.second.get()))
+                return true;
+        return false;
+    }
+
+    // Whether a draw of the transparent bin (its leaves, its state graphs, the bins nested in it)
+    // samples opaqueDepthTex: a stateset on the leaf's StateGraph path carries the uniform (each
+    // StateGraph node is asked once per frame: AncestorFlagScan).
+    bool binSamplesOpaqueDepth(const osgUtil::RenderBin* b, AncestorFlagScan<osgUtil::StateGraph>& scan)
+    {
+        if (!b)
+            return false;
+        if (b->getStateSet() && b->getStateSet()->getUniform(kOpaqueDepthUniform))
+            return binHasDraws(b);
+        auto parent = [](const osgUtil::StateGraph* g) -> const osgUtil::StateGraph* { return g->_parent; };
+        auto has = [](const osgUtil::StateGraph* g) {
+            const osg::StateSet* ss = g->getStateSet();
+            return ss && ss->getUniform(kOpaqueDepthUniform) != nullptr;
+        };
+        for (const osgUtil::RenderLeaf* leaf : b->getRenderLeafList())
+            if (leaf && leaf->_parent && scan.test(leaf->_parent, parent, has))
+                return true;
+        for (const osgUtil::StateGraph* g : b->getStateGraphList())
+            if (g && !g->_leaves.empty() && scan.test(g, parent, has))
+                return true;
+        for (const auto& entry : b->getRenderBinList())
+            if (binSamplesOpaqueDepth(entry.second.get(), scan))
+                return true;
+        return false;
+    }
+
+    // The copy itself, at the point it is called (the scene camera's pass is opened first if it is
+    // not), and the redirect for the draws that follow. True when written.
+    bool Recorder::writeOpaqueDepth(osg::RenderInfo& info, const osg::Texture* target)
+    {
+        if (!target || !ensureFrameAndPass(info))
+            return false;
+        const TextureSource* written = Scene::instance().copyOpaqueDepth();
+        if (!written)
+            return false;
+        gOpaqueDepth.mark.mark(target, frame);
+        gOpaqueDepth.written = written;
+        logOnce("opaquedepth:first",
+            "[gpu] opaque depth written before the transparent bin (soft particles, distortion)");
+        return true;
+    }
+
+    void Recorder::copyOpaqueDepth(osgUtil::RenderBin* bin, osg::RenderInfo& info, const osg::Texture* target)
+    {
+        if (!bin)
+            return;
+        opaqueDepthScan.clear();
+        const bool wanted = binSamplesOpaqueDepth(bin, opaqueDepthScan)
+            || (bin->getStage() && laterBinSamplesOpaqueDepth(bin->getStage(), bin->getBinNum()));
+        if (!wanted)
+            return; // no soft particle, no distortion draw: no split, no copy (draws bind Tex_OpaqueDepth as before)
+        writeOpaqueDepth(info, target);
+    }
+
     // ---- OT3-963: the distortion bin ------------------------------------------------------------
     // GL (mwrender/distortion.cpp): DistortionCallback binds FBO_Distortion, clears it to (0,0,0,1),
     // draws the bin, rebinds FBO_Primary. Here: the scene camera's pass is opened first if it is not
@@ -1972,6 +2094,14 @@ namespace
             logOnce("distortion:nodst", "[gpu] distortion bin without a render target texture: not recorded");
         if (!plan.split)
             return;
+        // OT3-984: the bin's opaqueDepthTex. Copied before the transparent bin when there was one
+        // this frame (copyOpaqueDepth looks ahead to this bin); else here, before the bin's pass.
+        if (MWRender::PostProcessor* pp = postProcessorOf(info.getCurrentCamera()))
+        {
+            const osg::Texture* opaque = pp->getTexture(MWRender::PostProcessor::Tex_OpaqueDepth, frame % 2).get();
+            if (opaque && !gOpaqueDepth.mark.holds(opaque, frame))
+                writeOpaqueDepth(info, opaque);
+        }
         PassTarget t;
         t.id = dst->id;
         t.surface = false;
@@ -2439,6 +2569,21 @@ namespace MWRender::WebGpu
         if (!Scene::instance().ready())
             return false;
         gRecorder.recordDistortionBin(bin, renderInfo, previous, target);
+        return true;
+    }
+}
+
+// OT3-984: the bridge half of the opaque depth hook (apps/openmw/mwrender/transparentpass.cpp,
+// OMW_WEBGPU only). False while WebGPU is not running: TransparentDepthBinCallback then blits on GL
+// as before. True: the GL blit is skipped (it would reach only the hidden WebGL2 context); the
+// scene depth was copied if a later draw samples it.
+namespace MWRender::WebGpu
+{
+    bool copyOpaqueDepth(osgUtil::RenderBin* bin, osg::RenderInfo& renderInfo, const osg::Texture* target)
+    {
+        if (!Scene::instance().ready())
+            return false;
+        gRecorder.copyOpaqueDepth(bin, renderInfo, target);
         return true;
     }
 }

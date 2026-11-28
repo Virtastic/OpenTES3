@@ -267,6 +267,14 @@ namespace OmwWgpu
         // reopened at once).
         bool beginInnerPass(const PassTarget& target);
         void endInnerPass();
+        // OT3-984: GL's opaque depth copy (TransparentDepthBinCallback's blit into Tex_OpaqueDepth,
+        // before the transparent bin): ends the open scene pass, writes its depth so far into the
+        // opaque-depth texture (wg_post encodeOpaqueDepth: a copy, or the nearest-sample resolve
+        // under MSAA) and reopens the scene pass on the post targets with load ops. Returns that
+        // texture as a bindable source (depth32float, sampled unfilterable as GL's opaqueDepthTex),
+        // or null with nothing changed (scene_logic planOpaqueDepthCopy: no scene pass on the post
+        // targets open, an inner pass open) or nothing written.
+        const TextureSource* copyOpaqueDepth();
 
         // ---- WG10 post-processing (OT3-252) ----
         // Opens the scene camera's pass on the post targets (created or resized for `cfg`): the

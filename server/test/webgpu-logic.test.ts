@@ -120,7 +120,10 @@ test('WG10 (OT3-252, after OT3-922): the MSAA depth resolve under post keeps the
   // the min/max select planPostScene's DepthResolve picks (resolveNearest is its CPU twin).
   assert.match(scene, /sceneAttachments\(I\.post, ops, camera\.clearRGBA, camera\.clearDepthValue, colour, depth, views\)/);
   assert.match(post, /d = select\(min\(d, x\), max\(d, x\), NEAREST_IS_MAX\);/);
-  assert.match(post, /ensureDepthResolvePipeline\(t\.plan\.depth == DepthResolve::NearestMax\)/);
+  // OT3-984: the pass is encodeResolveInto (shared with the opaque depth); the post resolve still
+  // hands it the plan's direction.
+  assert.match(post, /encodeResolveInto\(enc, t\.depthMs, t\.depth, t\.plan\.depth == DepthResolve::NearestMax\)/);
+  assert.match(post, /!ensureDepthResolvePipeline\(nearestIsMax\)/);
   // The engine sets that clear value itself (depth.cpp), on the viewer camera the post scene is.
   const depth = join(ROOT, 'openmw', 'components', 'sceneutil', 'depth.cpp');
   if (existsSync(depth)) assert.match(readFileSync(depth, 'utf8'), /camera->setClearDepth\(AutoDepth::isReversed\(\) \? 0\.0 : 1\.0\);/);

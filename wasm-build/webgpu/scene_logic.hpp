@@ -1099,6 +1099,84 @@ namespace OmwWgpu
         bool holds(const void* t, std::uint64_t f) const { return valid && t != nullptr && t == target && f == frame; }
     };
 
+    // ---- OT3-984: the opaque depth (Tex_OpaqueDepth) on WebGPU -----------------------------------
+    // GL (mwrender/transparentpass.cpp): TransparentDepthBinCallback blits the scene's depth into
+    // FBO_OpaqueDepth (Tex_OpaqueDepth of this frame) before the transparent bin draws, after the
+    // opaque bins; soft particles (shadervisitor.cpp: the `opaqueDepthTex` uniform on their
+    // stateset) and the distortion bin (postprocessor.cpp: the uniform on the bin's stateset) sample
+    // it, since they cannot read the depth attachment they draw into. Since OT3-962 WebGL2 does too.
+    // On WebGPU the blit is raw GL the recording never sees, so Tex_OpaqueDepth stayed a zero-filled
+    // render target: 0 is the far plane under the engine's reverse-Z, so soft particles never faded
+    // and the distortion mask never occluded. The bridge now ends the scene pass at that point,
+    // writes the scene depth so far into an opaque-depth texture (wg_post encodeOpaqueDepth) and
+    // reopens the scene pass with load ops, but only when something drawn later samples it.
+    struct OpaqueDepthPlan
+    {
+        bool copy = false; // end the scene pass, write the opaque depth, reopen the scene with loads
+        bool logNoScene = false; // wanted, but the open pass is not the scene's on the post targets
+    };
+    // `wanted`: a draw still to come this frame samples opaqueDepthTex (a leaf of the transparent bin,
+    // or a later bin whose own stateset carries the uniform: the distortion bin). Nothing wanted:
+    // no pass split, no copy (every frame without soft particles or distortion geometry).
+    // `scenePassOpen`: the open pass is the scene camera's on the post targets, the only depth the
+    // copy can read. `innerOpen`: an inner pass (OT3-963) is open: never copied from inside it.
+    OpaqueDepthPlan planOpaqueDepthCopy(bool wanted, bool scenePassOpen, bool innerOpen);
+
+    // The texture a draw binds for the osg texture `tex` on its opaque-depth unit: `written` (the
+    // WebGPU opaque depth) when `tex` is the Tex_OpaqueDepth this frame's copy was made for
+    // (`mark`, PostProcessor double-buffers it by frame % 2), else null: the draw binds `tex` as
+    // before (an unwritten target, what GL would hold without the blit).
+    inline const void* opaqueDepthFor(
+        const InnerTargetMark& mark, const void* tex, std::uint64_t frame, const void* written)
+    {
+        return written != nullptr && mark.holds(tex, frame) ? written : nullptr;
+    }
+
+    // Whether a node or any of its ancestors has a flag (a StateGraph path carrying the
+    // `opaqueDepthTex` uniform), with each node's answer remembered for the scan (one frame), so the
+    // shared upper part of the paths of a bin's leaves is looked at once. `parent(n)` is null at the
+    // root; `has(n)` is asked at most once per node.
+    template <class Node>
+    class AncestorFlagScan
+    {
+    public:
+        template <class ParentFn, class HasFn>
+        bool test(const Node* n, ParentFn&& parent, HasFn&& has)
+        {
+            mPath.clear();
+            bool result = false;
+            for (const Node* p = n; p != nullptr; p = parent(p))
+            {
+                if (auto it = mKnown.find(p); it != mKnown.end())
+                {
+                    result = it->second;
+                    break;
+                }
+                mPath.push_back(p);
+                ++mAsked;
+                if (has(p))
+                {
+                    result = true;
+                    break;
+                }
+            }
+            for (const Node* p : mPath)
+                mKnown[p] = result;
+            return result;
+        }
+        std::size_t asked() const { return mAsked; } // has() calls since the last clear
+        void clear()
+        {
+            mKnown.clear();
+            mAsked = 0;
+        }
+
+    private:
+        std::unordered_map<const Node*, bool> mKnown;
+        std::vector<const Node*> mPath;
+        std::size_t mAsked = 0;
+    };
+
     // ---- OT3-982: why a reflected uniform or texture had no value for a draw ----------------------
     // What the GL program the draw ran with says about that name (the bridge asks osg's
     // PerContextProgram): Inactive = no location (the GL compiler dropped it: the shader never reads

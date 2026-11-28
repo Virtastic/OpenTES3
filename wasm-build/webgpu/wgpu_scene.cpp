@@ -616,6 +616,9 @@ namespace OmwWgpu
         bool postDepthResolved = false;
         TextureSource postSrc[kPostSlots];
         Tex postTex[kPostSlots]; // views onto post's textures (not owned), or the neutral (owned)
+        // OT3-984: post.opaqueDepth (GL's Tex_OpaqueDepth) as a bindable source; a view, not owned.
+        TextureSource opaqueSrc;
+        Tex opaqueTex;
         std::map<const Module*, WGPUComputePipeline> computePipelines;
         std::uint64_t frameNumber = 0;
         std::uint64_t firstFrame = 0;
@@ -1283,6 +1286,8 @@ namespace OmwWgpu
                 const Tex& t = postTex[src - postSrc];
                 return t.view ? &t : nullptr;
             }
+            if (src == &opaqueSrc) // OT3-984: the opaque depth
+                return opaqueTex.view ? &opaqueTex : nullptr;
             auto it = textures.find(src->id);
             if (it != textures.end() && it->second.version == src->version && it->second.width == src->width
                 && it->second.height == src->height)
@@ -1630,6 +1635,32 @@ namespace OmwWgpu
             t.height = src.height = post.height;
         }
 
+        // OT3-984: (re)wraps post.opaqueDepth (null: the targets went, or it is not created yet).
+        void wrapOpaqueDepth(WGPUTexture texture)
+        {
+            if (opaqueTex.view)
+                wgpuTextureViewRelease(opaqueTex.view);
+            opaqueTex = Tex();
+            const std::uint32_t version = opaqueSrc.version + 1;
+            opaqueSrc = TextureSource();
+            opaqueSrc.id = &opaqueSrc;
+            opaqueSrc.version = version;
+            opaqueSrc.name = "omw-pp-opaque-depth";
+            opaqueSrc.renderTarget = true;
+            opaqueSrc.sampler.u = opaqueSrc.sampler.v = opaqueSrc.sampler.w = AddressMode::ClampToEdge;
+            opaqueSrc.sampler.mipmapped = false;
+            opaqueSrc.sampler.min = opaqueSrc.sampler.mag = FilterMode::Nearest; // GL: NEAREST (OT3-962)
+            opaqueSrc.wantsMips = false;
+            if (!texture)
+                return;
+            opaqueTex.texture = texture;
+            opaqueTex.view = wgpuTextureCreateView(texture, nullptr);
+            opaqueTex.attachView = opaqueTex.view;
+            opaqueTex.format = TexFormat::Depth32Float;
+            opaqueTex.width = opaqueSrc.width = post.width;
+            opaqueTex.height = opaqueSrc.height = post.height;
+        }
+
         // (Re)creates the post targets when the size, sample plan, format or normals change; the
         // plan is decided by wg_post planMsaa (WebGPU: MSAA under post allowed, 1 or 4 samples).
         bool ensurePostTargets(const PostSceneConfig& cfg)
@@ -1646,6 +1677,7 @@ namespace OmwWgpu
             for (int i = 0; i < kPostSlots - 1; ++i) // the neutral texture stays
                 wrapPostTexture(static_cast<post_::UnitSource>(static_cast<int>(post_::UnitSource::SceneColour) + i),
                     nullptr, TexFormat::Undefined, false);
+            wrapOpaqueDepth(nullptr); // OT3-984: created again by the next copy, at the new size
             dropBindGroups();
             postCfg = cfg;
             if (!post_::createPostTargets(post, static_cast<int>(cfg.width), static_cast<int>(cfg.height), plan, toWgpu(f)))
@@ -2379,20 +2411,22 @@ namespace OmwWgpu
                 using omw::wg::perf::FramePerf;
                 const omw::wg::perf::PerfWindow& w = I.perfWindow;
                 std::printf("%s\n", w.line(I.frameNumber, now).c_str());
-                const double v[16] = { double(I.frameNumber), double(w.frames()), w.avg(&FramePerf::draws),
+                const double v[17] = { double(I.frameNumber), double(w.frames()), w.avg(&FramePerf::draws),
                     w.avgMs(&FramePerf::drawMs), w.avgMs(&FramePerf::frameMs), w.maxFrameMs(),
                     w.avgMs(&FramePerf::submitMs), w.avg(&FramePerf::pipelinesCreated),
                     w.avg(&FramePerf::bindGroupsCreated), w.avg(&FramePerf::writeBuffers),
                     w.avg(&FramePerf::writeBufferBytes) / 1024.0, w.avg(&FramePerf::uniformBytes) / 1024.0,
                     w.avg(&FramePerf::uniformLookups), w.avg(&FramePerf::encoderCalls),
-                    w.avg(&FramePerf::encoderSkipped), w.avg(&FramePerf::uniformBlocksReused) };
+                    w.avg(&FramePerf::encoderSkipped), w.avg(&FramePerf::uniformBlocksReused),
+                    w.avg(&FramePerf::opaqueDepthCopies) };
                 // clang-format off
                 EM_ASM({
                     globalThis.__omwWgpuPerf = ({ frame: $0, frames: $1, draws: $2, drawMs: $3, frameMs: $4,
                         maxFrameMs: $5, submitMs: $6, pipelines: $7, bindGroups: $8, writeBuffers: $9,
                         writeBufferKiB: $10, uniformKiB: $11, lookups: $12, encoder: $13, skipped: $14,
-                        reused: $15 });
-                }, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13], v[14], v[15]);
+                        reused: $15, opaqueDepth: $16 });
+                }, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13], v[14], v[15],
+                    v[16]);
                 // clang-format on
                 I.perfWindow.restart(now);
             }
@@ -2945,6 +2979,37 @@ namespace OmwWgpu
             beginPostScenePass(I.inner.camera, I.postCfg); // WG10: the scene continues on the post targets
         else
             beginPass(I.inner.camera);
+    }
+
+    // ---- OT3-984: the opaque depth ---------------------------------------------------------------------
+    const TextureSource* Scene::copyOpaqueDepth()
+    {
+        Impl& I = *mImpl;
+        const OpaqueDepthPlan plan
+            = planOpaqueDepthCopy(true, I.frameOpen && I.pass != nullptr && I.postScenePass, I.inner.open);
+        if (plan.logNoScene)
+            I.logOnce("opaquedepth:noscene",
+                "[gpu] opaque depth wanted outside the scene pass on the post targets: not written");
+        if (!plan.copy)
+            return nullptr;
+        // The scene pass's depth attachment is always stored (wg_post sceneAttachments), so the
+        // segment that continues below finds it as it was, and so does the copy.
+        PassTarget again = I.lastTarget;
+        again.clearColor = again.clearDepth = false;
+        endPass();
+        const bool written = omw::wg::post::encodeOpaqueDepth(I.encoder, I.post);
+        if (written)
+        {
+            ++I.perf.opaqueDepthCopies;
+            if (I.post.depthMs)
+                ++I.stats.passes; // the resolve pass
+            if (I.opaqueTex.texture != I.post.opaqueDepth)
+                I.wrapOpaqueDepth(I.post.opaqueDepth); // first use (or new targets): a new view
+        }
+        else
+            I.logOnce("opaquedepth:fail", "[gpu] opaque depth could not be written (no scene depth or texture)");
+        beginPostScenePass(again, I.postCfg); // WG10: the scene continues on the post targets, with loads
+        return written && I.opaqueTex.view ? &I.opaqueSrc : nullptr;
     }
 
     // ---- WG12 readback points (OT3-254) -------------------------------------------------------------

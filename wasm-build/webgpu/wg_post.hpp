@@ -287,4 +287,32 @@ namespace omw::wg::post
         const bool ms = p.sceneSamples > 1;
         return ScenePassOps{ clearColour, clearDepth, ms, ms && p.colourResolve, ms, ms && p.depth != DepthResolve::None };
     }
+
+    // OT3-984: how the scene's depth so far reaches the opaque-depth texture (GL's Tex_OpaqueDepth,
+    // which soft particles and the distortion bin sample) at the transparent bin, in the middle of
+    // the scene pass. Single-sample: a copyTextureToTexture of the scene depth (both depth32float,
+    // one size: WebGPU copies a depth texture only whole and only to the same format and sample
+    // count). Multisampled: the depth-resolve pass (texture_depth_multisampled_2d -> frag_depth),
+    // keeping the nearest sample under the engine's convention as the post resolve does
+    // (opaqueDepthNearest: max under the browser's reverse-Z). None: there is no depth to read.
+    enum class OpaqueDepthWrite
+    {
+        None,
+        Copy,
+        Resolve,
+    };
+
+    inline OpaqueDepthWrite opaqueDepthWrite(const MsaaPlan& p, bool haveDepth, bool haveMsDepth)
+    {
+        if (p.sceneSamples > 1)
+            return haveMsDepth ? OpaqueDepthWrite::Resolve : OpaqueDepthWrite::None;
+        return haveDepth ? OpaqueDepthWrite::Copy : OpaqueDepthWrite::None;
+    }
+
+    // The resolve keeps the post plan's nearest sample; a multisampled plan always has one
+    // (planMsaa), and reverse-Z is what the browser runs if it ever did not.
+    inline bool opaqueDepthNearestIsMax(const MsaaPlan& p)
+    {
+        return p.depth != DepthResolve::NearestMin;
+    }
 }

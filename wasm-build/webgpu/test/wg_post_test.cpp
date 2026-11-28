@@ -212,6 +212,30 @@ static void postDepthFollowsEngine()
     CHECK(scenePassOps(planPostScene(4, false, true), true, true).resolveDepth);
 }
 
+// OT3-984: the opaque depth (Tex_OpaqueDepth: soft particles, the distortion mask) on WebGPU is the
+// scene depth at the transparent bin: copied whole when the scene is single-sample, resolved with
+// the post resolve's nearest sample under MSAA (a copy needs equal sample counts).
+static void opaqueDepth()
+{
+    const MsaaPlan one = planPostScene(1, false, /*engineReversedZ*/ true);
+    CHECK(opaqueDepthWrite(one, true, false) == OpaqueDepthWrite::Copy);
+    CHECK(opaqueDepthWrite(one, false, false) == OpaqueDepthWrite::None);
+    CHECK(opaqueDepthWrite(planPostScene(0, false, true), true, false) == OpaqueDepthWrite::Copy);
+    const MsaaPlan four = planPostScene(4, false, true);
+    CHECK(opaqueDepthWrite(four, true, true) == OpaqueDepthWrite::Resolve);
+    CHECK(opaqueDepthWrite(four, true, false) == OpaqueDepthWrite::None); // never a copy across sample counts
+    // The resolve keeps the nearest sample under the engine's convention, as the post resolve:
+    // an edge of wall and sky gives the wall under the browser's reverse-Z.
+    CHECK(opaqueDepthNearestIsMax(four));
+    CHECK(!opaqueDepthNearestIsMax(planPostScene(4, false, false)));
+    const float edge[4] = { 0.f, 0.37f, 0.37f, 0.f };
+    const DepthResolve how = opaqueDepthNearestIsMax(four) ? DepthResolve::NearestMax : DepthResolve::NearestMin;
+    CHECK(resolveNearest(edge, 4, how) == 0.37f);
+    // The scene pass reopened after the copy continues: loads, the multisampled colour kept.
+    const ScenePassOps reopen = scenePassOps(four, false, false);
+    CHECK(!reopen.colourClear && !reopen.depthClear && reopen.storeMsColour);
+}
+
 int main()
 {
     singleTechnique();
@@ -221,5 +245,6 @@ int main()
     msaa();
     frameAroundChain();
     postDepthFollowsEngine();
+    opaqueDepth();
     return CHECK_DONE();
 }

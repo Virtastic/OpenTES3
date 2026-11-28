@@ -157,6 +157,7 @@ static void window()
     w.add(f);
     f.frameMs = 80.0;
     f.pipelinesCreated = 0;
+    f.opaqueDepthCopies = 1; // OT3-984: one of the two frames had soft particles
     w.add(f);
     CHECK(!w.due(5999.0));
     CHECK(w.due(6000.0));
@@ -170,7 +171,7 @@ static void window()
               0)
         == 0);
     CHECK(line.find("uniformBlocks=5570.0 reused=570.0 uniformKiB=2048.0 lookups=147605.0 encoder=20000.0 skipped=5000.0 "
-                    "geometryUploads=0.00")
+                    "geometryUploads=0.00 opaqueDepth=0.50")
         != std::string::npos);
     w.restart(6000.0);
     CHECK(w.frames() == 0);

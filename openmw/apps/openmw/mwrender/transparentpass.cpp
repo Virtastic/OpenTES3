@@ -18,6 +18,16 @@
 
 #include "vismask.hpp"
 
+#ifdef OMW_WEBGPU
+// OT3-984: the opt-in WebGPU engine writes the opaque depth itself (wasm-build/webgpu/osg/
+// osg_wgpu_bridge.cpp, which defines this): the blit below is raw GL the recording never sees, so
+// Tex_OpaqueDepth stayed unwritten there. False when the page runs WebGL2: the GL code runs as before.
+namespace MWRender::WebGpu
+{
+    bool copyOpaqueDepth(osgUtil::RenderBin* bin, osg::RenderInfo& renderInfo, const osg::Texture* target);
+}
+#endif
+
 namespace MWRender
 {
     TransparentDepthBinCallback::TransparentDepthBinCallback(Shader::ShaderManager& shaderManager, bool postPass)
@@ -104,6 +114,16 @@ namespace MWRender
         const osg::Texture* tex
             = opaqueFbo->getAttachment(osg::FrameBufferObject::BufferComponent::PACKED_DEPTH_STENCIL_BUFFER)
                   .getTexture();
+
+#ifdef OMW_WEBGPU
+        // OT3-984: the same point as the blit (after the opaque bins, before this bin's draws), into
+        // the same target; the bridge copies only when a draw still to come samples it.
+        if (WebGpu::copyOpaqueDepth(bin, renderInfo, tex))
+        {
+            bin->drawImplementation(renderInfo, previous);
+            return; // no transparent post-pass on the web (see the top of this function)
+        }
+#endif
 
         if (Stereo::getMultiview())
         {
