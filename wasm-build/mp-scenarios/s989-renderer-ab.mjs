@@ -11,39 +11,58 @@
 // MEASURE_TIER (default high, ?tier=) in a 1280x720 window (MEASURE_WINDOW):
 //   load    the page's boot marks (runtimeInit, firstFrame, netJoined, released) and the harness's
 //           launch-to-Joined seconds;
-//   frames  at each spot, after MEASURE_SPOT_SETTLE_S (4): every displayed frame's time
+//   frames  at each view, once its pose is read back and the scene settled: every displayed frame's time
 //           (requestAnimationFrame deltas, Chrome's frame cap off: --disable-gpu-vsync
 //           --disable-frame-rate-limit, MEASURE_UNCAPPED=0 keeps it) and the engine's own 1 s
-//           mean (window.__frameMs) over MEASURE_SAMPLE_S (10): p50/p95/p99 per spot and per run;
+//           mean (window.__frameMs) over MEASURE_SAMPLE_S (10): p50/p95/p99 per view and per run;
 //   memory  the JS heap (CDP Runtime.getHeapUsage), the wasm heap, the tab where Chrome says
 //           (measureUserAgentSpecificMemory), and GPU memory where the box can say
 //           (wasm-build/gpu-memory.mjs: the GPU process's DRM fdinfo on Linux -- VRAM on the Arc --
 //           and its RSS);
-//   cpu     (OT3-960) over each spot's sample window and over the whole run: CPU time per Chrome
+//   cpu     (OT3-960) over each view's sample window and over the whole run: CPU time per Chrome
 //           process type (gpu-process, renderer, browser, utility; cores = CPU s per wall s) and
 //           per thread (CrRendererMain = the engine's main thread, CrGpuMain / VizCompositorThread
 //           = the GPU process's), and the share of wall time each GPU engine was busy (the GPU
 //           process's DRM fdinfo drm-engine-*, i915/amdgpu; drm-cycles-* on xe) -- so a reader can
 //           tell whether WebGPU frames are GPU-bound or CPU-bound (wasm-build/gpu-memory.mjs
 //           cpuUsage). Reported only: the report's cpu table, no verdict;
-//   shots   a PNG per spot (harness-out/s989/<scene>/<renderer>-<spot>.png); the spots are fixed
-//           turns (face:) from where the character stands: the four compass horizons and one
-//           view down onto the ground.
-// Then per spot the WebGL2/WebGPU pair is diffed (wasm-build/image-diff.mjs: ssim, diffShare of
-// perceptually different pixels, a heat map <spot>-diff.png). The world clock is frozen
-// ([time] scale = 0, MEASURE_TIME_SCALE) so both runs of a scene see the same hour and sky.
+//   shots   a PNG per view (harness-out/s989/<scene>/<renderer>-<view>.png).
+// THE SAME PICTURE ON BOTH RENDERERS (OT3-257, s990's way since 86efbfbb/16f218c5). On 6ad759d4
+// the run took whatever sky the world had (Balmora: rain at dusk) and turned to compass headings
+// from wherever ?start= had put the character (Balmora: the hill east of the town, three of
+// four views into the hillside, "not a rendered scene"), in whatever camera the idle vanity
+// orbit had left. Now, per run: the world clock frozen and a rest kept whole (look-ab.mjs
+// SERVER_RULES: [time] scale = 0, [rules] restSky = "personal"), the character rested to
+// MEASURE_AB_HOUR (12, noon) and checked again after the last shot; snapped to the scene's first
+// spot, the weather forced Clear in every region its spots stand in (ChangeWeather through the
+// mwscript: hook on the scene's `ref`, a content ref standing there) and MEASURE_AB_WEATHER_S
+// (90) for the sky to get there; first person with the idle vanity orbit off (_fixedpose.mjs
+// setupCamera). Each view is an absolute pose (renderer-ab.mjs AB_SCENES / abPlan: a spot's x/y,
+// yaw/pitch in degrees, each one a rendered scene on record) reached with snapto: + face: and
+// READ BACK from the pose mirror (look-ab.mjs poseCheck, _fixedpose.mjs reachPose), the streamed
+// loads and the object paging settled (settleScene: at least MEASURE_SPOT_SETTLE_S (4), the first
+// view at a spot MEASURE_AB_SPOT_MIN_S (15), quiet MEASURE_AB_QUIET_S (4), cap MEASURE_AB_CAP_S
+// (60): an unsettled shot is taken and marked), the pose read again right before the shot.
+// A DEAD CLIENT is said plainly (renderer-ab.mjs deadClient): MEASURE_AB_PROBE_S (3) of frames
+// after the boot and every spot's sample; displayed frames under 1 ms apart with no engine frame
+// mean behind them, or a WebGPU client that presented 0 frames, ends the run with "the engine is
+// not drawing" (6ad759d4's WebGPU pump threw every frame: ~65,000 empty rAF ticks a spot, then a
+// stack overflow in a spread; every reduction is a loop now).
+// Then per view the WebGL2/WebGPU pair is diffed (wasm-build/image-diff.mjs: ssim, diffShare of
+// perceptually different pixels, a heat map <view>-diff.png).
 // Result: wasm-build/harness-out/measure-renderer-ab-<tier>.json (scenes[].runs, scenes[].parity,
 // perf: perf-table.mjs's table and verdict, parity summary, pass, failures) and
 // measure-renderer-ab-<tier>.perf.jsonl (perf-ab.mjs rows: concatenate the files of several
 // machines and `node wasm-build/perf-table.mjs all.jsonl` gives the cross-machine table).
-// PASS: every run on the renderer it asked for, every shot a rendered scene, every pair within
+// PASS: every run on the renderer it asked for, its engine drawing, its clock at noon and its
+// weather filed, every view's pose reached, every shot a rendered scene, every pair within
 // MEASURE_PARITY_MIN_SSIM (0.80) and MEASURE_PARITY_MAX_DIFF (0.10, share of pixels), the two
 // runs within 64 u of each other; frame time only reported (MEASURE_PERF_GATE=1 fails where
 // WebGPU is worse than MEASURE_PERF_TOLERANCE, 0.05). Thresholds are provisional: the first
 // run's numbers set them. NOT measured: GPU time per frame (needs engine-side timestamp queries;
 // the GPU engines' busy share over a window is in cpu),
 // a door's cell load, download size (one dual-renderer engine: docs/WEBGPU.md WG3 has the delta).
-// NPCs walk between the two runs of a scene, so a spot with one in view differs by that much.
+// NPCs walk between the two runs of a scene, so a view with one in it differs by that much.
 //
 //   MEASURE_ON=1 HARNESS_RENDERER=webgpu [MEASURE_SCENES="Seyda Neen"] [MEASURE_TIER=high] \
 //     ENGINE_TAG=morrowind:webgpu SCENARIOS="s989" bash ci/jenkins/run-harness.sh
@@ -54,7 +73,9 @@ import { fileURLToPath } from 'node:url';
 import { measuring, num, writeResult } from './_measure.mjs';
 import { compareImages, decodePng, diffImage, encodePng, parityVerdict, sceneStats } from '../image-diff.mjs';
 import { chromeCpuSnapshot, cpuLine, cpuUsage, gpuProcessMemory } from '../gpu-memory.mjs';
-import { abVerdict, bootSummary, cpuTable, frameSummary, wgpuPerfLine } from '../renderer-ab.mjs';
+import { AB_HOUR, AB_WEATHER, abPlan, abVerdict, bootSummary, cpuTable, deadClient, frameSummary, poseApart, pushAll, wgpuPerfLine } from '../renderer-ab.mjs';
+import { SERVER_RULES, poseCheck } from '../look-ab.mjs';
+import { forceWeather, hourStill, pinHour, poseNow, reachPose, settleScene, setupCamera, snapToSpot } from './_fixedpose.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const OUT = join(ROOT, 'wasm-build', 'harness-out', 's989');
@@ -63,6 +84,12 @@ const RENDERERS = (process.env.MEASURE_RENDERERS ?? 'webgl2,webgpu').split(',').
 const TIER = /^(low|mid|high)$/.test(process.env.MEASURE_TIER ?? '') ? process.env.MEASURE_TIER : 'high';
 const SETTLE_S = num('MEASURE_SETTLE_S', 15);
 const SPOT_SETTLE_S = num('MEASURE_SPOT_SETTLE_S', 4);
+const SPOT_MIN_S = num('MEASURE_AB_SPOT_MIN_S', 15);
+const QUIET_S = num('MEASURE_AB_QUIET_S', 4);
+const CAP_S = num('MEASURE_AB_CAP_S', 60);
+const WEATHER_S = num('MEASURE_AB_WEATHER_S', 90);
+const HOUR = num('MEASURE_AB_HOUR', AB_HOUR);
+const PROBE_S = num('MEASURE_AB_PROBE_S', 3);
 const SAMPLE_S = num('MEASURE_SAMPLE_S', 10);
 const MIN_SSIM = num('MEASURE_PARITY_MIN_SSIM', 0.8);
 const MAX_DIFF = num('MEASURE_PARITY_MAX_DIFF', 0.1);
@@ -71,34 +98,50 @@ const PERF_GATE = process.env.MEASURE_PERF_GATE === '1';
 const UNCAPPED = process.env.MEASURE_UNCAPPED !== '0';
 const MACHINE = process.env.MEASURE_MACHINE || process.env.PERF_MACHINE || 'local';
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
+const ONLY = (process.env.MEASURE_SPOTS ?? '').split(',').map((x) => x.trim()).filter(Boolean);
 
-// Offsets from the character's own pose (world units; +y north).
-const ALL_SPOTS = [
-  { name: 'north', dx: 0, dy: 9000, dz: 200 },
-  { name: 'east', dx: 9000, dy: 0, dz: 200 },
-  { name: 'south', dx: 0, dy: -9000, dz: 200 },
-  { name: 'west', dx: -9000, dy: 0, dz: 200 },
-  { name: 'ground', dx: 1500, dy: 3000, dz: -900 },
-];
-const SPOTS = process.env.MEASURE_SPOTS
-  ? ALL_SPOTS.filter((s) => process.env.MEASURE_SPOTS.split(',').map((x) => x.trim()).includes(s.name))
-  : ALL_SPOTS;
+// The views per scene: absolute poses (renderer-ab.mjs AB_SCENES), the same for both renderers.
+let PLAN = null, PLAN_ERROR = null;
+try { PLAN = abPlan(SCENES, ONLY); } catch (e) { PLAN_ERROR = String(e?.message ?? e); }
 
 export const windowSize = process.env.MEASURE_WINDOW || '1280,720';
 export const managedPeer = true; // the server's peer follows the client to Balmora and Vivec
-export const timeoutMs = (SCENES.length * RENDERERS.length * (8 + SPOTS.length * (SPOT_SETTLE_S + SAMPLE_S + 3) / 60 + SETTLE_S / 60) + 15) * 60_000;
-export const serverRules = `\n[time]\nscale = ${num('MEASURE_TIME_SCALE', 0)}\n`;
+const runMinutes = (sc) => 8 + (SETTLE_S + PROBE_S + 60 + WEATHER_S + 60) / 60
+  + sc.views.length * (SPOT_SETTLE_S + QUIET_S + SAMPLE_S + 25) / 60 + new Set(sc.views.map((v) => v.spot)).size * (SPOT_MIN_S + 40) / 60;
+export const timeoutMs = ((PLAN ?? []).reduce((m, sc) => m + RENDERERS.length * runMinutes(sc), 0) + 15) * 60_000;
+// The clock frozen and a rest kept whole on the rester's own sky (OT3-979, s990/s992).
+export const serverRules = SERVER_RULES;
 
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+const errMsg = (e) => String(e?.message ?? e).split('\n')[0].slice(0, 400);
+// Displayed frames over a window (rAF deltas) and, on WebGPU, the frames the engine presented
+// over the same window (Module._omw_webgpu_frames, s992): null where the page cannot say.
 const sampleFrames = (ms) => `new Promise(function(r){var d=[],last=null,end=performance.now()+${ms};`
-  + 'function f(t){if(last!==null)d.push(+(t-last).toFixed(3));last=t;if(t<end)requestAnimationFrame(f);else r(JSON.stringify(d));}'
+  + 'var M=window.Module,g=(M&&M._omw_webgpu_frames)?function(){return Number(M._omw_webgpu_frames());}:null,f0=g?g():null;'
+  + 'function f(t){if(last!==null)d.push(+(t-last).toFixed(3));last=t;if(t<end)requestAnimationFrame(f);else r(JSON.stringify({d:d,presented:g?g()-f0:null}));}'
   + 'requestAnimationFrame(f);})';
 const TAB_MEM = '(async function(){ if (!window.crossOriginIsolated || !performance.measureUserAgentSpecificMemory) return null;'
   + ' var t = new Promise(function(r){ setTimeout(function(){ r(null); }, 25000); });'
   + ' var m = performance.measureUserAgentSpecificMemory().then(function(x){ return Math.round(x.bytes / 1048576); }, function(){ return null; });'
   + ' return Promise.race([m, t]); })()';
 
-async function measureRun(ctx, scene, renderer) {
+/** `ms` of displayed frames and the engine's 1 s means: { raf, eng, presented, frame, engine }. */
+async function sampleWindow(ctx, c, ms) {
+  const rafP = c.evalAsync(sampleFrames(ms));
+  const eng = [];
+  for (const until = Date.now() + ms; Date.now() < until;) {
+    await ctx.sleep(1000);
+    const v = Number(await c.eval('window.__frameMs || 0').catch(() => 0));
+    if (v > 0) eng.push(v);
+  }
+  const r = JSON.parse(await rafP);
+  const raf = Array.isArray(r) ? r : r.d;
+  const presented = Array.isArray(r) || r.presented === null || r.presented === undefined ? null : Number(r.presented);
+  return { raf, eng, presented, frame: frameSummary(raf), engine: frameSummary(eng) };
+}
+
+async function measureRun(ctx, sc, renderer) {
+  const scene = sc.scene;
   const name = `ab-${renderer === 'webgpu' ? 'gpu' : 'gl2'}-${slug(scene)}`.slice(0, 40);
   const dir = join(OUT, slug(scene));
   mkdirSync(dir, { recursive: true });
@@ -112,37 +155,88 @@ async function measureRun(ctx, scene, renderer) {
     await c.waitFor('String(window.omw.state.baselineReady||"") === "1"', 180_000, 'the character is settled').catch(() => {});
     await ctx.sleep(SETTLE_S * 1000);
     const boot = bootSummary(JSON.parse(await c.eval('JSON.stringify(window.__omwBoot || {})')), harnessJoinS);
-    const pose = JSON.parse(await c.eval('window.omw.state.pose||"null"'));
+    const pose = await poseNow(c);
     assert.ok(pose, `${scene} ${renderer}: the client has a pose`);
-    const shots = [], frameMs = [], engineMs = [];
+    const run = { renderer: c.renderer, pose, boot, problems: [], dead: null, shots: [], frameMs: [] };
+
+    // Is the engine drawing at all? A dead pump answers nothing the steps below wait for.
+    const probe = await sampleWindow(ctx, c, PROBE_S * 1000);
+    const dead0 = deadClient(probe);
+    if (dead0) {
+      run.dead = `after the boot: ${dead0}`;
+      ctx.log(`${scene} ${renderer}: ENGINE NOT DRAWING ${run.dead}`);
+      return { ...run, frame: probe.frame, engine: probe.engine, presented: probe.presented };
+    }
+
+    // Noon on a frozen clock, then the first spot, its sky forced Clear, first person.
+    const clock = await pinHour(ctx, c, HOUR);
+    run.clock = { h0: clock.h0, rest: clock.rest, hour: clock.hour, requests: clock.requests, refused: clock.refused };
+    if (clock.problem) run.problems.push(clock.problem);
+    ctx.log(`${scene} ${renderer}: hour ${clock.h0} -> ${clock.hour} (want ${HOUR})${clock.problem ? ` WRONG: ${clock.problem}` : ''}`);
+    await snapToSpot(ctx, c, sc.views[0]);
+    run.weatherFiled = await forceWeather(ctx, c, sc.regions, AB_WEATHER, sc.ref);
+    for (const r of sc.regions) if (!run.weatherFiled.includes(r)) run.problems.push(`Clear not filed in ${r} (ChangeWeather on ${sc.ref})`);
+    run.camera = await setupCamera(ctx, c, sc.ref);
+    ctx.log(`${scene} ${renderer}: Clear filed in ${run.weatherFiled.join(', ') || 'nothing'}; camera ${run.camera}, vanity off; ${WEATHER_S} s for the sky`);
+    await ctx.sleep(WEATHER_S * 1000);
+
+    const engineMs = [];
     const cpuRun0 = chromeCpuSnapshot(c.chromePid);
-    for (const s of SPOTS) {
-      await c.eval(`window.omw.send('face:${Math.round(pose.x + s.dx)},${Math.round(pose.y + s.dy)},${Math.round(pose.z + s.dz)}'); 1`);
-      await ctx.sleep(SPOT_SETTLE_S * 1000);
-      const png = join(dir, `${renderer}-${s.name}.png`);
+    let spot = null;
+    for (const v of sc.views) {
+      const firstAtSpot = v.spot !== spot;
+      let reached;
+      try {
+        reached = await reachPose(ctx, c, v, { snap: firstAtSpot, rec: sc.ref });
+      } catch (e) {
+        run.shots.push({ spot: v.name, error: `pose: ${errMsg(e)}` });
+        ctx.log(`${scene} ${renderer} ${v.name}: POSE FAILED ${errMsg(e)}`);
+        if (firstAtSpot) spot = null; // the next view of this spot snaps again
+        continue;
+      }
+      if (firstAtSpot) {
+        spot = v.spot;
+        const region = String(await c.eval('window.omw.state.region||""').catch(() => ''));
+        if (region && !sc.regions.some((r) => r.toLowerCase() === region.toLowerCase())) run.problems.push(`${v.name}: the ${v.spot} spot is in ${region}, whose weather was not forced`);
+      }
+      const st = await settleScene(ctx, c, { minS: firstAtSpot ? SPOT_MIN_S : SPOT_SETTLE_S, quietS: QUIET_S, capS: CAP_S });
+      // The settle may take a while: the pose is read again right before the shot.
+      let chk = poseCheck(v, await poseNow(c));
+      if (!chk.ok) {
+        try { chk = await reachPose(ctx, c, v, { snap: chk.moved, rec: sc.ref }); } catch (e) {
+          run.shots.push({ spot: v.name, error: `pose drifted before the shot: ${errMsg(e)}` });
+          ctx.log(`${scene} ${renderer} ${v.name}: POSE DRIFTED ${errMsg(e)}`);
+          continue;
+        }
+      }
+      const png = join(dir, `${renderer}-${v.name}.png`);
       await c.screenshot(png);
       const stats = sceneStats(decodePng(readFileSync(png)));
       const cpu0 = chromeCpuSnapshot(c.chromePid);
-      const rafP = c.evalAsync(sampleFrames(SAMPLE_S * 1000));
-      const eng = [];
-      const until = Date.now() + SAMPLE_S * 1000;
-      while (Date.now() < until) {
-        await ctx.sleep(1000);
-        const v = Number(await c.eval('window.__frameMs || 0').catch(() => 0));
-        if (v > 0) eng.push(v);
-      }
-      const raf = JSON.parse(await rafP);
+      const w = await sampleWindow(ctx, c, SAMPLE_S * 1000);
       const cpu = cpuUsage(cpu0, chromeCpuSnapshot(c.chromePid));
-      frameMs.push(...raf); engineMs.push(...eng);
-      const f = frameSummary(raf);
+      pushAll(run.frameMs, w.raf); pushAll(engineMs, w.eng);
+      const dead = deadClient(w);
       // OT3-983: the WebGPU recording's own breakdown (wgpu_scene.cpp, a 5 s window): where the
       // CPU time of a frame goes (drawMs inside Scene::draw, lookups, encoder calls, uploads).
       const wgpuPerf = renderer === 'webgpu'
         ? JSON.parse(await c.eval('JSON.stringify(globalThis.__omwWgpuPerf || null)').catch(() => 'null')) : null;
-      shots.push({ spot: s.name, png, scene: stats, frame: f, engine: frameSummary(eng), cpu, wgpuPerf });
-      ctx.log(`${scene} ${renderer} ${s.name}: frame p50 ${f.p50} p95 ${f.p95} p99 ${f.p99} ms (${f.frames} frames), engine p50 ${frameSummary(eng).p50} ms, ${stats.colours} colours lum ${stats.meanLum}`);
-      ctx.log(`${scene} ${renderer} ${s.name}: ${cpuLine(cpu)}`);
-      if (wgpuPerf) ctx.log(`${scene} ${renderer} ${s.name}: wgpu perf ${wgpuPerfLine(wgpuPerf)}`);
+      run.shots.push({ spot: v.name, png, scene: stats, frame: w.frame, engine: w.engine, presented: w.presented, cpu, wgpuPerf, dead,
+        pose: chk.measured, poseTries: reached.tries ?? 1, settleS: Math.round(st.verdict.atMs / 100) / 10, settled: st.verdict.settled, settleReason: st.verdict.reason });
+      ctx.log(`${scene} ${renderer} ${v.name}: pose ${JSON.stringify({ x: chk.measured.x, y: chk.measured.y, z: chk.measured.z, yaw: chk.measured.yaw, pitch: chk.measured.pitch, cam: chk.measured.cam?.mode })}, `
+        + `settled ${Math.round(st.verdict.atMs / 100) / 10} s${st.verdict.settled ? '' : ` NOT (${st.verdict.reason})`}; frame p50 ${w.frame.p50} p95 ${w.frame.p95} p99 ${w.frame.p99} ms (${w.frame.frames} frames`
+        + `${w.presented === null ? '' : `, ${w.presented} presented`}), engine p50 ${w.engine.p50} ms, ${stats.colours} colours lum ${stats.meanLum}`);
+      ctx.log(`${scene} ${renderer} ${v.name}: ${cpuLine(cpu)}`);
+      if (wgpuPerf) ctx.log(`${scene} ${renderer} ${v.name}: wgpu perf ${wgpuPerfLine(wgpuPerf)}`);
+      if (dead) {
+        run.dead = `${v.name}: ${dead}`;
+        ctx.log(`${scene} ${renderer}: ENGINE NOT DRAWING ${run.dead} (the remaining views are not measured)`);
+        break;
+      }
+    }
+    if (!run.dead && run.clock) {
+      const late = await hourStill(c, run.clock, HOUR);
+      if (late) run.problems.push(late);
     }
     const cpu = cpuUsage(cpuRun0, chromeCpuSnapshot(c.chromePid));
     const heap = await c.cdp('Runtime.getHeapUsage').catch(() => null);
@@ -156,33 +250,38 @@ async function measureRun(ctx, scene, renderer) {
     };
     ctx.log(`${scene} ${renderer}: ${c.renderer?.tag}, first frame ${boot.firstFrameS} s, joined ${boot.harnessJoinS} s, js ${memory.jsHeapUsedMb} MB, wasm ${memory.wasmHeapMb} MB, gpu ${memory.gpu.drm ? `${memory.gpu.drm.totalMb} MB (${memory.gpu.drm.driver}, local ${memory.gpu.drm.localMb} MB)` : memory.gpu.error ?? `rss ${memory.gpu.rssMb} MB`}`);
     ctx.log(`${scene} ${renderer} whole run: ${cpuLine(cpu)}`);
-    return { renderer: c.renderer, pose, boot, frame: frameSummary(frameMs), engine: frameSummary(engineMs), frameMs, memory, cpu, shots };
+    for (const p of run.problems) ctx.log(`${scene} ${renderer}: PROBLEM ${p}`);
+    return { ...run, frame: frameSummary(run.frameMs), engine: frameSummary(engineMs), memory, cpu };
   } catch (e) {
-    ctx.log(`${scene} ${renderer}: ERROR ${String(e?.message ?? e).split('\n')[0]}`);
+    ctx.log(`${scene} ${renderer}: ERROR ${errMsg(e)}`);
     return { error: String(e?.message ?? e).slice(0, 4000) };
   } finally {
     await c?.close?.();
   }
 }
 
-function parityOf(scene, runs) {
+function parityOf(sc, runs) {
   const [a, b] = ['webgl2', 'webgpu'].map((r) => runs[r]);
-  if (!a || !b || a.error || b.error) return [];
-  const apart = a.pose && b.pose ? Math.hypot(a.pose.x - b.pose.x, a.pose.y - b.pose.y, (a.pose.z ?? 0) - (b.pose.z ?? 0)) : NaN;
-  return SPOTS.map((s) => {
-    const sa = a.shots.find((x) => x.spot === s.name), sb = b.shots.find((x) => x.spot === s.name);
-    if (!sa || !sb) return { spot: s.name, error: 'a screenshot is missing' };
+  // A run that errored or whose engine was not drawing has its own failure line; no pairs.
+  if (!a || !b || a.error || b.error || a.dead || b.dead) return [];
+  const out = [];
+  for (const v of sc.views) {
+    const sa = a.shots.find((x) => x.spot === v.name), sb = b.shots.find((x) => x.spot === v.name);
+    if (sa?.error || sb?.error) continue; // the pose failure is the run's line
+    if (!sa || !sb) { out.push({ spot: v.name, error: 'a screenshot is missing' }); continue; }
     try {
       const ia = decodePng(readFileSync(sa.png)), ib = decodePng(readFileSync(sb.png));
       const cmp = compareImages(ia, ib);
-      const diff = join(dirname(sa.png), `${s.name}-diff.png`);
+      const diff = join(dirname(sa.png), `${v.name}-diff.png`);
       writeFileSync(diff, encodePng(diffImage(ia, cmp)));
-      const v = parityVerdict(cmp, { minSsim: MIN_SSIM, maxDiffShare: MAX_DIFF });
-      return { spot: s.name, ssim: cmp.ssim, diffShare: cmp.diffShare, meanDelta: cmp.meanDelta, poseApart: Number.isFinite(apart) ? Math.round(apart) : null, diff, ...v };
+      const verdict = parityVerdict(cmp, { minSsim: MIN_SSIM, maxDiffShare: MAX_DIFF });
+      const apart = poseApart(sa.pose, sb.pose);
+      out.push({ spot: v.name, ssim: cmp.ssim, diffShare: cmp.diffShare, meanDelta: cmp.meanDelta, poseApart: Number.isFinite(apart) ? Math.round(apart) : null, diff, ...verdict });
     } catch (e) {
-      return { spot: s.name, error: String(e?.message ?? e) };
+      out.push({ spot: v.name, error: String(e?.message ?? e) });
     }
-  });
+  }
+  return out;
 }
 
 const engineFiles = () => Object.fromEntries(['openmw.wasm', 'openmw.wasm.br', 'openmw.js', 'openmw.js.br', 'openmw.data', 'openmw.data.br']
@@ -195,17 +294,19 @@ export default async function run(ctx) {
   if (!/^webgpu-/.test(process.env.SMOKE_GL ?? '')) {
     ctx.log(`NOTE: SMOKE_GL=${process.env.SMOKE_GL ?? '(unset)'}: the WebGPU client needs the WEBGPU=1 harness image (HARNESS_RENDERER=webgpu); it fails fast without a Vulkan adapter`);
   }
+  assert.ok(PLAN, `the plan: ${PLAN_ERROR}`);
   mkdirSync(OUT, { recursive: true });
-  ctx.log(`scenes ${SCENES.join(' | ')}; renderers ${RENDERERS.join(',')}; tier ${TIER}; window ${windowSize}; spots ${SPOTS.map((s) => s.name).join(',')}; `
-    + `${SAMPLE_S} s a spot, frame cap ${UNCAPPED ? 'off' : 'on'}; parity ssim >= ${MIN_SSIM}, diff <= ${MAX_DIFF}`);
+  ctx.log(`scenes ${SCENES.join(' | ')}; renderers ${RENDERERS.join(',')}; tier ${TIER}; window ${windowSize}; hour ${HOUR}, weather Clear (${WEATHER_S} s); `
+    + `views ${PLAN.map((sc) => `${sc.scene}: ${sc.views.map((v) => v.name).join(',')}`).join('; ')}; `
+    + `${SAMPLE_S} s a view, frame cap ${UNCAPPED ? 'off' : 'on'}; parity ssim >= ${MIN_SSIM}, diff <= ${MAX_DIFF}; budget ${Math.round(timeoutMs / 60_000)} min`);
   const scenes = [];
-  for (const scene of SCENES) {
+  for (const sc of PLAN) {
     const runs = {};
-    for (const r of RENDERERS) runs[r] = await measureRun(ctx, scene, r);
-    const parity = parityOf(scene, runs);
-    for (const p of parity) ctx.log(`${scene} parity ${p.spot}: ${p.error ?? `ssim ${p.ssim}, ${Math.round(p.diffShare * 1000) / 10}% differ, apart ${p.poseApart} u -> ${p.pass ? 'ok' : p.reasons.join(', ')}`}`);
+    for (const r of RENDERERS) runs[r] = await measureRun(ctx, sc, r);
+    const parity = parityOf(sc, runs);
+    for (const p of parity) ctx.log(`${sc.scene} parity ${p.spot}: ${p.error ?? `ssim ${p.ssim}, ${Math.round(p.diffShare * 1000) / 10}% differ, apart ${p.poseApart} u -> ${p.pass ? 'ok' : p.reasons.join(', ')}`}`);
     // The raw rAF deltas stay out of the report (thousands a run): their summary is in run.frame.
-    scenes.push({ scene, runs, parity });
+    scenes.push({ scene: sc.scene, views: sc.views, runs, parity });
   }
   const verdict = abVerdict({ machine: MACHINE, scenes, thresholds: { perfTolerance: PERF_TOL, perfGate: PERF_GATE, maxPoseApart: 64 } });
   // OT3-960 (4): where each run's frame time went, side by side. Numbers, no verdict.
@@ -217,7 +318,7 @@ export default async function run(ctx) {
   for (const sc of scenes) for (const r of Object.values(sc.runs)) delete r.frameMs;
   const thresholds = { minSsim: MIN_SSIM, maxDiffShare: MAX_DIFF, perfTolerance: PERF_TOL, perfGate: PERF_GATE, maxPoseApart: 64 };
   const file = writeResult(`measure-renderer-ab-${TIER}`, { measure: 'renderer-ab', ticket: 'OT3-257', machine: MACHINE, tier: TIER,
-    window: windowSize, smokeGl: process.env.SMOKE_GL ?? null, uncapped: UNCAPPED, timeScale: num('MEASURE_TIME_SCALE', 0), thresholds,
+    window: windowSize, smokeGl: process.env.SMOKE_GL ?? null, uncapped: UNCAPPED, hour: HOUR, weather: 'clear', thresholds,
     engineFiles: engineFiles(), scenes, perf: verdict.perf, cpu, parity: verdict.parity, pass: verdict.pass, failures: verdict.failures });
   writeFileSync(file.replace(/\.json$/, '.perf.jsonl'), verdict.rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
   ctx.log(`perf: ${verdict.perf.verdict}${verdict.perf.worse.length ? `: ${verdict.perf.worse.join('; ')}` : ''}`);

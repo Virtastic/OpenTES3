@@ -1,0 +1,163 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// OT3-257: what s989 (WebGPU vs WebGL2) got wrong on 6ad759d4, pinned without a browser.
+//  1. Its views were compass turns from wherever ?start= put the character, in whatever sky the
+//     world had: Balmora's start is on the hill east of the town, and in rain at dusk three of its
+//     four turns faced the hillside ("not a rendered scene"). Now: fixed absolute poses per scene
+//     (renderer-ab.mjs AB_SCENES / abPlan), noon, Clear, first person, read back before the shot.
+//  2. The WebGPU client's pump was dead, so each 10 s sample held ~65,000 empty rAF ticks and a
+//     spread call (Math.max(...xs), frameMs.push(...raf)) threw "Maximum call stack size exceeded"
+//     for all three WebGPU runs. Now every reduction is a loop, and a dead client is one plain
+//     line (deadClient), its frames out of the perf rows.
+// Skips when wasm-build/ is absent (the peer image's npm test sees server/ only).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const ROOT = join(import.meta.dirname, '..', '..');
+const WB = join(ROOT, 'wasm-build');
+const opts = existsSync(join(WB, 'renderer-ab.mjs')) ? {} : { skip: 'wasm-build/ is not part of the server image' };
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type Any = any;
+const load = async (): Promise<Any> => import(join(WB, 'renderer-ab.mjs'));
+
+test('OT3-257 s989 pose plan: fixed absolute views per scene, contiguous per spot, the same for both renderers', opts, async () => {
+  const r = await load();
+  const plan = r.abPlan(['Seyda Neen', 'Balmora', 'Vivec']);
+  assert.deepEqual(plan.map((p: Any) => p.scene), ['Seyda Neen', 'Balmora', 'Vivec']);
+  for (const sc of plan) {
+    assert.ok(sc.views.length >= 3, `${sc.scene}: at least three views`);
+    assert.match(sc.ref, /^\S/, `${sc.scene}: a record for the mwscript: hook`);
+    assert.ok(sc.regions.length >= 1 && sc.regions.every((x: string) => / Region$/.test(x)), `${sc.scene}: the regions its weather is forced in`);
+    const names = new Set<string>();
+    const seen: string[] = [];
+    for (const v of sc.views) {
+      assert.ok(!names.has(v.name), `${sc.scene}: view ${v.name} is unique`);
+      names.add(v.name);
+      for (const k of ['x', 'y', 'z', 'yaw', 'pitch']) assert.ok(Number.isFinite(v[k]), `${sc.scene} ${v.name}: ${k} is a number`);
+      assert.ok(v.yaw > -180 && v.yaw <= 180, `${sc.scene} ${v.name}: yaw in (-180, 180]`);
+      assert.ok(v.pitch >= -10 && v.pitch <= 30, `${sc.scene} ${v.name}: pitch looks at the scene, not the sky or the feet`);
+      // A spot's views come one after the other: the run snaps once per spot.
+      if (seen[seen.length - 1] !== v.spot) { assert.ok(!seen.includes(v.spot), `${sc.scene}: the ${v.spot} views are contiguous`); seen.push(v.spot); }
+    }
+  }
+  // Absolute, not offsets from the joined pose: 6ad759d4's Balmora character stood at -12338,-12255
+  // on the hill east of the town; no Balmora view stands there.
+  const balmora = plan[1];
+  for (const v of balmora.views) assert.ok(Math.hypot(v.x - -12338, v.y - -12255) > 2000, `Balmora ${v.name} is not on the start hill`);
+  assert.deepEqual(balmora.views.find((v: Any) => v.name === 'river'), { name: 'river', spot: 'port', x: -21319, y: -18232, z: 1300, yaw: 20.4, pitch: 1.3,
+    what: 'from the strider port north along the Odai into Balmora' });
+  // Seyda Neen's views are s990's spawn views (rendered scenes at noon in Clear on 01d9ab99).
+  const la: Any = await import(join(WB, 'look-ab.mjs'));
+  for (const v of plan[0].views) {
+    const s990 = la.poseOf(v.name);
+    assert.deepEqual([v.x, v.y, v.yaw, v.pitch], [s990.x, s990.y, s990.yaw, s990.pitch], `Seyda Neen ${v.name} is s990's`);
+  }
+  // Names as ?start= takes them, any case; MEASURE_SPOTS keeps named views; nothing guessed.
+  assert.equal(r.abPlan(['  balmora ']).length, 1);
+  assert.deepEqual(r.abPlan(['Seyda Neen'], ['street', 'coast'])[0].views.map((v: Any) => v.name), ['street', 'coast']);
+  assert.throws(() => r.abPlan(['Ald-ruhn']), /no fixed views for scene "Ald-ruhn"/);
+  assert.throws(() => r.abPlan(['Vivec'], ['north']), /keeps no view of Vivec/);
+  assert.equal(r.AB_HOUR, 12);
+  assert.equal(r.AB_WEATHER, la.WEATHER.clear);
+  assert.equal(r.poseApart({ x: 0, y: 0, z: 0 }, { x: 3, y: 4, z: 0 }), 5);
+  assert.ok(Number.isNaN(r.poseApart(null, { x: 0, y: 0 })));
+});
+
+test('OT3-257 s989 wiring: noon, Clear on the scene\'s ref, first person, the pose read back before the shot', opts, () => {
+  const s = readFileSync(join(WB, 'mp-scenarios', 's989-renderer-ab.mjs'), 'utf8');
+  assert.match(s, /export const serverRules = SERVER_RULES;/);
+  assert.match(s, /let PLAN = null, PLAN_ERROR = null;\ntry \{ PLAN = abPlan\(SCENES, ONLY\); \}/);
+  for (const re of [/await pinHour\(ctx, c, HOUR\)/, /await forceWeather\(ctx, c, sc\.regions, AB_WEATHER, sc\.ref\)/, /await setupCamera\(ctx, c, sc\.ref\)/,
+    /await ctx\.sleep\(WEATHER_S \* 1000\)/, /reachPose\(ctx, c, v, \{ snap: firstAtSpot, rec: sc\.ref \}\)/, /hourStill\(c, run\.clock, HOUR\)/]) assert.match(s, re);
+  // The order inside a view: pose, settle, the pose again, then the shot.
+  const at = (x: string) => { const i = s.indexOf(x); assert.ok(i >= 0, x); return i; };
+  assert.ok(at('reachPose(ctx, c, v, { snap: firstAtSpot') < at('await settleScene(ctx, c,'));
+  assert.ok(at('await settleScene(ctx, c,') < at('let chk = poseCheck(v, await poseNow(c));'));
+  assert.ok(at('let chk = poseCheck(v, await poseNow(c));') < at('await c.screenshot(png);'));
+  // The old compass turns from the joined pose are gone.
+  assert.doesNotMatch(s, /pose\.x \+ s\.dx/);
+  assert.doesNotMatch(s, /ALL_SPOTS/);
+  // A dead client: probed after the boot, and every view's sample judged.
+  assert.match(s, /const dead0 = deadClient\(probe\);/);
+  assert.match(s, /const dead = deadClient\(w\);/);
+  const fp = readFileSync(join(WB, 'mp-scenarios', '_fixedpose.mjs'), 'utf8');
+  assert.match(fp, /export async function setupCamera\(ctx, c, rec = 'fargoth'\)/);
+  assert.match(fp, /await runLine\(ctx, c, rec, `ChangeWeather "\$\{region\}" \$\{weather\}`\)/);
+});
+
+test('OT3-257 safe reductions: 200,000 frame times summarise, merge and judge without a stack overflow', opts, async () => {
+  const r = await load();
+  const N = 200_000;
+  const xs = Array.from({ length: N }, (_, i) => 0.1 + (i % 7) / 100);
+  xs[123_456] = 9.5;
+  assert.equal(r.maxOf(xs), 9.5);
+  assert.equal(r.minOf(xs), 0.1);
+  assert.equal(r.maxOf([]), -Infinity);
+  assert.equal(r.minOf([]), Infinity);
+  const f = r.frameSummary(xs); // the old Math.max(...xs) threw "Maximum call stack size exceeded" here
+  assert.equal(f.frames, N);
+  assert.equal(f.max, 9.5);
+  const all: number[] = [];
+  r.pushAll(all, xs); r.pushAll(all, xs);
+  assert.equal(all.length, 2 * N);
+  // A whole run of them (6ad759d4: 5 views x ~65,000) through the verdict and the perf rows.
+  const run = (chosen: string, frameMs: number[]) => ({ renderer: { chosen }, boot: { firstFrameS: 20 }, frameMs, shots: [] });
+  const v = r.abVerdict({ machine: 'arc', scenes: [{ scene: 'Seyda Neen', runs: { webgl2: run('webgl2', all), webgpu: run('webgpu', all) }, parity: [] }] });
+  assert.equal(v.rows.length, 2);
+  assert.equal(v.rows[0].samples, 2 * N);
+  // perf-ab.mjs (its CLI computes min/max inline), look-ab, shadow-swim: same rule.
+  const pt: Any = await import(join(WB, 'look-ab.mjs'));
+  const many = Array.from({ length: N }, (_, i) => ({ t: i * 10, misses: 0, bytes: 0, pagingGroups: 1, pagingInstances: 1, inFlight: i === N - 1 ? 2 : 0, frameMs: 20 }));
+  assert.match(pt.settleVerdict(many, { minMs: 0, quietMs: 4000, capMs: 1e12 }).reason, /2 read\(s\) in flight/);
+  const ss: Any = await import(join(WB, 'shadow-swim.mjs'));
+  assert.equal(ss.shareStats(Array.from({ length: N }, (_, i) => (i === 7 ? 0.9 : 0.1))).max, 0.9);
+});
+
+test('OT3-257 no spread call over a measured array in the measurement code', opts, () => {
+  // f(...arr) passes one argument per element: past ~100,000 elements Node's stack is gone.
+  const files = ['renderer-ab.mjs', 'perf-ab.mjs', 'perf-table.mjs', 'look-ab.mjs', 'image-diff.mjs', 'gpu-memory.mjs', 'shadow-swim.mjs', 'webgpu-walk.mjs',
+    'mp-scenarios/s989-renderer-ab.mjs', 'mp-scenarios/_fixedpose.mjs', 'mp-scenarios/_measure.mjs'];
+  for (const f of files) {
+    const p = join(WB, f);
+    if (!existsSync(p)) continue;
+    readFileSync(p, 'utf8').split('\n').forEach((line, i) => {
+      const code = line.replace(/\/\/.*$/, '').replace(/^\s*\*.*$/, '');
+      assert.doesNotMatch(code, /Math\.(max|min)\(\s*\.\.\./, `${f}:${i + 1}: Math.max/min over a spread`);
+      assert.doesNotMatch(code, /\.(push|unshift)\(\s*\.\.\./, `${f}:${i + 1}: push(...) of an array`);
+      assert.doesNotMatch(code, /\.apply\(\s*(null|Math)\s*,/, `${f}:${i + 1}: apply over an array`);
+    });
+  }
+});
+
+test('OT3-257 dead client: an empty requestAnimationFrame is "the engine is not drawing", not a frame time', opts, async () => {
+  const r = await load();
+  // s989 Seyda Neen webgpu north on 6ad759d4: p50 0.15 ms over 65408 frames, engine p50 null.
+  const deadFrame = r.frameSummary(Array.from({ length: 65_408 }, (_, i) => (i % 3 ? 0.15 : 0.14)));
+  const dead = r.deadClient({ frame: deadFrame, engine: r.frameSummary([]) });
+  assert.match(dead, /^the engine is not drawing: displayed frames p50 0\.15 ms over 65408 frames \(an empty requestAnimationFrame\), engine p50 none/);
+  // Balmora ground: one engine mean of 0.01 ms got through; still dead.
+  assert.match(r.deadClient({ frame: deadFrame, engine: r.frameSummary([0.01]) }), /engine p50 0\.01 ms/);
+  // A WebGPU client that presented nothing, whatever its rAF says.
+  assert.match(r.deadClient({ frame: r.frameSummary(Array(300).fill(16.7)), engine: r.frameSummary([16]), presented: 0 }), /0 WebGPU frames presented over 300 displayed frames/);
+  // Live clients: the WebGL2 runs of the same evening, a fast uncapped one, WebGL2 (presented null).
+  assert.equal(r.deadClient({ frame: r.frameSummary(Array(325).fill(25.08)), engine: r.frameSummary([27.37]) }), null);
+  assert.equal(r.deadClient({ frame: r.frameSummary(Array(5000).fill(0.9)), engine: r.frameSummary([2.5]) }), null);
+  assert.equal(r.deadClient({ frame: r.frameSummary(Array(300).fill(16)), engine: r.frameSummary([16]), presented: 280 }), null);
+  assert.equal(r.deadClient({ frame: r.frameSummary([]), engine: r.frameSummary([]) }), null);
+
+  // The verdict: one plain line, its shots not judged, its frames not in the perf rows.
+  const live = { renderer: { chosen: 'webgl2' }, boot: { firstFrameS: 15 }, frameMs: Array(300).fill(25), shots: [{ spot: 'street', scene: { scene: true, colours: 341, dominant: 0.2, meanLum: 52 } }] };
+  const gone = { renderer: { chosen: 'webgpu', adapter: 'intel/gen-12hp' }, boot: { firstFrameS: 17 }, frameMs: Array(65_000).fill(0.15), dead: `street: ${dead}`,
+    shots: [{ spot: 'street', scene: { scene: false, colours: 59, dominant: 0.9, meanLum: 12.4 } }] };
+  const v = r.abVerdict({ machine: 'arc', scenes: [{ scene: 'Seyda Neen', runs: { webgl2: live, webgpu: gone }, parity: [] }] });
+  assert.equal(v.pass, false);
+  assert.deepEqual(v.failures, [`Seyda Neen webgpu: street: ${dead}`]);
+  assert.deepEqual(v.rows.map((x: Any) => x.renderer), ['webgl2'], 'a dead client is no WebGPU frame time');
+  // A view whose pose was not reached, and a run's own problems, are failures too.
+  const posed = { ...live, problems: ['Clear not filed in West Gash Region (ChangeWeather on a_siltstrider)'], shots: [{ spot: 'river', error: 'pose: pose not reached after 4 tries' }] };
+  const w = r.abVerdict({ machine: 'arc', scenes: [{ scene: 'Balmora', runs: { webgl2: posed }, parity: [] }] });
+  assert.deepEqual(w.failures, ['Balmora webgl2: Clear not filed in West Gash Region (ChangeWeather on a_siltstrider)', 'Balmora webgl2 river: pose: pose not reached after 4 tries']);
+});

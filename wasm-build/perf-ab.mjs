@@ -128,8 +128,8 @@ console.log(JSON.stringify({
   label: LABEL,
   samples: frameMs.length,
   frameMsMedian: med(frameMs),
-  frameMsMin: frameMs.length ? Math.min(...frameMs) : 0,
-  frameMsMax: frameMs.length ? Math.max(...frameMs) : 0,
+  frameMsMin: frameMs.length ? frameMs.reduce((a, b) => (b < a ? b : a)) : 0, // a loop, not a spread call: any length (OT3-257)
+  frameMsMax: frameMs.length ? frameMs.reduce((a, b) => (b > a ? b : a)) : 0,
   frameMsP99: frameMs.length ? [...frameMs].sort((x, y) => x - y)[Math.min(frameMs.length - 1, Math.floor(0.99 * frameMs.length))] : 0,
   firstFrameS,
   machine: process.env.PERF_MACHINE || null,

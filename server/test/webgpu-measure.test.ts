@@ -254,7 +254,7 @@ test('s989 is wired: a MEASURE_ON scenario on both renderers per client, documen
   assert.match(s, /startCell: scene, renderer,/, 'each run asks launchClient for its renderer');
   assert.match(s, /from '\.\.\/image-diff\.mjs'/); assert.match(s, /from '\.\.\/gpu-memory\.mjs'/); assert.match(s, /from '\.\.\/renderer-ab\.mjs'/);
   assert.match(s, /writeResult\(`measure-renderer-ab-\$\{TIER\}`/);
-  assert.match(s, /\[time\]\\nscale = /, 'the clock is frozen so both runs see the same sky');
+  assert.match(s, /export const serverRules = SERVER_RULES;/, 'the clock is frozen (look-ab.mjs SERVER_RULES) so both runs see the same sky');
   const h = readFileSync(join(WB, 'mp-harness.mjs'), 'utf8');
   assert.match(h, /chromePid: chrome\.pid,/);
   assert.match(h, /'--headless=new', \.\.\.glArgs, \.\.\.\(Array\.isArray\(opts\.chromeArgs\) \? opts\.chromeArgs : \[\]\),/);
@@ -351,9 +351,9 @@ test('OT3-960 gpu-memory: CPU time per Chrome process type and thread, GPU engin
 
   // s989 samples it per spot and per run, logs it and puts the table in the report
   const s = readFileSync(join(WB, 'mp-scenarios', 's989-renderer-ab.mjs'), 'utf8');
-  assert.match(s, /const cpu0 = chromeCpuSnapshot\(c\.chromePid\);\s*const rafP = c\.evalAsync/);
+  assert.match(s, /const cpu0 = chromeCpuSnapshot\(c\.chromePid\);\s*const w = await sampleWindow\(ctx, c, SAMPLE_S \* 1000\);/);
   assert.match(s, /const cpu = cpuUsage\(cpu0, chromeCpuSnapshot\(c\.chromePid\)\);/);
-  assert.match(s, /shots\.push\(\{ spot: s\.name, png, scene: stats, frame: f, engine: frameSummary\(eng\), cpu, wgpuPerf \}\);/);
-  assert.match(s, /frameMs, memory, cpu, shots \};/);
+  assert.match(s, /run\.shots\.push\(\{ spot: v\.name, png, scene: stats, frame: w\.frame, engine: w\.engine, presented: w\.presented, cpu, wgpuPerf, dead,/);
+  assert.match(s, /return \{ \.\.\.run, frame: frameSummary\(run\.frameMs\), engine: frameSummary\(engineMs\), memory, cpu \};/);
   assert.match(s, /perf: verdict\.perf, cpu, parity:/);
 });

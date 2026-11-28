@@ -284,7 +284,7 @@ export function quantile(xs, q) {
 export function shareStats(xs) {
   const v = xs.filter(Number.isFinite);
   if (!v.length) return { n: 0, mean: null, p50: null, p95: null, max: null };
-  return { n: v.length, mean: r4(v.reduce((s, x) => s + x, 0) / v.length), p50: quantile(v, 0.5), p95: quantile(v, 0.95), max: Math.max(...v) };
+  return { n: v.length, mean: r4(v.reduce((s, x) => s + x, 0) / v.length), p50: quantile(v, 0.5), p95: quantile(v, 0.95), max: v.reduce((a, b) => (b > a ? b : a)) };
 }
 
 /** The numbers each variant x view is read by (null where a leg is missing). */

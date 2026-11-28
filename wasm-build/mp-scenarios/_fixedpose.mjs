@@ -6,7 +6,7 @@
 // server/test/lookab.test.ts; this is the browser half: first person with the idle vanity orbit
 // off (the orbit turned "the same" view by up to 180 degrees between boots), snapto: + face:,
 // and the pose mirror polled until it says the pose was reached.
-import { POSE_TOL, faceCommand, poseCheck, snapCommand } from '../look-ab.mjs';
+import { POSE_TOL, SETTLE_SAMPLE, faceCommand, hourCheck, poseCheck, restHoursTo, settleVerdict, snapCommand } from '../look-ab.mjs';
 import { runLine } from './_trib.mjs';
 
 export const POSE_TRIES = 4;
@@ -14,11 +14,15 @@ export const POSE_TRIES = 4;
 /** The pose mirror (player.lua: x, y, z, yaw/pitch in radians, cam { mode, yaw, pitch }). */
 export const poseNow = async (c) => JSON.parse(String(await c.eval('window.omw.state.pose||"null"').catch(() => 'null')) || 'null');
 
-/** First person, the vanity orbit off, nothing in the hands; read back (FirstPerson). */
-export async function setupCamera(ctx, c) {
+/**
+ * First person, the vanity orbit off, nothing in the hands; read back (FirstPerson). `rec`: the
+ * record the mwscript: hook runs the lines on (its nearest enabled content ref within the 3x3
+ * cells around the player): Fargoth in Seyda Neen, something standing there elsewhere (s989).
+ */
+export async function setupCamera(ctx, c, rec = 'fargoth') {
   await c.cmd('stance:none').catch(() => {});
-  await runLine(ctx, c, 'fargoth', 'DisableVanityMode');
-  await runLine(ctx, c, 'fargoth', 'PCForce1stPerson');
+  await runLine(ctx, c, rec, 'DisableVanityMode');
+  await runLine(ctx, c, rec, 'PCForce1stPerson');
   const until = Date.now() + 20_000;
   let p = null;
   while (Date.now() < until) {
@@ -50,7 +54,7 @@ export async function snapToSpot(ctx, c, spot, tol = POSE_TOL.xy) {
  * face: from the measured position, the mirror (10 Hz) polled for up to 4 s. Returns the check
  * ({ ok, measured, off, tries, snaps }); throws with the measured pose after POSE_TRIES.
  */
-export async function reachPose(ctx, c, want, { snap = true, tries = POSE_TRIES } = {}) {
+export async function reachPose(ctx, c, want, { snap = true, tries = POSE_TRIES, rec = 'fargoth' } = {}) {
   let chk = null, snaps = 0;
   for (let i = 1; i <= tries; i++) {
     if (snap || chk?.moved) {
@@ -66,8 +70,93 @@ export async function reachPose(ctx, c, want, { snap = true, tries = POSE_TRIES 
       chk = poseCheck(want, await poseNow(c));
       if (chk.ok) return { ...chk, tries: i, snaps };
     }
-    if (chk.camera && chk.measured?.cam && chk.measured.cam.mode !== 'FirstPerson') await setupCamera(ctx, c).catch(() => {});
+    if (chk.camera && chk.measured?.cam && chk.measured.cam.mode !== 'FirstPerson') await setupCamera(ctx, c, rec).catch(() => {});
   }
   throw new Error(`pose not reached after ${tries} tries: wanted ${JSON.stringify({ x: want.x, y: want.y, yaw: want.yaw, pitch: want.pitch })}, `
     + `measured ${JSON.stringify(chk?.measured)}: ${chk?.off.join('; ')}`);
+}
+
+const errMsg = (e) => String(e?.message ?? e).split('\n')[0].slice(0, 400);
+const hourOf = async (c) => Number(JSON.parse(String(await c.eval('window.omw.state.gameTime||"{}"').catch(() => '{}')) || '{}').gameHour);
+
+/**
+ * The character's clock to `hour` on a frozen world clock (s990's rest, OT3-979; the scenario's
+ * serverRules must be look-ab.mjs SERVER_RULES so the rest is kept whole): rest: the hours to it,
+ * wait for its WorldTimeRequest, then for the clock to stop moving (a handed-back rest slews over
+ * ~6 s), then read it. Returns { h0, rest, hour, requests, refused, problem } (problem: null, or
+ * hourCheck's line plus the request counters).
+ */
+export async function pinHour(ctx, c, hour) {
+  const h0 = await hourOf(c);
+  const rest = restHoursTo(h0, hour);
+  const out = { h0, rest, hour: h0, requests: null, refused: null, problem: null };
+  const why = [];
+  if (rest > 0) {
+    const reqs0 = Number(await c.eval('window.omw.state.timeRequests||0').catch(() => 0));
+    await c.cmd(`rest:${rest}`).catch((e) => why.push(`rest:${rest}: ${errMsg(e)}`));
+    const sent = await c.waitFor(`Number(window.omw.state.timeRequests||0) > ${reqs0}`, 15_000, `rest:${rest} sent its WorldTimeRequest`).then(() => true, () => false);
+    if (!sent) why.push(`rest:${rest} sent no WorldTimeRequest (timeRequests stayed ${reqs0})`);
+    let h = await hourOf(c);
+    for (const end = Date.now() + 30_000; Date.now() < end;) {
+      await ctx.sleep(2000);
+      const prev = h;
+      h = await hourOf(c);
+      if (Math.abs(h - prev) < 0.02) break;
+    }
+    out.requests = Number(await c.eval('window.omw.state.timeRequests||0').catch(() => NaN));
+    out.refused = Number(await c.eval('window.omw.state.timeRefused||0').catch(() => NaN));
+  }
+  out.hour = await hourOf(c);
+  const miss = hourCheck({ h0, rest, hour: out.hour, want: hour });
+  if (miss) why.push(`${miss}; timeRequests ${out.requests ?? '-'}, timeRefused ${out.refused ?? '-'}`);
+  out.problem = why.length ? why.join('; ') : null;
+  return out;
+}
+
+/** The clock's verdict later on (after the last shot): null, or hourCheck's line. */
+export async function hourStill(c, { h0, rest }, hour, when = 'after the last shot') {
+  return hourCheck({ h0, rest, hour: await hourOf(c), want: hour, when });
+}
+
+/**
+ * Forces weather index `weather` (look-ab.mjs WEATHER) in each of `regions` the way a quest would
+ * (`ChangeWeather "<region>" <n>` on `rec`, the mwscript: hook: this character's own sky, OT3-278)
+ * and waits until the page has filed each override. Returns the regions filed; logs the others.
+ */
+export async function forceWeather(ctx, c, regions, weather, rec = 'fargoth') {
+  const filed = [];
+  for (const region of regions) {
+    try {
+      await runLine(ctx, c, rec, `ChangeWeather "${region}" ${weather}`);
+      const mark = `w:${region.toLowerCase()}=${weather}`;
+      await c.waitFor(`String(window.omw.state.weatherOverrides||"").split(",").indexOf(${JSON.stringify(mark)}) >= 0`, 30_000, `${c.name}: ${mark} filed`);
+      filed.push(region);
+    } catch (e) {
+      ctx.log(`  ${c.name}: weather ${weather} in ${region} not filed: ${errMsg(e)}`);
+    }
+  }
+  return filed;
+}
+
+/**
+ * Polls the page counters (look-ab.mjs SETTLE_SAMPLE: StreamFS reads, object paging, the frame
+ * mean) every 500 ms until settleVerdict says done: at least minS, quietS without a change, at
+ * most capS (then unsettled, reported). Returns { verdict, first, last }.
+ */
+export async function settleScene(ctx, c, { minS = 6, quietS = 4, capS = 90 } = {}) {
+  const t0 = Date.now();
+  const samples = [];
+  let first = null, last = null, v = null;
+  for (;;) {
+    const s = JSON.parse(String(await c.eval(SETTLE_SAMPLE).catch(() => 'null')) || 'null');
+    if (s) {
+      last = { ...s, t: Date.now() - t0 };
+      first ??= last;
+      samples.push(last);
+    }
+    v = settleVerdict(samples, { minMs: minS * 1000, quietMs: quietS * 1000, capMs: capS * 1000 });
+    if (v.done || Date.now() - t0 > (capS + 30) * 1000) break;
+    await ctx.sleep(500);
+  }
+  return { verdict: v, first, last };
 }

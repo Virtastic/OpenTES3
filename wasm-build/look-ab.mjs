@@ -381,7 +381,7 @@ export function settleVerdict(samples, opts = {}) {
     const w = samples.slice(from);
     const base = w[0];
     for (const k of SETTLE_KEYS) if (last[k] !== base[k]) why.push(`${k} ${base[k]} -> ${last[k]}`);
-    const busy = Math.max(...w.map((s) => s.inFlight || 0));
+    const busy = w.reduce((m, s) => Math.max(m, s.inFlight || 0), 0);
     if (busy > 0) why.push(`${busy} read(s) in flight`);
     const fm = w.map((s) => s.frameMs).filter((x) => x > 0).sort((a, b) => a - b);
     if (fm.length >= 2) {
@@ -421,10 +421,10 @@ export function poseSpread(shots, tol = POSE_TOL) {
   const out = [];
   for (const [view, m] of by) {
     const ps = [...m.values()];
-    const range = (f) => { const v = ps.map(f).filter(Number.isFinite); return v.length ? Math.max(...v) - Math.min(...v) : 0; };
+    const range = (f) => { const v = ps.map(f).filter(Number.isFinite); return v.length ? v.reduce((a, b) => Math.max(a, b)) - v.reduce((a, b) => Math.min(a, b)) : 0; };
     const yaws = ps.map((p) => p.yaw).filter(Number.isFinite);
     const yd = yaws.map((y) => angleDiff(y, yaws[0]));
-    const yawSpread = yd.length ? Math.max(...yd) - Math.min(...yd) : 0;
+    const yawSpread = yd.length ? yd.reduce((a, b) => Math.max(a, b)) - yd.reduce((a, b) => Math.min(a, b)) : 0;
     let xy = 0;
     for (const a of ps) for (const b of ps) xy = Math.max(xy, Math.hypot(a.x - b.x, a.y - b.y));
     const spread = { xy: Math.round(xy), z: range((p) => p.z), yaw: r2(yawSpread), pitch: r2(range((p) => p.pitch)) };
