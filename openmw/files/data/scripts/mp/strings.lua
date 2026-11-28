@@ -99,6 +99,7 @@ return {
         ["cl.hud.down.giveup"] = "Hold G to give up",
         ["cl.hud.down.help"] = "Press H to call for help",
         ["cl.hud.down.help_wait"] = "Help again in {s} s",
+        ["cl.hud.down.hold_left"] = "Up in {s} s",
         ["cl.hud.down.reviving_you"] = "{name} is reviving you",
         ["cl.hud.down.title"] = "You are down",
         ["cl.hud.party.apart"] = "apart",

@@ -19,11 +19,15 @@
 local M = {}
 
 M.RATE = 0.1 -- the seconds tick and the hold bar move; a redraw only when the view changed
-M.W = 320
+M.W = 420 -- the page's panels: width min(420px, 100vw - 32px)
 M.PAD = 8
 M.LINE = { title = 22, ink = 18, gold = 18, muted = 16, key = 16 }
+M.SIZE = { title = 20, ink = 16, gold = 16, muted = 14, key = 14 }
 M.BAR_H, M.BAR_W = 8, 200
 M.GAP = 4
+-- The page's give-up hold (index.html DN_GIVEUP_MS): G, the gamepad's Y or the button, held this
+-- long. The page times it and tells us when it starts and stops (hud:giveup:on|off).
+M.GIVEUP_S = 2
 -- Where the panels sit: the downed panel low in the middle (the page's bottom 9vh), the
 -- reviver's prompt under the crosshair (the page's top 58%). Fractions of the HUD layer.
 M.Y_DOWN, M.Y_PROMPT = 0.66, 0.58
@@ -41,8 +45,9 @@ end
 -- The view: { at = 'down'|'prompt', prims = { {kind='text', text, style} | {kind='bar', frac, style} } }
 -- or nil when nothing is to be drawn. snap: downed.lua's snapshot; ageS: seconds since it was
 -- seen; T(code, args): the string table (l10n.text); bleedMax: the most this down had left
--- (for a snapshot without bleedTotalMs, as the page does).
-function M.view(snap, ageS, T, bleedMax)
+-- (for a snapshot without bleedTotalMs, as the page does); giveS: seconds the give-up key has
+-- been held (nil when it is not).
+function M.view(snap, ageS, T, bleedMax, giveS)
     if type(snap) ~= 'table' or not snap.on then return nil end
     local prims = {}
     local function text(s, style) prims[#prims + 1] = { kind = 'text', text = s, style = style } end
@@ -61,11 +66,16 @@ function M.view(snap, ageS, T, bleedMax)
             local hold = tonumber(s.held.holdMs) or 0
             local el = math.min(hold, (tonumber(s.held.elapsedMs) or 0) + math.floor((ageS or 0) * 1000))
             bar(hold > 0 and el / hold or 0, 'hold')
+            -- The page's hold ring has the seconds until you stand in its middle.
+            text(T('cl.hud.down.hold_left', { s = secs(hold - el) }), 'gold')
         end
         if type(snap.msg) == 'table' and snap.msg.text then text(tostring(snap.msg.text), 'muted') end
         local cd = M.left(s.helpReadyMs, ageS, false)
         text(cd > 0 and T('cl.hud.down.help_wait', { s = secs(cd) }) or T('cl.hud.down.help'), 'key')
         text(T('cl.hud.down.giveup'), 'key')
+        -- The page fills its Give up button while the key is held; with the panel drawn here the
+        -- button is hidden (unless touch), so the hold shows as a bar under the line.
+        if tonumber(giveS) then bar(giveS / M.GIVEUP_S, 'giveup') end
     else
         local rv, pr = snap.revive, snap.prompt
         local toggle = snap.mode == 'toggle'
@@ -83,7 +93,13 @@ function M.view(snap, ageS, T, bleedMax)
             at = 'prompt'
             text(T(toggle and 'cl.hud.rv.prompt_press' or 'cl.hud.rv.prompt_hold', { name = tostring(pr.name or '?') }), 'gold')
         end
-        if at and type(snap.msg) == 'table' and snap.msg.text then text(tostring(snap.msg.text), 'muted') end
+        -- The page shows the last notice (#omw-rv-msg) whether or not a body is in reach: "You
+        -- revived <name>", "<name> revived you", "<name> calls for help", a refused or cancelled
+        -- hold. It lasts downed.lua's MSG_SECONDS.
+        if type(snap.msg) == 'table' and snap.msg.text then
+            at = at or 'prompt'
+            text(tostring(snap.msg.text), 'muted')
+        end
     end
     local pms = M.left(snap.protectMs, ageS, false)
     if pms > 0 then
@@ -95,17 +111,24 @@ function M.view(snap, ageS, T, bleedMax)
 end
 
 -- Positions (UI units, top-left of the panel) and the panel size. -> view with x/y set, w, h.
+-- A text longer than the panel wraps onto more lines of the same style (a MyGUI child is cropped
+-- to its parent: "<n> s until you bleed out (paused while you are being revived)" lost both ends).
 function M.layout(v)
-    local y = M.PAD
+    local wrap = require('scripts.mp.partyui').wrap
+    local y, out = M.PAD, {}
     for _, q in ipairs(v.prims) do
         if q.kind == 'bar' then
             q.x, q.y, q.w, q.h = math.floor((M.W - M.BAR_W) / 2), y, M.BAR_W, M.BAR_H
             y = y + M.BAR_H + M.GAP
+            out[#out + 1] = q
         else
-            q.x, q.y = math.floor(M.W / 2), y
-            y = y + (M.LINE[q.style] or 18)
+            for _, line in ipairs(wrap(q.text, M.W - 2 * M.PAD, M.SIZE[q.style] or 16)) do
+                out[#out + 1] = { kind = 'text', text = line, style = q.style, x = math.floor(M.W / 2), y = y }
+                y = y + (M.LINE[q.style] or 18)
+            end
         end
     end
+    v.prims = out
     v.w, v.h = M.W, y + M.PAD
     return v
 end
@@ -122,7 +145,7 @@ end
 
 -- env = { now(), text(code, args), render(lay), hide(), destroy() }
 function M.new(env)
-    local self = { enabled = false, snap = nil, seenAt = 0, acc = M.RATE, drawnSig = nil, bleedMax = 0 }
+    local self = { enabled = false, snap = nil, seenAt = 0, acc = M.RATE, drawnSig = nil, bleedMax = 0, giveAt = nil }
     local function now() return env.now and env.now() or 0 end
     function self.setEnabled(on)
         self.enabled = on == true
@@ -134,8 +157,13 @@ function M.new(env)
         self.snap = type(snap) == 'table' and snap or nil
         self.seenAt = now()
         local s = self.snap and self.snap.on and self.snap.self or nil
-        if type(s) ~= 'table' then self.bleedMax = 0
+        if type(s) ~= 'table' then self.bleedMax = 0; self.giveAt = nil
         elseif (tonumber(s.bleedMs) or 0) > self.bleedMax then self.bleedMax = tonumber(s.bleedMs) end
+        self.acc = M.RATE
+    end
+    -- The page's give-up hold started (true) or ended (false: let go early, or it fired).
+    function self.setGiveUp(on)
+        if on then self.giveAt = self.giveAt or now() else self.giveAt = nil end
         self.acc = M.RATE
     end
     -- -> the view drawn (nil when nothing was done or nothing is shown)
@@ -144,7 +172,7 @@ function M.new(env)
         self.acc = self.acc + (dt or 0)
         if self.acc < M.RATE then return nil end
         self.acc = 0
-        local v = M.view(self.snap, now() - self.seenAt, env.text, self.bleedMax)
+        local v = M.view(self.snap, now() - self.seenAt, env.text, self.bleedMax, self.giveAt and (now() - self.giveAt) or nil)
         if v then M.layout(v) end
         local s = M.sig(v)
         if s == (self.drawnSig or '') then return v end
@@ -167,10 +195,10 @@ function M.engineEnv()
     local C = {
         title = util.color.rgb(0.87, 0.79, 0.62), ink = util.color.rgb(0.95, 0.93, 0.87),
         gold = util.color.rgb(0.87, 0.79, 0.62), muted = util.color.rgb(0.79, 0.65, 0.38), key = util.color.rgb(0.79, 0.65, 0.38),
-        bleed = util.color.rgb(0.95, 0.93, 0.87), hold = util.color.rgb(0.87, 0.79, 0.62),
+        bleed = util.color.rgb(0.95, 0.93, 0.87), hold = util.color.rgb(0.87, 0.79, 0.62), giveup = util.color.rgb(0.79, 0.65, 0.38),
         track = util.color.rgb(0, 0, 0), panel = util.color.rgb(0.055, 0.043, 0.031),
     }
-    local SIZE = { title = 20, ink = 16, gold = 16, muted = 14, key = 14 }
+    local SIZE = M.SIZE
     local el = nil
     local function image(x, y, w, h, color, alpha)
         return { type = ui.TYPE.Image, props = { resource = white, color = color, alpha = alpha or 1,

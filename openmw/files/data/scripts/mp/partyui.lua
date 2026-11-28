@@ -18,13 +18,55 @@ local M = {}
 
 M.RATE = 0.5 -- the page re-renders at 2 Hz too; the server sends rows every 2 s
 M.X, M.Y = 12, 96 -- where the HTML frame sits (UI units: the HUD layer applies the GUI scale)
-M.W = 200 -- frame width
+-- The frame fits its text like the page's (#omw-party: min-width 170, max-width 240, padding 8):
+-- as wide as its longest line, between MIN_W and W, and a line longer than that wraps (a MyGUI
+-- child is cropped to its parent, so an unwrapped long line lost its end: the tags, the cell).
+M.W = 256 -- the widest the frame grows
+M.MIN_W = 186
+-- Text widths are ESTIMATED (Lua has no font metrics): EM of the text size per character, a
+-- little over the HUD font's average so an estimate errs towards wrapping, never cropping.
+M.EM = 0.55
+M.SIZE = { head = 13, name = 14, down = 14, sub = 12 }
 M.PAD = 6
 M.LINE = 16 -- one text line
 M.SUB = 14 -- the smaller cell line
 M.BAR_H, M.BAR_GAP = 5, 2
 M.ROW_GAP = 4
 M.NAME_MAX = 22
+
+-- Characters in a UTF-8 string (a name or a translation is not ASCII).
+local function ulen(s) return select(2, tostring(s):gsub('[^\128-\191]', '')) end
+-- The estimated width of a text at a text size, in UI units.
+function M.textW(text, size) return ulen(text) * (size or 14) * M.EM end
+
+-- Pack `units` (strings kept whole when they fit) into lines no wider than maxW, joined by sep;
+-- a unit wider than a line on its own is broken at its spaces. -> { line, ... } (at least one).
+function M.wrapUnits(units, sep, maxW, size)
+    local lines, cur = {}, nil
+    local function push(u)
+        if cur and M.textW(cur .. sep .. u, size) <= maxW then cur = cur .. sep .. u
+        else
+            if cur then lines[#lines + 1] = cur end
+            cur = u
+        end
+    end
+    for _, u in ipairs(units) do
+        u = tostring(u)
+        if M.textW(u, size) <= maxW or not u:find(' ', 1, true) then push(u)
+        else
+            local first = true
+            for word in u:gmatch('%S+') do
+                if first then push(word); first = false
+                elseif M.textW(cur .. ' ' .. word, size) <= maxW then cur = cur .. ' ' .. word
+                else lines[#lines + 1] = cur; cur = word end
+            end
+        end
+    end
+    lines[#lines + 1] = cur or ''
+    return lines
+end
+-- One text wrapped at its spaces.
+function M.wrap(text, maxW, size) return M.wrapUnits({ tostring(text or '') }, ' ', maxW, size) end
 
 -- The text of each text primitive (or compass mark) in order: what a piece shows, for a mirror.
 function M.texts(list)
@@ -124,32 +166,44 @@ end
 -- Rows -> primitives, relative to the frame's top-left:
 --   { kind = 'text', x, y, text, style = 'head'|'name'|'down'|'sub' }
 --   { kind = 'bar',  x, y, w, h, frac, style = 'hp'|'mp'|'ft' }
--- and the frame's size. No rows -> nil (nothing drawn).
+-- and the frame's size. No rows -> nil (nothing drawn). A row's name and its tags wrap as whole
+-- pieces ("DOWN 12 s, being revived" stays on one line when it fits), the cell at its spaces.
 function M.layout(rows, head)
     if type(rows) ~= 'table' or #rows == 0 then return nil end
-    local p, y, inner = {}, M.PAD, M.W - 2 * M.PAD
-    if head then
-        p[#p + 1] = { kind = 'text', x = M.PAD, y = y, text = head, style = 'head' }
-        y = y + M.LINE + 2
+    local p, y, maxInner, widest = {}, M.PAD, M.W - 2 * M.PAD, 0
+    local function lines(list, style, step)
+        for _, t in ipairs(list) do
+            p[#p + 1] = { kind = 'text', x = M.PAD, y = y, text = t, style = style }
+            widest = math.max(widest, M.textW(t, M.SIZE[style]))
+            y = y + step
+        end
     end
+    if head then
+        lines(M.wrap(head, maxInner, M.SIZE.head), 'head', M.LINE)
+        y = y + 2
+    end
+    local bars = {}
     for i, r in ipairs(rows) do
         if i > 1 then y = y + M.ROW_GAP end
-        local line = r.name
-        if #r.tags > 0 then line = line .. '  ' .. table.concat(r.tags, '  ') end
-        p[#p + 1] = { kind = 'text', x = M.PAD, y = y, text = line, style = r.down and 'down' or 'name' }
-        y = y + M.LINE
-        p[#p + 1] = { kind = 'text', x = M.PAD, y = y, text = r.cell, style = 'sub' }
-        y = y + M.SUB
+        local style = r.down and 'down' or 'name'
+        local units = { r.name }
+        for _, t in ipairs(r.tags) do units[#units + 1] = t end
+        lines(M.wrapUnits(units, '  ', maxInner, M.SIZE[style]), style, M.LINE)
+        lines(M.wrap(r.cell, maxInner, M.SIZE.sub), 'sub', M.SUB)
         -- The page draws the three bars only when the row carries health (an online member).
         if r.hp then
             for _, k in ipairs({ 'hp', 'mp', 'ft' }) do
                 y = y + M.BAR_GAP
-                p[#p + 1] = { kind = 'bar', x = M.PAD, y = y, w = inner, h = M.BAR_H, frac = r[k] or 0, style = k }
+                local b = { kind = 'bar', x = M.PAD, y = y, h = M.BAR_H, frac = r[k] or 0, style = k }
+                p[#p + 1] = b
+                bars[#bars + 1] = b
                 y = y + M.BAR_H
             end
         end
     end
-    return { w = M.W, h = y + M.PAD, prims = p }
+    local w = math.max(M.MIN_W, math.min(M.W, math.ceil(widest) + 2 * M.PAD))
+    for _, b in ipairs(bars) do b.w = w - 2 * M.PAD end
+    return { w = w, h = y + M.PAD, prims = p }
 end
 
 -- A signature of what is drawn: re-render only when it changed (bars to the percent).
@@ -328,12 +382,14 @@ function M.newHud(env, net, revive)
     function hud.setWorld(w) hud.frame.setWorld(w) end
     function hud.setNet(q) if hud.net then hud.net.push(q) end end
     function hud.setRevive(snap) if hud.revive then hud.revive.setSnapshot(snap) end end
-    -- what = 'party' | 'compass' | 'net' | 'revive'; -> true when it named a piece
+    -- what = 'party' | 'compass' | 'net' | 'revive' (| 'giveup'); -> true when it named a piece
     function hud.setEnabled(what, on)
         if what == 'party' then hud.frame.setEnabled(on) return true end
         if what == 'compass' then hud.compass.setEnabled(on) return true end
         if what == 'net' and hud.net then hud.net.setEnabled(on) return true end
         if what == 'revive' and hud.revive then hud.revive.setEnabled(on) return true end
+        -- Not a piece: the page saying its give-up hold started / ended (the revive HUD draws it).
+        if what == 'giveup' and hud.revive then hud.revive.setGiveUp(on) return true end
         return false
     end
     function hud.active() return hud.frame.enabled or hud.compass.enabled or (hud.net ~= nil and hud.net.enabled)
@@ -362,7 +418,7 @@ function M.engineEnv(cellKey, pose)
         hp = util.color.rgb(0.72, 0.23, 0.18), mp = util.color.rgb(0.23, 0.44, 0.72), ft = util.color.rgb(0.25, 0.60, 0.29),
         track = util.color.rgb(0.16, 0.13, 0.09), panel = util.color.rgb(0.055, 0.043, 0.031),
     }
-    local SIZE = { head = 13, name = 14, down = 14, sub = 12 }
+    local SIZE = M.SIZE
     local el = nil
     local function image(x, y, w, h, color, alpha)
         return { type = ui.TYPE.Image, props = { resource = white, color = color, alpha = alpha or 1,

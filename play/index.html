@@ -7991,15 +7991,19 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       dn.padH = h;
       var st = dnHoldStep(dn.give, dn.keyG || dn.btnG || dn.padG, now, DN_GIVEUP_MS);
       if (st === 'fire') dnGiveUp();
+      dnGiveSend(!!dn.give.at && !dn.give.fired); // OT3-296: the engine's downed panel fills its own bar
       var fill = dnEl('omw-dn-giveup').querySelector('.fill');
       fill.style.width = (dn.give.at ? Math.min(100, (now - dn.give.at) / DN_GIVEUP_MS * 100) : 0) + '%';
       var hb = dnEl('omw-dn-help'), cd = dnLeft(s.helpReadyMs, dn.seenAt, now, false);
       hb.disabled = cd > 0;
       hb.querySelector('.lb').innerHTML = cd > 0 ? pageT('page.dn.help_wait', { s: Math.ceil(cd / 1000) }) : pageT('page.dn.help');
-    } else { dn.bleedMax = 0; }
+    } else { dn.bleedMax = 0; dnGiveSend(false); }
     requestAnimationFrame(dnFrame);
   }
   requestAnimationFrame(dnFrame);
+  // OT3-296: the give-up hold, for the engine's downed panel (reviveui.lua draws it as a bar when
+  // the revive HUD is the game's, where this page's button is hidden). On a change only.
+  function dnGiveSend(on){ if (on !== !!dn.giveSent){ dn.giveSent = on; cmd('hud:giveup:' + (on ? 'on' : 'off')); } }
   function dnHelp(){ if (dnSelf()){ cmd('downed:help'); dnSay(pageT('page.dn.helped')); } }
   function dnGiveUp(){ cmd('downed:giveup'); dnSay(pageT('page.dn.giving_up')); }
   // A key or button let go: if it was held long enough by the event clock, that is the give-up

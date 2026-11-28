@@ -8224,7 +8224,43 @@ do
   check('being revived: the timer is frozen and says so, the reviver is named, the hold fills (2 of 5 s)',
     tx[2] == '9 s until you bleed out (paused while you are being revived)' and tx[3] == 'Ann is reviving you'
       and math.abs(bars(v)[2].frac - 0.4) < 1e-9, table.concat(tx, '|'))
-  check('the help cooldown counts down; the reason line shows', tx[4] == 'x' and tx[5] == 'Help again in 3 s', table.concat(tx, '|'))
+  -- OT3-296 parity: the page's hold ring has the seconds until you stand in its middle.
+  check('being revived: the seconds until you stand, as the page ring shows them (5 - 2 = 3 s)', tx[4] == 'Up in 3 s', table.concat(tx, '|'))
+  check('the help cooldown counts down; the reason line shows', tx[5] == 'x' and tx[6] == 'Help again in 3 s', table.concat(tx, '|'))
+  -- OT3-296 parity: the page's #omw-rv-msg shows the last notice to anyone not down, with or
+  -- without a body in reach; the engine HUD drew it only beside a prompt or a hold.
+  v = ru.view({ on = true, others = {}, msg = { seq = 4, text = 'You revived Bob.' } }, 0, T)
+  check('a notice with nothing in reach is drawn on its own (the reviver after the revive, a call for help)',
+    v ~= nil and v.at == 'prompt' and table.concat(texts(v), '|') == 'You revived Bob.', v and table.concat(texts(v), '|') or 'nil')
+  v = ru.view({ on = true, others = {}, protectMs = 2500, msg = { seq = 5, text = 'Bob revived you.' } }, 0, T)
+  check('revived: who revived you, then the protection', v ~= nil and table.concat(texts(v), '|') == 'Bob revived you.|Protected 3 s',
+    v and table.concat(texts(v), '|') or 'nil')
+  -- OT3-296 parity: the give-up hold. The page fills its Give up button; that button is hidden
+  -- while the game draws the panel (desktop), so the engine draws the hold as a bar.
+  v = ru.view(down, 0, T, 0, 1)
+  check('give up held 1 of 2 s: a half-full bar after "Hold G to give up"',
+    #bars(v) == 2 and bars(v)[2].style == 'giveup' and math.abs(bars(v)[2].frac - 0.5) < 1e-9 and v.prims[#v.prims].style == 'giveup')
+  check('give up not held: no bar', #bars(ru.view(down, 0, T, 0, nil)) == 1)
+  check('give up held past 2 s: the bar is full, not more', math.abs(bars(ru.view(down, 0, T, 0, 5))[2].frac - 1) < 1e-9)
+  check('the page and the HUD agree on the give-up hold (DN_GIVEUP_MS)',
+    io.open('./play/index.html'):read('*a'):find('var DN_GIVEUP_MS = ' .. math.floor(ru.GIVEUP_S * 1000) .. ';', 1, true) ~= nil)
+  -- OT3-296 parity: a line longer than the panel wraps (a MyGUI child is cropped to its parent).
+  do
+    local lay = ru.layout(ru.view(held, 1, T))
+    local pu = require('scripts.mp.partyui')
+    local fits, paused = true, {}
+    for _, q in ipairs(lay.prims) do
+      if q.kind == 'text' then
+        if pu.textW(q.text, ru.SIZE[q.style]) > ru.W - 2 * ru.PAD then fits = false end
+        if q.style == 'ink' then paused[#paused + 1] = q.text end
+      end
+    end
+    check('layout: the paused bleed line wraps onto two lines, each inside the panel, nothing lost',
+      fits and #paused == 2 and table.concat(paused, ' ') == '9 s until you bleed out (paused while you are being revived)', table.concat(paused, '|'))
+    local ys, down2 = {}, true
+    for i, q in ipairs(lay.prims) do if i > 1 and q.y < lay.prims[i - 1].y then down2 = false end end
+    check('layout: top to bottom, inside the panel', down2 and lay.prims[#lay.prims].y < lay.h and lay.w == ru.W)
+  end
   -- The reviver.
   v = ru.view({ on = true, prompt = { id = 4, name = 'Bob' }, mode = 'hold' }, 0, T)
   check('a body in reach: "Hold Activate to revive Bob" under the crosshair', v.at == 'prompt' and texts(v)[1] == 'Hold Activate to revive Bob')
@@ -8254,6 +8290,28 @@ do
   hud.update(0)
   hud.setEnabled(false)
   check('switched off: hidden, no more work', hides == 2 and hud.update(5) == nil)
+  -- The give-up hold the page reports (hud:giveup:on|off).
+  local last = nil
+  local g = ru.new({ now = function() return t end, text = T, render = function(lay) last = lay end, hide = function() last = nil end })
+  g.setEnabled(true)
+  g.setSnapshot(down)
+  g.setGiveUp(true)
+  t = t + 1
+  g.update(0)
+  check('setGiveUp: the bar fills from when the page said the hold started (1 s of 2)',
+    last ~= nil and #bars(last) == 2 and math.abs(bars(last)[2].frac - 0.5) < 1e-9)
+  g.setGiveUp(true)
+  t = t + 0.5
+  g.update(0.2)
+  check('a repeated "on" does not restart it', math.abs(bars(last)[2].frac - 0.75) < 1e-9)
+  g.setGiveUp(false)
+  g.update(0.2)
+  check('let go: the bar goes', #bars(last) == 1)
+  g.setGiveUp(true)
+  g.setSnapshot({ on = true, others = {} })
+  g.setSnapshot(down)
+  g.update(0.2)
+  check('up again (or respawned): a stale hold is forgotten', #bars(last) == 1)
   -- Wiring.
   local pls = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
   local pus = io.open('./openmw/files/data/scripts/mp/partyui.lua'):read('*a')
@@ -8264,6 +8322,21 @@ do
   check("partyui's HUD switches it with hud:revive and steps it",
     pus:find("if what == 'revive' and hud.revive then hud.revive.setEnabled(on) return true end", 1, true) ~= nil
       and pus:find('if hud.revive then hud.revive.update(dt) end', 1, true) ~= nil)
+  check("hud:giveup:on|off reaches the revive HUD's setGiveUp, and the page sends it on a change from every hold (key, pad, button)",
+    pus:find("if what == 'giveup' and hud.revive then hud.revive.setGiveUp(on) return true end", 1, true) ~= nil
+      and html:find("cmd('hud:giveup:' + (on ? 'on' : 'off'))", 1, true) ~= nil
+      and html:find("dnGiveSend(!!dn.give.at && !dn.give.fired);", 1, true) ~= nil
+      and html:find("} else { dn.bleedMax = 0; dnGiveSend(false); }", 1, true) ~= nil)
+  do
+    package.loaded['scripts.mp.partyui'] = nil
+    local pu3 = require('scripts.mp.partyui')
+    local got = {}
+    local h = pu3.newHud({ render = function() end, hide = function() end, renderCompass = function() end, hideCompass = function() end },
+      nil, { setGiveUp = function(on) got[#got + 1] = tostring(on) end, setEnabled = function() end, update = function() end })
+    check('newHud routes giveup to the revive piece (not a piece of its own)',
+      h.setEnabled('giveup', true) == true and h.setEnabled('giveup', false) == true and table.concat(got, ',') == 'true,false'
+        and pu3.newHud({ render = function() end }).setEnabled('giveup', true) == false)
+  end
   check('no engine UI on the sim peer', pls:find('if not renv and not mp.isSystem() then', 1, true) ~= nil)
   package.loaded['scripts.mp.partyui'] = nil
   local pu2 = require('scripts.mp.partyui')
@@ -8413,16 +8486,40 @@ do
   check('a long name is cut to NAME_MAX', #long[1].name == pu.NAME_MAX)
   check('layout: no rows -> nothing', pu.layout({}, 'x') == nil and pu.layout(nil) == nil)
   local lay = pu.layout(rows, "In Bob's story")
-  local kinds, bars = {}, 0
-  for _, q in ipairs(lay.prims) do kinds[#kinds + 1] = q.kind; if q.kind == 'bar' then bars = bars + 1 end end
-  check('layout: headline, then name + cell per row, three bars for the online member only',
-    lay.prims[1].style == 'head' and lay.prims[2].style == 'down' and bars == 3 and #lay.prims == 1 + 2 + 3 + 2 + 2, table.concat(kinds, ','))
+  local kinds, bars, bob = {}, 0, {}
+  for _, q in ipairs(lay.prims) do
+    kinds[#kinds + 1] = q.kind
+    if q.kind == 'bar' then bars = bars + 1 end
+    if q.style == 'down' then bob[#bob + 1] = q.text end
+  end
+  -- Bob's row: "Bob  (busy)  DOWN 17 s, being revived  <> story" is wider than the frame, so it
+  -- wraps between whole tags (OT3-296 parity: the page wraps, a cropped MyGUI line lost the end).
+  check('layout: headline, then name (+ wrapped tags) and cell per row, three bars for the online member only',
+    lay.prims[1].style == 'head' and lay.prims[2].style == 'down' and bars == 3 and #lay.prims == 1 + (#bob + 1) + 3 + 2 + 2
+      and #bob >= 2 and table.concat(bob, '  ') == 'Bob  (busy)  DOWN 17 s, being revived  <> story', table.concat(kinds, ',') .. ' / ' .. table.concat(bob, '|'))
+  check('layout: a tag is never split across lines', (function()
+    for _, t in ipairs(bob) do if t:find('being revived', 1, true) and not t:find('DOWN 17 s, being revived', 1, true) then return false end end
+    return true end)())
   local inside, lastY = true, -1
   for _, q in ipairs(lay.prims) do
     if q.y < lastY or q.x < 0 or q.y < 0 or q.y > lay.h or (q.w and q.x + q.w > lay.w) then inside = false end
+    if q.kind == 'text' and pu.textW(q.text, pu.SIZE[q.style]) > lay.w - 2 * pu.PAD then inside = false end
     lastY = q.y
   end
-  check('layout: everything inside the frame, top to bottom', inside and lay.w == pu.W)
+  check('layout: every line fits the frame (estimated width), top to bottom', inside and lay.w <= pu.W and lay.w >= pu.MIN_W)
+  local small = pu.layout(pu.rows({ { name = 'Al', cell = '1,1' } }, {}, nil, nil, 0), nil)
+  check('layout: a short frame is the page\'s minimum width, bars across it', small.w == pu.MIN_W and #small.prims == 2)
+  local mid = pu.layout(pu.rows({ { name = 'Alessia Ottus', hp = { 1, 2 }, mp = { 1, 2 }, ft = { 1, 2 }, cell = 'Seyda Neen, Census and Excise Office' } }, {}, nil, nil, 0), nil)
+  local cellLines, barW = {}, nil
+  for _, q in ipairs(mid.prims) do if q.style == 'sub' then cellLines[#cellLines + 1] = q.text end; if q.kind == 'bar' then barW = q.w end end
+  check('layout: the frame grows with its longest line up to W, a long cell wraps at its spaces, bars span the frame',
+    mid.w > pu.MIN_W and mid.w <= pu.W and barW == mid.w - 2 * pu.PAD
+      and table.concat(cellLines, ' ') == 'Seyda Neen, Census and Excise Office', table.concat(cellLines, '|') .. ' w=' .. mid.w)
+  check('wrap: whole units joined by the separator, a unit too wide on its own broken at its spaces, never empty',
+    table.concat(pu.wrapUnits({ 'aa', 'bb', 'cc' }, '  ', pu.textW('aa  bb', 10), 10), '|') == 'aa  bb|cc'
+      and table.concat(pu.wrap('one two three', pu.textW('one two', 10), 10), '|') == 'one two|three'
+      and table.concat(pu.wrap('verylongword', 1, 10), '|') == 'verylongword' and #pu.wrap('', 10, 10) == 1)
+  check('textW counts characters, not bytes', pu.textW('Ålm', 10) == pu.textW('Alm', 10))
   check('sig: changes with a bar, not with nothing', pu.sig(lay) == pu.sig(pu.layout(rows, "In Bob's story"))
     and pu.sig(lay) ~= pu.sig(pu.layout(pu.rows({ members[1] }, {}, nil, nil, 0), nil)) and pu.sig(nil) == '')
   -- The controller: off by default, draws only on change, hides on leave and when switched off.

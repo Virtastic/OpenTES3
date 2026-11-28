@@ -1348,6 +1348,8 @@ local function dispatch(cmd)
         -- OT3-296: in-play HUD pieces drawn by the engine GUI instead of the page, one switch
         -- each while both exist ('hud:party|compass:on|off'; the page persists the choice).
         -- OT3-652: 'hud:net:on|off', the connection indicator (on unless the player hid it).
+        -- 'hud:giveup:on|off' is not a piece: the page's give-up hold started / ended, which the
+        -- engine downed panel draws as a bar (reviveui.setGiveUp; mirrored as hud_giveup).
         local hudWhat, hudOn = cmd:match('^hud:(%a+):(%a+)$')
         if hudWhat and partyUi and partyUi.setEnabled(hudWhat, hudOn == 'on') then
             mp.set('hud_' .. hudWhat, hudOn == 'on' and 'on' or 'off') -- the scenarios read it back
