@@ -46,7 +46,18 @@
 --    return is itself judged like a step: if it costs at least GAIN a step for the steps that
 --    claimed a gain, those were real and it goes back down to the level they reached
 --    ('futile-paid'); otherwise it stays at the top and the cost those steps taught is forgotten.
--- s.why / s.frame / s.downs / s.ups say what it did last (mirrored by viewdist.lua for the harness).
+--  * OT3-986: on a box that cannot reach the target at ANY distance (frames bound by something
+--    else), every futile return was followed by FUTILE_REST_S (30 s) of rest and then the same
+--    futile descent: the ceiling, two steps down, the ceiling, every ~36 s, and the far shore
+--    popped in and out with it. A futile run is the verdict that the distance is not the cost, so
+--    each one in a row now DOUBLES the rest (FUTILE_REST_S, 60, 120, 240, capped at
+--    FUTILE_REST_MAX_S): a capacity-bound box settles at the ceiling and probes again only every
+--    few minutes. The backoff (s.futileRuns) resets when the frames have been under target for
+--    UP_PROBE_S (the scene changed: any rest left is dropped too), on a climb, and when a futile
+--    run's return finds the descent's gains real ('futile-paid', rest back to FUTILE_REST_S). A
+--    single step judged a gain does not reset it: the "gains" of the 01d9ab99 trace were the
+--    frames easing on their own, and only the judged return tells a real one.
+-- s.why / s.frame / s.downs / s.ups / s.futileRuns / s.restS say what it did last (mirrored by viewdist.lua for the harness).
 local M = {}
 
 M.TARGET = 1 / 50      -- long frames: the frame estimate above this
@@ -69,6 +80,7 @@ M.STEP_UP = 1024
 M.GAIN = 0.03
 M.FUTILE_MAX = 2
 M.FUTILE_REST_S = 30.0
+M.FUTILE_REST_MAX_S = 300.0 -- OT3-986: the backoff's cap (the rest doubles per futile run in a row)
 M.MIN_FLOOR = 4096
 
 function M.floorOf(ceiling)
@@ -83,6 +95,8 @@ function M.new(current)
         slowSince = nil, headroomSince = nil, underSince = nil,
         -- the step down being judged: {at, frame, from}; futile counts in a row, and where they began
         judging = nil, futile = 0, futileFrom = nil, restUntil = -math.huge,
+        -- OT3-986: futile runs in a row (the backoff level) and the rest the last one set
+        futileRuns = 0, restS = 0,
         -- the descent: {from = where its first step down began}; a futile run's return being
         -- judged: {at, frame, to = the level the descent's gains reached, steps = how many claimed one}
         descent = nil, returning = nil,
@@ -134,6 +148,11 @@ function M.estimate(s)
     local acc = 0
     for i = lo, hi do acc = acc + t[i] end
     return acc / (hi - lo + 1)
+end
+
+-- OT3-986: the rest after the `runs`-th futile run in a row.
+function M.futileRest(runs)
+    return math.min(M.FUTILE_REST_MAX_S, M.FUTILE_REST_S * 2 ^ math.max(0, (runs or 1) - 1))
 end
 
 -- One frame. `dt` real seconds (0 while paused), `ceiling` the tier's distance. Returns the
@@ -191,6 +210,9 @@ function M.update(s, dt, ceiling)
             s.slowSince, s.headroomSince, s.underSince = nil, nil, nil
             s.why = 'futile-paid'
             s.downs = s.downs + 1
+            -- the distance was the cost after all: no backoff, the base rest from the futile call
+            s.futileRuns, s.restS = 0, M.FUTILE_REST_S
+            s.restUntil = math.min(s.restUntil, r.at + M.FUTILE_REST_S)
             s.downFrame = f
             if r.to ~= s.vd then s.vd = r.to; return s.vd end
             return nil
@@ -220,7 +242,9 @@ function M.update(s, dt, ceiling)
             end
             s.descent = nil
             s.futile, s.futileFrom = 0, nil
-            s.restUntil = s.clock + M.FUTILE_REST_S
+            s.futileRuns = s.futileRuns + 1
+            s.restS = M.futileRest(s.futileRuns)
+            s.restUntil = s.clock + s.restS
             s.lastStep = s.clock
             s.why = 'futile'
             if back ~= s.vd then s.vd = back; s.ups = s.ups + 1; return s.vd end
@@ -234,6 +258,11 @@ function M.update(s, dt, ceiling)
     -- frames under target: the descent did its job; a later one (and its futile count) starts
     -- from where it is then
     if f <= M.TARGET and not s.judging then s.descent, s.futile, s.futileFrom = nil, 0, nil end
+    -- OT3-986: under target for a while: whatever bound the frames is gone, and so is the backoff
+    if s.futileRuns > 0 and s.underSince and s.clock - s.underSince >= M.UP_PROBE_S then
+        s.futileRuns, s.restS = 0, 0
+        s.restUntil = math.min(s.restUntil, s.clock)
+    end
     if s.clock - s.lastStep < M.STEP_S or s.judging or s.probing or s.returning then return nil end
 
     if s.slowSince and s.clock - s.slowSince >= M.DOWN_HOLD_S and s.clock - s.settleFrom >= M.SETTLE_S
@@ -262,6 +291,7 @@ function M.update(s, dt, ceiling)
         s.probing = { at = s.clock, from = from, frame = f }
         s.headroomSince, s.underSince = nil, nil -- another full hold before the next step up
         s.futile, s.futileFrom, s.judging, s.descent = 0, nil, nil, nil
+        s.futileRuns, s.restS = 0, 0
         s.why = clear and 'up' or 'up-probe'
         s.ups = s.ups + 1
         return s.vd

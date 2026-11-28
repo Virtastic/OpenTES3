@@ -26,20 +26,24 @@ const opts = [SCEN, VIEWDIST, QTW, INDEX, HARNESS, JOURNEY].every(existsSync) ? 
 type Any = any;
 
 test('s994 reads the mirror viewdist.lua writes', opts, async () => {
-  const { parseWhy }: Any = await import(SCEN);
+  const { parseWhy, classify }: Any = await import(SCEN);
   const lua = readFileSync(VIEWDIST, 'utf8');
   // The Lua line, rebuilt for one sample: "%s %.1fms" .. ' c' .. ceiling .. ' d' .. downs .. ' u' .. ups
   assert.match(lua, /string\.format\('%s %\.1fms', s\.why, \(s\.frame or 0\) \* 1000\) \.\. ' c' \.\. tostring\(math\.floor\(ceiling\)\)\s*\.\. ' d' \.\. tostring\(s\.downs\) \.\. ' u' \.\. tostring\(s\.ups\)/);
   assert.ok(lua.includes("mp.set('viewDistanceWhy', why)"));
-  assert.deepEqual(parseWhy('down 23.4ms c16384 d1 u0'), { why: 'down', frameMs: 23.4, ceiling: 16384, downs: 1, ups: 0, lowMs: null });
-  assert.deepEqual(parseWhy('up-undone 21.0ms c12288 d3 u4'), { why: 'up-undone', frameMs: 21, ceiling: 12288, downs: 3, ups: 4, lowMs: null });
+  assert.deepEqual(parseWhy('down 23.4ms c16384 d1 u0'), { why: 'down', frameMs: 23.4, ceiling: 16384, downs: 1, ups: 0, lowMs: null, futileRuns: null, restS: null });
+  assert.deepEqual(parseWhy('up-undone 21.0ms c12288 d3 u4'), { why: 'up-undone', frameMs: 21, ceiling: 12288, downs: 3, ups: 4, lowMs: null, futileRuns: null, restS: null });
   assert.equal(parseWhy(''), null);
   assert.equal(parseWhy('down 23.4ms'), null);
   // OT3-978: the frames it was last lowered on, appended when there were any
   assert.match(lua, /if s\.downFrame then why = why \.\. string\.format\(' l%\.1fms', s\.downFrame \* 1000\) end/);
-  assert.deepEqual(parseWhy('down 23.4ms c16384 d0 u0'), { why: 'down', frameMs: 23.4, ceiling: 16384, downs: 0, ups: 0, lowMs: null });
-  assert.deepEqual(parseWhy('futile 26.5ms c16384 d4 u1 l27.1ms'), { why: 'futile', frameMs: 26.5, ceiling: 16384, downs: 4, ups: 1, lowMs: 27.1 });
+  assert.deepEqual(parseWhy('down 23.4ms c16384 d0 u0'), { why: 'down', frameMs: 23.4, ceiling: 16384, downs: 0, ups: 0, lowMs: null, futileRuns: null, restS: null });
+  assert.deepEqual(parseWhy('futile 26.5ms c16384 d4 u1 l27.1ms'), { why: 'futile', frameMs: 26.5, ceiling: 16384, downs: 4, ups: 1, lowMs: 27.1, futileRuns: null, restS: null });
   assert.equal(parseWhy('futile-paid 24.0ms c16384 d5 u1 l24.0ms')?.why, 'futile-paid');
+  // OT3-986: the futility verdict's backoff, appended when there is one
+  assert.match(lua, /if \(s\.futileRuns or 0\) > 0 then why = why \.\. ' f' \.\. tostring\(s\.futileRuns\) \.\. ' r' \.\. tostring\(math\.floor\(s\.restS\)\) \.\. 's' end/);
+  assert.deepEqual(parseWhy('futile 26.5ms c16384 d8 u4 l26.5ms f3 r120s'), { why: 'futile', frameMs: 26.5, ceiling: 16384, downs: 8, ups: 4, lowMs: 26.5, futileRuns: 3, restS: 120 });
+  assert.equal(classify('futile 26.5ms c16384 d8 u4 l26.5ms f3 r120s', []).kind, 'capacity', 'the backoff does not hide the l field');
 });
 
 // OT3-978, s994 on 01d9ab99: "futile 26.5ms c16384 d4 u1" at 14336, every step down taken before the

@@ -9530,6 +9530,70 @@ do
   check('viewdist.lua mirrors the starting distance', src:find("mp.set('viewDistance', tostring(math.floor(state.vd)))", 1, true) ~= nil)
 end
 
+-- OT3-986: a box that cannot reach the target at ANY distance pumped: the ceiling, two futile steps
+-- down, back to the ceiling, 30 s rest, the same descent again -- the far shore popped every ~36 s.
+print('viewdistctl.lua -- a box bound by something else settles at the ceiling, the rest backs off (OT3-986)')
+do
+  package.loaded['scripts.mp.viewdistctl'] = nil
+  local ctl = require('scripts.mp.viewdistctl')
+  local C = 16384
+  -- `secs` of frames of `ms` seconds each: the descents from the ceiling, the share of time at it
+  local function steady(s, secs, ms)
+    local t, prev, descents, top = 0, s.vd, 0, 0
+    while t < secs do
+      local v = ctl.update(s, ms, C)
+      if v then
+        if v < prev and prev == C then descents = descents + 1 end
+        prev = v
+      end
+      if s.vd == C then top = top + ms end
+      t = t + ms
+    end
+    return descents, top / secs
+  end
+  -- s994 on 01d9ab99's frames: a steady 26.5 ms that no distance moves, for 5 minutes
+  local s = ctl.new(C)
+  local d5, top5 = steady(s, 300, 0.0265)
+  check('steady 26.5 ms frames for 5 min: at most 4 descents from the ceiling (was one every ~36 s)',
+    d5 >= 1 and d5 <= 4, 'descents=' .. d5)
+  check('...and the ceiling most of the time (>= 90%)', top5 >= 0.9, string.format('top=%.3f', top5))
+  check('...ending at the ceiling on the futility verdict', s.vd == C and s.why == 'futile', 'vd=' .. s.vd .. ' ' .. s.why)
+  local d10, top10 = steady(s, 300, 0.0265)
+  check('the next 5 min: at most one probe (the rest has backed off to its cap)', d10 <= 1 and top10 >= 0.97,
+    string.format('descents=%d top=%.3f', d10, top10))
+  check('...the backoff is at FUTILE_REST_MAX_S after enough futile runs',
+    (s.futileRuns or 0) >= 5 and s.restS == ctl.FUTILE_REST_MAX_S and (ctl.FUTILE_REST_MAX_S or 0) >= 180,
+    'runs=' .. tostring(s.futileRuns) .. ' rest=' .. tostring(s.restS))
+  check('the rest doubles per futile run in a row, from FUTILE_REST_S', ctl.futileRest ~= nil and
+    ctl.futileRest(1) == ctl.FUTILE_REST_S and ctl.futileRest(2) == 2 * ctl.FUTILE_REST_S
+    and ctl.futileRest(3) == 4 * ctl.FUTILE_REST_S and ctl.futileRest(50) == ctl.FUTILE_REST_MAX_S)
+  -- a cell load (hitch) is not a new verdict: the backoff stays
+  local runs = s.futileRuns
+  ctl.update(s, 2.0, C)
+  steady(s, 10, 0.0265)
+  check('a hitch keeps the backoff', s.futileRuns == runs and s.vd == C, 'runs=' .. tostring(s.futileRuns))
+  -- frames under target for a while: the backoff and the rest left are dropped; a new slow spell
+  -- gets the base rest again
+  steady(s, 6, 0.015)
+  check('frames under target for UP_PROBE_S reset the backoff', s.futileRuns == 0 and s.restUntil <= s.clock,
+    'runs=' .. tostring(s.futileRuns))
+  local dn, _ = steady(s, ctl.FUTILE_REST_S + 15, 0.0265)
+  check('...so the next slow spell descends at once and again after the base rest', dn == 2 and s.futileRuns == 2,
+    'descents=' .. dn .. ' runs=' .. tostring(s.futileRuns))
+  -- a futile run whose return found the descent's gains real (futile-paid): no backoff
+  s = ctl.new(C)
+  s.futileRuns = 3
+  local paidFrame = function(vd) return 0.0215 + math.max(0, vd - 14336) / 1024 * 0.0025 end
+  local t = 0
+  while t < 20 do local dt = paidFrame(s.vd); t = t + dt; ctl.update(s, dt, C) end
+  check('a paid return resets the backoff to the base rest', s.why == 'futile-paid' and s.futileRuns == 0
+    and s.restS == ctl.FUTILE_REST_S, s.why .. ' runs=' .. tostring(s.futileRuns) .. ' rest=' .. tostring(s.restS))
+  -- the mirror says so
+  local src = io.open('./openmw/files/data/scripts/mp/viewdist.lua'):read('*a')
+  check('viewdist.lua mirrors the backoff (f<runs> r<rest>s, OT3-986)',
+    src:find("' f' .. tostring(s.futileRuns) .. ' r' .. tostring(math.floor(s.restS)) .. 's'", 1, true) ~= nil)
+end
+
 -- OT3-83: ModRegion and a non-holder's script ChangeWeather reach the server.
 print('skyextensions.cpp / world.lua -- ModRegion relayed and saved, script ChangeWeather forwarded (OT3-83)')
 do

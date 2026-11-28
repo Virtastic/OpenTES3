@@ -48,12 +48,15 @@ const WAIT_S = Number(process.env.S994_WAIT_S || 20);
 const CEILING = { low: 8192, mid: 12288, high: 16384 }; // play/index.html TIER.vd
 const TARGET_MS = 20; // viewdistctl.lua M.TARGET (1/50 s)
 
-// "down 23.4ms c16384 d1 u0 l23.4ms" -> { why, frameMs, ceiling, downs, ups, lowMs }; lowMs (the
-// frame estimate it was last lowered on, OT3-978) is null from an engine that does not mirror it.
+// "down 23.4ms c16384 d1 u0 l23.4ms" -> { why, frameMs, ceiling, downs, ups, lowMs, futileRuns, restS };
+// lowMs (the frame estimate it was last lowered on, OT3-978) is null from an engine that does not
+// mirror it; futileRuns / restS (OT3-986: " f<futile runs in a row> r<the rest they set>s", the
+// futility verdict's backoff) are null when there is none or the engine predates it.
 export function parseWhy(s) {
-  const m = /^(\S+) ([0-9.]+)ms c(\d+) d(\d+) u(\d+)(?: l([0-9.]+)ms)?$/.exec(String(s || '').trim());
+  const m = /^(\S+) ([0-9.]+)ms c(\d+) d(\d+) u(\d+)(?: l([0-9.]+)ms)?(?: f(\d+) r(\d+)s)?$/.exec(String(s || '').trim());
   return m ? { why: m[1], frameMs: Number(m[2]), ceiling: Number(m[3]), downs: Number(m[4]), ups: Number(m[5]),
-    lowMs: m[6] === undefined ? null : Number(m[6]) } : null;
+    lowMs: m[6] === undefined ? null : Number(m[6]),
+    futileRuns: m[7] === undefined ? null : Number(m[7]), restS: m[8] === undefined ? null : Number(m[8]) } : null;
 }
 
 // The decisions that lower the distance (viewdistctl.lua): a step down, an undone climb, a futile
