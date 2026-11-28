@@ -5498,9 +5498,11 @@ body.omw-engine-window #omw-keyhint, #omw-keyhint.off-frame{ opacity:0; visibili
    readers hear (omw-party-live, omw-dn-live) and, on touch screens, the Give up / Help buttons and
    the revive button (the engine GUI takes no touch in the browser build: #omw-touch owns the
    canvas). Keys and the gamepad are read by the page and downed.lua either way. Without a coarse
-   pointer those controls stay visually hidden (still in the accessibility tree). */
+   pointer those controls stay visually hidden (still in the accessibility tree). The selectors carry
+   html body so they outrank the later #omw-downed .panel / #omw-revive layout rules of the same
+   specificity (s873 on 6ad759d4 measured a 420x26 panel box on a desktop). */
 @media not all and (any-pointer:coarse){
-  #omw-downed .panel, #omw-revive{ position:fixed; left:0; top:0; width:1px; height:1px; min-width:0; padding:0; border:0;
+  html body #omw-downed .panel, html body #omw-revive{ position:fixed; left:0; top:0; width:1px; height:1px; min-width:0; padding:0; border:0;
     overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; transform:none; }
 }
 body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opacity .15s ease; }

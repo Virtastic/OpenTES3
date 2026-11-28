@@ -84,7 +84,10 @@ test('the HTML HUD is gone: no frame, no compass, no rings, no protection pill, 
 test('touch and gamepad still give up, call for help and start a revive', opts, () => {
   // The engine GUI takes no touch in the browser build (#omw-touch owns the canvas), so the page's
   // controls stay, on screen where the pointer is coarse and in the accessibility tree otherwise.
-  assert.match(html, /@media not all and \(any-pointer:coarse\)\{\s*#omw-downed \.panel, #omw-revive\{ position:fixed;[^}]*clip-path:inset\(50%\);/);
+  assert.match(html, /@media not all and \(any-pointer:coarse\)\{\s*html body #omw-downed \.panel, html body #omw-revive\{ position:fixed;[^}]*clip-path:inset\(50%\);/);
+  // The hidden rule must outrank the later layout rules of #omw-downed .panel / #omw-revive (same
+  // specificity, later wins: s873 measured a 420x26 box on 6ad759d4). html body adds two type selectors.
+  for (const later of [/\n#omw-downed \.panel\{ position:absolute;/, /\n#omw-revive\{ position:fixed; left:50%;/]) assert.match(html, later);
   assert.match(html, /<button type="button" id="omw-dn-giveup"/);
   assert.match(html, /<button type="button" id="omw-dn-help"/);
   assert.match(html, /<button type="button" id="omw-rv-btn" hidden>/);
