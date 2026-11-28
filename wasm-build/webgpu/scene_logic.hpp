@@ -361,6 +361,13 @@ namespace OmwWgpu
     bool isCompressed(TexFormat f);
     bool isDepth(TexFormat f);
     bool hasStencil(TexFormat f);
+    // OT3-248: the format of the view a texture is SAMPLED through. A depth-stencil texture is
+    // sampled through its depth aspect alone, and a DepthOnly view must name that aspect's format
+    // (Depth24PlusStencil8 -> Depth24Plus, Depth32FloatStencil8 -> Depth32Float): naming the
+    // texture's own format is a validation error ("The view format (Depth24PlusStencil8) is not
+    // compatible with TextureAspect::DepthOnly", s988 at 17eabffd), which invalidates the view, every
+    // bind group made with it and the frame's command buffer. Every other format is its own.
+    TexFormat sampledViewFormat(TexFormat f);
     const char* formatName(TexFormat f);
 
     // CPU work before an upload.

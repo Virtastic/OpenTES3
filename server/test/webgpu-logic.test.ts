@@ -277,3 +277,13 @@ test('OT3-959: GL formats without alpha sample alpha 1 on WebGPU too (render tar
     if (existsSync(p)) assert.doesNotMatch(readFileSync(p, 'utf8'), /OMW_WEBGPU|webgpu/i);
   }
 });
+
+test('OT3-248: a depth-stencil render target is sampled through a depth-only view in the depth format, attached with both aspects', opts, () => {
+  const scene = readFileSync(join(DIR, 'wgpu_scene.cpp'), 'utf8');
+  const create = scene.slice(scene.indexOf('Tex createTexture('), scene.indexOf('void writeLevel('));
+  // s988 at 17eabffd: the DepthOnly view kept the texture's Depth24PlusStencil8 format, which
+  // WebGPU rejects; the view, its bind groups and the frame's command buffer were invalid.
+  assert.match(create, /vd\.aspect = hasStencil\(format\) \? WGPUTextureAspect_DepthOnly : WGPUTextureAspect_All;\s*vd\.format = toWgpu\(sampledViewFormat\(format\)\);\s*t\.view = wgpuTextureCreateView\(t\.texture, &vd\);/);
+  // The attachment view (both aspects) names the texture's own format again.
+  assert.match(create, /WGPUTextureViewDescriptor av = vd;\s*av\.format = d\.format;[^\n]*\n\s*av\.aspect = WGPUTextureAspect_All;/);
+});

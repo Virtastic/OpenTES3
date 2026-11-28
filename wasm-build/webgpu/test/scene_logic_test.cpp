@@ -1168,6 +1168,24 @@ int main()
         CHECK(t[13] == -0.5 && t[12] == 0.25 && t[5] == -1.0);
     });
 
+    run("OT3-248: a depth-stencil texture is sampled through a view in its depth aspect's format", [] {
+        // s988 at 17eabffd: "The view format (Depth24PlusStencil8) is not compatible with
+        // TextureAspect::DepthOnly" on an engine depth-stencil RTT: the view, its bind groups and
+        // 42-59 frames' command buffers were invalid.
+        CHECK(sampledViewFormat(TexFormat::Depth24PlusStencil8) == TexFormat::Depth24Plus);
+        CHECK(sampledViewFormat(TexFormat::Depth32FloatStencil8) == TexFormat::Depth32Float);
+        for (TexFormat f : { TexFormat::Depth16Unorm, TexFormat::Depth24Plus, TexFormat::Depth32Float, TexFormat::RGBA8Unorm,
+                 TexFormat::BGRA8Unorm, TexFormat::RGBA16Float, TexFormat::BC3RGBAUnorm, TexFormat::R8Unorm })
+            CHECK(sampledViewFormat(f) == f);
+        // The view of a depth-stencil texture is a depth format without stencil; of anything else
+        // it keeps the texture's format.
+        for (TexFormat f : { TexFormat::Depth24PlusStencil8, TexFormat::Depth32FloatStencil8 })
+        {
+            CHECK(isDepth(sampledViewFormat(f)));
+            CHECK(!hasStencil(sampledViewFormat(f)));
+        }
+    });
+
     std::printf("%d checks, %d failed\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;
 }

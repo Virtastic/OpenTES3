@@ -513,6 +513,19 @@ namespace OmwWgpu
         return f == TexFormat::Depth24PlusStencil8 || f == TexFormat::Depth32FloatStencil8;
     }
 
+    TexFormat sampledViewFormat(TexFormat f)
+    {
+        switch (f)
+        {
+            case TexFormat::Depth24PlusStencil8:
+                return TexFormat::Depth24Plus;
+            case TexFormat::Depth32FloatStencil8:
+                return TexFormat::Depth32Float;
+            default:
+                return f;
+        }
+    }
+
     const char* formatName(TexFormat f)
     {
         switch (f)

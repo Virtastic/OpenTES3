@@ -886,13 +886,17 @@ namespace OmwWgpu
             // OT3-248: a depth-stencil texture is sampled through its depth aspect only ("Multiple
             // aspects (Depth|Stencil) selected" invalidated the bind group, and with it every
             // command buffer: the retail Seyda Neen frame was black); the attachment view keeps
-            // both aspects.
+            // both aspects. The DepthOnly view names the aspect's format (sampledViewFormat): with
+            // the texture's own format it was itself invalid, and so was every bind group and
+            // command buffer that used it (s988 at 17eabffd: 42-59 lost frames per client).
             vd.aspect = hasStencil(format) ? WGPUTextureAspect_DepthOnly : WGPUTextureAspect_All;
+            vd.format = toWgpu(sampledViewFormat(format));
             t.view = wgpuTextureCreateView(t.texture, &vd);
             t.attachView = t.view;
             if (dim != TextureDim::D2 || mips != 1 || hasStencil(format))
             {
                 WGPUTextureViewDescriptor av = vd;
+                av.format = d.format; // both aspects: the texture's own format
                 av.aspect = WGPUTextureAspect_All;
                 av.dimension = WGPUTextureViewDimension_2D;
                 av.mipLevelCount = 1;
