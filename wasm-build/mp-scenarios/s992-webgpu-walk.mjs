@@ -9,7 +9,8 @@
 // The walk (places and views: wasm-build/webgpu-walk.mjs, pinned by server/test/webgpu-walk.test.ts):
 //   0. A (the walker) and B (the watcher) boot retail in Seyda Neen and party up; each gets a
 //      purse for the fare. The world clock is frozen ([time] scale = 0) and each character rests
-//      to NIGHT_HOUR (23, S992_HOUR; rest: is the character's own clock, s990); the weather is
+//      to NIGHT_HOUR (23, S992_HOUR; rest: is the character's own clock and [rules] restSky =
+//      "personal" keeps all of it, look-ab.mjs SERVER_RULES, s990); the weather is
 //      forced Clear in the three regions the walk crosses (ChangeWeather on Fargoth through
 //      mwscript:, s990; S992_WEATHER=0 leaves the sky) so both passes see the same sky.
 //      Each sees a puppet of the other.                                            view seyda-street
@@ -27,8 +28,17 @@
 //   3. THROUGH A REAL DOOR: A and then B walk into Caius Cosades' house (enterDoor: the snap to
 //      the house's own exit destination, then door:enter, s444). Asserted: both inside, the
 //      server logged A's cell change into it, B has a puppet of A indoors and it converges after
-//      A walks. A goes back out through the door (the cell is exterior again).
+//      A walks. The indoor walk tries headings until one moves A (back towards the door first,
+//      the way A just came; on 833e1eaf it went straight on into the north wall and moved 0.1 u
+//      on both renderers). A goes back out through the door (the cell is exterior again).
 //                                                     views interior, interior-watch, balmora-street
+// Every view is a FIXED ABSOLUTE CAMERA (webgpu-walk.mjs VIEWS/SPOTS, s990's way since 86efbfbb):
+// both clients in first person with the idle vanity orbit off (_fixedpose.mjs setupCamera); the
+// other client snapped to the view's subject spot first; the shooter snapped to the view's spot
+// (indoors: the door's arrival spot, only checked) and turned to its yaw/pitch, READ BACK from the
+// pose mirror until look-ab.mjs poseCheck passes, and read again right before the shot (a drift is
+// a failure). On 833e1eaf the views were aimed relative to wherever each pass's walk had left the
+// bodies, so no pair was the same camera.
 // At each view, after S992_SPOT_SETTLE_S (4 s): a PNG wasm-build/harness-out/webgpu-walk/
 // <renderer>-<view>.png, then S992_SAMPLE_S (5 s) of displayed frame times (rAF deltas, Chrome's
 // frame cap off unless S992_UNCAPPED=0) -> p50/p95, and the engine's own 1 s mean (__frameMs).
@@ -69,9 +79,10 @@ import { enterDoor } from './_journey.mjs';
 import { runLine } from './_trib.mjs';
 import { compareImages, decodePng, diffImage, encodePng, sceneStats } from '../image-diff.mjs';
 import { frameSummary } from '../renderer-ab.mjs';
-import { restHoursTo } from '../look-ab.mjs';
+import { SERVER_RULES, poseCheck, restHoursTo } from '../look-ab.mjs';
+import { poseNow, reachPose, setupCamera, snapToSpot } from './_fixedpose.mjs';
 import { RENDERER_EXPR, rendererVerdict, requiredVendor, webgpuMode } from '../gpu-modes.mjs';
-import { CLEAR, GPU_COUNTERS_RE, NIGHT_HOUR, PLACES, VIEWS, WALK_REGIONS, aimTarget, contactSheet, dropVerdict,
+import { CLEAR, GPU_COUNTERS_RE, NIGHT_HOUR, PLACES, SPOTS, VIEWS, WALK_REGIONS, contactSheet, dropVerdict,
   gpuFaults, isScene, pairManifests, shotFile, viewNamed } from '../webgpu-walk.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
@@ -91,7 +102,10 @@ export const windowSize = process.env.S992_WINDOW || '1280,720';
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 45 * 60_000;
-export const serverRules = '\n[time]\nscale = 0\n';
+// The clock frozen, and a rest kept whole on the rester's own sky ([rules] restSky = "personal",
+// look-ab.mjs SERVER_RULES, OT3-979): under the shipped "shared" rule a rest of less than a day is
+// filed as a personal offset the sky slews back from, so B read "hour 9 -> 9.02 (want 23)" on 833e1eaf.
+export const serverRules = SERVER_RULES;
 
 const dist = (p, q) => Math.hypot(p.x - q.x, p.y - q.y, (p.z ?? 0) - (q.z ?? 0));
 const errMsg = (e) => String(e?.message ?? e).split('\n')[0].slice(0, 400);
@@ -165,19 +179,38 @@ async function puppetConverges(ctx, watcher, mover, id, what, timeoutMs = 30_000
   return err;
 }
 
-/** The mover walks `ms` forward while the watcher looks on: the puppet moves with it and converges. */
-async function walkWatched(ctx, mover, watcher, id, ms, what, mode = '') {
-  const [p0, q0] = [await poseOf(mover), await puppetOf(watcher, id)];
-  await mover.cmd(`walk:0,1,${ms}${mode ? `:${mode}` : ''}`);
-  await ctx.sleep(ms + 600);
-  const p1 = await poseOf(mover);
-  const walked = dist(p0, p1);
-  assert.ok(walked > 60, `${what}: the walk barely moved ${mover.name} (${walked.toFixed(1)} u)`);
-  await puppetConverges(ctx, watcher, mover, id, what);
-  const q1 = await puppetOf(watcher, id);
-  const moved = q0 && q1 ? dist(q0, q1) : NaN;
-  ctx.log(`  ${what}: ${mover.name} walked ${walked.toFixed(0)} u, its puppet on ${watcher.name} moved ${Number.isFinite(moved) ? moved.toFixed(0) : '?'} u`);
-  if (Number.isFinite(moved)) assert.ok(moved > walked * 0.5, `${what}: the puppet on ${watcher.name} moved ${moved.toFixed(0)} u while ${mover.name} walked ${walked.toFixed(0)} u`);
+/**
+ * The mover walks `ms` while the watcher looks on: the puppet moves with it and converges.
+ * `headings` are tried in order until one moves the mover more than 60 u, each logged: a heading
+ * is { dir: 'dx,dy' (walk: in the body's frame: 0,1 forward, 0,-1 back, 1,0 right), face?: a
+ * point to turn to first, why }. An interior has walls the walk cannot know about: on 833e1eaf
+ * the indoor walk went straight on from where the first steps had ended against the north wall of
+ * Caius Cosades' house and moved 0.0/0.1 u on BOTH renderers (the screenshot shows the wall).
+ */
+async function walkWatched(ctx, mover, watcher, id, ms, what, { mode = '', headings = [{ dir: '0,1', why: 'forward' }] } = {}) {
+  const tried = [];
+  for (const h of headings) {
+    if (h.face) {
+      const p = await poseOf(mover);
+      await mover.eval(`window.omw.send('face:${Math.round(h.face.x)},${Math.round(h.face.y)},${Math.round((p?.z ?? 0) + 100)}'); 1`);
+      await ctx.sleep(600);
+    }
+    const [p0, q0] = [await poseOf(mover), await puppetOf(watcher, id)];
+    await mover.cmd(`walk:${h.dir},${ms}${mode ? `:${mode}` : ''}`);
+    await ctx.sleep(ms + 600);
+    const p1 = await poseOf(mover);
+    const walked = p0 && p1 ? dist(p0, p1) : 0;
+    tried.push(`${h.why} (${h.dir}): ${walked.toFixed(1)} u`);
+    ctx.log(`  ${what}: ${mover.name} walked ${h.why} (walk:${h.dir}) ${walked.toFixed(1)} u`);
+    if (walked <= 60) continue;
+    await puppetConverges(ctx, watcher, mover, id, what);
+    const q1 = await puppetOf(watcher, id);
+    const moved = q0 && q1 ? dist(q0, q1) : NaN;
+    ctx.log(`  ${what}: ${mover.name} walked ${walked.toFixed(0)} u, its puppet on ${watcher.name} moved ${Number.isFinite(moved) ? moved.toFixed(0) : '?'} u`);
+    if (Number.isFinite(moved)) assert.ok(moved > walked * 0.5, `${what}: the puppet on ${watcher.name} moved ${moved.toFixed(0)} u while ${mover.name} walked ${walked.toFixed(0)} u`);
+    return walked;
+  }
+  assert.fail(`${what}: the walk barely moved ${mover.name} in any direction (${tried.join('; ')}): stuck`);
 }
 
 /** The server logged a cell change for player `id` into a cell matching `want` after `mark` events. */
@@ -237,21 +270,33 @@ export default async function run(ctx) {
     window: windowSize, uncapped: UNCAPPED, clients: {}, views: shots, failures };
   const faultMarks = new Map(both.map((c) => [c.name, 0]));
 
+  const ids = {};
+  // A view: the other client snapped to the view's subject spot (the shooter's puppet of it
+  // converged there), the shooter put at the view's absolute pose and read back (first person,
+  // look-ab.mjs poseCheck), the settle, the pose read once more, then the shot (OT3-966: s990's way
+  // since 86efbfbb, so the WebGL2 and WebGPU pictures of a view are the same camera).
   const shoot = async (name) => {
     const v = viewNamed(name);
     const c = v.who === 'a' ? a : b;
-    const pose = await poseOf(c);
-    const target = aimTarget(v.aim, pose, v.aim.at === 'a' ? await poseOf(a) : null);
-    await c.eval(`window.omw.send('face:${target.x},${target.y},${target.z}'); 1`);
+    const other = c === a ? b : a;
+    if (v.subject) {
+      const at = await snapToSpot(ctx, other, v.subject, 32);
+      ctx.log(`  ${name}: ${other.name} snapped to ${JSON.stringify(at && { x: Math.round(at.x), y: Math.round(at.y), z: Math.round(at.z) })}`);
+      await puppetConverges(ctx, c, other, ids[other === a ? 'a' : 'b'], `${name}: the subject`);
+    }
+    const reached = await reachPose(ctx, c, v.shooter, { snap: !v.interior });
     await ctx.sleep(SPOT_SETTLE_S * 1000);
+    const atShot = poseCheck(v.shooter, await poseNow(c));
+    if (!atShot.ok) failures.push(`${v.name}: the camera moved off its pose before the shot: ${atShot.off.join('; ')}`);
+    const pose = atShot.measured;
     const file = shotFile(renderer, v.name);
     const png = join(OUT, file);
     await c.screenshot(png);
     const stats = sceneStats(decodePng(readFileSync(png)));
     const s = JSON.parse(await c.evalAsync(SAMPLE(SAMPLE_S * 1000)));
     const frame = frameSummary(s.d);
-    const shot = { name: v.name, who: c.name, file, cell: await cellOf(c), pose: pose && { x: Math.round(pose.x), y: Math.round(pose.y), z: Math.round(pose.z) },
-      target, scene: stats, frame: { p50: frame.p50, p95: frame.p95, p99: frame.p99, frames: frame.frames }, engineMs: s.engineMs || null };
+    const shot = { name: v.name, who: c.name, file, cell: await cellOf(c), pose, wanted: v.shooter, poseTries: reached.tries, poseSnaps: reached.snaps,
+      scene: stats, frame: { p50: frame.p50, p95: frame.p95, p99: frame.p99, frames: frame.frames }, engineMs: s.engineMs || null };
     if (!isScene(stats, { night: v.night })) failures.push(`${v.name}: not a rendered scene (${stats.colours} colours, ${Math.round(stats.dominant * 100)}% one colour, lum ${stats.meanLum})`);
     let extra = '';
     if (mode) {
@@ -280,6 +325,7 @@ export default async function run(ctx) {
     }
     const [idA, idB] = [String(await a.eval('window.omw.state.playerId')), String(await b.eval('window.omw.state.playerId'))];
     assert.ok(idA && idB && idA !== 'undefined' && idB !== 'undefined', 'both clients have player ids');
+    Object.assign(ids, { a: idA, b: idB });
     for (const c of both) await fillPurse(ctx, c);
     await partyUp(ctx, a, [[b, 'walk-b']]);
     for (const c of both) {
@@ -291,6 +337,9 @@ export default async function run(ctx) {
       ctx.log(`  ${WEATHER_S} s for the sky to settle on Clear`);
       await ctx.sleep(WEATHER_S * 1000);
     }
+    // Every shot in first person with the idle vanity orbit off (s990): no body of the shooter in
+    // frame, no orbit turning the camera while it settles.
+    for (const c of both) ctx.log(`  ${c.name}: camera ${await setupCamera(ctx, c)}`);
     const spawn = { a: await poseOf(a), b: await poseOf(b), cell: await cellOf(a) };
     await a.waitFor(puppetExpr(idB), 60_000, 'A has a puppet of B in Seyda Neen');
     await puppetConverges(ctx, b, a, idA, 'Seyda Neen');
@@ -369,16 +418,21 @@ export default async function run(ctx) {
       const mark = srvEvents(ctx, 'player.cell_change').length;
       await enterDoor(ctx, a, H);
       await serverCellChange(ctx, idA, /caius cosades/i, mark, `the server saw A walk into ${H.cell}`);
+      await shoot('interior'); // A alone at the door's arrival spot
+      // Off the arrival spot before B arrives on it: north into the house (the way the door faces).
       await a.cmd('walk:0,1,1500');
       await ctx.sleep(2500);
+      ctx.log(`  A indoors after its first steps: ${JSON.stringify(await poseOf(a))}`);
       await enterDoor(ctx, b, H);
       await serverCellChange(ctx, idB, /caius cosades/i, mark, `the server saw B walk into ${H.cell}`);
       await ctx.sleep(2000);
       await puppetConverges(ctx, b, a, idA, 'indoors');
     });
-    await shoot('interior');
-    await walkWatched(ctx, a, b, idA, 1200, 'indoors');
-    await shoot('interior-watch');
+    await shoot('interior-watch'); // B at the arrival spot, looking in at A
+    // The watched walk indoors: first back the way A came (free: A just walked it), then the rest.
+    await walkWatched(ctx, a, b, idA, 1200, 'indoors', { headings: [
+      { dir: '0,1', face: { x: SPOTS.houseArrival.x + 120, y: SPOTS.houseArrival.y }, why: 'back towards the door, beside the watcher' },
+      { dir: '1,0', why: 'to its right' }, { dir: '-1,0', why: 'to its left' }, { dir: '0,-1', why: 'backwards' }] });
     await withEvidence(ctx, both, CELL_EVENT_RE, async () => {
       const mark = srvEvents(ctx, 'player.cell_change').length;
       const out = await throughDoor(ctx, a, /^-?\d+,-?\d+$/, 'Balmora outside the door');

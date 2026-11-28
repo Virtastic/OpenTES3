@@ -22,21 +22,46 @@ const opts = existsSync(LIB) && existsSync(SCEN) ? {} : { skip: 'wasm-build/ is 
 type Any = any;
 const lib = async (): Promise<Any> => import(LIB);
 
-test('OT3-966: the walk shoots night exteriors, the region line, Balmora and an interior, each from a fixed aim', opts, async () => {
-  const { VIEWS, PLACES, NIGHT_HOUR, aimTarget, shotFile } = await lib();
+test('OT3-966: the walk shoots night exteriors, the region line, Balmora and an interior, each from a fixed absolute camera', opts, async () => {
+  const { VIEWS, PLACES, SPOTS, NIGHT_HOUR, yawTo, shotFile } = await lib();
   const names = VIEWS.map((v: Any) => v.name);
   assert.equal(new Set(names).size, names.length, 'view names are unique');
   for (const want of ['seyda-street', 'region-watch', 'region-south', 'balmora-port', 'balmora-watch', 'interior', 'interior-watch', 'balmora-street']) {
     assert.ok(names.includes(want), `view ${want}`);
   }
   assert.ok(NIGHT_HOUR >= 21 || NIGHT_HOUR <= 3, `NIGHT_HOUR ${NIGHT_HOUR} is night`);
-  // The watcher's views look at the walker; every exterior view is a night view, the interior ones are not.
+  const cellOfXY = (p: Any) => `${Math.floor(p.x / 8192)},${Math.floor(p.y / 8192)}`;
   for (const v of VIEWS) {
     if (v.name.endsWith('-watch')) assert.equal(v.who, 'b', `${v.name} is the watcher's`);
-    if (v.who === 'b') assert.deepEqual(v.aim, { at: 'a' }, `${v.name}: the watcher looks at the walker`);
     assert.equal(v.night, !v.name.startsWith('interior'), `${v.name}: night outdoors, not indoors`);
     assert.ok(v.what.length > 20, `${v.name} says what it shows`);
+    // Absolute: numbers only, nothing relative to wherever the walk left a body (the 833e1eaf
+    // views were "face: dx,dy from the pose", so no WebGL2/WebGPU pair was the same camera).
+    for (const k of ['x', 'y', 'z', 'yaw', 'pitch']) assert.ok(Number.isFinite(v.shooter[k]), `${v.name}: shooter.${k}`);
+    assert.equal(v.aim, undefined, `${v.name} has no relative aim`);
+    assert.ok(Math.abs(v.shooter.yaw) <= 180 && Math.abs(v.shooter.pitch) < 30, `${v.name}: yaw/pitch in degrees`);
+    if (v.subject) for (const k of ['x', 'y', 'z']) assert.ok(Number.isFinite(v.subject[k]), `${v.name}: subject.${k}`);
+    assert.equal(!!v.interior, v.name.startsWith('interior'), `${v.name}: only the interior views are not snapped`);
   }
+  // The spots, in the cells the walk is in when each view is shot.
+  assert.equal(cellOfXY(SPOTS.spawn), '-2,-9');
+  assert.equal(cellOfXY(SPOTS.street), '-2,-9');
+  assert.equal(cellOfXY(SPOTS.regionWatch), PLACES.foot.toCell);
+  assert.equal(cellOfXY(SPOTS.regionWalker), PLACES.foot.toCell, 'the walker stands past the line');
+  for (const k of ['port', 'portBehind', 'intoBalmora']) assert.equal(cellOfXY(SPOTS[k]), PLACES.strider.toCell, `${k} is at the Balmora port`);
+  assert.deepEqual(SPOTS.port, { x: PLACES.strider.to.x, y: PLACES.strider.to.y, z: 1300 }, 'the strider drops the walker on the port spot');
+  assert.deepEqual({ x: SPOTS.houseOutside.x, y: SPOTS.houseOutside.y }, { x: PLACES.house.outside.x, y: PLACES.house.outside.y });
+  assert.deepEqual(SPOTS.houseArrival, { x: 163, y: -228, z: 192 }, "Caius Cosades' door destination (Morrowind.esm DODT)");
+  // The watcher's views look at the subject; the walker's street view has the watcher ahead.
+  const yaw = (n: string) => VIEWS.find((v: Any) => v.name === n).shooter.yaw;
+  const subj = (n: string) => VIEWS.find((v: Any) => v.name === n).subject;
+  assert.ok(Math.abs(yaw('region-watch') - yawTo(SPOTS.regionWatch, subj('region-watch'))) < 0.01);
+  assert.ok(Math.abs(yaw('balmora-watch') - yawTo(SPOTS.port, subj('balmora-watch'))) < 0.01);
+  assert.ok(Math.abs(yaw('seyda-street') - yawTo(SPOTS.spawn, subj('seyda-street'))) < 1, 'the watcher is in the street view');
+  assert.equal(yawTo({ x: 0, y: 0 }, { x: 0, y: 10 }), 0, 'yaw 0 is north (+y)');
+  assert.equal(yawTo({ x: 0, y: 0 }, { x: 10, y: 0 }), 90, 'yaw 90 is east (+x)');
+  assert.equal(yawTo({ x: 0, y: 0 }, { x: 0, y: -10 }), 180);
+  assert.equal(shotFile('webgpu', 'interior'), 'webgpu-interior.png');
   // The places, as read from Morrowind.esm: the line between Bitter Coast -2,-8 and Ascadian Isles
   // -2,-7 is y = -57344; the start is south of it and the watcher north of it.
   const F = PLACES.foot;
@@ -44,15 +69,6 @@ test('OT3-966: the walk shoots night exteriors, the region line, Balmora and an 
   assert.ok(F.watch.y > -57344 && Math.floor(F.watch.x / 8192) === -2 && Math.floor(F.watch.y / 8192) === -7, 'the watcher is in -2,-7');
   assert.equal(`${Math.floor(PLACES.strider.to.x / 8192)},${Math.floor(PLACES.strider.to.y / 8192)}`, PLACES.strider.toCell, 'the strider port is in its cell');
   assert.equal(`${Math.floor(PLACES.house.outside.x / 8192)},${Math.floor(PLACES.house.outside.y / 8192)}`, PLACES.house.outsideCell, "outside Caius's door is in -2,-2");
-  // Aims.
-  const pose = { x: 100, y: 200, z: 300, yaw: Math.PI / 2 };
-  assert.deepEqual(aimTarget({ dx: 10, dy: -20, dz: 5 }, pose), { x: 110, y: 180, z: 305 });
-  assert.deepEqual(aimTarget({ x: -5000, y: 7000, dz: -100 }, pose), { x: -5000, y: 7000, z: 200 });
-  assert.deepEqual(aimTarget({ ahead: 1000, dz: -50 }, pose), { x: 1100, y: 200, z: 250 }, 'ahead along yaw pi/2 is +x');
-  assert.deepEqual(aimTarget({ ahead: 1000 }, { ...pose, yaw: 0 }), { x: 100, y: 1200, z: 300 }, 'yaw 0 is +y');
-  assert.deepEqual(aimTarget({ at: 'a' }, pose, { x: 1, y: 2, z: 3 }), { x: 1, y: 2, z: 63 }, "the walker's chest");
-  assert.throws(() => aimTarget({ at: 'a' }, pose, null), /walker has no pose/);
-  assert.equal(shotFile('webgpu', 'interior'), 'webgpu-interior.png');
 });
 
 test('OT3-966: the console patterns match the lines the WebGPU code prints, and only those', opts, async () => {
@@ -142,7 +158,7 @@ test('OT3-966: the two passes pair only on one engine, view by view, and the she
   assert.equal((html.match(/<tr>/g) ?? []).length, 4, 'a header and one row per view');
 });
 
-test('OT3-966: s992 runs the walk on either renderer and wires the checks', opts, () => {
+test('OT3-966: s992 runs the walk on either renderer and wires the checks', opts, async () => {
   const s = readFileSync(SCEN, 'utf8');
   // One scenario, run once per renderer pass: the pass is the container's SMOKE_GL.
   assert.match(s, /const mode = webgpuMode\(process\.env\.SMOKE_GL\);/);
@@ -168,7 +184,24 @@ test('OT3-966: s992 runs the walk on either renderer and wires the checks', opts
   for (const name of ['seyda-street', 'region-watch', 'region-south', 'balmora-port', 'balmora-watch', 'interior', 'interior-watch', 'balmora-street']) {
     assert.ok(s.includes(`await shoot('${name}')`), `s992 shoots ${name}`);
   }
-  assert.match(s, /export const serverRules = '\\n\[time\]\\nscale = 0\\n';/, 'the clock is frozen');
+  // The clock frozen and a rest kept whole (OT3-979's rule: B read hour 9.02 after rest:14 on 833e1eaf).
+  assert.match(s, /export const serverRules = SERVER_RULES;/);
+  const { SERVER_RULES } = await import(join(WB, 'look-ab.mjs'));
+  assert.match(SERVER_RULES, /restSky = "personal"/);
+  assert.match(SERVER_RULES, /\[time\]\nscale = 0/);
+  // Fixed absolute cameras, read back (s990's helpers): first person and the vanity orbit off,
+  // the subject snapped and converged, the pose reached and checked again before the shot.
+  for (const re of [/await setupCamera\(ctx, c\)/, /await snapToSpot\(ctx, other, v\.subject, 32\)/, /await reachPose\(ctx, c, v\.shooter, \{ snap: !v\.interior \}\)/,
+    /poseCheck\(v\.shooter, await poseNow\(c\)\)/, /if \(!atShot\.ok\) failures\.push/]) assert.match(s, re);
+  assert.doesNotMatch(s, /aimTarget/);
+  const fp = readFileSync(join(WB, 'mp-scenarios', '_fixedpose.mjs'), 'utf8');
+  for (const re of [/DisableVanityMode/, /PCForce1stPerson/, /faceCommand\(at, want\.yaw, want\.pitch\)/, /chk = poseCheck\(want, await poseNow\(c\)\)/, /snapCommand\(spot\)/]) assert.match(fp, re);
+  // The indoor walk: A shot alone at the arrival spot before B arrives on it, and the watched
+  // walk tries headings (back the way it came first) instead of going straight into a wall.
+  assert.ok(s.indexOf("await shoot('interior')") < s.indexOf('await enterDoor(ctx, b, H)'), 'interior is shot before B comes in');
+  assert.match(s, /walkWatched\(ctx, a, b, idA, 1200, 'indoors', \{ headings: \[/);
+  assert.match(s, /back towards the door/);
+  assert.match(s, /assert\.fail\(`\$\{what\}: the walk barely moved \$\{mover\.name\} in any direction/);
   // Documented beside its neighbours.
   const journey = readFileSync(join(WB, 'mp-scenarios', 'JOURNEY.md'), 'utf8');
   assert.match(journey, /^\| s992 \| s992-webgpu-walk\.mjs \|/m);

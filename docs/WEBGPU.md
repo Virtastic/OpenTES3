@@ -813,7 +813,8 @@ Seyda Neen; A runs across the region line -2,-8 (Bitter Coast) -> -2,-7 (Ascadia
 eyes; the strider to the Balmora port (-3,-3), B following on the party offer; Balmora at night;
 through the door of Caius Cosades' house (an interior) and back out. Both passes assert the
 movement facts (the server's `player.cell_change` for every leg, B's puppet of A moving with A and
-converging). At eight fixed views (`wasm-build/webgpu-walk.mjs`) a PNG
+converging). At eight fixed views (`wasm-build/webgpu-walk.mjs`; since 2026-11-28 absolute camera poses read back
+with look-ab.mjs `poseCheck`, first person, the other client snapped to a fixed subject spot, so a pair is the same camera) a PNG
 `harness-out/webgpu-walk/<renderer>-<view>.png` and displayed-frame p50/p95. The WebGPU pass also
 fails on `[gpu] error type=`, any `[gpu] ... not recorded`, `[gpu] device lost`, the renderer
 decision re-read at the end failing `rendererVerdict` (fallback, software adapter, wrong vendor),

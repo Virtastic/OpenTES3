@@ -30,43 +30,69 @@ export const PLACES = {
   house: { cell: "Balmora, Caius Cosades' House", outsideCell: '-2,-2', outside: { x: -15263, y: -12790, z: 541 } },
 };
 
+/** The yaw (degrees, the engine's convention: 0 = north (+y), 90 = east) from `from` to `to`. */
+export function yawTo(from, to) {
+  const r = (Math.atan2(to.x - from.x, to.y - from.y) * 180) / Math.PI;
+  return Math.round(r * 100) / 100;
+}
+
 /**
- * The fixed views, in the order the walk reaches them. `who`: whose screen (a = the walker,
- * b = the watcher). `aim`: how the camera is turned (face:) from the shooter's pose:
- *   { dx, dy, dz }   offsets from the shooter's pose;
- *   { x, y, dz }     an absolute target, dz relative to the shooter's height;
- *   { ahead, dz }    `ahead` units along the shooter's own yaw (an interior has no fixed compass);
- *   { at: 'a' }      the walker's own pose (the watcher looking at the walker's puppet).
- * `night`: shot at NIGHT_HOUR outdoors, so the rendered-scene test allows a darker frame.
+ * Where the shots are taken from (OT3-966, s990's way since 86efbfbb): absolute world positions,
+ * the same on both renderer passes. Exteriors: snapto: (onGround, z only a start height above the
+ * surface: the trace lands on whatever stands there). The interior arrival is Caius Cosades'
+ * door destination (Morrowind.esm, the Balmora door's DODT: 163,-228,192, rotation 0 = facing
+ * north into the house).
+ */
+export const SPOTS = {
+  spawn: { x: -12288, y: -69632, z: 120 }, // ?start=Seyda Neen (s990 SPOTS.spawn)
+  // 350 u ahead of the spawn along the street view: the watcher stands in the walker's frame.
+  street: { x: -11945, y: -69563, z: 120 },
+  // The region line: the watcher in -2,-7 east of the line, the walker past it (the 833e1eaf run
+  // reached -12622,-56919 after its second burst), both in Ascadian Isles.
+  regionWatch: { x: -11800, y: -56300, z: 1000 },
+  regionWalker: { x: -12550, y: -56900, z: 900 },
+  // The Balmora strider port (Darvame Hleran's DODT 0), the watcher 170 u behind the walker, and
+  // the spot the walker reached walking 257 u on into Balmora (833e1eaf).
+  port: { x: -21319, y: -18232, z: 1300 },
+  portBehind: { x: -21380, y: -18400, z: 1300 },
+  intoBalmora: { x: -21229, y: -17991, z: 1300 },
+  // Inside Caius Cosades' house (the door's destination) and outside its door (the interior's
+  // own exit destination, s444).
+  houseArrival: { x: 163, y: -228, z: 192 },
+  houseOutside: { x: -15263, y: -12790, z: 541 },
+};
+
+const pose = (spot, yaw, pitch) => ({ ...SPOTS[spot], spot, yaw, pitch });
+
+/**
+ * The fixed views, in the order the walk reaches them: one absolute camera pose each, applied in
+ * first person with the idle vanity orbit off and READ BACK from the pose mirror until it matches
+ * (look-ab.mjs poseCheck), so a WebGL2/WebGPU pair is the same camera. `who`: whose screen (a =
+ * the walker, b = the watcher); `shooter`: that client's pose ({ x, y, z, yaw, pitch }, degrees,
+ * pitch > 0 looks down); `subject`: where the OTHER client is snapped first (null: it stays where
+ * the walk left it). `interior`: the shooter is not snapped (the door put it at the spot), only
+ * checked and turned. `night`: shot at NIGHT_HOUR outdoors (a darker frame is allowed).
  */
 export const VIEWS = [
-  { name: 'seyda-street', who: 'a', night: true, aim: { dx: 3000, dy: 600, dz: -100 }, what: 'Seyda Neen at night from the spawn, east down the street (lanterns, windows, NPCs)' },
-  { name: 'region-watch', who: 'b', night: true, aim: { at: 'a' }, what: 'the watcher in -2,-7 (Ascadian Isles) looks at the walker who just crossed from -2,-8 (Bitter Coast) on foot' },
-  { name: 'region-south', who: 'a', night: true, aim: { x: -12500, y: -72000, dz: -700 }, what: 'from the region line, south over Seyda Neen and the Bitter Coast at night (distant land, water)' },
-  { name: 'balmora-port', who: 'a', night: true, aim: { x: -19000, y: -12000, dz: -150 }, what: 'off the silt strider at the Balmora port (-3,-3), north into Balmora at night; the walker then walks on while the puppet on the watcher follows' },
-  { name: 'balmora-watch', who: 'b', night: true, aim: { at: 'a' }, what: 'the watcher, who followed the strider, looks at the walker in Balmora at night' },
-  { name: 'interior', who: 'a', night: false, aim: { ahead: 1200, dz: -120 }, what: "inside Caius Cosades' house through its door: interior lights, ambient and fog" },
-  { name: 'interior-watch', who: 'b', night: false, aim: { at: 'a' }, what: 'the watcher followed through the door and looks at the walker indoors' },
-  { name: 'balmora-street', who: 'a', night: true, aim: { dx: -3000, dy: -1500, dz: -150 }, what: "back out of Caius Cosades' door, down the Balmora street at night" },
+  { name: 'seyda-street', who: 'a', night: true, shooter: pose('spawn', 78.7, 3.7), subject: SPOTS.street,
+    what: 'Seyda Neen at night from the spawn, east down the street (lanterns, windows, the watcher in frame)' },
+  { name: 'region-watch', who: 'b', night: true, shooter: pose('regionWatch', yawTo(SPOTS.regionWatch, SPOTS.regionWalker), 4), subject: SPOTS.regionWalker,
+    what: 'the watcher in -2,-7 (Ascadian Isles) looks at the walker who crossed from -2,-8 (Bitter Coast) on foot' },
+  { name: 'region-south', who: 'a', night: true, shooter: pose('regionWalker', 180, 2.7), subject: null,
+    what: 'from past the region line, south over Seyda Neen and the Bitter Coast at night (distant land, water)' },
+  { name: 'balmora-port', who: 'a', night: true, shooter: pose('port', 20.4, 1.3), subject: SPOTS.portBehind,
+    what: 'off the silt strider at the Balmora port (-3,-3), north into Balmora at night' },
+  { name: 'balmora-watch', who: 'b', night: true, shooter: pose('port', yawTo(SPOTS.port, SPOTS.intoBalmora), 3), subject: SPOTS.intoBalmora,
+    what: 'the watcher, who followed the strider, looks at the walker on the way into Balmora at night' },
+  { name: 'interior', who: 'a', night: false, interior: true, shooter: pose('houseArrival', 0, 5), subject: null,
+    what: "inside Caius Cosades' house from its door, alone: interior lights, ambient and fog" },
+  { name: 'interior-watch', who: 'b', night: false, interior: true, shooter: pose('houseArrival', 0, 5), subject: null,
+    what: 'the watcher came through the same door and looks into the house at the walker' },
+  { name: 'balmora-street', who: 'a', night: true, shooter: pose('houseOutside', -116.57, 2.56), subject: null,
+    what: "back out of Caius Cosades' door, down the Balmora street at night" },
 ];
 
 export const viewNamed = (name) => VIEWS.find((v) => v.name === name) ?? null;
-
-/** The face: target of a view's aim from the shooter's pose (and the walker's, for at: 'a'). */
-export function aimTarget(aim, pose, walkerPose = null) {
-  if (!pose) throw new Error('aimTarget: no pose');
-  const r = (n) => Math.round(n);
-  if (aim.at === 'a') {
-    if (!walkerPose) throw new Error('aimTarget: the walker has no pose');
-    return { x: r(walkerPose.x), y: r(walkerPose.y), z: r(walkerPose.z + 60) }; // the chest, not the feet
-  }
-  if (Number.isFinite(aim.ahead)) {
-    const yaw = Number.isFinite(pose.yaw) ? pose.yaw : 0; // OpenMW yaw: 0 = +y, +pi/2 = +x (player.lua face:)
-    return { x: r(pose.x + aim.ahead * Math.sin(yaw)), y: r(pose.y + aim.ahead * Math.cos(yaw)), z: r(pose.z + (aim.dz ?? 0)) };
-  }
-  if (Number.isFinite(aim.x) && Number.isFinite(aim.y)) return { x: r(aim.x), y: r(aim.y), z: r(pose.z + (aim.dz ?? 0)) };
-  return { x: r(pose.x + (aim.dx ?? 0)), y: r(pose.y + (aim.dy ?? 0)), z: r(pose.z + (aim.dz ?? 0)) };
-}
 
 /** The PNG of a view on a renderer: <renderer>-<view>.png (in harness-out/webgpu-walk/). */
 export const shotFile = (renderer, view) => `${renderer}-${view}.png`;
