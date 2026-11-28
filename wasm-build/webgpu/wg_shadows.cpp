@@ -25,6 +25,7 @@
 #include "wg_device.hpp"
 #include "wg_shadows.hpp"
 
+#include <cmath>
 #include <cstdio>
 
 namespace omw::wg::shadows
@@ -157,13 +158,15 @@ namespace omw::wg::shadows
         ds.stencilBack.compare = WGPUCompareFunction_Always;
         ds.stencilFront.failOp = ds.stencilFront.depthFailOp = ds.stencilFront.passOp = WGPUStencilOperation_Keep;
         ds.stencilBack = ds.stencilFront;
-        ds.depthBias = static_cast<std::int32_t>(polygonOffsetUnits);
+        ds.depthBias = static_cast<std::int32_t>(std::lround(polygonOffsetUnits)); // as derivePipelineState
         ds.depthBiasSlopeScale = polygonOffsetFactor;
         ds.depthBiasClamp = 0.0f;
         return ds;
     }
 
-    // The scene's depth state on WebGPU (standard Z: reversed-Z not adopted, wg_shadows.hpp).
+    // The depth state a bridge-imposed convention would give (sceneDepthConvention: none, so
+    // standard). The scene passes themselves follow the engine per draw (OT3-922: reverse-Z in
+    // the browser), not this; docs/WEBGPU.md WG9 item 5.
     WGPUCompareFunction sceneDepthCompare()
     {
         return compareFor(sceneDepthConvention());

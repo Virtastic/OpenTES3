@@ -68,6 +68,24 @@ test('WG9: wg_shadows.hpp mirrors the web stabilisation still in mwshadowtechniq
   assert.doesNotMatch(src, /OMW_WEBGPU/);
 });
 
+test('WG9 (OT3-251): the recorded depth decision -- shadow casters stay standard Z with their polygon offset unmirrored, the bridge imposes no reverse of its own', existsSync(SHADOW) ? opts : { skip: 'openmw/ is not present' }, () => {
+  const src = readFileSync(SHADOW, 'utf8');
+  // The caster state set forces GL's standard clip depth and the polygon offset (WebGL2 and WebGPU alike).
+  assert.match(src, /new osg::ClipControl\(osg::ClipControl::LOWER_LEFT, osg::ClipControl::NEGATIVE_ONE_TO_ONE\);\s*_shadowCastingStateSet->setAttribute\(clipcontrol, osg::StateAttribute::ON\|osg::StateAttribute::OVERRIDE\);/);
+  assert.match(src, /_shadowCastingStateSet->setAttribute\(_polygonOffset\.get\(\), osg::StateAttribute::ON \| osg::StateAttribute::OVERRIDE\);\s*_shadowCastingStateSet->setMode\(GL_POLYGON_OFFSET_FILL, osg::StateAttribute::ON \| osg::StateAttribute::OVERRIDE\);/);
+  // A cascade pass is a texture pass: no bridge-imposed reverse (only a surface could get one, and
+  // sceneDepthConvention imposes none), so derivePipelineState never mirrors the caster bias.
+  const hpp = readFileSync(join(DIR, 'wgpu_scene.hpp'), 'utf8');
+  assert.match(hpp, /c\.reversedZ = t\.surface && omw::wg::shadows::sceneDepthConvention\(\)\.reversed;/);
+  const sh = readFileSync(join(DIR, 'wg_shadows.hpp'), 'utf8');
+  assert.match(sh, /inline DepthConvention sceneDepthConvention\(\)\s*\{\s*return DepthConvention\{ false, 1\.0, false \};/);
+  assert.match(sh, /inline DepthConvention shadowDepthConvention\(\)\s*\{\s*return DepthConvention\{ false, 1\.0, false \};/);
+  const logic = readFileSync(join(DIR, 'scene_logic.cpp'), 'utf8');
+  assert.match(logic, /s\.depthBias = static_cast<std::int32_t>\(std::lround\(gl\.offsetUnits\)\);\s*s\.depthBiasSlopeScale = gl\.offsetFactor;/);
+  // The shadow map is depth32float (bias in units of its own step; docs/WEBGPU.md WG9 item 7).
+  assert.match(readFileSync(join(DIR, 'wg_shadows.cpp'), 'utf8'), /td\.format = WGPUTextureFormat_Depth32Float;/);
+});
+
 const PINGPONG = join(ROOT, 'openmw', 'apps', 'openmw', 'mwrender', 'pingpongcanvas.cpp');
 test('WG10: wg_post.hpp plans the same ping-pong as pingpongcanvas.cpp, and WebGL2 keeps single-sample under post', existsSync(PINGPONG) ? opts : { skip: 'openmw/ is not present' }, () => {
   const src = readFileSync(PINGPONG, 'utf8');

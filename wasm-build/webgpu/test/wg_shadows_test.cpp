@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-251 (WG9): cascade split math, the web stabilisation (pow2 + per-key grow-only latch +
 // texel snap + world-up basis), the shadow depth format and its memory, the cascade arrays and
-// shadow bindings of the WG6 path, and the reversed-Z decision (not adopted) with the precision
-// evidence a future @reverseZ 1 corpus would rest on.
+// shadow bindings of the WG6 path, and the reversed-Z precision evidence (the scene follows the
+// engine's reverse-Z per draw since OT3-922; shadow maps stay standard Z: docs/WEBGPU.md WG9).
 
 #include "../wg_shadows.hpp"
 #include "check.hpp"

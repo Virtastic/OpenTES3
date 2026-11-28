@@ -31,7 +31,7 @@ The rules this work keeps:
 | OT3-248 | WG6 core scene | **recording path written, unbaked; WG5 sidecars exist (run wgsl-bake before the image bake).** Textures (2026-11-23): RGB DXT1 native when scanned opaque, BC without mips native, RGBX alpha, 16-bit DDS, per-frame pipeline count; host-tested, em++ syntax-checked | `wasm-build/webgpu/{scene_logic,wgpu_scene}.{hpp,cpp}`, `webgpu/osg/osg_wgpu_bridge.cpp`; host test `webgpu/test/scene_logic_test.cpp` |
 | OT3-249 | WG7 sky/weather | **written on the WG6 path, unbaked** (2026-11-27: sun flash/glare occlusion queries, osgParticle parity, weather-particle permutations); host-tested, em++ syntax-checked | particles and sun queries in `webgpu/osg/osg_wgpu_bridge.cpp` (`recordParticles`, `recordQuery`), query sets in `webgpu/wgpu_scene.cpp`, `particleAxes`/`occlusionGrid`/`OcclusionBook` in `scene_logic` (host-tested), `permutations.mjs` weather entries |
 | OT3-250 | WG8 water | **written on the WG6 path, unbaked** (2026-11-27: the bake emits the `.clip` vertex variants, the ripple WGSL validates with naga; the dock/interior walk is left) | RTT passes + clip mode in `webgpu/wgpu_scene.cpp`, ripples in `webgpu/osg/osg_wgpu_bridge.cpp`, hand WGSL `webgpu/wgsl/templates/core/ripples_*.comp.wgsl`, clip variants `wgsl-prep.mjs` `clipDistancesVariant`; tests `server/test/webgpu-wgsl.test.ts` (OT3-250) |
-| OT3-251 | WG9 shadows | **wired on the WG6 path, unbaked** (2026-11-24: cascades as layers of one depth32float 2D array per view, sidecar-driven depth + comparison binding, fake/fallback maps lit; reversed-Z NOT adopted, canvas back to standard Z); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_shadows.{hpp,cpp}`, "shadows" block of `webgpu/wgpu_scene.cpp`, `shadowCompare` in the bridge; host test `webgpu/test/wg_shadows_test.cpp` |
+| OT3-251 | WG9 shadows | **wired on the WG6 path, unbaked** (2026-11-24: cascades as layers of one depth32float 2D array per view, sidecar-driven depth + comparison binding, fake/fallback maps lit; 2026-11-28 record: the scene follows the engine's reverse-Z per draw (OT3-922), shadow maps standard Z, bias parity by analysis); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_shadows.{hpp,cpp}`, "shadows" block of `webgpu/wgpu_scene.cpp`, `shadowCompare` in the bridge; host test `webgpu/test/wg_shadows_test.cpp` |
 | OT3-920 | hidden GL goes quiet | **written, unbaked** (2026-11-24: while WebGPU runs, the hidden WebGL2 context shrinks every RTT/texture/renderbuffer to 1x1 and skips uploads, VBO data, draws and clears; section below); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_glquiet.{hpp,cpp}`, two calls in `omw_webgpu.cpp`; tests `webgpu/test/wg_glquiet_test.cpp`, `server/test/webgpu-glquiet.test.ts` |
 | OT3-252 | WG10 post-processing | **wired on the WG6 path, unbaked (2026-11-24)**: the scene renders into the post targets, the omwfx chain records as WebGPU passes with the WG5 modules, copy fallback, MSAA + post, live HUD toggles; normals not available (reason below); 2026-11-28: the MSAA depth resolve keeps the nearest sample under the engine's reverse-Z (`planPostScene`) | `wasm-build/webgpu/wg_post.{hpp,cpp}`, bridge `recordPostCanvas`/`recordPostPass`/`beginPostScene`, `wgpu_scene.cpp` `beginPostScenePass`/`postTexture`, `wgsl-prep.mjs` clipFlip; host tests `webgpu/test/wg_post_test.cpp`, `server/test/webgpu-wgsl.test.ts` |
 | OT3-253 | WG11 GUI and maps | **wired on the WG6 path, unbaked** (MyGUI batches, in-place fog upload, overlay viewports, `projectionMatrix` remap; 2026-11-27: mouse input, pointer lock and resizes on the WebGPU canvas, page `omwRouteGlContext`; global-map cpuCopy readback left for WG12) | `wasm-build/webgpu/wg_gui.{hpp,cpp}`, `play/index.html` `omwRouteGlContext`, `openmw/components/myguiplatform/myguiwebgpu.hpp` + the `OMW_WEBGPU` tail of `myguirendermanager.cpp`, bridge `recordGuiBatch`, hand WGSL `webgpu/wgsl/templates/compatibility/gui.*.wgsl`; host tests `webgpu/test/{wg_gui,scene_logic}_test.cpp`, `server/test/webgpu-build.test.ts` |
@@ -936,9 +936,26 @@ em++ syntax-checked):** the "shadows" block of `wgpu_scene.cpp`, one field set b
    `opaqueDepthTex` assume GL window depth too. Adopting it needs a second, `@reverseZ 1` corpus
    with its own keys. The precision case for that day stays in the host test (near 1, far 2^17, at
    0.9 far: float32 separates ~710 units standard, ~0.12 reversed); standard Z on depth32float has
-   the same 2^-24 step near 1 as WebGL2's 24-bit depth, so nothing is lost against WebGL2. WG10:
-   `planMsaa(..., reversedZ)` must be called with `sceneDepthConvention().reversed` (now false:
-   depth resolve keeps the minimum).
+   the same 2^-24 step near 1 as WebGL2's 24-bit depth, so nothing is lost against WebGL2.
+
+   **The decision as it stands (recorded 2026-11-28; the premise above was disproved by OT3-922):**
+   the WebGPU renderer neither adopts nor refuses reversed-Z on its own: it **follows the engine
+   per draw**. In Chrome the engine runs reverse-Z (WebGL2 has `EXT_clip_control`; depth.cpp logs
+   "Using reverse-z depth buffer" and `@reverseZ` is 1 in the sources WG5 bakes), so the scene
+   passes are reversed: ClipControl ZERO_TO_ONE projections left alone
+   (`remapGlProjectionForClip`), AutoDepth's mirrored compares (`appliedDepthFunction`), the
+   camera's clear value 0. Without clip control (standard-Z engine) they are standard. No pass
+   gets a reverse the engine did not ask for (`PassConvention::reversedZ` stays off;
+   `sceneDepthConvention()` describes only that bridge-imposed part). **Shadow maps stay standard
+   Z on both renderers**: the caster state set forces ClipControl NEGATIVE_ONE_TO_ONE and a plain
+   osg::Depth (mwshadowtechnique.cpp), the cascade camera clears to 1, and the comparison sampler
+   uses the texture's LEQUAL. **Precision at max view distance:** WebGPU uses the engine's
+   convention on the same format class as WebGL2 (reverse-Z: WebGL2 `GL_DEPTH32F_STENCIL8`,
+   depth.cpp, against depth32float(-stencil8)), so the precision is WebGL2's: at 0.9 x far with
+   near 1, far 2^17 the float32 step is ~0.12 units reversed (host test `reversedZ`), ~710 for a
+   standard-Z engine. WG10 follows it: the MSAA depth resolve under post keeps the nearest sample
+   under the engine's convention (`planPostScene` with `AutoDepth::isReversed()`, OT3-252
+   2026-11-28; it used to be hard-wired to standard Z).
 6. **Memory**, per shadowed view, WebGPU = WebGL2 by construction (4 bytes per texel both ways;
    WebGL2 `GL_DEPTH_COMPONENT24` is padded to 4 on every ANGLE backend): at the web's one cascade,
    **16 MiB at 2048 (low tier), 64 MiB at 4096 (mid), 256 MiB at 8192 (high)**; each extra cascade
@@ -952,11 +969,26 @@ em++ syntax-checked):** the "shadows" block of `wgpu_scene.cpp`, one field set b
    too (`RenderStage` FBO + `Texture2D::apply`), so a WebGPU run held the shadow maps twice (high
    tier: 512 MiB). The hidden context now keeps a 1x1 cascade (section "OT3-920" above).
 
+7. **Polygon offset (caster depth bias) parity, by analysis (2026-11-28).** The caster draws get
+   `depthBias = lround(units)` and `depthBiasSlopeScale = factor` from the caster state set's
+   PolygonOffset (`[Shadows] polygon offset factor/units`, defaults 1.1 / 4), not mirrored (the
+   cascade pass is standard Z), with GL's `GL_POLYGON_OFFSET_FILL` override (scene_logic
+   `derivePipelineState`, host-tested). The slope term is the same on both. The constant term
+   differs in scale only: WebGL2's `GL_DEPTH_COMPONENT24` map (D24 unorm on most ANGLE backends)
+   adds `units x 2^-24` everywhere; depth32float adds `units x 2^(exp(max z) - 23)` (WebGPU spec,
+   "biased fragment depth"), which is the same `units x 2^-24` for primitives with light-space
+   depth in [0.5, 1) and smaller below, by exactly the factor depth32float's own step is finer
+   there. So the bias is the same `units` quantization steps on both renderers at every depth
+   (what protects against self-shadowing from quantization), and only its absolute size shrinks
+   near the light's near plane (less peter-panning there; PCF-footprint acne is the slope term's
+   job and is unchanged). `depth24plus` would not buy exact parity: the spec lets it be a float
+   format. Kept: depth32float. A bake still has to look for acne on surfaces close to the light
+   (high terrain at noon) side by side with WebGL2.
+
 **Left (needs a bake):** the first `OMW_WEBGPU=1` compile and run; shadows match WebGL2 and do not
 shimmer on camera turn (s11/s172 screenshots side by side); the two log lines read the numbers
-above; polygon offset parity (WebGPU's `depthBias` on depth32float scales with the depth's
-exponent like GL on a float buffer, where WebGL2's 24-bit buffer uses a fixed 2^-24: casters close
-to the light's near plane get a smaller bias; VERIFY for acne); and that the hidden GL context keeps a 1x1
+above; polygon offset parity (item 7: same bias in quantization steps; look for acne near the
+light's near plane); and that the hidden GL context keeps a 1x1
 cascade (OT3-920's log line).
 
 ### WG10 (OT3-252) post-processing
