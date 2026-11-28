@@ -370,7 +370,7 @@ test('look-ab pose spread: a named view is the same camera on every boot', opts,
   assert.deepEqual([roof[0].ok, roof[0].spread.z], [false, 313]);
 });
 
-test('OT3-958: a thick weather frame that is mostly fog is still a scene for s990 (look14-mid Foggy coast, 52% one colour)', async () => {
+test('OT3-958: a thick weather frame that is mostly fog is still a scene for s990 (look14-mid Foggy coast, 52% one colour)', opts, async () => {
   const { sceneStats } = await import(join(WB, 'image-diff.mjs'));
   // 100x10: 52% one fog colour, the rest a spread of colours (> 200 distinct), mid luminance.
   const w = 100, h = 10, data = new Uint8Array(w * h * 4);
