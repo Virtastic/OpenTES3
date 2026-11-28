@@ -428,7 +428,11 @@ namespace OmwWgpu
             std::vector<std::pair<VertexSlot, std::uint32_t>> perVertexSlots;
             std::vector<VertexAttributeDesc> perDraw;
             std::vector<std::pair<VertexSlot, std::uint32_t>> perDrawSlots;
-            std::uint32_t vertexStride = 0, drawStride = 0;
+            // OT3-248: arrays with an attribute divisor (groundcover's aOffset/aRotation).
+            std::vector<VertexAttributeDesc> perInstance;
+            std::vector<std::pair<VertexSlot, std::uint32_t>> perInstanceSlots;
+            std::uint32_t vertexStride = 0, drawStride = 0, instanceStride = 0;
+            std::size_t instanceCount = 0; // elements of the shortest per-instance stream
         };
 
         std::string wgslRoot = "/resources/shaders/wgsl";
@@ -1458,22 +1462,39 @@ namespace OmwWgpu
         // ---- vertices -----------------------------------------------------------------------
         // Builds the interleaved layout of `draw` and, when `dst` is non-null, its bytes.
         bool buildGeometry(const DrawSource& draw, GeometryLayout& L, std::vector<std::uint8_t>* vertexBytes,
-            std::vector<std::uint8_t>* drawBytes, std::size_t& vertexCount)
+            std::vector<std::uint8_t>* drawBytes, std::vector<std::uint8_t>* instanceBytes, std::size_t& vertexCount)
         {
-            std::vector<std::uint32_t> vSizes, dSizes;
-            std::vector<const VertexStream*> vStreams, dStreams;
-            std::vector<VertexFormatPlan> vPlans, dPlans;
+            std::vector<std::uint32_t> vSizes, dSizes, iSizes;
+            std::vector<const VertexStream*> vStreams, dStreams, iStreams;
+            std::vector<VertexFormatPlan> vPlans, dPlans, iPlans;
             vertexCount = 0;
+            bool haveInstanced = false;
             for (const VertexStream& s : draw.streams)
             {
                 const VertexFormatPlan plan = vertexFormatFor(s.glType, s.components, s.normalized);
                 if (plan.format == VertexFormat::Invalid || !s.data)
                     continue;
-                if (s.overall)
+                const StreamRate rate = streamRate(s.overall, s.divisor);
+                if (rate == StreamRate::Unsupported)
+                {
+                    logOnce("divisor:" + std::to_string(s.divisor),
+                        "[gpu] vertex attribute divisor " + std::to_string(s.divisor) + " unsupported: draw skipped");
+                    return false;
+                }
+                if (rate == StreamRate::PerDraw)
                 {
                     dStreams.push_back(&s);
                     dPlans.push_back(plan);
                     dSizes.push_back(plan.byteSize);
+                }
+                else if (rate == StreamRate::PerInstance)
+                {
+                    // OT3-248: one element per instance (glVertexAttribDivisor 1), its own buffer.
+                    L.instanceCount = haveInstanced ? std::min(L.instanceCount, s.count) : s.count;
+                    haveInstanced = true;
+                    iStreams.push_back(&s);
+                    iPlans.push_back(plan);
+                    iSizes.push_back(plan.byteSize);
                 }
                 else
                 {
@@ -1486,6 +1507,7 @@ namespace OmwWgpu
             }
             const std::vector<std::uint32_t> vOff = interleave(vSizes, L.vertexStride);
             const std::vector<std::uint32_t> dOff = interleave(dSizes, L.drawStride);
+            const std::vector<std::uint32_t> iOff = interleave(iSizes, L.instanceStride);
             auto fill = [&](const std::vector<const VertexStream*>& streams, const std::vector<VertexFormatPlan>& plans,
                             const std::vector<std::uint32_t>& offs, std::uint32_t stride, std::size_t count,
                             std::uint8_t buffer, std::vector<VertexAttributeDesc>& attrs,
@@ -1522,7 +1544,9 @@ namespace OmwWgpu
             fill(vStreams, vPlans, vOff, L.vertexStride, vertexCount, PerVertexBuffer, L.perVertex, L.perVertexSlots,
                 vertexBytes);
             fill(dStreams, dPlans, dOff, L.drawStride, 1, PerDrawBuffer, L.perDraw, L.perDrawSlots, drawBytes);
-            return vertexCount > 0;
+            fill(iStreams, iPlans, iOff, L.instanceStride, L.instanceCount, PerInstanceBuffer, L.perInstance,
+                L.perInstanceSlots, instanceBytes);
+            return vertexCount > 0 && (!haveInstanced || L.instanceCount > 0);
         }
 
         // ---- pipelines ----------------------------------------------------------------------
@@ -1534,9 +1558,9 @@ namespace OmwWgpu
                 if (k == key)
                     return p;
 
-            // Vertex buffers: up to three, attributes sorted by location within each.
-            std::vector<WGPUVertexAttribute> attrs[3];
-            std::uint64_t strides[3] = { 0, 0, 16 };
+            // Vertex buffers: up to four, attributes sorted by location within each.
+            std::vector<WGPUVertexAttribute> attrs[VertexBufferCount];
+            std::uint64_t strides[VertexBufferCount] = { 0, 0, 16, 0 };
             for (const VertexAttributeDesc& a : key.attributes)
             {
                 WGPUVertexAttribute va = {};
@@ -1546,14 +1570,14 @@ namespace OmwWgpu
                 attrs[a.buffer].push_back(va);
                 strides[a.buffer] = a.stride;
             }
-            WGPUVertexBufferLayout buffers[3] = {};
-            for (int b = 0; b < 3; ++b)
+            WGPUVertexBufferLayout buffers[VertexBufferCount] = {};
+            for (int b = 0; b < VertexBufferCount; ++b)
             {
                 buffers[b].stepMode = attrs[b].empty() ? WGPUVertexStepMode_Undefined /* empty: slot unused */
                     : b == PerVertexBuffer             ? WGPUVertexStepMode_Vertex
                                                        : WGPUVertexStepMode_Instance;
-                // Per-draw (BIND_OVERALL) and constant inputs: stride 0 would also do, but a
-                // one-element buffer read by instance 0 is valid on every implementation.
+                // Per-draw (BIND_OVERALL) and constant inputs: a one-element buffer read by instance
+                // 0; an instanced draw binds them with stride 0 (vertexBufferStride, OT3-248).
                 buffers[b].arrayStride = attrs[b].empty() ? 0 : strides[b];
                 buffers[b].attributeCount = attrs[b].size();
                 buffers[b].attributes = attrs[b].data();
@@ -1598,7 +1622,7 @@ namespace OmwWgpu
             d.layout = prog.layout;
             d.vertex.module = prog.vs->module;
             d.vertex.entryPoint = sv(prog.vs->reflection.entry);
-            d.vertex.bufferCount = 3;
+            d.vertex.bufferCount = VertexBufferCount;
             d.vertex.buffers = buffers;
             d.primitive.topology = toWgpu(key.topology);
             d.primitive.stripIndexFormat = toWgpu(key.stripIndexFormat);
@@ -2222,31 +2246,39 @@ namespace OmwWgpu
         // Vertices: static geometry is cached and re-uploaded when its version changes; dynamic
         // geometry is streamed through the ring every frame.
         Impl::GeometryLayout layout;
-        std::vector<std::uint8_t> vbytes, dbytes;
+        std::vector<std::uint8_t> vbytes, dbytes, ibytes;
         std::size_t vertexCount = 0;
-        WGPUBuffer vbuf = nullptr, dbuf = nullptr;
-        std::uint64_t voff = 0, doff = 0;
+        WGPUBuffer vbuf = nullptr, dbuf = nullptr, ibuf = nullptr;
+        std::uint64_t voff = 0, doff = 0, ioff = 0;
         auto& cached = I.vertexBuffers[draw.geometryId];
         const bool upload = draw.dynamic || cached.version != draw.geometryVersion || !cached.buffer;
-        if (!I.buildGeometry(draw, layout, upload ? &vbytes : nullptr, upload ? &dbytes : nullptr, vertexCount))
+        if (!I.buildGeometry(draw, layout, upload ? &vbytes : nullptr, upload ? &dbytes : nullptr,
+                upload ? &ibytes : nullptr, vertexCount))
             return skip();
         if (draw.dynamic)
         {
             const auto o1 = I.vertexRing.alloc(vbytes.size());
             const auto o2 = I.vertexRing.alloc(std::max<std::size_t>(dbytes.size(), 4));
-            if (!o1 || !o2)
+            const auto o3 = I.vertexRing.alloc(std::max<std::size_t>(ibytes.size(), 4));
+            if (!o1 || !o2 || !o3)
                 return skip();
             std::memcpy(I.vertexMirror.data() + *o1, vbytes.data(), vbytes.size());
             std::memcpy(I.vertexMirror.data() + *o2, dbytes.data(), dbytes.size());
-            vbuf = dbuf = I.vertexRingBuffer;
+            std::memcpy(I.vertexMirror.data() + *o3, ibytes.data(), ibytes.size());
+            vbuf = dbuf = ibuf = I.vertexRingBuffer;
             voff = *o1;
             doff = *o2;
+            ioff = *o3;
         }
         else
         {
-            // One buffer holds both: per-vertex bytes, then the per-draw element 256-aligned.
+            // One buffer holds all three: per-vertex bytes, then the per-draw element and the
+            // per-instance elements (OT3-248), each 256-aligned.
             const std::uint64_t perDrawAt = alignUp64(layout.vertexStride * vertexCount, 256);
-            const std::uint64_t size = perDrawAt + std::max<std::uint32_t>(layout.drawStride, 4);
+            const std::uint64_t perInstanceAt = alignUp64(perDrawAt + std::max<std::uint32_t>(layout.drawStride, 4), 256);
+            const std::uint64_t size = layout.perInstance.empty()
+                ? perDrawAt + std::max<std::uint32_t>(layout.drawStride, 4)
+                : perInstanceAt + std::max<std::uint64_t>(std::uint64_t(layout.instanceStride) * layout.instanceCount, 4);
             if (upload)
             {
                 if (cached.buffer && cached.size < size)
@@ -2262,18 +2294,28 @@ namespace OmwWgpu
                 I.writeBuffer(cached.buffer, 0, vbytes.data(), vbytes.size());
                 if (!dbytes.empty())
                     I.writeBuffer(cached.buffer, perDrawAt, dbytes.data(), dbytes.size());
+                if (!ibytes.empty())
+                    I.writeBuffer(cached.buffer, perInstanceAt, ibytes.data(), ibytes.size());
                 cached.version = draw.geometryVersion;
             }
-            vbuf = dbuf = cached.buffer;
+            vbuf = dbuf = ibuf = cached.buffer;
             voff = 0;
             doff = perDrawAt;
+            ioff = perInstanceAt;
         }
+
+        // OT3-248: an instanced draw (groundcover: setNumInstances on every primitive set) reads
+        // its per-draw and constant inputs with stride 0, and its per-instance streams per instance.
+        // (Stride 0 is valid for any instance count, so the unclamped count decides.)
+        bool instanced = false;
+        for (const PrimitiveSource& p : draw.primitives)
+            instanced = instanced || drawInstanceCount(p.instances, false, 0) > 1;
 
         // Vertex attributes the shader reads, from the geometry's streams or the constant.
         PipelineKey key;
         key.vertexModule = vs->pathHash;
         key.fragmentModule = fs->pathHash;
-        bool usesConstant = false;
+        bool usesConstant = false, usesInstance = false;
         for (const ReflectedVertexInput& in : vs->reflection.inputs)
         {
             auto find = [&](const std::vector<std::pair<VertexSlot, std::uint32_t>>& slots,
@@ -2289,6 +2331,8 @@ namespace OmwWgpu
             const VertexAttributeDesc* a = find(layout.perVertexSlots, layout.perVertex);
             if (!a)
                 a = find(layout.perDrawSlots, layout.perDraw);
+            if (!a)
+                a = find(layout.perInstanceSlots, layout.perInstance);
             VertexAttributeDesc d;
             if (a)
                 d = *a;
@@ -2301,6 +2345,8 @@ namespace OmwWgpu
                 usesConstant = true;
             }
             d.location = in.location;
+            d.stride = vertexBufferStride(d.buffer, d.stride, instanced);
+            usesInstance = usesInstance || d.buffer == PerInstanceBuffer;
             key.attributes.push_back(d);
         }
         std::sort(key.attributes.begin(), key.attributes.end(),
@@ -2320,6 +2366,8 @@ namespace OmwWgpu
         wgpuRenderPassEncoderSetVertexBuffer(I.pass, PerDrawBuffer, dbuf, doff, WGPU_WHOLE_SIZE);
         if (usesConstant)
             wgpuRenderPassEncoderSetVertexBuffer(I.pass, ConstantBuffer, I.constantAttrib, 0, 16);
+        if (usesInstance)
+            wgpuRenderPassEncoderSetVertexBuffer(I.pass, PerInstanceBuffer, ibuf, ioff, WGPU_WHOLE_SIZE);
 
         // WG7: glDepthRange as the viewport's depth range for this draw (the sun's "visible"
         // occlusion query pins it to the far plane), restored after it.
@@ -2335,7 +2383,8 @@ namespace OmwWgpu
         for (const PrimitiveSource& p : draw.primitives)
         {
             key.topology = topologyFor(p.glMode);
-            if (key.topology == Topology::Unsupported || p.count == 0)
+            const std::uint32_t instances = drawInstanceCount(p.instances, usesInstance, layout.instanceCount);
+            if (key.topology == Topology::Unsupported || p.count == 0 || instances == 0)
                 continue;
             key.state = derivePipelineState(draw.gl, key.topology, I.passDepth != TexFormat::Undefined, I.passConv);
             key.state.alphaToCoverage = omw::wg::post::alphaToCoverageAllowed(key.state.alphaToCoverage, key.sampleCount);
@@ -2359,10 +2408,10 @@ namespace OmwWgpu
             if (ib)
             {
                 wgpuRenderPassEncoderSetIndexBuffer(I.pass, ib->buffer, toWgpu(ib->format), 0, WGPU_WHOLE_SIZE);
-                wgpuRenderPassEncoderDrawIndexed(I.pass, ib->count, std::max(1u, p.instances), 0, 0, 0);
+                wgpuRenderPassEncoderDrawIndexed(I.pass, ib->count, instances, 0, 0, 0);
             }
             else
-                wgpuRenderPassEncoderDraw(I.pass, p.count, std::max(1u, p.instances), p.first, 0);
+                wgpuRenderPassEncoderDraw(I.pass, p.count, instances, p.first, 0);
             if (query >= 0)
                 wgpuRenderPassEncoderEndOcclusionQuery(I.pass);
             drew = true;

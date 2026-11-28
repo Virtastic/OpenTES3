@@ -287,3 +287,39 @@ test('OT3-248: a depth-stencil render target is sampled through a depth-only vie
   // The attachment view (both aspects) names the texture's own format again.
   assert.match(create, /WGPUTextureViewDescriptor av = vd;\s*av\.format = d\.format;[^\n]*\n\s*av\.aspect = WGPUTextureAspect_All;/);
 });
+
+const GROUNDCOVER = join(ROOT, 'openmw', 'apps', 'openmw', 'mwrender', 'groundcover.cpp');
+test('OT3-248: instanced draws (groundcover) step their divisor arrays per instance and read per-draw/constant inputs with stride 0; WebGL2 untouched', opts, () => {
+  const scene = readFileSync(join(DIR, 'wgpu_scene.cpp'), 'utf8');
+  const bridge = readFileSync(join(DIR, 'osg', 'osg_wgpu_bridge.cpp'), 'utf8');
+  // The bridge takes each generic array's divisor from the applied osg::VertexAttribDivisor.
+  assert.match(bridge, /getLastAppliedAttribute\(osg::StateAttribute::VERTEX_ATTRIB_DIVISOR, index\)/);
+  assert.match(bridge, /d\.streams\.back\(\)\.divisor = attribDivisor\(state, i\);/);
+  assert.match(bridge, /fillGeometry\(d, g, dynamic, &state\);/);
+  // The scene interleaves those into a per-instance buffer (stepMode instance) ...
+  const build = scene.slice(scene.indexOf('bool buildGeometry('), scene.indexOf('WGPURenderPipeline pipelineFor('));
+  assert.match(build, /const StreamRate rate = streamRate\(s\.overall, s\.divisor\);/);
+  assert.match(build, /fill\(iStreams, iPlans, iOff, L\.instanceStride, L\.instanceCount, PerInstanceBuffer,/);
+  const pipe = scene.slice(scene.indexOf('WGPURenderPipeline pipelineFor('), scene.indexOf('void dumpDraw('));
+  assert.match(pipe, /WGPUVertexBufferLayout buffers\[VertexBufferCount\] = \{\};/);
+  assert.match(pipe, /: b == PerVertexBuffer\s*\? WGPUVertexStepMode_Vertex\s*: WGPUVertexStepMode_Instance;/);
+  assert.match(pipe, /d\.vertex\.bufferCount = VertexBufferCount;/);
+  // ... and an instanced draw binds per-draw and constant inputs with stride 0 and draws the
+  // clamped instance count.
+  const draw = scene.slice(scene.indexOf('bool Scene::draw('), scene.indexOf('bool Scene::dispatch('));
+  assert.match(draw, /d\.stride = vertexBufferStride\(d\.buffer, d\.stride, instanced\);/);
+  assert.match(draw, /wgpuRenderPassEncoderSetVertexBuffer\(I\.pass, PerInstanceBuffer, ibuf, ioff, WGPU_WHOLE_SIZE\);/);
+  assert.match(draw, /const std::uint32_t instances = drawInstanceCount\(p\.instances, usesInstance, layout\.instanceCount\);/);
+  assert.match(draw, /DrawIndexed\(I\.pass, ib->count, instances, 0, 0, 0\);/);
+  assert.match(draw, /Draw\(I\.pass, p\.count, instances, p\.first, 0\);/);
+  assert.doesNotMatch(draw, /std::max\(1u, p\.instances\)/);
+  // What the mirror assumes of the engine, which stays renderer-independent.
+  if (existsSync(GROUNDCOVER)) {
+    const gc = readFileSync(GROUNDCOVER, 'utf8');
+    assert.match(gc, /new osg::VertexAttribDivisor\(6, 1\)/);
+    assert.match(gc, /new osg::VertexAttribDivisor\(7, 1\)/);
+    assert.match(gc, /setNumInstances\(static_cast<int>\(mInstances\.size\(\)\)\)/);
+    assert.match(gc, /setVertexAttribArray\(6, transforms\.get\(\), osg::Array::BIND_PER_VERTEX\)/);
+    assert.doesNotMatch(gc, /OMW_WEBGPU|webgpu/i);
+  }
+});

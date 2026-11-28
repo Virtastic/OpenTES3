@@ -774,6 +774,29 @@ written, so the far ring sampled zeros (black). Now:
   The WebGPU path needs nothing of its own: the uniform is an ordinary loose mat4 the bridge reads
   from the state; a regenerated `wgsl/out` carries the new terrain and sky modules.
 
+**Depth-stencil render targets (2026-11-28, OT3-248).** An engine RTT with a depth-stencil format
+(`GL_DEPTH24_STENCIL8` -> `depth24plus-stencil8`) is sampled through a DepthOnly view, and that view
+names the aspect's format (`sampledViewFormat`: depth24plus, depth32float); the attachment view keeps
+both aspects and the texture's format. The 17eabffd s988 capture logged "The view format
+(Depth24PlusStencil8) is not compatible with TextureAspect::DepthOnly": the view, every bind group
+made with it and each such frame's command buffer were invalid (42 and 59 lost frames in a one-minute
+capture of the two clients).
+
+**Instanced draws: groundcover (2026-11-28, OT3-248).** `mwrender/groundcover.cpp` draws each grass
+chunk instanced: every primitive set has `setNumInstances(n)`, and generic arrays 6 and 7 (`aOffset`,
+`aRotation`, n elements each) are read once per instance under an `osg::VertexAttribDivisor(6/7, 1)` on
+the chunk's StateSet. The bridge reads each generic array's divisor from the applied state
+(`attribDivisor`, `VERTEX_ATTRIB_DIVISOR` for that index); the scene interleaves divisor-1 arrays into a
+fourth vertex buffer, `PerInstanceBuffer`, stepped per instance (`streamRate`; a divisor above 1 has no
+WebGPU equivalent, is used nowhere, and skips the draw with a log line). In an instanced draw the
+one-element per-draw (BIND_OVERALL) and constant inputs are bound with stride 0
+(`vertexBufferStride`): with their element stride, instance 1 read past the one element, which WebGPU
+rejects (the draw, and the frame's command buffer). The instance count is clamped to the shortest
+per-instance array (`drawInstanceCount`). Before this, `aOffset`/`aRotation` were interleaved per
+vertex, so vertex i read instance i's offset and every instance drew the same mangled mesh; retail
+Morrowind has no groundcover, so only grass mods (`groundcover=` in the page's content stack) see it.
+The groundcover permutations are in permutations.mjs since WG5 (no wgsl/out change).
+
 `Debug::DebugCustomDraw` is skipped on purpose (no log): it draws only what
 `DebugDrawer::drawCube/drawSphere/addLine` queued, and nothing in this tree calls them (no caller of
 `RenderingManager::getDebugDrawer`; the collision/navmesh/pathgrid views are ordinary geometry), so

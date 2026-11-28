@@ -719,14 +719,41 @@ namespace OmwWgpu
 
     // ---- pipeline cache key -------------------------------------------------------------------
     // Vertex buffers a draw binds (WebGPU's default maxVertexBuffers is 8, fewer than OpenMW's
-    // texture units can ask for, so every geometry's arrays are interleaved into at most three):
+    // texture units can ask for, so every geometry's arrays are interleaved into at most four):
     enum VertexBufferIndex : std::uint8_t
     {
         PerVertexBuffer = 0, // BIND_PER_VERTEX arrays, interleaved
         PerDrawBuffer = 1, // BIND_OVERALL arrays: one element, stepMode instance
         ConstantBuffer = 2, // a shader input the geometry lacks: (0, 0, 0, 1), as a disabled
                             // generic attribute reads on WebGL2 (osg aliases colour to one)
+        PerInstanceBuffer = 3, // OT3-248: generic arrays with a glVertexAttribDivisor (osg::
+                               // VertexAttribDivisor; groundcover's aOffset/aRotation, divisor 1):
+                               // one element per instance, interleaved, stepMode instance
+        VertexBufferCount = 4,
     };
+    // OT3-248: how a stream is fetched, from its BIND_OVERALL flag and its attribute divisor.
+    // Divisor 1 is WebGPU's instance step; GL's divisor > 1 (one element per N instances) has no
+    // WebGPU equivalent and nothing in the engine sets it: Unsupported, the draw is skipped.
+    enum class StreamRate : std::uint8_t
+    {
+        PerVertex,
+        PerDraw,
+        PerInstance,
+        Unsupported,
+    };
+    StreamRate streamRate(bool overall, std::uint32_t divisor);
+    // OT3-248: the arrayStride of a vertex buffer in the pipeline. Per-draw (BIND_OVERALL) and
+    // constant inputs hold ONE element; they step per instance, so an instanced draw (instances >
+    // 1) would read element i of a one-element buffer for instance i (WebGPU validates the bound
+    // size against the instance count: the draw, and the frame's command buffer, would be invalid;
+    // GL reads the one value for every instance). An instanced draw binds them with stride 0
+    // (WebGPU: every instance reads the same element); other draws keep the element stride.
+    std::uint32_t vertexBufferStride(std::uint8_t buffer, std::uint32_t elementStride, bool instanced);
+    // OT3-248: the instance count a primitive set is drawn with: its own (osg::PrimitiveSet::
+    // getNumInstances, 0 meaning 1), clamped to the elements of the shortest per-instance stream
+    // when the draw has any (GL reads past the array there; WebGPU validates and would drop the
+    // frame). 0 = nothing to draw.
+    std::uint32_t drawInstanceCount(std::uint32_t primitiveInstances, bool hasPerInstance, std::size_t perInstanceElements);
     struct VertexAttributeDesc
     {
         std::uint32_t location = 0;

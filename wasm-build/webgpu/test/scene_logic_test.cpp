@@ -1186,6 +1186,48 @@ int main()
         }
     });
 
+    run("OT3-248: instanced draws (groundcover): per-instance streams, stride-0 per-draw and constant inputs", [] {
+        // groundcover.cpp: aOffset/aRotation (generic 6/7) carry one element per instance under
+        // an osg::VertexAttribDivisor(6/7, 1); the primitive sets draw mInstances.size() instances.
+        CHECK(streamRate(false, 0) == StreamRate::PerVertex);
+        CHECK(streamRate(true, 0) == StreamRate::PerDraw);
+        CHECK(streamRate(false, 1) == StreamRate::PerInstance);
+        CHECK(streamRate(true, 1) == StreamRate::PerDraw);
+        CHECK(streamRate(false, 2) == StreamRate::Unsupported);
+        // A one-element per-draw or constant buffer read per instance: stride 0 when instanced, or
+        // instance 1 reads past its end (WebGPU rejects the draw and the frame's command buffer).
+        CHECK_EQ(vertexBufferStride(PerDrawBuffer, 12, true), 0u);
+        CHECK_EQ(vertexBufferStride(ConstantBuffer, 16, true), 0u);
+        CHECK_EQ(vertexBufferStride(PerDrawBuffer, 12, false), 12u);
+        CHECK_EQ(vertexBufferStride(ConstantBuffer, 16, false), 16u);
+        CHECK_EQ(vertexBufferStride(PerVertexBuffer, 32, true), 32u);
+        CHECK_EQ(vertexBufferStride(PerInstanceBuffer, 28, true), 28u);
+        CHECK(PerInstanceBuffer < VertexBufferCount && VertexBufferCount <= 8); // WebGPU's default maxVertexBuffers
+        // Instance counts: getNumInstances 0 means one; clamped to the per-instance elements.
+        CHECK_EQ(drawInstanceCount(0, false, 0), 1u);
+        CHECK_EQ(drawInstanceCount(1, false, 0), 1u);
+        CHECK_EQ(drawInstanceCount(250, false, 0), 250u);
+        CHECK_EQ(drawInstanceCount(250, true, 250), 250u);
+        CHECK_EQ(drawInstanceCount(250, true, 100), 100u);
+        CHECK_EQ(drawInstanceCount(0, true, 0), 0u); // nothing to draw: skipped, not an invalid draw
+        // Per-instance elements interleave like per-vertex ones (vec4 aOffset + vec3 aRotation).
+        std::uint32_t stride = 0;
+        const std::vector<std::uint32_t> off = interleave({ 16, 12 }, stride);
+        CHECK(off.size() == 2 && off[0] == 0 && off[1] == 16 && stride == 28);
+        // The pipeline key tells an instanced layout from a per-vertex one.
+        PipelineKey a, b;
+        VertexAttributeDesc v;
+        v.location = 6;
+        v.format = VertexFormat::Float32x4;
+        v.buffer = PerVertexBuffer;
+        v.stride = 28;
+        a.attributes = { v };
+        v.buffer = PerInstanceBuffer;
+        b.attributes = { v };
+        CHECK(!(a == b));
+        CHECK(a.hash() != b.hash());
+    });
+
     std::printf("%d checks, %d failed\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;
 }

@@ -88,6 +88,7 @@
 #include <osg/State>
 #include <osg/Texture2D>
 #include <osg/Texture2DArray>
+#include <osg/VertexAttribDivisor>
 #include <osg/TextureCubeMap>
 #include <osgParticle/ParticleSystem>
 #include <osgUtil/CullVisitor>
@@ -818,7 +819,20 @@ namespace
         }
     }
 
-    void fillGeometry(DrawSource& d, const osg::Geometry& g, bool dynamic)
+    // OT3-248: the glVertexAttribDivisor GL draws generic attribute `index` with: the
+    // osg::VertexAttribDivisor osg::State applied for that index (groundcover.cpp puts divisor 1
+    // on 6 and 7, aOffset/aRotation, on the chunk's StateSet). When it is popped, OSG applies its
+    // global default for the slot, a VertexAttribDivisor(0, 0) (index 0), which reads as 0 here.
+    std::uint32_t attribDivisor(const osg::State* state, unsigned index)
+    {
+        if (!state)
+            return 0;
+        const auto* a = dynamic_cast<const osg::VertexAttribDivisor*>(
+            state->getLastAppliedAttribute(osg::StateAttribute::VERTEX_ATTRIB_DIVISOR, index));
+        return a && a->getIndex() == index ? a->getDivisor() : 0;
+    }
+
+    void fillGeometry(DrawSource& d, const osg::Geometry& g, bool dynamic, const osg::State* state = nullptr)
     {
         std::uint64_t version = 0;
         addStream(d, version, g.getVertexArray(), VertexSlot::Position, 0);
@@ -829,7 +843,16 @@ namespace
         for (unsigned i = 0; i < g.getNumTexCoordArrays(); ++i)
             addStream(d, version, g.getTexCoordArray(i), VertexSlot::TexCoord, i);
         for (unsigned i = 0; i < g.getNumVertexAttribArrays(); ++i)
+        {
+            const std::size_t before = d.streams.size();
             addStream(d, version, g.getVertexAttribArray(i), VertexSlot::Attrib, i);
+            if (d.streams.size() > before)
+            {
+                // Instanced arrays (groundcover): one element per instance, not per vertex.
+                d.streams.back().divisor = attribDivisor(state, i);
+                version = version * 31ull + d.streams.back().divisor;
+            }
+        }
         d.geometryId = &g;
         d.geometryVersion = version;
         d.dynamic = dynamic;
@@ -1119,7 +1142,7 @@ namespace
         DrawSource d;
         if (!programSources(state, d))
             return false;
-        fillGeometry(d, g, dynamic);
+        fillGeometry(d, g, dynamic, &state);
         d.gl = glStateOf(state);
         StateInputs inputs(state, conv);
         d.inputs = &inputs;

@@ -93,6 +93,9 @@ namespace OmwWgpu
         std::uint32_t components = 3;
         bool normalized = false;
         bool overall = false; // BIND_OVERALL: one element for the whole draw
+        // OT3-248: glVertexAttribDivisor of a generic attribute (the osg::VertexAttribDivisor applied
+        // for its index): 1 = one element per instance (groundcover), 0 = per vertex.
+        std::uint32_t divisor = 0;
     };
 
     struct PrimitiveSource

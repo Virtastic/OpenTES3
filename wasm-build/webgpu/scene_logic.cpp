@@ -1834,6 +1834,31 @@ namespace OmwWgpu
         return offsets;
     }
 
+    StreamRate streamRate(bool overall, std::uint32_t divisor)
+    {
+        if (divisor == 0)
+            return overall ? StreamRate::PerDraw : StreamRate::PerVertex;
+        // An overall array is one element whatever its divisor (GL: osg binds it as a constant).
+        if (overall)
+            return StreamRate::PerDraw;
+        return divisor == 1 ? StreamRate::PerInstance : StreamRate::Unsupported;
+    }
+
+    std::uint32_t vertexBufferStride(std::uint8_t buffer, std::uint32_t elementStride, bool instanced)
+    {
+        if (instanced && (buffer == PerDrawBuffer || buffer == ConstantBuffer))
+            return 0;
+        return elementStride;
+    }
+
+    std::uint32_t drawInstanceCount(std::uint32_t primitiveInstances, bool hasPerInstance, std::size_t perInstanceElements)
+    {
+        std::uint64_t n = std::max<std::uint32_t>(1u, primitiveInstances);
+        if (hasPerInstance)
+            n = std::min<std::uint64_t>(n, perInstanceElements);
+        return static_cast<std::uint32_t>(n);
+    }
+
     std::vector<std::uint8_t> PipelineKey::encode() const
     {
         std::vector<std::uint8_t> b;
