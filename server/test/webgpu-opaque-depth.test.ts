@@ -133,7 +133,9 @@ test('OT3-984: the cost is on the [gpu] perf line and __omwWgpuPerf (opaqueDepth
   assert.match(perf, /geometryUploads=%\.2f opaqueDepth=%\.2f"/);
   const end = body(read('wgpu_scene.cpp'), 'void Scene::endFrame()');
   assert.match(end, /w\.avg\(&FramePerf::opaqueDepthCopies\) \};/);
-  assert.match(end, /reused: \$15, opaqueDepth: \$16 \}\);/);
+  // EM_ASM takes at most 16 arguments: the 17th value is set by a call of its own (emasm-args.test.ts).
+  assert.match(end, /reused: \$15 \}\);/);
+  assert.match(end, /EM_ASM\(\{ globalThis\.__omwWgpuPerf\.opaqueDepth = \$0; \}, v\[16\]\);/);
 });
 
 test('OT3-984: docs/WEBGPU.md describes the WebGPU opaque depth and no longer calls it unwritten', opts, () => {

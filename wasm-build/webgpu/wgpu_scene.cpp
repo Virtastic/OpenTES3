@@ -2424,9 +2424,11 @@ namespace OmwWgpu
                     globalThis.__omwWgpuPerf = ({ frame: $0, frames: $1, draws: $2, drawMs: $3, frameMs: $4,
                         maxFrameMs: $5, submitMs: $6, pipelines: $7, bindGroups: $8, writeBuffers: $9,
                         writeBufferKiB: $10, uniformKiB: $11, lookups: $12, encoder: $13, skipped: $14,
-                        reused: $15, opaqueDepth: $16 });
-                }, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13], v[14], v[15],
-                    v[16]);
+                        reused: $15 });
+                }, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13], v[14], v[15]);
+                // EM_ASM takes at most 16 arguments ($0..$15): a $16 is "ReferenceError: $16 is not defined"
+                // every publish (s992 on 6ad759d4), so the 17th value is set by a call of its own.
+                EM_ASM({ globalThis.__omwWgpuPerf.opaqueDepth = $0; }, v[16]);
                 // clang-format on
                 I.perfWindow.restart(now);
             }
