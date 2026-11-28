@@ -451,7 +451,13 @@ export class Connection implements Peer {
       const at = o?.cellKey !== undefined && o.z !== undefined
         ? { name: town, cellKey: o.cellKey, x: o.x, y: o.y, z: o.z }
         : water ? water.dry({ name: town, cellKey, x, y, z }) : { name: town, cellKey, x, y, z };
-      if (at) this.ctx.players.update(player.charId, (doc) => { doc.settlement = at; });
+      // OT3-981: interior to interior inside the same town (a house into its storage, a guild into
+      // its basement, a canton into a shop) keeps the town's door point outdoors. Overwriting it
+      // with the inside arrival put a party wiped by the cave rats of Drarayne Thelas' storage
+      // (s995, 833e1eaf) back in the storage beside them, death after death.
+      const keep = (s: { name: string; cellKey: string } | undefined) =>
+        !o && s !== undefined && s.name === town && EXTERIOR_CELL.test(s.cellKey);
+      if (at) this.ctx.players.update(player.charId, (doc) => { if (!keep(doc.settlement)) doc.settlement = at; });
     }
     if (!SHRINE_CELL.test(cellKey)) return;
     const out = player.lastOutside;
