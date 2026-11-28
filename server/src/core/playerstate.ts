@@ -320,6 +320,13 @@ function handleAppearance(ctx: StateCtx, player: Player, body: LTable): boolean 
     log('debug', 'state.character_name_placeholder', { from: player.name, name: appearance.name });
     tellSelfName(player, player.name, appearance.name); // OT3-988
     appearance.name = player.name;
+  } else if (refused !== null && appearance.name === player.name) {
+    // OT3-988 (s405, gate g40a on f04bb9d2): the session name the swap put in, echoed back. The
+    // handle need not be a valid character name ("bob42": digits), and since SelfName puts it on
+    // the engine, every later look in creation carries it -- refusing it whispered "your name was
+    // refused" for a name nobody typed, before Jiub's window and after every refused typed name.
+    // It is the swap's own result, so it is taken as the swap would leave it: quietly.
+    log('debug', 'state.character_name_session', { from: player.name });
   } else if (refused !== null) {
     log('info', 'state.character_name_refused', { from: player.name, name: appearance.name });
     tellSelfName(player, player.name, appearance.name); // OT3-988

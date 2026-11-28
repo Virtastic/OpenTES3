@@ -186,3 +186,68 @@ test('a swapped name reaches the client (SelfName), and a werewolf resend with i
   assert.equal(frozen.length, 1, 'a different name after creation is still frozen');
   assert.deepEqual(names().at(-1), { name: 'Newcomer', was: 'player' }, 'and the client is told the stored name');
 });
+
+// OT3-988 (s405 on f04bb9d2, gate g40a): the session name the server swaps in is the account's
+// handle, and a handle need not be a valid character name ("new-a-mx0oq7us" in the harness, a
+// "bob42" in production: digits). Since SelfName put it on the engine, the next look the client
+// sent in creation (the next pick, ~1 s after the join) carried it, characterNameRefusal refused
+// the server's own name, and the player was whispered srv.name.refused_in_world for a name they
+// never typed -- before Jiub's name window, and again on every later resend after a refused typed
+// name. The session name echoed back is the swap's own result: taken quietly, nothing logged.
+test('two creations at once: the session name echoed back after SelfName is never refused', async (t) => {
+  const refusedLog: string[] = [];
+  t.after(onLog((e) => { if (e.event === 'state.character_name_refused') refusedLog.push(JSON.stringify(e)); }));
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { limits: { maxConnsPerIp: 16, loginPerMinPerIp: 60 } } });
+  t.after(() => server.close());
+  const mk = async (account: string, charHex: string) => {
+    const c = await TestClient.connect(server.port); t.after(() => c.close());
+    c.hello();
+    await c.waitJson('SessionHelloOk');
+    c.register(account, 'hunter22', { characterId: 'c' + charHex.repeat(12) }); // provisional = in creation
+    await c.waitJson('SessionWelcome');
+    c.sendJson({ t: 'SessionReady' });
+    await fence(c);
+    return c;
+  };
+  const a = await mk('new-a-mx0oq7us', 'a1');
+  const b = await mk('new-b-mx0oq7us', 'b2');
+  const refusals = (c: TestClient) => c.inbox.events.filter((e) => e.name === 'ChatMessage'
+    && (e.value as { code?: string }).code === 'srv.name.refused_in_world').length;
+  const names = (c: TestClient) => c.inbox.events.filter((e) => e.name === 'SelfName').map((e) => e.value as { name?: string; was?: string });
+  const lastLook = (c: TestClient) => c.inbox.events.filter((e) => e.name === 'PlayerAppearance').map((e) => e.value as Record<string, unknown>).at(-1);
+  const TEMPLATE = { ...LOOK, name: 'player', class: 'acrobat', birthsign: '' };
+  // Both send the template, interleaved: the placeholder is swapped for each one's handle.
+  a.sendEvent('PlayerAppearance', TEMPLATE);
+  b.sendEvent('PlayerAppearance', TEMPLATE);
+  await fence(a); await fence(b);
+  assert.deepEqual(names(a), [{ name: 'new-a-mx0oq7us', was: 'player' }]);
+  assert.deepEqual(names(b), [{ name: 'new-b-mx0oq7us', was: 'player' }]);
+  // Each engine applied it (identity.applyServerName): the next pick resends the look with it.
+  a.sendEvent('PlayerAppearance', { ...TEMPLATE, name: 'new-a-mx0oq7us', race: 'argonian' });
+  b.sendEvent('PlayerAppearance', { ...TEMPLATE, name: 'new-b-mx0oq7us', class: 'archer' });
+  await fence(a); await fence(b);
+  assert.deepEqual(refusedLog, [], 'the server refused its own session name');
+  assert.equal(refusals(a) + refusals(b), 0, 'a refusal whisper for a name nobody typed');
+  assert.equal(names(a).length + names(b).length, 2, 'no further SelfName for the echoed name');
+  assert.equal(lastLook(a)?.['name'], 'new-a-mx0oq7us');
+  assert.equal(lastLook(a)?.['race'], 'argonian', 'the echoed look is taken');
+  // The names typed in Jiub's window land as typed.
+  a.sendEvent('PlayerAppearance', { ...TEMPLATE, name: 'Vivia', race: 'argonian' });
+  b.sendEvent('PlayerAppearance', { ...TEMPLATE, name: 'Nelsa', class: 'archer' });
+  await fence(a); await fence(b);
+  assert.equal(lastLook(a)?.['name'], 'Vivia');
+  assert.equal(lastLook(b)?.['name'], 'Nelsa');
+  assert.deepEqual(refusedLog, []);
+  // A typed name that is refused is still explained once; the handle that replaced it, echoed by
+  // the next pick, is not refused again.
+  b.sendEvent('PlayerAppearance', { ...TEMPLATE, name: 'Admin Nelsa', class: 'archer' });
+  await fence(b);
+  assert.equal(refusals(b), 1, 'a refused typed name is explained');
+  assert.deepEqual(names(b).at(-1), { name: 'new-b-mx0oq7us', was: 'Admin Nelsa' });
+  b.sendEvent('PlayerAppearance', { ...TEMPLATE, name: 'new-b-mx0oq7us', class: 'archer', birthsign: "lady's favor" });
+  await fence(b);
+  assert.equal(refusals(b), 1, 'the echoed handle is not refused a second time');
+  assert.equal(refusedLog.length, 1);
+  assert.equal(lastLook(b)?.['birthsign'], "lady's favor");
+});
