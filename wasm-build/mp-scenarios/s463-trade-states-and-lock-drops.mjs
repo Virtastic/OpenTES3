@@ -31,8 +31,8 @@
 //     records agree: exactly one iron_cuirass in all of players.db, on the ledger's holder, with
 //     itemStates condition 100; gold and daggers add up; no Lua errors; no duplicate/implausible
 //     line; the number of locked_drop / locked_put lines equals the drops and puts played.
-// NOT COVERED: an enchantment charge or a soul (no grant hook sets them); a stack partly offered
-// and partly dropped (the drop: hook moves a whole stack).
+// NOT COVERED HERE: an enchantment charge or a soul (s466 covers both: givecharge: and a staff
+// /restoreitem soul=); a stack partly offered and partly dropped (the drop: hook moves a whole stack).
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
 //   - chest:open of the player's own test chest inside an open trade is not a "busy" window that
 //     ends the trade (trade.ts checks busy only at the ask);

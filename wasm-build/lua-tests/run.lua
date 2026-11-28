@@ -20538,6 +20538,95 @@ do
   package.loaded['scripts.mp.scriptorders'] = nil
 end
 
+print('OT3-439 -- setcharge:/setsoul:/givecharge:/givesoul: test hooks, test builds only (s466)')
+do
+  local function rd(f) return io.open(f):read('*a') end
+  local function strip(src) -- strip-testhooks.awk, in Lua
+    local out, skip = {}, false
+    for line in (src .. '\n'):gmatch('([^\n]*)\n') do
+      if line:match('^%s*%-%- @testhook begin') then skip = true; out[#out + 1] = ''
+      elseif line:match('^%s*%-%- @testhook end') then skip = false; out[#out + 1] = ''
+      else out[#out + 1] = skip and '' or line end
+    end
+    return table.concat(out, '\n')
+  end
+  local pl, g = rd('./openmw/files/data/scripts/mp/player.lua'), globalSrc()
+  for _, pat in ipairs({ "cmd:match('^setcharge:(.+):([%d.]+)$')", "cmd:match('^setsoul:(.+):([^:]+)$')",
+      "cmd:match('^givecharge:(.+):([%d.]+)$')", "cmd:match('^givesoul:(.+):([^:]+)$')" }) do
+    check('player.lua parses ' .. pat:match("%^(%a+):"), pl:find(pat, 1, true) ~= nil)
+    check(pat:match("%^(%a+):") .. ' is blanked out of the release bake', not strip(pl):find(pat, 1, true))
+  end
+  check('global.lua mpSetItemState is blanked out of the release bake', g:find('mpSetItemState = function(data)', 1, true) ~= nil
+    and not strip(g):find('mpSetItemState', 1, true))
+  check('global.lua mpGrantItem (and its charge/soul) is blanked out of the release bake',
+    g:find('mpGrantItem = function(data)', 1, true) ~= nil and not strip(g):find('mpGrantItem', 1, true))
+  check('verify-images.sh fails a production engine whose openmw.data still names mpSetItemState',
+    rd('./deploy/lib/verify-images.sh'):find('if grep -q "mpSetItemState" "$d/openmw.data"; then echo "FAIL', 1, true) ~= nil)
+  -- The patterns themselves: an id with spaces, a fractional charge, and no overlap with give:.
+  local cid, cn = ('setcharge:flameguard robe:40.5'):match('^setcharge:(.+):([%d.]+)$')
+  check('setcharge: takes an id with spaces and a fractional charge', cid == 'flameguard robe' and tonumber(cn) == 40.5)
+  local sid, sc = ('givesoul:misc_soulgem_common:scamp'):match('^givesoul:(.+):([^:]+)$')
+  check('givesoul: splits the gem from the creature', sid == 'misc_soulgem_common' and sc == 'scamp')
+  check('give: does not also answer givecharge:/givesoul:', ('givecharge:x:1'):match('^give:(.+)$') == nil
+    and ('givesoul:x:y'):match('^give:(.+)$') == nil)
+
+  -- Behaviour, with an itemData that acts like mwlua/itemdata.cpp: a charge on a record with no
+  -- enchantment reads back nil, a soul that is no creature throws.
+  local CREATURES = { scamp = true }
+  local function newItem(rid, enchanted)
+    local state = {}
+    local d = setmetatable({}, {
+      __index = function(_, k) if k == 'enchantmentCharge' then return enchanted and (state.charge or 150) or nil end; return state[k] end,
+      __newindex = function(_, k, v)
+        if k == 'soul' and not CREATURES[v] then error('Cannot use non-existent creature as a soul: ' .. tostring(v)) end
+        if k == 'enchantmentCharge' then state.charge = v else state[k] = v end
+      end })
+    return { recordId = rid, count = 1, d = d, state = state }
+  end
+  local pack = { items = {} }
+  function pack:getAll() return self.items end
+  local player = { pack = pack }
+  local mirrors, prints = {}, {}
+  local created = {}
+  local env = setmetatable({
+    playerScript = function() return player end,
+    types = { Actor = { inventory = function(o) return o.pack end }, Item = { itemData = function(it) return it.d end } },
+    mp = { set = function(k, v) mirrors[k] = v end },
+    world = { createObject = function(rid) local it = newItem(rid, rid == 'flameguard robe'); created[#created + 1] = it
+      function it:moveInto(to) to.items[#to.items + 1] = self end; return it end },
+    print = function(s) prints[#prints + 1] = s end,
+  }, { __index = SANDBOX_G })
+  local function handler(name)
+    local body = g:match('\n    ' .. name .. ' = (function%(data%).-\n    end),')
+    if not body then return nil end
+    local chunk = assert((loadstring or load)('return ' .. body, name))
+    if setfenv then setfenv(chunk, env) end
+    return chunk()
+  end
+  local set, grant = handler('mpSetItemState'), handler('mpGrantItem')
+  check('mpSetItemState and mpGrantItem are extractable', set ~= nil and grant ~= nil)
+  if set and grant then
+    grant({ id = 'flameguard robe', charge = 40 })
+    check('givecharge: lands one robe holding charge 40', #pack.items == 1 and pack.items[1].state.charge == 40)
+    grant({ id = 'misc_soulgem_common', soul = 'scamp' })
+    check('givesoul: lands one gem holding the scamp', #pack.items == 2 and pack.items[2].state.soul == 'scamp')
+    grant({ id = 'misc_soulgem_petty', soul = 'no such creature' })
+    check('a soul the content does not define: the gem lands empty and the refusal is printed',
+      #pack.items == 3 and pack.items[3].state.soul == nil and (prints[1] or ''):find('refused', 1, true) ~= nil, prints[1])
+    set({ id = 'flameguard robe', charge = 12.5 })
+    check('setcharge: writes the first stack and answers ok', pack.items[1].state.charge == 12.5 and mirrors.itemStateSet == 'ok:flameguard robe')
+    set({ id = 'misc_soulgem_petty', soul = 'scamp' })
+    check('setsoul: writes the gem and answers ok', pack.items[3].state.soul == 'scamp' and mirrors.itemStateSet == 'ok:misc_soulgem_petty')
+    set({ id = 'misc_soulgem_common', charge = 5 })
+    check('setcharge: on a record with no enchantment answers fail', (mirrors.itemStateSet or ''):find('^fail:misc_soulgem_common:') ~= nil, mirrors.itemStateSet)
+    set({ id = 'misc_soulgem_common', soul = 'nobody' })
+    check('setsoul: with no such creature answers fail and keeps the soul it had',
+      (mirrors.itemStateSet or ''):find('^fail:misc_soulgem_common:') ~= nil and pack.items[2].state.soul == 'scamp', mirrors.itemStateSet)
+    set({ id = 'iron dagger', charge = 1 })
+    check('a record not in the pack answers none', mirrors.itemStateSet == 'none:iron dagger')
+  end
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

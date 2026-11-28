@@ -2751,6 +2751,15 @@ local eventHandlers = {
             if type(data.condition) == 'number' then
                 pcall(function() types.Item.itemData(item).condition = data.condition end)
             end
+            -- givecharge: / givesoul: (OT3-439, s466): a part-charged enchantment, a filled gem.
+            -- The soul write throws for a creature the content does not define: said, not hidden.
+            if type(data.charge) == 'number' then
+                pcall(function() types.Item.itemData(item).enchantmentCharge = data.charge end)
+            end
+            if type(data.soul) == 'string' then
+                local okS, errS = pcall(function() types.Item.itemData(item).soul = data.soul end)
+                if not okS then print('[mp] mpGrantItem: soul ' .. data.soul .. ' refused: ' .. tostring(errS)) end
+            end
             item:moveInto(types.Actor.inventory(player))
         else
             print('[mp] mpGrantItem failed: ' .. tostring(item))
@@ -2815,6 +2824,29 @@ local eventHandlers = {
                 return
             end
         end
+    end,
+    -- Test hook (setcharge:<id>:<n> / setsoul:<id>:<creatureId>, OT3-439 s466): the first stack's
+    -- enchantment charge or soul. Answered in the itemStateSet mirror: ok:<id>, none:<id> (not in
+    -- the pack), fail:<id>:<why> (a record with no enchantment ignores a charge silently in the
+    -- engine, so a charge that does not read back is a fail; a soul that is no creature throws).
+    mpSetItemState = function(data)
+        local player = playerScript()
+        if not player or type(data.id) ~= 'string' then return end
+        for _, item in ipairs(types.Actor.inventory(player):getAll()) do
+            if item.recordId == data.id then
+                local ok, err = pcall(function()
+                    local d = types.Item.itemData(item)
+                    if type(data.charge) == 'number' then
+                        d.enchantmentCharge = data.charge
+                        if d.enchantmentCharge == nil then error('no enchantment') end
+                    end
+                    if type(data.soul) == 'string' then d.soul = data.soul end
+                end)
+                mp.set('itemStateSet', ok and ('ok:' .. data.id) or ('fail:' .. data.id .. ':' .. tostring(err)))
+                return
+            end
+        end
+        mp.set('itemStateSet', 'none:' .. data.id)
     end,
     mpTakeNet = function(data)
         local player = playerScript()

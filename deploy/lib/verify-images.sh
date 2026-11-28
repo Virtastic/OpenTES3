@@ -9,7 +9,8 @@
 #                             out, configure-openmw.sh -DOMW_TEST_HOOKS), and openmw.data carries
 #                             no scripts/mp/buildflags.lua "testHooks = true" (link-openmw.sh) while
 #                             still carrying player.lua's require of it (proves the grep looked at
-#                             the baked Lua at all).
+#                             the baked Lua at all), and none of the @testhook-region handlers
+#                             (mpSetItemState, OT3-439: strip-testhooks.awk ran).
 #   verify_peer_image TAG MODE  MODE image: /app/phase-tables holds every table
 #                             tools/build-tables.sh writes, non-empty: the phase tables,
 #                             content-table.json with every section the server reads,
@@ -33,6 +34,8 @@ verify_engine_image() {
     if grep -q omw_debug_ "$d/openmw.js"; then echo "FAIL openmw.js exports omw_debug_* (TEST_HOOKS=1 build)"; exit 1; fi
     grep -q "scripts.mp.buildflags" "$d/openmw.data" || { echo "FAIL player.lua not found in openmw.data; the check cannot see the baked Lua"; exit 1; }
     if grep -q "testHooks = true" "$d/openmw.data"; then echo "FAIL openmw.data has buildflags.lua testHooks = true"; exit 1; fi
+    # OT3-439: the @testhook regions were blanked too (strip-testhooks.awk): mpSetItemState lives only inside them.
+    if grep -q "mpSetItemState" "$d/openmw.data"; then echo "FAIL openmw.data carries the mpSetItemState test hook (@testhook regions not stripped)"; exit 1; fi
     echo "ok   no omw_debug_* exports, no testHooks flag in the baked Lua ($d)"'
 }
 

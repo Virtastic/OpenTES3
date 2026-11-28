@@ -1602,6 +1602,23 @@ local function dispatch(cmd)
         -- drop must carry (s160). itemData is writable from the global script only.
         local condId, condN = cmd:match('^setcond:(.+):([%d.]+)$')
         if condId then core.sendGlobalEvent('mpSetItemCondition', { id = condId, condition = tonumber(condN) }) end
+        -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+        -- OT3-439 (s466): an enchantment's charge and a gem's soul, as setcond:/givecond: do wear.
+        -- setcharge:<id>:<n> / setsoul:<id>:<creatureId> write the FIRST stack of the record;
+        -- givecharge:<id>:<n> / givesoul:<id>:<creatureId> grant one already in that state (a new
+        -- stack's first state is the client's claim). The server takes a client's charge (the
+        -- client alone casts from items) but never a soul it did not hand out itself (the peer
+        -- fills gems; core/playerstate.ts): a soul set here stays on this engine.
+        -- global.lua answers each set in the itemStateSet mirror (ok:/none:/fail:<id>).
+        local chargeId, chargeN = cmd:match('^setcharge:(.+):([%d.]+)$')
+        if chargeId then core.sendGlobalEvent('mpSetItemState', { id = chargeId, charge = tonumber(chargeN) }) end
+        local soulId, soulOf = cmd:match('^setsoul:(.+):([^:]+)$')
+        if soulId then core.sendGlobalEvent('mpSetItemState', { id = soulId, soul = soulOf }) end
+        local gchId, gchN = cmd:match('^givecharge:(.+):([%d.]+)$')
+        if gchId then core.sendGlobalEvent('mpGrantItem', { id = gchId, charge = tonumber(gchN) }) end
+        local gsId, gsOf = cmd:match('^givesoul:(.+):([^:]+)$')
+        if gsId then core.sendGlobalEvent('mpGrantItem', { id = gsId, soul = gsOf }) end
+        -- @testhook end
         -- itemstate: the first stack; itemstates: every stack of the record, `;`-joined with
         -- its count first (s163: does a spent lockpick stay spent; #234: did a split land).
         local allStates, stateId = cmd:match('^itemstate(s?):(.+)$')
