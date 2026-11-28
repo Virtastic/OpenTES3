@@ -16,11 +16,12 @@ import { join } from 'node:path';
 const ROOT = join(import.meta.dirname, '..', '..');
 const SCEN = join(ROOT, 'wasm-build', 'mp-scenarios', 's994-far-shore.mjs');
 const VIEWDIST = join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'viewdist.lua');
+const VIEWDISTCTL = join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'viewdistctl.lua');
 const QTW = join(ROOT, 'openmw', 'components', 'terrain', 'quadtreeworld.cpp');
 const INDEX = join(ROOT, 'play', 'index.html');
 const HARNESS = join(ROOT, 'ci', 'jenkins', 'run-harness.sh');
 const JOURNEY = join(ROOT, 'wasm-build', 'mp-scenarios', 'JOURNEY.md');
-const opts = [SCEN, VIEWDIST, QTW, INDEX, HARNESS, JOURNEY].every(existsSync) ? {} : { skip: 'wasm-build/, openmw/ or play/ is not part of the server image' };
+const opts = [SCEN, VIEWDIST, VIEWDISTCTL, QTW, INDEX, HARNESS, JOURNEY].every(existsSync) ? {} : { skip: 'wasm-build/, openmw/ or play/ is not part of the server image' };
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Any = any;
@@ -54,7 +55,8 @@ test('s994 calls a distance lowered on frames over target a capacity verdict, no
   assert.equal(classify('futile 26.5ms c16384 d4 u1', []).kind, 'capacity', 'the 01d9ab99 sample (no l field): frames over target now');
   assert.equal(classify('futile 26.5ms c16384 d4 u1 l27.1ms', []).kind, 'capacity', 'lowered on 27.1 ms');
   assert.equal(classify('down 23.0ms c16384 d1 u0 l23.0ms', [{ frameMs: 23 }]).kind, 'capacity');
-  assert.match(classify('down 23.0ms c16384 d1 u0 l23.0ms', []).reason, /over the 20 ms target \(23 ms\)/);
+  // (OT3-978 band: the reason names the line a step down needs, 22 ms, not the 20 ms target)
+  assert.match(classify('down 23.0ms c16384 d1 u0 l23.0ms', []).reason, /over the line it lowers at \(23 ms; a step down over 22 ms/);
   // the controller's fault: a step down at or under target, or under the ceiling never lowered
   const under = classify('futile 26.5ms c16384 d4 u1 l27.1ms', [{ frameMs: 19.5 }]);
   assert.equal(under.kind, 'controller');
@@ -63,6 +65,62 @@ test('s994 calls a distance lowered on frames over target a capacity verdict, no
   assert.match(classify('start 15.0ms c16384 d0 u0', []).reason, /never lowered/);
   assert.equal(classify('futile 17.0ms c16384 d4 u1', []).kind, 'controller', 'frames under target now and still not climbed');
   assert.equal(classify('', []).kind, 'controller');
+});
+
+// OT3-978, s994 on 644b6c49 (Arc, 1 lane, idle): high stepped down once at +16 s on a 20.6 ms
+// estimate (the l field), then the frames eased; the samples after the step read "down <eased> ...
+// l20.6ms" and each was noted as a lowering of its own, so the verdict was "lowered on frames at or
+// under the 20 ms target (19.4, 19, 18.7, 18.4 ms): the controller held it down". The l field is the
+// frame the decision was taken on; 20.6 ms is over the target, inside the 22 ms step-down band.
+const RUN_644B = ['down 20.6ms c16384 d1 u0 l20.6ms', 'down 19.4ms c16384 d1 u0 l20.6ms', 'down 19.0ms c16384 d1 u0 l20.6ms',
+  'down 18.7ms c16384 d1 u0 l20.6ms', 'down 18.4ms c16384 d1 u0 l20.6ms'];
+const LAST_644B = 'down 18.4ms c16384 d1 u0 l20.6ms';
+
+test('s994 judges a lowering by the frames it was taken on (l), not the samples after it', opts, async () => {
+  const { classify, noteLowering, parseWhy }: Any = await import(SCEN);
+  // as 644b6c49's run() built them: one entry per distinct mirror string
+  const asRun = RUN_644B.map((raw, i) => ({ at: 16 + i, why: raw, ...parseWhy(raw) }));
+  const v = classify(LAST_644B, asRun);
+  assert.notEqual(v.kind, 'controller', `not the controller's fault: ${v.reason}`);
+  assert.equal(v.kind, 'edge', 'over the 20 ms target, inside the 22 ms band');
+  assert.match(v.reason, /inside the 10% band \(20\.6 ms, not over 22 ms\)/);
+  assert.doesNotMatch(v.reason, /19\.4|18\.4/, 'the eased samples are not the frames it lowered on');
+  // one lowering per d count: the later samples of the same step are not lowerings of their own
+  const noted: Any[] = [];
+  RUN_644B.forEach((raw, i) => noteLowering(noted, 16 + i, raw));
+  assert.equal(noted.length, 1);
+  assert.deepEqual([noted[0].at, noted[0].downs, noted[0].lowMs, noted[0].raw], [16, 1, 20.6, RUN_644B[0]]);
+  assert.equal(noteLowering(noted, 21, 'up-probe 17.0ms c16384 d1 u1 l20.6ms'), null, 'not a lowering');
+  assert.ok(noteLowering(noted, 22, 'up-undone 21.0ms c16384 d2 u1 l21.0ms'), 'a new lowering (d2)');
+  assert.equal(classify(LAST_644B, noted.slice(0, 1)).kind, 'edge');
+  // the final mirror alone (no sample caught it) says the same
+  assert.equal(classify(LAST_644B, []).kind, 'edge');
+  // consistent with the controller's line: a step down over 22 ms is capacity, at 22 or under (over
+  // 20) is the edge, an undone climb over 20 ms is capacity (climbs are judged against the target)
+  assert.equal(classify('down 22.1ms c16384 d1 u0 l22.1ms', []).kind, 'capacity');
+  assert.equal(classify('down 22.0ms c16384 d1 u0 l22.0ms', []).kind, 'edge');
+  assert.equal(classify('up-undone 20.6ms c16384 d1 u1 l20.6ms', []).kind, 'capacity');
+  // a lowering at or under the target is still the controller's, whatever the samples after it
+  assert.equal(classify('down 21.0ms c16384 d1 u0 l19.8ms', [{ why: 'down', frameMs: 23, lowMs: 19.8, downs: 1 }]).kind, 'controller');
+  // two lowerings: a step down over the line and one inside the band -> the band's edge
+  assert.equal(classify('down 21.0ms c16384 d2 u0 l21.0ms', [{ why: 'down', frameMs: 24, lowMs: 24, downs: 1 }]).kind, 'edge');
+  // an engine without the l field: the sample's estimate is all there is
+  assert.equal(classify('down 23.0ms c16384 d1 u0', [{ why: 'down', frameMs: 23, lowMs: null, downs: 1 }]).kind, 'capacity');
+});
+
+test("s994's step-down line is the controller's (viewdistctl.lua DOWN_LINE)", opts, async () => {
+  const { DOWN_LINE_MS }: Any = await import(SCEN);
+  const lua = readFileSync(VIEWDISTCTL, 'utf8');
+  const target = /^M\.TARGET = 1 \/ (\d+)/m.exec(lua);
+  const over = /^M\.DOWN_OVER = ([0-9.]+)/m.exec(lua);
+  assert.ok(target && over, 'viewdistctl.lua states TARGET and DOWN_OVER');
+  assert.match(lua, /^M\.DOWN_LINE = M\.TARGET \* \(1 \+ M\.DOWN_OVER\)/m);
+  assert.ok(Math.abs((1000 / Number(target[1])) * (1 + Number(over[1])) - DOWN_LINE_MS) < 1e-9, `${DOWN_LINE_MS} ms`);
+  // and the step down is armed by it, not by the target
+  assert.match(lua, /if f > M\.DOWN_LINE then s\.slowSince = s\.slowSince or s\.clock/);
+  const scen = readFileSync(SCEN, 'utf8');
+  assert.match(scen, /noteLowering\(lowered, s, last\.why\)/, 'run() notes lowerings once per d count');
+  assert.match(scen, /v\.kind !== 'controller' && process\.env\.S994_CAPACITY_OK === '1'/, 'S994_CAPACITY_OK accepts capacity and edge');
 });
 
 test('s994 runs alone: the harness hands it the lane count, the CPU cap and its own knobs', opts, () => {
