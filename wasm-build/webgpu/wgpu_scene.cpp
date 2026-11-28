@@ -30,6 +30,7 @@
 #include <set>
 #include <sstream>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace OmwWgpu
 {
@@ -382,6 +383,7 @@ namespace OmwWgpu
         {
             std::vector<std::pair<Module*, std::uint32_t>> uniforms;
             std::vector<std::uint8_t> last;
+            omw::wg::perf::BlockMemo memo; // where `last` sits in this frame's ring, if it does
         };
 
         struct Program
@@ -467,6 +469,13 @@ namespace OmwWgpu
         // without building the key and the line for each of a frame's thousands of misses.
         omw::wg::perf::SeenKeys missingTextureSeen;
         std::vector<std::uint8_t> blockScratch;
+        // OT3-983: what the open render pass has bound (set* calls with exactly that are skipped).
+        // Reset for every new pass encoder and whenever a bindable object is released (a new one
+        // may reuse its address).
+        omw::wg::perf::EncoderStateCache encState;
+        // OT3-983: views of textures released since the last bind: bind groups naming them are
+        // purged once before the next lookup (a texture's release no longer drops every bind group).
+        std::unordered_set<std::uintptr_t> releasedViews;
         std::vector<std::uint32_t> scratchOffsets;
         std::vector<WGPUBindGroupEntry> scratchEntries;
         std::vector<std::uintptr_t> scratchBindKey;
@@ -731,6 +740,48 @@ namespace OmwWgpu
             for (auto& [k, bg] : bindGroups)
                 wgpuBindGroupRelease(bg);
             bindGroups.clear();
+            releasedViews.clear();
+            encState.reset();
+        }
+
+        // OT3-983: a texture is going away (forgotten, or replaced by a new version): only the bind
+        // groups naming its views go, at the next bind (purgeReleasedViews). Before this every
+        // release dropped every bind group, so a frame in which streaming released one texture
+        // recreated all of them (thousands while walking an exterior).
+        void releaseTexKeepingBindGroups(Tex& t)
+        {
+            if (t.view)
+                releasedViews.insert(reinterpret_cast<std::uintptr_t>(t.view));
+            if (t.attachView)
+                releasedViews.insert(reinterpret_cast<std::uintptr_t>(t.attachView));
+            releaseTex(t);
+        }
+        void purgeReleasedViews()
+        {
+            if (releasedViews.empty())
+                return;
+            for (auto it = bindGroups.begin(); it != bindGroups.end();)
+            {
+                bool names = false;
+                for (std::size_t i = 1; i < it->first.size() && !names; ++i) // [0] is the layout
+                    names = releasedViews.count(it->first[i]) != 0;
+                if (names)
+                {
+                    wgpuBindGroupRelease(it->second);
+                    it = bindGroups.erase(it);
+                }
+                else
+                    ++it;
+            }
+            releasedViews.clear();
+            encState.reset(); // a released group's address may come back as a new one
+        }
+
+        // A vertex or index buffer the open pass may have bound is released.
+        void releaseBuffer(WGPUBuffer b)
+        {
+            wgpuBufferRelease(b);
+            encState.reset();
         }
 
         // ---- shader modules -----------------------------------------------------------------
@@ -1207,10 +1258,7 @@ namespace OmwWgpu
                 return &it->second;
             }
             if (it != textures.end())
-            {
-                releaseTex(it->second);
-                dropBindGroups();
-            }
+                releaseTexKeepingBindGroups(it->second);
             Tex t;
             if (src->renderTarget)
             {
@@ -1859,16 +1907,32 @@ namespace OmwWgpu
                             packUniformInts(u, v.ints, v.count, block, b.size);
                         prog.markSet(id);
                     }
-                    // OT3-967: a full ring chains another buffer, so this fails only at the cap.
-                    const std::optional<RingSlice> off = ringAlloc(uniformRing, b.size);
-                    if (!off)
-                        return false;
-                    WGPUBuffer ringBuffer = uniformRing.buffers[off->chunk];
                     ++perf.uniformBlocks;
-                    perf.uniformBytes += b.size;
-                    std::memcpy(uniformRing.mirrors[off->chunk].data() + off->offset, block, b.size);
-                    plan.last.swap(blockScratch);
-                    dynamicOffsets.push_back(static_cast<std::uint32_t>(off->offset));
+                    // OT3-983: the same bytes this block already put in the ring this frame (a
+                    // static material drawn again, the sky, the GUI, post passes): that slice again.
+                    std::uint32_t chunk = 0;
+                    std::uint64_t offset = 0;
+                    if (plan.memo.reusable(frameSerial, std::memcmp(block, plan.last.data(), b.size) == 0))
+                    {
+                        chunk = plan.memo.chunk;
+                        offset = plan.memo.offset;
+                        ++perf.uniformBlocksReused;
+                    }
+                    else
+                    {
+                        // OT3-967: a full ring chains another buffer, so this fails only at the cap.
+                        const std::optional<RingSlice> off = ringAlloc(uniformRing, b.size);
+                        if (!off)
+                            return false;
+                        chunk = off->chunk;
+                        offset = off->offset;
+                        perf.uniformBytes += b.size;
+                        std::memcpy(uniformRing.mirrors[off->chunk].data() + off->offset, block, b.size);
+                        plan.last.swap(blockScratch);
+                        plan.memo.remember(frameSerial, chunk, offset);
+                    }
+                    WGPUBuffer ringBuffer = uniformRing.buffers[chunk];
+                    dynamicOffsets.push_back(static_cast<std::uint32_t>(offset));
                     WGPUBindGroupEntry e = {};
                     e.binding = b.binding;
                     e.buffer = ringBuffer;
@@ -1970,6 +2034,9 @@ namespace OmwWgpu
                     key.push_back(reinterpret_cast<std::uintptr_t>(tex->attachView));
                 }
 
+                // Before any lookup: a view released above (textureFor replacing a version) may have
+                // come back at the same address as one of this key's.
+                purgeReleasedViews();
                 WGPUBindGroup bg;
                 if (auto it = bindGroups.find(key); it != bindGroups.end())
                     bg = it->second;
@@ -1986,11 +2053,17 @@ namespace OmwWgpu
                     bindGroups.emplace(std::move(key), bg);
                 }
                 // Dynamic offsets go in binding order; info.blocks is sorted by binding.
-                ++perf.encoderCalls;
+                // OT3-983: a render pass skips a group it already has bound with these offsets.
                 if (rp)
-                    wgpuRenderPassEncoderSetBindGroup(rp, g, bg, dynamicOffsets.size(), dynamicOffsets.data());
+                {
+                    if (encState.bindGroup(g, bg, dynamicOffsets.data(), dynamicOffsets.size()))
+                        wgpuRenderPassEncoderSetBindGroup(rp, g, bg, dynamicOffsets.size(), dynamicOffsets.data());
+                }
                 else
+                {
+                    ++perf.encoderCalls;
                     wgpuComputePassEncoderSetBindGroup(cp, g, bg, dynamicOffsets.size(), dynamicOffsets.data());
+                }
             }
             return true;
         }
@@ -2046,7 +2119,7 @@ namespace OmwWgpu
             else
             {
                 if (it != indexBuffers.end() && it->second.buffer)
-                    wgpuBufferRelease(it->second.buffer);
+                    releaseBuffer(it->second.buffer);
                 b.size = alignUp64(std::max<std::size_t>(bytes.size(), 4), 4);
                 b.buffer = createBuffer(b.size, WGPUBufferUsage_Index, "omw-index");
             }
@@ -2131,6 +2204,7 @@ namespace OmwWgpu
         I.postSceneThisFrame = I.postDepthResolved = false;
         I.stats = FrameStats();
         I.perf = omw::wg::perf::FramePerf();
+        I.encState.clearCounts();
         I.frameStartMs = emscripten_get_now();
         ++I.frameSerial;
         I.createdAtFrameStart = I.pipelineStats.created;
@@ -2187,6 +2261,8 @@ namespace OmwWgpu
             const double now = emscripten_get_now();
             I.perf.submitMs = now - submitStart;
             I.perf.frameMs = now - I.frameStartMs;
+            I.perf.encoderCalls += I.encState.issued();
+            I.perf.encoderSkipped += I.encState.skipped();
             I.perfWindow.add(I.perf);
             if (I.perfWindow.due(now))
             {
@@ -2349,6 +2425,7 @@ namespace OmwWgpu
         d.depthStencilAttachment = depthView ? &depth : nullptr;
         d.occlusionQuerySet = I.occlusionSet; // WG7: any camera may draw the sun's queries
         I.pass = wgpuCommandEncoderBeginRenderPass(I.encoder, &d);
+        I.encState.reset(); // OT3-983: a new encoder has nothing bound
         I.passQueries = I.occlusionSet != nullptr;
         ++I.stats.passes;
         I.passViewport[0] = I.passViewport[1] = 0.f;
@@ -2481,7 +2558,7 @@ namespace OmwWgpu
             {
                 if (cached.buffer && cached.size < size)
                 {
-                    wgpuBufferRelease(cached.buffer);
+                    I.releaseBuffer(cached.buffer);
                     cached.buffer = nullptr;
                 }
                 if (!cached.buffer)
@@ -2561,12 +2638,15 @@ namespace OmwWgpu
             return skip();
         if (I.dumping())
             I.dumpDraw(*prog, *draw.inputs, key, vs->reflection.inputs);
-        wgpuRenderPassEncoderSetVertexBuffer(I.pass, PerVertexBuffer, vbuf, voff, WGPU_WHOLE_SIZE);
-        wgpuRenderPassEncoderSetVertexBuffer(I.pass, PerDrawBuffer, dbuf, doff, WGPU_WHOLE_SIZE);
-        I.perf.encoderCalls += 2 + (usesConstant ? 1 : 0) + (usesInstance ? 1 : 0);
-        if (usesConstant)
+        // OT3-983: only what the pass does not already have bound (the constant attribute, a mesh
+        // drawn again in a row, the pipeline of a run of one material).
+        if (I.encState.vertexBuffer(PerVertexBuffer, vbuf, voff, WGPU_WHOLE_SIZE))
+            wgpuRenderPassEncoderSetVertexBuffer(I.pass, PerVertexBuffer, vbuf, voff, WGPU_WHOLE_SIZE);
+        if (I.encState.vertexBuffer(PerDrawBuffer, dbuf, doff, WGPU_WHOLE_SIZE))
+            wgpuRenderPassEncoderSetVertexBuffer(I.pass, PerDrawBuffer, dbuf, doff, WGPU_WHOLE_SIZE);
+        if (usesConstant && I.encState.vertexBuffer(ConstantBuffer, I.constantAttrib, 0, 16))
             wgpuRenderPassEncoderSetVertexBuffer(I.pass, ConstantBuffer, I.constantAttrib, 0, 16);
-        if (usesInstance)
+        if (usesInstance && I.encState.vertexBuffer(PerInstanceBuffer, ibuf, ioff, WGPU_WHOLE_SIZE))
             wgpuRenderPassEncoderSetVertexBuffer(I.pass, PerInstanceBuffer, ibuf, ioff, WGPU_WHOLE_SIZE);
 
         // WG7: glDepthRange as the viewport's depth range for this draw (the sun's "visible"
@@ -2579,7 +2659,6 @@ namespace OmwWgpu
         const bool queried = draw.occlusion.geometry && I.passQueries;
 
         bool drew = false;
-        WGPURenderPipeline current = nullptr;
         for (const PrimitiveSource& p : draw.primitives)
         {
             key.topology = topologyFor(p.glMode);
@@ -2596,20 +2675,16 @@ namespace OmwWgpu
                 ? ib->format
                 : IndexFormat::Undefined;
             WGPURenderPipeline pipe = I.pipelineFor(key, *prog);
-            if (pipe != current)
-            {
+            if (I.encState.pipeline(pipe))
                 wgpuRenderPassEncoderSetPipeline(I.pass, pipe);
-                current = pipe;
-                ++I.perf.encoderCalls;
-            }
             // WG7: one occlusion query per cell of a QueryGeometry's grid.
             const std::int32_t query = queried ? I.occlusion.allocate(draw.occlusion) : -1;
             if (query >= 0)
                 wgpuRenderPassEncoderBeginOcclusionQuery(I.pass, static_cast<std::uint32_t>(query));
             if (ib)
             {
-                wgpuRenderPassEncoderSetIndexBuffer(I.pass, ib->buffer, toWgpu(ib->format), 0, WGPU_WHOLE_SIZE);
-                ++I.perf.encoderCalls;
+                if (I.encState.indexBuffer(ib->buffer, static_cast<std::uint32_t>(ib->format), 0, WGPU_WHOLE_SIZE))
+                    wgpuRenderPassEncoderSetIndexBuffer(I.pass, ib->buffer, toWgpu(ib->format), 0, WGPU_WHOLE_SIZE);
                 wgpuRenderPassEncoderDrawIndexed(I.pass, ib->count, instances, 0, 0, 0);
             }
             else
@@ -2742,6 +2817,7 @@ namespace OmwWgpu
         d.depthStencilAttachment = &depth;
         d.occlusionQuerySet = I.occlusionSet; // WG7: the sun's queries draw in the scene camera's pass
         I.pass = wgpuCommandEncoderBeginRenderPass(I.encoder, &d);
+        I.encState.reset(); // OT3-983: a new encoder has nothing bound
         I.passQueries = I.occlusionSet != nullptr;
         omw::wg::post::releaseViews(views); // the pass holds its own references
         ++I.stats.passes;
@@ -2824,20 +2900,19 @@ namespace OmwWgpu
         Impl& I = *mImpl;
         if (auto it = I.textures.find(id); it != I.textures.end())
         {
-            I.releaseTex(it->second);
+            I.releaseTexKeepingBindGroups(it->second);
             I.textures.erase(it);
-            I.dropBindGroups();
         }
         if (auto it = I.vertexBuffers.find(id); it != I.vertexBuffers.end())
         {
             if (it->second.buffer)
-                wgpuBufferRelease(it->second.buffer);
+                I.releaseBuffer(it->second.buffer);
             I.vertexBuffers.erase(it);
         }
         if (auto it = I.indexBuffers.find(id); it != I.indexBuffers.end())
         {
             if (it->second.buffer)
-                wgpuBufferRelease(it->second.buffer);
+                I.releaseBuffer(it->second.buffer);
             I.indexBuffers.erase(it);
         }
         I.moduleByShader.erase({ id, false });

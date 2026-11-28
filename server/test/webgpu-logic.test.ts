@@ -379,9 +379,11 @@ test('OT3-967: a full uniform or vertex ring chains another buffer mid-frame ins
   // the dynamic offset.
   const bind = scene.slice(scene.indexOf('bool bindResources('), scene.indexOf('// ---- indices'));
   assert.match(bind, /const std::optional<RingSlice> off = ringAlloc\(uniformRing, b\.size\);/);
-  assert.match(bind, /WGPUBuffer ringBuffer = uniformRing\.buffers\[off->chunk\];/);
+  // (OT3-983: or the slice this block already wrote this frame with the same bytes)
+  assert.match(bind, /chunk = off->chunk;\s*offset = off->offset;/);
+  assert.match(bind, /WGPUBuffer ringBuffer = uniformRing\.buffers\[chunk\];/);
   assert.match(bind, /std::memcpy\(uniformRing\.mirrors\[off->chunk\]\.data\(\) \+ off->offset, block, b\.size\);/);
-  assert.match(bind, /dynamicOffsets\.push_back\(static_cast<std::uint32_t>\(off->offset\)\);/);
+  assert.match(bind, /dynamicOffsets\.push_back\(static_cast<std::uint32_t>\(offset\)\);/);
   assert.match(bind, /e\.buffer = ringBuffer;/);
   assert.match(bind, /key\.push_back\(reinterpret_cast<std::uintptr_t>\(ringBuffer\)\);/);
   // Streamed vertices: each block from its own chunk.

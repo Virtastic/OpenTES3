@@ -106,3 +106,58 @@ test('OT3-983: every uniform of a draw is asked by the scene\'s name id, resolve
   assert.match(si, /bool uniformId\(std::uint32_t id, std::string_view name, UniformValue& out\) const override\s*\{\s*if \(special\(name, out\)\)/);
   assert.match(si, /bool uniform\(std::string_view name, UniformValue& out\) const override\s*\{\s*if \(special\(name, out\)\)/);
 });
+
+test('OT3-983: a render pass skips set* calls for what it already has bound, and the cache forgets on every release', opts, () => {
+  const scene = read('wgpu_scene.cpp');
+  const draw = body(scene, 'bool Scene::draw(const DrawSource& draw)');
+  // Before: setPipeline per draw (the "current" pipeline was a per-draw local), the constant
+  // attribute and both geometry slots per draw, setIndexBuffer per primitive.
+  assert.doesNotMatch(draw, /WGPURenderPipeline current = nullptr;/);
+  assert.match(draw, /if \(I\.encState\.pipeline\(pipe\)\)\s*wgpuRenderPassEncoderSetPipeline/);
+  for (const slot of ['PerVertexBuffer', 'PerDrawBuffer', 'ConstantBuffer', 'PerInstanceBuffer'])
+    assert.match(draw, new RegExp(`I\\.encState\\.vertexBuffer\\(${slot}, [^)]*\\)\\)\\s*wgpuRenderPassEncoderSetVertexBuffer\\(I\\.pass, ${slot},`), slot);
+  assert.match(draw, /if \(I\.encState\.indexBuffer\(ib->buffer, .*WGPU_WHOLE_SIZE\)\)\s*wgpuRenderPassEncoderSetIndexBuffer/);
+  const set = (draw.match(/wgpuRenderPassEncoderSet(Pipeline|VertexBuffer|IndexBuffer)\(/g) ?? []).length;
+  const guarded = (draw.match(/I\.encState\.(pipeline|vertexBuffer|indexBuffer)\(/g) ?? []).length;
+  assert.equal(guarded, set, 'every pipeline / vertex / index set in Scene::draw is guarded');
+  const bind = body(scene, 'bool bindResources(const Program& prog, const DrawInputs& inputs');
+  assert.match(bind, /if \(encState\.bindGroup\(g, bg, dynamicOffsets\.data\(\), dynamicOffsets\.size\(\)\)\)\s*wgpuRenderPassEncoderSetBindGroup/);
+  // Every new pass encoder starts empty; a released buffer or bind group may come back at its address.
+  const passes = (scene.match(/I\.pass = wgpuCommandEncoderBeginRenderPass\(I\.encoder, &d\);\n\s*I\.encState\.reset\(\);/g) ?? []).length;
+  assert.equal(passes, (scene.match(/I\.pass = wgpuCommandEncoderBeginRenderPass/g) ?? []).length);
+  assert.match(body(scene, 'void dropBindGroups()'), /encState\.reset\(\);/);
+  assert.match(body(scene, 'void purgeReleasedViews()'), /encState\.reset\(\);/);
+  assert.match(body(scene, 'void releaseBuffer(WGPUBuffer b)'), /wgpuBufferRelease\(b\);\s*encState\.reset\(\);/);
+  // Vertex and index buffers the pass may hold are released only through releaseBuffer (the rings
+  // are consolidated at the frame start, before any pass).
+  const bare = scene.split('\n').filter((l) => /wgpuBufferRelease\(/.test(l) && !/wgpuBufferRelease\(b\);/.test(l));
+  assert.deepEqual(bare, [], 'no other bare wgpuBufferRelease');
+});
+
+test('OT3-983: a uniform block with the bytes it already put in this frame\'s ring binds that slice again', opts, () => {
+  const bind = body(read('wgpu_scene.cpp'), 'bool bindResources(const Program& prog, const DrawInputs& inputs');
+  assert.match(bind, /if \(plan\.memo\.reusable\(frameSerial, std::memcmp\(block, plan\.last\.data\(\), b\.size\) == 0\)\)/);
+  assert.match(bind, /\+\+perf\.uniformBlocksReused;/);
+  assert.match(bind, /plan\.memo\.remember\(frameSerial, chunk, offset\);/);
+  // The serial, not OSG's frame number: a screenshot renders a second scene frame with the same
+  // number, and the ring rewinds at every beginFrame.
+  assert.match(body(read('wgpu_scene.cpp'), 'bool Scene::beginFrame(std::uint64_t frameNumber)'), /\+\+I\.frameSerial;/);
+});
+
+test('OT3-983: a texture released by streaming drops only the bind groups naming its views, purged before the next lookup', opts, () => {
+  const scene = read('wgpu_scene.cpp');
+  // Before: forgetObject and a replaced texture version called dropBindGroups(): every bind group
+  // of the scene recreated after any texture release.
+  const forget = body(scene, 'void Scene::forgetObject(const void* id)');
+  assert.match(forget, /I\.releaseTexKeepingBindGroups\(it->second\);\s*I\.textures\.erase\(it\);/);
+  assert.doesNotMatch(forget.slice(0, forget.indexOf('vertexBuffers')), /dropBindGroups/);
+  const tex = body(scene, 'const Tex* textureFor(const TextureSource* src)');
+  assert.match(tex, /if \(it != textures\.end\(\)\)\s*releaseTexKeepingBindGroups\(it->second\);/);
+  assert.doesNotMatch(tex, /dropBindGroups/);
+  const keep = body(scene, 'void releaseTexKeepingBindGroups(Tex& t)');
+  assert.match(keep, /releasedViews\.insert\(reinterpret_cast<std::uintptr_t>\(t\.view\)\);/);
+  assert.match(keep, /releasedViews\.insert\(reinterpret_cast<std::uintptr_t>\(t\.attachView\)\);/);
+  // Purged right before the lookup: a view created in this bind (textureFor) may reuse a released address.
+  const bind = body(scene, 'bool bindResources(const Program& prog, const DrawInputs& inputs');
+  assert.match(bind, /purgeReleasedViews\(\);\s*WGPUBindGroup bg;\s*if \(auto it = bindGroups\.find\(key\);/);
+});
