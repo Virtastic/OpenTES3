@@ -14,6 +14,20 @@ local guard = require('scripts.mp.guard') -- OT3-278
 if mp.isSystem() then return {} end
 
 local state = nil
+local mirrorT, lastWhy = 0, nil
+
+-- OT3-978: what the controller did and why, for the harness and a support answer (window.omw.state):
+-- viewDistanceWhy = "<last decision> <frame estimate ms> c<ceiling> d<steps down> u<steps up>",
+-- refreshed at most once a second and only when it changed. viewDistance is the live distance.
+local function mirror(ceiling)
+    local s = state
+    local why = string.format('%s %.1fms', s.why, (s.frame or 0) * 1000) .. ' c' .. tostring(math.floor(ceiling))
+        .. ' d' .. tostring(s.downs) .. ' u' .. tostring(s.ups)
+    if why ~= lastWhy then
+        lastWhy = why
+        mp.set('viewDistanceWhy', why)
+    end
+end
 
 -- OT3-278: every engine and event handler runs guarded (guard.lua): a malformed body is logged
 -- as "[mp] handler <name> failed" (rate-limited) and the call returns nil, never a throw.
@@ -21,11 +35,22 @@ return guard.script({
     engineHandlers = {
         onFrame = function(dt) -- 0 while paused: the controller skips it
             local ceiling = camera.getBaseViewDistance()
-            if not state then state = ctl.new(math.min(camera.getViewDistance(), ceiling)) end
+            if not state then
+                state = ctl.new(math.min(camera.getViewDistance(), ceiling))
+                mp.set('viewDistance', tostring(math.floor(state.vd)))
+            end
             local vd = ctl.update(state, dt, ceiling)
             if vd then
                 camera.setViewDistance(vd)
                 mp.set('viewDistance', tostring(math.floor(vd))) -- the page mirror (window.omw.state)
+                mirror(ceiling)
+                mirrorT = 0
+            elseif dt and dt > 0 then
+                mirrorT = mirrorT + dt
+                if mirrorT >= 1 then
+                    mirrorT = 0
+                    mirror(ceiling)
+                end
             end
         end,
     },

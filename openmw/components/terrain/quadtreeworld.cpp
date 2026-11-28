@@ -7,6 +7,12 @@
 
 #include <limits>
 
+#ifdef __EMSCRIPTEN__
+#include <algorithm>
+#include <chrono>
+#include <emscripten.h>
+#endif
+
 #include <components/esm/util.hpp>
 #include <components/loadinglistener/reporter.hpp>
 #include <components/misc/constants.hpp>
@@ -24,6 +30,25 @@
 
 namespace
 {
+#ifdef __EMSCRIPTEN__
+    // OT3-978: WHAT THE TERRAIN VIEW REACHES, for the harness (globalThis.__omwTerrainStats). On this
+    // build every chunk (land and paged objects) is built synchronously inside the cull that first
+    // needs it (the WorkQueue runs inline), so nothing is ever "pending": a far shore that is not
+    // drawn is either outside the live view distance (the OT3-212 controller lowers it) or a chunk
+    // built empty. The quadtree covers everything within the view distance by construction, so the
+    // view distance the terrain actually uses is the reach. Published once per rebuilt view, never
+    // per frame: the rebuilds so far, the chunk builds and the milliseconds they took (all views),
+    // and for the last rebuilt view its view distance (world units, the camera's distance over
+    // cos(fov/2)) and its number of chunks.
+    struct WebTerrainStats
+    {
+        double mRebuilds = 0;
+        double mBuilds = 0;
+        double mBuildMs = 0;
+    };
+    WebTerrainStats sWebTerrainStats;
+#endif
+
     unsigned int Log2(unsigned int n)
     {
         unsigned int targetlevel = 0;
@@ -386,6 +411,9 @@ namespace Terrain
 
         if (!entry.mRenderingNode)
         {
+#ifdef __EMSCRIPTEN__
+            const auto buildStart = std::chrono::steady_clock::now();
+#endif
             osg::ref_ptr<SceneUtil::PositionAttitudeTransform> pat = new SceneUtil::PositionAttitudeTransform;
             pat->setPosition(osg::Vec3f(
                 entry.mNode->getCenter().x() * cellWorldSize, entry.mNode->getCenter().y() * cellWorldSize, 0.f));
@@ -403,6 +431,11 @@ namespace Terrain
                     pat->addChild(n);
             }
             entry.mRenderingNode = pat;
+#ifdef __EMSCRIPTEN__
+            sWebTerrainStats.mBuilds += 1;
+            sWebTerrainStats.mBuildMs
+                += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - buildStart).count();
+#endif
         }
     }
 
@@ -496,6 +529,26 @@ namespace Terrain
             loadRenderingNode(entry, vd, cellWorldSize, mActiveGrid, false);
             entry.mRenderingNode->accept(nv);
         }
+
+#ifdef __EMSCRIPTEN__
+        if (needsUpdate && isCullVisitor)
+        {
+            sWebTerrainStats.mRebuilds += 1;
+            EM_ASM(
+                {
+                    var s = {};
+                    s.rebuilds = $0;
+                    s.builds = $1;
+                    s.buildMs = Math.round($2);
+                    s.viewDistance = Math.round($3);
+                    s.entries = $4;
+                    s.at = Math.round(performance.now());
+                    globalThis.__omwTerrainStats = s;
+                },
+                sWebTerrainStats.mRebuilds, sWebTerrainStats.mBuilds, sWebTerrainStats.mBuildMs,
+                static_cast<double>(std::min(mViewDistance, 1e9f)), static_cast<double>(vd->getNumEntries()));
+        }
+#endif
 
         if (mHeightCullCallback && isCullVisitor)
             updateWaterCullingView(mHeightCullCallback, vd, static_cast<osgUtil::CullVisitor*>(&nv),

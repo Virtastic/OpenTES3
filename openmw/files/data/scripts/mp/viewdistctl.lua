@@ -8,27 +8,52 @@
 -- it is read fresh every step, so the settings menu still moves it. The FLOOR keeps the world from
 -- shrinking to nothing: half the ceiling, never under 4096 (a cell and a half), never over it.
 --
--- Not a pump:
---  * a smoothed frame time (EMA), and a dead band between "too slow" and "headroom";
---  * at most one step every STEP_S, down in big steps, up in small ones, and up only after
---    UP_HOLD_S of steady headroom -- so a town's heavy frames do not bounce it back and forth;
---  * frames over HITCH_S (a cell load, a streamed-file stall, a tab in the background) are not
---    frame time at all: they are skipped, and a run of them restarts the smoothing.
--- DFPSO's failure mode (a lower view distance and no FPS back: the frame is bound by something
--- else) is checked for: a step down that did not make frames at least GAIN faster is futile;
--- after FUTILE_MAX of them the distance goes back to where they started and lowering rests for
--- FUTILE_REST_S.
+-- OT3-978: THE FAR SHORE LIVES IN THE LAST FEW THOUSAND UNITS of the ceiling (the Bitter Coast
+-- across the Seyda Neen bay is ~13-16k out on high), so every step below the ceiling hides it, and
+-- the land fog (webfog.hpp) follows the lowered distance too. The first controller lost it for
+-- minutes after arrival and usually for good:
+--  * its frame time was a 20-frame EMA, so ONE 31 ms frame added ~0.8 ms. The run's clients had a
+--    31 ms frame every ~10-20 (p95 31, p50 13-19 on every tier), so the EMA never stayed under
+--    the headroom line (1/58 s) for the 6 s a 512 step up needed: once down, it stayed down;
+--  * the load-in after arrival (streamed-file misses of 30-240 ms, under the 250 ms hitch line)
+--    counted as frame cost after a 30-frame warm-up, so it stepped down within the first seconds;
+--  * and a dead band (hold between 1/58 and 1/50) kept it down even with frames under target.
+-- Now:
+--  * the frame time is a TRIMMED MEAN of the last WINDOW_S of frames (the slowest 20% and the
+--    fastest 10% left out), re-evaluated every EVAL_S: sparse spikes do not move it, a frame rate
+--    that really is low (half its frames long) does;
+--  * nothing steps DOWN until SETTLE_S of hitch-free play has passed (arrival, a cell load) and the
+--    frames have been over target for DOWN_HOLD_S;
+--  * it climbs back in STEP_UP steps after UP_HOLD_S of clear headroom (under 1/58), or after
+--    UP_PROBE_S under target (1/50: room the dead band used to waste); a climb that takes the
+--    frames over target is undone at once and the level is not climbed past again for UP_REST_S.
+--    What one step costs is learned from the last judged step (a step down's gain, an undone
+--    climb's loss; forgotten after COST_TTL_S), and no climb is taken that the learned cost says
+--    would end over target. That is what stops pumping, not the dead band;
+--  * a step down that did not make frames at least GAIN faster is futile (DFPSO's failure mode:
+--    a lower view distance and no FPS back, the frame is bound by something else); after
+--    FUTILE_MAX of them the distance goes back to where they started and lowering rests for
+--    FUTILE_REST_S.
+-- s.why / s.frame / s.downs / s.ups say what it did last (mirrored by viewdist.lua for the harness).
 local M = {}
 
-M.TARGET = 1 / 50      -- long frames: smoothed frame time above this
-M.HEADROOM = 1 / 58    -- headroom: below this (between the two, hold)
-M.ALPHA = 0.05         -- EMA weight of one frame (~20 frames)
-M.WARMUP = 30          -- frames to smooth before any decision
+M.TARGET = 1 / 50      -- long frames: the frame estimate above this
+M.HEADROOM = 1 / 58    -- clear headroom: below this
+M.WINDOW_S = 1.0       -- the frame estimate covers this much play
+M.EVAL_S = 0.25        -- and is re-evaluated this often
+M.TRIM_FAST = 0.1      -- left out of the estimate: the fastest tenth of the window...
+M.TRIM_SLOW = 0.2      -- ...and the slowest fifth (spikes: a GC, a streamed read, a mirror poll)
+M.MAX_FRAMES = 512
 M.HITCH_S = 0.25
+M.SETTLE_S = 3.0       -- hitch-free play before any step down (arrival, cell loads)
 M.STEP_S = 2.0
-M.UP_HOLD_S = 6.0
+M.DOWN_HOLD_S = 1.0
+M.UP_HOLD_S = 3.0
+M.UP_PROBE_S = 4.0
+M.UP_REST_S = 30.0
+M.COST_TTL_S = 120.0
 M.STEP_DOWN = 1024
-M.STEP_UP = 512
+M.STEP_UP = 1024
 M.GAIN = 0.03
 M.FUTILE_MAX = 2
 M.FUTILE_REST_S = 30.0
@@ -40,13 +65,58 @@ end
 
 function M.new(current)
     return {
-        vd = current, ema = nil, n = 0, clock = 0, lastStep = -math.huge, headroomSince = nil,
-        -- the step down being judged: {at, ema, from}; futile counts in a row, and where they began
+        vd = current, clock = 0, lastStep = -math.huge, settleFrom = 0,
+        -- the window: a ring of frame times, `n` of them from `head`, `sum` seconds in all
+        buf = {}, head = 1, n = 0, sum = 0, scratch = {}, lastEval = -math.huge, frame = nil,
+        slowSince = nil, headroomSince = nil, underSince = nil,
+        -- the step down being judged: {at, frame, from}; futile counts in a row, and where they began
         judging = nil, futile = 0, futileFrom = nil, restUntil = -math.huge,
+        -- the step up being judged: {at, from}; a level not to climb past until upCapUntil
+        probing = nil, upCap = nil, upCapUntil = -math.huge,
+        -- what one STEP_UP was last measured to cost in frame time, and when
+        stepCost = nil, stepCostAt = -math.huge,
+        why = 'start', downs = 0, ups = 0,
     }
 end
 
 local function clamp(v, lo, hi) return math.max(lo, math.min(hi, v)) end
+
+local function forget(s)
+    s.head, s.n, s.sum, s.frame = 1, 0, 0, nil
+    s.slowSince, s.headroomSince, s.underSince = nil, nil, nil
+end
+
+local function push(s, dt)
+    local cap = M.MAX_FRAMES
+    if s.n == cap then
+        s.sum = s.sum - s.buf[s.head]
+        s.head = s.head % cap + 1
+        s.n = s.n - 1
+    end
+    s.buf[(s.head + s.n - 1) % cap + 1] = dt
+    s.n = s.n + 1
+    s.sum = s.sum + dt
+    -- keep just the last WINDOW_S of play
+    while s.n > 1 and s.sum - s.buf[s.head] >= M.WINDOW_S do
+        s.sum = s.sum - s.buf[s.head]
+        s.head = s.head % cap + 1
+        s.n = s.n - 1
+    end
+end
+
+-- The trimmed mean of the window.
+function M.estimate(s)
+    local t, n, cap = s.scratch, s.n, M.MAX_FRAMES
+    for i = 1, n do t[i] = s.buf[(s.head + i - 2) % cap + 1] end
+    for i = n + 1, #t do t[i] = nil end
+    table.sort(t)
+    local lo = math.floor(n * M.TRIM_FAST) + 1
+    local hi = n - math.floor(n * M.TRIM_SLOW)
+    if hi < lo then lo, hi = 1, n end
+    local acc = 0
+    for i = lo, hi do acc = acc + t[i] end
+    return acc / (hi - lo + 1)
+end
 
 -- One frame. `dt` real seconds (0 while paused), `ceiling` the tier's distance. Returns the
 -- distance to apply when it changes, else nil.
@@ -57,22 +127,48 @@ function M.update(s, dt, ceiling)
     if s.vd > ceiling or s.vd < floor then
         s.vd = clamp(s.vd, floor, ceiling)
         s.lastStep = s.clock
+        s.why = 'ceiling'
         return s.vd
     end
     if not dt or dt <= 0 then return nil end
     if dt > M.HITCH_S then
-        s.n, s.ema, s.headroomSince, s.judging = 0, nil, nil, nil
+        -- Not frame time (a cell load, a long streamed read, a tab in the background): forget the
+        -- window, settle again, and judge any pending step on fresh frames.
+        forget(s)
+        s.settleFrom = s.clock
+        s.judging, s.probing = nil, nil
         return nil
     end
     s.clock = s.clock + dt
-    s.ema = s.ema and (s.ema + M.ALPHA * (dt - s.ema)) or dt
-    s.n = s.n + 1
-    if s.n < M.WARMUP then return nil end
+    push(s, dt)
+    if s.sum < M.WINDOW_S or s.clock - s.lastEval < M.EVAL_S then return nil end
+    s.lastEval = s.clock
+    local f = M.estimate(s)
+    s.frame = f
+
+    -- Judge the last step up: over target = it cost more than the frame had; undo it at once.
+    if s.probing and s.clock - s.probing.at >= M.STEP_S then
+        local from, before = s.probing.from, s.probing.frame
+        s.probing = nil
+        if f > M.TARGET then
+            s.stepCost, s.stepCostAt = math.max(0, f - before), s.clock
+            s.upCap, s.upCapUntil = from, s.clock + M.UP_REST_S
+            s.lastStep = s.clock
+            s.slowSince, s.headroomSince, s.underSince = nil, nil, nil
+            s.why = 'up-undone'
+            s.downs = s.downs + 1
+            if from ~= s.vd then s.vd = from; return s.vd end
+            return nil
+        end
+    end
 
     -- Judge the last step down once its frames have come through.
     if s.judging and s.clock - s.judging.at >= M.STEP_S then
-        if s.ema <= s.judging.ema * (1 - M.GAIN) then
+        if f <= s.judging.frame * (1 - M.GAIN) then
             s.futile, s.futileFrom = 0, nil
+            -- the gain of that step, scaled to one STEP_UP
+            s.stepCost = (s.judging.frame - f) * M.STEP_UP / math.max(1, s.judging.from - s.vd)
+            s.stepCostAt = s.clock
         else
             s.futile = s.futile + 1
             s.futileFrom = s.futileFrom or s.judging.from
@@ -83,30 +179,43 @@ function M.update(s, dt, ceiling)
             s.futile, s.futileFrom = 0, nil
             s.restUntil = s.clock + M.FUTILE_REST_S
             s.lastStep = s.clock
-            if back ~= s.vd then s.vd = back; return s.vd end
+            s.why = 'futile'
+            if back ~= s.vd then s.vd = back; s.ups = s.ups + 1; return s.vd end
             return nil
         end
     end
 
-    if s.ema < M.HEADROOM then
-        s.headroomSince = s.headroomSince or s.clock
-    else
-        s.headroomSince = nil
-    end
-    if s.clock - s.lastStep < M.STEP_S then return nil end
+    if f > M.TARGET then s.slowSince = s.slowSince or s.clock else s.slowSince = nil end
+    if f < M.HEADROOM then s.headroomSince = s.headroomSince or s.clock else s.headroomSince = nil end
+    if f <= M.TARGET then s.underSince = s.underSince or s.clock else s.underSince = nil end
+    if s.clock - s.lastStep < M.STEP_S or s.judging or s.probing then return nil end
 
-    if s.ema > M.TARGET and s.vd > floor and s.clock >= s.restUntil and not s.judging then
+    if s.slowSince and s.clock - s.slowSince >= M.DOWN_HOLD_S and s.clock - s.settleFrom >= M.SETTLE_S
+        and s.vd > floor and s.clock >= s.restUntil then
         local from = s.vd
         s.vd = math.max(floor, s.vd - M.STEP_DOWN)
         s.lastStep = s.clock
-        s.judging = { at = s.clock, ema = s.ema, from = from }
+        s.judging = { at = s.clock, frame = f, from = from }
+        s.headroomSince, s.underSince = nil, nil
+        s.why = 'down'
+        s.downs = s.downs + 1
         return s.vd
     end
-    if s.headroomSince and s.clock - s.headroomSince >= M.UP_HOLD_S and s.vd < ceiling then
-        s.vd = math.min(ceiling, s.vd + M.STEP_UP)
+
+    local cap = ceiling
+    if s.upCap and s.clock < s.upCapUntil then cap = math.min(cap, s.upCap) end
+    local clear = s.headroomSince and s.clock - s.headroomSince >= M.UP_HOLD_S
+    local roomy = s.underSince and s.clock - s.underSince >= M.UP_PROBE_S
+    local cost = (s.stepCost and s.clock - s.stepCostAt < M.COST_TTL_S) and s.stepCost or 0
+    if (clear or roomy) and s.vd < cap and f + cost <= M.TARGET then
+        local from = s.vd
+        s.vd = math.min(cap, s.vd + M.STEP_UP)
         s.lastStep = s.clock
-        s.headroomSince = s.clock -- another full hold before the next step up
+        s.probing = { at = s.clock, from = from, frame = f }
+        s.headroomSince, s.underSince = nil, nil -- another full hold before the next step up
         s.futile, s.futileFrom, s.judging = 0, nil, nil
+        s.why = clear and 'up' or 'up-probe'
+        s.ups = s.ups + 1
         return s.vd
     end
     return nil

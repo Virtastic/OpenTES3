@@ -9374,6 +9374,68 @@ do
   check('nothing else sets the view distance', others == 0)
 end
 
+-- OT3-978: the far shore (the last few thousand units of the ceiling) came back minutes late or never.
+print('viewdistctl.lua -- arrival and sparse spikes do not hold the distance down (OT3-978)')
+do
+  package.loaded['scripts.mp.viewdistctl'] = nil
+  local ctl = require('scripts.mp.viewdistctl')
+  local C = 16384
+  -- `frame(vd, i)` gives frame i's length at distance vd; returns the distances applied
+  local function drive(s, secs, frame, ceiling)
+    local out, t, i = {}, 0, 0
+    while t < secs do
+      i = i + 1
+      local dt = frame(s.vd, i)
+      t = t + dt
+      local v = ctl.update(s, dt, ceiling or C)
+      if v then out[#out + 1] = v end
+    end
+    return out
+  end
+  -- The s990 run's clients (17eabffd, Arc, every tier): p50 13-19 ms, p95 ~31 ms -- a 31 ms frame
+  -- every 12th, the rest ~15 ms, rising a little with distance.
+  local function spiky(vd, i) if i % 12 == 0 then return 0.031 end return 0.0145 + (vd - 8192) / 8192 * 0.004 end
+  -- Arrival: load-in frames of 25 ms with a 120 ms streamed-read stall every 7th, a hitch now and then.
+  local function loadin(_, i) if i % 41 == 0 then return 0.6 end if i % 7 == 0 then return 0.12 end return 0.025 end
+
+  local s = ctl.new(C)
+  local seen = drive(s, 6, loadin)
+  check('the load-in after arrival does not lower the distance', s.vd == C and #seen == 0, table.concat(seen, ','))
+  seen = drive(s, 60, spiky)
+  check('...nor do spiky frames with room under target', s.vd == C and #seen == 0, table.concat(seen, ','))
+
+  -- Lowered earlier (a town), then the same spiky frames: back at the ceiling within 30 s.
+  s = ctl.new(10240)
+  drive(s, 40, spiky)
+  check('sparse 31 ms spikes do not hold the distance down: back to the ceiling within 40 s', s.vd == C, 'vd=' .. s.vd)
+
+  -- Frames inside the old dead band (17.2-20 ms) whose step costs little: the room is used.
+  s = ctl.new(12288)
+  drive(s, 60, function(vd) return 0.0175 + (vd - 12288) / 4096 * 0.0015 end)
+  check('frames under target with a cheap step climb back to the ceiling', s.vd == C, 'vd=' .. s.vd)
+
+  -- An expensive step: a climb that ends over target is undone at once, and not retried for a while.
+  s = ctl.new(12288)
+  local steep = function(vd) return 0.016 + math.max(0, vd - 12288) / 1024 * 0.006 end
+  seen = drive(s, 40, steep)
+  check('a climb that ends over target is undone at once', s.vd == 12288 and #seen == 2 and seen[1] == 13312
+    and seen[2] == 12288 and s.why == 'up-undone', table.concat(seen, ','))
+  seen = drive(s, 60, steep)
+  check('...and the learned cost keeps it from pumping', #seen == 0 and s.vd == 12288, table.concat(seen, ','))
+
+  -- Slow for real (half the frames long, not a spike): it still steps down after settling.
+  s = ctl.new(C)
+  seen = drive(s, 4.5, function(_, i) return (i % 2 == 0) and 0.033 or 0.017 end)
+  check('a frame rate that is really low still lowers it', #seen >= 1 and seen[1] == C - ctl.STEP_DOWN, table.concat(seen, ','))
+  check('...and says why', s.why == 'down' and s.downs >= 1 and s.frame and s.frame > ctl.TARGET)
+
+  -- The mirror (window.omw.state.viewDistanceWhy) for the harness.
+  local src = io.open('./openmw/files/data/scripts/mp/viewdist.lua'):read('*a')
+  check('viewdist.lua mirrors the decision, the frame estimate and the ceiling',
+    src:find("mp.set('viewDistanceWhy', why)", 1, true) ~= nil and src:find('s.why, (s.frame or 0) * 1000', 1, true) ~= nil)
+  check('viewdist.lua mirrors the starting distance', src:find("mp.set('viewDistance', tostring(math.floor(state.vd)))", 1, true) ~= nil)
+end
+
 -- OT3-83: ModRegion and a non-holder's script ChangeWeather reach the server.
 print('skyextensions.cpp / world.lua -- ModRegion relayed and saved, script ChangeWeather forwarded (OT3-83)')
 do
