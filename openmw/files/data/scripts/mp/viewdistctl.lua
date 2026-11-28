@@ -23,7 +23,7 @@
 --    fastest 10% left out), re-evaluated every EVAL_S: sparse spikes do not move it, a frame rate
 --    that really is low (half its frames long) does;
 --  * nothing steps DOWN until SETTLE_S of hitch-free play has passed (arrival, a cell load) and the
---    frames have been over target for DOWN_HOLD_S;
+--    frames have been over target (OT3-978: by more than DOWN_OVER) for DOWN_HOLD_S;
 --  * it climbs back in STEP_UP steps after UP_HOLD_S of clear headroom (under 1/58), or after
 --    UP_PROBE_S under target (1/50: room the dead band used to waste); a climb that takes the
 --    frames over target is undone at once and the level is not climbed past again for UP_REST_S.
@@ -57,10 +57,20 @@
 --    run's return finds the descent's gains real ('futile-paid', rest back to FUTILE_REST_S). A
 --    single step judged a gain does not reset it: the "gains" of the 01d9ab99 trace were the
 --    frames easing on their own, and only the judged return tells a real one.
+--  * OT3-978 (s994 on 644b6c49, "down 18.4ms c16384 d1 u0 l20.6ms"): high stepped down at +16 s on
+--    a 20.6 ms estimate, the frames eased to ~18.4 ms at 15360 and the learned cost of that step
+--    (~2 ms) kept the climb back over target, so the far shore was gone for good -- for a frame
+--    rate of 48 instead of 50. A step DOWN now needs the estimate over the target by more than
+--    DOWN_OVER (10%: over DOWN_LINE, 22 ms) for DOWN_HOLD_S (delegated decision, DECISIONS-V2
+--    OT3-978): frames between 20 and 22 ms hold the distance where it is. Climbing (under TARGET,
+--    or HEADROOM), an undone climb (over TARGET), the futility verdict and its backoff are
+--    unchanged; a box well over 22 ms still steps down.
 -- s.why / s.frame / s.downs / s.ups / s.futileRuns / s.restS say what it did last (mirrored by viewdist.lua for the harness).
 local M = {}
 
 M.TARGET = 1 / 50      -- long frames: the frame estimate above this
+M.DOWN_OVER = 0.10     -- OT3-978: a step down needs the estimate over TARGET by more than this...
+M.DOWN_LINE = M.TARGET * (1 + M.DOWN_OVER) -- ...i.e. over this (22 ms)
 M.HEADROOM = 1 / 58    -- clear headroom: below this
 M.WINDOW_S = 1.0       -- the frame estimate covers this much play
 M.EVAL_S = 0.25        -- and is re-evaluated this often
@@ -105,8 +115,8 @@ function M.new(current)
         -- what one STEP_UP was last measured to cost in frame time, and when
         stepCost = nil, stepCostAt = -math.huge,
         why = 'start', downs = 0, ups = 0,
-        -- the frame estimate the distance was last lowered on (a step down, an undone climb, a
-        -- futile run's paid return): over TARGET by construction; mirrored for s994's verdict
+        -- the frame estimate the distance was last lowered on (a step down: over DOWN_LINE; an
+        -- undone climb: over TARGET; a futile run's paid return); mirrored for s994's verdict
         downFrame = nil,
     }
 end
@@ -252,7 +262,8 @@ function M.update(s, dt, ceiling)
         end
     end
 
-    if f > M.TARGET then s.slowSince = s.slowSince or s.clock else s.slowSince = nil end
+    -- OT3-978: slow enough to step down = over DOWN_LINE, not just over TARGET (20-22 ms holds)
+    if f > M.DOWN_LINE then s.slowSince = s.slowSince or s.clock else s.slowSince = nil end
     if f < M.HEADROOM then s.headroomSince = s.headroomSince or s.clock else s.headroomSince = nil end
     if f <= M.TARGET then s.underSince = s.underSince or s.clock else s.underSince = nil end
     -- frames under target: the descent did its job; a later one (and its futile count) starts

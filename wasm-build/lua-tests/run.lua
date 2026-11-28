@@ -9590,10 +9590,13 @@ do
   driveT(s, 6, function() return 0.0265 end)
   check('...and stays there: the return costs nothing, so the "gains" were not the distance',
     s.vd == C and s.why == 'futile' and s.stepCost == nil, 'vd=' .. s.vd .. ' ' .. s.why)
-  -- Real gains, then a floor the distance does not move: 16384 26.5 ms, 15360 24, 14336 21.5, and
-  -- 21.5 ms below. The return to the top costs what the gains said, so it goes back to 14336.
+  -- Real gains, then a floor the distance does not move: 16384 28 ms, 15360 25.5, 14336 23, and
+  -- 23 ms below. The return to the top costs what the gains said, so it goes back to 14336.
+  -- (OT3-978 band: the floor was 21.5 ms, which no longer steps down at all -- a step down needs
+  -- over DOWN_LINE, 22 ms -- so the futile steps under 14336 never came; 23 ms keeps the same
+  -- descent: two real gains, two futile steps, a paid return.)
   s = ctl.new(C)
-  local paidFrame = function(vd) return 0.0215 + math.max(0, vd - 14336) / 1024 * 0.0025 end
+  local paidFrame = function(vd) return 0.023 + math.max(0, vd - 14336) / 1024 * 0.0025 end
   seen = drive(s, 20, paidFrame)
   check('a descent whose first steps really paid: the return is judged and goes back to the level they reached',
     s.vd == 14336 and s.why == 'futile-paid' and seen[#seen] == 14336 and seen[#seen - 1] == C,
@@ -9663,7 +9666,8 @@ do
   -- a futile run whose return found the descent's gains real (futile-paid): no backoff
   s = ctl.new(C)
   s.futileRuns = 3
-  local paidFrame = function(vd) return 0.0215 + math.max(0, vd - 14336) / 1024 * 0.0025 end
+  -- (OT3-978 band: the floor is 23 ms, was 21.5 -- inside the band nothing steps down; see above)
+  local paidFrame = function(vd) return 0.023 + math.max(0, vd - 14336) / 1024 * 0.0025 end
   local t = 0
   while t < 20 do local dt = paidFrame(s.vd); t = t + dt; ctl.update(s, dt, C) end
   check('a paid return resets the backoff to the base rest', s.why == 'futile-paid' and s.futileRuns == 0
@@ -9672,6 +9676,62 @@ do
   local src = io.open('./openmw/files/data/scripts/mp/viewdist.lua'):read('*a')
   check('viewdist.lua mirrors the backoff (f<runs> r<rest>s, OT3-986)',
     src:find("' f' .. tostring(s.futileRuns) .. ' r' .. tostring(math.floor(s.restS)) .. 's'", 1, true) ~= nil)
+end
+
+-- OT3-978 (s994 on 644b6c49, "down 18.4ms c16384 d1 u0 l20.6ms"): high stepped down once on a
+-- 20.6 ms estimate, the frames eased to ~18.4 ms at 15360, and the step's learned cost kept the climb
+-- back over target: the far shore was lost for 48 fps instead of 50. A step down now needs the
+-- estimate over the target by more than 10% (DOWN_LINE, 22 ms; delegated decision).
+print('viewdistctl.lua -- frames inside the 10% band hold the distance; a slow box still lowers it (OT3-978)')
+do
+  package.loaded['scripts.mp.viewdistctl'] = nil
+  local ctl = require('scripts.mp.viewdistctl')
+  local C = 16384
+  local function drive(s, secs, frame)
+    local out, t, i = {}, 0, 0
+    while t < secs do
+      i = i + 1
+      local dt = frame(s.vd, i)
+      t = t + dt
+      local v = ctl.update(s, dt, C)
+      if v then out[#out + 1] = v end
+    end
+    return out
+  end
+  check('the step-down line is the target plus 10% (22 ms)', ctl.DOWN_OVER == 0.10
+    and math.abs(ctl.DOWN_LINE - 0.022) < 1e-9 and ctl.TARGET == 1 / 50, tostring(ctl.DOWN_LINE))
+  -- the run's frames: ~20.6 ms at the ceiling (jitter +-0.8 ms, a 31 ms spike every 12th), 18.4 at 15360
+  local function run644(vd, i)
+    if i % 12 == 0 then return 0.031 end
+    local base = vd >= C and 0.0206 or 0.0184
+    return base + ((i % 2 == 0) and 0.0008 or -0.0008)
+  end
+  local s = ctl.new(C)
+  local seen = drive(s, 60, run644)
+  check('20.6 ms frames at the ceiling hold the ceiling for a minute (644b6c49 stepped down at +16 s)',
+    s.vd == C and #seen == 0 and s.downs == 0 and s.downFrame == nil,
+    table.concat(seen, ',') .. ' vd=' .. s.vd .. ' ' .. s.why .. ' frame=' .. tostring(s.frame))
+  check('...the estimate really was over the target, inside the band', s.frame and s.frame > ctl.TARGET
+    and s.frame <= ctl.DOWN_LINE, tostring(s.frame))
+  -- just under the line holds too
+  s = ctl.new(C)
+  seen = drive(s, 30, function() return 0.0218 end)
+  check('21.8 ms frames hold the ceiling', s.vd == C and #seen == 0, table.concat(seen, ','))
+  -- a really slow box: 23 ms at the ceiling, 21 ms one step down -- steps down once, after settling,
+  -- and stays there (inside the band, not under target: no climb, no second step)
+  s = ctl.new(C)
+  seen = drive(s, 8, function(vd) return vd >= C and 0.023 or 0.021 end)
+  check('23 ms frames still step down (once SETTLE_S + DOWN_HOLD_S have passed)',
+    seen[1] == C - ctl.STEP_DOWN and s.why == 'down' and s.downFrame and s.downFrame > ctl.DOWN_LINE,
+    table.concat(seen, ',') .. ' ' .. s.why .. ' l=' .. tostring(s.downFrame))
+  seen = drive(s, 60, function(vd) return vd >= C and 0.023 or 0.021 end)
+  check('...and hold one step down while the frames sit in the band', #seen == 0 and s.vd == C - ctl.STEP_DOWN,
+    table.concat(seen, ',') .. ' vd=' .. s.vd)
+  -- climbing is unchanged: a climb that ends over TARGET (not over the line) is still undone
+  s = ctl.new(12288)
+  seen = drive(s, 30, function(vd) return vd > 12288 and 0.021 or 0.016 end)
+  check('a climb that ends at 21 ms (over target, inside the band) is still undone',
+    seen[1] == 13312 and seen[2] == 12288 and s.why == 'up-undone', table.concat(seen, ',') .. ' ' .. s.why)
 end
 
 -- OT3-83: ModRegion and a non-holder's script ChangeWeather reach the server.

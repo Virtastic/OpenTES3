@@ -1018,3 +1018,27 @@ noon (hour spread 0). Judged by eye by Claude, with each shot's frame p50/p95.
   keeps the weather and the near world readable. Same cost. Clear weather is unchanged: the
   engine clips the reference to the view distance (webfog.hpp) either way; Foggy, ashstorm,
   blight and blizzard see 1.5x as far (ashstorm 1638 -> 2458 units).
+
+## OT3-978 The dynamic view distance steps down only over the target by more than 10% (2026-11-28, delegated)
+
+**Decision.** The dynamic view distance (OT3-212, `scripts/mp/viewdistctl.lua`) steps DOWN only
+when its frame estimate is over the 20 ms target by more than 10%: over 22 ms (`DOWN_LINE`,
+`DOWN_OVER = 0.10`) for `DOWN_HOLD_S`. Frames between 20 and 22 ms hold the distance where it is.
+Everything else is unchanged: it climbs under the target (or the headroom line) as before, a
+climb that ends over 20 ms is still undone, and the futility verdict and its backoff (OT3-986)
+are the same. A box well over 22 ms still lowers the distance.
+
+**Why.** s994-far-shore on 644b6c49 (Arc, 1 lane, idle box: load 2.6): high stepped down once at
++16 s on a 20.6 ms estimate, the frames then eased to ~18.4 ms at 15360, and the cost the step
+had taught (~2 ms) kept the climb back over target, so the far shore across the Seyda Neen bay
+(the last few thousand units of high's 16384) was gone for the rest of the visit. That trade is
+48 fps instead of 50 for the view the high tier exists for; it is not worth it. 10% is about one
+step's cost on these runs, so the band also keeps a box sitting on the target from stepping down
+and back.
+
+**How.** `viewdistctl.lua` arms `slowSince` only over `DOWN_LINE`; the Lua runner's OT3-978 band
+block replays the run (20.6 ms at the ceiling holds it for a minute; 23 ms still steps down once
+and holds there; a climb ending at 21 ms is still undone). s994's verdict uses the same 22 ms
+line: a step down on frames over it is a capacity verdict, one over 20 ms but inside the band is
+the pre-band controller's edge (rebake), and only a lowering at or under 20 ms is the
+controller's fault.
