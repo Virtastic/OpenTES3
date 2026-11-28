@@ -78,3 +78,66 @@ export function imeTyping(letters, preedits) {
   }
   return ls.map((ch, i) => ({ ...letterKey(ch), text: preedits[i] }));
 }
+
+// OT3-321: A TABLET. Emulation.setTouchEmulationEnabled makes the page's media queries say a
+// touch screen and nothing else (measured on Chromium 157: (pointer: coarse), no (any-pointer:
+// fine), (hover: none), navigator.maxTouchPoints, 'ontouchstart' in window), and
+// setDeviceMetricsOverride gives it an iPad-class viewport (1180 x 820 CSS px at dpr 2, landscape,
+// mobile). setEmitTouchEventsForMouse turns any mouse the harness sends into touches, as a tablet
+// has no mouse. Applied BEFORE the page loads (mp-harness.mjs opts.tablet): the page decides
+// touch-only at boot (index.html omwTouchOnly) and offers the touch controls from what it sees.
+export const TABLET = { width: 1180, height: 820, dpr: 2, maxTouchPoints: 5 };
+
+/** The CDP calls that make the page believe it is on a tablet (landscape). */
+export function tabletEmulation(o = {}) {
+  const t = { ...TABLET, ...o };
+  for (const k of ['width', 'height', 'maxTouchPoints']) {
+    if (!(Number.isInteger(t[k]) && t[k] > 0)) throw new Error(`tabletEmulation: ${k} must be a positive integer`);
+  }
+  if (!(t.dpr > 0)) throw new Error('tabletEmulation: dpr must be positive');
+  const landscape = t.width >= t.height;
+  return [
+    { method: 'Emulation.setDeviceMetricsOverride', params: {
+      width: t.width, height: t.height, deviceScaleFactor: t.dpr, mobile: true,
+      screenWidth: t.width, screenHeight: t.height,
+      screenOrientation: landscape ? { type: 'landscapePrimary', angle: 90 } : { type: 'portraitPrimary', angle: 0 } } },
+    { method: 'Emulation.setTouchEmulationEnabled', params: { enabled: true, maxTouchPoints: t.maxTouchPoints } },
+    { method: 'Emulation.setEmitTouchEventsForMouse', params: { enabled: true, configuration: 'mobile' } },
+  ];
+}
+
+/** FINGERS, each by id, for Input.dispatchTouchEvent. Chromium 157 (measured): a call lists the
+ *  points that CHANGE; points it leaves out stay down where they were; touchEnd with points lifts
+ *  those, touchEnd with none lifts every finger. So a second finger lands with touchStart [it],
+ *  moves with touchMove [it] and lifts with touchEnd [it] while the first stays down (pointerdown /
+ *  pointermove / pointerup per finger, pointerType 'touch', a tap also clicks). */
+export function touchTracker({ radius = 12 } = {}) {
+  const live = new Map();
+  const point = (id) => { const p = live.get(id); return { x: p.x, y: p.y, id, radiusX: radius, radiusY: radius, force: 1 }; };
+  const at = (x, y, what) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error(`touch ${what}: no position (${x}, ${y})`);
+    return { x: Math.round(x), y: Math.round(y) };
+  };
+  const call = (type, touchPoints) => ({ method: 'Input.dispatchTouchEvent', params: { type, touchPoints } });
+  return {
+    down(id, x, y) {
+      if (live.has(id)) throw new Error(`touch ${id} is already down`);
+      live.set(id, at(x, y, `${id} down`));
+      return call('touchStart', [point(id)]);
+    },
+    move(id, x, y) {
+      if (!live.has(id)) throw new Error(`touch ${id} moved while up`);
+      live.set(id, at(x, y, `${id} move`));
+      return call('touchMove', [point(id)]);
+    },
+    up(id) {
+      if (!live.has(id)) throw new Error(`touch ${id} lifted while up`);
+      const p = point(id);
+      live.delete(id);
+      return call('touchEnd', [p]);
+    },
+    /** Every finger off (the tab lost, a scenario's finally). */
+    upAll() { live.clear(); return call('touchEnd', []); },
+    active: () => [...live.keys()],
+  };
+}

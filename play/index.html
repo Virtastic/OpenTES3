@@ -5676,6 +5676,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   <div class="zone r" id="omw-tc-look" aria-hidden="true"></div>
   <div class="top">
     <button type="button" data-tc="chat" aria-label="Chat">Chat</button>
+    <button type="button" data-tc="social" aria-label="Social (friends, party, trade, settings)">Social</button>
     <button type="button" data-tc="journal" aria-label="Journal">Journal</button>
     <button type="button" data-tc="inv" aria-label="Inventory">Inventory</button>
     <button type="button" data-tc="menu" aria-label="Game menu">Menu</button>
@@ -6323,6 +6324,15 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   var _requestPointerLock = Element.prototype.requestPointerLock;
   Element.prototype.requestPointerLock = function(opts){
     if (window.__omwUiHold) return Promise.resolve();
+    // OT3-321: NOT FROM A FINGER. While the last pointer was a touch (or a pen) the lock is
+    // refused: a tap on a button the touch controls do not own (their offer, the tour's x, a window
+    // in a menu) is followed by compatibility mouse events, SDL runs its deferred lock request from
+    // that mouseup, and a browser that grants it (Chrome on a Windows tablet or a touch laptop; the
+    // harness's emulated tablet, measured) hid every touch control (tcMode: locked -> none) with no
+    // mouse to get the lock back. A finger has no use for a locked pointer. A mouse press sets
+    // lastType first (pointerdown runs before mousedown), and SDL asks again on the next mouse
+    // press into the game, so a mouse in use still takes the lock.
+    if (typeof window.__omwTouchNoLock === 'function' && window.__omwTouchNoLock()) return Promise.resolve();
     var el = this;
     function plain(){ mouseStats.raw = '0'; return _requestPointerLock.call(el); }
     var p;
@@ -8310,6 +8320,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     window.dispatchEvent(ev);
   }
   window.__omwSendKey = function(type, name){ if (name === 'Escape') tcKey(type, TC_KEYS.menu); }; // OT3-326
+  window.__omwTouchNoLock = function(){ return !!tc.lastType && tc.lastType !== 'mouse'; }; // OT3-321: see requestPointerLock
   var tc = { root: document.getElementById('omw-touch'), mode: 'none', stick: null, look: null, held: {}, acc: { x: 0, y: 0 }, last: '' };
   function tcStored(){ try { return localStorage.getItem('opentes3.touch'); } catch (x) { return null; } }
   function tcSetStored(v){ try { localStorage.setItem('opentes3.touch', v); } catch (x) {} }
@@ -8341,6 +8352,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   function tcTap(op, b){
     if (op === 'menu' || op === 'back'){ if (tcActions()) cmd('touch:menu'); else { tcKey('keydown', TC_KEYS.menu); tcKey('keyup', TC_KEYS.menu); } }
     else if (op === 'chat'){ if (typeof openChat === 'function') openChat(); }
+    // OT3-321: the O key's panel (friends, party, trade, Settings with this very toggle): a tablet has no O.
+    else if (op === 'social'){ if (typeof openSocial === 'function') openSocial(); }
     else if (op === 'sneak'){ cmd('touch:sneak'); b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') === 'true' ? 'false' : 'true'); }
     else cmd('touch:' + op); // jump, weapon, spell, inv, journal
   }

@@ -1,9 +1,11 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
-// OT3-326: the CDP calls the harness sends for a real IME composition (wasm-build/harness-input.mjs,
-// sent by mp-harness.mjs handle.imeCompose, driven by s991). Pins the message shapes Chrome takes
-// (Input.dispatchKeyEvent with keyCode 229, Input.imeSetComposition, Input.insertText) without a
-// browser; what Chrome does with them was measured on Chromium 157 (the module's header).
+// OT3-326 / OT3-321: the CDP calls the harness sends for a real IME composition and for a tablet's
+// fingers (wasm-build/harness-input.mjs, sent by mp-harness.mjs handle.imeCompose / opts.tablet /
+// handle.touchDown..., driven by s991). Pins the message shapes Chrome takes (Input.dispatchKeyEvent
+// with keyCode 229, Input.imeSetComposition, Input.insertText, Emulation.setDeviceMetricsOverride /
+// setTouchEmulationEnabled / setEmitTouchEventsForMouse, Input.dispatchTouchEvent) without a
+// browser; what Chrome does with them was measured on Chromium 157 (the module's comments).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -23,6 +25,12 @@ interface Mod {
   letterKey(ch: string): Key;
   imeStep(step: Record<string, unknown>): Call[];
   imeTyping(letters: string, preedits: string[]): Record<string, unknown>[];
+  TABLET: { width: number; height: number; dpr: number; maxTouchPoints: number };
+  tabletEmulation(o?: Record<string, unknown>): Call[];
+  touchTracker(o?: { radius?: number }): {
+    down(id: number, x: number, y: number): Call; move(id: number, x: number, y: number): Call;
+    up(id: number): Call; upAll(): Call; active(): number[];
+  };
 }
 const load = async (): Promise<Mod> => await import(pathToFileURL(MOD).href) as Mod;
 
@@ -84,6 +92,57 @@ test('letterKey / imeTyping: one update per letter, with its preedit', opts, asy
 
 test('the harness sends each step\'s calls on the client\'s page session', opts, () => {
   const h = readFileSync(HARNESS, 'utf8');
-  assert.match(h, /import \{ imeStep \} from '\.\/harness-input\.mjs';/);
+  assert.match(h, /import \{ imeStep[^}]*\} from '\.\/harness-input\.mjs';/);
   assert.match(h, /handle\.imeCompose = async \(steps, gapMs = 60\) => \{\n\s+for \(const step of steps\) \{\n\s+for \(const \{ method, params \} of imeStep\(step\)\) await bsend\(method, params, sessionId\);/);
+});
+
+test('tabletEmulation: an iPad-class landscape viewport, touch on with no mouse, mouse turned into touches', opts, async () => {
+  const m = await load();
+  assert.deepEqual(m.TABLET, { width: 1180, height: 820, dpr: 2, maxTouchPoints: 5 });
+  assert.deepEqual(m.tabletEmulation(), [
+    { method: 'Emulation.setDeviceMetricsOverride', params: { width: 1180, height: 820, deviceScaleFactor: 2, mobile: true,
+      screenWidth: 1180, screenHeight: 820, screenOrientation: { type: 'landscapePrimary', angle: 90 } } },
+    { method: 'Emulation.setTouchEmulationEnabled', params: { enabled: true, maxTouchPoints: 5 } },
+    { method: 'Emulation.setEmitTouchEventsForMouse', params: { enabled: true, configuration: 'mobile' } },
+  ]);
+  const portrait = m.tabletEmulation({ width: 820, height: 1180 })[0]!.params;
+  assert.deepEqual(portrait.screenOrientation, { type: 'portraitPrimary', angle: 0 });
+  assert.throws(() => m.tabletEmulation({ width: 0 }), /width/);
+  assert.throws(() => m.tabletEmulation({ maxTouchPoints: 1.5 }), /maxTouchPoints/);
+  assert.throws(() => m.tabletEmulation({ dpr: 0 }), /dpr/);
+});
+
+test('touchTracker: each call lists only the finger that changes; a lift ends that finger; upAll ends every one', opts, async () => {
+  const m = await load();
+  const f = m.touchTracker();
+  const pt = (x: number, y: number, id: number) => ({ x, y, id, radiusX: 12, radiusY: 12, force: 1 });
+  const ev = (type: string, touchPoints: unknown[]) => ({ method: 'Input.dispatchTouchEvent', params: { type, touchPoints } });
+  assert.deepEqual(f.down(1, 236.4, 508.6), ev('touchStart', [pt(236, 509, 1)]), 'whole pixels');
+  assert.deepEqual(f.move(1, 236, 438), ev('touchMove', [pt(236, 438, 1)]));
+  // The stick thumb stays down while the look finger lands, drags and lifts: never listed again.
+  assert.deepEqual(f.down(2, 731, 328), ev('touchStart', [pt(731, 328, 2)]));
+  assert.deepEqual(f.move(2, 971, 328), ev('touchMove', [pt(971, 328, 2)]));
+  assert.deepEqual(f.active(), [1, 2]);
+  assert.deepEqual(f.up(2), ev('touchEnd', [pt(971, 328, 2)]), 'the lift names the finger, at its last spot');
+  assert.deepEqual(f.active(), [1]);
+  assert.deepEqual(f.upAll(), ev('touchEnd', []));
+  assert.deepEqual(f.active(), []);
+  assert.throws(() => f.move(1, 0, 0), /moved while up/);
+  assert.throws(() => f.up(1), /lifted while up/);
+  f.down(3, 1, 1);
+  assert.throws(() => f.down(3, 2, 2), /already down/);
+  assert.throws(() => f.move(3, Number.NaN, 2), /no position/);
+  assert.deepEqual(m.touchTracker({ radius: 20 }).down(1, 0, 0).params.touchPoints, [{ x: 0, y: 0, id: 1, radiusX: 20, radiusY: 20, force: 1 }]);
+});
+
+test('the harness: a tablet is emulated BEFORE the page loads; fingers go through the tracker on the page session', opts, () => {
+  const h = readFileSync(HARNESS, 'utf8');
+  assert.match(h, /import \{ imeStep, tabletEmulation, touchTracker \} from '\.\/harness-input\.mjs';/);
+  const tab = h.indexOf('for (const { method, params } of tabletEmulation(tab)) await bsend(method, params, sessionId);');
+  const nav = h.indexOf("await bsend('Page.navigate', { url }, sessionId);");
+  assert.ok(tab > 0 && nav > tab, 'opts.tablet is applied before Page.navigate (index.html decides touch-only at boot)');
+  assert.match(h, /source: `window\.__maxPixels = \$\{Math\.round\(Number\(tab\.maxPixels\)\)\};`/, 'the render cap is the page\'s own knob, set before its first line');
+  assert.match(h, /const fingers = touchTracker\(\);/);
+  for (const fn of ['touchDown', 'touchMove', 'touchUp', 'touchUpAll', 'touchPoint', 'tap', 'touchDrag']) assert.match(h, new RegExp(`handle\\.${fn} = `), fn);
+  assert.match(h, /if \(!r\.hit\) throw new Error\(`\[\$\{name\}\] touch\(\$\{selector\}\): covered by/, 'a covered target is not touched for real');
 });

@@ -20,7 +20,7 @@
 import { spawn, execSync, spawnSync } from 'node:child_process';
 import { moveLines } from './harness-loglines.mjs';
 import { errorPageOf, httpProblem, playPort } from './harness-health.mjs';
-import { imeStep } from './harness-input.mjs'; // OT3-326: a real IME composition
+import { imeStep, tabletEmulation, touchTracker } from './harness-input.mjs'; // OT3-326: a real IME composition; OT3-321: a tablet's fingers
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import net from 'node:net';
@@ -854,6 +854,18 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
       await bsend('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, sessionId)
         .catch((e) => shaped.errors.push(`autoAttach: ${e.message}`));
     }
+    // OT3-321: opts.tablet (true or { width, height, dpr, maxTouchPoints, maxPixels }): the page
+    // believes it is on a tablet from its first line -- a touch screen and no mouse (pointer:
+    // coarse, maxTouchPoints), an iPad-class 1180x820 viewport at dpr 2 -- because index.html
+    // decides touch-only and offers the touch controls at boot (harness-input.mjs tabletEmulation).
+    // maxPixels caps the render buffer (window.__maxPixels, the page's own knob) so a dpr-2 client
+    // does not render 3.9 MP on a shared box; the input path does not depend on it.
+    if (opts.tablet) {
+      const tab = opts.tablet === true ? {} : opts.tablet;
+      for (const { method, params } of tabletEmulation(tab)) await bsend(method, params, sessionId);
+      if (Number(tab.maxPixels) > 0) await bsend('Page.addScriptToEvaluateOnNewDocument', { source: `window.__maxPixels = ${Math.round(Number(tab.maxPixels))};` }, sessionId);
+      handle.tablet = { ...tab };
+    }
     // opts.newDocScript: JS run at the top of EVERY document this tab loads, before the page's
     // own scripts (Page.addScriptToEvaluateOnNewDocument). A scenario that drives the real
     // launcher never builds the game URL itself -- the launcher does, and navigates -- so this
@@ -1113,6 +1125,44 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
       for (const step of steps) {
         for (const { method, params } of imeStep(step)) await bsend(method, params, sessionId);
         if (gapMs > 0) await new Promise((r) => setTimeout(r, gapMs));
+      }
+    };
+    // OT3-321: FINGERS on a tablet client (opts.tablet), through Chrome's touch pipeline
+    // (Input.dispatchTouchEvent: touch events, then pointer events with pointerType 'touch', and a
+    // tap's click). Each finger by id, any number at once (harness-input.mjs touchTracker): the
+    // stick thumb stays down while the look finger drags. Page coordinates (CSS px).
+    const fingers = touchTracker();
+    const touchSend = ({ method, params }) => bsend(method, params, sessionId);
+    handle.touchDown = (id, x, y) => touchSend(fingers.down(id, x, y));
+    handle.touchMove = (id, x, y) => touchSend(fingers.move(id, x, y));
+    handle.touchUp = (id) => touchSend(fingers.up(id));
+    handle.touchUpAll = () => touchSend(fingers.upAll());
+    // Where a finger lands on an element: its centre, and it must be the element (or inside it)
+    // the browser hit-tests there -- a covered button cannot be touched either, so this throws.
+    handle.touchPoint = async (selector) => {
+      const r = JSON.parse(await handle.eval(`(function(){ var el = document.querySelector(${JSON.stringify(selector)});
+        if (!el) return 'null'; var b = el.getBoundingClientRect(); if (!b.width || !b.height) return 'null';
+        var x = b.left + b.width / 2, y = b.top + b.height / 2, h = document.elementFromPoint(x, y);
+        return JSON.stringify({ x: x, y: y, hit: !!h && (h === el || el.contains(h)), on: h ? (h.id || h.tagName) : 'null' }); })()`));
+      if (!r) throw new Error(`[${name}] touch(${selector}): element missing or not laid out`);
+      if (!r.hit) throw new Error(`[${name}] touch(${selector}): covered by ${r.on} at (${Math.round(r.x)}, ${Math.round(r.y)})`);
+      return r;
+    };
+    // A TAP (finger down, ~70 ms, up) on an element, or a press held `ms` (Attack, Use).
+    handle.tap = async (selector, ms = 70, id = 90) => {
+      const p = await handle.touchPoint(selector);
+      await handle.touchDown(id, p.x, p.y);
+      await new Promise((r) => setTimeout(r, ms));
+      await handle.touchUp(id);
+      return p;
+    };
+    // A DRAG of one finger from a point to another in `steps` moves over `ms`, left down at the end
+    // (the caller lifts it: a stick thumb held, a look finger that keeps going).
+    handle.touchDrag = async (id, from, to, { steps = 8, ms = 400, down = true } = {}) => {
+      if (down) await handle.touchDown(id, from.x, from.y);
+      for (let i = 1; i <= steps; i++) {
+        await new Promise((r) => setTimeout(r, ms / steps));
+        await handle.touchMove(id, from.x + (to.x - from.x) * i / steps, from.y + (to.y - from.y) * i / steps);
       }
     };
     // eval WITH transient user activation. Gesture-gated APIs (requestPointerLock, fullscreen)

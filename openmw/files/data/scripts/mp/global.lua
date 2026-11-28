@@ -894,7 +894,10 @@ local function mirrorPuppets()
                 end
                 return false
             end)
-            m[kit.idKey(id)] = { x = pos.x, y = pos.y, z = pos.z,
+            -- OT3-321: the facing this observer draws, from the owner's relayed yaw (s991: a
+            -- touch look drag turns the player as a friend sees it).
+            local okY, yaw = pcall(function() return p.obj.rotation:getYaw() end)
+            m[kit.idKey(id)] = { x = pos.x, y = pos.y, z = pos.z, yaw = okY and yaw or nil,
                 name = rec and rec.name or p.name, eq = eq, actives = actives, dead = okD and dead or false, were = okW and were == true or false,
                 vamp = okV and vamp == true or false, falls = p.falls or 0,
                 flags = lastFlags[id] or 0, jumps = jumpEdges[id] or 0, stance = okS and st or -1 }

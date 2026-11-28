@@ -40,7 +40,7 @@ test('touch: one markup, one CSS and one JS block; every id the JS reads exists'
   }
   for (const m of js.matchAll(/getElementById\('([\w-]+)'\)/g)) assert.match(mk, new RegExp(`id="${m[1]}"`), `#${m[1]} exists`);
   const ops = [...mk.matchAll(/<button type="button" data-tc="(\w+)" aria-label="[^"]+"/g)].map((m) => m[1]).sort();
-  assert.deepEqual(ops, ['activate', 'back', 'chat', 'inv', 'journal', 'jump', 'menu', 'sneak', 'spell', 'use', 'weapon'], 'every control is a named button');
+  assert.deepEqual(ops, ['activate', 'back', 'chat', 'inv', 'journal', 'jump', 'menu', 'sneak', 'social', 'spell', 'use', 'weapon'], 'every control is a named button');
   assert.match(mk, /data-tc="sneak" aria-label="Sneak" aria-pressed="false"/, 'sneak is a toggle button');
   assert.match(mk, /<div id="omw-touch" data-mode="none"/, 'hidden until the JS says otherwise');
   assert.match(html, /tcSettingsRow\(sec\); \/\/ OT3-296/, 'a Settings row');
@@ -129,6 +129,19 @@ test('touch JS: independent pointers, holds release on every path, bridge comman
   assert.match(js, /cmd\('touch:use:0'\)/);
   assert.match(js, /cmd\('touch:sneak'\)/);
   assert.match(js, /else cmd\('touch:' \+ op\); \/\/ jump, weapon, spell, inv, journal/);
+  // OT3-321: a finger never takes the pointer lock (a tap's compatibility mouseup ran SDL's deferred
+  // request, and a granted lock hid every touch control); a mouse still does.
+  assert.match(js, /window\.__omwTouchNoLock = function\(\)\{ return !!tc\.lastType && tc\.lastType !== 'mouse'; \};/);
+  assert.match(html, /Element\.prototype\.requestPointerLock = function\(opts\)\{\n\s+if \(window\.__omwUiHold\) return Promise\.resolve\(\);\n(\s+\/\/.*\n)+\s+if \(typeof window\.__omwTouchNoLock === 'function' && window\.__omwTouchNoLock\(\)\) return Promise\.resolve\(\);/);
+  assert.match(js, /window\.addEventListener\('pointerdown', function\(e\)\{ tc\.lastType = e\.pointerType; \}, true\);/, 'lastType is set at capture, before any mousedown');
+  const noLockSrc = /window\.__omwTouchNoLock = (function\(\)\{[^\n]*?\});/.exec(js)![1]!;
+  const noLock = (lastType?: string) => new Function('tc', `return (${noLockSrc})();`)({ lastType }) as boolean;
+  assert.equal(noLock(undefined), false, 'no pointer used yet (a keyboard player): the lock is the game\'s');
+  assert.equal(noLock('mouse'), false, 'a mouse takes the lock');
+  assert.equal(noLock('touch'), true, 'a finger does not');
+  assert.equal(noLock('pen'), true, 'nor a pen');
+  // OT3-321: a tablet has no O key, so Social is a button; it opens the page's panel, never a touch: command.
+  assert.match(js, /else if \(op === 'social'\)\{ if \(typeof openSocial === 'function'\) openSocial\(\); \}\n/);
   assert.match(js, /if \(document\.pointerLockElement \|\| \(e\.pointerType === 'mouse' && e\.button !== 0\)\) return;/);
   // OT3-505: with mp.executeAction (the touchActions mirror) Activate and Menu are bridge
   // commands; without it the page still presses the keys.
