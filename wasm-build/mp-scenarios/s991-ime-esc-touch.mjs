@@ -38,7 +38,7 @@
 //      the stick is held turns B (B's yaw, and the yaw A draws for B's body); letting go stops;
 //      the held Attack button swings B's avatar ON THE SIM PEER (its "avatar use press:", the
 //      engine attacking 0.3 s in, the release; or the attacking bit on the authoritative state
-//      stream when the server is not on the WoW model); the Use button TALKS to Fargoth (the
+//      stream when the server is not on the WoW model); the Use button, with the crosshair on him, TALKS to Fargoth (the
 //      Dialogue window, and the server's DialogueLock granted for him) and Back closes it; the
 //      Social button opens Social and its x closes it; the Chat button opens chat, a software
 //      keyboard's text (Input.insertText) and Enter send it to A, and an Enter on the empty field
@@ -57,7 +57,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { IME_KEYS, imeTyping, letterKey } from '../harness-input.mjs';
 import { focus, poseOf, probeOf } from './_realfight.mjs';
-import { moveNear } from './_dialogue.mjs';
+import { bodyAim, crosshairZAt, moveNear } from './_dialogue.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 export const bootTimeoutMs = 420_000;
@@ -285,6 +285,35 @@ async function tapUntil(ctx, t, sel, cond, what, tries = 3) {
   }
   throw new Error(`${what}: ${tries} taps on ${sel} did nothing`);
 }
+/** OT3-994: WHY THE TOUCH CONTROLS ARE NOT IN PLAY, from outside the page: every input of the
+ *  page's tcMode (index.html: on, ready, uiHold, locked, mouse; uiMode -> 'menu') and the
+ *  overlays that take a uiHold. lastPointer is this scenario's own capture listener (tabletPlay). */
+const TOUCH_WHY = `(function(){ var s = window.omw.state, q = function(id, c){ var e = document.getElementById(id); return !!e && e.classList.contains(c); };
+  var pref = null; try { pref = localStorage.getItem('opentes3.touch'); } catch (e) {}
+  return JSON.stringify({ mode: document.getElementById('omw-touch').getAttribute('data-mode'), uiMode: String(s.uiMode || 'none'),
+    uiHold: !!window.__omwUiHold, locked: !!document.pointerLockElement, lastPointer: window.__s991ptr || null, pref: pref,
+    state: s.state, chargenDone: s.chargenDone, simReady: s.simReady, tour: q('omw-tour', 'show'), ask: q('omw-ask', 'show'),
+    keys: q('omw-keys', 'show'), social: q('omw-social', 'show'), chat: q('omw-chat', 'active'), uname: !!document.getElementById('omw-uname'),
+    offer: q('omw-touch-offer', 'on'), stance: s.stance, dialogueLock: s.dialogueLock || null }); })()`;
+const touchWhy = async (t) => JSON.parse(await t.eval(TOUCH_WHY));
+/** The touch controls in play, or a failure that says which input hid them (the 01d9ab99 run
+ *  timed out on "touch controls in play" with nothing to read). */
+async function inPlay(t, what, ms = 15_000) {
+  if (await t.waitFor(MODE('game'), ms, what).then(() => true, () => false)) return;
+  throw new Error(`${what}: the touch controls stayed out of play ${JSON.stringify(await touchWhy(t))}`);
+}
+/** OT3-994: put the crosshair on the NPC's body as a hand does, from its live position (a
+ *  townsman wanders between the approach and the tap), and say where the ray meets it. */
+async function aimAtBody(ctx, t, npc) {
+  const them = await probeOf(t, npc), me = await poseOf(t);
+  if (!them || !me) return null;
+  const aim = bodyAim(them);
+  await t.cmd(`face:${aim.x},${aim.y},${aim.z}`);
+  await ctx.sleep(400); // faceTick turns on one frame and zeroes the change on the next
+  const now = await poseOf(t);
+  return { d: Math.round(Math.hypot(them.x - me.x, them.y - me.y)), dz: Math.round(them.z - me.z),
+    hitZ: Math.round(crosshairZAt(me, them, aim) - them.z), pitch: now && typeof now.pitch === 'number' ? Number(now.pitch.toFixed(2)) : null };
+}
 async function noLock(t, when) {
   assert.equal(await t.eval('!!document.pointerLockElement'), false, `a finger took the pointer lock (${when}): the touch controls hide under a lock`);
 }
@@ -296,6 +325,7 @@ async function tabletPlay(ctx, a, t) {
     gate: typeof omwTouchOnly === 'function' ? omwTouchOnly(function(q){ return matchMedia(q).matches; }, navigator.maxTouchPoints) : null,
     canvas: (function(){ var c = document.getElementById('canvas'); return c ? [c.width, c.height] : null; })(), actions: String(window.omw.state.touchActions||'') })`));
   ctx.log(`tablet as the page sees it: ${JSON.stringify(env)}`);
+  await t.eval(`(function(){ window.addEventListener('pointerdown', function(e){ window.__s991ptr = e.pointerType; }, true); return 1; })()`); // touchWhy
   assert.equal(env.coarse, true, 'the page does not see a touch screen (pointer: coarse)');
   assert.equal(env.anyFine, false, 'the page sees a mouse on the tablet (any-pointer: fine)');
   assert.ok(env.touchPoints >= 1, `navigator.maxTouchPoints is ${env.touchPoints}`);
@@ -318,7 +348,7 @@ async function tabletPlay(ctx, a, t) {
   // 2. WEAPON: the blade in hand (setup), drawn with the touch button.
   await t.cmd('equip:iron longsword:16');
   await t.waitFor(`(window.omw.state.equippedIds||"").indexOf("iron longsword") >= 0`, 15_000, 'the blade is in hand');
-  await t.waitFor(MODE('game'), 15_000, 'touch controls in play');
+  await inPlay(t, 'touch controls in play');
   await t.tap(BTN('weapon'));
   if (!(await t.waitFor(`window.omw.state.stance === "weapon"`, 15_000, 'the Weapon button drew').then(() => true, () => false))) {
     if (String(await t.eval('window.omw.state.stance')) !== 'weapon') await t.tap(BTN('weapon')); // a player taps again
@@ -408,33 +438,44 @@ async function tabletPlay(ctx, a, t) {
   ctx.log(`ok: the held Attack button swung B's avatar on the ${wow ? 'sim peer (press, attacking at +0.3 s, release)' : 'server (selfFlags bit 3 up, then down)'}; A saw the attacking bit: ${bitSeen}`);
 
   // 7. TALK: beside Fargoth (setup), the Use button opens the conversation; Back closes it.
-  await t.tap(BTN('weapon')); // put the blade away, as one does to talk
-  await t.waitFor(`window.omw.state.stance !== "weapon"`, 15_000, 'the Weapon button put the blade away').catch(() => ctx.log('  (the blade is still out)'));
+  // Put the blade away, as one does to talk. A tap while the swing still plays is ignored (Lua
+  // setStance: "can't be interrupted; ignore setStance"), and a player taps again (01d9ab99: one
+  // tap right after the release, the blade stayed out). Talking with it out works too.
+  await tapUntil(ctx, t, BTN('weapon'), `window.omw.state.stance !== "weapon"`, 'the Weapon button put the blade away')
+    .catch((e) => ctx.log(`  (the blade is still out: ${e.message})`));
   await t.cmd(`snapto:${Math.round(home.x)},${Math.round(home.y)},${Math.round(home.z + 10)}`);
   await t.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}").fargoth`, 60_000, 'B sees Fargoth');
+  // OT3-994: the Use button is the engine's Activate, which takes what the CROSSHAIR is on (the
+  // focus ray), not the nearest NPC: moveNear's own face: leaves the view level, and a level ray
+  // at the eye passes over Fargoth's head (01d9ab99: three taps 62 u from him, no lock ever
+  // asked). Each try aims at his body from where he stands now, then taps.
+  const DIALOGUE = `String(window.omw.state.uiMode) === 'Dialogue'`;
   let talked = false;
   for (let i = 0; i < 4 && !talked; i++) {
-    await moveNear(ctx, t, 'fargoth', { reach: 140, side: i * Math.PI / 2 }); // ends facing him
+    await moveNear(ctx, t, 'fargoth', { reach: 140, side: i * Math.PI / 2 });
     await ctx.sleep(800);
-    await t.waitFor(MODE('game'), 15_000, 'touch controls in play');
+    if (i > 0 && await t.eval(DIALOGUE)) { talked = true; ctx.log(`  (the conversation from Use ${i} opened after its 10 s)`); break; }
+    await inPlay(t, 'touch controls in play');
+    const aim = await aimAtBody(ctx, t, 'fargoth');
     await t.tap(BTN('activate'), 150);
-    talked = await t.waitFor(`String(window.omw.state.uiMode) === 'Dialogue'`, 10_000, 'the Use button opened a conversation').then(() => true, () => false);
-    if (!talked) ctx.log(`  Use ${i + 1}: no conversation (uiMode ${await t.eval('window.omw.state.uiMode')}, Fargoth ${JSON.stringify(await probeOf(t, 'fargoth'))}, B ${JSON.stringify(await poseOf(t))})`);
+    talked = await t.waitFor(DIALOGUE, 10_000, 'the Use button opened a conversation').then(() => true, () => false);
+    if (!talked) ctx.log(`  Use ${i + 1}: no conversation (aimed ${JSON.stringify(aim)}, hitZ = where the crosshair ray meets him above his feet; ${JSON.stringify(await touchWhy(t))}, Fargoth ${JSON.stringify(await probeOf(t, 'fargoth'))}, B ${JSON.stringify(await poseOf(t))})`);
+    else ctx.log(`  Use ${i + 1}: aimed ${JSON.stringify(aim)}`);
   }
   assert.ok(talked, 'four taps on Use beside Fargoth never opened a conversation');
   await t.waitFor(`(function(){ try { var l = JSON.parse(window.omw.state.dialogueLock||"null"); return !!l && l.granted === true && String(l.ref).toLowerCase() === 'fargoth'; } catch (e) { return false; } })()`,
     STEP, 'the server granted the conversation with Fargoth (DialogueLock)');
-  await t.waitFor(MODE('menu'), 15_000, 'in a window the touch controls shrink to Back');
+  await t.waitFor(MODE('menu'), 15_000, 'in a window the touch controls shrink to Back').catch(async (e) => { throw new Error(`${e.message} ${JSON.stringify(await touchWhy(t))}`); });
   await t.tap(BTN('back'));
   await t.waitFor(`String(window.omw.state.uiMode||'none') === 'none'`, STEP, 'the touch Back button closed the conversation');
-  await t.waitFor(MODE('game'), 15_000, 'the touch controls are back in play');
+  await inPlay(t, 'the touch controls are back in play');
   ctx.log(`ok: Use talked to Fargoth (server lock granted), Back closed it (lock now ${await t.eval('window.omw.state.dialogueLock')})`);
 
   // 8. SOCIAL: the button opens the page's panel (a tablet has no O), its x closes it.
   await tapUntil(ctx, t, BTN('social'), `document.getElementById('omw-social').classList.contains('show')`, 'the touch Social button opened Social');
   await ctx.sleep(800);
   await tapUntil(ctx, t, '#omw-social-close', `!document.getElementById('omw-social').classList.contains('show')`, 'a tap on Social\'s x closed it');
-  await t.waitFor(MODE('game'), 15_000, 'the touch controls are back in play after Social');
+  await inPlay(t, 'the touch controls are back in play after Social');
   ctx.log('ok: the Social button opened Social and a tap closed it');
 
   // 9. CHAT from the tablet: the Chat button, a software keyboard's text (insertText: what a
@@ -450,7 +491,7 @@ async function tabletPlay(ctx, a, t) {
   await expectValue(t, '', 'Enter sent the tablet\'s line');
   await t.key({ ...ENTER, text: '\r' });
   await t.waitFor(`!document.getElementById('omw-chat').classList.contains('active')`, 5000, 'an Enter on the empty line closed the chat');
-  await t.waitFor(MODE('game'), 15_000, 'the touch controls are back in play after chat');
+  await inPlay(t, 'the touch controls are back in play after chat');
   ctx.log(`ok: the tablet chatted "${line}" to A, and an Enter on the empty line closed the chat`);
   // 10. OT3-971: THE CHAT'S x. A touch player has no Esc, and the Enter above is not something a
   //     player finds: the chat opens again and a tap on its on-screen close shuts it, the press
@@ -468,7 +509,7 @@ async function tabletPlay(ctx, a, t) {
   const after = JSON.parse(await t.eval(`JSON.stringify({ focus: document.activeElement ? (document.activeElement.id || document.activeElement.tagName) : null, hold: !!window.__omwUiHold })`));
   assert.equal(after.focus, 'canvas', `the focus went to ${after.focus} after the x, not back to the game`);
   assert.equal(after.hold, false, 'the chat\'s x left an overlay hold behind');
-  await t.waitFor(MODE('game'), 15_000, 'the touch controls are back in play after the chat\'s x');
+  await inPlay(t, 'the touch controls are back in play after the chat\'s x');
   await noLock(t, 'at the end');
   ctx.log(`ok: a tap on the chat's x (${cx.w}x${cx.h}) closed it, the game has the focus; free-cursor camera turns on the tablet: ${await t.eval('(window.__omwMouse||{}).free')}`);
 }

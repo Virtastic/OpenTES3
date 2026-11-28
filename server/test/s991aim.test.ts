@@ -1,0 +1,91 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// OT3-994: s991's touch Use goes through the engine's Activate, which takes what the CROSSHAIR is
+// on (World::getFocusObject: a rendering ray from the camera through the screen centre). On
+// 01d9ab99 three Use taps 62 u from Fargoth, facing him at pitch 0, never sent a DialogueLock:
+// moveNear's face: (npc.z + 100, measured from the hand at p.z + 100) leaves the view level, and a
+// level ray at the eye passes over a Wood Elf male's head (height 0.9, ~115 u). The aim math is
+// wasm-build/mp-scenarios/_dialogue.mjs bodyAim / crosshairZAt; s991 must aim before each tap.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const DIR = join(process.cwd(), '..', 'wasm-build', 'mp-scenarios');
+const LIB = join(DIR, '_dialogue.mjs');
+const S991 = join(DIR, 's991-ime-esc-touch.mjs');
+const PAGE = join(process.cwd(), '..', 'play', 'index.html');
+const skip = existsSync(LIB) && existsSync(S991) ? false : 'wasm-build/ is not in this build context';
+const skipPage = !skip && existsSync(PAGE) ? false : 'wasm-build/ or play/ is not in this build context';
+
+type P = { x: number; y: number; z: number };
+interface Lib {
+  bodyAim: (npc: P) => P;
+  crosshairZAt: (me: P, npc: P, aim: P) => number | null;
+  EYE_Z: number; HAND_Z: number; BODY_MID_Z: number;
+}
+const load = async () => await import(pathToFileURL(LIB).href) as Lib;
+const FARGOTH_TOP = 0.9 * 128; // Wood Elf male height 0.9 (Morrowind.esm RACE "Wood Elf" RADT)
+// 01d9ab99, s991 attempt 2, "Use 2: no conversation": B and Fargoth as the tablet drew them.
+const B = { x: -10077, y: -71325.92, z: 153 };
+const FARGOTH = { x: -10139.1, y: -71326.26, z: 153 };
+
+test('OT3-994: the old aim (face: at npc.z + 100) puts the crosshair over Fargoth\'s head; bodyAim puts it on his body', { skip }, async () => {
+  const { bodyAim, crosshairZAt } = await load();
+  const old = { x: FARGOTH.x, y: FARGOTH.y, z: FARGOTH.z + 100 }; // moveNear's face:
+  const oldHit = crosshairZAt(B, FARGOTH, old)! - FARGOTH.z;
+  assert.ok(oldHit > FARGOTH_TOP, `the level view meets him ${oldHit.toFixed(0)} u up, over his ${FARGOTH_TOP.toFixed(0)} u`);
+  const hit = crosshairZAt(B, FARGOTH, bodyAim(FARGOTH))! - FARGOTH.z;
+  assert.ok(hit > 30 && hit < 90, `the body aim meets him ${hit.toFixed(0)} u up`);
+});
+
+test('OT3-994: the body aim lands mid-body at every reach and slope moveNear leaves, and stays on him for a wrong eye guess', { skip }, async () => {
+  const { bodyAim, crosshairZAt, EYE_Z, BODY_MID_Z } = await load();
+  for (const d of [40, 62, 100, 140]) {
+    for (const dz of [-30, 0, 30]) {
+      for (const a of [0, 1.3, -2.4]) {
+        const me = { x: 0, y: 0, z: 0 };
+        const npc = { x: d * Math.cos(a), y: d * Math.sin(a), z: dz };
+        const hit = crosshairZAt(me, npc, bodyAim(npc))! - npc.z;
+        assert.ok(Math.abs(hit - BODY_MID_Z) < 2, `d ${d} dz ${dz}: ${hit.toFixed(1)}`);
+        // the real eye is EYE_Z +- 15 (race height 0.9-1.1): the hit moves by the same amount
+        for (const eye of [EYE_Z - 15, EYE_Z + 15]) {
+          const h = me.z + eye + (bodyAim(npc).z - (me.z + 100)) - npc.z;
+          assert.ok(h > 30 && h < FARGOTH_TOP - 20, `eye ${eye}: ${h.toFixed(0)}`);
+        }
+      }
+    }
+  }
+  assert.equal(crosshairZAt({ x: 1, y: 2, z: 0 }, { x: 1, y: 2, z: 0 }, { x: 1, y: 2, z: 0 }), null);
+});
+
+test('OT3-994: s991 aims at the body before every Use tap, re-taps Weapon, and every in-play wait says why it failed', { skip }, () => {
+  const src = readFileSync(S991, 'utf8');
+  assert.match(src, /import \{[^}]*\bbodyAim\b[^}]*\} from '\.\/_dialogue\.mjs'/);
+  const loop = /for \(let i = 0; i < 4 && !talked; i\+\+\) \{([\s\S]*?)\n {2}\}/.exec(src);
+  assert.ok(loop, 'the Use loop');
+  const body = loop[1]!;
+  const aimAt = body.indexOf('aimAtBody('), tapAt = body.indexOf("t.tap(BTN('activate')");
+  assert.ok(aimAt >= 0 && tapAt > aimAt, 'the crosshair is put on him right before the Use tap');
+  assert.ok(body.indexOf('moveNear(') < aimAt, 'after the approach, not before it (moveNear faces level)');
+  assert.match(body, /i > 0 && await t\.eval\(DIALOGUE\)/, 'a conversation that opened late counts');
+  assert.match(src, /tapUntil\(ctx, t, BTN\('weapon'\), `window\.omw\.state\.stance !== "weapon"`/, 'Weapon is tapped again when a swing ate the first tap');
+  assert.doesNotMatch(src, /t\.waitFor\(MODE\('game'\), 15_000/, 'every in-play wait goes through inPlay (it reports touchWhy)');
+  for (const k of ['uiMode', 'uiHold', 'locked', 'lastPointer', 'pref', 'chargenDone', 'tour', 'ask', 'social', 'chat']) {
+    assert.match(src, new RegExp(`\\b${k}:`), `touchWhy reports ${k}`);
+  }
+  assert.match(src, /window\.__s991ptr = e\.pointerType/, 'the last pointer type is recorded (tcMode hides on a mouse)');
+});
+
+test('OT3-994: every element touchWhy reads exists on the page, and tcMode reads no input touchWhy leaves out', { skip: skipPage }, () => {
+  const html = readFileSync(PAGE, 'utf8');
+  for (const id of ['omw-touch', 'omw-tour', 'omw-ask', 'omw-keys', 'omw-social', 'omw-chat', 'omw-touch-offer']) {
+    assert.match(html, new RegExp(`id="${id}"`), `#${id}`);
+  }
+  const m = /function tcMode\(o\)\{([\s\S]*?)\n {2}\}/.exec(html);
+  assert.ok(m, 'tcMode');
+  const read = [...new Set([...m[1]!.matchAll(/o\.(\w+)/g)].map((x) => x[1]))].sort();
+  assert.deepEqual(read, ['locked', 'mouse', 'on', 'ready', 'uiHold', 'uiMode'], 'tcMode inputs changed: teach s991 touchWhy the new one');
+});

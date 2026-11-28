@@ -35,6 +35,32 @@ export async function bot(c, text, { timeoutMs = STEP, allowFail = false, what =
   return r;
 }
 
+/** OT3-994: WHERE TO POINT THE CROSSHAIR, for an Activate that goes through the engine's own
+ *  focus ray (a real key, or the touch Use button: ActionManager::activate -> Player::activate ->
+ *  World::getFocusObject, a rendering ray from the CAMERA through the screen centre). The quest
+ *  bot never needs it (its talk is activateBy), but a hand does: moveNear ends with `face:` at
+ *  npc.z + 100, and player.lua measures `face:` from the hand (p.z + 100), so the view comes out
+ *  LEVEL and the ray leaves the eye about EYE_Z up. On a short NPC (Fargoth, a Wood Elf male at
+ *  height 0.9, ~115 u tall) a level ray at the eye goes over the head: no focus object, and the
+ *  Activate does nothing (s991 on 01d9ab99: three Use taps 62 u from him, facing him, pitch 0, and
+ *  no DialogueLock ever sent). This returns the `face:` target whose hand-measured direction is
+ *  the eye's direction to the body's middle (npc.z + BODY_MID_Z): the ray then hits about the
+ *  middle of the body at any distance; a wrong eye guess moves the hit by the same few units. */
+export const EYE_Z = 120; // first-person camera above the feet, a height-1.0 race (approximate)
+export const HAND_Z = 100; // player.lua face: measures from p.z + 100
+export const BODY_MID_Z = 60; // about half of a 0.9-1.1 height body (128 u at 1.0)
+export function bodyAim(npc, { eye = EYE_Z, mid = BODY_MID_Z } = {}) {
+  return { x: Math.round(npc.x), y: Math.round(npc.y), z: Math.round(npc.z + mid - eye + HAND_Z) };
+}
+/** Where the camera ray of a `face:` at `aim` meets the vertical line through `npc` (z, world
+ *  units): the eye's height plus the hand-measured slope over the flat distance. */
+export function crosshairZAt(me, npc, aim, { eye = EYE_Z } = {}) {
+  const d = Math.hypot(aim.x - me.x, aim.y - me.y);
+  const dn = Math.hypot(npc.x - me.x, npc.y - me.y);
+  if (!(d > 0)) return null;
+  return me.z + eye + (aim.z - (me.z + HAND_Z)) * (dn / d);
+}
+
 /** Stand within the hand's reach of the NPC (a snap beside where this client draws it, with the
  *  hops the peer's avatar follows: _realfight.mjs snapBeside). Measured in 3D, as the quest bot's
  *  Activate measures it (questbot.lua findNpc). Each try re-aims at the NPC's live position and
