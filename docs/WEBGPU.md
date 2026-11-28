@@ -617,7 +617,7 @@ OSG fork. This is the bulk of the 27-42 week estimate.
 | file | knows | does |
 |---|---|---|
 | `webgpu/osg/osg_wgpu_bridge.cpp` | OSG, OpenMW headers (C++20, own compile line in link-openmw.sh) | `omw_webgpu_start()` -> `omw::wg::installSceneBridge()` sets `osgUtil::CullVisitor::prototype()` before the viewer exists; the cull visitor gives every culled drawable a draw callback; that callback records the drawable (in OSG's final bin order, after `osg::State` applied its state) instead of the GL draw. Reads GL state from `State::getLastApplied*`, uniforms from `State::getUniformMap()` plus the four matrix builtins, textures from the applied texture units, cameras from `RenderInfo::getCurrentCamera()`. A `GraphicsContext` swap callback ends the frame. Rig/morph geometry: their `cull()` applies the frame's output geometry (one of two, rewritten and dirtied each frame it animates) with the cull visitor, so that plain `osg::Geometry` is recorded; its arrays' modified counts are in the geometry version, so its cached buffer is rewritten once a frame and shared by every pass that draws it (OT3-248, 2026-11-28: the RigGeometry/MorphGeometry branch that was meant to stream it never ran and is gone). |
-| `webgpu/wgpu_scene.{hpp,cpp}` | webgpu.h, not OSG | Caches of WGSL modules, bind group / pipeline layouts, pipelines (`PipelineKey`), bind groups, textures, samplers, interleaved vertex buffers (<= 3 bound per draw: per-vertex, BIND_OVERALL, a (0,0,0,1) constant for missing inputs), index buffers; uniform and streamed-vertex rings (one `writeBuffer` each per frame); one render pass per camera; one submit per frame, with the WG9-WG12 frame hooks run around it (`wg_device.hpp`, the bring-up clear loop stops once the scene presents). |
+| `webgpu/wgpu_scene.{hpp,cpp}` | webgpu.h, not OSG | Caches of WGSL modules, bind group / pipeline layouts, pipelines (`PipelineKey`), bind groups, textures, samplers, interleaved vertex buffers (<= 3 bound per draw: per-vertex, BIND_OVERALL, a (0,0,0,1) constant for missing inputs), index buffers; uniform and streamed-vertex rings (one `writeBuffer` per ring buffer per frame; a full ring chains another buffer mid-frame, OT3-967); one render pass per camera; one submit per frame, with the WG9-WG12 frame hooks run around it (`wg_device.hpp`, the bring-up clear loop stops once the scene presents). |
 | `webgpu/scene_logic.{hpp,cpp}` | nothing (C++17) | All decisions: GL modes -> topologies (fans/quads/loops/polygons indexed), vertex formats (widening), GL blend/depth/cull/offset -> pipeline state, pass conventions, pipeline key, texture upload plans (BC native, CPU BC1/2/3 decode without the feature or for non-multiple-of-4 bases, BGRA as `bgra8unorm`, RGB/L/LA/A expanded, CPU box-filter mips), samplers, WGSL uniform layout and packing by reflection, the reflection parser, module naming, sha256, ring allocator. 200+ host checks. |
 
 **Textures (2026-11-23, OT3-248 texture slice)**, decided in `planUpload` (host-tested) and run by
@@ -740,7 +740,7 @@ The one WebGPU error was the depth-stencil view (fixed, above). The rest of the 
 sampler '<declared, unsampled>' (sampler uniform unset: declaration index)" (reflectionMap,
 lastShader, opaqueDepthTex from lib/core/fragment.glsl, the sky's maskMap outside the moon pass), the
 moon's 0x0 `Texture2D` ("render target format 0x0000"), and one frame that outgrew the uniform
-ring (OT3-967). By area: objects, terrain (+ composite maps), particles (WG7), UV/TexMat animation
+ring (OT3-967, fixed below). By area: objects, terrain (+ composite maps), particles (WG7), UV/TexMat animation
 (OT3-924) and fog (`osg_Fog_*` from StateUpdater, `skyBlending`'s sky texture in the post-target
 pass, GL row order) ride the generic recording; per-object light lists (LightManager's cached
 light-list StateSet: `LightBuffer[@maxLights]`, `PointLightCount`) are uniforms the GL program
@@ -748,6 +748,24 @@ last received; skinned/morphed actors are their per-frame output geometry (above
 is unwritten on WebGL2 too (transparentpass.cpp, `__EMSCRIPTEN__`), so soft particles match.
 Groundcover was broken (instancing, fixed above); retail has none. Not proven yet: night, an
 interior and the MP movement scenario on WebGPU (OT3-966).
+
+**Ring overflow (OT3-967, fixed 2026-11-28, unbaked):** the 17eabffd s988 capture logged
+`[gpu] frame 28: draws=421 skipped=836` then `[gpu] uniform ring grown to 4194304 bytes`: the
+1 MiB uniform ring refused every block past its end on the first world frame (the ring grew only
+for the next frame), so that frame was presented with two thirds of the world missing, and so
+would each later first-time peak. `RingAllocator` (scene_logic, host-tested) is now a chain of
+buffers: an allocation that does not fit the current one moves to the next, and past the last
+one it chains a new buffer mid-frame (at least as big as the whole ring so far, a power of two;
+`[gpu] <uniform|vertex> ring full: chained buffer N`), created right after that alloc with its
+own bind groups (the bind-group key names the buffer of each block, every dynamic offset stays
+256-aligned within its buffer). The next frame start replaces a chain by one buffer (a power of
+two >= 1.5x the frame's demand, `[gpu] ... ring grown to N bytes (one buffer)`, bind groups of
+the old uniform buffers dropped), so a steady demand creates nothing per frame (WG6); either log
+says "after warm-up" when it happens past warm-up. Caps: one uniform buffer 16 MiB, the uniform
+chain 64 MiB; vertex 64/128 MiB. Only an allocation past the cap is refused (logged once,
+`ring at its cap`, the draw counted in `skipped=`); a demand above one buffer's cap keeps its
+chain. The uniform ring now starts at 4 MiB, what a retail exterior needed. Acceptance: no
+`skipped=` above 0 in a retail boot's counters line.
 
 **Terrain composite maps (2026-11-24, OT3-248), written, unbaked.** A distant terrain chunk (chunk
 size >= 1 cell: the far ring) samples a composite map, an imageless 512x512 RGBA8 `Texture2D`
@@ -842,7 +860,8 @@ Risk: low once WG6 exists.
   with FIXED alignment, sky.cpp:393): live QUAD particles become 4 vertices each (position,
   colour x current alpha, tile texcoords), streamed through the scene's per-frame vertex ring;
   the index list depends only on the particle count. No buffer is created per frame (the ring
-  grows only after a frame that overflowed, logged `[gpu] vertex ring grown`).
+  grows only in a frame that fills it, logged `[gpu] vertex ring full: chained buffer`, and is
+  one buffer again from the next frame, `[gpu] vertex ring grown`; OT3-967).
 - Paused chargen (`renderingmanager.cpp:359`): nothing WebGPU-specific; to be checked in the walk.
 
 **2026-11-27 (OT3-249, second pass), unbaked:**

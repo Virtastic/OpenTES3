@@ -1117,20 +1117,103 @@ int main()
                 != std::string::npos);
     });
 
-    run("ring allocator: aligned, fails instead of growing mid-frame, grows next frame", [] {
-        RingAllocator r(1024, 256);
+    run("ring allocator (OT3-967): aligned slices; a full chunk chains another mid-frame, nothing is refused", [] {
+        RingAllocator r(1024, 256, 1u << 20, 4u << 20);
+        CHECK_EQ(r.chunkCount(), 1u);
+        CHECK(!r.beginFrame()); // the first frame keeps the initial chunk
+        CHECK(r.alloc(100) == std::optional<RingSlice>(RingSlice{ 0, 0 }));
+        CHECK(r.alloc(100) == std::optional<RingSlice>(RingSlice{ 0, 256 }));
+        CHECK(r.alloc(512) == std::optional<RingSlice>(RingSlice{ 0, 512 }));
+        // The old ring failed here (the draw was skipped until the next frame grew it).
+        const auto chained = r.alloc(1);
+        CHECK(chained.has_value() && chained->chunk == 1 && chained->offset == 0);
+        CHECK_EQ(r.chunkCount(), 2u);
+        CHECK(r.chunkCapacity(1) >= 1024); // geometric: at least everything so far
+        CHECK_EQ(r.overflows(), 0u);
+        CHECK_EQ(r.chained(), 1u);
+        // Later slices continue in the chained chunk, 256-aligned there too.
+        CHECK(r.alloc(10) == std::optional<RingSlice>(RingSlice{ 1, 256 }));
+        CHECK_EQ(r.chunkUsed(0), 1024u);
+        CHECK_EQ(r.chunkUsed(1), 266u);
+        CHECK_EQ(r.used(), 1290u);
+        // A slice bigger than any chunk so far gets a chunk of its own size (a power of two).
+        const auto big = r.alloc(5000);
+        CHECK(big.has_value() && big->chunk == 2 && big->offset == 0 && r.chunkCapacity(2) >= 5000);
+        for (std::size_t i = 0; i < r.chunkCount(); ++i)
+            CHECK(r.chunkCapacity(i) % 256 == 0);
+    });
+
+    run("ring allocator (OT3-967): a frame that chained is consolidated into one chunk; steady frames allocate nothing", [] {
+        RingAllocator r(1024, 256, 1u << 20, 4u << 20);
+        // The 17eabffd s988 frame 28 shape: 1257 draws of ~1 KiB uniforms against a 1 MiB ring
+        // drew 421 and skipped 836. Scaled: 40 slices of 100 bytes against 1 KiB.
+        auto frame = [&](int slices) {
+            const bool replaced = r.beginFrame();
+            int refused = 0;
+            for (int i = 0; i < slices; ++i)
+                if (!r.alloc(100))
+                    ++refused;
+            CHECK_EQ(refused, 0);
+            return replaced;
+        };
+        CHECK(!frame(40));
+        CHECK(r.chunkCount() > 1);
+        const std::uint64_t chainedAfterFirst = r.chained();
+        // Next frame start: one chunk, a power of two >= 1.5x the demand (39*256 + 100 = 10084).
+        CHECK(frame(40));
+        CHECK_EQ(r.chunkCount(), 1u);
+        CHECK_EQ(r.chunkCapacity(0), 16384u);
+        CHECK_EQ(r.consolidations(), 1u);
+        // Steady state (WG6: no per-frame buffer creation once warm): 1000 frames of the same
+        // demand neither chain nor replace anything.
+        int replaced = 0;
+        for (int f = 0; f < 1000; ++f)
+            replaced += frame(40) ? 1 : 0;
+        CHECK_EQ(replaced, 0);
+        CHECK_EQ(r.chained(), chainedAfterFirst);
+        CHECK_EQ(r.consolidations(), 1u);
+        CHECK_EQ(r.chunkCount(), 1u);
+        // A smaller frame never shrinks it (no churn when the view changes back and forth).
+        CHECK(!frame(3));
+        CHECK_EQ(r.chunkCapacity(0), 16384u);
+    });
+
+    run("ring allocator (OT3-967): growth is capped; past the cap only the overflowing slice is refused", [] {
+        // One chunk at most 4 KiB, the chain at most 10 KiB.
+        RingAllocator r(1024, 256, 4096, 10240);
         r.beginFrame();
-        CHECK(r.alloc(100) == std::optional<std::uint64_t>(0));
-        CHECK(r.alloc(100) == std::optional<std::uint64_t>(256));
-        CHECK(r.alloc(512) == std::optional<std::uint64_t>(512));
-        CHECK(!r.alloc(1).has_value());
-        CHECK_EQ(r.overflows(), 1u);
-        r.beginFrame();
-        CHECK(r.wantedCapacity() >= 2048); // demand was 1025 -> 1.5x -> pow2, and at least 2x
-        r.setCapacity(r.wantedCapacity());
-        r.beginFrame();
-        CHECK_EQ(r.wantedCapacity(), 0u);
-        CHECK(r.alloc(1000) == std::optional<std::uint64_t>(0));
+        int ok = 0;
+        for (int i = 0; i < 100; ++i)
+            ok += r.alloc(256) ? 1 : 0;
+        CHECK(r.capacity() <= 10240);
+        CHECK_EQ(static_cast<std::uint64_t>(ok) * 256, r.used());
+        CHECK_EQ(ok, 40); // chunks of 1, 1, 2, 4 KiB (the chunk cap), then the 2 KiB left under the total
+        CHECK_EQ(r.overflows(), static_cast<std::uint64_t>(100 - ok));
+        for (std::size_t i = 0; i < r.chunkCount(); ++i)
+            CHECK(r.chunkCapacity(i) <= 4096);
+        // A demand above one chunk's cap keeps the chain that holds it (no consolidation that
+        // could not hold it), so the next frame of the same demand fits without growing.
+        const std::size_t chunks = r.chunkCount();
+        CHECK(!r.beginFrame());
+        CHECK_EQ(r.chunkCount(), chunks);
+        int ok2 = 0;
+        for (int i = 0; i < ok; ++i)
+            ok2 += r.alloc(256) ? 1 : 0;
+        CHECK_EQ(ok2, ok);
+        CHECK_EQ(r.chunkCount(), chunks);
+        // A slice bigger than one chunk's cap is refused, never chained.
+        const std::uint64_t before = r.overflows();
+        CHECK(!r.alloc(4097).has_value());
+        CHECK_EQ(r.overflows(), before + 1);
+        // A demand that fits one chunk consolidates to at most the chunk cap.
+        RingAllocator c(1024, 256, 4096, 1u << 20);
+        c.beginFrame();
+        for (int i = 0; i < 12; ++i)
+            CHECK(c.alloc(256).has_value()); // 3 KiB: chains past the 1 KiB chunk
+        CHECK(c.chunkCount() > 1);
+        CHECK(c.beginFrame());
+        CHECK_EQ(c.chunkCount(), 1u);
+        CHECK_EQ(c.chunkCapacity(0), 4096u); // pow2(1.5 * 3072) = 8192, capped
     });
 
     run("terrain composite maps: full mip chain only for a mipmapped self-filled target, one clearing pass per map", [] {

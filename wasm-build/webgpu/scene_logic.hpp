@@ -977,36 +977,51 @@ namespace OmwWgpu
     const char* clipModeName(ClipMode m);
 
     // ---- per-frame ring allocator -------------------------------------------------------------
-    // One GPU buffer, rewound at every frame start. queue.writeBuffer is ordered with submits,
-    // so reusing the bytes next frame is safe. An allocation that does not fit fails (the draw
-    // is skipped this frame) and the high-water mark asks for a bigger buffer next frame:
-    // buffers are only created at a frame start, never per draw.
+    // OT3-967: a chain of GPU buffers ("chunks"), rewound at every frame start. queue.writeBuffer
+    // is ordered with submits, so reusing the bytes next frame is safe. An allocation that does
+    // not fit the current chunk moves to the next one; past the last chunk the ring CHAINS a new
+    // one mid-frame (the caller creates its buffer, and for the uniform ring the bind groups that
+    // name it, before using the slice), so no draw is skipped for ring space. At the next frame
+    // start a frame that chained is consolidated into one chunk (a power of two >= 1.5x the
+    // frame's demand), so a steady demand allocates nothing per frame once warm. Growth is capped:
+    // one chunk is at most maxChunk bytes (and a demand above it keeps its chain instead of
+    // consolidating), the whole chain at most maxTotal; only an allocation past the cap fails
+    // (counted in overflows(), the caller logs it and skips that draw).
+    struct RingSlice
+    {
+        std::uint32_t chunk = 0;
+        std::uint64_t offset = 0;
+        bool operator==(const RingSlice& o) const { return chunk == o.chunk && offset == o.offset; }
+    };
     class RingAllocator
     {
     public:
-        RingAllocator(std::uint64_t capacity, std::uint32_t alignment)
-            : mCapacity(capacity)
-            , mAlignment(alignment)
-        {
-        }
-        void beginFrame();
-        std::optional<std::uint64_t> alloc(std::uint64_t size);
-        std::uint64_t capacity() const { return mCapacity; }
-        std::uint64_t used() const { return mHead; }
-        // After a frame that overflowed: the capacity to recreate the buffer with (a power of two
-        // >= 1.5x the demand), else 0. The caller resizes and calls setCapacity.
-        std::uint64_t wantedCapacity() const;
-        void setCapacity(std::uint64_t c) { mCapacity = c; }
-        std::uint64_t overflows() const { return mOverflows; }
+        RingAllocator(std::uint64_t capacity, std::uint32_t alignment, std::uint64_t maxChunk, std::uint64_t maxTotal);
+        // Rewinds to chunk 0. True when the chunk layout was replaced (consolidated): the caller
+        // releases every buffer it made and creates chunkCount() new ones.
+        bool beginFrame();
+        // A slice of `size` bytes at an `alignment`-aligned offset inside one chunk. A chunk index
+        // >= the caller's buffer count was just chained: create its buffer before using it.
+        std::optional<RingSlice> alloc(std::uint64_t size);
+        std::size_t chunkCount() const { return mChunks.size(); }
+        std::uint64_t chunkCapacity(std::size_t i) const { return mChunks[i]; }
+        std::uint64_t chunkUsed(std::size_t i) const { return i < mUsed.size() ? mUsed[i] : 0; }
+        std::uint64_t capacity() const; // every chunk
+        std::uint64_t used() const; // this frame, every chunk
+        std::uint64_t maxChunk() const { return mMaxChunk; }
+        std::uint64_t maxTotal() const { return mMaxTotal; }
+        std::uint64_t overflows() const { return mOverflows; } // allocations refused at the cap
+        std::uint64_t chained() const { return mChained; } // chunks added mid-frame, ever
+        std::uint64_t consolidations() const { return mConsolidations; }
 
     private:
-        std::uint64_t mCapacity;
+        std::vector<std::uint64_t> mChunks; // capacities
+        std::vector<std::uint64_t> mUsed; // this frame's head of each chunk
         std::uint32_t mAlignment;
-        std::uint64_t mHead = 0;
-        std::uint64_t mDemand = 0; // what this frame asked for, aligned, fitting or not
-        std::uint64_t mLastDemand = 0;
-        bool mOverflowed = false;
-        bool mLastOverflowed = false;
-        std::uint64_t mOverflows = 0;
+        std::uint64_t mMaxChunk, mMaxTotal;
+        std::size_t mCurrent = 0;
+        std::uint64_t mDemand = 0; // this frame, aligned
+        bool mChainedThisFrame = false;
+        std::uint64_t mOverflows = 0, mChained = 0, mConsolidations = 0;
     };
 }

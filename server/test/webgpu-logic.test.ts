@@ -363,3 +363,47 @@ test('OT3-248: s988 fails a WebGPU vista on a WebGPU validation error and reads 
     assert.ok(s988.includes(`_${fn}`), `s988 does not call _${fn}`);
   }
 });
+
+test('OT3-967: a full uniform or vertex ring chains another buffer mid-frame instead of skipping draws, consolidated at the next frame start; WebGL2 untouched', opts, () => {
+  const scene = readFileSync(join(DIR, 'wgpu_scene.cpp'), 'utf8');
+  const logic = readFileSync(join(DIR, 'scene_logic.hpp'), 'utf8');
+  // 17eabffd s988 frame 28: draws=421 skipped=836 -- the 1 MiB uniform ring refused every block
+  // past its end ("ring full this frame; it grows next frame").
+  assert.doesNotMatch(scene, /ring full this frame/);
+  assert.match(logic, /std::optional<RingSlice> alloc\(std::uint64_t size\);/);
+  assert.match(logic, /RingAllocator\(std::uint64_t capacity, std::uint32_t alignment, std::uint64_t maxChunk, std::uint64_t maxTotal\);/);
+  // Every dynamic offset stays 256-aligned (minUniformBufferOffsetAlignment), and the ring starts
+  // at the 4 MiB a retail exterior needed.
+  assert.match(scene, /GpuRing uniformRing\{ RingAllocator\(4u << 20, 256, /);
+  // Uniform blocks: the slice's own chunk buffer is bound (and keys the bind group), its offset is
+  // the dynamic offset.
+  const bind = scene.slice(scene.indexOf('bool bindResources('), scene.indexOf('// ---- indices'));
+  assert.match(bind, /const std::optional<RingSlice> off = ringAlloc\(uniformRing, b\.size\);/);
+  assert.match(bind, /WGPUBuffer ringBuffer = uniformRing\.buffers\[off->chunk\];/);
+  assert.match(bind, /std::uint8_t\* block = uniformRing\.mirrors\[off->chunk\]\.data\(\) \+ off->offset;/);
+  assert.match(bind, /dynamicOffsets\.push_back\(static_cast<std::uint32_t>\(off->offset\)\);/);
+  assert.match(bind, /e\.buffer = ringBuffer;/);
+  assert.match(bind, /key\.push_back\(reinterpret_cast<std::uintptr_t>\(ringBuffer\)\);/);
+  // Streamed vertices: each block from its own chunk.
+  const draw = scene.slice(scene.indexOf('bool Scene::draw('), scene.indexOf('bool Scene::dispatch('));
+  for (const [o, b] of [['o1', 'vbuf'], ['o2', 'dbuf'], ['o3', 'ibuf']]) {
+    assert.match(draw, new RegExp(`const auto ${o} = I\\.ringAlloc\\(I\\.vertexRing, `));
+    assert.match(draw, new RegExp(`${b} = I\\.vertexRing\\.buffers\\[${o}->chunk\\];`));
+  }
+  // A chained chunk gets its buffer right after the alloc that added it; the frame start replaces a
+  // chain by its consolidated buffer and drops the bind groups that named the old ones; the frame
+  // end writes every chunk the frame used.
+  const ring = scene.slice(scene.indexOf('void syncRing('), scene.indexOf('void ensureRings('));
+  assert.match(ring, /while \(r\.buffers\.size\(\) < r\.alloc\.chunkCount\(\)\)/);
+  assert.match(ring, /if \(r\.alloc\.beginFrame\(\) && !r\.buffers\.empty\(\)\)[\s\S]*?wgpuBufferRelease\(b\);[\s\S]*?if \(bindGroupsNameIt\)\s*dropBindGroups\(\);/);
+  assert.match(ring, /if \(s\)\s*syncRing\(r\);/);
+  assert.match(ring, /writeBuffer\(r\.buffers\[i\], 0, r\.mirrors\[i\]\.data\(\), alignUp64\(used, 4\)\);/);
+  assert.match(scene, /beginRingFrame\(uniformRing, true\);\s*beginRingFrame\(vertexRing, false\);/);
+  assert.match(scene, /I\.uploadRing\(I\.uniformRing\);\s*I\.uploadRing\(I\.vertexRing\);/);
+  // WebGL2 untouched: the rings exist only in wasm-build/webgpu, which only the OMW_WEBGPU=1 bake
+  // compiles.
+  const link = readFileSync(join(ROOT, 'wasm-build', 'link-openmw.sh'), 'utf8');
+  assert.match(link, /if \[ "\$\{OMW_WEBGPU:-0\}" = 1 \]; then[\s\S]*?for src in "\$ROOT"\/wasm-build\/webgpu\/\*\.cpp; do/);
+  const bridge = readFileSync(join(DIR, 'osg', 'osg_wgpu_bridge.cpp'), 'utf8');
+  assert.doesNotMatch(bridge, /RingAllocator|RingSlice/);
+});

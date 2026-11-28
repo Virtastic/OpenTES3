@@ -9,10 +9,11 @@
 // the engine's frame (OSG's draw traversal), between beginFrame and endFrame.
 //
 // Per frame: one command encoder; one render pass per OSG camera that draws (the bridge opens
-// and closes them); one queue.writeBuffer each for the uniform and the streamed-vertex rings
-// (their CPU mirrors are filled while recording); one submit. Nothing is created per draw once
-// the caches are warm: pipelines (counted, PipelineStats), bind groups (cached by their exact
-// resources), textures and static vertex/index buffers (cached by the OSG object and its version).
+// and closes them); one queue.writeBuffer per buffer of the uniform and the streamed-vertex rings
+// (their CPU mirrors are filled while recording; a ring that fills chains another buffer, OT3-967);
+// one submit. Nothing is created per draw once the caches are warm: pipelines (counted,
+// PipelineStats), bind groups (cached by their exact resources), textures and static vertex/index
+// buffers (cached by the OSG object and its version).
 
 #include "wgpu_scene.hpp"
 #include "wg_api.hpp"
@@ -451,12 +452,24 @@ namespace OmwWgpu
         std::vector<std::uint8_t> scratch;
         std::vector<std::uint32_t> scratchIndices;
 
-        RingAllocator uniformRing{ 1u << 20, 256 }; // minUniformBufferOffsetAlignment
-        WGPUBuffer uniformBuffer = nullptr;
-        std::vector<std::uint8_t> uniformMirror;
-        RingAllocator vertexRing{ 4u << 20, 16 };
-        WGPUBuffer vertexRingBuffer = nullptr;
-        std::vector<std::uint8_t> vertexMirror;
+        // OT3-967: the uniform and streamed-vertex rings, each a chain of buffers (RingAllocator):
+        // a full buffer chains another mid-frame instead of skipping the draw, and the next frame
+        // starts from one consolidated buffer, so a steady frame creates none. The uniform ring's
+        // 256-byte alignment is minUniformBufferOffsetAlignment (every dynamic offset); 4 MiB is
+        // what a retail exterior needed (17eabffd s988: 1 MiB overflowed on the first world frame).
+        struct GpuRing
+        {
+            RingAllocator alloc;
+            WGPUBufferUsage usage;
+            const char* name;
+            const char* label;
+            std::vector<WGPUBuffer> buffers;
+            std::vector<std::vector<std::uint8_t>> mirrors;
+        };
+        GpuRing uniformRing{ RingAllocator(4u << 20, 256, 16u << 20, 64u << 20), WGPUBufferUsage_Uniform, "uniform",
+            "omw-uniform-ring", {}, {} };
+        GpuRing vertexRing{ RingAllocator(4u << 20, 16, 64u << 20, 128u << 20),
+            WGPUBufferUsage_Vertex | WGPUBufferUsage_Index, "vertex", "omw-vertex-ring", {}, {} };
 
         WGPUBuffer constantAttrib = nullptr; // vec4(0, 0, 0, 1)
         std::map<std::pair<TextureDim, TextureSample>, Tex> defaults;
@@ -602,36 +615,68 @@ namespace OmwWgpu
             I.occlusionResults.insert(I.occlusionResults.end(), r.begin(), r.end());
         }
 
+        // OT3-967: creates the buffer (and CPU mirror) of every chunk the ring has and this side
+        // does not yet: chunk 0 at the first frame, a chained chunk right after the alloc that
+        // added it (before its slice is written or bound).
+        void syncRing(GpuRing& r)
+        {
+            while (r.buffers.size() < r.alloc.chunkCount())
+            {
+                const std::size_t i = r.buffers.size();
+                const std::uint64_t cap = r.alloc.chunkCapacity(i);
+                r.buffers.push_back(createBuffer(cap, r.usage, r.label));
+                r.mirrors.emplace_back(cap, 0);
+                if (i > 0)
+                    std::printf("[gpu] %s ring full: chained buffer %llu (%llu bytes, %llu in all) mid-frame%s\n",
+                        r.name, static_cast<unsigned long long>(i), static_cast<unsigned long long>(cap),
+                        static_cast<unsigned long long>(r.alloc.capacity()),
+                        pipelineStats.warm ? " after warm-up" : "");
+            }
+        }
+
+        // Frame start: rewinds the ring; after a frame that chained, its buffers are replaced by
+        // the one consolidated buffer (a uniform ring's bind groups name the old ones: dropped).
+        void beginRingFrame(GpuRing& r, bool bindGroupsNameIt)
+        {
+            if (r.alloc.beginFrame() && !r.buffers.empty())
+            {
+                for (WGPUBuffer b : r.buffers)
+                    wgpuBufferRelease(b);
+                r.buffers.clear();
+                r.mirrors.clear();
+                if (bindGroupsNameIt)
+                    dropBindGroups();
+                std::printf("[gpu] %s ring grown to %llu bytes (one buffer)%s\n", r.name,
+                    static_cast<unsigned long long>(r.alloc.capacity()), pipelineStats.warm ? " after warm-up" : "");
+            }
+            syncRing(r);
+        }
+
+        // A slice of the ring; only a slice past the cap fails (the caller skips that draw).
+        std::optional<RingSlice> ringAlloc(GpuRing& r, std::uint64_t size)
+        {
+            const std::optional<RingSlice> s = r.alloc.alloc(size);
+            if (s)
+                syncRing(r);
+            else
+                logOnce(std::string("ringcap:") + r.name,
+                    std::string("[gpu] ") + r.name + " ring at its cap (" + std::to_string(r.alloc.capacity())
+                        + " bytes in " + std::to_string(r.alloc.chunkCount()) + " buffers): draws skipped");
+            return s;
+        }
+
+        // Frame end: one writeBuffer per chunk this frame wrote, before the submit that reads it.
+        void uploadRing(GpuRing& r)
+        {
+            for (std::size_t i = 0; i < r.buffers.size(); ++i)
+                if (const std::uint64_t used = r.alloc.chunkUsed(i))
+                    writeBuffer(r.buffers[i], 0, r.mirrors[i].data(), alignUp64(used, 4));
+        }
+
         void ensureRings()
         {
-            if (const std::uint64_t want = uniformRing.wantedCapacity(); want || !uniformBuffer)
-            {
-                if (want)
-                    uniformRing.setCapacity(want);
-                if (uniformBuffer)
-                {
-                    wgpuBufferRelease(uniformBuffer);
-                    dropBindGroups(); // they reference the old buffer
-                    std::printf("[gpu] uniform ring grown to %llu bytes\n",
-                        static_cast<unsigned long long>(uniformRing.capacity()));
-                }
-                uniformBuffer = createBuffer(uniformRing.capacity(), WGPUBufferUsage_Uniform, "omw-uniform-ring");
-                uniformMirror.assign(uniformRing.capacity(), 0);
-            }
-            if (const std::uint64_t want = vertexRing.wantedCapacity(); want || !vertexRingBuffer)
-            {
-                if (want)
-                    vertexRing.setCapacity(want);
-                if (vertexRingBuffer)
-                {
-                    wgpuBufferRelease(vertexRingBuffer);
-                    std::printf("[gpu] vertex ring grown to %llu bytes\n",
-                        static_cast<unsigned long long>(vertexRing.capacity()));
-                }
-                vertexRingBuffer = createBuffer(
-                    vertexRing.capacity(), WGPUBufferUsage_Vertex | WGPUBufferUsage_Index, "omw-vertex-ring");
-                vertexMirror.assign(vertexRing.capacity(), 0);
-            }
+            beginRingFrame(uniformRing, true);
+            beginRingFrame(vertexRing, false);
             if (!constantAttrib)
             {
                 const float c[4] = { 0.f, 0.f, 0.f, 1.f };
@@ -1705,10 +1750,12 @@ namespace OmwWgpu
 
                 for (const ReflectedBlock& b : info.blocks)
                 {
-                    const auto off = uniformRing.alloc(b.size);
+                    // OT3-967: a full ring chains another buffer, so this fails only at the cap.
+                    const std::optional<RingSlice> off = ringAlloc(uniformRing, b.size);
                     if (!off)
-                        return false; // ring full this frame; it grows next frame
-                    std::uint8_t* block = uniformMirror.data() + *off;
+                        return false;
+                    WGPUBuffer ringBuffer = uniformRing.buffers[off->chunk];
+                    std::uint8_t* block = uniformRing.mirrors[off->chunk].data() + off->offset;
                     std::vector<std::uint8_t>& last = prog.lastBlocks[(g << 16) | b.binding];
                     last.resize(b.size, 0);
                     std::memcpy(block, last.data(), b.size);
@@ -1742,14 +1789,14 @@ namespace OmwWgpu
                         }
                     }
                     std::memcpy(last.data(), block, b.size);
-                    dynamicOffsets.push_back(static_cast<std::uint32_t>(*off));
+                    dynamicOffsets.push_back(static_cast<std::uint32_t>(off->offset));
                     WGPUBindGroupEntry e = {};
                     e.binding = b.binding;
-                    e.buffer = uniformBuffer;
+                    e.buffer = ringBuffer;
                     e.offset = 0;
                     e.size = b.size;
                     entries.push_back(e);
-                    key.push_back(reinterpret_cast<std::uintptr_t>(uniformBuffer));
+                    key.push_back(reinterpret_cast<std::uintptr_t>(ringBuffer));
                 }
                 // OpenMW sets each map's unit per material through the GLSL sampler uniform
                 // (diffuseMap = 0, normalMap = 1, ...): read it by name (WG5 contract).
@@ -1964,9 +2011,7 @@ namespace OmwWgpu
         I.frameNumber = frameNumber;
         if (I.dumpWanted < 0)
             I.dumpWanted = EM_ASM_INT({ return /[?&]wgdump=1(&|$)/.test(location.search) ? 1 : 0; });
-        I.uniformRing.beginFrame();
-        I.vertexRing.beginFrame();
-        I.ensureRings();
+        I.ensureRings(); // rewinds both rings (OT3-967: consolidated after a frame that chained)
         I.ensureOcclusion();
         I.occlusion.beginFrame();
         I.encoder = wgpuDeviceCreateCommandEncoder(omw::wg::device(), nullptr);
@@ -1986,11 +2031,9 @@ namespace OmwWgpu
             return;
         endPass();
         I.flushReads(); // WG12: the last pass's render-texture reads
-        // One upload each for the rings, queued before the submit that reads them.
-        if (I.uniformRing.used())
-            I.writeBuffer(I.uniformBuffer, 0, I.uniformMirror.data(), alignUp64(I.uniformRing.used(), 4));
-        if (I.vertexRing.used())
-            I.writeBuffer(I.vertexRingBuffer, 0, I.vertexMirror.data(), alignUp64(I.vertexRing.used(), 4));
+        // One upload per ring buffer written this frame, queued before the submit that reads them.
+        I.uploadRing(I.uniformRing);
+        I.uploadRing(I.vertexRing);
         // WG7: this frame's occlusion queries, resolved after every pass into the frame's slot.
         if (const std::uint32_t queries = I.occlusion.used(); queries && I.occlusionSet && I.occlusion.frameSlot() >= 0)
         {
@@ -2257,18 +2300,21 @@ namespace OmwWgpu
             return skip();
         if (draw.dynamic)
         {
-            const auto o1 = I.vertexRing.alloc(vbytes.size());
-            const auto o2 = I.vertexRing.alloc(std::max<std::size_t>(dbytes.size(), 4));
-            const auto o3 = I.vertexRing.alloc(std::max<std::size_t>(ibytes.size(), 4));
+            // OT3-967: the three blocks may land in different ring buffers (one chained between).
+            const auto o1 = I.ringAlloc(I.vertexRing, vbytes.size());
+            const auto o2 = I.ringAlloc(I.vertexRing, std::max<std::size_t>(dbytes.size(), 4));
+            const auto o3 = I.ringAlloc(I.vertexRing, std::max<std::size_t>(ibytes.size(), 4));
             if (!o1 || !o2 || !o3)
                 return skip();
-            std::memcpy(I.vertexMirror.data() + *o1, vbytes.data(), vbytes.size());
-            std::memcpy(I.vertexMirror.data() + *o2, dbytes.data(), dbytes.size());
-            std::memcpy(I.vertexMirror.data() + *o3, ibytes.data(), ibytes.size());
-            vbuf = dbuf = ibuf = I.vertexRingBuffer;
-            voff = *o1;
-            doff = *o2;
-            ioff = *o3;
+            std::memcpy(I.vertexRing.mirrors[o1->chunk].data() + o1->offset, vbytes.data(), vbytes.size());
+            std::memcpy(I.vertexRing.mirrors[o2->chunk].data() + o2->offset, dbytes.data(), dbytes.size());
+            std::memcpy(I.vertexRing.mirrors[o3->chunk].data() + o3->offset, ibytes.data(), ibytes.size());
+            vbuf = I.vertexRing.buffers[o1->chunk];
+            dbuf = I.vertexRing.buffers[o2->chunk];
+            ibuf = I.vertexRing.buffers[o3->chunk];
+            voff = o1->offset;
+            doff = o2->offset;
+            ioff = o3->offset;
         }
         else
         {

@@ -2236,37 +2236,90 @@ namespace OmwWgpu
     }
 
     // ---- ring allocator -----------------------------------------------------------------------
-    void RingAllocator::beginFrame()
+    namespace
     {
-        mLastDemand = mDemand;
-        mLastOverflowed = mOverflowed;
-        mHead = 0;
-        mDemand = 0;
-        mOverflowed = false;
+        std::uint64_t ringPow2AtLeast(std::uint64_t v)
+        {
+            std::uint64_t c = 1;
+            while (c < v)
+                c <<= 1;
+            return c;
+        }
     }
 
-    std::optional<std::uint64_t> RingAllocator::alloc(std::uint64_t size)
+    RingAllocator::RingAllocator(
+        std::uint64_t capacity, std::uint32_t alignment, std::uint64_t maxChunk, std::uint64_t maxTotal)
+        : mAlignment(std::max<std::uint32_t>(alignment, 4))
+        , mMaxChunk(std::max<std::uint64_t>(maxChunk, mAlignment))
+        , mMaxTotal(std::max(maxTotal, mMaxChunk))
+    {
+        mChunks.push_back(std::min(std::max<std::uint64_t>(capacity, mAlignment), mMaxChunk));
+        mUsed.assign(1, 0);
+    }
+
+    bool RingAllocator::beginFrame()
+    {
+        bool replaced = false;
+        // A frame that chained: one chunk for the whole demand from now on, unless that demand
+        // is above one chunk's cap, where the chain that held it is kept as it is.
+        if (mChainedThisFrame && mDemand <= mMaxChunk)
+        {
+            const std::uint64_t target = std::min(ringPow2AtLeast(mDemand + mDemand / 2), mMaxChunk);
+            mChunks.assign(1, std::max(target, mChunks.front()));
+            ++mConsolidations;
+            replaced = true;
+        }
+        mUsed.assign(mChunks.size(), 0);
+        mCurrent = 0;
+        mDemand = 0;
+        mChainedThisFrame = false;
+        return replaced;
+    }
+
+    std::optional<RingSlice> RingAllocator::alloc(std::uint64_t size)
     {
         mDemand = alignUp64(mDemand, mAlignment) + size;
-        const std::uint64_t off = alignUp64(mHead, mAlignment);
-        if (off + size > mCapacity)
+        for (std::size_t i = mCurrent; i < mChunks.size(); ++i)
         {
-            mOverflowed = true;
+            const std::uint64_t off = alignUp64(mUsed[i], mAlignment);
+            if (off + size <= mChunks[i])
+            {
+                mUsed[i] = off + size;
+                mCurrent = i;
+                return RingSlice{ static_cast<std::uint32_t>(i), off };
+            }
+        }
+        // Chain a chunk: at least as big as everything so far (geometric), within both caps.
+        const std::uint64_t total = capacity();
+        std::uint64_t want = std::max(ringPow2AtLeast(size), total);
+        want = std::min(want, mMaxChunk);
+        want = std::min(want, mMaxTotal > total ? (mMaxTotal - total) / mAlignment * mAlignment : 0);
+        if (want < size || want == 0)
+        {
             ++mOverflows;
             return std::nullopt;
         }
-        mHead = off + size;
-        return off;
+        mChunks.push_back(want);
+        mUsed.push_back(size);
+        mCurrent = mChunks.size() - 1;
+        mChainedThisFrame = true;
+        ++mChained;
+        return RingSlice{ static_cast<std::uint32_t>(mCurrent), 0 };
     }
 
-    std::uint64_t RingAllocator::wantedCapacity() const
+    std::uint64_t RingAllocator::capacity() const
     {
-        if (!mLastOverflowed)
-            return 0;
-        const std::uint64_t target = mLastDemand + mLastDemand / 2;
-        std::uint64_t c = 1;
-        while (c < target)
-            c <<= 1;
-        return std::max(c, mCapacity * 2);
+        std::uint64_t t = 0;
+        for (const std::uint64_t c : mChunks)
+            t += c;
+        return t;
+    }
+
+    std::uint64_t RingAllocator::used() const
+    {
+        std::uint64_t t = 0;
+        for (const std::uint64_t u : mUsed)
+            t += u;
+        return t;
     }
 }
