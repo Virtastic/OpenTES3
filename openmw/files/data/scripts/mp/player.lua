@@ -199,8 +199,11 @@ do
         text = function(code, args) return l10n.text(code, args) end, -- OT3-944: the frame's words
         -- hudPartyDrawn / hudCompassDrawn / hudReviveDrawn: the texts the engine HUD draws, on
         -- change only (s873 reads them; '[]' = hidden).
-        render = function(lay) local e = engine(); if e then e.render(lay) end; mp.set('hudPartyDrawn', json.encode(partyui.texts(lay.prims))) end,
-        hide = function() if penv then penv.hide() end; mp.set('hudPartyDrawn', '[]') end,
+        -- hudPartyBox (OT3-976): where the frame is, in GUI units, so the page keeps its key
+        -- reminder off it ('' = hidden).
+        render = function(lay) local e = engine(); if e then e.render(lay) end; mp.set('hudPartyDrawn', json.encode(partyui.texts(lay.prims)))
+            mp.set('hudPartyBox', json.encode(partyui.box(lay))) end,
+        hide = function() if penv then penv.hide() end; mp.set('hudPartyDrawn', '[]'); mp.set('hudPartyBox', '') end,
         renderCompass = function(marks) local e = engine(); if e then e.renderCompass(marks) end; mp.set('hudCompassDrawn', json.encode(partyui.texts(marks))) end,
         hideCompass = function() if penv then penv.hideCompass() end; mp.set('hudCompassDrawn', '[]') end,
         destroy = function() if penv then penv.destroy() end end,

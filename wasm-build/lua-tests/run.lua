@@ -8390,6 +8390,17 @@ do
       and pls:find("mp.set('hudCompassDrawn', json.encode(partyui.texts(marks)))", 1, true) ~= nil
       and pls:find("mp.set('hudReviveDrawn', json.encode(partyui.texts(lay.prims)))", 1, true) ~= nil
       and pls:find("mp.set('hudReviveDrawn', '[]')", 1, true) ~= nil)
+  -- OT3-976: the page keeps its key reminder off the engine's frame, so it needs the frame's box.
+  local fl = pu2.layout(pu2.rows({ { acct = 'a', name = 'Ann', cell = '-2,-9', hp = { 5, 10 } }, { acct = 'b', name = 'Bob', cell = '-2,-9' } }, {}, nil, '-2,-9', 0))
+  local fb = pu2.box(fl)
+  check('partyui.box: the frame drawn, where it is (GUI units)', fb and fb.x == pu2.X and fb.y == pu2.Y and fb.w == fl.w and fb.h == fl.h and fb.h > 40
+    and pu2.box(nil) == nil)
+  check('player.lua mirrors the engine frame\'s box (hudPartyBox) and clears it on hide',
+    pls:find("mp.set('hudPartyBox', json.encode(partyui.box(lay)))", 1, true) ~= nil
+      and pls:find("mp.set('hudPartyDrawn', '[]'); mp.set('hudPartyBox', '')", 1, true) ~= nil)
+  local pidx = io.open('./play/index.html'):read('*a')
+  check('the page places the reminder from hudPartyBox while the engine draws the frame',
+    pidx:find('m.hudPartyBox', 1, true) ~= nil and pidx:find("classList.contains('omw-hud-party')", 1, true) ~= nil)
   check('reviveui.lua is installed by CMake', cm:find('scripts/mp/reviveui.lua', 1, true) ~= nil)
   check('the page remembers and sends the revive switch and keeps its text for screen readers',
     html:find("revive: 'opentes3.hudRevive'", 1, true) ~= nil and html:find("applyHud('revive', true)", 1, true) ~= nil
@@ -8816,6 +8827,81 @@ do
   check('global.lua hands the sneak posture bit to the plates', gl:find('sneak = sneak or nil, level = tr.level, friend = tr.friend }', 1, true) ~= nil)
   local pls = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
   check('player.lua feeds the party frame to the plates', pls:find('if plates then plates.setParty(m) end', 1, true) ~= nil)
+  package.loaded['scripts.mp.nameplates'] = nil
+end
+-- OT3-976: plates of players standing together stack instead of piling on one spot.
+print('nameplates.lua -- screen-space de-overlap, stack cap, near fade (OT3-976)')
+do
+  package.loaded['scripts.mp.nameplates'] = nil
+  local np = dofile('./openmw/files/data/scripts/mp/nameplates.lua')
+  local w1, h1 = np.plateBox('p1-ahead - Lv 1\nAssociate')
+  check('plateBox: the longest line and the line count', math.abs(w1 - 15 * np.PLATE_SIZE * np.PLATE_EM) < 1e-6 and h1 == 2 * np.PLATE_LINE,
+    w1 .. 'x' .. h1)
+  local apart = np.deoverlap({ { sx = 100, sy = 300, w = 80, h = 36 }, { sx = 400, sy = 300, w = 80, h = 36 }, false })
+  check('deoverlap: plates clear of each other keep their spot exactly',
+    apart[1].sy == 300 and apart[2].sy == 300 and apart[1].lifts == 0 and apart[2].lifts == 0 and apart[3] == false)
+  local two = np.deoverlap({ { sx = 200, sy = 300, w = 120, h = 36 }, { sx = 215, sy = 304, w = 120, h = 36 } })
+  check('deoverlap: the nearer plate keeps its spot, the farther sits just above it',
+    two[1].sy == 300 and two[2].sy == 300 - 36 - np.STACK_GAP and two[2].lifts == 1, tostring(two[2].sy))
+  local pile = {}
+  for i = 1, 6 do pile[i] = { sx = 300, sy = 400, w = 100, h = 18 } end
+  local st = np.deoverlap(pile)
+  local drawn = 0
+  for i = 1, 6 do if st[i] then drawn = drawn + 1 end end
+  check('deoverlap: a crowd stacks STACK_MAX plates above the nearest; the farthest are not drawn',
+    drawn == np.STACK_MAX + 1 and st[1].sy == 400 and st[np.STACK_MAX + 1].lifts == np.STACK_MAX and st[np.STACK_MAX + 2] == false and st[6] == false)
+  check('nearAlpha: 1 at NEAR_DIST and beyond, NEAR_ALPHA at NEAR_MIN and under',
+    np.nearAlpha(np.NEAR_DIST) == 1 and np.nearAlpha(5000) == 1 and math.abs(np.nearAlpha(np.NEAR_MIN) - np.NEAR_ALPHA) < 1e-9
+      and np.nearAlpha(10) == np.NEAR_ALPHA and np.nearAlpha((np.NEAR_DIST + np.NEAR_MIN) / 2) < 1)
+
+  -- Through the module: three party members standing within a metre of each other, seen from
+  -- 6 m (the playtest's coast shot): one screen spot, so three readable plates in a column.
+  local els, camZ = {}, 0
+  local function env()
+    return { now = function() return 0 end, cameraPos = function() return { x = 0, y = 0, z = camZ } end,
+      posOf = function(o) return o.pos end,
+      -- a crude projection: x across, depth ignored, z up the screen (screen y grows downwards)
+      project = function(x, y, z) return 320 + x * 0.1, 400 - z * 0.5 end,
+      create = function()
+        local e = {}
+        e.show = function(txt, x, y, style, alpha) e.txt, e.x, e.y, e.style, e.alpha, e.vis = txt, x, y, style, alpha, true end
+        e.hide = function() e.vis = false end
+        e.destroy = function() end
+        els[#els + 1] = e
+        return e
+      end }
+  end
+  local function vis() local o = {} for _, e in ipairs(els) do if e.vis then o[#o + 1] = e end end return o end
+  local pl = np.new(env())
+  local a = { pos = { x = 0, y = 420, z = 0 } }
+  local b = { pos = { x = 30, y = 440, z = 0 } }
+  local c = { pos = { x = 60, y = 460, z = 0 } }
+  pl.setPlates({ { id = 1, name = 'p1-ahead-mwztq9g9', title = 'Associate', level = 1, obj = a },
+    { id = 2, name = 'p1-behind-mwztq9g9', title = 'Associate', level = 1, obj = b },
+    { id = 3, name = 'p1-lead-mwztq9g9', level = 1, obj = c } })
+  pl.update(0.2)
+  local v = vis()
+  local function box(e) local w, h = np.plateBox(e.txt); return e.x - w / 2, e.x + w / 2, e.y - h, e.y end
+  local clear = #v == 3
+  for i = 1, #v do for j = i + 1, #v do
+    local ax0, ax1, ay0, ay1 = box(v[i]); local bx0, bx1, by0, by1 = box(v[j])
+    if ax0 < bx1 and bx0 < ax1 and ay0 < by1 and by0 < ay1 then clear = false end
+  end end
+  local near = nil
+  for _, e in ipairs(v) do if e.txt:find('^p1%-ahead') then near = e end end
+  check('three players standing together: three plates, none overlapping another', clear,
+    (function() local s = {} for _, e in ipairs(v) do s[#s + 1] = e.x .. ',' .. e.y end return table.concat(s, ' ') end)())
+  check('...the nearest at its own head, the others above it', near and near.y == 400 - np.HEAD_Z * 0.5
+    and (function() for _, e in ipairs(v) do if e.y > near.y then return false end end return true end)())
+  -- A body right at the camera (first person, a metre away): its plate fades; a downed marker would not.
+  camZ = np.HEAD_Z
+  a.pos = { x = 0, y = 60, z = 0 }; b.pos = { x = 3000, y = 900, z = 0 }; c.pos = { x = -3000, y = 900, z = 0 }
+  pl.update(0.2)
+  for _ = 1, 10 do pl.update(0.05) end
+  near = nil
+  for _, e in ipairs(vis()) do if e.txt:find('^p1%-ahead') then near = e end end
+  check('a very near player\'s plate fades towards NEAR_ALPHA', near and near.alpha < 0.75 and near.alpha >= np.NEAR_ALPHA - 1e-6,
+    near and tostring(near.alpha))
   package.loaded['scripts.mp.nameplates'] = nil
 end
 -- OT3-504 (presence #4): level and friend cue on the plate, as the server sent them for this viewer.

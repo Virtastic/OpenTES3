@@ -215,6 +215,80 @@ function M.partyLabel(name, title, status, member)
     return base .. '\n' .. table.concat(extra, ' ')
 end
 
+-- OT3-976: PLATES OF PLAYERS STANDING TOGETHER. Each plate is drawn at its own head, so two or
+-- three players within a few metres put their plates on one screen spot and the texts pile into
+-- one unreadable jumble. After projection, the plates are laid out in distance order (nearest
+-- first, the selection's order): a plate keeps its spot unless its box overlaps a plate already
+-- placed, and then it moves up to sit just above that plate (again until it is clear). At most
+-- STACK_MAX lifts: a plate that would need more is not drawn this frame (the farthest of a crowd
+-- go first). Plates that do not overlap are drawn exactly where they were before.
+-- Boxes are ESTIMATED in UI units (Lua has no font metrics; the engine element is a 16-point
+-- multiline Text anchored at its bottom centre): PLATE_EM of the text size per character of the
+-- longest line, PLATE_LINE per line.
+M.PLATE_SIZE = 16
+M.PLATE_EM = 0.55
+M.PLATE_LINE = 18
+M.STACK_GAP = 2
+M.STACK_MAX = 3
+-- A very near player (camera to head under NEAR_DIST, e.g. one standing in the first-person
+-- view) has a plate across the middle of the screen: it fades towards NEAR_ALPHA by NEAR_MIN.
+-- A downed marker never fades (it is a call for help).
+M.NEAR_DIST = 120
+M.NEAR_MIN = 50
+M.NEAR_ALPHA = 0.35
+
+local function ulen(s) return select(2, tostring(s):gsub('[^\128-\191]', '')) end
+
+-- -> w, h of a plate's text box in UI units.
+function M.plateBox(text)
+    local lines, widest = 0, 0
+    for line in (tostring(text or '') .. '\n'):gmatch('([^\n]*)\n') do
+        lines = lines + 1
+        widest = math.max(widest, ulen(line))
+    end
+    return widest * M.PLATE_SIZE * M.PLATE_EM, math.max(1, lines) * M.PLATE_LINE
+end
+
+-- -> the alpha factor for a plate dist units from the camera (1 beyond NEAR_DIST).
+function M.nearAlpha(dist)
+    if not dist or dist >= M.NEAR_DIST then return 1 end
+    local f = math.max(0, math.min(1, (dist - M.NEAR_MIN) / (M.NEAR_DIST - M.NEAR_MIN)))
+    return M.NEAR_ALPHA + (1 - M.NEAR_ALPHA) * f
+end
+
+-- items: { {sx, sy (the plate's bottom centre), w, h} | false } in distance order, nearest
+-- first (false = not drawn). -> { {sy, lifts} | false } per item: the bottom to draw at, or
+-- false when the stack is full. Only ever moves a plate up; a plate clear of the others keeps
+-- its sy exactly.
+function M.deoverlap(items)
+    local placed, out = {}, {}
+    for i, it in ipairs(items) do
+        if not it then out[i] = false
+        else
+            local x0, x1 = it.sx - it.w / 2, it.sx + it.w / 2
+            local bottom, lifts = it.sy, 0
+            local moved = true
+            while moved and lifts <= M.STACK_MAX do
+                moved = false
+                for _, p in ipairs(placed) do
+                    if x0 < p.x1 and p.x0 < x1 and bottom - it.h < p.y1 and p.y0 < bottom then
+                        bottom = p.y0 - M.STACK_GAP
+                        lifts = lifts + 1
+                        moved = true
+                        break
+                    end
+                end
+            end
+            if lifts > M.STACK_MAX then out[i] = false
+            else
+                placed[#placed + 1] = { x0 = x0, x1 = x1, y0 = bottom - it.h, y1 = bottom }
+                out[i] = { sy = bottom, lifts = lifts }
+            end
+        end
+    end
+    return out
+end
+
 -- env = { cameraPos() -> {x,y,z}, project(x,y,z) -> sx, sy | nil (behind the camera),
 --         create() -> element{show(text,x,y,style,alpha), hide(), destroy()}, posOf(obj) -> {x,y,z} | nil,
 --         optional: stealthOf(obj) -> {invis, cham} | nil, occluded(cam, pos) -> bool | nil, now() }
@@ -352,9 +426,9 @@ function M.new(env)
         end
         local shown = 0
         local step = M.FADE_PER_S * math.max(dt, 0)
+        -- Pass 1: project and fade every plate; the boxes of those that will be drawn.
+        local proj, boxes = {}, {}
         for i, s in ipairs(self.sel) do
-            local e = self.pool[i]
-            if not e then e = env.create(); self.pool[i] = e end
             local pos = s.fixed
             if not pos and s.obj then
                 local p = env.posOf(s.obj)
@@ -365,18 +439,34 @@ function M.new(env)
             if pos then
                 sx, sy = env.project(pos.x, pos.y, pos.z)
                 local dx, dy, dz = pos.x - cam.x, pos.y - cam.y, pos.z - cam.z
-                target = (s.want or 1) * distAlpha(math.sqrt(dx * dx + dy * dy + dz * dz))
-                if s.occluded and s.style ~= M.STYLE.down and s.style ~= M.STYLE.held and s.style ~= M.STYLE.help then target = 0 end
+                local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+                local marker = s.style == M.STYLE.down or s.style == M.STYLE.held or s.style == M.STYLE.help
+                target = (s.want or 1) * distAlpha(d) * (marker and 1 or M.nearAlpha(d)) -- OT3-976
+                if s.occluded and not marker then target = 0 end
             end
             -- A new plate starts at its target (no fade-in from nothing on first sight); a
             -- change of target fades.
             if s.alpha == nil then s.alpha = target
             elseif s.alpha < target then s.alpha = math.min(target, s.alpha + step)
             elseif s.alpha > target then s.alpha = math.max(target, s.alpha - step) end
+            proj[i] = { sx = sx, sy = sy }
+            if sx and s.alpha > 0.01 then
+                local w, h = M.plateBox(s.text)
+                boxes[i] = { sx = sx, sy = sy, w = w, h = h }
+            else
+                boxes[i] = false
+            end
+        end
+        -- Pass 2 (OT3-976): plates that share a screen spot stack up, nearest at its own spot.
+        local lay = M.deoverlap(boxes)
+        for i, s in ipairs(self.sel) do
+            local e = self.pool[i]
+            if not e then e = env.create(); self.pool[i] = e end
+            local sx, sy = proj[i].sx, lay[i] and lay[i].sy or nil
             -- What element i last drew lives on the ELEMENT: the sort can hand slot i to
             -- another body at the next refresh.
             local c = self.drawn[i]
-            if sx and s.alpha > 0.01 then
+            if sx and sy and s.alpha > 0.01 then
                 local key = s.text .. '|' .. tostring(s.style)
                 if not c or math.abs(sx - c.sx) >= 0.5 or math.abs(sy - c.sy) >= 0.5
                     or c.key ~= key or math.abs(c.alpha - s.alpha) >= 0.02 then

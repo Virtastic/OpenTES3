@@ -5263,6 +5263,13 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
 #omw-chat .c-whisper{ color:var(--c-whisper); } #omw-chat .c-novice{ color:var(--c-novice); }
 #omw-chat .c-fellowship{ color:var(--c-fellowship); } #omw-chat .c-faction{ color:var(--c-faction); }
 #omw-chat .c-server{ color:var(--c-server); font-style:italic; }
+/* OT3-976: a notice ("Party invitation sent.") is a one-off line, not talk. It sits on a dark
+   backing, so the nameplates the game draws under the feed do not read through it, and the closed
+   feed lets it go OMW_NOTICE_MS after it came (gone: faded; shut: out of the column); Enter (the
+   open feed) shows every line again. Player lines keep OT3-145's dimmed-never-gone. */
+#omw-chat .feed .ln.c-server{ align-self:flex-start; max-width:100%; box-sizing:border-box; padding:0 6px; background:rgba(10,8,5,.62); }
+#omw-chat .feed .ln.c-server.gone{ opacity:0; }
+#omw-chat .feed .ln.c-server.shut{ display:none; }
 /* active (Enter): the feed becomes a real window with scrollback + the compose bar below it */
 #omw-chat.active{ pointer-events:auto; }
 #omw-chat.active .feed{ height:250px; overflow-y:auto; justify-content:flex-start;
@@ -5450,7 +5457,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
   transition:opacity .6s ease, visibility 0s linear .6s; }
 #omw-keyhint.on{ opacity:.9; visibility:visible; transition:opacity .3s ease, visibility 0s; }
 #omw-keyhint .sep{ margin:0 6px; color:var(--mw-text-dim, #8c7a52); }
-body.omw-engine-window #omw-keyhint{ opacity:0; visibility:hidden; }
+body.omw-engine-window #omw-keyhint, #omw-keyhint.off-frame{ opacity:0; visibility:hidden; } /* OT3-976: no room clear of the party frame */
 /* The creation-time notice: a short toast, top left, gone after a few seconds. */
 #omw-cgnote{ position:fixed; left:12px; top:12px; z-index:45; max-width:min(380px, calc(100vw - 24px)); padding:6px 12px;
   pointer-events:none; opacity:0; visibility:hidden; font:15px/1.35 var(--mw-font, Georgia, serif); color:var(--mw-text, #caa560);
@@ -6480,7 +6487,30 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   }
   setInterval(function(){
     feed.classList.toggle('idle', !chatOpen && Date.now() - lastChatAt > IDLE_FADE_MS);
+    noticeSweep(); // OT3-976
   }, 1000);
+  /*NOTICELIFE*/
+  // OT3-976: how long a notice (a server line) stays in the CLOSED feed after it came, in ms.
+  // at = when this page first showed it (0: from before, a restored or rebuilt line).
+  var OMW_NOTICE_MS = 10000;
+  function omwNoticeGone(isNotice, at, now, open){
+    if (!isNotice || open) return false;
+    var t = Number(at) || 0;
+    return !(t > 0 && now - t >= 0 && now - t < OMW_NOTICE_MS);
+  }
+  /*END NOTICELIFE*/
+  // Stamps a feed element with when it was first shown; a rebuild keeps the stamp of the line
+  // with the same text (prev: text -> at), anything else counts as old.
+  function noticeStamp(el, at){ if (el && el.classList && el.classList.contains('c-server')) el.setAttribute('data-at', String(at || 0)); }
+  function noticeSweep(){
+    var now = Date.now(), ls = feed.querySelectorAll('.ln.c-server');
+    for (var i = 0; i < ls.length; i++){
+      var e = ls[i];
+      if (!omwNoticeGone(true, e.getAttribute('data-at'), now, chatOpen)){ e.classList.remove('gone', 'shut'); continue; }
+      if (!e.classList.contains('gone')){ e.classList.add('gone'); e.setAttribute('data-gone', String(now)); }
+      else if (now - (Number(e.getAttribute('data-gone')) || 0) >= 1200) e.classList.add('shut'); // after the 1.2 s fade
+    }
+  }
   function lineHtml(m){
     var ch = m.channel || 'say';
     if (ch === 'server') return '<div class="ln c-server">'+esc(m.text)+'</div>';
@@ -6500,14 +6530,20 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   function renderFeed(){
     var log = chatLines();
     var slice = chatOpen ? log : log.slice(-IDLE_LINES);
+    var prev = {}, olds = feed.querySelectorAll('.ln.c-server'); // OT3-976: a rebuild keeps when each notice came
+    for (var i = 0; i < olds.length; i++) prev[olds[i].textContent] = olds[i].getAttribute('data-at');
     feed.innerHTML = slice.map(lineHtml).join('');
+    for (var c = feed.firstElementChild; c; c = c.nextElementSibling) noticeStamp(c, prev[c.textContent]);
+    noticeSweep();
     feed.scrollTop = feed.scrollHeight;
   }
   // OT3-124: a new message appends its own line(s) instead of rebuilding the whole feed.
   function appendFeed(n){
     if (!chatReady){ renderFeed(); applyChatVisibility(); return; }
     var log = chatLines(), keep = chatOpen ? log.length : IDLE_LINES;
-    feed.insertAdjacentHTML('beforeend', log.slice(-Math.min(n, log.length)).map(lineHtml).join(''));
+    var fresh = log.slice(-Math.min(n, log.length)), now = Date.now();
+    feed.insertAdjacentHTML('beforeend', fresh.map(lineHtml).join(''));
+    for (var c = feed.lastElementChild, k = 0; c && k < fresh.length; c = c.previousElementSibling, k++) noticeStamp(c, now); // OT3-976
     while (feed.childElementCount > keep) feed.removeChild(feed.firstElementChild);
     feed.scrollTop = feed.scrollHeight;
   }
@@ -7587,6 +7623,24 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     var hint = !!s.ready && !s.netHold && !(u.chat && u.social);
     return { creation: !s.ready && !!s.joined, hint: hint, chat: hint && !u.chat, social: hint && !u.social };
   }
+  // OT3-976: THE REMINDER NEVER SITS INSIDE THE PARTY FRAME. Both hang at the left edge: the
+  // frame from the top (top 96), the reminder from the bottom (above the HUD bars), so on a short
+  // window the reminder landed across the frame, between two members' rows. s = {frame: {top,
+  // bottom} in CSS px (the page's #omw-party, or the engine's frame from hudPartyBox) or null,
+  // viewH, reserveB (the HUD bars' height), hintH, gap?}. -> null: the stylesheet's own spot
+  // (no frame, or the frame is clear of it: unchanged); {top}: just below the frame when that
+  // still clears the HUD bars, else just above it, as its header; {hide: true} when neither fits.
+  function omwKeyHintPlace(s){
+    var f = s && s.frame;
+    if (!f || !(Number(f.bottom) > Number(f.top))) return null;
+    var gap = Number(s.gap) >= 0 ? Number(s.gap) : 6, h = Math.max(0, Number(s.hintH) || 0);
+    var viewH = Number(s.viewH) || 0, resB = Number(s.reserveB) || 0;
+    var bottom = viewH - 10 - resB, top = bottom - h; // #omw-keyhint's bottom: calc(10px + reserve)
+    if (top >= f.bottom + gap || bottom <= f.top - gap) return null;
+    if (f.bottom + gap + h <= viewH - resB) return { top: Math.round(f.bottom + gap) };
+    if (f.top - gap - h >= 0) return { top: Math.round(f.top - gap - h) };
+    return { hide: true };
+  }
   // The Controls list: key caps (a page.* code is a word to translate, the rest are key names)
   // and what each does.
   var OMW_CONTROLS = [
@@ -7644,6 +7698,26 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     if (v.social) parts.push(keyCap('O') + ' ' + esc(pageT('page.keys.hint_social')));
     if (parts.length) keyHintEl.innerHTML = parts.join('<span class="sep">&middot;</span>');
     keyHintEl.classList.toggle('on', !!sig);
+  }
+  // OT3-976: from the mirror poll, after the HUD layout: move the reminder off the party frame.
+  // The frame is the engine's (hudPartyBox, GUI units, while the page's is a hidden live region)
+  // or the page's own #omw-party.
+  function keyHintPlaceTick(m, uiScale){
+    var frame = null;
+    try {
+      if (document.body.classList.contains('omw-hud-party')){
+        var b = typeof m.hudPartyBox === 'string' && m.hudPartyBox ? pj(m.hudPartyBox) : null, u = Number(uiScale) > 0 ? Number(uiScale) : 1;
+        if (b && Number(b.h) > 0) frame = { top: Number(b.y) * u, bottom: (Number(b.y) + Number(b.h)) * u };
+      } else {
+        var pf = document.getElementById('omw-party');
+        if (pf && pf.classList.contains('on')){ var r = pf.getBoundingClientRect(); if (r.height > 1) frame = { top: r.top, bottom: r.bottom }; }
+      }
+    } catch (e){ frame = null; }
+    var rs = getComputedStyle(document.documentElement).getPropertyValue('--omw-hud-reserve-b');
+    var p = omwKeyHintPlace({ frame: frame, viewH: window.innerHeight, reserveB: parseFloat(rs) || 84, hintH: keyHintEl.offsetHeight });
+    keyHintEl.style.top = p && p.top != null ? p.top + 'px' : '';
+    keyHintEl.style.bottom = p && p.top != null ? 'auto' : '';
+    keyHintEl.classList.toggle('off-frame', !!(p && p.hide));
   }
   var keysEl = document.getElementById('omw-keys');
   function renderKeys(){
@@ -8568,6 +8642,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       var rs = document.documentElement.style;
       rs.setProperty('--omw-ui-scale', String(hl.scale));
       rs.setProperty('--omw-hud-reserve-b', hl.reserveBottom + 'px');
+      keyHintPlaceTick(m, hl.scale); // OT3-976
     } catch (e) {}
     // OT3-278: the session reset (player.lua MP_SessionReset) closed every engine window, our
     // Interface hold included: drop the overlays that relied on it and any stale prompt.
