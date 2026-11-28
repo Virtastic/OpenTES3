@@ -649,6 +649,12 @@ export const metrics = {
     new Counter('opentes3_drop_states_total',
       "Item states of human drops and placements, by source: the dropper's record, a picked-up soul, the claim (no record), or a forged soul dropped.", ['result']),
   ),
+  // OT3-969: stateful stacks (wear, charge, soul) a human's container put moved from the record
+  // into the row, or a take from the row onto the record, by op (put / take).
+  containerItemStates: reg(
+    new Counter('opentes3_container_item_states_total',
+      'Stateful item stacks (wear, charge, soul) moved between a character record and a container row, by op.', ['op']),
+  ),
   unownedPuts: reg(
     new Counter('opentes3_unowned_puts_total',
       'Container puts of an item the sender is not believed to hold, by row kind and outcome.', ['row', 'result']),

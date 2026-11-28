@@ -29,6 +29,8 @@ import { fanOut, eventPayload, pinPayload } from '../proto/fanout';
 import { hintGold } from './economy';
 import { refusals } from './refusals';
 import { itemSources } from './itemsource';
+import { addStates, takeStates, wireItems } from './containerstates';
+import type { ItemStateDoc } from '../persist/playerstore';
 import { notePickedSoul } from './pickedsouls';
 import { peerPhaseView, BASE_PHASE, type PhaseOverlay } from '../phase/peertags';
 import { PhaseStreamState } from '../phase/stream';
@@ -508,7 +510,7 @@ export function cellStateBody(cellKey: string, doc: CellDoc, deaths: string[], w
         .filter(([key, c]) => !isUnseededContainer(c, deaths.includes(key)))
         .map(([key, c]) => {
           const v = containerView(c, charId, false, false);
-          return [key, { items: v.items.map((i) => ({ ...i })), stateSeq: v.stateSeq }];
+          return [key, { items: wireItems(v.items), stateSeq: v.stateSeq }]; // OT3-969: states stay server-side
         }),
     ),
     disabled: disabledKeys(doc),
@@ -693,6 +695,7 @@ export function expireSoldStock(items: ContainerItems, origin: ContainerItems, s
       const it = items[j]!;
       if (it.id.toLowerCase() !== k) continue;
       const cut = Math.min(it.n, over);
+      takeStates(it, cut); // OT3-969: the sold-in stacks (put last) are the surplus, their states with them
       it.n -= cut; over -= cut; removed += cut;
       if (it.n === 0) items.splice(j, 1);
     }
@@ -956,9 +959,10 @@ export class WorldState {
   // sent when the inventory CHANGES, and acquire-then-drop leaves it unchanged — so no snapshot
   // arrives, the credit is never superseded, and it sits there funding a second drop of
   // something that was only ever acquired once. Consume it at the point it is used.
-  private debitAcquired?: (player: Player, recordId: string, count: number) => void;
+  /** OT3-969: returns the record's stateful stacks the debit took off (server.ts debitInventory). */
+  private debitAcquired?: (player: Player, recordId: string, count: number) => ItemStateDoc[] | void;
 
-  setInventoryDebit(fn: (player: Player, recordId: string, count: number) => void): void {
+  setInventoryDebit(fn: (player: Player, recordId: string, count: number) => ItemStateDoc[] | void): void {
     this.debitAcquired = fn;
   }
 
@@ -967,8 +971,9 @@ export class WorldState {
   /** Economy fix 2: how many of `recordId` this player has on the table in an open trade
    *  (trade.ts lockedFor). Unset = no trades. */
   tradeLock?: (player: Player, recordId: string) => number;
-  /** Give back a put's synchronous debit when the put did not land (server.ts). */
-  creditBack?: (player: Player, recordId: string, count: number) => void;
+  /** Give back a put's synchronous debit when the put did not land (server.ts); OT3-969: with
+   *  the stacks' states the debit took. */
+  creditBack?: (player: Player, recordId: string, count: number, states?: readonly ItemStateDoc[]) => void;
   private refuseUnownedPuts = true;
   setPutEnforcement(on: boolean): void { this.refuseUnownedPuts = on; }
 
@@ -981,7 +986,7 @@ export class WorldState {
   }
 
   /** The synchronous half of a human put (see handleEvent): the trade lock, then the debit. */
-  private prePut(player: Player, body: LTable): { itemId: string; n: number; held?: number; debited: boolean; refuse?: string } | undefined {
+  private prePut(player: Player, body: LTable): { itemId: string; n: number; held?: number; debited: boolean; refuse?: string; states?: ItemStateDoc[] } | undefined {
     if (player.system || body.get('op') !== 'put') return undefined;
     const itemId = str(body.get('itemId'), MAX_RECORD_ID);
     const n = itemCount(body.get('n'), itemId);
@@ -994,8 +999,9 @@ export class WorldState {
     const held = this.heldCount?.(player, itemId);
     // Only what the pack has comes off it, and only that is given back on a refusal.
     const take = held === undefined ? 0 : Math.min(n, held);
-    if (take > 0) this.debitAcquired?.(player, itemId, take);
-    return { itemId, n: take, held, debited: take > 0 && this.debitAcquired !== undefined };
+    // OT3-969: the states that left the record with it go into the row when the put lands.
+    const states = take > 0 ? this.debitAcquired?.(player, itemId, take) ?? undefined : undefined;
+    return { itemId, n: take, held, debited: take > 0 && this.debitAcquired !== undefined, ...(states && states.length ? { states } : {}) };
   }
 
 
@@ -1054,7 +1060,9 @@ export class WorldState {
   charMemberVars?: (charId: string, cellKey: string) => Record<string, Record<string, number>> | undefined;
   /** OT3-278: an item moved between this cell and the character (signed `credit` to the
    *  character, when the server knows it): both docs are persisted together (persist/atomic.ts). */
-  valueMoved?: (player: Player, cellKey: string, credit?: { id: string; n: number }) => void;
+  /** OT3-969: a take's `states` (the row's stacks it moved) land on the character's record; a
+   *  debit returns the record's stacks it took off (for the row). */
+  valueMoved?: (player: Player, cellKey: string, credit?: { id: string; n: number; states?: readonly ItemStateDoc[] }) => ItemStateDoc[] | void;
   /** OT3-965: the state a human's placement of `recordId` gets, from the server's record of the
    *  stack it came out of (server.ts, core/dropstate.ts); `fromInventory`: that stack leaves the
    *  pack now (the debit right after takes it). Unset: the bounded claim, as before. */
@@ -4603,7 +4611,8 @@ export class WorldState {
     if (have) have.n += take; else view.items.push({ id: itemId, n: take });
     view.stateSeq++;
     this.cells.markDirty(cellKey);
-    this.valueMoved?.(player, cellKey, { id: itemId, n: -take }); // off the pack, both docs journalled
+    const debited = this.valueMoved?.(player, cellKey, { id: itemId, n: -take }); // off the pack, both docs journalled
+    if (debited && debited.length) { const at = view.items.find((i) => i.id === itemId); if (at) addStates(at, debited); } // OT3-969
     log('info', 'world.confiscated', { player: player.name, cellKey, key: ref.key, itemId, n: take, ...(take < n ? { claimed: n } : {}) });
   }
 
@@ -5292,7 +5301,8 @@ export class WorldState {
     player.peer.sendEvent('ContainerState', {
       ...objRefToJs(ref),
       // OT3-272: plus what their world's quests gave to / took from it (phase/inventory.ts).
-      items: player.system ? view.items.map((i) => ({ ...i })) : withInvDelta(view.items, invDeltaOf(this.factsFor(player, cellKey), ref.key)),
+      // OT3-969: the row's item states stay server-side (the client reads id and count).
+      items: wireItems(player.system ? view.items : withInvDelta(view.items, invDeltaOf(this.factsFor(player, cellKey), ref.key))),
       stateSeq: view.stateSeq,
       ...(purse !== undefined ? { gold: purse.gold } : {}),
       // OT3-179: the client clears the chest's owner, so taking back what you stored is no theft.
@@ -5524,7 +5534,7 @@ export class WorldState {
         const tn = tid ? itemCount(body.get('n'), tid) : undefined;
         if (tid && tn !== undefined) takeDone(player, tid, tn);
       }
-      if (pre?.debited && !landed) this.creditBack?.(player, pre.itemId, pre.n);
+      if (pre?.debited && !landed) this.creditBack?.(player, pre.itemId, pre.n, pre.states); // OT3-969: its states too
     }
   }
 
@@ -5559,7 +5569,7 @@ export class WorldState {
 
   /** Resolves true when a human put landed (its item left the pack for good: see handleEvent). */
   private async containerOp(player: Player, body: LTable, held = false,
-    pre?: { held?: number; n?: number; debited?: boolean }): Promise<boolean | void> {
+    pre?: { held?: number; n?: number; debited?: boolean; states?: ItemStateDoc[] }): Promise<boolean | void> {
     const got = await this.docAndRef(player, body, 'ContainerOpRequest');
     if (!got) return;
     const { doc, ref, cellKey } = got;
@@ -5710,6 +5720,7 @@ export class WorldState {
     const shared = view === cont;
     const item = view.items.find((i) => i.id === itemId);
     let fromBase = n; // OT3-272: of a take, what the row gives (the rest is the taker's quest gift)
+    let moved: ItemStateDoc[] = []; // OT3-969: the row's stacks a take hands the taker's record
     if (op === 'take') {
       const plan = delta ? planTake(item?.n ?? 0, deltaCount(delta, itemId), n, owner)
         : item && item.n >= n ? { ok: true as const, fromDelta: 0, fromBase: n } : { ok: false as const };
@@ -5774,6 +5785,8 @@ export class WorldState {
       }
       // Loot is first-come and gold goes to the looter: the group rules (rolls, splits)
       // went with the party concept.
+      // OT3-969: the states of what leaves go with it (to the taker's record, below).
+      moved = takeStates(item!, fromBase);
       item!.n -= fromBase;
       if (item!.n === 0) view.items.splice(view.items.indexOf(item!), 1);
       // OT3-640: a merchant's fixed stock just went short: its return timer starts at the sale.
@@ -5796,6 +5809,12 @@ export class WorldState {
       if (item) item.n += n;
       else view.items.push({ id: itemId, n });
       if (!player.system && cont.gold !== undefined) this.noteSold(player, ref.key, itemId, n); // OT3-585: a sale the server saw
+      // OT3-969: the stacks the putter's record gave up at the request (prePut's debit) land here;
+      // what is debited only now (no request-time debit) lands after valueMoved, below.
+      if (!player.system && pre?.debited && pre.states) {
+        addStates(item ?? view.items[view.items.length - 1]!, pre.states);
+        metrics.containerItemStates.inc({ op: 'put' }, pre.states.length);
+      }
     }
     view.stateSeq++;
     this.cells.markDirty(cellKey);
@@ -5803,7 +5822,16 @@ export class WorldState {
     // copy (economy fix 2, at request time) is not debited a second time here; a parked op
     // replayed after its seed carries no `pre` (its request-time debit was given back) and is.
     const preDebit = op === 'put' && pre?.debited ? Math.min(n, pre.n ?? 0) : 0;
-    if (!player.system) this.valueMoved?.(player, cellKey, { id: itemId, n: op === 'take' ? fromBase : -(n - preDebit) }); // OT3-278
+    if (!player.system) {
+      const debited = this.valueMoved?.(player, cellKey, { id: itemId, n: op === 'take' ? fromBase : -(n - preDebit),
+        ...(op === 'take' && moved.length ? { states: moved } : {}) }); // OT3-278; OT3-969: the states move too
+      if (op === 'put' && debited && debited.length) {
+        const landed = view.items.find((i) => i.id === itemId);
+        if (landed) addStates(landed, debited);
+        metrics.containerItemStates.inc({ op: 'put' }, debited.length);
+      }
+      if (op === 'take' && moved.length) metrics.containerItemStates.inc({ op: 'take' }, moved.length);
+    }
     // Result to the requester first (FIFO: it resolves opId before its own Update),
     // then one Update INCLUDING the requester — a single apply path. A per-character copy
     // changed for nobody else, so only the requester hears it.

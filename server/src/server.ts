@@ -31,7 +31,7 @@ import { notifyFromLog, type MailConfig } from './net/admin/notify';
 import { SetupToken } from './net/admin/setup-token';
 import { passwordReset } from './net/admin/reset';
 import { deleteAccount } from './persist/erase';
-import { MAX_CLAIMS, PlayerStore, newJournalEpoch } from './persist/playerstore';
+import { MAX_CLAIMS, PlayerStore, newJournalEpoch, type ItemStateDoc } from './persist/playerstore';
 import { CellStore } from './persist/cellstore';
 import { Atomic } from './persist/atomic';
 import { LeaseStore } from './persist/leasestore';
@@ -45,7 +45,7 @@ export type LayerTrigger = 'party' | 'operator' | 'gateway' | 'drain' | 'api';
 import { evictUnreferenced, scanFiles } from './core/recordevict';
 import { RecordStore } from './persist/recordstore';
 import { BanStore } from './persist/banstore';
-import { avatarStateBody, pushAvatarsToPeer, recentlyLeft, spendLeft } from './core/playerstate';
+import { avatarStateBody, pushAvatarsToPeer, recentlyLeft, spendLeft, stampItemStates } from './core/playerstate';
 import { UNSTOLEN_GRACE_MS } from './core/stolen';
 import type { StateCtx } from './core/playerstate';
 import { WorldState } from './core/worldstate';
@@ -92,6 +92,7 @@ import type { JsLike } from './proto/lser';
 import { WorldM7 } from './core/m7';
 import { Roster, INPUT_DRIVING_MS, type Player } from './core/players';
 import { dropStateOf } from './core/dropstate';
+import { creditStates, statefulStacks } from './core/containerstates';
 import { takePickedSoul } from './core/pickedsouls';
 import { noteUnpaidFee, unpaidFee } from './core/feepair';
 import { ContentGate, EngineGate } from './core/manifest';
@@ -1024,13 +1025,16 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // can land after that declaration (OT3-591, playerstate.ts noteLeft).
     return declared + (player.pendingAcquired?.get(recordId) ?? 0) + recentlyLeft(player, recordId);
   });
-  const debitInventory = (player: Player, recordId: string, total: number): void => {
+  // OT3-969: returns the record's stateful stacks the debit took off the bucket (a put hands
+  // them to the container row; a drop's placement already took its state from dropState).
+  const debitInventory = (player: Player, recordId: string, total: number): ItemStateDoc[] => {
+    const gone: ItemStateDoc[] = [];
     // OT3-591: first what the doc has already lost (a declaration that overtook this transfer):
     // it leaves the pack now, so it is a departure, but the doc must not lose it twice.
     const fromLeft = spendLeft(player, recordId, total);
     if (fromLeft > 0) departures.depart(player, recordId, fromLeft);
     const count = total - fromLeft;
-    if (count <= 0) return;
+    if (count <= 0) return gone;
     const led = player.pendingAcquired;
     const have = led?.get(recordId) ?? 0;
     const fromCredit = Math.min(have, count);
@@ -1046,7 +1050,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // back later is a redeclare (core/departures.ts), not a budget-paid gain.
     const fromDocHeld = Math.min(fromDoc, playerStore.getCached(player.charId)?.inventory?.find((i) => i.id === recordId)?.n ?? 0);
     departures.depart(player, recordId, fromCredit + Math.max(0, fromDocHeld));
-    if (fromDoc <= 0) return;
+    if (fromDoc <= 0) return gone;
     playerStore.update(player.charId, (doc) => {
       const inv = doc.inventory;
       const at = inv?.findIndex((i) => i.id === recordId) ?? -1;
@@ -1064,12 +1068,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       while (debit > 0 && bucket.length > 0) {
         const tail = bucket[bucket.length - 1]!;
         const size = tail.n ?? 1;
-        if (size > debit) { tail.n = size - debit; break; }
-        bucket.pop();
+        if (size > debit) { gone.unshift({ ...tail, n: debit }); tail.n = size - debit; break; }
+        gone.unshift(bucket.pop()!);
         debit -= size;
       }
       if (bucket.length === 0) delete doc.itemStates![recordId];
     });
+    return statefulStacks(gone);
   };
   world.setInventoryDebit(debitInventory);
   // OT3-965: a human's drop or placement holds what the server's record of that stack holds
@@ -1108,12 +1113,20 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.setModerationNote((accountKey, kind) => moderation.noteAnomaly(accountKey, kind));
   world.setPutEnforcement(config.economy.refuseUnownedPuts);
   world.pickpocket.mode = config.limits.pickpocketCheck; // OT3-386
-  world.creditBack = (player, recordId, count) => {
+  world.creditBack = (player, recordId, count, states) => {
     departures.arrive(player, recordId, count); // OT3-513: the put did not land: it never left
     playerStore.update(player.charId, (doc) => {
       const inv = (doc.inventory ??= []);
       const hit = inv.find((i) => i.id === recordId);
+      const before = hit?.n ?? 0;
       if (hit) hit.n += count; else inv.push({ id: recordId, n: count });
+      // OT3-969: the stacks the debit took come back with it, at the tail they left from.
+      if (states && states.length) {
+        const map = (doc.itemStates ??= {});
+        const had = map[recordId] ?? [];
+        map[recordId] = creditStates(had, states, before, count);
+        stampItemStates(player, { [recordId]: had }, { [recordId]: map[recordId]! }, 'v');
+      }
     });
   };
   // OT3-278: an item moved between a cell and a character. The server-known side lands in the
@@ -1122,18 +1135,36 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // a crash in between used to dupe the item (chest restocked, pack kept it) or lose it.
   world.valueMoved = (player, cellKey, credit) => {
     if (player.system || !player.charId || !playerStore.getCached(player.charId)) return;
-    if (credit && credit.n < 0) debitInventory(player, credit.id, -credit.n);
+    let debited: ItemStateDoc[] | undefined;
+    if (credit && credit.n < 0) debited = debitInventory(player, credit.id, -credit.n);
     // (n = 0: a put already debited at request time: only the journal commit below)
     else if (credit && credit.n > 0) {
       departures.arrive(player, credit.id, credit.n); // OT3-513: a server-seen way back
       // OT3-886: a declaration that overtook this take already stored it (takesinflight.ts).
       const add = credit.n - spendDeclaredAhead(player, credit.id, credit.n);
-      if (add > 0) playerStore.update(player.charId, (doc) => {
+      const states = credit.states;
+      if (add > 0 || (states && states.length)) playerStore.update(player.charId, (doc) => {
         const inv = (doc.inventory ??= []);
         const lc = credit.id.toLowerCase();
         const at = inv.find((i) => i.id.toLowerCase() === lc);
-        if (at) at.n += add; else inv.push({ id: credit.id, n: add });
-        markServerInv(doc, [credit.id]); // OT3-278
+        const before = at?.n ?? 0;
+        if (add > 0) {
+          if (at) at.n += add; else inv.push({ id: credit.id, n: add });
+          markServerInv(doc, [credit.id]); // OT3-278
+        }
+        // OT3-969: the row's states of what was taken are the taker's record now -- a filled gem
+        // looted from a chest or a corpse stays filled on the record, the avatar, a trade, a
+        // drop (OT3-965 judges a drop by this record) and the relog.
+        if (states && states.length) {
+          const map = (doc.itemStates ??= {});
+          const key = Object.keys(map).find((k) => k.toLowerCase() === lc) ?? credit.id;
+          const had = map[key] ?? [];
+          const next = creditStates(had, states, before, add);
+          map[key] = next;
+          // A server change of the stack, stamped as the client's side (OT3-278): the avatar's body
+          // applies it over its own copy, and a report it took before is stale for that stack.
+          stampItemStates(player, { [key]: had }, { [key]: next }, 'v');
+        }
       }, 'sweep');
       // The client's own report of this take may already be in the ledger (it takes
       // optimistically) or still on its way: either way it must not count a second time.
@@ -1144,6 +1175,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       if (credit.n > fromLed) { const sc = (player.serverCredited ??= new Map()); sc.set(credit.id, (sc.get(credit.id) ?? 0) + credit.n - fromLed); }
     }
     atomic.commitTogether({ players: [player.charId], cells: [cellKey], why: 'item_move' });
+    return debited;
   };
 
   // THE world peer, one resolver for every caller (input, avatar batches, bar/item reports,

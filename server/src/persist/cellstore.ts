@@ -12,6 +12,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import { checkpoint, checkpointSoon, openDb, tx } from './sqlite';
 import { contentIndexMap, remapRefKey, sameContentList } from '../proto/ref';
 import type { CellGate } from '../core/hubcells';
+import type { ItemStateDoc } from './playerstore';
+import { addStates, entryKey } from '../core/containerstates';
 
 const CELL_MIGRATIONS = [
   {
@@ -187,22 +189,30 @@ interface PlacedObject {
   phases?: string[];
 }
 
-export type ContainerItems = { id: string; n: number }[];
+// OT3-969: `st` is the entry's stateful stacks (wear, charge, soul), the shape of a character's
+// itemStates bucket (one entry per stack with its size); units it does not cover are fresh. The
+// server's own record of what was put in (core/containerstates.ts), never on the wire. A row
+// written before it has none, which reads as "every unit fresh": no migration.
+export type ContainerItems = { id: string; n: number; st?: ItemStateDoc[] }[];
 
-/** OT3-126: what `now` holds above the first-seen `origin`, per record id (a deposit). */
+/** OT3-126: what `now` holds above the first-seen `origin`, per record id (a deposit), with the
+ *  states the deposit holds (OT3-969: what was put in is what carries a state). */
 export function depositsOver(origin: ContainerItems, now: ContainerItems): ContainerItems {
   const base = new Map<string, number>();
   for (const o of origin) base.set(o.id.toLowerCase(), (base.get(o.id.toLowerCase()) ?? 0) + o.n);
-  const out = new Map<string, { id: string; n: number }>();
+  const out = new Map<string, { id: string; n: number; st: ItemStateDoc[] }>();
   for (const i of now) {
     const k = i.id.toLowerCase();
     const have = out.get(k);
-    if (have) have.n += i.n; else out.set(k, { id: i.id, n: i.n });
+    if (have) { have.n += i.n; have.st.push(...(i.st ?? [])); } else out.set(k, { id: i.id, n: i.n, st: [...(i.st ?? [])] });
   }
   const extra: ContainerItems = [];
   for (const [k, e] of out) {
     const n = e.n - (base.get(k) ?? 0);
-    if (n > 0) extra.push({ id: e.id, n });
+    if (n <= 0) continue;
+    const dep: ContainerItems[number] = { id: e.id, n };
+    addStates(dep, e.st);
+    extra.push(dep);
   }
   return extra;
 }
@@ -1082,7 +1092,7 @@ export function pruneIdleViews(doc: CellDoc, idle: (charId: string) => boolean):
  *  Anything unreadable counts as yes: the caller then keeps the copy. */
 function heldBeyond(view: ContainerItems, shared: ContainerItems): boolean {
   if (!Array.isArray(view) || !Array.isArray(shared)) return true;
-  const entry = (i: { id: string; n: number }) => { const { n: _n, ...rest } = i; return JSON.stringify(Object.entries({ ...rest, id: String(rest.id).toLowerCase() }).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))); };
+  const entry = (i: ContainerItems[number]) => entryKey(i, false); // OT3-969: its states included
   const have = new Map<string, number>();
   for (const i of shared) if (i.n > 0) have.set(entry(i), (have.get(entry(i)) ?? 0) + i.n);
   for (const i of view) {
@@ -1113,7 +1123,9 @@ export function pruneOrphanNetRows(doc: CellDoc): number {
  *  longer pile up per character for the life of the world. Compared as a multiset of whole
  *  entries (id, count and any item state). Returns how many views went. */
 export function pruneRedundantViews(doc: CellDoc): number {
-  const key = (items: ContainerItems) => !Array.isArray(items) ? undefined : items.filter((i) => i.n > 0).map((i) => JSON.stringify(i, Object.keys(i).sort())).sort().join('\n');
+  // OT3-969: entryKey, not JSON.stringify with a key list: that list filtered the nested state
+  // stacks too, so a copy holding a filled gem compared equal to a row holding an empty one.
+  const key = (items: ContainerItems) => !Array.isArray(items) ? undefined : items.filter((i) => i.n > 0).map((i) => entryKey(i)).sort().join('\n');
   let n = 0;
   for (const c of Object.values(doc.containers)) {
     if (!c.views) continue;
