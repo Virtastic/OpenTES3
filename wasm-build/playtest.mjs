@@ -1,0 +1,457 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// OT3-159: the pure half of s995 (the agent-run playtest with mixed-progress parties). Kept out of
+// the scenario so server/test/playtest.test.ts can pin it without a browser:
+//   - the party layout (who is ahead, behind, never started, outside the faction) and the knobs
+//     (PLAYTEST_PARTIES, PLAYTEST_SIZE, PLAYTEST_SEQUENTIAL, PLAYTEST_DOWNED, PLAYTEST_TIMEOUT_MIN);
+//   - THE PARTY CREDIT RULES AS THE SERVER IMPLEMENTS THEM, restated: server/src/core/quests.ts
+//     creditParty / creditGap / realStage / creditEligible, core/helperrewards.ts (helper gold,
+//     mentor bonus, daily cap, revive gold), phase/partyphase.ts partyNear, core/movement.ts
+//     cellsVisible, core/social.ts offerFollow / partyFollow (the member pays the leader's fare);
+//     and the kill rule (worldstate.ts ActorDeath: every party member who sees the cell shares it);
+//   - the GPU guard (a software renderer FAILS the run: the maintainer, 2026-11-28);
+//   - what counts as an anomaly in a server log line or a client console line, and which of
+//     them are hard (fail the run) or soft (listed as findings);
+//   - the verdict and the report (report.json shape, report.html contact sheet).
+// The scenario computes an expectation BEFORE each credited write from what it reads off the
+// clients (journal, gold, cell), lets the game do the write, then judges what each member's own
+// engine shows against the expectation. A rule changed on the server without this file changing
+// fails the playtest by name, which is the point: the report says which rule disagreed.
+
+// ---------------------------------------------------------------- the server's numbers
+export const RULES = Object.freeze({
+  HELPER_GOLD: 40, // core/helperrewards.ts
+  MENTOR_BONUS_GOLD: 20,
+  HELPER_DAILY_CAP: 600,
+  REVIVE_GOLD: 20,
+  REVIVE_CREDIT_MS: 10 * 60_000,
+  MENTOR_MIN_LEVEL: 10, // core/chat.ts
+  NOVICE_MAX_LEVEL: 5,
+  PARTY_CREDIT_AFK_MS: 5 * 60_000, // core/quests.ts
+});
+
+// The two contracts, stage lists as the scanner reads them from Morrowind.esm (phase-quests.json,
+// checked against the tables built from this machine's Data Files on 2026-11-28). The scenario
+// reads the live tables when it can and uses these only as the fallback.
+export const QUESTS = Object.freeze({
+  fg_rathunt: { title: 'Fighters Guild: Exterminator', stages: [10, 50, 100, 105, 110], done: 105, faction: 'fighters guild' },
+  mg_bcshrooms: { title: 'Mages Guild: Four Types of Mushrooms', stages: [10, 100], done: 100, faction: 'mages guild' },
+});
+
+/** The two parties. `roles` is the order members join beyond the leader (PLAYTEST_SIZE - 1 of them). */
+export const PARTIES = Object.freeze([
+  { id: 'p1', title: 'Fighters Guild party', faction: 'fighters guild', quest: 'fg_rathunt', roles: ['ahead', 'behind', 'fresh', 'outside'], coast: 'seyda-shore' },
+  { id: 'p2', title: 'Mages Guild party', faction: 'mages guild', quest: 'mg_bcshrooms', roles: ['outside', 'fresh', 'ahead', 'behind'], coast: 'bitter-hill' },
+]);
+
+export const ROLE_TEXT = Object.freeze({
+  lead: 'leads; joins the faction and plays the contract by real dialogue from the start',
+  ahead: 'in the faction, contract already finished (ahead of the party)',
+  behind: 'in the faction, contract taken, at its first stage (behind the party once the leader moves on)',
+  fresh: 'in the faction, never started the contract',
+  outside: 'outside the faction, never on the contract',
+});
+
+const intIn = (v, lo, hi, dflt) => {
+  const n = Number(v);
+  return v === undefined || v === '' || !Number.isFinite(n) ? dflt : Math.min(hi, Math.max(lo, Math.round(n)));
+};
+const on = (v, dflt) => (v === undefined || v === '' ? dflt : !/^(0|off|false|no)$/i.test(String(v)));
+
+/** The knobs (all PLAYTEST_*; run-harness.sh passes every one into the container). */
+export function readConfig(env = {}) {
+  return {
+    on: env.PLAYTEST_ON === '1',
+    parties: intIn(env.PLAYTEST_PARTIES, 1, PARTIES.length, 2),
+    size: intIn(env.PLAYTEST_SIZE, 2, 5, 3),
+    sequential: on(env.PLAYTEST_SEQUENTIAL, false),
+    downed: on(env.PLAYTEST_DOWNED, true),
+    timeoutMin: intIn(env.PLAYTEST_TIMEOUT_MIN, 30, 600, 180),
+    out: env.PLAYTEST_OUT || '',
+  };
+}
+
+/** The server rules the playtest runs under: the shipped ones, written out, plus the downed
+ *  feature (live has `downed = false`, OT3-406; the report says so) with a bleed-out long enough
+ *  for a revive at any frame rate. */
+export function playtestRules(cfg) {
+  const lines = ['[rules]', 'partyCredit = "adjacent"', 'duels = true', 'reviveBy = "anyone"'];
+  if (cfg.downed) lines.push('downed = true', 'bleedOutSec = [180, 120, 60]', 'downsWindowMin = 5', 'reviveHoldSec = 5', 'reviveRange = 150');
+  return lines.join('\n') + '\n';
+}
+
+/** Members' starting state per role, on the party's quest. */
+export function roleSetup(role, quest) {
+  const q = QUESTS[quest];
+  if (!q) throw new Error(`unknown quest ${quest}`);
+  switch (role) {
+    case 'lead': return { inFaction: false, stage: undefined };
+    case 'ahead': return { inFaction: true, stage: q.done };
+    case 'behind': return { inFaction: true, stage: q.stages[0] };
+    case 'fresh': return { inFaction: true, stage: undefined };
+    case 'outside': return { inFaction: false, stage: undefined };
+    default: throw new Error(`unknown role ${role}`);
+  }
+}
+
+/**
+ * The layout: `parties` parties of `size` members. Member 0 leads; the rest take the party's
+ * roles in order. Party 1 at size 3 is lead + ahead + behind; party 2 is lead + outside + fresh,
+ * so the default run has every role of the ticket. Size 5 repeats nothing: a party has at most
+ * one member per role. Each member also gets its jobs: who trades with the leader, who is downed
+ * (by whom; the leader revives), who relogs mid-session.
+ */
+export function planParties({ parties = 2, size = 3 } = {}) {
+  return PARTIES.slice(0, parties).map((p) => {
+    const roles = ['lead', ...p.roles.slice(0, Math.max(1, size - 1))];
+    const members = roles.map((role) => ({ label: `${p.id}-${role}`, role, ...roleSetup(role, p.quest) }));
+    const n = members.length;
+    return {
+      ...p,
+      members,
+      jobs: {
+        tradeWith: members[1].label,
+        downed: members[1].label,
+        striker: (members[2] ?? members[0]).label,
+        reviver: members[0].label,
+        relog: members[n - 1].label,
+      },
+    };
+  });
+}
+
+// ---------------------------------------------------------------- cells
+const parseExterior = (k) => {
+  const m = /^(-?\d+),(-?\d+)$/.exec(String(k ?? ''));
+  return m ? { x: Number(m[1]), y: Number(m[2]) } : null;
+};
+/** core/movement.ts cellsVisible: the same cell, or exterior cells one apart (the 3x3). */
+export function cellsVisible(a, b) {
+  if (a === undefined || a === null || b === undefined || b === null || a === '' || b === '') return false;
+  const ka = String(a).toLowerCase(), kb = String(b).toLowerCase();
+  if (ka === kb) return true;
+  const ea = parseExterior(ka), eb = parseExterior(kb);
+  if (!ea || !eb) return false;
+  return Math.abs(ea.x - eb.x) <= 1 && Math.abs(ea.y - eb.y) <= 1;
+}
+
+// ---------------------------------------------------------------- the credit ledger
+/** What the server's HelperRewards remembers: paid stage keys, revive pairs, gold per day. */
+export function createLedger() {
+  return { paid: new Set(), revived: new Map(), daily: new Map() };
+}
+
+function payHelper(ledger, writer, helper, questId, idx) {
+  const key = `${writer.label}>${helper.label}:${questId}:${idx}`;
+  if (ledger.paid.has(key)) return { gold: 0, kind: 'helper-repeat' };
+  let gold = RULES.HELPER_GOLD;
+  const mentor = (helper.level ?? 1) >= RULES.MENTOR_MIN_LEVEL && (writer.level ?? 1) < RULES.NOVICE_MAX_LEVEL && helper.mentorOk !== false;
+  if (mentor) gold += RULES.MENTOR_BONUS_GOLD;
+  const day = ledger.daily.get(helper.label) ?? 0;
+  if (day + gold > RULES.HELPER_DAILY_CAP) return { gold: 0, kind: 'helper-capped' };
+  ledger.daily.set(helper.label, day + gold);
+  ledger.paid.add(key);
+  return { gold, kind: mentor ? 'helper-mentor' : 'helper' };
+}
+
+/**
+ * What one journal write does to each party member (quests.ts creditParty). `writer` and each of
+ * `members`: { label, cell, stage (the member's own journal index on `quest`, undefined = never
+ * on it), level?, inWorld?, present? }. Mutates `ledger` the way the server's HelperRewards does.
+ * Returns one row per member: { label, kind, stageBefore, stageAfter, gold, told, why }.
+ *   kind: writer | credit (journal moved to idx, no gold) | gap (behind with skipped stages: not
+ *   moved, paid as a helper, told to catch up) | helper* (not on the quest, or at/past the stage:
+ *   paid) | absent (not co-present, not in the world, or away from the keyboard: nothing) |
+ *   unreal (a stage the quest does not have: nobody gets anything).
+ */
+export function expectWrite({ quest, idx, stages = QUESTS[quest]?.stages, rule = 'adjacent', writer, members, ledger }) {
+  const rows = [{ label: writer.label, kind: 'writer', stageBefore: writer.stage, stageAfter: idx, gold: null, told: false, why: 'the writer' }];
+  const others = members.filter((m) => m.label !== writer.label);
+  if (others.length > 0 && Array.isArray(stages) && stages.length > 0 && !stages.includes(idx)) {
+    for (const m of others) rows.push({ label: m.label, kind: 'unreal', stageBefore: m.stage, stageAfter: m.stage, gold: 0, told: false, why: `${quest} has no stage ${idx}: credited to nobody (quest.party_credit_unreal)` });
+    return rows;
+  }
+  for (const m of others) {
+    const base = { label: m.label, stageBefore: m.stage, stageAfter: m.stage, gold: 0, told: false };
+    if (m.inWorld === false) { rows.push({ ...base, kind: 'absent', why: 'not in the world' }); continue; }
+    if (!cellsVisible(writer.cell, m.cell)) { rows.push({ ...base, kind: 'absent', why: `not co-present (${m.cell} vs the writer's ${writer.cell})` }); continue; }
+    if (m.present === false) { rows.push({ ...base, kind: 'absent', why: 'away from the keyboard (no input for 5 min)' }); continue; }
+    if (m.stage === undefined || m.stage === null || m.stage >= idx) {
+      const p = payHelper(ledger, writer, m, quest, idx);
+      rows.push({ ...base, kind: p.kind, gold: p.gold, why: m.stage === undefined || m.stage === null ? 'not on the quest: a helper' : `at ${m.stage}, at or past ${idx}: a helper` });
+      continue;
+    }
+    const gap = rule === 'adjacent' && Array.isArray(stages) ? stages.filter((s) => s > m.stage && s < idx) : [];
+    if (gap.length > 0) {
+      const p = payHelper(ledger, writer, m, quest, idx);
+      rows.push({ ...base, kind: 'gap', gold: p.gold, told: true, why: `at ${m.stage}, would skip ${gap.join(', ')}: not moved, paid, told to catch up` });
+      continue;
+    }
+    rows.push({ ...base, kind: 'credit', stageAfter: idx, why: `at ${m.stage}, the stage right before ${idx}: credited` });
+  }
+  return rows;
+}
+
+/** Each row against what the member's own engine shows: { [label]: { stage, goldDelta, told } }.
+ *  Returns check rows { id, label, ok, want, got, why }. The writer is judged on the stage only. */
+export function judgeWrite(quest, idx, rows, observed) {
+  const out = [];
+  for (const r of rows) {
+    const o = observed[r.label];
+    const id = `credit ${quest}@${idx} ${r.label}`;
+    if (!o) { out.push({ id, label: r.label, kind: r.kind, ok: false, want: r, got: null, why: 'no reading of this member' }); continue; }
+    const stageOk = (o.stage ?? null) === (r.stageAfter ?? null);
+    const goldOk = r.gold === null || o.goldDelta === r.gold;
+    const toldOk = !r.told || o.told === true;
+    const bits = [];
+    if (!stageOk) bits.push(`journal ${o.stage ?? 'none'}, want ${r.stageAfter ?? 'none'}`);
+    if (!goldOk) bits.push(`gold ${o.goldDelta >= 0 ? '+' : ''}${o.goldDelta}, want +${r.gold}`);
+    if (!toldOk) bits.push('not told to catch up (the server line in chat)');
+    out.push({
+      id, label: r.label, kind: r.kind, ok: stageOk && goldOk && toldOk,
+      want: { stage: r.stageAfter ?? null, gold: r.gold, told: r.told }, got: { stage: o.stage ?? null, gold: o.goldDelta, told: !!o.told },
+      why: bits.length ? `${r.kind} (${r.why}): ${bits.join('; ')}` : `${r.kind}: ${r.why}`,
+    });
+  }
+  return out;
+}
+
+/** The kill rule: the killer and every PARTY member in a cell visible from the kill get their own
+ *  tally +1; anyone of the party further away gets nothing. A witness outside the party depends
+ *  on [sharing] killEffectCheck (observe counts it), so it is listed (delta null) and not judged. */
+export function expectKill({ killer, killCell, party, clients }) {
+  return clients.map((c) => {
+    if (c.label === killer) return { label: c.label, delta: 1, why: 'the killer' };
+    const near = cellsVisible(killCell, c.cell);
+    const mine = party.includes(c.label);
+    if (mine && near) return { label: c.label, delta: 1, why: `a party member in ${c.cell}, which sees ${killCell}` };
+    if (!near) return { label: c.label, delta: 0, why: `in ${c.cell}, which does not see ${killCell}` };
+    return { label: c.label, delta: null, why: `outside the party in ${c.cell}, beside the kill: killEffectCheck decides (not judged)` };
+  });
+}
+export function judgeKill(what, rows, observed) {
+  return rows.filter((r) => r.delta !== null).map((r) => {
+    const got = observed[r.label];
+    const ok = got === r.delta;
+    return { id: `kill ${what} ${r.label}`, label: r.label, kind: 'kill', ok, want: r.delta, got: got ?? null, why: `${r.why}: tally +${got ?? '?'}, want +${r.delta}` };
+  });
+}
+
+/** A completed hold revive pays the reviver once per pair per 10 min, under the same daily cap. */
+export function expectRevive(ledger, reviver, rescued, now) {
+  const key = `${reviver}>${rescued}`;
+  const last = ledger.revived.get(key);
+  if (last !== undefined && now - last < RULES.REVIVE_CREDIT_MS) return 0;
+  const day = ledger.daily.get(reviver) ?? 0;
+  if (day + RULES.REVIVE_GOLD > RULES.HELPER_DAILY_CAP) return 0;
+  ledger.daily.set(reviver, day + RULES.REVIVE_GOLD);
+  ledger.revived.set(key, now);
+  return RULES.REVIVE_GOLD;
+}
+
+/** core/social.ts: a member standing in (or beside) the departure cell is offered the trip and,
+ *  saying yes, pays the leader's fare out of their own purse. */
+export function judgeFares(leaderFare, paid) {
+  return Object.entries(paid).map(([label, p]) => ({
+    id: `fare ${label}`, label, kind: 'fare', ok: p === leaderFare, want: leaderFare, got: p,
+    why: p === leaderFare ? `paid the leader's fare ${leaderFare}` : `paid ${p}, the leader paid ${leaderFare}`,
+  }));
+}
+
+// ---------------------------------------------------------------- the GPU guard
+const SOFTWARE = /swiftshader|llvmpipe|softpipe|lavapipe|software|basic render driver|microsoft basic|fallback|subzero/i;
+/** A client's WebGL renderer string: ok only when it names a hardware GPU. Empty = unknown = not ok
+ *  (nothing proves the frames came from the GPU). */
+export function rendererVerdict(renderer) {
+  const r = String(renderer ?? '').trim();
+  if (!r) return { ok: false, why: 'no renderer string (WEBGL_debug_renderer_info unreadable and no "[gl] renderer:" line)' };
+  if (SOFTWARE.test(r)) return { ok: false, why: `a software renderer: ${r}` };
+  return { ok: true, why: r };
+}
+/** The harness container's Chrome mode (run-harness.sh SMOKE_GL): a GPU mode or nothing. */
+export function gpuModeVerdict(smokeGl) {
+  const m = String(smokeGl ?? '');
+  if (/^(angle-gpu|webgpu-gpu)$/.test(m)) return { ok: true, why: m };
+  return { ok: false, why: `SMOKE_GL=${m || '(unset)'}: the harness found no GPU (run with HARNESS_GPU=intel, which refuses to start without /dev/dri/renderD128)` };
+}
+
+// ---------------------------------------------------------------- log lines
+// A server line is one JSON object (server/src/log.ts: ts, level, event, fields).
+const KICK_CODES = new Set(['KICKED', 'BANNED', 'RATE', 'BACKLOG', 'AUTH_FAILED', 'BAD_PROTO', 'BAD_CONTENT', 'BAD_ENGINE', 'SERVER_FULL', 'TEST_BUILD']);
+/** Lines that look like anomalies and are expected in this session, each with why. */
+export const EXPECTED = [
+  { event: 'quest.party_credit_gap', why: 'a member with a gap: judged by the credit checks, not here' },
+  { event: 'quest.journal_regress_replay', why: 'a relog replays the journal' },
+  { event: 'quest.journal_regress_blocked', why: 'a lagging echo of an older stage' },
+  { event: 'trade.refused', when: (e) => /^(busy|cooldown)/.test(String(e.why ?? e.reason ?? '')), why: 'the trade ask hit a window or the 10 s cooldown; the helper asks again' },
+  { event: 'combat.dropped', when: (e) => /downed or protected|no consent/.test(String(e.why ?? '')), why: 'a blow on a downed, protected or not-dueling player' },
+  { event: 'world.merchant_gold_refused', when: (e) => String(e.why ?? '') === 'not_talking', why: 'a service window opened without a conversation' },
+  { event: 'conn.disconnect', when: (e) => /^(SUPERSEDED|SHUTDOWN|REDIRECT)$/.test(String(e.code ?? '')), why: 'a relog or the end of the run' },
+  { event: 'pvp.duel_refused', why: 'a duel asked twice (both sides ask)' },
+];
+const HARD_EVENT = /(_refused|\.refused|_rejected|denied|implausible|^quest\.dropped$|party_credit_unreal|_kick$|\.kick$)/;
+const SOFT_EVENT = /(anomal|_flood$|dropped|_corrected$|corrected|regress|_gap$|timeout|stale)/;
+const RUBBER_EVENT = /^conn\.(move_refused|move_implausible|cell_change_refused)$/;
+
+/** { cls: kick|error|refusal|anomaly|rubber|warn, hard, why } or null (an ordinary line). */
+export function classifyServer(e) {
+  if (!e || typeof e !== 'object' || typeof e.event !== 'string') return null;
+  const ev = e.event;
+  if (e.level === 'debug') return null;
+  if (ev === 'conn.disconnect') {
+    const code = String(e.code ?? '');
+    if (KICK_CODES.has(code)) return { cls: 'kick', hard: true, why: `disconnected by the server: ${code} ${e.detail ?? ''}`.trim() };
+  }
+  if (ev === 'conn.afk_kick') return { cls: 'kick', hard: true, why: 'kicked for being idle' };
+  const exp = EXPECTED.find((x) => x.event === ev && (!x.when || x.when(e)));
+  if (exp) return { cls: 'expected', hard: false, why: exp.why };
+  if (RUBBER_EVENT.test(ev)) return { cls: 'rubber', hard: false, why: 'the server refused or corrected a move (rubber-band)' };
+  if (e.level === 'error') return { cls: 'error', hard: true, why: 'an error-level server line' };
+  if (HARD_EVENT.test(ev)) return { cls: /refus|reject|denied/.test(ev) ? 'refusal' : 'anomaly', hard: true, why: 'a refusal or an implausible claim' };
+  if (SOFT_EVENT.test(ev)) return { cls: 'anomaly', hard: false, why: 'dropped / corrected / flood' };
+  if (e.level === 'warn') return { cls: 'warn', hard: false, why: 'a warn-level server line' };
+  return null;
+}
+
+/** A client console line: Lua and JS errors are hard; a rubber band or a self snap is soft; a land
+ *  read that failed (OT3-811) is hard. */
+export function classifyClient(line) {
+  const l = String(line ?? '');
+  if (l.includes('Lua error') || /\[mp\] (onUpdate tick|onFrame step|handler|entry) \S+ failed: /.test(l)) return { cls: 'lua', hard: true, why: 'a Lua error' };
+  if (l.startsWith('EXC:') || l.includes('[pump] frame threw')) return { cls: 'js', hard: true, why: 'an uncaught page exception' };
+  if (/\[terrain\] land .* not read/.test(l)) return { cls: 'terrain', hard: true, why: 'a land record was not read (OT3-811: the cell draws no land)' };
+  if (/\[mp\] rubber: /.test(l)) return { cls: 'rubber', hard: false, why: 'the client was pulled toward its avatar' };
+  if (/\[mp\] SELF SNAP /.test(l)) return { cls: 'rubber', hard: false, why: 'the client was snapped to its avatar' };
+  return null;
+}
+
+/** OT3-811 at a coast: the client's [terrain] lines since boot. `land` must be on (the last on/off
+ *  line says on) and no land read may have failed. No on/off line at all is soft (an engine that
+ *  predates the line, or one that does not print Info). */
+export function terrainVerdict(lines) {
+  const ls = (lines ?? []).map(String);
+  const notRead = ls.filter((l) => /\[terrain\] land .* not read/.test(l));
+  const onOff = ls.filter((l) => /\[terrain\] (on|off)\b/.test(l));
+  const last = onOff.at(-1) ?? null;
+  const state = last ? (/\[terrain\] on\b/.test(last) ? 'on' : 'off') : null;
+  return {
+    ok: notRead.length === 0 && state !== 'off',
+    soft: state === null ? 'no "[terrain] on" line in the console (the engine predates OT3-811 or does not print it)' : null,
+    state, notRead, last,
+  };
+}
+
+/** A frame is a drawn scene (s65/s988's test): many colours, none dominating, not black or white. */
+export function sceneVerdict(f) {
+  if (!f) return { ok: false, why: 'no frame' };
+  const ok = f.colours > 200 && f.dominant < 0.5 && f.meanLum > 8 && f.meanLum < 245;
+  return { ok, why: `${f.colours} colours, ${Math.round(f.dominant * 100)}% rgb(${(f.dominantRgb ?? []).join(',')}), mean luminance ${Math.round(f.meanLum)}` };
+}
+
+/** Which member labels a line names (a log line carries the display name, `<label>-<runId>`). */
+export function namesIn(text, labels, runId) {
+  const s = String(text ?? '').toLowerCase();
+  return labels.filter((l) => s.includes(`${l}-${runId}`.toLowerCase()));
+}
+
+/** A globals delta for the beat line: only what changed since the last beat, at most `max` keys. */
+export function globalsDelta(before, after, max = 40) {
+  const out = {};
+  let n = 0;
+  for (const [k, v] of Object.entries(after ?? {})) {
+    if ((before ?? {})[k] === v) continue;
+    if (n++ >= max) { out['…'] = `${Object.keys(after).length} globals, more changed`; break; }
+    out[k] = v;
+  }
+  return out;
+}
+export function invDelta(before, after) {
+  const out = {};
+  for (const k of new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])) {
+    const d = (after?.[k] ?? 0) - (before?.[k] ?? 0);
+    if (d !== 0) out[k] = d;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- verdict and report
+/** PASS only if every check holds, nobody was blocked or kicked, no hard anomaly appeared and
+ *  every client rendered on a GPU. Soft findings never fail; they are listed either way. */
+export function verdict(report) {
+  const reasons = [];
+  for (const [label, r] of Object.entries(report.renderers ?? {})) if (!r.ok) reasons.push(`renderer ${label}: ${r.why}`);
+  if (report.gpu && !report.gpu.ok) reasons.push(`gpu: ${report.gpu.why}`);
+  for (const c of report.checks ?? []) if (!c.ok) reasons.push(`check ${c.id}: ${c.why}`);
+  for (const b of report.blocks ?? []) reasons.push(`blocked ${b.party ?? "session"}/${b.beat} ${b.who}: ${b.why}`);
+  for (const a of report.anomalies ?? []) if (a.hard) reasons.push(`${a.cls} ${a.party ?? 'world'} ${a.who ?? ''}: ${a.text}`.replace(/\s+/g, ' '));
+  if ((report.checks ?? []).length === 0 && !reasons.length) reasons.push('no check ran');
+  return { pass: reasons.length === 0, reasons };
+}
+
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const cut = (s, n = 400) => { const t = String(s ?? ''); return t.length > n ? `${t.slice(0, n)}…` : t; };
+
+/** report.html: per party, a contact sheet (a row per beat, a column per member: the screenshot and
+ *  the member's stage, gold, cell and state), then every check, anomaly, block and soft finding,
+ *  and the renderer of every client. `report` is report.json. */
+export function reportHtml(report) {
+  const v = report.verdict ?? verdict(report);
+  let h = '<!doctype html><meta charset="utf-8"><title>s995 playtest</title>'
+    + '<style>body{font:13px system-ui,sans-serif;background:#111;color:#ddd;margin:16px}table{border-collapse:collapse;margin-bottom:24px}'
+    + 'td,th{border:1px solid #333;padding:4px;vertical-align:top;text-align:left}img{width:300px;display:block}a{color:#9cf}'
+    + '.bad{color:#f88}.ok{color:#8f8}.soft{color:#fd8}small{color:#aaa}</style>'
+    + `<h1>s995 agent playtest (OT3-159) <span class="${v.pass ? 'ok' : 'bad'}">${v.pass ? 'PASS' : 'FAIL'}</span></h1>`
+    + `<p>run ${esc(report.runId)}; ${esc(report.startedAt)} to ${esc(report.finishedAt)}; ${esc(report.config?.parties)} parties of ${esc(report.config?.size)}`
+    + `${report.config?.sequential ? ', one party after the other' : ', both parties at once'}; rules: <code>${esc(report.rules)}</code></p>`;
+  if (!v.pass) h += `<h2 class="bad">Why it failed (${v.reasons.length})</h2><ul>${v.reasons.slice(0, 200).map((r) => `<li>${esc(cut(r, 600))}</li>`).join('')}</ul>`;
+  h += '<h2>Renderers</h2><table><tr><th>client</th><th>WebGL renderer</th><th></th></tr>';
+  for (const [label, r] of Object.entries(report.renderers ?? {})) h += `<tr><td>${esc(label)}</td><td>${esc(r.renderer)}</td><td class="${r.ok ? 'ok' : 'bad'}">${r.ok ? 'GPU' : esc(r.why)}</td></tr>`;
+  h += '</table>';
+  for (const p of report.layout ?? []) {
+    h += `<h2>${esc(p.id)}: ${esc(p.title)} (${esc(p.quest)})</h2><p>${p.members.map((m) => `<b>${esc(m.label)}</b> ${esc(ROLE_TEXT[m.role] ?? m.role)}`).join('<br>')}</p>`;
+    h += `<table><tr><th>beat</th>${p.members.map((m) => `<th>${esc(m.label)}</th>`).join('')}</tr>`;
+    for (const b of (report.beats ?? []).filter((x) => x.party === p.id)) {
+      const mark = b.ok ? '' : ' class="bad"';
+      h += `<tr><th${mark}>${esc(b.beat)}<br><small>${Math.round((b.ms ?? 0) / 1000)} s${b.ok ? '' : ' FAILED'}</small></th>`;
+      for (const m of p.members) {
+        const s = b.members?.[m.label];
+        if (!s) { h += '<td><small>no reading</small></td>'; continue; }
+        const stage = s.journal ? Object.entries(s.journal).filter(([k]) => k.toLowerCase() === p.quest).map(([, x]) => x)[0] : undefined;
+        h += `<td>${s.shot ? `<a href="${esc(s.shot)}"><img src="${esc(s.shot)}" loading="lazy"></a>` : '<small>no screenshot</small>'}`
+          + `<small>${esc(s.cell)} · ${esc(p.quest)} ${esc(stage ?? '-')} · gold ${esc(s.gold)}${s.busy && s.busy !== 'none' ? ` · ${esc(s.busy)}` : ''}${s.downed ? ' · DOWNED' : ''}`
+          + `${Object.keys(s.invDelta ?? {}).length ? `<br>inv ${esc(JSON.stringify(s.invDelta))}` : ''}`
+          + `${(s.lines ?? []).length ? `<br><span class="soft">${s.lines.length} line(s)</span>` : ''}</small></td>`;
+      }
+      h += '</tr>';
+    }
+    h += '</table>';
+  }
+  if ((report.coast ?? []).length) {
+    h += '<h2>Coast stops (OT3-811: the land must be drawn)</h2><table><tr><th>member</th><th>view</th><th>frame</th></tr>';
+    for (const c of report.coast) {
+      h += `<tr><td>${esc(c.member)}<br><small>${esc(c.cell)}</small></td><td>${esc(c.view)}</td><td><a href="${esc(c.file)}"><img src="${esc(c.file)}" loading="lazy"></a>`
+        + `<small>${esc(c.colours)} colours, mean lum ${Math.round(Number(c.meanLum) || 0)}, band lum ${Math.round(Number(c.bandLum) || 0)}</small></td></tr>`;
+    }
+    h += '</table>';
+  }
+  const table = (title, rows, cols) => {
+    let t = `<h2>${esc(title)} (${rows.length})</h2>`;
+    if (!rows.length) return t + '<p><small>none</small></p>';
+    t += `<table><tr>${cols.map(([c]) => `<th>${esc(c)}</th>`).join('')}</tr>`;
+    for (const r of rows) t += `<tr>${cols.map(([, f]) => `<td>${f(r)}</td>`).join('')}</tr>`;
+    return t + '</table>';
+  };
+  h += table('Checks', report.checks ?? [], [
+    ['', (c) => `<span class="${c.ok ? 'ok' : 'bad'}">${c.ok ? 'ok' : 'FAIL'}</span>`],
+    ['party / beat', (c) => esc(`${c.party ?? ''} ${c.beat ?? ''}`)], ['check', (c) => esc(c.id)], ['why', (c) => esc(cut(c.why))]]);
+  h += table('Blocks', report.blocks ?? [], [['party / beat', (b) => esc(`${b.party} ${b.beat}`)], ['who', (b) => esc(b.who)], ['why', (b) => esc(cut(b.why, 900))]]);
+  h += table('Anomaly lines', report.anomalies ?? [], [
+    ['', (a) => `<span class="${a.hard ? 'bad' : 'soft'}">${a.hard ? 'HARD' : 'soft'} ${esc(a.cls)}</span>`],
+    ['party / who', (a) => esc(`${a.party ?? 'world'} ${a.who ?? ''}`)], ['source', (a) => esc(a.source)], ['line', (a) => `<code>${esc(cut(a.text, 500))}</code><br><small>${esc(a.why)}</small>`]]);
+  h += table('Soft findings', report.soft ?? [], [['party / beat', (s) => esc(`${s.party ?? ''} ${s.beat ?? ''}`)], ['kind', (s) => esc(s.kind)], ['what', (s) => esc(cut(s.text, 900))]]);
+  return h + '\n';
+}
+
+/** Soft budgets per beat (a slower beat is a finding, never a failure). */
+export const BEAT_BUDGET_MS = Object.freeze({ boot: 12 * 60_000, fight: 15 * 60_000, rats: 20 * 60_000, strider: 8 * 60_000, default: 6 * 60_000 });
+export const budgetOf = (beat) => BEAT_BUDGET_MS[beat] ?? BEAT_BUDGET_MS[String(beat).split('-')[0]] ?? BEAT_BUDGET_MS.default;

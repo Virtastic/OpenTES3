@@ -152,7 +152,9 @@ done
 # OT3-257: EVERY MEASURE_* the host sets reaches the container. The list above named only s470's
 # and s471's, so s742's MEASURE_TIER, s850's MEASURE_NET_*, s905's and s989's knobs were dropped
 # silently and each ran its defaults (PERF_MACHINE too, for s989's machine tag).
-for v in $(compgen -e | grep -E '^(MEASURE_[A-Z0-9_]+|PERF_MACHINE)$' || true); do
+# OT3-159: PLAYTEST_* likewise (s995, the agent-run playtest: PLAYTEST_ON, _PARTIES, _SIZE,
+# _SEQUENTIAL, _DOWNED, _TIMEOUT_MIN, _OUT; docs/MEASUREMENTS.md).
+for v in $(compgen -e | grep -E '^(MEASURE_[A-Z0-9_]+|PLAYTEST_[A-Z0-9_]+|PERF_MACHINE)$' || true); do
   case " $PASS_ENV " in *" -e $v "*) ;; *) PASS_ENV="$PASS_ENV -e $v" ;; esac
 done
 PEER_RES=/usr/local/share/openmw/resources/vfs
