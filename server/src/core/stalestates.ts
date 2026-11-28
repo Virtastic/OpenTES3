@@ -30,6 +30,19 @@
 // anomaly once per distinct claim, observe only: nothing is refused, no message is sent.
 // HONEST LATENESS LOSES NOTHING: a peer report that arrives late still merges as before (it is
 // not gated on freshness), and every way an honest client raises a state has a cause above.
+//
+// OT3-973: THE SAME CAUSES WHILE THE REPORT IS FRESH (mode 'fresh'). The fresh-report merge took
+// the client's charge in both directions and any condition rise, so a modified client that kept
+// driving refilled and repaired for free -- the fresh path had become the weaker of the two. In
+// 'fresh' mode the record (the peer's last word, merged) is the base each claimed stack is judged
+// against, and only where the claim differs from it: a raise of condition or charge needs the
+// same server-seen cause as above (else the record's, charge clipped to record + natural, counted
+// once per distinct claim); spending charge stands (a cast is the client's); the rest stays the
+// one-writer rule's -- wear on a non-`own` stack and the soul are the peer's (a lower claimed
+// condition, a soul the claim swaps or drops, keep the record's, uncounted: the client's engine
+// trails the peer), a soul fills an empty gem only on a pickup credit, and a field the claim
+// leaves out keeps the record's. The peer's own report never passes through here: it merges in
+// handleAvatarItemStatesBatch as the engine's truth.
 import type { ItemStateDoc } from '../persist/playerstore';
 import type { Player } from './players';
 
@@ -69,6 +82,9 @@ export interface StaleJudgeArgs {
   pickedSoul?: (recId: string, soul: string) => boolean;
   /** The peer changed record stack `i` after the client's snapshot (OT3-278 statesSeen). */
   stalePeer?: (recId: string, i: number) => boolean;
+  /** OT3-973: 'fresh' while the peer reports the avatar (wear and the soul are the peer's, see
+   *  the header); 'stale' (the default) otherwise. */
+  mode?: 'stale' | 'fresh';
 }
 
 export type StaleUnbelieved = { recId: string; field: 'soul' | 'condition' | 'charge'; claimed: string | number | null; kept: string | number | null };
@@ -128,13 +144,20 @@ export function judgeStaleStates(a: StaleJudgeArgs): StaleJudgeResult {
   const natural = Math.max(0, a.causes.naturalCharge);
   const states: Record<string, ItemStateDoc[]> = {};
 
+  const fresh = a.mode === 'fresh';
   const judge = (recId: string, mine: ItemStateDoc, base: ItemStateDoc): ItemStateDoc => {
     const max = a.max?.(recId);
     const out: ItemStateDoc = {};
     if (mine.n !== undefined) out.n = mine.n;
     if (mine.own) out.own = true;
     // condition
-    if (val(mine.condition) <= val(base.condition)) {
+    if (fresh && mine.condition === undefined) {
+      if (base.condition !== undefined) out.condition = base.condition; // left out: the record's
+    } else if (fresh && !mine.own && val(mine.condition) <= val(base.condition)) {
+      // Wear is the peer's (it swings the weapon); a stack it has no figure for takes the claim.
+      const c = base.condition ?? mine.condition;
+      if (c !== undefined) out.condition = c;
+    } else if (val(mine.condition) <= val(base.condition)) {
       if (mine.condition !== undefined) out.condition = mine.condition;
     } else if (repairs > 0) {
       repairs--; explained.repair++;
@@ -144,7 +167,9 @@ export function judgeStaleStates(a: StaleJudgeArgs): StaleJudgeResult {
       unbelieved.push({ recId, field: 'condition', claimed: mine.condition ?? null, kept: base.condition ?? null });
     }
     // charge
-    if (val(mine.charge) <= val(base.charge)) {
+    if (fresh && mine.charge === undefined) {
+      if (base.charge !== undefined) out.charge = base.charge; // left out: the record's
+    } else if (val(mine.charge) <= val(base.charge)) {
       if (mine.charge !== undefined) out.charge = mine.charge;
     } else if (val(mine.charge) <= base.charge! + natural + 0.5 || (max?.ch !== undefined && max.ch > 0 && base.charge! + natural >= max.ch)) {
       explained.natural++;
@@ -158,7 +183,12 @@ export function judgeStaleStates(a: StaleJudgeArgs): StaleJudgeResult {
       unbelieved.push({ recId, field: 'charge', claimed: mine.charge ?? null, kept });
     }
     // soul
-    if (mine.soul === undefined || soulEq(mine.soul, base.soul)) {
+    if (fresh) {
+      // The peer's outright (the trap resolves in the avatar's gem); the one soul a client may
+      // name is one the server handed it in a placement it picked up, on a stack holding none.
+      if (base.soul !== undefined) out.soul = base.soul;
+      else if (mine.soul !== undefined && a.pickedSoul?.(recId, mine.soul)) { explained.picked++; out.soul = mine.soul; }
+    } else if (mine.soul === undefined || soulEq(mine.soul, base.soul)) {
       if (mine.soul !== undefined) out.soul = base.soul!; // the record's spelling
     } else if (a.pickedSoul?.(recId, mine.soul)) {
       explained.picked++;

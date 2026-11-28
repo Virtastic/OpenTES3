@@ -48,14 +48,14 @@ test('dropStateOf: a recorded soul, a picked-up soul, and the matching stack', (
   assert.equal(spent, 1, 'the credit is spent');
 });
 
-test('dropStateOf: wear is the record\'s, a repair and charge the client\'s, all clamped', () => {
+test('dropStateOf: wear is the record\'s, a repair on a cause and a spend the client\'s, all clamped', () => {
   const worn = [{ n: 1, condition: 900 }, { n: 1, condition: 37 }];
   assert.deepEqual(dropStateOf({ claim: {}, bucket: [{ n: 1, condition: 37 }], recorded: true }).state, { condition: 37 },
     'wear left out of the claim is still worn');
   assert.deepEqual(dropStateOf({ claim: { condition: 20 }, bucket: [{ n: 1, condition: 37 }], recorded: true }).state, { condition: 37 },
     'a lower claim is the peer\'s wear question, not the client\'s');
-  assert.deepEqual(dropStateOf({ claim: { condition: 50 }, bucket: [{ n: 1, condition: 37 }], recorded: true, max: { h: 40 } }).state, { condition: 40 },
-    'a repair stands, up to the maximum');
+  assert.deepEqual(dropStateOf({ claim: { condition: 50 }, bucket: [{ n: 1, condition: 37 }], recorded: true, max: { h: 40 },
+    causes: { repairs: Infinity, naturalCharge: 0 } }).state, { condition: 40 }, 'a repair on a cause (a smith) stands, up to the maximum');
   assert.equal(dropStateOf({ claim: { condition: 37 }, bucket: worn, recorded: true }).stack, 1, 'the nearest stack');
   assert.deepEqual(dropStateOf({ claim: { charge: 40 }, bucket: [{ n: 1, charge: 120 }], recorded: true }).state, { charge: 40 });
   assert.deepEqual(dropStateOf({ claim: {}, bucket: [{ n: 1, charge: 40 }], recorded: true }).state, { charge: 40 });

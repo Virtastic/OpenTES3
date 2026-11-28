@@ -143,6 +143,9 @@ export interface StateCtx {
   // OT3-322 (M1): an item's true maximum condition (h) and enchantment charge (ch) from the
   // content table (ContentTable.itemMax). Absent/undefined = the sanity bound only.
   itemMax?(id: string): { h?: number; ch?: number } | undefined;
+  // OT3-973: an item's client-only-wear kind (ContentTable.ownKind). Absent or 'unchecked' = the
+  // client's `own` tag is taken as claimed.
+  ownKind?(id: string): string | undefined | 'unchecked';
   // OT3-322 (M2): Downed.respawnOwed. Absent = no downed rules.
   respawnOwed?(player: Player): boolean;
   // OT3-9: the most base attributes/skills chargen can give this pick (ContentTable). Absent or
@@ -1816,7 +1819,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   countInventory(player, before, out); // OT3-189
   itemSources.observe(player, before, out); // OT3-278: observe only, reads both maps
   const ownKinds = new Map<string, string>();
-  const states = parseItemStatesL(tbl(body.get('itemStates')), ctx.itemMax, ownKinds);
+  const states = parseItemStatesL(tbl(body.get('itemStates')), ctx.itemMax, ownKinds, ctx.ownKind);
   // OT3-278: the newest SelfItemStates counter this client had applied when it took this
   // snapshot. Absent from an older client: its claims are taken as before.
   const seenRaw = finite(body.get('statesSeen'));
@@ -1844,7 +1847,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
         pickedSoul: (rid, soul) => takePickedSoul(player, rid, soul),
         stalePeer: (rid, i) => stalePeerChange(player, rid, i, statesSeen),
       });
-      noteStaleJudgement(ctx, player, judged);
+      noteStaleJudgement(ctx, player, judged, 'stale');
       if (Object.keys(judged.states).length > 0) doc.itemStates = judged.states;
       else delete doc.itemStates;
     } else {
@@ -1852,36 +1855,29 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
       // the client alone does vanish under the avatar's next report: a cast from an
       // enchanted item (its CHARGE dropped only on the client -- casting from items was
       // free), a repair (CONDITION rose only on the client -- hammers did nothing), and a
-      // soul-gem recharge (charge rose). So: charge is the client's in both directions --
-      // the avatar spends it only on cast-on-strike, which its own report still lowers --
-      // and condition may be RAISED by the client (repair) while wear stays the peer's. The
-      // soul stays the peer's: the trap resolves where the kill happens, in the avatar's gem.
-      // A record tagged `own` (#233: lockpick/probe/repair uses, torch burn) wears only on the
-      // client -- the avatar's copy is never used -- so its condition is copied wholesale.
-      const merged: Record<string, ItemStateDoc[]> = { ...(doc.itemStates ?? {}) };
-      for (const [recId, bucket] of Object.entries(states)) {
-        const have = merged[recId] ?? [];
-        merged[recId] = bucket.map((mine, i) => {
-          const theirs = have[i] ?? {};
-          // `own` is the CLIENT's current claim, never inherited from the doc (340: not sticky).
-          const out: ItemStateDoc = { ...theirs, ...(mine.n !== undefined ? { n: mine.n } : {}) };
-          // OT3-278: a snapshot taken before this client applied the peer's latest change to
-          // this stack (wear, a drain) is not a claim about it: its figure is the old one, and
-          // taking it raised the record back (a free repair or refill once per report).
-          if (stalePeerChange(player, recId, i, statesSeen)) return out;
-          delete out.own;
-          if (mine.own) out.own = true;
-          if (mine.charge !== undefined) out.charge = mine.charge;
-          if (mine.condition !== undefined && (mine.own || theirs.condition === undefined || mine.condition > theirs.condition)) {
-            out.condition = mine.condition;
-          }
-          // OT3-961: the one soul a client may name -- one the server handed it in a placement
-          // it picked up (core/pickedsouls.ts), on a stack the record holds no soul for.
-          if (mine.soul !== undefined && theirs.soul === undefined && takePickedSoul(player, recId, mine.soul)) out.soul = mine.soul;
-          return out;
-        });
-      }
-      doc.itemStates = merged;
+      // soul-gem recharge (charge rose). So spent charge is the client's, and so is a raise of
+      // condition or charge -- but since OT3-973 only on a cause the server saw (a hammer's use,
+      // a smith, a soul gem used, the natural recharge since the last declaration), the same
+      // rule as the stale path: taken "in both directions", a client that kept driving refilled
+      // and repaired for free. Wear stays the peer's, and so does the soul: the trap resolves
+      // where the kill happens, in the avatar's gem (OT3-961: one picked up from the world is the
+      // exception). A record tagged `own` (#233: lockpick/probe/repair uses, torch burn) wears
+      // only on the client -- the avatar's copy is never used -- so its wear is the client's.
+      // Stacks are paired with the record's by state (core/stalestates.ts pairStacks): a pack
+      // that dropped the worse of two swords is not a repair of the better one. The peer's own
+      // report is not judged: it merges as the engine's truth (handleAvatarItemStatesBatch).
+      const judged = judgeStaleStates({
+        claim: states, record: storedStates, countNow: new Map(out.map((i) => [i.id, i.n])),
+        causes: staleCauses(player, storedStates, states, ownKinds, before, out, goldAfter < goldBefore, ctx.itemMax),
+        max: (rid) => ctx.itemMax?.(rid),
+        pickedSoul: (rid, soul) => takePickedSoul(player, rid, soul),
+        // OT3-278: a snapshot taken before this client applied the peer's latest change to a
+        // stack (wear, a drain) is not a claim about it: the record's stack stands.
+        stalePeer: (rid, i) => stalePeerChange(player, rid, i, statesSeen),
+        mode: 'fresh',
+      });
+      noteStaleJudgement(ctx, player, judged, 'fresh');
+      doc.itemStates = { ...storedStates, ...judged.states };
     }
     stampItemStates(player, storedStates, doc.itemStates ?? {}, 'v');
     markItemStates(player);
@@ -2206,33 +2202,51 @@ function staleCauses(player: Player, stored: Record<string, ItemStateDoc[]>, cla
     repairs += Math.max(0, spent, (before.get(rid) ?? 0) - (after.get(rid) ?? 0));
   }
   // An NPC smith: the repair window open lately and gold gone from the pack lately.
-  const serviceAt = repairServiceSeen.get(player)?.at;
-  const goldGone = goldFell || (player.goldPeak !== undefined && now - player.goldPeak.at <= SERVICE_MS);
-  if (serviceAt !== undefined && now - serviceAt <= SERVICE_MS && goldGone) repairs = Infinity;
+  if (smithRepairSeen(player, goldFell, now)) repairs = Infinity;
   // A soul-gem recharge: a soul the record held is gone (the gem used up, or Azura's Star emptied).
   let recharges = 0;
   for (const rid of Object.keys(stored)) recharges += Math.max(0, soulsIn(stored[rid]) - soulsIn(claim[rid]));
-  // Natural recharge since the record's last word on the states: wall time, and the rests and
-  // waits the server moved this character's clock for (World::advanceTime recharges those).
+  return { repairs, recharges, naturalCharge: naturalChargeSince(player, now) };
+}
+function smithRepairSeen(player: Player, goldFell: boolean, now: number): boolean {
+  const serviceAt = repairServiceSeen.get(player)?.at;
+  const goldGone = goldFell || (player.goldPeak !== undefined && now - player.goldPeak.at <= SERVICE_MS);
+  return serviceAt !== undefined && now - serviceAt <= SERVICE_MS && goldGone;
+}
+/** Natural recharge since the client's last declaration (markItemStates): wall time, and the
+ *  rests and waits the server moved this character's clock for (World::advanceTime recharges those). */
+function naturalChargeSince(player: Player, now: number): number {
   const base = player.itemStatesAt ?? player.joinedWorldAt ?? now;
   const restH = Math.max(0, (player.restHoursTotal ?? 0) - (player.itemStatesRestMark ?? 0));
-  const naturalCharge = (Math.max(0, now - base) / 1000 + restH * REAL_S_PER_REST_HOUR) * STALE_RECHARGE_PER_S;
-  return { repairs, recharges, naturalCharge };
+  return (Math.max(0, now - base) / 1000 + restH * REAL_S_PER_REST_HOUR) * STALE_RECHARGE_PER_S;
 }
-/** The record's item states were just written from a declaration or a peer report. */
+/** OT3-973: what explains a raise at a drop (core/dropstate.ts): a smith's repair service seen
+ *  lately (with gold gone), and the natural recharge since the last declaration. A hammer's use
+ *  or a soul gem spent shows only in a declaration, so a drop cannot see one. */
+export function dropRaiseCauses(player: Player, now = Date.now()): { repairs: number; naturalCharge: number } {
+  return { repairs: smithRepairSeen(player, false, now) ? Infinity : 0, naturalCharge: naturalChargeSince(player, now) };
+}
+/** The record's item states were just written from a declaration. OT3-973: a peer report does
+ *  not move this mark: it can only lower a charge (handleAvatarItemStatesBatch's min), so the
+ *  natural recharge an honest client accrues runs from its own last declaration; reset by every
+ *  report (several a second while driving), the allowance was a fraction of what the engine
+ *  recharges between two declarations. */
 function markItemStates(p: Player, now = Date.now()): void {
   p.itemStatesAt = now;
   p.itemStatesRestMark = p.restHoursTotal ?? 0;
 }
 const STALE_LOG_MS = 30_000;
 const MAX_STALE_SEEN = 256;
-function noteStaleJudgement(ctx: StateCtx, player: Player, r: StaleJudgeResult): void {
+/** Counts a judged declaration: 'stale' with no fresh peer report (OT3-968), 'fresh' while the
+ *  peer reports the avatar (OT3-973). One metric, one anomaly kind and one log line per path. */
+function noteStaleJudgement(ctx: StateCtx, player: Player, r: StaleJudgeResult, path: 'stale' | 'fresh'): void {
+  const counter = path === 'stale' ? metrics.staleItemStates : metrics.raisedItemStates;
   for (const k of ['repair', 'recharge', 'natural', 'picked'] as const) {
-    if (r.explained[k] > 0) metrics.staleItemStates.inc({ result: k }, r.explained[k]);
+    if (r.explained[k] > 0) counter.inc({ result: k }, r.explained[k]);
   }
   if (r.unbelieved.length === 0) return;
   // Once per distinct claim: a client that keeps declaring what it was not believed on (its
-  // engine still shows it) is one anomaly, not one per declaration.
+  // engine still shows it) is one anomaly, not one per declaration -- whichever path judged it.
   const seen = (player.staleClaimsSeen ??= new Set());
   const fresh = r.unbelieved.filter((u) => {
     const key = `${u.recId}:${u.field}:${String(u.claimed)}`;
@@ -2242,13 +2256,14 @@ function noteStaleJudgement(ctx: StateCtx, player: Player, r: StaleJudgeResult):
     return true;
   });
   for (const u of fresh) {
-    metrics.staleItemStates.inc({ result: `kept_${u.field}` });
-    ctx.noteAnomaly?.(player.accountKey, `item_state_stale_${u.field}`);
+    counter.inc({ result: `kept_${u.field}` });
+    ctx.noteAnomaly?.(player.accountKey, `item_state_${path === 'stale' ? 'stale' : 'raise'}_${u.field}`);
   }
   const now = Date.now();
   if (fresh.length > 0 && (player.staleLoggedAt === undefined || now - player.staleLoggedAt >= STALE_LOG_MS)) {
     player.staleLoggedAt = now;
-    log('warn', 'state.item_state_stale_unbelieved', { player: player.name, account: player.accountKey, mode: 'observe',
+    log('warn', path === 'stale' ? 'state.item_state_stale_unbelieved' : 'state.item_state_raise_unbelieved', {
+      player: player.name, account: player.accountKey, mode: 'observe',
       claims: fresh.slice(0, 8).map((u) => `${u.field}:${u.recId}:${String(u.claimed)}->${String(u.kept)}`) });
   }
 }
@@ -2338,7 +2353,8 @@ export function observeItemRestore(player: Player, stored: Record<string, ItemSt
   return unexplained;
 }
 
-export function parseItemStatesL(raw: LTable | undefined, maxOf?: StateCtx['itemMax'], kinds?: Map<string, string>): Record<string, ItemStateDoc[]> {
+export function parseItemStatesL(raw: LTable | undefined, maxOf?: StateCtx['itemMax'], kinds?: Map<string, string>,
+  kindOf?: StateCtx['ownKind']): Record<string, ItemStateDoc[]> {
   const states: Record<string, ItemStateDoc[]> = {};
   if (!raw) return states;
   for (const [k, v] of raw) {
@@ -2362,10 +2378,20 @@ export function parseItemStatesL(raw: LTable | undefined, maxOf?: StateCtx['item
       if (cond !== undefined && cond >= 0) one.condition = clampState(cond, max?.h, 'condition_over_max');
       if (charge !== undefined && charge >= 0) one.charge = clampState(charge, max?.ch, 'charge_over_max');
       if (soul) one.soul = soul;
-      const kind = t.get('t');
-      if (t.get('own') === true && typeof kind === 'string' && OWN_WEAR_TYPES.has(kind)) {
-        one.own = true;
-        kinds?.set(id, kind); // OT3-968: which `own` records are repair tools (a repair's cause)
+      const claimedKind = t.get('t');
+      if (t.get('own') === true && typeof claimedKind === 'string' && OWN_WEAR_TYPES.has(claimedKind)) {
+        // OT3-973: the tag is the client's word, and it moves wear off the peer (the peer merge
+        // keeps the record's condition for an `own` stack) and makes a stack a repair tool (a
+        // repair's cause). So it holds only for a record the content table says wears on the
+        // client, as the table's kind: a sword tagged `own` would never wear, a hammer tagged
+        // `Lockpick` (or a sword tagged `Repair`) would be no cause, or a cause it is not.
+        const known = kindOf ? kindOf(id) : 'unchecked';
+        const kind = known === 'unchecked' ? claimedKind : known;
+        if (kind !== undefined) {
+          one.own = true;
+          kinds?.set(id, kind); // OT3-968: which `own` records are repair tools (a repair's cause)
+        }
+        if (known !== 'unchecked' && known !== claimedKind) metrics.itemRestoreUnexplained.inc({ kind: 'own_kind_mismatch' });
       }
       bucket.push(one);
       if (bucket.length >= MAX_COUNT) break;
@@ -2556,7 +2582,6 @@ export function handleAvatarItemStatesBatch(ctx: StateCtx, sender: Player, value
       }
       const next = { ...kept, ...merged };
       stampItemStates(p, have, next, 'pv');
-      markItemStates(p);
       if (Object.keys(next).length > 0) doc.itemStates = next;
       else delete doc.itemStates;
     }, 'sweep');

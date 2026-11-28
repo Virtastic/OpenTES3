@@ -63,7 +63,7 @@ const nonEmpty = (v: unknown): boolean => !!v && typeof v === 'object' && Object
 // integration (OT3-278): questCarriers/questContainers are derived from the data too (quest-items.mjs).
 // questItems is BOTH: the generator derives it and the operator may add to it, so the two lists
 // are joined (loadDoc), never one shadowing the other.
-const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'constantCures', 'itemMax', 'itemValues', 'factions',
+const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'constantCures', 'itemMax', 'itemValues', 'ownKinds', 'factions',
   'questCarriers', 'questContainers', 'npcNames', 'rewardArtifacts', 'magic']);
 
 interface ContentTableDoc {
@@ -106,6 +106,9 @@ interface ContentTableDoc {
   itemMax?: Record<string, { h?: number; ch?: number }>;
   // OT3-585: item id -> the record's base value (gold).
   itemValues?: Record<string, number>;
+  // OT3-973: item id -> 'Lockpick' | 'Probe' | 'Repair' | 'Light' for the records whose wear is the
+  // client's alone (#233 `own`). Absent (an older table) = the client's tag is taken unchecked.
+  ownKinds?: Record<string, string>;
   // OT3-278: FACT record id (lowercased) -> how many ranks it has (RNAM count). Absent = unchecked.
   factions?: Record<string, number>;
   // OT3-581: magic effect id (Lua's) -> MGEF base cost, and the enchanting GMSTs.
@@ -901,6 +904,12 @@ export class ContentTable {
   }
   itemMax(id: string): { h?: number; ch?: number } | undefined {
     return ownOf(this.doc.itemMax, id);
+  }
+  /** OT3-973: the client-only-wear kind of this item record (#233 `own`): 'Lockpick', 'Probe',
+   *  'Repair' or 'Light'; undefined = none of those; 'unchecked' = the table has no such section. */
+  ownKind(id: string): string | undefined | 'unchecked' {
+    if (!this.doc.ownKinds || Object.keys(this.doc.ownKinds).length === 0) return 'unchecked';
+    return ownOf(this.doc.ownKinds, id);
   }
   /** OT3-585: an item record's base value; undefined = the table carries no values (one built
    *  before the generator wrote them) or does not know this id. */

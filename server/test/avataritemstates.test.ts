@@ -75,7 +75,9 @@ test('the peer\'s item-state report lands in the doc and reaches the owner', asy
 test("while peer states are fresh the client's states merge per field: repairs and spends land, wear stays the peer's", async (t) => {
   const { peer, a } = await world(t);
   drive(t, a);
-  a.sendEvent('PlayerInventory', { items: [{ id: 'iron_longsword', n: 1 }] });
+  // OT3-973: the hammer the repair below is made with (its uses: an `own` Repair stack).
+  a.sendEvent('PlayerInventory', { items: [{ id: 'iron_longsword', n: 1 }, { id: 'repair_prongs', n: 1 }],
+    itemStates: { repair_prongs: [{ n: 1, condition: 25, own: true, t: 'Repair' }] } });
   await new Promise((r) => setTimeout(r, 150));
   const reporter = setInterval(() => peer.sendEvent('AvatarItemStatesBatch', {
     entries: [{ id: a.playerId, itemStates: { iron_longsword: [{ condition: 37 }] } }],
@@ -83,7 +85,8 @@ test("while peer states are fresh the client's states merge per field: repairs a
   t.after(() => clearInterval(reporter));
   await a.waitEvent('SelfItemStates');
 
-  // The client repairs the sword (condition UP: the client alone swings hammers), spends the
+  // The client repairs the sword (condition UP: the client alone swings hammers -- one use of
+  // the prongs in the same snapshot, the cause the server sees, OT3-973), spends the
   // charge of a ring (charge DOWN: the client alone casts from items), claims a soul in the
   // gem it carries (the peer alone fills gems -- the kill resolves there), and a new stack of
   // gold. Repair and spend must land; the soul must not; the count is the client's as before.
@@ -96,9 +99,10 @@ test("while peer states are fresh the client's states merge per field: repairs a
   await a.waitEvent('SelfItemStates', (v) => Boolean((v as { itemStates?: Record<string, unknown> })?.itemStates?.ring_of_fire));
   peer.inbox.events.length = 0;
   a.sendEvent('PlayerInventory', {
-    items: [{ id: 'iron_longsword', n: 1 }, { id: 'ring_of_fire', n: 1 }, { id: 'misc_soulgem_common', n: 1 }, { id: 'gold_001', n: 40 }],
+    items: [{ id: 'iron_longsword', n: 1 }, { id: 'repair_prongs', n: 1 }, { id: 'ring_of_fire', n: 1 }, { id: 'misc_soulgem_common', n: 1 }, { id: 'gold_001', n: 40 }],
     itemStates: {
       iron_longsword: [{ condition: 999 }], ring_of_fire: [{ charge: 10 }], misc_soulgem_common: [{ soul: 'golden_saint' }],
+      repair_prongs: [{ n: 1, condition: 24, own: true, t: 'Repair' }],
     },
   });
   const st = await peer.waitEvent('AvatarState',
@@ -306,11 +310,15 @@ test('a report whose stacks count a different number than the owner holds does n
 // applied (vSeen), the client which SelfItemStates it has applied (statesSeen).
 type States = Record<string, { n?: number; condition?: number; charge?: number }[]>;
 type AvBody = { id?: number; itemStates?: States; itemStatesV?: Record<string, number[]>; inventory?: { id: string }[] };
+// OT3-973: a repair is taken on a cause the server saw -- here a use of the prongs (an `own`
+// Repair stack whose uses fall in the same snapshot).
+const PRONGS = { id: 'repair_prongs', n: 1 };
+const prongs = (uses: number) => ({ n: 1, condition: uses, own: true, t: 'Repair' });
 
 test('AvatarState stamps a client change (repair) and not the echo of the peer\'s own report (OT3-278)', async (t) => {
   const { peer, a } = await world(t);
   drive(t, a);
-  a.sendEvent('PlayerInventory', { items: [{ id: 'iron_longsword', n: 1 }], itemStates: { iron_longsword: [{ n: 1, condition: 100 }] } });
+  a.sendEvent('PlayerInventory', { items: [{ id: 'iron_longsword', n: 1 }, PRONGS], itemStates: { iron_longsword: [{ n: 1, condition: 100 }], repair_prongs: [prongs(25)] } });
   const first = await peer.waitEvent('AvatarState', (v) => (v as AvBody).id === a.playerId);
   const v0 = (first.value as AvBody).itemStatesV?.iron_longsword?.[0] ?? 0;
   assert.ok(v0 > 0, 'a newly acquired stack with a state is a client change the peer must apply');
@@ -321,15 +329,15 @@ test('AvatarState stamps a client change (repair) and not the echo of the peer\'
   assert.ok(typeof seq === 'number' && seq > v0, `SelfItemStates carries the stamp counter (${seq})`);
   // The client echoes the worn figure (no change of its own) with a new stack of gold.
   peer.inbox.events.length = 0;
-  a.sendEvent('PlayerInventory', { items: [{ id: 'iron_longsword', n: 1 }, { id: 'gold_001', n: 5 }],
-    itemStates: { iron_longsword: [{ n: 1, condition: 80 }] }, statesSeen: seq });
+  a.sendEvent('PlayerInventory', { items: [{ id: 'iron_longsword', n: 1 }, { id: 'gold_001', n: 5 }, PRONGS],
+    itemStates: { iron_longsword: [{ n: 1, condition: 80 }], repair_prongs: [prongs(25)] }, statesSeen: seq });
   const echo = await peer.waitEvent('AvatarState', (v) => Boolean((v as AvBody).inventory?.some((i) => i.id === 'gold_001')));
   assert.equal((echo.value as AvBody).itemStatesV?.iron_longsword?.[0] ?? 0, v0,
     "the peer's own wear coming back through the record is no client change: the body keeps its newer wear");
-  // The client repairs to 95.
+  // The client repairs to 95 (one use of the prongs: the cause, OT3-973).
   peer.inbox.events.length = 0;
-  a.sendEvent('PlayerInventory', { items: [{ id: 'iron_longsword', n: 1 }, { id: 'gold_001', n: 5 }],
-    itemStates: { iron_longsword: [{ n: 1, condition: 95 }] }, statesSeen: seq });
+  a.sendEvent('PlayerInventory', { items: [{ id: 'iron_longsword', n: 1 }, { id: 'gold_001', n: 5 }, PRONGS],
+    itemStates: { iron_longsword: [{ n: 1, condition: 95 }], repair_prongs: [prongs(24)] }, statesSeen: seq });
   const rep = await peer.waitEvent('AvatarState', (v) => (v as AvBody).itemStates?.iron_longsword?.[0]?.condition === 95);
   assert.ok(((rep.value as AvBody).itemStatesV?.iron_longsword?.[0] ?? 0) > v0, 'a repair carries a newer stamp');
 });
@@ -337,14 +345,14 @@ test('AvatarState stamps a client change (repair) and not the echo of the peer\'
 test("a peer report older than the client's repair does not clip it; one that has applied it lowers it (OT3-278)", async (t) => {
   const { peer, a } = await world(t);
   drive(t, a);
-  a.sendEvent('PlayerInventory', { items: [{ id: 'iron_longsword', n: 1 }], itemStates: { iron_longsword: [{ n: 1, condition: 100 }] } });
+  a.sendEvent('PlayerInventory', { items: [{ id: 'iron_longsword', n: 1 }, PRONGS], itemStates: { iron_longsword: [{ n: 1, condition: 100 }], repair_prongs: [prongs(25)] } });
   const st0 = await peer.waitEvent('AvatarState', (v) => (v as AvBody).id === a.playerId);
   const v0 = (st0.value as AvBody).itemStatesV!.iron_longsword![0]!;
   peer.sendEvent('AvatarItemStatesBatch', { entries: [{ id: a.playerId, vSeen: v0, itemStates: { iron_longsword: [{ n: 1, condition: 80 }] } }] });
   const s1 = await a.waitEvent('SelfItemStates', (v) => (v as { itemStates?: States }).itemStates?.iron_longsword?.[0]?.condition === 80);
   peer.inbox.events.length = 0;
-  a.sendEvent('PlayerInventory', { items: [{ id: 'iron_longsword', n: 1 }],
-    itemStates: { iron_longsword: [{ n: 1, condition: 95 }] }, statesSeen: (s1.value as { seq: number }).seq });
+  a.sendEvent('PlayerInventory', { items: [{ id: 'iron_longsword', n: 1 }, PRONGS],
+    itemStates: { iron_longsword: [{ n: 1, condition: 95 }], repair_prongs: [prongs(24)] }, statesSeen: (s1.value as { seq: number }).seq });
   const rep = await peer.waitEvent('AvatarState', (v) => (v as AvBody).itemStates?.iron_longsword?.[0]?.condition === 95);
   const v1 = (rep.value as AvBody).itemStatesV!.iron_longsword![0]!;
   // The body has not applied the repair yet: it reports 75 (worn from 80) with vSeen v0.
@@ -489,7 +497,9 @@ test("s428: a stack that ARRIVES worn keeps the client's figure under a fresh pe
 test('a filled gem picked up from the world keeps its soul in the record while the peer reports (OT3-961)', async (t) => {
   const { server, peer, a } = await world(t);
   drive(t, a);
-  a.sendEvent('PlayerInventory', { items: [{ id: 'iron_longsword', n: 1 }] });
+  // OT3-973: the hammer the repair below is made with (its uses: an `own` Repair stack).
+  a.sendEvent('PlayerInventory', { items: [{ id: 'iron_longsword', n: 1 }, { id: 'repair_prongs', n: 1 }],
+    itemStates: { repair_prongs: [{ n: 1, condition: 25, own: true, t: 'Repair' }] } });
   await new Promise((r) => setTimeout(r, 150));
   const reporter = setInterval(() => peer.sendEvent('AvatarItemStatesBatch', {
     entries: [{ id: a.playerId, itemStates: { iron_longsword: [{ n: 1, condition: 37 }] } }],

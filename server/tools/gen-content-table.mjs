@@ -112,10 +112,16 @@ const factions = {};
 const VALUE_AT = { WEAP: ['WPDT', 4], ARMO: ['AODT', 8], CLOT: ['CTDT', 8, true], MISC: ['MCDT', 4], BOOK: ['BKDT', 4],
   ALCH: ['ALDT', 4], INGR: ['IRDT', 4], APPA: ['AADT', 12], LOCK: ['LKDT', 4], PROB: ['PBDT', 4], REPA: ['RIDT', 4], LIGH: ['LHDT', 4] };
 const itemValues = {};
+// OT3-973: the item records whose wear happens only on the client (#233: lockpick and probe uses,
+// a repair tool's uses, a light's burn time) -> the kind the client tags them with (identity.lua
+// OWN_WEAR_TYPES `t`). The server takes a client's `own` tag only for these, as their kind.
+const OWN_KIND = { LOCK: 'Lockpick', PROB: 'Probe', REPA: 'Repair', LIGH: 'Light' };
+const ownKinds = {};
 
 // OT3-322: an item record's magic and maxima. A later record replaces an earlier one's facts.
 function itemFacts(type, id, rec) {
-  delete itemEnch[id]; delete itemMax[id]; delete itemValues[id];
+  delete itemEnch[id]; delete itemMax[id]; delete itemValues[id]; delete ownKinds[id];
+  if (OWN_KIND[type]) ownKinds[id] = OWN_KIND[type];
   const [vs, vo, v16] = VALUE_AT[type] ?? [];
   const vd = vs ? sub(rec, vs) : undefined;
   if (vd && vd.length >= vo + (v16 ? 2 : 4)) itemValues[id] = Math.max(0, v16 ? vd.readUInt16LE(vo) : vd.readInt32LE(vo));
@@ -291,7 +297,7 @@ for (const n of Object.values(npcName)) { const k = n.toLowerCase(); nameCount.s
 const npcNames = [...nameCount].filter(([, c]) => c === 1).map(([k]) => k).sort();
 const doc = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : {};
 const quest = finish(questState, Array.isArray(doc.questItems) ? doc.questItems : []);
-Object.assign(doc, { items: [...items].sort(), spells, races, classes, factions, effects, objectEffects, dialogueEffects, constantCures, itemMax, itemValues,
+Object.assign(doc, { items: [...items].sort(), spells, races, classes, factions, effects, objectEffects, dialogueEffects, constantCures, itemMax, itemValues, ownKinds,
   questItems: quest.questItems, questCarriers: quest.questCarriers, questContainers: quest.questContainers, npcNames,
   rewardArtifacts: quest.rewardArtifacts, magic });
 writeFileSync(out, JSON.stringify(doc, null, 1) + '\n');

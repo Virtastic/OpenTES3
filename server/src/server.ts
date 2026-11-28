@@ -45,7 +45,7 @@ export type LayerTrigger = 'party' | 'operator' | 'gateway' | 'drain' | 'api';
 import { evictUnreferenced, scanFiles } from './core/recordevict';
 import { RecordStore } from './persist/recordstore';
 import { BanStore } from './persist/banstore';
-import { avatarStateBody, pushAvatarsToPeer, recentlyLeft, spendLeft, stampItemStates } from './core/playerstate';
+import { avatarStateBody, dropRaiseCauses, pushAvatarsToPeer, recentlyLeft, spendLeft, stampItemStates } from './core/playerstate';
 import { UNSTOLEN_GRACE_MS } from './core/stolen';
 import type { StateCtx } from './core/playerstate';
 import { WorldState } from './core/worldstate';
@@ -1100,8 +1100,15 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const r = dropStateOf({
       claim, bucket: key ? doc!.itemStates![key] : undefined, recorded: doc !== undefined,
       pickedSoul: (soul) => takePickedSoul(player, recordId, soul), max: contentTable.itemMax(recordId),
+      causes: dropRaiseCauses(player), // OT3-973: a raise needs a cause here too
     });
     metrics.dropStates.inc({ result: r.forgedSoul !== undefined ? 'forged_soul' : r.source });
+    for (const u of r.unbelieved ?? []) {
+      // OT3-973: observe -- the record's figure is placed, nothing is refused.
+      metrics.raisedItemStates.inc({ result: `drop_kept_${u.field}` });
+      moderation.noteAnomaly(player.accountKey, `drop_state_raise_${u.field}`);
+      log('info', 'object.drop_state_raise_unbelieved', { player: player.name, account: player.accountKey, recordId, field: u.field, claimed: u.claimed, kept: u.kept });
+    }
     if (r.forgedSoul !== undefined) {
       moderation.noteAnomaly(player.accountKey, 'drop_soul_forged');
       log('warn', 'object.drop_soul_forged', { player: player.name, account: player.accountKey, recordId, claimed: r.forgedSoul, fromInventory });
@@ -1356,6 +1363,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     knownClass: (id) => contentTable.knownClass(id),
     spellType: (id) => contentTable.spellType(id), // OT3-322: what a client may drop from its book
     itemMax: (id) => contentTable.itemMax(id), // OT3-322 (M1): condition/charge clamped to the record
+    ownKind: (id) => contentTable.ownKind(id), // OT3-973: a client's `own` tag checked against the record
     respawnOwed: (p) => downed?.respawnOwed(p) === true, // OT3-322 (M2): no heal off 0 before an owed respawn
     chargenCeiling: (a) => contentTable.chargenCeiling(a), // OT3-9: creation's stats, clamped at ChargenComplete
     chargenCeilingCheck: () => config.limits.chargenCeilingCheck, // OT3-654: observe until a playtest says

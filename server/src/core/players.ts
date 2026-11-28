@@ -139,8 +139,8 @@ export interface Player {
    *  only: the record, the avatar, a later trade and a relog all lost it. Memory only, bounded,
    *  each entry used once and expiring (playerstate.ts takePickedSoul). */
   pickedSouls?: { id: string; soul: string; at: number }[];
-  /** OT3-968: when the record's item states were last written from a declaration or a peer
-   *  report, and the session's rested/waited hours then (natural recharge since: stalestates.ts). */
+  /** OT3-968: when the record's item states were last written from a declaration (OT3-973: not a peer
+   *  report), and the session's rested/waited hours then (natural recharge since: stalestates.ts). */
   itemStatesAt?: number;
   itemStatesRestMark?: number;
   /** OT3-968: game hours the server skipped this character's clock this session (rest, wait, jail, travel). */

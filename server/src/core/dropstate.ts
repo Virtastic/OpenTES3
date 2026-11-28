@@ -16,11 +16,17 @@
 //              (the trap resolves where the kill happens), so a soul reaches the world only when
 //              a stack of that record holds it, or it is one this player just picked up (its
 //              pickedSouls credit, spent here). Any other claimed soul is dropped and counted.
-//   condition  the record's: wear is the peer's. A claim ABOVE it stands (a repair is the
-//              client's), as does any claim for an `own` record (#233) or a stack with no
-//              recorded wear; all clamped to the record's maximum like a declaration (OT3-322).
-//   charge     the claim's when it names one (casting from an item and recharging it are the
-//              client's, in both directions), else the record's; clamped to the maximum.
+//   condition  the record's: wear is the peer's. A lower claim stands for an `own` record (#233:
+//              a lockpick wears on the client) or a stack with no recorded wear; all clamped to
+//              the record's maximum like a declaration (OT3-322). A claim ABOVE the record (a
+//              repair) stands only on a cause the server sees at the drop (OT3-973): an NPC
+//              smith's repair window open with gold gone; else the record's, counted.
+//   charge     a lower claim stands (casting from an item is the client's); a higher one up to
+//              the natural recharge since the dropper's last declaration (OT3-973), else clipped
+//              to it and counted. Clamped to the maximum.
+// A hammer's repair or a soul-gem recharge the dropper has not declared yet (the drop came
+// within the 2 s diff) has no cause the server can see here: the placement holds the record's
+// figure (a fidelity loss on that one fast drop, never an item).
 // When the server has no record for this player (no doc), the bounded claim stands, as before --
 // clamped to the record's maximum. (Until OT3-968 the claim also stood while the peer's avatar
 // report was stale, when the declaration was taken wholesale; it is judged per stack now,
@@ -41,6 +47,10 @@ export interface DropStateArgs {
   pickedSoul?: (soul: string) => boolean;
   /** The record's true maximum condition (h) and charge (ch), when the content table has it. */
   max?: { h?: number; ch?: number };
+  /** OT3-973: what explains a raise at this drop (playerstate.ts dropRaiseCauses): repairs > 0 a
+   *  smith's service, naturalCharge the charge points regained since the last declaration.
+   *  Absent: none (a raise keeps the record's). */
+  causes?: { repairs: number; naturalCharge: number };
 }
 
 export interface DropStateResult {
@@ -51,6 +61,8 @@ export interface DropStateResult {
   source: 'record' | 'picked' | 'claim';
   /** A soul the client claimed that the record does not hold (dropped from the placement). */
   forgedSoul?: string;
+  /** OT3-973: raises with no cause: the record's figure was placed instead. */
+  unbelieved?: { field: 'condition' | 'charge'; claimed: number; kept: number }[];
 }
 
 const sameSoul = (a: string | undefined, b: string): boolean => a !== undefined && a.toLowerCase() === b.toLowerCase();
@@ -101,13 +113,29 @@ export function dropStateOf(a: DropStateArgs): DropStateResult {
 
   const theirs: ItemStateDoc = stack !== undefined ? bucket[stack]! : {};
   const state: PlacedItemState = {};
+  const repairs = a.causes?.repairs ?? 0, natural = Math.max(0, a.causes?.naturalCharge ?? 0);
+  const unbelieved: NonNullable<DropStateResult['unbelieved']> = [];
   let condition = theirs.condition;
-  if (claim.condition !== undefined && (theirs.own || theirs.condition === undefined || claim.condition > theirs.condition)) {
-    condition = claim.condition;
+  if (claim.condition !== undefined) {
+    if (theirs.condition === undefined) condition = claim.condition; // no recorded wear: pristine
+    else if (claim.condition > theirs.condition + 0.5) {
+      if (repairs > 0) condition = claim.condition;
+      else unbelieved.push({ field: 'condition', claimed: claim.condition, kept: theirs.condition });
+    } else if (theirs.own) condition = claim.condition;
   }
   if (condition !== undefined) state.condition = condition;
-  const charge = claim.charge ?? theirs.charge;
+  let charge = theirs.charge;
+  if (claim.charge !== undefined) {
+    const mx = a.max?.ch;
+    if (theirs.charge === undefined || claim.charge <= theirs.charge + natural + 0.5
+      || (mx !== undefined && mx > 0 && theirs.charge + natural >= mx)) charge = claim.charge;
+    else {
+      charge = clamp(theirs.charge + natural, mx)!;
+      unbelieved.push({ field: 'charge', claimed: claim.charge, kept: charge });
+    }
+  }
   if (charge !== undefined) state.charge = charge;
   if (soul !== undefined) state.soul = soul;
-  return { state, ...(stack !== undefined ? { stack } : {}), source, ...(forgedSoul !== undefined ? { forgedSoul } : {}) };
+  return { state, ...(stack !== undefined ? { stack } : {}), source, ...(forgedSoul !== undefined ? { forgedSoul } : {}),
+    ...(unbelieved.length > 0 ? { unbelieved } : {}) };
 }

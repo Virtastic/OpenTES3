@@ -668,6 +668,12 @@ export const metrics = {
     new Counter('opentes3_container_named_stacks_total',
       'Container ops naming the moved stacks, by op (put / take) and result (matched / unmatched).', ['op', 'result']),
   ),
+  // OT3-973: like staleItemStates (OT3-968), while the peer DOES report the avatar: a client raise of condition or
+  // charge taken on a server-seen cause, or not believed (kept_condition, kept_charge).
+  raisedItemStates: reg(
+    new Counter('opentes3_item_state_raise_total',
+      'Client item-state raises judged while the peer avatar report was fresh: raises taken on a cause, and claims the record kept its value over.', ['result']),
+  ),
   unownedPuts: reg(
     new Counter('opentes3_unowned_puts_total',
       'Container puts of an item the sender is not believed to hold, by row kind and outcome.', ['row', 'result']),
