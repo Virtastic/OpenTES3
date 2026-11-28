@@ -79,11 +79,14 @@ end
 function M.wrap(text, maxW, size) return M.wrapUnits({ tostring(text or '') }, ' ', maxW, size) end
 
 -- Does a UI mode hide the frame and the compass? mode: the uiMode mirror's value (I.UI.getMode(),
--- 'MessageBox' for an interactive message box, 'none' or nil in play); pageHold: the Interface
--- mode is the page's (an overlay pushed it with uimode:on: chat, Social), which leaves the HUD up.
+-- 'MessageBox' for an interactive message box, 'none' or nil in play). Interface (the inventory,
+-- the map, or the page's own overlay hold: chat, Social) leaves them up, like Morrowind's own HUD
+-- bars (windowmanagerimp.cpp updateVisible keeps the HUD in Interface): a player choosing a potion
+-- for a hurt member sees the member's bars. Every other window (Dialogue, Journal, Barter, Rest,
+-- the services, a message box) hides them. pageHold is kept for callers; it no longer changes it.
 function M.menuHides(mode, pageHold)
-    if mode == nil or mode == 'none' then return false end
-    return not (mode == 'Interface' and pageHold == true)
+    if mode == nil or mode == 'none' or mode == 'Interface' then return false end
+    return true
 end
 
 -- The text of each text primitive (or compass mark) in order: what a piece shows, for a mirror.

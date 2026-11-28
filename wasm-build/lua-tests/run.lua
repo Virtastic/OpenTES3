@@ -8791,13 +8791,13 @@ do
   local pu = require('scripts.mp.partyui')
   local ru = require('scripts.mp.reviveui')
   local l10n = require('scripts.mp.l10n')
-  check('menuHides: every engine window hides, play does not',
+  check('menuHides: every engine window but Interface hides; play and Interface (inventory/map, like the vanilla HUD bars) do not',
     type(pu.menuHides) == 'function'
-      and pu.menuHides('Interface') and pu.menuHides('Dialogue') and pu.menuHides('Journal')
+      and not pu.menuHides('Interface') and pu.menuHides('Dialogue') and pu.menuHides('Journal')
       and pu.menuHides('Barter') and pu.menuHides('Rest') and pu.menuHides('Container') and pu.menuHides('MessageBox')
       and not pu.menuHides('none') and not pu.menuHides(nil))
   check("menuHides: the page's overlay (its Interface hold) leaves it up; an engine window under it does not",
-    type(pu.menuHides) == 'function' and not pu.menuHides('Interface', true) and pu.menuHides('Dialogue', true) and pu.menuHides('Interface', false))
+    type(pu.menuHides) == 'function' and not pu.menuHides('Interface', true) and pu.menuHides('Dialogue', true) and not pu.menuHides('Interface', false))
   local t = 100
   local me = { x = 0, y = 0, yaw = 0 }
   local members = { { acct = 'b', name = 'Bob', playerId = 7, hp = { 50, 100 }, mp = { 1, 2 }, ft = { 3, 3 }, cell = '3,4', x = 0, y = 700 } }
@@ -8815,7 +8815,7 @@ do
   hud.setRevive({ on = true, self = { bleedMs = 20000, bleedTotalMs = 30000, paused = false, helpReadyMs = 0 } })
   hud.update(1)
   check('in play: the frame, the compass and the downed panel are drawn', frameShown and compassShown and reviveShown)
-  for _, mode in ipairs({ 'Interface', 'Dialogue', 'Journal' }) do
+  for _, mode in ipairs({ 'Barter', 'Dialogue', 'Journal' }) do
     local edge = type(hud.setMenu) == 'function' and hud.setMenu(pu.menuHides and pu.menuHides(mode, false))
     check(mode .. ' opens: the frame and the compass hide at once (no update needed)', edge == true and not frameShown and not compassShown,
       'frame ' .. tostring(frameShown) .. ' compass ' .. tostring(compassShown))
