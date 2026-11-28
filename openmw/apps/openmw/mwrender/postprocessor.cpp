@@ -367,7 +367,17 @@ namespace MWRender
         mCanvases[frameId]->setCalculateAvgLum(mHDR);
 
         mCanvases[frameId]->setTextureScene(getTexture(Tex_Scene, frameId));
+#ifdef __EMSCRIPTEN__
+        // OT3-962: on the web omwfx depth (omw_SamplerDepth) is the scene's whole depth, Tex_Depth,
+        // read after the scene stage: what the WebGPU bridge binds (wg_post sourceForUnit
+        // kUnitDepth), with depth-writing transparents in it as desktop's transparent post-pass puts
+        // alpha-clipped ones into Tex_OpaqueDepth. The web skips that post-pass (transparentpass.cpp);
+        // Tex_OpaqueDepth (copied before the transparent bin) stays the soft particles' and the
+        // distortion bin's input, which draw while Tex_Depth is attached.
+        mCanvases[frameId]->setTextureDepth(getTexture(Tex_Depth, frameId));
+#else
         mCanvases[frameId]->setTextureDepth(getTexture(Tex_OpaqueDepth, frameId));
+#endif
         mCanvases[frameId]->setTextureDistortion(getTexture(Tex_Distortion, frameId));
 
         mTransparentDepthPostPass->mFbo[frameId] = mFbos[frameId][FBO_Primary];
@@ -640,6 +650,15 @@ namespace MWRender
             tex->setSourceFormat(GL_DEPTH_STENCIL_EXT);
             tex->setSourceType(SceneUtil::AutoDepth::depthSourceType());
             tex->setInternalFormat(SceneUtil::AutoDepth::depthInternalFormat());
+#ifdef __EMSCRIPTEN__
+            // OT3-962: WebGL2 (GLES 3.0 3.8.13) does not filter depth textures: a depth or
+            // depth-stencil texture with TEXTURE_COMPARE_MODE NONE and a LINEAR filter is
+            // INCOMPLETE, and sampling it returns 0 (the far plane under the web's reverse-Z) at
+            // every texel. The loop above gave every target LINEAR, so even a written depth read
+            // "far" for omwfx depth and soft particles. Depth is sampled per texel: NEAREST.
+            tex->setFilter(osg::Texture::MIN_FILTER, osg::Texture::NEAREST);
+            tex->setFilter(osg::Texture::MAG_FILTER, osg::Texture::NEAREST);
+#endif
         };
 
         setupDepth(textures[Tex_Depth]);

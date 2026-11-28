@@ -135,11 +135,17 @@ the core-in-WebGL2 capabilities and bridges the extension entry points via `EM_A
 
 ### Odds and ends
 `GL_QUADS` is gone in GLES, so the sky sun/moons draw as a `TRIANGLE_FAN`
-(`apps/openmw/mwrender/skyutil.cpp`) and water as indexed triangles. Several per-frame
-`glBlitFramebuffer` depth-copy dances (opaque-depth, first-person viewmodel) raise
-`GL_INVALID_OPERATION` on ANGLE and are skipped (`apps/openmw/mwrender/transparentpass.cpp`,
-`npcanimation.cpp`) — at worst the viewmodel can clip into very close geometry, far preferable to
-per-frame GL errors.
+(`apps/openmw/mwrender/skyutil.cpp`) and water as indexed triangles. The first-person viewmodel's
+per-frame depth dance is skipped (`npcanimation.cpp`): at worst the viewmodel can clip into very
+close geometry.
+The opaque-depth copy before the transparent bin (`apps/openmw/mwrender/transparentpass.cpp`) runs
+on the web too (OT3-962): FBO_Primary -> FBO_OpaqueDepth, same DEPTH32F_STENCIL8 textures, is a legal
+WebGL2 blit (WebGL2 raises `GL_INVALID_OPERATION` only for a read framebuffer without depth, of
+another format, or the draw framebuffer itself), so the scene FBO is bound as the read side and the
+first copy is checked once (a failure latches the old no-copy draw). The web's depth targets sample
+`NEAREST`: GLES 3.0 leaves a depth texture with a `LINEAR` filter incomplete, reading 0 (the far plane
+under reverse-Z). Post-processing's depth (`omw_SamplerDepth`) is `Tex_Depth`, the whole scene's, as on
+WebGPU; the transparent post-pass is not run on the web.
 WebGL2 has no `GL_SAMPLES_PASSED` and the GLES3 OSG issues no occlusion query, so the sun flash and
 the sun glare (faded by the sun's visible/total query pixels) are not drawn. `[Video] web sun glare
 = true` (off by default; the page's `?sunglare=1` for an A/B) gives the sun's queries a

@@ -746,7 +746,8 @@ ring (OT3-967, fixed below). By area: objects, terrain (+ composite maps), parti
 pass, GL row order) ride the generic recording; per-object light lists (LightManager's cached
 light-list StateSet: `LightBuffer[@maxLights]`, `PointLightCount`) are uniforms the GL program
 last received; skinned/morphed actors are their per-frame output geometry (above); Tex_OpaqueDepth
-is unwritten on WebGL2 too (transparentpass.cpp, `__EMSCRIPTEN__`), so soft particles match.
+was unwritten on WebGL2 too (transparentpass.cpp, `__EMSCRIPTEN__`), so soft particles matched
+(OT3-962 now writes it on WebGL2: see the post chain's depth input below).
 Groundcover was broken (instancing, fixed above); retail has none. Not proven yet: night, an
 interior and the MP movement scenario on WebGPU (OT3-966).
 
@@ -1242,9 +1243,10 @@ OpenMW, yaml-cpp, MyGUI headers for the bridge): `wgpu_scene.cpp`, `wg_post.cpp`
   stateset and its own stateset as GL does, and draws the canvas triangle (as `osg_Vertex` and as
   attribute 0, `_omw_Vertex`) with the WG5 module of its program into a ping-pong target, its own
   render target, or the canvas. Inputs (`sourceForUnit`): last shader / last pass from the plan,
-  depth = the scene depth (GL binds the opaque depth copied before the transparent bin; on the
-  web that copy is skipped, transparentpass.cpp, so WebGL2's omwfx depth is a never-written
-  texture reading "far" everywhere: bloomlinear's sky test differs between the renderers, OT3-962), normals and distortion = a neutral (0, 0, 0, 1)
+  depth = the scene depth (desktop GL binds the opaque depth copied before the transparent bin;
+  since OT3-962 WebGL2 binds Tex_Depth, the same whole-scene depth, so bloomlinear's sky test and
+  debug's depth view agree between the renderers. Before it WebGL2 read a never-written,
+  LINEAR-filtered (so incomplete) depth texture: "far" everywhere), normals and distortion = a neutral (0, 0, 0, 1)
   1x1 (no offset: `internal_distortion` stays an identity), eye adaptation = white, technique
   units = what OSG applied. `omw_wgFlipY` = 1 into a texture, 0 into the canvas (WG5 table).
 - **Copy only** (`encodeBlit`, hand-written WGSL, linear upscale like `fullscreen_tri`): post off,

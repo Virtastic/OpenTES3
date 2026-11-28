@@ -10,6 +10,7 @@
 
 #include <osgUtil/RenderStage>
 
+#include <components/debug/debuglog.hpp>
 #include <components/sceneutil/depth.hpp>
 #include <components/shader/shadermanager.hpp>
 #include <components/stereo/multiview.hpp>
@@ -51,18 +52,30 @@ namespace MWRender
         osgUtil::RenderBin* bin, osg::RenderInfo& renderInfo, osgUtil::RenderLeaf*& previous)
     {
 #ifdef __EMSCRIPTEN__
-        // WebGL2: the depth-buffer glBlitFramebuffer between the scene FBO and the opaque-depth
-        // FBO raises GL_INVALID_OPERATION every frame (spamming the log AND corrupting the depth
-        // buffer -> geometry z-fights / disappears). So we skip the depth-copy dance and draw the
-        // bin normally, which fixes both the spam and the render corruption.
-        // KNOWN LIMITATION: this leaves Tex_OpaqueDepth unwritten. Post-processing is now DEFAULT-ON
-        // (not "disabled here" as this comment used to claim) and soft particles + underwater/heat-haze
-        // distortion sample that texture — so depth-based soft fade and distortion masking read a
-        // cleared buffer (particles can pop at surfaces; distortion mask is effectively off). Proper
-        // fix (TODO): populate Tex_OpaqueDepth via a WebGL2-legal path, or point the PP depth sampler
-        // at the main scene depth (Tex_Depth) on web.
-        bin->drawImplementation(renderInfo, previous);
-        return;
+        // OT3-962: WebGL2 copies the opaque depth too. Soft particles and the distortion bin sample
+        // Tex_OpaqueDepth (opaqueDepthTex) while the scene FBO is bound, so they cannot read the
+        // scene's own depth attachment (a feedback loop): the copy is what they see.
+        //
+        // This used to return here (since 87923fef), drawing the bin with no copy because the blit
+        // "raised GL_INVALID_OPERATION". A headless Chrome WebGL2 probe (2026-11-28) shows the copy
+        // is legal as written: FBO_Primary -> FBO_OpaqueDepth, both DEPTH32F_STENCIL8 textures of the
+        // same size, GL_NEAREST, raises nothing. WebGL2 raises INVALID_OPERATION only when the READ
+        // framebuffer has no depth (the default framebuffer, a colour-only FBO), is the draw
+        // framebuffer itself, or has another depth format. So the read side is bound explicitly
+        // (before the blit below), and the first copy is checked once: if it still fails, the bin draws
+        // as before (latched, logged once) instead of erroring every frame.
+        //
+        // Not on the web: the transparent post-pass (rendering alpha-clipped transparents into the
+        // opaque depth for post-processing). Post-processing reads Tex_Depth on the web
+        // (PostProcessor::cull), the whole scene's depth, which is what WebGPU binds; the post-pass
+        // would draw every transparent leaf a second time (CPU cost per leaf) and, on WebGPU, be
+        // recorded into the scene pass with the depth-only program.
+        static int sWebBlitState = 0; // 0 = not checked yet, 1 = the copy works, -1 = it raised
+        if (sWebBlitState < 0)
+        {
+            bin->drawImplementation(renderInfo, previous);
+            return;
+        }
 #endif
 
         osg::State& state = *renderInfo.getState();
@@ -108,9 +121,32 @@ namespace MWRender
         }
         else
         {
+#ifdef __EMSCRIPTEN__
+            // The read side is the scene FBO this bin draws into (validFbo): bind it explicitly, so
+            // the copy never depends on what an earlier callback left on GL_READ_FRAMEBUFFER.
+            (msaaFbo ? msaaFbo : fbo)->apply(state, osg::FrameBufferObject::READ_FRAMEBUFFER);
+            if (sWebBlitState == 0)
+                for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; ++i)
+                {
+                }
+#endif
             opaqueFbo->apply(state, osg::FrameBufferObject::DRAW_FRAMEBUFFER);
             ext->glBlitFramebuffer(0, 0, tex->getTextureWidth(), tex->getTextureHeight(), 0, 0, tex->getTextureWidth(),
                 tex->getTextureHeight(), GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+#ifdef __EMSCRIPTEN__
+            if (sWebBlitState == 0)
+            {
+                // Once per session: glGetError is a synchronous round trip on WebGL.
+                const GLenum err = glGetError();
+                sWebBlitState = err == GL_NO_ERROR ? 1 : -1;
+                if (err == GL_NO_ERROR)
+                    Log(Debug::Info) << "Opaque depth copy: WebGL2 depth blit "
+                                     << tex->getTextureWidth() << "x" << tex->getTextureHeight() << " ok";
+                else
+                    Log(Debug::Warning) << "Opaque depth copy: WebGL2 depth blit raised 0x" << std::hex << err
+                                        << std::dec << "; soft particles and the distortion mask read no depth";
+            }
+#endif
         }
 
         msaaFbo ? msaaFbo->apply(state, osg::FrameBufferObject::DRAW_FRAMEBUFFER)
@@ -118,6 +154,10 @@ namespace MWRender
 
         // draws scene into primary attachments
         bin->drawImplementation(renderInfo, previous);
+
+#ifdef __EMSCRIPTEN__
+        return; // no transparent post-pass on the web (see the top of this function)
+#endif
 
         if (!mPostPass)
             return;
