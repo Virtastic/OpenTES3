@@ -74,3 +74,29 @@ test('mp-health.py: renderer opt-in section only when a boot opted in', existsSy
   assert.match(out3, /WebGPU windows with uncaptured GPU errors: 1/);
   assert.ok(!/boots by choice:[^.]*webgpu failed/.test(out3), 'a failure is not a boot choice');
 });
+
+// OT3-960: WebGPU refused on a software adapter is counted (by adapter), once per refusal, and the
+// adapter's description rides the telemetry.
+test('mp-health.py: software WebGPU adapters refused, counted once each, by adapter', existsSync(script) ? {} : { skip: 'deploy/ is not part of the server image' }, () => {
+  const dir = tmpDir('mphealth-sw-');
+  const ts = new Date().toISOString();
+  const line = (o: object) => JSON.stringify({ ts, level: 'info', ...o });
+  const tel = (extra: string) => line({ event: 'client.log', session: 's1', text: `[telemetry] fps=58.0 worstFrameMs=30 pumps=58 frameMs=9 tier=mid${extra} cell=Balmora` });
+  const log = join(dir, 'sw.log');
+  writeFileSync(log, [
+    // the page's probe refused it
+    line({ event: 'client.log', session: 's1', text: '[renderer] webgl2 (fallback from webgpu, asked by setting: software-adapter) adapter=google/swiftshader desc=SwiftShader_Device_(Subzero) software=swiftshader' }),
+    // the engine refused its own adapter; the reload says failed-this-tab (not counted again)
+    line({ event: 'client.log', session: 's2', text: '[renderer] engine adapter=google/swiftshader software=fallback (probe had intel/gen-12hp)' }),
+    line({ event: 'client.log', session: 's2', text: '[renderer] webgpu failed: software-adapter (fallback: google/swiftshader) -- reloading on webgl2' }),
+    line({ event: 'client.log', session: 's2', text: '[renderer] webgl2 (fallback from webgpu, asked by setting: failed-this-tab:software-adapter)' }),
+    tel(' renderer=webgpu rAsk=setting adapter=intel/gen-12hp adapterDesc=Intel(R)_Arc(tm)_A750_Graphics_(DG2) gpuLost=0 gpuErr=0'),
+    tel(' renderer=webgpu rAsk=url adapter=google/swiftshader adapterDesc=SwiftShader_Device gpuSw=swiftshader gpuLost=0 gpuErr=0'),
+  ].join('\n') + '\n');
+  const out = execFileSync('python3', [script, '--log', log, '--hours', '1'], { encoding: 'utf8' });
+  assert.match(out, /WebGPU refused on a software adapter[^\n]*: 2\n\s+1\s+google\/swiftshader \(SwiftShader_Device_\(Subzero\)\)\n\s+1\s+google\/swiftshader\n/);
+  assert.match(out, /given up while running[^\n]*\n\s+1\s+software-adapter\n/);
+  assert.match(out, /1\s+webgpu on intel\/gen-12hp \(Intel\(R\)_Arc\(tm\)_A750_Graphics_\(DG2\)\)\n/);
+  assert.match(out, /1\s+webgpu on google\/swiftshader \(SwiftShader_Device\) SOFTWARE \(swiftshader\)/);
+  assert.ok(!/boots by choice:[^.]*engine adapter/.test(out), 'the engine adapter line is not a boot choice');
+});

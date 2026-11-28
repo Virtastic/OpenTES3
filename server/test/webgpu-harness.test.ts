@@ -40,8 +40,10 @@ test('gpu-modes: WebGL2 modes untouched, WebGPU modes flagged and fail fast on a
   assert.ok(!m.webgpuMode('webgpu-swiftshader').chromeArgs.includes('x'), 'a copy, not the shared list');
 
   assert.equal(m.withRenderer('http://h/index.html?nomw&mp=x#mphome=y', null), 'http://h/index.html?nomw&mp=x#mphome=y');
-  assert.equal(m.withRenderer('http://h/index.html?nomw&mp=x#mphome=y', sw), 'http://h/index.html?nomw&mp=x&renderer=webgpu#mphome=y');
-  assert.equal(m.withRenderer('http://h/index.html', sw), 'http://h/index.html?renderer=webgpu');
+  // OT3-960: the SwiftShader mode runs WebGPU on the CPU on purpose, so it forces the page's switch.
+  assert.equal(m.withRenderer('http://h/index.html?nomw&mp=x#mphome=y', sw), 'http://h/index.html?nomw&mp=x&renderer=webgpu&gpufallback=1#mphome=y');
+  assert.equal(m.withRenderer('http://h/index.html', sw), 'http://h/index.html?renderer=webgpu&gpufallback=1');
+  assert.equal(m.withRenderer('http://h/index.html?nomw#x', m.webgpuMode('webgpu-gpu')), 'http://h/index.html?nomw&renderer=webgpu#x', 'the GPU mode never does');
   assert.equal(m.withRenderer('http://h/index.html?renderer=webgl2', sw), 'http://h/index.html?renderer=webgl2', 'an explicit choice wins');
 
   assert.equal(m.rendererVerdict(null, null), null, 'WebGL2 runs never check');
@@ -178,4 +180,69 @@ test('OT3-256: run-harness takes both, builds the WEBGPU=1 image for either WebG
   assert.match(r, /if \[ "\$\{HARNESS_BUILD_IMAGE:-1\}" = 0 \]/);
   assert.ok(!r.includes('openmw-harness-peer:local   -c'), 'every docker run uses $HARNESS_IMAGE');
   assert.match(r, /grep -E '\^\\\[harness\\\] \.\*: renderer \.\*\\\(engine up\\\)\$'/, 'the run counts what the clients ran');
+});
+
+test('OT3-960: a WebGPU client on a software adapter fails, the adapter is recorded, HARNESS_GPU=intel requires Intel', opts, async () => {
+  const m: Any = await import(MODES);
+  const g = m.webgpuMode('webgpu-gpu'), sw = m.webgpuMode('webgpu-swiftshader');
+  const arc = { vendor: 'intel', architecture: 'gen-12hp', device: '', description: 'Intel(R) Arc(tm) A750 Graphics (DG2)', fallback: false };
+  const onArc = { chosen: 'webgpu', source: 'url', adapter: 'intel/gen-12hp', adapterInfo: arc, software: false };
+  assert.equal(m.rendererVerdict(g, onArc), null);
+  assert.equal(m.rendererVerdict(g, onArc, { vendor: 'intel' }), null, 'the Arc is an Intel adapter');
+  // old code: a fallback adapter whose NAME says nothing (only the browser's flag) passed as a GPU run
+  const flagged = { chosen: 'webgpu', source: 'url', adapter: 'intel/gen-12hp', adapterInfo: { ...arc, fallback: true } };
+  assert.match(m.rendererVerdict(g, flagged), /webgpu-gpu: the client is on a software adapter \(intel\/gen-12hp \(Intel\(R\) Arc\(tm\) A750 Graphics \(DG2\)\)\) \[fallback\]/);
+  assert.match(m.rendererVerdict(g, { chosen: 'webgpu', adapter: 'google/', adapterInfo: { vendor: 'google', architecture: '', description: 'SwiftShader Device (Subzero)' } }), /\[swiftshader\]/,
+    'old code: the description was not read');
+  assert.match(m.rendererVerdict(g, { ...onArc, software: true, softwareWhy: 'llvmpipe' }), /\[llvmpipe\]/, "the page's own verdict");
+  assert.match(m.rendererVerdict(g, { ...onArc, engineAdapter: { vendor: 'google', architecture: 'swiftshader', description: '', fallback: true } }), /software adapter/,
+    "the engine's adapter counts");
+  // the page refused it (the new page): a fallback that says so
+  assert.match(m.rendererVerdict(g, { chosen: 'webgl2', fellBack: true, reason: 'software-adapter', adapter: 'google/swiftshader', adapterInfo: { vendor: 'google', architecture: 'swiftshader' } }),
+    /webgpu-gpu: the client's WebGPU adapter is a software one \(google\/swiftshader\), so the page fell back to webgl2 \(software-adapter\).*mesa-vulkan-drivers/);
+  assert.match(m.rendererVerdict(g, { chosen: 'webgl2', fellBack: true, reason: 'failed-this-tab:software-adapter' }), /adapter is a software one/);
+  // the SwiftShader mode is software on purpose
+  assert.equal(m.rendererVerdict(sw, { chosen: 'webgpu', adapter: 'google/swiftshader', software: true, softwareWhy: 'swiftshader' }), null);
+  assert.equal(m.rendererVerdict(sw, { chosen: 'webgpu', adapter: 'google/swiftshader', software: true }, { vendor: 'intel' }), null);
+  // HARNESS_GPU=intel: an NVIDIA (or any other) adapter is not the Arc
+  const nv = { chosen: 'webgpu', adapter: 'nvidia/ampere', adapterInfo: { vendor: 'nvidia', architecture: 'ampere', description: 'NVIDIA GeForce RTX 3070' } };
+  assert.match(m.rendererVerdict(g, nv, { vendor: 'intel' }), /webgpu-gpu: HARNESS_GPU=intel but the client's WebGPU adapter is nvidia\/ampere \(NVIDIA GeForce RTX 3070\), not intel/);
+  assert.equal(m.rendererVerdict(g, nv, { vendor: 'nvidia' }), null);
+  assert.equal(m.rendererVerdict(null, { chosen: 'webgl2', reason: 'default' }, { vendor: 'intel' }), null, 'a WebGL2 client is not checked for a WebGPU vendor');
+  assert.equal(m.requiredVendor({ HARNESS_GPU_VENDOR: 'Intel' }), 'intel');
+  assert.equal(m.requiredVendor({}), null);
+  assert.equal(m.requiredVendor({ HARNESS_GPU_VENDOR: 'in tel' }), null);
+  // recorded per client
+  assert.equal(m.rendererDetail(onArc), ' gpu=Intel(R)_Arc(tm)_A750_Graphics_(DG2)');
+  assert.equal(m.rendererDetail({ ...onArc, engineAdapter: arc }), ' gpu=Intel(R)_Arc(tm)_A750_Graphics_(DG2) from=engine');
+  assert.equal(m.rendererDetail({ chosen: 'webgl2', reason: 'default' }), '');
+  assert.equal(m.rendererTag(onArc), 'webgpu adapter=intel/gen-12hp');
+  assert.equal(m.rendererTag({ chosen: 'webgpu', adapter: 'google/swiftshader', software: true }), 'webgpu adapter=google/swiftshader+software');
+
+  const h = readFileSync(join(ROOT, 'wasm-build', 'mp-harness.mjs'), 'utf8');
+  assert.match(h, /const bad = rendererVerdict\(gpuMode, d, \{ vendor: requiredVendor\(\) \}\);/);
+  assert.match(h, /adapterInfo: d \? d\.engineAdapter \|\| d\.adapterInfo \|\| null : null/);
+  assert.match(h, /\$\{rendererDetail\(d\)\} \(\$\{what\}\)`\);/);
+  // run-harness: the client line still counts (its sed reads the tag before ' asked=')
+  const line = `[harness] a: renderer ${m.rendererTag(onArc)} asked=webgpu SMOKE_GL=webgpu-gpu${m.rendererDetail(onArc)} (engine up)`;
+  const out = execFileSync('bash', ['-c', `printf '%s\\n' "$1" | grep -E '^\\[harness\\] .*: renderer .*\\(engine up\\)$' | sed -E 's/.*: renderer ([^ ]+( adapter=[^ ]+| fallback=[^ ]+)?) asked=.*/\\1/'`, '_', line], { encoding: 'utf8' });
+  assert.equal(out.trim(), 'webgpu adapter=intel/gen-12hp');
+});
+
+test('OT3-960: run-harness hands HARNESS_GPU=intel|nvidia to the clients as the required WebGPU vendor', opts, () => {
+  const r = readFileSync(join(ROOT, 'ci', 'jenkins', 'run-harness.sh'), 'utf8');
+  const start = r.indexOf('# OT3-960: an explicit HARNESS_GPU names the GPU');
+  assert.ok(start >= 0);
+  const end = r.indexOf('\nfi\n', r.indexOf('if [ -n "$HARNESS_GPU_VENDOR" ]', start)) + 4;
+  const block = r.slice(start, end);
+  const run = (gpu: string, kind: string, vendor = '') => execFileSync('bash', ['-c',
+    `set -u\nHARNESS_GPU=${gpu}\nGPU_KIND=${kind}\nGPU_ARGS="--device /dev/dri"\n${vendor ? `HARNESS_GPU_VENDOR=${vendor}\n` : ''}${block}\necho "ARGS=$GPU_ARGS"`],
+    { encoding: 'utf8', env: { PATH: process.env.PATH ?? '/usr/bin:/bin' } }).trim().split('\n').at(-1);
+  assert.equal(run('intel', 'dri'), 'ARGS=--device /dev/dri -e HARNESS_GPU_VENDOR=intel');
+  assert.equal(run('nvidia', 'nvidia'), 'ARGS=--device /dev/dri -e HARNESS_GPU_VENDOR=nvidia');
+  assert.equal(run('auto', 'dri'), 'ARGS=--device /dev/dri', 'auto names no vendor');
+  assert.equal(run('dri', 'dri'), 'ARGS=--device /dev/dri');
+  assert.equal(run('auto', 'dri', 'amd'), 'ARGS=--device /dev/dri -e HARNESS_GPU_VENDOR=amd', 'set by hand');
+  assert.equal(run('0', ''), 'ARGS=--device /dev/dri', 'no GPU: nothing to require');
+  assert.ok(r.indexOf('# OT3-960: an explicit HARNESS_GPU') > r.indexOf('GPU_KIND=dri ;;'), 'after GPU_KIND is decided');
 });

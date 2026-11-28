@@ -1,0 +1,51 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// OT3-960: the engine refuses a software WebGPU adapter (wg_adapter.hpp): the browser's fallback
+// flag (adapterType CPU) or a software rasterizer's name, unless the page forced it.
+
+#include "../wg_adapter.hpp"
+#include "check.hpp"
+
+#include <cstring>
+
+using namespace omw::wg::adapter;
+
+static bool is(const char* got, const char* want)
+{
+    return got != nullptr && want != nullptr && std::strcmp(got, want) == 0;
+}
+
+static void hardware()
+{
+    // What the laptop's Arc A750 reports through Mesa ANV (gpu-modes.mjs, measured 2026-11-23).
+    CHECK(softwareReason(false, "intel", "gen-12hp", "", "") == nullptr);
+    CHECK(softwareReason(false, "nvidia", "ampere", "", "NVIDIA GeForce RTX 3070") == nullptr);
+    CHECK(softwareReason(false, "amd", "rdna-3", "", "AMD Radeon RX 7800 XT") == nullptr);
+    CHECK(softwareReason(false, "apple", "metal-3", "", "Apple M2") == nullptr);
+    // An empty info (some browsers hide everything) is not evidence of software.
+    CHECK(softwareReason(false, "", "", "", "") == nullptr);
+    CHECK(!refuse(softwareReason(false, "intel", "gen-12hp", "", ""), false));
+}
+
+static void software()
+{
+    CHECK(is(softwareReason(true, "intel", "gen-12hp", "", ""), "fallback")); // the browser's flag wins
+    CHECK(is(softwareReason(false, "google", "", "", "SwiftShader Device (Subzero)"), "swiftshader"));
+    CHECK(is(softwareReason(false, "Google", "swiftshader", "", ""), "swiftshader"));
+    CHECK(is(softwareReason(false, "mesa", "", "", "llvmpipe (LLVM 19.1.1, 256 bits)"), "llvmpipe"));
+    CHECK(is(softwareReason(false, "", "", "", "Mesa lavapipe"), "lavapipe"));
+    CHECK(is(softwareReason(false, "", "", "softpipe", ""), "softpipe"));
+    CHECK(is(softwareReason(false, "microsoft", "", "", "Microsoft Basic Render"), "microsoft basic render"));
+    CHECK(is(softwareReason(false, "", "", "", "Basic Render Driver"), "basic render driver"));
+    CHECK(refuse(softwareReason(false, "google", "", "", "SwiftShader Device"), false));
+    CHECK(!refuse(softwareReason(false, "google", "", "", "SwiftShader Device"), true)); // ?gpufallback=1
+    CHECK(refuse("fallback", false));
+}
+
+int main()
+{
+    hardware();
+    software();
+    CHECK(kSoftwareNameCount == 6);
+    return CHECK_DONE();
+}

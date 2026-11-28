@@ -13,9 +13,12 @@
 // canvas the page marked data-omw-surface="webgpu" (#canvas), and from then on clears and
 // presents that surface once per animation frame, reconfiguring when the canvas size changes
 // (window resize and the render-scale tiers both resize the canvas). Adapter, features and
-// format are logged as [gpu] lines. Device loss (not a deliberate destroy) is handed to the
-// page's omwWebGpuDeviceLost, uncaptured errors to omwWebGpuError and a failed start to
-// omwWebGpuStartFailed; each can send the tab back to WebGL2 (OT3-255, omwWebGpuFail).
+// format are logged as [gpu] lines. OT3-960: a software adapter (the browser's fallback, or a CPU
+// rasterizer by name: wg_adapter.hpp) is refused unless the page forced it (?gpufallback=1), and
+// the adapter the engine got is handed to the page (omwWebGpuEngineAdapter). Device loss (not a
+// deliberate destroy) is handed to the page's omwWebGpuDeviceLost, uncaptured errors to
+// omwWebGpuError and a failed start to omwWebGpuStartFailed; each can send the tab back to WebGL2
+// (OT3-255, omwWebGpuFail).
 //
 // The bring-up alone draws no scene: OSG still runs on WebGL2, whose CONTEXT the page takes from a
 // hidden canvas (a canvas holds only one context type; play/index.html omwRouteGlContext, OT3-253),
@@ -33,6 +36,7 @@
 
 #include <webgpu/webgpu.h>
 
+#include "wg_adapter.hpp"
 #include "wg_api.hpp"
 #include "wg_device.hpp"
 
@@ -302,14 +306,41 @@ namespace
             return fail("requestAdapter", str(message));
         g.adapter = adapter;
 
+        // OT3-960: WebGPU must run on the GPU. The adapter is read, handed to the page (it replaces
+        // the probe's in telemetry, the Settings row and the harness's check: this is the adapter
+        // that draws) and refused when it is a software one (wg_adapter.hpp), unless the page was
+        // opened with ?gpufallback=1 (window.__omwAllowSoftwareGpu). The page then reloads the tab
+        // onto WebGL2 (play/index.html omwWebGpuStartFailed 'software-adapter').
         WGPUAdapterInfo info = {};
+        std::string vendor, architecture, device, description;
+        bool cpuType = false;
         if (wgpuAdapterGetInfo(adapter, &info) == WGPUStatus_Success)
         {
-            // Replaces the WebGL2 path's "[gl] renderer:" line.
-            std::printf("[gpu] adapter: %s/%s (%s; %s)\n", str(info.vendor).c_str(), str(info.architecture).c_str(),
-                str(info.device).c_str(), str(info.description).c_str());
+            vendor = str(info.vendor);
+            architecture = str(info.architecture);
+            device = str(info.device);
+            description = str(info.description);
+            // emdawnwebgpu sets CPU exactly when GPUAdapterInfo.isFallbackAdapter is true.
+            cpuType = info.adapterType == WGPUAdapterType_CPU;
             wgpuAdapterInfoFreeMembers(info);
         }
+        const char* software = omw::wg::adapter::softwareReason(cpuType, vendor, architecture, device, description);
+        // Replaces the WebGL2 path's "[gl] renderer:" line.
+        std::printf("[gpu] adapter: %s/%s (%s; %s)%s%s\n", vendor.c_str(), architecture.c_str(), device.c_str(),
+            description.c_str(), software ? " software=" : "", software ? software : "");
+        EM_ASM(
+            {
+                if (typeof window !== 'undefined' && window.omwWebGpuEngineAdapter)
+                    window.omwWebGpuEngineAdapter(
+                        UTF8ToString($0), UTF8ToString($1), UTF8ToString($2), UTF8ToString($3), $4 !== 0);
+            },
+            vendor.c_str(), architecture.c_str(), device.c_str(), description.c_str(), cpuType ? 1 : 0);
+        const bool forced = EM_ASM_INT({ return (typeof window !== 'undefined' && window.__omwAllowSoftwareGpu) ? 1 : 0; }) != 0;
+        if (omw::wg::adapter::refuse(software, forced))
+            return fail("software-adapter",
+                std::string(software) + ": " + vendor + "/" + architecture + (description.empty() ? "" : " " + description));
+        if (software)
+            std::printf("[gpu] software adapter allowed (?gpufallback=1): WebGPU draws on the CPU\n");
 
         WGPUFeatureName want[kFeatureCount];
         std::size_t n = 0;
@@ -378,6 +409,9 @@ extern "C"
 
         WGPURequestAdapterOptions opts = {};
         opts.powerPreference = WGPUPowerPreference_HighPerformance;
+        // OT3-960: never ask for the fallback (software) adapter; one handed out anyway is refused
+        // in onAdapter.
+        opts.forceFallbackAdapter = WGPU_FALSE;
         opts.compatibleSurface = g.surface;
         WGPURequestAdapterCallbackInfo cb = {};
         cb.mode = WGPUCallbackMode_AllowSpontaneous;

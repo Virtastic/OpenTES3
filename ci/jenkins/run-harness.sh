@@ -219,6 +219,18 @@ elif [ -n "$GPU_KIND" ]; then
   HARNESS_SMOKE_GL=angle-gpu
 fi
 if [ -n "$HARNESS_SMOKE_GL" ]; then GPU_ARGS="${GPU_ARGS:+$GPU_ARGS }-e SMOKE_GL=$HARNESS_SMOKE_GL"; fi
+# OT3-960: an explicit HARNESS_GPU names the GPU, so every WebGPU client must be on that vendor's
+# adapter (gpu-modes.mjs rendererVerdict): intel -> the laptop's Arc A750 (adapter intel/gen-12hp),
+# nvidia -> NVIDIA. auto/dri/mesa name no vendor. HARNESS_GPU_VENDOR set by hand wins. Software
+# adapters fail every webgpu-gpu client whatever this says (the page refuses them without
+# ?gpufallback=1, which only the webgpu-swiftshader mode adds).
+if [ -z "${HARNESS_GPU_VENDOR:-}" ]; then
+  case "$HARNESS_GPU" in intel) HARNESS_GPU_VENDOR=intel ;; nvidia) HARNESS_GPU_VENDOR=nvidia ;; *) HARNESS_GPU_VENDOR="" ;; esac
+fi
+if [ -n "$HARNESS_GPU_VENDOR" ] && [ -n "$GPU_KIND" ]; then
+  GPU_ARGS="${GPU_ARGS:+$GPU_ARGS }-e HARNESS_GPU_VENDOR=$HARNESS_GPU_VENDOR"
+  echo "==> GPU vendor: WebGPU clients must be on a $HARNESS_GPU_VENDOR adapter (HARNESS_GPU=$HARNESS_GPU)"
+fi
 # PARALLEL LANES (HARNESS_LANES, default 1). Each lane is its own container -- its own network
 # namespace, play server, game servers and ports -- running every Nth scenario of the list.
 # DEFAULT 1: the engine, the sim peer and the browsers all simulate on the CPU, and two lanes

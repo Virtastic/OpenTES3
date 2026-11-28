@@ -40,6 +40,7 @@ The rules this work keeps:
 | OT3-256 | WG14 harness modes | **flags verified on the Arc (probe); `HARNESS_RENDERER=webgl2\|webgpu\|both`, per-client renderer, what ran reported; no scenario yet** | `wasm-build/gpu-modes.mjs`, mp-harness/smoke, run-harness `HARNESS_RENDERER`, Dockerfile.harness-peer `WEBGPU` |
 | OT3-257 | WG15 measure | **s989 written (frame time, load, memory, visual parity, JSON report), no numbers yet** | s989-renderer-ab.mjs, `wasm-build/{image-diff,gpu-memory,renderer-ab}.mjs`, perf-ab.mjs fields, `wasm-build/perf-table.mjs` |
 | OT3-258 | WG16 rollout | **built 2026-11-27** (server `[renderer]` + `webgpu-off` kill switch on GET /worlds, page cache + re-read, Settings "Renderer" row); no flip: ships opt-in, WebGL2 default | `server/src/config.ts`, `gateway/directory.ts`, `play/index.html`, `play/launcher.html`, `deploy/mp-health.py`; tests `renderer-select`, `renderer-rollout`, `chooser`, `mphealth` |
+| OT3-960 | WebGPU on the real GPU | **written, unbaked (2026-11-28)**: a software/fallback adapter is "no WebGPU" (page probe and engine), adapter in telemetry/Settings/harness, `HARNESS_GPU=intel` requires Intel, s989 reports CPU per process and GPU busy (section "OT3-960" under WG13); host-tested, em++ syntax-checked | `play/index.html` `OMW_SOFTWARE_ADAPTER`/`omwGpuFallbackForced`/`omwWebGpuEngineAdapter`, `wasm-build/webgpu/wg_adapter.hpp` + `omw_webgpu.cpp` `onAdapter`, `gpu-modes.mjs` `rendererVerdict`, run-harness `HARNESS_GPU_VENDOR`, `gpu-memory.mjs` `chromeCpuSnapshot`/`cpuUsage`, `deploy/mp-health.py`; tests `renderer-select`, `webgpu-harness`, `harness-gpu`, `webgpu-measure`, `mphealth`, `webgpu/test/wg_adapter_test.cpp` |
 | OT3-959 | alpha of formats without one | **written, unbaked (2026-11-28)**: every texture or render target whose GL internal format has no alpha samples alpha 1 (section "Formats without alpha" under WG6); host-tested, em++ syntax-checked | `glFormatSamplesOpaqueAlpha`/`forcesOpaqueAlpha`/`targetWriteMask` in `scene_logic`, `clearOpaque`/`beginPass`/pipeline `writeMask`/`uploadLayer` in `wgpu_scene.cpp`, `uploadInternalFormat` in the bridge; host test `webgpu/test/scene_logic_test.cpp`, `server/test/webgpu-logic.test.ts` |
 
 ### WG3 decision: one dual-renderer engine, not two artifacts
@@ -194,8 +195,8 @@ Order: `?renderer=webgl2|webgpu` > saved setting (`localStorage opentes3.rendere
 ignores the saved setting. Falls back to WebGL2 with one `[renderer] webgl2 (fallback from
 webgpu, asked by <source>: <reason>)` line (err class, so it reaches /clientlog) for:
 `no-navigator-gpu`, `no-adapter`, `request-adapter-threw|failed`,
-`missing-feature:texture-compression-bc`, `software-adapter` (unless forced by `?renderer=`, which
-the SwiftShader harness mode needs), `failed-this-tab:<why>` (below),
+`missing-feature:texture-compression-bc`, `software-adapter` (unless forced by `?gpufallback=1`,
+which the SwiftShader harness mode adds; OT3-960 below), `failed-this-tab:<why>` (below),
 `engine-without-webgpu`. Required/optional features live in `OMW_GPU_FEATURES` and in
 `kFeatures` of omw_webgpu.cpp; a test keeps the two equal.
 
@@ -208,6 +209,7 @@ WebGPU run can break after the page chose it sends the tab back to WebGL2 withou
 | `gpu-errors` | the engine's uncaptured-error callback -> `window.omwWebGpuError(type, message)`; the page counts them and trips at `OMW_GPU_ERROR_LIMIT` (30 in 10 s: a pipeline or bind group that fails every frame, as bake #7's depth-stencil view did) |
 | `start-failed` | omw_webgpu.cpp `fail()` (requestAdapter/requestDevice/surface/canvas/required feature failed after the page's probe said yes) -> `window.omwWebGpuStartFailed(what, detail)` |
 | `start-refused` | `_omw_webgpu_start()` returned 0 |
+| `software-adapter` | omw_webgpu.cpp `onAdapter`: the engine's own adapter is a software one (OT3-960) -> `window.omwWebGpuStartFailed('software-adapter', detail)` |
 
 It marks the tab (`sessionStorage opentes3.gpuFallback = why`), syncs saves, logs `[renderer]
 webgpu failed: <why> (<detail>) -- reloading on webgl2` (err, so /clientlog has it), shows the
@@ -224,6 +226,33 @@ only the second fell back, and a failed engine start left `#canvas` black. Telem
 Render scale and tiers: unchanged code paths. The tier logic only writes engine settings, and the
 render scale resizes `#canvas`, which the WebGPU surface follows each frame.
 
+**OT3-960 (2026-11-28): WebGPU runs on the GPU or not at all.** Chrome/Dawn hands out a fallback
+adapter (SwiftShader for Dawn) when the real one is blocklisted or missing; WebGPU on it draws on
+the CPU, slower than WebGL2 on the GPU. Both the page's probe and the engine ask for
+`powerPreference: 'high-performance'` (the engine also `forceFallbackAdapter = false`), and both
+count an adapter as software, i.e. "no WebGPU", when:
+
+- the browser says so: `adapter.info.isFallbackAdapter` (current Chrome) or
+  `adapter.isFallbackAdapter` (older); in the engine emdawnwebgpu reports `adapterType == CPU`
+  exactly when `info.isFallbackAdapter` is true; or
+- vendor, architecture, device or description names a software rasterizer: `swiftshader`,
+  `llvmpipe`, `lavapipe`, `softpipe`, `microsoft basic render`, `basic render driver` (one list in
+  three places, pinned equal by `renderer-select.test.ts`: `OMW_SOFTWARE_ADAPTER` in the page,
+  `kSoftwareNames` in `wasm-build/webgpu/wg_adapter.hpp`, `SOFTWARE_ADAPTER` in gpu-modes.mjs).
+
+The page then boots WebGL2 with reason `software-adapter` (err line, so /clientlog has it). The
+engine asks for its own adapter (with the canvas as `compatibleSurface`), so it checks again: a
+software one is refused (`fail("software-adapter", ...)`) and the tab reloads onto WebGL2
+(`failed-this-tab:software-adapter` from then on). Only `?gpufallback=1` lets WebGPU run on a
+software adapter (tests and support; `window.__omwAllowSoftwareGpu` tells the engine);
+`?renderer=webgpu` alone no longer does. The engine hands the adapter it got to the page
+(`omwWebGpuEngineAdapter`), which replaces the probe's in the decision and logs
+`[renderer] engine adapter=...` when the two differ. Reported: the `[renderer]` line carries
+`adapter=<vendor/arch> device= desc= software=`; telemetry adds `adapterDesc=` and `gpuSw=<why>`;
+the Settings row says "Drawing with WebGPU (experimental) on intel/gen-12hp (Intel(R) Arc(tm) A750
+Graphics)" or why WebGPU did not start and on which adapter; mp-health counts the refusals by
+adapter ("WebGPU refused on a software adapter") and lists adapters with their description.
+
 ### WG14: harness modes (flags verified on the Arc, no scenario run yet)
 
 `SMOKE_GL=webgpu-gpu` (Dawn on the box's Vulkan driver) and `webgpu-swiftshader` (Chrome's bundled
@@ -231,8 +260,17 @@ SwiftShader Vulkan, CPU) in `wasm-build/gpu-modes.mjs`, used by mp-harness.mjs, 
 perf-ab.mjs. Every other `SMOKE_GL` value returns null there and keeps its flags. A WebGPU mode
 appends `renderer=webgpu` to the game URL and mp-harness checks `window.__omwRenderer` twice
 (before the engine loads and once joined): a client that fell back, or a webgpu-gpu client that
-landed on a software adapter (the page accepts one when the URL asks for WebGPU), stops the
-scenario with the reason and the adapter.
+landed on a software adapter, stops the scenario with the reason and the adapter. OT3-960: only
+webgpu-swiftshader also appends `gpufallback=1` (WebGPU on the CPU on purpose, a box with no GPU);
+a webgpu-gpu client on SwiftShader is refused by the page and fails as "the client's WebGPU
+adapter is a software one". The verdict reads the page's own software flag, the adapter's
+fallback flag, its description and the engine's adapter, not only the name. `HARNESS_GPU=intel`
+(or `nvidia`) passes `HARNESS_GPU_VENDOR` into the container and every WebGPU client must be on
+that vendor's adapter (on the laptop: `intel/gen-12hp`, the Arc A750); auto/dri name no vendor.
+Each client's line also says `gpu=<description>` (`from=engine` once the engine reported its
+adapter), and `handle.renderer.adapterInfo` keeps it per client. s988 asserts it once more:
+`HARNESS_RENDERER=webgpu HARNESS_GPU=intel ENGINE_TAG=morrowind:webgpu SCENARIOS="s988"` proves
+WebGPU on the Arc.
 
 `HARNESS_RENDERER=webgpu bash ci/jenkins/run-harness.sh` builds the harness image with `WEBGPU=1`
 (libvulkan1, mesa-vulkan-drivers, vulkan-tools) and picks the mode from the same GPU decision as
@@ -323,8 +361,15 @@ luma and the share of perceptually different pixels after a 2x box downscale, wi
 The JSON report is `harness-out/measure-renderer-ab-<tier>.json`; its `.perf.jsonl` twin holds
 perf-ab rows, so `perf-table.mjs` makes the per-machine, per-scene table from several machines'
 files. Thresholds (ssim >= 0.80, <= 10 % differing pixels) are provisional until the first run.
-docs/MEASUREMENTS.md has the row. Not measured there: GPU time (no engine-side timestamp
-queries yet), a door's cell load, and the download delta (one dual-renderer engine; WG3 above
+docs/MEASUREMENTS.md has the row. OT3-960: per spot and per run it also records where the frame
+time went, as numbers with no verdict: CPU time per Chrome process type (gpu-process, renderer,
+browser; cores = CPU s per wall s) and per thread (`CrRendererMain` is the engine's main thread,
+`CrGpuMain`/`VizCompositorThread` the GPU process's) from `/proc/<pid>/stat` and
+`task/<tid>/stat`, and the share of wall time each GPU engine was busy from the GPU process's DRM
+fdinfo (`drm-engine-<engine>` ns on i915/amdgpu, `drm-cycles-`/`drm-total-cycles-` on xe); the
+report's `cpu` table has one row per scene and renderer. A busy render engine with idle CPU threads
+reads GPU-bound, a main thread near 1.0 core reads CPU-bound. Not measured there: GPU time per
+frame (no engine-side timestamp queries yet), a door's cell load, and the download delta (one dual-renderer engine; WG3 above
 has it: about +46 KB brotli). perf-ab.mjs below stays for a machine without the harness (a Mac).
 
 **Outside the harness (any machine with Chrome):**

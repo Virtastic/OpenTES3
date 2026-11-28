@@ -91,3 +91,26 @@ export function abVerdict({ machine, scenes, thresholds = {} }) {
     perf: { table: perf.table, worse: perf.worse, unpaired: perf.unpaired, fallbacks: perf.fallbacks, verdict: perf.verdict },
     parity: { pairs: pairs.length, passed: pairs.filter((p) => p.pass).length, worst: worst && { scene: worst.scene, spot: worst.spot, ssim: worst.ssim, diffShare: worst.diffShare } } };
 }
+
+/**
+ * OT3-960 (4): one row per (scene, renderer) of where the frame time went, from each run's
+ * cpuUsage() over the whole run (wasm-build/gpu-memory.mjs): { scene, renderer, adapter,
+ * frameMsP50, gpuProcessCores, gpuMainCores, rendererCores, rendererMainCores, browserCores,
+ * gpuBusy } (null where the box could not say). Numbers only; no verdict.
+ */
+export function cpuTable(scenes) {
+  const rows = [];
+  for (const sc of scenes ?? []) {
+    for (const [asked, run] of Object.entries(sc.runs ?? {})) {
+      if (!run || run.error) continue;
+      const u = run.cpu && !run.cpu.error ? run.cpu : null;
+      const type = (t) => (u && u.byType[t] ? u.byType[t].cores : null);
+      const thread = (t, comm) => { const x = u ? u.threads.find((y) => y.type === t && y.comm === comm) : null; return x ? x.cores : (u ? 0 : null); };
+      rows.push({ scene: sc.scene, renderer: run.renderer?.chosen ?? asked, adapter: run.renderer?.adapter ?? null,
+        frameMsP50: run.frame?.p50 ?? null, gpuProcessCores: type('gpu-process'), gpuMainCores: thread('gpu-process', 'CrGpuMain'),
+        rendererCores: type('renderer'), rendererMainCores: thread('renderer', 'CrRendererMain'), browserCores: type('browser'),
+        gpuBusy: u ? u.gpuBusy : null, error: run.cpu && run.cpu.error ? run.cpu.error : undefined });
+    }
+  }
+  return rows;
+}

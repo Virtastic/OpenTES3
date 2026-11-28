@@ -27,7 +27,7 @@ import os, { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { writeFileSync } from 'node:fs';
-import { webgpuMode, withRenderer, RENDERER_EXPR, rendererVerdict, rendererTag, smokeGlFor } from './gpu-modes.mjs'; // OT3-256
+import { webgpuMode, withRenderer, RENDERER_EXPR, rendererVerdict, rendererTag, rendererDetail, requiredVendor, smokeGlFor } from './gpu-modes.mjs'; // OT3-256, OT3-960
 import { bootsRetail } from './scenario-content.mjs'; // run-level phase tables only for retail worlds
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url))); // repo root
@@ -1193,12 +1193,16 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
         try { d = JSON.parse((await handle.eval(RENDERER_EXPR)) || 'null'); } catch {}
         if (!d && gpuMode) await new Promise((r) => setTimeout(r, 500));
       }
-      const bad = rendererVerdict(gpuMode, d);
+      // OT3-960: a WebGPU client on a software adapter fails (except the SwiftShader mode), and
+      // HARNESS_GPU=intel|nvidia (run-harness.sh HARNESS_GPU_VENDOR) requires that GPU's adapter.
+      const bad = rendererVerdict(gpuMode, d, { vendor: requiredVendor() });
       if (bad) { handle.close(); throw new Error(`[${name}] ${what}: ${bad}\n--- last logs ---\n${handle.logTail()}`); }
       const tag = rendererTag(d);
-      Object.assign(handle.renderer, { chosen: d ? d.chosen : null, adapter: d ? d.adapter || null : null, reason: d ? d.reason || null : null, tag });
+      // OT3-960: the adapter per client (handle.renderer.adapterInfo), the engine's own once it has one.
+      Object.assign(handle.renderer, { chosen: d ? d.chosen : null, adapter: d ? d.adapter || null : null, reason: d ? d.reason || null : null, tag,
+        adapterInfo: d ? d.engineAdapter || d.adapterInfo || null : null, software: d ? !!d.software : false });
       if (what === 'engine up') scenarioRenderers.add(tag);
-      console.log(`[harness] ${name}: renderer ${tag} asked=${handle.renderer.asked}${smokeGl ? ` SMOKE_GL=${smokeGl}` : ''} (${what})`);
+      console.log(`[harness] ${name}: renderer ${tag} asked=${handle.renderer.asked}${smokeGl ? ` SMOKE_GL=${smokeGl}` : ''}${rendererDetail(d)} (${what})`);
     };
     await checkRenderer('before the engine');
     // Error-path scenarios pass their own terminal condition (e.g. state === "Failed").

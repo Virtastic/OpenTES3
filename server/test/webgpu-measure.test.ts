@@ -272,3 +272,88 @@ test('s989 is wired: a MEASURE_ON scenario on both renderers per client, documen
   const passed = out.trim().split(/\s+/).filter((x) => x !== '-e');
   assert.deepEqual(passed.sort(), ['MEASURE_ON', 'MEASURE_SCENES', 'MEASURE_TIER', 'PERF_MACHINE']);
 });
+
+// OT3-960 (4): where s989's frame time goes -- CPU per Chrome process and thread, GPU engine busy.
+test('OT3-960 gpu-memory: CPU time per Chrome process type and thread, GPU engine busy (i915 ns, xe cycles)', opts, async () => {
+  const g: Any = await import(join(WB, 'gpu-memory.mjs'));
+  // /proc/<pid>/stat: utime is field 14 and stime 15 (rest[11], rest[12] after the comm)
+  const stat = (pid: number, comm: string, ppid: number, ticks: number) =>
+    `${pid} (${comm}) S ${ppid} ${pid} 1 0 -1 4194560 100 0 0 0 ${ticks - Math.floor(ticks / 4)} ${Math.floor(ticks / 4)} 0 0 20 0 8 0 100 0`;
+  assert.deepEqual(g.parseStatCpu(stat(42, 'Cr Gpu (main)', 7, 400)), { pid: 42, ppid: 7, comm: 'Cr Gpu (main)', ticks: 400 });
+  assert.equal(g.parseStatCpu('garbage'), null);
+  assert.equal(g.chromeProcessType(['/opt/chrome', '--type=gpu-process', '--x']), 'gpu-process');
+  assert.equal(g.chromeProcessType(['/opt/chrome', '--headless=new']), 'browser');
+  // DRM engine busy: i915 drm-engine-<e> ns (capacity is not busy time); xe drm-cycles / drm-total-cycles
+  const i915 = g.parseDrmFdinfo('drm-driver:\ti915\ndrm-client-id:\t4\ndrm-engine-render:\t2000000000 ns\ndrm-engine-copy:\t5 ns\ndrm-engine-capacity-video:\t2\ndrm-total-local0:\t1 MiB');
+  assert.deepEqual(i915.engines, { render: 2e9, copy: 5 });
+  const xe = g.parseDrmFdinfo('drm-driver:\txe\ndrm-client-id:\t5\ndrm-cycles-rcs:\t300\ndrm-total-cycles-rcs:\t1000\ndrm-total-vram0:\t2 MiB');
+  assert.deepEqual(xe.cycles, { rcs: { busy: 300, total: 1000 } });
+  assert.deepEqual(Object.keys(xe.regions), ['vram0'], "old code: xe's drm-total-cycles-rcs read as a memory region");
+
+  // A fake /proc at two moments: browser 100, renderer 102 (CrRendererMain + a worker), gpu 103 (CrGpuMain + VizCompositorThread, one DRM fd)
+  const proc = tmpDir('omw-cpu-');
+  try {
+    const write = (ticks: Record<string, number>, renderNs: number) => {
+      const mk = (pid: number, ppid: number, args: string[], threads: [number, string][], fds: Record<string, [string, string]> = {}) => {
+        const d = join(proc, String(pid));
+        rmSync(d, { recursive: true, force: true });
+        mkdirSync(join(d, 'fd'), { recursive: true }); mkdirSync(join(d, 'fdinfo')); mkdirSync(join(d, 'task'));
+        const total = threads.reduce((a, [tid, comm]) => a + (ticks[`${pid}/${comm}`] ?? 0) + 0 * tid, 0);
+        writeFileSync(join(d, 'stat'), stat(pid, 'chrome', ppid, total));
+        writeFileSync(join(d, 'cmdline'), args.join('\0') + '\0');
+        for (const [tid, comm] of threads) {
+          mkdirSync(join(d, 'task', String(tid)));
+          writeFileSync(join(d, 'task', String(tid), 'stat'), stat(tid, comm, ppid, ticks[`${pid}/${comm}`] ?? 0));
+        }
+        for (const [fd, [target, info]] of Object.entries(fds)) { symlinkSync(target, join(d, 'fd', fd)); writeFileSync(join(d, 'fdinfo', fd), info); }
+      };
+      mk(100, 1, ['/opt/chrome', '--headless=new'], [[100, 'chrome']]);
+      mk(102, 100, ['/opt/chrome', '--type=renderer'], [[102, 'CrRendererMain'], [110, 'DedicatedWorker']]);
+      mk(103, 100, ['/opt/chrome', '--type=gpu-process'], [[103, 'CrGpuMain'], [111, 'VizCompositorTh']],
+        { 20: ['/dev/dri/renderD128', `drm-driver:\ti915\ndrm-client-id:\t9\ndrm-engine-render:\t${renderNs} ns\ndrm-total-local0:\t1 MiB`] });
+      mk(300, 1, ['/opt/chrome', '--type=gpu-process'], [[300, 'CrGpuMain']]); // another Chrome: not counted
+    };
+    write({ '100/chrome': 10, '102/CrRendererMain': 100, '102/DedicatedWorker': 50, '103/CrGpuMain': 20, '103/VizCompositorTh': 5, '300/CrGpuMain': 0 }, 1e9);
+    const a = g.chromeCpuSnapshot(100, { procRoot: proc, now: () => 10_000 });
+    assert.equal(a.procs.length, 3, 'the Chrome at 100 and its children only');
+    // 10 s later: the renderer main thread used 9.5 s (0.95 core), the worker 2 s, the GPU process 3 s, the render engine 4 s busy
+    write({ '100/chrome': 20, '102/CrRendererMain': 1050, '102/DedicatedWorker': 250, '103/CrGpuMain': 270, '103/VizCompositorTh': 55, '300/CrGpuMain': 9999 }, 5e9);
+    const b = g.chromeCpuSnapshot(100, { procRoot: proc, now: () => 20_000 });
+    const u = g.cpuUsage(a, b);
+    assert.equal(u.wallS, 10);
+    assert.deepEqual(u.byType.renderer, { cpuS: 11.5, processes: 1, cores: 1.15 });
+    assert.deepEqual(u.byType['gpu-process'], { cpuS: 3, processes: 1, cores: 0.3 });
+    assert.equal(u.byType.browser.cores, 0.01);
+    assert.deepEqual(u.threads.slice(0, 3), [{ type: 'renderer', comm: 'CrRendererMain', cores: 0.95 }, { type: 'gpu-process', comm: 'CrGpuMain', cores: 0.25 },
+      { type: 'renderer', comm: 'DedicatedWorker', cores: 0.2 }]);
+    assert.deepEqual(u.gpuBusy, { render: 0.4 });
+    assert.equal(g.cpuLine(u), 'cpu: gpu-process 0.3 cores (CrGpuMain 0.25), renderer 1.15 (CrRendererMain 0.95), browser 0.01; GPU busy render 0.4');
+    assert.match(g.cpuUsage(a, { error: 'x' }).error, /x/);
+    assert.match(g.cpuUsage(b, a).error, /no time/);
+    assert.match(g.cpuLine({ error: 'no Chrome pid' }), /not available \(no Chrome pid\)/);
+    assert.match(g.chromeCpuSnapshot(0).error, /no Chrome pid/);
+    // xe: busy share from the cycle counters
+    const xa = { at: 0, hz: 100, procs: [], gpuEngines: {}, gpuCycles: { rcs: { busy: 100, total: 1000 } } };
+    const xb = { at: 1000, hz: 100, procs: [], gpuEngines: {}, gpuCycles: { rcs: { busy: 700, total: 2000 } } };
+    assert.deepEqual(g.cpuUsage(xa, xb).gpuBusy, { rcs: 0.6 });
+
+    // the s989 table: one row per scene and renderer, null where the box could not say
+    const r: Any = await import(join(WB, 'renderer-ab.mjs'));
+    const rows = r.cpuTable([{ scene: 'Seyda Neen', runs: {
+      webgl2: { renderer: { chosen: 'webgl2', adapter: null }, frame: { p50: 16.7 }, cpu: u },
+      webgpu: { renderer: { chosen: 'webgpu', adapter: 'intel/gen-12hp' }, frame: { p50: 12 }, cpu: { error: 'no Chrome pid' } },
+      broken: { error: 'timeout' } } }]);
+    assert.equal(rows.length, 2);
+    assert.deepEqual(rows[0], { scene: 'Seyda Neen', renderer: 'webgl2', adapter: null, frameMsP50: 16.7, gpuProcessCores: 0.3, gpuMainCores: 0.25,
+      rendererCores: 1.15, rendererMainCores: 0.95, browserCores: 0.01, gpuBusy: { render: 0.4 }, error: undefined });
+    assert.deepEqual([rows[1].rendererCores, rows[1].gpuBusy, rows[1].error], [null, null, 'no Chrome pid']);
+  } finally { rmSync(proc, { recursive: true, force: true }); }
+
+  // s989 samples it per spot and per run, logs it and puts the table in the report
+  const s = readFileSync(join(WB, 'mp-scenarios', 's989-renderer-ab.mjs'), 'utf8');
+  assert.match(s, /const cpu0 = chromeCpuSnapshot\(c\.chromePid\);\s*const rafP = c\.evalAsync/);
+  assert.match(s, /const cpu = cpuUsage\(cpu0, chromeCpuSnapshot\(c\.chromePid\)\);/);
+  assert.match(s, /shots\.push\(\{ spot: s\.name, png, scene: stats, frame: f, engine: frameSummary\(eng\), cpu \}\);/);
+  assert.match(s, /frameMs, memory, cpu, shots \};/);
+  assert.match(s, /perf: verdict\.perf, cpu, parity:/);
+});

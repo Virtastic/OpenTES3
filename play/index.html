@@ -1574,7 +1574,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
  // default in OMW_RENDERER_POLICY, which ships EMPTY (webgl2 for every family) and is the switch
  // a later rollout flips without a rebake. Any failure on the way falls back to WebGL2 with a
  // one-line reason: no navigator.gpu, no adapter, a missing required feature, a software
- // adapter that nobody forced, or an engine baked without WebGPU (OMW_WEBGPU=1 in
+ // adapter (OT3-960: only ?gpufallback=1 lets WebGPU run on one), or an engine baked without WebGPU (OMW_WEBGPU=1 in
  // wasm-build/link-openmw.sh; the default bake has none). A failure WHILE RUNNING (device lost,
  // an error burst, the engine's own start failing) reloads the tab onto WebGL2 and keeps it
  // there (omwWebGpuFail). docs/WEBGPU.md.
@@ -1630,8 +1630,28 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
    if (pol.webgpu === 'default' && pol.webgpuFor.indexOf(family) >= 0) return { want: 'webgpu', source: 'policy' };
    return { want: 'webgl2', source: 'default' };
  }
+ // OT3-960: WebGPU must run on the GPU. A software adapter (Chrome/Dawn's SwiftShader fallback when
+ // the real one is blocklisted or missing, Mesa's llvmpipe/lavapipe/softpipe, Windows' Microsoft
+ // Basic Render Driver) draws WebGPU on the CPU, slower than WebGL2 on the GPU, so it counts as "no
+ // WebGPU": the boot stays on WebGL2 with reason software-adapter. Software is: the browser says
+ // so (adapter.info.isFallbackAdapter in current Chrome, adapter.isFallbackAdapter in older ones),
+ // or the adapter's vendor/architecture/device/description names a software rasterizer. The same
+ // names in wasm-build/webgpu/wg_adapter.hpp (the engine refuses its own adapter by them) and
+ // wasm-build/gpu-modes.mjs SOFTWARE_ADAPTER (the harness); server/test/renderer-select pins all three.
+ // Only ?gpufallback=1 (omwGpuFallbackForced: tests and support, e.g. the harness's SwiftShader
+ // WebGPU mode) lets WebGPU run on one; ?renderer=webgpu alone does not.
+ var OMW_SOFTWARE_ADAPTER = /swiftshader|llvmpipe|lavapipe|softpipe|microsoft basic render|basic render driver/i;
+ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(String(search || '')); }
+ // '' for a hardware adapter, else why it is software: 'fallback' (the browser's flag) or the name.
+ function omwSoftwareAdapter(info, adapter){
+   info = info || {};
+   if (info.isFallbackAdapter || info.fallback || (adapter && adapter.isFallbackAdapter)) return 'fallback';
+   var m = OMW_SOFTWARE_ADAPTER.exec([info.vendor, info.architecture, info.device, info.description].join(' '));
+   return m ? m[0].toLowerCase() : '';
+ }
  // Asks the browser for a WebGPU adapter and checks it against OMW_GPU_FEATURES. Never throws.
- // The engine requests its OWN adapter and device (WG4); this one is only for the decision.
+ // The engine requests its OWN adapter and device (WG4) and checks it by the same rule
+ // (omwWebGpuEngineAdapter); this one is only for the decision.
  function omwWebGpuProbe(gpu, features, allowSoftware){
    var done = function(r){ return Promise.resolve(r); };
    if (!gpu || typeof gpu.requestAdapter !== 'function') return done({ ok: false, reason: 'no-navigator-gpu' });
@@ -1641,13 +1661,14 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
      if (!adapter) return { ok: false, reason: 'no-adapter' };
      var i = adapter.info || {};
      var info = { vendor: String(i.vendor || ''), architecture: String(i.architecture || ''),
-                  device: String(i.device || ''), description: String(i.description || '') };
+                  device: String(i.device || ''), description: String(i.description || ''),
+                  fallback: !!(i.isFallbackAdapter || adapter.isFallbackAdapter) };
      var has = function(f){ try { return !!(adapter.features && adapter.features.has(f)); } catch (e) { return false; } };
      var missing = features.required.filter(function(f){ return !has(f); });
      var optional = features.optional.filter(has);
-     var software = !!(i.isFallbackAdapter || adapter.isFallbackAdapter)
-       || /swiftshader|llvmpipe|lavapipe|softpipe|basic render driver/i.test(info.vendor + ' ' + info.architecture + ' ' + info.device + ' ' + info.description);
-     var r = { ok: true, reason: '', adapter: info, optional: optional, missing: missing, software: software };
+     var softWhy = omwSoftwareAdapter(info, adapter);
+     var software = !!softWhy;
+     var r = { ok: true, reason: '', adapter: info, optional: optional, missing: missing, software: software, softwareWhy: softWhy };
      if (missing.length) { r.ok = false; r.reason = 'missing-feature:' + missing.join(','); }
      else if (software && !allowSoftware) { r.ok = false; r.reason = 'software-adapter'; }
      return r;
@@ -1670,19 +1691,40 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
    if (!a) return '';
    return [a.vendor, a.architecture].filter(Boolean).join('/') || a.description || a.device || 'unknown';
  }
+ // OT3-960: the adapter in words, for the Settings row: "intel/gen-12hp (Intel(R) Arc(tm) A750
+ // Graphics)", plus ", software" when it is one. '' without an adapter.
+ function omwAdapterLabel(a){
+   if (!a) return '';
+   var name = omwAdapterName(a), desc = String(a.description || a.device || '');
+   var soft = omwSoftwareAdapter(a);
+   return name + (desc && desc !== name ? ' (' + desc + ')' : '') + (soft ? ', software (' + soft + ')' : '');
+ }
+ // One token for a log line or telemetry field: spaces to _, at most n characters.
+ function omwToken(s, n){ return String(s || '').replace(/\s+/g, '_').slice(0, n || 80); }
+ // The adapter's identity after adapter= on the [renderer] line: what mp-health and the harness read.
+ function omwAdapterDetail(a){
+   if (!a) return '';
+   return (a.device ? ' device=' + omwToken(a.device, 40) : '') + (a.description ? ' desc=' + omwToken(a.description, 80) : '')
+     + (omwSoftwareAdapter(a) ? ' software=' + omwSoftwareAdapter(a) : '');
+ }
  function omwRendererLine(dec, probe){
-   var a = probe && probe.adapter ? omwAdapterName(probe.adapter) : '';
-   if (dec.fellBack) return '[renderer] webgl2 (fallback from webgpu, asked by ' + dec.source + ': ' + dec.reason + ')' + (a ? ' adapter=' + a : '');
+   var ad = probe && probe.adapter, a = ad ? omwAdapterName(ad) : '';
+   if (dec.fellBack) return '[renderer] webgl2 (fallback from webgpu, asked by ' + dec.source + ': ' + dec.reason + ')' + (a ? ' adapter=' + a + omwAdapterDetail(ad) : '');
    return '[renderer] ' + dec.chosen + ' (asked by ' + dec.source + ')' + (a ? ' adapter=' + a : '')
      + (probe && probe.optional ? ' optional=' + (probe.optional.join(',') || 'none') : '')
-     + (probe && probe.software ? ' software=1' : '');
+     + omwAdapterDetail(ad)
+     + (probe && probe.software && !(ad && omwSoftwareAdapter(ad)) ? ' software=1' : '');
  }
  // Telemetry fields for the 5 s [telemetry] line. Empty for a default boot, so the WebGL2 line
  // players send today is unchanged; anything opted in reports what it asked, got and why.
  function omwRendererTelemetry(r){
    if (!r || r.source === 'default') return '';
+   var ai = r.adapterInfo;
    return ' renderer=' + r.chosen + ' rAsk=' + r.source
      + (r.adapter ? ' adapter=' + String(r.adapter).replace(/\s+/g, '_') : '')
+     // OT3-960: which GPU, in the adapter's own words, and whether it is a software one.
+     + (ai && ai.description ? ' adapterDesc=' + omwToken(ai.description, 64) : '')
+     + (r.software ? ' gpuSw=' + (r.softwareWhy || 1) : '')
      + (r.fellBack ? ' rFallback=' + r.reason : '')
      + ' gpuLost=' + (r.lost | 0)
      + ' gpuErr=' + (r.gpuErr | 0);
@@ -1706,7 +1748,10 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
    info = info || {};
    var show = !!info.engineWebGpu || (!!info.source && info.source !== 'default') || !!info.setting;
    var cur = info.chosen === 'webgpu' ? 'WebGPU (experimental)' : 'WebGL2';
-   if (info.chosen !== 'webgpu' && info.fellBack) cur += ' (WebGPU did not start: ' + info.reason + ')';
+   // OT3-960: the WebGPU adapter by name (what it runs on, or what it refused).
+   var adapter = info.adapterInfo ? omwAdapterLabel(info.adapterInfo) : String(info.adapter || '');
+   if (info.chosen === 'webgpu' && adapter) cur += ' on ' + adapter;
+   if (info.chosen !== 'webgpu' && info.fellBack) cur += ' (WebGPU did not start: ' + info.reason + (adapter ? ', adapter ' + adapter : '') + ')';
    var off = info.server === 'off';
    var canGpu = !!info.engineWebGpu && !off;
    var options = [['auto', 'Automatic'], ['webgl2', 'WebGL2'], ['webgpu', 'WebGPU (experimental)']].map(function(o){
@@ -1716,7 +1761,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
      : !info.engineWebGpu ? 'This game build draws with WebGL2 only.'
      : 'Automatic is WebGL2' + (info.server === 'default' && info.policyFamily ? ', or WebGPU on browsers the server has moved to it' : '')
        + '. If WebGPU fails, the game switches back to WebGL2 by itself.';
-   return { show: show, current: cur, options: options, note: note + ' Changing it reloads the game; you come back where you were.' };
+   return { show: show, current: cur, adapter: adapter, options: options, note: note + ' Changing it reloads the game; you come back where you were.' };
  }
  // OT3-253 (WG11): on a WebGPU boot only the WebGL CONTEXT leaves #canvas. A canvas holds one
  // context type and WebGPU owns #canvas, so OSG's WebGL2 context must live on a hidden canvas;
@@ -1790,8 +1835,18 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
      var policy = cachedPolicy();
      var req = omwRendererRequest(location.search, stored, policy, family);
      var tabFailed = sess('get', 'opentes3.gpuFallback') || '';
+     // OT3-960: a software adapter only with ?gpufallback=1 (tests, support); the engine reads the
+     // same answer for its own adapter (omw_webgpu.cpp onAdapter).
+     var softwareForced = omwGpuFallbackForced(location.search);
+     window.__omwAllowSoftwareGpu = softwareForced;
      var finish = function(req, dec, probe){
        dec.adapter = probe && probe.adapter ? omwAdapterName(probe.adapter) : '';
+       // OT3-960: the whole adapter (vendor, architecture, device, description, fallback) and
+       // whether it is a software one, for telemetry, the Settings row and the harness.
+       dec.adapterInfo = probe && probe.adapter ? probe.adapter : null;
+       dec.software = !!(probe && probe.software);
+       dec.softwareWhy = probe && probe.softwareWhy || '';
+       dec.softwareForced = softwareForced;
        dec.lost = lostCount();
        dec.gpuErr = 0;
        dec.server = policy.webgpu;
@@ -1812,7 +1867,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
      // than the probe unless the server is), so the kill switch and an un-flip hold from the
      // very next page load; no answer in 2.5 s keeps the cached policy.
      var fresh = req.source === 'url' ? Promise.resolve(null) : fetchPolicy(2500);
-     return Promise.all([omwWebGpuProbe(navigator.gpu, OMW_GPU_FEATURES, req.source === 'url'), fresh])
+     return Promise.all([omwWebGpuProbe(navigator.gpu, OMW_GPU_FEATURES, softwareForced), fresh])
        .then(function(got){
          var probe = got[0];
          if (got[1]) {
@@ -1829,6 +1884,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
      var r = window.__omwRenderer || {};
      var st = store('get', 'opentes3.renderer');
      return { chosen: r.chosen || 'webgl2', source: r.source || 'default', reason: r.reason || '', fellBack: !!r.fellBack,
+       adapter: r.adapter || '', adapterInfo: r.adapterInfo || null,
        setting: st === 'webgpu' || st === 'webgl2' ? st : null, engineWebGpu: !!window.__omwEngineWebGpu,
        server: r.server || cachedPolicy().webgpu, policyFamily: !!r.policyFamily };
    };
@@ -1910,8 +1966,24 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
    };
    // The engine asked for an adapter/device/surface after the page chose WebGPU and did not get
    // one (omw_webgpu.cpp fail()): the page's probe said yes, the engine's own request said no.
+   // OT3-960: the engine's own adapter turned out to be a software one (it asks with the canvas
+   // as compatibleSurface, so it can get another adapter than the probe): its own reason.
    window.omwWebGpuStartFailed = function(what, detail){
+     if (what === 'software-adapter') return window.omwWebGpuFail('software-adapter', detail || '');
      window.omwWebGpuFail('start-failed', String(what || '') + (detail ? ': ' + detail : ''));
+   };
+   // OT3-960: the adapter the ENGINE got (omw_webgpu.cpp onAdapter), which is the one that draws.
+   // It replaces the probe's in the decision (telemetry, Settings, the harness's check) and is
+   // logged as a [renderer] adapter line when it differs from the probe's.
+   window.omwWebGpuEngineAdapter = function(vendor, architecture, device, description, fallback){
+     var r = window.__omwRenderer;
+     if (!r) return;
+     var a = { vendor: String(vendor || ''), architecture: String(architecture || ''), device: String(device || ''),
+               description: String(description || ''), fallback: !!fallback };
+     var name = omwAdapterName(a), was = r.adapter;
+     r.engineAdapter = a; r.adapterInfo = a; r.adapter = name;
+     r.softwareWhy = omwSoftwareAdapter(a); r.software = !!r.softwareWhy;
+     if (name !== was) append('[renderer] engine adapter=' + name + omwAdapterDetail(a) + (was ? ' (probe had ' + was + ')' : ''), r.software ? 'err' : undefined);
    };
  })();
  /*END RENDERER_BOOT*/

@@ -68,8 +68,9 @@ test('auto picks the DRI node through Mesa when there is no nvidia runtime', opt
   assert.deepEqual(run({ node: true }), { ok: true, out: want });
   assert.deepEqual(run({ gpu: 'auto', node: true }), { ok: true, out: want });
   assert.deepEqual(run({ gpu: '1', node: true }), { ok: true, out: want });
-  assert.deepEqual(run({ gpu: 'intel', node: true }), { ok: true, out: want });
-  assert.deepEqual(run({ gpu: 'intel', node: true, nvidia: true }), { ok: true, out: want });
+  // OT3-960: an explicit intel also names the vendor every WebGPU client must be on.
+  assert.deepEqual(run({ gpu: 'intel', node: true }), { ok: true, out: `${want} -e HARNESS_GPU_VENDOR=intel` });
+  assert.deepEqual(run({ gpu: 'intel', node: true, nvidia: true }), { ok: true, out: `${want} -e HARNESS_GPU_VENDOR=intel` });
   assert.ok(!want.includes('__EGL_VENDOR'), 'glvnd picks Mesa with no vendor override');
 });
 
@@ -95,8 +96,9 @@ const smokeGl = (out: string) => [...out.matchAll(/-e SMOKE_GL=(\S+)/g)].map((m)
 test('OT3-256: HARNESS_RENDERER=webgpu runs webgpu-gpu on the DRI node (the Arc), the GPU device still passed', opts, () => {
   const want = `--device <dir>/dri${gids()} -e SMOKE_GL=webgpu-gpu`;
   assert.deepEqual(run({ node: true, renderer: 'webgpu' }), { ok: true, out: want });
-  assert.deepEqual(run({ gpu: 'intel', node: true, renderer: 'webgpu' }), { ok: true, out: want });
-  assert.deepEqual(run({ gpu: 'intel', node: true, nvidia: true, renderer: 'webgpu' }), { ok: true, out: want });
+  assert.deepEqual(run({ gpu: 'intel', node: true, renderer: 'webgpu' }), { ok: true, out: `${want} -e HARNESS_GPU_VENDOR=intel` });
+  assert.deepEqual(run({ gpu: 'intel', node: true, nvidia: true, renderer: 'webgpu' }), { ok: true, out: `${want} -e HARNESS_GPU_VENDOR=intel` });
+  assert.match(run({ gpu: 'nvidia', node: true, nvidia: true, renderer: 'webgpu' }).out, / -e SMOKE_GL=webgpu-gpu -e HARNESS_GPU_VENDOR=nvidia$/);
 });
 
 test('OT3-256: webgpu-gpu with the nvidia runtime, webgpu-swiftshader only without any GPU', opts, () => {

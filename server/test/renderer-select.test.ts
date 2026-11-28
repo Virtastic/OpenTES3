@@ -23,7 +23,8 @@ const block = (name: string) => {
 type Any = any;
 const lib = (): Any => new Function(`${block('RENDERER')}; return { OMW_GPU_FEATURES, OMW_RENDERER_POLICY, omwBrowserFamily,
   omwRendererRequest, omwWebGpuProbe, omwRendererDecide, omwRendererLine, omwRendererTelemetry,
-  OMW_GPU_ERROR_LIMIT, omwGpuErrorTrip, omwRendererPolicyNorm, omwRendererSettingsView };`)();
+  OMW_GPU_ERROR_LIMIT, omwGpuErrorTrip, omwRendererPolicyNorm, omwRendererSettingsView,
+  OMW_SOFTWARE_ADAPTER, omwGpuFallbackForced, omwSoftwareAdapter, omwAdapterLabel };`)();
 
 function adapter(features: string[], info: Record<string, unknown> = { vendor: 'nvidia', architecture: 'ampere' }) {
   return { features: new Set(features), info };
@@ -383,7 +384,8 @@ test('OT3-258 the row is in the Settings tab and drives omwSetRenderer; omwRende
   const b = boot('', { stored: 'webgpu', gpu: HW() });
   await b.g.omwSelectRenderer();
   b.g.omwRendererEngineReady({ canvas: 'orig', specialHTMLTargets: {}, _omw_webgpu_start: () => 1 });
-  assert.deepEqual(JSON.parse(JSON.stringify(b.g.omwRendererInfo())), { chosen: 'webgpu', source: 'setting', reason: 'setting', fellBack: false, setting: 'webgpu',
+  assert.deepEqual(JSON.parse(JSON.stringify(b.g.omwRendererInfo())), { chosen: 'webgpu', source: 'setting', reason: 'setting', fellBack: false,
+    adapter: 'nvidia/ampere', adapterInfo: { vendor: 'nvidia', architecture: 'ampere', device: '', description: '', fallback: false }, setting: 'webgpu',
     engineWebGpu: true, server: 'opt-in', policyFamily: false });
 });
 
@@ -393,4 +395,118 @@ test('page wiring: loader waits only for a promise, runtime hook and telemetry a
   assert.ok(html.indexOf("window.__omwMark('runtimeInit')") < html.indexOf('omwRendererEngineReady(Module)'));
   assert.match(html, /window\.__omwRendererTelemetry \? window\.__omwRendererTelemetry\(\) : ''/);
   assert.match(html, /\^\\\[\(boot\|sfs\|renderer\|gpu\)\\\] /, '[renderer]/[gpu] lines reach /clientlog');
+});
+
+// OT3-960: WebGPU must run on the GPU. A software adapter is "no WebGPU" unless ?gpufallback=1.
+const ARC = { vendor: 'intel', architecture: 'gen-12hp', device: '', description: 'Intel(R) Arc(tm) A750 Graphics (DG2)' };
+const SWIFT = { vendor: 'google', architecture: 'swiftshader', device: '', description: 'SwiftShader Device (Subzero)' };
+
+test('OT3-960 the software rule: the browser flag (new and old Chrome) or a software rasterizer by name', opts, async () => {
+  const L = lib(), F = L.OMW_GPU_FEATURES;
+  assert.equal(L.omwSoftwareAdapter(ARC), '');
+  assert.equal(L.omwSoftwareAdapter({}), '', 'an adapter that hides its info is not evidence of software');
+  assert.equal(L.omwSoftwareAdapter(SWIFT), 'swiftshader');
+  assert.equal(L.omwSoftwareAdapter({ description: 'llvmpipe (LLVM 19.1.1, 256 bits)' }), 'llvmpipe');
+  assert.equal(L.omwSoftwareAdapter({ vendor: 'microsoft', description: 'Microsoft Basic Render' }), 'microsoft basic render');
+  assert.equal(L.omwSoftwareAdapter({ description: 'Basic Render Driver' }), 'basic render driver');
+  assert.equal(L.omwSoftwareAdapter({ ...ARC, isFallbackAdapter: true }), 'fallback', 'adapter.info.isFallbackAdapter (current Chrome)');
+  assert.equal(L.omwSoftwareAdapter(ARC, { isFallbackAdapter: true }), 'fallback', 'adapter.isFallbackAdapter (older Chrome)');
+  // the probe: an older Chrome's adapter-level flag, and a "Microsoft Basic Render" name
+  const old = { features: new Set(['texture-compression-bc']), info: { vendor: 'intel', architecture: 'gen-12hp' }, isFallbackAdapter: true };
+  const p1 = await L.omwWebGpuProbe(gpu(old), F, false);
+  assert.deepEqual([p1.ok, p1.reason, p1.softwareWhy, p1.adapter.fallback], [false, 'software-adapter', 'fallback', true]);
+  const p2 = await L.omwWebGpuProbe(gpu(adapter(['texture-compression-bc'], { vendor: 'microsoft', description: 'Microsoft Basic Render' })), F, false);
+  assert.equal(p2.reason, 'software-adapter', 'old code: "Microsoft Basic Render" alone was not software');
+  const hw = await L.omwWebGpuProbe(gpu(adapter(['texture-compression-bc'], ARC)), F, false);
+  assert.deepEqual([hw.ok, hw.software, hw.softwareWhy, hw.adapter.description], [true, false, '', ARC.description]);
+  // the switch: ?gpufallback=1 only
+  assert.equal(L.omwGpuFallbackForced('?renderer=webgpu&gpufallback=1'), true);
+  assert.equal(L.omwGpuFallbackForced('?gpufallback=1#mphome=x'), true);
+  assert.equal(L.omwGpuFallbackForced('?renderer=webgpu'), false);
+  assert.equal(L.omwGpuFallbackForced('?gpufallback=10'), false);
+  assert.equal(L.omwGpuFallbackForced('?xgpufallback=1'), false);
+});
+
+test('OT3-960 ?renderer=webgpu no longer runs WebGPU on a software adapter; ?gpufallback=1 still can', opts, async () => {
+  const swGpu = () => gpu(adapter(['texture-compression-bc'], SWIFT));
+  // old code: the URL alone let a software adapter through (allowSoftware = source === 'url')
+  const a = boot('?renderer=webgpu', { gpu: swGpu() });
+  const ra = await a.g.omwSelectRenderer();
+  assert.deepEqual([ra.chosen, ra.reason, ra.fellBack, ra.software], ['webgl2', 'software-adapter', true, true]);
+  assert.equal(a.g.__omwAllowSoftwareGpu, false, 'the engine is told not to take one either');
+  assert.deepEqual(a.logs, [['[renderer] webgl2 (fallback from webgpu, asked by url: software-adapter) adapter=google/swiftshader desc=SwiftShader_Device_(Subzero) software=swiftshader', 'err']],
+    'logged as err: it reaches /clientlog');
+  assert.match(a.g.__omwRendererTelemetry(), / renderer=webgl2 rAsk=url adapter=google\/swiftshader adapterDesc=SwiftShader_Device_\(Subzero\) gpuSw=swiftshader rFallback=software-adapter /);
+  // a saved choice, a policy default: the same
+  const b = boot('', { stored: 'webgpu', gpu: swGpu() });
+  assert.equal((await b.g.omwSelectRenderer()).reason, 'software-adapter');
+  // the test-only switch
+  const c = boot('?renderer=webgpu&gpufallback=1', { gpu: swGpu() });
+  const rc = await c.g.omwSelectRenderer();
+  assert.deepEqual([rc.chosen, rc.software, rc.softwareForced], ['webgpu', true, true]);
+  assert.equal(c.g.__omwAllowSoftwareGpu, true);
+  assert.match(c.logs[0]![0], /^\[renderer\] webgpu \(asked by url\) adapter=google\/swiftshader optional=none desc=SwiftShader_Device_\(Subzero\) software=swiftshader$/);
+  // the real GPU
+  const d = boot('?renderer=webgpu', { gpu: gpu(adapter(['texture-compression-bc'], ARC)) });
+  const rd = await d.g.omwSelectRenderer();
+  assert.deepEqual([rd.chosen, rd.adapter, rd.software], ['webgpu', 'intel/gen-12hp', false]);
+  assert.equal(d.g.__omwRendererTelemetry(), ' renderer=webgpu rAsk=url adapter=intel/gen-12hp adapterDesc=Intel(R)_Arc(tm)_A750_Graphics_(DG2) gpuLost=0 gpuErr=0');
+});
+
+test('OT3-960 the engine refusing its own software adapter reloads onto WebGL2; its adapter replaces the probe\'s', opts, async () => {
+  const a = boot('?renderer=webgpu', { gpu: gpu(adapter(['texture-compression-bc'], ARC)) });
+  await a.g.omwSelectRenderer();
+  a.g.omwRendererEngineReady({ canvas: 'orig', specialHTMLTargets: {}, _omw_webgpu_start: () => 1 });
+  // the engine's adapter is the one that draws: decision, telemetry and Settings follow it
+  a.g.omwWebGpuEngineAdapter('intel', 'gen-12hp', '0x56a1', 'Intel(R) Arc(tm) A750 Graphics (DG2)', false);
+  assert.deepEqual(JSON.parse(JSON.stringify(a.g.__omwRenderer.engineAdapter)), { vendor: 'intel', architecture: 'gen-12hp', device: '0x56a1', description: 'Intel(R) Arc(tm) A750 Graphics (DG2)', fallback: false });
+  assert.equal(a.logs.length, 1, 'same adapter as the probe: nothing new logged');
+  a.g.omwWebGpuEngineAdapter('google', 'swiftshader', '', 'SwiftShader Device', true);
+  assert.deepEqual([a.g.__omwRenderer.adapter, a.g.__omwRenderer.software, a.g.__omwRenderer.softwareWhy], ['google/swiftshader', true, 'fallback']);
+  assert.deepEqual(a.logs.at(-1), ['[renderer] engine adapter=google/swiftshader desc=SwiftShader_Device software=fallback (probe had intel/gen-12hp)', 'err']);
+  a.g.omwWebGpuStartFailed('software-adapter', 'fallback: google/swiftshader SwiftShader Device');
+  assert.equal(a.ss.get('opentes3.gpuFallback'), 'software-adapter', 'its own reason, not start-failed');
+  assert.equal(a.reloaded(), 1);
+  assert.ok(a.logs.some(([t, c]) => t.startsWith('[renderer] webgpu failed: software-adapter (fallback: google/swiftshader') && c === 'err'));
+  const again = boot('?renderer=webgpu', { gpu: gpu(adapter(['texture-compression-bc'], ARC)), failed: 'software-adapter' });
+  assert.equal(again.g.omwSelectRenderer().reason, 'failed-this-tab:software-adapter');
+});
+
+test('OT3-960 the Settings row names the adapter', opts, () => {
+  const L = lib();
+  assert.equal(L.omwAdapterLabel(ARC), 'intel/gen-12hp (Intel(R) Arc(tm) A750 Graphics (DG2))');
+  assert.equal(L.omwAdapterLabel(SWIFT), 'google/swiftshader (SwiftShader Device (Subzero)), software (swiftshader)');
+  assert.equal(L.omwAdapterLabel(null), '');
+  const on = L.omwRendererSettingsView({ chosen: 'webgpu', source: 'setting', engineWebGpu: true, setting: 'webgpu', server: 'opt-in', adapterInfo: ARC });
+  assert.equal(on.current, 'WebGPU (experimental) on intel/gen-12hp (Intel(R) Arc(tm) A750 Graphics (DG2))');
+  assert.equal(on.adapter, 'intel/gen-12hp (Intel(R) Arc(tm) A750 Graphics (DG2))');
+  const off = L.omwRendererSettingsView({ chosen: 'webgl2', source: 'setting', fellBack: true, reason: 'software-adapter', engineWebGpu: true, setting: 'webgpu', server: 'opt-in', adapterInfo: SWIFT });
+  assert.equal(off.current, 'WebGL2 (WebGPU did not start: software-adapter, adapter google/swiftshader (SwiftShader Device (Subzero)), software (swiftshader))');
+  const none = L.omwRendererSettingsView({ chosen: 'webgl2', source: 'default', engineWebGpu: true, setting: null, server: 'opt-in' });
+  assert.equal(none.current, 'WebGL2'); assert.equal(none.adapter, '');
+});
+
+const adapterHppUrl = new URL('../../wasm-build/webgpu/wg_adapter.hpp', import.meta.url);
+const gpuModesUrl = new URL('../../wasm-build/gpu-modes.mjs', import.meta.url);
+test('OT3-960 one list of software names: the page, the engine and the harness', existsSync(adapterHppUrl) && existsSync(gpuModesUrl) ? opts : { skip: 'wasm-build/ is not part of the server image' }, async () => {
+  const L = lib();
+  const page = L.OMW_SOFTWARE_ADAPTER.source.split('|');
+  const hpp = readFileSync(adapterHppUrl, 'utf8');
+  const list = /kSoftwareNames\[\] = \{([\s\S]*?)\};/.exec(hpp);
+  assert.ok(list, 'kSoftwareNames in wg_adapter.hpp');
+  const engine = [...list[1]!.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  const m: Any = await import(gpuModesUrl.href);
+  assert.deepEqual(engine, page, 'wg_adapter.hpp kSoftwareNames = play/index.html OMW_SOFTWARE_ADAPTER');
+  assert.deepEqual(m.SOFTWARE_ADAPTER.source.split('|'), page, 'gpu-modes.mjs SOFTWARE_ADAPTER = play/index.html OMW_SOFTWARE_ADAPTER');
+  // the engine: high-performance, never the fallback, refuses a software adapter unless forced,
+  // tells the page which adapter it got
+  const cpp = readFileSync(cppUrl, 'utf8');
+  assert.match(cpp, /opts\.powerPreference = WGPUPowerPreference_HighPerformance;/);
+  assert.match(cpp, /opts\.forceFallbackAdapter = WGPU_FALSE;/);
+  assert.match(cpp, /cpuType = info\.adapterType == WGPUAdapterType_CPU;/);
+  assert.match(cpp, /window\.__omwAllowSoftwareGpu/);
+  assert.match(cpp, /if \(omw::wg::adapter::refuse\(software, forced\)\)\s*return fail\("software-adapter",/);
+  assert.match(cpp, /window\.omwWebGpuEngineAdapter\(/);
+  // the page's probe asks for the discrete GPU too
+  assert.match(block('RENDERER'), /gpu\.requestAdapter\(\{ powerPreference: 'high-performance' \}\)/);
 });

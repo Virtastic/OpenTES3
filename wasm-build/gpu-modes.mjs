@@ -41,12 +41,57 @@ export function webgpuMode(smokeGl) {
   return args ? { name: smokeGl, chromeArgs: [...args] } : null;
 }
 
-/** Adds renderer=webgpu to a game URL (before any #fragment). Unchanged when mode is null. */
+// OT3-960: the page refuses a software WebGPU adapter unless the URL says ?gpufallback=1. Only the
+// SwiftShader mode, which runs WebGPU on the CPU on purpose (a box with no GPU), asks for it; a
+// webgpu-gpu client that lands on SwiftShader falls back to WebGL2 and rendererVerdict stops it.
+const FORCES_SOFTWARE = new Set(['webgpu-swiftshader']);
+
+/**
+ * Adds renderer=webgpu to a game URL (before any #fragment), plus gpufallback=1 for the software
+ * mode. Unchanged when mode is null or the URL already names a renderer.
+ */
 export function withRenderer(url, mode) {
   if (!mode || /[?&]renderer=/.test(url)) return url;
   const i = url.indexOf('#');
   const base = i < 0 ? url : url.slice(0, i), frag = i < 0 ? '' : url.slice(i);
-  return base + (base.includes('?') ? '&' : '?') + 'renderer=webgpu' + frag;
+  return base + (base.includes('?') ? '&' : '?') + 'renderer=webgpu'
+    + (FORCES_SOFTWARE.has(mode.name) && !/[?&]gpufallback=/.test(base) ? '&gpufallback=1' : '') + frag;
+}
+
+/**
+ * OT3-960: why the decision's adapter is a software one ('fallback', 'swiftshader', ...), or ''.
+ * Reads the page's own verdict (software/softwareWhy), the adapter's fallback flag and, for an
+ * older page, the names (SOFTWARE_ADAPTER) in the adapter name and description. The engine's
+ * adapter (engineAdapter, play/index.html omwWebGpuEngineAdapter) counts too.
+ */
+export function softwareAdapterOf(decision) {
+  if (!decision) return '';
+  if (decision.software) return decision.softwareWhy || 'software';
+  for (const a of [decision.adapterInfo, decision.engineAdapter]) {
+    if (!a) continue;
+    if (a.fallback || a.isFallbackAdapter) return 'fallback';
+    const m = SOFTWARE_ADAPTER.exec([a.vendor, a.architecture, a.device, a.description].join(' '));
+    if (m) return m[0].toLowerCase();
+  }
+  const m = SOFTWARE_ADAPTER.exec(String(decision.adapter || ''));
+  return m ? m[0].toLowerCase() : '';
+}
+
+/** The adapter's words for a log: vendor/architecture plus the description, or '?'. */
+export function adapterWords(decision) {
+  const a = (decision && (decision.engineAdapter || decision.adapterInfo)) || null;
+  const name = String((decision && decision.adapter) || '') || (a ? [a.vendor, a.architecture].filter(Boolean).join('/') : '');
+  const desc = a && a.description ? String(a.description) : '';
+  return (name || '?') + (desc && desc !== name ? ` (${desc})` : '');
+}
+
+/**
+ * OT3-960: the GPU vendor a run requires of its WebGPU clients, from run-harness.sh's
+ * HARNESS_GPU_VENDOR (HARNESS_GPU=intel -> intel, nvidia -> nvidia; auto requires none), or null.
+ */
+export function requiredVendor(env = process.env) {
+  const v = String(env.HARNESS_GPU_VENDOR || '').trim().toLowerCase();
+  return /^[a-z0-9-]+$/.test(v) ? v : null;
 }
 
 /** The page expression that reads the renderer decision (play/index.html window.__omwRenderer). */
@@ -57,7 +102,7 @@ export const RENDERER_EXPR = 'JSON.stringify(window.__omwRenderer && window.__om
  * exists: null when the client really is on WebGPU, else the one-line reason to stop the run.
  * A run that silently fell back would otherwise pass every scenario on WebGL2.
  */
-export function rendererVerdict(mode, decision) {
+export function rendererVerdict(mode, decision, { vendor = null } = {}) {
   // A WebGL2 run never waits for a decision (an older page has none) and never checks the adapter,
   // but a page that answered a WebGL2 run with WebGPU (a saved setting or a policy flipped on) ran
   // the wrong renderer as surely as a fallback does (OT3-256 HARNESS_RENDERER=both).
@@ -68,22 +113,39 @@ export function rendererVerdict(mode, decision) {
       : null;
   }
   if (!decision) return `${mode.name}: the page made no renderer decision (is play/index.html older than OT3-255?)`;
+  const noGpu = ' -- no Vulkan ICD for the GPU in the harness image (WEBGPU=1: mesa-vulkan-drivers) or no /dev/dri in the container';
   if (decision.chosen !== 'webgpu') {
+    // OT3-960: the page (or the engine, failed-this-tab:software-adapter) refused a software adapter.
+    if (/software-adapter/.test(String(decision.reason || ''))) {
+      return `${mode.name}: the client's WebGPU adapter is a software one (${adapterWords(decision)}), so the page fell back to ${decision.chosen} (${decision.reason})` + noGpu;
+    }
     return `${mode.name}: the client fell back to ${decision.chosen} (${decision.reason || '?'})`
       + (decision.adapter ? ` adapter=${decision.adapter}` : '')
       + ' -- no WebGPU adapter in this Chrome (check the Vulkan loader/ICD in the harness image) or an engine baked without OMW_WEBGPU=1';
   }
-  // The page allows a software adapter when the URL asks for WebGPU (index.html omwWebGpuProbe), so
-  // a webgpu-gpu client whose Chrome found no Vulkan GPU still says chosen=webgpu, on SwiftShader --
-  // and a "GPU" sweep would quietly measure the CPU. Same names the page counts as software.
-  if (mode.name === 'webgpu-gpu' && SOFTWARE_ADAPTER.test(decision.adapter || '')) {
-    return `webgpu-gpu: the client is on a software adapter (${decision.adapter}), not the box's GPU`
-      + ' -- no Vulkan ICD for the GPU in the harness image (WEBGPU=1: mesa-vulkan-drivers) or no /dev/dri in the container';
+  // OT3-960: a WebGPU client on a software adapter fails, unless the run is the SwiftShader mode
+  // (no GPU on the box: WebGPU on the CPU on purpose, ?gpufallback=1). The page already refuses one
+  // without ?gpufallback=1; this also catches an older page, a scenario that forced it, and the
+  // engine's own adapter.
+  const sw = softwareAdapterOf(decision);
+  if (sw && !FORCES_SOFTWARE.has(mode.name)) {
+    return `${mode.name}: the client is on a software adapter (${adapterWords(decision)}) [${sw}], not the box's GPU` + noGpu;
+  }
+  // OT3-960: HARNESS_GPU=intel (or nvidia) names the GPU: a WebGPU client on any other adapter
+  // did not run on it (on the laptop: the Arc A750, adapter intel/gen-12hp).
+  if (vendor && !FORCES_SOFTWARE.has(mode.name)) {
+    const a = decision.engineAdapter || decision.adapterInfo || {};
+    const words = [a.vendor, a.architecture, a.description, decision.adapter].join(' ').toLowerCase();
+    if (!words.includes(vendor)) {
+      return `${mode.name}: HARNESS_GPU=${vendor} but the client's WebGPU adapter is ${adapterWords(decision)}, not ${vendor}`;
+    }
   }
   return null;
 }
 
-export const SOFTWARE_ADAPTER = /swiftshader|llvmpipe|lavapipe|softpipe|basic render driver/i;
+// Same names, same order as OMW_SOFTWARE_ADAPTER in play/index.html and kSoftwareNames in
+// wasm-build/webgpu/wg_adapter.hpp (server/test/renderer-select.test.ts pins all three).
+export const SOFTWARE_ADAPTER = /swiftshader|llvmpipe|lavapipe|softpipe|microsoft basic render|basic render driver/i;
 
 // OT3-256 HARNESS_RENDERER=both and per-client renderers (mp-harness launchClient opts.renderer):
 // the SMOKE_GL that runs `renderer` on the same box as the container's SMOKE_GL. GPU modes map to
@@ -115,6 +177,19 @@ export function smokeGlFor(smokeGl, renderer) {
  */
 export function rendererTag(decision) {
   if (!decision || !decision.chosen) return 'unknown';
+  if (decision.chosen === 'webgpu' && softwareAdapterOf(decision)) return `webgpu adapter=${String(decision.adapter || '?').replace(/\s+/g, '_')}+software`;
   if (decision.chosen === 'webgpu') return `webgpu adapter=${String(decision.adapter || '?').replace(/\s+/g, '_')}`;
   return decision.fellBack ? `webgl2 fallback=${decision.reason || '?'}` : String(decision.chosen);
+}
+
+/**
+ * OT3-960: the rest of what a client ran on, for its '[harness] <client>: renderer ...' line after
+ * the tag: ' gpu=<description>' and ' software=<why>' (empty for a WebGL2 client without one).
+ */
+export function rendererDetail(decision) {
+  if (!decision) return '';
+  const a = decision.engineAdapter || decision.adapterInfo;
+  const sw = softwareAdapterOf(decision);
+  return (a && a.description ? ` gpu=${String(a.description).replace(/\s+/g, '_').slice(0, 80)}` : '')
+    + (sw ? ` software=${sw}` : '') + (decision.engineAdapter ? ' from=engine' : '');
 }
