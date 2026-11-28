@@ -185,7 +185,9 @@ test('WG12: the synchronous readers (F12, save thumbnails) reach WebGPU through 
   // instead of recording the drawable, or the save gets no pixels.
   const bridge = readFileSync(join(DIR, 'osg', 'osg_wgpu_bridge.cpp'), 'utf8');
   assert.match(bridge, /ReadImageFromFramebufferCallback/);
-  assert.match(bridge, /isReadbackCallback\(\*mOriginal\)\)\s*\{[^}]*?beginThumbnailRead\(\);\s*mOriginal->drawImplementation\(info, drawable\);\s*omw::wg::readback::endThumbnailRead\(\);/);
+  // (OT3-983: judged once per callback, mReadback = original && isReadbackCallback(*original))
+  assert.match(bridge, /mReadback\(original && isReadbackCallback\(\*original\)\)/);
+  assert.match(bridge, /if \(mReadback\)\s*\{[^}]*?beginThumbnailRead\(\);\s*mOriginal->drawImplementation\(info, drawable\);\s*omw::wg::readback::endThumbnailRead\(\);/);
   // The readers in openmw/ stay as they were (the default engine is byte-identical): no WebGPU
   // branch in screenshotmanager.cpp or screencapture.cpp.
   for (const f of ['apps/openmw/mwrender/screenshotmanager.cpp', 'components/sceneutil/screencapture.cpp']) {

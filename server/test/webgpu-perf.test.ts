@@ -161,3 +161,42 @@ test('OT3-983: a texture released by streaming drops only the bind groups naming
   const bind = body(scene, 'bool bindResources(const Program& prog, const DrawInputs& inputs');
   assert.match(bind, /purgeReleasedViews\(\);\s*WGPUBindGroup bg;\s*if \(auto it = bindGroups\.find\(key\);/);
 });
+
+test('OT3-983: a draw of unchanged geometry reuses its layout, the pipeline key is encoded once, a run of one material skips the module lookups', opts, () => {
+  const scene = read('wgpu_scene.cpp');
+  const draw = body(scene, 'bool Scene::draw(const DrawSource& draw)');
+  // Before: buildGeometry (a dozen std::vectors and the interleave plans) ran on every draw, even
+  // when the cached buffer was current; now only for an upload or a streamed draw.
+  assert.match(draw, /if \(upload\)\s*\{\s*Impl::GeometryLayout& L = draw\.dynamic \? I\.scratchLayout : cached\.layout;\s*L\.clear\(\);\s*if \(!I\.buildGeometry\(draw, L, &vbytes, &dbytes, &ibytes, vertexCount\)\)/);
+  assert.equal((draw.match(/buildGeometry\(/g) ?? []).length, 1);
+  assert.match(draw, /else\s*vertexCount = cached\.vertexCount;/);
+  assert.match(draw, /cached\.version = ~draw\.geometryVersion; \/\/ the next draw builds it again/);
+  assert.doesNotMatch(draw, /std::vector<std::uint8_t> vbytes, dbytes, ibytes;/);
+  assert.match(draw, /PipelineKey& key = I\.scratchKey;[^\n]*\n\s*key\.attributes\.clear\(\);/);
+  // Pipelines: one encode per primitive, compared as bytes (hash() and operator== encoded both
+  // keys: 1 + 2 per bucket entry).
+  const pipe = body(scene, 'WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog)');
+  assert.equal((pipe.match(/\.encode\(\)/g) ?? []).length, 1);
+  assert.doesNotMatch(pipe, /key\.hash\(\)|k == key\b/);
+  assert.match(pipe, /if \(k == scratchKeyBytes\)/);
+  // The previous draw's modules and program, keyed by both shader ids and the clip variant;
+  // forgotten with any OSG object (a new shader can reuse the address).
+  assert.match(draw, /pm\.vsId == draw\.vertex\.id && pm\.fsId == draw\.fragment\.id\s*&& pm\.clip == clipHw/);
+  assert.match(body(scene, 'void Scene::forgetObject(const void* id)'), /I\.programMemo = Impl::ProgramMemo\(\);/);
+  // The water clip line no longer builds two strings per draw of a clipped pass.
+  assert.match(draw, /if \(!I\.clipLogged\[m\]\)/);
+});
+
+test('OT3-983: the bridge records plain geometry and terrain chunks without the special-case casts, and judges a readback callback once', opts, () => {
+  const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
+  const rec = body(bridge, 'void Recorder::record(osg::RenderInfo& info, const osg::Drawable* drawable)');
+  const fast = rec.indexOf('type == typeid(osg::Geometry) || type == typeid(Terrain::TerrainDrawable)');
+  assert.ok(fast > 0 && fast < rec.indexOf('dynamic_cast<'), 'the exact-type fast path comes before every dynamic_cast');
+  // None of the special cases is exactly one of those two classes (each is its own subclass or
+  // no Geometry at all), so the fast path records what the chain would have.
+  for (const special of ['MWRender::RipplesSurface', 'MWRender::PingPongCanvas', 'Terrain::CompositeMapRenderer', 'osgParticle::ParticleSystem', 'osg::QueryGeometry'])
+    assert.ok(rec.includes(`dynamic_cast<const ${special}*>`), special);
+  assert.match(bridge, /#include <components\/terrain\/terraindrawable\.hpp>/);
+  assert.match(bridge, /, mReadback\(original && isReadbackCallback\(\*original\)\)/);
+  assert.match(body(bridge, 'void drawImplementation(osg::RenderInfo& info, const osg::Drawable* drawable) const override'), /if \(mReadback\)/);
+});

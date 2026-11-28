@@ -424,12 +424,7 @@ namespace OmwWgpu
             bool opaqueAlpha = false;
         };
 
-        struct VertexBuf
-        {
-            std::uint64_t version = 0;
-            WGPUBuffer buffer = nullptr;
-            std::uint64_t size = 0;
-        };
+        struct GeometryLayout;
 
         struct IndexBuf
         {
@@ -460,7 +455,47 @@ namespace OmwWgpu
             std::vector<std::pair<VertexSlot, std::uint32_t>> perInstanceSlots;
             std::uint32_t vertexStride = 0, drawStride = 0, instanceStride = 0;
             std::size_t instanceCount = 0; // elements of the shortest per-instance stream
+            // Empties it, keeping the vectors' capacity (buildGeometry appends).
+            void clear()
+            {
+                perVertex.clear();
+                perVertexSlots.clear();
+                perDraw.clear();
+                perDrawSlots.clear();
+                perInstance.clear();
+                perInstanceSlots.clear();
+                vertexStride = drawStride = instanceStride = 0;
+                instanceCount = 0;
+            }
         };
+
+        struct VertexBuf
+        {
+            std::uint64_t version = 0;
+            WGPUBuffer buffer = nullptr;
+            std::uint64_t size = 0;
+            // OT3-983: the interleaved layout of the uploaded version, so a draw of unchanged
+            // geometry does not rebuild it (a dozen vectors per draw before).
+            GeometryLayout layout;
+            std::size_t vertexCount = 0;
+        };
+        // OT3-983: scratch for the per-draw paths (capacity kept across draws).
+        GeometryLayout scratchLayout;
+        std::vector<std::uint8_t> scratchVertexBytes, scratchDrawBytes, scratchInstanceBytes;
+        std::vector<std::uint8_t> scratchKeyBytes;
+        PipelineKey scratchKey;
+        // OT3-983: the modules and program of the previous draw (a run of one material skips the
+        // three cache lookups); cleared by forgetObject.
+        struct ProgramMemo
+        {
+            const void* vsId = nullptr;
+            const void* fsId = nullptr;
+            bool clip = false;
+            Module* vs = nullptr;
+            Module* fs = nullptr;
+            Program* prog = nullptr;
+        } programMemo;
+        bool clipLogged[4] = {};
 
         std::string wgslRoot = "/resources/shaders/wgsl";
         // OT3-983: dense ids of every reflected uniform and sampler name (DrawInputs::uniformId).
@@ -484,7 +519,9 @@ namespace OmwWgpu
         std::unordered_map<std::string, std::shared_ptr<Module>> moduleByPath;
         std::set<std::string> missingLogged;
         std::map<std::pair<const Module*, const Module*>, std::unique_ptr<Program>> programs;
-        std::unordered_map<std::uint64_t, std::vector<std::pair<PipelineKey, WGPURenderPipeline>>> pipelines;
+        // By the hash of PipelineKey::encode(); each entry keeps the encoding (OT3-983: one encode
+        // per primitive, compared as bytes, instead of hash() + operator== encoding both sides).
+        std::unordered_map<std::uint64_t, std::vector<std::pair<std::vector<std::uint8_t>, WGPURenderPipeline>>> pipelines;
         std::unordered_map<std::vector<std::uintptr_t>, WGPUBindGroup, VecHash> bindGroups;
         std::unordered_map<const void*, Tex> textures;
         std::unordered_map<std::uint32_t, WGPUSampler> samplers;
@@ -1713,10 +1750,11 @@ namespace OmwWgpu
         // ---- pipelines ----------------------------------------------------------------------
         WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog)
         {
-            const std::uint64_t h = key.hash();
+            scratchKeyBytes = key.encode();
+            const std::uint64_t h = fnv1a64(scratchKeyBytes.data(), scratchKeyBytes.size()); // PipelineKey::hash's value
             auto& bucket = pipelines[h];
             for (const auto& [k, p] : bucket)
-                if (k == key)
+                if (k == scratchKeyBytes)
                     return p;
 
             // Vertex buffers: up to four, attributes sorted by location within each.
@@ -1799,7 +1837,7 @@ namespace OmwWgpu
             WGPURenderPipeline p = wgpuDeviceCreateRenderPipeline(omw::wg::device(), &d);
             pipelineStats.onCreate();
             ++perf.pipelinesCreated;
-            bucket.emplace_back(key, p);
+            bucket.emplace_back(scratchKeyBytes, p);
             return p;
         }
 
@@ -2500,33 +2538,62 @@ namespace OmwWgpu
         // WG8: a water RTT camera's clip plane in hardware when the adapter can (.clip variant of
         // the vertex module); otherwise the module WebGL2 uses, which discards per fragment.
         const bool clipHw = I.passClip && omw::wg::hasFeature(WGPUFeatureName_ClipDistances);
-        const auto vs = I.moduleFor(draw.vertex, clipHw);
-        const auto fs = I.moduleFor(draw.fragment, false);
-        if (!vs || !fs)
+        Impl::ProgramMemo& pm = I.programMemo;
+        if (!(pm.prog && draw.vertex.id && draw.fragment.id && pm.vsId == draw.vertex.id && pm.fsId == draw.fragment.id
+                && pm.clip == clipHw))
         {
-            ++I.stats.missingModules;
-            return skip();
+            const auto vsp = I.moduleFor(draw.vertex, clipHw);
+            const auto fsp = I.moduleFor(draw.fragment, false);
+            if (!vsp || !fsp)
+            {
+                ++I.stats.missingModules;
+                return skip();
+            }
+            pm = Impl::ProgramMemo{ draw.vertex.id, draw.fragment.id, clipHw, vsp.get(), fsp.get(), I.programFor(vsp, fsp) };
         }
-        const Impl::Program* prog = I.programFor(vs, fs);
+        // The caches own both modules and the program (moduleByShader / programs, until forgetObject).
+        const Impl::Module* vs = pm.vs;
+        const Impl::Module* fs = pm.fs;
+        const Impl::Program* prog = pm.prog;
         if (I.passClip)
         {
             const ClipMode mode = chooseClipMode(true, clipHw, vs->reflection.writesClipDistances);
-            I.logOnce(std::string("clip:") + clipModeName(mode),
-                std::string("[gpu] water clip plane: ") + clipModeName(mode));
+            const unsigned m = static_cast<unsigned>(mode) & 3u;
+            if (!I.clipLogged[m])
+            {
+                I.clipLogged[m] = true;
+                I.logOnce(std::string("clip:") + clipModeName(mode),
+                    std::string("[gpu] water clip plane: ") + clipModeName(mode));
+            }
         }
 
         // Vertices: static geometry is cached and re-uploaded when its version changes; dynamic
-        // geometry is streamed through the ring every frame.
-        Impl::GeometryLayout layout;
-        std::vector<std::uint8_t> vbytes, dbytes, ibytes;
+        // geometry is streamed through the ring every frame. OT3-983: the layout of a cached
+        // geometry is kept with its buffer; only an upload (or a streamed draw) builds it.
+        std::vector<std::uint8_t>& vbytes = I.scratchVertexBytes;
+        std::vector<std::uint8_t>& dbytes = I.scratchDrawBytes;
+        std::vector<std::uint8_t>& ibytes = I.scratchInstanceBytes;
         std::size_t vertexCount = 0;
         WGPUBuffer vbuf = nullptr, dbuf = nullptr, ibuf = nullptr;
         std::uint64_t voff = 0, doff = 0, ioff = 0;
         auto& cached = I.vertexBuffers[draw.geometryId];
         const bool upload = draw.dynamic || cached.version != draw.geometryVersion || !cached.buffer;
-        if (!I.buildGeometry(draw, layout, upload ? &vbytes : nullptr, upload ? &dbytes : nullptr,
-                upload ? &ibytes : nullptr, vertexCount))
-            return skip();
+        if (upload)
+        {
+            Impl::GeometryLayout& L = draw.dynamic ? I.scratchLayout : cached.layout;
+            L.clear();
+            if (!I.buildGeometry(draw, L, &vbytes, &dbytes, &ibytes, vertexCount))
+            {
+                if (!draw.dynamic)
+                    cached.version = ~draw.geometryVersion; // the next draw builds it again
+                return skip();
+            }
+            if (!draw.dynamic)
+                cached.vertexCount = vertexCount;
+        }
+        else
+            vertexCount = cached.vertexCount;
+        const Impl::GeometryLayout& layout = draw.dynamic ? I.scratchLayout : cached.layout;
         if (draw.dynamic)
         {
             // OT3-967: the three blocks may land in different ring buffers (one chained between).
@@ -2588,7 +2655,8 @@ namespace OmwWgpu
             instanced = instanced || drawInstanceCount(p.instances, false, 0) > 1;
 
         // Vertex attributes the shader reads, from the geometry's streams or the constant.
-        PipelineKey key;
+        PipelineKey& key = I.scratchKey; // OT3-983: its attribute vector's capacity is kept
+        key.attributes.clear();
         key.vertexModule = vs->pathHash;
         key.fragmentModule = fs->pathHash;
         bool usesConstant = false, usesInstance = false;
@@ -2917,6 +2985,7 @@ namespace OmwWgpu
         }
         I.moduleByShader.erase({ id, false });
         I.moduleByShader.erase({ id, true });
+        I.programMemo = Impl::ProgramMemo(); // OT3-983: a new shader may come back at this address
         // WG9: a cascade texture; its array goes when it held the last cascade.
         if (const int g = I.cascades.forget(id); g >= 0)
         {

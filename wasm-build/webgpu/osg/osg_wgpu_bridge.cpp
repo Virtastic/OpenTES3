@@ -105,6 +105,7 @@
 #include <components/myguiplatform/myguiwebgpu.hpp>
 #include <components/nifosg/particle.hpp>
 #include <components/terrain/compositemaprenderer.hpp>
+#include <components/terrain/terraindrawable.hpp>
 
 #include <algorithm>
 #include <cstdio>
@@ -1656,6 +1657,16 @@ namespace
 
     void Recorder::record(osg::RenderInfo& info, const osg::Drawable* drawable)
     {
+        // OT3-983: the drawables of nearly every draw (objects, terrain chunks) are exactly these
+        // two classes, none of the special cases below (whose classes all differ): straight to the
+        // generic recording, without five dynamic_casts and two type-name searches per draw.
+        const std::type_info& type = typeid(*drawable);
+        if (type == typeid(osg::Geometry) || type == typeid(Terrain::TerrainDrawable))
+        {
+            if (ensureFrameAndPass(info))
+                recordGeometry(*info.getState(), *static_cast<const osg::Geometry*>(drawable), false);
+            return;
+        }
         // The ripples camera has no attachments (its FBOs are applied by hand), so it must not
         // open a pass: on WebGPU the surface runs as two compute dispatches.
         if (const auto* ripples = dynamic_cast<const MWRender::RipplesSurface*>(drawable))
@@ -2136,6 +2147,7 @@ namespace
     public:
         explicit RecorderCallback(osg::Drawable::DrawCallback* original)
             : mOriginal(original)
+            , mReadback(original && isReadbackCallback(*original)) // OT3-983: once, not per draw
         {
         }
 
@@ -2147,7 +2159,7 @@ namespace
                 // ReadImageFromFramebufferCallback, on an empty drawable at the HUD camera's bin 100)
                 // draws nothing: it calls glReadPixels, which on WebGPU answers from the canvas grab
                 // (wg_readpixels.cpp). Run it, or ScreenshotManager::screenshot gets no pixels.
-                if (mOriginal.valid() && isReadbackCallback(*mOriginal))
+                if (mReadback)
                 {
                     // OT3-254: served the pre-GUI grab (the scene without the save menu over it).
                     omw::wg::readback::beginThumbnailRead();
@@ -2172,6 +2184,7 @@ namespace
 
     private:
         osg::ref_ptr<osg::Drawable::DrawCallback> mOriginal;
+        const bool mReadback;
         osg::ref_ptr<const osg::StateSet> mLeaf;
     };
 
