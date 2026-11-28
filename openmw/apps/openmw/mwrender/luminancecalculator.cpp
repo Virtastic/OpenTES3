@@ -6,6 +6,25 @@
 
 #include "pingpongcanvas.hpp"
 
+#ifdef __EMSCRIPTEN__
+// OSG's extension pointer for glBlitFramebuffer is null on the web (osg-emscripten.patch); the raw
+// WebGL2 symbol is what works (OT3-962's opaque depth copy crashed with "null function" on 3c67c25d).
+extern "C" void glBlitFramebuffer(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum);
+#endif
+
+namespace
+{
+    // The 1x1 luminance resolve blit, through the call that works on this platform.
+    void blit1x1([[maybe_unused]] osg::GLExtensions* ext)
+    {
+#ifdef __EMSCRIPTEN__
+        ::glBlitFramebuffer(0, 0, 1, 1, 0, 0, 1, 1, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+#else
+        ext->glBlitFramebuffer(0, 0, 1, 1, 0, 0, 1, 1, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+#endif
+    }
+}
+
 namespace MWRender
 {
     LuminanceCalculator::LuminanceCalculator(Shader::ShaderManager& shaderManager)
@@ -116,13 +135,13 @@ namespace MWRender
 
         buffer.resolveSceneLumFbo->apply(state, osg::FrameBufferObject::READ_FRAMEBUFFER);
         buffer.luminanceProxyFbo->apply(state, osg::FrameBufferObject::DRAW_FRAMEBUFFER);
-        ext->glBlitFramebuffer(0, 0, 1, 1, 0, 0, 1, 1, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        blit1x1(ext);
 
         if (mIsBlank)
         {
             // Use current frame data for previous frame to warm up calculations and prevent popin
             mBuffers[(frameId + 1) % 2].resolveFbo->apply(state, osg::FrameBufferObject::DRAW_FRAMEBUFFER);
-            ext->glBlitFramebuffer(0, 0, 1, 1, 0, 0, 1, 1, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+            blit1x1(ext);
 
             buffer.luminanceProxyFbo->apply(state, osg::FrameBufferObject::DRAW_FRAMEBUFFER);
             mIsBlank = false;

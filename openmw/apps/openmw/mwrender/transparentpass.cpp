@@ -18,6 +18,13 @@
 
 #include "vismask.hpp"
 
+#ifdef __EMSCRIPTEN__
+// OSG's getProcAddress returns null for glBlitFramebuffer on the web, so OSG's extension pointer is
+// null there (osg-emscripten.patch, RenderStage's multisample resolve, calls the raw symbol for
+// the same reason). Emscripten/WebGL2 exports the raw symbol: the opaque depth copy (OT3-962) calls it.
+extern "C" void glBlitFramebuffer(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum);
+#endif
+
 #ifdef OMW_WEBGPU
 // OT3-984: the opt-in WebGPU engine writes the opaque depth itself (wasm-build/webgpu/osg/
 // osg_wgpu_bridge.cpp, which defines this): the blit below is raw GL the recording never sees, so
@@ -89,7 +96,7 @@ namespace MWRender
 #endif
 
         osg::State& state = *renderInfo.getState();
-        osg::GLExtensions* ext = state.get<osg::GLExtensions>();
+        [[maybe_unused]] osg::GLExtensions* ext = state.get<osg::GLExtensions>();
 
         bool validFbo = false;
         unsigned int frameId = state.getFrameStamp()->getFrameNumber() % 2;
@@ -149,10 +156,17 @@ namespace MWRender
                 for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; ++i)
                 {
                 }
-#endif
+            opaqueFbo->apply(state, osg::FrameBufferObject::DRAW_FRAMEBUFFER);
+            // The raw WebGL2 symbol: OSG's extension pointer for the blit is null on the web ("RuntimeError:
+            // null function" in this function, every WebGL2 client's first frame with a transparent object
+            // on 3c67c25d).
+            ::glBlitFramebuffer(0, 0, tex->getTextureWidth(), tex->getTextureHeight(), 0, 0, tex->getTextureWidth(),
+                tex->getTextureHeight(), GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+#else
             opaqueFbo->apply(state, osg::FrameBufferObject::DRAW_FRAMEBUFFER);
             ext->glBlitFramebuffer(0, 0, tex->getTextureWidth(), tex->getTextureHeight(), 0, 0, tex->getTextureWidth(),
                 tex->getTextureHeight(), GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+#endif
 #ifdef __EMSCRIPTEN__
             if (sWebBlitState == 0)
             {
