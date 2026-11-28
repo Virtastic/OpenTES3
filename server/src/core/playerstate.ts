@@ -2537,11 +2537,25 @@ export function handleAvatarItemStatesBatch(ctx: StateCtx, sender: Player, value
     // 1..12 exactly). So a record whose bucket counts a different number of items than the
     // doc holds is left out -- of the doc merge (its stored states stand) and of the forward
     // -- until a report arrives in which the two agree. A bucket that does not size every
-    // stack, or a record the doc does not list, is taken as before: neither can re-split a
-    // pack the owner holds.
-    const held = new Map((ctx.store.getCached(p.charId)?.inventory ?? []).map((it) => [it.id, it.n]));
+    // stack is taken as before: it cannot re-split a pack the owner holds.
+    // OT3-990: A RECORD THE DOC DOES NOT LIST IS NOT THE OWNER'S AT ALL. The avatar's body
+    // trails the doc (the doc changes first: a trade, a put, a drop; the body sheds on the next
+    // AvatarState, and a trade's hold delays that), so the body still carries what the player
+    // just gave away, and its reports name it. That bucket was written onto the doc of a pack
+    // that held none -- the body's own figure, often a fresh copy at full condition (s463 round
+    // 4: the giver's avatar had just re-added the cuirass new) -- and the next stack of that
+    // record to arrive was APPENDED behind it: s463 round 5's receiver was handed
+    // [{condition 2000}, {condition 100}] for one cuirass, its client wrote the first, and the
+    // trade had repaired the worn cuirass. Such a record is left out of the merge and of the
+    // forward; the doc's states for it (none) stand. (The body never holds a record before the
+    // doc: its items come from the doc.)
+    const inv = ctx.store.getCached(p.charId)?.inventory;
+    const held = new Map((inv ?? []).map((it) => [it.id, it.n]));
+    const listed = new Set((inv ?? []).map((it) => it.id.toLowerCase()));
+    const unheld: string[] = [];
     const mismatched = new Set<string>();
     for (const [rid, bucket] of Object.entries(states)) {
+      if (inv && !listed.has(rid.toLowerCase())) { unheld.push(rid); delete states[rid]; continue; }
       const have = held.get(rid);
       if (have === undefined || bucket.some((st) => st.n === undefined)) continue;
       const counted = bucket.reduce((sum, st) => sum + (st.n as number), 0);
@@ -2551,6 +2565,7 @@ export function handleAvatarItemStatesBatch(ctx: StateCtx, sender: Player, value
       metrics.avatarItemLayoutSkipped.inc({}, mismatched.size);
       log('debug', 'state.avatar_layout_mismatch', { player: p.name, records: [...mismatched].slice(0, 8) });
     }
+    if (unheld.length > 0) log('debug', 'state.avatar_unheld_states', { player: p.name, records: unheld.slice(0, 8) });
     // PER FIELD, the mirror of the client->doc rule above. A wholesale replace refunded within
     // one report interval what only the client spends: a cast-when-used charge (the avatar
     // still held the pre-cast charge and reported it back), a repair likewise. Charge and

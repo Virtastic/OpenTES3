@@ -4,7 +4,7 @@
 // it, and the receiver's TradeApply carries the bucket to write back onto the fresh copies).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Trades, moveStates, type Item, type States } from '../src/core/trade';
+import { Trades, moveStates, fitStates, type Item, type States } from '../src/core/trade';
 import type { Player } from '../src/core/players';
 
 function pair(invs: Record<string, Item[]>, states: Record<string, States>) {
@@ -54,4 +54,33 @@ test('one filled gem of a stack moves with its soul; the rest stay', () => {
   const recv: States = {};
   moveStates(charged, recv, [{ id: 'ring_x', n: 1 }]);
   assert.deepEqual(recv, { ring_x: [{ n: 1, charge: 7 }] }, 'the doc key case does not lose the state');
+});
+
+test('OT3-990: a leftover entry for a record the receiver holds none of is not what the given stack becomes', () => {
+  // s463 round 5: B's doc kept its avatar's report of the cuirass B had just given away (a fresh
+  // copy, 2000) with no cuirass in B's pack; the worn one A gave back was appended behind it.
+  const invs = { A: [{ id: 'iron_cuirass', n: 1 }], B: [{ id: 'gold_001', n: 50 }] as Item[] };
+  const states: Record<string, States> = { A: { iron_cuirass: [{ n: 1, condition: 100 }] }, B: { iron_cuirass: [{ n: 1, condition: 2000 }] } };
+  const { players: [a, b], sent, trade } = pair(invs, states);
+  trade(a!, b!, [{ id: 'iron_cuirass', n: 1 }]);
+  const apply = sent.find((s) => s.event === 'TradeApply' && s.to === b!.id)!.body;
+  assert.deepEqual(apply.states, { iron_cuirass: [{ n: 1, condition: 100 }] }, 'one cuirass, one entry: the worn one');
+  assert.deepEqual(states.B!.iron_cuirass, [{ n: 1, condition: 100 }]);
+});
+
+test('OT3-990: fitStates cuts each bucket to the stacks the pack holds', () => {
+  const st: States = {
+    Iron_Dagger: [{ n: 2, condition: 5 }, { n: 1, condition: 9 }],
+    arrow: [{ n: 10 }],
+    misc_soulgem_common: [{ n: 1, soul: 'scamp' }],
+    ring: [{ n: 1, charge: 4 }],
+  };
+  const inv: Item[] = [{ id: 'iron_dagger', n: 2 }, { id: 'arrow', n: 4 }, { id: 'arrow', n: 3 }, { id: 'ring', n: 1 }];
+  assert.equal(fitStates(st, inv), true);
+  assert.deepEqual(st, { Iron_Dagger: [{ n: 2, condition: 5 }], arrow: [{ n: 7 }], ring: [{ n: 1, charge: 4 }] },
+    'entries past the count go, the last one shrinks, a record the pack lacks loses its bucket (ids by case)');
+  assert.equal(fitStates(st, inv), false, 'a fitted bucket is left alone');
+  const short: States = { ring: [{ n: 1, charge: 4 }] };
+  assert.equal(fitStates(short, [{ id: 'ring', n: 3 }]), false, 'a bucket covering fewer stacks than held is not padded');
+  assert.deepEqual(short, { ring: [{ n: 1, charge: 4 }] });
 });

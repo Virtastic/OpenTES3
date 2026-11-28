@@ -49,6 +49,12 @@
 // dropped connection holds its side of the trade for the resume (trade.suspended / trade.resumed),
 // every end is logged (trade.cancelled), and a stall names itself (server.loop_stalled,
 // persist.slow_commit).
+// FULL SWEEP OF 01d9ab99 (OT3-990): round 5's receiver got the cuirass at 2000 (full), not 100.
+// Round 4's giver's avatar still carried a fresh copy of the cuirass it had just given away, its
+// report wrote that bucket onto a doc that held no cuirass, and round 5's trade appended the worn
+// entry behind it ([{2000}, {100}] for one cuirass; the client wrote the first). A report of a
+// record the doc does not list is no longer merged, and a trade fits both sides' buckets to their
+// packs first (server/test/trade-avatarleftover.test.ts replays rounds 4 and 5).
 // RETAIL DATA + managed peer + TEST_HOOKS.
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL, SEYDA, acctName } from './_phase.mjs';

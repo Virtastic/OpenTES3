@@ -76,7 +76,9 @@ test("while peer states are fresh the client's states merge per field: repairs a
   const { peer, a } = await world(t);
   drive(t, a);
   // OT3-973: the hammer the repair below is made with (its uses: an `own` Repair stack).
-  a.sendEvent('PlayerInventory', { items: [{ id: 'iron_longsword', n: 1 }, { id: 'repair_prongs', n: 1 }],
+  // OT3-990: the ring and the gem are in the pack before the peer reports them (a report of a
+  // record the doc does not list is not merged: the avatar's items come from the doc).
+  a.sendEvent('PlayerInventory', { items: [{ id: 'iron_longsword', n: 1 }, { id: 'repair_prongs', n: 1 }, { id: 'ring_of_fire', n: 1 }, { id: 'misc_soulgem_common', n: 1 }],
     itemStates: { repair_prongs: [{ n: 1, condition: 25, own: true, t: 'Repair' }] } });
   await new Promise((r) => setTimeout(r, 150));
   const reporter = setInterval(() => peer.sendEvent('AvatarItemStatesBatch', {
@@ -498,7 +500,9 @@ test('a filled gem picked up from the world keeps its soul in the record while t
   const { server, peer, a } = await world(t);
   drive(t, a);
   // OT3-973: the hammer the repair below is made with (its uses: an `own` Repair stack).
-  a.sendEvent('PlayerInventory', { items: [{ id: 'iron_longsword', n: 1 }, { id: 'repair_prongs', n: 1 }],
+  // OT3-990: the ring and the gem are in the pack before the peer reports them (a report of a
+  // record the doc does not list is not merged: the avatar's items come from the doc).
+  a.sendEvent('PlayerInventory', { items: [{ id: 'iron_longsword', n: 1 }, { id: 'repair_prongs', n: 1 }, { id: 'ring_of_fire', n: 1 }, { id: 'misc_soulgem_common', n: 1 }],
     itemStates: { repair_prongs: [{ n: 1, condition: 25, own: true, t: 'Repair' }] } });
   await new Promise((r) => setTimeout(r, 150));
   const reporter = setInterval(() => peer.sendEvent('AvatarItemStatesBatch', {

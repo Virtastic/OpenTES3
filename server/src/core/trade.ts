@@ -304,6 +304,10 @@ export class Trades {
     // and buckets are in inventory order) and join the receiver's, so a trade is not a repair,
     // a recharge or an emptied soul gem.
     const statesA = cloneStates(this.d.statesOf?.(t.a.p.charId)), statesB = cloneStates(this.d.statesOf?.(t.b.p.charId));
+    // OT3-990: each side's buckets describe the stacks its pack holds, no more: what the given
+    // stacks join is the receiver's real stacks, never a leftover entry for a record it held none of.
+    fitStates(statesA, invA, t.a.p.name);
+    fitStates(statesB, invB, t.b.p.name);
     moveStates(statesA, statesB, t.a.offer);
     moveStates(statesB, statesA, t.b.offer);
     // STOLEN STATUS MOVES WITH THE ITEM (OT3-505): the giver's marks for the given records
@@ -389,6 +393,7 @@ export class Trades {
     if (shortOf(want.map((i) => ({ id: i.id, n: i.n + this.lockedFor(p, i.id) })), inv)) return 'short';
     const next = sub(inv, want);
     const states = cloneStates(this.d.statesOf?.(p.charId));
+    fitStates(states, inv, p.name); // OT3-990
     moveStates(states, {}, want);
     const entry: LedgerEntry = {
       id: 0, ts: this.d.now(), reason: `charge: ${reason}`,
@@ -431,6 +436,7 @@ export class Trades {
     if (short) return { ok: false, why: `not_held:${short}` };
     const prev = this.snapshot(p.charId);
     const states = cloneStates(prev.states);
+    fitStates(states, prev.inv, p.name); // OT3-990
     const carried: States = {};
     moveStates(states, carried, want);
     const st = moveStolen(prev.stolen ?? [], [], want);
@@ -459,6 +465,7 @@ export class Trades {
     const give = mergeItems(load.items);
     const prev = this.snapshot(p.charId);
     const states = cloneStates(prev.states);
+    fitStates(states, prev.inv, p.name); // OT3-990
     moveStates(cloneStates(load.states), states, give);
     const st = moveStolen(load.stolen ?? [], prev.stolen ?? [], give);
     const ok = this.commitEscrow(p.charId, prev, { inv: add(prev.inv, give), states, stolen: st.changed ? st.to : undefined }, rows);
@@ -681,6 +688,34 @@ function bucketOf(s: States, id: string): StackState[] | undefined {
   const k = keyOf(s, id);
   return k === undefined ? undefined : s[k];
 }
+/** OT3-990: cut each bucket to the stacks `inv` holds of its record -- entries past the pack's
+ *  count go (the last one shrinks), and a record the pack holds none of loses its bucket. A doc
+ *  could carry such leftovers (an avatar report of a record just given away), and moveStates
+ *  APPENDS to the receiver's bucket: a leftover entry ahead of the stack a trade hands over was
+ *  what the receiver's client wrote onto that stack (s463: a worn cuirass arrived at full
+ *  condition). Returns whether anything was cut (logged as trade.states_trimmed). */
+export function fitStates(states: States, inv: readonly Item[], who?: string): boolean {
+  const have = new Map<string, number>();
+  for (const i of inv) have.set(i.id.toLowerCase(), (have.get(i.id.toLowerCase()) ?? 0) + i.n);
+  const cut: string[] = [];
+  for (const [k, b] of Object.entries(states)) {
+    let left = have.get(k.toLowerCase()) ?? 0;
+    const out: StackState[] = [];
+    for (const st of b) {
+      if (left <= 0) break;
+      const size = st.n ?? 1;
+      if (size > left) { out.push({ ...st, n: left }); left = 0; break; }
+      out.push(st);
+      left -= size;
+    }
+    if (out.length === b.length && (out.length === 0 || out[out.length - 1] === b[b.length - 1])) continue;
+    cut.push(k);
+    if (out.length === 0) delete states[k]; else states[k] = out;
+  }
+  if (cut.length > 0 && who !== undefined) log('info', 'trade.states_trimmed', { player: who, records: cut.slice(0, 8) });
+  return cut.length > 0;
+}
+
 /** Move the state entries of `items` from the head of `from`'s buckets to the tail of `to`'s,
  *  splitting the last entry when it holds more than is given. Entries the bucket does not cover
  *  arrive as stateless ({n}). */
