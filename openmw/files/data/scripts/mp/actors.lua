@@ -1040,8 +1040,11 @@ actors.handlers.MP_ActorAuthorityGrant = function(data)
         if obj then actors.seedAiBase(obj) end
         if obj then
             local cellArg = obj.cell and not obj.cell.isExterior and obj.cell.name or ''
-            retry.teleport(obj, cellArg, util.vector3(a.x, a.y, a.z), nil,
-                { rotation = util.transform.rotateZ(a.rotZ or 0) })
+            -- OT3-903: never back under its own spot -- a fall the 5 s snapshot folded in before
+            -- placeheal's second check put the body back into the sea at every later grant.
+            local to, opts = actors.grantPose(obj, a, cellKey)
+            actors.noteNpcMove(obj, 'grant', to) -- no cell argument: judged above, not again
+            retry.teleport(obj, cellArg, util.vector3(to.x, to.y, to.z), nil, opts)
             -- Self-gated write: the actor's own script (companion.lua mpSetStats) applies it.
             -- `ai` (OT3-278 state F8): the script-set Fight/Flee/Alarm/Hello, written by the same
             -- Self-gated setter ActorDisposition uses.
@@ -1197,6 +1200,7 @@ actors.handlers.MP_ActorCellChange = function(data)
     -- so every NPC that walked outdoors kept standing indoors on every other screen.
     local cellArg = data.toCellKey:match('^%-?%d+,%-?%d+$') and '' or data.toCellKey
     movedTo[key] = { cellKey = data.toCellKey, frame = frameNo }
+    actors.noteNpcMove(obj, 'cellchange', data) -- OT3-903 (another cell: not judged)
     retry.teleport(obj, cellArg, util.vector3(data.x or 0, data.y or 0, data.z or 0))
 end
 
@@ -2055,6 +2059,7 @@ actors.handlers.MP_ActorAI = function(data)
         -- holder only. An empty cell name is the default exterior, resolved from x,y.
         local p = data.position
         local opts = type(p.rotZ) == 'number' and { rotation = util.transform.rotateZ(p.rotZ) } or nil
+        actors.noteNpcMove(obj, 'scripted', p, tostring(p.cell or '')) -- OT3-903
         retry.teleport(obj, tostring(p.cell or ''), util.vector3(p.x, p.y or 0, p.z or 0), nil, opts)
         return
     end
@@ -2089,7 +2094,9 @@ actors.handlers.MP_ActorAI = function(data)
                     return obj.cell and not obj.cell.isExterior and obj.cell.name or '', obj.position, yaw
                 end)
                 if okT and cellArg then
+                    actors.noteNpcMove(obj, 'face-turn onGround', nil) -- OT3-903: where it lands is read after
                     retry.teleport(obj, cellArg, pos, nil, { rotation = util.transform.rotateZ(yaw), onGround = true })
+                    actors.watchLanding(obj, 'the dialogue face-turn (onGround)', pos)
                 end
             end
             pcall(function() obj:sendEvent('MP_DialogueHold', { on = data.hold == true }) end)
@@ -2592,6 +2599,7 @@ function actors.snapActor(actorKey, pos)
         -- WITH ITS FACING. A snap that kept the old yaw left the body inside the 64 u gate,
         -- walking the new way while turned round (1% of walking NPCs on prod, 2026-10-23).
         local opts = type(pos.yaw) == 'number' and { rotation = util.transform.rotateZ(pos.yaw) } or nil
+        actors.noteNpcMove(obj, 'snap', pos, cellArg) -- OT3-903
         retry.teleport(obj, cellArg, util.vector3(pos.x, pos.y, pos.z), nil, opts)
     end
 end
@@ -2657,6 +2665,92 @@ end
 -- near the 5.4 compiler's limit.
 actors.placeheal = require('scripts.mp.placeheal')
 actors.placeHealAt = 0
+
+-- OT3-903: a content NPC's placement, its cell's water, and whether it still stands in the cell
+-- it was placed in (nil for anything else: a runtime actor, a creature, a player's body).
+function actors.placementOf(obj)
+    local ok, npc = pcall(function() return obj.contentFile ~= nil and types.NPC.objectIsInstance(obj) end)
+    if not (ok and npc) then return nil end
+    local okP, placed, same, water = pcall(function()
+        local c = obj.cell
+        return obj.startingPosition, obj.startingCell == c, c and c.waterLevel
+    end)
+    if not (okP and placed) then return nil end
+    return { x = placed.x, y = placed.y, z = placed.z }, same == true, type(water) == 'number' and water or nil
+end
+
+-- Does `toCell` (a teleport's cell argument) name the cell the body stands in?
+function actors.sameCellArg(obj, toCell)
+    if toCell == nil then return false end
+    local ok, same = pcall(function()
+        local c = obj.cell
+        if c.isExterior then return toCell == '' end
+        return string.lower(toCell) == string.lower(c.name or '')
+    end)
+    return ok and same == true
+end
+
+-- OT3-903: every move the mp scripts make of a content NPC on the sim peer is noted with its
+-- source (placeheal.lastMove names it in the "fell off its spot" line); one whose target is
+-- already under the NPC's own spot, in the cell it was placed in, is said at once.
+function actors.noteNpcMove(obj, source, to, toCell)
+    if not mp.isSystem() then return end
+    local placed, same, water = actors.placementOf(obj)
+    if not placed then return end
+    local key = refKeyOf(obj)
+    local okZ, z = pcall(function() return obj.position.z end)
+    local toZ = type(to) == 'table' and type(to.z) == 'number' and to.z or nil
+    actors.placeheal.noteMove(key, core.getRealTime(), source, okZ and z or nil, toZ)
+    if not (toZ and same and actors.sameCellArg(obj, toCell)) then return end
+    local under, drop = actors.placeheal.underSpot({ x = to.x, y = to.y, z = toZ }, placed, water)
+    if under then
+        print(string.format('[mp] npc %s (%s): a %s move puts it under its own spot: to (%.0f,%.0f,%.0f), placed at (%.0f,%.0f,%.0f), %.0f below',
+            tostring(obj.recordId), tostring(key), tostring(source), to.x or 0, to.y or 0, toZ, placed.x, placed.y, placed.z, drop))
+    end
+end
+
+-- OT3-903: an onGround move's z is the engine's trace, known once it lands (end of frame):
+-- read it a moment later and say it when it dropped the body DROP or more.
+actors.LANDING_READ_S = 0.3
+function actors.watchLanding(obj, what, from)
+    if not mp.isSystem() or not actors.placementOf(obj) then return end
+    -- `from` is obj.position here: a util.vector3 (userdata in the engine), not a table.
+    local okF, z0 = pcall(function() return from.z end)
+    if not (okF and type(z0) == 'number') then return end
+    local key, t0 = refKeyOf(obj), core.getRealTime()
+    retry.again(function(last)
+        if not last and (core.getRealTime() - t0 < actors.LANDING_READ_S or retry.pendingTeleport(obj)) then return false end
+        local ok, z = pcall(function() return obj.position.z end)
+        if not (ok and type(z) == 'number') then return true end
+        actors.placeheal.noteLanded(key, z)
+        if z0 - z >= actors.placeheal.DROP then
+            print(string.format('[mp] npc %s (%s): %s dropped it from z %.0f to %.0f (%.0f down)',
+                tostring(obj.recordId), tostring(key), tostring(what), z0, z, z0 - z))
+        end
+        return true
+    end, 3)
+end
+
+-- OT3-903: THE POSE A GRANT PUTS A CONTENT NPC ON. The holder's 5 s ActorSnapshot reads every
+-- body as it is, and placeheal needs two checks 2 s apart: a fall between two snapshots was
+-- folded into the cell doc before it was healed, and every later grant (a re-anchor, a peer
+-- restart, production's persisted world) teleported the NPC back under its spot -- into the
+-- sea, for Blatta Hateria, at Ebonheart's harbour. A snapshot pose placeheal would call a fall
+-- is not restored: the NPC goes on its placement, with a line said. Returns (pose, opts).
+function actors.grantPose(obj, a, cellKey)
+    local pose = { x = a.x, y = a.y, z = a.z }
+    local placed, same, water = actors.placementOf(obj)
+    if placed and same then
+        local under, drop = actors.placeheal.underSpot(pose, placed, water)
+        if under then
+            local okR, rot = pcall(function() return obj.startingRotation end)
+            print(string.format('[mp] npc %s (%s): the grant snapshot of %s has it at (%.0f,%.0f,%.0f), %.0f under its spot -> put on its spot (%.0f,%.0f,%.0f) instead',
+                tostring(obj.recordId), tostring(refKeyOf(obj)), tostring(cellKey), pose.x, pose.y, pose.z, drop, placed.x, placed.y, placed.z))
+            return placed, (okR and rot) and { rotation = rot } or nil
+        end
+    end
+    return pose, { rotation = util.transform.rotateZ(a.rotZ or 0) }
+end
 function actors.placeHealOne(obj, cellKey, now)
     local ph = actors.placeheal
     local okN, npc = pcall(function() return obj.contentFile ~= nil and types.NPC.objectIsInstance(obj) end)
@@ -2680,12 +2774,14 @@ function actors.placeHealOne(obj, cellKey, now)
         { x = placed.x, y = placed.y, z = placed.z }, okS and swimming == true, okW and water or nil)
     if not verdict then return end
     local cell = held[cellKey]
-    local line = string.format('npc %s (%s) fell off its spot in %s: body at (%.0f,%.0f,%.0f)%s, placed at (%.0f,%.0f,%.0f), %.0f below; cell held %.0fs',
+    -- OT3-903: and what last moved it (a move's source and z, or none: a fall).
+    local line = string.format('npc %s (%s) fell off its spot in %s: body at (%.0f,%.0f,%.0f)%s, placed at (%.0f,%.0f,%.0f), %.0f below; cell held %.0fs; %s',
         tostring(obj.recordId), tostring(key), tostring(cellKey), body.x, body.y, body.z,
         (okS and swimming == true) and ' swimming' or '', placed.x, placed.y, placed.z, drop,
-        cell and cell.at and (now - cell.at) or -1)
+        cell and cell.at and (now - cell.at) or -1, ph.lastMove(key, now))
     if verdict == 'heal' then
         local cellArg = obj.cell.isExterior and '' or obj.cell.name
+        ph.noteMove(key, now, 'putback', body.z, placed.z)
         retry.teleport(obj, cellArg, placed, nil, { rotation = obj.startingRotation })
         print(string.format('[mp] %s -> put back on its spot (%s in %ss)', line, guard.int(ph.heals(key)), guard.int(ph.HEAL_WINDOW)))
     else

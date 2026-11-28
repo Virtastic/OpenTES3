@@ -20264,6 +20264,121 @@ do
     and aSrc:find('if puppeted then row.hz = (puppetActors[refKeyOf(obj)] or {}).hz end', 1, true) ~= nil)
 end
 
+print('OT3-903 actors.lua: a grant never puts a placed NPC back under its spot, and each mp move of one is named')
+do
+  package.loaded['scripts.mp.placeheal'] = nil
+  local ph = require('scripts.mp.placeheal')
+  local placed = { x = 20570, y = -101315, z = 86 }
+  -- underSpot: a pose judged before the body is there (no swimming reading: under the water is a swim)
+  local u1, d1 = ph.underSpot({ x = 20576, y = -101309, z = -154 }, placed, 0)
+  check('a snapshot pose in the harbour 240 u under her dry deck placement is under her spot', u1 == true and d1 == 240, tostring(d1))
+  check('...her deck pose (74, the settle onto it) is not', not ph.underSpot({ x = 20570, y = -101315, z = 74 }, placed, 0))
+  check('...nor a pose she walked away to (beyond FLAT)', not ph.underSpot({ x = 20570 + 200, y = -101315, z = -154 }, placed, 0))
+  check('a dry interior pose one storey under its spot is not (stairs), one DEEP under it is',
+    not ph.underSpot({ x = 0, y = 0, z = -300 }, { x = 0, y = 0, z = 0 }, nil)
+    and (ph.underSpot({ x = 0, y = 0, z = -450 }, { x = 0, y = 0, z = 0 }, nil)))
+  check('...an underwater placement with its pose under water is not', not ph.underSpot({ x = 0, y = 0, z = -500 }, { x = 0, y = 0, z = -300 }, 0))
+  check('nonsense is not', not ph.underSpot(nil, placed, 0) and not ph.underSpot({ x = 1, y = 2 }, placed, 0))
+  -- lastMove: the clause the "fell off its spot" line ends with
+  check('no mp move remembered: the line says it fell', ph.lastMove('nobody', 10):find('it fell', 1, true) ~= nil)
+  ph.noteMove('b1', 10, 'grant', 74, -154)
+  check('a noted move is named with its age and z', ph.lastMove('b1', 11.5) == 'last mp move: grant 1.5s ago, z 74 -> -154', ph.lastMove('b1', 11.5))
+  ph.noteMove('b2', 10, 'face-turn onGround', 74, nil)
+  check('an onGround move says ? until it lands', ph.lastMove('b2', 10) == 'last mp move: face-turn onGround 0.0s ago, z 74 -> ?', ph.lastMove('b2', 10))
+  ph.noteLanded('b2', -154)
+  check('...and its landed z once read', ph.lastMove('b2', 10):find('z 74 -> -154', 1, true) ~= nil)
+  check('a move older than MOVE_KEEP is forgotten: a fall', ph.lastMove('b1', 10 + ph.MOVE_KEEP + 1):find('it fell', 1, true) ~= nil)
+  for i = 1, ph.MOVE_CAP + 100 do ph.noteMove('m' .. i, 1000 + i, 'grant', 0, 0) end
+  check('the move table stays bounded', ph.moveRows() <= ph.MOVE_CAP, tostring(ph.moveRows()))
+  ph.forget('m' .. (ph.MOVE_CAP + 100))
+  check('forget drops a move too', ph.lastMove('m' .. (ph.MOVE_CAP + 100), 1200):find('it fell', 1, true) ~= nil)
+
+  -- THE GRANT, on the peer: Blatta's snapshot pose in the harbour (a fall folded into the cell doc).
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  package.loaded['scripts.mp.placeheal'] = nil
+  local env = stubs.install({ system = true })
+  env.types.Player.objectIsInstance = function() return false end
+  env.types.NPC.objectIsInstance = function(o) return type(o) == 'table' and o.isNpc == true end
+  package.loaded['openmw.util'].transform = { rotateZ = function(y) return { yaw = y } end }
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+  local cell = { isExterior = true, gridX = 2, gridY = -13, waterLevel = 0 }
+  local function npc(id)
+    local o = { id = id, recordId = 'blatta hateria', contentFile = 'morrowind.esm', count = 1, isNpc = true,
+      cell = cell, startingCell = cell, position = { x = 20570, y = -101315, z = 74 },
+      startingPosition = { x = 20570, y = -101315, z = 86 }, startingRotation = { start = true }, moves = {},
+      rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
+    function o:isValid() return true end
+    function o:addScript() end
+    function o:sendEvent() end
+    function o:teleport(c, p, opts) self.moves[#self.moves + 1] = { cell = c, pos = p, opts = opts } end
+    return o
+  end
+  local blatta, other = npc('b'), npc('c')
+  package.loaded['openmw.world'].activeActors = { blatta, other }
+  local actors = require('scripts.mp.actors')
+  local retry = require('scripts.mp.retry')
+  actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end,
+    playerIdOf = function() return nil end, isMpPuppetFn = function() return false end,
+    ownCellKeyFn = function() return '2,-13' end })
+  env.calls.prints = {}
+  actors.handlers.MP_ActorAuthorityGrant({ cellKey = '2,-13', epoch = 3, snapshot = { actors = {
+    { ref = blatta, x = 20576, y = -101309, z = -154, rotZ = 1 },
+    { ref = other, x = 20570, y = -101315, z = 74, rotZ = 2 } } } })
+  local m = blatta.moves[1]
+  check('a snapshot pose under her spot is not restored: she goes on her placement',
+    m and m.pos.z == 86 and m.pos.x == 20570 and m.opts and m.opts.rotation == blatta.startingRotation,
+    m and string.format('%s,%s,%s', m.pos.x, m.pos.y, m.pos.z) or 'no move')
+  local said = table.concat(env.calls.prints, '\n')
+  check('...and the line says the snapshot had her 240 u under it',
+    said:find('the grant snapshot of 2,-13 has it at (20576,-101309,-154), 240 under its spot -> put on its spot (20570,-101315,86) instead', 1, true) ~= nil, said)
+  local m2 = other.moves[1]
+  check('a snapshot pose on the deck is restored as it was, with its yaw',
+    m2 and m2.pos.z == 74 and m2.opts and m2.opts.rotation and m2.opts.rotation.yaw == 2)
+  check('the grant notes the move for the fall line', actors.placeheal.lastMove('o:c', env.now()):find('last mp move: grant', 1, true) ~= nil)
+
+  -- THE FACE-TURN: an onGround move's landing is read a moment later and said when it dropped her.
+  env.calls.prints = {}
+  actors.watchLanding(blatta, 'the dialogue face-turn (onGround)', { x = 20570, y = -101315, z = 74 })
+  blatta.position = { x = 20570, y = -101315, z = -154 } -- where the trace put her
+  retry.tick(env.now())
+  check('the landing is not read in the frame of the move', #env.calls.prints == 0)
+  env.advance(0.5)
+  retry.tick(env.now())
+  said = table.concat(env.calls.prints, '\n')
+  check('...and once landed, a 228 u drop is said with its source',
+    said:find('npc blatta hateria (o:b): the dialogue face-turn (onGround) dropped it from z 74 to -154 (228 down)', 1, true) ~= nil, said)
+  check('...and recorded as the landed z of the last move',
+    actors.placeheal.lastMove('o:b', env.now()):find('-> -154', 1, true) ~= nil, actors.placeheal.lastMove('o:b', env.now()))
+  env.calls.prints = {}
+  blatta.position = { x = 20570, y = -101315, z = 74 }
+  actors.watchLanding(blatta, 'the dialogue face-turn (onGround)', { x = 20570, y = -101315, z = 74 })
+  env.advance(0.5)
+  retry.tick(env.now())
+  check('a face-turn that leaves her on her deck says nothing', #env.calls.prints == 0, table.concat(env.calls.prints, '\n'))
+  -- A RELAYED MOVE whose target is already under the spot is said at once, with its source.
+  env.calls.prints = {}
+  actors.noteNpcMove(blatta, 'snap', { x = 20570, y = -101315, z = -154 }, '')
+  said = table.concat(env.calls.prints, '\n')
+  check('a snap under her spot in her own cell is said', said:find('npc blatta hateria (o:b): a snap move puts it under its own spot', 1, true) ~= nil, said)
+  env.calls.prints = {}
+  actors.noteNpcMove(blatta, 'scripted', { x = 20570, y = -101315, z = -154 }, 'some interior')
+  actors.noteNpcMove(blatta, 'cellchange', { x = 20570, y = -101315, z = -154 })
+  check('...but not one into another cell (its coordinates mean nothing against this placement)', #env.calls.prints == 0)
+  local aSrc = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+  check('every mp move of an NPC on the holder is noted with its source',
+    aSrc:find("actors.noteNpcMove(obj, 'grant', to)", 1, true) and aSrc:find("actors.noteNpcMove(obj, 'scripted', p, tostring(p.cell or ''))", 1, true)
+    and aSrc:find("actors.noteNpcMove(obj, 'face-turn onGround', nil)", 1, true) and aSrc:find("actors.watchLanding(obj, 'the dialogue face-turn (onGround)', pos)", 1, true)
+    and aSrc:find("actors.noteNpcMove(obj, 'cellchange', data)", 1, true) and aSrc:find("actors.noteNpcMove(obj, 'snap', pos, cellArg)", 1, true)
+    and aSrc:find("ph.noteMove(key, now, 'putback', body.z, placed.z)", 1, true))
+  check('...and the fall line ends with the last one', aSrc:find('cell held %.0fs; %s', 1, true) and aSrc:find('ph.lastMove(key, now))', 1, true))
+  package.loaded['scripts.mp.quests'] = nil
+  package.loaded['scripts.mp.actors'] = nil
+  package.loaded['scripts.mp.placeheal'] = nil
+  package.loaded['openmw.util'].transform = nil
+end
+
 print('OT3-900: the ash vampires weaken Dagoth Ur by the server\'s count, applied once by his own script')
 do
   local mp = './openmw/files/data/scripts/mp/'

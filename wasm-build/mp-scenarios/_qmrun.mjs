@@ -271,6 +271,29 @@ export function offSpot(npc, pos, dz = OFF_SPOT_DZ) {
   return Math.abs(z - pz) > dz;
 }
 
+// OT3-903: WHAT MOVED A PLACED NPC OFF ITS SPOT, said whether s710 passes or not. The drop is in
+// no kept log: a passing s710 keeps no peer log, and the client's console is printed only on a
+// failure. The peer now names every mp move of a content NPC on the holder (actors.lua
+// noteNpcMove/watchLanding/grantPose) and placeheal's "fell off its spot" line ends with the last
+// one ("last mp move: grant 0.4s ago, z 74 -> -154", or "no mp move ...: it fell"); the client
+// says "off its holder's floor" when it snaps its copy back up (puppet.lua). These are the lines.
+export const DROP_LINE = /fell off its spot|puts it under its own spot|under its spot -> put on its spot|dropped it from z|off its holder's floor/;
+
+/** The lines of `text` matching DROP_LINE not reported before (`seen`, a Set the caller keeps; a
+ *  deduplicated tail's "(xN)" count is not part of a line), at most `max` per call. */
+export function dropLines(text, seen, max = 12) {
+  const out = [];
+  for (const raw of String(text ?? '').split('\n')) {
+    if (!DROP_LINE.test(raw)) continue;
+    const line = raw.replace(/\s+\(x\d+\)$/, '').trim().slice(0, 400);
+    if (seen.has(line)) continue;
+    seen.add(line);
+    out.push(line);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
 /** The note a step's block carries when the character died in it (`died` deaths since the last
  *  step ended), put FIRST so the 900-character why keeps it; '' when it did not. */
 export function diedNote(died, cell) {

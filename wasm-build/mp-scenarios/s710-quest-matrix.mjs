@@ -80,6 +80,7 @@ import { matrixTotals } from './_qmrun.mjs'; // OT3-645
 import { teachBeforeTrip } from './_qmrun.mjs'; // OT3-935
 import { CLEAR_MAX, clearedNote, clearsFor, hostilesAround, planActors } from './_qmrun.mjs'; // OT3-936
 import { presetFilter } from './_qmrun.mjs'; // OT3-645: the named slices
+import { dropLines } from './_qmrun.mjs'; // OT3-903
 
 export const managedPeer = true;
 // OT3-888: an `hour` seam rests this character's own clock (rest:). Under the shipped "shared" sky
@@ -801,6 +802,7 @@ export default async function run(ctx) {
   ctx.log(FRESH ? 'a fresh character per plan (QUEST_FRESH=0: one for the whole run)' : 'one character plays every plan (QUEST_FRESH=0)');
   const rows = [];
   const leaks = [];
+  const dropSeen = new Set(); // OT3-903: drop lines already said
   // A plan with no step: nothing in the data sets any of its stages the runner could reach.
   for (const p of all.filter((x) => selected(x) && x.steps.length === 0)) {
     rows.push({ id: p.id, kind: p.kind, exp: p.exp, line: p.line, planned: p.class, verdict: emptyVerdict(p), seams: [], why: JSON.stringify(p.skipped ?? []).slice(0, 300) });
@@ -867,6 +869,10 @@ export default async function run(ctx) {
     if (rowB) { rowB.verdict = verdictOf(rowB); row.b = rowB; }
     rows.push(row);
     ctx.log(`MATRIX ${row.verdict} ${plan.id} [${plan.kind} ${plan.exp} ${plan.line} planned=${plan.class}]${rowB ? ` B=${rowB.verdict}` : ''}${row.blocked ? ` why: ${row.why}` : ''}${rowB?.blocked ? ` B why: ${rowB.why}` : ''}${row.seams.length ? ` seams: ${row.seams.join('; ')}` : ''}`);
+    // OT3-903: a placed NPC off its spot during this plan, from the peer's log and the clients'
+    // consoles, said on a pass too (_qmrun.mjs DROP_LINE).
+    for (const l of dropLines(ctx.peerLogTail ? ctx.peerLogTail(20_000) : '', dropSeen)) ctx.log(`  (OT3-903 peer: ${l})`);
+    for (const cl of [a, b].filter(Boolean)) for (const l of dropLines(cl.logTail ? cl.logTail(5_000) : '', dropSeen)) ctx.log(`  (OT3-903 ${cl.name}: ${l})`);
   }
   const totals = matrixTotals(rows);
   const totalsB = b ? matrixTotals(rows, 'b') : undefined; // OT3-645: the second character's too

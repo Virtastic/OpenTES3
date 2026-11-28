@@ -363,6 +363,22 @@ flat distance (4 u), and the 3D distance snap starts at 256 u. Now the far gap i
 says `[puppet holder z N]`, and the FETCH seam says `its holder's at z N`. When the two z values
 differ, only the client's copy left the floor. When they match, the peer's body is down there too.
 
+**After 1716f98d (OT3-903, 2026-11-28)**: the two solo runs on the 1716f98d code (64a381c7,
+8fcd3763) played a2_4_milo_hola_go with no failed approach, so neither printed a holder z, and a
+passing s710 keeps no peer log: the first drop is still unexplained. From the code, a body at
+-147/-154 sits at swim depth under the deck, under the foundation's solid top at -20.5. A fall from
+the deck cannot get there. A move can: the grant snapshot (the holder's 5 s ActorSnapshot can fold a
+fall into the cell doc before placeheal's second check, and every later grant put her back in the
+sea), the dialogue face-turn (an onGround trace), a relayed scripted move or cell change, or a
+puppet snap. The grant no longer restores a pose under a placed NPC's spot: `the grant snapshot of
+<cell> has it at (...), N under its spot -> put on its spot (...) instead`. The peer names every
+mp move of a content NPC on the holder, and the `fell off its spot` line ends with the last one
+(`last mp move: grant 0.4s ago, z 74 -> -154`, or `no mp move in the last 120s: it fell`). A
+face-turn that drops the body says `the dialogue face-turn (onGround) dropped it from z A to B`, and
+a snap or scripted move onto a target under the spot says `a <source> move puts it under its own
+spot`. After every plan, s710 prints these lines and the client's `off its holder's floor` snaps
+as `(OT3-903 peer: ...)` and `(OT3-903 qm-aN: ...)`, on a pass too (`_qmrun.mjs dropLines`).
+
 **The f8a771dc runs (OT3-909)**: solo b6_uleshort 50 and pair b6_omanihort 50 died twice at the
 `dead` seam on "orvas dren druglord" in Dren's villa ("died after 1 blow(s)" counts the character's
 own blows). Not a peer fault: Navil Ienith (Fight 100, wild viperblade with a 1-20 poison) and

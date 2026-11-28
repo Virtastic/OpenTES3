@@ -89,6 +89,59 @@ function placeheal.judge(key, now, body, placed, swimming, water)
     return 'heal', drop
 end
 
+-- OT3-903: A POSE THAT PUTS A PLACED NPC UNDER ITS OWN SPOT, judged before the body is there
+-- (a grant's snapshot pose, a relayed move): fallen() without the engine's swimming reading, so
+-- a pose under the cell's water counts as a swim there. Returns (under, drop).
+function placeheal.underSpot(pose, placed, water)
+    if type(pose) ~= 'table' or type(pose.z) ~= 'number' then return false, 0 end
+    return placeheal.fallen(pose, placed, type(water) == 'number' and pose.z < water, water)
+end
+
+-- OT3-903: WHAT LAST MOVED IT. The drop that OT3-890 heals is in no kept log, and from the code
+-- it is either a body that fell (no mp move before it) or a move that put it there: the grant's
+-- snapshot, the dialogue face-turn (an onGround trace), a scripted or cell-change move relayed by
+-- the server, a puppet snap. Each move of a content NPC by the mp scripts on the holder is noted
+-- here (fromZ: where the body was; toZ: where it went, nil until an onGround move lands), and
+-- the "fell off its spot" line says the last one, so the next run's peer log names the path.
+placeheal.MOVE_KEEP = 120 -- seconds a move is remembered
+placeheal.MOVE_CAP = 512 -- moves remembered at once (a grant notes every actor of its cell)
+local moves = {} -- key -> { source, at, fromZ, toZ }
+local moveCount = 0
+
+function placeheal.noteMove(key, now, source, fromZ, toZ)
+    if key == nil or type(now) ~= 'number' then return end
+    if moves[key] == nil then
+        if moveCount >= placeheal.MOVE_CAP then
+            for k, m in pairs(moves) do
+                if now - m.at > placeheal.MOVE_KEEP then moves[k] = nil; moveCount = moveCount - 1 end
+            end
+            if moveCount >= placeheal.MOVE_CAP then moves = {}; moveCount = 0 end
+        end
+        moveCount = moveCount + 1
+    end
+    moves[key] = { source = tostring(source), at = now,
+        fromZ = type(fromZ) == 'number' and fromZ or nil, toZ = type(toZ) == 'number' and toZ or nil }
+end
+
+-- An onGround move has landed: where the trace put the body.
+function placeheal.noteLanded(key, toZ)
+    local m = moves[key]
+    if m and type(toZ) == 'number' then m.toZ = toZ end
+end
+
+local function z0(v) return v and string.format('%.0f', v) or '?' end
+
+-- The clause for the line: the last move and how long ago, or that nothing moved it (a fall).
+function placeheal.lastMove(key, now)
+    local m = moves[key]
+    if not m or type(now) ~= 'number' or now - m.at > placeheal.MOVE_KEEP then
+        return string.format('no mp move in the last %ss: it fell', tostring(placeheal.MOVE_KEEP))
+    end
+    return string.format('last mp move: %s %.1fs ago, z %s -> %s', m.source, now - m.at, z0(m.fromZ), z0(m.toZ))
+end
+
+function placeheal.moveRows() return moveCount end
+
 -- How many times NPC `key` was put back inside the window (for the line said).
 function placeheal.heals(key)
     return rows[key] and #rows[key].heals or 0
@@ -97,6 +150,7 @@ end
 -- The cell is no longer ours (revoked, unloaded): its NPCs' rows go.
 function placeheal.forget(key)
     rows[key] = nil
+    if moves[key] ~= nil then moves[key] = nil; moveCount = moveCount - 1 end
 end
 
 function placeheal.size()

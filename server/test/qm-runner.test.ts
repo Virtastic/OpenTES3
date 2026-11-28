@@ -38,6 +38,8 @@ interface Lib {
   splitWhy: (message: unknown, max?: number) => { why: string; tail: string };
   stepPassed: (journal: unknown, step: { stage?: number; forced?: boolean } | undefined) => boolean;
   deathsOf: (log: unknown, name: string) => number;
+  DROP_LINE: RegExp;
+  dropLines: (text: unknown, seen: Set<string>, max?: number) => string[];
   killSpots: (seam: Record<string, unknown>) => { cell: string | null; pos: number[] | null; count: number }[];
   OFF_SPOT_DZ: number;
   offSpot: (npc: { z: number } | null, pos: number[] | undefined, dz?: number) => boolean;
@@ -198,6 +200,35 @@ test('OT3-903: a puppet drawn off its spot says where its holder has it (hz)', {
   assert.match(describeStanding({ x: 0, y: 0, z: 0, hz: 5 }, null), /\[local\]/, 'a local body has no holder');
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
   assert.match(src, /drawn at z \$\{Math\.round\(row\.z\)\}\$\{Number\.isFinite\(row\.hz\) \? `, its holder's at z/);
+});
+
+test('OT3-903: the matrix says what moved a placed NPC off its spot, from the peer and the client, pass or fail', { skip }, async () => {
+  const { dropLines, DROP_LINE } = await load();
+  const peer = [
+    '[mp] actor authority GRANTED for 2,-13 epoch 3',
+    '[mp] npc blatta hateria (o:1234): the grant snapshot of 2,-13 has it at (20576,-101309,-154), 240 under its spot -> put on its spot (20570,-101315,86) instead',
+    '[mp] npc blatta hateria (o:1234) fell off its spot in 2,-13: body at (20570,-101315,-154) swimming, placed at (20570,-101315,86), 240 below; cell held 12s; no mp move in the last 120s: it fell -> put back on its spot (1 in 120s)',
+    '[mp] npc blatta hateria (o:1234): the dialogue face-turn (onGround) dropped it from z 74 to -154 (228 down)',
+    '[mp] npc blatta hateria (o:1234): a snap move puts it under its own spot: to (20570,-101315,-154), placed at (20570,-101315,86), 240 below',
+    '[mp] puppet far-gap snap: 300 u off (flat 20, dz 280) for 2.1 s (o:9)',
+  ].join('\n');
+  const seen = new Set<string>();
+  const got = dropLines(peer, seen);
+  assert.equal(got.length, 4, got.join(' | '));
+  assert.match(got[0] ?? '', /grant snapshot/);
+  assert.match(got[1] ?? '', /it fell/);
+  assert.deepEqual(dropLines(peer, seen), [], 'a line is said once, however often the tail is read again');
+  const client = '[log] [mp] puppet far-gap snap: 228 u off (flat 4, dz 228: off its holder\'s floor) for 2.0 s (o:5)  (x3)';
+  const c1 = dropLines(client, seen);
+  assert.equal(c1.length, 1);
+  assert.ok(!/\(x3\)$/.test(c1[0] ?? ''), 'the deduplicated tail\'s count is not part of the line');
+  assert.deepEqual(dropLines(client.replace('(x3)', '(x4)'), seen), [], '...so the same line with a new count is not said again');
+  assert.ok(!DROP_LINE.test('[mp] puppet far-gap snap: 300 u off (flat 290, dz 10) for 2.1 s (o:9)'), 'a flat far gap is no drop');
+  assert.equal(dropLines(Array.from({ length: 30 }, (_, i) => `x ${i} fell off its spot`).join('\n'), new Set(), 5).length, 5, 'bounded per call');
+  assert.deepEqual(dropLines(undefined, new Set()), []);
+  const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
+  assert.match(src, /dropLines\(ctx\.peerLogTail \? ctx\.peerLogTail\(20_000\) : '', dropSeen\)/, 's710 reads the peer log after every plan');
+  assert.match(src, /dropLines\(cl\.logTail \? cl\.logTail\(5_000\) : '', dropSeen\)/, '...and each client console');
 });
 
 test('OT3-870: after a too-far, approach again; anything unknown fails', { skip }, async () => {
