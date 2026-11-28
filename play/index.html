@@ -2941,9 +2941,9 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
          // The working set settles at 259 chunks, so high:384 is headroom, not a guess. A streamfs
          // miss blocks the main thread, so this buys frame time, not just bandwidth.
          var TIER = {
-           low:  { vd: '8192',  minSize: '0.02',  shadowRes: '2048', shadowDist: '512',  rtt: '512',  actors: '3072', lru: 48 },
-           mid:  { vd: '12288', minSize: '0.01',  shadowRes: '4096', shadowDist: '768',  rtt: '1024', actors: '7168', lru: 96 },
-           high: { vd: '16384', minSize: '0.005', shadowRes: '8192', shadowDist: '1024', rtt: '1024', actors: '7168', lru: 192 }
+           low:  { vd: '8192',  minSize: '0.02',  shadowRes: '2048', shadowDist: '512',  rtt: '512',  actors: '3072', lru: 48, objShadow: false },
+           mid:  { vd: '12288', minSize: '0.01',  shadowRes: '4096', shadowDist: '768',  rtt: '1024', actors: '7168', lru: 96, objShadow: true },
+           high: { vd: '16384', minSize: '0.005', shadowRes: '8192', shadowDist: '1024', rtt: '1024', actors: '7168', lru: 192, objShadow: true }
          }[__tier];
          // actors: the engine's "actors processing range" also decides which actors are DRAWN
          // (348). Player puppets are exempt in actors.cpp, but peer-moved NPCs are not, so
@@ -3079,12 +3079,13 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
            'number of shadow maps = ' + ((/[?&]shadowmaps=(\d+)/.exec(location.search)||[])[1] || '1') + '\n' +
            'actor shadows = true\n' +
            'player shadows = true\n' +
-           // object shadows: OFF by default. It WOULD fix the plank-leak (objects don't write the shadow
-           // map, so a plank can't occlude and the player's shadow passes through to the ground), BUT
-           // turning it on adds every object as a caster, which makes the single 16384 cascade's frustum
-           // fit shift as objects enter/leave view — reintroducing the shadow SWIM. Swim-free wins; the
-           // plank-leak stays. ?objshadow=1 (QA) to opt back in if you accept the swim.
-           'object shadows = ' + (/[?&]objshadow=1\b/.test(location.search) ? 'true' : 'false') + '\n' +
+           // object shadows: ON for mid and high since OT3-985 (TIER.objShadow), off on low. They were off
+           // for the swim (every object a caster shifting the single cascade's frustum fit), but the
+           // texel-snapped basis holds: s993 on 644b6c49 (Arc) measured turning 60 deg out and back, a 6 m
+           // walk and back, and 1 s standing still on high and mid, objshadow vs base -- not worse on
+           // any reading -- while buildings, fences and trees ground themselves (s990, OT3-956) and the
+           // plank-leak closes. ?objshadow=0|1 (QA) overrides the tier.
+           'object shadows = ' + (/[?&]objshadow=1\b/.test(location.search) ? 'true' : /[?&]objshadow=0\b/.test(location.search) ? 'false' : (TIER.objShadow ? 'true' : 'false')) + '\n' +
            'terrain shadows = true\n' +
            // 1024 (was 2048, was 4096): with the single cascade, a tighter shadow range concentrates the
            // map's texels near the player — visibly crisper + steadier (user-confirmed). 2048 still left

@@ -1042,3 +1042,18 @@ and holds there; a climb ending at 21 ms is still undone). s994's verdict uses t
 line: a step down on frames over it is a capacity verdict, one over 20 ms but inside the band is
 the pre-band controller's edge (rebake), and only a lowering at or under 20 ms is the
 controller's fault.
+
+## OT3-985 Object shadows on for mid and high (2026-11-28, delegated)
+
+**Evidence.** s993-shadow-swim on 644b6c49 (images h644b6c4, Arc A750, WebGL2, 1 lane, idle), high and
+mid, street and ground views, base (no object shadows) against `?objshadow=1`: a 60 deg turn out and
+back in 5 deg steps, a 6 m walk and back, and 1 s standing still, each frame diffed on a ground mask
+with the turn undone. Every reading on both tiers: objshadow **not worse** than base (all deltas under
+0.001 of the mask; logs/s993-644b6c49.out). By eye (harness-out/shadow-swim/*-street-before.png, the
+same pose): with object shadows the house casts its shadow over the bank and the fence posts theirs;
+without them the town floats. s990 (OT3-956) found no measurable frame cost on either tier.
+
+**Decision.** `TIER.objShadow`: on for mid and high, off for low (its 512-unit shadow range and frame
+budget do not change). `?objshadow=0|1` overrides it (QA). This reverses the "swim-free wins" call:
+the texel-snapped single cascade holds steady with every object casting. s993's bases now pass
+`objshadow=0` explicitly so it keeps measuring off against on.

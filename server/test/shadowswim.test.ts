@@ -48,14 +48,15 @@ test('s993 plan: base and objshadow on high and mid, one boot each, street and g
   const p = m.buildSwimPlan();
   assert.deepEqual(p.variants, ['high-base', 'high-objshadow', 'mid-base', 'mid-objshadow']);
   assert.deepEqual(p.views, ['street', 'ground']);
-  assert.deepEqual(p.runs.map((r: Any) => r.query), ['&tier=high', '&tier=high&objshadow=1', '&tier=mid', '&tier=mid&objshadow=1']);
+  assert.deepEqual(p.runs.map((r: Any) => r.query), ['&tier=high&objshadow=0', '&tier=high&objshadow=1', '&tier=mid&objshadow=0', '&tier=mid&objshadow=1']);
   assert.equal(new Set(p.runs.map((r: Any) => r.name)).size, 4, 'each boot its own account');
   assert.deepEqual(p.pairs, [{ tier: 'high', base: 'high-base', variant: 'high-objshadow' }, { tier: 'mid', base: 'mid-base', variant: 'mid-objshadow' }]);
   // The switch reaches the engine key s990 pins against play/index.html (lookab.test.ts).
   for (const r of p.runs) {
-    const want = r.variant.endsWith('objshadow') ? [{ section: 'Shadows', key: 'object shadows', value: 'true' }] : [];
-    assert.deepEqual(L.expectedSettings(r.params), want, r.variant);
-    assert.deepEqual(L.settingsMismatch(r.params, { 'Shadows/object shadows': want.length ? 'true' : 'false' }), []);
+    // The base is explicitly off (OT3-985 made object shadows the mid/high default), the variant on.
+    const on = r.variant.endsWith('objshadow');
+    assert.deepEqual(L.expectedSettings(r.params), [{ section: 'Shadows', key: 'object shadows', value: on ? 'true' : 'false' }], r.variant);
+    assert.deepEqual(L.settingsMismatch(r.params, { 'Shadows/object shadows': on ? 'true' : 'false' }), []);
   }
   // Six shots per view and variant, each named once.
   assert.equal(p.shots.length, 4 * 2 * 6);

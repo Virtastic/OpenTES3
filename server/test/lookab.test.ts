@@ -207,15 +207,23 @@ test('look-ab variants through the page: each switch writes its engine key, and 
     for (const e of m.expectedSettings(r.params)) assert.equal(cfg.get(`${e.section}/${e.key}`), e.value, `${r.name} ${r.query}: [${e.section}] ${e.key}`);
     const base = pageSettings(`?stream&tier=${r.tier}`);
     const moved = [...new Set([...cfg.keys(), ...base.keys()])].filter((k) => cfg.get(k) !== base.get(k)).sort();
-    const want = Object.keys(r.params).flatMap((k) => [`${m.SETTING_OF[k][0]}/${m.SETTING_OF[k][1]}`, ...(ALSO[k] ?? [])]);
-    // A switch whose value is the tier's default moves nothing (none planned): every planned one moves its key.
+    // A switch whose value is the tier's default moves nothing (OT3-985 made object shadows the mid/high
+    // default, so s990's historical OT3-956 objshadow=1 variants now equal their base): every other moves its key.
+    const want = Object.entries(r.params)
+      .filter(([k, v]) => base.get(`${m.SETTING_OF[k][0]}/${m.SETTING_OF[k][1]}`) !== m.SETTING_OF[k][2](v))
+      .flatMap(([k]) => [`${m.SETTING_OF[k][0]}/${m.SETTING_OF[k][1]}`, ...(ALSO[k] ?? [])]);
     assert.deepEqual(moved, [...new Set(want)].sort(), `${r.name} ${r.query}: the keys that differ from the default ${r.tier} page`);
   }
-  // The baselines are what the tickets describe: sky-only water, no object shadows, the engine's
-  // composite maps (no key written), vertex lod mod -1, the 24576 fog reference (OT3-958), low's 512 shadows.
+  // The baselines are what the tickets decided: sky-only water, object shadows on mid and high (OT3-985,
+  // s993: no worse swim) and off on low, the engine's composite maps (no key written), vertex lod mod -1,
+  // the 24576 fog reference (OT3-958), low's 512 shadows.
   const high = pageSettings('?stream&tier=high'), low = pageSettings('?stream&tier=low');
   assert.equal(high.get('Water/reflection detail'), '0');
-  assert.equal(high.get('Shadows/object shadows'), 'false');
+  assert.equal(high.get('Shadows/object shadows'), 'true');
+  assert.equal(pageSettings('?stream&tier=mid').get('Shadows/object shadows'), 'true');
+  assert.equal(low.get('Shadows/object shadows'), 'false');
+  assert.equal(pageSettings('?stream&tier=high&objshadow=0').get('Shadows/object shadows'), 'false', '?objshadow=0 turns them off (QA)');
+  assert.equal(pageSettings('?stream&tier=low&objshadow=1').get('Shadows/object shadows'), 'true', '?objshadow=1 turns them on (QA)');
   assert.equal(high.get('Terrain/composite map level'), undefined);
   assert.equal(high.get('Terrain/composite map resolution'), undefined);
   assert.equal(high.get('Terrain/vertex lod mod'), '-1');

@@ -31,11 +31,12 @@
 import { MAX_YIQ, diffImage, downscale, yiqDelta } from './image-diff.mjs';
 import { VIEWS, angleDiff, queryOf } from './look-ab.mjs';
 
-/** Base and ?objshadow=1 on high and mid; each objshadow variant is read against its tier's base. */
+/** Base (object shadows off: ?objshadow=0, since OT3-985 made them the mid/high default) and ?objshadow=1
+ *  on high and mid; each objshadow variant is read against its tier's base. */
 export const VARIANTS = [
-  { name: 'high-base', tier: 'high', params: {} },
+  { name: 'high-base', tier: 'high', params: { objshadow: 0 } },
   { name: 'high-objshadow', tier: 'high', params: { objshadow: 1 }, against: 'high-base' },
-  { name: 'mid-base', tier: 'mid', params: {} },
+  { name: 'mid-base', tier: 'mid', params: { objshadow: 0 } },
   { name: 'mid-objshadow', tier: 'mid', params: { objshadow: 1 }, against: 'mid-base' },
 ];
 export const SWIM_VIEWS = ['street', 'ground'];
