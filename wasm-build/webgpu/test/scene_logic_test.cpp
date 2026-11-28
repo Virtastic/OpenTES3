@@ -1414,6 +1414,45 @@ int main()
         CHECK_EQ(kc.size(), 2u);
     });
 
+    run("OT3-963: the distortion bin records into its own target, and the camera's pass reopens with loads", [] {
+        // Vanilla: the bin exists only through postprocessor.cpp's dummy node (no leaves): nothing
+        // splits, nothing is logged, and nothing is drawn into the scene pass.
+        DistortionPassPlan p = planDistortionPass(false, true, false);
+        CHECK(!p.split && !p.logNoTarget);
+        // Mod geometry with the "distortion" extra data: its own pass on Tex_Distortion.
+        p = planDistortionPass(true, true, false);
+        CHECK(p.split && !p.logNoTarget);
+        // Draws but no render-target texture: not recorded (and never into the scene), logged.
+        p = planDistortionPass(true, false, false);
+        CHECK(!p.split && p.logNoTarget);
+        // Never nested inside another inner pass.
+        p = planDistortionPass(true, true, true);
+        CHECK(!p.split && !p.logNoTarget);
+
+        // The camera continues where it was: on the post targets when it rendered there (the
+        // scene camera under PostProcessor, every frame on the web), on its own target otherwise,
+        // and nothing reopens when no pass was open.
+        InnerPassResume r = planInnerResume(true, true);
+        CHECK(r.reopen && r.postScene);
+        r = planInnerResume(true, false);
+        CHECK(r.reopen && !r.postScene);
+        r = planInnerResume(false, true);
+        CHECK(!r.reopen && !r.postScene);
+
+        // The post chain binds the recorded target only for the frame and texture it was drawn into
+        // (PostProcessor double-buffers Tex_Distortion by frame % 2).
+        int texA = 0, texB = 0;
+        InnerTargetMark m;
+        CHECK(!m.holds(&texA, 0)); // nothing recorded yet: frame 0 must not match the default
+        m.mark(&texA, 10);
+        CHECK(m.holds(&texA, 10));
+        CHECK(!m.holds(&texB, 10)); // the other frame's texture
+        CHECK(!m.holds(&texA, 11)); // an older frame's draw
+        CHECK(!m.holds(nullptr, 10));
+        m.mark(nullptr, 12);
+        CHECK(!m.holds(nullptr, 12) && !m.holds(&texA, 12));
+    });
+
     std::printf("%d checks, %d failed\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;
 }

@@ -1052,6 +1052,53 @@ namespace OmwWgpu
     };
     StageClear resolveStageClear(const std::vector<CameraClearSetting>& stack);
 
+    // ---- OT3-963: a render-to-texture pass inside a camera's pass (the distortion bin) -----------
+    // GL: MWRender::DistortionCallback (mwrender/distortion.cpp) draws render bin 14 ("Distortion",
+    // DISTORTION=1) by switching the scene stage from FBO_Primary to FBO_Distortion (Tex_Distortion,
+    // the scene size x DistortionRatio), clearing it to (0, 0, 0, 1), drawing the bin and switching
+    // back; internal_distortion.omwfx then offsets the scene by that texture. Those switches are raw
+    // GL the recording never saw: on WebGPU the bin drew INTO the open scene pass (geometry with the
+    // NIF extra data shader "distortion", mod content, showed its offset colours in the scene) and the
+    // post chain read the neutral texture. The bridge now ends the camera's pass, records the bin in a
+    // pass of its own on this frame's Tex_Distortion, and reopens the camera's pass with load ops.
+    struct DistortionPassPlan
+    {
+        bool split = false; // end the camera's pass, record the bin into its target, reopen the camera
+        bool logNoTarget = false; // the bin has draws but no render-target texture: not recorded
+    };
+    // `binHasDraws`: the bin (or a bin nested in it) has leaves this frame. An empty bin (every
+    // frame in vanilla Morrowind: the bin exists only through postprocessor.cpp's dummy node) splits
+    // nothing: the post chain then reads the neutral texture, which is what the cleared target holds.
+    // `innerOpen`: a pass of this kind is already open (no nesting).
+    DistortionPassPlan planDistortionPass(bool binHasDraws, bool targetIsRenderTarget, bool innerOpen);
+
+    // What Scene::endInnerPass reopens: the camera's target with load ops (no clears: it continues),
+    // on the post targets when the camera's pass was the post scene pass; nothing when no pass was
+    // open before the inner one.
+    struct InnerPassResume
+    {
+        bool reopen = false;
+        bool postScene = false;
+    };
+    InnerPassResume planInnerResume(bool passWasOpen, bool wasPostScenePass);
+
+    // Whether the post chain binds the recorded distortion target: it was recorded this scene frame
+    // (the OSG frame number) into this frame's Tex_Distortion (PostProcessor double-buffers it by
+    // frame % 2; a different texture, or an older frame's draw, is not what GL would read).
+    struct InnerTargetMark
+    {
+        const void* target = nullptr;
+        std::uint64_t frame = 0;
+        bool valid = false;
+        void mark(const void* t, std::uint64_t f)
+        {
+            target = t;
+            frame = f;
+            valid = t != nullptr;
+        }
+        bool holds(const void* t, std::uint64_t f) const { return valid && t != nullptr && t == target && f == frame; }
+    };
+
     // ---- OT3-982: why a reflected uniform or texture had no value for a draw ----------------------
     // What the GL program the draw ran with says about that name (the bridge asks osg's
     // PerContextProgram): Inactive = no location (the GL compiler dropped it: the shader never reads

@@ -93,6 +93,7 @@
 #include <osg/TextureCubeMap>
 #include <osgParticle/ParticleSystem>
 #include <osgUtil/CullVisitor>
+#include <osgUtil/RenderBin>
 #include <osg/View>
 #include <OpenThreads/ScopedLock>
 
@@ -1047,10 +1048,16 @@ namespace
         bool recordGuiBatch(osg::RenderInfo& info, const void* vertices, std::size_t count, std::size_t bytes);
         bool beginPostScene(osg::Camera* cam, osg::State& state, const PassTarget& t);
         void recordPostCanvas(osg::RenderInfo& info, const MWRender::PingPongCanvas& canvas);
-        void recordPostPass(osg::State& state, const Fx::DispatchNode::SubPass& pass, const omw::wg::post::PassIO& io);
+        void recordPostPass(osg::State& state, const Fx::DispatchNode::SubPass& pass, const omw::wg::post::PassIO& io,
+            const TextureSource* distortion);
         void recordCompositeMap(osg::RenderInfo& info, Terrain::CompositeMap& map);
         void recordCompositeRenderer(osg::RenderInfo& info, const osg::Drawable& renderer);
         void watchCpuCopy(osg::Camera* cam, const PassTarget& t, unsigned frameNumber);
+        // OT3-963: MWRender::DistortionCallback's bin into its target (Tex_Distortion of this frame),
+        // and which target the post chain may read this frame (scene_logic InnerTargetMark).
+        void recordDistortionBin(
+            osgUtil::RenderBin* bin, osg::RenderInfo& info, osgUtil::RenderLeaf*& previous, const osg::Texture* target);
+        InnerTargetMark distortionMark;
     };
 
     Recorder gRecorder;
@@ -1938,6 +1945,59 @@ namespace
         renderer.drawImplementation(info);
     }
 
+    // ---- OT3-963: the distortion bin ------------------------------------------------------------
+    // GL (mwrender/distortion.cpp): DistortionCallback binds FBO_Distortion, clears it to (0,0,0,1),
+    // draws the bin, rebinds FBO_Primary. Here: the scene camera's pass is opened first if it is not
+    // (its clears happen before the bin, as on GL), then Scene::beginInnerPass ends it and opens this
+    // frame's Tex_Distortion, cleared the same way; the bin's leaves record into that pass (their
+    // RecorderCallback sees the same camera with its pass open); endInnerPass reopens the camera's
+    // pass with loads. An empty bin (vanilla: only postprocessor.cpp's dummy node) splits nothing and
+    // the post chain reads the neutral texture, what the cleared target would hold. The bin is never
+    // drawn into the scene pass.
+    void Recorder::recordDistortionBin(
+        osgUtil::RenderBin* bin, osg::RenderInfo& info, osgUtil::RenderLeaf*& previous, const osg::Texture* target)
+    {
+        if (!bin)
+            return;
+        const bool hasDraws
+            = !bin->getRenderLeafList().empty() || !bin->getStateGraphList().empty() || !bin->getRenderBinList().empty();
+        if (!hasDraws)
+            return; // every vanilla frame: no pass, no lookup (the chain reads the neutral texture)
+        if (!ensureFrameAndPass(info))
+            return;
+        Scene& scene = Scene::instance();
+        const TextureSource* dst = target ? textureSource(target) : nullptr;
+        const DistortionPassPlan plan = planDistortionPass(hasDraws, dst && dst->renderTarget, false);
+        if (plan.logNoTarget)
+            logOnce("distortion:nodst", "[gpu] distortion bin without a render target texture: not recorded");
+        if (!plan.split)
+            return;
+        PassTarget t;
+        t.id = dst->id;
+        t.surface = false;
+        t.color = { dst };
+        t.width = dst->width;
+        t.height = dst->height;
+        t.clearColor = true;
+        t.clearRGBA[0] = t.clearRGBA[1] = t.clearRGBA[2] = 0.f;
+        t.clearRGBA[3] = 1.f; // glClearColor(0, 0, 0, 1)
+        if (!scene.beginInnerPass(t))
+        {
+            logOnce("distortion:pass", "[gpu] distortion bin: its target pass could not be opened: not recorded");
+            return;
+        }
+        // The camera's convention (a texture pass: rows in GL order, the engine's own depth) is the
+        // inner pass's too; kept explicit in case the camera's ever differs.
+        const PassConvention cameraConv = conv;
+        conv = passConvention(t);
+        bin->drawImplementation(info, previous);
+        conv = cameraConv;
+        scene.endInnerPass();
+        distortionMark.mark(target, frame);
+        logOnce("distortion:first", "[gpu] distortion bin recorded into its target (" + std::to_string(t.width) + "x"
+                + std::to_string(t.height) + ")");
+    }
+
     // ---- WG10 post-processing (OT3-252) ---------------------------------------------------------
     static_assert(MWRender::PostProcessor::Unit_LastShader == omw::wg::post::kUnitLastShader
             && MWRender::PostProcessor::Unit_LastPass == omw::wg::post::kUnitLastPass
@@ -1992,10 +2052,12 @@ namespace
     class PostInputs : public StateInputs
     {
     public:
-        PostInputs(osg::State& state, const PassConvention& conv, const omw::wg::post::PassIO& io)
+        PostInputs(osg::State& state, const PassConvention& conv, const omw::wg::post::PassIO& io,
+            const TextureSource* distortion)
             : StateInputs(state, conv)
             , mIo(io)
             , mFlip(omw::wg::post::clipFlipFor(io.dst))
+            , mDistortion(distortion)
         {
         }
 
@@ -2016,17 +2078,20 @@ namespace
         const TextureSource* texture(std::uint32_t unit) const override
         {
             using omw::wg::post::UnitSource;
-            const UnitSource src = omw::wg::post::sourceForUnit(unit, mIo, false);
+            const UnitSource src = omw::wg::post::sourceForUnit(unit, mIo, false, mDistortion != nullptr);
             if (src == UnitSource::State)
                 return StateInputs::texture(unit);
             if (src == UnitSource::White)
                 return nullptr;
+            if (src == UnitSource::Distortion)
+                return mDistortion; // OT3-963: the target recordDistortionBin drew this frame
             return Scene::instance().postTexture(src);
         }
 
     private:
         omw::wg::post::PassIO mIo;
         float mFlip;
+        const TextureSource* mDistortion; // null: the neutral texture
     };
 
     // The canvas's fullscreen triangle (pingpongcanvas.cpp), fed as osg_Vertex and as the omwfx
@@ -2039,7 +2104,8 @@ namespace
         return ss ? dynamic_cast<const osg::Program*>(ss->getAttribute(osg::StateAttribute::PROGRAM)) : nullptr;
     }
 
-    void Recorder::recordPostPass(osg::State& state, const Fx::DispatchNode::SubPass& pass, const omw::wg::post::PassIO& io)
+    void Recorder::recordPostPass(osg::State& state, const Fx::DispatchNode::SubPass& pass,
+        const omw::wg::post::PassIO& io, const TextureSource* distortion)
     {
         namespace post = omw::wg::post;
         Scene& scene = Scene::instance();
@@ -2098,7 +2164,7 @@ namespace
             prim.count = 3;
             d.primitives.push_back(prim);
             d.gl = glStateOf(state);
-            PostInputs inputs(state, passConvention(t), io);
+            PostInputs inputs(state, passConvention(t), io, distortion);
             d.inputs = &inputs;
             scene.draw(d);
             scene.endPass();
@@ -2213,6 +2279,11 @@ namespace
         }
 
         const std::vector<post::PassIO> plan = post::planPingPong(techniques);
+        // OT3-963: omw_SamplerDistortion is this frame's Tex_Distortion (what PingPongCanvas binds on
+        // GL) when recordDistortionBin drew into it this frame; otherwise the neutral texture.
+        const osg::Texture* distortionTex = pp->getTexture(MWRender::PostProcessor::Tex_Distortion, frame % 2).get();
+        const TextureSource* distortion
+            = distortionMark.holds(distortionTex, frame) ? textureSource(distortionTex) : nullptr;
         std::size_t k = 0;
         for (std::size_t index : filtered)
         {
@@ -2220,7 +2291,7 @@ namespace
             state.pushStateSet(node.mRootStateSet);
             state.apply();
             for (const Fx::DispatchNode::SubPass& p : node.mPasses)
-                recordPostPass(state, p, plan[k++]);
+                recordPostPass(state, p, plan[k++], distortion);
             state.popStateSet();
         }
         logOnce("post:chain", "[gpu] post: omwfx chain recorded (" + std::to_string(filtered.size()) + " techniques)");
@@ -2354,6 +2425,20 @@ namespace Terrain::WebGpu
         if (!Scene::instance().ready() || !Scene::instance().inFrame())
             return false;
         gRecorder.recordCompositeMap(renderInfo, compositeMap);
+        return true;
+    }
+}
+
+// OT3-963: the bridge half of the distortion hook (apps/openmw/mwrender/distortion.cpp, OMW_WEBGPU
+// only). False while WebGPU is not running: DistortionCallback then switches GL FBOs as before.
+namespace MWRender::WebGpu
+{
+    bool drawDistortionBin(
+        osgUtil::RenderBin* bin, osg::RenderInfo& renderInfo, osgUtil::RenderLeaf*& previous, const osg::Texture* target)
+    {
+        if (!Scene::instance().ready())
+            return false;
+        gRecorder.recordDistortionBin(bin, renderInfo, previous, target);
         return true;
     }
 }

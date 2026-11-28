@@ -259,6 +259,14 @@ namespace OmwWgpu
         // Ends the open render pass (if any), runs the dispatch in a compute pass, and reopens
         // the same target with load ops so the camera's drawing continues where it was.
         bool dispatch(const ComputeSource& compute);
+        // OT3-963: a render-to-texture pass inside the open camera pass (MWRender::DistortionCallback's
+        // bin into Tex_Distortion): ends the open pass and opens `target`; endInnerPass ends it and
+        // reopens the camera's target with load ops (on the post targets when it was the post scene
+        // pass; scene_logic planInnerResume). False (nothing changed) outside a frame, while another
+        // inner pass is open, or when `target` gives nothing to draw into (the camera's pass is then
+        // reopened at once).
+        bool beginInnerPass(const PassTarget& target);
+        void endInnerPass();
 
         // ---- WG10 post-processing (OT3-252) ----
         // Opens the scene camera's pass on the post targets (created or resized for `cfg`): the

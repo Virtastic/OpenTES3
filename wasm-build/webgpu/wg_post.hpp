@@ -224,6 +224,9 @@ namespace omw::wg::post
         PingPong1,
         PingPong2,
         Neutral, // 1x1 (0, 0, 0, 1): what DistortionCallback clears its target to (no offset)
+        // OT3-963: this frame's Tex_Distortion, which the bridge recorded the distortion bin into
+        // (not a post target: the bridge hands the texture itself; Scene::postTexture has no slot).
+        Distortion,
     };
     constexpr unsigned kUnitLastShader = 0, kUnitLastPass = 1, kUnitDepth = 2, kUnitEyeAdaptation = 3,
                        kUnitNormals = 4, kUnitDistortion = 5;
@@ -237,7 +240,9 @@ namespace omw::wg::post
         return UnitSource::White; // the canvas or an own target is never an input (noFeedback test)
     }
 
-    inline UnitSource sourceForUnit(unsigned unit, const PassIO& io, bool normals)
+    // `distortion`: the distortion bin was recorded into this frame's Tex_Distortion (OT3-963); without
+    // it the target holds no draw this frame, which reads exactly as the neutral texture.
+    inline UnitSource sourceForUnit(unsigned unit, const PassIO& io, bool normals, bool distortion = false)
     {
         switch (unit)
         {
@@ -255,9 +260,10 @@ namespace omw::wg::post
             case kUnitNormals:
                 return normals ? UnitSource::Normals : UnitSource::Neutral;
             case kUnitDistortion:
-                // The distortion bin's own target (DistortionCallback: raw GL FBO switches) is not
-                // recorded on WebGPU: a cleared one (no offset) keeps internal_distortion an identity.
-                return UnitSource::Neutral;
+                // OT3-963: the distortion bin's own target (DistortionCallback's FBO_Distortion) when
+                // the bridge recorded the bin into it this frame; else what DistortionCallback clears
+                // it to, the neutral (0, 0, 0, 1): no offset, internal_distortion an identity.
+                return distortion ? UnitSource::Distortion : UnitSource::Neutral;
             default:
                 return UnitSource::State;
         }

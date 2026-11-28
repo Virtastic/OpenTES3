@@ -1246,8 +1246,10 @@ OpenMW, yaml-cpp, MyGUI headers for the bridge): `wgpu_scene.cpp`, `wg_post.cpp`
   depth = the scene depth (desktop GL binds the opaque depth copied before the transparent bin;
   since OT3-962 WebGL2 binds Tex_Depth, the same whole-scene depth, so bloomlinear's sky test and
   debug's depth view agree between the renderers. Before it WebGL2 read a never-written,
-  LINEAR-filtered (so incomplete) depth texture: "far" everywhere), normals and distortion = a neutral (0, 0, 0, 1)
-  1x1 (no offset: `internal_distortion` stays an identity), eye adaptation = white, technique
+  LINEAR-filtered (so incomplete) depth texture: "far" everywhere), normals = a neutral (0, 0, 0, 1)
+  1x1, distortion = this frame's Tex_Distortion when the bridge recorded the distortion bin into it
+  this frame (OT3-963, below), else the same neutral (no offset: `internal_distortion` stays an
+  identity, what the cleared target holds), eye adaptation = white, technique
   units = what OSG applied. `omw_wgFlipY` = 1 into a texture, 0 into the canvas (WG5 table).
 - **Copy only** (`encodeBlit`, hand-written WGSL, linear upscale like `fullscreen_tri`): post off,
   every technique masked, or **any pass's module missing** (checked for the whole chain first, so
@@ -1271,8 +1273,27 @@ OpenMW, yaml-cpp, MyGUI headers for the bridge): `wgpu_scene.cpp`, `wg_post.cpp`
   postprocessor.cpp, a second WG5 corpus of the scene permutations with `disableNormals=0`, and
   2-target pipelines for every scene draw. `debug.omwfx`'s normals view reads the neutral texture.
 - **Not on WebGPU yet**: mipmapped omwfx render targets keep one level (no shipped technique asks);
-  the HDR luminance (`LuminanceCalculator`, eye adaptation) is not recorded; the distortion bin
-  (`DistortionCallback`, raw GL FBO switches) draws into the scene pass instead of its target.
+  the HDR luminance (`LuminanceCalculator`, eye adaptation) is not recorded.
+- **The distortion bin (OT3-963, 2026-11-28, unbaked).** GL's `DistortionCallback`
+  (`mwrender/distortion.cpp`) draws render bin 14 ("Distortion", `DISTORTION=1`: geometry with the NIF
+  extra data shader "distortion", mod content only; vanilla Morrowind has none) by switching the scene
+  stage from FBO_Primary to FBO_Distortion (Tex_Distortion, scene size x `DistortionRatio`), clearing it
+  to (0, 0, 0, 1), drawing the bin and switching back. Those switches are raw GL the recording never
+  saw, so on WebGPU the bin drew into the scene pass (its offset colours visible) and the chain read
+  the neutral texture. Now, under `OMW_WEBGPU`, the callback hands the bin to the bridge
+  (`MWRender::WebGpu::drawDistortionBin`): `Recorder::recordDistortionBin` opens the scene camera's pass
+  first if it is not (its clears come first, as on GL), then `Scene::beginInnerPass` ends it and opens
+  a pass on this frame's Tex_Distortion cleared to (0, 0, 0, 1); the bin's leaves record there (their
+  RecorderCallback sees the same camera with a pass open) and `Scene::endInnerPass` reopens the camera's
+  pass with load ops, on the post targets (`scene_logic planInnerResume`; the camera's WG12 reads are
+  kept for its real end). The chain binds that texture at `kUnitDistortion` only for the frame and the
+  texture it was drawn into (`InnerTargetMark`; `wg_post sourceForUnit`'s `distortion` flag,
+  `UnitSource::Distortion`). An empty bin (every vanilla frame) splits nothing: no extra pass, and the
+  neutral texture is what the cleared target would hold. The bin is never drawn into the scene pass.
+  The distortion shader's occlusion compare reads `opaqueDepthTex`, which WebGPU does not write yet
+  (see the soft-particles follow-up). Host tests: scene_logic_test (planDistortionPass,
+  planInnerResume, InnerTargetMark), wg_post_test (the distortion unit); source guards
+  `server/test/webgpu-distortion.test.ts`. Needs an `OMW_WEBGPU=1` bake.
 
 **Left (needs a bake):** rerun `permutations.mjs` + `wgsl-bake.mjs` (the omwfx vertex modules
 change: `omw_wgFlipY`; OT3-921 changes every module), then verify that the engine's omwfx sources

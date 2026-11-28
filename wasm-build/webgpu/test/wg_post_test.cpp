@@ -157,13 +157,22 @@ static void frameAroundChain()
     CHECK(sourceForUnit(kUnitNormals, p[0], false) == UnitSource::Neutral);
     CHECK(sourceForUnit(kUnitNormals, p[0], true) == UnitSource::Normals);
     CHECK(sourceForUnit(kUnitDistortion, p[0], false) == UnitSource::Neutral);
+    // OT3-963: the recorded distortion target when the bin drew into it this frame; no other unit
+    // reads it.
+    CHECK(sourceForUnit(kUnitDistortion, p[0], false, true) == UnitSource::Distortion);
+    for (unsigned u = 0; u < 8; ++u)
+        if (u != kUnitDistortion)
+            CHECK(sourceForUnit(u, p[0], true, true) == sourceForUnit(u, p[0], true, false));
     CHECK(sourceForUnit(6, p[0], false) == UnitSource::State);
     CHECK(sourceForTarget(PingPong2) == UnitSource::PingPong2 && sourceForTarget(Scene) == UnitSource::SceneColour);
     // No pass ever reads the target it writes, through any unit (WebGPU usage rule).
     for (const PassIO& io : planPingPong({ tech(2), tech(3, 0b011), tech(1) }))
         for (unsigned u = 0; u < 6; ++u)
             if (io.dst >= 0)
+            {
                 CHECK(sourceForUnit(u, io, true) != sourceForTarget(io.dst));
+                CHECK(sourceForUnit(u, io, true, true) != sourceForTarget(io.dst));
+            }
 
     // Scene pass ops: MSAA stores the multisampled colour (a reopened segment continues it),
     // resolves colour every segment and depth once; without MSAA nothing is resolved.

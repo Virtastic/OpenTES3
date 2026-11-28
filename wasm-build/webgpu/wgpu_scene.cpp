@@ -565,6 +565,15 @@ namespace OmwWgpu
         TexFormat passDepth = TexFormat::Undefined;
         PassConvention passConv;
         PassTarget lastTarget; // to reopen a pass after a compute dispatch
+        // OT3-963: the camera pass an inner pass (beginInnerPass) suspended, reopened by endInnerPass.
+        struct InnerPass
+        {
+            bool open = false;
+            InnerPassResume resume;
+            PassTarget camera; // lastTarget when the inner pass began
+            std::vector<const TextureSource*> pendingReads; // the camera's WG12 reads, kept for its real end
+            const void* pendingReadsPass = nullptr;
+        } inner;
         // WG12 (OT3-254): render textures of the open pass a reader waits for (readAfterPass).
         std::vector<const TextureSource*> pendingReads;
         const void* pendingReadsPass = nullptr;
@@ -2300,6 +2309,7 @@ namespace OmwWgpu
         I.encoder = wgpuDeviceCreateCommandEncoder(omw::wg::device(), nullptr);
         I.cascades.beginFrame();
         I.postSceneThisFrame = I.postDepthResolved = false;
+        I.inner = Impl::InnerPass(); // OT3-963: an inner pass never spans frames
         I.stats = FrameStats();
         I.perf = omw::wg::perf::FramePerf();
         I.encState.clearCounts();
@@ -2894,6 +2904,47 @@ namespace OmwWgpu
                 beginPass(again);
         }
         return bound;
+    }
+
+    // ---- OT3-963: an inner render-to-texture pass ----------------------------------------------------
+    bool Scene::beginInnerPass(const PassTarget& target)
+    {
+        Impl& I = *mImpl;
+        if (!I.frameOpen || I.inner.open)
+            return false;
+        I.inner.open = true;
+        I.inner.resume = planInnerResume(I.pass != nullptr, I.postScenePass);
+        I.inner.camera = I.lastTarget;
+        I.inner.camera.clearColor = I.inner.camera.clearDepth = false; // it continues
+        // The camera's WG12 reads wait for its real end, not for this pass (beginPass flushes the
+        // reads of a pass on another target).
+        I.inner.pendingReads.swap(I.pendingReads);
+        I.inner.pendingReadsPass = I.pendingReadsPass;
+        beginPass(target); // ends the camera's pass
+        if (!I.pass)
+        {
+            endInnerPass(); // nothing to draw into: the camera continues at once
+            return false;
+        }
+        return true;
+    }
+
+    void Scene::endInnerPass()
+    {
+        Impl& I = *mImpl;
+        if (!I.inner.open)
+            return;
+        I.inner.open = false;
+        endPass();
+        I.pendingReads.swap(I.inner.pendingReads);
+        I.pendingReadsPass = I.inner.pendingReadsPass;
+        I.inner.pendingReads.clear();
+        if (!I.frameOpen || !I.inner.resume.reopen)
+            return;
+        if (I.inner.resume.postScene)
+            beginPostScenePass(I.inner.camera, I.postCfg); // WG10: the scene continues on the post targets
+        else
+            beginPass(I.inner.camera);
     }
 
     // ---- WG12 readback points (OT3-254) -------------------------------------------------------------

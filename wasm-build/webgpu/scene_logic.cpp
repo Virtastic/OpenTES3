@@ -2340,6 +2340,25 @@ namespace OmwWgpu
         return c;
     }
 
+    // ---- OT3-963 ----------------------------------------------------------------------------------
+    DistortionPassPlan planDistortionPass(bool binHasDraws, bool targetIsRenderTarget, bool innerOpen)
+    {
+        DistortionPassPlan p;
+        if (!binHasDraws || innerOpen)
+            return p;
+        p.split = targetIsRenderTarget;
+        p.logNoTarget = !targetIsRenderTarget;
+        return p;
+    }
+
+    InnerPassResume planInnerResume(bool passWasOpen, bool wasPostScenePass)
+    {
+        InnerPassResume r;
+        r.reopen = passWasOpen;
+        r.postScene = passWasOpen && wasPostScenePass;
+        return r;
+    }
+
     MissKind classifyMiss(GlBinding b)
     {
         switch (b)
