@@ -17,6 +17,7 @@ import { tmpDir } from './tmpdirs';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ContentTable } from '../src/core/content-table';
+import { GreetOwners } from '../src/core/greetowners';
 
 // ------------------------------------------------------------------ unit: the rules
 
@@ -355,7 +356,9 @@ test('content table: OT3-902 scriptStoryGlobals name the story globals of each c
   assert.equal(ct.scriptStoryGlobals.get('fence'), undefined);
 });
 
-test('wired: OT3-902 a bystander\'s DagothUrCreature2 keep-alive never reaches the shared Dagoth Ur while the Heart\'s destroyer fights him', async (t) => {
+/** OT3-902: a wired server with the class table ON and a one-script table (DagothUrCreature2 reads
+ *  HeartDestroyed), the sim peer holding 0,0, and A (HeartDestroyed 1) and B (0) in it. */
+async function dagothRig(t: import('node:test').TestContext, limits: Record<string, JsLike> = {}) {
   const dir = tmpDir('ot3-902-', t);
   writeFileSync(join(dir, 'script-classes.json'), JSON.stringify({
     dagothurcreature2: { run: 'client', why: ['story-global'], attachedTo: ['dagoth_ur_2'], analysis: { globalsRead: ['HeartDestroyed'] } },
@@ -366,7 +369,7 @@ test('wired: OT3-902 a bystander\'s DagothUrCreature2 keep-alive never reaches t
   try {
     server = await startServer({
       requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
-      configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16 }, sharing: { scriptClasses: true } },
+      configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16, ...limits }, sharing: { scriptClasses: true } },
     });
   } finally {
     if (prev === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = prev;
@@ -375,7 +378,8 @@ test('wired: OT3-902 a bystander\'s DagothUrCreature2 keep-alive never reaches t
   const peer = await TestClient.simPeer(server.port, PEER_PASS);
   t.after(() => peer.close());
   peer.sendCellChange('0,0', 0, 0, 0);
-  await peer.waitEvent('ActorAuthorityGrant');
+  const grant = await peer.waitEvent('ActorAuthorityGrant');
+  const epoch = (grant.value as { epoch?: number }).epoch ?? 0;
   const join2 = async (name: string) => {
     const c = await TestClient.connect(server.port);
     t.after(() => c.close());
@@ -389,18 +393,76 @@ test('wired: OT3-902 a bystander\'s DagothUrCreature2 keep-alive never reaches t
   const b = await join2('Brannoc');
   a.sendEvent('GlobalVarUpdate', { name: 'HeartDestroyed', value: 1 }); // A's Heart fell; B's did not
   await new Promise((r) => setTimeout(r, 300));
-  peer.sendEvent('ActorFought', { ref: WREF, cellKey: '0,0', by: a.playerId! }); // A fights him
-  await a.waitEvent('ForcedGreeting');
-  const stat = (c: TestClient, value: number) => c.sendEvent('ScriptEffect', {
-    ref: WREF, cellKey: '0,0', kind: 'stat', args: { op: 'set', stat: 'health', value, order: true }, script: 'DagothUrCreature2' });
-  stat(b, 1000);
-  b.sendEvent('ScriptEffect', { ref: WREF, cellKey: '0,0', kind: 'stat', args: { op: 'set', stat: 'magicka', value: 1000, order: true }, script: 'DagothUrCreature2' });
-  await new Promise((r) => setTimeout(r, 200));
-  stat(a, 200);
-  const got = await peer.waitEvent('ScriptOrder', (v) => (v as { kind: string }).kind === 'stat');
-  assert.equal((got.value as { by: number }).by, a.playerId, 'the first stat order the holder gets is the fighter\'s cap');
-  assert.deepEqual((got.value as { args: unknown }).args, { op: 'set', stat: 'health', value: 200 });
-  await new Promise((r) => setTimeout(r, 150));
-  assert.equal(peer.inbox.events.filter((e) => e.name === 'ScriptOrder' && (e.value as { by: number }).by === b.playerId).length, 0,
-    'the bystander\'s SetHealth / SetMagicka 1000 never reached the holder');
+  const stat = (c: TestClient, stat: string, value: number) => c.sendEvent('ScriptEffect', {
+    ref: WREF, cellKey: '0,0', kind: 'stat', args: { op: 'set', stat, value, order: true }, script: 'DagothUrCreature2' });
+  const ordersBy = (c: TestClient) => peer.inbox.events.filter((e) => e.name === 'ScriptOrder' && (e.value as { by: number }).by === c.playerId);
+  const mismatches = () => metrics.scriptOrders.get({ kind: 'stat', result: 'story_mismatch' }) ?? 0;
+  /** B's keep-alive, then A's cap: the first stat order the holder gets must be A's 200, and none of B's. */
+  const keepAliveDropped = async (what: string) => {
+    const m0 = mismatches();
+    stat(b, 'health', 1000);
+    stat(b, 'magicka', 1000);
+    await new Promise((r) => setTimeout(r, 200));
+    stat(a, 'health', 200);
+    const got = await peer.waitEvent('ScriptOrder', (v) => (v as { kind: string }).kind === 'stat');
+    assert.equal((got.value as { by: number }).by, a.playerId, `${what}: the first stat order the holder gets is the fighter's cap`);
+    assert.deepEqual((got.value as { args: unknown }).args, { op: 'set', stat: 'health', value: 200 });
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(ordersBy(b).length, 0, `${what}: the bystander's SetHealth / SetMagicka 1000 never reached the holder`);
+    assert.equal(mismatches() - m0, 2, `${what}: both of the bystander's orders were counted story_mismatch`);
+  };
+  return { server, peer, a, b, epoch, stat, ordersBy, keepAliveDropped };
+}
+
+test('wired: OT3-902 a bystander\'s DagothUrCreature2 keep-alive never reaches the shared Dagoth Ur while the Heart\'s destroyer fights him', async (t) => {
+  const r = await dagothRig(t);
+  r.peer.sendEvent('ActorFought', { ref: WREF, cellKey: '0,0', by: r.a.playerId! }); // A fights him
+  await r.a.waitEvent('ForcedGreeting');
+  await r.keepAliveDropped('A reported fighting him (ActorFought)');
+});
+
+// The harness's hitn: blow (s965) is a relayed CombatHit, not a peer-side swing: combat.ts actorHit
+// makes its striker a fighter at once (quests.noteFought), before any ActorFought report.
+test('wired: OT3-902 a relayed blow (the harness hitn: path) makes its striker the fighter whose story the shared actor follows', async (t) => {
+  const r = await dagothRig(t, { harness: true });
+  r.a.sendEvent('CombatHit', { target: { ref: WREF, cellKey: '0,0', epoch: r.epoch }, damage: { health: 50 }, strength: 1,
+    sourceType: 'Melee', successful: true, hitPos: { x: 1, y: 2, z: 3 } });
+  await r.peer.waitEvent('CombatHit');
+  await r.keepAliveDropped('A struck him (relayed CombatHit)');
+});
+
+// Nobody has landed a blow yet: the human the actor fights (the holder's ActorAI combat) is the
+// fighter. Here Dagoth Ur goes for A: B's keep-alive is still B's story, not the fight's.
+test('wired: OT3-902 with no blow landed, the actor\'s combat target is the fighter', async (t) => {
+  const r = await dagothRig(t);
+  r.peer.sendEvent('ActorAI', { ref: WREF, cellKey: '0,0', epoch: r.epoch, combat: r.a.playerId! });
+  await new Promise((res) => setTimeout(res, 200));
+  await r.keepAliveDropped('he fights A (ActorAI combat), nobody struck');
+  // And the other way round: he turns on B and nobody has struck -- B is then the fighter, and
+  // A's cap is the order from a story that differs (dropped), B's own keep-alive is taken.
+  r.peer.sendEvent('ActorAI', { ref: WREF, cellKey: '0,0', epoch: r.epoch, combat: r.b.playerId! });
+  await new Promise((res) => setTimeout(res, 200));
+  r.peer.inbox.events.length = 0;
+  r.stat(r.a, 'health', 199);
+  await new Promise((res) => setTimeout(res, 200));
+  r.stat(r.b, 'health', 999);
+  const got = await r.peer.waitEvent('ScriptOrder', (v) => (v as { kind: string }).kind === 'stat');
+  assert.equal((got.value as { by: number }).by, r.b.playerId, 'with B the one he fights, the order taken is B\'s');
+  await new Promise((res) => setTimeout(res, 150));
+  assert.equal(r.ordersBy(r.a).length, 0, 'A, not fighting him, is not the fight\'s story');
+});
+
+test('GreetOwners: OT3-902 recentFighters is the shared actor\'s strikers within the window, cell names without case, forks apart', () => {
+  const g = new GreetOwners();
+  const ref = { kind: 'ref', index: 262014, contentFile: 1, key: 'c:262014:1' } as ObjRef;
+  const other = { kind: 'ref', index: 262015, contentFile: 1, key: 'c:262015:1' } as ObjRef;
+  const cell = "Akulakhan's Chamber";
+  g.note(cell, ref, undefined, 'char-a', 1_000);
+  g.note(cell, ref, undefined, 'char-b', 50_000);
+  g.note(cell, ref, 'fk1', 'char-c', 60_000); // a fork's copy: not the shared actor's fight
+  g.note(cell, other, undefined, 'char-d', 60_000);
+  assert.deepEqual(g.recentFighters("akulakhan's chamber", ref.key, 90_000, 60_000).sort(), ['char-a', 'char-b']);
+  assert.deepEqual(g.recentFighters(cell, ref.key, 90_000, 95_000), ['char-b'], "A's last blow is 94 s old: out of the window");
+  assert.deepEqual(g.recentFighters(cell, ref.key, 90_000, 200_000), [], 'the fight lapsed');
+  assert.deepEqual(g.recentFighters('-2,-9', ref.key, 90_000, 60_000), [], 'another cell');
 });
