@@ -18,6 +18,8 @@
 // engine shows against the expectation. A rule changed on the server without this file changing
 // fails the playtest by name, which is the point: the report says which rule disagreed.
 
+import { candidates } from './mp-scenarios/_markpick.mjs';
+
 // ---------------------------------------------------------------- the server's numbers
 export const RULES = Object.freeze({
   HELPER_GOLD: 40, // core/helperrewards.ts
@@ -237,6 +239,24 @@ export function judgeKill(what, rows, observed) {
   });
 }
 
+/** p2's wild fight: WHICH creature (OT3-159, the 2026-11-28 run). netObjects (net id -> record)
+ *  spans every cell the relay streams, the neighbours too, while the actor probe -- what the fight
+ *  aims at (probeOf) and what says it died (deadExpr) -- is the player's OWN cell, one row per
+ *  record. The beat took the first net id every member agreed on: a mudcrab of -2,-8 / -3,-8 with
+ *  no row in -2,-7, so swingUntil had no target for its whole 240 s (0 swings, 0 snaps) and the
+ *  hitn: fallback killed six mudcrabs of the next cells (the hook takes the nearest of the record
+ *  anywhere in the grid) while the probe never showed one dead -- and the kwama forager standing
+ *  in -2,-7 bit the leader all along. The mark is a living netted creature of the LEADER'S probe
+ *  (_markpick.mjs: unique record first, else the body pinned by its engine id), of a record every
+ *  member's relay names, never a slaughterfish (it cannot be reached on land). Returns
+ *  { rec, id, n, d } or null. */
+export function pickWildMark(netsByMember, probe, me, { skip = /slaughterfish/i } = {}) {
+  const lists = (netsByMember || []).map((n) => new Set(Object.values(n || {})));
+  if (!lists.length) return null;
+  const c = candidates(netsByMember[0], probe, me).find((x) => !skip.test(x.rec) && lists.every((l) => l.has(x.rec)));
+  return c ? { rec: c.rec, id: c.row.id, n: c.row.n ?? 1, d: c.d } : null;
+}
+
 /** A completed hold revive pays the reviver once per pair per 10 min, under the same daily cap. */
 export function expectRevive(ledger, reviver, rescued, now) {
   const key = `${reviver}>${rescued}`;
@@ -278,6 +298,7 @@ export function gpuModeVerdict(smokeGl) {
 // ---------------------------------------------------------------- log lines
 // A server line is one JSON object (server/src/log.ts: ts, level, event, fields).
 const KICK_CODES = new Set(['KICKED', 'BANNED', 'RATE', 'BACKLOG', 'AUTH_FAILED', 'BAD_PROTO', 'BAD_CONTENT', 'BAD_ENGINE', 'SERVER_FULL', 'TEST_BUILD']);
+const REGISTER_EXISTS = /^account already exists$/;
 /** Lines that look like anomalies and are expected in this session, each with why. */
 export const EXPECTED = [
   { event: 'quest.party_credit_gap', why: 'a member with a gap: judged by the credit checks, not here' },
@@ -288,6 +309,16 @@ export const EXPECTED = [
   { event: 'world.merchant_gold_refused', when: (e) => String(e.why ?? '') === 'not_talking', why: 'a service window opened without a conversation' },
   { event: 'conn.disconnect', when: (e) => /^(SUPERSEDED|SHUTDOWN|REDIRECT)$/.test(String(e.code ?? '')), why: 'a relog or the end of the run' },
   { event: 'pvp.duel_refused', why: 'a duel asked twice (both sides ask)' },
+  // OT3-159 (the 2026-11-28 run's two "hard kicks"): a relog on a fresh browser has no resume
+  // token, so the harness client (?mpauto=1, a fixed password) climbs net.lua's PASSWORD ladder
+  // from its first rung: SessionRegister, refused "account already exists" (PROTOCOL.md has no
+  // in-band reply: AUTH_FAILED + close), then SessionLoginRequest on a new socket, which joins
+  // (player.join_world ~1 s later). A real player never registers: SSO signs in by ticket or
+  // resume, and a public address is refused password auth before the account is even looked up
+  // (connection.ts refusePasswordAuth). The relog beat's own checks judge whether the login
+  // that follows worked.
+  { event: 'conn.disconnect', when: (e) => String(e.code ?? '') === 'AUTH_FAILED' && REGISTER_EXISTS.test(String(e.detail ?? '')), why: 'the harness password ladder on a relog: register refused (the account exists), then login' },
+  { event: 'conn.auth_failed', when: (e) => String(e.op ?? '') === 'register' && REGISTER_EXISTS.test(String(e.detail ?? '')), why: 'the harness password ladder on a relog: register refused (the account exists), then login' },
 ];
 const HARD_EVENT = /(_refused|\.refused|_rejected|denied|implausible|^quest\.dropped$|party_credit_unreal|_kick$|\.kick$)/;
 const SOFT_EVENT = /(anomal|_flood$|dropped|_corrected$|corrected|regress|_gap$|timeout|stale)/;
@@ -298,13 +329,14 @@ export function classifyServer(e) {
   if (!e || typeof e !== 'object' || typeof e.event !== 'string') return null;
   const ev = e.event;
   if (e.level === 'debug') return null;
+  // The expected list first: a kick code can be expected (the relog's register rung, above).
+  const exp = EXPECTED.find((x) => x.event === ev && (!x.when || x.when(e)));
+  if (exp) return { cls: 'expected', hard: false, why: exp.why };
   if (ev === 'conn.disconnect') {
     const code = String(e.code ?? '');
     if (KICK_CODES.has(code)) return { cls: 'kick', hard: true, why: `disconnected by the server: ${code} ${e.detail ?? ''}`.trim() };
   }
   if (ev === 'conn.afk_kick') return { cls: 'kick', hard: true, why: 'kicked for being idle' };
-  const exp = EXPECTED.find((x) => x.event === ev && (!x.when || x.when(e)));
-  if (exp) return { cls: 'expected', hard: false, why: exp.why };
   if (RUBBER_EVENT.test(ev)) return { cls: 'rubber', hard: false, why: 'the server refused or corrected a move (rubber-band)' };
   if (e.level === 'error') return { cls: 'error', hard: true, why: 'an error-level server line' };
   if (HARD_EVENT.test(ev)) return { cls: /refus|reject|denied/.test(ev) ? 'refusal' : 'anomaly', hard: true, why: 'a refusal or an implausible claim' };

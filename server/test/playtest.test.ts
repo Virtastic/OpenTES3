@@ -240,6 +240,30 @@ test('playtest: kill credit, revive gold and fares', opts, async () => {
   assert.deepEqual(judgeFares(12, { a: 12, b: 0 }).map((c: Any) => c.ok), [true, false]);
 });
 
+// OT3-159 (2026-11-28 run): p2's fight took the first net id every member's relay named -- a
+// mudcrab a cell away, with no row in the leader's own-cell probe -- and swung at nothing for 240 s
+// (0 swings) while a kwama forager of -2,-7 bit the leader; hitn: then killed six mudcrabs of the
+// next cells and the probe never showed one dead. The mark is a creature of the leader's probe.
+test('playtest: the wild fight\'s mark stands in the leader\'s own cell (the probe), not a relay neighbour', opts, async () => {
+  const { pickWildMark } = await lib();
+  const me = { x: -12500, y: -53100 };
+  // The run's shape: net 5 a mudcrab (a neighbour cell), net 7 the forager (here), a slaughterfish here.
+  const nets = { 5: 'mudcrab', 7: 'kwama forager', 9: 'slaughterfish_small', 11: 'scrib' };
+  const probe = {
+    'kwama forager': { id: '@0xa7', x: -12400, y: -53000, hp: 20, n: 1 },
+    slaughterfish_small: { id: '@0xb1', x: -12450, y: -53050, hp: 5, n: 1 },
+    scrib: { id: '@0xc0', x: -12000, y: -52000, hp: 10, n: 2 },
+  };
+  const m = pickWildMark([nets, nets, nets], probe, me);
+  assert.equal(m?.rec, 'kwama forager', 'never the relay\'s first agreed net id (a mudcrab with no probe row)');
+  assert.equal(m.id, '@0xa7', 'the body pinned');
+  // Every member must name it; a dead row is no mark; nothing in the probe = null (the beat waits).
+  assert.equal(pickWildMark([nets, { 5: 'mudcrab', 11: 'scrib' }, nets], probe, me)?.rec, 'scrib', 'a record one member\'s relay lacks is skipped');
+  assert.equal(pickWildMark([nets], { ...probe, 'kwama forager': { ...probe['kwama forager'], dead: true } }, me)?.rec, 'scrib');
+  assert.equal(pickWildMark([nets], { slaughterfish_small: probe.slaughterfish_small }, me), null, 'a slaughterfish is never the mark');
+  assert.equal(pickWildMark([nets, nets], {}, me), null);
+});
+
 // ---------------------------------------------------------------- the GPU guard
 test('playtest: a software or unknown renderer fails; the Arc through ANGLE passes', opts, async () => {
   const { rendererVerdict, gpuModeVerdict } = await lib();
@@ -257,6 +281,13 @@ test('playtest: server lines: kicks and refusals are hard, the expected ones and
   assert.equal(k({ level: 'info', event: 'conn.disconnect', code: 'KICKED', detail: 'x' }), 'kick:hard');
   assert.equal(k({ level: 'info', event: 'conn.afk_kick' }), 'kick:hard');
   assert.equal(k({ level: 'info', event: 'conn.disconnect', code: 'SUPERSEDED' }), 'expected:soft', 'a relog supersedes the old socket');
+  // OT3-159 (2026-11-28 run): a relog on a fresh browser climbs the harness's password ladder,
+  // register (refused: the account exists) then login. Not a kick; any other AUTH_FAILED is.
+  assert.equal(k({ level: 'info', event: 'conn.disconnect', ip: '127.0.0.1', code: 'AUTH_FAILED', detail: 'account already exists' }), 'expected:soft');
+  assert.equal(k({ level: 'warn', event: 'conn.auth_failed', ip: '127.0.0.1', op: 'register', result: 'AUTH_FAILED', detail: 'account already exists' }), 'expected:soft');
+  assert.equal(k({ level: 'info', event: 'conn.disconnect', code: 'AUTH_FAILED', detail: 'unknown account or wrong password' }), 'kick:hard');
+  assert.equal(k({ level: 'info', event: 'conn.disconnect', code: 'AUTH_FAILED', detail: 'account already exists, and more' }), 'kick:hard', 'the detail matched whole');
+  assert.equal(k({ level: 'warn', event: 'conn.auth_failed', op: 'login', detail: 'unknown account or wrong password' }), 'warn:soft');
   assert.equal(k({ level: 'info', event: 'trade.refused', why: 'busy' }), 'expected:soft');
   assert.equal(k({ level: 'info', event: 'trade.refused', why: 'not_held:gold_001' }), 'refusal:hard');
   assert.equal(k({ level: 'warn', event: 'contain.drop_refused' }), 'refusal:hard');

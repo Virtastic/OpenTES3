@@ -91,17 +91,18 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   QUESTS, budgetOf, classifyClient, classifyServer, createLedger, expectKill, expectRevive, expectWrite, globalsDelta,
-  gpuModeVerdict, invDelta, judgeFares, judgeKill, judgeWrite, namesIn, planParties, playtestRules, readConfig,
+  gpuModeVerdict, invDelta, judgeFares, judgeKill, judgeWrite, namesIn, pickWildMark, planParties, playtestRules, readConfig,
   rendererVerdict, reportHtml, sceneVerdict, terrainVerdict, verdict,
 } from '../playtest.mjs';
 import { SPOTS, faceTarget } from '../look-ab.mjs';
-import { BOOT, RETAIL, STEP, acctName, deadExpr, hitUntil, partyUp, realTables } from './_phase.mjs';
+import { BOOT, RETAIL, STEP, acctName, hitUntil, partyUp, realTables } from './_phase.mjs';
 import { GOLD, LONG, cellOf, countOf, countUntil, dist, give, mirror, partySizeExpr, poseOf, relogFresh, stageOf, toughen, trade } from './_journey.mjs';
 import { closeWindows, raisePool, settledTallyOf, snapTo, tallyAtLeastExpr } from './_dayone.mjs';
 import { closeAll, goodbye, openService, stageExpr, talkTo, travelTo } from './_dialogue.mjs';
 import { converse, handOver, joined } from './_contract.mjs';
 import { runLine } from './_trib.mjs';
 import { armMelee, focus, probeOf, swingUntil } from './_realfight.mjs';
+import { rowExpr, rowOf } from './_markpick.mjs';
 import { SPACE, bToBody, downA, downedOf, duel, serverEvents } from './_downed.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
@@ -528,25 +529,32 @@ async function wildFight(S, P) {
   await Promise.all(P.members.map((m, i) => snapTo(ctx, S.c(m.label), { x: WILD_SPOT.x + (i - 1) * 120, y: WILD_SPOT.y, z: WILD_SPOT.z }, { within: 700, what: 'the fight spot in -2,-7' })));
   const netObjs = async (c) => JSON.parse(await c.eval('window.omw.state.netObjects||"{}"'));
   for (const m of P.members) await S.c(m.label).waitFor('Object.keys(JSON.parse(window.omw.state.netObjects||"{}")).length > 0', 120_000, `${m.label} built a named creature in -2,-7`);
-  let victim = null, netId = null;
-  for (const until = Date.now() + 60_000; Date.now() < until && !victim; await ctx.sleep(2_000)) {
-    const objs = await Promise.all(P.members.map((m) => netObjs(S.c(m.label))));
-    netId = Object.keys(objs[0]).find((id) => objs.every((o) => o[id] === objs[0][id]) && !/slaughterfish/i.test(objs[0][id]));
-    victim = netId ? objs[0][netId] : null;
-  }
-  if (!victim) throw new Error(`${P.members[0].label}: no creature in -2,-7 that every member of ${P.id} agrees on`);
   await L.waitFor('Number(window.omw.state.puppetedActors||0) > 0', STEP, `${P.members[0].label} puppets the cell's actors`);
+  // A creature IN THE LEADER'S CELL, read off the leader's probe (pickWildMark, OT3-159): a net id
+  // the relay names may stand a cell away, where neither the aim nor the death check can see it.
+  let mark = null;
+  for (const until = Date.now() + 90_000; Date.now() < until && !mark; await ctx.sleep(2_000)) {
+    const nets = await Promise.all(P.members.map((m) => netObjs(S.c(m.label))));
+    mark = pickWildMark(nets, JSON.parse(await L.eval('window.omw.state.actorProbe||"{}"')), await poseOf(L));
+  }
+  if (!mark) throw new Error(`${P.members[0].label}: no living named creature in the leader's cell (${await cellOf(L)}) that every member of ${P.id} sees: probe ${await L.eval('window.omw.state.actorProbe||"{}"')}`);
+  const victim = mark.rec;
+  ctx.log(`  the mark: "${victim}" in ${await cellOf(L)}, ${Math.round(mark.d)} u off` + (mark.n > 1 ? ` (one of ${mark.n}, pinned to body ${mark.id})` : ''));
+  const markRow = async () => rowOf(JSON.parse(await L.eval('window.omw.state.actorProbe||"{}"')), mark);
   const all = [...S.clients.keys()];
   const before = {};
   for (const label of all) before[label] = await settledTallyOf(S.c(label), victim, 4_000).catch(() => 0);
+  // Dead: the pinned body's row says so, or the leader's own tally of the record rose (a corpse
+  // the probe stops listing before a read sees it dead).
+  const markDead = `(((${rowExpr(mark)})||{}).dead === true) || (${tallyAtLeastExpr(victim, before[P.members[0].label] + 1)})`;
   const cells = {};
   for (const label of all) cells[label] = await cellOf(S.c(label)).catch(() => '?');
   await focus(L); await armMelee(L);
-  const fight = await swingUntil(ctx, L, () => probeOf(L, victim), async () => (await L.eval(deadExpr(victim))) === true, { budgetMs: 240_000 });
-  ctx.log(`[${P.id}] fight: ${victim} (net ${netId}): ${fight.swings} real swing(s), ${fight.snaps} snap(s), done=${fight.done}${fight.died ? ', the leader DIED' : ''}`);
+  const fight = await swingUntil(ctx, L, markRow, async () => (await L.eval(markDead)) === true, { budgetMs: 240_000 });
+  ctx.log(`[${P.id}] fight: ${victim} (${mark.id}): ${fight.swings} real swing(s), ${fight.snaps} snap(s), done=${fight.done}${fight.died ? ', the leader DIED' : ''}`);
   if (!fight.done) {
     S.soft(P, 'fight', 'seam', `the ${victim} did not fall to ${fight.swings} real swings: finished with hitn: blows`);
-    const n = await hitUntil(ctx, L, victim, deadExpr(victim), { dmg: 60, budgetMs: 90_000 });
+    const n = await hitUntil(ctx, L, victim, markDead, { dmg: 60, budgetMs: 90_000 });
     if (n < 0) throw new Error(`${P.members[0].label}: the ${victim} never died (real swings and hitn: blows)`);
   }
   await L.waitFor(tallyAtLeastExpr(victim, before[P.members[0].label] + 1), STEP, `${P.members[0].label}'s own kill tally for ${victim}`).catch(() => {});
