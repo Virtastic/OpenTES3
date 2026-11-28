@@ -2270,7 +2270,8 @@ function markItemStates(p: Player, now = Date.now()): void {
  *  the record stacks it took off the pack (core/leftstates.ts). */
 function parkJudged(player: Player, r: StaleJudgeResult, now: number): void {
   for (const [rid, used] of Object.entries(r.fromParked)) spendParked(player.charId, rid, used, now);
-  for (const [rid, gone] of Object.entries(r.left)) parkLeftStates(player.charId, rid, gone, now);
+  // OT3-992: tagged declared -- a drop or put this declaration overtook draws on them.
+  for (const [rid, gone] of Object.entries(r.left)) parkLeftStates(player.charId, rid, gone, now, true);
   if (Object.keys(r.fromParked).length > 0) {
     log('debug', 'state.item_state_parked_back', { player: player.name,
       items: Object.entries(r.fromParked).map(([rid, u]) => `${rid}x${u.length}`).join(',') });

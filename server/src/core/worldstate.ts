@@ -974,10 +974,12 @@ export class WorldState {
   // arrives, the credit is never superseded, and it sits there funding a second drop of
   // something that was only ever acquired once. Consume it at the point it is used.
   /** OT3-969: returns the record's stateful stacks the debit took off (server.ts debitInventory).
-   *  OT3-972: `named`, the stacks a put names, picks which of the record's stacks those are. */
-  private debitAcquired?: (player: Player, recordId: string, count: number, named?: readonly NamedStack[]) => ItemStateDoc[] | void;
+   *  OT3-972: `named`, the stacks a put names, picks which of the record's stacks those are.
+   *  OT3-992: `drop`, a drop's debit (its placement's state came from dropState, which spent
+   *  what a declaration that overtook it parked: the debit leaves those alone). */
+  private debitAcquired?: (player: Player, recordId: string, count: number, named?: readonly NamedStack[], drop?: boolean) => ItemStateDoc[] | void;
 
-  setInventoryDebit(fn: (player: Player, recordId: string, count: number, named?: readonly NamedStack[]) => ItemStateDoc[] | void): void {
+  setInventoryDebit(fn: (player: Player, recordId: string, count: number, named?: readonly NamedStack[], drop?: boolean) => ItemStateDoc[] | void): void {
     this.debitAcquired = fn;
   }
 
@@ -1083,8 +1085,9 @@ export class WorldState {
   valueMoved?: (player: Player, cellKey: string, credit?: { id: string; n: number; states?: readonly ItemStateDoc[]; named?: readonly NamedStack[] }) => ItemStateDoc[] | void;
   /** OT3-965: the state a human's placement of `recordId` gets, from the server's record of the
    *  stack it came out of (server.ts, core/dropstate.ts); `fromInventory`: that stack leaves the
-   *  pack now (the debit right after takes it). Unset: the bounded claim, as before. */
-  dropState?: (player: Player, recordId: string, claim: { condition?: number; charge?: number; soul?: string }, fromInventory: boolean)
+   *  pack now (the debit right after takes it). Unset: the bounded claim, as before. OT3-992:
+   *  `count`, the units dropped (a drop a declaration overtook is judged by what it took). */
+  dropState?: (player: Player, recordId: string, claim: { condition?: number; charge?: number; soul?: string }, fromInventory: boolean, count: number)
     => { condition?: number; charge?: number; soul?: string };
   /** OT3-206: the cell's ACTIVE phase overlays (phase key -> refs it turns on/off against the
    *  base). Unset, or nothing active: the peer gets exactly today's body. Server phases (step
@@ -4028,8 +4031,8 @@ export class WorldState {
     // OT3-965: a human's placement holds what the server's RECORD of their stack holds, never
     // just their word (core/dropstate.ts): a forged soul laundered through the world reached the
     // picker's record (OT3-961). Before the debit, which takes the stack this names.
-    if (!player.system && !actor && this.dropState) state = this.dropState(player, recordId, state, fromInventory);
-    if (fromInventory) this.debitAcquired?.(player, recordId, count);
+    if (!player.system && !actor && this.dropState) state = this.dropState(player, recordId, state, fromInventory, count);
+    if (fromInventory) this.debitAcquired?.(player, recordId, count, undefined, !player.system && !actor && this.dropState !== undefined);
     // A runtime-spawned ACTOR the holder is naming (levelled-list creature, script spawn).
     // Holder-only by construction: a client's actor placement would be a body it can then
     // steer nowhere; the flag is carried so every client builds an actor, not an item.

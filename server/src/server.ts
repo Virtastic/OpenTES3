@@ -92,9 +92,9 @@ import type { JsLike } from './proto/lser';
 import { WorldM7 } from './core/m7';
 import { Roster, type Player } from './core/players';
 import { dropStateOf } from './core/dropstate';
-import { creditStates, pickNamed, statefulStacks, type NamedStack } from './core/containerstates';
+import { creditStates, pickNamed, statefulStacks, takeNamed, type NamedStack } from './core/containerstates';
 import { takePickedSoul } from './core/pickedsouls';
-import { parkLeftStates, takeRestored, unrestore } from './core/leftstates';
+import { declaredLeftStates, parkLeftStates, spendDeclaredLeft, takeRestored, unrestore } from './core/leftstates';
 import { noteUnpaidFee, unpaidFee } from './core/feepair';
 import { ContentGate, EngineGate } from './core/manifest';
 import type { ChatContext } from './core/chat';
@@ -1033,14 +1033,33 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // OT3-972: `named`, the stacks a container put names (as the client's engine sees them), picks
   // which of the record's stacks leave: they go to the bucket's tail first (pickNamed: only stacks
   // the record holds; an unmatched one leaves the tail rule as it was).
-  const debitInventory = (player: Player, recordId: string, total: number, named?: readonly NamedStack[]): ItemStateDoc[] => {
+  // OT3-992: the stacks of a put a declaration overtook: that declaration parked the states it
+  // took off the record (core/leftstates.ts, tagged declared), and those are what leave now --
+  // the put's named stacks pick among them and the declared-away fresh units (takeNamed), else
+  // the newest stateful ones go first (a chest's rule). Spent, and parked again without the soul.
+  const declaredAway = (player: Player, recordId: string, n: number, had: number, named?: readonly NamedStack[]): ItemStateDoc[] => {
+    const list = declaredLeftStates(player.charId, recordId);
+    if (list.length === 0) return [];
+    const units = list.reduce((s, st) => s + (st.n !== undefined && st.n >= 1 ? st.n : 1), 0);
+    const { moved } = takeNamed({ id: recordId, n: Math.max(had, units), st: list }, n, named, contentTable.itemMax(recordId));
+    if (moved.length > 0) {
+      spendDeclaredLeft(player.charId, recordId, moved);
+      log('debug', 'state.item_state_declared_away', { player: player.name, recordId, op: 'put', stacks: moved.length });
+    }
+    return moved;
+  };
+  const debitInventory = (player: Player, recordId: string, total: number, named?: readonly NamedStack[], drop = false): ItemStateDoc[] => {
     const gone: ItemStateDoc[] = [];
     // OT3-591: first what the doc has already lost (a declaration that overtook this transfer):
     // it leaves the pack now, so it is a departure, but the doc must not lose it twice.
+    const had = recentlyLeft(player, recordId);
     const fromLeft = spendLeft(player, recordId, total);
     if (fromLeft > 0) departures.depart(player, recordId, fromLeft);
+    // OT3-992: ...and its states are the ones that declaration took off the record, not a fresh
+    // copy's (a drop's were spent by dropState, which judged its placement by them).
+    const awayStates = fromLeft > 0 && !drop ? declaredAway(player, recordId, fromLeft, had, named) : [];
     const count = total - fromLeft;
-    if (count <= 0) return gone;
+    if (count <= 0) return awayStates;
     const led = player.pendingAcquired;
     const have = led?.get(recordId) ?? 0;
     const fromCredit = Math.min(have, count);
@@ -1056,7 +1075,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // back later is a redeclare (core/departures.ts), not a budget-paid gain.
     const fromDocHeld = Math.min(fromDoc, playerStore.getCached(player.charId)?.inventory?.find((i) => i.id === recordId)?.n ?? 0);
     departures.depart(player, recordId, fromCredit + Math.max(0, fromDocHeld));
-    if (fromDoc <= 0) return gone;
+    if (fromDoc <= 0) return awayStates;
     playerStore.update(player.charId, (doc) => {
       const inv = doc.inventory;
       const at = inv?.findIndex((i) => i.id === recordId) ?? -1;
@@ -1089,7 +1108,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // stack is judged as one of these, not as a new item. Not by its soul: the stack is in the
     // world or a container now, still holding it, so a redeclared gem must not hold it too.
     parkLeftStates(player.charId, recordId, gone.map(({ soul: _soul, ...st }) => st));
-    return statefulStacks(gone);
+    return [...awayStates, ...statefulStacks(gone)];
   };
   world.setInventoryDebit(debitInventory);
   // OT3-965: a human's drop or placement holds what the server's record of that stack holds
@@ -1099,12 +1118,19 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // the client is no longer the record's writer wholesale, so a client that withholds its input
   // frames cannot drop a soul its record does not hold). A claimed soul the record does not hold
   // is an anomaly (counted only: no honest client names one, but nothing is refused for it).
-  world.dropState = (player, recordId, claim, fromInventory) => {
+  world.dropState = (player, recordId, claim, fromInventory, count) => {
     const doc = player.charId ? playerStore.getCached(player.charId) : undefined;
     const lc = recordId.toLowerCase();
     const key = doc?.itemStates ? Object.keys(doc.itemStates).find((k) => k.toLowerCase() === lc) : undefined;
+    // OT3-992: a declaration that overtook this drop already took the stack off the record (the
+    // debit right after is funded from what it took, spendLeft): the drop is one of the stacks
+    // that declaration took, so it is judged against their parked states -- none parked, it was
+    // a pristine one -- never against the claim alone (a worn sword dropped at full condition
+    // was placed repaired) nor against a stack the pack still holds.
+    const away = fromInventory && doc !== undefined && recentlyLeft(player, recordId) >= Math.max(1, count)
+      ? declaredLeftStates(player.charId, recordId) : undefined;
     const r = dropStateOf({
-      claim, bucket: key ? doc!.itemStates![key] : undefined, recorded: doc !== undefined,
+      claim, bucket: away ?? (key ? doc!.itemStates![key] : undefined), recorded: doc !== undefined,
       pickedSoul: (soul) => takePickedSoul(player, recordId, soul), max: contentTable.itemMax(recordId),
       causes: dropRaiseCauses(player), // OT3-973: a raise needs a cause here too
     });
@@ -1118,6 +1144,15 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     if (r.forgedSoul !== undefined) {
       moderation.noteAnomaly(player.accountKey, 'drop_soul_forged');
       log('warn', 'object.drop_soul_forged', { player: player.name, account: player.accountKey, recordId, claimed: r.forgedSoul, fromInventory });
+    }
+    if (away) {
+      // That parked stack is in the world now: spent (a redeclare is judged by it, soulless).
+      const st = r.stack !== undefined ? away[r.stack] : undefined;
+      if (st) {
+        spendDeclaredLeft(player.charId, recordId, [{ ...st, n: Math.min(st.n !== undefined && st.n >= 1 ? st.n : 1, Math.max(1, count)) }]);
+        log('debug', 'state.item_state_declared_away', { player: player.name, recordId, op: 'drop', stacks: 1 });
+      }
+      return r.state;
     }
     // The stack it came out of goes to the bucket's tail, which is where the debit right after
     // takes its state from (whole entries from the tail): the survivors keep their own states
