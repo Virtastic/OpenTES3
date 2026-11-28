@@ -966,6 +966,49 @@ do
   check('a victim with no cell is still not sent', #env.calls.events == n)
 end
 
+-- OT3-977 (the s995 playtest, OT3-159, 2026-11-28): a test-hook blow at a PLAYER in a duel under the
+-- shipped rules (pvp = false, duels = true) was dropped by the client before it left: the
+-- melee path cancelled every player hit with pvp off, while the spell path already let a duel
+-- through (the server's pvp plugin judges who duels). pvp.duel_start, then nothing for 60 s.
+print('combat.lua -- a player blow with pvp off still goes out when duels are on')
+do
+  local env = stubs.install({})
+  local combat = dofile('./openmw/files/data/scripts/mp/combat.lua')
+  local pvp, duels = false, true
+  combat.init({
+    playerFn = function() return { id = 'me' } end,
+    ownIdFn = function() return 1 end,
+    puppetObjOf = function() return nil end,
+    epochOf = function() return nil end,
+    isHolderOf = function() return false end,
+    cellKeyOfObj = function() return '0,0' end,
+    isPvpEnabled = function() return pvp end,
+    duelsEnabled = function() return duels end,
+  })
+  local function hits()
+    local n = 0
+    for _, e in ipairs(env.calls.events) do if e.name == 'CombatHit' then n = n + 1 end end
+    return n
+  end
+  local n0 = hits()
+  combat.onPuppetHit({ playerId = 3, damage = { health = 500 }, successful = true, mpTest = true })
+  check('pvp off + duels on: the hitp: blow is forwarded (the server judges the duel)', hits() == n0 + 1)
+  local last = nil
+  for i = #env.calls.events, 1, -1 do if env.calls.events[i].name == 'CombatHit' then last = env.calls.events[i].body break end end
+  check('addressed to the player', last ~= nil and last.target.playerId == 3)
+  duels = false
+  n0 = hits()
+  combat.onPuppetHit({ playerId = 3, damage = { health = 500 }, successful = true, mpTest = true })
+  check('pvp off + duels off: still cancelled locally', hits() == n0)
+  pvp = true
+  combat.onPuppetHit({ playerId = 3, damage = { health = 500 }, successful = true, mpTest = true })
+  check('pvp on: forwarded', hits() == n0 + 1)
+  n0 = hits()
+  pvp, duels = false, true
+  combat.onPuppetHit({ playerId = 3, damage = { health = 500 }, successful = true })
+  check('a REAL swing at a player is still cancel-only (the peer avatar resolves it)', hits() == n0)
+end
+
 -- ===================================================== combat.lua: magic hits, per effect
 -- Backlog 249/250/251/254: the veto and the application are per EFFECT of the record, the
 -- spell id crosses as a net id, a scroll's item id resolves through its enchantment, and a

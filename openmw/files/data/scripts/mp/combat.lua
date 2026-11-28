@@ -110,9 +110,18 @@ function combat.onPuppetHit(data)
     local function fwd(why) hitFwdCount = hitFwdCount + 1; pcall(function() mp.set('hitFwd', why); mp.set('hitFwdCount', tostring(hitFwdCount)) end) end
     local target
     if data.playerId then
-        -- Player victim. PvP off: cancel silently — the server drops these anyway, but
-        -- suppressing locally keeps the attacker's client honest (no ghost damage).
-        if not deps.isPvpEnabled() then return end
+        -- Player victim. PvP off: cancel — the server drops these anyway, but suppressing
+        -- locally keeps the attacker's client honest (no ghost damage).
+        -- ...unless duels are on, as onPuppetSpellHit already allows (OT3-163): an accepted
+        -- duel is consent with pvp off, and only the server knows who duels (the pvp plugin
+        -- judges the hit there). This return was the only gate left without that exemption,
+        -- so every hitp: in a duel under the shipped rules (pvp = false, duels = true) was
+        -- dropped here with no line anywhere: OT3-977, the s995 playtest's downed beat (OT3-159,
+        -- 2026-11-28) logged pvp.duel_start and then nothing for 60 s.
+        if not deps.isPvpEnabled() and not (deps.duelsEnabled and deps.duelsEnabled()) then
+            pcall(function() mp.set('hitFwd', 'pvp-off') end) -- why, not a count: nothing went out
+            return
+        end
         target = { playerId = data.playerId }
     elseif data.victim and data.victim:isValid() then
         -- Actor victim: owned by that cell's authority holder. The server guards actor
