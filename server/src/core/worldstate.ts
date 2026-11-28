@@ -1055,6 +1055,11 @@ export class WorldState {
   /** OT3-278: an item moved between this cell and the character (signed `credit` to the
    *  character, when the server knows it): both docs are persisted together (persist/atomic.ts). */
   valueMoved?: (player: Player, cellKey: string, credit?: { id: string; n: number }) => void;
+  /** OT3-965: the state a human's placement of `recordId` gets, from the server's record of the
+   *  stack it came out of (server.ts, core/dropstate.ts); `fromInventory`: that stack leaves the
+   *  pack now (the debit right after takes it). Unset: the bounded claim, as before. */
+  dropState?: (player: Player, recordId: string, claim: { condition?: number; charge?: number; soul?: string }, fromInventory: boolean)
+    => { condition?: number; charge?: number; soul?: string };
   /** OT3-206: the cell's ACTIVE phase overlays (phase key -> refs it turns on/off against the
    *  base). Unset, or nothing active: the peer gets exactly today's body. Server phases (step
    *  18) wire it; the peer then holds every phase side by side, refs tagged (phase/peertags.ts). */
@@ -3979,20 +3984,24 @@ export class WorldState {
       player.peer.sendEvent('ObjectSpawnRefused', { tempId, ok: false, reason: 'cell_full' });
       return;
     }
-    if (fromInventory) this.debitAcquired?.(player, recordId, count);
-    // A runtime-spawned ACTOR the holder is naming (levelled-list creature, script spawn).
-    // Holder-only by construction: a client's actor placement would be a body it can then
-    // steer nowhere; the flag is carried so every client builds an actor, not an item.
-    const netId = this.cells.allocNetId();
     // The item's own state rides along, bounded: a number is a number, a soul is a record id.
     const stRaw = body.get('state'); const st = stRaw instanceof Map ? stRaw : undefined;
-    const state: { condition?: number; charge?: number; soul?: string } = {};
+    let state: { condition?: number; charge?: number; soul?: string } = {};
     if (st) {
       const c = finite(st.get('condition')), ch = finite(st.get('charge')), soul = str(st.get('soul'), MAX_RECORD_ID);
       if (c !== undefined && c >= 0 && c <= 1e6) state.condition = c;
       if (ch !== undefined && ch >= 0 && ch <= 1e6) state.charge = ch;
       if (soul) state.soul = soul;
     }
+    // OT3-965: a human's placement holds what the server's RECORD of their stack holds, never
+    // just their word (core/dropstate.ts): a forged soul laundered through the world reached the
+    // picker's record (OT3-961). Before the debit, which takes the stack this names.
+    if (!player.system && !actor && this.dropState) state = this.dropState(player, recordId, state, fromInventory);
+    if (fromInventory) this.debitAcquired?.(player, recordId, count);
+    // A runtime-spawned ACTOR the holder is naming (levelled-list creature, script spawn).
+    // Holder-only by construction: a client's actor placement would be a body it can then
+    // steer nowhere; the flag is carried so every client builds an actor, not an item.
+    const netId = this.cells.allocNetId();
     // OT3-278: the holder naming a private spawn it made for `forId` (one we forwarded).
     const owner = actor ? this.takePrivateAsk(finite(body.get('forId')), cellKey, recordId) : undefined;
     // OT3-805: a summon of a phase-tagged actor stands in its summoner's phases (actors.lua).

@@ -643,6 +643,12 @@ export const metrics = {
     new Counter('opentes3_pickpocket_checks_total',
       'Pickpocket takes judged by the peer roll and the quest-item ledger, by result.', ['result']),
   ),
+  // OT3-965: a human's placement, by where its item state came from (record / picked / claim:
+  // no record to judge by) and, for a claimed soul the record does not hold, result=forged_soul.
+  dropStates: reg(
+    new Counter('opentes3_drop_states_total',
+      "Item states of human drops and placements, by source: the dropper's record, a picked-up soul, the claim (no record), or a forged soul dropped.", ['result']),
+  ),
   unownedPuts: reg(
     new Counter('opentes3_unowned_puts_total',
       'Container puts of an item the sender is not believed to hold, by row kind and outcome.', ['row', 'result']),

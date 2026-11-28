@@ -90,7 +90,9 @@ import { QuestEffects } from './core/quest-effects';
 import { Schedule } from './core/schedule';
 import type { JsLike } from './proto/lser';
 import { WorldM7 } from './core/m7';
-import { Roster, type Player } from './core/players';
+import { Roster, INPUT_DRIVING_MS, type Player } from './core/players';
+import { dropStateOf } from './core/dropstate';
+import { takePickedSoul } from './core/pickedsouls';
 import { noteUnpaidFee, unpaidFee } from './core/feepair';
 import { ContentGate, EngineGate } from './core/manifest';
 import type { ChatContext } from './core/chat';
@@ -1070,6 +1072,39 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     });
   };
   world.setInventoryDebit(debitInventory);
+  // OT3-965: a human's drop or placement holds what the server's record of that stack holds
+  // (core/dropstate.ts). The record speaks while the peer reports the avatar's states (the
+  // one-writer rule, playerstate.ts handleInventory); otherwise the client is its writer and
+  // the claim stands, clamped like a declaration. A claimed soul the record does not hold is an
+  // anomaly (counted only: no honest client names one, but nothing is refused for it).
+  world.dropState = (player, recordId, claim, fromInventory) => {
+    const doc = player.charId ? playerStore.getCached(player.charId) : undefined;
+    const fresh = player.peerItemStatesAt !== undefined && Date.now() - player.peerItemStatesAt <= INPUT_DRIVING_MS;
+    const lc = recordId.toLowerCase();
+    const key = doc?.itemStates ? Object.keys(doc.itemStates).find((k) => k.toLowerCase() === lc) : undefined;
+    const r = dropStateOf({
+      claim, bucket: key ? doc!.itemStates![key] : undefined, recorded: doc !== undefined && fresh,
+      pickedSoul: (soul) => takePickedSoul(player, recordId, soul), max: contentTable.itemMax(recordId),
+    });
+    metrics.dropStates.inc({ result: r.forgedSoul !== undefined ? 'forged_soul' : r.source });
+    if (r.forgedSoul !== undefined) {
+      moderation.noteAnomaly(player.accountKey, 'drop_soul_forged');
+      log('warn', 'object.drop_soul_forged', { player: player.name, account: player.accountKey, recordId, claimed: r.forgedSoul, fromInventory });
+    }
+    // The stack it came out of goes to the bucket's tail, which is where the debit right after
+    // takes its state from (whole entries from the tail): the survivors keep their own states
+    // and their order. Left in place, the tail stack's state left instead -- a soul gem dropped
+    // empty took the filled one's soul off the record (the ground and the pack then both held it).
+    if (fromInventory && key && r.stack !== undefined) {
+      const at = r.stack;
+      playerStore.update(player.charId, (d) => {
+        const b = d.itemStates?.[key];
+        if (!b || at >= b.length - 1) return;
+        b.push(...b.splice(at, 1));
+      }, 'sweep'); // the debit right after journals the doc
+    }
+    return r.state;
+  };
   world.setModerationNote((accountKey, kind) => moderation.noteAnomaly(accountKey, kind));
   world.setPutEnforcement(config.economy.refuseUnownedPuts);
   world.pickpocket.mode = config.limits.pickpocketCheck; // OT3-386
