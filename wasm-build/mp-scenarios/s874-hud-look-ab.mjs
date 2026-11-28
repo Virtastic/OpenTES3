@@ -78,14 +78,45 @@ const LIVE_STATE = `(function(){ function tx(id){ var e = document.getElementByI
 const LUA_STATE = `JSON.stringify({ downed: JSON.parse(window.omw.state.downed||'null'), partyFrame: JSON.parse(window.omw.state.partyFrame||'null'),
   partyWorld: JSON.parse(window.omw.state.partyWorld||'null'), pose: JSON.parse(window.omw.state.pose||'null'), cell: window.omw.state.cell||null })`;
 const evalJson = async (c, expr) => JSON.parse(String(await c.eval(expr)));
-const drawsExpr = (piece, re) => `(JSON.parse(window.omw.state.${PIECES[piece]}||'[]')).join(' | ').search(${re}) >= 0`;
+// Whether a piece's drawn lines (a hud*Drawn mirror: one entry per line it drew) match a regex.
+// Tried on the lines joined by ' | ', where a row starts at (^|\| ) -- the mirror is never one
+// text with newlines, so /^name/m only ever saw the first line (healthy on 644b6c49: A's frame
+// drew "s874b-..." as its second line and /^s874b/im missed it) -- and joined by ' ', where a
+// text the panel wrapped reads as one (reviveui.layout wraps a line wider than its panel: holding
+// on 644b6c49 drew "291 s until you bleed out (paused while you" | "are being revived)").
+// Runs in the page too (drawsExpr), so ES5 and self-contained.
+export function drawnMatches(lines, re) {
+  var a = Array.isArray(lines) ? lines.map(String) : [];
+  return re.test(a.join(' | ')) || re.test(a.join(' '));
+}
+export const drawsExpr = (piece, re) => `(${drawnMatches.toString()})(JSON.parse(window.omw.state.${PIECES[piece]}||'[]'), ${re})`;
+// What the healthy and holding shots wait for (exported for server/test/hud874.test.ts).
+export const HEALTHY_PARTY = ['/(^|\\| )s874b/i', '/s874c/i'];
+export const HOLDING_REVIVE = ['/is reviving you/', '/paused while you are being revived/'];
+
+// The give-up shot's hold: G down for `ms` (under the page's 2 s), and the shot taken in the
+// middle of it. Returns { done, on, atMs } -- NOT the key's promise itself: an async function that
+// returns a promise resolves with it, so the old `during` (`... return h`) made shot() await the
+// whole hold and the key-up before the shot (giveup on 644b6c49: no bar drawn, hud_giveup read as
+// "off" -- the page had sent on and then off). `on`: the engine said hud_giveup on during the hold
+// (the page told it the hold started), read while the key is still down.
+export async function giveUpHold(ctx, c, ms, key = G) {
+  const t0 = Date.now();
+  const done = c.keyHold(key, ms);
+  const on = await c.waitFor("window.omw.state.hud_giveup === 'on'", Math.round(ms * 0.6), `${c.name}: the page told the engine the give-up hold started (hud_giveup on)`)
+    .then(() => true, () => false);
+  const rest = Math.round(ms / 2) - (Date.now() - t0);
+  if (rest > 0) await ctx.sleep(rest);
+  return { done, on, atMs: Date.now() - t0 };
+}
 const saysExpr = (id, re) => `(function(){ var e = document.getElementById(${JSON.stringify(id)}); return !!e && ${re}.test(String(e.textContent || '')); })()`;
 const LIVE_IDS = { party: 'omw-party-live', downed: 'omw-dn-live' };
 
 // One shot on one client. draws: {piece: [regex source, ...]} the engine piece must draw (waited
 // for); says: {party|downed: regex source} what the live region must have said (waited for);
 // hope: the same shape, a note when missing (a notice that may have aged out). fast: no settle
-// (a notice lasts 4 s). during(): run before the shot, its promise awaited after it.
+// (a notice lasts 4 s). during(): run before the shot; it resolves to { done } (giveUpHold), and
+// done is awaited after the shot (a promise returned bare would be awaited BEFORE it).
 async function shot(ctx, rows, state, c, { draws = {}, says = {}, hope = {}, fast = false, during = null, what = '' } = {}) {
   const base = `${state}-${c.name}`;
   const row = { state, client: c.name, what, png: `${base}.png`, json: `${base}.json`, problems: [], notes: [] };
@@ -108,7 +139,7 @@ async function shot(ctx, rows, state, c, { draws = {}, says = {}, hope = {}, fas
     rec.engineDrawn = await evalJson(c, ENGINE_STATE);
     rec.live = await evalJson(c, LIVE_STATE);
     rec.lua = await evalJson(c, LUA_STATE);
-    if (held) await held;
+    if (held) { row.during = { on: held.on, atMs: held.atMs }; await held.done; }
     for (const p of Object.keys(PIECES)) if (rec.engineDrawn.switches[p] !== 'on') row.problems.push(`hud_${p} is ${rec.engineDrawn.switches[p]}, not on (the default)`);
     if (rec.live.gone.length) row.problems.push(`the page still has its HTML HUD: ${rec.live.gone.join(', ')}`);
   } catch (e) {
@@ -188,7 +219,7 @@ export default async function run(ctx) {
   ctx.log(meta);
 
   if (want('healthy')) {
-    await shot(ctx, rows, 'healthy', a, { draws: { party: ['/^s874b/im', '/s874c/i'], compass: ['/s874b/i', '/s874c/i'] },
+    await shot(ctx, rows, 'healthy', a, { draws: { party: HEALTHY_PARTY, compass: ['/s874b/i', '/s874c/i'] },
       says: { party: '/s874c/i' }, what: 'A: frame + compass, all up' });
   }
 
@@ -236,7 +267,7 @@ export default async function run(ctx) {
     const t = Date.now();
     await Promise.all([
       shot(ctx, rows, 'holding', b, { draws: { revive: ['/Reviving s874c/i'] }, what: 'B: the hold mid-way' }),
-      shot(ctx, rows, 'holding', c, { draws: { revive: ['/is reviving you/', '/paused while you are being revived/'] }, says: { downed: '/is reviving you\\./' },
+      shot(ctx, rows, 'holding', c, { draws: { revive: HOLDING_REVIVE }, says: { downed: '/is reviving you\\./' },
         what: 'C: being revived' }),
       shot(ctx, rows, 'holding', a, { draws: { party: ['/being revived/'], compass: ['/s874c/i'] }, says: { party: '/s874c\\S* is being revived\\./i' },
         what: 'A: C being revived' }),
@@ -275,9 +306,11 @@ export default async function run(ctx) {
     await c.eval("document.getElementById('canvas').focus(); 1").catch(() => {});
     const ends0 = serverEvents(ctx, 'downed.end', idC).length;
     const r = await shot(ctx, rows, 'giveup', c, { draws: { revive: ['/Hold G to give up/'] }, what: `C: G held ${GIVE_MS} ms of 2 s`,
-      during: async () => { const h = c.keyHold(G, GIVE_MS); await ctx.sleep(Math.round(GIVE_MS / 2)); return h; } });
-    const gj = JSON.parse(readFileSync(join(OUT, r.json), 'utf8'));
-    if (gj.engineDrawn?.switches?.giveup !== 'on') r.problems.push(`the page did not tell the engine the give-up hold started (hud_giveup ${gj.engineDrawn?.switches?.giveup})`);
+      during: () => giveUpHold(ctx, c, GIVE_MS) });
+    if (!r.during?.on) {
+      const gj = JSON.parse(readFileSync(join(OUT, r.json), 'utf8'));
+      r.problems.push(`the page did not tell the engine the give-up hold started (hud_giveup never on in the hold's first ${Math.round(GIVE_MS * 0.6)} ms; ${gj.engineDrawn?.switches?.giveup ?? 'unset'} at the read)`);
+    }
     if (serverEvents(ctx, 'downed.end', idC).length > ends0) problems.push('giveup: the partial G hold gave up (the event clock saw 2 s)');
   }
 
