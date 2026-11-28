@@ -94,7 +94,7 @@ import {
   downsWait, gpuModeVerdict, invDelta, judgeFares, judgeKill, judgeWrite, namesIn, pickWildMark, planParties, playtestRules, readConfig,
   readEach, rendererVerdict, reportHtml, sceneVerdict, terrainVerdict, verdict,
 } from '../playtest.mjs';
-import { SPOTS, faceTarget } from '../look-ab.mjs';
+import { SPOTS, VIEWS, faceCommand } from '../look-ab.mjs';
 import { BOOT, RETAIL, STEP, acctName, hitUntil, partyUp, realTables } from './_phase.mjs';
 import { GOLD, LONG, cellOf, countOf, countUntil, dist, give, mirror, partySizeExpr, poseOf, relogFresh, stageOf, toughen, trade } from './_journey.mjs';
 import { closeWindows, raisePool, settledTallyOf, snapTo, tallyAtLeastExpr } from './_dayone.mjs';
@@ -510,8 +510,7 @@ async function coast(S, P) {
     const c = S.c(m.label);
     const pose = await poseOf(c);
     for (const v of views) {
-      const t = faceTarget(v, pose);
-      await c.cmd(`face:${t.x},${t.y},${t.z}`);
+      await c.cmd(faceCommand(pose, VIEWS[v].yaw, VIEWS[v].pitch));
       await ctx.sleep(4_000);
       const file = `${P.id}-${m.role}-coast-${v}.png`;
       const f = await c.frameStats(undefined, join(OUT, file));
