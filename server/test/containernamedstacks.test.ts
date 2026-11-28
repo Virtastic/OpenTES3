@@ -196,3 +196,53 @@ test('the chest\'s contents carry each entry\'s stateful stacks: ContainerState 
     { containers?: Record<string, { items: WireItem[] }> };
   assert.deepEqual(cell.containers?.[CHEST_KEY]?.items, [{ id: GEM, n: 2, st: [{ n: 1, soul: 'scamp' }] }], 'so does the cell state a relog rebuilds from');
 });
+
+// ------------------------------------------------- OT3-975: the relayed delta names its stacks
+
+// A merchant (a purse on the first open): a SHARED row, whose ops are relayed to every viewer.
+const MERCHANT = { __refnum: { index: 975, contentFile: 0 } };
+type Update = { delta?: { itemId: string; dn: number; st?: St[] } };
+
+test('deltaStates: the moved stacks\' states, fitted to the delta\'s units and bounded', async () => {
+  const { deltaStates } = await import('../src/core/containerstates');
+  assert.deepEqual(deltaStates([{ n: 1, soul: 'scamp', own: true }], 1), [{ n: 1, soul: 'scamp' }], 'only the three fields');
+  assert.deepEqual(deltaStates([{ n: 1 }], 1), [], 'a fresh stack names nothing');
+  assert.deepEqual(deltaStates([{ n: 1, soul: 'rat' }, { n: 1, soul: 'scamp' }], 1), [{ n: 1, soul: 'scamp' }], 'never more states than units: the newest');
+  assert.deepEqual(deltaStates(undefined, 3), []);
+  assert.equal(deltaStates(Array.from({ length: 40 }, (_, i) => ({ n: 1, condition: i })), 40).length, WIRE_STACKS_PER_ENTRY);
+});
+
+test('a filled gem sold into a merchant reaches the other viewer filled: the relayed ContainerUpdate names its soul, and so does its buy', async (t) => {
+  const server = await boot(t);
+  const { peer, a } = await enter(server, t, 'Gemseller');
+  const b = await TestClient.connect(server.port);
+  t.after(() => b.close());
+  await b.joinAsNew('Shopwatcher');
+  await b.waitEvent('PlayerList');
+  b.sendCellChange('0,0', 0, 0, 0);
+  await b.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === '0,0');
+  await holding(server, peer, a, [{ id: GEM, n: 2 }], { [GEM]: [{ n: 1 }, { n: 1, soul: 'scamp' }] });
+  a.sendEvent('ContainerOpen', { ref: MERCHANT as never, cellKey: '0,0', gold: 500, contents: [{ id: SWORD, n: 1 }] });
+  await a.waitEvent('ContainerState');
+  b.inbox.events.length = 0;
+  const sell = async (stacks: St[]) => {
+    const opId = ++opSeq;
+    a.sendEvent('ContainerOpRequest', { ref: MERCHANT as never, cellKey: '0,0', opId, op: 'put', itemId: GEM, n: 1, stacks });
+    const r = (await a.waitEvent('ContainerOpResult', (v) => (v as { opId: number }).opId === opId)).value as { ok: boolean; reason?: string };
+    assert.equal(r.ok, true, `the sale was refused: ${r.reason}`);
+    return ((await b.waitEvent('ContainerUpdate', (v) => (v as Update).delta?.itemId === GEM)).value as Update).delta!;
+  };
+  const filled = await sell([{ n: 1, soul: 'scamp' }]);
+  assert.deepEqual(filled, { itemId: GEM, dn: 1, st: [{ n: 1, soul: 'scamp' }] },
+    'the other viewer\'s update names the soul (it was { itemId, dn }: the gem showed empty there)');
+  b.inbox.events.length = 0;
+  const empty = await sell([{ n: 1 }]);
+  assert.deepEqual(empty, { itemId: GEM, dn: 1 }, 'an empty gem names no state');
+  // Somebody buys the filled one back: the other viewer is told which stack left.
+  b.inbox.events.length = 0;
+  const opId = ++opSeq;
+  a.sendEvent('ContainerOpRequest', { ref: MERCHANT as never, cellKey: '0,0', opId, op: 'take', itemId: GEM, n: 1, stacks: [{ n: 1, soul: 'scamp' }] });
+  assert.equal(((await a.waitEvent('ContainerOpResult', (v) => (v as { opId: number }).opId === opId)).value as { ok: boolean }).ok, true);
+  const bought = ((await b.waitEvent('ContainerUpdate', (v) => (v as Update).delta?.itemId === GEM)).value as Update).delta!;
+  assert.deepEqual(bought, { itemId: GEM, dn: -1, st: [{ n: 1, soul: 'scamp' }] }, 'the buy names the filled gem, so the viewer removes that one');
+});

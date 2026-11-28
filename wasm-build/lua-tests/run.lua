@@ -1649,7 +1649,7 @@ do
   local scc = o:match('local function setContainerContents%(obj, items%)(.-)\nend') or ''
   check('setContainerContents creates from worldmp.toLocal(entry.id)', scc:find('id = worldmp.toLocal(entry.id)', 1, true) ~= nil and scc:find('reconcile.reconcileInventory', 1, true) ~= nil,
     "a friend's potion is created under the author's local id")
-  local acd = o:match('local function applyContainerDelta%(obj, itemId, dn%)(.-)\nend') or ''
+  local acd = o:match('local function applyContainerDelta%(obj, itemId, dn, st%)(.-)\nend') or ''
   check('applyContainerDelta maps the wire id toLocal', acd:find('itemId = worldmp.toLocal(itemId)', 1, true) ~= nil)
   -- 162: the dialogue lock survives Dialogue -> Barter/Training/... -> Dialogue.
   check('player.lua releases the dialogue lock only when leaving every talking mode',
@@ -18933,7 +18933,9 @@ do
     worldmp = { toLocal = function(x) return x end },
     world = { createObject = function(id, n) return { moveInto = function() store[id] = (store[id] or 0) + n end } end },
     lootStore = function() return storeObj end,
-    types = { Actor = { inventory = function() return { getAll = function() return packItems(pack) end } end } },
+    types = { Actor = { inventory = function() return { getAll = function() return packItems(pack) end } end },
+      Item = { itemData = function() return {} end } }, -- OT3-975: applyContainerDelta reads states
+    reconcile = require('scripts.mp.reconcile'),
     core = { getRealTime = function() return t end },
     snapshotContainer = function() local c = {}; for id, n in pairs(store) do c[id] = n end; return c end,
     objects = { sendContainerOp = function(_, op, id, n, w) sent[#sent + 1] = { s = op .. ':' .. id .. ':' .. n, w = w } end },
@@ -18941,7 +18943,7 @@ do
     applyMerchantGold = function() end,
   }
   local dfn, err = excerpt(OB, 'local function sameCounts(a, b)', 'local function trackContainerData(', nil, 'return diffContainer', names)
-  local afn, aerr = excerpt(OB, 'local function applyContainerDelta(obj, itemId, dn)', 'local function sameCounts(a, b)', nil, 'return applyContainerDelta', names)
+  local afn, aerr = excerpt(OB, 'local function applyContainerDelta(obj, itemId, dn, st)', 'local function sameCounts(a, b)', nil, 'return applyContainerDelta', names)
   check('diffContainer and applyContainerDelta are where this test expects them', dfn ~= nil and afn ~= nil, tostring(err) .. ' ' .. tostring(aerr))
   if dfn and afn then
     names.diffContainer, names.applyContainerDelta = dfn(), afn()
@@ -21065,6 +21067,58 @@ do
   objects.sendContainerOp(chest, 'put', 'misc_soulgem_common', 1)
   check('...and none when nothing is named (the server keeps its rule)', last().body.stacks == nil)
   package.loaded['scripts.mp.objects'] = nil
+end
+
+-- OT3-975: a ContainerUpdate relayed to another viewer of a shared row (a merchant's stock) carried a
+-- count only: the dn > 0 created a fresh object (a filled gem sold in by someone else showed empty
+-- until the next ContainerState) and the dn < 0 removed the record's first stacks (the filled gem,
+-- when the buyer took an empty one). The delta now names its stateful stacks (st).
+print('OT3-975 reconcile.applyDelta: a relayed delta writes the moved stacks\' states and removes the named ones')
+do
+  package.loaded['scripts.mp.reconcile'] = nil
+  local R = require('scripts.mp.reconcile')
+  local FW = require('frameworld')
+  local W = FW.new()
+  local function frame() R.nextFrame(); W.endFrame() end
+  -- the pure half
+  local p = R.deltaPieces(3, { { n = 1, soul = 'scamp' } })
+  check('deltaPieces: the filled gem is its own piece, the rest one fresh piece',
+    #p == 2 and p[1].n == 1 and p[1].st.soul == 'scamp' and p[2].n == 2 and p[2].st == nil)
+  local q = R.deltaPieces(1, { { n = 2, condition = 37 }, { n = 1, soul = 'rat' } })
+  check('deltaPieces: never more units than the delta', #q == 1 and q[1].n == 1 and q[1].st.condition == 37)
+  local r = R.deltaPieces(2, nil)
+  check('deltaPieces: no st (an older server) is one fresh piece of dn', #r == 1 and r[1].n == 2 and r[1].st == nil)
+  -- a filled gem sold in by another player
+  local shop = W.inventory()
+  shop:put('misc_soulgem_common', 1) -- an empty gem the merchant already had
+  local made = R.applyDelta(shop, 'misc_soulgem_common', 1, { { n = 1, soul = 'scamp' } }, W.itemData, W.createObject)
+  frame()
+  check('a filled gem sold in shows filled to the other viewer (it showed empty: a fresh object)',
+    made == 1 and shop:countWhere('misc_soulgem_common', 'soul', 'scamp') == 1 and shop:countOf('misc_soulgem_common') == 2,
+    string.format('made=%d souled=%d total=%d', made, shop:countWhere('misc_soulgem_common', 'soul', 'scamp'), shop:countOf('misc_soulgem_common')))
+  local worn = W.inventory()
+  R.applyDelta(worn, 'iron_longsword', 3, { { n = 2, condition = 37 } }, W.itemData, W.createObject)
+  frame()
+  check('three swords sold in, two worn: the wear on exactly two', worn:countWhere('iron_longsword', 'condition', 37) == 2 and worn:countOf('iron_longsword') == 3)
+  -- somebody buys the empty gem: the filled one stays
+  local gone = R.applyDelta(shop, 'misc_soulgem_common', -1, nil, W.itemData, W.createObject)
+  frame()
+  check('a take that names no state removes a fresh gem, not the filled one',
+    gone == 1 and shop:countOf('misc_soulgem_common') == 1 and shop:countWhere('misc_soulgem_common', 'soul', 'scamp') == 1)
+  -- and then the filled one, named
+  shop:put('misc_soulgem_common', 1)
+  local gone2 = R.applyDelta(shop, 'misc_soulgem_common', -1, { { n = 1, soul = 'scamp' } }, W.itemData, W.createObject)
+  frame()
+  check('a take naming the soul removes the filled gem',
+    gone2 == 1 and shop:countOf('misc_soulgem_common') == 1 and shop:countWhere('misc_soulgem_common', 'soul', 'scamp') == 0)
+  local over = R.applyDelta(shop, 'misc_soulgem_common', -5, nil, W.itemData, W.createObject)
+  check('a take of more than the store holds removes what is there', over == 1 and shop:countOf('misc_soulgem_common') == 0)
+  -- the wiring
+  local ob = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
+  local acd = ob:match('local function applyContainerDelta%(obj, itemId, dn, st%)(.-)\nend') or ''
+  check('applyContainerDelta hands the delta\'s st to reconcile.applyDelta',
+    acd:find('reconcile.applyDelta, content, itemId, dn, st, types.Item.itemData', 1, true) ~= nil and acd:find('world.createObject(itemId, dn)', 1, true) == nil)
+  check('MP_ContainerUpdate passes delta.st', ob:find("applyContainerDelta(obj, delta.itemId, tonumber(delta.dn) or 0, type(delta.st) == 'table' and delta.st or nil)", 1, true) ~= nil)
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),

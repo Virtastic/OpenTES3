@@ -139,6 +139,17 @@ export function wireItems(items: readonly StatedEntry[]): WireEntry[] {
   });
 }
 
+/** OT3-975: the stateful stacks a ContainerUpdate's delta carries (`delta.st`): of a put, the
+ *  stacks that landed in the row (the debit's, as addStates put them there); of a take, the stacks
+ *  that left it (takeNamed's). Fitted to the delta's `n` units (the newest kept, as wireItems) and
+ *  bounded by WIRE_STACKS_PER_ENTRY; empty = every unit fresh. Another viewer of a shared row (a
+ *  merchant's stock) used to get the count only, so a filled gem sold in showed empty there until
+ *  its next ContainerState. An older client reads itemId and dn only. */
+export function deltaStates(moved: readonly ItemStateDoc[] | undefined, n: number): ItemStateDoc[] {
+  if (!moved || moved.length === 0 || n <= 0) return [];
+  return fitted(statefulStacks(moved), n).slice(-WIRE_STACKS_PER_ENTRY);
+}
+
 // ------------------------------------------------------------------------ named stacks (OT3-972)
 
 /** A stack a ContainerOpRequest names: its size and its state as the client's engine sees it. */

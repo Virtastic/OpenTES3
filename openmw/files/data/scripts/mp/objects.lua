@@ -509,25 +509,14 @@ local function setContainerContents(obj, items)
     end
 end
 
-local function applyContainerDelta(obj, itemId, dn)
+local function applyContainerDelta(obj, itemId, dn, st)
     local content = lootStore(obj, true)
     if not content then return end
     itemId = worldmp.toLocal(itemId)
-    pcall(function()
-        if dn > 0 then
-            local okc, created = pcall(function() return world.createObject(itemId, dn) end)
-            if okc then created:moveInto(content) end
-        elseif dn < 0 then
-            local left = -dn
-            for _, item in ipairs(content:getAll()) do
-                if item.recordId == itemId and left > 0 then
-                    local take = math.min(left, item.count)
-                    item:remove(take)
-                    left = left - take
-                end
-            end
-        end
-    end)
+    -- OT3-975: the delta's stateful stacks (st): a filled gem sold in by another player lands
+    -- filled here, and a take removes the stack that was bought (reconcile.applyDelta).
+    pcall(reconcile.applyDelta, content, itemId, dn, st, types.Item.itemData,
+        function(rid, n) return world.createObject(rid, n) end)
     local watch = containerWatch[obj.id]
     if watch then
         -- The expected store is the old baseline plus this delta; with no baseline there is
@@ -2156,7 +2145,7 @@ handlers.MP_ContainerUpdate = function(data)
         -- loser's take was absorbed into the rebase: never sent, never refused, a second copy.
         local watch = containerWatch[obj.id]
         if watch then guard.entry('containerUpdate.flush', diffContainer, obj, watch) end
-        applyContainerDelta(obj, delta.itemId, tonumber(delta.dn) or 0)
+        applyContainerDelta(obj, delta.itemId, tonumber(delta.dn) or 0, type(delta.st) == 'table' and delta.st or nil) -- OT3-975
     end
 end
 

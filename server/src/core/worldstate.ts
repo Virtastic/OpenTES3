@@ -29,7 +29,7 @@ import { fanOut, eventPayload, pinPayload } from '../proto/fanout';
 import { hintGold } from './economy';
 import { refusals } from './refusals';
 import { itemSources } from './itemsource';
-import { addStates, takeStates, takeNamed, parseNamedStacks, wireItems, type NamedStack, type ItemMax } from './containerstates';
+import { addStates, takeStates, takeNamed, parseNamedStacks, wireItems, deltaStates, type NamedStack, type ItemMax } from './containerstates';
 import type { ItemStateDoc } from '../persist/playerstore';
 import { notePickedSoul } from './pickedsouls';
 import { peerPhaseView, BASE_PHASE, type PhaseOverlay } from '../phase/peertags';
@@ -5753,6 +5753,7 @@ export class WorldState {
     const item = view.items.find((i) => i.id === itemId);
     let fromBase = n; // OT3-272: of a take, what the row gives (the rest is the taker's quest gift)
     let moved: ItemStateDoc[] = []; // OT3-969: the row's stacks a take hands the taker's record
+    const landed: ItemStateDoc[] = []; // OT3-975: the stacks a put added to the row (for the relayed delta)
     if (op === 'take') {
       const plan = delta ? planTake(item?.n ?? 0, deltaCount(delta, itemId), n, owner)
         : item && item.n >= n ? { ok: true as const, fromDelta: 0, fromBase: n } : { ok: false as const };
@@ -5849,6 +5850,7 @@ export class WorldState {
       // what is debited only now (no request-time debit) lands after valueMoved, below.
       if (!player.system && pre?.debited && pre.states) {
         addStates(item ?? view.items[view.items.length - 1]!, pre.states);
+        landed.push(...pre.states);
         metrics.containerItemStates.inc({ op: 'put' }, pre.states.length);
       }
     }
@@ -5863,8 +5865,8 @@ export class WorldState {
       const debited = this.valueMoved?.(player, cellKey, { id: itemId, n: op === 'take' ? fromBase : -(n - preDebit),
         ...(op === 'take' && moved.length ? { states: moved } : {}), ...(late ? { named: late } : {}) }); // OT3-278; OT3-969: the states move too
       if (op === 'put' && debited && debited.length) {
-        const landed = view.items.find((i) => i.id === itemId);
-        if (landed) addStates(landed, debited);
+        const at = view.items.find((i) => i.id === itemId);
+        if (at) { addStates(at, debited); landed.push(...debited); }
         metrics.containerItemStates.inc({ op: 'put' }, debited.length);
       }
       if (op === 'take' && moved.length) metrics.containerItemStates.inc({ op: 'take' }, moved.length);
@@ -5873,14 +5875,19 @@ export class WorldState {
     // then one Update INCLUDING the requester — a single apply path. A per-character copy
     // changed for nobody else, so only the requester hears it.
     reply(true, undefined, view.stateSeq);
+    // OT3-975: the delta names the stateful stacks that moved (`st`, the server's own: what landed
+    // in the row on a put, what left it on a take), so another viewer of a shared row writes a
+    // filled gem sold in as filled and removes the stack that was bought, not a fresh one. It
+    // carried the count only: those viewers showed the gem empty until their next ContainerState.
+    const st = deltaStates(op === 'take' ? moved : landed, op === 'take' ? fromBase : n);
     const update = {
       ...objRefToJs(ref),
-      delta: { itemId, dn: op === 'take' ? -n : n },
+      delta: { itemId, dn: op === 'take' ? -n : n, ...(st.length ? { st } : {}) },
       stateSeq: view.stateSeq,
     };
     if (shared && fromBase !== n) {
       // OT3-272: the others saw the row lose only its part; the taker's update names the whole take.
-      this.relayCellExcept(cellKey, player.id, 'ContainerUpdate', { ...update, delta: { itemId, dn: -fromBase } });
+      this.relayCellExcept(cellKey, player.id, 'ContainerUpdate', { ...update, delta: { itemId, dn: -fromBase, ...(st.length ? { st } : {}) } });
       player.peer.sendEvent('ContainerUpdate', update);
     } else if (shared) this.relayCell(cellKey, 'ContainerUpdate', update);
     else player.peer.sendEvent('ContainerUpdate', update);

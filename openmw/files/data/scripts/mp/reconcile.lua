@@ -252,6 +252,102 @@ function R.applyContainerStates(inventory, localId, want, itemData, key)
     return written
 end
 
+-- ---------------------------------------------------------------- a relayed delta's stacks (OT3-975)
+-- A ContainerUpdate relayed to another viewer of a shared row (a merchant's stock) carried a count
+-- only, so the dn > 0 created a fresh object: a filled gem somebody sold in showed empty here until
+-- the next ContainerState, and the dn < 0 removed the first stacks of the record, which could be
+-- the filled one when the buyer took an empty gem. The delta now names the stacks that moved
+-- (`st`, the server's row: { {n, condition?, charge?, soul?}, ... }; units it does not cover are
+-- fresh), and both sides follow it.
+
+-- A put's pieces: one per stateful stack (capped at dn units in all), then the fresh rest.
+-- { {n = k, st = {...}}, ..., {n = rest} }; no st = one fresh piece of dn.
+function R.deltaPieces(dn, st)
+    local out, left = {}, dn
+    if type(st) == 'table' then
+        for _, w in ipairs(st) do
+            if left <= 0 then break end
+            if type(w) == 'table' and (w.condition ~= nil or w.charge ~= nil or w.soul ~= nil) then
+                local k = math.min(left, math.max(1, math.floor(tonumber(w.n) or 1)))
+                out[#out + 1] = { n = k, st = { condition = w.condition, charge = w.charge, soul = w.soul } }
+                left = left - k
+            end
+        end
+    end
+    if left > 0 then out[#out + 1] = { n = left } end
+    return out
+end
+
+-- Write one stack's state onto `item` (its item data); false when the engine refused it.
+function R.writeState(item, st, itemData)
+    if type(st) ~= 'table' then return false end
+    return (pcall(function()
+        local d = itemData(item)
+        if st.condition ~= nil then pcall(function() d.condition = st.condition end) end
+        if st.charge ~= nil then pcall(function() d.enchantmentCharge = st.charge end) end
+        if st.soul ~= nil then pcall(function() d.soul = st.soul end) end
+    end))
+end
+
+-- Apply a relayed delta of `dn` units of `localId` to `inventory`. A put creates one object per
+-- piece (deltaPieces), each with its state written before it moves in (states differ, so the
+-- engine keeps them apart). A take removes the stacks `st` names first, then fresh units (what the
+-- server's row gave up was fresh when the delta names nothing more), then whatever is left.
+-- Returns the units created (dn > 0) or removed (dn < 0).
+function R.applyDelta(inventory, localId, dn, st, itemData, createObject)
+    local done = 0
+    if dn > 0 then
+        for _, piece in ipairs(R.deltaPieces(dn, st)) do
+            local ok = pcall(function()
+                local created = createObject(localId, piece.n)
+                if piece.st then R.writeState(created, piece.st, itemData) end
+                created:moveInto(inventory)
+            end)
+            if ok then done = done + piece.n end
+        end
+        return done
+    end
+    if dn >= 0 then return 0 end
+    local stacks = {}
+    for _, item in ipairs(inventory:getAll()) do
+        if item.recordId == localId and (item.count or 1) > 0 then
+            stacks[#stacks + 1] = { item = item, st = R.readState(item, itemData), left = item.count or 1 }
+        end
+    end
+    local function take(s, k)
+        if k <= 0 then return 0 end
+        local ok = pcall(function() s.item:remove(k) end)
+        if not ok then return 0 end
+        s.left = s.left - k
+        return k
+    end
+    local need = -dn
+    if type(st) == 'table' then
+        for _, w in ipairs(st) do
+            local n = math.min(need, math.max(1, math.floor(tonumber(type(w) == 'table' and w.n) or 1)))
+            if type(w) == 'table' and (w.condition ~= nil or w.charge ~= nil or w.soul ~= nil) then
+                for _, s in ipairs(stacks) do
+                    if n <= 0 then break end
+                    if s.left > 0 and sameAs(s.st, w) then
+                        local k = take(s, math.min(s.left, n))
+                        n, need, done = n - k, need - k, done + k
+                    end
+                end
+            end
+        end
+    end
+    for pass = 1, 2 do
+        for _, s in ipairs(stacks) do
+            if need <= 0 then break end
+            if s.left > 0 and (pass == 2 or R.stateKey(s.st) == '') then
+                local k = take(s, math.min(s.left, need))
+                need, done = need - k, done + k
+            end
+        end
+    end
+    return done
+end
+
 -- ---------------------------------------------------------------- bringing a pack to a doc
 -- opts:
 --   inventory     the pack
