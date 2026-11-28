@@ -182,9 +182,25 @@ test('the composite-map A/B knobs write nothing by default and the engine key wh
   assert.equal(pageSettings('?tier=low&complevel=-1', { mp: true }).get('Terrain')!.get('composite map level'), '-1');
 });
 
+test('OT3-925: ?sunglare=1 turns the WebGL2 sun flash and glare on for one boot; nothing is written without it', page, () => {
+  for (const tier of ['low', 'mid', 'high']) {
+    for (const mp of [false, true]) {
+      const v = pageSettings(`?tier=${tier}`, { mp }).get('Video')!;
+      assert.equal(v.has('web sun glare'), false, `${tier}${mp ? ' mp' : ''}: the engine default (off) stands`);
+    }
+  }
+  for (const search of ['?sunglare=1', '?tier=low&sunglare=1', '?sunglare=1&tier=high']) {
+    assert.equal(pageSettings(search, { mp: true }).get('Video')!.get('web sun glare'), 'true', search);
+  }
+  // Only the exact switch: anything else leaves the default alone.
+  for (const search of ['?sunglare=0', '?sunglare=10', '?nosunglare=1', '?tier=mid&sunglare=']) {
+    assert.equal(pageSettings(search, { mp: true }).get('Video')!.has('web sun glare'), false, search);
+  }
+});
+
 test('every key the page writes is a real engine setting in its section', both, () => {
   const defaults = parseCfg(readFileSync(defaultsPath, 'utf8'));
-  for (const search of ['?tier=low', '?tier=mid', '?tier=high&aa=4&rs=0.5', '?tier=mid&complevel=1&compres=1024&fogend=24000']) {
+  for (const search of ['?tier=low', '?tier=mid', '?tier=high&aa=4&rs=0.5', '?tier=mid&complevel=1&compres=1024&fogend=24000', '?tier=low&sunglare=1']) {
     for (const mp of [false, true]) {
       const cfg = pageSettings(search, { mp });
       for (const [sec, kv] of cfg) {

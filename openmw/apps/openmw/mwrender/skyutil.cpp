@@ -40,6 +40,20 @@
 #include "renderbin.hpp"
 #include "vismask.hpp"
 
+#ifdef __EMSCRIPTEN__
+#include <algorithm>
+#include <map>
+
+#include <OpenThreads/Mutex>
+#include <OpenThreads/ScopedLock>
+
+#include <osg/GLExtensions>
+
+#include <components/settings/values.hpp>
+
+#include "sunquerygrid.hpp"
+#endif
+
 namespace
 {
     enum class Pass
@@ -95,6 +109,162 @@ namespace
     {
         osg::BoundingSphere computeBound(const osg::Node& node) const override { return osg::BoundingSphere(); }
     };
+
+#ifdef __EMSCRIPTEN__
+    // OT3-925 ([Video] web sun glare, off by default): the sun's occlusion queries on WebGL2.
+    // osg::QueryGeometry::drawImplementation returns before any query on the GLES3 OSG (no
+    // GL_ARB_occlusion_query; and its GL_SAMPLES_PASSED does not exist in WebGL2), so both pixel
+    // counts stayed 0 and OcclusionCallback::getVisibleRatio never let the sun flash or the glare
+    // draw. This QueryGeometry draws its quad as SunQueryGrid::kGrid^2 cells, one boolean
+    // ANY_SAMPLES_PASSED query each, and writes the count of passing cells where getNumPixels reads
+    // it (TestResult::_numPixels). The QueryGeometry keeps the sun quad's own 4 vertices (its bound,
+    // and what a renderer reading the query geometry itself sees); the cells are a separate
+    // geometry drawn only here. OcclusionQueryNode still decides when to query (every
+    // getQueryFrameCount() frames), so the answers, read at the next query draw, are a few frames
+    // late, as on desktop where OSG reads the previous query too.
+    class GridQueryGeometry : public osg::QueryGeometry
+    {
+    public:
+        explicit GridQueryGeometry(const std::string& oqnName)
+            : osg::QueryGeometry(oqnName)
+        {
+        }
+
+        // After the sun quad's vertices and texcoords are set (createOcclusionQueryNode): its cells.
+        void buildCells()
+        {
+            const auto* v = dynamic_cast<const osg::Vec3Array*>(getVertexArray());
+            const auto* t = dynamic_cast<const osg::Vec2Array*>(getTexCoordArray(0));
+            if (!v || v->size() != 4)
+                return;
+            float corners[4][3], uvs[4][2];
+            for (int i = 0; i < 4; ++i)
+            {
+                for (int k = 0; k < 3; ++k)
+                    corners[i][k] = (*v)[i][k];
+                uvs[i][0] = t && t->size() == 4 ? (*t)[i].x() : 0.f;
+                uvs[i][1] = t && t->size() == 4 ? (*t)[i].y() : 0.f;
+            }
+            std::vector<float> pos, uv;
+            MWRender::SunQueryGrid::buildCells(corners, uvs, MWRender::SunQueryGrid::kGrid, pos, uv);
+
+            osg::ref_ptr<osg::Geometry> cells = new osg::Geometry;
+            cells->setUseDisplayList(false);
+            cells->setUseVertexBufferObjects(true);
+            osg::ref_ptr<osg::Vec3Array> cellVerts = new osg::Vec3Array;
+            osg::ref_ptr<osg::Vec2Array> cellUvs = new osg::Vec2Array;
+            for (std::size_t i = 0; i + 2 < pos.size(); i += 3)
+                cellVerts->push_back(osg::Vec3f(pos[i], pos[i + 1], pos[i + 2]));
+            for (std::size_t i = 0; i + 1 < uv.size(); i += 2)
+                cellUvs->push_back(osg::Vec2f(uv[i], uv[i + 1]));
+            cells->setVertexArray(cellVerts);
+            cells->setTexCoordArray(0, cellUvs, osg::Array::BIND_PER_VERTEX);
+            for (std::uint32_t c = 0; c < MWRender::SunQueryGrid::kCells; ++c)
+                cells->addPrimitiveSet(new osg::DrawArrays(osg::PrimitiveSet::TRIANGLE_FAN, c * 4, 4));
+            mCells = cells;
+        }
+
+        void drawImplementation(osg::RenderInfo& renderInfo) const override
+        {
+            constexpr GLenum anySamplesPassed = 0x8C2F; // GL_ANY_SAMPLES_PASSED (GLES3 / WebGL2)
+            constexpr GLenum queryResult = 0x8866; // GL_QUERY_RESULT
+            constexpr GLenum queryResultAvailable = 0x8867; // GL_QUERY_RESULT_AVAILABLE
+            constexpr std::uint32_t cellCount = MWRender::SunQueryGrid::kCells;
+
+            osg::State& state = *renderInfo.getState();
+            osg::GLExtensions* ext = state.get<osg::GLExtensions>();
+            const osg::Camera* camera = renderInfo.getCurrentCamera();
+            if (!mCells || !camera || !ext || !ext->glGenQueries || !ext->glBeginQuery || !ext->glEndQuery
+                || !ext->glGetQueryObjectuiv)
+                return;
+
+            PerCamera& cam = mCameras[camera];
+            if (!cam.init)
+            {
+                ext->glGenQueries(static_cast<GLsizei>(cellCount), cam.ids);
+                cam.contextID = state.getContextID();
+                cam.init = true;
+            }
+            if (cam.round.inFlight())
+            {
+                GLuint available[cellCount] = {};
+                for (std::uint32_t c = 0; c < cellCount; ++c)
+                    ext->glGetQueryObjectuiv(cam.ids[c], queryResultAvailable, &available[c]);
+                if (!cam.round.answered(available, cellCount))
+                    return; // not answered yet: the previous count stands, no new round
+                GLuint answers[cellCount] = {};
+                for (std::uint32_t c = 0; c < cellCount; ++c)
+                    ext->glGetQueryObjectuiv(cam.ids[c], queryResult, &answers[c]);
+                storeCount(camera, MWRender::SunQueryGrid::countPassed(answers, cellCount));
+            }
+
+            // The cells' arrays in this drawable's vertex array state (osg::Drawable::draw bound
+            // it; compileGLObjects may have specified the 4-vertex quad in it), then one query per
+            // cell, as osg::Geometry::drawImplementation draws, one primitive set at a time.
+            const bool usingVbo = state.useVertexBufferObject(mCells->getUseVertexBufferObjects());
+            const bool usingVao = usingVbo && state.useVertexArrayObject(getUseVertexArrayObject());
+            osg::VertexArrayState* vas = state.getCurrentVertexArrayState();
+            vas->setVertexBufferObjectSupported(usingVbo);
+            vas->setRequiresSetArrays(true);
+            mCells->drawVertexArraysImplementation(renderInfo);
+            const std::uint32_t cells = std::min<std::uint32_t>(cellCount, mCells->getNumPrimitiveSets());
+            for (std::uint32_t c = 0; c < cells; ++c)
+            {
+                ext->glBeginQuery(anySamplesPassed, cam.ids[c]);
+                mCells->getPrimitiveSet(c)->draw(state, usingVbo);
+                ext->glEndQuery(anySamplesPassed);
+            }
+            cam.round.issued();
+            if (usingVbo && !usingVao)
+            {
+                vas->unbindVertexBufferObject();
+                vas->unbindElementBufferObject();
+            }
+        }
+
+        void releaseGLObjects(osg::State* state = nullptr) const override
+        {
+            osg::QueryGeometry::releaseGLObjects(state);
+            if (mCells)
+                mCells->releaseGLObjects(state);
+            for (auto it = mCameras.begin(); it != mCameras.end();)
+            {
+                if (!state || it->second.contextID == state->getContextID())
+                {
+                    if (it->second.init)
+                        for (GLuint id : it->second.ids)
+                            osg::QueryGeometry::deleteQueryObject(it->second.contextID, id);
+                    it = mCameras.erase(it);
+                }
+                else
+                    ++it;
+            }
+        }
+
+    private:
+        // Where QueryGeometry::getNumPixels(camera) reads (OcclusionCallback::getVisibleRatio).
+        // Only the count is written: `_init`/`_active` stay as OSG's own (never-run) query left them.
+        void storeCount(const osg::Camera* camera, std::uint32_t passed) const
+        {
+            OpenThreads::ScopedLock<OpenThreads::Mutex> lock(_mapMutex);
+            osg::ref_ptr<osg::TestResult>& tr = _results[camera];
+            if (!tr.valid())
+                tr = new osg::TestResult;
+            tr->_numPixels = static_cast<GLint>(passed);
+        }
+
+        struct PerCamera
+        {
+            GLuint ids[MWRender::SunQueryGrid::kCells] = {};
+            unsigned int contextID = 0;
+            bool init = false;
+            MWRender::SunQueryGrid::Round round;
+        };
+
+        osg::ref_ptr<osg::Geometry> mCells;
+        mutable std::map<const osg::Camera*, PerCamera> mCameras;
+    };
+#endif
 }
 
 namespace MWRender
@@ -790,7 +960,17 @@ namespace MWRender
         oqn->setQueriesEnabled(true);
 
         // With OSG 3.6.5, the method of providing user defined query geometry has been completely replaced
+#ifdef __EMSCRIPTEN__
+        // OT3-925: WebGL2 answers occlusion queries only as booleans (GridQueryGeometry above).
+        // Off ([Video] web sun glare = false, the default): OSG's own QueryGeometry, which issues
+        // no query on WebGL2, so neither the sun flash nor the glare is drawn, as before.
+        const bool gridQueries = Settings::video().mWebSunGlare;
+        osg::ref_ptr<osg::QueryGeometry> queryGeom = gridQueries
+            ? osg::ref_ptr<osg::QueryGeometry>(new GridQueryGeometry(oqn->getName()))
+            : osg::ref_ptr<osg::QueryGeometry>(new osg::QueryGeometry(oqn->getName()));
+#else
         osg::ref_ptr<osg::QueryGeometry> queryGeom = new osg::QueryGeometry(oqn->getName());
+#endif
 
         // Make it fast! A DYNAMIC query geometry means we can't break frame until the flare is rendered (which is
         // rendered after all the other geometry, so that would be pretty bad). STATIC should be safe, since our node's
@@ -805,6 +985,10 @@ namespace MWRender
         queryGeom->setTexCoordArray(0, mGeom->getTexCoordArray(0), osg::Array::BIND_PER_VERTEX);
         queryGeom->removePrimitiveSet(0, queryGeom->getNumPrimitiveSets());
         queryGeom->addPrimitiveSet(mGeom->getPrimitiveSet(0));
+#ifdef __EMSCRIPTEN__
+        if (gridQueries)
+            static_cast<GridQueryGeometry*>(queryGeom.get())->buildCells();
+#endif
 
         // Hack to disable unwanted awful code inside OcclusionQueryNode::computeBound.
         oqn->setComputeBoundingSphereCallback(new DummyComputeBoundCallback);
@@ -825,10 +1009,23 @@ namespace MWRender
             depth->setZFar(far);
             depth->setWriteMask(false);
             queryStateSet->setAttributeAndModes(depth);
+#ifdef __EMSCRIPTEN__
+            // OT3-925: sky.cpp's web-only OVERRIDE Depth on the sky root (so the NIF sky meshes
+            // write no depth) would replace this far-plane Depth and its GL_DEPTH_TEST: PROTECTED
+            // keeps the query's own, as on desktop.
+            if (gridQueries)
+                queryStateSet->setAttributeAndModes(
+                    depth, osg::StateAttribute::ON | osg::StateAttribute::PROTECTED);
+#endif
         }
         else
         {
             queryStateSet->setMode(GL_DEPTH_TEST, osg::StateAttribute::OFF);
+#ifdef __EMSCRIPTEN__
+            // OT3-925: the same OVERRIDE turns GL_DEPTH_TEST back on for the "total" query.
+            if (gridQueries)
+                queryStateSet->setMode(GL_DEPTH_TEST, osg::StateAttribute::OFF | osg::StateAttribute::PROTECTED);
+#endif
         }
         oqn->setQueryStateSet(queryStateSet);
 

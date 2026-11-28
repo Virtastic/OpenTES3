@@ -32,6 +32,10 @@ namespace Settings
         // so menus/text remain crisp at every tier. 1 = native. Driven by Options > Video > Resolution.
         SettingValue<float> mInternalRenderScale{ mIndex, "Video", "internal render scale",
             makeClampSanitizerFloat(0.2f, 1.f) };
+        // (Web build) OT3-925: draw the sun flash and the full-screen sun glare on WebGL2 (boolean
+        // occlusion queries on a 4x4 grid of the sun quad, skyutil.cpp). Off: neither is drawn, as
+        // before. Read once, when the sky is created. Unused on desktop.
+        SettingValue<bool> mWebSunGlare{ mIndex, "Video", "web sun glare" };
         SettingValue<SDLUtil::VSyncMode> mVsyncMode{ mIndex, "Video", "vsync mode" };
         SettingValue<float> mFramerateLimit{ mIndex, "Video", "framerate limit", makeMaxSanitizerFloat(0) };
         SettingValue<float> mContrast{ mIndex, "Video", "contrast", makeMaxStrictSanitizerFloat(0) };

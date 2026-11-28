@@ -140,6 +140,12 @@ the core-in-WebGL2 capabilities and bridges the extension entry points via `EM_A
 `GL_INVALID_OPERATION` on ANGLE and are skipped (`apps/openmw/mwrender/transparentpass.cpp`,
 `npcanimation.cpp`) — at worst the viewmodel can clip into very close geometry, far preferable to
 per-frame GL errors.
+WebGL2 has no `GL_SAMPLES_PASSED` and the GLES3 OSG issues no occlusion query, so the sun flash and
+the sun glare (faded by the sun's visible/total query pixels) are not drawn. `[Video] web sun glare
+= true` (off by default; the page's `?sunglare=1` for an A/B) gives the sun's queries a
+`GridQueryGeometry` (`skyutil.cpp`, OT3-925): the quad drawn as 16 cells, one boolean
+`ANY_SAMPLES_PASSED` query each, the passing-cell count standing in for the pixel count (the WebGPU
+path's substitute), with the query's depth state PROTECTED against the sky root's OVERRIDE Depth.
 
 ---
 
@@ -339,7 +345,7 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/apps/openmw/mwrender/ripples.cpp`
 - `openmw/apps/openmw/mwrender/screenshotmanager.cpp`
 - `openmw/apps/openmw/mwrender/sky.cpp`
-- `openmw/apps/openmw/mwrender/skyutil.cpp`
+- `openmw/apps/openmw/mwrender/skyutil.cpp` — OT3-925: behind `[Video] web sun glare` (off by default), the sun's occlusion queries run as boolean `ANY_SAMPLES_PASSED` queries on a 4x4 grid of the sun quad (`sunquerygrid.hpp`, new), so WebGL2 can draw the sun flash and glare
 - `openmw/apps/openmw/mwrender/transparentpass.cpp`
 - `openmw/apps/openmw/mwrender/water.cpp`
 - `openmw/apps/openmw/mwsound/openaloutput.cpp`
