@@ -123,6 +123,27 @@ local SEND_INTERVAL = 1 / 15
 -- a second apart: it cut every corner and start and read a friend's puppet up to ~40 u and
 -- several hundred ms further behind than it was (s172 #168). One page call per 100 ms is nothing.
 local POSE_MIRROR_INTERVAL = 0.1
+-- The pose mirror's cam: { mode = 'FirstPerson'|'ThirdPerson'|'Vanity'|'Preview'|'Static',
+-- yaw, pitch } in the body's convention (camerabindings.cpp returns -mYaw/-mPitch), nil where
+-- there is no camera (the headless peer). OT3-955..958: s990 checks it before every shot.
+local CAM_MODE_NAMES = { 'FirstPerson', 'ThirdPerson', 'Vanity', 'Preview', 'Static' }
+local camModeOf = nil
+local function poseCamMirror()
+    local okC, camera = pcall(require, 'openmw.camera')
+    if not okC or not camera then return nil end
+    local ok, v = pcall(function()
+        if not camModeOf then
+            camModeOf = {}
+            for _, n in ipairs(CAM_MODE_NAMES) do
+                local okM, m = pcall(function() return camera.MODE[n] end)
+                if okM and m ~= nil then camModeOf[m] = n end
+            end
+        end
+        local m = camera.getMode()
+        return { mode = camModeOf[m] or tostring(m), yaw = camera.getYaw(), pitch = camera.getPitch() }
+    end)
+    return ok and v or nil
+end
 
 local lastSend = 0
 local lastSentPos = nil
@@ -804,7 +825,12 @@ local function movementTick()
         local p = self.position
         -- yaw: OT3-120, the party compass turns the bearing to a member by where we face.
         local okY, yaw = pcall(function() return self.rotation:getYaw() end)
-        mp.set('pose', json.encode({ x = p.x, y = p.y, z = p.z, yaw = okY and yaw or nil }))
+        -- pitch and cam: OT3-955..958 (s990), a look A/B shot is a pose read back, not a
+        -- command trusted: the body's pitch and what the camera really draws from (its mode
+        -- and yaw/pitch; the idle vanity orbit turned the same named view by up to 180 deg).
+        local okP, pitch = pcall(function() return self.rotation:getPitch() end)
+        mp.set('pose', json.encode({ x = p.x, y = p.y, z = p.z, yaw = okY and yaw or nil,
+            pitch = okP and pitch or nil, cam = poseCamMirror() }))
     end
 end
 

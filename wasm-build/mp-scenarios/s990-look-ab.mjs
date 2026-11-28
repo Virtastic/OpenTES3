@@ -27,11 +27,32 @@
 // OT3-278, s628): Clear for 955/956/957 (MEASURE_LOOK_WEATHER=0 leaves the sky as it is), Foggy
 // for 958 (MEASURE_LOOK_FOG=ash|blight|blizzard for another thick weather); then
 // MEASURE_LOOK_WEATHER_S (90 s: a weather's transition delta is 0.015/s, ~67 s) for the sky to get
-// there. Then each view: the spawn views from where the character stands in Seyda Neen, then a
-// snap (snapto:, onGround) to the hilltop one cell north-east (look-ab.mjs SPOTS.hill) for the
-// hill views; at each, after MEASURE_SPOT_SETTLE_S (4), a screenshot and MEASURE_SAMPLE_S (5) of
-// displayed frame times (rAF, Chrome's cap off unless MEASURE_UNCAPPED=0) and the engine's 1 s
-// means (window.__frameMs), the cost side of the call; per boot the wasm heap, JS heap and GPU memory.
+// there.
+//
+// THE SAME CAMERA ON EVERY BOOT (the 17eabffd run could decide nothing: the same named view was a
+// different camera per boot -- the idle vanity orbit, camera.lua's 30 s without input, had turned
+// it by up to 180 degrees and put the character's body in frame -- and far objects had streamed
+// in on one boot and not on the next). Per boot, before any view: stance none, `DisableVanityMode`
+// and `PCForce1stPerson` (mwscript:, the MWScript lines), and the pose mirror must say FirstPerson.
+// Each view is an absolute pose (look-ab.mjs VIEWS: spot x/y, yaw/pitch in degrees) applied the
+// same way every time: snapto: (onGround) at the spot, face: along yaw/pitch from the measured
+// position, then READ BACK from the pose mirror (position within POSE_TOL.xy, the body's and the
+// camera's yaw/pitch within POSE_TOL.deg, camera FirstPerson) and redone up to
+// MEASURE_LOOK_POSE_TRIES (4) times, else the shot fails with the measured pose. A run poses at
+// every view of a spot up to its last shot one (plan `path`), so a view is reached in the same
+// order and after the same steps on every boot. Then the SETTLE: the page counters (look-ab.mjs
+// SETTLE_SAMPLE: StreamFS misses/bytes/reads in flight, the engine's object paging chunk counters
+// __omwPagingStats, the engine frame mean) polled every 500 ms until none moved for
+// MEASURE_LOOK_QUIET_S (4) and the frame is steady, at least MEASURE_LOOK_MIN_S (6; the first
+// view at a spot MEASURE_LOOK_SPOT_MIN_S, 15) and at most MEASURE_LOOK_CAP_S (90; an unsettled
+// shot is taken, marked and logged). The pose is read again just before the shot. Then a
+// screenshot and MEASURE_SAMPLE_S (5) of displayed frame times (rAF, Chrome's cap off unless
+// MEASURE_UNCAPPED=0) and the engine's 1 s means (window.__frameMs), the cost side of the call;
+// per shot the pose read back, the settle time and verdict, seconds since arriving at the spot,
+// and the StreamFS / paging counters (absolute and since the spot) so a far-object difference
+// between variants shows as a counter difference; per boot the wasm heap, JS heap and GPU memory.
+// After every boot: each view's read-back poses must agree across boots (poseSpread: x/y, the
+// snap's z, yaw, pitch) and the boots' clocks within 0.25 h.
 //
 // Out, in wasm-build/harness-out/look-ab/: <ticket>-<variant>-<view>.png (a shared boot's shot is
 // hard-linked under every ticket that uses it), <ticket>-<variant>-<view>-diff.png against the
@@ -39,8 +60,10 @@
 // different), index.json (per shot: variant, view, file, frame p50/p95, engine p50, ssim/diffShare
 // against the baseline, the still pair's ssim; per boot: query, settings, hour, weather, memory)
 // and index.html (a contact sheet: per ticket, a row per view and a column per variant).
-// PASS: every planned shot taken and a rendered scene, every boot's switches applied, every forced
-// weather filed. NOT judged: which picture is better. That is the call the pictures are for.
+// PASS: every planned shot taken at its pose and a rendered scene, every boot's switches applied,
+// every forced weather filed, the camera first person, the poses and clocks alike across boots.
+// Unsettled shots are reported, not failed. NOT judged: which picture is better. That is the call
+// the pictures are for.
 //
 //   MEASURE_ON=1 SCENARIOS="s990" [MEASURE_LOOK_TICKETS=955,958] [MEASURE_LOOK_VARIANTS=high-base,high-all] \
 //     ENGINE_TAG=... PEER_TAG=... bash ci/jenkins/run-harness.sh
@@ -50,11 +73,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { measuring, num } from './_measure.mjs';
 import { runLine } from './_trib.mjs';
-import { snapTo } from './_dayone.mjs';
 import { compareImages, decodePng, diffImage, encodePng, sceneStats } from '../image-diff.mjs';
 import { gpuProcessMemory } from '../gpu-memory.mjs';
 import { frameSummary } from '../renderer-ab.mjs';
-import { REGIONS, SPOTS, STILL_SUFFIX, VIEWS, WEATHER, buildPlan, contactSheet, faceTarget, pickSettings, planMinutes, restHoursTo, settingsMismatch } from '../look-ab.mjs';
+import { POSE_TOL, REGIONS, SETTLE_SAMPLE, STILL_SUFFIX, VIEWS, WEATHER, buildPlan, contactSheet, counterDelta, faceCommand, pickSettings, planMinutes,
+  poseCheck, poseOf, poseSpread, restHoursTo, settingsMismatch, settleVerdict, snapCommand } from '../look-ab.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const OUT = join(ROOT, 'wasm-build', 'harness-out', 'look-ab');
@@ -62,10 +85,13 @@ const list = (name) => (process.env[name] ?? '').split(',').map((s) => s.trim())
 const FOG = process.env.MEASURE_LOOK_FOG && process.env.MEASURE_LOOK_FOG in WEATHER ? process.env.MEASURE_LOOK_FOG : null;
 const PLAN_OPTS = { tickets: list('MEASURE_LOOK_TICKETS'), variants: list('MEASURE_LOOK_VARIANTS'), weatherOn: process.env.MEASURE_LOOK_WEATHER !== '0', fogWeather: FOG };
 const SETTLE_S = num('MEASURE_SETTLE_S', 15);
-const SPOT_SETTLE_S = num('MEASURE_SPOT_SETTLE_S', 4);
+const MIN_S = num('MEASURE_LOOK_MIN_S', 6);
+const SPOT_MIN_S = num('MEASURE_LOOK_SPOT_MIN_S', 15);
+const QUIET_S = num('MEASURE_LOOK_QUIET_S', 4);
+const CAP_S = num('MEASURE_LOOK_CAP_S', 90);
+const POSE_TRIES = num('MEASURE_LOOK_POSE_TRIES', 4);
 const SAMPLE_S = num('MEASURE_SAMPLE_S', 5);
 const WEATHER_S = num('MEASURE_LOOK_WEATHER_S', 90);
-const HILL_S = num('MEASURE_LOOK_HILL_S', 25);
 const HOUR = num('MEASURE_LOOK_HOUR', 12);
 const UNCAPPED = process.env.MEASURE_UNCAPPED !== '0';
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
@@ -76,7 +102,7 @@ try { PLAN = buildPlan(PLAN_OPTS); } catch (e) { PLAN_ERROR = String(e?.message 
 export const windowSize = process.env.MEASURE_WINDOW || '1280,720';
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
-export const timeoutMs = (PLAN ? planMinutes(PLAN, { settleS: SETTLE_S, weatherS: WEATHER_S, spotSettleS: SPOT_SETTLE_S, sampleS: SAMPLE_S, hillS: HILL_S }) : 15) * 60_000;
+export const timeoutMs = (PLAN ? planMinutes(PLAN, { settleS: SETTLE_S, weatherS: WEATHER_S, viewS: MIN_S + QUIET_S + 15, sampleS: SAMPLE_S, hillS: SPOT_MIN_S, capS: CAP_S }) : 15) * 60_000;
 export const serverRules = '\n[time]\nscale = 0\n';
 
 const sampleFrames = (ms) => `new Promise(function(r){var d=[],last=null,end=performance.now()+${ms};`
@@ -119,10 +145,84 @@ async function sample(ctx, c) {
   return { frame: frameSummary(JSON.parse(await rafP)), engine: frameSummary(eng) };
 }
 
+const poseNow = async (c) => JSON.parse(String(await c.eval('window.omw.state.pose||"null"').catch(() => 'null')) || 'null');
+const sample1 = async (c) => JSON.parse(String(await c.eval(SETTLE_SAMPLE).catch(() => 'null')) || 'null');
+
+/** The camera every shot is taken with: first person (no body in frame), the vanity orbit off,
+ *  nothing in the hands. MWScript lines through the mwscript: hook (runLine), read back. */
+async function setupCamera(ctx, c) {
+  await c.cmd('stance:none').catch(() => {});
+  await runLine(ctx, c, 'fargoth', 'DisableVanityMode');
+  await runLine(ctx, c, 'fargoth', 'PCForce1stPerson');
+  const until = Date.now() + 20_000;
+  let p = null;
+  while (Date.now() < until) {
+    p = await poseNow(c);
+    if (p?.cam?.mode === 'FirstPerson') return p.cam.mode;
+    await ctx.sleep(500);
+  }
+  throw new Error(p && !p.cam ? 'the pose mirror has no camera (an engine baked before the OT3-955 mirror: rebake)'
+    : `the camera is ${p?.cam?.mode ?? '?'} after PCForce1stPerson, not FirstPerson`);
+}
+
+/** Puts the body and the camera at `want` (poseOf) and reads it back until it matches: snap when
+ *  the body is not at the spot (always on `snap`), face: from the measured position, then the
+ *  mirror (10 Hz) polled for up to 4 s. Throws with the measured pose after POSE_TRIES. */
+async function reachPose(ctx, c, want, { snap }) {
+  let chk = null, snaps = 0;
+  for (let i = 1; i <= POSE_TRIES; i++) {
+    if (snap || chk?.moved) {
+      await c.cmd(snapCommand(want));
+      snaps++;
+      snap = false;
+      const until = Date.now() + 30_000;
+      while (Date.now() < until) {
+        const p = await poseNow(c);
+        if (p && Math.hypot(p.x - want.x, p.y - want.y) <= POSE_TOL.xy) break;
+        await ctx.sleep(500);
+      }
+      await ctx.sleep(1000); // the onGround trace and a physics step
+    }
+    const at = await poseNow(c);
+    if (!at) throw new Error('no pose mirror');
+    await c.cmd(faceCommand(at, want.yaw, want.pitch));
+    for (const until = Date.now() + 4000; Date.now() < until;) {
+      await ctx.sleep(300);
+      chk = poseCheck(want, await poseNow(c));
+      if (chk.ok) return { ...chk, tries: i, snaps };
+    }
+    // A camera that is not first person (the orbit came back, a death camera) is set up again.
+    if (chk.camera && chk.measured?.cam && chk.measured.cam.mode !== 'FirstPerson') await setupCamera(ctx, c).catch(() => {});
+  }
+  throw new Error(`pose not reached after ${POSE_TRIES} tries: wanted ${JSON.stringify({ x: want.x, y: want.y, yaw: want.yaw, pitch: want.pitch })}, `
+    + `measured ${JSON.stringify(chk?.measured)}: ${chk?.off.join('; ')}`);
+}
+
+/** Polls the page counters until settleVerdict says done. Returns the verdict, the samples' first
+ *  (arrival) and last (at the shot) readings. */
+async function settle(ctx, c, minS) {
+  const t0 = Date.now();
+  const samples = [];
+  let first = null, last = null, v = null;
+  for (;;) {
+    const s = await sample1(c);
+    if (s) {
+      last = { ...s, t: Date.now() - t0 };
+      first ??= last;
+      samples.push(last);
+    }
+    v = settleVerdict(samples, { minMs: minS * 1000, quietMs: QUIET_S * 1000, capMs: CAP_S * 1000 });
+    if (v.done || Date.now() - t0 > (CAP_S + 30) * 1000) break;
+    await ctx.sleep(500);
+  }
+  return { verdict: v, first, last };
+}
+
 async function shootRun(ctx, run, plan) {
-  const out = { name: run.name, tier: run.tier, query: run.query, weather: run.weather, uses: run.uses, problems: [], shots: {} };
+  const out = { name: run.name, tier: run.tier, query: run.query, weather: run.weather, uses: run.uses, path: run.path, problems: [], shots: {}, passed: [] };
   const shotsOf = (view) => plan.shots.filter((s) => s.run === run.key && s.view === view);
   let c = null;
+  const bootT = Date.now();
   try {
     c = await ctx.launchClient(run.name, run.query, { ...BOOT, chromeArgs: UNCAPPED ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [] });
     await c.dismissTour();
@@ -152,35 +252,62 @@ async function shootRun(ctx, run, plan) {
       await ctx.sleep(WEATHER_S * 1000);
     }
 
-    let pose = JSON.parse(await c.eval('window.omw.state.pose||"null"'));
-    assert.ok(pose, `${run.name}: the client has a pose`);
-    let spot = 'spawn';
-    out.spawn = { x: Math.round(pose.x), y: Math.round(pose.y), z: Math.round(pose.z), region: await c.eval('window.omw.state.region||""') };
-    for (const view of run.views) {
-      const v = VIEWS[view];
-      if (v.spot !== spot) {
-        const where = SPOTS[v.spot];
-        const region0 = await c.eval('window.omw.state.region||""');
-        try {
-          await snapTo(ctx, c, where, { within: 800, what: `the ${v.spot}` });
-        } catch (e) {
-          out.problems.push(`snap to the ${v.spot}: ${errMsg(e)}`);
-          for (const s of shotsOf(view)) out.shots[s.file] = { error: `not at the ${v.spot}` };
+    let p0 = await poseNow(c);
+    assert.ok(p0, `${run.name}: the client has a pose`);
+    out.joinedAt = { x: Math.round(p0.x), y: Math.round(p0.y), z: Math.round(p0.z), region: await c.eval('window.omw.state.region||""') };
+    out.camera = await setupCamera(ctx, c);
+    ctx.log(`  ${run.name}: camera ${out.camera}, vanity off; path ${run.path.join(' > ')}`);
+
+    let spot = null, spotT = 0, spotCounters = null, region0 = out.joinedAt.region;
+    for (const view of run.path) {
+      const want = poseOf(view);
+      const uses = shotsOf(view);
+      const firstAtSpot = want.spot !== spot;
+      let reached;
+      try {
+        if (firstAtSpot) {
+          // Arrival: the snap, then (into another region) the weather's transition, then the turn.
+          reached = await reachPose(ctx, c, want, { snap: true });
+          const region1 = await c.eval('window.omw.state.region||""');
+          if (run.weather !== null && spot !== null && region1 !== region0) { await ctx.sleep(WEATHER_S * 1000); reached = await reachPose(ctx, c, want, { snap: false }); }
+          region0 = region1;
+          spot = want.spot;
+          spotT = Date.now();
+          spotCounters = await sample1(c);
+          out[`at_${spot}`] = { ...reached.measured, region: region1, snaps: reached.snaps };
+          ctx.log(`  ${run.name}: at the ${spot} ${JSON.stringify(out[`at_${spot}`])}`);
+        } else {
+          reached = await reachPose(ctx, c, want, { snap: false });
+        }
+      } catch (e) {
+        out.problems.push(`${view}: ${errMsg(e)}`);
+        ctx.log(`  ${run.name} ${view}: POSE FAILED ${errMsg(e)}`);
+        for (const s of uses) out.shots[s.file] = { error: `pose: ${errMsg(e)}` };
+        if (firstAtSpot) spot = null; // the next view of this spot snaps again
+        continue;
+      }
+      const st = await settle(ctx, c, firstAtSpot ? SPOT_MIN_S : MIN_S);
+      // The settle may take a while: the pose is read again right before the shot.
+      let chk = poseCheck(want, await poseNow(c));
+      if (!chk.ok) {
+        try { reached = await reachPose(ctx, c, want, { snap: chk.moved }); chk = reached; } catch (e) {
+          out.problems.push(`${view}: drifted during the settle: ${errMsg(e)}`);
+          for (const s of uses) out.shots[s.file] = { error: `pose drifted: ${errMsg(e)}` };
           continue;
         }
-        await ctx.sleep(HILL_S * 1000);
-        const region1 = await c.eval('window.omw.state.region||""');
-        // Into another region: the engine transitions to that region's (forced) weather.
-        if (run.weather !== null && region1 !== region0) await ctx.sleep(WEATHER_S * 1000);
-        pose = JSON.parse(await c.eval('window.omw.state.pose||"null"'));
-        spot = v.spot;
-        out[v.spot] = { x: Math.round(pose.x), y: Math.round(pose.y), z: Math.round(pose.z), region: region1 };
-        ctx.log(`  ${run.name}: at the ${v.spot} ${JSON.stringify(out[v.spot])}`);
       }
-      const at = faceTarget(v, pose);
-      await c.eval(`window.omw.send('face:${at.x},${at.y},${at.z}'); 1`);
-      await ctx.sleep(SPOT_SETTLE_S * 1000);
-      const uses = shotsOf(view);
+      const settleRec = { settleS: Math.round(st.verdict.atMs / 100) / 10, settled: st.verdict.settled, settleReason: st.verdict.reason,
+        sinceSpotS: Math.round((Date.now() - spotT) / 100) / 10, sinceBootS: Math.round((Date.now() - bootT) / 1000),
+        counters: st.last, sinceSpot: counterDelta(spotCounters, st.last), duringSettle: counterDelta(st.first, st.last) };
+      if (!uses.length) {
+        // A view on the path that this run does not shoot: posed and settled like a shot one, so
+        // the views after it are reached after the same steps as on the boots that shoot it.
+        await ctx.sleep(SAMPLE_S * 1000);
+        out.passed.push({ view, pose: chk.measured, ...settleRec });
+        ctx.log(`  ${run.name} ${view}: passed (not shot here), settled ${settleRec.settleS} s ${settleRec.settled ? '' : `NOT: ${settleRec.settleReason}`}`);
+        continue;
+      }
+      if (!st.verdict.settled) ctx.log(`  ${run.name} ${view}: NOT SETTLED after ${settleRec.settleS} s: ${st.verdict.reason} (shot anyway, marked)`);
       const first = join(OUT, uses[0].file);
       await c.screenshot(first);
       const stats = sceneStats(decodePng(readFileSync(first)));
@@ -194,10 +321,13 @@ async function shootRun(ctx, run, plan) {
       for (const s of uses) {
         alias(first, join(OUT, s.file));
         if (still && s.still) alias(still, join(OUT, s.still));
-        out.shots[s.file] = { view, scene: stats, frame: perf.frame, engine: perf.engine, still: s.still };
+        out.shots[s.file] = { view, scene: stats, frame: perf.frame, engine: perf.engine, still: s.still, pose: chk.measured, poseTries: reached.tries ?? 1, ...settleRec };
       }
       if (!stats.scene) out.problems.push(`${view}: not a rendered scene (${stats.colours} colours, ${Math.round(stats.dominant * 100)}% one colour, lum ${stats.meanLum})`);
-      ctx.log(`  ${run.name} ${view}: frame p50 ${perf.frame.p50} p95 ${perf.frame.p95} ms, engine p50 ${perf.engine.p50} ms, ${stats.colours} colours lum ${stats.meanLum} -> ${uses.map((s) => s.file).join(', ')}`);
+      const k = st.last ?? {};
+      ctx.log(`  ${run.name} ${view}: pose ${JSON.stringify({ x: chk.measured.x, y: chk.measured.y, z: chk.measured.z, yaw: chk.measured.yaw, pitch: chk.measured.pitch, cam: chk.measured.cam?.mode })}; `
+        + `settled ${settleRec.settleS} s (${settleRec.sinceSpotS} s at the ${spot}); streamfs ${k.misses} misses ${k.stallMs} ms stall, paging ${k.pagingGroups}/${k.pagingInstances}; `
+        + `frame p50 ${perf.frame.p50} p95 ${perf.frame.p95} ms, engine p50 ${perf.engine.p50} ms, ${stats.colours} colours lum ${stats.meanLum} -> ${uses.map((s) => s.file).join(', ')}`);
     }
     const heap = await c.cdp('Runtime.getHeapUsage').catch(() => null);
     const mem = JSON.parse(await c.eval('JSON.stringify(window.__omwMem ? { heapMb: window.__omwMem.heapMb, peakMb: window.__omwMem.peakMb } : null)').catch(() => 'null'));
@@ -229,7 +359,7 @@ export default async function run(ctx) {
   if (!ctx.startSimPeer('-2,-9')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   assert.ok(PLAN, `the plan: ${PLAN_ERROR}`);
   mkdirSync(OUT, { recursive: true });
-  ctx.log(`tickets ${PLAN.tickets.join(', ')}: ${PLAN.runs.length} boots, ${PLAN.shots.length} shots, ${PLAN.pairs.length} pairs; window ${windowSize}; `
+  ctx.log(`tickets ${PLAN.tickets.join(', ')}: ${PLAN.runs.length} boots, ${PLAN.shots.length} shots, ${PLAN.pairs.length} pairs; window ${windowSize}; settle ${MIN_S}/${SPOT_MIN_S} s min, ${QUIET_S} s quiet, ${CAP_S} s cap; `
     + `hour ${HOUR}, weather ${PLAN_OPTS.weatherOn ? 'clear' : 'as is'} / ${FOG ?? 'foggy'} (${WEATHER_S} s); ${SAMPLE_S} s a view, frame cap ${UNCAPPED ? 'off' : 'on'}; budget ${Math.round(timeoutMs / 60_000)} min`);
   const runs = [];
   for (const r of PLAN.runs) runs.push(await shootRun(ctx, r, PLAN));
@@ -239,7 +369,11 @@ export default async function run(ctx) {
     const shot = r.shots[s.file];
     const row = { ticket: s.ticket, variant: s.variant, view: s.view, file: s.file, boot: r.name, tier: r.tier, query: r.query, weather: r.weather };
     if (!shot || shot.error) return { ...row, error: shot?.error ?? (r.problems.find((p) => p.startsWith('ERROR')) || 'not shot') };
-    Object.assign(row, { frameP50: shot.frame.p50, frameP95: shot.frame.p95, frameP99: shot.frame.p99, engineP50: shot.engine.p50, colours: shot.scene.colours, meanLum: shot.scene.meanLum });
+    Object.assign(row, { frameP50: shot.frame.p50, frameP95: shot.frame.p95, frameP99: shot.frame.p99, engineP50: shot.engine.p50, colours: shot.scene.colours, meanLum: shot.scene.meanLum,
+      pose: shot.pose, poseTries: shot.poseTries, settleS: shot.settleS, settled: shot.settled, settleReason: shot.settleReason, sinceSpotS: shot.sinceSpotS, sinceBootS: shot.sinceBootS,
+      streamfs: shot.counters ? { misses: shot.counters.misses, stallMs: shot.counters.stallMs, bytes: shot.counters.bytes, hits: shot.counters.hits, evictions: shot.counters.evictions } : null,
+      paging: shot.counters ? { groups: shot.counters.pagingGroups, instances: shot.counters.pagingInstances } : null,
+      sinceSpot: shot.sinceSpot, duringSettle: shot.duringSettle });
     if (s.still) {
       const st = compare(join(OUT, s.file), join(OUT, s.still), null);
       Object.assign(row, { still: s.still, stillSsim: st.ssim ?? null, stillDiffShare: st.diffShare ?? null });
@@ -255,9 +389,20 @@ export default async function run(ctx) {
   }
   for (const r of rows) if (r.still) ctx.log(`${r.ticket} ${r.variant} ${r.view}: standing still 1 s apart: ssim ${r.stillSsim} (${Math.round((r.stillDiffShare ?? 0) * 1000) / 10}% differ)`);
 
-  const failures = runs.flatMap((r) => r.problems.map((p) => `${r.name} ${r.query}: ${p}`));
+  // The same named view is the same camera on every boot, and the boots' clocks agree.
+  const spread = poseSpread(rows.filter((r) => r.pose).map((r) => ({ view: r.view, boot: r.boot, pose: r.pose })));
+  for (const v of spread) ctx.log(`pose spread ${v.view} over ${v.boots} boots: ${JSON.stringify(v.spread)}${v.ok ? '' : ' TOO WIDE'}`);
+  const hours = runs.map((r) => r.hour).filter(Number.isFinite);
+  const hourSpread = hours.length ? Math.round((Math.max(...hours) - Math.min(...hours)) * 100) / 100 : 0;
+  const unsettled = rows.filter((r) => r.settled === false).map((r) => `${r.file} (${r.settleReason})`);
+  for (const u of unsettled) ctx.log(`NOT SETTLED: ${u}`);
+  const failures = runs.flatMap((r) => r.problems.map((p) => `${r.name} ${r.query}: ${p}`))
+    .concat(spread.filter((v) => !v.ok).map((v) => `view ${v.view} differs across boots: ${JSON.stringify(v.spread)}`))
+    .concat(hourSpread > 0.25 ? [`the boots' clocks differ by ${hourSpread} h (${hours.join(', ')})`] : []);
   const index = { measure: 'look-ab', tickets: PLAN.tickets, window: windowSize, smokeGl: process.env.SMOKE_GL ?? null, uncapped: UNCAPPED,
-    hour: HOUR, weatherS: WEATHER_S, sampleS: SAMPLE_S, views: Object.fromEntries(Object.entries(VIEWS).map(([k, v]) => [k, v.what])),
+    hour: HOUR, weatherS: WEATHER_S, sampleS: SAMPLE_S, views: Object.fromEntries(Object.entries(VIEWS).map(([k, v]) => [k, { ...poseOf(k), what: v.what }])),
+    settle: { signal: 'StreamFS misses/bytes/reads in flight + __omwPagingStats groups/instances unchanged and __frameMs steady', minS: MIN_S, spotMinS: SPOT_MIN_S, quietS: QUIET_S, capS: CAP_S },
+    poseTol: POSE_TOL, poseSpread: spread, hourSpread, unsettled,
     boots: runs.map(({ shots, ...r }) => r), shots: rows, pass: failures.length === 0, failures };
   writeFileSync(join(OUT, 'index.json'), JSON.stringify(index, null, 2) + '\n');
   writeFileSync(join(OUT, 'index.html'), contactSheet(PLAN, rows));

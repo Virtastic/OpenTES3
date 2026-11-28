@@ -8407,6 +8407,44 @@ do
       and html:find('body.omw-hud-revive #omw-downed h2', 1, true) ~= nil and html:find('id="omw-dn-live"', 1, true) ~= nil)
   package.loaded['scripts.mp.reviveui'] = nil
 end
+-- ============================== OT3-955..958 (s990): the pose mirror carries the pitch and the camera
+print('player.lua -- the pose mirror says where the camera looks (s990 reads every shot back)')
+do
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local tail = '\n    return ok and v or nil\nend\n'
+  local a = pl:find('local CAM_MODE_NAMES', 1, true)
+  local b = a and pl:find(tail, a, true)
+  check('player.lua has the pose mirror\'s camera reader (poseCamMirror)', a ~= nil and b ~= nil)
+  if a and b then
+    local src = pl:sub(a, b + #tail - 1) .. '\nreturn poseCamMirror'
+    -- camera.MODE is strict read-only in the engine: an unknown key throws.
+    local MODE = setmetatable({}, { __index = function(_, k)
+      local m = ({ Static = 0, FirstPerson = 1, ThirdPerson = 2, Vanity = 3, Preview = 4 })[k]
+      if m == nil then error('no MODE ' .. tostring(k)) end
+      return m
+    end })
+    local camMode = 3
+    local cam = { MODE = MODE, getMode = function() return camMode end, getYaw = function() return 1.25 end, getPitch = function() return -0.5 end }
+    local env = setmetatable({ require = function(n) if n == 'openmw.camera' then return cam end error('no module ' .. n) end }, { __index = _G })
+    local chunk = assert((loadstring or load)(src, 'poseCamMirror'))
+    if setfenv then setfenv(chunk, env) else chunk = assert(load(src, 'poseCamMirror', 't', env)) end
+    local mirror = chunk()
+    local v = mirror()
+    check('poseCamMirror: the idle vanity orbit is named, with the camera\'s own yaw and pitch',
+      v and v.mode == 'Vanity' and v.yaw == 1.25 and v.pitch == -0.5, v and v.mode)
+    camMode = 1
+    check('poseCamMirror: first person', mirror().mode == 'FirstPerson')
+    camMode = 9
+    check('poseCamMirror: a mode it has no name for is still said', mirror().mode == '9')
+    local envNo = setmetatable({ require = function() error('no camera on the peer') end }, { __index = _G })
+    local chunk2 = assert((loadstring or load)(src, 'poseCamMirror'))
+    if setfenv then setfenv(chunk2, envNo) else chunk2 = assert(load(src, 'poseCamMirror', 't', envNo)) end
+    check('poseCamMirror: no camera (the headless peer) = nil, no error', chunk2()() == nil)
+  end
+  check('player.lua mirrors the body pitch and the camera in the pose mirror',
+    pl:find("pitch = okP and pitch or nil, cam = poseCamMirror() }))", 1, true) ~= nil
+      and pl:find('local okP, pitch = pcall(function() return self.rotation:getPitch() end)', 1, true) ~= nil)
+end
 -- ============================== OT3-744: party members on the map (scripts/mp/partymap.lua + mwmp/partymarkers)
 print('partymap.lua -- PartyUpdate rows to map markers, hand over on change, clear, mirror; engine wiring')
 do

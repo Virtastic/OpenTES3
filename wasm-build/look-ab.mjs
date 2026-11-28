@@ -11,10 +11,13 @@
 // A RUN is one boot of one retail WebGL2 client: one tier, one set of switches and one forced
 // weather. Variants of different tickets that boot the same way (high with no switch is the
 // baseline of 955, 956 and 957) share one run, and that run takes every view any of them wants.
-// A VIEW is a fixed turn (face:) from a fixed spot: the Seyda Neen start (offsets from the pose
-// the character stands at) or a hilltop one cell north-east of it (absolute targets), the highest
-// land the LAND records give near Seyda Neen (cell -1,-8, WNAM 22): it looks south-west over Seyda
-// Neen and the Bitter Coast and east over the Ascadian Isles.
+// A VIEW is a fixed absolute camera pose (x, y, yaw, pitch; z is where the snap lands) at one of
+// two spots: the Seyda Neen start, or a hilltop one cell north-east of it, the highest land the
+// LAND records give near Seyda Neen (cell -1,-8, WNAM 22): it looks south-west over Seyda Neen and
+// the Bitter Coast and east over the Ascadian Isles. The scenario applies it (snapto:, face:),
+// READS IT BACK from the pose mirror (position, body yaw/pitch, the camera's mode and yaw/pitch)
+// and retries until it matches (poseCheck), in first person with the idle vanity orbit off; then
+// waits until the streamed loads and the object paging are idle (settleVerdict) before the shot.
 
 /** Weather indices on the wire (core.weather.records order, the ChangeWeather argument). */
 export const WEATHER = { clear: 0, cloudy: 1, foggy: 2, overcast: 3, rain: 4, thunder: 5, ash: 6, blight: 7, snow: 8, blizzard: 9 };
@@ -22,25 +25,35 @@ export const WEATHER = { clear: 0, cloudy: 1, foggy: 2, overcast: 3, rain: 4, th
 /** The regions a run's weather is forced in (the spawn is Bitter Coast; the hill may be either). */
 export const REGIONS = ['Bitter Coast Region', 'Ascadian Isles Region'];
 
-/** Where the views stand. `spawn` is wherever the character starts in Seyda Neen. */
+/**
+ * Where the views stand: absolute world positions, the same on every boot. snapto: runs with
+ * onGround (the engine lifts the point to the LAND height and traces it down onto whatever stands
+ * there), so z is only a start height; the z the snap gives is measured on every boot and the
+ * boots must agree on it (poseSpread).
+ */
 export const SPOTS = {
-  spawn: null,
-  // snapto: with onGround (the engine traces down onto the land), so z is only a start height.
+  // The centre of cell -2,-9, where ?start=Seyda Neen puts a new character (all 16 boots of the
+  // 17eabffd run stood at -12288,-69632,87 when they joined).
+  spawn: { x: -12288, y: -69632, z: 120 },
   hill: { x: -7737, y: -59620, z: 6000 },
 };
 
-// dx/dy/dz: the target relative to the pose (+y is north, inland from Seyda Neen). x/y: an
-// absolute target, dz still relative to the pose's height (negative = looking down).
+// A view is an absolute camera pose: its spot's x/y, and a yaw/pitch in DEGREES in the engine's
+// own convention (yaw 0 = north (+y), 90 = east; pitch > 0 looks DOWN -- player.lua's face:
+// and self.rotation:getPitch()). Defined once and applied the same way on every boot: the
+// 17eabffd run aimed each view relative to wherever the camera was, and the idle vanity orbit
+// (camera.lua: 30 s without input in any mode) had turned the "same" street view by up to 180
+// degrees between boots. The angles are the 17eabffd targets, as seen from the eye.
 export const VIEWS = {
-  inland: { spot: 'spawn', dx: 400, dy: 9000, dz: 250, what: 'inland to the horizon: distant terrain and the fog edge (s988)' },
-  grazing: { spot: 'spawn', dx: 2500, dy: 5000, dz: -700, what: 'down onto the land 1-2 cells out: the composite-mapped chunks (s988)' },
-  coast: { spot: 'spawn', dx: -9000, dy: 1500, dz: 100, what: 'west along the Bitter Coast, water in front (s988)' },
-  bay: { spot: 'spawn', dx: -2000, dy: -6000, dz: -350, what: 'south down onto the bay: the waterline and what the water reflects' },
-  shore: { spot: 'spawn', dx: 6000, dy: -3000, dz: -150, what: 'east along the shoreline: docks and the shore across the water' },
-  ground: { spot: 'spawn', dx: 900, dy: 1200, dz: -450, what: 'the ground among the Seyda Neen buildings, where their shadows fall' },
-  street: { spot: 'spawn', dx: 3000, dy: 600, dz: -100, what: 'east down the street: buildings, NPCs and their shadows at distance' },
-  'hill-coast': { spot: 'hill', x: -20000, y: -71000, dz: -1500, what: 'from the hill, south-west over Seyda Neen and the Bitter Coast' },
-  'hill-isles': { spot: 'hill', x: 6000, y: -66000, dz: -1500, what: 'from the hill, east over the Ascadian Isles' },
+  inland: { spot: 'spawn', yaw: 2.5, pitch: -1.0, what: 'inland to the horizon: distant terrain and the fog edge (s988)' },
+  grazing: { spot: 'spawn', yaw: 26.6, pitch: 8.1, what: 'down onto the land 1-2 cells out: the composite-mapped chunks (s988)' },
+  coast: { spot: 'spawn', yaw: -80.5, pitch: 0.0, what: 'west along the Bitter Coast, water in front (s988)' },
+  bay: { spot: 'spawn', yaw: -161.6, pitch: 4.1, what: 'south down onto the bay: the waterline and what the water reflects' },
+  shore: { spot: 'spawn', yaw: 116.6, pitch: 2.1, what: 'east along the shoreline: docks and the shore across the water' },
+  ground: { spot: 'spawn', yaw: 36.9, pitch: 20.1, what: 'the ground among the Seyda Neen buildings, where their shadows fall' },
+  street: { spot: 'spawn', yaw: 78.7, pitch: 3.7, what: 'east down the street: buildings, NPCs and their shadows at distance' },
+  'hill-coast': { spot: 'hill', yaw: -132.9, pitch: 5.5, what: 'from the hill, south-west over Seyda Neen and the Bitter Coast' },
+  'hill-isles': { spot: 'hill', yaw: 114.9, pitch: 6.0, what: 'from the hill, east over the Ascadian Isles' },
 };
 const VIEW_ORDER = Object.keys(VIEWS);
 
@@ -152,10 +165,13 @@ export function baselineOf(t, v) {
  *   weatherOn: false = no run forces a weather except the ones whose ticket is about a weather
  *   (the clear forcing is for comparability, not for the question); fogWeather: the thick
  *   weather of OT3-958's runs instead of foggy (ash, blight, blizzard: WEATHER's names).
- * Returns { tickets, runs: [{ key, name, tier, params, query, weather, views: [..], still: [..],
- *   uses: [{ ticket, variant }] }], shots: [{ ticket, variant, view, run, file, still }],
+ * Returns { tickets, runs: [{ key, name, tier, params, query, weather, views: [..], path: [..],
+ *   still: [..], uses: [{ ticket, variant }] }], shots: [{ ticket, variant, view, run, file, still }],
  *   pairs: [{ ticket, view, base, variant, a, b }] }. Views are in VIEW_ORDER, so every spawn
- *   view is shot before the run moves to the hill.
+ *   view is shot before the run moves to the hill. `path` is every view the run poses at, shot or
+ *   not: at each spot it visits, the spot's views in VIEW_ORDER up to the last one it shoots, so a
+ *   view is reached in the same order and after the same steps on every boot that shoots it (a
+ *   run that wants only `street` still passes inland..ground first, as the baseline run does).
  */
 export function buildPlan({ tickets, variants, weatherOn = true, fogWeather = null } = {}) {
   const tsel = (tickets ?? []).map(String).filter(Boolean);
@@ -198,6 +214,7 @@ export function buildPlan({ tickets, variants, weatherOn = true, fogWeather = nu
   const list = [...runs.values()];
   list.forEach((r, i) => {
     r.views.sort((a, b) => VIEW_ORDER.indexOf(a) - VIEW_ORDER.indexOf(b));
+    r.path = pathOf(r.views);
     r.name = `look${String(i + 1).padStart(2, '0')}-${r.tier}`;
   });
   return { tickets: chosen.map((t) => t.id), runs: list, shots, pairs };
@@ -210,22 +227,194 @@ export function restHoursTo(h0, target) {
   return d < 0.25 || d > 23.75 ? 0 : Math.round(d * 100) / 100;
 }
 
-/** The face: target of a view from a pose (world units, rounded). */
-export function faceTarget(view, pose) {
-  const v = typeof view === 'string' ? VIEWS[view] : view;
-  if (!v) throw new Error(`unknown view ${view}`);
-  const x = v.x !== undefined ? v.x : pose.x + v.dx;
-  const y = v.y !== undefined ? v.y : pose.y + v.dy;
-  return { x: Math.round(x), y: Math.round(y), z: Math.round(pose.z + v.dz) };
+/** The views a run poses at, in order: per spot it shoots at, that spot's views up to its last shot one. */
+export function pathOf(views) {
+  const last = new Map();
+  for (const v of views) {
+    if (!VIEWS[v]) throw new Error(`unknown view ${v}`);
+    last.set(VIEWS[v].spot, Math.max(last.get(VIEWS[v].spot) ?? -1, VIEW_ORDER.indexOf(v)));
+  }
+  return VIEW_ORDER.filter((v, i) => last.has(VIEWS[v].spot) && i <= last.get(VIEWS[v].spot));
 }
 
-/** Minutes a plan takes, generously: boot, settle, weather, then per view settle + sample. */
-export function planMinutes(plan, { bootMin = 6, settleS = 15, weatherS = 90, spotSettleS = 4, sampleS = 5, hillS = 25 } = {}) {
+/** A view's absolute pose: { spot, x, y, z (the snap's start height), yaw, pitch (degrees) }. */
+export function poseOf(view) {
+  const v = typeof view === 'string' ? VIEWS[view] : view;
+  if (!v) throw new Error(`unknown view ${view}`);
+  const at = SPOTS[v.spot];
+  if (!at) throw new Error(`view on an unknown spot ${v.spot}`);
+  return { spot: v.spot, x: at.x, y: at.y, z: at.z, yaw: v.yaw, pitch: v.pitch };
+}
+
+/** The snapto: command that puts the body at a pose's spot. */
+export const snapCommand = (pose) => `snapto:${Math.round(pose.x)},${Math.round(pose.y)},${Math.round(pose.z)}`;
+
+/** player.lua's face: aims from the eye at z + 100 (the arrow leaves the hand). */
+export const FACE_EYE = 100;
+const RAD = Math.PI / 180;
+/**
+ * The face: command that turns a body standing at `at` ({x, y, z}, measured) to yaw/pitch
+ * (degrees): a point `reach` units out along that direction, so a few units of drift between the
+ * read and the command move the angle by a hundredth of a degree. Plain decimals (face: takes
+ * no exponent).
+ */
+export function faceCommand(at, yaw, pitch, reach = 100_000) {
+  const ry = yaw * RAD, rp = pitch * RAD;
+  const f = (n) => (Math.abs(n) < 0.05 ? 0 : n).toFixed(1);
+  return `face:${f(at.x + reach * Math.cos(rp) * Math.sin(ry))},${f(at.y + reach * Math.cos(rp) * Math.cos(ry))},${f(at.z + FACE_EYE - reach * Math.sin(rp))}`;
+}
+
+/** a - b in degrees, folded into (-180, 180]. */
+export function angleDiff(a, b) {
+  let d = (((a - b) % 360) + 360) % 360;
+  if (d > 180) d -= 360;
+  return d;
+}
+
+/** How close a read-back pose must be: position (x/y) and angles. z is checked across boots (poseSpread). */
+export const POSE_TOL = { xy: 8, deg: 1, z: 24 };
+const r2 = (x) => Math.round(x * 100) / 100;
+
+/**
+ * A pose mirror reading (window.omw.state.pose: x, y, z, yaw and pitch in radians, cam: { mode,
+ * yaw, pitch } in radians) against the wanted pose (poseOf). Returns { ok, moved, turned, camera,
+ * measured: { x, y, z, yaw, pitch, cam: { mode, yaw, pitch } } (degrees), off: [reasons] }.
+ *   moved: the body is not at the spot (snap again); turned: the body's yaw/pitch is off (face
+ *   again); camera: the camera is not first person or does not look where the body does (the
+ *   vanity orbit, a third-person offset). A mirror with no pitch or no cam is an engine baked
+ *   before the mirror had them: not a pose that can be checked, so never ok.
+ */
+export function poseCheck(want, got, tol = POSE_TOL) {
+  const off = [];
+  if (!got || !Number.isFinite(got.x) || !Number.isFinite(got.y) || !Number.isFinite(got.z)) {
+    return { ok: false, moved: true, turned: true, camera: true, measured: null, off: ['no pose mirror'] };
+  }
+  const deg = (r) => (Number.isFinite(r) ? r2(r / RAD) : null);
+  const cam = got.cam && typeof got.cam === 'object' ? { mode: String(got.cam.mode ?? ''), yaw: deg(got.cam.yaw), pitch: deg(got.cam.pitch) } : null;
+  const measured = { x: Math.round(got.x), y: Math.round(got.y), z: Math.round(got.z), yaw: deg(got.yaw), pitch: deg(got.pitch), cam };
+  const dxy = Math.hypot(got.x - want.x, got.y - want.y);
+  const moved = dxy > tol.xy;
+  if (moved) off.push(`${Math.round(dxy)} u from ${Math.round(want.x)},${Math.round(want.y)}`);
+  let turned = false;
+  if (measured.yaw === null || measured.pitch === null) {
+    turned = true;
+    off.push(measured.pitch === null && measured.yaw !== null
+      ? 'the pose mirror has no pitch (an engine baked before the OT3-955 mirror: rebake)' : 'the pose mirror has no yaw');
+  } else {
+    const dy = angleDiff(measured.yaw, want.yaw), dp = measured.pitch - want.pitch;
+    if (Math.abs(dy) > tol.deg) { turned = true; off.push(`body yaw ${measured.yaw} (wanted ${want.yaw})`); }
+    if (Math.abs(dp) > tol.deg) { turned = true; off.push(`body pitch ${measured.pitch} (wanted ${want.pitch})`); }
+  }
+  let camera = false;
+  if (!cam) {
+    camera = true;
+    off.push('the pose mirror has no camera (an engine baked before the OT3-955 mirror: rebake)');
+  } else {
+    if (cam.mode !== 'FirstPerson') { camera = true; off.push(`camera mode ${cam.mode || '?'} (wanted FirstPerson)`); }
+    if (cam.yaw === null || Math.abs(angleDiff(cam.yaw, want.yaw)) > tol.deg) { camera = true; off.push(`camera yaw ${cam.yaw} (wanted ${want.yaw})`); }
+    if (cam.pitch === null || Math.abs(cam.pitch - want.pitch) > tol.deg) { camera = true; off.push(`camera pitch ${cam.pitch} (wanted ${want.pitch})`); }
+  }
+  return { ok: !moved && !turned && !camera, moved, turned, camera, measured, off };
+}
+
+/**
+ * The page counters a settle reads, one sample (an expression for c.eval, JSON): the streamed
+ * reads (StreamFS.stats: misses = reads that had to fetch, stallMs, bytes fetched, hits, evictions;
+ * StreamFS.waiting: reads in flight), the engine's object paging (window.__omwPagingStats, set by
+ * ObjectPaging::createChunk: cumulative groups/instances, so a change = a chunk built), the
+ * engine's 1 s frame mean (__frameMs) and the wasm heap.
+ */
+export const SETTLE_SAMPLE = 'JSON.stringify((function(){var F=window.StreamFS,s=(F&&F.stats)?F.stats():{},w=(F&&F.waiting)?F.waiting():{},p=window.__omwPagingStats||null,m=window.__omwMem||null;'
+  + 'return {t:Math.round(performance.now()),misses:s.misses||0,stallMs:Math.round(s.stallMs||0),bytes:s.bytes||0,hits:s.hits||0,evictions:s.evictions||0,inFlight:w.n||0,'
+  + 'pagingGroups:p?p.groups:null,pagingInstances:p?p.instances:null,frameMs:+(window.__frameMs||0),heapMb:m?m.heapMb:null};})())';
+
+/** The counters that say "still loading" when they move: streamed fetches and paging chunks. */
+export const SETTLE_KEYS = ['misses', 'bytes', 'pagingGroups', 'pagingInstances'];
+export const SETTLE_DEFAULTS = { minMs: 6000, quietMs: 4000, capMs: 90_000, frameTol: 0.25, frameFloorMs: 4 };
+
+/**
+ * Is the scene settled? samples: SETTLE_SAMPLE readings, oldest first, `t` in ms since the pose
+ * was reached. Settled = at least minMs since arrival AND over the last quietMs: none of
+ * SETTLE_KEYS moved, no read in flight, and the engine's frame mean steady (spread within
+ * max(frameFloorMs, frameTol x median)) -- the composite maps and terrain chunks have no counter,
+ * a steady frame is what says they stopped. Gives up at capMs (settled: false) and says what
+ * kept moving. Returns { done, settled, atMs, reason }.
+ */
+export function settleVerdict(samples, opts = {}) {
+  const o = { ...SETTLE_DEFAULTS, ...opts };
+  if (!samples.length) return { done: false, settled: false, atMs: 0, reason: 'no sample yet' };
+  const last = samples[samples.length - 1];
+  const atMs = last.t;
+  // The newest sample at least quietMs old: the window runs from it to the last one.
+  let from = -1;
+  for (let i = samples.length - 1; i >= 0; i--) if (last.t - samples[i].t >= o.quietMs) { from = i; break; }
+  const why = [];
+  if (from < 0) why.push(`under ${o.quietMs} ms of samples`);
+  else {
+    const w = samples.slice(from);
+    const base = w[0];
+    for (const k of SETTLE_KEYS) if (last[k] !== base[k]) why.push(`${k} ${base[k]} -> ${last[k]}`);
+    const busy = Math.max(...w.map((s) => s.inFlight || 0));
+    if (busy > 0) why.push(`${busy} read(s) in flight`);
+    const fm = w.map((s) => s.frameMs).filter((x) => x > 0).sort((a, b) => a - b);
+    if (fm.length >= 2) {
+      const med = fm[Math.floor(fm.length / 2)], spread = fm[fm.length - 1] - fm[0];
+      if (spread > Math.max(o.frameFloorMs, o.frameTol * med)) why.push(`frame ${fm[0]}..${fm[fm.length - 1]} ms`);
+    }
+  }
+  if (atMs < o.minMs) why.push(`minimum ${o.minMs} ms`);
+  if (!why.length) return { done: true, settled: true, atMs, reason: 'quiet' };
+  if (atMs >= o.capMs) return { done: true, settled: false, atMs, reason: `cap ${o.capMs} ms: ${why.join(', ')}` };
+  return { done: false, settled: false, atMs, reason: why.join(', ') };
+}
+
+/** b - a for the counters of two SETTLE_SAMPLE readings (null where either lacks it). */
+export function counterDelta(a, b) {
+  const out = {};
+  for (const k of ['misses', 'stallMs', 'bytes', 'hits', 'evictions', 'pagingGroups', 'pagingInstances']) {
+    out[k] = a && b && Number.isFinite(a[k]) && Number.isFinite(b[k]) ? b[k] - a[k] : null;
+  }
+  return out;
+}
+
+/**
+ * The same named view must be the same camera on every boot: per view, the spread of the
+ * read-back poses over the shots ({ view, boot, pose: poseCheck's measured }) -- x/y/yaw/pitch
+ * are each within POSE_TOL of the plan already, z is where the snap landed and must agree too.
+ * Returns [{ view, boots, spread: { xy, z, yaw, pitch }, ok }].
+ */
+export function poseSpread(shots, tol = POSE_TOL) {
+  const by = new Map();
+  for (const s of shots) {
+    if (!s.pose) continue;
+    const m = by.get(s.view) ?? new Map();
+    m.set(s.boot, s.pose); // one pose per boot and view (a shared boot's shot is one shot)
+    by.set(s.view, m);
+  }
+  const out = [];
+  for (const [view, m] of by) {
+    const ps = [...m.values()];
+    const range = (f) => { const v = ps.map(f).filter(Number.isFinite); return v.length ? Math.max(...v) - Math.min(...v) : 0; };
+    const yaws = ps.map((p) => p.yaw).filter(Number.isFinite);
+    const yd = yaws.map((y) => angleDiff(y, yaws[0]));
+    const yawSpread = yd.length ? Math.max(...yd) - Math.min(...yd) : 0;
+    let xy = 0;
+    for (const a of ps) for (const b of ps) xy = Math.max(xy, Math.hypot(a.x - b.x, a.y - b.y));
+    const spread = { xy: Math.round(xy), z: range((p) => p.z), yaw: r2(yawSpread), pitch: r2(range((p) => p.pitch)) };
+    const ok = spread.xy <= 2 * tol.xy && spread.z <= tol.z && spread.yaw <= 2 * tol.deg && spread.pitch <= 2 * tol.deg;
+    out.push({ view, boots: m.size, spread, ok });
+  }
+  return out;
+}
+
+/** Minutes a plan takes, generously: boot, settle, weather, then per posed view the pose, the
+ *  settle (viewS typical) and the sample, plus one settle cap per run. */
+export function planMinutes(plan, { bootMin = 6, settleS = 15, weatherS = 90, viewS = 25, sampleS = 5, hillS = 30, capS = 90 } = {}) {
   let s = 0;
   for (const r of plan.runs) {
-    s += bootMin * 60 + settleS + (r.weather !== null ? weatherS + 60 : 0) + 30;
+    s += bootMin * 60 + settleS + (r.weather !== null ? weatherS + 60 : 0) + 60 + capS;
     if (r.views.some((v) => VIEWS[v].spot === 'hill')) s += hillS + 60 + (r.weather !== null ? weatherS : 0);
-    s += r.views.length * (spotSettleS + sampleS + 4) + r.still.length * 3;
+    s += (r.path ?? r.views).length * (viewS + sampleS + 6) + r.still.length * 3;
   }
   return Math.ceil(s / 60) + 15;
 }
@@ -275,7 +464,9 @@ export function contactSheet(plan, rows) {
         const r = by.get(`${t.id}|${v}|${view}`);
         if (!r || r.error) { h += `<td class="e">${esc(r?.error ?? 'not shot')}</td>`; continue; }
         const d = Number.isFinite(r.ssim) ? `, ssim ${r.ssim} / ${Math.round(r.diffShare * 1000) / 10}% differ` : '';
-        h += `<td><a href="${esc(r.file)}"><img src="${esc(r.file)}" loading="lazy"></a>frame p50 ${r.frameP50 ?? '?'} ms${d}</td>`;
+        const st = Number.isFinite(r.settleS) ? `<br>settled ${r.settleS} s${r.settled === false ? ` <span class="e">NOT (${esc(r.settleReason ?? '')})</span>` : ''}` : '';
+        const pg = r.paging ? `<br>paging ${r.paging.groups ?? '?'} groups / ${r.paging.instances ?? '?'} inst., streamfs ${r.streamfs?.misses ?? '?'} misses` : '';
+        h += `<td><a href="${esc(r.file)}"><img src="${esc(r.file)}" loading="lazy"></a>frame p50 ${r.frameP50 ?? '?'} ms${d}${st}${pg}</td>`;
       }
       h += '</tr>';
     }
