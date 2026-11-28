@@ -25,6 +25,7 @@ import { log } from '../log';
 import { cureCheck } from './curecheck';
 import { metrics } from '../metrics';
 import { validateRecord, enchantPoints, type MagicCosts } from './recordschema';
+import { noteTimeSkip } from './stalestates';
 
 const MAX_CELL_KEY = 128;
 // A DoS bound, not a gameplay bound. 1024 is inside what a thorough player explores across
@@ -334,6 +335,7 @@ export class WorldM7 {
           player.peer.sendEvent('WorldTimeRefused', coded('reason', verdict.why));
           break;
         }
+        noteTimeSkip(player, wholeRestHours(body.get('advanceHours'))); // OT3-968
         this.clock.request(player.name, body);
         break;
       }
@@ -410,6 +412,7 @@ export class WorldM7 {
       total = (doc.timeOffsetHours ?? 0) + hours;
       doc.timeOffsetHours = total;
     });
+    noteTimeSkip(player, hours); // OT3-968: items recharge over the skipped hours
     log('info', 'time.personal', { from: player.name, hours, total });
     player.peer.sendEvent('TimeOffset', this.offsetBody(total));
   }

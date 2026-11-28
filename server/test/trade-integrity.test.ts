@@ -139,6 +139,8 @@ test(`${TRADES} randomized trades over the wire: no duplication, no loss, bound 
     const s = startInv(b.i);
     for (const it of s.inv) b.inv.set(it.id, it.n);
     b.states = structuredClone(s.states);
+    // OT3-968: the starting souls are on the record already (no client declares a soul into it).
+    server.playerStore.update(b.charId, (d) => { d.itemStates = structuredClone(s.states); });
     b.declare();
     start.set(b.charId, s.inv);
   }

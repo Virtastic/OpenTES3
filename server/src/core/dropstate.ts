@@ -21,9 +21,10 @@
 //              recorded wear; all clamped to the record's maximum like a declaration (OT3-322).
 //   charge     the claim's when it names one (casting from an item and recharging it are the
 //              client's, in both directions), else the record's; clamped to the maximum.
-// When the server's record does not speak for this player's states (no doc, or the peer is not
-// reporting the avatar: the client is then the record's writer, wholesale), the bounded claim
-// stands, as before -- clamped to the record's maximum.
+// When the server has no record for this player (no doc), the bounded claim stands, as before --
+// clamped to the record's maximum. (Until OT3-968 the claim also stood while the peer's avatar
+// report was stale, when the declaration was taken wholesale; it is judged per stack now,
+// core/stalestates.ts, so the record speaks then too.)
 import type { ItemStateDoc } from '../persist/playerstore';
 
 export type PlacedItemState = { condition?: number; charge?: number; soul?: string };
@@ -33,8 +34,8 @@ export interface DropStateArgs {
   claim: PlacedItemState;
   /** The dropper's stored stacks of this record (doc.itemStates[recordId]), in inventory order. */
   bucket: readonly ItemStateDoc[] | undefined;
-  /** True when the server's record speaks for the dropper's item states: a doc, and the peer's
-   *  avatar reports are fresh (players.ts peerItemStatesAt). */
+  /** True when the server's record speaks for the dropper's item states: there is a doc (OT3-968:
+   *  whether or not the peer's avatar reports are fresh). */
   recorded: boolean;
   /** Spends a soul this player picked up from the world lately (pickedsouls.ts takePickedSoul). */
   pickedSoul?: (soul: string) => boolean;

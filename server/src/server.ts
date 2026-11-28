@@ -90,7 +90,7 @@ import { QuestEffects } from './core/quest-effects';
 import { Schedule } from './core/schedule';
 import type { JsLike } from './proto/lser';
 import { WorldM7 } from './core/m7';
-import { Roster, INPUT_DRIVING_MS, type Player } from './core/players';
+import { Roster, type Player } from './core/players';
 import { dropStateOf } from './core/dropstate';
 import { creditStates, statefulStacks } from './core/containerstates';
 import { takePickedSoul } from './core/pickedsouls';
@@ -1078,17 +1078,18 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   };
   world.setInventoryDebit(debitInventory);
   // OT3-965: a human's drop or placement holds what the server's record of that stack holds
-  // (core/dropstate.ts). The record speaks while the peer reports the avatar's states (the
-  // one-writer rule, playerstate.ts handleInventory); otherwise the client is its writer and
-  // the claim stands, clamped like a declaration. A claimed soul the record does not hold is an
-  // anomaly (counted only: no honest client names one, but nothing is refused for it).
+  // (core/dropstate.ts). The record speaks whenever there is one: while the peer reports the
+  // avatar's states (the one-writer rule, playerstate.ts handleInventory) and, since OT3-968,
+  // while its report is stale too (the declaration is judged per stack then, stalestates.ts:
+  // the client is no longer the record's writer wholesale, so a client that withholds its input
+  // frames cannot drop a soul its record does not hold). A claimed soul the record does not hold
+  // is an anomaly (counted only: no honest client names one, but nothing is refused for it).
   world.dropState = (player, recordId, claim, fromInventory) => {
     const doc = player.charId ? playerStore.getCached(player.charId) : undefined;
-    const fresh = player.peerItemStatesAt !== undefined && Date.now() - player.peerItemStatesAt <= INPUT_DRIVING_MS;
     const lc = recordId.toLowerCase();
     const key = doc?.itemStates ? Object.keys(doc.itemStates).find((k) => k.toLowerCase() === lc) : undefined;
     const r = dropStateOf({
-      claim, bucket: key ? doc!.itemStates![key] : undefined, recorded: doc !== undefined && fresh,
+      claim, bucket: key ? doc!.itemStates![key] : undefined, recorded: doc !== undefined,
       pickedSoul: (soul) => takePickedSoul(player, recordId, soul), max: contentTable.itemMax(recordId),
     });
     metrics.dropStates.inc({ result: r.forgedSoul !== undefined ? 'forged_soul' : r.source });

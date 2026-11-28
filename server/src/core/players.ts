@@ -139,6 +139,17 @@ export interface Player {
    *  only: the record, the avatar, a later trade and a relog all lost it. Memory only, bounded,
    *  each entry used once and expiring (playerstate.ts takePickedSoul). */
   pickedSouls?: { id: string; soul: string; at: number }[];
+  /** OT3-968: when the record's item states were last written from a declaration or a peer
+   *  report, and the session's rested/waited hours then (natural recharge since: stalestates.ts). */
+  itemStatesAt?: number;
+  itemStatesRestMark?: number;
+  /** OT3-968: game hours the server skipped this character's clock this session (rest, wait, jail, travel). */
+  restHoursTotal?: number;
+  /** OT3-968: `own` record id -> the client's kind tag (a repair tool's wear is a repair's cause). */
+  ownKinds?: Map<string, string>;
+  /** OT3-968: stale-report claims already counted (one anomaly per distinct claim), and the log throttle. */
+  staleClaimsSeen?: Set<string>;
+  staleLoggedAt?: number;
   /** OT3-323: the peer's last word on the avatar, for staff /inventory (memory only): the item
    *  count per record its stateful stacks summed to (AvatarItemStatesBatch, every bucket that
    *  sizes its stacks, layout mismatches included), and its bars (AvatarStatsBatch). */

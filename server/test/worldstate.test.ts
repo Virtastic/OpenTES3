@@ -290,10 +290,16 @@ test("a dropped item's wear, charge and soul reach the other client and the cell
   t.after(() => server.close());
   const a = await TestClient.connect(server.port);
   t.after(() => a.close());
-  await a.joinAsNew('Dropper');
+  const aw = await a.joinAsNew('Dropper');
   await a.waitEvent('PlayerList');
   a.sendCellChange('0,0', 0, 0, 0);
   await a.waitEvent('PlayerCellChange');
+  // The dropper's record holds that ring's state (OT3-965/968: a placement holds what the record
+  // holds for the stack; a soul the record does not hold never reaches the world).
+  server.playerStore.update(server.roster.get(aw['playerId'] as number)!.charId, (d) => {
+    d.inventory = [{ id: 'ring_of_fire', n: 1 }, { id: 'gold_001', n: 5 }];
+    d.itemStates = { ring_of_fire: [{ n: 1, condition: 12, charge: 3.5, soul: 'scamp' }] };
+  });
   const b = await TestClient.connect(server.port);
   t.after(() => b.close());
   await b.joinAsNew('Friend');

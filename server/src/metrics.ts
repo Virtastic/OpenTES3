@@ -655,6 +655,13 @@ export const metrics = {
     new Counter('opentes3_container_item_states_total',
       'Stateful item stacks (wear, charge, soul) moved between a character record and a container row, by op.', ['op']),
   ),
+  // OT3-968: declarations judged with no fresh peer avatar report (core/stalestates.ts): a raise
+  // taken on a server-seen cause (repair, recharge, natural, picked) or a claim not believed,
+  // counted once per distinct claim (kept_soul, kept_condition, kept_charge).
+  staleItemStates: reg(
+    new Counter('opentes3_item_state_stale_total',
+      'Client item-state claims judged while the peer avatar report was stale: raises taken on a cause, and claims the record kept its value over.', ['result']),
+  ),
   unownedPuts: reg(
     new Counter('opentes3_unowned_puts_total',
       'Container puts of an item the sender is not believed to hold, by row kind and outcome.', ['row', 'result']),

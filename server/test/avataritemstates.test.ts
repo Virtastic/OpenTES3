@@ -10,7 +10,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startServer } from '../src/server';
+import { startServer, type RunningServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
 
 const PEER_PASS = 'peer-secret-1';
@@ -30,6 +30,14 @@ async function world(t: { after(fn: () => unknown): void }) {
   await a.waitEvent('PlayerList');
   a.sendCellChange('0,0', 0, 0, 0);
   return { server, peer, a };
+}
+
+// OT3-968: a soul reaches the record from the peer (the trap) or a credited pickup, never from
+// the client's word, with or without a fresh peer report. A test that starts from a filled gem
+// puts it on the record the way the server would have.
+type Seed = { inventory: { id: string; n: number }[]; itemStates: Record<string, { n?: number; condition?: number; charge?: number; soul?: string }[]> };
+function seed(server: RunningServer, playerId: number, s: Seed): void {
+  server.playerStore.update(server.roster.get(playerId)!.charId, (d) => { d.inventory = structuredClone(s.inventory); d.itemStates = structuredClone(s.itemStates); });
 }
 
 function drive(t: { after(fn: () => unknown): void }, c: TestClient) {
@@ -204,10 +212,11 @@ test("an `own` record (lockpick, torch) keeps the client's condition under a fre
 });
 
 test('item-state entries are per stack with n: a bare {n} keeps the positions and round-trips (backlog 234)', async (t) => {
-  const { peer, a } = await world(t);
+  const { server, peer, a } = await world(t);
   drive(t, a);
   peer.inbox.events.length = 0;
   // Three common gems: one stack of 1 holding a soul, one stateless stack of 2.
+  seed(server, a.playerId, { inventory: [{ id: 'misc_soulgem_common', n: 3 }], itemStates: { misc_soulgem_common: [{ n: 1, soul: 'scamp' }, { n: 2 }] } });
   a.sendEvent('PlayerInventory', {
     items: [{ id: 'misc_soulgem_common', n: 3 }],
     itemStates: { misc_soulgem_common: [{ n: 1, soul: 'scamp' }, { n: 2 }] },
@@ -489,10 +498,11 @@ test('a filled gem picked up from the world keeps its soul in the record while t
   await a.waitEvent('SelfItemStates');
   const b = await TestClient.connect(server.port);
   t.after(() => b.close());
-  await b.joinAsNew('Dropper');
+  const bw = await b.joinAsNew('Dropper');
   await b.waitEvent('PlayerList');
   b.sendCellChange('0,0', 0, 0, 0);
   await b.waitEvent('PlayerCellChange');
+  seed(server, bw['playerId'] as number, { inventory: [{ id: 'misc_soulgem_common', n: 1 }], itemStates: { misc_soulgem_common: [{ n: 1, soul: 'scamp' }] } });
   b.sendEvent('ObjectSpawnRequest', {
     tempId: 1, recordId: 'misc_soulgem_common', cellKey: '0,0', x: 1, y: 2, z: 3, rotZ: 0, count: 1, state: { soul: 'scamp' },
   });
@@ -529,8 +539,10 @@ test('a filled gem picked up from the world keeps its soul in the record while t
 // soul (never the client's to name back) was gone for good. A record the doc no longer holds is
 // still dropped, so a stale state cannot land on the next stack of that record.
 test("a peer report that does not list a record the doc still holds keeps that record's states (OT3-961)", async (t) => {
-  const { peer, a } = await world(t);
-  // Idle: the client's own states are the record's (the soul included).
+  const { server, peer, a } = await world(t);
+  // The record holds a worn sword and a filled gem (OT3-968: the soul as the server put it there).
+  seed(server, a.playerId, { inventory: [{ id: 'iron_longsword', n: 1 }, { id: 'misc_soulgem_common', n: 1 }],
+    itemStates: { iron_longsword: [{ n: 1, condition: 37 }], misc_soulgem_common: [{ n: 1, soul: 'scamp' }] } });
   a.sendEvent('PlayerInventory', {
     items: [{ id: 'iron_longsword', n: 1 }, { id: 'misc_soulgem_common', n: 1 }],
     itemStates: { iron_longsword: [{ n: 1, condition: 37 }], misc_soulgem_common: [{ n: 1, soul: 'scamp' }] },
