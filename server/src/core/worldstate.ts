@@ -29,6 +29,7 @@ import { fanOut, eventPayload, pinPayload } from '../proto/fanout';
 import { hintGold } from './economy';
 import { refusals } from './refusals';
 import { itemSources } from './itemsource';
+import { notePickedSoul } from './pickedsouls';
 import { peerPhaseView, BASE_PHASE, type PhaseOverlay } from '../phase/peertags';
 import { PhaseStreamState } from '../phase/stream';
 import { Ghosts, ghostBatch, isGhostNetRef, LOOT_LINGER_MS, type EngageKind } from '../phase/ghosts';
@@ -4278,6 +4279,7 @@ export class WorldState {
     // First to ask wins. Exactly what delete() does, plus an answer.
     const placedObj = doc.placed[ref.key];
     if (placedObj) itemSources.credit(player, 'pickup', placedObj.recordId, placedObj.count, cellKey); // OT3-278
+    if (placedObj?.state?.soul && !player.system) notePickedSoul(player, placedObj.recordId, placedObj.state.soul); // OT3-961
     delete doc.placed[ref.key];
     delete doc.moved[ref.key];
     delete doc.locks[ref.key];

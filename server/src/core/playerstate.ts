@@ -22,6 +22,7 @@ import { fanOut } from '../proto/fanout';
 import { metrics } from '../metrics';
 import { countInventory } from './economy';
 import { itemSources, CREDIT_BACK_MS, isConjuredBound } from './itemsource';
+import { takePickedSoul } from './pickedsouls';
 import { takesInFlight, noteDeclaredAhead } from './takesinflight';
 import { departures, type RedeclareBasis } from './departures';
 import { cureCheck, EFFECT, type Eff } from './curecheck';
@@ -1860,6 +1861,9 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
           if (mine.condition !== undefined && (mine.own || theirs.condition === undefined || mine.condition > theirs.condition)) {
             out.condition = mine.condition;
           }
+          // OT3-961: the one soul a client may name -- one the server handed it in a placement
+          // it picked up (core/pickedsouls.ts), on a stack the record holds no soul for.
+          if (mine.soul !== undefined && theirs.soul === undefined && takePickedSoul(player, recId, mine.soul)) out.soul = mine.soul;
           return out;
         });
       }
@@ -2452,6 +2456,16 @@ export function handleAvatarItemStatesBatch(ctx: StateCtx, sender: Player, value
       // map wholesale).
       const kept: Record<string, ItemStateDoc[]> = {};
       for (const rid of mismatched) if (have[rid]) kept[rid] = have[rid];
+      // OT3-961: A RECORD THE AVATAR DOES NOT HOLD YET IS THE SAME MISMATCH (it counts 0, the
+      // doc holds some). A trade or a pickup lands in the doc before the avatar's copy catches
+      // up, and a report taken in between named no such record: replacing the map wholesale
+      // erased the stack's state. Wear and charge came back with the client's next claim; a
+      // soul (never the client's to name) was gone for good -- the record, the avatar's copy,
+      // the next trade and the relog all held an empty gem. A record the doc no longer holds
+      // is still dropped: a stale state must not land on the next stack of that record.
+      for (const [rid, bucket] of Object.entries(have)) {
+        if (!(rid in states) && !mismatched.has(rid) && (held.get(rid) ?? 0) > 0) kept[rid] = bucket;
+      }
       const next = { ...kept, ...merged };
       stampItemStates(p, have, next, 'pv');
       if (Object.keys(next).length > 0) doc.itemStates = next;

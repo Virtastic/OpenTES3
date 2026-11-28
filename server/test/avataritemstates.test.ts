@@ -471,3 +471,100 @@ test("s428: a stack that ARRIVES worn keeps the client's figure under a fresh pe
   assert.equal((st2.value as { itemStates?: Record<string, { condition?: number }[]> }).itemStates?.['iron dagger']?.[0]?.condition, 400,
     "the client's engine does not wear a weapon on a peer-run world");
 });
+
+// OT3-961: A PICKED-UP GEM KEEPS ITS SOUL ON THE RECORD. The drop carried the soul (economy fix
+// 3) and the picker's engine held a filled gem, but while the peer reports the avatar the
+// client's souls are ignored (the peer fills gems), so the record, the avatar, a later trade and
+// the relog all had an empty gem. The take now notes the placement's soul for the picker's next
+// declaration; any other client soul claim is still ignored, and each credit is used once.
+test('a filled gem picked up from the world keeps its soul in the record while the peer reports (OT3-961)', async (t) => {
+  const { server, peer, a } = await world(t);
+  drive(t, a);
+  a.sendEvent('PlayerInventory', { items: [{ id: 'iron_longsword', n: 1 }] });
+  await new Promise((r) => setTimeout(r, 150));
+  const reporter = setInterval(() => peer.sendEvent('AvatarItemStatesBatch', {
+    entries: [{ id: a.playerId, itemStates: { iron_longsword: [{ n: 1, condition: 37 }] } }],
+  }), 200);
+  t.after(() => clearInterval(reporter));
+  await a.waitEvent('SelfItemStates');
+  const b = await TestClient.connect(server.port);
+  t.after(() => b.close());
+  await b.joinAsNew('Dropper');
+  await b.waitEvent('PlayerList');
+  b.sendCellChange('0,0', 0, 0, 0);
+  await b.waitEvent('PlayerCellChange');
+  b.sendEvent('ObjectSpawnRequest', {
+    tempId: 1, recordId: 'misc_soulgem_common', cellKey: '0,0', x: 1, y: 2, z: 3, rotZ: 0, count: 1, state: { soul: 'scamp' },
+  });
+  const placed = (await a.waitEvent('ObjectPlace', (v) => (v as { recordId?: string }).recordId === 'misc_soulgem_common')).value as { netId: number; state?: { soul?: string } };
+  assert.equal(placed.state?.soul, 'scamp', 'the placement carries the soul');
+  a.sendEvent('ObjectTakeRequest', { opId: 1, net: placed.netId, cellKey: '0,0' });
+  const took = (await a.waitEvent('ObjectTakeResult', (v) => (v as { opId?: number }).opId === 1)).value as { ok: boolean; reason?: string };
+  assert.equal(took.ok, true, `the take was refused: ${took.reason}`);
+
+  // A claims a DIFFERENT soul for the gem first: not the one it was handed, so not taken.
+  const avatarGem = async (claim: { n: number; soul?: string }[], extra: { id: string; n: number }[] = []) => {
+    peer.inbox.events.length = 0;
+    a.sendEvent('PlayerInventory', {
+      items: [{ id: 'iron_longsword', n: 1 }, { id: 'misc_soulgem_common', n: claim.reduce((s, c) => s + c.n, 0) }, ...extra],
+      itemStates: { iron_longsword: [{ n: 1, condition: 37 }], misc_soulgem_common: claim },
+    });
+    const st = await peer.waitEvent('AvatarState', (v) => (v as { id?: number })?.id === a.playerId);
+    return (st.value as { itemStates?: Record<string, { n?: number; soul?: string }[]> }).itemStates?.misc_soulgem_common;
+  };
+  assert.equal((await avatarGem([{ n: 1, soul: 'golden saint' }]))?.[0]?.soul, undefined,
+    'a soul the server never handed this player is not taken');
+  assert.equal((await avatarGem([{ n: 1, soul: 'scamp' }]))?.[0]?.soul, 'scamp',
+    'the soul of the gem this player picked up reaches the record and the avatar');
+  // ...and stays through the peer's next report (the avatar has not applied it yet: a stale report).
+  await new Promise((r) => setTimeout(r, 450));
+  assert.equal((await avatarGem([{ n: 1, soul: 'scamp' }]))?.[0]?.soul, 'scamp', 'the record keeps it');
+  // The credit is spent: a second gem claiming the same soul is a claim, not a pickup.
+  assert.deepEqual((await avatarGem([{ n: 1, soul: 'scamp' }, { n: 1, soul: 'scamp' }]))?.map((s) => s.soul), ['scamp', undefined],
+    'one picked-up soul fills one gem');
+});
+
+// OT3-961: a peer report taken before the avatar holds a record (a trade, a pickup just landed in
+// the doc) names no such record; replacing the map wholesale erased that stack's state, and a
+// soul (never the client's to name back) was gone for good. A record the doc no longer holds is
+// still dropped, so a stale state cannot land on the next stack of that record.
+test("a peer report that does not list a record the doc still holds keeps that record's states (OT3-961)", async (t) => {
+  const { peer, a } = await world(t);
+  // Idle: the client's own states are the record's (the soul included).
+  a.sendEvent('PlayerInventory', {
+    items: [{ id: 'iron_longsword', n: 1 }, { id: 'misc_soulgem_common', n: 1 }],
+    itemStates: { iron_longsword: [{ n: 1, condition: 37 }], misc_soulgem_common: [{ n: 1, soul: 'scamp' }] },
+  });
+  await new Promise((r) => setTimeout(r, 150));
+  drive(t, a);
+  // The avatar has not caught up: its report lists the sword only.
+  peer.sendEvent('AvatarItemStatesBatch', {
+    entries: [{ id: a.playerId, itemStates: { iron_longsword: [{ n: 1, condition: 30 }] } }],
+  });
+  await a.waitEvent('SelfItemStates');
+  peer.inbox.events.length = 0;
+  a.sendEvent('PlayerInventory', {
+    items: [{ id: 'iron_longsword', n: 1 }, { id: 'misc_soulgem_common', n: 1 }],
+    itemStates: { iron_longsword: [{ n: 1, condition: 30 }], misc_soulgem_common: [{ n: 1, soul: 'scamp' }] },
+  });
+  const st = await peer.waitEvent('AvatarState', (v) => (v as { id?: number })?.id === a.playerId);
+  const body = st.value as { itemStates?: Record<string, { condition?: number; soul?: string }[]> };
+  assert.equal(body.itemStates?.misc_soulgem_common?.[0]?.soul, 'scamp', 'the gem the avatar has not caught up to keeps its soul');
+  assert.equal(body.itemStates?.iron_longsword?.[0]?.condition, 30, "the reported sword takes the peer's wear");
+  // The gem leaves the pack (dropped, sold): the next report drops its state with it.
+  a.sendEvent('PlayerInventory', { items: [{ id: 'iron_longsword', n: 1 }], itemStates: { iron_longsword: [{ n: 1, condition: 30 }] } });
+  await new Promise((r) => setTimeout(r, 150));
+  peer.sendEvent('AvatarItemStatesBatch', {
+    entries: [{ id: a.playerId, itemStates: { iron_longsword: [{ n: 1, condition: 30 }] } }],
+  });
+  await a.waitEvent('SelfItemStates');
+  peer.inbox.events.length = 0;
+  a.sendEvent('PlayerInventory', {
+    items: [{ id: 'iron_longsword', n: 1 }, { id: 'misc_soulgem_common', n: 1 }],
+    itemStates: { iron_longsword: [{ n: 1, condition: 30 }], misc_soulgem_common: [{ n: 1 }] },
+  });
+  const later = await peer.waitEvent('AvatarState', (v) => (v as { id?: number })?.id === a.playerId
+    && Boolean((v as { inventory?: { id: string }[] }).inventory?.some((i) => i.id === 'misc_soulgem_common')));
+  assert.equal((later.value as { itemStates?: Record<string, { soul?: string }[]> }).itemStates?.misc_soulgem_common?.[0]?.soul, undefined,
+    'a new empty gem does not inherit the soul of one that left');
+});

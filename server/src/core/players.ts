@@ -132,6 +132,13 @@ export interface Player {
   // Wall-clock of the peer's newest avatar item-state (wear/charge/soul) report; while fresh
   // the client's own itemStates (inside PlayerInventory) are ignored -- counts still land.
   peerItemStatesAt?: number;
+  /** OT3-961: souls this player picked up from the world (a dropped filled gem: the placement's
+   *  state names the soul), owed to the next inventory declaration that shows a gem of that
+   *  record holding it. While the peer reports the avatar's states the client's souls are never
+   *  taken (the peer fills gems), so without this a picked-up gem's soul lived on the engine
+   *  only: the record, the avatar, a later trade and a relog all lost it. Memory only, bounded,
+   *  each entry used once and expiring (playerstate.ts takePickedSoul). */
+  pickedSouls?: { id: string; soul: string; at: number }[];
   /** OT3-323: the peer's last word on the avatar, for staff /inventory (memory only): the item
    *  count per record its stateful stacks summed to (AvatarItemStatesBatch, every bucket that
    *  sizes its stacks, layout mismatches included), and its bars (AvatarStatsBatch). */
