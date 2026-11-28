@@ -85,6 +85,31 @@ test('WG10: wg_post.hpp plans the same ping-pong as pingpongcanvas.cpp, and WebG
   assert.match(pp, /#ifdef __EMSCRIPTEN__[\s\S]{0,900}const int effectiveSamples = 1;/);
 });
 
+test('WG10 (OT3-252, after OT3-922): the MSAA depth resolve under post keeps the nearest sample of the ENGINE\'s depth convention (reverse-Z in the browser)', opts, () => {
+  const scene = readFileSync(join(DIR, 'wgpu_scene.cpp'), 'utf8');
+  const hpp = readFileSync(join(DIR, 'wgpu_scene.hpp'), 'utf8');
+  const bridge = readFileSync(join(DIR, 'osg', 'osg_wgpu_bridge.cpp'), 'utf8');
+  const post = readFileSync(join(DIR, 'wg_post.cpp'), 'utf8');
+  // The plan of the post targets follows the config, never a hard-wired standard Z.
+  const ensure = scene.slice(scene.indexOf('bool ensurePostTargets('), scene.indexOf('void Scene::beginPostScenePass('));
+  assert.match(ensure, /planPostScene\(cfg\.requestedSamples, cfg\.normals, cfg\.reversedZ\)/);
+  assert.doesNotMatch(ensure, /\/\*reversedZ\*\/ false/);
+  // The config carries the engine's convention, and a change recreates the targets.
+  assert.match(hpp, /bool reversedZ = false;[\s\S]*?&& normals == o\.normals && reversedZ == o\.reversedZ;/);
+  const cfg = bridge.slice(bridge.indexOf('PostSceneConfig postSceneConfig('), bridge.indexOf('bool Recorder::beginPostScene('));
+  assert.match(cfg, /c\.reversedZ = SceneUtil::AutoDepth::isReversed\(\);/);
+  // The scene pass clears to the camera's own depth (0 under reverse-Z), and the resolve shader is
+  // the min/max select planPostScene's DepthResolve picks (resolveNearest is its CPU twin).
+  assert.match(scene, /sceneAttachments\(I\.post, ops, camera\.clearRGBA, camera\.clearDepthValue, colour, depth, views\)/);
+  assert.match(post, /d = select\(min\(d, x\), max\(d, x\), NEAREST_IS_MAX\);/);
+  assert.match(post, /ensureDepthResolvePipeline\(t\.plan\.depth == DepthResolve::NearestMax\)/);
+  // The engine sets that clear value itself (depth.cpp), on the viewer camera the post scene is.
+  const depth = join(ROOT, 'openmw', 'components', 'sceneutil', 'depth.cpp');
+  if (existsSync(depth)) assert.match(readFileSync(depth, 'utf8'), /camera->setClearDepth\(AutoDepth::isReversed\(\) \? 0\.0 : 1\.0\);/);
+  const rm = join(ROOT, 'openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp');
+  if (existsSync(rm)) assert.match(readFileSync(rm, 'utf8'), /SceneUtil::setCameraClearDepth\(mViewer->getCamera\(\)\);/);
+});
+
 const MYGUI = join(ROOT, 'openmw', 'components', 'myguiplatform', 'myguirendermanager.cpp');
 test('WG11: the GUI vertex layout matches what myguirendermanager.cpp feeds GL, and MyGUI clips on the CPU', existsSync(MYGUI) ? opts : { skip: 'openmw/ is not present' }, () => {
   const src = readFileSync(MYGUI, 'utf8');

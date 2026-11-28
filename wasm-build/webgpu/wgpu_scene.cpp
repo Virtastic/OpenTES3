@@ -1380,9 +1380,9 @@ namespace OmwWgpu
         bool ensurePostTargets(const PostSceneConfig& cfg)
         {
             namespace post_ = omw::wg::post;
-            // The scene pass is a texture pass: standard Z whatever the canvas uses (passConvention).
-            const post_::MsaaPlan plan = post_::planMsaa(post_::Renderer::WebGPU, cfg.requestedSamples, true, cfg.normals,
-                /*reversedZ*/ false);
+            // The scene pass keeps the engine's depth convention per draw (OT3-922: reverse-Z in
+            // Chrome), so the depth resolve keeps the nearest sample under THAT convention.
+            const post_::MsaaPlan plan = post_::planPostScene(cfg.requestedSamples, cfg.normals, cfg.reversedZ);
             TexFormat f = renderTargetFormat(cfg.colourInternalFormat);
             if (f != TexFormat::RGBA16Float && f != TexFormat::RGBA8Unorm)
                 f = TexFormat::RGBA8Unorm;
@@ -2473,7 +2473,7 @@ namespace OmwWgpu
         WGPURenderPassColorAttachment colour[2] = {};
         WGPURenderPassDepthStencilAttachment depth = {};
         WGPUTextureView views[5] = {};
-        // Standard Z: GL's clear depth (1) as the camera sets it.
+        // The camera's own clear depth (setCameraClearDepth: 0 under the engine's reverse-Z, else 1).
         const std::size_t n
             = omw::wg::post::sceneAttachments(I.post, ops, camera.clearRGBA, camera.clearDepthValue, colour, depth, views);
         WGPURenderPassDescriptor d = {};
@@ -2498,7 +2498,7 @@ namespace OmwWgpu
         I.passDepth = TexFormat::Depth32Float;
         I.passSamples = static_cast<std::uint8_t>(ops.multisampled ? I.post.plan.sceneSamples : 1);
         I.passConv = PassConvention();
-        I.passConv.reversedZ = false;
+        I.passConv.reversedZ = false; // no bridge-imposed reverse: the engine's depth per draw (OT3-922)
         I.passConv.flipY = true; // rows in GL order: post samples them as GL does
         I.passClip = false;
         I.lastTarget = camera;

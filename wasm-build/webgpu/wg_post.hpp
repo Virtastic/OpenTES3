@@ -114,7 +114,7 @@ namespace omw::wg::post
     {
         None,       // single-sample scene: depth goes straight to the sampled texture
         NearestMin, // standard Z: the nearest sample is the smallest depth
-        NearestMax, // reversed Z (the WebGPU scene, wg_shadows.hpp): the nearest is the largest
+        NearestMax, // reversed Z (the engine's in the browser, OT3-922): the nearest is the largest
     };
 
     struct MsaaPlan
@@ -153,6 +153,29 @@ namespace omw::wg::post
         // technique asks for it.
         p.normalsTarget = postProcessing && normalsRequested;
         return p;
+    }
+
+    // The plan of the WebGPU scene pass that renders into the post targets. Its depth carries the
+    // ENGINE's convention, not one the bridge imposes (OT3-922: the bridge leaves a ZERO_TO_ONE
+    // reversed projection alone, AutoDepth's mirrored compares apply, and the scene camera clears
+    // to depth.cpp setCameraClearDepth's value). In the browser the engine runs reverse-Z
+    // (Chrome's WebGL2 has EXT_clip_control: SceneUtil::AutoDepth::isReversed()), so the nearest
+    // sample is the LARGEST depth and the background is the cleared 0. A resolve that kept the
+    // minimum there would hand omwfx the farthest sample of every edge pixel, the sky's 0 along
+    // every silhouette (bloomlinear's is_sky test, debug's depth view).
+    inline MsaaPlan planPostScene(int requestedSamples, bool normals, bool engineReversedZ)
+    {
+        return planMsaa(Renderer::WebGPU, requestedSamples, true, normals, engineReversedZ);
+    }
+
+    // CPU twin of wg_post.cpp kDepthResolveWgsl (one pixel): the sample the resolve keeps.
+    inline float resolveNearest(const float* samples, int n, DepthResolve how)
+    {
+        float d = samples[0];
+        for (int s = 1; s < n; ++s)
+            d = how == DepthResolve::NearestMax ? (samples[s] > d ? samples[s] : d)
+                                                : (samples[s] < d ? samples[s] : d);
+        return d;
     }
 
     // WebGPU rejects a pipeline with alphaToCoverageEnabled at sample count 1; GL ignores the mode

@@ -187,10 +187,14 @@ namespace OmwWgpu
         std::uint32_t colourInternalFormat = 0; // Tex_Scene's GL internal format (RGBA8, or RGBA16F with HDR)
         int requestedSamples = 0; // [Video] antialiasing; WebGPU uses 1 or 4 (wg_post planMsaa)
         bool normals = false;     // a normals attachment for omw_SamplerNormals (see docs/WEBGPU.md WG10)
+        // The engine's depth convention (SceneUtil::AutoDepth::isReversed(); reverse-Z in Chrome):
+        // the scene pass keeps it per draw (OT3-922), so the MSAA depth resolve keeps the largest
+        // sample under it (wg_post planPostScene).
+        bool reversedZ = false;
         bool operator==(const PostSceneConfig& o) const
         {
             return width == o.width && height == o.height && colourInternalFormat == o.colourInternalFormat
-                && requestedSamples == o.requestedSamples && normals == o.normals;
+                && requestedSamples == o.requestedSamples && normals == o.normals && reversedZ == o.reversedZ;
         }
     };
 
@@ -234,9 +238,10 @@ namespace OmwWgpu
         bool dispatch(const ComputeSource& compute);
 
         // ---- WG10 post-processing (OT3-252) ----
-        // Opens the scene camera's pass on the post targets (created or resized for `cfg`): standard
-        // Z, rows in GL order (a texture pass), multisampled when cfg asks, colour resolved at the
-        // end of each segment. `camera` gives the clears; Scene::dispatch reopens it with loads.
+        // Opens the scene camera's pass on the post targets (created or resized for `cfg`): the
+        // engine's own depth convention per draw (OT3-922; cfg.reversedZ says which), rows in GL
+        // order (a texture pass), multisampled when cfg asks, colour resolved at the end of each
+        // segment. `camera` gives the clears; Scene::dispatch reopens it with loads.
         void beginPostScenePass(const PassTarget& camera, const PostSceneConfig& cfg);
         // True once the scene camera rendered into the post targets this frame.
         bool postSceneRendered() const;

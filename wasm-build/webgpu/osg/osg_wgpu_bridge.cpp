@@ -1790,6 +1790,9 @@ namespace
         // glDisablei, so mNormalsSupported and mNormals stay false and the scene shaders are
         // compiled, and baked by WG5, with disableNormals=1: nothing writes a second output).
         c.normals = false;
+        // OT3-922: the scene pass keeps the engine's depth per draw; in the browser that is reverse-Z
+        // (the camera clears to 0, AutoDepth tests GEQUAL), so the MSAA depth resolve keeps the max.
+        c.reversedZ = SceneUtil::AutoDepth::isReversed();
         return c;
     }
 
@@ -1800,7 +1803,7 @@ namespace
             return false;
         Scene::instance().beginPostScenePass(t, postSceneConfig(*pp, frame));
         conv = PassConvention();
-        conv.reversedZ = false;
+        conv.reversedZ = false; // no bridge-imposed reverse: GL's own per draw (OT3-922)
         conv.flipY = true; // a texture pass: rows in GL order, as post reads them
         logOnce("post:scene", "[gpu] post: the scene renders into the post targets");
         (void)state;

@@ -173,8 +173,34 @@ static void frameAroundChain()
     CHECK(!reopen.colourClear && !reopen.depthClear && reopen.storeMsColour);
     const ScenePassOps one = scenePassOps(planMsaa(Renderer::WebGPU, 0, true, false, false), true, false);
     CHECK(!one.multisampled && !one.resolveColour && !one.resolveDepth && one.colourClear && !one.depthClear);
-    // The post scene pass is a texture pass: standard Z, so the depth resolve keeps the minimum.
-    CHECK(planMsaa(Renderer::WebGPU, 4, true, false, false).depth == DepthResolve::NearestMin);
+    // A standard-Z engine (no EXT_clip_control): the depth resolve keeps the minimum.
+    CHECK(planPostScene(4, false, false).depth == DepthResolve::NearestMin);
+}
+
+// OT3-252 after OT3-922: the post scene pass carries the engine's depth, which is reverse-Z in the
+// browser (the scene camera clears to 0, AutoDepth tests GEQUAL). An edge pixel of a wall against
+// the sky holds the sky's cleared 0 in some samples and the wall in the others; omwfx must get the
+// wall (the nearest), as a single-sample scene would have drawn it at the pixel centre.
+static void postDepthFollowsEngine()
+{
+    const float clearReversed = 0.f, wall = 0.37f; // reversed: larger = nearer
+    const float edge[4] = { clearReversed, wall, wall, clearReversed };
+    const MsaaPlan reversed = planPostScene(4, false, /*engineReversedZ*/ true);
+    CHECK(reversed.depth == DepthResolve::NearestMax);
+    CHECK(resolveNearest(edge, 4, reversed.depth) == wall);
+    // The plan the scene used before (reversedZ hard-wired false) kept the sky along every edge.
+    CHECK(resolveNearest(edge, 4, planMsaa(Renderer::WebGPU, 4, true, false, false).depth) == clearReversed);
+    // Standard Z (clear 1, LEQUAL): the wall is the minimum.
+    const float clearStandard = 1.f, wallStd = 0.63f;
+    const float edgeStd[4] = { clearStandard, wallStd, clearStandard, clearStandard };
+    CHECK(resolveNearest(edgeStd, 4, planPostScene(4, false, false).depth) == wallStd);
+    // A fully covered or fully empty pixel resolves to itself under either plan.
+    const float sky[4] = { clearReversed, clearReversed, clearReversed, clearReversed };
+    CHECK(resolveNearest(sky, 4, reversed.depth) == clearReversed);
+    // No MSAA: nothing to resolve, whatever the convention; the scene pass ops agree.
+    CHECK(planPostScene(0, false, true).depth == DepthResolve::None);
+    CHECK(!scenePassOps(planPostScene(1, false, true), true, true).resolveDepth);
+    CHECK(scenePassOps(planPostScene(4, false, true), true, true).resolveDepth);
 }
 
 int main()
@@ -185,5 +211,6 @@ int main()
     noFeedbackAnyChain();
     msaa();
     frameAroundChain();
+    postDepthFollowsEngine();
     return CHECK_DONE();
 }
