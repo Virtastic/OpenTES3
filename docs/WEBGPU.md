@@ -28,7 +28,7 @@ The rules this work keeps:
 | OT3-245 | WG3 build | **done, baked 2026-11-23** (`morrowind:webgpu` at 8530ee0d: compiles and links with emdawnwebgpu v20260423.175430 on emsdk 6.0.1, MEMORY64 + pthreads + wasm exceptions) | `OMW_WEBGPU=1`: link-openmw.sh, Dockerfile `ARG OMW_WEBGPU=0` (local bake command below) |
 | OT3-246 | WG4 device bring-up | **compiled and linked 2026-11-23, boot not yet run** | `wasm-build/webgpu/omw_webgpu.cpp` (syntax-checked against webgpu-headers only) |
 | OT3-247 | WG5 shaders | **run: 105/105 sources translate + validate, 68 programs match, sidecars written** (host permutations; no browser capture yet) | `wasm-build/webgpu/{wgsl-bake,wgsl-prep,permutations}.mjs`, `tools/shader_expand.cpp`, `fetch-shader-tools.sh` (below) |
-| OT3-248 | WG6 core scene | **recording path written, unbaked; WG5 sidecars exist (run wgsl-bake before the image bake).** Textures (2026-11-23): RGB DXT1 native when scanned opaque, BC without mips native, RGBX alpha, 16-bit DDS, per-frame pipeline count; host-tested, em++ syntax-checked | `wasm-build/webgpu/{scene_logic,wgpu_scene}.{hpp,cpp}`, `webgpu/osg/osg_wgpu_bridge.cpp`; host test `webgpu/test/scene_logic_test.cpp` |
+| OT3-248 | WG6 core scene | **baked and run: s988-vista (retail Seyda Neen, low + high) PASSES on WebGPU at 17eabffd on the Arc, no WGSL miss.** Textures (2026-11-23): RGB DXT1 native when scanned opaque, BC without mips native, RGBX alpha, 16-bit DDS, per-frame pipeline count. 2026-11-28 (unbaked): depth-stencil sampling views in the depth format (the 17eabffd capture lost 42-59 frames to invalid command buffers), groundcover instancing (divisor arrays per instance, stride-0 per-draw/constant inputs), s988 fails a WebGPU client on a WebGPU validation error. Left: the walk at night and in an interior (OT3-966); host-tested, em++ syntax-checked | `wasm-build/webgpu/{scene_logic,wgpu_scene}.{hpp,cpp}`, `webgpu/osg/osg_wgpu_bridge.cpp`; host test `webgpu/test/scene_logic_test.cpp` |
 | OT3-249 | WG7 sky/weather | **written on the WG6 path, unbaked** (2026-11-27: sun flash/glare occlusion queries, osgParticle parity, weather-particle permutations); host-tested, em++ syntax-checked | particles and sun queries in `webgpu/osg/osg_wgpu_bridge.cpp` (`recordParticles`, `recordQuery`), query sets in `webgpu/wgpu_scene.cpp`, `particleAxes`/`occlusionGrid`/`OcclusionBook` in `scene_logic` (host-tested), `permutations.mjs` weather entries |
 | OT3-250 | WG8 water | **written on the WG6 path, unbaked** (2026-11-27: the bake emits the `.clip` vertex variants, the ripple WGSL validates with naga; the dock/interior walk is left) | RTT passes + clip mode in `webgpu/wgpu_scene.cpp`, ripples in `webgpu/osg/osg_wgpu_bridge.cpp`, hand WGSL `webgpu/wgsl/templates/core/ripples_*.comp.wgsl`, clip variants `wgsl-prep.mjs` `clipDistancesVariant`; tests `server/test/webgpu-wgsl.test.ts` (OT3-250) |
 | OT3-251 | WG9 shadows | **wired on the WG6 path, unbaked** (2026-11-24: cascades as layers of one depth32float 2D array per view, sidecar-driven depth + comparison binding, fake/fallback maps lit; 2026-11-28 record: the scene follows the engine's reverse-Z per draw (OT3-922), shadow maps standard Z, bias parity by analysis); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_shadows.{hpp,cpp}`, "shadows" block of `webgpu/wgpu_scene.cpp`, `shadowCompare` in the bridge; host test `webgpu/test/wg_shadows_test.cpp` |
@@ -731,6 +731,23 @@ composite maps (recorded since 2026-11-24, below: verify in a capture); (the pos
 record nothing in a frame; `osg::Observer` covers deletion, but an address reused within one frame
 is not; then the acceptance walk (Seyda Neen, Balmora night, one interior, side by side with
 WebGL2; MP movement scenario with `HARNESS_RENDERER=webgpu`).
+
+**Audit 2026-11-28 (OT3-248) against the 17eabffd s988 WebGPU capture** (both clients'
+`client-*.log` and `shaders-*.json`): WGSL misses 0 (every captured permutation key, the WebGL2
+runs' too, is in permutations.mjs or captured-keys.txt), missingModules 0, no "not recorded" class.
+The one WebGPU error was the depth-stencil view (fixed, above). The rest of the log is GL parity:
+"uniform not found ... (never set on this program: 0, the GL default)" and "texture missing:
+sampler '<declared, unsampled>' (sampler uniform unset: declaration index)" (reflectionMap,
+lastShader, opaqueDepthTex from lib/core/fragment.glsl, the sky's maskMap outside the moon pass), the
+moon's 0x0 `Texture2D` ("render target format 0x0000"), and one frame that outgrew the uniform
+ring (OT3-967). By area: objects, terrain (+ composite maps), particles (WG7), UV/TexMat animation
+(OT3-924) and fog (`osg_Fog_*` from StateUpdater, `skyBlending`'s sky texture in the post-target
+pass, GL row order) ride the generic recording; per-object light lists (LightManager's cached
+light-list StateSet: `LightBuffer[@maxLights]`, `PointLightCount`) are uniforms the GL program
+last received; skinned/morphed actors are their per-frame output geometry (above); Tex_OpaqueDepth
+is unwritten on WebGL2 too (transparentpass.cpp, `__EMSCRIPTEN__`), so soft particles match.
+Groundcover was broken (instancing, fixed above); retail has none. Not proven yet: night, an
+interior and the MP movement scenario on WebGPU (OT3-966).
 
 **Terrain composite maps (2026-11-24, OT3-248), written, unbaked.** A distant terrain chunk (chunk
 size >= 1 cell: the far ring) samples a composite map, an imageless 512x512 RGBA8 `Texture2D`
