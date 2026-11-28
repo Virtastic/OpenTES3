@@ -106,7 +106,7 @@ export function encodePng({ width, height, data }) {
 }
 
 /** Box-downscale by an integer factor; returns RGB floats { width, height, rgb: Float32Array }. */
-function downscale(img, scale) {
+export function downscale(img, scale) {
   const w = Math.max(1, Math.floor(img.width / scale)), h = Math.max(1, Math.floor(img.height / scale));
   const rgb = new Float32Array(w * h * 3), n = scale * scale;
   for (let y = 0; y < h; y++) {
@@ -125,8 +125,9 @@ function downscale(img, scale) {
   return { width: w, height: h, rgb };
 }
 
-const MAX_YIQ = 35215; // the YIQ distance of black against white (pixelmatch)
-function yiqDelta(r1, g1, b1, r2, g2, b2) {
+export const MAX_YIQ = 35215; // the YIQ distance of black against white (pixelmatch)
+/** The squared YIQ distance of two RGB colours (0..MAX_YIQ), pixelmatch's metric. */
+export function yiqDelta(r1, g1, b1, r2, g2, b2) {
   const y = (r1 - r2) * 0.29889531 + (g1 - g2) * 0.58662247 + (b1 - b2) * 0.11448223;
   const i = (r1 - r2) * 0.59597799 - (g1 - g2) * 0.27417610 - (b1 - b2) * 0.32180189;
   const q = (r1 - r2) * 0.21147017 - (g1 - g2) * 0.52261711 + (b1 - b2) * 0.31114694;
