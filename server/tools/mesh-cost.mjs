@@ -1,0 +1,743 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// OT3-214: rank the vanilla meshes by what they cost the web build, to pick the hand-fix list.
+//
+//   node tools/mesh-cost.mjs --data-dir <Data Files> [--out ../docs/MESH-HANDFIX.md] [--json f] [--top 100]
+//
+// Read-only. It reads the three retail BSAs (directory, then each .nif and each texture's header)
+// and the three masters (records with a model, plus every CELL reference), and writes a ranked
+// table of mesh names and numbers. No mesh, texture or record data is written anywhere.
+//
+// What a mesh costs here, per drawn copy (the loader's rules, components/nifosg/nifloader.cpp):
+//   - draws: the draw calls left after SceneUtil::Optimizer's MERGE_GEOMETRY: static shapes that
+//     share one effective state (texturing, alpha, material, vertex colour, z-buffer, specular,
+//     wireframe, stencil properties, inherited down the tree) merge into one; a skinned,
+//     particle or controlled shape (or one under a controlled node) stays its own draw;
+//   - tris: triangles actually drawn (degenerate ones are dropped by the OT3-210 cleanup pass, so
+//     they are counted apart); shapes under the RootCollisionNode, under a hidden node without a
+//     NiVisController, or named shadow / tri shadow / tri editormarker are not drawn;
+//   - blended tris: triangles drawn with alpha blending (sorted, never batched, overdraw);
+//   - texture MB: GPU bytes of the textures it binds (DXT as stored, anything else as RGBA8),
+//     with mipmaps, split evenly between the meshes that use the same file.
+// The score (one unit is about one extra draw call on WebGL2):
+//   score = draws + tris/1000 + blendedTris/1000 + textureMB + wastedVerts/1000 + hiddenTris/1000
+// where wastedVerts are exact duplicate vertices (same position, normal, UVs and colour) and
+// hiddenTris the triangles of shapes loaded but never seen (zero scale). World cost of a placed
+// model = (draws + tris/1000 + blendedTris/1000) x placements + textureMB.
+
+import { closeSync, openSync, readSync, writeFileSync, existsSync } from 'node:fs';
+import { join, basename } from 'node:path';
+import { readRecords, sub, zstr } from './esm-reader.mjs';
+
+// ---------------------------------------------------------------------------------------- BSA
+
+/** Parse a TES3 BSA (0x100) directory from its first 12 + hashOffset + 8*count bytes. */
+export function parseBsaDirectory(head) {
+  if (head.length < 12 || head.readUInt32LE(0) !== 0x100) throw new Error('not a TES3 BSA');
+  const hashOffset = head.readUInt32LE(4), count = head.readUInt32LE(8);
+  const dataBase = 12 + hashOffset + 8 * count;
+  if (head.length < dataBase) throw new Error('BSA directory truncated');
+  const nameBlock = head.subarray(12 + 12 * count, 12 + hashOffset);
+  const files = new Map();
+  for (let i = 0; i < count; i++) {
+    const size = head.readUInt32LE(12 + 8 * i), off = head.readUInt32LE(16 + 8 * i);
+    const no = head.readUInt32LE(12 + 8 * count + 4 * i);
+    const end = nameBlock.indexOf(0, no);
+    const name = nameBlock.toString('latin1', no, end < 0 ? nameBlock.length : end).toLowerCase().replace(/\//g, '\\');
+    files.set(name, { off: dataBase + off, size });
+  }
+  return { dataBase, files };
+}
+
+/** Open archives in load order; later archives win a name, as in the engine's VFS. */
+export function openArchives(paths) {
+  const files = new Map();
+  const fds = [];
+  for (const p of paths) {
+    const fd = openSync(p, 'r'); fds.push(fd);
+    const h = Buffer.alloc(12); readSync(fd, h, 0, 12, 0);
+    if (h.readUInt32LE(0) !== 0x100) throw new Error(`${p}: not a TES3 BSA`);
+    const len = 12 + h.readUInt32LE(4) + 8 * h.readUInt32LE(8);
+    const head = Buffer.alloc(len); readSync(fd, head, 0, len, 0);
+    for (const [n, e] of parseBsaDirectory(head).files) files.set(n, { fd, archive: basename(p), ...e });
+  }
+  const read = (name, max) => {
+    const e = files.get(name); if (!e) return undefined;
+    const n = max ? Math.min(max, e.size) : e.size;
+    const b = Buffer.alloc(n); readSync(e.fd, b, 0, n, e.off); return b;
+  };
+  return { files, read, close: () => fds.forEach((fd) => closeSync(fd)) };
+}
+
+// ---------------------------------------------------------------------------------------- NIF
+
+class Stop extends Error {}
+
+class R {
+  constructor(b) { this.b = b; this.p = 0; }
+  need(n) { if (this.p + n > this.b.length) throw new RangeError('past end of file'); }
+  u8() { this.need(1); return this.b[this.p++]; }
+  u16() { this.need(2); const v = this.b.readUInt16LE(this.p); this.p += 2; return v; }
+  u32() { this.need(4); const v = this.b.readUInt32LE(this.p); this.p += 4; return v; }
+  i32() { this.need(4); const v = this.b.readInt32LE(this.p); this.p += 4; return v; }
+  f32() { this.need(4); const v = this.b.readFloatLE(this.p); this.p += 4; return v; }
+  skip(n) { this.need(n); this.p += n; }
+  floats(n) { this.need(4 * n); const a = new Float32Array(n); for (let i = 0; i < n; i++) a[i] = this.b.readFloatLE(this.p + 4 * i); this.p += 4 * n; return a; }
+  shorts(n) { this.need(2 * n); const a = new Uint16Array(n); for (let i = 0; i < n; i++) a[i] = this.b.readUInt16LE(this.p + 2 * i); this.p += 2 * n; return a; }
+  refs() { const n = this.u32(); this.need(4 * n); const a = []; for (let i = 0; i < n; i++) a.push(this.i32()); return a; }
+  str() { const n = this.u32(); if (n > 4096) throw new RangeError('string length'); this.need(n); const s = this.b.toString('latin1', this.p, this.p + n); this.p += n; return s; }
+}
+
+const HEADER = 'NetImmerse File Format, Version 4.0.0.2';
+const NODES = new Set(['NiNode', 'NiBillboardNode', 'RootCollisionNode', 'AvoidNode', 'NiBSAnimationNode', 'NiBSParticleNode']);
+const SIMPLE_PROPS = { NiZBufferProperty: 0, NiSpecularProperty: 0, NiWireframeProperty: 0, NiDitherProperty: 0, NiShadeProperty: 0, NiVertexColorProperty: 8, NiStencilProperty: 29, NiFogProperty: 16 };
+const PARTICLE_MODS = new Set(['NiParticleGrowFade', 'NiParticleColorModifier', 'NiGravity', 'NiParticleBomb', 'NiPlanarCollider', 'NiSphericalCollider', 'NiParticleRotation']);
+
+/**
+ * Parse a Morrowind-era NIF (4.0.0.2) into its block list and roots. Never throws: a block type
+ * the walk does not know ends it (`stoppedAt`), a short or malformed file sets `error`; what was
+ * read before stays usable.
+ */
+export function parseNif(buf) {
+  const out = { blocks: [], roots: [], stoppedAt: null, error: null };
+  const nl = buf.indexOf(0x0a);
+  if (nl < 0 || buf.toString('latin1', 0, nl) !== HEADER) { out.error = 'not a 4.0.0.2 NIF'; return out; }
+  const r = new R(buf); r.p = nl + 1;
+  let last = '(header)';
+  try {
+    r.u32();
+    const n = r.u32();
+    const keys = (comp, rot) => {
+      // nifkey.hpp: linear(1)/constant(5) = time+value, quadratic(2) = +2 tangents, TCB(3) = +3 floats, XYZ(4) rotations
+      const count = r.u32(); if (!count) return;
+      const t = r.u32();
+      if (t === 4 && rot) { r.u32(); for (let i = 0; i < 3; i++) keys(1); return; }
+      if (![1, 2, 3, 5].includes(t)) throw new Stop(`key type ${t}`);
+      r.skip(count * (4 + 4 * comp + (t === 2 ? 8 * comp : t === 3 ? 12 : 0)));
+    };
+    const objnet = (o) => { o.name = r.str(); o.extra = r.i32(); o.ctrl = r.i32(); return o; };
+    const avobject = (o) => {
+      objnet(o);
+      o.flags = r.u16(); r.skip(12 + 36); o.scale = r.f32(); r.skip(12);
+      o.props = r.refs();
+      if (r.u32()) { const t = r.u32(); if (t === 0) r.skip(16); else if (t === 1) r.skip(60); else throw new Stop(`bound ${t}`); }
+      return o;
+    };
+    const timectrl = (o) => { o.next = r.i32(); o.flags = r.u16(); r.skip(16); o.target = r.i32(); return o; };
+    const geomData = (o) => {
+      const nv = r.u16(); o.nv = nv;
+      o.verts = r.u32() ? r.floats(3 * nv) : null;
+      o.normals = r.u32() ? r.floats(3 * nv) : null;
+      r.skip(16);
+      o.colors = r.u32() ? r.floats(4 * nv) : null;
+      const nuv = r.u16();
+      o.uvSets = r.u32() ? nuv : 0;
+      o.uvs = o.uvSets ? r.floats(2 * nv * o.uvSets) : null;
+      return o;
+    };
+    for (let bi = 0; bi < n; bi++) {
+      const type = r.str();
+      last = type;
+      const b = { type };
+      if (NODES.has(type)) {
+        b.kind = 'node'; avobject(b); b.children = r.refs(); b.effects = r.refs();
+      } else if (type === 'NiTriShape' || type === 'NiTriStrips' || type === 'NiAutoNormalParticles' || type === 'NiRotatingParticles') {
+        b.kind = 'shape'; b.particles = type.endsWith('Particles'); avobject(b); b.data = r.i32(); b.skin = r.i32();
+      } else if (type === 'NiTriShapeData') {
+        b.kind = 'tridata'; geomData(b);
+        b.numTris = r.u16(); const ni = r.u32(); b.tris = r.shorts(ni); b.strips = false;
+        const groups = r.u16(); for (let i = 0; i < groups; i++) r.skip(2 * r.u16());
+      } else if (type === 'NiTriStripsData') {
+        b.kind = 'tridata'; geomData(b);
+        b.numTris = r.u16(); const ns = r.u16(); const lens = r.shorts(ns);
+        b.stripList = []; for (const l of lens) b.stripList.push(r.shorts(l)); b.strips = true;
+      } else if (type === 'NiAutoNormalParticlesData' || type === 'NiRotatingParticlesData') {
+        b.kind = 'pdata'; geomData(b); b.numParticles = r.u16(); r.skip(4); r.u16();
+        if (r.u32()) r.skip(4 * b.nv);
+        if (type === 'NiRotatingParticlesData' && r.u32()) r.skip(16 * b.nv);
+      } else if (type === 'NiTexturingProperty') {
+        b.kind = 'prop'; objnet(b); b.flags = r.u16(); r.u32();
+        const count = r.u32(); b.slots = [];
+        for (let i = 0; i < count; i++) {
+          if (!r.u32()) continue;
+          const src = r.i32(), clamp = r.u32(); r.u32(); const uvSet = r.u32(); r.skip(4 + 2);
+          if (i === 5) r.skip(8 + 16); // bump map: luma scale+offset, 2x2 matrix
+          b.slots.push({ slot: i, src, uvSet, clamp });
+        }
+      } else if (type === 'NiSourceTexture') {
+        b.kind = 'srctex'; objnet(b); b.external = !!r.u8();
+        if (b.external) b.file = r.str(); else { r.u8(); b.pixel = r.i32(); }
+        r.skip(12 + 1);
+      } else if (type === 'NiPixelData') {
+        b.kind = 'pixel'; b.format = r.u32(); r.skip(16); b.bpp = r.u32(); r.skip(8); r.i32();
+        const mips = r.u32(); r.u32(); b.mips = [];
+        for (let i = 0; i < mips; i++) b.mips.push([r.u32(), r.u32(), r.u32()]);
+        b.bytes = r.u32(); r.skip(b.bytes);
+      } else if (type === 'NiPalette') {
+        r.u8(); r.skip(4 * r.u32());
+      } else if (type === 'NiAlphaProperty') {
+        b.kind = 'prop'; objnet(b); const at0 = r.p; b.flags = r.u16(); b.threshold = r.u8(); b.sig = buf.toString('hex', at0, r.p);
+      } else if (type === 'NiMaterialProperty') {
+        b.kind = 'prop'; objnet(b); const at0 = r.p; b.flags = r.u16(); r.skip(4 * 13); b.alpha = r.f32(); b.sig = buf.toString('hex', at0, r.p);
+      } else if (type in SIMPLE_PROPS) {
+        b.kind = 'prop'; objnet(b); const at0 = r.p; b.flags = r.u16(); r.skip(SIMPLE_PROPS[type]); b.sig = buf.toString('hex', at0, r.p);
+      } else if (type === 'NiStringExtraData') {
+        b.next = r.i32(); r.u32(); b.kind = 'extra'; b.string = r.str();
+      } else if (type === 'NiTextKeyExtraData') {
+        b.next = r.i32(); r.u32(); const k = r.u32(); for (let i = 0; i < k; i++) { r.f32(); r.str(); }
+      } else if (type === 'NiVertWeightsExtraData') {
+        r.i32(); r.u32(); r.skip(4 * r.u16());
+      } else if (type === 'NiSequenceStreamHelper') {
+        objnet(b);
+      } else if (type === 'NiKeyframeController' || type === 'NiVisController' || type === 'NiAlphaController'
+        || type === 'NiRollController' || type === 'NiMaterialColorController' || type === 'NiLightColorController') {
+        b.kind = 'ctrl'; timectrl(b); r.i32();
+      } else if (type === 'NiGeomMorpherController') {
+        b.kind = 'ctrl'; timectrl(b); r.i32(); r.u8();
+      } else if (type === 'NiUVController') {
+        b.kind = 'ctrl'; timectrl(b); r.u16(); r.i32();
+      } else if (type === 'NiLookAtController') {
+        b.kind = 'ctrl'; timectrl(b); r.i32();
+      } else if (type === 'NiPathController') {
+        b.kind = 'ctrl'; timectrl(b); r.i32(); r.f32(); r.f32(); r.u16(); r.i32(); r.i32();
+      } else if (type === 'NiFlipController') {
+        b.kind = 'ctrl'; timectrl(b); r.u32(); r.f32(); r.f32(); r.refs();
+      } else if (type === 'NiParticleSystemController' || type === 'NiBSPArrayController') {
+        b.kind = 'ctrl'; timectrl(b);
+        r.skip(6 * 4 + 12 + 16 + 3 * 4); r.u8(); r.skip(3 * 4); r.u16(); r.skip(12); r.i32();
+        r.u16(); r.f32(); r.u16(); r.f32(); r.f32();
+        const np = r.u16(); r.u16(); r.skip(40 * np); r.i32();
+        r.i32(); r.i32(); r.u8();
+      } else if (PARTICLE_MODS.has(type)) {
+        r.i32(); r.i32();
+        if (type === 'NiParticleGrowFade') r.skip(8);
+        else if (type === 'NiParticleColorModifier') r.i32();
+        else if (type === 'NiGravity') r.skip(4 + 4 + 4 + 12 + 12);
+        else if (type === 'NiParticleBomb') r.skip(16 + 8 + 24);
+        else if (type === 'NiPlanarCollider') r.skip(4 + 8 + 12 + 12 + 12 + 12 + 4);
+        else if (type === 'NiSphericalCollider') r.skip(4 + 4 + 12);
+        else if (type === 'NiParticleRotation') r.skip(1 + 12 + 4);
+      } else if (type === 'NiKeyframeData') {
+        keys(4, true); keys(3); keys(1);
+      } else if (type === 'NiMorphData') {
+        const nm = r.u32(), nvm = r.u32(); r.u8();
+        for (let i = 0; i < nm; i++) {
+          const c = r.u32(), t = r.u32();
+          if (c && ![1, 2, 3, 5].includes(t)) throw new Stop(`morph key ${t}`);
+          r.skip(c * (8 + (t === 2 ? 8 : t === 3 ? 12 : 0))); r.skip(12 * nvm);
+        }
+      } else if (type === 'NiUVData') {
+        for (let i = 0; i < 4; i++) keys(1);
+      } else if (type === 'NiFloatData') keys(1);
+      else if (type === 'NiColorData') keys(4);
+      else if (type === 'NiPosData') keys(3);
+      else if (type === 'NiVisData') r.skip(5 * r.u32());
+      else if (type === 'NiSkinInstance') {
+        b.kind = 'skin'; r.i32(); r.i32(); b.bones = r.refs();
+      } else if (type === 'NiSkinData') {
+        r.skip(52); const nb = r.u32(); r.i32();
+        for (let i = 0; i < nb; i++) { r.skip(52 + 16); r.skip(6 * r.u16()); }
+      } else if (type === 'NiAmbientLight' || type === 'NiDirectionalLight' || type === 'NiPointLight' || type === 'NiSpotLight') {
+        b.kind = 'effect'; avobject(b); r.skip(4 * r.u32()); r.skip(4 + 36);
+        if (type === 'NiPointLight' || type === 'NiSpotLight') r.skip(12);
+        if (type === 'NiSpotLight') r.skip(8);
+      } else if (type === 'NiTextureEffect') {
+        b.kind = 'effect'; avobject(b); r.skip(4 * r.u32());
+        r.skip(36 + 12 + 4 + 4 + 4 + 4); b.texture = r.i32(); r.u8(); r.skip(16 + 4 + 2); // clip plane flag (u8), plane, PS2 shorts, unknown
+      } else if (type === 'NiCamera') {
+        avobject(b); r.skip(6 * 4 + 5 * 4); r.i32(); r.skip(4);
+      } else {
+        throw new Stop(type);
+      }
+      out.blocks.push(b);
+    }
+    const nr = r.u32();
+    for (let i = 0; i < nr; i++) out.roots.push(r.i32());
+    if (r.p !== buf.length) out.error = `${buf.length - r.p} trailing bytes`;
+  } catch (e) {
+    if (e instanceof Stop) out.stoppedAt = e.message;
+    else out.error = `${e.message} (in or after ${last})`;
+  }
+  return out;
+}
+
+// --------------------------------------------------------------------------------- textures
+
+/** GPU-side facts of a texture file from its header: { w, h, format, alpha, gpuBytes }. */
+export function textureInfo(head, name) {
+  const withMips = (bytes) => Math.round((bytes * 4) / 3);
+  if (head.length >= 128 && head.toString('latin1', 0, 4) === 'DDS ') {
+    const h = head.readUInt32LE(12), w = head.readUInt32LE(16), pfFlags = head.readUInt32LE(80);
+    const four = head.toString('latin1', 84, 88), bits = head.readUInt32LE(88), aMask = head.readUInt32LE(104);
+    if (pfFlags & 4) {
+      const bpp = four === 'DXT1' ? 0.5 : 1;
+      return { w, h, format: four, alpha: four === 'DXT1' ? !!(pfFlags & 1) : true, maybeAlpha: four === 'DXT1', gpuBytes: withMips(w * h * bpp) };
+    }
+    return { w, h, format: `RGB${bits}`, alpha: !!(pfFlags & 1) && aMask !== 0, gpuBytes: withMips(w * h * 4) };
+  }
+  if (/\.tga$/i.test(name) && head.length >= 18) {
+    const w = head.readUInt16LE(12), h = head.readUInt16LE(14), bpp = head[16];
+    return { w, h, format: `TGA${bpp}`, alpha: bpp === 32, gpuBytes: withMips(w * h * 4) };
+  }
+  if (head.length >= 30 && head.toString('latin1', 0, 2) === 'BM') {
+    const w = head.readInt32LE(18), h = Math.abs(head.readInt32LE(22)), bpp = head.readUInt16LE(28);
+    return { w, h, format: `BMP${bpp}`, alpha: bpp === 32, gpuBytes: withMips(w * h * 4) };
+  }
+  return null;
+}
+
+/**
+ * Share of the top mip's texels whose alpha is partial (between 10% and 90%) in a DXT3/DXT5
+ * texture, or undefined when the data is short. 0 means binary alpha: an alpha test at 50%
+ * draws the same pixels as blending.
+ */
+export function partialAlpha(buf, info) {
+  if (!info || (info.format !== 'DXT3' && info.format !== 'DXT5')) return undefined;
+  const bw = Math.max(1, Math.ceil(info.w / 4)), bh = Math.max(1, Math.ceil(info.h / 4));
+  if (buf.length < 128 + bw * bh * 16) return undefined;
+  let partial = 0;
+  const lv = new Array(8);
+  for (let b = 0; b < bw * bh; b++) {
+    const o = 128 + 16 * b;
+    if (info.format === 'DXT3') {
+      for (let i = 0; i < 8; i++) { const v = buf[o + i]; for (const a of [v & 15, v >> 4]) if (a >= 2 && a <= 13) partial++; }
+    } else {
+      const a0 = buf[o], a1 = buf[o + 1];
+      lv[0] = a0; lv[1] = a1;
+      if (a0 > a1) for (let i = 1; i < 7; i++) lv[i + 1] = ((7 - i) * a0 + i * a1) / 7;
+      else { for (let i = 1; i < 5; i++) lv[i + 1] = ((5 - i) * a0 + i * a1) / 5; lv[6] = 0; lv[7] = 255; }
+      let bits = 0n; for (let i = 0; i < 6; i++) bits |= BigInt(buf[o + 2 + i]) << BigInt(8 * i);
+      for (let t = 0; t < 16; t++) { const a = lv[Number((bits >> BigInt(3 * t)) & 7n)]; if (a > 25 && a < 230) partial++; }
+    }
+  }
+  return partial / (bw * bh * 16);
+}
+
+/** Under this share of partial-alpha texels (about a one-texel soft fringe on foliage) an alpha test at 50%
+ * draws nearly the same pixels as blending; with alpha-to-coverage the fringe stays soft. A visual check decides. */
+export const BINARY_ALPHA = 0.1;
+
+/** The engine's texture lookup (Misc::ResourceHelpers::correctTexturePath): textures\ prefix, .dds preferred. */
+export function resolveTexture(file, has) {
+  let p = file.toLowerCase().replace(/\//g, '\\').replace(/^\\+/, '');
+  if (!p.startsWith('textures\\')) p = 'textures\\' + p;
+  const dds = p.replace(/\.[^.\\]*$/, '') + '.dds';
+  if (has(dds)) return dds;
+  if (has(p)) return p;
+  return null;
+}
+
+// ---------------------------------------------------------------------------------- analysis
+
+const STATE_TYPES = new Set(['NiTexturingProperty', 'NiAlphaProperty', 'NiMaterialProperty', 'NiVertexColorProperty', 'NiZBufferProperty', 'NiSpecularProperty', 'NiWireframeProperty', 'NiStencilProperty']);
+
+/**
+ * Walk a parsed NIF the way the loader does and measure it. `tex(file)` resolves an external
+ * texture to { path, info } or null (missing). Returns the per-copy numbers and findings.
+ */
+/** SceneManager canOptimize(): x*.nif, base_anim* and skin* models (and vfx_pattern) skip the optimizer. */
+export function canOptimize(path) {
+  const p = path.toLowerCase().replace(/\\/g, '/');
+  const base = p.slice(p.lastIndexOf('/') + 1);
+  return !(base.startsWith('x') || base.startsWith('base_anim') || base.startsWith('skin') || p.includes('vfx_pattern'));
+}
+
+/** MERGE_GEOMETRY's cap on one merged geometry (osgUtil default kept by SceneUtil::Optimizer). */
+const MERGE_MAX_VERTS = 10000;
+
+export function analyseNif(nif, tex = () => null, path = '') {
+  const B = nif.blocks;
+  const at = (i) => (i >= 0 && i < B.length ? B[i] : undefined);
+  const m = {
+    shapes: 0, animated: 0, softBlend: 0, softAlpha: 0, draws: 0, tris: 0, blendedTris: 0, blendedShapes: 0, testable: 0, testableTris: 0, verts: 0, dupVerts: 0, degenerate: 0, hiddenTris: 0,
+    collisionTris: 0, hasCollisionNode: false, particles: 0, skinned: 0, textures: new Map(), // path -> info
+    findings: new Set(), warnings: new Set(),
+  };
+  if (nif.error) m.warnings.add(`parse error: ${nif.error}`);
+  if (nif.stoppedAt) m.warnings.add(`not walked past ${nif.stoppedAt}`);
+  const dataStats = new Map(); // data block -> { tris, degenerate, dup }
+  const measureData = (di) => {
+    if (dataStats.has(di)) return dataStats.get(di);
+    const d = at(di); let s = { tris: 0, degenerate: 0, dup: 0, nv: 0, noNormals: false, zeroNormals: 0, badFloat: false, minVertexAlpha: 1, uvSets: 0 };
+    if (d && (d.kind === 'tridata' || d.kind === 'pdata')) {
+      s.nv = d.nv; s.uvSets = d.uvSets;
+      if (d.colors) for (let i = 3; i < d.colors.length; i += 4) s.minVertexAlpha = Math.min(s.minVertexAlpha, d.colors[i]);
+      for (const a of [d.verts, d.normals, d.uvs]) if (a) for (const v of a) if (!Number.isFinite(v)) { s.badFloat = true; break; }
+      if (d.kind === 'tridata') {
+        s.noNormals = !d.normals;
+        if (d.normals) for (let i = 0; i < d.nv; i++) { const x = d.normals[3 * i], y = d.normals[3 * i + 1], z = d.normals[3 * i + 2]; if (x * x + y * y + z * z < 0.01) s.zeroNormals++; }
+        const samePos = (a, b) => d.verts && d.verts[3 * a] === d.verts[3 * b] && d.verts[3 * a + 1] === d.verts[3 * b + 1] && d.verts[3 * a + 2] === d.verts[3 * b + 2];
+        const tri = (a, b, c) => { // OT3-210 cleanup's rule: repeated index, out of range, or two corners at one position
+          if (a === b || b === c || a === c || a >= d.nv || b >= d.nv || c >= d.nv || samePos(a, b) || samePos(b, c) || samePos(a, c)) s.degenerate++; else s.tris++;
+        };
+        if (d.strips) for (const st of d.stripList) for (let i = 2; i < st.length; i++) {
+          const a = st[i - 2], b = st[i - 1], c = st[i];
+          if (a === b || b === c || a === c) continue; // strip stitching, not drawn
+          tri(a, b, c);
+        }
+        else for (let i = 0; i + 2 < d.tris.length; i += 3) tri(d.tris[i], d.tris[i + 1], d.tris[i + 2]);
+        const seen = new Set();
+        for (let i = 0; i < d.nv; i++) {
+          const parts = [];
+          for (const [arr, w] of [[d.verts, 3], [d.normals, 3], [d.colors, 4]]) if (arr) for (let k = 0; k < w; k++) parts.push(arr[w * i + k]);
+          if (d.uvs) for (let u = 0; u < d.uvSets; u++) parts.push(d.uvs[2 * (u * d.nv + i)], d.uvs[2 * (u * d.nv + i) + 1]);
+          const key = parts.join(',');
+          if (seen.has(key)) s.dup++; else seen.add(key);
+        }
+      } else s.tris = d.nv; // particles: a quad (two tris) each, counted as one here; they are few
+    }
+    dataStats.set(di, s);
+    return s;
+  };
+  // Root-level flags, as the loader reads them on the root node's extra data list.
+  const extraStrings = (o) => { const out = []; for (let e = at(o.extra), g = 0; e && g < 64; e = at(e.next ?? -1), g++) if (e.kind === 'extra') out.push(e.string); return out; };
+  const roots = nif.roots.map(at).filter(Boolean);
+  const markers = roots.some((r) => extraStrings(r).includes('MRK'));
+  const findCollision = (o, depth = 0) => {
+    if (!o || depth > 64 || o.kind !== 'node') return undefined;
+    if (o.type === 'RootCollisionNode') return o;
+    for (const c of o.children) { const f = findCollision(at(c), depth + 1); if (f) return f; }
+    return undefined;
+  };
+  const collisionNode = roots.map((r) => findCollision(r)).find(Boolean);
+  m.hasCollisionNode = !!collisionNode;
+  const visCtrl = (o) => { for (let c = at(o.ctrl), g = 0; c && g < 32; c = at(c.next), g++) if (c.type === 'NiVisController') return true; return false; };
+  const merge = canOptimize(path);
+  const groups = new Map(); // effective state + vertex layout -> vertices, for the static shapes that merge
+  const srcSig = (i) => { const t = at(i); return !t ? 'none' : t.external ? `f:${(t.file ?? '').toLowerCase()}` : `e:${i}`; };
+  const propSig = (type, i) => {
+    const pb = at(i); if (!pb) return '';
+    if (type !== 'NiTexturingProperty') return `${type}=${pb.sig}`;
+    return `${type}=${pb.flags}/` + pb.slots.map((sl) => `${sl.slot}:${srcSig(sl.src)}:${sl.uvSet}:${sl.clamp}`).join(',');
+  };
+  const texUsed = new Set();
+  const visited = new Set();
+  const walk = (o, ctx) => {
+    if (!o || visited.has(o) || ctx.depth > 64) return; visited.add(o);
+    const props = new Map(ctx.props);
+    for (const p of o.props ?? []) { const pb = at(p); if (pb && STATE_TYPES.has(pb.type)) props.set(pb.type, p); }
+    const c = { props, depth: ctx.depth + 1, skip: ctx.skip, inCollision: ctx.inCollision || o === collisionNode,
+      animated: ctx.animated || o.ctrl >= 0, zeroScale: ctx.zeroScale || o.scale === 0 };
+    if (o === collisionNode) c.skip = true;
+    if (o.flags & 1 && !visCtrl(o)) c.skip = true;
+    if (o.kind === 'node') { for (const ch of o.children) walk(at(ch), c); return; }
+    if (o.kind !== 'shape') return;
+    const s = measureData(o.data);
+    const name = (o.name ?? '').toLowerCase();
+    if (!o.particles && (c.inCollision || !collisionNode)) m.collisionTris += s.tris;
+    if (c.skip || name.startsWith('shadow') || name.startsWith('tri shadow') || (markers && name.startsWith('tri editormarker'))) return;
+    if (c.zeroScale) { m.hiddenTris += s.tris; m.findings.add('zero-scale node hides loaded geometry'); return; }
+    m.shapes++; m.tris += s.tris; m.degenerate += s.degenerate; m.verts += s.nv; m.dupVerts += s.dup;
+    if (s.noNormals) m.findings.add('shape without normals');
+    if (s.zeroNormals) m.findings.add('zero-length normals');
+    if (s.badFloat) m.findings.add('NaN/inf in vertex data');
+    const dynamic = o.particles || o.skin >= 0 || c.animated;
+    if (o.particles) m.particles++;
+    if (o.skin >= 0) m.skinned++;
+    else if (!o.particles && c.animated) m.animated++;
+    const apf = at(props.get('NiAlphaProperty'))?.flags ?? 0;
+    const blended = !!(apf & 1) && !(apf & 0x2000); // NoSorter keeps it out of the transparent bin
+    let testable = false;
+    // texturing
+    const tp = at(props.get('NiTexturingProperty'));
+    let baseInfo = null, baseMissing = false;
+    for (const sl of tp?.slots ?? []) {
+      const src = at(sl.src);
+      if (sl.slot === 0 && (!src || (src.external && !src.file)) && tp.ctrl < 0) m.warnings.add('base texture slot in use but empty (loader warning)');
+      if (sl.uvSet >= Math.max(1, s.uvSets) && !o.particles) m.warnings.add('texture uses an out-of-bounds UV set (loader warning)');
+      if (!src) continue;
+      if (src.external) {
+        const t = tex(src.file);
+        if (!t) { m.warnings.add(`missing texture ${src.file}`); if (sl.slot === 0) baseMissing = true; continue; }
+        if (!texUsed.has(t.path)) { texUsed.add(t.path); m.textures.set(t.path, t.info); }
+        if (sl.slot === 0) baseInfo = t.info;
+      } else {
+        const px = at(src.pixel);
+        if (px && px.kind === 'pixel' && px.mips.length) {
+          const k = `(embedded #${src.pixel})`;
+          if (!texUsed.has(k)) { texUsed.add(k); m.textures.set(k, { w: px.mips[0][0], h: px.mips[0][1], format: 'embedded', alpha: true, gpuBytes: Math.round(px.mips[0][0] * px.mips[0][1] * 4 * 4 / 3) }); }
+          m.findings.add('embedded (internal) texture');
+        }
+      }
+    }
+    // alpha
+    const ap = at(props.get('NiAlphaProperty'));
+    if (ap) {
+      const src = (ap.flags >> 1) & 15, dst = (ap.flags >> 5) & 15;
+      if ((ap.flags & 1) && (src > 10 || dst > 10)) m.warnings.add('unexpected blend mode (loader warning)');
+      if (ap.flags & 1) {
+        m.blendedTris += s.tris; m.blendedShapes++;
+        const mat = at(props.get('NiMaterialProperty'));
+        const alphaAnimated = ap.ctrl >= 0 || (mat && mat.ctrl >= 0);
+        // Binary alpha (DXT1) with no material, vertex or animated alpha: an alpha test draws the
+        // same pixels, without sorting, and lets the shape merge (what MOP does to flora by hand).
+        const binary = baseInfo && (baseInfo.format === 'DXT1' || (baseInfo.partial !== undefined && baseInfo.partial < BINARY_ALPHA));
+        if (blended && binary && !alphaAnimated && !(mat && mat.alpha < 1) && s.minVertexAlpha >= 1 && !dynamic) { testable = true; m.testable++; m.testableTris += s.tris; }
+        else if (blended && !dynamic) {
+          m.softBlend++;
+          if (baseInfo?.partial !== undefined) m.softAlpha = Math.max(m.softAlpha, baseInfo.partial);
+        }
+        const meaningful = alphaAnimated || (mat && mat.alpha < 1) || s.minVertexAlpha < 1 || !baseInfo || baseInfo.alpha || baseInfo.maybeAlpha;
+        if (!meaningful && !baseMissing && s.tris >= 100) m.findings.add(`alpha blending on an opaque ${baseInfo.format} texture (${s.tris} tris)`);
+      }
+    }
+    // The optimizer shares state sets of equal content, then merges static geometry with one
+    // state and one vertex layout (up to MERGE_MAX_VERTS); a transparent-bin (sorted, blended)
+    // geometry is never merged. `tested` and `atlas` are the same count after the two fixes:
+    // blending turned into an alpha test where it is binary, and one texture per mesh (OT3-211).
+    const d = at(o.data);
+    const layout = `#${!!d?.normals}${!!d?.colors}${d?.uvSets ?? 0}`;
+    const sigs = [...props.entries()].sort();
+    const keyOf = (skipTex, test) => sigs.map(([t, i]) => (t === 'NiTexturingProperty' && skipTex ? 'tex' : t === 'NiAlphaProperty' && test ? 'test' : propSig(t, i))).join('|') + layout;
+    const add = (map, key) => map.set(key, (map.get(key) ?? 0) + Math.max(1, s.nv));
+    if (dynamic || !merge) { m.draws++; fixed.tested++; fixed.atlas++; return; }
+    if (blended && !testable) { m.draws++; fixed.tested++; fixed.atlas++; return; }
+    if (blended) m.draws++; else add(groups, keyOf(false, false));
+    add(fixed.testedGroups, keyOf(false, testable));
+    add(fixed.atlasGroups, keyOf(true, testable));
+  };
+  const fixed = { tested: 0, atlas: 0, testedGroups: new Map(), atlasGroups: new Map() };
+  for (const r of roots) walk(r, { props: new Map(), depth: 0, skip: false, inCollision: false, animated: false, zeroScale: false });
+  m.mergeGroups = groups.size;
+  const merged = (map) => [...map.values()].reduce((a, v) => a + Math.ceil(v / MERGE_MAX_VERTS), 0);
+  m.draws += merged(groups);
+  m.drawsTested = fixed.tested + merged(fixed.testedGroups);
+  m.drawsAtlas = fixed.atlas + merged(fixed.atlasGroups);
+  if (m.softBlend >= 4) m.findings.add(`${m.softBlend} sorted blended shapes${m.softAlpha ? ` (texture alpha ${Math.round(m.softAlpha * 100)}% soft)` : ''}: alpha test only after a visual check`);
+  if (m.testable) m.findings.add(`${m.testable} sorted blended shape${m.testable > 1 ? 's' : ''} on binary alpha (${m.testableTris} tris): alpha test instead`);
+  if (m.degenerate) m.findings.add(`${m.degenerate} degenerate tris (dropped by the OT3-210 cleanup)`);
+  if (m.dupVerts > 50 && m.dupVerts > m.verts / 10) m.findings.add(`${m.dupVerts}/${m.verts} duplicate vertices`);
+  return m;
+}
+
+const fmt = (n, d = 1) => (Math.round(n * 10 ** d) / 10 ** d).toString();
+
+/** Score one analysed mesh. `texShare(path)` is how many meshes bind that texture (>= 1). */
+export function scoreMesh(m, texShare = () => 1) {
+  let texMB = 0, texMBTotal = 0, biggest = 0, uncompressed = 0;
+  for (const [p, t] of m.textures) {
+    const mb = t.gpuBytes / 1048576; texMBTotal += mb; texMB += mb / Math.max(1, texShare(p));
+    biggest = Math.max(biggest, t.w, t.h);
+    if (!/^DXT/.test(t.format)) uncompressed++;
+  }
+  const frame = m.draws + m.tris / 1000 + m.blendedTris / 1000;
+  const parts = { draws: m.draws, tris: m.tris / 1000, blend: m.blendedTris / 1000, texMB, waste: m.dupVerts / 1000 + m.hiddenTris / 1000 };
+  const score = frame + texMB + parts.waste;
+  const reasons = [];
+  if (m.draws >= 8) reasons.push(`${m.draws} draw calls after merging`);
+  if (m.tris >= 3000) reasons.push(`${m.tris} triangles`);
+  if (m.blendedTris >= 500) reasons.push(`${m.blendedTris} blended triangles`);
+  if (texMBTotal >= 2) reasons.push(`${fmt(texMBTotal)} MB of textures`);
+  if (biggest >= 1024) reasons.push(`a ${biggest}px texture`);
+  if (uncompressed) reasons.push(`${uncompressed} uncompressed texture${uncompressed > 1 ? 's' : ''}`);
+  if (m.skinned && m.shapes > 6) reasons.push(`${m.skinned} skinned shapes`);
+  if (m.animated >= 4) reasons.push(`${m.animated} controller-driven shapes (never merged)`);
+  if (m.particles) reasons.push(`${m.particles} particle system${m.particles > 1 ? 's' : ''}`);
+  for (const f of m.findings) reasons.push(f);
+  for (const w of m.warnings) reasons.push(w);
+  return { score, frame, texMB, texMBTotal, parts, reasons };
+}
+
+// ------------------------------------------------------------------------------- placements
+
+const MODEL_TYPES = new Set(['ACTI', 'ALCH', 'APPA', 'ARMO', 'BOOK', 'CLOT', 'CONT', 'CREA', 'DOOR', 'INGR', 'LIGH', 'LOCK', 'MISC', 'PROB', 'REPA', 'STAT', 'WEAP']);
+
+/**
+ * Count world placements per model from TES3 records in load order (each file's TES3 header
+ * record carries `fileName`, which its dependants name in MAST): records with a MODL give
+ * id -> model; every CELL reference (FRMR, keyed by its owning file and index, so a later file's
+ * edit or MVRF move replaces it and DELE removes it) adds one to its object's model.
+ * Returns Map(model path 'meshes\...' -> { count, types:Set, ids:Set }).
+ */
+export function countPlacements(records) {
+  const model = new Map(); // id -> { path, type }
+  const refs = new Map(); // "file:index" -> id
+  let fileIdx = -1, fileName = '', masters = [];
+  for (const rec of records) {
+    if (rec.type === 'TES3') {
+      fileIdx++; fileName = (rec.fileName ?? `#${fileIdx}`).toLowerCase();
+      masters = rec.subs.filter(([k]) => k === 'MAST').map(([, d]) => zstr(d).toLowerCase());
+      continue;
+    }
+    if (MODEL_TYPES.has(rec.type)) {
+      const id = zstr(sub(rec, 'NAME')).toLowerCase(), modl = zstr(sub(rec, 'MODL'));
+      if (id && modl) model.set(id, { path: 'meshes\\' + modl.toLowerCase().replace(/\//g, '\\').replace(/^meshes\\/, ''), type: rec.type });
+      else if (id && rec.flags & 0x20 /* deleted */) model.delete(id);
+      continue;
+    }
+    if (rec.type !== 'CELL') continue;
+    let cur = null;
+    const flush = () => {
+      if (!cur) return;
+      if (cur.deleted) refs.delete(cur.key); else if (cur.id) refs.set(cur.key, cur.id);
+      cur = null;
+    };
+    for (const [k, d] of rec.subs) {
+      if (k === 'FRMR') {
+        flush();
+        const v = d.readUInt32LE(0), local = v >>> 24;
+        const owner = local === 0 ? fileName : (masters[local - 1] ?? fileName);
+        cur = { key: `${owner}:${v & 0xffffff}`, id: '', deleted: false };
+      } else if (cur && k === 'NAME' && !cur.id) cur.id = zstr(d).toLowerCase();
+      else if (cur && k === 'DELE') cur.deleted = true;
+    }
+    flush();
+  }
+  const out = new Map();
+  for (const id of refs.values()) {
+    const mdl = model.get(id); if (!mdl) continue;
+    let e = out.get(mdl.path); if (!e) out.set(mdl.path, e = { count: 0, types: new Set(), ids: new Set() });
+    e.count++; e.types.add(mdl.type); e.ids.add(id);
+  }
+  return out;
+}
+
+/** Records of the given TES3 files in order; each header record carries its file name. */
+function* recordsOf(paths) {
+  for (const p of paths) for (const rec of readRecords(p)) yield rec.type === 'TES3' ? { ...rec, fileName: basename(p) } : rec;
+}
+
+// ------------------------------------------------------------------------------------ report
+
+const row = (cols) => `| ${cols.join(' | ')} |`;
+
+export function renderMarkdown({ stats, perCopy, world, top }) {
+  const L = [];
+  L.push('# Hand-fix list for the worst vanilla meshes, by web cost (OT3-214)', '');
+  L.push('Generated by `server/tools/mesh-cost.mjs` from the retail Morrowind, Tribunal and Bloodmoon BSAs and');
+  L.push('masters (read only; this file holds mesh names and numbers, no game data). Regenerate with:', '');
+  L.push('    cd server && node tools/mesh-cost.mjs --data-dir ../play/mwdata --out ../docs/MESH-HANDFIX.md', '');
+  L.push('`docs/MESH-FIXES.md` is the companion list of *defects* (missing textures, NaN vertices) and the');
+  L.push('fix-table mechanism; this list ranks what each mesh *costs* a WebGL2 frame and the download/GPU budget.', '');
+  L.push('## Coverage', '');
+  L.push(`${stats.nifs} \`.nif\` files; ${stats.walked} walked block by block to the exact end of file, ${stats.stopped} stopped at a block type the`);
+  L.push(`tool does not read (${stats.stoppedTypes || 'none'}), ${stats.errors} unreadable. ${stats.placedModels} models are placed in the world by ${stats.refs} references`);
+  L.push(`(CELL refs of the three masters after their edits, moves and deletions; NPC body parts and levelled lists not counted).`, '');
+  L.push('## How the score works', '');
+  L.push('Per drawn copy of a mesh, following the loader (`components/nifosg/nifloader.cpp`):', '');
+  L.push('- **draws**: draw calls left after `SceneUtil::Optimizer` merges static shapes that share one effective');
+  L.push('  state (texturing, alpha, material, vertex colour, z-buffer, specular, wireframe, stencil properties,');
+  L.push('  inherited down the tree, compared by content as SHARE_DUPLICATE_STATE does) and one vertex layout,');
+  L.push('  up to 10000 vertices each. A skinned, particle or controller-driven shape, a sorted blended shape');
+  L.push('  (transparent bin) and every shape of an x*.nif / base_anim* / skin* model stays its own draw. This is');
+  L.push('  a lower bound: the optimizer only merges inside one group, so properties on separate parent nodes can');
+  L.push('  keep some equal shapes apart.');
+  L.push('- **tris**: triangles drawn. Collision-only, hidden (no NiVisController), shadow and editor-marker shapes');
+  L.push('  are not drawn; degenerate triangles are already dropped by the OT3-210 cleanup pass and are not counted.');
+  L.push('- **blend**: triangles drawn with alpha blending: depth-sorted, never batched, and overdraw.');
+  L.push('- **tex MB**: GPU bytes of the bound textures (DXT as stored, anything else as RGBA8, plus mipmaps),');
+  L.push('  divided by the number of meshes that bind the same file, so a shared texture is not charged to each one.');
+  L.push('- **waste**: exact duplicate vertices and triangles under a zero-scale node (loaded, never visible), per 1000.', '');
+  L.push('`score = draws + tris/1000 + blend/1000 + texMB + waste` — one unit is roughly one extra draw call on');
+  L.push('WebGL2, where per-draw CPU cost (state change and validation in the browser) dominates for these small meshes.');
+  L.push('The **world** ranking multiplies the per-frame part by placements: `(draws + tris/1000 + blend/1000) x placements + texMB`.');
+  L.push('Object paging merges *distant* statics into chunks, so the world cost bites near the player, in towns and interiors.', '');
+  L.push('Reasons list a number when it is large (8+ draws, 3000+ tris, 500+ blended tris, 2+ MB of textures,');
+  L.push('a 1024px+ texture), every uncompressed texture, and every finding and loader warning the scan saw.', '');
+  const reason = (r) => r.reasons.join('; ').replace(/\|/g, '/') || '-';
+  L.push(`## World cost: the ${top} placed models that cost the most across the world`, '');
+  L.push('`draws` reads `now / after alpha test / after alpha test + one texture per mesh` (see "What a fix buys").', '');
+  L.push(row(['#', 'mesh', 'type', 'placed', 'draws', 'tris', 'blend', 'tex MB', 'per copy', 'world', 'why']));
+  L.push(row(['---:', '---', '---', '---:', '---:', '---:', '---:', '---:', '---:', '---:', '---']));
+  world.slice(0, top).forEach((r, i) => L.push(row([i + 1, `\`${r.path}\``, [...r.types].sort().join('/'), r.count, `${r.m.draws} / ${r.m.drawsTested} / ${r.m.drawsAtlas}`, r.m.tris, r.m.blendedTris, fmt(r.s.texMBTotal), fmt(r.s.frame), fmt(r.world, 0), reason(r.s)])));
+  L.push('', `## Per copy: the ${top} most expensive meshes to draw once`, '');
+  L.push(row(['#', 'mesh', 'placed', 'draws', 'tris', 'blend', 'tex MB', 'score', 'why']));
+  L.push(row(['---:', '---', '---:', '---:', '---:', '---:', '---:', '---:', '---']));
+  perCopy.slice(0, top).forEach((r, i) => L.push(row([i + 1, `\`${r.path}\``, r.count || '-', r.m.draws, r.m.tris, r.m.blendedTris, fmt(r.s.texMBTotal), fmt(r.s.score), reason(r.s)])));
+  L.push('', '## What a fix buys', '');
+  L.push(`Counted over every placement of the top ${top} world-cost models (${stats.topDraws} draw calls if all were drawn at once):`, '');
+  L.push(`- **Alpha test instead of blending** where the base texture's alpha is binary (DXT1, or DXT3/DXT5 whose top mip has`);
+  L.push(`  under ${BINARY_ALPHA * 100}% partial-alpha texels) and no material, vertex or animated alpha: ${stats.testedDraws} draw calls (${fmt(100 - (100 * stats.testedDraws) / Math.max(1, stats.topDraws), 0)}% fewer). The blended leaf and frond shapes then merge, and they`);
+  L.push(`  no longer need depth sorting. ${stats.testableMeshes} meshes have such shapes (${stats.testablePlaced} of them placed). This is the per-mesh fix MOP applies by hand to`);
+  L.push('  vanilla flora. As data it is one fix-table entry per mesh ("alpha: blend off, test on, threshold 128");');
+  L.push('  `Nif::MeshFixList` has only vertex and triangle entries today, so that entry kind comes first (OT3-964).');
+  L.push('  Check each candidate in game before it ships: the soft fringe becomes a cut edge (alpha-to-coverage softens it).');
+  L.push(`- **Plus one texture per mesh** (the OT3-211 atlas, \`[Models] texture atlas\`): ${stats.atlasDraws} draw calls (${fmt(100 - (100 * stats.atlasDraws) / Math.max(1, stats.topDraws), 0)}% fewer). An engine setting, no hand fix.`);
+  L.push(`- Blending on a texture with no alpha at all (alpha property that can simply go): ${stats.opaqueBlendMeshes} meshes.`);
+  L.push(`- Duplicate vertices (weld): ${stats.dupVerts} across all meshes; triangles under zero-scale nodes: ${stats.hiddenTris}.`);
+  L.push(`- Uncompressed textures bound by meshes: ${stats.uncompressed} files, ${fmt(stats.uncompressedMB)} MB on the GPU as RGBA8`);
+  L.push(`  (${fmt(stats.uncompressedMB / 4)} to ${fmt(stats.uncompressedMB / 8)} MB as DXT5/DXT1).`);
+  L.push(`- Placed models with no RootCollisionNode whose render mesh (2000+ tris) becomes the collision mesh: ${stats.noCollision}.`);
+  L.push('', 'How to apply: entries in the load-time fix table (`Nif::MeshFixList`, `meshfixes/meshfixes.yaml`, see');
+  L.push('`docs/MESH-FIXES.md`), never replacement NIFs. Draw-call merges are the atlas pass (OT3-211), not hand fixes.');
+  L.push('');
+  return L.join('\n');
+}
+
+// --------------------------------------------------------------------------------------- main
+
+export function run({ dataDir, top = 100 }) {
+  const bsas = ['Morrowind.bsa', 'Tribunal.bsa', 'Bloodmoon.bsa'].map((n) => join(dataDir, n)).filter(existsSync);
+  const esms = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((n) => join(dataDir, n)).filter(existsSync);
+  if (!bsas.length) throw new Error(`${dataDir}: no retail BSA`);
+  const vfs = openArchives(bsas);
+  try {
+    const texCache = new Map();
+    const tex = (file) => {
+      const p = resolveTexture(file, (n) => vfs.files.has(n)); if (!p) return null;
+      if (!texCache.has(p)) {
+        const info = textureInfo(vfs.read(p, 128) ?? Buffer.alloc(0), p) ?? { w: 0, h: 0, format: '?', alpha: false, gpuBytes: 0 };
+        if (info.format === 'DXT3' || info.format === 'DXT5') info.partial = partialAlpha(vfs.read(p, 128 + Math.ceil(info.w / 4) * Math.ceil(info.h / 4) * 16), info);
+        texCache.set(p, info);
+      }
+      return { path: p, info: texCache.get(p) };
+    };
+    const stats = { nifs: 0, walked: 0, stopped: 0, errors: 0, stoppedTypes: '' };
+    const stoppedTypes = new Map();
+    const meshes = [];
+    for (const name of [...vfs.files.keys()].sort()) {
+      if (!name.endsWith('.nif')) continue;
+      stats.nifs++;
+      const nif = parseNif(vfs.read(name));
+      if (nif.error) stats.errors++; else if (nif.stoppedAt) { stats.stopped++; stoppedTypes.set(nif.stoppedAt, (stoppedTypes.get(nif.stoppedAt) ?? 0) + 1); } else stats.walked++;
+      meshes.push({ path: name, m: analyseNif(nif, tex, name) });
+    }
+    stats.stoppedTypes = [...stoppedTypes].sort((a, b) => b[1] - a[1]).map(([t, n]) => `${t} x${n}`).join(', ');
+    const share = new Map();
+    for (const { m } of meshes) for (const p of m.textures.keys()) share.set(p, (share.get(p) ?? 0) + 1);
+    const placements = esms.length ? countPlacements(recordsOf(esms)) : new Map();
+    stats.placedModels = 0; stats.refs = 0;
+    for (const e of placements.values()) { stats.placedModels++; stats.refs += e.count; }
+    for (const r of meshes) {
+      r.s = scoreMesh(r.m, (p) => share.get(p) ?? 1);
+      const pl = placements.get(r.path); r.count = pl?.count ?? 0; r.types = pl?.types ?? new Set();
+      r.world = r.s.frame * r.count + r.s.texMB;
+      // Placed objects other than actors collide with their mesh (actors use a capsule).
+      r.collides = r.count > 0 && [...r.types].some((t) => ['STAT', 'ACTI', 'DOOR', 'CONT', 'LIGH'].includes(t));
+      if (r.collides && !r.m.hasCollisionNode && r.m.collisionTris >= 2000) r.s.reasons.push(`no collision node: its ${r.m.collisionTris} render tris are the collision mesh`);
+    }
+    // x*.nif twins (the animated copy the engine loads beside the base model) fold into the base.
+    const twin = (p) => { const i = p.lastIndexOf('\\') + 1; return p[i] === 'x' && vfs.files.has(p.slice(0, i) + p.slice(i + 1)); };
+    const perCopy = meshes.filter((r) => !twin(r.path)).sort((a, b) => b.s.score - a.s.score || a.path.localeCompare(b.path));
+    const world = meshes.filter((r) => r.count > 0 && !r.types.has('CREA')).sort((a, b) => b.world - a.world || a.path.localeCompare(b.path));
+    const tw = world.slice(0, top);
+    stats.topDraws = tw.reduce((a, r) => a + r.m.draws * r.count, 0);
+    stats.testedDraws = tw.reduce((a, r) => a + r.m.drawsTested * r.count, 0);
+    stats.atlasDraws = tw.reduce((a, r) => a + r.m.drawsAtlas * r.count, 0);
+    stats.testableMeshes = meshes.filter((r) => r.m.testable).length;
+    stats.testablePlaced = meshes.filter((r) => r.m.testable && r.count).length;
+    stats.opaqueBlendMeshes = meshes.filter((r) => [...r.m.findings].some((f) => f.startsWith('alpha blending on an opaque'))).length;
+    stats.dupVerts = meshes.reduce((a, r) => a + r.m.dupVerts, 0);
+    stats.hiddenTris = meshes.reduce((a, r) => a + r.m.hiddenTris, 0);
+    let unc = 0, uncB = 0;
+    for (const [p, t] of texCache) if (share.has(p) && !/^DXT/.test(t.format)) { unc++; uncB += t.gpuBytes; }
+    stats.uncompressed = unc; stats.uncompressedMB = uncB / 1048576;
+    stats.noCollision = meshes.filter((r) => r.collides && !r.m.hasCollisionNode && r.m.collisionTris >= 2000).length;
+    return { stats, perCopy, world, top };
+  } finally { vfs.close(); }
+}
+
+const isMain = process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href;
+if (isMain) {
+  const args = process.argv.slice(2);
+  const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
+  const dataDir = opt('--data-dir');
+  if (!dataDir) { console.error('usage: node tools/mesh-cost.mjs --data-dir <Data Files> [--out file.md] [--json file] [--top 100]'); process.exit(2); }
+  const res = run({ dataDir, top: Number(opt('--top') ?? 100) });
+  const md = renderMarkdown(res);
+  const out = opt('--out');
+  if (out) writeFileSync(out, md); else process.stdout.write(md);
+  const json = opt('--json');
+  if (json) writeFileSync(json, JSON.stringify({ stats: res.stats, meshes: res.perCopy.map((r) => ({ path: r.path, placed: r.count, draws: r.m.draws, tris: r.m.tris, blendedTris: r.m.blendedTris, texMB: r.s.texMBTotal, score: r.s.score, world: r.world, reasons: r.s.reasons })) }, null, 1));
+  console.error(JSON.stringify(res.stats));
+}
