@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <format>
+#include <memory>
 #include <stdexcept>
 
 #include <yaml-cpp/yaml.h>
@@ -12,6 +13,7 @@
 #include "data.hpp"
 #include "niffile.hpp"
 #include "node.hpp"
+#include "property.hpp"
 
 namespace Nif
 {
@@ -49,6 +51,124 @@ namespace Nif
             return nullptr;
         }
 
+        // OT3-964: a drawn shape and the NiAlphaProperty the loader gives it -- the last one on
+        // the way from the root to the shape (collectDrawableProperties: root first, later wins),
+        // then the shape's own mAlphaProperty (newer formats).
+        struct AlphaUse
+        {
+            NiGeometry* mShape;
+            NiAlphaProperty* mProperty;
+        };
+
+        void collectAlphaUses(NiAVObject& object, NiAlphaProperty* inherited, std::vector<AlphaUse>& out, int depth)
+        {
+            if (depth > 256) // a malformed file with a cycle; the loader would not get here either
+                return;
+            NiAlphaProperty* effective = inherited;
+            for (auto& property : object.mProperties)
+                if (!property.empty() && property->mRecordType == RC_NiAlphaProperty)
+                    effective = static_cast<NiAlphaProperty*>(property.getPtr());
+            if (auto* geometry = dynamic_cast<NiGeometry*>(&object))
+            {
+                if (!geometry->mAlphaProperty.empty())
+                    effective = geometry->mAlphaProperty.getPtr();
+                if (effective != nullptr)
+                    out.push_back({ geometry, effective });
+                return;
+            }
+            if (auto* node = dynamic_cast<NiNode*>(&object))
+                for (auto& child : node->mChildren)
+                    if (!child.empty())
+                        collectAlphaUses(child.get(), effective, out, depth + 1);
+        }
+
+        bool sortedBlend(const NiAlphaProperty& property)
+        {
+            return property.useAlphaBlending() && !property.noSorter();
+        }
+
+        /// One alpha test for a set of shapes (empty names = every sorted blended shape). A property
+        /// only selected shapes use changes in place; one an unselected shape also draws with is
+        /// copied, and the copy goes on each selected shape (replacing its own reference, or after
+        /// its own properties when inherited, so it wins as the loader applies them). Returns, per
+        /// name, whether it selected a shape (the "all" case is index 0).
+        std::vector<bool> applyAlphaTest(
+            NIFFile& file, const std::vector<std::string_view>& names, std::uint8_t threshold)
+        {
+            std::vector<AlphaUse> uses;
+            for (Record* root : file.mRoots)
+                if (auto* object = dynamic_cast<NiAVObject*>(root))
+                    collectAlphaUses(*object, nullptr, uses, 0);
+            const bool all = names.empty();
+            std::vector<bool> matched(all ? 1 : names.size(), false);
+            auto selects = [&](const AlphaUse& use) -> bool {
+                if (!sortedBlend(*use.mProperty))
+                    return false;
+                if (all)
+                {
+                    matched[0] = true;
+                    return true;
+                }
+                bool hit = false;
+                for (std::size_t i = 0; i < names.size(); ++i)
+                    if (Misc::StringUtils::ciEqual(use.mShape->mName, names[i]))
+                    {
+                        matched[i] = true;
+                        hit = true;
+                    }
+                return hit;
+            };
+            std::vector<bool> selected(uses.size());
+            for (std::size_t i = 0; i < uses.size(); ++i)
+                selected[i] = selects(uses[i]);
+
+            std::vector<NiAlphaProperty*> done;
+            for (std::size_t i = 0; i < uses.size(); ++i)
+            {
+                NiAlphaProperty* const property = uses[i].mProperty;
+                if (!selected[i] || std::find(done.begin(), done.end(), property) != done.end())
+                    continue;
+                done.push_back(property);
+                bool shared = false;
+                for (std::size_t j = 0; j < uses.size(); ++j)
+                    shared = shared || (!selected[j] && uses[j].mProperty == property);
+                if (!shared)
+                {
+                    makeAlphaTested(*property, threshold);
+                    continue;
+                }
+                auto copy = std::make_unique<NiAlphaProperty>(*property);
+                copy->mRecordIndex = static_cast<unsigned>(file.mRecords.size());
+                makeAlphaTested(*copy, threshold);
+                NiAlphaProperty* const tested = copy.get();
+                file.mRecords.push_back(std::move(copy));
+                done.push_back(tested);
+                for (std::size_t j = i; j < uses.size(); ++j)
+                {
+                    if (!selected[j] || uses[j].mProperty != property)
+                        continue;
+                    NiGeometry& shape = *uses[j].mShape;
+                    bool replaced = false;
+                    if (!shape.mAlphaProperty.empty() && shape.mAlphaProperty.getPtr() == property)
+                    {
+                        shape.mAlphaProperty = NiAlphaPropertyPtr(tested);
+                        replaced = true;
+                    }
+                    for (auto& own : shape.mProperties)
+                        if (!replaced && !own.empty() && own.getPtr() == property)
+                        {
+                            own = RecordPtrT<NiProperty>(tested);
+                            replaced = true;
+                        }
+                    const bool has = std::any_of(shape.mProperties.begin(), shape.mProperties.end(),
+                        [&](const RecordPtrT<NiProperty>& own) { return !own.empty() && own.getPtr() == tested; });
+                    if (!replaced && !has)
+                        shape.mProperties.emplace_back(tested);
+                }
+            }
+            return matched;
+        }
+
         bool applyOne(NIFFile& file, const MeshFix& fix)
         {
             NiTriShape* shape = findShape(file, fix.mShape);
@@ -79,6 +199,16 @@ namespace Nif
                 data.mUVList[fix.mUVSet][v] = *fix.mUV;
             return true;
         }
+    }
+
+    void makeAlphaTested(NiAlphaProperty& property, std::uint8_t threshold)
+    {
+        constexpr std::uint16_t testModeMask = 0x7 << 10;
+        constexpr std::uint16_t greater = 4 << 10; // NiAlphaProperty test mode 100: GL_GREATER
+        property.mFlags = static_cast<std::uint16_t>(
+            (property.mFlags & ~(NiAlphaProperty::Flag_Blending | testModeMask)) | NiAlphaProperty::Flag_Testing
+            | greater);
+        property.mThreshold = threshold;
     }
 
     std::string hashToHex(std::string_view hash)
@@ -126,6 +256,23 @@ namespace Nif
                 const YAML::Node f = fixes[j];
                 const std::string fwhere = std::format("{}.fixes[{}]", where, j);
                 MeshFix fix;
+                if (f["alpha"])
+                {
+                    if (f["vertex"] || f["drop_triangle"])
+                        throw std::runtime_error(fwhere + ": alpha is a fix of its own (no vertex or drop_triangle)");
+                    if (f["alpha"].as<std::string>() != "test")
+                        throw std::runtime_error(fwhere + ": alpha: the only kind is test");
+                    const unsigned threshold = f["threshold"] ? f["threshold"].as<unsigned>() : 128u;
+                    if (threshold > 255)
+                        throw std::runtime_error(fwhere + ": threshold is 0-255");
+                    fix.mAlphaTest = static_cast<std::uint8_t>(threshold);
+                    if (f["shape"])
+                        fix.mShape = f["shape"].as<std::string>();
+                    entry.mFixes.push_back(std::move(fix));
+                    continue;
+                }
+                if (f["threshold"])
+                    throw std::runtime_error(fwhere + ": threshold belongs to an alpha fix");
                 if (!f["shape"])
                     throw std::runtime_error(fwhere + ": missing shape");
                 fix.mShape = f["shape"].as<std::string>();
@@ -180,10 +327,35 @@ namespace Nif
                     continue;
                 }
             }
+            // OT3-964: the alpha fixes of one entry apply together, per threshold, so shapes named
+            // by separate fixes that share one property keep sharing it.
+            std::vector<std::uint8_t> thresholds;
+            for (const MeshFix& fix : entry.mFixes)
+                if (fix.mAlphaTest && std::find(thresholds.begin(), thresholds.end(), *fix.mAlphaTest) == thresholds.end())
+                    thresholds.push_back(*fix.mAlphaTest);
+            for (const std::uint8_t threshold : thresholds)
+            {
+                std::vector<const MeshFix*> group;
+                bool all = false;
+                for (const MeshFix& fix : entry.mFixes)
+                    if (fix.mAlphaTest == threshold)
+                    {
+                        group.push_back(&fix);
+                        all = all || fix.mShape.empty();
+                    }
+                std::vector<std::string_view> names;
+                if (!all)
+                    for (const MeshFix* fix : group)
+                        names.push_back(fix->mShape);
+                const std::vector<bool> matched = applyAlphaTest(file, names, threshold);
+                for (std::size_t i = 0; i < group.size(); ++i)
+                    ++((all ? matched[0] : matched[i]) ? stats.mApplied : stats.mSkipped);
+            }
             // Drops are applied highest index first, so one drop does not move the next.
             std::vector<const MeshFix*> order;
             for (const MeshFix& fix : entry.mFixes)
-                order.push_back(&fix);
+                if (!fix.mAlphaTest)
+                    order.push_back(&fix);
             std::stable_sort(order.begin(), order.end(), [](const MeshFix* a, const MeshFix* b) {
                 return a->mDropTriangle.value_or(0) > b->mDropTriangle.value_or(0);
             });

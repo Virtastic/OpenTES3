@@ -12,8 +12,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeBsa } from '../src/core/bsa-pack';
 import {
-  analyseNif, canOptimize, countPlacements, openArchives, parseBsaDirectory, parseNif, partialAlpha,
-  resolveTexture, run, scoreMesh, textureInfo,
+  ALPHA_BEGIN, ALPHA_END, alphaFixPlan, alphaFixYaml, analyseNif, canOptimize, countPlacements, isFlora, murmur3x64,
+  nifHashHex, openArchives, parseBsaDirectory, parseNif, partialAlpha, replaceAlphaBlock, resolveTexture, run,
+  scoreMesh, textureInfo,
 // @ts-expect-error plain ESM tool, no types
 } from '../tools/mesh-cost.mjs';
 
@@ -190,6 +191,107 @@ test('scoreMesh: draws + tris/1000 + blended/1000 + shared texture MB + waste, w
   assert.ok(s.reasons.some((r: string) => r.includes('degenerate tris')));
 });
 
+// ----------------------------------------------------------------- OT3-964: the alpha fixes
+
+test('alphaFixPlan: every sorted blended shape on binary alpha -> one alpha fix for the whole mesh', () => {
+  const m = analyseNif(parseNif(sampleTree()), texOf(DXT1), 'meshes\\f\\tree.nif');
+  assert.deepEqual(m.blendShapes, [{ name: 'Leaf1', testable: true }, { name: 'Leaf2', testable: true }, { name: 'Leaf3', testable: true }]);
+  assert.deepEqual(alphaFixPlan(m), { all: true, shapes: [] });
+  // Soft alpha (50% partial texels): nothing to fix.
+  const soft = analyseNif(parseNif(sampleTree()), texOf(DXT3(0.5)), 'meshes\\f\\tree.nif');
+  assert.equal(soft.blendShapes.length, 3);
+  assert.equal(alphaFixPlan(soft), null);
+});
+
+test('alphaFixPlan: a mesh with soft blended shapes names its binary ones, minus a name a soft shape shares', () => {
+  const buf = nif([
+    node('R', [1, 2, 3, 4]), // 0
+    shape('Leaf A', 5, [6, 10]), // 1 binary
+    shape('Leaf B', 5, [6, 10]), // 2 binary
+    shape('Soft', 5, [7, 10]), // 3 soft
+    shape('leaf b', 5, [7, 10]), // 4 soft, the same name as Leaf B to the engine (case-insensitive)
+    triData(), // 5
+    texProp(8), // 6
+    texProp(9), // 7
+    srcTex('leaves.tga'), // 8
+    srcTex('soft.tga'), // 9
+    alphaProp(BLEND), // 10
+  ]);
+  const tex = (file: string) => (file === 'leaves.tga' ? { path: 'textures\\leaves.dds', info: DXT1 }
+    : file === 'soft.tga' ? { path: 'textures\\soft.dds', info: DXT3(0.5) } : null);
+  const m = analyseNif(parseNif(buf), tex, 'meshes\\f\\mixed.nif');
+  assert.equal(m.testable, 2);
+  assert.equal(m.softBlend, 2);
+  assert.deepEqual(alphaFixPlan(m), { all: false, shapes: ['Leaf A'] });
+});
+
+test('nifHashHex is NIFFile::mHash as Nif::hashToHex prints it (MurmurHash3_x64_128 chained over 4096-byte blocks)', () => {
+  // Vectors from openmw/extern/smhasher/MurmurHash3.cpp driven the way Files::getHash drives it
+  // (g++, x86-64), over bytes (i * 31 + 7) & 255.
+  const vectors: [number, string][] = [
+    [0, '00000000000000000000000000000000'], [1, '17bd72899d9027c4dd99b1452a70155c'],
+    [7, '1cb9d9c2fcfd143f4f20f19810fdeb01'], [8, '5dafa33e0c1327d932687efbb44cabee'],
+    [9, 'e43bfbfbf3430f32a2f746d02d1773a3'], [15, '17ab8267b5f475375e412bb1809d296c'],
+    [16, '14da89f6eb796b468a8505b8028b548c'], [17, '24e59d30842f32eb1b4828271fa02a08'],
+    [31, '69059632da93db491e6cdc33601eb290'], [4095, '4b931cc3c74957c5fbec04f258258700'],
+    [4096, 'f68527d238bc3eab6716becc9c4d58d6'], [4097, '0a3b0b026336fe40b56af5434ab68142'],
+    [10000, 'cd4b4ad47b451c358a59070a9287a6f4'],
+  ];
+  for (const [len, hex] of vectors) {
+    const b = Buffer.alloc(len); for (let i = 0; i < len; i++) b[i] = (i * 31 + 7) & 255;
+    assert.equal(nifHashHex(b), hex, `length ${len}`);
+  }
+  assert.ok(vectors.some(([n]) => n > 4096)); // the chaining across blocks is covered
+  assert.deepEqual(murmur3x64(Buffer.alloc(0), [0n, 0n]), [0n, 0n]);
+});
+
+test('alphaFixYaml and replaceAlphaBlock write the generated block between its markers only', () => {
+  const lines = alphaFixYaml([
+    { path: 'meshes\\f\\flora_tree_01.nif', hash: 'ab', plan: { all: true, shapes: [] }, why: '2 shapes' },
+    { path: 'meshes\\o\\flora_x.nif', hash: 'cd', plan: { all: false, shapes: ['Tri Leaf 01', 'odd: name', 'yes'] } },
+  ]);
+  assert.deepEqual(lines, [
+    '  - mesh: meshes/f/flora_tree_01.nif', '    hash: ab', '    # 2 shapes', '    fixes:', '      - alpha: test',
+    '  - mesh: meshes/o/flora_x.nif', '    hash: cd', '    fixes:', '      - {alpha: test, shape: Tri Leaf 01}',
+    '      - {alpha: test, shape: "odd: name"}', '      - {alpha: test, shape: "yes"}',
+  ]);
+  const text = `version: 1\nmeshes:\n  - mesh: hand.nif\n    fixes: []\n${ALPHA_BEGIN}\n  - mesh: old.nif\n${ALPHA_END}\n# tail\n`;
+  const out = replaceAlphaBlock(text, lines.slice(0, 5));
+  assert.equal(out, `version: 1\nmeshes:\n  - mesh: hand.nif\n    fixes: []\n${ALPHA_BEGIN}\n${lines.slice(0, 5).join('\n')}\n${ALPHA_END}\n# tail\n`);
+  assert.equal(replaceAlphaBlock(out, lines.slice(0, 5)), out); // idempotent
+  assert.throws(() => replaceAlphaBlock('version: 1\nmeshes: []\n', lines), /markers are missing/);
+  assert.equal(isFlora('meshes\\f\\flora_tree_01.nif'), true);
+  assert.equal(isFlora('meshes\\i\\in_cave_plant00.nif'), true);
+  assert.equal(isFlora('meshes\\f\\furn_de_tapestry_10.nif'), false);
+});
+
+const REPO = fileURLToPath(new URL('../../', import.meta.url));
+const MESHFIXES = join(REPO, 'openmw/files/data/meshfixes/meshfixes.yaml');
+const HANDFIX = join(REPO, 'docs/MESH-HANDFIX.md');
+test('the shipped alpha block: flora rows of docs/MESH-HANDFIX.md marked "alpha test instead", each with its retail hash',
+  { skip: !(existsSync(MESHFIXES) && existsSync(HANDFIX)) && 'no openmw/ or docs/ beside server/' }, () => {
+  const yaml = readFileSync(MESHFIXES, 'utf8');
+  const a = yaml.indexOf(ALPHA_BEGIN), b = yaml.indexOf(ALPHA_END);
+  assert.ok(a > yaml.indexOf('\nmeshes:\n') && b > a, 'the generated block sits inside meshes:');
+  const block = yaml.slice(a + ALPHA_BEGIN.length, b).split('\n').filter((l) => l.trim() !== '');
+  const doc = readFileSync(HANDFIX, 'utf8').split('\n');
+  const meshes = block.filter((l) => l.startsWith('  - mesh: ')).map((l) => l.slice('  - mesh: '.length));
+  assert.ok(meshes.length >= 20, `${meshes.length} meshes`);
+  assert.equal(new Set(meshes).size, meshes.length);
+  for (const mesh of meshes) {
+    const rows = doc.filter((l) => l.includes(`\`${mesh.replace(/\//g, '\\')}\``));
+    assert.ok(rows.length, `${mesh} is not in docs/MESH-HANDFIX.md`);
+    assert.ok(rows.every((r) => r.includes('alpha test instead')), `${mesh}: not an "alpha test instead" row`);
+    assert.ok(isFlora(mesh.replace(/\//g, '\\')), mesh);
+  }
+  for (const l of block) {
+    if (l.startsWith('    hash: ')) assert.match(l, /^    hash: [0-9a-f]{32}$/);
+    else if (l.startsWith('      - ')) assert.match(l, /^      - (alpha: test|\{alpha: test, shape: .+\})$/);
+    else assert.match(l, /^(  - mesh: meshes\/[a-z0-9_/]+\.nif|    # .*|    fixes:)$/);
+  }
+  assert.equal(block.filter((l) => l.startsWith('    hash: ')).length, meshes.length);
+});
+
 // ----------------------------------------------------------------- textures and archives
 
 function dds(four: string, w: number, h: number, pfFlags = 4) {
@@ -294,4 +396,10 @@ test('retail: every vanilla NIF walks to its end, and the flora rank where docs/
   const chokeweed = res.world.find((r: { path: string }) => r.path === 'meshes\\o\\flora_chokeweed_01.nif');
   assert.ok(chokeweed && chokeweed.m.draws > 10 && chokeweed.m.drawsTested < chokeweed.m.draws);
   assert.ok(res.world.slice(0, 20).includes(chokeweed));
+  // OT3-964: the shipped alpha block is what the tool generates from these files.
+  if (existsSync(MESHFIXES)) {
+    const yaml = readFileSync(MESHFIXES, 'utf8');
+    assert.equal(replaceAlphaBlock(yaml, alphaFixYaml(res.alphaFixes)), yaml, 'meshfixes.yaml is stale: rerun mesh-cost.mjs --alpha-fixes');
+    assert.ok(res.alphaFixes.some((f: { path: string }) => f.path === 'meshes\\o\\flora_chokeweed_01.nif'));
+  }
 });

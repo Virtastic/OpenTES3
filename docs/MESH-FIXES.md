@@ -17,10 +17,16 @@ The *cost* ranking (draw calls, triangles, blending, texture memory, placements 
 
 The ticket asks for a table keyed by mesh path, applied at load, never replacement NIFs. That
 loader is on branch `ot3-meshes` (commit 4c224fa4, `Nif::MeshFixList`, `meshfixes/meshfixes.yaml`
-shipped empty). It is not on this branch yet; when it merges, the rows below become entries.
+shipped empty), merged as 120c6691; the rows below become entries.
 Per-vertex and per-triangle entries exist there; a **texture remap** (replace a NiSourceTexture
 file name) is the entry kind the findings below need, and is not in that loader: add it (small,
 the same hash-keyed lookup) or do it in the mod VFS as a name alias. Until then, nothing ships.
+
+OT3-964 added a third kind, `alpha: test` (sorted alpha blending -> an alpha test, GREATER 128, for
+every sorted blended shape of the mesh or for named shapes; a property an unnamed shape shares is
+copied). Its entries are the generated block of `meshfixes/meshfixes.yaml`: the flora that
+`docs/MESH-HANDFIX.md` marks "alpha test instead", written by `server/tools/mesh-cost.mjs --alpha-fixes`.
+The gtest runs natively with `ci/capped.sh 4 -- bash wasm-build/nif-hosttest/run.sh`.
 
 ## What the scan found (counts)
 

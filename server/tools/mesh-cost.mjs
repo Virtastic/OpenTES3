@@ -3,6 +3,7 @@
 // OT3-214: rank the vanilla meshes by what they cost the web build, to pick the hand-fix list.
 //
 //   node tools/mesh-cost.mjs --data-dir <Data Files> [--out ../docs/MESH-HANDFIX.md] [--json f] [--top 100]
+//                            [--alpha-fixes ../openmw/files/data/meshfixes/meshfixes.yaml]
 //
 // Read-only. It reads the three retail BSAs (directory, then each .nif and each texture's header)
 // and the three masters (records with a model, plus every CELL reference), and writes a ranked
@@ -24,8 +25,12 @@
 // where wastedVerts are exact duplicate vertices (same position, normal, UVs and colour) and
 // hiddenTris the triangles of shapes loaded but never seen (zero scale). World cost of a placed
 // model = (draws + tris/1000 + blendedTris/1000) x placements + textureMB.
+//
+// OT3-964: --alpha-fixes rewrites the generated block of the mesh fix list: one `alpha: test`
+// entry per listed flora mesh (the top-list rows whose blended shapes are on binary alpha), keyed
+// by the retail file's content hash. It writes mesh paths, shape names and hashes, nothing else.
 
-import { closeSync, openSync, readSync, writeFileSync, existsSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, readSync, writeFileSync, existsSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { readRecords, sub, zstr } from './esm-reader.mjs';
 
@@ -67,6 +72,53 @@ export function openArchives(paths) {
     const b = Buffer.alloc(n); readSync(e.fd, b, 0, n, e.off); return b;
   };
   return { files, read, close: () => fds.forEach((fd) => closeSync(fd)) };
+}
+
+// --------------------------------------------------------------------------- content hash
+
+const M64 = (1n << 64n) - 1n;
+const rotl64 = (x, r) => ((x << BigInt(r)) | (x >> BigInt(64 - r))) & M64;
+const fmix64 = (k) => {
+  k ^= k >> 33n; k = (k * 0xff51afd7ed558ccdn) & M64;
+  k ^= k >> 33n; k = (k * 0xc4ceb9fe1a85ec53n) & M64;
+  return k ^ (k >> 33n);
+};
+
+/** MurmurHash3_x64_128 (openmw/extern/smhasher) of `buf` with the two-word `seed`; returns [h1, h2]. */
+export function murmur3x64(buf, seed = [0n, 0n]) {
+  const c1 = 0x87c37b91114253d5n, c2 = 0x4cf5ad432745937fn;
+  let [h1, h2] = seed;
+  const len = buf.length, nblocks = Math.floor(len / 16);
+  for (let i = 0; i < nblocks; i++) {
+    let k1 = buf.readBigUInt64LE(16 * i), k2 = buf.readBigUInt64LE(16 * i + 8);
+    k1 = (k1 * c1) & M64; k1 = rotl64(k1, 31); k1 = (k1 * c2) & M64; h1 ^= k1;
+    h1 = rotl64(h1, 27); h1 = (h1 + h2) & M64; h1 = (h1 * 5n + 0x52dce729n) & M64;
+    k2 = (k2 * c2) & M64; k2 = rotl64(k2, 33); k2 = (k2 * c1) & M64; h2 ^= k2;
+    h2 = rotl64(h2, 31); h2 = (h2 + h1) & M64; h2 = (h2 * 5n + 0x38495ab5n) & M64;
+  }
+  const tail = 16 * nblocks, rest = len & 15;
+  let k1 = 0n, k2 = 0n;
+  for (let i = rest - 1; i >= 8; i--) k2 ^= BigInt(buf[tail + i]) << BigInt(8 * (i - 8));
+  if (rest > 8) { k2 = (k2 * c2) & M64; k2 = rotl64(k2, 33); k2 = (k2 * c1) & M64; h2 ^= k2; }
+  for (let i = Math.min(rest, 8) - 1; i >= 0; i--) k1 ^= BigInt(buf[tail + i]) << BigInt(8 * i);
+  if (rest > 0) { k1 = (k1 * c1) & M64; k1 = rotl64(k1, 31); k1 = (k1 * c2) & M64; h1 ^= k1; }
+  h1 ^= BigInt(len); h2 ^= BigInt(len);
+  h1 = (h1 + h2) & M64; h2 = (h2 + h1) & M64;
+  h1 = fmix64(h1); h2 = fmix64(h2);
+  h1 = (h1 + h2) & M64; h2 = (h2 + h1) & M64;
+  return [h1, h2];
+}
+
+/**
+ * NIFFile::mHash as the mesh fix list writes it (Nif::hashToHex): Files::getHash chains
+ * MurmurHash3_x64_128 over 4096-byte blocks, each seeded with the hash so far, and the two
+ * words are stored little-endian, then printed as lowercase hex.
+ */
+export function nifHashHex(buf) {
+  let h = [0n, 0n];
+  for (let o = 0; o < buf.length; o += 4096) h = murmur3x64(buf.subarray(o, Math.min(o + 4096, buf.length)), h);
+  const out = Buffer.alloc(16); out.writeBigUInt64LE(h[0], 0); out.writeBigUInt64LE(h[1], 8);
+  return out.toString('hex');
 }
 
 // ---------------------------------------------------------------------------------------- NIF
@@ -352,6 +404,7 @@ export function analyseNif(nif, tex = () => null, path = '') {
     shapes: 0, animated: 0, softBlend: 0, softAlpha: 0, draws: 0, tris: 0, blendedTris: 0, blendedShapes: 0, testable: 0, testableTris: 0, verts: 0, dupVerts: 0, degenerate: 0, hiddenTris: 0,
     collisionTris: 0, hasCollisionNode: false, particles: 0, skinned: 0, textures: new Map(), // path -> info
     findings: new Set(), warnings: new Set(),
+    blendShapes: [], // OT3-964: every drawn sorted blended shape, { name, testable }
   };
   if (nif.error) m.warnings.add(`parse error: ${nif.error}`);
   if (nif.stoppedAt) m.warnings.add(`not walked past ${nif.stoppedAt}`);
@@ -477,6 +530,7 @@ export function analyseNif(nif, tex = () => null, path = '') {
           m.softBlend++;
           if (baseInfo?.partial !== undefined) m.softAlpha = Math.max(m.softAlpha, baseInfo.partial);
         }
+        if (blended) m.blendShapes.push({ name: o.name ?? '', testable }); // OT3-964
         const meaningful = alphaAnimated || (mat && mat.alpha < 1) || s.minVertexAlpha < 1 || !baseInfo || baseInfo.alpha || baseInfo.maybeAlpha;
         if (!meaningful && !baseMissing && s.tris >= 100) m.findings.add(`alpha blending on an opaque ${baseInfo.format} texture (${s.tris} tris)`);
       }
@@ -511,6 +565,50 @@ export function analyseNif(nif, tex = () => null, path = '') {
 }
 
 const fmt = (n, d = 1) => (Math.round(n * 10 ** d) / 10 ** d).toString();
+
+/**
+ * OT3-964: the alpha fix for an analysed mesh, or null. `all` when every drawn sorted blended
+ * shape is on binary alpha (the engine then tests every sorted blended shape); otherwise the
+ * names of the testable shapes (the engine matches a name case-insensitively, every shape of that
+ * name), leaving out a name a soft or animated blended shape also has.
+ */
+export function alphaFixPlan(m) {
+  if (!m.testable) return null;
+  if (m.blendShapes.every((b) => b.testable)) return { all: true, shapes: [] };
+  const soft = new Set(m.blendShapes.filter((b) => !b.testable).map((b) => b.name.toLowerCase()));
+  const names = new Map();
+  for (const b of m.blendShapes) if (b.testable && !soft.has(b.name.toLowerCase()) && !names.has(b.name.toLowerCase())) names.set(b.name.toLowerCase(), b.name);
+  return names.size ? { all: false, shapes: [...names.values()] } : null;
+}
+
+/** The meshes the alpha block lists: flora (and cave plants) named by the doc's two top tables
+ *  with an "alpha test instead" row, i.e. blended shapes on binary alpha. */
+export const isFlora = (path) => /^flora_|^in_cave_plant/.test(path.slice(path.lastIndexOf('\\') + 1));
+
+export const ALPHA_BEGIN = '  # BEGIN OT3-964 alpha fixes: generated by server/tools/mesh-cost.mjs --alpha-fixes, do not edit by hand';
+export const ALPHA_END = '  # END OT3-964 alpha fixes';
+
+const yamlStr = (v) => (/^[A-Za-z0-9_][A-Za-z0-9_ .\-]*$/.test(v) && !/\s$/.test(v) && !/^(null|true|false|yes|no|on|off|y|n)$/i.test(v) ? v : JSON.stringify(v));
+
+/** The YAML lines of the generated block (between the markers) for [{ path, hash, plan, why }]. */
+export function alphaFixYaml(list) {
+  const L = [];
+  for (const { path, hash, plan, why } of list) {
+    L.push(`  - mesh: ${path.replace(/\\/g, '/')}`, `    hash: ${hash}`);
+    if (why) L.push(`    # ${why}`);
+    L.push('    fixes:');
+    if (plan.all) L.push('      - alpha: test');
+    else for (const n of plan.shapes) L.push(`      - {alpha: test, shape: ${yamlStr(n)}}`);
+  }
+  return L;
+}
+
+/** Replace the generated block of a mesh fix list (the markers must be there, inside meshes:). */
+export function replaceAlphaBlock(text, lines) {
+  const a = text.indexOf(ALPHA_BEGIN), b = text.indexOf(ALPHA_END);
+  if (a < 0 || b < a) throw new Error('mesh fix list: the OT3-964 alpha markers are missing');
+  return text.slice(0, a) + [ALPHA_BEGIN, ...lines].join('\n') + '\n' + text.slice(b);
+}
 
 /** Score one analysed mesh. `texShare(path)` is how many meshes bind that texture (>= 1). */
 export function scoreMesh(m, texShare = () => 1) {
@@ -606,7 +704,8 @@ export function renderMarkdown({ stats, perCopy, world, top }) {
   L.push('# Hand-fix list for the worst vanilla meshes, by web cost (OT3-214)', '');
   L.push('Generated by `server/tools/mesh-cost.mjs` from the retail Morrowind, Tribunal and Bloodmoon BSAs and');
   L.push('masters (read only; this file holds mesh names and numbers, no game data). Regenerate with:', '');
-  L.push('    cd server && node tools/mesh-cost.mjs --data-dir ../play/mwdata --out ../docs/MESH-HANDFIX.md', '');
+  L.push('    cd server && node tools/mesh-cost.mjs --data-dir ../play/mwdata --out ../docs/MESH-HANDFIX.md \\');
+  L.push('        --alpha-fixes ../openmw/files/data/meshfixes/meshfixes.yaml', '');
   L.push('`docs/MESH-FIXES.md` is the companion list of *defects* (missing textures, NaN vertices) and the');
   L.push('fix-table mechanism; this list ranks what each mesh *costs* a WebGL2 frame and the download/GPU budget.', '');
   L.push('## Coverage', '');
@@ -649,9 +748,11 @@ export function renderMarkdown({ stats, perCopy, world, top }) {
   L.push(`- **Alpha test instead of blending** where the base texture's alpha is binary (DXT1, or DXT3/DXT5 whose top mip has`);
   L.push(`  under ${BINARY_ALPHA * 100}% partial-alpha texels) and no material, vertex or animated alpha: ${stats.testedDraws} draw calls (${fmt(100 - (100 * stats.testedDraws) / Math.max(1, stats.topDraws), 0)}% fewer). The blended leaf and frond shapes then merge, and they`);
   L.push(`  no longer need depth sorting. ${stats.testableMeshes} meshes have such shapes (${stats.testablePlaced} of them placed). This is the per-mesh fix MOP applies by hand to`);
-  L.push('  vanilla flora. As data it is one fix-table entry per mesh ("alpha: blend off, test on, threshold 128");');
-  L.push('  `Nif::MeshFixList` has only vertex and triangle entries today, so that entry kind comes first (OT3-964).');
-  L.push('  Check each candidate in game before it ships: the soft fringe becomes a cut edge (alpha-to-coverage softens it).');
+  L.push('  vanilla flora. As data it is one fix-table entry per mesh (`alpha: test`: blend off, test on, GREATER 128; OT3-964).');
+  L.push(`  **Listed:** the generated block of \`meshfixes/meshfixes.yaml\` (\`--alpha-fixes\`) holds the ${stats.alphaFixMeshes ?? 0} flora meshes of the two tables`);
+  L.push(`  above with an "alpha test instead" row, keyed by their retail hash: ${stats.alphaFixPlaced ?? 0} placements, ${stats.alphaFixDraws ?? 0} -> ${stats.alphaFixDrawsAfter ?? 0} draw calls if all were drawn at once.`);
+  L.push('  The "only after a visual check" rows (soft texture alpha) and non-flora (tapestries, shacks) are not listed.');
+  L.push('  Visual change: the soft one-texel fringe becomes a cut edge (`[Shaders] antialias alpha test` softens it); the maintainer looks before it ships.');
   L.push(`- **Plus one texture per mesh** (the OT3-211 atlas, \`[Models] texture atlas\`): ${stats.atlasDraws} draw calls (${fmt(100 - (100 * stats.atlasDraws) / Math.max(1, stats.topDraws), 0)}% fewer). An engine setting, no hand fix.`);
   L.push(`- Blending on a texture with no alpha at all (alpha property that can simply go): ${stats.opaqueBlendMeshes} meshes.`);
   L.push(`- Duplicate vertices (weld): ${stats.dupVerts} across all meshes; triangles under zero-scale nodes: ${stats.hiddenTris}.`);
@@ -723,7 +824,18 @@ export function run({ dataDir, top = 100 }) {
     for (const [p, t] of texCache) if (share.has(p) && !/^DXT/.test(t.format)) { unc++; uncB += t.gpuBytes; }
     stats.uncompressed = unc; stats.uncompressedMB = uncB / 1048576;
     stats.noCollision = meshes.filter((r) => r.collides && !r.m.hasCollisionNode && r.m.collisionTris >= 2000).length;
-    return { stats, perCopy, world, top };
+    // OT3-964: the alpha fixes, for the flora the two top tables name, in world-cost order.
+    const named = [...new Set([...world.slice(0, top), ...perCopy.slice(0, top)])];
+    const alphaFixes = [];
+    for (const r of named) {
+      const plan = isFlora(r.path) ? alphaFixPlan(r.m) : null;
+      if (plan) alphaFixes.push({ path: r.path, hash: nifHashHex(vfs.read(r.path)), plan, r, why: `${r.m.testable} sorted blended shape${r.m.testable > 1 ? 's' : ''} on binary alpha; draws ${r.m.draws} -> ${r.m.drawsTested}` });
+    }
+    stats.alphaFixMeshes = alphaFixes.length;
+    stats.alphaFixPlaced = alphaFixes.reduce((a, f) => a + f.r.count, 0);
+    stats.alphaFixDraws = alphaFixes.reduce((a, f) => a + f.r.m.draws * f.r.count, 0);
+    stats.alphaFixDrawsAfter = alphaFixes.reduce((a, f) => a + f.r.m.drawsTested * f.r.count, 0);
+    return { stats, perCopy, world, top, alphaFixes };
   } finally { vfs.close(); }
 }
 
@@ -732,11 +844,13 @@ if (isMain) {
   const args = process.argv.slice(2);
   const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
   const dataDir = opt('--data-dir');
-  if (!dataDir) { console.error('usage: node tools/mesh-cost.mjs --data-dir <Data Files> [--out file.md] [--json file] [--top 100]'); process.exit(2); }
+  if (!dataDir) { console.error('usage: node tools/mesh-cost.mjs --data-dir <Data Files> [--out file.md] [--json file] [--top 100] [--alpha-fixes meshfixes.yaml]'); process.exit(2); }
   const res = run({ dataDir, top: Number(opt('--top') ?? 100) });
   const md = renderMarkdown(res);
   const out = opt('--out');
   if (out) writeFileSync(out, md); else process.stdout.write(md);
+  const alpha = opt('--alpha-fixes');
+  if (alpha) writeFileSync(alpha, replaceAlphaBlock(readFileSync(alpha, 'utf8'), alphaFixYaml(res.alphaFixes)));
   const json = opt('--json');
   if (json) writeFileSync(json, JSON.stringify({ stats: res.stats, meshes: res.perCopy.map((r) => ({ path: r.path, placed: r.count, draws: r.m.draws, tris: r.m.tris, blendedTris: r.m.blendedTris, texMB: r.s.texMBTotal, score: r.s.score, world: r.world, reasons: r.s.reasons })) }, null, 1));
   console.error(JSON.stringify(res.stats));

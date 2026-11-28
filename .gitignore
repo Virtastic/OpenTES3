@@ -189,3 +189,6 @@ wasm-build/webgpu/wgsl/corpus.host.json
 
 # OT3-645: the quest matrix runs (s710) write their JSON here; generated from retail data.
 /quest-matrix/
+
+# OT3-964: wasm-build/nif-hosttest/run.sh cache (yaml-cpp, googletest, objects)
+.hosttest/

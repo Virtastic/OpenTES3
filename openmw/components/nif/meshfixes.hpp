@@ -2,6 +2,7 @@
 #define OPENMW_COMPONENTS_NIF_MESHFIXES_HPP
 
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <string>
@@ -21,16 +22,24 @@ namespace Nif
     /// The list is YAML (openmw/files/data/meshfixes/meshfixes.yaml, VFS path
     /// meshfixes/meshfixes.yaml); see that file for the format. Each fix names a mesh path, an
     /// optional content hash (so a mod's replacement with the same path is left alone), a shape
-    /// by name, and either one vertex to correct or one triangle to drop.
+    /// by name, and either one vertex to correct, one triangle to drop, or (OT3-964) an alpha
+    /// fix that turns sorted alpha blending into an alpha test.
     struct MeshFix
     {
-        std::string mShape; ///< NiTriShape name, case-insensitive; first match in record order
+        /// NiTriShape name, case-insensitive; first match in record order. For an alpha fix:
+        /// every shape of that name, and empty = every shape drawn with sorted blending.
+        std::string mShape;
         std::optional<unsigned> mVertex;
         std::optional<osg::Vec3f> mPosition;
         std::optional<osg::Vec3f> mNormal;
         std::optional<osg::Vec2f> mUV;
         unsigned mUVSet = 0;
         std::optional<unsigned> mDropTriangle;
+        /// OT3-964 (`alpha: test`): the shapes' effective NiAlphaProperty becomes blend off, test
+        /// on, GREATER this threshold (0-255). Sorted blended shapes sit in the transparent bin,
+        /// which the optimizer never merges; on binary alpha (DXT1 leaves) a test draws the same
+        /// pixels, unsorted, and lets the shapes merge.
+        std::optional<std::uint8_t> mAlphaTest;
     };
 
     struct MeshFixEntry
@@ -63,6 +72,12 @@ namespace Nif
         std::size_t mSkipped = 0; ///< shape/vertex/triangle not found: the file is not the one the fix was written for
         bool mHashMismatch = false;
     };
+
+    struct NiAlphaProperty;
+
+    /// OT3-964: blending off, testing on with GREATER `threshold`; the other bits (blend modes,
+    /// NoSorter) are kept, so the change is exactly the one the fix names.
+    void makeAlphaTested(NiAlphaProperty& property, std::uint8_t threshold);
 
     /// Applies the matching entries to a freshly parsed file. Runs before Nif::cleanupFile so
     /// vertex and triangle indices are the file's own.
