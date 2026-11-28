@@ -5306,6 +5306,15 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
   border-right-color:rgba(163,138,92,.45); border-bottom-color:rgba(163,138,92,.45); }
 #omw-chat input.wto{ color:var(--c-whisper); padding:5px 7px; max-width:130px; }
 #omw-chat input.tx{ flex:1; min-width:0; color:var(--ink); padding:6px 9px; }
+/* OT3-971: the chat's on-screen close. A touch screen had no way out but an Enter on an empty
+   line (no Esc on a software keyboard, the touch controls hidden while chat is open); a corner X
+   like Social's, touch-sized (44px) on a coarse pointer. */
+#omw-chat button.cx{ flex:none; width:32px; height:32px; padding:0; display:flex; align-items:center; justify-content:center;
+  cursor:pointer; font:20px/1 var(--mw-font, Georgia, serif); color:var(--muted); touch-action:manipulation;
+  background:var(--mw-fill-raised, rgba(40,31,19,.75)); border:1px solid var(--mw-frame, #6e5a3a); border-radius:0;
+  border-color:var(--mw-frame-hi, #a38a5c) var(--mw-frame-lo, #2e2416) var(--mw-frame-lo, #2e2416) var(--mw-frame-hi, #a38a5c); }
+#omw-chat button.cx:hover{ color:var(--ink); background:rgba(70,55,34,.8); }
+@media (any-pointer:coarse){ #omw-chat button.cx{ width:44px; height:44px; font-size:26px; } }
 #omw-chat input::placeholder, #omw-social input::placeholder{ color:var(--faint); opacity:1; }
 #omw-chat input.tx:focus, #omw-chat input.wto:focus{ outline:none; border-color:var(--mw-frame-hi, #a38a5c); box-shadow:0 0 0 1px rgba(202,165,96,.3); }
 #omw-chat .hint{ padding:0 10px 7px; font-size:13.5px; line-height:1.3; color:var(--faint); }
@@ -5709,8 +5718,9 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     <div class="chans" id="omw-chans" role="tablist" aria-label="Chat channel"></div>
     <div class="r2"><span class="clab" id="omw-clab">[World]</span>
       <input class="wto" id="omw-wto" list="omw-wto-list" aria-label="Whisper to" placeholder="Name" autocomplete="off" style="display:none"><datalist id="omw-wto-list"></datalist>
-      <input class="tx" id="omw-tx" maxlength="1024" aria-label="Chat message" placeholder="Type a message…"></div>
-    <div class="hint">Enter send &middot; Tab channel &middot; /r reply &middot; /stuck if trapped &middot; Esc close<br>Chat, including whispers and party chat, is logged and kept for moderation (14 days by default).</div>
+      <input class="tx" id="omw-tx" maxlength="1024" aria-label="Chat message" placeholder="Type a message…">
+      <button type="button" class="cx" id="omw-chat-close" aria-label="Close chat" title="Close chat (Esc)">&times;</button></div>
+    <div class="hint">Enter send &middot; Tab channel &middot; /r reply &middot; /stuck if trapped &middot; Esc or &times; close<br>Chat, including whispers and party chat, is logged and kept for moderation (14 days by default).</div>
   </div></div>
 <div id="omw-social" role="dialog" aria-modal="true" aria-labelledby="omw-social-title" class="mw"><div class="panel">
   <div class="hd">
@@ -6402,8 +6412,14 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   ['pointerdown','mousedown','pointerup','mouseup'].forEach(function(type){
     window.addEventListener(type, function(e){
       if (!uiRefs) return;
-      if (e.target && e.target.closest && e.target.closest(OVERLAYS))
+      if (e.target && e.target.closest && e.target.closest(OVERLAYS)){
         e.stopImmediatePropagation();
+        // OT3-971: the press on the chat's close keeps the focus where it is (no default action:
+        // focus, and on touch the compatibility mouse events). Taking it would drop the
+        // software keyboard mid-tap and shift the chat under the finger before the click
+        // lands; the click (never shielded) closes, and closing hands the focus to the game.
+        if ((type === 'pointerdown' || type === 'mousedown') && omwChatClosePress(e.target)) e.preventDefault();
+      }
     }, true);
   });
   // Click diagnostic. Pointer lock cannot be engaged in headless Chrome, so the overlay-click
@@ -6654,6 +6670,27 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     else if (e.key === 'Tab'){ e.preventDefault(); var cs = chans(); chChan = cs[(cs.indexOf(chChan)+1)%cs.length]; renderChans(); }
   }
   tx.addEventListener('keydown', function(e){ e.stopPropagation(); chatKey(e); });
+  /*CHATCLOSE*/
+  // OT3-971: THE CHAT CLOSES ON SCREEN. closeChat() ran only from Esc, an Enter on an empty line,
+  // a session reset or the engine's openChat toggle; a tablet has no Esc, the touch controls are
+  // hidden while chat is open (uiHold) and the canvas takes no pointer, so a touch player's one
+  // way out was the software keyboard's Enter on an empty field. The x in the input row closes
+  // it: a tap or a click, and Enter/Space when it has the keyboard focus (the window shield
+  // would otherwise route that Enter to 'chat', back into the field). Closing gives the focus
+  // back to the game canvas, as Esc leaves it: nothing of ours keeps it.
+  function omwChatClosePress(t){ return !!(t && t.closest && t.closest('#omw-chat-close')); }
+  function omwChatCloseKey(e){
+    if (!e || e.isComposing || e.keyCode === 229) return false;
+    return e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar' || e.code === 'NumpadEnter';
+  }
+  function omwChatCloseTo(close, game){
+    close();
+    if (game && typeof game.focus === 'function'){ try { game.focus({ preventScroll: true }); } catch (x) {} }
+  }
+  /*END CHATCLOSE*/
+  var chatCloseBtn = document.getElementById('omw-chat-close');
+  if (chatCloseBtn) chatCloseBtn.addEventListener('click', function(e){
+    e.preventDefault(); e.stopPropagation(); suppressSignals(); omwChatCloseTo(closeChat, canvasEl); });
 
   // ================================ SOCIAL ================================
   var socialOpen = false, seenOpenSocial = 0, sTab = 'friends', seenSocialResult = '', seenFinderSeq = 0, answeredFollowSeq = 0, seenFollowSeq = 0, answeredTradeSeq = 0, seenTradeSeq = 0, tradeOpenedSocial = false, closedInspectSeq = 0;
@@ -9042,6 +9079,11 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       else if (escTop === 'chat'){ e.preventDefault(); e.stopPropagation(); suppressSignals(); closeChat(); }
       else if (escTop === 'social'){ e.preventDefault(); e.stopPropagation(); suppressSignals(); closeSocial(); }
       return;
+    }
+    // OT3-971: the chat's close has the focus: its Enter/Space closes (the route below would take
+    // that Enter back into the field), and the key reaches neither the button's click nor SDL.
+    if (chatOpen && e.target === chatCloseBtn && omwChatCloseKey(e)){
+      e.preventDefault(); e.stopImmediatePropagation(); suppressSignals(); omwChatCloseTo(closeChat, canvasEl); return;
     }
     if (typing(e)){
       // The player is typing in one of OUR fields, so the engine must not see the key at all.

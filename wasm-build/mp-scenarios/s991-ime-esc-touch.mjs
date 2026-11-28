@@ -42,7 +42,8 @@
 //      Dialogue window, and the server's DialogueLock granted for him) and Back closes it; the
 //      Social button opens Social and its x closes it; the Chat button opens chat, a software
 //      keyboard's text (Input.insertText) and Enter send it to A, and an Enter on the empty field
-//      closes the chat.
+//      closes the chat; then the chat opens again and a tap on its on-screen x (OT3-971: 44 px,
+//      labelled, on top) closes it, and the game canvas has the focus afterwards.
 //
 // NOT PROVEN HERE: Firefox (the harness drives Chrome only, over CDP); an operating-system IME's
 // own candidate window (the composition is the renderer's, fed by CDP, not by ibus/MS-IME); a
@@ -448,10 +449,28 @@ async function tabletPlay(ctx, a, t) {
   await a.waitFor(sentLine(line), STEP, `A's chat shows the tablet's line "${line}"`);
   await expectValue(t, '', 'Enter sent the tablet\'s line');
   await t.key({ ...ENTER, text: '\r' });
-  await t.waitFor(`!document.getElementById('omw-chat').classList.contains('active')`, 5000, 'an Enter on the empty line closed the chat (the one way a touch screen closes it)');
+  await t.waitFor(`!document.getElementById('omw-chat').classList.contains('active')`, 5000, 'an Enter on the empty line closed the chat');
   await t.waitFor(MODE('game'), 15_000, 'the touch controls are back in play after chat');
+  ctx.log(`ok: the tablet chatted "${line}" to A, and an Enter on the empty line closed the chat`);
+  // 10. OT3-971: THE CHAT'S x. A touch player has no Esc, and the Enter above is not something a
+  //     player finds: the chat opens again and a tap on its on-screen close shuts it, the press
+  //     leaves the field's focus alone, and the focus goes back to the game, not to the button.
+  await tapUntil(ctx, t, BTN('chat'), `document.getElementById('omw-chat').classList.contains('active')`, 'the touch Chat button opened the chat again');
+  await t.waitFor(`document.activeElement === ${TX}`, 5000, 'the chat field has the keyboard again');
+  const cx = JSON.parse(await t.eval(`(function(){ var b = document.getElementById('omw-chat-close'); if (!b) return 'null';
+    var r = b.getBoundingClientRect(), h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return JSON.stringify({ w: r.width, h: r.height, label: b.getAttribute('aria-label'), top: !!(h && (h === b || b.contains(h))) }); })()`));
+  assert.ok(cx, 'the chat has no on-screen close (#omw-chat-close)');
+  assert.ok(cx.w >= 44 && cx.h >= 44, `the chat's x is ${cx.w}x${cx.h} px on the tablet, under a 44 px touch target`);
+  assert.equal(cx.label, 'Close chat');
+  assert.ok(cx.top, 'something covers the chat\'s x');
+  await tapUntil(ctx, t, '#omw-chat-close', `!document.getElementById('omw-chat').classList.contains('active')`, 'a tap on the chat\'s x closed it');
+  const after = JSON.parse(await t.eval(`JSON.stringify({ focus: document.activeElement ? (document.activeElement.id || document.activeElement.tagName) : null, hold: !!window.__omwUiHold })`));
+  assert.equal(after.focus, 'canvas', `the focus went to ${after.focus} after the x, not back to the game`);
+  assert.equal(after.hold, false, 'the chat\'s x left an overlay hold behind');
+  await t.waitFor(MODE('game'), 15_000, 'the touch controls are back in play after the chat\'s x');
   await noLock(t, 'at the end');
-  ctx.log(`ok: the tablet chatted "${line}" to A, and closed the chat; free-cursor camera turns on the tablet: ${await t.eval('(window.__omwMouse||{}).free')}`);
+  ctx.log(`ok: a tap on the chat's x (${cx.w}x${cx.h}) closed it, the game has the focus; free-cursor camera turns on the tablet: ${await t.eval('(window.__omwMouse||{}).free')}`);
 }
 
 export default async function run(ctx) {
