@@ -229,8 +229,10 @@ do
         render = function(lay) local e = engine(); if e then e.render(lay) end; mp.set('hudPartyDrawn', json.encode(partyui.texts(lay.prims)))
             mp.set('hudPartyBox', json.encode(partyui.box(lay))) end,
         hide = function() if penv then penv.hide() end; mp.set('hudPartyDrawn', '[]'); mp.set('hudPartyBox', '') end,
-        renderCompass = function(marks) local e = engine(); if e then e.renderCompass(marks) end; mp.set('hudCompassDrawn', json.encode(partyui.texts(marks))) end,
-        hideCompass = function() if penv then penv.hideCompass() end; mp.set('hudCompassDrawn', '[]') end,
+        -- hudCompassBox (OT3-996): the strip's box, so the page's top-centre notes stay below it.
+        renderCompass = function(marks) local e = engine(); if e then e.renderCompass(marks) end; mp.set('hudCompassDrawn', json.encode(partyui.texts(marks)))
+            mp.set('hudCompassBox', json.encode(partyui.compassBox(marks))) end,
+        hideCompass = function() if penv then penv.hideCompass() end; mp.set('hudCompassDrawn', '[]'); mp.set('hudCompassBox', '') end,
         destroy = function() if penv then penv.destroy() end end,
     }, (function() -- OT3-652: the connection indicator, on by default (hud:net:off hides it)
         local netstatus = require('scripts.mp.netstatus')

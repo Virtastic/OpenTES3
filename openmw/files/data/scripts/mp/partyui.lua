@@ -402,6 +402,13 @@ function M.rowsOf(marks)
     return n + 1
 end
 
+-- OT3-996: the strip's box on the HUD layer (GUI units; x from the screen's centre), mirrored as
+-- hudCompassBox: the page's top-centre notes ("Mouse released", the story toast) hang below it.
+function M.compassH(marks) return M.C_H + (M.rowsOf(marks) - 1) * M.C_ROW end
+function M.compassBox(marks)
+    return { x = -M.C_W / 2, y = M.C_TOP, w = M.C_W, h = M.compassH(marks) }
+end
+
 function M.compassSig(rows, marks)
     if #rows == 0 then return '' end
     local parts = { 'on' }
@@ -538,7 +545,7 @@ function M.engineEnv(cellKey, pose)
     -- The compass strip: a panel, a centre tick, one text per mark (anchored on its centre).
     local cel = nil
     local function buildCompass(marks)
-        local h = M.C_H + (M.rowsOf(marks) - 1) * M.C_ROW -- OT3-980: a row per stacked line
+        local h = M.compassH(marks) -- OT3-980: a row per stacked line
         local content = { image(0, 0, M.C_W, h, C.panel, 0.6), image(math.floor(M.C_W / 2), 0, 1, h, C.head, 1) }
         for _, k in ipairs(marks) do
             local dy = (k.row or 0) * M.C_ROW

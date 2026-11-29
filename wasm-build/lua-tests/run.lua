@@ -8906,6 +8906,10 @@ do
   local a = { { frac = 0.5, text = 'Ann 9m', row = 0 } }
   local b = { { frac = 0.5, text = 'Ann 9m', row = 1 } }
   check('compassSig carries the row', pu.compassSig({ 1 }, a) ~= pu.compassSig({ 1 }, b))
+  -- OT3-996: the strip's box (hudCompassBox) for the page's top-centre notes: its height grows a row per stacked line.
+  local cb1, cb2 = pu.compassBox(a), pu.compassBox({ { frac = 0.5, text = 'A', row = 0 }, { frac = 0.5, text = 'B', row = 2 } })
+  check('compassBox: the strip drawn, centred, a row taller per stacked line',
+    cb1.y == pu.C_TOP and cb1.w == pu.C_W and cb1.x == -pu.C_W / 2 and cb1.h == pu.C_H and cb2.h == pu.C_H + 2 * pu.C_ROW and pu.compassH({}) == pu.C_H)
   package.loaded['scripts.mp.partyui'] = nil
   -- The party's system notice (no sender) is a notice line in lastChatLine, never "?: ...".
   local plsrc = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
