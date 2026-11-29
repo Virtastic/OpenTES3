@@ -320,6 +320,8 @@ local function sendPose(now)
         animVel = animVel,
     })
     jumpQueued = false
+    -- OT3-997: the walk report's poses-sent count (isolated: nothing here may stop a pose going out)
+    pcall(function() local wr = require('scripts.mp.walkreport'); wr.poses = wr.poses + 1 end)
     lastSend = now
     lastSentPos = pos
     lastSentYaw = yaw
@@ -908,7 +910,16 @@ local function walkTick()
         if not walkCmd then return end
     end
     if not walkCmd then return end
+    -- OT3-997: each frame of the walk, as the engine runs it (simFrameDt is 0 while paused).
+    -- Isolated: the report must never cost the walk its controls.
+    local okW, wr = pcall(require, 'scripts.mp.walkreport')
+    if okW then
+        local okM, mode = pcall(function() return I.UI.getMode() end)
+        local okP, paused = pcall(core.isWorldPaused)
+        pcall(wr.frame, simFrameDt, okM and mode or nil, okP and paused == true)
+    end
     if core.getRealTime() >= walkCmd.stopAt then
+        if okW then pcall(wr.stop, core.getRealTime()) end -- the report goes out at the end of this frame (walkReportTick)
         self.controls.movement = 0
         self.controls.sideMovement = 0
         -- Every posture bit off in the SAME frame as the stop: the stop is an edge-triggered
@@ -2024,6 +2035,9 @@ local function dispatch(cmd)
                 sneak = mode == 'sneak',
                 stopAt = core.getRealTime() + tonumber(ms) / 1000,
             }
+            -- OT3-997: followed frame by frame and reported (walkReport) when it ends.
+            pcall(function() require('scripts.mp.walkreport').begin(core.getRealTime(), self.position,
+                { dx = tonumber(dx), dy = tonumber(dy), ms = tonumber(ms) }) end)
             I.Controls.overrideMovementControls(true)
         end
         local pressMs = cmd:match('^press:(%d+)$')
@@ -2144,6 +2158,52 @@ local script = {
             -- it), said to the server for our avatar on the peer (ownwater.lua). Only once the
             -- server has our cell (lastCellKey), never on the peer.
             local ownwater = require('scripts.mp.ownwater')
+            -- OT3-997: A WALK THAT WENT NOWHERE SAYS WHY. When a harness walk's controls are
+            -- released, the engine's own position (not the pose mirror) and what could hold the
+            -- body this frame go out as walkReport (walkreport.lua names the verdict); handle.walk
+            -- prints it with its failure. s198 on 4a2a73a7 failed six walks with nothing on record.
+            local walkreport = require('scripts.mp.walkreport')
+            local function walkReportTick()
+                if not walkreport.due() then return end
+                local now = core.getRealTime()
+                local A = types.Actor
+                local function try(fn) local ok, v = pcall(fn); if ok then return v end return nil end
+                local okM, mode = pcall(function() return I.UI.getMode() end)
+                local pos = self.position
+                local near = nil
+                pcall(function()
+                    for _, o in ipairs(nearby.actors) do
+                        if o.id ~= self.id then
+                            local ddx, ddy = o.position.x - pos.x, o.position.y - pos.y
+                            local d = math.sqrt(ddx * ddx + ddy * ddy)
+                            if math.abs(o.position.z - pos.z) < 200 and (not near or d < near.d) then
+                                near = { d = math.floor(d * 10 + 0.5) / 10, dx = math.floor(ddx * 10 + 0.5) / 10,
+                                    dy = math.floor(ddy * 10 + 0.5) / 10, id = tostring(o.recordId) }
+                            end
+                        end
+                    end
+                end)
+                local rep = walkreport.finish(now, pos, {
+                    ui = okM and mode or nil,
+                    worldPaused = try(core.isWorldPaused) == true,
+                    pageHold = pageHold,
+                    yaw = try(function() return self.rotation:getYaw() end),
+                    holds = {
+                        dead = try(function() return A.isDead(self) end) == true or nil,
+                        downed = try(function() return downedState.isDowned() end) == true or nil,
+                        paralyzed = try(function() return A.activeEffects(self):getEffect('paralyze').magnitude > 0 end) == true or nil,
+                        knocked = (now < knockedUntil or try(function() return mp.isKnockedDown(self) end) == true) or nil,
+                        enc = try(function() return math.floor(A.getEncumbrance(self) + 0.5) end),
+                        cap = try(function() return math.floor(A.getCapacity(self) + 0.5) end),
+                        controls = try(function() return types.Player.getControlSwitch(self, types.Player.CONTROL_SWITCH.Controls) end),
+                        ground = try(function() return A.isOnGround(self) end),
+                        fatigue = try(function() return math.floor(A.stats.dynamic.fatigue(self).current + 0.5) end),
+                    },
+                    near = near,
+                    mirrorAge = now - lastPoseMirror,
+                })
+                if rep then mp.set('walkReport', json.encode(rep)) end
+            end
             local function ownWaterTick()
                 if mp.isSystem() then return end
                 local key = cellKey()
@@ -2187,6 +2247,7 @@ local script = {
                 -- @testhook end
                 step('touchTick', touchTick) -- OT3-296: after the commands, before the input is sent
                 step('movementTick', movementTick)
+                step('walkReportTick', walkReportTick) -- OT3-997: after the pose mirror, so mirrorAge is this frame's
                 step('ownWaterTick', ownWaterTick) -- OT3-943: after the cell change is sent
                 step('downedTick', downedTick) -- OT3-294
                 step('standUpTick', standUpTick) -- OT3-532
@@ -2450,6 +2511,7 @@ local script = {
                 self.controls.jump, self.controls.use = false, 0
             end)
             forceUseUntil, walkCmd, jumpQueued = 0, nil, false
+            pcall(function() require('scripts.mp.walkreport').stop(core.getRealTime()) end) -- OT3-997: reported as it stood
             mp.set('trade', '{"seq":0,"phase":"end"}')
             mp.set('partyFrame', '[]')
             if partyUi then partyUi.setMembers({}) end -- OT3-296

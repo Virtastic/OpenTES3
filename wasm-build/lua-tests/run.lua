@@ -21598,6 +21598,80 @@ do
   fresh()
 end
 
+print('OT3-997 a harness walk that went nowhere says why (walkReport: the engine\'s own position and what held the body)')
+do
+  package.loaded['scripts.mp.walkreport'] = nil
+  local wr = require('scripts.mp.walkreport')
+  wr.reset()
+  local at = { x = -12500, y = -53100, z = 908 }
+  local function walk(frames, dt, mode, paused, endPos, state)
+    wr.begin(10, at, { dx = 0, dy = 1, ms = 800 })
+    for _ = 1, frames do wr.frame(dt, mode, paused) end
+    wr.stop(10.8)
+    check('...the report is due once the controls are released', wr.due())
+    return wr.finish(10.8, endPos, state)
+  end
+  local free = { holds = { controls = true, ground = true, enc = 3, cap = 150 } }
+  local r = walk(24, 1 / 30, nil, false, { x = -12500, y = -53020, z = 908 }, free)
+  check('a walk that covered 80 u is "moved", numbered, with its frames and simulated time',
+    r.verdict == 'moved' and r.n == 1 and r.frames == 24 and r.sim == 0.8 and r.moved == 80 and r.paused == 0 and r.dy == 1 and r.ms == 800,
+    tostring(r.verdict) .. ' n=' .. tostring(r.n) .. ' sim=' .. tostring(r.sim) .. ' moved=' .. tostring(r.moved))
+  check('...and forgets the walk', wr.cur == nil and not wr.due())
+  -- s198 on 4a2a73a7: inputs went out at ~27 Hz, nothing moved. Each cause has its own word.
+  local still = { x = -12500, y = -53100, z = 908 }
+  r = walk(24, 0, 'Interface', true, still, { ui = 'Interface', worldPaused = true, pageHold = true, holds = free.holds })
+  check('frames ran but nothing was simulated: "paused", with the UI mode seen',
+    r.verdict == 'paused' and r.paused == 24 and r.modes and r.modes[1] == 'Interface' and r.ui == 'Interface' and r.pageHold == true,
+    tostring(r.verdict))
+  local function held(h) local t = { controls = true, ground = true, enc = 3, cap = 150 }; for k, v in pairs(h) do t[k] = v end; return { holds = t } end
+  check('a paralysed body is "paralyzed"', walk(24, 1 / 30, nil, false, still, held({ paralyzed = true })).verdict == 'paralyzed')
+  check('a knocked-down body is "knocked"', walk(24, 1 / 30, nil, false, still, held({ knocked = true })).verdict == 'knocked')
+  check('a pack over capacity is "encumbered"', walk(24, 1 / 30, nil, false, still, held({ enc = 151, cap = 150 })).verdict == 'encumbered')
+  check('the Controls switch off is "controls-off"', walk(24, 1 / 30, nil, false, still, held({ controls = false })).verdict == 'controls-off')
+  check('dead and downed are named before anything else that holds',
+    walk(24, 1 / 30, nil, false, still, held({ dead = true, paralyzed = true })).verdict == 'dead'
+    and walk(24, 1 / 30, nil, false, still, held({ downed = true, knocked = true })).verdict == 'downed')
+  -- A, B and C all snapped to one SPOT in s198: a body stacked on the walker is named with its offset.
+  r = walk(24, 1 / 30, nil, false, still, { holds = free.holds, near = { d = 0.4, dx = 0, dy = 0.4, id = 'player' } })
+  check('simulated, nothing held, a body within BODY_U: "blocked-by-body", with where it stands',
+    r.verdict == 'blocked-by-body' and r.near.dy == 0.4, tostring(r.verdict))
+  check('simulated, nothing held, nobody near: "blocked" (geometry)',
+    walk(24, 1 / 30, nil, false, still, { holds = free.holds, near = { d = 300, dx = 300, dy = 0 } }).verdict == 'blocked')
+  wr.begin(20, at, { dx = 0, dy = 1, ms = 800 }); wr.stop(21)
+  check('a walk no frame ran is "never-ticked"', wr.finish(21, still, free).verdict == 'never-ticked')
+  -- The pose stream: what the client sent while it walked, and how old the mirror was.
+  wr.begin(30, at, { dx = 0, dy = 1, ms = 800 })
+  for _ = 1, 3 do wr.poses = wr.poses + 1 end
+  wr.frame(1 / 30, nil, false); wr.stop(31)
+  r = wr.finish(31, { x = -12500, y = -53000, z = 908 }, { mirrorAge = 6.04, holds = free.holds })
+  check('the report counts the poses sent during the walk and the pose mirror\'s age',
+    r.poses == 3 and r.mirrorAge == 6 and r.verdict == 'moved', tostring(r.poses) .. ' / ' .. tostring(r.mirrorAge))
+  check('nothing to finish without a walk', wr.finish(40, still, free) == nil)
+  wr.reset()
+
+  -- WIRED: the command begins it, walkTick frames and stops it, a step after movementTick reports it.
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  check('walk: begins a report with the engine position and the command',
+    pl:find("pcall(function() require('scripts.mp.walkreport').begin(core.getRealTime(), self.position,", 1, true) ~= nil)
+  check('walkTick frames each walk frame with simFrameDt, the UI mode and the pause, and stops it with the controls',
+    pl:find('pcall(wr.frame, simFrameDt, okM and mode or nil, okP and paused == true)', 1, true) ~= nil
+    and pl:find('if okW then pcall(wr.stop, core.getRealTime()) end -- the report goes out', 1, true) ~= nil)
+  local iMove = pl:find("step('movementTick', movementTick)", 1, true)
+  local iRep = pl:find("step('walkReportTick', walkReportTick)", 1, true)
+  check('walkReportTick is an onFrame step right after movementTick (mirrorAge is this frame\'s)',
+    iMove ~= nil and iRep ~= nil and iRep > iMove and iRep - iMove < 80)
+  check('walkReportTick mirrors walkReport with the holds, the nearest body and the mirror age',
+    pl:find("if rep then mp.set('walkReport', json.encode(rep)) end", 1, true) ~= nil
+    and pl:find('mirrorAge = now - lastPoseMirror,', 1, true) ~= nil
+    and pl:find('for _, o in ipairs(nearby.actors) do', 1, true) ~= nil
+    and pl:find("paralyzed = try(function() return A.activeEffects(self):getEffect('paralyze').magnitude > 0 end) == true or nil,", 1, true) ~= nil)
+  check('sendPose counts the poses for the report, isolated (a pose always goes out)',
+    pl:find("pcall(function() local wr = require('scripts.mp.walkreport'); wr.poses = wr.poses + 1 end)", 1, true) ~= nil)
+  check('a session reset stops the walk it drops', pl:find("pcall(function() require('scripts.mp.walkreport').stop(core.getRealTime()) end) -- OT3-997", 1, true) ~= nil)
+  local cm = io.open('./openmw/files/data/CMakeLists.txt'):read('*a')
+  check('walkreport.lua is packed into openmw.data', cm:find('scripts/mp/walkreport.lua', 1, true) ~= nil)
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

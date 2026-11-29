@@ -21,6 +21,7 @@ import { spawn, execSync, spawnSync } from 'node:child_process';
 import { moveLines } from './harness-loglines.mjs';
 import { errorPageOf, httpProblem, playPort } from './harness-health.mjs';
 import { imeStep, tabletEmulation, touchTracker } from './harness-input.mjs'; // OT3-326: a real IME composition; OT3-321: a tablet's fingers
+import { walkFailure, parseWalkReport, flatDist, WALK_MIRRORS_EXPR } from './harness-walk.mjs'; // OT3-997: a walk that went nowhere says who, where and why
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import net from 'node:net';
@@ -1006,13 +1007,25 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     // it made s22 pass and cost every other scenario 15 s per client for nothing.
     //
     // Issuing the command until it takes needs no guess about how long the box needs.
+    //
+    // OT3-997: A FAILURE SAYS WHO, WHERE AND WHY. s198 on 4a2a73a7 (gate g40b) failed here with
+    // one line naming nobody. Each attempt keeps its command ack, what the mirror saw and the
+    // client's own walkReport for that walk (player.lua/walkreport.lua: the engine's position,
+    // frames and simulated seconds, UI mode, what held the body, the nearest body, poses sent,
+    // the mirror's age); the failure prints them with the start and last pose, the movement
+    // mirrors and the console tail (harness-walk.mjs walkFailure).
     handle.walk = async (dx, dy, ms = 2500, minDist = 40, tries = 6) => {
       const read = async () => JSON.parse(await handle.eval('window.omw.state.pose||"null"'));
+      const report = async () => parseWalkReport(String(await handle.eval('window.omw.state.walkReport||""').catch(() => '')));
       const from = await read();
-      if (!from) throw new Error('no pose mirror before walk — the client is not reporting');
+      if (!from) throw new Error(`[${name}] no pose mirror before walk:${dx},${dy} — the client is not reporting\n--- last logs ---\n${handle.logTail()}`);
+      const attempts = [];
+      let last = from, lastN = (await report())?.n;
       for (let i = 0; i < tries; i++) {
         const issued = Date.now();
-        await handle.cmd(`walk:${dx},${dy},${ms}`);
+        const ack = await handle.cmd(`walk:${dx},${dy},${ms}`);
+        const att = { i: i + 1, ack, ackMs: Date.now() - issued, dist: Number.NaN, report: null };
+        attempts.push(att);
         const until = issued + ms + 5_000;
         while (Date.now() < until) {
           const p = await read();
@@ -1021,14 +1034,21 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
           // back a pose barely off the start while the caller wanted 250 units. Distance is
           // measured from the ORIGINAL position, so successive attempts accumulate.
           if (p && Date.now() >= issued + ms + 750) {
-            if (Math.hypot(p.x - from.x, p.y - from.y) > minDist) return p;
+            last = p;
+            att.dist = flatDist(p, from);
+            if (att.dist > minDist) return p;
             break; // this attempt fell short — walk again rather than report a false stall
           }
           await new Promise((r) => setTimeout(r, 250));
         }
+        // This walk's own report (a new n): written the frame its controls were released.
+        const r = await report();
+        if (r && r.n !== lastN) { att.report = r; lastN = r.n; }
       }
-      throw new Error(`walk:${dx},${dy} never moved the player ${minDist} units`
-        + ` (${tries} attempts) — movement is blocked, or the pose mirror is dead`);
+      let mirrors = {};
+      try { mirrors = JSON.parse(await handle.eval(WALK_MIRRORS_EXPR)); } catch { /* the page is gone: the tail says why */ }
+      throw new Error(walkFailure({ name, dx, dy, ms, minDist, tries, from, last, attempts, mirrors,
+        luaErrors: handle.luaErrors(), logTail: handle.logTail() }));
     };
     // A REAL key press via CDP (trusted browser input, identical to a physical key): the only
     // honest way to test key-driven UI (T chat / O social) — synthetic KeyboardEvents are
