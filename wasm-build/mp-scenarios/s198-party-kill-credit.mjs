@@ -44,6 +44,11 @@ const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 30 * 60_000; // three retail clients, a real fight and thirteen quest stages
 const SPOT = '-12500,-53100,512'; // inside -2,-7 (s111); C waits in Seyda Neen (-2,-9), not visible from it
+// OT3-997: C joins 160 u east of the mark, never on it. A and B already stand there (snapto lands
+// onGround, onto whatever stands on the spot), and an actor overlapping another is stopped dead
+// (hit fraction 0) on every step it takes TOWARDS that body (actorconvexcallback.cpp, vanilla's
+// rule): C landing a few units north of B made each of B's six walks north go nowhere (gate g40b).
+export const C_SPOT = '-12340,-53100,512';
 export const QUEST = 'ms_lookout'; // Fargoth's Hiding Place: stages 10 20 30 40 100
 export const HELPED_STAGES = [20, 40]; // sections 3 and 4: what A writes on QUEST with the party beside it
 // Section 5. The Drunken Bounty Hunter: 10 20 30 40 50 60 65 70 80 90 100 110 120 130 140. B has
@@ -189,7 +194,7 @@ export default async function run(ctx) {
   ctx.log('ok: each character looted their own copy of the kill');
 
   // --- 3. helper gold: everyone co-present and active (creditParty skips a member idle > 5 min).
-  await c.cmd('snapto:' + SPOT);
+  await c.cmd('snapto:' + C_SPOT);
   await c.waitFor('String(window.omw.state.cell||"") === "-2,-7"', STEP, 'C joined the others');
   for (const x of [b, c]) await x.walk(0, 1, 800, 10);
   await ctx.sleep(4_000); // B's level 10 has long reached the server; poses settle

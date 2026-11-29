@@ -144,3 +144,20 @@ test('the stage lists above are the retail journal records',
     assert.equal(have.join(' '), want.join(' '), `${q}: the retail stages`);
   }
 });
+
+// OT3-997: gate g40b on 4a2a73a7 failed s198's step 3 with "walk:0,1 never moved the player 10 units":
+// C was snapped onto the mark A and B stood on, and an actor overlapping another is stopped dead on
+// every step towards it (actorconvexcallback.cpp), so B's walks north went nowhere. C joins off the
+// mark, far enough that no two actor capsules (radius well under 64 u) can overlap.
+test('s198: C joins the party beside the mark, never on the bodies already standing there', opts, async () => {
+  const s = await import(pathToFileURL(SCENARIO).href);
+  const src = (await import('node:fs')).readFileSync(SCENARIO, 'utf8');
+  const spot = (src.match(/const SPOT = '(-?[\d.]+),(-?[\d.]+),/) ?? []).slice(1).map(Number);
+  const c = String(s.C_SPOT).split(',').map(Number);
+  assert.equal(spot.length, 2, 'SPOT is no longer an x,y,z literal');
+  const [sx = NaN, sy = NaN] = spot, [cx = NaN, cy = NaN] = c;
+  assert.ok(Math.hypot(cx - sx, cy - sy) >= 128, `C_SPOT ${s.C_SPOT} is within 128 u of the mark`);
+  assert.equal(Math.floor(cx / 8192) + ',' + Math.floor(cy / 8192), '-2,-7', 'C_SPOT left cell -2,-7');
+  assert.match(src, /c\.cmd\('snapto:' \+ C_SPOT\)/, "C's step-3 snap is not C_SPOT");
+  assert.doesNotMatch(src, /c\.cmd\('snapto:' \+ SPOT\)/, 'C still snaps onto the mark');
+});
