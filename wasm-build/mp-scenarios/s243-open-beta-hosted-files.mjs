@@ -85,6 +85,11 @@ export default async function run(ctx) {
     await Promise.race([exited, new Promise((r) => setTimeout(r, 60_000))]);
     gw = bootGateway(ctx, dataDir);
     assert.ok(await waitHttp(`${gwBase}/healthz`, 60_000), 'the gateway comes back after the wizard');
+    // The owner's session died with the old process (s170: "sessions do not outlive the
+    // process"): sign in again, or the server's-view read of /accounts below answers 401.
+    const login = await api.post('/login', OWNER);
+    assert.equal(login.status, 200, `the owner signs in again after the restart (${login.status}: ${JSON.stringify(login.body)})`);
+    api.token = login.body.token;
 
     // --- ADVERT: what the pages read.
     const prov = await (await fetch(`${gwBase}/auth/providers`)).json();
@@ -134,7 +139,9 @@ export default async function run(ctx) {
     assert.ok(Number.isFinite(pose.x) && Number.isFinite(pose.y), `the newcomer stands in the world: ${JSON.stringify(pose)}`);
 
     // --- SERVER'S VIEW: not invited, granted by serveToAll, the hosted manifest served.
-    const listed = ((await api.get('/accounts')).body?.accounts ?? []).filter((a) => a.name.toLowerCase() !== OWNER.name);
+    const accounts = await api.get('/accounts');
+    assert.equal(accounts.status, 200, `the dashboard lists the accounts (${accounts.status}: ${JSON.stringify(accounts.body).slice(0, 300)})`);
+    const listed = (accounts.body?.accounts ?? []).filter((a) => a.name.toLowerCase() !== OWNER.name);
     ctx.log(`accounts: ${JSON.stringify(listed.map((a) => ({ name: a.name, username: a.username, invited: a.invited })))}`);
     assert.equal(listed.length, 1, 'exactly the newcomer signed up');
     assert.equal(listed[0].invited, false, 'the newcomer never redeemed an invite');
