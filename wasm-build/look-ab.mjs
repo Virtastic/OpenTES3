@@ -38,6 +38,41 @@ export const SPOTS = {
   hill: { x: -7737, y: -59620, z: 6000 },
 };
 
+// OT3-925: where the sun stands at a game hour, as the engine puts it. WeatherManager::update
+// (mwworld/weather.cpp) runs the sun east to west: over the day (Weather_Sunrise_Time 6 to
+// Weather_Sunset_Time + Weather_Sunset_Duration, 18 + 2) orbit = 1 - 2 t, the light direction
+// (-400 orbit, 75, -100); RenderingManager::setSunDirection (mwrender/renderingmanager.cpp) puts
+// the sun disc at minus that, with z = 400 - |x|. The glare's time-of-day fade (the same
+// update) is 1 at the day's midpoint (13) and falls linearly to 0 at sunrise and at night start.
+// The fallbacks are retail Morrowind.ini's (openmw/files/openmw.cfg, fsroot/openmw.cfg).
+export const SUN_TIMES = { sunrise: 6, sunset: 18, sunsetDuration: 2 };
+/** The sun disc at GameHour `hour`: { x, y, z } (world: +x east, +y north, +z up), yaw/elevation in degrees. */
+export function sunPosition(hour, t = SUN_TIMES) {
+  const nightStart = t.sunset + t.sunsetDuration;
+  const h = hour < t.sunrise ? hour + 24 : hour;
+  const ns = nightStart < t.sunrise ? nightStart + 24 : nightStart;
+  const dayLen = ns - t.sunrise;
+  const orbit = h >= ns ? 2 * ((h - ns) / (24 - dayLen)) - 1 : 1 - 2 * ((h - t.sunrise) / dayLen);
+  const x = 400 * orbit, y = -75, z = 400 - Math.abs(x);
+  const deg = 180 / Math.PI;
+  return { x, y, z, yaw: Math.atan2(x, y) * deg, elev: Math.atan2(z, Math.hypot(x, y)) * deg };
+}
+/** WeatherManager's glare time-of-day fade at `hour` (0..1). */
+export function sunGlareFade(hour, t = SUN_TIMES) {
+  const nightStart = t.sunset + t.sunsetDuration, peak = t.sunrise + (nightStart - t.sunrise) / 2;
+  if (hour < t.sunrise || hour > nightStart) return 0;
+  return hour < peak ? 1 - (peak - hour) / (peak - t.sunrise) : 1 - (hour - peak) / (nightStart - peak);
+}
+// The hour OT3-925's boots rest to: a daytime sun low enough (21 deg up, east-south-east) that
+// the camera can face it with land along the bottom of the frame, and a glare fade of 0.29
+// (Weather_Sun_Glare_Fader_Max 0.5 x that x the cone factor: an orange wash of about 25 levels
+// in red over the whole frame). At noon the sun is 75 deg up, nearly overhead.
+export const SUN_HOUR = 8;
+// The sun sits this far above the frame centre (the glare's cone is 30 deg,
+// Weather_Sun_Glare_Fader_Angle_Max; the first person vertical field of view is 60, so 30 each way).
+export const SUN_ABOVE_DEG = 7;
+const SUN_AT = sunPosition(SUN_HOUR);
+
 // A view is an absolute camera pose: its spot's x/y, and a yaw/pitch in DEGREES in the engine's
 // own convention (yaw 0 = north (+y), 90 = east; pitch > 0 looks DOWN -- player.lua's face:
 // and self.rotation:getPitch()). Defined once and applied the same way on every boot: the
@@ -54,13 +89,20 @@ export const VIEWS = {
   street: { spot: 'spawn', yaw: 78.7, pitch: 3.7, what: 'east down the street: buildings, NPCs and their shadows at distance' },
   'hill-coast': { spot: 'hill', yaw: -132.9, pitch: 5.5, what: 'from the hill, south-west over Seyda Neen and the Bitter Coast' },
   'hill-isles': { spot: 'hill', yaw: 114.9, pitch: 6.0, what: 'from the hill, east over the Ascadian Isles' },
+  // OT3-925: into the sun at SUN_HOUR, the sun SUN_ABOVE_DEG above the centre. `sky`: a frame
+  // that is mostly sky by design may be up to 80% one colour (the scene check).
+  'hill-sun': { spot: 'hill', yaw: Math.round(SUN_AT.yaw * 10) / 10, pitch: Math.round(-(SUN_AT.elev - SUN_ABOVE_DEG) * 10) / 10, sky: true,
+    what: `from the hill into the morning sun (hour ${SUN_HOUR}): the sun flash and the full-screen glare` },
 };
 const VIEW_ORDER = Object.keys(VIEWS);
 
 /**
- * The four tickets. variants[0] is the baseline (the default page on that tier) unless
+ * The tickets. variants[0] is the baseline (the default page on that tier) unless
  * `baseline` names another; every other variant is diffed against it per view. `still`: views
- * shot twice 1 s apart while standing still (the shadow swim, OT3-956).
+ * shot twice 1 s apart while standing still (the shadow swim, OT3-956). `hour`: the GameHour the
+ * ticket's boots rest to instead of the scenario's MEASURE_LOOK_HOUR (OT3-925's sun). A
+ * variant's `asserts` are checks s990 FAILS on, beyond the plan's own: 'glare' (against its
+ * baseline at every view, the warm full-screen wash the sun glare adds, glareVerdict).
  */
 export const TICKETS = [
   {
@@ -107,7 +149,21 @@ export const TICKETS = [
       { name: 'mid-fog40960', tier: 'mid', params: { fogend: 40960 } },
     ],
   },
+  {
+    // b14215c9: [Video] web sun glare (off by default) draws the sun flash and the glare on WebGL2
+    // through boolean occlusion queries on a 4x4 grid of the sun quad; ?sunglare=1 turns it on.
+    // The call is the default: the picture (and that it draws at all) against the frame cost.
+    id: 'OT3-925', what: 'the sun flash and the full-screen sun glare on WebGL2 (?sunglare=1, the 4x4 boolean occlusion query grid)',
+    weather: 'clear', hour: SUN_HOUR, views: ['hill-sun'],
+    variants: [
+      { name: 'high-base', tier: 'high', params: {} },
+      { name: 'high-sunglare', tier: 'high', params: { sunglare: 1 }, asserts: ['glare'] },
+    ],
+  },
 ];
+
+/** The checks a variant may ask s990 to fail on (TICKETS `asserts`). */
+export const ASSERTS = ['glare'];
 
 /**
  * The engine setting each switch writes (play/index.html's settings block), as
@@ -122,6 +178,8 @@ export const SETTING_OF = {
   shadowdist: ['Shadows', 'maximum shadow map distance', (v) => String(v)],
   refldetail: ['Water', 'reflection detail', (v) => String(v)],
   fogend: ['Fog', 'distant land fog end', (v) => String(v)],
+  // OT3-925 (b14215c9): only ?sunglare=1 writes the key; anything else leaves the engine default (off).
+  sunglare: ['Video', 'web sun glare', (v) => (Number(v) === 1 ? 'true' : '(absent)')],
 };
 
 /** The settings lines a variant's switches must produce: [{ section, key, value }]. */
@@ -166,9 +224,11 @@ export function baselineOf(t, v) {
  *   weatherOn: false = no run forces a weather except the ones whose ticket is about a weather
  *   (the clear forcing is for comparability, not for the question); fogWeather: the thick
  *   weather of OT3-958's runs instead of foggy (ash, blight, blizzard: WEATHER's names).
- * Returns { tickets, runs: [{ key, name, tier, params, query, weather, views: [..], path: [..],
- *   still: [..], uses: [{ ticket, variant }] }], shots: [{ ticket, variant, view, run, file, still }],
- *   pairs: [{ ticket, view, base, variant, a, b }] }. Views are in VIEW_ORDER, so every spawn
+ * Returns { tickets, runs: [{ key, name, tier, params, query, weather, hour, views: [..], path: [..],
+ *   still: [..], uses: [{ ticket, variant }], asserts: [..] }], shots: [{ ticket, variant, view, run,
+ *   file, still }], pairs: [{ ticket, view, base, variant, a, b, asserts }] }. `hour` is the
+ *   ticket's (OT3-925) or null (the scenario's MEASURE_LOOK_HOUR); boots at another hour are
+ *   other boots. Views are in VIEW_ORDER, so every spawn
  *   view is shot before the run moves to the hill. `path` is every view the run poses at, shot or
  *   not: at each spot it visits, the spot's views in VIEW_ORDER up to the last one it shoots, so a
  *   view is reached in the same order and after the same steps on every boot that shoots it (a
@@ -192,13 +252,16 @@ export function buildPlan({ tickets, variants, weatherOn = true, fogWeather = nu
       const weather = t.weather === 'clear' ? (weatherOn ? 'clear' : null) : (fogWeather ?? t.weather);
       if (weather !== null && !(weather in WEATHER)) throw new Error(`${t.id}: unknown weather ${weather}`);
       const query = queryOf(v.tier, v.params);
-      const key = `${v.tier}|${query}|${weather ?? 'as-is'}`;
+      const hour = Number.isFinite(t.hour) ? t.hour : null;
+      for (const a of v.asserts ?? []) if (!ASSERTS.includes(a)) throw new Error(`${t.id} ${v.name}: unknown assert ${a}`);
+      const key = `${v.tier}|${query}|${weather ?? 'as-is'}${hour === null ? '' : `|h${hour}`}`;
       let r = runs.get(key);
       if (!r) {
-        r = { key, name: '', tier: v.tier, params: { ...v.params }, query, weather, views: [], still: [], uses: [] };
+        r = { key, name: '', tier: v.tier, params: { ...v.params }, query, weather, hour, views: [], still: [], uses: [], asserts: [] };
         runs.set(key, r);
       }
       r.uses.push({ ticket: t.id, variant: v.name });
+      for (const a of v.asserts ?? []) if (!r.asserts.includes(a)) r.asserts.push(a);
       for (const view of t.views) {
         if (!r.views.includes(view)) r.views.push(view);
         const still = (t.still ?? []).includes(view);
@@ -209,7 +272,7 @@ export function buildPlan({ tickets, variants, weatherOn = true, fogWeather = nu
     for (const v of vs) {
       const b = baselineOf(t, v);
       if (!b) continue;
-      for (const view of t.views) pairs.push({ ticket: t.id, view, base: b, variant: v.name, a: shotFile(t, b, view), b: shotFile(t, v.name, view) });
+      for (const view of t.views) pairs.push({ ticket: t.id, view, base: b, variant: v.name, a: shotFile(t, b, view), b: shotFile(t, v.name, view), asserts: [...(v.asserts ?? [])] });
     }
   }
   const list = [...runs.values()];
@@ -252,6 +315,50 @@ export function hourCheck({ h0, rest, hour, want, when = 'after the rest' }) {
   const off = hourOff(hour, want);
   if (off <= HOUR_TOL) return null;
   return `the clock reads ${Number.isFinite(hour) ? hour : 'nothing'} ${when} (want ${want}; ${rest > 0 ? `rest:${rest} from ${h0}` : `no rest from ${h0}`})`;
+}
+
+/** The widest spread (h) of the boots' clocks among boots that wanted the same hour: [{ want, hour }]. */
+export function hourSpreadOf(boots) {
+  const by = new Map();
+  for (const b of boots) {
+    if (!Number.isFinite(b.hour)) continue;
+    const xs = by.get(b.want) ?? [];
+    xs.push(b.hour);
+    by.set(b.want, xs);
+  }
+  let worst = 0;
+  for (const xs of by.values()) for (const a of xs) for (const b of xs) worst = Math.max(worst, hourOff(a, b));
+  return Math.round(worst * 100) / 100;
+}
+
+/** Mean red, green, blue and luminance (Rec. 709, as image-diff.mjs sceneStats) of a decoded RGBA image. */
+export function channelMeans(img) {
+  const n = img.width * img.height;
+  let r = 0, g = 0, b = 0;
+  for (let i = 0; i < n; i++) { const o = i * 4; r += img.data[o]; g += img.data[o + 1]; b += img.data[o + 2]; }
+  const f = (x) => Math.round((x / Math.max(1, n)) * 10) / 10;
+  return { r: f(r), g: f(g), b: f(b), lum: f(0.2126 * r + 0.7152 * g + 0.0722 * b) };
+}
+
+/**
+ * OT3-925: does the sun glare draw? The glare (SunGlareCallback, skyutil.cpp) is a full-screen
+ * quad added (SRC_ALPHA, ONE) in Weather_Sun_Glare_Fader_Color 222,95,39 doubled and clamped
+ * (1, 0.75, 0.31) at alpha fade = 0.5 x the cone factor x the time-of-day fade x the visible
+ * ratio, and the sun flash brightens the disc. Facing the sun at SUN_HOUR (fade ~0.11) that is
+ * about +28 red, +21 green, +9 blue on every pixel, so against the same pose without the switch
+ * the frame is brighter AND warmer (red gains more than blue). Neither when nothing draws: the
+ * WebGL2 queries never answered, as before b14215c9, leave the two frames alike but for clouds.
+ * base / variant: channelMeans of the two shots. Returns { ok, dLum, dWarm, reason }.
+ */
+export const GLARE_MIN = { lum: 6, warm: 4 };
+export function glareVerdict(base, variant, min = GLARE_MIN) {
+  if (!base || !variant) return { ok: false, dLum: null, dWarm: null, reason: 'a shot is missing' };
+  const dLum = Math.round((variant.lum - base.lum) * 10) / 10;
+  const dWarm = Math.round(((variant.r - variant.b) - (base.r - base.b)) * 10) / 10;
+  const why = [];
+  if (!(dLum >= min.lum)) why.push(`luminance ${dLum >= 0 ? '+' : ''}${dLum} (wanted >= +${min.lum})`);
+  if (!(dWarm >= min.warm)) why.push(`red - blue ${dWarm >= 0 ? '+' : ''}${dWarm} (wanted >= +${min.warm})`);
+  return { ok: !why.length, dLum, dWarm, reason: why.length ? `no sun glare against the base: ${why.join(', ')}` : 'the glare draws' };
 }
 
 /** The views a run poses at, in order: per spot it shoots at, that spot's views up to its last shot one. */
@@ -481,7 +588,7 @@ export function contactSheet(plan, rows) {
   let h = '<!doctype html><meta charset="utf-8"><title>s990 look A/B</title>'
     + '<style>body{font:13px system-ui,sans-serif;background:#111;color:#ddd;margin:16px}table{border-collapse:collapse;margin-bottom:24px}'
     + 'td,th{border:1px solid #333;padding:4px;vertical-align:top}img{width:420px;display:block}a{color:#9cf}.e{color:#f88}</style>'
-    + '<h1>s990 look A/B (OT3-955..958)</h1>';
+    + `<h1>s990 look A/B (${esc(plan.tickets.join(', '))})</h1>`;
   for (const t of TICKETS.filter((x) => plan.tickets.includes(x.id))) {
     const vs = [...new Set(plan.shots.filter((s) => s.ticket === t.id).map((s) => s.variant))];
     h += `<h2>${esc(t.id)}: ${esc(t.what)}</h2><table><tr><th>view</th>${vs.map((v) => `<th>${esc(v)}</th>`).join('')}</tr>`;
@@ -492,8 +599,9 @@ export function contactSheet(plan, rows) {
         if (!r || r.error) { h += `<td class="e">${esc(r?.error ?? 'not shot')}</td>`; continue; }
         const d = Number.isFinite(r.ssim) ? `, ssim ${r.ssim} / ${Math.round(r.diffShare * 1000) / 10}% differ` : '';
         const st = Number.isFinite(r.settleS) ? `<br>settled ${r.settleS} s${r.settled === false ? ` <span class="e">NOT (${esc(r.settleReason ?? '')})</span>` : ''}` : '';
+        const gl = r.glare ? `<br>${r.glare.ok ? '' : '<span class="e">'}glare: luminance ${r.glare.dLum}, red - blue ${r.glare.dWarm}${r.glare.ok ? '' : ' (NOT DRAWN)</span>'}` : '';
         const pg = r.paging ? `<br>paging ${r.paging.groups ?? '?'} groups / ${r.paging.instances ?? '?'} inst., streamfs ${r.streamfs?.misses ?? '?'} misses` : '';
-        h += `<td><a href="${esc(r.file)}"><img src="${esc(r.file)}" loading="lazy"></a>frame p50 ${r.frameP50 ?? '?'} ms${d}${st}${pg}</td>`;
+        h += `<td><a href="${esc(r.file)}"><img src="${esc(r.file)}" loading="lazy"></a>frame p50 ${r.frameP50 ?? '?'} ms${d}${gl}${st}${pg}</td>`;
       }
       h += '</tr>';
     }

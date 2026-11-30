@@ -48,16 +48,17 @@ function pageSettings(search: string): Cfg {
   return out;
 }
 
-test('look-ab plan: four tickets, every variant x view shot once, alike boots shared, diffs against each baseline', opts, async () => {
+test('look-ab plan: five tickets, every variant x view shot once, alike boots shared, diffs against each baseline', opts, async () => {
   const m = await lib();
   const p = m.buildPlan();
-  assert.deepEqual(p.tickets, ['OT3-955', 'OT3-956', 'OT3-957', 'OT3-958']);
+  assert.deepEqual(p.tickets, ['OT3-955', 'OT3-956', 'OT3-957', 'OT3-958', 'OT3-925']);
   const keys = p.runs.map((r: Any) => r.key);
   assert.equal(new Set(keys).size, keys.length, 'one run per boot');
   assert.equal(new Set(p.runs.map((r: Any) => r.name)).size, p.runs.length, 'each boot its own account');
-  assert.equal(p.runs.length, 16);
-  // The default page on high is the baseline of three tickets, and boots once.
-  const base = p.runs.find((r: Any) => r.query === '&tier=high' && r.weather === 'clear');
+  assert.equal(p.runs.length, 18);
+  // The default page on high at the scenario's hour is the baseline of three tickets, and boots once
+  // (OT3-925's base is the same page at the sun's hour: another boot).
+  const base = p.runs.find((r: Any) => r.query === '&tier=high' && r.weather === 'clear' && r.hour === null);
   assert.deepEqual(base.uses.map((u: Any) => u.ticket), ['OT3-955', 'OT3-956', 'OT3-957']);
   assert.deepEqual(base.views, ['grazing', 'coast', 'bay', 'shore', 'ground', 'street', 'hill-coast', 'hill-isles'], 'spawn views first, the hill last');
   assert.deepEqual(base.still, ['ground']);
@@ -116,12 +117,14 @@ test('look-ab selection: tickets, variants pull their baseline in, weather switc
   assert.deepEqual(q.runs.map((r: Any) => r.uses.map((u: Any) => `${u.ticket}:${u.variant}`).join(' ')), ['OT3-956:mid-objshadow', 'OT3-956:mid-base']);
   const asIs = m.buildPlan({ weatherOn: false });
   for (const r of asIs.runs) assert.equal(r.weather, r.uses[0].ticket === 'OT3-958' ? 'foggy' : null);
-  assert.equal(asIs.runs.length, 16);
+  assert.equal(asIs.runs.length, 18);
   for (const r of m.buildPlan({ tickets: ['958'], fogWeather: 'ash' }).runs) assert.equal(r.weather, 'ash');
   assert.throws(() => m.buildPlan({ tickets: ['999'] }), /unknown ticket "999"/);
   assert.throws(() => m.queryOf('ultra', {}), /unknown tier/);
   assert.throws(() => m.queryOf('high', { bloom: 1 }), /no URL switch "bloom"/);
   assert.throws(() => m.queryOf('high', { vlod: '0&evil=1' }), /not an integer/);
+  assert.equal(m.queryOf('high', { sunglare: 1 }), '&tier=high&sunglare=1');
+  assert.throws(() => m.buildPlan({ tickets: ['999'] }), /OT3-958, OT3-925/, 'the refusal lists the new ticket');
   assert.equal(m.queryOf('high', { vlod: 0, complevel: 1, compres: 1024 }), '&tier=high&complevel=1&compres=1024&vlod=0');
   assert.equal(m.queryOf('low', { vlod: -1 }), '&tier=low&vlod=-1');
 });
@@ -238,8 +241,8 @@ test('s990 is wired: a MEASURE_ON scenario over the look-ab plan, its id unique,
   assert.match(s, /from '\.\.\/image-diff\.mjs'/);
   assert.match(s, /export const managedPeer = true/);
   assert.match(s, /export const serverRules = SERVER_RULES;/);
-  assert.match(s, /hourCheck\(\{ h0, rest, hour: out\.hour, want: HOUR \}\)/);
-  assert.match(s, /hourCheck\(\{ h0, rest, hour: out\.hourEnd, want: HOUR, when: 'after the last shot' \}\)/);
+  assert.match(s, /hourCheck\(\{ h0, rest, hour: out\.hour, want \}\)/);
+  assert.match(s, /hourCheck\(\{ h0, rest, hour: out\.hourEnd, want, when: 'after the last shot' \}\)/);
   assert.match(s, /harness-out', 'look-ab'/);
   // The camera is set up and every pose read back and settled (OT3-955..958 after 17eabffd).
   assert.match(s, /runLine\(ctx, c, 'fargoth', 'DisableVanityMode'\)/);
@@ -391,5 +394,127 @@ test('OT3-958: a thick weather frame that is mostly fog is still a scene for s99
   assert.equal(sceneStats(img, { maxDominant: 0.8 }).scene, true, 'the thick-weather rule takes it');
   const src = readFileSync(join(WB, 'mp-scenarios', 's990-look-ab.mjs'), 'utf8');
   assert.match(src, /export const THICK = new Set\(\['foggy'/);
-  assert.match(src, /sceneStats\(decodePng\(readFileSync\(first\)\), \{ maxDominant: THICK\.has\(run\.weather\) \? 0\.8 : 0\.5 \}\)/);
+  assert.match(src, /sceneStats\(img, \{ maxDominant: THICK\.has\(run\.weather\) \|\| VIEWS\[view\]\.sky \? 0\.8 : 0\.5 \}\)/);
+});
+
+// OT3-925 (b14215c9): ?sunglare=1 draws the sun flash and the glare on WebGL2. s990 shoots it
+// facing the sun at SUN_HOUR, from the hill, against the same pose without the switch, and fails
+// unless the glare draws: the variant frame brighter and warmer by the glare's own wash.
+const engineSrc = (rel: string) => join(ROOT, 'openmw', rel);
+const sunSrc = existsSync(engineSrc('apps/openmw/mwworld/weather.cpp')) && existsSync(engineSrc('apps/openmw/mwrender/renderingmanager.cpp'))
+  && existsSync(engineSrc('apps/openmw/mwrender/skyutil.cpp')) && existsSync(join(WB, 'look-ab.mjs')) ? {} : { skip: 'openmw/ or wasm-build/ is not part of the server image' };
+
+test('OT3-925: the sun model is the engine\'s, and hill-sun faces the sun inside the glare cone at a daytime hour', sunSrc, async () => {
+  const m = await lib();
+  const weather = readFileSync(engineSrc('apps/openmw/mwworld/weather.cpp'), 'utf8');
+  const rm = readFileSync(engineSrc('apps/openmw/mwrender/renderingmanager.cpp'), 'utf8');
+  // The formula sunPosition copies (weather.cpp's orbit, the "hardcoded constant from Morrowind",
+  // setSunDirection's flip and height) and the glare fade's peak.
+  assert.ok(weather.includes('orbit = 1.f - 2.f * t;') && weather.includes('const osg::Vec3f sunDir(-400.f * orbit, 75.f, -100.f);'), 'weather.cpp sun orbit');
+  assert.ok(weather.includes('float peakHour = mSunriseTime + (mTimeSettings.mNightStart - mSunriseTime) / 2;'), 'weather.cpp glare peak');
+  assert.ok(weather.includes('mTimeSettings.mNightStart = mSunsetTime + mSunsetDuration;'));
+  assert.ok(rm.includes('osg::Vec3f position = -direction;') && rm.includes('position.z() = 400.f - std::abs(position.x());'), 'renderingmanager.cpp sun position');
+  const cfg = readFileSync(engineSrc('files/openmw.cfg'), 'utf8');
+  for (const [k, v] of [['Sunrise_Time', 6], ['Sunset_Time', 18], ['Sunset_Duration', 2], ['Sun_Glare_Fader_Angle_Max', 30]] as const) {
+    assert.match(cfg, new RegExp(`^fallback=Weather_${k},${v}(\\.0)?$`, 'm'), k);
+  }
+  // Noon: 75 deg up, south-east (the s990 hour is no hour to face the sun at); peak 13: due south.
+  const noon = m.sunPosition(12);
+  assert.ok(Math.abs(noon.elev - 74.6) < 0.1 && Math.abs(noon.yaw - 142.7) < 0.1, JSON.stringify(noon));
+  assert.ok(Math.abs(m.sunPosition(13).yaw - 180) < 1e-9 || Math.abs(m.sunPosition(13).yaw + 180) < 1e-9);
+  assert.ok(m.sunPosition(7).yaw < 90 + 20 && m.sunPosition(19).yaw < -90, 'east in the morning, west in the evening');
+  assert.equal(m.sunGlareFade(13), 1);
+  assert.equal(m.sunGlareFade(5), 0);
+  assert.equal(m.sunGlareFade(21), 0);
+  // SUN_HOUR: a daytime sun, low, with a real fade.
+  assert.ok(m.SUN_HOUR >= 8 && m.SUN_HOUR <= 18, 'daytime (the day colours: 8 to 18)');
+  const sun = m.sunPosition(m.SUN_HOUR);
+  assert.ok(sun.elev > 10 && sun.elev < 30, `low enough to keep land in the frame: ${sun.elev}`);
+  assert.ok(m.sunGlareFade(m.SUN_HOUR) > 0.2, String(m.sunGlareFade(m.SUN_HOUR)));
+  // hill-sun looks at it, SUN_ABOVE_DEG below: inside the 30 deg glare cone and the 30 deg half
+  // of the vertical field of view, also at the ends of the rest's 0.25 h window.
+  const v = m.VIEWS['hill-sun'];
+  assert.equal(v.spot, 'hill');
+  assert.equal(v.sky, true);
+  const dir = (yaw: number, up: number) => [Math.cos(rad(up)) * Math.sin(rad(yaw)), Math.cos(rad(up)) * Math.cos(rad(yaw)), Math.sin(rad(up))];
+  const look = dir(v.yaw, -v.pitch);
+  for (const h of [m.SUN_HOUR - m.HOUR_TOL, m.SUN_HOUR, m.SUN_HOUR + m.HOUR_TOL]) {
+    const s = m.sunPosition(h);
+    const sd = dir(s.yaw, s.elev);
+    const ang = Math.acos(look.reduce((a: number, x: number, i: number) => a + x * sd[i]!, 0)) / rad(1);
+    if (h === m.SUN_HOUR) assert.ok(Math.abs(ang - m.SUN_ABOVE_DEG) < 0.2, `hour ${h}: ${ang} deg from the sun`);
+    assert.ok(ang < 12, `hour ${h}: ${ang} deg from the sun, well inside the cone and the frame`);
+  }
+  const settings = readFileSync(engineSrc('files/settings-default.cfg'), 'utf8');
+  assert.match(settings, /^field of view = 60\.0$/m, 'the vertical field of view SUN_ABOVE_DEG is chosen for');
+  // The glare's colour and alpha as SunGlareCallback draws them (skyutil.cpp), which glareVerdict's thresholds assume.
+  const sky = readFileSync(engineSrc('apps/openmw/mwrender/skyutil.cpp'), 'utf8');
+  assert.ok(sky.includes('float fade = value * mSunGlareFaderMax;') && sky.includes('fade *= mTimeOfDayFade * mGlareView * visibleRatio;'));
+  assert.ok(sky.includes('blendFunc->setSource(osg::BlendFunc::SRC_ALPHA);') && sky.includes('blendFunc->setDestination(osg::BlendFunc::ONE);'), 'additive');
+});
+
+test('OT3-925: two boots at the sun\'s hour (base and ?sunglare=1), their own, the variant asserted to draw the glare', opts, async () => {
+  const m = await lib();
+  const p = m.buildPlan({ tickets: ['925'] });
+  assert.deepEqual(p.tickets, ['OT3-925']);
+  assert.deepEqual(p.runs.map((r: Any) => [r.query, r.hour, r.weather, r.asserts]), [
+    ['&tier=high', m.SUN_HOUR, 'clear', []],
+    ['&tier=high&sunglare=1', m.SUN_HOUR, 'clear', ['glare']],
+  ]);
+  for (const r of p.runs) assert.deepEqual(r.path, ['hill-coast', 'hill-isles', 'hill-sun'], 'the hill views in order, as every hill run');
+  assert.deepEqual(p.pairs.map((d: Any) => [d.view, d.base, d.variant, d.asserts]), [['hill-sun', 'high-base', 'high-sunglare', ['glare']]]);
+  assert.deepEqual(m.expectedSettings({ sunglare: 1 }), [{ section: 'Video', key: 'web sun glare', value: 'true' }]);
+  // In the full plan the noon base and the sun's base are two boots of the same page.
+  const all = m.buildPlan();
+  const highs = all.runs.filter((r: Any) => r.query === '&tier=high' && r.weather === 'clear');
+  assert.deepEqual(highs.map((r: Any) => r.hour), [null, m.SUN_HOUR]);
+  assert.ok(m.planMinutes(p) >= 2 * 6);
+  assert.equal(m.buildPlan({ tickets: ['925'], variants: ['high-sunglare'] }).runs.length, 2, 'the variant pulls its base in');
+});
+
+test('OT3-925: glareVerdict passes the wash the engine adds and nothing else', opts, async () => {
+  const m = await lib();
+  const base = { r: 96, g: 128, b: 170, lum: 0 };
+  base.lum = 0.2126 * base.r + 0.7152 * base.g + 0.0722 * base.b;
+  // SunGlareCallback's wash facing the sun at SUN_HOUR: 0.5 (fader max) x cone x time of day,
+  // colour 222,95,39 doubled and clamped.
+  const alpha = 0.5 * (1 - m.SUN_ABOVE_DEG / 30) * m.sunGlareFade(m.SUN_HOUR);
+  const col = [Math.min(1, 2 * 222 / 255), 2 * 95 / 255, 2 * 39 / 255];
+  const add = (c: number, i: number) => Math.min(255, c + 255 * alpha * col[i]!);
+  const lit = { r: add(base.r, 0), g: add(base.g, 1), b: add(base.b, 2), lum: 0 };
+  lit.lum = 0.2126 * lit.r + 0.7152 * lit.g + 0.0722 * lit.b;
+  const ok = m.glareVerdict(base, lit);
+  assert.equal(ok.ok, true, ok.reason);
+  assert.ok(ok.dLum > 2 * m.GLARE_MIN.lum && ok.dWarm > 2 * m.GLARE_MIN.warm, `margin: ${JSON.stringify(ok)}`);
+  // Nothing drawn (the pre-b14215c9 WebGL2): the frames alike but for a cloud.
+  const same = m.glareVerdict(base, { ...base, r: base.r + 1, lum: base.lum + 0.5 });
+  assert.equal(same.ok, false);
+  assert.match(same.reason, /^no sun glare against the base: luminance \+0\.5 \(wanted >= \+6\), red - blue \+1 \(wanted >= \+4\)$/);
+  // Brighter but white (a cloud bank moved in front of the base's sun): not the glare.
+  const white = m.glareVerdict(base, { r: base.r + 20, g: base.g + 20, b: base.b + 20, lum: base.lum + 20 });
+  assert.equal(white.ok, false);
+  assert.match(white.reason, /red - blue \+0/);
+  assert.equal(m.glareVerdict(null, lit).ok, false);
+  // channelMeans over a decoded image (what s990 hands it).
+  const img = { width: 2, height: 1, data: new Uint8Array([255, 0, 0, 255, 0, 0, 255, 255]) };
+  assert.deepEqual(m.channelMeans(img), { r: 127.5, g: 0, b: 127.5, lum: 36.3 });
+});
+
+test('OT3-925: s990 rests each boot to its own hour, judges the clocks per hour, and fails a variant whose glare does not draw', opts, async () => {
+  const m = await lib();
+  assert.equal(m.hourSpreadOf([{ want: 12, hour: 12 }, { want: 12, hour: 12.1 }, { want: 8, hour: 8.05 }, { want: 8, hour: 8 }]), 0.1, 'noon and morning boots are not one spread');
+  assert.equal(m.hourSpreadOf([{ want: 12, hour: 12 }, { want: 12, hour: 9.1 }]), 2.9);
+  assert.equal(m.hourSpreadOf([{ want: 0, hour: 23.9 }, { want: 0, hour: 0.1 }]), 0.2, 'across midnight');
+  const s = readFileSync(join(WB, 'mp-scenarios', 's990-look-ab.mjs'), 'utf8');
+  assert.match(s, /const want = run\.hour \?\? HOUR;/);
+  assert.match(s, /restHoursTo\(h0, want\)/);
+  assert.match(s, /hourSpreadOf\(runs\.map\(\(r\) => \(\{ want: r\.wantHour, hour: r\.hour \}\)\)\)/);
+  assert.match(s, /if \(p\.asserts\.includes\('glare'\)\) \{[\s\S]*?row\.glare = glareVerdict\(baseRow\?\.means, row\.means\);/);
+  assert.match(s, /\.concat\(glareFails\)/);
+  assert.match(s, /maxDominant: THICK\.has\(run\.weather\) \|\| VIEWS\[view\]\.sky \? 0\.8 : 0\.5/);
+  const html = m.contactSheet(m.buildPlan({ tickets: ['925'] }), [
+    { ticket: 'OT3-925', variant: 'high-base', view: 'hill-sun', file: 'a.png', frameP50: 16 },
+    { ticket: 'OT3-925', variant: 'high-sunglare', view: 'hill-sun', file: 'b.png', frameP50: 17, ssim: 0.7, diffShare: 0.9, glare: { ok: false, dLum: 0.2, dWarm: 0 } },
+  ]);
+  assert.match(html, /glare: luminance 0\.2, red - blue 0 \(NOT DRAWN\)/);
 });

@@ -1,7 +1,7 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
-// s990 (OT3-955, OT3-956, OT3-957, OT3-958): THE LOOK A/B OF THE OT3-917 AUDIT'S FOUR GRAPHICS
-// CALLS, side by side, for a person to choose from. A measurement, not a gate: it SKIPS unless
+// s990 (OT3-955, OT3-956, OT3-957, OT3-958, OT3-925): THE LOOK A/B OF THE OT3-917 AUDIT'S FOUR
+// GRAPHICS CALLS, and of the WebGL2 sun glare, side by side, for a person to choose from. A measurement, not a gate: it SKIPS unless
 // MEASURE_ON=1 (docs/MEASUREMENTS.md), like s989. Retail, the managed sim peer, WebGL2 clients on
 // the images as baked (no rebuild: every variant is one of the page's existing QA switches).
 //
@@ -15,8 +15,13 @@
 //                            ?refldetail=2; views coast, bay, shore
 //   OT3-958 land fog         mid, forced Foggy: base (16384), ?fogend=24576, ?fogend=40960;
 //                            views inland, coast, grazing
+//   OT3-925 sun glare        high, rested to hour 8 (look-ab.mjs SUN_HOUR): base, ?sunglare=1;
+//                            view hill-sun (into the sun, 7 deg below it). FAILS unless the
+//                            ?sunglare=1 frame is brighter and warmer than the base one at the
+//                            same pose (glareVerdict: the full-screen glare's orange wash), i.e.
+//                            unless the glare draws; frame cost as for every shot
 // Variants that boot alike share one boot (high with no switch is the baseline of three tickets),
-// so the default selection is 16 boots, one after the other, one client at a time.
+// so the default selection is 18 boots, one after the other, one client at a time.
 //
 // Per boot: the tier and switches on the URL; the settings the page wrote (/settings.cfg) are read
 // back and each switch's engine key checked (a switch that did not reach the engine fails the run:
@@ -63,8 +68,9 @@
 // against the baseline, the still pair's ssim; per boot: query, settings, hour, weather, memory)
 // and index.html (a contact sheet: per ticket, a row per view and a column per variant).
 // PASS: every planned shot taken at its pose and a rendered scene, every boot's switches applied,
-// every forced weather filed, the camera first person, every clock at MEASURE_LOOK_HOUR (within
-// 0.25 h, after the rest and after the last shot; OT3-979), the poses and clocks alike across boots.
+// every forced weather filed, the camera first person, every clock at MEASURE_LOOK_HOUR or its
+// ticket's own hour (within 0.25 h, after the rest and after the last shot; OT3-979), the poses
+// and clocks alike across boots (clocks per wanted hour), and the variants' asserts above.
 // Unsettled shots are reported, not failed. NOT judged: which picture is better. That is the call
 // the pictures are for.
 //
@@ -79,8 +85,8 @@ import { runLine } from './_trib.mjs';
 import { compareImages, decodePng, diffImage, encodePng, sceneStats } from '../image-diff.mjs';
 import { gpuProcessMemory } from '../gpu-memory.mjs';
 import { frameSummary } from '../renderer-ab.mjs';
-import { POSE_TOL, REGIONS, SETTLE_SAMPLE, STILL_SUFFIX, VIEWS, WEATHER, buildPlan, contactSheet, counterDelta, faceCommand, pickSettings, planMinutes,
-  poseCheck, poseOf, poseSpread, restHoursTo, settingsMismatch, settleVerdict, snapCommand, SERVER_RULES, hourCheck } from '../look-ab.mjs';
+import { POSE_TOL, REGIONS, SETTLE_SAMPLE, STILL_SUFFIX, VIEWS, WEATHER, buildPlan, channelMeans, contactSheet, counterDelta, faceCommand, glareVerdict,
+  hourSpreadOf, pickSettings, planMinutes, poseCheck, poseOf, poseSpread, restHoursTo, settingsMismatch, settleVerdict, snapCommand, SERVER_RULES, hourCheck } from '../look-ab.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const OUT = join(ROOT, 'wasm-build', 'harness-out', 'look-ab');
@@ -225,7 +231,8 @@ async function settle(ctx, c, minS) {
 }
 
 async function shootRun(ctx, run, plan) {
-  const out = { name: run.name, tier: run.tier, query: run.query, weather: run.weather, uses: run.uses, path: run.path, problems: [], shots: {}, passed: [] };
+  const want = run.hour ?? HOUR; // OT3-925's boots rest to the ticket's own hour (the sun's)
+  const out = { name: run.name, tier: run.tier, query: run.query, weather: run.weather, wantHour: want, uses: run.uses, path: run.path, asserts: run.asserts, problems: [], shots: {}, passed: [] };
   const shotsOf = (view) => plan.shots.filter((s) => s.run === run.key && s.view === view);
   let c = null;
   const bootT = Date.now();
@@ -243,7 +250,7 @@ async function shootRun(ctx, run, plan) {
 
     const hourOf = async () => Number(JSON.parse(String(await c.eval('window.omw.state.gameTime||"{}"').catch(() => '{}')) || '{}').gameHour);
     const h0 = await hourOf();
-    const rest = restHoursTo(h0, HOUR);
+    const rest = restHoursTo(h0, want);
     out.rest = { h0, hours: rest };
     if (rest > 0) {
       // OT3-979: the rest is the engine's clock jump, which the jump detector turns into a
@@ -265,9 +272,9 @@ async function shootRun(ctx, run, plan) {
       out.rest.refused = Number(await c.eval('window.omw.state.timeRefused||0').catch(() => NaN));
     }
     out.hour = await hourOf();
-    const hourMiss = hourCheck({ h0, rest, hour: out.hour, want: HOUR });
+    const hourMiss = hourCheck({ h0, rest, hour: out.hour, want });
     if (hourMiss) out.problems.push(`${hourMiss}; timeRequests ${out.rest.requests ?? '-'}, timeRefused ${out.rest.refused ?? '-'}`);
-    ctx.log(`  ${run.name}: hour ${h0} -> ${out.hour} (want ${HOUR})${hourMiss ? ` WRONG HOUR: ${hourMiss}` : ''}`);
+    ctx.log(`  ${run.name}: hour ${h0} -> ${out.hour} (want ${want})${hourMiss ? ` WRONG HOUR: ${hourMiss}` : ''}`);
 
     if (run.weather !== null) {
       out.weatherFiled = await forceWeather(ctx, c, run.weather);
@@ -284,24 +291,24 @@ async function shootRun(ctx, run, plan) {
 
     let spot = null, spotT = 0, spotCounters = null, region0 = out.joinedAt.region;
     for (const view of run.path) {
-      const want = poseOf(view);
+      const pose = poseOf(view);
       const uses = shotsOf(view);
-      const firstAtSpot = want.spot !== spot;
+      const firstAtSpot = pose.spot !== spot;
       let reached;
       try {
         if (firstAtSpot) {
           // Arrival: the snap, then (into another region) the weather's transition, then the turn.
-          reached = await reachPose(ctx, c, want, { snap: true });
+          reached = await reachPose(ctx, c, pose, { snap: true });
           const region1 = await c.eval('window.omw.state.region||""');
-          if (run.weather !== null && spot !== null && region1 !== region0) { await ctx.sleep(WEATHER_S * 1000); reached = await reachPose(ctx, c, want, { snap: false }); }
+          if (run.weather !== null && spot !== null && region1 !== region0) { await ctx.sleep(WEATHER_S * 1000); reached = await reachPose(ctx, c, pose, { snap: false }); }
           region0 = region1;
-          spot = want.spot;
+          spot = pose.spot;
           spotT = Date.now();
           spotCounters = await sample1(c);
           out[`at_${spot}`] = { ...reached.measured, region: region1, snaps: reached.snaps };
           ctx.log(`  ${run.name}: at the ${spot} ${JSON.stringify(out[`at_${spot}`])}`);
         } else {
-          reached = await reachPose(ctx, c, want, { snap: false });
+          reached = await reachPose(ctx, c, pose, { snap: false });
         }
       } catch (e) {
         out.problems.push(`${view}: ${errMsg(e)}`);
@@ -312,9 +319,9 @@ async function shootRun(ctx, run, plan) {
       }
       const st = await settle(ctx, c, firstAtSpot ? SPOT_MIN_S : MIN_S);
       // The settle may take a while: the pose is read again right before the shot.
-      let chk = poseCheck(want, await poseNow(c));
+      let chk = poseCheck(pose, await poseNow(c));
       if (!chk.ok) {
-        try { reached = await reachPose(ctx, c, want, { snap: chk.moved }); chk = reached; } catch (e) {
+        try { reached = await reachPose(ctx, c, pose, { snap: chk.moved }); chk = reached; } catch (e) {
           out.problems.push(`${view}: drifted during the settle: ${errMsg(e)}`);
           for (const s of uses) out.shots[s.file] = { error: `pose drifted: ${errMsg(e)}` };
           continue;
@@ -336,7 +343,10 @@ async function shootRun(ctx, run, plan) {
       await c.screenshot(first);
       // A thick weather (OT3-958's Foggy, or ash/blight/blizzard) fills half the frame with its fog
       // colour by design: look14-mid's Foggy coast was 52% one colour on 01d9ab99, a real scene.
-      const stats = sceneStats(decodePng(readFileSync(first)), { maxDominant: THICK.has(run.weather) ? 0.8 : 0.5 });
+      // So does the sky of a view aimed into it (OT3-925's hill-sun, VIEWS sky).
+      const img = decodePng(readFileSync(first));
+      const stats = sceneStats(img, { maxDominant: THICK.has(run.weather) || VIEWS[view].sky ? 0.8 : 0.5 });
+      const means = channelMeans(img);
       let still = null;
       if (run.still.includes(view)) {
         await ctx.sleep(1000);
@@ -347,7 +357,7 @@ async function shootRun(ctx, run, plan) {
       for (const s of uses) {
         alias(first, join(OUT, s.file));
         if (still && s.still) alias(still, join(OUT, s.still));
-        out.shots[s.file] = { view, scene: stats, frame: perf.frame, engine: perf.engine, still: s.still, pose: chk.measured, poseTries: reached.tries ?? 1, ...settleRec };
+        out.shots[s.file] = { view, scene: stats, means, frame: perf.frame, engine: perf.engine, still: s.still, pose: chk.measured, poseTries: reached.tries ?? 1, ...settleRec };
       }
       if (!stats.scene) out.problems.push(`${view}: not a rendered scene (${stats.colours} colours, ${Math.round(stats.dominant * 100)}% one colour, lum ${stats.meanLum})`);
       const k = st.last ?? {};
@@ -357,7 +367,7 @@ async function shootRun(ctx, run, plan) {
     }
     // OT3-979: the hour held for every shot (a later WorldTime or TimeOffset would slew it away).
     out.hourEnd = await hourOf();
-    const endMiss = hourCheck({ h0, rest, hour: out.hourEnd, want: HOUR, when: 'after the last shot' });
+    const endMiss = hourCheck({ h0, rest, hour: out.hourEnd, want, when: 'after the last shot' });
     if (endMiss) { out.problems.push(endMiss); ctx.log(`  ${run.name}: WRONG HOUR ${endMiss}`); }
     const heap = await c.cdp('Runtime.getHeapUsage').catch(() => null);
     const mem = JSON.parse(await c.eval('JSON.stringify(window.__omwMem ? { heapMb: window.__omwMem.heapMb, peakMb: window.__omwMem.peakMb } : null)').catch(() => 'null'));
@@ -399,7 +409,7 @@ export default async function run(ctx) {
     const shot = r.shots[s.file];
     const row = { ticket: s.ticket, variant: s.variant, view: s.view, file: s.file, boot: r.name, tier: r.tier, query: r.query, weather: r.weather };
     if (!shot || shot.error) return { ...row, error: shot?.error ?? (r.problems.find((p) => p.startsWith('ERROR')) || 'not shot') };
-    Object.assign(row, { frameP50: shot.frame.p50, frameP95: shot.frame.p95, frameP99: shot.frame.p99, engineP50: shot.engine.p50, colours: shot.scene.colours, meanLum: shot.scene.meanLum,
+    Object.assign(row, { means: shot.means ?? null, frameP50: shot.frame.p50, frameP95: shot.frame.p95, frameP99: shot.frame.p99, engineP50: shot.engine.p50, colours: shot.scene.colours, meanLum: shot.scene.meanLum,
       pose: shot.pose, poseTries: shot.poseTries, settleS: shot.settleS, settled: shot.settled, settleReason: shot.settleReason, sinceSpotS: shot.sinceSpotS, sinceBootS: shot.sinceBootS,
       streamfs: shot.counters ? { misses: shot.counters.misses, stallMs: shot.counters.stallMs, bytes: shot.counters.bytes, hits: shot.counters.hits, evictions: shot.counters.evictions } : null,
       paging: shot.counters ? { groups: shot.counters.pagingGroups, instances: shot.counters.pagingInstances } : null,
@@ -415,20 +425,29 @@ export default async function run(ctx) {
     const cmp = compare(join(OUT, p.a), join(OUT, p.b), join(OUT, diff));
     const row = rows.find((x) => x.ticket === p.ticket && x.variant === p.variant && x.view === p.view);
     Object.assign(row, { against: p.base, ssim: cmp.ssim ?? null, diffShare: cmp.diffShare ?? null, diff: cmp.error ? null : diff, diffError: cmp.error });
-    ctx.log(`${p.ticket} ${p.view}: ${p.variant} vs ${p.base}: ${cmp.error ?? `ssim ${cmp.ssim}, ${Math.round(cmp.diffShare * 1000) / 10}% differ`}; frame p50 ${row.frameP50} vs ${rows.find((x) => x.ticket === p.ticket && x.variant === p.base && x.view === p.view)?.frameP50} ms`);
+    const baseRow = rows.find((x) => x.ticket === p.ticket && x.variant === p.base && x.view === p.view);
+    ctx.log(`${p.ticket} ${p.view}: ${p.variant} vs ${p.base}: ${cmp.error ?? `ssim ${cmp.ssim}, ${Math.round(cmp.diffShare * 1000) / 10}% differ`}; frame p50 ${row.frameP50} vs ${baseRow?.frameP50} ms`);
+    if (p.asserts.includes('glare')) {
+      // OT3-925: the glare must draw (the variant's frame brighter and warmer than the base's).
+      row.glare = glareVerdict(baseRow?.means, row.means);
+      ctx.log(`${p.ticket} ${p.view}: ${p.variant} against ${p.base}: ${row.glare.reason} (luminance ${row.glare.dLum}, red - blue ${row.glare.dWarm}; means ${JSON.stringify(row.means)} vs ${JSON.stringify(baseRow?.means ?? null)})`);
+    }
   }
+  const glareFails = rows.filter((r) => r.glare && !r.glare.ok).map((r) => `${r.ticket} ${r.variant} ${r.view}: ${r.glare.reason}`);
   for (const r of rows) if (r.still) ctx.log(`${r.ticket} ${r.variant} ${r.view}: standing still 1 s apart: ssim ${r.stillSsim} (${Math.round((r.stillDiffShare ?? 0) * 1000) / 10}% differ)`);
 
   // The same named view is the same camera on every boot, and the boots' clocks agree.
   const spread = poseSpread(rows.filter((r) => r.pose).map((r) => ({ view: r.view, boot: r.boot, pose: r.pose })));
   for (const v of spread) ctx.log(`pose spread ${v.view} over ${v.boots} boots: ${JSON.stringify(v.spread)}${v.ok ? '' : ' TOO WIDE'}`);
   const hours = runs.map((r) => r.hour).filter(Number.isFinite);
-  const hourSpread = hours.length ? Math.round((Math.max(...hours) - Math.min(...hours)) * 100) / 100 : 0;
+  // Boots at another hour on purpose (OT3-925's sun) are compared with their own kind only.
+  const hourSpread = hourSpreadOf(runs.map((r) => ({ want: r.wantHour, hour: r.hour })));
   const unsettled = rows.filter((r) => r.settled === false).map((r) => `${r.file} (${r.settleReason})`);
   for (const u of unsettled) ctx.log(`NOT SETTLED: ${u}`);
   const failures = runs.flatMap((r) => r.problems.map((p) => `${r.name} ${r.query}: ${p}`))
     .concat(spread.filter((v) => !v.ok).map((v) => `view ${v.view} differs across boots: ${JSON.stringify(v.spread)}`))
-    .concat(hourSpread > 0.25 ? [`the boots' clocks differ by ${hourSpread} h (${hours.join(', ')})`] : []);
+    .concat(hourSpread > 0.25 ? [`the boots' clocks differ by ${hourSpread} h (${hours.join(', ')})`] : [])
+    .concat(glareFails);
   const index = { measure: 'look-ab', tickets: PLAN.tickets, window: windowSize, smokeGl: process.env.SMOKE_GL ?? null, uncapped: UNCAPPED,
     hour: HOUR, weatherS: WEATHER_S, sampleS: SAMPLE_S, views: Object.fromEntries(Object.entries(VIEWS).map(([k, v]) => [k, { ...poseOf(k), what: v.what }])),
     settle: { signal: 'StreamFS misses/bytes/reads in flight + __omwPagingStats groups/instances unchanged and __frameMs steady', minS: MIN_S, spotMinS: SPOT_MIN_S, quietS: QUIET_S, capS: CAP_S },
