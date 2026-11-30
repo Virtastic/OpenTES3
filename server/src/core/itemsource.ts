@@ -146,6 +146,35 @@ export class ItemSources {
   }
 
   /**
+   * OT3-1022: `n` of `id` the SERVER itself wrote into `p`'s record (a container take or a pickup
+   * landing, server.ts valueMoved; a trade or a letter's escrow). The record holds them now, so
+   * the next declaration shows no gain for them, and a credit for them left in the ring explained
+   * a gain it never brought: serverCredit() counted it for 30 s, so a declaration that overtook
+   * the NEXT take of the id (OT3-886's order, or OT3-736's with that take in flight) stored the
+   * gain as explained, noted nothing ahead, deferred nothing -- and that take landed and credited
+   * the record again (s1030 leg 2 round 2: a petty gem put away and taken back, 3 on the record
+   * of a pack holding 2). A modified client needed no take at all: the same count declared again
+   * inside the window was stored as explained. Spent here, newest first (the credit the landing
+   * op left a moment ago), server-seen credits only. Returns how many units it spent.
+   */
+  applied(p: Player, id: string, n: number, now = Date.now()): number {
+    if (p.system === true || !p.charId || n <= 0) return 0;
+    const s = this.chars.get(p.charId);
+    if (!s) return 0;
+    const lid = id.toLowerCase();
+    let need = Math.floor(n);
+    for (let k = 1; k <= RING && need > 0; k++) {
+      const c = s.ring[(s.head - k + RING) % RING];
+      if (!c || c.client || c.id !== lid || c.n <= 0 || now - c.at > CREDIT_BACK_MS) continue;
+      if (c.kind === 'purchase' || c.kind === 'quest') continue;
+      const t = Math.min(c.n, need);
+      c.n -= t;
+      need -= t;
+    }
+    return Math.floor(n) - need;
+  }
+
+  /**
    * OT3-314: credits a CLIENT reported (the record id it picked up, what a barter moved, what a
    * script gave it). Same effect as credit() -- classification only, see THE INVARIANT above --
    * but budgeted: at most REPORT_ENTRIES_PER_MIN entries per character per minute, each entry's

@@ -38,6 +38,8 @@
 // stored filled gem shows filled in the chest's window, not only once taken.
 import type { ItemStateDoc } from '../persist/playerstore';
 import { finite, str, tbl, type LValue } from '../proto/lser';
+import { log } from '../log';
+import { metrics } from '../metrics';
 
 /** One container entry (persist/cellstore.ts ContainerItems): an id, a count, its stateful stacks. */
 export type StatedEntry = { id: string; n: number; st?: ItemStateDoc[] };
@@ -327,4 +329,73 @@ export function creditStates(bucket: readonly ItemStateDoc[], moved: readonly It
   const fresh = add - unitsOf(rest);
   if (rest === stacks && fresh > 0) out.push({ n: fresh });
   return out;
+}
+
+// OT3-1022: A RECORD'S COUNT AND ITS STATES. A character record holds each item's count in
+// `inventory` (summed over entries, one record may come as several) and the stacks that hold a
+// state in `itemStates` (one entry per stack, `n` units each, fresh padding stacks allowed). The
+// units the states list never exceed the count: count = the states' units + the plain units, and
+// the plain units are never negative. A state past the count describes an item the record does
+// not hold (a soul on a gem that is gone), and every later debit and credit walks a misaligned
+// bucket. Checked wherever the server writes a record's count or states itself (server.ts
+// valueMoved / debitInventory / creditBack, playerstate.ts handleInventory); a violation is
+// trimmed, counted (opentes3_item_state_overflow_total{where}) and logged by the caller.
+
+/** `id`: check that record only (a server write that touched one). `slack`: units of an id a state
+ *  may describe ahead of the count -- a declaration whose count OT3-736 deferred for a take in
+ *  flight keeps that take's stack in the bucket (creditStates lays the row's state on it when the
+ *  take lands, and the count catches up then). */
+export type RecordCheck = { id?: string; slack?: (id: string) => number };
+
+/** Records whose states list more units than the record's count holds: what each holds. */
+export function statesOverCount(inventory: readonly { id: string; n: number }[] | undefined,
+  itemStates: Readonly<Record<string, readonly ItemStateDoc[]>> | undefined,
+  opts: RecordCheck = {}): { id: string; count: number; units: number }[] {
+  if (!itemStates) return [];
+  const { slack, id } = opts;
+  const keys = id === undefined ? Object.keys(itemStates) : Object.keys(itemStates).filter((k) => k.toLowerCase() === id.toLowerCase());
+  if (keys.length === 0) return [];
+  const have = new Map<string, number>();
+  for (const i of inventory ?? []) have.set(i.id.toLowerCase(), (have.get(i.id.toLowerCase()) ?? 0) + i.n);
+  const out: { id: string; count: number; units: number }[] = [];
+  for (const k of keys) {
+    const units = unitsOf(itemStates[k]);
+    const count = have.get(k.toLowerCase()) ?? 0;
+    if (units > count + (slack?.(k) ?? 0)) out.push({ id: k, count, units });
+  }
+  return out;
+}
+
+/** Trims `doc`'s states back within its counts (fresh padding stacks first, newest first; then
+ *  stateful stacks from the tail) and returns what was over, as statesOverCount found it. */
+export function fitRecordStates(doc: { inventory?: { id: string; n: number }[]; itemStates?: Record<string, ItemStateDoc[]> },
+  opts: RecordCheck = {}): { id: string; count: number; units: number }[] {
+  const over = statesOverCount(doc.inventory, doc.itemStates, opts);
+  for (const o of over) {
+    const list = doc.itemStates![o.id]!.map((st) => ({ ...st }));
+    let cut = o.units - o.count - (opts.slack?.(o.id) ?? 0);
+    for (let i = list.length - 1; i >= 0 && cut > 0; i--) {
+      if (isStateful(list[i]!)) continue;
+      const s = size(list[i]!);
+      if (s > cut) { list[i]!.n = s - cut; cut = 0; } else { list.splice(i, 1); cut -= s; }
+    }
+    while (cut > 0 && list.length > 0) {
+      const tail = list[list.length - 1]!;
+      const s = size(tail);
+      if (s > cut) { tail.n = s - cut; cut = 0; } else { list.pop(); cut -= s; }
+    }
+    if (list.length > 0) doc.itemStates![o.id] = list; else delete doc.itemStates![o.id];
+  }
+  if (over.length > 0 && doc.itemStates && Object.keys(doc.itemStates).length === 0) delete doc.itemStates;
+  return over;
+}
+
+/** fitRecordStates, counted and logged: `where` names the write that found it. */
+export function checkRecordStates(doc: { inventory?: { id: string; n: number }[]; itemStates?: Record<string, ItemStateDoc[]> },
+  where: string, who?: string, opts: RecordCheck = {}): number {
+  const over = fitRecordStates(doc, opts);
+  if (over.length === 0) return 0;
+  metrics.itemStateOverflow.inc({ where }, over.length);
+  log('warn', 'state.item_states_over_count', { player: who ?? null, where, records: JSON.stringify(over.slice(0, 8)) });
+  return over.length;
 }

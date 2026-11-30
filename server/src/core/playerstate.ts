@@ -26,6 +26,7 @@ import { takePickedSoul } from './pickedsouls';
 import { parkLeftStates, parkedStates, spendParked } from './leftstates';
 import { judgeStaleStates, STALE_RECHARGE_PER_S, REAL_S_PER_REST_HOUR, type StaleJudgeResult, type StaleCauses } from './stalestates';
 import { takesInFlight, noteDeclaredAhead } from './takesinflight';
+import { checkRecordStates } from './containerstates';
 import { departures, type RedeclareBasis } from './departures';
 import { cureCheck, EFFECT, type Eff } from './curecheck';
 import { blessings } from './blessings';
@@ -1915,8 +1916,19 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
       });
       noteStaleJudgement(ctx, player, judged, 'fresh');
       parkJudged(player, judged, parkAt);
-      doc.itemStates = { ...storedStates, ...judged.states };
+      // OT3-1022: judged.states holds every record the pack still holds; a stored bucket of one it
+      // no longer holds (count 0) was kept until the peer's next report, a state for an item the
+      // record does not have (a filled soul on no gem, which a later credit of the id then lays
+      // on). It went to the parked states above (judged.left), as on the stale path: gone here too.
+      const holds = new Set(out.map((i) => i.id.toLowerCase()));
+      const merged: Record<string, ItemStateDoc[]> = { ...judged.states };
+      for (const [k, b] of Object.entries(storedStates)) if (!(k in merged) && holds.has(k.toLowerCase())) merged[k] = b;
+      doc.itemStates = merged;
     }
+    // OT3-1022: count = the states' units + the plain units (plus a take in flight's stack, whose
+    // count OT3-736 deferred: the take brings it when it lands).
+    // A new id the budget held back (invHeld) keeps its claimed stack the same way until it is paid.
+    { const at = Date.now(); checkRecordStates(doc, 'declaration', player.name, { slack: (id) => takesInFlight(player, id, at) + (player.invHeld?.get(id) ?? 0) }); }
     stampItemStates(player, storedStates, doc.itemStates ?? {}, 'v');
     markItemStates(player);
     // Phase 4D owner->avatar sync: the peer's copy must track what the player carries --

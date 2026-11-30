@@ -8,7 +8,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, type RunningServer } from '../src/server';
-import { addStates, creditStates, takeStates, wireItems } from '../src/core/containerstates';
+import { addStates, checkRecordStates, creditStates, statesOverCount, takeStates, wireItems } from '../src/core/containerstates';
+import { itemSources } from '../src/core/itemsource';
+import { metrics } from '../src/metrics';
 import { depositsOver, pruneRedundantViews, emptyCellDoc, type CellDoc, type CellStore } from '../src/persist/cellstore';
 import { TestClient, tmpDataDir } from './helpers';
 
@@ -64,6 +66,30 @@ test('a reset keeps a deposit\'s states, and a copy differing only by a soul is 
   assert.equal(pruneRedundantViews(doc), 1);
   assert.deepEqual(Object.keys(doc.containers[CHEST_KEY]!.views ?? {}), ['a'],
     'the copy holding the filled gem stays (the key list used to filter the nested soul out: equal, dropped, soul gone)');
+});
+
+test('OT3-1022: a record\'s states never list more units than its count; past it they are trimmed, counted and logged', () => {
+  assert.deepEqual(statesOverCount([{ id: GEM, n: 3 }], { [GEM]: [{ n: 1, soul: 'rat' }, { n: 1 }] }), [], 'count 3 = 2 in states + 1 plain');
+  assert.deepEqual(statesOverCount([{ id: 'Misc_SoulGem_Common', n: 1 }, { id: GEM, n: 1 }], { [GEM]: [{ n: 2, soul: 'rat' }] }), [], 'summed over entries, any spelling');
+  const doc = { inventory: [{ id: GEM, n: 1 }, { id: SWORD, n: 1 }], itemStates: { [GEM]: [{ n: 1, soul: 'rat' }, { n: 1 }, { n: 1, soul: 'scamp' }] as St[], [RING]: [{ n: 1, charge: 3 }] as St[] } };
+  assert.deepEqual(statesOverCount(doc.inventory, doc.itemStates), [{ id: GEM, count: 1, units: 3 }, { id: RING, count: 0, units: 1 }]);
+  const before = metrics.itemStateOverflow.get({ where: 'unit' }) ?? 0;
+  assert.equal(checkRecordStates(doc, 'unit', 'Tester'), 2);
+  assert.deepEqual(doc.itemStates, { [GEM]: [{ n: 1, soul: 'rat' }] }, 'the fresh padding goes first, then the tail; a state for an item not held goes');
+  assert.equal((metrics.itemStateOverflow.get({ where: 'unit' }) ?? 0) - before, 2);
+  assert.equal(checkRecordStates(doc, 'unit'), 0, 'consistent now');
+});
+
+test('OT3-1022: a credit the server wrote into the record itself is spent: it explains no later gain', () => {
+  const p = { id: 1, charId: 'c1022', accountKey: 'a1022', name: 'P' } as never;
+  itemSources.credit(p, 'staff', GEM, 1); // explanation-only: the client's AdminGive brings it
+  itemSources.credit(p, 'container', GEM, 2); // a take of 2 that then landed in the record
+  assert.equal(itemSources.serverCredit(p, GEM), 3);
+  assert.equal(itemSources.applied(p, GEM, 2), 2);
+  assert.equal(itemSources.serverCredit(p, GEM), 1, 'the newest credit (the landed take\'s) is the one spent; the give still explains its gain');
+  itemSources.credit(p, 'purchase', undefined, 1);
+  assert.equal(itemSources.applied(p, GEM, 5), 1, 'never more than the server-seen credits there are');
+  assert.equal(itemSources.serverCredit(p, GEM), 0);
 });
 
 // ----------------------------------------------------------------------- end to end
@@ -246,4 +272,146 @@ test('a take a declaration overtook still lands its state on the record (OT3-886
   await op(a, 'take', GEM);
   assert.deepEqual(record(server, charId, GEM), [{ n: 1, soul: 'scamp' }], 'laid on the stack the declaration stored, not a second one');
   assert.equal(server.playerStore.getCached(charId)?.inventory?.find((i) => i.id === GEM)?.n, 1, 'and counted once');
+});
+
+// ------------------------------------------------------------- OT3-1022: the take credited twice
+
+/** A's record of `id`: its count (summed over entries) and its state stacks. */
+const recordOf = (server: RunningServer, charId: string, id: string) => {
+  const d = server.playerStore.getCached(charId);
+  return { n: (d?.inventory ?? []).filter((i) => i.id === id).reduce((s, i) => s + i.n, 0), states: d?.itemStates?.[id] ?? [] };
+};
+const soulsOf = (sts: St[]) => sts.filter((s) => s.soul !== undefined).map((s) => s.soul);
+
+async function namedOp(a: TestClient, kind: 'put' | 'take', itemId: string, stacks: St[], declareFirst?: () => void): Promise<void> {
+  const opId = ++opSeq;
+  a.sendEvent('ContainerOpRequest', { ref: CHEST as never, cellKey: '0,0', opId, op: kind, itemId, n: 1, stacks: stacks as never });
+  declareFirst?.(); // OT3-736's order: the take received, still on its lane, when the declaration is handled
+  const r = (await a.waitEvent('ContainerOpResult', (v) => (v as { opId: number }).opId === opId)).value as { ok: boolean; reason?: string };
+  assert.equal(r.ok, true, `the ${kind} was refused: ${r.reason}`);
+}
+
+/** s1030 leg 2 (88b3e8a1): a filled and an empty petty gem; the filled one goes into the barrel
+ *  and comes back (that take lands before its declaration), then the empty one, whose take a
+ *  declaration overtakes. The first take's server-seen credit, already written into the record,
+ *  stayed in the item-source ring for 30 s and "explained" the second declaration's gain: stored,
+ *  nothing noted ahead or deferred, then the take landed and credited the record again (3 gems on
+ *  the record of a pack holding 2: a third gem on the next relog). */
+for (const order of ['declaration first (OT3-886)', 'take in flight (OT3-736)'] as const) {
+  test(`OT3-1022: put the filled gem, take it, put the empty one, take it -- ${order}: the record holds 2, the soul once`, async (t) => {
+    const server = await boot(t);
+    const { peer, a, charId } = await enter(server, t, order.startsWith('decl') ? 'Barrelone' : 'Barreltwo', true);
+    const overflow0 = await scrape(server, 'opentes3_item_state_overflow_total', 'where="credit"');
+    await holding(server, peer, a, [{ id: GEM, n: 2 }], { [GEM]: [{ n: 1, soul: 'scamp' }, { n: 1 }] });
+    await openChest(a);
+    // Round 1: the filled gem in and back; each op lands before the declaration of it.
+    await namedOp(a, 'put', GEM, [{ n: 1, soul: 'scamp' }]);
+    await declared(peer, a, [{ id: GEM, n: 1 }], { [GEM]: [{ n: 1 }] });
+    assert.deepEqual(recordOf(server, charId, GEM), { n: 1, states: [{ n: 1 }] }, 'round 1: the empty gem stayed');
+    await namedOp(a, 'take', GEM, [{ n: 1, soul: 'scamp' }]);
+    await declared(peer, a, [{ id: GEM, n: 2 }], { [GEM]: [{ n: 1 }, { n: 1 }] });
+    let r = recordOf(server, charId, GEM);
+    assert.equal(r.n, 2, 'round 1: back to two');
+    assert.deepEqual(soulsOf(r.states), ['scamp'], 'round 1: the soul came back with it');
+    // Round 2: the empty gem in...
+    await namedOp(a, 'put', GEM, [{ n: 1 }]);
+    await declared(peer, a, [{ id: GEM, n: 1 }], { [GEM]: [{ n: 1 }] });
+    r = recordOf(server, charId, GEM);
+    assert.equal(r.n, 1, 'round 2: one left');
+    assert.deepEqual(soulsOf(r.states), ['scamp'], 'round 2: the filled one stayed');
+    // ...and back, its declaration ahead of the take.
+    if (order.startsWith('decl')) {
+      await declared(peer, a, [{ id: GEM, n: 2 }], { [GEM]: [{ n: 1 }, { n: 1 }] });
+      await namedOp(a, 'take', GEM, [{ n: 1 }]);
+    } else {
+      await namedOp(a, 'take', GEM, [{ n: 1 }], () => a.sendEvent('PlayerInventory', { items: [{ id: GEM, n: 2 }], itemStates: { [GEM]: [{ n: 1 }, { n: 1 }] } }));
+      await new Promise((res) => setTimeout(res, 150));
+    }
+    r = recordOf(server, charId, GEM);
+    assert.equal(r.n, 2, `round 2: the record holds the 2 gems the pack holds, not ${r.n} (the take was credited on top of the declaration that stored it)`);
+    assert.deepEqual(soulsOf(r.states), ['scamp'], 'round 2: one soul');
+    assert.ok(r.states.reduce((s, st) => s + (st.n ?? 1), 0) <= r.n, 'the states list no more units than the count');
+    assert.deepEqual(row(server, charId), [], 'and the barrel is empty');
+    // The next declaration agrees and changes nothing.
+    await declared(peer, a, [{ id: GEM, n: 2 }], { [GEM]: [{ n: 1 }, { n: 1 }] });
+    assert.equal(recordOf(server, charId, GEM).n, 2);
+    assert.equal(await scrape(server, 'opentes3_item_state_overflow_total', 'where="credit"'), overflow0, 'no state past the count on the way');
+  });
+}
+
+/** The same flaw without a take: a modified client declares again, inside 30 s, what a take that
+ *  already landed brought. The landed take's credit "explained" it: stored, counted explained,
+ *  never judged (the redeclare check, the budget, the implausible-gain note). */
+test('OT3-1022: a take that landed explains no second copy declared after it', async (t) => {
+  const server = await boot(t);
+  const { peer, a, charId } = await enter(server, t, 'Twicedeclarer', true);
+  await holding(server, peer, a, [], {});
+  await openChest(a);
+  await op(a, 'put', GEM); // an unowned put into this character's own copy: counted, not refused
+  await op(a, 'take', GEM);
+  await declared(peer, a, [{ id: GEM, n: 1 }], {});
+  assert.equal(recordOf(server, charId, GEM).n, 1);
+  const { itemSources } = await import('../src/core/itemsource');
+  const player = server.roster.get(a.playerId)!;
+  assert.equal(itemSources.serverCredit(player, GEM), 0, 'the take\'s credit was spent when the take wrote the record');
+  // A second gem declared out of nothing is a gain nothing server-seen explains: noted ahead, so
+  // a take landing behind it moves the row and not the record (it was stored as explained).
+  delete player.declaredAhead;
+  await declared(peer, a, [{ id: GEM, n: 2 }], {});
+  assert.equal((player.declaredAhead as Map<string, { n: number }> | undefined)?.get(GEM)?.n, 1, 'judged as an unexplained gain');
+});
+
+// The other ways an item leaves the pack and comes back by a server-seen path that writes the
+// record itself: a drop picked up (ObjectTakeRequest -> valueMoved), and a merchant sale bought
+// back (a take from the shared row). Each second round's declaration overtakes its op.
+let temp1022 = 0;
+async function dropOne(a: TestClient, recordId: string): Promise<number> {
+  const tempId = ++temp1022;
+  a.sendEvent('ObjectSpawnRequest', { tempId, recordId, cellKey: '0,0', x: 1, y: 2, z: 3, rotZ: 0, count: 1, fromInventory: true });
+  return ((await a.waitEvent('ObjectSpawnAck', (v) => (v as { tempId?: number }).tempId === tempId)).value as { netId: number }).netId;
+}
+async function pickUp(a: TestClient, netId: number): Promise<void> {
+  const opId = ++opSeq;
+  a.sendEvent('ObjectTakeRequest', { opId, net: netId, cellKey: '0,0' });
+  const took = (await a.waitEvent('ObjectTakeResult', (v) => (v as { opId?: number }).opId === opId)).value as { ok: boolean; reason?: string };
+  assert.equal(took.ok, true, `the pickup was refused: ${took.reason}`);
+}
+
+test('OT3-1022: drop and pick up twice, the second pickup overtaken by its declaration: counted once', async (t) => {
+  const server = await boot(t);
+  const { peer, a, charId } = await enter(server, t, 'Dropper', true);
+  await holding(server, peer, a, [{ id: SWORD, n: 2 }], { [SWORD]: [{ n: 1, condition: 37 }, { n: 1 }] });
+  for (const round of [1, 2]) {
+    const net = await dropOne(a, SWORD);
+    await declared(peer, a, [{ id: SWORD, n: 1 }], { [SWORD]: [{ n: 1 }] });
+    assert.equal(recordOf(server, charId, SWORD).n, 1, `round ${round}: one left after the drop`);
+    if (round === 2) await declared(peer, a, [{ id: SWORD, n: 2 }], { [SWORD]: [{ n: 1 }, { n: 1 }] });
+    await pickUp(a, net);
+    if (round === 1) await declared(peer, a, [{ id: SWORD, n: 2 }], { [SWORD]: [{ n: 1 }, { n: 1 }] });
+    assert.equal(recordOf(server, charId, SWORD).n, 2, `round ${round}: two after the pickup, not ${recordOf(server, charId, SWORD).n}`);
+  }
+});
+
+test('OT3-1022: sell to a merchant and buy back twice, the second buy overtaken by its declaration: counted once', async (t) => {
+  const server = await boot(t);
+  const { peer, a, charId } = await enter(server, t, 'Haggler', true);
+  const SHOP = { __refnum: { index: 1022, contentFile: 0 } };
+  await holding(server, peer, a, [{ id: RING, n: 1 }], {});
+  a.sendEvent('ContainerOpen', { ref: SHOP as never, cellKey: '0,0', gold: 500, contents: [{ id: SWORD, n: 1 }] });
+  await a.waitEvent('ContainerState');
+  const shopOp = async (kind: 'put' | 'take') => {
+    const opId = ++opSeq;
+    a.sendEvent('ContainerOpRequest', { ref: SHOP as never, cellKey: '0,0', opId, op: kind, itemId: RING, n: 1 });
+    const r = (await a.waitEvent('ContainerOpResult', (v) => (v as { opId: number }).opId === opId)).value as { ok: boolean; reason?: string };
+    assert.equal(r.ok, true, `the ${kind} was refused: ${r.reason}`);
+  };
+  for (const round of [1, 2]) {
+    await shopOp('put');
+    await declared(peer, a, [], {});
+    assert.equal(recordOf(server, charId, RING).n, 0, `round ${round}: sold`);
+    if (round === 2) await declared(peer, a, [{ id: RING, n: 1 }], {});
+    await shopOp('take');
+    if (round === 1) await declared(peer, a, [{ id: RING, n: 1 }], {});
+    assert.equal(recordOf(server, charId, RING).n, 1, `round ${round}: bought back once, not ${recordOf(server, charId, RING).n}`);
+  }
 });

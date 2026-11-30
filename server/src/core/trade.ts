@@ -335,7 +335,13 @@ export class Trades {
       for (const i of o.offer) { const sc = (s.p.serverCredited ??= new Map()); sc.set(i.id, (sc.get(i.id) ?? 0) + i.n); }
     }
     countTrade([t.a.offer, t.b.offer]); // OT3-189
-    for (const [s, o] of [[t.a, t.b], [t.b, t.a]] as const) for (const i of o.offer) itemSources.credit(s.p, 'trade', i.id, i.n); // OT3-278
+    for (const [s, o] of [[t.a, t.b], [t.b, t.a]] as const) {
+      for (const i of o.offer) {
+        itemSources.credit(s.p, 'trade', i.id, i.n); // OT3-278
+        // OT3-1022: in the doc already (commitTrade): the credit explains no later declared gain.
+        metrics.itemCreditsApplied.inc({ path: 'trade' }, itemSources.applied(s.p, i.id, i.n));
+      }
+    }
     // OT3-513: what each side gave left its pack; what it received came back (core/departures.ts).
     for (const [s, o] of [[t.a, t.b], [t.b, t.a]] as const) {
       for (const i of s.offer) departures.depart(s.p, i.id, i.n);
@@ -476,6 +482,7 @@ export class Trades {
     for (const i of give) {
       sc.set(i.id, (sc.get(i.id) ?? 0) + i.n);
       itemSources.credit(p, 'trade', i.id, i.n);
+      metrics.itemCreditsApplied.inc({ path: 'mail' }, itemSources.applied(p, i.id, i.n)); // OT3-1022: in the doc already
       departures.arrive(p, i.id, i.n);
     }
     countTrade([give]);

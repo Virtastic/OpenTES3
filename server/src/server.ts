@@ -92,7 +92,7 @@ import type { JsLike } from './proto/lser';
 import { WorldM7 } from './core/m7';
 import { Roster, type Player } from './core/players';
 import { dropStateOf } from './core/dropstate';
-import { creditStates, pickNamed, statefulStacks, takeNamed, type NamedStack } from './core/containerstates';
+import { checkRecordStates, creditStates, pickNamed, statefulStacks, takeNamed, type NamedStack } from './core/containerstates';
 import { takePickedSoul } from './core/pickedsouls';
 import { declaredLeftStates, parkLeftStates, spendDeclaredLeft, takeRestored, unrestore } from './core/leftstates';
 import { noteUnpaidFee, unpaidFee } from './core/feepair';
@@ -1103,6 +1103,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         debit -= size;
       }
       if (bucket.length === 0) delete doc.itemStates![recordId];
+      checkRecordStates(doc, 'debit', player.name, { id: recordId }); // OT3-1022
     });
     // OT3-991: declared back with no source the server saw (a redeclare, core/departures.ts), a
     // stack is judged as one of these, not as a new item. Not by its soul: the stack is in the
@@ -1185,6 +1186,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         map[recordId] = creditStates(had, states, before, count);
         stampItemStates(player, { [recordId]: had }, { [recordId]: map[recordId]! }, 'v');
       }
+      checkRecordStates(doc, 'credit_back', player.name, { id: recordId }); // OT3-1022
     });
   };
   // OT3-278: an item moved between a cell and a character. The server-known side lands in the
@@ -1236,7 +1238,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
           // applies it over its own copy, and a report it took before is stale for that stack.
           stampItemStates(player, { [key]: had }, { [key]: next }, 'v');
         }
+        checkRecordStates(doc, 'credit', player.name, { id: credit.id }); // OT3-1022
       }, 'sweep');
+      // OT3-1022: the record holds these units now: the server-seen credit the op left for them
+      // explains no later declared gain (else the next take of the id a declaration overtakes is
+      // stored by that declaration AND credited again when it lands).
+      if (add > 0) metrics.itemCreditsApplied.inc({ path: 'moved' }, itemSources.applied(player, credit.id, add));
       // The client's own report of this take may already be in the ledger (it takes
       // optimistically) or still on its way: either way it must not count a second time.
       const led = player.pendingAcquired;

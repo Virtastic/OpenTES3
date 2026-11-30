@@ -3,8 +3,8 @@
 //
 // OT3-991: A STACK THAT LEFT THE PACK AND CAME BACK IS NOT A NEW ITEM.
 // A declaration (playerstate.ts handleInventory) that leaves a stack out takes its state off the
-// record: judgeStaleStates keeps no bucket for a record the pack no longer holds, and the fresh
-// path's next peer report drops it. When a later declaration listed the record again, the stack
+// record: judgeStaleStates keeps no bucket for a record the pack no longer holds, on the stale
+// path and (OT3-1022) the fresh one. When a later declaration listed the record again, the stack
 // was "gained" and judged against a pristine item (stalestates.ts judge(mine, {})), so any
 // condition or charge the claim gave stood: a modified client declared a worn sword away and back
 // at full condition, or a drained ring back full, with no repair or recharge cause.

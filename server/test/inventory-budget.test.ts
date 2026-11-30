@@ -169,6 +169,7 @@ test('OT3-886: a take that lands after the declaration that already stored its g
     if (add <= 0) return;
     const at = r.doc.inventory!.find((i) => i.id.toLowerCase() === id.toLowerCase());
     if (at) at.n += add; else r.doc.inventory!.push({ id, n: add });
+    itemSources.applied(r.player as never, id, add); // OT3-1022: in the record now
   };
   const r = rig([{ id: 'gold_001', n: 25_000 }]);
   assert.equal(r.declare([{ id: 'gold_001', n: 24_000 }, { id: 'iron arrow', n: 1000 }]), true);
@@ -184,6 +185,15 @@ test('OT3-886: a take that lands after the declaration that already stored its g
   u.declare([{ id: 'gold_001', n: 24_000 }, { id: 'iron arrow', n: 1000 }]);
   land(u, 'iron arrow', 3);
   assert.equal(u.count('iron arrow'), 1003, 'a take after an explained declaration credits in full');
+
+  // OT3-1022: a take that landed first leaves no credit behind to explain the NEXT take's gain
+  // when that take's declaration overtakes it (s1030: 3 gems on the record of a pack holding 2).
+  const w = rig([{ id: 'gold_001', n: 100 }]);
+  land(w, 'iron arrow', 10);
+  w.declare([{ id: 'gold_001', n: 100 }, { id: 'iron arrow', n: 10 }]);
+  w.declare([{ id: 'gold_001', n: 100 }, { id: 'iron arrow', n: 20 }]);
+  land(w, 'iron arrow', 10);
+  assert.equal(w.count('iron arrow'), 20, 'the second take is counted once');
 
   // ...and a take received before the declaration (OT3-736: deferred) stores it once, by the take.
   const d = rig([{ id: 'gold_001', n: 25_000 }]);

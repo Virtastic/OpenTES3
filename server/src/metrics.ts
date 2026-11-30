@@ -668,6 +668,18 @@ export const metrics = {
     new Counter('opentes3_container_named_stacks_total',
       'Container ops naming the moved stacks, by op (put / take) and result (matched / unmatched).', ['op', 'result']),
   ),
+  // OT3-1022: a character record whose item states listed more units than its count held
+  // (count = the states' units + the plain units, never fewer), trimmed back where it was found.
+  itemStateOverflow: reg(
+    new Counter('opentes3_item_state_overflow_total',
+      "Character records whose item states listed more units than the record's count, trimmed, by the write that found it.", ['where']),
+  ),
+  // OT3-1022: a server-seen credit spent because the server wrote it into the record itself (a
+  // take or pickup landing, a trade, a letter): it no longer explains a declared gain.
+  itemCreditsApplied: reg(
+    new Counter('opentes3_item_credits_applied_total',
+      'Units of server-seen item credits spent because the server itself wrote them into the record, by path.', ['path']),
+  ),
   // OT3-973: like staleItemStates (OT3-968), while the peer DOES report the avatar: a client raise of condition or
   // charge taken on a server-seen cause, or not believed (kept_condition, kept_charge).
   raisedItemStates: reg(
