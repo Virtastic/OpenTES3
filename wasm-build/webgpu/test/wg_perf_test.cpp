@@ -10,6 +10,7 @@
 #include <cstring>
 #include <map>
 #include <string>
+#include <set>
 #include <vector>
 
 using namespace omw::wg::perf;
@@ -169,6 +170,8 @@ static void window()
     f.timedDraws = 350; // OT3-1023: the timed draws (one call in DrawTimeSampler::kEvery)
     f.drawCalls = 2800;
     f.bindGroupMemo = 2600; // and the bind groups found by their program group's memo
+    f.uniformsSame = 30000; // OT3-1025: members answered with their last write's token
+    f.uniformsKept = 24000; // and of those, answers the bridge kept without asking
     w.add(f);
     f.frameMs = 80.0;
     f.pipelinesCreated = 0;
@@ -190,7 +193,8 @@ static void window()
         != std::string::npos);
     CHECK(line.size() == std::strlen(line.c_str())); // fits the buffer: nothing cut
     CHECK(line.find("keyMemo=1900.0 replays=12.0 batched=13500.0 ") != std::string::npos);
-    const char* tail = "batched=13500.0 arena=1400.0 gatherMs=9.00 bindMs=6.50 replayMs=1.25 timed=350.0 bgMemo=2600.0";
+    const char* tail = "batched=13500.0 arena=1400.0 gatherMs=9.00 bindMs=6.50 replayMs=1.25 timed=350.0 bgMemo=2600.0 "
+                       "same=30000.0 kept=24000.0";
     CHECK(line.rfind(tail) == line.size() - std::strlen(tail));
     w.restart(6000.0);
     CHECK(w.frames() == 0);
@@ -435,6 +439,74 @@ static void ownerSlots()
     slots.forget(&progA);
     CHECK(slots.owners() == 1u);
     CHECK(ask(&progA, 3, 2).asks == 1);
+
+    // OT3-1025: a batch finds the owner once (of) and then each id (in): the same slots as at().
+    auto* b = slots.of(&progB, 2);
+    bool fresh = true;
+    CHECK(slots.in(b, 3, fresh).asks == 1 && !fresh);
+    CHECK(&slots.in(b, 3, fresh) == &ask(&progB, 3, 2));
+    CHECK(slots.in(b, 40, fresh).location == -7 && fresh); // a new id grows the owner's slots
+    auto* c = slots.of(&progB, 3); // a link: the owner's slots start over
+    CHECK(c == b);
+    slots.in(c, 3, fresh);
+    CHECK(fresh);
+}
+
+// OT3-1025: value tokens. A source keeps its token while it and its version are the same; another
+// source or version gets a new one, never one given before. The source is held while remembered:
+// with a raw address a freed uniform's successor at the same address and with the same modified
+// count (OSG frees a light list's uniforms every few frames) would keep the stale token.
+static void sourceTokens()
+{
+    struct Obj
+    {
+        int refs = 0;
+    };
+    struct Held // an osg::ref_ptr's shape: holds a reference while set
+    {
+        Obj* p = nullptr;
+        Held() = default;
+        Held(const Held&) = delete;
+        Held& operator=(const Held&) = delete;
+        ~Held()
+        {
+            if (p)
+                --p->refs;
+        }
+        Held& operator=(Obj* q)
+        {
+            if (q)
+                ++q->refs;
+            if (p)
+                --p->refs;
+            p = q;
+            return *this;
+        }
+        Obj* get() const { return p; }
+    };
+    Obj a, b;
+    std::set<std::uint64_t> given;
+    {
+        SourceToken<Held> t;
+        CHECK(t.of(static_cast<Obj*>(nullptr), 0) == 0); // no source: no promise
+        const std::uint64_t ta = t.of(&a, 1);
+        CHECK(ta != 0);
+        CHECK(given.insert(ta).second);
+        CHECK(a.refs == 1); // held while remembered
+        CHECK(t.of(&a, 1) == ta); // the same source and version: the same token
+        const std::uint64_t ta2 = t.of(&a, 2); // modified: a new token
+        CHECK(ta2 != ta && given.insert(ta2).second);
+        const std::uint64_t tb = t.of(&b, 2); // another source with the same version: a new token
+        CHECK(tb != ta2 && given.insert(tb).second);
+        CHECK(a.refs == 0 && b.refs == 1); // a released, b held
+        const std::uint64_t ta3 = t.of(&a, 1); // back to the first: still a new token (not ta)
+        CHECK(given.insert(ta3).second);
+        SourceToken<Held> other;
+        CHECK(given.insert(other.of(&a, 1)).second); // another slot never shares a token
+        CHECK(a.refs == 2);
+    }
+    CHECK(a.refs == 0 && b.refs == 0); // dropped with the slots
+    CHECK(newValueToken() > *given.rbegin());
 }
 
 // OT3-983 (5e0d6f72 follow-up): the previous primitive's pipeline by its key bytes.
@@ -603,6 +675,7 @@ int main()
     passCommands();
     findMemo();
     ownerSlots();
+    sourceTokens();
     lastBytes();
     typeCasts();
     valueMemo();

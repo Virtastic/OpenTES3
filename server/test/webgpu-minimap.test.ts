@@ -39,7 +39,8 @@ test('OT3-982: a sampler GL never reads binds the default, an unset one unit 0 -
   assert.match(loop, /t\.sample == TextureSample::Depth\s*\? GlBinding::Unknown/);
   // Unread: the declared type's default, no unit, no texture lookup, counted as unused.
   const inactive = loop.slice(loop.indexOf('if (gl == GlBinding::Inactive)'), loop.indexOf('UniformValue unitValue;'));
-  assert.match(inactive, /e\.textureView = defaultTexture\(t\.dim, t\.sample\)\.view;/);
+  // (OT3-1025: into the key; the entries come from it for a new bind group.)
+  assert.match(inactive, /key\.push_back\(reinterpret_cast<std::uintptr_t>\(defaultTexture\(t\.dim, t\.sample\)\.view\)\);/);
   assert.match(inactive, /noteMiss\(true, MissKind::Unused, id\);/);
   assert.match(inactive, /memo\[memoCount\+\+\] = \{ id, t\.unit, nullptr \};/);
   assert.match(inactive, /continue;/);

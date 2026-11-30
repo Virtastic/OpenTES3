@@ -311,5 +311,8 @@ export function wgpuPerfLine(p) {
     // OT3-1020: the geometry arenas (draws from them, MiB in use; off with ?wgarena=0) and where the recorded
     // frame goes beside the recording: the bridge's gathering, bindResources, the replays' Blink calls.
     + (p.arena === undefined ? '' : `, arena ${p.arena === 1 ? `${r(p.arenaDraws)} draws / ${r(p.arenaMiB)} MiB` : 'off'}`
-      + `, gather ${r(p.gatherMs, 2)} ms, bind ${r(p.bindMs, 2)} ms, replay ${r(p.replayMs, 2)} ms`);
+      + `, gather ${r(p.gatherMs, 2)} ms, bind ${r(p.bindMs, 2)} ms, replay ${r(p.replayMs, 2)} ms`)
+    // OT3-1025: uniform block members whose answer carried their last write's value token (not
+    // compared), and of those the answers the bridge kept without asking.
+    + (p.same === undefined ? '' : `, uniforms unchanged ${r(p.same)} (${r(p.kept)} not asked)`);
 }

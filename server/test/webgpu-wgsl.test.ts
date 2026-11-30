@@ -544,7 +544,8 @@ test('OT3-248: the bridge hashes define variants and never reads a released imag
   // uniforms as GL holds them: the program's last applied value, then the leaf StateSet RenderLeaf
   // applies without keeping (wgw5: osg_FrontMaterial_*, colorMode and every sampler unit unset)
   // (OT3-983: by the name resolved once per scene name id)
-  assert.match(br, /const osg::Uniform\* u = programUniform\(mState, n\);\n\s+if \(!u\)\n\s+u = leafUniform\(mState, n\.name, fromLeaf\);/);
+  // (OT3-1025: a batch's asks through the program's slots found once, else programUniform.)
+  assert.match(br, /const osg::Uniform\* u = asks && asks->slots && n\.sceneId != omw::wg::perf::NameTable::kNone\s*\? slotUniform\(\*asks, n, token\)\s*: programUniform\(mState, n\);\n\s+if \(!u\)\n\s+\{\n\s+token = 0;\n\s+u = leafUniform\(mState, n\.name, fromLeaf\);/);
   assert.match(br, /template struct ExposeAuto<LastAppliedUniformsTag, &osg::Program::PerContextProgram::_lastAppliedUniformList>;/);
   assert.match(br, /gLeaf = mLeaf\.get\(\);\n\s+gRecorder\.record\(info, drawable\);\n\s+gLeaf = nullptr;/);
   // self-culling terrain reaches the recorder (OMW_WEBGPU only in the engine)

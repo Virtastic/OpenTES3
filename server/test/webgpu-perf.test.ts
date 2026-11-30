@@ -66,6 +66,9 @@ test('OT3-983: s989 reads the breakdown per WebGPU spot and logs it (renderer-ab
   assert.match(wgpuPerfLine({ replays: 11.5, batched: 7100, batching: 1 }), /, pass replays 11\.5 \(7100 calls\)$/);
   assert.match(wgpuPerfLine({ replays: 0, batched: 0, batching: 0 }), /, pass replays 0 \(0 calls, batching off\)$/);
   assert.doesNotMatch(line, /pass replays/);
+  // OT3-1025: unchanged members and the answers kept, when the engine publishes them.
+  assert.match(wgpuPerfLine({ same: 41000, kept: 30500.25 }), /, uniforms unchanged 41000 \(30500\.3 not asked\)$/);
+  assert.doesNotMatch(line, /uniforms unchanged/);
 });
 
 test('OT3-983: every uniform of a draw is asked by the scene\'s name id, resolved once per name by the bridge', opts, () => {
@@ -75,7 +78,9 @@ test('OT3-983: every uniform of a draw is asked by the scene\'s name id, resolve
   // frame went through std::string + osg::Uniform::getNameID (global mutex, a std::map<std::string>
   // of every uniform name) per ask. Now: ids, interned when a module loads.
   assert.doesNotMatch(bind, /inputs\.uniform\(/, 'bindResources asks by id only');
-  assert.match(bind, /inputs\.uniformId\(id, u\.name, v\)/);
+  // OT3-1025: a block's uniforms in one batch (UniformAsk: the id and the name), the sampler units one by one.
+  assert.match(bind, /inputs\.uniformsId\(plan\.asks\.data\(\), asked, plan\.answers\.data\(\), plan\.found\.get\(\), plan\.batch\);/);
+  assert.match(scene, /plan\.asks\.push_back\(UniformAsk\{ mem\.id, mem\.m->reflection\.uniforms\[mem\.ui\]\.name \}\);/);
   assert.match(bind, /inputs\.uniformId\(id, name, v\)/);
   assert.match(body(scene, 'std::shared_ptr<Module> loadModule(const std::string& rel)'), /m->uniformIds\.push_back\(names\.intern\(u\.name\)\);/);
   // The per-draw loop no longer filters every uniform of both modules by (group, binding).
@@ -103,7 +108,7 @@ test('OT3-983: every uniform of a draw is asked by the scene\'s name id, resolve
   // (5e0d6f72 follow-up: the record carries its id, the key of the per-program slots.)
   assert.match(bridge, /return lookup\(gUniformNames\.get\(id,\s*\[&\] \{\s*UniformName n = makeUniformName\(name\);\s*n\.sceneId = id;\s*return n;\s*\}\),\s*out\);/);
   // The builtin matrices are an enum switch, not four string compares per ask.
-  assert.match(body(bridge, 'bool lookup(const UniformName& n, UniformValue& out) const'), /if \(n\.builtin != BuiltinUniform::None\)\s*return builtin\(n\.builtin, out\);/);
+  assert.match(body(bridge, 'bool lookup(const UniformName& n, UniformValue& out, const ProgramAsks* asks = nullptr,'), /if \(n\.builtin != BuiltinUniform::None\)\s*return builtin\(n\.builtin, out\);/);
   assert.match(body(bridge, 'bool builtin(BuiltinUniform b, UniformValue& out) const'), /switch \(b\)/);
   assert.doesNotMatch(bridge, /programUniform\(mState, std::string\(name\)\)|leafUniform\(mState, std::string\(name\)/);
   // The subclasses' own values go through special(), asked first on both paths: a subclass that
@@ -225,10 +230,13 @@ test('OT3-983 (11-30): a draw asks only for the uniforms GL reads, finds its sha
   // module, GlBindingCache), wgsl-prep's own omw_wg* uniforms always are (scene_logic skipUniformAsk).
   const bind = body(scene, 'bool bindResources(const Program& prog, const DrawInputs& inputs, WGPURenderPassEncoder rp,');
   // OT3-1023: the verdict is kept in the member's plan (BlockPlan::Member::gl), asked until known.
-  const uniforms = bind.slice(bind.indexOf('for (BlockPlan::Member& mem : plan.members)'), bind.indexOf('++perf.uniformBlocks;'));
-  const skip = uniforms.indexOf('if (mem.gl == static_cast<std::uint8_t>(GlBinding::Inactive) && !mem.webgpuOnly)');
-  assert.ok(skip > 0 && skip < uniforms.indexOf('inputs.uniformId(id, u.name, v)'), 'the GL verdict before the ask');
-  assert.match(uniforms, /if \(mem\.gl == 0\)\s*mem\.gl = static_cast<std::uint8_t>\(inputs\.glBinding\(mem\.m->reflection\.uniforms\[mem\.ui\]\.name\)\);/);
+  // OT3-1025: the verdicts make the block's batch (listBlock), rebuilt while one is unknown.
+  const list = body(scene, 'void listBlock(BlockPlan& plan, const DrawInputs& inputs)');
+  const skip = list.indexOf('if (mem.gl == static_cast<std::uint8_t>(GlBinding::Inactive) && !mem.webgpuOnly)');
+  assert.ok(skip > 0 && skip < list.indexOf('plan.asks.push_back('), 'the GL verdict before the ask is listed');
+  assert.match(list, /if \(mem\.gl == 0\)\s*mem\.gl = static_cast<std::uint8_t>\(inputs\.glBinding\(mem\.m->reflection\.uniforms\[mem\.ui\]\.name\)\);/);
+  assert.match(list, /if \(mem\.gl == 0\)\s*\+\+plan\.unknown;/);
+  assert.match(bind, /if \(!plan\.listed \|\| plan\.unknown\)\s*listBlock\(plan, inputs\);/);
   assert.match(scene, /mem\.webgpuOnly = uniformReadByWebGpuOnly\(u\.name\);/);
   // The shader records of a draw by its PerContextProgram (no define string built per draw),
   // checked against the program's shaders and the PCP's define string, dropped with a shader.
@@ -330,7 +338,7 @@ test('OT3-983 (b7c67860): the bridge casts state attributes by dynamic type and 
   assert.match(b, /mNormal = gNormalMemo\.get\(key, \[&\] \{/);
   assert.match(body(bridge, 'const RemappedProjection& projection() const'), /remapped\(gProjectionMemo, mProjectionGl\.ptr\(\), mProjection\);/);
   // OpenMW's projectionMatrix uniform goes through its own memo (the same per camera).
-  assert.match(body(bridge, 'bool lookup(const UniformName& n, UniformValue& out) const'), /remapped\(gProjectionUniformMemo, gl, mProjectionUniform\)/);
+  assert.match(body(bridge, 'bool lookup(const UniformName& n, UniformValue& out, const ProgramAsks* asks = nullptr,'), /remapped\(gProjectionUniformMemo, gl, mProjectionUniform\)/);
 });
 
 test('OT3-983 (b7c67860): a draw binds the per-draw and per-vertex slots only when its pipeline reads them', opts, () => {
@@ -349,11 +357,14 @@ test('OT3-983 (5e0d6f72 follow-up): a uniform ask finds its program location and
   // std::map<nameID>) and the last-applied list (a std::map<location>): ~70 tree walks a draw.
   const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
   const pu = body(bridge, 'const osg::Uniform* programUniform(const osg::State& state, const UniformName& name)');
-  const fast = pu.indexOf('gPcpUniforms.at(pcp, name.sceneId, gLinkCounter.links(), fresh)');
+  // OT3-1025: the owner's slots found once (OwnerSlots::of; uniformsId: once a batch), then each id (in).
+  const fast = pu.indexOf('slotUniform(ProgramAsks{ pcp, gPcpUniforms.of(pcp, gLinkCounter.links()) }, name, token)');
   assert.ok(fast > 0, 'per-program slots by the scene name id, in the link epoch');
   assert.ok(fast < pu.indexOf('const GLint location = pcp->getUniformLocation(name.osgId);'), 'before the searching path');
-  assert.match(pu, /if \(fresh\)\s*\{\s*slot\.location = pcp->getUniformLocation\(name\.osgId\);/);
-  assert.match(pu, /slot\.applied\.find\(pcp->\*get\(LastAppliedUniformsTag\{\}\), static_cast<unsigned int>\(slot\.location\)\)/);
+  const su = body(bridge, 'const osg::Uniform* slotUniform(const ProgramAsks& a, const UniformName& name, std::uint64_t& token)');
+  assert.match(su, /PcpUniform& slot = gPcpUniforms\.in\(a\.slots, name\.sceneId, fresh\);/);
+  assert.match(su, /if \(fresh\)\s*\{\s*slot\.location = a\.pcp->getUniformLocation\(name\.osgId\);/);
+  assert.match(su, /slot\.applied\.find\(a\.pcp->\*get\(LastAppliedUniformsTag\{\}\), static_cast<unsigned int>\(slot\.location\)\)/);
   assert.match(pu, /name\.sceneId != omw::wg::perf::NameTable::kNone && gLinkCounter\.installed\(\)/);
   assert.match(bridge, /omw::wg::perf::OwnerSlots<PcpUniform> gPcpUniforms;/);
   assert.match(bridge, /omw::wg::glquiet::LinkCounter<osg::GLExtensions> gLinkCounter;/);
@@ -681,8 +692,10 @@ test('OT3-1023: a uniform block member is planned once and written straight into
   const noComments = (t: string) => t.replace(/\/\/[^\n]*/g, '');
   assert.doesNotMatch(noComments(blocks), /blockScratch\.assign|std::memcmp|packUniformFloats|packUniformInts|plan\.last\.swap/);
   assert.match(blocks, /std::uint8_t\* block = plan\.last\.data\(\);/);
-  assert.match(blocks, /changed \|= omw::wg::uniforms::writeFloats\(u, mem\.layout, v\.floats, v\.count, block, b\.size,\s*blockScratch\.data\(\)\);/);
-  assert.match(blocks, /changed \|= omw::wg::uniforms::writeInts\(u, mem\.layout, v\.ints, v\.count, block, b\.size,\s*blockScratch\.data\(\)\);/);
+  // (OT3-1025: through writeAnswer, which keeps the answer's value token: writeFloats, else writeInts.)
+  assert.match(blocks, /changed \|= omw::wg::uniforms::writeAnswer\(u, mem\.layout, mem\.token, v\.floats, v\.ints, v\.count,\s*v\.token, block, b\.size, blockScratch\.data\(\)\);/);
+  const answerWrite = body(read('wg_uniforms.hpp'), 'inline bool writeAnswer(');
+  assert.match(answerWrite, /if \(floats\)\s*changed = writeFloats\(u, l, floats, n, block, blockSize, scratch\);\s*else if \(ints\)\s*changed = writeInts\(u, l, ints, n, block, blockSize, scratch\);/);
   assert.match(blocks, /if \(plan\.memo\.reusable\(frameSerial, !changed\)\)/);
   // `last` moved on before a failed ring allocation: no slice may stand for it.
   assert.match(blocks, /if \(!off\)\s*\{\s*plan\.memo = omw::wg::perf::BlockMemo\(\);[^\n]*\n\s*return false;/);
@@ -712,7 +725,7 @@ test('OT3-1023: one Scene::draw in eight is timed (performance.now through JS ~0
   assert.match(body(scene, 'bool Scene::drawTimedNext() const'), /return mImpl->drawTimes\.timedNext\(\);/);
   const perf = read('wg_perf.hpp');
   assert.match(perf, /static constexpr std::uint64_t kEvery = 8;/);
-  assert.match(perf, /"timed=%\.1f bgMemo=%\.1f"/);
+  assert.match(perf, /"timed=%\.1f bgMemo=%\.1f( same=%\.1f kept=%\.1f)?"/);
   // The bridge stamps the gathering's start only on a timed draw.
   const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
   const rec = body(bridge, 'bool Recorder::recordGeometry(osg::State& state, const osg::Geometry& g, bool dynamic)');
@@ -760,4 +773,100 @@ test('OT3-1023: the bridge finds watched objects and texture records without has
   // setTrans(0, 0, 0) zeroes 12..14 before the inverse: the memo keys the 13 elements it reads.
   assert.match(bridge, /omw::wg::perf::ValueMemo<13, NormalMatrix> gNormalMemo;/);
   assert.match(body(bridge, 'bool builtin(BuiltinUniform b, UniformValue& out) const'), /std::memcpy\(key, mv, sizeof\(double\) \* 12\);\s*key\[12\] = mv\[15\];/);
+});
+
+test('OT3-1025: a block\'s uniforms are asked in one batch, and a member answered with its last write\'s value token is neither compared nor copied', opts, () => {
+  // 01b9445b: ~37 virtual asks a draw (two each: uniformId, then special()), and every answered
+  // member compared with the mirror (the LightBuffer: 1 KiB, in both blocks of an objects draw).
+  const hpp = read('wgpu_scene.hpp');
+  const value = hpp.slice(hpp.indexOf('struct UniformValue'), hpp.indexOf('};', hpp.indexOf('struct UniformValue')));
+  assert.match(value, /std::uint64_t token = 0;/);
+  assert.match(hpp, /struct UniformAsk\s*\{\s*std::uint32_t id = 0;\s*std::string_view name;\s*\};/);
+  assert.match(hpp, /struct UniformBatchMemo/);
+  assert.match(hpp, /virtual void uniformsId\(\s*const UniformAsk\* asks, std::size_t n, UniformValue\* out, bool\* found, UniformBatchMemo& memo\) const/);
+  const scene = read('wgpu_scene.cpp');
+  const bind = body(scene, 'bool bindResources(const Program& prog, const DrawInputs& inputs');
+  const blocks = bind.slice(bind.indexOf('for (std::size_t bi = 0; bi < info.blocks.size(); ++bi)'), bind.indexOf('++perf.uniformBlocks;'));
+  const noComments = (t: string) => t.replace(/\/\/[^\n]*/g, '');
+  assert.doesNotMatch(noComments(blocks), /inputs\.uniformId\(/, 'no ask per member');
+  const batch = blocks.indexOf('inputs.uniformsId(');
+  const same = blocks.indexOf('if (found && omw::wg::uniforms::sameToken(mem.token, v.token))');
+  const write = blocks.indexOf('omw::wg::uniforms::writeAnswer(');
+  assert.ok(batch > 0 && batch < same && same < write, 'one batch, then the token check before any write');
+  assert.match(blocks, /\+\+same;\s*continue;/);
+  assert.match(blocks, /perf\.uniformsSame \+= same;/);
+  // The batch's arrays and the inputs' memo are reset whenever the asks are listed again.
+  const list = body(scene, 'void listBlock(BlockPlan& plan, const DrawInputs& inputs)');
+  assert.match(list, /plan\.batch = UniformBatchMemo\(\);/);
+  assert.match(blocks, /for \(const std::uint32_t id : plan\.unused\)\s*if \(!prog\.wasSet\(id\)\)\s*noteMiss\(false, MissKind::Unused, id\);/);
+  // Host-tested: same bytes and same block verdict as writing every answer (wg_uniforms_test testTokens).
+  const hdr = read('wg_uniforms.hpp');
+  assert.match(body(hdr, 'inline bool sameToken(std::uint64_t last, std::uint64_t token)'), /return token != 0 && token == last;/);
+  assert.match(body(hdr, 'inline bool writeAnswer('), /lastToken = token;/);
+  const t = read(join('test', 'wg_uniforms_test.cpp'));
+  assert.match(t, /testTokens\(\);/);
+  assert.match(t, /CHECK\(oldBlock == newBlock\);\s*CHECK\(oldChanged == newChanged\);/);
+  // The bench (tools/scene-bench) proves it on the real Scene::draw: every buffer write checksummed.
+  assert.match(read(join('tools', 'scene-bench', 'stubs.cpp')), /writeBuffer checksum %016llx over %llu bytes/);
+});
+
+test('OT3-1025: the bridge answers a batch with value tokens, holds each token\'s uniform, and keeps a block\'s answers while no non-builtin glUniform was applied', opts, () => {
+  const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
+  // Tokens: per (program, uniform) slot, the uniform held (a ref_ptr: no ABA on a freed light list).
+  assert.match(bridge, /omw::wg::perf::SourceToken<osg::ref_ptr<const osg::Uniform>> token;/);
+  const su = body(bridge, 'const osg::Uniform* slotUniform(const ProgramAsks& a, const UniformName& name, std::uint64_t& token)');
+  assert.match(su, /token = u \? slot\.token\.of\(u, u->getModifiedCount\(\)\) : 0;/);
+  const lookup = body(bridge, 'bool lookup(const UniformName& n, UniformValue& out, const ProgramAsks* asks = nullptr,');
+  assert.match(lookup, /token = 0;\s*u = leafUniform\(mState, n\.name, fromLeaf\);/, 'a leaf\'s answer has no token');
+  assert.match(lookup, /out\.token = rp\.token;/, 'projectionMatrix: the remap memo\'s token (values and convention)');
+  const perf = read('wg_perf.hpp');
+  assert.match(body(perf, 'std::uint64_t of(T* source, unsigned sourceVersion)'), /if \(token == 0 \|\| held\.get\(\) != source \|\| version != sourceVersion\)\s*\{\s*held = source;\s*version = sourceVersion;\s*token = newValueToken\(\);/);
+  // The batch: the program's slots once; no special() unless a subclass has values of its own.
+  const ids = body(bridge, 'void uniformsId(const UniformAsk* asks, std::size_t n, UniformValue* out, bool* found,');
+  assert.match(ids, /const ProgramAsks program = programAsks\(mState\);/);
+  assert.match(body(bridge, 'bool answer(const UniformAsk& a, UniformValue& o, const ProgramAsks& program, bool& fromLeaf) const'), /if \(mSpecial && special\(a\.name, o\)\)/);
+  for (const cls of ['CompositeInputs', 'PostInputs'])
+    assert.match(body(bridge, `class ${cls} : public StateInputs`), /mSpecial = true;/, cls);
+  // Kept answers: quiet, the same program, no counted glUniform and no link since; a leaf's answer
+  // or a special one keeps nothing; the builtins, projectionMatrix and the unanswered are asked again.
+  assert.match(ids, /const bool keepable = !mSpecial && program\.slots && hiddenGlQuietNow\(\) && n <= 256;/);
+  assert.match(ids, /if \(keepable && memo\.owner == program\.pcp && memo\.applies == applies && memo\.epoch == epoch/);
+  assert.match(ids, /keep = keep && !fromLeaf;/);
+  assert.match(ids, /if \(!found\[i\] \|\| out\[i\]\.token == 0 \|\| askedEveryDraw\(asks\[i\]\)\)/);
+  assert.match(body(bridge, 'static bool askedEveryDraw(const UniformAsk& a)'), /return n\.builtin != BuiltinUniform::None \|\| n\.projectionUniform;/);
+  // A double uniform's converted values: one buffer per ask of a batch (answered before any is read).
+  assert.match(bridge, /mutable std::list<std::vector<float>> mScratch;/);
+  // The quiet stubs count every glUniform* but the State's builtin matrices'; quiet on and off move it.
+  const q = read('wg_glquiet.hpp');
+  assert.match(q, /e\.name = stubFor<uniformCall\(#name\), decltype\(e\.name\)>\(\);/);
+  assert.match(q, /if \(e\.name == stubFor<uniformCall\(#name\), decltype\(e\.name\)>\(\)\)/);
+  assert.match(body(q, 'static R call(A... a)'), /if \(!values \|\| !builtinUniformData\(values\)\)\s*\+\+gUniformApplies;/);
+  assert.equal((q.match(/\+\+gUniformApplies; \/\/ OT3-1025/g) || []).length, 2, 'silence() and restore()');
+  const sync = body(bridge, 'void syncGlQuiet(osg::State* state)');
+  assert.ok(sync.indexOf('registerBuiltinUniforms(*state);') < sync.indexOf('return;'), 'the builtin arrays every frame');
+  assert.match(body(bridge, 'void registerBuiltinUniforms(osg::State& state)'), /state\.getModelViewMatrixUniform\(\), state\.getModelViewProjectionMatrixUniform\(\),\s*state\.getNormalMatrixUniform\(\), state\.getProjectionMatrixUniform\(\)/);
+  assert.match(read(join('test', 'wg_glquiet_test.cpp')), /uniformApplies\(\);/);
+  assert.match(read(join('test', 'wg_perf_test.cpp')), /sourceTokens\(\);/);
+});
+
+test('OT3-1025: bind group entries are built only for a new group, and an empty unit\'s sampler is found once per program group', opts, () => {
+  const scene = read('wgpu_scene.cpp');
+  const bind = body(scene, 'bool bindResources(const Program& prog, const DrawInputs& inputs');
+  assert.doesNotMatch(bind.replace(/\/\/[^\n]*/g, ''), /entries\.push_back|WGPUBindGroupEntry e = \{\}/);
+  const create = bind.indexOf('bg = wgpuDeviceCreateBindGroup(omw::wg::device(), &d);');
+  const entries = bind.indexOf('groupEntries(info, key, entries);');
+  assert.ok(entries > 0 && entries < create && entries > bind.indexOf('else if (auto it = bindGroups.find(key); it != bindGroups.end())'), 'on a miss only');
+  // The key's order is the entries' order: blocks, textures, samplers, storage textures.
+  const ge = body(scene, 'static void groupEntries(const BindGroupLayoutInfo& info, const std::vector<std::uintptr_t>& key,');
+  const order = ['for (const ReflectedBlock& b : info.blocks)', 'for (const ReflectedTexture& t : info.textures)',
+    'for (const ReflectedSampler& s : info.samplers)', 'for (const ReflectedStorageTexture& s : info.storage)'].map((m) => ge.indexOf(m));
+  assert.ok(order.every((v, i) => v > 0 && (i === 0 || v > order[i - 1]!)), 'entries in key order');
+  const keyOrder = ['key.push_back(reinterpret_cast<std::uintptr_t>(ringBuffer));', 'for (std::size_t ti = 0; ti < info.textures.size(); ++ti)',
+    'for (std::size_t si = 0; si < info.samplers.size(); ++si)', 'for (const ReflectedStorageTexture& s : info.storage)'].map((m) => bind.indexOf(m));
+  assert.ok(keyOrder.every((v, i) => v > 0 && (i === 0 || v > keyOrder[i - 1]!)), 'the key in the same order');
+  assert.match(bind, /WGPUSampler\* fixed = src \? nullptr : &prog\.unboundSampler\(g, si\);/);
+  assert.doesNotMatch(scene, /wgpuSamplerRelease/, 'a remembered sampler is never released');
+  // The perf line and __omwWgpuPerf say how many members were unchanged and how many answers were kept.
+  assert.match(read('wg_perf.hpp'), /"timed=%\.1f bgMemo=%\.1f same=%\.1f kept=%\.1f"/);
+  assert.match(body(scene, 'void Scene::endFrame()'), /same: \$0, kept: \$1/);
 });

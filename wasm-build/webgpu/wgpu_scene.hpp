@@ -120,6 +120,31 @@ namespace OmwWgpu
         const float* floats = nullptr;
         const std::int32_t* ints = nullptr;
         std::size_t count = 0; // scalars
+        // OT3-1025: nonzero: the same values as every other answer with this token (wg_perf.hpp
+        // newValueToken: one counter, never reused for other values); 0: no promise. A block member
+        // whose last write came with this token keeps its bytes without a comparison.
+        std::uint64_t token = 0;
+    };
+    // OT3-1025: one ask of a batch (DrawInputs::uniformsId): the scene's name id and the name.
+    // (OMW_WGPU_UNIFORM_TOKENS: tools/scene-bench builds against scenes before and after this.)
+#define OMW_WGPU_UNIFORM_TOKENS 1
+    struct UniformAsk
+    {
+        std::uint32_t id = 0;
+        std::string_view name;
+    };
+    // OT3-1025: what a DrawInputs implementation remembers about one block's batch between draws
+    // (the scene keeps one per block, hands it to every uniformsId of that block and resets it
+    // whenever the block's asks change; it never reads it). The bridge: whether the answers left in
+    // `out` are still those of the program, and which asks must be asked again anyway (the builtin
+    // matrices, the answers that came from no program value).
+    struct UniformBatchMemo
+    {
+        static constexpr std::size_t kVolatile = 16;
+        const void* owner = nullptr; // 0: nothing kept
+        std::uint64_t applies = 0, epoch = 0;
+        std::uint8_t volatileCount = 0; // asks to answer again; > kVolatile: all of them
+        std::uint8_t volatileAsks[kVolatile] = {};
     };
     class DrawInputs
     {
@@ -135,6 +160,22 @@ namespace OmwWgpu
         {
             (void)id;
             return uniform(name, out);
+        }
+        // OT3-1025: a block's asks in one call (an objects draw made ~37 virtual calls, two blocks):
+        // found[i] and out[i] as uniformId(asks[i].id, asks[i].name, out[i]) gives them, in order.
+        // `out` and `found` keep their entries between calls (the scene's per-block arrays), and
+        // `memo` is this block's (UniformBatchMemo): an implementation may leave an entry as the
+        // previous call of this block left it when it knows the answer is the same. The default asks
+        // one by one.
+        virtual void uniformsId(
+            const UniformAsk* asks, std::size_t n, UniformValue* out, bool* found, UniformBatchMemo& memo) const
+        {
+            (void)memo;
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                out[i] = UniformValue();
+                found[i] = uniformId(asks[i].id, asks[i].name, out[i]);
+            }
         }
         virtual const TextureSource* texture(std::uint32_t unit) const = 0;
         // OT3-982: what the GL program of this draw says about a name uniform() had no value for

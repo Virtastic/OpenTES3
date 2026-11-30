@@ -502,6 +502,12 @@ namespace omw::wg::perf
         std::uint64_t drawCalls = 0, timedDraws = 0;
         // OT3-1023: bind groups found by their program group's memo (the previous key), not the map.
         std::uint64_t bindGroupMemo = 0;
+        // OT3-1025: block members whose answer carried the value token of their last write
+        // (ValueToken): their bytes are already in the program's mirror, neither compared nor copied.
+        std::uint64_t uniformsSame = 0;
+        // OT3-1025: answers the bridge kept from the block's previous batch without asking (no
+        // non-builtin glUniform* since: gUniformAnswersKept, per-frame difference).
+        std::uint64_t uniformsKept = 0;
     };
 
     // ---- OT3-1023: which draws are timed --------------------------------------------------------------
@@ -550,8 +556,10 @@ namespace omw::wg::perf
     //  submitMs=.. pipelines=.. bindGroups=.. writeBuffer=../..KiB writeTexture=../..KiB
     //  uniformBlocks=.. reused=.. uniformKiB=.. lookups=.. encoder=.. skipped=.. geometryUploads=..
     //  opaqueDepth=.. glSkipped=.. osgFinds=.. plans=.. keyMemo=.. replays=.. batched=.. arena=..
-    //  gatherMs=.. bindMs=.. replayMs=.. timed=.. bgMemo=.." (OT3-1023: drawMs, gatherMs and bindMs
-    //  from the `timed` draws a frame, scaled to all of them; bgMemo: bind groups found by the memo)
+    //  gatherMs=.. bindMs=.. replayMs=.. timed=.. bgMemo=.. same=.. kept=.." (OT3-1023: drawMs,
+    //  gatherMs and bindMs from the `timed` draws a frame, scaled to all of them; bgMemo: bind groups
+    //  found by the memo; OT3-1025: same: block members answered with their last write's value token,
+    //  kept: of those, answers the bridge kept without asking)
     class PerfWindow
     {
     public:
@@ -595,6 +603,8 @@ namespace omw::wg::perf
             mSum.drawCalls += f.drawCalls;
             mSum.timedDraws += f.timedDraws;
             mSum.bindGroupMemo += f.bindGroupMemo;
+            mSum.uniformsSame += f.uniformsSame;
+            mSum.uniformsKept += f.uniformsKept;
             if (f.frameMs > mMaxFrameMs)
                 mMaxFrameMs = f.frameMs;
         }
@@ -623,7 +633,7 @@ namespace omw::wg::perf
                 "writeTexture=%.1f/%.1fKiB uniformBlocks=%.1f reused=%.1f uniformKiB=%.1f lookups=%.1f "
                 "encoder=%.1f skipped=%.1f geometryUploads=%.2f opaqueDepth=%.2f glSkipped=%.1f osgFinds=%.1f "
                 "plans=%.1f keyMemo=%.1f replays=%.1f batched=%.1f arena=%.1f gatherMs=%.2f bindMs=%.2f replayMs=%.2f "
-                "timed=%.1f bgMemo=%.1f",
+                "timed=%.1f bgMemo=%.1f same=%.1f kept=%.1f",
                 static_cast<unsigned long long>(frameNumber), static_cast<unsigned long long>(mFrames),
                 mStart < 0 ? 0.0 : (nowMs - mStart) / 1000.0, avg(&FramePerf::draws), avg(&FramePerf::primitives),
                 avgMs(&FramePerf::drawMs), avgMs(&FramePerf::frameMs), mMaxFrameMs, avgMs(&FramePerf::submitMs),
@@ -636,7 +646,8 @@ namespace omw::wg::perf
                 avg(&FramePerf::osgFinds), avg(&FramePerf::attributePlansReused), avg(&FramePerf::pipelineKeyMemo),
                 avg(&FramePerf::passReplays), avg(&FramePerf::passCommands), avg(&FramePerf::arenaDraws),
                 avgMs(&FramePerf::gatherMs), avgMs(&FramePerf::bindMs), avgMs(&FramePerf::replayMs),
-                avg(&FramePerf::timedDraws), avg(&FramePerf::bindGroupMemo));
+                avg(&FramePerf::timedDraws), avg(&FramePerf::bindGroupMemo), avg(&FramePerf::uniformsSame),
+                avg(&FramePerf::uniformsKept));
             return buf;
         }
 
@@ -797,8 +808,15 @@ namespace omw::wg::perf
     class OwnerSlots
     {
     public:
+        struct Owner;
         // The slot for (owner, id) in `epoch`; `fresh` is set when the slot was (re)started.
         V& at(const void* owner, std::uint32_t id, std::uint64_t epoch, bool& fresh)
+        {
+            return in(of(owner, epoch), id, fresh);
+        }
+        // OT3-1025: the owner's slots in `epoch`, found once for a batch of asks (in(): per id). The
+        // pointer stays valid until forget(owner).
+        Owner* of(const void* owner, std::uint64_t epoch)
         {
             Owner* o = mLast;
             if (!o || mLastKey != owner)
@@ -813,6 +831,11 @@ namespace omw::wg::perf
                 std::fill(o->filled.begin(), o->filled.end(), std::uint8_t(0));
                 ++mEpochResets;
             }
+            return o;
+        }
+        // The slot for `id` among `o`'s (of() in the same epoch); `fresh` as at().
+        V& in(Owner* o, std::uint32_t id, bool& fresh)
+        {
             if (id >= o->filled.size())
             {
                 o->filled.resize(static_cast<std::size_t>(id) + 1, 0);
@@ -838,13 +861,14 @@ namespace omw::wg::perf
         std::uint64_t fills() const { return mFills; }
         std::uint64_t epochResets() const { return mEpochResets; }
 
-    private:
         struct Owner
         {
             std::uint64_t epoch = ~0ull;
             std::vector<std::uint8_t> filled;
             std::vector<V> slots;
         };
+
+    private:
         // unordered_map nodes do not move: mLast stays valid until its owner is erased.
         std::unordered_map<const void*, Owner> mOwners;
         Owner* mLast = nullptr;
@@ -924,5 +948,52 @@ namespace omw::wg::perf
         V mValue{};
         bool mValid = false;
         std::uint64_t mHits = 0, mMisses = 0;
+    };
+
+    // ---- OT3-1025: value tokens: an answer that says "the same values as last time" ----------------
+    // Every draw asked each uniform of its program's blocks (~37 an objects draw) and compared what
+    // came back with the program's mirror, member by member (the LightBuffer: 1 KiB, in both blocks),
+    // though along a state-sorted bin most answers are the very values the previous draw of that
+    // program wrote (the frame's uniforms, the material, the light list). A DrawInputs answer may
+    // carry a token (UniformValue::token): a nonzero token promises the same values as every other
+    // answer with that token. Tokens come from one counter and are never given to other values, so a
+    // member whose last write came with the token it gets now already holds those bytes (writing them
+    // again is idempotent: packUniform* overwrites a fixed set of bytes that only depends on the
+    // values), and "no byte changed" stays exactly what the comparison said.
+    inline std::uint64_t gValueTokens = 0;
+    // The answers DrawInputs implementations kept from a block's previous batch (the perf line's
+    // kept=, per-frame difference).
+    inline std::uint64_t gUniformAnswersKept = 0;
+    inline std::uint64_t newValueToken()
+    {
+        return ++gValueTokens;
+    }
+
+    // The bridge's token of one source (per GL program and uniform name): a new token whenever the
+    // source object or its version (osg::Uniform::getModifiedCount) differs from what it last saw.
+    // `Held` keeps the source alive while it is remembered (osg::ref_ptr<const osg::Uniform>): OSG
+    // frees a light list's uniforms every few frames and allocates new ones of the same size with
+    // the same modified count, so a raw address could come back as another uniform (ABA) and keep a
+    // stale token; a held one cannot be freed, so a different object always has another address.
+    template <class Held>
+    struct SourceToken
+    {
+        Held held{};
+        unsigned version = 0;
+        std::uint64_t token = 0;
+
+        template <class T>
+        std::uint64_t of(T* source, unsigned sourceVersion)
+        {
+            if (!source)
+                return 0;
+            if (token == 0 || held.get() != source || version != sourceVersion)
+            {
+                held = source;
+                version = sourceVersion;
+                token = newValueToken();
+            }
+            return token;
+        }
     };
 }

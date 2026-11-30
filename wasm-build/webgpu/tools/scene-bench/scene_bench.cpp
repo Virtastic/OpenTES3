@@ -24,6 +24,15 @@
 
 using namespace OmwWgpu;
 
+// OT3-1025: the same bench against a scene before value tokens (an A/B of that change).
+#ifdef OMW_WGPU_UNIFORM_TOKENS
+#define BENCH_TOKEN(out, t) ((out).token = (t))
+#define BENCH_NEW_TOKEN() omw::wg::perf::newValueToken()
+#else
+#define BENCH_TOKEN(out, t) ((void)0)
+#define BENCH_NEW_TOKEN() 0
+#endif
+
 namespace
 {
     // ---- an osg::Uniform's shape (float or int array, a modified count) ----
@@ -75,15 +84,36 @@ namespace
         return r;
     }
     omw::wg::perf::IdSlots<Name> gNames;
+    std::uint64_t gApplies = 0; // OT3-1025: the quiet stubs' non-builtin glUniform count (wg_glquiet.hpp)
+    // OT3-1025: the bridge holds the uniform (osg::ref_ptr) its token stands for; the bench's
+    // uniforms live for the run, so a plain pointer with get() models it.
+    struct HeldUniform
+    {
+        const FakeUniform* p = nullptr;
+        HeldUniform& operator=(const FakeUniform* q)
+        {
+            p = q;
+            return *this;
+        }
+        const FakeUniform* get() const { return p; }
+    };
     struct Slot
     {
         int location = -1;
         omw::wg::perf::FindMemo<Applied> applied;
+#ifdef OMW_WGPU_UNIFORM_TOKENS
+        omw::wg::perf::SourceToken<HeldUniform> token; // OT3-1025
+#endif
     };
+#ifdef OMW_WGPU_UNIFORM_TOKENS
+    using SlotOwner = omw::wg::perf::OwnerSlots<Slot>::Owner;
+#else
+    using SlotOwner = void;
+#endif
     omw::wg::perf::OwnerSlots<Slot> gSlots;
-    struct NormalMatrix { float f[9]; };
-    omw::wg::perf::ValueMemo<16, NormalMatrix> gNormalMemo;
-    struct Proj { float f[16]; };
+    struct NormalMatrix { float f[9]; std::uint64_t token = 0; };
+    omw::wg::perf::ValueMemo<13, NormalMatrix> gNormalMemo; // the bridge's key (OT3-1023): no translation
+    struct Proj { float f[16]; std::uint64_t token = 0; };
     omw::wg::perf::ValueMemo<17, Proj> gProjMemo;
 
     // ---- the bridge's StateInputs, reduced to what Scene::draw asks ----
@@ -102,6 +132,52 @@ namespace
                 return true;
             return lookup(gNames.get(id, [&] { Name n = makeName(name); n.sceneId = id; return n; }), out);
         }
+#ifdef OMW_WGPU_UNIFORM_TOKENS
+        // OT3-1025: the bridge's batch (StateInputs::uniformsId): one call per block, the program's
+        // slots found once, and the previous answers kept while no non-builtin uniform was applied
+        // (gApplies: the quiet stubs' glUniform count, moved by applyUniform below as the stubs see
+        // PerContextProgram::apply's calls); only the builtins and the unanswered are asked again.
+        void uniformsId(const UniformAsk* asks, std::size_t n, UniformValue* out, bool* found,
+            UniformBatchMemo& memo) const override
+        {
+            auto* slots = gSlots.of(mPcp, 1);
+            if (memo.owner == mPcp && memo.applies == gApplies && memo.volatileCount <= UniformBatchMemo::kVolatile)
+            {
+                for (std::size_t k = 0; k < memo.volatileCount; ++k)
+                {
+                    const std::size_t i = memo.volatileAsks[k];
+                    found[i] = answer(asks[i], out[i], slots);
+                }
+                omw::wg::perf::gUniformAnswersKept += n - memo.volatileCount;
+                return;
+            }
+            std::size_t volatiles = 0;
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                found[i] = answer(asks[i], out[i], slots);
+                if (!found[i] || out[i].token == 0 || nameOf(asks[i]).builtin != Builtin::None
+                    || nameOf(asks[i]).projectionUniform)
+                {
+                    if (volatiles < UniformBatchMemo::kVolatile)
+                        memo.volatileAsks[volatiles] = static_cast<std::uint8_t>(i);
+                    ++volatiles;
+                }
+            }
+            const bool keep = volatiles <= UniformBatchMemo::kVolatile;
+            memo.owner = keep ? mPcp : nullptr;
+            memo.applies = gApplies;
+            memo.volatileCount = static_cast<std::uint8_t>(keep ? volatiles : 0);
+        }
+        bool answer(const UniformAsk& a, UniformValue& o, SlotOwner* slots) const
+        {
+            o.token = 0;
+            return lookup(nameOf(a), o, slots);
+        }
+        static const Name& nameOf(const UniformAsk& a)
+        {
+            return gNames.get(a.id, [&] { Name nm = makeName(a.name); nm.sceneId = a.id; return nm; });
+        }
+#endif
         const TextureSource* texture(std::uint32_t unit) const override { return unit < 8 ? mUnits[unit] : nullptr; }
         GlBinding glBinding(std::string_view name) const override
         {
@@ -122,7 +198,7 @@ namespace
             out.count = n;
             return f != nullptr;
         }
-        bool lookup(const Name& n, UniformValue& out) const
+        bool lookup(const Name& n, UniformValue& out, SlotOwner* slots = nullptr) const
         {
             if (n.builtin == Builtin::ModelView)
             {
@@ -138,7 +214,10 @@ namespace
             {
                 if (!mHaveNormal)
                 {
-                    mNormal = gNormalMemo.get(mMv, [&] {
+                    double key[13];
+                    std::memcpy(key, mMv, sizeof(double) * 12);
+                    key[12] = mMv[15];
+                    mNormal = gNormalMemo.get(key, [&] {
                         // the upper 3x3's inverse transpose (osg::Matrixd::invert on the affine MV)
                         const double* m = mMv;
                         const double a = m[0], b = m[1], c = m[2], d = m[4], e = m[5], f = m[6], g = m[8], h = m[9], i = m[10];
@@ -146,6 +225,7 @@ namespace
                         const double det = a * A + b * B + c * C;
                         const double inv = det != 0 ? 1.0 / det : 0.0;
                         NormalMatrix r;
+                        r.token = BENCH_NEW_TOKEN();
                         const double inv3[9] = { A * inv, -(b * i - c * h) * inv, (b * f - c * e) * inv, B * inv,
                             (a * i - c * g) * inv, -(a * f - c * d) * inv, C * inv, -(a * h - b * g) * inv, (a * e - b * d) * inv };
                         for (int r0 = 0; r0 < 3; ++r0)
@@ -155,11 +235,17 @@ namespace
                     });
                     mHaveNormal = true;
                 }
+                BENCH_TOKEN(out, mNormal.token);
                 return set(out, mNormal.f, 9);
             }
             const FakeUniform* u = nullptr;
             bool fresh = false;
+#ifdef OMW_WGPU_UNIFORM_TOKENS
+            Slot& slot = slots ? gSlots.in(slots, n.sceneId, fresh) : gSlots.at(mPcp, n.sceneId, 1, fresh);
+#else
+            (void)slots;
             Slot& slot = gSlots.at(mPcp, n.sceneId, 1, fresh);
+#endif
             if (fresh)
                 slot.location = mPcp->getUniformLocation(n.osgId);
             if (slot.location >= 0)
@@ -173,9 +259,13 @@ namespace
                 for (int k = 0; k < 16; ++k)
                     key[k] = u->f[k];
                 key[16] = 1;
-                mProj = gProjMemo.get(key, [&] { Proj p; for (int k = 0; k < 16; ++k) p.f[k] = u->f[k] * (k == 10 ? 0.5f : 1.f); return p; });
+                mProj = gProjMemo.get(key, [&] { Proj p; p.token = BENCH_NEW_TOKEN(); for (int k = 0; k < 16; ++k) p.f[k] = u->f[k] * (k == 10 ? 0.5f : 1.f); return p; });
+                BENCH_TOKEN(out, mProj.token); // OT3-1025: the memo's computation
                 return set(out, mProj.f, 16);
             }
+#ifdef OMW_WGPU_UNIFORM_TOKENS
+            out.token = slot.token.of(u, u->modified); // OT3-1025
+#endif
             if (const auto* f = u->getFloatArray())
                 return set(out, f->data(), f->size());
             if (const auto* i = u->getIntArray())
@@ -322,6 +412,15 @@ int main(int argc, char** argv)
             g.idx[i] = std::uint16_t(i % verts);
     }
 
+    // OT3-1025: how alike neighbouring draws are (node: environment variables). The default is
+    // OT3-1023's frame: every draw its own light list and orientation, so no uniform block is ever
+    // bound again (reused=0). The real balmora-street frame reuses ~38% of its blocks (88b3e8a1:
+    // reused 830 of 2199 a frame, nearly all fragment blocks: the same light list and normal matrix
+    // as the previous draw of the program). BENCH_LIGHT_RUN=n gives runs of n draws one light list
+    // (OpenMW's per-object light lists repeat for neighbouring objects), BENCH_ORIENTATIONS=n draws
+    // each orientation from n (unrotated statics, terrain chunks).
+    const int lightRun = std::max(1, EM_ASM_INT({ return +(typeof process !== 'undefined' && process.env.BENCH_LIGHT_RUN || 1); }));
+    const int orientations = EM_ASM_INT({ return +(typeof process !== 'undefined' && process.env.BENCH_ORIENTATIONS || 0); });
     // 1477 draws sorted by (program, material), as OSG's opaque bin sorts by state graph.
     std::vector<Draw> draws(1477);
     for (Draw& d : draws)
@@ -334,13 +433,18 @@ int main(int argc, char** argv)
         d.mv[12] = rnd() * 1000;
         d.mv[13] = rnd() * 1000;
         d.mv[14] = rnd() * 1000;
-        d.mv[0] = std::cos(rnd());
-        d.mv[1] = std::sin(rnd());
+        const float angle = orientations > 0 ? float(rng() % unsigned(orientations)) * 0.37f : rnd();
+        d.mv[0] = std::cos(angle);
+        d.mv[1] = std::sin(angle);
     }
     std::sort(draws.begin(), draws.end(), [&](const Draw& a, const Draw& b) {
         const int pa = materials[a.material].program, pb = materials[b.material].program;
         return pa != pb ? pa < pb : a.material != b.material ? a.material < b.material : a.lights < b.lights;
     });
+    if (lightRun > 1)
+        for (std::size_t i = 0; i < draws.size(); ++i)
+            if (i % std::size_t(lightRun) != 0 && draws[i].material == draws[i - 1].material)
+                draws[i].lights = draws[i - 1].lights;
 
     // Every program's shader ids (the osg::Shader addresses on the real path).
     for (Program& p : programs)
@@ -358,7 +462,10 @@ int main(int argc, char** argv)
             return;
         auto& e = pcp.applied[ensureLocation(pcp, id)];
         if (e.first != u || e.second != u->modified)
+        {
             e = { u, u->modified };
+            ++gApplies; // PerContextProgram::apply's glUniform* call
+        }
     };
     for (Program& p : programs)
     {
@@ -457,5 +564,15 @@ int main(int argc, char** argv)
         (unsigned long long)drawn);
     std::printf("Scene::draw (with the asks): %.3f ms a frame, %.3f us a draw (model of the gathering: %.3f ms)\n",
         perFrame, perFrame * 1000.0 / double(draws.size()), osgModelMs / measured);
+#ifdef OMW_WGPU_UNIFORM_TOKENS
+    std::printf("answers kept by the inputs (OT3-1025): %.1f a draw\n",
+        double(omw::wg::perf::gUniformAnswersKept) / double(frames) / double(draws.size()));
+#endif
+    const FrameStats& st = scene.lastFrameStats();
+    std::printf("last frame: draws=%llu skipped=%llu missingUniforms=%llu unusedUniforms=%llu glDefaultUniforms=%llu "
+                "missingTextures=%llu unusedTextures=%llu\n",
+        (unsigned long long)st.draws, (unsigned long long)st.skipped, (unsigned long long)st.missingUniforms,
+        (unsigned long long)st.unusedUniforms, (unsigned long long)st.glDefaultUniforms,
+        (unsigned long long)st.missingTextures, (unsigned long long)st.unusedTextures);
     return 0;
 }

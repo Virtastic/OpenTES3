@@ -415,8 +415,9 @@ test('OT3-967: a full uniform or vertex ring chains another buffer mid-frame ins
   assert.match(bind, /WGPUBuffer ringBuffer = uniformRing\.buffers\[chunk\];/);
   assert.match(bind, /std::memcpy\(uniformRing\.mirrors\[off->chunk\]\.data\(\) \+ off->offset, block, b\.size\);/);
   assert.match(bind, /dynamicOffsets\.push_back\(static_cast<std::uint32_t>\(offset\)\);/);
-  assert.match(bind, /e\.buffer = ringBuffer;/);
   assert.match(bind, /key\.push_back\(reinterpret_cast<std::uintptr_t>\(ringBuffer\)\);/);
+  // (OT3-1025: the entry is built from the key, only for a new bind group: groupEntries.)
+  assert.match(scene, /e\.buffer = reinterpret_cast<WGPUBuffer>\(key\[k\+\+\]\);/);
   // Streamed vertices: each block from its own chunk.
   const draw = scene.slice(scene.indexOf('bool Scene::draw('), scene.indexOf('bool Scene::dispatch('));
   for (const [o, b] of [['o1', 'vbuf'], ['o2', 'dbuf'], ['o3', 'ibuf']]) {

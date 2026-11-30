@@ -285,6 +285,97 @@ namespace
     }
 }
 
+namespace
+{
+    // OT3-1025: value tokens. A member skipped because its answer carries the token of its last write
+    // leaves the block exactly as writing the values again would, and the block's "changed" verdict
+    // (any member changed a byte) is the old path's. Answers come from a pool of value sets: each set
+    // keeps one token for life (as the bridge's per-source token), a few answer with no token (0:
+    // always written), and the same values sometimes come back under a new token (a re-applied
+    // uniform), which must be written (and compare equal).
+    void testTokens()
+    {
+        CHECK(!U::sameToken(0, 0));
+        CHECK(!U::sameToken(5, 0));
+        CHECK(!U::sameToken(0, 5));
+        CHECK(U::sameToken(5, 5));
+        const UType types[] = { UType::Float, UType::Vec2, UType::Vec3, UType::Vec4, UType::Int, UType::IVec4,
+            UType::Bool, UType::Mat3, UType::Mat4 };
+        std::uint64_t nextToken = 0;
+        int skipped = 0, written = 0, changedBlocks = 0, sameBlocks = 0;
+        for (int round = 0; round < 300; ++round)
+        {
+            // A block of 1..6 members at increasing offsets.
+            std::vector<ReflectedUniform> members;
+            std::uint32_t at = 0;
+            const int count = 1 + static_cast<int>(rng() % 6);
+            for (int m = 0; m < count; ++m)
+            {
+                const UType t = types[rng() % std::size(types)];
+                const std::uint32_t arrayCount = rng() % 4 == 0 ? 1 + rng() % 3 : 0;
+                members.push_back(member(t, at, arrayCount));
+                at += 64 * (arrayCount ? arrayCount : 1);
+            }
+            const std::uint32_t blockSize = at;
+            struct ValueSet
+            {
+                std::vector<float> f;
+                std::vector<std::int32_t> i;
+                bool floats = true;
+                std::uint64_t token = 0;
+            };
+            // Per member, a pool of four value sets (the material, light lists, ...).
+            std::vector<std::vector<ValueSet>> pools(members.size());
+            for (auto& pool : pools)
+                for (int k = 0; k < 4; ++k)
+                {
+                    ValueSet v;
+                    const std::size_t n = rng() % 70;
+                    v.floats = rng() % 3 != 0;
+                    for (std::size_t e = 0; e < n; ++e)
+                    {
+                        v.f.push_back(static_cast<float>(static_cast<int>(rng() % 3) - 1));
+                        v.i.push_back(static_cast<std::int32_t>(rng() % 3) - 1);
+                    }
+                    v.token = rng() % 5 == 0 ? 0 : ++nextToken;
+                    pool.push_back(v);
+                }
+            std::vector<std::uint8_t> oldBlock(blockSize, 0), newBlock(blockSize, 0), scratch(blockSize, 0xCD);
+            std::vector<std::uint64_t> lastToken(members.size(), 0);
+            for (int draw = 0; draw < 60; ++draw)
+            {
+                bool oldChanged = false, newChanged = false;
+                for (std::size_t m = 0; m < members.size(); ++m)
+                {
+                    if (rng() % 7 == 0)
+                        continue; // not answered this draw (a miss): both keep the mirror
+                    ValueSet& v = pools[m][rng() % pools[m].size()];
+                    if (rng() % 25 == 0 && v.token)
+                        v.token = ++nextToken; // the same values under a new token
+                    const std::size_t n = v.f.size();
+                    const ReflectedUniform& u = members[m];
+                    oldChanged |= v.floats ? oldWrite(u, n ? v.f.data() : nullptr, n, oldBlock)
+                                           : oldWrite(u, n ? v.i.data() : nullptr, n, oldBlock);
+                    if (U::sameToken(lastToken[m], v.token))
+                    {
+                        ++skipped;
+                        continue;
+                    }
+                    ++written;
+                    const U::MemberLayout l = U::memberLayout(u, blockSize);
+                    newChanged |= U::writeAnswer(u, l, lastToken[m], v.floats && n ? v.f.data() : nullptr,
+                        !v.floats && n ? v.i.data() : nullptr, n, v.token, newBlock.data(), blockSize, scratch.data());
+                    CHECK(lastToken[m] == v.token);
+                }
+                CHECK(oldBlock == newBlock);
+                CHECK(oldChanged == newChanged);
+                (oldChanged ? changedBlocks : sameBlocks)++;
+            }
+        }
+        CHECK(skipped > 1000 && written > 1000 && changedBlocks > 1000 && sameBlocks > 1000);
+    }
+}
+
 int main(int argc, char** argv)
 {
     const bool bench = argc > 1 && std::strcmp(argv[1], "--bench") == 0;
@@ -292,5 +383,6 @@ int main(int argc, char** argv)
     testLayouts();
     testEquivalence();
     testDrawBlocks(bench);
+    testTokens();
     return CHECK_DONE();
 }

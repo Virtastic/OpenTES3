@@ -6,10 +6,32 @@
 #include <webgpu/webgpu.h>
 #include "wg_device.hpp"
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <vector>
 namespace { std::uintptr_t gNext = 0x100000; template <class T> T fake() { gNext += 64; return reinterpret_cast<T>(gNext); } }
+namespace
+{
+    std::uint64_t gChecksum = 1469598103934665603ull, gWrittenBytes = 0;
+    void omwBenchFold(std::uint64_t offset, const void* data, std::size_t size)
+    {
+        const auto* p = static_cast<const unsigned char*>(data);
+        std::uint64_t h = gChecksum ^ (offset * 0x9E3779B97F4A7C15ull) ^ size;
+        for (std::size_t i = 0; i < size; ++i)
+            h = (h ^ p[i]) * 1099511628211ull;
+        gChecksum = h;
+        gWrittenBytes += size;
+    }
+    struct PrintChecksum
+    {
+        ~PrintChecksum()
+        {
+            std::printf("writeBuffer checksum %016llx over %llu bytes\n", (unsigned long long)gChecksum,
+                (unsigned long long)gWrittenBytes);
+        }
+    } gPrintChecksum;
+}
 extern "C" {
 #define H(T, name, ...) T name(__VA_ARGS__) { return fake<T>(); }
 #define V(name, ...) void name(__VA_ARGS__) {}
@@ -46,7 +68,10 @@ H(WGPUShaderModule, wgpuDeviceCreateShaderModule, WGPUDevice, const WGPUShaderMo
 H(WGPUTexture, wgpuDeviceCreateTexture, WGPUDevice, const WGPUTextureDescriptor*)
 V(wgpuPipelineLayoutRelease, WGPUPipelineLayout)
 V(wgpuQueueSubmit, WGPUQueue, size_t, const WGPUCommandBuffer*)
-V(wgpuQueueWriteBuffer, WGPUQueue, WGPUBuffer, uint64_t, const void*, size_t)
+// OT3-1025: every byte written to a buffer (the uniform ring, geometry, indices) folded into one
+// checksum, printed at exit: two builds of the scene that must write the same uniform bytes
+// (bench A/B) print the same number.
+void wgpuQueueWriteBuffer(WGPUQueue, WGPUBuffer, uint64_t offset, const void* data, size_t size) { omwBenchFold(offset, data, size); }
 V(wgpuQueueWriteTexture, WGPUQueue, const WGPUTexelCopyTextureInfo*, const void*, size_t, const WGPUTexelCopyBufferLayout*, const WGPUExtent3D*)
 V(wgpuRenderPassEncoderBeginOcclusionQuery, WGPURenderPassEncoder, uint32_t)
 V(wgpuRenderPassEncoderDraw, WGPURenderPassEncoder, uint32_t, uint32_t, uint32_t, uint32_t)

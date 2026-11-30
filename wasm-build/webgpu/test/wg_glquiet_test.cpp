@@ -518,11 +518,72 @@ static void linkCounter()
     CHECK(links == 3);
 }
 
+// OT3-1025: the quiet stubs count the glUniform* calls that may change a value OSG holds as applied
+// (gUniformApplies), except those carrying one of the State's builtin matrices
+// (gBuiltinUniformData); silence() and restore() move the count; loud calls are not counted.
+static void uniformApplies()
+{
+    using fakegl::Extensions;
+    Extensions e;
+    QuietExtensions<Extensions> q;
+    const float material[4] = { 1, 2, 3, 4 };
+    const float modelView[16] = {};
+    const auto loudBefore = gUniformApplies;
+    e.glUniform4fv(0, 1, material);
+    CHECK(gUniformApplies == loudBefore); // loud: the real call, nothing counted
+    q.silence(e);
+    CHECK(gUniformApplies == loudBefore + 1); // turning quiet moves it
+    CHECK(e.glUniform4fv != &fakegl::uniform4fv && e.glUseProgram != &fakegl::useProgram);
+
+    auto counted = [&](auto&& calls) {
+        const auto before = gUniformApplies;
+        calls();
+        return gUniformApplies - before;
+    };
+    for (const void*& b : gBuiltinUniformData)
+        b = nullptr;
+    // No builtin registered: every uniform call counts (one with no value pointer too).
+    CHECK(counted([&] {
+        e.glUniformMatrix4fv(0, 1, 0, modelView);
+        e.glUniform4fv(1, 1, material);
+        e.glUniform1i(2, 0);
+    }) == 3);
+    // Program, VAO and blend calls are not uniform calls.
+    CHECK(counted([&] {
+        e.glUseProgram(3);
+        e.glBindVertexArray(1);
+        e.glBlendColor(0, 0, 0, 1);
+    }) == 0);
+    // The State's model-view array registered: re-applying it (every draw) does not count; the
+    // material, an int, and another matrix array still do.
+    gBuiltinUniformData[0] = modelView;
+    const float other[16] = {};
+    CHECK(counted([&] {
+        for (int draw = 0; draw < 100; ++draw)
+            e.glUniformMatrix4fv(0, 1, 0, modelView);
+    }) == 0);
+    CHECK(counted([&] {
+        e.glUniformMatrix4fv(0, 1, 0, other);
+        e.glUniform4fv(1, 1, material);
+        e.glUniform1i(2, 0);
+    }) == 3);
+    const auto beforeRestore = gUniformApplies;
+    q.restore(e);
+    CHECK(gUniformApplies == beforeRestore + 1); // loud again: nothing kept may be trusted
+    CHECK(e.glUniform4fv == &fakegl::uniform4fv && e.glUniformMatrix4fv == &fakegl::uniformMatrix4fv
+        && e.glUseProgram == &fakegl::useProgram && e.glUniform2f == &fakegl::other);
+    CHECK(counted([&] { e.glUniform4fv(1, 1, material); }) == 0);
+    gBuiltinUniformData[0] = nullptr;
+    static_assert(uniformCall("glUniform4fv") && uniformCall("glUniformMatrix3fv") && !uniformCall("glUseProgram")
+        && !uniformCall("glBindVertexArray") && !uniformCall("glBlendColor"));
+}
+
 int main()
 {
     lazyTextureBinds();
     linkCounter();
     stateCallsQuiet();
+    uniformApplies();
     texelSizes();
     shadowCascade();
     completenessKept();

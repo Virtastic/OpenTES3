@@ -45,6 +45,7 @@ The rules this work keeps:
 | OT3-983 | CPU cost of the recording | **partly baked (a34be416 on b7c67860: 1.4-2.1x WebGL2, ~20% less per draw); OSG state calls into the quiet hidden GL, attribute casts, lazy matrices and unread vertex slots cut 2026-11-30 (5e0d6f72), then OSG's map searches per uniform ask and state read, deferred texture binds, the pipeline key's allocation and the per-draw attribute list (2026-11-30, second round), unbaked; render bundles judged not to fit yet (section "OT3-983"); round 3 (OT3-1017, 2026-11-30, unbaked): the scene pass's encoder calls recorded in wasm and replayed by one JS call per pass (`?wgbatch=0` for the direct calls), persistent uniform slots, bundles and further skipping evaluated with numbers (section "OT3-1017")**; first round 2026-11-28: the 833e1eaf exteriors cost 3-7x WebGL2 on the Arc (s992 balmora-port p50 194 vs 26 ms at 2785 draws, the engine's frame time tracking it): uniforms asked by name ~66 times per draw, log lines built per miss, per-draw layout/key rebuilds, redundant encoder calls, every bind group dropped on a texture release. Fixed by name ids, lazy logs, cached layouts, a pass state cache, block reuse and targeted bind-group purges; the `[gpu] perf` line measures it (section "OT3-983" under WG6); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_perf.hpp`, `wg_glquiet.hpp`/`.cpp` (`QuietExtensions`, the native state calls), `wgpu_scene.cpp` (`bindResources`, `draw`, `pipelineFor`, `purgeReleasedViews`), the bridge's `StateInputs::uniformId` and `Recorder::record`; tests `webgpu/test/wg_perf_test.cpp`, `server/test/webgpu-perf.test.ts` |
 | OT3-1020 | geometry arenas, recorded frame split | **written, unbaked (2026-11-30)**: static vertices and index lists sub-allocated in shared arenas bound once per pass (firstIndex/baseVertex), frees held until the submit, GPU-copy growth, `?wgarena=0` A/B; the perf line splits the recorded frame (`gatherMs`, `bindMs`, `replayMs`); group 0 once per pass judged not worth a WG5 layout change (0.2 us a draw); expected ~1 ms a frame at balmora-street, not parity: the gap is wasm CPU in `Scene::draw` and the gathering (section "OT3-1020"); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_arena.hpp`, `wgpu_scene.cpp` (`GpuArena`, `arenaAlloc`, `retireArenas`, `Scene::draw`, `indicesFor`), `wg_perf.hpp` (`FramePerf`), the bridge's `recordGeometry`; tests `webgpu/test/wg_arena_test.cpp`, `server/test/webgpu-perf.test.ts` |
 | OT3-1023 | per-draw wasm CPU after OT3-1020 | **written, unbaked (2026-11-30)**: uniform block members planned once per program and written straight into the program's mirror (`wg_uniforms.hpp`: no scratch block, no scalar-by-scalar pack, no full-block memcmp; same bytes, same reuse verdict), one draw in eight timed (`DrawTimeSampler`; five performance.now() a draw before), a per-group bind-group memo, flat defaults, a sampler memo, a cursor-written pipeline key, and in the bridge a recent-slot watch, a texture-record memo and a translation-free normal-matrix memo. Measured with `tools/scene-bench` (the real Scene::draw in V8 over a Balmora-like frame): 6.1-7.2 to 3.7-4.3 us a draw (~-43%); expected balmora-street frameMs ~22-23 ms, frame p50 ~38-39 ms against WebGL2's 29.9: **not parity**, the rest is OSG's own traversal and the per-draw uniform blocks (section "OT3-1023"); host-tested, em++ built (scene) and syntax-checked (bridge) | `wasm-build/webgpu/wg_uniforms.hpp`, `wg_perf.hpp` (`DrawTimeSampler`), `wgpu_scene.cpp` (`bindResources`, `Scene::draw`, `defaultTexture`, `samplerFor`), `scene_logic.cpp` (`encodeInto`), the bridge's `ForgetObserver::watch`, `textureSource`, `StateInputs::builtin`; tests `webgpu/test/wg_uniforms_test.cpp`, `wg_perf_test.cpp`, `scene_logic_test.cpp`, `server/test/webgpu-perf.test.ts`; `tools/scene-bench/` |
+| OT3-1025 | the rest of the gap to WebGL2 after OT3-1023 | **written, unbaked (2026-11-30)**: value tokens on uniform answers (a block member answered with its last write's token is neither compared nor copied), one batched ask per block (`DrawInputs::uniformsId`), the bridge keeping a block's answers while no non-builtin glUniform* was applied (the quiet stubs count them, `wg_glquiet.hpp` `gUniformApplies`; only the builtin matrices, projectionMatrix and the unanswered asked again), bind group entries built only for a new group, an empty unit's sampler found once. Measured with `tools/scene-bench` (same uniform bytes: a checksum of every buffer write): OT3-1023's frame 4.0-4.5 to 3.6-4.1 us a draw (~-10%), the same frame with the real game's block reuse (`BENCH_LIGHT_RUN=8 BENCH_ORIENTATIONS=1`) 3.6-4.0 to 2.3-2.6 (~-35%); expected balmora-street frame p50 ~36-37.5 ms against WebGL2's 29.9: **~1.2x, not parity**; (a) a per-draw block measured: no wasm CPU gain, half the uniform bytes, not done (section "OT3-1025"); host-tested, bench-built (scene) and em++ syntax-checked (bridge) | `wgpu_scene.hpp` (`UniformValue::token`, `UniformAsk`, `UniformBatchMemo`, `DrawInputs::uniformsId`), `wgpu_scene.cpp` (`listBlock`, `bindResources`, `groupEntries`, `Program::unboundSampler`), `wg_uniforms.hpp` (`sameToken`, `writeAnswer`), `wg_perf.hpp` (`SourceToken`, `newValueToken`, `OwnerSlots::of/in`, `same=`/`kept=`), `wg_glquiet.hpp` (`UniformNoop`, `gUniformApplies`, `gBuiltinUniformData`), the bridge's `StateInputs::uniformsId`, `slotUniform`, `registerBuiltinUniforms`; tests `webgpu/test/wg_uniforms_test.cpp`, `wg_perf_test.cpp`, `wg_glquiet_test.cpp`, `server/test/webgpu-perf.test.ts`; `tools/scene-bench/` (checksum, reuse knobs) |
 
 ### WG3 decision: one dual-renderer engine, not two artifacts
 
@@ -1299,6 +1300,92 @@ draw);
 us a draw (was 8.8), bindMs about half its OT3-1020 value; frameMs about 22-23 ms; the frame p50
 about 1.25-1.35x WebGL2. The picture identical (ssim per pair against the previous bake; no `[gpu]
 error`; the `[gpu] frame ... unusedUniforms=` counts unchanged).
+
+**The rest of the gap: value tokens, batched asks, answers kept (OT3-1025, 2026-11-30, unbaked).**
+The maintainer's bar (2026-11-30): WebGPU matches or beats WebGL2. OT3-1023's expectation for the
+next bake is a balmora-street p50 of about 38-39 ms against WebGL2's 29.9: the bridge plus the scene
+cost about 6.5 us a draw, parity needs about 2-4. Every option of the ticket was measured on
+`tools/scene-bench` first. The bench now proves the picture too: its stubs fold every buffer write (the
+uniform ring, geometry, indices) into one checksum printed at exit, so two builds that must write the
+same uniform bytes print the same number, and it can run the same frame against the scene before and
+after this change (`OMW_WGPU_UNIFORM_TOKENS`). Its OT3-1023 frame gives every draw its own light list
+and orientation, so no uniform block is ever bound again (`reused=0`); the real balmora-street frame
+binds about 38% of its blocks again (88b3e8a1: reused 830 of 2199, nearly all fragment blocks: the
+same light list and normal matrix as the previous draw of the program). `BENCH_LIGHT_RUN=8
+BENCH_ORIENTATIONS=1` gives runs of 8 draws one light list and one orientation: 79% of the fragment
+blocks bound again, about the game's. Both frames are reported below.
+
+What the bench showed after OT3-1023 (ablations of the 01b9445b scene, OT3-1023's frame, us a draw):
+the asks about 0.9 (the bridge's ~37 a draw), the members' compares and copies about 0.5, the texture
+and sampler group about 1.0, the ring copy of the two blocks about 0.3, the rest of Scene::draw about 1.
+
+Done, the picture unchanged (the same checksum on both frames, the same unused/missing counts):
+- **(b) value tokens** (`wgpu_scene.hpp` `UniformValue::token`, `wg_perf.hpp` `SourceToken`,
+  `newValueToken`, `wg_uniforms.hpp` `sameToken`/`writeAnswer`). An answer may carry a token: nonzero,
+  it promises the values of every other answer with that token, and tokens are never reused. The bridge
+  gives one per (program, uniform) slot: a new token whenever the osg::Uniform at the location or its
+  modified count differs, the uniform held by an `osg::ref_ptr` while remembered (OSG frees a light
+  list's uniforms every few frames and makes new ones of the same size and modified count: a raw
+  address could come back as another uniform and keep a stale token); the normal matrix and the two
+  remapped projections carry their memo's computation token; the model-view, the MVP, a leaf's uniform
+  and a subclass's own value carry none. A member whose last write came with the answer's token keeps
+  its bytes: no compare, no copy (writing the same values again is idempotent, so "no byte changed" is
+  what the full comparison said). Host test: 300 random blocks x 60 draws of answers from pools of value
+  sets with tokens, some without, some re-tokened: the same bytes and the same block verdict as writing
+  every answer (`wg_uniforms_test` `testTokens`).
+- **(c) one batched ask per block** (`DrawInputs::uniformsId`, `UniformAsk`): the block's asks are listed
+  once its members' GL verdicts are known (`listBlock`, rebuilt while one is unknown, as the per-member
+  asks were), and the bridge answers them in one call with the program's slots found once
+  (`OwnerSlots::of`/`in`) and `special()` asked only by the two subclasses that have values of their own
+  (`mSpecial`). A double-array uniform gets a buffer per ask (all are answered before any is read).
+- **(b) the answers kept while nothing was applied** (`UniformBatchMemo`, `wg_glquiet.hpp`
+  `gUniformApplies`). OSG changes a value it holds as applied to a program only in
+  PerContextProgram::apply, and only together with a glUniform* call, which while quiet is one of the
+  stubs: those now count every call whose values are not one of the State's builtin matrices (the
+  model-view, MVP, normal and projection arrays the bridge registers every frame:
+  `registerBuiltinUniforms`; OSG re-applies them for every draw, the bridge computes them itself), and
+  going quiet or loud moves the count. When a block was last answered for the same program, the count
+  and the link epoch have not moved, and the context is quiet, every answer that came from the
+  program's applied values is still right as the scene's array holds it: only the builtins, OpenMW's
+  projectionMatrix (remapped per pass) and the unanswered are asked again. A batch that had a leaf's
+  answer, a subclass's own value or a loud context keeps nothing. The one difference from asking: a
+  uniform changed with set() after OSG applied it and before OSG applies it again keeps the applied
+  value, which is what WebGL2's program holds (the ask read the new one).
+- **Bind group entries only for a new bind group** (`groupEntries`): the key (layout, ring buffers,
+  views, samplers, storage views, in that order) is all a draw needs to find its group; the 56-byte
+  entries (~14 an objects draw) are built from it only when the group is created.
+- **An empty unit's sampler once per program group** (`Program::unboundSampler`): with nothing on its
+  unit (~4 samplers an objects draw, the ones whose texture the GL compiler dropped) a binding's
+  sampler depends on its declaration only (samplers are never released).
+
+Measured in `tools/scene-bench` (7 runs each, alternating, laptop under a 2-lane sweep, us a draw,
+min / median): OT3-1023's frame, 01b9445b 4.01 / 4.47, this change 3.57 / 4.13 (~-10%); the frame
+with the game's reuse, 01b9445b 3.57 / 3.98, this change 2.28 / 2.65 (~-35%; 24 of ~35 answers a draw
+kept). The same checksums (930a6ebf13d74fac and 228ea0186d2b8bd8 over 100 frames) and counters.
+
+Measured and not done:
+- **(a) a per-draw block** (the model-view and normal matrix apart from the material, light and frame
+  blocks). Estimated with reflections split by hand (a 112-byte vertex and a 48-byte fragment draw block
+  at bindings 2 and 3, the big blocks unchanged otherwise): no wasm CPU gain on either frame (2.71 against
+  2.78 us with the game's reuse, 3.67 against 3.92 without), because the blocks' members are already
+  skipped by their tokens and two more 256-byte slices and dynamic offsets come per draw; it halves the
+  uniform bytes with the game's reuse (1.07 against 2.15 KiB a draw: the big vertex block is bound again
+  as often as the fragment one), and adds them without it (3.48 against 3.35). What it would save is the
+  browser's writeBuffer of ~1.3 MiB a frame (`uniformKiB=` about 2400 to about 1100), not wasm CPU, for
+  a wgsl-prep layout change in every module and a WG5 rebake: its own ticket once a bake shows the upload
+  matters (submitMs=).
+- **(d) the gathering cached per drawable**: not measurable without OSG in the bench; OSG has no
+  geometry-level modified count (setVertexArray dirties nothing countable), DrawArrays::setCount does not
+  dirty, so a cache would still read each array's pointer and count: little to save over today's reads.
+
+Expected at the next `OMW_WEBGPU=1` bake (s992 balmora-street with `HARNESS_RENDERER=both
+HARNESS_GPU=intel`, against OT3-1023's expectation): the perf line ends `same=` (members unchanged, about
+20-30 a draw) and `kept=` (answers kept, most of `same=`), and s989's summary says `uniforms unchanged ...
+(... not asked)`; `lookups=`, `reused=`, `uniformKiB=` and the unused/missing counts unchanged; drawMs
+about 3.3-4 us a draw (OT3-1023 expected 4.5-5.5); frameMs about 20-21.5 ms; **the frame p50 about
+36-37.5 ms against WebGL2's 29.9: about 1.2x, not parity.** What is left: the texture group (~0.5-1 us a
+draw in the bench), the ring copy and upload ((a)), the bridge's gathering (fillGeometry, glStateOf,
+each unit's texture record) and OSG's own traversal, which WebGL2 pays too.
 
 **The acceptance walk: s992-webgpu-walk (OT3-966, 2026-11-28, written, never run).** One scenario,
 run once per renderer pass, so the same walk is shot on both:

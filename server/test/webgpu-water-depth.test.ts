@@ -42,7 +42,8 @@ test('OT3-1012: a depth texture WebGL2 reads as incomplete binds as (0,0,0,1) on
   assert.ok(guard > 0, 'OT3-984 guard present');
   assert.ok(rule > guard, 'the GL-incomplete rule follows the sample-type guard in the same chain');
   assert.match(loop.slice(rule), /tex = &glIncompleteTexture\(t\.dim\);/);
-  assert.ok(loop.indexOf('e.textureView = tex->view;') > rule, 'the bound view is the replaced one');
+  // (OT3-1025: the key holds the view; the entries come from it for a new bind group.)
+  assert.ok(loop.indexOf('key.push_back(reinterpret_cast<std::uintptr_t>(tex->view));') > rule, 'the bound view is the replaced one');
   // (0,0,0,1) RGBA8, what GL samples from an incomplete texture (the default float texture is white).
   const inc = body(scene, 'const Tex& glIncompleteTexture(TextureDim dim)');
   assert.match(inc, /TexFormat::RGBA8Unorm/);

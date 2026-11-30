@@ -19,6 +19,12 @@
 #   for i in 1 2 3; do node <out>/base.js; node <out>/head.js; done | grep 'us a draw'
 # Extra flags: CXXX (compile, e.g. -fno-inline) and LINKX (link, e.g. --profiling-funcs for
 # node --cpu-prof). It runs the builder image once, no image is built or tagged.
+# OT3-1025: every buffer write is folded into a checksum printed at exit ("writeBuffer checksum"):
+# two scenes that must write the same uniform bytes print the same number for the same frame. The
+# bench builds against scenes before value tokens too (OMW_WGPU_UNIFORM_TOKENS), so one bench A/Bs
+# them. The frame: BENCH_LIGHT_RUN=n (runs of n draws one light list) and BENCH_ORIENTATIONS=n (each
+# draw's orientation from n) make neighbouring draws alike; =8 and =1 bind ~79% of the fragment blocks
+# again, about what the real balmora-street frame does (the default: none, OT3-1023's frame).
 set -euo pipefail
 SRC=$(cd "$1" && pwd)
 mkdir -p "$2"

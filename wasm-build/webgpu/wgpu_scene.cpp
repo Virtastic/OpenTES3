@@ -448,10 +448,24 @@ namespace OmwWgpu
                 omw::wg::uniforms::MemberLayout layout;
                 std::uint8_t gl = 0; // a GlBinding once the program said (0: not asked, or Unknown)
                 bool webgpuOnly = false; // wgsl-prep's own omw_wg* (uniformReadByWebGpuOnly): always asked
+                // OT3-1025: the value token of the last write into `last` (0: none, compare).
+                std::uint64_t token = 0;
             };
             std::vector<Member> members; // vertex module first, as GL applies them
             std::vector<std::uint8_t> last;
             omw::wg::perf::BlockMemo memo; // where `last` sits in this frame's ring, if it does
+            // OT3-1025: the batch (DrawInputs::uniformsId), rebuilt while a member's GL verdict is
+            // unknown: the asked members in member order (`asked`, indices into members; their asks,
+            // answers and found flags), and the name ids of those the GL compiler dropped (`unused`,
+            // never asked, counted as unused per draw).
+            std::vector<std::uint32_t> asked;
+            std::vector<UniformAsk> asks;
+            std::vector<UniformValue> answers;
+            std::unique_ptr<bool[]> found;
+            UniformBatchMemo batch; // the inputs' (DrawInputs::uniformsId), reset with the asks
+            std::vector<std::uint32_t> unused;
+            std::uint32_t unknown = 0; // members still without a GL verdict
+            bool listed = false;
         };
 
         struct Program
@@ -476,6 +490,18 @@ namespace OmwWgpu
             };
             mutable std::vector<GroupMemo> groupMemos;
             mutable std::vector<std::uint8_t> everSet;
+            // OT3-1025: per group and sampler binding, the sampler it gets with nothing on its unit
+            // (null until found).
+            mutable std::vector<std::vector<WGPUSampler>> unboundSamplers;
+            WGPUSampler& unboundSampler(std::uint32_t g, std::size_t si) const
+            {
+                if (g >= unboundSamplers.size())
+                    unboundSamplers.resize(static_cast<std::size_t>(g) + 1);
+                std::vector<WGPUSampler>& v = unboundSamplers[g];
+                if (si >= v.size())
+                    v.resize(si + 1, nullptr);
+                return v[si];
+            }
             // OT3-982: what the GL program says of each sampler (group, texture index), asked once.
             mutable GlBindingCache samplerGl;
             // (OT3-1023: and of each uniform in its block plan member, BlockPlan::Member::gl.)
@@ -783,6 +809,7 @@ namespace OmwWgpu
         // OT3-1023: which Scene::draw calls are timed (drawMs, gatherMs, bindMs).
         omw::wg::perf::DrawTimeSampler drawTimes;
         std::uint64_t glSkippedSeen = 0; // OT3-983: omw::wg::hiddenGlSkippedCalls() at the last frame end
+        std::uint64_t keptSeen = 0; // OT3-1025: omw::wg::perf::gUniformAnswersKept at the last frame end
         std::uint64_t osgFindsSeen = 0; // OT3-983 (5e0d6f72 follow-up): omw::wg::perf::gOsgFinds then
         // Increments at every beginFrame (a second scene frame with the same OSG frame number too).
         std::uint64_t frameSerial = 0;
@@ -2363,6 +2390,80 @@ namespace OmwWgpu
         }
 
         // ---- bind groups --------------------------------------------------------------------
+        // OT3-1025: a bind group's entries from its key (bindResources: [0] the layout, then one
+        // handle per block, texture, sampler and storage texture, in that order). Built only when the
+        // group is created, not for every draw (~14 entries of 56 bytes an objects draw).
+        static void groupEntries(const BindGroupLayoutInfo& info, const std::vector<std::uintptr_t>& key,
+            std::vector<WGPUBindGroupEntry>& entries)
+        {
+            entries.clear();
+            std::size_t k = 1;
+            for (const ReflectedBlock& b : info.blocks)
+            {
+                WGPUBindGroupEntry e = {};
+                e.binding = b.binding;
+                e.buffer = reinterpret_cast<WGPUBuffer>(key[k++]);
+                e.offset = 0;
+                e.size = b.size;
+                entries.push_back(e);
+            }
+            for (const ReflectedTexture& t : info.textures)
+            {
+                WGPUBindGroupEntry e = {};
+                e.binding = t.binding;
+                e.textureView = reinterpret_cast<WGPUTextureView>(key[k++]);
+                entries.push_back(e);
+            }
+            for (const ReflectedSampler& s : info.samplers)
+            {
+                WGPUBindGroupEntry e = {};
+                e.binding = s.binding;
+                e.sampler = reinterpret_cast<WGPUSampler>(key[k++]);
+                entries.push_back(e);
+            }
+            for (const ReflectedStorageTexture& s : info.storage)
+            {
+                WGPUBindGroupEntry e = {};
+                e.binding = s.binding;
+                e.textureView = reinterpret_cast<WGPUTextureView>(key[k++]);
+                entries.push_back(e);
+            }
+        }
+
+        // OT3-1025: a block's batch from its members' GL verdicts (OT3-1023's BlockPlan::Member::gl,
+        // asked until the program says): members the GL compiler dropped (Inactive, not wgsl-prep's
+        // own) are never asked, the others are, in member order. Rebuilt at every draw while a verdict
+        // is still unknown (an unlinked program), as the per-member asks were.
+        void listBlock(BlockPlan& plan, const DrawInputs& inputs)
+        {
+            plan.asked.clear();
+            plan.asks.clear();
+            plan.unused.clear();
+            plan.unknown = 0;
+            for (std::uint32_t i = 0; i < plan.members.size(); ++i)
+            {
+                BlockPlan::Member& mem = plan.members[i];
+                if (mem.gl == 0)
+                    mem.gl = static_cast<std::uint8_t>(inputs.glBinding(mem.m->reflection.uniforms[mem.ui].name));
+                if (mem.gl == 0)
+                    ++plan.unknown;
+                if (mem.gl == static_cast<std::uint8_t>(GlBinding::Inactive) && !mem.webgpuOnly)
+                {
+                    plan.unused.push_back(mem.id);
+                    continue;
+                }
+                plan.asked.push_back(i);
+                plan.asks.push_back(UniformAsk{ mem.id, mem.m->reflection.uniforms[mem.ui].name });
+            }
+            if (plan.answers.size() < plan.asks.size())
+            {
+                plan.answers.resize(plan.asks.size());
+                plan.found.reset(new bool[plan.asks.size()]());
+            }
+            plan.batch = UniformBatchMemo(); // the answers left in `answers` are for other asks
+            plan.listed = true;
+        }
+
         // Packs every block of `prog` from `inputs` into the uniform ring and binds all groups.
         bool bindResources(const Program& prog, const DrawInputs& inputs, WGPURenderPassEncoder rp,
             WGPUComputePassEncoder cp)
@@ -2375,7 +2476,6 @@ namespace OmwWgpu
                 std::vector<WGPUBindGroupEntry>& entries = scratchEntries;
                 std::vector<std::uintptr_t>& key = scratchBindKey;
                 dynamicOffsets.clear();
-                entries.clear();
                 key.clear();
                 key.push_back(reinterpret_cast<std::uintptr_t>(info.layout));
 
@@ -2388,28 +2488,39 @@ namespace OmwWgpu
                     // and keeps whether a byte changed, which is what comparing the whole block said.
                     std::uint8_t* block = plan.last.data();
                     bool changed = false;
-                    // OT3-983: every uniform by the scene's name id (DrawInputs::uniformId): the
-                    // bridge resolves a name once, not per draw.
-                    for (BlockPlan::Member& mem : plan.members)
+                    // OT3-983: a name the GL compiler dropped is never read: not asked for at all (the
+                    // block keeps its bytes), counted as unused (scene_logic skipUniformAsk).
+                    // OT3-1023: the GL verdict is the member's own (asked until the program says).
+                    // OT3-1025: the verdicts decide the block's batch once they are all known.
+                    if (!plan.listed || plan.unknown)
+                        listBlock(plan, inputs);
+                    for (const std::uint32_t id : plan.unused)
+                        if (!prog.wasSet(id))
+                            noteMiss(false, MissKind::Unused, id);
+                    // OT3-983: every uniform by the scene's name id: the bridge resolves a name once,
+                    // not per draw. OT3-1025: the block's asks in one call.
+                    const std::size_t asked = plan.asked.size();
+                    perf.uniformLookups += asked;
+                    if (asked)
+                        inputs.uniformsId(plan.asks.data(), asked, plan.answers.data(), plan.found.get(), plan.batch);
+                    std::uint64_t same = 0;
+                    for (std::size_t k = 0; k < asked; ++k)
                     {
-                        const std::uint32_t id = mem.id;
-                        // OT3-983: a name the GL compiler dropped is never read: not asked for at all
-                        // (the block keeps its bytes), counted as unused (scene_logic skipUniformAsk).
-                        // OT3-1023: the GL verdict is the member's own (asked until the program says).
-                        if (mem.gl == 0)
-                            mem.gl = static_cast<std::uint8_t>(inputs.glBinding(mem.m->reflection.uniforms[mem.ui].name));
-                        if (mem.gl == static_cast<std::uint8_t>(GlBinding::Inactive) && !mem.webgpuOnly)
+                        BlockPlan::Member& mem = plan.members[plan.asked[k]];
+                        const UniformValue& v = plan.answers[k];
+                        const bool found = plan.found[k];
+                        // OT3-1025: the values of the member's last write (its token): its bytes are
+                        // already in the mirror, nothing to compare (and it was marked set then).
+                        if (found && omw::wg::uniforms::sameToken(mem.token, v.token))
                         {
-                            if (!prog.wasSet(id))
-                                noteMiss(false, MissKind::Unused, id);
+                            ++same;
                             continue;
                         }
+                        const std::uint32_t id = mem.id;
                         Module* m = mem.m;
                         const std::uint32_t ui = mem.ui;
                         const ReflectedUniform& u = m->reflection.uniforms[ui];
-                        UniformValue v;
-                        ++perf.uniformLookups;
-                        if (!inputs.uniformId(id, u.name, v))
+                        if (!found)
                         {
                             // keeps the program's last value (the mirror), as GL does
                             if (!prog.wasSet(id))
@@ -2435,15 +2546,12 @@ namespace OmwWgpu
                             continue;
                         }
                         // OT3-1023: what packUniformFloats/Ints did to a copy of the block, done to the
-                        // block itself; true when a byte changed.
-                        if (v.floats)
-                            changed |= omw::wg::uniforms::writeFloats(u, mem.layout, v.floats, v.count, block, b.size,
-                                blockScratch.data());
-                        else if (v.ints)
-                            changed |= omw::wg::uniforms::writeInts(u, mem.layout, v.ints, v.count, block, b.size,
-                                blockScratch.data());
+                        // block itself; true when a byte changed. OT3-1025: and the answer's token kept.
+                        changed |= omw::wg::uniforms::writeAnswer(u, mem.layout, mem.token, v.floats, v.ints, v.count,
+                            v.token, block, b.size, blockScratch.data());
                         prog.markSet(id);
                     }
+                    perf.uniformsSame += same;
                     ++perf.uniformBlocks;
                     // OT3-983: the same bytes this block already put in the ring this frame (a
                     // static material drawn again, the sky, the GUI, post passes): that slice again.
@@ -2472,12 +2580,6 @@ namespace OmwWgpu
                     }
                     WGPUBuffer ringBuffer = uniformRing.buffers[chunk];
                     dynamicOffsets.push_back(static_cast<std::uint32_t>(offset));
-                    WGPUBindGroupEntry e = {};
-                    e.binding = b.binding;
-                    e.buffer = ringBuffer;
-                    e.offset = 0;
-                    e.size = b.size;
-                    entries.push_back(e);
                     key.push_back(reinterpret_cast<std::uintptr_t>(ringBuffer));
                 }
                 // OpenMW sets each map's unit per material through the GLSL sampler uniform
@@ -2513,11 +2615,7 @@ namespace OmwWgpu
                         if (memoCount < 16)
                             memo[memoCount++] = { id, t.unit, nullptr };
                         noteMiss(true, MissKind::Unused, id);
-                        WGPUBindGroupEntry e = {};
-                        e.binding = t.binding;
-                        e.textureView = defaultTexture(t.dim, t.sample).view;
-                        entries.push_back(e);
-                        key.push_back(reinterpret_cast<std::uintptr_t>(e.textureView));
+                        key.push_back(reinterpret_cast<std::uintptr_t>(defaultTexture(t.dim, t.sample).view));
                         continue;
                     }
                     UniformValue unitValue;
@@ -2593,10 +2691,6 @@ namespace OmwWgpu
                                 + "' is incomplete on WebGL2 (filter not NEAREST, no compare mode): bound as (0,0,0,1)");
                         tex = &glIncompleteTexture(t.dim);
                     }
-                    WGPUBindGroupEntry e = {};
-                    e.binding = t.binding;
-                    e.textureView = tex->view;
-                    entries.push_back(e);
                     key.push_back(reinterpret_cast<std::uintptr_t>(tex->view));
                 }
                 for (std::size_t si = 0; si < info.samplers.size(); ++si)
@@ -2613,19 +2707,24 @@ namespace OmwWgpu
                         }
                     if (!found)
                         src = inputs.texture(unitOf(id, s.name, s.unit));
-                    const SamplerDesc desc = src ? src->sampler : SamplerDesc();
-                    WGPUSampler smp = nullptr;
-                    if (s.comparison && usesShadowPath(src, TextureSample::Depth))
+                    // OT3-1025: with nothing on its unit (a sampler the GL compiler dropped, ~4 an
+                    // objects draw) a binding's sampler depends on its declaration only: found once
+                    // per program group (samplers and shadow samplers are never released).
+                    WGPUSampler* fixed = src ? nullptr : &prog.unboundSampler(g, si);
+                    WGPUSampler smp = fixed ? *fixed : nullptr;
+                    if (!smp)
                     {
-                        omw::wg::shadows::CascadeSlot slot;
-                        smp = shadowSampler(shadowBinding(src, TextureDim::D2, TextureSample::Depth, slot).compare);
+                        const SamplerDesc desc = src ? src->sampler : SamplerDesc();
+                        if (s.comparison && usesShadowPath(src, TextureSample::Depth))
+                        {
+                            omw::wg::shadows::CascadeSlot slot;
+                            smp = shadowSampler(shadowBinding(src, TextureDim::D2, TextureSample::Depth, slot).compare);
+                        }
+                        else
+                            smp = samplerFor(s.nonFiltering ? nonFilteringSampler(desc) : desc, s.comparison);
+                        if (fixed)
+                            *fixed = smp;
                     }
-                    else
-                        smp = samplerFor(s.nonFiltering ? nonFilteringSampler(desc) : desc, s.comparison);
-                    WGPUBindGroupEntry e = {};
-                    e.binding = s.binding;
-                    e.sampler = smp;
-                    entries.push_back(e);
                     key.push_back(reinterpret_cast<std::uintptr_t>(smp));
                 }
                 for (const ReflectedStorageTexture& s : info.storage)
@@ -2633,10 +2732,6 @@ namespace OmwWgpu
                     const Tex* tex = textureFor(inputs.texture(s.unit));
                     if (!tex)
                         return false;
-                    WGPUBindGroupEntry e = {};
-                    e.binding = s.binding;
-                    e.textureView = tex->attachView;
-                    entries.push_back(e);
                     key.push_back(reinterpret_cast<std::uintptr_t>(tex->attachView));
                 }
 
@@ -2660,6 +2755,9 @@ namespace OmwWgpu
                 {
                     if (bindGroups.size() > 8192)
                         dropBindGroups(); // a crude bound; textures streaming in and out churn it
+                    // OT3-1025: the entries only for a new bind group, from the key (built in the
+                    // same order: blocks, textures, samplers, storage textures).
+                    groupEntries(info, key, entries);
                     WGPUBindGroupDescriptor d = {};
                     d.layout = info.layout;
                     d.entryCount = entries.size();
@@ -2961,6 +3059,8 @@ namespace OmwWgpu
             const std::uint64_t glSkipped = omw::wg::hiddenGlSkippedCalls();
             I.perf.glSkipped = glSkipped - I.glSkippedSeen;
             I.glSkippedSeen = glSkipped;
+            I.perf.uniformsKept = omw::wg::perf::gUniformAnswersKept - I.keptSeen;
+            I.keptSeen = omw::wg::perf::gUniformAnswersKept;
             // OT3-983 (5e0d6f72 follow-up): the bridge's OSG map searches since the previous frame end.
             I.perf.osgFinds = omw::wg::perf::gOsgFinds - I.osgFindsSeen;
             I.osgFindsSeen = omw::wg::perf::gOsgFinds;
@@ -3004,6 +3104,8 @@ namespace OmwWgpu
                 // the bind groups found by their program group's memo.
                 EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { timed: $0, bgMemo: $1 }); },
                     w.avg(&FramePerf::timedDraws), w.avg(&FramePerf::bindGroupMemo));
+                EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { same: $0, kept: $1 }); },
+                    w.avg(&FramePerf::uniformsSame), w.avg(&FramePerf::uniformsKept));
                 // clang-format on
                 I.perfWindow.restart(now);
             }

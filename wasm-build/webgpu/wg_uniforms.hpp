@@ -159,4 +159,31 @@ namespace omw::wg::uniforms
             return detail::copied(l, v, block);
         return detail::packed(u, l, v, n, block, blockSize, scratch, &OmwWgpu::packUniformInts);
     }
+
+    // ---- OT3-1025: value tokens ----------------------------------------------------------------
+    // A DrawInputs answer may carry a value token (wgpu_scene.hpp UniformValue::token, wg_perf.hpp
+    // newValueToken): nonzero, it promises the values of every other answer with that token, and
+    // tokens are never reused. A member whose last write came with the token of this answer already
+    // holds its bytes: packUniform* overwrites a fixed set of bytes that depends only on the values
+    // (and their count), so writing them again changes nothing, and the full-block comparison would
+    // have said "no byte changed" for it. The scene skips such a member (no compare, no copy).
+    inline bool sameToken(std::uint64_t last, std::uint64_t token)
+    {
+        return token != 0 && token == last;
+    }
+
+    // One answered member written into `block` (floats, else ints, else nothing, as before), and the
+    // answer's token remembered for the next draw; true when a byte of `block` changed.
+    inline bool writeAnswer(const ReflectedUniform& u, const MemberLayout& l, std::uint64_t& lastToken,
+        const float* floats, const std::int32_t* ints, std::size_t n, std::uint64_t token, std::uint8_t* block,
+        std::uint32_t blockSize, std::uint8_t* scratch)
+    {
+        bool changed = false;
+        if (floats)
+            changed = writeFloats(u, l, floats, n, block, blockSize, scratch);
+        else if (ints)
+            changed = writeInts(u, l, ints, n, block, blockSize, scratch);
+        lastToken = token;
+        return changed;
+    }
 }

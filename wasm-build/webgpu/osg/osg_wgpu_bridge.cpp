@@ -119,6 +119,7 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <list>
 #include <map>
 #include <set>
 #include <string>
@@ -351,9 +352,51 @@ namespace
     {
         GLint location = -1;
         omw::wg::perf::FindMemo<AppliedUniformList> applied;
+        // OT3-1025: the value token of the uniform last found here (wg_perf.hpp SourceToken: a new
+        // one when the osg::Uniform or its modified count differs; the uniform is held, so a new one
+        // can never come back at a remembered address).
+        omw::wg::perf::SourceToken<osg::ref_ptr<const osg::Uniform>> token;
     };
     omw::wg::perf::OwnerSlots<PcpUniform> gPcpUniforms;
     omw::wg::glquiet::LinkCounter<osg::GLExtensions> gLinkCounter;
+
+    // OT3-1025: a draw's asks share one program: its slots are found once for all of them
+    // (uniformsId), not per ask. `slots` is null when the asks go by name (no counter installed).
+    struct ProgramAsks
+    {
+        const osg::Program::PerContextProgram* pcp = nullptr;
+        omw::wg::perf::OwnerSlots<PcpUniform>::Owner* slots = nullptr;
+    };
+    ProgramAsks programAsks(const osg::State& state)
+    {
+        ProgramAsks a;
+        a.pcp = state.getLastAppliedProgramObject();
+        if (a.pcp && gLinkCounter.installed())
+            a.slots = gPcpUniforms.of(a.pcp, gLinkCounter.links());
+        return a;
+    }
+
+    // The slot path of programUniform: the uniform OSG last applied at the name's location in the
+    // program of `a`, and (OT3-1025) its value token in `token`.
+    const osg::Uniform* slotUniform(const ProgramAsks& a, const UniformName& name, std::uint64_t& token)
+    {
+        bool fresh = false;
+        PcpUniform& slot = gPcpUniforms.in(a.slots, name.sceneId, fresh);
+        if (fresh)
+        {
+            slot.location = a.pcp->getUniformLocation(name.osgId);
+            ++omw::wg::perf::gOsgFinds;
+        }
+        if (slot.location < 0)
+            return nullptr;
+        const auto* entry
+            = slot.applied.find(a.pcp->*get(LastAppliedUniformsTag{}), static_cast<unsigned int>(slot.location));
+        const osg::Uniform* u = entry ? entry->first.get() : nullptr;
+        // The uniform's own modified count, not the entry's: the values read below are its current
+        // ones, as before.
+        token = u ? slot.token.of(u, u->getModifiedCount()) : 0;
+        return u;
+    }
 
     // The value the current GL program holds for `name`: the osg::Uniform OSG last applied to
     // that program's location (from this draw's leaf StateSet, a parent, or an earlier draw: GL
@@ -366,18 +409,8 @@ namespace
             return nullptr;
         if (name.sceneId != omw::wg::perf::NameTable::kNone && gLinkCounter.installed())
         {
-            bool fresh = false;
-            PcpUniform& slot = gPcpUniforms.at(pcp, name.sceneId, gLinkCounter.links(), fresh);
-            if (fresh)
-            {
-                slot.location = pcp->getUniformLocation(name.osgId);
-                ++omw::wg::perf::gOsgFinds;
-            }
-            if (slot.location < 0)
-                return nullptr;
-            const auto* entry
-                = slot.applied.find(pcp->*get(LastAppliedUniformsTag{}), static_cast<unsigned int>(slot.location));
-            return entry ? entry->first.get() : nullptr;
+            std::uint64_t token = 0;
+            return slotUniform(ProgramAsks{ pcp, gPcpUniforms.of(pcp, gLinkCounter.links()) }, name, token);
         }
         const GLint location = pcp->getUniformLocation(name.osgId);
         if (location < 0)
@@ -880,10 +913,12 @@ namespace
     {
         double d[16];
         float f[16];
+        std::uint64_t token = 0; // OT3-1025: its computation's value token
     };
     struct NormalMatrix
     {
         float f[9];
+        std::uint64_t token = 0; // OT3-1025: its computation's value token
     };
     omw::wg::perf::ValueMemo<17, RemappedProjection> gProjectionMemo; // GL projection + convention
     omw::wg::perf::ValueMemo<17, RemappedProjection> gProjectionUniformMemo; // OpenMW's projectionMatrix
@@ -891,6 +926,10 @@ namespace
     // 12..14 before the inverse): the meshes of one orientation share it wherever they stand (terrain
     // chunks, unrotated statics), not only those under one transform.
     omw::wg::perf::ValueMemo<13, NormalMatrix> gNormalMemo;
+
+    // OT3-1025: whether the quiet stubs (and their glUniform count) are on the context's
+    // GLExtensions now (gQuietExtensions, below).
+    bool hiddenGlQuietNow();
 
     // ---- uniforms --------------------------------------------------------------------------------
     class StateInputs : public DrawInputs
@@ -929,14 +968,102 @@ namespace
         {
             if (special(name, out))
                 return true;
+            mScratchNext = mScratch.begin();
             return lookup(makeUniformName(name), out);
         }
+
+        // OT3-1025: a block's asks in one call: the program's slots found once, and special() only
+        // for a subclass that has values of its own (mSpecial).
+        //
+        // And no ask at all for what cannot have changed. While the hidden GL context is quiet, a
+        // value OSG holds as applied to a program changes only with a glUniform* call that the quiet
+        // stubs count (wg_glquiet.hpp gUniformApplies; the State's builtin matrices excluded). So
+        // when this block was last answered for the same program, no such call came since, and no
+        // program link or applied-list reset either (the link epoch), every answer that came from
+        // the program's applied values (the same osg::Uniform at its location, so the same token)
+        // is still right as `out` holds it: only the builtin matrices (memo-computed per draw) and
+        // the answers that came from no program value (a leaf's uniform, none) are asked again.
+        // A batch that had a leaf's answer, a subclass with values of its own, or a context that is
+        // not quiet keeps nothing.
+        void uniformsId(const UniformAsk* asks, std::size_t n, UniformValue* out, bool* found,
+            UniformBatchMemo& memo) const override
+        {
+            const ProgramAsks program = programAsks(mState);
+            mScratchNext = mScratch.begin();
+            const bool keepable = !mSpecial && program.slots && hiddenGlQuietNow() && n <= 256;
+            const std::uint64_t applies = omw::wg::glquiet::gUniformApplies;
+            const std::uint64_t epoch = gLinkCounter.links();
+            if (keepable && memo.owner == program.pcp && memo.applies == applies && memo.epoch == epoch
+                && memo.volatileCount <= UniformBatchMemo::kVolatile)
+            {
+                for (std::size_t k = 0; k < memo.volatileCount; ++k)
+                {
+                    const std::size_t i = memo.volatileAsks[k];
+                    bool fromLeaf = false;
+                    found[i] = answer(asks[i], out[i], program, fromLeaf);
+                }
+                omw::wg::perf::gUniformAnswersKept += n - memo.volatileCount;
+                return;
+            }
+            bool keep = keepable;
+            std::size_t volatiles = 0;
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                bool fromLeaf = false;
+                found[i] = answer(asks[i], out[i], program, fromLeaf);
+                keep = keep && !fromLeaf;
+                // Answered again every time: the builtins and whatever no program value answered.
+                if (!found[i] || out[i].token == 0 || askedEveryDraw(asks[i]))
+                {
+                    if (volatiles < UniformBatchMemo::kVolatile)
+                        memo.volatileAsks[volatiles] = static_cast<std::uint8_t>(i);
+                    ++volatiles;
+                }
+            }
+            keep = keep && volatiles <= UniformBatchMemo::kVolatile;
+            memo.owner = keep ? program.pcp : nullptr;
+            memo.applies = applies;
+            memo.epoch = epoch;
+            memo.volatileCount = static_cast<std::uint8_t>(keep ? volatiles : 0);
+        }
+
+    private:
+        // One ask of a batch, as uniformId answers it; `fromLeaf` set when a leaf's uniform answered.
+        bool answer(const UniformAsk& a, UniformValue& o, const ProgramAsks& program, bool& fromLeaf) const
+        {
+            o.token = 0;
+            if (mSpecial && special(a.name, o))
+                return true;
+            if (a.id == omw::wg::perf::NameTable::kNone)
+                return lookup(makeUniformName(a.name), o, nullptr, &fromLeaf);
+            return lookup(nameOf(a), o, &program, &fromLeaf);
+        }
+        static const UniformName& nameOf(const UniformAsk& a)
+        {
+            return gUniformNames.get(a.id, [&] {
+                UniformName nm = makeUniformName(a.name);
+                nm.sceneId = a.id;
+                return nm;
+            });
+        }
+        // Asked again even when nothing was applied: computed per draw from the State's matrices and
+        // this pass's clip convention (the builtins, OpenMW's remapped projectionMatrix).
+        static bool askedEveryDraw(const UniformAsk& a)
+        {
+            if (a.id == omw::wg::perf::NameTable::kNone)
+                return true;
+            const UniformName& n = nameOf(a);
+            return n.builtin != BuiltinUniform::None || n.projectionUniform;
+        }
+
+    public:
 
         // OT3-983: the scene's per-draw path: the name is resolved once per id for the run.
         bool uniformId(std::uint32_t id, std::string_view name, UniformValue& out) const override
         {
             if (special(name, out))
                 return true;
+            mScratchNext = mScratch.begin();
             if (id == omw::wg::perf::NameTable::kNone)
                 return lookup(makeUniformName(name), out);
             return lookup(gUniformNames.get(id,
@@ -950,13 +1077,15 @@ namespace
 
     protected:
         // A subclass's own values (the composite pass's flipped model-view, omw_wgFlipY), asked
-        // first by both paths; false: the state's.
+        // first by both paths; false: the state's. OT3-1025: a subclass that overrides it sets
+        // mSpecial (uniformsId asks it only then).
         virtual bool special(std::string_view name, UniformValue& out) const
         {
             (void)name;
             (void)out;
             return false;
         }
+        bool mSpecial = false;
 
     private:
         // The convention bits of the projection memo's key (its 17th double).
@@ -981,6 +1110,7 @@ namespace
                     r.d[i] = p.ptr()[i];
                     r.f[i] = static_cast<float>(p.ptr()[i]);
                 }
+                r.token = omw::wg::perf::newValueToken(); // OT3-1025: a memo hit keeps it
                 return r;
             });
             return into;
@@ -1008,6 +1138,7 @@ namespace
                     }
                     return set(out, mModelView, 16);
                 case BuiltinUniform::Projection:
+                    out.token = projection().token;
                     return set(out, projection().f, 16);
                 case BuiltinUniform::ModelViewProjection:
                     if (!(mHave & kHaveMvp))
@@ -1035,10 +1166,12 @@ namespace
                             for (int i = 0; i < 3; ++i)
                                 for (int j = 0; j < 3; ++j)
                                     n.f[i * 3 + j] = static_cast<float>(inv(j, i));
+                            n.token = omw::wg::perf::newValueToken(); // OT3-1025: a memo hit keeps it
                             return n;
                         });
                         mHave |= kHaveNormal;
                     }
+                    out.token = mNormal.token;
                     return set(out, mNormal.f, 9);
                 case BuiltinUniform::None:
                     break;
@@ -1046,16 +1179,28 @@ namespace
             return false;
         }
 
-        bool lookup(const UniformName& n, UniformValue& out) const
+        // `asks`: the draw's program slots when the caller found them (uniformsId), else null.
+        bool lookup(const UniformName& n, UniformValue& out, const ProgramAsks* asks = nullptr,
+            bool* leafAnswered = nullptr) const
         {
             if (n.builtin != BuiltinUniform::None)
                 return builtin(n.builtin, out);
             // GL's truth first (the program's last applied value), then what the state holds
             // (a uniform the GL compiler dropped as inactive has no location).
+            // OT3-1025: a uniform found at its program location carries that slot's value token; a
+            // leaf's (no location yet) none.
             bool fromLeaf = false;
-            const osg::Uniform* u = programUniform(mState, n);
+            std::uint64_t token = 0;
+            const osg::Uniform* u = asks && asks->slots && n.sceneId != omw::wg::perf::NameTable::kNone
+                ? slotUniform(*asks, n, token)
+                : programUniform(mState, n);
             if (!u)
+            {
+                token = 0;
                 u = leafUniform(mState, n.name, fromLeaf);
+                if (u && leafAnswered)
+                    *leafAnswered = true;
+            }
             if (!u)
                 return false;
             if (n.projectionUniform)
@@ -1069,8 +1214,11 @@ namespace
                 double gl[16];
                 for (int i = 0; i < 16; ++i)
                     gl[i] = (*f)[i];
-                return set(out, remapped(gProjectionUniformMemo, gl, mProjectionUniform).f, 16);
+                const RemappedProjection& rp = remapped(gProjectionUniformMemo, gl, mProjectionUniform);
+                out.token = rp.token; // the memo's (keyed by the values and the convention)
+                return set(out, rp.f, 16);
             }
+            out.token = token;
             if (const osg::FloatArray* f = u->getFloatArray())
                 return set(out, f->empty() ? nullptr : &(*f)[0], f->size());
             if (const osg::IntArray* i = u->getIntArray())
@@ -1089,8 +1237,13 @@ namespace
             }
             if (const osg::DoubleArray* d = u->getDoubleArray())
             {
-                mScratch.assign(d->begin(), d->end());
-                return set(out, mScratch.data(), mScratch.size());
+                // OT3-1025: one buffer per double uniform of a batch (uniformsId answers every ask
+                // before the scene reads any): a list whose buffers never move (std::list).
+                if (mScratchNext == mScratch.end())
+                    mScratchNext = mScratch.emplace(mScratch.end());
+                std::vector<float>& scratch = *mScratchNext++;
+                scratch.assign(d->begin(), d->end());
+                return set(out, scratch.data(), scratch.size());
             }
             return false;
         }
@@ -1158,7 +1311,8 @@ namespace
         mutable RemappedProjection mProjection;
         mutable NormalMatrix mNormal;
         mutable RemappedProjection mProjectionUniform;
-        mutable std::vector<float> mScratch;
+        mutable std::list<std::vector<float>> mScratch;
+        mutable std::list<std::vector<float>>::iterator mScratchNext = mScratch.end();
     };
 
     // ---- fixed-function state --------------------------------------------------------------------
@@ -1428,9 +1582,36 @@ namespace
     // (loud again) restores them even when nothing is recorded any more.
     omw::wg::glquiet::QuietExtensions<osg::GLExtensions> gQuietExtensions;
 
+    bool hiddenGlQuietNow()
+    {
+        return gQuietExtensions.quiet();
+    }
+
+    // OT3-1025: the value arrays of the State's builtin matrix uniforms, which OSG re-applies for
+    // every draw (State::applyModelViewAndProjectionUniformsIfRequired): the quiet stubs do not count
+    // their glUniform* calls (wg_glquiet.hpp gBuiltinUniformData). The arrays live as long as the
+    // State (set() writes into them).
+    void registerBuiltinUniforms(osg::State& state)
+    {
+        osg::Uniform* builtins[4] = { state.getModelViewMatrixUniform(), state.getModelViewProjectionMatrixUniform(),
+            state.getNormalMatrixUniform(), state.getProjectionMatrixUniform() };
+        for (int i = 0; i < 4; ++i)
+        {
+            const osg::FloatArray* f = builtins[i] ? builtins[i]->getFloatArray() : nullptr;
+            const void* data = f && !f->empty() ? static_cast<const void*>(&f->front()) : nullptr;
+            if (omw::wg::glquiet::gBuiltinUniformData[i] != data)
+            {
+                omw::wg::glquiet::gBuiltinUniformData[i] = data;
+                ++omw::wg::glquiet::gUniformApplies; // counted against other arrays until now
+            }
+        }
+    }
+
     void syncGlQuiet(osg::State* state)
     {
         const bool quiet = omw::wg::hiddenGlQuiet();
+        if (state)
+            registerBuiltinUniforms(*state);
         if (!state || quiet == gQuietExtensions.quiet())
             return;
         osg::GLExtensions* ext = osg::GLExtensions::Get(state->getContextID(), false);
@@ -2310,6 +2491,7 @@ namespace
         CompositeInputs(osg::State& state, const PassConvention& conv)
             : StateInputs(state, conv)
         {
+            mSpecial = true; // OT3-1025: special() has the flipped model-view
             osg::Matrixd mv = state.getModelViewMatrix();
             if (conv.flipY)
                 flipClipYColumn(mv.ptr());
@@ -2638,6 +2820,7 @@ namespace
             , mFlip(omw::wg::post::clipFlipFor(io.dst))
             , mDistortion(distortion)
         {
+            mSpecial = true; // OT3-1025: special() has omw_wgFlipY
         }
 
     protected:

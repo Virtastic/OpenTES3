@@ -509,6 +509,72 @@ namespace omw::wg::glquiet
         }
     };
 
+    // ---- OT3-1025: which uniform values moved, from the swallowed glUniform* calls ------------------
+    // OSG changes a value it holds as applied to a GL program (PerContextProgram's last-applied list,
+    // what the bridge reads) only in PerContextProgram::apply, and only together with a glUniform*
+    // call (osg::Uniform::apply through the context's GLExtensions, i.e. these stubs while quiet). So
+    // while quiet, gUniformApplies counts every swallowed glUniform* call whose values are not one of
+    // the State's builtin matrices (osg_ModelViewMatrix, osg_ModelViewProjectionMatrix,
+    // osg_NormalMatrix, osg_ProjectionMatrix: re-applied for every draw, and computed by the bridge
+    // itself): while it stands still, no non-builtin uniform OSG holds as applied changed, in any
+    // program. The bridge (StateInputs::uniformsId) then keeps a block's previous answers instead of
+    // asking each uniform again. gBuiltinUniformData holds the builtins' value arrays (the pointer
+    // osg::Uniform::apply passes; the bridge sets them from its State); a call without a pointer
+    // (glUniform1f, ...) always counts. silence() and restore() move it too: nothing is counted
+    // while loud, so no answer kept from before may be trusted after.
+    inline std::uint64_t gUniformApplies = 0;
+    inline const void* gBuiltinUniformData[4] = {};
+
+    inline bool builtinUniformData(const void* p)
+    {
+        for (const void* b : gBuiltinUniformData)
+            if (b && b == p)
+                return true;
+        return false;
+    }
+    template <class T>
+    const void* lastPointer(T a, const void* last)
+    {
+        if constexpr (std::is_pointer_v<T>)
+            return static_cast<const void*>(a);
+        else
+            return last;
+    }
+
+    template <class P>
+    struct UniformNoop;
+    template <class R, class... A>
+    struct UniformNoop<R (*)(A...)>
+    {
+        static R call(A... a)
+        {
+            ++gSkippedStateCalls;
+            const void* values = nullptr;
+            ((values = lastPointer(a, values)), ...);
+            if (!values || !builtinUniformData(values))
+                ++gUniformApplies;
+            if constexpr (!std::is_void_v<R>)
+                return R();
+        }
+    };
+    // The glUniform* members get UniformNoop, the others Noop.
+    constexpr bool uniformCall(const char* name)
+    {
+        const char* prefix = "glUniform";
+        for (; *prefix; ++prefix, ++name)
+            if (*name != *prefix)
+                return false;
+        return true;
+    }
+    template <bool kUniform, class P>
+    constexpr P stubFor()
+    {
+        if constexpr (kUniform)
+            return &UniformNoop<P>::call;
+        else
+            return &Noop<P>::call;
+    }
+
     // Holds the originals of an osg::GLExtensions-shaped object's members above while they point at
     // the stubs. silence(): each non-null member is saved and replaced (a null one, a function the
     // context lacks, stays null: OSG tests some of them); idempotent. restore(): each member that
@@ -526,10 +592,11 @@ namespace omw::wg::glquiet
 #define OMW_WG_SILENCE(name)                                                                       \
     mSaved.name = e.name;                                                                          \
     if (e.name)                                                                                    \
-        e.name = &Noop<decltype(e.name)>::call;
+        e.name = stubFor<uniformCall(#name), decltype(e.name)>();
             OMW_WG_QUIET_EXT_CALLS(OMW_WG_SILENCE)
 #undef OMW_WG_SILENCE
             mQuiet = true;
+            ++gUniformApplies; // OT3-1025: from here on the stubs count
         }
 
         void restore(Ext& e)
@@ -537,11 +604,12 @@ namespace omw::wg::glquiet
             if (!mQuiet)
                 return;
 #define OMW_WG_RESTORE(name)                                                                       \
-    if (e.name == &Noop<decltype(e.name)>::call)                                                   \
+    if (e.name == stubFor<uniformCall(#name), decltype(e.name)>())                                 \
         e.name = mSaved.name;
             OMW_WG_QUIET_EXT_CALLS(OMW_WG_RESTORE)
 #undef OMW_WG_RESTORE
             mQuiet = false;
+            ++gUniformApplies; // OT3-1025: nothing is counted while loud
         }
 
     private:
