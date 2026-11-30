@@ -191,6 +191,11 @@ namespace
             if (!cam.init)
             {
                 ::glGenQueries(static_cast<GLsizei>(cellCount), cam.ids);
+                // A lost WebGL2 context hands out id 0 (no WebGLQuery): beginQuery/getQueryParameter
+                // would then throw a TypeError inside the frame. Try again on a later frame instead.
+                for (std::uint32_t c = 0; c < cellCount; ++c)
+                    if (cam.ids[c] == 0)
+                        return;
                 cam.contextID = state.getContextID();
                 cam.init = true;
             }

@@ -132,3 +132,11 @@ test('OT3-925: the grid queries call WebGL2\'s own query functions, never osg::G
   const inc = su.indexOf('#include <GLES3/gl3.h>');
   assert.ok(inc > 0 && webBlockAround(su, inc), 'GLES3/gl3.h is included inside #ifdef __EMSCRIPTEN__');
 });
+
+test('OT3-925 review: a lost context (query id 0) never reaches beginQuery: the camera retries on a later frame', opts, () => {
+  const src = read(skyutilPath);
+  const gen = src.indexOf('::glGenQueries(');
+  const init = src.indexOf('cam.init = true;', gen);
+  assert.ok(gen > 0 && init > gen, 'glGenQueries then init');
+  assert.match(src.slice(gen, init), /if \(cam\.ids\[c\] == 0\)\s*\n\s*return;/, 'an id of 0 leaves the camera uninitialised');
+});
