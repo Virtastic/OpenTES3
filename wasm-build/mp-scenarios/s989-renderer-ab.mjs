@@ -115,9 +115,11 @@ export const serverRules = SERVER_RULES;
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const errMsg = (e) => String(e?.message ?? e).split('\n')[0].slice(0, 400);
 // Displayed frames over a window (rAF deltas) and, on WebGPU, the frames the engine presented
-// over the same window (Module._omw_webgpu_frames, s992): null where the page cannot say.
+// over the same window (Module._omw_webgpu_frames, s992): null where the page cannot say. OT3-257: only
+// when the page chose WebGPU (window.__omwRenderer.chosen) -- a WebGPU bake exports the counter to its
+// WebGL2 clients too, where it never moves, and 79e64d7's s989 called all three WebGL2 scenes dead.
 const sampleFrames = (ms) => `new Promise(function(r){var d=[],last=null,end=performance.now()+${ms};`
-  + 'var M=window.Module,g=(M&&M._omw_webgpu_frames)?function(){return Number(M._omw_webgpu_frames());}:null,f0=g?g():null;'
+  + 'var M=window.Module,R=window.__omwRenderer,g=(M&&M._omw_webgpu_frames&&R&&R.chosen===\'webgpu\')?function(){return Number(M._omw_webgpu_frames());}:null,f0=g?g():null;'
   + 'function f(t){if(last!==null)d.push(+(t-last).toFixed(3));last=t;if(t<end)requestAnimationFrame(f);else r(JSON.stringify({d:d,presented:g?g()-f0:null}));}'
   + 'requestAnimationFrame(f);})';
 const TAB_MEM = '(async function(){ if (!window.crossOriginIsolated || !performance.measureUserAgentSpecificMemory) return null;'

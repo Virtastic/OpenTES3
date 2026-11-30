@@ -161,3 +161,13 @@ test('OT3-257 dead client: an empty requestAnimationFrame is "the engine is not 
   const w = r.abVerdict({ machine: 'arc', scenes: [{ scene: 'Balmora', runs: { webgl2: posed }, parity: [] }] });
   assert.deepEqual(w.failures, ['Balmora webgl2: Clear not filed in West Gash Region (ChangeWeather on a_siltstrider)', 'Balmora webgl2 river: pose: pose not reached after 4 tries']);
 });
+
+// OT3-257: s989 on webgpu-79e64d7 (2026-11-30) failed its three WebGL2 scenes with "the engine is not
+// drawing: 0 WebGPU frames presented": a WebGPU bake exports Module._omw_webgpu_frames to its WebGL2
+// clients too, where it never moves. The probe reads it only when the page chose WebGPU.
+test('s989 counts presented WebGPU frames only on a client the page put on WebGPU', opts, () => {
+  const src = readFileSync(join(WB, 'mp-scenarios', 's989-renderer-ab.mjs'), 'utf8');
+  const probe = (src.match(/const sampleFrames = [\s\S]*?requestAnimationFrame\(f\);\}\)'/) ?? [''])[0];
+  assert.ok(probe, 'sampleFrames not found in s989');
+  assert.match(probe, /_omw_webgpu_frames&&R&&R\.chosen===\\'webgpu\\'/, 'the presented counter is read on a WebGL2 client');
+});
