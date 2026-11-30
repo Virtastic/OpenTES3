@@ -161,6 +161,45 @@ the BSAs, a starting point for a visual check, not a verified match.
 Degenerate triangles (86 shape entries; the largest are `meshes/e/magic_area_poison.nif` Tri GeoSphere02 x576/576, then dremora BODY 15 and the armour skins): removed at load by the mesh cleanup
 pass (OT3-210, `[Models] mesh cleanup`), so no row is needed while that pass is on.
 
+### Repeated triangles (OT3-1015): dropped by the cleanup pass, never a hand entry
+
+A shape that lists the very same triangle twice draws it twice: wasted work, and on a blended
+shape the alpha doubles where the copy lies. `Nif::cleanupFile` drops the later copy
+(`Nif::dropRepeatedTriangles`), behind the same server-set `[Models] mesh cleanup` switch, so the
+browser and the sim peer load the same triangles:
+
+- a copy is a triangle whose corners, rotated with the winding kept, are the same vertices: equal
+  position, normal, colour and every UV set (exact float equality, -0 = +0, NaN equal to nothing).
+  The reverse winding is a back face and stays; a copy on a vertex with another UV, normal or
+  colour draws something else and stays;
+- only a drawn `NiTriShape` outside every `RootCollisionNode` subtree, with no skin, one parent and
+  data no other geometry uses; a shape with a controller (a morpher moves vertices one by one) only
+  loses copies on the very same vertex indices;
+- it runs after the mesh fix list. The hand z-fight entries (OT3-214) drop only copies whose
+  corners differ (never bit-identical ones), so the two never act on the same face, and their
+  `drop_triangle` indices still name the retail order.
+
+Retail (Morrowind + Tribunal + Bloodmoon, 7319 NIFs, 31198 shapes the rule reaches, 3.53 M
+triangles): **209 meshes, 1165 triangles dropped** (`ex_dae_mehrunesdagon` 93,
+`a_nordicmail_greaves_gnd` 56, `ex_dae_sheogorath` 46, `in_mh_int_stairs_01` 44, `in_om_skullpile`
+32, the Hlaalu halls, the Mournhold palace and bazaar, ...). Over every tri-shape data block with no
+eligibility rule the same-winding repeats are 296 meshes / 1908 triangles; the rest sit in collision
+subtrees, skinned shapes (bodies, armour) or shared data and are left alone. A further 65 meshes have
+copies at the same positions with other UVs, normals or colours: not touched.
+Of the 70 hand-fixed meshes 4 also have repeats; applying their hand entries first changes nothing the
+rule drops (the retail test checks it).
+
+Load cost: the whole retail set (every shape of every vanilla NIF, once) takes about 185 ms with the
+-O1 host build and 130 ms at -O2, cold cache, i.e. about 40-55 ns a triangle, spread over the loads
+(a mesh is cleaned once, when first parsed; nothing at boot). A shape without two equal corner
+hashes (almost all) returns after one linear pass.
+
+Measure and cross-check: `node server/tools/mesh-cost.mjs --data-dir <Data Files> --repeated
+[--repeated-dump <file>]` lists the meshes; with the dump,
+`OMW_REPEATED_TRIS_DUMP=<file> ci/capped.sh 4 -- bash wasm-build/nif-hosttest/run.sh` checks that the
+C++ rule keeps exactly the triangles the tool keeps on every retail shape and prints the time. The
+dump holds retail vertex data: write it outside the repo and delete it after.
+
 ## Not covered
 
 - Seams, broken UV islands and vertex-normal discontinuities that are not NaN or zero: need

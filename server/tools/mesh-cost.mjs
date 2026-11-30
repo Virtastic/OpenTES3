@@ -30,9 +30,16 @@
 // entry per top-list mesh with an "alpha test instead" row (blended shapes on binary alpha), keyed
 // by the retail file's content hash, less the meshes the list's `alpha-exclude:` lines name. It
 // writes mesh paths, shape names and hashes, nothing else.
+//
+// OT3-1015: --repeated lists the triangles the OT3-210 cleanup pass drops as repeats (the same
+// rule as Nif::dropRepeatedTriangles, after the fix list's hand entries) over every vanilla NIF;
+// --repeated-dump <file> also writes every shape it reaches for the C++ cross-check
+// (wasm-build/nif-hosttest, OMW_REPEATED_TRIS_DUMP). That file holds retail vertex data: keep it
+// out of the repo and delete it after.
 
 import { closeSync, openSync, readFileSync, readSync, writeFileSync, existsSync } from 'node:fs';
 import { join, basename } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { readRecords, sub, zstr } from './esm-reader.mjs';
 
 // ---------------------------------------------------------------------------------------- BSA
@@ -889,6 +896,164 @@ export function applyHandFixes(nif, fixes) {
   return { applied, skipped };
 }
 
+// --------------------------------------------------------------- OT3-1015: repeated triangles
+
+const F32 = new Float32Array(1), U32 = new Uint32Array(F32.buffer);
+/** A float32's bits for exact comparison; -0 and +0 are one value (as with ==). */
+const f32bits = (x) => { F32[0] = x; const u = U32[0]; return (u & 0x7fffffff) === 0 ? 0 : u; };
+
+/** The OT3-210 degenerate-triangle rule (Nif::cleanupFile's cleanTriangles) on a tridata block. */
+export function cleanDegenerate(d) {
+  const t = d.tris, out = [];
+  const nv = d.verts ? d.verts.length / 3 : 0;
+  const same = (a, b) => d.verts[3 * a] === d.verts[3 * b] && d.verts[3 * a + 1] === d.verts[3 * b + 1] && d.verts[3 * a + 2] === d.verts[3 * b + 2];
+  for (let i = 0; i + 2 < t.length; i += 3) {
+    const a = t[i], b = t[i + 1], c = t[i + 2];
+    if (a === b || b === c || a === c || a >= nv || b >= nv || c >= nv || same(a, b) || same(b, c) || same(a, c)) continue;
+    out.push(a, b, c);
+  }
+  return Uint16Array.from(out);
+}
+
+/**
+ * Nif::dropRepeatedTriangles, the same rule in the same order: the later copy of a triangle whose
+ * corners, rotated with the winding kept, are the same vertices (same indices when
+ * `sameIndicesOnly`, else equal position, normal, colour and UVs, exactly) is dropped.
+ * Returns { tris (kept, in order), dropped: [triangle indices] }.
+ */
+export function dropRepeated(d, tris, sameIndicesOnly) {
+  const nv = d.verts ? d.verts.length / 3 : 0;
+  const n = Math.floor(tris.length / 3);
+  if (n < 2) return { tris, dropped: [] };
+  const attr = [];
+  if (d.normals) attr.push([d.normals, 3, 0]);
+  if (d.colors) attr.push([d.colors, 4, 0]);
+  for (let u = 0; u < (d.uvs ? d.uvSets : 0); u++) attr.push([d.uvs, 2, u * 2 * nv]);
+  const eq = (x, y) => f32bits(x) === f32bits(y) && x === x;
+  const sameVertex = (a, b) => {
+    if (a === b) return true;
+    if (sameIndicesOnly) return false;
+    for (let k = 0; k < 3; k++) if (!eq(d.verts[3 * a + k], d.verts[3 * b + k])) return false;
+    for (const [arr, w, off] of attr) for (let k = 0; k < w; k++) if (!eq(arr[off + w * a + k], arr[off + w * b + k])) return false;
+    return true;
+  };
+  const groups = new Map(); // corner positions (rotated, smallest first) -> [{ t, c }]
+  const drop = new Set();
+  for (let t = 0; t < n; t++) {
+    const c = [tris[3 * t], tris[3 * t + 1], tris[3 * t + 2]];
+    if (c.some((i) => i >= nv)) continue;
+    const pos = c.map((i) => [0, 1, 2].map((k) => d.verts[3 * i + k]));
+    if (pos.flat().some((x) => x !== x)) continue;
+    const bits = pos.map((p) => p.map(f32bits));
+    const cmp = (x, y) => { for (let k = 0; k < 3; k++) if (x[k] !== y[k]) return x[k] < y[k] ? -1 : 1; return 0; };
+    if (!cmp(bits[0], bits[1]) || !cmp(bits[1], bits[2]) || !cmp(bits[0], bits[2])) continue;
+    let first = 0;
+    for (let i = 1; i < 3; i++) if (cmp(bits[i], bits[first]) < 0) first = i;
+    const rc = [0, 1, 2].map((i) => c[(first + i) % 3]);
+    const key = [0, 1, 2].map((i) => bits[(first + i) % 3].join(',')).join('|');
+    const g = groups.get(key);
+    if (!g) { groups.set(key, [rc]); continue; }
+    if (g.some((o) => o.every((v, k) => sameVertex(v, rc[k])))) drop.add(t); else g.push(rc);
+  }
+  if (!drop.size) return { tris, dropped: [] };
+  const out = [];
+  for (let t = 0; t < n; t++) if (!drop.has(t)) out.push(tris[3 * t], tris[3 * t + 1], tris[3 * t + 2]);
+  return { tris: Uint16Array.from(out), dropped: [...drop] };
+}
+
+/**
+ * The repeated triangles Nif::cleanupFile drops from a parsed NIF (OT3-1015), after its degenerate
+ * rule: [{ block, name, data, sameIndicesOnly, before (tris after the degenerate rule), tris (kept), dropped }]
+ * for every shape it touches. The shapes: an NiTriShape reached once from a root, not inside a
+ * RootCollisionNode, with no skin, one parent, and data no other geometry uses.
+ */
+export function repeatedTrianglePlan(nif, { all = false } = {}) {
+  const B = nif.blocks;
+  const at = (i) => (i >= 0 && i < B.length ? B[i] : undefined);
+  const dataUse = new Map(), parents = new Map(), reach = new Map();
+  for (const b of B) {
+    if (b.kind === 'shape' && b.data >= 0) dataUse.set(b.data, (dataUse.get(b.data) ?? 0) + 1);
+    if (b.kind === 'node') for (const c of b.children) if (at(c)) parents.set(c, (parents.get(c) ?? 0) + 1);
+  }
+  const path = new Set();
+  const walk = (i, inCollision, depth) => {
+    const o = at(i);
+    if (!o) return;
+    if (o.type === 'NiTriShape') {
+      const r = reach.get(i) ?? { times: 0, coll: false };
+      r.times++; r.coll ||= inCollision; reach.set(i, r);
+      return;
+    }
+    if (o.kind !== 'node' || path.has(i) || depth > 64) return;
+    path.add(i);
+    for (const c of o.children) walk(c, inCollision || o.type === 'RootCollisionNode', depth + 1);
+    path.delete(i);
+  };
+  for (const r of nif.roots) walk(r, false, 0);
+  const out = [];
+  for (const [i, r] of [...reach].sort((a, b) => a[0] - b[0])) {
+    const o = B[i], d = at(o.data);
+    if (r.coll || r.times !== 1 || (parents.get(i) ?? 0) > 1 || o.skin >= 0 || !d || d.kind !== 'tridata' || d.strips || !d.verts || dataUse.get(o.data) !== 1) continue;
+    const before = cleanDegenerate(d);
+    const res = dropRepeated(d, before, o.ctrl >= 0);
+    if (all || res.dropped.length) out.push({ block: i, name: o.name, data: o.data, sameIndicesOnly: o.ctrl >= 0, before, tris: res.tris, dropped: res.dropped });
+  }
+  return out;
+}
+
+/**
+ * The repeated triangles of every vanilla NIF as the engine loads it: the mesh fix list's hand
+ * entries applied first (on a hash match, as Nif::applyMeshFixes), then Nif::cleanupFile's rules.
+ * Returns { stats, meshes: [{ path, dropped, before: dropped with no fix applied, handFixed }] }
+ * and, with `dump`, writes every reached shape for the C++ cross-check (testcleanup.cpp
+ * NifCleanupRetail; the file holds retail vertex data: keep it out of the repo and delete it).
+ */
+export function repeatedSurvey({ dataDir, fixList = '', dump = '' }) {
+  const bsas = ['Morrowind.bsa', 'Tribunal.bsa', 'Bloodmoon.bsa'].map((n) => join(dataDir, n)).filter(existsSync);
+  if (!bsas.length) throw new Error(`${dataDir}: no retail BSA`);
+  const hand = new Map(parseHandBlock(fixList).map((e) => [e.mesh.toLowerCase().replace(/\//g, '\\'), e]));
+  const vfs = openArchives(bsas);
+  const stats = { nifs: 0, shapes: 0, tris: 0, meshes: 0, dropped: 0, indexOnlyShapes: 0, handMeshes: 0, handMeshesWithRepeats: 0, handChanged: 0 };
+  const meshes = [];
+  const parts = [];
+  const u8 = (v) => Buffer.from([v]);
+  const u32 = (v) => { const b = Buffer.alloc(4); b.writeUInt32LE(v); return b; };
+  const fl = (a) => Buffer.from(Float32Array.from(a).buffer);
+  const sh = (a) => Buffer.from(Uint16Array.from(a).buffer);
+  try {
+    for (const name of [...vfs.files.keys()].sort()) {
+      if (!name.endsWith('.nif')) continue;
+      stats.nifs++;
+      const buf = vfs.read(name);
+      const before = repeatedTrianglePlan(parseNif(buf));
+      const nif = parseNif(buf);
+      const e = hand.get(name);
+      let handFixed = false;
+      if (e && nifHashHex(buf) === e.hash) { applyHandFixes(nif, e.fixes); handFixed = true; stats.handMeshes++; }
+      const plan = repeatedTrianglePlan(nif, { all: true });
+      let dropped = 0;
+      for (const p of plan) {
+        stats.shapes++; stats.tris += p.before.length / 3; dropped += p.dropped.length;
+        if (p.sameIndicesOnly) stats.indexOnlyShapes++;
+        if (dump) {
+          const d = nif.blocks[p.data], nv = d.verts.length / 3;
+          parts.push(u8(p.sameIndicesOnly ? 1 : 0), u8((d.normals ? 1 : 0) | (d.colors ? 2 : 0)), u32(nv), u32(d.uvs ? d.uvSets : 0), fl(d.verts));
+          if (d.normals) parts.push(fl(d.normals));
+          if (d.colors) parts.push(fl(d.colors));
+          if (d.uvs) parts.push(fl(d.uvs.subarray(0, 2 * nv * d.uvSets)));
+          parts.push(u32(p.before.length), sh(p.before), u32(p.tris.length), sh(p.tris));
+        }
+      }
+      const was = before.reduce((a, p) => a + p.dropped.length, 0);
+      if (handFixed) { if (dropped) stats.handMeshesWithRepeats++; if (dropped !== was) stats.handChanged++; }
+      if (dropped) { stats.meshes++; stats.dropped += dropped; meshes.push({ path: name, dropped, before: was, handFixed }); }
+    }
+  } finally { vfs.close(); }
+  if (dump) writeFileSync(dump, Buffer.concat([Buffer.from('OT3RTRI1', 'latin1'), u32(stats.shapes), ...parts]));
+  meshes.sort((a, b) => b.dropped - a.dropped || a.path.localeCompare(b.path));
+  return { stats, meshes };
+}
+
 /** The entries of a hand-fix YAML block back as [{ mesh, hash, fixes }] (the block's own flow form). */
 export function parseHandBlock(text) {
   const a = text.indexOf(HAND_BEGIN), b = text.indexOf(HAND_END);
@@ -1189,7 +1354,15 @@ if (isMain) {
   const args = process.argv.slice(2);
   const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
   const dataDir = opt('--data-dir');
-  if (!dataDir) { console.error('usage: node tools/mesh-cost.mjs --data-dir <Data Files> [--out file.md] [--json file] [--top 100] [--alpha-fixes meshfixes.yaml] [--hand-fixes meshfixes.yaml]'); process.exit(2); }
+  if (!dataDir) { console.error('usage: node tools/mesh-cost.mjs --data-dir <Data Files> [--out file.md] [--json file] [--top 100] [--alpha-fixes meshfixes.yaml] [--hand-fixes meshfixes.yaml]\n       node tools/mesh-cost.mjs --data-dir <Data Files> --repeated [--fix-list meshfixes.yaml] [--repeated-dump file]'); process.exit(2); }
+  if (args.includes('--repeated')) {
+    // OT3-1015: the repeated triangles the cleanup pass drops, over every vanilla NIF.
+    const list = opt('--fix-list') ?? fileURLToPath(new URL('../../openmw/files/data/meshfixes/meshfixes.yaml', import.meta.url));
+    const res = repeatedSurvey({ dataDir, fixList: existsSync(list) ? readFileSync(list, 'utf8') : '', dump: opt('--repeated-dump') ?? '' });
+    console.log(JSON.stringify(res.stats));
+    for (const m of res.meshes) console.log(`${m.dropped}\t${m.path}${m.handFixed ? '\t(hand-fixed)' : ''}`);
+    process.exit(0);
+  }
   const alpha = opt('--alpha-fixes');
   const hand = opt('--hand-fixes');
   const res = run({ dataDir, top: Number(opt('--top') ?? 100), exclude: alpha && existsSync(alpha) ? alphaExcludes(readFileSync(alpha, 'utf8')) : new Set(),

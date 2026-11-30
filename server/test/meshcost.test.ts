@@ -14,7 +14,7 @@ import { writeBsa } from '../src/core/bsa-pack';
 import {
   ALPHA_BEGIN, ALPHA_END, HAND_BEGIN, HAND_END, alphaExcludes, alphaFixPlan, applyHandFixes, f32str, handExcludes, handFixPlan, handFixYaml, parseHandBlock, replaceHandBlock, alphaFixYaml, analyseNif, canOptimize, countPlacements, isFlora, murmur3x64,
   nifHashHex, openArchives, parseBsaDirectory, parseNif, partialAlpha, replaceAlphaBlock, resolveTexture, run,
-  scoreMesh, textureInfo,
+  scoreMesh, textureInfo, repeatedTrianglePlan, repeatedSurvey,
 // @ts-expect-error plain ESM tool, no types
 } from '../tools/mesh-cost.mjs';
 
@@ -339,6 +339,36 @@ function defectNif() {
   ]);
 }
 
+// OT3-1015: the cleanup pass's repeated-triangle rule, the same as Nif::dropRepeatedTriangles
+// (testcleanup.cpp; NifCleanupRetail checks both agree on every retail shape).
+test('repeatedTrianglePlan: the later copy in the same winding goes; back faces, other UVs, collision and shared data stay', () => {
+  const buf = nif([
+    node('Root', [1, 2, 3, 4, 5]), // 0
+    shape('A', 6, []), // 1
+    shape('Ctrl', 7, [], { ctrl: 6 }), // 2: controlled: the very same indices only
+    node('Collision', [8], [], {}, 'RootCollisionNode'), // 3
+    shape('S1', 9, []), // 4
+    shape('S2', 9, []), // 5: shares 9 with S1
+    // 6: copy, rotated copy, back face, a copy on vertex 4 (vertex 0 again, every attribute equal), a degenerate one
+    triData([[0, 1, 2], [2, 0, 1], [0, 2, 1], [4, 1, 2], [0, 0, 1]], true),
+    triData([[4, 1, 2], [1, 2, 0]], true), // 7
+    shape('Coll', 10, []), // 8
+    triData([[0, 1, 2]]), // 9
+    triData([[0, 1, 2]]), // 10
+  ]);
+  const plan = repeatedTrianglePlan(parseNif(buf));
+  assert.deepEqual(plan.map((p: Any) => [p.name, p.sameIndicesOnly, p.dropped, [...p.tris]]), [
+    ['A', false, [2, 3, 5], [0, 1, 2, 0, 2, 3, 0, 2, 1]],
+    ['Ctrl', true, [3], [0, 1, 2, 0, 2, 3, 4, 1, 2]],
+  ]);
+  // A copy whose vertex differs in its UV is another triangle (it would draw another texel).
+  const uv = parseNif(nif([node('Root', [1]), shape('A', 2, []), triData([[4, 1, 2]], true)]));
+  uv.blocks[2].uvs[8] = 0.5;
+  assert.deepEqual(repeatedTrianglePlan(uv), []);
+  // all: every shape the rule reaches, with or without copies.
+  assert.deepEqual(repeatedTrianglePlan(parseNif(buf), { all: true }).map((p: Any) => p.name), ['A', 'Ctrl']);
+});
+
 test('handFixPlan: a slit across a flat face is welded, a z-fight dropped; layers, exact copies, markers and ambiguous names left alone', () => {
   // With a unique name the floor's slit is found; the second "Floor" makes the name ambiguous.
   const ambiguous = handFixPlan(parseNif(defectNif()));
@@ -504,5 +534,25 @@ test('retail: every vanilla NIF walks to its end, and the flora rank where docs/
         assert.deepEqual([left.seams.length, left.zfights.length], [0, 0], `${e.mesh}: fixed${planned.seamsLeft ? ` (${planned.seamsLeft} seams the weld could not take stay as they are)` : ''}`);
       }
     } finally { vfs.close(); }
+  }
+});
+
+test('retail: the repeated triangles the cleanup pass drops, and none of them is a hand fix\'s (OT3-1015)', { skip: !existsSync(join(MWDATA, 'Morrowind.bsa')) && 'no retail data (play/mwdata)' }, () => {
+  const yaml = existsSync(MESHFIXES) ? readFileSync(MESHFIXES, 'utf8') : '';
+  const { stats, meshes } = repeatedSurvey({ dataDir: MWDATA, fixList: yaml });
+  assert.ok(stats.nifs > 7000);
+  // 2026-11-30: 209 meshes, 1165 triangles, of 3.5 M in 31198 reached shapes.
+  assert.ok(stats.meshes >= 150 && stats.meshes <= 300, `${stats.meshes} meshes`);
+  assert.ok(stats.dropped >= 1000 && stats.dropped <= 2000, `${stats.dropped} triangles`);
+  const at = (p: string) => meshes.find((m: Any) => m.path === p);
+  assert.ok(at('meshes\\x\\ex_dae_mehrunesdagon.nif')?.dropped >= 80);
+  assert.ok(at('meshes\\x\\ex_dae_sheogorath.nif')?.dropped >= 40);
+  if (yaml) {
+    // Every hand-fixed mesh is the retail file the list names, and applying its entries first
+    // (as the engine does) changes nothing the rule drops: a hand fix never removes a repeat,
+    // and the rule never touches a face a hand fix is about.
+    assert.equal(stats.handMeshes, parseHandBlock(yaml).length);
+    assert.equal(stats.handChanged, 0);
+    for (const m of meshes) if (m.handFixed) assert.equal(m.dropped, m.before, m.path);
   }
 });

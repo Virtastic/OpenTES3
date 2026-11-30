@@ -3,12 +3,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 #
 # OT3-964: run the mesh fix list's gtest (openmw/apps/components_tests/nif/testmeshfixes.cpp)
+# and, since OT3-1015, the load-time cleanup pass's (testcleanup.cpp: cleanup.cpp)
 # natively with g++, without a native OpenMW build. It compiles meshfixes.cpp and the test file
 # against the OSG headers of deps/wasm64 (header-only use: Vec2f/Vec3f), yaml-cpp and googletest
 # at the exact archives openmw/extern/CMakeLists.txt pins (fetched once into $CACHE, checked by
 # SHA-512), and stubs.cpp for the NIF record vtables.
 #
 #   ci/capped.sh 4 -- bash wasm-build/nif-hosttest/run.sh
+#
+# OMW_REPEATED_TRIS_DUMP=<file> (from `node server/tools/mesh-cost.mjs --data-dir <Data Files>
+# --repeated --repeated-dump <file>`) also runs the OT3-1015 retail cross-check and prints its time.
 #
 # Needs g++ 13+ (std::format), curl, unzip. DEPS=<dir with include/osg> overrides deps/wasm64.
 set -euo pipefail
@@ -51,6 +55,9 @@ INC=(-I"$O" -I"$O/extern" -I"$O/apps/components_tests" -I"$DEPS/include" -I"$CAC
 $CXX -Wall -Wextra -c "${INC[@]}" "$O/components/nif/meshfixes.cpp" -o "$OBJ/meshfixes.o"
 $CXX -c "${INC[@]}" -DOPENMW_MESHFIXES_YAML="\"$O/files/data/meshfixes/meshfixes.yaml\"" \
   "$O/apps/components_tests/nif/testmeshfixes.cpp" -o "$OBJ/testmeshfixes.o"
+$CXX -Wall -Wextra -c "${INC[@]}" "$O/components/nif/cleanup.cpp" -o "$OBJ/cleanup.o"
+$CXX -c "${INC[@]}" "$O/apps/components_tests/nif/testcleanup.cpp" -o "$OBJ/testcleanup.o"
 $CXX -c "${INC[@]}" "$ROOT/wasm-build/nif-hosttest/stubs.cpp" -o "$OBJ/stubs.o"
-${CXX%% *} -o "$OBJ/meshfixes-test" "$OBJ/meshfixes.o" "$OBJ/testmeshfixes.o" "$OBJ/stubs.o" "$OBJ"/libs/*.o -lpthread
+${CXX%% *} -o "$OBJ/meshfixes-test" "$OBJ/meshfixes.o" "$OBJ/testmeshfixes.o" "$OBJ/cleanup.o" "$OBJ/testcleanup.o" \
+  "$OBJ/stubs.o" "$OBJ"/libs/*.o -lpthread
 "$OBJ/meshfixes-test" "$@"

@@ -75,7 +75,8 @@ namespace Resource
             const Nif::CleanupStats stats = Nif::cleanupFile(*file);
             if (stats.total() != 0)
                 Log(Debug::Verbose) << "Mesh cleanup " << name.value() << ": " << stats.mDegenerateTriangles
-                                    << " degenerate triangles, " << stats.mEmptyShapes << " empty shapes, "
+                                    << " degenerate triangles, " << stats.mRepeatedTriangles
+                                    << " repeated triangles, " << stats.mEmptyShapes << " empty shapes, "
                                     << stats.mEmptyNodes << " empty nodes, " << stats.mRedundantProperties
                                     << " redundant properties";
         }
