@@ -786,6 +786,41 @@ miss lasts. The expected unused set: `reflectionMap`, `lastShader`, `opaqueDepth
 set under the legacy lighting the web runs) and `alphaRef` where no alpha test is set are expected as glDefault
 or unused, whichever the GL compiler made of them.
 
+**The minimap and the far land, root causes (OT3-982, 2026-11-30, unbaked).** The 79e64d78 s992
+client logs (rc-wg644 `harness-out/client-walk-*.log`) settle both. (5) The minimap: every WebGPU
+local map render lost its frames. The local map camera culls `Mask_SimpleWater`, so it draws the
+simple water (water.cpp `geom2`), a child of the shader water's "Water Root", whose stateset puts the
+refraction DEPTH texture on unit 3. The simple water's objects shader declares `reflectionMap` and
+`lastShader` (`lib/core/fragment.glsl`) and never reads them; `lastShader` has no sampler uniform,
+and the old unit choice for an unset sampler was its declaration index (3), so the draw bound the
+depth target under a Float binding: "None of the supported sample types (UnfilterableFloat|Depth) of
+[Texture "omw-rtt"]", an invalid bind group, and the whole command buffer of the frame refused at
+the submit. The errors come in batches of 2 to 5 (the local map camera's frames) right after each map
+request and never before the first `rtt pass 'LocalMap'`. OT3-984 (41917c01) binds the default when
+a texture cannot be bound as declared; the source is now fixed too: `bindResources` picks the unit as
+GL reads it (scene_logic `samplerChoice`, the GL program asked once per program and texture through
+`SamplerGlCache`): a sampler the GL compiler dropped gets the declared type's default (no unit, no
+texture lookup: also ~3.7k lookups a frame fewer on the Balmora exteriors), an unset one that GL reads
+takes unit 0 (GLSL ES: a sampler uniform starts at 0), a set one its value. (6) The cells around
+the start had a black minimap for the whole session: their maps are requested at the end of the first
+cell load, before the WebGPU device is up ("Local map: RTT camera created" 19:39.6, "[gpu] device
+ready" after 19:42), so the camera's frames went to the hidden GL context, and `requestMap` does not
+render a segment twice for the same neighbours. Under `OMW_WEBGPU`, `CameraLocalUpdateCallback`
+holds the camera's frame count while `MWRender::WebGpu::holdOneShotRtt()` (the device is starting,
+`omw::wg::deviceStarting`) says so, at most 1200 update traversals. (7) The far land, what (1) did not
+fix: `stageClearOf` read RenderInfo's camera stack, but SceneView draws the pre-render stages
+(`drawPreRenderStages`) BEFORE the view's stage pushes its camera, so for the sky RTT and the water
+RTTs the stack held only the RTT camera itself and they still cleared (0,0,0,1) ("rtt pass
+'SkyCamera' ... clear colour rgba(0.00,0.00,0.00,1.00)" in daylight); the far land in the sky blend
+drew exactly (0,0,0) (balmora-port: the hills behind the town, distant towers and trees). The
+`RecordingCullVisitor` now records, in `apply(osg::Camera&)`, the clear of the stage a camera is
+culled in (OSG's `previous_stage`, already resolved), and `stageClearOf` resolves the camera's
+inherited bits against it (scene_logic `clearAtCull`) before falling back to the stack. Also: the
+`rtt pass` line counted only draws off the OT3-983 fast path, so it said 0 draws for every camera.
+Proof on an `OMW_WEBGPU=1` bake: s992 (no `[gpu] error type=` line, no `texture not bindable as
+declared` line for the simple water, the minimap drawn on every exterior view, the hills of
+balmora-port lit; `rtt pass 'SkyCamera'` with the fog colour) and s989.
+
 **Ring overflow (OT3-967, fixed 2026-11-28, unbaked):** the 17eabffd s988 capture logged
 `[gpu] frame 28: draws=421 skipped=836` then `[gpu] uniform ring grown to 4194304 bytes`: the
 1 MiB uniform ring refused every block past its end on the first world frame (the ring grew only

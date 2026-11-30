@@ -2367,6 +2367,14 @@ namespace OmwWgpu
         return c;
     }
 
+    StageClear clearAtCull(const CameraClearSetting& camera, const StageClear& previousStage)
+    {
+        StageClear c;
+        std::memcpy(c.rgba, camera.inheritColor ? previousStage.rgba : camera.rgba, sizeof c.rgba);
+        c.mask = camera.inheritMask ? previousStage.mask : camera.mask;
+        return c;
+    }
+
     // ---- OT3-963 ----------------------------------------------------------------------------------
     DistortionPassPlan planDistortionPass(bool binHasDraws, bool targetIsRenderTarget, bool innerOpen)
     {
@@ -2408,6 +2416,23 @@ namespace OmwWgpu
             default:
                 return MissKind::Missing;
         }
+    }
+
+    SamplerChoice samplerChoice(std::uint32_t reflectedUnit, bool haveUniform, std::int32_t uniformValue, GlBinding gl)
+    {
+        SamplerChoice c;
+        if (gl == GlBinding::Inactive)
+        {
+            c.pick = SamplerPick::Default; // whatever its value: GL never reads it
+            return c;
+        }
+        if (haveUniform && uniformValue >= 0)
+            c.unit = static_cast<std::uint32_t>(uniformValue);
+        else if (gl == GlBinding::NeverSet)
+            c.unit = 0; // GL's own default value of a sampler uniform
+        else
+            c.unit = reflectedUnit; // nobody could tell (no GL program): as before
+        return c;
     }
 
     const char* missKindName(MissKind k)

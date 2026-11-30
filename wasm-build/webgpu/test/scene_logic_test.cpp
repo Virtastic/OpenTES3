@@ -1551,6 +1551,84 @@ int main()
         CHECK(std::string(sampleTypeName(TextureSample::Sint)) == "sint");
     });
 
+    run("OT3-982: a top-level pre-render stage clears with the stage it was culled in, taken at cull", [] {
+        const std::uint32_t all = 0x4000 | 0x100 | 0x400;
+        StageClear view; // the scene camera's stage: the fog colour, everything
+        view.rgba[0] = 0.15f;
+        view.rgba[1] = 0.18f;
+        view.rgba[2] = 0.24f;
+        view.rgba[3] = 1.f;
+        view.mask = all;
+        CameraClearSetting sky; // RTTNode: the mask only, CLEAR_COLOR still inherited
+        sky.inheritColor = true;
+        sky.mask = all;
+        // SceneView draws the pre-render stages before the view's stage pushes its camera: the stack
+        // holds the sky camera alone, and the old resolve gave its own (0,0,0,1) -- what the
+        // 79e64d78 logs printed for SkyCamera/ReflectionCamera/RefractionCamera in daylight.
+        StageClear old = resolveStageClear({ sky });
+        CHECK(old.rgba[0] == 0.f && old.rgba[1] == 0.f && old.rgba[2] == 0.f);
+        StageClear c = clearAtCull(sky, view);
+        CHECK(c.rgba[0] == 0.15f && c.rgba[1] == 0.18f && c.rgba[2] == 0.24f && c.rgba[3] == 1.f);
+        CHECK_EQ(c.mask, all);
+        // The local map sets both: its own black, whatever the stage it is culled in.
+        CameraClearSetting map;
+        map.mask = all;
+        c = clearAtCull(map, view);
+        CHECK(c.rgba[0] == 0.f && c.rgba[1] == 0.f && c.rgba[2] == 0.f && c.rgba[3] == 1.f);
+        // A camera inheriting the mask clears what the stage below clears; one that set it, its own.
+        CameraClearSetting both;
+        both.inheritColor = both.inheritMask = true;
+        both.mask = 0x100;
+        StageClear depthOnly = view;
+        depthOnly.mask = 0x100 | 0x400;
+        CHECK_EQ(clearAtCull(both, depthOnly).mask, 0x100u | 0x400u);
+        CHECK_EQ(clearAtCull(sky, depthOnly).mask, all);
+        // Nested: the sky RTT culled inside the reflection's stage takes the reflection stage's
+        // (itself inherited from the view): the same fog colour.
+        const StageClear refl = clearAtCull(sky, view);
+        c = clearAtCull(sky, refl);
+        CHECK(c.rgba[2] == 0.24f);
+    });
+
+    run("OT3-982: a sampler binds what GL reads -- unread: the default, unset: unit 0, set: its unit", [] {
+        // The local map's simple water: lastShader (declaration index 3) is unset and GL dropped it;
+        // the old choice bound unit 3, the shader water's refraction depth, under a Float binding.
+        SamplerChoice c = samplerChoice(3, false, -1, GlBinding::Inactive);
+        CHECK(c.pick == SamplerPick::Default);
+        // GL never reads a dropped sampler whatever its value (reflectionMap = 1 from the Water Root).
+        CHECK(samplerChoice(2, true, 1, GlBinding::Inactive).pick == SamplerPick::Default);
+        // Set: its value.
+        c = samplerChoice(3, true, 5, GlBinding::Set);
+        CHECK(c.pick == SamplerPick::Unit);
+        CHECK_EQ(c.unit, 5u);
+        c = samplerChoice(3, true, 0, GlBinding::NeverSet);
+        CHECK_EQ(c.unit, 0u);
+        // Unset but read by GL: GL's default value, unit 0 (the sky's maskMap outside the moon pass).
+        c = samplerChoice(1, false, -1, GlBinding::NeverSet);
+        CHECK(c.pick == SamplerPick::Unit);
+        CHECK_EQ(c.unit, 0u);
+        // Nobody could ask GL (no program): the declaration index, as before.
+        c = samplerChoice(4, false, -1, GlBinding::Unknown);
+        CHECK(c.pick == SamplerPick::Unit);
+        CHECK_EQ(c.unit, 4u);
+        CHECK_EQ(samplerChoice(4, true, -1, GlBinding::Unknown).unit, 4u); // a negative value is no unit
+
+        // Asked once per (group, texture index); Unknown is asked again.
+        SamplerGlCache cache;
+        int asks = 0;
+        for (int i = 0; i < 100; ++i)
+            CHECK(cache.get(1, 3, [&] { ++asks; return GlBinding::Inactive; }) == GlBinding::Inactive);
+        CHECK_EQ(asks, 1);
+        CHECK(cache.get(2, 0, [&] { ++asks; return GlBinding::NeverSet; }) == GlBinding::NeverSet);
+        CHECK(cache.get(2, 0, [&] { ++asks; return GlBinding::Set; }) == GlBinding::NeverSet);
+        CHECK_EQ(asks, 2);
+        CHECK(cache.get(0, 7, [&] { ++asks; return GlBinding::Unknown; }) == GlBinding::Unknown);
+        CHECK(cache.get(0, 7, [&] { ++asks; return GlBinding::Set; }) == GlBinding::Set);
+        CHECK_EQ(asks, 4);
+        CHECK(cache.get(1, 0, [&] { ++asks; return GlBinding::Set; }) == GlBinding::Set); // a lower index after a higher
+        CHECK(cache.get(1, 3, [&] { ++asks; return GlBinding::Set; }) == GlBinding::Inactive);
+    });
+
     std::printf("%d checks, %d failed\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;
 }

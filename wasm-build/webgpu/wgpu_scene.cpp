@@ -400,6 +400,8 @@ namespace OmwWgpu
             // (missingUniforms counts only the others).
             mutable std::vector<std::vector<BlockPlan>> blockPlans;
             mutable std::vector<std::uint8_t> everSet;
+            // OT3-982: what the GL program says of each sampler (group, texture index), asked once.
+            mutable SamplerGlCache samplerGl;
             bool wasSet(std::uint32_t id) const { return id < everSet.size() && everSet[id]; }
             void markSet(std::uint32_t id) const
             {
@@ -2091,7 +2093,29 @@ namespace OmwWgpu
                 {
                     const ReflectedTexture& t = info.textures[ti];
                     const std::uint32_t id = info.textureIds[ti];
-                    const std::uint32_t unit = unitOf(id, t.name, t.unit);
+                    // OT3-982: the unit as GL reads it (samplerChoice): a sampler the GL compiler
+                    // dropped gets the declared type's default without a lookup, an unset one unit 0.
+                    // Shadow (comparison) samplers keep their own path (planShadowBinding).
+                    const GlBinding gl = t.sample == TextureSample::Depth
+                        ? GlBinding::Unknown
+                        : prog.samplerGl.get(g, ti, [&] { return inputs.glBinding(t.name); });
+                    if (gl == GlBinding::Inactive)
+                    {
+                        if (memoCount < 16)
+                            memo[memoCount++] = { id, t.unit, nullptr };
+                        noteMiss(true, MissKind::Unused, id);
+                        WGPUBindGroupEntry e = {};
+                        e.binding = t.binding;
+                        e.textureView = defaultTexture(t.dim, t.sample).view;
+                        entries.push_back(e);
+                        key.push_back(reinterpret_cast<std::uintptr_t>(e.textureView));
+                        continue;
+                    }
+                    UniformValue unitValue;
+                    ++perf.uniformLookups;
+                    const bool haveUnit = inputs.uniformId(id, t.name, unitValue) && unitValue.ints && unitValue.count >= 1;
+                    const std::uint32_t unit
+                        = samplerChoice(t.unit, haveUnit, haveUnit ? unitValue.ints[0] : -1, gl).unit;
                     const TextureSource* src = inputs.texture(unit);
                     if (memoCount < 16)
                         memo[memoCount++] = { id, t.unit, src };

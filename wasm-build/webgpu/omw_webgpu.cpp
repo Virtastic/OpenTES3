@@ -447,6 +447,11 @@ namespace omw::wg
         return g.state == State::Running ? g.queue : nullptr;
     }
 
+    bool deviceStarting()
+    {
+        return g.state == State::Requesting;
+    }
+
     WGPUTextureFormat surfaceFormat()
     {
         return g.format;

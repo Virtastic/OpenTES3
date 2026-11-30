@@ -342,7 +342,7 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/apps/openmw/mwrender/distortion.cpp` — OT3-963: under `OMW_WEBGPU` only, the distortion bin is handed to the WebGPU bridge (`MWRender::WebGpu::drawDistortionBin`), which records it into Tex_Distortion
 - `openmw/apps/openmw/mwrender/fogmanager.cpp` — OT3-917: the weather's land fog is clipped to the view distance (`webfog.hpp`, new)
 - `openmw/apps/openmw/mwrender/globalmap.cpp`
-- `openmw/apps/openmw/mwrender/localmap.cpp`
+- `openmw/apps/openmw/mwrender/localmap.cpp` — OT3-982: under `OMW_WEBGPU` only, a local map camera keeps its frames while the WebGPU device is starting (`MWRender::WebGpu::holdOneShotRtt`)
 - `openmw/apps/openmw/mwrender/npcanimation.cpp`
 - `openmw/apps/openmw/mwrender/objects.cpp`
 - `openmw/apps/openmw/mwrender/pingpongcanvas.cpp`

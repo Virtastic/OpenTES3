@@ -544,6 +544,12 @@ namespace
     // stage is drawn by its parent stage, after the parent pushed its camera). The sky RTT and the
     // water RTTs never set a colour: the old read of the camera's own (0,0,0,1) cleared them black
     // where GL clears them to the scene camera's fog colour (scene_logic resolveStageClear).
+    // OT3-982 (2): the clear OSG's CullVisitor gave the stage each render-to-texture camera was
+    // culled in (CullVisitor::apply(osg::Camera&)'s previous_stage, already resolved by OSG), taken
+    // by RecordingCullVisitor at that point. The camera stack cannot say it for a top-level
+    // pre-render stage (scene_logic clearAtCull). Refreshed every cull, dropped with the camera.
+    std::unordered_map<const osg::Camera*, StageClear> gCulledInClear;
+
     StageClear stageClearOf(osg::Camera* cam, const osg::RenderInfo* info)
     {
         auto setting = [](const osg::Camera* c) {
@@ -559,6 +565,9 @@ namespace
             s.mask = static_cast<std::uint32_t>(c->getClearMask());
             return s;
         };
+        if (cam)
+            if (const auto it = gCulledInClear.find(cam); it != gCulledInClear.end())
+                return clearAtCull(setting(cam), it->second);
         std::vector<CameraClearSetting> stack;
         if (info)
         {
@@ -798,7 +807,8 @@ namespace
         GlBinding glBinding(std::string_view name) const override
         {
             const osg::Program::PerContextProgram* pcp = mState.getLastAppliedProgramObject();
-            if (!pcp)
+            // OT3-982: an unlinked program has no location for anything; that is not "inactive".
+            if (!pcp || !pcp->isLinked())
                 return GlBinding::Unknown;
             const GLint location = pcp->getUniformLocation(std::string(name));
             if (location < 0)
@@ -1788,8 +1798,10 @@ namespace
         const std::type_info& type = typeid(*drawable);
         if (type == typeid(osg::Geometry) || type == typeid(Terrain::TerrainDrawable))
         {
-            if (ensureFrameAndPass(info))
-                recordGeometry(*info.getState(), *static_cast<const osg::Geometry*>(drawable), false);
+            // OT3-982: counted here too, or every rtt pass line said "0 draws".
+            if (ensureFrameAndPass(info)
+                && recordGeometry(*info.getState(), *static_cast<const osg::Geometry*>(drawable), false) && rttOpen)
+                ++rttDraws;
             return;
         }
         // The ripples camera has no attachments (its FBOs are applied by hand), so it must not
@@ -2493,6 +2505,28 @@ namespace
 
         osgUtil::CullVisitor* clone() const override { return new RecordingCullVisitor(*this); }
 
+        // OT3-982 (2): what CullVisitor::apply(osg::Camera&) clears a pre-render/post-render camera's
+        // new stage with comes from the stage it is culled in (previous_stage): record that stage's
+        // clear here, where OSG reads it (stageClearOf / clearAtCull).
+        void apply(osg::Camera& camera) override
+        {
+            if (camera.getRenderOrder() != osg::Camera::NESTED_RENDER)
+                if (osgUtil::RenderBin* bin = getCurrentRenderBin())
+                    if (const osgUtil::RenderStage* previous = bin->getStage())
+                    {
+                        const auto [it, added] = gCulledInClear.try_emplace(&camera);
+                        if (added)
+                            observer().watch(&camera);
+                        const osg::Vec4& c = previous->getClearColor();
+                        it->second.rgba[0] = c.r();
+                        it->second.rgba[1] = c.g();
+                        it->second.rgba[2] = c.b();
+                        it->second.rgba[3] = c.a();
+                        it->second.mask = static_cast<std::uint32_t>(previous->getClearMask());
+                    }
+            osgUtil::CullVisitor::apply(camera);
+        }
+
         void apply(osg::Drawable& drawable) override
         {
             if (Scene::instance().ready()
@@ -2528,6 +2562,7 @@ namespace omw::wg
                 gShaders.erase(it);
             }
             gTextures.erase(static_cast<const osg::Texture*>(object));
+            gCulledInClear.erase(static_cast<const osg::Camera*>(object));
             gCompositeTextures.erase(static_cast<const osg::Texture*>(object));
             gQueryGeometries.erase(object);
         };
@@ -2570,6 +2605,20 @@ namespace MWRender::WebGpu
             return false;
         gRecorder.recordDistortionBin(bin, renderInfo, previous, target);
         return true;
+    }
+}
+
+// OT3-982: the bridge half of the local map hold (apps/openmw/mwrender/localmap.cpp, OMW_WEBGPU
+// only). A local map camera draws for a few frames and is then switched off for good; while the
+// page has asked for WebGPU and the device is not up yet (omw_webgpu_start .. onDevice) those frames
+// go to the hidden GL context only, and the map texture WebGPU samples stays empty. True then: the
+// camera keeps its frames until WebGPU records them. False on a WebGL2 page (never started), once
+// the device runs, and if it failed (the GL draw is then the real one).
+namespace MWRender::WebGpu
+{
+    bool holdOneShotRtt()
+    {
+        return omw::wg::deviceStarting();
     }
 }
 

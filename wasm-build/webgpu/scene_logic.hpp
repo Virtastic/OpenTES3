@@ -1062,6 +1062,15 @@ namespace OmwWgpu
         std::uint32_t mask = 0;
     };
     StageClear resolveStageClear(const std::vector<CameraClearSetting>& stack);
+    // The camera stack does NOT hold the parent of a top-level pre-render stage: SceneView::draw
+    // runs _renderStage->drawPreRenderStages() BEFORE _renderStage->draw(), which is what pushes the
+    // view's camera (deps/src/osg/src/osgUtil/SceneView.cpp, RenderStage.cpp), so the sky RTT, the
+    // water RTTs and the local map were resolved from their own camera alone, (0,0,0,1): the s992
+    // logs of 79e64d78 say "rtt pass 'SkyCamera' ... clear colour rgba(0.00,0.00,0.00,1.00)" in daylight
+    // and the far land in the sky blend still drew exactly (0,0,0). What OSG actually used is taken
+    // where OSG takes it, in CullVisitor::apply(osg::Camera&): `previousStage` is that stage's clear
+    // (already resolved by OSG), and each inherited bit takes it.
+    StageClear clearAtCull(const CameraClearSetting& camera, const StageClear& previousStage);
 
     // ---- OT3-963: a render-to-texture pass inside a camera's pass (the distortion bin) -----------
     // GL: MWRender::DistortionCallback (mwrender/distortion.cpp) draws render bin 14 ("Distortion",
@@ -1208,6 +1217,56 @@ namespace OmwWgpu
     };
     MissKind classifyMiss(GlBinding b);
     const char* missKindName(MissKind k);
+
+    // ---- OT3-982: which texture a sampler of a draw binds, as GL would read it -------------------
+    // GL reads a sampler at the unit its sampler uniform holds; an unset one holds 0 (GLSL ES 3.00:
+    // uniforms start at 0), so GL reads unit 0; a sampler the GL compiler dropped (no location) is
+    // never read at all. The old WebGPU choice for an unset sampler was its DECLARATION index, i.e.
+    // whatever another stateset left on that unit: the simple water the local map draws (water.cpp,
+    // Mask_SimpleWater, under the shader water's "Water Root" stateset that puts the refraction
+    // DEPTH on unit 3) bound that depth target to lib/core/fragment.glsl's unread lastShader /
+    // reflectionMap sampler (declared Float), the bind group was invalid and every frame holding a
+    // local map pass lost its command buffer: the minimap stayed black.
+    enum class SamplerPick : std::uint8_t
+    {
+        Unit, // bind what `unit` holds
+        Default, // GL never reads it: the declared type's default (no texture lookup)
+    };
+    struct SamplerChoice
+    {
+        SamplerPick pick = SamplerPick::Unit;
+        std::uint32_t unit = 0;
+    };
+    // `gl` is what the GL program says of the sampler's name (Unknown: nobody could ask).
+    SamplerChoice samplerChoice(std::uint32_t reflectedUnit, bool haveUniform, std::int32_t uniformValue, GlBinding gl);
+
+    // The GL binding of each (group, texture index) of one program, asked once: the GL compiler's
+    // verdict (no location) never changes for a linked program, and a never-set sampler that is set
+    // later is found by its value first. Unknown (no GL program to ask) is asked again next time.
+    class SamplerGlCache
+    {
+    public:
+        template <class Ask>
+        GlBinding get(std::size_t group, std::size_t index, Ask&& ask)
+        {
+            if (group >= mKinds.size())
+                mKinds.resize(group + 1);
+            std::vector<std::uint8_t>& v = mKinds[group];
+            if (index >= v.size())
+                v.resize(index + 1, 0);
+            if (v[index] == 0)
+            {
+                const GlBinding b = ask();
+                if (b == GlBinding::Unknown)
+                    return b;
+                v[index] = static_cast<std::uint8_t>(b);
+            }
+            return static_cast<GlBinding>(v[index]);
+        }
+
+    private:
+        std::vector<std::vector<std::uint8_t>> mKinds; // 0 = not asked, else a GlBinding
+    };
 
     // Per frame: how often each name went without a value, by kind; uniforms and textures apart.
     class MissTally

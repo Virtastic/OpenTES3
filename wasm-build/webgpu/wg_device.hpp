@@ -16,6 +16,9 @@ namespace omw::wg
 {
     WGPUDevice device();
     WGPUQueue queue();
+    // OT3-982: true while the page has started WebGPU (omw_webgpu_start) and the device is not up
+    // yet (state Requesting); false before any start (a WebGL2 page), once it runs, failed or is lost.
+    bool deviceStarting();
     // The canvas surface format chosen at bring-up (the preferred format; bgra8unorm on most
     // desktop browsers, rgba8unorm on some Android). Readback swizzles from it (WG12).
     WGPUTextureFormat surfaceFormat();

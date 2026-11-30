@@ -40,6 +40,16 @@
 #include "util.hpp"
 #include "vismask.hpp"
 
+#ifdef OMW_WEBGPU
+// OT3-982: the opt-in WebGPU engine (wasm-build/webgpu/osg/osg_wgpu_bridge.cpp defines this). True
+// while the page has started WebGPU and the device is not up yet: the frames a local map camera
+// draws then reach only the hidden GL context, never the WebGPU texture the minimap samples.
+namespace MWRender::WebGpu
+{
+    bool holdOneShotRtt();
+}
+#endif
+
 namespace
 {
     float square(float val)
@@ -82,6 +92,10 @@ namespace MWRender
         // A few frames instead of one. The cost is a handful of extra render-to-texture draws
         // per cell visited, once; the alternative is a map that never appears at all.
         int mFramesLeft;
+#ifdef OMW_WEBGPU
+        // OT3-982: update traversals this camera was held for (see CameraLocalUpdateCallback).
+        int mFramesHeld = 0;
+#endif
     };
 
     class CameraLocalUpdateCallback
@@ -934,6 +948,21 @@ namespace MWRender
             loggedTraversal = true;
             Log(Debug::Warning) << "Local map: RTT update callback ran (node IS traversed)";
         }
+#ifdef OMW_WEBGPU
+        // OT3-982: the maps of the cells around the start are requested at the end of the first
+        // cell load, before the WebGPU device is up (s992 on 79e64d78: "Local map: RTT camera
+        // created" at 19:39.6, "[gpu] device ready" after 19:42): their frames went to the hidden GL
+        // context and the minimap of those cells stayed black for the session (requestMap does not
+        // render a segment twice for the same neighbours). Keep the frames until WebGPU records them;
+        // bounded, so a device that never comes cannot keep the camera drawing for ever.
+        constexpr int kMaxFramesHeld = 1200;
+        if (MWRender::WebGpu::holdOneShotRtt() && node->mFramesHeld < kMaxFramesHeld)
+        {
+            ++node->mFramesHeld;
+            traverse(node, nv);
+            return;
+        }
+#endif
         // Counted DOWN rather than flipped off after one visit, so a first traversal that did
         // not actually draw (a lazily created FBO under WebGL) does not cost the map its only
         // chance. mActive is kept because the cleanup pass in cleanupCameras() keys off it.
