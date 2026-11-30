@@ -22,6 +22,12 @@ const page = existsSync(join(WB, 'look-ab.mjs')) && existsSync(indexPath) ? {} :
 type Any = any;
 const lib = async (): Promise<Any> => import(join(WB, 'look-ab.mjs'));
 
+/** play/streamfs.js's own StreamFS (engineOpts, applySetting), run as streamfs-engineopts.test.mjs does. */
+function streamFs(): Any {
+  const window: Any = {};
+  vm.runInNewContext(readFileSync(join(ROOT, 'play', 'streamfs.js'), 'utf8'), { window, location: { search: '' }, navigator: {}, console });
+  return window.StreamFS;
+}
 type Cfg = Map<string, string>; // "Section/key" -> value, a later line winning as the engine reads it
 /** The page's settings block, from the render size to the settings.cfg write, run as it is
  *  (webgfxsettings.test.ts runs the same slice). */
@@ -33,9 +39,10 @@ function pageSettings(search: string): Cfg {
   const ctx: Record<string, unknown> = {
     window: {}, navigator: { deviceMemory: 8, hardwareConcurrency: 8 }, location: { search },
     ENV: { OPENMW_MP_URL: 'wss://x/w/vvardenfell' }, append: () => {},
-    StreamFS: { engineOpts: () => [], applySetting: (s: string) => s },
+    StreamFS: streamFs(),
   };
-  vm.runInNewContext(`${html.slice(at, end)}\nthis.__out = settingsCfg;`, ctx);
+  // The engine switches from the URL (OT3-964 ?meshalpha=) go through StreamFS as the page writes them.
+  vm.runInNewContext(`${html.slice(at, end)}\nStreamFS.engineOpts(location.search).forEach(function(o){ settingsCfg = StreamFS.applySetting(settingsCfg, o[0], o[1], o[2]); });\nthis.__out = settingsCfg;`, ctx);
   const out: Cfg = new Map();
   let sec = '';
   for (const raw of String(ctx.__out).split('\n')) {
@@ -48,14 +55,14 @@ function pageSettings(search: string): Cfg {
   return out;
 }
 
-test('look-ab plan: six tickets, every variant x view shot once, alike boots shared, diffs against each baseline', opts, async () => {
+test('look-ab plan: seven tickets, every variant x view shot once, alike boots shared, diffs against each baseline', opts, async () => {
   const m = await lib();
   const p = m.buildPlan();
-  assert.deepEqual(p.tickets, ['OT3-955', 'OT3-956', 'OT3-957', 'OT3-958', 'OT3-925', 'OT3-918']);
+  assert.deepEqual(p.tickets, ['OT3-955', 'OT3-956', 'OT3-957', 'OT3-958', 'OT3-925', 'OT3-918', 'OT3-964']);
   const keys = p.runs.map((r: Any) => r.key);
   assert.equal(new Set(keys).size, keys.length, 'one run per boot');
   assert.equal(new Set(p.runs.map((r: Any) => r.name)).size, p.runs.length, 'each boot its own account');
-  assert.equal(p.runs.length, 19);
+  assert.equal(p.runs.length, 21);
   // The default page on high at the scenario's hour is the baseline of four tickets, and boots once
   // (OT3-925's base is the same page at the sun's hour: another boot).
   const base = p.runs.find((r: Any) => r.query === '&tier=high' && r.weather === 'clear' && r.hour === null);
@@ -65,8 +72,10 @@ test('look-ab plan: six tickets, every variant x view shot once, alike boots sha
   assert.deepEqual(base.path, ['inland', 'grazing', 'coast', 'bay', 'shore', 'ground', 'street', 'hill-coast', 'hill-isles'],
     'the baseline poses at the same views as before OT3-918 (inland was passed unshot; it is shot now)');
   for (const r of p.runs) {
-    const spots = r.views.map((v: Any) => m.VIEWS[v].spot);
-    assert.deepEqual(spots, [...spots].sort((a: string, b: string) => (a === b ? 0 : a === 'spawn' ? -1 : 1)), `${r.name}: never back from the hill`);
+    const spots = r.path.map((v: Any) => m.VIEWS[v].spot);
+    const visits = spots.filter((x: string, i: number) => i === 0 || spots[i - 1] !== x);
+    assert.equal(new Set(visits).size, visits.length, `${r.name}: never back to a spot (${visits.join(' > ')})`);
+    if (spots.includes('spawn')) assert.equal(spots[0], 'spawn', `${r.name}: the spawn views first`);
     assert.ok(r.name.length <= 40 && /^look\d\d-(low|mid|high)$/.test(r.name), r.name);
     assert.ok(r.query.startsWith(`&tier=${r.tier}`), r.query);
     for (const v of r.views) assert.ok(r.path.includes(v), `${r.name}: ${v} is on the path`);
@@ -117,7 +126,7 @@ test('look-ab selection: tickets, variants pull their baseline in, weather switc
   assert.deepEqual(q.runs.map((r: Any) => r.uses.map((u: Any) => `${u.ticket}:${u.variant}`).join(' ')), ['OT3-956:mid-objshadow', 'OT3-956:mid-base']);
   const asIs = m.buildPlan({ weatherOn: false });
   for (const r of asIs.runs) assert.equal(r.weather, r.uses[0].ticket === 'OT3-958' ? 'foggy' : null);
-  assert.equal(asIs.runs.length, 19);
+  assert.equal(asIs.runs.length, 21);
   for (const r of m.buildPlan({ tickets: ['958'], fogWeather: 'ash' }).runs) assert.equal(r.weather, 'ash');
   assert.throws(() => m.buildPlan({ tickets: ['999'] }), /unknown ticket "999"/);
   assert.throws(() => m.queryOf('ultra', {}), /unknown tier/);
@@ -128,7 +137,11 @@ test('look-ab selection: tickets, variants pull their baseline in, weather switc
   assert.equal(m.queryOf('high', { sunglare: 1 }), '&tier=high&sunglare=1');
   assert.equal(m.queryOf('high', { sunglare: 0 }), '&tier=high&sunglare=0');
   assert.equal(m.queryOf('high', { ppchain: 'bloomlinear,adjustments' }), '&tier=high&ppchain=bloomlinear,adjustments');
-  assert.throws(() => m.buildPlan({ tickets: ['999'] }), /OT3-925, OT3-918/, 'the refusal lists the new tickets');
+  assert.throws(() => m.buildPlan({ tickets: ['999'] }), /OT3-925, OT3-918, OT3-964/, 'the refusal lists the new tickets');
+  // OT3-964: ?glcount=1 is a page switch with no engine key; any other value is refused.
+  assert.equal(m.queryOf('high', { meshalpha: 0, glcount: 1 }), '&tier=high&glcount=1&meshalpha=0');
+  assert.throws(() => m.queryOf('high', { glcount: 2 }), /page switch glcount=2/);
+  assert.deepEqual(m.expectedSettings({ meshalpha: 0, glcount: 1 }), [{ section: 'Models', key: 'mesh fix alpha', value: 'false' }]);
   assert.equal(m.queryOf('high', { vlod: 0, complevel: 1, compres: 1024 }), '&tier=high&complevel=1&compres=1024&vlod=0');
   assert.equal(m.queryOf('low', { vlod: -1 }), '&tier=low&vlod=-1');
 });
@@ -216,7 +229,7 @@ test('look-ab variants through the page: each switch writes its engine key, and 
     const moved = [...new Set([...cfg.keys(), ...base.keys()])].filter((k) => cfg.get(k) !== base.get(k)).sort();
     // A switch whose value is the tier's default moves nothing (OT3-985 made object shadows the mid/high
     // default, so s990's historical OT3-956 objshadow=1 variants now equal their base): every other moves its key.
-    const want = Object.entries(r.params)
+    const want = Object.entries(r.params).filter(([k]) => !(k in m.PAGE_ONLY))
       .filter(([k, v]) => base.get(`${m.SETTING_OF[k][0]}/${m.SETTING_OF[k][1]}`) !== m.SETTING_OF[k][2](v))
       .flatMap(([k]) => [`${m.SETTING_OF[k][0]}/${m.SETTING_OF[k][1]}`, ...(ALSO[k] ?? [])]);
     assert.deepEqual(moved, [...new Set(want)].sort(), `${r.name} ${r.query}: the keys that differ from the default ${r.tier} page`);

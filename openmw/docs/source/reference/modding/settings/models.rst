@@ -35,6 +35,17 @@ Models Settings
    take part. Visual only. Has no effect unless mesh cleanup is on.
 
 .. omw-setting::
+   :title: mesh fix alpha
+   :type: boolean
+   :range: true, false
+   :default: true
+
+   Applies the alpha entries of the mesh fix list (``meshfixes/meshfixes.yaml``): each listed
+   mesh's sorted alpha-blended shapes, whose texture alpha is binary, draw with an alpha test
+   (greater than 128) instead, so they no longer need depth sorting and can merge into fewer draw
+   calls. Visual only. Has no effect unless mesh cleanup is on.
+
+.. omw-setting::
    :title: xbaseanim
    :type: string
    :default: meshes/xbase_anim.nif

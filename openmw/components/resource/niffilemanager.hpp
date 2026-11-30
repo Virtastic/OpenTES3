@@ -45,8 +45,16 @@ namespace Resource
         static constexpr const char* sMeshFixesPath = "meshfixes/meshfixes.yaml";
         const Nif::MeshFixList& getMeshFixes();
 
+        /// OT3-964: whether the list's alpha entries (sorted blending -> alpha test) apply, from
+        /// [Models] mesh fix alpha (the page's ?meshalpha=). Visual only: an alpha property never
+        /// reaches the collision builder, so the browsers and the peer may differ. Default on;
+        /// set once at startup like the cleanup switch.
+        static void setMeshFixAlpha(bool enabled) { sMeshFixAlpha = enabled; }
+        static bool getMeshFixAlpha() { return sMeshFixAlpha; }
+
     private:
         static std::atomic_bool sMeshCleanup;
+        static std::atomic_bool sMeshFixAlpha;
         std::once_flag mMeshFixesOnce;
         Nif::MeshFixList mMeshFixes;
     };

@@ -80,8 +80,10 @@ namespace Nif
     void makeAlphaTested(NiAlphaProperty& property, std::uint8_t threshold);
 
     /// Applies the matching entries to a freshly parsed file. Runs before Nif::cleanupFile so
-    /// vertex and triangle indices are the file's own.
-    MeshFixStats applyMeshFixes(NIFFile& file, const std::vector<MeshFixEntry>& entries);
+    /// vertex and triangle indices are the file's own. `alphaFixes` false ([Models] mesh fix
+    /// alpha off, the page's ?meshalpha=0) leaves every alpha fix out -- neither applied nor
+    /// counted -- so the leaves draw as the file has them (the OT3-964 before/after).
+    MeshFixStats applyMeshFixes(NIFFile& file, const std::vector<MeshFixEntry>& entries, bool alphaFixes = true);
 }
 
 #endif

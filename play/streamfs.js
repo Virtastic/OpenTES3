@@ -1045,6 +1045,8 @@
     // engine default stands.
     //   ?meshcleanup=0|1  [Models] mesh cleanup (solo only: in MP the server's value replaces it)
     //   ?atlas=0|1        [Models] texture atlas (OT3-211; visual only, needs mesh cleanup on)
+    //   ?meshalpha=0|1    [Models] mesh fix alpha (OT3-964: the fix list's alpha entries, blend ->
+    //                     alpha test; visual only, so the URL decides it even in MP; the before/after)
     //   ?physthreads=0|1|2  [Physics] async num threads (OT3-213 experiment; absent = the engine
     //                     default, 1. 2 only takes effect on a Bullet built with OMW_BULLET_MT=1)
     engineOpts(search) {
@@ -1054,6 +1056,8 @@
       if (m) out.push(['Models', 'mesh cleanup', m[1] === '1' ? 'true' : 'false']);
       const a = /[?&]atlas=([01])\b/.exec(q);
       if (a) out.push(['Models', 'texture atlas', a[1] === '1' ? 'true' : 'false']);
+      const ma = /[?&]meshalpha=([01])\b/.exec(q);
+      if (ma) out.push(['Models', 'mesh fix alpha', ma[1] === '1' ? 'true' : 'false']);
       const p = /[?&]physthreads=([012])\b/.exec(q);
       if (p) out.push(['Physics', 'async num threads', p[1]]);
       return out;

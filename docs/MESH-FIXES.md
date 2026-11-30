@@ -24,8 +24,13 @@ the same hash-keyed lookup) or do it in the mod VFS as a name alias. Until then,
 
 OT3-964 added a third kind, `alpha: test` (sorted alpha blending -> an alpha test, GREATER 128, for
 every sorted blended shape of the mesh or for named shapes; a property an unnamed shape shares is
-copied). Its entries are the generated block of `meshfixes/meshfixes.yaml`: the flora that
-`docs/MESH-HANDFIX.md` marks "alpha test instead", written by `server/tools/mesh-cost.mjs --alpha-fixes`.
+copied). Its entries are the generated block of `meshfixes/meshfixes.yaml`: every mesh that
+`docs/MESH-HANDFIX.md` marks "alpha test instead" (40 since 2026-11-30: the flora, tapestries,
+Ashlander tents, Bitter Coast shacks and the Dunmer ship), written by `server/tools/mesh-cost.mjs --alpha-fixes`.
+Reversible: `[Models] mesh fix alpha = false` (the page's `?meshalpha=0`) skips every alpha entry at
+load (s990's OT3-964 before/after), and an `# alpha-exclude: <mesh>` line in the list keeps one mesh
+out of the generated block for good. On the web the alpha test is never turned into alpha-to-coverage
+(the scene renders single-sample there; `MWRender::shouldConvertAlphaTestToAlphaToCoverage`).
 The gtest runs natively with `ci/capped.sh 4 -- bash wasm-build/nif-hosttest/run.sh`.
 
 ## What the scan found (counts)

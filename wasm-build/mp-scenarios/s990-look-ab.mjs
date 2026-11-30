@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
-// s990 (OT3-955, OT3-956, OT3-957, OT3-958, OT3-925, OT3-918): THE LOOK A/B OF THE OT3-917
+// s990 (OT3-955, OT3-956, OT3-957, OT3-958, OT3-925, OT3-918, OT3-964): THE LOOK A/B OF THE OT3-917
 // AUDIT'S FOUR GRAPHICS CALLS, and of the WebGL2 sun glare and the bloomlinear technique, side by
 // side, for a person to choose from. A measurement, not a gate: it SKIPS unless
 // MEASURE_ON=1 (docs/MEASUREMENTS.md), like s989. Retail, the managed sim peer, WebGL2 clients on
@@ -27,8 +27,16 @@
 //                            views inland, coast. FAILS on any shader compile/link failure or
 //                            technique error in that boot's console (shaderErrors); every boot's
 //                            such lines are recorded
+//   OT3-964 mesh fix alpha   high, both with ?glcount=1: ?meshalpha=0 (before: every alpha entry
+//                            of the fix list off) against the default page (after); views
+//                            hill-isles, isles-paddy, isles-trees (the Ascadian Isles paddy),
+//                            bc-pond, bc-ferns (a Bitter Coast swamp), gash-chokeweed (the West
+//                            Gash chokeweed field). Per shot the GL draw calls per frame
+//                            (window.__glPerFrame, the median of 12 readings: glDraws, and
+//                            glDrawsDelta against the before): the draw-call drop the fix buys.
+//                            FAILS only when the counter did not arm; the drop itself is recorded
 // Variants that boot alike share one boot (high with no switch is the baseline of four tickets),
-// so the default selection is 19 boots, one after the other, one client at a time.
+// so the default selection is 21 boots, one after the other, one client at a time.
 //
 // Per boot: the tier and switches on the URL; the settings the page wrote (/settings.cfg) are read
 // back and each switch's engine key checked (a switch that did not reach the engine fails the run:
@@ -36,7 +44,8 @@
 // character rests to MEASURE_LOOK_HOUR (12, noon; rest: = the clock only, personal; [rules]
 // restSky = "personal" so the rester's clock shows the whole rest, OT3-979: under the shipped
 // "shared" a 3 h rest slewed back to 9), checked after the rest and again after the last shot, and the
-// weather is forced in the Bitter Coast and the Ascadian Isles by the MWScript line a quest would
+// weather is forced in the Bitter Coast, the Ascadian Isles and the West Gash (OT3-964's
+// chokeweed) by the MWScript line a quest would
 // run (`ChangeWeather "<region>" <n>` on Fargoth, the mwscript: test hook: the character's own sky,
 // OT3-278, s628): Clear for 955/956/957 (MEASURE_LOOK_WEATHER=0 leaves the sky as it is), Foggy
 // for 958 (MEASURE_LOOK_FOG=ash|blight|blizzard for another thick weather); then
@@ -92,7 +101,7 @@ import { runLine } from './_trib.mjs';
 import { compareImages, decodePng, diffImage, encodePng, sceneStats } from '../image-diff.mjs';
 import { gpuProcessMemory } from '../gpu-memory.mjs';
 import { frameSummary } from '../renderer-ab.mjs';
-import { POSE_TOL, REGIONS, SETTLE_SAMPLE, SHADER_ERROR_RE, STILL_SUFFIX, VIEWS, WEATHER, buildPlan, channelMeans, contactSheet, counterDelta, engineStopped, faceCommand, glareVerdict,
+import { GL_SAMPLE, POSE_TOL, REGIONS, SETTLE_SAMPLE, SHADER_ERROR_RE, STILL_SUFFIX, VIEWS, WEATHER, buildPlan, channelMeans, contactSheet, counterDelta, engineStopped, faceCommand, glSummary, glareVerdict,
   hourSpreadOf, pickSettings, planMinutes, poseCheck, poseOf, poseSpread, restHoursTo, settingsMismatch, settleVerdict, shaderErrors, snapCommand, SERVER_RULES, hourCheck } from '../look-ab.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
@@ -361,16 +370,24 @@ async function shootRun(ctx, run, plan) {
         await c.screenshot(still);
       }
       const perf = await sample(ctx, c);
+      // OT3-964: the draw calls per frame at this pose, on a boot that counts them (?glcount=1).
+      let glDraws = null;
+      if (run.params.glcount) {
+        const reads = [];
+        for (let i = 0; i < 12; i++) { reads.push(JSON.parse(String(await c.eval(GL_SAMPLE).catch(() => 'null')) || 'null')); await ctx.sleep(250); }
+        glDraws = glSummary(reads);
+        if (!glDraws) out.problems.push(`${view}: no GL call count (?glcount=1 did not arm: window.__glPerFrame never had a draw)`);
+      }
       for (const s of uses) {
         alias(first, join(OUT, s.file));
         if (still && s.still) alias(still, join(OUT, s.still));
-        out.shots[s.file] = { view, scene: stats, means, frame: perf.frame, engine: perf.engine, still: s.still, pose: chk.measured, poseTries: reached.tries ?? 1, ...settleRec };
+        out.shots[s.file] = { view, scene: stats, means, frame: perf.frame, engine: perf.engine, glDraws, still: s.still, pose: chk.measured, poseTries: reached.tries ?? 1, ...settleRec };
       }
       if (!stats.scene) out.problems.push(`${view}: not a rendered scene (${stats.colours} colours, ${Math.round(stats.dominant * 100)}% one colour, lum ${stats.meanLum})`);
       const k = st.last ?? {};
       ctx.log(`  ${run.name} ${view}: pose ${JSON.stringify({ x: chk.measured.x, y: chk.measured.y, z: chk.measured.z, yaw: chk.measured.yaw, pitch: chk.measured.pitch, cam: chk.measured.cam?.mode })}; `
         + `settled ${settleRec.settleS} s (${settleRec.sinceSpotS} s at the ${spot}); streamfs ${k.misses} misses ${k.stallMs} ms stall, paging ${k.pagingGroups}/${k.pagingInstances}; `
-        + `frame p50 ${perf.frame.p50} p95 ${perf.frame.p95} ms, engine p50 ${perf.engine.p50} ms, ${stats.colours} colours lum ${stats.meanLum} -> ${uses.map((s) => s.file).join(', ')}`);
+        + `frame p50 ${perf.frame.p50} p95 ${perf.frame.p95} ms, engine p50 ${perf.engine.p50} ms${glDraws ? `, GL draws/frame ${glDraws.draw} (calls ${glDraws.total})` : ''}, ${stats.colours} colours lum ${stats.meanLum} -> ${uses.map((s) => s.file).join(', ')}`);
     }
     // OT3-979: the hour held for every shot (a later WorldTime or TimeOffset would slew it away).
     out.hourEnd = await hourOf();
@@ -437,7 +454,7 @@ export default async function run(ctx) {
     const shot = r.shots[s.file];
     const row = { ticket: s.ticket, variant: s.variant, view: s.view, file: s.file, boot: r.name, tier: r.tier, query: r.query, weather: r.weather };
     if (!shot || shot.error) return { ...row, error: shot?.error ?? (r.problems.find((p) => p.startsWith('ERROR')) || 'not shot') };
-    Object.assign(row, { means: shot.means ?? null, frameP50: shot.frame.p50, frameP95: shot.frame.p95, frameP99: shot.frame.p99, engineP50: shot.engine.p50, colours: shot.scene.colours, meanLum: shot.scene.meanLum,
+    Object.assign(row, { means: shot.means ?? null, frameP50: shot.frame.p50, frameP95: shot.frame.p95, frameP99: shot.frame.p99, engineP50: shot.engine.p50, glDraws: shot.glDraws ?? null, colours: shot.scene.colours, meanLum: shot.scene.meanLum,
       pose: shot.pose, poseTries: shot.poseTries, settleS: shot.settleS, settled: shot.settled, settleReason: shot.settleReason, sinceSpotS: shot.sinceSpotS, sinceBootS: shot.sinceBootS,
       streamfs: shot.counters ? { misses: shot.counters.misses, stallMs: shot.counters.stallMs, bytes: shot.counters.bytes, hits: shot.counters.hits, evictions: shot.counters.evictions } : null,
       paging: shot.counters ? { groups: shot.counters.pagingGroups, instances: shot.counters.pagingInstances } : null,
@@ -454,7 +471,9 @@ export default async function run(ctx) {
     const row = rows.find((x) => x.ticket === p.ticket && x.variant === p.variant && x.view === p.view);
     Object.assign(row, { against: p.base, ssim: cmp.ssim ?? null, diffShare: cmp.diffShare ?? null, diff: cmp.error ? null : diff, diffError: cmp.error });
     const baseRow = rows.find((x) => x.ticket === p.ticket && x.variant === p.base && x.view === p.view);
-    ctx.log(`${p.ticket} ${p.view}: ${p.variant} vs ${p.base}: ${cmp.error ?? `ssim ${cmp.ssim}, ${Math.round(cmp.diffShare * 1000) / 10}% differ`}; frame p50 ${row.frameP50} vs ${baseRow?.frameP50} ms`);
+    if (row.glDraws && baseRow?.glDraws) row.glDrawsDelta = row.glDraws.draw - baseRow.glDraws.draw;
+    ctx.log(`${p.ticket} ${p.view}: ${p.variant} vs ${p.base}: ${cmp.error ?? `ssim ${cmp.ssim}, ${Math.round(cmp.diffShare * 1000) / 10}% differ`}; frame p50 ${row.frameP50} vs ${baseRow?.frameP50} ms`
+      + (Number.isFinite(row.glDrawsDelta) ? `; GL draws/frame ${row.glDraws.draw} vs ${baseRow.glDraws.draw} (${row.glDrawsDelta >= 0 ? '+' : ''}${row.glDrawsDelta})` : ''));
     if (p.asserts.includes('glare')) {
       // OT3-925: the glare must draw (the variant's frame brighter and warmer than the base's).
       row.glare = glareVerdict(baseRow?.means, row.means);

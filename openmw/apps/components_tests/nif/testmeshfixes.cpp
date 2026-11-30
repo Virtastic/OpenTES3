@@ -370,6 +370,26 @@ meshes:
             EXPECT_EQ(mInherited->mFlags, 0xED);
         }
 
+        // OT3-964: [Models] mesh fix alpha = false (?meshalpha=0, the before/after) leaves every
+        // alpha fix out -- not applied, not counted as skipped -- while the entry's other fixes stay.
+        TEST_F(NifMeshFixAlphaTest, theAlphaSwitchOffLeavesAlphaFixesOutAndKeepsTheOthers)
+        {
+            const std::size_t records = mFile.mRecords.size();
+            const MeshFixList list = MeshFixList::parse(
+                "version: 1\nmeshes:\n  - mesh: meshes/f/flora_test.nif\n    fixes:\n      - alpha: test\n"
+                "      - {alpha: test, shape: Leaf C}\n      - {shape: Leaf Z, vertex: 0, position: [0, 0, 0]}\n");
+            const MeshFixStats stats = applyMeshFixes(mFile, *list.find("meshes/f/flora_test.nif"), false);
+            EXPECT_EQ(stats.mApplied, 0u);
+            EXPECT_EQ(stats.mSkipped, 1u); // the vertex fix still ran (and found no Leaf Z)
+            EXPECT_EQ(mFile.mRecords.size(), records);
+            EXPECT_EQ(mShared->mFlags, 0xED);
+            EXPECT_EQ(mInherited->mFlags, 0xED);
+            EXPECT_EQ(effective("Leaf C"), mInherited);
+            // The same list with the switch on (the default) tests them.
+            EXPECT_EQ(applyMeshFixes(mFile, *list.find("meshes/f/flora_test.nif")).mApplied, 2u);
+            EXPECT_TRUE(mShared->useAlphaTesting());
+        }
+
         TEST(NifMeshFixList, hashToHexIsLowercase)
         {
             EXPECT_EQ(hashToHex(std::string("\x00\x0f\xab", 3)), "000fab");

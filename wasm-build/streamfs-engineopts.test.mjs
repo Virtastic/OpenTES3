@@ -31,6 +31,12 @@ assert.deepEqual(engineOpts('?physthreads=12'), []);
 assert.deepEqual(engineOpts('?atlas=1'), [['Models', 'texture atlas', 'true']]);
 assert.deepEqual(engineOpts('?atlas=0&meshcleanup=1'), [['Models', 'mesh cleanup', 'true'], ['Models', 'texture atlas', 'false']]);
 
+// OT3-964: the fix list's alpha entries, visual only (the before/after of s990's OT3-964 views).
+assert.deepEqual(engineOpts('?meshalpha=0'), [['Models', 'mesh fix alpha', 'false']]);
+assert.deepEqual(engineOpts('?tier=high&meshalpha=1'), [['Models', 'mesh fix alpha', 'true']]);
+assert.deepEqual(engineOpts('?meshalpha=2'), []);
+assert.deepEqual(engineOpts('?meshalpha=0&atlas=1'), [['Models', 'texture atlas', 'true'], ['Models', 'mesh fix alpha', 'false']]);
+
 // applySetting: replace inside the right section, never duplicate (OpenMW refuses duplicates).
 const base = '[Video]\nwindow mode = 2\n[Models]\nmesh cleanup = true\n[Game]\nfoo = 1\n';
 let out = applySetting(base, 'Models', 'mesh cleanup', 'false');

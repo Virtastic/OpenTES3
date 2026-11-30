@@ -36,6 +36,14 @@ namespace MWRender
     };
 
     bool shouldAddMSAAIntermediateTarget();
+
+    /// OT3-964: whether alpha-tested shapes are drawn with alpha-to-coverage. Desktop: whenever
+    /// the MSAA intermediate targets are on. Web (WebGL2 engine): never. The scene renders single-sample under
+    /// post-processing there (PostProcessor::createObjectsForFrame; the Options antialiasing
+    /// drives supersampling instead), and on a single-sample target the GL skips the coverage
+    /// step while the A2C shader (alpha.glsl) no longer discards, so every cut-out texel --
+    /// leaves, tapestry fringes, the mesh fix list's alpha entries -- would draw solid.
+    bool shouldConvertAlphaTestToAlphaToCoverage();
 }
 
 #endif

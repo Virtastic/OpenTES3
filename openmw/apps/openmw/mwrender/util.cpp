@@ -76,4 +76,16 @@ namespace MWRender
     {
         return Settings::shaders().mAntialiasAlphaTest && Settings::video().mAntialiasing > 1;
     }
+
+    bool shouldConvertAlphaTestToAlphaToCoverage()
+    {
+#if defined(__EMSCRIPTEN__) && !defined(OMW_WEBGPU)
+        return false;
+#else
+        // The opt-in WebGPU engine renders the scene with 4x MSAA under post when antialiasing > 1
+        // and drops A2C at one sample itself (wg_post alphaToCoverageAllowed); its WebGL2
+        // fallback keeps this desktop rule.
+        return shouldAddMSAAIntermediateTarget();
+#endif
+    }
 }

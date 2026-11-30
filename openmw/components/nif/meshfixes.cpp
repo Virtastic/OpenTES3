@@ -311,7 +311,7 @@ namespace Nif
         return it == mEntries.end() ? nullptr : &it->second;
     }
 
-    MeshFixStats applyMeshFixes(NIFFile& file, const std::vector<MeshFixEntry>& entries)
+    MeshFixStats applyMeshFixes(NIFFile& file, const std::vector<MeshFixEntry>& entries, bool alphaFixes)
     {
         MeshFixStats stats;
         std::string hex;
@@ -331,7 +331,7 @@ namespace Nif
             // by separate fixes that share one property keep sharing it.
             std::vector<std::uint8_t> thresholds;
             for (const MeshFix& fix : entry.mFixes)
-                if (fix.mAlphaTest && std::find(thresholds.begin(), thresholds.end(), *fix.mAlphaTest) == thresholds.end())
+                if (alphaFixes && fix.mAlphaTest && std::find(thresholds.begin(), thresholds.end(), *fix.mAlphaTest) == thresholds.end())
                     thresholds.push_back(*fix.mAlphaTest);
             for (const std::uint8_t threshold : thresholds)
             {

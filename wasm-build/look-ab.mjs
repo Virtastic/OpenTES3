@@ -22,8 +22,9 @@
 /** Weather indices on the wire (core.weather.records order, the ChangeWeather argument). */
 export const WEATHER = { clear: 0, cloudy: 1, foggy: 2, overcast: 3, rain: 4, thunder: 5, ash: 6, blight: 7, snow: 8, blizzard: 9 };
 
-/** The regions a run's weather is forced in (the spawn is Bitter Coast; the hill may be either). */
-export const REGIONS = ['Bitter Coast Region', 'Ascadian Isles Region'];
+/** The regions a run's weather is forced in (the spawn is Bitter Coast; the hill may be either;
+ *  OT3-964's chokeweed field is in the West Gash). REGIONS[0] is the spawn's. */
+export const REGIONS = ['Bitter Coast Region', 'Ascadian Isles Region', 'West Gash Region'];
 
 /**
  * Where the views stand: absolute world positions, the same on every boot. snapto: runs with
@@ -36,6 +37,15 @@ export const SPOTS = {
   // 17eabffd run stood at -12288,-69632,87 when they joined).
   spawn: { x: -12288, y: -69632, z: 120 },
   hill: { x: -7737, y: -59620, z: 6000 },
+  // OT3-964: where the mesh fix list's alpha entries are thickest (the retail CELL refs of the
+  // listed meshes, densest within 1200 u). isles: the Ascadian Isles saltrice paddy in cell 1,-7
+  // (22 listed refs: saltrice, comberry, corkbulb, emperor parasols, the hillside trees), from its
+  // south-west edge. bc: the Bitter Coast swamp pond in cell -7,-6 (25: lilypads and ferns), from
+  // the bank. gash: the West Gash chokeweed field in cell -4,3 (flora_chokeweed_01, the costliest
+  // mesh of the world list; it grows in the West Gash, not on the Bitter Coast).
+  isles: { x: 12950, y: -57450, z: 1200 },
+  bc: { x: -52650, y: -43050, z: 1200 },
+  gash: { x: -32300, y: 32100, z: 3000 },
 };
 
 // OT3-925: where the sun stands at a game hour, as the engine puts it. WeatherManager::update
@@ -91,6 +101,12 @@ export const VIEWS = {
   'hill-isles': { spot: 'hill', yaw: 114.9, pitch: 6.0, what: 'from the hill, east over the Ascadian Isles' },
   // OT3-925: into the sun at SUN_HOUR, the sun SUN_ABOVE_DEG above the centre. `sky`: a frame
   // that is mostly sky by design may be up to 80% one colour (the scene check).
+  // OT3-964: the listed flora up close (SPOTS isles, bc, gash), aimed at each cluster's centre.
+  'isles-paddy': { spot: 'isles', yaw: 56.3, pitch: 6.0, what: 'the Ascadian Isles saltrice paddy, comberry and corkbulb (OT3-964 alpha entries)' },
+  'isles-trees': { spot: 'isles', yaw: 15.0, pitch: -12.0, what: 'up the hillside north of the paddy: flora_tree_01/03/ai_06, emperor parasols' },
+  'bc-pond': { spot: 'bc', yaw: 117.9, pitch: 15.0, what: 'a Bitter Coast swamp pond: lilypads (flora_bc_lilypad_01)' },
+  'bc-ferns': { spot: 'bc', yaw: 43.0, pitch: 10.0, what: 'the Bitter Coast ferns on the bank (flora_bc_fern_02/03)' },
+  'gash-chokeweed': { spot: 'gash', yaw: 53.0, pitch: 8.0, what: 'a West Gash chokeweed field (flora_chokeweed_01: 23 draws a copy, 2 alpha-tested)' },
   'hill-sun': { spot: 'hill', yaw: Math.round(SUN_AT.yaw * 10) / 10, pitch: Math.round(-(SUN_AT.elev - SUN_ABOVE_DEG) * 10) / 10, sky: true,
     what: `from the hill into the morning sun (hour ${SUN_HOUR}): the sun flash and the full-screen glare` },
 };
@@ -175,6 +191,20 @@ export const TICKETS = [
       { name: 'high-bloomlinear', tier: 'high', params: { ppchain: 'bloomlinear,adjustments' }, asserts: ['shaders'] },
     ],
   },
+  {
+    // OT3-964 (maintainer, 2026-11-30: "do it, with a before/after check"): the mesh fix list's
+    // alpha entries (40 meshes: flora, tapestries, tents, shacks, the ship) turn sorted blending on
+    // binary alpha into an alpha test, so the leaf cards merge. Before = ?meshalpha=0 (every alpha
+    // entry off at load), after = the default page. Both boots count GL calls (?glcount=1, its own
+    // boots: the counting wrapper perturbs the frame time), and s990 records the draw calls per
+    // frame at each shot (glDraws) beside the pictures; the diff is the draw-call drop the fix buys.
+    id: 'OT3-964', what: 'mesh fix list alpha entries: flora leaves alpha-tested instead of sorted-blended (before ?meshalpha=0 / after)',
+    weather: 'clear', views: ['hill-isles', 'isles-paddy', 'isles-trees', 'bc-pond', 'bc-ferns', 'gash-chokeweed'],
+    variants: [
+      { name: 'high-meshalpha0', tier: 'high', params: { meshalpha: 0, glcount: 1 } },
+      { name: 'high-meshalpha1', tier: 'high', params: { glcount: 1 } },
+    ],
+  },
 ];
 
 /** The checks a variant may ask s990 to fail on (TICKETS `asserts`). */
@@ -198,14 +228,20 @@ export const SETTING_OF = {
   sunglare: ['Video', 'web sun glare', (v) => (String(v) === '1' ? 'true' : String(v) === '0' ? 'false' : '(absent)')],
   // OT3-918: the post-processing chain, a comma list of technique names (?ppchain=; the page's default is adjustments).
   ppchain: ['Post Processing', 'chain', (v) => String(v)],
+  // OT3-964: the mesh fix list's alpha entries (play/streamfs.js engineOpts; the engine default is on).
+  meshalpha: ['Models', 'mesh fix alpha', (v) => (Number(v) === 1 ? 'true' : 'false')],
 };
+
+/** Page switches that write no engine setting, with the values a plan may give them:
+ *  ?glcount=1 wraps the GL context's draw and state calls with counters (window.__glPerFrame). */
+export const PAGE_ONLY = { glcount: [1] };
 
 /** The switches whose value is not an integer, and the shape it must have (it goes on a URL unescaped). */
 const SWITCH_FORM = { ppchain: [/^[a-z0-9_]+(,[a-z0-9_]+)*$/, 'a technique list'] };
 
 /** The settings lines a variant's switches must produce: [{ section, key, value }]. */
 export function expectedSettings(params) {
-  return Object.entries(params ?? {}).map(([k, v]) => {
+  return Object.entries(params ?? {}).filter(([k]) => !(k in PAGE_ONLY)).map(([k, v]) => {
     const s = SETTING_OF[k];
     if (!s) throw new Error(`no URL switch "${k}" is known to s990 (SETTING_OF)`);
     return { section: s[0], key: s[1], value: s[2](v) };
@@ -217,6 +253,10 @@ export function queryOf(tier, params) {
   if (!/^(low|mid|high)$/.test(tier)) throw new Error(`unknown tier "${tier}"`);
   const p = Object.entries(params ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   for (const [k, v] of p) {
+    if (k in PAGE_ONLY) {
+      if (!PAGE_ONLY[k].includes(v)) throw new Error(`page switch ${k}=${v} is not one of ${PAGE_ONLY[k].join(', ')}`);
+      continue;
+    }
     if (!SETTING_OF[k]) throw new Error(`no URL switch "${k}" is known to s990 (SETTING_OF)`);
     const [re, what] = SWITCH_FORM[k] ?? [/^-?\d+$/, 'an integer'];
     if (!re.test(String(v))) throw new Error(`switch ${k}=${v} is not ${what}`);
@@ -559,6 +599,21 @@ export function settleVerdict(samples, opts = {}) {
   return { done: false, settled: false, atMs, reason: why.join(', ') };
 }
 
+/** OT3-964: one reading of the page's GL call counter (?glcount=1, play/index.html): the calls of
+ *  the last frame, { draw, total }, or null when the counter is not armed. */
+export const GL_SAMPLE = 'JSON.stringify(window.__glPerFrame||null)';
+/**
+ * The draw calls of a view from GL_SAMPLE readings: the median per-frame draw and total count over
+ * the frames sampled (a frame with no draw is a frame the pump saw between engine frames: left
+ * out). Returns { draw, total, frames } or null when no reading had a draw.
+ */
+export function glSummary(readings) {
+  const xs = (readings ?? []).filter((r) => r && Number.isFinite(r.draw) && r.draw > 0);
+  if (!xs.length) return null;
+  const med = (a) => { const v = [...a].sort((x, y) => x - y); return v[Math.floor(v.length / 2)]; };
+  return { draw: med(xs.map((r) => r.draw)), total: med(xs.map((r) => r.total)), frames: xs.length };
+}
+
 /** b - a for the counters of two SETTLE_SAMPLE readings (null where either lacks it). */
 export function counterDelta(a, b) {
   const out = {};
@@ -604,7 +659,8 @@ export function planMinutes(plan, { bootMin = 6, settleS = 15, weatherS = 90, vi
   let s = 0;
   for (const r of plan.runs) {
     s += bootMin * 60 + settleS + (r.weather !== null ? weatherS + 60 : 0) + 60 + capS;
-    if (r.views.some((v) => VIEWS[v].spot === 'hill')) s += hillS + 60 + (r.weather !== null ? weatherS : 0);
+    // Every spot past the spawn: the snap, its first-view minimum and maybe a region's weather.
+    for (const spot of new Set(r.views.map((v) => VIEWS[v].spot))) if (spot !== 'spawn') s += hillS + 60 + (r.weather !== null ? weatherS : 0);
     s += (r.path ?? r.views).length * (viewS + sampleS + 6) + r.still.length * 3;
   }
   return Math.ceil(s / 60) + 15;
@@ -657,8 +713,9 @@ export function contactSheet(plan, rows) {
         const d = Number.isFinite(r.ssim) ? `, ssim ${r.ssim} / ${Math.round(r.diffShare * 1000) / 10}% differ` : '';
         const st = Number.isFinite(r.settleS) ? `<br>settled ${r.settleS} s${r.settled === false ? ` <span class="e">NOT (${esc(r.settleReason ?? '')})</span>` : ''}` : '';
         const gl = r.glare ? `<br>${r.glare.ok ? '' : '<span class="e">'}glare: luminance ${r.glare.dLum}, red - blue ${r.glare.dWarm}${r.glare.ok ? '' : ' (NOT DRAWN)</span>'}` : '';
+        const gd = r.glDraws ? `<br>GL draws/frame ${r.glDraws.draw}${Number.isFinite(r.glDrawsDelta) ? ` (${r.glDrawsDelta >= 0 ? '+' : ''}${r.glDrawsDelta} vs base)` : ''}` : '';
         const pg = r.paging ? `<br>paging ${r.paging.groups ?? '?'} groups / ${r.paging.instances ?? '?'} inst., streamfs ${r.streamfs?.misses ?? '?'} misses` : '';
-        h += `<td><a href="${esc(r.file)}"><img src="${esc(r.file)}" loading="lazy"></a>frame p50 ${r.frameP50 ?? '?'} ms${d}${gl}${st}${pg}</td>`;
+        h += `<td><a href="${esc(r.file)}"><img src="${esc(r.file)}" loading="lazy"></a>frame p50 ${r.frameP50 ?? '?'} ms${d}${gd}${gl}${st}${pg}</td>`;
       }
       h += '</tr>';
     }

@@ -13,6 +13,7 @@ namespace Settings
         SettingValue<bool> mLoadUnsupportedNifFiles{ mIndex, "Models", "load unsupported nif files" };
         SettingValue<bool> mMeshCleanup{ mIndex, "Models", "mesh cleanup" };
         SettingValue<bool> mTextureAtlas{ mIndex, "Models", "texture atlas" };
+        SettingValue<bool> mMeshFixAlpha{ mIndex, "Models", "mesh fix alpha" };
         SettingValue<VFS::Path::Normalized> mXbaseanim{ mIndex, "Models", "xbaseanim" };
         SettingValue<VFS::Path::Normalized> mBaseanim{ mIndex, "Models", "baseanim" };
         SettingValue<VFS::Path::Normalized> mXbaseanim1st{ mIndex, "Models", "xbaseanim1st" };

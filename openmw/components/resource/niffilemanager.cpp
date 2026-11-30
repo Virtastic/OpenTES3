@@ -35,6 +35,7 @@ namespace Resource
     };
 
     std::atomic_bool NifFileManager::sMeshCleanup{ false };
+    std::atomic_bool NifFileManager::sMeshFixAlpha{ true };
 
     NifFileManager::NifFileManager(const VFS::Manager* vfs, const ToUTF8::StatelessUtf8Encoder* encoder)
         // NIF files aren't needed any more once the converted objects are cached in SceneManager / BulletShapeManager,
@@ -61,7 +62,7 @@ namespace Resource
         {
             if (const auto* fixes = getMeshFixes().find(name.value()))
             {
-                const Nif::MeshFixStats fixed = Nif::applyMeshFixes(*file, *fixes);
+                const Nif::MeshFixStats fixed = Nif::applyMeshFixes(*file, *fixes, sMeshFixAlpha);
                 if (fixed.mSkipped != 0 || (fixed.mHashMismatch && fixed.mApplied == 0))
                     Log(Debug::Warning) << "Mesh fixes " << name.value() << ": " << fixed.mApplied << " applied, "
                                         << fixed.mSkipped << " did not match"

@@ -261,10 +261,14 @@ Counted over every placement of the top 100 world-cost models (408662 draw calls
   under 10% partial-alpha texels) and no material, vertex or animated alpha: 301328 draw calls (26% fewer). The blended leaf and frond shapes then merge, and they
   no longer need depth sorting. 231 meshes have such shapes (174 of them placed). This is the per-mesh fix MOP applies by hand to
   vanilla flora. As data it is one fix-table entry per mesh (`alpha: test`: blend off, test on, GREATER 128; OT3-964).
-  **Listed:** the generated block of `meshfixes/meshfixes.yaml` (`--alpha-fixes`) holds the 27 flora meshes of the two tables
-  above with an "alpha test instead" row, keyed by their retail hash: 12246 placements, 141409 -> 34075 draw calls if all were drawn at once.
-  The "only after a visual check" rows (soft texture alpha) and non-flora (tapestries, shacks) are not listed.
-  Visual change: the soft one-texel fringe becomes a cut edge (`[Shaders] antialias alpha test` softens it); the maintainer looks before it ships.
+  **Listed:** the generated block of `meshfixes/meshfixes.yaml` (`--alpha-fixes`) holds every mesh of the two tables above with an
+  "alpha test instead" row, 40 meshes (27 flora and cave plants; tapestries, Ashlander tents, Bitter Coast shacks and the
+  Dunmer ship), each keyed by its retail hash: 14684 placements, 154796 -> 46612 draw calls if all were drawn at once.
+  A mesh with soft blended shapes as well lists only its binary shapes by name. An `alpha-exclude:` line in the fix list keeps a mesh out (0 now).
+  The "only after a visual check" rows (soft texture alpha, e.g. the Bitter Coast trees) are not listed. `[Models] mesh fix alpha = false` (the page's `?meshalpha=0`) turns
+  every alpha entry off at load, for the before/after (s990, OT3-964 views).
+  Visual change: the soft one-texel fringe becomes a cut edge. Alpha-to-coverage does not soften it on the web: the scene renders single-sample under
+  post-processing and antialiasing is supersampling, so the engine keeps the plain alpha test there (`renderingmanager.cpp`, OT3-964).
 - **Plus one texture per mesh** (the OT3-211 atlas, `[Models] texture atlas`): 167729 draw calls (59% fewer). An engine setting, no hand fix.
 - Blending on a texture with no alpha at all (alpha property that can simply go): 0 meshes.
 - Duplicate vertices (weld): 8198 across all meshes; triangles under zero-scale nodes: 0.

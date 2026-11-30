@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeBsa } from '../src/core/bsa-pack';
 import {
-  ALPHA_BEGIN, ALPHA_END, alphaFixPlan, alphaFixYaml, analyseNif, canOptimize, countPlacements, isFlora, murmur3x64,
+  ALPHA_BEGIN, ALPHA_END, alphaExcludes, alphaFixPlan, alphaFixYaml, analyseNif, canOptimize, countPlacements, isFlora, murmur3x64,
   nifHashHex, openArchives, parseBsaDirectory, parseNif, partialAlpha, replaceAlphaBlock, resolveTexture, run,
   scoreMesh, textureInfo,
 // @ts-expect-error plain ESM tool, no types
@@ -265,10 +265,19 @@ test('alphaFixYaml and replaceAlphaBlock write the generated block between its m
   assert.equal(isFlora('meshes\\f\\furn_de_tapestry_10.nif'), false);
 });
 
+
 const REPO = fileURLToPath(new URL('../../', import.meta.url));
 const MESHFIXES = join(REPO, 'openmw/files/data/meshfixes/meshfixes.yaml');
 const HANDFIX = join(REPO, 'docs/MESH-HANDFIX.md');
-test('the shipped alpha block: flora rows of docs/MESH-HANDFIX.md marked "alpha test instead", each with its retail hash',
+test('alphaExcludes: the per-entry switch, comment lines outside the block that survive a regeneration', () => {
+  const text = `# alpha-exclude: meshes/f/flora_tree_01.nif  cut edges looked wrong\n  #   alpha-exclude: Meshes\\X\\Ex_De_Shack_01.NIF\nversion: 1\n# not: alpha-exclude meshes/f/x.nif\n`;
+  assert.deepEqual([...alphaExcludes(text)], ['meshes\\f\\flora_tree_01.nif', 'meshes\\x\\ex_de_shack_01.nif']);
+  assert.equal(alphaExcludes('').size, 0);
+  // The shipped list documents the switch and excludes nothing yet.
+  if (existsSync(MESHFIXES)) assert.equal(alphaExcludes(readFileSync(MESHFIXES, 'utf8')).size, 0);
+});
+
+test('the shipped alpha block: every row of docs/MESH-HANDFIX.md marked "alpha test instead", each with its retail hash',
   { skip: !(existsSync(MESHFIXES) && existsSync(HANDFIX)) && 'no openmw/ or docs/ beside server/' }, () => {
   const yaml = readFileSync(MESHFIXES, 'utf8');
   const a = yaml.indexOf(ALPHA_BEGIN), b = yaml.indexOf(ALPHA_END);
@@ -282,8 +291,11 @@ test('the shipped alpha block: flora rows of docs/MESH-HANDFIX.md marked "alpha 
     const rows = doc.filter((l) => l.includes(`\`${mesh.replace(/\//g, '\\')}\``));
     assert.ok(rows.length, `${mesh} is not in docs/MESH-HANDFIX.md`);
     assert.ok(rows.every((r) => r.includes('alpha test instead')), `${mesh}: not an "alpha test instead" row`);
-    assert.ok(isFlora(mesh.replace(/\//g, '\\')), mesh);
   }
+  // OT3-964 (2026-11-30): all of them, not only the flora; every such row of the doc is listed.
+  const rowMeshes = new Set(doc.filter((l) => l.startsWith('| ') && l.includes('alpha test instead')).map((l) => /`(meshes\\[^`]+)`/.exec(l)?.[1]?.replace(/\\/g, '/')));
+  assert.deepEqual([...rowMeshes].sort(), [...meshes].sort());
+  assert.ok(meshes.some((m) => !isFlora(m.replace(/\//g, '\\'))), 'the tapestries, tents, shacks and ship are listed too');
   for (const l of block) {
     if (l.startsWith('    hash: ')) assert.match(l, /^    hash: [0-9a-f]{32}$/);
     else if (l.startsWith('      - ')) assert.match(l, /^      - (alpha: test|\{alpha: test, shape: .+\})$/);
@@ -388,7 +400,7 @@ test('countPlacements counts CELL refs per model across files: edits replace, DE
 
 const MWDATA = process.env['OMW_MWDATA'] ?? join(fileURLToPath(new URL('../../play/mwdata', import.meta.url)));
 test('retail: every vanilla NIF walks to its end, and the flora rank where docs/MESH-HANDFIX.md says', { skip: !existsSync(join(MWDATA, 'Morrowind.bsa')) && 'no retail data (play/mwdata)' }, () => {
-  const res = run({ dataDir: MWDATA, top: 100 });
+  const res = run({ dataDir: MWDATA, top: 100, exclude: existsSync(MESHFIXES) ? alphaExcludes(readFileSync(MESHFIXES, 'utf8')) : new Set() });
   assert.equal(res.stats.errors, 0);
   assert.equal(res.stats.stopped, 0);
   assert.ok(res.stats.nifs > 7000);
