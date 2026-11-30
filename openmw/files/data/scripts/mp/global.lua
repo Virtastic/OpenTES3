@@ -2933,6 +2933,40 @@ local eventHandlers = {
             obj:activateBy(player)
         end
     end,
+    -- Test hook (contstates:<where>:<id>, OT3-972/975 s1030): what THIS engine holds of a record
+    -- inside a container or an actor, stack by stack: '<where>|<id>=<n>x<cond>/<charge>/<soul>;...'
+    -- (itemstates:'s form), '...=none' when it holds none, '...=no-holder' when <where> names
+    -- nothing loaded. <where>: 'chest' (chestObj), a net id, or npc:<recordId> (the nearest
+    -- content actor of that record). A read: it moves and writes nothing.
+    mpTestContStates = function(data)
+        local where, id = tostring(data.where or ''), string.lower(tostring(data.id or ''))
+        local holder = nil
+        local npcRec = where:match('^npc:(.+)$')
+        if npcRec then
+            holder = nearestContentRef(npcRec, function(obj) return types.Actor.objectIsInstance(obj) end, true)
+        elseif where == 'chest' then
+            holder = chestObj
+        elseif tonumber(where) then
+            holder = objects.objOfNet(tonumber(where))
+        end
+        local okV, valid = pcall(function() return holder ~= nil and holder:isValid() end)
+        if not (okV and valid) then
+            mp.set('contStates', where .. '|' .. id .. '=no-holder')
+            return
+        end
+        local out = {}
+        local ok, err = pcall(function()
+            local store = types.Actor.objectIsInstance(holder) and types.Actor.inventory(holder) or types.Container.content(holder)
+            for _, item in ipairs(store:getAll()) do
+                if string.lower(item.recordId) == id then
+                    local d = types.Item.itemData(item)
+                    out[#out + 1] = string.format('%sx%s/%s/%s', tostring(item.count), tostring(d and d.condition),
+                        tostring(d and d.enchantmentCharge), tostring(d and d.soul))
+                end
+            end
+        end)
+        mp.set('contStates', where .. '|' .. id .. '=' .. (not ok and ('error:' .. tostring(err)) or (#out > 0 and table.concat(out, ';') or 'none')))
+    end,
 
     -- Spawn a shared chest: dynamic container record locally + ObjectSpawnRequest so the
     -- server nets it (peers get a placeholder object; the CONTAINER STATE still syncs —

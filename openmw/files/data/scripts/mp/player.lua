@@ -1700,6 +1700,14 @@ local function dispatch(cmd)
         if gchId then core.sendGlobalEvent('mpGrantItem', { id = gchId, charge = tonumber(gchN) }) end
         local gsId, gsOf = cmd:match('^givesoul:(.+):([^:]+)$')
         if gsId then core.sendGlobalEvent('mpGrantItem', { id = gsId, soul = gsOf }) end
+        -- contstates:<where>:<recordId> (OT3-972/975, s1030): every stack of a record inside a
+        -- container or an actor ON THIS ENGINE, with its own state, in itemstates:'s form. <where>:
+        -- 'chest' (the chest chest:spawn / chest:adopt / chest:open last named), a net id, or
+        -- npc:<recordId> (the nearest content actor of that record: a merchant's stock). A read
+        -- only; global.lua answers it in the contStates mirror.
+        local csWhere, csId = cmd:match('^contstates:(npc:[^:]+):(.+)$')
+        if not csWhere then csWhere, csId = cmd:match('^contstates:([^:]+):(.+)$') end
+        if csWhere then core.sendGlobalEvent('mpTestContStates', { where = csWhere, id = csId }) end
         -- @testhook end
         -- itemstate: the first stack; itemstates: every stack of the record, `;`-joined with
         -- its count first (s163: does a spent lockpick stay spent; #234: did a split land).

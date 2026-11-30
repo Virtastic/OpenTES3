@@ -18740,6 +18740,69 @@ do
 end
 
 
+print("global.lua -- contstates: reads a container's or a merchant's stacks with their states (OT3-972/975, s1030)")
+do
+  local g = globalSrc()
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local body = g:match('\n    mpTestContStates = (function%(data%).-\n    end),')
+  check('global.lua mpTestContStates is extractable', body ~= nil)
+  local function inHook(src, needle)
+    local a = src:find(needle, 1, true)
+    if not a then return false end
+    local lastBegin, pos = 0, 1
+    while true do
+      local s1 = src:find('-- @testhook begin', pos, true)
+      if not s1 or s1 > a then break end
+      lastBegin = s1; pos = s1 + 1
+    end
+    local e = lastBegin > 0 and src:find('-- @testhook end', lastBegin, true) or nil
+    return e ~= nil and e > a
+  end
+  check('mpTestContStates and the contstates: command sit inside @testhook regions (stripped from release bakes)',
+    inHook(g, '\n    mpTestContStates = function') and inHook(pl, "cmd:match('^contstates:(npc:[^:]+):(.+)$')"))
+  check('player.lua sends contstates: to mpTestContStates with where and id',
+    pl:find("core.sendGlobalEvent('mpTestContStates', { where = csWhere, id = csId })", 1, true) ~= nil)
+  if body then
+    local function item(id, n, d) return { recordId = id, count = n, data = d } end
+    local chestItems = { item('Misc_SoulGem_Petty', 1, { soul = 'mudcrab' }), item('misc_soulgem_petty', 1, {}), item('iron_cuirass', 1, { condition = 100 }) }
+    local npcItems = { item('misc_soulgem_petty', 1, { soul = 'mudcrab' }) }
+    local chest = { isValid = function() return true end, items = chestItems }
+    local npc = { isValid = function() return true end, items = npcItems, actor = true }
+    local env = { chestObj = chest, mirrors = {}, asked = {} }
+    env.types = {
+      Actor = { objectIsInstance = function(o) return o.actor == true end, inventory = function(o) return { getAll = function() return o.items end } end },
+      Container = { content = function(o) return { getAll = function() return o.items end } end },
+      Item = { itemData = function(it) return it.data end },
+    }
+    env.mp = { set = function(k, v) env.mirrors[k] = v end }
+    env.objects = { objOfNet = function(n) return n == 42 and chest or nil end }
+    env.nearestContentRef = function(rec, ok) env.asked[#env.asked + 1] = rec; if rec == 'arrille' and ok(npc) then return npc end end
+    setmetatable(env, { __index = SANDBOX_G })
+    local chunk = setfenv and assert((loadstring or load)('return ' .. body, 'contstates'))
+      or assert(load('return ' .. body, 'contstates', 't', env))
+    if setfenv then setfenv(chunk, env) end
+    local f = chunk()
+    f({ where = 'chest', id = 'misc_soulgem_petty' })
+    check('chest: every stack of the record, any case, with its state, in itemstates: form',
+      env.mirrors.contStates == 'chest|misc_soulgem_petty=1xnil/nil/mudcrab;1xnil/nil/nil', tostring(env.mirrors.contStates))
+    f({ where = '42', id = 'iron_cuirass' })
+    check('a net id names the same chest', env.mirrors.contStates == '42|iron_cuirass=1x100/nil/nil', tostring(env.mirrors.contStates))
+    f({ where = 'npc:arrille', id = 'misc_soulgem_petty' })
+    check("npc:<record> reads the nearest content actor's inventory (a merchant's stock)",
+      env.mirrors.contStates == 'npc:arrille|misc_soulgem_petty=1xnil/nil/mudcrab' and env.asked[#env.asked] == 'arrille', tostring(env.mirrors.contStates))
+    f({ where = 'chest', id = 'misc_soulgem_grand' })
+    check('a record the holder does not hold answers none', env.mirrors.contStates == 'chest|misc_soulgem_grand=none', tostring(env.mirrors.contStates))
+    f({ where = '7', id = 'misc_soulgem_petty' })
+    check('a net id nothing holds answers no-holder', env.mirrors.contStates == '7|misc_soulgem_petty=no-holder', tostring(env.mirrors.contStates))
+    env.chestObj = nil
+    f({ where = 'chest', id = 'misc_soulgem_petty' })
+    check('no chest answers no-holder instead of throwing', env.mirrors.contStates == 'chest|misc_soulgem_petty=no-holder', tostring(env.mirrors.contStates))
+    local before = #chestItems
+    check('a read moves nothing', #chestItems == before and chestItems[1].data.soul == 'mudcrab')
+  end
+end
+
+
 print("global.lua -- loot: reports the count it moved, read before moveInto zeroes it (OT3-615, s429/s433)")
 do
   local g = globalSrc()
