@@ -112,6 +112,34 @@ export function deadClient({ frame, engine, presented = null } = {}) {
  *               west/south/ground turns were rendered scenes on 6ad759d4 (240-354 colours):
  *               the canton across the water, the bridge, the water south, the slope.
  */
+// OT3-1008 (s989 on webgpu-b7c6786): Balmora east-bank and rooftops were 16.7% / 12.1% apart, the
+// WebGPU shots fogged a few cells out. The dynamic view distance (scripts/mp/viewdistctl.lua) gave
+// each client its own distance: WebGPU's 40-53 ms frames, whose cost follows the draws, took it to
+// the floor (8192 on high: land fog 6144-8192), WebGL2's flat 22-27 ms left it at the ceiling. So
+// both runs are pinned at the tier's ceiling (the 'vdpin:max' test hook) before their shots, what
+// the controller had chosen on its own until then is reported (run.viewDistFree), each shot carries
+// the distance it was taken at, and a pair taken at two distances is not judged as a parity pair.
+
+/**
+ * The view-distance mirror (viewdist.lua): omw.state.viewDistance (the live distance) and
+ * viewDistanceWhy ("<last decision> <frame ms>ms c<ceiling> d<downs> u<ups> ..."; "pinned ..."
+ * while a pin holds). { vd, why, ceiling, pinned, raw }; null fields where the mirror is silent.
+ */
+export function viewDistOf(vd, why) {
+  const w = String(why ?? '').trim();
+  const n = Number(vd);
+  const c = /\bc(\d+)\b/.exec(w);
+  return { vd: String(vd ?? '') !== '' && Number.isFinite(n) && n > 0 ? n : null, why: w.split(/\s+/)[0] || null,
+    ceiling: c ? Number(c[1]) : null, pinned: /^pinned\b/.test(w), raw: `${String(vd ?? '') || '?'} (${w || 'no mirror'})` };
+}
+
+/** Did 'vdpin:<to>' land? Pinned, and at the ceiling ('max') or at min(to, ceiling). */
+export function pinLanded(v, to = 'max') {
+  if (!v?.pinned || v.vd === null || v.ceiling === null) return false;
+  const want = to === 'max' ? v.ceiling : Math.min(Number(to), v.ceiling);
+  return Number.isFinite(want) && v.vd === want;
+}
+
 export const AB_HOUR = 12;
 export const AB_WEATHER = 0; // Clear (look-ab.mjs WEATHER.clear)
 export const AB_SCENES = [
@@ -206,7 +234,8 @@ export function perfRows(machine, scenes) {
  * deadClient: one line, its shots and frames not judged and left out of the perf rows), a view
  * whose pose was not reached (shot.error), a screenshot that is not a rendered
  * scene, a parity pair outside the thresholds, two runs that stood too far apart for their views
- * to be the same picture; and, only with perfGate, a measurement where WebGPU is worse.
+ * to be the same picture, two shots taken at different view distances (OT3-1008: p.viewDist
+ * { webgl2, webgpu }); and, only with perfGate, a measurement where WebGPU is worse.
  */
 export function abVerdict({ machine, scenes, thresholds = {} }) {
   const { perfTolerance = 0.05, perfGate = false, maxPoseApart = 64 } = thresholds;
@@ -225,7 +254,9 @@ export function abVerdict({ machine, scenes, thresholds = {} }) {
     for (const p of sc.parity ?? []) {
       if (p.error) { failures.push(`${sc.scene} ${p.spot}: parity not measured: ${p.error}`); continue; }
       if (Number.isFinite(p.poseApart) && p.poseApart > maxPoseApart) failures.push(`${sc.scene} ${p.spot}: the two runs stood ${Math.round(p.poseApart)} u apart (max ${maxPoseApart}): not the same view`);
-      else if (!p.pass) failures.push(`${sc.scene} ${p.spot}: parity ${p.reasons.join(', ')}`);
+      else if (Number.isFinite(p.viewDist?.webgl2) && Number.isFinite(p.viewDist?.webgpu) && p.viewDist.webgl2 !== p.viewDist.webgpu) {
+        failures.push(`${sc.scene} ${p.spot}: the two shots were taken at view distances ${p.viewDist.webgl2} (webgl2) and ${p.viewDist.webgpu} (webgpu): not the same picture`);
+      } else if (!p.pass) failures.push(`${sc.scene} ${p.spot}: parity ${p.reasons.join(', ')}`);
     }
   }
   const rows = perfRows(machine, scenes);

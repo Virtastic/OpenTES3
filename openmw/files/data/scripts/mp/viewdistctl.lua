@@ -65,6 +65,15 @@
 --    OT3-978): frames between 20 and 22 ms hold the distance where it is. Climbing (under TARGET,
 --    or HEADROOM), an undone climb (over TARGET), the futility verdict and its backoff are
 --    unchanged; a box well over 22 ms still steps down.
+--  * OT3-1008 (s989 on webgpu-b7c6786, Balmora east-bank/rooftops 16.7%/12.1% of pixels apart):
+--    a renderer A/B compares two clients whose frame times differ (WebGPU 40-53 ms, WebGL2 22-27
+--    ms there), and the controller answered each with its own distance: WebGPU's frames are CPU-
+--    bound on per-draw recording (drawMs follows draws), so every step down was a real gain and it
+--    went to the floor (8192 on high, land fog 6144-8192), while WebGL2's steps were futile and it
+--    stayed at the ceiling. The two shots were of two different view distances. M.pin holds the
+--    distance (a test hook, 'vdpin:' in player.lua): while pinned the controller only applies the
+--    pin (capped by the ceiling, not by the floor) and learns nothing; released, it starts afresh
+--    (window forgotten, SETTLE_S again). why = 'pinned' while it holds.
 -- s.why / s.frame / s.downs / s.ups / s.futileRuns / s.restS say what it did last (mirrored by viewdist.lua for the harness).
 local M = {}
 
@@ -165,10 +174,38 @@ function M.futileRest(runs)
     return math.min(M.FUTILE_REST_MAX_S, M.FUTILE_REST_S * 2 ^ math.max(0, (runs or 1) - 1))
 end
 
+-- OT3-1008: hold the distance at `vd` (a number; math.huge = the ceiling), or release it (nil).
+-- Applied by the next update. A release forgets the window and settles again, so frames taken at
+-- the pinned distance are not judged as the controller's own.
+function M.pin(s, vd)
+    if vd ~= nil then
+        vd = tonumber(vd)
+        if not vd or vd <= 0 then return end
+        s.pinned = vd
+        s.judging, s.probing, s.returning, s.descent = nil, nil, nil, nil
+        s.futile, s.futileFrom = 0, nil
+        s.why = 'pinned'
+        return
+    end
+    if s.pinned == nil then return end
+    s.pinned = nil
+    forget(s)
+    s.settleFrom, s.lastStep = s.clock, s.clock
+    s.why = 'unpinned'
+end
+
 -- One frame. `dt` real seconds (0 while paused), `ceiling` the tier's distance. Returns the
 -- distance to apply when it changes, else nil.
 function M.update(s, dt, ceiling)
     if not ceiling or ceiling <= 0 then return nil end
+    if s.pinned then
+        local want = math.min(s.pinned, ceiling)
+        if s.vd ~= want then
+            s.vd = want
+            return want
+        end
+        return nil
+    end
     local floor = M.floorOf(ceiling)
     -- The ceiling moved (settings menu): never above it, at once.
     if s.vd > ceiling or s.vd < floor then

@@ -8,6 +8,7 @@
 // and the pose mirror polled until it says the pose was reached.
 import { POSE_TOL, SETTLE_SAMPLE, faceCommand, hourCheck, poseCheck, restHoursTo, settleVerdict, snapCommand } from '../look-ab.mjs';
 import { runLine } from './_trib.mjs';
+import { pinLanded, viewDistOf } from '../renderer-ab.mjs';
 
 export const POSE_TRIES = 4;
 
@@ -32,6 +33,33 @@ export async function setupCamera(ctx, c, rec = 'fargoth') {
   }
   throw new Error(p && !p.cam ? 'the pose mirror has no camera (an engine baked before the OT3-955 mirror: rebake)'
     : `the camera is ${p?.cam?.mode ?? '?'} after PCForce1stPerson, not FirstPerson`);
+}
+
+/** OT3-1008: the dynamic view distance's mirror (viewdist.lua), renderer-ab.mjs viewDistOf. */
+export async function viewDistNow(c) {
+  const [vd, why] = await Promise.all([c.eval('window.omw.state.viewDistance||""').catch(() => ''),
+    c.eval('window.omw.state.viewDistanceWhy||""').catch(() => '')]);
+  return viewDistOf(vd, why);
+}
+
+/**
+ * OT3-1008: holds the dynamic view distance at `to` ('max' = the tier's ceiling, or units) with the
+ * 'vdpin:' test hook and polls the mirror until it says so. A renderer A/B shoots both renderers at
+ * one distance this way, not each at the one its own frame time earned. Returns { ok, free (the
+ * controller's own distance just before), pinned, problem }.
+ */
+export async function pinViewDistance(ctx, c, { to = 'max', timeoutMs = 10_000 } = {}) {
+  const free = await viewDistNow(c);
+  await c.cmd(`vdpin:${to}`).catch(() => {});
+  const until = Date.now() + timeoutMs;
+  let v = free;
+  while (Date.now() < until) {
+    v = await viewDistNow(c);
+    if (pinLanded(v, to)) return { ok: true, free, pinned: v, problem: null };
+    await ctx.sleep(250);
+  }
+  return { ok: false, free, pinned: v,
+    problem: `the view distance did not pin (vdpin:${to}): the mirror says ${v.raw} (an engine baked before OT3-1008: rebake)` };
 }
 
 /** snapto: a spot ({ x, y, z }: onGround, z a start height) and wait until the mirror is there. */

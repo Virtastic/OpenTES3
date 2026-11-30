@@ -171,3 +171,67 @@ test('s989 counts presented WebGPU frames only on a client the page put on WebGP
   assert.ok(probe, 'sampleFrames not found in s989');
   assert.match(probe, /_omw_webgpu_frames&&R&&R\.chosen===\\'webgpu\\'/, 'the presented counter is read on a WebGL2 client');
 });
+
+// OT3-1008: s989 on webgpu-b7c6786 failed Balmora east-bank (ssim 0.81, 16.7% differ) and rooftops
+// (0.87, 12.1%): the WebGPU shots fogged a few cells out. The dynamic view distance followed each
+// client's frame time (WebGPU 40-53 ms, its cost following the draws: to the floor, 8192 on high;
+// WebGL2 22-27 ms, futile steps: the ceiling), so the pair was two view distances, not two renderers.
+// Now both runs pin the tier's ceiling ('vdpin:max') after the sky wait, the free choice is reported,
+// each shot carries its distance and a pair at two distances is "not the same picture".
+test('OT3-1008 s989: the view-distance mirror, the pin, and a pair taken at two distances', opts, async () => {
+  const r = await load();
+  assert.equal(typeof r.viewDistOf, 'function', 'renderer-ab.mjs has no viewDistOf (the view distance is not read)');
+  const free = r.viewDistOf('8192', 'down 49.9ms c16384 d8 u0 l50.2ms');
+  assert.deepEqual({ vd: free.vd, why: free.why, ceiling: free.ceiling, pinned: free.pinned }, { vd: 8192, why: 'down', ceiling: 16384, pinned: false });
+  assert.equal(r.pinLanded(free, 'max'), false);
+  const pinned = r.viewDistOf('16384', 'pinned 49.9ms c16384 d8 u0 l50.2ms');
+  assert.equal(r.pinLanded(pinned, 'max'), true);
+  assert.equal(r.pinLanded(r.viewDistOf('8192', 'pinned 49.9ms c16384 d8 u0'), 'max'), false, 'pinned, not yet applied');
+  assert.equal(r.pinLanded(r.viewDistOf('12288', 'pinned 20.0ms c12288 d0 u0'), 20000), true, 'a pin over the ceiling is the ceiling');
+  assert.equal(r.pinLanded(r.viewDistOf('', ''), 'max'), false, 'an engine without the mirror');
+  assert.equal(r.viewDistOf('', '').vd, null);
+  assert.match(r.viewDistOf('', '').raw, /no mirror/);
+
+  // b7c6786's two pairs, as they would now be recorded: the shots' distances differ.
+  const shot = (spot: string, vd: number) => ({ spot, viewDist: vd, scene: { scene: true, colours: 350, dominant: 0.2, meanLum: 110 } });
+  const run = (chosen: string, vd: number) => ({ renderer: { chosen }, boot: { firstFrameS: 14 }, frameMs: Array(200).fill(chosen === 'webgpu' ? 50 : 25),
+    shots: [shot('east-bank', vd), shot('river', vd)] });
+  const parity = (vgl: number, vgpu: number) => [
+    { spot: 'east-bank', ssim: 0.8146, diffShare: 0.167, poseApart: 0, viewDist: { webgl2: vgl, webgpu: vgpu }, pass: false, reasons: ['16.7% of pixels differ > 10%'] },
+    { spot: 'river', ssim: 0.9864, diffShare: 0.011, poseApart: 0, viewDist: { webgl2: vgl, webgpu: vgpu }, pass: true, reasons: [] }];
+  const apart = r.abVerdict({ machine: 'arc', scenes: [{ scene: 'Balmora', runs: { webgl2: run('webgl2', 16384), webgpu: run('webgpu', 8192) }, parity: parity(16384, 8192) }] });
+  assert.equal(apart.pass, false);
+  assert.deepEqual(apart.failures, [
+    'Balmora east-bank: the two shots were taken at view distances 16384 (webgl2) and 8192 (webgpu): not the same picture',
+    'Balmora river: the two shots were taken at view distances 16384 (webgl2) and 8192 (webgpu): not the same picture']);
+  // At one distance the parity verdict is the renderer's again.
+  const same = r.abVerdict({ machine: 'arc', scenes: [{ scene: 'Balmora', runs: { webgl2: run('webgl2', 16384), webgpu: run('webgpu', 16384) }, parity: parity(16384, 16384) }] });
+  assert.deepEqual(same.failures, ['Balmora east-bank: parity 16.7% of pixels differ > 10%']);
+  // A record without distances (an older run) is judged as before.
+  const old = r.abVerdict({ machine: 'arc', scenes: [{ scene: 'Balmora', runs: {}, parity: [{ spot: 'river', ssim: 0.99, diffShare: 0.01, poseApart: 0, pass: true, reasons: [] }] }] });
+  assert.deepEqual(old.failures, []);
+});
+
+test('OT3-1008 wiring: s989 pins the ceiling after the sky wait, reads each shot\'s distance; the acceptance runs pin too', opts, () => {
+  const s = readFileSync(join(WB, 'mp-scenarios', 's989-renderer-ab.mjs'), 'utf8');
+  const at = (x: string) => { const i = s.indexOf(x); assert.ok(i >= 0, x); return i; };
+  assert.ok(at('await ctx.sleep(WEATHER_S * 1000);') < at("await pinViewDistance(ctx, c, { to: 'max' })"), 'the pin comes after the sky wait');
+  assert.ok(at("await pinViewDistance(ctx, c, { to: 'max' })") < at('for (const v of sc.views) {'), 'the pin comes before the first view');
+  assert.match(s, /if \(!pin\.ok\) run\.problems\.push\(pin\.problem\);/);
+  assert.match(s, /run\.viewDistFree = \{ vd: pin\.free\.vd, why: pin\.free\.raw, ceiling: pin\.free\.ceiling \};/);
+  assert.ok(at('const vdShot = await viewDistNow(c);') < at('await c.screenshot(png);'));
+  assert.match(s, /viewDist: \{ webgl2: sa\.viewDist \?\? null, webgpu: sb\.viewDist \?\? null \}/);
+  const fp = readFileSync(join(WB, 'mp-scenarios', '_fixedpose.mjs'), 'utf8');
+  assert.match(fp, /await c\.cmd\(`vdpin:\$\{to\}`\)/);
+  assert.match(fp, /if \(pinLanded\(v, to\)\) return \{ ok: true/);
+  const ab = readFileSync(join(WB, 'mp-scenarios', '_abrun.mjs'), 'utf8');
+  const sw = (ab.match(/export async function sameWorld[\s\S]*?\n\}/) ?? [''])[0];
+  assert.match(sw, /await pinViewDistance\(ctx, c, \{ to: 'max' \}\)/);
+  assert.match(sw, /if \(!pin\.ok\) problems\.push\(pin\.problem\);/);
+  // The engine half: the hook is a test hook, and the controller holds a pin (Lua runner: OT3-1008).
+  const plPath = join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'player.lua');
+  if (!existsSync(plPath)) return;
+  const pl = readFileSync(plPath, 'utf8');
+  const hooks = pl.split('-- @testhook begin').slice(1).map((b) => b.split('-- @testhook end')[0] ?? '');
+  assert.ok(hooks.some((b) => b.includes("cmd:match('^vdpin:(%w+)$')")), "player.lua's vdpin: is not inside a @testhook block");
+});

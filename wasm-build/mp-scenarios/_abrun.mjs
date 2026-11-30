@@ -14,7 +14,7 @@ import { poseCheck } from '../look-ab.mjs';
 import { webgpuMode } from '../gpu-modes.mjs';
 import { gpuFaults } from '../webgpu-walk.mjs';
 import { acceptSheet, chainCommands, chainIs, chainOfMirror, pairVerdict } from '../webgpu-accept.mjs';
-import { forceWeather, pinHour, poseNow, reachPose, settleScene, setupCamera } from './_fixedpose.mjs';
+import { forceWeather, pinHour, pinViewDistance, poseNow, reachPose, settleScene, setupCamera } from './_fixedpose.mjs';
 
 export const RENDERERS = ['webgl2', 'webgpu'];
 export const BOOT = { retail: true, joinTimeoutMs: 420_000 };
@@ -52,8 +52,9 @@ export async function bootClient(ctx, renderer, name, query = '', { startCell, c
 /**
  * The same world on both renderers: outdoors the clock rested to `hour` on a frozen clock
  * (serverRules SERVER_RULES) and the weather forced in `regions` (then WEATHER_S for the sky);
- * first person with the vanity orbit off (`rec`: a content ref standing near, for mwscript:).
- * Returns the problems ([]).
+ * first person with the vanity orbit off (`rec`: a content ref standing near, for mwscript:);
+ * the dynamic view distance pinned at the tier's ceiling (OT3-1008: free, the slower renderer's
+ * frames lower it, and s989's WebGPU shots fogged a few cells out). Returns the problems ([]).
  */
 export async function sameWorld(ctx, c, { hour = null, regions = [], weather = 0, rec = 'fargoth' } = {}) {
   const problems = [];
@@ -68,6 +69,9 @@ export async function sameWorld(ctx, c, { hour = null, regions = [], weather = 0
     await ctx.sleep(WEATHER_S * 1000);
   }
   ctx.log(`  ${c.name}: camera ${await setupCamera(ctx, c, rec)}, vanity off`);
+  const pin = await pinViewDistance(ctx, c, { to: 'max' });
+  ctx.log(`  ${c.name}: view distance free ${pin.free.raw}; ${pin.ok ? `pinned at ${pin.pinned.vd}` : 'NOT PINNED'}`);
+  if (!pin.ok) problems.push(pin.problem);
   return problems;
 }
 

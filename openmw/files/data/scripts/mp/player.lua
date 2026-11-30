@@ -1172,6 +1172,13 @@ local function dispatch(cmd)
     if botCmd then questbot.command(botCmd); return end
     local ppCmd = cmd:match('^pp:(.+)$') -- OT3-252
     if ppCmd then pptoggle.command(ppCmd); return end
+    -- OT3-1008: 'vdpin:<units>|max|off' holds the dynamic view distance (viewdist.lua) for a
+    -- renderer A/B (s989), or frees it again.
+    local vdPin = cmd:match('^vdpin:(%w+)$')
+    if vdPin then
+        self:sendEvent('mpViewDistPin', { vd = tonumber(vdPin), max = vdPin == 'max', off = vdPin == 'off' })
+        return
+    end
     -- @testhook end
     -- OT3-294: the overlay's give-up hold (timed on the page, 2 s) and its Help button.
     local touchArg = cmd:match('^touch:(.*)$') -- OT3-296

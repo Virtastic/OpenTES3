@@ -9805,6 +9805,80 @@ do
     seen[1] == 13312 and seen[2] == 12288 and s.why == 'up-undone', table.concat(seen, ',') .. ' ' .. s.why)
 end
 
+-- OT3-1008 (s989 on webgpu-b7c6786): Balmora east-bank / rooftops differed 16.7% / 12.1% between the
+-- renderers, the WebGPU shots fogged a few cells out. The controller gave each renderer its own
+-- distance: WebGPU's frames (40-53 ms, cost following the draws) sank it to the floor, WebGL2's flat
+-- ~25 ms were futile steps and it stayed near the ceiling. A pin holds one distance for both.
+print('viewdistctl.lua -- a renderer A/B pins the distance; free, the slower renderer sinks to the floor (OT3-1008)')
+do
+  package.loaded['scripts.mp.viewdistctl'] = nil
+  local ctl = require('scripts.mp.viewdistctl')
+  local C = 16384
+  local function drive(s, secs, frame, ceiling)
+    local out, t = {}, 0
+    while t < secs do
+      local dt = frame(s.vd)
+      t = t + dt
+      local v = ctl.update(s, dt, ceiling or C)
+      if v then out[#out + 1] = v end
+    end
+    return out
+  end
+  -- WebGPU on the Arc at b7c6786: ~50 ms at the ceiling, the recording's cost following the distance
+  local function webgpu(vd) return 0.024 + 0.026 * (vd - 4096) / (C - 4096) end
+  -- WebGL2 there: ~25 ms whatever the distance (bound by something else)
+  local function webgl2() return 0.025 end
+  -- what s989 did: boot settle + probe + the 90 s weather wait, then the shots
+  local gpu, gl = ctl.new(C), ctl.new(C)
+  drive(gpu, 110, webgpu); drive(gl, 110, webgl2)
+  check('free, the WebGPU-like client is at the floor when s989 shoots (fog 6144-8192 on high)',
+    gpu.vd == ctl.floorOf(C), 'vd=' .. gpu.vd .. ' ' .. gpu.why)
+  check('...the WebGL2-like one within two steps of the ceiling: not the same picture',
+    gl.vd >= C - 2 * ctl.STEP_DOWN, 'vd=' .. gl.vd .. ' ' .. gl.why)
+  check('pin is part of the controller', type(ctl.pin) == 'function')
+  if type(ctl.pin) == 'function' then
+    -- pinned at the ceiling (vdpin:max): back up at once, and held there through slow frames
+    ctl.pin(gpu, math.huge)
+    check('a pin at the ceiling applies on the next frame', ctl.update(gpu, 0.05, C) == C and gpu.why == 'pinned',
+      gpu.vd .. ' ' .. gpu.why)
+    local seen = drive(gpu, 120, webgpu)
+    check('...and holds it through two minutes of 50 ms frames', #seen == 0 and gpu.vd == C,
+      table.concat(seen, ',') .. ' vd=' .. gpu.vd)
+    local s = ctl.new(C)
+    ctl.pin(s, C)
+    seen = drive(s, 120, webgpu)
+    check('a pin before any step down holds the ceiling', #seen == 0 and s.vd == C and s.downs == 0, table.concat(seen, ','))
+    -- a pin is capped by the ceiling, not by the floor
+    s = ctl.new(C)
+    ctl.pin(s, 6000)
+    check('a pin under the floor is honoured', ctl.update(s, 0.016, C) == 6000)
+    ctl.pin(s, math.huge)
+    check('a pin over the ceiling is the ceiling, and follows it', ctl.update(s, 0.016, 12288) == 12288
+      and ctl.update(s, 0.016, C) == C)
+    ctl.pin(s, 'x')
+    check('a bad pin is ignored', s.pinned == math.huge)
+    -- released: the controller starts afresh (SETTLE_S before a step down) and does its job again
+    ctl.pin(s, nil)
+    check('a release says so', s.pinned == nil and s.why == 'unpinned', s.why)
+    seen = drive(s, ctl.SETTLE_S - 0.5, webgpu)
+    check('...and settles again before any step down', #seen == 0, table.concat(seen, ','))
+    drive(s, 110, webgpu)
+    check('...then lowers on slow frames as before', s.vd == ctl.floorOf(C), 'vd=' .. s.vd)
+  end
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local vd = io.open('./openmw/files/data/scripts/mp/viewdist.lua'):read('*a')
+  local hooks = {}
+  for block in pl:gmatch('%-%- @testhook begin(.-)%-%- @testhook end') do hooks[#hooks + 1] = block end
+  local inHook = false
+  for _, b in ipairs(hooks) do
+    if b:find("cmd:match('^vdpin:(%w+)$')", 1, true) and b:find("self:sendEvent('mpViewDistPin'", 1, true) then inHook = true end
+  end
+  check("player.lua's vdpin: is a test hook (stripped from release bakes) that sends mpViewDistPin", inHook)
+  check('viewdist.lua handles mpViewDistPin through ctl.pin (max = the ceiling, off = free)',
+    vd:find('mpViewDistPin = function(d)', 1, true) ~= nil and vd:find('ctl.pin(state, vd)', 1, true) ~= nil
+    and vd:find('if d.max then vd = math.huge', 1, true) ~= nil)
+end
+
 -- OT3-83: ModRegion and a non-holder's script ChangeWeather reach the server.
 print('skyextensions.cpp / world.lua -- ModRegion relayed and saved, script ChangeWeather forwarded (OT3-83)')
 do

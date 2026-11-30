@@ -48,6 +48,16 @@
 // mean behind them, or a WebGPU client that presented 0 frames, ends the run with "the engine is
 // not drawing" (6ad759d4's WebGPU pump threw every frame: ~65,000 empty rAF ticks a spot, then a
 // stack overflow in a spread; every reduction is a loop now).
+// ONE VIEW DISTANCE ON BOTH (OT3-1008). The dynamic view distance (scripts/mp/viewdistctl.lua)
+// follows each client's own frame time: on webgpu-b7c6786 WebGPU's 40-53 ms frames (CPU-bound on
+// per-draw recording, so every step down was a real gain) took it to the floor (8192 on high, land
+// fog 6144-8192) while WebGL2's flat 22-27 ms left it at the ceiling, and Balmora east-bank and
+// rooftops failed parity (16.7% / 12.1%) on fog and missing hills, not on the renderer. So after the
+// sky wait each run reports what the controller chose on its own (run.viewDistFree, "view distance
+// free ..."), then pins the tier's ceiling ('vdpin:max', _fixedpose.mjs pinViewDistance; a run that
+// cannot pin is a problem); each shot carries the distance it was taken at (shot.viewDist) and a pair
+// taken at two distances fails as "not the same picture" (renderer-ab.mjs abVerdict). The frame times
+// are therefore at the ceiling on both renderers too.
 // Then per view the WebGL2/WebGPU pair is diffed (wasm-build/image-diff.mjs: ssim, diffShare of
 // perceptually different pixels, a heat map <view>-diff.png).
 // Result: wasm-build/harness-out/measure-renderer-ab-<tier>.json (scenes[].runs, scenes[].parity,
@@ -75,7 +85,7 @@ import { compareImages, decodePng, diffImage, encodePng, parityVerdict, sceneSta
 import { chromeCpuSnapshot, cpuLine, cpuUsage, gpuProcessMemory } from '../gpu-memory.mjs';
 import { AB_HOUR, AB_WEATHER, abPlan, abVerdict, bootSummary, cpuTable, deadClient, frameSummary, poseApart, pushAll, wgpuPerfLine } from '../renderer-ab.mjs';
 import { SERVER_RULES, poseCheck } from '../look-ab.mjs';
-import { forceWeather, hourStill, pinHour, poseNow, reachPose, settleScene, setupCamera, snapToSpot } from './_fixedpose.mjs';
+import { forceWeather, hourStill, pinHour, pinViewDistance, poseNow, reachPose, settleScene, setupCamera, snapToSpot, viewDistNow } from './_fixedpose.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const OUT = join(ROOT, 'wasm-build', 'harness-out', 's989');
@@ -181,6 +191,12 @@ async function measureRun(ctx, sc, renderer) {
     run.camera = await setupCamera(ctx, c, sc.ref);
     ctx.log(`${scene} ${renderer}: Clear filed in ${run.weatherFiled.join(', ') || 'nothing'}; camera ${run.camera}, vanity off; ${WEATHER_S} s for the sky`);
     await ctx.sleep(WEATHER_S * 1000);
+    // OT3-1008: what the controller chose on its own until now, then the tier's ceiling for the shots.
+    const pin = await pinViewDistance(ctx, c, { to: 'max' });
+    run.viewDistFree = { vd: pin.free.vd, why: pin.free.raw, ceiling: pin.free.ceiling };
+    run.viewDistPinned = pin.ok ? pin.pinned.vd : null;
+    if (!pin.ok) run.problems.push(pin.problem);
+    ctx.log(`${scene} ${renderer}: view distance free ${pin.free.raw}; ${pin.ok ? `pinned at ${pin.pinned.vd}` : `NOT PINNED: ${pin.problem}`}`);
 
     const engineMs = [];
     const cpuRun0 = chromeCpuSnapshot(c.chromePid);
@@ -212,6 +228,7 @@ async function measureRun(ctx, sc, renderer) {
         }
       }
       const png = join(dir, `${renderer}-${v.name}.png`);
+      const vdShot = await viewDistNow(c);
       await c.screenshot(png);
       const stats = sceneStats(decodePng(readFileSync(png)));
       const cpu0 = chromeCpuSnapshot(c.chromePid);
@@ -224,10 +241,11 @@ async function measureRun(ctx, sc, renderer) {
       const wgpuPerf = renderer === 'webgpu'
         ? JSON.parse(await c.eval('JSON.stringify(globalThis.__omwWgpuPerf || null)').catch(() => 'null')) : null;
       run.shots.push({ spot: v.name, png, scene: stats, frame: w.frame, engine: w.engine, presented: w.presented, cpu, wgpuPerf, dead,
-        pose: chk.measured, poseTries: reached.tries ?? 1, settleS: Math.round(st.verdict.atMs / 100) / 10, settled: st.verdict.settled, settleReason: st.verdict.reason });
+        pose: chk.measured, poseTries: reached.tries ?? 1, settleS: Math.round(st.verdict.atMs / 100) / 10, settled: st.verdict.settled, settleReason: st.verdict.reason,
+        viewDist: vdShot.vd, viewDistWhy: vdShot.why });
       ctx.log(`${scene} ${renderer} ${v.name}: pose ${JSON.stringify({ x: chk.measured.x, y: chk.measured.y, z: chk.measured.z, yaw: chk.measured.yaw, pitch: chk.measured.pitch, cam: chk.measured.cam?.mode })}, `
         + `settled ${Math.round(st.verdict.atMs / 100) / 10} s${st.verdict.settled ? '' : ` NOT (${st.verdict.reason})`}; frame p50 ${w.frame.p50} p95 ${w.frame.p95} p99 ${w.frame.p99} ms (${w.frame.frames} frames`
-        + `${w.presented === null ? '' : `, ${w.presented} presented`}), engine p50 ${w.engine.p50} ms, ${stats.colours} colours lum ${stats.meanLum}`);
+        + `${w.presented === null ? '' : `, ${w.presented} presented`}), engine p50 ${w.engine.p50} ms, ${stats.colours} colours lum ${stats.meanLum}; view distance ${vdShot.raw}`);
       ctx.log(`${scene} ${renderer} ${v.name}: ${cpuLine(cpu)}`);
       if (wgpuPerf) ctx.log(`${scene} ${renderer} ${v.name}: wgpu perf ${wgpuPerfLine(wgpuPerf)}`);
       if (dead) {
@@ -278,7 +296,8 @@ function parityOf(sc, runs) {
       writeFileSync(diff, encodePng(diffImage(ia, cmp)));
       const verdict = parityVerdict(cmp, { minSsim: MIN_SSIM, maxDiffShare: MAX_DIFF });
       const apart = poseApart(sa.pose, sb.pose);
-      out.push({ spot: v.name, ssim: cmp.ssim, diffShare: cmp.diffShare, meanDelta: cmp.meanDelta, poseApart: Number.isFinite(apart) ? Math.round(apart) : null, diff, ...verdict });
+      out.push({ spot: v.name, ssim: cmp.ssim, diffShare: cmp.diffShare, meanDelta: cmp.meanDelta, poseApart: Number.isFinite(apart) ? Math.round(apart) : null,
+        viewDist: { webgl2: sa.viewDist ?? null, webgpu: sb.viewDist ?? null }, diff, ...verdict });
     } catch (e) {
       out.push({ spot: v.name, error: String(e?.message ?? e) });
     }
@@ -306,7 +325,7 @@ export default async function run(ctx) {
     const runs = {};
     for (const r of RENDERERS) runs[r] = await measureRun(ctx, sc, r);
     const parity = parityOf(sc, runs);
-    for (const p of parity) ctx.log(`${sc.scene} parity ${p.spot}: ${p.error ?? `ssim ${p.ssim}, ${Math.round(p.diffShare * 1000) / 10}% differ, apart ${p.poseApart} u -> ${p.pass ? 'ok' : p.reasons.join(', ')}`}`);
+    for (const p of parity) ctx.log(`${sc.scene} parity ${p.spot}: ${p.error ?? `ssim ${p.ssim}, ${Math.round(p.diffShare * 1000) / 10}% differ, apart ${p.poseApart} u, view distance ${p.viewDist.webgl2}/${p.viewDist.webgpu} -> ${p.pass ? 'ok' : p.reasons.join(', ')}`}`);
     // The raw rAF deltas stay out of the report (thousands a run): their summary is in run.frame.
     scenes.push({ scene: sc.scene, views: sc.views, runs, parity });
   }

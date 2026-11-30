@@ -15,6 +15,8 @@ if mp.isSystem() then return {} end
 
 local state = nil
 local mirrorT, lastWhy = 0, nil
+-- OT3-1008: a pin asked for before the first frame made the state (false = none asked)
+local pendingPin = false
 
 -- OT3-978: what the controller did and why, for the harness and a support answer (window.omw.state):
 -- viewDistanceWhy = "<last decision> <frame estimate ms> c<ceiling> d<steps down> u<steps up>
@@ -44,6 +46,7 @@ return guard.script({
             if not state then
                 state = ctl.new(math.min(camera.getViewDistance(), ceiling))
                 mp.set('viewDistance', tostring(math.floor(state.vd)))
+                if pendingPin ~= false then ctl.pin(state, pendingPin); pendingPin = false end
             end
             local vd = ctl.update(state, dt, ceiling)
             if vd then
@@ -58,6 +61,20 @@ return guard.script({
                     mirror(ceiling)
                 end
             end
+        end,
+    },
+    -- OT3-1008: the harness's 'vdpin:<units>|max|off' (player.lua, a test hook): a renderer A/B
+    -- (s989) shoots both renderers at one distance, not each at the one its own frame time earned.
+    -- { vd = <units> } or { max = true } holds it (max: the tier's ceiling), { off = true } frees it.
+    -- The mirror says so at once: viewDistanceWhy "pinned ..." while it holds.
+    eventHandlers = {
+        mpViewDistPin = function(d)
+            local vd = nil
+            if d.max then vd = math.huge elseif not d.off then vd = tonumber(d.vd) end
+            if not d.off and not vd then return end
+            if not state then pendingPin = vd; return end
+            ctl.pin(state, vd)
+            mirror(camera.getBaseViewDistance())
         end,
     },
 })
