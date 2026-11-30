@@ -36,15 +36,18 @@
 namespace OmwWgpu
 {
     // ---- plain inputs the bridge fills --------------------------------------------------------
+    // OT3-983: views into the bridge's per-shader record (ShaderInfo, alive until the osg::Shader
+    // is deleted), not copies: a draw built three std::strings per shader, the template name past
+    // the small-string buffer ("compatibility/objects.vert": a heap allocation per draw).
     struct ShaderSource
     {
-        std::string templateName; // "compatibility/objects.vert"
+        std::string_view templateName; // "compatibility/objects.vert"
         // sha256(source as WebGL compiles it)[0:16], the wgsl-bake.mjs module key; empty for a
         // template with no WebGL source (looked up by template name only).
-        std::string hash16;
+        std::string_view hash16;
         const std::string* glsl = nullptr; // that source, recorded on a miss for the WG5 corpus
         const void* id = nullptr; // the osg::Shader, for caching the lookup
-        std::string stage; // "vert"/"frag"/"comp" from the osg::Shader type (omwfx names carry none)
+        std::string_view stage; // "vert"/"frag"/"comp" from the osg::Shader type (omwfx names carry none)
     };
 
     struct TextureLevelData

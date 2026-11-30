@@ -119,6 +119,7 @@
 #include <string>
 #include <typeinfo>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #ifndef GL_SAMPLE_ALPHA_TO_COVERAGE
@@ -221,7 +222,9 @@ namespace
         void (*onDeleted)(void* object) = [](void*) {};
 
     private:
-        std::set<const void*> mWatched;
+        // OT3-983: hashed (watch runs per draw for the geometry and each primitive set: a std::set
+        // of every watched object was a tree walk of cache misses each time).
+        std::unordered_set<const void*> mWatched;
     };
 
     ForgetObserver& observer()
@@ -1307,6 +1310,41 @@ namespace
         return true;
     }
 
+    // OT3-983: the shader records of each GL program object. osg::Program::getPCP picks one
+    // PerContextProgram per define string (Program.cpp), so a PCP fixes the define string of each
+    // of its shaders: shaderInfo's per-draw work (for a shader that imports StateSet defines, i.e.
+    // objects.frag on every object draw: pushing the leaf's define list, building the define
+    // string, popping it, then a string-keyed variant lookup) is done once per PCP and shader pair.
+    // Checked each draw against the program's current shaders (removeShader keeps the PCP) and the
+    // PCP's own define string (a PCP released and another allocated at its address), and dropped
+    // with either shader (a new shader at a freed address must not find the old record).
+    struct ProgramShaders
+    {
+        const osg::Shader* vs = nullptr;
+        const osg::Shader* fs = nullptr;
+        std::string defines; // PerContextProgram::getDefineString() when recorded
+        const ShaderInfo* vsInfo = nullptr;
+        const ShaderInfo* fsInfo = nullptr;
+
+        bool matches(const osg::Program::PerContextProgram& pcp, const osg::Shader* v, const osg::Shader* f) const
+        {
+            return vs == v && fs == f && defines == pcp.getDefineString();
+        }
+    };
+    std::unordered_map<const osg::Program::PerContextProgram*, ProgramShaders> gProgramShaders;
+    // The previous draw's entry (a run of one material skips the hash lookup too); unordered_map
+    // nodes do not move, so the pointer stays valid until that entry is erased.
+    const osg::Program::PerContextProgram* gLastPcp = nullptr;
+    const ProgramShaders* gLastShaders = nullptr;
+
+    void forgetProgramShaders(const void* shader)
+    {
+        for (auto it = gProgramShaders.begin(); it != gProgramShaders.end();)
+            it = it->second.vs == shader || it->second.fs == shader ? gProgramShaders.erase(it) : std::next(it);
+        gLastPcp = nullptr;
+        gLastShaders = nullptr;
+    }
+
     // The applied program's vertex and fragment shaders, as module sources; false without both.
     bool programSources(osg::State& state, DrawSource& d)
     {
@@ -1326,14 +1364,44 @@ namespace
         }
         if (!vs || !fs)
             return false;
-        d.vertex = shaderSource(shaderInfo(vs, state), vs);
-        d.fragment = shaderSource(shaderInfo(fs, state), fs);
+        const ProgramShaders* known = nullptr;
+        if (gLastPcp == pcp && gLastShaders && gLastShaders->matches(*pcp, vs, fs))
+            known = gLastShaders;
+        else
+        {
+            ProgramShaders& p = gProgramShaders[pcp];
+            if (!p.matches(*pcp, vs, fs))
+            {
+                p.vs = vs;
+                p.fs = fs;
+                p.defines = pcp->getDefineString();
+                p.vsInfo = &shaderInfo(vs, state);
+                p.fsInfo = &shaderInfo(fs, state);
+            }
+            known = &p;
+            gLastPcp = pcp;
+            gLastShaders = known;
+        }
+        d.vertex = shaderSource(*known->vsInfo, vs);
+        d.fragment = shaderSource(*known->fsInfo, fs);
         return true;
     }
 
     bool Recorder::recordGeometry(osg::State& state, const osg::Geometry& g, bool dynamic)
     {
-        DrawSource d;
+        // OT3-983: one DrawSource for every draw of the run (Scene::draw consumes it before it
+        // returns), so its stream and primitive vectors keep their capacity: a fresh one cost two to
+        // five heap allocations per draw as push_back grew them.
+        static DrawSource scratch;
+        DrawSource& d = scratch;
+        d.streams.clear();
+        d.primitives.clear();
+        d.geometryId = nullptr;
+        d.geometryVersion = 0;
+        d.dynamic = false;
+        d.gl = GlDrawState();
+        d.inputs = nullptr;
+        d.occlusion = OcclusionKey();
         if (!programSources(state, d))
             return false;
         fillGeometry(d, g, dynamic, &state);
@@ -2556,6 +2624,7 @@ namespace omw::wg
         observer().onDeleted = [](void* object) {
             if (auto it = gShaders.find(static_cast<const osg::Shader*>(object)); it != gShaders.end())
             {
+                forgetProgramShaders(object); // OT3-983: before its records go
                 for (const auto& [defines, info] : it->second)
                     if (info.id != object)
                         Scene::instance().forgetObject(info.id); // a define variant's module cache entry

@@ -2435,6 +2435,16 @@ namespace OmwWgpu
         return c;
     }
 
+    bool uniformReadByWebGpuOnly(std::string_view name)
+    {
+        return name.substr(0, 6) == "omw_wg";
+    }
+
+    bool skipUniformAsk(std::string_view name, GlBinding gl)
+    {
+        return gl == GlBinding::Inactive && !uniformReadByWebGpuOnly(name);
+    }
+
     const char* missKindName(MissKind k)
     {
         switch (k)

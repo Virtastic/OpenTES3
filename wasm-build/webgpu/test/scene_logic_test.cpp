@@ -1614,7 +1614,7 @@ int main()
         CHECK_EQ(samplerChoice(4, true, -1, GlBinding::Unknown).unit, 4u); // a negative value is no unit
 
         // Asked once per (group, texture index); Unknown is asked again.
-        SamplerGlCache cache;
+        GlBindingCache cache;
         int asks = 0;
         for (int i = 0; i < 100; ++i)
             CHECK(cache.get(1, 3, [&] { ++asks; return GlBinding::Inactive; }) == GlBinding::Inactive);
@@ -1627,6 +1627,25 @@ int main()
         CHECK_EQ(asks, 4);
         CHECK(cache.get(1, 0, [&] { ++asks; return GlBinding::Set; }) == GlBinding::Set); // a lower index after a higher
         CHECK(cache.get(1, 3, [&] { ++asks; return GlBinding::Set; }) == GlBinding::Inactive);
+    });
+
+    run("OT3-983: a uniform GL dropped is not asked for per draw, except the ones only WebGPU has", [] {
+        CHECK(skipUniformAsk("clusterFar", GlBinding::Inactive)); // legacy lighting: GL dropped it
+        CHECK(skipUniformAsk("osg_FrontMaterial_emission", GlBinding::Inactive));
+        CHECK(!skipUniformAsk("osg_FrontMaterial_diffuse", GlBinding::NeverSet)); // GL reads its 0
+        CHECK(!skipUniformAsk("alphaRef", GlBinding::Set));
+        CHECK(!skipUniformAsk("alphaRef", GlBinding::Unknown)); // nobody could ask: asked as before
+        // wgsl-prep's own uniform (CLIP_FLIP_UNIFORM): GL has no location for it, WebGPU reads it.
+        CHECK(uniformReadByWebGpuOnly("omw_wgFlipY"));
+        CHECK(!skipUniformAsk("omw_wgFlipY", GlBinding::Inactive));
+        CHECK(!uniformReadByWebGpuOnly("omw_PointLights"));
+        CHECK(!uniformReadByWebGpuOnly("omw"));
+        CHECK(!uniformReadByWebGpuOnly(""));
+        // The cache keys the vertex and the fragment module apart.
+        GlBindingCache cache;
+        CHECK(cache.get(0, 2, [] { return GlBinding::Inactive; }) == GlBinding::Inactive);
+        CHECK(cache.get(1, 2, [] { return GlBinding::Set; }) == GlBinding::Set);
+        CHECK(cache.get(0, 2, [] { return GlBinding::Set; }) == GlBinding::Inactive);
     });
 
     std::printf("%d checks, %d failed\n", gChecks, gFailures);

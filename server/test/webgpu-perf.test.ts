@@ -205,3 +205,36 @@ test('OT3-983: the bridge records plain geometry and terrain chunks without the 
   assert.match(bridge, /, mReadback\(original && isReadbackCallback\(\*original\)\)/);
   assert.match(body(bridge, 'void drawImplementation(osg::RenderInfo& info, const osg::Drawable* drawable) const override'), /if \(mReadback\)/);
 });
+
+test('OT3-983 (11-30): a draw asks only for the uniforms GL reads, finds its shaders by GL program, and reuses its DrawSource; ShaderSource holds views', opts, () => {
+  const scene = read('wgpu_scene.cpp');
+  const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
+  // A uniform the GL compiler dropped is not asked for (the GL verdict once per program and
+  // module, GlBindingCache), wgsl-prep's own omw_wg* uniforms always are (scene_logic skipUniformAsk).
+  const bind = body(scene, 'bool bindResources(const Program& prog, const DrawInputs& inputs, WGPURenderPassEncoder rp,');
+  const uniforms = bind.slice(bind.indexOf('for (const auto& [m, ui] : plan.uniforms)'), bind.indexOf('++perf.uniformBlocks;'));
+  const skip = uniforms.indexOf('if (skipUniformAsk(u.name,');
+  assert.ok(skip > 0 && skip < uniforms.indexOf('inputs.uniformId(id, u.name, v)'), 'the GL verdict before the ask');
+  assert.match(uniforms, /prog\.uniformGl\.get\(m == prog\.fs\.get\(\) \? 1u : 0u, ui, \[&\] \{ return inputs\.glBinding\(u\.name\); \}\)/);
+  assert.match(scene, /mutable GlBindingCache uniformGl;/);
+  // The shader records of a draw by its PerContextProgram (no define string built per draw),
+  // checked against the program's shaders and the PCP's define string, dropped with a shader.
+  const sources = body(bridge, 'bool programSources(osg::State& state, DrawSource& d)');
+  assert.match(sources, /gLastShaders->matches\(\*pcp, vs, fs\)/);
+  assert.match(sources, /ProgramShaders& p = gProgramShaders\[pcp\];/);
+  assert.ok(sources.indexOf('shaderInfo(vs, state)') > sources.indexOf('if (!p.matches(*pcp, vs, fs))'), 'shaderInfo only for a new PCP');
+  assert.match(bridge, /return vs == v && fs == f && defines == pcp\.getDefineString\(\);/);
+  assert.match(bridge, /forgetProgramShaders\(object\); \/\/ OT3-983: before its records go/);
+  // No per-draw std::string copies of the shader's names.
+  const hpp = read('wgpu_scene.hpp');
+  const ss = hpp.slice(hpp.indexOf('struct ShaderSource'), hpp.indexOf('};', hpp.indexOf('struct ShaderSource')));
+  assert.match(ss, /std::string_view templateName;/);
+  assert.match(ss, /std::string_view hash16;/);
+  assert.match(ss, /std::string_view stage;/);
+  // One DrawSource for the run (its vectors keep their capacity), and a hashed watch set.
+  const rec = body(bridge, 'bool Recorder::recordGeometry(osg::State& state, const osg::Geometry& g, bool dynamic)');
+  assert.match(rec, /static DrawSource scratch;/);
+  assert.match(rec, /d\.streams\.clear\(\);\s*d\.primitives\.clear\(\);/);
+  assert.doesNotMatch(rec, /^\s*DrawSource d;/m);
+  assert.match(bridge, /std::unordered_set<const void\*> mWatched;/);
+});

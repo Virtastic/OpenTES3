@@ -799,7 +799,7 @@ the submit. The errors come in batches of 2 to 5 (the local map camera's frames)
 request and never before the first `rtt pass 'LocalMap'`. OT3-984 (41917c01) binds the default when
 a texture cannot be bound as declared; the source is now fixed too: `bindResources` picks the unit as
 GL reads it (scene_logic `samplerChoice`, the GL program asked once per program and texture through
-`SamplerGlCache`): a sampler the GL compiler dropped gets the declared type's default (no unit, no
+`GlBindingCache`): a sampler the GL compiler dropped gets the declared type's default (no unit, no
 texture lookup: also ~3.7k lookups a frame fewer on the Balmora exteriors), an unset one that GL reads
 takes unit 0 (GLSL ES: a sampler uniform starts at 0), a set one its value. (6) The cells around
 the start had a black minimap for the whole session: their maps are requested at the end of the first
@@ -869,6 +869,25 @@ OSG's own GL apply does), `glStateOf`'s nine `dynamic_cast`s, the `ShaderSource`
 `lookups=` close to the asks of the draws (not 66 per draw through strings), `skipped=` a large
 share of `encoder=`, `bindGroups=` 0 at a standing view, and the exterior p50 against WebGL2
 (acceptance: within 1.5x, OT3-983); the picture unchanged against 833e1eaf (ssim per pair).
+
+**What the 79e64d78 bake measured, and the next cuts (OT3-983, 2026-11-30, unbaked).** s992 on
+79e64d78 (Arc, 1 lane): exteriors 1.6-2.2x WebGL2 (balmora-street p50 63.9 vs 29.4 ms). Its perf
+line there: 1432 draws, drawMs 25.5 (17.8 us a draw inside `Scene::draw`), frameMs 47.5 (so ~15 us a
+draw in OSG's draw traversal and the bridge around it), lookups 76198 (53 a draw), unusedUniforms
+6129 and unusedTextures 3736 a frame. Cut next, the picture unchanged: (a) a uniform the GL compiler
+dropped is not asked for at all (`skipUniformAsk`, the GL verdict once per program and module in
+`GlBindingCache`; the asks of a dropped name were the expensive kind: two `std::string`-keyed map
+searches in the bridge); wgsl-prep's own `omw_wg*` uniforms are always asked; (b) OT3-982's sampler
+choice gives an unread sampler the default without a uniform ask, a texture lookup or `textureFor`;
+(c) `programSources` finds a draw's shader records by its `PerContextProgram` (checked against the
+program's shaders and the PCP's define string, dropped with a shader), so the define string of
+objects.frag is no longer built per draw; (d) `ShaderSource` holds `std::string_view`s into those
+records (no per-draw copies, the template name past the small-string buffer); (e) one `DrawSource`
+for the run of `recordGeometry` (its vectors keep their capacity); (f) the observer's watch set is
+hashed (`watch` runs per draw for the geometry and each primitive set). Still on the path:
+`glStateOf`'s `dynamic_cast`s, `StateInputs`' per-draw matrices, OSG's own state apply into the
+hidden GL context. Verify: the perf line's `lookups=` and `drawMs=`/`frameMs=` per draw against the
+numbers above, and the s992 exterior p50 against WebGL2.
 
 **The acceptance walk: s992-webgpu-walk (OT3-966, 2026-11-28, written, never run).** One scenario,
 run once per renderer pass, so the same walk is shot on both:

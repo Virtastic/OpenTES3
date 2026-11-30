@@ -1240,10 +1240,19 @@ namespace OmwWgpu
     // `gl` is what the GL program says of the sampler's name (Unknown: nobody could ask).
     SamplerChoice samplerChoice(std::uint32_t reflectedUnit, bool haveUniform, std::int32_t uniformValue, GlBinding gl);
 
-    // The GL binding of each (group, texture index) of one program, asked once: the GL compiler's
-    // verdict (no location) never changes for a linked program, and a never-set sampler that is set
-    // later is found by its value first. Unknown (no GL program to ask) is asked again next time.
-    class SamplerGlCache
+    // The GL binding of each (group, index) of one program, asked once: the samplers by (bind group,
+    // texture index), the uniforms (OT3-983) by (module: 0 vertex, 1 fragment, reflected index). The
+    // GL compiler's verdict (no location) never changes for a linked program, and a never-set name
+    // that is set later is found by its value first. Unknown (no GL program to ask) is asked again.
+    // OT3-983: a uniform of a draw is asked for only if GL reads it. A name the GL compiler dropped
+    // (no location) cannot change what the draw shows, so the per-draw ask -- for a dropped name
+    // two std::string-keyed map searches in the bridge (the state's uniform map, the leaf's list) --
+    // is skipped and the block keeps its bytes. Not for the uniforms wgsl-prep adds (omw_wg*, e.g.
+    // CLIP_FLIP_UNIFORM omw_wgFlipY): GL has no such name at all, and they are read.
+    bool uniformReadByWebGpuOnly(std::string_view name);
+    bool skipUniformAsk(std::string_view name, GlBinding gl);
+
+    class GlBindingCache
     {
     public:
         template <class Ask>

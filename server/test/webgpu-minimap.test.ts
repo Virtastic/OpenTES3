@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // OT3-982: the WebGPU local minimap and the far land. Code-shape checks of the three causes found
 // in the 79e64d78 s992 client logs (rc-wg644 harness-out/client-walk-*.log); the pure logic
-// (samplerChoice, SamplerGlCache, clearAtCull) is host-tested in
+// (samplerChoice, GlBindingCache, clearAtCull) is host-tested in
 // wasm-build/webgpu/test/scene_logic_test.cpp (webgpu-logic.test.ts compiles and runs it).
 // Skips when wasm-build/ is absent (the server image).
 
@@ -33,7 +33,7 @@ test('OT3-982: a sampler GL never reads binds the default, an unset one unit 0 -
   const bind = body(scene, 'bool bindResources(const Program& prog, const DrawInputs& inputs, WGPURenderPassEncoder rp,');
   const loop = bind.slice(bind.indexOf('for (std::size_t ti = 0; ti < info.textures.size(); ++ti)'), bind.indexOf('for (std::size_t si = 0; si < info.samplers.size(); ++si)'));
   assert.ok(loop.length > 0);
-  // The GL program's verdict comes first, once per program (SamplerGlCache), shadow samplers apart.
+  // The GL program's verdict comes first, once per program (GlBindingCache), shadow samplers apart.
   const ask = loop.indexOf('prog.samplerGl.get(g, ti, [&] { return inputs.glBinding(t.name); })');
   assert.ok(ask > 0, 'asks the GL program through the per-program cache');
   assert.match(loop, /t\.sample == TextureSample::Depth\s*\? GlBinding::Unknown/);
@@ -51,7 +51,7 @@ test('OT3-982: a sampler GL never reads binds the default, an unset one unit 0 -
   assert.doesNotMatch(loop, /unitOf\(id, t\.name, t\.unit\)/);
   // OT3-984's guard stays behind it.
   assert.match(loop, /else if \(!sampleTypeAccepts\(t\.sample, tex->format\)\)/);
-  assert.match(scene, /mutable SamplerGlCache samplerGl;/);
+  assert.match(scene, /mutable GlBindingCache samplerGl;/);
   // The bridge says Unknown (not "inactive") for a program GL did not link: no location at all.
   const bridge = read(join(DIR, 'osg', 'osg_wgpu_bridge.cpp'));
   assert.match(body(bridge, 'GlBinding glBinding(std::string_view name) const override'), /if \(!pcp \|\| !pcp->isLinked\(\)\)\s*return GlBinding::Unknown;/);

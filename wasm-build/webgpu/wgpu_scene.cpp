@@ -401,7 +401,9 @@ namespace OmwWgpu
             mutable std::vector<std::vector<BlockPlan>> blockPlans;
             mutable std::vector<std::uint8_t> everSet;
             // OT3-982: what the GL program says of each sampler (group, texture index), asked once.
-            mutable SamplerGlCache samplerGl;
+            mutable GlBindingCache samplerGl;
+            // OT3-983: and of each uniform (0 vertex / 1 fragment module, reflected index).
+            mutable GlBindingCache uniformGl;
             bool wasSet(std::uint32_t id) const { return id < everSet.size() && everSet[id]; }
             void markSet(std::uint32_t id) const
             {
@@ -880,7 +882,8 @@ namespace OmwWgpu
             {
                 // The WG5 corpus input: what a WebGPU run asked for and the bake did not have, in
                 // the omw-shaderlog/1 source shape (window.omwShaderDump can merge it).
-                logOnce("miss:" + s.templateName + s.hash16, "[gpu] wgsl miss: " + s.templateName + " " + s.hash16);
+                const std::string templateName(s.templateName), hash16(s.hash16);
+                logOnce("miss:" + templateName + hash16, "[gpu] wgsl miss: " + templateName + " " + hash16);
                 static const std::string empty;
                 const std::string& glsl = s.glsl ? *s.glsl : empty;
                 // clang-format off
@@ -888,7 +891,7 @@ namespace OmwWgpu
                     var list = globalThis.__omwWgslMisses || (globalThis.__omwWgslMisses = []);
                     if (list.length < 4096)
                         list.push({ template: UTF8ToString($0), hash: UTF8ToString($1), source: UTF8ToString($2) });
-                }, s.templateName.c_str(), s.hash16.c_str(), glsl.c_str());
+                }, templateName.c_str(), hash16.c_str(), glsl.c_str());
                 // clang-format on
             }
             moduleByShader[cacheKey] = m;
@@ -2004,6 +2007,15 @@ namespace OmwWgpu
                     {
                         const ReflectedUniform& u = m->reflection.uniforms[ui];
                         const std::uint32_t id = m->uniformIds[ui];
+                        // OT3-983: a name the GL compiler dropped is never read: not asked for at all
+                        // (the block keeps its bytes), counted as unused (scene_logic skipUniformAsk).
+                        if (skipUniformAsk(u.name,
+                                prog.uniformGl.get(m == prog.fs.get() ? 1u : 0u, ui, [&] { return inputs.glBinding(u.name); })))
+                        {
+                            if (!prog.wasSet(id))
+                                noteMiss(false, MissKind::Unused, id);
+                            continue;
+                        }
                         UniformValue v;
                         ++perf.uniformLookups;
                         if (!inputs.uniformId(id, u.name, v))
