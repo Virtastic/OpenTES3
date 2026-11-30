@@ -9,7 +9,7 @@
 // wild creature and holding the use bit until the probe says it is dead -- with hitFwd
 // never set (the owner's copy sent nothing; the peer did it), and the death on B's screen.
 import assert from 'node:assert/strict';
-import { focus, swingUntil } from './_realfight.mjs';
+import { focus, swingUntil, actorTapOf, bodyDeadExpr, bodyTarget, netBodiesInBoth } from './_realfight.mjs';
 
 export const managedPeer = true; // the avatar swings on the server's own peer, anchored on us
 const STEP = 30_000;
@@ -19,7 +19,6 @@ const WEAPON = 'iron longsword';
 const REACH = 110; // a longsword's swing lands inside ~fCombatDistance (128)
 
 const netObjs = async (c) => JSON.parse(await c.eval('window.omw.state.netObjects||"{}"'));
-const probeOf = async (c, rec) => JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'))[rec];
 const poseOf = async (c) => JSON.parse(await c.eval('window.omw.state.pose||"{}"'));
 
 export default async function run(ctx) {
@@ -34,19 +33,24 @@ export default async function run(ctx) {
   // probe: []" with three scribs netted in -2,-7). Wait for a living netted record IN the probe.
   await a.waitFor(`(function(){var pr=JSON.parse(window.omw.state.actorProbe||"{}");return Object.values(JSON.parse(window.omw.state.netObjects||"{}")).some(function(r){var p=pr[r];return p&&!p.dead;});})()`,
     STEP, 'the peer\'s creature is in the probe, alive');
-  // The nearest living mark, by record (the probe is keyed by record; s138).
-  const me = await poseOf(a);
-  const probe = JSON.parse(await a.eval('window.omw.state.actorProbe||"{}"'));
-  const dist = (r) => { const p = probe[r]; return p && !p.dead ? Math.hypot(p.x - me.x, p.y - me.y) : Infinity; };
+  // The nearest living mark, PINNED BY ITS NET ID in both probes (OT3-1005). The pick was by
+  // record (the nearest row) with the net id of the record's first netObjects entry, the fight
+  // read the record's row and B's dead check B's row of the record: with -2,-7's lists rolling
+  // three scribs (OT3-905) and B 200 u off, B's row can be another scrib, so "dead on B's screen"
+  // waited on a living one. netBodiesInBoth: the body whose row on EACH client carries the net id.
   // A SCRIB FIRST when one is in view: ankle-high, it is the mark the avatar could never hit
   // (backlog 487: the NPC melee test aimed level, and only the player was allowed to look
   // down); killing one here is that fix's regression guard. Otherwise the nearest.
-  const [netId, victim] = Object.entries(await netObjs(a))
-    .filter((e) => Number.isFinite(dist(e[1])))
-    .sort((x, y) => ((y[1] === 'scrib') - (x[1] === 'scrib')) || (dist(x[1]) - dist(y[1])))[0];
-  assert.ok(Number.isFinite(dist(victim)), `no living named creature in the probe: ${JSON.stringify(Object.keys(probe))}`);
-  ctx.log(`the mark: the peer's "${victim}" (net ${netId}) at ${dist(victim).toFixed(0)} units`);
-  await b.waitFor(`Object.prototype.hasOwnProperty.call(JSON.parse(window.omw.state.actorProbe||"{}"), ${JSON.stringify(victim)})`, STEP, `B sees the ${victim} too`);
+  let marks = [], pa = {}, pb = {};
+  for (const until = Date.now() + STEP; ; await ctx.sleep(1_000)) {
+    [pa, pb] = [JSON.parse(await a.eval('window.omw.state.actorProbe||"{}"')), JSON.parse(await b.eval('window.omw.state.actorProbe||"{}"'))];
+    marks = netBodiesInBoth(await netObjs(a), await netObjs(b), pa, pb, await poseOf(a))
+      .sort((x, y) => ((y.rec === 'scrib') - (x.rec === 'scrib')) || (x.d - y.d));
+    if (marks.length || Date.now() > until) break;
+  }
+  assert.ok(marks.length, `no living named creature both probes show as one body: A ${JSON.stringify(Object.keys(pa))}, B ${JSON.stringify(Object.keys(pb))}`);
+  const { id: netId, rec: victim, key } = marks[0];
+  ctx.log(`the mark: the peer's "${victim}" (net ${netId}, n ${marks[0].a.n ?? 1}) at ${marks[0].d.toFixed(0)} units`);
 
   // Kit: the sword and the skill to use it; the avatar gets both (equipment + skills diff).
   await a.cmd(`equip:${WEAPON}:16`);
@@ -59,10 +63,11 @@ export default async function run(ctx) {
   // THE FIGHT, FOR REAL: the pointer taken, W held to walk up, the mouse button held to swing
   // (_realfight.mjs). This used to be the attack: hook -- the use bit on the stream with no
   // button pressed -- and a relay sting to start it.
-  const deadExpr = `((JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(victim)}]||{}).dead === true)`;
+  const deadExpr = bodyDeadExpr(victim, key); // that body's own row, dead (OT3-1005)
   const fwdBefore = String(await a.eval('String(window.omw.state.hitFwdCount||0)'));
   await focus(a);
-  const fight = await swingUntil(ctx, a, () => probeOf(a, victim), async () => (await a.eval(deadExpr)) === true,
+  const markAt = async () => { const [pr, tap] = [JSON.parse(await a.eval('window.omw.state.actorProbe||"{}"')), await actorTapOf(a)]; return bodyTarget(pr, tap.last, victim, key, { now: tap.now }); };
+  const fight = await swingUntil(ctx, a, markAt, async () => (await a.eval(deadExpr)) === true,
     { reach: REACH, budgetMs: 300_000 });
   const swings = fight.swings, died = fight.done;
   if (swings > 0) {

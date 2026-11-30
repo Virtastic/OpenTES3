@@ -144,6 +144,95 @@ export function markTarget(probe, last, rec, netId, { now = Date.now(), freshMs 
   const t = last && last['n' + netId];
   return t && now - t.t <= freshMs ? { x: t.x, y: t.y, z: t.z, tap: true } : null;
 }
+// ONE BODY OF A RECORD, PLACED OR SPAWNED (OT3-1005). markRow pins a named spawn by its net id;
+// a mark that may be a PLACED ref (Seyda Neen's mudcrab has no net id) is pinned by its tap key
+// instead (tapKeyOf: 'n<net>' for a spawn, '<cf>:<index>' for a content ref -- the same on every
+// client, unlike a runtime object's engine id). s59 on 0ed264dd: the peer named a shore-spawn
+// mudcrab (world.spawn net 1, -2,-9) beside the placed one 5 s before the pick, the probe's row
+// became n 2, and the one-shot read "n === 1 on both" failed: "need the living, unique mudcrab
+// visible to both clients". bodyRow: the row while it is that body, else null.
+export function bodyRow(row, key) {
+  return row && key && tapKeyOf(row) === key ? row : null;
+}
+// The body both clients' probes show as their `rec` row (the same tap key), standing, not a
+// guard, not past the processing range: { key, a, b, alone } or null. `alone`: n 1 on both, the
+// old pick's case. With two of the record about, the rows still name one body when both players
+// are nearest it, and every later read pins that key (bodyTarget, bodyDeadExpr).
+export function bodyInBoth(probeA, probeB, rec, { netOnly = false } = {}) {
+  const a = (probeA || {})[rec], b = (probeB || {})[rec];
+  const key = tapKeyOf(a);
+  if (!key || key !== tapKeyOf(b) || (netOnly && !key.startsWith('n'))) return null;
+  const ok = (r) => r.dead !== true && !r.guard && !r.far;
+  if (!ok(a) || !ok(b)) return null;
+  return { key, a, b, alone: (a.n ?? 1) === 1 && (b.n ?? 1) === 1 };
+}
+// THE PEER'S NAMED CREATURES BOTH PROBES SHOW AS THE SAME BODY (OT3-1005): per record both
+// clients name by one net id, the body whose row on EACH client carries that net id; alone of
+// its record first, then nearest `me`. markInBoth without its n 1 rule, for a fight that pins
+// the body (bodyTarget, bodyDeadExpr) rather than needing the record to be unique. s109 took the
+// first net id both clients named and fought the RECORD's row: a net id in a neighbour cell
+// (s434 on 177300fd: A's probe never had the record) or a second body of the record nearer one
+// player (s164: B's row another scrib) is no mark at all.
+export function netBodiesInBoth(netsA, netsB, probeA, probeB, me) {
+  const out = [], seen = new Set();
+  for (const [id, rec] of Object.entries(netsA || {})) {
+    if (!netsB || netsB[id] !== rec || seen.has(rec)) continue;
+    const m = bodyInBoth(probeA, probeB, rec, { netOnly: true });
+    if (!m || m.key !== 'n' + id) continue;
+    seen.add(rec);
+    out.push({ id, rec, key: m.key, alone: m.alone, a: m.a, d: me ? flat(m.a, me) : 0 });
+  }
+  return out.sort((x, y) => (y.alone - x.alone) || x.d - y.d);
+}
+// WHERE A PINNED BODY STANDS: its probe row while the row is that body, else its received pose
+// (the tap's `key`) while fresh. markTarget for a key, so a placed ref is covered too.
+export function bodyTarget(probe, last, rec, key, { now = Date.now(), freshMs = 1500 } = {}) {
+  const row = bodyRow((probe || {})[rec], key);
+  if (row) return row;
+  const t = last && key && last[key];
+  return t && now - t.t <= freshMs ? { x: t.x, y: t.y, z: t.z, tap: true } : null;
+}
+// In-page JS (a string): true while the `rec` row is the pinned body and dead. The by-record
+// dead check read whichever body was nearest -- another crab's corpse, or a living second one.
+export function bodyDeadExpr(rec, key) {
+  return `(function(){var r=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(rec)}];if(!r)return false;`
+    + 'var k=(r.net!==undefined&&r.net!==null)?"n"+r.net:((typeof r.id==="string"&&/^0x[0-9a-f]+$/i.test(r.id))?(function(v){return Math.floor(v/16777216)+":"+(v%16777216);})(parseInt(r.id,16)):null);'
+    + `return k===${JSON.stringify(key)}&&r.dead===true;})()`;
+}
+// THE BODY BOTH SEE, WAITED FOR (OT3-1005): polls both probes until bodyInBoth names one body of
+// `rec`; while B's row is another body (or none) past `moveAfterMs`, both stand beside A's row --
+// A `offA` u from it, B `offB` u and to the side -- so it is the nearest of its record to both.
+// The old picks read once (s59) or wanted n 1 on both and waited (s51), and a second of the
+// record in the cell (a shore spawn, a wanderer) failed them for nothing. Throws, with both
+// rows, after `timeoutMs`.
+const rowBrief = (r) => (r ? { key: tapKeyOf(r), n: r.n, dead: r.dead, guard: r.guard || undefined, far: r.far || undefined, x: Math.round(r.x), y: Math.round(r.y) } : null);
+export async function pinForBoth(ctx, a, b, rec, { timeoutMs = 120_000, moveAfterMs = 20_000, netOnly = false, offA = 60, offB = 220 } = {}) {
+  const probe = async (c) => JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'));
+  const until = Date.now() + timeoutMs;
+  let moveAt = Date.now() + moveAfterMs, moves = 0;
+  for (;;) {
+    const [pa, pb] = await Promise.all([probe(a), probe(b)]);
+    const m = bodyInBoth(pa, pb, rec, { netOnly });
+    if (m) {
+      ctx.log(`  the mark: "${rec}" ${m.key} (n ${m.a.n ?? 1} on A, ${m.b.n ?? 1} on B; ${moves} move(s))`);
+      return { ...m, rec, moves };
+    }
+    if (Date.now() > until) {
+      throw new Error(`no living "${rec}" both clients' probes show as the same body (tap key) after ${Math.round(timeoutMs / 1000)} s and ${moves} move(s): `
+        + `A's row ${JSON.stringify(rowBrief(pa[rec]))}; B's row ${JSON.stringify(rowBrief(pb[rec]))}`);
+    }
+    const ra = pa[rec], ka = tapKeyOf(ra);
+    if (Date.now() > moveAt && ra && ka && (!netOnly || ka.startsWith('n')) && ra.dead !== true && !ra.guard && !ra.far) {
+      const c = { cell: cellOf(ra), x: ra.x, y: ra.y, z: ra.z };
+      const [sa, sb] = [besideInCell(c, offA), besideInCell(c, offB, 120)];
+      ctx.log(`  (B's "${rec}" row is ${JSON.stringify(rowBrief(pb[rec]))}, A's ${JSON.stringify(rowBrief(ra))}: both go beside A's)`);
+      await a.cmd(`snapto:${sa.x},${sa.y},${sa.z}`);
+      await b.cmd(`snapto:${sb.x},${sb.y},${sb.z}`);
+      moves++; moveAt = Date.now() + moveAfterMs;
+    }
+    await ctx.sleep(2_000);
+  }
+}
 // The page's actor tap (index.html): the newest pose the server sent for every streamed actor.
 export const actorTapOf = async (c) => JSON.parse(await c.eval('JSON.stringify({ last: (window.__omwActorTap||{}).last||{}, now: Date.now() })'));
 // THE LIVING ONE WHILE THE PROBE SHOWS A CORPSE (OT3-159, s995 on 833e1eaf). The probe row is one

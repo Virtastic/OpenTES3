@@ -27,6 +27,7 @@ import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { prepareCast, castAt, FIRE_BITE } from './_spell.mjs';
+import { bodyDeadExpr, bodyTarget, pinForBoth } from './_realfight.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 export const bootTimeoutMs = 420_000;
@@ -78,7 +79,6 @@ export default async function run(ctx) {
       `${c.name} puppeted the cell actors`);
   }
 
-  const [pa, pb] = await Promise.all([probeOf(a), probeOf(b)]);
   // ONE living, unguarded NPC both clients see; the caster stands beside it. With the peer
   // holding the cell every actor here is a puppet on the caster, so a touch cast lands on
   // the seam under test.
@@ -91,33 +91,43 @@ export default async function run(ctx) {
   // forkrule.decide; server/src/phase/fork.ts:46-66): the caster fights a private copy and the
   // watcher keeps seeing the original standing, so "both saw the spell kill" is no longer true of
   // them. Seyda Neen's mudcrab is hostile by default (Fight 83) and dies in the SHARED world.
-  const victims = Object.keys(pa).filter((r) => r === 'mudcrab' && pb[r] && !pa[r].guard
-    && pa[r].dead !== true && pb[r].dead !== true && (pa[r].n ?? 1) === 1 && (pb[r].n ?? 1) === 1);
-  assert.ok(victims.length > 0, 'need the living, unique mudcrab visible to both clients');
-  // THE ONE STANDING STILLEST. Fire Bite is a touch spell cast from beside the mark, and on a
+  // ONE BODY, PINNED (OT3-1005). 0ed264dd's first try read the probes once and wanted the
+  // 'mudcrab' row n 1 on both: the peer had named a shore-spawn mudcrab in -2,-9 (world.spawn
+  // net 1) 5 s before, beside the placed one, and the pick failed with nothing wrong. The probe is
+  // one row per record (the body nearest the player), so the mark is now the body both rows show
+  // (pinForBoth: the same tap key, waited for, both players moved beside A's when B's row is
+  // another), and the aim and the dead checks read that body only (bodyTarget, bodyDeadExpr): a
+  // second crab, a wanderer or a corpse of the record is never measured.
+  const victim = 'mudcrab';
+  const mark = await pinForBoth(ctx, a, b, victim, { timeoutMs: 120_000, moveAfterMs: 15_000, offB: 300 });
+  const tapOf = async (c) => JSON.parse(await c.eval('JSON.stringify({ last: (window.__omwActorTap||{}).last||{}, now: Date.now() })'));
+  let lastAt = mark.a; // where the mark was last seen: its own row, else its received pose
+  let otherReads = 0;
+  const target = async () => {
+    const [pr, tap] = [await probeOf(a), await tapOf(a)];
+    const t = bodyTarget(pr, tap.last, victim, mark.key, { now: tap.now });
+    if (t) lastAt = t; else otherReads++;
+    return lastAt;
+  };
+  // THE ONE STANDING STILL. Fire Bite is a touch spell cast from beside the mark, and on a
   // client at 4.5 s a frame a wanderer is gone by the time the cast resolves: #139 landed 3 of
   // 28 casts, the fourth on a passer-by, then nothing for four minutes. Two reads 3 s apart.
   await ctx.sleep(3_000);
-  const pa2 = await probeOf(a);
-  const moved = (r) => (pa2[r] && pa[r]) ? Math.hypot(pa2[r].x - pa[r].x, pa2[r].y - pa[r].y) : 1e9;
-  victims.sort((x, y) => moved(x) - moved(y));
-  const victim = victims[0];
-  ctx.log(`  the mark: "${victim}" (moved ${Math.round(moved(victim))} u in 3 s; ${victims.slice(1, 4).map((r) => `${r} ${Math.round(moved(r))}`).join(', ')})`);
-  const target = async () => (await probeOf(a))[victim] || pa[victim];
   const p0 = await target();
+  ctx.log(`  the mark: "${victim}" ${mark.key} (moved ${Math.round(Math.hypot(p0.x - mark.a.x, p0.y - mark.a.y))} u in 3 s)`);
   await a.cmd(`snapto:${Math.round(p0.x + 60)},${Math.round(p0.y)},${Math.round(p0.z + 8)}`);
   await ctx.sleep(3_000);
   // A REAL CAST (backlog 242): Fire Bite on touch, the spell stance and the use key on the
   // caster's own engine. The castat: hook parked the effect on the puppet directly and
   // stayed green with spelleffects.cpp's own path dead.
   await prepareCast(a, ctx, FIRE_BITE, 'destruction');
-  ctx.log(`casting ${FIRE_BITE} at "${victim}" from beside it (of ${victims.length} shared NPCs)`);
+  ctx.log(`casting ${FIRE_BITE} at "${victim}" ${mark.key} from beside it`);
 
   // CAST, repeatedly, re-aimed at where the mark stands now. Every cast goes through
   // spelleffects.cpp on the caster's client, where the target is a puppet — so nothing is
   // applied locally and the effect is forwarded to the peer that owns it. If that chain is
   // broken the NPC simply never dies, which is exactly what "casting does nothing" looked like.
-  const deadExpr = `((JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(victim)}]||{}).dead === true)`;
+  const deadExpr = bodyDeadExpr(victim, mark.key); // that body's own row, dead (OT3-1005)
   // 300 s: #114 got 20 casts out of 150 s, 6 of them landed (peer: 40 -> 14 hp), and the mark
   // lived. A level-1 Destruction cast fails more often than not; a KILL needs the budget.
   const castDeadline = Date.now() + 300_000;
@@ -132,16 +142,17 @@ export default async function run(ctx) {
     await castAt(a, ctx, p); casts++;
     died = (await a.eval(deadExpr)) === true || (await b.eval(deadExpr)) === true;
   }
+  if (otherReads) ctx.log(`  ${otherReads} read(s) of the "${victim}" row showed another body and no fresh pose of ${mark.key}: aimed at its last place`);
   if (!died) {
     // Where did the chain stop? Each stage mirrors its own outcome, so one run says which.
     for (const c of [a, b]) {
-      const [mark, fwd, sf, st] = await Promise.all([
+      const [pm, fwd, sf, st] = await Promise.all([
         c.eval('window.omw.state.puppetMark'),
         c.eval('window.omw.state.magicFwd'),
         c.eval('window.omw.state.spellFwd'),
         c.eval('window.omw.state.stance'),
       ]);
-      ctx.log(`  ${c.name}: puppetMark=${mark} magicFwd=${fwd} spellFwd=${sf} stance=${st} probe=${JSON.stringify((await probeOf(c))[victim])}`);
+      ctx.log(`  ${c.name}: puppetMark=${pm} magicFwd=${fwd} spellFwd=${sf} stance=${st} probe=${JSON.stringify((await probeOf(c))[victim])}`);
     }
   }
   assert.ok(died,

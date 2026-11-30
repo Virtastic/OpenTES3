@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { pickUntil } from './_probe.mjs';
+import { bodyDeadExpr, pinForBoth } from './_realfight.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const STEP_TIMEOUT = 25_000;
@@ -65,7 +65,6 @@ export default async function run(ctx) {
   }
 
 
-  let ph, pp, victim;
   // THE MUDCRAB, not any actor (OT3-270). A peaceful unique townsperson (Fight < 80, a content ref
   // without the Respawn flag) now FORKS on a player's first blow: the attacker fights a private
   // copy and the other player keeps seeing the original standing, so "both hit it, it dies once
@@ -73,16 +72,21 @@ export default async function run(ctx) {
   // is hostile by default (Fight 83): it fights in the SHARED world and dies for everyone (an
   // open-world mob, back after 72 game hours), which is exactly the shared-combat path this
   // scenario guards: two non-holders' hits routed to the peer, one death, one tally each.
-  ({ found: victim, probes: [ph, pp] } = await pickUntil(ctx, () => Promise.all([probeOf(a), probeOf(b)]), (ph, pp) => ['mudcrab'].find((r) => ph[r] && pp[r]
-    && ph[r].dead !== true && pp[r].dead !== true && (ph[r].n ?? 1) === 1 && (pp[r].n ?? 1) === 1)));
-  assert.ok(victim, `need the living, unique mudcrab visible to both clients (A sees ${JSON.stringify(Object.keys(ph || {}))})`);
-  ctx.log(`both clients attacking "${victim}"`);
+  // ONE BODY, PINNED (OT3-1005, s59's twin): the pick wanted the 'mudcrab' row n 1 on both, and
+  // the peer names shore-spawn mudcrabs in -2,-9 beside the placed one (s59 on 0ed264dd: world.spawn
+  // net 1 five seconds before its pick, which failed). The mark is the body both probes show
+  // (pinForBoth, the same tap key; both players beside it when B's row is another), hitn: strikes
+  // the nearest living one of the record to each hitter (global.lua mpTestHit) -- that body -- and
+  // the dead checks read that body only (bodyDeadExpr).
+  const victim = 'mudcrab';
+  const mark = await pinForBoth(ctx, a, b, victim, { timeoutMs: 120_000, moveAfterMs: 15_000 });
+  ctx.log(`both clients attacking "${victim}" ${mark.key}`);
 
   // BOTH clients are non-holders, so every one of these hits must be intercepted locally,
   // forwarded, routed by the server to the peer, and applied there. Nothing a browser does
   // to this NPC counts unless that whole chain works — which is precisely the path that was
   // reported broken as "hits are not registering".
-  const deadExpr = `((JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(victim)}]||{}).dead === true)`;
+  const deadExpr = bodyDeadExpr(victim, mark.key); // that body's own row, dead (OT3-1005)
   const swingDeadline = Date.now() + 90_000;
   let died = false;
   while (Date.now() < swingDeadline && !died) {
