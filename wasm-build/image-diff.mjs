@@ -175,7 +175,14 @@ export function compareImages(a, b, { scale = 2, threshold = 0.1, window = 8 } =
     }
   }
   const r4 = (x) => Number(x.toFixed(4));
-  return { width: A.width, height: A.height, scale, diffShare: r4(differ / n), meanDelta: r4(sum / n), ssim: r4(blocks ? ssimSum / blocks : 1), mask };
+  // lumShift: the median per-pixel luminance change (b - a, 0..255). A change of the whole
+  // picture's tone (a gamma or contrast pass switched on or off) moves it; a local change (an NPC
+  // walking, clouds drifting) leaves most pixels as they were and the median at ~0 (OT3-252).
+  const shift = new Float32Array(n);
+  for (let i = 0; i < n; i++) shift[i] = lb[i] - la[i];
+  shift.sort();
+  const lumShift = n ? r4(n % 2 ? shift[(n - 1) / 2] : (shift[n / 2 - 1] + shift[n / 2]) / 2) : 0;
+  return { width: A.width, height: A.height, scale, diffShare: r4(differ / n), meanDelta: r4(sum / n), ssim: r4(blocks ? ssimSum / blocks : 1), lumShift, mask };
 }
 
 /** A heat map of compareImages' mask over a dimmed copy of `base` (downscaled size). */

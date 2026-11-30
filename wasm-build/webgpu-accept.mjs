@@ -73,11 +73,12 @@ export const CHAINS = {
  */
 export const POST_PLAN = {
   views: ['inland', 'street'],
+  bloomView: 'inland', // the horizon: the sky band bloomlinear must light (bloomSkyLift)
   live: { name: 'live', query: '', start: 'adjustments',
     steps: [
       { shot: 'adjustments', chain: 'adjustments', what: 'the default chain (adjustments: gamma, contrast)' },
       { shot: 'bloom', chain: 'bloom', what: 'bloomlinear switched on in front of adjustments' },
-      { shot: 'debug', chain: 'debug', what: 'debug alone: the depth view' },
+      { shot: 'debug', chain: 'debug', depthView: true, what: 'debug alone: the depth view' },
       { shot: 'none', chain: 'none', what: 'every user technique off: internal_distortion alone' },
       { shot: 'back', chain: 'adjustments', what: 'adjustments switched on again: the first picture', same: 'adjustments' },
     ] },
@@ -108,8 +109,14 @@ export const chainIs = (m, want) => {
  *  frozen clock: a technique switched on or off that leaves ssim >= CHANGED.maxSsim and under
  *  CHANGED.minDiffShare of the pixels changed did not reach the frame. Provisional. */
 export const CHANGED = { maxSsim: 0.995, minDiffShare: 0.002 };
-/** The toggle undid itself: back on the first chain, the first picture (ssim >= 0.97, <= 2 %). */
-export const SAME = { minSsim: 0.97, maxDiffShare: 0.02 };
+/** The toggle undid itself: back on the first chain, the first picture. Judged on the picture's
+ *  tone, not on ssim alone: the world goes on between the two shots (an NPC walks through, the
+ *  clouds drift, the haze settles), which cost ssim 0.96 at the horizon on both renderers on
+ *  webgpu-b7c6786 with 0.05-0.25 % of the pixels changed. What the toggle changes is the whole
+ *  picture's tone: the median luminance shift (image-diff.mjs lumShift) of adjustments switched off
+ *  or on again was 11.9-14.2 there, a correct return 0-2.4. So: <= 2 % of the pixels changed, the
+ *  median shift within SAME.maxLumShift, and ssim >= SAME.minSsim against a gross failure. */
+export const SAME = { minSsim: 0.9, maxDiffShare: 0.02, maxLumShift: 4 };
 
 /** { changed, reason } for two shots of one view on one renderer before and after a toggle. */
 export function toggleChanged(cmp) {
@@ -120,9 +127,9 @@ export function toggleChanged(cmp) {
 
 /** { same, reason } for the shot back on the first chain against the first shot. */
 export function toggleSame(cmp) {
-  if (!cmp || !Number.isFinite(cmp.ssim)) return { same: false, reason: 'not compared' };
-  const same = cmp.ssim >= SAME.minSsim && cmp.diffShare <= SAME.maxDiffShare;
-  return { same, reason: same ? null : `ssim ${cmp.ssim}, ${pct(cmp.diffShare)} differ from the first picture` };
+  if (!cmp || !Number.isFinite(cmp.ssim) || !Number.isFinite(cmp.lumShift)) return { same: false, reason: 'not compared' };
+  const same = cmp.ssim >= SAME.minSsim && cmp.diffShare <= SAME.maxDiffShare && Math.abs(cmp.lumShift) <= SAME.maxLumShift;
+  return { same, reason: same ? null : `ssim ${cmp.ssim}, ${pct(cmp.diffShare)} differ, the tone ${cmp.lumShift > 0 ? '+' : ''}${cmp.lumShift} from the first picture` };
 }
 
 // The WebGPU post lines (wasm-build/webgpu): wg_post.cpp createPostTargets
@@ -404,6 +411,42 @@ export function depthViewProblems(st, lim = DEPTH_LIMITS) {
   if (st.farShare > lim.maxFar) out.push(`${pct(st.farShare)} of the depth view reads far: the depth input is not the scene's (every pixel "sky", the pre-OT3-962 WebGL2 picture)`);
   if (st.bottomLum >= lim.maxBottomLum) out.push(`the bottom of the depth view (the ground near the camera) reads ${st.bottomLum} (far is 255): the land is taken for sky`);
   return out;
+}
+
+/** The median per-pixel luminance change from `a` to `b` over rows [y0, y1) (decoded images of
+ *  one size). A drifting cloud or a walking NPC moves a few pixels and leaves the median where it
+ *  was; a pass that brightens the whole band moves it. */
+export function bandShift(a, b, y0, y1) {
+  if (!a || !b || a.width !== b.width || a.height !== b.height) return NaN;
+  const d = [];
+  for (let y = Math.max(0, y0); y < Math.min(a.height, y1); y++) {
+    for (let x = 0; x < a.width; x++) {
+      const o = (y * a.width + x) * 4;
+      d.push(0.2126 * (b.data[o] - a.data[o]) + 0.7152 * (b.data[o + 1] - a.data[o + 1]) + 0.0722 * (b.data[o + 2] - a.data[o + 2]));
+    }
+  }
+  if (!d.length) return NaN;
+  d.sort((p, q) => p - q);
+  const m = d.length % 2 ? d[(d.length - 1) / 2] : (d[d.length / 2 - 1] + d[d.length / 2]) / 2;
+  return Math.round(m * 100) / 100;
+}
+
+/**
+ * bloomlinear lights the sky: its nomipmap pass keeps the sky at uSkyFactor (0.5) and the final
+ * pass adds the blurred light back, so the top of the horizon view (the sky band) is brighter with
+ * bloomlinear than without. On webgpu-b7c6786 the sky band's median rose 6.65 on WebGL2 and 0 on
+ * WebGPU, whose passes drew into a clone of the render targets the next passes sample (OT3-252,
+ * the bridge's recordPostPass): a chain that ran and added nothing. Each renderer must lift the
+ * band's median by BLOOM.minSkyLift; the clouds drifting between the two shots moved it by at most
+ * 1.4 there. `base`, `bloom`: the decoded base and bloom shots of one view on one renderer.
+ */
+export const BLOOM = { minSkyLift: 1.5 };
+export function bloomSkyLift(base, bloom) {
+  const fifth = base ? Math.max(1, Math.round(base.height / 5)) : 0;
+  const lift = bandShift(base, bloom, 0, fifth);
+  if (!Number.isFinite(lift)) return { lift, ok: false, reason: 'not compared: a shot is missing or the sizes differ' };
+  const ok = lift >= BLOOM.minSkyLift;
+  return { lift, ok, reason: ok ? null : `bloomlinear lifted the sky band by ${lift} (median luminance), wanted >= ${BLOOM.minSkyLift}: the bloom adds no light` };
 }
 
 /** The two renderers' depth views agree on how much of the frame is sky (within `tol`). */

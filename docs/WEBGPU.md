@@ -1546,6 +1546,34 @@ SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:webgpu-<tag> PEER_TAG=openmw-mp:tier
   HARNESS_RENDERER=webgpu HARNESS_GPU=intel SCENARIOS="s1010" LOG=<file> bash ci/jenkins/run-harness.sh
 ```
 
+**First run, webgpu-b7c6786 (2026-11-30, Arc, `HARNESS_RENDERER=both`): s1010 and s1012 FAIL; two
+WebGPU bugs and two wrong checks, fixed unbaked.**
+- **The debug technique had no WGSL module** (`[gpu] wgsl miss: main c63a1583ea230662`, then the
+  copy fallback: WebGPU's "debug" and "depth" shots were the plain scene, so s1012's WebGPU depth
+  view read 0 % far and every debug pair was ssim 0.37-0.42). `permutations.mjs` set `OMW_NORMALS`
+  from the technique's `pass_normals` (debug.omwfx asks for it); the engine compiles with
+  `Technique::getNormals()` = `pass_normals && mSupportsNormals`, and the web PostProcessor never
+  supports normals (it nulls `glDisablei` under `__EMSCRIPTEN__`). The bake now reads that rule from
+  postprocessor.cpp (`webSupportsNormalsRT`): every omwfx pass is `OMW_NORMALS 0`, and all 11 omwfx
+  sources of the WebGL2 capture of that run hash to the host corpus (the debug pass translates: glslang
+  + naga, 2/2). Needs the WGSL regen (`permutations.mjs`, `wgsl-bake.mjs`) before the bake.
+- **bloomlinear added nothing on WebGPU** (not a listed failure: the bloom pairs were within the
+  thresholds; the sky band's median rose 4.9-6.7 on WebGL2 and 0 on WebGPU). The bridge's
+  `recordPostPass` drew a render-target pass into `SubPass::mRenderTexture`, which is a clone: the
+  canvas's passes are copies of PostProcessor's template, and the `SubPass` copy constructor makes a
+  new `Texture2D` while the FBO (its attachment) and the statesets (the rt1..rt3 samplers) stay
+  shallow. The next passes sampled the untouched originals. It now draws into the FBO's colour
+  attachment (`postRenderTarget`). s1010 (inland) and s1012 now judge the lift (`bloomSkyLift`:
+  the sky band's median luminance up by >= 1.5; cloud drift between two shots moved it 1.4 at most).
+- **s1010's WebGL2 debug shots "not a rendered scene"**: a depth view is a grey ramp (176 colours,
+  37-62 % in one bucket). The debug step is a `depthView` now, judged by s1012's
+  `depthViewProblems`.
+- **"back on adjustments, the picture is not the first one" (ssim 0.96, both renderers, inland)**:
+  the world moved between the two shots (an NPC walked through, the clouds drifted, the haze
+  settled; 0.05-0.25 % of the pixels). `toggleSame` judges the picture's tone instead: the median
+  luminance shift (`image-diff.mjs` `lumShift`) within 4 (a correct return measured 0-2.4,
+  adjustments off 11.9-14.2), <= 2 % of the pixels changed, and ssim >= 0.90 against a gross failure.
+
 ### WG11 (OT3-253) GUI and maps
 
 **Written (2026-11-16, unbaked):** `wasm-build/webgpu/wg_gui.hpp` (pure, host-tested) and

@@ -447,8 +447,25 @@ test('permutations: the omwfx passes re-assembled from fx/pass.cpp cover every s
   assert.match(adj, /uniform float uGamma;/); // static = false
   assert.match(adj, /const float uContrast=1\.000000;/); // static by default: a const
   assert.match(techs[1].passes[1].frag, /uniform sampler2D RT_NoMipmap;/); // rt1 of bloomlinear:horizontal
-  assert.match(techs[2].passes[0].frag, /#define OMW_NORMALS 1/); // debug.omwfx pass_normals = true
+  // debug.omwfx asks for pass_normals, but the web engine compiles every pass with OMW_NORMALS 0
+  // (OT3-252: the bake's OMW_NORMALS 1 missed the browser's debug module, "wgsl miss: main c63a1583ea230662")
+  for (const t of techs) for (const ps of t.passes) for (const src of [ps.vert, ps.frag]) assert.match(src, /#define OMW_NORMALS 0\n/, `${t.name}:${ps.name}`);
   assert.deepEqual(b.coverage({ keys: [], sources }, { shaderDir: SHADERS, notOnWeb: Object.fromEntries(b.sceneTemplates().map((t: string) => [t, 'x'])) }).missingPasses, []);
+});
+
+test('OT3-252: the omwfx normals rule is the engine\'s: none on the web, where postprocessor.cpp nulls glDisablei', opts, async () => {
+  const m = await loadPerms();
+  assert.equal(m.webSupportsNormalsRT(), false, 'postprocessor.cpp: ext->glDisablei = nullptr under __EMSCRIPTEN__');
+  const guard = '#if defined(ANDROID) || defined(__EMSCRIPTEN__)\n        if (getenv("OMW_FORCE_NORMALS_RT") == nullptr)\n            ext->glDisablei = nullptr;\n#endif\n';
+  const set = '        if (ext->glDisablei)\n            mNormalsSupported = true;\n';
+  assert.equal(m.webSupportsNormalsRT(guard + set), false);
+  assert.equal(m.webSupportsNormalsRT(set), true, 'without the web guard a technique gets its normals');
+  assert.throws(() => m.webSupportsNormalsRT('nothing'), /normals rule changed/);
+  // Technique::getNormals is mNormals && mSupportsNormals, from PostProcessor's mNormalsSupported.
+  const tech = read('openmw', 'components', 'fx', 'technique.hpp');
+  assert.match(tech, /bool getNormals\(\) const \{ return mNormals && mSupportsNormals; \}/);
+  assert.match(read('openmw', 'components', 'fx', 'pass.cpp'), /\{ "@normals", technique\.getNormals\(\) \? "1" : "0" \}/);
+  assert.match(read('openmw', 'apps', 'openmw', 'mwrender', 'postprocessor.cpp'), /path, std::move\(name\), renderWidth\(\), renderHeight\(\), mUBO, mNormalsSupported\);/);
 });
 
 // ---- OT3-248: the bake hashes what the browser compiles -------------------------------------------

@@ -132,7 +132,7 @@ export function comparePngs(a, b, diffPath = null) {
     const ia = decodePng(readFileSync(a)), ib = decodePng(readFileSync(b));
     const cmp = compareImages(ia, ib);
     if (diffPath) writeFileSync(diffPath, encodePng(diffImage(ia, cmp)));
-    return { ssim: cmp.ssim, diffShare: cmp.diffShare, meanDelta: cmp.meanDelta };
+    return { ssim: cmp.ssim, diffShare: cmp.diffShare, meanDelta: cmp.meanDelta, lumShift: cmp.lumShift };
   } catch (e) {
     return { error: errMsg(e) };
   }

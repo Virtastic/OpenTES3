@@ -15,9 +15,12 @@
 //         The chain read at boot must be the URL's (adjustments).
 //   msaa  ?aa=4&ppchain=bloomlinear,adjustments: MSAA and post on together from the URL.
 // FAILS on: a client on the other renderer; a view not reached or not held; a shot that is not a
-// rendered scene; a chain that does not read back as asked; per renderer, a toggle that did not
+// rendered scene (the debug depth view: one that does not separate sky from ground, s1012's
+// depthViewProblems); a chain that does not read back as asked; per renderer, a toggle that did not
 // change the picture (webgpu-accept.mjs toggleChanged) or a return to adjustments that is not the
-// first picture (toggleSame: the toggle undid itself); per shot, the WebGL2/WebGPU pair outside
+// first picture (toggleSame: the toggle undid itself, judged on the picture's tone so a walking
+// NPC or drifting clouds do not count); per renderer, bloomlinear that does not light the sky
+// band at the horizon (bloomSkyLift: a chain that ran and added nothing); per shot, the WebGL2/WebGPU pair outside
 // ssim >= 0.80 and <= 10 % differ (PAIR, provisional: s989's) or the two clients more than 64 u
 // apart; on WebGPU, no "[gpu] post: the scene renders into the post targets", post targets not at
 // samples=1 (live) / samples=4 (msaa), any "[gpu] post: an omwfx pass has no WGSL module" (the
@@ -33,11 +36,13 @@
 //   SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:webgpu-<tag> PEER_TAG=openmw-mp:tier2 \
 //     HARNESS_RENDERER=webgpu HARNESS_GPU=intel SCENARIOS="s1010" LOG=<file> bash ci/jenkins/run-harness.sh
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { decodePng } from '../image-diff.mjs';
 import { SERVER_RULES } from '../look-ab.mjs';
-import { CHAINS, CLEAR, HOUR, PAIR, POST_PLAN, SEYDA_REGIONS, postProblems, shotFile, toggleChanged, toggleSame, viewOf } from '../webgpu-accept.mjs';
+import { CHAINS, CLEAR, HOUR, PAIR, POST_PLAN, SEYDA_REGIONS, bloomSkyLift, depthViewProblems, depthViewStats, postProblems, shotFile, toggleChanged, toggleSame,
+  viewOf } from '../webgpu-accept.mjs';
 import { RENDERERS, acceptSkip, apart, atPose, bootClient, chainNow, comparePngs, errMsg, faultLines, pairRow, poseHolds, sameWorld, setChain,
   shoot, TOGGLE_S, writeReport } from './_abrun.mjs';
 
@@ -78,9 +83,15 @@ async function runBoot(ctx, renderer, boot) {
           if (drift) out.problems.push(`${name} ${step.shot}: ${drift}`);
           const file = shotFile(renderer, boot.name, step.shot, name);
           const stats = await shoot(c, join(OUT, file));
-          out.shots.push({ view: name, shot: step.shot, chain: step.chain, file, stats, pose: at.pose, toggled: ch.commands, toggleMs: ch.ms, settled: at.settled });
-          if (!stats.scene) out.problems.push(`${name} ${step.shot}: not a rendered scene (${stats.colours} colours, ${Math.round(stats.dominant * 100)}% one colour, lum ${stats.meanLum})`);
-          ctx.log(`  ${c.name} ${name} ${step.shot}: chain ${JSON.stringify(ch.to)} (${ch.commands.join(' ') || 'as it was'}, ${ch.ms} ms), ${stats.colours} colours lum ${stats.meanLum} -> ${file}`);
+          const shot = { view: name, shot: step.shot, chain: step.chain, file, stats, pose: at.pose, toggled: ch.commands, toggleMs: ch.ms, settled: at.settled };
+          // The depth view is a grey ramp, not a lit scene (176 colours, 37-62 % in one bucket on
+          // WebGL2, webgpu-b7c6786): it is judged as s1012 judges it, by its sky and its ground.
+          if (step.depthView) {
+            shot.depth = depthViewStats(decodePng(readFileSync(join(OUT, file))));
+            for (const p of depthViewProblems(shot.depth)) out.problems.push(`${name} ${step.shot}: ${p}`);
+          } else if (!stats.scene) out.problems.push(`${name} ${step.shot}: not a rendered scene (${stats.colours} colours, ${Math.round(stats.dominant * 100)}% one colour, lum ${stats.meanLum})`);
+          out.shots.push(shot);
+          ctx.log(`  ${c.name} ${name} ${step.shot}: chain ${JSON.stringify(ch.to)} (${ch.commands.join(' ') || 'as it was'}, ${ch.ms} ms), ${stats.colours} colours lum ${stats.meanLum}${shot.depth ? `, far ${Math.round(shot.depth.farShare * 1000) / 10}% bottom ${shot.depth.bottomLum}` : ''} -> ${file}`);
         } catch (e) {
           out.problems.push(`${name} ${step.shot}: ${errMsg(e)}`);
         }
@@ -127,11 +138,19 @@ export default async function run(ctx) {
         if (first) {
           const back = comparePngs(join(OUT, first.file), join(OUT, b.file));
           const s = toggleSame(back);
-          ctx.log(`toggle ${r} ${view}: ${steps[i].shot} against ${steps[i].same}: ssim ${back.ssim}${s.same ? '' : ' NOT THE SAME'}`);
+          ctx.log(`toggle ${r} ${view}: ${steps[i].shot} against ${steps[i].same}: ssim ${back.ssim}, ${Math.round((back.diffShare ?? 0) * 1000) / 10}% differ, tone ${back.lumShift}${s.same ? '' : ' NOT THE SAME'}`);
           if (!s.same) failures.push(`${r} ${view}: back on ${steps[i].chain}, the picture is not the first one: ${s.reason}`);
         }
       }
     }
+  }
+  // bloomlinear lights the sky at the horizon on each renderer (it ran and added light).
+  for (const r of RENDERERS) {
+    const a = find(r, 'live', 'adjustments', POST_PLAN.bloomView), b = find(r, 'live', 'bloom', POST_PLAN.bloomView);
+    if (!a || !b) continue;
+    const lift = bloomSkyLift(decodePng(readFileSync(join(OUT, a.file))), decodePng(readFileSync(join(OUT, b.file))));
+    ctx.log(`bloom ${r} ${POST_PLAN.bloomView}: the sky band's median rose ${lift.lift}${lift.ok ? '' : ' NOT LIT'}`);
+    if (!lift.ok) failures.push(`${r} ${POST_PLAN.bloomView}: ${lift.reason}`);
   }
   // Each shot side by side.
   for (const boot of BOOTS) {

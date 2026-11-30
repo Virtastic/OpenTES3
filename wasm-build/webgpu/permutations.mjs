@@ -350,6 +350,22 @@ const CAPTURED_HEADER = `# ShaderManager permutation keys seen in browser captur
 // placeholder; a template placeholder it lacks fails the run (the template changed).
 export { OMWFX_DIR } from './wgsl-bake.mjs'; // fsroot/resources/vfs/shaders, as the engine loads them
 const PASS_CPP = join(ROOT, 'openmw', 'components', 'fx', 'pass.cpp');
+const POSTPROCESSOR_CPP = join(ROOT, 'openmw', 'apps', 'openmw', 'mwrender', 'postprocessor.cpp');
+
+// Technique::getNormals() is `pass_normals = true && mSupportsNormals`, and PostProcessor hands the
+// technique mNormalsSupported, which the web build never sets: under __EMSCRIPTEN__ the constructor
+// nulls ext->glDisablei (the WebGL2 indexed-blend smoke bug), so every web pass is compiled with
+// OMW_NORMALS 0 whatever the technique asks for. Read from the engine, as the header is: the bake
+// once emitted OMW_NORMALS 1 for debug.omwfx (pass_normals = true), so its hash never matched what
+// the browser compiled and the WebGPU chain fell back to a copy (OT3-252, s1010/s1012 on
+// webgpu-b7c6786: "wgsl miss: main c63a1583ea230662").
+export function webSupportsNormalsRT(cpp = readFileSync(POSTPROCESSOR_CPP, 'utf8')) {
+  for (const m of cpp.matchAll(/#if defined\(ANDROID\) \|\| defined\(__EMSCRIPTEN__\)([\s\S]*?)#endif/g))
+    if (/ext->glDisablei = nullptr;/.test(m[1])) return false;
+  if (!/mNormalsSupported = true;/.test(cpp)) throw new Error('postprocessor.cpp: mNormalsSupported is never set: the normals rule changed');
+  return true;
+}
+
 const rawString = (cpp, start) => {
   const i = cpp.indexOf(start);
   if (i < 0) throw new Error(`fx/pass.cpp: no ${start}`);
@@ -412,7 +428,7 @@ export function assembleTechnique(file, flat) {
   const tech = /(^|\n)\s*technique\s*\{/.exec(text);
   const techBody = tech ? braceBody(text, tech.index + tech[0].length - 1).body : '';
   const flag = (k) => new RegExp(`\\b${k}\\s*=\\s*true`).test(techBody);
-  const hdr = flag('hdr'), normals = flag('pass_normals');
+  const hdr = flag('hdr'), normals = flag('pass_normals') && webSupportsNormalsRT();
   const passes = [];
   for (const m of text.matchAll(/(^|\n)\s*(fragment|vertex|compute)\s+([A-Za-z_]\w*)\s*(\(([^)]*)\))?\s*\{/g)) {
     if (m[2] !== 'fragment') throw new Error(`${file}: ${m[2]} passes are not handled`);

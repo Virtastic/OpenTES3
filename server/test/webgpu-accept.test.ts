@@ -97,9 +97,63 @@ test('OT3-252: a toggle must change the picture, and going back must give the fi
   assert.equal(toggleChanged({ ssim: 0.4, diffShare: 0.6 }).changed, true, 'the depth view against the lit scene');
   assert.equal(toggleChanged({ ssim: 0.99, diffShare: 0.01 }).changed, true, 'bloom: a halo over a share of the frame');
   assert.equal(toggleChanged(null).changed, false);
-  assert.equal(toggleSame({ ssim: 0.995, diffShare: 0.001 }).same, true);
-  assert.equal(toggleSame({ ssim: 0.9, diffShare: 0.05 }).same, false);
+  assert.equal(toggleSame({ ssim: 0.995, diffShare: 0.001, lumShift: 0 }).same, true);
+  assert.equal(toggleSame({ ssim: 0.9, diffShare: 0.05, lumShift: 0 }).same, false);
   assert.equal(toggleSame({ error: 'missing' }).same, false);
+  assert.equal(toggleSame({ ssim: 0.995, diffShare: 0.001 }).same, false, 'no tone measured: not compared');
+  // webgpu-b7c6786 at the horizon: back on adjustments after an NPC walked through and the clouds
+  // drifted (ssim 0.9637 / 0.9591, 0.05 / 0.25 % differ, tone 0 / +2.435) is the first picture...
+  assert.equal(toggleSame({ ssim: 0.9637, diffShare: 0.0005, lumShift: 0 }).same, true);
+  assert.equal(toggleSame({ ssim: 0.9591, diffShare: 0.0025, lumShift: 2.435 }).same, true);
+  // ...and adjustments still off (none against back: tone +11.9 to +14.1, ssim 0.906-0.933) is not.
+  for (const [ssim, diffShare, lumShift] of [[0.9333, 0.0031, 13.772], [0.9063, 0.0054, 11.886], [0.9325, 0.0049, 14.1242], [0.9069, 0.0061, 11.9253]]) {
+    const r = toggleSame({ ssim, diffShare, lumShift });
+    assert.equal(r.same, false, `${ssim}/${lumShift}`);
+    assert.match(r.reason, /the tone \+1\d/);
+  }
+});
+
+test('OT3-252: image-diff lumShift moves with the picture\'s tone and not with a local change', opts, async () => {
+  const { compareImages } = await import(join(WB, 'image-diff.mjs'));
+  const W = 64, H = 32;
+  const img = (f: (x: number, y: number) => number) => {
+    const data = new Uint8Array(W * H * 4);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const v = f(x, y), o = (y * W + x) * 4; data[o] = data[o + 1] = data[o + 2] = v; data[o + 3] = 255; }
+    return { width: W, height: H, data };
+  };
+  const base = img((x, y) => 40 + ((x * 3 + y * 5) % 120));
+  assert.equal(compareImages(base, base).lumShift, 0);
+  assert.ok(Math.abs(compareImages(base, img((x, y) => 52 + ((x * 3 + y * 5) % 120))).lumShift - 12) < 0.01, 'a gamma-like lift of the whole frame');
+  assert.ok(Math.abs(compareImages(img((x, y) => 52 + ((x * 3 + y * 5) % 120)), base).lumShift + 12) < 0.01, 'signed');
+  const npc = img((x, y) => (x > 50 && y < 12 ? 250 : 40 + ((x * 3 + y * 5) % 120)));
+  assert.equal(compareImages(base, npc).lumShift, 0, 'a figure walking through a corner');
+});
+
+test('OT3-252/OT3-962: bloomlinear must light the sky band (median, not mean: clouds drift between shots)', opts, async () => {
+  const { BLOOM, bandShift, bloomSkyLift, POST_PLAN, viewOf } = await lib();
+  const W = 40, H = 20;
+  const img = (f: (x: number, y: number) => number) => {
+    const data = new Uint8Array(W * H * 4);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const v = f(x, y), o = (y * W + x) * 4; data[o] = data[o + 1] = data[o + 2] = v; data[o + 3] = 255; }
+    return { width: W, height: H, data };
+  };
+  const base = img((x, y) => (y < 8 ? 170 : 60));
+  const lit = img((x, y) => (y < 8 ? 176 : 60)); // webgl2 on b7c6786: +6.65
+  const cloud = img((x, y) => (y < 8 ? (x < 10 ? 120 : 170) : 60)); // a cloud passes, no bloom
+  assert.equal(bandShift(base, lit, 0, 4), 6);
+  assert.equal(bandShift(base, lit, 10, 20), 0);
+  assert.ok(Number.isNaN(bandShift(base, img(() => 1), 0, 4)) === false);
+  assert.ok(Number.isNaN(bandShift(base, { width: 1, height: 1, data: new Uint8Array(4) }, 0, 4)));
+  assert.deepEqual(bloomSkyLift(base, lit), { lift: 6, ok: true, reason: null });
+  const none = bloomSkyLift(base, base);
+  assert.equal(none.ok, false, 'webgpu on b7c6786: lift 0');
+  assert.match(none.reason, /the bloom adds no light/);
+  assert.equal(bloomSkyLift(base, cloud).ok, false, 'a darker cloud is not bloom');
+  assert.equal(bloomSkyLift(base, cloud).lift, 0, 'the median ignores the quarter the cloud covers');
+  assert.equal(bloomSkyLift(null, lit).ok, false);
+  assert.ok(BLOOM.minSkyLift > 1.4, 'above the drift measured between two shots on b7c6786');
+  assert.equal(POST_PLAN.bloomView, 'inland');
+  assert.match(viewOf(POST_PLAN.bloomView).what, /horizon|sky/i);
 });
 
 test('OT3-252: the WebGPU post lines are the ones wg_post.cpp and the bridge print', opts, async () => {
@@ -136,6 +190,7 @@ test('OT3-252: a pair passes within PAIR and with the two clients on one spot; t
 });
 
 test('OT3-252: s1010 is wired: skips off WebGPU, both renderers, the live chain through pp:, the post lines', opts, async () => {
+  const { POST_PLAN: POST } = await lib();
   const s = read('wasm-build/mp-scenarios/s1010-webgpu-post.mjs');
   const run = read('wasm-build/mp-scenarios/_abrun.mjs');
   assert.ok(s.includes('const skip = acceptSkip(ctx);') && run.includes('if (!webgpuMode(process.env.SMOKE_GL))'), 'a webgl2-only container skips it');
@@ -144,6 +199,13 @@ test('OT3-252: s1010 is wired: skips off WebGPU, both renderers, the live chain 
   assert.ok(run.includes("await c.cmd('pp:chain');") && run.includes('const commands = chainCommands(from, want);'), 'the chain is toggled through pp: and read back');
   assert.ok(s.includes('postProblems(lines, { samples: boot.samples ?? 1 })') && s.includes('out.problems.push(...faultLines(c));'), 'the WebGPU post lines and faults are judged');
   assert.ok(s.includes('toggleChanged(cmp)') && s.includes('toggleSame(back)'), 'the toggles are judged per renderer');
+  // OT3-252 on b7c6786: the depth view is judged as a depth view (a grey ramp is no lit scene), and
+  // bloomlinear must light the sky on each renderer.
+  assert.ok(s.includes('if (step.depthView) {') && s.includes('depthViewProblems(shot.depth)'), 'the debug step is judged by depthViewProblems');
+  assert.ok(POST.live.steps.find((x: Any) => x.shot === 'debug').depthView, 'the debug step is a depth view');
+  assert.equal(POST.live.steps.filter((x: Any) => x.depthView).length, 1);
+  assert.ok(s.includes('bloomSkyLift(decodePng(readFileSync(join(OUT, a.file))), decodePng(readFileSync(join(OUT, b.file))))'), 'the bloom lift is judged');
+  assert.ok(run.includes('lumShift: cmp.lumShift'), 'comparePngs hands toggleSame the tone');
   assert.ok(s.includes('ENGINE_TAG=morrowind:webgpu-<tag>') && s.includes('HARNESS_RENDERER=webgpu') && s.includes('SCENARIOS="s1010"'), 'the run command is in the header');
   const doc = read('docs/WEBGPU.md');
   assert.ok(doc.includes('s1010-webgpu-post'), 'docs/WEBGPU.md lists s1010');

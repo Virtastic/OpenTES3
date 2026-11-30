@@ -2309,6 +2309,17 @@ namespace
     const float kPostTriangle[6] = { -1.f, -1.f, -1.f, 3.f, 3.f, -1.f };
     const char kPostCanvasId = 0;
 
+    // The texture an omwfx pass with a render_target draws into: its FBO's colour attachment (what
+    // GL draws into and the later passes sample), else SubPass::mRenderTexture (a clone; see
+    // recordPostPass).
+    const osg::Texture* postRenderTarget(const Fx::DispatchNode::SubPass& pass)
+    {
+        if (pass.mRenderTarget)
+            if (const osg::Texture* t = pass.mRenderTarget->getAttachment(osg::Camera::COLOR_BUFFER0).getTexture())
+                return t;
+        return pass.mRenderTexture.get();
+    }
+
     const osg::Program* stateSetProgram(const osg::StateSet* ss)
     {
         return ss ? dynamic_cast<const osg::Program*>(ss->getAttribute(osg::StateAttribute::PROGRAM)) : nullptr;
@@ -2336,9 +2347,16 @@ namespace
             const TextureSource* dst = nullptr;
             if (io.dst == post::OwnRenderTarget)
             {
-                const osg::Texture* rt = pass.mRenderTexture.get();
-                if (!rt && pass.mRenderTarget)
-                    rt = pass.mRenderTarget->getAttachment(osg::Camera::COLOR_BUFFER0).getTexture();
+                // The FBO's colour attachment first: it is the texture GL draws into and the one the
+                // later passes sample (the technique's render target, which postprocessor.cpp binds as
+                // the rt1..rt3 samplers and the canvas's dirty list sizes and clears). The canvas's
+                // SubPass::mRenderTexture is a CLONE of it: PostProcessor::setPasses copies its
+                // template, and Fx::DispatchNode::SubPass's copy constructor makes a new Texture2D
+                // while the FBO and the statesets are copied shallow. Drawing into the clone left every
+                // render target a pass samples at its clear colour, so bloomlinear (RT_NoMipmap ->
+                // RT_Horizontal -> RT_Vertical) added nothing on WebGPU (OT3-252: the sky band
+                // brightened 4.9-6.7 on WebGL2 and 0 on WebGPU, s1010/s1012 on webgpu-b7c6786).
+                const osg::Texture* rt = postRenderTarget(pass);
                 dst = textureSource(rt);
             }
             else

@@ -131,6 +131,31 @@ test('WG10 (OT3-252, after OT3-922): the MSAA depth resolve under post keeps the
   if (existsSync(rm)) assert.match(readFileSync(rm, 'utf8'), /SceneUtil::setCameraClearDepth\(mViewer->getCamera\(\)\);/);
 });
 
+test('WG10 (OT3-252): an omwfx pass with a render_target draws into its FBO attachment, the texture GL draws into and the later passes sample, never the SubPass clone', opts, () => {
+  const bridge = readFileSync(join(DIR, 'osg', 'osg_wgpu_bridge.cpp'), 'utf8');
+  const slice = (from: string, to: string) => bridge.slice(bridge.indexOf(from), bridge.indexOf(to, bridge.indexOf(from)));
+  // The chooser: the FBO's colour attachment first, mRenderTexture only without one.
+  const pick = slice('const osg::Texture* postRenderTarget(', 'const osg::Program* stateSetProgram(');
+  assert.match(pick, /if \(pass\.mRenderTarget\)\s*if \(const osg::Texture\* t = pass\.mRenderTarget->getAttachment\(osg::Camera::COLOR_BUFFER0\)\.getTexture\(\)\)\s*return t;\s*return pass\.mRenderTexture\.get\(\);/);
+  // recordPostPass uses it (webgpu-b7c6786 drew into pass.mRenderTexture: bloomlinear added nothing).
+  const rec = slice('void Recorder::recordPostPass(', 'void Recorder::recordPostCanvas(');
+  assert.match(rec, /const osg::Texture\* rt = postRenderTarget\(pass\);/);
+  assert.doesNotMatch(rec, /const osg::Texture\* rt = pass\.mRenderTexture\.get\(\);/);
+  // Why: the canvas's passes are copies of the template, and the SubPass copy clones the texture
+  // while the FBO (and so its attachment) and the statesets (the rt1..rt3 samplers) stay shallow.
+  const tech = join(ROOT, 'openmw', 'components', 'fx', 'technique.hpp');
+  const pp = join(ROOT, 'openmw', 'apps', 'openmw', 'mwrender', 'postprocessor.cpp');
+  if (existsSync(tech) && existsSync(pp)) {
+    const t = readFileSync(tech, 'utf8');
+    assert.match(t, /mRenderTarget = new osg::FrameBufferObject\(\*other\.mRenderTarget, copyOp\);/);
+    assert.match(t, /mRenderTexture = new osg::Texture2D\(\*other\.mRenderTexture, copyOp\);/);
+    const p = readFileSync(pp, 'utf8');
+    assert.match(p, /setPasses\(Fx::DispatchArray\(mTemplateData\)\)/);
+    assert.match(p, /osg::FrameBufferAttachment\(subPass\.mRenderTexture\)\);/);
+    assert.match(p, /subPass\.mStateSet->setTextureAttribute\(subTexUnit, renderTarget\.mTarget\);/);
+  }
+});
+
 const MYGUI = join(ROOT, 'openmw', 'components', 'myguiplatform', 'myguirendermanager.cpp');
 test('WG11: the GUI vertex layout matches what myguirendermanager.cpp feeds GL, and MyGUI clips on the CPU', existsSync(MYGUI) ? opts : { skip: 'openmw/ is not present' }, () => {
   const src = readFileSync(MYGUI, 'utf8');
