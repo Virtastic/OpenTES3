@@ -12,11 +12,14 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeBsa } from '../src/core/bsa-pack';
 import {
-  ALPHA_BEGIN, ALPHA_END, alphaExcludes, alphaFixPlan, alphaFixYaml, analyseNif, canOptimize, countPlacements, isFlora, murmur3x64,
+  ALPHA_BEGIN, ALPHA_END, HAND_BEGIN, HAND_END, alphaExcludes, alphaFixPlan, applyHandFixes, f32str, handExcludes, handFixPlan, handFixYaml, parseHandBlock, replaceHandBlock, alphaFixYaml, analyseNif, canOptimize, countPlacements, isFlora, murmur3x64,
   nifHashHex, openArchives, parseBsaDirectory, parseNif, partialAlpha, replaceAlphaBlock, resolveTexture, run,
   scoreMesh, textureInfo,
 // @ts-expect-error plain ESM tool, no types
 } from '../tools/mesh-cost.mjs';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type Any = any;
 
 // ----------------------------------------------------------------- a tiny NIF 4.0.0.2 writer
 const u8 = (v: number) => Buffer.from([v]);
@@ -304,6 +307,75 @@ test('the shipped alpha block: every row of docs/MESH-HANDFIX.md marked "alpha t
   assert.equal(block.filter((l) => l.startsWith('    hash: ')).length, meshes.length);
 });
 
+// ----------------------------------------------------------------- OT3-214 hand fixes
+
+/** NiTriShapeData with the given vertices (flat xyz) and triangles. */
+function meshData(verts: number[], tris: number[][]) {
+  const nv = verts.length / 3;
+  const normals = Array.from({ length: nv }, () => [0, 0, 1]).flat();
+  return ['NiTriShapeData', Buffer.concat([
+    u16(nv), u32(1), f32s(...verts), u32(1), f32s(...normals), Buffer.alloc(16), u32(0),
+    u16(0), u32(0), u16(tris.length), u32(3 * tris.length), ...tris.flat().map(u16), u16(0)])] as const;
+}
+function defectNif() {
+  return nif([
+    node('Room', [1, 2, 3, 4, 5, 6]), // 0
+    // Floor: two quads in one plane with a 0.1 u slit between x = 10 and x = 10.1 (a seam).
+    shape('Floor', 7, []), // 1
+    // Lava under magma: the same quad twice, 0.5 u apart (a layer, never a seam).
+    shape('Lava', 8, []), // 2
+    shape('Magma', 9, []), // 3
+    // Ceiling: one face twice, a corner 0.001 u off (a z-fight), and one bit-identical copy (not).
+    shape('Ceiling', 10, []), // 4
+    // A 0.002 u marker quad: its two triangles fit inside 0.01 u (not a z-fight).
+    shape('Tri AttachLight', 11, []), // 5
+    shape('Floor', 12, []), // 6: a second "Floor" elsewhere: names must be unique, so not touched
+    meshData([0, 0, 0, 10, 0, 0, 10, 10, 0, 0, 10, 0, 10.1, 0, 0, 20, 0, 0, 20, 10, 0, 10.1, 10, 0], [[0, 1, 2], [0, 2, 3], [4, 5, 6], [4, 6, 7]]), // 7
+    meshData([100, 0, 0, 110, 0, 0, 110, 10, 0, 100, 10, 0], [[0, 1, 2], [0, 2, 3]]), // 8
+    meshData([100, 0, 0.5, 110, 0, 0.5, 110, 10, 0.5, 100, 10, 0.5], [[0, 1, 2], [0, 2, 3]]), // 9
+    meshData([0, 0, 5, 10, 0, 5, 10, 10, 5, 0.001, 0, 5, 10, 0, 5, 10, 10, 5, 0, 0, 5], [[0, 1, 2], [3, 4, 5], [6, 4, 5]]), // 10
+    meshData([0, 0, 0, 0.002, 0, 0, 0.002, 0.002, 0, 0, 0.002, 0], [[0, 1, 2], [0, 2, 3]]), // 11
+    meshData([0, 0, 0, 1, 0, 0, 1, 1, 0], [[0, 1, 2]]), // 12
+  ]);
+}
+
+test('handFixPlan: a slit across a flat face is welded, a z-fight dropped; layers, exact copies, markers and ambiguous names left alone', () => {
+  // With a unique name the floor's slit is found; the second "Floor" makes the name ambiguous.
+  const ambiguous = handFixPlan(parseNif(defectNif()));
+  assert.equal(ambiguous.seams.length, 0, 'MeshFixList finds a shape by name, first match: a shared name is never fixed');
+  const buf = defectNif();
+  const at = buf.lastIndexOf(Buffer.from('Floor', 'latin1'));
+  buf.write('Flor2', at, 'latin1');
+  const p = parseNif(buf);
+  const plan = handFixPlan(p);
+  assert.deepEqual(plan.seams.map((x: Any) => [x.a, x.b, x.gap]), [['Floor', 'Floor', 0.1]]);
+  // The far edge's ends (x = 10.1) move onto the near edge's (x = 10), as float32.
+  assert.deepEqual(plan.fixes.filter((f: Any) => f.vertex !== undefined).map((f: Any) => [f.shape, f.vertex, f.position.map(f32str).join(',')]).sort(),
+    [['Floor', 4, '10,0,0'], ['Floor', 7, '10,10,0']]);
+  assert.deepEqual(plan.zfights.map((z: Any) => [z.shape, z.keep, z.drop]), [['Ceiling', 0, 1]], 'the 0.001 u copy flickers; the bit-identical one does not');
+  assert.ok(!plan.fixes.some((f: Any) => /Lava|Magma|AttachLight/.test(f.shape)));
+  // Applied the way Nif::applyMeshFixes does, nothing is left to fix.
+  assert.deepEqual(applyHandFixes(p, plan.fixes), { applied: plan.fixes.length, skipped: 0 });
+  const again = handFixPlan(p);
+  assert.deepEqual([again.seams.length, again.zfights.length], [0, 0]);
+  // The YAML round trip: the block the tool writes reads back as the same entries.
+  const lines = handFixYaml([{ path: 'meshes\\i\\in_test.nif', hash: 'ab', plan, why: ['a slit'] }]);
+  const text = `version: 1\nmeshes:\n${HAND_BEGIN}\n${HAND_END}\n`;
+  const out = replaceHandBlock(text, lines);
+  const back = parseHandBlock(out);
+  assert.equal(back.length, 1);
+  assert.equal(back[0].mesh, 'meshes/i/in_test.nif');
+  assert.deepEqual(back[0].fixes.map((f: Any) => JSON.stringify(f)).sort(), plan.fixes.map((f: Any) => JSON.stringify(f.position ? { ...f, position: f.position.map((x: number) => Number(f32str(x))) } : f)).sort());
+  assert.equal(replaceHandBlock(out, lines), out, 'idempotent');
+  assert.throws(() => replaceHandBlock('version: 1\nmeshes: []\n', lines), /hand-fix markers are missing/);
+  assert.deepEqual([...handExcludes('#   hand-exclude: meshes/I/X.nif  why\n# alpha-exclude: meshes/y.nif\n')], ['meshes\\i\\x.nif']);
+});
+
+test('f32str: the shortest decimal that reads back as the same float32', () => {
+  for (const x of [0, 1, -0.107032776, 892.87366, 1e-7, 123456.789, Math.fround(0.1)]) assert.equal(Math.fround(Number(f32str(x))), Math.fround(x), String(x));
+  assert.equal(f32str(10.000000001), '10');
+});
+
 // ----------------------------------------------------------------- textures and archives
 
 function dds(four: string, w: number, h: number, pfFlags = 4) {
@@ -413,5 +485,24 @@ test('retail: every vanilla NIF walks to its end, and the flora rank where docs/
     const yaml = readFileSync(MESHFIXES, 'utf8');
     assert.equal(replaceAlphaBlock(yaml, alphaFixYaml(res.alphaFixes)), yaml, 'meshfixes.yaml is stale: rerun mesh-cost.mjs --alpha-fixes');
     assert.ok(res.alphaFixes.some((f: { path: string }) => f.path === 'meshes\\o\\flora_chokeweed_01.nif'));
+    // OT3-214: the hand-fix block is what the tool generates, every entry applies to its retail
+    // file (hash, shape, index) the way Nif::applyMeshFixes does, and leaves no seam or z-fight.
+    assert.equal(replaceHandBlock(yaml, handFixYaml(res.handFixes)), yaml, 'meshfixes.yaml hand fixes are stale: rerun mesh-cost.mjs --hand-fixes');
+    const vfs = openArchives(['Morrowind.bsa', 'Tribunal.bsa', 'Bloodmoon.bsa'].map((n) => join(MWDATA, n)).filter(existsSync));
+    try {
+      const entries = parseHandBlock(yaml);
+      assert.equal(entries.length, res.handFixes.length);
+      assert.ok(entries.length >= 20, `${entries.length} hand-fixed meshes`);
+      for (const e of entries) {
+        const buf = vfs.read(e.mesh.replace(/\//g, '\\'));
+        assert.ok(buf, e.mesh);
+        assert.equal(nifHashHex(buf), e.hash, `${e.mesh}: the retail hash`);
+        const p = parseNif(buf);
+        assert.deepEqual(applyHandFixes(p, e.fixes), { applied: e.fixes.length, skipped: 0 }, e.mesh);
+        const left = handFixPlan(p);
+        const planned = handFixPlan(parseNif(buf));
+        assert.deepEqual([left.seams.length, left.zfights.length], [0, 0], `${e.mesh}: fixed${planned.seamsLeft ? ` (${planned.seamsLeft} seams the weld could not take stay as they are)` : ''}`);
+      }
+    } finally { vfs.close(); }
   }
 });

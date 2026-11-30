@@ -171,7 +171,7 @@ export function parseNif(buf) {
     const objnet = (o) => { o.name = r.str(); o.extra = r.i32(); o.ctrl = r.i32(); return o; };
     const avobject = (o) => {
       objnet(o);
-      o.flags = r.u16(); r.skip(12 + 36); o.scale = r.f32(); r.skip(12);
+      o.flags = r.u16(); o.trans = r.floats(3); o.rot = r.floats(9); o.scale = r.f32(); r.skip(12);
       o.props = r.refs();
       if (r.u32()) { const t = r.u32(); if (t === 0) r.skip(16); else if (t === 1) r.skip(60); else throw new Stop(`bound ${t}`); }
       return o;
@@ -592,9 +592,13 @@ export const isFlora = (path) => /^flora_|^in_cave_plant/.test(path.slice(path.l
  *     #   alpha-exclude: meshes/f/flora_tree_01.nif  <why>
  * Returns the excluded paths in the tool's form (meshes\\..., lower case).
  */
-export function alphaExcludes(text) {
+export function alphaExcludes(text) { return excludesOf(text, 'alpha'); }
+/** The same switch for the OT3-214 hand-fix block: `#   hand-exclude: <mesh path>  <why>`. */
+export function handExcludes(text) { return excludesOf(text, 'hand'); }
+function excludesOf(text, kind) {
   const out = new Set();
-  for (const m of String(text ?? '').matchAll(/^\s*#\s*alpha-exclude:\s*(meshes[\\/]\S+)/gim)) out.add(m[1].toLowerCase().replace(/\//g, '\\'));
+  const re = new RegExp(`^\\s*#\\s*${kind}-exclude:\\s*(meshes[\\\\/]\\S+)`, 'gim');
+  for (const m of String(text ?? '').matchAll(re)) out.add(m[1].toLowerCase().replace(/\//g, '\\'));
   return out;
 }
 
@@ -647,6 +651,283 @@ export function scoreMesh(m, texShare = () => 1) {
   for (const f of m.findings) reasons.push(f);
   for (const w of m.warnings) reasons.push(w);
   return { score, frame, texMB, texMBTotal, parts, reasons };
+}
+
+// ------------------------------------------------------------------------- OT3-214 hand fixes
+
+// Geometry defects a data entry can fix, found in the retail files and checked against them:
+//  - SEAM: a hairline crack across a flat surface. Two open (unshared) edges of a mesh that should
+//    be one edge: the two faces beside them lie in one plane (normals within 0.999), on opposite
+//    sides of the edge, and the edges' ends are 0.02 to 1 unit apart (at most 5% of the edge) --
+//    the background shows through the slit. Fix: `vertex` entries that move the far edge's ends
+//    onto the near edge's (every vertex of that shape at that exact position, so split normals
+//    or UVs move together), welding the crack shut. A layer over a layer (the faces on the same
+//    side: lava under magma, a web on a web), a lid on a box (not coplanar) is never touched.
+//  - Z-FIGHT: two faces of one shape over the same three corners (within 0.01 u), facing the same
+//    way, whose corners are NOT bit-identical: the depth test decides between them differently
+//    pixel by pixel and frame by frame, the "flicker". Every edge at least 1 u (a marker quad or a
+//    sliver fits inside 0.01 u by itself). Fix: `drop_triangle` of the later one (bit-identical
+//    duplicates draw the same depth and always resolve the same way: left alone).
+// Only drawn static geometry is looked at: not under a RootCollisionNode, not hidden, no skin, no
+// controller on the shape or above it, a NiTriShape (strips have no triangle list to index), its
+// name unique in the file (MeshFixList finds a shape by name, first match) and its data block used
+// by that shape alone (a fix moves the data, and another instance would move with it).
+
+const HF = { seamMin: 0.02, seamMax: 1.0, seamRel: 0.05, planar: 0.999, side: -0.95, zEps: 0.01, zDot: 0.99, zMinEdge: 1 };
+
+const v3 = { sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+  cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+  len: (a) => Math.hypot(a[0], a[1], a[2]), dist: (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) };
+const unit = (a) => { const l = v3.len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+
+/** An affine transform { m: 3x3 row-major incl. scale, t }: x' = m x + t (Nif's toMatrix, column form). */
+const affine = (o) => ({ m: [...o.rot].map((x) => x * o.scale), t: [...o.trans] });
+const IDENT = { m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0] };
+function compose(p, c) {
+  const m = new Array(9);
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) m[3 * i + j] = p.m[3 * i] * c.m[j] + p.m[3 * i + 1] * c.m[3 + j] + p.m[3 * i + 2] * c.m[6 + j];
+  return { m, t: apply(p, c.t) };
+}
+function apply(a, v) { return [0, 1, 2].map((i) => a.m[3 * i] * v[0] + a.m[3 * i + 1] * v[1] + a.m[3 * i + 2] * v[2] + a.t[i]); }
+function invert(a) {
+  const [a0, a1, a2, b0, b1, b2, c0, c1, c2] = a.m;
+  const det = a0 * (b1 * c2 - b2 * c1) - a1 * (b0 * c2 - b2 * c0) + a2 * (b0 * c1 - b1 * c0);
+  if (Math.abs(det) < 1e-12) return null;
+  const m = [(b1 * c2 - b2 * c1) / det, (a2 * c1 - a1 * c2) / det, (a1 * b2 - a2 * b1) / det,
+    (b2 * c0 - b0 * c2) / det, (a0 * c2 - a2 * c0) / det, (a2 * b0 - a0 * b2) / det,
+    (b0 * c1 - b1 * c0) / det, (a1 * c0 - a0 * c1) / det, (a0 * b1 - a1 * b0) / det];
+  const inv = { m, t: [0, 0, 0] };
+  const t = apply(inv, a.t);
+  inv.t = [-t[0], -t[1], -t[2]];
+  return inv;
+}
+
+/** The drawn static NiTriShapes a hand fix may touch: [{ block, name, data, xf, tris, local, world }]. */
+export function fixableShapes(nif) {
+  const B = nif.blocks;
+  const at = (i) => (i >= 0 && i < B.length ? B[i] : undefined);
+  const dataUse = new Map(), nameUse = new Map();
+  for (const b of B) if (b.kind === 'shape') {
+    dataUse.set(b.data, (dataUse.get(b.data) ?? 0) + 1);
+    const n = b.name.toLowerCase(); if (b.type === 'NiTriShape') nameUse.set(n, (nameUse.get(n) ?? 0) + 1);
+  }
+  const out = [];
+  const seen = new Set();
+  const walk = (o, xf, depth) => {
+    if (!o || seen.has(o) || depth > 64 || o.type === 'RootCollisionNode' || (o.flags & 1) || o.ctrl >= 0) return;
+    seen.add(o);
+    const here = compose(xf, affine(o));
+    if (o.kind === 'node') { for (const c of o.children) walk(at(c), here, depth + 1); return; }
+    if (o.kind !== 'shape' || o.type !== 'NiTriShape' || o.skin >= 0) return;
+    const d = at(o.data);
+    if (!d || d.kind !== 'tridata' || d.strips || !d.verts || dataUse.get(o.data) !== 1 || nameUse.get(o.name.toLowerCase()) !== 1) return;
+    const tris = [];
+    for (let i = 0; i + 2 < d.tris.length; i += 3) tris.push([d.tris[i], d.tris[i + 1], d.tris[i + 2]]);
+    const local = []; for (let i = 0; i < d.nv; i++) local.push([d.verts[3 * i], d.verts[3 * i + 1], d.verts[3 * i + 2]]);
+    out.push({ block: B.indexOf(o), name: o.name, data: o.data, xf: here, tris, local, world: local.map((p) => apply(here, p)) });
+  };
+  for (const r of nif.roots) walk(at(r), IDENT, 0);
+  return out;
+}
+
+const posKey = (p) => `${p[0]},${p[1]},${p[2]}`;
+/** Shortest decimal that reads back as the same float32 (what MeshFixList's YAML reader gets). */
+export const f32str = (x) => { const f = Math.fround(x); for (let p = 1; p <= 9; p++) { const s = Number(f.toPrecision(p)); if (Math.fround(s) === f) return String(s); } return String(f); };
+
+/**
+ * The seams and z-fights of a parsed NIF and the entries that fix them:
+ * { seams: [{ a, b, gap, len }], zfights: [{ shape, keep, drop, off }], fixes: [{ shape, vertex, position } | { shape, drop_triangle }] }.
+ */
+/** One round of seam welds over `shapes`: moves the far vertices in place (local and world) and returns the seams. */
+function seamRound(shapes, state) {
+  const seams = [];
+  const { moved, targets } = state;
+  // Open edges: an edge (by exact positions) used by one triangle of its shape.
+  const open = [];
+  shapes.forEach((s, si) => {
+    const pk = s.local.map(posKey);
+    const n = new Map();
+    const ek = (u, v) => (pk[u] < pk[v] ? `${pk[u]}|${pk[v]}` : `${pk[v]}|${pk[u]}`);
+    for (const [a, b, c] of s.tris) for (const [u, v] of [[a, b], [b, c], [c, a]]) if (pk[u] !== pk[v]) n.set(ek(u, v), (n.get(ek(u, v)) ?? 0) + 1);
+    s.tris.forEach(([a, b, c], ti) => {
+      if (a >= s.local.length || b >= s.local.length || c >= s.local.length) return;
+      for (const [u, v, w] of [[a, b, c], [b, c, a], [c, a, b]]) if (pk[u] !== pk[v] && n.get(ek(u, v)) === 1) open.push({ si, ti, u, v, pu: s.world[u], pv: s.world[v], pw: s.world[w] });
+    });
+  });
+  const cell = 4, grid = new Map();
+  const gk = (x, y, z) => `${x},${y},${z}`;
+  for (const e of open) {
+    e.m = [0, 1, 2].map((i) => (e.pu[i] + e.pv[i]) / 2);
+    const k = gk(...e.m.map((x) => Math.floor(x / cell)));
+    if (!grid.has(k)) grid.set(k, []); grid.get(k).push(e);
+  }
+  const pending = [], cands = [];
+  for (const e of open) {
+    const [gx, gy, gz] = e.m.map((x) => Math.floor(x / cell));
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) for (const f of grid.get(gk(gx + dx, gy + dy, gz + dz)) ?? []) {
+      if (f.si < e.si || (f.si === e.si && f.ti <= e.ti)) continue;
+      const len = v3.dist(e.pu, e.pv);
+      if (len < 1) continue;
+      // Opposite sides of one edge run the other way: e.u meets f.v.
+      const gap = Math.max(v3.dist(e.pu, f.pv), v3.dist(e.pv, f.pu));
+      if (!(gap >= HF.seamMin && gap <= HF.seamMax && gap <= len * HF.seamRel)) continue;
+      const ed = unit(v3.sub(e.pv, e.pu));
+      const perp = (p) => { const q = v3.sub(p, e.pu); const t = v3.dot(q, ed); return unit(v3.sub(q, ed.map((x) => x * t))); };
+      const ne = unit(v3.cross(v3.sub(e.pv, e.pu), v3.sub(e.pw, e.pu))), nf = unit(v3.cross(v3.sub(f.pv, f.pu), v3.sub(f.pw, f.pu)));
+      if (!(v3.dot(perp(e.pw), perp(f.pw)) < HF.side && v3.dot(ne, nf) > HF.planar)) continue;
+      cands.push({ e, f, gap, len });
+    }
+  }
+  // Only a one-to-one pairing is a weld: an edge that faces two (shapes drawn over each other along
+  // the line, three surfaces meeting) is ambiguous, and moving it would open the other slit.
+  const ekey = (x) => [x.pu, x.pv].map((p) => p.map((c) => Math.round(c * 1000)).join(',')).sort().join('|');
+  const uses = new Map();
+  for (const c of cands) for (const k of new Set([ekey(c.e), ekey(c.f)])) uses.set(k, (uses.get(k) ?? 0) + 1);
+  for (const { e, f, gap, len } of cands) {
+    {
+      if (uses.get(ekey(e)) !== 1 || uses.get(ekey(f)) !== 1) { state.skipped++; continue; }
+      const S = shapes[e.si], F = shapes[f.si];
+      const inv = f.si === e.si ? null : invert(F.xf);
+      if (f.si !== e.si && !inv) continue;
+      const pairs = [[f.v, e.u], [f.u, e.v]]; // far vertex -> near vertex
+      let ok = true;
+      const plan = [];
+      for (const [fv, ev] of pairs) {
+        const target = f.si === e.si ? S.local[ev] : apply(inv, S.world[ev]);
+        const t32 = target.map(Math.fround);
+        const from = posKey(F.local[fv]);
+        for (let i = 0; i < F.local.length; i++) {
+          if (posKey(F.local[i]) !== from) continue;
+          const key = `${f.si}:${i}`;
+          if (targets.has(key)) { ok = false; break; }
+          const had = moved.get(key);
+          if (had && had.some((x, k) => Math.abs(x - t32[k]) > 1e-4)) { ok = false; break; }
+          plan.push([key, i, t32]);
+        }
+        targets.add(`${e.si}:${ev}`);
+      }
+      if (!ok) { state.skipped++; continue; }
+      for (const [key, i, t32] of plan) { moved.set(key, t32); pending.push([f.si, i, t32]); }
+      seams.push({ a: S.name, b: F.name, gap: Math.round(gap * 1000) / 1000, len: Math.round(len * 10) / 10 });
+    }
+  }
+  for (const [si, i, t32] of pending) { shapes[si].local[i] = [...t32]; shapes[si].world[i] = apply(shapes[si].xf, t32); }
+  return seams;
+}
+
+export function handFixPlan(nif) {
+  const shapes = fixableShapes(nif);
+  const seams = [], zfights = [], fixes = [];
+  // Welding one seam can bring another pair of edges into range: weld, move the vertices, look
+  // again (at most 4 rounds), so the list leaves nothing a second look would find.
+  const state = { moved: new Map(), targets: new Set(), skipped: 0 };
+  for (let round = 0; round < 4; round++) {
+    state.skipped = 0;
+    const found = seamRound(shapes, state);
+    if (!found.length) break;
+    seams.push(...found);
+  }
+  for (const [key, t32] of state.moved) {
+    const [si, i] = key.split(':').map(Number);
+    fixes.push({ shape: shapes[si].name, vertex: i, position: t32 });
+  }
+  // Z-fights: same corners within zEps, same facing, not bit-identical.
+  shapes.forEach((s) => {
+    const nrm = (t) => unit(v3.cross(v3.sub(s.world[t[1]], s.world[t[0]]), v3.sub(s.world[t[2]], s.world[t[0]])));
+    const key = (t) => t.map((i) => s.world[i].map((x) => Math.round(x / HF.zEps)).join(',')).sort().join('#');
+    const first = new Map();
+    const dropped = new Set();
+    s.tris.forEach((t, ti) => {
+      if (t.some((i) => i >= s.local.length)) return;
+      // A face smaller than a unit (a marker quad, a sliver) matches anything within zEps: not a z-fight.
+      if (Math.min(v3.dist(s.world[t[0]], s.world[t[1]]), v3.dist(s.world[t[1]], s.world[t[2]]), v3.dist(s.world[t[2]], s.world[t[0]])) < HF.zMinEdge) return;
+      const k = key(t);
+      const prev = first.get(k);
+      if (prev === undefined) { first.set(k, ti); return; }
+      const p = s.tris[prev];
+      if (v3.dot(nrm(p), nrm(t)) < HF.zDot) return;
+      let off = 0, exact = true;
+      for (const i of p) {
+        let best = Infinity, bi = -1;
+        for (const j of t) { const d = v3.dist(s.local[i], s.local[j]); if (d < best) { best = d; bi = j; } }
+        off = Math.max(off, best);
+        if (posKey(s.local[i]) !== posKey(s.local[bi])) exact = false;
+      }
+      if (exact || dropped.has(ti)) return;
+      dropped.add(ti);
+      zfights.push({ shape: s.name, keep: prev, drop: ti, off: Math.round(off * 10000) / 10000 });
+      fixes.push({ shape: s.name, drop_triangle: ti });
+    });
+  });
+  // Seams the weld could not take (a vertex that is itself another seam's target, or wanted at two
+  // places): left as they are, and counted, so a second look finds exactly these.
+  return { seams, zfights, fixes, seamsLeft: state.skipped };
+}
+
+/**
+ * Apply vertex / drop-triangle entries to a parsed NIF the way Nif::applyMeshFixes does (the shape
+ * found by name, case-insensitive, first NiTriShape; drops highest index first). Returns
+ * { applied, skipped }. The retail test runs a block through it and re-plans: nothing may be left.
+ */
+export function applyHandFixes(nif, fixes) {
+  const shapeOf = (name) => nif.blocks.find((b) => b.type === 'NiTriShape' && b.name.toLowerCase() === name.toLowerCase());
+  let applied = 0, skipped = 0;
+  const order = [...fixes].sort((a, b) => (b.drop_triangle ?? 0) - (a.drop_triangle ?? 0));
+  for (const f of order) {
+    const sh = shapeOf(f.shape), d = sh ? nif.blocks[sh.data] : null;
+    if (!d || d.kind !== 'tridata' || d.strips) { skipped++; continue; }
+    if (f.drop_triangle !== undefined) {
+      const at = 3 * f.drop_triangle;
+      if (at + 3 > d.tris.length) { skipped++; continue; }
+      const t = Array.from(d.tris); t.splice(at, 3); d.tris = Uint16Array.from(t); d.numTris = t.length / 3;
+    } else {
+      if (!d.verts || f.vertex >= d.nv) { skipped++; continue; }
+      for (let k = 0; k < 3; k++) d.verts[3 * f.vertex + k] = Math.fround(f.position[k]);
+    }
+    applied++;
+  }
+  return { applied, skipped };
+}
+
+/** The entries of a hand-fix YAML block back as [{ mesh, hash, fixes }] (the block's own flow form). */
+export function parseHandBlock(text) {
+  const a = text.indexOf(HAND_BEGIN), b = text.indexOf(HAND_END);
+  if (a < 0 || b < a) return [];
+  const out = [];
+  for (const line of text.slice(a + HAND_BEGIN.length, b).split('\n')) {
+    let m;
+    if ((m = /^  - mesh: (\S+)$/.exec(line))) out.push({ mesh: m[1], hash: '', fixes: [] });
+    else if ((m = /^    hash: ([0-9a-f]+)$/.exec(line))) out[out.length - 1].hash = m[1];
+    else if ((m = /^      - \{shape: (.+), drop_triangle: (\d+)\}$/.exec(line))) out[out.length - 1].fixes.push({ shape: unq(m[1]), drop_triangle: Number(m[2]) });
+    else if ((m = /^      - \{shape: (.+), vertex: (\d+), position: \[([^\]]+)\]\}$/.exec(line))) out[out.length - 1].fixes.push({ shape: unq(m[1]), vertex: Number(m[2]), position: m[3].split(',').map(Number) });
+  }
+  return out;
+}
+const unq = (s) => (s.startsWith('"') ? JSON.parse(s) : s);
+
+export const HAND_BEGIN = '  # BEGIN OT3-214 hand fixes: generated by server/tools/mesh-cost.mjs --hand-fixes, do not edit by hand';
+export const HAND_END = '  # END OT3-214 hand fixes';
+
+/** The YAML lines of the hand-fix block for [{ path, hash, plan, why }]. */
+export function handFixYaml(list) {
+  const L = [];
+  for (const { path, hash, plan, why } of list) {
+    L.push(`  - mesh: ${path.replace(/\\/g, '/')}`, `    hash: ${hash}`);
+    for (const w of why ?? []) L.push(`    # ${w}`);
+    L.push('    fixes:');
+    for (const f of plan.fixes) {
+      if (f.drop_triangle !== undefined) L.push(`      - {shape: ${yamlStr(f.shape)}, drop_triangle: ${f.drop_triangle}}`);
+      else L.push(`      - {shape: ${yamlStr(f.shape)}, vertex: ${f.vertex}, position: [${f.position.map(f32str).join(', ')}]}`);
+    }
+  }
+  return L;
+}
+
+/** Replace the hand-fix block of a mesh fix list (the markers must be there, inside meshes:). */
+export function replaceHandBlock(text, lines) {
+  const a = text.indexOf(HAND_BEGIN), b = text.indexOf(HAND_END);
+  if (a < 0 || b < a) throw new Error('mesh fix list: the OT3-214 hand-fix markers are missing');
+  return text.slice(0, a) + [HAND_BEGIN, ...lines].join('\n') + '\n' + text.slice(b);
 }
 
 // ------------------------------------------------------------------------------- placements
@@ -712,13 +993,13 @@ function* recordsOf(paths) {
 
 const row = (cols) => `| ${cols.join(' | ')} |`;
 
-export function renderMarkdown({ stats, perCopy, world, top }) {
+export function renderMarkdown({ stats, perCopy, world, top, handFixes = [] }) {
   const L = [];
   L.push('# Hand-fix list for the worst vanilla meshes, by web cost (OT3-214)', '');
   L.push('Generated by `server/tools/mesh-cost.mjs` from the retail Morrowind, Tribunal and Bloodmoon BSAs and');
   L.push('masters (read only; this file holds mesh names and numbers, no game data). Regenerate with:', '');
   L.push('    cd server && node tools/mesh-cost.mjs --data-dir ../play/mwdata --out ../docs/MESH-HANDFIX.md \\');
-  L.push('        --alpha-fixes ../openmw/files/data/meshfixes/meshfixes.yaml', '');
+  L.push('        --alpha-fixes ../openmw/files/data/meshfixes/meshfixes.yaml --hand-fixes ../openmw/files/data/meshfixes/meshfixes.yaml', '');
   L.push('`docs/MESH-FIXES.md` is the companion list of *defects* (missing textures, NaN vertices) and the');
   L.push('fix-table mechanism; this list ranks what each mesh *costs* a WebGL2 frame and the download/GPU budget.', '');
   L.push('## Coverage', '');
@@ -776,6 +1057,25 @@ export function renderMarkdown({ stats, perCopy, world, top }) {
   L.push(`- Uncompressed textures bound by meshes: ${stats.uncompressed} files, ${fmt(stats.uncompressedMB)} MB on the GPU as RGBA8`);
   L.push(`  (${fmt(stats.uncompressedMB / 4)} to ${fmt(stats.uncompressedMB / 8)} MB as DXT5/DXT1).`);
   L.push(`- Placed models with no RootCollisionNode whose render mesh (2000+ tris) becomes the collision mesh: ${stats.noCollision}.`);
+  L.push('', '## Hand fixes: seams and z-fighting (OT3-214)', '');
+  L.push('Geometry defects of the placed vanilla models, found in the retail files by `handFixPlan` and fixed as data in the');
+  L.push('generated hand-fix block of `meshfixes/meshfixes.yaml` (`--hand-fixes`), each entry keyed by the retail hash:', '');
+  L.push('- **Seam**: a hairline crack across a flat surface. Two open edges that should be one: the faces beside them lie in one');
+  L.push(`  plane and on opposite sides of the edge, and the ends are ${HF.seamMin} to ${HF.seamMax} u apart (at most ${HF.seamRel * 100}% of the edge), so the background`);
+  L.push('  shows through the slit. Fixed by `vertex` entries that move the far edge\'s ends onto the near edge\'s (every vertex of that');
+  L.push('  shape at that exact position), welding it. Layered surfaces (lava under magma, a web on a web) and lids are never touched.');
+  L.push('- **Z-fight**: two faces of one shape over the same corners (within 0.01 u, every edge 1 u or more), facing the same way, not');
+  L.push('  bit-identical, so the depth test flickers between them. Fixed by `drop_triangle` of the later face. The Imperial common');
+  L.push('  interiors (`in_c_*`) share one such pair, a 5 x 5 u ceiling patch drawn twice with its texture turned.');
+  L.push('', 'Only drawn static NiTriShapes are touched (no collision-only, hidden, skinned or controller-driven shape), whose name is unique in');
+  L.push('the file and whose data no other shape shares. Moves are under 1 u, so collision (render mesh where there is no collision node)');
+  L.push('keeps its shape; the browsers and the sim peer load the same list. A `# hand-exclude: <mesh>` line in the list keeps a mesh out.');
+  L.push('The public changelogs of the Morrowind Optimization Patch and Patch for Purists were not reachable (their pages refuse automated');
+  L.push('reads), so this batch comes from the retail data alone; nothing of either patch is used.', '');
+  L.push(`${stats.handFixMeshes ?? 0} meshes (${stats.handPlaced ?? 0} placements), ${stats.handFixEntries ?? 0} entries: ${stats.handSeams ?? 0} seams, ${stats.handZFights ?? 0} z-fights${stats.handExcluded ? `; ${stats.handExcluded} excluded` : ''}.`, '');
+  L.push(row(['mesh', 'type', 'placed', 'what was wrong', 'entries']));
+  L.push(row(['---', '---', '---:', '---', '---:']));
+  for (const f of handFixes) L.push(row([`\`${f.path}\``, [...f.types].sort().join('/'), f.count, f.why.join('; ').replace(/\|/g, '/'), f.plan.fixes.length]));
   L.push('', 'How to apply: entries in the load-time fix table (`Nif::MeshFixList`, `meshfixes/meshfixes.yaml`, see');
   L.push('`docs/MESH-FIXES.md`), never replacement NIFs. Draw-call merges are the atlas pass (OT3-211), not hand fixes.');
   L.push('');
@@ -784,7 +1084,7 @@ export function renderMarkdown({ stats, perCopy, world, top }) {
 
 // --------------------------------------------------------------------------------------- main
 
-export function run({ dataDir, top = 100, exclude = new Set() }) {
+export function run({ dataDir, top = 100, exclude = new Set(), handExclude = new Set() }) {
   const bsas = ['Morrowind.bsa', 'Tribunal.bsa', 'Bloodmoon.bsa'].map((n) => join(dataDir, n)).filter(existsSync);
   const esms = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((n) => join(dataDir, n)).filter(existsSync);
   if (!bsas.length) throw new Error(`${dataDir}: no retail BSA`);
@@ -853,10 +1153,34 @@ export function run({ dataDir, top = 100, exclude = new Set() }) {
     }
     stats.alphaFixMeshes = alphaFixes.length;
     stats.alphaFixFlora = alphaFixes.filter((f) => isFlora(f.path)).length;
+    // OT3-214: the hand fixes (seams, z-fights) of every placed model, most placed first.
+    const handFixes = [];
+    stats.handExcluded = 0;
+    for (const r of meshes.filter((x) => x.count > 0 && !x.types.has('CREA')).sort((a, b) => b.count - a.count || a.path.localeCompare(b.path))) {
+      const buf = vfs.read(r.path);
+      const plan = handFixPlan(parseNif(buf));
+      if (!plan.fixes.length) continue;
+      if (handExclude.has(r.path)) { stats.handExcluded++; continue; }
+      const why = [];
+      if (plan.seams.length) {
+        const names = [...new Set(plan.seams.flatMap((x) => [x.a, x.b]))];
+        why.push(`${plan.seams.length} hairline seam${plan.seams.length > 1 ? 's' : ''} on a flat face, gap up to ${Math.max(...plan.seams.map((x) => x.gap))} u (${names.join(', ')}): welded`);
+      }
+      if (plan.zfights.length) {
+        const names = [...new Set(plan.zfights.map((x) => x.shape))];
+        why.push(`${plan.zfights.length} z-fighting duplicate face${plan.zfights.length > 1 ? 's' : ''} (${names.join(', ')}): the later dropped`);
+      }
+      handFixes.push({ path: r.path, hash: nifHashHex(buf), plan, why: why.map((w) => w.replace(/\t/g, ' ')), count: r.count, types: r.types });
+    }
+    stats.handFixMeshes = handFixes.length;
+    stats.handFixEntries = handFixes.reduce((a, f) => a + f.plan.fixes.length, 0);
+    stats.handSeams = handFixes.reduce((a, f) => a + f.plan.seams.length, 0);
+    stats.handZFights = handFixes.reduce((a, f) => a + f.plan.zfights.length, 0);
+    stats.handPlaced = handFixes.reduce((a, f) => a + f.count, 0);
     stats.alphaFixPlaced = alphaFixes.reduce((a, f) => a + f.r.count, 0);
     stats.alphaFixDraws = alphaFixes.reduce((a, f) => a + f.r.m.draws * f.r.count, 0);
     stats.alphaFixDrawsAfter = alphaFixes.reduce((a, f) => a + f.r.m.drawsTested * f.r.count, 0);
-    return { stats, perCopy, world, top, alphaFixes };
+    return { stats, perCopy, world, top, alphaFixes, handFixes };
   } finally { vfs.close(); }
 }
 
@@ -865,13 +1189,16 @@ if (isMain) {
   const args = process.argv.slice(2);
   const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
   const dataDir = opt('--data-dir');
-  if (!dataDir) { console.error('usage: node tools/mesh-cost.mjs --data-dir <Data Files> [--out file.md] [--json file] [--top 100] [--alpha-fixes meshfixes.yaml]'); process.exit(2); }
+  if (!dataDir) { console.error('usage: node tools/mesh-cost.mjs --data-dir <Data Files> [--out file.md] [--json file] [--top 100] [--alpha-fixes meshfixes.yaml] [--hand-fixes meshfixes.yaml]'); process.exit(2); }
   const alpha = opt('--alpha-fixes');
-  const res = run({ dataDir, top: Number(opt('--top') ?? 100), exclude: alpha && existsSync(alpha) ? alphaExcludes(readFileSync(alpha, 'utf8')) : new Set() });
+  const hand = opt('--hand-fixes');
+  const res = run({ dataDir, top: Number(opt('--top') ?? 100), exclude: alpha && existsSync(alpha) ? alphaExcludes(readFileSync(alpha, 'utf8')) : new Set(),
+    handExclude: hand && existsSync(hand) ? handExcludes(readFileSync(hand, 'utf8')) : new Set() });
   const md = renderMarkdown(res);
   const out = opt('--out');
   if (out) writeFileSync(out, md); else process.stdout.write(md);
   if (alpha) writeFileSync(alpha, replaceAlphaBlock(readFileSync(alpha, 'utf8'), alphaFixYaml(res.alphaFixes)));
+  if (hand) writeFileSync(hand, replaceHandBlock(readFileSync(hand, 'utf8'), handFixYaml(res.handFixes)));
   const json = opt('--json');
   if (json) writeFileSync(json, JSON.stringify({ stats: res.stats, meshes: res.perCopy.map((r) => ({ path: r.path, placed: r.count, draws: r.m.draws, tris: r.m.tris, blendedTris: r.m.blendedTris, texMB: r.s.texMBTotal, score: r.s.score, world: r.world, reasons: r.s.reasons })) }, null, 1));
   console.error(JSON.stringify(res.stats));

@@ -31,6 +31,13 @@ Reversible: `[Models] mesh fix alpha = false` (the page's `?meshalpha=0`) skips 
 load (s990's OT3-964 before/after), and an `# alpha-exclude: <mesh>` line in the list keeps one mesh
 out of the generated block for good. On the web the alpha test is never turned into alpha-to-coverage
 (the scene renders single-sample there; `MWRender::shouldConvertAlphaTestToAlphaToCoverage`).
+The first batch of vertex and triangle entries (OT3-214, 2026-11-30) is the second generated block,
+`--hand-fixes`: 70 placed vanilla models with a hairline seam across a flat face (welded by moving the
+far edge's ends, under 1 u) or a z-fighting duplicate face in one shape (the later dropped), each keyed
+by its retail hash and listed with what was wrong in `docs/MESH-HANDFIX.md` "Hand fixes". The retail
+test applies every entry to its file the way `Nif::applyMeshFixes` does and checks nothing is left.
+The whole list (110 meshes, 56 KB) parses in about 13 ms once, on the first NIF load (gtest
+`shippedListLoadsCheaply`, -O1 host build).
 The gtest runs natively with `ci/capped.sh 4 -- bash wasm-build/nif-hosttest/run.sh`.
 
 ## What the scan found (counts)

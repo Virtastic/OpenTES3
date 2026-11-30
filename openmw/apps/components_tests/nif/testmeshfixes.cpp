@@ -5,7 +5,9 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <fstream>
+#include <iostream>
 #include <map>
 #include <memory>
 #include <optional>
@@ -402,6 +404,31 @@ meshes:
             ASSERT_TRUE(in.good()) << OPENMW_MESHFIXES_YAML;
             const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
             EXPECT_NO_THROW(MeshFixList::parse(text));
+        }
+
+        // OT3-214: the fix table loads without measurable boot cost. NifFileManager parses it once
+        // (std::call_once) on the first NIF load; this times that parse of the shipped list (both
+        // generated blocks: ~110 meshes, ~400 entries) and holds it under 50 ms even in an -O1
+        // host build. Applying an entry costs only the meshes it names, as each one loads.
+        TEST(NifMeshFixList, shippedListLoadsCheaply)
+        {
+            std::ifstream in(OPENMW_MESHFIXES_YAML);
+            ASSERT_TRUE(in.good()) << OPENMW_MESHFIXES_YAML;
+            const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            constexpr int runs = 20;
+            std::size_t meshes = 0;
+            const auto start = std::chrono::steady_clock::now();
+            for (int i = 0; i < runs; ++i)
+                meshes = MeshFixList::parse(text).size();
+            const double ms
+                = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / runs;
+            std::cout << "[ shipped  ] " << meshes << " meshes, " << text.size() << " bytes, parsed in " << ms
+                      << " ms\n";
+            EXPECT_GE(meshes, 100u);
+            EXPECT_LT(ms, 50.0);
+            // A hand fix and an alpha fix of the shipped list, found by their normalised paths.
+            EXPECT_NE(MeshFixList::parse(text).find("meshes/i/in_prison_ship.nif"), nullptr);
+            EXPECT_NE(MeshFixList::parse(text).find("meshes/o/flora_chokeweed_01.nif"), nullptr);
         }
     }
 }
