@@ -148,3 +148,100 @@ test('OT3-252: s1010 is wired: skips off WebGPU, both renderers, the live chain 
   const doc = read('docs/WEBGPU.md');
   assert.ok(doc.includes('s1010-webgpu-post'), 'docs/WEBGPU.md lists s1010');
 });
+
+test('OT3-253: the GUI tour opens every window the acceptance names through hooks that exist', opts, async () => {
+  const { GUI_STEPS, GUI_CELL, GUI_NPC, GUI_POSE } = await lib();
+  const names = GUI_STEPS.map((s: Any) => s.name);
+  assert.equal(new Set(names).size, names.length, 'step names are unique');
+  for (const want of ['inventory', 'journal', 'chargen-race', 'chargen-class', 'chargen-birth', 'spellmaking', 'local-map', 'global-map', 'main-menu', 'dialogue']) assert.ok(names.includes(want), want);
+  const ui = read('openmw/apps/openmw/mwlua/uibindings.cpp');
+  const pl = read('openmw/files/data/scripts/mp/player.lua');
+  for (const s of GUI_STEPS) {
+    assert.ok(ui.includes(`, "${s.mode}" }`), `${s.name}: uiMode ${s.mode} is a Lua UI mode name (uibindings.cpp)`);
+    assert.ok(s.what.length > 10, `${s.name} says what it shows`);
+    if (s.open?.startsWith('ui:')) assert.equal(s.open, `ui:${s.mode}`, `${s.name}: ui:<Mode> opens that mode`);
+    if (s.open?.startsWith('svc:open:')) assert.ok(new RegExp(`SERVICE_MODES = \\{[^}]*${s.open.split(':')[2]} = true`).test(pl), `${s.name}: ${s.open} is a service window player.lua opens`);
+    if (s.close?.startsWith('svc:close:')) assert.match(s.close, /^svc:close:[A-Za-z]+$/, 'player.lua matches ^svc:close:(%a+)$');
+    const how = [s.open, s.click, s.key, s.talk].filter(Boolean);
+    assert.equal(how.length >= 1, true, `${s.name} opens somehow`);
+  }
+  assert.ok(pl.includes("local uiMode = cmd:match('^ui:(%a+)$')") && pl.includes("if ui_mode == 'map' then I.UI.addMode('Interface', { windows = { 'Map' } }) end"), 'ui: and uimode:map exist');
+  assert.ok(pl.includes("local closeMode = cmd == 'barter:close' and 'Barter' or cmd:match('^svc:close:(%a+)$')"), 'svc:close: exists');
+  const world = GUI_STEPS.findIndex((s: Any) => s.click === 'world');
+  assert.ok(world > 0 && GUI_STEPS[world - 1].keep && GUI_STEPS[world - 1].open === 'uimode:map', 'the World click follows the map window, left open');
+  assert.equal(GUI_STEPS.find((s: Any) => s.key === 'Escape').click, 'menu', 'the main menu is closed by a click');
+  assert.equal(GUI_STEPS.at(-1).talk, GUI_NPC, 'the dialogue (it moves the player) comes last');
+  assert.equal(GUI_STEPS.find((s: Any) => s.name === 'spellmaking').open, `svc:open:SpellCreation:${GUI_NPC}`);
+  assert.match(GUI_CELL, /^Seyda Neen, /);
+  for (const k of ['x', 'y', 'z', 'yaw', 'pitch']) assert.ok(Number.isFinite(GUI_POSE[k]), `GUI_POSE.${k}`);
+});
+
+test('OT3-253: the World button is found from the layout and the window settings, inside the map window', opts, async () => {
+  const { MAP_WINDOW, WORLD_BUTTON, worldButtonPoints, mapBox, menuScanPoints, MENU_SCAN } = await lib();
+  const cfg = read('openmw/files/settings-default.cfg');
+  for (const k of ['x', 'y', 'w', 'h']) assert.equal(Number(new RegExp(`^map ${k} = ([0-9.]+)$`, 'm').exec(cfg)![1]), MAP_WINDOW[k], `[Windows] map ${k}`);
+  const lay = read('openmw/files/data/mygui/openmw_map_window.layout');
+  assert.ok(/name="_Main"/.test(lay));
+  const win = /layer="Windows" position="0 0 (\d+) (\d+)"/.exec(lay)!;
+  const client = /position="0 0 (\d+) (\d+)" align="Stretch" name="LocalMap"/.exec(lay)!;
+  const btn = /position="(\d+) (\d+) (\d+) (\d+)" align="Bottom Right" name="WorldButton"/.exec(lay)!;
+  const border = (Number(win[1]) - Number(client[1])) / 2;
+  assert.equal(WORLD_BUTTON.fromRight, border + Number(client[1]) - (Number(btn[1]) + Number(btn[3]) / 2));
+  assert.equal(WORLD_BUTTON.fromBottom, border + Number(client[2]) - (Number(btn[2]) + Number(btn[4]) / 2));
+  for (const guiScale of [1, 1.5, 2]) {
+    const pts = worldButtonPoints({ w: 1280, h: 720, guiScale });
+    assert.ok(pts.length >= 4, `${pts.length} points at scale ${guiScale}`);
+    const box = mapBox(1280, 720);
+    for (const p of pts) assert.ok(p.fx * 1280 > box.x && p.fx * 1280 < box.x + box.w + 1 && p.fy * 720 > box.y && p.fy * 720 < box.y + box.h + 1, `${JSON.stringify(p)} inside the map window`);
+    assert.ok(Math.abs(pts[0].fx * 1280 - ((MAP_WINDOW.x + MAP_WINDOW.w) * 1280 - 48.5 * guiScale)) < 0.1, 'the first point is the centre');
+  }
+  const m = menuScanPoints();
+  assert.equal(m[0].fy, MENU_SCAN.from);
+  assert.ok(m.every((p: Any, i: number) => i === 0 || p.fy > m[i - 1].fy), 'from the top down: Return (the top button) is met first');
+  assert.ok(m.at(-1).fy <= MENU_SCAN.to && m.every((p: Any) => p.fx === 0.5));
+});
+
+test('OT3-253: cropImage and mapToggled read the map window only', opts, async () => {
+  const { cropImage, mapToggled } = await lib();
+  const img = { width: 4, height: 3, data: new Uint8Array(4 * 3 * 4).map((_, i) => i % 256) };
+  const c = cropImage(img, { x: 1, y: 1, w: 2, h: 2 });
+  assert.equal(c.width, 2); assert.equal(c.height, 2);
+  assert.deepEqual([...c.data.slice(0, 4)], [...img.data.slice((1 * 4 + 1) * 4, (1 * 4 + 1) * 4 + 4)]);
+  assert.deepEqual([...c.data.slice(8, 12)], [...img.data.slice((2 * 4 + 1) * 4, (2 * 4 + 1) * 4 + 4)]);
+  const clamped = cropImage(img, { x: 3, y: 2, w: 10, h: 10 });
+  assert.equal(clamped.width, 1); assert.equal(clamped.height, 1);
+  assert.equal(mapToggled({ ssim: 0.5, diffShare: 0.4 }).toggled, true);
+  assert.match(mapToggled({ ssim: 0.99, diffShare: 0.001 }).reason, /did not reach the World button/);
+});
+
+test('OT3-253: no vertex ring grown, no chained buffer and no pipeline in the second tour, from the lines the C++ prints', opts, async () => {
+  const { guiBufferProblems, RING_GROWN_RE, RING_CHAINED_RE, GUI_RING_LATE_RE, PIPELINES_LATE_RE, MYGUI_RE } = await lib();
+  const grown = cString('wasm-build/webgpu/wgpu_scene.cpp', 'ring grown to');
+  const chained = cString('wasm-build/webgpu/wgpu_scene.cpp', 'ring full: chained buffer');
+  const gui = cString('wasm-build/webgpu/wg_api.hpp', 'gui ring buffer grown after warm-up');
+  const pipes = cString('wasm-build/webgpu/scene_logic.cpp', 'pipelines created after warm-up: ');
+  const mygui = cString('wasm-build/webgpu/osg/osg_wgpu_bridge.cpp', 'MyGUI batches recorded through the scene');
+  const vGrown = printed(grown, [2097152], ['vertex', ' after warm-up']);
+  const uGrown = printed(grown, [65536], ['uniform', ' after warm-up']);
+  const vChained = printed(chained, [1, 1048576, 2097152], ['vertex', ' after warm-up']);
+  const late = printed(gui, [4194304, 1]);
+  const pipe = `${pipes}2 (total 40)`;
+  assert.match(vGrown, RING_GROWN_RE); assert.match(vChained, RING_CHAINED_RE); assert.match(late, GUI_RING_LATE_RE);
+  assert.match(pipe, PIPELINES_LATE_RE); assert.match(mygui, MYGUI_RE);
+  assert.equal(vGrown, '[gpu] vertex ring grown to 2097152 bytes (one buffer) after warm-up');
+  assert.deepEqual(guiBufferProblems(['[gpu] frame 900: draws=10 skipped=0', uGrown]), [], 'a uniform ring is not the GUI\'s vertex ring');
+  const p = guiBufferProblems([vGrown, vGrown, vChained, late, pipe]);
+  assert.equal(p.length, 4);
+  assert.match(p[0], /vertex ring grew during the second tour \(1 line/);
+  assert.match(p[1], /chained a buffer/); assert.match(p[2], /GUI ring grew/); assert.match(p[3], /pipelines were created/);
+});
+
+test('OT3-253: s1011 is wired: an interior, both renderers, two tours, the buffer lines judged on the second', opts, async () => {
+  const s = read('wasm-build/mp-scenarios/s1011-webgpu-gui.mjs');
+  assert.ok(s.includes("bootClient(ctx, renderer, `gui-${renderer === 'webgpu' ? 'gpu' : 'gl2'}`, '', { startCell: GUI_CELL })"));
+  assert.ok(s.includes('for (const pass of [0, 1])') && s.includes('if (pass === 1) out.problems.push(...guiBufferProblems(lines));'), 'the second tour is judged');
+  assert.ok(s.includes('await c.clickCanvas(p.fx, p.fy);') && s.includes('worldButtonPoints({ w, h, guiScale })') && s.includes('menuScanPoints()'), 'real clicks');
+  assert.ok(s.includes('MYGUI_RE.test(l)') && s.includes('faultLines(c)'));
+  assert.ok(s.includes('SCENARIOS="s1011"') && s.includes('HARNESS_RENDERER=webgpu'));
+  assert.ok(read('docs/WEBGPU.md').includes('s1011-webgpu-gui'));
+});

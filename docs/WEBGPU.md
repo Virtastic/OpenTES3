@@ -1445,6 +1445,29 @@ canvas: fixed (OT3-253, 2026-11-27, WG4 "Input and resizes"). Then on the first
 journal, spellmaking and both maps match WebGL2; no `vertex ring grown` and no
 `pipelines created after warm-up` after the menus.
 
+**Acceptance: s1011-webgpu-gui (OT3-253, 2026-11-30, written, never run).** One harness run, one
+retail client per renderer on one `OMW_WEBGPU=1 TEST_HOOKS=1` engine (s989's way), in Arrille's
+Tradehouse (an interior: nothing behind the windows differs by sky, weather or clock), first person,
+one fixed pose read back (`webgpu-accept.mjs` `GUI_POSE`). The tour (`GUI_STEPS`): `ui:Interface`
+(inventory, map, magic, stats), `ui:Journal`, `ui:ChargenRace` (the preview RTT), `ui:ChargenClassPick`,
+`ui:ChargenBirth`, `svc:open:SpellCreation:arrille`, `uimode:map` (the local map and its fog), then a
+**real click** on the map window's World button (`worldButtonPoints`: its centre from
+`openmw_map_window.layout` and the `[Windows] map` defaults at the `guiScale` mirror, then points
+around it, until the map window's box changes) for the world map and its overlay, a real Escape for
+the main menu and a **real click** down its button column from above until it closes (Return is the
+top button), and the dialogue with Arrille (the quest bot's Activate, Goodbye). Each window is shot
+and paired (ssim >= 0.80, <= 10 % differ, provisional). Then the tour runs **a second time**: on
+WebGPU the `[gpu]` lines printed during it must hold no `vertex ring grown`, no `vertex ring full:
+chained`, no `gui ring buffer grown after warm-up` and no `pipelines created after warm-up`
+(`guiBufferProblems`; the first tour's lines are logged, not judged); `[gpu] MyGUI batches recorded
+through the scene` must appear, and no validation error, not-recorded or device-lost line. Contact
+sheet `harness-out/s1011/index.html`; pinned by `server/test/webgpu-accept.test.ts`.
+
+```
+SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:webgpu-<tag> PEER_TAG=openmw-mp:tier2 \
+  HARNESS_RENDERER=webgpu HARNESS_GPU=intel SCENARIOS="s1011" LOG=<file> bash ci/jenkins/run-harness.sh
+```
+
 ### WG12 (OT3-254) readback
 
 **Written (2026-11-16, unbaked):** `wasm-build/webgpu/wg_readback.hpp` (pure, host-tested) and

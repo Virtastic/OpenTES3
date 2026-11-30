@@ -148,6 +148,128 @@ export function postProblems(lines, { samples = 1 } = {}) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// OT3-253 (WG11): GUI and maps. s1011.
+
+/** Where the GUI tour stands: an interior (no sky, no weather, no clock: the world behind the
+ *  windows is the same on both renderers), its trader the NPC the dialogue and the spellmaking
+ *  window open on (SpellCreation takes any NPC as its target: SpellCreationDialog::setPtr). */
+export const GUI_CELL = "Seyda Neen, Arrille's Tradehouse";
+export const GUI_NPC = 'arrille';
+/** The tour's camera: in the shop's front room 200 u north of the counter, looking south at
+ *  Arrille (Morrowind.esm: arrille at -257,-261,135; the exit door at -272,110), the same on both
+ *  renderers; snapto lands on the floor. */
+export const GUI_POSE = { x: -257, y: -60, z: 200, yaw: 180, pitch: 5 };
+
+/**
+ * The tour, in order. `open`: the command that opens it (ui:<Mode> = I.UI.addMode; uimode:map =
+ * the map window alone; svc:open = a service window on GUI_NPC), `mode`: the uiMode mirror once it
+ * is up, `close`: the command that closes it. `click`: opened by a real mouse click instead
+ * (`world`: the map window's World button; the step before must leave the map window open).
+ * `key`: opened by a real key (Escape: the main menu), closed by a real click on its first button
+ * (`menu`: Return). `talk`: the dialogue window, through the quest bot's Activate (_dialogue.mjs
+ * talkTo), closed with Goodbye.
+ */
+export const GUI_STEPS = [
+  { name: 'inventory', open: 'ui:Interface', mode: 'Interface', close: 'svc:close:Interface', what: 'Interface mode: the inventory, map, magic and stats windows' },
+  { name: 'journal', open: 'ui:Journal', mode: 'Journal', close: 'svc:close:Journal', what: 'the journal book' },
+  { name: 'chargen-race', open: 'ui:ChargenRace', mode: 'ChargenRace', close: 'svc:close:ChargenRace', what: 'chargen: the race menu and its character preview (a render-to-texture camera)' },
+  { name: 'chargen-class', open: 'ui:ChargenClassPick', mode: 'ChargenClassPick', close: 'svc:close:ChargenClassPick', what: 'chargen: the class list and its picture' },
+  { name: 'chargen-birth', open: 'ui:ChargenBirth', mode: 'ChargenBirth', close: 'svc:close:ChargenBirth', what: 'chargen: the birthsign list and its picture' },
+  { name: 'spellmaking', open: `svc:open:SpellCreation:${GUI_NPC}`, mode: 'SpellCreation', close: 'svc:close:SpellCreation', what: 'the spellmaking window' },
+  { name: 'local-map', open: 'uimode:map', mode: 'Interface', keep: true, what: 'the map window alone: the local map and its fog of war' },
+  { name: 'global-map', click: 'world', mode: 'Interface', close: 'uimode:off', what: "the map window's World button clicked (the mouse): the world map and its explored overlay" },
+  { name: 'main-menu', key: 'Escape', mode: 'MainMenu', click: 'menu', what: 'the main menu (Escape); its first button (Return) clicked closes it (the mouse)' },
+  { name: 'dialogue', talk: GUI_NPC, mode: 'Dialogue', what: `the dialogue window with ${GUI_NPC}` },
+];
+
+/** The map window (settings-default.cfg [Windows] map x/y/w/h: fractions of the GUI viewport,
+ *  which is the canvas) and its World button (openmw_map_window.layout: 61x22 at 213,233 in the
+ *  284x264 client of a 300x300 window, aligned Bottom Right, so its centre stays this many GUI
+ *  units from the window's bottom-right corner; AutoSizedButton expands left for a longer label). */
+export const MAP_WINDOW = { x: 0.63, y: 0.015, w: 0.36, h: 0.37 };
+export const WORLD_BUTTON = { fromRight: 48.5, fromBottom: 28 };
+
+/**
+ * Where to click for the World button, as canvas fractions (mp-harness clickCanvas), nearest
+ * first: its centre at `guiScale` (render px per GUI unit, the guiScale mirror) on a canvas of
+ * `w` x `h` render px, then a few points around it (a label wider than the layout's, a scale off
+ * by a little). Every point is inside the map window.
+ */
+export function worldButtonPoints({ w, h, guiScale }) {
+  const s = Number(guiScale) > 0 ? Number(guiScale) : 1;
+  const right = (MAP_WINDOW.x + MAP_WINDOW.w) * w, bottom = (MAP_WINDOW.y + MAP_WINDOW.h) * h;
+  const out = [];
+  for (const [dx, dy] of [[0, 0], [-12, 0], [12, 0], [0, -6], [0, 6], [-24, 0], [-12, -6], [-12, 6]]) {
+    const x = right - (WORLD_BUTTON.fromRight - dx) * s, y = bottom - (WORLD_BUTTON.fromBottom - dy) * s;
+    if (x > MAP_WINDOW.x * w && x < right && y > MAP_WINDOW.y * h && y < bottom) out.push({ fx: Math.round((x / w) * 10000) / 10000, fy: Math.round((y / h) * 10000) / 10000 });
+  }
+  return out;
+}
+
+/** The map window's box in pixels of a `w` x `h` screenshot (to compare the local and the world map). */
+export const mapBox = (w, h) => ({ x: Math.round(MAP_WINDOW.x * w), y: Math.round(MAP_WINDOW.y * h), w: Math.round(MAP_WINDOW.w * w), h: Math.round(MAP_WINDOW.h * h) });
+
+/** The main menu's buttons are one centred column; Return is the top one (mainmenu.cpp). A click
+ *  down the column from above the menu meets Return first (MENU_SCAN, canvas fractions). */
+export const MENU_SCAN = { fx: 0.5, from: 0.3, to: 0.8, step: 0.02 };
+export function menuScanPoints(scan = MENU_SCAN) {
+  const out = [];
+  for (let y = scan.from; y <= scan.to + 1e-9; y += scan.step) out.push({ fx: scan.fx, fy: Math.round(y * 1000) / 1000 });
+  return out;
+}
+
+/** A box of a decoded image ({ width, height, data } RGBA), clamped inside it. */
+export function cropImage(img, box) {
+  const x0 = Math.max(0, Math.min(img.width - 1, Math.round(box.x))), y0 = Math.max(0, Math.min(img.height - 1, Math.round(box.y)));
+  const w = Math.max(1, Math.min(img.width - x0, Math.round(box.w))), h = Math.max(1, Math.min(img.height - y0, Math.round(box.h)));
+  const data = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) data.set(img.data.subarray(((y0 + y) * img.width + x0) * 4, ((y0 + y) * img.width + x0 + w) * 4), y * w * 4);
+  return { width: w, height: h, data };
+}
+
+/** The World button switched the map: the map window's box changed between the two shots. */
+export const MAP_TOGGLED = { maxSsim: 0.9, minDiffShare: 0.05 };
+export function mapToggled(cmp) {
+  if (!cmp || !Number.isFinite(cmp.ssim)) return { toggled: false, reason: 'not compared' };
+  const toggled = cmp.ssim < MAP_TOGGLED.maxSsim || cmp.diffShare >= MAP_TOGGLED.minDiffShare;
+  return { toggled, reason: toggled ? null : `the map window did not change (ssim ${cmp.ssim}, ${pct(cmp.diffShare)} differ): the click did not reach the World button` };
+}
+
+// What the WebGPU recording prints about buffers and pipelines (wasm-build/webgpu):
+//   wgpu_scene.cpp beginRingFrame "[gpu] %s ring grown to %llu bytes (one buffer)%s" (a frame
+//     outgrew the ring: it is replaced by one bigger buffer; " after warm-up" once warm), syncRing
+//     "[gpu] %s ring full: chained buffer %llu (...)%s" (a buffer created mid-frame);
+//   wg_api.hpp "[gpu] gui ring buffer grown after warm-up to %llu bytes (late creations: %llu)";
+//   scene_logic.cpp "[gpu] pipelines created after warm-up: N (total ...)";
+//   osg_wgpu_bridge.cpp "[gpu] MyGUI batches recorded through the scene" (once: the GUI draws).
+export const RING_GROWN_RE = /\[gpu\] (\S+) ring grown to (\d+) bytes/;
+export const RING_CHAINED_RE = /\[gpu\] (\S+) ring full: chained buffer/;
+export const GUI_RING_LATE_RE = /\[gpu\] gui ring buffer grown after warm-up/;
+export const PIPELINES_LATE_RE = /\[gpu\] pipelines created after warm-up: (\d+)/;
+export const MYGUI_RE = /\[gpu\] MyGUI batches recorded through the scene/;
+
+/**
+ * The acceptance "no per-frame buffer creation from the GUI after warm-up": `lines` are the [gpu]
+ * lines printed while the tour ran a SECOND time (every window already opened once, so every
+ * batch size and pipeline it needs was met): no vertex ring grown or chained, no late GUI ring,
+ * no pipeline created. The first tour's lines are reported, not judged (a first window may grow
+ * the ring once). Returns the problems ([]).
+ */
+export function guiBufferProblems(lines) {
+  const out = [];
+  const pick = (re, f = () => true) => [...new Set((lines ?? []).filter((l) => re.test(l) && f(l)).map((l) => String(l).trim()))];
+  const vertex = (l) => /\[gpu\] vertex ring/.test(l);
+  const grown = pick(RING_GROWN_RE, vertex), chained = pick(RING_CHAINED_RE, vertex);
+  if (grown.length) out.push(`the vertex ring grew during the second tour (${grown.length} line(s)), first: ${grown[0].slice(0, 160)}`);
+  if (chained.length) out.push(`the vertex ring chained a buffer mid-frame during the second tour, first: ${chained[0].slice(0, 160)}`);
+  const gui = pick(GUI_RING_LATE_RE);
+  if (gui.length) out.push(`the GUI ring grew after warm-up during the second tour: ${gui[0].slice(0, 160)}`);
+  const pipes = pick(PIPELINES_LATE_RE);
+  if (pipes.length) out.push(`pipelines were created during the second tour (${pipes.length} line(s)), first: ${pipes[0].slice(0, 160)}`);
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------
 // Shared: the pair of pictures and the contact sheet.
 
 const pct = (x) => (Number.isFinite(x) ? `${Math.round(x * 1000) / 10}%` : '-');
