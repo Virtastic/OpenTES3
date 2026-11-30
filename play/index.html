@@ -2308,6 +2308,15 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
    if (!window.__omwMPEnabled) {
      append('[quit] engine exited — back to the front page');
      window.__omwAllowLeave = true;
+     // The engine has just started the flush (a save from the menu a moment ago may be in it):
+     // leave once it has landed, not under it (OT3-999).
+     try {
+       window.__omwSyncIdle(5000).then(function(idle){
+         if (!idle) append('[quit] the save flush is still running after 5 s; leaving anyway', 'err');
+         location.href = '/';
+       });
+       return;
+     } catch(e){}
      try { location.href = '/'; return; } catch(e){}
    }
    append('[quit] engine exited — restarting');
@@ -2374,14 +2383,21 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
  window.__omwMark('scriptStart');
  try { window.__omwSwitchAt = Number(sessionStorage.getItem('opentes3:switchAt') || 0); sessionStorage.removeItem('opentes3:switchAt'); } catch(e){}
 
+ /*SYNCFS*/
  window.__omwSyncing = false;
  window.__omwSyncAgain = false;
+ // OT3-999: what the flush has done, for a test or a bug report that asks why a save is not in
+ // the store: syncs started and finished, errors, the last one's length, and when one started.
+ window.__omwSyncStats = { started: 0, done: 0, errors: 0, lastMs: -1, since: 0 };
  window.__omwSyncfs = function(){
    try {
      if (typeof FS === 'undefined' || !FS.syncfs) return;
      if (window.__omwSyncing) { window.__omwSyncAgain = true; return; }
      window.__omwSyncing = true;
+     var st = window.__omwSyncStats, t0 = Date.now();
+     st.started++; st.since = t0;
      FS.syncfs(false, function(err){
+       st.done++; st.lastMs = Date.now() - t0; if (err) st.errors++;
        if (err) append('[syncfs] ' + err, 'err'); // a save that did not reach IDBFS (410)
        // The browser can close an IndexedDB connection under us (storage pressure, another tab
        // upgrading the db). Emscripten caches the handle in IDBFS.dbs and reuses the dead one on
@@ -2397,6 +2413,22 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
      });
    } catch(e){}
  };
+ // OT3-999: A DELIBERATE LEAVE WAITS FOR THE FLUSH. FS.syncfs is asynchronous, and a navigation
+ // aborts the IndexedDB transaction it has open, so "sync, then location.href" could drop a save
+ // made a moment before (the quit path below; s300 and s304 lost their quicksave this way to the
+ // harness's own navigation). Resolves true once no sync is in flight and none is queued, false
+ // after ms (a stuck sync never holds a leave for long).
+ window.__omwSyncIdle = function(ms){
+   var by = Date.now() + (ms > 0 ? ms : 5000);
+   return new Promise(function(res){
+     (function poll(){
+       if (!window.__omwSyncing && !window.__omwSyncAgain) return res(true);
+       if (Date.now() >= by) return res(false);
+       setTimeout(poll, 50);
+     })();
+   });
+ };
+ /*END SYNCFS*/
  // ?skipintro=1 — hard-skip the new-game intro video (read by worldimp.cpp startNewGame).
  // A guaranteed-playable path for anyone the cooperative video path still trips up: no video
  // is played at all, so New Game drops straight into the prison-ship cell.

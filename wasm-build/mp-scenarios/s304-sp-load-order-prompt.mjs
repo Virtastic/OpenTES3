@@ -28,6 +28,9 @@
 // does not take it the round says so in the log and clicks Yes instead, and the load must still
 // land.
 //
+// The quicksave is in IndexedDB (read back through OmwSpSaves.listSaves) before the page is left
+// for the reorder: a navigation under an unfinished flush drops it (OT3-999, as OT3-753 for s300).
+//
 // Same harness facilities as s300/s303. Needs the engine baked from OT3-608's second commit.
 import assert from 'node:assert/strict';
 import { s303Mods } from './_spmods.mjs';
@@ -98,6 +101,40 @@ async function quickloadAsks(c, ctx, seen, what) {
   }
   return hook;
 }
+// The page's storage lines (s300's set): what the mount, the flush and the SP store said.
+async function storageLines(c) {
+  const log = String(await c.eval("(document.getElementById('log')||{}).innerText||''").catch(() => ''));
+  return JSON.stringify(log.split('\n').filter((l) => /\[(sp|idbfs|idbfs load err|idbfs setup err|syncfs|cfg|quit)\b/.test(l)).slice(-12));
+}
+// Every .omwsave in the running FS, path -> size.
+const fsSaves = `(function(){ var o={}; function w(d){ try { FS.readdir(d).forEach(function(e){ if(e==='.'||e==='..')return; var p=d+'/'+e; var st=FS.stat(p); if(FS.isDir(st.mode)) w(p); else if(/\\.omwsave$/.test(e)) o[p]=st.size; }); } catch(e){} } w('${SAVES}'); return JSON.stringify(o); })()`;
+// The demo's IndexedDB store read directly (spsaves.js listSaves: no engine, no mount), key -> size.
+const dbSaves = "(async function(){ try { var o={}; (await OmwSpSaves.listSaves('demo')).forEach(function(s){ o[s.key]=s.size; }); return JSON.stringify(o); } catch (e) { return JSON.stringify({ error: String(e && e.message || e) }); } })()";
+const syncState = "JSON.stringify({ syncing: window.__omwSyncing, again: window.__omwSyncAgain, stats: window.__omwSyncStats || null })";
+// OT3-999: LEAVE THE GAME PAGE ONLY ONCE THE SAVE IS IN INDEXEDDB. FS.syncfs is asynchronous and a
+// navigation aborts the transaction it has open; on 01d9ab99 one __omwSync and a fixed 2 s before
+// the navigation lost the quicksave (the rebooted demo had none for 60 s), the failure OT3-753
+// fixed in s300. Every save the running FS holds must be in the store at the same size; it syncs
+// again every 2 s until then and fails HERE, naming the flush's state, if it never lands.
+async function savesInStore(c, ctx) {
+  const want = JSON.parse(await c.eval(fsSaves));
+  assert.ok(Object.keys(want).length > 0, 'no .omwsave in the running FS to flush');
+  let have = {};
+  const t0 = Date.now();
+  for (const by = t0 + STEP; Date.now() < by;) {
+    have = JSON.parse(await c.evalAsync(dbSaves));
+    if (Object.keys(want).every((k) => have[k] === want[k])) {
+      // And nothing queued behind it (a page without __omwSyncIdle: an engine baked before OT3-999).
+      await c.evalAsync("(async function(){ if (window.__omwSyncIdle) await window.__omwSyncIdle(10000); return 'idle'; })()");
+      ctx.log(`  quicksave in IndexedDB after ${((Date.now() - t0) / 1000).toFixed(1)} s: ${Object.keys(want).length} save(s); flush ${await c.eval(syncState)}`);
+      return Object.keys(want).length;
+    }
+    await c.eval("window.__omwSync(); 1");
+    await ctx.sleep(2_000);
+  }
+  throw new Error(`the quicksave never reached IndexedDB /omwsp/demo in ${STEP} ms (FS ${JSON.stringify(want)}, store ${JSON.stringify(have)}, flush ${await c.eval(syncState)}): ${await storageLines(c)}`);
+}
+
 // The save loads after the answer, and the load that was confirmed did not ask again.
 async function loadsOnce(c, ctx, asked, what) {
   await c.waitFor(running, STEP, `${what}: the save loads after Yes`);
@@ -135,7 +172,7 @@ export default async function run(ctx) {
   await ctx.sleep(8_000);
   await c.key(F5);
   await c.waitFor(`${countSaves} > 0`, STEP, 'the quicksave is written');
-  await c.eval("new Promise(function(r){ window.__omwSync(); setTimeout(function(){ r('synced'); }, 2000); })");
+  await savesInStore(c, ctx);
 
   // 3. Reorder to [b, a] the way the Mods page does.
   await goTo(c, ctx, '/');
@@ -157,7 +194,12 @@ export default async function run(ctx) {
   const seen = (await promptLines(c)).length;
   await goTo(c, ctx, demoUrl);
   await c.waitFor(firstFrame, bootTimeoutMs, 'first frame (plugins b, a)');
-  await c.waitFor(`${countSaves} > 0`, STEP, 'the save survived the reboot');
+  try {
+    await c.waitFor(`${countSaves} > 0`, STEP, 'the save survived the reboot');
+  } catch (e) {
+    // In the store but not in the mounted FS: the mount or its load lost it (OT3-999).
+    throw new Error(`${e.message} (IndexedDB /omwsp/demo holds ${await c.evalAsync(dbSaves).catch(() => '?')}; page: ${await storageLines(c)})`);
+  }
   const cfg = String(await c.eval("FS.readFile('/openmw.cfg',{encoding:'utf8'})")).split('\n').map((l) => l.trim())
     .filter((l) => l.startsWith('content=')).map((l) => l.slice(8));
   assert.ok(cfg.indexOf('s303-b.omwaddon') >= 0 && cfg.indexOf('s303-b.omwaddon') < cfg.indexOf('s303-a.esp'), `cfg order did not follow the move: ${cfg.join(', ')}`);
