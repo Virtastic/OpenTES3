@@ -1,0 +1,177 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// The browser half the WebGPU module acceptance scenarios share (s1000 sky and weather, s1001
+// water, s1002 shadows): one PASS per renderer (HARNESS_RENDERER=both runs the scenario once as
+// webgl2, once as webgpu, on one OMW_WEBGPU=1 engine), s992's way. A pass shoots named views into
+// wasm-build/harness-out/<dir>/<renderer>-<view>.png with displayed-frame p50/p95; on the WebGPU
+// pass each shot also checks the presented frames (webgpu-walk.mjs dropVerdict) and, at the end,
+// the whole console of each client (gpuFaults: validation errors, "not recorded", device lost)
+// and the renderer decision (gpu-modes.mjs rendererVerdict). Each pass writes <renderer>.json;
+// the pass that ends second, when both are on record for the same engine, diffs every pair
+// (image-diff.mjs) into index.html, a contact sheet judged by eye (webgpu-accept-sky.mjs acceptSheet).
+// The pure half is wasm-build/webgpu-accept-sky.mjs (server/test/webgpu-accept-sky.test.ts).
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { compareImages, decodePng, diffImage, encodePng, sceneStats } from '../image-diff.mjs';
+import { frameSummary } from '../renderer-ab.mjs';
+import { RENDERER_EXPR, rendererVerdict, requiredVendor, webgpuMode } from '../gpu-modes.mjs';
+import { GPU_COUNTERS_RE, dropVerdict, gpuFaults, isScene } from '../webgpu-walk.mjs';
+import { acceptSheet, isWebgpuBake, pairPasses, sampleExpr } from '../webgpu-accept-sky.mjs';
+import { poseNow, settleScene } from './_fixedpose.mjs';
+
+export const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
+const errMsg = (e) => String(e?.message ?? e).split('\n')[0].slice(0, 400);
+
+/** The engine both passes must share: play/openmw.wasm's size and mtime (s992). */
+export function engineStamp() {
+  try { const s = statSync(join(ROOT, 'play', 'openmw.wasm')); return `${s.size}-${Math.round(s.mtimeMs)}`; } catch { return null; }
+}
+
+/** Is play/ a WebGPU bake (its loader preloads the WG5 modules)? null when openmw.js is absent. */
+export function webgpuBakeHere() {
+  try { return isWebgpuBake(readFileSync(join(ROOT, 'play', 'openmw.js'), 'utf8')); } catch { return null; }
+}
+
+/** An env number, or the default. */
+export const envNum = (k, d) => (process.env[k] !== undefined && process.env[k] !== '' && Number.isFinite(Number(process.env[k])) ? Number(process.env[k]) : d);
+
+/**
+ * Opens this renderer's pass: { mode, renderer, out, manifest, failures, client, shot, note,
+ * gpuMark, gpuSince, endClient, finish }. Clears this pass's own old files (and the sheet built
+ * from them), so what is on disk afterwards is this run's.
+ */
+export function openPass(ctx, { dir, title, intro = '', ticket, sampleS = 5, maxDrop = 0.1, settle = { minS: 4, quietS: 3, capS: 60 } }) {
+  const mode = webgpuMode(process.env.SMOKE_GL);
+  const renderer = mode ? 'webgpu' : 'webgl2';
+  const out = join(ROOT, 'wasm-build', 'harness-out', dir);
+  mkdirSync(out, { recursive: true });
+  for (const f of readdirSync(out)) {
+    if (f.startsWith(`${renderer}-`) || f === `${renderer}.json` || f.startsWith('diff-') || f === 'index.html' || f === 'index.json') rmSync(join(out, f), { force: true, recursive: true });
+  }
+  const failures = [];
+  const shots = [];
+  const manifest = { renderer, ticket, engine: engineStamp(), smokeGl: process.env.SMOKE_GL ?? null, at: new Date().toISOString(),
+    clients: {}, views: shots, checks: {}, failures };
+  const faultMarks = new Map();
+  const gpuLines = (c) => c.logMatches(/\[gpu\]/);
+
+  const pass = {
+    mode, renderer, out, manifest, failures,
+    /** A client of this pass: on the renderer the pass asked for (asserted), its fault mark set. */
+    client(c) {
+      const r = c.renderer ?? {};
+      manifest.clients[c.name] = { tag: r.tag ?? null, chosen: r.chosen ?? null, adapter: r.adapter ?? null, adapterInfo: r.adapterInfo ?? null };
+      ctx.log(`${c.name}: renderer ${r.tag ?? '?'}${r.adapterInfo?.description ? ` (${r.adapterInfo.description})` : ''}`);
+      if (mode) assert.equal(r.chosen, 'webgpu', `${c.name} is not on WebGPU on the webgpu pass (${r.tag})`);
+      else assert.notEqual(r.chosen, 'webgpu', `${c.name} is on WebGPU on the webgl2 pass`);
+      faultMarks.set(c.name, 0);
+    },
+    /** How many [gpu] lines this client has logged so far (a mark for gpuSince). */
+    gpuMark: (c) => gpuLines(c).length,
+    /** The [gpu] lines this client logged since `mark`. */
+    gpuSince: (c, mark) => gpuLines(c).slice(mark),
+    /** A note on a shot already taken (shown under it on the sheet). */
+    note(name, text) {
+      const s = shots.find((x) => x.name === name);
+      if (s) s.notes.push(String(text));
+    },
+    /**
+     * A shot of the current camera: settle (StreamFS and paging quiet, frame steady; skip with
+     * settle: false for a mid-transition shot), the PNG, then `sampleS` of displayed frames.
+     * Fails the pass when it is not a rendered scene (`night` allows a darker one), and on the
+     * WebGPU pass when frames were dropped. Returns { shot, img } (img: the decoded PNG).
+     */
+    async shot(c, name, { night = false, what = '', settle: doSettle = true, sample = sampleS } = {}) {
+      let settled = null;
+      if (doSettle) {
+        const st = await settleScene(ctx, c, settle);
+        settled = { s: Math.round(st.verdict.atMs / 100) / 10, ok: st.verdict.settled, reason: st.verdict.reason ?? null };
+      }
+      const file = `${renderer}-${name}.png`;
+      const png = join(out, file);
+      await c.screenshot(png);
+      const img = decodePng(readFileSync(png));
+      const stats = sceneStats(img);
+      const s = JSON.parse(await c.evalAsync(sampleExpr(sample * 1000)));
+      const frame = frameSummary(s.d);
+      const shot = { name, what, who: c.name, file, cell: String(await c.eval('window.omw.state.cell||""').catch(() => '')), pose: await poseNow(c),
+        scene: stats, frame: { p50: frame.p50, p95: frame.p95, p99: frame.p99, frames: frame.frames }, engineMs: s.engineMs || null, settled, notes: [] };
+      if (!isScene(stats, { night })) failures.push(`${name}: not a rendered scene (${stats.colours} colours, ${Math.round(stats.dominant * 100)}% one colour, lum ${stats.meanLum})`);
+      let extra = '';
+      if (mode) {
+        const ticks = s.d.length + 1;
+        shot.webgpu = { ticks, presented: s.presented, state: s.state, drop: dropVerdict({ ticks, presented: s.presented, state: s.state }, maxDrop) };
+        if (!shot.webgpu.drop.ok) failures.push(`${name}: frames dropped: ${shot.webgpu.drop.reason}`);
+        const lines = gpuLines(c);
+        const fresh = gpuFaults(lines.slice(faultMarks.get(c.name) ?? 0));
+        faultMarks.set(c.name, lines.length);
+        shot.webgpu.counters = (c.logMatches(GPU_COUNTERS_RE).slice(-1)[0] ?? '').trim().slice(0, 240);
+        shot.webgpu.newFaults = fresh;
+        extra = `; presented ${s.presented}/${ticks} (${shot.webgpu.drop.ok ? 'ok' : shot.webgpu.drop.reason}), new faults ${fresh.errors.length + fresh.notRecorded.length + fresh.lost.length}; ${shot.webgpu.counters || 'no counters line yet'}`;
+      }
+      shots.push(shot);
+      ctx.log(`VIEW ${name} [${renderer}] by ${c.name} in ${shot.cell}: frame p50 ${frame.p50} p95 ${frame.p95} ms (${frame.frames} frames), `
+        + `${stats.colours} colours lum ${stats.meanLum}${settled ? `, settled ${settled.s} s${settled.ok ? '' : ` NOT (${settled.reason})`}` : ''} -> ${png}${extra}`);
+      return { shot, img };
+    },
+    /** The WebGPU pass, before a client closes: its whole console and the renderer decision once more. */
+    async endClient(c) {
+      if (!mode) return;
+      const f = gpuFaults(gpuLines(c));
+      for (const l of [...f.errors, ...f.notRecorded, ...f.lost].slice(0, 12)) ctx.log(`  ${c.name} WebGPU: ${l.slice(0, 240)}`);
+      if (f.errors.length) failures.push(`${c.name}: ${f.errors.length} distinct WebGPU validation error line(s) ("[gpu] error type="), first: ${f.errors[0].slice(0, 200)}`);
+      if (f.notRecorded.length) failures.push(`${c.name}: ${f.notRecorded.length} "not recorded" line(s), first: ${f.notRecorded[0].slice(0, 200)}`);
+      if (f.lost.length) failures.push(`${c.name}: the WebGPU device was lost: ${f.lost[0].slice(0, 200)}`);
+      let d = null;
+      try { d = JSON.parse((await c.eval(RENDERER_EXPR)) || 'null'); } catch { /* reported below */ }
+      const bad = rendererVerdict(mode, d, { vendor: requiredVendor() });
+      if (bad) failures.push(`${c.name} at the end: ${bad}`);
+      ctx.log(`${c.name}: at the end renderer ${d?.chosen ?? '?'} adapter ${d?.adapter ?? '?'}${bad ? ` -- ${bad}` : ''}`);
+    },
+    /** Writes <renderer>.json and, with both passes on record for one engine, the diffs and the sheet. */
+    finish(names = null, whatOf = () => '') {
+      writeFileSync(join(out, `${renderer}.json`), JSON.stringify(manifest, null, 2) + '\n');
+      try { writeSheet(ctx, out, { title, intro, names, whatOf }); } catch (e) { ctx.log(`contact sheet not written: ${errMsg(e)}`); }
+    },
+  };
+  return pass;
+}
+
+function writeSheet(ctx, out, { title, intro, names, whatOf }) {
+  const read = (r) => { try { return JSON.parse(readFileSync(join(out, `${r}.json`), 'utf8')); } catch { return null; } };
+  const [gl, gpu] = [read('webgl2'), read('webgpu')];
+  const { pairs, reason } = pairPasses(gl, gpu, names);
+  if (!pairs.length) { ctx.log(`contact sheet: not yet (${reason})`); return; }
+  const shotOf = (m, v) => (m.views ?? []).find((x) => x.name === v) ?? {};
+  const rows = pairs.map((p) => {
+    const a = shotOf(gl, p.view), b = shotOf(gpu, p.view);
+    const row = { view: p.view, what: whatOf(p.view) || a.what || '', webgl2: p.webgl2, webgpu: p.webgpu, gl: a.frame, gpu: b.frame,
+      notes: [...(a.notes ?? []).map((n) => `webgl2: ${n}`), ...(b.notes ?? []).map((n) => `webgpu: ${n}`)] };
+    try {
+      if (!existsSync(join(out, p.webgl2)) || !existsSync(join(out, p.webgpu))) throw new Error('a screenshot is missing on disk');
+      const ia = decodePng(readFileSync(join(out, p.webgl2))), ib = decodePng(readFileSync(join(out, p.webgpu)));
+      const cmp = compareImages(ia, ib);
+      row.diff = `diff-${p.view}.png`;
+      writeFileSync(join(out, row.diff), encodePng(diffImage(ia, cmp)));
+      Object.assign(row, { ssim: cmp.ssim, diffShare: cmp.diffShare, meanDelta: cmp.meanDelta });
+    } catch (e) {
+      row.error = errMsg(e);
+    }
+    ctx.log(`pair ${p.view}: ${row.error ?? `ssim ${row.ssim}, ${Math.round(row.diffShare * 1000) / 10}% differ`}; frame p50 webgl2 ${row.gl?.p50} / webgpu ${row.gpu?.p50} ms`);
+    return row;
+  });
+  writeFileSync(join(out, 'index.json'), JSON.stringify({ engine: gl.engine, webgl2: gl.at, webgpu: gpu.at, checks: { webgl2: gl.checks, webgpu: gpu.checks }, rows }, null, 2) + '\n');
+  writeFileSync(join(out, 'index.html'), acceptSheet(rows, { title, intro, engine: gl.engine, when: `webgl2 ${gl.at}, webgpu ${gpu.at}` }));
+  ctx.log(`contact sheet: ${join(out, 'index.html')} (${rows.length} shots; judge by eye)`);
+}
+
+/** The other pass's manifest, when it is on record for this engine (null otherwise). */
+export function otherPass(pass) {
+  const other = pass.renderer === 'webgpu' ? 'webgl2' : 'webgpu';
+  try {
+    const m = JSON.parse(readFileSync(join(pass.out, `${other}.json`), 'utf8'));
+    return m && m.engine && m.engine === pass.manifest.engine ? m : null;
+  } catch { return null; }
+}

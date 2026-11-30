@@ -29,7 +29,7 @@ The rules this work keeps:
 | OT3-246 | WG4 device bring-up | **compiled and linked 2026-11-23, boot not yet run** | `wasm-build/webgpu/omw_webgpu.cpp` (syntax-checked against webgpu-headers only) |
 | OT3-247 | WG5 shaders | **run: 105/105 sources translate + validate, 68 programs match, sidecars written** (host permutations; no browser capture yet) | `wasm-build/webgpu/{wgsl-bake,wgsl-prep,permutations}.mjs`, `tools/shader_expand.cpp`, `fetch-shader-tools.sh` (below) |
 | OT3-248 | WG6 core scene | **baked and run: s988-vista (retail Seyda Neen, low + high) PASSES on WebGPU at 17eabffd on the Arc, no WGSL miss.** Textures (2026-11-23): RGB DXT1 native when scanned opaque, BC without mips native, RGBX alpha, 16-bit DDS, per-frame pipeline count. 2026-11-28 (unbaked): depth-stencil sampling views in the depth format (the 17eabffd capture lost 42-59 frames to invalid command buffers), groundcover instancing (divisor arrays per instance, stride-0 per-draw/constant inputs), s988 fails a WebGPU client on a WebGPU validation error. Left: run the walk at night and in an interior (s992-webgpu-walk, OT3-966, written 2026-11-28); host-tested, em++ syntax-checked | `wasm-build/webgpu/{scene_logic,wgpu_scene}.{hpp,cpp}`, `webgpu/osg/osg_wgpu_bridge.cpp`; host test `webgpu/test/scene_logic_test.cpp` |
-| OT3-249 | WG7 sky/weather | **written on the WG6 path, unbaked** (2026-11-27: sun flash/glare occlusion queries, osgParticle parity, weather-particle permutations); host-tested, em++ syntax-checked | particles and sun queries in `webgpu/osg/osg_wgpu_bridge.cpp` (`recordParticles`, `recordQuery`), query sets in `webgpu/wgpu_scene.cpp`, `particleAxes`/`occlusionGrid`/`OcclusionBook` in `scene_logic` (host-tested), `permutations.mjs` weather entries |
+| OT3-249 | WG7 sky/weather | **written on the WG6 path, unbaked** (2026-11-27: sun flash/glare occlusion queries, osgParticle parity, weather-particle permutations; 2026-11-30: the acceptance scenario s1000-webgpu-sky-weather written, never run); host-tested, em++ syntax-checked | particles and sun queries in `webgpu/osg/osg_wgpu_bridge.cpp` (`recordParticles`, `recordQuery`), query sets in `webgpu/wgpu_scene.cpp`, `particleAxes`/`occlusionGrid`/`OcclusionBook` in `scene_logic` (host-tested), `permutations.mjs` weather entries |
 | OT3-250 | WG8 water | **written on the WG6 path, unbaked** (2026-11-27: the bake emits the `.clip` vertex variants, the ripple WGSL validates with naga; the dock/interior walk is left) | RTT passes + clip mode in `webgpu/wgpu_scene.cpp`, ripples in `webgpu/osg/osg_wgpu_bridge.cpp`, hand WGSL `webgpu/wgsl/templates/core/ripples_*.comp.wgsl`, clip variants `wgsl-prep.mjs` `clipDistancesVariant`; tests `server/test/webgpu-wgsl.test.ts` (OT3-250) |
 | OT3-251 | WG9 shadows | **wired on the WG6 path, unbaked** (2026-11-24: cascades as layers of one depth32float 2D array per view, sidecar-driven depth + comparison binding, fake/fallback maps lit; 2026-11-28 record: the scene follows the engine's reverse-Z per draw (OT3-922), shadow maps standard Z, bias parity by analysis); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_shadows.{hpp,cpp}`, "shadows" block of `webgpu/wgpu_scene.cpp`, `shadowCompare` in the bridge; host test `webgpu/test/wg_shadows_test.cpp` |
 | OT3-920 | hidden GL goes quiet | **written, unbaked** (2026-11-24: while WebGPU runs, the hidden WebGL2 context shrinks every RTT/texture/renderbuffer to 1x1 and skips uploads, VBO data, draws and clears; section below); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_glquiet.{hpp,cpp}`, two calls in `omw_webgpu.cpp`; tests `webgpu/test/wg_glquiet_test.cpp`, `server/test/webgpu-glquiet.test.ts` |
@@ -1008,6 +1008,30 @@ Risk: low once WG6 exists.
 **Remaining for WG7**: the acceptance walk (dawn, noon, night, rain, ash storm, the chargen
 boat) side by side with WebGL2 on an `OMW_WEBGPU=1` bake; a `?shaderlog=1` capture in rain/ash
 storm to confirm the weather keys (`--add-capture`); POINT/LINE particle shapes (unused by OpenMW).
+
+**The acceptance scenario: s1000-webgpu-sky-weather (2026-11-30, written, never run).** Run once
+per renderer pass on one bake, s992's way (the shared browser half is
+`mp-scenarios/_webgpuab.mjs`, the plan and verdicts `wasm-build/webgpu-accept-sky.mjs`, pinned by
+`server/test/webgpu-accept-sky.test.ts`):
+
+```
+# after an OMW_WEBGPU=1 TEST_HOOKS=1 engine bake (morrowind:webgpu-<tag>) and the tier2 peer:
+SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:webgpu-<tag> PEER_TAG=openmw-mp:tier2 \
+  HARNESS_RENDERER=both HARNESS_GPU=intel SCENARIOS="s1000" LOG=<file> bash ci/jenkins/run-harness.sh
+```
+
+One retail client at the Seyda Neen start (booted with `?shaderlog=1`, clock frozen, first
+person) shoots fixed absolute views in six states: dawn (6), noon (12), night (23) in Clear, then
+rain, thunderstorm and ash storm at noon (each forced as the character's own sky; a shot 8 s into
+the rain and ash transitions, a lightning watch in the thunderstorm). A new character then leaves
+the prison ship by the hatch: the sky from the deck, and with the race window open (the sky band
+above it must be drawn). Multiplayer never pauses for a menu, so the single-player paused-chargen
+sun (`renderingmanager.cpp:359`) is not what this shows. Both passes fail when rain or ash records
+no weather particle permutation, or one the WG5 corpus lacks (the inferred keys confirmed or
+refuted; the keys and the whole capture are kept for `--add-capture`); the WebGPU pass also fails
+on an objects `[gpu] wgsl miss` or a `[gpu] vertex ring full: chained buffer` while the
+precipitation holds (the particles stream through the one reused ring), plus s992's fault, drop
+and renderer checks. `harness-out/webgpu-sky/index.html` is the sheet for the by-eye match.
 
 ### WG8 (OT3-250) water
 

@@ -1,0 +1,273 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// The pure half of the WebGPU module acceptance scenarios: s1000 (OT3-249, WG7 sky and weather),
+// s1001 (OT3-250, WG8 water) and s1002 (OT3-251, WG9 shadows). Each runs once per renderer pass
+// (HARNESS_RENDERER=both on one OMW_WEBGPU=1 bake), as s992 does; the browser half they share is
+// mp-scenarios/_webgpuab.mjs. Kept out of the scenarios so server/test/webgpu-accept-sky.test.ts can
+// pin the plans, the log patterns (against the lines the C++ really prints) and the verdicts
+// without a browser.
+//
+// Shared: whether play/ holds a WebGPU bake at all, the frame sampler, the pairing of the two
+// passes' manifests (never a stale set from another engine), the log-line census, a cropped
+// band's stats and the contact sheet. Then one section per ticket.
+
+/** A WebGPU bake preloads the WG5 modules at /resources/shaders/wgsl (link-openmw.sh, OMW_WEBGPU=1);
+ *  the default bake's openmw.js names no such path. null when the loader text is unknown. */
+export function isWebgpuBake(openmwJs) {
+  if (typeof openmwJs !== 'string' || !openmwJs.length) return null;
+  return /\/resources\/shaders\/wgsl\//.test(openmwJs);
+}
+
+/**
+ * The page expression that samples `ms` of displayed frames (rAF deltas) and, on a WebGPU engine,
+ * the frames it presented over the same window and the device state at the end (s992's SAMPLE:
+ * the input of webgpu-walk.mjs dropVerdict). Resolves to a JSON string { d, presented, state, engineMs }.
+ */
+export function sampleExpr(ms) {
+  const n = Math.max(1, Math.round(Number(ms) || 0));
+  return `new Promise(function(r){var d=[],last=null,end=performance.now()+${n};`
+    + 'var M=window.Module,g=(M&&M._omw_webgpu_frames)?function(){return Number(M._omw_webgpu_frames());}:null,f0=g?g():null;'
+    + 'function f(t){if(last!==null)d.push(+(t-last).toFixed(3));last=t;if(t<end)requestAnimationFrame(f);else r(JSON.stringify({d:d,'
+    + 'presented:g?g()-f0:null,state:(M&&M._omw_webgpu_state)?Number(M._omw_webgpu_state()):null,engineMs:Number(window.__frameMs||0)}));}'
+    + 'requestAnimationFrame(f);})';
+}
+
+/**
+ * The shots both renderer passes took on the same engine, ready to diff: two manifests
+ * (<renderer>.json: { renderer, engine, views: [{ name, file }] }) pair only when both exist and
+ * name the same engine stamp. `names` orders the pairs (default: the webgl2 manifest's order).
+ * Returns { pairs: [{ view, webgl2, webgpu }], reason }.
+ */
+export function pairPasses(gl, gpu, names = null) {
+  if (!gl || !gpu) return { pairs: [], reason: `no ${!gl ? 'webgl2' : 'webgpu'} pass on record yet` };
+  if (gl.renderer !== 'webgl2' || gpu.renderer !== 'webgpu') return { pairs: [], reason: `the manifests name ${gl.renderer} and ${gpu.renderer}` };
+  if (!gl.engine || gl.engine !== gpu.engine) return { pairs: [], reason: `different engines (webgl2 ${gl.engine}, webgpu ${gpu.engine}): run both passes on one bake (HARNESS_RENDERER=both)` };
+  const order = names ?? (gl.views ?? []).map((v) => v.name);
+  const pairs = [];
+  for (const name of order) {
+    const a = (gl.views ?? []).find((x) => x.name === name && x.file);
+    const b = (gpu.views ?? []).find((x) => x.name === name && x.file);
+    if (a && b) pairs.push({ view: name, webgl2: a.file, webgpu: b.file });
+  }
+  return { pairs, reason: pairs.length ? null : 'no view was shot on both renderers' };
+}
+
+/**
+ * The log-line census: for each spec { name, re }, the distinct matching lines of `lines`
+ * (trimmed). Returns { found: { name: [lines] }, missing: [names with none] }.
+ */
+export function lineCensus(lines, specs) {
+  const found = {}, missing = [];
+  for (const s of specs) {
+    const m = [...new Set((lines ?? []).filter((l) => s.re.test(String(l))).map((l) => String(l).trim()))];
+    found[s.name] = m;
+    if (!m.length) missing.push(s.name);
+  }
+  return { found, missing };
+}
+
+/** A region (fractions of the frame, { x0, x1, y0, y1 }) cut out of a decoded RGBA image. */
+export function cropImage(img, region) {
+  const x0 = Math.max(0, Math.floor(region.x0 * img.width)), x1 = Math.min(img.width, Math.ceil(region.x1 * img.width));
+  const y0 = Math.max(0, Math.floor(region.y0 * img.height)), y1 = Math.min(img.height, Math.ceil(region.y1 * img.height));
+  if (x1 <= x0 || y1 <= y0) throw new Error('an empty region');
+  const w = x1 - x0, h = y1 - y0;
+  const data = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    const from = ((y0 + y) * img.width + x0) * 4;
+    data.set(img.data.subarray(from, from + w * 4), y * w * 4);
+  }
+  return { width: w, height: h, data };
+}
+
+/**
+ * The stats of a band of sky (a cropped region): { meanLum, dominant, colours, drawn }. A sky band
+ * is allowed few colours (a clear gradient); it is drawn when neither black, white nor one flat
+ * fill (a frame the engine never drew is the page's clear colour: one value everywhere).
+ */
+export function bandStats(img) {
+  const counts = new Map();
+  let lum = 0;
+  const n = img.width * img.height;
+  for (let i = 0; i < n; i++) {
+    const o = i * 4, r = img.data[o], g = img.data[o + 1], b = img.data[o + 2];
+    const k = (r >> 3) << 10 | (g >> 3) << 5 | (b >> 3);
+    counts.set(k, (counts.get(k) || 0) + 1);
+    lum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+  let top = 0;
+  for (const c of counts.values()) if (c > top) top = c;
+  const meanLum = Number((lum / n).toFixed(1)), dominant = Number((top / n).toFixed(4));
+  return { meanLum, dominant, colours: counts.size, drawn: meanLum > 4 && meanLum < 250 && dominant < 0.97 && counts.size >= 4 };
+}
+
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const pct = (x) => (Number.isFinite(x) ? `${Math.round(x * 1000) / 10}%` : '-');
+const ms = (x) => (Number.isFinite(x) ? `${x} ms` : '-');
+
+/**
+ * The contact sheet: one row per shot, WebGL2 | WebGPU | the heat map, with the ssim, the share
+ * of differing pixels, each side's frame time and the notes each pass wrote for the shot. NOT a
+ * verdict on the pictures (s989's provisional thresholds, ssim >= 0.80 and <= 10 % differ, are
+ * printed for orientation). rows: [{ view, what, webgl2, webgpu, diff, ssim, diffShare, gl, gpu,
+ * notes: [strings], error }].
+ */
+export function acceptSheet(rows, { title, intro = '', engine = '', when = '' } = {}) {
+  const body = rows.map((r) => `<tr><th>${esc(r.view)}<div class="w">${esc(r.what ?? '')}</div>`
+    + `<div class="n">${r.error ? esc(r.error) : `ssim ${r.ssim} · ${pct(r.diffShare)} differ${r.ssim >= 0.8 && r.diffShare <= 0.1 ? '' : ' · <b>outside s989\'s provisional thresholds</b>'}`}</div>`
+    + `<div class="n">WebGL2 p50 ${ms(r.gl?.p50)} p95 ${ms(r.gl?.p95)} · WebGPU p50 ${ms(r.gpu?.p50)} p95 ${ms(r.gpu?.p95)}</div>`
+    + (r.notes ?? []).map((n) => `<div class="n">${esc(n)}</div>`).join('') + '</th>'
+    + `<td><img src="${esc(r.webgl2)}" alt="webgl2 ${esc(r.view)}"></td><td><img src="${esc(r.webgpu)}" alt="webgpu ${esc(r.view)}"></td>`
+    + `<td>${r.diff ? `<img src="${esc(r.diff)}" alt="diff ${esc(r.view)}">` : '-'}</td></tr>`).join('\n');
+  return `<!doctype html><meta charset="utf-8"><title>${esc(title)}</title>
+<style>:root{color-scheme:light dark}body{font:14px system-ui,sans-serif;margin:16px;background:Canvas;color:CanvasText}
+table{border-collapse:collapse}th,td{border:1px solid #8884;padding:6px;vertical-align:top}th{text-align:left;width:18em}
+img{width:420px;max-width:30vw;height:auto;display:block}.w{font-weight:normal;opacity:.8;margin:4px 0}.n{font-weight:normal;font-size:12px}</style>
+<h1>${esc(title)}: WebGL2 | WebGPU | difference</h1>
+<p>${esc(intro)} Engine ${esc(engine)}${when ? `, ${esc(when)}` : ''}. Judge by eye; the numbers are orientation, not a verdict.</p>
+<table><tr><th>shot</th><th>WebGL2</th><th>WebGPU</th><th>difference (heat map)</th></tr>
+${body}
+</table>
+`;
+}
+
+// ---- OT3-249 (WG7): s1000, sky and weather ---------------------------------------------------
+
+/** Weather indices on the wire (look-ab.mjs WEATHER, core.weather.records order). */
+export const SKY_WEATHER = { clear: 0, cloudy: 1, foggy: 2, overcast: 3, rain: 4, thunder: 5, ash: 6, blight: 7, snow: 8, blizzard: 9 };
+
+/** The regions the sky is forced in: the Seyda Neen start is Bitter Coast (look-ab.mjs REGIONS). */
+export const SKY_REGIONS = ['Bitter Coast Region', 'Ascadian Isles Region'];
+
+/** Where the sky views stand: the ?start=Seyda Neen spot (look-ab.mjs SPOTS.spawn), snapped onGround. */
+export const SKY_SPOT = { x: -12288, y: -69632, z: 120 };
+
+/**
+ * The sky views (degrees, the engine's convention: yaw 0 = north (+y), 90 = east; pitch > 0 looks
+ * down). The up views keep the horizon and some land in the frame (pitch -15 with a 60 degree
+ * vertical fov), so a dark sky still reads as a rendered scene.
+ */
+export const SKY_VIEWS = {
+  'east-up': { yaw: 90, pitch: -15, what: 'east over the street into the sky: the sun rising, clouds' },
+  'south-up': { yaw: 180, pitch: -15, what: 'south over the bay into the sky: the sun at noon, both moons at night, clouds' },
+  street: { yaw: 78.7, pitch: 3.7, what: 'east down the street (s990): the horizon, fog colour, rain/ash particles against the buildings' },
+};
+
+/**
+ * The sky states, in the order the pass reaches them (the clock only moves forward: rest:).
+ * hour: game hour; weather: a SKY_WEATHER name forced in SKY_REGIONS; views: SKY_VIEWS names;
+ * particles: precipitation is on screen (the WebGPU pass judges the weather particle modules and
+ * the vertex ring there); capture: the ?shaderlog=1 keys are read after the state (the inferred
+ * weather keys, OT3-249); transition: a shot of that view TRANSITION_S after the weather was
+ * forced (mid-transition, by eye only); flashes: a series of quick shots for lightning (reported).
+ */
+export const SKY_STATES = [
+  { name: 'dawn', hour: 6, weather: 'clear', views: ['east-up', 'street'] },
+  { name: 'noon', hour: 12, weather: 'clear', views: ['south-up', 'street'] },
+  { name: 'night', hour: 23, weather: 'clear', views: ['south-up', 'street'], night: true },
+  { name: 'rain', hour: 12, weather: 'rain', views: ['street', 'south-up'], particles: true, capture: true, transition: 'street' },
+  { name: 'thunder', hour: 12, weather: 'thunder', views: ['street'], particles: true, flashes: 'south-up' },
+  { name: 'ash', hour: 12, weather: 'ash', views: ['street', 'south-up'], particles: true, capture: true, transition: 'street' },
+];
+
+/** The chargen leg: a new character off the prison ship (the hatch, chargen_shipdoor's DODT
+ *  -8482,-73627,320 on the deck in -2,-9, Morrowind.esm), the sky over the bay, then with the
+ *  race window open (ui:ChargenRace). Multiplayer never pauses the world for a menu (player.lua
+ *  disableMenuPause), so this is chargen's sky behind its window, not a paused simulation. */
+export const CHARGEN = {
+  ship: 'Imperial Prison Ship', deck: { x: -8482, y: -73627, z: 320 }, deckCell: '-2,-9',
+  view: { yaw: 180, pitch: -12, what: 'chargen: off the prison ship, south over the bay into the sky' },
+  raceMode: 'ChargenRace',
+  // The race window is centred (640x433 GUI px at 1280x720): the sky above it is what is judged.
+  skyBand: { x0: 0.04, x1: 0.96, y0: 0.07, y1: 0.19 },
+};
+
+/** The name of a sky shot: <state>-<view> (and chargen-deck, chargen-race). */
+export const skyShot = (state, view) => `${state}-${view}`;
+
+/** The states a selection keeps (S1000_STATES, names; empty = all), in plan order. */
+export function skyPlan(only = []) {
+  const keep = (only ?? []).map((s) => String(s).trim()).filter(Boolean);
+  for (const k of keep) if (!SKY_STATES.some((s) => s.name === k)) throw new Error(`unknown sky state "${k}" (s1000 knows ${SKY_STATES.map((s) => s.name).join(', ')})`);
+  const states = SKY_STATES.filter((s) => !keep.length || keep.includes(s.name));
+  for (const s of states) for (const v of [...s.views, s.transition, s.flashes].filter(Boolean)) if (!SKY_VIEWS[v]) throw new Error(`${s.name}: unknown view ${v}`);
+  return states;
+}
+
+/** Every shot name of a plan, in the order taken (chargen last when `chargen`). */
+export function skyShots(states, { chargen = true } = {}) {
+  const out = [];
+  for (const s of states) {
+    if (s.transition) out.push(skyShot(s.name, `${s.transition}-turning`));
+    for (const v of s.views) out.push(skyShot(s.name, v));
+  }
+  if (chargen) out.push('chargen-deck', 'chargen-race');
+  return out;
+}
+
+// A permutation key as ShaderManager records it (globalThis.__omwShaderKeys, shadermanager.cpp:
+// the template, then |define=value in the material's own define map's order).
+function keyParts(key) {
+  const [t, ...kv] = String(key).split('|');
+  const d = {};
+  for (const x of kv) { const i = x.indexOf('='); if (i > 0) d[x.slice(0, i)] = x.slice(i + 1); }
+  return { template: t.replace(/^compatibility\//, ''), defines: d };
+}
+
+/**
+ * A weather particle's permutation: sky.cpp gives every precipitation system simpleLighting
+ * (the rain, createRain; the NIF snow/ash/blight effects), and they are particles; no other
+ * system has both (permutations.mjs OBJECT_MATERIALS 'weather particle*').
+ */
+export function isWeatherKey(key) {
+  const { template, defines } = keyParts(key);
+  return /^objects\.(vert|frag)$/.test(template) && defines.particle === '1' && defines.simpleLighting === '1';
+}
+
+/**
+ * The inferred weather keys against a capture: `captured` the keys the engine recorded during a
+ * weather state (new since it began), `known` every key the WG5 corpus expands
+ * (permutations.mjs permutations() + wgsl/captured-keys.txt, at head). Returns { weather: the
+ * captured weather keys, missing: those the corpus lacks, ok } — ok when at least one weather key
+ * was captured and none is missing (no weather key at all: the particles never drew a material).
+ */
+export function weatherKeyCheck(captured, known) {
+  const have = new Set(known ?? []);
+  const weather = [...new Set((captured ?? []).filter(isWeatherKey))];
+  const missing = weather.filter((k) => !have.has(k));
+  return { weather, missing, ok: weather.length > 0 && missing.length === 0 };
+}
+
+// What the WebGPU console says about the sky's particles (wgpu_scene.cpp):
+//   "[gpu] wgsl miss: <template> <hash16>"   a module the bake does not have (the draw is skipped);
+//   "[gpu] vertex ring full: chained buffer <i> (... bytes, ... in all) mid-frame[ after warm-up]"
+//                                            a buffer created mid-frame (syncRing);
+//   "[gpu] vertex ring grown to <n> bytes (one buffer)[ after warm-up]"  the consolidation after it.
+export const WGSL_MISS_RE = /\[gpu\] wgsl miss: (\S+) (\S+)/;
+export const RING_CHAIN_RE = /\[gpu\] vertex ring full: chained buffer/;
+export const RING_GROWN_RE = /\[gpu\] vertex ring grown to/;
+
+/**
+ * The particle verdict of one weather state on the WebGPU pass, from the [gpu] lines logged while
+ * it was on screen (`lines`, after the weather settled): no particle module missing (an objects
+ * miss: rain, ash and the NIF effects are objects permutations), and no vertex-ring buffer created
+ * while it held (the particles stream through the one reused ring: "no per-frame buffer creation").
+ * Returns { ok, misses: [lines], chains: n, problems: [] }.
+ */
+export function particleVerdict(lines) {
+  const ls = (lines ?? []).map(String);
+  const misses = [...new Set(ls.filter((l) => WGSL_MISS_RE.test(l) && /objects\.(vert|frag)/.test(l)).map((l) => l.trim()))];
+  const chains = ls.filter((l) => RING_CHAIN_RE.test(l)).length;
+  const problems = [];
+  if (misses.length) problems.push(`${misses.length} objects module(s) missing while it rained: ${misses.slice(0, 3).join(' | ')}`);
+  if (chains) problems.push(`the vertex ring created ${chains} buffer(s) while the particles were steady (a buffer per frame?)`);
+  return { ok: problems.length === 0, misses, chains, problems };
+}
+
+/** The lightning watch: the mean luminance of quick shots in a thunderstorm -> { n, min, max, spread }. */
+export function flashSeries(lums) {
+  const v = (lums ?? []).map(Number).filter(Number.isFinite);
+  if (!v.length) return { n: 0, min: null, max: null, spread: null };
+  const min = Math.min(...v), max = Math.max(...v);
+  return { n: v.length, min, max, spread: Number((max - min).toFixed(1)) };
+}
