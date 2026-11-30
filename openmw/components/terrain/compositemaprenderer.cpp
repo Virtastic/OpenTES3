@@ -7,6 +7,7 @@
 #include <osg/Texture2D>
 
 #include <algorithm>
+#include <vector>
 
 #ifdef __EMSCRIPTEN__
 #include <components/debug/debuglog.hpp>
@@ -261,10 +262,16 @@ namespace Terrain
         }
 
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(availableTime);
+        // OT3-811 review: a map that made no progress this pass (its framebuffer stays incomplete) waits
+        // for the next frame instead of going back to the front of the set, which is ordered by pointer:
+        // re-inserted, it was taken again at once and could hold the whole time budget every frame, so no
+        // other map ever rendered. A map that progressed goes on as upstream's loop does.
+        std::vector<osg::ref_ptr<CompositeMap>> stalled;
         while (!mCompileSet.empty() && std::chrono::steady_clock::now() < deadline)
         {
             osg::ref_ptr<CompositeMap> node = *mCompileSet.begin();
             mCompileSet.erase(node);
+            const size_t before = node->mCompiled;
 
             mMutex.unlock();
             compile(*node, renderInfo);
@@ -274,9 +281,14 @@ namespace Terrain
             {
                 // We did not compile the map fully.
                 // Place it back to queue to continue work in the next time.
-                mCompileSet.insert(node);
+                if (node->mCompiled > before)
+                    mCompileSet.insert(node);
+                else
+                    stalled.push_back(node);
             }
         }
+        for (auto& node : stalled)
+            mCompileSet.insert(node);
         mTimer.setStartTick();
     }
 

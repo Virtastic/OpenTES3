@@ -191,3 +191,12 @@ test('OT3-811 [Terrain] web composite check is a real engine setting, off by def
   const terrain = body(cfg, '[Terrain]', '\n[');
   assert.match(terrain, /\nweb composite check = false\n/);
 });
+
+test('OT3-811 review: a composite map that made no progress waits for the next frame instead of holding the timed loop', engine, () => {
+  const src = readFileSync(join(TERRAIN, 'compositemaprenderer.cpp'), 'utf8');
+  const start = src.indexOf('std::chrono::duration<double>(availableTime)');
+  const loop = src.slice(start, src.indexOf('mTimer.setStartTick();', start));
+  assert.match(loop, /const size_t before = node->mCompiled;/);
+  assert.match(loop, /if \(node->mCompiled > before\)\s*\n\s*mCompileSet\.insert\(node\);\s*\n\s*else\s*\n\s*stalled\.push_back\(node\);/);
+  assert.match(loop, /for \(auto& node : stalled\)\s*\n\s*mCompileSet\.insert\(node\);/, 'stalled maps go back after the loop');
+});
