@@ -8,6 +8,7 @@
 
 #include <mutex>
 #include <set>
+#include <string>
 
 namespace osg
 {
@@ -42,6 +43,9 @@ namespace Terrain
         bool mReported = false;
         // Renders again after a readback said black ([Terrain] web composite check).
         unsigned char mRetries = 0;
+        // With the readback on: the first pass's osg_ModelViewMatrix as the bound program holds it
+        // (its diagonal), logged with a black map (OT3-811: it read the zero matrix).
+        std::string mModelViewProbe;
     };
 
     /// OT3-811 (web): a main-camera cull of a chunk that samples this map checks it was rendered into

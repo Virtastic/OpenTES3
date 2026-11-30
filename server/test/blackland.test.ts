@@ -235,3 +235,49 @@ test('OT3-811 the mip probe runs only over a level 0 that read fine (a map kept 
   assert.match(compile, /\+\+sStats\.mBlack;\s*level0Black = true;/);
   assert.match(compile, /if \(check && compositeMap\.mRenderedTextureId != 0 && !level0Black\)/);
 });
+
+// OT3-811 ROOT CAUSE, PART 2. The VAO fix (8b7f24ac) did not cure it: s992 on 73ca34a1, an engine
+// with that fix, still drew the composite chunks black on WebGL2 (balmora-port 2.6 %, -watch 2.7 %,
+// -street 1 %) while WebGPU drew them lit. terrain_composite.vert reads gl_ModelViewMatrix, which the
+// web shader manager rewrites to the uniform osg_ModelViewMatrix that State feeds per PROGRAM, and
+// OSG pushes its matrices into the bound program only in RenderLeaf::render, after state.apply(). The
+// composite passes are drawn inside the renderer's own draw, outside any RenderLeaf, so the composite
+// program's osg_ModelViewMatrix stayed GL's zero matrix: every vertex at (0,0,0,0), nothing drawn,
+// every map black with GL error 0x0 (s989 on 1d7e11cf: 58 of 58). Each pass now applies the State's
+// matrix uniforms after state.apply(), as a RenderLeaf does; desktop (fixed-function matrices) keeps
+// upstream's loop. Fails on 4a4f25b6.
+test('OT3-811 root cause part 2: on the web each composite pass gets the State\'s matrix uniforms after state.apply(), before it draws', engine, () => {
+  const src = readFileSync(join(TERRAIN, 'compositemaprenderer.cpp'), 'utf8');
+  const compile = body(src, 'void CompositeMapRenderer::compile(', 'void CompositeMapRenderer::setMinimumTimeAvailableForCompile');
+  const loop = body(compile, 'for (size_t i = compositeMap.mCompiled; i < compositeMap.mDrawables.size(); ++i)', 'const bool complete =');
+  const apply = loop.indexOf('renderInfo.getState()->apply();');
+  const uniforms = loop.indexOf('state.applyModelViewAndProjectionUniformsIfRequired();');
+  const draw = loop.indexOf('drw->draw(renderInfo);');
+  assert.ok(apply >= 0 && uniforms > apply, 'the matrix uniforms are applied after the pass state (its program) is applied');
+  assert.ok(draw > uniforms, 'and before the pass draws');
+  // Web only, guarded as RenderLeaf guards it; desktop's loop is upstream's.
+  assert.match(loop, /renderInfo\.getState\(\)->apply\(\);\s*#ifdef __EMSCRIPTEN__[\s\S]*?if \(state\.getUseModelViewAndProjectionUniforms\(\)\)\s*state\.applyModelViewAndProjectionUniformsIfRequired\(\);[\s\S]*?#endif/);
+  const desktop = loop.replace(/#ifdef __EMSCRIPTEN__[\s\S]*?#(?:else|endif)/g, '');
+  assert.doesNotMatch(desktop, /applyModelViewAndProjectionUniformsIfRequired/);
+  // With the readback on, a black map's line says what its first pass's program held, and the first
+  // map that reads fine says so once.
+  assert.match(loop, /if \(check && i == 0\)[^\n]*\n\s*compositeMap\.mModelViewProbe = probeModelViewUniform\(ext\);/);
+  assert.match(src, /glGetUniformLocation\(static_cast<GLuint>\(program\), "osg_ModelViewMatrix"\)/);
+  assert.match(compile, /drew black"[\s\S]*?", first pass " << compositeMap\.mModelViewProbe/);
+  assert.match(compile, /static bool firstFineLogged = false;[\s\S]*?" read fine \("/);
+  assert.match(readFileSync(join(TERRAIN, 'compositemaprenderer.hpp'), 'utf8'), /std::string mModelViewProbe;/);
+});
+
+test('OT3-811 part 2 premise: the composite shader positions by gl_ModelViewMatrix, which the web feeds as a per-program uniform', engine, () => {
+  const shaders = join(ROOT, 'openmw', 'files', 'shaders', 'compatibility');
+  assert.match(readFileSync(join(shaders, 'terrain_composite.vert'), 'utf8'), /gl_Position = gl_ModelViewMatrix \* gl_Vertex;/);
+  const sm = readFileSync(join(ROOT, 'openmw', 'components', 'shader', 'shadermanager.cpp'), 'utf8');
+  assert.match(sm, /convert\("gl_ModelViewMatrix", "osg_ModelViewMatrix", "uniform mat4 osg_ModelViewMatrix;"\);/);
+  const eng = readFileSync(join(ROOT, 'openmw', 'apps', 'openmw', 'engine.cpp'), 'utf8');
+  assert.match(eng, /#ifdef __EMSCRIPTEN__[\s\S]{0,400}?state->setUseModelViewAndProjectionUniforms\(true\);/);
+  // The composite camera gives the renderer's leaf an identity modelview, which the passes' clip-space
+  // quads need (as desktop's glLoadMatrix gives them).
+  const world = readFileSync(join(TERRAIN, 'world.cpp'), 'utf8');
+  assert.match(world, /compositeCam->setViewMatrix\(osg::Matrix::identity\(\)\);/);
+  assert.match(world, /compositeCam->setReferenceFrame\(osg::Camera::ABSOLUTE_RF\);/);
+});

@@ -127,8 +127,22 @@ visibility does not depend on the tier. `apps/openmw/mwrender/fogmanager.cpp` (O
 both ends shrink so it ends at it. No tier, and no Options-slider distance, draws land unfogged to
 the far plane.
 
-### Terrain composite maps: drawn with their own VAO, and checked on WebGL2 (OT3-811)
-**Root cause of the black land:** the web build forces vertex array objects on (the OSG patch's
+### Terrain composite maps: their matrix uniforms set, drawn with their own VAO, and checked on WebGL2 (OT3-811)
+**Root cause of the black land, part 2 (the VAO fix below alone did not cure it: s992 on 73ca34a1
+still drew the composite chunks black):** `terrain_composite.vert` is
+`gl_Position = gl_ModelViewMatrix * gl_Vertex`. The web shader manager rewrites that to the uniform
+`osg_ModelViewMatrix`, which State feeds per program, and OSG pushes its matrices into the bound
+program only in `RenderLeaf::render` (`applyModelViewAndProjectionUniformsIfRequired`, after
+`state.apply()`). The composite passes are drawn inside the renderer's own draw, outside any
+RenderLeaf, and `terrain_composite` is never drawn by one, so its `osg_ModelViewMatrix` stayed at
+GL's initial zero matrix: every vertex at (0,0,0,0), nothing rasterised, every map black with GL
+error 0x0. On the web each pass now calls `applyModelViewAndProjectionUniformsIfRequired` after
+`state.apply()` (the State's modelview there is the renderer leaf's identity, which is what desktop's
+fixed-function matrix gives the passes). With `?terraindiag=1` a black map's line names what the
+first pass's program held for `osg_ModelViewMatrix`, and the first map that reads fine logs one
+`read fine` line with it.
+
+**Part 1:** the web build forces vertex array objects on (the OSG patch's
 `State`, since WebGL2 has no client arrays). With VAOs on, `Geometry::drawImplementation` binds no
 VAO of its own: it writes its arrays into the *current* `VertexArrayState`, and only while that one
 still requires them. Upstream's `CompositeMapRenderer::compile` calls each pass's
@@ -458,7 +472,7 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/components/shader/shadervisitor.hpp`
 - `openmw/components/std140/ubo.hpp`
 - `openmw/components/terrain/chunkmanager.cpp` — OT3-811: composite maps know their chunk; a chunk built with black vertex colours or degenerate normals is logged
-- `openmw/components/terrain/compositemaprenderer.cpp` — OT3-917: the composite map's mip chain is rebuilt from the finished level 0 on WebGL2; OT3-248: the OMW_WEBGPU engine records the layer passes into the WebGPU texture; OT3-811: each pass drawn through `Drawable::draw` on the web (its own VAO; the root cause of the black composite maps), per-map checks and counts, the `web composite check` readback, unfinished immediate compiles re-queued
+- `openmw/components/terrain/compositemaprenderer.cpp` — OT3-917: the composite map's mip chain is rebuilt from the finished level 0 on WebGL2; OT3-248: the OMW_WEBGPU engine records the layer passes into the WebGPU texture; OT3-811: each pass gets the State's modelview/projection uniforms (`applyModelViewAndProjectionUniformsIfRequired`, as a RenderLeaf does) and is drawn through `Drawable::draw` on the web (its own VAO); together the root cause of the black composite maps, per-map checks and counts, the `web composite check` readback, unfinished immediate compiles re-queued
 - `openmw/components/terrain/compositemaprenderer.hpp` — OT3-811: a composite map's chunk and render state
 - `openmw/components/terrain/terraindrawable.cpp` — OT3-248: the OMW_WEBGPU engine hands self-culling terrain drawables to the WebGPU recorder; OT3-811: a main-camera cull checks the chunk's composite map was rendered into the texture it samples
 - `openmw/components/settings/categories/terrain.hpp` — OT3-811: `[Terrain] web composite check`

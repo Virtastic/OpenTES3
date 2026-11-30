@@ -13,6 +13,7 @@
 #include <components/debug/debuglog.hpp>
 #include <components/settings/values.hpp>
 #include <emscripten.h>
+#include <osg/GLExtensions>
 #include <osg/Image>
 #include <osg/VertexArrayState>
 
@@ -164,6 +165,26 @@ namespace Terrain
                 sStats.mAdded, sStats.mCompiled, sStats.mSkipped, sStats.mFboIncomplete, sStats.mNoPasses,
                 sStats.mChecked, sStats.mBlack, sStats.mBlackMips, sStats.mRetried, sStats.mLost,
                 sStats.mDrawnUnrendered);
+        }
+
+        // OT3-811: what the bound program's osg_ModelViewMatrix holds right before a pass draws (its
+        // diagonal; identity for a composite pass). The zero matrix (GL's initial value) means the
+        // State's matrices never reached this program and the pass drew nothing. Readback only.
+        std::string probeModelViewUniform(osg::GLExtensions* ext)
+        {
+            GLint program = 0;
+            glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+            if (program == 0 || !ext->glGetUniformLocation || !ext->glGetUniformfv)
+                return "no program bound";
+            const GLint loc = ext->glGetUniformLocation(static_cast<GLuint>(program), "osg_ModelViewMatrix");
+            if (loc < 0)
+                return "program " + std::to_string(program) + " has no osg_ModelViewMatrix";
+            GLfloat m[16] = {};
+            ext->glGetUniformfv(static_cast<GLuint>(program), loc, m);
+            std::ostringstream os;
+            os << "program " << program << " osg_ModelViewMatrix diagonal " << m[0] << "," << m[5] << "," << m[10]
+               << "," << m[15];
+            return os.str();
         }
 
         // Share of the texels of `rgba` (n texels) that are black (every channel <= 2).
@@ -373,9 +394,35 @@ namespace Terrain
 
             renderInfo.getState()->apply();
 
+#ifdef __EMSCRIPTEN__
+            // OT3-811 ROOT CAUSE, PART 2 (the VAO fix below alone did not cure it: s992 on 73ca34a1,
+            // engine with 8b7f24ac, still drew the composite chunks black on WebGL2, WebGPU lit).
+            // terrain_composite.vert is `gl_Position = gl_ModelViewMatrix * gl_Vertex`. On the web
+            // there are no fixed-function matrices: the shader manager rewrites gl_ModelViewMatrix to
+            // `uniform mat4 osg_ModelViewMatrix` and State feeds it (setUseModelViewAndProjectionUniforms,
+            // engine.cpp). That uniform is a PER-PROGRAM value, and OSG pushes the State's matrices
+            // into the bound program only in RenderLeaf::render, after state.apply()
+            // (applyModelViewAndProjectionUniformsIfRequired). These passes are drawn here, outside
+            // any RenderLeaf, and terrain_composite is never drawn by one, so its osg_ModelViewMatrix
+            // stayed at GL's initial value, the ZERO matrix: every vertex at (0,0,0,0), no triangle
+            // rasterised, the zero-initialised RTT black, GL error 0x0 (s989 on 1d7e11cf: 58 of 58
+            // maps read black, one-pass maps with no blendmap too). Every composite chunk (one cell
+            // out and beyond, chunk size >= 2^[Terrain] composite map level) sampled black; the fog
+            // from 12288 hides most of it, so it showed as black land only between about one cell
+            // out and the fog, wherever the view reaches over the hills (Balmora). On desktop the
+            // matrices are GL state shared by every program, so upstream never needed the call.
+            // The State's modelview here is this renderer's leaf's: identity (the composite camera is
+            // ABSOLUTE_RF with identity view and projection, world.cpp), which the passes' clip-space
+            // quads expect, exactly what desktop's glLoadMatrix gives them.
+            if (state.getUseModelViewAndProjectionUniforms())
+                state.applyModelViewAndProjectionUniformsIfRequired();
+            if (check && i == 0) // the map's first pass (a resumed map is not probed)
+                compositeMap.mModelViewProbe = probeModelViewUniform(ext);
+#endif
+
             glViewport(0, 0, compositeMap.mTexture->getTextureWidth(), compositeMap.mTexture->getTextureHeight());
 #ifdef __EMSCRIPTEN__
-            // OT3-811 ROOT CAUSE: EVERY COMPOSITE MAP RENDERED BLACK ON WEBGL2 (s989 on 1d7e11cf:
+            // OT3-811 ROOT CAUSE, PART 1: EVERY COMPOSITE MAP RENDERED BLACK ON WEBGL2 (s989 on 1d7e11cf:
             // 58 rendered, 58 read black, in Seyda Neen, Balmora and Vivec alike; a one-pass map with
             // no blendmap too, GL error 0x0). The web build forces vertex array objects on
             // (osg-emscripten.patch, State: _forceVertexArrayObject, as WebGL2 has no client arrays).
@@ -448,12 +495,26 @@ namespace Terrain
                                   << "/" << width << " texels of its middle row, " << compositeMap.mDrawables.size()
                                   << " passes, GL texture " << compositeMap.mRenderedTextureId << ", GL error "
                                   << hex(errBefore) << " after the passes, " << hex(errAfter) << " after the read"
+                                  << ", first pass " << compositeMap.mModelViewProbe
                                   << (renderAgain ? "; rendering it once more" : "") << ". Passes:"
                                   << describePasses(compositeMap.mDrawables, contextID);
             }
             else if (compositeMap.mRetries)
                 Log(Debug::Error) << "[terrain] composite map for " << chunkOf(compositeMap)
                                   << " read fine on its second render: the first one was a transient fault";
+            else
+            {
+                // One positive line per session: the proof the next run looks for (every map read
+                // black before OT3-811 part 2; the first one checked says what the program held).
+                static bool firstFineLogged = false;
+                if (!firstFineLogged)
+                {
+                    firstFineLogged = true;
+                    Log(Debug::Info) << "[terrain] composite map for " << chunkOf(compositeMap) << " read fine ("
+                                     << (width - static_cast<int>(black)) << "/" << width
+                                     << " texels of its middle row lit), first pass " << compositeMap.mModelViewProbe;
+                }
+            }
         }
         if (renderAgain)
         {

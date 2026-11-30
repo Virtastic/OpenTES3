@@ -9,8 +9,10 @@ release head's bake, full sweep and 40-list gate pair (docs/GATE-EVIDENCE-V2.md,
 the release (OT3-998)"). Per item, what exists today and what must pass:
 - Open beta (OT3-1011, 19480449 + 096a64a5): unit tests only. s243 has not run. Also needs the
   live config change (requireInvite = false, serveToAll = true) and the CDN purge.
-- Distant land (OT3-811, 8ccab4e9 / 723db3f8 / 8b7f24ac): the root cause fix 8b7f24ac is after
-  1d7e11cf and unproven. s989 must report no black land in Balmora and Vivec on WebGL2.
+- Distant land (OT3-811, 8ccab4e9 / 723db3f8 / 8b7f24ac + the part-2 fix): 8b7f24ac alone did not
+  cure it (s992 on 73ca34a1 still drew black land on WebGL2). The part-2 fix gives each composite
+  pass its osg_ModelViewMatrix uniform (it read the zero matrix). Unproven until s989 reports no
+  black land in Balmora and Vivec on WebGL2 and its composite counts read 0 black.
 - Ash storm and blight (OT3-1009, e3f26191): in the 1d7e11cf gate's images, but no scenario has
   shown an ash storm arriving since the fix. s1000's ash and blight views must pass.
 - Shore and reflections (OT3-1014 b64cd039, OT3-1016 ae8be414): both after 1d7e11cf, unproven
