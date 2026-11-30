@@ -168,7 +168,7 @@ test('OT3-249: the weather keys are exactly permutations.mjs\'s inferred weather
 test('OT3-249: the particle verdict reads the lines wgpu_scene.cpp prints', opts, async () => {
   const { WGSL_MISS_RE, RING_CHAIN_RE, RING_GROWN_RE, particleVerdict, flashSeries } = await lib();
   const scene = read(join(WB, 'webgpu', 'wgpu_scene.cpp'));
-  assert.match(scene, /"\[gpu\] wgsl miss: " \+ s\.templateName \+ " " \+ s\.hash16/);
+  assert.match(scene, /"\[gpu\] wgsl miss: " \+ (?:s\.)?templateName \+ " " \+ (?:s\.)?hash16/); // OT3-983 logs from local copies
   assert.match(scene, /"\[gpu\] %s ring full: chained buffer %llu/);
   assert.match(scene, /"\[gpu\] %s ring grown to %llu bytes/);
   assert.match(scene, /"vertex", "omw-vertex-ring"/, 'the vertex ring is named "vertex"');
