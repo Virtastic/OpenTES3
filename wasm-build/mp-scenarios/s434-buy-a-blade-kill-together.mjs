@@ -45,7 +45,7 @@
 // RETAIL DATA + the managed sim peer + an engine baked with TEST_HOOKS=1. Unrun at commit time.
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL } from './_phase.mjs';
-import { focus, swingUntil, poseOf, probeOf as probeRec } from './_realfight.mjs';
+import { besideInCell, focus, markInBoth, markTarget, swingUntil, poseOf, uniqueForBoth } from './_realfight.mjs';
 import { STEP, LONG, cellOf, countOf, countUntil, enterDoor, toughen } from './_journey.mjs';
 
 export const managedPeer = true;
@@ -58,29 +58,48 @@ const BUYS = [{ seller: 'hrisskar flat-foot', weapon: 'imperial broadsword', ski
 const refused = (c) => c.logMatches(/\[mp\] container op rejected/);
 const probeAll = async (c) => JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'));
 const netObjs = async (c) => JSON.parse(await c.eval('window.omw.state.netObjects||"{}"'));
+const tapOf = async (c) => JSON.parse(await c.eval('JSON.stringify({ last: (window.__omwActorTap||{}).last||{}, now: Date.now() })'));
 const flat = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
 
 // THE MARK BOTH CAN SWING AT (OT3-710). netObjects lists every net object the client has built,
-// in every loaded cell; actorProbe (what swingUntil aims with) lists only the actors of the
-// player's OWN cell, keyed by record, first wins. The sweep on 177300fd took the first net id both
-// clients agreed on -- a mudcrab -- and A's actorProbe never had a "mudcrab" row: A's getTarget
-// read null for the whole 240 s budget, so A never walked or swung and printed nothing. A mark
-// must be in both probes, standing, alone of its record (n 1, so both aim at the same body), the
-// peer's (puppet), and not past the processing range; of those, the nearest to A.
-async function pickMark(ctx, a, b, timeoutMs = 120_000) {
-  const until = Date.now() + timeoutMs;
+// in every loaded cell; actorProbe (what the fight aims with) lists only the actors of the
+// player's OWN cell, one row per record (the body nearest the player). The sweep on 177300fd took
+// the first net id both clients agreed on -- a mudcrab -- and A's actorProbe never had a "mudcrab"
+// row: A's getTarget read null for the whole 240 s budget. A mark must be in both probes as ITS
+// OWN row (markInBoth: the row carries the net id), standing, alone of its record, the peer's, not
+// past the processing range; of those, the nearest to A. The mark is that NET ID, not the record.
+// NONE IN THE OWN CELL (OT3-1003): 0ed264dd's first try rolled -2,-7's spawns as three rats (n 3)
+// and waited 120 s for nothing, bitten all the while. After OWN_MS both go beside a creature alone
+// of its record in a neighbour cell both name (uniqueForBoth, s171's far-mark path), B a little to
+// the side, and wait for it there; four cells at most.
+const OWN_MS = 45_000;
+async function pickMark(ctx, a, b, timeoutMs = 240_000) {
+  const until = Date.now() + timeoutMs, tried = new Set();
+  let moveAt = Date.now() + OWN_MS, moves = 0;
   for (;;) {
     const [oa, ob, pa, pb, me] = [await netObjs(a), await netObjs(b), await probeAll(a), await probeAll(b), await poseOf(a)];
     const shared = [...new Set(Object.keys(oa).filter((id) => ob[id] === oa[id]).map((id) => oa[id]))];
-    const ok = (p, r) => p[r] && p[r].dead !== true && (p[r].n ?? 1) === 1 && p[r].puppet === true && !p[r].far && (p[r].hp ?? 1) > 0;
-    const marks = shared.filter((r) => ok(pa, r) && ok(pb, r)).sort((r, q) => (me ? flat(pa[r], me) - flat(pa[q], me) : 0));
+    const marks = markInBoth(oa, ob, pa, pb, me);
     if (marks.length) {
-      ctx.log(`the mark: "${marks[0]}" (${me ? Math.round(flat(pa[marks[0]], me)) : '?'} u from A; named by the peer and in both probes: ${JSON.stringify(marks)}; named but not swingable: ${JSON.stringify(shared.filter((r) => !marks.includes(r)))})`);
-      return marks[0];
+      const m = marks[0];
+      ctx.log(`the mark: "${m.rec}" net ${m.id} (${Math.round(m.d)} u from A; in both probes as its own row: ${JSON.stringify(marks.map((x) => x.rec + '#' + x.id))}; named but not swingable: ${JSON.stringify(shared.filter((r) => !marks.some((x) => x.rec === r)))})`);
+      return m;
     }
-    if (Date.now() > until) {
-      throw new Error(`no creature the peer named stands in both players' own cell (actorProbe, alone of its record): named by both ${JSON.stringify(shared)}; `
-        + `A's probe ${JSON.stringify(Object.fromEntries(Object.entries(pa).map(([k, v]) => [k, { n: v.n, dead: v.dead, puppet: v.puppet, far: v.far }])))}; B's probe keys ${JSON.stringify(Object.keys(pb))}`);
+    if (Date.now() > until || (moves >= 4 && Date.now() > moveAt)) {
+      throw new Error(`no creature the peer named stands in both players' own cell (actorProbe, its own row, alone of its record), here or beside one in ${moves} neighbour cell(s): named by both ${JSON.stringify(shared)}; `
+        + `A's probe ${JSON.stringify(Object.fromEntries(Object.entries(pa).map(([k, v]) => [k, { n: v.n, net: v.net, dead: v.dead, puppet: v.puppet, far: v.far }])))}; B's probe keys ${JSON.stringify(Object.keys(pb))}`);
+    }
+    if (Date.now() > moveAt && me) {
+      const tap = await tapOf(a);
+      const c = uniqueForBoth(oa, ob, tap.last, me, { now: tap.now }).find((x) => !tried.has(x.cell));
+      ctx.log(`  (no mark in both probes: A's probe ${Object.entries(pa).map(([r, p]) => r + 'x' + p.n + (p.dead ? '(dead)' : '')).join(' ')}; ${c ? `both go beside ${c.rec} net ${c.id} in ${c.cell}, ${Math.round(c.d)} u off` : 'none alone in a neighbour cell yet'})`);
+      moveAt = Date.now() + (c ? 60_000 : 15_000);
+      if (c) {
+        tried.add(c.cell); moves++;
+        const [sa, sb] = [besideInCell(c, 200), besideInCell(c, 200, 90)];
+        await a.cmd(`snapto:${sa.x},${sa.y},${sa.z}`);
+        await b.cmd(`snapto:${sb.x},${sb.y},${sb.z}`);
+      }
     }
     await ctx.sleep(2_000);
   }
@@ -149,9 +168,10 @@ export default async function run(ctx) {
   }
   for (const [c, label] of who) await c.waitFor('Object.keys(JSON.parse(window.omw.state.netObjects||"{}")).length > 0', 180_000, `${label} built no named creature at the spot`);
   for (const c of [a, b]) await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', LONG, `${c.name} puppeted the cell actors at the spot`);
-  const victim = await pickMark(ctx, a, b);
+  const { rec: victim, id: markId } = await pickMark(ctx, a, b);
   const before = { a: await tallyOf(a, victim), b: await tallyOf(b, victim) };
-  const deadExpr = `((JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(victim)}]||{}).dead === true)`;
+  // dead: the row of the record when it is THE MARK's (a corpse lies at the fighters' feet, the nearest)
+  const deadExpr = `(function(){ var r = JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(victim)}]; return !!r && String(r.net) === ${JSON.stringify(String(markId))} && r.dead === true; })()`;
   const fwd0 = await Promise.all([a, b].map((c) => c.eval('String(window.omw.state.hitFwdCount||0)')));
   for (const [c, label, buy] of who) {
     await focus(c);
@@ -160,12 +180,19 @@ export default async function run(ctx) {
     assert.ok(String(await c.eval('window.omw.state.equippedIds||""')).includes(buy.weapon), `${label}: the ${buy.weapon} is no longer equipped at the fight`);
   }
   const dead = async () => (await a.eval(deadExpr)) === true || (await b.eval(deadExpr)) === true;
-  // A getTarget that counts its misses: a mark that leaves a player's probe (walked into the next
-  // cell, or the probe picked another body) reads null, and swingUntil then waits in silence.
-  const misses = [0, 0];
-  const target = (c, i) => async () => { const t = await probeRec(c, victim); if (!t) misses[i]++; return t; };
+  // A getTarget that counts its misses: the mark's own probe row, else its received pose
+  // (markTarget, OT3-1003: a second of the record nearer the player takes the row, never the
+  // aim); neither (it left the stream) reads null and swingUntil waits. `onTap` counts the reads
+  // that aimed by the tap because the row was another body.
+  const misses = [0, 0], onTap = [0, 0];
+  const target = (c, i) => async () => {
+    const [p, tap] = [await probeAll(c), await tapOf(c)];
+    const t = markTarget(p, tap.last, victim, markId, { now: tap.now });
+    if (!t) misses[i]++; else if (t.tap) onTap[i]++;
+    return t;
+  };
   const [ra, rb] = await Promise.all([a, b].map((c, i) => swingUntil(ctx, c, target(c, i), dead, { budgetMs: 240_000, side: i * Math.PI })));
-  ctx.log(`the ${victim}: A swung ${ra.swings}${ra.died ? ' (died)' : ''}, B swung ${rb.swings}${rb.died ? ' (died)' : ''}; reads with no ${victim} in the probe: A ${misses[0]}, B ${misses[1]}`);
+  ctx.log(`the ${victim}: A swung ${ra.swings}${ra.died ? ' (died)' : ''}, B swung ${rb.swings}${rb.died ? ' (died)' : ''}; reads with no net ${markId} in the probe or the stream: A ${misses[0]}, B ${misses[1]}; aimed by the stream (the row was another ${victim}): A ${onTap[0]}, B ${onTap[1]}`);
   if (ra.died || rb.died) ctx.log(`  hits the peer logged on avatars, last: ${hitsOnPeer(ctx).slice(-6).join(' | ')}`);
   for (const [c, label, r, i] of [[a, 'A', ra, 0], [b, 'B', rb, 1]]) {
     if (r.swings > 0 || r.died) continue;

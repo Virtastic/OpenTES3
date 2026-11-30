@@ -104,13 +104,45 @@ export function markRow(row, netId) {
 // (player.lua). Down: the current is at or under 0, or it climbed from at most half to at
 // least half of the base more in one step than anything in a fight gives back -- the respawn
 // (full health, respawn.sent weakened=false) read 200 ms after a 1 hp sample, the 0 never seen.
-// Nothing in s171 heals the player (no potion, no spell, no rest).
+// Nothing in s171 heals the player (no potion, no spell, no rest). 0/0 (the peer's body still
+// being built, swingUntil's note) is neither a death nor the low side of a jump.
 export function selfDown(prevStats, stats) {
   const parse = (s) => { const m = /^\s*(-?\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/.exec(String(s ?? '')); return m ? { c: +m[1], b: +m[2] } : null; };
   const cur = parse(stats); if (!cur) return false;
-  if (cur.c <= 0) return true;
-  const prev = parse(prevStats); if (!prev || !(cur.b > 0)) return false;
+  if (cur.c <= 0) return cur.b > 0; // 0/0 is a body still being built, not a death
+  const prev = parse(prevStats); if (!prev || !(prev.b > 0) || !(cur.b > 0)) return false; // 0/0: a body still being built
   return prev.c <= prev.b / 2 && cur.c - prev.c >= cur.b / 2;
+}
+// ONE MARK FOR TWO PLAYERS (OT3-1003): the net ids both clients name for the same record, whose
+// probe row on EACH client is that very body (markRow: the row carries the net id), alone of its
+// record (n 1: both aim at, and later loot, the same body), standing, the peer's (puppet), not
+// past the processing range; nearest `me` first. s434 on 177300fd took a record both NAMED and
+// A's probe never had it; on 0ed264dd -2,-7 rolled three rats (n 3) and nothing qualified for
+// 120 s, while a record-only match would take whichever rat stood nearest each player.
+export function markInBoth(netsA, netsB, probeA, probeB, me) {
+  const ok = (row) => !!row && row.dead !== true && (row.n ?? 1) === 1 && row.puppet === true && !row.far && (row.hp ?? 1) > 0;
+  const out = [];
+  for (const [id, rec] of Object.entries(netsA || {})) {
+    if (!netsB || netsB[id] !== rec) continue;
+    const ra = markRow((probeA || {})[rec], id), rb = markRow((probeB || {})[rec], id);
+    if (ok(ra) && ok(rb)) out.push({ id, rec, d: me ? flat(ra, me) : 0 });
+  }
+  return out.sort((x, y) => x.d - y.d);
+}
+// A creature alone of its record in a neighbour cell that BOTH clients name by the same net id
+// (uniqueElsewhere on A's view, B's netObjects agreeing): where two players go when their own
+// cell has none (OT3-1003, s171's far-mark path for one).
+export function uniqueForBoth(netsA, netsB, last, me, opts = {}) {
+  return uniqueElsewhere(netsA, last, me, opts).filter((c) => netsB && netsB[c.id] === c.rec);
+}
+// WHERE TO AIM AT A PINNED MARK (OT3-1003): its own probe row while the row is that body (the
+// probe's hp and dead come with it), else its received pose ('n<net>' in the tap) while fresh --
+// a second of the record nearer the player takes the row, never the aim. null: neither.
+export function markTarget(probe, last, rec, netId, { now = Date.now(), freshMs = 1500 } = {}) {
+  const row = markRow((probe || {})[rec], netId);
+  if (row) return row;
+  const t = last && last['n' + netId];
+  return t && now - t.t <= freshMs ? { x: t.x, y: t.y, z: t.z, tap: true } : null;
 }
 // The page's actor tap (index.html): the newest pose the server sent for every streamed actor.
 export const actorTapOf = async (c) => JSON.parse(await c.eval('JSON.stringify({ last: (window.__omwActorTap||{}).last||{}, now: Date.now() })'));
@@ -138,11 +170,14 @@ export function livingFromTap(last, { now = Date.now(), corpses = [], homes = []
 
 // Where to stand beside such a creature without leaving its cell: `off` u from it, toward the
 // middle of its cell (a creature near the edge would otherwise put the player next door).
-export function besideInCell(c, off = 200) {
+// `sideways` (OT3-1003): that many u to the left of the line from the creature, so a second player
+// does not land in the first one's body.
+export function besideInCell(c, off = 200, sideways = 0) {
   const [cx, cy] = c.cell.split(',').map(Number);
   const mx = (cx + 0.5) * CELL, my = (cy + 0.5) * CELL;
   const dx = mx - c.x, dy = my - c.y, d = Math.hypot(dx, dy) || 1;
-  return { x: Math.round(c.x + (dx / d) * off), y: Math.round(c.y + (dy / d) * off), z: Math.round(c.z + 16) };
+  const ux = dx / d, uy = dy / d;
+  return { x: Math.round(c.x + ux * off - uy * sideways), y: Math.round(c.y + uy * off + ux * sideways), z: Math.round(c.z + 16) };
 }
 
 // FOCUS LIKE A PLAYER (s64, s171): click into the canvas, close the first-join tour, take the
@@ -271,8 +306,18 @@ export async function swingUntil(ctx, c, getTarget, done, { reach = 110, closeIn
   // move its health -- an NPC behind a counter at 150 u is the case the 110 exists for (#156).
   const CONTACT = 170;
   const contact = { best: Infinity, stall: 0, swings: 0, hp: null };
+  let lastBars = null;
   while (Date.now() < until && swings < maxSwings) {
     if (await done()) return { done: true, swings, snaps };
+    // A RESPAWN BETWEEN TWO READS (OT3-1001/1003): a death whose 0 fell between two reads comes
+    // back as full bars in another place (s171 on 0ed264dd: 1/35, then 35/35 in -2,-9), and the
+    // zero check below never fires. selfDown reads the jump.
+    const bars = String(await c.eval('window.omw.state.selfStats') || '');
+    if (lastBars && Number(bars.split('/')[0]) > 0 && selfDown(lastBars, bars)) { // a 0 is the check below's
+      ctx.log(`  the swinger died after ${swings} swing(s) and came back (peer bars ${lastBars} -> ${bars}): a respawn, not this fight`);
+      return { done: false, swings, snaps, died: true };
+    }
+    if (bars) lastBars = bars;
     // A DEAD SWINGER SWINGS AT NOTHING: say so and stop (#172 s118: both players died to the mark
     // and its summon, and B went on "swinging" 110 times with its bars frozen).
     // ONE ZERO IS NOT A DEATH (sweep 177300fd: s219 and s313 "died after 0 swing(s)" on their
