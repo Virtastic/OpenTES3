@@ -71,6 +71,28 @@ local WEDGE_MIN_MOVE = 24
 local WEDGE_MIN_CLOSE = 16
 local wedgeAt, wedgePos, wedgeGap = nil, nil, nil
 local wedgeSeen = nil -- last frame the check ran: a skipped frame (parked, far tier, snapped) restarts the window
+-- OT3-1006: ...UNLESS IT IS OUR OWN BODY THAT STANDS ON THE SPOT. A party follow lands the
+-- member on the leader's very spot (social.ts partyFollow), as a vanilla companion lands on the
+-- player's, and two players can also simply walk onto each other. Two bodies cannot share a spot:
+-- the friend's copy is held a body's width off (57 u on 0ed264dd's s992, at the Balmora port), so
+-- the wedge check fired every 2 s for as long as both stood there, teleported the copy into our
+-- body and saw it shoved straight back, and in between it ran in place against us. A friend who
+-- stands still on our spot is held where it stands, beside us, facing the friend's way: no snap,
+-- no steering. Stepping off the spot frees it and the copy walks onto it.
+local MY_SPOT = 64     -- flat: a target this close to our own body is a spot a second body cannot take
+local MY_SPOT_DZ = 128 -- ...on our level (a deck above or a cellar under us is another spot)
+local BESIDE_ME = 112  -- and a copy this close to that target is already as close as it can get
+local nearbyOk, nearby = pcall(require, 'openmw.nearby')
+-- Is `target` the spot our own player stands on? (Only asked for a still friend's copy near it.)
+local function onMySpot(target)
+    if not nearbyOk or type(nearby) ~= 'table' then return false end
+    local ok, me = pcall(function() return nearby.players and nearby.players[1] end)
+    if not ok or not me then return false end
+    local okP, p = pcall(function() return me.position end)
+    if not okP or not p then return false end
+    local dx, dy, dz = target.x - p.x, target.y - p.y, (target.z or p.z) - p.z
+    return math.sqrt(dx * dx + dy * dy) < MY_SPOT and math.abs(dz) < MY_SPOT_DZ
+end
 -- A GAP THAT WILL NOT CLOSE IS A SNAP, moving or not (s120/s157 #175-#179: a fighting NPC's puppet sat
 -- 260 u from the peer's real NPC, under the 256 u distance snap, swaying enough that the stuck detector
 -- (which only sees a body that does not move) never fired; the player swung at where they saw her and
@@ -694,6 +716,11 @@ local function onUpdate(dt)
     local tgtV = math.sqrt(vx * vx + vy * vy)
     if steering and dist2d <= STEER_STOP and tgtV < 20 then steering = false end
     if not steering and (dist2d >= STEER_START or (tgtV >= 20 and dist2d > STEER_STOP)) then steering = true end
+    -- OT3-1006: a still friend on our own spot, the copy already beside us: held (see MY_SPOT).
+    -- Not steering, so the stuck and wedge checks below stand down and the movement is zero.
+    if actorKey == nil and tgtV < 20 and dist2d <= BESIDE_ME and dist2d > STEER_STOP and onMySpot(target) then
+        steering = false
+    end
 
     if farOff then -- NPC/creature puppets only: a friend on a slow link legitimately trails farther, and a pop there is worse than the lag (s172 #180: 5 snaps)
         farSince = farSince or now

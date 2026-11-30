@@ -4344,6 +4344,43 @@ do
   check('a friend puppet wedged 200 u off is snapped within ~1 s', wedgedBlocked >= 1, 'wedged snaps: ' .. wedgedBlocked)
   local wedgedChasing = friendRun(4, false, function(t) return 150 + 200 * t end)
   check('a friend puppet chasing a friend who runs ahead is not snapped as wedged', wedgedChasing == 0, 'wedged snaps: ' .. wedgedChasing)
+  -- OT3-1006: THE SPOT IS OURS. A party follow landed B on A's spot at the Balmora port (0ed264dd
+  -- s992): A's copy on B's screen was held 57 u off by B's own body, and the wedge check snapped it
+  -- into B every 2 s for as long as both stood there ("puppet wedged: 57 u off, moved 8 u, closed
+  -- -7 u in 1.0 s", 13 times in 26 s), running in place in between. A still friend whose spot our
+  -- own player stands on is held beside us: no snap, no movement. Elsewhere the same block snaps.
+  do
+    local savedNearby = package.loaded['openmw.nearby']
+    local myPos = v3(0, 57, 0)
+    package.loaded['openmw.nearby'] = { actors = {}, players = { { position = myPos } } }
+    local function heldRun(seconds, mine)
+      myPos.y = mine and 57 or 900
+      package.loaded['scripts.mp.interp'] = nil
+      local fr = dofile('./openmw/files/data/scripts/mp/puppet.lua')
+      fr.engineHandlers.onInit({ playerId = 9 })
+      snaps = {}
+      me.position = v3(0, 0, 0)
+      local t0, moving = now, 0
+      while now < t0 + seconds do
+        while nextPose <= now - 0.05 do
+          fr.eventHandlers.MP_Pose({ x = 0, y = 57, z = 0, yaw = 0, pitch = 0, flags = 0, t = now })
+          nextPose = nextPose + 0.05
+        end
+        fr.engineHandlers.onUpdate(dt)
+        if now - t0 > 0.5 and ((me.controls.movement or 0) ~= 0 or (me.controls.sideMovement or 0) ~= 0) then moving = moving + 1 end
+        now = now + dt -- blocked: our own body stands on its target
+      end
+      local w, st = 0, 0
+      for _, d in ipairs(snaps) do if d.why == 'wedged' then w = w + 1 elseif d.why == 'stuck' then st = st + 1 end end
+      return w, st, moving
+    end
+    local w, st, moving = heldRun(4, true)
+    check('a still friend copy held 57 u off by our own body on its spot is not snapped and does not run in place (OT3-1006)',
+      w == 0 and st == 0 and moving == 0, string.format('wedged %d, stuck %d, frames moving %d', w, st, moving))
+    local w2 = heldRun(4, false)
+    check('the same copy blocked 57 u off with our body elsewhere is still snapped as wedged', w2 >= 1, 'wedged snaps: ' .. w2)
+    package.loaded['openmw.nearby'] = savedNearby
+  end
   -- and one that closes the gap in time is left alone (after a settle on the mark, which resets the timer)
   me.position = v3(0, 0, 0)
   run(0.5, false, 0)

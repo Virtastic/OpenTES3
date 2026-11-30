@@ -98,6 +98,41 @@ export const viewNamed = (name) => VIEWS.find((v) => v.name === name) ?? null;
 export const shotFile = (renderer, view) => `${renderer}-${view}.png`;
 
 /**
+ * OT3-1006: THE WATCHER ON THE MOVER'S SPOT. A party follow lands the member on the leader's very
+ * spot (server social.ts partyFollow, as a vanilla companion lands on the player's), and both
+ * clients boot on the same ?start spot. The watcher's copy of the mover cannot stand inside the
+ * watcher's own body: on 0ed264dd's s992 it was held 57-72 u off at the Balmora port for the whole
+ * 30 s ("did not converge (72.1 u, eps 64)"; best 69.7), while the stream was right. Then the
+ * convergence says nothing about the stream, so the MOVER steps off first (as a player would) and
+ * the copy is judged on a spot it can take. `onOwnSpot`: the two poses closer than `r` flat, on one
+ * level. A body is ~58 u across, so a copy held a body's width off the watcher and judged against
+ * the 64 u eps needs the mover more than ~96 u from the watcher to have a fair spot.
+ */
+export const OWN_SPOT = 96;
+export function onOwnSpot(p, q, r = OWN_SPOT) {
+  if (!p || !q) return false;
+  return Math.hypot(p.x - q.x, p.y - q.y) < r && Math.abs((p.z ?? 0) - (q.z ?? 0)) < 128;
+}
+
+/**
+ * Where the mover turns to step off the watcher's spot: sideways to the line from its copy (held
+ * beside the watcher) to the watcher, so the new spot is clear of both bodies; the `k`th retry
+ * turns another 90 degrees (a rail, a wall). No copy, or one on the spot: east, then round. The
+ * point is `far` u out, to face.
+ */
+export function stepOffPoint(watcher, mover, puppet, k = 0, far = 600) {
+  let ax = 1, ay = 0;
+  if (puppet && watcher) {
+    const dx = watcher.x - puppet.x, dy = watcher.y - puppet.y, d = Math.hypot(dx, dy);
+    if (d > 8) { ax = -dy / d; ay = dx / d; }
+  }
+  const t = (k % 4) * (Math.PI / 2);
+  const [ux, uy] = [ax * Math.cos(t) - ay * Math.sin(t), ax * Math.sin(t) + ay * Math.cos(t)];
+  const o = mover ?? watcher;
+  return { x: Math.round(o.x + ux * far), y: Math.round(o.y + uy * far) };
+}
+
+/**
  * A rendered scene (image-diff.mjs sceneStats), not a black, white or one-colour frame. A night
  * exterior is allowed a darker mean (4 instead of 8: Morrowind's night sky over unlit land), and
  * is judged one colour by `fineDominant` (5 bits a channel), not the 4-bit `dominant` (OT3-966):

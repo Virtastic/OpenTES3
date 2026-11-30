@@ -242,3 +242,41 @@ test('OT3-966: s992 runs the walk on either renderer and wires the checks', opts
   const journey = readFileSync(join(WB, 'mp-scenarios', 'JOURNEY.md'), 'utf8');
   assert.match(journey, /^\| s992 \| s992-webgpu-walk\.mjs \|/m);
 });
+
+test('OT3-1006: the mover steps off the watcher\'s own spot before its copy is judged (0ed264dd: B landed on A\'s spot at the Balmora port)', opts, async () => {
+  const { onOwnSpot, stepOffPoint, OWN_SPOT, PLACES } = await lib();
+  // The party follow puts the member on the leader's very spot (follow-teleport to -21319,-18232,1086 for both).
+  const a = { x: -21319, y: -18232, z: 1086 };
+  const b = { x: -21317, y: -18230, z: 1086 };
+  assert.ok(onOwnSpot(b, a), 'B on A\'s spot');
+  assert.ok(onOwnSpot({ ...a, x: a.x + OWN_SPOT - 1 }, a));
+  assert.ok(!onOwnSpot({ ...a, x: a.x + OWN_SPOT + 1 }, a), 'a body\'s width plus the eps apart is a fair spot');
+  assert.ok(!onOwnSpot({ ...a, z: a.z + 300 }, a), 'a deck above is another spot');
+  assert.ok(!onOwnSpot(null, a) && !onOwnSpot(a, null), 'no pose, no step');
+  // The copy held 57 u west of B: A steps north or south (sideways to the copy-watcher line), never into either body.
+  const copy = { x: b.x - 57, y: b.y, z: b.z };
+  const to = stepOffPoint(b, a, copy, 0, 600);
+  assert.ok(Math.abs(to.x - a.x) < 2 && Math.abs(Math.abs(to.y - a.y) - 600) < 2, JSON.stringify(to));
+  // Each retry turns 90 degrees: four distinct headings, the third the opposite of the first.
+  const pts = [0, 1, 2, 3].map((k) => stepOffPoint(b, a, copy, k, 600));
+  assert.equal(new Set(pts.map((p: Any) => `${p.x},${p.y}`)).size, 4);
+  assert.ok(Math.abs(pts[2].x - (2 * a.x - pts[0].x)) < 2 && Math.abs(pts[2].y - (2 * a.y - pts[0].y)) < 2);
+  // No copy (or one on the spot): east first.
+  assert.deepEqual(stepOffPoint(b, a, null, 0, 600), { x: a.x + 600, y: a.y });
+  assert.deepEqual(stepOffPoint(b, a, { ...b }, 0, 600), { x: a.x + 600, y: a.y });
+  assert.equal(PLACES.strider.toCell, '-3,-3');
+  // s992 wires it: every convergence steps the mover off first, and the step is a real walk.
+  const s = readFileSync(SCEN, 'utf8');
+  const conv = s.slice(s.indexOf('async function puppetConverges('));
+  assert.ok(conv.indexOf('await stepOffWatcher(ctx, watcher, mover, id, what);') > 0
+    && conv.indexOf('await stepOffWatcher(ctx, watcher, mover, id, what);') < conv.indexOf('const until = Date.now() + timeoutMs;'), 'the step comes before the measure');
+  const step = s.slice(s.indexOf('async function stepOffWatcher('), s.indexOf('async function puppetConverges('));
+  for (const re of [/if \(!onOwnSpot\(pw, pm\)\) return k;/, /stepOffPoint\(pw, pm, pp, k\)/, /window\.omw\.send\('face:\$\{to\.x\},\$\{to\.y\}/, /await mover\.cmd\('walk:0,1,1200'\)/]) assert.match(step, re);
+  // ...and the client side: a still friend on our own spot is held beside us, never wedge-snapped into us.
+  const pup = join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'puppet.lua');
+  if (existsSync(pup)) {
+    const p = readFileSync(pup, 'utf8');
+    assert.match(p, /if actorKey == nil and tgtV < 20 and dist2d <= BESIDE_ME and dist2d > STEER_STOP and onMySpot\(target\) then\n\s+steering = false/);
+    assert.match(p, /nearby\.players and nearby\.players\[1\]/);
+  }
+});

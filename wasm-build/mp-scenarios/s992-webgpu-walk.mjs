@@ -24,6 +24,9 @@
 //      follow (the party toast) and answers yes on B's own fare (s407). Asserted: both in -3,-3,
 //      the server logged both cell changes, B has a puppet of A there; the hour is pinned again
 //      (the trip moves the clock). A walks on into Balmora and B's puppet of A follows.
+//      The follow lands B on A's very spot, where B's copy of A cannot stand (B's own body is
+//      there): every convergence first has the mover step off the watcher's spot (OT3-1006,
+//      stepOffWatcher; on 0ed264dd the copy was held 72 u off and the check failed).
 //                                                                views balmora-port, balmora-watch
 //   3. THROUGH A REAL DOOR: A and then B walk into Caius Cosades' house (enterDoor: the snap to
 //      the house's own exit destination, then door:enter, s444). Asserted: both inside, the
@@ -84,7 +87,7 @@ import { SERVER_RULES, poseCheck, restHoursTo } from '../look-ab.mjs';
 import { poseNow, reachPose, setupCamera, snapToSpot } from './_fixedpose.mjs';
 import { RENDERER_EXPR, rendererVerdict, requiredVendor, webgpuMode } from '../gpu-modes.mjs';
 import { CLEAR, GPU_COUNTERS_RE, NIGHT_HOUR, PLACES, SPOTS, VIEWS, WALK_REGIONS, contactSheet, dropVerdict,
-  gpuFaults, isScene, pairManifests, shotFile, viewNamed } from '../webgpu-walk.mjs';
+  gpuFaults, isScene, onOwnSpot, pairManifests, shotFile, stepOffPoint, viewNamed } from '../webgpu-walk.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const OUT = join(ROOT, 'wasm-build', 'harness-out', 'webgpu-walk');
@@ -165,9 +168,33 @@ async function fillPurse(ctx, c) {
   await c.waitFor('window.omw.state.outboxDepth === undefined || window.omw.state.outboxDepth === "0"', STEP, `the server acknowledged ${c.name}'s purse`);
 }
 
+/**
+ * OT3-1006: the mover steps off the watcher's own spot (webgpu-walk.mjs onOwnSpot): the watcher's
+ * copy of the mover is held a body's width off there (puppet.lua MY_SPOT), so a convergence judged
+ * on it says nothing about the stream. The party follow put B on A's very spot at the Balmora port
+ * (0ed264dd: 72.1 u, best 69.7, for 30 s). Up to four headings (stepOffPoint), each logged.
+ */
+async function stepOffWatcher(ctx, watcher, mover, id, what) {
+  for (let k = 0; k < 4; k++) {
+    const [pw, pm, pp] = [await poseOf(watcher), await poseOf(mover), await puppetOf(watcher, id)];
+    if (!onOwnSpot(pw, pm)) return k;
+    const to = stepOffPoint(pw, pm, pp, k);
+    ctx.log(`  ${what}: ${mover.name} stands on ${watcher.name}'s spot (${Math.hypot(pw.x - pm.x, pw.y - pm.y).toFixed(0)} u apart`
+      + `${pp ? `, the copy held ${Math.hypot(pp.x - pm.x, pp.y - pm.y).toFixed(0)} u off` : ''}): steps off towards ${to.x},${to.y}`);
+    await mover.eval(`window.omw.send('face:${to.x},${to.y},${Math.round(pm.z + 100)}'); 1`);
+    await ctx.sleep(600);
+    await mover.cmd('walk:0,1,1200');
+    await ctx.sleep(1800);
+  }
+  const [pw, pm] = [await poseOf(watcher), await poseOf(mover)];
+  if (onOwnSpot(pw, pm)) ctx.log(`  ${what}: ${mover.name} is still on ${watcher.name}'s spot after four headings`);
+  return 4;
+}
+
 /** The watcher has a puppet of the mover and it sits on the mover's real pose. */
 async function puppetConverges(ctx, watcher, mover, id, what, timeoutMs = 30_000) {
   await watcher.waitFor(puppetExpr(id), 60_000, `${watcher.name} has a puppet of ${mover.name} (${what})`);
+  await stepOffWatcher(ctx, watcher, mover, id, what);
   const until = Date.now() + timeoutMs;
   let err = Infinity, best = Infinity;
   while (Date.now() < until) {
