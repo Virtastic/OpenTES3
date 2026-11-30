@@ -38,7 +38,8 @@ const code = (s: string): string => s.replace(/\/\/[^\n]*/g, '');
 
 test('the ?start= boot arms the auto-chargen, which closes the name window past the OK button', { skip }, () => {
   const html = readFileSync(HTML, 'utf8');
-  assert.match(html, /if \(\/\[\?&\]start=\/\.test\(location\.search\)\) ENV\.OPENMW_QA_AUTOCHARGEN='1';/,
+  // OT3-253 (e12785bf): &autochargen=0 opts a ?start= boot out (s1011); every other ?start= boot keeps it.
+  assert.match(html, /if \(\/\[\?&\]start=\/\.test\(location\.search\)(?: && !\/\[\?&\]autochargen=0\(\?:&\|\$\)\/\.test\(location\.search\))?\) ENV\.OPENMW_QA_AUTOCHARGEN='1';/,
     'a ?start= boot (every harness relog) runs with the auto-chargen on');
   const cpp = readFileSync(CPP, 'utf8');
   const frame = code(body(cpp, 'void CharacterCreation::onFrame(float duration)'));
