@@ -1,7 +1,8 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
-// s990 (OT3-955, OT3-956, OT3-957, OT3-958, OT3-925): THE LOOK A/B OF THE OT3-917 AUDIT'S FOUR
-// GRAPHICS CALLS, and of the WebGL2 sun glare, side by side, for a person to choose from. A measurement, not a gate: it SKIPS unless
+// s990 (OT3-955, OT3-956, OT3-957, OT3-958, OT3-925, OT3-918): THE LOOK A/B OF THE OT3-917
+// AUDIT'S FOUR GRAPHICS CALLS, and of the WebGL2 sun glare and the bloomlinear technique, side by
+// side, for a person to choose from. A measurement, not a gate: it SKIPS unless
 // MEASURE_ON=1 (docs/MEASUREMENTS.md), like s989. Retail, the managed sim peer, WebGL2 clients on
 // the images as baked (no rebuild: every variant is one of the page's existing QA switches).
 //
@@ -20,8 +21,12 @@
 //                            ?sunglare=1 frame is brighter and warmer than the base one at the
 //                            same pose (glareVerdict: the full-screen glare's orange wash), i.e.
 //                            unless the glare draws; frame cost as for every shot
-// Variants that boot alike share one boot (high with no switch is the baseline of three tickets),
-// so the default selection is 18 boots, one after the other, one client at a time.
+//   OT3-918 bloomlinear      high: base (chain adjustments), ?ppchain=bloomlinear,adjustments;
+//                            views inland, coast. FAILS on any shader compile/link failure or
+//                            technique error in that boot's console (shaderErrors); every boot's
+//                            such lines are recorded
+// Variants that boot alike share one boot (high with no switch is the baseline of four tickets),
+// so the default selection is 19 boots, one after the other, one client at a time.
 //
 // Per boot: the tier and switches on the URL; the settings the page wrote (/settings.cfg) are read
 // back and each switch's engine key checked (a switch that did not reach the engine fails the run:
@@ -85,8 +90,8 @@ import { runLine } from './_trib.mjs';
 import { compareImages, decodePng, diffImage, encodePng, sceneStats } from '../image-diff.mjs';
 import { gpuProcessMemory } from '../gpu-memory.mjs';
 import { frameSummary } from '../renderer-ab.mjs';
-import { POSE_TOL, REGIONS, SETTLE_SAMPLE, STILL_SUFFIX, VIEWS, WEATHER, buildPlan, channelMeans, contactSheet, counterDelta, faceCommand, glareVerdict,
-  hourSpreadOf, pickSettings, planMinutes, poseCheck, poseOf, poseSpread, restHoursTo, settingsMismatch, settleVerdict, snapCommand, SERVER_RULES, hourCheck } from '../look-ab.mjs';
+import { POSE_TOL, REGIONS, SETTLE_SAMPLE, SHADER_ERROR_RE, STILL_SUFFIX, VIEWS, WEATHER, buildPlan, channelMeans, contactSheet, counterDelta, faceCommand, glareVerdict,
+  hourSpreadOf, pickSettings, planMinutes, poseCheck, poseOf, poseSpread, restHoursTo, settingsMismatch, settleVerdict, shaderErrors, snapCommand, SERVER_RULES, hourCheck } from '../look-ab.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const OUT = join(ROOT, 'wasm-build', 'harness-out', 'look-ab');
@@ -376,6 +381,16 @@ async function shootRun(ctx, run, plan) {
     out.problems.push(`ERROR ${errMsg(e)}`);
     ctx.log(`${run.name}: ERROR ${errMsg(e)}`);
   } finally {
+    // OT3-918: what the boot's console says about its shaders and techniques, the whole boot
+    // (a technique is built at load and again on a chain change). Recorded for every boot; a run
+    // with the 'shaders' assert (?ppchain=bloomlinear) fails on any.
+    out.shaderErrors = shaderErrors(c?.logMatches?.(SHADER_ERROR_RE) ?? []);
+    for (const l of out.shaderErrors.slice(0, 10)) ctx.log(`  ${run.name}: SHADER ${l.slice(0, 240)}`);
+    if (run.asserts?.includes('shaders')) {
+      if (!c?.logMatches) out.problems.push('no console to read for shader errors');
+      else if (out.shaderErrors.length) out.problems.push(`${out.shaderErrors.length} shader/technique error line(s): ${out.shaderErrors.slice(0, 3).map((l) => l.slice(0, 160)).join(' | ')}`);
+      else ctx.log(`  ${run.name}: no shader compile/link failure or technique error in the console (${run.query})`);
+    }
     await c?.close?.();
   }
   return out;

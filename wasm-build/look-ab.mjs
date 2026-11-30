@@ -102,7 +102,9 @@ const VIEW_ORDER = Object.keys(VIEWS);
  * shot twice 1 s apart while standing still (the shadow swim, OT3-956). `hour`: the GameHour the
  * ticket's boots rest to instead of the scenario's MEASURE_LOOK_HOUR (OT3-925's sun). A
  * variant's `asserts` are checks s990 FAILS on, beyond the plan's own: 'glare' (against its
- * baseline at every view, the warm full-screen wash the sun glare adds, glareVerdict).
+ * baseline at every view, the warm full-screen wash the sun glare adds, glareVerdict) and
+ * 'shaders' (no shader compile/link failure and no post-processing technique error in the boot's
+ * console, shaderErrors).
  */
 export const TICKETS = [
   {
@@ -160,10 +162,21 @@ export const TICKETS = [
       { name: 'high-sunglare', tier: 'high', params: { sunglare: 1 }, asserts: ['glare'] },
     ],
   },
+  {
+    // 53e84629: bloomlinear.omwfx's `sample` locals (a GLSL ES 3.00 reserved word) became
+    // `texel`. The proof is a boot with the technique in the chain whose console has no shader
+    // compile or link failure; the picture against the default chain shows it ran.
+    id: 'OT3-918', what: 'the bloomlinear post-processing technique compiles and runs on WebGL2 (?ppchain=bloomlinear,adjustments)',
+    weather: 'clear', views: ['inland', 'coast'],
+    variants: [
+      { name: 'high-base', tier: 'high', params: {} },
+      { name: 'high-bloomlinear', tier: 'high', params: { ppchain: 'bloomlinear,adjustments' }, asserts: ['shaders'] },
+    ],
+  },
 ];
 
 /** The checks a variant may ask s990 to fail on (TICKETS `asserts`). */
-export const ASSERTS = ['glare'];
+export const ASSERTS = ['glare', 'shaders'];
 
 /**
  * The engine setting each switch writes (play/index.html's settings block), as
@@ -180,7 +193,12 @@ export const SETTING_OF = {
   fogend: ['Fog', 'distant land fog end', (v) => String(v)],
   // OT3-925 (b14215c9): only ?sunglare=1 writes the key; anything else leaves the engine default (off).
   sunglare: ['Video', 'web sun glare', (v) => (Number(v) === 1 ? 'true' : '(absent)')],
+  // OT3-918: the post-processing chain, a comma list of technique names (?ppchain=; the page's default is adjustments).
+  ppchain: ['Post Processing', 'chain', (v) => String(v)],
 };
+
+/** The switches whose value is not an integer, and the shape it must have (it goes on a URL unescaped). */
+const SWITCH_FORM = { ppchain: [/^[a-z0-9_]+(,[a-z0-9_]+)*$/, 'a technique list'] };
 
 /** The settings lines a variant's switches must produce: [{ section, key, value }]. */
 export function expectedSettings(params) {
@@ -197,7 +215,8 @@ export function queryOf(tier, params) {
   const p = Object.entries(params ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   for (const [k, v] of p) {
     if (!SETTING_OF[k]) throw new Error(`no URL switch "${k}" is known to s990 (SETTING_OF)`);
-    if (!/^-?\d+$/.test(String(v))) throw new Error(`switch ${k}=${v} is not an integer`);
+    const [re, what] = SWITCH_FORM[k] ?? [/^-?\d+$/, 'an integer'];
+    if (!re.test(String(v))) throw new Error(`switch ${k}=${v} is not ${what}`);
   }
   return `&tier=${tier}` + p.map(([k, v]) => `&${k}=${v}`).join('');
 }
@@ -359,6 +378,24 @@ export function glareVerdict(base, variant, min = GLARE_MIN) {
   if (!(dLum >= min.lum)) why.push(`luminance ${dLum >= 0 ? '+' : ''}${dLum} (wanted >= +${min.lum})`);
   if (!(dWarm >= min.warm)) why.push(`red - blue ${dWarm >= 0 ? '+' : ''}${dWarm} (wanted >= +${min.warm})`);
   return { ok: !why.length, dLum, dWarm, reason: why.length ? `no sun glare against the base: ${why.join(', ')}` : 'the glare draws' };
+}
+
+/**
+ * OT3-918: the console lines that say a shader or a post-processing technique did not build:
+ * OSG's "FRAGMENT glCompileShader "<name>" FAILED" / "glLinkProgram 0x..."<name>" FAILED"
+ * (osg/Shader.cpp, Program.cpp, through OpenMW's OSG log handler), the compiler's own
+ * "'sample' : Reserved word" (glslang) or "Illegal use of reserved word" (ANGLE) from the info
+ * log, the browser's "program not valid" when a failed program is used, and the fx layer's own errors ("Failed parsing technique", "Could not load technique",
+ * "Technique ... requires GLSL version"). Distinct lines, trimmed, in order.
+ */
+export const SHADER_ERROR_RE = /glCompileShader\b.*FAILED|glLinkProgram\b.*FAILED|reserved word|program not valid|Failed parsing technique|Could not load technique|Technique \S+ requires GLSL version/i;
+export function shaderErrors(lines) {
+  const out = [];
+  for (const raw of lines ?? []) {
+    const l = String(raw).trim();
+    if (SHADER_ERROR_RE.test(l) && !out.includes(l)) out.push(l);
+  }
+  return out;
 }
 
 /** The views a run poses at, in order: per spot it shoots at, that spot's views up to its last shot one. */

@@ -48,22 +48,22 @@ function pageSettings(search: string): Cfg {
   return out;
 }
 
-test('look-ab plan: five tickets, every variant x view shot once, alike boots shared, diffs against each baseline', opts, async () => {
+test('look-ab plan: six tickets, every variant x view shot once, alike boots shared, diffs against each baseline', opts, async () => {
   const m = await lib();
   const p = m.buildPlan();
-  assert.deepEqual(p.tickets, ['OT3-955', 'OT3-956', 'OT3-957', 'OT3-958', 'OT3-925']);
+  assert.deepEqual(p.tickets, ['OT3-955', 'OT3-956', 'OT3-957', 'OT3-958', 'OT3-925', 'OT3-918']);
   const keys = p.runs.map((r: Any) => r.key);
   assert.equal(new Set(keys).size, keys.length, 'one run per boot');
   assert.equal(new Set(p.runs.map((r: Any) => r.name)).size, p.runs.length, 'each boot its own account');
-  assert.equal(p.runs.length, 18);
-  // The default page on high at the scenario's hour is the baseline of three tickets, and boots once
+  assert.equal(p.runs.length, 19);
+  // The default page on high at the scenario's hour is the baseline of four tickets, and boots once
   // (OT3-925's base is the same page at the sun's hour: another boot).
   const base = p.runs.find((r: Any) => r.query === '&tier=high' && r.weather === 'clear' && r.hour === null);
-  assert.deepEqual(base.uses.map((u: Any) => u.ticket), ['OT3-955', 'OT3-956', 'OT3-957']);
-  assert.deepEqual(base.views, ['grazing', 'coast', 'bay', 'shore', 'ground', 'street', 'hill-coast', 'hill-isles'], 'spawn views first, the hill last');
+  assert.deepEqual(base.uses.map((u: Any) => u.ticket), ['OT3-955', 'OT3-956', 'OT3-957', 'OT3-918']);
+  assert.deepEqual(base.views, ['inland', 'grazing', 'coast', 'bay', 'shore', 'ground', 'street', 'hill-coast', 'hill-isles'], 'spawn views first, the hill last');
   assert.deepEqual(base.still, ['ground']);
   assert.deepEqual(base.path, ['inland', 'grazing', 'coast', 'bay', 'shore', 'ground', 'street', 'hill-coast', 'hill-isles'],
-    'the baseline passes inland (shot by no ticket of its own) on the way, as every spawn run does');
+    'the baseline poses at the same views as before OT3-918 (inland was passed unshot; it is shot now)');
   for (const r of p.runs) {
     const spots = r.views.map((v: Any) => m.VIEWS[v].spot);
     assert.deepEqual(spots, [...spots].sort((a: string, b: string) => (a === b ? 0 : a === 'spawn' ? -1 : 1)), `${r.name}: never back from the hill`);
@@ -117,14 +117,17 @@ test('look-ab selection: tickets, variants pull their baseline in, weather switc
   assert.deepEqual(q.runs.map((r: Any) => r.uses.map((u: Any) => `${u.ticket}:${u.variant}`).join(' ')), ['OT3-956:mid-objshadow', 'OT3-956:mid-base']);
   const asIs = m.buildPlan({ weatherOn: false });
   for (const r of asIs.runs) assert.equal(r.weather, r.uses[0].ticket === 'OT3-958' ? 'foggy' : null);
-  assert.equal(asIs.runs.length, 18);
+  assert.equal(asIs.runs.length, 19);
   for (const r of m.buildPlan({ tickets: ['958'], fogWeather: 'ash' }).runs) assert.equal(r.weather, 'ash');
   assert.throws(() => m.buildPlan({ tickets: ['999'] }), /unknown ticket "999"/);
   assert.throws(() => m.queryOf('ultra', {}), /unknown tier/);
   assert.throws(() => m.queryOf('high', { bloom: 1 }), /no URL switch "bloom"/);
   assert.throws(() => m.queryOf('high', { vlod: '0&evil=1' }), /not an integer/);
+  assert.throws(() => m.queryOf('high', { ppchain: 'bloomlinear&evil=1' }), /not a technique list/);
+  assert.throws(() => m.queryOf('high', { ppchain: '' }), /not a technique list/);
   assert.equal(m.queryOf('high', { sunglare: 1 }), '&tier=high&sunglare=1');
-  assert.throws(() => m.buildPlan({ tickets: ['999'] }), /OT3-958, OT3-925/, 'the refusal lists the new ticket');
+  assert.equal(m.queryOf('high', { ppchain: 'bloomlinear,adjustments' }), '&tier=high&ppchain=bloomlinear,adjustments');
+  assert.throws(() => m.buildPlan({ tickets: ['999'] }), /OT3-925, OT3-918/, 'the refusal lists the new tickets');
   assert.equal(m.queryOf('high', { vlod: 0, complevel: 1, compres: 1024 }), '&tier=high&complevel=1&compres=1024&vlod=0');
   assert.equal(m.queryOf('low', { vlod: -1 }), '&tier=low&vlod=-1');
 });
@@ -517,4 +520,55 @@ test('OT3-925: s990 rests each boot to its own hour, judges the clocks per hour,
     { ticket: 'OT3-925', variant: 'high-sunglare', view: 'hill-sun', file: 'b.png', frameP50: 17, ssim: 0.7, diffShare: 0.9, glare: { ok: false, dLum: 0.2, dWarm: 0 } },
   ]);
   assert.match(html, /glare: luminance 0\.2, red - blue 0 \(NOT DRAWN\)/);
+});
+
+// OT3-918 (53e84629): bloomlinear.omwfx's `sample` locals became `texel`; the proof is a WebGL2
+// boot with the technique in the chain whose console says no shader or technique failed.
+test('OT3-918: one boot with ?ppchain=bloomlinear,adjustments beside the noon base, asserted free of shader and technique errors', opts, async () => {
+  const m = await lib();
+  const p = m.buildPlan({ tickets: ['918'] });
+  assert.deepEqual(p.tickets, ['OT3-918']);
+  assert.deepEqual(p.runs.map((r: Any) => [r.query, r.hour, r.asserts]), [['&tier=high', null, []], ['&tier=high&ppchain=bloomlinear,adjustments', null, ['shaders']]]);
+  assert.deepEqual(p.pairs.map((d: Any) => [d.view, d.variant, d.asserts]), [['inland', 'high-bloomlinear', ['shaders']], ['coast', 'high-bloomlinear', ['shaders']]]);
+  assert.deepEqual(m.expectedSettings({ ppchain: 'bloomlinear,adjustments' }), [{ section: 'Post Processing', key: 'chain', value: 'bloomlinear,adjustments' }]);
+  // In the full plan its base is the noon high-base boot the other tickets share: one extra boot.
+  const all = m.buildPlan();
+  assert.ok(all.runs.find((r: Any) => r.query === '&tier=high' && r.hour === null).uses.some((u: Any) => u.ticket === 'OT3-918'));
+  // Every technique in the chain is one the engine ships.
+  for (const t of 'bloomlinear,adjustments'.split(',')) {
+    const f = join(ROOT, 'openmw', 'files', 'data', 'shaders', `${t}.omwfx`);
+    if (existsSync(join(ROOT, 'openmw'))) assert.ok(existsSync(f), f);
+  }
+});
+
+test('OT3-918: shaderErrors reads OSG\'s compile/link failures, the compilers\' reserved-word errors and the fx errors, and nothing else', opts, async () => {
+  const m = await lib();
+  const bad = [
+    '[12:00:01.123 W] FRAGMENT glCompileShader "bloomlinear_nomipmap" FAILED',
+    "[12:00:01.124 W] ERROR: 0:31: 'sample' : Illegal use of reserved word",
+    "ERROR: 0:31: 'sample' : Reserved word",
+    '[12:00:01.125 W] glLinkProgram 0x5f2a10"bloomlinear" FAILED',
+    'WebGL: INVALID_OPERATION: useProgram: program not valid',
+    "[12:00:00.900 E] Failed parsing technique 'bloomlinear' unexpected token",
+    "Could not load technique, file does not exist 'shaders/bloomlinear.omwfx'",
+    'Technique bloomlinear requires GLSL version 330 which is unsupported by your hardware.',
+  ];
+  const ok = [
+    'Post-processing enabled (GLES path).',
+    'Reloaded technique : shaders/bloomlinear.omwfx',
+    '[tier] high (auto)',
+    'glCompileShader took 3 ms', // not a failure
+    '[cfg] render resolution 1280x720',
+  ];
+  assert.deepEqual(m.shaderErrors([...ok, ...bad, bad[0], `  ${bad[3]}  `]), bad, 'each error once, trimmed, in order; the rest ignored');
+  assert.deepEqual(m.shaderErrors(ok), []);
+  assert.deepEqual(m.shaderErrors(undefined), []);
+  for (const l of bad) assert.ok(m.SHADER_ERROR_RE.test(l), l);
+  // s990 reads the whole boot's console with it, records it per boot and fails the asserting run.
+  const s = readFileSync(join(WB, 'mp-scenarios', 's990-look-ab.mjs'), 'utf8');
+  assert.match(s, /out\.shaderErrors = shaderErrors\(c\?\.logMatches\?\.\(SHADER_ERROR_RE\) \?\? \[\]\);/);
+  assert.match(s, /if \(run\.asserts\?\.includes\('shaders'\)\) \{[\s\S]*?else if \(out\.shaderErrors\.length\) out\.problems\.push\(/);
+  // The page writes the chain from ?ppchain= (decoded) unless ?pp=0.
+  const html = existsSync(indexPath) ? readFileSync(indexPath, 'utf8') : '';
+  if (html) assert.ok(html.includes("var m=/[?&]ppchain=([^&]*)/.exec(location.search);") && html.includes('decodeURIComponent(m[1])'), 'the page\'s ?ppchain= switch');
 });
