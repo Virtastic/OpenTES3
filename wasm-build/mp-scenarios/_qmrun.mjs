@@ -734,7 +734,9 @@ export function clearedNote({ escort, cell, killed = [], failed = [] }) {
 // expansion (`exp`: ms_* is Morrowind's and Tribunal's both) and its id's prefix; any quest none
 // of the named lines claims is misc's, so a new id can never fall out of the matrix.
 
-const MW_MAIN = /^(a\d|b\d[a-z]?|c\d)_/;
+// OT3-438 (audit Phase 1 coverage): CX_BackPath, the Wraithguard back path, is the main quest's
+// too; `c\d` alone left it in misc.
+const MW_MAIN = /^(a\d|b\d[a-z]?|c[\dx])_/;
 const MW_GUILDS = /^(fg|mg|tg|mt)_/;
 const MW_HOUSES = /^(hh|hr|ht|tt)_/;
 const MW_IMPERIAL = /^(ic\d*|il|eb|blades)_/;
@@ -771,6 +773,25 @@ export function presetFilter(env) {
   const p = PRESETS[name];
   if (!p) throw new Error(`QUEST_PRESET "${name}" is none of ${PRESET_NAMES.join(', ')} (or all)`);
   return p.test;
+}
+
+/** OT3-438 (audit Phase 1): named QUEST_FILTER values, so a chain names the set instead of copying
+ *  a regex. `phase1` is the audit's Phase 1 exit as a matrix run: the whole main quest (every
+ *  a*_/b*_/c*_ line and CX_BackPath, the main slice), the whole Fighters Guild line (every run up to
+ *  f8a771dc had it), and the first contract of every other faction that s480-s488, s493 and s987
+ *  play by hand (Mages, Thieves, Legion, Cult, Temple, Morag Tong, the three Houses, the East Empire
+ *  Company's CO_1). The filter the runs used before, '^(a1_|a2_|b[1-8]_|c3_|fg_|ee_)', left out
+ *  CX_BackPath, C2_Sunder and C0_Act_C*, and its `ee_` matched no plan (the Company's ids are co_*).
+ *  Any other value is a regex on the plan id, as before. */
+export const NAMED_FILTERS = Object.freeze({
+  phase1: '^(a\\d_|b\\d[a-z]?_|c[\\dx]_|fg_|mg_bcshrooms$|tg_diamonds$|il_widowland$|ic1_marshmerrow$|tt_compassion$|mt_writoran$|hr_mudcrabnest$|ht_muck$|hh_indesp1$|co_1$)',
+});
+
+/** The plan-id filter QUEST_FILTER names (null: none). Case-insensitive, as s710 always read it. */
+export function questFilter(env) {
+  const v = String(env?.QUEST_FILTER ?? '').trim();
+  if (!v) return null;
+  return new RegExp(NAMED_FILTERS[v.toLowerCase()] ?? v, 'i');
 }
 
 /** Merge the slice JSONs of one mode (`parts`: [{ preset, file, json }], json null when the slice

@@ -70,7 +70,7 @@ import { basename, isAbsolute, join } from 'node:path';
 import { BOOT, RETAIL, ROOT } from './_phase.mjs';
 import { countOf, factionOf } from './_journey.mjs';
 import { snap, stepLeaks } from './_isolation.mjs';
-import { adoptOpenTalk, afterHit, awayFrom, backToSpeaker, DEATH_LOG_MS, deathsOf, diedNote, diedSince, emptyVerdict, fallbackPath, fetchLine, followerNote, followerReady, freshPerPlan, greetingInfo, hourNear, keepAliveHp, keepAliveOn, keptAliveNote, killHit, killSpots, leaveAhead, matrixPath, offSpot, restHoursTo, seamOrder, splitWhy, stepPassed, talkAgainAfterDeath, unofferedTopic, unseenAction, viaFor } from './_qmrun.mjs';
+import { adoptOpenTalk, afterHit, awayFrom, backToSpeaker, DEATH_LOG_MS, deathsOf, diedNote, diedSince, emptyVerdict, fallbackPath, fetchLine, followerNote, followerReady, freshPerPlan, greetingInfo, hourNear, keepAliveHp, keepAliveOn, keptAliveNote, killHit, killSpots, leaveAhead, matrixPath, offSpot, questFilter, restHoursTo, seamOrder, splitWhy, stepPassed, talkAgainAfterDeath, unofferedTopic, unseenAction, viaFor } from './_qmrun.mjs';
 import { localsOf } from './_mwread.mjs';
 import { bot, changeCellAndBack, choose, clearWindows, closeAll, goodbye, pickTopic, stageExpr, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 import { toughen } from './_journey.mjs';
@@ -91,7 +91,8 @@ const BUDGET_MIN = Number(process.env.QUEST_BUDGET_MIN ?? 720);
 export const timeoutMs = BUDGET_MIN * 60_000;
 const ON = /^(1|true|on|yes)$/i.test(process.env.QUEST_MATRIX ?? '');
 const MODE = process.env.QUEST_MODE === 'pair' ? 'pair' : 'solo';
-const FILTER = process.env.QUEST_FILTER ? new RegExp(process.env.QUEST_FILTER, 'i') : null;
+// QUEST_FILTER is a regex on the plan id, or a name from _qmrun.mjs NAMED_FILTERS (phase1, OT3-438).
+const FILTER = questFilter(process.env);
 // OT3-645: QUEST_PRESET names a slice of the full matrix (_qmrun.mjs PRESETS; the slices hold every
 // plan exactly once); QUEST_FILTER narrows it further. An unknown name throws here, at load.
 const PRESET = presetFilter(process.env);

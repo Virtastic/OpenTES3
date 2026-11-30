@@ -556,14 +556,26 @@ none of the named lines claims belongs to `misc`, so a new id can never fall out
 
 | preset | holds | plans | with steps | steps | solo (est.) | pair (est.) |
 |---|---|---|---|---|---|---|
-| `main` | Morrowind main quest (`a*_`, `b*_`, `c*_`) | 103 | 103 | 268 | 1.3 h | 2.6 h |
+| `main` | Morrowind main quest (`a*_`, `b*_`, `c*_`, `cx_`) | 104 | 104 | 273 | 1.3 h | 2.6 h |
 | `guilds` | Fighters, Mages and Thieves Guild, Morag Tong (`fg_ mg_ tg_ mt_`), plus the 7 rank-ups and 7 readmissions | 160 | 156 | 416 | 2.0 h | 4.0 h |
 | `houses` | Great Houses Hlaalu, Redoran and Telvanni, and the Temple (`hh_ hr_ ht_ tt_`) | 133 | 130 | 450 | 2.0 h | 4.0 h |
 | `imperial` | Imperial Cult, Legion, East Empire Company, Blades (`ic*_ il_ eb_ blades_`) | 144 | 139 | 294 | 1.5 h | 3.1 h |
 | `tribunal` | every Tribunal quest (`tr_*`, Tribunal's `ms_*`, `merc_*`) | 59 | 57 | 264 | 1.1 h | 2.2 h |
 | `bloodmoon` | every Bloodmoon quest (`bm_*`, `co_*`) | 67 | 67 | 395 | 1.6 h | 3.1 h |
-| `misc` | every other Morrowind quest (`ms_ mv_ town_ va_ da_ rules_ ...`) | 106 | 103 | 386 | 1.7 h | 3.4 h |
+| `misc` | every other Morrowind quest (`ms_ mv_ town_ va_ da_ rules_ ...`) | 105 | 102 | 381 | 1.7 h | 3.3 h |
 | **all** | | **772** | **755** | **2473** | **11.2 h** | **22.4 h** |
+
+CX_BackPath (the Wraithguard back path) was in `misc` until OT3-438's coverage audit (2026-11-30):
+`main` read `c\d_` only. The per-slice step counts above are from that day's plans.
+
+**The audit's Phase 1 set (OT3-438)**: `QUEST_FILTER=phase1` (`_qmrun.mjs NAMED_FILTERS`) selects the
+main slice, the whole Fighters Guild line and the first contract of every other faction (mg_bcshrooms,
+tg_diamonds, il_widowland, ic1_marshmerrow, tt_compassion, mt_writoran, hr_mudcrabnest, ht_muck,
+hh_indesp1, co_1): 146 plans, 402 steps, about 1.9 h solo and 3.8 h pair. It replaces the filter
+every run up to f8a771dc used, `'^(a1_|a2_|b[1-8]_|c3_|fg_|ee_)'` (129 plans), which left out
+cx_backpath, c2_sunder, c0_act_c, c0_act_c_expo and every first contract but the Fighters Guild's,
+and whose `ee_` matched nothing. Any other QUEST_FILTER value is a regex on the plan id, as before.
+The coverage map is docs/AUDIT-PHASE1-COVERAGE.md.
 
 The estimates use `_qmrun.mjs soloSeconds`: 15 s per plan (the fresh character's join) plus 11.7 s
 per step, fitted to the f8a771dc solo run (128 plans with 356 steps in 6129 s). Pair took twice as

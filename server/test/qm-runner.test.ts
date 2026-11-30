@@ -87,6 +87,8 @@ interface Lib {
   presetsOf?: (p: Plan) => string[];
   presetFilter?: (env: Record<string, string | undefined>) => ((p: Plan) => boolean) | null;
   soloSeconds?: (p: Plan) => number;
+  NAMED_FILTERS?: Record<string, string>;
+  questFilter?: (env: Record<string, string | undefined>) => RegExp | null;
   mergeMatrices?: (mode: string, parts: { preset: string; file: string; json: MatrixJson | null }[]) => Merged;
   mergedLine?: (m: Merged) => string;
 }
@@ -1027,10 +1029,54 @@ test('OT3-645: on the retail masters the slices hold all 772 plans exactly once,
   }
   assert.deepEqual(wrong.slice(0, 10), [], `every plan in exactly one slice (${wrong.length} not)`);
   const counts = Object.fromEntries(PRESET_NAMES!.map((n) => [n, by[n]!.length]));
-  assert.deepEqual(counts, { main: 103, guilds: 160, houses: 133, imperial: 144, tribunal: 59, bloodmoon: 67, misc: 106 });
+  assert.deepEqual(counts, { main: 104, guilds: 160, houses: 133, imperial: 144, tribunal: 59, bloodmoon: 67, misc: 105 });
   for (const n of PRESET_NAMES!) {
     const h = by[n]!.reduce((a, p) => a + soloSeconds!(p), 0) / 3600;
     assert.ok(h < 3, `${n}: ${h.toFixed(2)} h solo by the f8a771dc fit`);
   }
   assert.ok(by.guilds!.some((p) => p.kind === 'rank') && by.guilds!.some((p) => p.kind === 'readmit'), 'the rank-ups and readmissions are played');
+});
+
+test('OT3-438: QUEST_FILTER names a set (phase1) or is a regex on the plan id, case-insensitive', { skip }, async () => {
+  const { NAMED_FILTERS, questFilter } = await load();
+  assert.equal(typeof questFilter, 'function', '_qmrun.mjs exports questFilter');
+  assert.equal(questFilter!({}), null);
+  assert.equal(questFilter!({ QUEST_FILTER: '  ' }), null);
+  assert.equal(questFilter!({ QUEST_FILTER: 'phase1' })!.source, NAMED_FILTERS!.phase1);
+  assert.equal(questFilter!({ QUEST_FILTER: 'Phase1' })!.source, NAMED_FILTERS!.phase1);
+  const lit = questFilter!({ QUEST_FILTER: '^fg_' })!;
+  assert.ok(lit.test('FG_RatHunt') && !lit.test('mg_bcshrooms'), 'a literal regex, case-insensitive');
+  const p1 = questFilter!({ QUEST_FILTER: 'phase1' })!;
+  for (const id of ['a1_2_antabolisinformant', 'b8_meetvivec', 'b2b_dutadalk', 'c3_destroydagoth', 'cx_backpath', 'fg_rathunt', 'mg_bcshrooms', 'co_1', 'hh_indesp1'])
+    assert.ok(p1.test(id), `phase1 holds ${id}`);
+  for (const id of ['co_10', 'mg_escortscholar1', 'hh_indesp2', 'tr_dbattack', 'bm_smugglers', 'ms_fargothring'])
+    assert.ok(!p1.test(id), `phase1 leaves out ${id} (not a first contract)`);
+  const s710 = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
+  assert.match(s710, /const FILTER = questFilter\(process\.env\)/, 's710 reads QUEST_FILTER through questFilter');
+});
+
+const MW438 = [process.env.OMW_MWDATA, join(process.cwd(), '..', 'play', 'mwdata')].find((d) => !!d && existsSync(join(d, 'Morrowind.esm')));
+test('OT3-438: on the retail masters phase1 is the main slice, the Fighters Guild line and one first contract per other faction', { skip: skip || (MW438 ? false : 'no play/mwdata') }, async () => {
+  const { NAMED_FILTERS, PRESETS, questFilter } = await load();
+  // @ts-expect-error plain ESM tool, no types
+  const { buildPlans } = await import('../tools/quest-plans.mjs');
+  // @ts-expect-error plain ESM tool, no types
+  const { defaultContentList } = await import('../tools/content-args.mjs');
+  const plans: Plan[] = buildPlans(defaultContentList(MW438!)).plans;
+  const quests = plans.filter((p) => p.kind === 'quest');
+  const f = questFilter!({ QUEST_FILTER: 'phase1' })!;
+  const sel = new Set(quests.filter((p) => f.test(p.id)).map((p) => p.id));
+  const main = quests.filter((p) => PRESETS!.main!.test(p));
+  assert.deepEqual(main.filter((p) => !sel.has(p.id)).map((p) => p.id), [], 'every main-slice plan is in phase1');
+  assert.ok(main.some((p) => p.id === 'cx_backpath'), 'CX_BackPath (the Wraithguard back path) is in the main slice');
+  const fg = quests.filter((p) => /^fg_/.test(p.id));
+  assert.deepEqual(fg.filter((p) => !sel.has(p.id)).map((p) => p.id), [], 'the whole Fighters Guild line');
+  const firsts = ['mg_bcshrooms', 'tg_diamonds', 'il_widowland', 'ic1_marshmerrow', 'tt_compassion', 'mt_writoran', 'hr_mudcrabnest', 'ht_muck', 'hh_indesp1', 'co_1'];
+  const rest = [...sel].filter((id) => !main.some((p) => p.id === id) && !/^fg_/.test(id)).sort();
+  assert.deepEqual(rest, [...firsts].sort(), 'beyond main and fg_, exactly the first contracts s480-s488 and s987 play');
+  assert.equal(sel.size, main.length + fg.length + firsts.length);
+  // Every alternative of the named filter selects a plan: no dead prefix like the old `ee_`.
+  const alts = NAMED_FILTERS!.phase1!.replace(/^\^\(|\)$/g, '').split('|');
+  for (const a of alts) assert.ok(quests.some((p) => new RegExp(`^(${a})`, 'i').test(p.id)), `phase1's "${a}" selects no plan`);
+  assert.ok(!quests.some((p) => /^ee_/i.test(p.id)), 'no retail plan id starts ee_ (the old filter\'s East Empire guess; the Company is co_*)');
 });
