@@ -151,6 +151,8 @@ export const SKY_TEXMAT = { textureMatrixUniforms: '0' };
 // water, magic effects, glowing runes; or a static UV transform) get textureMatrixUniforms from
 // ShaderVisitor::createProgram: the units of their textures (the xxxMapUV values) with a TexMat.
 // A UVController covers every texture on its UV set, so all the material's units are listed.
+// OT3-963: the materials the distortion bin's DISTORTION 1 variant is baked for (permutations()).
+export const DISTORTION_MATERIALS = ['diffuse', 'alpha-tested', 'alpha-blended', 'additive'];
 export const OBJECT_TEXMAT_MATERIALS = ['diffuse', 'diffuse+glow', 'alpha-tested', 'alpha-blended', 'alpha-blended+tested', 'additive', 'diffuse+normal'];
 export function texMatUnits(defines) {
   const units = new Set();
@@ -186,12 +188,20 @@ export function permutations() {
   // which OSG inserts after the expansion (withOsgDefines): the character preview sets
   // FORCE_OPAQUE 1 on its root and 0 on blended parts (characterpreview.cpp:141, :252). The
   // vertex shader imports nothing, so these programs share the material's vertex source.
-  // DISTORTION (postprocessor.cpp:170) needs a NIF distortion property retail meshes lack.
+  // DISTORTION (postprocessor.cpp:170) needs a NIF distortion property retail meshes lack (below).
   for (const [label, force] of [['diffuse', '1'], ['untextured', '1'], ['diffuse+normal', '1'], ['diffuse+normal+specular', '1'],
     ['diffuse+env', '1'], ['diffuse+glow', '1'], ['alpha-tested', '1'], ['alpha-tested+a2c', '1'], ['alpha-tested+normal', '1'],
     ['alpha-blended', '0'], ['alpha-blended+tested', '0'], ['additive', '0']]) {
     const d = materialDefines(OBJECT_MATERIALS[label]), id = nextId++, l = `objects ${label} (character preview FORCE_OPAQUE ${force})`;
     out.push(['objects.vert', d, l, [id]], ['objects.frag', d, l, [id], `#define FORCE_OPAQUE ${force}\n`]);
+  }
+  // OT3-963: the distortion bin's own variant (DISTORTION 1 from the bin prototype's stateset,
+  // postprocessor.cpp:170), for the materials a mod's distortion mesh takes: 'diffuse' is s1020's
+  // fixture (_distort.mjs), the others are the usual glass / haze / heat shimmer setups. Without
+  // these the bin's draws have no module on WebGPU ("[gpu] wgsl miss" and nothing drawn).
+  for (const label of DISTORTION_MATERIALS) {
+    const d = materialDefines(OBJECT_MATERIALS[label]), id = nextId++, l = `objects ${label} (distortion bin DISTORTION 1)`;
+    out.push(['objects.vert', d, l, [id]], ['objects.frag', d, l, [id], '#define DISTORTION 1\n']);
   }
   // groundcover: ShaderVisitor with the "groundcover" prefix (mwrender/groundcover.cpp), alpha-tested grass
   for (const [label, m] of Object.entries({ 'grass': { alphaFunc: GL.GEQUAL }, 'grass+a2c': { alphaFunc: GL.GEQUAL, a2c: true },

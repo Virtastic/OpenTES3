@@ -485,9 +485,11 @@ test('OT3-248: OSG import_defines insertion (withOsgDefines) as the bridge does 
   assert.equal(m.withOsgDefines('\n  #version 300 es\r\nvoid main(){}', '#define A\n'),
     '#version 300 es \n#define A\n\n  // following version spec has been automatically reassigned to start of source list: #version 300 es \nvoid main(){}');
   assert.equal(m.withOsgDefines('void main(){}\n', '#define A 1\n'), '#define A 1\nvoid main(){}\n');
-  // the character preview's objects.frag variants are programs of their own
+  // the character preview's objects.frag variants are programs of their own, and so is the
+  // distortion bin's (OT3-963, s1020)
   const fo = m.permutations().filter((p: Any) => p[4]);
-  assert.ok(fo.length >= 10 && fo.every((p: Any) => p[0] === 'objects.frag' && /^#define FORCE_OPAQUE [01]\n$/.test(p[4])));
+  assert.ok(fo.length >= 10 && fo.every((p: Any) => p[0] === 'objects.frag' && /^#define (FORCE_OPAQUE [01]|DISTORTION 1)\n$/.test(p[4])));
+  assert.ok(fo.filter((p: Any) => /FORCE_OPAQUE/.test(p[4])).length >= 10);
 });
 
 test('OT3-248: captured permutation keys pair into programs; lone stages, stereo-only and known keys are left out', opts, async () => {

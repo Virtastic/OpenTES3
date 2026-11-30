@@ -1295,6 +1295,18 @@ OpenMW, yaml-cpp, MyGUI headers for the bridge): `wgpu_scene.cpp`, `wg_post.cpp`
   Host tests: scene_logic_test (planDistortionPass,
   planInnerResume, InnerTargetMark), wg_post_test (the distortion unit); source guards
   `server/test/webgpu-distortion.test.ts`. Needs an `OMW_WEBGPU=1` bake.
+  **Acceptance: s1020** (`wasm-build/mp-scenarios/s1020-distortion-bin.mjs`, 2026-11-30, never run),
+  per renderer pass (`HARNESS_RENDERER=both`). Its fixture (`_distort.mjs`) is a single-player mod
+  built at run time from scratch: a 4.0.0.2 NIF whose root carries `omw:data`
+  `{"shader":{"distortion":{"strength":1}}}`, a billboard square with a pure white texture (rg = +1,
+  the scene shifted by 0.14 of the screen right and up), placed 60 u ahead of the camera by its
+  Lua (a Static record from `world.createRecord`). The verdict compares the same view without the
+  mesh, with it and without again: the view behind the square must be the scene shifted by that
+  offset (a flat fill, the bug's signature, and a flipped axis are named), the rest unchanged.
+  The bin's draws need the `DISTORTION 1` variant of their material in the bake: permutations.mjs
+  `DISTORTION_MATERIALS` (diffuse, the fixture's; alpha-tested, alpha-blended, additive) adds three
+  objects.frag modules (diffuse and alpha-blended share one) to the host corpus (130 sources, all
+  translate), so wgsl/out must be regenerated before the bake.
 - **The opaque depth (OT3-984, 2026-11-28, unbaked).** GL's `TransparentDepthBinCallback`
   (`mwrender/transparentpass.cpp`) blits the scene depth into FBO_OpaqueDepth (this frame's
   Tex_OpaqueDepth) after the opaque bins and before the transparent bin draws; soft particles (the
