@@ -245,3 +245,67 @@ test('OT3-253: s1011 is wired: an interior, both renderers, two tours, the buffe
   assert.ok(s.includes('SCENARIOS="s1011"') && s.includes('HARNESS_RENDERER=webgpu'));
   assert.ok(read('docs/WEBGPU.md').includes('s1011-webgpu-gui'));
 });
+
+test('OT3-962: s1012 shoots the depth view, the bloom and the chimney smoke at fixed views', opts, async () => {
+  const { DEPTH_PLAN, CHAINS, VIEWS, viewOf } = await lib();
+  const walk = await import(join(WB, 'webgpu-walk.mjs'));
+  for (const s of DEPTH_PLAN.shots) {
+    assert.ok(CHAINS[s.chain], `${s.shot}: chain ${s.chain}`);
+    assert.ok(viewOf(s.view), `${s.shot}: view ${s.view}`);
+    if (s.depthView) assert.deepEqual(CHAINS[s.chain], ['debug'], `${s.shot}: a depth view is debug alone`);
+  }
+  assert.ok(DEPTH_PLAN.shots.some((s: Any) => s.shot === 'bloom' && CHAINS[s.chain].includes('bloomlinear')));
+  assert.ok(DEPTH_PLAN.shots.some((s: Any) => s.view === 'chimney' && s.chain === 'adjustments'), 'the soft particles under the default chain');
+  // The chimney view looks from the walk's street spot at the chimney smoke ref (Morrowind.esm).
+  const ch = VIEWS.chimney;
+  assert.equal(ch.x, walk.SPOTS.street.x); assert.equal(ch.y, walk.SPOTS.street.y);
+  assert.equal(ch.yaw, walk.yawTo(ch, { x: -11000.8, y: -69713.2 }));
+  assert.ok(ch.pitch < 0, 'it looks up at the smoke');
+  const page = read('play/index.html');
+  assert.ok(page.includes("(/[?&]nosoft=1\\b/.test(location.search) ? '' : 'soft particles = true\\n')"), 'soft particles are on by default');
+  const debug = read('fsroot/resources/vfs/shaders/debug.omwfx');
+  assert.match(debug, /uniform_bool uDisplayDepth \{\s*header = [^\n]*\n\s*default = true;/, "debug's depth view is on by default");
+  assert.ok(debug.includes('omw_GetLinearDepth(omw_TexCoord) / omw.far * uDepthFactor'));
+  assert.ok(read('fsroot/resources/vfs/shaders/bloomlinear.omwfx').includes('bool is_sky = (omw_GetLinearDepth(omw_TexCoord) > omw.far*0.999);'), 'bloomlinear reads the same depth');
+});
+
+test('OT3-962: a depth view must separate sky from geometry, and agree across the renderers', opts, async () => {
+  const { depthViewStats, depthViewProblems, skyAgree, bandLum } = await lib();
+  const img = (w: number, h: number, f: (x: number, y: number) => number) => {
+    const data = new Uint8Array(w * h * 4);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const v = f(x, y), o = (y * w + x) * 4; data[o] = data[o + 1] = data[o + 2] = v; data[o + 3] = 255; }
+    return { width: w, height: h, data };
+  };
+  const horizon = img(20, 10, (_x, y) => (y < 4 ? 255 : Math.round(((9 - y) / 9) * 120)));
+  const st = depthViewStats(horizon);
+  assert.equal(st.farShare, 0.4); assert.equal(st.topLum, 255); assert.ok(st.bottomLum < 20);
+  assert.deepEqual(depthViewProblems(st), []);
+  assert.match(depthViewProblems(depthViewStats(img(20, 10, () => 255))).join(), /pre-OT3-962/, 'all far: the old WebGL2 picture');
+  assert.match(depthViewProblems(depthViewStats(img(20, 10, () => 30))).join(), /no sky in view/);
+  assert.match(depthViewProblems(depthViewStats(img(20, 10, (_x, y) => (y < 4 || y >= 8 ? 255 : 40)))).join(), /taken for sky/);
+  assert.equal(bandLum(horizon, 0, 2), 255);
+  assert.equal(skyAgree({ farShare: 0.4 }, { farShare: 0.43 }).agree, true);
+  assert.match(skyAgree({ farShare: 0.4 }, { farShare: 0.99 }).reason, /apart/);
+  assert.equal(skyAgree(null, { farShare: 0.4 }).agree, false);
+});
+
+test('OT3-962: the WebGL2 opaque-depth line is the one transparentpass.cpp logs', opts, async () => {
+  const { glDepthProblems, GL_DEPTH_OK_RE, GL_DEPTH_FAIL_RE } = await lib();
+  const src = read('openmw/apps/openmw/mwrender/transparentpass.cpp');
+  assert.ok(src.includes('Log(Debug::Info) << "Opaque depth copy: WebGL2 depth blit "') && src.includes('<< tex->getTextureWidth() << "x" << tex->getTextureHeight() << " ok"'));
+  assert.ok(src.includes('Log(Debug::Warning) << "Opaque depth copy: WebGL2 depth blit raised 0x"'));
+  const ok = '[12:00:01.123 I] Opaque depth copy: WebGL2 depth blit 1280x720 ok';
+  const bad = '[12:00:01.123 W] Opaque depth copy: WebGL2 depth blit raised 0x502; soft particles and the distortion mask read no depth';
+  assert.match(ok, GL_DEPTH_OK_RE); assert.match(bad, GL_DEPTH_FAIL_RE);
+  assert.deepEqual(glDepthProblems([ok]), []);
+  assert.match(glDepthProblems([ok, bad]).join(), /copy failed/);
+  assert.match(glDepthProblems([]).join(), /never ran/);
+});
+
+test('OT3-962: s1012 is wired: depth views judged per renderer, the sky shares compared, the WebGL2 copy line', opts, async () => {
+  const s = read('wasm-build/mp-scenarios/s1012-webgpu-depth.mjs');
+  assert.ok(s.includes('depthViewProblems(shot.depth)') && s.includes('skyAgree(a?.depth, b?.depth)'));
+  assert.ok(s.includes("if (renderer === 'webgl2') out.problems.push(...glDepthProblems(c.logMatches(/Opaque depth copy/)));"));
+  assert.ok(s.includes('const skip = acceptSkip(ctx);') && s.includes('SCENARIOS="s1012"'));
+  assert.ok(read('docs/WEBGPU.md').includes('s1012-webgpu-depth'));
+});

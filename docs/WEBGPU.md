@@ -1342,6 +1342,24 @@ OpenMW, yaml-cpp, MyGUI headers for the bridge): `wgpu_scene.cpp`, `wg_post.cpp`
   transparentpass.cpp, OMW_WEBGPU-only); acceptance: s989-style smoke/steam against geometry
   side by side with WebGL2.
 
+**Acceptance of OT3-962: s1012-webgpu-depth (2026-11-30, written, never run).** One retail client per
+renderer on one engine (s1010's way: `_abrun.mjs`, the chain toggled through `pp:`), Seyda Neen at
+noon in Clear: at the horizon (`VIEWS.inland`) the debug depth view (`omw_GetLinearDepth / far`, the
+function bloomlinear's `is_sky` reads), bloomlinear + adjustments and adjustments; at the chimney
+(`VIEWS.chimney`: up at Morrowind.esm's `active_chimney_smoke02` over the roof east of the street) the
+smoke under the default chain and the depth view. Each depth view must separate sky from geometry
+(`depthViewProblems`: some far pixels, not nearly all of them -- the pre-OT3-962 WebGL2 picture --
+and the ground near the camera not far) and the two renderers must agree on the sky's share within
+5 % (`skyAgree`); every pair within s989's provisional thresholds; on WebGL2 `transparentpass.cpp`'s
+`Opaque depth copy: WebGL2 depth blit WxH ok` and no `raised 0x`; on WebGPU no validation error, not
+recorded or device lost. The bloom's lift of the sky and ground bands is reported. Contact sheet
+`harness-out/s1012/index.html`.
+
+```
+SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:webgpu-<tag> PEER_TAG=openmw-mp:tier2 \
+  HARNESS_RENDERER=webgpu HARNESS_GPU=intel SCENARIOS="s1012" LOG=<file> bash ci/jenkins/run-harness.sh
+```
+
 **Left (needs a bake):** rerun `permutations.mjs` + `wgsl-bake.mjs` (the omwfx vertex modules
 change: `omw_wgFlipY`; OT3-921 changes every module), then verify that the engine's omwfx sources
 hash to the baked ones (else the copy fallback runs: `__omwWgslMisses` has the sources to bake),

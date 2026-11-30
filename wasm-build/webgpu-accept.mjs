@@ -30,6 +30,11 @@ export const SEYDA_REGIONS = ['Bitter Coast Region'];
 export const VIEWS = {
   inland: { ...lookPose('inland'), what: 'inland to the horizon from the Seyda Neen start: sky over distant land' },
   street: { ...lookPose('street'), what: 'east down the Seyda Neen street: buildings, their shadows, the sky' },
+  // OT3-962/984: the chimney smoke of the house east of the street (Morrowind.esm, cell -2,-9:
+  // active_chimney_smoke02 at -11000.8,-69713.2,728.2, a particle system) from 350 u down the
+  // street (webgpu-walk.mjs SPOTS.street), looking up at it: the smoke where it leaves the stack
+  // and crosses the roof is where soft particles fade into geometry.
+  chimney: { spot: 'street', x: -11945, y: -69563, z: 120, yaw: 99.04, pitch: -26, what: 'up at the chimney smoke over the roof east of the Seyda Neen street (soft particles against geometry)' },
 };
 
 /** A view by name, or throws (the plans name only views that exist). */
@@ -267,6 +272,92 @@ export function guiBufferProblems(lines) {
   const pipes = pick(PIPELINES_LATE_RE);
   if (pipes.length) out.push(`pipelines were created during the second tour (${pipes.length} line(s)), first: ${pipes[0].slice(0, 160)}`);
   return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// OT3-962: the opaque depth on WebGL2 (bloomlinear's sky test, the debug depth view, soft
+// particles). s1012.
+
+/**
+ * s1012's plan: one boot per renderer on the default page, the chain toggled live (pp:). At the
+ * horizon: `depth` (debug alone: omw_GetLinearDepth / far, the very function bloomlinear's is_sky
+ * reads, sky white), `bloom` (bloomlinear, adjustments) and `base` (adjustments). At the chimney:
+ * `soft` (adjustments; soft particles are on by default, play/index.html) and `soft-depth`
+ * (debug: the roof against the sky in the depth the particles fade by).
+ */
+export const DEPTH_PLAN = {
+  shots: [
+    { view: 'inland', shot: 'depth', chain: 'debug', depthView: true, what: 'the debug depth view at the horizon: the depth bloomlinear\'s sky test reads' },
+    { view: 'inland', shot: 'bloom', chain: 'bloom', what: 'bloomlinear at the horizon: the sky blooms at uSkyFactor, the land only above the threshold' },
+    { view: 'inland', shot: 'base', chain: 'adjustments', what: 'the default chain at the horizon (bloom\'s baseline)' },
+    { view: 'chimney', shot: 'soft', chain: 'adjustments', what: 'chimney smoke against the roof: soft particles fading into geometry' },
+    { view: 'chimney', shot: 'soft-depth', chain: 'debug', depthView: true, what: 'the depth view at the chimney: the roof against the sky' },
+  ],
+};
+
+/** Mean luminance of rows [y0, y1) of a decoded image. */
+export function bandLum(img, y0, y1) {
+  let sum = 0, n = 0;
+  for (let y = Math.max(0, y0); y < Math.min(img.height, y1); y++) {
+    for (let x = 0; x < img.width; x++) {
+      const o = (y * img.width + x) * 4;
+      sum += 0.2126 * img.data[o] + 0.7152 * img.data[o + 1] + 0.0722 * img.data[o + 2];
+      n++;
+    }
+  }
+  return n ? Math.round((sum / n) * 10) / 10 : NaN;
+}
+
+/** A depth-view shot (debug.omwfx uDisplayDepth: grey = linear depth / far, white = far):
+ *  { farShare: share of pixels at far (all channels >= FAR_MIN), topLum, bottomLum (the top and
+ *  bottom fifth of the frame) }. The HUD sits in the bottom corners; the band is the whole width. */
+export const FAR_MIN = 250;
+export function depthViewStats(img) {
+  let far = 0;
+  const n = img.width * img.height;
+  for (let i = 0; i < n; i++) {
+    const o = i * 4;
+    if (img.data[o] >= FAR_MIN && img.data[o + 1] >= FAR_MIN && img.data[o + 2] >= FAR_MIN) far++;
+  }
+  const fifth = Math.max(1, Math.round(img.height / 5));
+  return { farShare: Math.round((far / n) * 10000) / 10000, topLum: bandLum(img, 0, fifth), bottomLum: bandLum(img, img.height - fifth, img.height) };
+}
+
+/**
+ * Does the depth view separate sky from geometry? Before OT3-962 WebGL2 bound a never-written,
+ * LINEAR-filtered (so incomplete) depth texture: 0 everywhere, the far plane under reverse-Z, so
+ * every pixel read far (all white) and bloomlinear bloomed the land as sky. Fails when no pixel
+ * is far (no sky in the view: a wrong pose), when nearly every pixel is (that old picture), or
+ * when the ground near the camera reads far. Returns the problems ([]).
+ */
+export const DEPTH_LIMITS = { minFar: 0.02, maxFar: 0.95, maxBottomLum: 200 };
+export function depthViewProblems(st, lim = DEPTH_LIMITS) {
+  const out = [];
+  if (!st || !Number.isFinite(st.farShare)) return ['no depth-view statistics'];
+  if (st.farShare < lim.minFar) out.push(`only ${pct(st.farShare)} of the depth view reads far: no sky in view, or the sky has a depth`);
+  if (st.farShare > lim.maxFar) out.push(`${pct(st.farShare)} of the depth view reads far: the depth input is not the scene's (every pixel "sky", the pre-OT3-962 WebGL2 picture)`);
+  if (st.bottomLum >= lim.maxBottomLum) out.push(`the bottom of the depth view (the ground near the camera) reads ${st.bottomLum} (far is 255): the land is taken for sky`);
+  return out;
+}
+
+/** The two renderers' depth views agree on how much of the frame is sky (within `tol`). */
+export function skyAgree(a, b, tol = 0.05) {
+  if (!a || !b) return { agree: false, reason: 'a depth view is missing' };
+  const d = Math.abs(a.farShare - b.farShare);
+  return { agree: d <= tol, reason: d <= tol ? null : `the sky is ${pct(a.farShare)} of the WebGL2 depth view and ${pct(b.farShare)} of the WebGPU one (> ${pct(tol)} apart)` };
+}
+
+// WebGL2's opaque depth copy (transparentpass.cpp, OT3-962), logged once per session at Info:
+//   "Opaque depth copy: WebGL2 depth blit WxH ok", or the latched failure
+//   "Opaque depth copy: WebGL2 depth blit raised 0x...; soft particles and the distortion mask read no depth".
+export const GL_DEPTH_OK_RE = /Opaque depth copy: WebGL2 depth blit (\d+)x(\d+) ok/;
+export const GL_DEPTH_FAIL_RE = /Opaque depth copy: WebGL2 depth blit raised 0x/;
+/** What a WebGL2 client's console says about its opaque depth copy: [] or the problems. */
+export function glDepthProblems(lines) {
+  const fail = (lines ?? []).find((l) => GL_DEPTH_FAIL_RE.test(l));
+  if (fail) return [`the WebGL2 opaque depth copy failed: ${String(fail).trim().slice(0, 200)}`];
+  if (!(lines ?? []).some((l) => GL_DEPTH_OK_RE.test(l))) return ['no "Opaque depth copy: WebGL2 depth blit WxH ok" line: the copy never ran (an engine before OT3-962?)'];
+  return [];
 }
 
 // ---------------------------------------------------------------------------------------------
