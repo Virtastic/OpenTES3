@@ -122,7 +122,18 @@ visibility does not depend on the tier. `apps/openmw/mwrender/fogmanager.cpp` (O
 both ends shrink so it ends at it. No tier, and no Options-slider distance, draws land unfogged to
 the far plane.
 
-### Terrain composite maps: checked on WebGL2 (OT3-811)
+### Terrain composite maps: drawn with their own VAO, and checked on WebGL2 (OT3-811)
+**Root cause of the black land:** the web build forces vertex array objects on (the OSG patch's
+`State`, since WebGL2 has no client arrays). With VAOs on, `Geometry::drawImplementation` binds no
+VAO of its own: it writes its arrays into the *current* `VertexArrayState`, and only while that one
+still requires them. Upstream's `CompositeMapRenderer::compile` calls each pass's
+`drawImplementation` from inside the renderer's own `Drawable::draw`, whose VAS stops requiring
+arrays after the renderer's first (empty) draw. Every composite pass on WebGL2 then drew with no
+vertex arrays, and every composite map stayed black (s989 on 1d7e11cf: 58 rendered, 58 read
+black, in Seyda Neen, Balmora and Vivec; the fog hid most of it). On the web each pass now goes
+through `Drawable::draw` (its own VAO, as a RenderLeaf draws it), and the renderer's VAO is bound
+again after the passes. Desktop runs without VAOs and keeps upstream's call.
+
 s989 and s992 drew stretches of land around Balmora pure black on WebGL2 (lit on WebGPU), at the
 same spots every run, with nothing in the logs. `components/terrain/compositemaprenderer.cpp` now
 says, once per map, when a composite map a chunk draws was never rendered, lost the texture it was
@@ -442,7 +453,7 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/components/shader/shadervisitor.hpp`
 - `openmw/components/std140/ubo.hpp`
 - `openmw/components/terrain/chunkmanager.cpp` — OT3-811: composite maps know their chunk; a chunk built with black vertex colours or degenerate normals is logged
-- `openmw/components/terrain/compositemaprenderer.cpp` — OT3-917: the composite map's mip chain is rebuilt from the finished level 0 on WebGL2; OT3-248: the OMW_WEBGPU engine records the layer passes into the WebGPU texture; OT3-811: per-map checks and counts, the `web composite check` readback, unfinished immediate compiles re-queued
+- `openmw/components/terrain/compositemaprenderer.cpp` — OT3-917: the composite map's mip chain is rebuilt from the finished level 0 on WebGL2; OT3-248: the OMW_WEBGPU engine records the layer passes into the WebGPU texture; OT3-811: each pass drawn through `Drawable::draw` on the web (its own VAO; the root cause of the black composite maps), per-map checks and counts, the `web composite check` readback, unfinished immediate compiles re-queued
 - `openmw/components/terrain/compositemaprenderer.hpp` — OT3-811: a composite map's chunk and render state
 - `openmw/components/terrain/terraindrawable.cpp` — OT3-248: the OMW_WEBGPU engine hands self-culling terrain drawables to the WebGPU recorder; OT3-811: a main-camera cull checks the chunk's composite map was rendered into the texture it samples
 - `openmw/components/settings/categories/terrain.hpp` — OT3-811: `[Terrain] web composite check`

@@ -200,3 +200,38 @@ test('OT3-811 review: a composite map that made no progress waits for the next f
   assert.match(loop, /if \(node->mCompiled > before\)\s*\n\s*mCompileSet\.insert\(node\);\s*\n\s*else\s*\n\s*stalled\.push_back\(node\);/);
   assert.match(loop, /for \(auto& node : stalled\)\s*\n\s*mCompileSet\.insert\(node\);/, 'stalled maps go back after the loop');
 });
+
+// THE ROOT CAUSE (s989 on 1d7e11cf: 58 composite maps rendered on WebGL2, 58 read black, one-pass maps
+// with no blendmap too, GL error 0x0; WebGPU drew the same maps). The web build forces VAOs on
+// (osg-emscripten.patch), and with VAOs Geometry::drawImplementation sets its arrays only into the
+// CURRENT VertexArrayState and only while it requires them; compile() runs inside the renderer's own
+// Drawable::draw, whose VAS stops requiring arrays after the renderer's first (empty) draw, so every
+// pass drew with no vertex arrays. Each pass now goes through Drawable::draw (its own VAO, as a
+// RenderLeaf draws), the renderer's VAO is bound again after the passes, and desktop keeps
+// upstream's drawImplementation call.
+test('OT3-811 root cause: on the web each composite pass draws through Drawable::draw (its own VAO), desktop unchanged', engine, () => {
+  const src = readFileSync(join(TERRAIN, 'compositemaprenderer.cpp'), 'utf8');
+  const compile = body(src, 'void CompositeMapRenderer::compile(', 'void CompositeMapRenderer::setMinimumTimeAvailableForCompile');
+  const loop = body(compile, 'for (size_t i = compositeMap.mCompiled; i < compositeMap.mDrawables.size(); ++i)', 'const bool complete =');
+  assert.match(loop, /glViewport\([^;]*;\s*#ifdef __EMSCRIPTEN__[\s\S]*?\n\s*drw->draw\(renderInfo\);\s*#else\s*drw->drawImplementation\(renderInfo\);\s*#endif/,
+    'web: Drawable::draw; desktop: drawImplementation as upstream');
+  assert.doesNotMatch(loop.replace(/#else[\s\S]*?#endif/, ''), /drw->drawImplementation\(renderInfo\)/, 'no bare drawImplementation on the web');
+  // After the passes, OSG's current VAS gets its VAO bound again.
+  const after = loop.indexOf('if (osg::VertexArrayState* vas = state.getCurrentVertexArrayState())');
+  assert.ok(after > loop.lastIndexOf('++compositeMap.mCompiled;'), 'the renderer VAO is rebound after the loop');
+  assert.match(loop, /if \(osg::VertexArrayState\* vas = state\.getCurrentVertexArrayState\(\)\)\s*state\.bindVertexArrayObject\(vas\);\s*#endif/);
+  assert.match(src, /#include <osg\/VertexArrayState>/);
+  // The premise in the OSG patch: VAOs (and VBOs) are forced on in the web build.
+  const patch = join(WB, 'patches', 'osg-emscripten.patch');
+  if (existsSync(patch)) {
+    assert.match(readFileSync(patch, 'utf8'), /#elif defined\(__EMSCRIPTEN__\)[\s\S]{0,1200}?\+\s*_forceVertexArrayObject = true;/);
+  }
+});
+
+test('OT3-811 the mip probe runs only over a level 0 that read fine (a map kept black is not also counted as black mips)', engine, () => {
+  const src = readFileSync(join(TERRAIN, 'compositemaprenderer.cpp'), 'utf8');
+  const compile = body(src, 'void CompositeMapRenderer::compile(', 'void CompositeMapRenderer::setMinimumTimeAvailableForCompile');
+  assert.match(compile, /bool level0Black = false;/);
+  assert.match(compile, /\+\+sStats\.mBlack;\s*level0Black = true;/);
+  assert.match(compile, /if \(check && compositeMap\.mRenderedTextureId != 0 && !level0Black\)/);
+});

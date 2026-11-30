@@ -14,6 +14,7 @@
 #include <components/settings/values.hpp>
 #include <emscripten.h>
 #include <osg/Image>
+#include <osg/VertexArrayState>
 
 #include <iomanip>
 #include <sstream>
@@ -373,7 +374,25 @@ namespace Terrain
             renderInfo.getState()->apply();
 
             glViewport(0, 0, compositeMap.mTexture->getTextureWidth(), compositeMap.mTexture->getTextureHeight());
+#ifdef __EMSCRIPTEN__
+            // OT3-811 ROOT CAUSE: EVERY COMPOSITE MAP RENDERED BLACK ON WEBGL2 (s989 on 1d7e11cf:
+            // 58 rendered, 58 read black, in Seyda Neen, Balmora and Vivec alike; a one-pass map with
+            // no blendmap too, GL error 0x0). The web build forces vertex array objects on
+            // (osg-emscripten.patch, State: _forceVertexArrayObject, as WebGL2 has no client arrays).
+            // With VAOs on, Geometry::drawImplementation does not bind a VAO of its own: it sets its
+            // arrays into the CURRENT VertexArrayState, and only while that VAS still says
+            // getRequiresSetArrays(). Upstream calls drawImplementation here, inside this renderer's
+            // own Drawable::draw, so the current VAS is the renderer's, and draw() clears its
+            // requiresSetArrays (data variance not DYNAMIC) after the renderer's first draw, which
+            // has nothing queued (the main menu). From then on every pass drew with the renderer's
+            // VAO, which never received a vertex or texcoord array: no vertices, no fragments, and
+            // the zero-initialised RTT stayed black. Drawable::draw is what a RenderLeaf calls: it gives each pass its own
+            // VAS/VAO (created on first use, released with the pass) with its arrays set. Desktop
+            // runs without VAOs, where both calls draw the same way, so it keeps upstream's call.
+            drw->draw(renderInfo);
+#else
             drw->drawImplementation(renderInfo);
+#endif
 
             if (stateset)
                 renderInfo.getState()->popStateSet();
@@ -383,6 +402,12 @@ namespace Terrain
             if (!check)
                 compositeMap.mDrawables[i] = nullptr;
         }
+#ifdef __EMSCRIPTEN__
+        // Each pass's draw() left its own VAO bound (and a released pass's VAO is deleted later):
+        // bind the renderer's again, as OSG's record of the current VAS expects.
+        if (osg::VertexArrayState* vas = state.getCurrentVertexArrayState())
+            state.bindVertexArrayObject(vas);
+#endif
         const bool complete = compositeMap.mCompiled == compositeMap.mDrawables.size();
 
 #ifdef __EMSCRIPTEN__
@@ -400,6 +425,7 @@ namespace Terrain
         // OT3-811 readback: one row through the middle of level 0, while the map's framebuffer is
         // still the one drawn into. A map whose passes drew nothing (or drew black) reads black here.
         bool renderAgain = false;
+        bool level0Black = false;
         if (complete && check && compositeMap.mRenderedTextureId != 0)
         {
             ++sStats.mChecked;
@@ -415,6 +441,7 @@ namespace Terrain
             if (width > 0 && black * 10 >= static_cast<unsigned int>(width) * 9)
             {
                 ++sStats.mBlack;
+                level0Black = true;
                 renderAgain = compositeMap.mRetries == 0;
                 Log(Debug::Error) << "[terrain] composite map for " << chunkOf(compositeMap) << " drew black"
                                   << (compositeMap.mRetries ? " again on its second render (kept)" : "") << ": " << black
@@ -475,8 +502,10 @@ namespace Terrain
             // OT3-811 readback of the 1x1 top mip (the map's average): a map whose level 0 read fine
             // but whose mips are black shows black land only from a distance. If so, generate the
             // chain once more with the texture bound by hand (OSG's lazy bind is bypassed) and say
-            // whether that cured it.
-            if (check && compositeMap.mRenderedTextureId != 0)
+            // whether that cured it. Only over a level 0 that read fine: a map kept black after its
+            // second render has black mips of course, and was logged as "drew black again" (1d7e11cf
+            // logged both, and called that level 0 fine).
+            if (check && compositeMap.mRenderedTextureId != 0 && !level0Black)
             {
                 int top = 0;
                 for (int s = std::max(compositeMap.mTexture->getTextureWidth(), compositeMap.mTexture->getTextureHeight());
