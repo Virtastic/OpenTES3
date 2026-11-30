@@ -126,6 +126,7 @@ test('look-ab selection: tickets, variants pull their baseline in, weather switc
   assert.throws(() => m.queryOf('high', { ppchain: 'bloomlinear&evil=1' }), /not a technique list/);
   assert.throws(() => m.queryOf('high', { ppchain: '' }), /not a technique list/);
   assert.equal(m.queryOf('high', { sunglare: 1 }), '&tier=high&sunglare=1');
+  assert.equal(m.queryOf('high', { sunglare: 0 }), '&tier=high&sunglare=0');
   assert.equal(m.queryOf('high', { ppchain: 'bloomlinear,adjustments' }), '&tier=high&ppchain=bloomlinear,adjustments');
   assert.throws(() => m.buildPlan({ tickets: ['999'] }), /OT3-925, OT3-918/, 'the refusal lists the new tickets');
   assert.equal(m.queryOf('high', { vlod: 0, complevel: 1, compres: 1024 }), '&tier=high&complevel=1&compres=1024&vlod=0');
@@ -400,9 +401,10 @@ test('OT3-958: a thick weather frame that is mostly fog is still a scene for s99
   assert.match(src, /sceneStats\(img, \{ maxDominant: THICK\.has\(run\.weather\) \|\| VIEWS\[view\]\.sky \? 0\.8 : 0\.5 \}\)/);
 });
 
-// OT3-925 (b14215c9): ?sunglare=1 draws the sun flash and the glare on WebGL2. s990 shoots it
-// facing the sun at SUN_HOUR, from the hill, against the same pose without the switch, and fails
-// unless the glare draws: the variant frame brighter and warmer by the glare's own wash.
+// OT3-925 (b14215c9): [Video] web sun glare draws the sun flash and the glare on WebGL2, on by
+// default since the maintainer's call of 2026-11-30. s990 shoots the default page facing the sun at
+// SUN_HOUR, from the hill, against the same pose with ?sunglare=0 (the old look), and fails unless
+// the glare draws: the default frame brighter and warmer by the glare's own wash.
 const engineSrc = (rel: string) => join(ROOT, 'openmw', rel);
 const sunSrc = existsSync(engineSrc('apps/openmw/mwworld/weather.cpp')) && existsSync(engineSrc('apps/openmw/mwrender/renderingmanager.cpp'))
   && existsSync(engineSrc('apps/openmw/mwrender/skyutil.cpp')) && existsSync(join(WB, 'look-ab.mjs')) ? {} : { skip: 'openmw/ or wasm-build/ is not part of the server image' };
@@ -456,23 +458,27 @@ test('OT3-925: the sun model is the engine\'s, and hill-sun faces the sun inside
   assert.ok(sky.includes('blendFunc->setSource(osg::BlendFunc::SRC_ALPHA);') && sky.includes('blendFunc->setDestination(osg::BlendFunc::ONE);'), 'additive');
 });
 
-test('OT3-925: two boots at the sun\'s hour (base and ?sunglare=1), their own, the variant asserted to draw the glare', opts, async () => {
+test('OT3-925: two boots at the sun\'s hour (?sunglare=0 and the default), their own, the default asserted to draw the glare', opts, async () => {
   const m = await lib();
   const p = m.buildPlan({ tickets: ['925'] });
   assert.deepEqual(p.tickets, ['OT3-925']);
+  // The default is on (2026-11-30): the default page must draw the glare, ?sunglare=0 is the old look.
   assert.deepEqual(p.runs.map((r: Any) => [r.query, r.hour, r.weather, r.asserts]), [
-    ['&tier=high', m.SUN_HOUR, 'clear', []],
-    ['&tier=high&sunglare=1', m.SUN_HOUR, 'clear', ['glare']],
+    ['&tier=high&sunglare=0', m.SUN_HOUR, 'clear', []],
+    ['&tier=high', m.SUN_HOUR, 'clear', ['glare']],
   ]);
   for (const r of p.runs) assert.deepEqual(r.path, ['hill-coast', 'hill-isles', 'hill-sun'], 'the hill views in order, as every hill run');
-  assert.deepEqual(p.pairs.map((d: Any) => [d.view, d.base, d.variant, d.asserts]), [['hill-sun', 'high-base', 'high-sunglare', ['glare']]]);
+  assert.deepEqual(p.pairs.map((d: Any) => [d.view, d.base, d.variant, d.asserts]), [['hill-sun', 'high-nosunglare', 'high-base', ['glare']]]);
+  assert.deepEqual(m.expectedSettings({ sunglare: 0 }), [{ section: 'Video', key: 'web sun glare', value: 'false' }]);
   assert.deepEqual(m.expectedSettings({ sunglare: 1 }), [{ section: 'Video', key: 'web sun glare', value: 'true' }]);
   // In the full plan the noon base and the sun's base are two boots of the same page.
   const all = m.buildPlan();
   const highs = all.runs.filter((r: Any) => r.query === '&tier=high' && r.weather === 'clear');
   assert.deepEqual(highs.map((r: Any) => r.hour), [null, m.SUN_HOUR]);
   assert.ok(m.planMinutes(p) >= 2 * 6);
-  assert.equal(m.buildPlan({ tickets: ['925'], variants: ['high-sunglare'] }).runs.length, 2, 'the variant pulls its base in');
+  assert.equal(m.buildPlan({ tickets: ['925'], variants: ['high-base'] }).runs.length, 2, 'the variant pulls its base in');
+  // Only the sun's boot carries the glare assert: the noon high-base boot the other tickets share does not.
+  assert.deepEqual(highs.map((r: Any) => r.asserts), [[], ['glare']]);
 });
 
 test('OT3-925: glareVerdict passes the wash the engine adds and nothing else', opts, async () => {
@@ -516,10 +522,25 @@ test('OT3-925: s990 rests each boot to its own hour, judges the clocks per hour,
   assert.match(s, /\.concat\(glareFails\)/);
   assert.match(s, /maxDominant: THICK\.has\(run\.weather\) \|\| VIEWS\[view\]\.sky \? 0\.8 : 0\.5/);
   const html = m.contactSheet(m.buildPlan({ tickets: ['925'] }), [
-    { ticket: 'OT3-925', variant: 'high-base', view: 'hill-sun', file: 'a.png', frameP50: 16 },
-    { ticket: 'OT3-925', variant: 'high-sunglare', view: 'hill-sun', file: 'b.png', frameP50: 17, ssim: 0.7, diffShare: 0.9, glare: { ok: false, dLum: 0.2, dWarm: 0 } },
+    { ticket: 'OT3-925', variant: 'high-nosunglare', view: 'hill-sun', file: 'a.png', frameP50: 16 },
+    { ticket: 'OT3-925', variant: 'high-base', view: 'hill-sun', file: 'b.png', frameP50: 17, ssim: 0.7, diffShare: 0.9, glare: { ok: false, dLum: 0.2, dWarm: 0 } },
   ]);
   assert.match(html, /glare: luminance 0\.2, red - blue 0 \(NOT DRAWN\)/);
+});
+
+test('OT3-925: a boot whose frame threw names the exception, not the timeout of the next command', opts, async () => {
+  const m = await lib();
+  // The look925 run on b7c67860: the ?sunglare=1 boot's console, as the harness's jsErrors() keeps it.
+  const trap = "EXC: [pump] frame threw: TypeError: Cannot read properties of null (reading 'createQueryEXT')\n    at _emscripten_glGenQueriesEXT (http://127.0.0.1:8910/openmw.js:1:266982)";
+  assert.equal(m.engineStopped([trap]), "[pump] frame threw: TypeError: Cannot read properties of null (reading 'createQueryEXT')");
+  assert.equal(m.engineStopped(['EXC: ResizeObserver loop limit exceeded']), null, 'a page exception that did not stop the engine');
+  assert.equal(m.engineStopped([]), null);
+  assert.equal(m.engineStopped(undefined), null);
+  assert.ok(m.engineStopped(['[pump] frame threw: ' + 'x'.repeat(1000)])!.length <= 300);
+  // s990 reports it in the boot's error and fails a boot whose frame threw even when its steps passed.
+  const s = readFileSync(join(WB, 'mp-scenarios', 's990-look-ab.mjs'), 'utf8');
+  assert.match(s, /const stopped = engineStopped\(c\?\.jsErrors\?\.\(\)\);\n\s+const msg = stopped \? `the engine stopped \(\$\{stopped\}\); then: \$\{errMsg\(e\)\}` : errMsg\(e\);/);
+  assert.match(s, /if \(stopped\) \{ out\.engineStopped = stopped; out\.problems\.push\(`the engine stopped: \$\{stopped\}`\);/);
 });
 
 // OT3-918 (53e84629): bloomlinear.omwfx's `sample` locals became `texel`; the proof is a WebGL2

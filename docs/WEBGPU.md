@@ -1033,8 +1033,8 @@ Risk: low once WG6 exists.
   **WebGL2 never draws the flash or the glare either**: the wasm OSG is built for GLES3 with
   `OSG_GL3_FEATURES 0`, so `isARBOcclusionQuerySupported` is false and `QueryGeometry` issues no query
   (WebGL2 only has `ANY_SAMPLES_PASSED`): OT3-925. On this point WebGPU matches desktop, not WebGL2.
-  OT3-925 gives WebGL2 the same 4x4 grid behind `[Video] web sun glare` (off by default, `?sunglare=1`
-  for an A/B): skyutil.cpp's web-only `GridQueryGeometry`, cells from `mwrender/sunquerygrid.hpp`
+  OT3-925 gives WebGL2 the same 4x4 grid behind `[Video] web sun glare` (on by default since
+  2026-11-30, `?sunglare=0` turns it off): skyutil.cpp's web-only `GridQueryGeometry`, cells from `mwrender/sunquerygrid.hpp`
   (host-tested against `occlusionGrid` in `webgpu/test/sun_query_grid_test.cpp`). The bridge still
   records it as any `osg::QueryGeometry` (it keeps the 4-vertex quad), so WebGPU is unchanged.
 - **Particles, checked against `osgParticle::ParticleSystem::drawImplementation`** (the corner offset

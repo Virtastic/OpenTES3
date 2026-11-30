@@ -3017,10 +3017,11 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
            // and the post-processor upscales; GUI stays native. Same setting the Options
            // resolution tiers write; a user's saved value overrides this defaults layer.
            (/[?&]rs=(0?\.\d+|1(?:\.0+)?)/.test(location.search) ? 'internal render scale = ' + RegExp.$1 + '\n' : '') +
-           // OT3-925 A/B (QA only; nothing is written without the parameter, so the engine default,
-           // off, stands): ?sunglare=1 draws the sun flash and the full-screen sun glare on WebGL2
-           // (boolean occlusion queries on a 4x4 grid of the sun quad, skyutil.cpp).
-           (/[?&]sunglare=1(?:&|$)/.test(location.search) ? 'web sun glare = true\n' : '') +
+           // OT3-925 (QA only; nothing is written without the parameter, so the engine default
+           // stands: on since 2026-11-30, the sun flash and the full-screen sun glare on WebGL2 through
+           // boolean occlusion queries on a 4x4 grid of the sun quad, skyutil.cpp): ?sunglare=0 turns
+           // them off for one boot (the A/B's base), ?sunglare=1 writes the default explicitly.
+           (/[?&]sunglare=([01])(?:&|$)/.test(location.search) ? 'web sun glare = ' + (RegExp.$1 === '1' ? 'true' : 'false') + '\n' : '') +
            '[Camera]\n' +
            'viewing distance = ' + __vd + '.0\n' +  // 2 cells: radial distant-terrain vista (paired with 'distant terrain=true' below). ?vd=N overrides (QA)
            'small feature culling pixel size = 3.0\n' +

@@ -159,11 +159,15 @@ first copy is checked once (a failure latches the old no-copy draw). The web's d
 under reverse-Z). Post-processing's depth (`omw_SamplerDepth`) is `Tex_Depth`, the whole scene's, as on
 WebGPU; the transparent post-pass is not run on the web.
 WebGL2 has no `GL_SAMPLES_PASSED` and the GLES3 OSG issues no occlusion query, so the sun flash and
-the sun glare (faded by the sun's visible/total query pixels) are not drawn. `[Video] web sun glare
-= true` (off by default; the page's `?sunglare=1` for an A/B) gives the sun's queries a
-`GridQueryGeometry` (`skyutil.cpp`, OT3-925): the quad drawn as 16 cells, one boolean
-`ANY_SAMPLES_PASSED` query each, the passing-cell count standing in for the pixel count (the WebGPU
-path's substitute), with the query's depth state PROTECTED against the sky root's OVERRIDE Depth.
+the sun glare (faded by the sun's visible/total query pixels) would not be drawn. `[Video] web sun
+glare = true` (the default since 2026-11-30; the page's `?sunglare=0` turns it off for one boot)
+gives the sun's queries a `GridQueryGeometry` (`skyutil.cpp`, OT3-925): the quad drawn as 16 cells,
+one boolean `ANY_SAMPLES_PASSED` query each, the passing-cell count standing in for the pixel count
+(the WebGPU path's substitute), read a frame or more later (never a stall), with the query's depth
+state PROTECTED against the sky root's OVERRIDE Depth. It calls WebGL2's own query functions
+(`GLES3/gl3.h`) directly: `osg::GLExtensions` gets its query pointers from emscripten's
+GetProcAddress, which maps `glGenQueries` to WebGL1's `EXT_disjoint_timer_query`
+(`emscripten_glGenQueriesEXT`), absent on WebGL2 (the frame threw on `createQueryEXT`).
 
 ---
 
@@ -364,7 +368,7 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/apps/openmw/mwrender/ripples.cpp`
 - `openmw/apps/openmw/mwrender/screenshotmanager.cpp`
 - `openmw/apps/openmw/mwrender/sky.cpp`
-- `openmw/apps/openmw/mwrender/skyutil.cpp` — OT3-925: behind `[Video] web sun glare` (off by default), the sun's occlusion queries run as boolean `ANY_SAMPLES_PASSED` queries on a 4x4 grid of the sun quad (`sunquerygrid.hpp`, new), so WebGL2 can draw the sun flash and glare
+- `openmw/apps/openmw/mwrender/skyutil.cpp` — OT3-925: behind `[Video] web sun glare` (on by default since 2026-11-30; WebGL2's own query calls, not OSG's EXT-mapped pointers), the sun's occlusion queries run as boolean `ANY_SAMPLES_PASSED` queries on a 4x4 grid of the sun quad (`sunquerygrid.hpp`, new), so WebGL2 can draw the sun flash and glare
 - `openmw/apps/openmw/mwrender/transparentpass.cpp` — OT3-962: the opaque-depth blit runs on the web; OT3-984: under `OMW_WEBGPU` only, the WebGPU bridge writes the opaque depth instead (`MWRender::WebGpu::copyOpaqueDepth`), when a later draw samples it
 - `openmw/apps/openmw/mwrender/water.cpp`
 - `openmw/apps/openmw/mwsound/openaloutput.cpp`

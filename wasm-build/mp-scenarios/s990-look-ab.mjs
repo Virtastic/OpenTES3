@@ -17,11 +17,12 @@
 //   OT3-958 land fog         mid, forced Foggy: base (24576, decided by this A/B), ?fogend=16384
 //                            (the old default), ?fogend=40960;
 //                            views inland, coast, grazing
-//   OT3-925 sun glare        high, rested to hour 8 (look-ab.mjs SUN_HOUR): base, ?sunglare=1;
-//                            view hill-sun (into the sun, 7 deg below it). FAILS unless the
-//                            ?sunglare=1 frame is brighter and warmer than the base one at the
-//                            same pose (glareVerdict: the full-screen glare's orange wash), i.e.
-//                            unless the glare draws; frame cost as for every shot
+//   OT3-925 sun glare        high, rested to hour 8 (look-ab.mjs SUN_HOUR): ?sunglare=0 (the
+//                            baseline: the old WebGL2 look), base (the glare, on by default since
+//                            2026-11-30); view hill-sun (into the sun, 7 deg below it). FAILS
+//                            unless the base frame is brighter and warmer than the ?sunglare=0 one
+//                            at the same pose (glareVerdict: the full-screen glare's orange wash),
+//                            i.e. unless the glare draws; frame cost as for every shot
 //   OT3-918 bloomlinear      high: base (chain adjustments), ?ppchain=bloomlinear,adjustments;
 //                            views inland, coast. FAILS on any shader compile/link failure or
 //                            technique error in that boot's console (shaderErrors); every boot's
@@ -91,7 +92,7 @@ import { runLine } from './_trib.mjs';
 import { compareImages, decodePng, diffImage, encodePng, sceneStats } from '../image-diff.mjs';
 import { gpuProcessMemory } from '../gpu-memory.mjs';
 import { frameSummary } from '../renderer-ab.mjs';
-import { POSE_TOL, REGIONS, SETTLE_SAMPLE, SHADER_ERROR_RE, STILL_SUFFIX, VIEWS, WEATHER, buildPlan, channelMeans, contactSheet, counterDelta, faceCommand, glareVerdict,
+import { POSE_TOL, REGIONS, SETTLE_SAMPLE, SHADER_ERROR_RE, STILL_SUFFIX, VIEWS, WEATHER, buildPlan, channelMeans, contactSheet, counterDelta, engineStopped, faceCommand, glareVerdict,
   hourSpreadOf, pickSettings, planMinutes, poseCheck, poseOf, poseSpread, restHoursTo, settingsMismatch, settleVerdict, shaderErrors, snapCommand, SERVER_RULES, hourCheck } from '../look-ab.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
@@ -379,9 +380,20 @@ async function shootRun(ctx, run, plan) {
     const mem = JSON.parse(await c.eval('JSON.stringify(window.__omwMem ? { heapMb: window.__omwMem.heapMb, peakMb: window.__omwMem.peakMb } : null)').catch(() => 'null'));
     out.memory = { jsHeapUsedMb: heap ? Math.round(heap.usedSize / 1048576) : null, wasmHeapMb: mem?.heapMb ?? null, wasmPeakMb: mem?.peakMb ?? null, gpu: gpuProcessMemory(c.chromePid) };
   } catch (e) {
-    out.problems.push(`ERROR ${errMsg(e)}`);
-    ctx.log(`${run.name}: ERROR ${errMsg(e)}`);
+    // OT3-925: an engine whose frame threw answers no harness command any more, so the step that
+    // failed only says "timeout" (look925 on b7c67860: "DisableVanityMode failed: timeout", while
+    // the console said the frame threw in glGenQueriesEXT). Name the exception, not the timeout.
+    const stopped = engineStopped(c?.jsErrors?.());
+    const msg = stopped ? `the engine stopped (${stopped}); then: ${errMsg(e)}` : errMsg(e);
+    out.problems.push(`ERROR ${msg}`);
+    ctx.log(`${run.name}: ERROR ${msg}`);
+    if (stopped) out.engineStopped = stopped;
   } finally {
+    // A frame that threw fails the boot even when every step after it happened to pass.
+    if (!out.engineStopped) {
+      const stopped = engineStopped(c?.jsErrors?.());
+      if (stopped) { out.engineStopped = stopped; out.problems.push(`the engine stopped: ${stopped}`); ctx.log(`  ${run.name}: ENGINE STOPPED ${stopped}`); }
+    }
     // OT3-918: what the boot's console says about its shaders and techniques, the whole boot
     // (a technique is built at load and again on a chain change). Recorded for every boot; a run
     // with the 'shaders' assert (?ppchain=bloomlinear) fails on any.

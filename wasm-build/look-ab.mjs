@@ -97,7 +97,8 @@ export const VIEWS = {
 const VIEW_ORDER = Object.keys(VIEWS);
 
 /**
- * The tickets. variants[0] is the baseline (the default page on that tier) unless
+ * The tickets. variants[0] is the baseline (the default page on that tier; OT3-925: the page with
+ * its switch off, since the default is the thing to prove) unless
  * `baseline` names another; every other variant is diffed against it per view. `still`: views
  * shot twice 1 s apart while standing still (the shadow swim, OT3-956). `hour`: the GameHour the
  * ticket's boots rest to instead of the scenario's MEASURE_LOOK_HOUR (OT3-925's sun). A
@@ -152,14 +153,15 @@ export const TICKETS = [
     ],
   },
   {
-    // b14215c9: [Video] web sun glare (off by default) draws the sun flash and the glare on WebGL2
-    // through boolean occlusion queries on a 4x4 grid of the sun quad; ?sunglare=1 turns it on.
-    // The call is the default: the picture (and that it draws at all) against the frame cost.
-    id: 'OT3-925', what: 'the sun flash and the full-screen sun glare on WebGL2 (?sunglare=1, the 4x4 boolean occlusion query grid)',
+    // b14215c9: [Video] web sun glare draws the sun flash and the glare on WebGL2 through boolean
+    // occlusion queries on a 4x4 grid of the sun quad. On by default since the maintainer's call of
+    // 2026-11-30, so the default page is the variant that must draw the glare and ?sunglare=0 (off,
+    // the old WebGL2 look) is its baseline; the frame cost of both is reported as for every switch.
+    id: 'OT3-925', what: 'the sun flash and the full-screen sun glare on WebGL2 (the default; ?sunglare=0 is the old look without them)',
     weather: 'clear', hour: SUN_HOUR, views: ['hill-sun'],
     variants: [
-      { name: 'high-base', tier: 'high', params: {} },
-      { name: 'high-sunglare', tier: 'high', params: { sunglare: 1 }, asserts: ['glare'] },
+      { name: 'high-nosunglare', tier: 'high', params: { sunglare: 0 } },
+      { name: 'high-base', tier: 'high', params: {}, asserts: ['glare'] },
     ],
   },
   {
@@ -191,8 +193,9 @@ export const SETTING_OF = {
   shadowdist: ['Shadows', 'maximum shadow map distance', (v) => String(v)],
   refldetail: ['Water', 'reflection detail', (v) => String(v)],
   fogend: ['Fog', 'distant land fog end', (v) => String(v)],
-  // OT3-925 (b14215c9): only ?sunglare=1 writes the key; anything else leaves the engine default (off).
-  sunglare: ['Video', 'web sun glare', (v) => (Number(v) === 1 ? 'true' : '(absent)')],
+  // OT3-925: ?sunglare=0 writes false (the A/B's baseline), ?sunglare=1 true; anything else leaves
+  // the engine default (on since 2026-11-30).
+  sunglare: ['Video', 'web sun glare', (v) => (String(v) === '1' ? 'true' : String(v) === '0' ? 'false' : '(absent)')],
   // OT3-918: the post-processing chain, a comma list of technique names (?ppchain=; the page's default is adjustments).
   ppchain: ['Post Processing', 'chain', (v) => String(v)],
 };
@@ -396,6 +399,23 @@ export function shaderErrors(lines) {
     if (SHADER_ERROR_RE.test(l) && !out.includes(l)) out.push(l);
   }
   return out;
+}
+
+/**
+ * OT3-925: whether a boot's engine stopped. The page's pump reports a wasm trap or a JS exception
+ * thrown inside a frame as "[pump] frame threw: <error>" (play/index.html; the harness's
+ * jsErrors() keeps those and the page's EXC: lines). After it the engine answers no command, so
+ * every later step of the boot times out, which says nothing of the cause (look925 on b7c67860:
+ * "DisableVanityMode failed: timeout"; the console said "frame threw: TypeError: Cannot read
+ * properties of null (reading 'createQueryEXT')"). Returns the first such line's first line
+ * (trimmed, "EXC: " dropped, at most 300 characters), or null when no frame threw.
+ */
+export function engineStopped(jsErrors) {
+  for (const raw of jsErrors ?? []) {
+    const l = String(raw).split('\n')[0].trim().replace(/^EXC:\s*/, '');
+    if (/\[pump\] frame threw/.test(l)) return l.slice(0, 300);
+  }
+  return null;
 }
 
 /** The views a run poses at, in order: per spot it shoots at, that spot's views up to its last shot one. */

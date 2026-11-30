@@ -47,7 +47,9 @@
 #include <OpenThreads/Mutex>
 #include <OpenThreads/ScopedLock>
 
-#include <osg/GLExtensions>
+// OT3-925: WebGL2's own query entry points, called directly (GridQueryGeometry below). osg/GL
+// includes only GLES2/gl2.h; the queries are GLES 3.0.
+#include <GLES3/gl3.h>
 
 #include <components/settings/values.hpp>
 
@@ -111,7 +113,7 @@ namespace
     };
 
 #ifdef __EMSCRIPTEN__
-    // OT3-925 ([Video] web sun glare, off by default): the sun's occlusion queries on WebGL2.
+    // OT3-925 ([Video] web sun glare, on by default since 2026-11-30): the sun's occlusion queries on WebGL2.
     // osg::QueryGeometry::drawImplementation returns before any query on the GLES3 OSG (no
     // GL_ARB_occlusion_query; and its GL_SAMPLES_PASSED does not exist in WebGL2), so both pixel
     // counts stayed 0 and OcclusionCallback::getVisibleRatio never let the sun flash or the glare
@@ -122,6 +124,15 @@ namespace
     // geometry drawn only here. OcclusionQueryNode still decides when to query (every
     // getQueryFrameCount() frames), so the answers, read at the next query draw, are a few frames
     // late, as on desktop where OSG reads the previous query too.
+    //
+    // The queries are WebGL2's own (glGenQueries/glBeginQuery/glEndQuery/glGetQueryObjectuiv/
+    // glDeleteQueries from GLES3/gl3.h, which emscripten links to createQuery/beginQuery/...), NOT
+    // osg::GLExtensions' pointers: OSG resolves those through emscripten's GetProcAddress, whose
+    // "sloppy" lookup (system/lib/gl/gl.c) answers "glGenQueries" with emscripten_glGenQueriesEXT,
+    // WebGL1's EXT_disjoint_timer_query, which a WebGL2 context does not have. The b7c67860 bake
+    // died on it: "[pump] frame threw: TypeError: Cannot read properties of null (reading
+    // 'createQueryEXT') at _emscripten_glGenQueriesEXT", the first time the sun was queried, and
+    // every later harness command timed out (s990 look925, "DisableVanityMode failed: timeout").
     class GridQueryGeometry : public osg::QueryGeometry
     {
     public:
@@ -172,16 +183,14 @@ namespace
             constexpr std::uint32_t cellCount = MWRender::SunQueryGrid::kCells;
 
             osg::State& state = *renderInfo.getState();
-            osg::GLExtensions* ext = state.get<osg::GLExtensions>();
             const osg::Camera* camera = renderInfo.getCurrentCamera();
-            if (!mCells || !camera || !ext || !ext->glGenQueries || !ext->glBeginQuery || !ext->glEndQuery
-                || !ext->glGetQueryObjectuiv)
+            if (!mCells || !camera)
                 return;
 
             PerCamera& cam = mCameras[camera];
             if (!cam.init)
             {
-                ext->glGenQueries(static_cast<GLsizei>(cellCount), cam.ids);
+                ::glGenQueries(static_cast<GLsizei>(cellCount), cam.ids);
                 cam.contextID = state.getContextID();
                 cam.init = true;
             }
@@ -189,12 +198,12 @@ namespace
             {
                 GLuint available[cellCount] = {};
                 for (std::uint32_t c = 0; c < cellCount; ++c)
-                    ext->glGetQueryObjectuiv(cam.ids[c], queryResultAvailable, &available[c]);
+                    ::glGetQueryObjectuiv(cam.ids[c], queryResultAvailable, &available[c]);
                 if (!cam.round.answered(available, cellCount))
                     return; // not answered yet: the previous count stands, no new round
                 GLuint answers[cellCount] = {};
                 for (std::uint32_t c = 0; c < cellCount; ++c)
-                    ext->glGetQueryObjectuiv(cam.ids[c], queryResult, &answers[c]);
+                    ::glGetQueryObjectuiv(cam.ids[c], queryResult, &answers[c]);
                 storeCount(camera, MWRender::SunQueryGrid::countPassed(answers, cellCount));
             }
 
@@ -210,9 +219,9 @@ namespace
             const std::uint32_t cells = std::min<std::uint32_t>(cellCount, mCells->getNumPrimitiveSets());
             for (std::uint32_t c = 0; c < cells; ++c)
             {
-                ext->glBeginQuery(anySamplesPassed, cam.ids[c]);
+                ::glBeginQuery(anySamplesPassed, cam.ids[c]);
                 mCells->getPrimitiveSet(c)->draw(state, usingVbo);
-                ext->glEndQuery(anySamplesPassed);
+                ::glEndQuery(anySamplesPassed);
             }
             cam.round.issued();
             if (usingVbo && !usingVao)
@@ -231,9 +240,11 @@ namespace
             {
                 if (!state || it->second.contextID == state->getContextID())
                 {
-                    if (it->second.init)
-                        for (GLuint id : it->second.ids)
-                            osg::QueryGeometry::deleteQueryObject(it->second.contextID, id);
+                    // Deleted directly (OSG's QueryObjectManager would use the EXT pointer, see
+                    // above) and only for a given context; without one (releaseGLObjects(nullptr))
+                    // the names are forgotten, the next draw makes new ones.
+                    if (it->second.init && state)
+                        ::glDeleteQueries(static_cast<GLsizei>(MWRender::SunQueryGrid::kCells), it->second.ids);
                     it = mCameras.erase(it);
                 }
                 else
@@ -962,8 +973,9 @@ namespace MWRender
         // With OSG 3.6.5, the method of providing user defined query geometry has been completely replaced
 #ifdef __EMSCRIPTEN__
         // OT3-925: WebGL2 answers occlusion queries only as booleans (GridQueryGeometry above).
-        // Off ([Video] web sun glare = false, the default): OSG's own QueryGeometry, which issues
-        // no query on WebGL2, so neither the sun flash nor the glare is drawn, as before.
+        // On by default (the maintainer's call, 2026-11-30: the sun flash and glare as on desktop).
+        // Off ([Video] web sun glare = false, the page's ?sunglare=0): OSG's own QueryGeometry,
+        // which issues no query on WebGL2, so neither the sun flash nor the glare is drawn.
         const bool gridQueries = Settings::video().mWebSunGlare;
         osg::ref_ptr<osg::QueryGeometry> queryGeom = gridQueries
             ? osg::ref_ptr<osg::QueryGeometry>(new GridQueryGeometry(oqn->getName()))
