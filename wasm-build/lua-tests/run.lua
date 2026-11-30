@@ -3414,6 +3414,154 @@ do
     and g:find('THERE IS NO PER-ACTOR RESURRECT', 1, true) == nil)
 end
 
+-- OT3-1004: A FOLLOWER CARRIED THROUGH A DOOR STEPS ASIDE, A BODY'S WIDTH BEHIND ITS LEADER.
+-- The carry (OT3-1002's gate kept doors and travel) put every follower on the leader's exact
+-- landing point; physics pushed them apart any which way, and an escort left with its charge in
+-- its way stood (actorconvexcallback.cpp: a step toward an overlapping actor is blocked). Now
+-- the leader's body finds free spots behind it and the peer steps each follower onto one.
+print('OT3-1004 carried followers step aside behind their leader, never left on its exact spot')
+do
+  package.loaded['scripts.mp.shared'] = nil
+  local sh = require('scripts.mp.shared')
+  local cc, pick, still = sh.carryCandidates, sh.pickCarrySpots, sh.carryStillOnSpot
+  check('OT3-1004: shared.carryCandidates, pickCarrySpots and carryStillOnSpot exist',
+    type(cc) == 'function' and type(pick) == 'function' and type(still) == 'function')
+  if type(cc) == 'function' and type(pick) == 'function' and type(still) == 'function' then
+    local L = { x = 100, y = 200, z = 50 }
+    -- yaw 0 faces +Y (MW: forward = (sin, cos)): behind is -Y.
+    local c0 = cc(L, 0, 'some interior')
+    check('OT3-1004: the first spot is straight behind the leader, a body\'s width off',
+      #c0 > 0 and math.abs(c0[1].x - 100) < 1e-6 and math.abs(c0[1].y - (200 - sh.CARRY_RINGS[1])) < 1e-6
+      and sh.CARRY_RINGS[1] >= 58, c0[1] and string.format('%.1f,%.1f', c0[1].x, c0[1].y) or 'none')
+    local ahead = 0
+    for _, c in ipairs(c0) do
+      local fwd = (c.y - L.y) -- forward is +Y
+      if fwd > 1e-6 then ahead = ahead + 1 end
+      if math.sqrt((c.x - L.x) ^ 2 + (c.y - L.y) ^ 2) < 58 then ahead = ahead + 100 end
+    end
+    check('OT3-1004: no spot is ahead of the leader, nor within a body\'s width of it', ahead == 0, tostring(ahead))
+    local cPi = cc(L, math.pi, 'some interior')
+    check('OT3-1004: facing -Y, behind is +Y', #cPi > 0 and cPi[1].y > L.y + 60 and math.abs(cPi[1].x - L.x) < 1e-6)
+    check('OT3-1004: each floor ray runs from above the feet to below them',
+      c0[1].top == L.z + sh.CARRY_RAY_TOP and c0[1].bottom == L.z - sh.CARRY_RAY_BOTTOM)
+    -- An exterior: a spot over the border of the leader's cell is not offered (cell -2,-9 runs
+    -- y -73728..-65536; 30 u above its south edge, facing north, straight behind is in -2,-10).
+    local B = { x = -12288, y = -73728 + 30, z = 80 }
+    local cb = cc(B, 0, '-2,-9')
+    local over = 0
+    for _, c in ipairs(cb) do if math.floor(c.y / 8192) ~= -9 or math.floor(c.x / 8192) ~= -2 then over = over + 1 end end
+    check('OT3-1004: outdoors every spot stays in the leader\'s cell', #cb > 0 and over == 0 and cb[1].angle ~= 0,
+      string.format('%d spots, %d over the border', #cb, over))
+    -- The choice. All clear: behind first, then the two sides (the 45s are within CARRY_SPACING
+    -- of the one behind), each its own spot.
+    local function casts(cands, f)
+      local out = {}
+      for i, c in ipairs(cands) do out[i] = f(c) end
+      return out
+    end
+    local open = casts(c0, function() return { sight = true, floor = 50, clear = true } end)
+    local s3 = pick(L, c0, open, 3, false)
+    local function gap(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) end
+    check('OT3-1004: three followers get three spots, behind then the sides, none overlapping',
+      #s3 == 3 and math.abs(s3[1].y - (200 - 72)) < 1e-6 and gap(s3[1], s3[2]) >= sh.CARRY_SPACING
+      and gap(s3[1], s3[3]) >= sh.CARRY_SPACING and gap(s3[2], s3[3]) >= sh.CARRY_SPACING and s3[1].z == 50,
+      string.format('%d spots', #s3))
+    check('OT3-1004: no followers, no spots', #pick(L, c0, open, 0, false) == 0)
+    -- A wall right behind (the door the leader came through): no sight past it.
+    local walled = casts(c0, function(c)
+      if c.y < 160 then return { sight = false } end
+      return { sight = true, floor = 50, clear = true }
+    end)
+    local sw = pick(L, c0, walled, 1, false)
+    check('OT3-1004: a spot behind a wall is not taken; one to the side is',
+      #sw == 1 and sw[1].y >= 160 and math.abs(sw[1].x - L.x) > 60)
+    check('OT3-1004: a floor more than a step down (a ledge) or with no headroom is not taken; none free is none',
+      #pick(L, c0, casts(c0, function() return { sight = true, floor = 50 - 100, clear = true } end), 2, false) == 0
+      and #pick(L, c0, casts(c0, function() return { sight = true, floor = 50, clear = false } end), 2, false) == 0
+      and #pick(L, c0, casts(c0, function() return { sight = true } end), 2, false) == 0)
+    check('OT3-1004: on a navmesh cell a spot off the navmesh is not taken; with no navmesh the floor decides',
+      #pick(L, c0, open, 2, true) == 0
+      and #pick(L, c0, casts(c0, function() return { sight = true, floor = 50, clear = true, nav = 3 } end), 2, true) == 2
+      and #pick(L, c0, casts(c0, function() return { sight = true, floor = 50, clear = true, nav = 90 } end), 2, true) == 0
+      and #pick(L, c0, open, 2, false) == 2)
+    local ask = { key = 'seyda neen, arrille\'s tradehouse', pose = { x = 100, y = 200, z = 50 } }
+    check('OT3-1004: a follower still on the landing point is stepped aside',
+      still({ x = 110, y = 190, z = 52 }, ask.key, ask) == true)
+    check('OT3-1004: one that walked off, is in another cell, or has no position is left alone',
+      still({ x = 100 + sh.CARRY_NEAR + 5, y = 200, z = 50 }, ask.key, ask) == false
+      and still({ x = 100, y = 200, z = 50 }, '-2,-9', ask) == false
+      and still(nil, ask.key, ask) == false and still({ x = 100, y = 200, z = 50 }, nil, ask) == false)
+  end
+  -- avatar.lua answers from its own rays: driven with a wall 40 u behind the leader.
+  local names = { 'openmw.core', 'openmw.self', 'openmw.types', 'openmw.interfaces', 'openmw.mp', 'openmw.util', 'openmw.nearby' }
+  local saved = {}
+  for _, m in ipairs(names) do saved[m] = package.loaded[m] end
+  local sent = {}
+  local yawNow = 0
+  package.loaded['openmw.core'] = { getRealTime = function() return 0 end,
+    sendGlobalEvent = function(name, d) sent[#sent + 1] = { name = name, d = d } end }
+  package.loaded['openmw.self'] = { controls = {}, object = { id = 'av' }, enableAI = function() end,
+    rotation = { getYaw = function() return yawNow end, getPitch = function() return 0 end } }
+  package.loaded['openmw.types'] = { Actor = { STANCE = { Nothing = 0, Weapon = 1 }, getStance = function() return 0 end,
+    setStance = function() end, inventory = function() return { getAll = function() return {} end } end } }
+  package.loaded['openmw.interfaces'] = {}
+  package.loaded['openmw.mp'] = mpStub({})
+  package.loaded['openmw.util'] = { vector3 = function(x, y, z) return { x = x, y = y, z = z } end }
+  local WALL_Y, FLOOR = 160, 50
+  local rays = 0
+  package.loaded['openmw.nearby'] = {
+    COLLISION_TYPE = { World = 1, HeightMap = 2, Door = 4, Actor = 8 },
+    castRay = function(a, b)
+      rays = rays + 1
+      if a.x == b.x and a.y == b.y then -- vertical
+        if a.z > b.z and a.z >= FLOOR and b.z <= FLOOR then return { hit = true, hitPos = { x = a.x, y = a.y, z = FLOOR } } end
+        return { hit = false }
+      end
+      if (a.y - WALL_Y) * (b.y - WALL_Y) <= 0 then return { hit = true, hitPos = { x = a.x, y = WALL_Y, z = a.z } } end
+      return { hit = false }
+    end,
+    findNearestNavMeshPosition = function(p) return { x = p.x, y = p.y, z = p.z } end,
+  }
+  package.loaded['scripts.mp.shared'] = nil
+  local okA, av = pcall(dofile, './openmw/files/data/scripts/mp/avatar.lua')
+  local h = okA and av and av.eventHandlers and av.eventHandlers.mpFindCarrySpots
+  check('OT3-1004: avatar.lua answers mpFindCarrySpots', type(h) == 'function', okA and 'no handler' or tostring(av))
+  if type(h) == 'function' then
+    h({ x = 100, y = 200, z = 50, n = 3, key = 'seyda neen, arrille\'s tradehouse', token = 7 })
+    local a = sent[#sent]
+    local spots = a and a.name == 'mpCarrySpots' and a.d.spots or {}
+    local behindWall = 0
+    for _, s in ipairs(spots) do if s.y < WALL_Y then behindWall = behindWall + 1 end end
+    check('OT3-1004: the answer names the body and the carry, and the navmesh was checked',
+      a and a.name == 'mpCarrySpots' and a.d.obj and a.d.obj.id == 'av' and a.d.token == 7 and a.d.nav == true and rays > 0)
+    check('OT3-1004: with a wall behind it, the leader\'s body offers the two sides and nothing through the wall',
+      #spots == 2 and behindWall == 0 and spots[1].z == FLOOR and math.abs(math.abs(spots[1].x - 100) - 72) < 1e-6,
+      string.format('%d spots, %d behind the wall', #spots, behindWall))
+    yawNow = math.pi -- facing the wall: behind is open
+    h({ x = 100, y = 200, z = 50, n = 1, key = 'seyda neen, arrille\'s tradehouse', token = 8 })
+    local b = sent[#sent].d
+    check('OT3-1004: facing the other way, straight behind is free and taken',
+      b.token == 8 and #b.spots == 1 and b.spots[1].y > 200 + 60 and math.abs(b.spots[1].x - 100) < 1e-6)
+  end
+  for _, m in ipairs(names) do package.loaded[m] = saved[m] end
+  package.loaded['scripts.mp.shared'] = nil
+  -- WIRED: the follow-teleport asks after its carry, and the answer steps aside only followers
+  -- still on the landing point, in the same cell, through the retried teleport.
+  local gSrc = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local cell = gSrc:match('MP_PlayerCellChange = function%(data%)(.-)\n    end,') or ''
+  check('OT3-1004: the carry still lands the followers on the leader\'s spot first, then asks the leader\'s body',
+    cell:find('if tryTeleport(follower.obj, dest, util.vector3(data.x, data.y, data.z)) then', 1, true) ~= nil
+    and cell:find('askCarrySpots(data.id, p.obj, dest, data.cellKey, data, carried)', 1, true) ~= nil)
+  check('OT3-1004: askCarrySpots sends mpFindCarrySpots; the answer is wired as mpCarrySpots',
+    gSrc:find("avatarObj:sendEvent('mpFindCarrySpots'", 1, true) ~= nil
+    and gSrc:find('mpCarrySpots = carrySpots,', 1, true) ~= nil)
+  check('OT3-1004: the answer moves only a follower still on the landing point, not mid-move, not stale',
+    gSrc:find('shared.carryStillOnSpot(pos, key, ask)', 1, true) ~= nil
+    and gSrc:find('not retry.pendingTeleport(f)', 1, true) ~= nil
+    and gSrc:find('core.getRealTime() - ask.at > shared.CARRY_ASK_S', 1, true) ~= nil
+    and gSrc:find('if ask.token ~= d.token then return end', 1, true) ~= nil)
+end
+
 -- ============================================================ net.lua: locker sha256 (backlog 299)
 -- A locker boot knows each plugin's sha256 (the page hands them over as name=sha pairs); the
 -- SessionHello manifest must carry them, matched case-insensitively, and omit the field for

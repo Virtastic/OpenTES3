@@ -726,6 +726,53 @@ return guard.script({
             core.sendGlobalEvent('mpAvatarFloor', { obj = self.object, found = spot ~= nil, tried = #cands,
                 x = spot and spot.x, y = spot and spot.y, z = spot and spot.z })
         end,
+        -- OT3-1004: WHERE CAN THE FOLLOWERS CARRIED WITH THIS BODY STAND, beside it rather than
+        -- on its spot? global.lua asks after a follow-teleport carried them (d: the landing point,
+        -- n followers, the cell key, a token). Behind this body's facing first
+        -- (shared.carryCandidates); a spot counts when nothing solid stands between this body and
+        -- it (same room: no wall, no door), a floor within a step of the landing point is under it
+        -- with headroom, and it is on the navmesh when the landing point is
+        -- (shared.pickCarrySpots). The answer goes back as mpCarrySpots; no spot leaves a follower
+        -- on the landing point, as before.
+        mpFindCarrySpots = function(d)
+            if type(d) ~= 'table' or type(d.x) ~= 'number' or type(d.y) ~= 'number' or type(d.z) ~= 'number' then return end
+            local leader = { x = d.x, y = d.y, z = d.z }
+            local okY, yaw = pcall(function() return self.rotation:getYaw() end)
+            local cands = shared.carryCandidates(leader, okY and yaw or 0, d.key)
+            local casts, navChecked = {}, false
+            pcall(function()
+                local mask = nearby.COLLISION_TYPE.World + nearby.COLLISION_TYPE.HeightMap + nearby.COLLISION_TYPE.Door
+                local navArea = { searchAreaHalfExtents = util.vector3(64, 64, 128) }
+                local okN, onNav = pcall(nearby.findNearestNavMeshPosition, util.vector3(leader.x, leader.y, leader.z), navArea)
+                navChecked = okN and onNav ~= nil
+                local eyeZ = leader.z + shared.CARRY_EYE
+                local eye = util.vector3(leader.x, leader.y, eyeZ)
+                for i, c in ipairs(cands) do
+                    local cast = {}
+                    casts[i] = cast
+                    local sight = nearby.castRay(eye, util.vector3(c.x, c.y, eyeZ), { collisionType = mask, ignore = self })
+                    cast.sight = not (sight and sight.hit)
+                    if cast.sight then
+                        local down = nearby.castRay(util.vector3(c.x, c.y, c.top), util.vector3(c.x, c.y, c.bottom),
+                            { collisionType = mask, ignore = self })
+                        if down and down.hit and down.hitPos then
+                            local f = down.hitPos.z
+                            cast.floor = f
+                            local up = nearby.castRay(util.vector3(c.x, c.y, f + 8), util.vector3(c.x, c.y, f + shared.CARRY_HEADROOM),
+                                { collisionType = mask, ignore = self })
+                            cast.clear = not (up and up.hit)
+                            if navChecked and cast.clear then
+                                local okP, p = pcall(nearby.findNearestNavMeshPosition, util.vector3(c.x, c.y, f), navArea)
+                                if okP and p then cast.nav = math.sqrt((p.x - c.x) ^ 2 + (p.y - c.y) ^ 2) end
+                            end
+                        end
+                    end
+                end
+            end)
+            local spots = shared.pickCarrySpots(leader, cands, casts, d.n, navChecked)
+            core.sendGlobalEvent('mpCarrySpots', { obj = self.object, token = d.token, spots = spots,
+                tried = #cands, nav = navChecked })
+        end,
         -- The owner's character, applied to this body: the doc on spawn (global.lua
         -- applyAvatarDoc), a client heal or spend later (MP_AvatarRestore). Stat setters
         -- are Self-gated in mwlua/stats.cpp, so this is the only place they can land.

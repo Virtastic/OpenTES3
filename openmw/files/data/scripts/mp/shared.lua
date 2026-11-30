@@ -228,6 +228,103 @@ function shared.followersWalkTo(prevCell, cellKey, from, to)
     return dx * dx + dy * dy + dz * dz <= shared.FOLLOW_RANGE * shared.FOLLOW_RANGE
 end
 
+-- OT3-1004: A CARRIED FOLLOWER LANDS A BODY'S WIDTH BEHIND ITS LEADER, NOT ON ITS SPOT. The
+-- follow-teleport (global.lua MP_PlayerCellChange) carries the followers through a door or on
+-- travel onto the leader's exact landing point, as vanilla's ActionTeleport does. Physics then
+-- pushes the two bodies apart in whatever direction it finds, and an escort pushed so that its
+-- charge stands between it and its path cannot walk: ActorConvexCallback blocks every step that
+-- has a component toward an actor it overlaps (hitFraction 0), so it stands until the charge
+-- moves (s340: eldafire stood 45 s at 36 u from A, AI driving forward). So after the carry the
+-- leader's body (avatar.lua, which has the rays a global script lacks) looks for free spots
+-- behind it and the peer steps each follower onto one; any it cannot place stays on the
+-- leader's spot, as before. These say where to look and what counts; pure, for the Lua runner.
+shared.CARRY_RINGS = { 72, 112 } -- flat distance from the leader: past a body's width (2 x ~29 u)
+shared.CARRY_ANGLES = { 0, 45, -45, 90, -90 } -- degrees off straight behind: the back half, never ahead
+shared.CARRY_SPACING = 64 -- flat distance between two followers' spots: they must not overlap either
+shared.CARRY_EYE = 64 -- the line of sight from the leader runs this far above the feet (over a step)
+shared.CARRY_RAY_TOP = 96 -- the floor ray starts this far above the leader's feet...
+shared.CARRY_RAY_BOTTOM = 128 -- ...and ends this far below them
+shared.CARRY_STEP = 48 -- a floor more than this above or below the leader's feet is a ledge or a table
+shared.CARRY_HEADROOM = 120 -- units clear above a floor for a body to stand there (fallheal.HEADROOM)
+shared.CARRY_NAV_NEAR = 32 -- flat distance to the navmesh, when the leader's own spot has one
+shared.CARRY_NEAR = 96 -- flat: a follower this close to the landing point (pushed off the overlap, not walked off) is moved
+shared.CARRY_ASK_S = 2 -- an answer later than this is stale: the followers stay where they are
+local CELL_SIZE = 8192
+
+-- Where to look: { x, y, ring, angle, top, bottom } in order of preference (the nearer ring
+-- first, straight behind first in a ring). `yaw` is the leader's facing (MW: 0 = +Y, clockwise;
+-- forward = (sin, cos)). In an exterior a spot over the border of `cellKey` is not offered.
+function shared.carryCandidates(leader, yaw, cellKey)
+    local out = {}
+    if type(leader) ~= 'table' and type(leader) ~= 'userdata' then return out end
+    local lx, ly, lz = tonumber(leader.x), tonumber(leader.y), tonumber(leader.z)
+    if not (lx and ly and lz) then return out end
+    yaw = tonumber(yaw) or 0
+    local bx, by = -math.sin(yaw), -math.cos(yaw)
+    local gx, gy
+    if exteriorKey(cellKey) then
+        gx, gy = string.match(cellKey, '^(%-?%d+),(%-?%d+)$')
+        gx, gy = tonumber(gx), tonumber(gy)
+    end
+    for _, r in ipairs(shared.CARRY_RINGS) do
+        for _, deg in ipairs(shared.CARRY_ANGLES) do
+            local a = math.rad(deg)
+            local ca, sa = math.cos(a), math.sin(a)
+            local x = lx + r * (bx * ca - by * sa)
+            local y = ly + r * (bx * sa + by * ca)
+            if not gx or (math.floor(x / CELL_SIZE) == gx and math.floor(y / CELL_SIZE) == gy) then
+                out[#out + 1] = { x = x, y = y, ring = r, angle = deg,
+                    top = lz + shared.CARRY_RAY_TOP, bottom = lz - shared.CARRY_RAY_BOTTOM }
+            end
+        end
+    end
+    return out
+end
+
+-- The spots, from the casts: casts[i] answers cands[i] with { sight = nothing solid between the
+-- leader and the spot, floor = z of the first surface the down-ray met (nil: none), clear =
+-- headroom above it, nav = flat distance to the nearest navmesh point (nil: none found) }.
+-- `navChecked`: the leader's own spot is on a navmesh, so a spot off it is not taken (a cell
+-- whose navmesh is not built yet is judged by its floor alone). Up to `n` spots, at least
+-- CARRY_SPACING apart, each { x, y, z }; fewer (or none) when no more are free.
+function shared.pickCarrySpots(leader, cands, casts, n, navChecked)
+    local out = {}
+    n = tonumber(n) or 0
+    if n < 1 or type(cands) ~= 'table' or type(casts) ~= 'table' then return out end
+    local lz = leader and tonumber(leader.z)
+    if not lz then return out end
+    local gap2 = shared.CARRY_SPACING * shared.CARRY_SPACING
+    for i, c in ipairs(cands) do
+        local h = casts[i]
+        local ok = type(h) == 'table' and h.sight == true and type(h.floor) == 'number' and h.clear == true
+            and math.abs(h.floor - lz) <= shared.CARRY_STEP
+            and (not navChecked or (type(h.nav) == 'number' and h.nav <= shared.CARRY_NAV_NEAR))
+        if ok then
+            for _, s in ipairs(out) do
+                local dx, dy = s.x - c.x, s.y - c.y
+                if dx * dx + dy * dy < gap2 then ok = false; break end
+            end
+        end
+        if ok then
+            out[#out + 1] = { x = c.x, y = c.y, z = h.floor }
+            if #out >= n then break end
+        end
+    end
+    return out
+end
+
+-- Is a carried follower still where the carry put it, so stepping it aside moves nothing else?
+-- `pos` is where it stands, `key` its cell key (shared.cellKeyOf), `ask` the carry's { pose,
+-- key }. False for one that walked off, was moved elsewhere, or is in another cell.
+function shared.carryStillOnSpot(pos, key, ask)
+    if not (pos and type(ask) == 'table' and type(ask.pose) == 'table') then return false end
+    if key == nil or key ~= ask.key then return false end
+    local px, py, pz = tonumber(pos.x), tonumber(pos.y), tonumber(pos.z)
+    if not (px and py and pz) then return false end
+    local dx, dy, dz = px - ask.pose.x, py - ask.pose.y, pz - ask.pose.z
+    return dx * dx + dy * dy <= shared.CARRY_NEAR * shared.CARRY_NEAR and math.abs(dz) <= shared.CARRY_HEADROOM
+end
+
 -- OT3-899: THE HEALTH MAXIMUM TO WRITE BEFORE A RESTORED WEREWOLF TRANSFORMS. The doc's hp.b is
 -- the maximum of the form the character was in (a wolf's is the man's x fWereWolfHealth: the
 -- client reports it, playerstate.ts takes the exact doubling, the avatar stands on it). The

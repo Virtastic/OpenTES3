@@ -469,6 +469,58 @@ local function canFollowThroughDoor(obj, from, destCellArg_)
     return true
 end
 
+-- OT3-1004: THE CARRIED FOLLOWERS STEP ASIDE. The carry lands them on the leader's exact spot
+-- (vanilla's ActionTeleport does the same), and an escort the depenetration left with its charge
+-- in its way stood: actorconvexcallback.cpp blocks every step toward an overlapping actor. So
+-- the leader's body is asked where they can stand behind it (avatar.lua mpFindCarrySpots: a
+-- global script has no rays), and the answer (carrySpots) steps each follower still on the
+-- landing point onto its own spot. No answer, a stale one, or no free spot: they stay on the
+-- landing point, as before. Doors and travel still carry; this only moves them off the overlap.
+local carryAsk = {} -- avatar id -> { token, at, avatar, dest, key, pose = {x,y,z}, followers = {obj...} }
+local carryToken = 0
+local function askCarrySpots(id, avatarObj, dest, cellKey, pose, carried)
+    if #carried == 0 then return end
+    carryToken = carryToken + 1
+    local ask = { token = carryToken, at = core.getRealTime(), avatar = avatarObj, dest = dest,
+        key = cellKey, pose = { x = pose.x, y = pose.y, z = pose.z }, followers = carried }
+    carryAsk[id] = ask
+    local ok = pcall(function()
+        avatarObj:sendEvent('mpFindCarrySpots', { x = pose.x, y = pose.y, z = pose.z, n = #carried,
+            key = cellKey, token = ask.token })
+    end)
+    if not ok then carryAsk[id] = nil end
+end
+-- The answer: { obj = the leader's body, token, spots = { {x,y,z}... }, tried, nav }.
+local function carrySpots(d)
+    if type(d) ~= 'table' or not d.obj then return end
+    for id, ask in pairs(carryAsk) do
+        local okS, same = pcall(function() return ask.avatar.id == d.obj.id end)
+        if okS and same then
+            if ask.token ~= d.token then return end -- an answer to an older carry
+            carryAsk[id] = nil
+            if core.getRealTime() - ask.at > shared.CARRY_ASK_S then return end -- stale: they may have walked
+            local spots = type(d.spots) == 'table' and d.spots or {}
+            local moved, held = {}, 0
+            for i, f in ipairs(ask.followers) do
+                local s = spots[i]
+                local okP, pos, key = pcall(function() return f.position, shared.cellKeyOf(f.cell) end)
+                if s and type(s.z) == 'number' and f:isValid() and not retry.pendingTeleport(f)
+                    and okP and shared.carryStillOnSpot(pos, key, ask) then
+                    if tryTeleport(f, ask.dest, util.vector3(s.x, s.y, s.z + 4)) then
+                        moved[#moved + 1] = string.format('(%.0f,%.0f,%.0f)', s.x, s.y, s.z)
+                    else held = held + 1 end
+                else
+                    held = held + 1
+                end
+            end
+            print(string.format('[mp] avatar #%s carried followers step aside: %s to %s, %s left on the landing point (%s spots of %s tried, navmesh %s)',
+                guard.int(id), tostring(#moved), #moved > 0 and table.concat(moved, ' ') or '-', tostring(held), tostring(#spots),
+                tostring(d.tried), d.nav and 'checked' or 'not checked'))
+            return
+        end
+    end
+end
+
 -- M2: the puppet record is built from the relayed PlayerAppearance when one is known —
 -- the puppet then IS the remote player's look, not a generic villager. Records are
 -- immutable, so each distinct identity gets its own generated record (cached).
@@ -2607,12 +2659,17 @@ local eventHandlers = {
                 -- of its charge was put back on the charge's spot and stood there (s340).
                 local isSystem = mp.isSystem()
                 local carry = isSystem and not shared.followersWalkTo(prevCell, data.cellKey, from, data)
+                -- OT3-1004: then each steps aside, a body's width behind the leader (askCarrySpots).
                 local carryFollowers = carry and function()
+                    local carried = {}
                     for _, follower in pairs(actors.followersOf(data.id)) do
                         if canFollowThroughDoor(follower.obj, from, dest) then
-                            tryTeleport(follower.obj, dest, util.vector3(data.x, data.y, data.z))
+                            if tryTeleport(follower.obj, dest, util.vector3(data.x, data.y, data.z)) then
+                                carried[#carried + 1] = follower.obj
+                            end
                         end
                     end
+                    askCarrySpots(data.id, p.obj, dest, data.cellKey, data, carried)
                 end or nil
                 local moved = tryTeleport(p.obj, dest, util.vector3(data.x, data.y, data.z), carryFollowers)
                 if isSystem then
@@ -3669,6 +3726,7 @@ local eventHandlers = {
 
     mpAvatarLanded = av.avatarLanded,
     mpAvatarFloor = av.avatarFloor, -- OT3-916: the floor search's answer (avatar.lua mpFindFloor)
+    mpCarrySpots = carrySpots, -- OT3-1004: where the carried followers step aside (avatar.lua mpFindCarrySpots)
 
     -- Backlog 307 (peer): an armour/block skill use on an avatar, to its owner's progression.
     -- An avatar has put input `seq` into its controls. Checked against the body we know for
