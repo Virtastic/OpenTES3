@@ -1493,6 +1493,15 @@ and the ground near the camera not far) and the two renderers must agree on the 
 recorded or device lost. The bloom's lift of the sky and ground bands is reported. Contact sheet
 `harness-out/s1012/index.html`.
 
+First run, webgpu-b7c6786 (2026-11-30): WebGL2 passed its own checks (the depth view 10.1 % far at
+the horizon, 26.9 % at the chimney; the copy line). Every WebGPU failure ("only 0 % of the depth view
+reads far", the sky shares 10.1 vs 0 %, the depth pairs at ssim 0.37-0.42) was one cause: the debug
+technique had no WGSL module, so the chain fell back to a copy and the "depth view" was the plain
+scene (fixed in the bake, OT3-252 above). Nothing in that run says the WebGPU depth itself is wrong.
+s1012 now also judges the WebGPU post lines (`postProblems`: a copy fallback fails as one) and the
+bloom on each renderer (`bloomSkyLift`: bloomlinear did not light the sky on WebGPU there, OT3-252's
+render-target clone).
+
 ```
 SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:webgpu-<tag> PEER_TAG=openmw-mp:tier2 \
   HARNESS_RENDERER=webgpu HARNESS_GPU=intel SCENARIOS="s1012" LOG=<file> bash ci/jenkins/run-harness.sh

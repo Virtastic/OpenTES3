@@ -368,6 +368,16 @@ test('OT3-962: s1012 is wired: depth views judged per renderer, the sky shares c
   const s = read('wasm-build/mp-scenarios/s1012-webgpu-depth.mjs');
   assert.ok(s.includes('depthViewProblems(shot.depth)') && s.includes('skyAgree(a?.depth, b?.depth)'));
   assert.ok(s.includes("if (renderer === 'webgl2') out.problems.push(...glDepthProblems(c.logMatches(/Opaque depth copy/)));"));
+  // webgpu-b7c6786: the WebGPU chain fell back to a copy (no debug module) and the depth views read
+  // "0 % far, the sky has a depth"; the post lines are judged now, so a fallback says what it is.
+  assert.ok(s.includes("else out.problems.push(...postProblems(c.logMatches(/\\[gpu\\]/), { samples: 1 }), ...faultLines(c));"), 'the WebGPU post lines are judged');
+  const { postProblems } = await lib();
+  const fallback = postProblems(['[gpu] post: the scene renders into the post targets', '[gpu] post targets 1280x633 samples=1 normals=0 depthResolve=0',
+    '[gpu] post: an omwfx pass has no WGSL module: the scene is shown without post-processing'], { samples: 1 });
+  assert.match(fallback.join(), /fell back to a copy/, 'the b7c6786 WebGPU client fails on the fallback itself');
+  // The bloom is judged on each renderer, not only reported.
+  assert.ok(s.includes('const sky = bloomSkyLift(a.img, b.img);') && s.includes('if (!sky.ok) failures.push(`${r.renderer}: bloom: ${sky.reason}`);'), 'the bloom lift is judged');
+  assert.ok(s.includes('shots.map(({ stats, img, ...x })'), 'the decoded images stay out of index.json');
   assert.ok(s.includes('const skip = acceptSkip(ctx);') && s.includes('SCENARIOS="s1012"'));
   assert.ok(read('docs/WEBGPU.md').includes('s1012-webgpu-depth'));
 });

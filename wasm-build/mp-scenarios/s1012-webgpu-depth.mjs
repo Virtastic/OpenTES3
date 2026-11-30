@@ -21,9 +21,14 @@
 // WebGL2/WebGPU pair outside ssim >= 0.80 / <= 10 % differ (PAIR, provisional; the smoke moves
 // between the two runs, a small part of the frame) or more than 64 u apart; on WebGL2 the opaque
 // depth copy failing or never running (glDepthProblems: transparentpass.cpp's "Opaque depth copy:
-// WebGL2 depth blit WxH ok" line); on WebGPU any validation error, not-recorded or device-lost line.
-// REPORTED: per renderer the luminance the bloom adds to the top (sky) and bottom (ground) fifth of
-// the horizon view. Out: wasm-build/harness-out/s1012/ (PNGs, diffs, index.json, index.html).
+// WebGL2 depth blit WxH ok" line); on WebGPU any validation error, not-recorded or device-lost line,
+// and the post lines (postProblems: the scene into the post targets, samples=1, and no "[gpu] post:
+// an omwfx pass has no WGSL module" -- on webgpu-b7c6786 the debug pass had none, the chain fell
+// back to a copy and the WebGPU depth views were the plain scene, read as "0 % far"); per renderer,
+// bloomlinear not lighting the sky band (bloomSkyLift: the median luminance of the top fifth up by
+// >= 1.5 from base to bloom; WebGL2 6.65, WebGPU 0 on b7c6786, OT3-252's render-target clone).
+// REPORTED: per renderer the mean luminance the bloom adds to the top (sky) and bottom (ground)
+// fifth of the horizon view. Out: wasm-build/harness-out/s1012/ (PNGs, diffs, index.json, index.html).
 // The smoke/steam side by side with WebGPU's own opaque-depth copy asserted is s1013 (OT3-984).
 //
 // Needs an engine baked with OMW_WEBGPU=1 TEST_HOOKS=1 (the pp: hook, OT3-962's transparentpass.cpp)
@@ -37,7 +42,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decodePng } from '../image-diff.mjs';
 import { SERVER_RULES } from '../look-ab.mjs';
-import { CHAINS, CLEAR, DEPTH_PLAN, HOUR, PAIR, SEYDA_REGIONS, bandLum, depthViewProblems, depthViewStats, glDepthProblems, shotFile, skyAgree, viewOf } from '../webgpu-accept.mjs';
+import { CHAINS, CLEAR, DEPTH_PLAN, HOUR, PAIR, SEYDA_REGIONS, bandLum, bloomSkyLift, depthViewProblems, depthViewStats, glDepthProblems, postProblems, shotFile,
+  skyAgree, viewOf } from '../webgpu-accept.mjs';
 import { RENDERERS, acceptSkip, apart, atPose, bootClient, errMsg, faultLines, pairRow, poseHolds, sameWorld, setChain, shoot, TOGGLE_S, writeReport } from './_abrun.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
@@ -68,7 +74,7 @@ async function runClient(ctx, renderer) {
         const file = shotFile(renderer, 'depth', s.shot, s.view);
         const stats = await shoot(c, join(OUT, file));
         const img = decodePng(readFileSync(join(OUT, file)));
-        const shot = { ...s, file, pose: at.pose, stats, chainNow: ch.to };
+        const shot = { ...s, file, pose: at.pose, stats, chainNow: ch.to, img };
         if (s.depthView) {
           shot.depth = depthViewStats(img);
           for (const p of depthViewProblems(shot.depth)) out.problems.push(`${s.shot}: ${p}`);
@@ -83,7 +89,7 @@ async function runClient(ctx, renderer) {
       }
     }
     if (renderer === 'webgl2') out.problems.push(...glDepthProblems(c.logMatches(/Opaque depth copy/)));
-    else out.problems.push(...faultLines(c));
+    else out.problems.push(...postProblems(c.logMatches(/\[gpu\]/), { samples: 1 }), ...faultLines(c));
     out.depthLines = [...new Set(c.logMatches(/Opaque depth copy|\[gpu\] opaque depth/).map((l) => l.trim().slice(0, 200)))].slice(0, 6);
   } catch (e) {
     out.problems.push(`ERROR ${errMsg(e)}`);
@@ -111,6 +117,16 @@ export default async function run(ctx) {
     if (a && b) lift[r.renderer] = { sky: Math.round((b.bands.top - a.bands.top) * 10) / 10, ground: Math.round((b.bands.bottom - a.bands.bottom) * 10) / 10 };
   }
   ctx.log(`bloom lift (sky / ground band lum): ${Object.entries(lift).map(([r, l]) => `${r} ${l.sky} / ${l.ground}`).join('; ') || 'not measured'}`);
+  // Judged: bloomlinear lights the sky band on each renderer (the median, which drifting clouds
+  // between the two shots do not move).
+  for (const r of runs) {
+    const b = of(r, 'bloom'), a = of(r, 'base');
+    if (!a || !b) continue; // the missing shot has its own line
+    const sky = bloomSkyLift(a.img, b.img);
+    lift[r.renderer] = { ...lift[r.renderer], skyMedian: sky.lift };
+    ctx.log(`bloom ${r.renderer}: the sky band's median rose ${sky.lift}${sky.ok ? '' : ' NOT LIT'}`);
+    if (!sky.ok) failures.push(`${r.renderer}: bloom: ${sky.reason}`);
+  }
   const rows = DEPTH_PLAN.shots.map((s) => {
     const a = of(gl, s.shot), b = of(gpu, s.shot);
     const notes = [];
@@ -127,7 +143,7 @@ export default async function run(ctx) {
   });
   writeReport(OUT, { title: 's1012 opaque depth on both renderers', intro: 'OT3-962 acceptance: the depth bloomlinear\'s sky test reads, the bloom itself and the chimney smoke\'s soft-particle fade, '
     + 'WebGL2 against WebGPU. Judge by eye too: the land must not bloom like the sky; the smoke must not end in a hard seam on the roof.', rows,
-  extra: { lift, runs: runs.map(({ shots, ...r }) => ({ ...r, shots: shots.map(({ stats, ...x }) => ({ ...x, colours: stats.colours, meanLum: stats.meanLum })) })), pass: failures.length === 0, failures } });
+  extra: { lift, runs: runs.map(({ shots, ...r }) => ({ ...r, shots: shots.map(({ stats, img, ...x }) => ({ ...x, colours: stats.colours, meanLum: stats.meanLum })) })), pass: failures.length === 0, failures } });
   for (const f of failures) ctx.log(`FAIL: ${f}`);
   ctx.log(`RESULT: ${failures.length ? 'FAIL' : 'PASS'}: ${rows.filter((r) => r.pass).length}/${rows.length} pairs -> ${join(OUT, 'index.html')}`);
   assert.equal(failures.length, 0, failures.slice(0, 12).join('; '));
