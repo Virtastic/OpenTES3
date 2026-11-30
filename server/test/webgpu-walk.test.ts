@@ -370,3 +370,15 @@ test('OT3-1006: the mover steps off the watcher\'s own spot before its copy is j
     assert.match(p, /nearby\.players and nearby\.players\[1\]/);
   }
 });
+
+test('OT3-1006: the watched walk reads the puppet before puppetConverges steps the mover off the watcher', opts, () => {
+  // 1d7e11cf indoors (both renderers): A walked 74 u towards B, puppetConverges' stepOffWatcher then
+  // side-stepped A twice back near its start, and a puppet read after it "moved 0 u".
+  const src = readFileSync(SCEN, 'utf8');
+  const body = src.slice(src.indexOf('async function walkWatched'));
+  const read = body.indexOf('q1 = await puppetOf(watcher, id)');
+  const conv = body.indexOf('await puppetConverges(ctx, watcher, mover, id, what)');
+  assert.ok(read > 0 && conv > 0, 'walkWatched reads the puppet and converges');
+  assert.ok(read < conv, 'the puppet is read for the walk before the step-off and convergence');
+  assert.doesNotMatch(body.slice(conv, conv + 200), /const q1 = await puppetOf/, 'no puppet read after the step-off is judged');
+});

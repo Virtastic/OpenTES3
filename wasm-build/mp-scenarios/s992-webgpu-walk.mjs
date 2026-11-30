@@ -249,8 +249,16 @@ async function walkWatched(ctx, mover, watcher, id, ms, what, { mode = '', headi
     tried.push(`${h.why} (${h.dir}): ${walked.toFixed(1)} u`);
     ctx.log(`  ${what}: ${mover.name} walked ${h.why} (walk:${h.dir}) ${walked.toFixed(1)} u`);
     if (walked <= 60) continue;
+    // The walk's own measure, BEFORE puppetConverges: its stepOffWatcher (OT3-1006) moves the mover
+    // off the watcher's spot, and on 1d7e11cf indoors two side-steps carried A back near where the walk
+    // began, so a puppet read after it had "moved 0 u" for a 74 u walk it had followed (both renderers).
+    // Read the puppet once it has caught up with the walk's end (or after 5 s), then converge.
+    let q1 = await puppetOf(watcher, id);
+    for (const until = Date.now() + 5_000; Date.now() < until; await ctx.sleep(250)) {
+      q1 = await puppetOf(watcher, id);
+      if (q1 && p1 && dist(q1, p1) < CONVERGE_EPS) break;
+    }
     await puppetConverges(ctx, watcher, mover, id, what);
-    const q1 = await puppetOf(watcher, id);
     const moved = q0 && q1 ? dist(q0, q1) : NaN;
     ctx.log(`  ${what}: ${mover.name} walked ${walked.toFixed(0)} u, its puppet on ${watcher.name} moved ${Number.isFinite(moved) ? moved.toFixed(0) : '?'} u`);
     if (Number.isFinite(moved)) assert.ok(moved > walked * 0.5, `${what}: the puppet on ${watcher.name} moved ${moved.toFixed(0)} u while ${mover.name} walked ${walked.toFixed(0)} u`);
