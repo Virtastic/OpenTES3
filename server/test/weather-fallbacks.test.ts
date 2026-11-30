@@ -1,0 +1,85 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// OT3-1009: every weather the engine builds has its Morrowind.ini fallbacks in every openmw.cfg
+// the project ships: fsroot/openmw.cfg (baked into openmw.data: the browser), and
+// openmw/files/openmw.cfg and openmw.cfg.local (the build tree's cfg: the sim peer's global config,
+// server/Dockerfile.simpeer). Fallback::Map::getFloat returns 0 for a missing key, so a weather
+// without them has a transition delta of 0 (WeatherManager::updateWeatherTransitions never ends a
+// transition into it, and addWeatherTransition queues every later weather behind it: the sky is
+// stuck for the session) and black sky, fog, ambient and sun colours. s1000 on webgpu-b7c6786:
+// the ash storm never came, on both renderers. Skips when openmw/ or fsroot/ is absent (the server image).
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const ROOT = join(import.meta.dirname, '..', '..');
+const WEATHER_CPP = join(ROOT, 'openmw', 'apps', 'openmw', 'mwworld', 'weather.cpp');
+const CFGS = ['fsroot/openmw.cfg', 'openmw/files/openmw.cfg', 'openmw/files/openmw.cfg.local'];
+const opts = existsSync(WEATHER_CPP) && CFGS.every((c) => existsSync(join(ROOT, c))) ? {} : { skip: 'openmw/ or fsroot/ is not part of the server image' };
+
+/** The fallback= entries of a cfg: key -> value (the last one wins, as in Fallback::Map). */
+function fallbacks(text: string): Map<string, string> {
+  const m = new Map<string, string>();
+  for (const line of text.split(/\r?\n/)) {
+    const x = /^fallback=([^,]+),(.*)$/.exec(line.trim());
+    if (x) m.set(x[1]!, x[2]!);
+  }
+  return m;
+}
+
+/** The weathers WeatherManager builds, in script-id order (weather.cpp addWeather("<Name>", ...)). */
+function engineWeathers(): string[] {
+  const src = readFileSync(WEATHER_CPP, 'utf8');
+  return [...src.matchAll(/addWeather\("(\w+)",/g)].map((m) => m[1]!);
+}
+
+// What Weather::Weather reads for every weather (the rain keys only matter with Using_Precip).
+const PHASES = ['Sunrise', 'Day', 'Sunset', 'Night'];
+const REQUIRED = [
+  'Cloud_Texture', 'Clouds_Maximum_Percent', 'Transition_Delta',
+  ...['Sky', 'Fog', 'Ambient', 'Sun'].flatMap((k) => PHASES.map((p) => `${k}_${p}_Color`)),
+  'Sun_Disc_Sunset_Color', 'Land_Fog_Day_Depth', 'Land_Fog_Night_Depth', 'Wind_Speed', 'Cloud_Speed', 'Glare_View',
+  'Ambient_Loop_Sound_ID',
+];
+
+test('weather.cpp builds the ten Morrowind weathers in script-id order', opts, () => {
+  assert.deepEqual(engineWeathers(), ['Clear', 'Cloudy', 'Foggy', 'Overcast', 'Rain', 'Thunderstorm', 'Ashstorm', 'Blight', 'Snow', 'Blizzard']);
+});
+
+for (const cfg of CFGS) {
+  test(`${cfg}: every engine weather has its fallbacks and a transition that ends`, opts, () => {
+    const fb = fallbacks(readFileSync(join(ROOT, cfg), 'utf8'));
+    for (const w of engineWeathers()) {
+      const missing = REQUIRED.filter((k) => !fb.has(`Weather_${w}_${k}`));
+      assert.deepEqual(missing, [], `${cfg}: Weather_${w}_* lacks ${missing.join(', ')}`);
+      const delta = Number(fb.get(`Weather_${w}_Transition_Delta`));
+      assert.ok(delta > 0, `${cfg}: Weather_${w}_Transition_Delta is ${fb.get(`Weather_${w}_Transition_Delta`)} (0: a transition into ${w} never ends)`);
+      const day = String(fb.get(`Weather_${w}_Sky_Day_Color`)).split(',').map(Number);
+      assert.ok(day.length === 3 && day.some((c) => c > 0), `${cfg}: ${w}'s day sky is black (${fb.get(`Weather_${w}_Sky_Day_Color`)})`);
+    }
+  });
+}
+
+test('the ash storm and the blight carry retail Morrowind.ini values (OT3-1009)', opts, () => {
+  for (const cfg of CFGS) {
+    const fb = fallbacks(readFileSync(join(ROOT, cfg), 'utf8'));
+    const want: Record<string, string> = {
+      Weather_Ashstorm_Transition_Delta: '.035', Weather_Ashstorm_Fog_Day_Color: '124,073,058', Weather_Ashstorm_Wind_Speed: '.8',
+      Weather_Ashstorm_Ambient_Loop_Sound_ID: 'ashstorm', Weather_Ashstorm_Cloud_Texture: 'Tx_Sky_Ashstorm.dds',
+      Weather_Blight_Transition_Delta: '.040', Weather_Blight_Fog_Day_Color: '128,019,019', Weather_Blight_Wind_Speed: '.9',
+      Weather_Blight_Ambient_Loop_Sound_ID: 'Blight', Weather_Blight_Cloud_Texture: 'Tx_Sky_Blight.dds',
+    };
+    for (const [k, v] of Object.entries(want)) assert.equal(fb.get(k), v, `${cfg}: ${k}`);
+  }
+});
+
+test('the three cfgs carry the same weather fallbacks', opts, () => {
+  const weather = (cfg: string) => [...fallbacks(readFileSync(join(ROOT, cfg), 'utf8'))].filter(([k]) => k.startsWith('Weather_')).sort().map(([k, v]) => `${k}=${v}`);
+  const [a, ...rest] = CFGS.map(weather);
+  for (const [i, b] of rest.entries()) {
+    const onlyA = a!.filter((x) => !b.includes(x)), onlyB = b.filter((x) => !a!.includes(x));
+    assert.deepEqual([onlyA.slice(0, 5), onlyB.slice(0, 5)], [[], []], `${CFGS[0]} vs ${CFGS[i + 1]}`);
+  }
+});
