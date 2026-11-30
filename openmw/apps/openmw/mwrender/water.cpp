@@ -52,6 +52,28 @@ namespace MWRender
 
     // --------------------------------------------------------------------------------------------------------------------------------
 
+#ifdef __EMSCRIPTEN__
+    /// OT3-1014: the plane desktop's ClipCullNode clips at, as the web scene shaders' `clipPlane`.
+    /// FlipCallback places ClipCullNode's ClipNode plane (normal, 0) under translate(-d * normal),
+    /// the flip scale(1, 1, -1) when the eye is on the plane's positive side, and the clipFudge
+    /// translate (applied in that order to a point of the node's frame), so in the scene's frame
+    /// it keeps the points where dot(Sn, p) + d * dot(Sn, n) - clipFudge >= 0 (Sn: the normal,
+    /// flipped in z when flipped; S is its own inverse). The web shaders (@useGLES, objects.vert
+    /// etc.) compute passClipDist on osg_ViewMatrixInverse * viewPos, i.e. a scene point times the
+    /// RTT camera's own (RELATIVE_RF) view matrix, so the plane is carried into that frame
+    /// (identity for the refraction at the default refraction scale of 1).
+    static osg::Vec4f webShaderClipPlane(
+        const osg::Plane& cullPlane, bool flipped, double clipFudge, const osg::Matrixd& cameraView)
+    {
+        const osg::Vec3d n = cullPlane.getNormal();
+        const osg::Vec3d sn = flipped ? osg::Vec3d(n.x(), n.y(), -n.z()) : n;
+        osg::Plane plane(sn, cullPlane[3] * (sn * n) - clipFudge);
+        plane.transform(cameraView);
+        return osg::Vec4f(static_cast<float>(plane[0]), static_cast<float>(plane[1]),
+            static_cast<float>(plane[2]), static_cast<float>(plane[3]));
+    }
+#endif
+
     /// @brief Allows to cull and clip meshes that are below a plane. Useful for reflection & refraction camera effects.
     /// Also handles flipping of the plane when the eye point goes below it.
     /// To use, simply create the scene as subgraph of this node, then do setPlane(const osg::Plane& plane);
@@ -93,8 +115,9 @@ namespace MWRender
         class FlipCallback : public SceneUtil::NodeCallback<FlipCallback, osg::Node*, osgUtil::CullVisitor*>
         {
         public:
-            FlipCallback(const osg::Plane* cullPlane)
+            FlipCallback(const osg::Plane* cullPlane, const bool* publishWebClip)
                 : mCullPlane(cullPlane)
+                , mPublishWebClip(publishWebClip)
             {
             }
 
@@ -110,7 +133,9 @@ namespace MWRender
                 modelViewMatrix->preMultTranslate(mCullPlane->getNormal() * ((*mCullPlane)[3] * -1));
 
                 // flip the below graph if the eye point is above the plane
-                if (mCullPlane->intersect(osg::BoundingSphere(osg::Vec3d(0, 0, eyePoint.z()), 0)) > 0)
+                const bool flipped
+                    = mCullPlane->intersect(osg::BoundingSphere(osg::Vec3d(0, 0, eyePoint.z()), 0)) > 0;
+                if (flipped)
                 {
                     modelViewMatrix->preMultScale(osg::Vec3(1, 1, -1));
                 }
@@ -123,6 +148,22 @@ namespace MWRender
                     = std::abs(std::abs((*mCullPlane)[3]) - eyePoint.z()) * fov / clipFudgeScale - clipFudgeMin;
                 modelViewMatrix->preMultTranslate(mCullPlane->getNormal() * clipFudge);
 
+#ifdef __EMSCRIPTEN__
+                // OT3-1014: GLES has no ClipNode; the RTT camera's `clipPlane` uniform is the shader
+                // clip (WASM_ADAPTATIONS.md). Publish the plane this callback just placed, clipFudge
+                // and flip included, so the web clips where desktop does: without the fudge the
+                // refraction lost the geometry right at the waterline, and those texels kept the RTT
+                // clear colour, a dotted bright fringe once the water reads the shore depth. Set here
+                // in the camera's cull, before anything it culled draws.
+                if (*mPublishWebClip)
+                {
+                    osg::Camera* camera = cv->getCurrentCamera();
+                    osg::StateSet* stateset = camera ? camera->getStateSet() : nullptr;
+                    if (osg::Uniform* clip = stateset ? stateset->getUniform("clipPlane") : nullptr)
+                        clip->set(webShaderClipPlane(*mCullPlane, flipped, clipFudge, camera->getViewMatrix()));
+                }
+#endif
+
                 cv->pushModelViewMatrix(modelViewMatrix, osg::Transform::RELATIVE_RF);
                 traverse(node, cv);
                 cv->popModelViewMatrix();
@@ -130,6 +171,7 @@ namespace MWRender
 
         private:
             const osg::Plane* mCullPlane;
+            const bool* mPublishWebClip;
         };
 
     public:
@@ -138,7 +180,7 @@ namespace MWRender
             addCullCallback(new PlaneCullCallback(&mPlane));
 
             mClipNodeTransform = new osg::Group;
-            mClipNodeTransform->addCullCallback(new FlipCallback(&mPlane));
+            mClipNodeTransform->addCullCallback(new FlipCallback(&mPlane, &mPublishWebClip));
             osg::Group::addChild(mClipNodeTransform);
 
             mClipNode = new osg::ClipNode;
@@ -159,11 +201,16 @@ namespace MWRender
             mClipNode->setCullingActive(false);
         }
 
+        /// Web only (OT3-1014): the clip node's plane is also written to the culling camera's
+        /// `clipPlane` uniform each cull (webShaderClipPlane). No effect on desktop.
+        void setPublishWebClip(bool publish) { mPublishWebClip = publish; }
+
     private:
         osg::ref_ptr<osg::Group> mClipNodeTransform;
         osg::ref_ptr<osg::ClipNode> mClipNode;
 
         osg::Plane mPlane;
+        bool mPublishWebClip = false;
     };
 
     /// This callback on the Camera has the effect of a RELATIVE_RF_INHERIT_VIEWPOINT transform mode (which does not
@@ -245,6 +292,10 @@ namespace MWRender
         {
             setDepthBufferInternalFormat(GL_DEPTH24_STENCIL8);
             mClipCullNode = new ClipCullNode;
+#ifdef __EMSCRIPTEN__
+            // OT3-1014: the shader clip follows the clip node (clipFudge and flip included).
+            mClipCullNode->setPublishWebClip(true);
+#endif
         }
 
         void setDefaults(osg::Camera* camera) override
@@ -270,7 +321,8 @@ namespace MWRender
 #ifdef __EMSCRIPTEN__
             // GLES has no gl_ClipVertex/ClipPlane: the scene shaders emulate the clip via a
             // world-space plane uniform + fragment discard (see @useGLES in objects.vert etc.).
-            // vec4(N.xyz, d); keep where dot(N, worldPos) + d >= 0. Updated per-frame in apply().
+            // vec4(N.xyz, d); keep where dot(N, worldPos) + d >= 0. Written every cull by the
+            // ClipCullNode (OT3-1014: the plane desktop's ClipNode clips at, clipFudge included).
             camera->getOrCreateStateSet()->addUniform(new osg::Uniform("clipPlane", osg::Vec4f(0.f, 0.f, -1.f, 0.f)));
 #endif
 
@@ -282,10 +334,6 @@ namespace MWRender
         {
             camera->setViewMatrix(mViewMatrix);
             camera->setCullMask(mNodeMask);
-#ifdef __EMSCRIPTEN__
-            if (osg::Uniform* clip = camera->getOrCreateStateSet()->getUniform("clipPlane"))
-                clip->set(mClipPlane);
-#endif
         }
 
         void setScene(osg::Node* scene)
@@ -303,9 +351,8 @@ namespace MWRender
             mViewMatrix = osg::Matrix::scale(1, 1, refractionScale)
                 * osg::Matrix::translate(0, 0, (1.0 - refractionScale) * waterLevel);
 
+            // Keeps geometry below the water surface plus the clip fudge (on the web too: OT3-1014).
             mClipCullNode->setPlane(osg::Plane(osg::Vec3d(0, 0, -1), osg::Vec3d(0, 0, waterLevel)));
-            // Keep geometry at or below the water surface (worldPos.z <= waterLevel).
-            mClipPlane = osg::Vec4f(0.f, 0.f, -1.f, waterLevel);
         }
 
         void showWorld(bool show)
@@ -320,7 +367,6 @@ namespace MWRender
         osg::ref_ptr<ClipCullNode> mClipCullNode;
         osg::ref_ptr<osg::Node> mScene;
         osg::Matrix mViewMatrix{ osg::Matrix::identity() };
-        osg::Vec4f mClipPlane{ 0.f, 0.f, -1.f, 0.f }; // GLES shader clip (emscripten)
 
         unsigned int mNodeMask;
 

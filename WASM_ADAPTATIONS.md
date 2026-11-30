@@ -82,6 +82,13 @@ stale value last written by a water RTT camera and discard all above-water geome
 (`apps/openmw/mwrender/renderingmanager.cpp`, `#ifdef __EMSCRIPTEN__`): the main pass inherits it
 (`dot()+w == 0` → nothing discarded) while the RTT cameras — descendants of `mRootNode` — override it
 with their real per-frame plane, so reflection/refraction clipping still works.
+The refraction's plane is the one desktop's `ClipCullNode` clips at (OT3-1014): its `FlipCallback`
+writes the culling camera's `clipPlane` every cull (`webShaderClipPlane`), with the `clipFudge` that
+moves the plane a few units above the water (2.5 u plus a share of the eye's height) and the flip
+when the eye is under the water, carried into the frame the shaders compute `passClipDist` in (a
+scene point times the RTT camera's own view matrix). The plane exactly at the water level lost the
+geometry right at the waterline, and those refraction texels kept the RTT clear colour: a dotted
+bright fringe once the water reads the shore depth. The reflection keeps its own plane.
 
 ### WebGL2-legal framebuffer & texture formats
 WebGL2 is stricter than desktop GL about renderable formats. Several OSG defaults had to be made
@@ -156,7 +163,12 @@ WebGL2 blit (WebGL2 raises `GL_INVALID_OPERATION` only for a read framebuffer wi
 another format, or the draw framebuffer itself), so the scene FBO is bound as the read side and the
 first copy is checked once (a failure latches the old no-copy draw). The web's depth targets sample
 `NEAREST`: GLES 3.0 leaves a depth texture with a `LINEAR` filter incomplete, reading 0 (the far plane
-under reverse-Z). Post-processing's depth (`omw_SamplerDepth`) is `Tex_Depth`, the whole scene's, as on
+under reverse-Z). So do RTTNode's depth attachments (`components/sceneutil/rtt.cpp`, OT3-1014): the
+water's refraction depth (`refractionDepthMap`) read the far plane everywhere, so the water never
+found a shore (no shore fade, the full depth tint in the shallows, no bump suppression), and
+precipitation occlusion's `orthoDepthMap` (`apps/openmw/mwrender/precipitationocclusion.cpp`), which
+let rain through roofs when `[Shaders] weather particle occlusion` is on. Both are NEAREST on the web;
+WebGPU binds the real depth for them too (OT3-1012's `glReadsIncompleteDepth` follows the filter). Post-processing's depth (`omw_SamplerDepth`) is `Tex_Depth`, the whole scene's, as on
 WebGPU; the transparent post-pass is not run on the web.
 WebGL2 has no `GL_SAMPLES_PASSED` and the GLES3 OSG issues no occlusion query, so the sun flash and
 the sun glare (faded by the sun's visible/total query pixels) would not be drawn. `[Video] web sun
@@ -363,6 +375,7 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/apps/openmw/mwrender/objects.cpp`
 - `openmw/apps/openmw/mwrender/pingpongcanvas.cpp`
 - `openmw/apps/openmw/mwrender/postprocessor.cpp`
+- `openmw/apps/openmw/mwrender/precipitationocclusion.cpp` — OT3-1014: `orthoDepthMap` samples NEAREST on the web (a LINEAR depth texture is incomplete on WebGL2)
 - `openmw/apps/openmw/mwrender/postprocessor.hpp`
 - `openmw/apps/openmw/mwrender/renderingmanager.cpp`
 - `openmw/apps/openmw/mwrender/ripples.cpp`
@@ -370,7 +383,7 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/apps/openmw/mwrender/sky.cpp`
 - `openmw/apps/openmw/mwrender/skyutil.cpp` — OT3-925: behind `[Video] web sun glare` (on by default since 2026-11-30; WebGL2's own query calls, not OSG's EXT-mapped pointers), the sun's occlusion queries run as boolean `ANY_SAMPLES_PASSED` queries on a 4x4 grid of the sun quad (`sunquerygrid.hpp`, new), so WebGL2 can draw the sun flash and glare
 - `openmw/apps/openmw/mwrender/transparentpass.cpp` — OT3-962: the opaque-depth blit runs on the web; OT3-984: under `OMW_WEBGPU` only, the WebGPU bridge writes the opaque depth instead (`MWRender::WebGpu::copyOpaqueDepth`), when a later draw samples it
-- `openmw/apps/openmw/mwrender/water.cpp`
+- `openmw/apps/openmw/mwrender/water.cpp` — OT3-1014: the refraction's shader clip plane is the clip node's (clipFudge and flip included)
 - `openmw/apps/openmw/mwsound/openaloutput.cpp`
 - `openmw/apps/openmw/mwsound/soundmanagerimp.cpp`
 - `openmw/apps/openmw/mwsound/soundmanagerimp.hpp`
@@ -414,6 +427,7 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/components/sceneutil/morphgeometry.cpp`
 - `openmw/components/sceneutil/mwshadowtechnique.cpp`
 - `openmw/components/sceneutil/mwshadowtechnique.hpp`
+- `openmw/components/sceneutil/rtt.cpp` — OT3-1014: RTT depth attachments sample NEAREST on the web (the water's refraction depth)
 - `openmw/components/sceneutil/screencapture.cpp`
 - `openmw/components/sceneutil/shadow.cpp`
 - `openmw/components/sceneutil/stateupdater.cpp`

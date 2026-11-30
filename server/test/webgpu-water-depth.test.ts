@@ -66,6 +66,7 @@ test('OT3-1012: the premise -- water.frag reads the refraction RTT depth, which 
   assert.match(frag, /float depthSample = linearizeDepth\(sampleRefractionDepthMap\(screenCoords\), near, far\);/);
   // WG5 bakes refractionDepthMap as an unfilterable float texture (the binding this rule replaces).
   assert.match(read(join(DIR, 'wgsl-prep.mjs')), /DEPTH_AS_FLOAT = new Set\(\[[^\]]*'refractionDepthMap'/);
-  // If the web build ever makes the RTT depth NEAREST (as OT3-962 did for the post depth targets),
-  // WebGL2 reads the real depth and so does WebGPU, with no change here: the rule follows the filter.
+  // The LINEAR above is desktop's. OT3-1014 made the web RTT depth NEAREST after it (as OT3-962 did
+  // for the post depth targets; webgl2-water-shore.test.ts): WebGL2 reads the real depth, and so
+  // does WebGPU with no change here, since the rule follows the filter (scene_logic_test OT3-1014).
 });

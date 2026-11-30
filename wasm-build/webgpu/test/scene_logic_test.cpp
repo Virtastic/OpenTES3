@@ -1591,6 +1591,35 @@ int main()
         CHECK(!glReadsIncompleteDepth(TextureSample::UnfilterableFloat, TexFormat::Undefined, 0, lin));
     });
 
+    run("OT3-1014: the web RTT and rain-occlusion depth are NEAREST, so WebGPU binds the real depth as WebGL2 reads it", [] {
+        // sceneutil/rtt.cpp (RTTNode depth attachments) and precipitationocclusion.cpp
+        // (orthoDepthMap) set NEAREST min/mag under __EMSCRIPTEN__ since OT3-1014: complete on
+        // WebGL2, and the OT3-1012 rule no longer swaps in (0,0,0,1) -- no change in the bridge.
+        const SamplerDesc near = samplerFor(Gl::NEAREST, Gl::NEAREST, Gl::CLAMP_TO_EDGE, Gl::CLAMP_TO_EDGE, Gl::CLAMP_TO_EDGE, 1.f);
+        CHECK(near.min == FilterMode::Nearest && near.mag == FilterMode::Nearest && !near.mipmapped);
+        // The water's refraction depth (GL_DEPTH24_STENCIL8, water.frag refractionDepthMap).
+        const TexFormat refractionDepth = renderTargetFormat(Gl::DEPTH24_STENCIL8);
+        CHECK(isDepth(refractionDepth));
+        CHECK(!glReadsIncompleteDepth(TextureSample::UnfilterableFloat, refractionDepth, 0, near));
+        CHECK(!glReadsIncompleteDepth(TextureSample::Float, refractionDepth, 0, near));
+        // RTTNode's default depth (AutoDepth: DEPTH32F_STENCIL8 on the web) for the other RTT nodes.
+        const TexFormat autoDepth = renderTargetFormat(Gl::DEPTH32F_STENCIL8);
+        CHECK(isDepth(autoDepth));
+        CHECK(!glReadsIncompleteDepth(TextureSample::UnfilterableFloat, autoDepth, 0, near));
+        // Precipitation occlusion's orthoDepthMap (DEPTH_COMPONENT24; rain stops at roofs again).
+        const TexFormat ortho = renderTargetFormat(Gl::DEPTH_COMPONENT24);
+        CHECK(isDepth(ortho));
+        CHECK(!glReadsIncompleteDepth(TextureSample::UnfilterableFloat, ortho, 0, near));
+        // CLAMP_TO_BORDER (orthoDepthMap's wrap) does not change the verdict: it is the filter.
+        const SamplerDesc nearBorder = samplerFor(Gl::NEAREST, Gl::NEAREST, Gl::CLAMP_TO_BORDER, Gl::CLAMP_TO_BORDER, Gl::CLAMP_TO_EDGE, 1.f);
+        CHECK(!glReadsIncompleteDepth(TextureSample::UnfilterableFloat, ortho, 0, nearBorder));
+        // The desktop (LINEAR) setup of the same textures is still judged incomplete: the rule
+        // follows the filter, not the texture's name.
+        const SamplerDesc lin = samplerFor(Gl::LINEAR, Gl::LINEAR, Gl::CLAMP_TO_EDGE, Gl::CLAMP_TO_EDGE, Gl::CLAMP_TO_EDGE, 1.f);
+        CHECK(glReadsIncompleteDepth(TextureSample::UnfilterableFloat, refractionDepth, 0, lin));
+        CHECK(glReadsIncompleteDepth(TextureSample::UnfilterableFloat, ortho, 0, lin));
+    });
+
     run("OT3-982: a top-level pre-render stage clears with the stage it was culled in, taken at cull", [] {
         const std::uint32_t all = 0x4000 | 0x100 | 0x400;
         StageClear view; // the scene camera's stage: the fog colour, everything

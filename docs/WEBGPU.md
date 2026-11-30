@@ -845,6 +845,23 @@ clip fudge to lose the fringe) changes the WebGL2 picture and is a separate deci
 shallow band within a few levels of WebGL2's, the s1001 shore/dock pairs, and the log line naming
 the refraction depth under `refractionDepthMap`.
 
+**Water at the shore, both renderers (OT3-1014, 2026-11-30, unbaked).** The maintainer delegated look
+calls on 2026-11-30 and wants the web to match desktop OpenMW, so the web now draws the shore. RTTNode's
+depth attachments (`sceneutil/rtt.cpp`) and precipitation occlusion's `orthoDepthMap` sample NEAREST
+under `__EMSCRIPTEN__` (after desktop's LINEAR), so WebGL2 reads the real refraction depth: the shore
+fades into the refraction, the shallows take less tint and the bump offset is suppressed at the
+shore, as on desktop. `glReadsIncompleteDepth` no longer matches them (scene_logic_test OT3-1014), so
+WebGPU binds the real depth too with no bridge change, and the OT3-1012 log line for
+`refractionDepthMap` no longer appears. The fringe that WebGPU drew before OT3-1012 is gone at its
+cause: the refraction's shader clip plane (`water.cpp`, `webShaderClipPlane`, written by
+`ClipCullNode`'s `FlipCallback` every cull) now carries desktop's `clipFudge` (2.5 u plus a share of
+the eye's height above the water) and flip, so the refraction keeps the geometry just above the
+waterline instead of the RTT clear colour. The reflection's plane is unchanged. Rain occlusion only
+matters with `[Shaders] weather particle occlusion` on (off by default on the web). Proof on a bake
+(both engines; no WGSL change): s989 seyda-neen grazing/coast and s1001 shore/dock pairs, a soft
+shore without a dotted fringe on WebGL2 and WebGPU alike, and no `[gpu] depth texture
+'...' under sampler 'refractionDepthMap' is incomplete` line.
+
 **Ring overflow (OT3-967, fixed 2026-11-28, unbaked):** the 17eabffd s988 capture logged
 `[gpu] frame 28: draws=421 skipped=836` then `[gpu] uniform ring grown to 4194304 bytes`: the
 1 MiB uniform ring refused every block past its end on the first world frame (the ring grew only

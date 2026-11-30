@@ -101,6 +101,14 @@ namespace MWRender
         mDepthTexture->setWrap(osg::Texture::WRAP_T, osg::Texture::CLAMP_TO_BORDER);
         mDepthTexture->setFilter(osg::Texture::MIN_FILTER, osg::Texture::LINEAR);
         mDepthTexture->setFilter(osg::Texture::MAG_FILTER, osg::Texture::LINEAR);
+#ifdef __EMSCRIPTEN__
+        // OT3-1014: GLES 3.0 section 3.8.13 leaves a depth texture with no compare mode and a
+        // LINEAR filter INCOMPLETE, so WebGL2 read (0,0,0,1) from orthoDepthMap at every texel, the
+        // far plane under the web's reverse-Z: applyOcclusionDiscard never discarded and rain fell
+        // through roofs. Sampled per texel on the web (as RTTNode's depth and OT3-962's post depth).
+        mDepthTexture->setFilter(osg::Texture::MIN_FILTER, osg::Texture::NEAREST);
+        mDepthTexture->setFilter(osg::Texture::MAG_FILTER, osg::Texture::NEAREST);
+#endif
         mDepthTexture->setBorderColor(
             SceneUtil::AutoDepth::isReversed() ? osg::Vec4(0, 0, 0, 0) : osg::Vec4(1, 1, 1, 1));
 

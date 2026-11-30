@@ -13,6 +13,27 @@
 
 namespace SceneUtil
 {
+#ifdef __EMSCRIPTEN__
+    namespace
+    {
+        // OT3-1014: WebGL2 (GLES 3.0 section 3.8.13) does not filter depth textures. A depth or
+        // depth-stencil texture with TEXTURE_COMPARE_MODE NONE and a LINEAR filter is INCOMPLETE,
+        // and sampling it reads (0,0,0,1) at every texel: the far plane under the web's reverse-Z.
+        // The water's refraction depth (water.cpp, water.frag refractionDepthMap) is such an
+        // attachment, so on the web the water never found a shore: no shore fade, the full depth
+        // tint in the shallows, no bump suppression. Desktop GL filters (or picks nearest) and draws
+        // the soft shore. Depth is sampled per texel on the web, as OT3-962 did for the post depth
+        // targets (postprocessor.cpp setupDepth): NEAREST. Colour attachments keep LINEAR.
+        void setWebDepthFilter(osg::Texture* texture, GLint internalFormat)
+        {
+            if (!SceneUtil::isDepthFormat(internalFormat))
+                return;
+            texture->setFilter(osg::Texture::MIN_FILTER, osg::Texture::NEAREST);
+            texture->setFilter(osg::Texture::MAG_FILTER, osg::Texture::NEAREST);
+        }
+    }
+#endif
+
     class CullCallback : public SceneUtil::NodeCallback<CullCallback, RTTNode*, osgUtil::CullVisitor*>
     {
     public:
@@ -127,6 +148,9 @@ namespace SceneUtil
         textureArray->setWrap(osg::Texture::WRAP_S, osg::Texture::CLAMP_TO_EDGE);
         textureArray->setWrap(osg::Texture::WRAP_T, osg::Texture::CLAMP_TO_EDGE);
         textureArray->setWrap(osg::Texture::WRAP_R, osg::Texture::CLAMP_TO_EDGE);
+#ifdef __EMSCRIPTEN__
+        setWebDepthFilter(textureArray, internalFormat); // OT3-1014: after the LINEAR above
+#endif
         return textureArray;
     }
 
@@ -152,6 +176,9 @@ namespace SceneUtil
         texture->setWrap(osg::Texture::WRAP_S, osg::Texture::CLAMP_TO_EDGE);
         texture->setWrap(osg::Texture::WRAP_T, osg::Texture::CLAMP_TO_EDGE);
         texture->setWrap(osg::Texture::WRAP_R, osg::Texture::CLAMP_TO_EDGE);
+#ifdef __EMSCRIPTEN__
+        setWebDepthFilter(texture, internalFormat); // OT3-1014: after the LINEAR above
+#endif
         return texture;
     }
 
