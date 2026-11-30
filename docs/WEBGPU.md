@@ -42,7 +42,7 @@ The rules this work keeps:
 | OT3-258 | WG16 rollout | **built 2026-11-27** (server `[renderer]` + `webgpu-off` kill switch on GET /worlds, page cache + re-read, Settings "Renderer" row); no flip: ships opt-in, WebGL2 default | `server/src/config.ts`, `gateway/directory.ts`, `play/index.html`, `play/launcher.html`, `deploy/mp-health.py`; tests `renderer-select`, `renderer-rollout`, `chooser`, `mphealth` |
 | OT3-960 | WebGPU on the real GPU | **written, unbaked (2026-11-28)**: a software/fallback adapter is "no WebGPU" (page probe and engine), adapter in telemetry/Settings/harness, `HARNESS_GPU=intel` requires Intel, s989 reports CPU per process and GPU busy (section "OT3-960" under WG13); host-tested, em++ syntax-checked | `play/index.html` `OMW_SOFTWARE_ADAPTER`/`omwGpuFallbackForced`/`omwWebGpuEngineAdapter`, `wasm-build/webgpu/wg_adapter.hpp` + `omw_webgpu.cpp` `onAdapter`, `gpu-modes.mjs` `rendererVerdict`, run-harness `HARNESS_GPU_VENDOR`, `gpu-memory.mjs` `chromeCpuSnapshot`/`cpuUsage`, `deploy/mp-health.py`; tests `renderer-select`, `webgpu-harness`, `harness-gpu`, `webgpu-measure`, `mphealth`, `webgpu/test/wg_adapter_test.cpp` |
 | OT3-959 | alpha of formats without one | **written, unbaked (2026-11-28)**: every texture or render target whose GL internal format has no alpha samples alpha 1 (section "Formats without alpha" under WG6); host-tested, em++ syntax-checked | `glFormatSamplesOpaqueAlpha`/`forcesOpaqueAlpha`/`targetWriteMask` in `scene_logic`, `clearOpaque`/`beginPass`/pipeline `writeMask`/`uploadLayer` in `wgpu_scene.cpp`, `uploadInternalFormat` in the bridge; host test `webgpu/test/scene_logic_test.cpp`, `server/test/webgpu-logic.test.ts` |
-| OT3-983 | CPU cost of the recording | **partly baked (a34be416 on b7c67860: 1.4-2.1x WebGL2, ~20% less per draw); OSG state calls into the quiet hidden GL, attribute casts, lazy matrices and unread vertex slots cut 2026-11-30 (5e0d6f72), then OSG's map searches per uniform ask and state read, deferred texture binds, the pipeline key's allocation and the per-draw attribute list (2026-11-30, second round), unbaked; render bundles judged not to fit yet (section "OT3-983")**; first round 2026-11-28: the 833e1eaf exteriors cost 3-7x WebGL2 on the Arc (s992 balmora-port p50 194 vs 26 ms at 2785 draws, the engine's frame time tracking it): uniforms asked by name ~66 times per draw, log lines built per miss, per-draw layout/key rebuilds, redundant encoder calls, every bind group dropped on a texture release. Fixed by name ids, lazy logs, cached layouts, a pass state cache, block reuse and targeted bind-group purges; the `[gpu] perf` line measures it (section "OT3-983" under WG6); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_perf.hpp`, `wg_glquiet.hpp`/`.cpp` (`QuietExtensions`, the native state calls), `wgpu_scene.cpp` (`bindResources`, `draw`, `pipelineFor`, `purgeReleasedViews`), the bridge's `StateInputs::uniformId` and `Recorder::record`; tests `webgpu/test/wg_perf_test.cpp`, `server/test/webgpu-perf.test.ts` |
+| OT3-983 | CPU cost of the recording | **partly baked (a34be416 on b7c67860: 1.4-2.1x WebGL2, ~20% less per draw); OSG state calls into the quiet hidden GL, attribute casts, lazy matrices and unread vertex slots cut 2026-11-30 (5e0d6f72), then OSG's map searches per uniform ask and state read, deferred texture binds, the pipeline key's allocation and the per-draw attribute list (2026-11-30, second round), unbaked; render bundles judged not to fit yet (section "OT3-983"); round 3 (OT3-1017, 2026-11-30, unbaked): the scene pass's encoder calls recorded in wasm and replayed by one JS call per pass (`?wgbatch=0` for the direct calls), persistent uniform slots, bundles and further skipping evaluated with numbers (section "OT3-1017")**; first round 2026-11-28: the 833e1eaf exteriors cost 3-7x WebGL2 on the Arc (s992 balmora-port p50 194 vs 26 ms at 2785 draws, the engine's frame time tracking it): uniforms asked by name ~66 times per draw, log lines built per miss, per-draw layout/key rebuilds, redundant encoder calls, every bind group dropped on a texture release. Fixed by name ids, lazy logs, cached layouts, a pass state cache, block reuse and targeted bind-group purges; the `[gpu] perf` line measures it (section "OT3-983" under WG6); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_perf.hpp`, `wg_glquiet.hpp`/`.cpp` (`QuietExtensions`, the native state calls), `wgpu_scene.cpp` (`bindResources`, `draw`, `pipelineFor`, `purgeReleasedViews`), the bridge's `StateInputs::uniformId` and `Recorder::record`; tests `webgpu/test/wg_perf_test.cpp`, `server/test/webgpu-perf.test.ts` |
 
 ### WG3 decision: one dual-renderer engine, not two artifacts
 
@@ -1035,6 +1035,69 @@ changes cannot be in a bundle, so runs would be short outside static opaque terr
 measured first: a Chrome performance trace of one exterior frame at the next bake, the time in wasm
 against the time in the WebGPU JS calls. If the calls dominate after this round, the follow-up is
 persistent per-draw uniform slots plus bundles per static opaque run (OT3-1017).
+
+**Round 3: one JS call per pass for the encoder (OT3-1017, 2026-11-30, unbaked).** The bar is
+WebGL2 parity. After `EncoderStateCache`, a draw still made ~4.9 render pass calls (1d7e11cf
+balmora: `encoder=` 5682 issued and 4089 skipped for 1466 draws, plus one draw call each), and each
+was its own wasm -> JS crossing through emdawnwebgpu's wrapper: under MEMORY64 every pointer and
+uint64 argument reaches JS as a BigInt and is converted, `WebGPU.getJsObject` finds the pass and the
+object, then the `GPURenderPassEncoder` method runs (Blink, the Dawn wire). The four options:
+- **(c) batching the calls: done.** Every call on the scene pass goes through `Impl::pass*`, which
+  records it in `wg_perf.hpp` `PassCommands` (32-bit words in wasm memory: the format is in the
+  header) or, off, makes it as before. `flushPass` replays the list into the pass with one EM_JS,
+  `omw_wg_pass_replay_js`, which makes exactly the calls emdawnwebgpu's wrappers would (same
+  `getJsObject`, the same int-to-string `IndexFormat` table, `WGPU_WHOLE_SIZE` as undefined, dynamic
+  offsets as a range of the heap's `Uint32Array`, the two-argument `setBindGroup` without them),
+  in the same order. It replays before the pass ends, before any bind group or buffer a recorded call
+  may name is released (`releaseBuffer`, `dropBindGroups`, `purgeReleasedViews`, the ring
+  consolidation: a released handle leaves emdawnwebgpu's table and its address can come back as
+  another object), and whenever the list passes `kFlushWords` (64 Ki words, ~2600 draws). The
+  `GPURenderPassEncoder` sees the same calls, so the picture is the same. **Setting:** on by default;
+  `?wgbatch=0` (harness: `HARNESS_WGBATCH=0`) or `globalThis.__omwWgpuBatch = false` before the first
+  frame give the direct path; a replay that fails (no emdawnwebgpu table, no pass, a call that threw,
+  a malformed list) turns it off for good with `[gpu] pass command batching off: ...`. **Measured on
+  the host** (node 26's V8, a wasm64 + pthreads + memory-growth build of the real emdawnwebgpu
+  v20260423 wrappers against a fake pass, 1d7e11cf's call mix of 4.75 calls a draw): the wrappers
+  alone cost 1.05-1.12 us a draw; recording and one replay per frame cost 0.35-0.38 us a draw: **~0.7
+  us a draw saved, ~1 ms a frame at 1500 draws**. The Blink and Dawn-wire cost of each
+  `GPURenderPassEncoder` call is the same on both paths and is not measured here (the Chrome trace
+  OT3-1017 asks for). Counted: `replays=` and `batched=` on the perf line, `__omwWgpuPerf.replays/
+  batched/batching`, s989's `pass replays N (M calls)`; the log says `[gpu] pass command batching: on`.
+- **(a) persistent per-draw uniform slots: not done, no gain alone.** The uniform upload is already
+  one `writeBuffer` per ring buffer a frame (1d7e11cf: ~28 a frame, 2.4 MiB, `submitMs` 1.1 ms for the
+  uploads, the finish and the submit together), and the bytes are packed and compared per draw
+  either way. Slots would save part of 1 ms a frame at a standing view and nothing while the camera
+  moves: every draw's vertex block holds `osg_ModelViewMatrix`/`osg_ModelViewProjectionMatrix` (the
+  camera's view times the draw's model, computed by OSG on the CPU in double), so a camera move
+  rewrites every block. Their only payoff is (b).
+- **(b) render bundles for static opaque runs: not done, not sound yet.** A bundle bakes the dynamic
+  offsets and the block contents it points at, and those change with every camera move (above). A
+  bundle would need the view out of the per-draw block (a per-pass group, the shader computing view
+  x model on the GPU): a wgsl-prep layout change and a WG5 rebake, and a float product on the GPU
+  whose last bits differ from OSG's double one (not an identical picture, and depth fighting at
+  distance to check). Even then only opaque static runs qualify (OSG re-sorts the transparent bin
+  every frame; occlusion queries and depth-range viewports cannot be in a bundle). Worth it only if
+  the trace shows the remaining Blink calls dominate.
+- **(d) skipping more set* calls: nothing redundant left to skip.** `EncoderStateCache` already
+  skips 42% (4089 of 9771 set* on 1d7e11cf); what it issues changes for real per draw: group 0's
+  dynamic offsets (each draw's blocks are a new ring slice), the geometry's own vertex buffer, the
+  primitive set's own index buffer, and group 1 and the pipeline at material changes. Removing calls
+  (not only their crossings) needs a different layout: static geometry in shared vertex and index
+  arenas drawn with `firstIndex`/`baseVertex` (setVertexBuffer and setIndexBuffer once per arena, ~2
+  calls a draw fewer, Blink side included; freed ranges quarantined until the frame's submit, since
+  `writeBuffer` lands before the commands that recorded the old bytes), and group 0 bound once per
+  pass with the draw's blocks picked by `firstInstance` from a storage buffer (a wgsl-prep change,
+  instancing kept apart). Both are follow-ups, measured first.
+
+Expected at the next `OMW_WEBGPU=1` bake (the same s992/s989 runs as below; an A/B on that one bake
+with `HARNESS_WGBATCH=0`): `[gpu] pass command batching: on` and no `batching off` line; `replays=`
+about the passes of a frame (10-12) plus rare full-list flushes; `batched=` = `encoder=` + `prims=`
+(the issued set* calls and the draws, ~4.9 a draw on 1d7e11cf's mix); drawMs ~0.7 us a draw below the
+`HARNESS_WGBATCH=0` run (balmora-street, ~1540 draws: ~1 ms a frame); frameMs the same ~1 ms lower;
+the picture identical between the two runs (ssim 1.0 per pair, same `[gpu]` error count). At round
+2's expectation (drawMs 8-9 us a draw), batching makes it ~7.5-8.5, and the exterior p50 ~1.15-1.35x
+WebGL2: (c) alone does not reach parity. The trace splits what is left between wasm (the bridge's
+input gathering) and the Blink calls; the arenas and the per-pass group 0 are next if the calls lead.
 
 **Verify at the next `OMW_WEBGPU=1` bake** (s992 with `HARNESS_RENDERER=both HARNESS_GPU=intel`, s989),
 against b7c67860's balmora-street line (1540 draws, drawMs 21.4 = 13.9 us a draw, frameMs 43.0 =

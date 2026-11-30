@@ -245,6 +245,212 @@ namespace omw::wg::perf
         std::uint64_t mIssued = 0, mSkipped = 0;
     };
 
+    // ---- OT3-1017: the scene pass's encoder calls, replayed by one JS call -------------------------------
+    // After EncoderStateCache a draw still issued ~4.9 render pass calls (1d7e11cf balmora: encoder=
+    // 5682 issued for 1466 draws, plus the draw), and each was its own wasm -> JS crossing through
+    // emdawnwebgpu's wrapper: under MEMORY64 every pointer and uint64 argument arrives as a BigInt and
+    // is converted (bigintToI53Checked), then WebGPU.getJsObject looks up the pass and the object, then
+    // the GPURenderPassEncoder method runs. PassCommands records the same calls, with the same
+    // arguments in the same order, as 32-bit words in wasm memory; the scene replays them into the
+    // pass with one JS call (wgpu_scene.cpp omw_wg_pass_replay_js) before anything could invalidate a
+    // handle (a release), before the pass ends, and when the list passes kFlushWords. The calls that
+    // reach the GPURenderPassEncoder are identical, so the picture is.
+    //
+    // Word format (what the JS replay reads; decodePassCommands is its host twin). A handle or a
+    // uint64 is two words, low then high; a size of WGPU_WHOLE_SIZE (all ones) replays as undefined.
+    //   1 SetPipeline          pipeline(2)                                              3 words
+    //   2 SetBindGroup         index, group(2), count, offsets[count]                   5 + count
+    //   3 SetVertexBuffer      slot, buffer(2), offset(2), size(2)                      8
+    //   4 SetIndexBuffer       buffer(2), format (WGPUIndexFormat), offset(2), size(2)  8
+    //   5 Draw                 vertexCount, instanceCount, firstVertex, firstInstance   5
+    //   6 DrawIndexed          indexCount, instanceCount, firstIndex, baseVertex (int32 bits), firstInstance  6
+    //   7 SetViewport          x, y, w, h, minDepth, maxDepth (float bits)              7
+    //   8 BeginOcclusionQuery  queryIndex                                               2
+    //   9 EndOcclusionQuery                                                             1
+    enum class PassOp : std::uint32_t
+    {
+        SetPipeline = 1,
+        SetBindGroup = 2,
+        SetVertexBuffer = 3,
+        SetIndexBuffer = 4,
+        Draw = 5,
+        DrawIndexed = 6,
+        SetViewport = 7,
+        BeginOcclusionQuery = 8,
+        EndOcclusionQuery = 9,
+    };
+
+    class PassCommands
+    {
+    public:
+        // ~10 draws' worth short of 256 KiB: a balmora frame (~1500 draws, ~25 words each) is one
+        // replay per pass; the list never grows past this between two replays.
+        static constexpr std::size_t kFlushWords = std::size_t(1) << 16;
+        static constexpr std::uint64_t kWholeSize = ~std::uint64_t(0);
+
+        void setPipeline(const void* pipeline)
+        {
+            op(PassOp::SetPipeline);
+            handle(pipeline);
+        }
+        void setBindGroup(std::uint32_t index, const void* group, const std::uint32_t* offsets, std::size_t count)
+        {
+            op(PassOp::SetBindGroup);
+            mWords.push_back(index);
+            handle(group);
+            mWords.push_back(static_cast<std::uint32_t>(count));
+            mWords.insert(mWords.end(), offsets, offsets + count);
+        }
+        void setVertexBuffer(std::uint32_t slot, const void* buffer, std::uint64_t offset, std::uint64_t size)
+        {
+            op(PassOp::SetVertexBuffer);
+            mWords.push_back(slot);
+            handle(buffer);
+            u64(offset);
+            u64(size);
+        }
+        void setIndexBuffer(const void* buffer, std::uint32_t format, std::uint64_t offset, std::uint64_t size)
+        {
+            op(PassOp::SetIndexBuffer);
+            handle(buffer);
+            mWords.push_back(format);
+            u64(offset);
+            u64(size);
+        }
+        void draw(std::uint32_t vertexCount, std::uint32_t instanceCount, std::uint32_t firstVertex,
+            std::uint32_t firstInstance)
+        {
+            op(PassOp::Draw);
+            mWords.insert(mWords.end(), { vertexCount, instanceCount, firstVertex, firstInstance });
+        }
+        void drawIndexed(std::uint32_t indexCount, std::uint32_t instanceCount, std::uint32_t firstIndex,
+            std::int32_t baseVertex, std::uint32_t firstInstance)
+        {
+            op(PassOp::DrawIndexed);
+            mWords.insert(mWords.end(),
+                { indexCount, instanceCount, firstIndex, static_cast<std::uint32_t>(baseVertex), firstInstance });
+        }
+        void setViewport(float x, float y, float w, float h, float minDepth, float maxDepth)
+        {
+            op(PassOp::SetViewport);
+            for (float v : { x, y, w, h, minDepth, maxDepth })
+            {
+                std::uint32_t bits;
+                std::memcpy(&bits, &v, 4);
+                mWords.push_back(bits);
+            }
+        }
+        void beginOcclusionQuery(std::uint32_t index)
+        {
+            op(PassOp::BeginOcclusionQuery);
+            mWords.push_back(index);
+        }
+        void endOcclusionQuery() { op(PassOp::EndOcclusionQuery); }
+
+        const std::uint32_t* data() const { return mWords.data(); }
+        std::size_t words() const { return mWords.size(); }
+        std::size_t commands() const { return mCommands; }
+        bool empty() const { return mCommands == 0; }
+        bool full() const { return mWords.size() >= kFlushWords; }
+        // After a replay (or to drop a list whose pass is gone): the capacity is kept.
+        void clear()
+        {
+            mWords.clear();
+            mCommands = 0;
+        }
+
+    private:
+        void op(PassOp o)
+        {
+            mWords.push_back(static_cast<std::uint32_t>(o));
+            ++mCommands;
+        }
+        void handle(const void* p) { u64(static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(p))); }
+        void u64(std::uint64_t v)
+        {
+            mWords.push_back(static_cast<std::uint32_t>(v));
+            mWords.push_back(static_cast<std::uint32_t>(v >> 32));
+        }
+        std::vector<std::uint32_t> mWords;
+        std::size_t mCommands = 0;
+    };
+
+    // The host twin of the JS replay: calls `v` once per recorded command, in order, with the decoded
+    // arguments (handles as uint64, sizes as recorded). False on a malformed list (an unknown op or a
+    // command running past `count`), which the JS replay also refuses.
+    struct PassCommandVisitor
+    {
+        virtual ~PassCommandVisitor() = default;
+        virtual void setPipeline(std::uint64_t) {}
+        virtual void setBindGroup(std::uint32_t, std::uint64_t, const std::uint32_t*, std::uint32_t) {}
+        virtual void setVertexBuffer(std::uint32_t, std::uint64_t, std::uint64_t, std::uint64_t) {}
+        virtual void setIndexBuffer(std::uint64_t, std::uint32_t, std::uint64_t, std::uint64_t) {}
+        virtual void draw(std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) {}
+        virtual void drawIndexed(std::uint32_t, std::uint32_t, std::uint32_t, std::int32_t, std::uint32_t) {}
+        virtual void setViewport(const float*) {}
+        virtual void beginOcclusionQuery(std::uint32_t) {}
+        virtual void endOcclusionQuery() {}
+    };
+
+    inline bool decodePassCommands(const std::uint32_t* w, std::size_t count, PassCommandVisitor& v)
+    {
+        auto u64 = [&](std::size_t k) { return std::uint64_t(w[k]) | (std::uint64_t(w[k + 1]) << 32); };
+        std::size_t i = 0;
+        while (i < count)
+        {
+            std::size_t need = 0;
+            switch (static_cast<PassOp>(w[i]))
+            {
+                case PassOp::SetPipeline: need = 3; break;
+                case PassOp::SetBindGroup: need = i + 4 < count ? 5 + std::size_t(w[i + 4]) : 5; break;
+                case PassOp::SetVertexBuffer:
+                case PassOp::SetIndexBuffer: need = 8; break;
+                case PassOp::Draw: need = 5; break;
+                case PassOp::DrawIndexed: need = 6; break;
+                case PassOp::SetViewport: need = 7; break;
+                case PassOp::BeginOcclusionQuery: need = 2; break;
+                case PassOp::EndOcclusionQuery: need = 1; break;
+                default: return false;
+            }
+            if (i + need > count)
+                return false;
+            switch (static_cast<PassOp>(w[i]))
+            {
+                case PassOp::SetPipeline: v.setPipeline(u64(i + 1)); break;
+                case PassOp::SetBindGroup: v.setBindGroup(w[i + 1], u64(i + 2), w + i + 5, w[i + 4]); break;
+                case PassOp::SetVertexBuffer: v.setVertexBuffer(w[i + 1], u64(i + 2), u64(i + 4), u64(i + 6)); break;
+                case PassOp::SetIndexBuffer: v.setIndexBuffer(u64(i + 1), w[i + 3], u64(i + 4), u64(i + 6)); break;
+                case PassOp::Draw: v.draw(w[i + 1], w[i + 2], w[i + 3], w[i + 4]); break;
+                case PassOp::DrawIndexed:
+                    v.drawIndexed(w[i + 1], w[i + 2], w[i + 3], static_cast<std::int32_t>(w[i + 4]), w[i + 5]);
+                    break;
+                case PassOp::SetViewport:
+                {
+                    float f[6];
+                    std::memcpy(f, w + i + 1, sizeof f);
+                    v.setViewport(f);
+                    break;
+                }
+                case PassOp::BeginOcclusionQuery: v.beginOcclusionQuery(w[i + 1]); break;
+                case PassOp::EndOcclusionQuery: v.endOcclusionQuery(); break;
+            }
+            i += need;
+        }
+        return true;
+    }
+
+    // The setting: on unless the page says otherwise. `url` is the value of a `wgbatch=0|1` query
+    // parameter (-1 absent), `flag` globalThis.__omwWgpuBatch (1 true, 0 false, -1 unset); the URL
+    // wins. Off, every call goes straight to emdawnwebgpu as before (the fallback).
+    inline bool passBatchingWanted(int url, int flag)
+    {
+        if (url == 0 || url == 1)
+            return url == 1;
+        if (flag == 0 || flag == 1)
+            return flag == 1;
+        return true;
+    }
+
     // ---- the per-frame breakdown ---------------------------------------------------------------------
     struct FramePerf
     {
@@ -276,6 +482,10 @@ namespace omw::wg::perf
         std::uint64_t osgFinds = 0;
         std::uint64_t attributePlansReused = 0;
         std::uint64_t pipelineKeyMemo = 0;
+        // OT3-1017: replays of the scene pass's recorded encoder calls (omw_wg_pass_replay_js: one JS
+        // call each) and the calls they carried; both 0 with ?wgbatch=0 (each call its own crossing).
+        std::uint64_t passReplays = 0;
+        std::uint64_t passCommands = 0;
     };
 
     // OT3-983 (5e0d6f72 follow-up): every real std::map search FindMemo (and the bridge's location
@@ -286,7 +496,7 @@ namespace omw::wg::perf
     // "[gpu] perf frame N (F frames, W s): per frame draws=.. prims=.. drawMs=.. frameMs=.. (max ..)
     //  submitMs=.. pipelines=.. bindGroups=.. writeBuffer=../..KiB writeTexture=../..KiB
     //  uniformBlocks=.. reused=.. uniformKiB=.. lookups=.. encoder=.. skipped=.. geometryUploads=..
-    //  opaqueDepth=.. glSkipped=.. osgFinds=.. plans=.. keyMemo=.."
+    //  opaqueDepth=.. glSkipped=.. osgFinds=.. plans=.. keyMemo=.. replays=.. batched=.."
     class PerfWindow
     {
     public:
@@ -321,6 +531,8 @@ namespace omw::wg::perf
             mSum.osgFinds += f.osgFinds;
             mSum.attributePlansReused += f.attributePlansReused;
             mSum.pipelineKeyMemo += f.pipelineKeyMemo;
+            mSum.passReplays += f.passReplays;
+            mSum.passCommands += f.passCommands;
             if (f.frameMs > mMaxFrameMs)
                 mMaxFrameMs = f.frameMs;
         }
@@ -341,14 +553,14 @@ namespace omw::wg::perf
 
         std::string line(std::uint64_t frameNumber, double nowMs) const
         {
-            char buf[768];
+            char buf[1024];
             const double kib = 1.0 / 1024.0;
             std::snprintf(buf, sizeof buf,
                 "[gpu] perf frame %llu (%llu frames, %.1f s): per frame draws=%.1f prims=%.1f drawMs=%.2f "
                 "frameMs=%.2f (max %.2f) submitMs=%.2f pipelines=%.2f bindGroups=%.2f writeBuffer=%.1f/%.1fKiB "
                 "writeTexture=%.1f/%.1fKiB uniformBlocks=%.1f reused=%.1f uniformKiB=%.1f lookups=%.1f "
                 "encoder=%.1f skipped=%.1f geometryUploads=%.2f opaqueDepth=%.2f glSkipped=%.1f osgFinds=%.1f "
-                "plans=%.1f keyMemo=%.1f",
+                "plans=%.1f keyMemo=%.1f replays=%.1f batched=%.1f",
                 static_cast<unsigned long long>(frameNumber), static_cast<unsigned long long>(mFrames),
                 mStart < 0 ? 0.0 : (nowMs - mStart) / 1000.0, avg(&FramePerf::draws), avg(&FramePerf::primitives),
                 avgMs(&FramePerf::drawMs), avgMs(&FramePerf::frameMs), mMaxFrameMs, avgMs(&FramePerf::submitMs),
@@ -358,7 +570,8 @@ namespace omw::wg::perf
                 avg(&FramePerf::uniformBlocksReused), avg(&FramePerf::uniformBytes) * kib,
                 avg(&FramePerf::uniformLookups), avg(&FramePerf::encoderCalls), avg(&FramePerf::encoderSkipped),
                 avg(&FramePerf::geometryUploads), avg(&FramePerf::opaqueDepthCopies), avg(&FramePerf::glSkipped),
-                avg(&FramePerf::osgFinds), avg(&FramePerf::attributePlansReused), avg(&FramePerf::pipelineKeyMemo));
+                avg(&FramePerf::osgFinds), avg(&FramePerf::attributePlansReused), avg(&FramePerf::pipelineKeyMemo),
+                avg(&FramePerf::passReplays), avg(&FramePerf::passCommands));
             return buf;
         }
 

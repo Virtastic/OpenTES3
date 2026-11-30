@@ -160,6 +160,8 @@ static void window()
     f.osgFinds = 120; // 5e0d6f72 follow-up: OSG map searches left (~90 a draw before the memos)
     f.attributePlansReused = 2700;
     f.pipelineKeyMemo = 1900;
+    f.passReplays = 12; // OT3-1017: one JS call per pass, not ~4.9 a draw
+    f.passCommands = 13500;
     w.add(f);
     f.frameMs = 80.0;
     f.pipelinesCreated = 0;
@@ -180,7 +182,8 @@ static void window()
                     "geometryUploads=0.00 opaqueDepth=0.50 glSkipped=6000.0 osgFinds=120.0 plans=2700.0 keyMemo=1900.0")
         != std::string::npos);
     CHECK(line.size() == std::strlen(line.c_str())); // fits the buffer: nothing cut
-    CHECK(line.rfind("keyMemo=1900.0") == line.size() - std::strlen("keyMemo=1900.0"));
+    CHECK(line.rfind("keyMemo=1900.0 replays=12.0 batched=13500.0")
+        == line.size() - std::strlen("keyMemo=1900.0 replays=12.0 batched=13500.0"));
     w.restart(6000.0);
     CHECK(w.frames() == 0);
     CHECK(!w.due(10999.0));
@@ -430,8 +433,125 @@ static void valueMemo()
     CHECK(memo.hits() == 1u);
 }
 
+// OT3-1017: the scene pass's encoder calls recorded as words and replayed by one JS call. The host
+// decoder is the JS replay's twin (server/test/webgpu-perf.test.ts runs the JS body on the same list):
+// what a recorded frame replays must be exactly the calls the direct path would have made.
+struct Recorder : PassCommandVisitor
+{
+    std::vector<std::string> calls;
+    static std::string h(std::uint64_t v) { return std::to_string(v); }
+    void setPipeline(std::uint64_t p) override { calls.push_back("pipeline " + h(p)); }
+    void setBindGroup(std::uint32_t i, std::uint64_t g, const std::uint32_t* o, std::uint32_t n) override
+    {
+        std::string s = "group " + std::to_string(i) + " " + h(g);
+        for (std::uint32_t k = 0; k < n; ++k)
+            s += " " + std::to_string(o[k]);
+        calls.push_back(s);
+    }
+    void setVertexBuffer(std::uint32_t slot, std::uint64_t b, std::uint64_t off, std::uint64_t size) override
+    {
+        calls.push_back("vertex " + std::to_string(slot) + " " + h(b) + " " + h(off) + " "
+            + (size == PassCommands::kWholeSize ? std::string("whole") : h(size)));
+    }
+    void setIndexBuffer(std::uint64_t b, std::uint32_t fmt, std::uint64_t off, std::uint64_t size) override
+    {
+        calls.push_back("index " + h(b) + " " + std::to_string(fmt) + " " + h(off) + " "
+            + (size == PassCommands::kWholeSize ? std::string("whole") : h(size)));
+    }
+    void draw(std::uint32_t a, std::uint32_t b, std::uint32_t c, std::uint32_t d) override
+    {
+        calls.push_back("draw " + std::to_string(a) + " " + std::to_string(b) + " " + std::to_string(c) + " "
+            + std::to_string(d));
+    }
+    void drawIndexed(std::uint32_t a, std::uint32_t b, std::uint32_t c, std::int32_t base, std::uint32_t d) override
+    {
+        calls.push_back("drawIndexed " + std::to_string(a) + " " + std::to_string(b) + " " + std::to_string(c) + " "
+            + std::to_string(base) + " " + std::to_string(d));
+    }
+    void setViewport(const float* f) override
+    {
+        char buf[128];
+        std::snprintf(buf, sizeof buf, "viewport %g %g %g %g %g %g", f[0], f[1], f[2], f[3], f[4], f[5]);
+        calls.push_back(buf);
+    }
+    void beginOcclusionQuery(std::uint32_t q) override { calls.push_back("beginQuery " + std::to_string(q)); }
+    void endOcclusionQuery() override { calls.push_back("endQuery"); }
+};
+
+static void passCommands()
+{
+    PassCommands c;
+    CHECK(c.empty());
+    CHECK(c.words() == 0);
+    // Handles above 4 GiB (MEMORY64 heaps reach 8 GiB): both halves survive.
+    const void* pipe = reinterpret_cast<const void*>(std::uintptr_t(0x1234));
+    const void* group = reinterpret_cast<const void*>(std::uintptr_t(sizeof(void*) == 8 ? 0x1'8000'0010ull : 0x8000'0010u));
+    const void* vbuf = reinterpret_cast<const void*>(std::uintptr_t(0x40));
+    const void* ibuf = reinterpret_cast<const void*>(std::uintptr_t(0x80));
+    const std::uint32_t offsets[2] = { 256, 0xFFFFFF00u };
+    c.setViewport(0.f, 0.f, 1280.f, 720.f, 0.f, 1.f);
+    c.setPipeline(pipe);
+    c.setBindGroup(0, group, offsets, 2);
+    c.setBindGroup(1, group, nullptr, 0);
+    c.setVertexBuffer(0, vbuf, 0, PassCommands::kWholeSize);
+    c.setVertexBuffer(3, vbuf, 512, 16);
+    c.setIndexBuffer(ibuf, 1, 0, PassCommands::kWholeSize);
+    c.beginOcclusionQuery(7);
+    c.drawIndexed(36, 1, 0, -4, 0);
+    c.endOcclusionQuery();
+    c.draw(3, 2, 1, 0);
+    CHECK(c.commands() == 11);
+    CHECK(c.words() == 7 + 3 + (5 + 2) + 5 + 8 + 8 + 8 + 2 + 6 + 1 + 5);
+    Recorder r;
+    CHECK(decodePassCommands(c.data(), c.words(), r));
+    const std::string g = std::to_string(reinterpret_cast<std::uintptr_t>(group));
+    const std::vector<std::string> want = { "viewport 0 0 1280 720 0 1", "pipeline 4660", "group 0 " + g + " 256 4294967040",
+        "group 1 " + g, "vertex 0 64 0 whole", "vertex 3 64 512 16", "index 128 1 0 whole", "beginQuery 7",
+        "drawIndexed 36 1 0 -4 0", "endQuery", "draw 3 2 1 0" };
+    CHECK(r.calls == want);
+
+    // Malformed lists are refused, not half-read: an unknown op, a command cut short, offsets past the end.
+    Recorder bad;
+    const std::uint32_t unknown[] = { 42 };
+    CHECK(!decodePassCommands(unknown, 1, bad));
+    CHECK(!decodePassCommands(c.data(), 2, bad)); // the viewport cut after its first value
+    const std::uint32_t groupPastEnd[] = { 2, 0, 1, 0, 3, 256 };
+    CHECK(!decodePassCommands(groupPastEnd, 6, bad));
+
+    // clear() keeps the capacity (no per-pass allocation) and empties the list.
+    const std::uint32_t* before = c.data();
+    c.clear();
+    CHECK(c.empty() && c.words() == 0 && c.commands() == 0);
+    c.setPipeline(pipe);
+    CHECK(c.data() == before);
+
+    // full() before the list reaches kFlushWords + one command: a long pass replays in pieces.
+    c.clear();
+    std::size_t draws = 0;
+    while (!c.full())
+    {
+        c.setBindGroup(0, group, offsets, 2);
+        c.setVertexBuffer(0, vbuf, 0, PassCommands::kWholeSize);
+        c.setIndexBuffer(ibuf, 2, 0, PassCommands::kWholeSize);
+        c.drawIndexed(36, 1, 0, 0, 0);
+        ++draws;
+    }
+    CHECK(draws > 2000); // a balmora frame's ~1500 draws stay one replay
+    CHECK(c.words() < PassCommands::kFlushWords + 64);
+
+    // The setting: on by default; ?wgbatch=0 or __omwWgpuBatch === false turn it off (the direct path),
+    // and the URL wins over the flag (the page's query string is what a harness run sets).
+    CHECK(passBatchingWanted(-1, -1));
+    CHECK(!passBatchingWanted(0, -1));
+    CHECK(!passBatchingWanted(0, 1));
+    CHECK(passBatchingWanted(1, 0));
+    CHECK(!passBatchingWanted(-1, 0));
+    CHECK(passBatchingWanted(-1, 1));
+}
+
 int main()
 {
+    passCommands();
     findMemo();
     ownerSlots();
     lastBytes();

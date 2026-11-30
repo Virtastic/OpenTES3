@@ -172,5 +172,6 @@ test('OT3-249 (WG7): the sun occlusion queries and every particle system are rec
   assert.equal(scene.match(/I\.passQueries = I\.occlusionSet != nullptr;/g)?.length, 2);
   assert.match(scene, /const bool queried = draw\.occlusion\.geometry && I\.passQueries;/);
   assert.match(scene, /cb\.mode = WGPUCallbackMode_AllowSpontaneous; \/\/ no ASYNCIFY/);
-  assert.match(scene, /if \(depthRanged\)\n\s+wgpuRenderPassEncoderSetViewport\(I\.pass, I\.passViewport\[0\], I\.passViewport\[1\], I\.passViewport\[2\],\n\s+I\.passViewport\[3\], 0\.f, 1\.f\);/);
+  // (OT3-1017: through the scene pass's recorder, I.passSetViewport.)
+  assert.match(scene, /if \(depthRanged\)\n\s+I\.passSetViewport\(I\.passViewport\[0\], I\.passViewport\[1\], I\.passViewport\[2\], I\.passViewport\[3\], 0\.f, 1\.f\);/);
 });

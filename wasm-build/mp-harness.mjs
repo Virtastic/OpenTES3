@@ -639,6 +639,9 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
   // the sources, the WebGPU module misses and the client's whole console log to harness-out/
   // (shaders-<client>.json is a wgsl-bake / permutations.mjs --add-capture input).
   if (process.env.HARNESS_SHADERLOG === '1' && opts.rawPath === undefined && opts.url === undefined) extraParams += '&shaderlog=1&wgdump=1';
+  // OT3-1017: HARNESS_WGBATCH=0 runs the WebGPU scene pass with direct emdawnwebgpu calls (?wgbatch=0),
+  // =1 forces the recorded replay (the engine's default): an A/B of the same bake.
+  if (/^[01]$/.test(process.env.HARNESS_WGBATCH ?? '') && opts.rawPath === undefined && opts.url === undefined) extraParams += `&wgbatch=${process.env.HARNESS_WGBATCH}`;
   const gameUrl = opts.rawPath !== undefined ? `http://127.0.0.1:${PLAY_PORT}${opts.rawPath.startsWith('/') ? '' : '/'}${opts.rawPath}` : opts.url ?? (`http://127.0.0.1:${PLAY_PORT}/index.html${world}`
     + `&mp=${encodeURIComponent(mpUrl)}${auth}`
     + extraParams + frag);

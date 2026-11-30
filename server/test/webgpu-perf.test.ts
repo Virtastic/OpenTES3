@@ -62,6 +62,10 @@ test('OT3-983: s989 reads the breakdown per WebGPU spot and logs it (renderer-ab
   assert.equal(line, 'draws 2785, recording 40.12 of 60.5 ms (max 80), submit 2 ms, uniform lookups 147605, encoder calls 20000 '
     + '(5000 skipped), uniform 8000 KiB (570 blocks reused), writeBuffer 3 / 8100 KiB, created: pipelines 0, bind groups 0.25');
   assert.match(wgpuPerfLine({}), /^draws \?, recording \? of \? ms/);
+  // OT3-1017: the pass replays, when the engine publishes them.
+  assert.match(wgpuPerfLine({ replays: 11.5, batched: 7100, batching: 1 }), /, pass replays 11\.5 \(7100 calls\)$/);
+  assert.match(wgpuPerfLine({ replays: 0, batched: 0, batching: 0 }), /, pass replays 0 \(0 calls, batching off\)$/);
+  assert.doesNotMatch(line, /pass replays/);
 });
 
 test('OT3-983: every uniform of a draw is asked by the scene\'s name id, resolved once per name by the bridge', opts, () => {
@@ -120,15 +124,16 @@ test('OT3-983: a render pass skips set* calls for what it already has bound, and
   // Before: setPipeline per draw (the "current" pipeline was a per-draw local), the constant
   // attribute and both geometry slots per draw, setIndexBuffer per primitive.
   assert.doesNotMatch(draw, /WGPURenderPipeline current = nullptr;/);
-  assert.match(draw, /if \(I\.encState\.pipeline\(pipe\)\)\s*wgpuRenderPassEncoderSetPipeline/);
+  // (OT3-1017: through the scene pass's recorder, I.passSet*, which issues or records the call.)
+  assert.match(draw, /if \(I\.encState\.pipeline\(pipe\)\)\s*I\.passSetPipeline/);
   for (const slot of ['PerVertexBuffer', 'PerDrawBuffer', 'ConstantBuffer', 'PerInstanceBuffer'])
-    assert.match(draw, new RegExp(`I\\.encState\\.vertexBuffer\\(${slot}, [^)]*\\)\\)\\s*wgpuRenderPassEncoderSetVertexBuffer\\(I\\.pass, ${slot},`), slot);
-  assert.match(draw, /if \(I\.encState\.indexBuffer\(ib->buffer, .*WGPU_WHOLE_SIZE\)\)\s*wgpuRenderPassEncoderSetIndexBuffer/);
-  const set = (draw.match(/wgpuRenderPassEncoderSet(Pipeline|VertexBuffer|IndexBuffer)\(/g) ?? []).length;
+    assert.match(draw, new RegExp(`I\\.encState\\.vertexBuffer\\(${slot}, [^)]*\\)\\)\\s*I\\.passSetVertexBuffer\\(${slot},`), slot);
+  assert.match(draw, /if \(I\.encState\.indexBuffer\(ib->buffer, .*WGPU_WHOLE_SIZE\)\)\s*I\.passSetIndexBuffer/);
+  const set = (draw.match(/I\.passSet(Pipeline|VertexBuffer|IndexBuffer)\(/g) ?? []).length;
   const guarded = (draw.match(/I\.encState\.(pipeline|vertexBuffer|indexBuffer)\(/g) ?? []).length;
   assert.equal(guarded, set, 'every pipeline / vertex / index set in Scene::draw is guarded');
   const bind = body(scene, 'bool bindResources(const Program& prog, const DrawInputs& inputs');
-  assert.match(bind, /if \(encState\.bindGroup\(g, bg, dynamicOffsets\.data\(\), dynamicOffsets\.size\(\)\)\)\s*wgpuRenderPassEncoderSetBindGroup/);
+  assert.match(bind, /if \(encState\.bindGroup\(g, bg, dynamicOffsets\.data\(\), dynamicOffsets\.size\(\)\)\)\s*passSetBindGroup/);
   // Every new pass encoder starts empty; a released buffer or bind group may come back at its address.
   const passes = (scene.match(/I\.pass = wgpuCommandEncoderBeginRenderPass\(I\.encoder, &d\);\n\s*I\.encState\.reset\(\);/g) ?? []).length;
   assert.equal(passes, (scene.match(/I\.pass = wgpuCommandEncoderBeginRenderPass/g) ?? []).length);
@@ -401,4 +406,158 @@ test('OT3-983 (5e0d6f72 follow-up): a cached geometry keeps its pipeline attribu
   const end = body(scene, 'void Scene::endFrame()');
   assert.match(end, /I\.perf\.osgFinds = omw::wg::perf::gOsgFinds - I\.osgFindsSeen;/);
   assert.match(end, /osgFinds: \$0, plans: \$1, keyMemo: \$2/);
+});
+
+// ---- OT3-1017: the scene pass's encoder calls, recorded and replayed by one JS call -------------------
+
+/** The body of an EM_JS from its head to the brace closing it (the C preprocessor makes it one line). */
+function emJsBody(src: string, head: string): string {
+  const at = src.indexOf(head);
+  assert.ok(at >= 0, `missing: ${head}`);
+  let depth = 1;
+  let i = at + head.length;
+  const start = i;
+  for (; i < src.length && depth > 0; ++i) {
+    if (src[i] === '{') depth++;
+    else if (src[i] === '}') depth--;
+  }
+  return src.slice(start, i - 1);
+}
+
+type Replay = (passPtr: bigint | number, wordsPtr: bigint | number, count: number) => number;
+
+/** The replay as the browser runs it: emdawnwebgpu's object table and enum table, the wasm heap. */
+function replayer(objects: Map<number, unknown>, heap: Uint32Array, webgpu = true) {
+  const src = read('wgpu_scene.cpp');
+  const oneLine = emJsBody(src, 'EM_JS(int, omw_wg_pass_replay_js, (const void* passPtr, const void* wordsPtr, int count), {')
+    .replace(/\s*\n\s*/g, ' ');
+  assert.ok(!/\/\/|\/\*/.test(oneLine), 'no comments inside the EM_JS body');
+  const WebGPU = webgpu ? { getJsObject: (p: number) => (p ? objects.get(p) : undefined), IndexFormat: [undefined, 'uint16', 'uint32'] } : undefined;
+  const fn = new Function('WebGPU', 'wasmMemory', `return function (passPtr, wordsPtr, count) { ${oneLine} };`)(WebGPU, { buffer: heap.buffer });
+  return fn as Replay;
+}
+
+/** A pass that logs each call the way the direct path's emdawnwebgpu wrappers would make it. */
+function fakePass(log: string[]) {
+  const name = (o: any) => (o && o.name) || String(o);
+  return {
+    setPipeline: (p: unknown) => log.push(`pipeline ${name(p)}`),
+    setBindGroup: (...a: any[]) => log.push(a.length === 2 ? `group ${a[0]} ${name(a[1])}` :
+      `group ${a[0]} ${name(a[1])} ${Array.from((a[2] as Uint32Array).subarray(a[3], a[3] + a[4])).join(' ')}`),
+    setVertexBuffer: (s: number, b: unknown, o: number, z: number | undefined) => log.push(`vertex ${s} ${name(b)} ${o} ${z}`),
+    setIndexBuffer: (b: unknown, f: string, o: number, z: number | undefined) => log.push(`index ${name(b)} ${f} ${o} ${z}`),
+    draw: (...a: number[]) => log.push(`draw ${a.join(' ')}`),
+    drawIndexed: (...a: number[]) => log.push(`drawIndexed ${a.join(' ')}`),
+    setViewport: (...a: number[]) => log.push(`viewport ${a.join(' ')}`),
+    beginOcclusionQuery: (q: number) => log.push(`beginQuery ${q}`),
+    endOcclusionQuery: () => log.push('endQuery'),
+  };
+}
+
+test('OT3-1017: the replay makes exactly the calls of the direct path, in order, from the recorded words (wg_perf.hpp PassCommands format)', opts, () => {
+  const heap = new Uint32Array(1024);
+  const f32 = new Float32Array(heap.buffer);
+  const PASS = 0x100, PIPE = 0x1234, GROUP = 0x1_8000_0010, VBUF = 0x40, IBUF = 0x80; // GROUP above 4 GiB (MEMORY64)
+  const log: string[] = [];
+  const objects = new Map<number, unknown>([[PASS, fakePass(log)], [PIPE, { name: 'P' }], [GROUP, { name: 'G' }], [VBUF, { name: 'V' }], [IBUF, { name: 'I' }]]);
+  const lo = (v: number) => v % 2 ** 32, hi = (v: number) => Math.floor(v / 2 ** 32);
+  const W: number[] = [];
+  const at = 64; // word index of the list in the heap
+  const vp = [0, 0, 1280, 720.5, 0, 1];
+  W.push(7, 0, 0, 0, 0, 0, 0);
+  W.push(1, lo(PIPE), hi(PIPE));
+  W.push(2, 0, lo(GROUP), hi(GROUP), 2, 256, 0xffffff00);
+  W.push(2, 1, lo(GROUP), hi(GROUP), 0);
+  W.push(3, 0, VBUF, 0, 0, 0, 0xffffffff, 0xffffffff);
+  W.push(3, 3, VBUF, 0, 512, 0, 16, 0);
+  W.push(4, IBUF, 0, 1, 0, 0, 0xffffffff, 0xffffffff);
+  W.push(8, 7);
+  W.push(6, 36, 1, 0, (-4) >>> 0, 0);
+  W.push(9);
+  W.push(5, 3, 2, 1, 0);
+  heap.set(W, at);
+  vp.forEach((v, k) => { f32[at + 1 + k] = v; });
+  const replay = replayer(objects, heap);
+  // emdawnwebgpu passes MEMORY64 pointers as BigInt to an EM_JS: both forms work.
+  assert.equal(replay(BigInt(PASS), BigInt(at * 4), W.length), 11);
+  assert.deepEqual(log, ['viewport 0 0 1280 720.5 0 1', 'pipeline P', 'group 0 G 256 4294967040', 'group 1 G',
+    'vertex 0 V 0 undefined', 'vertex 3 V 512 16', 'index I uint16 0 undefined', 'beginQuery 7', 'drawIndexed 36 1 0 -4 0',
+    'endQuery', 'draw 3 2 1 0']);
+  // Refused, never half-read: an unknown op, a command cut short, offsets past the end; nothing called.
+  log.length = 0;
+  heap.set([42], 0);
+  assert.equal(replay(PASS, 0, 1), -4);
+  assert.equal(replay(PASS, at * 4, 2), -4, 'the viewport cut after its first value');
+  heap.set([2, 0, lo(GROUP), hi(GROUP), 3, 256], 0);
+  assert.equal(replay(PASS, 0, 6), -4);
+  assert.deepEqual(log, []);
+  // No emdawnwebgpu table (-1), no such pass (-2), a call that throws (-3, named once): the scene turns batching off.
+  assert.equal(replayer(objects, heap, false)(PASS, at * 4, W.length), -1);
+  assert.equal(replay(0x999, at * 4, W.length), -2);
+  objects.set(PASS, { ...fakePass(log), setPipeline: () => { throw new TypeError('bad pipeline'); } });
+  const g = globalThis as { __omwWgpuReplayError?: string };
+  delete g.__omwWgpuReplayError;
+  const err = console.error;
+  console.error = () => {};
+  try {
+    assert.equal(replay(PASS, at * 4, W.length), -3);
+  } finally {
+    console.error = err;
+  }
+  assert.match(g.__omwWgpuReplayError ?? '', /bad pipeline/);
+  delete g.__omwWgpuReplayError;
+});
+
+test('OT3-1017: every call on the scene pass goes through its recorder, which replays before the pass ends and before any handle it holds is released', opts, () => {
+  const scene = read('wgpu_scene.cpp');
+  // Before: Scene::draw, bindResources and beginPass called emdawnwebgpu on I.pass directly (one
+  // wasm -> JS crossing per call). Now the only such calls are the direct fallback of the pass* methods.
+  const calls = /wgpuRenderPassEncoder(Set\w+|Draw\w*|BeginOcclusionQuery|EndOcclusionQuery)\(/g;
+  const methods = scene.slice(scene.indexOf('// ---- OT3-1017: the scene pass\'s encoder calls'), scene.indexOf('// ---- shader modules'));
+  assert.equal((methods.match(calls) ?? []).length, 9, 'pipeline, bind group, vertex, index, draw, drawIndexed, viewport, query begin/end');
+  for (const m of methods.matchAll(/void pass(\w+)\([^)]*\)\s*\{\s*if \(batching\(\)\)\s*passCmds\.\w+\([^;]*\);\s*else\s*wgpuRenderPassEncoder(\w+)\(pass,/g))
+    assert.equal(m[1], m[2], `pass${m[1]} records or issues the same call`);
+  assert.equal([...methods.matchAll(/void pass(\w+)\(/g)].length, 9);
+  const outside = scene.replace(methods, '');
+  const stray = (outside.match(new RegExp(`${calls.source.replace('\\(', '\\((I\\.)?pass\\b')}`, 'g')) ?? []);
+  assert.deepEqual(stray, [], 'no direct call on the scene pass outside its recorder');
+  // Replayed before the pass ends, before a buffer or bind group it may name is released, and when full.
+  const end = body(scene, 'void Scene::endPass()');
+  assert.ok(end.indexOf('I.flushPass();') >= 0 && end.indexOf('I.flushPass();') < end.indexOf('wgpuRenderPassEncoderEnd(I.pass);'));
+  assert.match(body(scene, 'void releaseBuffer(WGPUBuffer b)'), /flushPass\(\);[^\n]*\n\s*wgpuBufferRelease\(b\);/);
+  assert.match(body(scene, 'void dropBindGroups()'), /flushPass\(\);[^\n]*\n\s*for \(auto& \[k, bg\] : bindGroups\)/);
+  const purge = body(scene, 'void purgeReleasedViews()');
+  assert.ok(purge.indexOf('flushPass();') >= 0 && purge.indexOf('flushPass();') < purge.indexOf('wgpuBindGroupRelease'));
+  assert.match(body(scene, 'void beginRingFrame(GpuRing& r, bool bindGroupsNameIt)'), /flushPass\(\);[^\n]*\n\s*for \(WGPUBuffer b : r\.buffers\)/);
+  assert.match(body(scene, 'bool Scene::draw(const DrawSource& draw)'), /if \(I\.passCmds\.full\(\)\)\s*I\.flushPass\(\);/);
+  // Every other bind group or buffer release in the scene goes through those (or is not on a pass's path).
+  const releases = scene.split('\n').filter((l) => /wgpu(BindGroup|Buffer)Release\(/.test(l)).map((l) => l.trim());
+  assert.deepEqual(releases, ['wgpuBufferRelease(b);', 'wgpuBindGroupRelease(bg);', 'wgpuBindGroupRelease(it->second);', 'wgpuBufferRelease(b);']);
+  // A failed replay turns batching off for good (direct calls), logged once.
+  const flush = body(scene, 'void flushPass()');
+  assert.match(flush, /if \(n != static_cast<int>\(calls\)\)\s*\{\s*passBatching = 0;/);
+  assert.match(flush, /\+\+perf\.passReplays;\s*perf\.passCommands \+= calls;/);
+});
+
+test('OT3-1017: batching is on unless ?wgbatch=0 or __omwWgpuBatch === false; the perf line and __omwWgpuPerf count the replays', opts, () => {
+  const scene = read('wgpu_scene.cpp');
+  const begin = body(scene, 'bool Scene::beginFrame(std::uint64_t frameNumber)');
+  const re = /var m = (\/\[\?&\]wgbatch=\(\[01\]\)\(&\|#\|\$\)\/)\.exec/.exec(begin);
+  assert.ok(re, 'the wgbatch query parameter');
+  const rx = new Function(`return ${re![1]};`)() as RegExp;
+  const url = (q: string) => { const m = rx.exec(q); return m ? (m[1] === '1' ? 1 : 0) : -1; };
+  assert.equal(url('?renderer=webgpu&wgbatch=0'), 0);
+  assert.equal(url('?wgbatch=1'), 1);
+  assert.equal(url('?renderer=webgpu'), -1);
+  assert.equal(url('?xwgbatch=0'), -1);
+  assert.equal(url('?wgbatch=00'), -1);
+  assert.match(begin, /I\.passBatching = omw::wg::perf::passBatchingWanted\(url, flag\) \? 1 : 0;/);
+  assert.match(begin, /\[gpu\] pass command batching: %s/);
+  const end = body(scene, 'void Scene::endFrame()');
+  assert.match(end, /replays: \$0, batched: \$1, batching: \$2/);
+  assert.match(read('wg_perf.hpp'), /"plans=%\.1f keyMemo=%\.1f replays=%\.1f batched=%\.1f"/);
+  // An A/B on one bake: HARNESS_WGBATCH=0 reaches the harness container and every game page's query.
+  assert.match(readFileSync(join(ROOT, 'ci', 'jenkins', 'run-harness.sh'), 'utf8'), /for v in HARNESS_SHADERLOG HARNESS_WGBATCH /);
+  assert.match(readFileSync(join(ROOT, 'wasm-build', 'mp-harness.mjs'), 'utf8'),
+    /if \(\/\^\[01\]\$\/\.test\(process\.env\.HARNESS_WGBATCH \?\? ''\) && opts\.rawPath === undefined && opts\.url === undefined\) extraParams \+= `&wgbatch=\$\{process\.env\.HARNESS_WGBATCH\}`;/);
 });

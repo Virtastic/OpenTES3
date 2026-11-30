@@ -32,6 +32,57 @@
 #include <unordered_map>
 #include <unordered_set>
 
+// OT3-1017: replays a recorded list of the scene pass's encoder calls (wg_perf.hpp PassCommands, its
+// word format) into the pass: the same GPURenderPassEncoder calls, arguments and order the direct
+// path makes through emdawnwebgpu (whose wrappers do exactly this per call: WebGPU.getJsObject, the
+// int-to-string enum table, WGPU_WHOLE_SIZE as undefined, the dynamic offsets as a range of the heap's
+// Uint32Array), in one wasm -> JS crossing instead of one per call. Returns the number of calls made,
+// or < 0: -1 no emdawnwebgpu object table, -2 no such pass, -3 a call threw (named once on the
+// console), -4 a malformed list. The scene turns batching off for good on any of those.
+// The body is stringified by the preprocessor onto one line: every statement ends in a semicolon and
+// there are no comments inside. server/test/webgpu-perf.test.ts runs it against a fake pass.
+// clang-format off
+EM_JS(int, omw_wg_pass_replay_js, (const void* passPtr, const void* wordsPtr, int count), {
+    if (typeof WebGPU === "undefined" || !WebGPU.getJsObject) return -1;
+    var pass = WebGPU.getJsObject(Number(passPtr));
+    if (!pass) return -2;
+    var buf = wasmMemory.buffer;
+    var u = new Uint32Array(buf);
+    var f = new Float32Array(buf);
+    var H = 4294967296;
+    var i = Number(wordsPtr) / 4;
+    var end = i + count;
+    var n = 0;
+    var obj = function(k) { return WebGPU.getJsObject(u[k] + u[k + 1] * H); };
+    var u64 = function(k) { return u[k] + u[k + 1] * H; };
+    var size = function(k) { return (u[k] === 4294967295 && u[k + 1] === 4294967295) ? undefined : u[k] + u[k + 1] * H; };
+    var len = [0, 3, 5, 8, 8, 5, 6, 7, 2, 1];
+    try {
+        while (i < end) {
+            var op = u[i];
+            if (!(op >= 1 && op <= 9)) return -4;
+            var step = op === 2 ? 5 + u[i + 4] : len[op];
+            if (i + step > end) return -4;
+            if (op === 6) pass.drawIndexed(u[i + 1], u[i + 2], u[i + 3], u[i + 4] | 0, u[i + 5]);
+            else if (op === 2) { if (u[i + 4]) pass.setBindGroup(u[i + 1], obj(i + 2), u, i + 5, u[i + 4]); else pass.setBindGroup(u[i + 1], obj(i + 2)); }
+            else if (op === 3) pass.setVertexBuffer(u[i + 1], obj(i + 2), u64(i + 4), size(i + 6));
+            else if (op === 4) pass.setIndexBuffer(obj(i + 1), WebGPU.IndexFormat[u[i + 3]], u64(i + 4), size(i + 6));
+            else if (op === 1) pass.setPipeline(obj(i + 1));
+            else if (op === 5) pass.draw(u[i + 1], u[i + 2], u[i + 3], u[i + 4]);
+            else if (op === 7) pass.setViewport(f[i + 1], f[i + 2], f[i + 3], f[i + 4], f[i + 5], f[i + 6]);
+            else if (op === 8) pass.beginOcclusionQuery(u[i + 1]);
+            else pass.endOcclusionQuery();
+            i += step;
+            n++;
+        }
+    } catch (e) {
+        if (!globalThis.__omwWgpuReplayError) { globalThis.__omwWgpuReplayError = String(e); console.error("[gpu] pass replay failed: " + e); }
+        return -3;
+    }
+    return n;
+});
+// clang-format on
+
 namespace OmwWgpu
 {
     namespace
@@ -528,6 +579,14 @@ namespace OmwWgpu
         // Reset for every new pass encoder and whenever a bindable object is released (a new one
         // may reuse its address).
         omw::wg::perf::EncoderStateCache encState;
+        // OT3-1017: the calls EncoderStateCache lets through to the scene pass (`pass`), recorded
+        // and replayed into it by one JS call (omw_wg_pass_replay_js, flushPass) instead of one
+        // emdawnwebgpu crossing each. Every call on `pass` goes through the pass* methods below, so
+        // the order is the direct path's. passBatching: -1 not read yet (beginFrame reads the
+        // setting), 0 off (each call direct: ?wgbatch=0, __omwWgpuBatch = false, or a failed
+        // replay), 1 on.
+        omw::wg::perf::PassCommands passCmds;
+        int passBatching = -1;
         // OT3-983: views of textures released since the last bind: bind groups naming them are
         // purged once before the next lookup (a texture's release no longer drops every bind group).
         std::unordered_set<std::uintptr_t> releasedViews;
@@ -762,6 +821,7 @@ namespace OmwWgpu
         {
             if (r.alloc.beginFrame() && !r.buffers.empty())
             {
+                flushPass(); // OT3-1017: (none at a frame start) a recorded call may name one
                 for (WGPUBuffer b : r.buffers)
                     wgpuBufferRelease(b);
                 r.buffers.clear();
@@ -809,6 +869,7 @@ namespace OmwWgpu
 
         void dropBindGroups()
         {
+            flushPass(); // OT3-1017: a recorded setBindGroup may name one
             for (auto& [k, bg] : bindGroups)
                 wgpuBindGroupRelease(bg);
             bindGroups.clear();
@@ -832,6 +893,7 @@ namespace OmwWgpu
         {
             if (releasedViews.empty())
                 return;
+            flushPass(); // OT3-1017: a recorded setBindGroup may name a group purged here
             for (auto it = bindGroups.begin(); it != bindGroups.end();)
             {
                 bool names = false;
@@ -852,8 +914,98 @@ namespace OmwWgpu
         // A vertex or index buffer the open pass may have bound is released.
         void releaseBuffer(WGPUBuffer b)
         {
+            flushPass(); // OT3-1017: a recorded call may name it
             wgpuBufferRelease(b);
             encState.reset();
+        }
+
+        // ---- OT3-1017: the scene pass's encoder calls ---------------------------------------
+        bool batching() const { return passBatching == 1 && pass; }
+
+        // Replays what the open pass has recorded. Called before the pass ends, before any object
+        // a recorded call names is released (its handle leaves emdawnwebgpu's table and its address
+        // may come back as another object), and when the list is full.
+        void flushPass()
+        {
+            if (passCmds.empty())
+                return;
+            const std::size_t calls = passCmds.commands();
+            const int n = pass ? omw_wg_pass_replay_js(pass, passCmds.data(), static_cast<int>(passCmds.words())) : -2;
+            passCmds.clear();
+            ++perf.passReplays;
+            perf.passCommands += calls;
+            if (n != static_cast<int>(calls))
+            {
+                passBatching = 0;
+                std::printf("[gpu] pass command batching off: a replay of %zu calls returned %d "
+                            "(-1 no emdawnwebgpu table, -2 no pass, -3 a call threw, -4 malformed); "
+                            "direct calls from now on\n",
+                    calls, n);
+            }
+        }
+        void passSetPipeline(WGPURenderPipeline p)
+        {
+            if (batching())
+                passCmds.setPipeline(p);
+            else
+                wgpuRenderPassEncoderSetPipeline(pass, p);
+        }
+        void passSetBindGroup(std::uint32_t g, WGPUBindGroup bg, std::size_t count, const std::uint32_t* offsets)
+        {
+            if (batching())
+                passCmds.setBindGroup(g, bg, offsets, count);
+            else
+                wgpuRenderPassEncoderSetBindGroup(pass, g, bg, count, offsets);
+        }
+        void passSetVertexBuffer(std::uint32_t slot, WGPUBuffer b, std::uint64_t offset, std::uint64_t size)
+        {
+            if (batching())
+                passCmds.setVertexBuffer(slot, b, offset, size);
+            else
+                wgpuRenderPassEncoderSetVertexBuffer(pass, slot, b, offset, size);
+        }
+        void passSetIndexBuffer(WGPUBuffer b, WGPUIndexFormat format, std::uint64_t offset, std::uint64_t size)
+        {
+            if (batching())
+                passCmds.setIndexBuffer(b, static_cast<std::uint32_t>(format), offset, size);
+            else
+                wgpuRenderPassEncoderSetIndexBuffer(pass, b, format, offset, size);
+        }
+        void passDraw(std::uint32_t vertexCount, std::uint32_t instances, std::uint32_t first, std::uint32_t firstInstance)
+        {
+            if (batching())
+                passCmds.draw(vertexCount, instances, first, firstInstance);
+            else
+                wgpuRenderPassEncoderDraw(pass, vertexCount, instances, first, firstInstance);
+        }
+        void passDrawIndexed(std::uint32_t indexCount, std::uint32_t instances, std::uint32_t firstIndex,
+            std::int32_t baseVertex, std::uint32_t firstInstance)
+        {
+            if (batching())
+                passCmds.drawIndexed(indexCount, instances, firstIndex, baseVertex, firstInstance);
+            else
+                wgpuRenderPassEncoderDrawIndexed(pass, indexCount, instances, firstIndex, baseVertex, firstInstance);
+        }
+        void passSetViewport(float x, float y, float w, float h, float minDepth, float maxDepth)
+        {
+            if (batching())
+                passCmds.setViewport(x, y, w, h, minDepth, maxDepth);
+            else
+                wgpuRenderPassEncoderSetViewport(pass, x, y, w, h, minDepth, maxDepth);
+        }
+        void passBeginOcclusionQuery(std::uint32_t query)
+        {
+            if (batching())
+                passCmds.beginOcclusionQuery(query);
+            else
+                wgpuRenderPassEncoderBeginOcclusionQuery(pass, query);
+        }
+        void passEndOcclusionQuery()
+        {
+            if (batching())
+                passCmds.endOcclusionQuery();
+            else
+                wgpuRenderPassEncoderEndOcclusionQuery(pass);
         }
 
         // ---- shader modules -----------------------------------------------------------------
@@ -2313,8 +2465,9 @@ namespace OmwWgpu
                 // OT3-983: a render pass skips a group it already has bound with these offsets.
                 if (rp)
                 {
+                    // OT3-1017: rp is always the scene pass (Scene::draw): through its recorder.
                     if (encState.bindGroup(g, bg, dynamicOffsets.data(), dynamicOffsets.size()))
-                        wgpuRenderPassEncoderSetBindGroup(rp, g, bg, dynamicOffsets.size(), dynamicOffsets.data());
+                        passSetBindGroup(g, bg, dynamicOffsets.size(), dynamicOffsets.data());
                 }
                 else
                 {
@@ -2453,6 +2606,22 @@ namespace OmwWgpu
         I.frameNumber = frameNumber;
         if (I.dumpWanted < 0)
             I.dumpWanted = EM_ASM_INT({ return /[?&]wgdump=1(&|$)/.test(location.search) ? 1 : 0; });
+        if (I.passBatching < 0)
+        {
+            // OT3-1017: on unless ?wgbatch=0 or globalThis.__omwWgpuBatch === false (the direct path).
+            const int url = EM_ASM_INT({
+                var m = /[?&]wgbatch=([01])(&|#|$)/.exec(typeof location !== "undefined" ? location.search : "");
+                return m ? (m[1] === "1" ? 1 : 0) : -1;
+            });
+            const int flag = EM_ASM_INT({
+                var b = globalThis.__omwWgpuBatch;
+                return b === true ? 1 : b === false ? 0 : -1;
+            });
+            I.passBatching = omw::wg::perf::passBatchingWanted(url, flag) ? 1 : 0;
+            std::printf("[gpu] pass command batching: %s\n",
+                I.passBatching ? "on (the scene pass's encoder calls replayed by one JS call per pass; ?wgbatch=0 for direct calls)"
+                               : "off (direct emdawnwebgpu calls: ?wgbatch=0 or __omwWgpuBatch = false)");
+        }
         I.ensureRings(); // rewinds both rings (OT3-967: consolidated after a frame that chained)
         I.ensureOcclusion();
         I.occlusion.beginFrame();
@@ -2559,6 +2728,8 @@ namespace OmwWgpu
                 EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { osgFinds: $0, plans: $1, keyMemo: $2 }); },
                     w.avg(&FramePerf::osgFinds), w.avg(&FramePerf::attributePlansReused),
                     w.avg(&FramePerf::pipelineKeyMemo));
+                EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { replays: $0, batched: $1, batching: $2 }); },
+                    w.avg(&FramePerf::passReplays), w.avg(&FramePerf::passCommands), I.passBatching);
                 // clang-format on
                 I.perfWindow.restart(now);
             }
@@ -2732,8 +2903,8 @@ namespace OmwWgpu
                 t.surface ? omw::wg::Surface::Canvas : omw::wg::Surface::RenderTexture);
             if (r.w > 0 && r.h > 0)
             {
-                wgpuRenderPassEncoderSetViewport(I.pass, static_cast<float>(r.x), static_cast<float>(r.y),
-                    static_cast<float>(r.w), static_cast<float>(r.h), 0.f, 1.f);
+                I.passSetViewport(static_cast<float>(r.x), static_cast<float>(r.y), static_cast<float>(r.w),
+                    static_cast<float>(r.h), 0.f, 1.f);
                 I.passViewport[0] = static_cast<float>(r.x);
                 I.passViewport[1] = static_cast<float>(r.y);
                 I.passViewport[2] = static_cast<float>(r.w);
@@ -2760,6 +2931,7 @@ namespace OmwWgpu
         Impl& I = *mImpl;
         if (!I.pass)
             return;
+        I.flushPass(); // OT3-1017: the recorded calls, before the pass ends
         wgpuRenderPassEncoderEnd(I.pass);
         wgpuRenderPassEncoderRelease(I.pass);
         I.pass = nullptr;
@@ -2991,21 +3163,21 @@ namespace OmwWgpu
         // pipeline reads (b7c67860 follow-up: the per-draw slot was bound for every draw).
         const std::uint32_t reads = vertexBuffersRead(key.attributes);
         if (readsVertexBuffer(reads, PerVertexBuffer) && I.encState.vertexBuffer(PerVertexBuffer, vbuf, voff, WGPU_WHOLE_SIZE))
-            wgpuRenderPassEncoderSetVertexBuffer(I.pass, PerVertexBuffer, vbuf, voff, WGPU_WHOLE_SIZE);
+            I.passSetVertexBuffer(PerVertexBuffer, vbuf, voff, WGPU_WHOLE_SIZE);
         if (readsVertexBuffer(reads, PerDrawBuffer) && I.encState.vertexBuffer(PerDrawBuffer, dbuf, doff, WGPU_WHOLE_SIZE))
-            wgpuRenderPassEncoderSetVertexBuffer(I.pass, PerDrawBuffer, dbuf, doff, WGPU_WHOLE_SIZE);
+            I.passSetVertexBuffer(PerDrawBuffer, dbuf, doff, WGPU_WHOLE_SIZE);
         if (usesConstant && I.encState.vertexBuffer(ConstantBuffer, I.constantAttrib, 0, 16))
-            wgpuRenderPassEncoderSetVertexBuffer(I.pass, ConstantBuffer, I.constantAttrib, 0, 16);
+            I.passSetVertexBuffer(ConstantBuffer, I.constantAttrib, 0, 16);
         if (usesInstance && I.encState.vertexBuffer(PerInstanceBuffer, ibuf, ioff, WGPU_WHOLE_SIZE))
-            wgpuRenderPassEncoderSetVertexBuffer(I.pass, PerInstanceBuffer, ibuf, ioff, WGPU_WHOLE_SIZE);
+            I.passSetVertexBuffer(PerInstanceBuffer, ibuf, ioff, WGPU_WHOLE_SIZE);
 
         // WG7: glDepthRange as the viewport's depth range for this draw (the sun's "visible"
         // occlusion query pins it to the far plane), restored after it.
         float minDepth = 0.f, maxDepth = 1.f;
         const bool depthRanged = viewportDepthRange(draw.gl.depthNear, draw.gl.depthFar, I.passConv.reversedZ, minDepth, maxDepth);
         if (depthRanged)
-            wgpuRenderPassEncoderSetViewport(I.pass, I.passViewport[0], I.passViewport[1], I.passViewport[2],
-                I.passViewport[3], minDepth, maxDepth);
+            I.passSetViewport(I.passViewport[0], I.passViewport[1], I.passViewport[2], I.passViewport[3], minDepth,
+                maxDepth);
         const bool queried = draw.occlusion.geometry && I.passQueries;
 
         bool drew = false;
@@ -3026,32 +3198,33 @@ namespace OmwWgpu
                 : IndexFormat::Undefined;
             WGPURenderPipeline pipe = I.pipelineFor(key, *prog);
             if (I.encState.pipeline(pipe))
-                wgpuRenderPassEncoderSetPipeline(I.pass, pipe);
+                I.passSetPipeline(pipe);
             // WG7: one occlusion query per cell of a QueryGeometry's grid.
             const std::int32_t query = queried ? I.occlusion.allocate(draw.occlusion) : -1;
             if (query >= 0)
-                wgpuRenderPassEncoderBeginOcclusionQuery(I.pass, static_cast<std::uint32_t>(query));
+                I.passBeginOcclusionQuery(static_cast<std::uint32_t>(query));
             if (ib)
             {
                 if (I.encState.indexBuffer(ib->buffer, static_cast<std::uint32_t>(ib->format), 0, WGPU_WHOLE_SIZE))
-                    wgpuRenderPassEncoderSetIndexBuffer(I.pass, ib->buffer, toWgpu(ib->format), 0, WGPU_WHOLE_SIZE);
-                wgpuRenderPassEncoderDrawIndexed(I.pass, ib->count, instances, 0, 0, 0);
+                    I.passSetIndexBuffer(ib->buffer, toWgpu(ib->format), 0, WGPU_WHOLE_SIZE);
+                I.passDrawIndexed(ib->count, instances, 0, 0, 0);
             }
             else
-                wgpuRenderPassEncoderDraw(I.pass, p.count, instances, p.first, 0);
+                I.passDraw(p.count, instances, p.first, 0);
             ++I.perf.primitives;
             if (query >= 0)
-                wgpuRenderPassEncoderEndOcclusionQuery(I.pass);
+                I.passEndOcclusionQuery();
             drew = true;
         }
         if (depthRanged)
-            wgpuRenderPassEncoderSetViewport(I.pass, I.passViewport[0], I.passViewport[1], I.passViewport[2],
-                I.passViewport[3], 0.f, 1.f);
+            I.passSetViewport(I.passViewport[0], I.passViewport[1], I.passViewport[2], I.passViewport[3], 0.f, 1.f);
         if (drew)
         {
             ++I.stats.draws;
             ++I.perf.draws;
         }
+        if (I.passCmds.full())
+            I.flushPass(); // OT3-1017: a long pass replays in pieces of ~kFlushWords
         return drew;
     }
 
