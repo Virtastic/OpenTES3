@@ -480,11 +480,14 @@ const cut = (s, n = 400) => { const t = String(s ?? ''); return t.length > n ? `
  *  and the renderer of every client. `report` is report.json. */
 export function reportHtml(report) {
   const v = report.verdict ?? verdict(report);
-  let h = '<!doctype html><meta charset="utf-8"><title>s995 playtest</title>'
+  // s996 (OT3-159) shares this report: its own scenario id and title, several quests per party
+  // (p.quests) and its own role texts (m.text). s995's report is unchanged.
+  const sid = esc(report.scenario ?? 's995');
+  let h = `<!doctype html><meta charset="utf-8"><title>${sid} playtest</title>`
     + '<style>body{font:13px system-ui,sans-serif;background:#111;color:#ddd;margin:16px}table{border-collapse:collapse;margin-bottom:24px}'
     + 'td,th{border:1px solid #333;padding:4px;vertical-align:top;text-align:left}img{width:300px;display:block}a{color:#9cf}'
     + '.bad{color:#f88}.ok{color:#8f8}.soft{color:#fd8}small{color:#aaa}</style>'
-    + `<h1>s995 agent playtest (OT3-159) <span class="${v.pass ? 'ok' : 'bad'}">${v.pass ? 'PASS' : 'FAIL'}</span></h1>`
+    + `<h1>${esc(report.title ?? 's995 agent playtest (OT3-159)')} <span class="${v.pass ? 'ok' : 'bad'}">${v.pass ? 'PASS' : 'FAIL'}</span></h1>`
     + `<p>run ${esc(report.runId)}; ${esc(report.startedAt)} to ${esc(report.finishedAt)}; ${esc(report.config?.parties)} parties of ${esc(report.config?.size)}`
     + `${report.config?.sequential ? ', one party after the other' : ', both parties at once'}; rules: <code>${esc(report.rules)}</code></p>`;
   if (!v.pass) h += `<h2 class="bad">Why it failed (${v.reasons.length})</h2><ul>${v.reasons.slice(0, 200).map((r) => `<li>${esc(cut(r, 600))}</li>`).join('')}</ul>`;
@@ -492,7 +495,8 @@ export function reportHtml(report) {
   for (const [label, r] of Object.entries(report.renderers ?? {})) h += `<tr><td>${esc(label)}</td><td>${esc(r.renderer)}</td><td class="${r.ok ? 'ok' : 'bad'}">${r.ok ? 'GPU' : esc(r.why)}</td></tr>`;
   h += '</table>';
   for (const p of report.layout ?? []) {
-    h += `<h2>${esc(p.id)}: ${esc(p.title)} (${esc(p.quest)})</h2><p>${p.members.map((m) => `<b>${esc(m.label)}</b> ${esc(ROLE_TEXT[m.role] ?? m.role)}`).join('<br>')}</p>`;
+    const qs = Array.isArray(p.quests) && p.quests.length ? p.quests : [p.quest];
+    h += `<h2>${esc(p.id)}: ${esc(p.title)} (${esc(qs.join(', '))})</h2><p>${p.members.map((m) => `<b>${esc(m.label)}</b> ${esc(m.text ?? ROLE_TEXT[m.role] ?? m.role)}`).join('<br>')}</p>`;
     h += `<table><tr><th>beat</th>${p.members.map((m) => `<th>${esc(m.label)}</th>`).join('')}</tr>`;
     for (const b of (report.beats ?? []).filter((x) => x.party === p.id)) {
       const mark = b.ok ? '' : ' class="bad"';
@@ -500,9 +504,9 @@ export function reportHtml(report) {
       for (const m of p.members) {
         const s = b.members?.[m.label];
         if (!s) { h += '<td><small>no reading</small></td>'; continue; }
-        const stage = s.journal ? Object.entries(s.journal).filter(([k]) => k.toLowerCase() === p.quest).map(([, x]) => x)[0] : undefined;
+        const stageOf = (q) => (s.journal ? Object.entries(s.journal).filter(([k]) => k.toLowerCase() === q).map(([, x]) => x)[0] : undefined);
         h += `<td>${s.shot ? `<a href="${esc(s.shot)}"><img src="${esc(s.shot)}" loading="lazy"></a>` : '<small>no screenshot</small>'}`
-          + `<small>${esc(s.cell)} · ${esc(p.quest)} ${esc(stage ?? '-')} · gold ${esc(s.gold)}${s.busy && s.busy !== 'none' ? ` · ${esc(s.busy)}` : ''}${s.downed ? ' · DOWNED' : ''}`
+          + `<small>${esc(s.cell)} · ${qs.map((q) => `${esc(q)} ${esc(stageOf(q) ?? '-')}`).join(' · ')} · gold ${esc(s.gold)}${(s.factions ?? []).length ? ` · ${esc(s.factions.join(', '))}` : ''}${s.busy && s.busy !== 'none' ? ` · ${esc(s.busy)}` : ''}${s.downed ? ' · DOWNED' : ''}`
           + `${Object.keys(s.invDelta ?? {}).length ? `<br>inv ${esc(JSON.stringify(s.invDelta))}` : ''}`
           + `${(s.lines ?? []).length ? `<br><span class="soft">${s.lines.length} line(s)</span>` : ''}</small></td>`;
       }
