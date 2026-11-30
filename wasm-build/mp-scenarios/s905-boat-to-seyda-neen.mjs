@@ -47,6 +47,9 @@ const NET_RTT = num('MEASURE_NET_RTT_MS', 60);
 const SHIP_S = num('MEASURE_SHIP_S', 60);
 const PASSES = (process.env.MEASURE_PASSES ?? 'area,noarea').split(',').map((s) => s.trim()).filter((s) => s === 'area' || s === 'noarea');
 const SHIP = 'Imperial Prison Ship';
+// OT3-1010: the page's cell mirror is shared.cellKeyOf, which lower-cases an interior's name, so
+// the wait compares lower case (as s183, s405 and s900 do); "Imperial Prison Ship" never matched.
+const SHIP_KEY = SHIP.toLowerCase();
 const OUTDOORS = /^-?\d+,-?\d+$/;
 
 export const timeoutMs = 60 * 60_000;
@@ -64,7 +67,7 @@ async function onePass(ctx, pass, label) {
     const shaped = c.netShaped ?? null;
     if (!NET_OFF) assert.ok(shaped && shaped.page, `${pass}: the link was not shaped: ${JSON.stringify(shaped)}`);
     await c.dismissTour(15_000).catch(() => {});
-    await c.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(SHIP)}`, 300_000, `${pass}: on the ship`);
+    await c.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(SHIP_KEY)}`, 300_000, `${pass}: on the ship`);
     assert.ok(['installed', 'already'].includes(await c.eval(RECORDER)), 'the hitch recorder installed');
     // The player's minute on the ship: the page streams in the background what it was told to.
     await ctx.sleep(SHIP_S * 1000);
