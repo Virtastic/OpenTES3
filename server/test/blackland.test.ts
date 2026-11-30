@@ -1,0 +1,193 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// OT3-811: LAND DRAWN BLACK. s989 on b7c67860 (WebGL2 on ANGLE/Mesa, Arc A750, tier high, noon,
+// Clear) drew stretches of land around Balmora pure (0,0,0), with lit rocks, trees and a bridge
+// standing on them and the fog fading over their tops: 2.9% of the east-bank view, 2.4% of the
+// rooftops view, 1.0% of the street view. 0ed264dd's s992 (night) drew the same black shape at the
+// same street spot, so it is deterministic; the WebGPU pass drew that land lit. The client logs said
+// nothing about terrain. Black before the fog means a diffuse texel of zero (a terrain composite map
+// never rendered, rendered black, or with zero mips) or zero lighting (vertex colours or normals);
+// the retail LAND around Balmora has neither dark colours (none under 45) nor zero normals, and its
+// land textures are ordinary 256x256 DXT1 with six stored mips (the black hills and the lit ones use
+// the same format), so data was ruled out offline.
+//
+// What this commit adds, pinned here without a browser:
+//  1. the scenario check: image-diff.mjs blackLand (share of exact-black pixels above the HUD),
+//     carried on every s989 shot and failed in abVerdict with the engine's composite-map counts;
+//  2. the engine's composite-map checks (web only): counters published as
+//     globalThis.__omwCompositeStats, a once-per-map "[terrain] composite map ..." line when a map a
+//     chunk draws was never rendered, lost its texture, has no passes or an incomplete framebuffer,
+//     and, behind [Terrain] web composite check (?terraindiag=1, which s989 sets on its WebGL2
+//     client), a readback of each finished map (a row of level 0 and its 1x1 top mip) that logs a
+//     black one with what its passes sampled and renders it once more;
+//  3. a fix of an upstream hole: an immediate compile that could not finish (its framebuffer
+//     incomplete) was dropped from the queue for good, so its chunk sampled an empty texture;
+//  4. a chunk built with a quarter of its vertex colours black or its normals degenerate is logged.
+// Skips the parts whose directories the peer image does not carry.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const ROOT = join(import.meta.dirname, '..', '..');
+const WB = join(ROOT, 'wasm-build');
+const TERRAIN = join(ROOT, 'openmw', 'components', 'terrain');
+const wb = existsSync(join(WB, 'image-diff.mjs')) ? {} : { skip: 'wasm-build/ is not part of the server image' };
+const engine = existsSync(join(TERRAIN, 'compositemaprenderer.cpp')) ? {} : { skip: 'openmw/ is not part of the server image' };
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type Any = any;
+
+/** A width x height RGBA frame filled with `fill`, then `paint(x, y)` -> [r, g, b] where it returns one. */
+function frame(width: number, height: number, fill: number[], paint?: (x: number, y: number) => number[] | null) {
+  const data = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const c = (paint && paint(x, y)) || fill;
+      const o = (y * width + x) * 4;
+      data[o] = c[0]!; data[o + 1] = c[1]!; data[o + 2] = c[2]!; data[o + 3] = 255;
+    }
+  }
+  return { width, height, data };
+}
+
+test('OT3-811 blackLand: a black stretch of land above the HUD is flagged; a dark night or the HUD\'s black boxes are not', wb, async () => {
+  const d: Any = await import(join(WB, 'image-diff.mjs'));
+  const W = 320, H = 160; // the shots' aspect, small
+  // The rooftops view: a hill of exact black (2.4% of the frame) in a lit scene.
+  const hill = frame(W, H, [120, 110, 90], (x, y) => (x >= 130 && x < 190 && y >= 30 && y < 50 ? [0, 0, 0] : null));
+  const v = d.blackLand(hill);
+  assert.equal(v.black, true);
+  assert.equal(v.pixels, 60 * 20);
+  assert.ok(v.share > 0.02 && v.share < 0.04, `share ${v.share}`);
+  // A night street (s992 at night): very dark, with the scattered exact-black texels a real night
+  // shot has (0.15% at most), but no black stretch.
+  const night = frame(W, H, [3, 4, 9], (x, y) => ((x * 7 + y * 13) % 701 === 0 ? [0, 0, 0] : null));
+  assert.equal(d.blackLand(night).black, false, `night share ${d.blackLand(night).share}`);
+  // The HUD's black boxes sit in the bottom fifth: outside the measured band.
+  const hud = frame(W, H, [120, 110, 90], (x, y) => (y >= Math.ceil(H * 0.8) && x < 60 ? [0, 0, 0] : null));
+  assert.equal(d.blackLand(hud).pixels, 0);
+  assert.equal(d.blackLand(hud).black, false);
+  // The threshold: 0.5% of the band.
+  const band = Math.floor(H * 0.78) * W;
+  const just = (n: number) => frame(W, H, [120, 110, 90], (x, y) => (y * W + x < n ? [0, 0, 0] : null));
+  assert.equal(d.blackLand(just(Math.floor(band * 0.004))).black, false);
+  assert.equal(d.blackLand(just(Math.ceil(band * 0.006))).black, true);
+  // One off in a channel is not exact black (a fogged or lit texel).
+  assert.equal(d.blackLand(frame(W, H, [0, 0, 1])).black, false);
+});
+
+test('OT3-811 abVerdict: a shot with black land fails, with the engine\'s composite-map counts', wb, async () => {
+  const r: Any = await import(join(WB, 'renderer-ab.mjs'));
+  const shot = (spot: string, share: number, composite: Any = null) => ({
+    spot, scene: { scene: true, colours: 340, dominant: 0.2, meanLum: 90 },
+    blackLand: { share, pixels: Math.round(share * 631_000), black: share > 0.005 }, composite,
+  });
+  const counts = { added: 412, compiled: 398, skipped: 0, fboIncomplete: 0, noPasses: 0, checked: 398, black: 3, blackMips: 0, retried: 3, lost: 0, drawnUnrendered: 0 };
+  const gl = { renderer: { chosen: 'webgl2' }, boot: { firstFrameS: 15 }, frameMs: Array(300).fill(22),
+    shots: [shot('river', 0), shot('rooftops', 0.0239, counts), shot('street', 0.0101)] };
+  const gpu = { renderer: { chosen: 'webgpu' }, boot: { firstFrameS: 17 }, frameMs: Array(300).fill(20), shots: [shot('rooftops', 0.0004)] };
+  const v = r.abVerdict({ machine: 'arc', scenes: [{ scene: 'Balmora', runs: { webgl2: gl, webgpu: gpu }, parity: [] }] });
+  assert.equal(v.pass, false);
+  assert.deepEqual(v.failures, [
+    'Balmora webgl2 rooftops: black land (OT3-811): 2.4% of the frame above the HUD is pure black; composite maps: 398 rendered, 3 read black, 0 with black mips, 0 lost, 0 drawn unrendered, 0 skipped, 0 incomplete',
+    'Balmora webgl2 street: black land (OT3-811): 1% of the frame above the HUD is pure black; no composite-map counts from the engine',
+  ]);
+  // No black land, no line (a shot from before the check carries no blackLand at all).
+  const clean = { ...gl, shots: [shot('river', 0.0011), { spot: 'old', scene: { scene: true, colours: 300, dominant: 0.2, meanLum: 80 } }] };
+  assert.deepEqual(r.abVerdict({ machine: 'arc', scenes: [{ scene: 'Balmora', runs: { webgl2: clean }, parity: [] }] }).failures, []);
+});
+
+test('OT3-811 s989 wiring: the WebGL2 client boots with ?terraindiag=1, every shot is checked for black land and carries the counts', wb, () => {
+  const src = readFileSync(join(WB, 'mp-scenarios', 's989-renderer-ab.mjs'), 'utf8');
+  assert.match(src, /import \{ blackLand,[^}]*\} from '\.\.\/image-diff\.mjs'/);
+  assert.match(src, /renderer === 'webgl2' && TERRAINDIAG \? '&terraindiag=1' : ''/);
+  assert.match(src, /const TERRAINDIAG = process\.env\.MEASURE_AB_TERRAINDIAG !== '0';/);
+  assert.match(src, /const black = blackLand\(shotImg\);/);
+  assert.match(src, /globalThis\.__omwCompositeStats/);
+  assert.match(src, /run\.shots\.push\(\{ spot: v\.name, png, scene: stats, [^\n]*, dead, blackLand: black, composite,/);
+});
+
+test('OT3-811 s992 wiring: every walk shot is checked for black land and fails the walk', wb, () => {
+  const src = readFileSync(join(WB, 'mp-scenarios', 's992-webgpu-walk.mjs'), 'utf8');
+  assert.match(src, /import \{ blackLand,[^}]*\} from '\.\.\/image-diff\.mjs'/);
+  assert.match(src, /const black = blackLand\(shotImg\);/);
+  assert.match(src, /if \(black\.black\) failures\.push\(`\$\{v\.name\}: black land \(OT3-811\)/);
+});
+
+function body(src: string, from: string, to: string): string {
+  const at = src.indexOf(from);
+  const end = src.indexOf(to, at + from.length);
+  assert.ok(at >= 0 && end > at, `${from} .. ${to}`);
+  return src.slice(at, end);
+}
+
+test('OT3-811 an immediate composite compile that did not finish goes back to the queue instead of being dropped', engine, () => {
+  const src = readFileSync(join(TERRAIN, 'compositemaprenderer.cpp'), 'utf8');
+  const draw = body(src, 'void CompositeMapRenderer::drawImplementation(', 'void CompositeMapRenderer::compile(');
+  const immediate = body(draw, 'while (!mImmediateCompileSet.empty())', 'const auto deadline');
+  // The old loop compiled and forgot: a map whose framebuffer was incomplete never rendered.
+  assert.match(immediate, /compile\(\*node, renderInfo\);\s*mMutex\.lock\(\);[\s\S]*if \(node->mCompiled < node->mDrawables\.size\(\)\)\s*mCompileSet\.insert\(node\);/);
+});
+
+test('OT3-811 the composite-map checks: skipped, rendered, read back behind the setting, mips probed, counts published', engine, () => {
+  const src = readFileSync(join(TERRAIN, 'compositemaprenderer.cpp'), 'utf8');
+  const compile = body(src, 'void CompositeMapRenderer::compile(', 'void CompositeMapRenderer::setMinimumTimeAvailableForCompile');
+  // A map marked done unused says so if a chunk ever draws it.
+  assert.match(compile, /referenceCount\(\) <= 1\)\s*\{\s*compositeMap\.mCompiled = compositeMap\.mDrawables\.size\(\);\s*#ifdef __EMSCRIPTEN__\s*compositeMap\.mSkipped = true;/);
+  // A WebGPU-recorded map is out of the GL checks.
+  assert.match(compile, /if \(WebGpu::compileCompositeMap\(compositeMap, renderInfo\)\)\s*\{\s*compositeMap\.mReported = true;/);
+  // The texture object drawn into is recorded once the map is complete.
+  assert.match(compile, /compositeMap\.mRenderedTextureObject = to;\s*compositeMap\.mRenderedTextureId = to->id\(\);/);
+  // The readback only with the setting, while the map's own framebuffer is the read target, and
+  // before the default framebuffer is bound again.
+  const read = compile.indexOf('glReadPixels(0, height / 2, width, 1');
+  assert.ok(read > 0);
+  assert.ok(compile.lastIndexOf('ext->glBindFramebuffer(GL_READ_FRAMEBUFFER_EXT, mFBO->getHandle(contextID));', read) > 0);
+  assert.ok(read < compile.indexOf('ext->glBindFramebuffer(GL_FRAMEBUFFER_EXT, fboId);\n\n#ifdef __EMSCRIPTEN__\n        // OT3-917'));
+  assert.match(compile, /if \(complete && check && compositeMap\.mRenderedTextureId != 0\)/);
+  assert.match(src, /static const bool on = Settings::terrain\(\)\.mWebCompositeCheck;/);
+  // Passes are kept while the readback is on, so a black map can render once more.
+  assert.match(compile, /if \(!check\)\s*compositeMap\.mDrawables\[i\] = nullptr;/);
+  assert.match(compile, /renderAgain = compositeMap\.mRetries == 0;/);
+  assert.match(compile, /if \(renderAgain\)\s*\{[\s\S]*compositeMap\.mCompiled = 0;[\s\S]*\}\s*else if \(complete\)\s*compositeMap\.mDrawables = /);
+  // The mips are probed after OT3-917's regeneration, and only when that ran.
+  const gen = compile.indexOf('ext->glGenerateMipmap(GL_TEXTURE_2D);');
+  const probe = compile.indexOf('glReadPixels(0, 0, 1, 1');
+  assert.ok(gen > 0 && probe > gen, 'the 1x1 top mip is read after the chain is generated');
+  assert.match(compile, /if \(complete && !renderAgain\s*&& compositeMap\.mTexture->getFilter/);
+  // The counters reach the page.
+  assert.match(src, /globalThis\.__omwCompositeStats = s;/);
+  for (const k of ['added', 'compiled', 'skipped', 'fboIncomplete', 'noPasses', 'checked', 'black', 'blackMips', 'retried', 'lost', 'drawnUnrendered']) {
+    assert.match(src, new RegExp(`s\\.${k} = \\$\\d+;`), k);
+  }
+  // The cull check: the map was rendered into the texture the chunk samples.
+  const check = body(src, 'void checkCompositeMapDrawn(CompositeMap& map, unsigned int contextID)', 'CompositeMapRenderer::CompositeMapRenderer()');
+  assert.match(check, /if \(map\.mSkipped\)/);
+  assert.match(check, /if \(map\.mCompiled == 0 \|\| !map\.mDrawables\.empty\(\)\)\s*return;/);
+  assert.match(check, /to != map\.mRenderedTextureObject \|\| to->id\(\) != map\.mRenderedTextureId/);
+});
+
+test('OT3-811 the chunk side: the main-camera cull checks its map, composite maps know their chunk, dark vertices are logged', engine, () => {
+  const td = readFileSync(join(TERRAIN, 'terraindrawable.cpp'), 'utf8');
+  const cull = body(td, 'void TerrainDrawable::cull(', 'void TerrainDrawable::createClusterCullingCallback');
+  const shadow = cull.indexOf('if (shadowcam)');
+  const chk = cull.indexOf('checkCompositeMapDrawn(*mCompositeMap');
+  assert.ok(shadow > 0 && chk > shadow, 'after the shadow camera has returned: the shadow map samples no composite map');
+  assert.ok(chk > cull.indexOf('mCompositeMapRenderer->setImmediate(mCompositeMap);'), 'after it was put first in the queue');
+  const cm = readFileSync(join(TERRAIN, 'chunkmanager.cpp'), 'utf8');
+  assert.match(cm, /compositeMap->mCenter = chunkCenter;[^\n]*\n\s*compositeMap->mSize = chunkSize;/);
+  assert.match(cm, /fillVertexBuffers\([^)]*\);\s*#ifdef __EMSCRIPTEN__\s*reportDarkVertices\(chunkSize, chunkCenter, \*normals, \*colors\);/);
+  const hpp = readFileSync(join(TERRAIN, 'compositemaprenderer.hpp'), 'utf8');
+  for (const f of ['osg::Vec2f mCenter;', 'float mSize = 0.f;', 'const void* mRenderedTextureObject = nullptr;', 'unsigned int mRenderedTextureId = 0;', 'bool mSkipped = false;', 'bool mReported = false;']) {
+    assert.ok(hpp.includes(f), f);
+  }
+});
+
+test('OT3-811 [Terrain] web composite check is a real engine setting, off by default', engine, () => {
+  const cat = readFileSync(join(ROOT, 'openmw', 'components', 'settings', 'categories', 'terrain.hpp'), 'utf8');
+  assert.match(cat, /SettingValue<bool> mWebCompositeCheck\{ mIndex, "Terrain", "web composite check" \};/);
+  const cfg = readFileSync(join(ROOT, 'openmw', 'files', 'settings-default.cfg'), 'utf8');
+  const terrain = body(cfg, '[Terrain]', '\n[');
+  assert.match(terrain, /\nweb composite check = false\n/);
+});

@@ -20,8 +20,41 @@
 #include "terraindrawable.hpp"
 #include "texturemanager.hpp"
 
+#ifdef __EMSCRIPTEN__
+#include <components/debug/debuglog.hpp>
+#endif
+
 namespace Terrain
 {
+
+#ifdef __EMSCRIPTEN__
+    namespace
+    {
+        // OT3-811: land drawn black with the chunk's composite map fine would be its vertex colours
+        // (they scale the ambient and the diffuse light) or its normals. The retail data has neither
+        // dark (no LAND around Balmora has a colour under 45 or a zero normal), so a chunk built with
+        // a quarter of its vertices black or without a normal says its land was read wrong. Once per
+        // chunk build, a scan of at most 65 x 65 x chunk size vertices.
+        void reportDarkVertices(
+            float size, const osg::Vec2f& center, const osg::Vec3Array& normals, const osg::Vec4ubArray& colours)
+        {
+            std::size_t black = 0;
+            for (const osg::Vec4ub& c : colours)
+                if (c.r() == 0 && c.g() == 0 && c.b() == 0)
+                    ++black;
+            std::size_t flat = 0;
+            for (const osg::Vec3f& n : normals)
+                if (!(n.length2() > 0.25f))
+                    ++flat;
+            const std::size_t n = colours.size();
+            if (n == 0 || (black * 4 < n && flat * 4 < n))
+                return;
+            Log(Debug::Error) << "[terrain] chunk (" << center.x() << "," << center.y() << ") size " << size << " built with "
+                              << black << "/" << n << " black vertex colours and " << flat << "/" << normals.size()
+                              << " degenerate normals: its land draws black";
+        }
+    }
+#endif
 
     struct UpdateTextureFilteringFunctor
     {
@@ -226,6 +259,9 @@ namespace Terrain
             colors->setNormalize(true);
 
             mStorage->fillVertexBuffers(lod, chunkSize, chunkCenter, mWorldspace, *positions, *normals, *colors);
+#ifdef __EMSCRIPTEN__
+            reportDarkVertices(chunkSize, chunkCenter, *normals, *colors);
+#endif
 
             osg::ref_ptr<osg::VertexBufferObject> vbo(new osg::VertexBufferObject);
             positions->setVertexBufferObject(vbo);
@@ -291,6 +327,8 @@ namespace Terrain
             {
                 osg::ref_ptr<CompositeMap> compositeMap = new CompositeMap;
                 compositeMap->mTexture = createCompositeMapRTT();
+                compositeMap->mCenter = chunkCenter; // OT3-811: named in its [terrain] lines
+                compositeMap->mSize = chunkSize;
 
                 createCompositeMapGeometry(chunkSize, chunkCenter, osg::Vec4f(0, 0, 1, 1), *compositeMap);
 

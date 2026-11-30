@@ -111,6 +111,11 @@ namespace Terrain
             mCompositeMapRenderer->setImmediate(mCompositeMap);
             mCompositeMapRenderer = nullptr;
         }
+#ifdef __EMSCRIPTEN__
+        // OT3-811: the map this chunk samples was rendered, into the texture it samples (logs once).
+        if (mCompositeMap)
+            checkCompositeMapDrawn(*mCompositeMap, cv->getState() ? cv->getState()->getContextID() : 0);
+#endif
 
         bool pushedLight = mLightListCallback && mLightListCallback->pushLightState(this, cv);
 

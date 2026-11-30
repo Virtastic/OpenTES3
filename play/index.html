@@ -3047,6 +3047,10 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
            // ?compres=1024 sharpens every composite map (4x its GPU memory).
            (/[?&]complevel=(-?\d+)/.test(location.search) ? 'composite map level = ' + RegExp.$1 + '\n' : '') +
            (/[?&]compres=(\d+)/.test(location.search) ? 'composite map resolution = ' + RegExp.$1 + '\n' : '') +
+           // OT3-811 (QA only; nothing is written without it, so the engine default, off, stands):
+           // ?terraindiag=1 reads every finished composite map back and logs a black one ("[terrain]
+           // composite map ... drew black") with what its passes sampled. Each read stalls on the GPU.
+           (/[?&]terraindiag=1(?:&|$)/.test(location.search) ? 'web composite check = true\n' : '') +
            '[Water]\n' +
            'shader = true\n' +                     // real water shader (reflections/refractions)
            // reflection detail: 0=sky only (no scene geometry re-rendered into the reflection),

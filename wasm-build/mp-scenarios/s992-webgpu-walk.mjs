@@ -81,7 +81,7 @@ import { BOOT, RETAIL, STEP, partyUp, srvEvents, waitSrv } from './_phase.mjs';
 import { cellOf, countOf, poseOf, snapTo, throughDoor, uiModeOf, withEvidence } from './_dayone.mjs';
 import { enterDoor } from './_journey.mjs';
 import { runLine } from './_trib.mjs';
-import { compareImages, decodePng, diffImage, encodePng, sceneStats } from '../image-diff.mjs';
+import { blackLand, compareImages, decodePng, diffImage, encodePng, sceneStats } from '../image-diff.mjs';
 import { frameSummary } from '../renderer-ab.mjs';
 import { SERVER_RULES, poseCheck, restHoursTo } from '../look-ab.mjs';
 import { poseNow, reachPose, setupCamera, snapToSpot } from './_fixedpose.mjs';
@@ -320,11 +320,16 @@ export default async function run(ctx) {
     const file = shotFile(renderer, v.name);
     const png = join(OUT, file);
     await c.screenshot(png);
-    const stats = sceneStats(decodePng(readFileSync(png)));
+    const shotImg = decodePng(readFileSync(png));
+    const stats = sceneStats(shotImg);
+    // OT3-811: 0ed264dd's WebGL2 walk drew a stretch of land pure black at the Balmora street spot
+    // (1% of the frame), the same shape s989 drew there at noon; the WebGPU walk drew it lit.
+    const black = blackLand(shotImg);
     const s = JSON.parse(await c.evalAsync(SAMPLE(SAMPLE_S * 1000)));
     const frame = frameSummary(s.d);
     const shot = { name: v.name, who: c.name, file, cell: await cellOf(c), pose, wanted: v.shooter, poseTries: reached.tries, poseSnaps: reached.snaps,
-      scene: stats, frame: { p50: frame.p50, p95: frame.p95, p99: frame.p99, frames: frame.frames }, engineMs: s.engineMs || null };
+      scene: stats, blackLand: black, frame: { p50: frame.p50, p95: frame.p95, p99: frame.p99, frames: frame.frames }, engineMs: s.engineMs || null };
+    if (black.black) failures.push(`${v.name}: black land (OT3-811): ${Math.round(black.share * 1000) / 10}% of the frame above the HUD is pure black`);
     if (!isScene(stats, { night: v.night })) failures.push(`${v.name}: not a rendered scene (${stats.colours} colours, ${Math.round(stats.dominant * 100)}% one colour at 4 bits, ${Math.round(stats.fineDominant * 100)}% at 5 bits${v.night ? ' (judged, night)' : ''}, lum ${stats.meanLum})`);
     let extra = '';
     if (mode) {

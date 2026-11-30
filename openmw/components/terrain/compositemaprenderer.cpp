@@ -8,6 +8,18 @@
 
 #include <algorithm>
 
+#ifdef __EMSCRIPTEN__
+#include <components/debug/debuglog.hpp>
+#include <components/settings/values.hpp>
+#include <emscripten.h>
+#include <osg/Image>
+
+#include <iomanip>
+#include <sstream>
+#include <string>
+#include <vector>
+#endif
+
 #ifdef OMW_WEBGPU
 // OT3-248: the opt-in WebGPU engine records a composite map's layer passes into the WebGPU texture
 // the distant chunks sample (wasm-build/webgpu/osg/osg_wgpu_bridge.cpp, which defines this) instead
@@ -21,6 +33,186 @@ namespace Terrain::WebGpu
 
 namespace Terrain
 {
+
+#ifdef __EMSCRIPTEN__
+    namespace
+    {
+        // OT3-811: THE LAND DRAWN BLACK. s989 (b7c67860, WebGL2 on ANGLE/Mesa, Arc A750) and s992
+        // (0ed264dd) drew stretches of land around Balmora pure black (0,0,0 before the fog), with the
+        // rocks and trees on them lit, at the same spots on every run; the WebGPU renderer drew the
+        // same land lit. Black before the fog is a diffuse texel of zero (a composite map never
+        // rendered, rendered black, or holding zero mips) or zero lighting, and the logs said
+        // nothing. These counters and lines say which, per composite map: published as
+        // globalThis.__omwCompositeStats (s989 logs it per shot) and logged as "[terrain] composite
+        // map ..." (shipped to /clientlog), once per map.
+        struct CompositeStats
+        {
+            double mAdded = 0;
+            double mCompiled = 0;
+            double mSkipped = 0;
+            double mFboIncomplete = 0;
+            double mNoPasses = 0;
+            double mChecked = 0;
+            double mBlack = 0;
+            double mBlackMips = 0;
+            double mRetried = 0;
+            double mLost = 0;
+            double mDrawnUnrendered = 0;
+            bool mDirty = false;
+        };
+        CompositeStats sStats;
+
+        // [Terrain] web composite check (play/index.html ?terraindiag=1): read every finished map back
+        // (one row of level 0 and its 1x1 top mip). Each readback stalls on the GPU, so it is off by
+        // default and only the harness turns it on.
+        bool compositeCheckOn()
+        {
+            static const bool on = Settings::terrain().mWebCompositeCheck;
+            return on;
+        }
+
+        std::string chunkOf(const CompositeMap& map)
+        {
+            std::ostringstream os;
+            os << "chunk (" << map.mCenter.x() << "," << map.mCenter.y() << ") size " << map.mSize;
+            return os.str();
+        }
+
+        std::string hex(unsigned int v)
+        {
+            std::ostringstream os;
+            os << "0x" << std::hex << v;
+            return os.str();
+        }
+
+        // What each pass samples: the layer texture (file, GL object, allocated, image kept) and the
+        // blendmap's size. Logged with a black map.
+        std::string describePasses(const std::vector<osg::ref_ptr<osg::Drawable>>& drawables, unsigned int contextID)
+        {
+            std::ostringstream os;
+            for (const auto& drw : drawables)
+            {
+                const osg::StateSet* ss = drw ? drw->getStateSet() : nullptr;
+                if (!ss)
+                {
+                    os << " [no stateset]";
+                    continue;
+                }
+                const auto* layer = dynamic_cast<const osg::Texture2D*>(
+                    ss->getTextureAttribute(0, osg::StateAttribute::TEXTURE));
+                const auto* blend = dynamic_cast<const osg::Texture2D*>(
+                    ss->getTextureAttribute(1, osg::StateAttribute::TEXTURE));
+                os << " [";
+                if (layer)
+                {
+                    const osg::Image* img = layer->getImage();
+                    const osg::Texture::TextureObject* to = layer->getTextureObject(contextID);
+                    os << (img && !img->getFileName().empty() ? img->getFileName() : std::string("?"))
+                       << " gl " << (to ? to->id() : 0) << (to && to->isAllocated() ? " alloc" : "")
+                       << (img ? (img->data() ? " image" : " image-nodata") : " no-image") << " fmt "
+                       << hex(img ? img->getPixelFormat() : 0) << " mips " << (img ? img->getNumMipmapLevels() : 0)
+                       << " min " << hex(layer->getFilter(osg::Texture::MIN_FILTER));
+                }
+                else
+                    os << "no layer";
+                if (blend)
+                {
+                    const osg::Image* img = blend->getImage();
+                    os << "; blend " << (img ? img->s() : 0) << "x" << (img ? img->t() : 0);
+                }
+                os << "]";
+            }
+            return os.str();
+        }
+
+        void reportOnce(CompositeMap& map, Debug::Level level, const std::string& what)
+        {
+            if (map.mReported)
+                return;
+            map.mReported = true;
+            Log(level) << "[terrain] composite map for " << chunkOf(map) << " " << what;
+        }
+
+        void publishStats()
+        {
+            static osg::Timer_t last = 0;
+            const osg::Timer_t now = osg::Timer::instance()->tick();
+            if (!sStats.mDirty || (last != 0 && osg::Timer::instance()->delta_s(last, now) < 1.0))
+                return;
+            last = now;
+            sStats.mDirty = false;
+            // Property by property: a comma outside parentheses would split the macro's argument.
+            EM_ASM(
+                {
+                    var s = {};
+                    s.added = $0;
+                    s.compiled = $1;
+                    s.skipped = $2;
+                    s.fboIncomplete = $3;
+                    s.noPasses = $4;
+                    s.checked = $5;
+                    s.black = $6;
+                    s.blackMips = $7;
+                    s.retried = $8;
+                    s.lost = $9;
+                    s.drawnUnrendered = $10;
+                    s.at = Math.round(performance.now());
+                    globalThis.__omwCompositeStats = s;
+                },
+                sStats.mAdded, sStats.mCompiled, sStats.mSkipped, sStats.mFboIncomplete, sStats.mNoPasses,
+                sStats.mChecked, sStats.mBlack, sStats.mBlackMips, sStats.mRetried, sStats.mLost,
+                sStats.mDrawnUnrendered);
+        }
+
+        // Share of the texels of `rgba` (n texels) that are black (every channel <= 2).
+        unsigned int countBlack(const unsigned char* rgba, unsigned int n)
+        {
+            unsigned int black = 0;
+            for (unsigned int i = 0; i < n; ++i)
+                if (rgba[i * 4] <= 2 && rgba[i * 4 + 1] <= 2 && rgba[i * 4 + 2] <= 2)
+                    ++black;
+            return black;
+        }
+    }
+#endif
+
+    void checkCompositeMapDrawn(CompositeMap& map, unsigned int contextID)
+    {
+#ifdef __EMSCRIPTEN__
+        if (map.mReported)
+            return;
+        if (map.mSkipped)
+        {
+            ++sStats.mDrawnUnrendered;
+            sStats.mDirty = true;
+            reportOnce(map, Debug::Error,
+                "is drawn but was never rendered: the renderer marked it done unused (its texture had no other owner)");
+            return;
+        }
+        // Not finished yet: the renderer draws it before the scene this frame (setImmediate).
+        if (map.mCompiled == 0 || !map.mDrawables.empty())
+            return;
+        const osg::Texture::TextureObject* to = map.mTexture ? map.mTexture->getTextureObject(contextID) : nullptr;
+        if (!map.mRenderedTextureObject)
+        {
+            ++sStats.mDrawnUnrendered;
+            sStats.mDirty = true;
+            reportOnce(map, Debug::Error, "is drawn but nothing was ever rendered into it");
+            return;
+        }
+        if (to != map.mRenderedTextureObject || to->id() != map.mRenderedTextureId)
+        {
+            ++sStats.mLost;
+            sStats.mDirty = true;
+            reportOnce(map, Debug::Error,
+                "lost the texture it was rendered into (GL texture " + std::to_string(map.mRenderedTextureId) + " -> "
+                    + std::to_string(to ? to->id() : 0) + "): the chunk samples an empty texture");
+        }
+#else
+        (void)map;
+        (void)contextID;
+#endif
+    }
 
     CompositeMapRenderer::CompositeMapRenderer()
         : mTargetFrameRate(120)
@@ -45,6 +237,10 @@ namespace Terrain
 
         std::lock_guard<std::mutex> lock(mMutex);
 
+#ifdef __EMSCRIPTEN__
+        publishStats();
+#endif
+
         if (mImmediateCompileSet.empty() && mCompileSet.empty())
             return;
 
@@ -56,6 +252,12 @@ namespace Terrain
             mMutex.unlock();
             compile(*node, renderInfo);
             mMutex.lock();
+
+            // OT3-811: a map compile() could not finish (its framebuffer incomplete, or a black map
+            // set to render again) goes back to the queue, as the timed loop below does. Upstream
+            // dropped it here, and the chunk then sampled an empty texture for as long as it lived.
+            if (node->mCompiled < node->mDrawables.size())
+                mCompileSet.insert(node);
         }
 
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(availableTime);
@@ -84,12 +286,20 @@ namespace Terrain
         if (compositeMap.mTexture->referenceCount() <= 1)
         {
             compositeMap.mCompiled = compositeMap.mDrawables.size();
+#ifdef __EMSCRIPTEN__
+            compositeMap.mSkipped = true;
+            ++sStats.mSkipped;
+            sStats.mDirty = true;
+#endif
             return;
         }
 
 #ifdef OMW_WEBGPU
         if (WebGpu::compileCompositeMap(compositeMap, renderInfo))
+        {
+            compositeMap.mReported = true; // the WebGPU texture: none of the GL checks below apply
             return;
+        }
 #endif
 
         osg::Timer timer;
@@ -113,12 +323,32 @@ namespace Terrain
             GLuint fboId = state.getGraphicsContext() ? state.getGraphicsContext()->getDefaultFboId() : 0;
             ext->glBindFramebuffer(GL_FRAMEBUFFER_EXT, fboId);
             OSG_ALWAYS << "Error attaching FBO" << std::endl;
+#ifdef __EMSCRIPTEN__
+            ++sStats.mFboIncomplete;
+            sStats.mDirty = true;
+            reportOnce(compositeMap, Debug::Error,
+                "could not be rendered: its framebuffer is incomplete (status " + hex(status) + "); queued again");
+#endif
             return;
         }
 
         // inform State that Texture attribute has changed due to compiling of FBO texture
         // should OSG be doing this on its own?
         state.haveAppliedTextureAttribute(state.getActiveTextureUnit(), osg::StateAttribute::TEXTURE);
+
+#ifdef __EMSCRIPTEN__
+        // With the readback on, a map is rendered once more if it reads black, so its passes are kept
+        // until it has been read.
+        const bool check = compositeCheckOn();
+        if (compositeMap.mCompiled == 0 && compositeMap.mDrawables.empty())
+        {
+            ++sStats.mNoPasses;
+            sStats.mDirty = true;
+            reportOnce(compositeMap, Debug::Error, "has no layer passes: it stays black");
+        }
+#else
+        const bool check = false;
+#endif
 
         for (size_t i = compositeMap.mCompiled; i < compositeMap.mDrawables.size(); ++i)
         {
@@ -138,11 +368,70 @@ namespace Terrain
 
             ++compositeMap.mCompiled;
 
-            compositeMap.mDrawables[i] = nullptr;
+            if (!check)
+                compositeMap.mDrawables[i] = nullptr;
         }
         const bool complete = compositeMap.mCompiled == compositeMap.mDrawables.size();
+
+#ifdef __EMSCRIPTEN__
+        const unsigned int contextID = state.getContextID();
+        if (complete)
+        {
+            ++sStats.mCompiled;
+            sStats.mDirty = true;
+            if (const osg::Texture::TextureObject* to = compositeMap.mTexture->getTextureObject(contextID))
+            {
+                compositeMap.mRenderedTextureObject = to;
+                compositeMap.mRenderedTextureId = to->id();
+            }
+        }
+        // OT3-811 readback: one row through the middle of level 0, while the map's framebuffer is
+        // still the one drawn into. A map whose passes drew nothing (or drew black) reads black here.
+        bool renderAgain = false;
+        if (complete && check && compositeMap.mRenderedTextureId != 0)
+        {
+            ++sStats.mChecked;
+            sStats.mDirty = true;
+            const GLenum errBefore = glGetError(); // anything the passes raised
+            const int width = compositeMap.mTexture->getTextureWidth();
+            const int height = compositeMap.mTexture->getTextureHeight();
+            std::vector<unsigned char> row(static_cast<size_t>(std::max(width, 1)) * 4, 0);
+            ext->glBindFramebuffer(GL_READ_FRAMEBUFFER_EXT, mFBO->getHandle(contextID));
+            glReadPixels(0, height / 2, width, 1, GL_RGBA, GL_UNSIGNED_BYTE, row.data());
+            const GLenum errAfter = glGetError();
+            const unsigned int black = countBlack(row.data(), static_cast<unsigned int>(width));
+            if (width > 0 && black * 10 >= static_cast<unsigned int>(width) * 9)
+            {
+                ++sStats.mBlack;
+                renderAgain = compositeMap.mRetries == 0;
+                Log(Debug::Error) << "[terrain] composite map for " << chunkOf(compositeMap) << " drew black"
+                                  << (compositeMap.mRetries ? " again on its second render (kept)" : "") << ": " << black
+                                  << "/" << width << " texels of its middle row, " << compositeMap.mDrawables.size()
+                                  << " passes, GL texture " << compositeMap.mRenderedTextureId << ", GL error "
+                                  << hex(errBefore) << " after the passes, " << hex(errAfter) << " after the read"
+                                  << (renderAgain ? "; rendering it once more" : "") << ". Passes:"
+                                  << describePasses(compositeMap.mDrawables, contextID);
+            }
+            else if (compositeMap.mRetries)
+                Log(Debug::Error) << "[terrain] composite map for " << chunkOf(compositeMap)
+                                  << " read fine on its second render: the first one was a transient fault";
+        }
+        if (renderAgain)
+        {
+            // Draw it again next frame (drawImplementation puts it back in the queue); the second read
+            // is logged either way and kept. Tells a transient state problem from a content one.
+            ++sStats.mRetried;
+            ++compositeMap.mRetries;
+            compositeMap.mCompiled = 0;
+            compositeMap.mRenderedTextureObject = nullptr;
+            compositeMap.mRenderedTextureId = 0;
+        }
+        else if (complete)
+            compositeMap.mDrawables = std::vector<osg::ref_ptr<osg::Drawable>>();
+#else
         if (complete)
             compositeMap.mDrawables = std::vector<osg::ref_ptr<osg::Drawable>>();
+#endif
 
         state.haveAppliedAttribute(osg::StateAttribute::VIEWPORT);
 
@@ -161,7 +450,8 @@ namespace Terrain
         // composite chunks' square edges. On desktop the RTT is immutable with one level (texture
         // storage), so it never sampled a mip and upstream never saw this. Rebuild the mip chain
         // from the finished level 0, outside the FBO.
-        if (complete && compositeMap.mTexture->getFilter(osg::Texture::MIN_FILTER) != osg::Texture::LINEAR
+        if (complete && !renderAgain
+            && compositeMap.mTexture->getFilter(osg::Texture::MIN_FILTER) != osg::Texture::LINEAR
             && compositeMap.mTexture->getFilter(osg::Texture::MIN_FILTER) != osg::Texture::NEAREST
             && ext->glGenerateMipmap)
         {
@@ -169,6 +459,48 @@ namespace Terrain
             state.setActiveTextureUnit(0);
             state.applyTextureAttribute(0, compositeMap.mTexture.get());
             ext->glGenerateMipmap(GL_TEXTURE_2D);
+
+            // OT3-811 readback of the 1x1 top mip (the map's average): a map whose level 0 read fine
+            // but whose mips are black shows black land only from a distance. If so, generate the
+            // chain once more with the texture bound by hand (OSG's lazy bind is bypassed) and say
+            // whether that cured it.
+            if (check && compositeMap.mRenderedTextureId != 0)
+            {
+                int top = 0;
+                for (int s = std::max(compositeMap.mTexture->getTextureWidth(), compositeMap.mTexture->getTextureHeight());
+                     s > 1; s >>= 1)
+                    ++top;
+                static GLuint probe = 0;
+                if (!probe)
+                    ext->glGenFramebuffers(1, &probe);
+                const auto readTop = [&]() {
+                    unsigned char px[4] = { 0, 0, 0, 0 };
+                    ext->glBindFramebuffer(GL_READ_FRAMEBUFFER_EXT, probe);
+                    ext->glFramebufferTexture2D(GL_READ_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D,
+                        compositeMap.mRenderedTextureId, top);
+                    glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+                    ext->glFramebufferTexture2D(GL_READ_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, 0, 0);
+                    ext->glBindFramebuffer(GL_READ_FRAMEBUFFER_EXT, fboId);
+                    return countBlack(px, 1) == 1;
+                };
+                if (readTop())
+                {
+                    ++sStats.mBlackMips;
+                    sStats.mDirty = true;
+                    glActiveTexture(GL_TEXTURE0);
+                    glBindTexture(GL_TEXTURE_2D, compositeMap.mRenderedTextureId);
+                    ext->glGenerateMipmap(GL_TEXTURE_2D);
+                    const GLenum err = glGetError();
+                    const bool still = readTop();
+                    // The raw bind above is not in OSG's record of unit 0: make it apply its own again.
+                    state.setActiveTextureUnit(0);
+                    state.haveAppliedTextureAttribute(0, osg::StateAttribute::TEXTURE);
+                    reportOnce(compositeMap, Debug::Error,
+                        std::string("has black mips (level ") + std::to_string(top)
+                            + " averages black) over a level 0 that read fine; generated again with the texture bound by hand: "
+                            + (still ? "still black" : "fixed") + ", GL error " + hex(err));
+                }
+            }
         }
 #endif
     }
@@ -186,6 +518,10 @@ namespace Terrain
     void CompositeMapRenderer::addCompositeMap(CompositeMap* compositeMap, bool immediate)
     {
         std::lock_guard<std::mutex> lock(mMutex);
+#ifdef __EMSCRIPTEN__
+        ++sStats.mAdded;
+        sStats.mDirty = true;
+#endif
         if (immediate)
             mImmediateCompileSet.insert(compositeMap);
         else

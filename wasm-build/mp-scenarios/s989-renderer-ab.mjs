@@ -81,7 +81,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { measuring, num, writeResult } from './_measure.mjs';
-import { compareImages, decodePng, diffImage, encodePng, parityVerdict, sceneStats } from '../image-diff.mjs';
+import { blackLand, compareImages, decodePng, diffImage, encodePng, parityVerdict, sceneStats } from '../image-diff.mjs';
 import { chromeCpuSnapshot, cpuLine, cpuUsage, gpuProcessMemory } from '../gpu-memory.mjs';
 import { AB_HOUR, AB_WEATHER, abPlan, abVerdict, bootSummary, cpuTable, deadClient, frameSummary, poseApart, pushAll, wgpuPerfLine } from '../renderer-ab.mjs';
 import { SERVER_RULES, poseCheck } from '../look-ab.mjs';
@@ -109,6 +109,14 @@ const UNCAPPED = process.env.MEASURE_UNCAPPED !== '0';
 const MACHINE = process.env.MEASURE_MACHINE || process.env.PERF_MACHINE || 'local';
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 const ONLY = (process.env.MEASURE_SPOTS ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+// OT3-811: the WebGL2 client reads every finished terrain composite map back (?terraindiag=1,
+// [Terrain] web composite check) and logs one that drew black; its counts go with each shot.
+// MEASURE_AB_TERRAINDIAG=0 leaves it off (each readback stalls on the GPU, only while maps are
+// built: the views settle first). MEASURE_AB_QUERY adds page switches to every client (an A/B such
+// as "&complevel=3": the land from 8 cells out as composite maps, the nearer land layered).
+const TERRAINDIAG = process.env.MEASURE_AB_TERRAINDIAG !== '0';
+const EXTRA_Q = (process.env.MEASURE_AB_QUERY ?? '').trim().replace(/^[?&]+/, '');
+const EXTRA_QUERY = EXTRA_Q ? `&${EXTRA_Q}` : '';
 
 // The views per scene: absolute poses (renderer-ab.mjs AB_SCENES), the same for both renderers.
 let PLAN = null, PLAN_ERROR = null;
@@ -160,7 +168,7 @@ async function measureRun(ctx, sc, renderer) {
   const t0 = Date.now();
   let c = null;
   try {
-    c = await ctx.launchClient(name, `&tier=${TIER}`, { ...BOOT, startCell: scene, renderer,
+    c = await ctx.launchClient(name, `&tier=${TIER}${renderer === 'webgl2' && TERRAINDIAG ? '&terraindiag=1' : ''}${EXTRA_QUERY}`, { ...BOOT, startCell: scene, renderer,
       chromeArgs: UNCAPPED ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [] });
     const harnessJoinS = (Date.now() - t0) / 1000;
     await c.dismissTour();
@@ -230,7 +238,11 @@ async function measureRun(ctx, sc, renderer) {
       const png = join(dir, `${renderer}-${v.name}.png`);
       const vdShot = await viewDistNow(c);
       await c.screenshot(png);
-      const stats = sceneStats(decodePng(readFileSync(png)));
+      const shotImg = decodePng(readFileSync(png));
+      const stats = sceneStats(shotImg);
+      // OT3-811: land drawn pure black, and what the engine's composite-map checks counted by now.
+      const black = blackLand(shotImg);
+      const composite = JSON.parse(await c.eval('JSON.stringify(globalThis.__omwCompositeStats || null)').catch(() => 'null'));
       const cpu0 = chromeCpuSnapshot(c.chromePid);
       const w = await sampleWindow(ctx, c, SAMPLE_S * 1000);
       const cpu = cpuUsage(cpu0, chromeCpuSnapshot(c.chromePid));
@@ -240,13 +252,15 @@ async function measureRun(ctx, sc, renderer) {
       // CPU time of a frame goes (drawMs inside Scene::draw, lookups, encoder calls, uploads).
       const wgpuPerf = renderer === 'webgpu'
         ? JSON.parse(await c.eval('JSON.stringify(globalThis.__omwWgpuPerf || null)').catch(() => 'null')) : null;
-      run.shots.push({ spot: v.name, png, scene: stats, frame: w.frame, engine: w.engine, presented: w.presented, cpu, wgpuPerf, dead,
+      run.shots.push({ spot: v.name, png, scene: stats, frame: w.frame, engine: w.engine, presented: w.presented, cpu, wgpuPerf, dead, blackLand: black, composite,
         pose: chk.measured, poseTries: reached.tries ?? 1, settleS: Math.round(st.verdict.atMs / 100) / 10, settled: st.verdict.settled, settleReason: st.verdict.reason,
         viewDist: vdShot.vd, viewDistWhy: vdShot.why });
       ctx.log(`${scene} ${renderer} ${v.name}: pose ${JSON.stringify({ x: chk.measured.x, y: chk.measured.y, z: chk.measured.z, yaw: chk.measured.yaw, pitch: chk.measured.pitch, cam: chk.measured.cam?.mode })}, `
         + `settled ${Math.round(st.verdict.atMs / 100) / 10} s${st.verdict.settled ? '' : ` NOT (${st.verdict.reason})`}; frame p50 ${w.frame.p50} p95 ${w.frame.p95} p99 ${w.frame.p99} ms (${w.frame.frames} frames`
         + `${w.presented === null ? '' : `, ${w.presented} presented`}), engine p50 ${w.engine.p50} ms, ${stats.colours} colours lum ${stats.meanLum}; view distance ${vdShot.raw}`);
       ctx.log(`${scene} ${renderer} ${v.name}: ${cpuLine(cpu)}`);
+      ctx.log(`${scene} ${renderer} ${v.name}: ${black.black ? 'BLACK LAND' : 'no black land'} (${Math.round(black.share * 1000) / 10}% pure black above the HUD); `
+        + `composite maps ${composite ? JSON.stringify(composite) : 'not reported (engine without the OT3-811 counters)'}`);
       if (wgpuPerf) ctx.log(`${scene} ${renderer} ${v.name}: wgpu perf ${wgpuPerfLine(wgpuPerf)}`);
       if (dead) {
         run.dead = `${v.name}: ${dead}`;

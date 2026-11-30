@@ -216,6 +216,27 @@ export function sceneStats(img, { maxDominant = 0.5 } = {}) {
   return { colours, dominant, fineDominant, meanLum, scene: colours > 200 && dominant < maxDominant && meanLum > 8 && meanLum < 245 };
 }
 
+/**
+ * OT3-811: LAND DRAWN BLACK. s989 on b7c67860 (WebGL2, Arc A750) drew stretches of land around
+ * Balmora as pure (0,0,0) with lit rocks and trees standing on them, and the fog fading over the
+ * top: 1-3% of the frame. A rendered scene has almost no exact black (every shot of that run and of
+ * 0ed264dd's s992, night included, stays under 0.2%; the WebGPU pass of the same views under 0.12%),
+ * so the share of exact-black pixels above the HUD (the top `top` of the frame; the HUD's black
+ * boxes sit lower) is the check: `black` when it is over `maxShare`.
+ * Returns { share, pixels, black }.
+ */
+export function blackLand(img, { top = 0.78, maxShare = 0.005 } = {}) {
+  const rows = Math.max(0, Math.min(img.height, Math.floor(img.height * top)));
+  const n = rows * img.width;
+  let pixels = 0;
+  for (let i = 0; i < n; i++) {
+    const o = i * 4;
+    if (img.data[o] === 0 && img.data[o + 1] === 0 && img.data[o + 2] === 0) pixels++;
+  }
+  const share = n ? Number((pixels / n).toFixed(4)) : 0;
+  return { share, pixels, black: share > maxShare };
+}
+
 /** The pair against the thresholds: { pass, reasons[] }. */
 export function parityVerdict(cmp, { minSsim = 0.8, maxDiffShare = 0.1 } = {}) {
   const reasons = [];

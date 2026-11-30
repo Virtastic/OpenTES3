@@ -198,9 +198,24 @@ test('OT3-925: ?sunglare=1 turns the WebGL2 sun flash and glare on for one boot;
   }
 });
 
+test('OT3-811: ?terraindiag=1 turns the composite-map readback on for one boot; nothing is written without it', page, () => {
+  for (const tier of ['low', 'mid', 'high']) {
+    for (const mp of [false, true]) {
+      const t = pageSettings(`?tier=${tier}`, { mp }).get('Terrain')!;
+      assert.equal(t.has('web composite check'), false, `${tier}${mp ? ' mp' : ''}: the engine default (off) stands`);
+    }
+  }
+  for (const search of ['?terraindiag=1', '?tier=high&terraindiag=1', '?terraindiag=1&tier=low&complevel=3']) {
+    assert.equal(pageSettings(search, { mp: true }).get('Terrain')!.get('web composite check'), 'true', search);
+  }
+  for (const search of ['?terraindiag=0', '?terraindiag=10', '?noterraindiag=1', '?tier=mid&terraindiag=']) {
+    assert.equal(pageSettings(search, { mp: true }).get('Terrain')!.has('web composite check'), false, search);
+  }
+});
+
 test('every key the page writes is a real engine setting in its section', both, () => {
   const defaults = parseCfg(readFileSync(defaultsPath, 'utf8'));
-  for (const search of ['?tier=low', '?tier=mid', '?tier=high&aa=4&rs=0.5', '?tier=mid&complevel=1&compres=1024&fogend=24000', '?tier=low&sunglare=1']) {
+  for (const search of ['?tier=low', '?tier=mid', '?tier=high&aa=4&rs=0.5', '?tier=mid&complevel=1&compres=1024&fogend=24000', '?tier=low&sunglare=1', '?tier=high&terraindiag=1']) {
     for (const mp of [false, true]) {
       const cfg = pageSettings(search, { mp });
       for (const [sec, kv] of cfg) {

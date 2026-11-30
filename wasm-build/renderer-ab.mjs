@@ -250,6 +250,14 @@ export function abVerdict({ machine, scenes, thresholds = {} }) {
       if (run.dead) { failures.push(`${sc.scene} ${asked}: ${run.dead}`); continue; }
       for (const s of run.shots ?? []) if (s.error) failures.push(`${sc.scene} ${asked} ${s.spot}: ${s.error}`);
       for (const s of run.shots ?? []) if (s.scene && !s.scene.scene) failures.push(`${sc.scene} ${asked} ${s.spot}: not a rendered scene (${s.scene.colours} colours, ${Math.round(s.scene.dominant * 100)}% one colour, lum ${s.scene.meanLum})`);
+      // OT3-811: land drawn pure black (image-diff.mjs blackLand), with what the engine's
+      // composite-map checks counted by then (globalThis.__omwCompositeStats, s989 terraindiag).
+      for (const s of run.shots ?? []) {
+        if (!s.blackLand?.black) continue;
+        const cs = s.composite;
+        const said = cs ? `; composite maps: ${cs.compiled} rendered, ${cs.black} read black, ${cs.blackMips} with black mips, ${cs.lost} lost, ${cs.drawnUnrendered} drawn unrendered, ${cs.skipped} skipped, ${cs.fboIncomplete} incomplete` : '; no composite-map counts from the engine';
+        failures.push(`${sc.scene} ${asked} ${s.spot}: black land (OT3-811): ${Math.round(s.blackLand.share * 1000) / 10}% of the frame above the HUD is pure black${said}`);
+      }
     }
     for (const p of sc.parity ?? []) {
       if (p.error) { failures.push(`${sc.scene} ${p.spot}: parity not measured: ${p.error}`); continue; }

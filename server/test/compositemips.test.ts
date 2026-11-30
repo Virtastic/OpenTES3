@@ -47,6 +47,10 @@ test('a finished composite map rebuilds its mip chain after the passes, outside 
   assert.match(block, /if \(complete && /);
   assert.match(block, /!= osg::Texture::LINEAR/);
   assert.match(block, /state\.applyTextureAttribute\(0, compositeMap\.mTexture\.get\(\)\);/);
-  // `complete` is taken before the drawables are released.
-  assert.match(body, /const bool complete = compositeMap\.mCompiled == compositeMap\.mDrawables\.size\(\);\s*if \(complete\)\s*compositeMap\.mDrawables = /);
+  // `complete` is taken before the drawables are released (OT3-811: on the web they are kept for a
+  // second render when the readback says black, and released otherwise).
+  const taken = body.indexOf('const bool complete = compositeMap.mCompiled == compositeMap.mDrawables.size();');
+  assert.ok(taken > 0, 'complete is taken');
+  assert.match(body.slice(taken), /else if \(complete\)\s*compositeMap\.mDrawables = /);
+  assert.match(body.slice(taken), /#else\s*if \(complete\)\s*compositeMap\.mDrawables = /);
 });

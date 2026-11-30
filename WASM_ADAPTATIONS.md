@@ -115,6 +115,18 @@ visibility does not depend on the tier. `apps/openmw/mwrender/fogmanager.cpp` (O
 both ends shrink so it ends at it. No tier, and no Options-slider distance, draws land unfogged to
 the far plane.
 
+### Terrain composite maps: checked on WebGL2 (OT3-811)
+s989 and s992 drew stretches of land around Balmora pure black on WebGL2 (lit on WebGPU), at the
+same spots every run, with nothing in the logs. `components/terrain/compositemaprenderer.cpp` now
+says, once per map, when a composite map a chunk draws was never rendered, lost the texture it was
+rendered into, has no passes, or has an incomplete framebuffer, and publishes its counts as
+`globalThis.__omwCompositeStats`. With `[Terrain] web composite check` (the page's
+`?terraindiag=1`, set by s989 on its WebGL2 client) every finished map is read back (a row of level 0
+and its 1x1 top mip): a black one is logged with what its passes sampled and rendered once more.
+An immediate compile that could not finish now goes back to the queue (upstream dropped it, and the
+chunk sampled an empty texture). `components/terrain/chunkmanager.cpp` logs a chunk built with
+black vertex colours or degenerate normals.
+
 ### Capability detection & extension bridges
 WebGL2 exposes many features that OSG probes for under desktop-GL extension-string names it never
 finds. Rather than lose them, the OSG patch (`deps/src/osg/src/osg/GLExtensions.cpp`) force-enables
@@ -411,9 +423,11 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/components/shader/shadervisitor.cpp`
 - `openmw/components/shader/shadervisitor.hpp`
 - `openmw/components/std140/ubo.hpp`
-- `openmw/components/terrain/chunkmanager.cpp`
-- `openmw/components/terrain/compositemaprenderer.cpp` — OT3-917: the composite map's mip chain is rebuilt from the finished level 0 on WebGL2; OT3-248: the OMW_WEBGPU engine records the layer passes into the WebGPU texture
-- `openmw/components/terrain/terraindrawable.cpp` — OT3-248: the OMW_WEBGPU engine hands self-culling terrain drawables to the WebGPU recorder
+- `openmw/components/terrain/chunkmanager.cpp` — OT3-811: composite maps know their chunk; a chunk built with black vertex colours or degenerate normals is logged
+- `openmw/components/terrain/compositemaprenderer.cpp` — OT3-917: the composite map's mip chain is rebuilt from the finished level 0 on WebGL2; OT3-248: the OMW_WEBGPU engine records the layer passes into the WebGPU texture; OT3-811: per-map checks and counts, the `web composite check` readback, unfinished immediate compiles re-queued
+- `openmw/components/terrain/compositemaprenderer.hpp` — OT3-811: a composite map's chunk and render state
+- `openmw/components/terrain/terraindrawable.cpp` — OT3-248: the OMW_WEBGPU engine hands self-culling terrain drawables to the WebGPU recorder; OT3-811: a main-camera cull checks the chunk's composite map was rendered into the texture it samples
+- `openmw/components/settings/categories/terrain.hpp` — OT3-811: `[Terrain] web composite check`
 - `openmw/extern/osg-ffmpeg-videoplayer/audiodecoder.cpp`
 - `openmw/extern/osg-ffmpeg-videoplayer/include/osg-ffmpeg-videoplayer/videostate.hpp`
 - `openmw/extern/osg-ffmpeg-videoplayer/videoplayer.cpp`
