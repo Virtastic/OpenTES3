@@ -31,7 +31,7 @@ The rules this work keeps:
 | OT3-248 | WG6 core scene | **baked and run: s988-vista (retail Seyda Neen, low + high) PASSES on WebGPU at 17eabffd on the Arc, no WGSL miss.** Textures (2026-11-23): RGB DXT1 native when scanned opaque, BC without mips native, RGBX alpha, 16-bit DDS, per-frame pipeline count. 2026-11-28 (unbaked): depth-stencil sampling views in the depth format (the 17eabffd capture lost 42-59 frames to invalid command buffers), groundcover instancing (divisor arrays per instance, stride-0 per-draw/constant inputs), s988 fails a WebGPU client on a WebGPU validation error. Left: run the walk at night and in an interior (s992-webgpu-walk, OT3-966, written 2026-11-28); host-tested, em++ syntax-checked | `wasm-build/webgpu/{scene_logic,wgpu_scene}.{hpp,cpp}`, `webgpu/osg/osg_wgpu_bridge.cpp`; host test `webgpu/test/scene_logic_test.cpp` |
 | OT3-249 | WG7 sky/weather | **written on the WG6 path, unbaked** (2026-11-27: sun flash/glare occlusion queries, osgParticle parity, weather-particle permutations; 2026-11-30: the acceptance scenario s1000-webgpu-sky-weather written, never run); host-tested, em++ syntax-checked | particles and sun queries in `webgpu/osg/osg_wgpu_bridge.cpp` (`recordParticles`, `recordQuery`), query sets in `webgpu/wgpu_scene.cpp`, `particleAxes`/`occlusionGrid`/`OcclusionBook` in `scene_logic` (host-tested), `permutations.mjs` weather entries |
 | OT3-250 | WG8 water | **written on the WG6 path, unbaked** (2026-11-27: the bake emits the `.clip` vertex variants, the ripple WGSL validates with naga; 2026-11-30: the dock/interior acceptance scenario s1001-webgpu-water written, never run) | RTT passes + clip mode in `webgpu/wgpu_scene.cpp`, ripples in `webgpu/osg/osg_wgpu_bridge.cpp`, hand WGSL `webgpu/wgsl/templates/core/ripples_*.comp.wgsl`, clip variants `wgsl-prep.mjs` `clipDistancesVariant`; tests `server/test/webgpu-wgsl.test.ts` (OT3-250) |
-| OT3-251 | WG9 shadows | **wired on the WG6 path, unbaked** (2026-11-24: cascades as layers of one depth32float 2D array per view, sidecar-driven depth + comparison binding, fake/fallback maps lit; 2026-11-28 record: the scene follows the engine's reverse-Z per draw (OT3-922), shadow maps standard Z, bias parity by analysis); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_shadows.{hpp,cpp}`, "shadows" block of `webgpu/wgpu_scene.cpp`, `shadowCompare` in the bridge; host test `webgpu/test/wg_shadows_test.cpp` |
+| OT3-251 | WG9 shadows | **wired on the WG6 path, unbaked** (2026-11-24: cascades as layers of one depth32float 2D array per view, sidecar-driven depth + comparison binding, fake/fallback maps lit; 2026-11-28 record: the scene follows the engine's reverse-Z per draw (OT3-922), shadow maps standard Z, bias parity by analysis; 2026-11-30: the shimmer/acne/memory acceptance scenario s1002-webgpu-shadows written, never run); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_shadows.{hpp,cpp}`, "shadows" block of `webgpu/wgpu_scene.cpp`, `shadowCompare` in the bridge; host test `webgpu/test/wg_shadows_test.cpp` |
 | OT3-920 | hidden GL goes quiet | **written, unbaked** (2026-11-24: while WebGPU runs, the hidden WebGL2 context shrinks every RTT/texture/renderbuffer to 1x1 and skips uploads, VBO data, draws and clears; section below); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_glquiet.{hpp,cpp}`, two calls in `omw_webgpu.cpp`; tests `webgpu/test/wg_glquiet_test.cpp`, `server/test/webgpu-glquiet.test.ts` |
 | OT3-252 | WG10 post-processing | **wired on the WG6 path, unbaked (2026-11-24)**: the scene renders into the post targets, the omwfx chain records as WebGPU passes with the WG5 modules, copy fallback, MSAA + post, live HUD toggles; normals not available (reason below); 2026-11-28: the MSAA depth resolve keeps the nearest sample under the engine's reverse-Z (`planPostScene`) | `wasm-build/webgpu/wg_post.{hpp,cpp}`, bridge `recordPostCanvas`/`recordPostPass`/`beginPostScene`, `wgpu_scene.cpp` `beginPostScenePass`/`postTexture`, `wgsl-prep.mjs` clipFlip; host tests `webgpu/test/wg_post_test.cpp`, `server/test/webgpu-wgsl.test.ts` |
 | OT3-253 | WG11 GUI and maps | **wired on the WG6 path, unbaked** (MyGUI batches, in-place fog upload, overlay viewports, `projectionMatrix` remap; 2026-11-27: mouse input, pointer lock and resizes on the WebGPU canvas, page `omwRouteGlContext`; global-map cpuCopy readback left for WG12) | `wasm-build/webgpu/wg_gui.{hpp,cpp}`, `play/index.html` `omwRouteGlContext`, `openmw/components/myguiplatform/myguiwebgpu.hpp` + the `OMW_WEBGPU` tail of `myguirendermanager.cpp`, bridge `recordGuiBatch`, hand WGSL `webgpu/wgsl/templates/compatibility/gui.*.wgsl`; host tests `webgpu/test/{wg_gui,scene_logic}_test.cpp`, `server/test/webgpu-build.test.ts` |
@@ -1230,6 +1230,26 @@ shimmer on camera turn (s11/s172 screenshots side by side); the two log lines re
 above; polygon offset parity (item 7: same bias in quantization steps; look for acne near the
 light's near plane); and that the hidden GL context keeps a 1x1
 cascade (OT3-920's log line).
+
+**The acceptance scenario: s1002-webgpu-shadows (2026-11-30, written, never run).** Run once per
+renderer pass on one bake, s992's way (shared half `mp-scenarios/_webgpuab.mjs`, plan and verdicts
+`wasm-build/webgpu-accept-sky.mjs` SHADOW_*, the turn and its maths s993's `shadow-swim.mjs`; pinned
+by `server/test/webgpu-accept-sky.test.ts`), on an idle box:
+
+```
+SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:webgpu-<tag> PEER_TAG=openmw-mp:tier2 \
+  HARNESS_RENDERER=both HARNESS_GPU=intel SCENARIOS="s1002" LOG=<file> bash ci/jenkins/run-harness.sh
+```
+
+High tier (8192 maps) in Clear: at noon the Seyda Neen ground with s993's shimmer leg (a still
+control, a slow 60 degree yaw out and back with strip frames, the pose again), the street, the
+hilltop in -1,-8 (acne close to the light's near plane); at 17h the same ground and street under a
+low sun. The pass that ends second fails when WebGPU's turn-step swim, same-yaw maximum or return
+to the pose is more than 0.01 of the ground mask above WebGL2's (the stabilisation holds or it
+does not). The WebGPU pass fails without both memory lines, on an array that is not RxR x L x 4
+bytes at the page's resolution, on WebGPU bytes above WebGL2's, and without `[gpu] hidden GL
+quiet: on`. The speckle (acne's fine pattern) and the GPU process memory are reported, and
+`harness-out/webgpu-shadows/index.html` is the side-by-side for the eye.
 
 ### WG10 (OT3-252) post-processing
 

@@ -333,3 +333,108 @@ test('OT3-250: s1001 wires the plan: the docks, the steps before the ripples, th
   assert.match(read(join(SC, '_trib.mjs')), /export async function jump\(ctx, c, via, cell, at, why\)/);
   assert.match(read(join(SC, 'JOURNEY.md')), /\| s1001 \| s1001-webgpu-water\.mjs \|/);
 });
+
+// ---- OT3-251 (WG9) ----------------------------------------------------------------------------
+
+test('OT3-251: s1002 turns the camera over the shadows at noon, then looks at the hilltop and the low sun, from fixed cameras', opts, async () => {
+  const { SHADOW_VIEWS, SHADOW_SPOTS, SHIMMER_TURN, shadowShots } = await lib();
+  const SW: Any = await import(join(WB, 'shadow-swim.mjs'));
+  const LA: Any = await import(join(WB, 'look-ab.mjs'));
+  const names = SHADOW_VIEWS.map((v: Any) => v.name);
+  assert.equal(new Set(names).size, names.length);
+  for (let i = 1; i < SHADOW_VIEWS.length; i++) assert.ok(SHADOW_VIEWS[i].hour >= SHADOW_VIEWS[i - 1].hour, 'the clock only moves on');
+  const turns = SHADOW_VIEWS.filter((v: Any) => v.turn);
+  assert.deepEqual(turns.map((v: Any) => v.name), ['ground'], 'one shimmer leg, on the ground among the buildings');
+  assert.equal(turns[0].hour, 12);
+  // s990/s993's ground and street poses, s990's hilltop: the same cameras the WebGL2 history has.
+  assert.equal(turns[0].yaw, LA.VIEWS.ground.yaw);
+  assert.equal(turns[0].pitch, LA.VIEWS.ground.pitch);
+  assert.equal(SHADOW_VIEWS.find((v: Any) => v.name === 'street').yaw, LA.VIEWS.street.yaw);
+  assert.deepEqual(SHADOW_SPOTS.hill, LA.SPOTS.hill);
+  assert.deepEqual(SHADOW_SPOTS.spawn, LA.SPOTS.spawn);
+  assert.equal(`${Math.floor(SHADOW_SPOTS.hill.x / 8192)},${Math.floor(SHADOW_SPOTS.hill.y / 8192)}`, '-1,-8');
+  assert.ok(SHADOW_VIEWS.some((v: Any) => v.spot === 'hill' && v.hour === 12), 'acne near the light\'s near plane: the high land at noon');
+  assert.ok(SHADOW_VIEWS.some((v: Any) => v.hour >= 16), 'and long shadows under a low sun');
+  for (const v of SHADOW_VIEWS) assert.ok(SHADOW_SPOTS[v.spot] && v.what.length > 20, v.name);
+  // The turn is s993's (the same strip, the same maths): 60 deg out and back at 10 deg/s in 5 deg steps.
+  for (const k of ['awayDeg', 'stepDeg', 'rateDegS']) assert.equal(SHIMMER_TURN[k], SW.SWIM_DEFAULTS[k], k);
+  const t = SW.turnSchedule(SHIMMER_TURN);
+  assert.equal(t.frames.length, 25);
+  const shots = shadowShots();
+  assert.equal(new Set(shots).size, shots.length);
+  assert.deepEqual(shots.slice(0, 4), ['ground', 'ground-still', 'ground-turn', 'street']);
+  // The default tier's shadow map resolution, what the memory check holds the arrays to.
+  assert.match(read(join(ROOT, 'play', 'index.html')), /high: \{ vd: '16384', minSize: '0\.005', shadowRes: '8192'/);
+});
+
+test('OT3-251: the shimmer verdict holds WebGPU to WebGL2 on every turn metric, the control beside it', opts, async () => {
+  const { shimmerVerdict, SHIMMER_METRICS, SHIMMER_TOL } = await lib();
+  const SW: Any = await import(join(WB, 'shadow-swim.mjs'));
+  for (const m of SHIMMER_METRICS) assert.ok(SW.METRICS.includes(m), `${m} is a viewSummary field`);
+  const gl = SW.viewSummary({ legs: [{ leg: 'still', settled: true, share: 0.01 }, { leg: 'turn', settled: true, share: 0.02 }], steps: [0.03, 0.04, 0.05], path: [0.02, 0.03] });
+  const same = shimmerVerdict(gl, gl);
+  assert.equal(same.ok, true);
+  assert.equal(same.stillDelta, 0);
+  const gpu = SW.viewSummary({ legs: [{ leg: 'still', settled: true, share: 0.015 }, { leg: 'turn', settled: true, share: 0.02 + SHIMMER_TOL + 0.001 }], steps: [0.03, 0.04, 0.05], path: [0.02, 0.03] });
+  const worse = shimmerVerdict(gl, gpu);
+  assert.equal(worse.ok, false);
+  assert.equal(worse.worse.length, 1);
+  assert.match(worse.worse[0], /^turnReturn /);
+  assert.equal(worse.stillDelta, 0.005);
+  assert.equal(shimmerVerdict(gl, { ...gpu, turnReturn: 0.02 + SHIMMER_TOL }).ok, true, 'within the tolerance');
+  assert.equal(shimmerVerdict(gl, { ...gl, turnStepP95: null }).ok, null, 'a missing metric is no reading');
+  assert.equal(shimmerVerdict(gl, { ...gl, turnStepP50: 0 }).ok, true, 'less shimmer is fine');
+});
+
+test('OT3-251: the shadow-memory verdict reads the lines wg_shadows.cpp, wgpu_scene.cpp and wg_glquiet.cpp print', opts, async () => {
+  const { SHADOW_ARRAY_RE, SHADOW_SUM_RE, GL_QUIET_RE, parseShadowLines, shadowMemoryVerdict, speckle } = await lib();
+  assert.match(read(join(WB, 'webgpu', 'wg_shadows.cpp')), /"\[gpu\] shadow map %s: %dx%d x%d depth32float \(%llu bytes\)\\n"/);
+  const scene = read(join(WB, 'webgpu', 'wgpu_scene.cpp'));
+  assert.match(scene, /"\[gpu\] shadow maps: %d arrays, %d cascades, %llu bytes \(WebGL2, same cascades: %llu bytes\)\\n"/);
+  assert.match(scene, /"omw-shadow-array-" \+ std::to_string\(slot\.group\)/);
+  assert.match(read(join(WB, 'webgpu', 'wg_glquiet.cpp')), /"\[gpu\] hidden GL quiet: on \(frame %u\): /);
+  const arr = (r: number, l: number, b = r * r * l * 4, g = 0) => `[gpu] shadow map omw-shadow-array-${g}: ${r}x${r} x${l} depth32float (${b} bytes)`;
+  const sum = (a: number, c: number, w: number, g: number) => `[gpu] shadow maps: ${a} arrays, ${c} cascades, ${w} bytes (WebGL2, same cascades: ${g} bytes)`;
+  const quiet = '[gpu] hidden GL quiet: on (frame 3): RTT and texture storage 1x1, uploads, draws and clears skipped while WebGPU owns the scene';
+  assert.ok(SHADOW_ARRAY_RE.test(arr(2048, 1)) && SHADOW_SUM_RE.test(sum(1, 1, 1, 1)) && GL_QUIET_RE.test(quiet));
+  const B = 8192 * 8192 * 4;
+  const p = parseShadowLines([arr(8192, 1), sum(1, 1, B, B), quiet]);
+  assert.deepEqual(p.arrays[0], { label: 'omw-shadow-array-0', res: 8192, height: 8192, layers: 1, bytes: B });
+  assert.deepEqual(p.summaries[0], { arrays: 1, cascades: 1, webgpuBytes: B, webgl2Bytes: B });
+  const good = shadowMemoryVerdict([arr(8192, 1), sum(1, 1, B, B), quiet], { resolution: 8192 });
+  assert.equal(good.ok, true, good.problems.join('; '));
+  assert.deepEqual(good.mib, { webgpu: 256, webgl2: 256 }, 'the high tier\'s 256 MiB at one cascade (docs/WEBGPU.md WG9 item 6)');
+  assert.equal(shadowMemoryVerdict([arr(2048, 1), sum(1, 1, 2048 * 2048 * 4, 2048 * 2048 * 4), quiet], { resolution: 2048 }).mib.webgpu, 16);
+  const bigger = shadowMemoryVerdict([arr(8192, 1), sum(2, 1, 2 * B, B), quiet], { resolution: 8192 });
+  assert.equal(bigger.ok, false);
+  assert.match(bigger.problems.join(), /more than WebGL2's/);
+  assert.match(shadowMemoryVerdict([arr(8192, 1, 123), sum(1, 1, B, B), quiet]).problems.join(), /is not 8192x8192 x1 x 4/);
+  assert.match(shadowMemoryVerdict([arr(4096, 1), sum(1, 1, 1, 1), quiet], { resolution: 8192 }).problems.join(), /page set shadow map resolution 8192/);
+  assert.match(shadowMemoryVerdict([arr(8192, 1), sum(1, 1, B, B)]).problems.join(), /OT3-920/);
+  const none = shadowMemoryVerdict(['[gpu] frame 1: draws=1 skipped=0'], {});
+  assert.equal(none.problems.length, 3, 'no array, no summary, no quiet line');
+  const SW: Any = await import(join(WB, 'shadow-swim.mjs'));
+  assert.equal(speckle(img(64, 64, () => [120, 120, 120]), SW.GROUND_MASK), 0);
+  const checker = speckle(img(64, 64, (x, y) => ((x + y) % 2 ? [200, 200, 200] : [40, 40, 40])), SW.GROUND_MASK);
+  assert.ok(checker > 100, `a texel-scale light/dark pattern speckles (${checker})`);
+  assert.ok(speckle(img(64, 64, (x) => [x * 4, x * 4, x * 4]), SW.GROUND_MASK) < 1, 'a smooth gradient does not');
+});
+
+test('OT3-251: s1002 wires the plan: s993\'s turn on the ground, the memory lines on WebGPU, the shimmer judged by the second pass', opts, async () => {
+  const { text, file } = scenario('s1002');
+  assert.equal(file, 's1002-webgpu-shadows.mjs');
+  assert.match(text, /webgpuBakeHere\(\) === false\) \{ ctx\.log\('SKIP/);
+  assert.match(text, /rotationWarp\(a\.img, b\.img, a\.cam, b\.cam, \{ fovY \}\)/);
+  assert.match(text, /viewSummary\(\{ legs, steps: turn\.steps, path: turn\.path \}\)/);
+  assert.match(text, /if \(pass\.mode\) \{\s+const mem = shadowMemoryVerdict\(pass\.gpuSince\(a, 0\), \{ resolution:/);
+  assert.match(text, /const \[gl, gpu\] = pass\.mode \? \[theirs, mine\] : \[mine, theirs\];/, 'WebGL2 is always the base, whichever pass ends second');
+  assert.match(text, /if \(sv\.ok === false\) failures\.push/);
+  assert.match(text, /otherPass\(pass\)/);
+  assert.match(text, /launchClient\('shadows', `&tier=\$\{TIER\}`/);
+  assert.match(text, /HARNESS_RENDERER=both HARNESS_GPU=intel SCENARIOS="s1002"/);
+  assert.match(read(join(SC, '_webgpuab.mjs')), /return m && m\.engine && m\.engine === pass\.manifest\.engine \? m : null;/, 'the other pass only on the same engine');
+  assert.match(read(join(SC, 'JOURNEY.md')), /\| s1002 \| s1002-webgpu-shadows\.mjs \|/);
+  // The ids are new and unique (the harness refuses a duplicate id).
+  const ids = readdirSync(SC).filter((f) => f.endsWith('.mjs') && !f.startsWith('_')).map((f) => f.split('-')[0]);
+  for (const id of ['s1000', 's1001', 's1002']) assert.equal(ids.filter((x) => x === id).length, 1, id);
+});

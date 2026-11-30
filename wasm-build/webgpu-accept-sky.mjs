@@ -363,3 +363,126 @@ export function ripplesVerdict(lines) {
   const line = (lines ?? []).map(String).find((l) => RIPPLES_RE.test(l)) ?? null;
   return { ok: !!line, line: line ? line.trim() : null, reason: line ? null : 'no "[gpu] ripples: compute" line: the ripple simulation never ran on the compute path' };
 }
+
+// ---- OT3-251 (WG9): s1002, shadows ----------------------------------------------------------
+
+/** Where the shadow views stand (look-ab.mjs SPOTS): the Seyda Neen start, and the hilltop one
+ *  cell north-east of it, the highest land near Seyda Neen (cell -1,-8): the shadow casters
+ *  nearest the light's near plane are up there. */
+export const SHADOW_SPOTS = {
+  spawn: { x: -12288, y: -69632, z: 120 },
+  hill: { x: -7737, y: -59620, z: 6000 },
+};
+
+/**
+ * The shadow views, in the order the pass reaches them (the clock only moves on: noon, then the
+ * late afternoon). `turn`: the shimmer leg runs there (a still control, then a slow yaw out and
+ * back with strip frames, then the pose again), so it is shot three times: <name> (before),
+ * <name>-still and <name>-turn.
+ */
+export const SHADOW_VIEWS = [
+  { name: 'ground', spot: 'spawn', hour: 12, yaw: 36.9, pitch: 20.1, turn: true, what: 'the ground among the Seyda Neen buildings at noon, where their shadows fall (s990/s993): the shimmer leg' },
+  { name: 'street', spot: 'spawn', hour: 12, yaw: 78.7, pitch: 3.7, what: 'east down the street at noon: buildings, NPCs and their shadows at distance' },
+  { name: 'hill-slope', spot: 'hill', hour: 12, yaw: -132.9, pitch: 22, what: 'from the hilltop down the lit slope at noon: acne on terrain close to the light\'s near plane' },
+  { name: 'hill-ground', spot: 'hill', hour: 12, yaw: -132.9, pitch: 55, what: 'the ground at the feet on the hilltop at noon: self-shadowing on the highest land' },
+  { name: 'ground-low', spot: 'spawn', hour: 17, yaw: 36.9, pitch: 20.1, what: 'the same ground in the late afternoon: long shadows, grazing light (acne, peter-panning)' },
+  { name: 'street-low', spot: 'spawn', hour: 17, yaw: 78.7, pitch: 3.7, what: 'down the street in the late afternoon: long shadows across it' },
+];
+
+/** The shimmer leg: s993's slow yaw (shadow-swim.mjs turnSchedule: 60 deg out and back at
+ *  10 deg/s in 5 deg steps, a half-size strip frame at each). */
+export const SHIMMER_TURN = { awayDeg: 60, stepDeg: 5, rateDegS: 10 };
+
+/** Every shot name of the plan, in the order taken. */
+export function shadowShots(views = SHADOW_VIEWS) {
+  return views.flatMap((v) => (v.turn ? [v.name, `${v.name}-still`, `${v.name}-turn`] : [v.name]));
+}
+
+/** The numbers the two renderers' shimmer is read by (shadow-swim.mjs viewSummary fields). */
+export const SHIMMER_METRICS = ['turnStepP50', 'turnStepP95', 'turnPathMax', 'turnReturn'];
+/** How much more (absolute share of the ground mask) WebGPU may change than WebGL2 and still not shimmer more. */
+export const SHIMMER_TOL = 0.01;
+
+/**
+ * WebGPU's shimmer against WebGL2's on the same view and camera turn (each a viewSummary: the
+ * turn steps with the yaw removed, the same yaw out and back, the return to the pose): "not
+ * worse" when every metric is within `tol` of WebGL2's (OT3-251: the stabilisation still holds).
+ * `still` is the control (standing): reported beside, never judged. Returns { ok (null when a
+ * metric is missing on either side), worse: [], missing: [], delta: {}, stillDelta }.
+ */
+export function shimmerVerdict(gl, gpu, tol = SHIMMER_TOL) {
+  const delta = {}, worse = [], missing = [];
+  for (const m of SHIMMER_METRICS) {
+    const x = gpu?.[m], y = gl?.[m];
+    if (!Number.isFinite(x) || !Number.isFinite(y)) { delta[m] = null; missing.push(m); continue; }
+    delta[m] = Number((x - y).toFixed(4));
+    if (x - y > tol) worse.push(`${m} ${x} vs WebGL2 ${y}`);
+  }
+  const stillDelta = Number.isFinite(gpu?.still) && Number.isFinite(gl?.still) ? Number((gpu.still - gl.still).toFixed(4)) : null;
+  return { ok: missing.length ? null : worse.length === 0, worse, missing, delta, stillDelta };
+}
+
+// What the WebGPU console says about the shadow maps (the engine's own printf lines):
+//   wg_shadows.cpp createShadowMap  "[gpu] shadow map <label>: <R>x<R> x<L> depth32float (<B> bytes)"
+//                                   (each cascade array created; label omw-shadow-array-<group>);
+//   wgpu_scene.cpp logShadowMemory  "[gpu] shadow maps: <A> arrays, <C> cascades, <B> bytes (WebGL2,
+//                                   same cascades: <W> bytes)" (on every change);
+//   wg_glquiet.cpp                  "[gpu] hidden GL quiet: on (frame N): ..." (OT3-920: the hidden
+//                                   WebGL2 context keeps 1x1 RTTs, so it holds no second copy).
+export const SHADOW_ARRAY_RE = /\[gpu\] shadow map (\S+): (\d+)x(\d+) x(\d+) depth32float \((\d+) bytes\)/;
+export const SHADOW_SUM_RE = /\[gpu\] shadow maps: (\d+) arrays, (\d+) cascades, (\d+) bytes \(WebGL2, same cascades: (\d+) bytes\)/;
+export const GL_QUIET_RE = /\[gpu\] hidden GL quiet: on/;
+
+/** The shadow-map lines of a console: { arrays: [{ label, res, layers, bytes }], summaries: [{ arrays, cascades, webgpuBytes, webgl2Bytes }], quiet }. */
+export function parseShadowLines(lines) {
+  const arrays = [], summaries = [];
+  let quiet = false;
+  for (const l of (lines ?? []).map(String)) {
+    const a = SHADOW_ARRAY_RE.exec(l);
+    if (a) arrays.push({ label: a[1], res: Number(a[2]), height: Number(a[3]), layers: Number(a[4]), bytes: Number(a[5]) });
+    const s = SHADOW_SUM_RE.exec(l);
+    if (s) summaries.push({ arrays: Number(s[1]), cascades: Number(s[2]), webgpuBytes: Number(s[3]), webgl2Bytes: Number(s[4]) });
+    if (GL_QUIET_RE.test(l)) quiet = true;
+  }
+  return { arrays, summaries, quiet };
+}
+
+/**
+ * Shadow-map memory on WebGPU against WebGL2 at the same setting (OT3-251 acceptance: measured,
+ * and no larger): both lines logged, every array RxR x L depth32float of 4 bytes a texel at the
+ * page's [Shadows] shadow map resolution (`resolution`, from /settings.cfg; unchecked when
+ * unknown), the last summary's WebGPU bytes no more than its WebGL2 bytes, and the hidden GL
+ * context quiet (else it holds the cascades a second time, OT3-920). Returns { ok, problems: [],
+ * arrays, last, quiet, mib: { webgpu, webgl2 } }.
+ */
+export function shadowMemoryVerdict(lines, { resolution = null } = {}) {
+  const { arrays, summaries, quiet } = parseShadowLines(lines);
+  const problems = [];
+  const last = summaries.at(-1) ?? null;
+  if (!arrays.length) problems.push('no "[gpu] shadow map omw-shadow-array-N: ..." line: no cascade array was created (no cascade pass drew?)');
+  for (const a of arrays) {
+    if (a.res !== a.height) problems.push(`${a.label}: not square (${a.res}x${a.height})`);
+    if (a.bytes !== a.res * a.height * a.layers * 4) problems.push(`${a.label}: ${a.bytes} bytes is not ${a.res}x${a.height} x${a.layers} x 4`);
+    if (Number.isFinite(resolution) && resolution > 0 && a.res !== resolution) problems.push(`${a.label}: ${a.res}x${a.res}, but the page set shadow map resolution ${resolution}`);
+  }
+  if (!last) problems.push('no "[gpu] shadow maps: ... (WebGL2, same cascades: ...)" line: the memory was never measured');
+  else if (last.webgpuBytes > last.webgl2Bytes) problems.push(`the shadow maps take ${last.webgpuBytes} bytes on WebGPU, more than WebGL2's ${last.webgl2Bytes} at the same cascades`);
+  if (!quiet) problems.push('no "[gpu] hidden GL quiet: on" line: the hidden WebGL2 context may hold every cascade a second time (OT3-920)');
+  const mib = (b) => (Number.isFinite(b) ? Math.round((b / 1048576) * 10) / 10 : null);
+  return { ok: problems.length === 0, problems, arrays, last, quiet, mib: { webgpu: mib(last?.webgpuBytes), webgl2: mib(last?.webgl2Bytes) } };
+}
+
+/**
+ * Speckle in a region (fractions of the frame): the mean absolute 4-neighbour Laplacian of the
+ * luminance, 0..255. Shadow acne is a fine light/dark pattern on lit surfaces, so it raises this
+ * against the same view on the other renderer; texture detail raises it too, so it is reported
+ * beside the picture, never a verdict on its own.
+ */
+export function speckle(img, region) {
+  const x0 = Math.max(1, Math.floor(region.x0 * img.width)), x1 = Math.min(img.width - 1, Math.ceil(region.x1 * img.width));
+  const y0 = Math.max(1, Math.floor(region.y0 * img.height)), y1 = Math.min(img.height - 1, Math.ceil(region.y1 * img.height));
+  const L = (x, y) => { const o = (y * img.width + x) * 4; return 0.299 * img.data[o] + 0.587 * img.data[o + 1] + 0.114 * img.data[o + 2]; };
+  let sum = 0, n = 0;
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { sum += Math.abs(4 * L(x, y) - L(x - 1, y) - L(x + 1, y) - L(x, y - 1) - L(x, y + 1)); n++; }
+  return n ? Number((sum / n).toFixed(3)) : null;
+}
