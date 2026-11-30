@@ -330,8 +330,11 @@
        If you carry no game files, a small free demo is waiting for you.</p>
     <p><b>Travel together.</b> Morrowind Online is one island shared by everyone on it. Each
        traveller keeps their own journal and their own story, and the road is open to friends.</p>
-    <p><b>Your papers.</b> For the shared world, bring your invite. The whole game, its music,
-       voices and video included, comes to you from the island's stores.</p>
+    <!-- OT3-1011: "Your papers" is the server's answer (OmwChooser.papers, from /auth/providers):
+         no invite and no upload on an open beta, the invite on an invite-only server. This default
+         stands only while the gateway has not answered. -->
+    <p id="nt-papers"><b>Your papers.</b> For the shared world, sign in with Google or Discord; the
+       office tells you at the door whether you need an invite or your own game files.</p>
     <p>Bring a keyboard, a mouse and a recent Chrome, Edge or Firefox.</p>
     <p class="nt-sign">Stamped and filed. Walk well, outlander.
       <span class="nt-glyph mw-daedric" aria-hidden="true">welcome</span></p>
@@ -950,10 +953,30 @@
        else localStorage.removeItem('opentes3.rendererPolicy');
      } catch(e){}
    }
+   // OT3-1011: the arrivals notice's "Your papers", from GET /auth/providers (null when the gateway
+   // did not answer: the page's default stays). An open beta ([content] serveToAll, hostedFiles
+   // 'all') needs no invite and no upload; an invite-only server needs the invite; a server that
+   // hands out no files needs the player's own master files.
+   function papers(auth){
+     if (!auth || typeof auth !== 'object') return null;
+     var STORES = ' The whole game, its music, voices and video included, comes to you from the island\u2019s stores.';
+     var OWN = ' and your own Morrowind: the three master files from your Data Files folder prove you own it.'
+       + ' The rest comes to you from the island\u2019s stores.';
+     if (auth.allowRegistration === false)
+       return '<b>Your papers.</b> The shared world takes no new arrivals just now; travellers already on its rolls sign in as usual.';
+     if (auth.inviteRequired)
+       return auth.hostedFiles === 'none'
+         ? '<b>Your papers.</b> For the shared world, bring your invite' + OWN
+         : '<b>Your papers.</b> For the shared world, bring your invite.' + STORES;
+     if (auth.hostedFiles === 'all')
+       return '<b>Your papers.</b> None needed for the shared world: sign in with Google or Discord, with no invite and nothing to upload.' + STORES;
+     return '<b>Your papers.</b> For the shared world, sign in with Google or Discord' + OWN;
+   }
    function remember(choice){ try { localStorage.setItem(LAST, choice); } catch(e){} }
    function recall(){ var v = null; try { v = localStorage.getItem(LAST); } catch(e){} return v === 'sp' || v === 'online' ? v : null; }
    return { singleUrl: singleUrl, deepLink: deepLink, deepSafe: deepSafe, hostedOption: hostedOption, worldStatus: worldStatus,
-            singlePlayerOn: singlePlayerOn, remember: remember, recall: recall, withSafe: withSafe, keepRenderer: keepRenderer };
+            singlePlayerOn: singlePlayerOn, remember: remember, recall: recall, withSafe: withSafe, keepRenderer: keepRenderer,
+            papers: papers };
  })();
 </script>
 <script>
@@ -1017,6 +1040,10 @@
      $('nt-close').addEventListener('click', shut);
      bd.addEventListener('click', (e) => { if (e.target === bd) shut(); });
      document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && bd.classList.contains('show')) shut(); });
+     // OT3-1011: what the shared world asks of a new arrival is the server's answer.
+     fetch('/auth/providers', { cache: 'no-store', signal: AbortSignal.timeout(6000) })
+       .then((r) => (r.ok ? r.json() : null)).catch(() => null)
+       .then((auth) => { const t = C.papers(auth); if (t) $('nt-papers').innerHTML = t; });
    })();
    $('sp-back').addEventListener('click', () => { history.replaceState(null, '', location.pathname); showChooser(); });
    $('src-demo').addEventListener('click', () => bootSingle('demo'));

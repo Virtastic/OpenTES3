@@ -38,8 +38,9 @@ interface LockerRouteDeps {
   eraseSaves?: (accountKey: string) => Promise<number>;
   /** Origin for links minted during this request; absent keeps the storage's own base. */
   baseFor?: (req: IncomingMessage) => string;
-  /** OT3-700: the invited grant (invitedGrant above): such an account is `owned` without an upload. */
-  hostedGrant?: (accountKey: string) => Promise<boolean>;
+  /** OT3-700 / OT3-1011: the hosted-files grant (hostedFilesGrant below): such an account is
+   *  `owned` without an upload, and /locker/needed names the grant's reason. */
+  hostedGrant?: (accountKey: string) => Promise<HostedGrant | false>;
 }
 
 // Filesystem blob URLs are `<base>/locker/blob/...`; swap the base for the request's.
@@ -57,34 +58,52 @@ export function setMwdataCookie(req: IncomingMessage, res: ServerResponse, token
   if (token) setCookie(res, MWDATA_COOKIE, token, { maxAgeSec: 24 * 60 * 60, path: '/', secure: isSecureRequest(req) });
 }
 
-/** OT3-700: may this account read the hosted game WITHOUT uploading its ESMs? Yes only while
- *  [content] serveToInvited is on (read on every call, so switching it off stops the next
- *  request) AND the account redeemed the invite code (Account.invitedAt). The account flag is
- *  remembered for 30 s per account: StreamFS reads the library as thousands of Range requests. */
-export function invitedGrant(accounts: { get(name: string): Promise<{ invitedAt?: string } | undefined> },
-  serveToInvited: () => boolean) {
-  const seen = new Map<string, { ok: boolean; at: number }>();
-  return async (accountKey: string): Promise<boolean> => {
-    if (!serveToInvited()) return false;
+/** Why an account reads the hosted game without an upload: it redeemed the invite code
+ *  ([content] serveToInvited, OT3-700), or the server hands it to every signed-in account
+ *  ([content] serveToAll, OT3-1011). */
+export type HostedGrant = 'invited' | 'all';
+
+/** OT3-700 / OT3-1011: may this account read the hosted game WITHOUT uploading its ESMs?
+ *  - [content] serveToAll on: yes, for every account that exists and is not banned (the open
+ *    beta: no invite, no upload).
+ *  - [content] serveToInvited on: yes, for an account that redeemed the invite code
+ *    (Account.invitedAt).
+ *  Both switches are read on every call, so turning one off stops the next request. The account
+ *  facts are remembered for 30 s per account: StreamFS reads the library as thousands of Range
+ *  requests. A deleted account has no document (and its sessions are revoked), so it never
+ *  holds a grant; a banned one neither. Returns the grant's reason, or false. */
+export function hostedFilesGrant(
+  accounts: { get(name: string): Promise<{ invitedAt?: string; banned?: boolean } | undefined> },
+  switches: () => { serveToInvited: boolean; serveToAll: boolean },
+) {
+  const seen = new Map<string, { exists: boolean; invited: boolean; at: number }>();
+  return async (accountKey: string): Promise<HostedGrant | false> => {
+    const sw = switches();
+    if (!sw.serveToInvited && !sw.serveToAll) return false;
     const now = Date.now();
-    const hit = seen.get(accountKey);
-    if (hit && now - hit.at < 30_000) return hit.ok;
-    const ok = (await accounts.get(accountKey))?.invitedAt !== undefined;
-    if (seen.size > 10_000) seen.clear();
-    seen.set(accountKey, { ok, at: now });
-    return ok;
+    let facts = seen.get(accountKey);
+    if (!facts || now - facts.at >= 30_000) {
+      const doc = await accounts.get(accountKey);
+      facts = { exists: doc !== undefined && doc.banned !== true, invited: doc?.invitedAt !== undefined, at: now };
+      if (seen.size > 10_000) seen.clear();
+      seen.set(accountKey, facts);
+    }
+    if (!facts.exists) return false;
+    if (sw.serveToInvited && facts.invited) return 'invited';
+    return sw.serveToAll ? 'all' : false;
   };
 }
 
 /** May this request read the hosted game? A live locker session (Bearer or the cookie) whose
- *  account has verified ownership of all three ESMs, or (OT3-700) holds the invited grant. */
-export function esmOwnerGate(locker: Locker, sessions: LockerSessions, grant?: (accountKey: string) => Promise<boolean>) {
+ *  account has verified ownership of all three ESMs, or holds the hosted-files grant (OT3-700
+ *  invited, OT3-1011 everyone). */
+export function esmOwnerGate(locker: Locker, sessions: LockerSessions, grant?: (accountKey: string) => Promise<HostedGrant | false>) {
   return async (req: IncomingMessage): Promise<boolean> => {
     const auth = req.headers.authorization ?? '';
     const token = auth.startsWith('Bearer ') ? auth.slice(7) : readCookie(req, MWDATA_COOKIE);
     const accountKey = token ? sessions.resolve(token) : undefined;
     if (accountKey === undefined) return false;
-    return await locker.ownsGame(accountKey) || (grant !== undefined && await grant(accountKey));
+    return await locker.ownsGame(accountKey) || (grant !== undefined && (await grant(accountKey)) !== false);
   };
 }
 
@@ -194,15 +213,17 @@ export function lockerRoutes(deps: LockerRouteDeps) {
         // The cookie is re-issued here too, so a page restored from a saved token (F5, a new
         // tab) still gets the cookie the hosted-file reads need.
         setMwdataCookie(req, res, token);
-        // OT3-700: an invited account (with [content] serveToInvited on) is owned without an
-        // upload, and `grant` tells the page to skip the upload wizard and boot the hosted copy.
+        // OT3-700 / OT3-1011: an account holding the hosted-files grant (invited, with [content]
+        // serveToInvited on; or any account, with [content] serveToAll on) is owned without an
+        // upload, and `grant` ('invited' | 'all') tells the page to skip the upload wizard and
+        // boot the hosted copy. The upload stays available, never required.
         const ownsGame = await deps.locker.ownsGame(accountKey);
-        const invited = !ownsGame && deps.hostedGrant !== undefined && await deps.hostedGrant(accountKey);
+        const grant = ownsGame || deps.hostedGrant === undefined ? false : await deps.hostedGrant(accountKey);
         json(res, 200, {
           files: deps.locker.requiredManifest(),
           hosted: true,
-          owned: ownsGame || invited,
-          ...(invited ? { grant: 'invited' } : {}),
+          owned: ownsGame || grant !== false,
+          ...(grant !== false ? { grant } : {}),
           // What the world runs. A client missing any of these cannot join it, so the
           // launcher refuses to start rather than letting them find out three screens later.
           content: deps.requiredContent?.() ?? [],

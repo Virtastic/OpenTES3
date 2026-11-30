@@ -50,12 +50,13 @@ test('the server-wide budget caps guesses across addresses', () => {
   resetInviteBudgets();
 });
 
-test('config: requireInvite, inviteCode, inviteHelpUrl and serveToInvited default off/empty', () => {
+test('config: requireInvite, inviteCode, inviteHelpUrl, serveToInvited and serveToAll default off/empty', () => {
   const cfg = loadConfig(tmpDataDir());
   assert.equal(cfg.login.requireInvite, false);
   assert.equal(cfg.login.inviteCode, '');
   assert.equal(cfg.login.inviteHelpUrl, '');
   assert.equal(cfg.content.serveToInvited, false);
+  assert.equal(cfg.content.serveToAll, false, 'OT3-1011: handing out the game is the operator\'s switch');
   assert.equal(inviteRequired(cfg), false);
 });
 

@@ -110,8 +110,15 @@ test('the example with its placeholders filled passes the playtest profile', { s
   assert.deepEqual(placeholders(load(text)), [], 'FILL covers every placeholder on a live line');
   const r = check(text);
   assert.equal(r.code, 0, r.text);
-  // Open registration is the one accepted warning (closed on the dashboard once testers are in).
-  assert.deepEqual(r.findings.filter((f) => f.severity === 'ERROR' || (f.severity === 'WARN' && f.rule !== 'login.registration')), [], r.text);
+  // OT3-1011: open registration is INFO now (the uncapped beta), and it comes with serveToAll.
+  assert.deepEqual(r.findings.filter((f) => f.severity === 'ERROR' || f.severity === 'WARN'), [], r.text);
+});
+
+test('decided (OT3-1011, 2026-11-30): open sign-up with no invite, hosted files for every signed-in account', { skip }, () => {
+  const cfg = load(filled());
+  assert.equal(cfg.login.allowRegistration, true);
+  assert.equal(cfg.login.requireInvite, false, 'the beta is uncapped with no invite code');
+  assert.equal(cfg.content.serveToAll, true, 'every signed-in account gets the hosted files, no upload');
 });
 
 test('decided: script classes off', { skip }, () => {

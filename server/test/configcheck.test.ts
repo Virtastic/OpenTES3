@@ -55,6 +55,8 @@ redirectUri = "https://play.example.org/auth/google/callback"
 [simPeer]
 admitHeldCellsPerPeer = 72
 admitMinSimReal = 0.9
+[content]
+serveToAll = true
 `;
 
 /** Overlay `extra` onto CLEAN: a later [section] header re-opening a table is a TOML error, so
@@ -78,9 +80,9 @@ function run(extra: Record<string, Record<string, string>> = {}, profile: Profil
 }
 const sev = (fs: Finding[], rule: string): string[] => fs.filter((f) => f.rule === rule).map((f) => f.severity);
 
-test('the clean playtest fixture has no ERROR or WARN except registration', () => {
+test('the clean playtest fixture has no ERROR or WARN', () => {
   const r = run();
-  const bad = r.findings.filter((f) => f.severity === 'ERROR' || (f.severity === 'WARN' && f.rule !== 'login.registration'));
+  const bad = r.findings.filter((f) => f.severity === 'ERROR' || f.severity === 'WARN');
   assert.deepEqual(bad, []);
   assert.equal(r.code, 0);
 });
@@ -116,8 +118,8 @@ test('cdnClientIpHeader without cdnRanges is an ERROR (boot refuses it too)', ()
   assert.deepEqual(sev(run({ limits: { cdnClientIpHeader: '"cf-connecting-ip"', cdnRanges: '["198.51.100.0/24"]' } }).findings, 'proxy.invalid'), []);
 });
 
-test('registration open is a WARN for a playtest, INFO for production; password beside SSO is a WARN', () => {
-  assert.deepEqual(sev(run().findings, 'login.registration'), ['WARN']);
+test('registration open is INFO for both profiles (OT3-1011, the uncapped beta); password beside SSO is a WARN', () => {
+  assert.deepEqual(sev(run().findings, 'login.registration'), ['INFO']);
   assert.deepEqual(sev(run({}, 'production').findings, 'login.registration'), ['INFO']);
   assert.deepEqual(sev(run({ auth: { requireSso: 'false' } }).findings, 'auth.password'), ['WARN']);
   assert.deepEqual(sev(run().findings, 'auth.password'), []);
@@ -394,4 +396,19 @@ test('redirectUri lists are judged per callback, comma- or space-separated, and 
   const path = run({ 'auth.google': { redirectUri: '"https://play.example.org/auth/discord/callback"' } });
   assert.deepEqual(sev(path.findings, 'auth.redirect'), ['ERROR'], 'another provider\'s path');
   assert.deepEqual(sev(run({ 'auth.google': { redirectUri: '"https://play.example.org/callback"' } }).findings, 'auth.redirect'), ['ERROR']);
+});
+
+// OT3-1011: open sign-up without [content] serveToAll sends every new player to the ESM upload: a
+// new account is never marked invited, so serveToInvited does not reach it.
+test('open sign-up without serveToAll is a WARN; with it, INFO; invite-only or closed is not flagged', () => {
+  for (const profile of ['playtest', 'production'] as const) {
+    assert.deepEqual(sev(run({ content: { serveToAll: 'false' } }, profile).findings, 'content.serve_all'), ['WARN'], profile);
+    const both = run({ content: { serveToAll: 'false', serveToInvited: 'true' } }, profile).findings.find((f) => f.rule === 'content.serve_all')!;
+    assert.equal(both.severity, 'WARN', 'serveToInvited alone does not cover open sign-up');
+    assert.match(both.reason, /serveToInvited does not reach it/);
+    assert.match(both.fix!, /serveToAll = true/);
+    assert.deepEqual(sev(run({}, profile).findings, 'content.serve_all'), ['INFO'], `${profile}: on`);
+    assert.deepEqual(sev(run({ content: { serveToAll: 'false' }, login: { requireInvite: 'true' } }, profile).findings, 'content.serve_all'), [], 'invite-only');
+    assert.deepEqual(sev(run({ content: { serveToAll: 'false' }, login: { allowRegistration: 'false' } }, profile).findings, 'content.serve_all'), [], 'closed');
+  }
 });

@@ -27,6 +27,29 @@
   const NICE = { google: 'Google', discord: 'Discord' };
   const ICONS = window.PROVIDER_ICONS || {}; // providers.js; absent = plain labelled buttons
 
+  // OT3-1011: WHAT A NEW PLAYER NEEDS IS THE SERVER'S ANSWER (/auth/providers), never this
+  // page's guess. An open beta ([content] serveToAll) needs no invite and no upload; an
+  // invite-only server needs the code; a server that hands out no files needs the player's own
+  // three master files. Pure (the test runs it in a VM): the <li> of "What you need" as HTML.
+  function needPapers(a) {
+    const hosted = a && a.hostedFiles;
+    const STREAMS = 'the complete game, with its music, voices and video, streams to you from the server.';
+    const OWN = '<b>Your own Morrowind.</b> The first time you play, the game asks for Morrowind.esm, '
+      + 'Tribunal.esm and Bloodmoon.esm from your Data Files folder, to prove you own it; the rest streams from the server.';
+    if (a && a.allowRegistration === false) {
+      return '<b>An existing account.</b> This server is not taking new players right now; returning players sign in as usual.';
+    }
+    if (a && a.inviteRequired) {
+      return hosted === 'none'
+        ? '<b>Your invite code</b>, the first time you sign in. ' + OWN
+        : '<b>Your invite code.</b> Enter it the first time you sign in. That is all: ' + STREAMS + ' Nothing to install or upload.';
+    }
+    if (hosted === 'all') {
+      return '<b>Nothing else.</b> No invite code and no upload: ' + STREAMS + ' Nothing to install.';
+    }
+    return OWN + (hosted === 'invited' ? ' An invite link from this server skips this step.' : '');
+  }
+
   const note = (msg, kind = '') => {
     const el = $('#note');
     el.className = `note ${kind}`;
@@ -177,7 +200,13 @@
       + 'Returning players sign in as usual.' + help);
   } else if (auth.inviteRequired && invited) {
     note('Your invite code is ready: pick a sign-in to create your account.');
+  } else if (auth.hostedFiles === 'all' && self.isSecureContext) {
+    // OT3-1011: the open beta. Said where it is seen, not only under "What you need" (never over
+    // the plain-http note above, which is the one thing such a visitor must read).
+    note('New here? Pick a sign-in and your account is made: no invite code, nothing to upload.');
   }
+  const papers = $('#needPapers');
+  if (papers) papers.innerHTML = needPapers(auth);
 
   /**
    * Hand the ticket to the game page.

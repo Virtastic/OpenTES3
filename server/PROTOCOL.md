@@ -1289,8 +1289,10 @@ re-assignable; no email scope is requested.
 
 HTTP routes (all `GET`):
 
-- `/auth/providers` → `{providers:[…], allowPasswordLogin, allowRegistration}` (public,
-  CORS, so a client can render login buttons).
+- `/auth/providers` → `{providers:[…], allowPasswordLogin, allowRegistration, inviteRequired,
+  inviteHelpUrl, hostedFiles}` (public, CORS, so a client can render login buttons).
+  `hostedFiles` (OT3-1011) says who plays from the server's own game files with no upload:
+  `"all"` (`[content] serveToAll`), `"invited"` (`[content] serveToInvited`) or `"none"`.
 - `/auth/:provider/start[?invite=…]` → `302` to the provider. PKCE verifier, `state` and
   `nonce` are minted server-side; `state` is mirrored into an `httpOnly; SameSite=Lax;
   Path=/auth` cookie (`omwmp_oauth`) and the callback requires both.

@@ -25,6 +25,8 @@
 // #mwdata=1 and skip the locker gate a real newcomer meets. The launcher's HEAD probe is answered
 // 404 here; index.html then runs the ownership upload and reboots onto mwdata=1 by itself.
 //
+// s243 (OT3-1011) imports its stub Discord, gateway boot and sign-up from here (the exports).
+//
 // STANDALONE: like s170 it brings its own gateway (the image's entrypoint) and needs
 // the play server proxied at it: run it through ci/jenkins/run-fresh-install.sh with
 // FRESH_SCENARIO=s241 (same port, 18700, and OPENMW_MP_UPSTREAM). Written without a run.
@@ -39,14 +41,14 @@ import { fileURLToPath } from 'node:url';
 import { adminApi } from './_gateway.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const GW_PORT = 18700; // run-fresh-install.sh's port: the play server is proxied at it
+export const GW_PORT = 18700; // run-fresh-install.sh's port: the play server is proxied at it
 const IDP_PORT = 18791;
-const PLAY = 'http://127.0.0.1:8910';
+export const PLAY = 'http://127.0.0.1:8910';
 const STEP = 30_000;
 export const standalone = true;
 export const timeoutMs = 50 * 60_000;
 export const windowSize = '1280,720'; // the chargen race window alone is 640x433 (s183)
-const OWNER = { name: 'owner@example.com', password: 'a-long-enough-passphrase' };
+export const OWNER = { name: 'owner@example.com', password: 'a-long-enough-passphrase' };
 const ESC = { key: 'Escape', code: 'Escape', keyCode: 27, text: '' };
 const ENTER = { key: 'Enter', code: 'Enter', keyCode: 13, text: '\r' };
 
@@ -90,7 +92,7 @@ const NEW_DOC_SCRIPT = `(function(){
 // ---------------------------------------------------------------- the stub Discord
 /** Discord's three endpoints, as oidc.ts calls them under a configured issuer. Each /authorize
  *  hands out a code for the NEXT queued identity: sign-ins here are sequential. */
-function startIdp(ctx) {
+export function startIdp(ctx) {
   const queue = [];
   const codes = new Map(), tokens = new Map();
   const srv = createServer(async (req, res) => {
@@ -128,7 +130,7 @@ function startIdp(ctx) {
 }
 
 // ---------------------------------------------------------------- the server
-async function waitHttp(url, timeoutMs) {
+export async function waitHttp(url, timeoutMs) {
   const by = Date.now() + timeoutMs;
   while (Date.now() < by) {
     try { if ((await fetch(url, { signal: AbortSignal.timeout(1000) })).ok) return true; } catch { /* not yet */ }
@@ -137,7 +139,7 @@ async function waitHttp(url, timeoutMs) {
   return false;
 }
 /** The image's own entrypoint on this tree's dist/, as s170 boots it. */
-function bootGateway(ctx, dataDir) {
+export function bootGateway(ctx, dataDir) {
   const gw = spawn('sh', [join(ROOT, 'server', 'docker-entrypoint.sh')], {
     cwd: join(ROOT, 'server'),
     // OT3-684: the run's phase tables, so the gateway's world runs module 18 as production does.
@@ -151,13 +153,13 @@ function bootGateway(ctx, dataDir) {
 }
 
 // ---------------------------------------------------------------- the player's steps
-const shown = (id) => `(function(){ var e = document.getElementById('${id}'); return !!e && e.classList.contains('show'); })()`;
-const onGamePage = "/index\\.html$/.test(location.pathname)";
+export const shown = (id) => `(function(){ var e = document.getElementById('${id}'); return !!e && e.classList.contains('show'); })()`;
+export const onGamePage = "/index\\.html$/.test(location.pathname)";
 const poseOf = async (c) => JSON.parse(await c.eval('window.omw.state.pose||"{}"'));
 const modeOf = async (c) => String(await c.eval('window.omw.state.uiMode||"none"'));
 
 /** SSO through the stub, then the handle. Leaves the tab on its way into the game. */
-async function signUp(ctx, idp, label, who, handle) {
+export async function signUp(ctx, idp, label, who, handle) {
   idp.next(who);
   const c = await ctx.launchClient(label, '', {
     // ?return=: in production the sign-in comes back to "/", which Caddy serves as the

@@ -156,6 +156,7 @@ Note `plugins` is a top-level key — in an override file it must appear **befor
 | `[login] requireInvite` | `false` | `true`: a NEW account needs the invite code once (SSO sign-up, `SessionRegister`); the server generates the code (OT3-700) |
 | `[login] inviteCode` | `""` | generated, never typed: written to `config.dashboard.toml`; owners read and rotate it on the dashboard |
 | `[content] serveToInvited` | `false` | `true`: an account that redeemed the invite code reads `/mwdata` without uploading its ESMs |
+| `[content] serveToAll` | `false` | `true`: EVERY signed-in account reads `/mwdata` without uploading its ESMs, invited or not (OT3-1011, the open beta: no invite, no upload). Its own switch, never implied by `requireInvite = false`; the upload stays available, never required. The config check WARNs on open sign-up (`allowRegistration` on, `requireInvite` off) without it, since a new account is never marked invited. `/auth/providers` advertises the grant as `hostedFiles` (`all` \| `invited` \| `none`) so the front door and the launcher say the right thing |
 | `[login] resumeWindowSec` | `300` | how long a dropped player can resume in place without logging in again (`core/resume.ts`) |
 | `[content] enforce` | `"names"` | `"names"` \| `"strict"` (also compares per-file sha256 against the server's own files) \| `"off"` |
 | `[engine] enforce` | `"warn"` | engineHash mismatch: `"warn"` logs, `"refuse"` -> `BAD_ENGINE`, `"off"` skips |

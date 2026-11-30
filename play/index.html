@@ -4407,9 +4407,13 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
              // The server hosts the game and the locker only proves ownership.
              // Uploaded-but-unverified does not count, so ask again.
              if (!nj.owned) { files = []; have = []; }
-             // OT3-700: an account that came in with the invite code, on a server that hands
-             // its own files to invited accounts: nothing to upload, boot the hosted copy.
-             lkInvited = nj.owned === true && nj.grant === 'invited';
+             // OT3-700 / OT3-1011: an account holding the hosted-files grant -- it came in with
+             // the invite code ([content] serveToInvited, grant 'invited') or the server hands its
+             // own files to every signed-in account (the open beta, [content] serveToAll, grant
+             // 'all'): nothing to upload, boot the hosted copy. Any grant the server names counts,
+             // so a new reason never sends a granted player back to the upload wizard.
+             lkInvited = nj.owned === true && typeof nj.grant === 'string' && nj.grant !== '';
+             var lkGrant = lkInvited ? nj.grant : '';
              // OT3-643: "Any genuine English, French or German Game of the Year copy proves...".
              try { var edEl = document.getElementById('lkwiz-editions');
                if (edEl && typeof nj.editions === 'string' && nj.editions) { edEl.textContent = nj.editions; edEl.hidden = false; } } catch(e){}
@@ -4446,7 +4450,8 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
            // being made: `missingReq` is what may hold the player here against their will.
            var missingReq = missing.filter(needs);
            if (lkInvited){
-             append('[locker] invited account: this server provides the game files.');
+             append('[locker] ' + (lkGrant === 'invited' ? 'invited account' : 'hosted-files grant (' + lkGrant + ')')
+               + ': this server provides the game files.');
            } else if (!files || !files.length){
              if (!needed.length) {
                return bounce(neededFailed

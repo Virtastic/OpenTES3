@@ -85,6 +85,13 @@ allowStockSwap = false
 # (/mwdata) without uploading its ESMs. Off by default: handing out the game has legal weight
 # (docs/LEGAL.md), so the operator turns it on. Accounts that uploaded their ESMs are unaffected.
 serveToInvited = false
+# OT3-1011: true -> EVERY signed-in account reads this server's own Data Files (/mwdata) without
+# uploading its ESMs, invited or not: the open beta's "no invite, no upload" (maintainer 2026-11-30).
+# Its own switch, never implied by [login] requireInvite = false: who may sign up and who is handed
+# the game are separate answers. The upload stays available, never required. Off by default
+# (docs/LEGAL.md). The config check WARNs on open sign-up (allowRegistration on, requireInvite off)
+# without it: a new account is never marked invited, so every new player would be sent to the upload.
+serveToAll = false
 
 [engine]
 # engineHash check: "warn" logs mismatches, "refuse" disconnects with BAD_ENGINE, "off" skips.

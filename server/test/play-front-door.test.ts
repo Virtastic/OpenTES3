@@ -305,6 +305,44 @@ test('the invite link pre-fills the code, a typed one rides every provider link,
     'a refused code is dropped before the links are built');
 });
 
+// OT3-1011: "What you need" is the server's answer (/auth/providers hostedFiles + inviteRequired):
+// the open beta says no invite and no upload; an invite-only server still says bring the invite.
+function loadNeedPapers(): (a: unknown) => string {
+  const m = /\n  function needPapers\(a\) \{[\s\S]*?\n  \}\n/.exec(play);
+  assert.ok(m, 'play.js needPapers is missing');
+  const ctx: { out?: (a: unknown) => string } = {};
+  vm.runInNewContext(`${m[0]}; out = needPapers;`, ctx);
+  return ctx.out!;
+}
+
+test('the front door says no invite and no upload on an open server, and bring your invite on an invite-only one', () => {
+  const need = loadNeedPapers();
+  const open = need({ allowRegistration: true, inviteRequired: false, hostedFiles: 'all' });
+  assert.match(open, /No invite code and no upload/);
+  assert.doesNotMatch(open, /Morrowind\.esm/);
+  const invite = need({ allowRegistration: true, inviteRequired: true, hostedFiles: 'invited' });
+  assert.match(invite, /Your invite code/);
+  assert.match(invite, /Nothing to install or upload/);
+  const inviteUpload = need({ allowRegistration: true, inviteRequired: true, hostedFiles: 'none' });
+  assert.match(inviteUpload, /Your invite code/);
+  assert.match(inviteUpload, /Morrowind\.esm, Tribunal\.esm and Bloodmoon\.esm/);
+  const upload = need({ allowRegistration: true, inviteRequired: false, hostedFiles: 'none' });
+  assert.doesNotMatch(upload, /invite/i);
+  assert.match(upload, /Your own Morrowind/);
+  assert.match(need({ allowRegistration: true, inviteRequired: false, hostedFiles: 'invited' }), /invite link from this server skips/);
+  assert.match(need({ allowRegistration: false, inviteRequired: false, hostedFiles: 'all' }), /not taking new players/);
+  // An older server that advertises no hostedFiles: never claims the files are free.
+  assert.match(need({ allowRegistration: true, inviteRequired: false }), /Your own Morrowind/);
+  // Wired: the page fills the step from /auth/providers, and says it beside the buttons too.
+  assert.match(play, /papers\.innerHTML = needPapers\(auth\)/);
+  assert.match(play, /auth\.hostedFiles === 'all' && self\.isSecureContext/);
+  const html = readFileSync(join(process.cwd(), 'web', 'play.html'), 'utf8');
+  assert.match(html, /<li id="needPapers">/);
+  assert.doesNotMatch(html, /Your invite code\.<\/b> Enter it/, 'the static page no longer assumes an invite');
+  // The stated minimum age (DECISIONS-V2 OT3-425) is untouched by any of it.
+  assert.match(html, /You must be 13 or older to play\./);
+});
+
 test('the front door: sign-in buttons are never greyed, a lost state cookie retries once, Chromium only', () => {
   assert.doesNotMatch(play, /aria-disabled|classList\.toggle\('off'/, 'returning players are never locked out of the buttons');
   assert.match(play, /localStorage\.setItem\('opentes3:returning', '1'\)/, 'a sign-in that worked is remembered');

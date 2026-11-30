@@ -26,6 +26,7 @@ interface Chooser {
   remember(c: string): void;
   recall(): string | null;
   keepRenderer(res: WorldsRes | null): void;
+  papers(auth: unknown): string | null;
 }
 
 function loadChooser(storage: Record<string, string> | 'throws' = {}): Chooser {
@@ -215,4 +216,24 @@ test('OT3-258: the chooser keeps the server\'s WebGPU rollout for the game page'
   assert.equal('opentes3.rendererPolicy' in ls, false, 'a server that publishes none: the page falls back to its baked default');
   loadChooser('throws').keepRenderer({ ok: true, body: { renderer: { webgpu: 'off' } } }); // storage blocked: no throw
   assert.match(html, /worldsRes = res;\s*C\.keepRenderer\(res\);/, 'wired to the one GET /worlds the chooser makes');
+});
+
+// OT3-1011: the arrivals notice's "Your papers" is the server's answer (/auth/providers): the open
+// beta says no invite and nothing to upload; an invite-only server still says bring your invite.
+test('OT3-1011: the arrivals notice says no invite on an open server, bring your invite on an invite-only one', opts, () => {
+  const C = loadChooser();
+  assert.equal(C.papers(null), null, 'no answer: the page default stays');
+  const open = C.papers({ allowRegistration: true, inviteRequired: false, hostedFiles: 'all' })!;
+  assert.match(open, /no invite and nothing to upload/);
+  assert.doesNotMatch(open, /bring your invite/);
+  assert.match(C.papers({ allowRegistration: true, inviteRequired: true, hostedFiles: 'invited' })!, /bring your invite\. The whole game/);
+  assert.match(C.papers({ allowRegistration: true, inviteRequired: true, hostedFiles: 'none' })!, /bring your invite and your own Morrowind/);
+  const upload = C.papers({ allowRegistration: true, inviteRequired: false, hostedFiles: 'none' })!;
+  assert.match(upload, /your own Morrowind/);
+  assert.doesNotMatch(upload, /invite/);
+  assert.match(C.papers({ allowRegistration: false })!, /no new arrivals/);
+  // The static text claims neither, and the notice fetches the answer.
+  assert.doesNotMatch(html, /For the shared world, bring your invite\. The whole game/, 'no hard-coded invite in the page');
+  assert.match(html, /<p id="nt-papers">/);
+  assert.match(html, /fetch\('\/auth\/providers'[\s\S]{0,200}C\.papers\(auth\)[\s\S]{0,80}\$\('nt-papers'\)\.innerHTML = t/);
 });

@@ -263,7 +263,7 @@ export function createAuthRoutes(deps: AuthDeps, also?: HttpRoute): HttpRoute {
       return fail(req, res, 'banned', `banned account ${resolved.accountKey} attempted an SSO login`, ip);
 
     // OT3-700: THE INVITE IS RECORDED ON THE ACCOUNT, so the hosted-files grant ([content]
-    // serveToInvited) can find it. A new account that passed the gate above is invited. An
+    // serveToInvited) can find it ([content] serveToAll, OT3-1011, needs no record at all). A new account that passed the gate above is invited. An
     // EXISTING account (or a sign-up on a server that does not require the code) that came
     // through an invite link redeems it here: never required, a wrong code only logged, and
     // charged only while the account is not invited yet.
@@ -439,6 +439,12 @@ export function createAuthRoutes(deps: AuthDeps, also?: HttpRoute): HttpRoute {
         inviteRequired: inviteRequired(config),
         // Only a public link (an https URL), so a typo cannot turn the sign-in page into an open redirect.
         inviteHelpUrl: /^https:\/\/[^\s"<>]+$/.test(config.login.inviteHelpUrl) ? config.login.inviteHelpUrl : '',
+        // OT3-1011: who plays from this server's own game files with no upload, so the front
+        // door and the launcher say "no invite, no upload" on an open server and "bring your
+        // invite" on an invite-only one: 'all' = every signed-in account ([content] serveToAll),
+        // 'invited' = accounts that redeemed the code ([content] serveToInvited), 'none' = every
+        // player uploads their ESMs.
+        hostedFiles: config.content.serveToAll ? 'all' : config.content.serveToInvited ? 'invited' : 'none',
       });
       return true;
     }

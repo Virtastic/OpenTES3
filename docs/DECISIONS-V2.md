@@ -259,6 +259,33 @@ config: `[login] requireInvite = true` and, when wanted, `[content] serveToInvit
   The public site's "you need your own Morrowind" copy states the ownership requirement; on this
   server the invite is the gate.
 
+## OT3-161 / OT3-1011 Open beta: no invite, hosted files for every signed-in account (2026-11-30)
+
+**Decision (maintainer, 2026-11-30).** The beta is uncapped with no invite code
+(`[login] requireInvite = false`), and every signed-in account gets the hosted retail game files
+with no upload ("Everyone, no upload"). This supersedes the UAT note above for play.opentes3.com.
+
+- **Its own switch: `[content] serveToAll`, default OFF.** When on, every account that exists and
+  is not banned reads the server's own Data Files (`/mwdata`) without uploading its ESMs, and the
+  game page skips the upload wizard (`/locker/needed` answers `owned: true, grant: "all"`). It is
+  NOT derived from `requireInvite = false`: who may sign up and who is handed the game are
+  separate answers, the second has legal weight (docs/LEGAL.md), and "closed" registration also
+  has `requireInvite` off. Read on every request, like `serveToInvited`.
+- The upload path stays available, never required; accounts that uploaded work as before. An
+  anonymous visitor still gets 404; a deleted account (sessions revoked, no document) and a banned
+  one hold no grant. Google/Discord sign-in and the stated 13+ minimum age (OT3-425) are unchanged.
+- `serveToInvited` keeps its meaning (invite links already out still mark accounts invited).
+- The config check WARNs (`content.serve_all`) on open sign-up without `serveToAll`: with
+  `requireInvite` off a new account is never marked invited, so every new player would be sent to
+  the upload. Open registration itself is now INFO for the playtest profile too.
+- `/auth/providers` advertises `hostedFiles` (`all` | `invited` | `none`); the `/play` front door's
+  "What you need" and the launcher's arrivals notice read it, so they say "no invite, no upload"
+  on an open server and "bring your invite" on an invite-only one.
+
+**Implies.** Peer build (server) and engine bake (play/ pages). Live config at the release deploy,
+with the maintainer's confirmation: `[login] requireInvite = false` and `[content] serveToAll = true`
+(`serveToInvited = true` may stay). Both are in `deploy/config.playtest.example.toml`.
+
 ## OT3-640 A merchant's fixed stock in a shared world (2026-11-16, delegated)
 
 **Decision.** A merchant's own first-seen stock that is not a restocking entry comes back on a

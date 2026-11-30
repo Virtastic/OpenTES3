@@ -223,7 +223,12 @@ export interface Config {
     /** OT3-700: an account that redeemed the invite code may read the server's own /mwdata
      *  without uploading its ESMs. Off by default (serving the game has legal weight,
      *  docs/LEGAL.md); read per request. */
-    serveToInvited: boolean };
+    serveToInvited: boolean;
+    /** OT3-1011: EVERY signed-in account may read the server's own /mwdata without uploading its
+     *  ESMs, invited or not (the open beta: no invite, no upload; maintainer 2026-11-30). Its own
+     *  switch, never derived from [login] requireInvite: who may sign up and who is handed the
+     *  game are separate answers, and the second has legal weight. Off by default; read per request. */
+    serveToAll: boolean };
   sharing: {
     // OT3-51/OT3-113: journal, quest globals, factions and crime are per character; the old
     // journal/questVars/factions/crime switches are ignored (warned once at load).
@@ -1209,6 +1214,7 @@ function validate(t: Tree): Config {
       encoding: optEnum(t, 'content', 'encoding', ['win1252', 'win1250', 'win1251'] as const, 'win1252'),
       dataOrigin: ((v: string) => { try { return parseDataOrigin(v); } catch (e) { return fail('[content].dataOrigin', (e as Error).message); } })(optStr(t, 'content', 'dataOrigin', '')),
       serveToInvited: optBool(t, 'content', 'serveToInvited', false),
+      serveToAll: optBool(t, 'content', 'serveToAll', false),
     },
     sharing: {
       map: reqBool(t, 'sharing', 'map'),

@@ -35,7 +35,7 @@ import { ensureVanillaManifest } from '../data/vanilla-manifest';
 import { lockerPublicBase, lockerStorageFrom, blobRoutes, FsStorage, requestBase } from '../data/fsstorage';
 import { deleteAccount } from '../persist/erase';
 import { eraseSaves } from '../data/save-routes';
-import { lockerRoutes, esmOwnerGate, invitedGrant } from '../data/locker-routes';
+import { lockerRoutes, esmOwnerGate, hostedFilesGrant } from '../data/locker-routes';
 import { corsOrigin, clientIp, json as sendJson, readJsonBody, type HttpRoute } from '../net/http';
 import { log } from '../log';
 
@@ -356,8 +356,8 @@ interface FrontDoor {
   /** Mint a locker session for an account. BROWSER HARNESS ONLY -- main.ts wires it only
    *  when harness auth is already enabled, so production never has a caller. */
   mintSession(accountKey: string): string;
-  /** May this request read /mwdata/* (a verified owner, or an invited account when
-   *  [content] serveToInvited is on)? */
+  /** May this request read /mwdata/* (a verified owner, an invited account when [content]
+   *  serveToInvited is on, or any signed-in account when [content] serveToAll is on)? */
   mwdataGate(req: IncomingMessage): Promise<boolean>;
   /** OT3-700: the dashboard rotated the invite code; this door checks sign-ups against it now. */
   setInviteCode(code: string): void;
@@ -460,8 +460,9 @@ export async function buildFrontDoor(
   // checklists would mean asking each world, which is a different feature.
   const worldContent = detectGameData(gameDataDir(sharedDir),
     orderedContent(gameDataDir(sharedDir), sharedDir));
-  // OT3-700: invited accounts read the hosted copy while [content] serveToInvited is on.
-  const grant = invitedGrant(accounts, () => config.content.serveToInvited);
+  // OT3-700 / OT3-1011: invited accounts read the hosted copy while [content] serveToInvited is
+  // on; every signed-in account does while [content] serveToAll is on.
+  const grant = hostedFilesGrant(accounts, () => config.content);
   const locker2 = lockerRoutes({
     locker, sessions: lockerSessions, hostedGrant: grant,
     requiredContent: () => (worldContent.ok ? worldContent.contentFiles : []),
@@ -511,7 +512,7 @@ export async function buildFrontDoor(
     // in main.ts only when the operator has already opted into harness auth, so in production
     // the route below simply does not exist rather than existing and checking a flag.
     mintSession: (accountKey: string) => lockerSessions.mint(accountKey),
-    /** Who may read /mwdata/* (verified owners; invited accounts behind the switch). */
+    /** Who may read /mwdata/* (verified owners; invited or all accounts behind the switches). */
     mwdataGate: esmOwnerGate(locker, lockerSessions, grant),
     setInviteCode: (code: string) => { config.login.inviteCode = code; },
   };

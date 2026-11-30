@@ -881,6 +881,33 @@ test('SSO respects the server registration policy', async (t) => {
     }
   });
 
+  // OT3-1011: the open beta. Sign-up with no invite, and [content] serveToAll hands the hosted files
+  // to the new, never-invited account; off, the same sign-up is refused the files (the page sends
+  // it to the upload). /auth/providers advertises which, for the front door and the launcher.
+  await t.test('[content] serveToAll: a never-invited account on an open server reads /mwdata with no upload; off, it does not', async (tt) => {
+    for (const serveToAll of [true, false]) {
+      const h = await boot(tt, { content: { serveToAll } });
+      const prov = (await (await fetch(`${h.base}/auth/providers`)).json()) as { inviteRequired: boolean; hostedFiles: string };
+      assert.equal(prov.inviteRequired, false);
+      assert.equal(prov.hostedFiles, serveToAll ? 'all' : 'none');
+      assert.equal((await fetch(`${h.base}/mwdata-manifest.json`)).status, 404, 'anonymous: never');
+      const { authorize, cookie } = await startFlow(h, 'google');
+      const code = h.idp.issueCode(authorize, { sub: `open-files-${serveToAll}`, nameHint: 'OpenFiles' });
+      const res = await callback(h, 'google', code, authorize.searchParams.get('state') ?? '', cookie);
+      const frag = fragment(res.headers.get('location'));
+      assert.ok(frag.get('mpticket'), `no invite needed to sign up: ${res.headers.get('location')}`);
+      const locker = frag.get('mplocker') ?? '';
+      assert.ok(locker, res.headers.get('location') ?? '');
+      const key = (await accountNames(h.dataDir))[0]!.replace(/\.json$/, '');
+      assert.equal(invitedAtOf(h.dataDir, key), undefined, 'the account is not invited');
+      const r = await fetch(`${h.base}/mwdata-manifest.json`, { headers: { authorization: `Bearer ${locker}` } });
+      assert.equal(r.status, serveToAll ? 200 : 404, `serveToAll=${serveToAll}`);
+      const needed = (await (await fetch(`${h.base}/locker/needed`, { headers: { authorization: `Bearer ${locker}` } })).json()) as { owned: boolean; grant?: string };
+      assert.equal(needed.owned, serveToAll, serveToAll ? 'no upload wizard' : 'sent to the upload');
+      assert.equal(needed.grant, serveToAll ? 'all' : undefined);
+    }
+  });
+
   await t.test('requireInvite off: no code is asked, and none is generated', async (tt) => {
     const h = await boot(tt);
     assert.ok((await ssoLogin(h, { sub: 'open-1', nameHint: 'Open' })).ticket);

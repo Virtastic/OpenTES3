@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { ESM_MAX_BYTES, Locker } from '../src/data/locker';
 import { KNOWN_EDITIONS } from '../src/core/editions';
-import { esmOwnerGate, invitedGrant, lockerRoutes, MWDATA_COOKIE } from '../src/data/locker-routes';
+import { esmOwnerGate, hostedFilesGrant, lockerRoutes, MWDATA_COOKIE } from '../src/data/locker-routes';
 import { mwDataRoutes } from '../src/net/mwdata-routes';
 import { tmpDataDir } from './helpers';
 
@@ -226,7 +226,7 @@ test('esm: an invited account reads the hosted copy while serveToInvited is on, 
   const sessions = { resolve: (t: string) => tokens[t] };
   const accounts = { get: async (k: string) => (k === 'carol' ? { invitedAt: '2026-11-16T00:00:00Z' } : {}) };
   let serveToInvited = true;
-  const grant = invitedGrant(accounts, () => serveToInvited);
+  const grant = hostedFilesGrant(accounts, () => ({ serveToInvited, serveToAll: false }));
   const gate = esmOwnerGate(locker, sessions, grant);
   const files = mwDataRoutes({ gameDataDir: dir, mayServe: gate });
   const lockerApi = lockerRoutes({ locker, sessions, hostedGrant: grant });
@@ -279,13 +279,78 @@ test('esm: an invited account reads the hosted copy while serveToInvited is on, 
   }
 });
 
-// OT3-700: the game page boots the hosted copy for that answer instead of opening the upload
-// wizard. play/ is outside server/: skipped in the peer image build, where it is absent.
-test('the game page skips the upload wizard for an invited grant', (t) => {
+// OT3-1011: the open beta. With [content] serveToAll on, EVERY signed-in account reads the hosted
+// copy with no invite and no upload; off, the same account is refused and sent to the upload
+// (owned: false). Anonymous stays 404; a deleted account (no document) and a banned one hold no
+// grant; the switch is read per request; an uploader is unaffected either way.
+test('esm: serveToAll hands the hosted copy to a never-invited account, and only while it is on', async () => {
+  const { locker, storage } = await mk();
+  const dir = tmpDir('mwdata-all-');
+  writeFileSync(join(dir, 'Morrowind.esm'), 'ABCDEFGHIJ');
+  const tokens: Record<string, string> = { 'tok-alice': 'alice', 'tok-carol': 'carol', 'tok-dave': 'dave', 'tok-gone': 'gone', 'tok-ban': 'ban' };
+  const sessions = { resolve: (t: string) => tokens[t] };
+  const docs: Record<string, { invitedAt?: string; banned?: boolean }> = {
+    alice: {}, carol: { invitedAt: '2026-11-16T00:00:00Z' }, dave: {}, ban: { banned: true } };
+  const accounts = { get: async (k: string) => docs[k] };
+  const sw = { serveToInvited: false, serveToAll: true };
+  const grant = hostedFilesGrant(accounts, () => sw);
+  const gate = esmOwnerGate(locker, sessions, grant);
+  const files = mwDataRoutes({ gameDataDir: dir, mayServe: gate });
+  const lockerApi = lockerRoutes({ locker, sessions, hostedGrant: grant });
+  const srv: Server = createServer((req: IncomingMessage, res) => {
+    const url = new URL(req.url ?? '/', 'http://x');
+    void (async () => {
+      if (!(await files(req, res, url)) && !(await lockerApi(req, res, url))) { res.writeHead(404); res.end(); }
+    })();
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
+  const get = (path: string, tok?: string) => fetch(`${base}${path}`, { headers: tok ? { cookie: `${MWDATA_COOKIE}=${tok}` } : {} });
+  const needed = async (tok: string) =>
+    (await (await fetch(`${base}/locker/needed`, { headers: { authorization: `Bearer ${tok}` } })).json()) as { owned: boolean; grant?: string };
+  try {
+    await locker.attest('alice', [], 'ip');
+    for (const n of Object.keys(BYTES) as EsmName[]) await upload(locker, storage, 'alice', n);
+
+    assert.equal((await get('/mwdata/Morrowind.esm')).status, 404, 'anonymous: 404 even with serveToAll on');
+    // dave: signed in, never invited, never uploaded.
+    assert.equal((await get('/mwdata/Morrowind.esm', 'tok-dave')).status, 200, 'serveToAll: a never-invited account reads the hosted copy');
+    assert.equal((await get('/mwdata-manifest.json', 'tok-dave')).status, 200);
+    const dave = await needed('tok-dave');
+    assert.equal(dave.owned, true, 'the page is told to skip the upload wizard');
+    assert.equal(dave.grant, 'all');
+    assert.equal((await needed('tok-carol')).grant, 'all', 'an invited account is covered too (serveToInvited is off here)');
+    assert.equal((await needed('tok-alice')).grant, undefined, 'an uploader is owned on their own proof');
+    assert.equal((await get('/mwdata/Morrowind.esm', 'tok-gone')).status, 404, 'a session with no account document holds no grant');
+    assert.equal((await get('/mwdata/Morrowind.esm', 'tok-ban')).status, 404, 'a banned account holds no grant');
+
+    // Both switches on: the invited account is named by its invite, the rest by serveToAll.
+    sw.serveToInvited = true;
+    assert.equal((await needed('tok-carol')).grant, 'invited');
+    assert.equal((await needed('tok-dave')).grant, 'all');
+
+    // Off: the next request is refused and the page is sent to the upload; the uploader keeps playing.
+    sw.serveToAll = false; sw.serveToInvited = false;
+    assert.equal((await get('/mwdata/Morrowind.esm', 'tok-dave')).status, 404, 'serveToAll off: refused');
+    const off = await needed('tok-dave');
+    assert.equal(off.owned, false, 'serveToAll off: sent to the upload');
+    assert.equal(off.grant, undefined);
+    assert.equal((await get('/mwdata/Morrowind.esm', 'tok-alice')).status, 200, 'owner-by-upload unchanged');
+  } finally {
+    await new Promise<void>((r) => { srv.closeAllConnections(); srv.close(() => r()); });
+    await storage.stop();
+  }
+});
+
+// OT3-700 / OT3-1011: the game page boots the hosted copy for that answer instead of opening the
+// upload wizard, for ANY grant the server names ('invited' or 'all'). play/ is outside server/:
+// skipped in the peer image build, where it is absent.
+test('the game page skips the upload wizard for any hosted-files grant', (t) => {
   const page = join(process.cwd(), '..', 'play', 'index.html');
   if (!existsSync(page)) { t.skip('play/index.html is not in this tree'); return; }
   const html = readFileSync(page, 'utf8');
-  assert.match(html, /lkInvited = nj\.owned === true && nj\.grant === 'invited';/);
+  assert.match(html, /lkInvited = nj\.owned === true && typeof nj\.grant === 'string' && nj\.grant !== '';/);
+  assert.doesNotMatch(html, /nj\.grant === 'invited'/, "a grant of 'all' must not fall through to the upload wizard");
   const at = html.indexOf('if (lkInvited){');
   assert.ok(at > 0 && at < html.indexOf("append('[locker] first visit"), 'checked before the first-visit wizard');
 });

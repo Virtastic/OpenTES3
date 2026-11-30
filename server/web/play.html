@@ -102,15 +102,16 @@
         notice disappears on its own.</p>
     </div>
 
-    <!-- Players prove ownership with the three master files and the server hosts the rest. No
+    <!-- OT3-1011: the second step is the server's answer (play.js needPapers, from /auth/providers
+         hostedFiles and inviteRequired): no invite and no upload on an open beta, the invite code on
+         an invite-only server, the player's own master files where the server hands out none. No
          game name in the branding: that is [server] name. -->
     <details class="door-more">
       <summary>What you need</summary>
       <ol id="esmSteps">
         <li><b>Sign in</b> above. A new account is made the first time.</li>
-        <li><b>Your invite code.</b> Enter it the first time you sign in. That is all: the complete
-          game, with its music, voices and video, streams to you from the server. Nothing to
-          install or upload.
+        <li id="needPapers"><b>Your game files.</b> Signing in tells you whether this server needs an
+          invite code or your own Morrowind files; the rest of the game streams to you from the server.
         </li>
         <li><b>Play.</b> Pick or create a character and join the world.</li>
       </ol>

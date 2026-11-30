@@ -18,6 +18,8 @@
 # FRESH_SCENARIO picks the standalone scenario (default s170). s241 (OT3-427, a new player from
 # Discord sign-in to standing beside a friend) uses the same port and the same empty data dir:
 #   FRESH_SCENARIO=s241 bash ci/jenkins/run-fresh-install.sh
+# s243 (OT3-1011, the open beta: a never-invited account boots on the hosted files) likewise:
+#   FRESH_SCENARIO=s243 bash ci/jenkins/run-fresh-install.sh
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

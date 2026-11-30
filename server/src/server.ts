@@ -126,7 +126,7 @@ type SaveStorageLike = {
 };
 import { presentMods, readModDoc, resolveMods, setAllowLuaMods } from './core/mods';
 import { eraseSaves } from './data/save-routes';
-import { lockerRoutes, esmOwnerGate, invitedGrant } from './data/locker-routes';
+import { lockerRoutes, esmOwnerGate, hostedFilesGrant } from './data/locker-routes';
 import { LockerSessionStore, AdminSessionStore } from './auth/identities';
 import { IpConnTracker, IpRateLimiter } from './net/ratelimit';
 import { disconnectMsg } from './proto/session';
@@ -2205,8 +2205,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // The web dashboard. Its three original endpoints keep their exact shapes (scripts point
   // at them); everything else is new surface gated on account roles rather than the shared
   // token, which now survives only as an automation credential.
-  // OT3-700: invited accounts read the hosted copy while [content] serveToInvited is on.
-  const hostedGrant = invitedGrant(accounts, () => config.content.serveToInvited);
+  // OT3-700 / OT3-1011: invited accounts read the hosted copy while [content] serveToInvited is
+  // on; every signed-in account does while [content] serveToAll is on.
+  const hostedGrant = hostedFilesGrant(accounts, () => config.content);
   const adminRoutes = adminDashboardRoutes({
     // OT3-293: "/" is the chooser when this server holds the player app (no Caddy in front).
     ...(clientDir ? { chooser: chooserRoute({ clientDir, singlePlayer: () => config.setup.singlePlayer }) } : {}),

@@ -166,12 +166,23 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
     'requireSso = true (forces allowPasswordLogin off; the sim peer still authenticates by [server] password)');
   if (cfg.login.allowRegistration && cfg.login.requireInvite) add('login.registration', '[login] allowRegistration / requireInvite', 'INFO',
     `invite-only: a new account needs the server's invite code once (auth/invite.ts, OT3-700); ${cfg.login.inviteCode.trim() !== '' ? 'a code is set (owners read it on the dashboard overview)' : 'no code yet: the server generates one at boot'}`);
-  else if (cfg.login.allowRegistration) add('login.registration', '[login] allowRegistration', pt ? 'WARN' : 'INFO',
-    `open: anyone who reaches the URL and has a verified ${providers.length ? providers.join('/') : 'SSO'} account gets an account (auth/routes.ts, [login] requireInvite is off)${cfg.auth.allowPasswordLogin ? '; password registration likewise reaches only loopback/harness' : ''}`,
-    pt ? 'requireInvite = true (the server generates the code; owners hand out the invite link from the dashboard)' : undefined);
+  // OT3-1011: open sign-up is the beta's answer (maintainer 2026-11-30: uncapped, no invite),
+  // so it is INFO for the playtest profile too; what matters is that it comes with the grant below.
+  else if (cfg.login.allowRegistration) add('login.registration', '[login] allowRegistration', 'INFO',
+    `open: anyone who reaches the URL and has a verified ${providers.length ? providers.join('/') : 'SSO'} account gets an account (auth/routes.ts, [login] requireInvite is off)${cfg.auth.allowPasswordLogin ? '; password registration likewise reaches only loopback/harness' : ''}`);
   else add('login.registration', '[login] allowRegistration', 'INFO', 'closed: only existing accounts sign in; a new tester gets "this server does not accept new accounts"');
   if (cfg.content.serveToInvited) add('content.serve_invited', '[content] serveToInvited', 'INFO',
     'on: accounts that redeemed the invite code read this server\'s own Data Files without uploading their ESMs (OT3-700; docs/LEGAL.md, DECISIONS-V2)');
+  // OT3-1011: OPEN SIGN-UP WITHOUT THE GRANT SENDS EVERY NEW PLAYER TO THE ESM UPLOAD. With
+  // requireInvite off nobody new is ever marked invited (auth/routes.ts), so serveToInvited
+  // reaches only accounts that came through an old invite link; serveToAll is the switch that
+  // hands the hosted files to every signed-in account (data/locker-routes.ts hostedFilesGrant).
+  const openSignup = cfg.login.allowRegistration && !cfg.login.requireInvite;
+  if (cfg.content.serveToAll) add('content.serve_all', '[content] serveToAll', 'INFO',
+    'on: every signed-in account reads this server\'s own Data Files without uploading its ESMs; the upload stays available, never required (OT3-1011; docs/LEGAL.md, DECISIONS-V2)');
+  else if (openSignup) add('content.serve_all', '[content] serveToAll / [login] requireInvite', 'WARN',
+    `open sign-up without the hosted-files grant: a new account is never marked invited, so ${cfg.content.serveToInvited ? 'serveToInvited does not reach it and ' : ''}every new player is sent to the ESM upload (data/locker-routes.ts hostedFilesGrant)`,
+    'serveToAll = true (the open beta: no invite, no upload), or requireInvite = true with serveToInvited = true');
   if (!providers.length) add('auth.providers', '[auth.google] / [auth.discord] enabled', 'ERROR',
     'no SSO provider is enabled: password sign-in reaches only loopback and the harness (auth/routes.ts:325), so no tester can sign in',
     'enable [auth.google] and/or [auth.discord] with clientId, redirectUri (secret via OPENTES3_OIDC_<P>_SECRET or OMW_OIDC_<P>_SECRET)');

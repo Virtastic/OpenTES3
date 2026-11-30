@@ -199,10 +199,12 @@ downed = false
 # account, unless requireInvite (below) asks for the invite code. false = closed, but testers
 # who have not signed in yet are refused.
 allowRegistration = true
-# OT3-700: a new account needs the invite code once. The server generates the code (never type
-# one here); owners copy the invite link from the dashboard overview. Existing accounts are never asked.
-# The UAT/playtest server requires it (maintainer, 2026-11-17).
-requireInvite = true
+# OT3-700: true = a new account needs the invite code once. The server generates the code (never
+# type one here); owners copy the invite link from the dashboard overview. Existing accounts are never asked.
+# OT3-1011: the beta is uncapped with no invite code (maintainer, 2026-11-30; it was required for
+# UAT from 2026-11-17). Open sign-up needs [content] serveToAll = true below, or every new player
+# is sent to the ESM upload (the config check WARNs).
+requireInvite = false
 # OT3-700: https link shown to a player without a code (e.g. the Discord invite).
 # inviteHelpUrl = ""
 
@@ -212,6 +214,10 @@ requireInvite = true
 # The UAT/playtest server serves them (maintainer, 2026-11-17): testers sign in from new accounts and
 # devices and must never have to upload the files again.
 serveToInvited = true
+# OT3-1011: true = EVERY signed-in account plays from this server's own Data Files with no upload,
+# invited or not: the open beta's "no invite, no upload" (maintainer, 2026-11-30). Uploading stays
+# possible, never required. Its own switch, never implied by requireInvite = false.
+serveToAll = true
 
 [sharing]
 # Kill effects from bystanders. "observe" = counted and applied (no tester loses a stage; data
