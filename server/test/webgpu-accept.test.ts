@@ -309,3 +309,51 @@ test('OT3-962: s1012 is wired: depth views judged per renderer, the sky shares c
   assert.ok(s.includes('const skip = acceptSkip(ctx);') && s.includes('SCENARIOS="s1012"'));
   assert.ok(read('docs/WEBGPU.md').includes('s1012-webgpu-depth'));
 });
+
+test('OT3-984: s1013 shoots smoke single-sample and under MSAA, and an interior fire, at fixed views', opts, async () => {
+  const { SOFT_PLAN, softView, FIRE_VIEW, FIRE_CELL, VIEWS } = await lib();
+  assert.deepEqual(SOFT_PLAN.map((b: Any) => b.name), ['smoke', 'smoke-msaa', 'fire']);
+  for (const b of SOFT_PLAN) {
+    const v = softView(b);
+    for (const k of ['x', 'y', 'z', 'yaw', 'pitch']) assert.ok(Number.isFinite(v[k]), `${b.name}: ${k}`);
+    assert.ok(b.samples === 1 || b.samples === 4);
+    assert.equal(/[?&]aa=(\d+)/.exec(b.query)?.[1] ?? '1', String(b.samples), `${b.name}: the URL asks the samples it is judged at`);
+  }
+  assert.equal(softView(SOFT_PLAN[0]), VIEWS.chimney);
+  assert.equal(SOFT_PLAN.find((b: Any) => b.name === 'fire').cell, FIRE_CELL);
+  // The fire view looks west at the fire (Morrowind.esm light_fire_nosmoke at -348.4,-60.1).
+  const walk = await import(join(WB, 'webgpu-walk.mjs'));
+  assert.ok(Math.abs(walk.yawTo(FIRE_VIEW, { x: -348.4, y: -60.1 }) - FIRE_VIEW.yaw) < 1, 'facing the hearth');
+  assert.ok(FIRE_VIEW.pitch > 0, 'looking down at the flames');
+});
+
+test('OT3-984: the opaque-depth lines are the ones wg_post.cpp, the bridge and wgpu_scene.cpp print', opts, async () => {
+  const { opaqueDepthProblems, OPAQUE_MADE_RE, OPAQUE_WRITTEN_RE, OPAQUE_REFUSED_RE } = await lib();
+  const made = cString('wasm-build/webgpu/wg_post.cpp', '[gpu] opaque depth %dx%d');
+  const written = cString('wasm-build/webgpu/osg/osg_wgpu_bridge.cpp', 'opaque depth written before the transparent bin');
+  const outside = cString('wasm-build/webgpu/wgpu_scene.cpp', 'opaque depth wanted outside the scene pass');
+  const nope = cString('wasm-build/webgpu/wgpu_scene.cpp', 'opaque depth could not be written');
+  const copy = printed(made, [1280, 720], ['copy']), resolve = printed(made, [1280, 720], ['msaa resolve']);
+  assert.ok(read('wasm-build/webgpu/wg_post.cpp').includes('how == OpaqueDepthWrite::Copy ? "copy" : "msaa resolve"'), 'the two words the line carries');
+  assert.match(copy, OPAQUE_MADE_RE); assert.match(resolve, OPAQUE_MADE_RE);
+  assert.match(written, OPAQUE_WRITTEN_RE); assert.match(outside, OPAQUE_REFUSED_RE); assert.match(nope, OPAQUE_REFUSED_RE);
+  assert.ok(read('wasm-build/webgpu/wgpu_scene.cpp').includes('globalThis.__omwWgpuPerf.opaqueDepth = $0;'), 'the perf field s1013 reads');
+  assert.deepEqual(opaqueDepthProblems([copy, written], { samples: 1, perf: { opaqueDepth: 1 } }), []);
+  assert.deepEqual(opaqueDepthProblems([resolve, written], { samples: 4, perf: { opaqueDepth: 1 } }), []);
+  assert.match(opaqueDepthProblems([copy, written], { samples: 4 }).join(), /made by copy, wanted msaa resolve/);
+  assert.match(opaqueDepthProblems([written]).join(), /never made/);
+  assert.match(opaqueDepthProblems([copy]).join(), /no draw sampled it/);
+  assert.match(opaqueDepthProblems([copy, written, outside]).join(), /refused/);
+  assert.match(opaqueDepthProblems([copy, written], { perf: { opaqueDepth: 0 } }).join(), /is 0 at the view/);
+  assert.match(opaqueDepthProblems([copy, written], { perf: {} }).join(), /before OT3-984/);
+});
+
+test('OT3-984: s1013 is wired: the opaque depth judged on WebGPU, the copy line on WebGL2, MSAA post targets', opts, async () => {
+  const s = read('wasm-build/mp-scenarios/s1013-webgpu-soft.mjs');
+  assert.ok(s.includes('opaqueDepthProblems(lines, { samples: boot.samples, perf: out.perf ?? {} })'));
+  assert.ok(s.includes("JSON.stringify(globalThis.__omwWgpuPerf || null)"));
+  assert.ok(s.includes('glDepthProblems(c.logMatches(/Opaque depth copy/))'));
+  assert.ok(s.includes('if (boot.samples > 1 && t?.samples !== boot.samples)'));
+  assert.ok(s.includes('const skip = acceptSkip(ctx);') && s.includes('SCENARIOS="s1013"'));
+  assert.ok(read('docs/WEBGPU.md').includes('s1013-webgpu-soft'));
+});

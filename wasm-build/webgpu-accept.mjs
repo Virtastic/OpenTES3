@@ -361,6 +361,60 @@ export function glDepthProblems(lines) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// OT3-984: WebGPU's own opaque depth (Tex_OpaqueDepth), smoke and fire against geometry. s1013.
+
+/** The interior fire (Morrowind.esm, "Seyda Neen, Eldafire's House": light_fire_nosmoke at
+ *  -348.4,-60.1,-134.3 in the in_nord_fireplace_01 hearth at -371,-51.6; the floor near z -128):
+ *  from 290 u east of it on the open floor, looking west and down at the flames in the hearth. */
+export const FIRE_CELL = "Seyda Neen, Eldafire's House";
+export const FIRE_REC = 'furn_com_cauldron_02'; // a content ref in that room for the mwscript: hook
+export const FIRE_VIEW = { x: -60, y: -60, z: -60, yaw: -90, pitch: 15, what: "the hearth fire in Eldafire's House: flames against the fireplace (soft particles indoors)" };
+
+/**
+ * s1013's boots, each one client per renderer. `samples`: the opaque-depth write WebGPU must log
+ * (1: a copyTextureToTexture of the scene depth, "copy"; 4: the nearest-sample resolve pass,
+ * "msaa resolve"). The smoke boots stand at VIEWS.chimney in Seyda Neen at noon in Clear.
+ */
+export const SOFT_PLAN = [
+  { name: 'smoke', query: '', view: 'chimney', samples: 1, what: 'chimney smoke against the roof, single-sample' },
+  { name: 'smoke-msaa', query: '&aa=4', view: 'chimney', samples: 4, what: 'chimney smoke against the roof, MSAA 4x (the resolve path)' },
+  { name: 'fire', query: '', cell: FIRE_CELL, rec: FIRE_REC, view: 'fireplace', samples: 1, what: FIRE_VIEW.what },
+];
+
+/** The view of a soft boot: VIEWS by name, or the interior FIRE_VIEW. */
+export const softView = (boot) => (boot.view === 'fireplace' ? FIRE_VIEW : viewOf(boot.view));
+
+// The WebGPU opaque depth (OT3-984): wg_post.cpp "[gpu] opaque depth %dx%d (%s)" ("copy" or
+// "msaa resolve") when the texture is first created, the bridge's once-only "[gpu] opaque depth
+// written before the transparent bin (soft particles, distortion)", and the two refusals in
+// wgpu_scene.cpp ("... wanted outside the scene pass on the post targets: not written", "... could
+// not be written (no scene depth or texture)"). globalThis.__omwWgpuPerf.opaqueDepth: copies per
+// frame over the engine's last 5 s window (wg_perf.hpp).
+export const OPAQUE_MADE_RE = /\[gpu\] opaque depth (\d+)x(\d+) \((copy|msaa resolve)\)/;
+export const OPAQUE_WRITTEN_RE = /\[gpu\] opaque depth written before the transparent bin/;
+export const OPAQUE_REFUSED_RE = /\[gpu\] opaque depth (wanted outside the scene pass|could not be written)/;
+
+/** What a WebGPU client's [gpu] lines and perf say about its opaque depth: [] or the problems.
+ *  `perf`: __omwWgpuPerf read at the view (its opaqueDepth must be > 0: soft particles in view). */
+export function opaqueDepthProblems(lines, { samples = 1, perf = null } = {}) {
+  const out = [];
+  const L = lines ?? [];
+  const made = L.map((l) => OPAQUE_MADE_RE.exec(l)).filter(Boolean);
+  const want = samples > 1 ? 'msaa resolve' : 'copy';
+  if (!made.length) out.push('no "[gpu] opaque depth WxH (...)" line: the opaque depth texture was never made');
+  else if (!made.some((m) => m[3] === want)) out.push(`the opaque depth was made by ${made.map((m) => m[3]).join(', ')}, wanted ${want} at samples=${samples}`);
+  if (!L.some((l) => OPAQUE_WRITTEN_RE.test(l))) out.push('no "[gpu] opaque depth written before the transparent bin" line: no draw sampled it');
+  const refused = L.filter((l) => OPAQUE_REFUSED_RE.test(l));
+  if (refused.length) out.push(`the opaque depth was refused: ${String(refused[0]).trim().slice(0, 200)}`);
+  if (perf !== undefined && perf !== null) {
+    const v = Number(perf.opaqueDepth);
+    if (!Number.isFinite(v)) out.push('__omwWgpuPerf has no opaqueDepth (an engine before OT3-984)');
+    else if (!(v > 0)) out.push(`__omwWgpuPerf.opaqueDepth is ${v} at the view: no opaque depth copy per frame while smoke or fire is in view`);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------
 // Shared: the pair of pictures and the contact sheet.
 
 const pct = (x) => (Number.isFinite(x) ? `${Math.round(x * 1000) / 10}%` : '-');

@@ -1360,6 +1360,23 @@ SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:webgpu-<tag> PEER_TAG=openmw-mp:tier
   HARNESS_RENDERER=webgpu HARNESS_GPU=intel SCENARIOS="s1012" LOG=<file> bash ci/jenkins/run-harness.sh
 ```
 
+**Acceptance of OT3-984: s1013-webgpu-soft (2026-11-30, written, never run; the scenario half).**
+One retail client per renderer per boot on one engine (`_abrun.mjs`), first person at a fixed pose
+read back (`webgpu-accept.mjs` `SOFT_PLAN`): `smoke` (Seyda Neen at noon in Clear, up at the chimney
+smoke over the roof, `VIEWS.chimney`), `smoke-msaa` (the same with `?aa=4`: the resolve path) and
+`fire` (Eldafire's House, the hearth fire from the open floor, `FIRE_VIEW`); `S1013_BOOTS` picks.
+Each shot is paired (s989's provisional thresholds; smoke and flames move between the runs). On
+WebGPU (`opaqueDepthProblems`): `[gpu] opaque depth WxH (copy)` -- `(msaa resolve)` on smoke-msaa --,
+`[gpu] opaque depth written before the transparent bin`, no refused write, and
+`__omwWgpuPerf.opaqueDepth` above 0 at the view (copies per frame over the engine's 5 s window);
+smoke-msaa's post targets at `samples=4`; no validation error, not recorded or device lost. On WebGL2
+the OT3-962 copy line. The fade itself is judged by eye on `harness-out/s1013/index.html`.
+
+```
+SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:webgpu-<tag> PEER_TAG=openmw-mp:tier2 \
+  HARNESS_RENDERER=webgpu HARNESS_GPU=intel SCENARIOS="s1013" LOG=<file> bash ci/jenkins/run-harness.sh
+```
+
 **Left (needs a bake):** rerun `permutations.mjs` + `wgsl-bake.mjs` (the omwfx vertex modules
 change: `omw_wgFlipY`; OT3-921 changes every module), then verify that the engine's omwfx sources
 hash to the baked ones (else the copy fallback runs: `__omwWgslMisses` has the sources to bake),
