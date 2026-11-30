@@ -214,6 +214,53 @@ export function pairManifests(gl, gpu) {
   return { pairs, reason: pairs.length ? null : 'no view was shot on both renderers' };
 }
 
+/**
+ * OT3-966: WHAT MAKES A PAIR THE SAME PICTURE, AND WHAT FAILS IT. webgpu-b7c6786's s992 shot the
+ * WebGL2 pass in rain and the WebGPU pass under a clear sky: the WebGL2 client joined while the
+ * Bitter Coast was turning to Rain ("weather applied: bitter coast region current=0.0 next=4.0"),
+ * and the forced Clear queued behind that transition (WeatherManager::addWeatherTransition), so a
+ * fixed 60 s wait proved nothing; and each pass ran at the view distance its own frame time earned
+ * (OT3-1008: WebGPU at the floor, fogged a few cells out). Rain against stars, or two fog
+ * distances, is not a renderer difference. A view records the sky the engine drew at the shot
+ * (`sky`: the skyWeather mirror, { current, next, transition }; null indoors or on an engine
+ * without the mirror) and the view distance (`viewDist`); `magenta` is image-diff.mjs
+ * warningMagenta. `gl` and `gpu` are the two passes' view records.
+ * Returns { comparable, ok, reasons }: comparable false when the skies or view distances differ
+ * (the pair says nothing about the renderers); ok false when it is not comparable, or when WebGPU
+ * draws more missing-texture magenta than WebGL2 by more than `maxExtraMagenta` of the frame.
+ */
+export const MAX_EXTRA_MAGENTA = 0.001;
+const skyKey = (s) => (s && Number.isFinite(s.current) ? `${s.current}${Number.isFinite(s.next) && s.next !== s.current ? `->${s.next}` : ''}` : null);
+export function pairVerdict(gl, gpu, { maxExtraMagenta = MAX_EXTRA_MAGENTA } = {}) {
+  const reasons = [];
+  let comparable = true;
+  const [ka, kb] = [skyKey(gl?.sky), skyKey(gpu?.sky)];
+  if (ka !== null && kb !== null && ka !== kb) {
+    comparable = false;
+    reasons.push(`different skies (webgl2 drew weather ${ka}, webgpu ${kb}): not the same picture`);
+  }
+  const [va, vb] = [gl?.viewDist, gpu?.viewDist];
+  if (Number.isFinite(va) && Number.isFinite(vb) && va !== vb) {
+    comparable = false;
+    reasons.push(`different view distances (webgl2 ${va}, webgpu ${vb}): not the same picture`);
+  }
+  const [ma, mb] = [gl?.magenta?.share, gpu?.magenta?.share];
+  if (Number.isFinite(ma) && Number.isFinite(mb) && mb - ma > maxExtraMagenta) {
+    reasons.push(`WebGPU draws missing-texture magenta on ${Math.round(mb * 10000) / 100}% of the frame, WebGL2 on ${Math.round(ma * 10000) / 100}%`);
+  }
+  return { comparable, ok: reasons.length === 0, reasons };
+}
+
+/**
+ * The page's own top-centre notes are HTML over the canvas, not either renderer's output: the
+ * pointer-lock hint ("Mouse released...", play/index.html #omw-lock-hint) showed on every WebGPU
+ * view after the strider's Travel-window click on webgpu-b7c6786. Hidden for the shots (visibility,
+ * which the page's 0.5 s tick never touches; it toggles display), so a pair compares the scene.
+ */
+export const HIDE_PAGE_NOTES = "(function(){if(!document.getElementById('omw-s992-notes')){var s=document.createElement('style');s.id='omw-s992-notes';"
+  + "s.textContent='#omw-lock-hint,#omw-pad-note{visibility:hidden !important}';document.head.appendChild(s);}"
+  + "var h=document.getElementById('omw-lock-hint');return h&&h.style.display!=='none'?'lock hint hidden':'no note';})()";
+
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const pct = (x) => (Number.isFinite(x) ? `${Math.round(x * 1000) / 10}%` : '-');
 const ms = (x) => (Number.isFinite(x) ? `${x} ms` : '-');
@@ -222,12 +269,15 @@ const ms = (x) => (Number.isFinite(x) ? `${x} ms` : '-');
  * The contact sheet for the coordinator to judge by eye: one row per view, WebGL2 | WebGPU | the
  * heat map, with the ssim, the share of differing pixels and each side's frame time. NOT a
  * verdict: the thresholds s989 uses (ssim >= 0.80, <= 10 % differ) are printed beside each row
- * for orientation only. rows: [{ view, webgl2, webgpu, diff, ssim, diffShare, gl: {p50,p95}, gpu: {p50,p95}, error }].
+ * for orientation only (S992_PARITY_GATE=1 makes them one). `reasons` (pairVerdict: different skies or
+ * view distances, missing-texture magenta) are printed in bold: those ARE failures of the pass.
+ * rows: [{ view, webgl2, webgpu, diff, ssim, diffShare, gl: {p50,p95}, gpu: {p50,p95}, reasons, error }].
  */
 export function contactSheet(rows, { engine = '', when = '' } = {}) {
   const what = (name) => viewNamed(name)?.what ?? '';
   const body = rows.map((r) => `<tr><th>${esc(r.view)}<div class="w">${esc(what(r.view))}</div>`
     + `<div class="n">${r.error ? esc(r.error) : `ssim ${r.ssim} · ${pct(r.diffShare)} differ${r.ssim >= 0.8 && r.diffShare <= 0.1 ? '' : ' · <b>outside s989\'s provisional thresholds</b>'}`}</div>`
+    + `${r.reasons?.length ? `<div class="n"><b>${r.reasons.map(esc).join('; ')}</b></div>` : ''}`
     + `<div class="n">WebGL2 p50 ${ms(r.gl?.p50)} p95 ${ms(r.gl?.p95)} · WebGPU p50 ${ms(r.gpu?.p50)} p95 ${ms(r.gpu?.p95)}</div></th>`
     + `<td><img src="${esc(r.webgl2)}" alt="webgl2 ${esc(r.view)}"></td><td><img src="${esc(r.webgpu)}" alt="webgpu ${esc(r.view)}"></td>`
     + `<td>${r.diff ? `<img src="${esc(r.diff)}" alt="diff ${esc(r.view)}">` : '-'}</td></tr>`).join('\n');
@@ -236,7 +286,7 @@ export function contactSheet(rows, { engine = '', when = '' } = {}) {
 table{border-collapse:collapse}th,td{border:1px solid #8884;padding:6px;vertical-align:top}th{text-align:left;width:18em}
 img{width:420px;max-width:30vw;height:auto;display:block}.w{font-weight:normal;opacity:.8;margin:4px 0}.n{font-weight:normal;font-size:12px}</style>
 <h1>s992 WebGPU walk: WebGL2 | WebGPU | difference</h1>
-<p>OT3-966, WG6 acceptance. Engine ${esc(engine)}${when ? `, ${esc(when)}` : ''}. Judge by eye: missing or purple textures, fog, lights at night, the puppet. The numbers are orientation, not a verdict.</p>
+<p>OT3-966, WG6 acceptance. Engine ${esc(engine)}${when ? `, ${esc(when)}` : ''}. Judge by eye: fog, lights at night, the puppet. The ssim and differing share are orientation, not a verdict (unless S992_PARITY_GATE=1); a reason line under them (different skies or view distances, missing-texture magenta) failed the pass.</p>
 <table><tr><th>view</th><th>WebGL2</th><th>WebGPU</th><th>difference (heat map)</th></tr>
 ${body}
 </table>

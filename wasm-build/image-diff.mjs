@@ -244,6 +244,28 @@ export function blackLand(img, { top = 0.78, maxShare = 0.005 } = {}) {
   return { share, pixels, black: share > maxShare };
 }
 
+/**
+ * OT3-966: MISSING TEXTURES. A texture OpenMW cannot load is drawn with its warning image
+ * (components/resource/imagemanager.cpp createWarningImage): flat (255,0,255). Lit and fogged it
+ * stays a colour whose red and blue are alike and whose green is near nothing; Morrowind's own
+ * purples (heather, Telvanni, magic) carry green. A pixel counts when min(r,b) >= 24 (a moonlit
+ * magenta is ~(38,0,64)), green < a third of min(r,b), and min(r,b) >= 0.55 x max(r,b). Every shot
+ * of webgpu-b7c6786's s989, s992, s1000, s1001, s1002 and s1010-s1013, both renderers, night
+ * included, has 0 such pixels above the HUD. Returns { share, pixels } over the top `top` of the frame.
+ */
+export function warningMagenta(img, { top = 0.78 } = {}) {
+  const rows = Math.max(0, Math.min(img.height, Math.floor(img.height * top)));
+  const n = rows * img.width;
+  let pixels = 0;
+  for (let i = 0; i < n; i++) {
+    const o = i * 4;
+    const r = img.data[o], g = img.data[o + 1], b = img.data[o + 2];
+    const lo = r < b ? r : b, hi = r < b ? b : r;
+    if (lo >= 24 && g * 3 < lo && lo * 100 >= hi * 55) pixels++;
+  }
+  return { share: n ? Number((pixels / n).toFixed(5)) : 0, pixels };
+}
+
 /** The pair against the thresholds: { pass, reasons[] }. */
 export function parityVerdict(cmp, { minSsim = 0.8, maxDiffShare = 0.1 } = {}) {
   const reasons = [];

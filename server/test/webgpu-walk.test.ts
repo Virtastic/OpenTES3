@@ -194,6 +194,64 @@ test('OT3-966: the two passes pair only on one engine, view by view, and the she
   assert.equal((html.match(/<tr>/g) ?? []).length, 4, 'a header and one row per view');
 });
 
+test('OT3-966: a pair is one picture only under one drawn sky and one view distance, and WebGPU may not add missing-texture magenta', opts, async () => {
+  const { pairVerdict, MAX_EXTRA_MAGENTA, contactSheet } = await lib();
+  const CLEAR = { current: 0, next: 0, transition: 0 };
+  const RAIN = { current: 4, next: 4, transition: 0 };
+  const view = (sky: Any, viewDist: Any = 16384, share = 0) => ({ sky, viewDist, magenta: { share, pixels: Math.round(share * 1e6) } });
+  // webgpu-b7c6786: the WebGL2 pass shot seyda-street and region-south in the rain it joined into,
+  // the WebGPU pass under stars.
+  const rain = pairVerdict(view(RAIN), view(CLEAR));
+  assert.equal(rain.comparable, false);
+  assert.equal(rain.ok, false);
+  assert.match(rain.reasons.join(), /different skies \(webgl2 drew weather 4, webgpu 0\): not the same picture/);
+  // A sky still turning is not the settled one.
+  assert.equal(pairVerdict(view({ current: 0, next: 4, transition: 0.3 }), view(CLEAR)).comparable, false);
+  // OT3-1008: the free view distance (WebGPU at the floor) is two pictures too.
+  const vd = pairVerdict(view(CLEAR, 16384), view(CLEAR, 8192));
+  assert.equal(vd.comparable, false);
+  assert.match(vd.reasons.join(), /different view distances \(webgl2 16384, webgpu 8192\)/);
+  // The same sky and distance: comparable and ok; indoors (no sky) and an engine without the
+  // mirror (null) compare on the rest.
+  assert.deepEqual(pairVerdict(view(CLEAR), view(CLEAR)), { comparable: true, ok: true, reasons: [] });
+  assert.deepEqual(pairVerdict(view(null), view(null)), { comparable: true, ok: true, reasons: [] });
+  assert.deepEqual(pairVerdict(view(null, null), view(CLEAR, 16384)), { comparable: true, ok: true, reasons: [] });
+  // Missing textures: WebGPU's extra magenta fails, a share both renderers draw does not.
+  const mag = pairVerdict(view(CLEAR, 16384, 0), view(CLEAR, 16384, MAX_EXTRA_MAGENTA * 5));
+  assert.equal(mag.comparable, true);
+  assert.equal(mag.ok, false);
+  assert.match(mag.reasons.join(), /WebGPU draws missing-texture magenta on 0\.5% of the frame, WebGL2 on 0%/);
+  assert.equal(pairVerdict(view(CLEAR, 16384, 0.01), view(CLEAR, 16384, 0.01)).ok, true);
+  assert.equal(pairVerdict(view(CLEAR, 16384, 0), view(CLEAR, 16384, MAX_EXTRA_MAGENTA / 2)).ok, true, 'a few stray pixels are not a texture');
+  // The sheet prints the reasons.
+  const html = contactSheet([{ view: 'seyda-street', webgl2: 'a.png', webgpu: 'b.png', ssim: 0.96, diffShare: 0.004, gl: {}, gpu: {}, reasons: rain.reasons }]);
+  assert.ok(html.includes('different skies (webgl2 drew weather 4, webgpu 0)'));
+});
+
+test('OT3-966: missing-texture magenta is OpenMW\'s warning image lit or fogged, never Morrowind\'s own purples or the HUD', opts, async () => {
+  const { warningMagenta } = await import(join(WB, 'image-diff.mjs'));
+  const w = 100, h = 100;
+  const img = (paint: (x: number, y: number) => number[]) => {
+    const data = new Uint8Array(w * h * 4);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) data.set([...paint(x, y), 255], (y * w + x) * 4);
+    return { width: w, height: h, data };
+  };
+  const ground = [70, 60, 40];
+  // The warning image as drawn: full, moonlit (sun/moon colour times (1,0,1)), lightly fogged.
+  for (const [what, rgb] of [['full', [255, 0, 255]], ['moonlit', [38, 0, 64]], ['fogged', [150, 30, 170]]] as const) {
+    const m = warningMagenta(img((x, y) => (x < 20 && y < 20 ? [...rgb] : ground)));
+    assert.equal(m.pixels, 400, `${what}: ${JSON.stringify(m)}`);
+    assert.equal(m.share, 0.05128, `${what}: share of the frame above the HUD (78 rows)`);
+  }
+  // Not magenta: Ascadian heather and Telvanni purples carry green; a black or a grey frame; the
+  // night sky's blues; anything below the HUD line.
+  for (const [what, rgb] of [['heather', [120, 80, 140]], ['telvanni', [90, 40, 110]], ['black', [0, 0, 0]], ['grey', [60, 60, 60]],
+    ['night sky', [12, 14, 40]], ['too dim', [20, 0, 22]], ['red', [200, 20, 60]], ['blue', [50, 10, 200]]] as const) {
+    assert.equal(warningMagenta(img(() => [...rgb])).pixels, 0, what);
+  }
+  assert.equal(warningMagenta(img((_x, y) => (y >= 80 ? [255, 0, 255] : ground))).pixels, 0, 'the HUD band is not judged');
+});
+
 test('OT3-966: s992 runs the walk on either renderer and wires the checks', opts, async () => {
   const s = readFileSync(SCEN, 'utf8');
   // One scenario, run once per renderer pass: the pass is the container's SMOKE_GL.
@@ -238,9 +296,41 @@ test('OT3-966: s992 runs the walk on either renderer and wires the checks', opts
   assert.match(s, /walkWatched\(ctx, a, b, idA, 1200, 'indoors', \{ headings: \[/);
   assert.match(s, /back towards the door/);
   assert.match(s, /assert\.fail\(`\$\{what\}: the walk barely moved \$\{mover\.name\} in any direction/);
+  // OT3-966 (webgpu-b7c6786: rain on one pass, stars on the other): the sky is waited for as
+  // drawn, at the start and before every exterior view, never a bare fixed wait on a mirror engine;
+  // both clients shoot at the pinned ceiling view distance (OT3-1008); each shot records the sky,
+  // the distance and the magenta; the page's notes are hidden; the pair verdict fails the pass.
+  assert.match(s, /import \{ awaitSky \} from '\.\/_webgpuab\.mjs';/);
+  assert.match(s, /const sky = await awaitSky\(ctx, c, CLEAR, \{ timeoutS: SKY_S \}\);\n\s+mirror = mirror && sky\.mirror;/);
+  assert.match(s, /if \(!mirror\) \{\n\s+ctx\.log\([^\n]*\n\s+await ctx\.sleep\(WEATHER_S \* 1000\);/);
+  const shoot = s.slice(s.indexOf('const shoot = async (name) => {'), s.indexOf('shots.push(shot);'));
+  assert.ok(shoot.indexOf('if (WEATHER_ON && !v.interior) {') > 0 && shoot.indexOf('sky = await awaitSky(ctx, c, CLEAR, { timeoutS: SKY_S });') < shoot.indexOf('if (v.subject) {'), 'each exterior view waits for its sky first');
+  assert.match(shoot, /if \(sky\.mirror && !sky\.arrived\) failures\.push/);
+  assert.ok(shoot.indexOf('const vd = await viewDistNow(c);') < shoot.indexOf('await c.screenshot(png);'));
+  assert.ok(shoot.indexOf('await c.eval(HIDE_PAGE_NOTES)') < shoot.indexOf('await c.screenshot(png);'));
+  assert.match(shoot, /const magenta = warningMagenta\(shotImg\);/);
+  assert.match(shoot, /sky: sky\?\.mirror \? sky\.sky : null, skyArrived: sky\?\.mirror \? sky\.arrived : null,\n\s+viewDist: vd\.vd,/);
+  assert.match(s, /const pin = await pinViewDistance\(ctx, c, \{ to: 'max' \}\);\n[^\n]*\n\s+if \(!pin\.ok\) failures\.push/);
+  assert.match(s, /writeSheet\(ctx, failures\)/);
+  const sheet = s.slice(s.indexOf('function writeSheet(ctx, failures = [])'));
+  assert.match(sheet, /const pv = pairVerdict\(va, vb\);/);
+  assert.match(sheet, /for \(const r of pv\.reasons\) failures\.push\(`pair \$\{p\.view\}: \$\{r\}`\);/);
+  assert.match(sheet, /if \(PARITY_GATE && pv\.comparable && !parity\.pass\) failures\.push/);
+  // The notes the shots hide are the page's: the lock hint's id, and its tick toggles display only.
+  const { HIDE_PAGE_NOTES } = await lib();
+  const page = join(ROOT, 'play', 'index.html');
+  if (existsSync(page)) {
+    const html = readFileSync(page, 'utf8');
+    assert.match(html, /hint\.id = 'omw-lock-hint';/);
+    assert.match(html, /hint\.style\.display = on \? '' : 'none';/);
+    assert.doesNotMatch(html, /hint\.style\.visibility/);
+    assert.ok(HIDE_PAGE_NOTES.includes('#omw-lock-hint,#omw-pad-note{visibility:hidden !important}'));
+    assert.match(html, /n\.id = 'omw-pad-note';/);
+  }
   // Documented beside its neighbours.
   const journey = readFileSync(join(WB, 'mp-scenarios', 'JOURNEY.md'), 'utf8');
   assert.match(journey, /^\| s992 \| s992-webgpu-walk\.mjs \|/m);
+  assert.match(journey, /\| s992 \|[^\n]*awaitSky[^\n]*vdpin:max[^\n]*warningMagenta/m);
 });
 
 test('OT3-1006: the mover steps off the watcher\'s own spot before its copy is judged (0ed264dd: B landed on A\'s spot at the Balmora port)', opts, async () => {

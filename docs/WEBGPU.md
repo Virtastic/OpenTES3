@@ -915,6 +915,22 @@ WebGPU frame, `_omw_webgpu_frames`). When both passes are on record for one engi
 differing share, for a person to judge (not a verdict). s989 with MEASURE_SCENES stays the
 measurement; s992 is the walk WG6's acceptance names.
 
+**Same picture on both passes (OT3-966, 2026-11-30).** The webgpu-b7c6786 run (WebGPU pass all
+eight views, WebGL2 pass stopped at the Balmora port on the OT3-1006 wedge) paired three views, and
+they were not one picture: the WebGL2 client joined while the Bitter Coast turned to Rain
+(`weather applied: bitter coast region current=0.0 next=4.0`), the forced Clear queued behind the
+transition, and the fixed 60 s wait shot seyda-street and region-south in the rain beside WebGPU's
+stars; and each pass ran at the view distance its own frame time earned (OT3-1008). s992 now waits
+for the sky each client draws (`awaitSky` on the OT3-249 `skyWeather` mirror, at the start and
+before every exterior view; `S992_SKY_S`, default 180 s), pins the tier's ceiling view distance on
+both clients (`vdpin:max`), hides the page's top-centre notes for the shots (the pointer-lock hint
+covered every WebGPU view after the strider click), and records each shot's sky, view distance and
+missing-texture magenta (`image-diff.mjs warningMagenta`: OpenMW's warning image is (255,0,255);
+0 pixels in all 157 shots of that bake). The pass that pairs fails a pair shot under two skies or
+at two view distances, or with more magenta on WebGPU than on WebGL2 (`webgpu-walk.mjs
+pairVerdict`): "no missing/purple textures" is a verdict now; fog and lights stay the by-eye part
+of the sheet (`S992_PARITY_GATE=1` makes s989's ssim/differing thresholds a failure too).
+
 **Terrain composite maps (2026-11-24, OT3-248), written, unbaked.** A distant terrain chunk (chunk
 size >= 1 cell: the far ring) samples a composite map, an imageless 512x512 RGBA8 `Texture2D`
 (chunkmanager.cpp `createCompositeMapRTT`) that `CompositeMapRenderer::compile` fills with the

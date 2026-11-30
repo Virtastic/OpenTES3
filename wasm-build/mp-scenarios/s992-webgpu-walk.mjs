@@ -12,7 +12,15 @@
 //      to NIGHT_HOUR (23, S992_HOUR; rest: is the character's own clock and [rules] restSky =
 //      "personal" keeps all of it, look-ab.mjs SERVER_RULES, s990); the weather is
 //      forced Clear in the three regions the walk crosses (ChangeWeather on Fargoth through
-//      mwscript:, s990; S992_WEATHER=0 leaves the sky) so both passes see the same sky.
+//      mwscript:, s990; S992_WEATHER=0 leaves the sky) so both passes see the same sky, and the
+//      walk waits until each client's engine DRAWS Clear (_webgpuab.mjs awaitSky on the OT3-249
+//      skyWeather mirror, S992_SKY_S, default 180 s; on webgpu-b7c6786 the WebGL2 pass joined while
+//      the Bitter Coast turned to Rain, the Clear queued behind it, and a fixed 60 s wait shot its
+//      views in the rain beside WebGPU's stars; S992_WEATHER_S is only the fallback on an engine
+//      without the mirror). Both clients pin the tier's ceiling view distance ('vdpin:max',
+//      _fixedpose.mjs pinViewDistance, OT3-1008: free, each renderer fogs at the distance its own
+//      frame time earned). The page's top-centre notes (the pointer-lock hint) are hidden for the
+//      shots: HTML over the canvas, not a renderer's output (webgpu-walk.mjs HIDE_PAGE_NOTES).
 //      Each sees a puppet of the other.                                            view seyda-street
 //   1. ON FOOT ACROSS A REGION LINE: A snaps into -2,-8 (Bitter Coast) just south of the cell edge,
 //      B into -2,-7 (Ascadian Isles); A turns north and runs (walk:...:run) until it is in -2,-7.
@@ -49,11 +57,17 @@
 // size and mtime). When both passes are on record for the same engine, the pass that ends second
 // diffs each view's pair (wasm-build/image-diff.mjs: ssim, share of perceptually different
 // pixels, a heat map diff-<view>.png) and writes index.html, a contact sheet (WebGL2 | WebGPU |
-// difference per view) for the coordinator to judge BY EYE. The diff is not a verdict.
+// difference per view) for the coordinator to judge BY EYE: fog and lights. The ssim is not a
+// verdict; the pair checks below are.
 //
 // FAILS, on both passes: a movement fact above; a view that is not a rendered scene (black, white,
 // one colour; a night exterior may be darker and is judged one colour at 5 bits a channel,
-// webgpu-walk.mjs isScene, OT3-966); the client on the other renderer.
+// webgpu-walk.mjs isScene, OT3-966); the client on the other renderer; an exterior view whose sky
+// is not drawn Clear within S992_SKY_S; a view distance that does not pin.
+// FAILS, on the pass that pairs (the second): a pair shot under two skies or at two view
+// distances (not the same picture), or WebGPU drawing more missing-texture magenta than WebGL2
+// (image-diff.mjs warningMagenta: OpenMW's warning image is (255,0,255); webgpu-walk.mjs
+// pairVerdict). ssim / differing share fail only with S992_PARITY_GATE=1 (s989's thresholds).
 // FAILS, on the WebGPU pass only: any "[gpu] error type=" line (a validation error: a frame's
 // command buffer or pass thrown away, s988); any "[gpu] ... not recorded" line (something WebGL2
 // draws that the WebGPU recording skips); "[gpu] device lost"; the renderer decision re-read at
@@ -81,13 +95,15 @@ import { BOOT, RETAIL, STEP, partyUp, srvEvents, waitSrv } from './_phase.mjs';
 import { cellOf, countOf, poseOf, snapTo, throughDoor, uiModeOf, withEvidence } from './_dayone.mjs';
 import { enterDoor } from './_journey.mjs';
 import { runLine } from './_trib.mjs';
-import { blackLand, compareImages, decodePng, diffImage, encodePng, sceneStats } from '../image-diff.mjs';
+import { blackLand, compareImages, decodePng, diffImage, encodePng, parityVerdict, sceneStats, warningMagenta } from '../image-diff.mjs';
 import { frameSummary } from '../renderer-ab.mjs';
 import { SERVER_RULES, poseCheck, restHoursTo } from '../look-ab.mjs';
-import { poseNow, reachPose, setupCamera, snapToSpot } from './_fixedpose.mjs';
+import { pinViewDistance, poseNow, reachPose, setupCamera, snapToSpot, viewDistNow } from './_fixedpose.mjs';
+import { awaitSky } from './_webgpuab.mjs';
+import { SKY_ARRIVE_S } from '../webgpu-accept-sky.mjs';
 import { RENDERER_EXPR, rendererVerdict, requiredVendor, webgpuMode } from '../gpu-modes.mjs';
-import { CLEAR, GPU_COUNTERS_RE, NIGHT_HOUR, PLACES, SPOTS, VIEWS, WALK_REGIONS, contactSheet, dropVerdict,
-  gpuFaults, isScene, onOwnSpot, pairManifests, shotFile, stepOffPoint, viewNamed } from '../webgpu-walk.mjs';
+import { CLEAR, GPU_COUNTERS_RE, HIDE_PAGE_NOTES, NIGHT_HOUR, PLACES, SPOTS, VIEWS, WALK_REGIONS, contactSheet, dropVerdict,
+  gpuFaults, isScene, onOwnSpot, pairManifests, pairVerdict, shotFile, stepOffPoint, viewNamed } from '../webgpu-walk.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const OUT = join(ROOT, 'wasm-build', 'harness-out', 'webgpu-walk');
@@ -95,7 +111,9 @@ const num = (k, d) => (Number.isFinite(Number(process.env[k])) && process.env[k]
 const HOUR = num('S992_HOUR', NIGHT_HOUR);
 const SPOT_SETTLE_S = num('S992_SPOT_SETTLE_S', 4);
 const SAMPLE_S = num('S992_SAMPLE_S', 5);
-const WEATHER_S = num('S992_WEATHER_S', 60);
+const WEATHER_S = num('S992_WEATHER_S', 60); // only on an engine without the skyWeather mirror (OT3-249)
+const SKY_S = num('S992_SKY_S', SKY_ARRIVE_S);
+const PARITY_GATE = process.env.S992_PARITY_GATE === '1';
 const MAX_DROP = num('S992_MAX_DROP', 0.1);
 const UNCAPPED = process.env.S992_UNCAPPED !== '0';
 const WEATHER_ON = process.env.S992_WEATHER !== '0';
@@ -295,7 +313,7 @@ export default async function run(ctx) {
   const failures = [];
   const shots = [];
   const manifest = { renderer, engine: engineStamp(), smokeGl: process.env.SMOKE_GL ?? null, at: new Date().toISOString(), hour: HOUR,
-    window: windowSize, uncapped: UNCAPPED, clients: {}, views: shots, failures };
+    window: windowSize, uncapped: UNCAPPED, clients: {}, viewDist: {}, views: shots, failures };
   const faultMarks = new Map(both.map((c) => [c.name, 0]));
 
   const ids = {};
@@ -307,6 +325,13 @@ export default async function run(ctx) {
     const v = viewNamed(name);
     const c = v.who === 'a' ? a : b;
     const other = c === a ? b : a;
+    // The sky this view is shot under: Clear, drawn, no transition left (an exterior only; indoors
+    // there is none). The strider and the door change regions and cells: each view waits again.
+    let sky = null;
+    if (WEATHER_ON && !v.interior) {
+      sky = await awaitSky(ctx, c, CLEAR, { timeoutS: SKY_S });
+      if (sky.mirror && !sky.arrived) failures.push(`${v.name}: the sky is not Clear after ${sky.waitedS} s (${sky.reason}): the two passes would compare different weather`);
+    }
     if (v.subject) {
       const at = await snapToSpot(ctx, other, v.subject, 32);
       ctx.log(`  ${name}: ${other.name} snapped to ${JSON.stringify(at && { x: Math.round(at.x), y: Math.round(at.y), z: Math.round(at.z) })}`);
@@ -317,6 +342,8 @@ export default async function run(ctx) {
     const atShot = poseCheck(v.shooter, await poseNow(c));
     if (!atShot.ok) failures.push(`${v.name}: the camera moved off its pose before the shot: ${atShot.off.join('; ')}`);
     const pose = atShot.measured;
+    const vd = await viewDistNow(c);
+    const note = await c.eval(HIDE_PAGE_NOTES).catch(() => '?');
     const file = shotFile(renderer, v.name);
     const png = join(OUT, file);
     await c.screenshot(png);
@@ -325,10 +352,13 @@ export default async function run(ctx) {
     // OT3-811: 0ed264dd's WebGL2 walk drew a stretch of land pure black at the Balmora street spot
     // (1% of the frame), the same shape s989 drew there at noon; the WebGPU walk drew it lit.
     const black = blackLand(shotImg);
+    const magenta = warningMagenta(shotImg);
     const s = JSON.parse(await c.evalAsync(SAMPLE(SAMPLE_S * 1000)));
     const frame = frameSummary(s.d);
     const shot = { name: v.name, who: c.name, file, cell: await cellOf(c), pose, wanted: v.shooter, poseTries: reached.tries, poseSnaps: reached.snaps,
-      scene: stats, blackLand: black, frame: { p50: frame.p50, p95: frame.p95, p99: frame.p99, frames: frame.frames }, engineMs: s.engineMs || null };
+      scene: stats, blackLand: black, magenta, sky: sky?.mirror ? sky.sky : null, skyArrived: sky?.mirror ? sky.arrived : null,
+      viewDist: vd.vd, viewDistWhy: vd.why, pageNote: note,
+      frame: { p50: frame.p50, p95: frame.p95, p99: frame.p99, frames: frame.frames }, engineMs: s.engineMs || null };
     if (black.black) failures.push(`${v.name}: black land (OT3-811): ${Math.round(black.share * 1000) / 10}% of the frame above the HUD is pure black`);
     if (!isScene(stats, { night: v.night })) failures.push(`${v.name}: not a rendered scene (${stats.colours} colours, ${Math.round(stats.dominant * 100)}% one colour at 4 bits, ${Math.round(stats.fineDominant * 100)}% at 5 bits${v.night ? ' (judged, night)' : ''}, lum ${stats.meanLum})`);
     let extra = '';
@@ -344,7 +374,8 @@ export default async function run(ctx) {
     }
     shots.push(shot);
     ctx.log(`VIEW ${v.name} [${renderer}] by ${c.name} in ${shot.cell}: frame p50 ${frame.p50} p95 ${frame.p95} ms (${frame.frames} frames), engine ${s.engineMs} ms, `
-      + `${stats.colours} colours, one colour ${Math.round(stats.dominant * 100)}%/${Math.round(stats.fineDominant * 100)}% (4/5 bits), lum ${stats.meanLum} -> ${png}${extra}`);
+      + `${stats.colours} colours, one colour ${Math.round(stats.dominant * 100)}%/${Math.round(stats.fineDominant * 100)}% (4/5 bits), lum ${stats.meanLum}, `
+      + `sky ${sky ? (sky.mirror ? JSON.stringify(sky.sky) : 'no mirror') : 'indoors'}, view distance ${vd.raw}, magenta ${magenta.pixels} px -> ${png}${extra}`);
   };
 
   try {
@@ -367,12 +398,32 @@ export default async function run(ctx) {
     }
     if (WEATHER_ON) {
       for (const c of both) await forceClear(ctx, c);
-      ctx.log(`  ${WEATHER_S} s for the sky to settle on Clear`);
-      await ctx.sleep(WEATHER_S * 1000);
+      // OT3-966: wait for the sky the engine DRAWS to be Clear (the skyWeather mirror), not a fixed
+      // time: on webgpu-b7c6786 the WebGL2 pass joined while the Bitter Coast turned to Rain, the
+      // forced Clear queued behind it, and its views were shot in the rain while WebGPU's had stars.
+      let mirror = true;
+      for (const c of both) {
+        const sky = await awaitSky(ctx, c, CLEAR, { timeoutS: SKY_S });
+        mirror = mirror && sky.mirror;
+        ctx.log(`  ${c.name}: ${sky.mirror ? (sky.arrived ? `the sky is Clear (${sky.waitedS} s)` : `the sky is NOT Clear after ${sky.waitedS} s: ${sky.reason}`) : sky.reason}`);
+      }
+      if (!mirror) {
+        ctx.log(`  ${WEATHER_S} s for the sky to settle on Clear (no mirror to read: the pairs may not share a sky)`);
+        await ctx.sleep(WEATHER_S * 1000);
+      }
     }
     // Every shot in first person with the idle vanity orbit off (s990): no body of the shooter in
     // frame, no orbit turning the camera while it settles.
     for (const c of both) ctx.log(`  ${c.name}: camera ${await setupCamera(ctx, c)}`);
+    // OT3-966/OT3-1008: both renderers shoot at the tier's ceiling view distance (the 'vdpin:' hook);
+    // free, each pass ran at the distance its own frame time earned and fogged differently.
+    for (const c of both) {
+      const pin = await pinViewDistance(ctx, c, { to: 'max' });
+      manifest.viewDist[c.name] = { free: pin.free.raw, pinned: pin.ok ? pin.pinned.vd : null };
+      if (!pin.ok) failures.push(`${c.name}: ${pin.problem}`);
+      ctx.log(`  ${c.name}: view distance free ${pin.free.raw}; ${pin.ok ? `pinned at ${pin.pinned.vd}` : `NOT PINNED: ${pin.problem}`}`);
+      ctx.log(`  ${c.name}: page notes ${await c.eval(HIDE_PAGE_NOTES)}`);
+    }
     const spawn = { a: await poseOf(a), b: await poseOf(b), cell: await cellOf(a) };
     await a.waitFor(puppetExpr(idB), 60_000, 'A has a puppet of B in Seyda Neen');
     await puppetConverges(ctx, b, a, idA, 'Seyda Neen');
@@ -496,22 +547,33 @@ export default async function run(ctx) {
     throw e;
   } finally {
     writeFileSync(join(OUT, `${renderer}.json`), JSON.stringify(manifest, null, 2) + '\n');
-    try { writeSheet(ctx); } catch (e) { ctx.log(`contact sheet not written: ${errMsg(e)}`); }
+    const before = failures.length;
+    try { writeSheet(ctx, failures); } catch (e) { ctx.log(`contact sheet not written: ${errMsg(e)}`); }
+    // The pair failures belong to this pass's record too (the sheet read the manifest written above).
+    if (failures.length !== before) writeFileSync(join(OUT, `${renderer}.json`), JSON.stringify(manifest, null, 2) + '\n');
   }
   for (const f of failures) ctx.log(`FAIL: ${f}`);
   ctx.log(`RESULT ${renderer}: ${failures.length ? 'FAIL' : 'PASS'}: ${shots.length}/${VIEWS.length} views -> ${OUT}`);
   assert.equal(failures.length, 0, failures.join('; '));
 }
 
-/** Both passes on record for one engine: diff each view's pair and write the contact sheet. */
-function writeSheet(ctx) {
+/**
+ * Both passes on record for one engine: diff each view's pair and write the contact sheet. A pair
+ * shot under two skies or at two view distances, or with more missing-texture magenta on WebGPU
+ * (webgpu-walk.mjs pairVerdict), is a failure of this pass; ssim and the differing share are
+ * orientation unless S992_PARITY_GATE=1 (s989's provisional thresholds, image-diff.mjs parityVerdict).
+ */
+function writeSheet(ctx, failures = []) {
   const read = (r) => { try { return JSON.parse(readFileSync(join(OUT, `${r}.json`), 'utf8')); } catch { return null; } };
   const [gl, gpu] = [read('webgl2'), read('webgpu')];
   const { pairs, reason } = pairManifests(gl, gpu);
   if (!pairs.length) { ctx.log(`contact sheet: not yet (${reason})`); return; }
   const rows = pairs.map((p) => {
-    const row = { view: p.view, webgl2: p.webgl2, webgpu: p.webgpu,
-      gl: gl.views.find((v) => v.name === p.view)?.frame, gpu: gpu.views.find((v) => v.name === p.view)?.frame };
+    const [va, vb] = [gl.views.find((v) => v.name === p.view), gpu.views.find((v) => v.name === p.view)];
+    const row = { view: p.view, webgl2: p.webgl2, webgpu: p.webgpu, gl: va?.frame, gpu: vb?.frame };
+    const pv = pairVerdict(va, vb);
+    row.reasons = pv.reasons;
+    for (const r of pv.reasons) failures.push(`pair ${p.view}: ${r}`);
     try {
       if (!existsSync(join(OUT, p.webgl2)) || !existsSync(join(OUT, p.webgpu))) throw new Error('a screenshot is missing on disk');
       const ia = decodePng(readFileSync(join(OUT, p.webgl2))), ib = decodePng(readFileSync(join(OUT, p.webgpu)));
@@ -519,10 +581,13 @@ function writeSheet(ctx) {
       row.diff = `diff-${p.view}.png`;
       writeFileSync(join(OUT, row.diff), encodePng(diffImage(ia, cmp)));
       Object.assign(row, { ssim: cmp.ssim, diffShare: cmp.diffShare, meanDelta: cmp.meanDelta });
+      const parity = parityVerdict(cmp);
+      if (PARITY_GATE && pv.comparable && !parity.pass) failures.push(`pair ${p.view}: parity ${parity.reasons.join(', ')} (S992_PARITY_GATE=1)`);
     } catch (e) {
       row.error = errMsg(e);
     }
-    ctx.log(`pair ${p.view}: ${row.error ?? `ssim ${row.ssim}, ${Math.round(row.diffShare * 1000) / 10}% differ`}; frame p50 webgl2 ${row.gl?.p50} / webgpu ${row.gpu?.p50} ms`);
+    ctx.log(`pair ${p.view}: ${row.error ?? `ssim ${row.ssim}, ${Math.round(row.diffShare * 1000) / 10}% differ`}; frame p50 webgl2 ${row.gl?.p50} / webgpu ${row.gpu?.p50} ms`
+      + `${pv.reasons.length ? `; ${pv.reasons.join('; ')}` : ''}`);
     return row;
   });
   writeFileSync(join(OUT, 'index.json'), JSON.stringify({ engine: gl.engine, webgl2: gl.at, webgpu: gpu.at, rows }, null, 2) + '\n');
