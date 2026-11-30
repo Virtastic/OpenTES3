@@ -194,19 +194,26 @@ export function diffImage(base, cmp) {
  * Is this a rendered scene (s65/s988's test, on a decoded image): many colours (4 bits a
  * channel), none dominating, neither black nor white. A pair of black frames would otherwise
  * be in perfect parity.
+ * `fineDominant` (OT3-966) is the largest share at 5 bits a channel: a dark night frame puts half
+ * its pixels in the one 4-bit bucket every channel < 16 falls in (s992 on 79e64d78: 54% at lum
+ * 15.6, a real Balmora street), while a frame that really is one colour (a void or a fog fill
+ * behind the HUD) stays above 90% at any of these widths. `scene` keeps the 4-bit rule.
  */
 export function sceneStats(img, { maxDominant = 0.5 } = {}) {
-  const counts = new Map(); let lum = 0;
+  const counts = new Map(); const fine = new Uint32Array(1 << 15); let lum = 0;
   const n = img.width * img.height;
   for (let i = 0; i < n; i++) {
     const o = i * 4, r = img.data[o], g = img.data[o + 1], b = img.data[o + 2];
     const k = (r >> 4) << 8 | (g >> 4) << 4 | (b >> 4);
     counts.set(k, (counts.get(k) || 0) + 1);
+    fine[(r >> 3) << 10 | (g >> 3) << 5 | (b >> 3)]++;
     lum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
   }
   let top = 0; for (const c of counts.values()) if (c > top) top = c;
+  let fineTop = 0; for (const c of fine) if (c > fineTop) fineTop = c;
   const colours = counts.size, dominant = Number((top / n).toFixed(4)), meanLum = Number((lum / n).toFixed(1));
-  return { colours, dominant, meanLum, scene: colours > 200 && dominant < maxDominant && meanLum > 8 && meanLum < 245 };
+  const fineDominant = Number((fineTop / n).toFixed(4));
+  return { colours, dominant, fineDominant, meanLum, scene: colours > 200 && dominant < maxDominant && meanLum > 8 && meanLum < 245 };
 }
 
 /** The pair against the thresholds: { pass, reasons[] }. */

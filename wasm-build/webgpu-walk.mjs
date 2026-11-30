@@ -99,11 +99,25 @@ export const shotFile = (renderer, view) => `${renderer}-${view}.png`;
 
 /**
  * A rendered scene (image-diff.mjs sceneStats), not a black, white or one-colour frame. A night
- * exterior is allowed a darker mean (4 instead of 8: Morrowind's night sky over unlit land).
+ * exterior is allowed a darker mean (4 instead of 8: Morrowind's night sky over unlit land), and
+ * is judged one colour by `fineDominant` (5 bits a channel), not the 4-bit `dominant` (OT3-966):
+ * at hour 23 every view puts 40-54% of its pixels in the one 4-bit bucket of channels < 16 and
+ * 204-333 colours (s992 on 79e64d78 failed a real Balmora street on WebGL2, 54%, and a real
+ * region-line view on WebGPU, 54%, on that coin toss), while at 5 bits the same views top out at
+ * 20-34% and a void or a fog fill behind the HUD stays above 90%. The 4-bit colour count carries
+ * nothing at night (a black frame with the HUD drawn has 190-206), so NIGHT_MIN_COLOURS only
+ * keeps out a frame with almost nothing drawn.
  */
+export const NIGHT_MIN_COLOURS = 150;
+export const MAX_ONE_COLOUR = 0.5;
 export function isScene(stats, { night = false } = {}) {
   if (!stats) return false;
-  return stats.colours > 200 && stats.dominant < 0.5 && stats.meanLum > (night ? 4 : 8) && stats.meanLum < 245;
+  if (!(stats.meanLum < 245)) return false;
+  if (night) {
+    const oneColour = stats.fineDominant ?? stats.dominant;
+    return stats.colours > NIGHT_MIN_COLOURS && oneColour < MAX_ONE_COLOUR && stats.meanLum > 4;
+  }
+  return stats.colours > 200 && stats.dominant < MAX_ONE_COLOUR && stats.meanLum > 8;
 }
 
 // What a WebGPU client's console may not say (the engine's own printf lines):

@@ -132,6 +132,42 @@ test('OT3-966: a night exterior may be darker than s989\'s rendered-scene test, 
   assert.equal(isScene(null), false);
 });
 
+test('OT3-966: a dark night view is a scene by its 5-bit one-colour share; a void or a fog fill behind the HUD is not', opts, async () => {
+  const { isScene, NIGHT_MIN_COLOURS, MAX_ONE_COLOUR } = await lib();
+  const { sceneStats } = await import(join(WB, 'image-diff.mjs'));
+  const w = 200, h = 100, n = w * h;
+  // `fill(i)` gives pixel i's rgb; the last `hud` share of the pixels is a spread of colours (the
+  // HUD, or the lit part of the frame).
+  const frame = (fill: (i: number) => number[], hud: number) => {
+    const data = new Uint8Array(n * 4);
+    for (let i = 0; i < n; i++) {
+      const lit = i >= n * (1 - hud);
+      const rgb = lit ? [(i * 37) % 256, (i * 53) % 256, (i * 91) % 256] : fill(i);
+      data.set([...rgb.slice(0, 3), 255], i * 4);
+    }
+    return sceneStats({ width: w, height: h, data });
+  };
+  // s992 on 79e64d78, webgl2-balmora-street.png: 54% of the frame in the one 4-bit bucket of
+  // channels < 16 (night shadow, varied below 16), the rest the lit street and the sky.
+  const night = frame((i) => [(i * 7) % 16, (i * 11) % 16, (i * 13) % 16], 0.45);
+  assert.ok(night.dominant > MAX_ONE_COLOUR, `the 4-bit rule calls it one colour (${night.dominant})`);
+  assert.ok(night.fineDominant < 0.2, `at 5 bits it is not (${night.fineDominant})`);
+  assert.equal(isScene(night, { night: true }), true, 'a night view is a scene');
+  assert.equal(isScene(night), false, 'the day rule is unchanged');
+  // The measured shots (all 16 of that run): 4-bit 40-54%, 5-bit 20-34%; the void and fog frames
+  // built from them by painting all but the HUD flat: >= 91% at any width.
+  for (const [what, rgb] of [['void', [0, 0, 0]], ['fog fill', [24, 26, 30]]] as const) {
+    const flat = frame(() => [...rgb], 0.07);
+    assert.ok(flat.fineDominant > 0.9, `${what}: ${flat.fineDominant}`);
+    assert.equal(isScene(flat, { night: true }), false, `${what} behind the HUD is never a scene`);
+  }
+  // A frame with almost nothing drawn: few colours even though none dominates.
+  assert.equal(isScene({ colours: NIGHT_MIN_COLOURS, dominant: 0.3, fineDominant: 0.2, meanLum: 20 }, { night: true }), false);
+  // s992 reports both shares when it fails a view.
+  const src = readFileSync(SCEN, 'utf8');
+  assert.match(src, /% one colour at 4 bits, \$\{Math\.round\(stats\.fineDominant \* 100\)\}% at 5 bits/);
+});
+
 test('OT3-966: the two passes pair only on one engine, view by view, and the sheet shows every pair', opts, async () => {
   const { pairManifests, contactSheet } = await lib();
   const m = (renderer: string, engine: string | null, views: string[]) => ({ renderer, engine, views: views.map((name) => ({ name, file: `${renderer}-${name}.png` })) });

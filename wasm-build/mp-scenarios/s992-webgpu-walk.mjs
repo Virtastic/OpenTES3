@@ -49,7 +49,8 @@
 // difference per view) for the coordinator to judge BY EYE. The diff is not a verdict.
 //
 // FAILS, on both passes: a movement fact above; a view that is not a rendered scene (black, white,
-// one colour; a night exterior may be darker); the client on the other renderer.
+// one colour; a night exterior may be darker and is judged one colour at 5 bits a channel,
+// webgpu-walk.mjs isScene, OT3-966); the client on the other renderer.
 // FAILS, on the WebGPU pass only: any "[gpu] error type=" line (a validation error: a frame's
 // command buffer or pass thrown away, s988); any "[gpu] ... not recorded" line (something WebGL2
 // draws that the WebGPU recording skips); "[gpu] device lost"; the renderer decision re-read at
@@ -297,7 +298,7 @@ export default async function run(ctx) {
     const frame = frameSummary(s.d);
     const shot = { name: v.name, who: c.name, file, cell: await cellOf(c), pose, wanted: v.shooter, poseTries: reached.tries, poseSnaps: reached.snaps,
       scene: stats, frame: { p50: frame.p50, p95: frame.p95, p99: frame.p99, frames: frame.frames }, engineMs: s.engineMs || null };
-    if (!isScene(stats, { night: v.night })) failures.push(`${v.name}: not a rendered scene (${stats.colours} colours, ${Math.round(stats.dominant * 100)}% one colour, lum ${stats.meanLum})`);
+    if (!isScene(stats, { night: v.night })) failures.push(`${v.name}: not a rendered scene (${stats.colours} colours, ${Math.round(stats.dominant * 100)}% one colour at 4 bits, ${Math.round(stats.fineDominant * 100)}% at 5 bits${v.night ? ' (judged, night)' : ''}, lum ${stats.meanLum})`);
     let extra = '';
     if (mode) {
       shot.webgpu = { ticks: s.d.length + 1, presented: s.presented, state: s.state, drop: dropVerdict({ ticks: s.d.length + 1, presented: s.presented, state: s.state }, MAX_DROP) };
@@ -311,7 +312,7 @@ export default async function run(ctx) {
     }
     shots.push(shot);
     ctx.log(`VIEW ${v.name} [${renderer}] by ${c.name} in ${shot.cell}: frame p50 ${frame.p50} p95 ${frame.p95} ms (${frame.frames} frames), engine ${s.engineMs} ms, `
-      + `${stats.colours} colours lum ${stats.meanLum} -> ${png}${extra}`);
+      + `${stats.colours} colours, one colour ${Math.round(stats.dominant * 100)}%/${Math.round(stats.fineDominant * 100)}% (4/5 bits), lum ${stats.meanLum} -> ${png}${extra}`);
   };
 
   try {
