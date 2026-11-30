@@ -271,3 +271,95 @@ export function flashSeries(lums) {
   const min = Math.min(...v), max = Math.max(...v);
   return { n: v.length, min, max, spread: Number((max - min).toFixed(1)) };
 }
+
+// ---- OT3-250 (WG8): s1001, water ------------------------------------------------------------
+
+/** The bearing (degrees, yaw 0 = north (+y), 90 = east) from `from` to `to` (webgpu-walk.mjs yawTo). */
+const bearing = (from, to) => Math.round(((Math.atan2(to.x - from.x, to.y - from.y) * 180) / Math.PI) * 100) / 100;
+
+/**
+ * Where the water views stand (Morrowind.esm): the ?start=Seyda Neen spot (look-ab.mjs
+ * SPOTS.spawn), and knee-deep beside the Seyda Neen docks in -2,-9 (LAND VHGT: the seabed at -32
+ * under the water at 0, at -9856,-73216; the dock pilings stand at -9827,-72706 and the prison
+ * ship's deck hatch, chargen_shipdoor's DODT, at -8482,-73627). snapto: lands onGround: the seabed.
+ */
+export const WATER_SPOTS = {
+  spawn: { x: -12288, y: -69632, z: 120 },
+  wade: { x: -9856, y: -73216, z: 120 },
+};
+export const WATER_SHIP = { x: -8482, y: -73627 };
+
+/**
+ * The interior with water: Shunned Shipwreck, Cabin (Morrowind.esm CELL: interior, has water,
+ * water height 50; no actor or levelled creature in it). Reached by PositionCell (a quest's way,
+ * _trib.mjs jump) at the spot its own door leads to (the exterior door's DODT 4078,4263,55.5, rot
+ * 1.6 rad: facing east into the cabin, the cabin mesh's origin at 4310,4125). The cabin is flooded
+ * to 50: its table (-5), stool (-22) and chest (-15) stand under the water, so the player arrives
+ * at the surface.
+ */
+export const WATER_INTERIOR = { cell: 'Shunned Shipwreck, Cabin', at: { x: 4078, y: 4263, z: 56 }, waterLevel: 50, via: 'fargoth' };
+
+const toShip = bearing(WATER_SPOTS.wade, WATER_SHIP);
+
+/** The water views, in the order the pass reaches them (degrees, pitch > 0 looks down). */
+export const WATER_VIEWS = [
+  { name: 'bay', spot: 'spawn', yaw: -161.6, pitch: 4.1, what: 'Seyda Neen, south down onto the bay (s990): the waterline and what the water reflects' },
+  { name: 'shore', spot: 'spawn', yaw: 116.6, pitch: 2.1, what: 'Seyda Neen, east along the shoreline (s990): the docks and the shore across the water' },
+  { name: 'dock', spot: 'wade', yaw: toShip, pitch: 10, what: 'knee-deep beside the docks, towards the prison ship: its reflection, the pilings through the water' },
+  { name: 'ripples', spot: 'wade', yaw: toShip, pitch: 40, ripples: true, what: 'down at the water round the feet right after a few steps in it: the ripples' },
+  { name: 'cabin', interior: true, yaw: 92, pitch: 10, what: 'inside the flooded Shunned Shipwreck cabin: interior water, its reflection of the cabin' },
+  { name: 'cabin-down', interior: true, yaw: 92, pitch: 40, what: 'down into the flooded cabin: the furniture under the water (refraction)' },
+];
+
+// What the WebGPU console says about the water (the engine's own printf lines):
+//   omw_webgpu.cpp            "[gpu] features: have=<a,b,..> missing=<c,..>" (the adapter's optional
+//                             features the device was created with, kFeatures);
+//   wgpu_scene.cpp            "[gpu] water clip plane: clip-distances|discard" (once per mode, the
+//                             first water RTT pass with a clipPlane; scene_logic clipModeName);
+//   osg_wgpu_bridge.cpp       "[gpu] ripples: compute" (once, the first RipplesSurface dispatch).
+export const FEATURES_RE = /\[gpu\] features: have=(\S+) missing=(\S+)/;
+export const CLIP_RE = /\[gpu\] water clip plane: (clip-distances|discard|none)/;
+export const RIPPLES_RE = /\[gpu\] ripples: compute/;
+
+/** The device's features from the last "[gpu] features:" line: { have: [], missing: [] }, or null. */
+export function parseFeatures(lines) {
+  let m = null;
+  for (const l of lines ?? []) { const x = FEATURES_RE.exec(String(l)); if (x) m = x; }
+  if (!m) return null;
+  const list = (s) => (s === 'none' ? [] : s.split(',').filter(Boolean));
+  return { have: list(m[1]), missing: list(m[2]) };
+}
+
+/**
+ * The clip plane on WebGPU (OT3-250 acceptance: clip-distances used when the adapter has it, the
+ * uniform-discard fallback kept otherwise): from the WebGPU client's [gpu] lines. With the
+ * feature, a "clip-distances" line must appear (a "discard" line beside it is a vertex module
+ * without its .clip variant: noted, not failed); without it, "discard" and never "clip-distances".
+ * No clip line at all: the reflection/refraction cameras never drew. Returns { modes,
+ * clipDistances (the feature: true/false/null when no features line), ok, reason, note }.
+ */
+export function clipVerdict(lines) {
+  const modes = [...new Set((lines ?? []).map((l) => CLIP_RE.exec(String(l))?.[1]).filter(Boolean))];
+  const f = parseFeatures(lines);
+  const clipDistances = f ? f.have.includes('clip-distances') : null;
+  const out = { modes, clipDistances, ok: false, reason: null, note: null };
+  if (!modes.length) { out.reason = 'no "[gpu] water clip plane:" line: no water reflection/refraction pass drew on WebGPU'; return out; }
+  if (clipDistances === true) {
+    out.ok = modes.includes('clip-distances');
+    if (!out.ok) out.reason = `the device has clip-distances but the water passes clipped by ${modes.join(', ')} (no .clip vertex variant in the bake?)`;
+    else if (modes.includes('discard')) out.note = 'some vertex modules have no .clip variant and discard instead';
+  } else if (clipDistances === false) {
+    out.ok = modes.includes('discard') && !modes.includes('clip-distances');
+    if (!out.ok) out.reason = `the device lacks clip-distances, yet the water passes logged ${modes.join(', ')}`;
+  } else {
+    out.ok = true;
+    out.note = 'no "[gpu] features:" line: the mode is not checked against the adapter';
+  }
+  return out;
+}
+
+/** Ripples on the compute path (OT3-250): the "[gpu] ripples: compute" line. { ok, line, reason }. */
+export function ripplesVerdict(lines) {
+  const line = (lines ?? []).map(String).find((l) => RIPPLES_RE.test(l)) ?? null;
+  return { ok: !!line, line: line ? line.trim() : null, reason: line ? null : 'no "[gpu] ripples: compute" line: the ripple simulation never ran on the compute path' };
+}

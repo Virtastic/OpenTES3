@@ -220,3 +220,116 @@ test('OT3-249..251: the shared browser half judges every shot and each client th
   assert.match(t, /pairPasses\(gl, gpu, names\)/);
   assert.match(t, /f\.startsWith\(`\$\{renderer\}-`\)/, 'a pass clears only its own old files and the sheet');
 });
+
+// ---- OT3-250 (WG8) ----------------------------------------------------------------------------
+
+// The few Morrowind.esm records the water plan is read from (when the retail data is here): a
+// CELL's water height by name (WHGT, or the older INTV), a LAND's height at a world point (VHGT: 65x65 deltas, 128 u apart).
+function esmLookup(path: string) {
+  const buf = readFileSync(path);
+  const cells = new Map<string, { flags: number; water: number | null }>();
+  const lands = new Map<string, Buffer>();
+  for (let off = 0; off < buf.length;) {
+    const type = buf.toString('latin1', off, off + 4), size = buf.readUInt32LE(off + 4);
+    const body = buf.subarray(off + 16, off + 16 + size);
+    off += 16 + size;
+    if (type !== 'CELL' && type !== 'LAND') continue;
+    let name = '', flags = 0, water: number | null = null, intv: number[] | null = null, vhgt: Buffer | null = null;
+    for (let o = 0; o < body.length;) {
+      const n = body.toString('latin1', o, o + 4), s = body.readUInt32LE(o + 4), d = body.subarray(o + 8, o + 8 + s);
+      o += 8 + s;
+      if (n === 'FRMR') break; // the cell's own subrecords come before its references
+      if (type === 'CELL' && n === 'NAME' && !name) name = d.toString('latin1').replace(/\0.*$/s, '');
+      if (type === 'CELL' && n === 'DATA') flags = d.readInt32LE(0);
+      if (type === 'CELL' && n === 'WHGT') water = d.readFloatLE(0);
+      if (type === 'CELL' && n === 'INTV') water = d.readInt32LE(0); // the older form of the water height
+      if (type === 'LAND' && n === 'INTV') intv = [d.readInt32LE(0), d.readInt32LE(4)];
+      if (type === 'LAND' && n === 'VHGT') vhgt = d;
+    }
+    if (type === 'CELL' && name) cells.set(name, { flags, water });
+    if (type === 'LAND' && intv && vhgt) lands.set(`${intv[0]},${intv[1]}`, vhgt);
+  }
+  const heightAt = (x: number, y: number) => {
+    const gx = Math.floor(x / 8192), gy = Math.floor(y / 8192), v = lands.get(`${gx},${gy}`);
+    if (!v) return null;
+    const lx = Math.round((x - gx * 8192) / 128), ly = Math.round((y - gy * 8192) / 128);
+    let base = v.readFloatLE(0), h = 0;
+    for (let r = 0; r <= ly; r++) { base += v.readInt8(4 + r * 65); h = base; if (r === ly) for (let q = 1; q <= lx; q++) h += v.readInt8(4 + r * 65 + q); }
+    return h * 8;
+  };
+  return { cells, heightAt };
+}
+
+test('OT3-250: s1001 stands at the Seyda Neen docks knee-deep and in a flooded interior, each view a fixed camera', opts, async () => {
+  const { WATER_SPOTS, WATER_VIEWS, WATER_INTERIOR, WATER_SHIP } = await lib();
+  const names = WATER_VIEWS.map((v: Any) => v.name);
+  assert.equal(new Set(names).size, names.length);
+  for (const want of ['bay', 'shore', 'dock', 'ripples', 'cabin', 'cabin-down']) assert.ok(names.includes(want), want);
+  const cellOfXY = (p: Any) => `${Math.floor(p.x / 8192)},${Math.floor(p.y / 8192)}`;
+  assert.equal(cellOfXY(WATER_SPOTS.spawn), '-2,-9');
+  assert.equal(cellOfXY(WATER_SPOTS.wade), '-2,-9', 'the docks are Seyda Neen\'s, Fargoth in range for the jump');
+  for (const v of WATER_VIEWS) {
+    assert.ok(Number.isFinite(v.yaw) && Number.isFinite(v.pitch) && v.what.length > 20, v.name);
+    assert.ok(v.interior || WATER_SPOTS[v.spot], `${v.name}: a spot`);
+  }
+  assert.ok(WATER_VIEWS.findIndex((v: Any) => v.interior) > names.indexOf('ripples'), 'the interior comes last (the jump leaves the docks)');
+  const dock = WATER_VIEWS.find((v: Any) => v.name === 'dock');
+  assert.ok(Math.abs(dock.yaw - 106.65) < 0.01, `the dock view faces the ship (${dock.yaw})`);
+  assert.ok(WATER_VIEWS.find((v: Any) => v.name === 'ripples').ripples);
+  assert.ok(WATER_INTERIOR.at.z > WATER_INTERIOR.waterLevel && WATER_INTERIOR.at.z - WATER_INTERIOR.waterLevel < 16, 'the arrival is at the cabin\'s surface');
+  assert.ok(Math.hypot(WATER_SHIP.x - WATER_SPOTS.wade.x, WATER_SHIP.y - WATER_SPOTS.wade.y) < 2000);
+  const esm = join(ROOT, 'play', 'mwdata', 'Morrowind.esm');
+  if (!existsSync(esm)) return; // the records below are read from the retail data when it is here
+  const { cells, heightAt } = esmLookup(esm);
+  const cabin = cells.get(WATER_INTERIOR.cell);
+  assert.ok(cabin, `${WATER_INTERIOR.cell} is a cell`);
+  assert.equal(cabin.flags & 3, 3, 'an interior with water');
+  assert.equal(cabin.water, WATER_INTERIOR.waterLevel);
+  const bed = heightAt(WATER_SPOTS.wade.x, WATER_SPOTS.wade.y) as number;
+  assert.ok(bed < -10 && bed > -64, `knee-deep at the wade spot: the seabed at ${bed} under the water at 0`);
+  assert.ok((heightAt(WATER_SPOTS.spawn.x, WATER_SPOTS.spawn.y) as number) > 0, 'the spawn is on land');
+});
+
+test('OT3-250: the clip-plane and ripple verdicts read the lines the engine prints, and follow the device\'s features', opts, async () => {
+  const { FEATURES_RE, CLIP_RE, RIPPLES_RE, parseFeatures, clipVerdict, ripplesVerdict } = await lib();
+  const gpu = read(join(WB, 'webgpu', 'omw_webgpu.cpp'));
+  assert.match(gpu, /"\[gpu\] features: have=%s missing=%s\\n"/);
+  assert.match(gpu, /\{ WGPUFeatureName_ClipDistances, "clip-distances", false \}/);
+  assert.match(read(join(WB, 'webgpu', 'wgpu_scene.cpp')), /std::string\("\[gpu\] water clip plane: "\) \+ clipModeName\(mode\)/);
+  assert.match(read(join(WB, 'webgpu', 'scene_logic.cpp')), /return m == ClipMode::ClipDistances \? "clip-distances" : m == ClipMode::Discard \? "discard" : "none";/);
+  assert.match(read(join(WB, 'webgpu', 'osg', 'osg_wgpu_bridge.cpp')), /logOnce\("ripples", "\[gpu\] ripples: compute"\)/);
+  const feat = (have: string, missing = 'none') => `[gpu] features: have=${have} missing=${missing}`;
+  assert.ok(FEATURES_RE.test(feat('a')) && CLIP_RE.test('[gpu] water clip plane: discard') && RIPPLES_RE.test('[gpu] ripples: compute'));
+  assert.deepEqual(parseFeatures([feat('texture-compression-bc,clip-distances', 'timestamp-query')]),
+    { have: ['texture-compression-bc', 'clip-distances'], missing: ['timestamp-query'] });
+  assert.deepEqual(parseFeatures([feat('texture-compression-bc')]).missing, []);
+  assert.equal(parseFeatures(['x']), null);
+  const hw = feat('texture-compression-bc,clip-distances');
+  const sw = feat('texture-compression-bc', 'clip-distances');
+  assert.equal(clipVerdict([hw, '[gpu] water clip plane: clip-distances']).ok, true);
+  const mixed = clipVerdict([hw, '[gpu] water clip plane: clip-distances', '[gpu] water clip plane: discard']);
+  assert.equal(mixed.ok, true);
+  assert.match(mixed.note, /no \.clip variant/);
+  assert.match(clipVerdict([hw, '[gpu] water clip plane: discard']).reason, /has clip-distances but/);
+  assert.equal(clipVerdict([sw, '[gpu] water clip plane: discard']).ok, true, 'the fallback kept');
+  assert.equal(clipVerdict([sw, '[gpu] water clip plane: clip-distances']).ok, false);
+  assert.match(clipVerdict([hw]).reason, /no water reflection\/refraction pass drew/);
+  assert.equal(clipVerdict(['[gpu] water clip plane: discard']).clipDistances, null);
+  assert.equal(ripplesVerdict(['[gpu] x', ' [gpu] ripples: compute']).line, '[gpu] ripples: compute');
+  assert.equal(ripplesVerdict(['[gpu] x']).ok, false);
+});
+
+test('OT3-250: s1001 wires the plan: the docks, the steps before the ripples, the jump into the cabin, the WebGPU log verdicts', opts, async () => {
+  const { text, file } = scenario('s1001');
+  assert.equal(file, 's1001-webgpu-water.mjs');
+  assert.match(text, /webgpuBakeHere\(\) === false\) \{ ctx\.log\('SKIP/);
+  assert.match(text, /jump\(ctx, a, WATER_INTERIOR\.via, WATER_INTERIOR\.cell, WATER_INTERIOR\.at/);
+  assert.match(text, /a\.cmd\(`walk:0,\$\{i % 2 \? -1 : 1\},500`\)/);
+  assert.match(text, /pass\.shot\(a, v\.name, \{ what: v\.what, settle: false \}\)/, 'the ripples are shot at once');
+  assert.match(text, /if \(pass\.mode\) \{\s+const lines = pass\.gpuSince\(a, 0\);\s+const clip = clipVerdict\(lines\);\s+const rip = ripplesVerdict\(lines\);/);
+  assert.match(text, /if \(!clip\.ok\) failures\.push/);
+  assert.match(text, /if \(!rip\.ok\) failures\.push/);
+  assert.match(text, /HARNESS_RENDERER=both HARNESS_GPU=intel SCENARIOS="s1001"/);
+  assert.match(read(join(SC, '_trib.mjs')), /export async function jump\(ctx, c, via, cell, at, why\)/);
+  assert.match(read(join(SC, 'JOURNEY.md')), /\| s1001 \| s1001-webgpu-water\.mjs \|/);
+});

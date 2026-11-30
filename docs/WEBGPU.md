@@ -30,7 +30,7 @@ The rules this work keeps:
 | OT3-247 | WG5 shaders | **run: 105/105 sources translate + validate, 68 programs match, sidecars written** (host permutations; no browser capture yet) | `wasm-build/webgpu/{wgsl-bake,wgsl-prep,permutations}.mjs`, `tools/shader_expand.cpp`, `fetch-shader-tools.sh` (below) |
 | OT3-248 | WG6 core scene | **baked and run: s988-vista (retail Seyda Neen, low + high) PASSES on WebGPU at 17eabffd on the Arc, no WGSL miss.** Textures (2026-11-23): RGB DXT1 native when scanned opaque, BC without mips native, RGBX alpha, 16-bit DDS, per-frame pipeline count. 2026-11-28 (unbaked): depth-stencil sampling views in the depth format (the 17eabffd capture lost 42-59 frames to invalid command buffers), groundcover instancing (divisor arrays per instance, stride-0 per-draw/constant inputs), s988 fails a WebGPU client on a WebGPU validation error. Left: run the walk at night and in an interior (s992-webgpu-walk, OT3-966, written 2026-11-28); host-tested, em++ syntax-checked | `wasm-build/webgpu/{scene_logic,wgpu_scene}.{hpp,cpp}`, `webgpu/osg/osg_wgpu_bridge.cpp`; host test `webgpu/test/scene_logic_test.cpp` |
 | OT3-249 | WG7 sky/weather | **written on the WG6 path, unbaked** (2026-11-27: sun flash/glare occlusion queries, osgParticle parity, weather-particle permutations; 2026-11-30: the acceptance scenario s1000-webgpu-sky-weather written, never run); host-tested, em++ syntax-checked | particles and sun queries in `webgpu/osg/osg_wgpu_bridge.cpp` (`recordParticles`, `recordQuery`), query sets in `webgpu/wgpu_scene.cpp`, `particleAxes`/`occlusionGrid`/`OcclusionBook` in `scene_logic` (host-tested), `permutations.mjs` weather entries |
-| OT3-250 | WG8 water | **written on the WG6 path, unbaked** (2026-11-27: the bake emits the `.clip` vertex variants, the ripple WGSL validates with naga; the dock/interior walk is left) | RTT passes + clip mode in `webgpu/wgpu_scene.cpp`, ripples in `webgpu/osg/osg_wgpu_bridge.cpp`, hand WGSL `webgpu/wgsl/templates/core/ripples_*.comp.wgsl`, clip variants `wgsl-prep.mjs` `clipDistancesVariant`; tests `server/test/webgpu-wgsl.test.ts` (OT3-250) |
+| OT3-250 | WG8 water | **written on the WG6 path, unbaked** (2026-11-27: the bake emits the `.clip` vertex variants, the ripple WGSL validates with naga; 2026-11-30: the dock/interior acceptance scenario s1001-webgpu-water written, never run) | RTT passes + clip mode in `webgpu/wgpu_scene.cpp`, ripples in `webgpu/osg/osg_wgpu_bridge.cpp`, hand WGSL `webgpu/wgsl/templates/core/ripples_*.comp.wgsl`, clip variants `wgsl-prep.mjs` `clipDistancesVariant`; tests `server/test/webgpu-wgsl.test.ts` (OT3-250) |
 | OT3-251 | WG9 shadows | **wired on the WG6 path, unbaked** (2026-11-24: cascades as layers of one depth32float 2D array per view, sidecar-driven depth + comparison binding, fake/fallback maps lit; 2026-11-28 record: the scene follows the engine's reverse-Z per draw (OT3-922), shadow maps standard Z, bias parity by analysis); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_shadows.{hpp,cpp}`, "shadows" block of `webgpu/wgpu_scene.cpp`, `shadowCompare` in the bridge; host test `webgpu/test/wg_shadows_test.cpp` |
 | OT3-920 | hidden GL goes quiet | **written, unbaked** (2026-11-24: while WebGPU runs, the hidden WebGL2 context shrinks every RTT/texture/renderbuffer to 1x1 and skips uploads, VBO data, draws and clears; section below); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_glquiet.{hpp,cpp}`, two calls in `omw_webgpu.cpp`; tests `webgpu/test/wg_glquiet_test.cpp`, `server/test/webgpu-glquiet.test.ts` |
 | OT3-252 | WG10 post-processing | **wired on the WG6 path, unbaked (2026-11-24)**: the scene renders into the post targets, the omwfx chain records as WebGPU passes with the WG5 modules, copy fallback, MSAA + post, live HUD toggles; normals not available (reason below); 2026-11-28: the MSAA depth resolve keeps the nearest sample under the engine's reverse-Z (`planPostScene`) | `wasm-build/webgpu/wg_post.{hpp,cpp}`, bridge `recordPostCanvas`/`recordPostPass`/`beginPostScene`, `wgpu_scene.cpp` `beginPostScenePass`/`postTexture`, `wgsl-prep.mjs` clipFlip; host tests `webgpu/test/wg_post_test.cpp`, `server/test/webgpu-wgsl.test.ts` |
@@ -1091,6 +1091,24 @@ Risk: storage-texture format support (rgba16float is core for storage).
 (Seyda Neen dock, an interior with water) side by side with WebGL2, checking the
 `[gpu] water clip plane: clip-distances|discard` and `[gpu] ripples: compute` lines, and the
 ripple compute modules in Chrome (read-only storage textures need Chrome 124+).
+
+**The acceptance scenario: s1001-webgpu-water (2026-11-30, written, never run).** Run once per
+renderer pass on one bake, s992's way (shared half `mp-scenarios/_webgpuab.mjs`, plan and verdicts
+`wasm-build/webgpu-accept-sky.mjs` WATER_*, pinned by `server/test/webgpu-accept-sky.test.ts`, which reads
+the spots back from Morrowind.esm when it is present):
+
+```
+SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:webgpu-<tag> PEER_TAG=openmw-mp:tier2 \
+  HARNESS_RENDERER=both HARNESS_GPU=intel SCENARIOS="s1001" LOG=<file> bash ci/jenkins/run-harness.sh
+```
+
+At noon in Clear, fixed cameras: the bay and the shore from the Seyda Neen start; knee-deep beside
+the docks (the seabed 32 u under the water at -9856,-73216) facing the prison ship; the water round
+the feet right after a few steps (the ripples); then Shunned Shipwreck, Cabin (an interior flooded
+to 50, reached by PositionCell) across and down into the water. The WebGPU pass fails without a
+`[gpu] water clip plane:` line, on one that does not follow the device's `[gpu] features: have=`
+(clip-distances when the adapter has it, discard otherwise), without `[gpu] ripples: compute`, and
+on s992's fault, drop and renderer checks. `harness-out/webgpu-water/index.html` is the sheet.
 
 ### WG9 (OT3-251) shadows
 
