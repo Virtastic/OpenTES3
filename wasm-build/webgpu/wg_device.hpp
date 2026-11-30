@@ -12,6 +12,8 @@
 
 #include <webgpu/webgpu.h>
 
+#include <cstdint>
+
 namespace omw::wg
 {
     WGPUDevice device();
@@ -58,4 +60,10 @@ namespace omw::wg
     void quietHiddenGl();
     // A device loss: the GL calls forward unchanged again until the page reloads.
     void hiddenGlLoud();
+    // OT3-983: true from the frame quiet installs until a loss: OSG's state calls (uniforms, program,
+    // VAO, modes, blend/depth/cull/mask) are swallowed (wg_glquiet.hpp QuietExtensions; the bridge
+    // swaps OSG's GLExtensions pointers while it is true).
+    bool hiddenGlQuiet();
+    // The state calls swallowed so far (the perf line's per-frame glSkipped=).
+    std::uint64_t hiddenGlSkippedCalls();
 }

@@ -98,7 +98,8 @@ test('OT3-983: every uniform of a draw is asked by the scene\'s name id, resolve
   assert.match(bridge, /omw::wg::perf::IdSlots<UniformName> gUniformNames;/);
   assert.match(bridge, /return lookup\(gUniformNames\.get\(id, \[&\] \{ return makeUniformName\(name\); \}\), out\);/);
   // The builtin matrices are an enum switch, not four string compares per ask.
-  assert.match(body(bridge, 'bool lookup(const UniformName& n, UniformValue& out) const'), /switch \(n\.builtin\)/);
+  assert.match(body(bridge, 'bool lookup(const UniformName& n, UniformValue& out) const'), /if \(n\.builtin != BuiltinUniform::None\)\s*return builtin\(n\.builtin, out\);/);
+  assert.match(body(bridge, 'bool builtin(BuiltinUniform b, UniformValue& out) const'), /switch \(b\)/);
   assert.doesNotMatch(bridge, /programUniform\(mState, std::string\(name\)\)|leafUniform\(mState, std::string\(name\)/);
   // The subclasses' own values go through special(), asked first on both paths: a subclass that
   // overrode uniform() would be bypassed by the scene's uniformId() path.
@@ -237,4 +238,95 @@ test('OT3-983 (11-30): a draw asks only for the uniforms GL reads, finds its sha
   assert.match(rec, /d\.streams\.clear\(\);\s*d\.primitives\.clear\(\);/);
   assert.doesNotMatch(rec, /^\s*DrawSource d;/m);
   assert.match(bridge, /std::unordered_set<const void\*> mWatched;/);
+});
+
+test('OT3-983 (b7c67860): OSG\'s per-draw state calls stop before WebGL while the hidden context is quiet', opts, () => {
+  // b7c67860: 1540 draws at balmora-street, frameMs 43.0 of which drawMs (Scene::draw) 21.4: about
+  // 14 us a draw went to OSG's draw traversal around the recording, mostly its state apply into the
+  // hidden WebGL2 context (glUniform* for the matrices and the material, glBindVertexArray with
+  // emscripten's getParameter after it, program, mode and blend/depth/cull/mask switches), each a
+  // wasm -> JS call that nothing reads while WebGPU owns the scene.
+  const hpp = read('wg_glquiet.hpp');
+  const list = hpp.slice(hpp.indexOf('#define OMW_WG_QUIET_EXT_CALLS(X)'), hpp.indexOf('inline std::uint64_t gSkippedStateCalls'));
+  for (const name of ['glUseProgram', 'glUniform4fv', 'glUniformMatrix4fv', 'glUniformMatrix3fv', 'glUniform1i', 'glUniform1ui',
+    'glBindVertexArray', 'glBlendFuncSeparate', 'glBlendEquation', 'glBlendEquationSeparate', 'glBlendColor'])
+    assert.match(list, new RegExp(`X\\(${name}\\)`), name);
+  // Never anything that creates, sizes, binds an object or queries: those must still reach GL.
+  for (const name of ['glBindTexture', 'glActiveTexture', 'glBindBuffer', 'glBindFramebuffer', 'glGetUniformLocation', 'glLinkProgram', 'glTexStorage2D', 'glViewport'])
+    assert.doesNotMatch(list, new RegExp(`X\\(${name}\\)`), name);
+  assert.match(hpp, /class QuietExtensions/);
+
+  // The direct calls: native definitions that forward unless quiet (wg_readpixels.cpp's mechanism).
+  const cpp = read('wg_glquiet.cpp');
+  for (const [name, args] of [['glEnable', 'cap'], ['glDisable', 'cap'], ['glDepthFunc', 'func'], ['glDepthMask', 'flag'],
+    ['glDepthRangef', 'n, f'], ['glCullFace', 'mode'], ['glFrontFace', 'mode'], ['glColorMask', 'r, g, b, a'],
+    ['glPolygonOffset', 'factor, units'], ['glBlendFunc', 'sfactor, dfactor'], ['glStencilFunc', 'func, ref, mask'],
+    ['glStencilOp', 'fail, zfail, zpass'], ['glStencilMask', 'mask'], ['glLineWidth', 'width']])
+    assert.match(cpp, new RegExp(`void ${name}\\([^)]*\\)\\s*\\{\\s*OMW_WG_QUIET_DIRECT\\(emscripten_${name}\\(${args}\\)\\);`), name);
+  assert.match(cpp, /if \(gStateQuiet\)\s*\\\s*\{\s*\\\s*\+\+omw::wg::glquiet::gSkippedStateCalls;\s*\\\s*return;/);
+  // Quiet from the install on, loud again on a loss.
+  assert.match(cpp, /gInstalled = true;\s*gStateQuiet = true;/);
+  assert.match(body(cpp, 'void hiddenGlLoud()'), /gStateQuiet = false;/);
+  assert.match(body(cpp, 'bool hiddenGlQuiet()'), /return gStateQuiet;/);
+
+  // The bridge swaps the context's GLExtensions pointers at each frame start and each swap.
+  const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
+  assert.match(bridge, /omw::wg::glquiet::QuietExtensions<osg::GLExtensions> gQuietExtensions;/);
+  const sync = body(bridge, 'void syncGlQuiet(osg::State* state)');
+  assert.match(sync, /osg::GLExtensions::Get\(state->getContextID\(\), false\)/);
+  assert.match(sync, /gQuietExtensions\.silence\(\*ext\);/);
+  assert.match(sync, /gQuietExtensions\.restore\(\*ext\);/);
+  assert.match(body(bridge, 'bool Recorder::ensureFrame(osg::RenderInfo& info)'), /syncGlQuiet\(&state\);/);
+  assert.match(body(bridge, 'void swapBuffersImplementation(osg::GraphicsContext* gc) override'), /syncGlQuiet\(gc->getState\(\)\);/);
+
+  // Counted per frame on the perf line.
+  const perf = read('wg_perf.hpp');
+  assert.match(perf, /std::uint64_t glSkipped = 0;/);
+  assert.match(perf, /opaqueDepth=%\.2f glSkipped=%\.1f"/);
+  const end = body(read('wgpu_scene.cpp'), 'void Scene::endFrame()');
+  assert.match(end, /I\.perf\.glSkipped = glSkipped - I\.glSkippedSeen;/);
+  assert.match(end, /globalThis\.__omwWgpuPerf\.glSkipped = \$0;/);
+});
+
+test('OT3-983 (b7c67860): the bridge casts state attributes by dynamic type and builds the draw matrices on first ask', opts, () => {
+  const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
+  // glStateOf: nine dynamic_casts per draw before (osg::Object's virtual base: the runtime's slow path).
+  const gs = body(bridge, 'GlDrawState glStateOf(const osg::State& state)');
+  assert.doesNotMatch(gs, /dynamic_cast/);
+  for (const c of ['blendFunc', 'blendEquation', 'depth', 'autoDepth', 'cullFace', 'frontFace', 'colorMask', 'polygonOffset'])
+    assert.match(gs, new RegExp(`gCasts\\.${c}\\.cast\\(`), c);
+  assert.match(bridge, /Cache<SceneUtil::AutoDepth, osg::Depth> autoDepth;/);
+  assert.doesNotMatch(body(bridge, 'std::uint32_t attribDivisor(const osg::State* state, unsigned index)'), /dynamic_cast/);
+  const si = body(bridge, 'class StateInputs : public DrawInputs');
+  assert.doesNotMatch(si, /dynamic_cast/);
+  assert.match(si, /gCasts\.clipControl\.cast\(/);
+  assert.match(si, /gCasts\.texture\.cast\(a\)/);
+  // The cull visitor asks twice per culled drawable whether it has the recorder's callback.
+  assert.doesNotMatch(bridge, /dynamic_cast<RecorderCallback\*>/);
+  assert.match(bridge, /class RecorderCallback final : public osg::Drawable::DrawCallback/);
+  assert.match(bridge, /typeid\(\*cb\) == typeid\(RecorderCallback\) \? static_cast<RecorderCallback\*>\(cb\) : nullptr/);
+
+  // The constructor copies the two matrices and computes nothing (before: remap, a matrix product,
+  // an inverse and 57 double->float conversions per draw, asked or not).
+  const ctor = si.slice(si.indexOf('StateInputs(osg::State& state, const PassConvention& conv)'), si.indexOf('static void remap('));
+  assert.doesNotMatch(ctor, /invert|remap\(|toFloats|\* proj/);
+  assert.match(ctor, /mModelViewD\(state\.getModelViewMatrix\(\)\)/);
+  assert.match(ctor, /mProjectionGl\(state\.getProjectionMatrix\(\)\)/);
+  const b = body(bridge, 'bool builtin(BuiltinUniform b, UniformValue& out) const');
+  assert.match(b, /if \(!\(mHave & kHaveMvp\)\)/);
+  assert.match(b, /mNormal = gNormalMemo\.get\(mModelViewD\.ptr\(\), \[&\] \{/);
+  assert.match(body(bridge, 'const RemappedProjection& projection() const'), /remapped\(gProjectionMemo, mProjectionGl\.ptr\(\), mProjection\);/);
+  // OpenMW's projectionMatrix uniform goes through its own memo (the same per camera).
+  assert.match(body(bridge, 'bool lookup(const UniformName& n, UniformValue& out) const'), /remapped\(gProjectionUniformMemo, gl, mProjectionUniform\)/);
+});
+
+test('OT3-983 (b7c67860): a draw binds the per-draw and per-vertex slots only when its pipeline reads them', opts, () => {
+  const draw = body(read('wgpu_scene.cpp'), 'bool Scene::draw(const DrawSource& draw)');
+  assert.match(draw, /const std::uint32_t reads = vertexBuffersRead\(key\.attributes\);/);
+  assert.match(draw, /if \(readsVertexBuffer\(reads, PerVertexBuffer\) && I\.encState\.vertexBuffer\(PerVertexBuffer,/);
+  assert.match(draw, /if \(readsVertexBuffer\(reads, PerDrawBuffer\) && I\.encState\.vertexBuffer\(PerDrawBuffer,/);
+  // An unread slot is a hole in the pipeline (stepMode Undefined, no attributes): nothing to bind.
+  const scene = read('wgpu_scene.cpp');
+  const pipe = scene.slice(scene.indexOf('WGPURenderPipeline pipelineFor('), scene.indexOf('void dumpDraw('));
+  assert.match(pipe, /buffers\[b\]\.stepMode = attrs\[b\]\.empty\(\) \? WGPUVertexStepMode_Undefined/);
 });

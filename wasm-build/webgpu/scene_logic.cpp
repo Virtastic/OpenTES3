@@ -1878,6 +1878,15 @@ namespace OmwWgpu
         return elementStride;
     }
 
+    std::uint32_t vertexBuffersRead(const std::vector<VertexAttributeDesc>& attributes)
+    {
+        std::uint32_t mask = 0;
+        for (const VertexAttributeDesc& a : attributes)
+            if (a.buffer < VertexBufferCount)
+                mask |= 1u << a.buffer;
+        return mask;
+    }
+
     std::uint32_t drawInstanceCount(std::uint32_t primitiveInstances, bool hasPerInstance, std::size_t perInstanceElements)
     {
         std::uint64_t n = std::max<std::uint32_t>(1u, primitiveInstances);

@@ -154,6 +154,7 @@ static void window()
     f.uniformLookups = 147605;
     f.encoderCalls = 20000;
     f.encoderSkipped = 5000;
+    f.glSkipped = 6000; // b7c67860 follow-up: ~4 OSG state calls a draw no longer reach WebGL
     w.add(f);
     f.frameMs = 80.0;
     f.pipelinesCreated = 0;
@@ -171,7 +172,7 @@ static void window()
               0)
         == 0);
     CHECK(line.find("uniformBlocks=5570.0 reused=570.0 uniformKiB=2048.0 lookups=147605.0 encoder=20000.0 skipped=5000.0 "
-                    "geometryUploads=0.00 opaqueDepth=0.50")
+                    "geometryUploads=0.00 opaqueDepth=0.50 glSkipped=6000.0")
         != std::string::npos);
     w.restart(6000.0);
     CHECK(w.frames() == 0);
@@ -192,8 +193,115 @@ static void blockReuse()
     CHECK(m.reusable(2, true) && m.chunk == 1 && m.offset == 0);
 }
 
+// OT3-983 (b7c67860 follow-up): the per-draw casts of the state's attributes. The cache must give
+// exactly what dynamic_cast gives, for every object of a type it has seen (any address), for an
+// unrelated type (null), across a virtual base (osg::Object : virtual osg::Referenced) and for a
+// cast whose result is not at the source address.
+namespace castfixture
+{
+    struct Referenced
+    {
+        virtual ~Referenced() = default;
+        int refs = 0;
+    };
+    struct Object : virtual Referenced
+    {
+        int name = 0;
+    };
+    struct Attribute : Object
+    {
+        int type = 0;
+    };
+    struct Blend : Attribute
+    {
+        int src = 1, dst = 2;
+    };
+    struct Depth : Attribute
+    {
+        double zNear = 0.0, zFar = 1.0;
+    };
+    struct AutoDepth : Depth
+    {
+        bool reversed = true;
+    };
+    struct Other
+    {
+        virtual ~Other() = default;
+        double pad[3] = { 0, 0, 0 };
+    };
+    struct Mixed : Other, Depth // Depth (and its Attribute) is not at Mixed's address
+    {
+        int extra = 7;
+    };
+}
+
+static void typeCasts()
+{
+    using namespace castfixture;
+    TypeCastCache<Depth, Attribute> toDepth;
+    TypeCastCache<AutoDepth, Depth> toAuto;
+    TypeCastCache<Other, Attribute> toOther;
+    Blend b1, b2;
+    Depth d1, d2;
+    AutoDepth a1, a2;
+    Mixed m1, m2;
+    const Attribute* all[] = { &b1, &d1, &a1, &m1, &b2, &d2, &a2, &m2, &d1, &a1 };
+    for (int round = 0; round < 3; ++round)
+        for (const Attribute* at : all)
+        {
+            CHECK(toDepth.cast(at) == dynamic_cast<const Depth*>(at));
+            CHECK(toOther.cast(at) == dynamic_cast<const Other*>(at));
+            const Depth* d = dynamic_cast<const Depth*>(at);
+            if (d)
+                CHECK(toAuto.cast(d) == dynamic_cast<const AutoDepth*>(d));
+        }
+    // The cross-cast really moves the pointer (Other sits before Depth in Mixed), and the cache does too.
+    CHECK(static_cast<const void*>(toOther.cast(&m2)) != static_cast<const void*>(static_cast<const Attribute*>(&m2)));
+    CHECK(toOther.cast(&m2) == static_cast<const Other*>(&m2));
+    CHECK(toDepth.cast(&b1) == nullptr && toDepth.cast(nullptr) == nullptr);
+    // Four dynamic types per cache: one real cast each, everything after that a hit.
+    CHECK(toDepth.misses() == 4u);
+    CHECK(toOther.misses() == 4u);
+    CHECK(toAuto.misses() == 3u); // Depth, AutoDepth, Mixed
+    CHECK(toDepth.hits() > 20);
+    // More dynamic types than entries: still exact, only more real casts.
+    TypeCastCache<Depth, Attribute, 2> small;
+    for (int round = 0; round < 3; ++round)
+        for (const Attribute* at : all)
+            CHECK(small.cast(at) == dynamic_cast<const Depth*>(at));
+}
+
+static void valueMemo()
+{
+    ValueMemo<3, double> memo;
+    int computed = 0;
+    const double a[3] = { 1.0, 2.0, 3.0 }, b[3] = { 1.0, 2.0, 4.0 };
+    auto sum = [&](const double* k) {
+        return [&computed, k] {
+            ++computed;
+            return k[0] + k[1] + k[2];
+        };
+    };
+    CHECK_NEAR(memo.get(a, sum(a)), 6.0, 0.0);
+    CHECK_NEAR(memo.get(a, sum(a)), 6.0, 0.0);
+    CHECK(computed == 1);
+    CHECK_NEAR(memo.get(b, sum(b)), 7.0, 0.0); // other bits: computed again
+    CHECK_NEAR(memo.get(a, sum(a)), 6.0, 0.0); // one entry: a again is a miss
+    CHECK(computed == 3);
+    const double z[3] = { 0.0, 0.0, 0.0 }, nz[3] = { -0.0, 0.0, 0.0 };
+    memo.get(z, sum(z));
+    memo.get(nz, sum(nz)); // -0.0 is other bits: a miss, never a wrong hit
+    CHECK(computed == 5);
+    memo.reset();
+    memo.get(nz, sum(nz));
+    CHECK(computed == 6);
+    CHECK(memo.hits() == 1u);
+}
+
 int main()
 {
+    typeCasts();
+    valueMemo();
     names();
     encoderState();
     drawLoop();

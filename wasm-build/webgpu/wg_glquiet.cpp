@@ -30,11 +30,21 @@
 // changed. Probes: _omw_wg_glq_asked_bytes(), _omw_wg_glq_kept_bytes(), _omw_wg_glq_draws().
 //
 // UNBUILT when written: em++ -fsyntax-only only; the first OMW_WEBGPU=1 bake is its link check.
+//
+// OT3-983 (b7c67860 follow-up): OSG's per-draw state calls stop here too while quiet (wg_glquiet.hpp
+// "OSG's per-draw state traffic"). The direct ones are defined below as native functions: emscripten
+// links a native glX over its JS library's (the wg_readpixels.cpp mechanism), so every direct caller
+// (State::applyMode's glEnable/glDisable, Depth/CullFace/FrontFace/ColorMask/PolygonOffset/BlendFunc/
+// Stencil apply) lands here and returns before the JS crossing; emscripten_glX is still the real
+// call, used whenever the context is loud (a WebGL2 page never installs quiet, so its every call
+// forwards). The calls through osg::GLExtensions (uniforms, program, VAO, blend separate/equation/
+// colour) are swapped by the bridge (osg_wgpu_bridge.cpp syncGlQuiet, QuietExtensions).
 
 #include "wg_api.hpp"
 #include "wg_device.hpp"
 #include "wg_glquiet.hpp"
 
+#include <GLES3/gl3.h>
 #include <emscripten/emscripten.h>
 
 #include <cstdio>
@@ -45,6 +55,8 @@ namespace
 
     Stats gStats;
     bool gInstalled = false;
+    // OT3-983: OSG's state calls are swallowed (installed and not loud again).
+    bool gStateQuiet = false;
     unsigned gFrame = 0;
     unsigned gLastLogFrame = 0;
     double gLoggedAsked = -1;
@@ -201,6 +213,61 @@ EM_JS(int, omw_wg_glq_install_js, (), {
     return 1;
 });
 
+// ---- OT3-983: the direct state calls (see the file comment) -------------------------------------------
+extern "C"
+{
+    void emscripten_glEnable(GLenum cap);
+    void emscripten_glDisable(GLenum cap);
+    void emscripten_glDepthFunc(GLenum func);
+    void emscripten_glDepthMask(GLboolean flag);
+    void emscripten_glDepthRangef(GLfloat n, GLfloat f);
+    void emscripten_glCullFace(GLenum mode);
+    void emscripten_glFrontFace(GLenum mode);
+    void emscripten_glColorMask(GLboolean r, GLboolean g, GLboolean b, GLboolean a);
+    void emscripten_glPolygonOffset(GLfloat factor, GLfloat units);
+    void emscripten_glBlendFunc(GLenum sfactor, GLenum dfactor);
+    void emscripten_glStencilFunc(GLenum func, GLint ref, GLuint mask);
+    void emscripten_glStencilOp(GLenum fail, GLenum zfail, GLenum zpass);
+    void emscripten_glStencilMask(GLuint mask);
+    void emscripten_glLineWidth(GLfloat width);
+}
+
+// While quiet: counted and dropped; otherwise the real call. Only state that a draw, a clear or a
+// blit reads, which the quiet context never does.
+#define OMW_WG_QUIET_DIRECT(call)                                                                  \
+    do                                                                                             \
+    {                                                                                              \
+        if (gStateQuiet)                                                                           \
+        {                                                                                          \
+            ++omw::wg::glquiet::gSkippedStateCalls;                                                \
+            return;                                                                                \
+        }                                                                                          \
+        call;                                                                                      \
+    } while (0)
+
+extern "C"
+{
+    void glEnable(GLenum cap) { OMW_WG_QUIET_DIRECT(emscripten_glEnable(cap)); }
+    void glDisable(GLenum cap) { OMW_WG_QUIET_DIRECT(emscripten_glDisable(cap)); }
+    void glDepthFunc(GLenum func) { OMW_WG_QUIET_DIRECT(emscripten_glDepthFunc(func)); }
+    void glDepthMask(GLboolean flag) { OMW_WG_QUIET_DIRECT(emscripten_glDepthMask(flag)); }
+    void glDepthRangef(GLfloat n, GLfloat f) { OMW_WG_QUIET_DIRECT(emscripten_glDepthRangef(n, f)); }
+    void glCullFace(GLenum mode) { OMW_WG_QUIET_DIRECT(emscripten_glCullFace(mode)); }
+    void glFrontFace(GLenum mode) { OMW_WG_QUIET_DIRECT(emscripten_glFrontFace(mode)); }
+    void glColorMask(GLboolean r, GLboolean g, GLboolean b, GLboolean a)
+    {
+        OMW_WG_QUIET_DIRECT(emscripten_glColorMask(r, g, b, a));
+    }
+    void glPolygonOffset(GLfloat factor, GLfloat units) { OMW_WG_QUIET_DIRECT(emscripten_glPolygonOffset(factor, units)); }
+    void glBlendFunc(GLenum sfactor, GLenum dfactor) { OMW_WG_QUIET_DIRECT(emscripten_glBlendFunc(sfactor, dfactor)); }
+    void glStencilFunc(GLenum func, GLint ref, GLuint mask) { OMW_WG_QUIET_DIRECT(emscripten_glStencilFunc(func, ref, mask)); }
+    void glStencilOp(GLenum fail, GLenum zfail, GLenum zpass) { OMW_WG_QUIET_DIRECT(emscripten_glStencilOp(fail, zfail, zpass)); }
+    void glStencilMask(GLuint mask) { OMW_WG_QUIET_DIRECT(emscripten_glStencilMask(mask)); }
+    void glLineWidth(GLfloat width) { OMW_WG_QUIET_DIRECT(emscripten_glLineWidth(width)); }
+}
+
+#undef OMW_WG_QUIET_DIRECT
+
 EM_JS(void, omw_wg_glq_loud_js, (), {
     if (typeof GLctx !== "undefined" && GLctx && GLctx.__omwGlQuiet) GLctx.__omwGlQuiet.on = false;
 });
@@ -245,6 +312,7 @@ namespace omw::wg
             if (omw_wg_glq_install_js() == 0)
                 return; // no GL context yet
             gInstalled = true;
+            gStateQuiet = true;
             std::printf("[gpu] hidden GL quiet: on (frame %u): RTT and texture storage 1x1, uploads, draws and "
                         "clears skipped while WebGPU owns the scene\n",
                 gFrame);
@@ -258,17 +326,30 @@ namespace omw::wg
         gLoggedAsked = gStats.asked();
         gLoggedDraws = gStats.draws;
         std::printf("[gpu] hidden GL: kept %.1f of %.1f MiB (textures %.1f/%.1f, renderbuffers %.1f/%.1f, buffers "
-                    "%.1f/%.1f); skipped: uploads %llu (%.1f MiB), draws %llu, clears %llu, blits %llu\n",
+                    "%.1f/%.1f); skipped: uploads %llu (%.1f MiB), draws %llu, clears %llu, blits %llu, "
+                    "state calls %llu\n",
             mib(gStats.kept()), mib(gStats.asked()), mib(gStats.texKept), mib(gStats.texAsked), mib(gStats.rbKept),
             mib(gStats.rbAsked), mib(gStats.bufKept), mib(gStats.bufAsked),
             static_cast<unsigned long long>(gStats.uploadsSkipped), mib(gStats.uploadsSkippedBytes),
             static_cast<unsigned long long>(gStats.draws), static_cast<unsigned long long>(gStats.clears),
-            static_cast<unsigned long long>(gStats.blits));
+            static_cast<unsigned long long>(gStats.blits),
+            static_cast<unsigned long long>(glquiet::gSkippedStateCalls));
     }
 
     void hiddenGlLoud()
     {
+        gStateQuiet = false;
         if (gInstalled)
             omw_wg_glq_loud_js();
+    }
+
+    bool hiddenGlQuiet()
+    {
+        return gStateQuiet;
+    }
+
+    std::uint64_t hiddenGlSkippedCalls()
+    {
+        return glquiet::gSkippedStateCalls;
     }
 }

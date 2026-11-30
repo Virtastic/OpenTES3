@@ -634,6 +634,7 @@ namespace OmwWgpu
         omw::wg::perf::FramePerf perf;
         omw::wg::perf::PerfWindow perfWindow{ 5000.0 };
         double frameStartMs = 0;
+        std::uint64_t glSkippedSeen = 0; // OT3-983: omw::wg::hiddenGlSkippedCalls() at the last frame end
         // Increments at every beginFrame (a second scene frame with the same OSG frame number too).
         std::uint64_t frameSerial = 0;
         double lastLogTime = 0;
@@ -2465,6 +2466,11 @@ namespace OmwWgpu
             I.perf.frameMs = now - I.frameStartMs;
             I.perf.encoderCalls += I.encState.issued();
             I.perf.encoderSkipped += I.encState.skipped();
+            // OT3-983 (b7c67860 follow-up): OSG state calls the quiet hidden context swallowed since
+            // the previous frame's end (the draw traversal between: this frame's).
+            const std::uint64_t glSkipped = omw::wg::hiddenGlSkippedCalls();
+            I.perf.glSkipped = glSkipped - I.glSkippedSeen;
+            I.glSkippedSeen = glSkipped;
             I.perfWindow.add(I.perf);
             if (I.perfWindow.due(now))
             {
@@ -2489,6 +2495,7 @@ namespace OmwWgpu
                 // EM_ASM takes at most 16 arguments ($0..$15): a $16 is "ReferenceError: $16 is not defined"
                 // every publish (s992 on 6ad759d4), so the 17th value is set by a call of its own.
                 EM_ASM({ globalThis.__omwWgpuPerf.opaqueDepth = $0; }, v[16]);
+                EM_ASM({ globalThis.__omwWgpuPerf.glSkipped = $0; }, w.avg(&FramePerf::glSkipped));
                 // clang-format on
                 I.perfWindow.restart(now);
             }
@@ -2888,10 +2895,12 @@ namespace OmwWgpu
         if (I.dumping())
             I.dumpDraw(*prog, *draw.inputs, key, vs->reflection.inputs);
         // OT3-983: only what the pass does not already have bound (the constant attribute, a mesh
-        // drawn again in a row, the pipeline of a run of one material).
-        if (I.encState.vertexBuffer(PerVertexBuffer, vbuf, voff, WGPU_WHOLE_SIZE))
+        // drawn again in a row, the pipeline of a run of one material), and only the slots the
+        // pipeline reads (b7c67860 follow-up: the per-draw slot was bound for every draw).
+        const std::uint32_t reads = vertexBuffersRead(key.attributes);
+        if (readsVertexBuffer(reads, PerVertexBuffer) && I.encState.vertexBuffer(PerVertexBuffer, vbuf, voff, WGPU_WHOLE_SIZE))
             wgpuRenderPassEncoderSetVertexBuffer(I.pass, PerVertexBuffer, vbuf, voff, WGPU_WHOLE_SIZE);
-        if (I.encState.vertexBuffer(PerDrawBuffer, dbuf, doff, WGPU_WHOLE_SIZE))
+        if (readsVertexBuffer(reads, PerDrawBuffer) && I.encState.vertexBuffer(PerDrawBuffer, dbuf, doff, WGPU_WHOLE_SIZE))
             wgpuRenderPassEncoderSetVertexBuffer(I.pass, PerDrawBuffer, dbuf, doff, WGPU_WHOLE_SIZE);
         if (usesConstant && I.encState.vertexBuffer(ConstantBuffer, I.constantAttrib, 0, 16))
             wgpuRenderPassEncoderSetVertexBuffer(I.pass, ConstantBuffer, I.constantAttrib, 0, 16);

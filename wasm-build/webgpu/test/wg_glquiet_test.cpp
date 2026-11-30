@@ -196,8 +196,127 @@ static void tierTotals()
     CHECK_NEAR(s.kept(), 0.0, 0.0);
 }
 
+// OT3-983 (b7c67860 follow-up): OSG's per-draw state calls through osg::GLExtensions. A stand-in
+// with the members QuietExtensions swaps (the uniform, program, VAO and blend entry points; the
+// ones checked here have OSG's signatures), each pointing at a counting "WebGL" function.
+namespace fakegl
+{
+    int calls = 0;
+    void uniform4fv(int, int, const float*) { ++calls; }
+    void uniformMatrix4fv(int, int, unsigned char, const float*) { ++calls; }
+    void uniform1i(int, int) { ++calls; }
+    void useProgram(unsigned) { ++calls; }
+    void bindVertexArray(unsigned) { ++calls; }
+    void blendColor(float, float, float, float) { ++calls; }
+    void blendFuncSeparate(unsigned, unsigned, unsigned, unsigned) { ++calls; }
+    void other(int) { ++calls; }
+    void reResolved(unsigned) { ++calls; }
+
+    struct Extensions
+    {
+        void (*glUseProgram)(unsigned) = &useProgram;
+        void (*glUniform1f)(int, float) = nullptr; // a context without it: stays null
+        void (*glUniform2f)(int) = &other;
+        void (*glUniform3f)(int) = &other;
+        void (*glUniform4f)(int) = &other;
+        void (*glUniform1i)(int, int) = &uniform1i;
+        void (*glUniform2i)(int) = &other;
+        void (*glUniform3i)(int) = &other;
+        void (*glUniform4i)(int) = &other;
+        void (*glUniform1fv)(int) = &other;
+        void (*glUniform2fv)(int) = &other;
+        void (*glUniform3fv)(int) = &other;
+        void (*glUniform4fv)(int, int, const float*) = &uniform4fv;
+        void (*glUniform1iv)(int) = &other;
+        void (*glUniform2iv)(int) = &other;
+        void (*glUniform3iv)(int) = &other;
+        void (*glUniform4iv)(int) = &other;
+        void (*glUniformMatrix2fv)(int) = &other;
+        void (*glUniformMatrix3fv)(int) = &other;
+        void (*glUniformMatrix4fv)(int, int, unsigned char, const float*) = &uniformMatrix4fv;
+        void (*glUniformMatrix2x3fv)(int) = &other;
+        void (*glUniformMatrix3x2fv)(int) = &other;
+        void (*glUniformMatrix2x4fv)(int) = &other;
+        void (*glUniformMatrix4x2fv)(int) = &other;
+        void (*glUniformMatrix3x4fv)(int) = &other;
+        void (*glUniformMatrix4x3fv)(int) = &other;
+        void (*glUniform1ui)(int) = &other;
+        void (*glUniform2ui)(int) = &other;
+        void (*glUniform3ui)(int) = &other;
+        void (*glUniform4ui)(int) = &other;
+        void (*glUniform1uiv)(int) = &other;
+        void (*glUniform2uiv)(int) = &other;
+        void (*glUniform3uiv)(int) = &other;
+        void (*glUniform4uiv)(int) = &other;
+        void (*glBindVertexArray)(unsigned) = &bindVertexArray;
+        void (*glBlendFuncSeparate)(unsigned, unsigned, unsigned, unsigned) = &blendFuncSeparate;
+        void (*glBlendEquation)(int) = &other;
+        void (*glBlendEquationSeparate)(int) = &other;
+        void (*glBlendColor)(float, float, float, float) = &blendColor;
+        // Not in the list: a query and an upload path keep working while quiet.
+        void (*glGetUniformLocation)(int) = &other;
+        void (*glTexStorage2D)(int) = &other;
+    };
+
+    // One draw's worth of OSG state traffic: 3 matrices + 2 material uniforms, a sampler unit, the
+    // VAO, a program switch, a blend change; then a query and an upload.
+    void drawTraffic(const Extensions& e)
+    {
+        const float m[16] = {};
+        for (int i = 0; i < 3; ++i)
+            e.glUniformMatrix4fv(i, 1, 0, m);
+        e.glUniform4fv(3, 1, m);
+        e.glUniform4fv(4, 1, m);
+        e.glUniform1i(5, 0);
+        e.glBindVertexArray(7);
+        e.glUseProgram(2);
+        e.glBlendFuncSeparate(1, 2, 3, 4);
+        e.glBlendColor(0, 0, 0, 1);
+        e.glGetUniformLocation(0);
+        e.glTexStorage2D(0);
+    }
+}
+
+static void stateCallsQuiet()
+{
+    using fakegl::Extensions;
+    Extensions e;
+    QuietExtensions<Extensions> q;
+    fakegl::calls = 0;
+    fakegl::drawTraffic(e);
+    CHECK(fakegl::calls == 12); // loud: every call reaches "WebGL"
+
+    const std::uint64_t before = gSkippedStateCalls;
+    q.silence(e);
+    CHECK(q.quiet());
+    CHECK(e.glUniform1f == nullptr); // nothing to call: stays null (OSG tests some pointers)
+    CHECK(e.glUniform2f != &fakegl::other && e.glGetUniformLocation == &fakegl::other);
+    fakegl::calls = 0;
+    fakegl::drawTraffic(e);
+    CHECK(fakegl::calls == 2); // only the query and the upload
+    CHECK(gSkippedStateCalls - before == 10);
+
+    q.silence(e); // idempotent: the originals are not overwritten by the stubs
+    e.glBindVertexArray = &fakegl::reResolved; // OSG re-resolved one meanwhile
+    q.restore(e);
+    CHECK(!q.quiet());
+    CHECK(e.glUseProgram == &fakegl::useProgram);
+    CHECK(e.glUniform4fv == &fakegl::uniform4fv);
+    CHECK(e.glUniformMatrix4fv == &fakegl::uniformMatrix4fv);
+    CHECK(e.glUniform4uiv == &fakegl::other);
+    CHECK(e.glBlendColor == &fakegl::blendColor);
+    CHECK(e.glBindVertexArray == &fakegl::reResolved); // left as OSG set it
+    CHECK(e.glUniform1f == nullptr);
+    fakegl::calls = 0;
+    fakegl::drawTraffic(e);
+    CHECK(fakegl::calls == 12); // loud again: everything forwards
+    q.restore(e); // a second restore changes nothing
+    CHECK(e.glUseProgram == &fakegl::useProgram);
+}
+
 int main()
 {
+    stateCallsQuiet();
     texelSizes();
     shadowCascade();
     completenessKept();

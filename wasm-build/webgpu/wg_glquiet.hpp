@@ -38,6 +38,7 @@
 #pragma once
 
 #include <cstdint>
+#include <type_traits>
 
 namespace omw::wg::glquiet
 {
@@ -423,5 +424,134 @@ namespace omw::wg::glquiet
                     break;
             }
         }
+    };
+
+    // ---- OT3-983 (b7c67860 follow-up): OSG's per-draw state traffic ----------------------------
+    // Quiet above stops the hidden context's storage, uploads and draws. Everything OSG applies
+    // AROUND a recorded draw still reached WebGL: osg::State's apply of each leaf (RenderLeaf::
+    // render) uploads the drawable's uniforms (PerContextProgram::apply -> glUniform*: the material,
+    // and the model-view, normal and model-view-projection matrices of every draw), binds its VAO
+    // (Drawable::draw -> glBindVertexArray, plus the getParameter emscripten's FULL_ES glue does after
+    // each bind), switches programs, modes and the blend/depth/cull/mask state. Each is a wasm -> JS
+    // call, a WebGL validation and a command for the GPU process; F48's count (engine.cpp) was ~6
+    // per draw on WebGL2, 43% of them uniforms. While WebGPU owns the scene nothing ever reads the
+    // results: the hidden context draws, clears and blits nothing, and the bridge reads OSG's own
+    // bookkeeping (State::getLastApplied*, PerContextProgram's last-applied uniform list, which OSG
+    // keeps exactly as before), never GL. So while quiet those calls stop before they cross into JS:
+    //   - through osg::GLExtensions function pointers (OSG resolves them with eglGetProcAddress to
+    //     emscripten_glX): QuietExtensions swaps the members below for no-op stubs (the bridge does
+    //     it on the context's GLExtensions the frame quiet starts, and puts them back when loud);
+    //   - direct calls (glEnable, glDepthFunc, ...: OSG's Depth/CullFace/ColorMask/... apply, State's
+    //     applyMode): wg_glquiet.cpp defines them natively (the wg_readpixels.cpp mechanism) and
+    //     forwards to emscripten_glX unless quiet.
+    // Kept: everything that creates, sizes or binds an object (texture binds: a texImage after them
+    // must reach the right texture; buffers, framebuffers, viewport, pixel store), and every query.
+    // Loud again (a device loss): the originals come back; the hidden context then holds stale
+    // uniforms and program as it already holds 1x1 storage and empty buffers, until the page's
+    // recovery reloads.
+#define OMW_WG_QUIET_EXT_CALLS(X)                                                                  \
+    X(glUseProgram)                                                                                \
+    X(glUniform1f)                                                                                 \
+    X(glUniform2f)                                                                                 \
+    X(glUniform3f)                                                                                 \
+    X(glUniform4f)                                                                                 \
+    X(glUniform1i)                                                                                 \
+    X(glUniform2i)                                                                                 \
+    X(glUniform3i)                                                                                 \
+    X(glUniform4i)                                                                                 \
+    X(glUniform1fv)                                                                                \
+    X(glUniform2fv)                                                                                \
+    X(glUniform3fv)                                                                                \
+    X(glUniform4fv)                                                                                \
+    X(glUniform1iv)                                                                                \
+    X(glUniform2iv)                                                                                \
+    X(glUniform3iv)                                                                                \
+    X(glUniform4iv)                                                                                \
+    X(glUniformMatrix2fv)                                                                          \
+    X(glUniformMatrix3fv)                                                                          \
+    X(glUniformMatrix4fv)                                                                          \
+    X(glUniformMatrix2x3fv)                                                                        \
+    X(glUniformMatrix3x2fv)                                                                        \
+    X(glUniformMatrix2x4fv)                                                                        \
+    X(glUniformMatrix4x2fv)                                                                        \
+    X(glUniformMatrix3x4fv)                                                                        \
+    X(glUniformMatrix4x3fv)                                                                        \
+    X(glUniform1ui)                                                                                \
+    X(glUniform2ui)                                                                                \
+    X(glUniform3ui)                                                                                \
+    X(glUniform4ui)                                                                                \
+    X(glUniform1uiv)                                                                               \
+    X(glUniform2uiv)                                                                               \
+    X(glUniform3uiv)                                                                               \
+    X(glUniform4uiv)                                                                               \
+    X(glBindVertexArray)                                                                           \
+    X(glBlendFuncSeparate)                                                                         \
+    X(glBlendEquation)                                                                             \
+    X(glBlendEquationSeparate)                                                                     \
+    X(glBlendColor)
+
+    // The calls the stubs and wg_glquiet.cpp's native overrides swallowed (the "[gpu] hidden GL"
+    // line, the perf line's glSkipped=).
+    inline std::uint64_t gSkippedStateCalls = 0;
+
+    // A no-op with the signature of the function pointer type P (one per signature, shared by the
+    // members that have it).
+    template <class P>
+    struct Noop;
+    template <class R, class... A>
+    struct Noop<R (*)(A...)>
+    {
+        static R call(A...)
+        {
+            ++gSkippedStateCalls;
+            if constexpr (!std::is_void_v<R>)
+                return R();
+        }
+    };
+
+    // Holds the originals of an osg::GLExtensions-shaped object's members above while they point at
+    // the stubs. silence(): each non-null member is saved and replaced (a null one, a function the
+    // context lacks, stays null: OSG tests some of them); idempotent. restore(): each member that
+    // still holds its stub gets its original back (one OSG re-resolved meanwhile is left alone).
+    template <class Ext>
+    class QuietExtensions
+    {
+    public:
+        bool quiet() const { return mQuiet; }
+
+        void silence(Ext& e)
+        {
+            if (mQuiet)
+                return;
+#define OMW_WG_SILENCE(name)                                                                       \
+    mSaved.name = e.name;                                                                          \
+    if (e.name)                                                                                    \
+        e.name = &Noop<decltype(e.name)>::call;
+            OMW_WG_QUIET_EXT_CALLS(OMW_WG_SILENCE)
+#undef OMW_WG_SILENCE
+            mQuiet = true;
+        }
+
+        void restore(Ext& e)
+        {
+            if (!mQuiet)
+                return;
+#define OMW_WG_RESTORE(name)                                                                       \
+    if (e.name == &Noop<decltype(e.name)>::call)                                                   \
+        e.name = mSaved.name;
+            OMW_WG_QUIET_EXT_CALLS(OMW_WG_RESTORE)
+#undef OMW_WG_RESTORE
+            mQuiet = false;
+        }
+
+    private:
+        struct Saved
+        {
+#define OMW_WG_SAVED(name) decltype(Ext::name) name = nullptr;
+            OMW_WG_QUIET_EXT_CALLS(OMW_WG_SAVED)
+#undef OMW_WG_SAVED
+        };
+        Saved mSaved;
+        bool mQuiet = false;
     };
 }

@@ -1648,6 +1648,32 @@ int main()
         CHECK(cache.get(0, 2, [] { return GlBinding::Set; }) == GlBinding::Inactive);
     });
 
+    run("OT3-983 (b7c67860): a draw binds only the vertex buffer slots its pipeline reads", [] {
+        auto attr = [](std::uint32_t location, std::uint8_t buffer) {
+            VertexAttributeDesc d;
+            d.location = location;
+            d.buffer = buffer;
+            d.format = VertexFormat::Float32x4;
+            return d;
+        };
+        // An objects draw: position, normal, uv per vertex; the colour the geometry lacks from the
+        // constant. No BIND_OVERALL array: the per-draw slot is a hole in the pipeline, not bound.
+        const std::vector<VertexAttributeDesc> objects
+            = { attr(0, PerVertexBuffer), attr(2, PerVertexBuffer), attr(3, ConstantBuffer), attr(8, PerVertexBuffer) };
+        const std::uint32_t m = vertexBuffersRead(objects);
+        CHECK(readsVertexBuffer(m, PerVertexBuffer));
+        CHECK(!readsVertexBuffer(m, PerDrawBuffer));
+        CHECK(readsVertexBuffer(m, ConstantBuffer));
+        CHECK(!readsVertexBuffer(m, PerInstanceBuffer));
+        // A colour BIND_OVERALL (the per-draw element) and groundcover's per-instance streams.
+        const std::uint32_t g = vertexBuffersRead(
+            { attr(0, PerVertexBuffer), attr(3, PerDrawBuffer), attr(6, PerInstanceBuffer), attr(7, PerInstanceBuffer) });
+        CHECK(readsVertexBuffer(g, PerDrawBuffer) && readsVertexBuffer(g, PerInstanceBuffer));
+        CHECK(!readsVertexBuffer(g, ConstantBuffer));
+        CHECK_EQ(vertexBuffersRead({}), 0u); // no inputs (a fullscreen pass from vertex_index): nothing bound
+        CHECK_EQ(vertexBuffersRead({ attr(0, ConstantBuffer) }), 1u << ConstantBuffer);
+    });
+
     std::printf("%d checks, %d failed\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;
 }

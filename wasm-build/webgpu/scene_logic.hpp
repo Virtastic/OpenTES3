@@ -762,6 +762,18 @@ namespace OmwWgpu
     // GL reads the one value for every instance). An instanced draw binds them with stride 0
     // (WebGPU: every instance reads the same element); other draws keep the element stride.
     std::uint32_t vertexBufferStride(std::uint8_t buffer, std::uint32_t elementStride, bool instanced);
+    struct VertexAttributeDesc;
+    // OT3-983 (b7c67860 follow-up): the vertex buffer slots a pipeline's attributes read, as a mask
+    // of 1 << VertexBufferIndex. A slot no attribute reads is declared unused in the pipeline
+    // (stepMode Undefined), so a draw need not bind it: Scene::draw bound the per-draw slot on every
+    // draw (each geometry has its own buffer, so the encoder cache never skipped it), one
+    // setVertexBuffer (a wasm -> JS call and a Dawn command) per draw for nothing when no
+    // BIND_OVERALL array is read.
+    std::uint32_t vertexBuffersRead(const std::vector<VertexAttributeDesc>& attributes);
+    constexpr bool readsVertexBuffer(std::uint32_t mask, std::uint8_t buffer)
+    {
+        return (mask >> buffer) & 1u;
+    }
     // OT3-248: the instance count a primitive set is drawn with: its own (osg::PrimitiveSet::
     // getNumInstances, 0 meaning 1), clamped to the elements of the shortest per-instance stream
     // when the draw has any (GL reads past the array there; WebGPU validates and would drop the

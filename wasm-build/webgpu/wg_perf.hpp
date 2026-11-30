@@ -31,8 +31,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <string_view>
+#include <typeinfo>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -261,13 +263,18 @@ namespace omw::wg::perf
         double drawMs = 0; // inside Scene::draw (CPU: recording + caches)
         double frameMs = 0; // Scene::beginFrame .. endFrame (the bridge's whole recorded frame)
         double submitMs = 0; // endFrame: ring uploads, finish, submit
+        // OT3-983 (b7c67860 follow-up): OSG state calls (glUniform*, glUseProgram, glBindVertexArray,
+        // glEnable/glDisable, blend/depth/cull/mask state) the quiet hidden GL context swallowed this
+        // frame (wg_glquiet.hpp QuietExtensions, wg_glquiet.cpp): each would have been a wasm -> JS
+        // call into WebGL.
+        std::uint64_t glSkipped = 0;
     };
 
     // Averages FramePerf over a window of frames and prints at most every `periodMs`:
     // "[gpu] perf frame N (F frames, W s): per frame draws=.. prims=.. drawMs=.. frameMs=.. (max ..)
     //  submitMs=.. pipelines=.. bindGroups=.. writeBuffer=../..KiB writeTexture=../..KiB
     //  uniformBlocks=.. reused=.. uniformKiB=.. lookups=.. encoder=.. skipped=.. geometryUploads=..
-    //  opaqueDepth=.."
+    //  opaqueDepth=.. glSkipped=.."
     class PerfWindow
     {
     public:
@@ -298,6 +305,7 @@ namespace omw::wg::perf
             mSum.drawMs += f.drawMs;
             mSum.frameMs += f.frameMs;
             mSum.submitMs += f.submitMs;
+            mSum.glSkipped += f.glSkipped;
             if (f.frameMs > mMaxFrameMs)
                 mMaxFrameMs = f.frameMs;
         }
@@ -324,7 +332,7 @@ namespace omw::wg::perf
                 "[gpu] perf frame %llu (%llu frames, %.1f s): per frame draws=%.1f prims=%.1f drawMs=%.2f "
                 "frameMs=%.2f (max %.2f) submitMs=%.2f pipelines=%.2f bindGroups=%.2f writeBuffer=%.1f/%.1fKiB "
                 "writeTexture=%.1f/%.1fKiB uniformBlocks=%.1f reused=%.1f uniformKiB=%.1f lookups=%.1f "
-                "encoder=%.1f skipped=%.1f geometryUploads=%.2f opaqueDepth=%.2f",
+                "encoder=%.1f skipped=%.1f geometryUploads=%.2f opaqueDepth=%.2f glSkipped=%.1f",
                 static_cast<unsigned long long>(frameNumber), static_cast<unsigned long long>(mFrames),
                 mStart < 0 ? 0.0 : (nowMs - mStart) / 1000.0, avg(&FramePerf::draws), avg(&FramePerf::primitives),
                 avgMs(&FramePerf::drawMs), avgMs(&FramePerf::frameMs), mMaxFrameMs, avgMs(&FramePerf::submitMs),
@@ -333,7 +341,7 @@ namespace omw::wg::perf
                 avg(&FramePerf::writeTextureBytes) * kib, avg(&FramePerf::uniformBlocks),
                 avg(&FramePerf::uniformBlocksReused), avg(&FramePerf::uniformBytes) * kib,
                 avg(&FramePerf::uniformLookups), avg(&FramePerf::encoderCalls), avg(&FramePerf::encoderSkipped),
-                avg(&FramePerf::geometryUploads), avg(&FramePerf::opaqueDepthCopies));
+                avg(&FramePerf::geometryUploads), avg(&FramePerf::opaqueDepthCopies), avg(&FramePerf::glSkipped));
             return buf;
         }
 
@@ -371,5 +379,93 @@ namespace omw::wg::perf
             chunk = c;
             offset = o;
         }
+    };
+
+    // ---- dynamic_cast by dynamic type (OT3-983, b7c67860 follow-up) ----------------------------------
+    // The bridge casts the state's attributes on every draw (glStateOf: BlendFunc, BlendEquation,
+    // Depth and AutoDepth, CullFace, FrontFace, ColorMask, PolygonOffset; ClipControl; the texture of
+    // each unit; the attribute divisor). A dynamic_cast walks the class hierarchy (osg::Object has a
+    // virtual base, so the runtime takes its slow search path), and the answer only depends on the
+    // object's dynamic type: for a source class that appears once in every hierarchy (osg::
+    // StateAttribute does), the cast of an object of dynamic type D is either null for every D object
+    // or the same offset from the source pointer. So the cache keys the cast by
+    // typeid(*from) (a vtable read): a hit is exact by construction, whatever object is at whatever
+    // address; a type it has not seen (or a second type_info object for one type) only costs one real
+    // dynamic_cast. kEntries per cache covers the few dynamic types one state slot sees (Depth and
+    // AutoDepth; Texture2D, Texture2DArray, TextureCubeMap, ...).
+    template <class To, class From, std::size_t kEntries = 4>
+    class TypeCastCache
+    {
+    public:
+        const To* cast(const From* from)
+        {
+            if (!from)
+                return nullptr;
+            const std::type_info* type = &typeid(*from);
+            for (std::size_t i = 0; i < mCount; ++i)
+                if (mEntries[i].type == type)
+                {
+                    ++mHits;
+                    return mEntries[i].castable ? reinterpret_cast<const To*>(
+                               reinterpret_cast<const char*>(from) + mEntries[i].offset)
+                                                : nullptr;
+                }
+            ++mMisses;
+            const To* to = dynamic_cast<const To*>(from);
+            Entry& e = mEntries[mCount < kEntries ? mCount++ : (mNext++ % kEntries)];
+            e.type = type;
+            e.castable = to != nullptr;
+            e.offset = to ? reinterpret_cast<const char*>(to) - reinterpret_cast<const char*>(from) : 0;
+            return to;
+        }
+
+        std::uint64_t hits() const { return mHits; }
+        std::uint64_t misses() const { return mMisses; }
+
+    private:
+        struct Entry
+        {
+            const std::type_info* type = nullptr;
+            bool castable = false;
+            std::ptrdiff_t offset = 0;
+        };
+        std::array<Entry, kEntries> mEntries{};
+        std::size_t mCount = 0, mNext = 0;
+        std::uint64_t mHits = 0, mMisses = 0;
+    };
+
+    // ---- a value derived from N doubles, kept for the next ask with the same bits ------------------
+    // The bridge's per-draw matrices (StateInputs): the WebGPU projection is GL's remapped for the
+    // pass (the same for every draw of a camera), the normal matrix is the inverse transpose of the
+    // model-view (the same for the meshes under one transform). One entry, compared bit for bit
+    // (memcmp): the same input bits give the same result, so a hit is exact; -0.0 against 0.0 is
+    // only a miss.
+    template <std::size_t N, class V>
+    class ValueMemo
+    {
+    public:
+        template <class F>
+        const V& get(const double* key, F&& compute)
+        {
+            if (mValid && std::memcmp(key, mKey.data(), sizeof(double) * N) == 0)
+            {
+                ++mHits;
+                return mValue;
+            }
+            ++mMisses;
+            std::memcpy(mKey.data(), key, sizeof(double) * N);
+            mValue = compute();
+            mValid = true;
+            return mValue;
+        }
+        void reset() { mValid = false; }
+        std::uint64_t hits() const { return mHits; }
+        std::uint64_t misses() const { return mMisses; }
+
+    private:
+        std::array<double, N> mKey{};
+        V mValue{};
+        bool mValid = false;
+        std::uint64_t mHits = 0, mMisses = 0;
     };
 }

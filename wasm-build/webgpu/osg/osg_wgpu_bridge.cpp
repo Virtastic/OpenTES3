@@ -64,6 +64,7 @@
 
 #include "../wg_api.hpp"
 #include "../wg_device.hpp"
+#include "../wg_glquiet.hpp"
 #include "../wg_gui.hpp"
 #include "../wg_perf.hpp"
 #include "../wg_post.hpp"
@@ -78,6 +79,7 @@
 #include <osg/CullFace>
 #include <osg/Depth>
 #include <osg/FrontFace>
+#include <osg/GLExtensions>
 #include <osg/Geometry>
 #include <osg/GraphicsContext>
 #include <osg/OcclusionQueryNode>
@@ -656,6 +658,48 @@ namespace
     };
     OpaqueDepthRedirect gOpaqueDepth;
 
+    // ---- OT3-983 (b7c67860 follow-up): the per-draw casts of the state's attributes --------------
+    // glStateOf, the clip control, each texture unit and the attribute divisor cast what osg::State
+    // last applied on every draw (nine dynamic_casts for glStateOf alone, through osg::Object's
+    // virtual base). The result only depends on the object's dynamic type (wg_perf.hpp
+    // TypeCastCache): one real cast per type, then a typeid read.
+    struct AttributeCasts
+    {
+        template <class To, class From = osg::StateAttribute, std::size_t N = 4>
+        using Cache = omw::wg::perf::TypeCastCache<To, From, N>;
+        Cache<osg::ClipControl> clipControl;
+        Cache<osg::Texture, osg::StateAttribute, 8> texture;
+        Cache<osg::BlendFunc> blendFunc;
+        Cache<osg::BlendEquation> blendEquation;
+        Cache<osg::Depth> depth;
+        Cache<SceneUtil::AutoDepth, osg::Depth> autoDepth;
+        Cache<osg::CullFace> cullFace;
+        Cache<osg::FrontFace> frontFace;
+        Cache<osg::ColorMask> colorMask;
+        Cache<osg::PolygonOffset> polygonOffset;
+        Cache<osg::VertexAttribDivisor> divisor;
+    };
+    AttributeCasts gCasts;
+
+    // ---- OT3-983 (b7c67860 follow-up): the per-draw matrices -------------------------------------
+    // StateInputs built the model-view, the remapped projection, model-view-projection and the
+    // normal matrix (an inverse) in double on every draw, asked or not. Now each on its first ask;
+    // the remapped projection (the same for every draw of a camera) and the normal matrix (the same
+    // for every mesh under one transform) come from a one-entry memo keyed by the bits of their
+    // input (wg_perf.hpp ValueMemo: a hit returns what the computation returns for those bits).
+    struct RemappedProjection
+    {
+        double d[16];
+        float f[16];
+    };
+    struct NormalMatrix
+    {
+        float f[9];
+    };
+    omw::wg::perf::ValueMemo<17, RemappedProjection> gProjectionMemo; // GL projection + convention
+    omw::wg::perf::ValueMemo<17, RemappedProjection> gProjectionUniformMemo; // OpenMW's projectionMatrix
+    omw::wg::perf::ValueMemo<16, NormalMatrix> gNormalMemo; // the model-view
+
     // ---- uniforms --------------------------------------------------------------------------------
     class StateInputs : public DrawInputs
     {
@@ -663,29 +707,16 @@ namespace
         StateInputs(osg::State& state, const PassConvention& conv)
             : mState(state)
             , mConv(conv)
+            , mModelViewD(state.getModelViewMatrix())
+            , mProjectionGl(state.getProjectionMatrix())
         {
             // The builtins OSG would feed (State::updateModelViewAndProjectionMatrixUniforms),
-            // with the projection remapped to WebGPU clip space for this pass.
+            // with the projection remapped to WebGPU clip space for this pass: computed on first
+            // ask from these copies (OT3-983).
             // OT3-922: GL's clip control for this draw (the scene root's ZERO_TO_ONE under the
             // engine's reverse-Z, else OSG's default NEGATIVE_ONE_TO_ONE).
-            const auto* cc = dynamic_cast<const osg::ClipControl*>(state.getLastAppliedAttribute(osg::StateAttribute::CLIPCONTROL));
+            const auto* cc = gCasts.clipControl.cast(state.getLastAppliedAttribute(osg::StateAttribute::CLIPCONTROL));
             mZeroToOne = cc && cc->getDepthMode() == osg::ClipControl::ZERO_TO_ONE;
-            const osg::Matrixd& mv = state.getModelViewMatrix();
-            osg::Matrixd proj = state.getProjectionMatrix();
-            remap(proj, conv, mZeroToOne);
-            osg::Matrixd mvp = mv * proj; // osg row-vector order: v * MV * P
-            toFloats(mv, mModelView);
-            toFloats(proj, mProjection);
-            toFloats(mvp, mMvp);
-            osg::Matrixd m(mv);
-            m.setTrans(0.0, 0.0, 0.0);
-            osg::Matrixd inv;
-            inv.invert(m);
-            // osg::Matrix3(a00, a01, ...): element (i, j) = inv(j, i), stored row by row; GL
-            // reads those 9 floats as glUniformMatrix3fv does.
-            for (int i = 0; i < 3; ++i)
-                for (int j = 0; j < 3; ++j)
-                    mNormal[i * 3 + j] = static_cast<float>(inv(j, i));
         }
 
         static void remap(osg::Matrixd& p, const PassConvention& conv, bool zeroToOne)
@@ -728,21 +759,93 @@ namespace
         }
 
     private:
-        bool lookup(const UniformName& n, UniformValue& out) const
+        // The convention bits of the projection memo's key (its 17th double).
+        double conventionKey() const
         {
-            switch (n.builtin)
+            return double((mConv.reversedZ ? 1 : 0) | (mConv.flipY ? 2 : 0) | (mZeroToOne ? 4 : 0));
+        }
+
+        // A GL projection (16 doubles) in this pass's WebGPU clip space, through `memo`.
+        const RemappedProjection& remapped(omw::wg::perf::ValueMemo<17, RemappedProjection>& memo,
+            const double* gl, RemappedProjection& into) const
+        {
+            double key[17];
+            std::memcpy(key, gl, sizeof(double) * 16);
+            key[16] = conventionKey();
+            into = memo.get(key, [&] {
+                osg::Matrixd p(gl);
+                remap(p, mConv, mZeroToOne);
+                RemappedProjection r;
+                for (int i = 0; i < 16; ++i)
+                {
+                    r.d[i] = p.ptr()[i];
+                    r.f[i] = static_cast<float>(p.ptr()[i]);
+                }
+                return r;
+            });
+            return into;
+        }
+
+        const RemappedProjection& projection() const
+        {
+            if (!(mHave & kHaveProjection))
+            {
+                remapped(gProjectionMemo, mProjectionGl.ptr(), mProjection);
+                mHave |= kHaveProjection;
+            }
+            return mProjection;
+        }
+
+        bool builtin(BuiltinUniform b, UniformValue& out) const
+        {
+            switch (b)
             {
                 case BuiltinUniform::ModelView:
+                    if (!(mHave & kHaveModelView))
+                    {
+                        toFloats(mModelViewD, mModelView);
+                        mHave |= kHaveModelView;
+                    }
                     return set(out, mModelView, 16);
                 case BuiltinUniform::Projection:
-                    return set(out, mProjection, 16);
+                    return set(out, projection().f, 16);
                 case BuiltinUniform::ModelViewProjection:
+                    if (!(mHave & kHaveMvp))
+                    {
+                        const osg::Matrixd mvp = mModelViewD * osg::Matrixd(projection().d); // osg row-vector order: v * MV * P
+                        toFloats(mvp, mMvp);
+                        mHave |= kHaveMvp;
+                    }
                     return set(out, mMvp, 16);
                 case BuiltinUniform::Normal:
-                    return set(out, mNormal, 9);
+                    if (!(mHave & kHaveNormal))
+                    {
+                        mNormal = gNormalMemo.get(mModelViewD.ptr(), [&] {
+                            osg::Matrixd m(mModelViewD);
+                            m.setTrans(0.0, 0.0, 0.0);
+                            osg::Matrixd inv;
+                            inv.invert(m);
+                            // osg::Matrix3(a00, a01, ...): element (i, j) = inv(j, i), stored row by
+                            // row; GL reads those 9 floats as glUniformMatrix3fv does.
+                            NormalMatrix n;
+                            for (int i = 0; i < 3; ++i)
+                                for (int j = 0; j < 3; ++j)
+                                    n.f[i * 3 + j] = static_cast<float>(inv(j, i));
+                            return n;
+                        });
+                        mHave |= kHaveNormal;
+                    }
+                    return set(out, mNormal.f, 9);
                 case BuiltinUniform::None:
                     break;
             }
+            return false;
+        }
+
+        bool lookup(const UniformName& n, UniformValue& out) const
+        {
+            if (n.builtin != BuiltinUniform::None)
+                return builtin(n.builtin, out);
             // GL's truth first (the program's last applied value), then what the state holds
             // (a uniform the GL compiler dropped as inactive has no location).
             bool fromLeaf = false;
@@ -759,12 +862,10 @@ namespace
                 const osg::FloatArray* f = u->getFloatArray();
                 if (!f || f->size() < 16)
                     return false;
-                osg::Matrixd p;
+                double gl[16];
                 for (int i = 0; i < 16; ++i)
-                    p.ptr()[i] = (*f)[i];
-                remap(p, mConv, mZeroToOne);
-                toFloats(p, mProjectionUniform);
-                return set(out, mProjectionUniform, 16);
+                    gl[i] = (*f)[i];
+                return set(out, remapped(gProjectionUniformMemo, gl, mProjectionUniform).f, 16);
             }
             if (const osg::FloatArray* f = u->getFloatArray())
                 return set(out, f->empty() ? nullptr : &(*f)[0], f->size());
@@ -794,7 +895,7 @@ namespace
         const TextureSource* texture(std::uint32_t unit) const override
         {
             const osg::StateAttribute* a = mState.getLastAppliedTextureAttribute(unit, osg::StateAttribute::TEXTURE);
-            const osg::Texture* tex = dynamic_cast<const osg::Texture*>(a);
+            const osg::Texture* tex = gCasts.texture.cast(a);
             // OT3-984: this frame's Tex_OpaqueDepth (soft particles' and the distortion bin's
             // opaqueDepthTex) once the scene depth was copied for it: the WebGPU copy.
             if (gOpaqueDepth.written && tex && mState.getFrameStamp())
@@ -838,50 +939,61 @@ namespace
 
         osg::State& mState;
         PassConvention mConv;
+        const osg::Matrixd mModelViewD; // copies: the state may move on before an ask
+        const osg::Matrixd mProjectionGl;
         bool mZeroToOne = false;
-        float mModelView[16], mProjection[16], mMvp[16], mNormal[9];
-        mutable float mProjectionUniform[16];
+        enum : std::uint8_t
+        {
+            kHaveModelView = 1,
+            kHaveProjection = 2,
+            kHaveMvp = 4,
+            kHaveNormal = 8,
+        };
+        mutable std::uint8_t mHave = 0;
+        mutable float mModelView[16], mMvp[16];
+        mutable RemappedProjection mProjection;
+        mutable NormalMatrix mNormal;
+        mutable RemappedProjection mProjectionUniform;
         mutable std::vector<float> mScratch;
     };
 
     // ---- fixed-function state --------------------------------------------------------------------
     GlDrawState glStateOf(const osg::State& state)
     {
+        // OT3-983: each attribute cast through its cache by dynamic type (gCasts).
         GlDrawState g;
         g.blend = state.getLastAppliedMode(GL_BLEND);
-        if (const auto* bf = dynamic_cast<const osg::BlendFunc*>(state.getLastAppliedAttribute(osg::StateAttribute::BLENDFUNC)))
+        if (const auto* bf = gCasts.blendFunc.cast(state.getLastAppliedAttribute(osg::StateAttribute::BLENDFUNC)))
         {
             g.srcRGB = bf->getSourceRGB();
             g.dstRGB = bf->getDestinationRGB();
             g.srcAlpha = bf->getSourceAlpha();
             g.dstAlpha = bf->getDestinationAlpha();
         }
-        if (const auto* be
-            = dynamic_cast<const osg::BlendEquation*>(state.getLastAppliedAttribute(osg::StateAttribute::BLENDEQUATION)))
+        if (const auto* be = gCasts.blendEquation.cast(state.getLastAppliedAttribute(osg::StateAttribute::BLENDEQUATION)))
         {
             g.eqRGB = be->getEquationRGB();
             g.eqAlpha = be->getEquationAlpha();
         }
         g.depthTest = state.getLastAppliedMode(GL_DEPTH_TEST);
-        if (const auto* d = dynamic_cast<const osg::Depth*>(state.getLastAppliedAttribute(osg::StateAttribute::DEPTH)))
+        if (const auto* d = gCasts.depth.cast(state.getLastAppliedAttribute(osg::StateAttribute::DEPTH)))
         {
             // OT3-922: AutoDepth applies the mirrored function under the engine's reverse-Z.
-            g.depthFunc = appliedDepthFunction(d->getFunction(),
-                dynamic_cast<const SceneUtil::AutoDepth*>(d) != nullptr && SceneUtil::AutoDepth::isReversed());
+            g.depthFunc = appliedDepthFunction(
+                d->getFunction(), gCasts.autoDepth.cast(d) != nullptr && SceneUtil::AutoDepth::isReversed());
             g.depthWrite = d->getWriteMask();
             g.depthNear = static_cast<float>(d->getZNear()); // WG7: glDepthRange
             g.depthFar = static_cast<float>(d->getZFar());
         }
         g.cull = state.getLastAppliedMode(GL_CULL_FACE);
-        if (const auto* c = dynamic_cast<const osg::CullFace*>(state.getLastAppliedAttribute(osg::StateAttribute::CULLFACE)))
+        if (const auto* c = gCasts.cullFace.cast(state.getLastAppliedAttribute(osg::StateAttribute::CULLFACE)))
             g.cullFace = c->getMode();
-        if (const auto* f = dynamic_cast<const osg::FrontFace*>(state.getLastAppliedAttribute(osg::StateAttribute::FRONTFACE)))
+        if (const auto* f = gCasts.frontFace.cast(state.getLastAppliedAttribute(osg::StateAttribute::FRONTFACE)))
             g.frontFace = f->getMode();
-        if (const auto* m = dynamic_cast<const osg::ColorMask*>(state.getLastAppliedAttribute(osg::StateAttribute::COLORMASK)))
+        if (const auto* m = gCasts.colorMask.cast(state.getLastAppliedAttribute(osg::StateAttribute::COLORMASK)))
             g.colorMask = { m->getRedMask(), m->getGreenMask(), m->getBlueMask(), m->getAlphaMask() };
         g.polygonOffset = state.getLastAppliedMode(GL_POLYGON_OFFSET_FILL);
-        if (const auto* p
-            = dynamic_cast<const osg::PolygonOffset*>(state.getLastAppliedAttribute(osg::StateAttribute::POLYGONOFFSET)))
+        if (const auto* p = gCasts.polygonOffset.cast(state.getLastAppliedAttribute(osg::StateAttribute::POLYGONOFFSET)))
         {
             g.offsetFactor = p->getFactor();
             g.offsetUnits = p->getUnits();
@@ -974,8 +1086,8 @@ namespace
     {
         if (!state)
             return 0;
-        const auto* a = dynamic_cast<const osg::VertexAttribDivisor*>(
-            state->getLastAppliedAttribute(osg::StateAttribute::VERTEX_ATTRIB_DIVISOR, index));
+        const auto* a
+            = gCasts.divisor.cast(state->getLastAppliedAttribute(osg::StateAttribute::VERTEX_ATTRIB_DIVISOR, index));
         return a && a->getIndex() == index ? a->getDivisor() : 0;
     }
 
@@ -1101,6 +1213,36 @@ namespace
 
     Recorder gRecorder;
 
+    // ---- OT3-983 (b7c67860 follow-up): OSG's state calls into the quiet hidden context -----------
+    // While the hidden GL context is quiet (wg_glquiet.cpp, omw::wg::hiddenGlQuiet), the uniform,
+    // program, VAO and blend entry points of the context's osg::GLExtensions point at no-ops
+    // (wg_glquiet.hpp QuietExtensions): OSG still keeps every bit of its bookkeeping (the bridge
+    // reads State::getLastApplied* and PerContextProgram's last-applied uniform list), but ~4 WebGL
+    // calls a draw no longer leave wasm. Checked at every frame start and every swap, so a loss
+    // (loud again) restores them even when nothing is recorded any more.
+    omw::wg::glquiet::QuietExtensions<osg::GLExtensions> gQuietExtensions;
+
+    void syncGlQuiet(osg::State* state)
+    {
+        const bool quiet = omw::wg::hiddenGlQuiet();
+        if (!state || quiet == gQuietExtensions.quiet())
+            return;
+        osg::GLExtensions* ext = osg::GLExtensions::Get(state->getContextID(), false);
+        if (!ext)
+            return;
+        if (quiet)
+        {
+            gQuietExtensions.silence(*ext);
+            std::printf("[gpu] hidden GL quiet: OSG state calls (uniforms, program, vertex arrays, modes, blend/depth/"
+                        "cull/mask) no longer reach WebGL\n");
+        }
+        else
+        {
+            gQuietExtensions.restore(*ext);
+            std::printf("[gpu] hidden GL loud: OSG state calls reach WebGL again\n");
+        }
+    }
+
     class EndFrameSwap : public osg::GraphicsContext::SwapCallback
     {
     public:
@@ -1113,6 +1255,7 @@ namespace
         {
             // Every camera of the frame has drawn: submit, so the browser presents this task.
             gRecorder.endFrame();
+            syncGlQuiet(gc->getState()); // OT3-983: also when nothing records (a loss: loud again)
             if (mPrevious.valid())
                 mPrevious->swapBuffersImplementation(gc);
             else
@@ -1136,6 +1279,7 @@ namespace
         }
         if (f != frame || (!scene.inFrame() && !frameFailed))
         {
+            syncGlQuiet(&state); // OT3-983: at the frame's first recorded draw (and at every swap)
             // A frame whose swap never came (no context swap on this path) ends here.
             endFrame();
             frame = f;
@@ -2533,7 +2677,7 @@ namespace
         return std::strstr(typeid(cb).name(), "ReadImageFromFramebufferCallback") != nullptr;
     }
 
-    class RecorderCallback : public osg::Drawable::DrawCallback
+    class RecorderCallback final : public osg::Drawable::DrawCallback
     {
     public:
         explicit RecorderCallback(osg::Drawable::DrawCallback* original)
@@ -2579,6 +2723,14 @@ namespace
         osg::ref_ptr<const osg::StateSet> mLeaf;
     };
 
+    // OT3-983: the drawable's callback as the recorder's, or null. Called twice per culled drawable
+    // per cull (every camera: shadow cascades, water, the scene): RecorderCallback is final, so its
+    // exact type answers what a dynamic_cast through osg::Callback's virtual base would.
+    RecorderCallback* recorderOf(osg::Drawable::DrawCallback* cb)
+    {
+        return cb && typeid(*cb) == typeid(RecorderCallback) ? static_cast<RecorderCallback*>(cb) : nullptr;
+    }
+
     class RecordingCullVisitor : public osgUtil::CullVisitor
     {
     public:
@@ -2615,13 +2767,12 @@ namespace
 
         void apply(osg::Drawable& drawable) override
         {
-            if (Scene::instance().ready()
-                && !dynamic_cast<RecorderCallback*>(drawable.getDrawCallback()))
+            if (Scene::instance().ready() && !recorderOf(drawable.getDrawCallback()))
                 drawable.setDrawCallback(new RecorderCallback(drawable.getDrawCallback()));
             osgUtil::CullVisitor::apply(drawable);
             // The leaf StateGraph's StateSet: the drawable's own, else the deepest one pushed on
             // the way down (the current StateGraph, back after the drawable's push/pop).
-            if (auto* cb = dynamic_cast<RecorderCallback*>(drawable.getDrawCallback()))
+            if (auto* cb = recorderOf(drawable.getDrawCallback()))
             {
                 const osg::StateSet* leaf = drawable.getStateSet();
                 if (!leaf && getCurrentStateGraph())
@@ -2663,7 +2814,7 @@ namespace Terrain::WebGpu
 {
     void onCull(osg::Drawable& drawable)
     {
-        if (Scene::instance().ready() && !dynamic_cast<RecorderCallback*>(drawable.getDrawCallback()))
+        if (Scene::instance().ready() && !recorderOf(drawable.getDrawCallback()))
             drawable.setDrawCallback(new RecorderCallback(drawable.getDrawCallback()));
     }
 }
