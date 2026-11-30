@@ -336,14 +336,20 @@ export const WATER_INTERIOR = { cell: 'Shunned Shipwreck, Cabin', at: { x: 4078,
 
 const toShip = bearing(WATER_SPOTS.wade, WATER_SHIP);
 
-/** The water views, in the order the pass reaches them (degrees, pitch > 0 looks down). */
+/**
+ * The water views, in the order the pass reaches them (degrees, pitch > 0 looks down). dim
+ * (OT3-250): judged as a dim view (isScene's 5-bit rule), as s1000's dawn and storms: the ripples
+ * look straight down at one water surface (webgpu-b7c6786 WebGL2: 51% of the frame in one 4-bit
+ * bucket, 18% at 5 bits) and the flooded cabin is a dark interior over dark water (166-171
+ * colours, 50-86% at 4 bits, 21-42% at 5 bits), on both renderers; a void stays above 90%.
+ */
 export const WATER_VIEWS = [
   { name: 'bay', spot: 'spawn', yaw: -161.6, pitch: 4.1, what: 'Seyda Neen, south down onto the bay (s990): the waterline and what the water reflects' },
   { name: 'shore', spot: 'spawn', yaw: 116.6, pitch: 2.1, what: 'Seyda Neen, east along the shoreline (s990): the docks and the shore across the water' },
   { name: 'dock', spot: 'wade', yaw: toShip, pitch: 10, what: 'knee-deep beside the docks, towards the prison ship: its reflection, the pilings through the water' },
-  { name: 'ripples', spot: 'wade', yaw: toShip, pitch: 40, ripples: true, what: 'down at the water round the feet right after a few steps in it: the ripples' },
-  { name: 'cabin', interior: true, yaw: 92, pitch: 10, what: 'inside the flooded Shunned Shipwreck cabin: interior water, its reflection of the cabin' },
-  { name: 'cabin-down', interior: true, yaw: 92, pitch: 40, what: 'down into the flooded cabin: the furniture under the water (refraction)' },
+  { name: 'ripples', spot: 'wade', yaw: toShip, pitch: 40, ripples: true, dim: true, what: 'down at the water round the feet right after a few steps in it: the ripples' },
+  { name: 'cabin', interior: true, yaw: 92, pitch: 10, dim: true, what: 'inside the flooded Shunned Shipwreck cabin: interior water, its reflection of the cabin' },
+  { name: 'cabin-down', interior: true, yaw: 92, pitch: 40, dim: true, what: 'down into the flooded cabin: the furniture under the water (refraction)' },
 ];
 
 // What the WebGPU console says about the water (the engine's own printf lines):

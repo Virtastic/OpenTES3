@@ -1178,6 +1178,14 @@ to 50, reached by PositionCell) across and down into the water. The WebGPU pass 
 (clip-distances when the adapter has it, discard otherwise), without `[gpu] ripples: compute`, and
 on s992's fault, drop and renderer checks. `harness-out/webgpu-water/index.html` is the sheet.
 
+**First run (webgpu-b7c6786, Arc, both renderers, 2026-11-30):** the clip-plane and ripple
+verdicts passed on WebGPU. The failures were the scenario's own (OT3-250):
+- *Not a rendered scene*: ripples on WebGL2, and cabin and cabin-down on both renderers. These
+  were real frames: one close water surface, and a dark interior over dark water (166-226
+  colours, 18-42% one colour at 5 bits). They are now judged by the dim rule; a void still fails.
+- *The bay*: WebGL2's bay was shot in rain, WebGPU's in sun. The forced Clear had queued behind
+  the region's own transition to rain. The pass now waits for the drawn sky (`awaitSky`).
+
 ### WG9 (OT3-251) shadows
 
 **Written (2026-11-16, unbaked):** `wasm-build/webgpu/wg_shadows.hpp` (pure, host-tested) and

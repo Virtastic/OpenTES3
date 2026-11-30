@@ -20,10 +20,15 @@
 //                 jump: an interior with water at 50, flooded over its furniture, no actor in it):
 //                 across the cabin, then down into the water.
 // Each a PNG wasm-build/harness-out/webgpu-water/<renderer>-<view>.png with S1001_SAMPLE_S (5 s)
-// of displayed frames (p50/p95).
+// of displayed frames (p50/p95). OT3-250: the Clear sky is WAITED FOR (_webgpuab.mjs awaitSky on the
+// page's skyWeather mirror, up to S1001_ARRIVE_S, default SKY_ARRIVE_S 180 s, at least
+// S1001_WEATHER_S): webgpu-b7c6786's WebGL2 bay was shot in the rain the region was already
+// turning to (the server said "bitter coast region|0|4|0.96"; the ChangeWeather was queued behind
+// it), its WebGPU bay in the sun. The ripples and the two cabin views are judged as dim views
+// (WATER_VIEWS dim: one water surface, a dark interior over dark water; isScene's 5-bit rule).
 //
-// FAILS, on both passes: the hour, the weather, a pose not reached, a shot that is not a rendered
-//   scene, the cabin not reached.
+// FAILS, on both passes: the hour, the weather (filed, and drawn by the engine), a pose not
+//   reached, a shot that is not a rendered scene, the cabin not reached.
 // FAILS, on the WebGPU pass only: THE CLIP PLANE (clipVerdict): no "[gpu] water clip plane:" line
 //   (the reflection/refraction cameras never drew), or one that does not follow the device's
 //   features ("[gpu] features: have=..."): with clip-distances a "clip-distances" line must appear,
@@ -50,12 +55,13 @@ import { BOOT, RETAIL } from './_phase.mjs';
 import { cellOf } from './_dayone.mjs';
 import { jump } from './_trib.mjs';
 import { forceWeather, pinHour, poseNow, reachPose, setupCamera } from './_fixedpose.mjs';
-import { envNum, openPass, webgpuBakeHere } from './_webgpuab.mjs';
+import { awaitSky, envNum, openPass, webgpuBakeHere } from './_webgpuab.mjs';
 import { SERVER_RULES } from '../look-ab.mjs';
-import { SKY_REGIONS, SKY_WEATHER, WATER_INTERIOR, WATER_SPOTS, WATER_VIEWS, clipVerdict, ripplesVerdict } from '../webgpu-accept-sky.mjs';
+import { SKY_ARRIVE_S, SKY_REGIONS, SKY_WEATHER, WATER_INTERIOR, WATER_SPOTS, WATER_VIEWS, clipVerdict, ripplesVerdict } from '../webgpu-accept-sky.mjs';
 
 const HOUR = envNum('S1001_HOUR', 12);
 const WEATHER_S = envNum('S1001_WEATHER_S', 60);
+const ARRIVE_S = envNum('S1001_ARRIVE_S', SKY_ARRIVE_S);
 const SAMPLE_S = envNum('S1001_SAMPLE_S', 5);
 const STEPS = envNum('S1001_STEPS', 3);
 const UNCAPPED = process.env.S1001_UNCAPPED !== '0';
@@ -87,10 +93,16 @@ export default async function run(ctx) {
       const hour = await pinHour(ctx, a, HOUR);
       ctx.log(`  hour ${hour.h0} -> ${hour.hour} (want ${HOUR})${hour.problem ? ` WRONG: ${hour.problem}` : ''}`);
       if (hour.problem) failures.push(hour.problem);
+      const t0 = Date.now();
       const filed = await forceWeather(ctx, a, SKY_REGIONS, SKY_WEATHER.clear);
       for (const r of SKY_REGIONS) if (!filed.includes(r)) failures.push(`Clear not filed in ${r} (ChangeWeather on Fargoth)`);
-      ctx.log(`  Clear filed in ${filed.join(', ') || 'nothing'}; ${WEATHER_S} s for the sky`);
-      await ctx.sleep(WEATHER_S * 1000);
+      const sky = await awaitSky(ctx, a, SKY_WEATHER.clear, { timeoutS: ARRIVE_S });
+      manifest.checks.sky = sky;
+      ctx.log(`  Clear filed in ${filed.join(', ') || 'nothing'}; sky ${sky.arrived ? `arrived (${JSON.stringify(sky.sky)})` : `NOT arrived: ${sky.reason}`} ${Math.round((Date.now() - t0) / 1000)} s after the change`);
+      if (sky.mirror && !sky.arrived) failures.push(`the sky never became clear in ${ARRIVE_S} s: ${sky.reason}`);
+      if (!sky.mirror) failures.push(`${sky.reason}; Clear is unconfirmed`);
+      const left = t0 + WEATHER_S * 1000 - Date.now();
+      if (left > 0) await ctx.sleep(left);
       ctx.log(`  camera ${await setupCamera(ctx, a)}`);
 
       let spot = null;
@@ -124,9 +136,9 @@ export default async function run(ctx) {
             await ctx.sleep(700);
           }
           await reachPose(ctx, a, want, { snap: false }).catch((e) => failures.push(`${v.name}: pose after the steps: ${errMsg(e)}`));
-          await pass.shot(a, v.name, { what: v.what, settle: false });
+          await pass.shot(a, v.name, { what: v.what, dim: v.dim, settle: false });
         } else {
-          await pass.shot(a, v.name, { what: v.what });
+          await pass.shot(a, v.name, { what: v.what, dim: v.dim });
         }
         if (v.interior) {
           const z = (manifest.views.at(-1)?.pose?.z);

@@ -239,8 +239,8 @@ const B7C_DIM: Record<string, { colours: number; dominant: number; fineDominant:
   'webgpu cabin-down': { colours: 170, dominant: 0.6617, fineDominant: 0.4237, meanLum: 20.2 },
 };
 
-test('OT3-249: dawn and the storms are judged dim; a black, white or flat frame still fails', opts, async () => {
-  const { SKY_STATES } = await lib();
+test('OT3-249/250: dawn, the storms, the ripples and the cabin are judged dim; a black, white or flat frame still fails', opts, async () => {
+  const { SKY_STATES, WATER_VIEWS } = await lib();
   const { isScene } = await import(join(WB, 'webgpu-walk.mjs')) as Any;
   const { sceneStats } = await import(join(WB, 'image-diff.mjs')) as Any;
   for (const [name, st] of Object.entries(B7C_DIM)) {
@@ -251,6 +251,9 @@ test('OT3-249: dawn and the storms are judged dim; a black, white or flat frame 
   for (const n of ['dawn', 'rain', 'thunder', 'ash']) assert.equal(by(n).dim, true, `${n} is judged dim`);
   assert.ok(by('night').night, 'the night keeps its night rule');
   assert.ok(!by('noon').dim && !by('noon').night, 'noon in Clear keeps the strict day rule');
+  const wv = (n: string) => WATER_VIEWS.find((v: Any) => v.name === n);
+  for (const n of ['ripples', 'cabin', 'cabin-down']) assert.equal(wv(n).dim, true, `${n} is judged dim`);
+  for (const n of ['bay', 'shore', 'dock']) assert.ok(!wv(n).dim, `${n} keeps the day rule`);
   // Frames the engine never drew: never a scene under the dim rule either.
   const W = 320, H = 180;
   const frame = (fill: (x: number, y: number) => [number, number, number]) => {
@@ -297,7 +300,7 @@ test('OT3-249: the chargen leg waits for the prison ship by the mirror\'s lower-
   assert.doesNotMatch(text, /=== \$\{JSON\.stringify\(CHARGEN\.ship\)\}/, 'never the record name: it is never the mirror');
 });
 
-test('OT3-249: s1000 waits for the sky it forced and judges the dim views dim', opts, async () => {
+test('OT3-249/250: s1000 and s1001 wait for the sky they forced and judge the dim views dim', opts, async () => {
   const { SKY_VIEWS, SKY_STATES } = await lib();
   assert.equal(SKY_VIEWS['south-up'], undefined, 'no view into the porch beside the spawn');
   for (const s of SKY_STATES) for (const v of [...s.views, s.flashes].filter(Boolean)) assert.ok(SKY_VIEWS[v], `${s.name}: ${v}`);
@@ -310,6 +313,10 @@ test('OT3-249: s1000 waits for the sky it forced and judges the dim views dim', 
   assert.match(s1000, /failures\.push\(`\$\{st\.name\}: the sky never became/);
   assert.match(s1000, /\{ night: st\.night, dim: st\.dim \}/);
   assert.match(s1000, /awaitSky\(ctx, n, SKY_WEATHER\.clear/, 'the chargen deck waits for its Clear too');
+  const s1001 = scenario('s1001').text;
+  assert.match(s1001, /awaitSky\(ctx, a, SKY_WEATHER\.clear, \{ timeoutS: ARRIVE_S \}\)/);
+  assert.match(s1001, /dim: v\.dim, settle: false/);
+  assert.match(s1001, /\{ what: v\.what, dim: v\.dim \}/);
   const world = read(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'world.lua'));
   assert.match(world, /mp\.set\('skyWeather', sky\)/, 'world.lua mirrors the drawn sky');
 });
@@ -418,7 +425,7 @@ test('OT3-250: s1001 wires the plan: the docks, the steps before the ripples, th
   assert.match(text, /webgpuBakeHere\(\) === false\) \{ ctx\.log\('SKIP/);
   assert.match(text, /jump\(ctx, a, WATER_INTERIOR\.via, WATER_INTERIOR\.cell, WATER_INTERIOR\.at/);
   assert.match(text, /a\.cmd\(`walk:0,\$\{i % 2 \? -1 : 1\},500`\)/);
-  assert.match(text, /pass\.shot\(a, v\.name, \{ what: v\.what, settle: false \}\)/, 'the ripples are shot at once');
+  assert.match(text, /pass\.shot\(a, v\.name, \{ what: v\.what, dim: v\.dim, settle: false \}\)/, 'the ripples are shot at once');
   assert.match(text, /if \(pass\.mode\) \{\s+const lines = pass\.gpuSince\(a, 0\);\s+const clip = clipVerdict\(lines\);\s+const rip = ripplesVerdict\(lines\);/);
   assert.match(text, /if \(!clip\.ok\) failures\.push/);
   assert.match(text, /if \(!rip\.ok\) failures\.push/);
