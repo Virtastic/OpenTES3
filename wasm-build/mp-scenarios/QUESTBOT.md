@@ -573,8 +573,9 @@ main slice, the whole Fighters Guild line and the first contract of every other 
 tg_diamonds, il_widowland, ic1_marshmerrow, tt_compassion, mt_writoran, hr_mudcrabnest, ht_muck,
 hh_indesp1, co_1): 146 plans, 402 steps, about 1.9 h solo and 3.8 h pair. It replaces the filter
 every run up to f8a771dc used, `'^(a1_|a2_|b[1-8]_|c3_|fg_|ee_)'` (129 plans), which left out
-cx_backpath, c2_sunder, c0_act_c, c0_act_c_expo and every first contract but the Fighters Guild's,
-and whose `ee_` matched nothing. Any other QUEST_FILTER value is a regex on the plan id, as before.
+cx_backpath, c2_sunder, c0_act_c, c0_act_c_expo, the B2 side lines b2a_kausi, b2b_dutadalk and
+b2c_yenammu (`b[1-8]_` wants the underscore after the digit) and every first contract but the
+Fighters Guild's, and whose `ee_` matched nothing. Any other QUEST_FILTER value is a regex on the plan id, as before.
 The coverage map is docs/AUDIT-PHASE1-COVERAGE.md.
 
 The estimates use `_qmrun.mjs soloSeconds`: 15 s per plan (the fresh character's join) plus 11.7 s
