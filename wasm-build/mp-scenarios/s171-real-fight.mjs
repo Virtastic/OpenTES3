@@ -34,7 +34,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { besideInCell, uniqueElsewhere } from './_realfight.mjs';
+import { besideInCell, markRow, selfDown, uniqueElsewhere, W } from './_realfight.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 export const managedPeer = true; // the dev box shape: the server spawns and anchors the peer
@@ -115,9 +115,11 @@ export default async function run(ctx) {
     if (cand.length || Date.now() > until) break;
     await ctx.sleep(2_000);
   }
-  function pick() { return Object.entries(nets).filter(([, r]) => probe0[r] && !probe0[r].dead && probe0[r].n === 1)
-    .map(([id, r]) => { const t = rx0['n' + id]; return { id, r, d: Math.hypot(probe0[r].x - me0.x, probe0[r].y - me0.y),
-      m: t ? Math.hypot(t.x - probe0[r].x, t.y - probe0[r].y) : Infinity }; })
+  // The probe row must carry the net id (OT3-1001, markRow): the row of a record is whichever body
+  // stands nearest, and only the net id says it is this one.
+  function pick() { return Object.entries(nets).map(([id, r]) => ({ id, r, row: markRow(probe0[r], id) })).filter((c) => c.row && !c.row.dead && c.row.n === 1)
+    .map(({ id, r, row }) => { const t = rx0['n' + id]; return { id, r, row, d: Math.hypot(row.x - me0.x, row.y - me0.y),
+      m: t ? Math.hypot(t.x - row.x, t.y - row.y) : Infinity }; })
     .filter((c) => c.m < 60).sort((x, y) => (x.r === 'scrib') - (y.r === 'scrib') || x.d - y.d || x.m - y.m); } // a scrib will not come at you; a rat or a forager does
   assert.ok(cand.length, `no unique living named creature: nets=${JSON.stringify(nets)} probe=${JSON.stringify(Object.keys(probe0))}`);
   const { id: netId, r: victim } = cand[0];
@@ -127,7 +129,7 @@ export default async function run(ctx) {
 
   // Stand ~300 u off it (an announced jump, s164's lesson) so it has to COME to us.
   {
-    const p = probe0[victim];
+    const p = cand[0].row;
     const dx = me0.x - p.x, dy = me0.y - p.y, d = Math.hypot(dx, dy) || 1;
     const sx = Math.round(p.x + (dx / d) * 300), sy = Math.round(p.y + (dy / d) * 300);
     await a.cmd(`snapto:${sx},${sy},${Math.round(p.z + 16)}`);
@@ -153,14 +155,40 @@ export default async function run(ctx) {
     return { t: Date.now(), pr: pr, me: JSON.parse(s.pose||"null"), sf: Number(s.selfFlags||0), ss: s.selfStats, hp: s.hp,
       rx: t ? t.last[${JSON.stringify(tapKey)}] || null : null, rxN: t ? Object.keys(t.last).length : -1 }; })())`;
   const samples = [], swings = [];
-  let swingP = null, lastSwing = 0, shot = 0, lastShotAt = 0, farSince = null, resnaps = 0, lastLook = 0;
+  let swingP = null, lastSwing = 0, shot = 0, lastShotAt = 0, farSince = null, resnaps = 0, lastLook = 0, lastStep = 0, steps = 0;
+  let otherBody = 0, selfDied = null, lastDeathCheck = 0, rest = null;
+  // THE PLAYER'S DEATHS (OT3-1001): a respawn puts the player in another cell, where nothing it
+  // samples is this fight any more. The server's player.death lines, read every 2 s, and the bars
+  // (selfDown: the 0 or the respawn's jump back to full) end the fight there.
+  const deathsNow = () => ctx.serverLogTail(400_000).split('\n').filter((l) => l.includes('"event":"player.death"') && l.includes(`"name":${JSON.stringify(a.name)}`)).length;
+  const deaths0 = deathsNow();
   const t0 = Date.now();
   while (Date.now() - t0 < FIGHT_MS) {
     const s = JSON.parse(await a.eval(READ));
+    // THE MARK'S OWN ROW (OT3-1001, markRow): the probe row of the record, when it is another body
+    // (a second one nearer, or the player's new cell's), is no sample of the mark.
+    if (s.pr && !markRow(s.pr, netId)) { otherBody++; s.other = { net: s.pr.net ?? null, x: s.pr.x, y: s.pr.y }; s.pr = null; }
+    const prev = samples.at(-1);
+    if (selfDown(prev?.ss, s.ss) || (s.t - lastDeathCheck > 2000 && (lastDeathCheck = s.t, deathsNow() > deaths0))) {
+      selfDied = { t: s.t, from: prev?.ss, to: s.ss };
+      ctx.log(`the player died at +${((s.t - t0) / 1000).toFixed(1)} s (bars ${prev?.ss} -> ${s.ss}): the fight ends there, a respawn is another place`);
+      break;
+    }
     samples.push(s);
     if (s.pr?.dead) { ctx.log(`the ${victim} died at +${((s.t - t0) / 1000).toFixed(1)} s`); break; }
     const p = s.pr, me = s.me;
     const d = p && me ? Math.hypot(p.x - me.x, p.y - me.y) : Infinity;
+    // A MARK THAT STOPS OUT OF REACH (OT3-1001): a mudcrab bites from ~207 u centre to centre (its
+    // body is wide), past REACH, and the player that only waited for it to come nearer stood
+    // there and was bitten 22 -> 1 hp without one swing. A player steps in: W held toward it, once
+    // the mark has stood within 40 u for 3 s (one still coming is left to come: that is under test).
+    if (p && (!rest || Math.hypot(p.x - rest.x, p.y - rest.y) > 40)) rest = { x: p.x, y: p.y, t: s.t };
+    if (p && me && rest && s.t - rest.t > 3000 && d > REACH && d <= 500 && !swingP && s.t - lastSwing > 3000 && s.t - lastStep > 2000) {
+      lastStep = s.t; steps++;
+      await a.eval(`window.omw.send('face:${Math.round(p.x)},${Math.round(p.y)},${Math.round(p.z + 30)}'); 1`);
+      await a.keyHold(W, Math.min(900, Math.max(250, (d - REACH + 20) * 4)));
+      continue;
+    }
     if (d <= REACH && !swingP && s.t - lastSwing > 1400) {
       lastSwing = s.t;
       const face = `face:${Math.round(p.x)},${Math.round(p.y)},${Math.round(p.z + 30)}`;
@@ -218,6 +246,7 @@ export default async function run(ctx) {
   // the peer's own position -- and the bars are the client's mirrored ones.
   const track = havePeer ? pA : samples.filter((s) => s.rx).map((s) => ({ ts: s.rx.t, x: s.rx.x, y: s.rx.y, z: s.rx.z, fl: s.rx.fl, hp: s.pr ? s.pr.hp : NaN }))
     .filter((l, i, arr) => i === 0 || l.ts !== arr[i - 1].ts);
+  ctx.log(`fight: ${samples.length} samples, ${steps} steps in, ${resnaps} re-approaches; ${otherBody} probe reads of another ${victim} (not net ${netId}: left out)${selfDied ? `; the player died at +${((selfDied.t - t0) / 1000).toFixed(1)} s` : ''}`);
   ctx.log(`peer lines: A(${victim})=${pA.length} V=${pV.length} AI=${pAI.length}${havePeer ? '' : ' (no d171 peer prints: the received stream stands in for the peer)'}`);
   const peerAt = (t) => { // the peer's creature at wall time t (linear between lines)
     let prev = null;
@@ -308,7 +337,7 @@ export default async function run(ctx) {
   if (lat.some((x) => x > 250)) fails.push(`the bars reached the browser ${lat.filter((x) => x > 250).map(f0).join(',')} ms after the peer's hit (> 250)`);
   if (claims.length) fails.push(`${claims.length} rejected combat/travel claims in the server log`);
   if (fwd1 !== fwd0) fails.push(`a real swing went out on the relay (hitFwdCount ${fwd0} -> ${fwd1})`);
-  writeFileSync(join(SHOTS, "data.json"), JSON.stringify({ t0, netId, victim, samples, swings, peerLines, tap: tap1, fps }));
+  writeFileSync(join(SHOTS, "data.json"), JSON.stringify({ t0, netId, victim, samples, swings, peerLines, tap: tap1, fps, otherBody, selfDied, steps }));
   ctx.log(`screenshots: ${shot} in ${SHOTS}`);
   assert.ok(fails.length === 0, 'the fight is not what the player expects:\n  - ' + fails.join('\n  - '));
   ctx.log('ok: the creature tracks, attacks visibly, and real swings land');

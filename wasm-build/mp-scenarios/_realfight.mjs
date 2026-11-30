@@ -86,6 +86,32 @@ export function tapKeyOf(row) {
   const v = parseInt(row.id, 16);
   return Math.floor(v / 16777216) + ':' + (v % 16777216);
 }
+// THE MARK'S OWN ROW, NOT ITS RECORD'S (OT3-1001). The probe is one row per record in the
+// player's cell, the body nearest the player, so the row can change body under a fight that
+// read it as "the mark": a second of the record walks nearer, or the player dies and respawns
+// in another cell where that record has a body of its own. s171 on 0ed264dd: the mudcrab (net 3,
+// -2,-8) bit the player 22 -> 1 hp from 207 u, the player died and respawned in -2,-9
+// (player.death, respawn.sent), and from then the 'mudcrab' row was -2,-9's crab while the
+// received stream was still net 3's, 10100 u off: "the client's mudcrab strays from the peer's
+// while moving: lag-tolerant gap p90 10305 u", two bodies compared, no drift. A row is the
+// mark's only when it carries the mark's net id (actors.lua's `net`); a row without one is a
+// placed body, never a named spawn. null: the probe shows another body (or none).
+export function markRow(row, netId) {
+  if (!row || row.net === undefined || row.net === null) return null;
+  return String(row.net) === String(netId) ? row : null;
+}
+// THE PLAYER DOWN BETWEEN TWO SAMPLES (OT3-1001). `selfStats` is 'current/base' health
+// (player.lua). Down: the current is at or under 0, or it climbed from at most half to at
+// least half of the base more in one step than anything in a fight gives back -- the respawn
+// (full health, respawn.sent weakened=false) read 200 ms after a 1 hp sample, the 0 never seen.
+// Nothing in s171 heals the player (no potion, no spell, no rest).
+export function selfDown(prevStats, stats) {
+  const parse = (s) => { const m = /^\s*(-?\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/.exec(String(s ?? '')); return m ? { c: +m[1], b: +m[2] } : null; };
+  const cur = parse(stats); if (!cur) return false;
+  if (cur.c <= 0) return true;
+  const prev = parse(prevStats); if (!prev || !(cur.b > 0)) return false;
+  return prev.c <= prev.b / 2 && cur.c - prev.c >= cur.b / 2;
+}
 // The page's actor tap (index.html): the newest pose the server sent for every streamed actor.
 export const actorTapOf = async (c) => JSON.parse(await c.eval('JSON.stringify({ last: (window.__omwActorTap||{}).last||{}, now: Date.now() })'));
 // THE LIVING ONE WHILE THE PROBE SHOWS A CORPSE (OT3-159, s995 on 833e1eaf). The probe row is one
