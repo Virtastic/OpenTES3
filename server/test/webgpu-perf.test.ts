@@ -149,7 +149,9 @@ test('OT3-983: a render pass skips set* calls for what it already has bound, and
 
 test('OT3-983: a uniform block with the bytes it already put in this frame\'s ring binds that slice again', opts, () => {
   const bind = body(read('wgpu_scene.cpp'), 'bool bindResources(const Program& prog, const DrawInputs& inputs');
-  assert.match(bind, /if \(plan\.memo\.reusable\(frameSerial, std::memcmp\(block, plan\.last\.data\(\), b\.size\) == 0\)\)/);
+  // OT3-1023: "the same bytes" is the members' writes saying no byte changed (wg_uniforms.hpp), which
+  // is what the full-block memcmp said.
+  assert.match(bind, /if \(plan\.memo\.reusable\(frameSerial, !changed\)\)/);
   assert.match(bind, /\+\+perf\.uniformBlocksReused;/);
   assert.match(bind, /plan\.memo\.remember\(frameSerial, chunk, offset\);/);
   // The serial, not OSG's frame number: a screenshot renders a second scene frame with the same
@@ -172,7 +174,8 @@ test('OT3-983: a texture released by streaming drops only the bind groups naming
   assert.match(keep, /releasedViews\.insert\(reinterpret_cast<std::uintptr_t>\(t\.attachView\)\);/);
   // Purged right before the lookup: a view created in this bind (textureFor) may reuse a released address.
   const bind = body(scene, 'bool bindResources(const Program& prog, const DrawInputs& inputs');
-  assert.match(bind, /purgeReleasedViews\(\);\s*WGPUBindGroup bg;\s*if \(auto it = bindGroups\.find\(key\);/);
+  // (OT3-1023: the program group's memo first, stale once any bind group was released.)
+  assert.match(bind, /purgeReleasedViews\(\);\s*WGPUBindGroup bg;[\s\S]*?Program::GroupMemo& gm = prog\.groupMemos\[g\];[\s\S]*?else if \(auto it = bindGroups\.find\(key\);/);
 });
 
 test('OT3-983: a draw of unchanged geometry reuses its layout, the pipeline key is encoded once, a run of one material skips the module lookups', opts, () => {
@@ -221,11 +224,12 @@ test('OT3-983 (11-30): a draw asks only for the uniforms GL reads, finds its sha
   // A uniform the GL compiler dropped is not asked for (the GL verdict once per program and
   // module, GlBindingCache), wgsl-prep's own omw_wg* uniforms always are (scene_logic skipUniformAsk).
   const bind = body(scene, 'bool bindResources(const Program& prog, const DrawInputs& inputs, WGPURenderPassEncoder rp,');
-  const uniforms = bind.slice(bind.indexOf('for (const auto& [m, ui] : plan.uniforms)'), bind.indexOf('++perf.uniformBlocks;'));
-  const skip = uniforms.indexOf('if (skipUniformAsk(u.name,');
+  // OT3-1023: the verdict is kept in the member's plan (BlockPlan::Member::gl), asked until known.
+  const uniforms = bind.slice(bind.indexOf('for (BlockPlan::Member& mem : plan.members)'), bind.indexOf('++perf.uniformBlocks;'));
+  const skip = uniforms.indexOf('if (mem.gl == static_cast<std::uint8_t>(GlBinding::Inactive) && !mem.webgpuOnly)');
   assert.ok(skip > 0 && skip < uniforms.indexOf('inputs.uniformId(id, u.name, v)'), 'the GL verdict before the ask');
-  assert.match(uniforms, /prog\.uniformGl\.get\(m == prog\.fs\.get\(\) \? 1u : 0u, ui, \[&\] \{ return inputs\.glBinding\(u\.name\); \}\)/);
-  assert.match(scene, /mutable GlBindingCache uniformGl;/);
+  assert.match(uniforms, /if \(mem\.gl == 0\)\s*mem\.gl = static_cast<std::uint8_t>\(inputs\.glBinding\(mem\.m->reflection\.uniforms\[mem\.ui\]\.name\)\);/);
+  assert.match(scene, /mem\.webgpuOnly = uniformReadByWebGpuOnly\(u\.name\);/);
   // The shader records of a draw by its PerContextProgram (no define string built per draw),
   // checked against the program's shaders and the PCP's define string, dropped with a shader.
   const sources = body(bridge, 'bool programSources(osg::State& state, DrawSource& d)');
@@ -322,7 +326,8 @@ test('OT3-983 (b7c67860): the bridge casts state attributes by dynamic type and 
   assert.match(ctor, /mProjectionGl\(state\.getProjectionMatrix\(\)\)/);
   const b = body(bridge, 'bool builtin(BuiltinUniform b, UniformValue& out) const');
   assert.match(b, /if \(!\(mHave & kHaveMvp\)\)/);
-  assert.match(b, /mNormal = gNormalMemo\.get\(mModelViewD\.ptr\(\), \[&\] \{/);
+  // OT3-1023: keyed by the 13 elements the inverse reads (not the translation).
+  assert.match(b, /mNormal = gNormalMemo\.get\(key, \[&\] \{/);
   assert.match(body(bridge, 'const RemappedProjection& projection() const'), /remapped\(gProjectionMemo, mProjectionGl\.ptr\(\), mProjection\);/);
   // OpenMW's projectionMatrix uniform goes through its own memo (the same per camera).
   assert.match(body(bridge, 'bool lookup(const UniformName& n, UniformValue& out) const'), /remapped\(gProjectionUniformMemo, gl, mProjectionUniform\)/);
@@ -647,12 +652,13 @@ test('OT3-1020: arenas are on unless ?wgarena=0 or __omwWgpuArena === false; the
   // bindResources, flushPass the replay (the GPURenderPassEncoder calls themselves).
   const draw = body(scene, 'bool Scene::draw(const DrawSource& draw)');
   assert.match(draw, /I\.perf\.gatherMs \+= timer\.start - draw\.gatherStartMs;/);
-  assert.match(draw, /const bool bound = I\.bindResources\(\*prog, \*draw\.inputs, I\.pass, nullptr\);\s*I\.perf\.bindMs \+= emscripten_get_now\(\) - bindStart;/);
+  // (OT3-1023: on the timed draws, DrawTimeSampler.)
+  assert.match(draw, /const bool bound = I\.bindResources\(\*prog, \*draw\.inputs, I\.pass, nullptr\);\s*if \(timed\)\s*I\.perf\.bindMs \+= emscripten_get_now\(\) - bindStart;/);
   assert.match(body(scene, 'void flushPass()'), /const double replayStart = emscripten_get_now\(\);[^\n]*\n\s*const int n = pass \? omw_wg_pass_replay_js\([^\n]*\n\s*perf\.replayMs \+= emscripten_get_now\(\) - replayStart;/);
   const bridge = readFileSync(join(DIR, 'osg', 'osg_wgpu_bridge.cpp'), 'utf8');
-  assert.match(body(bridge, 'bool Recorder::recordGeometry(osg::State& state, const osg::Geometry& g, bool dynamic)'), /d\.gatherStartMs = emscripten_get_now\(\);/);
+  assert.match(body(bridge, 'bool Recorder::recordGeometry(osg::State& state, const osg::Geometry& g, bool dynamic)'), /d\.gatherStartMs = scene\.drawTimedNext\(\) \? emscripten_get_now\(\) : 0\.0;/);
   assert.match(read('wgpu_scene.hpp'), /double gatherStartMs = 0;/);
-  assert.match(read('wg_perf.hpp'), /"plans=%\.1f keyMemo=%\.1f replays=%\.1f batched=%\.1f arena=%\.1f gatherMs=%\.2f bindMs=%\.2f replayMs=%\.2f"/);
+  assert.match(read('wg_perf.hpp'), /"plans=%\.1f keyMemo=%\.1f replays=%\.1f batched=%\.1f arena=%\.1f gatherMs=%\.2f bindMs=%\.2f replayMs=%\.2f "/);
   assert.match(body(scene, 'void Scene::endFrame()'), /arena: \$0, arenaDraws: \$1, gatherMs: \$2, bindMs: \$3, replayMs: \$4,\s*arenaMiB: \$5/);
   // s989 names them; an A/B of one bake with HARNESS_WGARENA=0.
   const { wgpuPerfLine } = await import(join(ROOT, 'wasm-build', 'renderer-ab.mjs'));
@@ -663,4 +669,95 @@ test('OT3-1020: arenas are on unless ?wgarena=0 or __omwWgpuArena === false; the
   assert.match(readFileSync(join(ROOT, 'ci', 'jenkins', 'run-harness.sh'), 'utf8'), /for v in HARNESS_SHADERLOG HARNESS_WGBATCH HARNESS_WGARENA /);
   assert.match(readFileSync(join(ROOT, 'wasm-build', 'mp-harness.mjs'), 'utf8'),
     /if \(\/\^\[01\]\$\/\.test\(process\.env\.HARNESS_WGARENA \?\? ''\) && opts\.rawPath === undefined && opts\.url === undefined\) extraParams \+= `&wgarena=\$\{process\.env\.HARNESS_WGARENA\}`;/);
+});
+
+test('OT3-1023: a uniform block member is planned once and written straight into the program mirror (no scratch block, no full-block memcmp)', opts, () => {
+  const scene = read('wgpu_scene.cpp');
+  assert.match(scene, /#include "wg_uniforms\.hpp"/);
+  const bind = body(scene, 'bool bindResources(const Program& prog, const DrawInputs& inputs');
+  const blocks = bind.slice(bind.indexOf('for (std::size_t bi = 0; bi < info.blocks.size(); ++bi)'), bind.indexOf('WGPUBuffer ringBuffer = uniformRing.buffers[chunk];'));
+  // Before: blockScratch.assign(plan.last...) per block per draw, packUniform* scalar by scalar,
+  // memcmp of the whole block (~1.4 KiB, 4 bytes a step), then a swap.
+  const noComments = (t: string) => t.replace(/\/\/[^\n]*/g, '');
+  assert.doesNotMatch(noComments(blocks), /blockScratch\.assign|std::memcmp|packUniformFloats|packUniformInts|plan\.last\.swap/);
+  assert.match(blocks, /std::uint8_t\* block = plan\.last\.data\(\);/);
+  assert.match(blocks, /changed \|= omw::wg::uniforms::writeFloats\(u, mem\.layout, v\.floats, v\.count, block, b\.size,\s*blockScratch\.data\(\)\);/);
+  assert.match(blocks, /changed \|= omw::wg::uniforms::writeInts\(u, mem\.layout, v\.ints, v\.count, block, b\.size,\s*blockScratch\.data\(\)\);/);
+  assert.match(blocks, /if \(plan\.memo\.reusable\(frameSerial, !changed\)\)/);
+  // `last` moved on before a failed ring allocation: no slice may stand for it.
+  assert.match(blocks, /if \(!off\)\s*\{\s*plan\.memo = omw::wg::perf::BlockMemo\(\);[^\n]*\n\s*return false;/);
+  // Planned once per program (programFor): the layout, the name id, whether it is wgsl-prep's own.
+  const plan = scene.slice(scene.indexOf('BlockPlan::Member mem;'), scene.indexOf('plans[bi].members.push_back(mem);'));
+  assert.match(plan, /mem\.id = m->uniformIds\[ui\];/);
+  assert.match(plan, /mem\.layout = omw::wg::uniforms::memberLayout\(u, info\.blocks\[bi\]\.size\);/);
+  assert.match(scene, /blockScratch\.resize\(info\.blocks\[bi\]\.size\); \/\/ OT3-1023/);
+  // The header is host-tested against the old path (wg_uniforms_test.cpp: same bytes, same verdict).
+  const hdr = read('wg_uniforms.hpp');
+  assert.match(hdr, /return detail::packed\(u, l, v, n, block, blockSize, scratch, &OmwWgpu::packUniformFloats\);/);
+  assert.match(read(join('test', 'wg_uniforms_test.cpp')), /CHECK\(a == b\);\s*CHECK\(oldBlock == newBlock\);/);
+});
+
+test('OT3-1023: one Scene::draw in eight is timed (performance.now through JS ~0.11 us a call, five a draw before); the frame sums are scaled', opts, () => {
+  const scene = read('wgpu_scene.cpp');
+  const draw = body(scene, 'bool Scene::draw(const DrawSource& draw)');
+  assert.match(draw, /const bool timed = I\.drawTimes\.tick\(I\.perf\);/);
+  assert.match(draw, /timer\{ timed \? &I\.perf\.drawMs : nullptr, timed \? emscripten_get_now\(\) : 0\.0 \};/);
+  assert.match(draw, /const double bindStart = timed \? emscripten_get_now\(\) : 0\.0;/);
+  // Every emscripten_get_now() of a draw is behind `timed`.
+  for (const line of draw.split('\n').filter((l) => /emscripten_get_now\(\)/.test(l)))
+    assert.match(line, /timed \?|\*sum \+= emscripten_get_now\(\) - start;|bindMs \+= emscripten_get_now\(\) - bindStart;/, line.trim());
+  const end = body(scene, 'void Scene::endFrame()');
+  assert.ok(end.indexOf('omw::wg::perf::DrawTimeSampler::scale(I.perf);') < end.indexOf('I.perfWindow.add(I.perf);'), 'scaled before it is averaged');
+  assert.match(end, /timed: \$0, bgMemo: \$1/);
+  assert.match(body(scene, 'bool Scene::drawTimedNext() const'), /return mImpl->drawTimes\.timedNext\(\);/);
+  const perf = read('wg_perf.hpp');
+  assert.match(perf, /static constexpr std::uint64_t kEvery = 8;/);
+  assert.match(perf, /"timed=%\.1f bgMemo=%\.1f"/);
+  // The bridge stamps the gathering's start only on a timed draw.
+  const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
+  const rec = body(bridge, 'bool Recorder::recordGeometry(osg::State& state, const osg::Geometry& g, bool dynamic)');
+  assert.match(rec, /d\.gatherStartMs = scene\.drawTimedNext\(\) \? emscripten_get_now\(\) : 0\.0;/);
+  assert.match(rec, /return scene\.draw\(d\);/);
+});
+
+test('OT3-1023: a program group binds its previous bind group by key (stale after any release); defaults, samplers and the pipeline key are found without maps or per-field pushes', opts, () => {
+  const scene = read('wgpu_scene.cpp');
+  const bind = body(scene, 'bool bindResources(const Program& prog, const DrawInputs& inputs');
+  assert.match(bind, /if \(gm\.bg && gm\.epoch == bindGroupEpoch && gm\.key\.size\(\) == key\.size\(\)\s*&& std::equal\(key\.begin\(\), key\.end\(\), gm\.key\.begin\(\)\)\)/);
+  assert.match(bind, /\+\+perf\.bindGroupMemo;/);
+  // Every bind group release moves the epoch (a memo may hold that group).
+  const releases = scene.split('\n').map((l, i) => [l, i] as const).filter(([l]) => /wgpuBindGroupRelease\(/.test(l));
+  assert.equal(releases.length, 2);
+  assert.match(body(scene, 'void dropBindGroups()'), /bindGroups\.clear\(\);\s*\+\+bindGroupEpoch;/);
+  assert.match(body(scene, 'void purgeReleasedViews()'), /it = bindGroups\.erase\(it\);\s*\+\+bindGroupEpoch;/);
+  // The default texture of a dropped sampler (~4 an objects draw) from a flat table.
+  const def = body(scene, 'const Tex& defaultTexture(TextureDim dim, TextureSample sample)');
+  assert.ok(def.indexOf('if (flat && defaultFast[di][si])') < def.indexOf('defaults.find(key)'), 'the table before the map');
+  assert.ok(body(scene, 'WGPUSampler samplerFor(const SamplerDesc& s, bool comparison)').indexOf('for (const SamplerMemo& m : samplerMemo)')
+    < body(scene, 'WGPUSampler samplerFor(const SamplerDesc& s, bool comparison)').indexOf('samplers.find(key)'));
+  assert.doesNotMatch(scene, /wgpuSamplerRelease/, 'a remembered sampler is never released');
+  // The pipeline key: a cursor into a stack buffer, assigned once (a push_back or an insert per field before).
+  const logic = readFileSync(join(DIR, 'scene_logic.cpp'), 'utf8');
+  const enc = body(logic, 'void PipelineKey::encodeInto(std::vector<std::uint8_t>& b) const');
+  assert.doesNotMatch(enc.replace(/\/\/[^\n]*/g, ''), /push_back|b\.insert/);
+  assert.match(enc, /std::uint8_t local\[512\];/);
+  assert.match(enc, /b\.assign\(local, o\);/);
+});
+
+test('OT3-1023: the bridge finds watched objects and texture records without hash searches, and shares a normal matrix across translations', opts, () => {
+  const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
+  const watch = body(bridge, 'void watch(const osg::Referenced* r)');
+  assert.ok(watch.indexOf('if (recent == r)') < watch.indexOf('mWatched.insert(r)'), 'the recent slot before the set');
+  assert.match(body(bridge, 'void objectDeleted(void* object) override'), /mWatched\.erase\(object\);\s*if \(const void\*& recent = mRecent\[recentSlot\(object\)\]; recent == object\)\s*recent = nullptr;/);
+  const ts = body(bridge, 'const TextureSource* textureSource(const osg::Texture* tex)');
+  assert.match(ts, /if \(memo\.tex != tex \|\| memo\.gen != gTextureMemoGen\)/);
+  assert.match(ts, /TextureEntry& e = \*memo\.entry;/);
+  // Every change of gTextures (erase) or gCompositeTextures empties the memo.
+  assert.match(bridge, /gCompositeTextures\.erase\(static_cast<const osg::Texture\*>\(object\)\);\s*\+\+gTextureMemoGen;/);
+  assert.match(bridge, /if \(texture && gCompositeTextures\.insert\(texture\)\.second\)\s*\{\s*\+\+gTextureMemoGen;/);
+  assert.equal((bridge.match(/gTextures\.erase\(/g) || []).length, 1);
+  assert.equal((bridge.match(/gCompositeTextures\.(insert|erase)\(/g) || []).length, 2);
+  // setTrans(0, 0, 0) zeroes 12..14 before the inverse: the memo keys the 13 elements it reads.
+  assert.match(bridge, /omw::wg::perf::ValueMemo<13, NormalMatrix> gNormalMemo;/);
+  assert.match(body(bridge, 'bool builtin(BuiltinUniform b, UniformValue& out) const'), /std::memcpy\(key, mv, sizeof\(double\) \* 12\);\s*key\[12\] = mv\[15\];/);
 });

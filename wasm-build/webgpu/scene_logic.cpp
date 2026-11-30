@@ -1913,13 +1913,20 @@ namespace OmwWgpu
 
     void PipelineKey::encodeInto(std::vector<std::uint8_t>& b) const
     {
-        b.clear();
-        b.reserve(64 + attributes.size() * 11);
+        // OT3-1023: written through a cursor into a stack buffer (or `b` sized once to the most it
+        // can take, for a key too long for it), then assigned: each insert / push_back checked the
+        // capacity, ~60 of them a primitive. The same bytes as before.
+        std::uint8_t local[512];
+        const std::size_t most = 64 + attributes.size() * 11 + colorFormats.size();
+        if (most > sizeof local)
+            b.resize(most);
+        std::uint8_t* const start = most > sizeof local ? b.data() : local;
+        std::uint8_t* o = start;
         auto put = [&](const void* p, std::size_t n) {
-            const auto* c = static_cast<const std::uint8_t*>(p);
-            b.insert(b.end(), c, c + n);
+            std::memcpy(o, p, n);
+            o += n;
         };
-        auto u8 = [&](std::uint32_t v) { b.push_back(static_cast<std::uint8_t>(v)); };
+        auto u8 = [&](std::uint32_t v) { *o++ = static_cast<std::uint8_t>(v); };
         auto u32 = [&](std::uint32_t v) { put(&v, 4); };
         put(&vertexModule, 8);
         put(&fragmentModule, 8);
@@ -1958,6 +1965,10 @@ namespace OmwWgpu
         u8(opaqueAlphaTargets & ((1u << colorCount) - 1u)); // OT3-959
         u8(static_cast<std::uint32_t>(depthFormat));
         u8(sampleCount);
+        if (start == local)
+            b.assign(local, o);
+        else
+            b.resize(static_cast<std::size_t>(o - start));
     }
 
     std::uint64_t PipelineKey::hash() const

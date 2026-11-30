@@ -166,6 +166,9 @@ static void window()
     f.gatherMs = 9.0; // and where the recorded frame goes beside drawMs
     f.bindMs = 6.5;
     f.replayMs = 1.25;
+    f.timedDraws = 350; // OT3-1023: the timed draws (one call in DrawTimeSampler::kEvery)
+    f.drawCalls = 2800;
+    f.bindGroupMemo = 2600; // and the bind groups found by their program group's memo
     w.add(f);
     f.frameMs = 80.0;
     f.pipelinesCreated = 0;
@@ -187,13 +190,54 @@ static void window()
         != std::string::npos);
     CHECK(line.size() == std::strlen(line.c_str())); // fits the buffer: nothing cut
     CHECK(line.find("keyMemo=1900.0 replays=12.0 batched=13500.0 ") != std::string::npos);
-    const char* tail = "batched=13500.0 arena=1400.0 gatherMs=9.00 bindMs=6.50 replayMs=1.25";
+    const char* tail = "batched=13500.0 arena=1400.0 gatherMs=9.00 bindMs=6.50 replayMs=1.25 timed=350.0 bgMemo=2600.0";
     CHECK(line.rfind(tail) == line.size() - std::strlen(tail));
     w.restart(6000.0);
     CHECK(w.frames() == 0);
     CHECK(!w.due(10999.0));
     w.add(f);
     CHECK(w.due(11000.0));
+}
+
+// OT3-1023: one Scene::draw call in kEvery is timed (each timer is a performance.now() through JS);
+// the frame's sums are scaled by calls / timed calls; the bridge's timedNext() predicts the next tick.
+static void drawTimes()
+{
+    DrawTimeSampler s;
+    FramePerf f;
+    int timed = 0;
+    for (int i = 0; i < 1477; ++i)
+    {
+        const bool predicted = s.timedNext();
+        const bool t = s.tick(f);
+        CHECK(t == predicted);
+        CHECK(t == (i % 8 == 0));
+        if (t)
+        {
+            ++timed;
+            f.drawMs += 0.004; // 4 us each
+            f.bindMs += 0.002;
+            f.gatherMs += 0.001;
+        }
+    }
+    CHECK(DrawTimeSampler::kEvery == 8);
+    CHECK(f.drawCalls == 1477 && f.timedDraws == std::uint64_t(timed) && timed == 185);
+    DrawTimeSampler::scale(f);
+    // 185 timed draws of 4 us stand for 1477: 5.908 ms.
+    CHECK_NEAR(f.drawMs, 1477 * 0.004, 1e-9);
+    CHECK_NEAR(f.bindMs, 1477 * 0.002, 1e-9);
+    CHECK_NEAR(f.gatherMs, 1477 * 0.001, 1e-9);
+    // The count runs across frames: a frame of 3 calls is timed when its turn comes.
+    FramePerf g;
+    int gTimed = 0;
+    for (int i = 0; i < 3; ++i)
+        gTimed += s.tick(g) ? 1 : 0;
+    CHECK(g.drawCalls == 3 && g.timedDraws == std::uint64_t(gTimed));
+    FramePerf none;
+    none.drawCalls = 5;
+    none.drawMs = 1.0; // nothing was timed: the sums say nothing
+    DrawTimeSampler::scale(none);
+    CHECK(none.drawMs == 0.0);
 }
 
 static void blockReuse()
@@ -568,5 +612,6 @@ int main()
     seen();
     window();
     blockReuse();
+    drawTimes();
     return CHECK_DONE();
 }

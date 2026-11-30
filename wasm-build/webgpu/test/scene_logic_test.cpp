@@ -1770,6 +1770,89 @@ int main()
         CHECK_EQ(fnv1a64(out.data(), out.size()), b.hash());
     });
 
+    run("OT3-1023: encodeInto writes through a cursor into a buffer sized once: the bytes of the push_back encoder", [] {
+        // The encoder before OT3-1023 (an insert or a push_back per field), kept here as the
+        // reference: the pipeline map and the last-key memo compare these bytes.
+        auto reference = [](const PipelineKey& k) {
+            std::vector<std::uint8_t> b;
+            auto put = [&](const void* p, std::size_t n) {
+                const auto* c = static_cast<const std::uint8_t*>(p);
+                b.insert(b.end(), c, c + n);
+            };
+            auto u8 = [&](std::uint32_t v) { b.push_back(static_cast<std::uint8_t>(v)); };
+            auto u32 = [&](std::uint32_t v) { put(&v, 4); };
+            put(&k.vertexModule, 8);
+            put(&k.fragmentModule, 8);
+            u32(static_cast<std::uint32_t>(k.attributes.size()));
+            for (const VertexAttributeDesc& a : k.attributes)
+            {
+                u8(a.location);
+                u8(static_cast<std::uint32_t>(a.format));
+                u8(a.buffer);
+                u32(a.offset);
+                u32(a.stride);
+            }
+            u8(static_cast<std::uint32_t>(k.topology));
+            u8(static_cast<std::uint32_t>(k.stripIndexFormat));
+            u8(k.state.blend);
+            if (k.state.blend)
+                for (const BlendComponent* c : { &k.state.color, &k.state.alpha })
+                {
+                    u8(static_cast<std::uint32_t>(c->op));
+                    u8(static_cast<std::uint32_t>(c->src));
+                    u8(static_cast<std::uint32_t>(c->dst));
+                }
+            u8(k.state.writeMask);
+            u8(k.state.depthWrite);
+            u8(static_cast<std::uint32_t>(k.state.depthCompare));
+            u32(static_cast<std::uint32_t>(k.state.depthBias));
+            put(&k.state.depthBiasSlopeScale, 4);
+            u8(static_cast<std::uint32_t>(k.state.cull));
+            u8(static_cast<std::uint32_t>(k.state.frontFace));
+            u8(k.state.alphaToCoverage);
+            u8(k.colorCount);
+            for (std::uint32_t i = 0; i < k.colorCount && i < k.colorFormats.size(); ++i)
+                u8(static_cast<std::uint32_t>(k.colorFormats[i]));
+            u8(k.opaqueAlphaTargets & ((1u << k.colorCount) - 1u));
+            u8(static_cast<std::uint32_t>(k.depthFormat));
+            u8(k.sampleCount);
+            return b;
+        };
+        std::uint32_t seed = 1023;
+        auto rnd = [&](std::uint32_t n) {
+            seed = seed * 1664525u + 1013904223u;
+            return (seed >> 8) % n;
+        };
+        std::vector<std::uint8_t> out;
+        for (int round = 0; round < 3000; ++round)
+        {
+            PipelineKey k;
+            k.vertexModule = 0x0123456789abcdefull * (round + 1);
+            k.fragmentModule = ~k.vertexModule;
+            const std::uint32_t attrs = round % 100 == 0 ? 45 : rnd(17); // 45: past the stack buffer
+            for (std::uint32_t i = 0; i < attrs; ++i)
+                k.attributes.push_back({ rnd(16), static_cast<VertexFormat>(rnd(8)), static_cast<std::uint8_t>(rnd(4)), rnd(1000), rnd(80) });
+            k.topology = static_cast<Topology>(rnd(4));
+            k.stripIndexFormat = static_cast<IndexFormat>(rnd(3));
+            k.state.blend = rnd(2) != 0;
+            k.state.color.src = static_cast<BlendFactor>(rnd(5));
+            k.state.alpha.dst = static_cast<BlendFactor>(rnd(5));
+            k.state.writeMask = static_cast<std::uint8_t>(rnd(16));
+            k.state.depthWrite = rnd(2) != 0;
+            k.state.depthBias = static_cast<std::int32_t>(rnd(7)) - 3;
+            k.state.depthBiasSlopeScale = static_cast<float>(rnd(9)) * 0.25f;
+            k.state.alphaToCoverage = rnd(2) != 0;
+            k.colorCount = static_cast<std::uint8_t>(rnd(5));
+            for (TexFormat& f : k.colorFormats)
+                f = static_cast<TexFormat>(rnd(6));
+            k.opaqueAlphaTargets = static_cast<std::uint8_t>(rnd(16));
+            k.sampleCount = static_cast<std::uint8_t>(rnd(2) ? 4 : 1);
+            k.encodeInto(out);
+            CHECK(out == reference(k));
+            CHECK(k.encode() == reference(k));
+        }
+    });
+
     std::printf("%d checks, %d failed\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;
 }

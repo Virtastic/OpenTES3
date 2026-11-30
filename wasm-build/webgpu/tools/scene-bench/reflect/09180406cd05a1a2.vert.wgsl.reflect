@@ -1,0 +1,33 @@
+omw-wgsl-reflect 1
+# compatibility/objects.vert
+stage vertex
+entry main
+block 0 0 1568
+uniform 0 0 0 mat4 0 osg_ModelViewMatrix
+uniform 0 0 64 mat3 0 osg_NormalMatrix
+uniform 0 0 112 vec4 0 osg_FrontMaterial_emission
+uniform 0 0 128 vec4 0 osg_FrontMaterial_ambient
+uniform 0 0 144 vec4 0 osg_FrontMaterial_diffuse
+uniform 0 0 160 vec4 0 osg_FrontMaterial_specular
+uniform 0 0 176 float 0 osg_FrontMaterial_shininess
+uniform 0 0 192 vec4 0 clipPlane
+uniform 0 0 208 mat4 0 osg_ViewMatrixInverse
+uniform 0 0 272 int 0 colorMode
+uniform 0 0 288 mat4 0 shadowSpaceMatrix0
+uniform 0 0 352 vec2 0 screenRes
+uniform 0 0 368 mat4 0 projectionMatrix
+uniform 0 0 432 mat4 16 LightBuffer
+uniform 0 0 1456 int 0 PointLightCount
+uniform 0 0 1472 vec4 0 sun_position
+uniform 0 0 1488 vec4 0 sun_diffuse
+uniform 0 0 1504 vec4 0 sun_ambient
+uniform 0 0 1520 vec4 0 sun_specular
+uniform 0 0 1536 float 0 clusterFar
+uniform 0 0 1540 float 0 near
+uniform 0 0 1552 vec3 0 gridSize
+input 0 position osg_Vertex
+input 1 normal osg_Normal
+input 2 color osg_Color
+input 8 texcoord0 osg_MultiTexCoord0
+input 9 texcoord1 osg_MultiTexCoord1
+input 15 texcoord7 osg_MultiTexCoord7

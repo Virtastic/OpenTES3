@@ -160,7 +160,8 @@ namespace OmwWgpu
         GlDrawState gl;
         const DrawInputs* inputs = nullptr;
         // OT3-1020: when the bridge began gathering this draw's inputs (emscripten_get_now(); 0: not
-        // timed): the perf line's gatherMs is the time from here to Scene::draw.
+        // timed): the perf line's gatherMs is the time from here to Scene::draw. OT3-1023: stamped
+        // only when Scene::drawTimedNext() says this draw is timed.
         double gatherStartMs = 0;
         // WG7 (OT3-249): an osg::QueryGeometry (the sun's occlusion queries): each primitive is one
         // cell of the query grid (scene_logic occlusionGrid) and draws inside its own WebGPU
@@ -248,6 +249,9 @@ namespace OmwWgpu
         void beginPass(const PassTarget& target);
         void endPass();
         bool draw(const DrawSource& draw);
+        // OT3-1023: whether the next draw() is one the perf line times (one in
+        // perf::DrawTimeSampler::kEvery): the bridge stamps DrawSource::gatherStartMs only then.
+        bool drawTimedNext() const;
         // OT3-248: ends the open render pass and rebuilds levels 1..n of a fillsOwnMips render
         // target from its level 0 (a linear 2x2 box per level, as glGenerateMipmap). No-op for a
         // one-level texture.

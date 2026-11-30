@@ -116,6 +116,7 @@
 #include <components/terrain/terraindrawable.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -215,13 +216,22 @@ namespace
         {
             Scene::instance().forgetObject(object);
             mWatched.erase(object);
+            if (const void*& recent = mRecent[recentSlot(object)]; recent == object)
+                recent = nullptr; // OT3-1023: a new object at this address is not watched yet
             onDeleted(object);
         }
 
         void watch(const osg::Referenced* r)
         {
+            // OT3-1023: watch runs per draw for the geometry and each primitive set (and per new
+            // texture record): an object found in its recent slot is in mWatched (objectDeleted
+            // clears the slot with the entry), so the hash set is searched only on a slot miss.
+            const void*& recent = mRecent[recentSlot(r)];
+            if (recent == r)
+                return;
             if (mWatched.insert(r).second)
                 r->addObserver(this);
+            recent = r;
         }
 
         // The bridge's own caches keyed by the same address.
@@ -231,6 +241,9 @@ namespace
         // OT3-983: hashed (watch runs per draw for the geometry and each primitive set: a std::set
         // of every watched object was a tree walk of cache misses each time).
         std::unordered_set<const void*> mWatched;
+        static constexpr std::size_t kRecent = 1024;
+        static std::size_t recentSlot(const void* p) { return (reinterpret_cast<std::uintptr_t>(p) >> 4) & (kRecent - 1); }
+        std::array<const void*, kRecent> mRecent{}; // OT3-1023: objects known to be in mWatched
     };
 
     ForgetObserver& observer()
@@ -462,6 +475,16 @@ namespace
     // composite map is an imageless render target that also needs its mip chain (fillsOwnMips).
     // OT3-983: hashed (textureSource asks for every texture of every draw; a std::set was a tree walk).
     std::unordered_set<const osg::Texture*> gCompositeTextures;
+    // OT3-1023: textureSource's memo of gTextures / gCompositeTextures (see there).
+    struct TextureMemo
+    {
+        const osg::Texture* tex = nullptr;
+        TextureEntry* entry = nullptr;
+        bool composite = false;
+        std::uint64_t gen = 0;
+    };
+    std::array<TextureMemo, 256> gTextureMemo;
+    std::uint64_t gTextureMemoGen = 1;
 
     void fillLayer(const osg::Image* img, TextureLayerData& layer)
     {
@@ -498,10 +521,21 @@ namespace
                 stamp = stamp * 1000003ull + reinterpret_cast<std::uintptr_t>(img) + img->getModifiedCount();
         // A composite map sampled by a chunk before its first compile gets its mip chain once
         // compiled: the new stamp (version) makes the scene recreate it with the chain.
-        const bool composite = gCompositeTextures.count(tex) != 0;
+        // OT3-1023: the record and the composite flag of a texture asked again (each sampled unit of
+        // each draw: two hash searches before) from a direct-mapped memo; any erase from gTextures and
+        // any change of gCompositeTextures moves gTextureMemoGen, which empties it.
+        TextureMemo& memo = gTextureMemo[(reinterpret_cast<std::uintptr_t>(tex) >> 4) & (gTextureMemo.size() - 1)];
+        if (memo.tex != tex || memo.gen != gTextureMemoGen)
+        {
+            memo.tex = tex;
+            memo.gen = gTextureMemoGen;
+            memo.composite = gCompositeTextures.count(tex) != 0;
+            memo.entry = &gTextures[tex]; // unordered_map nodes do not move
+        }
+        const bool composite = memo.composite;
         if (composite)
             stamp ^= 0x9e3779b97f4a7c15ull;
-        TextureEntry& e = gTextures[tex];
+        TextureEntry& e = *memo.entry;
         if (e.stamp == stamp)
             return &e.src;
         e.stamp = stamp;
@@ -853,7 +887,10 @@ namespace
     };
     omw::wg::perf::ValueMemo<17, RemappedProjection> gProjectionMemo; // GL projection + convention
     omw::wg::perf::ValueMemo<17, RemappedProjection> gProjectionUniformMemo; // OpenMW's projectionMatrix
-    omw::wg::perf::ValueMemo<16, NormalMatrix> gNormalMemo; // the model-view
+    // OT3-1023: keyed by the 13 model-view elements the normal matrix reads (setTrans(0, 0, 0) zeroes
+    // 12..14 before the inverse): the meshes of one orientation share it wherever they stand (terrain
+    // chunks, unrotated statics), not only those under one transform.
+    omw::wg::perf::ValueMemo<13, NormalMatrix> gNormalMemo;
 
     // ---- uniforms --------------------------------------------------------------------------------
     class StateInputs : public DrawInputs
@@ -983,7 +1020,11 @@ namespace
                 case BuiltinUniform::Normal:
                     if (!(mHave & kHaveNormal))
                     {
-                        mNormal = gNormalMemo.get(mModelViewD.ptr(), [&] {
+                        const double* mv = mModelViewD.ptr();
+                        double key[13];
+                        std::memcpy(key, mv, sizeof(double) * 12);
+                        key[12] = mv[15];
+                        mNormal = gNormalMemo.get(key, [&] {
                             osg::Matrixd m(mModelViewD);
                             m.setTrans(0.0, 0.0, 0.0);
                             osg::Matrixd inv;
@@ -1715,7 +1756,10 @@ namespace
         // five heap allocations per draw as push_back grew them.
         static DrawSource scratch;
         DrawSource& d = scratch;
-        d.gatherStartMs = emscripten_get_now(); // OT3-1020: the perf line's gatherMs (to Scene::draw)
+        // OT3-1020: the perf line's gatherMs (to Scene::draw); OT3-1023: only for a timed draw (a
+        // performance.now() through JS each).
+        Scene& scene = Scene::instance();
+        d.gatherStartMs = scene.drawTimedNext() ? emscripten_get_now() : 0.0;
         d.streams.clear();
         d.primitives.clear();
         d.geometryId = nullptr;
@@ -1730,7 +1774,7 @@ namespace
         d.gl = glStateOf(state);
         StateInputs inputs(state, conv);
         d.inputs = &inputs;
-        return Scene::instance().draw(d);
+        return scene.draw(d);
     }
 
     // WG7 (OT3-249): osgParticle systems (rain, snow, blight/ash, NIF emitters). osgParticle
@@ -2300,7 +2344,10 @@ namespace
         osg::State& state = *info.getState();
         osg::Texture2D* texture = map.mTexture.get();
         if (texture && gCompositeTextures.insert(texture).second)
+        {
+            ++gTextureMemoGen; // OT3-1023: a memoized "not composite" for it is stale
             observer().watch(texture);
+        }
         const TextureSource* dst = textureSource(texture);
         const CompositePassPlan plan
             = planCompositePass(map.mCompiled, map.mDrawables.size(), dst && dst->sampler.mipmapped);
@@ -2983,6 +3030,7 @@ namespace omw::wg
             gTextures.erase(static_cast<const osg::Texture*>(object));
             gCulledInClear.erase(static_cast<const osg::Camera*>(object));
             gCompositeTextures.erase(static_cast<const osg::Texture*>(object));
+            ++gTextureMemoGen; // OT3-1023: textureSource's memo may hold either
             gQueryGeometries.erase(object);
         };
         std::printf("[gpu] scene bridge installed\n");

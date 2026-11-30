@@ -497,6 +497,48 @@ namespace omw::wg::perf
         double gatherMs = 0;
         double bindMs = 0;
         double replayMs = 0;
+        // OT3-1023: Scene::draw calls this frame and those it timed (DrawTimeSampler): drawMs,
+        // gatherMs and bindMs are the timed draws' sums scaled by drawCalls / timedDraws.
+        std::uint64_t drawCalls = 0, timedDraws = 0;
+        // OT3-1023: bind groups found by their program group's memo (the previous key), not the map.
+        std::uint64_t bindGroupMemo = 0;
+    };
+
+    // ---- OT3-1023: which draws are timed --------------------------------------------------------------
+    // Each timer is emscripten_get_now(), a wasm -> JS call to performance.now(): 0.11 us a call in
+    // node 26's V8 on the laptop. OT3-1020's split made five a draw (the bridge's gather stamp, drawMs'
+    // start and end, bindMs' start and end): ~0.55 us a draw, ~0.8 ms of a 1477-draw frame, spent on
+    // measuring. Now one Scene::draw call in kEvery is timed (the bridge asks timedNext() before its
+    // stamp), and the frame's sums are scaled by calls / timed calls: an estimate of the same sums
+    // (every kEvery-th call of a state-sorted bin) at an eighth of the timer calls. frameMs and
+    // submitMs stay exact (two calls a frame).
+    class DrawTimeSampler
+    {
+    public:
+        static constexpr std::uint64_t kEvery = 8;
+        // Whether the next tick() is a timed call.
+        bool timedNext() const { return mCalls % kEvery == 0; }
+        // One Scene::draw call; true when it is timed. Counted into `f` (drawCalls, timedDraws).
+        bool tick(FramePerf& f)
+        {
+            const bool timed = timedNext();
+            ++mCalls;
+            ++f.drawCalls;
+            if (timed)
+                ++f.timedDraws;
+            return timed;
+        }
+        // At the frame's end: the timed sums scaled to the frame's calls (0 when none was timed).
+        static void scale(FramePerf& f)
+        {
+            const double k = f.timedDraws ? double(f.drawCalls) / double(f.timedDraws) : 0.0;
+            f.drawMs *= k;
+            f.gatherMs *= k;
+            f.bindMs *= k;
+        }
+
+    private:
+        std::uint64_t mCalls = 0; // across frames: a short frame is still sampled in turn
     };
 
     // OT3-983 (5e0d6f72 follow-up): every real std::map search FindMemo (and the bridge's location
@@ -508,7 +550,8 @@ namespace omw::wg::perf
     //  submitMs=.. pipelines=.. bindGroups=.. writeBuffer=../..KiB writeTexture=../..KiB
     //  uniformBlocks=.. reused=.. uniformKiB=.. lookups=.. encoder=.. skipped=.. geometryUploads=..
     //  opaqueDepth=.. glSkipped=.. osgFinds=.. plans=.. keyMemo=.. replays=.. batched=.. arena=..
-    //  gatherMs=.. bindMs=.. replayMs=.."
+    //  gatherMs=.. bindMs=.. replayMs=.. timed=.. bgMemo=.." (OT3-1023: drawMs, gatherMs and bindMs
+    //  from the `timed` draws a frame, scaled to all of them; bgMemo: bind groups found by the memo)
     class PerfWindow
     {
     public:
@@ -549,6 +592,9 @@ namespace omw::wg::perf
             mSum.gatherMs += f.gatherMs;
             mSum.bindMs += f.bindMs;
             mSum.replayMs += f.replayMs;
+            mSum.drawCalls += f.drawCalls;
+            mSum.timedDraws += f.timedDraws;
+            mSum.bindGroupMemo += f.bindGroupMemo;
             if (f.frameMs > mMaxFrameMs)
                 mMaxFrameMs = f.frameMs;
         }
@@ -576,7 +622,8 @@ namespace omw::wg::perf
                 "frameMs=%.2f (max %.2f) submitMs=%.2f pipelines=%.2f bindGroups=%.2f writeBuffer=%.1f/%.1fKiB "
                 "writeTexture=%.1f/%.1fKiB uniformBlocks=%.1f reused=%.1f uniformKiB=%.1f lookups=%.1f "
                 "encoder=%.1f skipped=%.1f geometryUploads=%.2f opaqueDepth=%.2f glSkipped=%.1f osgFinds=%.1f "
-                "plans=%.1f keyMemo=%.1f replays=%.1f batched=%.1f arena=%.1f gatherMs=%.2f bindMs=%.2f replayMs=%.2f",
+                "plans=%.1f keyMemo=%.1f replays=%.1f batched=%.1f arena=%.1f gatherMs=%.2f bindMs=%.2f replayMs=%.2f "
+                "timed=%.1f bgMemo=%.1f",
                 static_cast<unsigned long long>(frameNumber), static_cast<unsigned long long>(mFrames),
                 mStart < 0 ? 0.0 : (nowMs - mStart) / 1000.0, avg(&FramePerf::draws), avg(&FramePerf::primitives),
                 avgMs(&FramePerf::drawMs), avgMs(&FramePerf::frameMs), mMaxFrameMs, avgMs(&FramePerf::submitMs),
@@ -588,7 +635,8 @@ namespace omw::wg::perf
                 avg(&FramePerf::geometryUploads), avg(&FramePerf::opaqueDepthCopies), avg(&FramePerf::glSkipped),
                 avg(&FramePerf::osgFinds), avg(&FramePerf::attributePlansReused), avg(&FramePerf::pipelineKeyMemo),
                 avg(&FramePerf::passReplays), avg(&FramePerf::passCommands), avg(&FramePerf::arenaDraws),
-                avgMs(&FramePerf::gatherMs), avgMs(&FramePerf::bindMs), avgMs(&FramePerf::replayMs));
+                avgMs(&FramePerf::gatherMs), avgMs(&FramePerf::bindMs), avgMs(&FramePerf::replayMs),
+                avg(&FramePerf::timedDraws), avg(&FramePerf::bindGroupMemo));
             return buf;
         }
 

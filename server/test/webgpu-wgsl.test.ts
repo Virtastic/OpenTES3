@@ -535,7 +535,8 @@ test('OT3-248: the bridge hashes define variants and never reads a released imag
   assert.ok(unref > 0 && unref < br.indexOf('s.renderTarget = true;'), 'released images are refused before the RTT branch');
   assert.match(read('openmw', 'apps', 'openmw', 'mwgui', 'savegamedialog.cpp'), /#ifndef OMW_WEBGPU[^\n]*\n\s*texture->setUnRefImageDataAfterApply\(true\);\n#endif/);
   const sc = read('wasm-build', 'webgpu', 'wgpu_scene.cpp');
-  assert.match(sc, /blockScratch\.assign\(plan\.last\.begin\(\), plan\.last\.end\(\)\);\n\s+std::uint8_t\* block = blockScratch\.data\(\);/, 'a block starts from the program\'s last values (GL keeps uniforms per program)');
+  // (OT3-1023: the members are written straight into the program's mirror, wg_uniforms.hpp.)
+  assert.match(sc, /std::uint8_t\* block = plan\.last\.data\(\);\n\s+bool changed = false;/, 'a block starts from the program\'s last values (GL keeps uniforms per program)');
   // the counters line also every 600 frames; missing textures and render targets are named
   assert.match(sc, /I\.frameNumber == I\.firstFrame \|\| I\.last\.skipped \|\| I\.last\.missingUniforms \|\| I\.last\.missingTextures\s*\|\| I\.frameNumber >= I\.lastCountersFrame \+ 600/);
   assert.match(sc, /"\[gpu\] texture missing: sampler '"/);
