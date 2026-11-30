@@ -8,12 +8,20 @@
 //     the wizard's restart with the token of the first process: a 401, so the "server's view"
 //     found no newcomer at all. A lint over every scenario that restarts a gateway;
 //   - the page elements and words it waits for are the ones the pages draw (play.html/play.js,
-//     the launcher's arrivals notice at "/"), and the fields it reads are the ones the server sends.
+//     the launcher's arrivals notice at "/"), and the fields it reads are the ones the server sends;
+//   - THE SIM PEER IS AN ACCOUNT. On the real gateway + world + peer stack it registers itself
+//     ('simpeer-' + its key, core/simpeer.ts peerAccountName), so /admin/api/accounts lists
+//     'simpeer-world' beside the people. The first run of s243 (88b3e8a1) filtered out only the
+//     owner and failed "exactly the newcomer signed up", 2 !== 1, with the newcomer listed
+//     correctly. s243's filter is checked against the server's own naming, and every standalone
+//     scenario that asserts an exact accounts list must leave the peer's accounts out.
 // Skips when the wasm-build/ or play/ trees are absent (the peer image's server/-only copy).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { peerAccountName } from '../src/core/simpeer';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const SCEN = join(ROOT, 'wasm-build', 'mp-scenarios');
@@ -113,4 +121,61 @@ test('s243 waits for what the pages draw and reads what the server sends', { ski
   assert.ok(index.includes('window.__omwLockerToken = decodeURIComponent('), 'the game page keeps its locker session');
   // The upload wizard and the onboarding sheets it watches are the page's own.
   assert.ok(index.includes("'lkwiz'") || index.includes('id="lkwiz"'), 'index.html has the upload wizard #lkwiz');
+});
+
+/** Names bound to an /admin/api/accounts read (`const x = ...'/accounts'...` or derived from such
+ *  a name, as `listed = peopleSignedUp(all, ...)`) whose size or exact contents the scenario
+ *  asserts. A standalone scenario runs the real sim peer, which is an account too. */
+export function exactAccountAsserts(src: string): string[] {
+  const bound = new Set<string>();
+  for (const line of src.split('\n')) {
+    const m = /\b(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*(.*)$/.exec(line);
+    if (!m) continue;
+    const [, name, rhs] = m;
+    if (/'\/accounts'|\/admin\/api\/accounts/.test(rhs!) || [...bound].some((b) => new RegExp(`\\b${b.replace('$', '\\$')}\\b`).test(rhs!))) bound.add(name!);
+  }
+  return [...bound].filter((b) => new RegExp(`assert\\.(?:equal|deepEqual|strictEqual)\\(\\s*${b.replace('$', '\\$')}(?:\\.length|\\.map\\(|\\s*,)`).test(src));
+}
+
+test('s243 counts the people who signed up, never the sim peer\'s system account', { skip: noScen }, async () => {
+  const { peopleSignedUp, PEER_ACCOUNT } = await import(pathToFileURL(S243).href);
+  // What /admin/api/accounts answered in the 88b3e8a1 run, plus a cluster's and a spare's peers.
+  const owner = 'owner@example.com';
+  const accounts = [
+    { name: 'Outlander-2ad8bb', username: 'open3qckg1', invited: false },
+    { name: peerAccountName('world'), username: null, invited: false },
+    { name: peerAccountName('c0'), username: null, invited: false },
+    { name: peerAccountName('spare-2'), username: null, invited: false },
+    { name: 'Owner@Example.com', username: null, invited: false },
+  ];
+  assert.equal(accounts[1]!.name, 'simpeer-world', 'the server still names its world peer simpeer-world');
+  for (const key of ['world', 'c0', '-2,-9', 'Balmora, Guild of Mages']) assert.match(peerAccountName(key), PEER_ACCOUNT, `peer ${key}`);
+  assert.deepEqual(peopleSignedUp(accounts, owner).map((a: { username: string }) => a.username), ['open3qckg1']);
+  assert.doesNotMatch('Outlander-2ad8bb', PEER_ACCOUNT);
+  // The old filter (the owner alone) counted the peer: the 2 !== 1 of the first run.
+  assert.equal(accounts.filter((a) => a.name.toLowerCase() !== owner).length, 4);
+});
+
+test('exactAccountAsserts flags s243\'s first accounts count and follows a derived list', () => {
+  const old = "const accounts = await api.get('/accounts');\n"
+    + "const listed = (accounts.body?.accounts ?? []).filter((a) => a.name.toLowerCase() !== OWNER.name);\n"
+    + "assert.equal(listed.length, 1, 'exactly the newcomer signed up');\n";
+  assert.deepEqual(exactAccountAsserts(old), ['listed']);
+  const some = "const listed = (await api.get('/accounts')).body.accounts;\nassert.ok(listed.some((a) => a.name === 'x'));\n";
+  assert.deepEqual(exactAccountAsserts(some), [], 'a membership check is not a count');
+});
+
+test('a standalone scenario that asserts an exact accounts list leaves the sim peer\'s accounts out', { skip: noScen }, () => {
+  const bad: string[] = [];
+  let counted = 0;
+  for (const f of readdirSync(SCEN).filter((n) => n.endsWith('.mjs'))) {
+    const src = readFileSync(join(SCEN, f), 'utf8');
+    if (!/^export const standalone = true;/m.test(src)) continue;
+    const exact = exactAccountAsserts(src);
+    if (!exact.length) continue;
+    counted++;
+    if (!/PEER_ACCOUNT|peopleSignedUp|simpeer-/.test(src)) bad.push(`${f}: asserts ${exact.join(', ')} exactly but never leaves out the sim peer's account`);
+  }
+  assert.ok(counted >= 1, 'the scan found no exact accounts assertion at all (s243 has one): the scan is broken');
+  assert.deepEqual(bad, []);
 });

@@ -39,6 +39,17 @@ export const standalone = true;
 export const timeoutMs = 30 * 60_000;
 export const windowSize = '1280,720';
 
+/** The sim peer signs in as a real account (core/simpeer.ts peerAccountName: 'simpeer-' + its key;
+ *  connection.ts handleRegister lets it register on any server), so on this production-shaped
+ *  stack the dashboard lists 'simpeer-world' beside the people. The first run (88b3e8a1) counted
+ *  it: "exactly the newcomer signed up", 2 !== 1, with the newcomer correctly listed. */
+export const PEER_ACCOUNT = /^simpeer-/i;
+
+/** The accounts a PERSON made: neither the wizard's owner nor a sim peer's system account. */
+export function peopleSignedUp(accounts, ownerName) {
+  return (accounts ?? []).filter((a) => a.name.toLowerCase() !== ownerName.toLowerCase() && !PEER_ACCOUNT.test(a.name));
+}
+
 export default async function run(ctx) {
   const mwdata = join(ROOT, 'play', 'mwdata');
   if (!process.env.OMW_SIM_PEER_BIN || !existsSync(process.env.OMW_SIM_PEER_BIN)) { ctx.log('SKIP: no sim peer binary (OMW_SIM_PEER_BIN)'); return; }
@@ -141,9 +152,11 @@ export default async function run(ctx) {
     // --- SERVER'S VIEW: not invited, granted by serveToAll, the hosted manifest served.
     const accounts = await api.get('/accounts');
     assert.equal(accounts.status, 200, `the dashboard lists the accounts (${accounts.status}: ${JSON.stringify(accounts.body).slice(0, 300)})`);
-    const listed = (accounts.body?.accounts ?? []).filter((a) => a.name.toLowerCase() !== OWNER.name);
-    ctx.log(`accounts: ${JSON.stringify(listed.map((a) => ({ name: a.name, username: a.username, invited: a.invited })))}`);
-    assert.equal(listed.length, 1, 'exactly the newcomer signed up');
+    const all = accounts.body?.accounts ?? [];
+    ctx.log(`accounts: ${JSON.stringify(all.map((a) => ({ name: a.name, username: a.username, invited: a.invited })))}`);
+    const listed = peopleSignedUp(all, OWNER.name);
+    assert.deepEqual(listed.map((a) => String(a.username ?? '').toLowerCase()), [NEWBIE.toLowerCase()],
+      `exactly the newcomer signed up, under the handle it took: ${JSON.stringify(listed.map((a) => [a.name, a.username]))}`);
     assert.equal(listed[0].invited, false, 'the newcomer never redeemed an invite');
     // The page keeps its locker session in memory (index.html __omwLockerToken); the address bar
     // may already be scrubbed of it.
