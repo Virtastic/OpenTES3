@@ -88,7 +88,12 @@ moves the plane a few units above the water (2.5 u plus a share of the eye's hei
 when the eye is under the water, carried into the frame the shaders compute `passClipDist` in (a
 scene point times the RTT camera's own view matrix). The plane exactly at the water level lost the
 geometry right at the waterline, and those refraction texels kept the RTT clear colour: a dotted
-bright fringe once the water reads the shore depth. The reflection keeps its own plane.
+bright fringe once the water reads the shore depth. The reflection publishes its clip node's plane
+the same way (OT3-1016): its camera's view matrix is the mirror scale(1,1,-1) * translate(0,0,2wl),
+so the shaders see z' = 2wl - z, and the world-space plane (0,0,1,-wl) it used to publish kept the
+geometry UNDER the water and dropped everything above it (hidden while `[Water] reflection detail`
+is 0, the page default: the sky does not clip). Carried through the mirror, desktop's plane keeps
+z >= wl - |clipFudge| (z <= wl + |clipFudge| with the eye under the water), as the ClipNode does.
 
 ### WebGL2-legal framebuffer & texture formats
 WebGL2 is stricter than desktop GL about renderable formats. Several OSG defaults had to be made
@@ -394,7 +399,7 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/apps/openmw/mwrender/sky.cpp`
 - `openmw/apps/openmw/mwrender/skyutil.cpp` — OT3-925: behind `[Video] web sun glare` (on by default since 2026-11-30; WebGL2's own query calls, not OSG's EXT-mapped pointers), the sun's occlusion queries run as boolean `ANY_SAMPLES_PASSED` queries on a 4x4 grid of the sun quad (`sunquerygrid.hpp`, new), so WebGL2 can draw the sun flash and glare
 - `openmw/apps/openmw/mwrender/transparentpass.cpp` — OT3-962: the opaque-depth blit runs on the web; OT3-984: under `OMW_WEBGPU` only, the WebGPU bridge writes the opaque depth instead (`MWRender::WebGpu::copyOpaqueDepth`), when a later draw samples it
-- `openmw/apps/openmw/mwrender/water.cpp` — OT3-1014: the refraction's shader clip plane is the clip node's (clipFudge and flip included)
+- `openmw/apps/openmw/mwrender/water.cpp` — OT3-1014: the refraction's shader clip plane is the clip node's (clipFudge and flip included); OT3-1016: the reflection's too (its old world-space plane kept the other side of the mirrored view)
 - `openmw/apps/openmw/mwsound/openaloutput.cpp`
 - `openmw/apps/openmw/mwsound/soundmanagerimp.cpp`
 - `openmw/apps/openmw/mwsound/soundmanagerimp.hpp`

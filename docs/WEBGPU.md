@@ -856,7 +856,8 @@ WebGPU binds the real depth too with no bridge change, and the OT3-1012 log line
 cause: the refraction's shader clip plane (`water.cpp`, `webShaderClipPlane`, written by
 `ClipCullNode`'s `FlipCallback` every cull) now carries desktop's `clipFudge` (2.5 u plus a share of
 the eye's height above the water) and flip, so the refraction keeps the geometry just above the
-waterline instead of the RTT clear colour. The reflection's plane is unchanged. Rain occlusion only
+waterline instead of the RTT clear colour. The reflection's plane is the clip node's too since
+OT3-1016 (it kept the underwater side of the mirrored view before; seen only at reflection detail >= 1). Rain occlusion only
 matters with `[Shaders] weather particle occlusion` on (off by default on the web). Proof on a bake
 (both engines; no WGSL change): s989 seyda-neen grazing/coast and s1001 shore/dock pairs, a soft
 shore without a dotted fringe on WebGL2 and WebGPU alike, and no `[gpu] depth texture

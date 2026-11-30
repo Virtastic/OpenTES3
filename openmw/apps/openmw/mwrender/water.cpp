@@ -61,7 +61,8 @@ namespace MWRender
     /// flipped in z when flipped; S is its own inverse). The web shaders (@useGLES, objects.vert
     /// etc.) compute passClipDist on osg_ViewMatrixInverse * viewPos, i.e. a scene point times the
     /// RTT camera's own (RELATIVE_RF) view matrix, so the plane is carried into that frame
-    /// (identity for the refraction at the default refraction scale of 1).
+    /// (identity for the refraction at the default refraction scale of 1; for the reflection the
+    /// mirror scale(1, 1, -1) * translate(0, 0, 2 * waterLevel), OT3-1016).
     static osg::Vec4f webShaderClipPlane(
         const osg::Plane& cullPlane, bool flipped, double clipFudge, const osg::Matrixd& cameraView)
     {
@@ -201,7 +202,7 @@ namespace MWRender
             mClipNode->setCullingActive(false);
         }
 
-        /// Web only (OT3-1014): the clip node's plane is also written to the culling camera's
+        /// Web only (OT3-1014, OT3-1016): the clip node's plane is also written to the culling camera's
         /// `clipPlane` uniform each cull (webShaderClipPlane). No effect on desktop.
         void setPublishWebClip(bool publish) { mPublishWebClip = publish; }
 
@@ -388,6 +389,12 @@ namespace MWRender
             setInterior(isInterior);
             setDepthBufferInternalFormat(GL_DEPTH24_STENCIL8);
             mClipCullNode = new ClipCullNode;
+#ifdef __EMSCRIPTEN__
+            // OT3-1016: the shader clip follows the clip node, as the refraction's does (OT3-1014). The
+            // shaders clip in the frame of the camera's mirrored view, so the old world-space plane
+            // (0, 0, 1, -waterLevel) kept the geometry UNDER the water and dropped everything above it.
+            mClipCullNode->setPublishWebClip(true);
+#endif
         }
 
         void setDefaults(osg::Camera* camera) override
@@ -409,6 +416,8 @@ namespace MWRender
             camera->setNodeMask(Mask_RenderToTexture);
 
 #ifdef __EMSCRIPTEN__
+            // GLES shader clip (see the Refraction): written every cull by the ClipCullNode (OT3-1016:
+            // the plane desktop's ClipNode clips at, carried into the mirrored view's frame).
             camera->getOrCreateStateSet()->addUniform(new osg::Uniform("clipPlane", osg::Vec4f(0.f, 0.f, 1.f, 0.f)));
 #endif
 
@@ -419,10 +428,6 @@ namespace MWRender
         {
             camera->setViewMatrix(mViewMatrix);
             camera->setCullMask(mNodeMask);
-#ifdef __EMSCRIPTEN__
-            if (osg::Uniform* clip = camera->getOrCreateStateSet()->getUniform("clipPlane"))
-                clip->set(mClipPlane);
-#endif
         }
 
         void setInterior(bool isInterior)
@@ -434,9 +439,8 @@ namespace MWRender
         void setWaterLevel(float waterLevel)
         {
             mViewMatrix = osg::Matrix::scale(1, 1, -1) * osg::Matrix::translate(0, 0, 2 * waterLevel);
+            // Keeps geometry above the water surface minus the clip fudge (on the web too: OT3-1016).
             mClipCullNode->setPlane(osg::Plane(osg::Vec3d(0, 0, 1), osg::Vec3d(0, 0, waterLevel)));
-            // Keep geometry at or above the water surface (worldPos.z >= waterLevel).
-            mClipPlane = osg::Vec4f(0.f, 0.f, 1.f, -waterLevel);
         }
 
         void setScene(osg::Node* scene)
@@ -476,7 +480,6 @@ namespace MWRender
 
         osg::ref_ptr<ClipCullNode> mClipCullNode;
         osg::ref_ptr<osg::Node> mScene;
-        osg::Vec4f mClipPlane{ 0.f, 0.f, 1.f, 0.f }; // GLES shader clip (emscripten)
         osg::Node::NodeMask mNodeMask;
         osg::Matrix mViewMatrix{ osg::Matrix::identity() };
         bool mInterior;
