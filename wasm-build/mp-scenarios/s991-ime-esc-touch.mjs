@@ -57,7 +57,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { IME_KEYS, imeTyping, letterKey } from '../harness-input.mjs';
 import { focus, poseOf, probeOf } from './_realfight.mjs';
-import { bodyAim, crosshairZAt, moveNear } from './_dialogue.mjs';
+import { bodyAim, crosshairZAt, moveNear, talkPartner } from './_dialogue.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 export const bootTimeoutMs = 420_000;
@@ -481,21 +481,42 @@ async function tabletPlay(ctx, a, t) {
   // at the eye passes over Fargoth's head (01d9ab99: three taps 62 u from him, no lock ever
   // asked). Each try aims at his body from where he stands now, then taps.
   const DIALOGUE = `String(window.omw.state.uiMode) === 'Dialogue'`;
+  // OT3-1007: AN OPEN WINDOW IS NOT A TALK WITH HIM. On 0ed264dd Use 1 (aimed at Fargoth, 59 u)
+  // opened a conversation with a Seyda Neen guard: the server granted and parked c:128967:1, a
+  // guard (Fargoth is c:128964:1), held until the run ended, and the wait for a grant naming
+  // Fargoth timed out. Whom the window is with is the client's granted lock (talkPartner); one
+  // with anybody else is closed with Back, as a player who tapped the wrong person does, and the
+  // next try comes from another side. A window with no grant after 5 s stays open: the lock
+  // wait below fails on it, with the mirror (a talk the server never granted is the product's).
+  const lockNow = async () => { try { return JSON.parse(String(await t.eval('window.omw.state.dialogueLock||"null"'))); } catch { return null; } };
+  const withHim = async (what) => {
+    let lock = await lockNow(), who = talkPartner(lock, 'fargoth');
+    for (const until = Date.now() + 5000; !who && Date.now() < until; ) { await ctx.sleep(250); lock = await lockNow(); who = talkPartner(lock, 'fargoth'); }
+    if (who !== 'other') { ctx.log(`  ${what}${who ? '' : ` (no grant yet: dialogueLock ${JSON.stringify(lock)})`}`); return true; }
+    ctx.log(`  ${what}: the conversation is with "${lock.ref}", not Fargoth (the crosshair was on them: ${JSON.stringify(await probeOf(t, String(lock.ref)))}; Fargoth ${JSON.stringify(await probeOf(t, 'fargoth'))}, B ${JSON.stringify(await poseOf(t))}): Back closes it, aim again`);
+    await t.waitFor(MODE('menu'), 15_000, 'in a window the touch controls shrink to Back').catch(() => {});
+    await t.tap(BTN('back'));
+    await t.waitFor(`String(window.omw.state.uiMode||'none') === 'none'`, STEP, `the touch Back button closed the conversation with "${lock.ref}"`);
+    return false;
+  };
   let talked = false;
   for (let i = 0; i < 4 && !talked; i++) {
     await moveNear(ctx, t, 'fargoth', { reach: 140, side: i * Math.PI / 2 });
     await ctx.sleep(800);
-    if (i > 0 && await t.eval(DIALOGUE)) { talked = true; ctx.log(`  (the conversation from Use ${i} opened after its 10 s)`); break; }
+    if (i > 0 && await t.eval(DIALOGUE)) {
+      if ((talked = await withHim(`(the conversation from Use ${i} opened after its 10 s)`))) break;
+    }
     await inPlay(ctx, t, 'touch controls in play');
     const aim = await aimAtBody(ctx, t, 'fargoth');
     await t.tap(BTN('activate'), 150);
-    talked = await t.waitFor(DIALOGUE, 10_000, 'the Use button opened a conversation').then(() => true, () => false);
-    if (!talked) ctx.log(`  Use ${i + 1}: no conversation (aimed ${JSON.stringify(aim)}, hitZ = where the crosshair ray meets him above his feet; ${JSON.stringify(await touchWhy(t))}, Fargoth ${JSON.stringify(await probeOf(t, 'fargoth'))}, B ${JSON.stringify(await poseOf(t))})`);
-    else ctx.log(`  Use ${i + 1}: aimed ${JSON.stringify(aim)}`);
+    const opened = await t.waitFor(DIALOGUE, 10_000, 'the Use button opened a conversation').then(() => true, () => false);
+    if (!opened) ctx.log(`  Use ${i + 1}: no conversation (aimed ${JSON.stringify(aim)}, hitZ = where the crosshair ray meets him above his feet; ${JSON.stringify(await touchWhy(t))}, Fargoth ${JSON.stringify(await probeOf(t, 'fargoth'))}, B ${JSON.stringify(await poseOf(t))})`);
+    else talked = await withHim(`Use ${i + 1}: aimed ${JSON.stringify(aim)}`);
   }
-  assert.ok(talked, 'four taps on Use beside Fargoth never opened a conversation');
+  assert.ok(talked, 'four taps on Use beside Fargoth never opened a conversation with him');
   await t.waitFor(`(function(){ try { var l = JSON.parse(window.omw.state.dialogueLock||"null"); return !!l && l.granted === true && String(l.ref).toLowerCase() === 'fargoth'; } catch (e) { return false; } })()`,
-    STEP, 'the server granted the conversation with Fargoth (DialogueLock)');
+    STEP, 'the server granted the conversation with Fargoth (DialogueLock)')
+    .catch(async (e) => { throw new Error(`${e.message} | dialogueLock=${await t.eval('window.omw.state.dialogueLock||""')} uiMode=${await t.eval('window.omw.state.uiMode||""')}`); });
   await t.waitFor(MODE('menu'), 15_000, 'in a window the touch controls shrink to Back').catch(async (e) => { throw new Error(`${e.message} ${JSON.stringify(await touchWhy(t))}`); });
   await t.tap(BTN('back'));
   await t.waitFor(`String(window.omw.state.uiMode||'none') === 'none'`, STEP, 'the touch Back button closed the conversation');

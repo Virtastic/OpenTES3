@@ -109,6 +109,18 @@ export async function moveNear(ctx, c, npc, { reach = 160, side = 0, tries = 3, 
 
 const lockOf = async (c) => { try { return JSON.parse(String(await c.eval('window.omw.state.dialogueLock||"null"'))); } catch { return null; } };
 
+/** OT3-1007: WHOM AN OPEN CONVERSATION IS WITH, from the page's dialogueLock mirror (quests.lua
+ *  mirrorLock: the record id of the NPC this client was granted, written before the grant re-runs
+ *  the activation that opens the window). 'npc' when the grant names `npc`, 'other' when it names
+ *  anyone else, null while nothing is granted (a forced greeting's request still on its way, a
+ *  refusal, a release). An Activate by hand talks to whatever the crosshair is on: on 0ed264dd
+ *  s991's Use aimed at Fargoth opened a Seyda Neen guard (the server's grant and park: ref
+ *  c:128967:1; Fargoth is c:128964:1), and "a Dialogue window opened" was taken as his. */
+export function talkPartner(lock, npc) {
+  if (!lock || typeof lock !== 'object' || lock.granted !== true) return null;
+  return String(lock.ref ?? '').toLowerCase() === String(npc ?? '').toLowerCase() ? 'npc' : 'other';
+}
+
 /** Close whatever window is up before a conversation (a ForceGreeting that opened as we arrived,
  *  a dialogue the last step left open across a cell change: the 80f43aa0 matrix's
  *  "window-open:Dialogue" for Hlireni Indavel, Persius Mercius and Duldrar Saren). Logged. */

@@ -116,3 +116,39 @@ test('OT3-995: what s991 reads of the answer row exists on the page', { skip: sk
   assert.match(html, /root\.removeAttribute\('data-msgbox'\)/);
   assert.match(html, /mirror: m\.msgBox/, 'the row reads the msgBox mirror s991 reads');
 });
+
+// OT3-1007: on 0ed264dd s991's Use 1 (aimed at Fargoth, 59 u) opened a Dialogue window, and the
+// wait for a grant naming Fargoth timed out: the server had granted and parked c:128967:1, a Seyda
+// Neen guard (Fargoth is c:128964:1, phase.capture "@dialogue:fargoth"), held until the run ended.
+// The Activate took whom the crosshair was on; the scenario took "a window opened" as his.
+test('OT3-1007: talkPartner reads whom the granted conversation is with from the dialogueLock mirror', { skip }, async () => {
+  const { talkPartner } = await import(pathToFileURL(LIB).href) as { talkPartner: (lock: unknown, npc: string) => 'npc' | 'other' | null };
+  assert.equal(typeof talkPartner, 'function', '_dialogue.mjs exports talkPartner');
+  assert.equal(talkPartner({ ref: 'imperial guard', granted: true }, 'fargoth'), 'other', 'the 0ed264dd grant: a guard, not him');
+  assert.equal(talkPartner({ ref: 'fargoth', granted: true }, 'fargoth'), 'npc');
+  assert.equal(talkPartner({ ref: 'Fargoth', granted: true }, 'fargoth'), 'npc', 'record ids compare without case');
+  assert.equal(talkPartner({ ref: 'fargoth', granted: false, why: 'windowclosed' }, 'fargoth'), null, 'a release is no talk');
+  assert.equal(talkPartner({ ref: 'imperial guard', granted: false, why: 'windowclosed' }, 'fargoth'), null, 'the closed wrong talk is not a talk either');
+  assert.equal(talkPartner({ ref: 'fargoth', granted: false, reason: 'busy_combat' }, 'fargoth'), null);
+  assert.equal(talkPartner(null, 'fargoth'), null, 'no mirror yet');
+  assert.equal(talkPartner('fargoth', 'fargoth'), null, 'junk');
+});
+
+test('OT3-1007: s991 checks whom each opened conversation is with, closes one with anybody else by Back and tries again', { skip }, () => {
+  const src = readFileSync(S991, 'utf8');
+  assert.match(src, /import \{[^}]*\btalkPartner\b[^}]*\} from '\.\/_dialogue\.mjs'/);
+  const fn = /const withHim = async \(what\) => \{([\s\S]*?)\n {2}\};/.exec(src);
+  assert.ok(fn, 'withHim');
+  const w = fn[1]!;
+  assert.match(w, /talkPartner\(lock, 'fargoth'\)/, 'the grant decides whom');
+  const other = w.indexOf("who !== 'other'"), back = w.indexOf("t.tap(BTN('back'))"), closed = w.indexOf("=== 'none'");
+  assert.ok(other >= 0 && back > other && closed > back, 'a talk with someone else is closed with the touch Back, and the close is waited for');
+  assert.match(w, /return false;\s*$/, 'and is not the talk');
+  const loop = /for \(let i = 0; i < 4 && !talked; i\+\+\) \{([\s\S]*?)\n {2}\}/.exec(src);
+  assert.ok(loop, 'the Use loop');
+  const body = loop[1]!;
+  assert.match(body, /i > 0 && await t\.eval\(DIALOGUE\)\) \{\s*if \(\(talked = await withHim\(/, 'a late window is checked too');
+  assert.match(body, /else talked = await withHim\(`Use \$\{i \+ 1\}/, 'a window the tap opened counts only when it is with him');
+  assert.doesNotMatch(body, /talked = await t\.waitFor\(DIALOGUE/, 'an open Dialogue window alone is never the talk');
+  assert.doesNotMatch(body, /\{ talked = true;/, 'nor a late one');
+});
