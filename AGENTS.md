@@ -318,8 +318,9 @@ The standing goal for these loops is in `docs/GOAL-V2.md`.
 
 ## Doc debt (known stale, fix when touched)
 
-- `docs/GATE-EVIDENCE-V2.md` is current as of 2026-11-27 (head `8fcd3763`): per-module evidence, the full sweep
-  of `c2ab0bde` and the gate runs of that day. No module gate is signed off. Refresh its table and the Plane module
+- `docs/GATE-EVIDENCE-V2.md` is current as of 2026-11-30 (branch head `4c5e81c6`; newest proven head `1d7e11cf`):
+  per-module evidence, the full sweep of `0ed264dd`, the gate pairs of `17eabffd`, `4a2a73a7` and `1d7e11cf`, the
+  WebGPU acceptance table and what is still open for the release (OT3-998). No module gate is signed off. Refresh its table and the Plane module
   status paragraphs after each full sweep or gate run.
 
 ## Gotchas
