@@ -21672,6 +21672,70 @@ do
   check('walkreport.lua is packed into openmw.data', cm:find('scripts/mp/walkreport.lua', 1, true) ~= nil)
 end
 
+print('OT3-252 pp: turns post-processing techniques on and off live, through the HUD\'s own calls (pptoggle.lua)')
+do
+  package.loaded['scripts.mp.pptoggle'] = nil
+  local P = require('scripts.mp.pptoggle')
+  local p = P.parse('on:bloomlinear:0')
+  check('pp:on:<name>:<pos> parses to an enable at that position', p.op == 'on' and p.name == 'bloomlinear' and p.pos == 0)
+  check('pp:on:<name> enables at the end (no position)', P.parse('on:Debug').pos == nil and P.parse('on:Debug').name == 'debug')
+  check('pp:off, pp:bool, pp:float and pp:chain parse',
+    P.parse('off:adjustments').op == 'off' and P.parse('bool:debug:uDisplayDepth:0').value == false
+    and P.parse('float:debug:uDepthFactor:2.5').value == 2.5 and P.parse('chain').op == 'chain')
+  check('anything else is not a pp: command', P.parse('on:') == nil and P.parse('flip:debug') == nil and P.parse('bool:debug:x:2') == nil and P.parse(nil) == nil)
+
+  -- A postprocessing package of plain tables: enable/disable queue, as the engine's do.
+  local chain, queue, sets = { 'adjustments' }, {}, {}
+  local loads = 0
+  local function idx(name) for i, n in ipairs(chain) do if n == name then return i end end end
+  local pp = {
+    load = function(name)
+      if name == 'nosuch' then error("Failed loading shader 'nosuch'") end
+      loads = loads + 1
+      local sh = { name = name }
+      function sh:enable(pos) queue[#queue + 1] = function()
+        local i = idx(self.name); if i then table.remove(chain, i) end
+        table.insert(chain, math.min((pos or #chain) + 1, #chain + 1), self.name) end end
+      function sh:disable() queue[#queue + 1] = function() local i = idx(self.name); if i then table.remove(chain, i) end end end
+      function sh:setBool(u, v) sets[#sets + 1] = self.name .. '.' .. u .. '=' .. tostring(v) end
+      function sh:setFloat(u, v) sets[#sets + 1] = self.name .. '.' .. u .. '=' .. tostring(v) end
+      return sh
+    end,
+    getChain = function() local out = {}; for _, n in ipairs(chain) do out[#out + 1] = { name = n } end; return out end,
+  }
+  local mirror = {}
+  local t = P.new({ pp = pp, mp = { set = function(k, v) mirror[k] = v end }, json = { encode = function(r)
+    return (r.ok and 'ok' or 'err') .. '|' .. tostring(r.seq) .. '|' .. tostring(r.err) end } })
+  local function apply() for _, f in ipairs(queue) do f() end; queue = {} end
+  local r = t.command('on:bloomlinear:0')
+  check('an enable is queued: the chain read back is the one before it', r.ok and table.concat(r.chain, ',') == 'adjustments' and mirror.ppChain == 'adjustments')
+  apply()
+  t.command('chain')
+  check('...and pp:chain reads the new chain once the action ran', mirror.ppChain == 'bloomlinear,adjustments', mirror.ppChain)
+  t.command('off:adjustments'); t.command('on:debug'); apply(); t.command('chain')
+  check('off then on: the chain the scenario asked for', mirror.ppChain == 'bloomlinear,debug', mirror.ppChain)
+  t.command('off:bloomlinear'); t.command('off:debug'); t.command('on:adjustments'); apply()
+  check('one Shader per technique for the session (an action holds it by reference)', loads == 3, tostring(loads))
+  t.command('bool:debug:uDisplayDepth:1')
+  check('a uniform setter reaches the technique', sets[1] == 'debug.uDisplayDepth=true')
+  r = t.command('on:nosuch')
+  check('a technique that does not load fails the command, said in ppResult', r.ok == false and tostring(r.err):find('nosuch', 1, true) ~= nil
+    and mirror.ppResult:find('^err|') ~= nil)
+  check('a bad command fails, said', t.command('frob').ok == false and t.command('frob').err:find('not a pp: command', 1, true) ~= nil)
+  local none = P.new({ pp = nil, mp = { set = function(k, v) mirror[k] = v end }, json = { encode = function() return 'x' end } })
+  check('no postprocessing package: every command fails, said', none.command('on:debug').err:find('no openmw.postprocessing', 1, true) ~= nil)
+
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local iHook = pl:find("local ppCmd = cmd:match('^pp:(.+)$') -- OT3-252", 1, true)
+  local iBegin = pl:find('-- @testhook begin', iHook and (iHook - 400) or 1, true)
+  check('player.lua dispatches pp: to pptoggle.command, inside a test-hook region',
+    iHook ~= nil and pl:find('if ppCmd then pptoggle.command(ppCmd); return end', 1, true) ~= nil and iBegin ~= nil and iBegin < iHook)
+  check('pptoggle gets openmw.postprocessing through a pcall (a context without it fails the commands, not the script)',
+    pl:find("pp = (function() local okP, p = pcall(require, 'openmw.postprocessing'); return okP and p or nil end)() })", 1, true) ~= nil)
+  local cm = io.open('./openmw/files/data/CMakeLists.txt'):read('*a')
+  check('pptoggle.lua is packed into openmw.data', cm:find('scripts/mp/pptoggle.lua', 1, true) ~= nil)
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

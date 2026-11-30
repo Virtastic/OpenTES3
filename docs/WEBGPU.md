@@ -1348,6 +1348,31 @@ hash to the baked ones (else the copy fallback runs: `__omwWgslMisses` has the s
 the four techniques match WebGL2 side by side, MSAA + post together, and a HUD toggle without
 reload.
 
+**Acceptance: s1010-webgpu-post (OT3-252, 2026-11-30, written, never run).** One harness run,
+both renderers on one `OMW_WEBGPU=1 TEST_HOOKS=1` engine, one retail client at a time (WebGL2,
+then WebGPU: launchClient `opts.renderer`, s989's way), Seyda Neen at noon in Clear on a frozen
+clock, first person, two fixed views read back from the pose mirror (`wasm-build/webgpu-accept.mjs`
+`VIEWS` inland and street; the browser half is `mp-scenarios/_abrun.mjs`). Boot `live` is the
+default page (chain `adjustments`); at each view the chain is **toggled live**, no reload:
+adjustments, bloomlinear + adjustments, debug (the depth view), none (internal_distortion alone),
+adjustments again. The toggles go through `pp:` (client Lua `scripts/mp/pptoggle.lua`, a test
+hook): openmw.postprocessing `Shader:enable/disable`, which queue `PostProcessor::enableTechnique`
+/ `disableTechnique`, the calls the HUD's buttons make (the HUD window itself is not clicked); the
+chain is read back (`pp:chain`, `ppChain`) before each shot. Boot `msaa` is `?aa=4&ppchain=
+bloomlinear,adjustments`. Fails on: the boot chain not the URL's; per renderer a toggle that left
+the picture unchanged or a return to adjustments that is not the first picture; a pair outside ssim
+>= 0.80 / <= 10 % differ (provisional, s989's); on WebGPU no `[gpu] post: the scene renders into the
+post targets`, post targets not `samples=1` (live) / `samples=4` (msaa), any `[gpu] post: an omwfx
+pass has no WGSL module` (the copy fallback), any validation error / not recorded / device lost.
+Contact sheet `harness-out/s1010/index.html`. Pinned by `server/test/webgpu-accept.test.ts` and the
+Lua runner (OT3-252 section).
+
+```
+# after an OMW_WEBGPU=1 TEST_HOOKS=1 engine bake (morrowind:webgpu-<tag>) and the tier2 peer:
+SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:webgpu-<tag> PEER_TAG=openmw-mp:tier2 \
+  HARNESS_RENDERER=webgpu HARNESS_GPU=intel SCENARIOS="s1010" LOG=<file> bash ci/jenkins/run-harness.sh
+```
+
 ### WG11 (OT3-253) GUI and maps
 
 **Written (2026-11-16, unbaked):** `wasm-build/webgpu/wg_gui.hpp` (pure, host-tested) and

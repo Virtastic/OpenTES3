@@ -1158,6 +1158,10 @@ local PAGE_COMMANDS = { vis = true, leaving = true, chatx = true,
 -- service windows through the windows' own click handlers (scripts/mp/questbot.lua).
 local questbot = require('scripts.mp.questbot').new({ mp = mp, core = core, types = types,
     nearby = nearby, self = self, I = I, json = json })
+-- OT3-252 (s1010): 'pp:...' turns post-processing techniques on and off live, through the calls the
+-- in-game post-processor HUD makes (scripts/mp/pptoggle.lua); mirrors ppResult and ppChain.
+local pptoggle = require('scripts.mp.pptoggle').new({ mp = mp, json = json,
+    pp = (function() local okP, p = pcall(require, 'openmw.postprocessing'); return okP and p or nil end)() })
 -- @testhook end
 
 local function dispatch(cmd)
@@ -1166,6 +1170,8 @@ local function dispatch(cmd)
     -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
     local botCmd = cmd:match('^bot:(.+)$') -- OT3-404
     if botCmd then questbot.command(botCmd); return end
+    local ppCmd = cmd:match('^pp:(.+)$') -- OT3-252
+    if ppCmd then pptoggle.command(ppCmd); return end
     -- @testhook end
     -- OT3-294: the overlay's give-up hold (timed on the page, 2 s) and its Help button.
     local touchArg = cmd:match('^touch:(.*)$') -- OT3-296

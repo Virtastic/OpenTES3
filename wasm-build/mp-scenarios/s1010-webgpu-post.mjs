@@ -1,0 +1,158 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// s1010 (OT3-252, WG10 acceptance): POST-PROCESSING ON WEBGPU AGAINST WEBGL2, SAME ENGINE, SAME
+// VIEWS. Every shipped omwfx technique, MSAA and post together, and the chain toggled live.
+// Retail Seyda Neen at noon in Clear on a frozen clock (look-ab.mjs SERVER_RULES), first person
+// with the vanity orbit off, each view a fixed absolute pose read back from the pose mirror
+// (webgpu-accept.mjs VIEWS: inland = the horizon, street = the Seyda Neen street). One client at a
+// time, WebGL2 then WebGPU (launchClient opts.renderer, s989's way); the plan is POST_PLAN.
+//   live  the default page (chain adjustments). At each view the chain is TOGGLED with no reload,
+//         through the calls the in-game post-processor HUD makes (pp: -> pptoggle.lua ->
+//         openmw.postprocessing Shader:enable/disable -> PostProcessor::enableTechnique /
+//         disableTechnique; the HUD window itself is not clicked): adjustments -> bloomlinear,
+//         adjustments -> debug (the depth view) -> none (internal_distortion alone) -> adjustments
+//         again, a shot after each once the engine's chain reads back as asked (pp:chain).
+//         The chain read at boot must be the URL's (adjustments).
+//   msaa  ?aa=4&ppchain=bloomlinear,adjustments: MSAA and post on together from the URL.
+// FAILS on: a client on the other renderer; a view not reached or not held; a shot that is not a
+// rendered scene; a chain that does not read back as asked; per renderer, a toggle that did not
+// change the picture (webgpu-accept.mjs toggleChanged) or a return to adjustments that is not the
+// first picture (toggleSame: the toggle undid itself); per shot, the WebGL2/WebGPU pair outside
+// ssim >= 0.80 and <= 10 % differ (PAIR, provisional: s989's) or the two clients more than 64 u
+// apart; on WebGPU, no "[gpu] post: the scene renders into the post targets", post targets not at
+// samples=1 (live) / samples=4 (msaa), any "[gpu] post: an omwfx pass has no WGSL module" (the
+// chain fell back to a copy), and any validation error, "not recorded" or device-lost line.
+// REPORTED, not judged: WebGL2's own MSAA rule (single-sample under post; the page drives SSAA).
+// NOT COVERED: the normals target (not available on the web; docs/WEBGPU.md WG10 "Normals").
+// Out: wasm-build/harness-out/s1010/ (<renderer>-<boot>-<shot>-<view>.png, diff-*.png, index.json,
+// index.html: the contact sheet, WebGL2 | WebGPU | heat map per pair).
+//
+// Needs an engine baked with OMW_WEBGPU=1 TEST_HOOKS=1 (one engine, both renderers; the pp: hook
+// is client Lua) and the tier2 peer; HARNESS_RENDERER=webgpu builds the WEBGPU=1 harness image
+// (a webgl2-only container SKIPS this scenario):
+//   SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:webgpu-<tag> PEER_TAG=openmw-mp:tier2 \
+//     HARNESS_RENDERER=webgpu HARNESS_GPU=intel SCENARIOS="s1010" LOG=<file> bash ci/jenkins/run-harness.sh
+import assert from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { SERVER_RULES } from '../look-ab.mjs';
+import { CHAINS, CLEAR, HOUR, PAIR, POST_PLAN, SEYDA_REGIONS, postProblems, shotFile, toggleChanged, toggleSame, viewOf } from '../webgpu-accept.mjs';
+import { RENDERERS, acceptSkip, apart, atPose, bootClient, chainNow, comparePngs, errMsg, faultLines, pairRow, poseHolds, sameWorld, setChain,
+  shoot, TOGGLE_S, writeReport } from './_abrun.mjs';
+
+const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
+const OUT = join(ROOT, 'wasm-build', 'harness-out', 's1010');
+const BOOTS = [POST_PLAN.live, POST_PLAN.msaa];
+
+export const windowSize = process.env.S1010_WINDOW || '1280,720';
+export const managedPeer = true;
+export const bootTimeoutMs = 420_000;
+export const timeoutMs = 80 * 60_000; // 4 boots of ~12 min, one at a time
+export const serverRules = SERVER_RULES; // the clock frozen, a rest kept whole (OT3-979)
+
+async function runBoot(ctx, renderer, boot) {
+  const out = { renderer, boot: boot.name, problems: [], shots: [] };
+  let c = null;
+  try {
+    c = await bootClient(ctx, renderer, `pp-${renderer === 'webgpu' ? 'gpu' : 'gl2'}-${boot.name}`, boot.query);
+    out.tag = c.renderer?.tag;
+    out.problems.push(...await sameWorld(ctx, c, { hour: HOUR, regions: SEYDA_REGIONS, weather: CLEAR }));
+    // The chain the page wrote (settings.cfg [Post Processing] chain) is what the engine loaded.
+    const atBoot = await chainNow(c);
+    out.chainAtBoot = atBoot;
+    if (atBoot.join(',') !== CHAINS[boot.start].join(',')) out.problems.push(`the chain at boot is ${JSON.stringify(atBoot)}, wanted ${JSON.stringify(CHAINS[boot.start])} (the URL's)`);
+    for (const [i, name] of POST_PLAN.views.entries()) {
+      const v = viewOf(name);
+      let at;
+      try { at = await atPose(ctx, c, v, { snap: true }); } catch (e) {
+        out.problems.push(`${name}: pose: ${errMsg(e)}`);
+        continue;
+      }
+      if (i === 0) out.pose = at.pose;
+      for (const step of boot.steps) {
+        try {
+          const ch = await setChain(ctx, c, CHAINS[step.chain]);
+          await ctx.sleep(TOGGLE_S * 1000);
+          const drift = await poseHolds(c, v);
+          if (drift) out.problems.push(`${name} ${step.shot}: ${drift}`);
+          const file = shotFile(renderer, boot.name, step.shot, name);
+          const stats = await shoot(c, join(OUT, file));
+          out.shots.push({ view: name, shot: step.shot, chain: step.chain, file, stats, pose: at.pose, toggled: ch.commands, toggleMs: ch.ms, settled: at.settled });
+          if (!stats.scene) out.problems.push(`${name} ${step.shot}: not a rendered scene (${stats.colours} colours, ${Math.round(stats.dominant * 100)}% one colour, lum ${stats.meanLum})`);
+          ctx.log(`  ${c.name} ${name} ${step.shot}: chain ${JSON.stringify(ch.to)} (${ch.commands.join(' ') || 'as it was'}, ${ch.ms} ms), ${stats.colours} colours lum ${stats.meanLum} -> ${file}`);
+        } catch (e) {
+          out.problems.push(`${name} ${step.shot}: ${errMsg(e)}`);
+        }
+      }
+    }
+    if (renderer === 'webgpu') {
+      const lines = c.logMatches(/\[gpu\]/);
+      for (const p of postProblems(lines, { samples: boot.samples ?? 1 })) out.problems.push(p);
+      out.problems.push(...faultLines(c));
+      out.postLines = [...new Set(lines.filter((l) => /\[gpu\] post/.test(l)).map((l) => l.trim().slice(0, 200)))].slice(0, 12);
+    }
+  } catch (e) {
+    out.problems.push(`ERROR ${errMsg(e)}`);
+  } finally {
+    await c?.close?.();
+  }
+  for (const p of out.problems) ctx.log(`  ${renderer} ${boot.name}: PROBLEM ${p}`);
+  return out;
+}
+
+export default async function run(ctx) {
+  const skip = acceptSkip(ctx);
+  if (skip) { ctx.log(`SKIP: ${skip}`); return; }
+  mkdirSync(OUT, { recursive: true });
+  ctx.log(`boots ${BOOTS.map((b) => `${b.name} (${b.query || 'default page'})`).join(', ')}; views ${POST_PLAN.views.join(', ')}; renderers ${RENDERERS.join(', ')}; budget ${timeoutMs / 60_000} min`);
+  const runs = [];
+  for (const boot of BOOTS) for (const r of RENDERERS) runs.push(await runBoot(ctx, r, boot));
+  const failures = runs.flatMap((r) => r.problems.map((p) => `${r.renderer} ${r.boot}: ${p}`));
+  const rows = [];
+  const find = (renderer, boot, shot, view) => runs.find((r) => r.renderer === renderer && r.boot === boot)?.shots.find((s) => s.shot === shot && s.view === view);
+
+  // The live toggles, per renderer: every step changed the picture, the return is the first one.
+  for (const r of RENDERERS) {
+    for (const view of POST_PLAN.views) {
+      const steps = POST_PLAN.live.steps;
+      for (let i = 1; i < steps.length; i++) {
+        const a = find(r, 'live', steps[i - 1].shot, view), b = find(r, 'live', steps[i].shot, view);
+        if (!a || !b) continue; // the missing shot has its own line
+        const cmp = comparePngs(join(OUT, a.file), join(OUT, b.file));
+        const ch = toggleChanged(cmp);
+        ctx.log(`toggle ${r} ${view}: ${steps[i - 1].shot} -> ${steps[i].shot}: ssim ${cmp.ssim}, ${Math.round((cmp.diffShare ?? 0) * 1000) / 10}% differ${ch.changed ? '' : ' NOT CHANGED'}`);
+        if (!ch.changed) failures.push(`${r} ${view}: the toggle ${steps[i - 1].shot} -> ${steps[i].shot} did not reach the frame: ${ch.reason}`);
+        const first = steps[i].same ? find(r, 'live', steps[i].same, view) : null;
+        if (first) {
+          const back = comparePngs(join(OUT, first.file), join(OUT, b.file));
+          const s = toggleSame(back);
+          ctx.log(`toggle ${r} ${view}: ${steps[i].shot} against ${steps[i].same}: ssim ${back.ssim}${s.same ? '' : ' NOT THE SAME'}`);
+          if (!s.same) failures.push(`${r} ${view}: back on ${steps[i].chain}, the picture is not the first one: ${s.reason}`);
+        }
+      }
+    }
+  }
+  // Each shot side by side.
+  for (const boot of BOOTS) {
+    for (const view of POST_PLAN.views) {
+      for (const step of boot.steps) {
+        const gl = find('webgl2', boot.name, step.shot, view), gpu = find('webgpu', boot.name, step.shot, view);
+        if (!gl && !gpu) continue;
+        const row = pairRow(OUT, `${boot.name}-${step.shot}-${view}`, `${step.what}; ${viewOf(view).what}`, gl?.file, gpu?.file,
+          { t: PAIR, poseApart: apart(gl?.pose, gpu?.pose) });
+        rows.push(row);
+        ctx.log(`pair ${row.name}: ${Number.isFinite(row.ssim) ? `ssim ${row.ssim}, ${Math.round(row.diffShare * 1000) / 10}% differ` : 'not compared'} -> ${row.pass ? 'ok' : row.reasons.join('; ')}`);
+        if (!row.pass) failures.push(`pair ${row.name}: ${row.reasons.join('; ')}`);
+      }
+    }
+  }
+  const gpuMsaa = runs.find((r) => r.renderer === 'webgpu' && r.boot === 'msaa');
+  writeReport(OUT, { title: 's1010 WebGPU post-processing', intro: 'OT3-252 (WG10) acceptance: every shipped omwfx technique, toggled live through the HUD\'s calls, '
+    + 'and MSAA 4x with post on together. Judge by eye too: bloom halos, the depth view, the gamma.', rows,
+  extra: { runs: runs.map(({ shots, ...r }) => ({ ...r, shots: shots.map(({ stats, ...s }) => ({ ...s, colours: stats.colours, meanLum: stats.meanLum })) })),
+    webgpuMsaaLines: gpuMsaa?.postLines ?? [], pass: failures.length === 0, failures } });
+  for (const f of failures) ctx.log(`FAIL: ${f}`);
+  ctx.log(`RESULT: ${failures.length ? 'FAIL' : 'PASS'}: ${rows.filter((r) => r.pass).length}/${rows.length} pairs -> ${join(OUT, 'index.html')}`);
+  assert.equal(failures.length, 0, failures.slice(0, 12).join('; '));
+}
