@@ -1,0 +1,79 @@
+# OT3-1019: morrowind.virtastic.app (v1, openmw-web) serves the "openmw-web is now OpenTES3"
+# page instead of the v1 game. For the EDGE Caddy on the shared host; deploy steps, dry run and
+# rollback: README.md beside this file. CONFIRM WITH THE MAINTAINER FIRST: this changes v1's hosting.
+#
+# Use: the new vhost file for morrowind.virtastic.app is this snippet followed by the old site
+# block with its body replaced (its own tls and log lines kept as they are). One file, snippet
+# first: Caddy only knows a snippet after it has parsed it, and the edge imports its site files
+# in name order.
+#
+#     morrowind.virtastic.app {
+#         tls ...                      # unchanged, from the old vhost
+#         import virtastic_redirect
+#         log { ... }                  # unchanged, from the old vhost
+#     }
+#
+# The page (index.html and fonts/) lives in /data/virtastic-redirect as the edge container sees
+# it: /data is the edge Caddy's own data volume (its logs are there too), so no new mount and no
+# container restart is needed. VIRTASTIC_REDIRECT_ROOT overrides it.
+#
+# WHY A 200 AND NOT A 301. A permanent redirect at the edge is what search engines like best, but
+# a visitor following an old link would land on play.opentes3.com with no word of why the
+# address changed. The maintainer wants them to read it, so every page path answers 200 with
+# the same page, and the page sends them on after an 8-second countdown (JS, with a meta-refresh
+# fallback), mapping the old path to its new place (openTes3Target() in index.html). The search
+# engines are handled by the page itself: <meta name="robots" content="noindex">, the
+# X-Robots-Tag header below and <link rel="canonical" href="https://play.opentes3.com/">.
+#
+# WHY EVERY PATH GETS THE PAGE IN PLACE (no redirect to "/?from=<path>"). The address bar keeps
+# the old path, the page reads location.pathname and location.search itself, and there is one
+# round trip less. The page loads nothing by URL (fonts, icon and CSS are inline), so it works
+# at any depth.
+(virtastic_redirect) {
+	root * {$VIRTASTIC_REDIRECT_ROOT:/data/virtastic-redirect}
+
+	header {
+		# The page must reach a returning visitor at once, and it never changes per request.
+		Cache-Control "no-cache"
+		X-Robots-Tag "noindex"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		# The page loads nothing: inline styles and scripts, data: fonts and icon. Links still work.
+		Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		# The v1 serving contract (COOP/COEP, Range, wasm) is gone with the game; nothing to set.
+		-Server
+	}
+
+	# v1's machine endpoints: the game's WebSockets, the world directory, the client log, the
+	# streamed game data, the locker and saves. A v1 tab still open calls these, and an HTML page
+	# is no answer to them. 410 says they are gone for good, and where the game went.
+	@gone path /w/* /ws /worlds /worlds/* /clientlog /locker/* /saves /saves/* /mwdata/* /mwdata-manifest.json /mwdata-mods.json /e/* *.wasm *.data *.bsa *.esm
+	handle @gone {
+		respond "openmw-web is now OpenTES3: https://play.opentes3.com/" 410
+	}
+
+	# Crawlers may fetch the page, so they read its noindex and canonical.
+	handle /robots.txt {
+		respond "User-agent: *
+Allow: /
+" 200
+	}
+
+	# Images a browser asks for on its own: not an HTML page.
+	@icons path /favicon.ico /apple-touch-icon.png /apple-touch-icon-precomposed.png
+	handle @icons {
+		respond 404
+	}
+
+	# The fonts' licence texts (SIL OFL 1.1 asks that they travel with the fonts).
+	handle /fonts/* {
+		file_server
+	}
+
+	# Every other path: the page, 200.
+	handle {
+		rewrite * /index.html
+		file_server
+	}
+}
