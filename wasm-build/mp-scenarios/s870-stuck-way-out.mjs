@@ -111,7 +111,8 @@ export default async function run(ctx) {
   const put = await poseOf(a);
   let far = 0;
   for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
-    await a.walk(dx, dy, 2_500, 400, 1).catch(() => null); // throws when blocked: that is the point
+    // strict (OT3-1026): each heading is the test, so a body nearby must not turn the walk aside.
+    await a.walk(dx, dy, 2_500, 400, 1, { strict: true }).catch(() => null); // throws when blocked: that is the point
     far = Math.max(far, Math.hypot((await poseOf(a)).x - WEDGE.x, (await poseOf(a)).y - WEDGE.y));
   }
   const wedged = await poseOf(a);

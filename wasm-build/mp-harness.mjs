@@ -21,7 +21,7 @@ import { spawn, execSync, spawnSync } from 'node:child_process';
 import { moveLines } from './harness-loglines.mjs';
 import { errorPageOf, httpProblem, playPort } from './harness-health.mjs';
 import { imeStep, tabletEmulation, touchTracker } from './harness-input.mjs'; // OT3-326: a real IME composition; OT3-321: a tablet's fingers
-import { walkFailure, parseWalkReport, flatDist, WALK_MIRRORS_EXPR } from './harness-walk.mjs'; // OT3-997: a walk that went nowhere says who, where and why
+import { walkFailure, parseWalkReport, flatDist, WALK_MIRRORS_EXPR, nextHeading, headingText } from './harness-walk.mjs'; // OT3-997: a walk that went nowhere says who, where and why
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import net from 'node:net';
@@ -1020,17 +1020,31 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     // frames and simulated seconds, UI mode, what held the body, the nearest body, poses sent,
     // the mirror's age); the failure prints them with the start and last pose, the movement
     // mirrors and the console tail (harness-walk.mjs walkFailure).
-    handle.walk = async (dx, dy, ms = 2500, minDist = 40, tries = 6) => {
+    //
+    // OT3-1026: A BODY IN THE WAY IS WALKED AROUND, NOT INTO. s198 (88b3e8a1 sweep, first try)
+    // sent B's walk:0,1 six times into A's body 58 u straight ahead ("blocked-by-body"; an actor
+    // touching another is stopped on every step towards it). After an attempt the client
+    // diagnoses so, the next one walks right of the asked heading, then left, then straight away
+    // from the body the report names (harness-walk.mjs nextHeading; each heading is logged), and
+    // the walk is done once the player is minDist from where it started, whichever way. A caller
+    // that needs the heading itself passes { strict: true } (6th argument, or 5th in place of
+    // tries) and keeps pushing the one it asked for.
+    handle.walk = async (dx, dy, ms = 2500, minDist = 40, tries = 6, opts = {}) => {
+      if (tries && typeof tries === 'object') { opts = tries; tries = 6; }
+      const strict = opts?.strict === true;
       const read = async () => JSON.parse(await handle.eval('window.omw.state.pose||"null"'));
       const report = async () => parseWalkReport(String(await handle.eval('window.omw.state.walkReport||""').catch(() => '')));
       const from = await read();
       if (!from) throw new Error(`[${name}] no pose mirror before walk:${dx},${dy} — the client is not reporting\n--- last logs ---\n${handle.logTail()}`);
       const attempts = [];
       let last = from, lastN = (await report())?.n;
+      const want = { dx, dy, why: 'asked' };
+      let head = want;
+      const tried = [want];
       for (let i = 0; i < tries; i++) {
         const issued = Date.now();
-        const ack = await handle.cmd(`walk:${dx},${dy},${ms}`);
-        const att = { i: i + 1, ack, ackMs: Date.now() - issued, dist: Number.NaN, report: null };
+        const ack = await handle.cmd(`walk:${head.dx},${head.dy},${ms}`);
+        const att = { i: i + 1, dx: head.dx, dy: head.dy, why: head.why, ack, ackMs: Date.now() - issued, dist: Number.NaN, report: null };
         attempts.push(att);
         const until = issued + ms + 5_000;
         while (Date.now() < until) {
@@ -1042,7 +1056,10 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
           if (p && Date.now() >= issued + ms + 750) {
             last = p;
             att.dist = flatDist(p, from);
-            if (att.dist > minDist) return p;
+            if (att.dist > minDist) {
+              if (head !== want) console.log(`[harness] ${name}: walk:${dx},${dy} covered ${att.dist.toFixed(1)} u on ${headingText(head)}, attempt ${i + 1}`);
+              return p;
+            }
             break; // this attempt fell short — walk again rather than report a false stall
           }
           await new Promise((r) => setTimeout(r, 250));
@@ -1050,11 +1067,22 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
         // This walk's own report (a new n): written the frame its controls were released.
         const r = await report();
         if (r && r.n !== lastN) { att.report = r; lastN = r.n; }
+        if (i + 1 < tries) {
+          const next = nextHeading({ want, cur: head, tried, report: att.report, strict });
+          if (next.changed) {
+            const nb = att.report?.near;
+            console.log(`[harness] ${name}: ${headingText(head)} ${att.report.verdict}`
+              + (nb ? ` (nearest body ${nb.id ?? '?'} ${nb.d} u at (${nb.dx},${nb.dy}), yaw ${att.report.yaw ?? '?'})` : '')
+              + `; trying ${headingText(next)}`);
+            head = next;
+            tried.push(next);
+          }
+        }
       }
       let mirrors = {};
       try { mirrors = JSON.parse(await handle.eval(WALK_MIRRORS_EXPR)); } catch { /* the page is gone: the tail says why */ }
       throw new Error(walkFailure({ name, dx, dy, ms, minDist, tries, from, last, attempts, mirrors,
-        luaErrors: handle.luaErrors(), logTail: handle.logTail() }));
+        strict, luaErrors: handle.luaErrors(), logTail: handle.logTail() }));
     };
     // A REAL key press via CDP (trusted browser input, identical to a physical key): the only
     // honest way to test key-driven UI (T chat / O social) — synthetic KeyboardEvents are

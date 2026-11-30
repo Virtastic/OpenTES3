@@ -38,6 +38,7 @@
 // RETAIL DATA + a simulating sim peer required.
 import assert from 'node:assert/strict';
 import { focus, armMelee, swingUntil, probeOf as probeRec } from './_realfight.mjs';
+import { headingAway, flatDist } from '../harness-walk.mjs';
 
 const STEP = 30_000;
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
@@ -49,6 +50,16 @@ const SPOT = '-12500,-53100,512'; // inside -2,-7 (s111); C waits in Seyda Neen 
 // (hit fraction 0) on every step it takes TOWARDS that body (actorconvexcallback.cpp, vanilla's
 // rule): C landing a few units north of B made each of B's six walks north go nowhere (gate g40b).
 export const C_SPOT = '-12340,-53100,512';
+// OT3-1026: the presence walk heads away from a member standing close, not always north. Gate
+// 88b3e8a1's first try: A's fight (swingUntil's approach) ended 58 u north of B, B still faced
+// north (yaw 0) from its snap, and all six of B's walk:0,1 went into A's body ("blocked-by-body").
+// Where A ends depends on the fight, so no fixed spot avoids it: the heading is chosen from the
+// live poses. Nobody within NEAR_U: north, the heading these walks have always passed with.
+export const NEAR_U = 128;
+export function presenceHeading(me, others) {
+  const close = (others || []).filter((o) => o && flatDist(me, o) < NEAR_U);
+  return (close.length && headingAway(me, close)) || { dx: 0, dy: 1 };
+}
 export const QUEST = 'ms_lookout'; // Fargoth's Hiding Place: stages 10 20 30 40 100
 export const HELPED_STAGES = [20, 40]; // sections 3 and 4: what A writes on QUEST with the party beside it
 // Section 5. The Drunken Bounty Hunter: 10 20 30 40 50 60 65 70 80 90 100 110 120 130 140. B has
@@ -196,7 +207,12 @@ export default async function run(ctx) {
   // --- 3. helper gold: everyone co-present and active (creditParty skips a member idle > 5 min).
   await c.cmd('snapto:' + C_SPOT);
   await c.waitFor('String(window.omw.state.cell||"") === "-2,-7"', STEP, 'C joined the others');
-  for (const x of [b, c]) await x.walk(0, 1, 800, 10);
+  const pose = async (x) => JSON.parse(await x.eval('window.omw.state.pose||"null"'));
+  for (const x of [b, c]) {
+    const h = presenceHeading(await pose(x), await Promise.all([a, b, c].filter((o) => o !== x).map(pose)));
+    ctx.log(`${x.name} walks walk:${h.dx},${h.dy} (away from a member within ${NEAR_U} u, else north)`);
+    await x.walk(h.dx, h.dy, 800, 10);
+  }
   await ctx.sleep(4_000); // B's level 10 has long reached the server; poses settle
   let goldB = await countOf(b, GOLD), goldC = await countOf(c, GOLD);
   await a.cmd(`quest:${QUEST}:20`);
